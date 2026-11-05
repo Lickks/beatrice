@@ -234,3 +234,20 @@ def test_saved_view_shared_and_position_validated() -> None:
     for body in ({"shared": "no"}, {"position": "x"}, {"position": [1]}):
         r = e.req("PATCH", f"/issue-views/{view['id']}", json={**body, "expected_revision": 1})
         assert r.status_code == 400, (body, r.text)
+
+
+def test_subscribed_filter_follows_active_subscriptions_and_drops_unsubscribed() -> None:
+    """筛选「订阅的我」：只看我当前订阅着的（退订的墓碑不算），列表接口生效（照 Multica #9877）。"""
+    e = Env()
+    a, b = e.create(title="a"), e.create(title="b")
+    e.req("POST", f"/issues/{a['id']}/subscribe", e.bob, json={})
+
+    def get(path: str) -> list[str]:
+        r = e.req("GET", path, e.bob)
+        assert r.status_code == 200, r.text
+        return [i["id"] for i in r.json()["result"]["issues"]]
+
+    assert get(f"/spaces/{e.space}/issues?subscribed=true") == [a["id"]]
+    assert b["id"] not in get(f"/spaces/{e.space}/issues?subscribed=true")
+    e.req("POST", f"/issues/{a['id']}/unsubscribe", e.bob, json={})
+    assert get(f"/spaces/{e.space}/issues?subscribed=true") == []

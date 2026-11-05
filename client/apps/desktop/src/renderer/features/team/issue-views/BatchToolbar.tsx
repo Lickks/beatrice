@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils';
 import { decodeTeamError, teamApi } from '../api';
 import { usePresence } from '../components/motion';
 import { isAgentAssignee, useIssueCatalog } from '../issues/catalog';
+import { canDeleteIssue } from '../issues/deletePermission';
 import { AssigneePicker, PriorityPicker, StatusPicker } from '../issues/pickers';
 import { useRunConfirm } from '../issues/runConfirm';
 import type { ActorType, IssuePriority, TeamIssue } from '../issues/types';
@@ -119,7 +120,12 @@ export function BatchToolbar({
     }
   };
 
+  // 选中的每一条（已加载的）都得能删；服务端整批验，有一条不行就整批 403
+  const canDeleteSelection = selected
+    .map((id) => (issues ?? []).find((i) => i.id === id))
+    .every((row) => !row || canDeleteIssue(row, catalog.me, catalog.employees));
   const remove = async () => {
+    if (!canDeleteSelection) return;
     const ok = dialog
       ? await dialog.confirm({
           title: t('batch.deleteTitle', { count }),
@@ -200,7 +206,8 @@ export function BatchToolbar({
       <button
         type="button"
         className={`${BTN} text-[var(--error-fg)]`}
-        disabled={busy}
+        disabled={busy || !canDeleteSelection}
+        title={canDeleteSelection ? undefined : t('batch.deleteRestricted')}
         onClick={() => void remove()}
       >
         <Trash2 className="h-3.5 w-3.5" />

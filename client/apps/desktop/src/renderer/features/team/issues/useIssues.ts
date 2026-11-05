@@ -43,6 +43,8 @@ export interface IssueFilters {
   updated_to?: string;
   /** 只要有数字员工正在运行的（照 Multica：只算 running） */
   working?: boolean;
+  /** 只要我订阅了的（服务端按订阅表筛，退订的不算） */
+  subscribed?: boolean;
   sort?: IssueSort;
   direction?: 'asc' | 'desc';
   limit?: number;
@@ -92,6 +94,7 @@ export function issueQuery(filters: IssueFilters, scope?: MyIssuesScope): string
     updated_from: filters.updated_from,
     updated_to: filters.updated_to,
     working: filters.working || undefined,
+    subscribed: filters.subscribed || undefined,
     sort: filters.sort,
     direction: filters.direction,
     limit: filters.limit ?? 500,

@@ -32,6 +32,8 @@ vi.mock('../catalog', async (orig) => ({
     employees: [],
     squads: [],
     projects: [],
+    // 我是普通成员 u1，这里的任务是我建的，所以能删
+    me: { user_id: 'u1', role: 'member', username: 'me', display_name: 'me', avatar: '' },
     loaded: true,
     refresh: () => {},
     status: (k: string) => STATUSES.find((s) => s.key === k),

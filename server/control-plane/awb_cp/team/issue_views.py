@@ -39,6 +39,7 @@ from awb_cp.team.core import (
     require_member,
     user_dependency,
 )
+from awb_cp.team.issues import status_map
 
 NAME_MAX = 80
 CONFIG_MAX_BYTES = 128 * 1024
@@ -83,6 +84,71 @@ def _publish(session: Session, event: str, row: tm.TeamIssueView, payload: dict[
              to_space: bool) -> None:
     publish(session, event, payload, space_id=row.space_id, user_id=None if to_space else row.user_id,
             actor_type=ACTOR_MEMBER, actor_id=actor_id)
+
+
+#: 任务页保存的视图（桌面 SavedViews 存的 config.scope）；别的页面的视图不在这里
+ISSUES_SCOPE = "issues"
+
+
+def issue_views_for(session: Session, space_id: str, user_id: str) -> list[tm.TeamIssueView]:
+    """我能看到的任务页视图（自己的 + 共享的），按排列顺序。"""
+    rows = session.scalars(
+        select(tm.TeamIssueView)
+        .where(tm.TeamIssueView.space_id == space_id,
+               or_(tm.TeamIssueView.user_id == user_id, tm.TeamIssueView.shared.is_(True)))
+        .order_by(tm.TeamIssueView.position, tm.TeamIssueView.created_at))
+    return [r for r in rows if (r.config_json or {}).get("scope", ISSUES_SCOPE) == ISSUES_SCOPE]
+
+
+def view_query_params(session: Session, row: tm.TeamIssueView) -> dict[str, Any]:
+    """保存的任务视图 → :func:`awb_cp.team.issues.query_issues` 的参数，口径照桌面 ``viewConfig.ts``
+    （``configToFilters`` / ``effectiveSort``）：视图的筛选、排序、子任务开关、隐藏的状态列都在这里执行。
+    ``subscribed`` 的「我」由调用方传给 query_issues 的 ``user_id``（和 ``viewer_id`` 一致）。服务端只在这里解释
+    config，别处不再各写一份。"""
+    c = row.config_json or {}
+    f = c.get("filters") or {}
+    params: dict[str, Any] = {}
+    for key in ("status", "priority", "assignee", "creator", "project", "project_status", "label"):
+        if f.get(key):
+            params[key] = ",".join(f[key])
+    tab = c.get("tab")
+    if tab == "members":
+        params["assignee_types"] = "member"
+    elif tab == "employees":
+        params["assignee_types"] = "employee,squad"
+    if not c.get("show_sub_issues"):
+        params["parent_id"] = "none"
+    if f.get("subscribed"):
+        params["subscribed"] = "true"
+    date = f.get("date") or {}
+    for bound in ("from", "to"):
+        if date.get(bound):
+            params[f"{date.get('field') or 'created'}_{bound}"] = date[bound]
+    properties = f.get("property") or {}
+    plain, ops = [], []
+    for prop_id, values in properties.items():
+        for value in values:
+            if isinstance(value, dict):
+                ops.append(f"{prop_id}:{value['op']}:{value['value']}")
+            else:
+                plain.append(f"{prop_id}:{value}")
+    if plain:
+        params["property"] = plain
+    if ops:
+        params["property_op"] = ops
+    # 隐藏的状态列（看板 / 列表不显示的）：视图里不出现
+    hidden = set(c.get("hidden_statuses") or [])
+    if hidden:
+        keys = [k for k, st in status_map(session, row.space_id).items() if k not in hidden]
+        if f.get("status"):
+            keys = [k for k in f["status"] if k in keys]
+        params["status"] = ",".join(keys)
+    # 手动排序只在看板 / 列表的「状态」分组下有效，其余情况显示成「创建时间」（effectiveSort）
+    if c.get("sort") == "position" and c.get("grouping") != "status" and c.get("mode") in ("list", "board"):
+        params["sort"], params["direction"] = "created_at", "desc"
+    else:
+        params["sort"], params["direction"] = c.get("sort") or "position", c.get("direction") or "asc"
+    return params
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:

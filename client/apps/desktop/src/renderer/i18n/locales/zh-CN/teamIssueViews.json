@@ -117,6 +117,7 @@
     "last7Days": "最近 7 天",
     "clear": "清除",
     "working": "有数字员工在工作",
+    "subscribed": "订阅的我",
     "clearOne": "清除「{{name}}」筛选",
     "active": "生效的筛选",
     "operator": "匹配方式",
@@ -160,6 +161,7 @@
     "delete": "删除",
     "deleteTitle": "删除 {{count}} 条任务？",
     "deleteDescription": "选中的 {{count}} 条任务及其评论会被删除，无法恢复。",
+    "deleteRestricted": "选中的任务里有你不能删除的，整批都不会删除",
     "updated": "已更新 {{count}} 条任务",
     "deleted": "已删除 {{count}} 条任务",
     "partial": "已更新 {{updated}}/{{count}} 条任务"

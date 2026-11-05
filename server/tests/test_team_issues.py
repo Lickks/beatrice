@@ -8,7 +8,8 @@ from typing import Any
 from sqlalchemy import select
 
 from awb_cp.team import models as tm
-from awb_cp.team.core import ACTOR_EMPLOYEE, iso
+from awb_cp.team.core import ACTOR_EMPLOYEE, ACTOR_MEMBER, iso
+from awb_cp.team.issues import can_delete_issue
 from team_harness import TeamHarness
 
 
@@ -391,7 +392,8 @@ def test_delete_cascades_and_detaches_children() -> None:
     c = e.req("POST", f"/issues/{parent['id']}/comments", json={"content": "hi", "attachment_ids": [blob["id"]]})
     e.req("POST", f"/comments/{c.json()['result']['id']}/reactions", json={"emoji": "👍"})
     e.req("POST", f"/issues/{parent['id']}/reactions", json={"emoji": "🎉"})
-    assert e.req("DELETE", f"/issues/{parent['id']}", e.bob).status_code == 200  # 任何成员都能删
+    assert e.req("DELETE", f"/issues/{parent['id']}", e.bob).status_code == 403  # 普通成员删别人建的不行
+    assert e.req("DELETE", f"/issues/{parent['id']}").status_code == 200  # 创建者（也是 owner）可以删
     assert e.bus[-1][0] == "issue.deleted" and e.bus[-1][1]["issue"].id == parent["id"]
     assert e.req("GET", f"/issues/{parent['id']}").status_code == 404
     kid = e.req("GET", f"/issues/{child['id']}").json()["result"]
@@ -402,6 +404,31 @@ def test_delete_cascades_and_detaches_children() -> None:
         assert s.scalars(select(tm.TeamReaction)).all() == []
     assert any(ev["type"] == "issue:deleted" and ev["payload"]["issue_id"] == parent["id"] for ev in e.events())
     assert other
+
+
+def test_delete_permission_creator_employee_owner_and_batch_all_or_nothing() -> None:
+    e = Env()
+    mine, theirs, emp_issue = e.create(e.bob, title="bob's"), e.create(title="alice's"), e.create(title="emp's")
+    emp = e.employee(e.bob)
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamIssue, emp_issue["id"]).creator_type, s.get(tm.TeamIssue, emp_issue["id"]).creator_id = (
+            ACTOR_EMPLOYEE, emp)
+    assert e.req("DELETE", f"/issues/{theirs['id']}", e.bob).status_code == 403
+    # 批量：有一条不许删 → 整批 403，自己那条也不删
+    assert e.req("POST", f"/spaces/{e.space}/issues/batch-delete", e.bob,
+                 json={"issue_ids": [mine["id"], theirs["id"]]}).status_code == 403
+    assert e.req("GET", f"/issues/{mine['id']}", e.bob).status_code == 200
+    # 自己名下数字员工建的任务可删
+    assert e.req("DELETE", f"/issues/{emp_issue['id']}", e.bob).status_code == 200
+    assert e.req("POST", f"/spaces/{e.space}/issues/batch-delete", e.bob,
+                 json={"issue_ids": [mine["id"]]}).json()["result"] == {"deleted": 1}
+    # 空间 owner 删任意任务
+    assert e.req("DELETE", f"/issues/{theirs['id']}").status_code == 200
+    with e.h.ctx.session() as s:
+        issue = s.get(tm.TeamIssue, e.create(title="x")["id"])
+        assert can_delete_issue(s, issue, actor_type=ACTOR_MEMBER, actor_id=e.alice["id"])
+        assert not can_delete_issue(s, issue, actor_type=ACTOR_MEMBER, actor_id=e.bob["id"])
+        assert not can_delete_issue(s, issue, actor_type=ACTOR_EMPLOYEE, actor_id=emp)
 
 
 def test_outsider_gets_404_everywhere() -> None:

@@ -37,7 +37,7 @@ DEFAULT_PROTOCOL = "2025-06-18"
 TIMEOUT_SEC = 120
 GIT_TIMEOUT_SEC = 600
 MAX_FILE_BYTES = 20 * 1024 * 1024
-CATEGORIES = ["issue", "comment", "project", "label", "property", "space", "employee", "skill", "squad",
+CATEGORIES = ["issue", "view", "comment", "project", "label", "property", "space", "employee", "skill", "squad",
               "autopilot", "wakeup", "attachment", "chat", "repo", "goal", "template", "mcp", "user"]
 
 LIST_TOOLS_DESC = (

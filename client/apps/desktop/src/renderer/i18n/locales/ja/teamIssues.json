@@ -252,6 +252,7 @@
     "delete": "イシューを削除",
     "deleteTitle": "このイシューを削除しますか？",
     "deleteDescription": "削除すると元に戻せません。停止だけしたい場合はステータスを「キャンセル済み」にしてください。",
+    "deleteRestricted": "削除できるのは作成者、スペースの owner、admin のみです",
     "activity": "アクティビティ",
     "addSubIssueInline": "サブイシューを追加",
     "deleted": "{{id}}を削除しました",

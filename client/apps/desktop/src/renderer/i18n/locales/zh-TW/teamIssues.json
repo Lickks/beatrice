@@ -252,6 +252,7 @@
     "delete": "刪除任務",
     "deleteTitle": "刪除這個任務？",
     "deleteDescription": "刪除後無法恢復，只想停掉的話把狀態改為「已取消」。",
+    "deleteRestricted": "只有建立者、團隊空間的 owner 或 admin 能刪除這個任務",
     "activity": "動態",
     "addSubIssueInline": "新增子任務",
     "deleted": "已刪除 {{id}}",

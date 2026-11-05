@@ -117,6 +117,7 @@
     "last7Days": "最近 7 天",
     "clear": "清除",
     "working": "有數字員工在工作",
+    "subscribed": "訂閱的我",
     "clearOne": "清除「{{name}}」篩選",
     "active": "生效的篩選",
     "operator": "比對方式",
@@ -160,6 +161,7 @@
     "delete": "刪除",
     "deleteTitle": "刪除 {{count}} 條任務？",
     "deleteDescription": "選中的 {{count}} 條任務及其評論會被刪除，無法復原。",
+    "deleteRestricted": "選中的任務裡有你不能刪除的，整批都不會刪除",
     "updated": "已更新 {{count}} 條任務",
     "deleted": "已刪除 {{count}} 條任務",
     "partial": "已更新 {{updated}}/{{count}} 條任務"

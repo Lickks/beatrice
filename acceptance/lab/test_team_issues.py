@@ -270,3 +270,32 @@ def test_label_list_reports_usage_count(me: Node) -> None:
         assert counts() == {"acc-used": 1, "acc-idle": 0}
         must(team("DELETE", f"/issues/{second['id']}", me))
         assert counts() == {"acc-used": 0, "acc-idle": 0}
+
+@pytest.mark.case("W-1041")
+def test_member_cannot_delete_others_issue_and_batch_is_all_or_nothing(me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    member = acct.login()
+    with new_space(me) as space:
+        sid = space["id"]
+        must(team("POST", f"/spaces/{sid}/members", me, {"user_id": acct.user_id, "role": "member"}))
+        mine = new_issue(member, sid, title="acc-mine")
+        theirs = new_issue(me, sid, title="acc-owners")
+        gone = team("DELETE", f"/issues/{theirs['id']}", member)
+        assert gone.status == 403, gone.body
+        batch = team("POST", f"/spaces/{sid}/issues/batch-delete", member, {"issue_ids": [mine["id"], theirs["id"]]})
+        assert batch.status == 403, batch.body
+        assert team("GET", f"/issues/{mine['id']}", member).ok  # 整批被拒，自己建的那条也还在
+        assert team("GET", f"/issues/{theirs['id']}", me).ok
+
+
+@pytest.mark.case("W-1042")
+def test_member_deletes_own_issue_and_owner_deletes_any(me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    member = acct.login()
+    with new_space(me) as space:
+        sid = space["id"]
+        must(team("POST", f"/spaces/{sid}/members", me, {"user_id": acct.user_id, "role": "member"}))
+        own = new_issue(member, sid, title="acc-own")
+        assert team("DELETE", f"/issues/{own['id']}", member).ok
+        made = new_issue(member, sid, title="acc-made-by-member")
+        assert team("DELETE", f"/issues/{made['id']}", me).ok  # owner 删任意任务

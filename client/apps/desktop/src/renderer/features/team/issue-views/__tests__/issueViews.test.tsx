@@ -255,6 +255,14 @@ describe('viewConfig', () => {
     expect(clearDimension(filters, 'date').date).toBeNull();
   });
 
+  it('treats subscribed-by-me as a filter dimension that the query and the chips both see', () => {
+    const f = configToFilters({ ...DEFAULT_CONFIG, filters: { subscribed: true } });
+    expect(f).toMatchObject({ subscribed: true });
+    expect(activeDimensions({ subscribed: true })).toEqual(['subscribed']);
+    expect(activeDimensions(clearDimension({ subscribed: true }, 'subscribed'))).toEqual([]);
+    expect(configToFilters({ ...DEFAULT_CONFIG }).subscribed).toBeUndefined();
+  });
+
   it('filters by project status like any other dimension', () => {
     const filters = { project_status: ['in_progress'] };
     expect(activeDimensions(filters)).toEqual(['project_status']);

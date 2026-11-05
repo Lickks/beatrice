@@ -37,6 +37,7 @@ import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
 import { useIssueCatalog } from './catalog';
 import { CreateIssueDialog } from './CreateIssueDialog';
 import { IssuePickDialog, MarkDuplicateDialog } from './detail/DuplicatesSection';
+import { canDeleteIssue } from './deletePermission';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
 import { AssigneePicker, PRIORITIES, useStatusLabel, type HandoffChoice } from './pickers';
 import { useIssueWriter } from './runConfirm';
@@ -237,7 +238,9 @@ function IssueMenuItems({
     if (flow.handlerLabel(key)) return onStatus(key);
     void change({ status: key });
   };
+  const canDelete = canDeleteIssue(issue, catalog.me, catalog.employees);
   const remove = async () => {
+    if (!canDelete) return;
     const ok = dialog
       ? await dialog.confirm({
           title: t('detail.deleteTitle'),
@@ -375,7 +378,8 @@ function IssueMenuItems({
         </DropdownMenuSubContent>
       </DropdownMenuSub>
       <DropdownMenuSeparator />
-      <DropdownMenuItem className={MENU_ITEM_CLASS} variant="danger" onSelect={() => void remove()}>
+      <DropdownMenuItem className={MENU_ITEM_CLASS} variant="danger" disabled={!canDelete}
+        title={canDelete ? undefined : t('detail.deleteRestricted')} onSelect={() => void remove()}>
         <Trash2 size={14} />
         {t('detail.delete')}
       </DropdownMenuItem>

@@ -362,3 +362,34 @@ def test_employee_ref_by_name_skips_deleted_and_prefers_unarchived() -> None:
         for ref in ("Gone", gone):  # 已删除的按名字、按 id 都当不存在
             with pytest.raises(TeamNotFound):
                 tools._employee(s, ident, ref)
+
+
+def test_saved_view_tools_follow_the_view_and_the_caller_sees_only_their_views() -> None:
+    """数字员工读保存的任务视图（照 Multica #9855）：视图的筛选 / 隐藏状态 / 订阅都由服务端执行；
+    只看得见所有者自己的和共享的视图；「订阅的我」按员工所有者算。"""
+    e = Env()
+    a = e.issue(title="alpha", status="in_progress")
+    b = e.issue(title="beta", status="todo")
+    gone = e.issue(title="gamma", status="cancelled")
+    h = e.h.client
+    open_view = h.post(f"/team/v1/spaces/{e.space}/issue-views", headers=e.alice["headers"], json={
+        "name": "Open", "config": {"scope": "issues", "tab": "all", "mode": "list", "sort": "created_at",
+                                   "direction": "asc", "show_sub_issues": False, "hidden_statuses": ["cancelled"],
+                                   "filters": {"status": ["todo", "in_progress", "cancelled"]}}}).json()["result"]
+    h.post(f"/team/v1/spaces/{e.space}/members", headers=e.alice["headers"], json={"user_id": e.bob["id"], "role": "member"})
+    bob_view = h.post(f"/team/v1/spaces/{e.space}/issue-views", headers=e.bob["headers"], json={
+        "name": "Bob only", "config": {"scope": "issues", "filters": {}}}).json()["result"]
+    token, _ = e.token(issue_id=a["id"])
+    assert [v["name"] for v in e.ok(token, "view_list")] == ["Open"]  # bob 的个人视图看不见
+    listed = e.ok(token, "view_issues", {"view": "open"})  # 按名字，不分大小写
+    assert [i["id"] for i in listed["issues"]] == [a["id"], b["id"]]  # 隐藏的 cancelled 不在，按保存的排序
+    assert gone["id"] not in [i["id"] for i in listed["issues"]]
+    assert e.call(token, "view_get", {"view": bob_view["id"]}).status_code == 404
+    assert e.ok(token, "view_get", {"view": open_view["id"]})["config"]["sort"] == "created_at"
+    # 创建时创建者自动订阅：先把所有者从 a、gone 退订，只剩 b 被订阅
+    for issue in (a, gone):
+        e.h.client.post(f"/team/v1/issues/{issue['id']}/unsubscribe", headers=e.alice["headers"], json={})
+    assert [i["id"] for i in e.ok(token, "issue_list", {"subscribed": True})["issues"]] == [b["id"]]
+    sub_view = h.post(f"/team/v1/spaces/{e.space}/issue-views", headers=e.alice["headers"], json={
+        "name": "Subscribed", "config": {"scope": "issues", "filters": {"subscribed": True}}}).json()["result"]
+    assert [i["id"] for i in e.ok(token, "view_issues", {"view": sub_view["id"]})["issues"]] == [b["id"]]

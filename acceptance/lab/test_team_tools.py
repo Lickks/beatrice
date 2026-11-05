@@ -374,3 +374,36 @@ def test_employee_labels_skills_and_deletes_files_and_skills(cp: Cp, me: Node, e
             for s in (kept, dropped):
                 r = team("DELETE", f"/skills/{s['id']}", me)
                 assert r.ok or r.status == 404, f"删 skill 失败: {r.status} {r.body!r:.300}"
+
+@pytest.mark.case("W-1044")
+@pytest.mark.parametrize("engine", ENGINES)
+def test_employee_reads_saved_views_and_subscribed_filter(cp: Cp, me: Node, engine: str, tmp_account) -> None:
+    """数字员工用团队工具读保存的视图（照 Multica #9855）：view_list 只见我自己的视图，view_issues 按视图列任务，
+    隐藏的状态列不出现；issue_list 的 subscribed 按所有者（我）的订阅算。"""
+    with team_space(cp, me, engine) as (sid, emp):
+        open_name = acc_name("open-view")
+        open_view = must(team("POST", f"/spaces/{sid}/issue-views", me, {"name": open_name, "config": {
+            "scope": "issues", "tab": "all", "mode": "list", "sort": "created_at", "direction": "asc",
+            "show_sub_issues": False, "hidden_statuses": ["cancelled"],
+            "filters": {"status": ["todo", "in_progress", "cancelled"]}}}), "建视图")
+        visible = new_issue(me, sid, title=acc_name("visible"), status="todo")
+        hidden = new_issue(me, sid, title=acc_name("hidden"), status="cancelled")
+        # 另一位成员的个人视图：数字员工（所有者是我）看不见
+        acct = tmp_account()
+        must(team("POST", f"/spaces/{sid}/members", me, {"user_id": acct.user_id, "role": "member"}), "加成员")
+        theirs = must(team("POST", f"/spaces/{sid}/issue-views", acct.login(), {"name": acc_name("their-view"), "config": {
+            "scope": "issues", "filters": {}}}), "别人建个人视图")
+        must(team("POST", f"/issues/{visible['id']}/subscribe", me, {}), "订阅可见的那条")
+        must(team("POST", f"/issues/{hidden['id']}/unsubscribe", me, {}), "退订隐藏的那条")
+        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
+            f"Use the beatrice_team tools: call view_list, then call view_issues with view `{open_name}`, and call "
+            f"issue_list with subscribed set to true. Then add one comment on this issue whose text is exactly these "
+            f"lines: the identifiers from view_issues on the first line, the identifiers from issue_list on the second "
+            f"line, and the view_list names on the third line. Do nothing else."))
+        run = wait_run(me, issue["id"])
+        assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
+        body = "\n".join(c["content"] for c in must(team("GET", f"/issues/{issue['id']}/comments", me), "读评论")
+                          if c["author_type"] == "employee")
+        assert visible["identifier"] in body and hidden["identifier"] not in body.split("\n")[0]
+        assert theirs["name"] not in body, "别人的个人视图列出来了：" + body
+        assert open_name in body

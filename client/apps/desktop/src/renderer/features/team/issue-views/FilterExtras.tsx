@@ -333,6 +333,16 @@ export function DateFilterMenu({
  * 叠放头像 +「N 个数字员工在工作」，和卡片上的「工作中」同一种颜色；没人时置灰写「数字员工工作中 0」，仍可点来筛。
  * 任务页工具栏只在「在工作」筛选开着、人却都跑完了时用它，免得筛出空列表后找不到关掉的入口（见 RunsChip）。
  */
+/** 「订阅的我」一维一个开关（照 Multica 关系筛选的 subscribed）：只看我订阅了的任务，结果在服务端按订阅表算 */
+export function SubscribedFilterMenu({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
+  const { t } = useTranslation('teamIssueViews');
+  return (
+    <button type="button" aria-pressed={value} aria-label={t('filter.subscribed')} className="w-full" onClick={() => onChange(!value)}>
+      <FilterButton label={t('filter.subscribed')} count={value ? 1 : 0} />
+    </button>
+  );
+}
+
 export function WorkingToggle({
   on,
   onChange,
@@ -648,6 +658,8 @@ export function FilterChipsBar({
         return [ti('field.assignee'), (filters.assignee ?? []).map(actor).join(', ')];
       case 'creator':
         return [ti('field.creator'), (filters.creator ?? []).map(actor).join(', ')];
+      case 'subscribed':
+        return [t('filter.subscribed'), ''];
       case 'project':
         return [
           ti('field.project'),

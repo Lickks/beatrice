@@ -45,6 +45,7 @@ from awb_cp.team.core import (
     display_name,
     member_role,
 )
+from awb_cp.team.issue_views import issue_views_for, view_query_params
 from awb_cp.team.issues import PROPERTY_TYPES
 from awb_cp.team.pricing import run_cost
 
@@ -419,6 +420,8 @@ def _property_filter(session: Session, ident: RunIdentity, item: str) -> str:
                                    "option name or id, actor value a member name / username / id, checkbox true / "
                                    "false; __none__ = unset). Repeating a property matches ANY of its values; "
                                    "different properties must ALL match", items={"type": "string"}),
+           "subscribed": _p("boolean", "Only issues the viewer is subscribed to (the viewer is you; inside an "
+                                       "employee run, its owner)"),
            "sort": _p("string", "Sort field: position, priority, created_at, updated_at, due_date, start_date, title, "
                                 "status, or property:<name or id> to sort by a custom property"),
            "direction": _p("string", "asc or desc", enum=["asc", "desc"]),
@@ -428,6 +431,8 @@ def _property_filter(session: Session, ident: RunIdentity, item: str) -> str:
 def issue_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     params: dict[str, Any] = {k: args[k] for k in ("status", "priority", "q", "sort", "direction", "limit", "offset")
                               if k in args}
+    if args.get("subscribed"):
+        params["subscribed"] = "true"
     if args.get("assignee"):
         params["assignee"] = "none" if args["assignee"] == "none" else \
             "%s:%s" % _resolve_actor(session, ident.space_id, args["assignee"])
@@ -443,8 +448,52 @@ def issue_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dic
         params["property"] = [_property_filter(session, ident, item) for item in args["property"]]
     if str(args.get("sort") or "").startswith("property:"):
         params["sort"] = "property:" + _property(session, ident, args["sort"].removeprefix("property:")).id
-    result = _svc(ctx, "issues", "query_issues")(session, ident.space_id, params)
+    result = _svc(ctx, "issues", "query_issues")(session, ident.space_id, params,
+                                                user_id=_owner(session, ident) if args.get("subscribed") else None)
     return {"issues": [{k: v for k, v in i.items() if k != "description"} for i in result["issues"]],
+            "total": result["total"]}
+
+
+def _saved_view(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamIssueView:
+    """按 id 或名字（不分大小写）找保存的任务视图，只在调用者（员工的所有者 / Solo 里的用户本人）看得见的里面找。"""
+    ref = str(ref or "").strip()
+    rows = issue_views_for(session, ident.space_id, _owner(session, ident))
+    hit = [r for r in rows if r.id == ref] or [r for r in rows if r.name.lower() == ref.lower()]
+    if not hit:
+        raise TeamNotFound("view not found", "team_issue_view_not_found")
+    if len(hit) > 1:
+        raise TeamError("several views have this name; pass the view id", "team_issue_view_ambiguous")
+    return hit[0]
+
+
+@_tool("view_list", "view", "List the saved issue views you can open: your own and the ones shared with the space "
+       "(multica view list).")
+def view_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return [{"id": r.id, "name": r.name, "shared": bool(r.shared), "user_id": r.user_id}
+            for r in issue_views_for(session, ident.space_id, _owner(session, ident))]
+
+
+@_tool("view_get", "view", "A saved issue view's definition: filters, sort, view mode (multica view get). The view "
+       "is a view id or exact name.", {"view": _p("string", "View id or exact name")}, required=("view",))
+def view_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    row = _saved_view(session, ident, args["view"])
+    return {"id": row.id, "name": row.name, "shared": bool(row.shared), "config": row.config_json or {}}
+
+
+@_tool("view_issues", "view", "List the issues a saved issue view shows, in its saved order, with every filter the "
+       "view saves applied by the server (multica view issues). Descriptions are omitted, use issue_get for the full "
+       "issue. Inside an employee run the view and any 'subscribed' condition are the owner's.", {
+           "view": _p("string", "View id or exact name"),
+           "limit": _p("integer", "Page size (default 100, max 100)", minimum=1),
+           "offset": _p("integer", "Offset", minimum=0),
+       }, required=("view",))
+def view_issues(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    row = _saved_view(session, ident, args["view"])
+    params: dict[str, Any] = {**view_query_params(session, row), "limit": min(args.get("limit") or 100, 100),
+                              "offset": args.get("offset") or 0}
+    result = _svc(ctx, "issues", "query_issues")(session, ident.space_id, params, user_id=_owner(session, ident))
+    return {"view": {"id": row.id, "name": row.name},
+            "issues": [{k: v for k, v in i.items() if k != "description"} for i in result["issues"]],
             "total": result["total"]}
 
 

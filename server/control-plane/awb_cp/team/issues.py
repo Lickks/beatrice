@@ -12,11 +12,11 @@
 - ``POST   /team/v1/spaces/{id}/issues/quick-create`` 用数字员工创建 ``{prompt, employee_id | squad_id, priority?,
   due_date?, project_id?, parent_issue_id?, attachment_ids?, inline_attachment_ids?}`` → 202 ``{run_id}``（见 :func:`quick_create`）
 - ``POST   /team/v1/spaces/{id}/issues/batch``   批量改 ``{issue_ids, fields, suppress_run}`` → ``{updated}``
-- ``POST   /team/v1/spaces/{id}/issues/batch-delete`` ``{issue_ids}`` → ``{deleted}``
+- ``POST   /team/v1/spaces/{id}/issues/batch-delete`` ``{issue_ids}`` → ``{deleted}``（整批先验，有一条不许删就整批 403）
 - ``GET    /team/v1/issues/{id}``                详情（多 ``attachments``、``reactions``，从评论创建的子任务多 ``source_context``）
 - ``PATCH  /team/v1/issues/{id}``                改（只改给出的字段，``null`` 清空）→ issue 视图 + ``trigger_outcomes``；
   ``duplicate_of_issue_id`` 标为重复（状态同时改 cancelled，见 :func:`_prepare_duplicate_mark`）
-- ``DELETE /team/v1/issues/{id}``                删（任何成员）
+- ``DELETE /team/v1/issues/{id}``                删（见 :func:`can_delete_issue`）
 - ``GET    /team/v1/issues/{id}/children``       子任务 ``{issues, groups:[{stage, issue_ids, total, closed}]}``
 - ``POST   /team/v1/issues/{id}/labels`` ``{label_id}`` / ``DELETE /team/v1/issues/{id}/labels/{label_id}``
 - ``GET    /team/v1/issues/{id}/metadata``；``PUT|DELETE /team/v1/issues/{id}/metadata/{key}`` ``{value}``
@@ -82,6 +82,7 @@ from awb_cp.team.statuses import (
     effective_status,
     is_terminal,
 )
+from awb_cp.team.squads import leader_squad_for_issue
 
 #: 写任务时能给的字段（``origin_*`` 只给内部调用方：自动化、快速创建）
 ISSUE_FIELDS = (
@@ -1088,6 +1089,7 @@ def wake_waiting_issues(session: Session, ctx: TeamContext, done: tm.TeamIssue, 
         if emp is None or not can_invoke_employee(session, emp, actor_type=actor_type, actor_id=actor_id,
                                                   originator_user_id=originator):
             continue
+        squad = leader_squad_for_issue(session, issue, emp.user_id)
         ident = identifier(session, issue)
         note = (f"{done_ident} ({done.title}), which {ident} was blocked on, is now {status}. Check whether {ident} "
                 f"can continue: if it can, pick the work back up and move {ident} off `blocked`; if it is still "
@@ -1157,10 +1159,32 @@ def set_metadata(session: Session, ctx: TeamContext, issue_id: str, key: str, va
     return issue
 
 
+def can_delete_issue(session: Session, issue: tm.TeamIssue, *, actor_type: str, actor_id: str) -> bool:
+    """照 Multica requireIssueDeletion：空间 owner / admin 删任意任务；成员删自己建的，或自己名下数字员工建的；
+    数字员工只删自己建的。数字员工的「名下」按当前所有者算。"""
+    if actor_type == ACTOR_EMPLOYEE:
+        return issue.creator_type == ACTOR_EMPLOYEE and issue.creator_id == actor_id
+    if member_role(session, issue.space_id, actor_id) in (ROLE_OWNER, ROLE_ADMIN):
+        return True
+    if issue.creator_type == ACTOR_MEMBER:
+        return issue.creator_id == actor_id
+    if issue.creator_type == ACTOR_EMPLOYEE:
+        creator = session.get(tm.TeamEmployee, issue.creator_id)
+        return creator is not None and creator.owner_id == actor_id
+    return False
+
+
+def _forbid_delete(session: Session, issue: tm.TeamIssue, actor_type: str, actor_id: str) -> None:
+    if not can_delete_issue(session, issue, actor_type=actor_type, actor_id=actor_id):
+        raise TeamForbidden("issue deletion is restricted to its creator, the creating employee's owner, "
+                            "and team-space owners or admins", "team_issue_delete_forbidden")
+
+
 def delete_issue(session: Session, ctx: TeamContext, issue_id: str, *, actor_type: str, actor_id: str) -> None:
     """删任务连同评论、附件行、表情、标签关联、动态、订阅、置顶；子任务脱离父任务。
     先发 ``issue.deleted``，让第 6 项在任务还在时取消运行。"""
     issue = get_issue(session, issue_id)
+    _forbid_delete(session, issue, actor_type, actor_id)
     ctx.bus.emit(session, "issue.deleted", issue=issue, actor_type=actor_type, actor_id=actor_id)
     wake_waiting_issues(session, ctx, issue, actor_type=actor_type, actor_id=actor_id, deleted=True)
     comment_ids = select(tm.TeamComment.id).where(tm.TeamComment.issue_id == issue.id)
@@ -1316,6 +1340,9 @@ def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str 
     if str(params.get("working") or "").lower() in ("1", "true"):
         conds.append(I.id.in_(select(tm.TeamRun.issue_id).where(
             tm.TeamRun.space_id == space_id, tm.TeamRun.status == "running")))
+    if str(params.get("subscribed") or "").lower() in ("1", "true"):  # 订阅的我：退订的墓碑不算（照 inbox._active_subscribers）
+        conds.append(I.id.in_(select(tm.TeamSubscriber.issue_id).where(
+            tm.TeamSubscriber.user_id == user_id, tm.TeamSubscriber.unsubscribed_at.is_(None))))
     return conds
 
 
@@ -1337,6 +1364,7 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
     - ``metadata``：可重复，``key=value``，全部相等才命中（值按 JSON 解析，见 :func:`_metadata_filters`）
     - ``created_from`` / ``created_to`` / ``updated_from`` / ``updated_to``：``YYYY-MM-DD``（UTC 日期，含两端）
     - ``working=true``：只要有数字员工正在运行的（照 Multica：只算 running，排队 / 已派发不算）
+    - ``subscribed=true``：只要我订阅了的（按订阅表，退订的不算；需要 ``user_id``）
 
     排序 ``sort`` = position（默认，升序）| priority | created_at | updated_at | due_date | start_date | title | status
     | ``property:<属性 id>``（没填的排最后；select 按选项顺序），``direction`` = asc|desc；
@@ -1721,6 +1749,10 @@ def batch_update(
 def batch_delete(session: Session, ctx: TeamContext, space_id: str, issue_ids: Any, *, actor_type: str,
                  actor_id: str) -> int:
     ids = _batch_ids(issue_ids)
+    # 整批先验：有一条不许删就整批拒绝，不删其中任何一条（_batch_each 会把单条错误静默跳过，这里不能靠它）
+    for issue in (session.get(tm.TeamIssue, issue_id) for issue_id in ids):
+        if issue is not None and issue.space_id == space_id:
+            _forbid_delete(session, issue, actor_type, actor_id)
     return _batch_each(session, space_id, ids,
                        lambda issue_id: delete_issue(session, ctx, issue_id, actor_type=actor_type, actor_id=actor_id))
 
@@ -1898,7 +1930,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def list_issues(space_id: str, request: Request, user: dict = Depends(current_user)):
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            return ok(query_issues(session, space_id, request.query_params))
+            return ok(query_issues(session, space_id, request.query_params, user_id=user["id"]))
 
     @router.get("/v1/spaces/{space_id}/issues/facets")
     def issue_facets(space_id: str, request: Request, user: dict = Depends(current_user)):

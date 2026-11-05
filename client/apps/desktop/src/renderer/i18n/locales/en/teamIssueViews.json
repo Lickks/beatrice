@@ -117,6 +117,7 @@
     "last7Days": "Last 7 days",
     "clear": "Clear",
     "working": "Agents working",
+    "subscribed": "Subscribed by me",
     "clearOne": "Clear {{name}} filter",
     "active": "Active filters",
     "operator": "Match",
@@ -165,6 +166,7 @@
     "delete": "Delete",
     "deleteTitle": "Delete {{count}} issues?",
     "deleteDescription": "The {{count}} selected issues and their comments will be deleted. This cannot be undone.",
+    "deleteRestricted": "Some selected issues can't be deleted by you, so none will be deleted",
     "updated": "Updated {{count}} issues",
     "deleted": "Deleted {{count}} issues",
     "partial": "Updated {{updated}} of {{count}} issues"

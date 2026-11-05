@@ -252,6 +252,7 @@
     "delete": "이슈 삭제",
     "deleteTitle": "이 이슈를 삭제할까요?",
     "deleteDescription": "삭제하면 되돌릴 수 없습니다. 중지만 하려면 상태를 ‘취소됨’으로 변경하세요.",
+    "deleteRestricted": "작성자, 팀 스페이스 owner 또는 admin만 이 이슈를 삭제할 수 있습니다",
     "activity": "활동",
     "addSubIssueInline": "하위 이슈 추가",
     "deleted": "{{id}} 삭제됨",

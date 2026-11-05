@@ -252,6 +252,7 @@
     "delete": "删除任务",
     "deleteTitle": "删除这个任务？",
     "deleteDescription": "删除后无法恢复，只想停掉的话把状态改为「已取消」。",
+    "deleteRestricted": "只有创建者、团队空间的 owner 或 admin 能删除这个任务",
     "activity": "动态",
     "addSubIssueInline": "添加子任务",
     "deleted": "已删除 {{id}}",

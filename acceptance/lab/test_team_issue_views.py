@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from lab import Cp, Node
+from lab import Cp, Node, acc_name
 from test_team_employees import new_employee, space_with_employees
 from test_team_issues import must, new_issue, owner_id
 from test_team_spaces import listen, new_space, team
@@ -260,3 +260,23 @@ def test_saved_view_keeps_swimlane_order(me: Node) -> None:
         stale = team("PATCH", f"/issue-views/{view['id']}", me, {"expected_revision": view["revision"], "config": {"scope": "issues"}})
         assert stale.status == 409
         must(team("DELETE", f"/issue-views/{view['id']}", me))
+
+@pytest.mark.case("W-1043")
+def test_subscribed_by_me_filter_in_list_board_and_saved_view(me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    other = acct.login()
+    with new_space(me) as space:
+        sid = space["id"]
+        must(team("POST", f"/spaces/{sid}/members", me, {"user_id": acct.user_id, "role": "member"}))
+        a = new_issue(me, sid, title="acc-sub-a")
+        b = new_issue(me, sid, title="acc-sub-b")
+        must(team("POST", f"/issues/{a['id']}/subscribe", me, {}))
+        must(team("POST", f"/issues/{b['id']}/unsubscribe", me, {}))
+        assert ids(me, sid, "subscribed=true") == [a["id"]]
+        board = must(team("GET", f"/spaces/{sid}/issues?subscribed=true&group_by=status", me))
+        blob = repr(board)
+        assert a["id"] in blob and b["id"] not in blob
+        assert ids(other, sid, "subscribed=true") == []  # 别人的订阅不算我的
+        view = must(team("POST", f"/spaces/{sid}/issue-views", me, {
+            "name": acc_name("sub-view"), "config": {"scope": "issues", "filters": {"subscribed": True}}}))
+        assert view["config"]["filters"]["subscribed"] is True

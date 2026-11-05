@@ -246,6 +246,16 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     ].join(' '),
   },
   {
+    key: 'team-issues',
+    title: '团队任务筛选与保存的视图(Team 模式)',
+    oneLiner: '任务列表可以按"订阅的我"筛, 保存的视图数字员工也能读; 唤醒条件可以等另一个任务变为阻塞。',
+    detail: [
+      '入口: 团队空间的任务页, 筛选浮层里有"订阅的我"开关, 只看我订阅了的任务(退订的不算); 存成视图后这个筛选也跟着存。删除任务只有创建者、创建者名下数字员工的所有者、空间所有者 / 管理员能删, 其他人的删除入口置灰并说明原因。',
+      'agent 侧: beatrice_team 的 issue_list 有 subscribed 参数(按运行所有者的订阅); view_list / view_get / view_issues 读任务页保存的视图(只看得见所有者自己的和共享的), view_issues 按视图保存的筛选、排序、隐藏的状态列列出任务。',
+      '事件唤醒: 等另一个任务时可以选"进入待验收""阻塞"或"完成 / 结束"; 阻塞只认阻塞状态本身, 不认待验收。',
+    ].join(' '),
+  },
+  {
     key: 'auto-update',
     title: '客户端更新',
     oneLiner: '管理员在管理端"发版"页上传新版本, 客户端后台自动拉取, 不打断会话。',

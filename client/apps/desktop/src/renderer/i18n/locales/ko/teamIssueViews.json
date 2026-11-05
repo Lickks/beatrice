@@ -117,6 +117,7 @@
     "last7Days": "최근 7일",
     "clear": "지우기",
     "working": "작업 중인 에이전트",
+    "subscribed": "내가 구독 중",
     "clearOne": "{{name}} 필터 지우기",
     "active": "적용된 필터",
     "operator": "일치 방식",
@@ -164,6 +165,7 @@
     "delete": "삭제",
     "deleteTitle": "이슈 {{count}}개를 삭제할까요?",
     "deleteDescription": "선택한 이슈 {{count}}개와 해당 댓글이 삭제되며 되돌릴 수 없습니다.",
+    "deleteRestricted": "선택한 이슈 중 삭제할 수 없는 것이 있어 전부 삭제되지 않습니다",
     "updated": "이슈 {{count}}개를 업데이트했습니다",
     "deleted": "이슈 {{count}}개를 삭제했습니다",
     "partial": "{{count}}개 중 {{updated}}개 업데이트됨"

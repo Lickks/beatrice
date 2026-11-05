@@ -256,6 +256,7 @@
     "delete": "Delete issue",
     "deleteTitle": "Delete this issue?",
     "deleteDescription": "This cannot be undone. To just stop it, set the status to Cancelled.",
+    "deleteRestricted": "Only the creator, a team-space owner, or an admin can delete this issue",
     "activity": "Activity",
     "addSubIssueInline": "Add sub-issue",
     "deleted": "Deleted {{id}}",

@@ -94,6 +94,8 @@ export interface ViewFilters {
   date?: DateFilter | null;
   /** 「在工作」：只看有数字员工正在跑的任务（照 Multica agentRunningFilter，存进视图） */
   working?: boolean;
+  /** 只看我订阅了的任务（照 Multica 关系筛选 subscribed） */
+  subscribed?: boolean;
 }
 
 export interface ViewConfig {
@@ -241,6 +243,7 @@ export function configToFilters(c: ViewConfig): IssueFilters {
     project_status: f.project_status,
     label: f.label,
     property: f.property,
+    subscribed: f.subscribed || undefined,
     ...(date?.from ? { [`${date.field}_from`]: date.from } : {}),
     ...(date?.to ? { [`${date.field}_to`]: date.to } : {}),
     assignee_types:
@@ -260,6 +263,7 @@ export type FilterDimension =
   | 'project_status'
   | 'label'
   | 'date'
+  | 'subscribed'
   | `property:${string}`;
 
 /** 有值的筛选维度（筛选条一维一个 chip）。 */
@@ -271,6 +275,7 @@ export function activeDimensions(f: ViewFilters): FilterDimension[] {
   for (const [id, values] of Object.entries(f.property ?? {}))
     if (values.length) out.push(`property:${id}`);
   if (f.date && (f.date.from || f.date.to)) out.push('date');
+  if (f.subscribed) out.push('subscribed');
   return out;
 }
 
@@ -281,6 +286,7 @@ export function clearDimension(f: ViewFilters, dim: FilterDimension): ViewFilter
     return { ...f, property };
   }
   if (dim === 'date') return { ...f, date: null };
+  if (dim === 'subscribed') return { ...f, subscribed: false };
   return { ...f, [dim]: [] };
 }
 
