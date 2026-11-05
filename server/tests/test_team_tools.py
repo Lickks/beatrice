@@ -393,3 +393,7 @@ def test_saved_view_tools_follow_the_view_and_the_caller_sees_only_their_views()
     sub_view = h.post(f"/team/v1/spaces/{e.space}/issue-views", headers=e.alice["headers"], json={
         "name": "Subscribed", "config": {"scope": "issues", "filters": {"subscribed": True}}}).json()["result"]
     assert [i["id"] for i in e.ok(token, "view_issues", {"view": sub_view["id"]})["issues"]] == [b["id"]]
+    # 「在工作」存进视图后服务端也执行：只列有数字员工正在跑的（发工具令牌的这次运行在 a 上）
+    working_view = h.post(f"/team/v1/spaces/{e.space}/issue-views", headers=e.alice["headers"], json={
+        "name": "Working", "config": {"scope": "issues", "filters": {"working": True}}}).json()["result"]
+    assert [i["id"] for i in e.ok(token, "view_issues", {"view": working_view["id"]})["issues"]] == [a["id"]]
