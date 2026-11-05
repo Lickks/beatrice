@@ -39,11 +39,11 @@ export const LIST_ROW_AVATAR_SLOT = 'relative flex size-8 shrink-0 items-center 
  * 叠在头像外一圈（对话列表、对话历史）；减弱动态时只停不转。
  */
 export const LIST_ROW_WORKING_RING =
-  'pointer-events-none absolute -inset-1 rounded-full border-2 border-transparent border-r-[var(--card-status-done)] border-t-[var(--card-status-done)] motion-safe:animate-spin [animation-duration:1.4s]';
+  'pointer-events-none absolute -inset-1 rounded-full border-2 border-transparent border-r-[var(--card-status-done)] border-t-[var(--card-status-done)] motion-safe:animate-[spin_1.4s_linear_infinite]';
 
 /** 同一个记号的行内小号（收件箱时间旁的「正在工作」） */
 export const LIST_ROW_WORKING_RING_INLINE =
-  'inline-block size-2.5 shrink-0 rounded-full border-[1.5px] border-transparent border-r-[var(--card-status-done)] border-t-[var(--card-status-done)] motion-safe:animate-spin [animation-duration:1.4s]';
+  'inline-block size-2.5 shrink-0 rounded-full border-2 border-transparent border-r-[var(--card-status-done)] border-t-[var(--card-status-done)] motion-safe:animate-[spin_1.4s_linear_infinite]';
 
 /** 标题字重：未读 600，已读 500；颜色都用正文色 */
 export function listRowTitleWeight(unread: boolean): string {
