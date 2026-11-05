@@ -69,4 +69,3 @@ export function formatToolResultCompactionBytes(bytes: number): string {
     unit += 1;
   }
 }
-

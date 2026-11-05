@@ -42,4 +42,3 @@ describe('tool result compaction marker', () => {
     expect(formatToolResultCompactionBytes(1024 * 1024 * 1023.6)).toBe('1023.6 MB');
   });
 });
-
