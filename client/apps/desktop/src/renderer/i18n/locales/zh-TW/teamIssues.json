@@ -133,7 +133,9 @@
     "empty": "還沒有任務",
     "noMatch": "沒有符合篩選條件的任務",
     "count": "共 {{count}} 條",
-    "emptyDescription": "任務是交給成員或數位員工的一件具體工作。派給數位員工，它就會開始處理。"
+    "emptyDescription": "任務是交給成員或數位員工的一件具體工作。派給數位員工，它就會開始處理。",
+    "breakDownWithChat": "用對話拆解需求",
+    "breakDownPrompt": "我想完成下面這件事。先問清楚你需要了解的，然後在這個團隊空間裡把它拆成任務："
   },
   "sort": {
     "label": "排序",

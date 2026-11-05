@@ -100,18 +100,23 @@ export function MarkDuplicateDialog(props: {
   onPick: (original: TeamIssue) => void;
 }) {
   const { t } = useTranslation('teamIssues');
-  return <IssuePickDialog {...props} title={t('relations.markDuplicate')} />;
+  const { issue, ...rest } = props;
+  return <IssuePickDialog {...rest} spaceId={issue.space_id} excludeIds={[issue.id]} title={t('relations.markDuplicate')} />;
 }
 
-/** 选另一个任务的弹窗（标为重复、设置父任务、添加子任务共用）：按编号或标题搜本空间的任务，不列本任务。 */
+/** 选一个任务的弹窗（标为重复、设置父任务、添加子任务、项目里添加已有任务共用）：按编号或标题搜本空间的任务，`excludeIds` 和 `hide` 命中的不列。 */
 export function IssuePickDialog({
-  issue,
+  spaceId,
+  excludeIds,
+  hide,
   open,
   onOpenChange,
   onPick,
   title,
 }: {
-  issue: TeamIssue;
+  spaceId: string;
+  excludeIds: string[];
+  hide?: (issue: TeamIssue) => boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onPick: (picked: TeamIssue) => void;
@@ -129,8 +134,9 @@ export function IssuePickDialog({
           <Dialog.Title className="mb-2 text-sm font-medium">{title}</Dialog.Title>
           {open && (
             <IssueSearchList
-              spaceId={issue.space_id}
-              excludeIds={[issue.id]}
+              spaceId={spaceId}
+              excludeIds={excludeIds}
+              hide={hide}
               onPick={(o) => {
                 onOpenChange(false);
                 onPick(o);

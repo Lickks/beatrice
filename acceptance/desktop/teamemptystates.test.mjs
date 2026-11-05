@@ -1,4 +1,5 @@
-// Team · 空状态统一（桌面）：D-2068 首次空的标题不带句号、标题下一句说明；D-2069 筛选 / 搜索无结果只给清除按钮、不给新建。
+// Team · 空状态统一（桌面）：D-2068 首次空的标题不带句号、标题下一句说明；D-2069 筛选 / 搜索无结果只给清除按钮、不给新建；
+// D-2086 任务页空态「用对话拆解需求」；D-2087 空项目「添加已有任务」（照 Multica #9843）。
 // 团队空间、任务、项目、数字员工、Skill 经控制面 /team/v1 对外接口准备，收尾删团队空间，数字员工的 AI 账号一并清掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -37,6 +38,15 @@ async function createEmployee(space) {
   });
   aiUsers.push(emp.username);
   return emp;
+}
+
+async function until(pred, label, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await pred()) return;
+    await page.waitForTimeout(250);
+  }
+  assert.fail(label);
 }
 
 const chooseMode = async (name) => {
@@ -139,4 +149,32 @@ test(acc.case('D-2069', '任务、项目、数字员工、Skills 的列表里输
   await noCreateIn('没有匹配的 Skill', 'Skills');
   await press(page.getByRole('button', { name: '清除搜索', exact: true }));
   await seen(page.getByText(skill.name, { exact: false }), '清除搜索后 Skill 没回来');
+});
+
+test(acc.case('D-2086', '空团队空间的任务页（列表）空态有「用对话拆解需求」，点了进对话页，新对话输入框里先写着「我想完成下面这件事…拆成任务：」'), async () => {
+  const space = await createSpace();
+  await createEmployee(space);
+  await go(page, `#/team/${space.id}/issues`);
+  await chooseMode('列表');
+  await press(page.getByRole('button', { name: '用对话拆解需求', exact: true }));
+  await until(async () => (await page.evaluate(() => location.hash)).includes(`/team/${space.id}/chat`), '没有进到对话页');
+  const input = page.getByRole('textbox', { name: '消息', exact: true });
+  await until(async () => ((await input.textContent()) ?? '').startsWith('我想完成下面这件事'), '新对话输入框里没有拆解需求的开头');
+  assert.match((await input.textContent()) ?? '', /拆成任务：/);
+});
+
+test(acc.case('D-2087', '空项目（列表）空态有「新建任务」和「添加已有任务」；点「添加已有任务」搜到项目外的一条 acc- 任务，点它 → 任务归进这个项目'), async () => {
+  const space = await createSpace();
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  const outside = await api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('outside') } });
+  await go(page, `#/team/${space.id}/projects/${project.id}`);
+  await chooseMode('列表');
+  await seen(page.getByRole('heading', { name: '这个项目还没有任务', exact: true }), '空项目的空态标题不对');
+  await seen(page.getByRole('button', { name: '新建任务', exact: true }).last(), '空项目空态里没有「新建任务」');
+  await press(page.getByRole('button', { name: '添加已有任务', exact: true }));
+  const dialog = page.getByRole('dialog', { name: '添加已有任务' });
+  await dialog.waitFor();
+  await dialog.getByRole('textbox').fill(outside.title);
+  await press(dialog.getByRole('option', { name: new RegExp(outside.title) }));
+  await until(async () => (await api('GET', `/team/v1/issues/${outside.id}`)).project_id === project.id, '选中的任务没有归进这个项目');
 });

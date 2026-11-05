@@ -9,7 +9,7 @@
  * 项目数据没回来前画标题 + 正文 + 属性栏骨架；请求失败（不是 404）是红字 + 「重试」，404 才写「未找到该项目」。
  */
 import { useQuery } from '@tanstack/react-query';
-import { AlertCircle, Pin } from 'lucide-react';
+import { AlertCircle, ListTodo, Pin, Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -25,6 +25,8 @@ import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
 import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { TeamTip } from '../components/TeamTip';
+import { EmptyState } from '../inbox/EmptyState';
+import { IssuePickDialog } from '../issues/detail/DuplicatesSection';
 import { ProjectGoals } from '../goals/ProjectGoals';
 import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
 import { IssuesView } from '../issues/IssuesView';
@@ -209,6 +211,7 @@ function FailedIssues({
 
 export function ProjectDetailPage() {
   const { t } = useTranslation('teamProjects');
+  const ti = useTranslation('teamIssues').t;
   const spaceId = useTeamSpaceId();
   const projectId = useParams<{ projectId: string }>().projectId ?? '';
   const navigate = useNavigate();
@@ -239,6 +242,18 @@ export function ProjectDetailPage() {
   }, [spaceId, projectId]);
   const [creating, setCreating] = useState<Partial<IssueDraft> | null>(null);
   const [created, setCreated] = useState<string | null>(null);
+  /** 空项目「添加已有任务」的选任务弹窗（照 Multica #9843 add-project-issue）：选中就把它的项目改成这个 */
+  const [adding, setAdding] = useState(false);
+  const addExisting = async (issue: { id: string }) => {
+    try {
+      await teamApi.patch(`/team/v1/issues/${encodeURIComponent(issue.id)}`, { project_id: projectId });
+      toast.success(t('detail.issueAdded'));
+      setCreated(issue.id);
+      reload();
+    } catch (e) {
+      toast.error(decodeTeamError(e).message);
+    }
+  };
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const fixed = useMemo(() => ({ project: [projectId] }), [projectId]);
   const projectFailed = useMemo(() => issues.flatMap((i) => failedRuns.get(i.id) ?? []), [issues, failedRuns]);
@@ -457,10 +472,37 @@ export function ProjectDetailPage() {
               defaultMode="board"
               onCreate={(defaults) => setCreating(defaults as Partial<IssueDraft>)}
               highlightId={created}
+              empty={
+                <EmptyState
+                  icon={ListTodo}
+                  title={t('detail.issuesEmpty')}
+                  hint={t('detail.issuesEmptyHint')}
+                  action={
+                    <>
+                      <Button variant="cta" size="sm" compact onClick={() => setCreating({})}>
+                        <Plus className="h-3.5 w-3.5" />
+                        {ti('create.button')}
+                      </Button>
+                      <Button variant="secondary" size="sm" compact onClick={() => setAdding(true)}>
+                        {t('detail.addExistingIssue')}
+                      </Button>
+                    </>
+                  }
+                />
+              }
             />
           </div>
         </div>
       </TeamPage>
+      <IssuePickDialog
+        spaceId={spaceId}
+        excludeIds={[]}
+        hide={(i) => i.project_id === projectId}
+        open={adding}
+        onOpenChange={setAdding}
+        title={t('detail.addExistingIssue')}
+        onPick={(i) => void addExisting(i)}
+      />
       <CreateIssueDialog
         spaceId={spaceId}
         open={creating !== null}

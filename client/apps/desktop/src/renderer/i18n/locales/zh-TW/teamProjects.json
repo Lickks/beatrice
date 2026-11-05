@@ -64,6 +64,10 @@
     "deleteProject": "刪除專案"
   },
   "detail": {
+    "issuesEmpty": "這個專案還沒有任務",
+    "issuesEmptyHint": "新建一個，或把已有任務移進來。",
+    "addExistingIssue": "加入已有任務",
+    "issueAdded": "已加入專案",
     "properties": "屬性",
     "descriptionPlaceholder": "寫點專案背景、目標、約定……",
     "descriptionSaveFailed": "描述沒存上：{{error}}",

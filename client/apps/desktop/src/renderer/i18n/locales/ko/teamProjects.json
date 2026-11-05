@@ -64,6 +64,10 @@
     "deleteProject": "프로젝트 삭제"
   },
   "detail": {
+    "issuesEmpty": "이 프로젝트에는 아직 작업이 없습니다",
+    "issuesEmptyHint": "새로 만들거나 기존 작업을 옮겨 오세요.",
+    "addExistingIssue": "기존 작업 추가",
+    "issueAdded": "프로젝트에 추가했습니다",
     "properties": "속성",
     "descriptionPlaceholder": "프로젝트 배경, 목표, 규칙을 적어 보세요…",
     "descriptionSaveFailed": "설명을 저장하지 못했습니다: {{error}}",

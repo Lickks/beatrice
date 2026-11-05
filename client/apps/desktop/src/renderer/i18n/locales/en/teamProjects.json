@@ -64,6 +64,10 @@
     "deleteProject": "Delete project"
   },
   "detail": {
+    "issuesEmpty": "No tasks in this project yet",
+    "issuesEmptyHint": "Create one, or move an existing task in.",
+    "addExistingIssue": "Add existing task",
+    "issueAdded": "Added to the project",
     "properties": "Properties",
     "descriptionPlaceholder": "Write the project background, goals and conventions…",
     "descriptionSaveFailed": "Description not saved: {{error}}",

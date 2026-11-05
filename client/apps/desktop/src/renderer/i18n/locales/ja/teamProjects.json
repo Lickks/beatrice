@@ -64,6 +64,10 @@
     "deleteProject": "プロジェクトを削除"
   },
   "detail": {
+    "issuesEmpty": "このプロジェクトにはまだタスクがありません",
+    "issuesEmptyHint": "新しく作成するか、既存のタスクを移しましょう。",
+    "addExistingIssue": "既存のタスクを追加",
+    "issueAdded": "プロジェクトに追加しました",
     "properties": "プロパティ",
     "descriptionPlaceholder": "プロジェクトの背景、目標、取り決めを書く…",
     "descriptionSaveFailed": "説明を保存できませんでした：{{error}}",

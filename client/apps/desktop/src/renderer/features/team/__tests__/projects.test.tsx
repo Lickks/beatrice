@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -33,7 +34,7 @@ const issuesViewProps = vi.hoisted(() => ({ current: null as null | Record<strin
 vi.mock('../issues/IssuesView', () => ({
   IssuesView: (props: Record<string, unknown>) => {
     issuesViewProps.current = props;
-    return <div data-testid="issues-view" />;
+    return <div data-testid="issues-view">{props.empty as ReactNode}</div>;
   },
 }));
 vi.mock('../issues/CreateIssueDialog', () => ({
@@ -414,6 +415,24 @@ describe('ProjectDetailPage', () => {
     expect(screen.queryByText('DRC')).toBeNull();
     fireEvent.click(screen.getByText('RTL'));
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/issues/i1');
+  });
+
+  it('an empty project offers 「添加已有任务」: pick an issue from elsewhere and it moves into this project (照 Multica #9843)', async () => {
+    respond('member', {
+      '/team/v1/spaces/s1/issues?sort=updated_at&direction=desc&limit=20': {
+        issues: [
+          { id: 'x1', identifier: 'S-9', title: 'Elsewhere', status: 'todo', status_category: 'unstarted', project_id: null },
+          { id: 'x2', identifier: 'S-8', title: 'Already here', status: 'todo', status_category: 'unstarted', project_id: 'p1' },
+        ],
+      },
+    });
+    api.patch.mockResolvedValue({});
+    renderAt('/team/s1/projects/p1');
+    fireEvent.click(await screen.findByRole('button', { name: 'detail.addExistingIssue' }));
+    // 已在这个项目里的不列
+    fireEvent.click(await screen.findByRole('option', { name: /Elsewhere/ }));
+    expect(screen.queryByRole('option', { name: /Already here/ })).toBeNull();
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/x1', { project_id: 'p1' }));
   });
 
   it('new issue from a board column is filed in this project', async () => {

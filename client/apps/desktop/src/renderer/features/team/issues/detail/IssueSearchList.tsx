@@ -1,4 +1,4 @@
-/** 「标为重复」选原任务：按编号或标题搜本空间的任务；本身是重复的任务不能当原任务，不列出（照 Multica）。 */
+/** 选任务（标为重复、父子任务、唤醒条件、项目里添加已有任务）：按编号或标题搜本空间的任务；本身是重复的任务不列出（照 Multica），`hide` 命中的也不列。 */
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -10,10 +10,12 @@ import type { TeamIssue } from '../types';
 export function IssueSearchList({
   spaceId,
   excludeIds,
+  hide,
   onPick,
 }: {
   spaceId: string;
   excludeIds: string[];
+  hide?: (issue: TeamIssue) => boolean;
   onPick: (issue: TeamIssue) => void;
 }) {
   const { t } = useTranslation('teamIssues');
@@ -37,7 +39,7 @@ export function IssueSearchList({
     };
   }, [spaceId, query]);
 
-  const shown = issues.filter((i) => !excludeIds.includes(i.id) && !i.duplicate_of);
+  const shown = issues.filter((i) => !excludeIds.includes(i.id) && !i.duplicate_of && !hide?.(i));
   return (
     <div>
       <input

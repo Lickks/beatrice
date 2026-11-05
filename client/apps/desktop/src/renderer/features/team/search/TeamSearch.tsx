@@ -36,7 +36,7 @@ import { foldAllThreads, unfoldAllThreads } from '../issues/detail/threadFold';
 import { StatusIcon } from '../issues/icons';
 import type { StatusCategory } from '../issues/types';
 import { ActorFace } from '../avatar/ActorAvatar';
-import { commentDrafts, draftKeys } from '../comments/drafts';
+import { prefillNewChat } from '../chat/newChatDraft';
 import { teamPath } from '../nav';
 import { NAV_ROW_CLASS, UnreadBadge } from '../NavBits';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
@@ -372,10 +372,7 @@ export function TeamSearch({
     /** 问数字员工：在「对话」的新对话草稿里先写上任务的编号和标题（没发出的字接在后面），再进对话页。
      *  不走浮动对话：它接着上次的对话，这里没法让它开一段新的。 */
     function askAboutIssue(i: RecentIssue) {
-      const lead = `${i.identifier} ${i.title}`;
-      const key = draftKeys.chat(spaceId, 'new');
-      const rest = commentDrafts.get(key).content;
-      commentDrafts.setContent(key, !rest.trim() ? `${lead}\n\n` : rest.startsWith(lead) ? rest : `${lead}\n\n${rest}`);
+      prefillNewChat(spaceId, `${i.identifier} ${i.title}`);
       navigate(chatPath);
     }
     const typeHint = (type: RecentItem['type']) => <TypeHint>{t(`search.types.${type}`)}</TypeHint>;

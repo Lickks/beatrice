@@ -163,7 +163,8 @@ export function IssueActionsMenu({
       )}
       {pending?.kind === 'parent' && (
         <IssuePickDialog
-          issue={issue}
+          spaceId={issue.space_id}
+          excludeIds={[issue.id]}
           open
           onOpenChange={(open) => !open && close()}
           title={t('menu.setParent')}
@@ -172,7 +173,8 @@ export function IssueActionsMenu({
       )}
       {pending?.kind === 'child' && (
         <IssuePickDialog
-          issue={issue}
+          spaceId={issue.space_id}
+          excludeIds={[issue.id]}
           open
           onOpenChange={(open) => !open && close()}
           title={t('menu.addSubIssue')}
