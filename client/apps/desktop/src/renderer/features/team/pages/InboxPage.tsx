@@ -82,6 +82,7 @@ import type { StatusCategory } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { useListColumnWidth } from '../useListColumnWidth';
 import { useTeamShortcut } from '../useTeamShortcut';
+import { LIST_ROW_AVATAR_SIZE, LIST_ROW_BASE, LIST_ROW_TITLE, LIST_ROW_TWO_LINE, listRowState } from '../components/listRow';
 
 type T = (key: string, opts?: Record<string, unknown>) => string;
 /** 状态 key → 状态库里的显示名（和任务详情、我的任务同一个叫法） */
@@ -280,19 +281,13 @@ function InboxRow({
         }
       }}
       onContextMenu={onContextMenu}
-      className={cn(
-        // 行高固定 h-14、圆角和字号同对话列表（照 Multica）
-        'group flex h-14 w-full cursor-default select-none items-center gap-2.5 rounded-md px-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring',
-        selected
-          ? 'bg-[var(--surface-chip)] shadow-[inset_0_0_0_1px_var(--border-default)]'
-          : 'hover:bg-[var(--surface-hover)]',
-      )}
+      className={cn('group cursor-default select-none text-left', LIST_ROW_BASE, LIST_ROW_TWO_LINE, listRowState(selected))}
     >
-      <ActorAvatar type={item.actor_type} id={item.actor_id} name={item.actor_name} size="lg" hoverCard />
+      <ActorAvatar type={item.actor_type} id={item.actor_id} name={item.actor_name} size={LIST_ROW_AVATAR_SIZE} hoverCard />
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className={cn('truncate text-sm', unread ? 'font-medium' : !selected && 'text-muted-foreground')}>{title}</span>
+            <span className={cn('truncate', LIST_ROW_TITLE, unread ? 'font-medium' : !selected && 'text-muted-foreground')}>{title}</span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
             <DropdownMenu>

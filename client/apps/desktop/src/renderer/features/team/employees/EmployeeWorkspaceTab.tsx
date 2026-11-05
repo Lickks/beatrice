@@ -45,6 +45,7 @@ import { DEFAULT_TERMINAL_STATE, type TerminalState } from '../../workspace-term
 import { decodeTeamError, teamApi } from '../api';
 import { LoadFailed } from '../components/LoadStates';
 import type { TeamEmployee } from './types';
+import { LIST_ROW_BASE, LIST_ROW_META, LIST_ROW_TITLE, LIST_ROW_TWO_LINE, listRowState } from '../components/listRow';
 
 type Side = 'remote' | 'scratch';
 type GroupId = 'project' | 'host' | 'task' | 'other';
@@ -309,17 +310,14 @@ function RowButton({
       aria-selected={active}
       {...data}
       onClick={onSelect}
-      className={cn(
-        'flex w-full items-start gap-2 px-3 py-2 text-left text-13 hover:bg-[var(--surface-hover)]',
-        active && 'bg-[var(--surface-chip)]',
-      )}
+      className={cn('cursor-pointer text-left', LIST_ROW_BASE, LIST_ROW_TWO_LINE, listRowState(active))}
     >
-      <Icon size={14} className="mt-0.5 shrink-0 text-[var(--text-secondary)]" aria-hidden />
+      <Icon size={14} className="shrink-0 text-[var(--text-secondary)]" aria-hidden />
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-[var(--text-primary)]" title={title}>
+        <span className={cn(LIST_ROW_TITLE, 'truncate text-[var(--text-primary)]')} title={title}>
           {title}
         </span>
-        <span className={cn('truncate text-11', warn ? 'text-[var(--warning-fg)]' : 'text-[var(--text-tertiary)]')} title={detail}>
+        <span className={cn(LIST_ROW_META, 'truncate', warn ? 'text-[var(--warning-fg)]' : 'text-[var(--text-tertiary)]')} title={detail}>
           {detail}
         </span>
       </span>

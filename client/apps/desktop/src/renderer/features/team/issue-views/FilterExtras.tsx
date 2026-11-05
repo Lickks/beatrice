@@ -30,6 +30,7 @@ import {
   type FilterDimension,
   type ViewFilters,
 } from './viewConfig';
+import { LIST_ROW_BASE, LIST_ROW_TITLE, listRowState } from '../components/listRow';
 
 export const NO_VALUE = '__none__';
 
@@ -501,7 +502,7 @@ export function RunsChip({
       {rows}
     </section>
   );
-  const ROW = 'flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-[var(--surface-hover)]';
+  const ROW = cn(LIST_ROW_BASE, listRowState(false), 'py-1.5 text-left', LIST_ROW_TITLE);
   const elapsed = (at: string | null) => {
     const start = Date.parse(at ?? '');
     return Number.isNaN(start) ? '' : formatSessionDuration(Math.max(0, Date.now() - start), tc);

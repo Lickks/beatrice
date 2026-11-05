@@ -26,6 +26,7 @@ import { ACTIVE_RUN_STATUSES } from '../issues/types';
 import { teamPath } from '../nav';
 import { fmtTokens, totalTokens } from '../usage/model';
 import { employeeApi, type EmployeeRun } from './types';
+import { listRowState } from '../components/listRow';
 
 /** 概览「最近完成」最多列几条，更多去「运行」页签 */
 const RECENT_LIMIT = 8;
@@ -182,7 +183,7 @@ function RunListRow({
   const fmt = useRunFormat(isActive(run));
   const title = runTitle(run, t);
   return (
-    <li className="group flex items-center gap-2 px-4 hover:bg-[var(--surface-hover)]" data-run-id={run.id}>
+    <li className={cn('group flex items-center gap-2 rounded-md px-4', listRowState(false))} data-run-id={run.id}>
       <button
         type="button"
         onClick={() => onOpen(run)}

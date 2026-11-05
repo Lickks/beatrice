@@ -18,6 +18,7 @@ import { ActorFace } from '../avatar/ActorAvatar';
 import { RenameInput } from './ChatMenu';
 import { ConfirmRow, RowIcon } from './ChatThreadList';
 import { chatApi, formatChatTime, groupChats, type TeamChat } from './model';
+import { LIST_ROW_AVATAR_SIZE, LIST_ROW_BASE, LIST_ROW_TITLE, LIST_ROW_TWO_LINE, listRowState } from '../components/listRow';
 
 export function ChatHistoryMenu({
   chats,
@@ -69,10 +70,7 @@ export function ChatHistoryMenu({
         tabIndex={0}
         data-chat-history-row={chat.id}
         aria-current={chat.id === activeId ? 'true' : undefined}
-        className={cn(
-          'group relative flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-sm',
-          chat.id === activeId ? 'bg-[var(--surface-chip)]' : 'hover:bg-[var(--surface-hover)]',
-        )}
+        className={cn('group relative cursor-pointer', LIST_ROW_TITLE, LIST_ROW_BASE, LIST_ROW_TWO_LINE, listRowState(chat.id === activeId))}
         onClick={() => {
           setOpen(false);
           onSelect(chat);
@@ -83,7 +81,7 @@ export function ChatHistoryMenu({
           onSelect(chat);
         }}
       >
-        <ActorFace type="employee" id={chat.employee_id} name={chat.employee_name} size="sm" />
+        <ActorFace type="employee" id={chat.employee_id} name={chat.employee_name} size={LIST_ROW_AVATAR_SIZE} />
         {stopping ? (
           <ConfirmRow
             data-chat-stop-confirm

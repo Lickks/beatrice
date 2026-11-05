@@ -42,6 +42,7 @@ import { ChatActionsMenu, RenameInput } from './ChatMenu';
 import { chatApi, formatChatTime, groupChats, MAX_PINNED_EMPLOYEES, toPreview, type ChatPinnedEmployee, type TeamChat } from './model';
 import { usableEmployees } from './useChatData';
 import { TeamTip } from '../components/TeamTip';
+import { LIST_ROW_AVATAR_SIZE, LIST_ROW_BASE, LIST_ROW_TWO_LINE, listRowState } from '../components/listRow';
 
 /** 行内确认条（照 Multica ConfirmRow）：替换预览那一行，不遮挡别的行；停止和删除共用 */
 export function ConfirmRow({
@@ -378,11 +379,12 @@ export function ChatThreadList({
         data-chat-id={chat.id}
         aria-current={chat.id === activeId ? 'true' : undefined}
         className={cn(
-          // 行高固定 h-14，和收件箱行一致（照 Multica，防止悬停操作和确认条让列表跳动）
-          'group relative flex h-14 cursor-pointer items-center gap-2.5 rounded-md px-2',
-          chat.id === activeId
-            ? 'bg-[var(--surface-chip)] shadow-[inset_0_0_0_1px_var(--border-default)]'
-            : 'hover:bg-[var(--surface-hover)] has-[[aria-expanded=true]]:bg-[var(--surface-hover)]',
+          'group relative cursor-pointer',
+          LIST_ROW_BASE,
+          LIST_ROW_TWO_LINE,
+          listRowState(chat.id === activeId),
+          // 「…」菜单打开时行保持悬停底色
+          chat.id !== activeId && 'has-[[aria-expanded=true]]:bg-[var(--surface-hover)]',
         )}
         onClick={() => onSelect(chat)}
         onKeyDown={(e) => e.target === e.currentTarget && e.key === 'Enter' && onSelect(chat)}
@@ -391,7 +393,7 @@ export function ChatThreadList({
           ctx.onContextMenu(e);
         }}
       >
-        <EmployeeHoverCard employeeId={chat.employee_id}><ActorFace type="employee" id={chat.employee_id} name={chat.employee_name} size="lg" /></EmployeeHoverCard>
+        <EmployeeHoverCard employeeId={chat.employee_id}><ActorFace type="employee" id={chat.employee_id} name={chat.employee_name} size={LIST_ROW_AVATAR_SIZE} /></EmployeeHoverCard>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             {renaming === chat.id ? (

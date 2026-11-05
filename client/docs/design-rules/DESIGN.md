@@ -336,6 +336,17 @@ card/container
   hover     --surface-hover       #e5e5e5 / #3c3c3a
 ```
 
+### Team 列表行
+
+Team 模式里「一行一个对象、可选中或可悬停」的列表行，外壳和字号统一取自 [listRow.ts](../../apps/desktop/src/renderer/features/team/components/listRow.ts)，照 Multica 的对话列表行。
+
+- **两行式行**（标题加第二行：收件箱、对话列表、对话历史、员工工作区）固定 `h-14`（56px），圆角 `md`，横向内边距 `px-2`，行内间距 `gap-2.5`，头像 `lg`。
+- 标题 14px（`text-sm`，即 Multica 的 `text-body`），第二行 12px（`text-12`）。
+- 选中：`--surface-chip` 底色加 1px `--border-default` 内描边；未选中：悬停时 `--surface-hover`。
+- **多行或带进度条的行**（运行列表、拉取请求、Issue 弹层里的运行）只共用圆角、选中色和悬停色，高度和内边距按内容自定。
+- 侧栏导航（`NavBits.tsx`）是侧栏专属的反相胶囊，不属于列表行规格。
+- 改规格时两处一起改：`listRow.ts` 和本节。`__tests__/listRowContract.test.ts` 检查各行是否引用了共享规格。
+
 ### Desktop settings rows
 
 Desktop Settings sections put the 16px/500 section title outside the card. A card groups related settings as rows: label (13px/500) and hint (12px) on the left, the control on the right, `px-4 py-4` per row, and an inset divider between visible rows only. Related switches share one card instead of one card each; a row that opens a sub-page uses the same row with a trailing chevron. Use the shared classes in [settingsRowClasses.ts](../../apps/desktop/src/renderer/components/settings/settingsRowClasses.ts). Settings → Appearance follows this throughout; other Settings pages still contain 20px single-row cards and are not declared migrated.

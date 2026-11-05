@@ -29,6 +29,7 @@ import { issueDetailKeys, issuePullRequestsOptions } from '../query/issueDetail'
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { useSpace } from '../spaces/useSpace';
 import type { AutoComplete, CiState, IssuePullRequests, PullRequestState, TeamPullRequest } from './types';
+import { listRowState } from '../components/listRow';
 
 const STATE_CLASS: Record<PullRequestState, string> = {
   open: 'bg-[var(--surface-chip)] text-[var(--text-primary)]',
@@ -148,7 +149,7 @@ function PullRequestRow({
 }) {
   const { t } = useTranslation('teamVcs');
   return (
-    <li className="group relative -mx-2 rounded-md px-2 py-1 transition-colors hover:bg-[var(--surface-hover)]" data-testid="pr-row">
+    <li className={cn('group relative -mx-2 rounded-md px-2 py-1 transition-colors', listRowState(false))} data-testid="pr-row">
       <button type="button" className="block w-full min-w-0 pr-6 text-left" title={`${pr.repo}!${pr.number}`} onClick={() => openExternal(pr.html_url)}>
         <div className="truncate text-xs text-[var(--text-secondary)] group-hover:text-[var(--text-primary)]">{pr.title}</div>
         <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--text-tertiary)]">
