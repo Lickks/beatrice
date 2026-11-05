@@ -91,6 +91,8 @@ export interface CommentEditorHandle {
   /** 插入一段 Markdown 并聚焦，光标落到它后面：`cursor` 放在上次的光标处（没聚焦过就接在末尾），`end` 接在末尾 */
   insertMarkdown(markdown: string, at: 'cursor' | 'end'): void;
   focus(): void;
+  /** 收起光标：页面快捷键不再被编辑器吞掉（发完评论 / 回复后用） */
+  blur(): void;
   /** 在光标处放上传好的文件：图片嵌进正文原位，其余文件是光标所在段落后面的一张文件卡片（见 richNodes） */
   insertAttachment(blob: { id: string; filename: string; content_type: string }): void;
   /** 点回形针 / 拖到输入框外圈的文件：和粘贴、拖进正文一个效果，在光标处放上传占位并上传；编辑器没聚焦过就接在末尾（需要 `lists` + `onUploadFile`） */
@@ -190,7 +192,9 @@ function triggerAt(view: EditorView): ComposerTrigger | null {
 }
 
 const LIST_LINE = /^\s*([-+*]|\d+[.)])\s/;
-const FENCE_LINE = /^ {0,3}(```|~~~|\$\$\s*$)/;
+/** 代码围栏行：3 个以上的 ` 或 ~，后面是信息串（开）或只剩空白（闭）；CommonMark：闭围栏同字符且不短于开围栏 */
+const FENCE_RUN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const MATH_FENCE = /^ {0,3}\$\$\s*$/;
 const TABLE_LINE = /^\s*\|/;
 const QUOTE_LINE = /^\s*>/;
 /** 粘贴的纯文本里有 Markdown 结构（列表、围栏、行内代码、标题、引用、加粗、链接、图片、表格）时按 Markdown 插入 */
@@ -203,10 +207,22 @@ const MARKDOWN_HINT = /^\s*([-+*]|\d+[.)])\s|^ {0,3}(```|~~~)|`[^`\n]+`|^#{1,6}\
 export function paragraphize(text: string): string {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const out: string[] = [];
-  let fenced = false;
+  /** 当前代码围栏的开围栏（如 ````）；内层的 ``` 行不结束外层的四反引号围栏 */
+  let code: string | null = null;
+  let math = false;
   lines.forEach((line, i) => {
     out.push(line);
-    if (FENCE_LINE.test(line)) fenced = !fenced;
+    const run = FENCE_RUN.exec(line);
+    if (code) {
+      if (run && run[1][0] === code[0] && run[1].length >= code.length && !run[2].trim()) code = null;
+    } else if (math) {
+      if (MATH_FENCE.test(line)) math = false;
+    } else if (run) {
+      code = run[1];
+    } else if (MATH_FENCE.test(line)) {
+      math = true;
+    }
+    const fenced = code !== null || math;
     const next = lines[i + 1];
     if (fenced || next === undefined || !line.trim() || !next.trim()) return;
     if (LIST_LINE.test(next) || /^\s/.test(next)) return;
@@ -507,6 +523,9 @@ export const CommentEditor = forwardRef<
       },
       focus() {
         editor?.commands.focus('end');
+      },
+      blur() {
+        editor?.commands.blur();
       },
       inBlock() {
         if (!editor) return false;

@@ -446,6 +446,8 @@ export function CommentComposer({
       if (latestMd.current === markdown) {
         commentDrafts.clear(draftKey);
         editor.current?.clear();
+        // 发完就收起光标：编辑器有焦点时会吞掉页面快捷键（顶层评论和回复共用这里）
+        editor.current?.blur();
         latestMd.current = '';
         setMarkdown('');
       } else {

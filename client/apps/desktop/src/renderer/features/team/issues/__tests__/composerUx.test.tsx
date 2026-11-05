@@ -278,3 +278,42 @@ describe('hover cards', () => {
     }
   });
 });
+
+describe('focus after a posted comment', () => {
+  type Ed = HTMLElement & { editor: { commands: { focus: (at: string) => void; insertContent: (t: unknown) => void } } };
+  const cases: [string, { parentId?: string }, string][] = [
+    ['top-level comment', {}, 'comment.placeholder|Enter'],
+    ['thread reply', { parentId: 'c1' }, 'comment.replyPlaceholder'],
+  ];
+  for (const [name, props, label] of cases) {
+    it(`takes the caret out of the box after a posted ${name}, so page shortcuts are not swallowed`, async () => {
+      post.mockImplementation(async (path: string) => (path.endsWith('/trigger-preview') ? PREVIEW : { id: 'c2' }));
+      render(<CommentComposer issue={ISSUE} runs={[]} {...props} />);
+      const box = screen.getByLabelText(label) as Ed;
+      act(() => {
+        box.editor.commands.focus('end');
+        box.editor.commands.insertContent('posted text');
+      });
+      await act(async () => {
+        fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+      });
+      await waitFor(() => expect(post.mock.calls.some(([p]) => String(p).endsWith('/comments'))).toBe(true));
+      await waitFor(() => expect(box.contains(document.activeElement)).toBe(false));
+    });
+  }
+
+  it('keeps the caret when the send fails, so the typed text is not lost to a focus jump', async () => {
+    post.mockImplementation(async (path: string) => (path.endsWith('/trigger-preview') ? PREVIEW : Promise.reject(new Error('boom'))));
+    render(<CommentComposer issue={ISSUE} runs={[]} parentId="c1" />);
+    const box = screen.getByLabelText('comment.replyPlaceholder') as Ed;
+    act(() => {
+      box.editor.commands.focus('end');
+      box.editor.commands.insertContent('kept text');
+    });
+    await act(async () => {
+      fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+    });
+    await waitFor(() => expect(post.mock.calls.some(([p]) => String(p).endsWith('/comments'))).toBe(true));
+    expect(box.textContent).toContain('kept text');
+  });
+});

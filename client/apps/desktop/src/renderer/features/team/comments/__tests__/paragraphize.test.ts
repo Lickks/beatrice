@@ -12,4 +12,10 @@ describe('paragraphize', () => {
     const text = '跑：\n```\na\nb\n```\n然后\n  缩进';
     expect(paragraphize(text)).toBe('跑：\n\n```\na\nb\n```\n\n然后\n  缩进');
   });
+
+  it('keeps a longer fence open across inner fence lines (CommonMark closing rule)', () => {
+    expect(paragraphize('````md\n```\nx\n```\n````\n后')).toBe('````md\n```\nx\n```\n````\n\n后');
+    expect(paragraphize('````\nx\n```\ny\n````\n后')).toBe('````\nx\n```\ny\n````\n\n后');
+    expect(paragraphize('~~~\n```\n~~~\n后')).toBe('~~~\n```\n~~~\n\n后');
+  });
 });
