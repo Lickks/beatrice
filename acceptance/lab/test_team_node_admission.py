@@ -1,4 +1,4 @@
-"""Team · 节点放行闸：W-1057（[双]：Claude、Codex 各跑，周档）。
+"""Team · 节点放行闸：W-1060（[双]：Claude、Codex 各跑，周档）。
 
 一次派给同一个数字员工 10 条轻任务：lab 的节点容器只有 4G，按可用内存放行一次放不满 10 条，
 多出来的留在排队里、排队原因 node_busy；等前面的让出来再接着放，最后都跑完。
@@ -20,7 +20,7 @@ TASK = "Reply with the single word OK. Do nothing else."
 COUNT = 10
 
 
-@pytest.mark.case("W-1057")
+@pytest.mark.case("W-1060")
 @pytest.mark.weekly
 @pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
