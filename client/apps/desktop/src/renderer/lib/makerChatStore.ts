@@ -3030,13 +3030,18 @@ function clearDeferredStateNotificationTimer(): void {
   deferredStateNotificationTimer = null;
 }
 
+/** 高频刷新这一拍该等多久；Team 对话（useTeamConversation）用同一个节奏。 */
+export function conversationNotifyDelayMs(): number {
+  return isComposerTypingRecently()
+    ? TYPING_PRIORITY_NOTIFY_INTERVAL_MS
+    : HIGH_FREQUENCY_NOTIFY_INTERVAL_MS;
+}
+
 function scheduleDeferredStateNotifications(): void {
   if (deferredStateNotificationTimer) return;
   deferredStateNotificationTimer = setTimeout(
     flushDeferredStateNotifications,
-    isComposerTypingRecently()
-      ? TYPING_PRIORITY_NOTIFY_INTERVAL_MS
-      : HIGH_FREQUENCY_NOTIFY_INTERVAL_MS,
+    conversationNotifyDelayMs(),
   );
 }
 
@@ -7102,6 +7107,11 @@ function isHighFrequencyStreamEvent(event: NonNullable<MakerEventPayload>['event
       event.type === 'tool_result_full' ||
       event.type === 'thinking')
   );
+}
+
+/** 可以攒进下一拍刷新的事件（文字增量和高频流事件）；其余是控制路径，要立刻刷新。Team 对话共用。 */
+export function isDeferrableConversationEvent(event: NonNullable<MakerEventPayload>['event']): boolean {
+  return isTextDeltaEvent(event) || isHighFrequencyStreamEvent(event);
 }
 
 function dispatchStreamEventPayload(

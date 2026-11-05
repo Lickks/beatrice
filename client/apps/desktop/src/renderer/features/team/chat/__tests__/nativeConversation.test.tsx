@@ -5,6 +5,7 @@ import type { TeamConversationEvent, TeamConversationReplayResult } from '../../
 const bus = vi.hoisted(() => ({ emit: (_event: unknown) => {} }));
 vi.mock('../../events', () => ({ useTeamEvents: (handler: typeof bus.emit) => { bus.emit = handler; } }));
 import { createInitialState, reduceConversationEvent } from '@/lib/makerChatStore';
+import { __resetComposerTypingActivityForTest, markComposerTypingActivity } from '@/lib/composerTypingActivity';
 import { conversationMessages, conversationTurnChangeSets, useTeamConversation, useConversationRunMetadata } from '../useTeamConversation';
 import { teamQueryClient } from '../../query/client';
 const runApi = vi.hoisted(() => ({ get: vi.fn() }));
@@ -76,6 +77,43 @@ describe('Team raw conversation projection', () => {
     act(() => bus.emit({ type: 'reset' }));
     await waitFor(() => expect(hook.result.current.state?.messages.map((message) => message.content)).toEqual(['new']));
     hook.unmount();
+  });
+
+  it('和 Solo 同一个刷新节奏：文字增量攒到下一拍（32ms），打字时 250ms，结束等控制事件立刻刷新', async () => {
+    vi.useFakeTimers();
+    __resetComposerTypingActivityForTest();
+    const delta = (seq: number, text: string) => entry(seq, { type: 'text', data: { text, isFinal: false } });
+    const notify = (seq: number) => act(() => bus.emit({ type: 'chat:engine_event', payload: { chat_id: 'c1', seq } }));
+    const content = () => hook.result.current.state?.messages[0].content;
+    replay.mockResolvedValueOnce(page([delta(1, 'a')], { reset: true }));
+    const hook = renderHook(() => useTeamConversation('c1'));
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(content()).toBe('a'); // 首次加载不攒
+      replay.mockResolvedValueOnce(page([delta(2, 'b')]));
+      notify(2);
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      expect(content()).toBe('a');
+      await act(async () => { await vi.advanceTimersByTimeAsync(30); });
+      expect(content()).toBe('ab');
+
+      markComposerTypingActivity();
+      replay.mockResolvedValueOnce(page([delta(3, 'c')]));
+      notify(3);
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(content()).toBe('ab'); // 打字时让出主线程
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(content()).toBe('abc');
+
+      replay.mockResolvedValueOnce(page([delta(4, 'd'), entry(5, { type: 'done', data: {} })]));
+      notify(5);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(hook.result.current.state?.messages[0]).toMatchObject({ content: 'abcd', isStreaming: false });
+    } finally {
+      hook.unmount();
+      __resetComposerTypingActivityForTest();
+      vi.useRealTimers();
+    }
   });
 
   it('reconciles a missed final notification automatically while the connection stays open (D-1963)', async () => {

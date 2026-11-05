@@ -137,3 +137,19 @@ describe('图片悬停工具条', () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('image.linkCopied'));
   });
 });
+
+describe('打字优先（照 Solo ChatInput）', () => {
+  it('真实键入和删除键开窗，程序性改正文不开窗', async () => {
+    const { isComposerTypingRecently, __resetComposerTypingActivityForTest } = await import('@/lib/composerTypingActivity');
+    __resetComposerTypingActivityForTest();
+    const { view } = await mountEditor('hello');
+    act(() => { view.dispatch(view.state.tr.insertText('x')); });
+    expect(isComposerTypingRecently()).toBe(false);
+    act(() => { view.someProp('handleTextInput', (f) => f(view, 1, 1, 'y', () => view.state.tr)); });
+    expect(isComposerTypingRecently()).toBe(true);
+    __resetComposerTypingActivityForTest();
+    press(view, 'Backspace');
+    expect(isComposerTypingRecently()).toBe(true);
+    __resetComposerTypingActivityForTest();
+  });
+});

@@ -4,7 +4,7 @@ import { buildTurnUsageDetails } from '../../../../shared/turnUsageDetails';
 import { teamApi } from '../api';
 import { teamQueryClient } from '../query/client';
 import { splitIssueRef } from './model';
-import { createInitialState, reduceConversationEvent, type SessionChatState, type ChatMessage as NativeMessage } from '@/lib/makerChatStore';
+import { conversationNotifyDelayMs, createInitialState, isDeferrableConversationEvent, reduceConversationEvent, type SessionChatState, type ChatMessage as NativeMessage } from '@/lib/makerChatStore';
 import type { TeamConversationEvent, TeamConversationAnchor, TeamConversationMedia } from '../../../../shared/teamConversation';
 import type { TurnChangeSetDetail } from '../../../../shared/turnChangeSet';
 import { useTeamEvents } from '../events';
@@ -40,6 +40,17 @@ export function useTeamConversation(chatId: string | null) {
     let resetRequested = false;
     let cursor = 0;
     let current = initial();
+    // 和 Solo 同一个刷新节奏：文字增量、工具 / 思考这类高频事件攒到下一拍（32ms，打字时 250ms）再渲染；
+    // 首次加载、重建、结束 / 出错 / 交互这些控制事件立刻渲染，顺带带上已攒着的。
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    const publish = (urgent: boolean) => {
+      if (urgent) {
+        if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+        setSnapshot(current);
+      } else if (!flushTimer) {
+        flushTimer = setTimeout(() => { flushTimer = null; if (!disposed) setSnapshot(current); }, conversationNotifyDelayMs());
+      }
+    };
     const refresh = async (reset = false) => {
       requested = true;
       resetRequested ||= reset;
@@ -57,10 +68,14 @@ export function useTeamConversation(chatId: string | null) {
           const events = restart ? [] : [...current.events];
           const messageRuns = restart ? {} : { ...current.messageRuns };
           const seen = new Set(events.map((entry) => `${entry.generation}:${entry.seq}:${entry.eventIndex}`));
+          let urgent = restart || !current.loaded;
+          let fresh = 0;
           for (const entry of [...page.events].sort((a, b) => a.seq - b.seq || a.eventIndex - b.eventIndex)) {
             const key = `${entry.generation}:${entry.seq}:${entry.eventIndex}`;
             if (seen.has(key)) continue;
             seen.add(key);
+            fresh++;
+            urgent ||= !isDeferrableConversationEvent(entry.event);
             const previousLength = state?.messages.length ?? 0;
             state = reduceConversationEvent(state ?? createInitialState(entry.engine === 'codex' ? 'codex' : 'claude-code'), entry);
             for (let index = previousLength; index < state.messages.length; index++) messageRuns[state.messages[index].clientId] = entry.runId;
@@ -68,11 +83,12 @@ export function useTeamConversation(chatId: string | null) {
           }
           cursor = page.next_cursor ?? page.high_watermark;
           current = { state, events, anchors: page.anchors, visibleRunIds: page.visibleRunIds, media: page.media, turnChangeSets: page.turnChangeSets, messageRuns, generation: page.generation, revision: page.revision, loaded: true, visibilityAuthoritative: page.high_watermark > 0, error: null };
-          setSnapshot(current);
+          // 没有新事件的对账页只可能带来锚点、媒体这类元数据变化，不攒
+          publish(urgent || fresh === 0);
           if (cursor < page.high_watermark) requested = true;
         }
       } catch (error) {
-        if (!disposed) setSnapshot({ ...current, error });
+        if (!disposed) { current = { ...current, error }; publish(true); }
       } finally { busy = false; }
     };
     refreshRef.current = (reset) => { void refresh(reset); };
@@ -81,7 +97,7 @@ export function useTeamConversation(chatId: string | null) {
       if (document.visibilityState === 'hidden') return;
       void refresh();
     }, 2000);
-    return () => { disposed = true; window.clearInterval(reconcile); refreshRef.current = () => {}; };
+    return () => { disposed = true; window.clearInterval(reconcile); if (flushTimer) clearTimeout(flushTimer); refreshRef.current = () => {}; };
   }, [chatId]);
   useTeamEvents((event) => {
     if (event.type === 'reset' || (event.type === 'connection' && event.state === 'open')) refreshRef.current(true);

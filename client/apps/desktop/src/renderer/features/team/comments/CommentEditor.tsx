@@ -33,6 +33,7 @@ import { Slice, type Fragment, type Node as PMNode } from '@tiptap/pm/model';
 import { TextSelection } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type NodeViewProps } from '@tiptap/react';
+import { markComposerTypingActivity } from '@/lib/composerTypingActivity';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -404,7 +405,13 @@ export const CommentEditor = forwardRef<
           className ?? 'max-h-[40vh] min-h-[72px] overflow-y-auto p-3',
         ),
       },
+      // 打字优先（照 Solo ChatInput）：真实键入、删除键、输入法组合开窗，期间对话流式刷新放慢到 250ms
+      handleTextInput: () => {
+        markComposerTypingActivity();
+        return false;
+      },
       handleKeyDown: (view, event) => {
+        if (event.key === 'Backspace' || event.key === 'Delete') markComposerTypingActivity();
         // 回车发送这类按键处理读的是父组件的最新内容：先把还没发出去的变更同步落进去
         if (pendingChange.current) flushSync(flushChange);
         if (handlers.current.onKeyDown(event)) return true;
@@ -476,6 +483,7 @@ export const CommentEditor = forwardRef<
       },
     },
     onUpdate: ({ editor: e, transaction }) => {
+      if (transaction.docChanged && (e.view.composing || transaction.getMeta('composition') === true)) markComposerTypingActivity();
       const active = docHasUploads(e.state.doc);
       if (active !== uploading.current) {
         uploading.current = active;
