@@ -92,6 +92,7 @@
     "newStepHandoff": "Save the workflow first; the new status can hand off after that.",
     "newStatus": "New status…",
     "newStatusPlaceholder": "Status name",
+    "statusNeedsAdmin": "This template needs statuses the space does not have yet: {{names}}. Only space admins can create statuses. Remove those columns, or ask an admin to add them first.",
     "add": "Add"
   },
   "handoff": {

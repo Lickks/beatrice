@@ -201,6 +201,8 @@ export function WorkflowEditor({
   const middleKeys = draft.middle.flatMap((c) => ('status_key' in c ? [c.status_key] : []));
   const addable = statuses.map((s) => s.key).filter((k) => !isFixed(k) && !middleKeys.includes(k));
   const usedBy = saved ? projects.filter((p) => saved.project_ids.includes(p.id)) : [];
+  // 模板要的状态空间里还没有、这个人又不能新建：存不了，列出来让人去掉或请管理员先加（照 Multica #9388）
+  const missingStatuses = canCreateStatus ? [] : draft.middle.flatMap((c) => ('new_name' in c ? [c.new_name] : []));
   const listed: Column[] = [
     { id: 'backlog', status_key: 'backlog' }, { id: 'todo', status_key: 'todo' }, ...draft.middle,
     { id: 'blocked', status_key: 'blocked' }, { id: 'done', status_key: 'done' }, { id: 'cancelled', status_key: 'cancelled' },
@@ -375,6 +377,11 @@ export function WorkflowEditor({
                 : t('editor.unusedNote')}
             </p>
           )}
+          {canEdit && missingStatuses.length > 0 && (
+            <p role="alert" className="text-12 text-[var(--error-fg)]">
+              {t('editor.statusNeedsAdmin', { names: missingStatuses.join(t('listSeparator')) })}
+            </p>
+          )}
         </div>
         {canEdit && (
           <div className="flex shrink-0 items-center gap-2">
@@ -397,7 +404,7 @@ export function WorkflowEditor({
               </TeamTip>
             )}
             <Button variant="primary" size="sm" loading={pending} onClick={() => void save()}
-              disabled={!dirty || pending || (!isDefault && !draft.name.trim())}>
+              disabled={!dirty || pending || (!isDefault && !draft.name.trim()) || missingStatuses.length > 0}>
               {workflowId ? t('common.save') : t('editor.create')}
             </Button>
           </div>

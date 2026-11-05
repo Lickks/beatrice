@@ -87,6 +87,7 @@
     "newStepHandoff": "先保存工作流，新状态保存后就可以设置交接。",
     "newStatus": "新建状态…",
     "newStatusPlaceholder": "状态名称",
+    "statusNeedsAdmin": "模板需要的状态「{{names}}」空间里还没有，只有空间管理员能新建。去掉这些列，或请管理员先添加。",
     "add": "添加"
   },
   "handoff": {

@@ -87,6 +87,7 @@
     "newStepHandoff": "先保存工作流，新狀態保存後就可以設置交接。",
     "newStatus": "新建狀態…",
     "newStatusPlaceholder": "狀態名稱",
+    "statusNeedsAdmin": "範本需要的狀態「{{names}}」空間裡還沒有，只有空間管理員能新建。移除這些欄，或請管理員先新增。",
     "add": "添加"
   },
   "handoff": {

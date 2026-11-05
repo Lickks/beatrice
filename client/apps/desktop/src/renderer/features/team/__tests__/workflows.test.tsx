@@ -171,6 +171,20 @@ describe('WorkflowsSettings', () => {
     ]);
   });
 
+  it('member: a template whose statuses the space lacks cannot be saved, and says which ones (照 Multica #9388)', async () => {
+    space.role = 'member';
+    api.post.mockResolvedValue({ ...DELIVERY, id: 'wf-new' });
+    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows&workflow=new&template=content']}>
+      <WorkflowsSettings />
+    </MemoryRouter>);
+    await waitFor(() => expect(screen.getAllByText('templates.content.statuses.drafting').length).toBeGreaterThan(0));
+    expect(screen.getByRole('alert').textContent).toBe('editor.statusNeedsAdmin');
+    const create = screen.getByRole('button', { name: 'editor.create' }) as HTMLButtonElement;
+    expect(create.disabled).toBe(true);
+    fireEvent.click(create);
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
   it('新建保存成功后先把新工作流写进列表缓存再跳转，重取回来之前编辑器也找得到它', async () => {
     api.post.mockResolvedValue({ ...DELIVERY, id: 'wf-new' });
     render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows&workflow=new&template=content']}>

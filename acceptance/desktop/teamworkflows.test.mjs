@@ -1,5 +1,6 @@
 // Team · 工作流与自定义状态：D-226 设置里新建状态、从模板建工作流；D-227 编辑器设交接、去掉在用的列时映射任务；
 // D-900 项目看板列头改交接、只用于本项目；D-901 完整流程面板与任务详情的流程卡；D-902 新建任务「创建后交给 X」。
+// D-2054 成员用模板建工作流、空间里缺模板要的状态：提示写出缺哪个、保存不可点；管理员补上后可以保存（照 Multica #9388）。
 // 团队空间、项目、任务经控制面对外接口准备，团队空间收尾经接口删掉（连同其中的工作流、状态、任务）。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
@@ -349,4 +350,29 @@ test(acc.case('D-2042', '看板列头「交给…」：成员改自己的工作�
   await press(page.getByRole('menuitem', { name: '项目负责人', exact: true }));
   await page.getByText('这次修改用在哪？', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
+});
+
+test(acc.case('D-2054', '成员用「研发交付」模板建工作流，空间里还没有 QA：提示写出「QA」、创建按钮不可点；管理员补上 QA 后可以创建'), async () => {
+  const me = await loginAs();
+  const username = accName('tmp').replace(/-/g, '_');
+  const created = await admin('admin_operator_create', { username, display_name: username, node_id: 'node_a' });
+  cleanups.push(async () => {
+    await admin('admin_operator_node_data_cleanup', { name: username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+    await admin('admin_operator_delete', { name: username });
+  });
+  const owner = await loginAs(username, String(created.initial_password));
+  const space = await createSpace(owner.token);
+  await api('POST', `/team/v1/spaces/${space.id}/members`, { token: owner.token, body: { user_id: me.userId, role: 'member' } });
+
+  await openWorkflows(space, '&workflow=new&template=delivery');
+  const notice = page.getByRole('alert').filter({ hasText: 'QA' });
+  await until(async () => (await notice.count()) === 1, '成员建模板工作流时没有提示缺哪个状态');
+  const create = page.getByRole('button', { name: '创建', exact: true });
+  assert.equal(await create.isDisabled(), true, '缺状态时创建按钮还能点');
+
+  await api('POST', `/team/v1/spaces/${space.id}/statuses`, { token: owner.token, body: { name: 'QA', category: 'started' } });
+  await page.reload();
+  await page.getByRole('heading', { name: '设置', exact: true }).waitFor();
+  await until(async () => (await page.getByRole('alert').filter({ hasText: 'QA' }).count()) === 0, '补上 QA 后提示还在');
+  await until(async () => await create.isEnabled(), '补上 QA 后创建按钮仍不可点');
 });
