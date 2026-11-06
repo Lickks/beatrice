@@ -55,7 +55,8 @@
     "notFound": "目標不存在或已刪除。",
     "properties": "屬性",
     "usage": "用量",
-    "usageSummary": "{{runs}} 次執行 · {{tokens}} tokens",
+    "usageSummary": "{{runs}} 次執行 · {{cost}}",
+    "usageTokens": "{{tokens}} tokens",
     "noUsage": "還沒有花費",
     "issues": "任務",
     "noIssues": "還沒有任務。"

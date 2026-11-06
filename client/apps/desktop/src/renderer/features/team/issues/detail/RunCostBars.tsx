@@ -1,6 +1,6 @@
 /**
- * 执行日志里的迷你费用柱（照 Multica RunCostBars）：一次运行一根，高度是它占单次最高费用的比例，
- * 进行中的柱闪动，失败红、已停止灰，没有用量记录的画虚线框（「没数」不是「免费」）。
+ * 执行日志里的迷你 token 柱（照 Multica RunCostBars，口径换成 token）：一次运行一根，高度是它占单次最高 token 的比例，
+ * 进行中的柱闪动，失败红、已停止灰，没有用量记录的画虚线框（「没数」不是「零」）。
  * 运行少于 20 次时右边留空位让柱宽稳定，多于 30 次只画最近的；点整条打开「运行记录」。
  *
  *   <RunCostBars timeline={timeline} onOpen={() => setRunsOpen(true)} />
@@ -11,7 +11,7 @@ import type { TFunction } from 'i18next';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
-import { fmtCost } from '../../usage/model';
+import { fmtCost, fmtTokens } from '../../usage/model';
 import { barRatio, MAX_BAR_SLOTS, MIN_BAR_SLOTS, type RunTimeline, type TimelineRun } from './runTimeline';
 
 const BAR_HEIGHT = 40;
@@ -25,12 +25,13 @@ function tone(r: TimelineRun): string {
   return 'bg-[var(--usage-model-1)] opacity-80';
 }
 
-/** 一根柱的悬停说明：谁 · 状态 · 费用 · 用时 */
+/** 一根柱的悬停说明：谁 · 状态 · token · 费用 · 用时 */
 export function barSummary(r: TimelineRun, t: TFunction, tc: TFunction): string {
   return [
     r.run.employee_name,
     t(`status.${r.run.status}`),
-    r.priced ? fmtCost(r.cost) : t('stripNoUsage'),
+    r.priced ? fmtTokens(r.tokens) : t('stripNoUsage'),
+    r.priced && r.cost > 0 && fmtCost(r.cost),
     r.workedMs != null && formatSessionDuration(r.workedMs, tc),
   ]
     .filter(Boolean)
@@ -62,7 +63,7 @@ export function RunCostBars({ timeline, onOpen }: { timeline: RunTimeline; onOpe
             data-bar-status={r.run.status}
             title={barSummary(r, t, tc)}
             className={cn('min-w-[3px] flex-1 rounded-[1px]', tone(r))}
-            style={{ height: Math.max(STUB_HEIGHT, Math.round(barRatio(r, timeline.maxRunCost) * BAR_HEIGHT)) }}
+            style={{ height: Math.max(STUB_HEIGHT, Math.round(barRatio(r, timeline.maxRunTokens) * BAR_HEIGHT)) }}
           />
         ))}
         {Array.from({ length: spare }, (_, i) => (

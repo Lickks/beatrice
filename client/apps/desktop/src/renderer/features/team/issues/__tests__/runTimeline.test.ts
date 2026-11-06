@@ -5,12 +5,12 @@ import { makeRun } from './runFixtures';
 
 const usage = (cost: number, tokens = 100) => ({ input_tokens: tokens, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: cost });
 const ended = (id: string, start: string, end: string, cost: number, over = {}) =>
-  makeRun({ id, status: 'completed', started_at: start, completed_at: end, usage: cost ? usage(cost) : undefined, ...over });
+  makeRun({ id, status: 'completed', started_at: start, completed_at: end, usage: cost ? usage(cost, cost * 100) : undefined, ...over });
 
 describe('buildRunTimeline', () => {
   const NOW = Date.parse('2026-10-24T12:00:00Z');
 
-  it('sums cost, tokens and worked time over ended runs; runs without usage are unpriced, not free', () => {
+  it('sums cost, tokens and worked time over ended runs; charts follow tokens; runs without usage are unpriced, not zero', () => {
     const tl = buildRunTimeline(
       [
         ended('b', '2026-10-24T10:00:00Z', '2026-10-24T10:10:00Z', 3, { model: 'm1' }),
@@ -22,13 +22,14 @@ describe('buildRunTimeline', () => {
     expect(tl.runs.map((r) => r.run.id)).toEqual(['a', 'b', 'c']);
     expect(tl.totalCost).toBe(4);
     expect(tl.pricedCount).toBe(2);
-    expect(tl.tokens.total).toBe(200);
+    expect(tl.tokens.total).toBe(400);
+    expect(tl.maxRunTokens).toBe(300);
     expect(tl.agentMs).toBe(16 * 60_000);
     expect(tl.runs[2].priced).toBe(false);
-    expect(tl.cumulative.map((p) => p.cost)).toEqual([1, 4]);
-    expect(tl.costByModel).toEqual([{ key: 'm1', cost: 3 }, { key: 'm2', cost: 1 }]);
-    expect(tl.costByEmployee[0]).toEqual({ key: 'Eve', cost: 3 });
-    // 3 / 4 的占比够显眼，点名它
+    expect(tl.cumulative.map((p) => p.tokens)).toEqual([100, 400]);
+    expect(tl.tokensByModel).toEqual([{ key: 'm1', tokens: 300 }, { key: 'm2', tokens: 100 }]);
+    expect(tl.tokensByEmployee[0]).toEqual({ key: 'Eve', tokens: 300 });
+    // 300 / 400 的 token 占比够显眼，点名它
     expect(tl.peak?.run.id).toBe('b');
   });
 

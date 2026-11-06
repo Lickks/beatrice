@@ -55,7 +55,8 @@
     "notFound": "This goal does not exist or has been deleted.",
     "properties": "Properties",
     "usage": "Usage",
-    "usageSummary": "{{runs}} runs · {{tokens}} tokens",
+    "usageSummary": "{{runs}} runs · {{cost}}",
+    "usageTokens": "{{tokens}} tokens",
     "noUsage": "Nothing spent yet",
     "issues": "Issues",
     "noIssues": "No issues under this goal yet."

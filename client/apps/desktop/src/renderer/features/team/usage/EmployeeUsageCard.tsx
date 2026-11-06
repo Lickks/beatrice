@@ -54,9 +54,9 @@ export function EmployeeUsageCard({ employeeId }: { employeeId: string }) {
       </div>
       {totals && (
         <div className="grid grid-cols-2 gap-3 text-13 sm:grid-cols-3">
+          <Stat label={t('employee.tokens')} value={fmtTokens(totalTokens(totals))} />
           <Stat label={t('employee.cost')} value={totals.cost_usd > 0 ? fmtCost(totals.cost_usd) : '—'}
             title={totals.cost_usd > 0 || !totalTokens(totals) ? undefined : t('kpi.unpricedHint')} />
-          <Stat label={t('employee.tokens')} value={fmtTokens(totalTokens(totals))} />
           <Stat label={t('employee.runs')} value={`${totals.run_count}${totals.failed_count ? ` (${t('employee.failed', { count: totals.failed_count })})` : ''}`} />
           <Stat label={t('employee.time')} value={fmtDuration(t, totals.total_seconds)} />
           <Stat label={t('employee.successRate')} value={rate == null ? '—' : `${rate}%`}

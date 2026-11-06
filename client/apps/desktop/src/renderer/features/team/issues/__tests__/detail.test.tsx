@@ -853,7 +853,7 @@ describe('label activity, run chip and system comments', () => {
 });
 
 describe('run log layout', () => {
-  it('lists the latest 3 ended runs and points to the timeline for the rest; the header sums runs and cost', () => {
+  it('lists the latest 3 ended runs and points to the timeline for the rest; the header sums runs and tokens', () => {
     const ended = (id: string, at: string, cost = 0) =>
       run({ id, status: 'completed', created_at: at, started_at: at, completed_at: at, usage: cost ? { input_tokens: 100, output_tokens: 50, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: cost } : undefined });
     render(
@@ -870,10 +870,11 @@ describe('run log layout', () => {
     const ids = [...document.querySelectorAll('[data-run-id]')].map((el) => el.getAttribute('data-run-id'));
     expect(ids).toEqual(['r4', 'r3', 'r2']);
     expect(screen.getByText('openTimeline · moreRuns|1')).toBeTruthy();
-    // 头部合计：4 次运行 · 三次有用量记录的 $1.75；没有用量的那次行上写「—」
-    expect(document.querySelector('[data-runs-total]')?.textContent).toBe('summaryRuns|4 · $1.75');
+    // 头部合计：4 次运行 · 三次有用量记录的 450 token；没有用量的那次行上写「—」，有用量的写 token
+    expect(document.querySelector('[data-runs-total]')?.textContent).toBe('summaryRuns|4 · 450');
     expect(document.querySelector('[data-run-id="r3"]')?.textContent).toContain('—');
-    expect(document.querySelector('[data-run-id="r2"]')?.textContent).toContain('$1.00');
+    expect(document.querySelector('[data-run-id="r2"]')?.textContent).toContain('150');
+    expect(document.querySelector('[data-run-id="r2"]')?.getAttribute('title')).toContain('$1.00');
     expect(document.querySelectorAll('[data-run-cost-bars] [data-bar-status]')).toHaveLength(4);
   });
 

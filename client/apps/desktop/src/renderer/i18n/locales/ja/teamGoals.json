@@ -55,7 +55,8 @@
     "notFound": "この目標は存在しないか削除されました。",
     "properties": "プロパティ",
     "usage": "使用量",
-    "usageSummary": "{{runs}} 回の実行 · {{tokens}} tokens",
+    "usageSummary": "{{runs}} 回の実行 · {{cost}}",
+    "usageTokens": "{{tokens}} tokens",
     "noUsage": "まだ使用していません",
     "issues": "タスク",
     "noIssues": "まだタスクはありません。"

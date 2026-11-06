@@ -1,7 +1,7 @@
 /**
- * 任务的运行时间线（照 Multica issue-run-timeline）：侧栏的迷你费用柱和「运行记录」弹窗画的全是这里算出来的数，
+ * 任务的运行时间线（照 Multica issue-run-timeline，口径从费用换成 token）：侧栏的迷你 token 柱和「运行记录」弹窗画的全是这里算出来的数，
  * 组件只管把数映射成像素。数据全来自 `run_view`（每次运行自带 usage / model / 各时间点），不另取接口。
- * 没有用量记录的运行是「没数」，不是「免费」；还在跑的运行费用结束前是 0。
+ * 没有用量记录的运行是「没数」，不是「零」；还在跑的运行结束前是 0。
  */
 import type { TeamRun } from '../types';
 import { hasUsage, runStartMs, runTokens } from './runTime';
@@ -9,7 +9,7 @@ import { hasUsage, runStartMs, runTokens } from './runTime';
 const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 const ACTIVE = new Set(['queued', 'dispatched', 'waiting_local_directory', 'running']);
 
-/** 单次运行要占整个任务费用的这个比例以上，累计图才点名它；比例太小时点名只是在指一堆差不多的小步骤里的噪声 */
+/** 单次运行要占整个任务 token 的这个比例以上，累计图才点名它；比例太小时点名只是在指一堆差不多的小步骤里的噪声 */
 const PEAK_MIN_SHARE = 0.15;
 
 export interface TimelineRun {
@@ -24,8 +24,6 @@ export interface TimelineRun {
   tokens: number;
   /** 真正开始工作到结束；没开始过 / 还在跑的是 null */
   workedMs: number | null;
-  /** 这次运行结束时任务的累计费用 */
-  costSoFar: number;
 }
 
 export interface TokenTotals {
@@ -36,9 +34,9 @@ export interface TokenTotals {
   total: number;
 }
 
-export interface CostShare {
+export interface TokenShare {
   key: string;
-  cost: number;
+  tokens: number;
 }
 
 export interface RunTimeline {
@@ -54,16 +52,16 @@ export interface RunTimeline {
   failedCount: number;
   cancelledCount: number;
   activeCount: number;
-  /** 每次已结束运行完成后的累计费用，按完成先后 */
-  cumulative: { t: number; cost: number }[];
-  maxRunCost: number;
-  /** 单次花得最多、且够显眼的那次 */
+  /** 每次已结束运行完成后的累计 token，按完成先后 */
+  cumulative: { t: number; tokens: number }[];
+  maxRunTokens: number;
+  /** 单次用 token 最多、且够显眼的那次 */
   peak: TimelineRun | null;
-  costByEmployee: CostShare[];
-  costByModel: CostShare[];
+  tokensByEmployee: TokenShare[];
+  tokensByModel: TokenShare[];
 }
 
-const sortShares = (m: Map<string, number>): CostShare[] => [...m].map(([key, cost]) => ({ key, cost })).sort((a, b) => b.cost - a.cost);
+const sortShares = (m: Map<string, number>): TokenShare[] => [...m].map(([key, tokens]) => ({ key, tokens })).sort((a, b) => b.tokens - a.tokens);
 
 export function buildRunTimeline(all: readonly TeamRun[], nowMs: number): RunTimeline {
   const runs: TimelineRun[] = [];
@@ -84,7 +82,6 @@ export function buildRunTimeline(all: readonly TeamRun[], nowMs: number): RunTim
       priced: hasUsage(run),
       tokens: run.usage ? runTokens(run.usage) : 0,
       workedMs: active || Number.isNaN(started) ? null : Math.max(0, endMs - started),
-      costSoFar: 0,
     });
   }
   runs.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
@@ -95,7 +92,7 @@ export function buildRunTimeline(all: readonly TeamRun[], nowMs: number): RunTim
   let totalCost = 0;
   let pricedCount = 0;
   let agentMs = 0;
-  let maxRunCost = 0;
+  let maxRunTokens = 0;
   let failedCount = 0;
   let cancelledCount = 0;
   let activeCount = 0;
@@ -104,14 +101,14 @@ export function buildRunTimeline(all: readonly TeamRun[], nowMs: number): RunTim
       const u = r.run.usage;
       totalCost += r.cost;
       pricedCount += 1;
-      maxRunCost = Math.max(maxRunCost, r.cost);
+      maxRunTokens = Math.max(maxRunTokens, r.tokens);
       tokens.input += u.input_tokens;
       tokens.output += u.output_tokens;
       tokens.cacheRead += u.cache_read_tokens;
       tokens.cacheWrite += u.cache_creation_tokens;
       tokens.total += r.tokens;
-      byEmployee.set(r.run.employee_name, (byEmployee.get(r.run.employee_name) ?? 0) + r.cost);
-      if (r.run.model) byModel.set(r.run.model, (byModel.get(r.run.model) ?? 0) + r.cost);
+      byEmployee.set(r.run.employee_name, (byEmployee.get(r.run.employee_name) ?? 0) + r.tokens);
+      if (r.run.model) byModel.set(r.run.model, (byModel.get(r.run.model) ?? 0) + r.tokens);
     }
     if (r.workedMs != null) agentMs += r.workedMs;
     if (r.run.status === 'failed') failedCount += 1;
@@ -119,15 +116,14 @@ export function buildRunTimeline(all: readonly TeamRun[], nowMs: number): RunTim
     else if (r.active) activeCount += 1;
   }
 
-  // 累计费用按完成先后叠加（同一时刻的运行按开始先后）
-  const cumulative: { t: number; cost: number }[] = [];
+  // 累计 token 按完成先后叠加（同一时刻的运行按开始先后）
+  const cumulative: { t: number; tokens: number }[] = [];
   let acc = 0;
   for (const r of runs.filter((x) => !x.active && x.priced).sort((a, b) => a.endMs - b.endMs || a.startMs - b.startMs)) {
-    acc += r.cost;
-    r.costSoFar = acc;
-    cumulative.push({ t: r.endMs, cost: acc });
+    acc += r.tokens;
+    cumulative.push({ t: r.endMs, tokens: acc });
   }
-  const peak = runs.reduce<TimelineRun | null>((best, r) => (r.priced && (!best || r.cost > best.cost) ? r : best), null);
+  const peak = runs.reduce<TimelineRun | null>((best, r) => (r.priced && (!best || r.tokens > best.tokens) ? r : best), null);
 
   return {
     runs,
@@ -140,10 +136,10 @@ export function buildRunTimeline(all: readonly TeamRun[], nowMs: number): RunTim
     cancelledCount,
     activeCount,
     cumulative,
-    maxRunCost,
-    peak: peak && totalCost > 0 && peak.cost / totalCost >= PEAK_MIN_SHARE && pricedCount > 1 ? peak : null,
-    costByEmployee: sortShares(byEmployee),
-    costByModel: sortShares(byModel),
+    maxRunTokens,
+    peak: peak && tokens.total > 0 && peak.tokens / tokens.total >= PEAK_MIN_SHARE && pricedCount > 1 ? peak : null,
+    tokensByEmployee: sortShares(byEmployee),
+    tokensByModel: sortShares(byModel),
   };
 }
 
@@ -151,7 +147,7 @@ export function buildRunTimeline(all: readonly TeamRun[], nowMs: number): RunTim
 export const MIN_BAR_SLOTS = 20;
 export const MAX_BAR_SLOTS = 30;
 
-/** 迷你柱的高度占比：按单次最高费用定比例，没数的 / 零费用的给个小桩 */
-export function barRatio(r: TimelineRun, maxRunCost: number): number {
-  return r.priced && maxRunCost > 0 ? r.cost / maxRunCost : 0;
+/** 迷你柱的高度占比：按单次最高 token 定比例，没数的 / 零 token 的给个小桩 */
+export function barRatio(r: TimelineRun, maxRunTokens: number): number {
+  return r.priced && maxRunTokens > 0 ? r.tokens / maxRunTokens : 0;
 }

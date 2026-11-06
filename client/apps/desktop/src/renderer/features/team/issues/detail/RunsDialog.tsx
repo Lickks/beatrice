@@ -1,8 +1,8 @@
 /**
- * 「运行记录」弹窗（照 Multica issue-runs-dialog）：执行日志头部的「N 次运行 · $费用」和迷你费用柱点开。
- * 上面五项合计（已花费 / Token / 数字员工工作 / 经过时间 / 运行次数），中间「按次」「累计」两个视图
- * （按次：每次运行一根费用柱，点柱打开执行记录；累计：任务费用随时间的阶梯线，点名花得最多的一次），
- * 再下面按员工 / 模型的费用占比，最后是按日分组的每次运行（状态、触发、时间、用时、tokens、模型、费用、查看记录）。
+ * 「运行记录」弹窗（照 Multica issue-runs-dialog，统计口径换成 token）：执行日志头部的「N 次运行 · token」和迷你 token 柱点开。
+ * 上面五项合计（Token / 已花费 / 数字员工工作 / 经过时间 / 运行次数），中间「按次」「累计」两个视图
+ * （按次：每次运行一根 token 柱，点柱打开执行记录；累计：任务 token 随时间的阶梯线，点名用得最多的一次），
+ * 再下面按员工 / 模型的 token 占比，最后是按日分组的每次运行（状态、触发、时间、用时、费用、模型、tokens、查看记录）。
  * 费用是 Server 按模型价目表估算的；没配单价的模型按 0 计，在底部说明。
  *
  *   <RunsDialog open={open} runs={runs} onClose={close} onTranscript={setTranscript} />
@@ -21,8 +21,8 @@ import { TeamTip } from '../../components/TeamTip';
 import { fmtCost, fmtTokens, viewerTz, type IssueUsage } from '../../usage/model';
 import { isActiveRun, type TeamRun } from '../types';
 import { barSummary } from './RunCostBars';
-import { barRatio, buildRunTimeline, type CostShare, type RunTimeline, type TimelineRun } from './runTimeline';
-import { runTokens, shortModel, useNow } from './runTime';
+import { barRatio, buildRunTimeline, type RunTimeline, type TimelineRun, type TokenShare } from './runTimeline';
+import { shortModel, useNow } from './runTime';
 
 type View = 'runs' | 'cumulative';
 
@@ -56,7 +56,7 @@ function PerRunChart({ timeline, onPick }: { timeline: RunTimeline; onPick: (run
               data-bar-status={r.run.status}
               aria-label={`${barSummary(r, t, tc)} · ${t('transcript')}`}
               className={cn('min-w-[6px] flex-1 rounded-[2px] hover:opacity-100', barTone(r))}
-              style={{ height: `${Math.max(4, barRatio(r, timeline.maxRunCost) * 100)}%` }}
+              style={{ height: `${Math.max(4, barRatio(r, timeline.maxRunTokens) * 100)}%` }}
               onClick={() => onPick(r.run)}
             />
           </TeamTip>
@@ -78,17 +78,17 @@ function CumulativeChart({ timeline }: { timeline: RunTimeline }) {
   const t0 = timeline.runs[0].startMs;
   const t1 = Math.max(t0 + 1, pts[pts.length - 1].t);
   const x = (ms: number) => PAD + ((ms - t0) / (t1 - t0)) * (W - PAD * 2);
-  const y = (c: number) => H - PAD - (c / (timeline.totalCost || 1)) * (H - PAD * 2);
-  // 阶梯线：每次运行结束时费用跳一格
-  const d = pts.reduce((acc, p, i) => `${acc}${i === 0 ? `M${x(t0)},${y(0)}` : ''}L${x(p.t)},${y(pts[i - 1]?.cost ?? 0)}L${x(p.t)},${y(p.cost)}`, '');
+  const y = (c: number) => H - PAD - (c / (timeline.tokens.total || 1)) * (H - PAD * 2);
+  // 阶梯线：每次运行结束时 token 跳一格
+  const d = pts.reduce((acc, p, i) => `${acc}${i === 0 ? `M${x(t0)},${y(0)}` : ''}L${x(p.t)},${y(pts[i - 1]?.tokens ?? 0)}L${x(p.t)},${y(p.tokens)}`, '');
   const when = (ms: number) => new Date(ms).toLocaleString(i18n.language, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   return (
     <div data-view-panel="cumulative">
       <svg viewBox={`0 0 ${W} ${H}`} className="h-36 w-full" role="img" aria-label={t('chartAria')} preserveAspectRatio="none">
         <path d={d} fill="none" stroke="var(--usage-model-1)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
         {pts.map((p) => (
-          <circle key={p.t + ':' + p.cost} cx={x(p.t)} cy={y(p.cost)} r={3} fill="var(--usage-model-1)">
-            <title>{`${when(p.t)} · ${t('tooltipTotal', { cost: fmtCost(p.cost) })}`}</title>
+          <circle key={p.t + ':' + p.tokens} cx={x(p.t)} cy={y(p.tokens)} r={3} fill="var(--usage-model-1)">
+            <title>{`${when(p.t)} · ${t('tooltipTotal', { tokens: fmtTokens(p.tokens) })}`}</title>
           </circle>
         ))}
       </svg>
@@ -101,8 +101,8 @@ function CumulativeChart({ timeline }: { timeline: RunTimeline }) {
         <p className="mt-1 text-xs text-[var(--text-secondary)]" data-peak>
           {t('peak', {
             name: timeline.peak.run.employee_name,
-            cost: fmtCost(timeline.peak.cost),
-            percent: Math.round((timeline.peak.cost / (timeline.totalCost || 1)) * 100),
+            tokens: fmtTokens(timeline.peak.tokens),
+            percent: Math.round((timeline.peak.tokens / (timeline.tokens.total || 1)) * 100),
           })}
         </p>
       )}
@@ -110,7 +110,7 @@ function CumulativeChart({ timeline }: { timeline: RunTimeline }) {
   );
 }
 
-function Shares({ title, rows, total, format = (k) => k }: { title: string; rows: CostShare[]; total: number; format?: (key: string) => string }) {
+function Shares({ title, rows, total, format = (k) => k }: { title: string; rows: TokenShare[]; total: number; format?: (key: string) => string }) {
   if (rows.length === 0 || total <= 0) return null;
   return (
     <div className="min-w-0 flex-1">
@@ -120,10 +120,10 @@ function Shares({ title, rows, total, format = (k) => k }: { title: string; rows
           <li key={r.key} className="text-xs">
             <div className="flex items-center gap-2">
               <span className="min-w-0 flex-1 truncate">{format(r.key)}</span>
-              <span className="shrink-0 tabular-nums">{fmtCost(r.cost)}</span>
+              <span className="shrink-0 tabular-nums">{fmtTokens(r.tokens)}</span>
             </div>
             <div className="mt-0.5 h-1 rounded bg-[var(--surface-hover)]">
-              <div className="h-1 rounded bg-[var(--usage-model-1)]" style={{ width: `${(r.cost / total) * 100}%` }} />
+              <div className="h-1 rounded bg-[var(--usage-model-1)]" style={{ width: `${(r.tokens / total) * 100}%` }} />
             </div>
           </li>
         ))}
@@ -184,13 +184,13 @@ export function RunsDialog({
   ].filter(Boolean);
   const tok = timeline.tokens;
   const stats: { id: string; label: string; value: string; hint?: string }[] = [
-    { id: 'spent', label: t('statSpent'), value: timeline.pricedCount > 0 ? fmtCost(timeline.totalCost) : '—' },
     {
       id: 'tokens',
       label: t('statTokens'),
       value: tok.total > 0 ? fmtTokens(tok.total) : '—',
       hint: tok.total > 0 ? t('tokensBreakdown', { input: fmtTokens(tok.input), output: fmtTokens(tok.output), cached: fmtTokens(tok.cacheRead + tok.cacheWrite) }) : undefined,
     },
+    { id: 'spent', label: t('statSpent'), value: timeline.pricedCount > 0 ? fmtCost(timeline.totalCost) : '—' },
     { id: 'agent', label: t('statAgentTime'), value: timeline.agentMs > 0 ? formatSessionDuration(timeline.agentMs, tc) : '—' },
     { id: 'elapsed', label: t('statElapsed'), value: timeline.elapsedMs > 0 ? formatSessionDuration(timeline.elapsedMs, tc) : '—' },
     { id: 'runs', label: t('statRuns'), value: String(timeline.runs.length), hint: counts.join(' · ') || undefined },
@@ -234,8 +234,8 @@ export function RunsDialog({
               </div>
               {view === 'runs' ? <PerRunChart timeline={timeline} onPick={onTranscript} /> : <CumulativeChart timeline={timeline} />}
               <div className="flex gap-6">
-                <Shares title={t('byEmployee')} rows={timeline.costByEmployee} total={timeline.totalCost} />
-                <Shares title={t('byModel')} rows={timeline.costByModel} total={timeline.totalCost} format={shortModel} />
+                <Shares title={t('byEmployee')} rows={timeline.tokensByEmployee} total={timeline.tokens.total} />
+                <Shares title={t('byModel')} rows={timeline.tokensByModel} total={timeline.tokens.total} format={shortModel} />
               </div>
             </>
           )}
@@ -257,11 +257,11 @@ export function RunsDialog({
                           {' · '}
                           {new Date(r.startMs).toLocaleTimeString(i18n.language, { hour: '2-digit', minute: '2-digit' })}
                           {r.workedMs != null && ` · ${formatSessionDuration(r.workedMs, tc)}`}
-                          {r.priced && r.run.usage && ` · ${fmtTokens(runTokens(r.run.usage))}`}
+                          {r.priced && r.cost > 0 && ` · ${fmtCost(r.cost)}`}
                           {r.run.model && ` · ${shortModel(r.run.model)}`}
                         </span>
                       </span>
-                      <span className="w-14 shrink-0 text-right tabular-nums">{r.priced ? fmtCost(r.cost) : '—'}</span>
+                      <span className="w-14 shrink-0 text-right tabular-nums">{r.priced ? fmtTokens(r.tokens) : '—'}</span>
                       <TeamTip text={t('transcript')}>
                         <button
                           type="button"

@@ -198,7 +198,7 @@ function RunRow({
     active ? t(`status.${run.status}`, { defaultValue: run.status }) : when(run, i18n.language),
     took != null && t('meta.took', { duration: formatSessionDuration(took, tc) }),
     run.status === 'cancelled' && run.cancelled_by_name && t('cancelledBy', { name: run.cancelled_by_name }),
-    priced && run.usage && t('meta.tokens', { tokens: fmtTokens(runTokens(run.usage)) }),
+    priced && run.usage && run.usage.cost_usd > 0 && fmtCost(run.usage.cost_usd),
     shortModel(run.model),
   ].filter(Boolean);
   return (
@@ -229,12 +229,12 @@ function RunRow({
               failed ? (
                 <span className="max-w-28 truncate text-[var(--error-fg)]">{failed.label}</span>
               ) : (
-                <span className="text-[var(--text-secondary)]">{priced ? fmtCost(run.usage!.cost_usd) : '—'}</span>
+                <span className="text-[var(--text-secondary)]">{priced ? fmtTokens(runTokens(run.usage!)) : '—'}</span>
               )
             ) : (
               <>
                 <RunStatusIcon status={run.status} />
-                <span className="text-[var(--text-secondary)]">{priced ? fmtCost(run.usage!.cost_usd) : '—'}</span>
+                <span className="text-[var(--text-secondary)]">{priced ? fmtTokens(runTokens(run.usage!)) : '—'}</span>
               </>
             )}
           </span>
@@ -347,11 +347,11 @@ export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: 
   const queued = active.filter((r) => r.status === 'queued');
   const started = active.filter((r) => r.status !== 'queued');
   const ended = runs.filter((r) => !isActiveRun(r)).sort(newestFirstOrder);
-  // 日志里用到的合计、迷你柱都不随时间变（进行中的运行费用结束前是 0），不跟每秒的计时走
+  // 日志里用到的合计、迷你柱都不随时间变（进行中的运行用量结束前是 0），不跟每秒的计时走
   const timeline = useMemo(() => buildRunTimeline(runs, Date.now()), [runs]);
   const latest = ended.slice(0, LATEST_PAST_RUNS);
   const more = ended.length - latest.length;
-  const summary = [t('summaryRuns', { count: runs.length }), timeline.pricedCount > 0 && fmtCost(timeline.totalCost)].filter(Boolean).join(' · ');
+  const summary = [t('summaryRuns', { count: runs.length }), timeline.tokens.total > 0 && fmtTokens(timeline.tokens.total)].filter(Boolean).join(' · ');
   if (runs.length === 0) return null;
   return (
     <section id={EXECUTION_LOG_ID} aria-label={t('title')}>
@@ -395,8 +395,8 @@ export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: 
           {ended.length > 0 && (
             <>
               <dl className="grid grid-cols-3 gap-2 py-1" data-run-totals>
-                <Stat label={t('statSpent')} value={timeline.pricedCount > 0 ? fmtCost(timeline.totalCost) : '—'} />
                 <Stat label={t('statTokens')} value={timeline.tokens.total > 0 ? fmtTokens(timeline.tokens.total) : '—'} />
+                <Stat label={t('statSpent')} value={timeline.pricedCount > 0 ? fmtCost(timeline.totalCost) : '—'} />
                 <Stat label={t('statAgentTime')} value={timeline.agentMs > 0 ? formatSessionDuration(timeline.agentMs, tc) : '—'} />
               </dl>
               <RunCostBars timeline={timeline} onOpen={() => setRunsOpen(true)} />

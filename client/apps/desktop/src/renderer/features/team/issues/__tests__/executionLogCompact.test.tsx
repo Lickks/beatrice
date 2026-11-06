@@ -36,12 +36,13 @@ function renderLog(runs: TeamRun[]) {
 afterEach(() => cleanup());
 
 describe('执行日志：已结束的运行一行', () => {
-  it('每次运行只占一行：员工 · 触发来源 + 费用，用时和模型放在悬停提示里，没有第二行字', () => {
+  it('每次运行只占一行：员工 · 触发来源 + token，用时、费用和模型放在悬停提示里，没有第二行字', () => {
     const { container } = renderLog([run({ id: 'a' })]);
     const row = container.querySelector('[data-run-id="a"]') as HTMLElement;
     expect(within(row).getByText('Eve')).toBeTruthy();
-    expect(row.textContent).toContain('$2.00');
+    expect(row.textContent).toContain('2.0k');
     expect(row.getAttribute('title')).toContain('meta.took');
+    expect(row.getAttribute('title')).toContain('$2.00');
     expect(row.querySelector('.pl-6')).toBeNull();
   });
 

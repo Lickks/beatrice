@@ -268,8 +268,8 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
       <Card title={t('detail.usage')}>
         {usage && (usage.run_count ?? 0) > 0 ? (
           <>
-            <div className="text-lg font-medium tabular-nums">{fmtCost(usage.cost_usd ?? 0)}</div>
-            <div className="text-xs text-[var(--text-tertiary)]">{t('detail.usageSummary', { runs: usage.run_count ?? 0, tokens: fmtTokens(tokens) })}</div>
+            <div className="text-lg font-medium tabular-nums">{t('detail.usageTokens', { tokens: fmtTokens(tokens) })}</div>
+            <div className="text-xs text-[var(--text-tertiary)]">{t('detail.usageSummary', { runs: usage.run_count ?? 0, cost: fmtCost(usage.cost_usd ?? 0) })}</div>
           </>
         ) : (
           <p className="text-sm text-[var(--text-secondary)]">{t('detail.noUsage')}</p>

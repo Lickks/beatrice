@@ -55,7 +55,8 @@
     "notFound": "목표가 없거나 삭제되었습니다.",
     "properties": "속성",
     "usage": "사용량",
-    "usageSummary": "실행 {{runs}}회 · {{tokens}} tokens",
+    "usageSummary": "실행 {{runs}}회 · {{cost}}",
+    "usageTokens": "{{tokens}} tokens",
     "noUsage": "아직 사용량이 없습니다",
     "issues": "작업",
     "noIssues": "아직 작업이 없습니다."
