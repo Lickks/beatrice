@@ -28,6 +28,9 @@ const mocks = vi.hoisted(() => {
   let sessionCreatedListener:
     | ((payload: { sessionId: string }, ownerStamp?: OwnerStamp) => void)
     | undefined;
+  let sessionPatchListener:
+    | ((payload: { sessionId: string; patch: Partial<Session> }, ownerStamp?: OwnerStamp) => void)
+    | undefined;
   const onUsageSessionSpendChanged = vi.fn(
     (listener: (payload: SpendPayload, ownerStamp?: OwnerStamp) => void) => {
       spendListener = listener;

@@ -151,6 +151,8 @@ export interface SubagentLiveCardTracker {
   drainUsage(): SubagentUsage[];
   /** 诊断/测试用:当前跟踪的子代理卡数。 */
   readonly size: number;
+  /** Native child work cannot survive replacing its owning process. */
+  readonly hasRunning: boolean;
 }
 
 /** 一组子线程用量增量,字段口径与 codex done 事件的 usage 相同。 */
@@ -1174,6 +1176,9 @@ export function createSubagentLiveCardTracker(opts: {
 
     get size(): number {
       return cards.size;
+    },
+    get hasRunning(): boolean {
+      return [...cards.values()].some((card) => aggregateStatus(card) === 'running');
     },
   };
 }

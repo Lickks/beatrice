@@ -1060,13 +1060,16 @@ export function broadcastMessageDeleted(
  * This is deliberately narrower than `commitMessageDeletion`: a clear-race
  * cleanup must not create a context-rebuild marker, reset the native session,
  * or touch any other turn.  The row stays as a rewind tombstone so the same
- * clientId remains idempotent across a weak-link retry.
+ * clientId remains idempotent across a weak-link retry.  `discard` deletes the
+ * row outright: provably undelivered scheduler prompts retry with a new
+ * clientId, so a tombstone would only leave one hidden copy per attempt.
  */
 export async function rewindPersistedUserMessageAfterClear(
   sessionId: string,
   clientId: string,
+  options?: { discard?: boolean },
 ): Promise<void> {
-  await rewindPersistedMessageRow(sessionId, clientId, 'user');
+  await rewindPersistedMessageRow(sessionId, clientId, 'user', options);
 }
 
 /**
@@ -1085,6 +1088,7 @@ async function rewindPersistedMessageRow(
   sessionId: string,
   clientId: string,
   role: 'user' | 'assistant',
+  options?: { discard?: boolean },
 ): Promise<boolean> {
   const ownerScope = captureOwnerBroadcastScope();
   if (!isOwnerBroadcastScopeCurrent(ownerScope)) return false;
@@ -1111,6 +1115,7 @@ async function rewindPersistedMessageRow(
     clientId,
     role,
     rewoundAt,
+    ...(options?.discard ? { discard: true } : {}),
   });
   if (!isOwnerBroadcastScopeCurrent(ownerScope)) return false;
   if (updated.changes === 0) return false;
@@ -1149,6 +1154,14 @@ async function rewindPersistedMessageRow(
   return true;
 }
 
+export async function purgeRewoundSchedulerPrompts(
+  limit = 100,
+  cursor = 0,
+): Promise<{ deleted: number; sessionIds: string[]; cursor: number | null }> {
+  const ownerScope = captureOwnerBroadcastScope();
+  if (!isOwnerBroadcastScopeCurrent(ownerScope)) return { deleted: 0, sessionIds: [], cursor: null };
+  return getDbClient().tx('message.purgeRewoundSchedulerPrompts', { limit, cursor });
+}
 export async function dismissErrorMessage(
   sessionId: string,
   clientId: string,

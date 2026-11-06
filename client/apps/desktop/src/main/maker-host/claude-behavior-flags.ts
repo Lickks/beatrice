@@ -33,18 +33,25 @@ const STATIC_CLAUDE_BEHAVIOR_FLAGS: Readonly<Record<string, string>> = {
  * AWB Server、XD 网关与 Anthropic 原生路由开启；其它显式来源默认关闭,避免兼容
  * 供应商返回 400。AWB 会话的 providerId 恒为 'awb-server',漏掉它会让全部会话
  * 静默失去 ToolSearch。
+ *
+ * 开启时用 'true' 而不是 'auto'：'auto' 在新会话首个请求按 MCP 工具占上下文窗口的比例
+ * 判定，1M 窗口下必然低于阈值，首轮会把全部工具 schema 内联（约 70k token），第二轮才
+ * 改为按需加载，工具集一变又让首轮写入的缓存前缀作废。'true' 下 CLI 仍会对不支持
+ * tool_reference 的模型自动关闭，端点拒绝时也会去掉 deferred tools 重发。
  */
 export function claudeToolSearchMode(
   providerId: string | null | undefined,
   credentialMode?: string,
-): 'auto' | 'false' {
+  nativeAuth?: string,
+): 'true' | 'false' {
   const provider = providerId?.trim() || null;
   if (provider) {
     return provider === 'awb-server' || provider === 'xd' || provider === 'anthropic'
-      ? 'auto'
+      || nativeAuth === 'claude'
+      ? 'true'
       : 'false';
   }
-  return credentialMode === 'provider-oauth' ? 'false' : 'auto';
+  return credentialMode === 'provider-oauth' ? 'false' : 'true';
 }
 
 export interface ClaudeSpawnFlagsContext {
@@ -52,6 +59,8 @@ export interface ClaudeSpawnFlagsContext {
   credentialMode?: string;
   /** 本次 spawn 的会话来源。null/undefined = 隐式默认路由。 */
   providerId?: string | null;
+  /** 原生 Anthropic 登录身份;'claude' = 走 Anthropic 原生路由。 */
+  nativeAuth?: string;
   /** 是否连了 Claude.ai 订阅。惰性回调:gateway-key 分支不调用、不产生钥匙串读。 */
   oauthConnected: () => boolean;
 }
@@ -64,7 +73,7 @@ export function claudeBehaviorFlagsForSpawn(ctx: ClaudeSpawnFlagsContext): Recor
   // '0'/'false'/'no'/'off' 视为禁用,'1' = 保留归因,与未设置同义。
   return {
     ...STATIC_CLAUDE_BEHAVIOR_FLAGS,
-    ENABLE_TOOL_SEARCH: claudeToolSearchMode(ctx.providerId, ctx.credentialMode),
+    ENABLE_TOOL_SEARCH: claudeToolSearchMode(ctx.providerId, ctx.credentialMode, ctx.nativeAuth),
     CLAUDE_CODE_ATTRIBUTION_HEADER: keepAttribution ? '1' : '0',
   };
 }

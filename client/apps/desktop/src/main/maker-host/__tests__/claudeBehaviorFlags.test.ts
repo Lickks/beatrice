@@ -4,6 +4,15 @@ import { claudeBehaviorFlagsForSpawn, claudeToolSearchMode } from '../claude-beh
 import { shouldCloseSessionForCredentialSwitch } from '../codex-credential-switch.js';
 
 describe('claudeBehaviorFlagsForSpawn', () => {
+  it('keeps Tool Search for retired independent Claude accounts; provider-oauth never keeps attribution', () => {
+    const flags = claudeBehaviorFlagsForSpawn({ providerId: 'anthropic-work',
+      nativeAuth: 'claude', credentialMode: 'provider-oauth', oauthConnected: () => true });
+    expect(flags.CLAUDE_CODE_ATTRIBUTION_HEADER).toBe('0');
+    expect(flags.ENABLE_TOOL_SEARCH).toBe('true');
+    expect(claudeToolSearchMode('grok-work', 'provider-oauth', 'xai')).toBe('false');
+  });
+
+
   it('disables attribution for gateway-key spawns without touching the keychain', () => {
     // 显式 XD source / SSH remote 恒为 gateway-key:请求全走网关,无订阅直连路径。
     // oauthConnected 必须不被调用 —— spawn 热路径不为此分支付出钥匙串读取。
@@ -18,9 +27,9 @@ describe('claudeBehaviorFlagsForSpawn', () => {
     // oauth-bearer / provider-oauth / 未显式指定:claude-* 请求(含分类器 scope-gate
     // 回落)可能直连 api.anthropic.com,归因块必须保留,否则分类器子请求被上游 429。
     const cases = [
-      { credentialMode: 'oauth-bearer', providerId: 'anthropic', toolSearch: 'auto' },
+      { credentialMode: 'oauth-bearer', providerId: 'anthropic', toolSearch: 'true' },
       { credentialMode: 'provider-oauth', providerId: 'openrouter-custom', toolSearch: 'false' },
-      { credentialMode: undefined, providerId: undefined, toolSearch: 'auto' },
+      { credentialMode: undefined, providerId: undefined, toolSearch: 'true' },
     ] as const;
     for (const { credentialMode, providerId, toolSearch } of cases) {
       const flags = claudeBehaviorFlagsForSpawn({
@@ -51,11 +60,11 @@ describe('claudeBehaviorFlagsForSpawn', () => {
   });
 
   it('enables Tool Search only for known compatible upstreams', () => {
-    expect(claudeToolSearchMode('awb-server', 'gateway-key')).toBe('auto');
-    expect(claudeToolSearchMode('xd', 'gateway-key')).toBe('auto');
-    expect(claudeToolSearchMode('anthropic', 'oauth-bearer')).toBe('auto');
-    expect(claudeToolSearchMode(null, 'gateway-key')).toBe('auto');
-    expect(claudeToolSearchMode(null, 'oauth-bearer')).toBe('auto');
+    expect(claudeToolSearchMode('awb-server', 'gateway-key')).toBe('true');
+    expect(claudeToolSearchMode('xd', 'gateway-key')).toBe('true');
+    expect(claudeToolSearchMode('anthropic', 'oauth-bearer')).toBe('true');
+    expect(claudeToolSearchMode(null, 'gateway-key')).toBe('true');
+    expect(claudeToolSearchMode(null, 'oauth-bearer')).toBe('true');
 
     expect(claudeToolSearchMode('openrouter-custom', 'provider-oauth')).toBe('false');
     expect(claudeToolSearchMode('xai', 'provider-oauth')).toBe('false');

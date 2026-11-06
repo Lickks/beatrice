@@ -321,7 +321,7 @@ export interface AgentInputCoordinatorDeps {
    */
   createUserMessage?: typeof createDbMessage;
   /** Hide a user row that was written after `/clear` won the persistence race. */
-  rewindPersistedUserMessageAfterClear?: (sessionId: string, clientId: string) => Promise<void>;
+  rewindPersistedUserMessageAfterClear?: (sessionId: string, clientId: string, options?: { discard?: boolean }) => Promise<void>;
   /**
    * interrupted-turn-resume:判断某条已派发 user 消息之后 agent 是否已产出内容
    * (assistant / tool_use / thinking 持久化行)。retryLastError 用它决定语义:
@@ -629,6 +629,8 @@ interface SessionInputState {
   queueAbortPending: boolean;
   activeTurn: ActiveTurn | null;
   error: string | null;
+  /** The failed scheduled input was persisted before its recovery was released. */
+  errorCanContinue: boolean;
   stickyError: string | null;
   /**
    * 中断自愈接管中（退避窗口内）时的展示信息；`null` = 未接管。
@@ -724,6 +726,7 @@ function createInitialInputState(
     queueAbortPending: false,
     activeTurn: null,
     error: null,
+    errorCanContinue: false,
     stickyError: null,
     autoResumePending: null,
     autoResumeAttemptToken: null,
@@ -904,6 +907,10 @@ function recordPendingTerminalEvent(active: ActiveTurn, event: ActiveTurnTermina
   }
 }
 
+/** 终态错误换了一条:上一次失败留下的「继续」资格随之撤销。 */
+function resetErrorContinue(state: Pick<SessionInputState, 'errorCanContinue'>): void {
+  state.errorCanContinue = false;
+}
 function isActiveTurnDispatched(active: ActiveTurn): boolean {
   return active.dispatchLifecycle === 'dispatched';
 }
@@ -3297,8 +3304,10 @@ export class AgentInputCoordinator {
         state.stickyError = null;
         const schedulerItem = active.item && isSchedulerOriginItem(active.item);
         const resumableCandidate = this.isResumableTurnErrorCandidate(sessionId, message, signals);
+        resetErrorContinue(state);
         const outcome = this.setActiveTurnRecovery(state, active.item, {
           allowSchedulerAutoResume: Boolean(schedulerItem && resumableCandidate),
+          persistedFailure: true,
         });
         if (outcome === 'dropped-scheduler') {
           state.error = message ?? state.error;
@@ -3331,9 +3340,10 @@ export class AgentInputCoordinator {
         } else {
           state.error = message ?? state.error;
           // Schedule 的确定性错误或额度耗尽仍由 runner 收口，不留下脱离 run 记账的
-          // 人工 Retry。只有真正被普通自动续跑接管的窗口才保留 recovery。
+          // 人工 Retry。只有真正被普通自动续跑接管的窗口才保留 recovery；仍在历史里
+          // 的失败输入只授予隐藏续跑资格。
           if (schedulerItem) {
-            state.recovery = null;
+            this.setActiveTurnRecovery(state, active.item, { persistedFailure: true });
             this.markPendingExternalTerminalDone(sessionId, state);
             this.emit(sessionId);
             this.scheduleDrainAfterExternalTurnSettles(
@@ -3664,6 +3674,7 @@ export class AgentInputCoordinator {
       queueEditLocks: [...state.queueEditLocks],
       queueAbortPending: state.queueAbortPending,
       error: state.error,
+      ...(state.error && state.errorCanContinue ? { errorCanContinue: true } : {}),
       recovery,
       ...(autoResumePending ? { autoResumePending } : {}),
       errorRetryText: projectionRetryText(state.pendingQueue, state.recovery),
@@ -4229,7 +4240,9 @@ export class AgentInputCoordinator {
       latest.stickyError = null;
       // 同 handleSendNotDispatched:调度来源的 prompt 不留可被人手动 Retry 的 recovery
       // (review #944 第九轮 P1;判据内建在 setActiveTurnRecovery)。
-      const schedulerOrigin = this.setActiveTurnRecovery(latest, head) === 'dropped-scheduler';
+      const schedulerOrigin = this.setActiveTurnRecovery(latest, head, {
+        persistedFailure: !rewound,
+      }) === 'dropped-scheduler';
       if (schedulerOrigin) {
         // 摘掉 recovery 就**必须**一并放掉 activeTurn。isDispatchBoundaryBusy 只要
         // activeTurn 非空就判忙,而这条 active-turn recovery 原本是唯一能清掉它的入口
@@ -4259,6 +4272,7 @@ export class AgentInputCoordinator {
    * 只有确认在准备阶段就被拒的定时跟进,才能抹掉已落库的跟进行:派发前被取消,
    * 或排队以来会话 / 权限 / 计划模式变了(send 事务 PRECONDITION_FAILED)。
    * 结果不明的派发与用户自己的消息保留原样。
+   * 该行直接删除而不是留墓碑:顺延重试会换新 clientId,留墓碑每次尝试都会多一份隐藏副本。
    */
   private async rewindSchedulerPreparationFailure(
     sessionId: string,
@@ -4277,7 +4291,7 @@ export class AgentInputCoordinator {
       (failure?.code === 'PRECONDITION_FAILED' && message.includes(SCHEDULED_MODES_CHANGED_MESSAGE));
     if (!preparationRejected) return false;
     try {
-      await this.deps.rewindPersistedUserMessageAfterClear(sessionId, item.clientId);
+      await this.deps.rewindPersistedUserMessageAfterClear(sessionId, item.clientId, { discard: true });
       return true;
     } catch (err) {
       log.warn('scheduled preparation rollback failed; retaining failure presentation', {
@@ -4357,10 +4371,12 @@ export class AgentInputCoordinator {
     // 调度来源的 prompt **不留 active-turn recovery**。它的 Retry 走的是普通用户 turn:
     // 没有 scheduler 回调、没有 run 跟踪 —— 而这条 run 此刻已经顺延或落终态了,留着就等于
     // 让一条已收口的调度 prompt 之后还能被人手动跑一次(review #944 第九轮 P1)。
-    // 失败本身经 scheduler 自己的运行历史 + 通知呈现,不靠这里的重试入口。
+    // 未撤回的失败只授予隐藏续跑资格,不保留或重放已结束的 scheduler prompt。
     // 注:isPromptTracked 用的 hasQueuedItemWhere 默认不含 recovery,所以摘掉它不会影响
     // runner 的排队存活探测。
-    const schedulerOrigin = this.setActiveTurnRecovery(latest, item) === 'dropped-scheduler';
+    const schedulerOrigin = this.setActiveTurnRecovery(latest, item, {
+      persistedFailure: !rewoundScheduler && !cancelledByUserBoundary,
+    }) === 'dropped-scheduler';
     if (!cancelledByUserBoundary) this.notifyRejectedUserTurn(sessionId, item);
     this.notifyUndispatchedUserTurn(
       sessionId,
@@ -4721,7 +4737,9 @@ export class AgentInputCoordinator {
       state.stickyError = null;
       // 同 onTurnEvent / handleSendNotDispatched:scheduler 的 prompt 不留重试入口
       // (判据内建在 setActiveTurnRecovery,第十八轮 P1)。
-      const schedulerOrigin = this.setActiveTurnRecovery(state, item) === 'dropped-scheduler';
+      const schedulerOrigin = this.setActiveTurnRecovery(state, item, {
+        persistedFailure: true,
+      }) === 'dropped-scheduler';
       this.notifyUndispatchedUserTurn(sessionId, item, 'failed');
       log.warn(
         schedulerOrigin
@@ -5278,7 +5296,9 @@ export class AgentInputCoordinator {
    * 不要再直接写 `state.recovery = { kind: 'active-turn', ... }`。
    *
    * Schedule 的确定性失败仍不留人工 Retry（runner 已记账）；只有候选瞬时错误允许
-   * 暂时保留 recovery，交给与普通聊天相同的自动续跑路径。
+   * 暂时保留 recovery，交给与普通聊天相同的自动续跑路径。仍在历史里的失败输入可
+   * 单独授予隐藏续跑资格，不保留或重放旧 scheduler prompt。
+
    *
    * @returns `kept` = 留下了;`dropped-scheduler` = 因 scheduler 来源被摘掉,此时队列少了
    * 「用户点 clearError / Retry」这个唤醒源,调用方通常要补一次 scheduleDrain(Stop 那条
@@ -5289,14 +5309,18 @@ export class AgentInputCoordinator {
   private setActiveTurnRecovery(
     state: SessionInputState,
     item: AgentInputQueuedMessage | null | undefined,
-    opts?: { allowSchedulerAutoResume?: boolean },
+    opts?: { allowSchedulerAutoResume?: boolean; persistedFailure?: boolean },
   ): 'kept' | 'dropped-scheduler' | 'no-item' {
+    state.errorCanContinue = false;
     if (!item) {
       state.recovery = null;
       return 'no-item';
     }
     if (isSchedulerOriginItem(item) && !opts?.allowSchedulerAutoResume) {
       state.recovery = null;
+      // This is the sole granting boundary. Stop, rewound rows and controls
+      // never pass persistedFailure; dispatch errors and terminal settlement do.
+      state.errorCanContinue = opts?.persistedFailure === true;
       return 'dropped-scheduler';
     }
     state.recovery = { kind: 'active-turn', item };
@@ -5459,7 +5483,10 @@ export class AgentInputCoordinator {
     state.autoResumeAttemptToken = null;
     const cancelledPrepared = this.cancelPreparedAutoResume(sessionId, state);
     const surfacedMessage = Boolean(message && state.recovery);
-    if (surfacedMessage) state.error = message ?? null;
+    if (surfacedMessage) {
+      state.error = message ?? null;
+      resetErrorContinue(state);
+    }
     // cancelPreparedAutoResume 已为队列 / active 变化 emit；纯退避态仍需
     // 单独投影接管结束。没有任何接管状态时保持既有 no-op 语义。
     if (!cancelledPrepared && (hadPendingTakeover || surfacedMessage)) this.emit(sessionId);
@@ -5666,8 +5693,10 @@ export class AgentInputCoordinator {
       // 集中在这里判比让 host 在每个 null 返回点各自记得补落更难漏(不变量 I2)。
       const deferredPersistSuppressed = terminalEvent.resumableCandidate === true;
       const schedulerItem = active.item && isSchedulerOriginItem(active.item);
+      resetErrorContinue(state);
       const outcome = this.setActiveTurnRecovery(state, active.item, {
         allowSchedulerAutoResume: Boolean(schedulerItem && deferredPersistSuppressed),
+        persistedFailure: true,
       });
       if (outcome === 'dropped-scheduler') {
         state.error = terminalEvent.message ?? state.error;
@@ -5710,6 +5739,7 @@ export class AgentInputCoordinator {
         state.error = null;
       } else {
         state.error = terminalEvent.message ?? state.error;
+
         if (deferredPersistSuppressed) {
           this.notifyResumableTurnErrorDiscarded(sessionId, {
             surfaceError: terminalEvent.supersededByUser !== true,
@@ -5717,7 +5747,7 @@ export class AgentInputCoordinator {
           });
         }
         if (schedulerItem) {
-          state.recovery = null;
+          this.setActiveTurnRecovery(state, active.item, { persistedFailure: true });
           this.markPendingExternalTerminalDone(sessionId, state);
           this.emit(sessionId);
           this.scheduleDrainAfterExternalTurnSettles(sessionId, 'scheduler-prompt-terminal-error');

@@ -2142,11 +2142,7 @@ export function ProvidersSection() {
           原来写死 560px 会在大窗口下截断模型列表(不随框体撑高)。 */}
       {!loading && (
         <div
-          className="flex h-[calc(100vh-14rem)] min-h-[460px] overflow-hidden rounded-xl border"
-          style={{
-            backgroundColor: 'var(--settings-theme-card-bg)',
-            borderColor: 'var(--settings-theme-card-border)',
-          }}
+          className="flex h-[calc(100vh-14rem)] min-h-[460px] overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]"
         >
           {/* 左栏 */}
           <div

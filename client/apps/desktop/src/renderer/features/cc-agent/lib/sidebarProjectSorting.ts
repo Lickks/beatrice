@@ -8,7 +8,7 @@ import {
   type MainListPriorityContext,
 } from './mainListModel';
 import { sessionCreatedMs } from './dateSessionGrouping';
-import type { ProjectNode } from './projectGrouping';
+import { withProjectSessions, type ProjectNode } from './projectGrouping';
 
 /**
  * 有状态上下文的项目面板沿用主列表优先级；其它调用保留既有顺序。
@@ -35,10 +35,9 @@ export function sortProjectsForSidebar(
   projectOrder: FilterProjectOrder = 'custom',
   priorityContext?: MainListPriorityContext,
 ): ProjectNode[] {
-  const withSortedSessions = projects.map((project) => ({
-    ...project,
-    sessions: sortSessionsForSidebar(project.sessions, sortBy, priorityContext),
-  }));
+  const withSortedSessions = projects.map((project) =>
+    withProjectSessions(project, sortSessionsForSidebar(project.sessions, sortBy, priorityContext)),
+  );
 
   if (projectOrder === 'custom') {
     const normalizedOrder = normalizeManualProjectOrder(

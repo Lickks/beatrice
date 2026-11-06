@@ -3963,7 +3963,6 @@
         "description": "Agent 會用你在 Chrome、Edge 或 Brave 裡已登入的身分造訪網站。",
         "title": "使用我的瀏覽器登入態",
         "confirmTitle": "允許 Agent 使用你的瀏覽器登入態？",
-        "unavailableEmbedded": "僅獨立外置瀏覽器可用。側邊欄內建瀏覽器無法讀取 Chrome 的登入檔。",
         "confirmDescriptionMac": "Agent 將能以你已登入的身分開啟網頁，包括信箱、雲端硬碟和公司後台。讀取 Chrome 登入檔還需要「完全磁碟存取權」。可以隨時關掉，拷貝會被刪除。",
         "confirm": "使用我的登入態"
       },
@@ -8928,7 +8927,14 @@
         "loading": "載入任務中…",
         "selectPlaceholder": "— 選擇一個任務 —"
       },
-      "sshProjectUnsupported": "SSH 專案暫不支援指令碼模式、前置檢查與工作副本：程式碼在遠端機器上，這幾步沒有可執行的位置。"
+      "sshProjectUnsupported": "SSH 專案暫不支援指令碼模式、前置檢查與工作副本：程式碼在遠端機器上，這幾步沒有可執行的位置。",
+      "layout": {
+        "content": "執行內容",
+        "notifications": "通知與靜默",
+        "contentTab": "內容與觸發",
+        "optionsTab": "執行選項",
+        "sections": "自動化設定"
+      }
     },
     "chips": {
       "timingMode": {
@@ -9297,6 +9303,13 @@
       "totalCount": "共 {{count}} 條",
       "title": "自動化",
       "loadFailed": "載入失敗：{{error}}"
+    },
+    "deadline": {
+      "label": "截止時間",
+      "clear": "清除",
+      "hint": "留空不限制。時間按 {{timezone}} 顯示；到期後不再自動執行，已開始的執行會繼續完成。",
+      "invalid": "請輸入有效的日期和時間",
+      "expired": "已到期"
     }
   },
   "sidebar": {

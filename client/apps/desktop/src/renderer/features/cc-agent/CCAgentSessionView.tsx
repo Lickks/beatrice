@@ -2,6 +2,7 @@ import { isDialogueSession } from '@/lib/sessionKind';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { shouldShowOpenPathError } from '../../../shared/openPathResult';
 import { isImDefaultEffort } from '../../../shared/imDefaultSettings';
+import { canContinueFailedTurn } from '@cindy/maker-shared/synthetic-trigger';
 /**
  * CCAgentSessionView
  * ---------------------------------------------------------------------------
@@ -165,6 +166,7 @@ import {
 } from '@/features/cc-agent/hooks/useRemoteSessionConnection';
 import { useRemoteSessionLoading } from '@/features/cc-agent/hooks/useRemoteSessionLoading';
 import { RemoteSessionBanner } from './RemoteSessionBanner';
+import { WorkingDirectoryTip } from './WorkingDirectoryTip';
 import { decideRemoteSessionExit } from './remoteSessionExit';
 import { RemoteSessionLoading } from './RemoteSessionLoading';
 import {
@@ -1546,6 +1548,7 @@ export function CCAgentSessionView({
     errorIsRecoverable,
     errorRetryText,
     errorPersistId,
+    errorCanContinue,
     disposedErrorPersistId,
     credentialSwitchWait,
     continuationInFlightClientId,
@@ -3783,6 +3786,18 @@ export function CCAgentSessionView({
     });
   }, [navigate, remoteDeviceId, session?.agentKind, sessionId, usageLimitRecovery]);
 
+  const canContinueError = canContinueFailedTurn({
+    error,
+    retryText: errorRetryText,
+    running: isAgentBusy || errorIsRecoverable || !!credentialSwitchWait || syntheticContinuationPending,
+    hostCanContinue: errorCanContinue === true,
+  });
+  const handleContinueAfterError = useCallback(async () => {
+    if (!sessionId || !canContinueError) return;
+    await rebuildClaudeSubscriptionSessionBeforeRetry(errorReason);
+    await makerChatStore.sendUiTrigger(sessionId, CONTINUE_AFTER_ERROR_PROMPT);
+  }, [canContinueError, errorReason, rebuildClaudeSubscriptionSessionBeforeRetry, sessionId]);
+
   // 点击 Cancel 关闭报错 banner 同样是处置(用户选择不管它了)。
   const handleDismissError = useCallback(() => {
     if (sessionId) ackErrorAlertHandled(sessionId);
@@ -4784,6 +4799,7 @@ export function CCAgentSessionView({
                 isRecoverable={errorIsRecoverable}
                 retryText={errorRetryText}
                 onRetry={handleRetry}
+                onContinueAfterError={canContinueError ? handleContinueAfterError : undefined}
                 onSilentStopContinue={handleSilentStopContinue}
                 onContinueAfterUsageReset={
                   usageLimitRecovery && !remoteDeviceId ? handleContinueAfterUsageReset : undefined
@@ -5163,24 +5179,11 @@ export function CCAgentSessionView({
                     </div>
                   </Tip>
                 ) : (
-                  <Tip
-                    text={
-                      composerDir ? (
-                        session?.remoteHostId ? (
-                          // 远端 session: Tip 顶部加一行 "Host: <alias>" 让用户在
-                          // 同 workingDir 跨多 host 撞合场景下也能区分。hostId 即
-                          // SSH alias (HostConfig.id), 不需要额外 lookup。
-                          <>
-                            <div>Host: {session.remoteHostId}</div>
-                            <div>{composerDir}</div>
-                          </>
-                        ) : (
-                          composerDir
-                        )
-                      ) : null
-                    }
-                    mono
-                    side="top"
+                  <WorkingDirectoryTip
+                    path={composerDir}
+                    deviceId={remoteDeviceId ?? session?.deviceLinkDeviceId}
+                    deviceName={session?.deviceLinkDeviceName}
+                    remoteHostId={session?.remoteHostId}
                   >
                     {isRemoteWorktreeSession ? (
                       <div className="flex min-w-0 items-center gap-1.5">
@@ -5196,7 +5199,7 @@ export function CCAgentSessionView({
                         {workingDirChipContent}
                       </button>
                     )}
-                  </Tip>
+                  </WorkingDirectoryTip>
                 )}
 
                 {/* Right: Context capacity indicator */}

@@ -237,3 +237,12 @@ export function normalizeQuotaRejection(message: string): string | null {
   const hint = parseQuotaRejection(message);
   return hint ? QUOTA_REJECTION_ENVELOPE + hint : null;
 }
+
+/** Resending unchanged content cannot fix these explicit configuration failures. */
+export function requiresAgentErrorConfigurationChange(message: string): boolean {
+  const code = parseAgentErrorCode(message)?.code;
+  return code === 'REMOTE_LOCAL_ATTACHMENT_UNSUPPORTED'
+    || code === 'REMOTE_COMPAT_MODE_UNSUPPORTED'
+    || code === 'REMOTE_LOCAL_ONLY_PROVIDER'
+    || code === 'DEVICE_LINK_CONTROL_DISABLED';
+}

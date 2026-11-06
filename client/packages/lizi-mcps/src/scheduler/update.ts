@@ -109,7 +109,7 @@ export function registerScheduleUpdateTool(
           feishu: z.boolean(),
         })
         .optional(),
-      expireAt: z.number().int().optional(),
+      expireAt: z.number().int().nullable().optional().describe('Unix ms 截止时间戳；省略保留，null 清除。到期后不再自动触发，已开始的运行继续完成。'),
     },
     handler: async ({ id, bindToCurrentSession, ...patch }) =>
       withScheduler(deps, async (scheduler) => {

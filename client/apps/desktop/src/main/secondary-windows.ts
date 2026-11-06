@@ -34,7 +34,7 @@ import {
   type WindowsBackdropMaterial,
 } from './vibrancyConfig.js';
 import { installSelectionContextMenu } from './selection-context-menu.js';
-import { applyAppearanceToWindow } from './appearance-settings-ipc.js';
+import { applyAppearanceToWindow, installWindowZoomRestoration } from './appearance-settings-ipc.js';
 import { lockWindowTitle } from './windowTitle.js';
 
 const log = createLogger('secondary-windows');
@@ -204,6 +204,10 @@ function openSecondaryWindow(
     if (win.isDestroyed()) return;
     applyAppearanceToWindow(win);
   });
+  // 副窗先落在 /cc-agent/boot 网关路由，再由 renderer 导航到 canonical route
+  // （后续选择任务也可能再次 hash 导航）。这些页面内导航不触发 did-finish-load，
+  // 需要单独恢复已保存的缩放，否则 Chromium 会沿用该 URL 的旧 zoom 记录。
+  installWindowZoomRestoration(win);
   installNewMakerWindowShortcut(win);
   installSelectionContextMenu(win);
   // E4D:副窗加入 set,供 vibrancy 动态开关;关闭时移除。

@@ -35,6 +35,7 @@ export const GROUP_BY_KEY = 'cc-agent.sidebar.filter.groupBy';
 export const GROUP_DIALOGUE_KEY = 'cc-agent.sidebar.filter.groupDialogue';
 export const GROUP_DEVICE_KEY = 'cc-agent.sidebar.filter.groupDevice';
 export const DIALOGUE_GROUP_COLLAPSED_KEY = 'cc-agent.sidebar.dialogueGroupCollapsed';
+export const PINNED_SECTION_COLLAPSED_KEY = 'cc-agent.sidebar.pinnedSectionCollapsed';
 export const LAST_ACTIVITY_KEY = 'cc-agent.sidebar.filter.lastActivity';
 export const SORT_BY_KEY = 'cc-agent.sidebar.filter.sortBy';
 export const PROJECT_ORDER_KEY = 'cc-agent.sidebar.filter.projectOrder';
@@ -407,6 +408,31 @@ export function persistDialogueGroupCollapsed(collapsed: boolean): void {
     storage.setItem(DIALOGUE_GROUP_COLLAPSED_KEY, String(collapsed));
   } catch (err) {
     log.warn('[useSidebarFilter] failed to persist dialogueGroupCollapsed:', err);
+  }
+}
+
+/* ==================== pinned section collapsed load/persist ==================== */
+
+/** 置顶段整段收起，与设备段、对话组同属本地显示偏好，默认展开。 */
+export function loadPinnedSectionCollapsed(): boolean {
+  const storage = safeStorage();
+  if (!storage) return false;
+  try {
+    return storage.getItem(PINNED_SECTION_COLLAPSED_KEY) === 'true';
+  } catch (err) {
+    log.warn('[useSidebarFilter] failed to read pinnedSectionCollapsed:', err);
+    return false;
+  }
+}
+
+export function persistPinnedSectionCollapsed(collapsed: boolean): void {
+  const storage = safeStorage();
+  if (!storage) return;
+  try {
+    if (collapsed) storage.setItem(PINNED_SECTION_COLLAPSED_KEY, 'true');
+    else storage.removeItem(PINNED_SECTION_COLLAPSED_KEY);
+  } catch (err) {
+    log.warn('[useSidebarFilter] failed to persist pinnedSectionCollapsed:', err);
   }
 }
 

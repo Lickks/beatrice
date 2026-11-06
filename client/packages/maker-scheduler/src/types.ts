@@ -388,7 +388,8 @@ export interface CreateScheduleInput {
    */
   preRunHook?: PreRunHookConfig | null;
   notify: ScheduleNotifyConfig;
-  expireAt?: number;
+  /** null explicitly clears the deadline across JSON transports. */
+  expireAt?: number | null;
 }
 
 export type UpdateScheduleInput = Partial<CreateScheduleInput>;
