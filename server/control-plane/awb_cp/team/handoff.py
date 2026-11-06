@@ -51,7 +51,7 @@ def _needs_push(session: Session, issue: tm.TeamIssue) -> bool:
     return not (category == CATEGORY_STARTED and issue.status != "in_progress")
 
 
-def _responsible(session: Session, run: tm.TeamRun, issue: tm.TeamIssue) -> bool:
+def responsible(session: Session, run: tm.TeamRun, issue: tm.TeamIssue) -> bool:
     if issue.assignee_type == ACTOR_EMPLOYEE:
         return issue.assignee_id == run.employee_id
     if issue.assignee_type == ACTOR_SQUAD:
@@ -85,7 +85,7 @@ def stuck(session: Session, run: tm.TeamRun) -> tm.TeamIssue | None:
     if (run.context_json or {}).get("squad_no_action"):
         return None
     issue = session.get(tm.TeamIssue, run.issue_id)
-    if issue is None or not _responsible(session, run, issue) or not _needs_push(session, issue):
+    if issue is None or not responsible(session, run, issue) or not _needs_push(session, issue):
         return None
     return issue if _nothing_scheduled(session, run, issue) else None
 

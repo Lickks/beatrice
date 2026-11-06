@@ -41,7 +41,11 @@
     "rerun": "재실행",
     "retry": "자동 재시도",
     "quick_action": "빠른 작업",
-    "child_done": "하위 이슈 완료"
+    "child_done": "하위 이슈 완료",
+    "child_attention": "하위 이슈 확인 필요",
+    "delegated_completion": "위임한 작업 완료",
+    "delegated_failure": "위임한 작업 실패",
+    "handoff": "다음 단계 확인"
   },
   "failure": {
     "runtime_offline": "노드 오프라인",

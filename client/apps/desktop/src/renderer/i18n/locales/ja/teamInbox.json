@@ -89,7 +89,8 @@
     "goal_verified": "目標の判定基準をすべて満たしました（受け入れ待ち）",
     "goal_achieved": "目標を達成しました",
     "goal_digest": "目標の日次進捗",
-    "goal_budget_warning": "目標の予算が尽きそうです"
+    "goal_budget_warning": "目標の予算が尽きそうです",
+    "agent_hop_limit": "デジタル社員同士の呼び出しを停止"
   },
   "labels": {
     "set_status_to": "ステータスを変更:",

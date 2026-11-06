@@ -41,7 +41,11 @@
     "rerun": "重新运行",
     "retry": "自动重试",
     "quick_action": "快捷操作",
-    "child_done": "子任务完成"
+    "child_done": "子任务完成",
+    "child_attention": "子任务待处理",
+    "delegated_completion": "委派的活干完了",
+    "delegated_failure": "委派的活失败了",
+    "handoff": "下一步检查"
   },
   "failure": {
     "runtime_offline": "节点离线",

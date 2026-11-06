@@ -341,7 +341,8 @@
     "reverted": "{{who}} changed {{field}} and changed it back",
     "revertedVia": "{{who}} changed {{field}} to \"{{via}}\", then back to \"{{to}}\"",
     "blockedOn": "{{who}} marked this blocked, waiting on {{name}}: {{ask}}",
-    "blockedOnIssue": "{{who}} marked this blocked, waiting on {{identifier}}"
+    "blockedOnIssue": "{{who}} marked this blocked, waiting on {{identifier}}",
+    "childAttention": "Sub-issue {{identifier}} moved to {{status}}; woke the assignee"
   },
   "comment": {
     "placeholder": "Leave a comment… (@ to mention, {{shortcut}} to send)",

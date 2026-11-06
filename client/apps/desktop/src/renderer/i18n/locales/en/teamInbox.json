@@ -89,7 +89,8 @@
     "goal_verified": "Goal passed its verifier, ready for acceptance",
     "goal_achieved": "Goal achieved",
     "goal_digest": "Goal daily progress",
-    "goal_budget_warning": "Goal is running out of budget"
+    "goal_budget_warning": "Goal is running out of budget",
+    "agent_hop_limit": "Employees stopped pinging each other"
   },
   "labels": {
     "set_status_to": "Set status to",

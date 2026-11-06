@@ -89,7 +89,8 @@
     "goal_verified": "目标判据全部通过，待验收",
     "goal_achieved": "目标已达成",
     "goal_digest": "目标每日进展",
-    "goal_budget_warning": "目标额度快用完了"
+    "goal_budget_warning": "目标额度快用完了",
+    "agent_hop_limit": "数字员工互相 @ 已停下"
   },
   "labels": {
     "set_status_to": "状态设为",

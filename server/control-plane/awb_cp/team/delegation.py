@@ -12,6 +12,11 @@
 
 平台评论不走普通评论路由（triggers 跳过系统作者），也不产生订阅与提及通知（inbox 跳过系统作者）。
 5 分钟一次的扫描从评论出发补派：进程在评论和入队之间挂了、协调者的运行在领取前被停掉，都会补上。
+
+完成回传（Multica #9720 维护者给的范围，ADR-0026 第 33 项）：被 @ 来干活的数字员工（不是任务负责人，负责人有
+「下一步谁推」和子任务唤醒接着）运行成功结束、这一轮什么人都没叫到（没起任何带 ``delegated_from_run_id`` 的运行、
+没插话给谁），协调者又没有在它的任务上排着或跑着 → 叫醒直接委派的那个协调者一次（``trigger_source="delegated_completion"``）。
+防来回：完成回传、失败回传、纠偏运行自己结束时不再回传。
 """
 
 from __future__ import annotations
@@ -35,6 +40,9 @@ from awb_cp.team.statuses import CATEGORY_STARTED, CATEGORY_UNSTARTED, status_ca
 log = logging.getLogger("awb.cp.team.delegation")
 
 TRIGGER_SOURCE = "delegated_failure"
+COMPLETION_SOURCE = "delegated_completion"
+#: 这些运行结束时不再回传：回传本身、纠偏（第 24 项）
+NO_COMPLETION_CALLBACK = (TRIGGER_SOURCE, COMPLETION_SOURCE, "handoff")
 #: delegatedFailureRecoveryMaxTaskAttempts
 MAX_TASK_ATTEMPTS = 3
 #: delegatedFailureRecoveryCommentType
@@ -104,6 +112,14 @@ def exhaustion_content(failed: tm.TeamRun, source: tm.TeamRun) -> str:
         f"Automatic recovery for delegated task `{failed.id}` stopped after {MAX_TASK_ATTEMPTS} coordinator tasks "
         "ended before receiving the recovery signal. No more recovery tasks will be created automatically; "
         f"resume or dismiss the work manually. Source coordinator task: `{source.id}`."
+    )
+
+
+def completion_note(done: tm.TeamRun, worker_name: str, where: str) -> str:
+    return (
+        f"[Delegated work finished] {worker_name} finished the task you delegated{where} (run `{done.id}`), "
+        "but its closing comment did not hand back to anyone. Read its result on that issue, then continue "
+        "coordinating: hand the next step to someone, move the issue forward, or close it out."
     )
 
 
@@ -282,6 +298,71 @@ class DelegationService:
             delegated_from_run_id=t.failed.id,
         )
         return REPLAYED
+
+    # ------------------------------------------------------------------
+    # 完成回传
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def routed_anyone(session: Session, run: tm.TeamRun) -> bool:
+        """这一轮叫到过谁：起过带它来源的运行（@、分配、唤醒），或评论插话进了别人的运行。"""
+        if session.scalar(select(tm.TeamRun.id).where(tm.TeamRun.delegated_from_run_id == run.id).limit(1)):
+            return True
+        return bool(session.scalar(
+            select(tm.TeamRunSupplement.id).join(tm.TeamComment, tm.TeamComment.id == tm.TeamRunSupplement.comment_id)
+            .where(tm.TeamComment.source_run_id == run.id).limit(1)))
+
+    def completion_target(self, session: Session, done: tm.TeamRun) -> Target | None:
+        if (done.status != "completed" or done.kind != "issue" or not done.delegated_from_run_id
+                or done.autopilot_run_id or done.trigger_source in NO_COMPLETION_CALLBACK):
+            return None
+        from awb_cp.team.handoff import responsible
+        issue = session.get(tm.TeamIssue, done.issue_id) if done.issue_id else None
+        if issue is None or responsible(session, done, issue):
+            return None  # 负责人自己的运行：状态推进由第 24 项和子任务唤醒接着
+        source = session.get(tm.TeamRun, done.delegated_from_run_id)
+        if source is None or source.autopilot_run_id or not source.issue_id or source.employee_id == done.employee_id:
+            return None
+        coord_issue = session.get(tm.TeamIssue, source.issue_id)
+        employee = session.get(tm.TeamEmployee, source.employee_id)
+        if coord_issue is None or employee is None:
+            return None
+        owner = session.get(cm.User, employee.owner_id)
+        if employee.archived_at or employee.space_id != coord_issue.space_id or owner is None or not owner.active:
+            return None
+        if not self.can_dispatch(session, coord_issue) or self.routed_anyone(session, done):
+            return None
+        if session.scalar(select(tm.TeamRun.id).where(
+                tm.TeamRun.issue_id == coord_issue.id, tm.TeamRun.employee_id == employee.user_id,
+                tm.TeamRun.status.in_(LIVE)).limit(1)):
+            return None  # 协调者在这个任务上还排着 / 跑着
+        return Target(done, source, coord_issue, employee)
+
+    def after_run_end(self, session: Session, run: tm.TeamRun) -> None:
+        """由 runs 在运行收尾之后调用（和第 24 项同一时机：兜底评论、跟进运行都已落下）。"""
+        try:
+            with session.begin_nested():
+                t = self.completion_target(session, run)
+                if t is None:
+                    return
+                triggers = self.ctx.services.get("triggers")
+                if triggers is not None and triggers.hop_limited(session, run.id):
+                    return
+                worker = session.get(tm.TeamEmployee, run.employee_id)
+                where = ""
+                if run.issue_id != t.issue.id:
+                    from awb_cp.team.issues import identifier
+                    done_issue = session.get(tm.TeamIssue, run.issue_id)
+                    where = f" on issue {identifier(session, done_issue)} ({done_issue.title})"
+                self.ctx.services["runs"].enqueue(
+                    session, employee_id=t.employee.user_id, kind="issue", trigger_source=COMPLETION_SOURCE,
+                    issue_id=t.issue.id, handoff_note=completion_note(run, worker.name if worker else "A teammate", where),
+                    is_leader=bool(t.source.is_leader), squad_id=t.source.squad_id,
+                    originator_user_id=run.originator_user_id or t.source.originator_user_id,
+                    delegated_from_run_id=run.id, context={"trigger_summary": "Delegated work finished"},
+                )
+        except Exception:  # noqa: BLE001 - 回传出错不能拖垮完成上报本身
+            log.exception("delegated completion callback for run %s failed", run.id)
 
     def recover(self, session: Session, failed_id: str) -> str:
         t = self.ensure_comment(session, failed_id)

@@ -337,7 +337,8 @@
     "reverted": "{{who}}이(가) {{field}}을(를) 변경했다가 원래대로 되돌렸습니다",
     "revertedVia": "{{who}}이(가) {{field}}을(를) \"{{via}}\"(으)로 변경했다가 \"{{to}}\"(으)로 되돌렸습니다",
     "blockedOn": "{{who}}이(가) 차단됨으로 표시했습니다. {{name}} 대기 중: {{ask}}",
-    "blockedOnIssue": "{{who}}이(가) 차단됨으로 표시했습니다. {{identifier}} 대기 중"
+    "blockedOnIssue": "{{who}}이(가) 차단됨으로 표시했습니다. {{identifier}} 대기 중",
+    "childAttention": "하위 이슈 {{identifier}}이(가) '{{status}}'(으)로 바뀌어 담당자를 깨웠습니다"
   },
   "comment": {
     "placeholder": "댓글 남기기… (@로 멘션, {{shortcut}}로 전송)",

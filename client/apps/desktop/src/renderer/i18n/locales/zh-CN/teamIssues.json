@@ -337,7 +337,8 @@
     "reverted": "{{who}} 改了{{field}}，又改回原值",
     "revertedVia": "{{who}} 把{{field}}改为「{{via}}」后又改回「{{to}}」",
     "blockedOn": "{{who}} 标为受阻，等 {{name}}：{{ask}}",
-    "blockedOnIssue": "{{who}} 标为受阻，等任务 {{identifier}}"
+    "blockedOnIssue": "{{who}} 标为受阻，等任务 {{identifier}}",
+    "childAttention": "子任务 {{identifier}} 变成「{{status}}」，已叫醒负责人"
   },
   "comment": {
     "placeholder": "写评论…（@ 提及，{{shortcut}} 发送）",

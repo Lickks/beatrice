@@ -89,7 +89,8 @@
     "goal_verified": "目標判據全部通過，待驗收",
     "goal_achieved": "目標已達成",
     "goal_digest": "目標每日進展",
-    "goal_budget_warning": "目標額度快用完了"
+    "goal_budget_warning": "目標額度快用完了",
+    "agent_hop_limit": "數位員工互相 @ 已停下"
   },
   "labels": {
     "set_status_to": "狀態設為",

@@ -211,6 +211,8 @@ export function useActivitySentence(): (entry: ActivityEntry) => string {
       }
       case 'wakeup_triggered':
         return t('activity.wakeupTriggered', { trigger: wakeup() });
+      case 'child_attention':
+        return t('activity.childAttention', { identifier: val(d.child_identifier), status: status(d.status) });
       case 'wakeup_timed_out':
         return t('activity.wakeupTimedOut', { trigger: wakeup() });
       case 'wakeup_paused':
@@ -297,6 +299,7 @@ const NEVER_COALESCE = new Set([
   'squad_leader_evaluated',
   'wakeup_created',
   'wakeup_triggered',
+  'child_attention',
   'wakeup_timed_out',
   'wakeup_paused',
   'blocked_on',

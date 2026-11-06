@@ -41,7 +41,11 @@
     "rerun": "再実行",
     "retry": "自動再試行",
     "quick_action": "クイック操作",
-    "child_done": "サブタスクのクローズ"
+    "child_done": "サブタスクのクローズ",
+    "child_attention": "サブ課題の対応待ち",
+    "delegated_completion": "委任した作業が完了",
+    "delegated_failure": "委任した作業が失敗",
+    "handoff": "次のステップ確認"
   },
   "failure": {
     "runtime_offline": "ノードオフライン",

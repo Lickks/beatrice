@@ -41,7 +41,11 @@
     "rerun": "rerun",
     "retry": "auto retry",
     "quick_action": "quick action",
-    "child_done": "sub-issues closed"
+    "child_done": "sub-issues closed",
+    "child_attention": "Sub-issue needs attention",
+    "delegated_completion": "Delegated work finished",
+    "delegated_failure": "Delegated work failed",
+    "handoff": "Next step check"
   },
   "failure": {
     "runtime_offline": "node offline",

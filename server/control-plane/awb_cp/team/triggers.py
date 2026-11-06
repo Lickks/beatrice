@@ -52,6 +52,17 @@ MAX_PREVIEW_ISSUES = 500
 #: 员工 @ 员工插话的上限（Multica：每轮 10 条，每个员工每轮 3 条）；超了不插话，照常排一次后续运行
 STEER_TURN_CAP = 10
 STEER_EMPLOYEE_TURN_CAP = 3
+#: 数字员工之间连续互相叫醒的上限：沿 delegated_from_run_id 往上数，中间没有人插话就一直累加（ADR-0026 第 33 项）
+MAX_AGENT_HOPS = 10
+HOP_LIMIT_REASON = "agent_hop_limit"
+CHILD_ATTENTION = "child_attention"
+#: 子任务进入这些状态时叫醒父任务负责人：等人审 / 卡住了，没人去推就会一直停着（Multica #5464）
+CHILD_ATTENTION_STATUSES = ("in_review", "blocked")
+CHILD_ATTENTION_NOTE = (
+    "[Sub-issue needs attention] Sub-issue {child} ({title}) moved to `{status}`. "
+    "Open it and decide: review the result and close or send it back, or unblock it (answer the question, "
+    "reassign, or adjust the plan). Then continue coordinating this issue."
+)
 
 REASONS = {
     "issue_assignee": "Current issue assignment will trigger this employee.",
@@ -334,6 +345,8 @@ class TriggerService:
             parents.add(issue.id)
         for parent_id in parents - {None}:
             self.evaluate_child_done(session, parent_id, actor_type, actor_id, run_id)
+        if "status" in changes and issue.parent_id:
+            self.on_child_attention(session, issue, prev.get("status") or "", actor_type, actor_id, run_id)
 
     # ------------------------------------------------------------------
     # 评论 → 运行（computeCommentAgentTriggers）
@@ -546,6 +559,38 @@ class TriggerService:
             session, self.ctx, issue_id=issue.id, actor_type=ACTOR_SYSTEM, actor_id="", type="system",
             parent_id=comment.id, content=f"以下 @ 没有触发，目标不存在或没有权限：{lines}")
 
+    @staticmethod
+    def hop_limited(session: Session, run_id: str | None) -> bool:
+        """``run_id`` 这次运行已经是数字员工之间连续第 MAX_AGENT_HOPS 次互相叫醒：人发起的运行没有
+        ``delegated_from_run_id``，链从那里断开重新数。"""
+        hops = 0
+        run = session.get(tm.TeamRun, run_id) if run_id else None
+        while run is not None and run.delegated_from_run_id:
+            hops += 1
+            if hops >= MAX_AGENT_HOPS:
+                return True
+            run = session.get(tm.TeamRun, run.delegated_from_run_id)
+        return False
+
+    def _notice_hop_limit(self, session: Session, issue: tm.TeamIssue, comment: tm.TeamComment,
+                          run_id: str | None) -> None:
+        """在被挡下的评论下留一条系统回复，推这条链发起人的收件箱。同一运行只留一次。"""
+        comments = self.ctx.services.get("comments")
+        if comments is None or session.scalar(select(tm.TeamComment.id).where(
+                tm.TeamComment.issue_id == issue.id, tm.TeamComment.author_type == ACTOR_SYSTEM,
+                tm.TeamComment.type == "system", tm.TeamComment.source_run_id == run_id).limit(1)):
+            return
+        content = (f"数字员工之间已经连续互相叫醒了 {MAX_AGENT_HOPS} 次，中间没有人参与，这条评论里的 @ 没有再触发。"
+                   "需要继续的话，请人来评论或 @ 相关的数字员工。")
+        comments.create_comment(session, self.ctx, issue_id=issue.id, actor_type=ACTOR_SYSTEM, actor_id="",
+                                type="system", parent_id=comment.id, content=content, run_id=run_id)
+        run = session.get(tm.TeamRun, run_id) if run_id else None
+        inbox = self.ctx.services.get("inbox")
+        if inbox is not None and run is not None and run.originator_user_id:
+            inbox.notify(session, space_id=issue.space_id, recipient_id=run.originator_user_id, type="agent_hop_limit",
+                         issue_id=issue.id, title=issue.title, body=content, severity="action_required",
+                         actor_type=ACTOR_SYSTEM, actor_id="", details={"run_id": run.id, "max_hops": MAX_AGENT_HOPS})
+
     def _fire(
         self, session: Session, issue: tm.TeamIssue, comment: tm.TeamComment, targets: list[Target],
         blocked: list[dict[str, str]], actor_type: str, actor_id: str, run_id: str | None,
@@ -557,9 +602,16 @@ class TriggerService:
         if runs is None:
             return
         originator = self.originator(session, actor_type, actor_id, run_id)
+        hop_limited = actor_type == ACTOR_EMPLOYEE and bool(targets) and self.hop_limited(session, run_id)
+        if hop_limited:
+            self._notice_hop_limit(session, issue, comment, run_id)
         for target in targets:
             emp_id = target.employee.user_id
             if emp_id in suppressed:
+                continue
+            if hop_limited:
+                for target_type, target_id in target.names:
+                    outcomes.append(_outcome(target_type, target_id, "blocked", HOP_LIMIT_REASON))
                 continue
             result = None
             for sid in steer_run_ids:
@@ -756,6 +808,57 @@ class TriggerService:
         facts["outcome"] = outcome
         record_activity(session, space_id=parent.space_id, issue_id=parent.id, actor_type=ACTOR_SYSTEM, actor_id="",
                         action="wakeup_triggered", details=facts)
+        return outcome
+
+    # ------------------------------------------------------------------
+    # 子任务等审核 / 卡住 → 叫醒父任务负责人（ADR-0026 第 33 项）
+    # ------------------------------------------------------------------
+
+    def on_child_attention(self, session: Session, child: tm.TeamIssue, prev_status: str, actor_type: str,
+                           actor_id: str, run_id: str | None) -> str | None:
+        """返回 woke，没触发返回 None。父任务负责人自己改的子任务状态不叫它。"""
+        status = effective_status(session, child.space_id, child.status)
+        if status not in CHILD_ATTENTION_STATUSES or effective_status(session, child.space_id, prev_status) == status:
+            return None
+        parent = session.get(tm.TeamIssue, child.parent_id)
+        if parent is None or effective_status(session, parent.space_id, parent.status) in ("done", "cancelled", "backlog"):
+            return None
+        from awb_cp.team.issues import identifier
+        facts = {"rule": CHILD_ATTENTION, "child_id": child.id, "child_identifier": identifier(session, child),
+                 "child_title": child.title, "status": status}
+        squad_id = None
+        if parent.assignee_type == ACTOR_EMPLOYEE:
+            emp = self._space_employee(session, parent.space_id, parent.assignee_id)
+        elif parent.assignee_type == ACTOR_SQUAD:
+            squad = self._space_squad(session, parent.space_id, parent.assignee_id)
+            emp = self._space_employee(session, parent.space_id, squad.leader_id) if squad else None
+            squad_id = squad.id if squad else None
+        else:
+            return None  # 负责人是人：子任务的状态通知已经冒泡到父任务的订阅者（inbox PARENT_BUBBLE）
+        owner = session.get(cm.User, emp.owner_id) if emp is not None else None
+        if emp is None or emp.archived_at or owner is None or not owner.active:
+            return None
+        if actor_type == ACTOR_EMPLOYEE and actor_id == emp.user_id:
+            return None
+        if status == "blocked" and (child.unblock_json or {}).get("owner_id") == emp.user_id:
+            return None  # 标阻塞时点名要它来解（第 30 项），已经在子任务上叫醒过它
+        runs = self.ctx.services.get("runs")
+        if runs is None:
+            return None
+        result = runs.enqueue(
+            session, employee_id=emp.user_id, kind="issue", trigger_source=CHILD_ATTENTION, issue_id=parent.id,
+            handoff_note=CHILD_ATTENTION_NOTE.format(child=facts["child_identifier"], title=child.title, status=status),
+            is_leader=squad_id is not None, squad_id=squad_id,
+            context={"trigger_summary": f"Sub-issue {facts['child_identifier']} is {status}"},
+            originator_user_id=self.originator(session, actor_type, actor_id, run_id),
+        )
+        if not result.get("run_id"):
+            return None
+        facts["run_id"] = result["run_id"]
+        outcome = "woke"
+        facts["outcome"] = outcome
+        record_activity(session, space_id=parent.space_id, issue_id=parent.id, actor_type=ACTOR_SYSTEM, actor_id="",
+                        action=CHILD_ATTENTION, details=facts)
         return outcome
 
 

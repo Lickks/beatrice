@@ -337,7 +337,8 @@
     "reverted": "{{who}}が{{field}}を変更し、元に戻しました",
     "revertedVia": "{{who}}が{{field}}を「{{via}}」に変更した後、「{{to}}」に戻しました",
     "blockedOn": "{{who}}がブロック中に設定しました。{{name}}の対応待ち：{{ask}}",
-    "blockedOnIssue": "{{who}}がブロック中に設定しました。{{identifier}}の対応待ち"
+    "blockedOnIssue": "{{who}}がブロック中に設定しました。{{identifier}}の対応待ち",
+    "childAttention": "サブ課題 {{identifier}} が「{{status}}」になったため担当者を起こしました"
   },
   "comment": {
     "placeholder": "コメントを入力…（@でメンション、{{shortcut}}で送信）",

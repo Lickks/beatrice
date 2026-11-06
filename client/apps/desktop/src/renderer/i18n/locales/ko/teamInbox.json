@@ -89,7 +89,8 @@
     "goal_verified": "목표 판정 기준을 모두 통과, 검수 대기",
     "goal_achieved": "목표 달성",
     "goal_digest": "목표 일일 진행 상황",
-    "goal_budget_warning": "목표 예산이 곧 소진됩니다"
+    "goal_budget_warning": "목표 예산이 곧 소진됩니다",
+    "agent_hop_limit": "디지털 직원 간 호출 중단"
   },
   "labels": {
     "set_status_to": "상태 변경:",
