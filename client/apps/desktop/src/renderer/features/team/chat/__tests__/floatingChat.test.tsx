@@ -325,7 +325,7 @@ describe('floating chat panel', () => {
     expect(localStorage.getItem(LAST_CHAT)).toBe('c1');
   });
 
-  it('历史下拉分「置顶」「最近」两组，当前对话左侧有细色条', async () => {
+  it('历史下拉分「置顶」「最近」两组', async () => {
     api.post.mockResolvedValue({});
     serve({
       '/team/v1/spaces/s1/chats?status=active': [
@@ -348,8 +348,7 @@ describe('floating chat panel', () => {
       'list.recent',
       'c1',
     ]);
-    expect(document.querySelector('[data-chat-history-row="c1"] [data-chat-history-current]')).toBeTruthy();
-    expect(document.querySelector('[data-chat-history-row="c2"] [data-chat-history-current]')).toBeNull();
+    expect(document.querySelector('[data-chat-history-row="c1"]')?.getAttribute('aria-current')).toBe('true');
   });
 
   it('历史里归档正在看的对话：切到相邻的那段', async () => {
