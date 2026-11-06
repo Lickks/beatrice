@@ -438,7 +438,7 @@ CREATE TABLE IF NOT EXISTS team_employee_revisions (
 	actor_type VARCHAR(16) NOT NULL, 
 	actor_id VARCHAR(64) NOT NULL, 
 	run_id VARCHAR(64), 
-	action VARCHAR(16) NOT NULL, 
+	action VARCHAR(32) NOT NULL, 
 	field VARCHAR(64) NOT NULL, 
 	old_json JSON, 
 	new_json JSON, 

@@ -1344,7 +1344,7 @@ class TeamEmployeeRevision(ControlBase):
     #: actor 是数字员工时它当时那次运行
     run_id: Mapped[str | None] = _id(nullable=True)
     #: update（改配置）/ env_read（读环境变量的值）
-    action: Mapped[str] = mapped_column(String(16), nullable=False, default="update")
+    action: Mapped[str] = mapped_column(String(32), nullable=False, default="update")
     #: instructions / model / effort / max_concurrent / access / access_members / skills / mcp_config /
     #: owner / custom_env（env_read 时为 custom_env）……
     field: Mapped[str] = mapped_column(String(64), nullable=False)
