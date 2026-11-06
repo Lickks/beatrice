@@ -148,4 +148,15 @@ describe('EmployeeWorkspaceTab', () => {
     expect(screen.getByTestId('browser').dataset.workdir).toBe('awb://team-acme-1');
     expect(open).toHaveBeenCalledWith('emp1', 'trun_1');
   });
+
+  it('refreshes the workspace list from the list header, not from the page top', async () => {
+    render(<EmployeeWorkspaceTab employee={employee} runId={null} />);
+    await screen.findByText('workspace.groups.project');
+    expect(open).toHaveBeenCalledTimes(1);
+    const refresh = screen.getByRole('button', { name: 'workspace.refresh' });
+    expect(screen.getByRole('listbox').contains(refresh)).toBe(false);
+    fireEvent.click(refresh);
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
+    expect(open).toHaveBeenLastCalledWith('emp1', null);
+  });
 });

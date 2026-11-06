@@ -156,52 +156,60 @@ export function EmployeeWorkspaceTab({ employee, runId }: { employee: TeamEmploy
 
   return (
     <div className="flex w-full flex-col gap-3" data-testid="employee-workspace">
-      <div className="flex items-start justify-end gap-3">
-        <Button variant="secondary" size="sm" compact onClick={() => load(null)}>
-          <RefreshCw size={13} />
-          {t('workspace.refresh')}
-        </Button>
-      </div>
       {opened.workspaces.length === 0 && opened.sshHosts.length === 0 ? (
         <p className="rounded-xl border border-dashed border-[var(--border-default)] px-4 py-8 text-center text-13 text-[var(--text-secondary)]">
           {t('workspace.empty')}
         </p>
       ) : (
-        <div className="flex h-[calc(100vh-300px)] min-h-[480px] overflow-hidden rounded-xl border border-[var(--border-default)]">
-          <div className="w-64 shrink-0 overflow-y-auto border-r border-[var(--border-default)] py-1" role="listbox" aria-label={t('workspace.listLabel')}>
-            {groups
-              .filter((g) => g.rows.length > 0)
-              .map((g) => {
-                const folded = collapsed.has(g.id);
-                return (
-                  <section key={g.id} data-workspace-group={g.id}>
-                    <button
-                      type="button"
-                      aria-expanded={!folded}
-                      onClick={() =>
-                        setCollapsed((prev) => {
-                          const next = new Set(prev);
-                          if (folded) next.delete(g.id);
-                          else next.add(g.id);
-                          return next;
-                        })
-                      }
-                      className="flex w-full items-center gap-1 px-3 pb-1 pt-2.5 text-11 font-medium text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]"
-                    >
-                      {folded ? <ChevronRight size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}
-                      {t(`workspace.groups.${g.id}`)}
-                      <span className="ml-auto tabular-nums">{g.rows.length}</span>
-                    </button>
-                    {!folded && (
-                      <ul>
-                        {g.rows.map((r) => (
-                          <li key={r.key}>{r.node}</li>
-                        ))}
-                      </ul>
-                    )}
-                  </section>
-                );
-              })}
+        <div className="flex h-[calc(100vh-252px)] min-h-[480px] overflow-hidden rounded-xl border border-[var(--border-default)]">
+          <div className="flex w-64 shrink-0 flex-col border-r border-[var(--border-default)]">
+            <div className="flex shrink-0 items-center justify-between px-3 py-2 text-11 font-medium text-[var(--text-tertiary)]">
+              {t('workspace.listLabel')}
+              <button
+                type="button"
+                aria-label={t('workspace.refresh')}
+                title={t('workspace.refresh')}
+                onClick={() => load(null)}
+                className="rounded-md p-1 hover:text-[var(--text-secondary)]"
+              >
+                <RefreshCw size={13} aria-hidden />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto py-1" role="listbox" aria-label={t('workspace.listLabel')}>
+              {groups
+                .filter((g) => g.rows.length > 0)
+                .map((g) => {
+                  const folded = collapsed.has(g.id);
+                  return (
+                    <section key={g.id} data-workspace-group={g.id}>
+                      <button
+                        type="button"
+                        aria-expanded={!folded}
+                        onClick={() =>
+                          setCollapsed((prev) => {
+                            const next = new Set(prev);
+                            if (folded) next.delete(g.id);
+                            else next.add(g.id);
+                            return next;
+                          })
+                        }
+                        className="flex w-full items-center gap-1 px-3 pb-1 pt-2.5 text-11 font-medium text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]"
+                      >
+                        {folded ? <ChevronRight size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}
+                        {t(`workspace.groups.${g.id}`)}
+                        <span className="ml-auto tabular-nums">{g.rows.length}</span>
+                      </button>
+                      {!folded && (
+                        <ul>
+                          {g.rows.map((r) => (
+                            <li key={r.key}>{r.node}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </section>
+                  );
+                })}
+            </div>
           </div>
           {target ? (
             <WorkspaceBody
