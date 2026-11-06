@@ -332,14 +332,17 @@ export interface ToolRowWording {
    * 动词,且词表随 Codex 协议增长,不能塞进 ToolRowVerbKey 的封闭 key 空间。
    */
   collabToolLabel(tool: string): string;
+  /** Compact activity fallback when no reliable action description is available. */
+  toolCallLabel?(): string;
 }
 
-export const DEFAULT_TOOL_ROW_WORDING: ToolRowWording = {
+export const DEFAULT_TOOL_ROW_WORDING = {
   verb: (key) => TOOL_ROW_VERB_ZH[key],
   intentVerb: (action) => INTENT_VERB_ZH[action],
   updateFilesLabel: (count) => `${TOOL_ROW_VERB_ZH.update} ${count} 个文件`,
   collabToolLabel: (tool) => defaultCollabToolLabel(tool),
-};
+  toolCallLabel: () => '正在调用工具…',
+} satisfies ToolRowWording;
 
 const TOOL_ROW_TEXT_MAX_CHARS = 60;
 

@@ -95,6 +95,7 @@
       "done": "完了",
       "running": "実行中",
       "networkReconnecting": "（{{attempt}}/{{maxAttempts}}）接続が中断されました。再接続中…",
+      "callingTool": "ツールを実行中…",
       "updatingTasks": "タスクを更新中",
       "awaitingPermission": "承認待ち",
       "awaitingQuestion": "返信待ち",
@@ -107,7 +108,9 @@
     }
   },
   "settings": {
-    "newChatDefaults": { "title": "新しいタスクのデフォルト権限" },
+    "newChatDefaults": {
+      "title": "新しいタスクのデフォルト権限"
+    },
     "title": "設定",
     "search": {
       "ariaLabel": "設定を検索",
@@ -6776,7 +6779,6 @@
       "modelLoading": "3D モデルを読み込み中…",
       "modelLoadFailed": "3D モデルを読み込めませんでした",
       "videoCopied": "動画をコピーしました",
-      "videoMissing": "動画が失われました",
       "copyVideo": "動画をコピー",
       "revealVideo": "動画のフォルダを開く",
       "videoUnavailable": "動画が利用できません",

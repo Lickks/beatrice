@@ -95,6 +95,7 @@
       "done": "Done",
       "running": "Running",
       "networkReconnecting": "({{attempt}}/{{maxAttempts}}) Connection interrupted — reconnecting…",
+      "callingTool": "Calling a tool…",
       "updatingTasks": "Updating tasks",
       "awaitingPermission": "Awaiting permission",
       "awaitingQuestion": "Awaiting your reply",
@@ -107,7 +108,9 @@
     }
   },
   "settings": {
-    "newChatDefaults": { "title": "Default permission for new tasks" },
+    "newChatDefaults": {
+      "title": "Default permission for new tasks"
+    },
     "title": "App settings",
     "search": {
       "ariaLabel": "Search settings",
@@ -6782,7 +6785,6 @@
       "modelLoading": "Loading 3D model…",
       "modelLoadFailed": "Failed to load 3D model",
       "videoCopied": "Video copied",
-      "videoMissing": "Video missing",
       "copyVideo": "Copy video",
       "revealVideo": "Reveal video in folder",
       "videoUnavailable": "Video unavailable",

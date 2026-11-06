@@ -70,7 +70,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
   },
   {
     key: 'session-handoff',
-    title: 'Session Handoff(把消息派给已存在的 session)',
+    title: 'Session Handoff(把消息派给已有任务)',
     oneLiner: 'skill 可读当前 sessionId,并把消息 handoff 到一个既有 session,适合把同一业务对象的二次处理路由回原上下文。',
     detail: [
       `【是什么】get_current_session_id(beatrice_helper 自省类)+ send_to_session(beatrice_helper handoff 类, 走 call_tool)配合使用。前者返回当前 ${BRAND_NAME} session 的 business id / agent_kind / working_dir, 后者把一条控制层消息投递到指定 session;目标不在内存时会自动 resume, 投递成功即返回。`,
@@ -97,7 +97,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
   },
   {
     key: 'session-control',
-    title: '会话控制面(队列 / 插话 / 停止 / 运行探针)',
+    title: '任务控制面(队列 / 插话 / 停止 / 运行探针)',
     oneLiner:
       'agent 可观察客户端里任意会话的队列与运行状态，并控制自己投递的队列消息、same-turn 插话或请求优雅停止。',
     detail: [
@@ -110,8 +110,8 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
   },
   {
     key: 'session-management',
-    title: '会话管理(含 Fork / Rewind / 批量归档)',
-    oneLiner: '新建 / 关闭 / 搜索会话,在历史任意点 Fork 分岔或 Rewind 重跑;agent 还能批量归档整理。',
+    title: '任务管理(含查看已归档 / Fork / Rewind / 批量整理)',
+    oneLiner: '新建、搜索、置顶、改名、移动、归档 / 取消归档、删除任务,查看已归档任务;从某条消息开新任务(Fork)或回退(Rewind);agent 可批量改名与归档。',
     detail: [
       '会话列表带搜索、按时间和工程目录组织。',
       'Fork:在任意历史消息处分裂出新会话,继承到该点为止的全部上文。',
@@ -162,6 +162,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     title: '聊天历史查询(给 LLM 自助拉本地对话数据)',
     oneLiner: 'agent 通过 MCP 工具拉本地 SQLite 里所有 session / message 原始数据,适合做用户级 memory / 知识库整理。',
     detail: [
+      '【引用任务】任务元数据的 sessionUrl 是可直接引用的任务链接，用 [任务标题](sessionUrl) 返回给用户。',
       `【是什么】${BRAND_NAME} 的对话消息存在桌面客户端本地 SQLite(按 userId 物理隔离), 但用户原本看不到这些数据, 也无法让 agent 帮忙整理。beatrice_helper 的 history 类工具开放了五个只读查询入口, 让 agent 能拿到原始 raw data 与当前输入队列协助用户组织自己的 memory / 知识库系统。`,
       '【五个工具】(1)list_workdirs: 列出所有出现过的工作目录 + session 数 / 首末活动时间; (2)list_sessions: 按 workdir / 时间段 / agent_kind 过滤 session 元数据，并附当前 queuedCount; (3)list_session_queue: 按 session_id 查看尚未消费消息的位置、来源、入队时间、正文摘要与投递状态; (4)get_chat_history: 按 session_ids / workdir / 时间段 / role "按元数据精确捞"原始消息(content / agentMeta JSON 解析后透传); (5)search_chat_history: 跨 session "按内容语义找"——自然语言 query, FTS5 全文(全量、永远可用)+ 向量语义(开启"聊天记录语义索引"后生效)RRF 融合, 返回命中 + 上下文窗口。',
       '【典型用法】"帮我总结这周和 agent 的讨论, 写成 memory 条目" → list_sessions({from: 周一 ISO}) 拿 sessionId 列表 → get_chat_history({session_ids: [...]}) 拿对话 → LLM 提炼成 memory。"我之前聊过 X / 上次怎么解决那个 bug"(只记得内容、不知道在哪) → search_chat_history({query}) 直接语义召回。"我在 xxx 项目里都聊过啥" → list_sessions({workdir}) → get_chat_history。',

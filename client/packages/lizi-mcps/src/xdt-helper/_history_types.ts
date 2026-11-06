@@ -204,6 +204,8 @@ export interface SearchChatHistoryResult {
 // ── Deps interface ─────────────────────────────────────────────────────────
 
 export interface XdtHelperHistoryDeps {
+  /** Host-built task link; accepts local ids or deviceId::sessionId. No lookup or permission grant. */
+  sessionUrl?: (sessionId: string) => string;
   listWorkdirs: (args: ListWorkdirsArgs) => Promise<ControlResult<{ page: HistoryPage<HistoryWorkdir> }>>;
   listSessions: (args: ListSessionsArgs) => Promise<ControlResult<{ page: HistoryPage<HistorySession> }>>;
   getMessages: (

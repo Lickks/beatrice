@@ -95,6 +95,7 @@
       "done": "完成",
       "running": "运行中",
       "networkReconnecting": "（{{attempt}}/{{maxAttempts}}）网络连接中断，正在重新连接…",
+      "callingTool": "正在调用工具…",
       "updatingTasks": "正在更新任务",
       "awaitingPermission": "等待授权",
       "awaitingQuestion": "等待你的回复",
@@ -107,7 +108,9 @@
     }
   },
   "settings": {
-    "newChatDefaults": { "title": "新任务默认权限" },
+    "newChatDefaults": {
+      "title": "新任务默认权限"
+    },
     "title": "应用设置",
     "search": {
       "ariaLabel": "搜索设置",
@@ -6776,7 +6779,6 @@
       "modelLoading": "正在加载 3D 模型…",
       "modelLoadFailed": "加载 3D 模型失败",
       "videoCopied": "视频已复制",
-      "videoMissing": "视频已丢失",
       "copyVideo": "复制视频",
       "revealVideo": "打开视频所在目录",
       "videoUnavailable": "视频不可用",

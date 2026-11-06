@@ -41,6 +41,7 @@ import {
   buildProjectDeepLink,
   buildSessionDeepLink,
   buildSessionMessageDeepLink,
+  buildHistorySessionDeepLink,
   findDeepLinkInArgv,
   findOpenFolderInArgv,
   findOpenShareFileInArgv,
@@ -102,6 +103,21 @@ describe('buffered session notification ownership', () => {
     openMainWindowSession('session-a');
     ownerBoundary.key = 'owner-b:2';
     expect(takePendingDeepLink()).toBeNull();
+  });
+});
+
+describe('history task links', () => {
+  // 历史工具拿到的 id 可能是 deviceId::sessionId 限定形式;链接必须指向所属电脑,
+  // 且不能把限定前缀写进 URL。
+  it.each([
+    ['task/一', 'host', 'task/一', 'host'],
+    ['local::task', 'host', 'task', 'host'],
+    ['other::task', 'host', 'task', 'other'],
+  ])('routes %s to its owning computer', (key, localDeviceId, sessionId, deviceId) => {
+    const url = buildHistorySessionDeepLink(key, localDeviceId);
+    expect(parseDeepLink(url)).toEqual({ type: 'session', id: sessionId, deviceId });
+    expect(new URL(url).searchParams.get('device')).toBe(deviceId);
+    expect(url).not.toContain('::');
   });
 });
 

@@ -610,10 +610,16 @@ export function translateErrorNotification(
     ctx.rt.samplingSegments.delete(JSON.stringify([params.threadId, params.turnId]));
     return;
   }
+  const overload = parseOverloadError(safeMessage, signals.errorStatus, errorInfoTag);
+  const isCapacityError = overload?.kind === 'capacity';
+  // 过载文案常顺带一句 rate limit exceeded（如 Kimi 的 `rate limit exceeded: The
+  // engine is currently overloaded`）。那是容量问题，不是账号用量上限：保留
+  // usageLimit 会让续跑判定拒掉这一轮，也让限额自动继续误接管。
+  const usageLimit = signals.usageLimit && overload === null;
   const safeErrorData: Record<string, unknown> = {
     message: safeMessage,
     ...(errorStatus !== undefined ? { errorStatus } : {}),
-    ...(signals.usageLimit ? { usageLimit: true } : {}),
+    ...(usageLimit ? { usageLimit: true } : {}),
     ...(errorInfoTag !== undefined ? { codexErrorInfo: errorInfoTag } : {}),
   };
   const segment = ctx.rt.samplingSegments.get(JSON.stringify([params.threadId, params.turnId]));
@@ -683,12 +689,12 @@ export function translateErrorNotification(
     }
     ctx.rt.lastAuthErrorKey = key;
   }
-  // 服务过载 (`Selected model is at capacity`): OpenAI 侧不重试就把 turn 判死,
-  // 由 agent 层接管退避重投。接管成功时透成非终止状态并带进度后缀, renderer
-  // 显示"模型繁忙, 正在重试 (N/M)"; 预算耗尽或条件不满足 (本 turn 已有产出)
-  // 时 tryTakeOverOverload 返回 null, 落回下面的终止错误路径。
-  const isCapacityError =
-    parseOverloadError(safeMessage, signals.errorStatus, errorInfoTag)?.kind === 'capacity';
+  // 服务过载 (`Selected model is at capacity` / `currently overloaded`): OpenAI 侧
+  // 不重试就把 turn 判死, 由 agent 层接管退避重投。接管成功时透成非终止状态并带
+  // 进度后缀, renderer 显示"模型繁忙, 正在重试 (N/M)"; 预算耗尽或条件不满足 (本
+  // turn 已有产出) 时 tryTakeOverOverload 返回 null, 落回下面的终止错误路径。
+  // isCapacityError / usageLimit 已在 safeErrorData 之前算好(过载文案里的 rate
+  // limit 不算账号限额)。
   // 过载错误一律带上稳定 reason key。renderer 隔着 IPC 投影拿不到 codexErrorInfo,
   // 靠这个 key 判定"是否过载"(ErrorBanner 的本地化文案 + 重试进度 + hideRetry 都由它
   // 驱动)。不带的话 renderer 只能回退到文案匹配 —— codex 改一次措辞, 用户就会在整段

@@ -45,6 +45,7 @@ import { cn } from '@/lib/utils';
 import { MENU_ITEM_CLASS } from '@/features/cc-agent/sidebar/menuStyles';
 import { CHAT_COLOR_TRANSITION_CLASS, CHAT_ICON_BUTTON_CLASS } from './chatChrome';
 import { Spinner } from '@/components/ui/spinner';
+import type { ForkAtMessageRunOptions } from './useForkAtMessage';
 import { Tip, Tooltip } from '@/components/ui/tooltip';
 import {
   DropdownMenu,
@@ -82,7 +83,7 @@ interface MessageActionBarProps {
    *  loading state alive until resolve/reject. The bar dims to opacity 0.6 +
    *  pointer-events:none for the duration; the Fork icon is replaced with a
    *  spinning Loader2. */
-  onFork?: () => Promise<void>;
+  onFork?: (options?: ForkAtMessageRunOptions) => Promise<void>;
   /** Insert this message's anchored conversation link into the active composer. */
   onAddToChat?: () => void;
   /** 进入「分享为图片」选择模式并预选本条。放在复制按钮右边(产品指定位置)。 */
@@ -94,6 +95,9 @@ interface MessageActionBarProps {
   /** When provided, render an Edit (Pencil) button (last user message only).
    *  Click is fire-and-forget — the parent owns the inline edit lifecycle. */
   onEdit?: () => void;
+  /** Move Edit from the bar into the More menu (the task is running: editing
+   *  does not stop it, and the visible button returns once it stops). */
+  editInMenu?: boolean;
   /** When provided, render a Rewind (Undo2) button (user messages only).
    *  Click is fire-and-forget — the parent owns the dialog lifecycle and
    *  signals the loading state via `rewindInFlight`. */
@@ -140,6 +144,7 @@ export function MessageActionBar({
   onShareAsImage,
   onDelete,
   onEdit,
+  editInMenu = false,
   onRewind,
   rewindInFlight = false,
   turnMoney,
@@ -154,6 +159,10 @@ export function MessageActionBar({
   const conversationBackend = useConversationMessageBackend();
   const [copied, setCopied] = useState(false);
   const [forking, setForking] = useState(false);
+  // 用户确认开启新任务后，到创建结束前提示与操作栏常驻，不随鼠标移开消失；
+  // 确认框打开期间仍按普通 hover 驱动，避免提示压在确认框背后。
+  const [forkConfirmed, setForkConfirmed] = useState(false);
+  const [forkTipHovered, setForkTipHovered] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   // Radix restores focus to the trigger when a menu closes. Programmatic
@@ -230,13 +239,15 @@ export function MessageActionBar({
       if (!onFork || forking) return;
       setForking(true);
       try {
-        await onFork();
+        await onFork({ onConfirmed: () => setForkConfirmed(true) });
       } catch {
         // useForkAtMessage already maps the error to a user-facing toast.
       } finally {
         // Reset regardless of outcome — caller toasts on failure, and on
         // success we usually navigate away anyway so unmount handles it.
         setForking(false);
+        setForkConfirmed(false);
+        setForkTipHovered(false);
       }
     },
     [onFork, forking],
@@ -325,7 +336,7 @@ export function MessageActionBar({
   );
 
   const forkBtn = onFork && (
-    <Tooltip.Root key="fork">
+    <Tooltip.Root key="fork" open={forkConfirmed || forkTipHovered} onOpenChange={setForkTipHovered}>
       <Tooltip.Trigger asChild>
         <button
           type="button"
@@ -454,7 +465,7 @@ export function MessageActionBar({
   // Edit (Pencil) button — last user message only. Enters the inline edit
   // state owned by UserMessage; keep it disabled while any message action is
   // in flight so editing cannot race with Fork's history read or a menu action.
-  const editBtn = onEdit && align === 'right' && (
+  const editBtn = onEdit && align === 'right' && !editInMenu && (
     <Tooltip.Root key="edit">
       <Tooltip.Trigger asChild>
         <button
@@ -481,7 +492,8 @@ export function MessageActionBar({
   // Rewind、链接复制与单条删除收进 More 菜单；Fork 与复制同级外显。
   // 面板/行几何遵守 12px container + 8px inner-control 两档圆角。
   const canRewind = Boolean(onRewind);
-  const moreMenu = (onAddToChat || copyLinkText || canRewind || onDelete) && (
+  const onEditInMenu = editInMenu ? onEdit : undefined;
+  const moreMenu = (onAddToChat || copyLinkText || onEditInMenu || canRewind || onDelete) && (
     <DropdownMenu key="more" open={menuOpen} onOpenChange={setMenuOpen}>
       <DropdownMenuTrigger asChild>
         <Tip text={t('chat.messageActionBar.moreActions')}>
@@ -551,6 +563,19 @@ export function MessageActionBar({
             {t('chat.messageActionBar.copyLink')}
           </DropdownMenuItem>
         )}
+        {onEditInMenu && (
+          <DropdownMenuItem
+            disabled={inFlight}
+            onSelect={(event) => {
+              event.stopPropagation();
+              onEditInMenu();
+            }}
+            className={MENU_ITEM_CLASS}
+          >
+            <Pencil size={14} strokeWidth={2} className="shrink-0" />
+            {t('chat.messageActionBar.edit')}
+          </DropdownMenuItem>
+        )}
         {canRewind && (
           <DropdownMenuItem
             disabled={rewindInFlight}
@@ -566,7 +591,7 @@ export function MessageActionBar({
         )}
         {onDelete && (
           <>
-            {(onAddToChat || copyLinkText || canRewind) && (
+            {(onAddToChat || copyLinkText || onEditInMenu || canRewind) && (
               <DropdownMenuSeparator />
             )}
             <DropdownMenuItem
@@ -605,7 +630,7 @@ export function MessageActionBar({
         // Hover re-enters mid-fade interpolate from the current opacity
         // (browser CSS transition behavior — no replay from 0).
         'transition-opacity duration-[var(--motion-enter)] ease-[var(--motion-ease-out)] motion-reduce:transition-none',
-        visible || menuOpen
+        visible || menuOpen || forkConfirmed
           ? 'opacity-100'
           : 'opacity-0 pointer-events-none focus-within:opacity-100 focus-within:pointer-events-auto',
         // Menu-owned actions dim the entire bar and block clicks. Fork only

@@ -897,6 +897,7 @@ interface ComputerDriverUpdateCheck {
   updating: boolean;
   checkStatus?: 'success' | 'error';
   checkedAt?: number;
+  checkError?: { kind: 'rate_limited' | 'network' };
 }
 
 const appDisplayVersionInfo = ipcRenderer.sendSync('get-app-display-version-info') as {
@@ -3639,7 +3640,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onDeepLinkNavigate: (
     callback: (
       payload:
-        | { type: 'session'; id: string; messageClientId?: string }
+        | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
         | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
         | { type: 'project'; workingDir: string }
         | { type: 'new-session'; workingDir: string }
@@ -3658,6 +3659,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         filePath?: unknown;
         tab?: unknown;
         messageClientId?: unknown;
+        deviceId?: unknown;
       };
       if (p.type === 'team-chat') {
         if ([p.spaceId, p.chatId, p.messageClientId].some(value => typeof value === 'string' && /[\r\n]/.test(value)) ||
@@ -3670,6 +3672,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
         callback({
           type: 'session',
           id: p.id,
+          ...(typeof p.deviceId === 'string' && p.deviceId.length > 0
+            ? { deviceId: p.deviceId }
+            : {}),
           ...(typeof p.messageClientId === 'string' && p.messageClientId.length > 0
             ? { messageClientId: p.messageClientId }
             : {}),
@@ -3701,7 +3706,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // MainLayout mount 后调一次,take 一次清空——已运行场景始终返回 null。
   // 详见 main/deepLink.ts 的 pending buffer 段。
   takePendingDeepLink: (): Promise<
-    | { type: 'session'; id: string; messageClientId?: string }
+    | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
     | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
     | { type: 'project'; workingDir: string }
     | { type: 'new-session'; workingDir: string }

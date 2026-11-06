@@ -549,7 +549,9 @@
     "refreshFromSource": "從來源更新"
   },
   "settings": {
-    "newChatDefaults": { "title": "新任務預設權限" },
+    "newChatDefaults": {
+      "title": "新任務預設權限"
+    },
     "mcp": {
       "dialog": {
         "editTitle": "編輯 MCP 伺服器",
@@ -5678,7 +5680,6 @@
       "nextImage": "下一張",
       "imageCopied": "圖片已複製",
       "sentToChat": "已新增到輸入框",
-      "videoMissing": "影片已丟失",
       "revealAudio": "開啟音訊所在目錄",
       "openWithApp": "用預設應用開啟",
       "revealSoundEffect": "開啟音效所在目錄",
@@ -10555,6 +10556,7 @@
       "permissionPromptTitleWithTool": "允許 {{toolName}}？",
       "alwaysAllowForSession": "本任務總是允許",
       "networkReconnecting": "（{{attempt}}/{{maxAttempts}}）網路連線中斷，正在重新連線…",
+      "callingTool": "正在呼叫工具…",
       "newMessage": "新建訊息",
       "awaitingPlan": "等待計劃審閱",
       "deny": "拒絕",
