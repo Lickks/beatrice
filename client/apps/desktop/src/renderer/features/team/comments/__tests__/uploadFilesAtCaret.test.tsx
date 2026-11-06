@@ -53,6 +53,8 @@ for (const proto of [Range.prototype, Element.prototype] as unknown as Record<st
 }
 
 beforeEach(() => {
+  URL.createObjectURL = vi.fn(() => 'blob:x');
+  URL.revokeObjectURL = vi.fn();
   localStorage.clear();
   resetCommentDraftsForTest();
   post.mockReset();

@@ -9,7 +9,7 @@ vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => {} },
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'en' } }),
 }));
-vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { get, post: vi.fn(), del: vi.fn(), patch: vi.fn() } }));
+vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { get, post: vi.fn(async () => ({})), del: vi.fn(), patch: vi.fn() } }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 // 页面的其余部分和这条用例无关：骨架只看 IssueDetailBody 在数据没回来时的样子
@@ -64,6 +64,7 @@ describe('任务详情加载骨架', () => {
     get.mockImplementation((path: string) => {
       if (path === '/team/v1/issues/i1') return new Promise((r) => (resolveIssue = r));
       if (path.endsWith('/timeline')) return new Promise((r) => (resolveTimeline = r));
+      if (path.endsWith('/children')) return Promise.resolve({ issues: [], groups: [] });
       return Promise.resolve([]);
     });
     mount();
@@ -86,6 +87,7 @@ describe('任务详情加载骨架', () => {
     get.mockImplementation((path: string) => {
       if (path === '/team/v1/issues/i1') return fail ? Promise.reject(new TeamApiError('boom', 'x', 500)) : Promise.resolve(ISSUE);
       if (path.endsWith('/timeline')) return Promise.resolve({ entries: [] });
+      if (path.endsWith('/children')) return Promise.resolve({ issues: [], groups: [] });
       return Promise.resolve([]);
     });
     mount({ leading: null, trailing: null, onDeleted: () => {} });

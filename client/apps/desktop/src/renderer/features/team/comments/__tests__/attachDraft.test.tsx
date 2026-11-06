@@ -56,6 +56,8 @@ function pasteFiles(target: Element, files: File[]) {
 }
 
 beforeEach(() => {
+  URL.createObjectURL = vi.fn(() => 'blob:x');
+  URL.revokeObjectURL = vi.fn();
   localStorage.clear();
   resetCommentDraftsForTest();
   post.mockReset();

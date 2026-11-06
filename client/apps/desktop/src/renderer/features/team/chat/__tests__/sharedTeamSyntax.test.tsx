@@ -49,6 +49,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView ??= () => {};
   Element.prototype.scrollTo ??= function (options: ScrollToOptions | number) { this.scrollTop = typeof options === 'number' ? options : options.top ?? this.scrollTop; };
   Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:team-attachment') });
+  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
   window.electronAPI = { platform: 'win32', onSelectionContextMenuAddToChat: io.subscribe, team: { readConversationFile: io.read }, maker: new Proxy({}, { get: () => io.solo }), gitReview: new Proxy({}, { get: () => io.solo }), openPath: io.solo, showItemInFolder: io.solo, openExternal: io.solo } as never;
 });
 afterEach(() => { cleanup(); shareSelectionStore.exit(); vi.unstubAllGlobals(); });

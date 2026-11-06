@@ -60,6 +60,8 @@ for (const proto of [Range.prototype, Element.prototype] as unknown as Record<st
 beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset();
   me.current = { user_id: 'u1', role: 'member', username: 'alice', display_name: 'Alice' };
+  URL.createObjectURL = vi.fn(() => 'blob:x');
+  URL.revokeObjectURL = vi.fn();
 });
 afterEach(cleanup);
 

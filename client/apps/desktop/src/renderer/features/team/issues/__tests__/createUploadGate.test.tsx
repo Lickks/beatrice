@@ -59,6 +59,8 @@ beforeEach(() => {
   post.mockResolvedValue({ id: 'i9', identifier: 'ACM-9' });
   localStorage.clear();
   resetCreateFieldsForTest();
+  URL.createObjectURL = vi.fn(() => 'blob:x');
+  URL.revokeObjectURL = vi.fn();
 });
 afterEach(cleanup);
 

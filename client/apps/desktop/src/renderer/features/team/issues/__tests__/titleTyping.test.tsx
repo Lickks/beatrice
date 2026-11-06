@@ -10,7 +10,7 @@ vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => {} },
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'en' } }),
 }));
-vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { get, post: vi.fn(), del: vi.fn(), patch } }));
+vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { get, post: vi.fn(async () => ({})), del: vi.fn(), patch } }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 // 页面的其余部分和这条用例无关：这里只看改属性时详情页先变后同步、失败回滚
@@ -58,6 +58,7 @@ function mount() {
   get.mockImplementation((path: string) => {
     if (path === '/team/v1/issues/i1') return Promise.resolve(ISSUE);
     if (path.endsWith('/timeline')) return Promise.resolve({ entries: [] });
+    if (path.endsWith('/children')) return Promise.resolve({ issues: [], groups: [] });
     return Promise.resolve([]);
   });
   return render(

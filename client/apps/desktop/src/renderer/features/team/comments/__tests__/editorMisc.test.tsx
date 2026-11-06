@@ -27,6 +27,7 @@ beforeEach(() => {
   readBlob.mockResolvedValue(new Uint8Array([1]));
   saveBlob.mockResolvedValue(true);
   URL.createObjectURL = vi.fn(() => 'blob:x');
+  URL.revokeObjectURL = vi.fn();
 });
 
 async function mountEditor(initial: string) {
