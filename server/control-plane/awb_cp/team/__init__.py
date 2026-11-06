@@ -52,7 +52,7 @@ MODULES = (
     "node_gc",
     "revisions",
     "goals",
-    "goal_reviews",
+    "goal_engine",
     "goal_checks",
     "merge_requests",
     "templates",

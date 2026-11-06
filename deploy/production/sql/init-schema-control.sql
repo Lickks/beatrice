@@ -490,6 +490,25 @@ CREATE TABLE IF NOT EXISTS team_employees (
 	KEY idx_team_employees_space (space_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_goal_check_results (
+	id VARCHAR(64) NOT NULL, 
+	goal_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	check_id VARCHAR(64) NOT NULL, 
+	iteration_id VARCHAR(64), 
+	merge_request_id VARCHAR(64), 
+	purpose VARCHAR(16) NOT NULL, 
+	state VARCHAR(16) NOT NULL, 
+	exit_code INTEGER, 
+	metric_value DOUBLE, 
+	ref VARCHAR(256) NOT NULL, 
+	output TEXT NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	KEY idx_team_goal_check_results_check (check_id, created_at), 
+	KEY idx_team_goal_check_results_goal (goal_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_goal_checks (
 	id VARCHAR(64) NOT NULL, 
 	goal_id VARCHAR(64) NOT NULL, 
@@ -504,6 +523,10 @@ CREATE TABLE IF NOT EXISTS team_goal_checks (
 	exit_code INTEGER, 
 	output TEXT NOT NULL, 
 	ref VARCHAR(256) NOT NULL, 
+	metric_json JSON, 
+	protects_json JSON NOT NULL, 
+	metric_value DOUBLE, 
+	best_metric DOUBLE, 
 	checked_at VARCHAR(40), 
 	confirmed_by VARCHAR(64), 
 	confirmed_at VARCHAR(40), 
@@ -527,39 +550,50 @@ CREATE TABLE IF NOT EXISTS team_goal_contract_versions (
 	KEY idx_team_goal_contract_versions_goal (goal_id, version)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-CREATE TABLE IF NOT EXISTS team_goal_key_results (
+CREATE TABLE IF NOT EXISTS team_goal_iterations (
 	id VARCHAR(64) NOT NULL, 
 	goal_id VARCHAR(64) NOT NULL, 
 	space_id VARCHAR(64) NOT NULL, 
-	name VARCHAR(256) NOT NULL, 
-	comparator VARCHAR(8) NOT NULL, 
-	target_value DOUBLE NOT NULL, 
-	current_value DOUBLE NOT NULL DEFAULT 0, 
-	start_value DOUBLE NOT NULL DEFAULT 0, 
-	unit VARCHAR(32) NOT NULL, 
+	seq INTEGER NOT NULL, 
+	`role` VARCHAR(16) NOT NULL, 
+	run_id VARCHAR(64), 
+	reasons_json JSON NOT NULL, 
+	phase VARCHAR(16) NOT NULL, 
+	passed INTEGER, 
+	total INTEGER, 
+	progress BOOL, 
+	regressed_json JSON NOT NULL, 
+	ladder_level INTEGER NOT NULL DEFAULT 0, 
+	ledger_missing BOOL NOT NULL DEFAULT 0, 
+	tokens BIGINT NOT NULL DEFAULT 0, 
+	started_at VARCHAR(40) NOT NULL, 
+	finished_at VARCHAR(40), 
+	PRIMARY KEY (id), 
+	KEY idx_team_goal_iterations_goal (goal_id, seq)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_goal_ledger (
+	id VARCHAR(64) NOT NULL, 
+	goal_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	kind VARCHAR(16) NOT NULL, 
+	title VARCHAR(512) NOT NULL, 
+	detail TEXT NOT NULL, 
+	status VARCHAR(16) NOT NULL, 
+	parent_id VARCHAR(64), 
 	position DOUBLE NOT NULL DEFAULT 0, 
-	unchanged_reviews INTEGER NOT NULL DEFAULT 0, 
+	options_json JSON NOT NULL, 
+	default_choice TEXT NOT NULL, 
+	answer TEXT NOT NULL, 
+	answered_by VARCHAR(64), 
+	answered_at VARCHAR(40), 
+	iteration_id VARCHAR(64), 
+	author_type VARCHAR(16) NOT NULL, 
+	author_id VARCHAR(64) NOT NULL, 
 	created_at VARCHAR(40) NOT NULL, 
 	updated_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
-	KEY idx_team_goal_krs_goal (goal_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
-CREATE TABLE IF NOT EXISTS team_goal_kr_changes (
-	id VARCHAR(64) NOT NULL, 
-	goal_id VARCHAR(64) NOT NULL, 
-	key_result_id VARCHAR(64) NOT NULL, 
-	prev_value DOUBLE NOT NULL, 
-	value DOUBLE NOT NULL, 
-	evidence_json JSON NOT NULL, 
-	note TEXT NOT NULL, 
-	actor_type VARCHAR(16) NOT NULL, 
-	actor_id VARCHAR(64) NOT NULL, 
-	run_id VARCHAR(64), 
-	created_at VARCHAR(40) NOT NULL, 
-	PRIMARY KEY (id), 
-	KEY idx_team_goal_kr_changes_goal (goal_id, created_at), 
-	KEY idx_team_goal_kr_changes_kr (key_result_id, created_at)
+	KEY idx_team_goal_ledger_goal (goal_id, kind, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS team_goal_updates (
@@ -571,12 +605,6 @@ CREATE TABLE IF NOT EXISTS team_goal_updates (
 	author_id VARCHAR(64) NOT NULL, 
 	run_id VARCHAR(64), 
 	content TEXT NOT NULL, 
-	achievements TEXT NOT NULL, 
-	next_steps TEXT NOT NULL, 
-	risks TEXT NOT NULL, 
-	decisions_json JSON NOT NULL, 
-	kr_changes_json JSON NOT NULL, 
-	abandoned TEXT NOT NULL, 
 	event VARCHAR(32) NOT NULL, 
 	created_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
@@ -596,19 +624,20 @@ CREATE TABLE IF NOT EXISTS team_goals (
 	created_by_type VARCHAR(16) NOT NULL, 
 	created_by_id VARCHAR(64) NOT NULL, 
 	due_date VARCHAR(10), 
-	review_interval_seconds BIGINT, 
 	stall_threshold INTEGER NOT NULL DEFAULT 3, 
-	require_plan_confirm BOOL NOT NULL DEFAULT 1, 
-	plan TEXT NOT NULL, 
-	plan_submitted_at VARCHAR(40), 
-	plan_confirmed_at VARCHAR(40), 
-	plan_confirmed_by VARCHAR(64), 
-	unchanged_reviews INTEGER NOT NULL DEFAULT 0, 
-	stalled_at VARCHAR(40), 
-	next_review_at VARCHAR(40), 
-	last_review_at VARCHAR(40), 
-	due_reminded_at VARCHAR(40), 
-	submitted_at VARCHAR(40), 
+	verifier_confirmed_at VARCHAR(40), 
+	verifier_confirmed_by VARCHAR(64), 
+	auto_achieve BOOL NOT NULL DEFAULT 0, 
+	consultant_id VARCHAR(64), 
+	ladder_level INTEGER NOT NULL DEFAULT 0, 
+	no_progress INTEGER NOT NULL DEFAULT 0, 
+	best_passed INTEGER NOT NULL DEFAULT 0, 
+	next_iteration_at VARCHAR(40), 
+	idle_level INTEGER NOT NULL DEFAULT 0, 
+	pending_reasons_json JSON NOT NULL, 
+	verified_at VARCHAR(40), 
+	last_digest_at VARCHAR(40), 
+	budget_warned_at VARCHAR(40), 
 	achieved_at VARCHAR(40), 
 	achieved_by VARCHAR(64), 
 	cancelled_at VARCHAR(40), 
@@ -619,12 +648,9 @@ CREATE TABLE IF NOT EXISTS team_goals (
 	constraints TEXT NOT NULL, 
 	protected_paths_json JSON NOT NULL, 
 	token_budget BIGINT, 
-	fail_limit INTEGER, 
-	stop_when TEXT NOT NULL, 
 	ssh_hosts_json JSON, 
-	require_merge_approval BOOL NOT NULL DEFAULT 1, 
+	merge_policy VARCHAR(16) NOT NULL DEFAULT 'gate', 
 	contract_version INTEGER NOT NULL DEFAULT 1, 
-	consecutive_failures INTEGER NOT NULL DEFAULT 0, 
 	paused_at VARCHAR(40), 
 	pause_reason VARCHAR(32), 
 	pause_detail_json JSON, 
@@ -633,8 +659,8 @@ CREATE TABLE IF NOT EXISTS team_goals (
 	created_at VARCHAR(40) NOT NULL, 
 	updated_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
+	KEY idx_team_goals_loop (status, next_iteration_at), 
 	KEY idx_team_goals_parent (parent_id), 
-	KEY idx_team_goals_review (status, next_review_at), 
 	KEY idx_team_goals_space (space_id, status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 

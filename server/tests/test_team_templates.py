@@ -69,13 +69,15 @@ class Env:
                          {"kind": "webhook", "signing_secret": SECRETS[2]}]})["id"]
         goal = new_id("tgoal")
         with self.h.ctx.session() as s:
-            s.add(tm.TeamGoal(id=goal, space_id=sid, title="Ship v2", description="d", status="active",
+            s.add(tm.TeamGoal(id=goal, space_id=sid, title="Ship v2", description="d", status="running",
                               owner_type="squad", owner_id=squad, proposer_id=self.alice["id"],
-                              created_by_id=self.alice["id"], review_interval_seconds=3600, stall_threshold=5,
-                              created_at=iso(), updated_at=iso()))
-            s.add(tm.TeamGoalKeyResult(id=new_id("tgkr"), goal_id=goal, space_id=sid, name="coverage",
-                                       comparator="gte", target_value=80, current_value=55, start_value=40,
-                                       unit="%", created_at=iso(), updated_at=iso()))
+                              created_by_id=self.alice["id"], stall_threshold=5, token_budget=50000,
+                              pending_reasons_json=[], created_at=iso(), updated_at=iso()))
+            s.add(tm.TeamGoalCheck(id=new_id("tgck"), goal_id=goal, space_id=sid, kind="command", name="coverage",
+                                   command="make cov", project_id=project, state="passed", output="TOTAL 82%",
+                                   metric_json={"pattern": r"TOTAL (\d+)%", "comparator": "gte", "target": 80,
+                                                "unit": "%"}, protects_json=["tests/"], metric_value=82,
+                                   created_at=iso(), updated_at=iso()))
         return {"skill": skill, "lead": lead, "dev": dev, "squad": squad, "project": project, "autopilot": ap,
                 "goal": goal, "workflow": wf["id"]}
 
@@ -230,10 +232,13 @@ def test_install_creates_everything_owned_by_installer(env: Env) -> None:
     assert [t["kind"] for t in ap["triggers"]] == ["schedule"] and ap["subscribers"] == []
     with env.h.ctx.session() as s:
         goal = s.get(tm.TeamGoal, made["goals"]["g1"])
-        assert (goal.status, goal.proposer_id, goal.owner_id, goal.space_id) == (
-            "planning", env.carol["id"], made["squads"]["q1"], env.dst)
-        kr = s.scalars(select(tm.TeamGoalKeyResult).where(tm.TeamGoalKeyResult.goal_id == goal.id)).one()
-        assert (kr.name, kr.target_value, kr.current_value) == ("coverage", 80, 40)
+        assert (goal.status, goal.proposer_id, goal.owner_id, goal.space_id, goal.token_budget) == (
+            "drafting", env.carol["id"], made["squads"]["q1"], env.dst, 50000)
+        assert goal.pending_reasons_json == []  # 不叫负责人起草：等安装人确认判据
+        check = s.scalars(select(tm.TeamGoalCheck).where(tm.TeamGoalCheck.goal_id == goal.id)).one()
+        assert (check.name, check.state, check.metric_json["target"], check.protects_json) == (
+            "coverage", "pending", 80, ["tests/"])
+        assert check.project_id == project["id"]
         assert s.get(tm.TeamTemplate, tpl["id"]).install_count == 1
         record = s.scalars(select(tm.TeamTemplateInstall)).one()
         assert (record.installed_by, record.template_version, record.created_json["employees"]["e1"]) == (
@@ -261,7 +266,7 @@ def test_preview_lists_existing_needs_and_employee_runtime(env: Env) -> None:
     assert pv["version"] == 1
     assert items["s1"]["existing_id"] == skill and items["e2"]["existing_id"] is None
     assert (items["e1"]["engine"], items["e1"]["env_keys"]) == ("claude", ["GITLAB_TOKEN"])
-    assert items["q1"]["needs"] == ["e1"] and items["a1"]["needs"] == ["q1"] and items["g1"]["needs"] == ["q1"]
+    assert items["q1"]["needs"] == ["e1"] and items["a1"]["needs"] == ["q1"] and items["g1"]["needs"] == ["q1", "p1"]
     assert [o["id"] for o in pv["existing"]["skill"]] == [skill] and pv["existing"]["employee"] == []
     detail = env.req("GET", f"/templates/{tpl['id']}", env.dave)
     assert detail["needs"]["q1"] == ["e1"] and detail["source_ids"]["employee_ids"] == [ids["lead"], ids["dev"]]

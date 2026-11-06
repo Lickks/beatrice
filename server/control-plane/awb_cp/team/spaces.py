@@ -116,7 +116,6 @@ _CHILD_TABLES = (
     (tm.TeamChatEventBatch, "chat_id", tm.TeamChat, "id"),
     (tm.TeamChatInteraction, "chat_id", tm.TeamChat, "id"),
     (tm.TeamChatCommand, "chat_id", tm.TeamChat, "id"),
-    (tm.TeamGoalKeyResultChange, "goal_id", tm.TeamGoal, "id"),
     (tm.TeamIssuePullRequest, "issue_id", tm.TeamIssue, "id"),
     (tm.TeamSkillLabel, "skill_id", tm.TeamSkill, "id"),
 )

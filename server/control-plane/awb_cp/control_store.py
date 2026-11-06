@@ -43,9 +43,16 @@ _RETIRED_TEAM_COLUMNS = (
     # 模板安装改成每名数字员工各选引擎、模型，安装记录上的一套不再有意义
     ("team_template_installs", "engine", None),
     ("team_template_installs", "model", None),
+    # 目标重做（ADR-0032）：复盘 / 停滞 / 计划确认 / 连续失败上限 / 合并审批开关 / 进展汇报换成闭环、阶梯、账本
+    *(("team_goals", c, None) for c in (
+        "review_interval_seconds", "require_plan_confirm", "plan", "plan_submitted_at", "plan_confirmed_at",
+        "plan_confirmed_by", "unchanged_reviews", "stalled_at", "next_review_at", "last_review_at", "due_reminded_at",
+        "fail_limit", "stop_when", "consecutive_failures", "require_merge_approval", "submitted_at")),
+    *(("team_goal_updates", c, None) for c in (
+        "achievements", "next_steps", "risks", "decisions_json", "kr_changes_json", "abandoned")),
 )
-#: 已从 team_* ORM 删掉、启动时从旧库上删掉的整张表（实时事件改为只在内存里推送）
-_RETIRED_TEAM_TABLES = ("team_events",)
+#: 已从 team_* ORM 删掉、启动时从旧库上删掉的整张表（实时事件改为只在内存里推送；关键结果并进判据）
+_RETIRED_TEAM_TABLES = ("team_events", "team_goal_kr_changes", "team_goal_key_results")
 
 
 def utc_now() -> datetime:
@@ -391,9 +398,12 @@ class ControlStore:
                         ddl = ddl.replace(" NOT NULL", "")
                     session.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {ddl}"))
             # 已从 ORM 删掉的列：留着的 NOT NULL JSON 列会让 MySQL 插入失败
-            # 先把要删的列都查出来再动手：SQLite 上 inspector 和 session 共用连接，中途再查会回滚前面的 DELETE
+            # 先把要删的列都查出来再动手：SQLite 上 inspector 和 session 共用连接，中途再查会回滚前面的写入
             retired_cols = {t: {c["name"] for c in inspector.get_columns(t)}
                             for t in {t for t, _c, _f in _RETIRED_TEAM_COLUMNS} if t in tables}
+            goal_indexes = {i["name"] for i in inspector.get_indexes("team_goals")} if "team_goals" in tables else set()
+            if "require_plan_confirm" in retired_cols.get("team_goals", set()):
+                self._migrate_goal_redesign(session, tables, goal_indexes)
             for table_name, column_name, revision_field in _RETIRED_TEAM_COLUMNS:
                 if column_name in retired_cols.get(table_name, set()):
                     session.execute(text(f"ALTER TABLE {table_name} DROP COLUMN {column_name}"))
@@ -403,6 +413,62 @@ class ControlStore:
             for table_name in _RETIRED_TEAM_TABLES:
                 if table_name in tables:
                     session.execute(text(f"DROP TABLE {table_name}"))
+
+    def _migrate_goal_redesign(self, session: Any, tables: set[str], goal_indexes: set[str]) -> None:
+        """目标重做（ADR-0032）的存量数据：在删旧列、旧表之前跑，只跑一次（看 ``require_plan_confirm`` 还在不在）。
+
+        状态改名；合并审批开关 → ``merge_policy``；确认计划 → 确认判据；``stop_when`` 并进约束；每条关键结果转成一条人工检查
+        （已达标的标通过）；计划文本转成一条里程碑；进展汇报转成账本里的尝试记录。"""
+        now = iso_utc()
+        session.execute(text(
+            "UPDATE team_goals SET status = CASE status WHEN 'planning' THEN 'drafting' WHEN 'active' THEN 'running' "
+            "WHEN 'in_review' THEN 'verified' ELSE status END, "
+            "merge_policy = CASE WHEN require_merge_approval = 0 THEN 'gate' ELSE 'approve' END, "
+            "verifier_confirmed_at = plan_confirmed_at, verifier_confirmed_by = plan_confirmed_by, "
+            "verified_at = submitted_at, next_iteration_at = NULL, ladder_level = 0, no_progress = 0, "
+            "best_passed = 0, idle_level = 0, pending_reasons_json = '[]', auto_achieve = 0"))
+        for gid, space_id, plan, stop_when, constraints in session.execute(text(
+                "SELECT id, space_id, plan, stop_when, constraints FROM team_goals")).all():
+            if (stop_when or "").strip():
+                merged = "\n".join(x for x in ((constraints or "").strip(), f"Stop and ask when: {stop_when.strip()}") if x)
+                session.execute(text("UPDATE team_goals SET constraints = :c WHERE id = :id"), {"c": merged, "id": gid})
+            if (plan or "").strip():
+                session.execute(text(
+                    "INSERT INTO team_goal_ledger (id, goal_id, space_id, kind, title, detail, status, position, "
+                    "options_json, default_choice, answer, author_type, author_id, created_at, updated_at) VALUES "
+                    "(:id, :g, :s, 'milestone', 'Plan', :d, 'doing', 0, '[]', '', '', 'system', '', :t, :t)"),
+                    {"id": new_id("tgl"), "g": gid, "s": space_id, "d": plan, "t": now})
+        if "team_goal_key_results" in tables:
+            ops = {"gte": ">=", "lte": "<=", "eq": "="}
+            for kid, gid, space_id, name, comp, target, current, unit, pos in session.execute(text(
+                    "SELECT id, goal_id, space_id, name, comparator, target_value, current_value, unit, position "
+                    "FROM team_goal_key_results")).all():
+                met = (current <= target) if comp == "lte" else (abs(current - target) < 1e-9) if comp == "eq" \
+                    else (current >= target)
+                label = f"{name} {ops.get(comp, '>=')} {target:g}{unit or ''}"[:256]
+                session.execute(text(
+                    "INSERT INTO team_goal_checks (id, goal_id, space_id, kind, name, command, project_id, "
+                    "timeout_seconds, position, state, output, ref, protects_json, created_at, updated_at) VALUES "
+                    "(:id, :g, :s, 'manual', :n, '', NULL, 600, :p, :st, '', '', '[]', :t, :t)"),
+                    {"id": new_id("tgck"), "g": gid, "s": space_id, "n": label, "p": 1000 + float(pos or 0),
+                     "st": "passed" if met else "pending", "t": now})
+        for uid, gid, space_id, content, achievements, next_steps, abandoned, created in session.execute(text(
+                "SELECT id, goal_id, space_id, content, achievements, next_steps, abandoned, created_at "
+                "FROM team_goal_updates WHERE kind = 'report'")).all():
+            detail = "\n".join(f"{k}: {v.strip()}" for k, v in (("Done", achievements), ("Next", next_steps),
+                                                               ("Dropped", abandoned)) if (v or "").strip())
+            session.execute(text(
+                "INSERT INTO team_goal_ledger (id, goal_id, space_id, kind, title, detail, status, position, "
+                "options_json, default_choice, answer, author_type, author_id, created_at, updated_at) VALUES "
+                "(:id, :g, :s, 'attempt', :title, :d, 'partial', 0, '[]', '', '', 'system', '', :t, :t)"),
+                {"id": new_id("tgl"), "g": gid, "s": space_id, "title": (content or achievements or "Report")[:512],
+                 "d": detail, "t": created or now})
+        session.execute(text("DELETE FROM team_goal_updates WHERE kind = 'report'"))
+        session.execute(text("UPDATE team_goal_checks SET protects_json = '[]' WHERE protects_json IS NULL"))
+        # SQLite 删不了带索引的列；MySQL 上这条索引也只剩 status 一列，一并删掉
+        if "idx_team_goals_review" in goal_indexes:
+            session.execute(text("DROP INDEX idx_team_goals_review" +
+                                 (" ON team_goals" if self.engine.dialect.name == "mysql" else "")))
 
     def _upgrade_migration_progress(self, columns: set[str]) -> None:
         """v12→v13：迁移作业表换成按轮进度。只按实际列判断，可重入。

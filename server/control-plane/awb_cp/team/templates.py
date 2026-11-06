@@ -198,24 +198,20 @@ def build_snapshot(session: Session, space_id: str, body: dict[str, Any]) -> dic
                           "enabled": bool(t.enabled)} for t in triggers],
         })
     for g in rows["goals"]:
-        krs = session.scalars(select(tm.TeamGoalKeyResult).where(tm.TeamGoalKeyResult.goal_id == g.id)
-                              .order_by(tm.TeamGoalKeyResult.position, tm.TeamGoalKeyResult.created_at))
         content["goals"].append({
             "key": keys[("goals", g.id)], "title": g.title, "description": g.description,
             "owner": owner_ref(g.owner_type, g.owner_id, "goals", g),
             "parent_key": ref("goals", g.parent_id, "goals", g, required=False),
-            "review_interval_seconds": g.review_interval_seconds, "stall_threshold": int(g.stall_threshold),
-            "require_plan_confirm": bool(g.require_plan_confirm),
-            "key_results": [{"name": k.name, "comparator": k.comparator, "target_value": k.target_value,
-                             "start_value": k.start_value, "unit": k.unit} for k in krs],
-            # 委托单：SSH 主机名单是员工自己的主机，不进模板
-            "contract": {"scope": g.scope or "", "constraints": g.constraints or "", "stop_when": g.stop_when or "",
+            "stall_threshold": int(g.stall_threshold), "auto_achieve": bool(g.auto_achieve),
+            # 委托单：SSH 主机名单是员工自己的主机、顾问是本空间的人，不进模板
+            "contract": {"scope": g.scope or "", "constraints": g.constraints or "",
                          "protected_paths": list(g.protected_paths_json or []), "token_budget": g.token_budget,
-                         "fail_limit": g.fail_limit, "require_merge_approval": g.require_merge_approval is not False,
+                         "merge_policy": g.merge_policy or "gate",
                          "scope_project_keys": [k for k in (ref("projects", pid, "goals", g, required=True)
                                                             for pid in g.scope_project_ids_json or []) if k]},
             "checks": [{"kind": c.kind, "name": c.name, "command": c.command or "",
-                        "timeout_seconds": int(c.timeout_seconds or 600),
+                        "timeout_seconds": int(c.timeout_seconds or 600), "metric": c.metric_json,
+                        "protects": list(c.protects_json or []),
                         "project_key": ref("projects", c.project_id, "goals", g, required=c.kind == "command")}
                        for c in session.scalars(select(tm.TeamGoalCheck).where(tm.TeamGoalCheck.goal_id == g.id)
                                                 .order_by(tm.TeamGoalCheck.position))],
@@ -626,7 +622,7 @@ def undo(ctx: TeamContext, session: Session, rec: tm.TeamTemplateInstall, user_i
         bucket.append({**item, "reason": reason} if reason else item)
 
     for _k, g in rows("goals"):
-        if g.status != "planning" or _count(session, tm.TeamIssue, tm.TeamIssue.goal_id == g.id) \
+        if g.status != "drafting" or _count(session, tm.TeamIssue, tm.TeamIssue.goal_id == g.id) \
                 or _count(session, tm.TeamRun, tm.TeamRun.goal_id == g.id):
             note(kept, "goals", g, "started")
             continue
@@ -740,37 +736,31 @@ def _install_workflow(session: Session, space_id: str, user_id: str, w: dict[str
 
 def _install_goal(ctx: TeamContext, session: Session, space_id: str, user_id: str, g: dict[str, Any], title: str,
                   ids: dict[str, str]) -> tm.TeamGoal:
-    """目标骨架装成 planning、提出人是安装人；关键结果从起点值重新开始，委托单带过来记成 v1。goals.py 没有对外的
-    建目标服务函数，这里直接写表，照 goals.py 的口径发 ``goal.created`` 领域事件和 ``goal:created`` 实时事件。"""
+    """目标骨架装成 drafting、提出人是安装人，不叫负责人起草：等安装人看过判据和额度后确认判据才开工。委托单带过来记成 v1。
+    这里直接写表，照 goals.py 的口径发 ``goal.created`` 领域事件和 ``goal:created`` 实时事件。"""
     contract = g.get("contract") or {}
     now = iso()
     goal = tm.TeamGoal(
         id=new_id("tgoal"), space_id=space_id, parent_id=ids.get(g.get("parent_key") or ""), title=title,
-        description=g["description"], status="planning", owner_type=g["owner"]["type"],
+        description=g["description"], status="drafting", owner_type=g["owner"]["type"],
         owner_id=ids[g["owner"]["key"]], proposer_id=user_id, created_by_type=ACTOR_MEMBER, created_by_id=user_id,
-        review_interval_seconds=g.get("review_interval_seconds"), stall_threshold=int(g.get("stall_threshold") or 3),
-        require_plan_confirm=bool(g.get("require_plan_confirm", True)), created_at=now, updated_at=now,
-        scope=str(contract.get("scope") or ""), constraints=str(contract.get("constraints") or ""),
-        stop_when=str(contract.get("stop_when") or ""),
+        stall_threshold=int(g.get("stall_threshold") or 3), auto_achieve=bool(g.get("auto_achieve")),
+        created_at=now, updated_at=now, scope=str(contract.get("scope") or ""),
+        constraints=str(contract.get("constraints") or ""),
         protected_paths_json=[str(p) for p in contract.get("protected_paths") or []],
-        token_budget=contract.get("token_budget"), fail_limit=contract.get("fail_limit", 3),
-        require_merge_approval=contract.get("require_merge_approval", True) is not False,
+        token_budget=contract.get("token_budget"), merge_policy=contract.get("merge_policy") or "gate",
         scope_project_ids_json=[ids[k] for k in contract.get("scope_project_keys") or [] if k in ids],
-        ssh_hosts_json=None, contract_version=1, consecutive_failures=0,
+        ssh_hosts_json=None, contract_version=1, ladder_level=0, no_progress=0, best_passed=0, idle_level=0,
+        pending_reasons_json=[],
     )
     session.add(goal)
     for pos, c in enumerate(g.get("checks") or []):
         session.add(tm.TeamGoalCheck(
             id=new_id("tgck"), goal_id=goal.id, space_id=space_id, kind=c["kind"], name=c["name"],
             command=c.get("command") or "", project_id=ids.get(c.get("project_key") or ""),
-            timeout_seconds=int(c.get("timeout_seconds") or 600), position=float(pos), state="pending", output="",
-            ref="", created_at=now, updated_at=now))
-    for pos, kr in enumerate(g.get("key_results") or []):
-        start = float(kr.get("start_value") or 0)
-        session.add(tm.TeamGoalKeyResult(
-            id=new_id("tgkr"), goal_id=goal.id, space_id=space_id, name=kr["name"], comparator=kr["comparator"],
-            target_value=float(kr["target_value"]), current_value=start, start_value=start, unit=kr.get("unit") or "",
-            position=float(pos), created_at=now, updated_at=now))
+            timeout_seconds=int(c.get("timeout_seconds") or 600), position=float(pos), metric_json=c.get("metric"),
+            protects_json=[str(p) for p in c.get("protects") or []], state="pending", output="", ref="",
+            created_at=now, updated_at=now))
     session.flush()
     from awb_cp.team.goals import _record_contract
 
@@ -999,8 +989,9 @@ def _register_tools(ctx: TeamContext) -> None:
     @tool("template_install", "Install a template into this team space. Every item is created unless listed in "
           "skip (not installed) or use (mapped onto an existing skill / employee / squad / project here: its id). "
           "Created items get the suggested name unless names gives one. Created employees all use engine / model / "
-          "effort; env gives their environment variable values by employee key. Autopilots arrive paused, goals in "
-          "planning. Fails with template_dependency_skipped if a kept item needs a skipped one. Owner / admin only.",
+          "effort; env gives their environment variable values by employee key. Autopilots arrive paused, goals "
+          "drafting (they start once you confirm their verifier). Fails with template_dependency_skipped if a kept "
+          "item needs a skipped one. Owner / admin only.",
           {"template_id": template_ref,
            "engine": _p("string", "Engine for created employees", enum=["claude", "codex"]),
            "model": _p("string", "Model id from that engine's catalog, for created employees"),

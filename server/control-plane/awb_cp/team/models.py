@@ -554,13 +554,13 @@ class TeamRun(ControlBase):
     id: Mapped[str] = _id(primary=True)
     space_id: Mapped[str] = _id()
     employee_id: Mapped[str] = _id()
-    #: issue / chat / autopilot（仅运行） / quick_create / goal（目标的起草计划与复盘）
+    #: issue / chat / autopilot（仅运行） / quick_create / goal（目标闭环的一轮：起草判据、推进、第二意见、收尾）
     kind: Mapped[str] = mapped_column(String(16), nullable=False, default="issue")
     issue_id: Mapped[str | None] = _id(nullable=True)
     chat_id: Mapped[str | None] = _id(nullable=True)
     autopilot_run_id: Mapped[str | None] = _id(nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False)
-    #: 第 32 项：kind=goal 时是被复盘的目标；任务运行入队时取任务的 goal_id（目标上下文与已花额度）
+    #: kind=goal 时是这一轮所属的目标；任务运行入队时取任务的 goal_id（目标上下文与已花额度）
     goal_id: Mapped[str | None] = _id(nullable=True)
     #: 第 24 项：纠偏运行指向它纠的那次运行（幂等键 = (issue_id, handoff_source_run_id)）
     handoff_source_run_id: Mapped[str | None] = _id(nullable=True)
@@ -1445,13 +1445,15 @@ class TeamTemplateInstall(ControlBase):
 
 
 class TeamGoal(ControlBase):
-    """planning → active → in_review → achieved；任何时候可 cancelled。achieved 只能由人标。"""
+    """drafting → running → verified → achieved；任何时候可 cancelled。achieved 只能由人标（或 ``auto_achieve``）。
+
+    平台驱动的闭环（goal_engine.py）：一轮 = 负责人一次运行 + 等它派出的运行跑完 + 平台跑判据。"""
 
     __tablename__ = "team_goals"
     __table_args__ = (
         Index("idx_team_goals_space", "space_id", "status"),
         Index("idx_team_goals_parent", "parent_id"),
-        Index("idx_team_goals_review", "status", "next_review_at"),
+        Index("idx_team_goals_loop", "status", "next_iteration_at"),
         {**_TABLE_ARGS},
     )
 
@@ -1461,8 +1463,8 @@ class TeamGoal(ControlBase):
     parent_id: Mapped[str | None] = _id(nullable=True)
     title: Mapped[str] = mapped_column(String(512), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    #: planning / active / in_review / achieved / cancelled
-    status: Mapped[str] = mapped_column(String(16), nullable=False, default="planning")
+    #: drafting / running / verified / achieved / cancelled
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="drafting")
     #: employee / squad
     owner_type: Mapped[str] = mapped_column(String(16), nullable=False)
     owner_id: Mapped[str] = _id()
@@ -1472,53 +1474,54 @@ class TeamGoal(ControlBase):
     created_by_type: Mapped[str] = mapped_column(String(16), nullable=False, default="member")
     created_by_id: Mapped[str] = _id()
     due_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
-    #: 复盘间隔（秒），NULL = 关；默认每天
-    review_interval_seconds: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    #: 连续多少次复盘关键结果没变就标停滞
+    #: 换路阶梯每级几轮：连续这么多轮无进展就升一级
     stall_threshold: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("3"))
-    #: 开工前要提出人确认计划
-    require_plan_confirm: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("1"))
-    #: 负责人起草的计划（Markdown）
-    plan: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    plan_submitted_at: Mapped[str | None] = mapped_column(TS, nullable=True)
-    plan_confirmed_at: Mapped[str | None] = mapped_column(TS, nullable=True)
-    plan_confirmed_by: Mapped[str | None] = _id(nullable=True)
-    #: 未达标的关键结果里「连续没变的复盘次数」的最大值（每次进展汇报结算）
-    unchanged_reviews: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
-    stalled_at: Mapped[str | None] = mapped_column(TS, nullable=True)
-    next_review_at: Mapped[str | None] = mapped_column(TS, nullable=True)
-    last_review_at: Mapped[str | None] = mapped_column(TS, nullable=True)
-    #: 截止前 3 天提醒过（只提醒一次）
-    due_reminded_at: Mapped[str | None] = mapped_column(TS, nullable=True)
-    submitted_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    verifier_confirmed_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    verifier_confirmed_by: Mapped[str | None] = _id(nullable=True)
+    #: 判据全过后不等人验收，直接达成
+    auto_achieve: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
+    #: 阶梯第 2 级优先找的顾问（数字员工 user_id）；空 = 平台挑一名引擎不同的
+    consultant_id: Mapped[str | None] = _id(nullable=True)
+    # ---- 闭环状态 ----
+    #: 换路阶梯 0 正常 / 1 反思 / 2 第二意见 / 3 收窄找人
+    ladder_level: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    #: 当前这一级里连续无进展的轮数
+    no_progress: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    #: 历史上一轮里最多通过了几条命令检查
+    best_passed: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    #: 下一轮最早什么时候开；NULL = 没排（drafting 等事件，running 立即）
+    next_iteration_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    #: 空转退避档位（0 = 不退避）；有事件清零
+    idle_level: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    #: 上一轮开始以来来过的事件原因（issue_done、comment、merged……），下一轮开头带上、立即开轮
+    pending_reasons_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
+    verified_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    last_digest_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    budget_warned_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     achieved_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     achieved_by: Mapped[str | None] = _id(nullable=True)
     cancelled_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     cancelled_by: Mapped[str | None] = _id(nullable=True)
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("1"))
-    # ---- 委托单（存量行这几列可能是 NULL，读的时候按空值处理） ----
+    # ---- 委托单 ----
     scope: Mapped[str] = mapped_column(Text, nullable=False, default="")
     scope_project_ids_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
     #: 只提醒、平台查不了的约束
     constraints: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    #: 平台强制：不许改的路径 glob（相对仓库根，``/`` 结尾 = 整个目录）
+    #: 平台强制：不许改的路径 glob（相对仓库根，``/`` 结尾 = 整个目录）；另加各检查的 ``protects``
     protected_paths_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
-    #: 平台强制：本目标及子目标累计 token 上限；NULL = 不限
+    #: 平台强制：本目标及子目标累计 token 上限；根目标必填，子目标 NULL = 吃上级的
     token_budget: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    #: 目标下运行连续最终失败几次就暂停；NULL = 不判
-    fail_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    #: 员工自报的停止条件
-    stop_when: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: 平台强制：这个目标下员工只能连的 SSH 主机 id；NULL = 不限
     ssh_hosts_json: Mapped[Any] = mapped_column(JSON, nullable=True)
-    require_merge_approval: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("1"))
+    #: gate = 平台在 MR 分支上跑判据、没退步就合并；approve = 提出人批准后合并
+    merge_policy: Mapped[str] = mapped_column(String(16), nullable=False, server_default=text("'gate'"))
     contract_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
-    consecutive_failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
-    #: 平台叫停：budget / failures / deadline / protected_paths / question
+    #: 平台叫停：budget / deadline / protected_paths / question / escalated
     paused_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     pause_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
     pause_detail_json: Mapped[Any] = mapped_column(JSON, nullable=True)
-    #: 等平台跑命令型检查；purpose = submit（负责人申请达成）/ manual
+    #: 等平台跑命令检查；purpose = iteration（一轮结算）/ manual（人或员工点的复核）
     checks_requested_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     checks_purpose: Mapped[str | None] = mapped_column(String(16), nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
@@ -1526,7 +1529,7 @@ class TeamGoal(ControlBase):
 
 
 class TeamGoalCheck(ControlBase):
-    """完成条件里的检查：command（平台在节点上跑命令看退出码）/ manual（人确认）。"""
+    """判据里的一条检查：command（平台在节点干净副本里跑，退出码 0 且指标达标算过）/ manual（人确认，只在验收时看）。"""
 
     __tablename__ = "team_goal_checks"
     __table_args__ = (Index("idx_team_goal_checks_goal", "goal_id"), {**_TABLE_ARGS})
@@ -1545,6 +1548,14 @@ class TeamGoalCheck(ControlBase):
     exit_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
     output: Mapped[str] = mapped_column(Text, nullable=False, default="")
     ref: Mapped[str] = mapped_column(String(256), nullable=False, default="")
+    #: 指标 ``{pattern, comparator, target, unit}``：正则第一个捕获组是数；NULL = 只看退出码
+    metric_json: Mapped[Any] = mapped_column(JSON, nullable=True)
+    #: 这条检查依赖的文件（glob），并进目标的「不许改的文件」
+    protects_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
+    #: 最近一次在默认分支上读到的指标值
+    metric_value: Mapped[float | None] = mapped_column(Double, nullable=True)
+    #: 历史上最接近目标的指标值（判进展用）
+    best_metric: Mapped[float | None] = mapped_column(Double, nullable=True)
     checked_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     confirmed_by: Mapped[str | None] = _id(nullable=True)
     confirmed_at: Mapped[str | None] = mapped_column(TS, nullable=True)
@@ -1595,7 +1606,7 @@ class TeamMergeRequest(ControlBase):
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     mr_iid: Mapped[int | None] = mapped_column(Integer, nullable=True)
     mr_url: Mapped[str] = mapped_column(String(2048), nullable=False, default="")
-    #: pending / merging / merged / rejected / failed / open
+    #: pending（等批准）/ verifying（合并门在跑）/ merging / merged / rejected / failed / open
     state: Mapped[str] = mapped_column(String(16), nullable=False)
     error: Mapped[str] = mapped_column(Text, nullable=False, default="")
     reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
@@ -1605,53 +1616,95 @@ class TeamMergeRequest(ControlBase):
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
-class TeamGoalKeyResult(ControlBase):
-    __tablename__ = "team_goal_key_results"
-    __table_args__ = (Index("idx_team_goal_krs_goal", "goal_id"), {**_TABLE_ARGS})
+class TeamGoalIteration(ControlBase):
+    """闭环的一轮：负责人一次运行 → 等目标下其它运行跑完 → 平台跑判据 → 结算。"""
+
+    __tablename__ = "team_goal_iterations"
+    __table_args__ = (Index("idx_team_goal_iterations_goal", "goal_id", "seq"), {**_TABLE_ARGS})
 
     id: Mapped[str] = _id(primary=True)
     goal_id: Mapped[str] = _id()
     space_id: Mapped[str] = _id()
-    name: Mapped[str] = mapped_column(String(256), nullable=False)
-    #: gte（≥）/ lte（≤）/ eq（=）
-    comparator: Mapped[str] = mapped_column(String(8), nullable=False, default="gte")
-    target_value: Mapped[float] = mapped_column(Double, nullable=False)
-    current_value: Mapped[float] = mapped_column(Double, nullable=False, server_default=text("0"))
-    start_value: Mapped[float] = mapped_column(Double, nullable=False, server_default=text("0"))
-    unit: Mapped[str] = mapped_column(String(32), nullable=False, default="")
-    position: Mapped[float] = mapped_column(Double, nullable=False, server_default=text("0"))
-    #: 未达标时连续多少次复盘没变（每次进展汇报结算；达标或变了清零）
-    unchanged_reviews: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
-    created_at: Mapped[str] = mapped_column(TS, nullable=False)
-    updated_at: Mapped[str] = mapped_column(TS, nullable=False)
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: work（负责人推进）/ draft（起草判据）/ consult（阶梯第 2 级的顾问）/ escalate（阶梯第 3 级的收尾）
+    role: Mapped[str] = mapped_column(String(16), nullable=False, default="work")
+    run_id: Mapped[str | None] = _id(nullable=True)
+    #: 开这一轮的原因（started / event / backoff / human …）
+    reasons_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
+    #: running（负责人运行在跑）/ work（等别的运行）/ verifying（跑判据）/ done / abandoned（运行没跑成，环境问题）
+    phase: Mapped[str] = mapped_column(String(16), nullable=False, default="running")
+    passed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    total: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    progress: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    regressed_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
+    ladder_level: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    #: 本轮负责人没写账本、用最终输出补的
+    ledger_missing: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
+    tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    started_at: Mapped[str] = mapped_column(TS, nullable=False)
+    finished_at: Mapped[str | None] = mapped_column(TS, nullable=True)
 
 
-class TeamGoalKeyResultChange(ControlBase):
-    """关键结果每次改当前值一行（走势图；数字员工改必须带证据）。"""
+class TeamGoalCheckResult(ControlBase):
+    """一条命令检查跑一次一行：每轮结算（iteration）、人点复核（manual）、合并门（merge，在 MR 分支上）。"""
 
-    __tablename__ = "team_goal_kr_changes"
+    __tablename__ = "team_goal_check_results"
     __table_args__ = (
-        Index("idx_team_goal_kr_changes_kr", "key_result_id", "created_at"),
-        Index("idx_team_goal_kr_changes_goal", "goal_id", "created_at"),
+        Index("idx_team_goal_check_results_check", "check_id", "created_at"),
+        Index("idx_team_goal_check_results_goal", "goal_id", "created_at"),
         {**_TABLE_ARGS},
     )
 
     id: Mapped[str] = _id(primary=True)
     goal_id: Mapped[str] = _id()
-    key_result_id: Mapped[str] = _id()
-    prev_value: Mapped[float] = mapped_column(Double, nullable=False)
-    value: Mapped[float] = mapped_column(Double, nullable=False)
-    #: [{"type": "attachment", "id"} | {"type": "ci", "url"} | {"type": "comment", "id"}]
-    evidence_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
-    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    actor_type: Mapped[str] = mapped_column(String(16), nullable=False)
-    actor_id: Mapped[str] = mapped_column(ID, nullable=False, default="")
-    run_id: Mapped[str | None] = _id(nullable=True)
+    space_id: Mapped[str] = _id()
+    check_id: Mapped[str] = _id()
+    iteration_id: Mapped[str | None] = _id(nullable=True)
+    merge_request_id: Mapped[str | None] = _id(nullable=True)
+    purpose: Mapped[str] = mapped_column(String(16), nullable=False)
+    #: passed / failed / error
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    exit_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    metric_value: Mapped[float | None] = mapped_column(Double, nullable=True)
+    ref: Mapped[str] = mapped_column(String(256), nullable=False, default="")
+    #: 输出末尾（最多 4 KB；完整的最近一次在检查行上）
+    output: Mapped[str] = mapped_column(Text, nullable=False, default="")
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
+class TeamGoalLedgerEntry(ControlBase):
+    """工作账本：跨轮记忆。milestone（计划树）/ attempt（试过什么）/ fact（事实与坑）/ decision（不阻塞的待定事项）/
+    consult（第二意见）。"""
+
+    __tablename__ = "team_goal_ledger"
+    __table_args__ = (Index("idx_team_goal_ledger_goal", "goal_id", "kind", "created_at"), {**_TABLE_ARGS})
+
+    id: Mapped[str] = _id(primary=True)
+    goal_id: Mapped[str] = _id()
+    space_id: Mapped[str] = _id()
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    title: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    detail: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: milestone：todo / doing / done / dropped；attempt：worked / failed / partial / regressed；decision：open / resolved
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    #: milestone 的上级里程碑
+    parent_id: Mapped[str | None] = _id(nullable=True)
+    position: Mapped[float] = mapped_column(Double, nullable=False, server_default=text("0"))
+    #: decision：选项 [str]、默认（员工按它接着干）、人的回答
+    options_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
+    default_choice: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    answer: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    answered_by: Mapped[str | None] = _id(nullable=True)
+    answered_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    iteration_id: Mapped[str | None] = _id(nullable=True)
+    author_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    author_id: Mapped[str] = mapped_column(ID, nullable=False, default="")
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+    updated_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
 class TeamGoalUpdate(ControlBase):
-    """目标时间线：进展汇报（report）、人的留言（comment）、系统记录（system：停滞、确认计划、达成……）。"""
+    """目标时间线：人的留言（comment）、系统记录（system：确认判据、暂停、待验收、达成、合并……）。"""
 
     __tablename__ = "team_goal_updates"
     __table_args__ = (Index("idx_team_goal_updates_goal", "goal_id", "created_at"), {**_TABLE_ARGS})
@@ -1659,25 +1712,14 @@ class TeamGoalUpdate(ControlBase):
     id: Mapped[str] = _id(primary=True)
     goal_id: Mapped[str] = _id()
     space_id: Mapped[str] = _id()
-    #: report / comment / system
+    #: comment / system
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
     author_type: Mapped[str] = mapped_column(String(16), nullable=False)
     author_id: Mapped[str] = mapped_column(ID, nullable=False, default="")
     run_id: Mapped[str | None] = _id(nullable=True)
-    #: comment / system 的正文；report 的补充说明
     content: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    #: report：本轮成果、下一步、风险
-    achievements: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    next_steps: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    risks: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    #: report：待拍板的事 [str]，非空时推提出人收件箱
-    decisions_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
-    #: report：上次汇报以来的关键结果变化 [{key_result_id, name, prev_value, value, evidence}]（服务端算）
-    kr_changes_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
-    #: report：试过、放弃的方案（下次复盘先读，不靠会话记忆）
-    abandoned: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    #: system：stalled / unstalled / plan_submitted / plan_confirmed / submitted / achieved / reopened /
-    #: cancelled / due_soon / contract_updated / paused / resumed / checks_passed / checks_failed / question /
-    #: merge_requested / merge_approved / merge_rejected / merged / merge_failed
+    #: system：verifier_proposed / verifier_confirmed / verified / achieved / reopened / cancelled / contract_updated /
+    #: paused / resumed / question / escalated / ladder / checks_passed / checks_failed / merge_requested /
+    #: merge_gate_failed / merge_approved / merge_rejected / merged / merge_failed / sub_goal_accepted / sub_goal_returned
     event: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     created_at: Mapped[str] = mapped_column(TS, nullable=False)

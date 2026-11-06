@@ -424,7 +424,7 @@ class RunIdentity:
     issue_id: str | None
     chat_id: str | None
     originator_user_id: str | None
-    #: kind=goal 的运行是被复盘的目标；任务运行是任务所属目标（第 32 项）
+    #: kind=goal 的运行是目标闭环的一轮（ADR-0032）；任务运行是任务所属目标
     goal_id: str | None = None
     #: employee = 数字员工的一次运行；member = Solo 会话里的用户本人（令牌见 solo_tokens.py）
     actor_type: str = ACTOR_EMPLOYEE

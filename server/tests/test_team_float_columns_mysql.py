@@ -13,7 +13,7 @@ def test_startup_widens_legacy_float_columns_to_double() -> None:
         connection = _connect(config)
         try:
             with connection.cursor() as cursor:
-                cursor.execute("ALTER TABLE team_goal_key_results MODIFY COLUMN target_value FLOAT NOT NULL")
+                cursor.execute("ALTER TABLE team_goal_checks MODIFY COLUMN metric_value FLOAT NULL")
                 cursor.execute("ALTER TABLE team_issues MODIFY COLUMN position FLOAT NOT NULL DEFAULT 0")
             connection.commit()
         finally:
@@ -25,6 +25,6 @@ def test_startup_widens_legacy_float_columns_to_double() -> None:
             for r in _fetch_all(config, "SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS "
                                         f"WHERE TABLE_SCHEMA = '{config.database}' AND TABLE_NAME LIKE 'team%'")
         }
-        assert types[("team_goal_key_results", "target_value")] == "double"
+        assert types[("team_goal_checks", "metric_value")] == "double"
         assert types[("team_issues", "position")] == "double"
         assert "float" not in types.values()

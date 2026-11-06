@@ -1280,7 +1280,7 @@ class PromptService:
         elif kind == "autopilot":
             parts.append(_workflow_autopilot())
         elif kind == "goal":
-            from awb_cp.team.goal_reviews import GOAL_WORKFLOW
+            from awb_cp.team.goal_engine import GOAL_WORKFLOW
 
             parts.append(GOAL_WORKFLOW)
         else:
@@ -1291,7 +1291,7 @@ class PromptService:
         if kind == "issue":
             parts += [_mentions(f), _attachments()]
         if kind == "goal":
-            from awb_cp.team.goal_reviews import GOAL_OUTPUT
+            from awb_cp.team.goal_engine import GOAL_OUTPUT
 
             parts += [_always_use_mcp(), _installing(), GOAL_OUTPUT]
         else:
@@ -1307,7 +1307,7 @@ class PromptService:
         elif f.kind == "chat":
             body = _chat_prompt(f)
         elif f.kind == "goal":
-            from awb_cp.team.goal_reviews import goal_prompt
+            from awb_cp.team.goal_engine import goal_prompt
 
             body = goal_prompt(f.session, run)
         elif run.trigger_comment_id and run.issue_id:

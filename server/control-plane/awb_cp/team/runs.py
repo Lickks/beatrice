@@ -96,6 +96,9 @@ RETRYABLE = {
 #: Beatrice 账号额度用完。Multica 把额度失败交给人手动重试（要去充值）；Beatrice 的额度
 #: 到点自己重置，不用人处理，所以排到重置时刻自动重跑，也不占重试次数（ADR-0024 第 24 条）。
 QUOTA_EXHAUSTED = "quota.window_exhausted"
+#: 环境类失败：不是任务本身干砸了（节点掉线、超时、网络、额度）。目标闭环里这类失败的一轮作废、退避重开，不算无进展
+ENV_FAILURES = frozenset({"runtime_offline", "runtime_recovery", "timeout", "agent_error.provider_network",
+                          "skill_bundle_unavailable", "quota.window_exhausted"})
 #: 节点给不出重置时刻时，隔多久再试一次。
 QUOTA_RETRY_FALLBACK_SEC = 15 * 60
 #: 会污染会话、不能再续接的失败（Multica ResumeUnsafeFailure）
@@ -939,7 +942,7 @@ class RunService:
                         "memory_scope": "ssh:awb:awb://" + inherited["workspace"]}
             project_id = chat.project_id if chat else None
         elif run.kind == "goal" and run.goal_id:
-            # 目标跨项目：复盘在负责人自己的一个工作区里做，用工具看任务和资源，不进任何项目目录
+            # 目标跨项目：目标的每一轮在负责人（或顾问）自己的一个工作区里做，用工具看任务和资源，不进任何项目目录
             return {"type": "scratch", "mode": "in_place", "lock": None, "workspace": f"team-goal-{run.goal_id[-12:]}",
                     "memory_scope": "ssh:awb:awb://team-scratch"}
         projects = self.ctx.services.get("projects")

@@ -1,5 +1,7 @@
 """合并进主分支走平台：数字员工 ``merge_request_create`` → 平台用团队空间的 GitLab 连接开 MR →
-目标要求审批时推提出人收件箱，批准后平台合并；不要求审批时平台直接合并；不在任何目标下的只开 MR、交给 GitLab 上的人。
+目标 ``merge_policy=gate``（默认）时平台在 MR 源分支上跑这个项目的命令检查（goal_checks.run_merge_gate），之前在默认分支上
+过了的都还过才合并，有退步就不合、叫醒负责人；``approve`` 时推提出人收件箱，批准后平台合并；不在任何目标下的只开 MR、
+交给 GitLab 上的人。
 
 真正拦住员工自己推主分支的是 GitLab 的分支保护：``GET /team/v1/goals/{id}/merge-protection`` 按目标涉及的项目现查
 主分支是否受保护、负责人自己的 GitLab 账号（它的 ``GITLAB_TOKEN``）能不能推 / 合并，没生效就如实标出来。
@@ -37,7 +39,7 @@ from awb_cp.team.core import (
     user_dependency,
 )
 
-OPEN_STATES = ("pending", "merging", "open")
+OPEN_STATES = ("pending", "verifying", "merging", "open")
 
 
 def _ident(session: Session, issue: tm.TeamIssue | None) -> str:
@@ -115,10 +117,26 @@ def _timeline(session: Session, row: tm.TeamMergeRequest, event: str, content: s
 
 
 def _wake_owner(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, reason: str, note: str) -> None:
+    """记一个目标事件；原因说明已经记在时间线上（``_timeline``），下一轮的提示词会带上。"""
+    from awb_cp.team.goals import event
+
     goal = session.get(tm.TeamGoal, row.goal_id) if row.goal_id else None
-    reviews = ctx.services.get("goal_reviews")
-    if goal is not None and reviews is not None:
-        reviews.wake(session, goal, reason, actor_type=ACTOR_SYSTEM, actor_id="", note=note)
+    if goal is not None:
+        event(session, ctx, goal, reason)
+
+
+def gate_done(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, worse: list[str]) -> None:
+    """合并门跑完：没退步就合并；有退步不合并（state=rejected），把退步的检查和输出记进时间线、叫醒负责人。"""
+    if not worse:
+        merge(session, ctx, row, actor_type=ACTOR_SYSTEM, actor_id="")
+        return
+    detail = "\n\n".join(worse)
+    row.state, row.reason, row.decided_at, row.updated_at = "rejected", f"merge gate: checks got worse\n{detail}"[:8000], \
+        iso(), iso()
+    _timeline(session, row, "merge_gate_failed", f"{row.source_branch} → {row.target_branch}: checks got worse on "
+              f"the branch, not merged.\n{detail}"[:8000], actor_type=ACTOR_SYSTEM, actor_id="")
+    _publish(session, row, ACTOR_SYSTEM, "")
+    _wake_owner(session, ctx, row, "merge_gate_failed", detail)
 
 
 def merge(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, *, actor_type: str, actor_id: str) -> None:
@@ -200,14 +218,14 @@ def create_merge_request(session: Session, ctx: TeamContext, ident: RunIdentity,
         data = found[0] if isinstance(found, list) and found else None
         if data is None:
             raise
-    need = goal is not None and goal.require_merge_approval is not False
+    need = goal is not None and goal.merge_policy == "approve"
     now = iso()
     row = tm.TeamMergeRequest(
         id=new_id("tmr"), space_id=issue.space_id, goal_id=goal.id if goal else None, issue_id=issue.id,
         project_id=issue.project_id, employee_id=ident.employee_id, run_id=ident.run_id, connection_id=conn.id,
         repo=repo, source_branch=source, target_branch=target, title=title[:512], description=description,
         mr_iid=int((data or {}).get("iid") or 0) or None, mr_url=str((data or {}).get("web_url") or ""),
-        state="pending" if need else ("merging" if goal is not None else "open"), error="", reason="",
+        state="pending" if need else ("verifying" if goal is not None else "open"), error="", reason="",
         created_at=now, updated_at=now)
     session.add(row)
     session.flush()
@@ -224,10 +242,10 @@ def create_merge_request(session: Session, ctx: TeamContext, ident: RunIdentity,
                          details={"goal_id": goal.id, "merge_request_id": row.id, "issue_id": issue.id})
         return {**mr_view(session, row), "message": "Merge request opened; it waits for the proposer's approval. "
                                                     "Do not merge it yourself."}
-    if row.state == "merging":
-        merge(session, ctx, row, actor_type=ACTOR_SYSTEM, actor_id="")
-        return {**mr_view(session, row), "message": "Merge request opened and merged by the platform."
-                if row.state == "merged" else f"Merge request opened but merging failed: {row.error}"}
+    if row.state == "verifying":
+        return {**mr_view(session, row), "message": "Merge request opened. The platform now runs the goal's checks on "
+                "your branch and merges it if nothing got worse; you will hear back in a later iteration. Do not merge "
+                "it yourself."}
     return {**mr_view(session, row), "message": "Merge request opened in GitLab; humans merge it there."}
 
 
@@ -249,7 +267,7 @@ def _can(levels: Any, user_id: int, level: int) -> bool:
 
 
 def merge_protection(session: Session, goal: tm.TeamGoal) -> list[dict[str, Any]]:
-    from awb_cp.team.goal_reviews import owner_target
+    from awb_cp.team.goal_engine import owner_target
 
     ids = list(goal.scope_project_ids_json or [])
     ids += [p for p in session.scalars(select(tm.TeamIssue.project_id).where(
