@@ -101,7 +101,7 @@ describe('SessionRegistry', () => {
       });
       const sessionId = `interactive-${interactive}`;
       registry.create({ sessionId, cwd: '/x', model: 'm', env: {}, interactive });
-      registry.attach(sessionId, () => undefined);
+      await registry.attach(sessionId, () => undefined);
       for (const toolName of ['AskUserQuestion', 'ExitPlanMode', 'Bash']) {
         await captured!.canUseTool!(toolName, {}, { toolUseID: toolName });
         expect(forwarded.mock.lastCall?.[2]).toEqual(
@@ -133,7 +133,7 @@ describe('SessionRegistry', () => {
     failControl = false;
     await registry.setPermissionMode('s-mode', 'default', 'ask');
     const replay: Array<{ seq: number; executionPlanMode: boolean | null }> = [];
-    const attached = registry.attach('s-mode', (kind, event) => {
+    const attached = await registry.attach('s-mode', (kind, event) => {
       if (kind === 'event') replay.push(event as typeof replay[number]);
     }, { sinceSeq: 0 });
     expect(replay).toMatchObject([{ seq: 1, executionPlanMode: true }, { seq: 2, executionPlanMode: false }]);
@@ -174,7 +174,9 @@ describe('SessionRegistry', () => {
       model: 'claude-opus-4-7[1m]',
       env: {},
     });
-    registry.attach('s1', (kind: string, payload: unknown) => events.push({ kind, payload }));
+    await registry.attach('s1', (kind: string, payload: unknown) => {
+      events.push({ kind, payload });
+    });
 
     // Wait for init event to arrive.
     await waitFor(() => events.length >= 1);
@@ -208,7 +210,9 @@ describe('SessionRegistry', () => {
     const events: Array<{ kind: string; payload: unknown }> = [];
     const registry = new SessionRegistry({ sdkQueryFactory: factory });
     registry.create({ sessionId: 's1', cwd: '/x', model: 'm', env: {} });
-    registry.attach('s1', (kind, p) => events.push({ kind, payload: p }));
+    await registry.attach('s1', (kind, p) => {
+      events.push({ kind, payload: p });
+    });
     await waitFor(() => events.length >= 1);
 
     const list = registry.list();
@@ -264,7 +268,9 @@ describe('SessionRegistry', () => {
       env: {},
       captureFileChanges: true,
     });
-    registry.attach('s-capture', (kind, payload) => events.push({ kind, payload }));
+    await registry.attach('s-capture', (kind, payload) => {
+      events.push({ kind, payload });
+    });
     await waitFor(() => events.length >= 1);
 
     const preToolUse = captured?.hooks?.PreToolUse?.[0]?.hooks[0];
@@ -321,6 +327,41 @@ describe('SessionRegistry', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  it('reports tooLarge for a preimage over 10 MiB instead of reading it into memory', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ccmgr-preimage-large-'));
+    const maxBytes = 10 * 1024 * 1024;
+    await writeFile(join(dir, 'huge.bin'), Buffer.alloc(maxBytes + 1, 0x61));
+
+    const { factory: baseFactory } = buildFakeFactory();
+    let captured: SdkQueryFactoryOptions | undefined;
+    const registry = new SessionRegistry({
+      sdkQueryFactory: (opts) => {
+        captured = opts;
+        return baseFactory(opts);
+      },
+    });
+    const events: Array<{ kind: string; payload: { message: unknown } }> = [];
+    registry.create({ sessionId: 's-capture-large', cwd: dir, model: 'm', env: {}, captureFileChanges: true });
+    await registry.attach('s-capture-large', (kind, payload) => {
+      events.push({ kind, payload: payload as { message: unknown } });
+    });
+    await waitFor(() => events.length >= 1);
+
+    const preToolUse = captured?.hooks?.PreToolUse?.[0]?.hooks[0];
+    await preToolUse!({
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Edit',
+      tool_input: { file_path: 'huge.bin' },
+    });
+    await waitFor(() => events.length >= 2);
+    expect(events[1].payload.message).toEqual({
+      type: FILE_PREIMAGE_EVENT,
+      data: { path: 'huge.bin', tooLarge: true },
+    });
+
+    await rm(dir, { recursive: true, force: true });
+  });
+
   it('enforces remote tool guards before permission rules while preserving explicit selection', async () => {
     const { factory: baseFactory } = buildFakeFactory();
     let captured: SdkQueryFactoryOptions | undefined;
@@ -352,9 +393,9 @@ describe('SessionRegistry', () => {
       // A serialized caller cannot replace the daemon-owned guard.
       extraOptions: { hooks: { PreToolUse: [] } },
     });
-    registry.attach('s-guard', (kind, payload) =>
-      events.push({ kind, payload }),
-    );
+    await registry.attach('s-guard', (kind, payload) => {
+      events.push({ kind, payload });
+    });
     await waitFor(() => events.length >= 1);
     const preToolUse = captured?.hooks?.PreToolUse?.[0]?.hooks[0];
     expect(preToolUse).toBeDefined();
@@ -665,9 +706,9 @@ describe('SessionRegistry', () => {
           },
         ],
       });
-      registry.attach(sessionId, (kind, payload) =>
-        events.push({ kind, payload }),
-      );
+      await registry.attach(sessionId, (kind, payload) => {
+        events.push({ kind, payload });
+      });
       await waitFor(() => events.length >= 1);
       registry.sendMessage(sessionId, {
         type: 'user',
@@ -760,7 +801,7 @@ describe('SessionRegistry', () => {
           },
         ],
       });
-      registry.attach(`s-settings-collision-${label}`, () => undefined);
+      await registry.attach(`s-settings-collision-${label}`, () => undefined);
       await waitFor(
         () =>
           registry.list()[0]?.sdkSessionId ===
@@ -845,7 +886,7 @@ describe('SessionRegistry', () => {
         invocation: 'explicit-only',
       }],
     });
-    registry.attach('s-harness-plugin-source', () => undefined);
+    await registry.attach('s-harness-plugin-source', () => undefined);
     await waitFor(
       () => registry.list()[0]?.sdkSessionId === 'sdk-harness-plugin-source',
     );
@@ -956,7 +997,9 @@ describe('SessionRegistry', () => {
     const notifications: Array<{ kind: string; payload: unknown }> = [];
     const registry = new SessionRegistry({ sdkQueryFactory: factory });
     registry.create({ sessionId: 's-context', cwd: '/x', model: 'm', env: {} });
-    registry.attach('s-context', (kind, payload) => notifications.push({ kind, payload }));
+    await registry.attach('s-context', (kind, payload) => {
+      notifications.push({ kind, payload });
+    });
     await waitFor(() => notifications.some(
       (entry) => entry.kind === 'event' && (entry.payload as { seq: number }).seq === 1,
     ));
@@ -970,7 +1013,7 @@ describe('SessionRegistry', () => {
 
     expect(getContextUsage).not.toHaveBeenCalled();
     expect(notifications.some((entry) => entry.kind === 'contextUsage')).toBe(false);
-    expect(registry.attach('s-context', () => undefined, { sinceSeq: 3 }).contextUsage).toBeUndefined();
+    expect((await registry.attach('s-context', () => undefined, { sinceSeq: 3 })).contextUsage).toBeUndefined();
     expect(await registry.getContextUsage('s-context')).toEqual({ totalTokens: 10 });
     expect(getContextUsage).toHaveBeenCalledTimes(1);
   });
@@ -998,7 +1041,7 @@ describe('SessionRegistry', () => {
       mcpSkipApprovalTools: ['mcp__beatrice_browser__call_tool'],
       mcpAskModeTools: ['mcp__beatrice_host__host_exec'],
     });
-    registry.attach('s-skip-approval', () => undefined);
+    await registry.attach('s-skip-approval', () => undefined);
     await waitFor(() => registry.list()[0]?.sdkSessionId === 'fake-sdk-uuid');
     const canUseTool = captured?.canUseTool;
     expect(canUseTool).toBeDefined();
@@ -1052,7 +1095,7 @@ describe('SessionRegistry', () => {
       hostPermissionMode: 'ask',
       mcpAskModeTools: ['mcp__beatrice_host__host_exec'],
     });
-    registry.attach('s-ask-exec', () => undefined);
+    await registry.attach('s-ask-exec', () => undefined);
     await waitFor(() => registry.list()[0]?.sdkSessionId === 'fake-sdk-uuid');
     const canUseTool = captured?.canUseTool;
     expect(canUseTool).toBeDefined();
@@ -1112,7 +1155,9 @@ describe('SessionRegistry', () => {
     const notifications: Array<{ kind: string; payload: unknown }> = [];
     const registry = new SessionRegistry({ sdkQueryFactory: factory });
     registry.create({ sessionId: 's-status-slow', cwd: '/x', model: 'm', env: {} });
-    registry.attach('s-status-slow', (kind, payload) => notifications.push({ kind, payload }));
+    await registry.attach('s-status-slow', (kind, payload) => {
+      notifications.push({ kind, payload });
+    });
     await waitFor(() => notifications.some(
       (entry) => entry.kind === 'event' && (entry.payload as { seq: number }).seq === 1,
     ));
@@ -1132,10 +1177,10 @@ describe('SessionRegistry', () => {
     const notifyB = vi.fn((kind: string, p: unknown): void => {
       eventsB.push({ kind, payload: p });
     });
-    registry.attach('s1', notifyA);
+    await registry.attach('s1', notifyA);
     await waitFor(() => eventsA.length >= 1); // init event
 
-    registry.attach('s1', notifyB);
+    await registry.attach('s1', notifyB);
     // notifyA should have received a 'replaced' notification.
     expect(eventsA.some((e) => e.kind === 'replaced')).toBe(true);
 
@@ -1154,7 +1199,9 @@ describe('SessionRegistry', () => {
     const events: Array<{ kind: string; payload: unknown }> = [];
     const registry = new SessionRegistry({ sdkQueryFactory: factory });
     registry.create({ sessionId: 's1', cwd: '/x', model: 'm', env: {} });
-    registry.attach('s1', (kind, p) => events.push({ kind, payload: p }));
+    await registry.attach('s1', (kind, p) => {
+      events.push({ kind, payload: p });
+    });
     await waitFor(() => events.length >= 1);
 
     await registry.close('s1');
@@ -1168,7 +1215,9 @@ describe('SessionRegistry', () => {
     const events: Array<{ kind: string; payload: unknown }> = [];
     const registry = new SessionRegistry({ sdkQueryFactory: factory });
     registry.create({ sessionId: 's1', cwd: '/x', model: 'm', env: {} });
-    registry.attach('s1', (kind, p) => events.push({ kind, payload: p }));
+    await registry.attach('s1', (kind, p) => {
+      events.push({ kind, payload: p });
+    });
     await waitFor(() => events.length >= 1);
 
     await registry.kill('s1');
@@ -1217,7 +1266,7 @@ describe('SessionRegistry getOAuthToken (subscription token refresh)', () => {
     const forwarder = vi.fn(async () => ({ token: 'tok-fresh' }));
     const registry = new SessionRegistry({ sdkQueryFactory: factory, onOAuthRefresh: forwarder });
     registry.create({ sessionId: 's1', cwd: '/x', model: 'm', env: { ...OAUTH_ENV } });
-    registry.attach('s1', () => undefined);
+    await registry.attach('s1', () => undefined);
 
     expect(captured[0]?.getOAuthToken).toBeDefined();
     await expect(captured[0]!.getOAuthToken!()).resolves.toBe('tok-fresh');
@@ -1257,7 +1306,7 @@ describe('SessionRegistry getOAuthToken (subscription token refresh)', () => {
     });
     const registry = new SessionRegistry({ sdkQueryFactory: factory, onOAuthRefresh: forwarder });
     registry.create({ sessionId: 's1', cwd: '/x', model: 'm', env: { ...OAUTH_ENV } });
-    registry.attach('s1', () => undefined);
+    await registry.attach('s1', () => undefined);
 
     await expect(captured[0]!.getOAuthToken!()).resolves.toBeNull();
   });

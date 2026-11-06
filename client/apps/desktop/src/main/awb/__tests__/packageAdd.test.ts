@@ -4,16 +4,25 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import JSZip from 'jszip';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const installSkillPackage = vi.hoisted(() => vi.fn());
 
 vi.mock('../fsBridge.js', () => ({
   awbInstallPluginPackage: vi.fn(),
   awbInstallSkill: vi.fn(),
-  awbInstallSkillPackage: vi.fn(),
+  awbInstallSkillPackage: installSkillPackage,
 }));
 
 import { TeamHttpError } from '../../team/teamHttp.js';
-import { buildSkillMd, fetchErrorText, listLocalPlugins, listLocalSkills } from '../packageAdd';
+import {
+  addPackage,
+  buildSkillMd,
+  fetchErrorText,
+  listLocalPlugins,
+  listLocalSkills,
+} from '../packageAdd';
 
 const homes: string[] = [];
 
@@ -76,6 +85,42 @@ describe('listLocalPlugins', () => {
     vi.stubEnv('CODEX_HOME', path.join(h, 'ch'));
     const list = await listLocalPlugins('codex', h);
     expect(list.map((p) => [p.name, p.source])).toEqual([['lint', 'beatrice-local']]);
+  });
+});
+
+describe('addPackage', () => {
+  it('packages a local skill to a temp zip and installs by path, not by base64 bytes', async () => {
+    const h = home({
+      '.claude/skills/demo/SKILL.md': '---\nname: demo\ndescription: Demo\n---\nbody',
+    });
+    const homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(h);
+    let stagedZipPath = '';
+    installSkillPackage.mockImplementationOnce(async (opts: { zipPath?: string }) => {
+      stagedZipPath = opts.zipPath ?? '';
+      expect(fs.existsSync(stagedZipPath)).toBe(true);
+      const zip = await JSZip.loadAsync(fs.readFileSync(stagedZipPath));
+      expect(Object.keys(zip.files)).toEqual(['SKILL.md']);
+      return { name: 'demo', installed: true };
+    });
+
+    try {
+      const result = await addPackage({
+        kind: 'skill',
+        source: 'local',
+        path: path.join(h, '.claude', 'skills', 'demo'),
+      });
+
+      expect(result).toEqual({ conflict: false, name: 'demo' });
+      expect(installSkillPackage).toHaveBeenCalledTimes(1);
+      const opts = installSkillPackage.mock.calls[0]![0] as Record<string, unknown>;
+      expect(opts).toMatchObject({ zipPath: expect.any(String) });
+      expect(opts).not.toHaveProperty('zipBytes');
+      // 安装结束临时目录已删。
+      expect(fs.existsSync(path.dirname(stagedZipPath))).toBe(false);
+    } finally {
+      homedirSpy.mockRestore();
+      installSkillPackage.mockReset();
+    }
   });
 });
 

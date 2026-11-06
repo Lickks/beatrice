@@ -36,4 +36,11 @@ describe('NdjsonLineDecoder', () => {
     const out = dec.push('\r\n{"a":1}\r\n\n{"b":2}\n');
     expect(out).toEqual([{ a: 1 }, { b: 2 }]);
   });
+
+  it('decodes many frames in one push and keeps the trailing partial for the next push', () => {
+    const dec = new NdjsonLineDecoder();
+    const wire = Array.from({ length: 500 }, (_, i) => `{"i":${i}}`).join('\n') + '\n{"partial":';
+    expect(dec.push(wire)).toHaveLength(500);
+    expect(dec.push('1}\n')).toEqual([{ partial: 1 }]);
+  });
 });

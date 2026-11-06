@@ -19,6 +19,8 @@
 --     新表 team_issue_unread                          任务对成员未读（数字员工跑完的任务，侧栏圆点用）；存量为空，不会有任务亮起来
 --     team_employees 新增 ssh_enabled / docs_enabled  数字员工的「SSH 工具」「文档工具」开关（员工设置里改）；存量员工为开
 --     team_pull_requests 新增 conflicted / conflict_sha / conflict_checked_at  MR 合并冲突结论（唤醒条件「有合并冲突」用）；存量为未冲突、无结论，下一轮扫描补上
+--     team_runs 新增索引 (space_id, completed_at) / (space_id, created_at)、team_attachments 新增索引 (chat_message_id)
+--       用量统计按结束 / 创建时间分两段走索引，对话列表批量取附件不再全表扫；只加索引，不改数据
 --   团队协作 · 目标重做（ADR-0032）：
 --     team_goals 新增 verifier_confirmed_at / verifier_confirmed_by / auto_achieve / consultant_id / ladder_level /
 --       no_progress / best_passed / next_iteration_at / idle_level / pending_reasons_json / verified_at /
@@ -191,6 +193,28 @@ UPDATE team_workflows SET owner_id = (
 WHERE is_default = 0 AND owner_id IS NULL;
 
 ALTER TABLE team_employee_revisions MODIFY COLUMN action VARCHAR(32) NOT NULL;
+
+-- 用量统计与对话列表的索引（只加索引，不动列；已存在就跳过，可重入）
+SET @stmt := IF((SELECT COUNT(*) FROM information_schema.STATISTICS
+  WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_runs'
+    AND INDEX_NAME = 'idx_team_runs_space_completed') = 0,
+  'ALTER TABLE team_runs ADD KEY idx_team_runs_space_completed (space_id, completed_at)',
+  'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF((SELECT COUNT(*) FROM information_schema.STATISTICS
+  WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_runs'
+    AND INDEX_NAME = 'idx_team_runs_space_created') = 0,
+  'ALTER TABLE team_runs ADD KEY idx_team_runs_space_created (space_id, created_at)',
+  'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF((SELECT COUNT(*) FROM information_schema.STATISTICS
+  WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_attachments'
+    AND INDEX_NAME = 'idx_team_attachments_chat_message') = 0,
+  'ALTER TABLE team_attachments ADD KEY idx_team_attachments_chat_message (chat_message_id)',
+  'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
 -- ---- 目标重做（ADR-0032）：判据驱动的闭环、工作账本、换路阶梯 ----
 -- 先加新列、建新表，再在旧列还在时迁存量数据（@goal_old），最后删旧列旧表。整段可重入。

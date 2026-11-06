@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useQueries } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import { buildTurnUsageDetails } from '../../../../shared/turnUsageDetails';
 import { teamApi } from '../api';
 import { teamQueryClient } from '../query/client';
@@ -51,6 +51,8 @@ export function useTeamConversation(chatId: string | null) {
         flushTimer = setTimeout(() => { flushTimer = null; if (!disposed) setSnapshot(current); }, conversationNotifyDelayMs());
       }
     };
+    // 去重键增量维护：每次对账都重建 Set 是 O(已有事件数)，长对话每 2 秒付一次
+    const seen = new Set<string>();
     const refresh = async (reset = false) => {
       requested = true;
       resetRequested ||= reset;
@@ -63,11 +65,16 @@ export function useTeamConversation(chatId: string | null) {
           resetRequested = false;
           const page = await window.electronAPI.team.replayConversation({ chatId, afterSeq: cursor, ...(replace ? { reset: true } : {}) });
           if (disposed) return;
+          // 主进程说这轮对账没有任何变化：不重建 state，也不 setSnapshot（每 2 秒一次的空转不触发重渲染）
+          if (page.unchanged) {
+            cursor = page.next_cursor;
+            continue;
+          }
           const restart = replace || page.reset === true || current.generation !== page.generation;
           let state = restart ? null : current.state;
           const events = restart ? [] : [...current.events];
           const messageRuns = restart ? {} : { ...current.messageRuns };
-          const seen = new Set(events.map((entry) => `${entry.generation}:${entry.seq}:${entry.eventIndex}`));
+          if (restart) seen.clear();
           let urgent = restart || !current.loaded;
           let fresh = 0;
           for (const entry of [...page.events].sort((a, b) => a.seq - b.seq || a.eventIndex - b.eventIndex)) {
@@ -145,29 +152,91 @@ interface ConversationRunMetadata {
 /** Shared query cache deduplicates the same run across page, dock and floating views. */
 export function useConversationRunMetadata(runIds: readonly string[], activeRunId: string | null) {
   const ids = [...new Set(runIds)].sort();
+  // 统一用渲染进程的共享 client：组件不一定在 QueryClientProvider 里（测试、
+  // 停靠窗、浮窗都直接挂），和下面的 useQueries 保持同一份缓存。
+  const queryClient = teamQueryClient;
+  // 已完成的运行一次批量取回（`GET /team/v1/runs?ids=`，最多 100 个），写进各自的
+  // query 缓存后按 staleTime: Infinity 不再重取；进行中的仍走单条轮询。
+  const missing = ids.filter((id) => queryClient.getQueryData(['team', 'conversation-run', id]) === undefined);
+  const batchIds = missing.slice(0, 100);
+  const batch = useQuery({
+    queryKey: ['team', 'conversation-run-batch', batchIds.join(',')],
+    queryFn: async () => {
+      if (!batchIds.length) return 0;
+      const rows = await teamApi.get<ConversationRunMetadata[]>(
+        `/team/v1/runs?ids=${encodeURIComponent(batchIds.join(','))}`,
+      );
+      for (const row of rows) queryClient.setQueryData(['team', 'conversation-run', row.id], row);
+      return rows.length;
+    },
+    enabled: batchIds.length > 0,
+    staleTime: Infinity,
+  }, teamQueryClient);
   const queries = useQueries({ queries: ids.map((id) => ({
     queryKey: ['team', 'conversation-run', id],
     queryFn: () => teamApi.get<ConversationRunMetadata>(`/team/v1/runs/${encodeURIComponent(id)}`),
-    staleTime: 1000,
+    staleTime: Infinity,
+    enabled: !batch.isPending,
     refetchInterval: (query: { state: { data?: ConversationRunMetadata } }) => id === activeRunId || !query.state.data?.completed_at ? 2000 : false,
   })) }, teamQueryClient);
-  return new Map(ids.flatMap((id, index) => queries[index].data ? [[id, queries[index].data!] as const] : []));
+  // Map 只在数据真变了才换引用：下游 streamMessages / metadataById 的 useMemo 才有意义（打字时不重算整串消息）
+  const cache = useRef<{ ids: readonly string[]; data: ReadonlyArray<ConversationRunMetadata | undefined>; map: Map<string, ConversationRunMetadata> } | null>(null);
+  const data = queries.map((query) => query.data);
+  if (!cache.current || cache.current.ids.length !== ids.length || cache.current.ids.some((id, index) => id !== ids[index]) ||
+      cache.current.data.some((entry, index) => entry !== data[index])) {
+    cache.current = { ids, data, map: new Map(ids.flatMap((id, index) => data[index] ? [[id, data[index]!] as const] : [])) };
+  }
+  return cache.current.map;
 }
 
-export function applyConversationRunMetadata(messages: NativeMessage[], native: NativeConversation, metadata: ChatMessage[], runs: ReadonlyMap<string, ConversationRunMetadata>): NativeMessage[] {
+/** 消息行按 id 建表：反复在数组里 find 是 O(N·M)，长对话加流式增量会被放大 */
+export function messagesByIdMap(messages: readonly ChatMessage[]): Map<string, ChatMessage> {
+  return new Map(messages.map((message) => [message.id, message]));
+}
+
+export function applyConversationRunMetadata(messages: NativeMessage[], messageRuns: NativeConversation['messageRuns'], metadataById: ReadonlyMap<string, ChatMessage>, runs: ReadonlyMap<string, ConversationRunMetadata>): NativeMessage[] {
   const finals = new Map<string, string>();
   for (const message of messages) {
-    const runId = native.messageRuns[message.clientId] ?? metadata.find((entry) => entry.id === message.clientId)?.run_id;
+    const runId = messageRuns[message.clientId] ?? metadataById.get(message.clientId)?.run_id;
     if (runId && isConversationMetadataReply(message)) finals.set(runId, message.clientId);
   }
   return messages.map((message) => {
-    const runId = native.messageRuns[message.clientId] ?? metadata.find((entry) => entry.id === message.clientId)?.run_id;
+    const runId = messageRuns[message.clientId] ?? metadataById.get(message.clientId)?.run_id;
     const run = runId ? runs.get(runId) : undefined;
     if (!run || finals.get(runId!) !== message.clientId || !run.completed_at) return message;
     const usage = run.usage;
     const details = buildTurnUsageDetails({ inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, cacheReadTokens: usage.cache_read_tokens, cacheCreateTokens: usage.cache_creation_tokens, model: run.model, turnDurationMs: run.started_at ? Date.parse(run.completed_at) - Date.parse(run.started_at) : undefined });
     return { ...message, turnUsageDetails: details ?? undefined, ...(usage.cost_usd > 0 ? { turnCostUsd: usage.cost_usd, turnCostIsEstimate: true } : {}) };
   });
+}
+
+/**
+ * 把渲染出来的每条原生消息对回 CP 的消息行（附件、失败、引用、重试都从消息行来）。
+ * 先在 metadata / 原生消息上各建一张表，再逐条查；不要对每条消息 `find` 一遍数组（O(N·M)）。
+ */
+export function chatMetadataIndex(
+  streamMessages: readonly NativeMessage[],
+  messagesById: ReadonlyMap<string, ChatMessage>,
+  messageRuns: NativeConversation['messageRuns'],
+  nativeMessages: readonly NativeMessage[] | undefined,
+): Map<string, ChatMessage | undefined> {
+  // 同一个 run 的最后一条原生回复：CP 的用户消息行按它对应到 assistant 那条消息行
+  const lastReplyByRun = new Map<string, string>();
+  for (const entry of nativeMessages ?? []) {
+    const runId = messageRuns[entry.clientId];
+    if (runId && isConversationMetadataReply(entry)) lastReplyByRun.set(runId, entry.clientId);
+  }
+  // 该 run 的第一条 assistant 消息行（原来用 messages.find，保持同样的取第一条口径）
+  const firstAssistantByRun = new Map<string, ChatMessage>();
+  for (const row of messagesById.values()) {
+    if (row.role === 'assistant' && row.run_id && !firstAssistantByRun.has(row.run_id)) firstAssistantByRun.set(row.run_id, row);
+  }
+  return new Map(streamMessages.map((message) => {
+    const runId = messageRuns[message.clientId];
+    const lastReply = runId ? lastReplyByRun.get(runId) : undefined;
+    const row = messagesById.get(message.clientId) ?? (lastReply === message.clientId && runId ? firstAssistantByRun.get(runId) : undefined);
+    return [message.clientId, row] as const;
+  }));
 }
 
 /** Only CP user metadata owns visible turn cards; replay row ids are not user ids. */

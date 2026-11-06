@@ -863,6 +863,37 @@ class NodeOperations:
             raise NodeOpsError("log file not found or too large", "not_found")
         return result
 
+    def log_file_path(self, params: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
+        """日志导出用：白名单里的某个文件路径 + 元数据，文件本身由 HTTP 层流式回传。
+
+        和白名单同一份 :func:`operator_diagnostics.day_file_map`——请求里的 ``rel`` 只当
+        查表键，不拿对端给的名字拼路径。
+        """
+        from awb_common.admin import operator_diagnostics as diag
+
+        date = str(params.get("date") or "").strip()
+        rel = str(params.get("rel") or "").strip()
+        if not date or not rel:
+            raise NodeOpsError("date and rel required", "bad_params")
+        service, operators = self._log_scope(params)
+        info = diag.day_file_map(
+            self.settings, date=date, service=service, operator_rows=operators
+        ).get(rel)
+        if info is None:
+            raise NodeOpsError("log file not found", "not_found")
+        try:
+            size = info["path"].stat().st_size
+        except OSError as error:
+            raise NodeOpsError("log file not readable", "not_found") from error
+        return info["path"], {
+            "rel": rel,
+            "name": info["name"],
+            "group": info["group"],
+            "owner": info["owner"],
+            "kind": info["kind"],
+            "bytes": int(size),
+        }
+
     def _operator(self, params: dict[str, Any], *, required: bool = True) -> Operator | None:
         identifier = str(
             params.get("user_id")

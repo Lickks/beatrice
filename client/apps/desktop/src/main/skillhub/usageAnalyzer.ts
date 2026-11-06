@@ -75,13 +75,26 @@ interface SkillContentParts {
   exposureContentForHash: string;
 }
 
-export function analyzeSkillUsageTranscript(input: SkillUsageTranscriptInput): SkillUsageAnalysisResult {
+export interface SkillUsageTranscriptAnalyzer {
+  /** 喂一行原始 JSONL；分析器跨行有状态，按文件顺序逐行调用。 */
+  pushLine(line: string): void;
+  finish(): SkillUsageAnalysisResult;
+}
+
+/**
+ * 增量分析器：索引器用 readline 逐行喂，避免把整个 transcript 读成字符串再 split
+ * （两份内存副本 + 一次长任务）。`analyzeSkillUsageTranscript` 保留为整批入参的薄封装。
+ */
+export function createSkillUsageTranscriptAnalyzer(
+  input: Omit<SkillUsageTranscriptInput, 'lines'>,
+): SkillUsageTranscriptAnalyzer {
   const exposures: SkillUsageExposure[] = [];
   const pendingSkillTools = new Map<string, PendingSkillTool>();
   const pendingToolCalls = new Map<string, PendingToolCall>();
   const pendingSkillReads = new Map<string, PendingSkillRead>();
   let activeExposures: SkillUsageExposure[] = [];
   let activeRepeatedToolSignatures = new Map<string, Map<string, number>>();
+  let lineNo = 0;
 
   const addExposure = (params: {
     lineNo: number;
@@ -122,40 +135,49 @@ export function analyzeSkillUsageTranscript(input: SkillUsageTranscriptInput): S
     activeRepeatedToolSignatures.set(exposure.id, new Map());
   };
 
-  for (let i = 0; i < input.lines.length; i += 1) {
-    const lineNo = i + 1;
-    const obj = parseJsonObject(input.lines[i]);
-    if (!obj) continue;
-    const timestamp = timestampFromIso(stringValue(obj.timestamp));
-    if (isUserTurnBoundary(obj, input.agentKind)) {
-      activeExposures = [];
-      activeRepeatedToolSignatures = new Map();
-    }
-    if (input.agentKind === 'claude-code') {
-      handleClaudeRecord(obj, lineNo, timestamp, {
-        addExposure,
-        activeExposures: () => activeExposures,
-        pendingSkillTools,
-        pendingToolCalls,
-        pendingSkillReads,
-        repeatedToolSignaturesByExposureId: () => activeRepeatedToolSignatures,
-      });
-    } else if (input.agentKind === 'codex') {
-      handleCodexRecord(obj, lineNo, timestamp, {
-        addExposure,
-        activeExposures: () => activeExposures,
-        pendingToolCalls,
-        pendingSkillReads,
-        repeatedToolSignaturesByExposureId: () => activeRepeatedToolSignatures,
-      });
-    }
-    // Pi 原生转录用 `type:'message'` + `message.role` 的 entry 格式,与 Codex 的
-    // `event_msg`/payload 完全不同;没有专用解析器时**显式跳过**,而不是回落
-    // handleCodexRecord 误当 Codex 解析(会静默产出错误归属的 exposure)。Pi 使用分析
-    // (发现 pi-agent-home/sessions + 按 Pi 格式解析)是独立的后续工作。
-  }
+  return {
+    pushLine(line: string) {
+      lineNo += 1;
+      const obj = parseJsonObject(line);
+      if (!obj) return;
+      const timestamp = timestampFromIso(stringValue(obj.timestamp));
+      if (isUserTurnBoundary(obj, input.agentKind)) {
+        activeExposures = [];
+        activeRepeatedToolSignatures = new Map();
+      }
+      if (input.agentKind === 'claude-code') {
+        handleClaudeRecord(obj, lineNo, timestamp, {
+          addExposure,
+          activeExposures: () => activeExposures,
+          pendingSkillTools,
+          pendingToolCalls,
+          pendingSkillReads,
+          repeatedToolSignaturesByExposureId: () => activeRepeatedToolSignatures,
+        });
+      } else if (input.agentKind === 'codex') {
+        handleCodexRecord(obj, lineNo, timestamp, {
+          addExposure,
+          activeExposures: () => activeExposures,
+          pendingToolCalls,
+          pendingSkillReads,
+          repeatedToolSignaturesByExposureId: () => activeRepeatedToolSignatures,
+        });
+      }
+      // Pi 原生转录用 `type:'message'` + `message.role` 的 entry 格式,与 Codex 的
+      // `event_msg`/payload 完全不同;没有专用解析器时**显式跳过**,而不是回落
+      // handleCodexRecord 误当 Codex 解析(会静默产出错误归属的 exposure)。Pi 使用分析
+      // (发现 pi-agent-home/sessions + 按 Pi 格式解析)是独立的后续工作。
+    },
+    finish() {
+      return { exposures };
+    },
+  };
+}
 
-  return { exposures };
+export function analyzeSkillUsageTranscript(input: SkillUsageTranscriptInput): SkillUsageAnalysisResult {
+  const analyzer = createSkillUsageTranscriptAnalyzer(input);
+  for (const line of input.lines) analyzer.pushLine(line);
+  return analyzer.finish();
 }
 
 export function hashSkillContent(content: string): string {

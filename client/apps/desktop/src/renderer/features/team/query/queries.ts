@@ -73,7 +73,9 @@ export const pinKeys = {
 };
 export const chatKeys = {
   all: (spaceId: string) => ['chat', spaceId] as const,
+  /** 进行中的对话（主列表）。已归档的单独一份，展开归档视图时才取 */
   sessions: (spaceId: string) => ['chat', spaceId, 'sessions'] as const,
+  archived: (spaceId: string) => ['chat', spaceId, 'archived'] as const,
   /** 有一轮没结束的对话 */
   pending: (spaceId: string) => ['chat', spaceId, 'pending'] as const,
   unread: (spaceId: string) => ['chat', spaceId, 'unread'] as const,
@@ -200,8 +202,15 @@ export const recentRunsOptions = (spaceId: string) =>
 export const chatListOptions = (spaceId: string) =>
   queryOptions({
     queryKey: chatKeys.sessions(spaceId),
-    queryFn: async () => array(await teamApi.get<TeamChat[]>(`${base(spaceId)}/chats?status=all`)),
+    // 主列表只取进行中的对话；已归档的在展开归档视图时才单独取（见 chatArchivedListOptions）
+    queryFn: async () => array(await teamApi.get<TeamChat[]>(`${base(spaceId)}/chats?status=active`)),
     enabled: !!spaceId,
+  });
+export const chatArchivedListOptions = (spaceId: string) =>
+  queryOptions({
+    queryKey: chatKeys.archived(spaceId),
+    queryFn: async () => array(await teamApi.get<TeamChat[]>(`${base(spaceId)}/chats?status=archived`)),
+    enabled: false,
   });
 export const chatPendingOptions = (spaceId: string) =>
   queryOptions({

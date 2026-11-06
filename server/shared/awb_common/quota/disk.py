@@ -44,6 +44,10 @@ from awb_common.admin import platform_settings as platset
 
 # personal_root -> (checked_at_monotonic, bytes)
 _usage_cache: dict[str, tuple[float, int]] = {}
+# personal_root -> (checked_at_monotonic, (total, {workspace 目录名: bytes}))
+# 心跳/资源页要同时报总量和每个工作区的用量：一次遍历算齐，不再逐个 workspace
+# walk 完再 walk 一次 personal_root。
+_breakdown_cache: dict[str, tuple[float, tuple[int, dict[str, int]]]] = {}
 _cache_lock = threading.RLock()
 # 用量缓存有效期：server 侧写盘后立即 invalidate（平台写立即记账）；平台外
 # 改动靠过期兜底,冻结决策定 30 秒（旧值 60 秒）。
@@ -78,17 +82,61 @@ class QuotaError(Exception):
 
 def usage_bytes(root: str | Path) -> int:
     """Total bytes under ``root`` (no symlink follow; best-effort per entry)."""
-    root = Path(root)
+    return _walk_usage(Path(root))[0]
+
+
+def _walk_usage(root: Path) -> tuple[int, dict[str, int]]:
+    """遍历一次 personal_root，返回 (总字节, {workspaces/<name>: 字节})。
+
+    personal_root 下 ``workspaces/`` 的子目录就是工作区；其它内容（home/state）
+    只计入总量。这样资源页拿每个工作区用量时不用再各走一遍。
+    """
     if not root.is_dir():
-        return 0
+        return 0, {}
+    workspaces_dir = root / "workspaces"
+    ws_prefix = str(workspaces_dir)
     total = 0
+    per_workspace: dict[str, int] = {}
     for dirpath, _dirnames, filenames in os.walk(root, followlinks=False):
+        workspace = ""
+        if dirpath == ws_prefix or dirpath.startswith(ws_prefix + os.sep):
+            rel = os.path.relpath(dirpath, ws_prefix)
+            if rel != ".":
+                workspace = rel.split(os.sep, 1)[0]
         for name in filenames:
             try:
-                total += os.lstat(os.path.join(dirpath, name)).st_size
+                size = os.lstat(os.path.join(dirpath, name)).st_size
             except OSError:
                 continue
-    return total
+            total += size
+            if workspace:
+                per_workspace[workspace] = per_workspace.get(workspace, 0) + size
+    return total, per_workspace
+
+
+def usage_breakdown(
+    root: str | Path, *, max_age: float = CACHE_MAX_AGE_SEC
+) -> tuple[int, dict[str, int]]:
+    """缓存优先的 (总量, 各工作区用量)，一次 walk 算齐。
+
+    结果同时写回 :data:`_usage_cache`（总量 + 每个工作区路径），让随后走
+    ``cached_usage`` 的配额判断直接命中，不会为了「工作区明细」再走第二遍。
+    """
+    path = Path(root)
+    key = str(path.resolve())
+    now = time.monotonic()
+    with _cache_lock:
+        hit = _breakdown_cache.get(key)
+        if hit is not None and now - hit[0] <= max_age:
+            return hit[1]
+    total, per_workspace = _walk_usage(path)
+    checked = time.monotonic()
+    with _cache_lock:
+        _breakdown_cache[key] = (checked, (total, per_workspace))
+        _usage_cache[key] = (checked, total)
+        for name, used in per_workspace.items():
+            _usage_cache[str((path / "workspaces" / name).resolve())] = (checked, used)
+    return total, dict(per_workspace)
 
 
 def _recompute(root_key: str) -> int:
@@ -173,6 +221,7 @@ def invalidate(root: str | Path) -> None:
     key = str(Path(root).resolve())
     with _cache_lock:
         _usage_cache.pop(key, None)
+        _breakdown_cache.pop(key, None)
 
 
 def resolved_limit(op: "Operator", settings: Any) -> int | None:
@@ -208,10 +257,19 @@ def _positive_limit(raw: Any) -> int | None:
     return n if n > 0 else None
 
 
-def quota_status(op: "Operator", settings: Any, *, refresh: bool = False) -> dict[str, Any]:
-    """Admin-facing snapshot: limit / used / percent for the operator sandbox."""
+def quota_status(
+    op: "Operator", settings: Any, *, refresh: bool = False, used_bytes: int | None = None
+) -> dict[str, Any]:
+    """Admin-facing snapshot: limit / used / percent for the operator sandbox.
+
+    ``used_bytes`` 让调用方（资源快照）把一次 personal_root 遍历算出的总量直接传进来，
+    避免为了总量再走一遍目录树。
+    """
     limit = resolved_limit(op, settings)
-    used = usage_bytes(op.personal_root) if refresh else cached_usage(op.personal_root)
+    if used_bytes is not None:
+        used = used_bytes
+    else:
+        used = usage_bytes(op.personal_root) if refresh else cached_usage(op.personal_root)
     return {
         "workspace_quota_enabled": limit is not None,
         "workspace_quota_limit": limit,
@@ -256,6 +314,7 @@ def _reset_for_tests() -> None:
     """清空缓存 / singleflight / executor,供测试隔离（生产路径不调用）。"""
     global _executor
     _usage_cache.clear()
+    _breakdown_cache.clear()
     with _inflight_lock:
         for future in _inflight.values():
             future.cancel()

@@ -620,3 +620,20 @@ def test_employee_steer_is_framed_as_peer_input() -> None:
     assert cmds[0]["type"] == "steer"
     assert "[ADDITIONAL INPUT] Another agent, \"Eve\"" in cmds[0]["text"] and "Agent message:\nplease also run" in cmds[0]["text"]
     assert "[ADDITIONAL GUIDANCE]" not in cmds[0]["text"] and "Human" not in cmds[0]["text"]
+
+def test_batch_run_details_only_returns_terminal_runs_in_requested_order() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    done = enqueue(h, x)["run_id"]
+    poll(h)
+    node(h, f"runs/{done}/start", {})
+    node(h, f"runs/{done}/complete", {"output": "ok", "usage": {"input_tokens": 3}})
+    active = enqueue(h, x, trigger_source="mention", trigger_comment_id=add_comment(h, x.alice["id"]))["run_id"]
+    r = h.client.get(f"/team/v1/runs?ids={done},{active}", headers=x.alice["headers"])
+    assert r.status_code == 200, r.text
+    rows = r.json()["result"]
+    assert [row["id"] for row in rows] == [done]
+    assert rows[0]["usage"]["input_tokens"] == 3
+
+    too_many = ",".join(f"r{i}" for i in range(101))
+    assert h.client.get(f"/team/v1/runs?ids={too_many}", headers=x.alice["headers"]).status_code == 400

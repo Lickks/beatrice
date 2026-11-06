@@ -118,7 +118,105 @@ MAX_BATCH_COMMANDS = 32
 # Runs inside the operator sandbox. argv is already allowlisted; this only
 # sequences subprocesses so one bwrap can cover a review-panel burst.
 _BATCH_RUNNER = r"""
-import base64, json, subprocess, sys, time
+import base64, json, subprocess, sys, threading, time
+
+STDERR_CAP = 64 * 1024
+
+def _terminate(proc):
+    try:
+        proc.terminate()
+    except OSError:
+        return
+    try:
+        proc.wait(timeout=5)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=2)
+    except Exception:
+        pass
+
+def _run(argv, cwd, stdin_b, cap, timeout):
+    proc = subprocess.Popen(
+        ["git", *argv], cwd=cwd, stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    out, err = bytearray(), bytearray()
+    truncated, timed_out = [False], [False]
+
+    # 边读边计数：超过调用方上限立刻 kill，不把整份 diff 收进内存再截。
+    def drain_out():
+        remaining = cap
+        while True:
+            chunk = proc.stdout.read(65536)
+            if not chunk:
+                break
+            if remaining <= 0:
+                truncated[0] = True
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                break
+            take = min(len(chunk), remaining)
+            out.extend(chunk[:take])
+            remaining -= take
+            if take < len(chunk):
+                truncated[0] = True
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                break
+
+    def drain_err():
+        while True:
+            chunk = proc.stderr.read(65536)
+            if not chunk:
+                break
+            err.extend(chunk)
+            if len(err) > STDERR_CAP:
+                del err[:-STDERR_CAP]
+
+    def feed_stdin():
+        try:
+            if stdin_b:
+                proc.stdin.write(stdin_b)
+                proc.stdin.flush()
+        except OSError:
+            pass
+        finally:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+
+    readers = [
+        threading.Thread(target=drain_out, daemon=True),
+        threading.Thread(target=drain_err, daemon=True),
+        threading.Thread(target=feed_stdin, daemon=True),
+    ]
+    for thread in readers:
+        thread.start()
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out[0] = True
+        _terminate(proc)
+    if truncated[0]:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    for thread in readers:
+        thread.join(timeout=5)
+    return (bytes(out), bytes(err), proc.returncode, timed_out[0], truncated[0])
+
 spec = json.load(sys.stdin)
 out = []
 for cmd in spec["commands"]:
@@ -126,26 +224,12 @@ for cmd in spec["commands"]:
     cap = int(cmd["stdout_cap"])
     timeout = float(cmd["timeout"])
     stdin_b = base64.b64decode(cmd["stdin_b64"]) if cmd.get("stdin_b64") else b""
-    timed_out = False
-    try:
-        p = subprocess.run(
-            ["git", *cmd["argv"]],
-            cwd=cmd["cwd"],
-            input=stdin_b,
-            capture_output=True,
-            timeout=timeout,
-        )
-        raw_out, raw_err, code = p.stdout or b"", p.stderr or b"", p.returncode
-    except subprocess.TimeoutExpired as e:
-        timed_out = True
-        raw_out, raw_err, code = e.stdout or b"", e.stderr or b"", -1
-    truncated = len(raw_out) > cap
-    if truncated:
-        raw_out = raw_out[:cap]
+    raw_out, raw_err, code, timed_out, truncated = _run(
+        cmd["argv"], cmd["cwd"], stdin_b, cap, timeout)
     out.append({
         "exitCode": int(code) if code is not None else -1,
         "stdoutBase64": base64.b64encode(raw_out).decode("ascii"),
-        "stderr": raw_err[:65536].decode("utf-8", "replace"),
+        "stderr": raw_err[-STDERR_CAP:].decode("utf-8", "replace"),
         "truncated": truncated,
         "timedOut": timed_out,
         "elapsedMs": int((time.monotonic() - started) * 1000),
@@ -337,7 +421,8 @@ def _spawn_operator(
     env: dict[str, str],
     stdin_bytes: bytes,
     timeout: float,
-) -> tuple[bytes, bytes, int | None, bool]:
+    stdout_cap: int,
+) -> tuple[bytes, bytes, int | None, bool, bool]:
     try:
         proc = spawn_as_operator(
             settings,
@@ -357,9 +442,73 @@ def _spawn_operator(
     except OSError as e:
         raise GitExecError(str(e), "git_exec_spawn_failed") from e
 
+    out = bytearray()
+    err = bytearray()
+    stdout_truncated = [False]
     timed_out = False
+
+    def _kill() -> None:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+    # stdout 边读边计数：到上限立刻 kill，和桌面侧 gitRunner 的 stdout 处理一致。
+    # 不做 communicate()：它会把整份输出收进内存，上限也就形同虚设。
+    def drain_stdout() -> None:
+        remaining = stdout_cap
+        assert proc.stdout is not None
+        while True:
+            chunk = proc.stdout.read(65536)
+            if not chunk:
+                break
+            if remaining <= 0:
+                stdout_truncated[0] = True
+                _kill()
+                break
+            take = min(len(chunk), remaining)
+            out.extend(chunk[:take])
+            remaining -= take
+            if take < len(chunk):
+                stdout_truncated[0] = True
+                _kill()
+                break
+
+    # stderr 只留尾部 64 KiB：权限 / 传输错误一般都在最后一行。
+    def drain_stderr() -> None:
+        assert proc.stderr is not None
+        while True:
+            chunk = proc.stderr.read(65536)
+            if not chunk:
+                break
+            err.extend(chunk)
+            if len(err) > MAX_STDERR_BYTES:
+                del err[:-MAX_STDERR_BYTES]
+
+    def feed_stdin() -> None:
+        try:
+            if stdin_bytes:
+                assert proc.stdin is not None
+                proc.stdin.write(stdin_bytes)
+                proc.stdin.flush()
+        except (BrokenPipeError, OSError):
+            pass
+        finally:
+            try:
+                assert proc.stdin is not None
+                proc.stdin.close()
+            except OSError:
+                pass
+
+    readers = [
+        threading.Thread(target=drain_stdout, daemon=True, name="git-stdout"),
+        threading.Thread(target=drain_stderr, daemon=True, name="git-stderr"),
+        threading.Thread(target=feed_stdin, daemon=True, name="git-stdin"),
+    ]
+    for thread in readers:
+        thread.start()
     try:
-        out_b, err_b = proc.communicate(input=stdin_bytes, timeout=timeout)
+        proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         timed_out = True
         try:
@@ -367,17 +516,18 @@ def _spawn_operator(
         except OSError:
             pass
         try:
-            out_b, err_b = proc.communicate(timeout=KILL_GRACE_SEC)
-        except Exception:  # noqa: BLE001 —— 已超时，尽力回收
+            proc.wait(timeout=KILL_GRACE_SEC)
+        except subprocess.TimeoutExpired:
+            _kill()
             try:
-                proc.kill()
-            except OSError:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
                 pass
-            try:
-                out_b, err_b = proc.communicate(timeout=2)
-            except Exception:  # noqa: BLE001
-                out_b, err_b = b"", b""
-    return out_b or b"", err_b or b"", proc.returncode, timed_out
+    if stdout_truncated[0]:
+        _kill()
+    for thread in readers:
+        thread.join(timeout=KILL_GRACE_SEC)
+    return bytes(out), bytes(err), proc.returncode, timed_out, stdout_truncated[0]
 
 
 def _command_result(
@@ -386,18 +536,16 @@ def _command_result(
     err_b: bytes,
     code: int | None,
     timed_out: bool,
-    stdout_cap: int,
+    truncated: bool,
     started: float,
     workspace_root: Path,
     cwd: Path,
 ) -> dict[str, Any]:
-    truncated = len(out_b) > stdout_cap
-    if truncated:
-        out_b = out_b[:stdout_cap]
     return {
         "exitCode": int(code) if code is not None else -1,
         "stdoutBase64": base64.b64encode(out_b).decode("ascii"),
-        "stderr": err_b[:MAX_STDERR_BYTES].decode("utf-8", errors="replace"),
+        # _spawn_operator 读的时候已经只留尾部，这里不再按头截断。
+        "stderr": err_b.decode("utf-8", errors="replace"),
         "truncated": truncated,
         "timedOut": timed_out,
         "elapsedMs": int((time.monotonic() - started) * 1000),
@@ -451,7 +599,7 @@ def _run_one(
 ) -> dict[str, Any]:
     env = build_git_env(settings, operator)
     started = time.monotonic()
-    out_b, err_b, code, timed_out = _spawn_operator(
+    out_b, err_b, code, timed_out, truncated = _spawn_operator(
         settings,
         operator,
         ["git", *prepared["argv"]],
@@ -459,13 +607,14 @@ def _run_one(
         env=env,
         stdin_bytes=prepared["stdin"],
         timeout=prepared["timeout"],
+        stdout_cap=prepared["stdout_cap"],
     )
     return _command_result(
         out_b=out_b,
         err_b=err_b,
         code=code,
         timed_out=timed_out,
-        stdout_cap=prepared["stdout_cap"],
+        truncated=truncated,
         started=started,
         workspace_root=workspace_root,
         cwd=prepared["cwd"],
@@ -500,7 +649,9 @@ def _run_batch(
         sum(item["timeout"] for item in prepared) + KILL_GRACE_SEC,
     )
     started = time.monotonic()
-    out_b, err_b, code, timed_out = _spawn_operator(
+    # 外层是 JSON（内含每条命令的 base64 stdout），预算按 base64 膨胀 + JSON 留余量。
+    outer_cap = sum(item["stdout_cap"] for item in prepared) * 2 + 1024 * 1024
+    out_b, err_b, code, timed_out, truncated = _spawn_operator(
         settings,
         operator,
         [sys.executable, "-c", _BATCH_RUNNER],
@@ -508,12 +659,15 @@ def _run_batch(
         env=env,
         stdin_bytes=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         timeout=outer_timeout,
+        stdout_cap=outer_cap,
     )
     if timed_out:
         raise GitExecError("git batch timed out", "git_exec_timeout")
+    if truncated:
+        raise GitExecError("git batch output exceeded its size limit", "git_exec_failed")
     if code not in (0, None):
         raise GitExecError(
-            err_b[:MAX_STDERR_BYTES].decode("utf-8", "replace") or f"git batch exited {code}",
+            err_b.decode("utf-8", "replace") or f"git batch exited {code}",
             "git_exec_spawn_failed",
         )
     try:
@@ -531,7 +685,7 @@ def _run_batch(
             {
                 "exitCode": int(row.get("exitCode") if row.get("exitCode") is not None else -1),
                 "stdoutBase64": str(row.get("stdoutBase64") or ""),
-                "stderr": str(row.get("stderr") or "")[:MAX_STDERR_BYTES],
+                "stderr": str(row.get("stderr") or "")[-MAX_STDERR_BYTES:],
                 "truncated": bool(row.get("truncated")),
                 "timedOut": bool(row.get("timedOut")),
                 "elapsedMs": int(row.get("elapsedMs") or int((time.monotonic() - started) * 1000)),

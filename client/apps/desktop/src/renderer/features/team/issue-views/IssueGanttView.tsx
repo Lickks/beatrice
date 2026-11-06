@@ -2,7 +2,7 @@
  * 甘特视图（照 Multica gantt-view 的简化版）：有开始 / 截止日期的任务画成横条，日 / 周 / 月三档缩放；
  * 只有一个日期的画成一天；两个日期都没有的放在底部列表。
  */
-import { useState, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -20,6 +20,14 @@ import { GANTT_ZOOMS, type GanttZoom } from './viewConfig';
 const DAY = 86_400_000;
 const DAY_WIDTH: Record<GanttZoom, number> = { day: 32, week: 12, month: 4 };
 const PAD_DAYS: Record<GanttZoom, number> = { day: 3, week: 7, month: 15 };
+//: 服务端写入已收紧到 1900–2200；存量里 0001 / 9999 这种极端日期在前端夹到这个范围显示，
+//: 否则一条坏数据就能把时间轴撑到几千万像素、刻度也铺满整条。
+const MIN_DAY = -25567; // 1900-01-01
+const MAX_DAY = 84370; // 2200-12-31
+
+function clampDay(day: number): number {
+  return Math.min(MAX_DAY, Math.max(MIN_DAY, day));
+}
 
 export function dayNumber(iso: string): number {
   const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
@@ -47,7 +55,7 @@ export function ganttBars(issues: TeamIssue[]): { bars: GanttBar[]; undated: Tea
       undated.push(issue);
       continue;
     }
-    const [start, end] = [dayNumber(a), dayNumber(b)].sort((x, y) => x - y);
+    const [start, end] = [clampDay(dayNumber(a)), clampDay(dayNumber(b))].sort((x, y) => x - y);
     bars.push({ issue, start, end });
   }
   return { bars, undated };
@@ -84,12 +92,34 @@ export function IssueGanttView({
 }) {
   const { t } = useTranslation('teamIssueViews');
   const catalog = useIssueCatalog();
-  const { bars, undated } = ganttBars(issues);
+  const { bars, undated } = useMemo(() => ganttBars(issues), [issues]);
   const today = Math.floor(Date.now() / DAY);
   const dw = DAY_WIDTH[zoom];
   const from = Math.min(today, ...bars.map((b) => b.start)) - PAD_DAYS[zoom];
   const to = Math.max(today, ...bars.map((b) => b.end)) + PAD_DAYS[zoom];
   const width = (to - from + 1) * dw;
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  // 刻度只按当前横向可视窗口生成：整条时间轴可能有上百年的跨度，全量铺刻度会卡死渲染。
+  const [tickRange, setTickRange] = useState({ from, to: Math.min(to, from + 120) });
+  useEffect(() => {
+    const el = scrollerRef.current;
+    const update = () => {
+      const left = el?.scrollLeft ?? 0;
+      const visible = el?.clientWidth ?? 1200;
+      setTickRange({
+        from: Math.max(from, from + Math.floor(left / dw) - 1),
+        to: Math.min(to, from + Math.ceil((left + visible) / dw) + 1),
+      });
+    };
+    update();
+    el?.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    return () => {
+      el?.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+    };
+  }, [from, to, dw]);
+  const axisTicks = useMemo(() => ticks(tickRange.from, tickRange.to, zoom), [tickRange, zoom]);
   // 一张图一份右键菜单：记住右键的是哪条，取列表里最新的那份
   const ctx = useContextMenu();
   const [menuId, setMenuId] = useState<string | null>(null);
@@ -120,7 +150,7 @@ export function IssueGanttView({
           </button>
         ))}
       </div>
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div ref={scrollerRef} className="min-h-0 flex-1 overflow-auto">
         {bars.length > 0 && (
           <div className="relative" style={{ width: `calc(${width + 260}px + var(--issue-peek-reserve, 0px))` }}>
             <div className="sticky top-0 z-[2] flex h-7 border-b border-[var(--border-default)] bg-[var(--surface)] text-xs text-[var(--text-tertiary)]">
@@ -128,7 +158,7 @@ export function IssueGanttView({
                 {t('gantt.issue')}
               </div>
               <div className="relative" style={{ width }}>
-                {ticks(from, to, zoom).map((tick) => (
+                {axisTicks.map((tick) => (
                   <span
                     key={tick.day}
                     className="absolute top-0 border-l border-[var(--border-default)] pl-1 leading-7"

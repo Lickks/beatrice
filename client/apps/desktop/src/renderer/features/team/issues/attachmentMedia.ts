@@ -1,33 +1,19 @@
 /**
- * 图片附件的原位缩略图：按 blob_id 缓存对象地址（同一张图在评论、对话、预览之间不重复读、不重复解码）。
- * 本机刚传的图直接用 File 做地址；其余经 `teamApi.readBlob` 读字节。地址整个会话期间不回收（图不多，回收了翻页 / 重开又要重读）。
+ * 图片附件的原位缩略图：按 blob_id 缓存 **Blob**（见 ../blobCache），同一张图在评论、对话、预览之间
+ * 不重复读、不重复解码。object URL 由每个组件在自己的 effect 里创建 / 回收，缓存淘汰不影响正在显示的图。
  */
 import { useEffect, useRef, useState } from 'react';
 
-import { teamApi } from '../api';
-
-const urls = new Map<string, Promise<string>>();
+import { cachedBlob, loadBlob, putBlob } from '../blobCache';
 
 /** 刚上传的图：下次要显示时不用再读回来 */
 export function rememberLocalBlob(blobId: string, file: Blob): void {
-  if (!file.type.startsWith('image/') || urls.has(blobId)) return;
-  // 只是省一次读回，拿不到地址不能连累上传本身
-  try {
-    urls.set(blobId, Promise.resolve(URL.createObjectURL(file)));
-  } catch {
-    /* 之后按需读回 */
-  }
+  if (!file.type.startsWith('image/') || cachedBlob(blobId)) return;
+  putBlob(blobId, file);
 }
 
 export function blobObjectUrl(blobId: string, contentType: string): Promise<string> {
-  let url = urls.get(blobId);
-  if (!url) {
-    url = Promise.resolve().then(() => teamApi.readBlob(blobId)).then((bytes) => URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: contentType || undefined })));
-    // 读失败不缓存，下次进视口再试
-    url.catch(() => urls.delete(blobId));
-    urls.set(blobId, url);
-  }
-  return url;
+  return loadBlob(blobId, contentType).then((blob) => URL.createObjectURL(blob));
 }
 
 function probe(url: string): Promise<{ width: number; height: number }> {
@@ -66,15 +52,26 @@ export function useImageThumb(blobId: string, contentType: string, enabled = tru
   useEffect(() => {
     if (!visible || !enabled) return;
     let gone = false;
+    let objectUrl: string | null = null;
     setThumb({ state: 'loading' });
     blobObjectUrl(blobId, contentType)
-      .then(async (url) => ({ url, ...(await probe(url)) }))
+      .then(async (url) => {
+        if (gone) {
+          URL.revokeObjectURL(url);
+          return null;
+        }
+        objectUrl = url;
+        return { url, ...(await probe(url)) };
+      })
       .then(
-        (ready) => !gone && setThumb({ state: 'ready', ...ready }),
+        (ready) => {
+          if (ready) !gone && setThumb({ state: 'ready', ...ready });
+        },
         () => !gone && setThumb({ state: 'failed' }),
       );
     return () => {
       gone = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [blobId, contentType, visible, enabled]);
   return { ref, thumb };

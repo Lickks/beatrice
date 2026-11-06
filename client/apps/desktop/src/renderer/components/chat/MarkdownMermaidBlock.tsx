@@ -39,6 +39,13 @@ import {
 
 interface MarkdownMermaidBlockProps {
   raw: string;
+  /** 流式消息:配合 `unterminatedSource` 推迟未闭合围栏的渲染。 */
+  streaming?: boolean;
+  /**
+   * 流式消息文末未闭合围栏的正文。等于 `raw` 时说明这张图的代码块还在
+   * 往外吐 token —— 先按源码占位,等闭合后的下一轮再 parse / render。
+   */
+  unterminatedSource?: string | null;
 }
 
 type MermaidModule = typeof import('mermaid')['default'];
@@ -57,6 +64,8 @@ function isDarkMode(): boolean {
 
 export const MarkdownMermaidBlock = memo(function MarkdownMermaidBlock({
   raw,
+  streaming = false,
+  unterminatedSource = null,
 }: MarkdownMermaidBlockProps) {
   const { t } = useTranslation();
   const reactId = useId();
@@ -116,6 +125,19 @@ export const MarkdownMermaidBlock = memo(function MarkdownMermaidBlock({
       return;
     }
 
+    // 流式期间围栏还没闭合:源码还在增长,parse 必然失败或白耗 CPU,而且
+    // render 出来的半张图会在下一个 token 被推翻。先保持源码占位,围栏闭合
+    // 后的下一轮渲染再出图。
+    if (
+      streaming &&
+      unterminatedSource != null &&
+      trimmed === unterminatedSource.trim()
+    ) {
+      setSvg(null);
+      setError(null);
+      return;
+    }
+
     loadMermaid()
       .then(async (mermaid) => {
         if (cancelled) return;
@@ -144,6 +166,7 @@ export const MarkdownMermaidBlock = memo(function MarkdownMermaidBlock({
           // parse() throws on invalid syntax — gives us a clean fallback path
           // before the heavier render() call.
           await mermaid.parse(trimmed);
+          if (cancelled) return;
           const { svg: rendered } = await mermaid.render(renderId, trimmed);
           if (cancelled) return;
           setSvg(rendered);
@@ -157,6 +180,7 @@ export const MarkdownMermaidBlock = memo(function MarkdownMermaidBlock({
           if (repaired !== trimmed) {
             try {
               await mermaid.parse(repaired);
+              if (cancelled) return;
               const { svg: rendered } = await mermaid.render(renderId, repaired);
               if (cancelled) return;
               setSvg(rendered);
@@ -182,7 +206,7 @@ export const MarkdownMermaidBlock = memo(function MarkdownMermaidBlock({
     return () => {
       cancelled = true;
     };
-  }, [raw, dark, renderId]);
+  }, [raw, dark, renderId, streaming, unterminatedSource]);
 
   useEffect(() => {
     return () => {

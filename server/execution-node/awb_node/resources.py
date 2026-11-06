@@ -475,11 +475,15 @@ class ResourceSnapshotService:
                 1,
             )
 
+        # 一次遍历 personal_root 同时得到总量和 workspaces/ 下每个子目录的用量：
+        # 以前每个 workspace 各 walk 一遍、再为总量 walk 一遍 personal_root。
+        used_bytes, workspace_usage = quota.usage_breakdown(op.personal_root)
         workspaces = [
-            {"id": ws.id, "name": ws.name, "path": ws.path, "usage_bytes": quota.cached_usage(ws.path)}
+            {"id": ws.id, "name": ws.name, "path": ws.path,
+             "usage_bytes": workspace_usage.get(Path(ws.path).name, 0)}
             for ws in self.store.list_workspaces(op)
         ]
-        quota_info = quota.quota_status(op, self.settings)
+        quota_info = quota.quota_status(op, self.settings, used_bytes=used_bytes)
         session_rows = sessions.get("sessions", []) if sessions else []
         last_activity = max(
             (

@@ -5,6 +5,7 @@
  * 窗口窄于 1100 时只放一栏：没打开对话时是列表（标题行给窗口控制区让位），打开了是对话窗，头部「←」回到列表。
  * 空间里还没有能对话的数字员工时，主区只放一个「先创建一个数字员工」的空状态。
  */
+import { useQuery } from '@tanstack/react-query';
 import { Bot, MessageSquarePlus } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -20,6 +21,7 @@ import { ChatWindow } from '../chat/ChatWindow';
 import { chatApi, groupChats, type TeamChat } from '../chat/model';
 import { defaultChatEmployee, rememberEmployee, usableEmployees, useChatData } from '../chat/useChatData';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { teamQueryClient } from '../query/client';
 import { useListColumnWidth } from '../useListColumnWidth';
 import { useNarrowWindow } from '../useNarrowWindow';
 
@@ -38,7 +40,17 @@ export function ChatPage() {
   const [draftGen, setDraftGen] = useState(0);
   const [adopted, setAdopted] = useState<{ id: string; key: string } | null>(null);
 
-  const active = useMemo(() => chats.find((c) => c.id === sessionId) ?? null, [chats, sessionId]);
+  // 归档对话不在主列表里：从归档视图点进来的那条先用行本身（或按 id 补一次 GET，处理直达链接）
+  const [openedArchived, setOpenedArchived] = useState<TeamChat | null>(null);
+  const fromList = useMemo(() => chats.find((c) => c.id === sessionId) ?? null, [chats, sessionId]);
+  const missing = Boolean(sessionId) && loaded && !fromList && openedArchived?.id !== sessionId;
+  const singleQuery = useQuery({
+    queryKey: ['team', 'chat', 'single', sessionId],
+    queryFn: () => chatApi.get(sessionId ?? ''),
+    enabled: missing,
+    retry: false,
+  }, teamQueryClient);
+  const active = fromList ?? (openedArchived?.id === sessionId ? openedArchived : null) ?? (singleQuery.data?.id === sessionId ? singleQuery.data : null);
   const usable = usableEmployees(employees);
   /** 什么都没选（宽窗口）：新对话页默认的员工 */
   const landing = !sessionId && !employeeParam && !narrow ? defaultChatEmployee(spaceId, employees) : null;
@@ -107,6 +119,7 @@ export function ChatPage() {
           onSelect={(c) => {
             // 点进去即清未读点（照 Solo 点击会话即清 attention），不等服务端 read 回来
             setChats((list) => list.map((x) => (x.id === c.id ? { ...x, has_unread: false, unread_count: 0 } : x)));
+            setOpenedArchived(c.status === 'archived' ? c : null);
             open({ session: c.id, employee: c.employee_id });
           }}
           onNew={startNew}

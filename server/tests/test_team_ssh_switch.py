@@ -52,6 +52,11 @@ def test_ssh_switch_off_blocks_assignment_on_an_ssh_project() -> None:
     emp = _employee(h, owner, sid, ssh_enabled=False)
     issue_id = _assign(h, owner, sid, project_id, emp)["result"]["id"]
     assert _runs_of(h, issue_id) == []
+    # 派单被拦下，任务时间线留一条 run_blocked，说明没启动的原因
+    with h.ctx.session() as s:
+        acts = s.query(tm.TeamActivity).filter(tm.TeamActivity.issue_id == issue_id,
+                                               tm.TeamActivity.action == "run_blocked").all()
+        assert len(acts) == 1 and acts[0].details_json == {"employee_id": emp, "reason": "ssh_disabled"}
     # 派单走的就是这个入口：结果记成 blocked，原因 ssh_disabled，不建运行
     with h.ctx.session() as s:
         result = h.ctx.services["runs"].enqueue(s, employee_id=emp, trigger_source="assign", issue_id=issue_id)
@@ -71,3 +76,19 @@ def test_ssh_switch_on_starts_the_run_and_awb_projects_are_not_gated() -> None:
     emp_off = _employee(h2, owner2, sid2, ssh_enabled=False)
     issue_awb = _assign(h2, owner2, sid2, awb_project, emp_off)["result"]["id"]
     assert len(_runs_of(h2, issue_awb)) == 1
+
+
+def test_chat_on_an_ssh_project_is_gated_too() -> None:
+    h = TeamHarness()
+    sid, owner, project_id = _space_with_project(h, resource_kind="ssh")
+    emp = _employee(h, owner, sid, ssh_enabled=False)
+    chat_id = f"tchat_{uuid.uuid4().hex[:12]}"
+    with h.ctx.session() as s:
+        s.add(tm.TeamChat(id=chat_id, space_id=sid, employee_id=emp, user_id=owner["id"], project_id=project_id,
+                          created_at=iso(), updated_at=iso()))
+    with h.ctx.session() as s:
+        result = h.ctx.services["runs"].enqueue(s, employee_id=emp, kind="chat", chat_id=chat_id,
+                                                trigger_source="chat", originator_user_id=owner["id"])
+    assert result == {"status": "blocked", "run_id": None, "reason": "ssh_disabled"}
+    with h.ctx.session() as s:
+        assert s.query(tm.TeamRun).filter(tm.TeamRun.chat_id == chat_id).count() == 0

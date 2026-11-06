@@ -90,6 +90,63 @@ describe('scanResourcesWithCache', () => {
     }
   });
 
+  it('drops an expired snapshot before the background refresh', async () => {
+    clearAwbScanResultCache();
+    vi.useFakeTimers();
+    try {
+      const workdir = 'awb://demo';
+      const fresh = {
+        items: [...tree.items, { type: 'file' as const, name: 'new.ts', relPath: 'new.ts' }],
+        truncated: false,
+      };
+      const fetchFullTree = vi
+        .fn<(max: number) => Promise<typeof tree>>()
+        .mockResolvedValueOnce(tree)
+        .mockRejectedValueOnce(new Error('background refresh failed'))
+        .mockResolvedValueOnce(fresh);
+
+      await scanResourcesWithCache(workdir, 2000, undefined, fetchFullTree);
+      vi.advanceTimersByTime(31_000);
+
+      // Expired: served from the old snapshot once, and the entry is removed.
+      const stale = await scanResourcesWithCache(workdir, 2000, undefined, fetchFullTree);
+      expect(stale.items).toHaveLength(3);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      // The failed background refresh must not resurrect/serve the stale snapshot;
+      // this call waits for the new walk and returns its result.
+      const next = await scanResourcesWithCache(workdir, 2000, undefined, fetchFullTree);
+      expect(next.items).toHaveLength(4);
+      expect(fetchFullTree).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps at most 8 workdirs and evicts the least recently used', async () => {
+    clearAwbScanResultCache();
+    const fetchFullTree = vi.fn(async () => tree);
+
+    for (let index = 0; index < 9; index += 1) {
+      await scanResourcesWithCache(`awb://ws-${index}`, 2000, undefined, fetchFullTree);
+    }
+    expect(fetchFullTree).toHaveBeenCalledTimes(9);
+
+    // A recently cached workdir is still a hit.
+    await scanResourcesWithCache('awb://ws-1', 2000, undefined, fetchFullTree);
+    expect(fetchFullTree).toHaveBeenCalledTimes(9);
+
+    // ws-0 was the oldest and got evicted when ws-8 was inserted.
+    await scanResourcesWithCache('awb://ws-0', 2000, undefined, fetchFullTree);
+    expect(fetchFullTree).toHaveBeenCalledTimes(10);
+
+    // ws-1 was touched, so ws-2 is now the LRU victim.
+    await scanResourcesWithCache('awb://ws-9', 2000, undefined, fetchFullTree);
+    await scanResourcesWithCache('awb://ws-2', 2000, undefined, fetchFullTree);
+    expect(fetchFullTree).toHaveBeenCalledTimes(12);
+  });
+
   it('cap 0 skips the network (empty-@ fast path)', async () => {
     clearAwbScanResultCache();
     const fetchFullTree = vi.fn(async () => tree);

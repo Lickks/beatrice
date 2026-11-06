@@ -11,7 +11,8 @@ const dialog = vi.hoisted(() => ({
   confirmThree: null as null | ((o: { confirmText?: string; tertiaryText?: string }) => Promise<'confirm' | 'tertiary' | 'cancel'>),
 }));
 
-vi.mock('react-i18next', () => ({
+vi.mock('react-i18next', async (orig) => ({
+  ...(await orig<typeof import('react-i18next')>()),
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
 }));
 vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api')>()), teamApi: api }));

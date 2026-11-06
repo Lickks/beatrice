@@ -2,6 +2,7 @@
 
 import { cleanup, render } from '@testing-library/react';
 import type { Element, Root } from 'hast';
+import rehypeSlug from 'rehype-slug';
 import type { Plugin, PluggableList } from 'unified';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -93,7 +94,9 @@ describe('splitStreamingMarkdownChunks', () => {
     }
   });
 
-  it('多个标题或块级 HTML 出现时保留整篇解析上下文', () => {
+  it('标题 slug 撞车或块级 HTML 出现时保留整篇解析上下文', () => {
+    // 标题 slug 撞车(rehype-slug 每个分片各自从 0 去重)会生成重复 DOM id,
+    // 因此这几组仍整篇解析;不撞车的多标题长回复按下面的用例正常分块。
     for (const headings of ['# Same\n\nbody\n\n# same', '# foo\n\nbody\n\n# foo!']) {
       expect(splitStreamingMarkdownChunks(headings)).toEqual([
         { start: 0, content: headings },
@@ -111,6 +114,77 @@ describe('splitStreamingMarkdownChunks', () => {
         { start: 0, content: htmlBlock },
       ]);
     }
+  });
+
+  it('标题 slug 不撞车的多标题文档按标题 / 空行分块', () => {
+    // #27:长流式回复通常有多个标题。此前 hasMultipleHeadings 一刀切让整篇
+    // 重新解析;只有 slug 撞车才需要整篇上下文,别的照常冻结已完成分片。
+    const markdown = '# Alpha\n\none\n\n## Beta\n\ntwo\n\n## Gamma\n\nthree';
+    expect(splitStreamingMarkdownChunks(markdown).map((chunk) => chunk.content)).toEqual([
+      '# Alpha\n\n',
+      'one\n\n',
+      '## Beta\n\n',
+      'two\n\n',
+      '## Gamma\n\n',
+      'three',
+    ]);
+  });
+
+  it('CJK 标题只在 slug 撞车时回退整篇', () => {
+    expect(
+      splitStreamingMarkdownChunks('## 背景\n\nfirst\n\n## 方案\n\nsecond').length,
+    ).toBeGreaterThan(1);
+    // 全角标点会被 slugger 丢掉 —— `背景!` 与 `背景` 撞同一个 id。
+    expect(splitStreamingMarkdownChunks('## 背景\n\nfirst\n\n## 背景！\n\nsecond')).toEqual([
+      { start: 0, content: '## 背景\n\nfirst\n\n## 背景！\n\nsecond' },
+    ]);
+  });
+
+  it('分块渲染与整篇渲染的 DOM 完全一致（不同标题不产生重复 id）', () => {
+    const markdown = '# Alpha\n\nbody one\n\n## Beta\n\nbody two\n\n### Gamma\n\nbody three';
+    const chunks = splitStreamingMarkdownChunks(markdown);
+    expect(chunks.length).toBeGreaterThan(1);
+
+    const whole = render(
+      <StreamingMarkdownChunk
+        sourceKey="whole"
+        content={markdown}
+        remarkPlugins={[]}
+        rehypePlugins={[rehypeSlug]}
+        components={{}}
+        wordFadeState={null}
+        emitSourceLines={false}
+        wholeDocument
+      />,
+    );
+    const chunked = render(
+      <div>
+        {chunks.map((chunk) => (
+          <StreamingMarkdownChunk
+            key={chunk.start}
+            sourceKey={String(chunk.start)}
+            content={chunk.content}
+            remarkPlugins={[]}
+            rehypePlugins={[rehypeSlug]}
+            components={{}}
+            wordFadeState={null}
+            emitSourceLines={false}
+          />
+        ))}
+      </div>,
+    );
+
+    // 分块渲染的块与块之间是 React 兄弟节点，没有整篇解析时 remark 插入的换行文本节点；
+    // 这些空白不构成可见差异，比较时只忽略元素之间的空白。
+    const normalize = (html: string) => html.replace(/>\s+</g, '><').trim();
+    expect(normalize(chunked.container.firstElementChild!.innerHTML)).toBe(
+      normalize(whole.container.innerHTML),
+    );
+    expect(Array.from(whole.container.querySelectorAll('h1,h2,h3'), (node) => node.id)).toEqual([
+      'alpha',
+      'beta',
+      'gamma',
+    ]);
   });
 });
 
@@ -228,7 +302,9 @@ describe('StreamingMarkdownChunk', () => {
     expect(state.sourceStateByKey.size).toBeGreaterThan(1);
     for (const key of completedKeys) state.timeline.settled.add(key);
 
-    view.rerender(<Harness markdown={`${initial}\n\n# Second`} />);
+    // 引用式链接定义会把整篇拉回单块；此前靠「出现第二个标题」触发同一条回退，
+    // 现在不同标题不再回退（#27），所以用全局定义来构造这个时点。
+    view.rerender(<Harness markdown={`${initial}\n\n# Second\n\n[ref]: https://example.com`} />);
 
     const secondFrame = Array.from(
       view.container.querySelectorAll<HTMLSpanElement>('[data-wf-key]'),

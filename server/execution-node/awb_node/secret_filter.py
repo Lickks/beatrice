@@ -135,6 +135,59 @@ def redact_obj(value: Any, secrets: tuple[str, ...] | None = None) -> Any:
     return value
 
 
+def _redact_changed(value: Any, secrets: tuple[str, ...]) -> tuple[Any, bool]:
+    """Like :func:`redact_obj`, but keeps unchanged branches by reference and
+    reports whether anything was actually replaced."""
+    if isinstance(value, str):
+        out = redact_text(value, secrets)
+        return out, out != value
+    if isinstance(value, list):
+        changed = False
+        out_list: list[Any] = []
+        for item in value:
+            new, item_changed = _redact_changed(item, secrets)
+            changed = changed or item_changed
+            out_list.append(new)
+        return (out_list, True) if changed else (value, False)
+    if isinstance(value, tuple):
+        changed = False
+        out_tuple: list[Any] = []
+        for item in value:
+            new, item_changed = _redact_changed(item, secrets)
+            changed = changed or item_changed
+            out_tuple.append(new)
+        return (tuple(out_tuple), True) if changed else (value, False)
+    if isinstance(value, dict):
+        changed = False
+        out_dict: dict[Any, Any] = {}
+        for key, item in value.items():
+            new, item_changed = _redact_changed(item, secrets)
+            changed = changed or item_changed
+            out_dict[key] = new
+        return (out_dict, True) if changed else (value, False)
+    return value, False
+
+
+def redact_frame(
+    frame: Any, raw: str, secrets: tuple[str, ...] | None = None
+) -> tuple[str, Any]:
+    """Redact one already-parsed JSON-RPC frame.
+
+    Returns ``(wire_text, safe_frame)``. When nothing is replaced the original
+    ``raw`` string is returned unchanged — no pointless re-serialization of
+    every frame; the substring pre-check avoids walking the object at all when
+    no known secret could appear.
+    """
+    if secrets is None:
+        secrets = collect_secret_values()
+    if not secrets or not any(needle in raw for secret in secrets for needle in _encodings(secret)):
+        return raw, frame
+    safe, changed = _redact_changed(frame, secrets)
+    if not changed:
+        return raw, frame
+    return json.dumps(safe, ensure_ascii=False), safe
+
+
 def redact_json_line(line: str, secrets: tuple[str, ...] | None = None) -> str:
     """Redact one NDJSON line. Falls back to raw substring replace."""
     if not line:

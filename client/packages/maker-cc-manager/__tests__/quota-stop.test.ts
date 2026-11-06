@@ -43,7 +43,7 @@ describe('quotaStop', () => {
     const registry = new SessionRegistry({ sdkQueryFactory: buildFactory(calls) });
     const session = await registry.create({ sessionId: 's1', cwd: '/repo', model: 'm', env: {} });
     const events: unknown[] = [];
-    registry.attach('s1', (kind, n) => {
+    await registry.attach('s1', (kind, n) => {
       if (kind === 'event') events.push((n as { message: unknown }).message);
     });
     registry.sendMessage('s1', { type: 'user', message: { role: 'user', content: 'go' } });

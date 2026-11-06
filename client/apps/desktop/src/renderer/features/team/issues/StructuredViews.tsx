@@ -7,6 +7,7 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Virtuoso } from 'react-virtuoso';
 
 import { compareCells } from '@/lib/compareCells';
 import { cn } from '@/lib/utils';
@@ -14,6 +15,12 @@ import { cn } from '@/lib/utils';
 export { compareCells };
 
 const PAGE_SIZE = 200;
+/** 预览里最多画这么多列；其余在表尾写「还有 N 列未显示」 */
+export const CSV_MAX_COLUMNS = 100;
+/** 列数超过这个值就按行虚拟化：宽表每行几十个单元格，200 行一次画满会卡主线程 */
+export const CSV_VIRTUALIZE_COLUMNS = 24;
+/** 虚拟化时一行的高度（py-1.5 + text-sm），量到真实高度前用它估滚动条 */
+const CSV_ROW_HEIGHT = 33;
 
 // ---- CSV ----
 
@@ -94,71 +101,142 @@ export function CsvTable({ text, delimiter }: { text: string; delimiter: ',' | '
   const table = useMemo(() => {
     const records = parseDelimited(text, delimiter === '\t' ? '\t' : sniffDelimiter(text));
     const columnCount = records.reduce((max, r) => Math.max(max, r.length), 0);
-    const pad = (r: string[]) => (r.length === columnCount ? r : [...r, ...Array<string>(columnCount - r.length).fill('')]);
     const [header = [], ...rows] = records;
-    return { header: pad(header), rows: rows.map(pad).map((cells, position) => ({ cells, position })), columnCount };
+    // 不在这里给所有行补齐：几十万单元格的 CSV 一份就是 W*H 个空串，只补当前显示的页
+    return { header, rows: rows.map((cells, position) => ({ cells, position })), columnCount };
   }, [text, delimiter]);
   const rows = useMemo(() => {
     if (!sort) return table.rows;
     const sign = sort.dir === 'asc' ? 1 : -1;
     return [...table.rows].sort((a, b) => {
-      const x = a.cells[sort.column];
-      const y = b.cells[sort.column];
+      const x = a.cells[sort.column] ?? '';
+      const y = b.cells[sort.column] ?? '';
       if (x === '' || y === '') return x === y ? 0 : x === '' ? 1 : -1;
       return sign * compareCells(x, y);
     });
   }, [table, sort]);
+  // 最多画前 100 列，表尾写明还有多少没显示
+  const visibleColumnCount = Math.min(table.columnCount, CSV_MAX_COLUMNS);
+  const hiddenColumnCount = table.columnCount - visibleColumnCount;
+  // 只对当前这一页（默认 200 行）补齐到可见列数
+  const page = useMemo(() => {
+    const fit = (cells: readonly string[]) =>
+      cells.length >= visibleColumnCount
+        ? cells.slice(0, visibleColumnCount)
+        : [...cells, ...Array<string>(visibleColumnCount - cells.length).fill('')];
+    return { header: fit(table.header), rows: rows.slice(0, shown).map((row) => ({ ...row, cells: fit(row.cells) })) };
+  }, [table.header, rows, shown, visibleColumnCount]);
   // 点同一列：升序 → 降序 → 回到文件顺序
   const toggle = (column: number) =>
     setSort((s) => (s?.column !== column ? { column, dir: 'asc' } : s.dir === 'asc' ? { column, dir: 'desc' } : null));
+  // 列多时用行虚拟化：宽表一次画满 200 行会把主线程占满（和任务列表一样用仓库里的 Virtuoso）
+  const virtual = visibleColumnCount > CSV_VIRTUALIZE_COLUMNS;
+  const headerCells = page.header.map((title, column) => {
+    const dir = sort?.column === column ? sort.dir : null;
+    const Icon = dir === 'asc' ? ArrowUp : dir === 'desc' ? ArrowDown : ArrowUpDown;
+    return (
+      <th key={column} className="sticky top-0 z-10 border-b border-[var(--border-default)] bg-[var(--surface)] px-0 py-0 text-left" aria-sort={dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none'}>
+        <button type="button" className="group/sort flex w-full min-w-[72px] max-w-[320px] items-center gap-1 px-3 py-2 text-xs font-medium" onClick={() => toggle(column)}>
+          <span className="truncate" title={title}>
+            {title}
+          </span>
+          <Icon className={cn('h-3.5 w-3.5 shrink-0', dir ? 'text-[var(--text-primary)]' : 'text-[var(--text-tertiary)] opacity-0 group-hover/sort:opacity-100')} />
+        </button>
+      </th>
+    );
+  });
+  const rowNumber = (row: { position: number }) => row.position + 1;
+  const cellClass = 'max-w-[320px] truncate border-b border-[var(--border-default)] px-3 py-1.5';
 
   return (
     <div className="flex h-full flex-col" data-preview-table>
-      <div className="min-h-0 flex-1 overflow-auto">
-        <table className="min-w-full border-separate border-spacing-0 text-sm">
-          <thead>
-            <tr>
-              <th className="sticky left-0 top-0 z-20 w-12 border-b border-[var(--border-default)] bg-[var(--surface)] px-3 py-2 text-right text-xs font-medium text-[var(--text-tertiary)]">#</th>
-              {table.header.map((title, column) => {
-                const dir = sort?.column === column ? sort.dir : null;
-                const Icon = dir === 'asc' ? ArrowUp : dir === 'desc' ? ArrowDown : ArrowUpDown;
-                return (
-                  <th key={column} className="sticky top-0 z-10 border-b border-[var(--border-default)] bg-[var(--surface)] px-0 py-0 text-left" aria-sort={dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none'}>
-                    <button type="button" className="group/sort flex w-full min-w-[72px] max-w-[320px] items-center gap-1 px-3 py-2 text-xs font-medium" onClick={() => toggle(column)}>
-                      <span className="truncate" title={title}>
-                        {title}
-                      </span>
-                      <Icon className={cn('h-3.5 w-3.5 shrink-0', dir ? 'text-[var(--text-primary)]' : 'text-[var(--text-tertiary)] opacity-0 group-hover/sort:opacity-100')} />
-                    </button>
-                  </th>
-                );
-              })}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.slice(0, shown).map((row) => (
-              <tr key={row.position} className="hover:bg-[var(--surface-hover-soft)]">
-                <td className="sticky left-0 border-b border-[var(--border-default)] bg-[var(--surface)] px-3 py-1.5 text-right text-xs tabular-nums text-[var(--text-tertiary)]">{row.position + 1}</td>
-                {row.cells.map((cell, column) => (
-                  <td key={column} className="max-w-[320px] truncate border-b border-[var(--border-default)] px-3 py-1.5" title={cell}>
-                    {cell}
-                  </td>
+      {virtual ? (
+        // 宽表：表头固定，表体每一行交给 Virtuoso，只挂视野里的行
+        <div className="min-h-0 flex-1 overflow-x-auto">
+          <div className="flex h-full min-h-0 flex-col" style={{ minWidth: 48 + visibleColumnCount * 120 }}>
+            <table className="w-full shrink-0 table-fixed border-separate border-spacing-0 text-sm">
+              <colgroup>
+                <col style={{ width: 48 }} />
+                {page.header.map((_title, column) => (
+                  <col key={column} style={{ width: 120 }} />
                 ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {table.rows.length === 0 && <p className="px-4 py-6 text-center text-sm text-[var(--text-tertiary)]">{t('attachment.tableEmpty')}</p>}
-        {rows.length > shown && (
-          <div className="flex justify-center py-3">
-            <button type="button" className="rounded-md px-3 py-1 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]" onClick={() => setShown((n) => n + PAGE_SIZE)}>
-              {t('attachment.showMore', { count: rows.length - shown })}
-            </button>
+              </colgroup>
+              <thead>
+                <tr>
+                  <th className="sticky left-0 top-0 z-20 w-12 border-b border-[var(--border-default)] bg-[var(--surface)] px-3 py-2 text-right text-xs font-medium text-[var(--text-tertiary)]">#</th>
+                  {headerCells}
+                </tr>
+              </thead>
+            </table>
+            <div className="min-h-0 flex-1">
+              <Virtuoso
+                style={{ height: '100%' }}
+                data={page.rows}
+                computeItemKey={(_index, row) => row.position}
+                defaultItemHeight={CSV_ROW_HEIGHT}
+                increaseViewportBy={{ top: 400, bottom: 400 }}
+                itemContent={(_index, row) => (
+                  <table className="w-full table-fixed border-separate border-spacing-0 text-sm">
+                    <colgroup>
+                      <col style={{ width: 48 }} />
+                      {row.cells.map((_cell, column) => (
+                        <col key={column} style={{ width: 120 }} />
+                      ))}
+                    </colgroup>
+                    <tbody>
+                      <tr className="hover:bg-[var(--surface-hover-soft)]">
+                        <td className="sticky left-0 w-12 border-b border-[var(--border-default)] bg-[var(--surface)] px-3 py-1.5 text-right text-xs tabular-nums text-[var(--text-tertiary)]">{rowNumber(row)}</td>
+                        {row.cells.map((cell, column) => (
+                          <td key={column} className={cellClass} title={cell}>
+                            {cell}
+                          </td>
+                        ))}
+                      </tr>
+                    </tbody>
+                  </table>
+                )}
+              />
+            </div>
           </div>
-        )}
-      </div>
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-auto">
+          <table className="min-w-full border-separate border-spacing-0 text-sm">
+            <thead>
+              <tr>
+                <th className="sticky left-0 top-0 z-20 w-12 border-b border-[var(--border-default)] bg-[var(--surface)] px-3 py-2 text-right text-xs font-medium text-[var(--text-tertiary)]">#</th>
+                {headerCells}
+              </tr>
+            </thead>
+            <tbody>
+              {page.rows.map((row) => (
+                <tr key={row.position} className="hover:bg-[var(--surface-hover-soft)]">
+                  <td className="sticky left-0 border-b border-[var(--border-default)] bg-[var(--surface)] px-3 py-1.5 text-right text-xs tabular-nums text-[var(--text-tertiary)]">{rowNumber(row)}</td>
+                  {row.cells.map((cell, column) => (
+                    <td key={column} className={cellClass} title={cell}>
+                      {cell}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {table.rows.length === 0 && <p className="px-4 py-6 text-center text-sm text-[var(--text-tertiary)]">{t('attachment.tableEmpty')}</p>}
+        </div>
+      )}
+      {virtual && table.rows.length === 0 && <p className="px-4 py-6 text-center text-sm text-[var(--text-tertiary)]">{t('attachment.tableEmpty')}</p>}
+      {rows.length > shown && (
+        <div className="flex justify-center py-3">
+          <button type="button" className="rounded-md px-3 py-1 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]" onClick={() => setShown((n) => n + PAGE_SIZE)}>
+            {t('attachment.showMore', { count: rows.length - shown })}
+          </button>
+        </div>
+      )}
       <p className="shrink-0 border-t border-[var(--border-default)] px-4 py-1.5 text-xs tabular-nums text-[var(--text-tertiary)]">
         {t('attachment.tableRows', { count: table.rows.length })} · {t('attachment.tableColumns', { count: table.columnCount })}
+        {hiddenColumnCount > 0 && (
+          <span data-preview-hidden-columns> · {t('attachment.tableHiddenColumns', { count: hiddenColumnCount })}</span>
+        )}
       </p>
     </div>
   );
@@ -173,7 +251,17 @@ const PREVIEW_BUDGET = 80;
 type Container = Record<string, unknown> | unknown[];
 
 const isContainer = (v: unknown): v is Container => typeof v === 'object' && v !== null;
-const entriesOf = (v: Container): Array<[string, unknown]> => (Array.isArray(v) ? v.map((item, i) => [String(i), item]) : Object.entries(v));
+const containerLength = (v: Container) => (Array.isArray(v) ? v.length : Object.keys(v).length);
+/** 惰性遍历：折叠预览 / 大数组只取前面几项，不先 map 出一整份 entries。 */
+function* entriesOf(v: Container): Generator<[string, unknown]> {
+  if (Array.isArray(v)) {
+    for (let index = 0; index < v.length; index++) yield [String(index), v[index]];
+    return;
+  }
+  for (const key in v) {
+    if (Object.prototype.hasOwnProperty.call(v, key)) yield [key, v[key]];
+  }
+}
 // 光秃秃读着有歧义的键（空、带空格、标点）加引号，和浏览器控制台一样
 const formatKey = (key: string) => (/^[\p{L}\p{N}_$-]+$/u.test(key) ? key : JSON.stringify(key));
 const primitiveText = (v: unknown) => (typeof v === 'string' ? JSON.stringify(v) : String(v));
@@ -227,14 +315,20 @@ export function JsonTree({ text }: { text: string }) {
 
 function Children({ value, depth, parentIsArray }: { value: Container; depth: number; parentIsArray: boolean }) {
   const { t } = useTranslation('teamIssues');
-  const entries = entriesOf(value);
+  const isArray = Array.isArray(value);
+  const objectEntries = isArray ? [] : Object.entries(value);
+  const count = isArray ? value.length : objectEntries.length;
   const [shown, setShown] = useState(TREE_PAGE);
-  const remaining = entries.length - shown;
+  const remaining = count - shown;
+  const rows = [];
+  for (let index = 0; index < Math.min(count, shown); index++) {
+    const key = isArray ? String(index) : objectEntries[index][0];
+    const item = isArray ? value[index] : objectEntries[index][1];
+    rows.push(<Node key={key} name={key} value={item} depth={depth} parentIsArray={parentIsArray} />);
+  }
   return (
     <ul className={cn(depth > 1 && 'ml-[7px] border-l border-[var(--border-default)] pl-3')}>
-      {entries.slice(0, shown).map(([key, item]) => (
-        <Node key={key} name={key} value={item} depth={depth} parentIsArray={parentIsArray} />
-      ))}
+      {rows}
       {remaining > 0 && (
         <li>
           <button type="button" className="ml-5 rounded-sm px-1 text-[var(--text-tertiary)] hover:text-[var(--text-primary)]" onClick={() => setShown((n) => n + TREE_PAGE)}>
@@ -258,7 +352,7 @@ function Node({ name, value, depth, parentIsArray }: { name: string; value: unkn
         <Primitive value={value} />
       </li>
     );
-  return <ContainerNode label={label} value={value} depth={depth} defaultOpen={depth === 1 && !parentIsArray && entriesOf(value).length <= AUTO_OPEN_LIMIT} />;
+  return <ContainerNode label={label} value={value} depth={depth} defaultOpen={depth === 1 && !parentIsArray && containerLength(value) <= AUTO_OPEN_LIMIT} />;
 }
 
 function ContainerNode({ label, value, depth, defaultOpen }: { label: ReactNode; value: Container; depth: number; defaultOpen: boolean }) {

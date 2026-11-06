@@ -227,6 +227,8 @@ export function useActivitySentence(): (entry: ActivityEntry) => string {
           ? t('activity.squadEvaluatedReason', { who, squad, outcome, reason: d.reason })
           : t('activity.squadEvaluated', { who, squad, outcome });
       }
+      case 'run_blocked':
+        return t('activity.runBlockedSshDisabled', { employee: catalog.actorName('employee', d.employee_id) || t('activity.someone') });
       case 'blocked_on':
         return d.issue_id
           ? t('activity.blockedOnIssue', { who, identifier: val(d.identifier) })

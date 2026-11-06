@@ -45,6 +45,13 @@ describe('conversationSearch source invariants', () => {
   it('keeps the raw stored title in the session summary', () => {
     expect(conversationSearchSource).toContain('title: row.title,');
   });
+
+  // 搜索池只取搜索 / summary 用到的列，且项目过滤在 SQL 里完成；拉整行再内存过滤
+  // 会把 list_preview 这类大字段和全量工作目录都搬进 main。
+  it('projects search columns and filters working dirs in SQL', () => {
+    expect(conversationSearchSource).not.toContain('.select()');
+    expect(conversationSearchSource).toContain('workingDirCondition(filters.workingDirs)');
+  });
 });
 
 function createSearchDb(): Database.Database {
@@ -129,11 +136,12 @@ function insertSearchSession(
   id: string,
   updatedAt: number,
   userSendAt: number | null,
+  workingDir: string | null = null,
 ): void {
   db.prepare(
-    `INSERT INTO sessions (id, title, status, source, agent_kind, user_send_at, created_at, updated_at)
-     VALUES (?, ?, 'active', 'desktop', 'cc', ?, ?, ?)`,
-  ).run(id, `needle ${id}`, userSendAt, updatedAt, updatedAt);
+    `INSERT INTO sessions (id, title, working_dir, status, source, agent_kind, user_send_at, created_at, updated_at)
+     VALUES (?, ?, ?, 'active', 'desktop', 'cc', ?, ?, ?)`,
+  ).run(id, `needle ${id}`, workingDir, userSendAt, updatedAt, updatedAt);
 }
 
 afterEach(() => {
@@ -183,6 +191,65 @@ describe('conversationSearch recent activity SQL filtering', () => {
           sessionActivityFromMs: now - 3 * day,
         }),
       );
+    } finally {
+      clearCurrentDbClient(client);
+      db.close();
+    }
+  });
+
+  it('filters working dirs in SQL, including sessions inside grouping worktree containers', async () => {
+    const db = createSearchDb();
+    const client = makeSearchDbClient(db);
+    setCurrentDbClient(client, 'test-user');
+    mocks.searchChatHistoryHybrid.mockResolvedValue({
+      hits: [],
+      sessions: {},
+      vectorUsed: false,
+      vectorSkipReason: null,
+      nextOffset: null,
+      hasMore: false,
+      poolSize: 0,
+      poolCapped: false,
+    });
+
+    try {
+      const now = Date.now();
+      insertSearchSession(db, 'base', now, null, '/repo/app');
+      insertSearchSession(
+        db,
+        'managed-worktree',
+        now,
+        null,
+        '/repo/app/.beatrice-worktrees/serene-lovelace',
+      );
+      insertSearchSession(
+        db,
+        'legacy-worktree',
+        now,
+        null,
+        '/repo/app/.cindy-worktrees/serene-lovelace',
+      );
+      insertSearchSession(db, 'other-project', now, null, '/repo/other');
+      insertSearchSession(db, 'no-workdir', now, null, null);
+
+      const response = await searchConversations({
+        query: 'needle',
+        semanticMode: 'keyword',
+        filters: { workingDirs: ['/repo/app'] },
+      });
+
+      expect(response.results.map((result) => result.session.id).sort()).toEqual([
+        'base',
+        'legacy-worktree',
+        'managed-worktree',
+      ]);
+      // 内容检索的 allowedSessionIds 也只包含 SQL 命中的会话，不再先拉全量再过滤。
+      expect(mocks.searchChatHistoryHybrid).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionIds: expect.arrayContaining(['legacy-worktree', 'managed-worktree', 'base']),
+        }),
+      );
+      expect(mocks.searchChatHistoryHybrid.mock.calls[0]?.[0]?.sessionIds).toHaveLength(3);
     } finally {
       clearCurrentDbClient(client);
       db.close();

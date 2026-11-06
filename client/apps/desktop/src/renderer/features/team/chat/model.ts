@@ -100,7 +100,7 @@ export interface MessagesPage {
 const titleLocale = () => i18n.resolvedLanguage;
 
 export const chatApi = {
-  list: (spaceId: string) => teamApi.get<TeamChat[]>(`/team/v1/spaces/${spaceId}/chats?status=all`),
+  list: (spaceId: string) => teamApi.get<TeamChat[]>(`/team/v1/spaces/${spaceId}/chats?status=active`),
   /** 这个空间里我的对话中还没结束的运行（列表行上的「正在回复…」） */
   pendingAll: (spaceId: string) =>
     teamApi.get<{ run_id: string; status: string; chat_id: string; awaiting: boolean }[]>(`/team/v1/spaces/${spaceId}/chats/pending`),

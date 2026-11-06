@@ -83,6 +83,96 @@ const ISSUE_SUBMIT_FORWARD_TIMEOUT_MS = 570_000;
 import type { ClientCtx } from './server.js';
 
 /**
+ * 单条通知允许在 socket 上积压的字节上限。实时事件压过这条线说明客户端
+ * 读不动了:直接断链,让它在重连后从 replay buffer 续上 —— 不能让慢消费者
+ * 把 daemon 的内存和后面的控制帧一起拖住。
+ */
+export const MAX_NOTIFICATION_BACKLOG_BYTES = 16 * 1024 * 1024;
+
+/** 通知只需要「写、等 drain、断链」这几件事;抽成最小接口方便单测换假 socket。 */
+export interface NotificationSocket {
+  readonly destroyed: boolean;
+  readonly writableLength: number;
+  write(chunk: string): boolean;
+  destroy(): void;
+  once(event: 'drain' | 'close' | 'error', listener: () => void): unknown;
+  off(event: 'drain' | 'close' | 'error', listener: () => void): unknown;
+}
+
+/**
+ * Build a notify callback bound to a specific ctx (so we can write
+ * notifications back to the right socket). Stored on the session via
+ * registry.attach so the consume loop can call it on each SDK event.
+ *
+ * 返回值里的 promise 只在「这一帧遇到背压」时出现:重放循环会 await 它,
+ * 实时事件路径发完就丢(背压超上限由 writableLength 那道闸断链兜底)。
+ * 同一时刻最多只有一个 drain waiter(promise 只会交给需要等的人),慢客户端
+ * 连续积压时不会每帧挂一组监听器。
+ */
+export function createAttachedNotify(ctx: { socket: NotificationSocket }): AttachedNotify {
+  const socket = ctx.socket;
+  let drainWait: Promise<void> | null = null;
+
+  /**
+   * 等 drain(或断链)。close / error 也当 drain:断链时排队等着的重放循环
+   * 必须退出,不能永远挂在一个不会到来的 drain 上。
+   */
+  const waitForDrain = (): Promise<void> => {
+    if (drainWait) return drainWait;
+    drainWait = new Promise<void>((resolve) => {
+      const done = (): void => {
+        socket.off('drain', done);
+        socket.off('close', done);
+        socket.off('error', done);
+        drainWait = null;
+        resolve();
+      };
+      socket.once('drain', done);
+      socket.once('close', done);
+      socket.once('error', done);
+      // 写失败的同时 socket 已经被销毁(比如刚超 16 MiB 被本进程断掉):
+      // 事件已经错过,别再等。
+      if (socket.destroyed) done();
+    });
+    return drainWait;
+  };
+
+  return (kind: 'event' | 'contextUsage' | 'closed' | 'replaced', payload: unknown) => {
+    if (socket.destroyed) return;
+    if (socket.writableLength > MAX_NOTIFICATION_BACKLOG_BYTES) {
+      socket.destroy();
+      return;
+    }
+    const method =
+      kind === 'event'
+        ? NOTIFICATIONS.QUERY_EVENT
+        : kind === 'contextUsage'
+          ? NOTIFICATIONS.QUERY_CONTEXT_USAGE
+          : kind === 'closed'
+            ? NOTIFICATIONS.SESSION_CLOSED
+            : NOTIFICATIONS.CLIENT_REPLACED;
+    try {
+      const line = encodeMessage({
+        type: 'notification',
+        method,
+        params: payload as
+          | QueryEventNotification
+          | QueryContextUsageNotification
+          | SessionClosedNotification
+          | ClientReplacedNotification,
+      });
+      // socket.write 返回 false 表示内部缓冲已过 highWaterMark —— 先别写下一帧。
+      // 照 awb/httpClient.ts 的上传背压写法,等 drain 再继续。
+      if (!socket.write(line)) return waitForDrain();
+      return;
+    } catch {
+      /* socket gone — registry.detachAll cleans up on disconnect */
+      return;
+    }
+  };
+}
+
+/**
  * Install handlers + return utilities for cross-layer wiring.
  * Idempotent within a server instance — calling twice is supported (just overrides handlers).
  */
@@ -162,40 +252,6 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
     return subs;
   }
 
-  /**
-   * Build a notify callback bound to a specific ctx (so we can write
-   * notifications back to the right socket). Stored on the session via
-   * registry.attach so the consume loop can call it on each SDK event.
-   */
-  function makeNotify(ctx: { socket: { write(s: string): boolean; destroyed: boolean } }): AttachedNotify {
-    return (kind: 'event' | 'contextUsage' | 'closed' | 'replaced', payload: unknown): void => {
-      if (ctx.socket.destroyed) return;
-      const method =
-        kind === 'event'
-          ? NOTIFICATIONS.QUERY_EVENT
-          : kind === 'contextUsage'
-            ? NOTIFICATIONS.QUERY_CONTEXT_USAGE
-            : kind === 'closed'
-              ? NOTIFICATIONS.SESSION_CLOSED
-              : NOTIFICATIONS.CLIENT_REPLACED;
-      try {
-        ctx.socket.write(
-          encodeMessage({
-            type: 'notification',
-            method,
-            params: payload as
-              | QueryEventNotification
-              | QueryContextUsageNotification
-              | SessionClosedNotification
-              | ClientReplacedNotification,
-          }),
-        );
-      } catch {
-        /* socket gone — registry.detachAll cleans up on disconnect */
-      }
-    };
-  }
-
   /* ----------------------------- query/start ----------------------------- */
   const queryStart: MethodHandler = async (params, ctx) => {
     const p = (params ?? {}) as Partial<QueryStartParams>;
@@ -257,8 +313,8 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
       // SDK 在 create() 返回到这里 attach() 之间可能已 emit initial system event
       // (含 sdk session_id metadata 等), 那条事件 已进 ring buffer。不传 sinceSeq
       // 会跳过 replay → client 永远拿不到 initial event, 历史 session_id 也丢。
-      const notify = makeNotify(ctx as never);
-      registry.attach(session.sessionId, notify, { sinceSeq: 0 });
+      const notify = createAttachedNotify(ctx);
+      await registry.attach(session.sessionId, notify, { sinceSeq: 0 });
       getSubs(ctx as never).bySession.set(session.sessionId, notify);
       attachedCtxBySession.set(session.sessionId, ctx as unknown as ClientCtx);
       notifyAttachWaiters(session.sessionId, ctx as unknown as ClientCtx);
@@ -405,8 +461,8 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
       if (oldCtx && oldCtx !== ctx) {
         server.rejectPendingForCtx(oldCtx);
       }
-      const notify = makeNotify(ctx as never);
-      const r = registry.attach(p.sessionId!, notify, {
+      const notify = createAttachedNotify(ctx);
+      const r = await registry.attach(p.sessionId!, notify, {
         ...(p.awbSessionId ? { awbSessionId: p.awbSessionId } : {}),
         ...(p.sinceSeq !== undefined ? { sinceSeq: p.sinceSeq } : {}),
       });

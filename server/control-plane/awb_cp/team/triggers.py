@@ -301,6 +301,11 @@ class TriggerService:
             # 盖住这次运行的目标提交：去重才能区分「同一提交再触发」和「HEAD 前进后要重审」(TEN-356)
             context=({"head_sha": head_sha} if (head_sha := self.review_head_sha(session, change.issue)) else None),
         )
+        if result.get("reason") == "ssh_disabled":
+            # 派单被 SSH 开关拦下：任务时间线留一条，告诉大家这次为什么没启动
+            record_activity(session, space_id=change.issue.space_id, issue_id=change.issue.id,
+                            actor_type=ACTOR_SYSTEM, actor_id="", action="run_blocked",
+                            details={"employee_id": decision.employee.user_id, "reason": "ssh_disabled"})
         for target_type, target_id in decision.names:
             outcomes.append(_outcome(target_type, target_id, result["status"], result["reason"]))
 

@@ -26,7 +26,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { DEFAULT_CONTENT_MAX_WIDTH, MessageStream, type ConversationStreamContract, type InlinePlanVisibility } from '@/components/chat/MessageStream';
 import { PinnedPlanPanel } from '@/components/new-chat/PinnedPlanPanel';
-import { applyConversationRunMetadata, useConversationRunMetadata, conversationMessages, conversationTurnChangeSets, isConversationMetadataReply, useTeamConversation } from './useTeamConversation';
+import { applyConversationRunMetadata, chatMetadataIndex, messagesByIdMap, useConversationRunMetadata, conversationMessages, conversationTurnChangeSets, useTeamConversation } from './useTeamConversation';
 import { TeamConversationInteractions } from './TeamConversationInteractions';
 import { useTeamConversationActions } from './TeamConversationActions';
 import { conversationCommand } from './conversationCommands';
@@ -499,7 +499,12 @@ export function ChatWindow({
   const [filePreview, setFilePreview] = useState<string | null>(null);
   const runMetadata = useConversationRunMetadata([...native.visibleRunIds, ...messages.flatMap((message) => message.run_id ? [message.run_id] : [])], headRun);
   const projectedMessages = useMemo(() => conversationMessages(native, [...messages, ...(optimisticMessage ? [optimisticMessage] : [])], [headRun, ...(pending?.queued.map((entry) => entry.run_id) ?? [])].filter((id): id is string => Boolean(id))), [native.state, native.events, native.visibleRunIds, native.visibilityAuthoritative, native.loaded, messages, optimisticMessage, headRun, pending]);
-  const streamMessages = applyConversationRunMetadata(projectedMessages, native, messages, runMetadata);
+  // CP 消息行先按 id 建表，消息关联和用量回填都只查表，不再逐条 find
+  const messagesById = useMemo(() => messagesByIdMap(messages), [messages]);
+  const streamMessages = useMemo(
+    () => applyConversationRunMetadata(projectedMessages, native.messageRuns, messagesById, runMetadata),
+    [projectedMessages, native.messageRuns, messagesById, runMetadata],
+  );
   // Keyed by chat so a switched-in chat never reuses the previous chat's card visibility.
   const [inlinePlan, setInlinePlan] = useState<{ chatId: string | null; value: InlinePlanVisibility | null }>({ chatId: null, value: null });
   const inlinePlanVisibility = inlinePlan.chatId === (chatId ?? null) ? inlinePlan.value : null;
@@ -517,11 +522,10 @@ export function ChatWindow({
     const mapped = source ? candidates.find((entry) => entry.seq >= source.seq) : candidates.at(-1);
     return mapped?.blobId ? `attachment://${mapped.blobId}` : mapped?.path && chatId ? teamProcessMediaUrl(chatId, mapped.path) : '';
   };
-  const metadataById = useMemo(() => new Map(streamMessages.map((message) => {
-    const runId = native.messageRuns[message.clientId];
-    const lastReply = runId ? native.state?.messages.findLast((entry) => isConversationMetadataReply(entry) && native.messageRuns[entry.clientId] === runId) : undefined;
-    return [message.clientId, messages.find((row) => row.id === message.clientId) ?? (lastReply?.clientId === message.clientId ? messages.find((row) => row.role === 'assistant' && row.run_id === runId) : undefined)] as const;
-  })), [streamMessages, messages, native.messageRuns, native.state]);
+  const metadataById = useMemo(
+    () => chatMetadataIndex(streamMessages, messagesById, native.messageRuns, native.state?.messages),
+    [streamMessages, messagesById, native.messageRuns, native.state],
+  );
   const link = useCallback((clientId: string) => `beatrice://team/${encodeURIComponent(spaceId)}/chat/${encodeURIComponent(chatId ?? '')}?message=${encodeURIComponent(clientId)}`, [spaceId, chatId]);
   // 「添加到当前对话」照 Solo：消息链接插在光标处
   const addToChat = useCallback((clientId: string) => {

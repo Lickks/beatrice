@@ -59,6 +59,11 @@ export interface TeamConversationReplayResult {
   revision: number;
   /** 为 true 时，events 是从 0 重建的快照，调用方应替换展示状态。 */
   reset?: true;
+  /**
+   * 为 true 时主进程投影自上次回放后没有任何变化（没有新事件、锚点 / 媒体也没动）：
+   * 调用方应只推进游标，不重建展示状态、不 setSnapshot。
+   */
+  unchanged?: true;
 }
 
 export const TEAM_CONVERSATION_REPLAY_CHANNEL = 'team:replayConversation';

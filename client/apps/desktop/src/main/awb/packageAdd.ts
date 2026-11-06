@@ -7,12 +7,13 @@
  * - 同名：不带 overwrite 时节点回 `skill_exists` / `package_exists`，这里转成
  *   `{ conflict: true }` 交给界面问一句再带 overwrite 重发
  */
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import { TeamHttpError, teamRequest } from '../team/teamHttp.js';
-import { findSkillPackageRoot, zipDirectoryContents } from '../skillhub/zipDirectory.js';
+import { findSkillPackageRoot, zipDirectoryContentsToFile } from '../skillhub/zipDirectory.js';
 import { validatePluginZip, type PluginAgent } from '../skillhub/validatePluginPackage.js';
 import { awbInstallPluginPackage, awbInstallSkill, awbInstallSkillPackage } from './fsBridge.js';
 
@@ -182,16 +183,39 @@ export function fetchErrorText(err: unknown, kind: AddPackageKind): string {
   }
 }
 
+/** 临时 zip 目录：打包 / 解码都落盘，安装后整个目录删掉。 */
+async function withTempPackageZip<T>(
+  write: (file: string) => Promise<void>,
+  run: (file: string) => Promise<T>,
+): Promise<T> {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'beatrice-package-'));
+  const file = path.join(dir, `${randomUUID()}.zip`);
+  try {
+    await write(file);
+    return await run(file);
+  } finally {
+    await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
 /**
  * 包名交给节点从 SKILL.md / plugin.json 里取，和「从本地导入」一致。技能「从来源更新」带上现有目录名
  * （`req.name`），覆盖的就是这一份；插件名必须等于 plugin.json 里的，不传。
+ *
+ * 技能走本地临时 zip → 流式上传 → RPC 只传 archive_path（节点已支持），不再把整包
+ * base64 塞进 RPC。插件节点还没有 archive_path 支持，保留原 zipBytes 路径。
  */
-async function installZip(req: AddPackageRequest, agent: PluginAgent | undefined, zipBytes: Buffer) {
+async function installZip(req: AddPackageRequest, agent: PluginAgent | undefined, zipPath: string) {
   if (req.kind === 'plugin') {
+    const zipBytes = await fs.promises.readFile(zipPath);
     await validatePluginZip(zipBytes, agent!);
     return awbInstallPluginPackage({ agent: agent!, zipBytes, overwrite: req.overwrite });
   }
-  return awbInstallSkillPackage({ zipBytes, overwrite: req.overwrite, ...(req.source === 'url' && req.name ? { name: req.name } : {}) });
+  return awbInstallSkillPackage({
+    zipPath,
+    overwrite: req.overwrite,
+    ...(req.source === 'url' && req.name ? { name: req.name } : {}),
+  });
 }
 
 /** `seen.name` 记下已知的名字，同名冲突时给界面提示用。 */
@@ -223,7 +247,10 @@ async function install(req: AddPackageRequest, seen: { name: string }): Promise<
       throw new Error(fetchErrorText(err, req.kind));
     });
     seen.name = fetched.name;
-    return installZip(req, agent, Buffer.from(fetched.archive_base64, 'base64'));
+    return withTempPackageZip(
+      (file) => fs.promises.writeFile(file, Buffer.from(fetched.archive_base64, 'base64')),
+      (file) => installZip(req, agent, file),
+    );
   }
   // 本机复制：只认这次扫得到的目录，不接受界面随便给的路径。插件安装目录名是版本号，
   // 不能按「目录名 = 插件名」校验目录，打成根上就是插件的 zip 后再校验
@@ -232,7 +259,12 @@ async function install(req: AddPackageRequest, seen: { name: string }): Promise<
   if (!hit) throw new Error('本机找不到这个 Skill / 插件，刷新列表后再试');
   seen.name = hit.name;
   const root = req.kind === 'skill' ? await findSkillPackageRoot(await fs.promises.realpath(hit.path)) : hit.path;
-  return installZip(req, agent, await zipDirectoryContents(root));
+  return withTempPackageZip(
+    async (file) => {
+      await zipDirectoryContentsToFile(root, file);
+    },
+    (file) => installZip(req, agent, file),
+  );
 }
 
 export async function addPackage(req: AddPackageRequest): Promise<AddPackageResult> {

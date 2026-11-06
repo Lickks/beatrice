@@ -477,9 +477,11 @@ def test_expected_revision_is_validated_and_multiselect_option_removal() -> None
 def test_date_and_number_search_inputs_are_validated() -> None:
     e = Env()
     issue = e.create()
-    for bad in ("2026-W45-1", "20261102", "2026-1-2"):
+    for bad in ("2026-W45-1", "20261102", "2026-1-2", "0001-01-01", "9999-12-31"):
         assert e.patch(issue["id"], due_date=bad).status_code == 400, bad
     assert e.patch(issue["id"], due_date="2026-11-02").status_code == 200
+    assert e.patch(issue["id"], due_date="1900-01-01").status_code == 200
+    assert e.patch(issue["id"], due_date="2200-12-31").status_code == 200
     assert e.patch(issue["id"], position="x").status_code == 400
     r = e.req("GET", f"/spaces/{e.space}/issues?q=ACM-99999999999999999999")
     assert r.status_code == 200 and r.json()["result"]["issues"] == []

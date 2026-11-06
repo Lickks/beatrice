@@ -110,8 +110,10 @@ def validate_platform(value: Any) -> str:
 class _UploadReader:
     """把异步上传流喂给同步的 ``put_stream``：在 worker 线程里读，每块回事件循环 await。"""
 
-    def __init__(self, stream: Any, loop: asyncio.AbstractEventLoop, max_bytes: int):
+    def __init__(self, stream: Any, loop: asyncio.AbstractEventLoop, max_bytes: int,
+                 *, allow_empty: bool = False):
         self._stream, self._loop, self._max = stream, loop, max_bytes
+        self._allow_empty = allow_empty
         self.digest, self.size = hashlib.sha256(), 0
         self._rest = b""
 
@@ -121,7 +123,7 @@ class _UploadReader:
                 self._stream, self._loop, CHUNK_SIZE if n < 0 else min(n, CHUNK_SIZE)
             )
             if not chunk:
-                if not self.size:
+                if not self.size and not self._allow_empty:
                     raise ClientReleaseError("empty asset", "invalid_file")
                 return b""
             self.size += len(chunk)

@@ -34,6 +34,13 @@ export class NDJSONDecoder {
   private static readonly MAX_BUFFER_CHARS = 64 * 1024 * 1024;
 
   private buffer = '';
+  /**
+   * 下一次该从 buffer 的哪个下标开始找 '\n'。
+   *
+   * 跨 push 记住已经扫过的位置:没有换行的长半行(大帧被 chunk 切成很多片)
+   * 不必在每次 push 时从头重扫 —— 只扫这次新追加进来的那段。
+   */
+  private scanStart = 0;
   /** UTF-8 boundary-aware byte→string decoder. Holds partial multi-byte
    *  sequences across push() calls. String input bypasses (already decoded). */
   private readonly decoder = new StringDecoder('utf8');
@@ -60,6 +67,7 @@ export class NDJSONDecoder {
     if (this.buffer.length > NDJSONDecoder.MAX_BUFFER_CHARS) {
       const sample = this.buffer.slice(0, 256);
       this.buffer = '';
+      this.scanStart = 0;
       this.onCorruptLine?.(
         sample,
         new Error(
@@ -68,14 +76,21 @@ export class NDJSONDecoder {
       );
       return [];
     }
-    if (!this.buffer.includes('\n')) {
-      return [];
-    }
-    const lines = this.buffer.split('\n');
-    // Last element is either '' (chunk ended on \n) or a partial line — buffer it.
-    this.buffer = lines.pop() ?? '';
+    // 游标扫描:从上次扫到的位置往后 `indexOf('\n', start)`,整段只 slice 一次。
+    // 老写法每次 push 都 `includes` + `split` 把整个缓冲扫两遍、再按行切出一堆
+    // 临时字符串;大 chunk 里几百行时是 O(n²) 级别的拷贝(与 anthropic-responses-bridge
+    // 的 SSE 解析同款改法)。
     const out: RpcMessage[] = [];
-    for (const raw of lines) {
+    // scan: 已经搜过 '\n' 的位置;lineStart: 当前这条尚未消费的行从哪开始。
+    // 两者分开是因为扫描位置可能比行首靠后(上一轮 push 已经扫掉了半行前缀)。
+    let scan = this.scanStart;
+    let lineStart = 0;
+    for (;;) {
+      const nl = this.buffer.indexOf('\n', scan);
+      if (nl < 0) break;
+      const raw = this.buffer.slice(lineStart, nl);
+      lineStart = nl + 1;
+      scan = lineStart;
       const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw; // tolerate CRLF
       if (line.length === 0) continue;
       let parsed: unknown;
@@ -91,6 +106,12 @@ export class NDJSONDecoder {
       }
       out.push(parsed);
     }
+    if (lineStart > 0) {
+      // 丢掉已消费完的行;剩下的半行还没出现换行,但已经被扫过。
+      this.buffer = this.buffer.slice(lineStart);
+    }
+    // 整个缓冲都扫到末尾了(没换行的半行不必在下次 push 时重扫)。
+    this.scanStart = this.buffer.length;
     return out;
   }
 
@@ -100,6 +121,7 @@ export class NDJSONDecoder {
    */
   reset(): void {
     this.buffer = '';
+    this.scanStart = 0;
     // Flush + discard any held multi-byte tail — reconnect starts a clean
     // boundary state so a stale partial sequence doesn't merge into the new
     // stream's first chunk and corrupt the first frame.

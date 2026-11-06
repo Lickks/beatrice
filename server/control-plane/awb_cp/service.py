@@ -3,7 +3,8 @@ from __future__ import annotations
 import logging
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -31,6 +32,25 @@ ROLE_CONTROL_PLANE = "control-plane"
 ROLE_EXECUTION_NODE = "execution-node"
 VALID_ROLES = frozenset({ROLE_CONTROL_PLANE, ROLE_EXECUTION_NODE})
 VALID_NODE_STATUSES = frozenset({"offline", "online", "disabled"})
+
+#: 跨节点扇出最多同时打几台：一台慢不拖住后面的，整轮上限接近单次超时而不是 N 倍。
+NODE_FANOUT_WORKERS = 8
+
+
+def call_nodes(node_ids: Sequence[str], call: Callable[[str], Any], *,
+               max_workers: int = NODE_FANOUT_WORKERS) -> list[tuple[Any, Exception | None]]:
+    """并发调多台节点，按输入顺序返回 ``(结果, 异常)``；单台失败 / 超时不影响别的。"""
+    if not node_ids:
+        return []
+
+    def one(node_id: str) -> tuple[Any, Exception | None]:
+        try:
+            return call(node_id), None
+        except Exception as error:  # noqa: BLE001 - 交给调用方按原来的口径分类
+            return None, error
+
+    with ThreadPoolExecutor(max_workers=min(max_workers, len(node_ids))) as pool:
+        return list(pool.map(one, node_ids))
 
 #: 管理端字段名 → model_overrides 表列名。表里显示名分两列：探测上报的和管理员覆盖的。
 #: ``manual`` 是「手工添加模型」标记；``efforts`` 是管理员自定义档位，空 = 不自定义。
@@ -1552,18 +1572,18 @@ class ControlPlaneService:
         users = self.store.list_users()
         by_node: dict[str, dict[str, Any]] = {}
         errors: list[dict[str, str]] = []
-        for node in self._nodes_for_aggregation():
+        nodes = [node for node in self._nodes_for_aggregation() if str(node.get("id") or "")]
+        fetched = call_nodes([str(node["id"]) for node in nodes], lambda node_id: fetch_quota(node_id) or {})
+        for node, (result, error) in zip(nodes, fetched):
             node_id = str(node.get("id") or "")
-            if not node_id:
-                continue
-            try:
-                result = fetch_quota(node_id) or {}
-            except ControlPlaneError as error:
+            if error is not None:
+                if not isinstance(error, ControlPlaneError):
+                    raise error
                 errors.append(
                     {"node_id": node_id, "node_name": str(node.get("name") or node_id), "error": str(error)}
                 )
                 continue
-            for row in result.get("operators") or []:
+            for row in (result or {}).get("operators") or []:
                 if isinstance(row, dict) and row.get("name"):
                     by_node.setdefault(node_id, {})[str(row["name"])] = row
 
@@ -1713,13 +1733,18 @@ class ControlPlaneService:
             copied.sort(key=lambda item: item["total_tokens"], reverse=True)
             return copied
 
-        for node in self._nodes_for_aggregation():
+        nodes = [node for node in self._nodes_for_aggregation() if str(node.get("id") or "")]
+        fetched = call_nodes(
+            [str(node["id"]) for node in nodes],
+            lambda node_id: fetch_usage(node_id, start.isoformat(), end.isoformat()),
+        )
+        for node, (usage, error) in zip(nodes, fetched):
             node_id = str(node.get("id") or "")
             node_name = str(node.get("name") or node_id)
             node_status = str(node.get("status") or "offline")
-            try:
-                usage = fetch_usage(node_id, start.isoformat(), end.isoformat())
-            except ControlPlaneError as error:
+            if error is not None:
+                if not isinstance(error, ControlPlaneError):
+                    raise error
                 message = str(error)
                 failures.append({"node_id": node_id, "name": node_name, "error": message})
                 per_node.append(
@@ -1893,12 +1918,15 @@ class ControlPlaneService:
         hits: list[dict[str, Any]] = []
         failures: list[dict[str, str]] = []
 
-        for node in self._nodes_for_aggregation():
+        nodes = [node for node in self._nodes_for_aggregation() if str(node.get("id") or "")]
+        fetched = call_nodes([str(node["id"]) for node in nodes],
+                             lambda node_id: fetch_compliance(node_id, days, limit))
+        for node, (data, error) in zip(nodes, fetched):
             node_id = str(node.get("id") or "")
             node_name = str(node.get("name") or node_id)
-            try:
-                data = fetch_compliance(node_id, days, limit)
-            except ControlPlaneError as error:
+            if error is not None:
+                if not isinstance(error, ControlPlaneError):
+                    raise error
                 failures.append({"node_id": node_id, "name": node_name, "error": str(error)})
                 continue
             if not isinstance(data, dict):

@@ -9,6 +9,7 @@
 import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { RpcClient, RpcClientError } from '../src/client.js';
@@ -19,8 +20,8 @@ import {
   type SdkQueryFactoryOptions,
   type SdkQueryLike,
 } from '../src/session-registry.js';
-import { wireSdkHandlers } from '../src/sdk-handlers.js';
-import { NOTIFICATIONS } from '../src/protocol.js';
+import { wireSdkHandlers, createAttachedNotify, MAX_NOTIFICATION_BACKLOG_BYTES } from '../src/sdk-handlers.js';
+import { NOTIFICATIONS, type QueryEventNotification } from '../src/protocol.js';
 
 interface Ctx {
   server: ManagerServer;
@@ -582,5 +583,104 @@ describe('sdk-handlers end-to-end', () => {
       const attachedCtx = await ctx!.handlers.waitForClientAttach('nobody-here', 30);
       expect(attachedCtx).toBeUndefined();
     });
+  });
+});
+
+/**
+ * createAttachedNotify 的 socket 背压/断链契约:
+ *   - 正常写:一帧 NDJSON;
+ *   - 写不进去:返回等 drain 的 promise,重放循环靠它限速;
+ *   - 实时积压超过 16 MiB:直接断链,客户端重连后从 replay buffer 续上;
+ *   - 等 drain 期间断链:promise 必须落地,重放循环不能永远挂着。
+ */
+class FakeNotifySocket extends EventEmitter {
+  destroyed = false;
+  writableLength = 0;
+  writeReturns = true;
+  chunks: string[] = [];
+
+  write(chunk: string): boolean {
+    this.chunks.push(chunk);
+    return this.writeReturns;
+  }
+
+  destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.emit('close');
+  }
+}
+
+function makeEventNotification(seq: number): QueryEventNotification {
+  return {
+    sessionId: 's1',
+    seq,
+    ts: '2026-01-01T00:00:00.000Z',
+    message: { type: 'result', subtype: 'success' },
+    executionPlanMode: null,
+  };
+}
+
+describe('createAttachedNotify socket backpressure', () => {
+  it('writes one NDJSON notification line per event', () => {
+    const socket = new FakeNotifySocket();
+    const notify = createAttachedNotify({ socket });
+    notify('event', makeEventNotification(1));
+    expect(socket.chunks).toHaveLength(1);
+    expect(socket.chunks[0].endsWith('\n')).toBe(true);
+    expect(JSON.parse(socket.chunks[0])).toMatchObject({
+      type: 'notification',
+      method: NOTIFICATIONS.QUERY_EVENT,
+      params: { sessionId: 's1', seq: 1 },
+    });
+  });
+
+  it('disconnects instead of buffering once the socket backlog passes 16 MiB', () => {
+    const socket = new FakeNotifySocket();
+    socket.writableLength = MAX_NOTIFICATION_BACKLOG_BYTES + 1;
+    const notify = createAttachedNotify({ socket });
+    notify('event', makeEventNotification(1));
+    expect(socket.destroyed).toBe(true);
+    expect(socket.chunks).toEqual([]);
+  });
+
+  it('returns a promise that settles on drain so an awaiting replay loop can pace itself', async () => {
+    const socket = new FakeNotifySocket();
+    socket.writeReturns = false;
+    const notify = createAttachedNotify({ socket });
+    const pending: unknown = notify('event', makeEventNotification(1));
+    expect(pending).toBeInstanceOf(Promise);
+    expect(socket.listenerCount('drain')).toBe(1);
+    // 连续积压时复用同一个 drain waiter,不会每帧挂一组监听器。
+    expect(notify('event', makeEventNotification(2))).toBe(pending);
+    expect(socket.listenerCount('drain')).toBe(1);
+
+    let settled = false;
+    void (pending as Promise<void>).then(() => {
+      settled = true;
+    });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    socket.emit('drain');
+    await Promise.resolve();
+    expect(settled).toBe(true);
+    expect(socket.listenerCount('drain')).toBe(0);
+  });
+
+  it('settles the drain wait when the socket closes mid-backpressure', async () => {
+    const socket = new FakeNotifySocket();
+    socket.writeReturns = false;
+    const notify = createAttachedNotify({ socket });
+    const pending = notify('event', makeEventNotification(1));
+    socket.destroy();
+    await expect(pending).resolves.toBeUndefined();
+  });
+
+  it('does not touch a destroyed socket', () => {
+    const socket = new FakeNotifySocket();
+    socket.destroyed = true;
+    const notify = createAttachedNotify({ socket });
+    notify('event', makeEventNotification(1));
+    expect(socket.chunks).toEqual([]);
   });
 });

@@ -184,6 +184,7 @@ CREATE TABLE IF NOT EXISTS team_attachments (
 	embedded BOOL NOT NULL DEFAULT 0, 
 	created_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
+	KEY idx_team_attachments_chat_message (chat_message_id), 
 	KEY idx_team_attachments_comment (comment_id), 
 	KEY idx_team_attachments_issue (issue_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -1084,6 +1085,8 @@ CREATE TABLE IF NOT EXISTS team_runs (
 	KEY idx_team_runs_goal (goal_id), 
 	KEY idx_team_runs_handoff (handoff_source_run_id), 
 	KEY idx_team_runs_issue (issue_id, created_at), 
+	KEY idx_team_runs_space_completed (space_id, completed_at), 
+	KEY idx_team_runs_space_created (space_id, created_at), 
 	KEY idx_team_runs_status (status, node_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 

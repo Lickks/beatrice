@@ -41,9 +41,11 @@ import {
   TEAM_METHODS,
   TeamHttpError,
   assertTeamPath,
-  teamDownloadBlob,
+  teamDownloadBlobLimited,
+  teamDownloadBlobToFile,
   teamRequest,
   teamUploadBlob,
+  teamUploadBlobFromFile,
   type TeamMethod,
 } from './teamHttp.js';
 
@@ -108,11 +110,16 @@ export async function uploadFolderAsBlob(spaceId: string, folderPath: string): P
     throw error;
   }
   try {
-    const data = packed.archivePath ? await fs.readFile(packed.archivePath) : EMPTY_ZIP;
+    if (packed.archivePath) {
+      return await teamUploadBlobFromFile(spaceId, packed.archivePath, {
+        filename: `${path.basename(folderPath) || 'folder'}.zip`,
+        contentType: 'application/zip',
+      });
+    }
     return await teamUploadBlob(spaceId, {
       filename: `${path.basename(folderPath) || 'folder'}.zip`,
       contentType: 'application/zip',
-      data,
+      data: EMPTY_ZIP,
     });
   } finally {
     await cleanupPackedFolderArchive(packed.archivePath);
@@ -227,11 +234,10 @@ export function registerTeamIpc(): void {
       const file = (fileRaw ?? {}) as { filePath?: string; filename?: string; contentType?: string; base64?: string };
       if (!spaceId) throw new TeamHttpError('spaceId required', 'invalid_params', 400);
       if (typeof file.filePath === 'string' && file.filePath) {
-        const data = await fs.readFile(file.filePath);
-        return await teamUploadBlob(spaceId, {
+        // 从文件流式上传：大文件不再整份 readFile 进内存。
+        return await teamUploadBlobFromFile(spaceId, file.filePath, {
           filename: file.filename || path.basename(file.filePath),
           contentType: file.contentType,
-          data,
         });
       }
       if (typeof file.base64 !== 'string') throw new TeamHttpError('file required', 'invalid_params', 400);
@@ -262,10 +268,9 @@ export function registerTeamIpc(): void {
     try {
       const blobId = typeof blobIdRaw === 'string' ? blobIdRaw : '';
       const filename = path.basename(typeof filenameRaw === 'string' && filenameRaw ? filenameRaw : blobId);
-      const data = await teamDownloadBlob(blobId);
       const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'beatrice-team-'));
       const target = path.join(dir, filename);
-      await fs.writeFile(target, data);
+      await teamDownloadBlobToFile(blobId, target);
       await shell.openPath(target);
       return { path: target };
     } catch (error) {
@@ -282,7 +287,7 @@ export function registerTeamIpc(): void {
       const options = { defaultPath: filename };
       const picked = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
       if (picked.canceled || !picked.filePath) return { canceled: true };
-      await fs.writeFile(picked.filePath, await teamDownloadBlob(blobId));
+      await teamDownloadBlobToFile(blobId, picked.filePath);
       return { canceled: false, path: picked.filePath };
     } catch (error) {
       rethrow(error);
@@ -292,8 +297,7 @@ export function registerTeamIpc(): void {
   ipcMain.handle('team:readBlob', async (event, blobIdRaw: unknown) => {
     assertTrustedAppRendererEvent(event);
     try {
-      const data = await teamDownloadBlob(typeof blobIdRaw === 'string' ? blobIdRaw : '');
-      if (data.byteLength > TEAM_PREVIEW_MAX_BYTES) throw new TeamHttpError('file too large to preview', 'team_preview_too_large', 413);
+      const data = await teamDownloadBlobLimited(typeof blobIdRaw === 'string' ? blobIdRaw : '', TEAM_PREVIEW_MAX_BYTES);
       return new Uint8Array(data);
     } catch (error) {
       rethrow(error);

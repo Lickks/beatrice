@@ -300,6 +300,8 @@ class UsageMeter:
         self._pending: set[str] = set()
         #: 已告警过的会话，同一个会话每轮重扫不再重复告警（进程内记忆，重启后再报一次）。
         self._warned: set[tuple[str, ...]] = set()
+        #: 本轮扫描是否改动了要落盘的状态；没改就不重写 checkpoint。
+        self._dirty = False
         self._last_full = 0.0
         #: 上一轮新入账了用量的账号——还有东西在烧额度，额度叫停只看它们（见 ``quota_stop``）。
         self.charged: list[Operator] = []
@@ -345,11 +347,19 @@ class UsageMeter:
         except FileNotFoundError:
             saved = {}
         self._bootstrap = not saved
+        self._dirty = False
         self._rollouts = {k: _RolloutState(**v) for k, v in saved.get("rollouts", {}).items()}
         offsets = saved.get("ledgers", {})
+        offsets_before = dict(offsets)
         groups: dict[tuple[str, str], list[MeteredRow]] = {}
         ledger_rows, done = take_claude_ledger(Path(self._ccmgr_dir(op)), root, offsets=offsets)
-        rows = [*(MeteredRow(**r) for r in saved.get("pending", [])), *ledger_rows, *self._codex_rows(op, root)]
+        codex_rows = self._codex_rows(op, root)
+        rows = [*(MeteredRow(**r) for r in saved.get("pending", [])), *ledger_rows, *codex_rows]
+        if ledger_rows or done or offsets != offsets_before:
+            self._dirty = True
+        # 读完的账本不再需要偏移；先落盘再删文件，删失败下一轮重读、按记录键去重。
+        for path in done:
+            offsets.pop(path.name, None)
         # 删除失败的账本会重读；同一笔只需在待入账队列里留一份。
         for row in {(r.engine, r.key): r for r in rows}.values():
             groups.setdefault((row.engine, row.engine_session_id), []).append(row)
@@ -360,7 +370,6 @@ class UsageMeter:
                 os.unlink(path)
             except OSError:
                 continue
-            offsets.pop(path.name, None)
 
         contexts = {(r.awb_session_id, r.engine, r.engine_session_id) for rows in groups.values()
                     for r in rows if r.awb_session_id}
@@ -410,6 +419,10 @@ class UsageMeter:
                 for r in rows if r.tokens or r.total_cost_usd
             )
         recorded, tokens = self._store.ingest_metered_calls(op, calls) if calls else (0, 0)
+        if calls:
+            # 这些记录从 pending 变成已入账（哪怕库按 key 去重、recorded=0），
+            # checkpoint 必须重写，否则重启后还会拿旧 pending 再导一遍。
+            self._dirty = True
         if tokens:
             self._record_quota(op, tokens)
             self.charged.append(op)
@@ -421,6 +434,10 @@ class UsageMeter:
         return {"recorded": recorded, "pending": sum(len(v) for v in keep.values())}
 
     def _checkpoint(self, path: Path, groups: dict, offsets: dict[str, int]) -> None:
+        # 没变化就不重写；但第一次仍要落一份空 checkpoint——没有它，下次启动会走 bootstrap
+        # 规则把「比回溯窗口旧」的 rollout 直接跳过，刚入账的用量就丢了。
+        if not self._dirty and path.exists():
+            return
         data = json.dumps({
             "pending": [asdict(r) for rows in groups.values() for r in rows],
             "rollouts": {k: asdict(v) for k, v in self._rollouts.items()},
@@ -443,6 +460,7 @@ class UsageMeter:
         finally:
             if os.path.exists(temp):
                 os.unlink(temp)
+        self._dirty = False
 
     def _record_quota(self, op: Operator, tokens: int) -> None:
         try:
@@ -453,8 +471,12 @@ class UsageMeter:
             pass
 
     def _codex_rows(self, op: Operator, root: Path) -> list[MeteredRow]:
+        from awb_node.session.codex_host import note_rollout_paths
+
         home = Path(self._codex_home(op))
         out: list[MeteredRow] = []
+        seen: set[str] = set()
+        paths: list[Path] = []
         for sub in ("sessions", "archived_sessions"):
             top = home / sub
             if not top.is_dir() or top.is_symlink() or not _inside(top, root):
@@ -463,7 +485,17 @@ class UsageMeter:
                 for name in filenames:
                     if not (name.startswith("rollout-") and name.endswith(".jsonl")):
                         continue
-                    out.extend(self._read_rollout(Path(dirpath) / name))
+                    path = Path(dirpath) / name
+                    seen.add(name)
+                    paths.append(path)
+                    out.extend(self._read_rollout(path))
+        # 回收（codex_host.rollout_path）查的是同一份目录布局：这次走完顺手登记，
+        # 它就不用再为每个空闲 thread 把两棵树走一遍。
+        note_rollout_paths(home, paths)
+        # 被删掉 / 回收的会话不再有文件：游标顺手清掉，checkpoint 才不会无限长。
+        for key in [k for k in self._rollouts if k not in seen]:
+            del self._rollouts[key]
+            self._dirty = True
         return out
 
     def _read_rollout(self, path: Path) -> list[MeteredRow]:
@@ -479,16 +511,24 @@ class UsageMeter:
         state = self._rollouts.get(key)
         if state is None:
             state = self._rollouts[key] = _RolloutState()
+            self._dirty = True
             if self._bootstrap and st.st_mtime < time.time() - BOOTSTRAP_LOOKBACK_SEC:
                 state.offset = st.st_size
         if st.st_size < state.offset:
             # 文件被截短 / 重写：从头再读，重复的靠确定性 id 去重。
             state.offset = 0
+            self._dirty = True
         if st.st_size == state.offset:
             return []
         got = _read_regular(path, state.offset, MAX_READ_BYTES)
         if got is None:
             return []
         lines, used = _complete_lines(got[0])
-        state.offset += used
-        return codex_rows_from_lines(_json_lines(lines), state)
+        if used:
+            state.offset += used
+            self._dirty = True
+        rows = codex_rows_from_lines(_json_lines(lines), state)
+        if rows:
+            # turn_context 也会改 state（当前模型 / turn→模型表），有记录就算变化。
+            self._dirty = True
+        return rows

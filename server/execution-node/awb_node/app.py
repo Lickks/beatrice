@@ -1406,6 +1406,26 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             return _transfer_error(error, user_id)
         return StreamingResponse(chunks, media_type="application/x-ndjson")
 
+    @app.get("/internal/admin/transfer/log")
+    def transfer_log(
+        request: Request,
+        date: str = Query(...),
+        rel: str = Query(...),
+        scope: str = Query(default=""),
+        user_id: str = Query(default=""),
+        authorization: str | None = Header(default=None),
+    ) -> Any:
+        """日志导出：一次一个文件，流式回传原始字节（不再整批 base64）。"""
+        _admin_auth(request, authorization)
+        try:
+            path, meta = node_ops.log_file_path(
+                {"date": date, "rel": rel, "scope": scope, "user_id": user_id}
+            )
+        except NodeOpsError as error:
+            return _transfer_error(error, user_id)
+        return FileResponse(path, media_type="application/octet-stream",
+                            headers={"X-Log-Bytes": str(meta["bytes"])})
+
     @app.post("/internal/admin/transfer/plan")
     async def transfer_plan(
         request: Request,

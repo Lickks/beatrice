@@ -330,7 +330,9 @@ class _Job:
     name: str
     interval: float
     fn: Callable[[], Any]
+    threaded: bool = False
     next_at: float = 0.0
+    running: bool = False
 
 
 class JobRunner:
@@ -338,21 +340,38 @@ class JobRunner:
         self._jobs: list[_Job] = []
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()
 
-    def add(self, name: str, interval: float, fn: Callable[[], Any]) -> None:
-        self._jobs.append(_Job(name, interval, fn, time.monotonic() + min(interval, 5.0)))
+    def add(self, name: str, interval: float, fn: Callable[[], Any], *, threaded: bool = False) -> None:
+        """``threaded=True`` 的任务单独开线程跑，不挡住同一轮里到点的排程 / sweep。"""
+        self._jobs.append(_Job(name, interval, fn, threaded, time.monotonic() + min(interval, 5.0)))
+
+    def _run_job(self, job: _Job) -> None:
+        try:
+            job.fn()
+        except Exception:  # noqa: BLE001 - 一个任务出错不能拖垮其它任务
+            log.exception("team job %s failed", job.name)
+        finally:
+            if job.threaded:
+                with self._lock:
+                    job.running = False
 
     def run_due(self, force: bool = False) -> None:
-        """跑一轮到点的任务（测试里 force=True 全跑一遍）。"""
+        """跑一轮到点的任务（测试里 force=True 全跑一遍，独立线程的任务也同步跑完好断言）。"""
         now = time.monotonic()
         for job in self._jobs:
             if not force and job.next_at > now:
                 continue
             job.next_at = now + job.interval
-            try:
-                job.fn()
-            except Exception:  # noqa: BLE001 - 一个任务出错不能拖垮其它任务
-                log.exception("team job %s failed", job.name)
+            if job.threaded and not force:
+                with self._lock:
+                    if job.running:
+                        continue
+                    job.running = True
+                threading.Thread(target=self._run_job, args=(job,), name=f"team-job-{job.name}",
+                                 daemon=True).start()
+            else:
+                self._run_job(job)
 
     def start(self) -> None:
         if self._thread is not None:

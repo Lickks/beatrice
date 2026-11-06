@@ -105,7 +105,7 @@ def _execution(work: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, result: A
         changed_files=lambda *a, **k: real(SimpleNamespace(settings=None), *a, **k),
         store=SimpleNamespace(bind_usage_session=lambda *a: None),
     )
-    monkeypatch.setattr(runner_mod, "MessageSink", lambda *a: SimpleNamespace(
+    monkeypatch.setattr(runner_mod, "MessageSink", lambda *a, **k: SimpleNamespace(
         close=lambda: None, session_id=None, work_dir=None, on_session=None))
 
     class Turn:
