@@ -10,6 +10,9 @@
  *   - refcount:最后一个实例卸载就停 timer,不留后台轮询。
  *   - visibility:页面隐藏时轮询没有观众,停掉;回到 visible 且数据已超过
  *     轮询窗口时立刻补一次,并把共享 timer 拉回正常节奏。
+ *   - 留住上一份:节点没查到(上游 429、网络错、RPC 抛错)时继续显示上一份订阅窗口,
+ *     悬浮卡按快照 updatedAt 提示数据已过几分钟;只有节点明确说没有订阅
+ *     (NO_SUBSCRIPTION_REASONS)才清掉。
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -31,6 +34,15 @@ export type AwbClaudeSubscriptionUsageState = {
 };
 
 const POLL_MS = 180_000;
+
+/** 节点明确说没有可显示的订阅窗口;其余原因(rate_limited、error、http_5xx…)都是一时查不到。 */
+const NO_SUBSCRIPTION_REASONS = new Set([
+  'gateway',
+  'unconfigured',
+  'missing_credentials',
+  'unauthorized',
+  'empty',
+]);
 
 function finiteNumber(v: unknown): number | null {
   if (typeof v === 'number' && Number.isFinite(v)) return v;
@@ -199,17 +211,23 @@ async function fetchOnce(): Promise<void> {
       const res = await api.rpc('claude_subscription_usage', force ? { force: true } : {});
       const raw = (res as { result?: unknown })?.result ?? res;
       const parsed = parseAwbClaudeSubscriptionUsage(raw);
-      shared.snapshot = parsed.snapshot;
-      shared.available = parsed.available;
+      const previous = shared.snapshot;
+      if (parsed.reason && !NO_SUBSCRIPTION_REASONS.has(parsed.reason) && previous) {
+        // 一时查不到:订阅窗口沿用上一份,个人额度是本地账本、照样取新的。
+        shared.snapshot = { ...previous, myQuota: parsed.snapshot?.myQuota ?? previous.myQuota };
+        shared.available = true;
+      } else {
+        shared.snapshot = parsed.snapshot;
+        shared.available = parsed.available;
+      }
       shared.reason = parsed.reason;
       shared.status = 'ready';
       lastFetchedAt = Date.now();
       notify();
     } catch (e) {
-      shared.snapshot = null;
-      shared.available = false;
       shared.reason = e instanceof Error ? e.message : 'error';
       shared.status = 'error';
+      if (!shared.snapshot) shared.available = false;
       notify();
     }
   })().finally(() => {

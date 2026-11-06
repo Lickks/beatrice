@@ -6,7 +6,8 @@
  *   2. 一轮 RPC singleflight:同帧双实例挂载只发一次 claude_subscription_usage;
  *   3. refcount 归零后 timer 停止、bridge 不再被读;
  *   4. hidden 停止轮询,visible 时若数据已过期立即补一次;
- *   5. 主动 refresh(force) 绕过 TTL。
+ *   5. 主动 refresh(force) 绕过 TTL;
+ *   6. 节点一时查不到(429 / RPC 抛错)沿用上一份,明确没有订阅才清掉。
  */
 
 import { act, renderHook } from '@testing-library/react';
@@ -180,4 +181,74 @@ describe('useAwbClaudeSubscriptionUsage polling discipline', () => {
     expect(rpc.mock.calls[1]).toEqual(['claude_subscription_usage', { force: true }]);
     hook.unmount();
   });
+
+  async function pollWith(next: unknown): Promise<void> {
+    rpc.mockImplementationOnce(async () => {
+      if (next instanceof Error) throw next;
+      return { result: next };
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3 * 60_000);
+    });
+  }
+
+  it('节点被上游限流时沿用上一份订阅窗口, 个人额度取新的', async () => {
+    const { useAwbClaudeSubscriptionUsage } = await import('../useAwbClaudeSubscriptionUsage');
+    const hook = renderHook(() => useAwbClaudeSubscriptionUsage(true));
+    await flush();
+    expect(hook.result.current.snapshot?.fiveHour?.utilization).toBe(40);
+
+    await pollWith({
+      available: false,
+      reason: 'rate_limited',
+      myQuota: { utilization: 12, resetsAt: 1_800_000_100, used: 12, limit: 100 },
+    });
+    expect(hook.result.current.available).toBe(true);
+    expect(hook.result.current.reason).toBe('rate_limited');
+    expect(hook.result.current.snapshot?.fiveHour?.utilization).toBe(40);
+    expect(hook.result.current.snapshot?.updatedAt).toBe(1_800_000_000_000);
+    expect(hook.result.current.snapshot?.myQuota?.used).toBe(12);
+
+    await pollWith(snapshot(55));
+    expect(hook.result.current.reason).toBeNull();
+    expect(hook.result.current.snapshot?.fiveHour?.utilization).toBe(55);
+    hook.unmount();
+  });
+
+  it('RPC 抛错时沿用上一份', async () => {
+    const { useAwbClaudeSubscriptionUsage } = await import('../useAwbClaudeSubscriptionUsage');
+    const hook = renderHook(() => useAwbClaudeSubscriptionUsage(true));
+    await flush();
+
+    await pollWith(new Error('fetch failed'));
+    expect(hook.result.current.status).toBe('error');
+    expect(hook.result.current.available).toBe(true);
+    expect(hook.result.current.snapshot?.fiveHour?.utilization).toBe(40);
+    hook.unmount();
+  });
+
+  it('从没拿到过数据时查不到照旧不显示', async () => {
+    rpc.mockImplementationOnce(async () => ({ result: { available: false, reason: 'rate_limited' } }));
+    const { useAwbClaudeSubscriptionUsage } = await import('../useAwbClaudeSubscriptionUsage');
+    const hook = renderHook(() => useAwbClaudeSubscriptionUsage(true));
+    await flush();
+    expect(hook.result.current.available).toBe(false);
+    expect(hook.result.current.snapshot).toBeNull();
+    hook.unmount();
+  });
+
+  it.each(['gateway', 'unauthorized', 'missing_credentials', 'empty'])(
+    '节点明确说没有订阅(%s)时清掉上一份',
+    async (reason) => {
+      const { useAwbClaudeSubscriptionUsage } = await import('../useAwbClaudeSubscriptionUsage');
+      const hook = renderHook(() => useAwbClaudeSubscriptionUsage(true));
+      await flush();
+      expect(hook.result.current.available).toBe(true);
+
+      await pollWith({ available: false, reason });
+      expect(hook.result.current.available).toBe(false);
+      expect(hook.result.current.snapshot).toBeNull();
+      hook.unmount();
+    },
+  );
 });
