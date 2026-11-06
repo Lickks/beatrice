@@ -70,17 +70,7 @@
     "queued": "排队中",
     "nodeBusy": "节点繁忙，排队中",
     "waiting": "等待工作目录",
-    "starting": "正在启动",
-    "thinking": "思考中",
-    "typing": "正在回复"
-  },
-  "tool": {
-    "command": "运行命令",
-    "reading": "读取文件",
-    "searching": "搜索代码",
-    "editing": "修改文件",
-    "web": "搜索网页",
-    "tool": "使用 {{name}}"
+    "starting": "正在启动"
   },
   "window": {
     "employeeSettings": "数字员工设置",

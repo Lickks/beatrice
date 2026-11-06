@@ -70,17 +70,7 @@
     "queued": "Queued",
     "nodeBusy": "Node busy, queued",
     "waiting": "Waiting for the working directory",
-    "starting": "Starting up",
-    "thinking": "Thinking",
-    "typing": "Writing a reply"
-  },
-  "tool": {
-    "command": "Running a command",
-    "reading": "Reading files",
-    "searching": "Searching code",
-    "editing": "Making edits",
-    "web": "Searching the web",
-    "tool": "Using {{name}}"
+    "starting": "Starting up"
   },
   "window": {
     "employeeSettings": "Employee settings",

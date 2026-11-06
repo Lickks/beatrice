@@ -179,13 +179,12 @@ describe('chat model', () => {
     expect(g.archived.map((c) => c.id)).toEqual(['c']);
   });
 
-  it('picks the running stage from status and the latest run message', () => {
-    expect(pickStage('queued', []).stage).toBe('queued');
-    expect(pickStage('deferred', []).stage).toBe('retrying');
-    expect(pickStage('dispatched', []).stage).toBe('starting');
-    const m = (type: string, tool: string | null = null) => ({ run_id: 'r', seq: 1, type, tool, call_id: null, content: null, input: null, output: null });
-    expect(pickStage('running', [m('tool_use', 'Bash'), m('tool_result')])).toEqual({ stage: 'thinking', tool: 'command', toolName: 'Bash' });
-    expect(pickStage('running', [m('text')]).stage).toBe('typing');
+  it('picks the running stage from the queue status and the engine status', () => {
+    expect(pickStage('queued', null)).toBe('queued');
+    expect(pickStage('deferred', null)).toBe('retrying');
+    expect(pickStage('waiting_local_directory', null)).toBe('waiting');
+    expect(pickStage('running', null)).toBe('starting');
+    expect(pickStage('running', 'Generating...')).toBe('agent');
   });
 });
 

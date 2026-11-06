@@ -70,17 +70,7 @@
     "queued": "キュー待ち",
     "nodeBusy": "ノード混雑、待機中",
     "waiting": "作業ディレクトリを待機中",
-    "starting": "起動中",
-    "thinking": "思考中",
-    "typing": "返信を作成中"
-  },
-  "tool": {
-    "command": "コマンドを実行中",
-    "reading": "ファイルを読み取り中",
-    "searching": "コードを検索中",
-    "editing": "ファイルを編集中",
-    "web": "ウェブを検索中",
-    "tool": "{{name}} を使用中"
+    "starting": "起動中"
   },
   "window": {
     "employeeSettings": "デジタル社員の設定",
