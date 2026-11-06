@@ -863,12 +863,17 @@ class WakeupService:
                 actor_id: str = "", handed_to: str | None = None, **extra: Any) -> None:
         if issue is None or _closed(session, issue):
             return
-        rules = [w for w in session.scalars(select(tm.TeamWakeup).where(
-            tm.TeamWakeup.issue_id == issue.id, tm.TeamWakeup.enabled.is_(True), tm.TeamWakeup.kind == "event",
-            tm.TeamWakeup.system_rule.is_(None))) if event_type in (w.event_types_json or [])]
-        if not rules:
-            return
-        source = session.get(tm.TeamRun, run_id) if run_id else None
+        # ``run.status`` is usually dirty when the bus handler runs from
+        # ``_set_status``.  Do not autoflush that row while merely looking up
+        # wakeup rules: the extra UPDATE can deadlock with the node poll
+        # transaction that is dispatching the same run.
+        with session.no_autoflush:
+            rules = [w for w in session.scalars(select(tm.TeamWakeup).where(
+                tm.TeamWakeup.issue_id == issue.id, tm.TeamWakeup.enabled.is_(True), tm.TeamWakeup.kind == "event",
+                tm.TeamWakeup.system_rule.is_(None))) if event_type in (w.event_types_json or [])]
+            if not rules:
+                return
+            source = session.get(tm.TeamRun, run_id) if run_id else None
         if employee_id is None and actor_type == ACTOR_EMPLOYEE:
             employee_id = actor_id or None
         payload = {"event_id": key, "event_type": event_type, "version": 1, "occurred_at": iso(),
