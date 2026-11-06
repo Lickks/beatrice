@@ -99,6 +99,7 @@ import {
   awbExtractArchive,
   awbCreateFile,
   awbCreateFolder,
+  awbAssertEntryFree,
   awbRenameEntry,
   awbDeleteEntry,
   awbStat,
@@ -1064,6 +1065,8 @@ export function registerFileBrowserIpc(): void {
         };
       }
       if (isAwbRemoteHostId(args.remoteHostId)) {
+        // 同 SSH：fs_write 写空串会把同名文件截断，先确认目标空着。
+        await awbAssertEntryFree(args.workdir, args.relPath);
         const stat = await awbCreateFile(args.workdir, args.relPath);
         return { ok: true as const, stat };
       }
@@ -1093,6 +1096,8 @@ export function registerFileBrowserIpc(): void {
         };
       }
       if (isAwbRemoteHostId(args.remoteHostId)) {
+        // 同 SSH：fs_mkdir 撞名静默成功，先确认目标空着。
+        await awbAssertEntryFree(args.workdir, args.relPath);
         const stat = await awbCreateFolder(args.workdir, args.relPath);
         return { ok: true as const, stat };
       }

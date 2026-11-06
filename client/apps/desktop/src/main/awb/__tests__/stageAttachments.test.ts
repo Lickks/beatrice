@@ -41,7 +41,12 @@ vi.mock('../fsBridge.js', () => ({
   AWB_UPLOAD_MAX_BYTES: 100 * 1024 * 1024,
   getAwbUploadMaxBytes,
   getAwbClientOrThrow,
-  parseAwbWorkdir: (w: string) => w.replace(/^awb:\/\//, '') || 'default',
+  parseAwbWorkdir: (w: string) => w.replace(/^awb:\/\//, '').split('/')[0] || 'default',
+  awbWorkdirScope: (w: string) => {
+    const rest = w.replace(/^awb:\/\//, '').replace(/\/+$/, '');
+    const parts = rest.split('/').filter(Boolean);
+    return { workspace: parts[0] || 'default', rel: parts.slice(1).join('/') };
+  },
 }));
 
 vi.mock('../folderZip.js', () => ({
@@ -233,6 +238,41 @@ describe('stageAwbLocalAttachments', () => {
     expect(image?.path).toBe(
       `/data/operators/bob/workspaces/beatrice/${relPath}`,
     );
+  });
+
+  it('keeps the worktree sub-path when rewriting attachment and @ paths', async () => {
+    resolveCindy.mockReturnValue({
+      absPath: 'C:\\Users\\marcus\\AppData\\Roaming\\BeatriceGlobal\\cindy-media\\blobs\\f7\\x.png',
+      mimeType: 'image/png',
+      hash: 'f'.repeat(64),
+    });
+    stat.mockResolvedValue(fileStat(7));
+
+    const workdir = 'awb://beatrice/.beatrice-worktrees/fix-login';
+    const result = await stageAsClaude(workdir, {
+      type: 'user',
+      content: [
+        {
+          type: 'image',
+          path: 'cindy-media://blobs/ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff.png',
+          mimeType: 'image/png',
+          originalName: 'shot.png',
+        },
+        { type: 'mention', kind: 'file', path: 'src/app.ts', name: 'app.ts' },
+      ],
+    });
+
+    // 上传仍以 worktree 会话为 workdir：awbRpcPath 在 fsBridge 内部补前缀。
+    expect(awbUploadSourceWithContext.mock.calls[0]![1]).toBe(workdir);
+    expect(streamedUploads()[0]!.relPath).toBe('uploads/shot.png');
+
+    if (typeof result === 'string' || typeof result.content === 'string') {
+      throw new Error('expected block message');
+    }
+    const blocks = result.content as Array<{ type: string; path?: string }>;
+    const root = '/data/operators/bob/workspaces/beatrice/.beatrice-worktrees/fix-login';
+    expect(blocks.find((b) => b.type === 'image')?.path).toBe(`${root}/uploads/shot.png`);
+    expect(blocks.find((b) => b.type === 'mention')?.path).toBe(`${root}/src/app.ts`);
   });
 
   it('materializes base64 paste into workspace', async () => {

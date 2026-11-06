@@ -59,6 +59,7 @@ import {
 } from './scheduledModelSelection.js';
 import { parseScheduledModelBaseline } from '../../shared/scheduledModelBaseline.js';
 import { recordTurnModelChange, type TurnModelIdentity } from './turnModelChange.js';
+import { resolveAtResourceScanTarget } from './atResourceScanTarget.js';
 import {
   acquireSendToSessionLock,
   sendToSessionLocks,
@@ -6917,15 +6918,16 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             forceRefresh?: boolean;
           };
 
-        // AWB workspaces are not local absolute paths (`awb://name`). Local
-        // palette-scanner would fail path.isAbsolute; route through fs_list BFS.
-        const workdirRaw = resourceParams?.workingDir ?? '';
-        const resourceServerWorkdir =
-          typeof workdirRaw === 'string' ? awbServerWorkdir(workdirRaw) : null;
-        if (resourceServerWorkdir) {
-          const { awbScanWorkspaceResources, invalidateAwbScanResultCache } = await import('../awb/fsBridge.js');
-          if (resourceParams.forceRefresh) invalidateAwbScanResultCache(resourceServerWorkdir);
-          const scanned = await awbScanWorkspaceResources(resourceServerWorkdir, resourceParams.cap, {
+        // `@` 资源扫描的路由判定见 atResourceScanTarget：`ssh://` 项目的文件在远端
+        // 主机上，必须先于 AWB 判断（awbServerWorkdir 会把 ssh:// 换算成 scratch）。
+        // AWB / scratch 工作区不是本机绝对路径（`awb://name`），本机 scanner 的
+        // path.isAbsolute 会失败，改走 Server 的 fs_list BFS。
+        const atScanTarget = resolveAtResourceScanTarget(resourceParams?.workingDir);
+        if (atScanTarget?.kind === 'ssh') {
+          const { invalidateAwbScanResultCache } = await import('../awb/fsBridge.js');
+          const { sshScanWorkspaceResources } = await import('../awb/sshFsBridge.js');
+          if (resourceParams.forceRefresh) invalidateAwbScanResultCache(atScanTarget.workdir);
+          const scanned = await sshScanWorkspaceResources(atScanTarget.workdir, resourceParams.cap, {
             query: resourceParams.query,
           });
           return {
@@ -6934,14 +6936,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             truncated: scanned.truncated,
           };
         }
-        // `ssh://host/dir` projects: the files live on the remote host, not in
-        // the Server scratch workspace Claude runs in. One remote `find`.
-        if (typeof workdirRaw === 'string' && workdirRaw.trim().startsWith('ssh://')) {
-          const { invalidateAwbScanResultCache } = await import('../awb/fsBridge.js');
-          const { sshScanWorkspaceResources } = await import('../awb/sshFsBridge.js');
-          const sshWorkdir = workdirRaw.trim();
-          if (resourceParams.forceRefresh) invalidateAwbScanResultCache(sshWorkdir);
-          const scanned = await sshScanWorkspaceResources(sshWorkdir, resourceParams.cap, {
+        if (atScanTarget?.kind === 'awb') {
+          const { awbScanWorkspaceResources, invalidateAwbScanResultCache } = await import('../awb/fsBridge.js');
+          if (resourceParams.forceRefresh) invalidateAwbScanResultCache(atScanTarget.workdir);
+          const scanned = await awbScanWorkspaceResources(atScanTarget.workdir, resourceParams.cap, {
             query: resourceParams.query,
           });
           return {

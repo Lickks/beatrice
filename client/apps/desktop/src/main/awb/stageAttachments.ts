@@ -34,7 +34,7 @@ import {
   getAwbUploadMaxBytes,
   getAwbClientOrThrow,
   isAwbNotFoundError,
-  parseAwbWorkdir,
+  awbWorkdirScope,
 } from './fsBridge.js';
 import {
   cleanupPackedFolderArchive,
@@ -50,8 +50,7 @@ const log = createLogger('awb/stage-attachments');
 export const AWB_STAGED_UPLOAD_DIR = 'uploads';
 
 /** Best-effort Server absolute workspace root (for @path mentions on remote Claude). */
-async function resolveAwbWorkspaceAbsRoot(workdir: string): Promise<string | null> {
-  const workspace = parseAwbWorkdir(workdir);
+async function resolveAwbWorkspaceAbsRoot(workspace: string): Promise<string | null> {
   try {
     const client = getAwbClientOrThrow();
     const got = await client.rpc<{ path?: string }>('workspace_get', { name: workspace });
@@ -66,8 +65,23 @@ async function resolveAwbWorkspaceAbsRoot(workdir: string): Promise<string | nul
   }
 }
 
-function toRemoteAgentPath(relPath: string, workspaceAbsRoot: string | null): string {
-  const rel = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+/**
+ * Caller-relative path → the absolute path the Server-side agent must use.
+ *
+ * Must carry the worktree sub-path (`awb://<ws>/.beatrice-worktrees/<name>`):
+ * Server fs_* paths are workspace-root relative, and the same relative path also
+ * exists in the main checkout. Without the prefix the agent opens/edits the main
+ * checkout while the bytes were staged inside the worktree (or not found at all).
+ */
+function toRemoteAgentPath(
+  relPath: string,
+  workspaceAbsRoot: string | null,
+  workspaceRel: string,
+): string {
+  const rel = [workspaceRel, relPath]
+    .map((p) => p.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, ''))
+    .filter(Boolean)
+    .join('/');
   if (!workspaceAbsRoot) return rel;
   const root = workspaceAbsRoot.replace(/\\/g, '/').replace(/\/+$/, '');
   return `${root}/${rel}`;
@@ -388,7 +402,9 @@ export async function stageAwbLocalAttachments(
   let changed = false;
   const out: unknown[] = [];
   // 批次开头 ensure 一次工作区，逐附件上传不再重复打 workspace_list。
-  const workspace = parseAwbWorkdir(workdir);
+  // worktree 会话的 workdir 带 `.beatrice-worktrees/<name>` 子路径：Server RPC 收
+  // 工作区根相对路径，上传由 awbRpcPath 补前缀；改写给 agent 的绝对路径同样要补。
+  const { workspace, rel: workspaceRel } = awbWorkdirScope(workdir);
   await awbEnsureWorkspaceNamed(workspace, { createIfMissing: false });
   // Resolve once per message: absolute Server path makes @"…" mentions robust
   // even if Claude cwd drifts from the workspace root.
@@ -398,7 +414,7 @@ export async function stageAwbLocalAttachments(
 
   const ensureWorkspaceAbsRoot = async (): Promise<string | null> => {
     if (workspaceAbsRoot !== undefined) return workspaceAbsRoot;
-    workspaceAbsRoot = await resolveAwbWorkspaceAbsRoot(workdir);
+    workspaceAbsRoot = await resolveAwbWorkspaceAbsRoot(workspace);
     return workspaceAbsRoot;
   };
 
@@ -429,7 +445,7 @@ export async function stageAwbLocalAttachments(
     // remote path when possible so Claude Read/@mention works reliably.
     if (pathStr && isWorkspaceRelativeAttachmentPath(pathStr) && !hasBase64) {
       const root = await ensureWorkspaceAbsRoot();
-      const remotePath = toRemoteAgentPath(pathStr, root);
+      const remotePath = toRemoteAgentPath(pathStr, root, workspaceRel);
       if (remotePath !== pathStr) {
         block.path = remotePath;
         changed = true;
@@ -491,7 +507,7 @@ export async function stageAwbLocalAttachments(
           );
         }
         const root = await ensureWorkspaceAbsRoot();
-        const remotePath = toRemoteAgentPath(relPath, root);
+        const remotePath = toRemoteAgentPath(relPath, root, workspaceRel);
         log.info('staged local directory into AWB workspace', {
           localPath: localPath.slice(0, 160),
           relPath,
@@ -562,7 +578,7 @@ export async function stageAwbLocalAttachments(
     }
 
     const root = await ensureWorkspaceAbsRoot();
-    const remotePath = toRemoteAgentPath(relPath, root);
+    const remotePath = toRemoteAgentPath(relPath, root, workspaceRel);
     log.info('staged local attachment into AWB workspace', {
       relPath,
       remotePath,

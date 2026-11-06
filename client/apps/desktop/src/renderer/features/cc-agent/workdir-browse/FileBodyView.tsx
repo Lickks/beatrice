@@ -232,6 +232,14 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   // markdown 静默自动保存调度器。writeToDisk 是 useCallback、身份随 deps 变,
   // 经 ref 间接引用让调度器实例可以整个生命周期只建一次。
   const writeToDiskRef = useRef<((opts?: { silent?: boolean; guardExternalChange?: boolean }) => Promise<boolean>) | null>(null);
+  /**
+   * 编辑器最新值。unmount 时 React 已把 editorRef 置空，静默 flush 只能靠这份
+   * 缓存；每次 onChange 同步维护（切文件时清掉）。
+   */
+  const latestEditorValueRef = useRef<string | null>(null);
+  /** unmount flush 用的最新标记：cleanup 闭包捕获的是首次 render 的值。 */
+  const isMarkdownRef = useRef(false);
+  const dirtyRef = useRef(false);
   const autosaveRef = useRef<MarkdownAutosaveHandle | null>(null);
   if (autosaveRef.current === null) {
     autosaveRef.current = createMarkdownAutosave({
@@ -315,6 +323,7 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
     // 触发自动进入编辑。
     setMenuPos(null);
     lastInitRelPathRef.current = null;
+    latestEditorValueRef.current = null;
   }, [relPath, autosave]);
 
   const isText = content.kind === 'text';
@@ -328,10 +337,20 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   const isMarkdown =
     relPath !== null && detectRenderable(relPath).kind === 'markdown';
   const alwaysEdit = canEdit;
+  // unmount cleanup 读的是渲染期的 ref —— 每次 render 同步一次。
+  isMarkdownRef.current = isMarkdown;
+  dirtyRef.current = dirty;
 
   useEffect(() => {
     return () => {
       autosave.cancel();
+      // markdown 是静默自动保存：离开文件视图（侧栏「新建」/ 插件 / 机器切换）时，
+      // debounce 窗口里最后那批输入还只在内存里，卸载后没人再写盘就等于静默丢掉
+      // —— 而 markdown 按设计不显示「未保存」角标，用户完全无从察觉。
+      // 有未保存改动才补写，避免拿旧缓存盖掉外部改动。
+      if (isMarkdownRef.current && dirtyRef.current) {
+        void writeToDiskRef.current?.({ silent: true, guardExternalChange: true });
+      }
     };
   }, [autosave]);
 
@@ -416,7 +435,7 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   }): Promise<boolean> => {
     if (!allowEdit) return true;
     if (!relPath) return true;
-    const editorValue = editorRef.current?.getValue();
+    const editorValue = editorRef.current?.getValue() ?? latestEditorValueRef.current;
     if (editorValue == null) return true;
     // textarea.value 按 HTML 规范会把行尾规范化成 LF,但磁盘原文在 Windows
     // 上常是 CRLF。两件事要分开处理:
@@ -1064,6 +1083,8 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
               onChange={
                 editMode
                   ? (val) => {
+                      // unmount flush 时 editorRef 已置空，先把原文缓存下来。
+                      latestEditorValueRef.current = val;
                       // val 来自 CodeMirror,行尾恒为 LF;基准的归一化在
                       // setBaseline 时一次性完成,这里每键只付一次原生比较。
                       const hasChange = val !== initialContentNormalizedRef.current;

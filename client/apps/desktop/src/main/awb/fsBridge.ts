@@ -468,6 +468,30 @@ export async function awbExtractArchive(
   return result;
 }
 
+/**
+ * 新建文件 / 文件夹前的存在性检查。
+ *
+ * Server 的 `fs_write` 是 `O_WRONLY|O_CREAT|O_TRUNC`（拿空串新建会把同名文件截成
+ * 0 字节），`fs_mkdir` 撞名静默成功 —— 两个都不会告诉用户名字被占了。本地走
+ * `fs.open(..., 'wx')`（存在即失败），SSH 侧有 `sshAssertEntryFree`；AWB 在这条
+ * 路径上要和它们对齐，宁可回一句「已存在」，也不要无声毁掉一个文件。
+ *
+ * 判据取父目录的一次 listing，而不是 stat 目标再猜错误码（与 SSH 侧同一理由：
+ * 目标不存在与连不上可能同码）。
+ */
+export async function awbAssertEntryFree(workdir: string, relPath: string): Promise<void> {
+  const rel = (relPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (!rel) throw new Error('a name is required');
+  const cut = rel.lastIndexOf('/');
+  const parent = cut < 0 ? '' : rel.slice(0, cut);
+  const name = cut < 0 ? rel : rel.slice(cut + 1);
+  // 传调用方相对路径：awbListDir 自己会按 workdir 的 worktree 子路径补前缀。
+  const entries = await awbListDir(workdir, parent);
+  if (entries.some((entry) => entry.name === name)) {
+    throw new Error(`"${name}" already exists`);
+  }
+}
+
 export async function awbCreateFile(
   workdir: string,
   relPath: string,
