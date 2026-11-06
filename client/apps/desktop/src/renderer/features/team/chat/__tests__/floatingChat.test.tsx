@@ -66,7 +66,7 @@ function serve(extra: Record<string, unknown> = {}) {
   const routes: Record<string, unknown> = {
     '/team/v1/spaces/s1/employees?include_archived=true': [emp, emp2],
     '/team/v1/spaces/s1/projects': [],
-    '/team/v1/spaces/s1/chats?status=all': [],
+    '/team/v1/spaces/s1/chats?status=active': [],
     '/team/v1/spaces/s1/chats/pending': [],
     '/team/v1/spaces/s1/chats/unread-count': { count: 0, by_chat: {} },
     '/team/v1/spaces/s1/statuses': [],
@@ -241,7 +241,7 @@ describe('floating chat panel', () => {
 
   it('接着上次在浮动面板里用的那段对话，没有就是新对话；新对话回到「新对话」后下次也是新对话', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1'), chat('c2')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1'), chat('c2')],
       '/team/v1/chats/c2/messages?limit=50': { messages: [], has_more: false, next_cursor: null },
       '/team/v1/chats/c2/pending': { run_id: null, status: null, queued: [] },
     });
@@ -257,7 +257,7 @@ describe('floating chat panel', () => {
 
   it('「在对话页打开」先收起面板：离开对话页后只剩浮钮，面板不会自己弹出', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c2')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c2')],
       '/team/v1/chats/c2/messages?limit=50': { messages: [], has_more: false, next_cursor: null },
       '/team/v1/chats/c2/pending': { run_id: null, status: null, queued: [] },
     });
@@ -272,7 +272,7 @@ describe('floating chat panel', () => {
   });
 
   it('记着的对话已经不在（删了 / 归档了）就开新对话', async () => {
-    serve({ '/team/v1/spaces/s1/chats?status=all': [chat('c1', { status: 'archived' })] });
+    serve({ '/team/v1/spaces/s1/chats?status=active': [chat('c1', { status: 'archived' })] });
     localStorage.setItem(LAST_CHAT, 'c1');
     renderAt('/team/s1/issues');
     fireEvent.click(fab()!);
@@ -291,7 +291,7 @@ describe('floating chat panel', () => {
   const twoChats = () => {
     api.post.mockResolvedValue({}); // 打开有未读的对话会标已读
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [
+      '/team/v1/spaces/s1/chats?status=active': [
         chat('c1', { updated_at: '2026-10-03T00:00:00Z', has_unread: true }),
         chat('c2', { updated_at: '2026-10-02T00:00:00Z' }),
         chat('c3', { status: 'archived' }),
@@ -408,7 +408,7 @@ describe('floating chat cold open', () => {
   it('浮钮出来就预取对话列表和员工，点开时已经在缓存里', async () => {
     serve();
     renderAt('/team/s1/issues');
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/chats?status=all'));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/chats?status=active'));
     expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/employees?include_archived=true');
   });
 
@@ -418,7 +418,7 @@ describe('floating chat cold open', () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     api.get.mockImplementation(async (path: string) => {
-      if (path.endsWith('/employees?include_archived=true') || path.endsWith('/chats?status=all')) await gate;
+      if (path.endsWith('/employees?include_archived=true') || path.endsWith('/chats?status=active')) await gate;
       return base(path);
     });
     renderAt('/team/s1/issues');

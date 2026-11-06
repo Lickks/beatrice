@@ -208,6 +208,84 @@ def codex_home_dir(personal_root: Path | str) -> Path:
     return root
 
 
+# ── rollout 文件索引（回收与记账共用） ──────────────────────────────────────
+#
+# 会话回收每个空闲 thread 都要问「它的 rollout 在哪」；记账扫描（usage_meter）
+# 每 10 秒本来就要走一遍同一份 sessions / archived_sessions 目录树。空 thread
+# 找不到文件，旧实现每次都把两棵树走一遍，正好落在回收最密集的空会话上。
+#
+# 这里维护一份 per-home 的文件索引：
+# - 记账扫描走完树后把结果登记进来（note_rollout_paths），回收直接查；
+# - 回收自己扫过的树也缓存 10 分钟；
+# - threadId 命中缓存后直接返回；找不到的负结果同样缓存 10 分钟；
+# - 正结果每次用前 stat，文件被归档挪走就重新查。
+_ROLLOUT_INDEX_TTL_SEC = 10 * 60.0
+_ROLLOUT_MISS_TTL_SEC = 10 * 60.0
+_rollout_lock = threading.Lock()
+_rollout_index: dict[str, tuple[float, list[Path]]] = {}
+_rollout_hits: dict[tuple[str, str], Path] = {}
+_rollout_misses: dict[tuple[str, str], float] = {}
+
+
+def note_rollout_paths(home: Path | str, paths: list[Path]) -> None:
+    """登记一次目录扫描的结果（usage_meter 的扫描结果直接给回收复用）。"""
+    key = str(home)
+    with _rollout_lock:
+        _rollout_index[key] = (time.monotonic(), list(paths))
+
+
+def _scan_rollout_paths(home: Path) -> list[Path]:
+    found: list[Path] = []
+    for sub in ("sessions", "archived_sessions"):
+        top = home / sub
+        if not top.is_dir() or top.is_symlink():
+            continue
+        for dirpath, _dirs, files in os.walk(top, followlinks=False):
+            for name in files:
+                if name.startswith("rollout-") and name.endswith(".jsonl"):
+                    found.append(Path(dirpath) / name)
+    return found
+
+
+def rollout_path_for(home: Path | str, thread_id: str) -> Path | None:
+    """``home`` 下这个 thread 的 rollout 文件；找不到的结果缓存 10 分钟。"""
+    if not thread_id:
+        return None
+    key = str(home)
+    suffix = f"-{thread_id}.jsonl"
+    slot = (key, thread_id)
+    now = time.monotonic()
+    with _rollout_lock:
+        hit = _rollout_hits.get(slot)
+        if hit is not None:
+            if hit.is_file():
+                return hit
+            _rollout_hits.pop(slot, None)
+        miss_until = _rollout_misses.get(slot)
+        if miss_until is not None and now < miss_until:
+            return None
+        cached = _rollout_index.get(key)
+        if cached is not None and now - cached[0] <= _ROLLOUT_INDEX_TTL_SEC:
+            paths = cached[1]
+        else:
+            paths = _scan_rollout_paths(Path(home))
+            _rollout_index[key] = (now, paths)
+        for path in paths:
+            if path.name.startswith("rollout-") and path.name.endswith(suffix):
+                _rollout_hits[slot] = path
+                _rollout_misses.pop(slot, None)
+                return path
+        _rollout_misses[slot] = now + _ROLLOUT_MISS_TTL_SEC
+        return None
+
+
+def _reset_rollout_cache_for_tests() -> None:
+    with _rollout_lock:
+        _rollout_index.clear()
+        _rollout_hits.clear()
+        _rollout_misses.clear()
+
+
 def _codex_enabled_override() -> bool:
     raw = os.environ.get("AWB_CODEX_ENABLED")
     if raw is None:
@@ -356,6 +434,11 @@ def scan_codex_refusal(text: str) -> dict[str, str] | None:
         frame = json.loads(text)
     except (ValueError, TypeError):
         return None
+    return scan_codex_refusal_frame(frame)
+
+
+def scan_codex_refusal_frame(frame: Any) -> dict[str, str] | None:
+    """已解析帧版本：桥每帧只 ``json.loads`` 一次，这里不再重复解析。"""
     if not isinstance(frame, dict):
         return None
     params = frame.get("params")
@@ -1317,21 +1400,16 @@ class CodexHost:
                 log.warning("codex bridge push failed operator=%s thread=%s: %s", operator_id, thread_id, e)
 
     def rollout_path(self, operator_id: str, thread_id: str) -> Path | None:
-        """这个 thread 的 rollout 文件（``sessions`` / ``archived_sessions`` 下按 threadId 结尾）。"""
+        """这个 thread 的 rollout 文件（``sessions`` / ``archived_sessions`` 下按 threadId 结尾）。
+
+        结果走模块级缓存（见 ``rollout_path_for``）：记账扫描遍历同一份目录布局时
+        会把文件清单登记进来，回收不用每轮重走两棵树；空 thread 的负结果也缓存
+        10 分钟。
+        """
         op = self._op_refs.get(operator_id)
         if op is None or not thread_id:
             return None
-        home = codex_home_dir(op.personal_root)
-        suffix = f"-{thread_id}.jsonl"
-        for sub in ("sessions", "archived_sessions"):
-            top = home / sub
-            if not top.is_dir() or top.is_symlink():
-                continue
-            for dirpath, _dirs, files in os.walk(top, followlinks=False):
-                for name in files:
-                    if name.startswith("rollout-") and name.endswith(suffix):
-                        return Path(dirpath) / name
-        return None
+        return rollout_path_for(codex_home_dir(op.personal_root), thread_id)
 
     def loaded_thread_states(
         self, operator: Operator | str, *, timeout: float = 3.0
@@ -1491,7 +1569,7 @@ class CodexHost:
         from websockets.asyncio.client import unix_connect
         from websockets.exceptions import ConnectionClosed
 
-        from awb_node.secret_filter import collect_secret_values, redact_json_line
+        from awb_node.secret_filter import collect_secret_values, redact_frame, redact_text
 
         await websocket.accept()
         # 冷启动 daemon 最长轮询十几秒，放到线程里，别卡住全节点共用的事件循环。
@@ -1560,13 +1638,7 @@ class CodexHost:
             except Exception:  # noqa: BLE001 —— 连接已断，codex 那边随会话一起收场
                 pass
 
-        def watch_approval(raw: str) -> None:
-            if '"method"' not in raw or not any(m in raw for m in _CODEX_APPROVAL_DENY):
-                return
-            try:
-                frame = json.loads(raw)
-            except (ValueError, TypeError):
-                return
+        def watch_approval_frame(frame: Any) -> None:
             if isinstance(frame, dict) and frame.get("method") in _CODEX_APPROVAL_DENY and "id" in frame:
                 key = json.dumps(frame["id"])
                 approval_timers[key] = asyncio.create_task(
@@ -1724,28 +1796,36 @@ class CodexHost:
             try:
                 async for raw in inner:
                     if isinstance(raw, (bytes, bytearray)):
-                        # 二进制帧原样转发——redact_json_line 只认文本 JSON,
+                        # 二进制帧原样转发——脱敏只认文本 JSON,
                         # 结构化脱敏用不上;codex 协议目前也不预期走二进制帧。
                         await websocket.send_bytes(bytes(raw))
                         continue
-                    if usage_context is not None:
-                        await asyncio.to_thread(usage_context.observe, json.loads(raw))
-                    if _TOKEN_REFRESH_METHOD in raw:
-                        try:
-                            frame = json.loads(raw)
-                        except (ValueError, TypeError):
-                            frame = None
-                        if isinstance(frame, dict) and frame.get("method") == _TOKEN_REFRESH_METHOD:
-                            refresh_ids.add(json.dumps(frame.get("id")))
-                            task = asyncio.create_task(answer_token_refresh(frame.get("id")))
-                            refresh_tasks.add(task)
-                            task.add_done_callback(refresh_tasks.discard)
-                            continue
-                    out = redact_json_line(raw, secrets)
+                    # 一帧只解析一次：usage 观测、脱敏、审批与拒答识别共用这个对象。
+                    frame: Any = None
+                    try:
+                        frame = json.loads(raw)
+                    except (ValueError, TypeError):
+                        pass
+                    if usage_context is not None and frame is not None:
+                        await asyncio.to_thread(usage_context.observe, frame)
+                    if (_TOKEN_REFRESH_METHOD in raw and isinstance(frame, dict)
+                            and frame.get("method") == _TOKEN_REFRESH_METHOD):
+                        refresh_ids.add(json.dumps(frame.get("id")))
+                        task = asyncio.create_task(answer_token_refresh(frame.get("id")))
+                        refresh_tasks.add(task)
+                        task.add_done_callback(refresh_tasks.discard)
+                        continue
+                    if frame is None:
+                        out = redact_text(raw, secrets)
+                        safe_frame = None
+                    else:
+                        out, safe_frame = redact_frame(frame, raw, secrets)
                     await websocket.send_text(out)
-                    watch_approval(raw)
+                    # 子串预判放前面：普通帧大多数连审批/拒答的字段都不含。
+                    if '"method"' in raw and any(m in raw for m in _CODEX_APPROVAL_DENY):
+                        watch_approval_frame(safe_frame)
                     if on_refusal is not None:
-                        hit = scan_codex_refusal(out)
+                        hit = scan_codex_refusal_frame(safe_frame)
                         if hit is not None:
                             log.info(
                                 "codex compliance refusal operator=%s session=%s category=%s",

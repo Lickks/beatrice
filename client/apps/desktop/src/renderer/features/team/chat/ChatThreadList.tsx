@@ -21,8 +21,10 @@ import {
   Plus,
   Square,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Virtuoso } from 'react-virtuoso';
 
 import { Button } from '@/components/ui/button';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
@@ -38,6 +40,9 @@ import { useTeamSpaceId } from '../nav';
 import { ActorFace } from '../avatar/ActorAvatar';
 import { ENGINE_LABEL, type TeamEmployee } from '../employees/types';
 import { OptionsPicker } from '../issues/pickers';
+import { EMPTY_VIRTUOSO_COMPONENTS, VIRTUOSO_SEED_COUNT, VirtuosoSeed } from '../issues/virtual';
+import { teamQueryClient } from '../query/client';
+import { chatArchivedListOptions } from '../query/queries';
 import { ChatActionsMenu, RenameInput } from './ChatMenu';
 import { chatApi, formatChatTime, groupChats, MAX_PINNED_EMPLOYEES, toPreview, type ChatPinnedEmployee, type TeamChat } from './model';
 import { usableEmployees } from './useChatData';
@@ -332,6 +337,7 @@ export function ChatThreadList({
   windowInset?: boolean;
 }) {
   const { t, i18n } = useTranslation('teamChat');
+  const spaceId = useTeamSpaceId();
   const [view, setView] = useState<'history' | 'archived'>('history');
   const [renaming, setRenaming] = useState<string | null>(null);
   /** 正在行内确认「停止这次运行？」的对话 */
@@ -340,14 +346,20 @@ export function ChatThreadList({
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const groups = groupChats(chats);
+  // 归档列表不跟主列表一起拉：只有点开「已归档」时才请求一次
+  const archivedQuery = useQuery({ ...chatArchivedListOptions(spaceId), enabled: view === 'archived' }, teamQueryClient);
+  const archivedChats = archivedQuery.data ?? [];
+  const archivedLoaded = archivedQuery.isSuccess;
+  const shownChats = view === 'archived' ? archivedChats : chats;
   // 右键弹的是「…」那份菜单：整张列表一份，记住右键的是哪条
   const ctx = useContextMenu();
   const [menuId, setMenuId] = useState<string | null>(null);
-  const menuChat = menuId ? chats.find((c) => c.id === menuId) : undefined;
+  const menuChat = menuId ? shownChats.find((c) => c.id === menuId) : undefined;
 
   useEffect(() => {
-    if (view === 'archived' && groups.archived.length === 0) setView('history');
-  }, [view, groups.archived.length]);
+    // 取回来确实是空的才退回主列表；请求还没回来时停在归档视图（否则刚点开就被弹回去）
+    if (view === 'archived' && archivedLoaded && archivedChats.length === 0) setView('history');
+  }, [view, archivedLoaded, archivedChats.length]);
 
   const run = async (fn: () => Promise<unknown>) => {
     try {
@@ -536,6 +548,20 @@ export function ChatThreadList({
   };
 
   const header = (label: string) => <div className="px-2 pb-1 pt-3 text-xs text-[var(--text-tertiary)]">{label}</div>;
+  // 列表行 + 组标题拍平成 Virtuoso 的数据源；几百条对话只挂视野里的那几行
+  type Entry = { key: string; kind: 'header'; label: string } | { key: string; kind: 'chat'; chat: TeamChat };
+  const entries = useMemo<Entry[]>(() => {
+    if (view === 'archived') return archivedChats.map((chat) => ({ key: `chat:${chat.id}`, kind: 'chat' as const, chat }));
+    return [
+      ...(groups.pinned.length ? [{ key: 'header:pinned', kind: 'header' as const, label: t('list.pinnedGroup') }] : []),
+      ...groups.pinned.map((chat) => ({ key: `chat:${chat.id}`, kind: 'chat' as const, chat })),
+      ...(groups.recent.length ? [{ key: 'header:recent', kind: 'header' as const, label: t('list.recent') }] : []),
+      ...groups.recent.map((chat) => ({ key: `chat:${chat.id}`, kind: 'chat' as const, chat })),
+    ];
+  }, [view, archivedChats, groups.pinned, groups.recent, t]);
+  // 滚动容器放到 state：Virtuoso 的 customScrollParent 要等它挂上；第一帧先用真实行当种子，不闪空
+  const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
+  const renderEntry = (_index: number, entry: Entry) => (entry.kind === 'header' ? header(entry.label) : row(entry.chat));
 
   return (
     <div className="flex h-full min-h-0 flex-col" aria-label={t('list.title')}>
@@ -547,7 +573,7 @@ export function ChatThreadList({
             style={WINDOW_NO_DRAG_STYLE}
             onClick={() => setView('history')}
           >
-            <ArrowLeft size={14} /> {t('list.archived')} <span className="text-[var(--text-tertiary)]">{groups.archived.length}</span>
+            <ArrowLeft size={14} /> {t('list.archived')} {archivedLoaded && <span className="text-[var(--text-tertiary)]">{archivedChats.length}</span>}
           </button>
         ) : (
           <>
@@ -559,25 +585,29 @@ export function ChatThreadList({
         )}
       </div>
       {view === 'history' && <QuickEmployeeBar employees={employees} onStart={onNew} />}
-      <div className={cn(LIST_PANE_SCROLL, 'pb-2')}>
-        {view === 'archived' ? (
-          groups.archived.map(row)
+      <div ref={setListEl} className={cn(LIST_PANE_SCROLL, 'pb-2')}>
+        {listEl ? (
+          <Virtuoso
+            customScrollParent={listEl}
+            data={entries}
+            computeItemKey={(_index, entry) => entry.key}
+            initialItemCount={Math.min(entries.length, VIRTUOSO_SEED_COUNT)}
+            defaultItemHeight={56}
+            increaseViewportBy={{ top: 400, bottom: 400 }}
+            components={EMPTY_VIRTUOSO_COMPONENTS}
+            itemContent={renderEntry}
+          />
         ) : (
-          <>
-            {groups.pinned.length > 0 && header(t('list.pinnedGroup'))}
-            {groups.pinned.map(row)}
-            {groups.recent.length > 0 && header(t('list.recent'))}
-            {groups.recent.map(row)}
-            {/* 空着只写一行灰字；没有员工的说明和去创建的入口只在主区和「+」里 */}
-            {chats.length === 0 && (
-              <p className="px-2 py-4 text-xs text-[var(--text-tertiary)]" data-chat-list-empty>
-                {t('list.empty')}
-              </p>
-            )}
-          </>
+          <VirtuosoSeed data={entries} itemContent={renderEntry} computeItemKey={(_index, entry) => entry.key} estimatedItemHeight={56} />
+        )}
+        {/* 空着只写一行灰字；没有员工的说明和去创建的入口只在主区和「+」里 */}
+        {view === 'history' && chats.length === 0 && (
+          <p className="px-2 py-4 text-xs text-[var(--text-tertiary)]" data-chat-list-empty>
+            {t('list.empty')}
+          </p>
         )}
       </div>
-      {view === 'history' && groups.archived.length > 0 && (
+      {view === 'history' && (!archivedLoaded || archivedChats.length > 0) && (
         <button
           type="button"
           className="flex h-9 shrink-0 items-center gap-2 border-t border-[var(--border-default)] px-4 text-xs hover:bg-[var(--surface-hover)]"
@@ -585,7 +615,7 @@ export function ChatThreadList({
         >
           <Archive size={14} />
           <span className="min-w-0 flex-1 truncate text-left font-medium">{t('list.archived')}</span>
-          <span className="text-[var(--text-tertiary)]">{groups.archived.length}</span>
+          {archivedLoaded && <span className="text-[var(--text-tertiary)]">{archivedChats.length}</span>}
         </button>
       )}
       {menuChat && (

@@ -9,6 +9,8 @@ import re
 import subprocess
 import shutil
 import stat
+import tempfile
+import threading
 import time
 import uuid
 import zipfile
@@ -763,18 +765,24 @@ def _fd_bin() -> str:
 
 
 def _fd_command(
-    target: Path,
+    targets: list[Path],
     *,
-    kind: str,
     max_depth: int,
     hidden: bool,
     extra_excludes: tuple[str, ...] = (),
 ) -> list[str]:
-    """argv for one `fd` walk rooted at ``target``. ``kind`` is ``"d"`` or ``"f"``."""
+    """argv for one `fd` walk over ``targets``.
+
+    ``--type f --type d`` in a single invocation: the entry kind is recovered
+    with one lstat per printed path instead of spawning a separate `fd` for
+    files and for directories.
+    """
     argv = [
         _fd_bin(),
         "--type",
-        kind,
+        "f",
+        "--type",
+        "d",
         "--no-ignore",  # workspace tree shows gitignored content too, like fs_list
         "--max-depth",
         str(max_depth),
@@ -786,32 +794,95 @@ def _fd_command(
         argv += ["--exclude", name]
     for name in extra_excludes:
         argv += ["--exclude", name]
-    argv += [".", str(target)]
+    argv += [".", *(str(target) for target in targets)]
     return argv
 
 
-def _fd_run(argv: list[str], *, cwd: Path, uid: int | None, gid: int | None) -> list[str]:
-    """Run one `fd` invocation, return non-empty NUL-separated stdout entries."""
-    try:
-        proc = subprocess.run(
-            argv,
-            cwd=str(cwd),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            preexec_fn=drop_privileges_preexec(uid, gid),
-            timeout=FS_GREP_TIMEOUT_SECONDS,
-        )
-    except FileNotFoundError as e:
-        raise FsError("fd not installed on this node", "fs_tree_unavailable") from e
-    except subprocess.TimeoutExpired:
-        return []
-    if proc.returncode not in (0, 1):
-        raise FsError(
-            proc.stderr.decode("utf-8", "replace").strip() or "fd failed",
-            "fs_tree_failed",
-        )
-    raw = proc.stdout.decode("utf-8", "replace")
-    return [p for p in raw.split("\0") if p]
+def _fd_paths(
+    argv: list[str],
+    *,
+    cwd: Path,
+    uid: int | None,
+    gid: int | None,
+    limit: int,
+) -> tuple[list[str], bool, bool]:
+    """Run one `fd`, streaming NUL-separated paths.
+
+    Returns ``(paths, truncated, timed_out)``. The process is killed as soon as
+    the caller's item budget is reached (no point walking a huge tree we will
+    truncate anyway) and on the overall timeout; in both cases the paths read
+    so far are returned, with ``truncated`` set. stderr goes to a temp file so
+    a chatty `fd` cannot deadlock on an unread pipe.
+    """
+    with tempfile.TemporaryFile() as err_file:
+        try:
+            proc = subprocess.Popen(
+                argv,
+                cwd=str(cwd),
+                stdout=subprocess.PIPE,
+                stderr=err_file,
+                preexec_fn=drop_privileges_preexec(uid, gid),
+            )
+        except FileNotFoundError as e:
+            raise FsError("fd not installed on this node", "fs_tree_unavailable") from e
+        except OSError as e:
+            raise FsError(f"could not start fd: {e}", "fs_tree_failed") from e
+
+        assert proc.stdout is not None
+        paths: list[str] = []
+        truncated = False
+        timed_out = threading.Event()
+
+        def _kill() -> None:
+            timed_out.set()
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+        timer = threading.Timer(FS_GREP_TIMEOUT_SECONDS, _kill)
+        timer.daemon = True
+        timer.start()
+        buffer = b""
+        try:
+            while True:
+                chunk = proc.stdout.read(65536)
+                if not chunk:
+                    break
+                parts = (buffer + chunk).split(b"\0")
+                buffer = parts.pop()
+                for raw in parts:
+                    if not raw:
+                        continue
+                    paths.append(raw.decode("utf-8", "replace"))
+                    if len(paths) >= limit:
+                        truncated = True
+                        proc.kill()
+                        break
+                if truncated:
+                    break
+            if not truncated and buffer:
+                paths.append(buffer.decode("utf-8", "replace"))
+                if len(paths) >= limit:
+                    truncated = True
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                proc.kill()
+            try:
+                proc.wait(timeout=FS_GREP_TIMEOUT_SECONDS)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+            err = _read_tail_file(err_file)
+        if timed_out.is_set():
+            truncated = True
+        if not truncated and proc.returncode not in (0, 1, -9):
+            raise FsError(
+                err.decode("utf-8", "replace").strip() or "fd failed",
+                "fs_tree_failed",
+            )
+        return paths, truncated, timed_out.is_set()
 
 
 def fs_tree(
@@ -857,24 +928,38 @@ def fs_tree(
 
     base = start.resolve()
     start_rel = (rel or "").replace("\\", "/").strip("/")
-    base_prefix = str(base).rstrip("/") + "/"
+    # Normalize to posix for prefix comparisons: `fd` prints native separators on
+    # Windows, and relPath is always posix.
+    base_prefix = base.as_posix().rstrip("/") + "/"
     # `fd` never follows symlinks (no --follow, and --type f/d skips links), so
     # every path it prints sits physically under `base`: relPath and the state
     # check are plain string prefixes. A per-entry realpath cost ~2.5s on a
     # 9k-entry workspace while `fd` itself took 27ms.
     state_prefix = (
-        str(operator_state_dir(personal_root)).rstrip("/") + "/" if personal_root is not None else None
+        operator_state_dir(personal_root).as_posix().rstrip("/") + "/"
+        if personal_root is not None
+        else None
     )
 
     _TYPE_NAMES = {"d": "dir", "f": "file"}
 
-    def _to_items(kind: str, paths: list[str]) -> list[dict[str, str]]:
+    def _to_items(paths: list[str]) -> list[dict[str, str]]:
         out: list[dict[str, str]] = []
         for p in paths:
-            p = p.rstrip("/")
+            p = p.replace("\\", "/").rstrip("/")
             if not p.startswith(base_prefix):
                 continue
             if state_prefix is not None and (p + "/").startswith(state_prefix):
+                continue
+            try:
+                mode = os.lstat(p).st_mode
+            except OSError:
+                continue
+            if stat.S_ISDIR(mode):
+                kind = "dir"
+            elif stat.S_ISREG(mode):
+                kind = "file"
+            else:
                 continue
             child_rel = p[len(base_prefix):]
             name = child_rel.rsplit("/", 1)[-1]
@@ -883,11 +968,21 @@ def fs_tree(
         return out
 
     items: list[dict[str, str]] = []
-    items += _to_items("d", _fd_run(_fd_command(base, kind="d", max_depth=depth_limit, hidden=False), cwd=base, uid=uid, gid=gid))
-    items += _to_items("f", _fd_run(_fd_command(base, kind="f", max_depth=depth_limit, hidden=False), cwd=base, uid=uid, gid=gid))
+    truncated = False
+    main_paths, main_truncated, _ = _fd_paths(
+        _fd_command([base], max_depth=depth_limit, hidden=False),
+        cwd=base,
+        uid=uid,
+        gid=gid,
+        limit=max_items,
+    )
+    truncated = truncated or main_truncated
+    items += _to_items(main_paths)
 
     # Visible dot dirs (.claude/.codex/.agents) are walked separately with
-    # --hidden, scoped to their own subtree so the main walk stays clean.
+    # --hidden, scoped to their own subtree so the main walk stays clean. All
+    # three go into ONE fd invocation (multiple search paths) instead of six.
+    dot_targets: list[Path] = []
     for dot_name in sorted(FS_TREE_VISIBLE_DOT_DIRS):
         dot_dir = base / dot_name
         try:
@@ -900,24 +995,24 @@ def fs_tree(
             continue
         items.append({"type": "dir", "name": dot_name, "relPath": f"{start_rel}/{dot_name}" if start_rel else dot_name})
         sub_depth = depth_limit - 1
-        if sub_depth <= 0 or linked:
-            continue
-        for kind in ("d", "f"):
-            items += _to_items(
-                kind,
-                _fd_run(
-                    _fd_command(dot_dir, kind=kind, max_depth=sub_depth, hidden=True),
-                    cwd=dot_dir,
-                    uid=uid,
-                    gid=gid,
-                ),
-            )
+        if sub_depth > 0 and not linked:
+            dot_targets.append(dot_dir)
+    if dot_targets:
+        dot_paths, dot_truncated, _ = _fd_paths(
+            _fd_command(dot_targets, max_depth=depth_limit - 1, hidden=True),
+            cwd=base,
+            uid=uid,
+            gid=gid,
+            limit=max_items,
+        )
+        truncated = truncated or dot_truncated
+        items += _to_items(dot_paths)
 
     # Shallowest-first so truncation drops deep entries before top-level ones —
     # matches the old level-by-level BFS's truncation order.
     items.sort(key=lambda it: (it["relPath"].count("/"), it["relPath"]))
-    truncated = len(items) > max_items
-    if truncated:
+    if len(items) > max_items:
+        truncated = True
         items = items[:max_items]
     budget = max(0, min(int(max_bytes or FS_TREE_MAX_BYTES), FS_TREE_MAX_BYTES))
     used = 0
@@ -978,6 +1073,17 @@ def _rg_command(pattern: str, target: Path, *, case_sensitive: bool) -> list[str
     return argv
 
 
+def _read_tail_file(fh: Any, limit: int = 64 * 1024) -> bytes:
+    """临时文件里的 stderr：只取最后 ``limit`` 字节（错误行通常在尾部）。"""
+    try:
+        fh.seek(0, os.SEEK_END)
+        size = fh.tell()
+        fh.seek(max(0, size - limit))
+        return fh.read()
+    except (OSError, ValueError):
+        return b""
+
+
 def fs_grep(
     root: Path,
     *,
@@ -1016,50 +1122,69 @@ def fs_grep(
     matches: list[dict[str, Any]] = []
     truncated = False
 
-    try:
-        proc = subprocess.Popen(
-            _rg_command(pattern, base, case_sensitive=case_sensitive),
-            cwd=str(base),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            preexec_fn=drop_privileges_preexec(uid, gid),
-        )
-    except FileNotFoundError as e:
-        raise FsError("ripgrep not installed on this node", "fs_grep_unavailable") from e
-    except OSError as e:
-        raise FsError(f"could not start ripgrep: {e}", "fs_grep_failed") from e
-
-    assert proc.stdout is not None
-    completed = False
-    try:
-        for raw in proc.stdout:
-            try:
-                evt = json.loads(raw)
-            except ValueError:
-                continue
-            kind = evt.get("type")
-            if kind == "summary":
-                completed = True
-                continue
-            if kind != "match":
-                continue
-            hit = _rg_match_to_payload(evt.get("data") or {}, base, start_rel)
-            if hit is None:
-                continue
-            matches.append(hit)
-            if len(matches) >= limit:
-                truncated = True
-                break
-    finally:
-        if proc.poll() is None:
-            proc.kill()
+    # stderr 落临时文件：rg 在遍历中报权限错误时可能写很多，留在管道里不读会
+    # 和 stdout 互锁（子进程写满 stderr 缓冲后不再产出 stdout，父进程还在等 stdout）。
+    with tempfile.TemporaryFile() as err_file:
         try:
-            _, err = proc.communicate(timeout=FS_GREP_TIMEOUT_SECONDS)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            _, err = proc.communicate()
+            proc = subprocess.Popen(
+                _rg_command(pattern, base, case_sensitive=case_sensitive),
+                cwd=str(base),
+                stdout=subprocess.PIPE,
+                stderr=err_file,
+                preexec_fn=drop_privileges_preexec(uid, gid),
+            )
+        except FileNotFoundError as e:
+            raise FsError("ripgrep not installed on this node", "fs_grep_unavailable") from e
+        except OSError as e:
+            raise FsError(f"could not start ripgrep: {e}", "fs_grep_failed") from e
+
+        assert proc.stdout is not None
+        completed = False
+        timed_out = threading.Event()
+
+        def _kill() -> None:
+            timed_out.set()
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+        # 真正的总时限：到点直接杀进程，stdout 迭代自然结束（不用在读取循环里
+        # 反复看 deadline，这里也没有逐行超时检查）。
+        timer = threading.Timer(FS_GREP_TIMEOUT_SECONDS, _kill)
+        timer.daemon = True
+        timer.start()
+        try:
+            for raw in proc.stdout:
+                try:
+                    evt = json.loads(raw)
+                except ValueError:
+                    continue
+                kind = evt.get("type")
+                if kind == "summary":
+                    completed = True
+                    continue
+                if kind != "match":
+                    continue
+                hit = _rg_match_to_payload(evt.get("data") or {}, base, start_rel)
+                if hit is None:
+                    continue
+                matches.append(hit)
+                if len(matches) >= limit:
+                    truncated = True
+                    break
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                proc.kill()
+            try:
+                proc.wait(timeout=FS_GREP_TIMEOUT_SECONDS)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+            err = _read_tail_file(err_file)
+        if timed_out.is_set():
             truncated = True
-            err = b""
     # rg exits 2 for any error, including a single unreadable file in an
     # otherwise fine walk — a workspace with one root-owned file must not fail
     # every search. The final `summary` event is the honest signal that the
@@ -1591,7 +1716,9 @@ def ensure_claude_skill_dirs(
 
 
 _PACKAGE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,199}$")
-_MAX_PACKAGE_BYTES = 20 * 1024 * 1024
+_MAX_PACKAGE_BYTES = 200 * 1024 * 1024
+#: 对外暴露同一上限（节点 RPC 按路径安装时先判大小）。
+MAX_PACKAGE_BYTES = _MAX_PACKAGE_BYTES
 _MAX_PACKAGE_UNCOMPRESSED = 80 * 1024 * 1024
 _MAX_PACKAGE_ENTRIES = 2_000
 # Claude Code writes its own state under $CLAUDE_CONFIG_DIR/plugins, which is a

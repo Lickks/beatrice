@@ -42,9 +42,32 @@ function hasGlobalMarkdownDefinitions(markdown: string): boolean {
   return /^ {0,3}\[(?:\\[^\r\n]|[^\]\\\r\n])+\]:/m.test(markdown);
 }
 
-function hasMultipleHeadings(markdown: string): boolean {
+/**
+ * 标题的 slug 近似键。rehype-slug 用 github-slugger 对**渲染后的标题文本**做
+ * slug,这里对原文去掉行内语法 / HTML 后只保留字母数字——比真实 slug 更粗,
+ * 因此「键相同」是「slug 可能相同」的保守超集:漏判会导致重复 id,过判只会
+ * 少做一次分块优化。
+ */
+function headingSlugKey(raw: string): string {
+  return raw
+    .replace(/<[^>]*>/g, '')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/`+/g, '')
+    .replace(/[*_~]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+/**
+ * 多个标题本身不阻止分块,只有**标题 slug 会撞车**时才必须整篇解析:
+ * rehype-slug 的去重状态是每次 transform 重置的,分片后各自算 id 会让
+ * 「# Same / # same」「# foo / # foo!」这类标题产生重复的 DOM id,文档内锚点
+ * 互相抢跳转。此时退回单块(正确性优先),其它多标题长回复照常按标题/空行分块。
+ */
+function hasCollidingHeadingSlugs(markdown: string): boolean {
   const lines = markdown.split(/\r?\n/);
-  let headingCount = 0;
+  const seen = new Set<string>();
   let fence: FenceState | null = null;
 
   for (let index = 0; index < lines.length; index++) {
@@ -63,12 +86,26 @@ function hasMultipleHeadings(markdown: string): boolean {
     }
     if (fence) continue;
 
-    const isAtx = /^ {0,3}#{1,6}(?:[\t ]+|$)/.test(line);
-    const isSetext =
+    let headingText: string | null = null;
+    const atx = /^ {0,3}#{1,6}(?:[\t ]+(.*))?$/.exec(line);
+    if (atx) {
+      // ATX 标题:去掉可选的收尾 `###` 序列。
+      headingText = (atx[1] ?? '').replace(/[\t ]+#+[\t ]*$/, '');
+    } else if (
       line.trim().length > 0 &&
       index + 1 < lines.length &&
-      /^ {0,3}(?:=+|-+)[\t ]*$/.test(lines[index + 1]);
-    if ((isAtx || isSetext) && ++headingCount > 1) return true;
+      /^ {0,3}(?:=+|-+)[\t ]*$/.test(lines[index + 1])
+    ) {
+      // Setext 标题:正文在上一行,下划线行不再参与后续判定。
+      headingText = line;
+      index += 1;
+    }
+    if (headingText === null) continue;
+
+    const key = headingSlugKey(headingText);
+    if (key.length === 0) continue;
+    if (seen.has(key)) return true;
+    seen.add(key);
   }
   return false;
 }
@@ -82,7 +119,7 @@ function hasPotentialHtmlBlock(markdown: string): boolean {
 function needsWholeDocumentContext(markdown: string): boolean {
   return (
     hasGlobalMarkdownDefinitions(markdown) ||
-    hasMultipleHeadings(markdown) ||
+    hasCollidingHeadingSlugs(markdown) ||
     hasPotentialHtmlBlock(markdown)
   );
 }

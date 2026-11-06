@@ -25,18 +25,27 @@
 /** 行首(允许前导空白)的 ``` 围栏行。 */
 const FENCE_LINE = /^\s{0,3}(`{3,}|~{3,})(.*)$/;
 
-/** 扫描围栏开合;返回 open 状态与"围栏外"文本(供行内反引号计数)。 */
-function scanFences(md: string): { open: boolean; outside: string; fenceMarker: string } {
+/** 扫描围栏开合;返回 open 状态、"围栏外"文本(供行内反引号计数)与未闭合围栏正文。 */
+function scanFences(md: string): {
+  open: boolean;
+  outside: string;
+  fenceMarker: string;
+  openBody: string | null;
+} {
   let open = false;
   let fenceMarker = '';
+  let openStart = -1;
   const outside: string[] = [];
-  for (const line of md.split(/\r?\n/)) {
+  const lines = md.split(/\r?\n/);
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
     const m = FENCE_LINE.exec(line);
     if (m) {
       const marker = m[1][0];
       if (!open) {
         open = true;
         fenceMarker = m[1];
+        openStart = index;
         continue;
       }
       // 闭合围栏须与开围栏同字符。
@@ -47,13 +56,31 @@ function scanFences(md: string): { open: boolean; outside: string; fenceMarker: 
       ) {
         open = false;
         fenceMarker = '';
+        openStart = -1;
         continue;
       }
       continue;
     }
     if (!open) outside.push(line);
   }
-  return { open, outside: outside.join('\n'), fenceMarker };
+  return {
+    open,
+    outside: outside.join('\n'),
+    fenceMarker,
+    openBody: open && openStart >= 0 ? lines.slice(openStart + 1).join('\n') : null,
+  };
+}
+
+/**
+ * 文末仍未闭合代码围栏的正文(没有未闭合围栏时返回 null)。
+ *
+ * 流式渲染层用它判断某个 ```mermaid 块是否还夹在正在生长的围栏里 —— 那种
+ * 状态下源码没写完,不该 parse / render。返回体与 mdast `code.value` 同形
+ * (不含开栏行,不含开栏后/闭栏前的换行),调用方按 trim 后比较。
+ */
+export function findUnterminatedFenceBody(md: string): string | null {
+  if (md.length === 0) return null;
+  return scanFences(md).openBody;
 }
 
 function isEscaped(text: string, index: number): boolean {

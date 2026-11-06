@@ -4,10 +4,11 @@
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { TeamChat } from '../../chat/model';
 import type { TeamEvent } from '../../events';
 import { createTeamQueryClient } from '../client';
-import { createRealtimeSync, type RealtimeSync } from '../realtime';
-import { issueListKeys } from '../queries';
+import { createRealtimeSync, applyChatEvent, type RealtimeSync } from '../realtime';
+import { chatKeys, issueListKeys } from '../queries';
 
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 
@@ -44,7 +45,8 @@ describe('前缀映射', () => {
     ['squad:updated', [['workspaces', 'S', 'squads']]],
     ['inbox:new', [['inbox', 'unread-summary'], ['inbox', 'S']]],
     ['goal:updated', [['inbox', 'S'], ['workspaces', 'S', 'goals']]],
-    ['chat:message', [['chat', 'S', 'sessions'], ['chat', 'S', 'pending'], ['chat', 'S', 'unread']]],
+    // 对话行由 applyChatEvent 原位更新，不再整表重拉；这里只剩在跑队列与未读汇总
+    ['chat:message', [['chat', 'S', 'pending'], ['chat', 'S', 'unread']]],
     // 事件不带任务内容，任务列表拿不准，整体失效；筛选计数跟着标过期（带内容时的原位更新见 issueRealtime.test.ts）
     ['issue:updated', [['issues', 'S', 'list'], ['issues', 'S', 'facets'], ['issues', 'S', 'project-map'], ['issues', 'S', 'search-catalog'], ['projects', 'S'], ['workspaces', 'S', 'assignee-frequency'], ['inbox', 'S'], ['workspaces', 'S', 'squads', 'work'], ['workspaces', 'S', 'goals', 'detail']]],
   ])('%s 失效对应的 key', (type, keys) => {
@@ -86,6 +88,68 @@ describe('前缀映射', () => {
     sync.handle(ev('issue:updated', 'S', { issue: { id: 'i1' } }));
     vi.advanceTimersByTime(100);
     expect(invalidated()).toContain(JSON.stringify(['pins', 'S']));
+  });
+});
+
+describe('对话事件只改缓存里的那一行', () => {
+  const chatRow = (id: string, extra: Partial<TeamChat> = {}): TeamChat => ({
+    id, space_id: 'S', employee_id: 'e1', employee_name: 'Eve', employee_archived: false, can_invoke: true,
+    user_id: 'u1', title: `Chat ${id}`, project_id: null, issue_id: null, status: 'active', pinned: false,
+    pinned_at: null, has_unread: false, unread_count: 0, last_message: null,
+    created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z', ...extra,
+  });
+  const list = (key: readonly unknown[]) => qc.getQueryData<TeamChat[]>(key) ?? [];
+  const active = () => list(chatKeys.sessions('S'));
+  const archived = () => list(chatKeys.archived('S'));
+
+  it('整行 chat 到了就替换同一行，不失效 sessions', () => {
+    qc.setQueryData(chatKeys.sessions('S'), [chatRow('c1'), chatRow('c2')]);
+    const row = chatRow('c1', { title: 'renamed', has_unread: true });
+    sync.handle(ev('chat:session_updated', 'S', { chat_id: 'c1', chat: row }));
+    vi.advanceTimersByTime(100);
+    expect(active().find((chat) => chat.id === 'c1')).toMatchObject({ title: 'renamed', has_unread: true });
+    expect(active()).toHaveLength(2);
+    expect(invalidated()).not.toContain(JSON.stringify(chatKeys.sessions('S')));
+  });
+
+  it('归档 / 取消归档在两份列表之间搬，且不动没加载过的归档缓存', () => {
+    qc.setQueryData(chatKeys.sessions('S'), [chatRow('c1'), chatRow('c2')]);
+    // 归档缓存还没加载：只能改主列表，不能凭空造一份空缓存出来
+    sync.handle(ev('chat:session_updated', 'S', { chat_id: 'c1', chat: chatRow('c1', { status: 'archived' }) }));
+    expect(active().map((chat) => chat.id)).toEqual(['c2']);
+    expect(qc.getQueryData(chatKeys.archived('S'))).toBeUndefined();
+
+    qc.setQueryData(chatKeys.archived('S'), [chatRow('c1', { status: 'archived' })]);
+    sync.handle(ev('chat:session_updated', 'S', { chat_id: 'c1', chat: chatRow('c1') }));
+    expect(active().map((chat) => chat.id)).toContain('c1');
+    expect(archived()).toHaveLength(0);
+  });
+
+  it('没有整行时用消息字段补 last_message / updated_at', () => {
+    qc.setQueryData(chatKeys.sessions('S'), [chatRow('c1')]);
+    sync.handle(ev('chat:message', 'S', {
+      chat_id: 'c1',
+      message: { id: 'm1', role: 'assistant', content: 'hello', failure_reason: null, created_at: '2026-10-02T00:00:00Z' },
+    }));
+    expect(active()[0]).toMatchObject({
+      updated_at: '2026-10-02T00:00:00Z',
+      last_message: { role: 'assistant', content: 'hello', failure_reason: null, created_at: '2026-10-02T00:00:00Z' },
+    });
+  });
+
+  it('删除事件把行从两份列表里都拿掉', () => {
+    qc.setQueryData(chatKeys.sessions('S'), [chatRow('c1'), chatRow('c2')]);
+    qc.setQueryData(chatKeys.archived('S'), [chatRow('c1', { status: 'archived' })]);
+    sync.handle(ev('chat:session_deleted', 'S', { chat_id: 'c1' }));
+    expect(active().map((chat) => chat.id)).toEqual(['c2']);
+    expect(archived()).toHaveLength(0);
+  });
+
+  it('直接调用也忽略别的空间 / 非对话事件', () => {
+    qc.setQueryData(chatKeys.sessions('S'), [chatRow('c1')]);
+    applyChatEvent(qc, 'S', ev('issue:updated', 'S', { chat_id: 'c1', chat: chatRow('c1', { title: 'x' }) }));
+    applyChatEvent(qc, null, ev('chat:session_updated', 'S', { chat_id: 'c1', chat: chatRow('c1', { title: 'x' }) }));
+    expect(active()[0].title).toBe('Chat c1');
   });
 });
 

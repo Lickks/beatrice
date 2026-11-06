@@ -46,10 +46,14 @@ export class NdjsonLineDecoder {
       return [];
     }
     const out: unknown[] = [];
-    let idx: number;
-    while ((idx = this.buffer.indexOf('\n')) >= 0) {
-      const line = this.buffer.slice(0, idx).replace(/\r$/, '');
-      this.buffer = this.buffer.slice(idx + 1);
+    // Cursor scan (same as anthropic-responses-bridge handler): slice the remaining
+    // buffer once per push instead of once per line — the old form was O(n²) for a
+    // chunk containing many frames.
+    let start = 0;
+    let nl: number;
+    while ((nl = this.buffer.indexOf('\n', start)) >= 0) {
+      const line = this.buffer.slice(start, nl).replace(/\r$/, '');
+      start = nl + 1;
       if (line.trim() === '') continue;
       try {
         out.push(JSON.parse(line));
@@ -57,6 +61,7 @@ export class NdjsonLineDecoder {
         this.onCorruptLine?.(line, err as Error);
       }
     }
+    if (start > 0) this.buffer = this.buffer.slice(start);
     return out;
   }
 }

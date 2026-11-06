@@ -17,6 +17,48 @@ describe('NDJSONDecoder', () => {
     expect(decoder.push('ication","method":"y","params":{}}\n')).toHaveLength(1);
   });
 
+  it('parses a frame that arrives one small piece at a time', () => {
+    const decoder = new NDJSONDecoder();
+    const message = JSON.stringify({
+      type: 'notification',
+      method: 'chunked',
+      params: { text: 'x'.repeat(512) },
+    });
+    const out: RpcMessage[] = [];
+    for (const piece of message.match(/[\s\S]{1,7}/g) ?? []) {
+      out.push(...decoder.push(piece));
+    }
+    expect(out).toEqual([]);
+    const final = decoder.push('\n');
+    expect(final).toHaveLength(1);
+    expect(final[0]).toMatchObject({ type: 'notification', method: 'chunked' });
+  });
+
+  it('parses the buffered tail together with the next line in one push', () => {
+    const decoder = new NDJSONDecoder();
+    expect(decoder.push('{"type":"notif')).toEqual([]);
+    const out = decoder.push(
+      'ication","method":"a","params":{}}\n' +
+        '{"type":"notification","method":"b","params":{}}\n',
+    );
+    expect(out.map((m) => (m as { method: string }).method)).toEqual(['a', 'b']);
+  });
+
+  it('resumes scanning from the last scanned offset instead of rescanning the tail', () => {
+    const decoder = new NDJSONDecoder();
+    const spy = vi.spyOn(String.prototype, 'indexOf');
+    try {
+      decoder.push('{"type":"notif');
+      const afterFirst = spy.mock.calls.length;
+      decoder.push('ication');
+      // 第二次 push 只搜新追加的部分:起点是上一轮已经扫到的长度。
+      expect(spy.mock.calls.length - afterFirst).toBe(1);
+      expect(spy.mock.calls.at(-1)).toEqual(['\n', '{"type":"notif'.length]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('handles multiple lines in one chunk', () => {
     const decoder = new NDJSONDecoder();
     const chunk =

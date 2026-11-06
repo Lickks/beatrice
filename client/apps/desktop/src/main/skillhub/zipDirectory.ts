@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import JSZip from 'jszip';
 
 const SKIP_DIR_NAMES = new Set(['.git', 'node_modules', '__macosx', '.ds_store']);
@@ -10,18 +11,21 @@ function shouldSkipName(name: string): boolean {
   return false;
 }
 
-async function addDir(zip: JSZip, dir: string, prefix: string): Promise<void> {
+async function addDir(zip: JSZip, dir: string, prefix: string, streamFiles = false): Promise<void> {
   const entries = await fs.promises.readdir(dir, { withFileTypes: true });
   for (const ent of entries) {
     if (shouldSkipName(ent.name)) continue;
     const full = path.join(dir, ent.name);
     const rel = prefix ? `${prefix}/${ent.name}` : ent.name;
     if (ent.isDirectory()) {
-      await addDir(zip, full, rel.replace(/\\/g, '/'));
+      await addDir(zip, full, rel.replace(/\\/g, '/'), streamFiles);
       continue;
     }
     if (!ent.isFile()) continue;
-    zip.file(rel.replace(/\\/g, '/'), await fs.promises.readFile(full));
+    zip.file(
+      rel.replace(/\\/g, '/'),
+      streamFiles ? fs.createReadStream(full) : await fs.promises.readFile(full),
+    );
   }
 }
 
@@ -34,6 +38,34 @@ export async function zipDirectoryContents(rootDir: string): Promise<Buffer> {
     throw new Error('文件夹是空的');
   }
   return Buffer.from(await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
+}
+
+/**
+ * Zip a directory's contents straight to a file (`generateNodeStream` + pipeline).
+ *
+ * 技能包安装用这个：整包不进主进程堆，也就不用把 Buffer 转 base64 塞进 RPC；
+ * 文件内容按 entry 逐个从磁盘流入压缩流。
+ */
+export async function zipDirectoryContentsToFile(
+  rootDir: string,
+  destination: string,
+): Promise<number> {
+  const zip = new JSZip();
+  await addDir(zip, rootDir, '', true);
+  const names = Object.keys(zip.files).filter((n) => !zip.files[n].dir);
+  if (names.length === 0) {
+    throw new Error('文件夹是空的');
+  }
+  await pipeline(
+    zip.generateNodeStream({
+      type: 'nodebuffer',
+      streamFiles: true,
+      compression: 'DEFLATE',
+    }),
+    fs.createWriteStream(destination),
+  );
+  const stat = await fs.promises.stat(destination);
+  return stat.size;
 }
 
 export async function findSkillPackageRoot(selected: string): Promise<string> {

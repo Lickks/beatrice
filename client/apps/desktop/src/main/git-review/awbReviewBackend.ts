@@ -47,6 +47,8 @@ import { withSessionReviewRowSnapshot, type SessionReviewRow } from './scopeReso
 import type { ReviewScope } from './types.js';
 
 const DEFAULT_STDOUT_BYTES = 32 * 1024 * 1024;
+/** Mirrors `git_exec.MAX_STDOUT_BYTES_HARD`: the Server clamps every request to this. */
+const AWB_GIT_EXEC_MAX_STDOUT_BYTES = 64 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const PREVIEW_MAX_BYTES = 5 * 1024 * 1024;
 
@@ -163,12 +165,15 @@ function settleGitResult(
   if (result.timedOut) {
     throw runError(args, cwd, `git ${args[0]} timed out on Beatrice Server`);
   }
-  const maxStdoutBytes = opts.maxStdoutBytes ?? DEFAULT_STDOUT_BYTES;
+  const requestedStdoutBytes = opts.maxStdoutBytes ?? DEFAULT_STDOUT_BYTES;
   if (result.truncated) {
+    // The Server clamps the requested cap to its own hard ceiling; report what
+    // actually applied, not a larger requested value the Server never used.
+    const actualLimit = Math.min(requestedStdoutBytes, AWB_GIT_EXEC_MAX_STDOUT_BYTES);
     throw runError(
       args,
       cwd,
-      `Beatrice Server Git output exceeded the ${maxStdoutBytes}-byte review limit`,
+      `Beatrice Server Git output exceeded the ${actualLimit}-byte review limit`,
     );
   }
   const allowed = new Set(opts.allowedExitCodes ?? [0]);

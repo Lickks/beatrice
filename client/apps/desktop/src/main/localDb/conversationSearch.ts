@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gte, inArray, isNull, ne, or } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 
 import type {
   ConversationSearchAgentFilter,
@@ -14,7 +14,10 @@ import type {
 } from '../../shared/conversationSearch.js';
 import { conversationSearchTitle } from '../../shared/conversationSearch.js';
 import { DESKTOP_TASK_LIST_SESSION_SOURCES } from '../../shared/sessionSource.js';
-import { normalizeWorkingDirForGrouping } from '../../shared/workingDir.js';
+import {
+  normalizeWorkingDirForGrouping,
+  normalizeWorkingDirForStorage,
+} from '../../shared/workingDir.js';
 import { getDbClient } from './client/current.js';
 import { messages, sessions } from './schema.js';
 import { searchChatHistoryHybrid } from './chatHistorySearch.js';
@@ -45,7 +48,39 @@ const LAST_ACTIVITY_DAY_COUNTS: Record<
 };
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-type SessionRow = typeof sessions.$inferSelect;
+/**
+ * 搜索 / 结果投影真正用到的列。整行包含 list_preview、codex_plan_json、extra_dirs
+ * 这类大字段，行数上千时白搬几十 MB；这里只取标题匹配、summary 和后续内容检索要的。
+ */
+const SEARCH_SESSION_COLUMNS = {
+  id: sessions.id,
+  title: sessions.title,
+  workingDir: sessions.workingDir,
+  agentKind: sessions.agentKind,
+  status: sessions.status,
+  source: sessions.source,
+  orcaRole: sessions.orcaRole,
+  parentSessionId: sessions.parentSessionId,
+  userSendAt: sessions.userSendAt,
+  updatedAt: sessions.updatedAt,
+  createdAt: sessions.createdAt,
+};
+
+type SessionRow = {
+  [K in keyof typeof SEARCH_SESSION_COLUMNS]: (typeof sessions.$inferSelect)[K];
+};
+
+/**
+ * 项目分组会把 worktree 目录折叠回 base repo（见 shared/workingDir.ts），所以 SQL 侧
+ * 除了 base 本身，还要匹配这些约定容器下的工作目录。
+ */
+const GROUPING_WORKTREE_CONTAINER_PREFIXES = [
+  '/.beatrice-worktrees/',
+  '/.cindy-worktrees/',
+  '/.xdt-worktrees/',
+  '/.worktrees/',
+  '/.claude/worktrees/',
+] as const;
 
 export async function searchConversations(
   request: ConversationSearchRequest,
@@ -74,7 +109,7 @@ export async function searchConversations(
       poolCapped: false,
     };
   }
-  const sessionRows = applyWorkingDirFilter(await listSearchableSessions(filters), filters.workingDirs);
+  const sessionRows = await listSearchableSessions(filters);
   if (sessionRows.length === 0) {
     return {
       query,
@@ -272,16 +307,24 @@ function normalizeWorkingDirs(value: ConversationSearchFilters['workingDirs']): 
   return out.length > 0 ? out : null;
 }
 
-function applyWorkingDirFilter(
-  rows: SessionRow[],
-  workingDirs: string[] | null,
-): SessionRow[] {
-  if (workingDirs == null) return rows;
-  const allowed = new Set(workingDirs);
-  return rows.filter((row) => {
-    const key = normalizeWorkingDirForGrouping(row.workingDir);
-    return key != null && allowed.has(key);
-  });
+/**
+ * 工作目录过滤放进 SQL：不再先把整个搜索池拉到内存再逐行折叠路径。
+ * 用 `substr(...) = prefix` 而不是 LIKE，路径里的 `%` / `_` 不会被当成通配符。
+ */
+function workingDirCondition(workingDirs: string[] | null) {
+  if (workingDirs == null) return undefined;
+  const clauses = [];
+  for (const dir of workingDirs) {
+    const base = normalizeWorkingDirForStorage(dir);
+    if (!base) continue;
+    clauses.push(eq(sessions.workingDir, base));
+    const root = base.replace(/\/+$/, '');
+    for (const container of GROUPING_WORKTREE_CONTAINER_PREFIXES) {
+      const prefix = `${root}${container}`;
+      clauses.push(sql`substr(${sessions.workingDir}, 1, length(${prefix})) = ${prefix}`);
+    }
+  }
+  return clauses.length > 0 ? or(...clauses) : sql`0 = 1`;
 }
 
 function normalizeSortBy(value: ConversationSearchSortBy | undefined): ConversationSearchSortBy {
@@ -302,7 +345,7 @@ async function listSearchableSessions(filters: NormalizedConversationSearchFilte
     ? undefined
     : or(gte(sessions.updatedAt, activityCutoff), gte(sessions.userSendAt, activityCutoff));
   return db
-    .select()
+    .select(SEARCH_SESSION_COLUMNS)
     .from(sessions)
     .where(and(
       inArray(sessions.source, DESKTOP_TASK_LIST_SESSION_SOURCES),
@@ -311,6 +354,7 @@ async function listSearchableSessions(filters: NormalizedConversationSearchFilte
       sessionIdsCond,
       workerCond,
       activityCond,
+      workingDirCondition(filters.workingDirs),
     ))
     .orderBy(desc(sessions.updatedAt));
 }

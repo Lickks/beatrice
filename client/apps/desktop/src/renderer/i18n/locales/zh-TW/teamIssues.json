@@ -220,6 +220,7 @@
     "tableEmpty": "沒有資料列",
     "tableRows_other": "{{count}} 列",
     "tableColumns_other": "{{count}} 欄",
+    "tableHiddenColumns_other": "還有 {{count}} 欄未顯示",
     "treeItems_other": "{{count}} 項",
     "treeKeys_other": "{{count}} 個鍵",
     "showMore": "顯示更多（還有 {{count}} 項）",

@@ -46,7 +46,7 @@ import {
   getOrCreateWordFadeState,
   releaseWordFadeState,
 } from './rehypeStreamWordFade';
-import { repairStreamingMarkdown } from './repairStreamingMarkdown';
+import { repairStreamingMarkdown, findUnterminatedFenceBody } from './repairStreamingMarkdown';
 import { StreamingMarkdownChunk } from './StreamingMarkdownChunk';
 import { splitStreamingMarkdownChunks } from './streamingMarkdownChunks';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
@@ -181,6 +181,37 @@ function isMermaidCodeChild(child: ReactNode): boolean {
   if (!isValidElement(child)) return false;
   const className = (child.props as { className?: string })?.className ?? '';
   return /\b(language-)?mermaid\b/.test(className);
+}
+
+/**
+ * ```diff / ```mermaid 围栏分派。流式信息由实例层传入(模块级 components
+ * 对象拿不到 isStreaming):
+ * - `streaming`: 流式消息,diff 只渲染前 DIFF_MAX_PREVIEW_ROWS 行
+ * - `unterminatedFenceBody`: 文末未闭合围栏正文,mermaid 块命中它就先不渲染
+ * 其余围栏仍走默认 CodeBlockPre。
+ */
+function renderMarkdownPre(
+  props: HTMLAttributes<HTMLPreElement> & { children?: ReactNode; node?: unknown },
+  streaming: boolean,
+  unterminatedFenceBody: string | null,
+): ReactNode {
+  const { children, ...rest } = props;
+  const firstChild = Array.isArray(children) ? children[0] : children;
+  const codeChildren = (firstChild as { props?: { children?: ReactNode } } | null)?.props
+    ?.children;
+  if (isDiffCodeChild(firstChild)) {
+    return <MarkdownDiffBlock raw={nodeToText(codeChildren)} streaming={streaming} />;
+  }
+  if (isMermaidCodeChild(firstChild)) {
+    return (
+      <MarkdownMermaidBlock
+        raw={nodeToText(codeChildren)}
+        streaming={streaming}
+        unterminatedSource={unterminatedFenceBody}
+      />
+    );
+  }
+  return <CodeBlockPre {...rest}>{children}</CodeBlockPre>;
 }
 
 /** `pre > code.language-x` 交给调用方的 renderCodeBlock；meta 是 mdast-util-to-hast 放在 code 节点 data 上的 info 串余下部分。 */
@@ -571,27 +602,10 @@ const baseComponents: Components = {
   // simpler renderer there. See line ~310 for the implementation.
 
   pre({ children, ...props }) {
-    // Intercept ```diff fenced blocks before they fall through to highlight.js
-    // — we render them with our own row/gutter/symbol layout (MarkdownDiffBlock)
-    // so the visual matches the Edit-tool DiffView card and the GitHub red/green
-    // tokens (`--diff-add-fg` / `--diff-del-fg`) get applied predictably.
-    // Other languages (js/ts/python/...) still go through the default pre+code
-    // path with rehype-highlight.
-    const firstChild = Array.isArray(children) ? children[0] : children;
-    if (isDiffCodeChild(firstChild)) {
-      const codeChildren = (firstChild as { props: { children?: ReactNode } })
-        .props.children;
-      const raw = nodeToText(codeChildren);
-      return <MarkdownDiffBlock raw={raw} />;
-    }
-    if (isMermaidCodeChild(firstChild)) {
-      const codeChildren = (firstChild as { props: { children?: ReactNode } })
-        .props.children;
-      const raw = nodeToText(codeChildren);
-      return <MarkdownMermaidBlock raw={raw} />;
-    }
-
-    return <CodeBlockPre {...props}>{children}</CodeBlockPre>;
+    // Intercept ```diff / ```mermaid fenced blocks before they fall through to
+    // highlight.js — see renderMarkdownPre. Static rendering passes
+    // streaming=false: the full fenced diff is virtualized by MarkdownDiffBlock.
+    return renderMarkdownPre({ ...props, children }, false, null);
   },
 
   // Tables (GFM)。外层 CopyAsImageBlock 承载「复制为图片 / 标注」hover 工具栏,
@@ -1806,6 +1820,13 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
         : [{ start: 0, content: renderedContent }],
     [emitSourceLines, isStreaming, renderedContent],
   );
+  // 流式围栏闭合状态:文末未闭合围栏的正文。mermaid 块命中它说明源码还没吐完,
+  // 先保持源码占位,避免半张图反复 parse / render。用 throttledContent(和真正
+  // 喂给 react-markdown 的内容同源;renderedContent 已被 repair 补过闭栏)。
+  const unterminatedFenceBody = useMemo(
+    () => (isStreaming ? findUnterminatedFenceBody(throttledContent) : null),
+    [isStreaming, throttledContent],
+  );
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   // 远程入方向:远程会话里 markdown 的图片/音频 URL 指向远端机器,按来源改写到
   // cindy-remote-media://(device 经 OSS 中转、ssh 经 file-service 落盘缓存)。本地
@@ -1843,11 +1864,18 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
       // renderer 整体替换成带 data-source-line 注入的版本。chat 调用方不传 prop
       // → 默认 false → 整段是 falsy 短路, components 对象与之前完全一致。
       ...(emitSourceLines ? makeSourceLineWrappers() : {}),
-      ...(renderCodeBlock
+      ...(renderCodeBlock || (isStreaming && !emitSourceLines)
         ? {
             pre: (props: ComponentProps<'pre'> & { node?: unknown }) => {
-              const custom = fencedCodeBlock(props.children, renderCodeBlock);
-              return custom ?? (baseComponents.pre as (p: typeof props) => ReactNode)(props);
+              if (renderCodeBlock) {
+                const custom = fencedCodeBlock(props.children, renderCodeBlock);
+                if (custom) return custom;
+              }
+              // 流式聊天正文:把 streaming 状态透传给 diff / mermaid 块;非流式
+              // 或 doc 行锚点模式保持 baseComponents.pre 的原有行为。
+              return isStreaming && !emitSourceLines
+                ? renderMarkdownPre(props, true, unterminatedFenceBody)
+                : (baseComponents.pre as (p: typeof props) => ReactNode)(props);
             },
           }
         : {}),
@@ -2023,6 +2051,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
       renderLink,
       renderImage,
       renderCodeBlock,
+      unterminatedFenceBody,
     ],
   );
 

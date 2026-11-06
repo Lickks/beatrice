@@ -1712,15 +1712,33 @@ class RpcRouter:
         }
 
     def skill_install_package(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """Install a zip skill package into operator personal HOME."""
+        """Install a zip skill package into operator personal HOME.
+
+        两种入参：``archive_path``（推荐，桌面先流式传到工作区 uploads/）或旧的
+        ``archive_base64``。路径必须落在该 operator 的个人目录里。
+        """
         require_operator(ctx)
         assert ctx.operator is not None
+        archive_path = str(params.get("archive_path") or "").strip()
         archive = params.get("archive_base64") or params.get("archive")
-        if not archive:
-            raise RpcError("archive_base64 required", "bad_params")
+        if archive_path:
+            root = Path(ctx.operator.personal_root).resolve()
+            try:
+                resolved = Path(archive_path).resolve(strict=True)
+                resolved.relative_to(root)
+            except (OSError, ValueError) as error:
+                raise RpcError("archive_path must be inside the operator home", "bad_params") from error
+            size = resolved.stat().st_size
+            if size > fsmod.MAX_PACKAGE_BYTES:
+                raise RpcError(f"archive too large ({size} > {fsmod.MAX_PACKAGE_BYTES})", "package_too_large")
+            self._quota_check(ctx, size)
+            archive = resolved.read_bytes()
+        elif not archive:
+            raise RpcError("archive_path or archive_base64 required", "bad_params")
+        else:
+            self._quota_check(ctx, self._payload_delta(archive))
         name = params.get("name")
         overwrite = bool(params.get("overwrite") or False)
-        self._quota_check(ctx, self._payload_delta(archive))
         try:
             result = fsmod.install_claude_skill_package(
                 archive=archive if isinstance(archive, (bytes, str)) else str(archive),

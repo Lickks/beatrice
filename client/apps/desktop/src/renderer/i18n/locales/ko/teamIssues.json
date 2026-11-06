@@ -220,6 +220,7 @@
     "tableEmpty": "데이터 행이 없습니다",
     "tableRows_other": "{{count}}행",
     "tableColumns_other": "{{count}}열",
+    "tableHiddenColumns_other": "{{count}}개 열이 표시되지 않음",
     "treeItems_other": "{{count}}개 항목",
     "treeKeys_other": "키 {{count}}개",
     "showMore": "더 보기 ({{count}}개 남음)",

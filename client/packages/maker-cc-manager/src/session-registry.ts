@@ -35,7 +35,7 @@ import {
   OPAQUE_WRITE_EVENT,
 } from './protocol.js';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { open, stat } from 'node:fs/promises';
 import { isAbsolute, join as joinPath, resolve as resolvePath } from 'node:path';
 
 import { isReadOnlyBashCommand } from '@cindy/maker-shared/read-only-bash';
@@ -223,6 +223,8 @@ interface BufferedEvent {
   ts: string;
   message: unknown;
   executionPlanMode: boolean | null;
+  /** message 的 JSON 字节数(UTF-8),用于重放缓冲的字节上限。 */
+  bytes: number;
 }
 
 interface SessionState {
@@ -297,8 +299,18 @@ interface SessionState {
   buffer: BufferedEvent[];
   /** Max events buffered before dropping oldest. */
   bufferCapacity: number;
+  /** 重放缓冲的总字节数(按 message 的 JSON 字节累计)。 */
+  bufferBytes: number;
+  /** 重放缓冲的字节上限;超了同样从最旧的开始丢。 */
+  bufferByteLimit: number;
   /** Lowest seq still present in buffer (so client can know if replay covers their sinceSeq). */
   bufferFirstSeq: number;
+  /**
+   * 正在向哪个客户端重放缓冲。这期间该客户端的实时事件照旧进 buffer,但不再
+   * 直接 notify —— 由重放循环按 seq 顺序补发,避免旧事件和新事件在 socket 上
+   * 交错。存 notify 而不是 bool:重放途中换了客户端时,新客户端要照常收实时事件。
+   */
+  replayingNotify: AttachedNotify | null;
   /** AWB 托管 daemon 才有:按调用记账(见 usage-meter.ts)。 */
   usageMeter: SessionUsageMeter | null;
   /** 还在跑的后台任务 id(按 SDK task_* 系统消息维护,见 trackBackgroundTask)。 */
@@ -317,9 +329,24 @@ export type AttachedNotify = (
     | QueryContextUsageNotification
     | SessionClosedNotification
     | ClientReplacedNotification,
-) => void;
+) => void | Promise<void>;
 
 const TASK_DONE_STATUSES = new Set(['completed', 'failed', 'killed', 'stopped']);
+
+/**
+ * 一条 SDK 事件 message 的 JSON 字节数(UTF-8),用于重放缓冲的字节上限。
+ *
+ * 只计 message、不含通知外壳(sessionId/seq/ts),两者量级一致,做上限够用。
+ * 序列化失败(不该发生,SDK 事件都是 JSON)时按 0 记,不让记账本身把事件
+ * 循环打断。
+ */
+function jsonByteLength(value: unknown): number {
+  try {
+    return Buffer.byteLength(JSON.stringify(value) ?? '', 'utf8');
+  } catch {
+    return 0;
+  }
+}
 
 /**
  * 按 SDK 的 task_* 系统消息维护「还在跑的后台任务」。task_started 记上,
@@ -382,6 +409,11 @@ export interface SessionRegistryOptions {
    */
   bufferCapacity?: number;
   /**
+   * 重放缓冲的字节上限(按每条事件 message 的 JSON 字节累计,默认 64 MiB)。
+   * 和 bufferCapacity 一起生效,先到哪个先用哪个丢最旧的。
+   */
+  bufferByteLimit?: number;
+  /**
    * Watchdog for kill(): how long to wait for the consume loop to exit
    * after interrupt + input end before escalating to query.close().
    * Default 10_000. Tests override with small values.
@@ -442,12 +474,14 @@ export interface SessionRegistryOptions {
  * 跨洋 WebSocket 桥判死放宽到 ~60s、重连退避最长 ~75s 之后,最坏一次断开
  * 能到两分多钟,1000 条不够兜。
  *
- * ponytail: 按条数限,不按字节。字节要逐事件量大小,而那个开销正好压在
- * 我们要保持通畅的那个事件循环上。真撑不住内存的正解是把重放落盘
- * (见 SessionRegistryOptions.bufferCapacity 注释里那个 follow-up),不是在
- * 热路径上加计量。
+ * 条数之外再加字节上限:4000 条大事件(带 tool_result / base64 图片)能到几百
+ * MiB,只按条数限挡不住内存。逐事件记 JSON 字节数(重放时本来也要 stringify),
+ * 超了字节上限就和超条数一样从最旧的丢。没有这个上限时的老注释里说的
+ * 「按字节量开销压在事件循环上」,现在接受这点成本换内存上限。
  */
 const DEFAULT_BUFFER_CAPACITY = 4000;
+/** 重放缓冲字节上限:4000 条之外的兜底,总量封在 64 MiB。 */
+const DEFAULT_BUFFER_BYTE_LIMIT = 64 * 1024 * 1024;
 const DEFAULT_KILL_SETTLE_WATCHDOG_MS = 10_000;
 const DEFAULT_KILL_CLOSE_GRACE_MS = 5_000;
 
@@ -456,6 +490,7 @@ export class SessionRegistry {
   private readonly factory: SdkQueryFactory;
   private readonly logger: NonNullable<SessionRegistryOptions['logger']>;
   private readonly bufferCapacity: number;
+  private readonly bufferByteLimit: number;
   private readonly onApprovalRequest?: ApprovalRequestForwarder;
   private readonly onOAuthRefresh?: OAuthRefreshForwarder;
   private readonly onSubagentModelAccessRequest?: SubagentModelAccessForwarder;
@@ -468,6 +503,7 @@ export class SessionRegistry {
   constructor(opts: SessionRegistryOptions) {
     this.factory = opts.sdkQueryFactory;
     this.bufferCapacity = opts.bufferCapacity ?? DEFAULT_BUFFER_CAPACITY;
+    this.bufferByteLimit = opts.bufferByteLimit ?? DEFAULT_BUFFER_BYTE_LIMIT;
     this.onApprovalRequest = opts.onApprovalRequest;
     this.onOAuthRefresh = opts.onOAuthRefresh;
     this.onSubagentModelAccessRequest = opts.onSubagentModelAccessRequest;
@@ -837,7 +873,10 @@ export class SessionRegistry {
       contextUsage: null,
       buffer: [],
       bufferCapacity: this.bufferCapacity,
+      bufferBytes: 0,
+      bufferByteLimit: this.bufferByteLimit,
       bufferFirstSeq: 1,
+      replayingNotify: null,
       usageMeter: this.usageLedgerPath
         ? new SessionUsageMeter((rows) => this.writeUsage(rows), {
             cumulativeStartsAtZero: !opts.resumeSdkSessionId,
@@ -1135,21 +1174,24 @@ export class SessionRegistry {
    * Returns the session's current lastSeq so the client can request
    * replay-from-X if it had been receiving events before disconnect.
    *
+   * 重放是异步的:notify 在 socket 写不进去时会返回一个等 drain 的 promise,
+   * 这里逐条 await,慢客户端不能把 4000 条事件一口气灌进 daemon 内存。
+   * 重放期间实时事件只进 buffer 不直接发,由重放循环按 seq 顺序补发。
+   *
    * Phase 5 will add: replay events with seq > sinceSeq from disk log.
-   * Phase 2 just connects to live stream (sinceSeq is recorded but no replay).
    */
-  attach(
+  async attach(
     sessionId: string,
     notify: AttachedNotify,
     opts: { sinceSeq?: number; awbSessionId?: string } = {},
-  ): {
+  ): Promise<{
     currentSeq: number;
     alive: boolean;
     replayedCount: number;
     replayLossy: boolean;
     executionPlanMode: boolean | null;
     contextUsage?: ContextUsageSnapshot;
-  } {
+  }> {
     const s = this.get(sessionId);
     if (opts.awbSessionId) s.usageMeter?.bindSession(opts.awbSessionId);
     if (s.attachedNotify && s.attachedNotify !== notify) {
@@ -1180,25 +1222,42 @@ export class SessionRegistry {
       if (opts.sinceSeq < s.bufferFirstSeq - 1) {
         replayLossy = true;
       }
-      for (const ev of s.buffer) {
-        if (ev.seq <= opts.sinceSeq) continue;
-        const notification: QueryEventNotification = {
-          sessionId,
-          seq: ev.seq,
-          ts: ev.ts,
-          message: ev.message,
-          executionPlanMode: ev.executionPlanMode,
-        };
-        try {
-          notify('event', notification);
-          replayedCount++;
-        } catch (err) {
-          this.logger.warn('replay event throw', {
+      s.replayingNotify = notify;
+      let lastReplayedSeq = opts.sinceSeq;
+      try {
+        // 用下标遍历而不是快照:重放期间实时事件还会 append 进 buffer,它们
+        // 会被这个循环按 seq 顺序接着补发(见 publishEvent 的 replaying 判断)。
+        for (let i = 0; i < s.buffer.length; i++) {
+          const ev = s.buffer[i];
+          if (ev.seq <= opts.sinceSeq) continue;
+          // 这客户端在重放途中被别的客户端顶掉 / 被 detach 了:停手。
+          if (s.attachedNotify !== notify) break;
+          // buffer 在重放途中被新事件挤掉了最旧的几条 → seq 出现空洞。
+          if (ev.seq > lastReplayedSeq + 1) replayLossy = true;
+          lastReplayedSeq = ev.seq;
+          const notification: QueryEventNotification = {
             sessionId,
             seq: ev.seq,
-            error: (err as Error).message,
-          });
+            ts: ev.ts,
+            message: ev.message,
+            executionPlanMode: ev.executionPlanMode,
+          };
+          try {
+            // notify 在 socket 背压时返回等 drain 的 promise —— 等它,别把
+            // 后续事件堆进 daemon 内存(httpClient.ts:528 的同款写法)。
+            await notify('event', notification);
+            replayedCount++;
+          } catch (err) {
+            this.logger.warn('replay event throw', {
+              sessionId,
+              seq: ev.seq,
+              error: (err as Error).message,
+            });
+          }
         }
+      } finally {
+        // 重放途中换了客户端时,新客户端的重放标记不能被这里清掉。
+        if (s.replayingNotify === notify) s.replayingNotify = null;
       }
     }
     return {
@@ -1387,14 +1446,19 @@ export class SessionRegistry {
       session.toolGuardTurnActive = false;
     }
 
-    // Append to ring buffer for replay. Drop oldest when over capacity.
+    // Append to ring buffer for replay. Drop oldest when over capacity (条数或字节).
     const executionPlanMode = this.getExecutionPlanMode(session.sessionId);
-    session.buffer.push({ seq, ts, message, executionPlanMode });
-    if (session.buffer.length > session.bufferCapacity) {
+    const bytes = jsonByteLength(message);
+    session.buffer.push({ seq, ts, message, executionPlanMode, bytes });
+    session.bufferBytes += bytes;
+    while (
+      session.buffer.length > session.bufferCapacity ||
+      session.bufferBytes > session.bufferByteLimit
+    ) {
       const dropped = session.buffer.shift();
-      if (dropped) {
-        session.bufferFirstSeq = dropped.seq + 1;
-      }
+      if (!dropped) break;
+      session.bufferBytes = Math.max(0, session.bufferBytes - dropped.bytes);
+      session.bufferFirstSeq = dropped.seq + 1;
     }
 
     const notification: QueryEventNotification = {
@@ -1404,9 +1468,25 @@ export class SessionRegistry {
       message,
       executionPlanMode,
     };
-    if (session.attachedNotify) {
+    // 重放期间实时事件只进 buffer:重放循环正按 seq 顺序补发,这里再插一条
+    // 就会让客户端先看到新事件、后看到旧事件。只对正在重放的客户端生效 ——
+    // 重放途中换了客户端,新客户端要照常收实时事件。
+    const replayingForAttached =
+      session.replayingNotify !== null && session.replayingNotify === session.attachedNotify;
+    if (session.attachedNotify && !replayingForAttached) {
       try {
-        session.attachedNotify('event', notification);
+        const pending: unknown = session.attachedNotify('event', notification);
+        // notify 在 socket 背压时返回等 drain 的 promise;实时路径不等它,
+        // 挂个 catch 防 unhandled rejection(它本身只在断链时落地)。
+        if (pending instanceof Promise) {
+          void pending.catch((err: Error) => {
+            this.logger.warn('attachedNotify event failed', {
+              sessionId: session.sessionId,
+              seq,
+              error: err.message,
+            });
+          });
+        }
       } catch (err) {
         this.logger.warn('attachedNotify event threw', {
           sessionId: session.sessionId,
@@ -1479,6 +1559,7 @@ export class SessionRegistry {
       if (current === session && !current.alive) {
         this.sessions.delete(session.sessionId);
         session.buffer.length = 0;
+        session.bufferBytes = 0;
       }
     }, 60_000);
   }
@@ -1748,6 +1829,45 @@ function firstToolPath(toolInput: unknown): string | undefined {
 }
 
 /**
+ * 读 preimage,上限之外的部分绝不拉进内存。
+ *
+ * 与桌面端 turn-change-set/store.ts 的 readTextFileForCapture 同款:先 stat,
+ * 超过 10 MiB 直接按 tooLarge 返回。stat 和读之间文件还可能变大,所以按
+ * MAX_PREIMAGE_BYTES + 1 封顶读 —— 多出来的那 1 字节就是「stat 之后又长过
+ * 上限」的信号,发现就放弃;在限内的增长照常读全,不会悄悄截断 preimage。
+ *
+ * 返回 null 表示文件超过上限。
+ */
+async function readPreimageCapped(absolutePath: string): Promise<Buffer | null> {
+  const info = await stat(absolutePath);
+  if (info.size > MAX_PREIMAGE_BYTES) return null;
+  const handle = await open(absolutePath, 'r');
+  try {
+    // 第一次按 stat 的大小 + 1 读(小文件就只分配这么多),读满说明文件在
+    // stat 之后又长了,再按块续读到 EOF 或撞上限。
+    const firstWant = Math.min(info.size + 1, MAX_PREIMAGE_BYTES + 1);
+    const first = Buffer.allocUnsafe(firstWant);
+    const firstRead = await handle.read(first, 0, firstWant, 0);
+    if (firstRead.bytesRead > MAX_PREIMAGE_BYTES) return null;
+    if (firstRead.bytesRead < firstWant) return first.subarray(0, firstRead.bytesRead);
+    const chunks: Buffer[] = [first];
+    let total = firstRead.bytesRead;
+    while (total <= MAX_PREIMAGE_BYTES) {
+      const remaining = MAX_PREIMAGE_BYTES + 1 - total;
+      const buf = Buffer.allocUnsafe(Math.min(64 * 1024, remaining));
+      const { bytesRead } = await handle.read(buf, 0, buf.length, total);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > MAX_PREIMAGE_BYTES) return null;
+      chunks.push(buf.subarray(0, bytesRead));
+    }
+    return Buffer.concat(chunks, total);
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
  * 写文件前就地取 preimage —— 上游本地 turnChangeCaptureHook 的远端等价物。
  *
  * 钩子在工具执行前同步跑,且先于权限判定(bypassPermissions 也拦不住),所以拿到的
@@ -1769,9 +1889,9 @@ function createFileCaptureHooks(
       if (!targetPath) return { continue: true };
       const absolute = isAbsolute(targetPath) ? targetPath : resolvePath(cwd, targetPath);
       try {
-        const buf = await readFile(absolute);
+        const buf = await readPreimageCapped(absolute);
         emit(
-          buf.byteLength > MAX_PREIMAGE_BYTES
+          buf === null
             ? { type: FILE_PREIMAGE_EVENT, data: { path: targetPath, tooLarge: true } }
             : {
                 type: FILE_PREIMAGE_EVENT,

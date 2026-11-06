@@ -6,6 +6,9 @@
  */
 import http from 'node:http';
 import https from 'node:https';
+import { createReadStream, createWriteStream, promises as fs } from 'node:fs';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 import { getAwbControlPlaneUrl, refreshAwbSession } from '../awb/controlPlane.js';
 import { readAwbSessionCredentials, resolveAwbControlPlaneUrl } from '../awb/store.js';
@@ -29,6 +32,8 @@ export type TeamMethod = (typeof TEAM_METHODS)[number];
 
 const MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 120_000;
+//: Team 附件 / 项目 zip 的上传、下载上限，与服务端 awb_cp.team.blobs.MAX_BLOB_BYTES 对齐。
+export const TEAM_BLOB_MAX_BYTES = 512 * 1024 * 1024;
 
 interface RawResponse {
   status: number;
@@ -161,5 +166,186 @@ export function teamDownloadBlob(blobId: string): Promise<Buffer> {
     const res = await requestRaw(baseUrl + path, { method: 'GET', headers: { Authorization: `Bearer ${token}` } });
     if (res.status < 200 || res.status >= 300) parseEnvelope(res);
     return res.body;
+  });
+}
+
+interface RawStreamResponse {
+  status: number;
+  headers: http.IncomingHttpHeaders;
+  stream: http.IncomingMessage;
+}
+
+function openRaw(
+  url: string,
+  options: { method: string; headers?: Record<string, string>; timeoutMs?: number },
+): Promise<RawStreamResponse> {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const lib = u.protocol === 'https:' ? https : http;
+    const req = lib.request(
+      u,
+      { method: options.method, headers: options.headers, timeout: options.timeoutMs ?? REQUEST_TIMEOUT_MS },
+      (res) => resolve({ status: res.statusCode ?? 0, headers: res.headers, stream: res }),
+    );
+    req.on('timeout', () => req.destroy(new TeamHttpError('request timed out', 'timeout')));
+    req.on('error', (err) => reject(err instanceof TeamHttpError ? err : new TeamHttpError(err.message, 'network')));
+    req.end();
+  });
+}
+
+/** 带请求体的流式上传：请求体从文件读，响应（JSON）照旧有上限。 */
+function requestStreaming(
+  url: string,
+  options: { method: string; headers?: Record<string, string>; bodyPath: string; timeoutMs?: number; maxResponseBytes?: number },
+): Promise<RawResponse> {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const lib = u.protocol === 'https:' ? https : http;
+    const req = lib.request(
+      u,
+      { method: options.method, headers: options.headers, timeout: options.timeoutMs ?? REQUEST_TIMEOUT_MS },
+      (res) => {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        res.on('data', (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > (options.maxResponseBytes ?? MAX_RESPONSE_BYTES)) {
+            req.destroy(new TeamHttpError('response too large', 'response_too_large'));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) }));
+        res.on('error', reject);
+      },
+    );
+    req.on('timeout', () => req.destroy(new TeamHttpError('request timed out', 'timeout')));
+    req.on('error', (err) => reject(err instanceof TeamHttpError ? err : new TeamHttpError(err.message, 'network')));
+    const source = createReadStream(options.bodyPath);
+    source.on('error', (err) => req.destroy(new TeamHttpError(err.message, 'network')));
+    source.pipe(req);
+  });
+}
+
+async function readLimited(stream: http.IncomingMessage, maxBytes: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of stream as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size > maxBytes) {
+      stream.destroy();
+      throw new TeamHttpError('file too large', 'team_blob_too_large', 413);
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+function parseErrorBody(body: Buffer, status = 0): never {
+  let json: Record<string, unknown> | null = null;
+  try {
+    json = JSON.parse(body.toString('utf8')) as Record<string, unknown>;
+  } catch {
+    json = null;
+  }
+  throw new TeamHttpError(
+    typeof json?.error === 'string' ? json.error : 'request failed',
+    typeof json?.code === 'string' ? json.code : 'request_failed',
+    status,
+    json?.data,
+  );
+}
+
+/** 从文件流式上传到 `/team/v1/spaces/{id}/blobs`（不再整份读进内存）。 */
+export function teamUploadBlobFromFile<T = unknown>(
+  spaceId: string,
+  filePath: string,
+  file: { filename?: string; contentType?: string },
+): Promise<T> {
+  const urlPath = `/team/v1/spaces/${encodeURIComponent(spaceId)}/blobs`;
+  return withRefresh(async ({ baseUrl, token }) => {
+    const stat = await fs.stat(filePath);
+    if (!stat.isFile()) throw new TeamHttpError('file not found', 'invalid_params', 400);
+    if (stat.size > TEAM_BLOB_MAX_BYTES) {
+      throw new TeamHttpError('file too large', 'team_blob_too_large', 413);
+    }
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': file.contentType || 'application/octet-stream',
+      'Content-Length': String(stat.size),
+      'X-Filename': encodeURIComponent(file.filename || 'file'),
+    };
+    if (stat.size === 0) {
+      return parseEnvelope<T>(
+        await requestRaw(baseUrl + urlPath, { method: 'POST', headers, body: Buffer.alloc(0), timeoutMs: 600_000 }),
+      );
+    }
+    return parseEnvelope<T>(
+      await requestStreaming(baseUrl + urlPath, { method: 'POST', headers, bodyPath: filePath, timeoutMs: 600_000 }),
+    );
+  });
+}
+
+/** 流式下载到文件；超过 ``maxBytes`` 或中途失败都会删掉半截文件。 */
+export function teamDownloadBlobToFile(
+  blobId: string,
+  destPath: string,
+  options: { maxBytes?: number } = {},
+): Promise<number> {
+  const maxBytes = options.maxBytes ?? TEAM_BLOB_MAX_BYTES;
+  const urlPath = `/team/v1/blobs/${encodeURIComponent(blobId)}`;
+  return withRefresh(async ({ baseUrl, token }) => {
+    const res = await openRaw(baseUrl + urlPath, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+      timeoutMs: 600_000,
+    });
+    if (res.status < 200 || res.status >= 300) {
+      parseErrorBody(await readLimited(res.stream, 1024 * 1024), res.status);
+    }
+    const declared = Number(res.headers['content-length'] || 0);
+    if (declared > maxBytes) {
+      res.stream.destroy();
+      throw new TeamHttpError('file too large', 'team_blob_too_large', 413);
+    }
+    let size = 0;
+    const counter = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        size += chunk.length;
+        if (size > maxBytes) callback(new TeamHttpError('file too large', 'team_blob_too_large', 413));
+        else callback(null, chunk);
+      },
+    });
+    try {
+      await pipeline(res.stream, counter, createWriteStream(destPath));
+      return size;
+    } catch (error) {
+      await fs.rm(destPath, { force: true }).catch(() => undefined);
+      throw error;
+    }
+  });
+}
+
+/** 读附件字节（应用内预览）：先看 Content-Length，超过上限直接拒绝，不把整份下下来。 */
+export function teamDownloadBlobLimited(blobId: string, maxBytes: number): Promise<Buffer> {
+  const urlPath = `/team/v1/blobs/${encodeURIComponent(blobId)}`;
+  return withRefresh(async ({ baseUrl, token }) => {
+    const res = await openRaw(baseUrl + urlPath, { method: 'GET', headers: { Authorization: `Bearer ${token}` } });
+    if (res.status < 200 || res.status >= 300) {
+      parseErrorBody(await readLimited(res.stream, 1024 * 1024), res.status);
+    }
+    const declared = Number(res.headers['content-length'] || 0);
+    if (declared > maxBytes) {
+      res.stream.destroy();
+      throw new TeamHttpError('file too large to preview', 'team_preview_too_large', 413);
+    }
+    try {
+      return await readLimited(res.stream, maxBytes);
+    } catch (error) {
+      if (error instanceof TeamHttpError && error.code === 'team_blob_too_large') {
+        throw new TeamHttpError('file too large to preview', 'team_preview_too_large', 413);
+      }
+      throw error;
+    }
   });
 }

@@ -13,6 +13,7 @@
  */
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
 
+import type { TeamChat } from '../chat/model';
 import { useTeamEvents, type TeamEvent } from '../events';
 import { teamQueryClient } from './client';
 import { createChatSync } from './chatSync';
@@ -68,6 +69,59 @@ const pinnedChanged: KeysFor = (spaceId, event, qc) => {
   return hit ? [pinKeys.all(spaceId)] : [];
 };
 
+/**
+ * 对话事件只改缓存里的那一行（`chat:session_updated` / `chat:session_created` 带整行 `chat`；
+ * `chat:message` / `chat:done` 只有消息，按消息里的字段补 last_message / updated_at；
+ * `chat:session_deleted` 删行），不再把整张对话列表标过期重拉。
+ */
+export function applyChatEvent(qc: QueryClient, spaceId: string | null, event: TeamEvent): void {
+  if (!spaceId || !event.type.startsWith('chat:')) return;
+  const payload = payloadOf(event);
+  const full = payload.chat && typeof payload.chat === 'object' ? (payload.chat as TeamChat) : null;
+  const chatId = typeof payload.chat_id === 'string' ? payload.chat_id : typeof full?.id === 'string' ? full.id : '';
+  if (!chatId) return;
+  const activeKey = chatKeys.sessions(spaceId);
+  const archivedKey = chatKeys.archived(spaceId);
+  const update = (key: QueryKey, next: (list: TeamChat[]) => TeamChat[]) => {
+    const list = qc.getQueryData<TeamChat[]>(key);
+    if (list) qc.setQueryData<TeamChat[]>(key, next(list));
+  };
+  const removeEverywhere = () => {
+    update(activeKey, (list) => list.filter((chat) => chat.id !== chatId));
+    update(archivedKey, (list) => list.filter((chat) => chat.id !== chatId));
+  };
+  if (event.type === 'chat:session_deleted') { removeEverywhere(); return; }
+  if (full && typeof full.id === 'string') {
+    // 归档 / 取消归档要在两份列表之间搬：进行中的列表只放 status=active
+    if (full.status === 'archived') {
+      update(activeKey, (list) => list.filter((chat) => chat.id !== chatId));
+      update(archivedKey, (list) => [full, ...list.filter((chat) => chat.id !== chatId)]);
+    } else {
+      update(archivedKey, (list) => list.filter((chat) => chat.id !== chatId));
+      update(activeKey, (list) => [full, ...list.filter((chat) => chat.id !== chatId)]);
+    }
+    return;
+  }
+  // 没有整行：用消息事件里现成的字段拼出列表行会变的那两列
+  if (event.type !== 'chat:message' && event.type !== 'chat:done') return;
+  const message = payload.message && typeof payload.message === 'object'
+    ? (payload.message as { role?: unknown; content?: unknown; failure_reason?: unknown; created_at?: unknown })
+    : null;
+  if (!message || typeof message.content !== 'string' || typeof message.created_at !== 'string') return;
+  const patch = (chat: TeamChat): TeamChat => ({
+    ...chat,
+    last_message: {
+      role: typeof message.role === 'string' ? message.role : chat.last_message?.role ?? 'assistant',
+      content: message.content.slice(0, 200),
+      failure_reason: typeof message.failure_reason === 'string' ? message.failure_reason : null,
+      created_at: message.created_at as string,
+    },
+    updated_at: message.created_at as string,
+  });
+  update(activeKey, (list) => list.map((chat) => (chat.id === chatId ? patch(chat) : chat)));
+  update(archivedKey, (list) => list.map((chat) => (chat.id === chatId ? patch(chat) : chat)));
+}
+
 export const REFRESH_MAP: Rule[] = [
   { prefix: 'status:', keys: (s) => inSpace(s, issueStatusKeys.all, issueWorkflowKeys.all, issueKeys.searchCatalog) },
   { prefix: 'workflow:', keys: (s) => inSpace(s, issueStatusKeys.all, issueWorkflowKeys.all, projectKeys.all) },
@@ -96,7 +150,8 @@ export const REFRESH_MAP: Rule[] = [
     prefix: 'issue:',
     keys: (s, e, qc) => [...inSpace(s, issueKeys.projectMap, issueKeys.searchCatalog, projectKeys.all, workspaceKeys.assigneeFrequency), ...pinnedChanged(s, e, qc)],
   },
-  { prefix: 'chat:', keys: (s) => inSpace(s, chatKeys.sessions, chatKeys.pending, chatKeys.unread) },
+  // 对话行由 applyChatEvent 原位更新（整行 chat 或消息字段）；这里只刷新在跑队列与未读汇总
+  { prefix: 'chat:', keys: (s) => inSpace(s, chatKeys.pending, chatKeys.unread) },
   // 订阅变了：「订阅的我」筛选的结果跟着变，任务列表重取（筛选在服务端算，客户端没有本地判断）
   { prefix: 'subscriber:', keys: (s) => inSpace(s, issueListKeys.all) },
   // 任务未读变了（运行结束记上、打开清掉）：置顶行的圆点、「已读状态」筛选的结果跟着变
@@ -211,6 +266,8 @@ export function createRealtimeSync(qc: QueryClient): RealtimeSync {
       // 任务事件：列表缓存原位改，拿不准的才失效（见 issueUpdaters.ts）
       const staleIssueKeys = applyIssueEvent(qc, spaceId, event);
       if (staleIssueKeys.length) debounced(`issue-lists|${spaceId ?? ''}`, staleIssueKeys);
+      // 对话事件只改那一行，不重拉整张对话列表
+      applyChatEvent(qc, spaceId, event);
       ALL_RULES.forEach((rule, index) => {
         if (!event.type.startsWith(rule.prefix)) return;
         const keys = rule.keys(spaceId, event, qc);

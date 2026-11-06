@@ -8,8 +8,11 @@ import {
   parseAwbWorkdir,
   parseAwbWorkdirParts,
 } from '../../shared/awbProfile.js';
+import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { createLogger } from '../logger.js';
 import { AwbHttpClient } from './httpClient.js';
 import type { AwbUploadSource } from './httpClient.js';
@@ -654,9 +657,19 @@ const AWB_SCAN_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 /** Snapshot age after which the next read triggers a background re-walk. */
 const AWB_SCAN_CACHE_TTL_MS = 30_000;
 
+/**
+ * LRU bound by workdir: one full-tree snapshot per workdir can reach ~16 MB, and the
+ * old unbounded Map kept every workdir the user ever browsed. Map insertion order is
+ * access order — a hit re-appends the entry (`touchAwbScanCacheEntry`), so eviction
+ * always drops the least recently used workdir's snapshots.
+ */
+const MAX_CACHED_SCAN_WORKDIRS = 8;
+
 type AwbScanCacheEntry = {
   expiresAt: number;
   value: AwbWorkspaceScanResult;
+  /** `${connection}\0${workdir}\0` — lets eviction drop every entry of one workdir. */
+  cacheGroup: string;
 };
 
 const awbScanResultCache = new Map<string, AwbScanCacheEntry>();
@@ -670,6 +683,27 @@ function awbScanCacheKey(workdir: string, cap: number, query: string | undefined
   // worktrees under the same workspace never share a scan cache. 员工工位（ADR-0028）
   // 和自己同名的工作区按连接分开。
   return `${scanCachePrefix(workdir)}${cap}\0${(query ?? '').trim().toLowerCase()}`;
+}
+
+/** LRU touch: re-insert so the entry moves to the newest slot. */
+function touchAwbScanCacheEntry(key: string, entry: AwbScanCacheEntry): void {
+  awbScanResultCache.delete(key);
+  awbScanResultCache.set(key, entry);
+  evictAwbScanCacheOverWorkdirLimit();
+}
+
+function evictAwbScanCacheOverWorkdirLimit(): void {
+  const groups: string[] = [];
+  for (const entry of awbScanResultCache.values()) {
+    if (!groups.includes(entry.cacheGroup)) groups.push(entry.cacheGroup);
+  }
+  while (groups.length > MAX_CACHED_SCAN_WORKDIRS) {
+    const oldestGroup = groups.shift();
+    if (!oldestGroup) break;
+    for (const [key, entry] of awbScanResultCache) {
+      if (entry.cacheGroup === oldestGroup) awbScanResultCache.delete(key);
+    }
+  }
 }
 
 function scanCachePrefix(workdir: string): string {
@@ -823,6 +857,7 @@ function fetchFullTreeShared(
   fullKey: string,
   max: number,
   fetchFullTree: (max: number) => Promise<AwbWorkspaceScanResult>,
+  cacheGroup: string,
 ): Promise<AwbWorkspaceScanResult> {
   const pending = awbScanInflight.get(fullKey);
   if (pending) return pending;
@@ -830,9 +865,10 @@ function fetchFullTreeShared(
     // Invalidated mid-flight (forceRefresh / clear): the result predates it,
     // hand it to its callers but keep it out of the cache.
     if (awbScanInflight.get(fullKey) === started) {
-      awbScanResultCache.set(fullKey, {
+      touchAwbScanCacheEntry(fullKey, {
         expiresAt: Date.now() + AWB_SCAN_CACHE_TTL_MS,
         value: { items: tree.items.slice(), truncated: tree.truncated },
+        cacheGroup,
       });
     }
     return tree;
@@ -880,15 +916,21 @@ export async function scanResourcesWithCache(
   // file finder share one snapshot and deep files stay findable; `cap` only
   // bounds what one call returns.
   const fullKey = awbScanCacheKey(workdir, AWB_SCAN_MAX_ITEMS, undefined);
+  const cacheGroup = scanCachePrefix(workdir);
   const cached = awbScanResultCache.get(fullKey);
   if (cached) {
     if (cached.expiresAt <= Date.now()) {
+      // 过期条目先删掉再后台刷新：刷新失败时也不能让这张旧快照继续占着 LRU 名额、
+      // 或在下一次调用里被当成有效缓存再发一次后台请求。本次仍立刻返回旧快照。
+      awbScanResultCache.delete(fullKey);
       // Background refresh failures stay silent; the next call retries.
-      void fetchFullTreeShared(fullKey, AWB_SCAN_MAX_ITEMS, fetchFullTree).catch(() => undefined);
+      void fetchFullTreeShared(fullKey, AWB_SCAN_MAX_ITEMS, fetchFullTree, cacheGroup).catch(() => undefined);
+    } else {
+      touchAwbScanCacheEntry(fullKey, cached);
     }
     return applyAwbScanQuery(cached.value, opts?.query, max);
   }
-  const tree = await fetchFullTreeShared(fullKey, AWB_SCAN_MAX_ITEMS, fetchFullTree);
+  const tree = await fetchFullTreeShared(fullKey, AWB_SCAN_MAX_ITEMS, fetchFullTree, cacheGroup);
   return applyAwbScanQuery(tree, opts?.query, max);
 }
 
@@ -1152,27 +1194,128 @@ function toArchiveBase64(zipBytes: Uint8Array | Buffer): string {
   return Buffer.from(zipBytes).toString('base64');
 }
 
+/** 技能包客户端上限：超过就直接报错，不再整包读进内存 / base64 进 RPC。 */
+export const AWB_PACKAGE_MAX_BYTES = 200 * 1024 * 1024;
+
+/**
+ * 技能包安装的临时上传落点。`archive_path` 要求绝对路径且在该 operator 的个人目录内，
+ * 而 workspace 就在 `<personal_root>/workspaces/` 下；`default` 是受保护、开户时必建的
+ * 工作区，拿它当 staging 不依赖用户当前打开的是哪个会话。
+ */
+const SKILL_PACKAGE_STAGING_WORKSPACE = 'default';
+
+function tooLargePackageError(size: number, limit: number): Error {
+  return Object.assign(new Error(`skill package too large (${size} > ${limit} bytes)`), {
+    code: 'package_too_large',
+    size,
+    limit,
+  });
+}
+
+async function materializePackageBytes(zipBytes: Uint8Array | Buffer): Promise<{
+  dir: string;
+  file: string;
+}> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'beatrice-skill-package-'));
+  const file = path.join(dir, `${randomUUID()}.zip`);
+  try {
+    await fs.writeFile(file, Buffer.from(zipBytes));
+    return { dir, file };
+  } catch (err) {
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    throw err;
+  }
+}
+
+/**
+ * Install a skill zip package into the operator's personal HOME.
+ *
+ * 大包不再走 `archive_base64`：先把本地 zip 流式传到工作区 `uploads/`，RPC 只带
+ * `archive_path`（节点已支持，且会校验它在该 operator 的个人目录内）。传完即删，
+ * 不给工作区留垃圾。
+ *
+ * `zipPath` 优先（packageAdd 用 generateNodeStream 直接落盘）；仍然接受 `zipBytes`
+ * 以兼容其它调用方，但内部也会落到临时文件后走同一条流式路径。
+ */
 export async function awbInstallSkillPackage(opts: {
-  zipBytes: Uint8Array | Buffer;
+  zipBytes?: Uint8Array | Buffer;
+  zipPath?: string;
   name?: string;
   overwrite?: boolean;
 }): Promise<{ name: string; path?: string; installed: boolean }> {
-  const client = getAwbClientOrThrow();
-  const params: Record<string, unknown> = {
-    archive_base64: toArchiveBase64(opts.zipBytes),
-    overwrite: Boolean(opts.overwrite),
-  };
-  if (opts.name?.trim()) params.name = opts.name.trim();
-  const res = await client.rpc<{
-    name?: string;
-    path?: string;
-    installed?: boolean;
-  }>('skill_install_package', params);
-  return {
-    name: String(res.name ?? opts.name ?? '').trim(),
-    ...(typeof res.path === 'string' ? { path: res.path } : {}),
-    installed: Boolean(res.installed),
-  };
+  let tempDir: string | null = null;
+  let archivePath: string;
+  let archiveSize: number;
+  try {
+    if (opts.zipPath) {
+      archivePath = opts.zipPath;
+    } else if (opts.zipBytes) {
+      if (opts.zipBytes.byteLength > AWB_PACKAGE_MAX_BYTES) {
+        throw tooLargePackageError(opts.zipBytes.byteLength, AWB_PACKAGE_MAX_BYTES);
+      }
+      const temp = await materializePackageBytes(opts.zipBytes);
+      tempDir = temp.dir;
+      archivePath = temp.file;
+    } else {
+      throw Object.assign(new Error('skill package bytes or path required'), {
+        code: 'bad_params',
+      });
+    }
+    const stat = await fs.stat(archivePath);
+    if (!stat.isFile()) {
+      throw Object.assign(new Error('skill package path is not a file'), { code: 'bad_params' });
+    }
+    archiveSize = stat.size;
+    if (archiveSize > AWB_PACKAGE_MAX_BYTES) {
+      throw tooLargePackageError(archiveSize, AWB_PACKAGE_MAX_BYTES);
+    }
+
+    const client = getAwbClientOrThrow();
+    await awbEnsureWorkspaceNamed(SKILL_PACKAGE_STAGING_WORKSPACE, { createIfMissing: true });
+    const workspace = await client.rpc<{ path?: string }>('workspace_get', {
+      name: SKILL_PACKAGE_STAGING_WORKSPACE,
+    });
+    const workspaceRoot = typeof workspace?.path === 'string'
+      ? workspace.path.trim().replace(/\/+$/, '')
+      : '';
+    if (!workspaceRoot) {
+      throw new Error(`skill package staging workspace has no path: ${SKILL_PACKAGE_STAGING_WORKSPACE}`);
+    }
+    const workdir = `awb://${SKILL_PACKAGE_STAGING_WORKSPACE}`;
+    const relPath = `uploads/.skill-package-${randomUUID()}.zip`;
+    const context = captureBoundAwbFsContext();
+    const source = awbUploadSourceFromBufferFile(archivePath, archiveSize);
+    await awbUploadSourceWithContext(context, workdir, relPath, source, '.skill-package.zip');
+
+    try {
+      const params: Record<string, unknown> = {
+        archive_path: `${workspaceRoot}/${relPath}`,
+        overwrite: Boolean(opts.overwrite),
+      };
+      if (opts.name?.trim()) params.name = opts.name.trim();
+      const res = await client.rpc<{
+        name?: string;
+        path?: string;
+        installed?: boolean;
+      }>('skill_install_package', params);
+      return {
+        name: String(res.name ?? opts.name ?? '').trim(),
+        ...(typeof res.path === 'string' ? { path: res.path } : {}),
+        installed: Boolean(res.installed),
+      };
+    } finally {
+      await awbDeleteEntry(workdir, relPath).catch((err: unknown) => {
+        log.warn('[awb] failed to clean staged skill package', {
+          relPath,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    }
+  } finally {
+    if (tempDir) {
+      await fs.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
 }
 
 export async function awbUninstallSkill(

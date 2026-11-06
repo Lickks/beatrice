@@ -11,7 +11,9 @@ unstaged 补丁 + 分支 diff + 上限与脱敏标记），桌面复用现有 bu
 
 from __future__ import annotations
 
+import os
 import re
+import stat
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -220,20 +222,38 @@ def _build_file_diff(
 
 
 def _read_diffs(git: _GitRunner, source: str, extra_args: list[str]) -> dict[str, Any]:
-    """读取一个 diff bucket（staged/unstaged）。返回 {diffs, capped, omitted}。"""
+    """读取一个 diff bucket（staged/unstaged）。返回 {diffs, capped, omitted}。
+
+    先读 numstat：文件数 / 改动行数 / 二进制数任一超限就只给摘要，不再生成整份 patch
+    （那是这条 RPC 最贵的一步，超限时生成完也会被丢掉）。
+    """
     numstat = _parse_numstat(git.optional("diff", *extra_args, "--numstat"))
+    entries: list[dict[str, Any]] = []
+    omitted_sensitive: list[str] = []
+    binary_count = 0
+    for path, (adds, dels, is_binary) in numstat.items():
+        if is_sensitive_path(path):
+            omitted_sensitive.append(path)
+            continue
+        if is_binary:
+            binary_count += 1
+        entries.append({"path": path, "old_path": None, "source": source, "status": "modified",
+                        "additions": adds, "deletions": dels, "is_binary": is_binary,
+                        "is_submodule": False})
+    total_changed = sum(d["additions"] + d["deletions"] for d in entries)
+    if (len(entries) > MAX_DIFF_FILES or total_changed > 12_000
+            or binary_count > MAX_BINARY_FILES):
+        return {"diffs": [], "capped": _capped_from_entries(entries, total_changed, 0),
+                "omitted": len(omitted_sensitive)}
+
     patch_text = git.optional("diff", *extra_args, "--no-color")
     blocks = _split_patch_blocks(patch_text)
     diffs: list[dict[str, Any]] = []
-    omitted_sensitive: list[str] = []
-    binary_count = 0
     for block in blocks:
         path = block.get("path", "")
         if not path:
             continue
         adds, dels, is_binary = numstat.get(path, (0, 0, False))
-        if is_binary:
-            binary_count += 1
         is_submodule = block["header"].startswith("Submodule ") or "160000" in block["header"]
         file_diff = _build_file_diff(
             path,
@@ -256,30 +276,44 @@ def _read_diffs(git: _GitRunner, source: str, extra_args: list[str]) -> dict[str
     total_changed = sum(d["additions"] + d["deletions"] for d in diffs)
     total_bytes = sum(len(d.get("raw_patch", "") or "") for d in diffs)
     if len(diffs) > MAX_DIFF_FILES:
-        capped = {
-            "reason": "file-count",
-            "stats": {"file_count": len(diffs), "total_changed_lines": total_changed, "total_changed_bytes": total_bytes},
-            "files": [
-                {"path": d["path"], "old_path": d.get("old_path"), "source": source, "status": d["status"],
-                 "additions": d["additions"], "deletions": d["deletions"],
-                 "is_binary": d["is_binary"], "is_submodule": d["is_submodule"]}
-                for d in diffs
-            ],
-        }
+        capped = _capped_from_entries(diffs, total_changed, total_bytes)
         diffs = []
     elif total_changed > 12_000 or total_bytes > MAX_DIFF_CHARS or binary_count > MAX_BINARY_FILES:
-        capped = {
-            "reason": "changed-lines" if total_changed > 12_000 else "changed-bytes",
-            "stats": {"file_count": len(diffs), "total_changed_lines": total_changed, "total_changed_bytes": total_bytes},
-            "files": [
-                {"path": d["path"], "old_path": d.get("old_path"), "source": source, "status": d["status"],
-                 "additions": d["additions"], "deletions": d["deletions"],
-                 "is_binary": d["is_binary"], "is_submodule": d["is_submodule"]}
-                for d in diffs
-            ],
-        }
+        capped = _capped_from_entries(diffs, total_changed, total_bytes)
         diffs = []
     return {"diffs": diffs, "capped": capped, "omitted": len(omitted_sensitive)}
+
+
+def _capped_from_entries(entries: list[dict[str, Any]], total_changed: int,
+                         total_bytes: int) -> dict[str, Any]:
+    return {
+        "reason": "file-count" if len(entries) > MAX_DIFF_FILES else (
+            "changed-lines" if total_changed > 12_000 else "changed-bytes"),
+        "stats": {"file_count": len(entries), "total_changed_lines": total_changed,
+                  "total_changed_bytes": total_bytes},
+        "files": [
+            {"path": d["path"], "old_path": d.get("old_path"), "source": d["source"],
+             "status": d["status"], "additions": d["additions"], "deletions": d["deletions"],
+             "is_binary": d["is_binary"], "is_submodule": d["is_submodule"]}
+            for d in entries
+        ],
+    }
+
+
+def _omitted_untracked(path: str) -> dict[str, Any]:
+    """未跟踪文件只给摘要、不带 patch 的行（太大 / 不是普通文件 / 单文件超时）。"""
+    return {
+        "path": path,
+        "old_path": None,
+        "source": "unstaged",
+        "status": "added",
+        "additions": 0,
+        "deletions": 0,
+        "is_binary": False,
+        "is_submodule": False,
+        "is_too_large": True,
+        "raw_header": f"diff --git a/{path} b/{path}",
+    }
 
 
 def _read_untracked_diffs(
@@ -290,13 +324,30 @@ def _read_untracked_diffs(
     """未跟踪文件不进 git diff；用 `git diff --no-index /dev/null <file>` 生成新增补丁。
 
     `git diff --no-index` 在有差异时退出码为 1（正常），0 表示无差异，其它为错误。
+
+    每个文件先 stat：不存在的、不是普通文件的直接跳过；超过大文本阈值的不读内容，只留
+    摘要；最多读 MAX_DIFF_FILES 个，避免一屏未跟踪文件各起一条 git。单个文件超时也
+    只把这一个标成已省略——整份证据不因此退化成 unknown。
     """
     diffs: list[dict[str, Any]] = []
-    for path in paths:
+    for path in paths[:MAX_DIFF_FILES]:
         if is_sensitive_path(path):
             omitted_sensitive.append(path)
             continue
-        proc = git.raw("diff", "--no-index", "--no-color", "--", "/dev/null", path)
+        try:
+            st = os.lstat(git.root / path)
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
+        if st.st_size > LARGE_TEXT_THRESHOLD_BYTES:
+            diffs.append(_omitted_untracked(path))
+            continue
+        try:
+            proc = git.raw("diff", "--no-index", "--no-color", "--", "/dev/null", path)
+        except subprocess.TimeoutExpired:
+            diffs.append(_omitted_untracked(path))
+            continue
         if proc.returncode not in (0, 1):
             continue
         patch = proc.stdout.strip()
@@ -348,49 +399,54 @@ def _read_branch_evidence(git: _GitRunner) -> dict[str, Any] | None:
     if not base_oid or not merge_base:
         return None
     numstat = _parse_numstat(git.optional("diff", "--numstat", merge_base, "HEAD"))
-    patch_text = git.optional("diff", "--no-color", merge_base, "HEAD")
-    blocks = _split_patch_blocks(patch_text)
-    diffs: list[dict[str, Any]] = []
+    entries: list[dict[str, Any]] = []
     omitted_sensitive: list[str] = []
     binary_count = 0
-    for block in blocks:
-        path = block.get("path", "")
-        if not path:
+    for path, (adds, dels, is_binary) in numstat.items():
+        if is_sensitive_path(path):
+            omitted_sensitive.append(path)
             continue
-        adds, dels, is_binary = numstat.get(path, (0, 0, False))
         if is_binary:
             binary_count += 1
-        file_diff = _build_file_diff(
-            path,
-            block.get("old_path"),
-            "branch",
-            "modified",
-            adds,
-            dels,
-            is_binary,
-            "160000" in block["header"],
-            block.get("header", ""),
-            block.get("patch", ""),
-            omitted_sensitive,
-        )
-        if file_diff is None:
-            continue
-        diffs.append(file_diff)
+        entries.append({"path": path, "old_path": None, "source": "branch", "status": "modified",
+                        "additions": adds, "deletions": dels, "is_binary": is_binary,
+                        "is_submodule": False})
+    total_changed = sum(d["additions"] + d["deletions"] for d in entries)
     capped = None
-    total_changed = sum(d["additions"] + d["deletions"] for d in diffs)
-    total_bytes = sum(len(d.get("raw_patch", "") or "") for d in diffs)
-    if len(diffs) > MAX_DIFF_FILES or total_changed > 12_000 or total_bytes > MAX_DIFF_CHARS or binary_count > MAX_BINARY_FILES:
-        capped = {
-            "reason": "file-count" if len(diffs) > MAX_DIFF_FILES else "changed-bytes",
-            "stats": {"file_count": len(diffs), "total_changed_lines": total_changed, "total_changed_bytes": total_bytes},
-            "files": [
-                {"path": d["path"], "old_path": d.get("old_path"), "source": "branch", "status": d["status"],
-                 "additions": d["additions"], "deletions": d["deletions"],
-                 "is_binary": d["is_binary"], "is_submodule": d["is_submodule"]}
-                for d in diffs
-            ],
-        }
-        diffs = []
+    diffs: list[dict[str, Any]] = []
+    if (len(entries) > MAX_DIFF_FILES or total_changed > 12_000
+            or binary_count > MAX_BINARY_FILES):
+        capped = _capped_from_entries(entries, total_changed, 0)
+    else:
+        patch_text = git.optional("diff", "--no-color", merge_base, "HEAD")
+        blocks = _split_patch_blocks(patch_text)
+        for block in blocks:
+            path = block.get("path", "")
+            if not path:
+                continue
+            adds, dels, is_binary = numstat.get(path, (0, 0, False))
+            file_diff = _build_file_diff(
+                path,
+                block.get("old_path"),
+                "branch",
+                "modified",
+                adds,
+                dels,
+                is_binary,
+                "160000" in block["header"],
+                block.get("header", ""),
+                block.get("patch", ""),
+                omitted_sensitive,
+            )
+            if file_diff is None:
+                continue
+            diffs.append(file_diff)
+        total_changed = sum(d["additions"] + d["deletions"] for d in diffs)
+        total_bytes = sum(len(d.get("raw_patch", "") or "") for d in diffs)
+        if (len(diffs) > MAX_DIFF_FILES or total_changed > 12_000
+                or total_bytes > MAX_DIFF_CHARS or binary_count > MAX_BINARY_FILES):
+            capped = _capped_from_entries(diffs, total_changed, total_bytes)
+            diffs = []
     if not diffs and not capped:
         return None
     return {

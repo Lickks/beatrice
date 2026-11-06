@@ -317,8 +317,12 @@ def _date(value: Any, field: str) -> str | None:
     try:
         if date.fromisoformat(text).isoformat() != text:  # 拒 ISO 周日期、YYYYMMDD 这类 fromisoformat 放行的写法
             raise ValueError(text)
+        parsed = date.fromisoformat(text)
     except ValueError as error:
         raise _bad(f"invalid {field} format, expected YYYY-MM-DD") from error
+    # 甘特图按天铺刻度：0001 / 9999 这种极端日期会把前端刻度撑爆，写入时就收紧。
+    if not 1900 <= parsed.year <= 2200:
+        raise _bad(f"{field} must be between 1900-01-01 and 2200-12-31")
     return text
 
 

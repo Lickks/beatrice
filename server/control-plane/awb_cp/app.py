@@ -181,6 +181,12 @@ class _ProgressReader:
         return data
 
 
+#: 日志导出整包上限：超过的文件记进 ``_errors.txt`` 并跳过，不把整台机器的日志塞进一次下载。
+LOG_EXPORT_MAX_BYTES = 1024 * 1024 * 1024
+#: 日志导出单文件上限。与节点 ``operator_diagnostics.EXPORT_MAX_BYTES_PER_FILE`` 对齐。
+LOG_EXPORT_MAX_FILE_BYTES = 64 * 1024 * 1024
+
+
 def create_control_plane_app(settings: Settings) -> FastAPI:
     from awb_cp.service import ControlPlaneError, ControlPlaneService, call_nodes, operator_identifier
     from awb_cp.control_store import (
@@ -1877,8 +1883,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
         归属由 ``scope`` 决定（``service`` / ``node:<id>`` / ``operator:<用户名>``，空 =
         全部）。zip 里按**归属**分目录：``control-plane/``、``<节点名>/``、``<归属节点名>/<用户名>/``。
-        文件名是规范名（``<归属>-<日期>.<扩展名>``）。控制面逐个节点取（节点把文件 base64
-        回传），在这里压成 zip。注册在管理端 SPA 的 catch-all 之前，否则会被它吞掉。
+        文件名是规范名（``<归属>-<日期>.<扩展名>``）。节点一次只回传一个文件（走
+        ``/internal/admin/transfer/log`` 流式路由），不再整批 base64；zip 先写进
+        ``SpooledTemporaryFile``（超过 32 MiB 落到临时文件），再分块回给浏览器。
+        超过单文件 / 整包上限或读失败的文件都写进 ``_errors.txt``，不再静默跳过。
         """
         _require_admin(authorization)
         if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(date or "")):
@@ -1892,72 +1900,132 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             f"-{operator}" if operator and not scope else ""
         )
 
-        import base64
-        import io
+        import tempfile
         import zipfile
 
-        buffer = io.BytesIO()
+        spool = tempfile.SpooledTemporaryFile(max_size=32 * 1024 * 1024, mode="w+b")
         errors: list[str] = []
-        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-            # 控制面自己的进程日志不挂在任何节点里，直接就地读（服务级故障时它恰恰最要紧）。
-            if want_cp:
-                for blob in diag_mod.collect_day_files(settings, date=date, service=True):
-                    try:
-                        archive.writestr(f"control-plane/{blob['name']}", base64.b64decode(blob["b64"]))
-                    except Exception:  # noqa: BLE001
-                        continue
-            # 客户端上报在对象存储里，按归属用户名分目录（与账号的 daemon 日志放一起）。
-            for item in _client_log_files(date, scope, operator):
-                data = client_logs.read_body(objects, date, item)
-                if data is not None:
-                    archive.writestr(f"control-plane/{item['owner']}/{item['name']}", data)
-            node_names = {
-                str(n.get("id") or ""): str(n.get("name") or n.get("id") or "")
-                for n in service.list_nodes_with_user_counts()
-            }
-            target_ids = [node_id for node_id, _params in targets]
-            target_params = dict(targets)
-            exported = call_nodes(
-                target_ids,
-                lambda node_id: _node_admin_call(
-                    node_id, "log_export_day", {**target_params[node_id], "date": date},
-                    timeout=AGGREGATE_TIMEOUT,
-                ),
-            )
-            for (node_id, _node_params), (result, error) in zip(targets, exported):
-                if error is not None:
-                    errors.append(f"{node_id}: {error}")
-                    continue
-                node_dir = (node_names.get(node_id) or node_id).replace("/", "_")
-                files = (result or {}).get("files") or []
-                for item in files:
-                    try:
-                        data = base64.b64decode(item["b64"])
-                    except Exception:  # noqa: BLE001
-                        continue
-                    name = str(item.get("name") or "log")
-                    owner = str(item.get("owner") or "")
-                    # 进程日志直接放节点目录下——文件名已经带了节点名（``node_w-...``），再套一层
-                    # 归属目录是重复。账号的 daemon / 上报才进以用户名为名的子目录：一个账号
-                    # 有好几份，子目录是给它们分组的。
-                    if str(item.get("kind")) == "service":
-                        path = f"{node_dir}/{name}"
-                    elif owner:
-                        path = f"{node_dir}/{owner}/{name}"
-                    else:
-                        path = f"{node_dir}/{name}"
-                    archive.writestr(path, data)
-            if errors:
-                archive.writestr("_errors.txt", "\n".join(errors) + "\n")
+        total = 0
 
-        body = buffer.getvalue()
+        def too_big(arcname: str, size: int) -> bool:
+            nonlocal total
+            if size > LOG_EXPORT_MAX_FILE_BYTES:
+                errors.append(f"{arcname}: skipped: file over {LOG_EXPORT_MAX_FILE_BYTES // (1024 * 1024)} MiB")
+                return True
+            if total + size > LOG_EXPORT_MAX_BYTES:
+                errors.append(f"{arcname}: skipped: export over {LOG_EXPORT_MAX_BYTES // (1024 * 1024 * 1024)} GiB")
+                return True
+            return False
+
+        try:
+            with zipfile.ZipFile(spool, "w", zipfile.ZIP_DEFLATED) as archive:
+                # 控制面自己的进程日志不挂在任何节点里，直接就地读（服务级故障时它恰恰最要紧）。
+                if want_cp:
+                    for info in diag_mod.day_file_map(settings, date=date, service=True).values():
+                        arcname = f"control-plane/{info['name']}"
+                        path = info["path"]
+                        try:
+                            size = path.stat().st_size
+                        except OSError as error:
+                            errors.append(f"{arcname}: {error}")
+                            continue
+                        if too_big(arcname, size):
+                            continue
+                        try:
+                            archive.write(path, arcname=arcname)
+                        except OSError as error:
+                            errors.append(f"{arcname}: {error}")
+                            continue
+                        total += size
+                # 客户端上报在对象存储里，按归属用户名分目录（与账号的 daemon 日志放一起）。
+                for item in _client_log_files(date, scope, operator):
+                    arcname = f"control-plane/{item['owner']}/{item['name']}"
+                    try:
+                        data = client_logs.read_body(objects, date, item)
+                    except Exception as error:  # noqa: BLE001
+                        errors.append(f"{arcname}: {error}")
+                        continue
+                    if data is None:
+                        errors.append(f"{arcname}: read failed")
+                        continue
+                    if too_big(arcname, len(data)):
+                        continue
+                    archive.writestr(arcname, data)
+                    total += len(data)
+                node_names = {
+                    str(n.get("id") or ""): str(n.get("name") or n.get("id") or "")
+                    for n in service.list_nodes_with_user_counts()
+                }
+                target_ids = [node_id for node_id, _params in targets]
+                target_params = dict(targets)
+                listed = call_nodes(
+                    target_ids,
+                    lambda node_id: _node_admin_call(
+                        node_id, "log_day_list", {**target_params[node_id], "date": date},
+                        timeout=AGGREGATE_TIMEOUT,
+                    ),
+                )
+                for (node_id, node_params), (result, error) in zip(targets, listed):
+                    node_dir = (node_names.get(node_id) or node_id).replace("/", "_")
+                    if error is not None:
+                        errors.append(f"{node_id}: {error}")
+                        continue
+                    for item in (result or {}).get("files") or []:
+                        name = str(item.get("name") or "log")
+                        owner = str(item.get("owner") or "")
+                        # 进程日志直接放节点目录下——文件名已经带了节点名（``node_w-...``），再套一层
+                        # 归属目录是重复。账号的 daemon / 上报才进以用户名为名的子目录：一个账号
+                        # 有好几份，子目录是给它们分组的。
+                        if str(item.get("kind")) == "service":
+                            arcname = f"{node_dir}/{name}"
+                        elif owner:
+                            arcname = f"{node_dir}/{owner}/{name}"
+                        else:
+                            arcname = f"{node_dir}/{name}"
+                        if too_big(arcname, int(item.get("bytes") or 0)):
+                            continue
+                        try:
+                            with _node_transfer_open(
+                                node_id,
+                                "/internal/admin/transfer/log",
+                                date=date,
+                                rel=str(item.get("rel") or ""),
+                                **node_params,
+                            ) as response:
+                                data = response.read(LOG_EXPORT_MAX_FILE_BYTES + 1)
+                        except Exception as error:  # noqa: BLE001
+                            errors.append(f"{arcname}: {error}")
+                            continue
+                        if too_big(arcname, len(data)):
+                            continue
+                        archive.writestr(arcname, data)
+                        total += len(data)
+                if errors:
+                    archive.writestr("_errors.txt", "\n".join(errors) + "\n")
+
+            size = spool.tell()
+            spool.seek(0)
+        except Exception:
+            spool.close()
+            raise
+
+        def chunks() -> Any:
+            try:
+                while True:
+                    chunk = spool.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                spool.close()
+
         filename = f"beatrice-{label}-{date}.zip"
-        return Response(
-            content=body,
+        return StreamingResponse(
+            chunks(),
             media_type="application/zip",
             headers={
                 "Content-Disposition": f'attachment; filename="{filename}"',
-                "Content-Length": str(len(body)),
+                "Content-Length": str(size),
             },
         )
 

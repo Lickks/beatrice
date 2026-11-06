@@ -685,11 +685,23 @@ class NativeChatService:
     def acknowledge(self, node_id, results):
         if not isinstance(results, list):
             raise TeamError("command_results must be an array")
+        items: list[dict[str, Any]] = []
         for item in results:
             if not isinstance(item, dict) or item.get("status") not in {"completed", "failed"}:
                 raise TeamError("invalid command result")
-            with self.ctx.session() as session:
-                row = session.get(tm.TeamChatCommand, item.get("command_id"), with_for_update=True, populate_existing=True)
+            if not str(item.get("command_id") or ""):
+                raise TeamError("command_id required")
+            items.append(item)
+        if not items:
+            return []
+        ids = list(dict.fromkeys(str(item["command_id"]) for item in items))
+        # 一个事务、一条 IN ... FOR UPDATE 锁住整批回执；返回给节点的 id 表示「控制面已收下」，
+        # 节点据此删掉本地回执，不再每轮 poll 重发。
+        with self.ctx.session() as session:
+            rows = {row.id: row for row in session.scalars(
+                select(tm.TeamChatCommand).where(tm.TeamChatCommand.id.in_(ids)).with_for_update())}
+            for item in items:
+                row = rows.get(str(item["command_id"]))
                 if row is None:
                     # 已删除对话的节点持久 ACK 可以重复到达；无记录时没有可变更的数据。
                     continue
@@ -714,6 +726,7 @@ class NativeChatService:
                 row.completed_at = iso()
                 _publish(session, chat, "chat:command_result", {**command_view(row, chat), "result": row.result_json,
                                                          "error": row.error})
+        return ids
 
     def _commit_command(self, session, row, chat, result):
         from awb_cp.team.chat import _publish_chat

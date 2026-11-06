@@ -1,14 +1,21 @@
 import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import readline from 'node:readline';
 import type Database from 'better-sqlite3';
 import { brandUserDataDirName } from '@cindy/maker-shared/brand-identity';
 import { CURRENT_CINDY_REGION } from '../../shared/brandRegion.js';
 
 import { getRawDb } from '../localDb';
 
-import { analyzeSkillUsageTranscript, hashSkillContent, type SkillUsageAgentKind } from './usageAnalyzer';
+import {
+  createSkillUsageTranscriptAnalyzer,
+  hashSkillContent,
+  type SkillUsageAgentKind,
+  type SkillUsageAnalysisResult,
+} from './usageAnalyzer';
 import {
   deleteSkillUsageRecordsBefore,
   getSkillUsageDiagnosisContextFromDb,
@@ -37,6 +44,11 @@ export interface TranscriptProvider {
   }>;
   statSource(file: string): Promise<SourceStat | null>;
   readTranscriptFile(file: string): Promise<string>;
+  /**
+   * 逐行流式读（本机来源用 readline）。省略时回退 `readTranscriptFile` 再 split，
+   * AWB 来源已经在读取时按 32 MiB 截断，保留原路径即可。
+   */
+  openTranscriptLines?(file: string): AsyncIterable<string>;
 }
 
 export interface TranscriptSource {
@@ -62,6 +74,8 @@ export interface TranscriptDiscoveryOptions {
 
 export interface SkillUsageRefreshOptions extends TranscriptDiscoveryOptions {
   readTranscriptFile?: (file: string) => Promise<string>;
+  /** 测试 / 特殊来源注入：逐行读，优先于 readTranscriptFile / provider。 */
+  readTranscriptLines?: (file: string) => AsyncIterable<string>;
   /** 样本来源。省略时按产品模式取（AWB → Server，其它 → 本机）。 */
   provider?: TranscriptProvider;
 }
@@ -110,6 +124,10 @@ const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const MAX_SOURCES_PER_REFRESH = 1_000;
 const MAX_DISCOVERED_TRANSCRIPT_FILES = 100_000;
 const TRANSCRIPT_STAT_CONCURRENCY = 32;
+/** 单文件读取上限，与 AWB 来源（awbUsageSource）保持一致。 */
+export const MAX_LOCAL_TRANSCRIPT_BYTES = 32 * 1024 * 1024;
+/** 每解析这么多行让出一次主线程，避免一次刷新占满 main。 */
+export const TRANSCRIPT_PARSE_YIELD_EVERY_LINES = 2_000;
 const ANALYZER_VERSION_META_KEY = 'skill_usage_analyzer_version';
 const MIN_BACKGROUND_REFRESH_INTERVAL_MS = 15_000;
 // 解析规则变化时递增。新版完整构建完成前，UI 继续读取旧 active 版本。
@@ -147,12 +165,16 @@ export async function getLocalSkillUsageDiagnosisContext(params: {
   skillPath?: string | null;
   db?: Database.Database;
   origin?: SkillUsageOrigin;
+  /** 诊断入口也用同一套 refreshPromise 去重 + 15s 节流；测试可注入来源。 */
+  refreshOptions?: SkillUsageRefreshOptions;
 }): Promise<SkillUsageDiagnosisContextResult> {
   const currentDocumentHash = params.currentSkillContent
     ? hashSkillContent(params.currentSkillContent)
     : null;
   const db = params.db ?? getRawDb();
-  await refreshLocalSkillUsageAnalytics(db);
+  // 和后台刷新共用 refreshPromise，也在 15s 节流窗口内直接读现有结果：诊断入口以前
+  // 每次都无条件重扫，用户连点/多个窗口同时诊断会把主线程按住的次数翻倍。
+  await requestLocalSkillUsageAnalyticsRefresh(db, params.refreshOptions);
   const analyzerVersion = readActiveAnalyzerVersion(db);
   return {
     success: true,
@@ -171,11 +193,14 @@ export function isLocalSkillUsageAnalyticsRefreshing(): boolean {
   return refreshPromise !== null;
 }
 
-export function requestLocalSkillUsageAnalyticsRefresh(db: Database.Database): Promise<void> | null {
+export function requestLocalSkillUsageAnalyticsRefresh(
+  db: Database.Database,
+  options: SkillUsageRefreshOptions = {},
+): Promise<void> | null {
   if (refreshPromise) return refreshPromise;
   const now = Date.now();
   if (now - lastBackgroundRefreshFinishedAt < MIN_BACKGROUND_REFRESH_INTERVAL_MS) return null;
-  return startLocalSkillUsageAnalyticsRefresh(db);
+  return startLocalSkillUsageAnalyticsRefresh(db, options);
 }
 
 export function refreshLocalSkillUsageAnalytics(
@@ -217,7 +242,7 @@ async function runLocalSkillUsageAnalyticsRefresh(
     origin,
     options.statSource ?? ((file: string) => provider.statSource(file)),
   );
-  const readTranscriptFile = options.readTranscriptFile ?? ((file: string) => provider.readTranscriptFile(file));
+  const readTranscriptLines = resolveTranscriptLineReader(options, provider);
   const sourceBatchSize = Math.max(1, options.maxSourcesPerRefresh ?? MAX_SOURCES_PER_REFRESH);
   const sources = mergeTranscriptSources(discovery.sources, cachedRecent.sources, platform);
   const dirtySources = sources.filter((source) => !isCachedSourceFresh(db, source));
@@ -227,14 +252,7 @@ async function runLocalSkillUsageAnalyticsRefresh(
     const batch = dirtySources.slice(start, start + sourceBatchSize);
     for (const source of batch) {
       try {
-        const text = await readTranscriptFile(source.rawFilePath);
-        const analysis = analyzeSkillUsageTranscript({
-          agentKind: source.agentKind,
-          sessionId: source.sessionId,
-          sdkSessionId: source.sdkSessionId,
-          rawFilePath: source.rawFilePath,
-          lines: text.split(/\r?\n/),
-        });
+        const analysis = await analyzeTranscriptSourceLines(source, readTranscriptLines);
         persistSkillUsageAnalysis(db, {
           rawFilePath: source.rawFilePath,
           origin,
@@ -319,13 +337,78 @@ export async function discoverTranscriptSources(options: TranscriptDiscoveryOpti
   return result.sources;
 }
 
+/**
+ * 本机 transcript 逐行流式读取：readline 按行产出，读取到单文件上限即停。
+ *
+ * 上限与 AWB 来源一致（32 MiB）：超大 transcript 最需要的 skill 注入都在文件前部，
+ * 整份读进内存只会把 main 进程的峰值抬高。
+ */
+export async function* readLocalTranscriptLines(
+  file: string,
+  maxBytes = MAX_LOCAL_TRANSCRIPT_BYTES,
+): AsyncIterable<string> {
+  const limit = Math.max(1, Math.floor(maxBytes));
+  const stream = createReadStream(file, { encoding: 'utf8', end: limit - 1 });
+  const lines = readline.createInterface({ input: stream, crlfDelay: Infinity });
+  try {
+    for await (const line of lines) yield line;
+  } finally {
+    // 调用方提前 break（超时 / 中止）也要关掉 fd 与 readline。
+    lines.close();
+    stream.destroy();
+  }
+}
+
 /** 本机来源：扫桌面自己的 Claude / Codex transcript 目录。 */
 export const localTranscriptProvider: TranscriptProvider = {
   origin: 'local',
   discover: (options) => discoverTranscriptSourcesForRefresh(options),
   statSource: (file) => statSource(file),
   readTranscriptFile: (file) => fs.readFile(file, 'utf-8'),
+  openTranscriptLines: (file) => readLocalTranscriptLines(file),
 };
+
+/** 选择逐行读来源：显式注入 > provider 的流式入口 > 整文件读取后 split。 */
+function resolveTranscriptLineReader(
+  options: SkillUsageRefreshOptions,
+  provider: TranscriptProvider,
+): (file: string) => AsyncIterable<string> {
+  if (options.readTranscriptLines) return options.readTranscriptLines;
+  if (options.readTranscriptFile) {
+    const readFile = options.readTranscriptFile;
+    return (file) => splitTextToLineIterable(readFile(file));
+  }
+  if (provider.openTranscriptLines) {
+    return (file) => provider.openTranscriptLines!(file);
+  }
+  return (file) => splitTextToLineIterable(provider.readTranscriptFile(file));
+}
+
+async function* splitTextToLineIterable(
+  textPromise: Promise<string>,
+): AsyncIterable<string> {
+  const text = await textPromise;
+  for (const line of text.split(/\r?\n/)) yield line;
+}
+
+async function analyzeTranscriptSourceLines(
+  source: TranscriptSource,
+  readLines: (file: string) => AsyncIterable<string>,
+): Promise<SkillUsageAnalysisResult> {
+  const analyzer = createSkillUsageTranscriptAnalyzer({
+    agentKind: source.agentKind,
+    sessionId: source.sessionId,
+    sdkSessionId: source.sdkSessionId,
+    rawFilePath: source.rawFilePath,
+  });
+  let processedLines = 0;
+  for await (const line of readLines(source.rawFilePath)) {
+    analyzer.pushLine(line);
+    processedLines += 1;
+    if (processedLines % TRANSCRIPT_PARSE_YIELD_EVERY_LINES === 0) await yieldToEventLoop();
+  }
+  return analyzer.finish();
+}
 
 let transcriptProviderResolver: (() => TranscriptProvider | null) | null = null;
 

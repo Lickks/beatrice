@@ -10,6 +10,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
+import { loadBlob } from '../blobCache';
 import { AttachmentPreviewLayer } from '../issues/attachments';
 import type { PreviewFile } from '../issues/AttachmentPreview';
 import { TeamTip } from '../components/TeamTip';
@@ -19,6 +20,7 @@ const ATTACHMENT_SRC = /^attachment:\/\/([0-9A-Za-z_-]+)$/;
 export const attachmentRef = (blobId: string) => `attachment://${blobId}`;
 export const attachmentIdOf = (src: string | null | undefined): string | null => ATTACHMENT_SRC.exec(src ?? '')?.[1] ?? null;
 
+// 字节缓存只存 Blob（见 ../blobCache）；object URL 由组件在 effect 里创建 / 回收。
 const IMAGE_TYPES: Record<string, string> = {
   png: 'image/png',
   jpg: 'image/jpeg',
@@ -29,18 +31,12 @@ const IMAGE_TYPES: Record<string, string> = {
   bmp: 'image/bmp',
 };
 
-// 一个 blob 一份 object URL，进程内不回收（一篇描述里的图不多，切走再回来不用重新下载）
-const blobUrls = new Map<string, Promise<string>>();
+function imageType(name: string): string | undefined {
+  return IMAGE_TYPES[name.split('.').pop()?.toLowerCase() ?? ''];
+}
 
 export function blobImageUrl(blobId: string, name: string): Promise<string> {
-  let hit = blobUrls.get(blobId);
-  if (!hit) {
-    const type = IMAGE_TYPES[name.split('.').pop()?.toLowerCase() ?? ''];
-    hit = Promise.resolve().then(() => teamApi.readBlob(blobId)).then((bytes) => URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], type ? { type } : undefined)));
-    hit.catch(() => blobUrls.delete(blobId));
-    blobUrls.set(blobId, hit);
-  }
-  return hit;
+  return loadBlob(blobId, imageType(name)).then((blob) => URL.createObjectURL(blob));
 }
 
 /** 附件图片的可显示地址；还在读是 null，读不到是 'failed' */
@@ -49,13 +45,19 @@ export function useBlobImage(blobId: string | null, name: string): string | 'fai
   useEffect(() => {
     if (!blobId) return;
     let alive = true;
+    let objectUrl: string | null = null;
     setUrl(null);
-    blobImageUrl(blobId, name).then(
-      (u) => alive && setUrl(u),
+    loadBlob(blobId, imageType(name)).then(
+      (blob) => {
+        if (!alive) return;
+        objectUrl = URL.createObjectURL(blob);
+        setUrl(objectUrl);
+      },
       () => alive && setUrl('failed'),
     );
     return () => {
       alive = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [blobId, name]);
   return url;

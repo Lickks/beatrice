@@ -100,7 +100,8 @@ function serve(extra: Record<string, unknown>) {
   routes = {
     '/team/v1/spaces/s1/employees?include_archived=true': [emp],
     '/team/v1/spaces/s1/projects': [{ id: 'p1', title: 'Chip' }],
-    '/team/v1/spaces/s1/chats?status=all': [],
+    '/team/v1/spaces/s1/chats?status=active': [],
+    '/team/v1/spaces/s1/chats?status=archived': [],
     '/team/v1/spaces/s1/chats/pending': [],
     '/team/v1/spaces/s1/statuses': [],
     '/team/v1/spaces/s1/labels': [],
@@ -330,7 +331,8 @@ describe('ChatPage', () => {
 
   it('lists chats, opens one, and stopping an unstarted turn puts its text back in the input', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1'), chat('c2', { pinned: true, pinned_at: '2026-10-01' }), chat('c3', { status: 'archived' })],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1'), chat('c2', { pinned: true, pinned_at: '2026-10-01' })],
+      '/team/v1/spaces/s1/chats?status=archived': [chat('c3', { status: 'archived' })],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'please do it', 'r1')], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: 'r1', status: 'queued', queued: [] },
     });
@@ -358,7 +360,7 @@ describe('ChatPage', () => {
 
   it('typing only re-renders the input: the message bubbles stay put and the draft reaches the box', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': {
         messages: [msg('m1', 'user', 'please do it', null), msg('m2', 'assistant', 'done, here it is', null)],
         has_more: false,
@@ -379,7 +381,7 @@ describe('ChatPage', () => {
 
   it('a cancelled input the server kept (cancelled elsewhere / while away) lands in the input on open and on chat:done, once, then is consumed', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m0', 'assistant', 'hello', 'r0')], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
       '/team/v1/chats/c1/draft-restores': { restores: [{ id: 'd0', content: 'late one' }] },
@@ -403,7 +405,8 @@ describe('ChatPage', () => {
 
   it('an archived chat says so in the disabled input, with unarchive in the send button spot', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1', { status: 'archived' })],
+      // 直达一个已归档对话：主列表里没有，按 id 补一次 GET
+      '/team/v1/chats/c1': chat('c1', { status: 'archived' }),
       '/team/v1/chats/c1/messages?limit=50': { messages: [], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
     });
@@ -421,7 +424,7 @@ describe('ChatPage', () => {
 
   it('the header has two lines: the title (click to rename) over employee · description; its menu pins, renames with focus in the input, and deletes without archiving', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'hi', null)], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
     });
@@ -455,7 +458,7 @@ describe('ChatPage', () => {
   });
 
   it('Esc leaves a rename without saving', async () => {
-    serve({ '/team/v1/spaces/s1/chats?status=all': [chat('c1')] });
+    serve({ '/team/v1/spaces/s1/chats?status=active': [chat('c1')] });
     renderAt('/team/s1/chat');
     fireEvent.keyDown(await screen.findByRole('button', { name: 'list.menu' }), { key: 'Enter' });
     fireEvent.click(await screen.findByRole('menuitem', { name: 'menu.rename' }));
@@ -468,7 +471,7 @@ describe('ChatPage', () => {
   });
 
   it('right-clicking a chat in the list opens the same menu as 「…」', async () => {
-    serve({ '/team/v1/spaces/s1/chats?status=all': [chat('c1')] });
+    serve({ '/team/v1/spaces/s1/chats?status=active': [chat('c1')] });
     renderAt('/team/s1/chat');
     const row = (await screen.findByRole('button', { name: 'list.menu' })).closest('[data-chat-id]') as HTMLElement;
     fireEvent.contextMenu(row, { clientX: 5, clientY: 5 });
@@ -479,7 +482,7 @@ describe('ChatPage', () => {
 
   it('sending clears the input at once and shows the bubble before the server answers', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m0', 'user', 'earlier', null)], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
     });
@@ -504,7 +507,7 @@ describe('ChatPage', () => {
 
   it('a failed send puts the text back in the input', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m0', 'user', 'earlier', null)], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
     });
@@ -520,7 +523,7 @@ describe('ChatPage', () => {
 
   it('queued follow-ups can be moved back to the input', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'first', 'r1')], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': {
         run_id: 'r1', status: 'running', queued: [{ run_id: 'r2', status: 'queued', created_at: '', message_id: 'm2', content: 'second' }],
@@ -539,7 +542,7 @@ describe('ChatPage', () => {
       uploader_type: 'member', uploader_id: 'u1', embedded: false, created_at: '',
     });
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': {
         messages: [
           msg('m1', 'user', 'see these', 'r1', {
@@ -565,7 +568,7 @@ describe('ChatPage', () => {
   it('keeps PDF and ZIP metadata on the last native reply even when CP and raw message ids differ', async () => {
     const attachment = (id: string, filename: string, content_type: string) => ({ id, blob_id: `b-${id}`, issue_id: null, comment_id: null, filename, content_type, size_bytes: 10, uploader_type: 'employee', uploader_id: 'e1', embedded: false, created_at: '' });
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('cp-final', 'assistant', 'CP final must not duplicate', 'r1', { attachments: [attachment('pdf', 'result.pdf', 'application/pdf'), attachment('zip', 'source.zip', 'application/zip')], elapsed_ms: 4000 })], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
     });
@@ -583,7 +586,7 @@ describe('ChatPage', () => {
   it.each(['onlyimage', 'onlychild'] as const)('keeps PDF metadata in a reply slot for %s runs without root prose', async (kind) => {
     const attachment = { id: 'pdf', blob_id: 'b-pdf', issue_id: null, comment_id: null, filename: 'result.pdf', content_type: 'application/pdf', size_bytes: 10, uploader_type: 'employee', uploader_id: 'e1', embedded: false, created_at: '' };
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('cp-final', 'assistant', 'CP prose must not duplicate', 'r1', { attachments: [attachment], elapsed_ms: 4000 })], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
     });
@@ -605,7 +608,7 @@ describe('ChatPage', () => {
 
   it('a message without attachments has no attachment groups', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'plain', 'r1')], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
     });
@@ -618,7 +621,7 @@ describe('ChatPage', () => {
     const att = { id: 'a1', blob_id: 'b1', issue_id: null, comment_id: null, filename: 'spec.pdf',
       content_type: 'application/pdf', size_bytes: 10, uploader_type: 'member', uploader_id: 'u1', embedded: false, created_at: '' };
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'see this', 'r1', { attachments: [att] })], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: 'r1', status: 'queued', queued: [] },
     });
@@ -641,7 +644,7 @@ describe('ChatPage', () => {
 
   it('sends an attachment-only message (long paste folded into a file)', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
     });
@@ -663,7 +666,7 @@ describe('ChatPage', () => {
 
   it('sends with Enter in an existing chat', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
     });
@@ -680,7 +683,7 @@ describe('ChatPage', () => {
 
   it('list rows show the last message (kept while replying), a working ring on the avatar, and an unread dot', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [
+      '/team/v1/spaces/s1/chats?status=active': [
         chat('c1', { last_message: { role: 'user', content: '**hello**\nthere', failure_reason: null, created_at: '2026-10-01T00:00:00Z' } }),
         chat('c2', { has_unread: true, last_message: { role: 'assistant', content: 'done', failure_reason: null, created_at: '2026-10-01T00:00:00Z' } }),
         chat('c3', { last_message: { role: 'assistant', content: 'x', failure_reason: 'timeout', created_at: '2026-10-01T00:00:00Z' } }),
@@ -706,7 +709,7 @@ describe('ChatPage', () => {
 
   it('list rows show one unread dot with no count, and it clears the moment the chat is opened', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [
+      '/team/v1/spaces/s1/chats?status=active': [
         chat('c1', { has_unread: true, unread_count: 3 }),
         chat('c2', { has_unread: true, unread_count: 120 }),
       ],
@@ -722,7 +725,7 @@ describe('ChatPage', () => {
   });
 
   it('opening an unread chat sends the read receipt, even though the click already cleared its dot locally', async () => {
-    serve({ '/team/v1/spaces/s1/chats?status=all': [chat('c1', { has_unread: true, unread_count: 1 })] });
+    serve({ '/team/v1/spaces/s1/chats?status=active': [chat('c1', { has_unread: true, unread_count: 1 })] });
     const { container } = renderAt('/team/s1/chat');
     await waitFor(() => expect(container.querySelector('[data-chat-id="c1"] [data-chat-unread]')).toBeTruthy());
     fireEvent.click(container.querySelector('[data-chat-id="c1"]') as HTMLElement);
@@ -730,7 +733,7 @@ describe('ChatPage', () => {
   });
 
   it('a failed read receipt is sent once and not retried in a loop', async () => {
-    serve({ '/team/v1/spaces/s1/chats?status=all': [chat('c1', { has_unread: true, unread_count: 1 })] });
+    serve({ '/team/v1/spaces/s1/chats?status=active': [chat('c1', { has_unread: true, unread_count: 1 })] });
     api.post.mockRejectedValue(new Error('offline'));
     const { container } = renderAt('/team/s1/chat');
     await waitFor(() => expect(container.querySelector('[data-chat-id="c1"] [data-chat-unread]')).toBeTruthy());
@@ -743,7 +746,7 @@ describe('ChatPage', () => {
   });
 
   it('an archived chat with an unread reply shows no unread dot in the archived list', async () => {
-    serve({ '/team/v1/spaces/s1/chats?status=all': [chat('c3', { status: 'archived', has_unread: true, unread_count: 2 })] });
+    serve({ '/team/v1/spaces/s1/chats?status=archived': [chat('c3', { status: 'archived', has_unread: true, unread_count: 2 })] });
     const { container } = renderAt('/team/s1/chat');
     fireEvent.click(await screen.findByRole('button', { name: /list.archived/ }));
     await waitFor(() => expect(container.querySelector('[data-chat-id="c3"]')).toBeTruthy());
@@ -752,7 +755,7 @@ describe('ChatPage', () => {
 
   it('list rows show a blue dot for a reply waiting for the user, ahead of the typing spinner', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1'), chat('c2')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1'), chat('c2')],
       '/team/v1/spaces/s1/chats/pending': [{ run_id: 'r1', status: 'running', chat_id: 'c2', awaiting: true }],
     });
     const { container } = renderAt('/team/s1/chat');
@@ -799,7 +802,7 @@ describe('ChatPage', () => {
   it('opening a chat paints a skeleton until its history arrives, not the empty starter page', async () => {
     let release: (v: unknown) => void = () => {};
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
     });
     const history = { messages: [msg('m1', 'user', 'hi', null)], has_more: false, next_cursor: null };
@@ -817,7 +820,7 @@ describe('ChatPage', () => {
 
   it('"steer" on a queued message raises it on the server, then stops the turn the server names', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'first', 'r1')], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': {
         run_id: 'r1', status: 'running',
@@ -836,7 +839,7 @@ describe('ChatPage', () => {
 
   it('"steer" waits until the current turn has started (it is disabled while the head is only queued)', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'first', 'r1')], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': {
         run_id: 'r1', status: 'queued',
@@ -850,7 +853,7 @@ describe('ChatPage', () => {
 
   it('keeps one input draft per chat: switching away and back restores it, sending clears it', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1'), chat('c2', { employee_id: 'e1' })],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1'), chat('c2', { employee_id: 'e1' })],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'one', null)], has_more: false, next_cursor: null },
       '/team/v1/chats/c2/messages?limit=50': { messages: [{ ...msg('m2', 'user', 'two', null), chat_id: 'c2' }], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
@@ -877,7 +880,7 @@ describe('ChatPage', () => {
 
   it('scrolling to the top loads the earlier page once, without a button', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m9', 'user', 'newer', null)], has_more: true, next_cursor: 'cur1' },
       '/team/v1/chats/c1/messages?before=cur1&limit=50': { messages: [msg('m1', 'user', 'older', null)], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
@@ -898,24 +901,25 @@ describe('ChatPage', () => {
 
   it('the message list is virtual, and a pushed chat:message lands in the cache without refetching the history', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'first', null)], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
     });
     const { container } = renderAt('/team/s1/chat?session=c1');
     await screen.findByText('first');
     expect(container.querySelector('[aria-label="window.messages"] [data-message-viewport]')).toBeTruthy();
+    const stream = container.querySelector('[aria-label="window.messages"]') as HTMLElement;
     emit('chat:message', { chat_id: 'c1', message: msg('m2', 'assistant', 'pushed reply', 'r1', { quick_actions: [] }) });
-    expect(await screen.findByText('pushed reply')).toBeTruthy();
+    expect(await within(stream).findByText('pushed reply')).toBeTruthy();
     expect(api.get.mock.calls.filter((c) => String(c[0]).startsWith('/team/v1/chats/c1/messages'))).toHaveLength(1);
     // 同一条再推一次（自己发的消息有回声）不重复
     emit('chat:message', { chat_id: 'c1', message: msg('m2', 'assistant', 'pushed reply', 'r1', { quick_actions: [] }) });
-    expect(screen.getAllByText('pushed reply')).toHaveLength(1);
+    expect(within(stream).getAllByText('pushed reply')).toHaveLength(1);
   });
 
   it('switching away and back shows the cached history at once instead of the skeleton', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1'), chat('c2')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1'), chat('c2')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'in c1', null)], has_more: false, next_cursor: null },
       '/team/v1/chats/c2/messages?limit=50': { messages: [msg('m2', 'user', 'in c2', null)], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
@@ -933,7 +937,7 @@ describe('ChatPage', () => {
 
   it('a running row has an inline stop: first click asks, "keep" backs out, "stop" cancels the head run', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1'), chat('c2')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1'), chat('c2')],
       '/team/v1/spaces/s1/chats/pending': [{ run_id: 'r7', status: 'running', chat_id: 'c2' }],
     });
     api.post.mockResolvedValue({});
@@ -954,7 +958,7 @@ describe('ChatPage', () => {
 
   it('keeps pin and archive actions in the row menu instead of duplicating them on hover', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [
+      '/team/v1/spaces/s1/chats?status=active': [
         chat('c1', { updated_at: '2026-10-03' }),
         chat('c2', { updated_at: '2026-10-02' }),
       ],
@@ -975,7 +979,7 @@ describe('ChatPage', () => {
   });
 
   it('Enter on a button inside a row does not also open the row; Enter on the row itself opens it', async () => {
-    serve({ '/team/v1/spaces/s1/chats?status=all': [chat('c1'), chat('c2')] });
+    serve({ '/team/v1/spaces/s1/chats?status=active': [chat('c1'), chat('c2')] });
     const { container } = renderAt('/team/s1/chat?session=c1&employee=e1');
     const row = (id: string) => container.querySelector(`[data-chat-id="${id}"]`) as HTMLElement;
     await waitFor(() => expect(row('c2')).toBeTruthy());
@@ -986,7 +990,7 @@ describe('ChatPage', () => {
   });
 
   it('deleting a chat from the row asks inline (no dialog) and then deletes', async () => {
-    serve({ '/team/v1/spaces/s1/chats?status=all': [chat('c1', { status: 'archived' })] });
+    serve({ '/team/v1/spaces/s1/chats?status=archived': [chat('c1', { status: 'archived' })] });
     api.del.mockResolvedValue({});
     const { container } = renderAt('/team/s1/chat');
     const row = () => container.querySelector('[data-chat-id="c1"]') as HTMLElement;
@@ -1031,7 +1035,7 @@ describe('ChatPage', () => {
   it('the composer footer pill shows only the employee name, and the + menu attaches a project', async () => {
     serve({
       '/team/v1/spaces/s1/employees?include_archived=true': [emp, emp2],
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'hi', 'r1')], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
     });
@@ -1063,7 +1067,7 @@ describe('ChatPage', () => {
 
   it('a finished reply has a collapsed steps row above, loaded on expand, and a replied-in footer with copy', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1', { project_id: 'p1' })],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1', { project_id: 'p1' })],
       '/team/v1/chats/c1/messages?limit=50': {
         messages: [msg('m1', 'user', 'hi', 'r1'), msg('m2', 'assistant', 'final answer', 'r1', { elapsed_ms: 12_000 })],
         has_more: false,
@@ -1088,7 +1092,7 @@ describe('ChatPage', () => {
 
   it('while a turn runs the send button turns into stop, and back to send once there is text (queued follow-up)', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'first', 'r1')], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: 'r1', status: 'running', queued: [] },
     });
@@ -1106,7 +1110,7 @@ describe('ChatPage', () => {
     );
     try {
       serve({
-        '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+        '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
         '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'hi', null)], has_more: false, next_cursor: null },
         '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
       });
@@ -1145,7 +1149,7 @@ describe('ChatPage', () => {
 
   it('the running line names the employee and counts the seconds waited', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'first', 'r1')], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: 'r1', status: 'running', created_at: new Date(Date.now() - 12_000).toISOString(), queued: [] },
     });
@@ -1162,7 +1166,7 @@ describe('ChatPage', () => {
 
   it('the waited seconds start from now when the server clock runs ahead', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'first', 'r1')], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: 'r1', status: 'running', created_at: new Date(Date.now() + 60_000).toISOString(), queued: [] },
     });
@@ -1190,7 +1194,7 @@ describe('ChatPage', () => {
       failure_reason: 'agent_error.provider_server_error',
     });
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'hi', 'r1'), failed], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
     });
@@ -1227,7 +1231,7 @@ describe('ChatPage', () => {
       next_cursor: null,
     });
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': messagesAt(false),
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
     });
@@ -1238,7 +1242,7 @@ describe('ChatPage', () => {
     api.post.mockImplementation(async (path: string) => {
       if (path === '/team/v1/chats/c1/messages/m2/dismiss-failure') {
         serve({
-          '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+          '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
           '/team/v1/chats/c1/messages?limit=50': messagesAt(true),
           '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
         });
@@ -1257,7 +1261,7 @@ describe('ChatPage', () => {
   function serveQuota(employee: typeof emp & { can_manage?: boolean }) {
     serve({
       '/team/v1/spaces/s1/employees?include_archived=true': [employee],
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': {
         messages: [msg('m1', 'user', 'hi', 'r1'), msg('m2', 'assistant', QUOTA_RAW, 'r1', { failure_reason: 'agent_error.provider_quota_limit' })],
         has_more: false,
@@ -1311,7 +1315,7 @@ describe('ChatPage', () => {
 
   it('a finished reply footer keeps the time visible and reveals copy on hover, Solo style', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': {
         messages: [msg('m1', 'user', 'hi', 'r1'), msg('m2', 'assistant', 'final answer', 'r1', { elapsed_ms: 15_000 })],
         has_more: false,
@@ -1332,7 +1336,7 @@ describe('ChatPage', () => {
   it('clicking the title renames it in place; the second line shows employee · description', async () => {
     serve({
       '/team/v1/spaces/s1/employees?include_archived=true': [{ ...emp, description: 'Reviews pull requests' }],
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'hi', null)], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
     });
@@ -1361,7 +1365,7 @@ describe('ChatPage', () => {
 
   it('chats started from an issue show a task icon in the list and the issue chip above the first bubble', async () => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1', { issue_id: 'i16' })],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1', { issue_id: 'i16' })],
       '/team/v1/chats/c1/messages?limit=50': {
         messages: [msg('m1', 'user', '[UX-16 Demo](mention://issue/i16)\n\nsum it up', null)],
         has_more: false,
@@ -1381,7 +1385,7 @@ describe('chat next-prompt prediction & quick employee bar', () => {
   const qa = [{ label: '把超时改成 60 秒', prompt: '把超时改成 60 秒', primary: true }];
   const openChat = (replyQa: typeof qa | [] = []) => {
     serve({
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': {
         messages: [msg('m1', 'user', 'hi', 'r1'), msg('m2', 'assistant', 'final answer', 'r1', { quick_actions: replyQa })],
         has_more: false,
@@ -1508,7 +1512,7 @@ describe('IssueChatDock', () => {
   it('picks up the latest chat about this issue and opens it in the chat page', async () => {
     serve({
       '/team/v1/spaces/s1/employees?include_archived=true': [emp, emp2],
-      '/team/v1/spaces/s1/chats?status=all': [chat('c1', { issue_id: 'i16' }), chat('c2')],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1', { issue_id: 'i16' }), chat('c2')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'earlier', null)], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
     });

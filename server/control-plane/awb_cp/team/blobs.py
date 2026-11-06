@@ -19,6 +19,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from awb_common.objectstore import ObjectNotFound
+from awb_cp.client_release import ClientReleaseError, _UploadReader
 from awb_cp.team import models as tm
 from awb_cp.team.core import (
     ACTOR_MEMBER,
@@ -35,6 +36,30 @@ from awb_cp.team.core import (
 
 #: 单个文件上限（项目 zip 也走这里）
 MAX_BLOB_BYTES = 512 * 1024 * 1024
+
+
+class _RequestBodyStream:
+    """把 Starlette 的 ``request.stream()``（async generator）适配成 ``await read(n)``，
+    好让 :class:`_UploadReader` 在 worker 线程里按块向事件循环要数据。"""
+
+    def __init__(self, stream: Any):
+        self._stream = stream
+        self._buffer = bytearray()
+
+    async def read(self, n: int = -1) -> bytes:
+        while n < 0 or len(self._buffer) < n:
+            try:
+                chunk = await self._stream.__anext__()
+            except StopAsyncIteration:
+                break
+            self._buffer.extend(chunk)
+        if n < 0:
+            out = bytes(self._buffer)
+            self._buffer.clear()
+            return out
+        out = bytes(self._buffer[:n])
+        del self._buffer[:n]
+        return out
 
 
 def blob_key(blob_id: str) -> str:
@@ -121,27 +146,50 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         content_type: str | None = Header(default=None),
         user: dict[str, Any] = Depends(current_user),
     ) -> Any:
-        # 先验成员、再看长度、最后才读 body：非成员和超大文件不用把整个 body 读进内存
+        # 先验成员、再看长度，最后才边收边算大小和 sha256：分块上传也不再有「先收完再判」的窗口。
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
         declared = request.headers.get("content-length", "")
         if declared.isdigit() and int(declared) > MAX_BLOB_BYTES:
             raise TeamError("file too large", "team_blob_too_large", status=413)
-        data = await request.body()
+        blob_id = new_id("tblob")
+        key = blob_key(blob_id)
+        content = (content_type or "application/octet-stream")[:256]
+        filename = (unquote(x_filename or "file"))[:512]
+        reader = _UploadReader(_RequestBodyStream(request.stream()), asyncio.get_running_loop(),
+                               MAX_BLOB_BYTES, allow_empty=True)
 
         def store() -> dict[str, Any]:
-            # 对象存储写 + sha256 都是阻塞活，放线程里跑，不占事件循环
+            # 对象存储写、sha256 都是阻塞活，放线程里跑；每读一块回事件循环 await，保持背压。
+            try:
+                ctx.objects.put_stream(key, reader, content_type=content)
+            except ClientReleaseError as error:
+                try:
+                    ctx.objects.delete(key)
+                except Exception:  # noqa: BLE001 - 失败路径不再叠错
+                    pass
+                if error.code == "file_too_large":
+                    raise TeamError("file too large", "team_blob_too_large", status=413) from error
+                raise TeamError("invalid upload", "team_blob_invalid", status=400) from error
+            except Exception:
+                try:
+                    ctx.objects.delete(key)
+                except Exception:  # noqa: BLE001
+                    pass
+                raise
             with ctx.session() as session:
-                row = save_blob(
-                    session,
-                    ctx,
+                row = tm.TeamBlob(
+                    id=blob_id,
                     space_id=space_id,
-                    filename=unquote(x_filename or "file"),
-                    content_type=content_type or "application/octet-stream",
-                    data=data,
+                    filename=filename,
+                    content_type=content,
+                    size_bytes=reader.size,
+                    sha256=reader.digest.hexdigest(),
                     created_by_type=ACTOR_MEMBER,
                     created_by_id=user["id"],
+                    created_at=iso(),
                 )
+                session.add(row)
                 return blob_view(row)
 
         return ok(await asyncio.to_thread(store))

@@ -18,6 +18,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
@@ -39,6 +40,8 @@ MCP_TEAM_SCRIPT = "/opt/awb/libexec/awb-team-mcp.py"
 MCP_SSH_BUNDLE = "/opt/awb/cc-mgr/beatrice-ssh.cjs"
 #: 上报给控制面的改动文件条数上限
 CHANGED_FILES_LIMIT = 500
+#: 命令回执最多留 24 小时：控制面一直没确认的（节点换过、对话删了）不再每轮重发。
+COMMAND_RESULT_TTL_SEC = 24 * 3600
 MCP_MEMORY_BUNDLE = "/opt/awb/cc-mgr/beatrice-memory.cjs"
 MCP_DOCS_BUNDLE = "/opt/awb/cc-mgr/beatrice-docs.cjs"
 #: 引擎名 → beatrice_docs 的 --agent-kind（bundle 的 SessionCtx 类型只认这两个值）
@@ -133,17 +136,225 @@ def tool_output_preview(raw: str) -> tuple[str, bool]:
     return data[:TOOL_OUTPUT_PREVIEW_BYTES].decode("utf-8", "ignore"), True
 
 
+#: 每个 sink 内存里最多缓存的待重发字节数；超出部分追加到 data_dir 下的
+#: NDJSON 文件，控制面恢复后按原顺序补发。
+SPOOL_MEMORY_LIMIT_BYTES = 64 * 1024 * 1024
+#: 单次 flush 从一个队列取多少条 / 多少字节。
+_FLUSH_MAX_ITEMS = 100
+_FLUSH_MAX_BYTES = 1024 * 1024
+
+
+class _SpoolBatch:
+    """一次从 :class:`_SpoolQueue` 取出的批次；发送失败时用它原样回滚。"""
+
+    __slots__ = ("items", "spool_start", "spool_end", "memory_items", "size")
+
+    def __init__(self, items: list[dict[str, Any]], spool_start: int, spool_end: int,
+                 memory_items: list[tuple[dict[str, Any], int]], size: int) -> None:
+        self.items = items
+        self.spool_start = spool_start
+        self.spool_end = spool_end
+        self.memory_items = memory_items
+        self.size = size
+
+
+class _SpoolQueue:
+    """FIFO 重试队列：内存有上限，超出部分按序追加到 NDJSON 文件。
+
+    顺序不变量：**文件里的条目永远比内存里的老**。flush 先读文件再取内存；
+    发送失败时回滚，把取出的内存条目放回队头、文件偏移退回批次起点。
+    调用方用 sink 自己的锁串行化 append / flush。
+    """
+
+    def __init__(self, path: Path | None, *, limit: int = SPOOL_MEMORY_LIMIT_BYTES) -> None:
+        self._path = path
+        self._limit = max(1, int(limit))
+        self._items: deque[dict[str, Any]] = deque()
+        self._sizes: deque[int] = deque()
+        self._bytes = 0
+        self._spool_offset = 0
+        self._writer: Any = None
+        self._spool_disabled = path is None
+
+    # -- 列表兼容（测试与既有代码直接看队列头部） --
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def __bool__(self) -> bool:
+        return bool(self._items)
+
+    def __getitem__(self, index: Any) -> Any:
+        if isinstance(index, slice):
+            return list(self._items)[index]
+        return self._items[index]
+
+    # -- 写入 --
+
+    @staticmethod
+    def _encode(item: dict[str, Any]) -> bytes:
+        return json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+    def append(self, item: dict[str, Any]) -> None:
+        self.extend([item])
+
+    def extend(self, items: list[dict[str, Any]]) -> None:
+        for item in items:
+            self._items.append(item)
+            size = len(self._encode(item))
+            self._sizes.append(size)
+            self._bytes += size
+        self._trim()
+
+    def _open_writer(self) -> None:
+        if self._writer is not None or self._spool_disabled or self._path is None:
+            return
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            self._writer = self._path.open("ab")
+        except OSError:
+            self._spool_disabled = True
+            log.warning("team run spool file unavailable: %s", self._path, exc_info=True)
+
+    def _trim(self) -> None:
+        """内存超限：把最老的条目挪到文件尾部（文件里仍是更老的整体顺序）。"""
+        if self._spool_disabled:
+            return
+        while self._bytes > self._limit and self._items:
+            item = self._items.popleft()
+            size = self._sizes.popleft()
+            self._bytes -= size
+            self._open_writer()
+            try:
+                if self._writer is None:
+                    raise OSError("spool unavailable")
+                self._writer.write(self._encode(item) + b"\n")
+                self._writer.flush()
+            except OSError:
+                self._writer = None
+                self._spool_disabled = True
+                self._items.appendleft(item)
+                self._sizes.appendleft(size)
+                self._bytes += size
+                return
+
+    # -- 读取 --
+
+    def _spool_size(self) -> int:
+        if self._path is None:
+            return 0
+        try:
+            return self._path.stat().st_size
+        except OSError:
+            return 0
+
+    def _next_spool_item(self) -> tuple[dict[str, Any], int] | None:
+        """读文件里下一整行；返回 (item, 该行结束偏移)。不移动读进度。"""
+        if self._path is None or self._spool_offset >= self._spool_size():
+            return None
+        try:
+            with self._path.open("rb") as fh:
+                fh.seek(self._spool_offset)
+                while True:
+                    line = fh.readline()
+                    if not line or not line.endswith(b"\n"):
+                        return None
+                    end = fh.tell()
+                    try:
+                        item = json.loads(line)
+                    except ValueError:
+                        self._spool_offset = end  # 坏行丢掉，继续看下一行
+                        continue
+                    return item, end
+        except OSError:
+            return None
+
+    def take_batch(self, budget: int, max_items: int) -> _SpoolBatch:
+        start = self._spool_offset
+        items: list[dict[str, Any]] = []
+        memory_items: list[tuple[dict[str, Any], int]] = []
+        size = 0
+        while len(items) < max_items:
+            got = self._next_spool_item()
+            if got is not None:
+                item, end = got
+                line_size = end - self._spool_offset
+                if items and size + line_size > budget:
+                    break
+                items.append(item)
+                size += line_size
+                self._spool_offset = end
+                continue
+            if not self._items:
+                break
+            item_size = self._sizes[0]
+            if items and size + item_size > budget:
+                break
+            item = self._items.popleft()
+            pop_size = self._sizes.popleft()
+            self._bytes -= pop_size
+            items.append(item)
+            memory_items.append((item, pop_size))
+            size += pop_size
+        return _SpoolBatch(items, start, self._spool_offset, memory_items, size)
+
+    def rollback(self, batch: _SpoolBatch) -> None:
+        self._spool_offset = batch.spool_start
+        for item, size in reversed(batch.memory_items):
+            self._items.appendleft(item)
+            self._sizes.appendleft(size)
+            self._bytes += size
+        self._trim()
+
+    def commit(self, batch: _SpoolBatch) -> None:
+        self._spool_offset = batch.spool_end
+        self._clear_spool_if_drained()
+
+    def _clear_spool_if_drained(self) -> None:
+        if self._path is None or self._spool_offset < self._spool_size():
+            return
+        try:
+            if self._writer is not None:
+                self._writer.close()
+                self._writer = None
+            self._spool_offset = 0
+            try:
+                self._path.unlink()
+            except FileNotFoundError:
+                pass
+        except OSError:
+            log.warning("team run spool cleanup failed: %s", self._path, exc_info=True)
+
+    def drained(self) -> bool:
+        return not self._items and self._spool_offset >= self._spool_size()
+
+    def cleanup(self) -> None:
+        try:
+            if self._writer is not None:
+                self._writer.close()
+                self._writer = None
+            if self._path is not None:
+                self._path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 class MessageSink:
     """执行日志批量回报，照 Multica daemon：约每 0.5 秒一批，第一条消息立即发；连续的 text / thinking
     先拼成一条，类型切换或 flush 时才封 seq；工具输出超 8192 字节只回报预览。会话 id 一拿到就回报（停在半路也能续接）。"""
 
-    def __init__(self, cp: CPClient, run_id: str) -> None:
+    def __init__(self, cp: CPClient, run_id: str, *, spool_dir: Path | None = None) -> None:
         self.cp = cp
         self.run_id = run_id
-        self._buf: list[dict[str, Any]] = []
+        spool_path = (Path(spool_dir) / f"messages-{run_id[-12:]}-{uuid.uuid4().hex[:8]}.ndjson"
+                      if spool_dir is not None else None)
+        #: 待重发消息：内存最多 SPOOL_MEMORY_LIMIT_BYTES，超出按序落到文件。
+        self._buf = _SpoolQueue(spool_path)
         #: 还没封 seq 的连续 text / thinking：[type, 已拼内容]
         self._pending: list[str] | None = None
         self._lock = threading.Lock()
+        #: 串行化实际投递：后台 flush 与 close 的收尾重试不并发打控制面。
+        self._send_lock = threading.Lock()
         self._seq = 0
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -199,16 +410,24 @@ class MessageSink:
             log.warning("team run %s: session report failed", self.run_id)
 
     def flush(self) -> None:
-        with self._lock:
-            self._seal_pending()
-            batch, self._buf = self._buf, []
-        if not batch:
-            return
-        try:
-            self.cp.post(f"/node/v1/runs/{self.run_id}/messages", {"messages": batch})
-        except Exception:  # noqa: BLE001 - 放回去下次再发
+        with self._send_lock:
             with self._lock:
-                self._buf = batch + self._buf
+                self._seal_pending()
+            while True:
+                with self._lock:
+                    batch = self._buf.take_batch(_FLUSH_MAX_BYTES, _FLUSH_MAX_ITEMS)
+                if not batch.items:
+                    with self._lock:
+                        self._buf.commit(batch)
+                    return
+                try:
+                    self.cp.post(f"/node/v1/runs/{self.run_id}/messages", {"messages": batch.items})
+                except Exception:  # noqa: BLE001 - 放回去下次再发
+                    with self._lock:
+                        self._buf.rollback(batch)
+                    return
+                with self._lock:
+                    self._buf.commit(batch)
 
     def _loop(self) -> None:
         while not self._stop.is_set():
@@ -217,6 +436,10 @@ class MessageSink:
             if not self._stop.is_set():
                 self.flush()
 
+    def drained(self) -> bool:
+        with self._lock:
+            return self._pending is None and self._buf.drained()
+
     def close(self) -> None:
         self._stop.set()
         self._wake.set()
@@ -224,20 +447,27 @@ class MessageSink:
         for delay in CLOSE_FLUSH_RETRY_SEC:
             time.sleep(delay)
             self.flush()
-            with self._lock:
-                if not self._buf:
-                    return
-        log.warning("team run %s: %d messages dropped", self.run_id, len(self._buf))
+            if self.drained():
+                self._buf.cleanup()
+                return
+        log.warning("team run %s: messages pending after close, final report may precede delivery",
+                    self.run_id)
 
 
 class RawEventSink(MessageSink):
     """Chat 原始事件独立排队，失败重发保留 run_seq，CP 分配 chat 序号。"""
 
-    def __init__(self, cp: CPClient, payload: dict[str, Any]) -> None:
+    def __init__(self, cp: CPClient, payload: dict[str, Any], *,
+                 spool_dir: Path | None = None) -> None:
         self.payload = payload
         self.generation = str(payload["generation"])
-        self._raw_buf: list[dict[str, Any]] = []
-        self._interaction_buf: list[dict[str, Any]] = []
+        run_id = str(payload["run_id"])
+        base = Path(spool_dir) if spool_dir is not None else None
+        self._raw_buf = _SpoolQueue(
+            base / f"raw-{run_id[-12:]}-{uuid.uuid4().hex[:8]}.ndjson" if base is not None else None)
+        self._interaction_buf = _SpoolQueue(
+            base / f"interactions-{run_id[-12:]}-{uuid.uuid4().hex[:8]}.ndjson"
+            if base is not None else None)
         self._flush_lock = threading.Lock()
         self.chat_temp_dir: str | None = None
         self.cancel_requested = False
@@ -257,7 +487,7 @@ class RawEventSink(MessageSink):
         self._active_native_turn: str | None = None
         self._native_before: dict[str, Any] = {}
         self._native_finished: set[str] = set()
-        super().__init__(cp, str(payload["run_id"]))
+        super().__init__(cp, run_id, spool_dir=None)
 
     def prepare_native_turn(self) -> None:
         collector = self.make_turn_changes() if self.make_turn_changes else None
@@ -343,20 +573,6 @@ class RawEventSink(MessageSink):
             "work_dir": self.work_dir, "generation": self.generation, "chat_temp_dir": self.chat_temp_dir})
 
     @staticmethod
-    def _batch_prefix(queue: list[dict[str, Any]], budget: int) -> tuple[list[dict[str, Any]], int]:
-        batch: list[dict[str, Any]] = []
-        for item in queue[:100]:
-            size = len(json.dumps(item, ensure_ascii=False).encode("utf-8"))
-            # 单条原生事件不能截断；超过软预算时单独发送。
-            if batch and size > budget:
-                break
-            batch.append(item)
-            budget -= size
-            if budget <= 0:
-                break
-        return batch, budget
-
-    @staticmethod
     def _delivery_rejected(error: CPError) -> bool:
         # 不存在 / 已删除的目标和旧 generation 不会重新接收这批事件。
         # 鉴权、限流、event gap、服务故障及未知错误保留重试，不能据此丢事件。
@@ -367,14 +583,22 @@ class RawEventSink(MessageSink):
         with self._flush_lock:
             while self.delivery_error is None:
                 with self._lock:
-                    batch, budget = self._batch_prefix(self._raw_buf, 1024 * 1024)
-                    interactions, _ = self._batch_prefix(self._interaction_buf, max(0, budget))
-                if not batch and not interactions:
+                    raw_batch = self._raw_buf.take_batch(_FLUSH_MAX_BYTES, _FLUSH_MAX_ITEMS)
+                    interactions = self._interaction_buf.take_batch(
+                        max(0, _FLUSH_MAX_BYTES - raw_batch.size), _FLUSH_MAX_ITEMS)
+                if not raw_batch.items and not interactions.items:
+                    with self._lock:
+                        self._raw_buf.commit(raw_batch)
+                        self._interaction_buf.commit(interactions)
                     return
                 try:
                     response = self.cp.post(f"/node/v1/runs/{self.run_id}/raw-events",
-                        {"generation": self.generation, "raw_events": batch, "interactions": interactions}) or {}
+                        {"generation": self.generation, "raw_events": raw_batch.items,
+                         "interactions": interactions.items}) or {}
                 except CPError as error:
+                    with self._lock:
+                        self._raw_buf.rollback(raw_batch)
+                        self._interaction_buf.rollback(interactions)
                     if self._delivery_rejected(error):
                         self.delivery_error = error
                         self.cancel_requested = True
@@ -387,10 +611,13 @@ class RawEventSink(MessageSink):
                     return
                 except Exception:
                     # 原队头保留到确认成功，reader 新增内容只追加到队尾。
+                    with self._lock:
+                        self._raw_buf.rollback(raw_batch)
+                        self._interaction_buf.rollback(interactions)
                     return
                 with self._lock:
-                    del self._raw_buf[:len(batch)]
-                    del self._interaction_buf[:len(interactions)]
+                    self._raw_buf.commit(raw_batch)
+                    self._interaction_buf.commit(interactions)
                 self.cancel_requested = self.cancel_requested or bool(response.get("cancel"))
 
     def close(self) -> None:
@@ -404,13 +631,15 @@ class RawEventSink(MessageSink):
                 time.sleep(delay)
             self.flush()
             if self.drained():
+                self._raw_buf.cleanup()
+                self._interaction_buf.cleanup()
                 return
         if self.delivery_error is None:
             log.error("team chat %s: raw event delivery pending", self.run_id)
 
     def drained(self) -> bool:
         with self._lock:
-            return not self._raw_buf and not self._interaction_buf
+            return self._raw_buf.drained() and self._interaction_buf.drained()
 
 
 class RunExecution(threading.Thread):
@@ -424,6 +653,9 @@ class RunExecution(threading.Thread):
         self.sink: Any = None
         self.file_snapshot_end: dict[str, Any] | None = None
         self.cancelled = threading.Event()
+        #: 后台补发线程：已结束但还有未确认数据的 run，_active() 每轮 poll 只补一次。
+        self._flush_lock = threading.Lock()
+        self._flush_thread: threading.Thread | None = None
         #: turn 建好前到的插话；和 turn 赋值共用一把锁，不会在「取走队列」和「turn 已赋值」之间丢一条
         self._steer_lock = threading.Lock()
         self._pending_steers: list[tuple[str, str]] = []
@@ -461,6 +693,41 @@ class RunExecution(threading.Thread):
         except Exception:  # noqa: BLE001
             log.warning("team supplement ack failed: %s", supplement_id)
 
+    # -- 收尾补发 --
+
+    def _sink_pending(self) -> bool:
+        sink = self.sink
+        if sink is None or sink.drained():
+            return False
+        return not (isinstance(sink, RawEventSink) and sink.delivery_error is not None)
+
+    def flush_pending(self) -> None:
+        """给已结束但控制面还没确认的 sink 起一个后台补发线程。
+
+        正在 flush 时直接返回：_active() 每轮 poll 都调这里，没有这个标志会
+        在同一份积压上叠一个又一个线程。
+        """
+        with self._flush_lock:
+            if self._flush_thread is not None and self._flush_thread.is_alive():
+                return
+            thread = threading.Thread(target=self._flush_pending_loop, daemon=True,
+                                      name=f"team-flush-{self.run_id[-8:]}")
+            self._flush_thread = thread
+            thread.start()
+
+    def _flush_pending_loop(self) -> None:
+        try:
+            while not self.runner._stop.is_set():  # noqa: SLF001 - 同一模块的收尾生命周期
+                if not self._sink_pending():
+                    return
+                self.sink.flush()
+                if not self._sink_pending():
+                    return
+                self.runner._stop.wait(1.0)  # noqa: SLF001
+        finally:
+            with self._flush_lock:
+                self._flush_thread = None
+
     # -- 执行 --
 
     def run(self) -> None:
@@ -474,7 +741,11 @@ class RunExecution(threading.Thread):
             self.status = "finished"
 
     def _run(self) -> None:
-        sink = RawEventSink(self.runner.cp, self.payload) if self.payload.get("chat_id") else MessageSink(self.runner.cp, self.run_id)
+        spool = getattr(self.runner, "spool_dir", None)
+        spool_dir = spool() if callable(spool) else None
+        sink = (RawEventSink(self.runner.cp, self.payload, spool_dir=spool_dir)
+                if self.payload.get("chat_id")
+                else MessageSink(self.runner.cp, self.run_id, spool_dir=spool_dir))
         self.sink = sink
         if isinstance(sink, RawEventSink):
             sink.on_delivery_error = self.cancel
@@ -681,10 +952,20 @@ class TeamRunner:
         self._command_path = Path(getattr(settings, "data_dir", ".")) / "team-command-results.json"
         if self._command_path.exists():
             self._command_results = json.loads(self._command_path.read_text(encoding="utf-8"))
+            # 旧回执没有完成时间：以启动时刻起算 24 小时，之后随轮询清掉。
+            now = time.time()
+            for ack in self._command_results.values():
+                ack.setdefault("completed_at", now)
+            if self._prune_command_results():
+                self._save_command_results()
         #: 第 28 项：工位回收，也是运行在用目录的登记处
         self.gc = gc.TeamGC(settings=settings, store=store, cp=self.cp)
 
     # -- 轮询 --
+
+    def spool_dir(self) -> Path:
+        """节点输出重试缓存的落盘目录（内存超 64 MiB 的溢出部分）。"""
+        return Path(getattr(self.settings, "data_dir", ".") or ".") / "team-run-spool"
 
     def _resources(self) -> dict[str, Any] | None:
         """最近一次内存采样，带上它距今几秒：采样之后才开跑的运行还没反映在这份数据里，控制面要替它们留着预留。"""
@@ -721,9 +1002,8 @@ class TeamRunner:
             for run_id, execution in list(self.executions.items()):
                 if execution.status != "finished":
                     continue
-                if (isinstance(execution.sink, RawEventSink) and not execution.sink.drained()
-                        and execution.sink.delivery_error is None):
-                    threading.Thread(target=execution.sink.flush, daemon=True).start()
+                if execution._sink_pending():  # noqa: SLF001 - 同一个收尾生命周期
+                    execution.flush_pending()
                     continue
                 self.executions.pop(run_id, None)
             return [{"run_id": r, "status": e.status} for r, e in self.executions.items()]
@@ -735,12 +1015,21 @@ class TeamRunner:
                 with self._command_lock:
                     command_results = list(self._command_results.values())
                 result = self.cp.post("/node/v1/poll", {"runs": self._active(), "wait_sec": POLL_WAIT_SEC,
-                                                        "command_results": command_results,
-                                                        "resources": self._resources()},
+                                                         "command_results": command_results,
+                                                         "resources": self._resources()},
                                       timeout=POLL_WAIT_SEC + 15)
                 backoff = 1.0
+                acknowledged = {str(item) for item in (result or {}).get("acknowledged_command_ids") or [] if item}
+                if acknowledged:
+                    with self._command_lock:
+                        changed = any(self._command_results.pop(item, None) is not None for item in acknowledged)
+                        if changed:
+                            self._save_command_results()
                 for command in (result or {}).get("commands") or []:
                     self.handle(command)
+                with self._command_lock:
+                    if self._prune_command_results():
+                        self._save_command_results()
             except Exception as error:  # noqa: BLE001
                 log.warning("team poll failed: %s", error)
                 self._stop.wait(backoff)
@@ -786,6 +1075,15 @@ class TeamRunner:
         temp.write_text(json.dumps(self._command_results, ensure_ascii=False), encoding="utf-8")
         temp.chmod(0o600)
         os.replace(temp, self._command_path)
+
+    def _prune_command_results(self) -> bool:
+        """删掉控制面已经收下 / 超过 24 小时仍没确认的回执；返回有没有变化。"""
+        cutoff = time.time() - COMMAND_RESULT_TTL_SEC
+        stale = [command_id for command_id, ack in self._command_results.items()
+                 if float(ack.get("completed_at") or 0) < cutoff]
+        for command_id in stale:
+            self._command_results.pop(command_id, None)
+        return bool(stale)
 
     def _chat_command(self, envelope: dict[str, Any]) -> None:
         command_id = str(envelope["command_id"])
@@ -887,7 +1185,7 @@ class TeamRunner:
             if workspace_guard is not None:
                 workspace_guard.__exit__(None, None, None)
             with self._command_lock:
-                self._command_results[command_id] = ack
+                self._command_results[command_id] = {**ack, "completed_at": time.time()}
                 self._save_command_results()
                 self._command_inflight.discard(command_id)
 

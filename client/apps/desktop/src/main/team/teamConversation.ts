@@ -68,6 +68,37 @@ interface ChatState {
   needsSync: boolean;
   syncVersion: number;
   pendingLive: number;
+  /** 还没收到 team_run_finished 的 run；有就说明这个对话还在跑，LRU 不回收 */
+  activeRuns: Set<string>;
+  /** 最近一次被窗口回放（挂载中的视图每 2 秒回放一次），LRU 回收时跳过 */
+  lastAccess: number;
+  /** 上次回放返回的快照（数组已切片，可安全复用）；没有变化时直接返回它 */
+  lastSnapshot?: TeamConversationReplayResult;
+  /** consume 之后投影有变化；false 时回放可以走「没有变化」快路径 */
+  dirty: boolean;
+}
+
+/** 每个对话的投影最多留 20 份（照 Solo makerChatStore 的 LRU）；更久没被打开的回收，重建时再走一次 HTTP */
+export const MAX_CACHED_TEAM_CHATS = 20;
+/**
+ * 最近这么久内被回放过的对话算「挂载中」：窗口每 2 秒对账一次，隐藏窗口会暂停轮询，
+ * 留一段余量避免把还开着的对话回收掉（回收只影响下次打开的速度，不影响正确性）。
+ */
+export const TEAM_CHAT_ACTIVE_MS = 15_000;
+
+/**
+ * `events` 按 seq 单调递增（同 seq 可有多个展示事件）。二分找第一个 seq > after 的位置，
+ * 不再对整串历史 filter（长对话每次增量回放都 O(N)）。
+ */
+export function firstEventAfterSeq(events: readonly Pick<TeamConversationEvent, 'seq'>[], after: number): number {
+  let low = 0;
+  let high = events.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (events[middle].seq <= after) low = middle + 1;
+    else high = middle;
+  }
+  return low;
 }
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -112,10 +143,13 @@ export class TeamConversationReplayService {
     let chat = this.chats.get(input.chatId);
     if (!chat) {
       chat = { adapter: this.deps.createAdapter(), cursor: 0, generation: '', revision: 0, highWatermark: 0,
-        events: [], anchors: [], media: [], runAnchors: new Map(), codexAnchors: new Map(), visibleRuns: new Map(), branchRevision: 0, resetSeq: 0, runs: new Set(), runSeqs: new Map(), results: new Map(), resultMedia: new Map(), knownTools: new Map(), toolNames: new Map(), nativeTurnIds: new Map(), textBlocks: new Map(), turnChangeSets: new Map(), turnChangeStates: new Map(), userAnchors: new Map(), nativeSnapshots: new Map(), epoch: 0, queue: Promise.resolve(), hydrated: false, needsSync: true, syncVersion: 0, pendingLive: 0 };
+        events: [], anchors: [], media: [], runAnchors: new Map(), codexAnchors: new Map(), visibleRuns: new Map(), branchRevision: 0, resetSeq: 0, runs: new Set(), runSeqs: new Map(), results: new Map(), resultMedia: new Map(), knownTools: new Map(), toolNames: new Map(), nativeTurnIds: new Map(), textBlocks: new Map(), turnChangeSets: new Map(), turnChangeStates: new Map(), userAnchors: new Map(), nativeSnapshots: new Map(), epoch: 0, queue: Promise.resolve(), hydrated: false, needsSync: true, syncVersion: 0, pendingLive: 0, activeRuns: new Set(), lastAccess: 0, dirty: true };
       this.chats.set(input.chatId, chat);
     }
     const state = chat;
+    // 打开 / 对账都算一次访问；顺带把超出上限、久未打开且不在跑的投影 LRU 回收
+    this.touch(input.chatId);
+    this.evict(input.chatId);
     const requestedEpoch = state.epoch;
     const work = state.queue.then(async () => {
       this.assertScope(scope, input.chatId, state);
@@ -150,11 +184,22 @@ export class TeamConversationReplayService {
         // 多窗口同时要求 reset 时，后到的窗口仍取完整快照，但不会再次喂入同一批事件。
         if (reset) state.resetSeq = state.cursor;
         reset ||= input.reset === true || after === 0 || replaced || after < state.resetSeq || branchRevision !== state.branchRevision;
-        return { events: reset ? state.events.slice() : state.events.filter(event => event.seq > after), anchors: state.anchors.slice(),
+        // 没有新事件、锚点 / 媒体也没动：直接复用上次快照，渲染端据此跳过 setSnapshot
+        if (!reset && !state.dirty && state.lastSnapshot) {
+          if (!state.lastSnapshot.unchanged) state.lastSnapshot = { ...state.lastSnapshot, unchanged: true as const };
+          return state.lastSnapshot;
+        }
+        const snapshot: TeamConversationReplayResult = {
+          // 增量只切出新 seq 的那一小段（二分定位）；重建才拷整串
+          events: reset ? state.events.slice() : state.events.slice(firstEventAfterSeq(state.events, after)),
+          anchors: state.anchors.slice(),
           visibleRunIds: [...state.visibleRuns.keys()], media: state.media.slice(),
           turnChangeSets: [...state.turnChangeSets.values()].map(value => value.detail),
           next_cursor: state.cursor, high_watermark: state.highWatermark, generation: state.generation,
           revision: state.revision, ...(reset ? { reset: true as const } : {}) };
+        state.lastSnapshot = snapshot;
+        state.dirty = false;
+        return snapshot;
       } catch (error) {
         // translator 可能已消费部分页；失败后整份丢弃，重试必须从完整边界开始。
         if (scope === this.deps.getScope() && this.chats.get(input.chatId) === state) this.clear(state);
@@ -210,6 +255,34 @@ export class TeamConversationReplayService {
     for (const state of this.chats.values()) { state.needsSync = true; state.syncVersion++; }
   }
 
+  private touch(chatId: string): void {
+    const state = this.chats.get(chatId);
+    if (state) state.lastAccess = Date.now();
+  }
+
+  /**
+   * LRU：投影超过 MAX_CACHED_TEAM_CHATS 份时，回收最久没被回放、也没在跑的对话。
+   * 挂载中的视图每 2 秒回放一次，所以它不会被回收；最近跑着的（还有 run 没结束）也不回收。
+   */
+  private evict(keepChatId: string): void {
+    if (this.chats.size <= MAX_CACHED_TEAM_CHATS) return;
+    const now = Date.now();
+    while (this.chats.size > MAX_CACHED_TEAM_CHATS) {
+      let oldestId: string | undefined;
+      let oldest = Number.POSITIVE_INFINITY;
+      for (const [id, state] of this.chats) {
+        if (id === keepChatId || state.activeRuns.size > 0 || now - state.lastAccess < TEAM_CHAT_ACTIVE_MS) continue;
+        if (state.lastAccess < oldest) { oldest = state.lastAccess; oldestId = id; }
+      }
+      // 全都在用（或都在跑）：宁可暂时多留几份，也不回收活着的投影
+      if (!oldestId) return;
+      const state = this.chats.get(oldestId);
+      this.chats.delete(oldestId);
+      this.deps.clearMedia?.(oldestId);
+      state?.adapter.dispose();
+    }
+  }
+
   private assertScope(scope: string, chatId: string, state: ChatState): void {
     if (scope !== this.deps.getScope() || this.chats.get(chatId) !== state) throw new Error('Team conversation account changed');
   }
@@ -219,7 +292,8 @@ export class TeamConversationReplayService {
     state.hydrated = false; state.needsSync = true;
     state.cursor = 0; state.generation = ''; state.revision = 0; state.highWatermark = 0; state.resetSeq = 0;
     state.turnChangeSets.clear(); state.turnChangeStates.clear(); state.userAnchors.clear(); state.nativeSnapshots.clear();
-    state.events = []; state.anchors = []; state.media = []; state.runAnchors.clear(); state.codexAnchors.clear(); state.visibleRuns.clear(); state.runs.clear(); state.runSeqs.clear(); state.results.clear(); state.resultMedia.clear(); state.knownTools.clear(); state.toolNames.clear(); state.nativeTurnIds.clear(); state.textBlocks.clear(); state.epoch++;
+    state.events = []; state.anchors = []; state.media = []; state.runAnchors.clear(); state.codexAnchors.clear(); state.visibleRuns.clear(); state.runs.clear(); state.runSeqs.clear(); state.results.clear(); state.resultMedia.clear(); state.knownTools.clear(); state.toolNames.clear(); state.nativeTurnIds.clear(); state.textBlocks.clear(); state.activeRuns.clear();
+    state.dirty = true; state.lastSnapshot = undefined; state.epoch++;
   }
 
   private validatePage(page: TeamRawConversationPage, chatId: string): void {
@@ -274,6 +348,7 @@ export class TeamConversationReplayService {
     state.generation = page.generation; state.revision = page.revision; state.highWatermark = target;
     for (const raw of page.events) {
       if (raw.seq <= state.cursor || raw.seq > target) continue;
+      state.dirty = true;
       if (raw.event.type === 'team_branch_reset') {
         const cutoff = raw.event.cutoff_seq;
         if (!sequence(cutoff) || cutoff >= raw.seq || typeof raw.event.anchor_run_id !== 'string' ||
@@ -294,7 +369,7 @@ export class TeamConversationReplayService {
         for (const [runId, seq] of state.visibleRuns) {
           if (!keep(seq) || (raw.event.mode === 'before' && runId === raw.event.anchor_run_id)) state.visibleRuns.delete(runId);
         }
-        state.adapter.reset(); state.runs.clear(); state.results.clear(); state.resultMedia.clear(); state.knownTools.clear(); state.toolNames.clear(); state.nativeTurnIds.clear(); state.textBlocks.clear(); state.runAnchors.clear(); state.codexAnchors.clear();
+        state.adapter.reset(); state.runs.clear(); state.results.clear(); state.resultMedia.clear(); state.knownTools.clear(); state.toolNames.clear(); state.nativeTurnIds.clear(); state.textBlocks.clear(); state.runAnchors.clear(); state.codexAnchors.clear(); state.activeRuns.clear();
         for (const anchor of state.anchors) state.runAnchors.set(JSON.stringify([anchor.generation, anchor.runId]), anchor);
         state.branchRevision++; state.resetSeq = raw.seq;
         state.cursor = raw.seq; state.runSeqs.set(raw.run_id, raw.run_seq);
@@ -336,6 +411,9 @@ export class TeamConversationReplayService {
       }
       this.captureAnchor(state, raw);
       const key = JSON.stringify([raw.generation, raw.run_id]);
+      // LRU 只回收空闲对话：还有 run 没收到结束事件就说明还在跑
+      if (raw.event.type === 'team_run_started') state.activeRuns.add(key);
+      else if (raw.event.type === 'team_run_finished') state.activeRuns.delete(key);
       let events: AgentEvent[] = [];
       if (!state.runs.has(key)) {
         state.runs.add(key);
@@ -398,7 +476,7 @@ export class TeamConversationReplayService {
       throw new Error('Unregistered Team turn change state');
     }
     const authorization = { seq: raw.seq, recordId: data.record_id, digest: data.digest,
-      workspaceState: data.workspace_state, isReversible: data.is_reversible,
+      workspaceState: data.workspace_state as 'applied' | 'undone', isReversible: data.is_reversible,
       incompleteReasons: this.turnChangeReasons(data.incomplete_reasons) };
     state.turnChangeStates.set(id, authorization);
     const value = state.turnChangeSets.get(id);

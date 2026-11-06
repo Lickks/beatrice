@@ -222,6 +222,7 @@
     "tableRows_other": "{{count}} rows",
     "tableColumns_one": "{{count}} column",
     "tableColumns_other": "{{count}} columns",
+    "tableHiddenColumns_other": "{{count}} more columns not shown",
     "treeItems_one": "{{count}} item",
     "treeItems_other": "{{count}} items",
     "treeKeys_one": "{{count}} key",

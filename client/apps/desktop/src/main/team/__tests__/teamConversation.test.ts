@@ -3,7 +3,7 @@ import { createTeamEngineAdapter } from '@cindy/maker-core';
 import type { AgentEvent, TeamEngineAdapter } from '@cindy/maker-core';
 import { safeRelativeTarget } from '../../turn-change-set/projection.js';
 import { createGeneratedImageDelivery } from '../../cindy-media/generatedImageDelivery.js';
-import { parseTeamConversationReplayInput, TeamConversationReplayService, type TeamRawConversationEvent, type TeamRawConversationPage } from '../teamConversation';
+import { firstEventAfterSeq, MAX_CACHED_TEAM_CHATS, parseTeamConversationReplayInput, TeamConversationReplayService, TEAM_CHAT_ACTIVE_MS, type TeamRawConversationEvent, type TeamRawConversationPage } from '../teamConversation';
 
 const at = '2026-10-30T12:00:00.000Z';
 function raw(seq: number, event: Record<string, unknown> = { type: 'sdk' }, overrides: Partial<TeamRawConversationEvent> = {}): TeamRawConversationEvent {
@@ -477,5 +477,111 @@ describe('Team replay boundary', () => {
     expect(result.events).toHaveLength(1);
     expect(result.events[0].event.data).toMatchObject({ text });
     expect(result.events[0].event).not.toHaveProperty('sessionInstanceId');
+  });
+});
+
+describe('增量回放', () => {
+  it('firstEventAfterSeq 用二分找到第一个 seq 大于游标的事件（同 seq 的多个展示事件一起带出）', () => {
+    const seqs = [1, 1, 2, 5, 5, 9];
+    expect(firstEventAfterSeq(seqs.map((seq) => ({ seq })), 0)).toBe(0);
+    expect(firstEventAfterSeq(seqs.map((seq) => ({ seq })), 1)).toBe(2);
+    expect(firstEventAfterSeq(seqs.map((seq) => ({ seq })), 2)).toBe(3);
+    expect(firstEventAfterSeq(seqs.map((seq) => ({ seq })), 5)).toBe(5);
+    expect(firstEventAfterSeq(seqs.map((seq) => ({ seq })), 9)).toBe(6);
+    expect(firstEventAfterSeq(seqs.map((seq) => ({ seq })), 100)).toBe(6);
+    expect(firstEventAfterSeq([], 3)).toBe(0);
+  });
+
+  it('没有新事件且投影没变化时直接返回原快照，并标 unchanged', async () => {
+    const h = harness([page([raw(1)]), { ...page([]), next_cursor: 1, high_watermark: 1 }, { ...page([]), next_cursor: 1, high_watermark: 1 }],
+      () => [{ type: 'text', data: { text: 'x', isFinal: true } }]);
+    const first = await h.service.replay({ chatId: 'chat', reset: true });
+    const second = await h.service.replay({ chatId: 'chat', afterSeq: 1 });
+    expect(second.unchanged).toBe(true);
+    expect(second.events).toEqual(first.events);
+    expect(second.next_cursor).toBe(1);
+    // 第二次起复用同一份快照对象：数组不再重新切片
+    expect(await h.service.replay({ chatId: 'chat', afterSeq: 1 })).toBe(second);
+    // 有变化时不带 unchanged
+    expect(first.unchanged).toBeUndefined();
+  });
+
+  it('再来的增量事件仍然从头到尾完整返回，不受二分切片影响', async () => {
+    const h = harness([page([raw(1), raw(2)]), page([raw(3)], 3)], () => [{ type: 'text', data: { text: 'x', isFinal: true } }]);
+    await h.service.replay({ chatId: 'chat' });
+    const delta = await h.service.replay({ chatId: 'chat', afterSeq: 2 });
+    expect(delta.unchanged).toBeUndefined();
+    expect(delta.events.map((event) => event.seq)).toEqual([3]);
+  });
+});
+
+describe('对话投影 LRU', () => {
+  const makeService = () => {
+    const adapters: TeamEngineAdapter[] = [];
+    const pages = new Map<string, TeamRawConversationPage>();
+    const fetchPage = vi.fn(async (chatId: string) => pages.get(chatId)!);
+    const service = new TeamConversationReplayService({
+      createAdapter: () => {
+        const adapter: TeamEngineAdapter = { start: () => [], finish: () => [], reset: () => {}, dispose: vi.fn(), accept: () => [] };
+        adapters.push(adapter);
+        return adapter;
+      },
+      fetchPage,
+      getScope: () => 'account',
+    });
+    return { service, adapters, pages, fetchPage };
+  };
+  const chatPage = (chatId: string, events: TeamRawConversationEvent[] = [raw(1, {}, { chat_id: chatId })]) => page(events);
+
+  it('超过上限时回收最久没打开、也不在跑的对话；再打开从 0 重建', async () => {
+    vi.useFakeTimers();
+    try {
+      const { service, adapters, pages, fetchPage } = makeService();
+      for (let index = 0; index < MAX_CACHED_TEAM_CHATS + 2; index++) {
+        const chatId = `c${index}`;
+        pages.set(chatId, chatPage(chatId));
+        vi.setSystemTime(index * (TEAM_CHAT_ACTIVE_MS + 1));
+        await service.replay({ chatId });
+      }
+      expect(fetchPage).toHaveBeenCalledTimes(MAX_CACHED_TEAM_CHATS + 2);
+      // 22 个里只留 20 个：最早的两个被回收（adapter 也 dispose 了）
+      expect(adapters.filter((adapter) => vi.mocked(adapter.dispose).mock.calls.length > 0)).toHaveLength(2);
+      pages.set('c0', chatPage('c0'));
+      await service.replay({ chatId: 'c0' });
+      expect(fetchPage).toHaveBeenLastCalledWith('c0', 0);
+      service.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('最近回放过（挂载中）和还有 run 没结束的对话不回收', async () => {
+    vi.useFakeTimers();
+    try {
+      const { service, pages, fetchPage } = makeService();
+      // 「mounted」刚回放过；「running」还有一轮没结束
+      pages.set('mounted', chatPage('mounted'));
+      pages.set('running', chatPage('running', [raw(1, { type: 'team_run_started' }, { chat_id: 'running' })]));
+      vi.setSystemTime(0);
+      await service.replay({ chatId: 'mounted' });
+      await service.replay({ chatId: 'running' });
+      for (let index = 0; index < MAX_CACHED_TEAM_CHATS + 2; index++) {
+        const chatId = `idle${index}`;
+        pages.set(chatId, chatPage(chatId));
+        vi.setSystemTime(1_000 + index * 1);
+        await service.replay({ chatId });
+      }
+      // 更晚的对账仍能从原游标继续：说明两个受保护的投影还在缓存里
+      const mountedPage = { ...page([]), next_cursor: 1, high_watermark: 1, generation: 'g1', revision: 1 };
+      pages.set('mounted', mountedPage);
+      pages.set('running', mountedPage);
+      await service.replay({ chatId: 'mounted', afterSeq: 1 });
+      await service.replay({ chatId: 'running', afterSeq: 1 });
+      expect(fetchPage).toHaveBeenLastCalledWith('running', 1);
+      expect(fetchPage.mock.calls).toEqual(expect.arrayContaining([['mounted', 1], ['running', 1]]));
+      service.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -127,6 +127,7 @@ def test_rollback_ack_only_changes_generation_and_persists_branch_marker():
         {"command_id": command["command_id"], "status": "completed", "result": {"session_id": "sdk-real"}}]},
         headers=h.default_node["headers"])
     assert r.status_code == 200, r.text
+    assert r.json()["result"]["acknowledged_command_ids"] == [command["command_id"]]
     page = api(h, "GET", f"/v1/chats/{chat['id']}/events", x.alice)
     assert page["revision"] == 2 and page["generation"] != dispatch["generation"]
     assert page["events"][-1]["event"] == {"type": "team_branch_reset", "cutoff_seq": seqs[0], "anchor_run_id": rid, "mode": "after"}

@@ -3,9 +3,16 @@ import os from 'node:os';
 import path from 'node:path';
 
 import Database from 'better-sqlite3';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { discoverTranscriptSources, refreshLocalSkillUsageAnalytics } from '../usageIndexer';
+import {
+  discoverTranscriptSources,
+  getLocalSkillUsageDiagnosisContext,
+  MAX_LOCAL_TRANSCRIPT_BYTES,
+  readLocalTranscriptLines,
+  refreshLocalSkillUsageAnalytics,
+  type TranscriptProvider,
+} from '../usageIndexer';
 
 const codexThreadId = '019ed672-e5d3-70b0-a160-8bb7e8f3a0b1';
 const desktopCodexThreadId = '019ed672-e5d3-70b0-a160-8bb7e8f3a0b2';
@@ -607,6 +614,100 @@ describe('discoverTranscriptSources', () => {
       expect(row.count).toBe(0);
       expect(activeVersion).toBe('6');
     } finally {
+      db.close();
+    }
+  });
+
+  it('streams local transcript lines with readline and stops at the 32 MiB-aligned cap', async () => {
+    const root = await makeTempRoot();
+    const file = path.join(root, 'transcript.jsonl');
+    await writeFile(file, '{"a":1}\n{"b":2}\n{"c":3}\n', 'utf-8');
+
+    const lines: string[] = [];
+    for await (const line of readLocalTranscriptLines(file, 16)) lines.push(line);
+
+    expect(lines).toEqual(['{"a":1}', '{"b":2}']);
+    expect(MAX_LOCAL_TRANSCRIPT_BYTES).toBe(32 * 1024 * 1024);
+  });
+
+  it('analyzes a transcript through the provider line stream instead of reading the whole file', async () => {
+    const root = await makeTempRoot();
+    const document = skillDocument('word-doc', 'Use markitdown for Word files.');
+    const skillDir = path.join(root, 'skills', 'word-doc');
+    const line = codexLine({
+      type: 'response_item',
+      payload: {
+        type: 'message',
+        role: 'user',
+        content: [{ type: 'input_text', text: codexSkillInjection('word-doc', skillDir, document) }],
+      },
+    });
+    const db = createUsageDb();
+    const discover = vi.fn(async () => ({
+      sources: [{
+        agentKind: 'codex' as const,
+        rawFilePath: path.join(root, 'streamed.jsonl'),
+        sessionId: 'codex-streamed',
+        sdkSessionId: 'streamed',
+        mtimeMs: nowMs,
+        sizeBytes: 1,
+      }],
+      hadDiscoveryFailure: false,
+    }));
+    const provider: TranscriptProvider = {
+      origin: 'local',
+      discover,
+      statSource: async () => ({ mtimeMs: nowMs, sizeBytes: 1 }),
+      readTranscriptFile: async () => {
+        throw new Error('整文件读取不应发生');
+      },
+      openTranscriptLines: async function* () {
+        yield line;
+      },
+    };
+
+    try {
+      await refreshLocalSkillUsageAnalytics(db, { provider, nowMs });
+
+      const row = db.prepare(`
+        SELECT skill_name AS skillName, agent_kind AS agentKind
+        FROM skill_usage_exposures
+      `).get() as { skillName: string; agentKind: string } | undefined;
+      expect(row).toEqual({ skillName: 'word-doc', agentKind: 'codex' });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('dedupes concurrent diagnosis refreshes and honors the 15s background throttle', async () => {
+    const db = createUsageDb();
+    const base = Date.now();
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(base + 60_000);
+    const discover = vi.fn(async () => ({ sources: [], hadDiscoveryFailure: false }));
+    const provider: TranscriptProvider = {
+      origin: 'local',
+      discover,
+      statSource: async () => null,
+      readTranscriptFile: async () => '',
+      openTranscriptLines: async function* () {},
+    };
+    const options = { provider, nowMs: base };
+
+    try {
+      await Promise.all([
+        getLocalSkillUsageDiagnosisContext({ skillName: 'word-doc', db, refreshOptions: options }),
+        getLocalSkillUsageDiagnosisContext({ skillName: 'word-doc', db, refreshOptions: options }),
+      ]);
+      expect(discover).toHaveBeenCalledTimes(1);
+
+      await getLocalSkillUsageDiagnosisContext({ skillName: 'word-doc', db, refreshOptions: options });
+      expect(discover).toHaveBeenCalledTimes(1);
+
+      nowSpy.mockReturnValue(base + 60_000 + 15_001);
+      await getLocalSkillUsageDiagnosisContext({ skillName: 'word-doc', db, refreshOptions: options });
+      expect(discover).toHaveBeenCalledTimes(2);
+    } finally {
+      nowSpy.mockRestore();
       db.close();
     }
   });

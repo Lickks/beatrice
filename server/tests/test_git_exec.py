@@ -165,6 +165,8 @@ def test_run_git_exec_rejects_denied_argv_before_spawn(tmp_path: Path) -> None:
 
 
 def test_run_git_exec_disables_new_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+
     from awb_common.config import Settings
     from awb_common.store.types import Operator
     import awb_node.git.git_exec as git_exec_mod
@@ -172,8 +174,16 @@ def test_run_git_exec_disables_new_session(tmp_path: Path, monkeypatch: pytest.M
     class _Proc:
         returncode = 0
 
-        def communicate(self, input=None, timeout=None):
-            return b"", b""
+        def __init__(self) -> None:
+            self.stdout = io.BytesIO(b"")
+            self.stderr = io.BytesIO(b"")
+            self.stdin = io.BytesIO()
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self) -> None:
+            self.returncode = -9
 
     seen: dict[str, object] = {}
 
@@ -201,18 +211,35 @@ def test_run_git_exec_disables_new_session(tmp_path: Path, monkeypatch: pytest.M
 
 
 def test_run_git_exec_batch_one_sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+    import json
+    import threading
+
     from awb_common.config import Settings
     from awb_common.store.types import Operator
     import awb_node.git.git_exec as git_exec_mod
-    import json
 
     spawns: list[list[str]] = []
 
     class _Proc:
         returncode = 0
 
-        def communicate(self, input=None, timeout=None):
-            payload = json.loads((input or b"{}").decode("utf-8"))
+        def __init__(self) -> None:
+            self._closed = threading.Event()
+            self._request = b""
+            self.stdout = _BlockingStdout(self)
+            self.stderr = io.BytesIO(b"")
+            self.stdin = _Stdin(self)
+
+        def wait(self, timeout=None):
+            self._closed.wait(timeout)
+            return 0
+
+        def kill(self) -> None:
+            self.returncode = -9
+
+        def render(self) -> bytes:
+            payload = json.loads(self._request or b"{}")
             rows = [
                 {
                     "exitCode": 0,
@@ -225,7 +252,34 @@ def test_run_git_exec_batch_one_sandbox(tmp_path: Path, monkeypatch: pytest.Monk
                 }
                 for cmd in payload["commands"]
             ]
-            return json.dumps({"results": rows}).encode("utf-8"), b""
+            return json.dumps({"results": rows}).encode("utf-8")
+
+    class _Stdin(io.BytesIO):
+        """生产代码把请求体写进 stdin 后 close；这里在 close 时通知 stdout 可以出结果。"""
+
+        def __init__(self, proc: _Proc) -> None:
+            super().__init__()
+            self._proc = proc
+
+        def close(self) -> None:
+            self._proc._request = self.getvalue()  # noqa: SLF001 - 测试内协作
+            self._proc._closed.set()  # noqa: SLF001
+            super().close()
+
+    class _BlockingStdout:
+        def __init__(self, proc: _Proc) -> None:
+            self._proc = proc
+            self._buffer: bytes | None = None
+
+        def read(self, size: int = -1) -> bytes:
+            self._proc._closed.wait(5)  # noqa: SLF001
+            if self._buffer is None:
+                self._buffer = self._proc.render()  # noqa: SLF001
+            if size < 0:
+                chunk, self._buffer = self._buffer, b""
+                return chunk
+            chunk, self._buffer = self._buffer[:size], self._buffer[size:]
+            return chunk
 
     def _fake_spawn(_settings, _op, cmd, **kwargs):
         spawns.append(list(cmd))

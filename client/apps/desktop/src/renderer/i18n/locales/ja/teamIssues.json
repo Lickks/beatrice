@@ -220,6 +220,7 @@
     "tableEmpty": "データ行がありません",
     "tableRows_other": "{{count}} 行",
     "tableColumns_other": "{{count}} 列",
+    "tableHiddenColumns_other": "{{count}} 列は非表示",
     "treeItems_other": "{{count}} 件",
     "treeKeys_other": "{{count}} 個のキー",
     "showMore": "さらに表示（残り {{count}} 件）",

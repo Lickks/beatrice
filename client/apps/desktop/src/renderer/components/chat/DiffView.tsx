@@ -53,6 +53,14 @@ const DIFF_PRE_CLASS_NAME =
   cn('m-0 w-max min-w-full p-0', CHAT_COMPACT_CODE_CLASS);
 
 /**
+ * Row virtualizer tuning shared by `DiffView` and its markdown sibling
+ * `MarkdownDiffBlock` — both render fixed 20px diff rows, so one row height
+ * estimate and one overscan keep scrolling feel identical.
+ */
+export const DIFF_VIRTUAL_ROW_HEIGHT_PX = 20;
+export const DIFF_VIRTUAL_OVERSCAN_ROWS = 24;
+
+/**
  * 把超出 ±contextLines 范围的连续 ctx 行折叠成一个 SkipMarker。
  *
  * 算法:对每个 add/del 行,标记其前后 contextLines 行为"保留",
@@ -225,8 +233,8 @@ export function DiffView({ oldString, newString, analysis, contextLines }: DiffV
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 20,
-    overscan: 24,
+    estimateSize: () => DIFF_VIRTUAL_ROW_HEIGHT_PX,
+    overscan: DIFF_VIRTUAL_OVERSCAN_ROWS,
     getItemKey: (index) => {
       const row = rows[index];
       return row.type === 'skip' ? `skip-${row.anchorIdx}` : `${row.type}-${row.lineNum}-${index}`;
