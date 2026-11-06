@@ -471,6 +471,8 @@ CREATE TABLE IF NOT EXISTS team_employees (
 	access VARCHAR(16) NOT NULL, 
 	access_members_json JSON NOT NULL, 
 	memory_enabled BOOL NOT NULL DEFAULT 1, 
+	ssh_enabled BOOL NOT NULL DEFAULT 1, 
+	docs_enabled BOOL NOT NULL DEFAULT 1, 
 	max_concurrent INTEGER NOT NULL DEFAULT 6, 
 	allow_manage_employees BOOL NOT NULL DEFAULT 0, 
 	custom_env_json JSON NOT NULL, 

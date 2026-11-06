@@ -1,0 +1,71 @@
+"""Team · 数字员工设置里的工具开关：W-1083 ~ W-1085。
+
+W-1083 所有者能改、普通成员改不了、复制带上开关；W-1084 文档开关关着时数字员工挂不上 docx（[双]，要真模型，周档）；
+W-1085 SSH 开关关着的员工派不进 SSH 项目的任务，打开后能派。
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from lab import Cp, Node, acc_name
+from test_team_employee_tools import adopt
+from test_team_employees import add_member, new_employee, space_with_employees, team
+from test_team_tools import ENGINES, must, new_issue, runs, wait_run
+
+
+@pytest.mark.case("W-1083")
+def test_tool_switches_owner_edits_member_is_refused_and_copy_keeps_them(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    member = acct.login()
+    with space_with_employees(cp, me) as (sid, made):
+        add_member(me, sid, acct.user_id)
+        emp = new_employee(me, sid, made, access="space")
+        assert (emp["ssh_enabled"], emp["docs_enabled"]) == (True, True)
+        url = f"/employees/{emp['id']}"
+        refused = team("PATCH", url, member, {"ssh_enabled": False})
+        assert refused.status == 403, refused.body
+        got = must(team("PATCH", url, me, {"ssh_enabled": False, "docs_enabled": False}), "所有者关开关")
+        assert (got["ssh_enabled"], got["docs_enabled"]) == (False, False)
+        copy = must(team("POST", f"{url}/copy", me, {}), "复制员工")
+        adopt(me, sid, made)
+        assert (copy["ssh_enabled"], copy["docs_enabled"]) == (False, False)
+
+
+@pytest.mark.case("W-1084")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_docs_switch_off_means_no_docx_is_attached(cp: Cp, me: Node, engine: str) -> None:
+    fname = f"{acc_name('w1084')}.docx"
+    description = (f"Use the beatrice_docs make_docx tool to write documents/{fname} with the title `{fname}`. "
+                   "Then use the beatrice_team attachment_upload tool to attach that file to this issue. "
+                   "Do nothing else.")
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, engine=engine, access="space", docs_enabled=False)
+        off = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=description)
+        assert wait_run(me, off["id"])["status"] == "completed"
+        attached = {a["filename"] for a in must(team("GET", f"/issues/{off['id']}", me), "读任务")["attachments"]}
+        assert fname not in attached, "文档工具开关关着，却挂上了 docx"
+
+        must(team("PATCH", f"/employees/{emp['id']}", me, {"docs_enabled": True}), "打开文档开关")
+        on = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=description)
+        assert wait_run(me, on["id"])["status"] == "completed"
+        attached = {a["filename"] for a in must(team("GET", f"/issues/{on['id']}", me), "读任务")["attachments"]}
+        assert fname in attached, "文档工具打开后仍没挂上 docx"
+
+
+@pytest.mark.case("W-1085")
+def test_ssh_switch_off_blocks_an_ssh_project_until_it_is_on(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, access="space", ssh_enabled=False)
+        project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")["id"]
+        must(team("POST", f"/projects/{project}/resources", me,
+                  {"kind": "ssh", "ref": {"host_id": "acc-host", "dir": "/data/acc-proj"}}), "挂 SSH 资源")
+        blocked = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"])
+        assert runs(me, blocked["id"]) == [], "SSH 开关关着，派单却起了运行"
+
+        must(team("PATCH", f"/employees/{emp['id']}", me, {"ssh_enabled": True}), "打开 SSH 开关")
+        later = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"])
+        assert wait_run(me, later["id"])["status"] in ("completed", "failed")
+        assert runs(me, later["id"]), "SSH 开关打开后派单仍没起运行"

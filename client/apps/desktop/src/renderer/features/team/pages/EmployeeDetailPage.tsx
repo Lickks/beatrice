@@ -464,6 +464,8 @@ function Properties({ employee, onOpenSkills }: { employee: TeamEmployee; onOpen
             </PropertyRow>
             <PropertyRow label={t('form.concurrency')}>{employee.max_concurrent}</PropertyRow>
             <PropertyRow label={t('form.memory')}>{employee.memory_enabled ? t('common.on') : t('common.off')}</PropertyRow>
+            <PropertyRow label={t('form.sshTool')}>{employee.ssh_enabled ? t('common.on') : t('common.off')}</PropertyRow>
+            <PropertyRow label={t('form.docsTool')}>{employee.docs_enabled ? t('common.on') : t('common.off')}</PropertyRow>
             <PropertyRow label={t('settings.manageEmployees')}>
               {employee.allow_manage_employees ? t('common.on') : t('common.off')}
             </PropertyRow>

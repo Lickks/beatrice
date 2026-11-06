@@ -479,7 +479,7 @@ export function RuntimeFields({
   disabled,
   onChange,
 }: {
-  value: Pick<EmployeeDraft, 'engine' | 'model' | 'effort' | 'max_concurrent' | 'memory_enabled'>;
+  value: Pick<EmployeeDraft, 'engine' | 'model' | 'effort' | 'max_concurrent' | 'memory_enabled' | 'ssh_enabled' | 'docs_enabled'>;
   disabled?: boolean;
   onChange: (patch: Partial<EmployeeDraft>) => void;
 }) {
@@ -496,6 +496,22 @@ export function RuntimeFields({
           disabled={disabled}
           onCheckedChange={(memory_enabled: boolean) => onChange({ memory_enabled })}
           aria-label={t('form.memory')}
+        />
+      </Field>
+      <Field label={t('form.sshTool')}>
+        <Switch
+          checked={value.ssh_enabled}
+          disabled={disabled}
+          onCheckedChange={(ssh_enabled: boolean) => onChange({ ssh_enabled })}
+          aria-label={t('form.sshTool')}
+        />
+      </Field>
+      <Field label={t('form.docsTool')}>
+        <Switch
+          checked={value.docs_enabled}
+          disabled={disabled}
+          onCheckedChange={(docs_enabled: boolean) => onChange({ docs_enabled })}
+          aria-label={t('form.docsTool')}
         />
       </Field>
     </>

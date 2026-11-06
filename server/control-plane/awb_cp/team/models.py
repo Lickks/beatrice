@@ -118,6 +118,9 @@ class TeamEmployee(ControlBase):
     access: Mapped[str] = mapped_column(String(16), nullable=False, default="private")
     access_members_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
     memory_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("1"))
+    #: 团队运行里能不能用 beatrice_ssh / beatrice_docs；所有者或空间 owner/admin 在员工设置里改，数字员工自己改不了
+    ssh_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("1"))
+    docs_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("1"))
     max_concurrent: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("6"))
     #: 允许它经工具新建、复制数字员工（占节点磁盘和额度）；默认关，只有团队空间 owner/admin 能改
     allow_manage_employees: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))

@@ -359,6 +359,8 @@ class RunService:
         if context.get("wakeup_id"):
             thread_id = str(context["wakeup_id"])
         issue = session.get(tm.TeamIssue, issue_id) if issue_id else None
+        if self._ssh_switch_blocks(session, employee, issue):
+            return {"status": "blocked", "run_id": None, "reason": "ssh_disabled"}
         if goal_id is None and issue is not None:
             goal_id = issue.goal_id
         if priority is None:
@@ -811,6 +813,8 @@ class RunService:
             # 空间设置 vcs_co_author 开着时，员工提交末尾加这个 trailer（节点装 prepare-commit-msg hook，按运行环境变量生效）
             "coauthor": co_author_trailer(session, run),
             "memory": {"enabled": bool(employee.memory_enabled), "scope_key": spec.get("memory_scope", "")},
+            # 员工设置里的工具开关：节点只挂开着的 beatrice_ssh / beatrice_docs
+            "builtin_tools": {"ssh": bool(employee.ssh_enabled), "docs": bool(employee.docs_enabled)},
             # 分配且启用的空间库条目 + 它自己的配置（同名以自己的为准）
             "mcp_servers": employee_mcp_servers(session, employee),
         }
@@ -901,6 +905,19 @@ class RunService:
                 continue
             return {"session_id": prior.session_id, "work_dir": prior.work_dir}
         return None
+
+    def _ssh_switch_blocks(self, session: Session, employee: tm.TeamEmployee, issue: tm.TeamIssue | None) -> bool:
+        """SSH 开关关着的员工不接 SSH 项目的任务：派单结果记成 blocked / ssh_disabled，不起运行，
+        也不让它在草稿目录里假装能连远程机。判定与 _workspace_spec 一致：项目有 awb 资源就走 awb，否则看 ssh 资源。"""
+        if issue is None or issue.project_id is None or employee.ssh_enabled:
+            return False
+        projects = self.ctx.services.get("projects")
+        if projects is None:
+            return False
+        resources = projects.project_resources(session, issue.project_id)
+        primary = next((r for r in resources if r.kind == "awb"), None) or next(
+            (r for r in resources if r.kind == "ssh"), None)
+        return primary is not None and primary.kind == "ssh"
 
     def _workspace_spec(self, session: Session, run: tm.TeamRun) -> dict[str, Any]:
         """决定工位：挂项目的走项目资源（第 3 项规则），否则一任务 / 一对话一个工作区。"""

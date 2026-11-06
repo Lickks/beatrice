@@ -1212,6 +1212,8 @@ class TeamRunner:
             env[COAUTHOR_ENV] = str(payload["coauthor"])
         python = str(_host_bin("python3") or _host_bin("python") or "python3")
         port = int(getattr(self.settings, "port", 8788) or 8788)
+        # 员工设置里的工具开关（控制面每次派发都带，缺了直接报错）
+        builtin = payload["builtin_tools"]
         mcp: dict[str, dict[str, Any]] = {
             "beatrice_team": {
                 "command": python,
@@ -1219,12 +1221,14 @@ class TeamRunner:
                 "env": {"BEATRICE_TEAM_URL": f"http://127.0.0.1:{port}/internal/team",
                         "BEATRICE_TEAM_TOKEN": str(payload.get("run_token") or "")},
             },
-            "beatrice_ssh": {"command": "node", "args": [MCP_SSH_BUNDLE, "--session", node_session_id]},
         }
-        # beatrice_docs：文档工坊，团队运行一律挂，输出钳在本次运行的工作目录内。节点没有 Chromium / pdfjs，
+        if builtin["ssh"]:
+            mcp["beatrice_ssh"] = {"command": "node", "args": [MCP_SSH_BUNDLE, "--session", node_session_id]}
+        # beatrice_docs：文档工坊，输出钳在本次运行的工作目录内。节点没有 Chromium / pdfjs，
         # render_pdf、inspect_pdf 在 bundle 里不注册。
-        mcp["beatrice_docs"] = {"command": "node", "args": ["--no-warnings", MCP_DOCS_BUNDLE, "--cwd", cwd,
-                                                            "--agent-kind", DOCS_AGENT_KIND[engine]]}
+        if builtin["docs"]:
+            mcp["beatrice_docs"] = {"command": "node", "args": ["--no-warnings", MCP_DOCS_BUNDLE, "--cwd", cwd,
+                                                                "--agent-kind", DOCS_AGENT_KIND[engine]]}
         brief_parts = [str(payload.get("brief") or "")]
         memory = payload.get("memory") or {}
         if memory.get("enabled") and memory.get("scope_key"):
@@ -1262,7 +1266,7 @@ class TeamRunner:
         # 目标限定了可连的 SSH 主机时，非 SSH 项目的会话也要写 target 文件，名单才到得了 beatrice_ssh
         allowed_hosts = payload.get("ssh_allowed_hosts")
         allowed_hosts = [str(h) for h in allowed_hosts] if isinstance(allowed_hosts, list) else None
-        if ssh and ssh.get("host_id"):
+        if ssh and ssh.get("host_id") and builtin["ssh"]:
             self._bind_ssh_target(op, node_session_id, str(ssh["host_id"]), str(ssh.get("dir") or ""), allowed_hosts)
             brief_parts.append(
                 "## SSH Project\n\n"
@@ -1271,7 +1275,7 @@ class TeamRunner:
                 "machine through the `beatrice_ssh` MCP tools (its default target is already set to this host and "
                 "directory)."
             )
-        elif allowed_hosts is not None:
+        elif allowed_hosts is not None and builtin["ssh"]:
             self._bind_ssh_target(op, node_session_id, "", "", allowed_hosts)
         resume = payload.get("resume") or {}
         anchor = resume.get("resume_anchor") or payload.get("resume_anchor") or {}

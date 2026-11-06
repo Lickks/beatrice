@@ -294,6 +294,27 @@ def test_disk_usage_is_null_when_node_unreachable() -> None:
                         headers=alice["headers"]).json()["result"] == {"bytes": None}
 
 
+def test_tool_switches_default_on_only_managers_change_them_and_copy_keeps_them() -> None:
+    from awb_cp.team.employees import SERVICE_FIELDS
+
+    h = TeamHarness()
+    owner, member, admin = h.add_user("owner"), h.add_user("member"), h.add_user("admin")
+    sid = _space(h, owner)
+    _add(h, owner, sid, member)
+    _add(h, owner, sid, admin, role="admin")
+    emp = _emp(h, owner, sid)
+    assert (emp["ssh_enabled"], emp["docs_enabled"]) == (True, True)
+    url = f"/team/v1/employees/{emp['id']}"
+    assert h.client.patch(url, json={"ssh_enabled": False}, headers=member["headers"]).status_code == 403
+    r = h.client.patch(url, json={"ssh_enabled": False, "docs_enabled": False}, headers=admin["headers"])
+    assert r.status_code == 200, r.text
+    assert (r.json()["result"]["ssh_enabled"], r.json()["result"]["docs_enabled"]) == (False, False)
+    cp = h.client.post(f"{url}/copy", json={}, headers=owner["headers"]).json()["result"]
+    assert (cp["ssh_enabled"], cp["docs_enabled"]) == (False, False)
+    # 数字员工自己的工具（employee_update 那条路）不能改自己的开关
+    assert not {"ssh_enabled", "docs_enabled"} & SERVICE_FIELDS
+
+
 def test_copy_creates_new_ai_user_without_secrets() -> None:
     h = TeamHarness()
     alice, bob = h.add_user("alice"), h.add_user("bob")

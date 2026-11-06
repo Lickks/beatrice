@@ -154,6 +154,7 @@ def build_snapshot(session: Session, space_id: str, body: dict[str, Any]) -> dic
             "instructions": e.instructions, "starters": list(e.starters_json or []), "engine": e.engine,
             "effort": e.effort, "max_concurrent": int(e.max_concurrent), "access": e.access,
             "memory_enabled": bool(e.memory_enabled),
+            "ssh_enabled": bool(e.ssh_enabled), "docs_enabled": bool(e.docs_enabled),
             "skill_keys": [k for sid in mounted if (k := keys.get(("skills", sid)))],
             "env_keys": sorted(e.custom_env_json or {}),
         })
@@ -498,6 +499,8 @@ def install(ctx: TeamContext, session: Session, tpl: tm.TeamTemplate, *, space_i
             "instructions": e["instructions"], "starters_json": list(e.get("starters") or []), "engine": c["engine"],
             "model": c["model"], "effort": c["effort"],
             "access": e["access"], "access_members_json": [], "memory_enabled": bool(e.get("memory_enabled", True)),
+            # 老模板内容没有这两项，按产品默认（开）装
+            "ssh_enabled": bool(e.get("ssh_enabled", True)), "docs_enabled": bool(e.get("docs_enabled", True)),
             "max_concurrent": int(e["max_concurrent"]), "custom_env_json": c["env"], "mcp_config_json": {},
         }
         row = employees._create(ctx, session, space_id=space_id, owner_id=user_id, fields=fields,

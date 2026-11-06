@@ -288,6 +288,8 @@ def employee_view(
         "access": row.access,
         "access_members": list(row.access_members_json or []),
         "memory_enabled": bool(row.memory_enabled),
+        "ssh_enabled": bool(row.ssh_enabled),
+        "docs_enabled": bool(row.docs_enabled),
         "max_concurrent": int(row.max_concurrent),
         "allow_manage_employees": bool(row.allow_manage_employees),
         "system_key": row.system_key,
@@ -656,6 +658,8 @@ def create_from_body(ctx: TeamContext, session: Session, *, space_id: str, owner
         "access_members_json": (_access_members(session, space_id, body.get("access_members"))
                                 if access == "members" else []),
         "memory_enabled": _bool(body.get("memory_enabled", True), "memory_enabled"),
+        "ssh_enabled": _bool(body.get("ssh_enabled", True), "ssh_enabled"),
+        "docs_enabled": _bool(body.get("docs_enabled", True), "docs_enabled"),
         "max_concurrent": _concurrency(body.get("max_concurrent")),
         "custom_env_json": _env(body.get("custom_env")),
         "mcp_config_json": _mcp(body.get("mcp_config")),
@@ -776,6 +780,7 @@ def copy_row(ctx: TeamContext, session: Session, src: tm.TeamEmployee, *, owner_
         "engine": src.engine, "model": src.model, "effort": src.effort, "access": src.access,
         "access_members_json": list(src.access_members_json or []),
         "memory_enabled": bool(src.memory_enabled), "max_concurrent": int(src.max_concurrent),
+        "ssh_enabled": bool(src.ssh_enabled), "docs_enabled": bool(src.docs_enabled),
         "custom_env_json": {}, "mcp_config_json": {},
     }
     return _create(ctx, session, space_id=src.space_id, owner_id=owner_id, fields=fields, skill_ids=skill_ids)
@@ -824,7 +829,7 @@ def ensure_beatrice(ctx: TeamContext, space_id: str, user_id: str, body: dict[st
 
 #: PATCH 能改的配置（Access 另行处理，只有所有者能改；环境变量走 /env）
 EDITABLE_FIELDS = ("name", "avatar", "description", "instructions", "starters", "engine", "model", "effort",
-                   "memory_enabled", "max_concurrent", "allow_manage_employees", "mcp_config")
+                   "memory_enabled", "ssh_enabled", "docs_enabled", "max_concurrent", "allow_manage_employees", "mcp_config")
 #: 给 MCP 工具（第 7 项）的 update_employee 只放这几项：环境变量、MCP 留给人；Access 只有所有者能改（_apply_access）
 SERVICE_FIELDS = frozenset({"name", "avatar", "description", "instructions", "starters", "model", "effort", "max_concurrent",
                             "access", "access_members"})
@@ -857,6 +862,8 @@ def _apply_fields(session: Session, row: tm.TeamEmployee, fields: dict[str, Any]
         "model": lambda v: _text(v, "model", 256, required=True),
         "effort": lambda v: _text(v, "effort", 32),
         "memory_enabled": lambda v: _bool(v, "memory_enabled"),
+        "ssh_enabled": lambda v: _bool(v, "ssh_enabled"),
+        "docs_enabled": lambda v: _bool(v, "docs_enabled"),
         "max_concurrent": lambda v: _concurrency(v if v is not None else row.max_concurrent),
         "allow_manage_employees": lambda v: _bool(v, "allow_manage_employees"),
         "mcp_config": _mcp,
