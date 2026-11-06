@@ -55,6 +55,7 @@ import { useContextMenu } from '../../components/contextMenu';
 import { useCommentAnnotations } from '../../comments/useCommentAnnotations';
 import { QuickActionCommentCard } from '../../quick-actions/QuickActionCommentCard';
 import { describeTrigger, type Wakeup } from '../../wakeups/model';
+import { useConditionNames } from '../../wakeups/useConditionNames';
 import { AttachmentCards, useAttachmentRemoval } from '../attachments';
 import { useIssueCatalog } from '../catalog';
 import { PriorityIcon, StatusIcon } from '../icons';
@@ -140,6 +141,7 @@ export function useActivitySentence(): (entry: ActivityEntry) => string {
   const { t: tw } = useTranslation('teamWakeups');
   const catalog = useIssueCatalog();
   const statusLabel = useStatusLabel();
+  const conditionNames = useConditionNames();
   const actor = (type: string, id: string) => (type === 'system' ? t('activity.system') : catalog.actorName(type, id) || t('activity.someone'));
   const status = (key: string | null | undefined) => statusLabel(catalog.status(key ?? ''), key ?? '');
   return (e) => {
@@ -153,7 +155,7 @@ export function useActivitySentence(): (entry: ActivityEntry) => string {
     };
     const wakeup = () => {
       const w = e.details.wakeup as Wakeup | undefined;
-      if (w) return describeTrigger(tw, w, catalog.actorName);
+      if (w) return describeTrigger(tw, w, conditionNames);
       // 系统规则「子任务结束时唤醒负责人」只记了当时的进度，没有 wakeup 对象
       if (d.rule !== 'child_done') return '';
       // 阶段号可能是 0；进度是触发那一刻的（右栏唤醒区显示的是现在的进度）

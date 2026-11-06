@@ -3,6 +3,7 @@
 // D-2077 / D-2078 关联 PR 的「有合并冲突」条件：下拉能选、侧栏和标题写出来。
 // D-2094 唤醒、快捷操作里的选人框和任务负责人同款（头像、搜索、分组）。
 // D-2052 定时唤醒的动态写成「设置了定时」，不再「设置了唤醒：…唤醒」（照 Multica #9497）。
+// D-2112 唤醒动态里的条件写名字：「当负责人变为 <数字员工名> 时」，不出现原始 id。
 // 团队空间、数字员工、任务经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, pickOption, press, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -376,4 +377,20 @@ test(acc.case('D-2052', '定时唤醒的动态：时间线写「<我> 设置了�
   assert.equal(await rows.filter({ hasText: '设置了唤醒：' }).count(), 0, '定时唤醒还写成「设置了唤醒：」');
   const text = await rows.filter({ hasText: '设置了定时：' }).first().innerText();
   assert.ok(/唤醒$/.test(text.trim()) && !/唤醒.*唤醒/.test(text), `动态写成：${text}`);
+});
+
+test(acc.case('D-2112', '唤醒的动态把条件里的人写成名字：时间线「设置了唤醒：当负责人变为 <员工名> 时」，不出现员工 id'), async () => {
+  const { me, space, emp, issues } = await teamWithEmployee();
+  const issue = await api('POST', issues, { token: me.token, body: { title: accName('field-wake') } });
+  await api('POST', `/team/v1/issues/${issue.id}/wakeups`, {
+    token: me.token,
+    body: { employee_id: emp.id, instruction: 'acc-换人时看一下', condition: { type: 'issue_field', field: 'assignee', assignee_type: 'employee', assignee_id: emp.id } },
+  });
+
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  const rows = page.locator('[data-activity]').filter({ hasText: '设置了唤醒：' });
+  await until(async () => (await rows.count()) === 1, '动态里没有「设置了唤醒：」这一条');
+  const text = await rows.first().innerText();
+  assert.ok(text.includes(`当负责人变为 ${emp.name} 时`), `动态没写出员工名：${text}`);
+  assert.ok(!text.includes(emp.id), `动态里出现了员工 id：${text}`);
 });
