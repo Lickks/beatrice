@@ -32,7 +32,6 @@ describe('ErrorMessageCard', () => {
     render(createElement(ErrorMessageCard, {
       message: 'Failed to authenticate. API Error: 403 user not allowed to access model',
       reason: 'user_model_access_denied',
-      providerId: 'custom-provider',
     }));
     expect(screen.getByText('chat.errorBanner.modelAccessDenied')).toBeTruthy();
     expect(screen.queryByText(/Failed to authenticate/)).toBeNull();

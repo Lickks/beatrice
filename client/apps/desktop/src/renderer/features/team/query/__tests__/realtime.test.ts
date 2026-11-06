@@ -2,7 +2,7 @@
  * 实时事件 → 缓存失效：前缀映射、100ms 防抖、员工 / 运行状态 1s 合并、重连全量失效、显示快照变化全量失效、run:message 不触发。
  */
 import { QueryClient } from '@tanstack/react-query';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 
 import type { TeamChat } from '../../chat/model';
 import type { TeamEvent } from '../../events';
@@ -14,8 +14,8 @@ vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 
 let qc: QueryClient;
 let sync: RealtimeSync;
-let invalidate: ReturnType<typeof vi.spyOn>;
-let cancel: ReturnType<typeof vi.spyOn>;
+let invalidate: MockInstance<QueryClient['invalidateQueries']>;
+let cancel: MockInstance<QueryClient['cancelQueries']>;
 
 const ev = (type: string, space_id: string | null = 'S', payload: unknown = {}): TeamEvent =>
   ({ type, space_id, payload }) as unknown as TeamEvent;

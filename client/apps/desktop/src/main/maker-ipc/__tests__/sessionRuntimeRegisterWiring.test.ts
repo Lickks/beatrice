@@ -72,7 +72,7 @@ describe('production register runtime assembly', () => {
       expect(h.nativeGuard).not.toHaveBeenCalled();
     }
   });
-  it.each(['claude-code', 'codex'])('calls real local %s Session setters with the resolved profile', async (agentKind) => {
+  it.each(['claude-code', 'codex'] as const)('calls real local %s Session setters with the resolved profile', async (agentKind) => {
     const h = setup('/repo', agentKind);
     await h.deps.applyLocal('target', { agentKind, model: 'new', providerId: 'old-provider', effort: 'low', fastMode: true }, () => {});
     expect(h.originalLive.setModel).toHaveBeenCalled();

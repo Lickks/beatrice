@@ -2,13 +2,13 @@
 import { describe, expect, it } from 'vitest';
 
 import { canDeleteIssue } from '../deletePermission';
-import type { TeamMember } from '../types';
+import type { TeamIssue, TeamMember } from '../types';
 
 const me = (role: TeamMember['role']): TeamMember => ({ user_id: 'me', role, username: 'me', display_name: 'me', avatar: '' });
 const employees = [{ id: 'emp-mine', owner_id: 'me' }, { id: 'emp-other', owner_id: 'someone' }];
 
 describe('canDeleteIssue', () => {
-  it.each([
+  it.each<[string, TeamMember | undefined, Pick<TeamIssue, 'creator_type' | 'creator_id'>, boolean]>([
     ['owner deletes anyone\'s issue', me('owner'), { creator_type: 'member', creator_id: 'other' }, true],
     ['admin deletes anyone\'s issue', me('admin'), { creator_type: 'employee', creator_id: 'emp-other' }, true],
     ['member deletes own issue', me('member'), { creator_type: 'member', creator_id: 'me' }, true],

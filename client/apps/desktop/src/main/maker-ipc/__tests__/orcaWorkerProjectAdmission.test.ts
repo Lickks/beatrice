@@ -32,7 +32,7 @@ function setup(overrides: Partial<OrcaWorkerProjectAdmissionDeps> = {}) {
   };
   const deps: OrcaWorkerProjectAdmissionDeps = {
     createAwbWorkspaceProbe: vi.fn(async () => probe),
-    sshStat: vi.fn(async () => ({ type: 'directory' })),
+    sshStat: vi.fn(async () => ({ type: 'directory' as const })),
     isPluginEnabled: vi.fn(() => true),
     isManagedDialogueWorkspace: vi.fn(() => false),
     ...overrides,

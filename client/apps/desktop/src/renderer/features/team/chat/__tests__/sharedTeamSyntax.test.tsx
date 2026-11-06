@@ -47,7 +47,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   vi.stubGlobal('CSS', { escape: (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, (character) => `\\${character}`) });
   Element.prototype.scrollIntoView ??= () => {};
-  Element.prototype.scrollTo ??= function (options: ScrollToOptions | number) { this.scrollTop = typeof options === 'number' ? options : options.top ?? this.scrollTop; };
+  Element.prototype.scrollTo ??= function (x?: ScrollToOptions | number) { this.scrollTop = typeof x === 'number' ? x : x?.top ?? this.scrollTop; };
   Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:team-attachment') });
   Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
   window.electronAPI = { platform: 'win32', onSelectionContextMenuAddToChat: io.subscribe, team: { readConversationFile: io.read }, maker: new Proxy({}, { get: () => io.solo }), gitReview: new Proxy({}, { get: () => io.solo }), openPath: io.solo, showItemInFolder: io.solo, openExternal: io.solo } as never;

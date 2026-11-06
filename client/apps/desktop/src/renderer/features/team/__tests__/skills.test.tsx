@@ -212,7 +212,7 @@ describe('SkillsPage', () => {
     expect(originSourceUrl({ type: 'github', source_url: 'https://skills.sh/x' })).toBeNull();
     expect(originSourceUrl({ type: 'github', source_url: 'javascript:alert(1)' })).toBeNull();
     expect(originSourceUrl({ type: 'github', source_url: 'not a url' })).toBeNull();
-    expect(originSourceUrl({ type: 'manual', source_url: 'https://github.com/a/b' })).toBeNull();
+    expect(originSourceUrl({ type: 'runtime_local', source_url: 'https://github.com/a/b' })).toBeNull();
     expect(originSourceUrl(null)).toBeNull();
   });
 

@@ -21,7 +21,6 @@ interface Props {
   className?: string;
   style?: CSSProperties;
   context?: unknown;
-  [key: string]: unknown;
 }
 
 export interface VirtuosoHandle {

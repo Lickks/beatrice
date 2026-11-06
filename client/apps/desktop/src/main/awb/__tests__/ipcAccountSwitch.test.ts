@@ -32,7 +32,7 @@ const H = vi.hoisted(() => {
       nodeAccessToken?: string;
     } | null,
     sessionMode: 'local' as 'local' | 'signed-out',
-    invalidateSession: vi.fn(async () => {}),
+    invalidateSession: vi.fn<(reason: string) => Promise<void>>(async () => {}),
     storedLastControlPlaneUrl: null as string | null,
     storedTerminalTabsOwner: null as string | null,
     loginAwb: vi.fn(),
@@ -162,7 +162,7 @@ vi.mock('../../file-browser/awb-watch.js', () => ({
 
 vi.mock('../../authManager.js', () => ({
   clearAwbOperatorIdentity: () => H.clearAwbOperatorIdentity(),
-  invalidateSession: (...args: unknown[]) => H.invalidateSession(...args),
+  invalidateSession: (reason: string) => H.invalidateSession(reason),
 }));
 
 vi.mock('../../appSessionState.js', () => ({

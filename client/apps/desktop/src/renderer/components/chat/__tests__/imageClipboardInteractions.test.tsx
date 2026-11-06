@@ -91,9 +91,9 @@ async function copyFromMenu(image: HTMLElement) {
 }
 
 describe('shared production image interactions', () => {
-  it.each([false, true])(
-    'assistant local Markdown image menu, simplified=%s',
-    async (simplified) => {
+  it(
+    'assistant local Markdown image menu',
+    async () => {
       render(
         <MemoryRouter>
           <Tooltip.Provider>
@@ -101,7 +101,6 @@ describe('shared production image interactions', () => {
               <AssistantMessage
                 workingDir="/fixture"
                 content="![preview](/fixture/preview.png)"
-                simplifiedBotConversation={simplified}
                 showActionBar
               />
             </ConfirmDialogProvider>

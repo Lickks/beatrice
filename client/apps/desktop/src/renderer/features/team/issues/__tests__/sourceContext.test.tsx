@@ -43,7 +43,7 @@ import { CreateIssueDialog } from '../CreateIssueDialog';
 import { CommentFocusContext, useCommentLanding, type CommentFocus } from '../detail/commentFocus';
 import { SourceContextBadge } from '../detail/SourceContext';
 import { Timeline } from '../detail/Timeline';
-import type { IssueSourceContext, SourceContextPreview, TeamComment, TeamIssue, TimelineEntry } from '../types';
+import type { IssueSourceContext, SourceContextAttachment, SourceContextPreview, TeamComment, TeamIssue, TimelineEntry } from '../types';
 
 const ISSUE = { id: 'i1', space_id: 's1', identifier: 'ACM-1' } as TeamIssue;
 
@@ -225,7 +225,7 @@ describe('SourceContextBadge', () => {
   });
 
   it('lists only attachments that are not embedded in the text; embedded ones show in the text where they were put', () => {
-    const att = (id: string, filename: string, embedded?: boolean) => ({
+    const att = (id: string, filename: string, embedded?: boolean): SourceContextAttachment => ({
       id, blob_id: `b-${id}`, owner_type: 'comment', owner_id: 'c2', filename, content_type: 'text/plain', size_bytes: 1, created_at: '', ...(embedded ? { embedded } : {}),
     });
     const snapshot = {

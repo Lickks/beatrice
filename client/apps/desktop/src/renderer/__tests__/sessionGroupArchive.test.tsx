@@ -38,9 +38,8 @@ function session(id: string, patch: Partial<Session> = {}): Session {
     id,
     title: id,
     status: 'active',
-    workspaceKind: 'dialogue',
     pinnedAt: null,
-    workingDir: `/dialogues/${id}`,
+    workingDir: null,
     ...patch,
   } as Session;
 }
@@ -87,7 +86,7 @@ describe('session group bulk lifecycle', () => {
         session('archived', { status: 'archived' }),
       ];
       const foreign = [
-        session('project', { workspaceKind: 'project' }),
+        session('project', { workingDir: '/repo/project' }),
         session('bot'),
         session('make'),
       ];
@@ -180,7 +179,7 @@ describe('session group bulk lifecycle', () => {
   });
 
   it('retains project scope and project wording through the shared lifecycle', async () => {
-    const projectTask = session('project', { workspaceKind: 'project', workingDir: '/repo' });
+    const projectTask = session('project', { workingDir: '/repo' });
     const view = mount([projectTask, session('dialogue')]);
     const project = {
       projectKey: projectIdentityKeyForSession(projectTask),

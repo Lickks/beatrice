@@ -6,7 +6,6 @@
 import { describe, it, expect } from 'vitest';
 
 import { handleStreamEvent, EMPTY_SESSION_STATE } from '@/lib/makerChatStore';
-import type { CCAgentStreamEvent } from '@/lib/ccAgent.types';
 
 function textDelta(text: string, persistId?: string): CCAgentStreamEvent {
   return { type: 'text', data: { text, isFinal: false }, persistId } as CCAgentStreamEvent;

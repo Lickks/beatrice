@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
-const confirm = vi.hoisted(() => vi.fn(async () => true));
+const confirm = vi.hoisted(() => vi.fn<(options: ConfirmOptions) => Promise<boolean>>(async () => true));
 const labels = vi.hoisted(() => [
   { id: 'l1', name: 'bug', color: '#ef4444', description: '', updated_at: '2026-10-01T00:00:00Z', usage_count: 3 },
   { id: 'l2', name: 'idle', color: '#22c55e', description: '', updated_at: '2026-10-01T00:00:00Z', usage_count: 0 },
@@ -21,6 +21,7 @@ vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: ()
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 vi.mock('../nav', () => ({ useTeamSpaceId: () => 's1' }));
 
+import type { ConfirmOptions } from '@/components/ui/confirm-dialog-provider';
 import { LabelsSettings } from '../pages/settings/LabelsSettings';
 import { teamQueryClient } from '../query/client';
 

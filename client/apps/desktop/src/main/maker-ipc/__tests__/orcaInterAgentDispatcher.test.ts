@@ -6,6 +6,8 @@ import { AcceptedCallbackDispatchCancelled } from '../acceptedCallbackRunner.js'
 import {
   createOrcaInterAgentDispatcher,
   type OrcaInterAgentDispatcherDeps,
+  type OrcaInterAgentSendToSessionInternalParams,
+  type OrcaInterAgentSendToSessionInternalResult,
 } from '../orcaInterAgentDispatcher.js';
 
 const mocks = vi.hoisted(() => ({
@@ -121,7 +123,7 @@ describe('reserved replacement input', () => {
     const events: string[] = [];
     const h = createHarness({
       ensureQueueRestored: async () => { events.push('restore'); return true; },
-      reserveNextInput: (_sessionId, item) => { events.push('reserve'); expect(item.origin?.displayText).toBe('replacement'); },
+      reserveNextInput: (_sessionId, item) => { events.push('reserve'); expect(item.origin).toMatchObject({ displayText: 'replacement' }); },
     });
     await expect(h.dispatcher.reserveNextOrcaInterAgentMessage({ ...replacement,
       onReserved: () => { events.push('reserved'); },
@@ -414,7 +416,7 @@ describe('Orca accepted commit lifecycle', () => {
   it.each(['resumed', 'already-active', 'created'] as const)('commits cold/lazy %s only after accepted and successful dispatch', async (wakeKind) => {
     const h = createHarness({ getLiveSession: () => null });
     const commit = vi.fn(() => { h.order.push('commit'); });
-    h.deps.sendToSessionInternal = vi.fn(async (params) => {
+    h.deps.sendToSessionInternal = vi.fn<(params: OrcaInterAgentSendToSessionInternalParams) => Promise<OrcaInterAgentSendToSessionInternalResult>>(async (params) => {
       expect(params.onAcceptedCommit).toBe(commit);
       await params.onAccepted?.();
       expect(commit).not.toHaveBeenCalled();
@@ -433,7 +435,7 @@ describe('Orca accepted commit lifecycle', () => {
     const accepted = vi.fn();
     const rollback = vi.fn();
     const commit = vi.fn();
-    h.deps.sendToSessionInternal = vi.fn(async (params) => {
+    h.deps.sendToSessionInternal = vi.fn<(params: OrcaInterAgentSendToSessionInternalParams) => Promise<OrcaInterAgentSendToSessionInternalResult>>(async (params) => {
       expect(params.onAcceptedCommit).toBe(commit);
       h.dispatcher.registerQueuedOrcaInterAgentAcceptedCallback(params.clientId, params.onAccepted!, params.onAcceptedRollback, params.onAcceptedCommit);
       return { ok: true, targetSessionId: 'target-session', agentKind: 'codex', wakeKind: 'queued', targetTitle: null, targetLastUserSendAt: null };
@@ -455,7 +457,7 @@ describe('Orca accepted commit lifecycle', () => {
     const h = createHarness({ getLiveSession: () => null });
     const rollback = vi.fn();
     const commit = vi.fn();
-    h.deps.sendToSessionInternal = vi.fn(async (params) => {
+    h.deps.sendToSessionInternal = vi.fn<(params: OrcaInterAgentSendToSessionInternalParams) => Promise<OrcaInterAgentSendToSessionInternalResult>>(async (params) => {
       await params.onAccepted?.();
       return { ok: true, targetSessionId: 'target-session', agentKind: 'codex', wakeKind: 'queued', targetTitle: null, targetLastUserSendAt: null };
     });

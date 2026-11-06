@@ -43,7 +43,7 @@ describe('useIssues.patchLocal（live-05：落下的卡片不闪回旧列）', (
     const sync = createRealtimeSync(teamQueryClient);
     // 事件带完整任务：就地改，不重取；乐观改动后它的 revision 更高也只是落定
     act(() => result.current.patchLocal('i1', { status: 'done' }));
-    act(() => sync.handle({ type: 'issue:updated', space_id: 's1', payload: { issue: { ...issue('done', 2) }, issue_revision: 2, changes: ['status'] } }));
+    act(() => sync.handle({ type: 'issue:updated', space_id: 's1', payload: { issue: issue('done', 2), issue_revision: 2, changes: ['status'] } }));
     await act(async () => { vi.advanceTimersByTime(500); });
     sync.dispose();
     expect(get.mock.calls.length).toBe(calls);

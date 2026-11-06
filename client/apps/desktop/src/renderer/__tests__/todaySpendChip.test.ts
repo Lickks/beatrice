@@ -541,7 +541,7 @@ describe('shared usage-card provider projections', () => {
 
   it('reports xAI rate-limit remnants best-effort without a subscription data source', () => {
     const card = buildXaiUsageCard(
-      { remainingRequests: 3, limitRequests: 10, remainingTokens: 1000, limitTokens: 5000 },
+      { remainingRequests: 3, limitRequests: 10, remainingTokens: 1000, limitTokens: 5000, updatedAt: 1762000000000 },
       t,
     );
     expect(card.title).toBe('Grok');

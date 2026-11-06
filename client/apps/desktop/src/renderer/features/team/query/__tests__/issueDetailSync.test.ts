@@ -2,7 +2,7 @@
  * 任务详情缓存的实时更新：revision 补丁、时间线增量写入、运行并入、插话回执、其余失效 100ms 合并。
  */
 import { QueryClient } from '@tanstack/react-query';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 
 import type { TeamEvent } from '../../events';
 import type { TeamComment, TeamIssue, TeamRun, TeamSupplement, TimelineEntry } from '../../issues/types';
@@ -68,7 +68,7 @@ describe('upsertRun / applySupplement', () => {
 describe('createIssueDetailSync', () => {
   let qc: QueryClient;
   let sync: IssueDetailSync;
-  let invalidate: ReturnType<typeof vi.spyOn>;
+  let invalidate: MockInstance<QueryClient['invalidateQueries']>;
   const invalidated = () => invalidate.mock.calls.map((c) => JSON.stringify((c[0] as { queryKey?: unknown }).queryKey));
   beforeEach(() => {
     vi.useFakeTimers();

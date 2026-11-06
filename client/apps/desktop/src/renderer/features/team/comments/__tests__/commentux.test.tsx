@@ -224,7 +224,7 @@ describe('deleted comments', () => {
   const gone = { deleted_at: '2026-10-24T11:00:00Z', content: '' };
   const root = comment({ id: 'c1' });
   const r1 = comment({ id: 'c2', thread_root_id: 'c1', parent_id: 'c1', content: 'reply one' });
-  const r2 = comment({ id: 'c3', thread_root_id: 'c1', parent_id: 'c1', content: 'reply two', ...gone });
+  const r2 = comment({ id: 'c3', thread_root_id: 'c1', parent_id: 'c1', ...gone });
 
   it('draws nothing for a deleted reply but keeps a placeholder for a deleted thread root (Multica)', () => {
     const { container, rerender } = render(<Timeline issue={ISSUE} entries={[root, r1, r2]} runs={[]} supplements={{}} onChanged={() => {}} />);

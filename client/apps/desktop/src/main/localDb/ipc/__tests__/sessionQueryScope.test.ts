@@ -188,7 +188,7 @@ describe('sessions 相关子查询绑定到外层 sessions.id', () => {
     expect(row!.messageCount).toBe(3);
     expect(row!.latestMessageExtract).toBe('final answer');
     expect(row!.latestMessageRole).toBe('assistant');
-    expect(row!.tags.map((t) => t.name)).toEqual(['bug']);
+    expect(row!.tags?.map((t) => t.name)).toEqual(['bug']);
   });
 
   it('查询计划里 messages 只走 SEARCH，不扫整张表', async () => {

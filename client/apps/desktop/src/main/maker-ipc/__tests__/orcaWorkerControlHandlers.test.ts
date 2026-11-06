@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { MAKER_INVOKE } from '../channels';
-import { registerOrcaWorkerControlHandlers } from '../orcaWorkerControlHandlers';
+import { registerOrcaWorkerControlHandlers, type OrcaWorkerControlHandlerDeps } from '../orcaWorkerControlHandlers';
 import { IpcHarness } from './helpers/ipcHarness';
 
 type WorkerControlResult =
@@ -12,6 +12,11 @@ function createDeps() {
   return {
     idleWorker: vi.fn(async (): Promise<WorkerControlResult> => ({ ok: true, workerId: 'worker-1' })),
     archiveWorker: vi.fn(async (): Promise<WorkerControlResult> => ({ ok: true, workerId: 'worker-1' })),
+    listWorkerQueuedMessages: vi.fn<OrcaWorkerControlHandlerDeps['listWorkerQueuedMessages']>(),
+    updateWorkerQueuedMessage: vi.fn<OrcaWorkerControlHandlerDeps['updateWorkerQueuedMessage']>(),
+    cancelWorkerQueuedMessage: vi.fn<OrcaWorkerControlHandlerDeps['cancelWorkerQueuedMessage']>(),
+    steerWorkerQueuedMessage: vi.fn<OrcaWorkerControlHandlerDeps['steerWorkerQueuedMessage']>(),
+    moveWorkerQueuedMessage: vi.fn<OrcaWorkerControlHandlerDeps['moveWorkerQueuedMessage']>(),
     logInfo: vi.fn(),
   };
 }

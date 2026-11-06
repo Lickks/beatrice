@@ -31,11 +31,9 @@ function channel(
 describe('Codex standalone Images API', () => {
   it('generates with the image model, without a Responses host or hosted tool', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => response());
-    const result = await channel(fetch).generateImage({
-      ...params,
-      size: '1024x1024',
-      quality: 'low',
-    });
+    // 通道接口只声明 aspectRatio；显式 size/quality 经变量传入，走结构类型而不是对象字面量超量检查。
+    const explicit = { ...params, size: '1024x1024', quality: 'low' };
+    const result = await channel(fetch).generateImage(explicit);
     const [url, init] = fetch.mock.calls[0]!;
     expect(url).toBe('https://chatgpt.com/backend-api/codex/images/generations');
     expect(JSON.parse(String(init?.body))).toEqual({
@@ -96,12 +94,8 @@ describe('Codex standalone Images API', () => {
 
   it('preserves explicit options and leaves unspecified options omitted', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => response());
-    await channel(fetch).generateImage({
-      ...params,
-      model: 'openai/gpt-image-2.5-sunburst',
-      size: '1760x3824',
-      quality: 'max',
-    });
+    const explicit = { ...params, model: 'openai/gpt-image-2.5-sunburst', size: '1760x3824', quality: 'max' };
+    await channel(fetch).generateImage(explicit);
     expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toMatchObject({
       size: '1760x3824',
       quality: 'max',
@@ -110,7 +104,8 @@ describe('Codex standalone Images API', () => {
     const body = JSON.parse(String(fetch.mock.calls[1]?.[1]?.body));
     expect(body).not.toHaveProperty('size');
     expect(body).not.toHaveProperty('quality');
-    await expect(channel(fetch).generateImage({ ...params, size: '1320x2868' })).rejects.toThrow(
+    const oversized = { ...params, size: '1320x2868' };
+    await expect(channel(fetch).generateImage(oversized)).rejects.toThrow(
       'divisible by 16',
     );
     expect(fetch).toHaveBeenCalledTimes(2);

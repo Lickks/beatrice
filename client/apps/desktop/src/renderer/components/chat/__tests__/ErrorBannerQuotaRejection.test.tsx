@@ -31,7 +31,7 @@ const HINT = '本档 token 额度已用完（403 / 400），19:39 重置，请�
 afterEach(cleanup);
 
 describe('ErrorBanner quota rejection', () => {
-  it.each(['claude-code', 'codex'] as const)('%s: 直接显示 Server 的额度提示', (agentKind) => {
+  it.each(['cc', 'codex'] as const)('%s: 直接显示 Server 的额度提示', (agentKind) => {
     render(<ErrorBanner error={`[QUOTA_EXCEEDED] ${HINT}`} agentKind={agentKind} retryText="retry" onRetry={vi.fn()} />);
 
     expect(screen.getByText(HINT)).toBeTruthy();

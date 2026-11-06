@@ -43,7 +43,7 @@ function renderSettingsPage() {
     ...window.electronAPI,
     team: {
       ...window.electronAPI?.team,
-      startEvents: vi.fn(async () => {}),
+      startEvents: vi.fn(async () => true),
       onEvent: vi.fn((cb: (frame: unknown) => void) => {
         handlers.add(cb);
         return () => void handlers.delete(cb);

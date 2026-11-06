@@ -8,7 +8,7 @@ import {
   BROWSER_COMMENT_ELEMENT_SELECTED_CHANNEL,
   BROWSER_COMMENT_EXIT_MODE_CHANNEL,
 } from '../../../../shared/browserComment';
-import { Globe } from 'lucide-react';
+import { Globe, type LucideIcon } from 'lucide-react';
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: vi.fn() },
@@ -60,7 +60,9 @@ vi.mock('../lib/rsbBrowserBridge', async () => {
 import { RightSidebarShell } from '../RightSidebarShell';
 import { BrowserTabBody } from '../plugins/web-browser/BrowserTabBody';
 import type { WebBrowserState } from '../plugins/web-browser';
-import type { TabKindBodyProps } from '../types';
+import type { TabKindPlugin } from '../types';
+
+type TabKindBodyProps = Parameters<TabKindPlugin['TabBody']>[0];
 import { browserWebviewPool } from '../lib/browserWebviewPool';
 import { _resetRsbBrowserBridgeForTests } from '../lib/rsbBrowserBridge';
 import { _resetPopupRouterForTests } from '../lib/popupRouter';

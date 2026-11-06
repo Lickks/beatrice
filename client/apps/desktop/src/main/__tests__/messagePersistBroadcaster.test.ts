@@ -202,7 +202,11 @@ describe('Solo and Team production tool projection parity', () => {
       generation: 'generation', seq: index + 1, run_seq: index + 1, direction: 'inbound',
       created_at: new Date(1000 + index).toISOString(), event: { index } }));
     const adapter: TeamEngineAdapter = { start: () => [], finish: () => [], reset: () => {}, dispose: () => {},
-      accept: input => [sequence[Number(input.event.index)]!] };
+      accept: input => {
+        const event: unknown = input.event;
+        if (typeof event !== 'object' || event === null || !('index' in event)) throw new Error('fixture event lacks index');
+        return [sequence[Number(event.index)]!];
+      } };
     const service = new TeamConversationReplayService({ createAdapter: () => adapter, getScope: () => 'account',
       fetchPage: async () => ({ events: rows, next_cursor: rows.length, high_watermark: rows.length, generation: 'generation', revision: 1 }),
       resolveMedia: async (_chatId, _runId, items) => materializeToolProcessMedia(items, {} as never, () => {}) });

@@ -312,7 +312,7 @@ describe('OrcaWorkerCreationService', () => {
 
   it('rejects duplicate labels before reading a saved selection or any catalog', async () => {
     const { service, deps } = createDeps({
-      listWorkersByLead: vi.fn(async () => [{ id: 'existing', label: 'saved', status: 'idle' }]),
+      listWorkersByLead: vi.fn(async () => [{ id: 'existing', label: 'saved', status: 'idle' as const }]),
       getCreationSelection: vi.fn(() => null),
     });
     expect(await service.createWorker({ leadSessionId: 'lead-1', role: 'reviewer', label: 'saved', useCreationPrefs: true })).toMatchObject({ ok: false, errorCode: 'DUPLICATE_LABEL' });

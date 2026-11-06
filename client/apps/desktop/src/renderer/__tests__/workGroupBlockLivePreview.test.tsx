@@ -183,7 +183,7 @@ describe('failed sampling work-group disclosure (#6351)', () => {
       const completed = [...failed,
         ...(ending === 'same-turn success' ? [] : [message('failure', 'error', 'Reply stopped'),
           message('u2', 'user', 'Continue')]),
-        message('commentary', 'assistant', 'Accepted commentary', { assistantPhase: 'commentary' }),
+        message('commentary', 'assistant', 'Accepted commentary'),
         message('intro', 'assistant', 'Accepted introduction'),
         message('final', 'assistant', 'Successful welcome', { turnCompleted: true })];
       view.rerender(samplingTimeline(completed, false));
@@ -213,7 +213,7 @@ describe('failed sampling work-group disclosure (#6351)', () => {
       message('f1', 'assistant', 'Repeated failed welcome', { failedSamplingAttempt: true }),
       message('steer', 'user', 'Include the new direction', { delivery: 'steer' }),
       message('f2', 'assistant', 'Repeated failed welcome', { failedSamplingAttempt: true }),
-      message('commentary', 'assistant', 'Accepted commentary', { assistantPhase: 'commentary' }),
+      message('commentary', 'assistant', 'Accepted commentary'),
       message('final', 'assistant', 'Successful steered welcome', { turnCompleted: true }),
     ], false));
     expect(screen.queryAllByText('Repeated failed welcome')).toHaveLength(0);

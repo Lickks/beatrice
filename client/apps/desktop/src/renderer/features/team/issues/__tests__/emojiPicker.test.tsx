@@ -26,8 +26,8 @@ describe('表情选择器', () => {
     const onPick = vi.fn();
     open(onPick);
     expect(QUICK_EMOJI).toHaveLength(8);
-    for (const e of QUICK_EMOJI) expect(screen.getByRole('button', { name: e, exact: true })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '✅', exact: true }));
+    for (const e of QUICK_EMOJI) expect(screen.getByRole('button', { name: e })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '✅' }));
     expect(onPick).toHaveBeenCalledWith('✅');
     expect(screen.queryByText('emoji.more')).toBeNull();
   });
@@ -38,10 +38,10 @@ describe('表情选择器', () => {
     fireEvent.click(screen.getByText('emoji.more'));
     expect(document.querySelector('[data-emoji-full]')).toBeTruthy();
     expect(screen.getByText('emoji.group.smileys')).toBeTruthy();
-    expect(screen.getByRole('button', { name: '🐶', exact: true })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '🐶' })).toBeTruthy();
     fireEvent.change(screen.getByLabelText('emoji.search'), { target: { value: '火箭' } });
-    expect(screen.queryByRole('button', { name: '🐶', exact: true })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '🚀', exact: true }));
+    expect(screen.queryByRole('button', { name: '🐶' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '🚀' }));
     expect(onPick).toHaveBeenCalledWith('🚀');
   });
 

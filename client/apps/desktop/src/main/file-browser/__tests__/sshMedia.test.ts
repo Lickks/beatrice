@@ -65,7 +65,7 @@ describe('makeSshChunkExecutor', () => {
     const request = vi.fn(async () => chunks[call++]) as unknown as SshMediaDeps['request'];
     const dest = path.join(tmpDir, 'out.bin');
     const progress = vi.fn();
-    await makeSshChunkExecutor(request, 'h1', '/wd', 'out.bin')(dest, progress);
+    await makeSshChunkExecutor(request, 'h1', '/wd', 'out.bin')(dest, progress, new AbortController().signal);
     expect(await readFile(dest, 'utf8')).toBe('hello world');
     expect(progress).toHaveBeenLastCalledWith(11, 11, 'download');
     expect(request).toHaveBeenCalledWith('h1', 'readFileChunk', {
@@ -80,7 +80,7 @@ describe('makeSshChunkExecutor', () => {
     const request = vi.fn(async () => ({ dataBase64: '', eof: false, size: 10, mtimeMs: 1 }));
     const dest = path.join(tmpDir, 'bad.bin');
     await expect(
-      makeSshChunkExecutor(request as unknown as SshMediaDeps['request'], 'h1', '/wd', 'x')(dest, vi.fn()),
+      makeSshChunkExecutor(request as unknown as SshMediaDeps['request'], 'h1', '/wd', 'x')(dest, vi.fn(), new AbortController().signal),
     ).rejects.toThrow('empty chunk before eof');
   });
 });

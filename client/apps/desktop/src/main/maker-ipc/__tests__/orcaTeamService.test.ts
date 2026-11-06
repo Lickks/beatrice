@@ -310,11 +310,11 @@ describe('OrcaTeamService complete collaboration controls', () => {
   it.each(['requested', 'unsupported', 'unconfirmed'] as const)('reserves replacement before stop and retains it when stop=%s', async stopOutcome => {
     const events: string[] = [];
     const h = createDeps();
-    h.deps.reserveWorkerMessage = vi.fn(async params => {
+    h.deps.reserveWorkerMessage = vi.fn<NonNullable<OrcaTeamServiceDeps['reserveWorkerMessage']>>(async params => {
       await params.beforeReserve?.();
       events.push('reserved');
       await params.onReserved?.();
-      return { ok: true, mode: 'queued', clientId: 'replacement', dispatchOutcome: { kind: 'queued', source: 'test', dispatched: false }, targetTitle: 'Worker', targetLastUserSendAt: null } as DispatchWorkerMessageResult;
+      return { ok: true, mode: 'queued', clientId: 'replacement', dispatchOutcome: { kind: 'session-dispatch', source: 'test', dispatched: true, wakeKind: 'queued' }, targetTitle: 'Worker', targetLastUserSendAt: null };
     });
     h.deps.requestWorkerInterrupt = vi.fn(async () => { events.push('stop'); if (stopOutcome === 'unconfirmed') throw new Error('transport lost'); return { stopOutcome, queuePaused: false }; });
     h.deps.getWorkerQueuePaused = () => false;
@@ -327,9 +327,9 @@ describe('OrcaTeamService complete collaboration controls', () => {
   it('activates the reserved replacement lifecycle only when its queued accepted callback runs', async () => {
     const h = createDeps();
     let callbacks: Parameters<NonNullable<OrcaTeamServiceDeps['reserveWorkerMessage']>>[0] | undefined;
-    h.deps.reserveWorkerMessage = vi.fn(async params => {
+    h.deps.reserveWorkerMessage = vi.fn<NonNullable<OrcaTeamServiceDeps['reserveWorkerMessage']>>(async params => {
       callbacks = params;
-      return { ok: true, mode: 'queued', clientId: 'replacement', dispatchOutcome: { kind: 'queued', source: 'test', dispatched: false }, targetTitle: 'Worker', targetLastUserSendAt: null };
+      return { ok: true, mode: 'queued', clientId: 'replacement', dispatchOutcome: { kind: 'session-dispatch', source: 'test', dispatched: true, wakeKind: 'queued' }, targetTitle: 'Worker', targetLastUserSendAt: null };
     });
     h.deps.requestWorkerInterrupt = async () => ({ stopOutcome: 'requested', queuePaused: false });
     await expect(h.service.interruptWorker({ callerLeadSessionId: 'lead-1', targetSessionId: 'worker-1', message: 'replacement' })).resolves.toMatchObject({ ok: true });
@@ -353,7 +353,7 @@ describe('OrcaTeamService complete collaboration controls', () => {
 
   it('updates only provided identity fields and permits clearing label', async () => {
     const h = createDeps();
-    h.deps.updateWorkerIdentity = vi.fn(async patch => ({ ok: true, workerId: patch.workerId, role: patch.role ?? 'Researcher', label: patch.label === undefined ? 'research' : patch.label }));
+    h.deps.updateWorkerIdentity = vi.fn<NonNullable<OrcaTeamServiceDeps['updateWorkerIdentity']>>(async patch => ({ ok: true, workerId: patch.workerId, role: patch.role ?? 'Researcher', label: patch.label === undefined ? 'research' : patch.label }));
     await expect(h.service.updateWorker({ callerLeadSessionId: 'lead-1', workerId: 'worker-1', role: ' Reviewer ' })).resolves.toMatchObject({ ok: true, role: 'Reviewer', label: 'research' });
     expect(h.deps.updateWorkerIdentity).toHaveBeenLastCalledWith({ workerId: 'worker-1', role: 'Reviewer' });
     await h.service.updateWorker({ callerLeadSessionId: 'lead-1', workerId: 'worker-1', label: null });
@@ -386,7 +386,7 @@ describe('OrcaTeamService delivery and report races', () => {
       ? vi.fn().mockRejectedValue(new Error('permissions changed'))
       : vi.fn().mockResolvedValueOnce(undefined).mockRejectedValue(new Error('permissions changed'));
     h.deps.captureDeliveryAuthority = async () => authority;
-    h.deps.dispatchWorkerMessage = vi.fn(async (params) => {
+    h.deps.dispatchWorkerMessage = vi.fn<OrcaTeamServiceDeps['dispatchWorkerMessage']>(async (params) => {
       await expect(runAcceptedCallback(params.onAccepted, task.targetSessionId, 'client-race', h.deps.log))
         .rejects.toBeInstanceOf(AcceptedCallbackDispatchCancelled);
       return { ok: false, dispatchOutcome: { kind: 'host-send', accepted: false, code: 'SEND_FAILED', message: 'cancelled', source: 'test', context: 'delivery-report' } };
@@ -481,7 +481,7 @@ describe('OrcaTeamService delivery and report races', () => {
     await h.service.dispatchWorkerTask(task);
     const previousCapture = h.service.captureWorkerTerminalTurn(task.targetSessionId);
     let callbacks!: Parameters<OrcaTeamServiceDeps['dispatchWorkerMessage']>[0];
-    h.deps.dispatchWorkerMessage = vi.fn(async params => {
+    h.deps.dispatchWorkerMessage = vi.fn<OrcaTeamServiceDeps['dispatchWorkerMessage']>(async params => {
       callbacks = params;
       return { ok: true, mode: 'queued', clientId: 'B', dispatchOutcome: { kind: 'session-dispatch', source: 'test', dispatched: true, wakeKind: 'queued' }, targetTitle: null, targetLastUserSendAt: null };
     });

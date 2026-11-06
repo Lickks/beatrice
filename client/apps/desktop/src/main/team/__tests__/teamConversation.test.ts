@@ -12,10 +12,18 @@ function raw(seq: number, event: Record<string, unknown> = { type: 'sdk' }, over
 function page(events: TeamRawConversationEvent[], high = events.at(-1)?.seq ?? 0, generation = 'g1'): TeamRawConversationPage {
   return { events, next_cursor: events.at(-1)?.seq ?? 0, high_watermark: high, generation, revision: 1 };
 }
+/** TeamEngineInput.event 是 unknown；fixture 事件都是对象，收窄后再取字段。 */
+function isEventRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+function fixtureEvent(input: { event: unknown }): Record<string, unknown> {
+  if (!isEventRecord(input.event)) throw new Error('fixture event must be a record');
+  return input.event;
+}
 function harness(pages: TeamRawConversationPage[], translate: (event: Record<string, unknown>) => AgentEvent[] = () => []) {
   const adapter: TeamEngineAdapter = {
     start: vi.fn(() => []), accept: vi.fn(input => translate(input.event as Record<string, unknown>)),
-    finish: vi.fn(() => [{ type: 'done', data: {} }]), reset: vi.fn(), dispose: vi.fn(),
+    finish: vi.fn<TeamEngineAdapter['finish']>(() => [{ type: 'done', data: {} }]), reset: vi.fn(), dispose: vi.fn(),
   };
   let scope = 'account';
   const fetchPage = vi.fn(async (_chatId: string, _afterSeq: number) => { const next = pages.shift(); if (!next) throw new Error('No page'); return next; });
@@ -325,7 +333,7 @@ describe('Team replay boundary', () => {
     expect(result.anchors.find(anchor => anchor.kind === 'user' && anchor.seq === 6)).toMatchObject({ seq: 6, turnId: 'first', threadStart: false });
     expect(result.anchors.some(anchor => anchor.kind === 'user' && anchor.turnId === 'second')).toBe(false);
     expect(result.anchors.find(anchor => anchor.kind === 'assistant' && anchor.seq === 8)).toMatchObject({ turnId: 'second', fileSnapshot: null });
-    expect(vi.mocked(h.adapter.accept).mock.calls.every(([input]) => !String(input.event.type).startsWith('team_native_'))).toBe(true);
+    expect(vi.mocked(h.adapter.accept).mock.calls.every(([input]) => !String(fixtureEvent(input).type).startsWith('team_native_'))).toBe(true);
   });
 
   it('同run两轮Claude完成快照只更新本轮assistant，用户保留真实发送序号', async () => {
@@ -357,7 +365,7 @@ describe('Team replay boundary', () => {
         processMedia: [{ kind: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' }] } },
     ];
     const adapter: TeamEngineAdapter = { start: () => [], finish: () => [], reset: () => {}, dispose: () => {},
-      accept: input => [events[Number(input.event.index)]!] };
+      accept: input => [events[Number(fixtureEvent(input).index)]!] };
     const resolveMedia = vi.fn(async () => [{ kind: 'image' as const, url: 'team-media://chats/chat/%2Fwork%2Foriginal.png', delivered: true }]);
     const service = new TeamConversationReplayService({ createAdapter: () => adapter, getScope: () => 'account', resolveMedia,
       fetchPage: async () => page(events.map((_, index) => raw(index + 1, { index }))) });
@@ -371,8 +379,8 @@ describe('Team replay boundary', () => {
     const events = [raw(1, { type: 'result', id: 'A' }), raw(2, { type: 'result', id: 'B' }),
       raw(3, { type: 'team_run_finished', status: 'completed' })];
     const adapter = (): TeamEngineAdapter => ({ start: () => [], reset: () => {}, dispose: () => {},
-      accept: input => [{ type: 'tool_result_full', data: { toolUseId: String(input.event.id),
-        fullText: `result ${input.event.id}`, processMedia: [{ kind: 'image', path: `/${input.event.id}.png` }] } }],
+      accept: input => [{ type: 'tool_result_full', data: { toolUseId: String(fixtureEvent(input).id),
+        fullText: `result ${fixtureEvent(input).id}`, processMedia: [{ kind: 'image', path: `/${fixtureEvent(input).id}.png` }] } }],
       finish: () => [{ type: 'done', data: {} }] });
     const create = () => new TeamConversationReplayService({ createAdapter: adapter, getScope: () => 'account',
       fetchPage: async () => page(events), resolveMedia: async (_chat, _run, items) => items.map(item => ({ kind: item.kind,
@@ -395,7 +403,7 @@ describe('Team replay boundary', () => {
   it('early全文无tool_use或摘要时finish收口媒体，IPC不含原生bytes且结果保留锚点', async () => {
     const encoded = 'iVBORw0KGgo=';
     const adapter: TeamEngineAdapter = { start: () => [], reset: () => {}, dispose: () => {},
-      accept: input => input.event.type === 'result' ? [{ type: 'tool_result_full', data: { toolUseId: 'early', fullText: 'orphan',
+      accept: input => fixtureEvent(input).type === 'result' ? [{ type: 'tool_result_full', data: { toolUseId: 'early', fullText: 'orphan',
         processMedia: [{ kind: 'image', data: encoded, mimeType: 'image/png' }] } }] : [],
       finish: () => [{ type: 'done', data: {} }] };
     const resolveMedia = vi.fn(async () => [{ kind: 'image' as const, url: 'team-media://chats/chat/inline%2Fhash' }]);

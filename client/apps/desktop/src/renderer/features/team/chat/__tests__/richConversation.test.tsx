@@ -36,7 +36,7 @@ beforeEach(() => {
   // Chromium supplies CSS.escape; fixture client ids use only safe characters.
   vi.stubGlobal('CSS', { escape: (value: string) => value });
   Element.prototype.scrollIntoView ??= () => {};
-  Element.prototype.scrollTo ??= function (options: ScrollToOptions | number) { this.scrollTop = typeof options === 'number' ? options : options.top ?? this.scrollTop; };
+  Element.prototype.scrollTo ??= function (x?: ScrollToOptions | number) { this.scrollTop = typeof x === 'number' ? x : x?.top ?? this.scrollTop; };
   io.subscribe.mockClear();
   io.turnChangeSets = [];
   io.solo.mockReset();
@@ -92,7 +92,7 @@ describe('Team shared rich stream', () => {
         { content: 'Validate change', status: 'in_progress', activeForm: 'Validating change' },
       ] } }] } };
     const events = adapter.accept({ run_id: 'r', generation: 'g', engine, direction: 'inbound', event: raw });
-    let state = createInitialState(engine === 'codex' ? 'codex' : 'cc');
+    let state = createInitialState(engine === 'codex' ? 'codex' : 'claude-code');
     events.forEach((event, eventIndex) => { state = reduceConversationEvent(state, { event, eventIndex, seq: eventIndex + 1, persistId: `m${eventIndex}`, runId: 'r', generation: 'g', engine, createdAt: 1700000000000 + eventIndex }); });
     const reports: (InlinePlanVisibility | null)[] = [];
     render(<MessageStream workingDir="" historyLoaded isSessionStreaming messages={state.messages} conversation={display} onInlinePlanVisibilityChange={(value) => reports.push(value)} />);

@@ -145,7 +145,7 @@ let sync: RealtimeSync;
 beforeEach(() => {
   vi.stubGlobal('CSS', { ...CSS, escape: (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, (character) => `\\${character}`) });
   window.electronAPI = { ...window.electronAPI, onSelectionContextMenuAddToChat: vi.fn(() => () => {}), team: { ...window.electronAPI?.team, readConversationFile: vi.fn().mockResolvedValue({ dataUrl: 'data:image/png;base64,iVBORw0KGgo=', mimeType: 'image/png', byteLength: 8 }) } } as never;
-  Element.prototype.scrollTo ??= function (options: ScrollToOptions | number) { this.scrollTop = typeof options === 'number' ? options : options.top ?? this.scrollTop; };
+  Element.prototype.scrollTo ??= function (x?: ScrollToOptions | number) { this.scrollTop = typeof x === 'number' ? x : x?.top ?? this.scrollTop; };
   teamQueryClient.clear();
   sync = createRealtimeSync(teamQueryClient);
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);

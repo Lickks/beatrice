@@ -62,7 +62,7 @@ describe('任务卡片 / 列表行上的「工作中」', () => {
   });
 
   it('只有排队时是灰色静态文字，不扫光', () => {
-    const { getByTestId } = render(<WorkingBadge runs={[{ employee_name: 'Eve', status: 'queued' }]} />);
+    const { getByTestId } = render(<WorkingBadge runs={[{ issue_id: null, employee_id: 'e1', employee_name: 'Eve', status: 'queued' }]} />);
     const badge = getByTestId('queued-badge');
     expect(badge.textContent).toContain('activity.queued');
     expect(shimmer(badge)).toBe(0);
@@ -95,7 +95,7 @@ describe('子任务标题旁的「N 个数字员工在工作」', () => {
 });
 
 describe('Team 对话里的任务状态行', () => {
-  const live = (status: string) => render(<LiveStatus pending={{ run_id: 'r1', status, queued: [] } as never} name="Eve" employeeId="e1" />);
+  const live = (status: string) => render(<LiveStatus pending={{ run_id: 'r1', status, queued: [] } as never} agentStatus={null} name="Eve" employeeId="e1" />);
 
   it('排队、准备、执行中都扫光', () => {
     for (const status of ['queued', 'dispatched', 'running']) {
@@ -125,7 +125,7 @@ describe('Team 对话里的任务状态行', () => {
 
   it('节点内存不够时说明是节点繁忙在排队', () => {
     const { container } = render(
-      <LiveStatus pending={{ run_id: 'r1', status: 'queued', wait_reason: 'node_busy', queued: [] } as never} name="Eve" employeeId="e1" />,
+      <LiveStatus pending={{ run_id: 'r1', status: 'queued', wait_reason: 'node_busy', queued: [] } as never} agentStatus={null} name="Eve" employeeId="e1" />,
     );
     const text = container.querySelector('[data-stage="queued"]')?.textContent ?? '';
     expect(text).toContain('stage.nodeBusy');

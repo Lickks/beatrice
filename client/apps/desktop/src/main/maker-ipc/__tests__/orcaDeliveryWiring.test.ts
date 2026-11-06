@@ -49,9 +49,10 @@ const teamInitializer = findNode((node): node is ts.VariableDeclaration =>
 if (!teamInitializer || !ts.isCallExpression(teamInitializer)) throw new Error('Expected Orca service factory call');
 const teamDeps = teamInitializer.arguments[0];
 if (!teamDeps || !ts.isObjectLiteralExpression(teamDeps)) throw new Error('Expected production Orca dependencies');
+const teamProperties = teamDeps.properties;
 
 function callback(name: string): ts.Expression {
-  const property = teamDeps.properties.find((node) =>
+  const property = teamProperties.find((node) =>
     ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && node.name.text === name);
   if (!property || !ts.isPropertyAssignment(property)) throw new Error(`Missing production callback ${name}`);
   return property.initializer;

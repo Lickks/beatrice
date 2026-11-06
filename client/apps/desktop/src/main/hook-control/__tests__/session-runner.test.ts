@@ -412,6 +412,8 @@ describe('hook session 精确接管边界', () => {
     vi.mocked(getSessionRowSnapshot)
       .mockResolvedValueOnce({
         status: 'active',
+        permissionMode: 'ask',
+        planModeEnabled: false,
         title: 'Remote',
         userSendAt: 1,
         workingDir: '/repo',
@@ -421,6 +423,8 @@ describe('hook session 精确接管边界', () => {
       })
       .mockResolvedValueOnce({
         status: 'active',
+        permissionMode: 'ask',
+        planModeEnabled: false,
         title: 'Worker',
         userSendAt: 1,
         workingDir: '/repo',
@@ -2645,6 +2649,8 @@ describe('providerId(来源/供应商)贯通 —— issue #854 回归', () => {
     const { getSessionRowSnapshot } = await import('../../localDb/ipc/sessions.js');
     vi.mocked(getSessionRowSnapshot).mockResolvedValueOnce({
       status: 'active',
+      permissionMode: 'ask',
+      planModeEnabled: false,
       title: null,
       userSendAt: 1,
       workingDir: 'D:/repo',
@@ -2671,6 +2677,8 @@ describe('providerId(来源/供应商)贯通 —— issue #854 回归', () => {
     const { getSessionRowSnapshot } = await import('../../localDb/ipc/sessions.js');
     vi.mocked(getSessionRowSnapshot).mockResolvedValueOnce({
       status: 'active',
+      permissionMode: 'ask',
+      planModeEnabled: false,
       title: null,
       userSendAt: 1,
       workingDir: 'D:/repo',

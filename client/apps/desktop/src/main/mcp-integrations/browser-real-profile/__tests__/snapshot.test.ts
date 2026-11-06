@@ -254,7 +254,7 @@ describe('snapshotRealProfile', () => {
         err.code = 'EPERM';
         throw err;
       }
-      return realRead(file, encoding as BufferEncoding);
+      return realRead(file, encoding);
     });
     try {
       await expect(

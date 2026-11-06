@@ -1,11 +1,13 @@
+import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 
 import { PAGE_RULES } from '../pageRealtime';
 import { employeeKeys, savedViewKeys, usageKeys, wakeupKeys } from '../pageQueries';
 
+const qc = new QueryClient();
 const rule = (type: string) => PAGE_RULES.filter((r) => type.startsWith(r.prefix));
 const keysOf = (type: string, payload?: unknown) =>
-  rule(type).flatMap((r) => r.keys('S', { type, space_id: 'S', payload } as never));
+  rule(type).flatMap((r) => r.keys('S', { type, space_id: 'S', payload } as never, qc));
 
 describe('页面规则：用量 / 额度', () => {
   it('运行结束：用量页整体失效，带员工 id 时再刷这名员工的用量卡和额度，且走 1s 合并', () => {
