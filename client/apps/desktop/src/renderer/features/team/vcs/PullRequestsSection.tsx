@@ -5,7 +5,7 @@
  * `reset` 时由实时层失效重取（数据在 `issueDetailKeys.pullRequests` 缓存里）。
  */
 import { useQuery } from '@tanstack/react-query';
-import { CircleSlash, MoreHorizontal, Plus, RotateCcw, Settings, Unlink } from 'lucide-react';
+import { CircleSlash, FileDiff, MoreHorizontal, Plus, RotateCcw, Settings, Unlink } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -28,6 +28,7 @@ import { teamQueryClient } from '../query/client';
 import { issueDetailKeys, issuePullRequestsOptions } from '../query/issueDetail';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { useSpace } from '../spaces/useSpace';
+import { PullRequestDiffDialog } from './PullRequestDiffDialog';
 import type { AutoComplete, CiState, IssuePullRequests, PullRequestState, TeamPullRequest } from './types';
 import { listRowState } from '../components/listRow';
 
@@ -125,7 +126,7 @@ export function PullRequestsSection({ issueId, identifier }: { issueId: string; 
           ) : (
             <ul className="flex flex-col gap-0.5">
               {prs.map((pr) => (
-                <PullRequestRow key={pr.id} pr={pr} identifier={identifier} showRepo={showRepo} onUnlink={() => void unlink(pr)} />
+                <PullRequestRow key={pr.id} pr={pr} issueId={issueId} identifier={identifier} showRepo={showRepo} onUnlink={() => void unlink(pr)} />
               ))}
             </ul>
           )}
@@ -138,16 +139,19 @@ export function PullRequestsSection({ issueId, identifier }: { issueId: string; 
 
 function PullRequestRow({
   pr,
+  issueId,
   identifier,
   showRepo,
   onUnlink,
 }: {
   pr: TeamPullRequest;
+  issueId: string;
   identifier: string;
   showRepo: boolean;
   onUnlink: () => void;
 }) {
   const { t } = useTranslation('teamVcs');
+  const [diffOpen, setDiffOpen] = useState(false);
   return (
     <li className={cn('group relative -mx-2 rounded-md px-2 py-1 transition-colors', listRowState(false))} data-testid="pr-row">
       <button type="button" className="block w-full min-w-0 pr-6 text-left" title={`${pr.repo}!${pr.number}`} onClick={() => openExternal(pr.html_url)}>
@@ -187,12 +191,17 @@ function PullRequestRow({
           <DropdownMenuLabel className="font-normal">
             {t(`pr.source.${pr.link_source ?? 'auto'}`, { identifier })}
           </DropdownMenuLabel>
+          <DropdownMenuItem onSelect={() => setDiffOpen(true)}>
+            <FileDiff className="mr-2 h-3.5 w-3.5" />
+            {t('pr.viewDiff')}
+          </DropdownMenuItem>
           <DropdownMenuItem onSelect={onUnlink}>
             <Unlink className="mr-2 h-3.5 w-3.5" />
             {t('pr.unlink')}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      <PullRequestDiffDialog issueId={issueId} pr={pr} open={diffOpen} onOpenChange={setDiffOpen} />
     </li>
   );
 }

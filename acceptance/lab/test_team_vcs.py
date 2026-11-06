@@ -1,4 +1,4 @@
-"""Team · GitLab 集成：W-73 ~ W-75、W-622、W-1057、W-1078。只经控制面对外接口（/team/v1 与公开入口 /team/hooks/vcs）。
+"""Team · GitLab 集成：W-73 ~ W-75、W-622、W-1057、W-1078、W-1101。只经控制面对外接口（/team/v1 与公开入口 /team/hooks/vcs）。
 
 不依赖真实 GitLab：连接校验打的 ``/api/v4/user`` 和 MR 详情（``merge_requests/<iid>``，合并冲突查询）由 SSH 靶机容器里
 临时起的一个 node 小服务应答（靶机与控制面在同一 docker 网络），MR / 流水线事件用 GitLab 官方 webhook 样例构造后直接投给公开入口。
@@ -26,11 +26,14 @@ FAKE_SHA = "a" * 40
 @contextmanager
 def fake_gitlab(conflicts: bool = False) -> Iterator[str]:
     """靶机里起一个只认 FAKE_TOKEN 的假 GitLab，返回实例地址；收尾停掉。
-    /api/v4/user 返回账号名；``merge_requests/<iid>`` 返回 has_conflicts=conflicts、提交为 FAKE_SHA。"""
+    /api/v4/user 返回账号名；``merge_requests/<iid>`` 返回 has_conflicts=conflicts、提交为 FAKE_SHA；
+    ``merge_requests/<iid>/diffs`` 第 1 页返回一个文件 acc.py 的改动，之后的页为空。"""
     port = 18000 + secrets.randbelow(1000)
     js = ("require('http').createServer((q,s)=>{const ok=q.headers['private-token']===process.argv[1];"
           "const mr=q.url.includes('/merge_requests/');"
-          "const body=mr?{has_conflicts:process.argv[3]==='1',detailed_merge_status:process.argv[3]==='1'?'conflict':'mergeable',sha:process.argv[4]}:{username:'acc-bot'};"
+          "const diffs=q.url.includes('/diffs?');"
+          "const page1=q.url.includes('page=1&');"
+          "const body=diffs?(page1?[{old_path:'acc.py',new_path:'acc.py',diff:'@@ -1 +1 @@\\n-old\\n+new\\n'}]:[]):mr?{has_conflicts:process.argv[3]==='1',detailed_merge_status:process.argv[3]==='1'?'conflict':'mergeable',sha:process.argv[4]}:{username:'acc-bot'};"
           "s.writeHead(ok?200:401,{'content-type':'application/json'});"
           "s.end(ok?JSON.stringify(body):'{}')}).listen(+process.argv[2])")
     pidfile = f"/tmp/acc-fake-gitlab-{port}.pid"
@@ -231,3 +234,18 @@ def test_conflicts_condition_is_accepted_and_bad_event_rejected(cp: Cp, me: Node
                    {"employee_id": emp, "instruction": "acc check", "condition": {"type": "pull_request", "event": "stale"}})
         assert bad.status == 400, bad.body
 
+
+
+@pytest.mark.case("W-1101")
+def test_issue_pull_request_diff(cp: Cp, me: Node) -> None:
+    with connected(cp, me) as (sid, prefix, conn, secret):
+        issue = new_issue(me, sid, status="in_progress")
+        other = new_issue(me, sid)
+        assert hook(conn, "Merge Request Hook", mr(21, f"{prefix}-{issue['number']} acc diff"), secret).status == 202
+        [pr] = prs(me, issue["id"])["pull_requests"]
+        got = must(team("GET", f"/issues/{issue['id']}/pull-requests/{pr['id']}/diff", me), "取 MR 改动")
+        assert [(f["new_path"], f["status"]) for f in got["files"]] == [("acc.py", "modified")], f"{got!r:.400}"
+        assert "-old" in got["files"][0]["diff"] and "+new" in got["files"][0]["diff"]
+        assert got["truncated"] is False and got["web_url"].endswith("/merge_requests/21")
+        r = team("GET", f"/issues/{other['id']}/pull-requests/{pr['id']}/diff", me)
+        assert r.status == 404, f"没关联的任务也取到了改动: {r.status}"

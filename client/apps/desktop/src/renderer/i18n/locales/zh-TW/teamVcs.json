@@ -40,7 +40,8 @@
     "unlinked": "已移除 {{pr}}",
     "unlinkedMoved": "已移除 {{pr}}。其餘 MR 均已合併，任務已改為 {{status}}。",
     "undo": "復原",
-    "undoFailed": "復原關聯失敗。"
+    "undoFailed": "復原關聯失敗。",
+    "viewDiff": "查看改動"
   },
   "code": {
     "hostingTitle": "代碼託管",
@@ -95,5 +96,12 @@
       "detail": "詳情"
     },
     "notConnected": "未連接 GitLab，連上後生效"
+  },
+  "diff": {
+    "title": "!{{number}} 的改動",
+    "loading": "正在從 GitLab 取改動…",
+    "empty": "這個合併請求沒有檔案改動。",
+    "truncated": "改動太多，這裡沒有全部列出。",
+    "openInGitlab": "在 GitLab 中查看"
   }
 }

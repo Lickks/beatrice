@@ -40,7 +40,8 @@
     "unlinked": "已移除 {{pr}}",
     "unlinkedMoved": "已移除 {{pr}}。其余 MR 均已合并，任务已改为 {{status}}。",
     "undo": "撤销",
-    "undoFailed": "撤销关联失败。"
+    "undoFailed": "撤销关联失败。",
+    "viewDiff": "查看改动"
   },
   "code": {
     "hostingTitle": "代码托管",
@@ -95,5 +96,12 @@
       "detail": "详情"
     },
     "notConnected": "未连接 GitLab，连上后生效"
+  },
+  "diff": {
+    "title": "!{{number}} 的改动",
+    "loading": "正在从 GitLab 取改动…",
+    "empty": "这个合并请求没有文件改动。",
+    "truncated": "改动太多，这里没有全部列出。",
+    "openInGitlab": "在 GitLab 中查看"
   }
 }

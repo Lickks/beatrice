@@ -264,6 +264,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       '入口: 团队空间的任务页, 筛选浮层里有"订阅的我"开关, 只看我订阅了的任务(退订的不算); 存成视图后这个筛选也跟着存。"已读状态"可选未读 / 已读: 未读 = 数字员工跑完这条任务后我还没打开过, 侧栏置顶的任务此时右侧有圆点, 打开任务后圆点和未读都消失。删除任务只有创建者、创建者名下数字员工的所有者、空间所有者 / 管理员能删, 其他人的删除入口置灰并说明原因。',
       '归档: 已完成 / 已取消的任务在「…」菜单里能归档, 归档后默认列表、看板和搜索里不显示(按编号搜仍能找到), 筛选浮层打开"含已归档"一起列出; 任务详情顶上有"已归档"灰条可直接取消归档, 重新打开任务(改回没结束的状态)也自动取消归档。空间设置·通用里"自动归档已结束的任务"可选 7 / 14 / 30 / 90 / 180 天, 结束后这么久没再动过的任务每小时扫一次自动归档, 默认关闭。beatrice_team 的 issue_archive {issue_id, archived} 归档 / 取消归档, issue_list 的 archived 参数取 exclude(默认) / include / only。',
       'agent 侧: beatrice_team 的 issue_list 有 subscribed 参数(按运行所有者的订阅); view_list / view_get / view_issues 读任务页保存的视图(只看得见所有者自己的和共享的), view_issues 按视图保存的筛选、排序、隐藏的状态列列出任务, 一次最多 100 条, 返回的 next_offset 不为空就带它当 offset 接着取。',
+      '看 MR 改动: 任务详情右栏"合并请求"里每个 MR 行的「⋯」→ 查看改动, 弹窗里逐文件列出红绿 diff(5 个文件以内默认展开), 数据由服务端用团队空间的 GitLab 连接现取; 文件太多或太大时只列前面一部分, 底部"在 GitLab 中查看"看全的。beatrice_team 的 issue_pull_request_diff {issue_id, pull_request_id} 取同一份逐文件 diff(pull_request_id 来自 issue_pull_requests)。',
       '事件唤醒: 等另一个任务时可以选"进入待验收""阻塞"或"完成 / 结束"; 阻塞只认阻塞状态本身, 不认待验收。等关联的 MR 时可以选"有合并冲突": 只认当前提交上查出的冲突, 结论来自定时查询 GitLab, 可能慢几分钟。',
     ].join(' '),
   },

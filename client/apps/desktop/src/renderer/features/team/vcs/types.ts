@@ -14,6 +14,8 @@ export interface TeamPullRequest {
   state: PullRequestState;
   html_url: string;
   branch: string;
+  /** 当前提交（改动按它缓存，推了新提交就重取） */
+  head_sha?: string;
   author_login: string;
   ci_state: CiState;
   ci_url: string;

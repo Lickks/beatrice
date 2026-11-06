@@ -635,6 +635,54 @@ CONFLICT_CHECKING = ("checking", "unchecked", "preparing")
 _sweep_running = threading.Lock()
 
 
+#: 取 MR 改动时每页的文件数、最多取几页、全部 diff 文本的字节上限（#6478：任务详情里直接看 diff）
+DIFF_PER_PAGE = 100
+DIFF_MAX_PAGES = 5
+DIFF_MAX_BYTES = 2 * 1024 * 1024
+
+
+def diff_status(item: dict[str, Any]) -> str:
+    if item.get("new_file"):
+        return "added"
+    if item.get("deleted_file"):
+        return "deleted"
+    if item.get("renamed_file"):
+        return "renamed"
+    return "modified"
+
+
+def pull_request_diff(ctx: TeamContext, pr_id: str) -> dict[str, Any]:
+    """MR 的逐文件改动（GitLab ``merge_requests/:iid/diffs``，用团队空间的连接令牌）。文件超过
+    DIFF_PER_PAGE × DIFF_MAX_PAGES 个或 diff 文本超过 DIFF_MAX_BYTES 时截断，``truncated`` 为真，界面引导去 GitLab 看全的。
+    GitLab 自己判为太大 / 二进制没有 diff 文本的文件带 ``too_large``。"""
+    with ctx.session() as session:
+        pr = session.get(tm.TeamPullRequest, pr_id)
+        conn = session.get(tm.TeamVcsConnection, pr.connection_id) if pr is not None else None
+        if pr is None or conn is None:
+            raise TeamNotFound("pull request not found", "team_vcs_pr_not_found")
+        instance, token, repo, number, url = conn.instance_url, conn.access_token, pr.repo, pr.number, pr.html_url
+    base = f"/projects/{quote(repo, safe='')}/merge_requests/{number}/diffs"
+    files: list[dict[str, Any]] = []
+    size = 0
+    truncated = False
+    for page in range(1, DIFF_MAX_PAGES + 1):
+        batch = gitlab_request(instance, token, "GET", f"{base}?page={page}&per_page={DIFF_PER_PAGE}") or []
+        for item in batch:
+            diff = str(item.get("diff") or "")
+            if size + len(diff) > DIFF_MAX_BYTES:
+                truncated = True
+                break
+            size += len(diff)
+            files.append({"old_path": item.get("old_path") or "", "new_path": item.get("new_path") or "",
+                          "status": diff_status(item), "diff": diff,
+                          "too_large": bool(item.get("too_large") or item.get("collapsed")) and not diff})
+        if truncated or len(batch) < DIFF_PER_PAGE:
+            break
+    else:
+        truncated = True
+    return {"files": files, "truncated": truncated, "web_url": url}
+
+
 def run_in_background(fn: Callable[..., None], *args: Any) -> None:
     """另起线程跑（测试里替换成同步调用）。HTTP 不能在 webhook 事务或后台任务线程里做。"""
     threading.Thread(target=fn, args=args, name="team-vcs-conflicts", daemon=True).start()
@@ -917,6 +965,15 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             unlink_pull_request(session, ctx, issue, pr, ACTOR_MEMBER, user["id"])
             return ok(issue_pull_requests(session, issue))
 
+    @router.get("/v1/issues/{issue_id}/pull-requests/{pr_id}/diff")
+    def issue_pr_diff(issue_id: str, pr_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            issue = load_issue(session, issue_id, user["id"])
+            linked = session.get(tm.TeamIssuePullRequest, (issue.id, pr_id))
+            if linked is None or linked.excluded:
+                raise TeamNotFound("pull request not linked to this issue", "team_vcs_pr_not_found")
+        return ok(pull_request_diff(ctx, pr_id))
+
     @router.put("/v1/issues/{issue_id}/pr-auto-complete")
     def set_auto_complete(issue_id: str, body: dict[str, Any] = Body(default_factory=dict),
                           user: dict = Depends(current_user)):
@@ -959,3 +1016,21 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                     "A merge request links itself when its title or source branch contains the issue identifier, "
                     "or its description says 'Closes S-12'.",
     )(_checked(schema, tool_issue_prs))
+
+    diff_schema = {"type": "object", "additionalProperties": False, "required": ["issue_id", "pull_request_id"],
+                   "properties": {"issue_id": _p("string", "Issue identifier like S-12 (or the internal issue id)"),
+                                  "pull_request_id": _p("string", "id of a merge request from issue_pull_requests")}}
+
+    def tool_issue_pr_diff(session: Session, tctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        issue = _issue(session, tctx, ident, args["issue_id"])
+        linked = session.get(tm.TeamIssuePullRequest, (issue.id, str(args["pull_request_id"])))
+        if linked is None or linked.excluded:
+            raise TeamNotFound("pull request not linked to this issue", "team_vcs_pr_not_found")
+        return pull_request_diff(tctx, linked.pull_request_id)
+
+    ctx.tools.register(
+        "issue_pull_request_diff", category="issue", input_schema=diff_schema,
+        description="File-by-file changes (unified diff) of a merge request linked to an issue, fetched from GitLab "
+                    "with the team space's connection. Large merge requests are cut off (truncated=true); open "
+                    "web_url for the full diff.",
+    )(_checked(diff_schema, tool_issue_pr_diff))

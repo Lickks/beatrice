@@ -40,7 +40,8 @@
     "unlinked": "Removed {{pr}}",
     "unlinkedMoved": "Removed {{pr}}. The other MRs are all merged, so the issue moved to {{status}}.",
     "undo": "Undo",
-    "undoFailed": "Failed to restore the link."
+    "undoFailed": "Failed to restore the link.",
+    "viewDiff": "View changes"
   },
   "code": {
     "hostingTitle": "Code hosting",
@@ -95,5 +96,12 @@
       "detail": "Details"
     },
     "notConnected": "GitLab isn't connected; this takes effect once it is"
+  },
+  "diff": {
+    "title": "Changes in !{{number}}",
+    "loading": "Loading changes from GitLab…",
+    "empty": "This merge request has no file changes.",
+    "truncated": "Too many changes to show them all here.",
+    "openInGitlab": "Open in GitLab"
   }
 }

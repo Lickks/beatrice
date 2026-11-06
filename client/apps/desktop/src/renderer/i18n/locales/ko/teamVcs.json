@@ -40,7 +40,8 @@
     "unlinked": "{{pr}} 연결을 해제했습니다",
     "unlinkedMoved": "{{pr}} 연결을 해제했습니다. 나머지 MR이 모두 병합되어 Issue를 {{status}}(으)로 변경했습니다.",
     "undo": "실행 취소",
-    "undoFailed": "연결을 복구하지 못했습니다."
+    "undoFailed": "연결을 복구하지 못했습니다.",
+    "viewDiff": "변경 사항 보기"
   },
   "code": {
     "hostingTitle": "코드 호스팅",
@@ -95,5 +96,12 @@
       "detail": "자세히"
     },
     "notConnected": "GitLab이 연결되지 않았습니다. 연결 후 적용됩니다"
+  },
+  "diff": {
+    "title": "!{{number}} 변경 사항",
+    "loading": "GitLab에서 변경 사항을 가져오는 중…",
+    "empty": "이 병합 요청에는 파일 변경이 없습니다.",
+    "truncated": "변경이 너무 많아 여기서는 모두 표시하지 않습니다.",
+    "openInGitlab": "GitLab에서 열기"
   }
 }

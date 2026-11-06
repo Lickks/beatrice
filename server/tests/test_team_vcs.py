@@ -525,3 +525,37 @@ def test_linked_pr_keys_wake_once_per_new_conflict(env: Env, gitlab: FakeGitLab)
     recheck(env, 62)
     poll(env, wakeup)
     assert len(wakeup_runs(env, issue["id"])) == 2
+
+
+# ---------------------------------------------------------------------------
+# 任务详情里看 MR 的改动（#6478）
+# ---------------------------------------------------------------------------
+
+def test_pull_request_diff_pages_and_truncates(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    issue = env.issue()
+    env.mr(iid=12, title=f"ACM-{issue['number']} Fix login redirect", branch="feature/x")
+    (pr,) = env.prs(issue["id"])["pull_requests"]
+    pages: list[str] = []
+
+    def request(instance_url: str, token: str, method: str, path: str, body: Any = None) -> Any:
+        assert (method, token) == ("GET", "glpat-ok") and "/merge_requests/12/diffs?" in path, path
+        assert "gitlabhq%2Fgitlab-test" in path
+        pages.append(path)
+        if "page=1&" in path:
+            return [{"old_path": "a.py", "new_path": "a.py", "diff": "@@ -1 +1 @@\n-x\n+y\n"},
+                    {"old_path": "", "new_path": "b.py", "new_file": True, "diff": "@@ -0,0 +1 @@\n+z\n"}]
+        return []
+
+    monkeypatch.setattr(vcs, "gitlab_request", request)
+    monkeypatch.setattr(vcs, "DIFF_PER_PAGE", 2)
+    got = env.call("GET", f"/issues/{issue['id']}/pull-requests/{pr['id']}/diff", env.bob)
+    assert [(f["new_path"], f["status"]) for f in got["files"]] == [("a.py", "modified"), ("b.py", "added")]
+    assert got["files"][0]["diff"].startswith("@@") and not got["truncated"] and len(pages) == 2
+    assert got["web_url"] == pr["html_url"]
+    # 超过字节上限：截断
+    monkeypatch.setattr(vcs, "DIFF_MAX_BYTES", 20)
+    got = env.call("GET", f"/issues/{issue['id']}/pull-requests/{pr['id']}/diff")
+    assert [f["new_path"] for f in got["files"]] == ["a.py"] and got["truncated"]
+    # 没关联到这个任务的 MR：404
+    other = env.issue()
+    assert env.raw("GET", f"/issues/{other['id']}/pull-requests/{pr['id']}/diff").status_code == 404

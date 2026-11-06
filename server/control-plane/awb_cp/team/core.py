@@ -405,7 +405,7 @@ USER_TOOLS = frozenset({
     "employee_mcp_add", "employee_mcp_disable", "employee_mcp_enable", "employee_mcp_list", "employee_mcp_remove",
     "issue_archive", "issue_assign", "issue_cancel_task", "issue_children", "issue_create", "issue_get", "issue_list",
     "issue_metadata_delete", "issue_metadata_get", "issue_metadata_list", "issue_metadata_set",
-    "issue_pull_requests", "issue_reorder", "issue_rerun", "issue_run_messages", "issue_runs", "issue_search",
+    "issue_pull_request_diff", "issue_pull_requests", "issue_reorder", "issue_rerun", "issue_run_messages", "issue_runs", "issue_search",
     "issue_status", "issue_subscriber_add", "issue_subscriber_list", "issue_subscriber_remove", "issue_timeline", "issue_update", "issue_usage",
     "issue_comment_add", "issue_comment_delete", "issue_comment_list", "issue_comment_resolve",
     "issue_comment_unresolve", "issue_comment_update",

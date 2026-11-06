@@ -40,7 +40,8 @@
     "unlinked": "{{pr}} を外しました",
     "unlinkedMoved": "{{pr}} を外しました。残りの MR はすべてマージ済みのため、Issue を {{status}} にしました。",
     "undo": "元に戻す",
-    "undoFailed": "関連付けを戻せませんでした。"
+    "undoFailed": "関連付けを戻せませんでした。",
+    "viewDiff": "変更を表示"
   },
   "code": {
     "hostingTitle": "コードホスティング",
@@ -95,5 +96,12 @@
       "detail": "詳細"
     },
     "notConnected": "GitLab 未接続。接続後に有効になります"
+  },
+  "diff": {
+    "title": "!{{number}} の変更",
+    "loading": "GitLab から変更を取得しています…",
+    "empty": "このマージリクエストにはファイルの変更がありません。",
+    "truncated": "変更が多すぎるため、ここにはすべて表示していません。",
+    "openInGitlab": "GitLab で開く"
   }
 }
