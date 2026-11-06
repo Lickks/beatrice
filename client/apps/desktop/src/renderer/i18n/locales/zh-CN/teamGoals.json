@@ -30,8 +30,7 @@
     "proposer": "提出人",
     "ladder": "换路阶梯",
     "mergePolicy": "合并方式",
-    "autoAchieve": "判据全过自动达成",
-    "consultant": "顾问"
+    "autoAchieve": "判据全过自动达成"
   },
   "create": {
     "title": "新建目标",
@@ -255,9 +254,8 @@
   },
   "ladder": {
     "0": "正常",
-    "1": "反思换路",
-    "2": "请第二意见",
-    "3": "交给你拍板"
+    "1": "清空重来",
+    "2": "交给你拍板"
   },
   "mergePolicy": {
     "gate": "合并门：判据没退步就合",
@@ -288,7 +286,6 @@
     "attempts": "尝试",
     "facts": "已知事实",
     "decisions": "待定决策",
-    "consults": "第二意见",
     "default": "默认：{{value}}",
     "answer": "回答",
     "answered": "已回答：{{value}}",
@@ -315,7 +312,7 @@
     "role": {
       "work": "推进",
       "draft": "起草判据",
-      "consult": "第二意见",
+      "restart": "清空重来",
       "escalate": "交人拍板"
     },
     "more": "展开全部",

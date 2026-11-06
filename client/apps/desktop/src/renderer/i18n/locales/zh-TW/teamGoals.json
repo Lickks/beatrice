@@ -30,8 +30,7 @@
     "proposer": "提出人",
     "ladder": "換路階梯",
     "mergePolicy": "合併方式",
-    "autoAchieve": "判據全過自動達成",
-    "consultant": "顧問"
+    "autoAchieve": "判據全過自動達成"
   },
   "create": {
     "title": "新增目標",
@@ -255,9 +254,8 @@
   },
   "ladder": {
     "0": "正常",
-    "1": "反思換路",
-    "2": "請第二意見",
-    "3": "交給你拍板"
+    "1": "清空重來",
+    "2": "交給你拍板"
   },
   "mergePolicy": {
     "gate": "合併門：判據沒退步就合",
@@ -288,7 +286,6 @@
     "attempts": "嘗試",
     "facts": "已知事實",
     "decisions": "待定決策",
-    "consults": "第二意見",
     "default": "預設：{{value}}",
     "answer": "回答",
     "answered": "已回答：{{value}}",
@@ -315,7 +312,7 @@
     "role": {
       "work": "推進",
       "draft": "起草判據",
-      "consult": "第二意見",
+      "restart": "清空重來",
       "escalate": "交人拍板"
     },
     "more": "展開全部",

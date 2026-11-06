@@ -183,55 +183,46 @@ def test_events_cut_the_backoff_and_hourly_cap() -> None:
     assert latest(e, gid).seq == 16 and "comment" in latest(e, gid).reasons_json
 
 
-def test_ladder_reflect_then_second_opinion_then_escalate() -> None:
+def test_ladder_starts_over_in_a_fresh_session_then_escalates() -> None:
     e = Env()
-    consultant = e.employee("Cody", engine="codex")
+    e.employee("Cody", engine="codex")  # 空间里有别的引擎也不找人：阶梯只靠负责人自己
     pid = e.project()
-    g = e.goal(checks=[cmd(pid)], stall_threshold=1)
+    g = e.goal(checks=[cmd(pid)], stall_threshold=2)
     gid = g["id"]
+    first = iterate(e, gid, fail())
+    assert e.get(gid).ladder_level == 0 and e.get(gid).idle_level == 1
     iterate(e, gid, fail())
     row = e.get(gid)
-    assert row.ladder_level == 1 and row.idle_level == 0  # 升一级就立刻换思路，不退避
+    assert row.ladder_level == 1 and row.idle_level == 0  # 升一级就立刻重来，不退避
     assert parse_iso(row.next_iteration_at) <= now_dt()
     assert [u["event"] for u in e.detail(gid)["updates"]][-1] == "ladder"
-    step(e, gid)
-    with e.h.ctx.session() as s:
-        assert "Escalation level 1 — reflect" in goal_prompt(s, s.get(tm.TeamRun, latest(e, gid).run_id))
-    write_ledger(e, gid)
-    finish(e, latest(e, gid).run_id)
-    step(e, gid)
-    checks(e, gid, fail())
-    step(e, gid)
-    assert e.get(gid).ladder_level == 2
-    # 第 2 级：请一名引擎不同的顾问，只读、写第二意见；这一轮不算
-    e.set_goal(gid, next_iteration_at=None)
+    # 第 1 级：负责人在新会话里只凭账本重来；这一轮作废（环境问题）就再重来一次
     step(e, gid)
     it = latest(e, gid)
     with e.h.ctx.session() as s:
         run = s.get(tm.TeamRun, it.run_id)
-        assert (it.role, run.employee_id) == ("consult", consultant)
-        assert "second opinion" in goal_prompt(s, run)
-    write_ledger(e, gid, consultant, consult="try mocking the clock")
-    finish(e, it.run_id)
+        assert (it.role, run.employee_id, run.force_fresh_session) == ("restart", e.emp, True)
+        assert run.employee_id == s.get(tm.TeamRun, first.run_id).employee_id
+        assert "Starting over" in goal_prompt(s, run)
+    finish(e, it.run_id, status="failed", failure="runtime_offline")
     step(e, gid)
-    assert latest(e, gid).phase == "done" and e.get(gid).ladder_level == 2
-    step(e, gid)  # 顾问写完立即让负责人接着干
-    it = latest(e, gid)
-    assert it.role == "work"
+    assert latest(e, gid).phase == "abandoned"
+    it = iterate(e, gid, fail())
+    assert it.role == "restart" and e.get(gid).ladder_level == 1
+    # 重来之后这一级里接着新会话推进，不再每轮清空
+    it = iterate(e, gid, fail())
     with e.h.ctx.session() as s:
-        prompt = goal_prompt(s, s.get(tm.TeamRun, it.run_id))
-    assert "Escalation level 2" in prompt and "try mocking the clock" in prompt
-    write_ledger(e, gid)
-    finish(e, it.run_id)
-    step(e, gid)
-    checks(e, gid, fail())
-    step(e, gid)
-    assert e.get(gid).ladder_level == 3
-    # 第 3 级：最后一轮要员工交决策包；没交也照样暂停找人
+        run = s.get(tm.TeamRun, it.run_id)
+        assert (it.role, run.force_fresh_session) == ("work", False)
+        assert "Starting over" not in goal_prompt(s, run)
+    assert e.get(gid).ladder_level == 2
+    # 第 2 级：最后一轮要员工交决策包；没交也照样暂停找人
     e.set_goal(gid, next_iteration_at=None)
     step(e, gid)
     it = latest(e, gid)
     assert it.role == "escalate"
+    with e.h.ctx.session() as s:
+        assert "Escalation level 2" in goal_prompt(s, s.get(tm.TeamRun, it.run_id))
     finish(e, it.run_id, output="I am stuck: the clock cannot be mocked")
     step(e, gid)
     d = e.detail(gid)
@@ -240,15 +231,6 @@ def test_ladder_reflect_then_second_opinion_then_escalate() -> None:
     e.post(f"/goals/{gid}/comments", {"content": "skip that test"})
     row = e.get(gid)
     assert row.paused_at is None and row.ladder_level == 0 and "resumed" in row.pending_reasons_json
-
-
-def test_no_consultant_goes_straight_to_escalation() -> None:
-    e = Env()
-    pid = e.project()
-    g = e.goal(checks=[cmd(pid)], stall_threshold=1)
-    e.set_goal(g["id"], ladder_level=2, pending_reasons_json=[])
-    step(e, g["id"])  # 别的员工都是同一引擎：没有顾问
-    assert latest(e, g["id"]).role == "escalate" and e.get(g["id"]).ladder_level == 3
 
 
 def test_environment_failures_do_not_count_and_retries_are_followed() -> None:

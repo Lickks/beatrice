@@ -22,8 +22,8 @@
 --     team_runs 新增索引 (space_id, completed_at) / (space_id, created_at)、team_attachments 新增索引 (chat_message_id)
 --       用量统计按结束 / 创建时间分两段走索引，对话列表批量取附件不再全表扫；只加索引，不改数据
 --   团队协作 · 目标重做（ADR-0032）：
---     team_goals 新增 verifier_confirmed_at / verifier_confirmed_by / auto_achieve / consultant_id / ladder_level /
---       no_progress / best_passed / next_iteration_at / idle_level / pending_reasons_json / verified_at /
+--     team_goals 新增 verifier_confirmed_at / verifier_confirmed_by / auto_achieve / ladder_level / no_progress /
+--       best_passed / next_iteration_at / idle_level / pending_reasons_json / verified_at /
 --       last_digest_at / budget_warned_at / merge_policy；删掉复盘、停滞、计划确认、连续失败、合并审批开关等 16 列
 --     team_goal_checks 新增 metric_json / protects_json / metric_value / best_metric
 --     新表 team_goal_iterations / team_goal_check_results / team_goal_ledger；删表 team_goal_key_results / team_goal_kr_changes
@@ -238,14 +238,6 @@ SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'auto_achieve') = 0,
     'ALTER TABLE team_goals ADD COLUMN auto_achieve BOOL NOT NULL DEFAULT 0',
-    'DO 0'
-);
-PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
-SET @stmt := IF(
-    (SELECT COUNT(*) FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'consultant_id') = 0,
-    'ALTER TABLE team_goals ADD COLUMN consultant_id VARCHAR(64)',
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;

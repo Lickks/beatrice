@@ -48,6 +48,8 @@ _RETIRED_TEAM_COLUMNS = (
         "review_interval_seconds", "require_plan_confirm", "plan", "plan_submitted_at", "plan_confirmed_at",
         "plan_confirmed_by", "unchanged_reviews", "stalled_at", "next_review_at", "last_review_at", "due_reminded_at",
         "fail_limit", "stop_when", "consecutive_failures", "require_merge_approval", "submitted_at")),
+    # 换路阶梯不再请顾问（第 2 级改成新会话清空重来），1.7.0 开发期加过的顾问列删掉
+    ("team_goals", "consultant_id", None),
     *(("team_goal_updates", c, None) for c in (
         "achievements", "next_steps", "risks", "decisions_json", "kr_changes_json", "abandoned")),
 )

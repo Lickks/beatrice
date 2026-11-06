@@ -120,7 +120,7 @@ def test_goal_with_checks_starts_running_and_without_starts_drafting() -> None:
     assert g["verifier"] == {"passed": 0, "total": 0, "manual_passed": 0, "manual_total": 1}
     for key in ("checks", "iterations", "ledger", "wait", "usage", "issues", "sub_goals", "updates", "merge_requests"):
         assert key in g, key
-    assert g["ledger"] == {"milestones": [], "attempts": [], "facts": [], "decisions": [], "consults": []}
+    assert g["ledger"] == {"milestones": [], "attempts": [], "facts": [], "decisions": []}
     assert g["wait"]["kind"] == "starting" and g["pending_reasons"] == ["created"]
     assert g["usage"]["budget"] == {"goal_id": g["id"], "limit": 100000, "used": 0}
     draft = e.goal(checks=[])

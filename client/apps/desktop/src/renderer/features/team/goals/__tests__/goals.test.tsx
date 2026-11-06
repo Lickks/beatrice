@@ -47,7 +47,7 @@ import {
 const goal = (over: Partial<TeamGoal>): TeamGoal => ({
   id: 'g1', space_id: 's1', parent_id: null, title: 'Sign-off', description: '', status: 'running',
   owner_type: 'employee', owner_id: 'e1', owner_name: 'Eve', proposer_id: 'u1', proposer_name: 'Alice',
-  due_date: null, stall_threshold: 3, auto_achieve: false, consultant_id: null, consultant_name: '',
+  due_date: null, stall_threshold: 3, auto_achieve: false,
   verifier_confirmed_at: null, verified_at: null, ladder_level: 0, no_progress: 0, idle_level: 0,
   next_iteration_at: null, pending_reasons: [], iteration_count: 0, issue_count: 0,
   scope: '', scope_project_ids: [], scope_projects: [], constraints: '', protected_paths: [], token_budget: null,
@@ -317,7 +317,6 @@ describe('GoalsPage', () => {
       checks: [],
       scope: '', scope_project_ids: [], constraints: '', protected_paths: [], token_budget: 1000,
       merge_policy: 'gate', auto_achieve: false, ssh_hosts: null,
-      consultant_id: null,
     });
     expect(body).toMatchObject({ token_budget: 1000 });
     for (const retired of ['key_results', 'review_interval_seconds', 'require_plan_confirm']) expect(body).not.toHaveProperty(retired);
@@ -339,7 +338,7 @@ describe('GoalDetailPage', () => {
     ],
     iterations: [
       iteration({ id: 'it7', seq: 7, progress: true, passed: 3, total: 3 }),
-      iteration({ id: 'it6', seq: 6, progress: false, passed: 1, total: 3 }),
+      iteration({ id: 'it6', seq: 6, role: 'restart', ladder_level: 1, progress: false, passed: 1, total: 3 }),
       iteration({ id: 'it5', seq: 5, phase: 'abandoned', progress: null, passed: null, total: null }),
       iteration({ id: 'it4', seq: 4 }),
       iteration({ id: 'it3', seq: 3 }),
@@ -354,7 +353,6 @@ describe('GoalDetailPage', () => {
         id: 'd1', kind: 'decision', title: 'Which DB?', detail: 'Need one store', status: 'open',
         options: ['Postgres', 'SQLite'], default: 'Postgres',
       })],
-      consults: [ledgerEntry({ id: 'q1', kind: 'consult', title: 'Second opinion', detail: 'Use Postgres' })],
     },
     wait: { kind: 'work' as const, iteration: 2, role: 'work' as const, runs: 1 },
     usage: {
@@ -400,11 +398,11 @@ describe('GoalDetailPage', () => {
     expect(within(ledger).getByText('Which DB?')).toBeTruthy();
     expect(within(ledger).getByText('Postgres')).toBeTruthy();
     expect(within(ledger).getByText('ledger.default')).toBeTruthy();
-    expect(within(ledger).getByText('Second opinion')).toBeTruthy();
 
     const iterations = screen.getByRole('region', { name: 'iteration.title' });
     expect(within(iterations).getByText('iteration.seq:7')).toBeTruthy();
     expect(within(iterations).getAllByText('iteration.role.work').length).toBeGreaterThan(0);
+    expect(within(iterations).getByText('iteration.role.restart')).toBeTruthy();
     expect(within(iterations).getAllByText('iteration.progress').length).toBeGreaterThan(0);
     expect(within(iterations).getByText('iteration.abandoned')).toBeTruthy();
     expect(within(iterations).queryByText('iteration.seq:2')).toBeNull();
@@ -506,7 +504,7 @@ describe('GoalDetailPage', () => {
   it('hides empty ledger and iteration sections instead of drawing bare headers', async () => {
     respond({
       '/team/v1/goals/g1': detail({
-        ledger: { milestones: [], attempts: [], facts: [], decisions: [], consults: [] },
+        ledger: { milestones: [], attempts: [], facts: [], decisions: [] },
         iterations: [],
       }),
     });

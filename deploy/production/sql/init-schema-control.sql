@@ -629,7 +629,6 @@ CREATE TABLE IF NOT EXISTS team_goals (
 	verifier_confirmed_at VARCHAR(40), 
 	verifier_confirmed_by VARCHAR(64), 
 	auto_achieve BOOL NOT NULL DEFAULT 0, 
-	consultant_id VARCHAR(64), 
 	ladder_level INTEGER NOT NULL DEFAULT 0, 
 	no_progress INTEGER NOT NULL DEFAULT 0, 
 	best_passed INTEGER NOT NULL DEFAULT 0, 

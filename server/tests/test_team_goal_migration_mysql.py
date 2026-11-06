@@ -21,7 +21,7 @@ OLD_GOAL_COLUMNS = (
     ("submitted_at", "VARCHAR(40) NULL"),
 )
 
-NEW_GOAL_COLUMNS = ("verifier_confirmed_at", "verifier_confirmed_by", "auto_achieve", "consultant_id", "ladder_level",
+NEW_GOAL_COLUMNS = ("verifier_confirmed_at", "verifier_confirmed_by", "auto_achieve", "ladder_level",
                     "no_progress", "best_passed", "next_iteration_at", "idle_level", "pending_reasons_json",
                     "verified_at", "last_digest_at", "budget_warned_at", "merge_policy")
 

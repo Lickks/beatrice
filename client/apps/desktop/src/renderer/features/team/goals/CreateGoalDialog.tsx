@@ -1,6 +1,6 @@
 /**
  * 新建目标：常显标题、描述、负责人、额度上限（根目标必填）和截止日；「高级」折叠区放判据（检查清单）、
- * 范围与范围内项目、约束、不许改的文件、SSH 主机名单、合并方式、判据全过自动达成、顾问和上级目标。
+ * 范围与范围内项目、约束、不许改的文件、SSH 主机名单、合并方式、判据全过自动达成和上级目标。
  * 一条检查都不写也能建（目标从起草判据开始）；判据写了一半则不放行。
  */
 import { ChevronDown, ChevronRight, Plus, X } from 'lucide-react';
@@ -12,9 +12,7 @@ import { Input, Textarea } from '@/components/ui/input';
 import { SelectField } from '@/components/ui/select';
 
 import { teamApi } from '../api';
-import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
-import { useIssueCatalog } from '../issues/catalog';
-import { DateChip, OptionsPicker, PropertyButton, type PickerOption } from '../issues/pickers';
+import { DateChip } from '../issues/pickers';
 import { Field, ProjectDialog } from '../projects/controls';
 import { CheckDraftRow } from './CheckDraftRow';
 import { ContractFields } from './ContractFields';
@@ -50,11 +48,9 @@ export function CreateGoalDialog({
 }) {
   const { t } = useTranslation('teamGoals');
   const errorText = useGoalErrorText();
-  const catalog = useIssueCatalog();
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [owner, setOwner] = useState('');
-  const [consultantId, setConsultantId] = useState('');
   const [more, setMore] = useState(false);
   const [contract, setContract] = useState(emptyContractDraft);
   const [checks, setChecks] = useState<CheckDraft[]>([]);
@@ -68,7 +64,6 @@ export function CreateGoalDialog({
     setTitle('');
     setDescription('');
     setOwner('');
-    setConsultantId('');
     setMore(false);
     setContract(emptyContractDraft());
     setChecks([]);
@@ -81,14 +76,6 @@ export function CreateGoalDialog({
   const canCreate = !!title.trim() && !!owner && !issue && contractDraftValid(contract, { requireBudget: !parentId }) && !busy;
   const setCheck = (i: number, patch: Partial<CheckDraft>) => setChecks((list) => list.map((c, j) => (j === i ? { ...c, ...patch } : c)));
   const ownerEmployeeId = owner.startsWith('employee:') ? owner.slice('employee:'.length) : '';
-
-  const consultantOptions: PickerOption[] = [
-    { value: 'none', label: t('field.parentNone'), empty: true },
-    ...catalog.employees
-      .filter((e) => !e.archived_at)
-      .map((e) => ({ value: e.id, label: e.name, icon: <ActorFace name={e.name} type="employee" id={e.id} /> })),
-  ];
-  const consultant = catalog.employees.find((e) => e.id === consultantId);
 
   const submit = async () => {
     if (!canCreate) return;
@@ -105,7 +92,6 @@ export function CreateGoalDialog({
         parent_id: parentId || null,
         checks: filledChecks(checks).map(checkInputOf),
         ...contractFields(contract),
-        consultant_id: consultantId || null,
       });
       onOpenChange(false);
       onCreated(goal);
@@ -197,23 +183,6 @@ export function CreateGoalDialog({
                   .map((g) => ({ value: g.id, label: g.title })),
               ]} />
           </Field>
-          <div className="mb-3" role="group" aria-label={t('field.consultant')}>
-            <span className="mb-1 block text-xs text-muted-foreground">{t('field.consultant')}</span>
-            <OptionsPicker
-              ariaLabel={t('field.consultant')}
-              options={consultantOptions}
-              selected={[consultantId || 'none']}
-              onSelect={(v) => setConsultantId(v === 'none' ? '' : v)}
-              trigger={
-                <PropertyButton
-                  aria-label={t('field.consultant')}
-                  icon={consultant ? <ActorAvatar name={consultant.name} type="employee" id={consultant.id} hoverCard /> : undefined}
-                  label={consultant?.name}
-                  placeholder={t('field.parentNone')}
-                />
-              }
-            />
-          </div>
         </div>
       )}
     </ProjectDialog>

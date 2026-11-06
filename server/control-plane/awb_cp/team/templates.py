@@ -203,7 +203,7 @@ def build_snapshot(session: Session, space_id: str, body: dict[str, Any]) -> dic
             "owner": owner_ref(g.owner_type, g.owner_id, "goals", g),
             "parent_key": ref("goals", g.parent_id, "goals", g, required=False),
             "stall_threshold": int(g.stall_threshold), "auto_achieve": bool(g.auto_achieve),
-            # 委托单：SSH 主机名单是员工自己的主机、顾问是本空间的人，不进模板
+            # 委托单：SSH 主机名单是员工自己的主机，不进模板
             "contract": {"scope": g.scope or "", "constraints": g.constraints or "",
                          "protected_paths": list(g.protected_paths_json or []), "token_budget": g.token_budget,
                          "merge_policy": g.merge_policy or "gate",

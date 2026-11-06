@@ -1,8 +1,8 @@
 /**
  * 目标详情：顶栏「目标」（点回列表）+ 按状态和身份出现的操作（确认判据 / 确认达成 / 退回 / 取消）+「属性」开关。
  * 主栏：暂停横幅 → 标题、状态与判据进度 → 现在在干什么 / 在等什么 → 描述 → 判据 → 工作账本（里程碑、尝试、已知事实、
- * 待定决策、第二意见）→ 迭代 → 委托单 → 合并请求 → 任务树 → 子目标 → 时间线和留言框。
- * 右栏：属性（状态、负责人、提出人、截止、上级目标、换路阶梯、合并方式、自动达成、顾问）和用量。
+ * 待定决策）→ 迭代 → 委托单 → 合并请求 → 任务树 → 子目标 → 时间线和留言框。
+ * 右栏：属性（状态、负责人、提出人、截止、上级目标、换路阶梯、合并方式、自动达成）和用量。
  * 收到 `goal:*`、`goal_update:created`、`goal_ledger:*`、`goal_iteration:*`、`goal_check:updated`、`issue:*` 或 reset 重取；本目标被删回列表。
  */
 import { ChevronDown, ChevronRight, Clock, Target } from 'lucide-react';
@@ -274,14 +274,6 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
         <PropRow label={t('field.ladder')}>{t(`ladder.${goal.ladder_level}`)}</PropRow>
         <PropRow label={t('field.mergePolicy')}>{t(`mergePolicy.${goal.merge_policy}`)}</PropRow>
         <PropRow label={t('field.autoAchieve')}>{goal.auto_achieve ? t('contract.on') : t('contract.off')}</PropRow>
-        {goal.consultant_id && (
-          <PropRow label={t('field.consultant')}>
-            <span className="flex min-w-0 items-center gap-1.5">
-              <ActorAvatar name={goal.consultant_name} type="employee" id={goal.consultant_id} hoverCard />
-              <span className="truncate">{goal.consultant_name}</span>
-            </span>
-          </PropRow>
-        )}
       </Card>
       <Card title={t('detail.usage')}>
         {usage && (usage.run_count ?? 0) > 0 ? (
@@ -525,9 +517,8 @@ function LedgerSection({ goal, spaceId, canAnswer }: { goal: GoalDetail; spaceId
   const { t } = useTranslation('teamGoals');
   const { error, run } = useGoalRunner(spaceId);
   const l = goal.ledger;
-  const empty = !l.milestones.length && !l.attempts.length && !l.facts.length && !l.decisions.length && !l.consults.length;
+  const empty = !l.milestones.length && !l.attempts.length && !l.facts.length && !l.decisions.length;
   if (empty) return null;
-  const latest = l.consults[0];
   return (
     <Section title={t('ledger.title')}>
       {error && <p className="mb-2 text-sm text-[var(--error-fg)]">{error}</p>}
@@ -556,14 +547,6 @@ function LedgerSection({ goal, spaceId, canAnswer }: { goal: GoalDetail; spaceId
           {l.decisions.map((entry) => (
             <DecisionRow key={entry.id} entry={entry} canAnswer={canAnswer} onAnswer={(id, text) => run(() => goalApi.answer(id, text))} />
           ))}
-        </LedgerGroup>
-      )}
-      {latest && (
-        <LedgerGroup title={t('ledger.consults')}>
-          <li className="px-3 py-2">
-            <p className="text-sm font-medium">{latest.title}</p>
-            {latest.detail && <p className="mt-0.5 whitespace-pre-wrap break-words text-xs text-[var(--text-secondary)]">{latest.detail}</p>}
-          </li>
         </LedgerGroup>
       )}
     </Section>

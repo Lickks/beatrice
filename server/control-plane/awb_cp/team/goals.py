@@ -87,7 +87,7 @@ CONTRACT_COLUMNS = {
 VERSIONED_COLUMNS = {"title": "title", "description": "description", "due_date": "due_date",
                      "auto_achieve": "auto_achieve", **CONTRACT_COLUMNS}
 PATCHABLE = ("title", "description", "due_date", "stall_threshold", "owner_type", "owner_id", "auto_achieve",
-             "consultant_id", *CONTRACT_COLUMNS)
+             *CONTRACT_COLUMNS)
 #: 负责人起草判据时能填的委托单字段；额度、SSH 主机名单、合并方式是人给的边界
 DRAFTABLE = ("scope", "scope_project_ids", "constraints", "protected_paths")
 
@@ -237,8 +237,6 @@ def goal_views(session: Session, goals: list[tm.TeamGoal]) -> list[dict[str, Any
             "owner_name": tl._actor_name(session, g.owner_type, g.owner_id),  # noqa: SLF001
             "proposer_id": g.proposer_id, "proposer_name": display_name(session, g.proposer_id),
             "due_date": g.due_date, "stall_threshold": int(g.stall_threshold), "auto_achieve": bool(g.auto_achieve),
-            "consultant_id": g.consultant_id,
-            "consultant_name": display_name(session, g.consultant_id) if g.consultant_id else "",
             "verifier_confirmed_at": g.verifier_confirmed_at, "verified_at": g.verified_at,
             "ladder_level": int(g.ladder_level or 0), "no_progress": int(g.no_progress or 0),
             "idle_level": int(g.idle_level or 0), "next_iteration_at": g.next_iteration_at,
@@ -295,8 +293,6 @@ def ledger_groups(session: Session, goal_id: str) -> dict[str, list[dict[str, An
         "facts": [ledger_view(session, r) for r in ledger_rows(session, goal_id, "fact")],
         "decisions": [ledger_view(session, r) for r in ledger_rows(session, goal_id, "decision", limit=30,
                                                                   newest_first=True)],
-        "consults": [ledger_view(session, r) for r in ledger_rows(session, goal_id, "consult", limit=5,
-                                                                 newest_first=True)],
     }
 
 
@@ -499,19 +495,7 @@ def _check_owner(session: Session, space_id: str, owner_type: Any, owner_id: Any
         raise TeamForbidden("the proposer cannot assign work to this owner", "team_invoke_forbidden")
 
 
-def _check_consultant(session: Session, space_id: str, consultant_id: Any, proposer_id: str) -> str | None:
-    if consultant_id in (None, ""):
-        return None
-    emp = session.get(tm.TeamEmployee, str(consultant_id))
-    if emp is None or emp.space_id != space_id or emp.archived_at:
-        raise _bad("consultant must be an active digital employee of this team space", "team_goal_owner_invalid")
-    if not can_invoke_employee(session, emp, actor_type=ACTOR_MEMBER, actor_id=proposer_id):
-        raise TeamForbidden("the proposer cannot assign work to this consultant", "team_invoke_forbidden")
-    return emp.user_id
-
-
-def _settings(session: Session, space_id: str, proposer_id: str, body: dict[str, Any], *,
-              create: bool) -> dict[str, Any]:
+def _settings(body: dict[str, Any], *, create: bool) -> dict[str, Any]:
     out: dict[str, Any] = {}
     if "title" in body or create:
         title = str(body.get("title") or "").strip()
@@ -540,8 +524,6 @@ def _settings(session: Session, space_id: str, proposer_id: str, body: dict[str,
         out["auto_achieve"] = body["auto_achieve"]
     elif create:
         out["auto_achieve"] = False
-    if "consultant_id" in body or create:
-        out["consultant_id"] = _check_consultant(session, space_id, body.get("consultant_id"), proposer_id)
     return out
 
 
@@ -933,7 +915,7 @@ def create_goal(session: Session, ctx: TeamContext, *, space_id: str, actor_type
     """新建目标（人、负责人拆子目标、模板安装共用）。带检查 → running，否则 drafting（负责人起草判据）。
 
     根目标必须有额度上限；子目标可以不给（吃上级的）。``start=False``（模板安装）时不叫负责人起草，等人确认判据。"""
-    fields = _settings(session, space_id, proposer_id, body, create=True)
+    fields = _settings(body, create=True)
     fields.update(_contract(session, space_id, body, create=True))
     owner_type, owner_id = body.get("owner_type"), body.get("owner_id")
     _check_owner(session, space_id, owner_type, owner_id, proposer_id)
@@ -967,7 +949,7 @@ def update_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, body: dic
     unknown = set(body) - set(PATCHABLE)
     if unknown:
         raise _bad(f"unknown fields: {', '.join(sorted(unknown))}")
-    values = _settings(session, goal.space_id, goal.proposer_id, body, create=False)
+    values = _settings(body, create=False)
     values.update(_contract(session, goal.space_id, body, create=False))
     if "token_budget" in values and values["token_budget"] is None and goal.parent_id is None:
         raise _bad("a goal needs a token budget (token_budget)", "team_goal_budget_required")
@@ -1136,7 +1118,7 @@ def _item(raw: Any, field: str) -> dict[str, Any]:
 
 def ledger_update(session: Session, goal: tm.TeamGoal, args: dict[str, Any], *, author_type: str,
                   author_id: str) -> list[tm.TeamGoalLedgerEntry]:
-    """员工写账本：改 / 加里程碑、记尝试、加 / 删事实、记待定决策（必须带默认）、写第二意见。返回动过的行。"""
+    """员工写账本：改 / 加里程碑、记尝试、加 / 删事实、记待定决策（必须带默认）。返回动过的行。"""
     it = current_iteration(session, goal.id)
     it_id = it.id if it is not None and it.phase != "done" else None
     touched: list[tm.TeamGoalLedgerEntry] = []
@@ -1192,9 +1174,6 @@ def ledger_update(session: Session, goal: tm.TeamGoal, args: dict[str, Any], *, 
         touched.append(add_ledger(session, goal, "decision", author_type=author_type, author_id=author_id,
                                   iteration_id=it_id, title=d["title"], detail=d.get("detail"), status="open",
                                   options=[str(o)[:500] for o in d.get("options") or []][:10], default=d["default"]))
-    if str(args.get("consult") or "").strip():
-        touched.append(add_ledger(session, goal, "consult", author_type=author_type, author_id=author_id,
-                                  iteration_id=it_id, title="Second opinion", detail=args["consult"]))
     session.flush()
     _publish_ledger(session, goal, touched, actor_type=author_type, actor_id=author_id)
     return touched
@@ -1350,8 +1329,7 @@ def register_tools(ctx: TeamContext) -> None:
                              "properties": {"title": {"type": "string"}, "options": {"type": "array",
                                             "items": {"type": "string"}}, "default": {"type": "string"},
                                             "detail": {"type": "string"}},
-                             "required": ["title", "default"], "additionalProperties": False}),
-              "consult": p("string", "Only when you were asked for a second opinion: your advice to the owner")})
+                             "required": ["title", "default"], "additionalProperties": False})})
     def goal_ledger_update(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=False)
         if goal.status in CLOSED:

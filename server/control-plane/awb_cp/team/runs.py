@@ -949,7 +949,7 @@ class RunService:
                         "memory_scope": "ssh:awb:awb://" + inherited["workspace"]}
             project_id = chat.project_id if chat else None
         elif run.kind == "goal" and run.goal_id:
-            # 目标跨项目：目标的每一轮在负责人（或顾问）自己的一个工作区里做，用工具看任务和资源，不进任何项目目录
+            # 目标跨项目：目标的每一轮在负责人自己的一个工作区里做，用工具看任务和资源，不进任何项目目录
             return {"type": "scratch", "mode": "in_place", "lock": None, "workspace": f"team-goal-{run.goal_id[-12:]}",
                     "memory_scope": "ssh:awb:awb://team-scratch"}
         projects = self.ctx.services.get("projects")

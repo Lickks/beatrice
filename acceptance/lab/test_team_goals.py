@@ -39,7 +39,7 @@ def test_goal_detail_fields_and_outsider_404(cp: Cp, me: Node, tmp_account) -> N
             "gate", False, 3, 0)
         assert detail["usage"]["budget"]["limit"] == BUDGET
         assert detail["wait"]["kind"] in ("starting", "iterating"), detail["wait"]
-        assert set(detail["ledger"]) == {"milestones", "attempts", "facts", "decisions", "consults"}
+        assert set(detail["ledger"]) == {"milestones", "attempts", "facts", "decisions"}
         for key in ("issues", "sub_goals", "updates", "iterations", "checks", "merge_requests", "due_date"):
             assert key in detail, key
         draft = new_goal(me, sid, emp["id"], checks=[])

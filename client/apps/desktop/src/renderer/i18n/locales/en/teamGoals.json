@@ -30,8 +30,7 @@
     "proposer": "Proposer",
     "ladder": "Escalation ladder",
     "mergePolicy": "Merge policy",
-    "autoAchieve": "Achieve automatically when all checks pass",
-    "consultant": "Consultant"
+    "autoAchieve": "Achieve automatically when all checks pass"
   },
   "create": {
     "title": "New goal",
@@ -255,9 +254,8 @@
   },
   "ladder": {
     "0": "Normal",
-    "1": "Reflect and change course",
-    "2": "Ask for a second opinion",
-    "3": "Hand it to you"
+    "1": "Start over in a fresh session",
+    "2": "Hand it to you"
   },
   "mergePolicy": {
     "gate": "Merge gate: merge when checks have not regressed",
@@ -288,7 +286,6 @@
     "attempts": "Attempts",
     "facts": "Known facts",
     "decisions": "Open decisions",
-    "consults": "Second opinions",
     "default": "Default: {{value}}",
     "answer": "Answer",
     "answered": "Answered: {{value}}",
@@ -315,7 +312,7 @@
     "role": {
       "work": "Work",
       "draft": "Draft verifier",
-      "consult": "Second opinion",
+      "restart": "Started over",
       "escalate": "Escalated"
     },
     "more": "Show all",

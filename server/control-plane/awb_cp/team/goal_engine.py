@@ -9,8 +9,8 @@
 3. ``work``：等目标下其它排队 / 在跑的运行（负责人派出的任务）清空。
 4. ``verifying``：有命令检查就请平台跑（goal_checks.py），跑完清掉 ``checks_requested_at``。
 5. 结算：通过数超过历史最好、或任一指标更接近目标 = 进展（没有命令检查的看本轮完成的里程碑）；之前过的这轮没过 = 回退，
-   写进账本；命令检查全过 → verified。换路阶梯：连续 ``stall_threshold`` 轮无进展升一级（1 反思、2 第二意见、3 收窄找人），
-   有进展回 0。下一轮：有进展或来过事件立即开，否则按 :data:`BACKOFF` 退避。
+   写进账本；命令检查全过 → verified。换路阶梯：连续 ``stall_threshold`` 轮无进展升一级（1 不接旧会话、只凭账本清空重来，
+   2 收窄找人），有进展回 0。下一轮：有进展或来过事件立即开，否则按 :data:`BACKOFF` 退避。
 
 事件（任务状态、留言、子目标、合并、决策被回答……）只经 :meth:`GoalEngine.mark_event` 记下原因、把下一轮拉到现在，
 一轮里来再多事件也只开一轮。另外：截止日暂停、每日摘要、额度预警。
@@ -47,7 +47,7 @@ BACKOFF = (0, 60, 300, 1800, 7200, 21600)
 AUTO_STARTS_PER_HOUR = 6
 DIGEST_SECONDS = 86400
 FALLBACK_MAX = 8000
-LADDER_TEXT = {1: "reflect", 2: "second opinion", 3: "narrow down and hand to a human"}
+LADDER_TEXT = {1: "start over in a fresh session", 2: "narrow down and hand to a human"}
 
 REASON_TEXT = {
     "created": "The goal was just created and handed to you.",
@@ -98,28 +98,6 @@ def owner_owners(session: Session, goal: tm.TeamGoal) -> list[str]:
     target = owner_target(session, goal)
     emp = session.get(tm.TeamEmployee, target[0]) if target else None
     return [emp.owner_id] if emp is not None and emp.owner_id else []
-
-
-def _consultant(session: Session, goal: tm.TeamGoal) -> str | None:
-    """阶梯第 2 级的顾问：目标上指定的，否则同空间、提出人调得动、引擎和负责人不同的一名数字员工。"""
-    target = owner_target(session, goal)
-    owner = session.get(tm.TeamEmployee, target[0]) if target else None
-    candidates: list[tm.TeamEmployee] = []
-    if goal.consultant_id:
-        emp = session.get(tm.TeamEmployee, goal.consultant_id)
-        if emp is not None:
-            candidates.append(emp)
-    candidates += list(session.scalars(select(tm.TeamEmployee).where(
-        tm.TeamEmployee.space_id == goal.space_id, tm.TeamEmployee.archived_at.is_(None))
-        .order_by(tm.TeamEmployee.created_at)))
-    for emp in candidates:
-        if emp.archived_at or (owner is not None and emp.user_id == owner.user_id):
-            continue
-        if emp.user_id != goal.consultant_id and owner is not None and emp.engine == owner.engine:
-            continue
-        if can_invoke_employee(session, emp, actor_type=ACTOR_SYSTEM, actor_id="", originator_user_id=goal.proposer_id):
-            return emp.user_id
-    return None
 
 
 # ---------------------------------------------------------------------------
@@ -256,40 +234,28 @@ class GoalEngine:
                 return
         level = int(goal.ladder_level or 0)
         role = "work"
-        if level >= 3:
+        if level >= 2:
             role = "escalate"
-        elif level == 2 and not self._consulted(session, goal):
-            role = "consult"
+        elif level == 1 and not self._restarted(session, goal):
+            role = "restart"
         self._start(session, goal, role, reasons or ["backoff" if due is not None else "started"])
 
-    def _consulted(self, session: Session, goal: tm.TeamGoal) -> bool:
-        """这一级（第 2 级）已经请过顾问了：最近一次 consult 轮之后没有更低级的轮。"""
+    def _restarted(self, session: Session, goal: tm.TeamGoal) -> bool:
+        """第 1 级已经清空重来过：上一轮（作废的不算）就在这一级。"""
         I = tm.TeamGoalIteration
-        last = session.scalar(select(I).where(I.goal_id == goal.id, I.role == "consult").order_by(I.seq.desc()).limit(1))
-        if last is None:
-            return False
-        lower = session.scalar(select(func.count()).select_from(I).where(
-            I.goal_id == goal.id, I.seq > last.seq, I.ladder_level < 2))
-        return not lower
+        last = session.scalar(select(I).where(I.goal_id == goal.id, I.phase != "abandoned")
+                              .order_by(I.seq.desc()).limit(1))
+        return last is not None and int(last.ladder_level or 0) >= 1
 
     def _start(self, session: Session, goal: tm.TeamGoal, role: str, reasons: list[str]) -> None:
         from awb_cp.team.core import new_id
 
-        employee_id: str | None
-        is_leader, squad_id = False, None
-        if role == "consult":
-            employee_id = _consultant(session, goal)
-            if employee_id is None:  # 没有能请的顾问：直接到第 3 级
-                goal.ladder_level, goal.no_progress = 3, 0
-                self._ladder_note(session, goal, 3, "no consultant available")
-                role = "escalate"
-        if role != "consult":
-            target = owner_target(session, goal)
-            if target is None:
-                log.info("goal %s has no owner to run", goal.id)
-                goal.next_iteration_at = iso_after(BACKOFF[-1])
-                return
-            employee_id, is_leader, squad_id = target
+        target = owner_target(session, goal)
+        if target is None:
+            log.info("goal %s has no owner to run", goal.id)
+            goal.next_iteration_at = iso_after(BACKOFF[-1])
+            return
+        employee_id, is_leader, squad_id = target
         employee = session.get(tm.TeamEmployee, employee_id)
         if employee is None or not can_invoke_employee(session, employee, actor_type=ACTOR_SYSTEM, actor_id="",
                                                        originator_user_id=goal.proposer_id):
@@ -309,7 +275,8 @@ class GoalEngine:
             session, employee_id=employee_id, kind="goal", trigger_source="goal", goal_id=goal.id, handoff_note=note,
             context={"goal_reasons": reasons, "goal_role": role, "goal_iteration_id": it.id,
                      "trigger_summary": f"goal: {goal.title}"[:200]},
-            is_leader=is_leader, squad_id=squad_id, originator_user_id=goal.proposer_id)
+            is_leader=is_leader, squad_id=squad_id, originator_user_id=goal.proposer_id,
+            force_fresh_session=role == "restart")
         it.run_id = result.get("run_id")
         if not it.run_id:
             it.phase, it.finished_at = "abandoned", iso()
@@ -340,7 +307,7 @@ class GoalEngine:
             if run.status == "cancelled" or (run.status == "failed" and (run.failure_reason or "") in ENV_FAILURES):
                 self._abandon(session, goal, it)
                 return
-            if it.role in ("draft", "consult"):
+            if it.role == "draft":
                 self._finish(session, goal, it, run, counted=False)
                 return
             if it.role == "escalate":
@@ -384,7 +351,7 @@ class GoalEngine:
                 tm.TeamGoalLedgerEntry.created_at >= it.started_at)) or session.scalar(
                 select(func.count()).select_from(tm.TeamGoalLedgerEntry).where(
                     tm.TeamGoalLedgerEntry.goal_id == goal.id, tm.TeamGoalLedgerEntry.iteration_id == it.id))
-            if not wrote and it.role == "work":
+            if not wrote and it.role in ("work", "restart"):
                 output = (run.result_output or "").strip()
                 if run.status == "failed":
                     output = f"The run failed ({run.failure_reason or 'unknown'}): {(run.error or '').strip()}\n{output}"
@@ -396,8 +363,8 @@ class GoalEngine:
                                                                 tm.TeamRun.created_at >= it.started_at)))
             it.tokens = sum(int(totals(runs).get(f) or 0) for f in TOKEN_FIELDS)
         it.phase, it.finished_at = "done", iso()
-        if not counted:  # 起草等人确认；第二意见写完立刻让负责人接着干
-            goal.next_iteration_at = iso() if goal.pending_reasons_json or it.role == "consult" else None
+        if not counted:  # 起草等人确认
+            goal.next_iteration_at = iso() if goal.pending_reasons_json else None
         self._publish(session, goal, it)
 
     def _settle(self, session: Session, goal: tm.TeamGoal, it: tm.TeamGoalIteration) -> None:
@@ -447,7 +414,7 @@ class GoalEngine:
             goal.ladder_level, goal.no_progress = 0, 0
         else:
             goal.no_progress = int(goal.no_progress or 0) + 1
-            if goal.no_progress >= max(1, int(goal.stall_threshold or 3)) and int(goal.ladder_level or 0) < 3:
+            if goal.no_progress >= max(1, int(goal.stall_threshold or 3)) and int(goal.ladder_level or 0) < 2:
                 goal.ladder_level, goal.no_progress, climbed = int(goal.ladder_level or 0) + 1, 0, True
                 self._ladder_note(session, goal, goal.ladder_level, "")
         # 下一轮：有进展、来过事件、刚升一级（要换思路）立即开；同一级里没进展就退避
@@ -730,10 +697,6 @@ def _ledger_lines(session: Session, goal: tm.TeamGoal) -> str:
     if pending:
         out.append("Open decisions (you are following the default):\n"
                    + "\n".join(f"- {d.title} → default: {d.default_choice}" for d in pending))
-    consult = ledger_rows(session, goal.id, "consult", limit=1, newest_first=True)
-    if consult:
-        out.append(f"Latest second opinion ({display_name(session, consult[0].author_id)}):\n"
-                   f"{consult[0].detail.strip()[:3000]}")
     return "\n".join(out) if out else "(empty — this is the first iteration)"
 
 
@@ -760,18 +723,11 @@ def goal_prompt(session: Session, run: tm.TeamRun) -> str:
     if goal is None:
         return run.handoff_note or "The goal for this run no longer exists. Stop."
     role = (run.context_json or {}).get("goal_role") or "work"
-    if role == "consult":
-        out = (f"You are asked for a **second opinion** on goal **{goal.title}** (goal ID: `{goal.id}`), owned by "
-               f"{owner_name(session, goal)}. It has not moved for several iterations. Read the verifier, the ledger "
-               "and the latest check output below, look at the projects if you need to, and write your advice with "
-               "`goal_ledger_update` (field `consult`): why it is stuck, and a concrete different approach. Do not "
-               "change code, do not create issues.\n\n")
-    else:
-        squad_line = ""
-        if goal.owner_type == ACTOR_SQUAD:
-            squad_line = f" You lead squad **{owner_name(session, goal)}**, which owns this goal; use your squad members."
-        out = (f"You are the owner of goal **{goal.title}** (goal ID: `{goal.id}`).{squad_line}\n\n"
-               f"Why this iteration started:\n{run.handoff_note or 'Scheduled iteration.'}\n\n")
+    squad_line = ""
+    if goal.owner_type == ACTOR_SQUAD:
+        squad_line = f" You lead squad **{owner_name(session, goal)}**, which owns this goal; use your squad members."
+    out = (f"You are the owner of goal **{goal.title}** (goal ID: `{goal.id}`).{squad_line}\n\n"
+           f"Why this iteration started:\n{run.handoff_note or 'Scheduled iteration.'}\n\n")
     out += f"Status: `{goal.status}`. Proposer: {display_name(session, goal.proposer_id)}.\n\n"
     if goal.description.strip():
         out += f"Description:\n{goal.description.strip()}\n\n"
@@ -802,7 +758,6 @@ def goal_prompt(session: Session, run: tm.TeamRun) -> str:
             f"- `{s.id}` `{s.status}` {s.title} — {owner_name(session, s)}"
             + (" — passed its checks, accept or send back with goal_accept_sub" if s.status == "verified" else "")
             for s in subs) + "\n\n"
-    level = int(goal.ladder_level or 0)
     if role == "draft":
         out += ("The goal is drafting. Read the projects in scope, then propose how it will be judged done with "
                 "`goal_verifier_propose`: checks the platform can run in a clean copy of a project (exit code 0 = pass; "
@@ -810,18 +765,16 @@ def goal_prompt(session: Session, run: tm.TeamRun) -> str:
                 "manual checks a human confirms at the end; plus the scope, constraints and first milestones. Do not "
                 "start the work yet: it starts when the proposer confirms.\n")
     elif role == "escalate":
-        out += ("**Escalation level 3.** The goal has not moved for several iterations, even after reflecting and a "
-                "second opinion. Do not try again. Call `goal_escalate` with where things stand, what was tried, "
+        out += ("**Escalation level 2.** The goal has not moved for several iterations, even after starting over "
+                "in a fresh session. Do not try again. Call `goal_escalate` with where things stand, what was tried, "
                 "2–3 ways forward, your recommendation and anything that can be delivered now, then end the run.\n")
-    elif role == "work":
-        if level == 1:
-            out += ("**Escalation level 1 — reflect.** The last iterations made no progress. Before doing anything, "
-                    "look at the attempts above and write down why they did not work; then choose a clearly different "
-                    "approach (not a variation of a failed one), record it as an attempt and restructure the "
-                    "milestones if needed.\n")
-        elif level == 2:
-            out += ("**Escalation level 2.** A second opinion is in the ledger above. Address it: either follow it or "
-                    "record in the ledger why not.\n")
+    elif role in ("work", "restart"):
+        if role == "restart":
+            out += (f"**Starting over.** The last {int(goal.stall_threshold or 3)} iterations made no progress, so this "
+                    "is a fresh session: you do not see the earlier conversations, only the ledger above. Do not "
+                    "continue or vary the attempts recorded there. First write down why they did not work, then choose "
+                    "a clearly different approach, record it as an attempt and restructure the milestones if needed. "
+                    "If this approach does not move the checks either, the goal goes to a human.\n")
         out += ("Take the next step now. If every check already passes, nothing else is needed; the platform moves "
                 "the goal to review by itself.\n")
     return out

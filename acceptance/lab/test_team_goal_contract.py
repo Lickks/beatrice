@@ -13,8 +13,8 @@ from typing import Any
 
 import pytest
 
-from lab import Cp, Node, acc_name, delete_operator, target_sh
-from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER, lab_model
+from lab import Cp, Node, acc_name, target_sh
+from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER
 from test_team_goal_flow import goal, wait_for, when
 from test_team_goals import BUDGET, MANUAL
 from test_team_project_runs import git_daemon
@@ -299,10 +299,9 @@ def test_touching_protected_file_pauses_goal(cp: Cp, me: Node, engine: str) -> N
 
 STAY_STILL = ("This is an acceptance test. In every iteration do exactly one thing: call `goal_ledger_update` with one "
               "attempt titled `acc-still` (result failed, detail `acc`), then end the run. Never change files, never "
-              "create issues or sub-goals. When you are told you are at escalation level 3, call `goal_escalate` "
+              "create issues or sub-goals. When you are told you are at escalation level 2, call `goal_escalate` "
               "with summary `acc-stuck`, tried `acc`, options [`acc-a`, `acc-b`], recommendation `acc-a`, then end "
-              "the run. When you are asked for a second opinion, write `acc-advice` as the consult and end the run.")
-
+              "the run.")
 
 def ladder_events(g: dict[str, Any]) -> int:
     return sum(1 for u in g["updates"] if u["event"] == "ladder")
@@ -314,38 +313,28 @@ def ladder_events(g: dict[str, Any]) -> int:
 @pytest.mark.parametrize("engine", ENGINES)
 def test_no_progress_climbs_the_ladder_then_hands_to_a_human(cp: Cp, me: Node, engine: str) -> None:
     need_docker()
-    other = "codex" if engine == "claude" else "claude"
-    consultant: dict[str, Any] | None = None
-    try:
-        with git_daemon() as (url, _bare), team_space(cp, me, engine) as (sid, emp):
-            consultant = must(team("POST", f"/spaces/{sid}/employees", me, {
-                "name": acc_name("consult"), "engine": other, "access": "space", "model": lab_model(me, sid, other)}),
-                "建顾问（引擎和负责人不同）")
-            project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")["id"]
-            must(team("POST", f"/projects/{project}/resources", me,
-                      {"kind": "awb", "ref": {"source": "git", "git_url": url, "ref": "main"}}), "挂 Git 资源")
-            gid = must(team("POST", f"/spaces/{sid}/goals", me, {
-                "title": acc_name("goal"), "owner_type": "employee", "owner_id": emp["id"], "token_budget": BUDGET,
-                "stall_threshold": 1, "consultant_id": consultant["id"], "description": STAY_STILL,
-                "checks": [{"kind": "command", "name": "acc-never", "command": "exit 1", "project_id": project}]}),
-                "建目标")["id"]
-            # 每轮判据都不过：1 反思 → 2 顾问给第二意见 → 3 收窄，员工交决策包后暂停找人
-            paused = wait_for("阶梯走完后目标暂停找人", when(lambda: goal(me, gid), lambda g: g["paused"]), timeout=3000)
-            assert paused["pause_reason"] == "escalated", f"{paused['pause_reason']} {paused['pause_detail']!r:.400}"
-            assert ladder_events(paused) == 3, [u["event"] for u in paused["updates"]]
-            roles = [i["role"] for i in reversed(paused["iterations"])]
-            assert "consult" in roles and roles[-1] == "escalate", roles
-            assert paused["ledger"]["consults"] and paused["ledger"]["consults"][0]["author_id"] == consultant["id"]
-            assert any(a["title"] == "acc-still" for a in paused["ledger"]["attempts"])
-            assert inbox_items(me, sid, "goal_paused", gid)
-            # 人回一句话：暂停解除、阶梯回到 0 级
-            must(team("POST", f"/goals/{gid}/comments", me, {"content": "acc: go with acc-a"}), "回答")
-            g = goal(me, gid)
-            assert (g["paused"], g["ladder_level"]) == (False, 0), f"{g['paused']} {g['ladder_level']}"
-            quiet(me, sid)
-    finally:
-        if consultant is not None:
-            delete_operator(cp, consultant["username"])
+    with git_daemon() as (url, _bare), team_space(cp, me, engine) as (sid, emp):
+        project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")["id"]
+        must(team("POST", f"/projects/{project}/resources", me,
+                  {"kind": "awb", "ref": {"source": "git", "git_url": url, "ref": "main"}}), "挂 Git 资源")
+        gid = must(team("POST", f"/spaces/{sid}/goals", me, {
+            "title": acc_name("goal"), "owner_type": "employee", "owner_id": emp["id"], "token_budget": BUDGET,
+            "stall_threshold": 1, "description": STAY_STILL,
+            "checks": [{"kind": "command", "name": "acc-never", "command": "exit 1", "project_id": project}]}),
+            "建目标")["id"]
+        # 空间里只有负责人一名员工、只有一个引擎；每轮判据都不过：1 清空重来 → 2 交决策包后暂停找人
+        paused = wait_for("阶梯走完后目标暂停找人", when(lambda: goal(me, gid), lambda g: g["paused"]), timeout=3000)
+        assert paused["pause_reason"] == "escalated", f"{paused['pause_reason']} {paused['pause_detail']!r:.400}"
+        assert ladder_events(paused) == 2, [u["event"] for u in paused["updates"]]
+        roles = [i["role"] for i in reversed(paused["iterations"])]
+        assert "restart" in roles and roles.index("restart") > 0 and roles[-1] == "escalate", roles
+        assert any(a["title"] == "acc-still" for a in paused["ledger"]["attempts"])
+        assert inbox_items(me, sid, "goal_paused", gid)
+        # 人回一句话：暂停解除、阶梯回到 0 级
+        must(team("POST", f"/goals/{gid}/comments", me, {"content": "acc: go with acc-a"}), "回答")
+        g = goal(me, gid)
+        assert (g["paused"], g["ladder_level"]) == (False, 0), f"{g['paused']} {g['ladder_level']}"
+        quiet(me, sid)
 
 
 @pytest.mark.case("W-1086")

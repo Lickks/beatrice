@@ -558,7 +558,7 @@ class TeamRun(ControlBase):
     id: Mapped[str] = _id(primary=True)
     space_id: Mapped[str] = _id()
     employee_id: Mapped[str] = _id()
-    #: issue / chat / autopilot（仅运行） / quick_create / goal（目标闭环的一轮：起草判据、推进、第二意见、收尾）
+    #: issue / chat / autopilot（仅运行） / quick_create / goal（目标闭环的一轮：起草判据、推进、清空重来、收尾）
     kind: Mapped[str] = mapped_column(String(16), nullable=False, default="issue")
     issue_id: Mapped[str | None] = _id(nullable=True)
     chat_id: Mapped[str | None] = _id(nullable=True)
@@ -1484,10 +1484,8 @@ class TeamGoal(ControlBase):
     verifier_confirmed_by: Mapped[str | None] = _id(nullable=True)
     #: 判据全过后不等人验收，直接达成
     auto_achieve: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
-    #: 阶梯第 2 级优先找的顾问（数字员工 user_id）；空 = 平台挑一名引擎不同的
-    consultant_id: Mapped[str | None] = _id(nullable=True)
     # ---- 闭环状态 ----
-    #: 换路阶梯 0 正常 / 1 反思 / 2 第二意见 / 3 收窄找人
+    #: 换路阶梯 0 正常 / 1 清空重来（不接旧会话）/ 2 收窄找人
     ladder_level: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     #: 当前这一级里连续无进展的轮数
     no_progress: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
@@ -1630,7 +1628,7 @@ class TeamGoalIteration(ControlBase):
     goal_id: Mapped[str] = _id()
     space_id: Mapped[str] = _id()
     seq: Mapped[int] = mapped_column(Integer, nullable=False)
-    #: work（负责人推进）/ draft（起草判据）/ consult（阶梯第 2 级的顾问）/ escalate（阶梯第 3 级的收尾）
+    #: work（负责人推进）/ draft（起草判据）/ restart（阶梯第 1 级：新会话清空重来）/ escalate（阶梯第 2 级的收尾）
     role: Mapped[str] = mapped_column(String(16), nullable=False, default="work")
     run_id: Mapped[str | None] = _id(nullable=True)
     #: 开这一轮的原因（started / event / backoff / human …）
@@ -1677,8 +1675,7 @@ class TeamGoalCheckResult(ControlBase):
 
 
 class TeamGoalLedgerEntry(ControlBase):
-    """工作账本：跨轮记忆。milestone（计划树）/ attempt（试过什么）/ fact（事实与坑）/ decision（不阻塞的待定事项）/
-    consult（第二意见）。"""
+    """工作账本：跨轮记忆。milestone（计划树）/ attempt（试过什么）/ fact（事实与坑）/ decision（不阻塞的待定事项）。"""
 
     __tablename__ = "team_goal_ledger"
     __table_args__ = (Index("idx_team_goal_ledger_goal", "goal_id", "kind", "created_at"), {**_TABLE_ARGS})

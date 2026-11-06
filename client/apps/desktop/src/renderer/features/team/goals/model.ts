@@ -169,8 +169,6 @@ export interface TeamGoal {
   /** 换路阶梯每级几轮：连续这么多轮无进展就升一级 */
   stall_threshold: number;
   auto_achieve: boolean;
-  consultant_id: string | null;
-  consultant_name: string;
   verifier_confirmed_at: string | null;
   verified_at: string | null;
   ladder_level: number;
@@ -230,7 +228,7 @@ export interface GoalUpdate {
   created_at: string;
 }
 
-export type LedgerEntryKind = 'milestone' | 'attempt' | 'fact' | 'decision' | 'consult';
+export type LedgerEntryKind = 'milestone' | 'attempt' | 'fact' | 'decision';
 
 export interface LedgerEntry {
   id: string;
@@ -260,10 +258,9 @@ export interface GoalLedger {
   attempts: LedgerEntry[];
   facts: LedgerEntry[];
   decisions: LedgerEntry[];
-  consults: LedgerEntry[];
 }
 
-export type IterationRole = 'work' | 'draft' | 'consult' | 'escalate';
+export type IterationRole = 'work' | 'draft' | 'restart' | 'escalate';
 export type IterationPhase = 'running' | 'work' | 'verifying' | 'done' | 'abandoned';
 
 export interface GoalIteration {
