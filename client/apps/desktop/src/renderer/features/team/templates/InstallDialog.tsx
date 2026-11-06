@@ -16,6 +16,7 @@ import { SelectField } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
+import { ActorFace } from '../avatar/ActorAvatar';
 import { LoadFailed } from '../components/LoadStates';
 import { EngineModelFields, FormSection } from '../employees/EmployeeForm';
 import { teamPath } from '../nav';
@@ -324,7 +325,12 @@ function ChoiceRow({
   const options = [
     { value: 'create', label: t('install.action.create') },
     { value: 'skip', label: t('install.action.skip') },
-    ...existing.map((o) => ({ value: `use:${o.id}`, label: t('install.action.use', { name: o.name }), group: t('install.action.useGroup') })),
+    ...existing.map((o) => ({
+      value: `use:${o.id}`,
+      label: t('install.action.use', { name: o.name }),
+      group: t('install.action.useGroup'),
+      icon: item.kind === 'employee' || item.kind === 'squad' ? <ActorFace type={item.kind} id={o.id} name={o.name} /> : undefined,
+    })),
   ];
   const pick = (v: string) =>
     onChoose(

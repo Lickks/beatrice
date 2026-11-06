@@ -919,7 +919,7 @@ test(acc.case('D-692', '员工列表搜索认拼音首字母，模型筛选带�
   await search.fill('');
 
   await press(page.getByRole('button', { name: '模型', exact: true }));
-  const option = page.getByRole('menuitemcheckbox', { name: new RegExp(TEAM_MODEL) });
+  const option = page.getByRole('option', { name: new RegExp(TEAM_MODEL) });
   assert.match((await option.innerText()).trim(), /1$/, '「模型」筛选里这项的个数不是 1');
   await press(option);
   await page.keyboard.press('Escape');
@@ -929,6 +929,25 @@ test(acc.case('D-692', '员工列表搜索认拼音首字母，模型筛选带�
   await press(page.getByRole('tab', { name: /^我的/ }));
   await seen(rowOf(b.name), '回到「我的」后筛选没清空');
   await seen(rowOf(a.name), '回到「我的」后 A 不见了');
+});
+
+test(acc.case('D-2202', '员工列表「所有者」筛选是同款选人列表：有头像、带个数'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const emp = await createEmployee(me.token, space.id);
+  await openEmployees(space);
+  await seen(rowOf(emp.name), '列表里没有这名数字员工');
+  await press(page.getByRole('button', { name: '所有者', exact: true }));
+  const list = page.getByRole('listbox', { name: '所有者' });
+  await list.waitFor();
+  const mine = list.locator(`[role="option"][data-value="${me.userId}"]`);
+  await mine.locator('[data-avatar]').waitFor();
+  assert.match((await mine.innerText()).trim(), /1$/, '我那一行右边的个数不是 1');
+  await press(mine);
+  await page.keyboard.press('Escape');
+  await list.waitFor({ state: 'detached' });
+  assert.match(await page.getByRole('button', { name: '所有者', exact: true }).innerText(), /1/, '筛选按钮上没写 1');
+  await seen(rowOf(emp.name), '按自己筛选后这名数字员工不见了');
 });
 
 test(acc.case('D-693', '员工列表多选后批量归档、批量恢复'), async () => {

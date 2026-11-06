@@ -77,7 +77,7 @@ import { GoalStatusIcon } from '../goals/GoalBits';
 import { useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
 import { EMPTY_VIRTUOSO_COMPONENTS, VIRTUOSO_SEED_COUNT, VirtuosoSeed } from '../issues/virtual';
-import { useStatusLabel } from '../issues/pickers';
+import { matches, useStatusLabel } from '../issues/pickers';
 import type { StatusCategory } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { useListColumnWidth } from '../useListColumnWidth';
@@ -415,6 +415,8 @@ function FilterMenu({
 }) {
   const archived = Boolean(facets);
   const count = filterCount(archived ? archiveFilters(filters) : filters);
+  const tPicker = useTranslation('teamIssues').t;
+  const [actorQuery, setActorQuery] = useState('');
   const statusName = useStatusName();
   const statuses = facets
     ? [...new Set([...filters.statuses, ...Object.keys(facets.statuses)])]
@@ -511,10 +513,23 @@ function FilterMenu({
             ))}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
-        <DropdownMenuSub>
+        <DropdownMenuSub onOpenChange={(open) => !open && setActorQuery('')}>
           <DropdownMenuSubTrigger disabled={actors.size === 0}>{t('filters.from')}</DropdownMenuSubTrigger>
-          <DropdownMenuSubContent>
-            {[...actors].map(([key, i]) => (
+          <DropdownMenuSubContent className="max-h-96 overflow-y-auto">
+            {/* 和其它选人列表一样：多于 8 个人就能搜（含拼音）；字母键归输入框，不让菜单首字母跳转抢走 */}
+            {actors.size > 8 && (
+              <input
+                aria-label={tPicker('picker.search')}
+                placeholder={tPicker('picker.search')}
+                value={actorQuery}
+                className="mb-1 w-full rounded-md border border-[var(--border-default)] bg-transparent px-2 py-1 text-sm outline-none"
+                onChange={(e) => setActorQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key.length === 1) e.stopPropagation();
+                }}
+              />
+            )}
+            {[...actors].filter(([, i]) => !actorQuery.trim() || matches(i.actor_name || t('list.system'), actorQuery.trim().toLowerCase())).map(([key, i]) => (
               <DropdownMenuCheckboxItem
                 key={key}
                 checked={filters.actors.includes(key)}

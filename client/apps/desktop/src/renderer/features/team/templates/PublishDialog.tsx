@@ -13,6 +13,7 @@ import { Input, Textarea } from '@/components/ui/input';
 import { toast } from '@/lib/toast';
 
 import { decodeTeamError, teamApi } from '../api';
+import { ActorFace } from '../avatar/ActorAvatar';
 import { LoadFailed } from '../components/LoadStates';
 import { Modal } from '../workflows/parts';
 import {
@@ -234,6 +235,7 @@ export function PublishDialog({
                 {options[kind].map((o) => (
                   <label key={o.id} className="flex cursor-pointer items-center gap-2.5 px-3 py-1.5 text-13 hover:bg-[var(--surface-hover)]">
                     <input type="checkbox" checked={selection[kind].includes(o.id)} onChange={() => toggle(kind, o.id)} />
+                    {(kind === 'employee' || kind === 'squad') && <ActorFace type={kind} id={o.id} name={o.name} />}
                     <span className="min-w-0 flex-1 truncate">{o.name}</span>
                   </label>
                 ))}

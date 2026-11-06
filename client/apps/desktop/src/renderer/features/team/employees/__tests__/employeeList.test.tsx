@@ -256,20 +256,23 @@ describe('EmployeesPage · filters, pinyin, batch', () => {
     at('/team/s1/employees');
     await screen.findByText('Mine');
     expect(screen.queryByText('Bobs')).toBeNull();
-    openMenu(screen.getByRole('button', { name: 'filter.owner' }));
+    fireEvent.click(screen.getByRole('button', { name: 'filter.owner' }));
     // 「我的」里只有自己名下的，所以所有者只列 Alice
-    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: /Alice/ }));
+    const alice = await screen.findByRole('option', { name: /Alice/ });
+    // 所有者和其它选人处一样带头像
+    expect(alice.querySelector('[data-avatar]')).toBeTruthy();
+    fireEvent.click(alice);
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     await waitFor(() => expect(screen.getByRole('tab', { name: /scope.all/ }).getAttribute('aria-selected')).toBe('true'));
     expect(screen.getByText('Mine')).toBeTruthy();
     expect(screen.queryByText('Bobs')).toBeNull();
-    openMenu(screen.getByRole('button', { name: 'filter.model' }));
-    const opus = await screen.findByRole('menuitemcheckbox', { name: /opus/ });
+    fireEvent.click(screen.getByRole('button', { name: 'filter.model' }));
+    const opus = await screen.findByRole('option', { name: /opus/ });
     expect(opus.textContent).toContain('1');
     fireEvent.click(opus);
     // Alice 且模型 opus：一个都没有
     expect(screen.getByText('noMatches.filtered')).toBeTruthy();
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /gpt-x/ }));
+    fireEvent.click(screen.getByRole('option', { name: /gpt-x/ }));
     expect(screen.getByText('Mine')).toBeTruthy();
     // 回到「我的」清空筛选
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });

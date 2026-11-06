@@ -12,8 +12,13 @@ vi.mock('react-i18next', () => ({
     t: (k: string, o?: Record<string, unknown>) => (o ? `${k}(${Object.values(o).join(',')})` : k),
     i18n: { language: 'en' },
   }),
+  initReactI18next: { type: '3rdParty', init: () => {} },
 }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
+vi.mock('../issues/catalog', async (orig) => ({
+  ...(await orig<typeof import('../issues/catalog')>()),
+  useIssueCatalog: () => ({ actorName: () => '', actorAvatar: () => undefined }),
+}));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm }) }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 // 弹窗外壳借 workflows/parts，它顺带引的任务选择器会拉起整套 i18n，这里不需要
