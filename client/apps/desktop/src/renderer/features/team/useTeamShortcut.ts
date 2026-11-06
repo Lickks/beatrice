@@ -12,7 +12,7 @@ import { useAppShortcut } from '@/hooks/useAppShortcut';
 
 import { canToggleFloatingChat, isAskDockOpen, toggleFloatingChat } from './chat/floatingChatStore';
 import { pickerOwnsKey } from './components/pickerKeys';
-import { teamPath } from './nav';
+import { teamPath, teamSettingsPath } from './nav';
 
 const LAYER = '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-radix-popper-content-wrapper]';
 
@@ -66,7 +66,7 @@ export function useTeamGlobalShortcuts(spaceId: string): void {
     // GO_PAGES 是常量，每次渲染调用顺序不变
     // eslint-disable-next-line react-hooks/rules-of-hooks
     useTeamShortcut(`team-go-${page}`, () => {
-      const to = teamPath(spaceId, page);
+      const to = page === 'settings' ? teamSettingsPath(spaceId) : teamPath(spaceId, page);
       if (pathname !== to) navigate(to);
     });
   }

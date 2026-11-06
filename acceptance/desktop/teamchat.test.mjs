@@ -1028,13 +1028,13 @@ test(acc.case('D-1921', '对话：右下角浮动对话按钮各页面共用、�
     await press(dock().getByRole('button', { name: '关闭', exact: true }));
     await fab().waitFor();
 
-    await go(page, `#/team/${space.id}/settings?tab=preferences`);
+    await go(page, `#/settings?space=${space.id}&team=preferences`);
     assert.equal(await toggle().getAttribute('aria-checked'), 'true', '默认应显示浮动对话按钮');
     await press(toggle());
     await go(page, `#/team/${space.id}/inbox`);
     await page.waitForTimeout(1000);
     assert.equal(await fab().count(), 0, '关掉之后不该有浮钮');
-    await go(page, `#/team/${space.id}/settings?tab=preferences`);
+    await go(page, `#/settings?space=${space.id}&team=preferences`);
     await press(toggle());
     await go(page, `#/team/${space.id}/inbox`);
     await fab().waitFor();
@@ -1043,7 +1043,7 @@ test(acc.case('D-1921', '对话：右下角浮动对话按钮各页面共用、�
     await page.waitForTimeout(1000);
     assert.equal(await fab().count(), 0, 'Solo 模式不该有浮动对话按钮');
   } finally {
-    await go(page, `#/team/${space.id}/settings?tab=preferences`);
+    await go(page, `#/settings?space=${space.id}&team=preferences`);
     if ((await toggle().getAttribute('aria-checked')) !== 'true') await press(toggle());
   }
 });

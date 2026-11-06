@@ -7,7 +7,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 import { SshPool } from './ssh2/pool.js';
-import { readAllowedHosts, readSessionTarget } from './target.js';
+import { readSessionTarget } from './target.js';
 import type { ToolContext } from './tools/_shared.js';
 import { ToolRegistry } from './tools/registry.js';
 import { registerListHostsTool } from './tools/list_hosts.js';
@@ -36,7 +36,6 @@ export function createBeatriceSshMcpServer(deps: BeatriceSshMcpDeps): McpServer 
     sessionId,
     // Re-read per call: the user can retarget mid-session from the UI.
     target: () => readSessionTarget(home, sessionId),
-    allowedHosts: () => readAllowedHosts(home, sessionId),
     pool: new SshPool({ home }),
   };
   const registry = new ToolRegistry();

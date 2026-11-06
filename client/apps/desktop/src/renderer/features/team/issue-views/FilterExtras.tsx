@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils';
 import { TeamTip } from '../components/TeamTip';
 import { useIssueCatalog } from '../issues/catalog';
 import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
-import { useStatusLabel, useSubmenu } from '../issues/pickers';
+import { matches, useStatusLabel, useSubmenu } from '../issues/pickers';
 import type { PropertyType, TeamIssue, TeamProperty, TeamRun } from '../issues/types';
 import type { PropertyFilterOp, PropertyFilterValue } from '../issues/useIssues';
 import { runErrorDetail } from '../projects/model';
@@ -195,6 +195,9 @@ export function PropertyFilterMenu({
   const count = Object.values(current).filter((v) => v.length).length;
   const [open, setOpen] = useState(false);
   const sub = useSubmenu(open, setOpen, () => setOpen(false));
+  // 人员类属性的值是一串人：多于 8 个就像其它选人列表一样能搜（含拼音）
+  const [peopleQuery, setPeopleQuery] = useState<Record<string, string>>({});
+  const tPicker = useTranslation('teamIssues').t;
   if (catalog.properties.length === 0) return null;
   const toggle = (pid: string, v: string) =>
     onChange({ ...current, [pid]: toggleIn(current[pid], v) });
@@ -215,16 +218,28 @@ export function PropertyFilterMenu({
       >
         {catalog.properties.map((p) => {
           const sel = current[p.id] ?? [];
-          const choices = propertyChoices(p, catalog.members);
+          const all = propertyChoices(p, catalog.members);
+          const searchable = (p.type === 'actor' || p.type === 'multi_actor') && all.length > 8;
+          const q = (peopleQuery[p.id] ?? '').trim().toLowerCase();
+          const choices = searchable && q ? all.filter((c) => matches(c.label, q)) : all;
           return (
             <div key={p.id} className="pb-1">
               <div className="px-2 pb-0.5 pt-1.5 text-xs text-[var(--text-tertiary)]">{p.name}</div>
+              {searchable && (
+                <input
+                  aria-label={`${p.name} · ${tPicker('picker.search')}`}
+                  placeholder={tPicker('picker.search')}
+                  value={peopleQuery[p.id] ?? ''}
+                  className="mx-1 mb-1 w-[calc(100%-0.5rem)] rounded-md border border-[var(--border-default)] bg-transparent px-2 py-1 text-sm outline-none"
+                  onChange={(e) => setPeopleQuery({ ...peopleQuery, [p.id]: e.target.value })}
+                />
+              )}
               {choices.map((c) => (
                 <Row key={c.value} on={sel.includes(c.value)} icon={c.icon} onClick={() => toggle(p.id, c.value)}>
                   {c.label}
                 </Row>
               ))}
-              {choices.length === 0 && (
+              {all.length === 0 && (
                 <ScalarFilter
                   property={p}
                   selected={sel}

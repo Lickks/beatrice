@@ -42,7 +42,7 @@ export interface TeamTemplate {
   created_at?: string;
   /** 详情接口才有：发布时的快照 */
   content?: TemplateContent;
-  /** 详情接口才有：模板内 key → 缺了就装不起来的 key（小队的队长、自动化的执行方、目标的负责人和委托单里的项目） */
+  /** 详情接口才有：模板内 key → 缺了就装不起来的 key（小队的队长、自动化的执行方、目标的负责人和命令检查的项目） */
   needs?: Record<string, string[]>;
   /** 详情接口才有：发布时在来源团队空间里选的对象 `{employee_ids: [...]}`，「发布新版本」预先勾上 */
   source_ids?: Partial<Record<string, string[]>>;
@@ -115,7 +115,7 @@ export interface TemplateGoal {
     command?: string;
     metric?: { pattern: string; comparator?: string; target: number; unit?: string } | null;
   }[];
-  contract?: { token_budget?: number | null; merge_policy?: string };
+  token_budget?: number | null;
 }
 export interface TemplateContent {
   employees?: TemplateEmployee[];

@@ -25,7 +25,7 @@ import {
 
 import { cn } from '@/lib/utils';
 import { TAB_LABEL_KEY, type SettingsTab } from '@/lib/tabLabels';
-import { SettingsSearchBox } from './SettingsSearchBox';
+import { SettingsSearchBox, type ExtraSettingsSearch } from './SettingsSearchBox';
 
 export const NAV_ITEM_CLASS = 'flex h-9 items-center gap-2.5 rounded-full px-3 text-sm transition-colors';
 export const NAV_ITEM_IDLE_CLASS =
@@ -57,9 +57,13 @@ const TAB_ICON: Record<SettingsTab, ComponentType<LucideProps>> = {
 interface SettingsSidebarNavProps {
   tabIds: readonly SettingsTab[];
   searchContext?: SettingsSearchContext;
-  activeTab: SettingsTab;
+  /** 选的是团队空间的分区时为 null */
+  activeTab: SettingsTab | null;
   onSelectTab: (tab: SettingsTab) => void;
   onSelectSearchResult?: (result: { tab: SettingsTab; sectionId: string }) => void;
+  extraSearch?: ExtraSettingsSearch;
+  /** 有团队空间那一块时，应用设置这一组的组头 */
+  groupLabel?: string;
 }
 
 /** 设置页左侧导航：顶部是设置搜索框，下面每项是面板内 tab，带对应的 lucide 图标。 */
@@ -69,13 +73,16 @@ export function SettingsSidebarNav({
   activeTab,
   onSelectTab,
   onSelectSearchResult,
+  extraSearch,
+  groupLabel,
 }: SettingsSidebarNavProps) {
   const { t } = useTranslation();
 
   return (
     <>
-      <SettingsSearchBox visibleTabIds={tabIds} searchContext={searchContext} onSelect={onSelectSearchResult} />
-      <nav role="tablist" aria-label={t('settings.title')} className="flex flex-col gap-0.5">
+      <SettingsSearchBox visibleTabIds={tabIds} searchContext={searchContext} onSelect={onSelectSearchResult} extra={extraSearch} />
+      {groupLabel && <div aria-hidden className="px-3 pb-1 text-12 font-medium text-[var(--text-tertiary)]">{groupLabel}</div>}
+      <nav role="tablist" aria-label={groupLabel ?? t('settings.title')} className="flex flex-col gap-0.5">
         {tabIds.map((tabId) => {
           const selected = activeTab === tabId;
           const Icon = TAB_ICON[tabId];

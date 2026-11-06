@@ -240,13 +240,13 @@ test(acc.case('D-67', '模型目录按引擎分开，来源只写 Beatrice / Ant
 test(acc.case('D-68', '设置页右侧贴标题栏起排，返回箭头是带提示的圆形按钮'), async () => {
   await closeMenus(page);
   await go(page, '#/settings?tab=general');
-  const main = page.getByRole('main', { name: '应用设置' });
-  const title = main.getByRole('heading', { name: '应用设置', exact: true });
+  const main = page.getByRole('main', { name: '设置' });
+  const title = main.getByRole('heading', { name: '设置', exact: true });
   const nav = page.locator('#settings-tab-general');
   const firstSection = page.locator('#settings-panel-general > section').first();
   await firstSection.waitFor();
   const [t, n, s, m] = await Promise.all([title, nav, firstSection, main].map((l) => l.boundingBox()));
-  assert.ok(t.y + t.height <= n.y, '左侧「应用设置」大标题不在导航上方');
+  assert.ok(t.y + t.height <= n.y, '左侧「设置」大标题不在导航上方');
   assert.ok(s.y < n.y - 30, `右侧第一个分区（y=${s.y}）没有贴顶，仍和「通用」（y=${n.y}）对齐`);
   assert.ok(s.y >= m.y, '右侧内容钻到了设置页顶部之外');
 

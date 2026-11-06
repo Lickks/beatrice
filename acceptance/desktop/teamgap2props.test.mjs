@@ -67,7 +67,7 @@ after(async () => {
 test(acc.case('D-1040', '自定义属性「多行文本」「多个链接」：设置里能建；任务详情里回车加条目、点 × 移除；链接不是 http(s) 开头被拦下'), async () => {
   const space = await createSpace();
   const props = () => api('GET', `/team/v1/spaces/${space.id}/properties`);
-  await go(page, `#/team/${space.id}/settings?tab=properties`);
+  await go(page, `#/settings?space=${space.id}&team=properties`);
   await press(page.getByRole('button', { name: '新建属性', exact: true }));
   const dialog = page.getByRole('dialog', { name: '新建属性' });
   await dialog.getByLabel('名称', { exact: true }).fill('acc-备注');
@@ -126,7 +126,7 @@ test(acc.case('D-1041', '设置·个人·偏好设置里取消勾选字段：新
   const space = await createSpace();
   const key = `beatrice.team.createFields.${space.id}`;
   cleanups.push(() => page.evaluate((k) => localStorage.removeItem(k), key));
-  await go(page, `#/team/${space.id}/settings?tab=preferences`);
+  await go(page, `#/settings?space=${space.id}&team=preferences`);
   const box = (field, mode) => page.getByRole('checkbox', { name: `${field} · ${mode}`, exact: true });
   await seen(box('优先级', '手动创建'), '偏好设置里没有「创建任务时显示的字段」');
   assert.ok(await box('优先级', '手动创建').isChecked(), '默认应该是全部勾上');

@@ -5635,13 +5635,14 @@
       "issues": "Issues"
     },
     "user": {
-      "settingsLink": "App settings, current user: {{name}}",
+      "settingsLink": "Settings, current user: {{name}}",
       "canaryBadge": "Canary user",
       "regionCodeCn": "CN",
       "regionCodeDev": "Dev",
       "viewReleaseNotes": "View release notes",
       "reopenUpdateBanner": "Update ready — click to review",
-      "downloadMobile": "Download Beatrice Mobile"
+      "downloadMobile": "Download Beatrice Mobile",
+      "openSettings": "Settings"
     },
     "mobileDownload": {
       "title": "Control Beatrice Remotely",

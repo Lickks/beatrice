@@ -3,8 +3,9 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { navigate } = vi.hoisted(() => ({
+const { navigate, params } = vi.hoisted(() => ({
   navigate: vi.fn(),
+  params: { value: {} as Record<string, string> },
 }));
 
 vi.mock('react-i18next', () => ({
@@ -14,7 +15,8 @@ vi.mock('react-i18next', () => ({
 }));
 
 vi.mock('react-router-dom', () => ({
-  useLocation: () => ({ pathname: '/' }),
+  useLocation: () => ({ pathname: '/', search: '' }),
+  useParams: () => params.value,
   useNavigate: () => navigate,
 }));
 
@@ -67,6 +69,7 @@ import { UserInfoSection } from '@/components/sidebar/UserInfoSection';
 
 beforeEach(() => {
   navigate.mockClear();
+  params.value = {};
   Object.defineProperty(window, 'electronAPI', {
     configurable: true,
     value: {
@@ -119,5 +122,22 @@ describe('UserInfoSection mobile download entry', () => {
     fireEvent.click(screen.getByRole('button', { name: 'open linked devices' }));
 
     expect(navigate).toHaveBeenCalledWith('/settings?tab=remote-control&section=devices');
+  });
+});
+
+describe('UserInfoSection settings gear', () => {
+  it('卡片上的齿轮打开设置；在团队空间里打开这个空间的设置', () => {
+    render(<UserInfoSection isCollapsed={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sidebar.user.openSettings' }));
+    expect(navigate).toHaveBeenLastCalledWith('/settings');
+    cleanup();
+    params.value = { spaceId: 's1' };
+    render(<UserInfoSection isCollapsed={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sidebar.user.openSettings' }));
+    expect(navigate).toHaveBeenLastCalledWith('/settings?space=s1&team=general');
+    // 点整张卡也是同一个去处
+    navigate.mockClear();
+    fireEvent.click(screen.getByRole('link', { name: 'sidebar.user.settingsLink' }));
+    expect(navigate).toHaveBeenCalledWith('/settings?space=s1&team=general');
   });
 });

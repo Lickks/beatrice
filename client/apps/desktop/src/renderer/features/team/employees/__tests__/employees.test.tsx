@@ -502,8 +502,8 @@ describe('EmployeesPage', () => {
     await screen.findByText('Claudy');
     expect(screen.getByText('Codexy').getAttribute('title')).toBe('Codexy');
     expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toContain('columns.owner');
-    openMenu(screen.getByRole('button', { name: 'filter.engine' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Codex' }));
+    fireEvent.click(screen.getByRole('button', { name: 'filter.engine' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Codex' }));
     expect(screen.queryByText('Claudy')).toBeNull();
     expect(screen.getByText('Codexy')).toBeTruthy();
   });

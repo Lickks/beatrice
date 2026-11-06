@@ -13,6 +13,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('react-router-dom', () => ({
   useLocation: () => ({ pathname: '/', search: '' }),
   useNavigate: () => vi.fn(),
+  useParams: () => ({}),
 }));
 
 vi.mock('@/lib/checkForUpdateWithToast', () => ({

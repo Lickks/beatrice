@@ -91,7 +91,7 @@ test(acc.case('D-870', '设置里的空间 MCP 库：添加、替换配置从空
   const secret = accName('token');
   const library = () => must('GET', `/team/v1/spaces/${space.id}/mcp-servers`, { token: me.token });
 
-  await go(page, `#/team/${space.id}/settings?tab=mcp`);
+  await go(page, `#/settings?space=${space.id}&team=mcp`);
   await press(page.getByRole('button', { name: '添加 MCP Server', exact: true }));
   const add = page.getByRole('dialog', { name: '添加 MCP Server' });
   await add.getByLabel('名称', { exact: true }).fill(name);

@@ -50,7 +50,7 @@ import {
 } from './model';
 import { teamQueryClient } from '../query/client';
 import { issueWorkflowKeys } from '../query/queries';
-import { Modal, Picker, StatusDot, StatusLabel, errorText } from './parts';
+import { Modal, Picker, PICKER_TRIGGER_CLASS, StatusDot, StatusLabel, errorText } from './parts';
 import { useStatusLabel } from '../issues/pickers';
 import type { WorkflowData } from './useWorkflowData';
 import { WorkflowMappingDialog } from './WorkflowMappingDialog';
@@ -688,6 +688,7 @@ export function HandoffFields({
                   placeholder={m === 'employee' ? t('handoff.pickEmployee') : t('handoff.pickMember')}
                   value={handlerValue}
                   disabled={!canEdit}
+                  triggerClassName={cn(PICKER_TRIGGER_CLASS, 'data-[placeholder]:text-muted-foreground')}
                   options={handlerOptions}
                   onChange={(v) => {
                     const [type, id] = v.split(':');

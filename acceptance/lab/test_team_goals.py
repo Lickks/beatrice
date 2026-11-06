@@ -35,8 +35,10 @@ def test_goal_detail_fields_and_outsider_404(cp: Cp, me: Node, tmp_account) -> N
         assert detail["status"] == "running" and detail["owner_name"] == emp["name"]
         assert detail["proposer_id"] == me.login["user"]["id"] and detail["verifier_confirmed_at"]
         assert detail["verifier"] == {"passed": 0, "total": 0, "manual_passed": 0, "manual_total": 1}
-        assert (detail["merge_policy"], detail["auto_achieve"], detail["stall_threshold"], detail["ladder_level"]) == (
-            "gate", False, 3, 0)
+        assert (detail["stall_threshold"], detail["ladder_level"], detail["token_budget"]) == (3, 0, BUDGET)
+        # 没有委托单：范围、约束、不许改的文件、SSH 主机名单、合并方式、自动达成、版本号都不在了
+        assert not {"scope", "constraints", "protected_paths", "ssh_hosts", "merge_policy", "auto_achieve",
+                    "contract_version"} & set(detail)
         assert detail["usage"]["budget"]["limit"] == BUDGET
         assert detail["wait"]["kind"] in ("starting", "iterating"), detail["wait"]
         assert set(detail["ledger"]) == {"milestones", "attempts", "facts", "decisions"}
@@ -81,7 +83,7 @@ def test_goal_status_flow_and_permissions(cp: Cp, me: Node, tmp_account) -> None
         assert must(team("POST", f"/goals/{gid}/achieve", me), "标达成")["status"] == "achieved"
         assert team("POST", f"/goals/{gid}/cancel", me).status == 409
         events = [(u["kind"], u["event"]) for u in must(team("GET", f"/goals/{gid}", me), "读目标")["updates"]
-                  if u["event"] != "contract_updated"]
+                  if u["event"] != "goal_changed"]
         assert events == [("system", "verifier_confirmed"), ("comment", ""), ("system", "achieved")], events
         other = new_goal(me, sid, emp["id"])
         assert other["status"] == "running"

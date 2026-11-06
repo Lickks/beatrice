@@ -26,16 +26,17 @@
     "status": "ステータス",
     "proposer": "提案者",
     "ladder": "進め方の段階",
-    "mergePolicy": "マージ方法",
-    "autoAchieve": "判据がすべて通れば自動達成"
+    "tokenBudget": "トークン上限"
   },
   "create": {
     "title": "新規目標",
     "titlePlaceholder": "例：モジュール A の検証サインオフ",
     "resultLabel": "達成したい成果",
-    "moreFields": "その他の項目（空でも可）",
     "addCheck": "チェックを追加",
-    "removeCheck": "チェックを削除"
+    "removeCheck": "チェックを削除",
+    "budgetHint": "使い切ると一時停止します。",
+    "checksEmpty": "空欄なら担当者が判据を起草し、あなたが確認すると着手します。",
+    "achieveHint": "判据がすべてコマンドチェックなら、全部通った時点で自動的に達成になります。自分で確認したい場合は手動チェックを追加してください。"
   },
   "action": {
     "cancel": "キャンセル",
@@ -78,7 +79,6 @@
     "achieved": "達成を確認",
     "reopened": "差し戻し",
     "cancelled": "キャンセル",
-    "contract_updated": "依頼書を更新",
     "paused": "目標を一時停止",
     "resumed": "目標を再開",
     "checks_passed": "再チェック成功：全てのチェックが通りました",
@@ -95,7 +95,8 @@
     "escalated": "あなたの判断を仰ぎます",
     "ladder": "進め方を変えました",
     "decision_answered": "判断に回答しました",
-    "merge_gate_failed": "マージゲートを通過できませんでした"
+    "merge_gate_failed": "マージゲートを通過できませんでした",
+    "goal_changed": "目標を更新"
   },
   "project": {
     "title": "目標"
@@ -141,70 +142,6 @@
     "metricUnit": "単位",
     "incomplete": "未入力の検証基準があります。"
   },
-  "contract": {
-    "title": "依頼書",
-    "history": "バージョン履歴",
-    "edit": "編集",
-    "editTitle": "依頼書を編集",
-    "save": "保存",
-    "created": "作成",
-    "scope": "範囲",
-    "scopeProjects": "対象プロジェクト",
-    "scopeProjectsNone": "プロジェクトを限定しない",
-    "constraints": "制約",
-    "constraintsHint": "リマインドのみ。AI 社員のコンテキストに入りますが、プラットフォームは強制しません。",
-    "protectedPaths": "変更禁止ファイル",
-    "protectedPathsHint": "これらが変更されると目標が一時停止します。",
-    "tokenBudget": "トークン上限",
-    "tokenBudgetHint": "使い切ると一時停止。",
-    "limitSsh": "接続できる SSH ホストを限定",
-    "sshHosts": "SSH ホストリスト",
-    "sshHostPlaceholder": "ホスト名を入力して Enter",
-    "sshNone": "リストが空：どのホストにも接続できません。",
-    "pick": "選択",
-    "addItem": "追加",
-    "addItemPlaceholder": "入力して Enter",
-    "removeItem": "{{name}} を削除",
-    "enforced": "プラットフォームが強制",
-    "reminder": "リマインドのみ",
-    "stopPlatform": "プラットフォームが一時停止する場合",
-    "stop": {
-      "budget": "トークン上限に到達",
-      "deadline": "期限 {{date}} を超過",
-      "protected": "変更禁止ファイルが変更された"
-    },
-    "unlimited": "無制限",
-    "none": "未設定",
-    "on": "オン",
-    "off": "オフ",
-    "budgetUsed": "使用 {{used}} / {{limit}}",
-    "fieldName": {
-      "title": "タイトル",
-      "description": "説明",
-      "due_date": "期限",
-      "checks": "チェック",
-      "scope": "範囲",
-      "scope_project_ids": "対象プロジェクト",
-      "constraints": "制約",
-      "protected_paths": "変更禁止ファイル",
-      "token_budget": "トークン上限",
-      "ssh_hosts": "SSH ホストリスト",
-      "merge_policy": "マージ方法",
-      "auto_achieve": "自動達成"
-    },
-    "protection": {
-      "title": "マージ保護",
-      "loading": "マージ保護を確認中…",
-      "failed": "マージ保護を確認できませんでした",
-      "protected": "有効",
-      "notEffective": "無効：{{reason}}",
-      "unprotected": "ターゲットブランチが保護されていません",
-      "unknown": "現時点では判断できません",
-      "no_connection": "プロジェクトが GitLab に接続されていません",
-      "not_git": "Git プロジェクトではありません"
-    },
-    "fieldSep": "、"
-  },
   "pause": {
     "reason": {
       "budget": "トークン上限に達したため、目標を一時停止しました",
@@ -249,10 +186,6 @@
     "1": "新しいセッションでやり直し",
     "2": "あなたに判断を委ねる"
   },
-  "mergePolicy": {
-    "gate": "マージゲート：判据が後退していなければマージ",
-    "approve": "毎回マージの承認が必要"
-  },
   "wait": {
     "paused": "一時停止中",
     "accept": "あなたの受け入れ待ち",
@@ -270,7 +203,8 @@
     "metric": "指標",
     "target": "目標 {{value}}",
     "protects": "これらのファイルは変更禁止",
-    "empty": "判据はまだありません。担当者が先に起草します"
+    "empty": "判据はまだありません。担当者が先に起草します",
+    "protectsPlaceholder": "チェックが読むファイル（例：tests/、ci/coverage.sh）。変更されると一時停止します"
   },
   "ledger": {
     "title": "作業台帳",
@@ -314,5 +248,28 @@
     "burn": "直近 24 時間 {{tokens}} tokens",
     "exhaust": "このペースだと {{time}} に使い切ります",
     "budget": "使用済み {{used}} / 上限 {{limit}}"
+  },
+  "changedField": {
+    "title": "タイトル",
+    "description": "説明",
+    "due_date": "期限",
+    "token_budget": "トークン上限",
+    "checks": "判据"
+  },
+  "changedFieldSep": "、",
+  "protection": {
+    "title": "マージ保護",
+    "loading": "マージ保護を確認中…",
+    "failed": "マージ保護を確認できませんでした",
+    "protected": "有効",
+    "notEffective": "無効：{{reason}}",
+    "unprotected": "ターゲットブランチが保護されていません",
+    "unknown": "現時点では判断できません",
+    "no_connection": "プロジェクトが GitLab に接続されていません",
+    "not_git": "Git プロジェクトではありません"
+  },
+  "budget": {
+    "edit": "トークン上限を編集",
+    "save": "保存"
   }
 }

@@ -32,7 +32,7 @@
     }
   },
   "settings": {
-    "general": "通用",
+    "general": "空间信息",
     "members": "成员",
     "templates": "团队模板",
     "labels": "标签",
@@ -40,7 +40,6 @@
     "workflows": "状态与工作流",
     "quick-actions": "快捷操作",
     "wakeups": "唤醒",
-    "profile": "个人资料",
     "notifications": "通知",
     "code": "代码",
     "mcp": "MCP 服务器",

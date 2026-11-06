@@ -255,7 +255,7 @@ test(acc.case('D-1426', '设置·工作流编辑器：拖「待验收」那一�
   const flow = await api('POST', `/team/v1/spaces/${space.id}/workflows`, {
     body: { name: accName('flow'), steps: [{ status_key: 'in_progress' }, { status_key: 'in_review' }] },
   });
-  await go(page, `#/team/${space.id}/settings?tab=workflows&workflow=${flow.id}`);
+  await go(page, `#/settings?space=${space.id}&team=workflows&workflow=${flow.id}`);
   await page.getByRole('heading', { name: '设置', exact: true }).waitFor();
   const grip = (name) => page.getByRole('button', { name: `调整「${name}」的顺序`, exact: true });
   const step = (name) => page.locator('li').filter({ has: grip(name) });
@@ -286,7 +286,7 @@ test(acc.case('D-1427', '设置·工作流·状态库：同一分类里拖抓手
   const startedKeys = async () => (await api('GET', `/team/v1/spaces/${space.id}/statuses`)).filter((s) => s.category === 'started').map((s) => s.key);
   assert.deepEqual((await startedKeys()).slice(-2), [a.key, b.key]);
 
-  await go(page, `#/team/${space.id}/settings?tab=workflows`);
+  await go(page, `#/settings?space=${space.id}&team=workflows`);
   await page.getByRole('heading', { name: '设置', exact: true }).waitFor();
   const library = page.locator('#status-library');
   const row = (s) => library.locator(`li[data-status-key="${s.key}"]`);
@@ -308,7 +308,7 @@ test(acc.case('D-1427', '设置·工作流·状态库：同一分类里拖抓手
   const first = (await startedKeys())[0]; // 再把 B 拖到这一分类最前（第一个是内置状态）
   await dragDrop(page, grip(b), library.locator(`li[data-status-key="${first}"]`));
   await until(async () => (await startedKeys())[0] === b.key, '把 B 拖到内置状态前面后，服务端分类里第一个不是 B');
-  await go(page, `#/team/${space.id}/settings?tab=workflows`);
+  await go(page, `#/settings?space=${space.id}&team=workflows`);
   await row(b).waitFor();
   const keys = await inLibrary();
   assert.ok(keys.indexOf(b.key) < keys.indexOf(a.key), '刷新后状态库顺序变回去了');

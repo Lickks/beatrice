@@ -249,6 +249,15 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     ].join(' '),
   },
   {
+    key: 'settings-entry',
+    title: '设置入口',
+    oneLiner: '左下角账号卡(或卡上的齿轮)打开设置; 在团队空间里打开时, 应用设置下面接着当前团队空间的设置。',
+    detail: [
+      '应用设置(通用、外观、个性化、模型供应商、工具、关于等)跟本机和账号走; 团队空间设置(空间信息、成员、团队模板、状态与工作流、唤醒、标签、属性、快捷操作、偏好设置、通知、评论、代码、MCP 服务器)在同一页下面的"团队空间"一块, 只有从团队空间进设置时才有, 是当前那个空间的。顶部搜索框两部分一起搜。',
+      '名字、头像、"关于你"(带给你名下数字员工的介绍)和时区跟人走、所有团队空间共用, 在应用设置 → 通用。',
+    ].join(' '),
+  },
+  {
     key: 'team-command-bar',
     title: '团队命令面板(Ctrl/⌘+K)',
     oneLiner: '团队空间里按 Ctrl/⌘+K 搜任务、项目、成员和数字员工、跳页面、跑命令; 打开任务详情后能「问数字员工」。',
@@ -263,7 +272,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     oneLiner: '任务列表可以按"订阅的我"、"已读状态"(未读 / 已读)筛, 保存的视图数字员工也能读; 唤醒条件可以等另一个任务变为阻塞。',
     detail: [
       '入口: 团队空间的任务页, 筛选浮层里有"订阅的我"开关, 只看我订阅了的任务(退订的不算); 存成视图后这个筛选也跟着存。"已读状态"可选未读 / 已读: 未读 = 数字员工跑完这条任务后我还没打开过, 侧栏置顶的任务此时右侧有圆点, 打开任务后圆点和未读都消失。删除任务只有创建者、创建者名下数字员工的所有者、空间所有者 / 管理员能删, 其他人的删除入口置灰并说明原因。',
-      '归档: 已完成 / 已取消的任务在「…」菜单里能归档, 归档后默认列表、看板和搜索里不显示(按编号搜仍能找到), 筛选浮层打开"含已归档"一起列出; 任务详情顶上有"已归档"灰条可直接取消归档, 重新打开任务(改回没结束的状态)也自动取消归档。空间设置·通用里"自动归档已结束的任务"可选 7 / 14 / 30 / 90 / 180 天, 结束后这么久没再动过的任务每小时扫一次自动归档, 默认关闭。beatrice_team 的 issue_archive {issue_id, archived} 归档 / 取消归档, issue_list 的 archived 参数取 exclude(默认) / include / only。',
+      '归档: 已完成 / 已取消的任务在「…」菜单里能归档, 归档后默认列表、看板和搜索里不显示(按编号搜仍能找到), 筛选浮层打开"含已归档"一起列出; 任务详情顶上有"已归档"灰条可直接取消归档, 重新打开任务(改回没结束的状态)也自动取消归档。设置 → 团队空间 · 空间信息里"自动归档已结束的任务"可选 7 / 14 / 30 / 90 / 180 天, 结束后这么久没再动过的任务每小时扫一次自动归档, 默认关闭。beatrice_team 的 issue_archive {issue_id, archived} 归档 / 取消归档, issue_list 的 archived 参数取 exclude(默认) / include / only。',
       'agent 侧: beatrice_team 的 issue_list 有 subscribed 参数(按运行所有者的订阅); view_list / view_get / view_issues 读任务页保存的视图(只看得见所有者自己的和共享的), view_issues 按视图保存的筛选、排序、隐藏的状态列列出任务, 一次最多 100 条, 返回的 next_offset 不为空就带它当 offset 接着取。',
       '看 MR 改动: 任务详情右栏"合并请求"里每个 MR 行的「⋯」→ 查看改动, 弹窗里逐文件列出红绿 diff(5 个文件以内默认展开), 数据由服务端用团队空间的 GitLab 连接现取; 文件太多或太大时只列前面一部分, 底部"在 GitLab 中查看"看全的。beatrice_team 的 issue_pull_request_diff {issue_id, pull_request_id} 取同一份逐文件 diff(pull_request_id 来自 issue_pull_requests)。',
       '事件唤醒: 等另一个任务时可以选"进入待验收""阻塞"或"完成 / 结束"; 阻塞只认阻塞状态本身, 不认待验收。等关联的 MR 时可以选"有合并冲突": 只认当前提交上查出的冲突, 结论来自定时查询 GitLab, 可能慢几分钟。',
@@ -274,8 +283,8 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     title: '让 AI 通过 beatrice_team 操作团队空间(Team 模式)',
     oneLiner: 'AI 能管工作流(数字员工按所有者的权限), Solo 会话里还能管唤醒、保存的视图、目标; 都能按次重跑运行、导入本地 Skill 包; 建任务时同一项目同一父任务下已有同名没结束的任务会被拦下。',
     detail: [
-      '工作流: beatrice_team 的 workflow 类工具 workflow_list / workflow_get / workflow_create / workflow_update / workflow_delete / workflow_handoff_set, 以及 project_workflow_get / project_workflow_set; workflow 参数收 id、名称或 default, 步骤的 handler 写 none / project_lead / 成员或数字员工名字; 改步骤或切项目时有任务停在被去掉的状态上要给 status_mapping, 先带 dry_run 看计划。改 / 删限工作流的 owner 和空间 owner / admin, 切项目限 owner / admin 和项目负责人, 和设置 → 工作流页面一致。',
-      'Solo 会话(用户本人)另外能用: issue_wakeup_* 给任务建 / 改 / 删唤醒(不填 employee_id 时唤醒任务的负责员工, 负责人不是数字员工就要填); view_list / view_get / view_issues 读保存的视图; 目标 goal_list / goal_get / goal_create / goal_confirm_verifier / goal_achieve / goal_reopen / goal_cancel / goal_resume / goal_comment / goal_decision_answer。这些目标工具只给人: 数字员工不能建目标(ADR-0032), 也不能自己判达成或收尾, 它负责的目标照旧用 goal_verifier_propose / goal_submit 等。',
+      '工作流: beatrice_team 的 workflow 类工具 workflow_list / workflow_get / workflow_create / workflow_update / workflow_delete / workflow_handoff_set, 以及 project_workflow_get / project_workflow_set; workflow 参数收 id、名称或 default, 步骤的 handler 写 none / project_lead / 成员或数字员工名字; 改步骤或切项目时有任务停在被去掉的状态上要给 status_mapping, 先带 dry_run 看计划。改 / 删限工作流的 owner 和空间 owner / admin, 切项目限 owner / admin 和项目负责人, 和设置 → 团队空间 · 状态与工作流页面一致。',
+      'Solo 会话(用户本人)另外能用: issue_wakeup_* 给任务建 / 改 / 删唤醒(不填 employee_id 时唤醒任务的负责员工, 负责人不是数字员工就要填); view_list / view_get / view_issues 读保存的视图; 目标 goal_list / goal_get / goal_create / goal_confirm_verifier / goal_achieve / goal_reopen / goal_cancel / goal_resume / goal_comment / goal_decision_answer。goal_create 只要结果、描述、负责人、额度(必填)、截止日和判据: 判据全是命令检查时全过就自动达成, 有人工检查就等人验收; 合并时判据在那个项目上有命令检查就走合并门自动合, 没有就等提出人批。这些目标工具只给人: 数字员工不能建目标(ADR-0032), 也不能自己判达成或收尾, 它负责的目标照旧用 goal_verifier_propose / goal_submit 等。',
       'issue_rerun_task {run_id, fresh?}: 失败或已取消的那次运行按原来的员工和上下文再跑一次(任务换了负责人也一样), 默认续接原会话, fresh 为真时新会话; 同一次运行的重跑还没结束时再调回 coalesced。',
       '同名任务: 在同一项目、同一父任务下已有标题相同(不分大小写、多余空格不算)且没完成 / 没取消的任务时, 新建任务弹窗、从评论建子任务、issue_create 都会被拒(409 active_duplicate_issue, 带那条任务); 弹窗右下角提示"已有同名任务"和「查看」按钮。确实要再建一条时 issue_create 传 allow_duplicate: true。自动化建的任务不受影响。',
       'skill_import 除了 url 还收本地 .skill / .zip 包: path(会话工作目录里的文件, 由工具桥读取)或 content_base64。',

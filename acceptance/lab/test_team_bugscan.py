@@ -125,15 +125,18 @@ def test_metric_decimals_round_trip_and_unchanged_check_adds_no_version(cp: Cp, 
 
         got = read()
         assert got["checks"][0]["metric"]["target"] == 123456789.3, f"读回的值被截断: {got['checks'][0]!r:.300}"
-        version = got["contract_version"]
+        def changes() -> int:
+            return [u["event"] for u in read()["updates"]].count("goal_changed")
+
+        before = changes()
         cid = got["checks"][0]["id"]
         must(team("PATCH", f"/goal-checks/{cid}", me, {"metric": {"pattern": r"value: ([\d.]+)", "comparator": "gte",
                                                                   "target": 0.3}}), "目标值改成 0.3")
         got = read()
-        assert got["checks"][0]["metric"]["target"] == 0.3 and got["contract_version"] == version + 1
+        assert got["checks"][0]["metric"]["target"] == 0.3 and changes() == before + 1
         must(team("PATCH", f"/goal-checks/{cid}", me, {"metric": {"pattern": r"value: ([\d.]+)", "comparator": "gte",
                                                                   "target": 0.3, "unit": ""}}), "再提交一次 0.3")
-        assert read()["contract_version"] == version + 1, "判据没变却出了新版本"
+        assert changes() == before + 1, "判据没变却记了一条「目标已修改」"
 
 
 @pytest.mark.case("W-987")

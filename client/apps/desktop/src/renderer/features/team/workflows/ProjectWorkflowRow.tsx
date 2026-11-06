@@ -21,7 +21,7 @@ import {
 import { toast } from '@/lib/toast';
 
 import { teamApi } from '../api';
-import { teamPath } from '../nav';
+import { teamSettingsPath } from '../nav';
 import { PropRow } from '../projects/controls';
 import { useSpace } from '../spaces/useSpace';
 import { handsOff, projectWorkflow, type MappingPlan, type TeamProjectLite, type Workflow } from './model';
@@ -176,7 +176,7 @@ export function ProjectWorkflowRow({ spaceId, project }: { spaceId: string; proj
             {isAdmin && (
               <>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => navigate(`${teamPath(spaceId, 'settings')}?tab=workflows`)}>
+                <DropdownMenuItem onSelect={() => navigate(teamSettingsPath(spaceId, 'workflows'))}>
                   <Settings size={14} className="mr-2" />
                   {t('project.manage')}
                 </DropdownMenuItem>

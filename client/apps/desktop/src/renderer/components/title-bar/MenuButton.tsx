@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { Tip } from '@/components/ui/tooltip';
+import { useSettingsPath } from '@/features/team/nav';
 import { cn } from '@/lib/utils';
 import { checkForUpdateWithToast } from '@/lib/checkForUpdateWithToast';
 import { createLogger } from '@/lib/logger';
@@ -20,6 +21,8 @@ export function MenuButton() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
+  // 在团队空间里打开这个空间的设置，和左下角账号卡同一个去处
+  const settingsPath = useSettingsPath();
   const [menuOpen, setMenuOpen] = useState(false);
 
   return (
@@ -54,8 +57,8 @@ export function MenuButton() {
         <DropdownMenuItem
           onSelect={() => {
             log.info('Settings clicked');
-            if (`${location.pathname}${location.search}` !== '/settings') {
-              navigate('/settings');
+            if (`${location.pathname}${location.search}` !== settingsPath) {
+              navigate(settingsPath);
             }
           }}
         >

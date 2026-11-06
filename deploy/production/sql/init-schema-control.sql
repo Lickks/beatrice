@@ -537,20 +537,6 @@ CREATE TABLE IF NOT EXISTS team_goal_checks (
 	KEY idx_team_goal_checks_goal (goal_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-CREATE TABLE IF NOT EXISTS team_goal_contract_versions (
-	id VARCHAR(64) NOT NULL, 
-	goal_id VARCHAR(64) NOT NULL, 
-	space_id VARCHAR(64) NOT NULL, 
-	version INTEGER NOT NULL, 
-	snapshot_json JSON NOT NULL, 
-	changed_json JSON NOT NULL, 
-	author_type VARCHAR(16) NOT NULL, 
-	author_id VARCHAR(64) NOT NULL, 
-	created_at VARCHAR(40) NOT NULL, 
-	PRIMARY KEY (id), 
-	KEY idx_team_goal_contract_versions_goal (goal_id, version)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
 CREATE TABLE IF NOT EXISTS team_goal_iterations (
 	id VARCHAR(64) NOT NULL, 
 	goal_id VARCHAR(64) NOT NULL, 
@@ -627,7 +613,6 @@ CREATE TABLE IF NOT EXISTS team_goals (
 	stall_threshold INTEGER NOT NULL DEFAULT 3, 
 	verifier_confirmed_at VARCHAR(40), 
 	verifier_confirmed_by VARCHAR(64), 
-	auto_achieve BOOL NOT NULL DEFAULT 0, 
 	ladder_level INTEGER NOT NULL DEFAULT 0, 
 	no_progress INTEGER NOT NULL DEFAULT 0, 
 	best_passed INTEGER NOT NULL DEFAULT 0, 
@@ -642,14 +627,7 @@ CREATE TABLE IF NOT EXISTS team_goals (
 	cancelled_at VARCHAR(40), 
 	cancelled_by VARCHAR(64), 
 	revision BIGINT NOT NULL DEFAULT 1, 
-	scope TEXT NOT NULL, 
-	scope_project_ids_json JSON NOT NULL, 
-	constraints TEXT NOT NULL, 
-	protected_paths_json JSON NOT NULL, 
 	token_budget BIGINT, 
-	ssh_hosts_json JSON, 
-	merge_policy VARCHAR(16) NOT NULL DEFAULT 'gate', 
-	contract_version INTEGER NOT NULL DEFAULT 1, 
 	paused_at VARCHAR(40), 
 	pause_reason VARCHAR(32), 
 	pause_detail_json JSON, 

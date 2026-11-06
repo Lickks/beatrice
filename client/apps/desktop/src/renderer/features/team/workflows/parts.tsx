@@ -48,6 +48,10 @@ export interface PickOption {
   label: ReactNode;
 }
 
+/** 工作流里下拉的触发框；交接人用的 ActorField 也套它，和同一面板里的下拉一个样子 */
+export const PICKER_TRIGGER_CLASS =
+  'flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2.5 text-left text-13 transition-colors hover:bg-[var(--surface-hover)] disabled:cursor-default disabled:opacity-70';
+
 /** 按钮 + 下拉菜单的单选（不用原生 select：展开菜单不吃主题 token）。 */
 export function Picker({
   value,
@@ -74,7 +78,7 @@ export function Picker({
           type="button"
           aria-label={ariaLabel}
           className={cn(
-            'flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2.5 text-left text-13 transition-colors hover:bg-[var(--surface-hover)] disabled:cursor-default disabled:opacity-70',
+            PICKER_TRIGGER_CLASS,
             className,
           )}
         >

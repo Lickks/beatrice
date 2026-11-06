@@ -15,7 +15,8 @@ vi.mock('react-i18next', () => ({
 }));
 
 vi.mock('react-router-dom', () => ({
-  useLocation: () => ({ pathname: '/' }),
+  useLocation: () => ({ pathname: '/', search: '' }),
+  useParams: () => ({}),
   useNavigate: () => vi.fn(),
 }));
 

@@ -1452,7 +1452,7 @@ class TeamTemplateInstall(ControlBase):
 
 
 class TeamGoal(ControlBase):
-    """drafting → running → verified → achieved；任何时候可 cancelled。achieved 只能由人标（或 ``auto_achieve``）。
+    """drafting → running → verified → achieved；任何时候可 cancelled。判据全是命令检查时全过自动达成，否则由人标 achieved。
 
     平台驱动的闭环（goal_engine.py）：一轮 = 负责人一次运行 + 等它派出的运行跑完 + 平台跑判据。"""
 
@@ -1472,9 +1472,9 @@ class TeamGoal(ControlBase):
     #: employee / squad
     owner_type: Mapped[str] = mapped_column(String(16), nullable=False)
     owner_id: Mapped[str] = _id()
-    #: 提出人（真人，users.id）；子目标继承上级目标的提出人
+    #: 提出人（真人，users.id）
     proposer_id: Mapped[str] = _id()
-    #: 谁建的这一行：member（人）/ employee（负责人拆子目标）
+    #: 谁建的这一行（人建、模板安装都是 member）
     created_by_type: Mapped[str] = mapped_column(String(16), nullable=False, default="member")
     created_by_id: Mapped[str] = _id()
     due_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
@@ -1482,8 +1482,6 @@ class TeamGoal(ControlBase):
     stall_threshold: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("3"))
     verifier_confirmed_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     verifier_confirmed_by: Mapped[str | None] = _id(nullable=True)
-    #: 判据全过后不等人验收，直接达成
-    auto_achieve: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
     # ---- 闭环状态 ----
     #: 换路阶梯 0 正常 / 1 清空重来（不接旧会话）/ 2 收窄找人
     ladder_level: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
@@ -1505,20 +1503,8 @@ class TeamGoal(ControlBase):
     cancelled_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     cancelled_by: Mapped[str | None] = _id(nullable=True)
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("1"))
-    # ---- 委托单 ----
-    scope: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    scope_project_ids_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
-    #: 只提醒、平台查不了的约束
-    constraints: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    #: 平台强制：不许改的路径 glob（相对仓库根，``/`` 结尾 = 整个目录）；另加各检查的 ``protects``
-    protected_paths_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
-    #: 平台强制：本目标及子目标累计 token 上限；根目标必填，子目标 NULL = 吃上级的
+    #: 平台强制：目标累计 token 上限（必填；只有很早的存量行可能为空）
     token_budget: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    #: 平台强制：这个目标下员工只能连的 SSH 主机 id；NULL = 不限
-    ssh_hosts_json: Mapped[Any] = mapped_column(JSON, nullable=True)
-    #: gate = 平台在 MR 分支上跑判据、没退步就合并；approve = 提出人批准后合并
-    merge_policy: Mapped[str] = mapped_column(String(16), nullable=False, server_default=text("'gate'"))
-    contract_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
     #: 平台叫停：budget / deadline / protected_paths / question / escalated
     paused_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     pause_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
@@ -1565,25 +1551,8 @@ class TeamGoalCheck(ControlBase):
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
-class TeamGoalContractVersion(ControlBase):
-    """委托单每改一次存一份完整快照。"""
-
-    __tablename__ = "team_goal_contract_versions"
-    __table_args__ = (Index("idx_team_goal_contract_versions_goal", "goal_id", "version"), {**_TABLE_ARGS})
-
-    id: Mapped[str] = _id(primary=True)
-    goal_id: Mapped[str] = _id()
-    space_id: Mapped[str] = _id()
-    version: Mapped[int] = mapped_column(Integer, nullable=False)
-    snapshot_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
-    changed_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
-    author_type: Mapped[str] = mapped_column(String(16), nullable=False)
-    author_id: Mapped[str] = mapped_column(ID, nullable=False, default="")
-    created_at: Mapped[str] = mapped_column(TS, nullable=False)
-
-
 class TeamMergeRequest(ControlBase):
-    """数字员工申请把任务分支合进主分支：平台在 GitLab 开 MR，按目标要求等提出人批准后由平台合并。"""
+    """数字员工申请把任务分支合进主分支：平台在 GitLab 开 MR，过合并门或经提出人批准后由平台合并。"""
 
     __tablename__ = "team_merge_requests"
     __table_args__ = (
@@ -1719,7 +1688,7 @@ class TeamGoalUpdate(ControlBase):
     author_id: Mapped[str] = mapped_column(ID, nullable=False, default="")
     run_id: Mapped[str | None] = _id(nullable=True)
     content: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    #: system：verifier_proposed / verifier_confirmed / verified / achieved / reopened / cancelled / contract_updated /
+    #: system：verifier_proposed / verifier_confirmed / verified / achieved / reopened / cancelled / goal_changed /
     #: paused / resumed / question / escalated / ladder / checks_passed / checks_failed / merge_requested /
     #: merge_gate_failed / merge_approved / merge_rejected / merged / merge_failed
     event: Mapped[str] = mapped_column(String(32), nullable=False, default="")

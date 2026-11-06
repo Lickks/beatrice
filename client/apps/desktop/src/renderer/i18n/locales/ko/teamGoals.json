@@ -26,16 +26,17 @@
     "status": "상태",
     "proposer": "제안자",
     "ladder": "진행 방식 단계",
-    "mergePolicy": "병합 방식",
-    "autoAchieve": "판정 기준을 모두 통과하면 자동 달성"
+    "tokenBudget": "토큰 한도"
   },
   "create": {
     "title": "새 목표",
     "titlePlaceholder": "예: 모듈 A 검증 승인",
     "resultLabel": "달성할 결과",
-    "moreFields": "나머지 항목 (비워도 됨)",
     "addCheck": "검사 추가",
-    "removeCheck": "검사 삭제"
+    "removeCheck": "검사 삭제",
+    "budgetHint": "다 쓰면 일시 중지됩니다.",
+    "checksEmpty": "비워 두면 담당자가 판정 기준을 작성하고, 확인하면 작업을 시작합니다.",
+    "achieveHint": "판정 기준이 모두 명령 검사이면 전부 통과하는 즉시 자동으로 달성됩니다. 직접 확인하려면 수동 검사를 추가하세요."
   },
   "action": {
     "cancel": "취소",
@@ -78,7 +79,6 @@
     "achieved": "달성 확인됨",
     "reopened": "되돌려짐",
     "cancelled": "취소됨",
-    "contract_updated": "위임서 수정됨",
     "paused": "목표 일시 중지",
     "resumed": "목표 재개",
     "checks_passed": "재검사 통과: 모든 검사를 통과했습니다",
@@ -95,7 +95,8 @@
     "escalated": "당신의 결정을 기다립니다",
     "ladder": "방향을 바꿨습니다",
     "decision_answered": "결정에 답변했습니다",
-    "merge_gate_failed": "병합 게이트를 통과하지 못했습니다"
+    "merge_gate_failed": "병합 게이트를 통과하지 못했습니다",
+    "goal_changed": "목표 수정됨"
   },
   "project": {
     "title": "목표"
@@ -141,70 +142,6 @@
     "metricUnit": "단위",
     "incomplete": "아직 채우지 않은 판정 기준이 있습니다."
   },
-  "contract": {
-    "title": "위임서",
-    "history": "버전 기록",
-    "edit": "수정",
-    "editTitle": "위임서 수정",
-    "save": "저장",
-    "created": "생성",
-    "scope": "범위",
-    "scopeProjects": "관련 프로젝트",
-    "scopeProjectsNone": "프로젝트 제한 없음",
-    "constraints": "제약",
-    "constraintsHint": "알림용입니다. AI 직원의 컨텍스트에 들어가지만 플랫폼이 강제하지는 않습니다.",
-    "protectedPaths": "수정 금지 파일",
-    "protectedPathsHint": "이 파일이 수정되면 목표가 일시 중지됩니다.",
-    "tokenBudget": "토큰 한도",
-    "tokenBudgetHint": "다 쓰면 일시 중지.",
-    "limitSsh": "접속 가능한 SSH 호스트 제한",
-    "sshHosts": "SSH 호스트 목록",
-    "sshHostPlaceholder": "호스트 이름을 입력하고 Enter",
-    "sshNone": "목록이 비어 있음: 어떤 호스트에도 접속할 수 없습니다.",
-    "pick": "선택",
-    "addItem": "추가",
-    "addItemPlaceholder": "입력 후 Enter",
-    "removeItem": "{{name}} 제거",
-    "enforced": "플랫폼이 강제",
-    "reminder": "알림용",
-    "stopPlatform": "플랫폼이 일시 중지하는 경우",
-    "stop": {
-      "budget": "토큰 한도 소진",
-      "deadline": "마감일 {{date}} 경과",
-      "protected": "수정 금지 파일 변경됨"
-    },
-    "unlimited": "제한 없음",
-    "none": "미설정",
-    "on": "켜짐",
-    "off": "꺼짐",
-    "budgetUsed": "사용 {{used}} / {{limit}}",
-    "fieldName": {
-      "title": "제목",
-      "description": "설명",
-      "due_date": "마감일",
-      "checks": "검사",
-      "scope": "범위",
-      "scope_project_ids": "관련 프로젝트",
-      "constraints": "제약",
-      "protected_paths": "수정 금지 파일",
-      "token_budget": "토큰 한도",
-      "ssh_hosts": "SSH 호스트 목록",
-      "merge_policy": "병합 방식",
-      "auto_achieve": "자동 달성"
-    },
-    "protection": {
-      "title": "병합 보호",
-      "loading": "병합 보호 확인 중…",
-      "failed": "병합 보호를 확인하지 못했습니다",
-      "protected": "적용 중",
-      "notEffective": "적용 안 됨: {{reason}}",
-      "unprotected": "대상 브랜치가 보호되어 있지 않습니다",
-      "unknown": "지금은 판단할 수 없습니다",
-      "no_connection": "프로젝트가 GitLab에 연결되어 있지 않습니다",
-      "not_git": "Git 프로젝트가 아닙니다"
-    },
-    "fieldSep": ", "
-  },
   "pause": {
     "reason": {
       "budget": "토큰 한도를 다 써서 목표가 일시 중지되었습니다",
@@ -249,10 +186,6 @@
     "1": "새 세션에서 다시 시작",
     "2": "당신에게 결정 요청"
   },
-  "mergePolicy": {
-    "gate": "병합 게이트: 판정 기준이 후퇴하지 않으면 병합",
-    "approve": "매번 내 승인 필요"
-  },
   "wait": {
     "paused": "일시 중지됨",
     "accept": "검수 대기 중",
@@ -270,7 +203,8 @@
     "metric": "지표",
     "target": "목표 {{value}}",
     "protects": "이 파일은 수정 금지",
-    "empty": "아직 판정 기준이 없습니다. 담당자가 먼저 작성합니다"
+    "empty": "아직 판정 기준이 없습니다. 담당자가 먼저 작성합니다",
+    "protectsPlaceholder": "검사가 읽는 파일(예: tests/, ci/coverage.sh). 수정되면 일시 중지됩니다"
   },
   "ledger": {
     "title": "작업 장부",
@@ -314,5 +248,28 @@
     "burn": "최근 24시간 {{tokens}} tokens",
     "exhaust": "이 속도면 {{time}}에 소진",
     "budget": "사용 {{used}} / 한도 {{limit}}"
+  },
+  "changedField": {
+    "title": "제목",
+    "description": "설명",
+    "due_date": "마감일",
+    "token_budget": "토큰 한도",
+    "checks": "판정 기준"
+  },
+  "changedFieldSep": ", ",
+  "protection": {
+    "title": "병합 보호",
+    "loading": "병합 보호 확인 중…",
+    "failed": "병합 보호를 확인하지 못했습니다",
+    "protected": "적용 중",
+    "notEffective": "적용 안 됨: {{reason}}",
+    "unprotected": "대상 브랜치가 보호되어 있지 않습니다",
+    "unknown": "지금은 판단할 수 없습니다",
+    "no_connection": "프로젝트가 GitLab에 연결되어 있지 않습니다",
+    "not_git": "Git 프로젝트가 아닙니다"
+  },
+  "budget": {
+    "edit": "토큰 한도 수정",
+    "save": "저장"
   }
 }

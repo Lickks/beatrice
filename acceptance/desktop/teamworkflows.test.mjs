@@ -86,7 +86,7 @@ async function sharedFlow(token, space, projects, handoffs = {}) {
 }
 
 async function openWorkflows(space, query = '') {
-  await go(page, `#/team/${space.id}/settings?tab=workflows${query}`);
+  await go(page, `#/settings?space=${space.id}&team=workflows${query}`);
   await page.getByRole('heading', { name: '设置', exact: true }).waitFor();
 }
 
@@ -220,6 +220,12 @@ test(acc.case('D-2096', '工作流交接选数字员工 / 成员：带搜索的�
 
   await press(page.getByRole('radio', { name: /交给数字员工/ }));
   const empField = page.getByRole('button', { name: '选择数字员工', exact: true });
+  // 外框跟同一面板里「完成后进入」的下拉一样（高度、圆角、字号）
+  const shape = (el) => el.evaluate((n) => {
+    const st = getComputedStyle(n);
+    return { height: n.getBoundingClientRect().height, radius: st.borderTopLeftRadius, font: st.fontSize };
+  });
+  assert.deepEqual(await shape(empField), await shape(page.getByRole('button', { name: '完成后进入', exact: true })), '「选择数字员工」和「完成后进入」两个框长得不一样');
   await press(empField);
   const empList = page.getByRole('listbox', { name: '选择数字员工' });
   await empList.waitFor();
@@ -400,15 +406,15 @@ test(acc.case('D-2041', '工作流权限：成员只能改删自己建的工作�
     token: me.token, body: { name: accName('mine'), steps: [{ status_key: 'in_progress' }] },
   });
 
-  await go(page, `#/team/${space.id}/settings?tab=workflows&workflow=${theirs.id}`);
+  await go(page, `#/settings?space=${space.id}&team=workflows&workflow=${theirs.id}`);
   await page.getByRole('textbox', { name: '名称', exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: '删除', exact: true }).count(), 0, '成员能删别人的工作流');
   assert.equal(await page.getByRole('button', { name: '保存', exact: true }).count(), 0, '成员能改别人的工作流');
 
-  await go(page, `#/team/${space.id}/settings?tab=workflows&workflow=${mine.id}`);
+  await go(page, `#/settings?space=${space.id}&team=workflows&workflow=${mine.id}`);
   await page.getByRole('button', { name: '删除', exact: true }).waitFor();
 
-  await go(page, `#/team/${space.id}/settings?tab=workflows&workflow=${(await api('GET', `/team/v1/spaces/${space.id}/workflows`, { token: me.token })).workflows.find((w) => w.is_default).id}`);
+  await go(page, `#/settings?space=${space.id}&team=workflows&workflow=${(await api('GET', `/team/v1/spaces/${space.id}/workflows`, { token: me.token })).workflows.find((w) => w.is_default).id}`);
   await page.getByRole('textbox', { name: '名称', exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: '删除', exact: true }).count(), 0, '成员能删默认工作流');
   assert.equal(await page.getByRole('button', { name: '保存', exact: true }).count(), 0, '成员能改默认工作流');

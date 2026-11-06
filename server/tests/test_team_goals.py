@@ -116,11 +116,12 @@ def test_goal_with_checks_starts_running_and_without_starts_drafting() -> None:
     g = e.goal(description="the A module", due_date="2026-12-31")
     assert g["status"] == "running" and g["verifier_confirmed_at"] and g["proposer_name"] == "Alice"
     assert (g["owner_type"], g["owner_id"], g["owner_name"]) == ("employee", e.emp, "Eve")
-    assert g["merge_policy"] == "gate" and g["auto_achieve"] is False and g["stall_threshold"] == 3
+    assert g["stall_threshold"] == 3 and g["token_budget"] == 100000
     assert g["verifier"] == {"passed": 0, "total": 0, "manual_passed": 0, "manual_total": 1}
     for key in ("checks", "iterations", "ledger", "wait", "usage", "issues", "updates", "merge_requests"):
         assert key in g, key
-    assert not {"parent_id", "sub_goals"} & set(g)
+    assert not {"parent_id", "sub_goals", "scope", "constraints", "protected_paths", "ssh_hosts", "merge_policy",
+                "auto_achieve", "contract_version"} & set(g)
     assert g["ledger"] == {"milestones": [], "attempts": [], "facts": [], "decisions": []}
     assert g["wait"]["kind"] == "starting" and g["pending_reasons"] == ["created"]
     assert g["usage"]["budget"] == {"goal_id": g["id"], "limit": 100000, "used": 0}
@@ -148,9 +149,6 @@ def test_create_validation() -> None:
     r = e.req("POST", f"/spaces/{e.space}/goals", {"title": "x", "owner_type": "employee", "owner_id": private,
                                                    "token_budget": 10}, e.bob)
     assert (r.status_code, r.json()["code"]) == (403, "team_invoke_forbidden")
-    r = e.req("POST", f"/spaces/{e.space}/goals", {"title": "x", "owner_type": "employee", "owner_id": e.emp,
-                                                   "token_budget": 10, "merge_policy": "yolo"})
-    assert r.status_code == 400
     pid = e.project()
     for bad in ({"pattern": "no group", "target": 1}, {"pattern": "(", "target": 1},
                 {"pattern": r"cov (\d+)", "target": "x"}):
@@ -163,6 +161,8 @@ def test_create_validation() -> None:
     assert e.req("PATCH", f"/goals/{g['id']}", {"status": "achieved"}, e.bob).status_code == 400
     assert e.req("PATCH", f"/goals/{g['id']}", {"token_budget": None}, e.bob).json()["code"] == \
         "team_goal_budget_required"
+    for gone in ({"merge_policy": "approve"}, {"protected_paths": ["tests/"]}, {"auto_achieve": True}):
+        assert e.req("PATCH", f"/goals/{g['id']}", gone, e.bob).status_code == 400, gone
 
 
 def test_confirm_verifier_flow_and_permissions() -> None:
@@ -186,23 +186,18 @@ def test_confirm_verifier_flow_and_permissions() -> None:
     assert e.post(f"/goals/{gid}/achieve", user=e.carol)["status"] == "achieved"
     assert e.req("POST", f"/goals/{gid}/cancel").status_code == 409
     events = [u["event"] or u["kind"] for u in e.detail(gid)["updates"]]
-    assert events == ["contract_updated", "verifier_confirmed", "reopened", "comment", "achieved"]
+    assert events == ["goal_changed", "verifier_confirmed", "reopened", "comment", "achieved"]
 
 
-def test_contract_versions_and_events() -> None:
+def test_changes_are_noted_on_the_timeline() -> None:
     e = Env()
     g = e.goal()
-    e.req("PATCH", f"/goals/{g['id']}", {"constraints": "no new deps", "token_budget": 5000,
-                                         "protected_paths": ["./tests/"], "merge_policy": "approve"})
-    versions = e.req("GET", f"/goals/{g['id']}/contract-versions").json()["result"]
-    assert [v["version"] for v in versions] == [2, 1]
-    assert versions[0]["changed"] == ["constraints", "merge_policy", "protected_paths", "token_budget"]
-    assert versions[0]["snapshot"]["protected_paths"] == ["tests/"]
-    assert versions[0]["snapshot"]["checks"][0]["name"] == "signed off"
-    assert "contract_changed" in e.get(g["id"]).pending_reasons_json
-    e.req("PATCH", f"/goals/{g['id']}", {"stall_threshold": 5})  # 不是委托单字段
-    assert len(e.req("GET", f"/goals/{g['id']}/contract-versions").json()["result"]) == 2
-    assert e.req("PATCH", f"/goals/{g['id']}", {"protected_paths": "tests/"}).status_code == 400
+    e.req("PATCH", f"/goals/{g['id']}", {"description": "no new deps", "token_budget": 5000})
+    updates = e.detail(g["id"])["updates"]
+    assert (updates[-1]["event"], updates[-1]["content"]) == ("goal_changed", "description, token_budget")
+    assert "goal_changed" in e.get(g["id"]).pending_reasons_json
+    e.req("PATCH", f"/goals/{g['id']}", {"stall_threshold": 5})  # 设置，不记时间线
+    assert len(e.detail(g["id"])["updates"]) == len(updates)
 
 
 def test_human_events_reset_the_ladder() -> None:
@@ -269,8 +264,10 @@ def test_deadline_pause() -> None:
 def test_protected_files_include_what_checks_read() -> None:
     e = Env()
     pid = e.project()
-    g = e.goal(protected_paths=["infra/"], checks=[{"kind": "command", "name": "tests", "command": "pytest",
-                                                    "project_id": pid, "protects": ["tests/**", "./pytest.ini"]}])
+    g = e.goal(checks=[{"kind": "command", "name": "tests", "command": "pytest", "project_id": pid,
+                        "protects": ["tests/**", "./pytest.ini"]},
+                       {"kind": "command", "name": "plan", "command": "terraform plan", "project_id": pid,
+                        "protects": ["infra/"]}])
     assert protected_hits(["tests/**"], ["tests/unit/test_a.py", "src/a.py"]) == ["tests/unit/test_a.py"]
     finished_run(e, g["id"], files=["src/a.py"])
     assert e.detail(g["id"])["paused"] is False
@@ -314,8 +311,7 @@ def test_owner_proposes_the_verifier_and_the_proposer_confirms() -> None:
     args = {"checks": [{"kind": "command", "name": "coverage", "command": "make cov", "project_id": pid,
                         "metric": {"pattern": r"TOTAL.* (\d+)%", "target": 95, "unit": "%"},
                         "protects": ["tests/"]}],
-            "milestones": [{"title": "measure"}, {"title": "fill gaps"}], "scope": "auth only",
-            "protected_paths": ["migrations/"], "token_budget": 1}
+            "milestones": [{"title": "measure"}, {"title": "fill gaps"}], "token_budget": 1}
     assert e.call(other, "goal_verifier_propose", {k: v for k, v in args.items() if k != "token_budget"}
                   ).status_code == 403
     assert e.call(token, "goal_verifier_propose", args).status_code == 400  # 额度不归员工起草
@@ -323,7 +319,7 @@ def test_owner_proposes_the_verifier_and_the_proposer_confirms() -> None:
     assert e.call(token, "goal_verifier_propose", {**args, "checks": []}).json()["code"] == \
         "team_goal_verifier_required"
     out = e.tool(token, "goal_verifier_propose", args)
-    assert out["status"] == "drafting" and out["contract_version"] == 2 and out["scope"] == "auth only"
+    assert out["status"] == "drafting"
     d = e.detail(g["id"])
     assert [c["name"] for c in d["checks"]] == ["coverage"] and d["checks"][0]["metric"]["comparator"] == "gte"
     assert d["checks"][0]["protects"] == ["tests/"] and d["token_budget"] == 5000

@@ -1,6 +1,6 @@
-// Team · 目标委托单（桌面）：D-1895 新建目标只填标题、负责人和额度，详情看委托单卡片；D-1896 过了截止日期的目标暂停横幅与「继续」；
-// D-1897 判据区确认人工检查；D-1898 收件箱里的暂停通知与行内「继续」；D-1899 修改委托单、看版本历史；
-// D-1901 时间线和版本历史里委托单改动的字段名按中文显示。
+// Team · 目标的边界（桌面）：D-1895 新建目标一屏放完、没有委托单；D-1896 过了截止日期的目标暂停横幅与「继续」；
+// D-1897 判据区确认人工检查；D-1898 收件箱里的暂停通知与行内「继续」；D-1899 在属性里改额度上限；
+// D-1901 时间线里「目标已修改」的字段名按中文显示。
 // 团队空间、数字员工、目标经控制面对外接口准备，收尾先停运行，再删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -115,7 +115,7 @@ async function overdueGoalPaused(token, spaceId, emp) {
   assert.fail('2 分半内平台没有把过了截止日期的目标暂停');
 }
 
-test(acc.case('D-1895', '新建目标只填标题和负责人：额度没填时「创建」禁用、「其余几栏」默认收起，填上额度建好后是起草判据、委托单卡片写 v1 和合并门'), async () => {
+test(acc.case('D-1895', '新建目标一屏放完：额度预填好、判据直接露出、没有委托单那几栏；建好后是起草判据，详情没有委托单卡片'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const title = accName('goal');
@@ -126,23 +126,28 @@ test(acc.case('D-1895', '新建目标只填标题和负责人：额度没填时�
   await dialog.getByLabel('标题', { exact: true }).fill(title);
   await press(dialog.getByRole('button', { name: '负责人', exact: true }));
   await press(page.getByRole('listbox', { name: '负责人' }).getByRole('option', { name: emp.name }));
-  assert.equal(await dialog.getByTestId('goal-more-fields').count(), 0, '「其余几栏」没有默认收起');
+  const budget = dialog.getByLabel('额度上限（tokens）', { exact: true });
+  assert.equal(await budget.inputValue(), '1000000', '额度上限没有预填 1000000');
+  await seen(dialog.getByRole('button', { name: '添加检查' }), '判据没有直接露出来');
+  await seen(dialog.getByText('不填就由负责人起草，你确认后开工。'), '判据区没写不填会怎样');
+  for (const gone of ['其余几栏（可不填）', '合并方式', '限定可连的 SSH 主机', '范围', '约束', '不许改的文件']) {
+    assert.equal(await dialog.getByText(gone, { exact: true }).count(), 0, `新建目标还有「${gone}」`);
+  }
   const create = dialog.getByRole('button', { name: '创建', exact: true });
-  assert.equal(await create.isDisabled(), true, '额度没填时「创建」不是禁用');
-  await dialog.getByLabel('额度上限（tokens）', { exact: true }).fill('1000000');
+  await budget.fill('');
+  assert.equal(await create.isDisabled(), true, '额度清空后「创建」不是禁用');
+  await budget.fill('1000000');
   await press(create);
   const goalId = (await until(async () => /\/goals\/([^/?]+)$/.exec(await hash()), '建好后没有进入目标详情'))[1];
   await quiet(me.token, space.id);
 
   await seen(page.getByText('起草判据').first(), '新目标不是「起草判据」');
-  const card = page.getByTestId('goal-contract');
-  await seen(card.getByRole('button', { name: '版本历史', exact: true }).getByText('v1'), '委托单卡片没写 v1');
-  const merge = card.locator('li').filter({ hasText: '合并方式：' }).first();
-  await seen(merge, '委托单卡片没有合并方式');
-  assert.match(await merge.innerText(), /合并方式：\s*合并门：判据没退步就合/, '合并方式不是「合并门：判据没退步就合」');
+  assert.equal(await page.getByTestId('goal-contract').count(), 0, '详情还有委托单卡片');
+  await seen(page.getByRole('button', { name: '修改额度上限', exact: true }), '属性里没有可改的额度上限');
   const saved = await teamGoal(me.token, goalId);
   assert.equal(saved.owner_id, emp.id);
-  assert.equal(saved.contract_version, 1);
+  assert.equal(saved.token_budget, 1_000_000);
+  assert.equal(saved.contract_version, undefined, '接口还带着委托单版本号');
 });
 
 test(acc.case('D-1896', '过了截止日期被暂停的目标：详情顶部警示写截止日期，点「继续」前先改到下周，点完警示消失'), { timeout: 300_000 }, async () => {
@@ -199,52 +204,37 @@ test(acc.case('D-1898', '收件箱里目标暂停的通知：第二行写原因�
   await quiet(me.token, space.id);
 });
 
-test(acc.case('D-1899', '修改委托单的约束：卡片变 v2，展开版本历史有 v2、v1 两条'), async () => {
+test(acc.case('D-1899', '在属性里改额度上限：服务端额度变了，时间线写「目标已修改 · 额度上限」'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const goal = await newGoal(me.token, space.id, emp);
   await quiet(me.token, space.id);
-  const text = accName('约束');
 
   await go(page, `#/team/${space.id}/goals/${goal.id}`);
-  const card = page.getByTestId('goal-contract');
-  await press(card.getByRole('button', { name: '修改', exact: true }));
-  const dialog = page.getByRole('dialog', { name: '修改委托单' });
-  await dialog.getByRole('textbox', { name: '约束', exact: true }).fill(text);
-  await press(dialog.getByRole('button', { name: '保存', exact: true }));
-  await dialog.waitFor({ state: 'detached' });
-  const history = card.getByRole('button', { name: '版本历史', exact: true });
-  await seen(history.getByText('v2'), '保存后委托单卡片没变成 v2');
-  await seen(card.getByText(text), '卡片里没有新的约束');
-  await press(history);
-  const versions = card.getByRole('list', { name: '版本历史', exact: true }).locator('li');
-  await until(async () => (await versions.count()) === 2, '版本历史不是两条');
-  assert.match(await versions.nth(0).innerText(), /v2.*约束/s, '最新一条不是「v2 · 约束」');
-  assert.match(await versions.nth(1).innerText(), /v1.*创建/s, '最早一条不是「v1 · 创建」');
-  const saved = await teamGoal(me.token, goal.id);
-  assert.equal(saved.constraints, text);
-  assert.equal(saved.contract_version, 2);
+  await press(page.getByRole('button', { name: '修改额度上限', exact: true }));
+  await page.getByLabel('额度上限（tokens）', { exact: true }).fill('2000000');
+  await press(page.getByRole('button', { name: '保存', exact: true }));
+  await until(async () => (await teamGoal(me.token, goal.id)).token_budget === 2_000_000, '保存后服务端额度没变成 2000000');
+  await quiet(me.token, space.id);
+  const row = page.locator('[data-update-kind="system"]').filter({ hasText: '目标已修改' }).first();
+  await seen(row, '时间线没有「目标已修改」');
+  const text = await row.innerText();
+  assert.match(text, /目标已修改 · 额度上限/, `时间线这条不是「目标已修改 · 额度上限」: ${text}`);
+  assert.doesNotMatch(text, /token_budget/, `时间线露出了字段 key: ${text}`);
 });
 
-test(acc.case('D-1901', '加一条检查后委托单变 v2：时间线写「委托单已修改 · v2 · 检查」，版本历史 v2 写「检查」'), async () => {
+test(acc.case('D-1901', '加一条检查后时间线写「目标已修改 · 判据」，不露出字段 key'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const goal = await newGoal(me.token, space.id, emp);
   await quiet(me.token, space.id);
   await api('POST', `/team/v1/goals/${goal.id}/checks`, { token: me.token, body: { kind: 'manual', name: accName('签核') } });
-  assert.equal((await teamGoal(me.token, goal.id)).contract_version, 2);
+  await quiet(me.token, space.id);
 
   await go(page, `#/team/${space.id}/goals/${goal.id}`);
-  const row = page.locator('[data-update-kind="system"]').filter({ hasText: '委托单已修改' }).first();
-  await seen(row, '时间线没有「委托单已修改」');
+  const row = page.locator('[data-update-kind="system"]').filter({ hasText: '目标已修改' }).first();
+  await seen(row, '时间线没有「目标已修改」');
   const text = await row.innerText();
-  assert.match(text, /委托单已修改 · v2 · 检查/, `时间线这条不是「委托单已修改 · v2 · 检查」: ${text}`);
+  assert.match(text, /目标已修改 · 判据/, `时间线这条不是「目标已修改 · 判据」: ${text}`);
   assert.doesNotMatch(text, /checks/, `时间线露出了字段 key: ${text}`);
-  const card = page.getByTestId('goal-contract');
-  await press(card.getByRole('button', { name: '版本历史', exact: true }));
-  const versions = card.getByRole('list', { name: '版本历史', exact: true }).locator('li');
-  await until(async () => (await versions.count()) === 2, '版本历史不是两条');
-  const latest = await versions.nth(0).innerText();
-  assert.match(latest, /v2.*检查/s, `最新一条不是「v2 · 检查」: ${latest}`);
-  assert.doesNotMatch(latest, /checks/, `版本历史露出了字段 key: ${latest}`);
 });

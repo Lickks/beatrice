@@ -24,7 +24,7 @@ import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog'
 import { useIssueCreatedToast } from '../issues/createdToast';
 import { IssuesView } from '../issues/IssuesView';
 import { RoleBadge, useOwnedEmployees } from '../members/MemberBits';
-import { teamPath, useTeamSpaceId } from '../nav';
+import { teamPath, teamSettingsPath, useTeamSpaceId } from '../nav';
 import { useTeamMe } from '../useTeamMe';
 
 type WorkScope = 'assigned' | 'created';
@@ -48,7 +48,7 @@ function MemberDetail({ spaceId }: { spaceId: string }) {
 
   const title = (
     <TeamBreadcrumb
-      segments={[{ label: t('member.breadcrumb'), to: teamPath(spaceId, 'settings?tab=members') }]}
+      segments={[{ label: t('member.breadcrumb'), to: teamSettingsPath(spaceId, 'members') }]}
       leaf={
         member && (
           <>

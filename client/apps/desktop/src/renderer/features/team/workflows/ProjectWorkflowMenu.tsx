@@ -27,7 +27,7 @@ import { cn } from '@/lib/utils';
 
 import { TeamTip } from '../components/TeamTip';
 import { ActorAvatar } from '../avatar/ActorAvatar';
-import { teamPath } from '../nav';
+import { teamSettingsPath } from '../nav';
 import { HandoffForm, useHandlerName } from './ColumnHandoff';
 import { NEVER_HANDS_OFF, stepHandlerActor, type TeamProjectLite, type Workflow } from './model';
 import { StatusLabel } from './parts';
@@ -102,7 +102,7 @@ export function ProjectWorkflowMenu({
           {isAdmin && (
             <>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => navigate(`${teamPath(spaceId, 'settings')}?tab=workflows`)}>
+              <DropdownMenuItem onSelect={() => navigate(teamSettingsPath(spaceId, 'workflows'))}>
                 <Settings aria-hidden size={14} className="mr-2" />
                 {t('project.manage')}
               </DropdownMenuItem>

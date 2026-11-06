@@ -4287,6 +4287,19 @@
       "hint": "リモート IM では、承認が必要な操作の確認フローを維持します。",
       "fullAccessDisabled": "安全に確認できない操作が直接実行されないよう、リモート IM では Full Access を利用できません。",
       "permissionModeDisabled": "リモート IM は Beatrice Desktop の確認ポリシーを使用するため、この権限モードは利用できません。"
+    },
+    "groups": {
+      "app": "アプリ"
+    },
+    "teamProfile": {
+      "about": "自己紹介",
+      "aboutHint": "あなたが所有するデジタル社員の実行に毎回共有されます。",
+      "aboutPlaceholder": "例: Go と Postgres を使うバックエンドエンジニア。簡潔な PR と変更に合わせたテストを好みます。",
+      "tooLong": "プロフィールが長すぎます（最大 {{max}} 文字、現在 {{count}} 文字）。",
+      "timezone": "タイムゾーン",
+      "timezoneSystem": "システムに従う（{{city}}）",
+      "failed": "保存できませんでした。もう一度お試しください。",
+      "section": "プロフィール"
     }
   },
   "remoteDevice": {
@@ -5639,7 +5652,8 @@
       "regionCodeDev": "Dev",
       "viewReleaseNotes": "リリースノートを表示",
       "reopenUpdateBanner": "更新の準備完了 — クリックして確認",
-      "downloadMobile": "Beatrice モバイル版をダウンロード"
+      "downloadMobile": "Beatrice モバイル版をダウンロード",
+      "openSettings": "設定"
     },
     "mobileDownload": {
       "title": "Beatrice をリモート操作",

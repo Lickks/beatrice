@@ -3,26 +3,25 @@
  * 多选筛选胶囊（所有者、模型，每项带个数）、「显示」浮层（排序字段 + 方向、列显隐）、7 天走势小柱图、多选后的批量归档 / 恢复条。
  */
 import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ChevronDown, SlidersHorizontal, X } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { SelectField } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { MENU_ITEM_CLASS } from '@/features/cc-agent/sidebar/menuStyles';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { TeamTip } from '../components/TeamTip';
+import { OptionsPicker } from '../issues/pickers';
 import { decodeTeamError } from '../api';
 import { usePresence } from '../components/motion';
 import { COLUMN_KEYS, SORT_DEFAULT, SORT_FIELDS, type DayBucket, type ListView } from './activity';
 import { employeeApi, type TeamEmployee } from './types';
 
-/** 多选筛选：选了几项就在按钮上写几（照 Multica 筛选子菜单，每项右边是个数）；点项不关菜单 */
+/** 多选筛选：选了几项就在按钮上写几，每项右边是个数（照 Multica 筛选子菜单）；列表和其它选人处同款，多于 8 项可搜 */
 export function MultiFilterMenu({
   label,
   value,
@@ -31,35 +30,30 @@ export function MultiFilterMenu({
 }: {
   label: string;
   value: string[];
-  options: { value: string; label: string; count: number }[];
+  options: { value: string; label: string; count: number; icon?: ReactNode }[];
   onToggle: (v: string) => void;
 }) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
+    <OptionsPicker
+      multiple
+      ariaLabel={label}
+      searchable={options.length > 8}
+      options={options.map((o) => ({
+        value: o.value,
+        label: o.label,
+        icon: o.icon,
+        trailing: <span className="pl-3 text-12 tabular-nums text-[var(--text-secondary)]">{o.count}</span>,
+      }))}
+      selected={value}
+      onSelect={onToggle}
+      trigger={
         <Button variant="secondary" size="sm" compact aria-label={label} className={cn('font-normal', value.length > 0 && 'text-[var(--text-primary)]')}>
           {label}
           {value.length > 0 && <span className="rounded bg-[var(--surface-chip)] px-1 text-11 tabular-nums">{value.length}</span>}
           <ChevronDown size={13} className="text-[var(--text-tertiary)]" />
         </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="max-h-72 min-w-[180px] overflow-y-auto">
-        {options.map((o) => (
-          <DropdownMenuCheckboxItem
-            key={o.value}
-            className={MENU_ITEM_CLASS}
-            checked={value.includes(o.value)}
-            onSelect={(e) => e.preventDefault()}
-            onCheckedChange={() => onToggle(o.value)}
-          >
-            <span className="min-w-0 flex-1 truncate" title={o.label}>
-              {o.label}
-            </span>
-            <span className="pl-3 text-12 tabular-nums text-[var(--text-secondary)]">{o.count}</span>
-          </DropdownMenuCheckboxItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      }
+    />
   );
 }
 

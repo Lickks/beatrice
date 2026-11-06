@@ -1599,11 +1599,8 @@ class TeamRunner:
                 kind = str(cfg.get("type") or "").strip().lower()
                 mcp[str(name)] = {"type": "sse" if kind == "sse" else "http", "url": str(cfg["url"]),
                                   "headers": {str(k): str(v) for k, v in headers.items()} if isinstance(headers, dict) else {}}
-        # 目标限定了可连的 SSH 主机时，非 SSH 项目的会话也要写 target 文件，名单才到得了 beatrice_ssh
-        allowed_hosts = payload.get("ssh_allowed_hosts")
-        allowed_hosts = [str(h) for h in allowed_hosts] if isinstance(allowed_hosts, list) else None
         if ssh and ssh.get("host_id") and builtin["ssh"]:
-            self._bind_ssh_target(op, node_session_id, str(ssh["host_id"]), str(ssh.get("dir") or ""), allowed_hosts)
+            self._bind_ssh_target(op, node_session_id, str(ssh["host_id"]), str(ssh.get("dir") or ""))
             brief_parts.append(
                 "## SSH Project\n\n"
                 f"This project lives on the remote machine `{ssh['host_id']}` in `{ssh.get('dir') or '~'}`. "
@@ -1611,8 +1608,6 @@ class TeamRunner:
                 "machine through the `beatrice_ssh` MCP tools (its default target is already set to this host and "
                 "directory)."
             )
-        elif allowed_hosts is not None and builtin["ssh"]:
-            self._bind_ssh_target(op, node_session_id, "", "", allowed_hosts)
         resume = payload.get("resume") or {}
         anchor = resume.get("resume_anchor") or payload.get("resume_anchor") or {}
         resume_id = resume.get("session_id") or anchor.get("session_id") or None
@@ -1688,8 +1683,7 @@ class TeamRunner:
             return str(result.get("index") or result.get("content") or "")
         return str(result or "")
 
-    def _bind_ssh_target(self, op: Any, session_id: str, host: str, cwd: str,
-                         allowed_hosts: list[str] | None = None) -> None:
+    def _bind_ssh_target(self, op: Any, session_id: str, host: str, cwd: str) -> None:
         from awb_common.ownership import chown_fd_to_operator, open_operator_dir, write_operator_file
 
         # state/ 归 operator：逐级不跟软链打开，target 目录 0700、文件 0600，MCP 以 operator 身份读
@@ -1698,8 +1692,7 @@ class TeamRunner:
         try:
             os.fchmod(dir_fd, 0o700)
             chown_fd_to_operator(dir_fd, uid=op.unix_uid, gid=op.unix_gid)
-            data = {**({"host": host} if host else {}), **({"cwd": cwd} if cwd.startswith("/") else {}),
-                    **({"allowedHosts": allowed_hosts} if allowed_hosts is not None else {})}
+            data = {"host": host, **({"cwd": cwd} if cwd.startswith("/") else {})}
             write_operator_file(dir_fd, f"{session_id}.json", json.dumps(data).encode("utf-8"),
                                 uid=op.unix_uid, gid=op.unix_gid, mode=0o600)
         finally:

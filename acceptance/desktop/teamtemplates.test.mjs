@@ -109,7 +109,7 @@ test(acc.case('D-430', 'owner 在设置·团队模板里发布模板：勾员工
   });
   const name = accName('tpl');
 
-  await go(page, `#/team/${space.id}/settings?tab=templates`);
+  await go(page, `#/settings?space=${space.id}&team=templates`);
   await press(page.getByRole('button', { name: '发布为模板', exact: true }));
   const dialog = page.getByRole('dialog', { name: '发布团队模板' });
   await press(dialog.getByRole('checkbox', { name: emp.name, exact: true }));
@@ -152,7 +152,7 @@ test(acc.case('D-431', '从模板库装进另一个团队空间：撞名改名�
   await api('POST', `/team/v1/spaces/${target.id}/employees`, { token: me.token, body: { name: emp.name, engine: 'claude', model: TEAM_MODEL, access: 'space' } });
   const newName = accName('emp-new');
 
-  await go(page, `#/team/${target.id}/settings?tab=templates`);
+  await go(page, `#/settings?space=${target.id}&team=templates`);
   await press((await openTemplate(tpl.name)).getByRole('button', { name: '装进本空间', exact: true }));
   const dialog = page.getByRole('dialog', { name: `安装「${tpl.name}」` });
   const rename = dialog.getByLabel(`「${emp.name}」改名为`, { exact: true });
@@ -201,7 +201,7 @@ test(acc.case('D-432', '撤回自己发布的模板：页内确认，取消不�
   });
   const tpl = await publish(me.token, space.id, { employee_ids: [emp.id] });
 
-  await go(page, `#/team/${space.id}/settings?tab=templates`);
+  await go(page, `#/settings?space=${space.id}&team=templates`);
   const row = card(tpl.name);
   await seen(row, '模板库里没有这个模板');
   const drawer = await openTemplate(tpl.name);
@@ -230,7 +230,7 @@ test(acc.case('D-1806', '装模板的弹窗里模型和思考强度已经是具�
   const target = await createSpace(me.token);
   const newName = accName('emp-new');
 
-  await go(page, `#/team/${target.id}/settings?tab=templates`);
+  await go(page, `#/settings?space=${target.id}&team=templates`);
   await press((await openTemplate(tpl.name)).getByRole('button', { name: '装进本空间', exact: true }));
   const dialog = page.getByRole('dialog', { name: `安装「${tpl.name}」` });
   const rename = dialog.getByLabel(`「${emp.name}」改名为`, { exact: true });
@@ -266,7 +266,7 @@ test(acc.case('D-2011', '模板库里点开模板，详情逐类列出里面的�
   });
   const tpl = await publish(me.token, space.id, { employee_ids: [emp.id], skill_ids: [skill.id], autopilot_ids: [ap.id] });
 
-  await go(page, `#/team/${space.id}/settings?tab=templates`);
+  await go(page, `#/settings?space=${space.id}&team=templates`);
   const drawer = await openTemplate(tpl.name);
   await seen(drawer.getByRole('heading', { name: tpl.name, exact: true }), '详情顶部没有模板名');
   const employees = drawer.getByRole('region', { name: '数字员工', exact: true });
@@ -349,7 +349,7 @@ test(acc.case('D-2019', '设置·团队模板「本空间装过的模板」：�
     token: me.token, body: { name: tpl.name, description: 'v2', employee_ids: [emp.id], project_ids: [project.id] },
   });
 
-  await go(page, `#/team/${target.id}/settings?tab=templates`);
+  await go(page, `#/settings?space=${target.id}&team=templates`);
   const row = page.getByTestId('template-install-row').filter({ hasText: tpl.name });
   await seen(row, '「本空间装过的模板」里没有这次安装', 15_000);
   const text = await row.innerText();
@@ -381,7 +381,7 @@ test(acc.case('D-2020', '来源空间里点开自己发布的模板「发布新�
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { token: me.token, body: { title: accName('proj') } });
   const tpl = await publish(me.token, space.id, { employee_ids: [emp.id] });
 
-  await go(page, `#/team/${space.id}/settings?tab=templates`);
+  await go(page, `#/settings?space=${space.id}&team=templates`);
   const drawer = await openTemplate(tpl.name);
   await press(drawer.getByRole('button', { name: '发布新版本', exact: true }));
   const dialog = page.getByRole('dialog', { name: `发布「${tpl.name}」的新版本` });

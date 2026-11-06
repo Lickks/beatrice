@@ -1,4 +1,4 @@
-"""目标（ADR-0032）的执行边界：命令检查怎么下发到节点、合并门 / 合并审批、主分支保护核对、SSH 主机名单。"""
+"""目标（ADR-0032）的执行边界：命令检查怎么下发到节点、合并门 / 合并审批、主分支保护核对。"""
 
 from __future__ import annotations
 
@@ -10,9 +10,8 @@ from awb_cp.team import models as tm
 from awb_cp.team import vcs
 from awb_cp.team.core import iso
 from awb_cp.team.goal_checks import GoalCheckRunner
-from awb_cp.team.goals import goal_ssh_hosts
 from awb_cp.team.runs import RunService
-from test_team_goals import MANUAL, Env
+from test_team_goals import Env
 
 
 def connect(e: Env) -> None:
@@ -132,19 +131,12 @@ def test_merge_gate_merges_when_nothing_got_worse(gitlab: Any) -> None:
     assert events[-2:] == ["merge_requested", "merged"] and "merge_gate_failed" in events
 
 
-def test_merge_gate_without_checks_for_the_project_merges(gitlab: Any) -> None:
+def test_merge_waits_for_approval_when_no_command_check_covers_the_project(gitlab: Any) -> None:
     e = Env()
     g, _pid, token = mr_setup(e, gitlab)
-    with e.h.ctx.session() as s:
-        s.query(tm.TeamGoalCheck).filter_by(goal_id=g["id"]).update({"project_id": None, "kind": "manual"})
-    out = e.tool(token, "merge_request_create", {"source_branch": "agent/eve/acm-1"})
-    GoalCheckRunner(e.h.ctx, node_call=lambda *_: pytest.fail("no checks to run")).run_merge_gate(out["id"])
-    assert e.detail(g["id"])["merge_requests"][0]["state"] == "merged"
-
-
-def test_merge_approval_when_the_goal_asks_for_it(gitlab: Any) -> None:
-    e = Env()
-    g, _pid, token = mr_setup(e, gitlab, merge_policy="approve")
+    other = e.project()
+    with e.h.ctx.session() as s:  # 命令检查跑在别的项目上：这个项目平台验不了
+        s.query(tm.TeamGoalCheck).filter_by(goal_id=g["id"]).update({"project_id": other})
     out = e.tool(token, "merge_request_create", {"source_branch": "agent/eve/acm-1"})
     assert out["state"] == "pending" and ("merge_approval", "action_required") in e.inbox(e.alice)
     assert e.tool(token, "merge_request_create", {"source_branch": "agent/eve/acm-1"})["id"] == out["id"]
@@ -170,7 +162,8 @@ def test_merge_protection_reports_what_gitlab_enforces(gitlab: Any) -> None:
         s.add(tm.TeamVcsConnection(id="tvc_1", space_id=e.space, instance_url="https://gitlab.example.com",
                                    access_token="tok", connected_by=e.alice["id"], created_at=iso(), updated_at=iso()))
         s.get(tm.TeamEmployee, e.emp).custom_env_json = {"GITLAB_TOKEN": "emp-token"}
-    g = e.goal(scope_project_ids=[pid, plain])
+    g = e.goal(checks=[{"kind": "command", "name": "unit", "command": "pytest", "project_id": pid}])
+    e.post(f"/spaces/{e.space}/issues", {"title": "docs", "project_id": plain, "goal_id": g["id"]})
     gitlab.answers[("GET", "/projects/acme%2Fapp/protected_branches/main")] = {
         "push_access_levels": [{"access_level": 40}], "merge_access_levels": [{"access_level": 40}]}
     gitlab.answers[("GET", "/projects/acme%2Fapp/members/all/")] = {"access_level": 30}
@@ -184,13 +177,7 @@ def test_merge_protection_reports_what_gitlab_enforces(gitlab: Any) -> None:
     assert items[0]["state"] == "unprotected"
 
 
-def test_ssh_host_allowlist_and_changed_files() -> None:
-    e = Env()
-    limited = e.goal(ssh_hosts=["build-01"])
-    free = e.goal()
-    with e.h.ctx.session() as s:
-        assert goal_ssh_hosts(s, limited["id"]) == ["build-01"]
-        assert goal_ssh_hosts(s, free["id"]) is None and goal_ssh_hosts(s, None) is None
+def test_run_report_records_changed_files() -> None:
     run = tm.TeamRun()
     RunService._apply_report(run, {"changed_files": ["a", "b"], "usage": {"input_tokens": 3}})  # noqa: SLF001
     assert (run.changed_files_json, run.input_tokens) == (["a", "b"], 3)

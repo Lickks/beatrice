@@ -32,7 +32,7 @@
     }
   },
   "settings": {
-    "general": "一般",
+    "general": "スペース情報",
     "members": "メンバー",
     "templates": "チームテンプレート",
     "labels": "ラベル",
@@ -40,7 +40,6 @@
     "workflows": "ステータスとワークフロー",
     "quick-actions": "クイックアクション",
     "wakeups": "ウェイクアップ",
-    "profile": "プロフィール",
     "notifications": "通知",
     "code": "コード",
     "mcp": "MCP サーバー",

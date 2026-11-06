@@ -136,8 +136,11 @@ test(acc.case('D-250', 'Ctrl+K 命令面板：空查询列出新建任务和最�
   await input.fill('设置');
   await page.getByRole('dialog').getByText('页面', { exact: true }).waitFor();
   await input.press('Enter');
-  await until(async () => page.url().endsWith(`/team/${space.id}/settings`), '回车后没跳到设置页');
+  await until(async () => page.url().includes(`#/settings?space=${encodeURIComponent(space.id)}&team=general`), '回车后没跳到这个团队空间的设置');
   await input.waitFor({ state: 'detached' });
+  // 设置页不在 Team 外壳里：返回后再接着用命令面板
+  await press(page.getByRole('button', { name: '返回', exact: true }));
+  await until(async () => page.url().includes(`/team/${space.id}/`), '从设置返回没回到团队空间');
 
   await page.keyboard.press('Control+K');
   await input.fill('新建任务');

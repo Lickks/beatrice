@@ -103,8 +103,8 @@ test(acc.case('D-960', '应用设置资料卡改名字：卡片和侧栏跟着�
     await renameInSettings(name);
     await seen(page.getByText(name, { exact: true }).first(), '资料卡上没显示新名字');
     await until(async () => (await api('GET', '/team/v1/me/profile')).display_name === name, '新名字没存到 Server');
-    await seen(page.getByRole('link', { name: `应用设置，当前用户：${name}` }).first(), '侧栏头像卡没跟着改名');
-    await go(page, `#/team/${space.id}/settings?tab=members`);
+    await seen(page.getByRole('link', { name: `设置，当前用户：${name}` }).first(), '侧栏头像卡没跟着改名');
+    await go(page, `#/settings?space=${space.id}&team=members`);
     await seen(page.getByRole('row').filter({ hasText: '（你）' }).filter({ hasText: name }), '成员名册里自己那行不是新名字');
   } finally {
     await renameInSettings(original);
@@ -142,7 +142,7 @@ test(acc.case('D-961', 'Team 里的真人头像用 Server 上的头像；点头�
     body: { title: accName('issue'), assignee_type: 'member', assignee_id: me.userId },
   });
   await setMyAvatar();
-  await go(page, `#/team/${space.id}/settings?tab=members`);
+  await go(page, `#/settings?space=${space.id}&team=members`);
   await seen(myLink().locator(`img[src="${PNG}"]`), '成员名册里自己那行不是 Server 上的头像');
   await press(myLink());
   await until(async () => (await page.evaluate(() => location.hash)) === `#/team/${space.id}/members/${me.userId}`, '点头像没进成员详情');

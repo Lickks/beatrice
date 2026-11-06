@@ -15,9 +15,6 @@ const ROWS: { tab: string; anchor: string; label: string; hint?: string }[] = [
   { tab: 'general', anchor: 'prefix', label: 'teamSpaces:general.prefix' },
   { tab: 'general', anchor: 'auto-archive', label: 'teamSpaces:general.autoArchive' },
   { tab: 'members', anchor: 'add', label: 'teamSpaces:members.addTitle' },
-  { tab: 'profile', anchor: 'identity', label: 'teamSpaces:profile.identity', hint: 'teamSpaces:profile.identityHint' },
-  { tab: 'profile', anchor: 'about', label: 'teamSpaces:profile.about', hint: 'teamSpaces:profile.aboutHint' },
-  { tab: 'profile', anchor: 'timezone', label: 'teamSpaces:profile.timezone', hint: 'teamSpaces:profile.timezoneHint' },
 ];
 
 export interface SettingsSearchDoc {

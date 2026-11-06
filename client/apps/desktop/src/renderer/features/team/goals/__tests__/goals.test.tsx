@@ -20,20 +20,16 @@ import { GoalDetailPage } from '../../pages/GoalDetailPage';
 import { GoalsPage } from '../../pages/GoalsPage';
 import {
   buildIssueTree,
+  changedFields,
   checkDraftValid,
   checkInputOf,
-  contractDraftOf,
-  contractDraftValid,
-  contractFields,
-  contractPatch,
   emptyCheck,
-  emptyContractDraft,
   goalActions,
   groupGoals,
   metricSeries,
   milestoneTree,
-  parseContractUpdate,
   sparkPoints,
+  validBudget,
   verifierIssue,
   verifierProgress,
   type GoalCheck,
@@ -47,12 +43,11 @@ import {
 const goal = (over: Partial<TeamGoal>): TeamGoal => ({
   id: 'g1', space_id: 's1', title: 'Sign-off', description: '', status: 'running',
   owner_type: 'employee', owner_id: 'e1', owner_name: 'Eve', proposer_id: 'u1', proposer_name: 'Alice',
-  due_date: null, stall_threshold: 3, auto_achieve: false,
+  due_date: null, stall_threshold: 3,
   verifier_confirmed_at: null, verified_at: null, ladder_level: 0, no_progress: 0, idle_level: 0,
   next_iteration_at: null, pending_reasons: [], iteration_count: 0, issue_count: 0,
-  scope: '', scope_project_ids: [], scope_projects: [], constraints: '', protected_paths: [], token_budget: null,
-  merge_policy: 'gate', ssh_hosts: null, paused: false, paused_at: null, pause_reason: null, pause_detail: null,
-  contract_version: 1, checks_running: false, verifier: { passed: 0, total: 0, manual_passed: 0, manual_total: 0 },
+  token_budget: null, paused: false, paused_at: null, pause_reason: null, pause_detail: null,
+  checks_running: false, verifier: { passed: 0, total: 0, manual_passed: 0, manual_total: 0 },
   created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z', ...over,
 });
 
@@ -90,10 +85,9 @@ const milestone = (id: string, parent_id: string | null): LedgerEntry =>
   ledgerEntry({ id, kind: 'milestone', title: id, status: 'todo', parent_id });
 
 describe('goal model', () => {
-  it('parses the contract-updated timeline content into version and field keys', () => {
-    expect(parseContractUpdate('v3: checks, merge_policy')).toEqual({ version: 3, fields: ['checks', 'merge_policy'] });
-    expect(parseContractUpdate('v2: scope')).toEqual({ version: 2, fields: ['scope'] });
-    expect(parseContractUpdate('something else')).toBeNull();
+  it('reads which fields a goal-changed timeline entry is about', () => {
+    expect(changedFields('checks, token_budget')).toEqual(['checks', 'token_budget']);
+    expect(changedFields('')).toEqual([]);
   });
 
   it('groups by status in lifecycle order, paused first, empty groups dropped', () => {
@@ -200,30 +194,11 @@ describe('goal model', () => {
     expect(verifierIssue([{ ...emptyCheck(), name: 'unit' }])).toBe('invalid');
   });
 
-  it('contract fields carry merge policy and auto-achieve, never the retired limits', () => {
-    const d = {
-      ...emptyContractDraft(), scope: ' api ', tokenBudget: '1000', mergePolicy: 'approve' as const,
-      autoAchieve: true, limitSsh: true, sshHosts: ['h1'],
-    };
-    const fields = contractFields(d);
-    expect(fields).toEqual({
-      scope: 'api', scope_project_ids: [], constraints: '', protected_paths: [], token_budget: 1000,
-      merge_policy: 'approve', auto_achieve: true, ssh_hosts: ['h1'],
-    });
-
-    const g = goal({ scope: 'api', token_budget: 1000, merge_policy: 'gate', auto_achieve: false, ssh_hosts: null });
-    const draft = contractDraftOf(g);
-    expect(draft).toMatchObject({ tokenBudget: '1000', mergePolicy: 'gate', autoAchieve: false });
-    expect(contractPatch(g, contractFields(draft))).toEqual({});
-    expect(contractPatch(g, contractFields({ ...draft, tokenBudget: '', mergePolicy: 'approve', autoAchieve: true })))
-      .toEqual({ token_budget: null, merge_policy: 'approve', auto_achieve: true });
-  });
-
   it('the token budget is required and must be a positive integer', () => {
-    expect(contractDraftValid({ ...emptyContractDraft(), tokenBudget: '' })).toBe(false);
-    expect(contractDraftValid({ ...emptyContractDraft(), tokenBudget: '1000' })).toBe(true);
-    expect(contractDraftValid({ ...emptyContractDraft(), tokenBudget: '0' })).toBe(false);
-    expect(contractDraftValid({ ...emptyContractDraft(), tokenBudget: '1.5' })).toBe(false);
+    expect(validBudget('')).toBe(false);
+    expect(validBudget('1000')).toBe(true);
+    expect(validBudget('0')).toBe(false);
+    expect(validBudget('1.5')).toBe(false);
   });
 });
 
@@ -293,7 +268,7 @@ describe('GoalsPage', () => {
     expect(container.querySelector('[data-skeleton]')).toBeNull();
   });
 
-  it('requires a budget and submits only the contract fields the server accepts', async () => {
+  it('fits on one screen: the budget comes prefilled and only goal fields are submitted', async () => {
     respond({ '/team/v1/spaces/s1/goals': [] });
     api.post.mockResolvedValue(goal({ id: 'g9' }));
     renderAt('/team/s1/goals');
@@ -303,9 +278,14 @@ describe('GoalsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'field.owner' }));
     fireEvent.click(await screen.findByRole('option', { name: 'Eve' }));
     const create = screen.getByRole('button', { name: 'action.create' });
-    expect((create as HTMLButtonElement).disabled).toBe(true); // 额度还没填
-    fireEvent.change(screen.getByLabelText('contract.tokenBudget'), { target: { value: '1000' } });
+    expect((screen.getByLabelText('field.tokenBudget') as HTMLInputElement).value).toBe('1000000');
     expect((create as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.change(screen.getByLabelText('field.tokenBudget'), { target: { value: '' } });
+    expect((create as HTMLButtonElement).disabled).toBe(true); // 额度必填
+    fireEvent.change(screen.getByLabelText('field.tokenBudget'), { target: { value: '1000' } });
+    expect((create as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByText('create.checksEmpty')).toBeTruthy(); // 判据直接露出来，不用展开
+    expect(screen.getByText('create.achieveHint')).toBeTruthy();
     fireEvent.click(create);
     await waitFor(() => expect(api.post).toHaveBeenCalled());
     const [url, body] = api.post.mock.calls[0];
@@ -313,11 +293,8 @@ describe('GoalsPage', () => {
     expect(body).toEqual({
       title: 'Ship A', description: '',
       owner_type: 'employee', owner_id: 'e1', due_date: null,
-      checks: [],
-      scope: '', scope_project_ids: [], constraints: '', protected_paths: [], token_budget: 1000,
-      merge_policy: 'gate', auto_achieve: false, ssh_hosts: null,
+      checks: [], token_budget: 1000,
     });
-    expect(body).toMatchObject({ token_budget: 1000 });
     for (const retired of ['key_results', 'review_interval_seconds', 'require_plan_confirm']) expect(body).not.toHaveProperty(retired);
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/team/s1/goals/g9'));
   });
@@ -366,7 +343,7 @@ describe('GoalDetailPage', () => {
     updates: [
       { id: 'u1', goal_id: 'g1', kind: 'comment', author_type: 'member', author_id: 'u1', author_name: 'Alice', run_id: null, content: 'round 1 comment', event: '', created_at: '2026-10-02T00:00:00Z' },
       { id: 'u2', goal_id: 'g1', kind: 'system', author_type: 'system', author_id: '', author_name: '', run_id: null, content: '', event: 'verified', created_at: '2026-10-03T00:00:00Z' },
-      { id: 'u3', goal_id: 'g1', kind: 'system', author_type: 'member', author_id: 'u1', author_name: 'Alice', run_id: null, content: 'v3: checks, merge_policy', event: 'contract_updated', created_at: '2026-10-04T00:00:00Z' },
+      { id: 'u3', goal_id: 'g1', kind: 'system', author_type: 'member', author_id: 'u1', author_name: 'Alice', run_id: null, content: 'checks, token_budget', event: 'goal_changed', created_at: '2026-10-04T00:00:00Z' },
     ],
     ...over,
   });
@@ -420,6 +397,19 @@ describe('GoalDetailPage', () => {
 
     fireEvent.click(rows[0]);
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/issues/i1');
+  });
+
+  it('lets the proposer change the token budget from the properties, with no contract card', async () => {
+    api.patch.mockResolvedValue({});
+    respond({ '/team/v1/goals/g1': detail({ token_budget: 10000 }) });
+    renderAt('/team/s1/goals/g1');
+    const edit = await screen.findByRole('button', { name: 'budget.edit' });
+    expect(screen.queryByTestId('goal-contract')).toBeNull();
+    expect(screen.queryByLabelText('field.mergePolicy')).toBeNull();
+    fireEvent.click(edit);
+    fireEvent.change(await screen.findByLabelText('field.tokenBudget'), { target: { value: '50000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'budget.save' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/goals/g1', { token_budget: 50000 }));
   });
 
   it('shows what the goal is waiting for, including the ladder level', async () => {
@@ -492,10 +482,10 @@ describe('GoalDetailPage', () => {
     const timeline = await screen.findByRole('list', { name: 'timeline.title' });
     expect(within(timeline).getByText('round 1 comment')).toBeTruthy();
     expect(within(timeline).getByText('event.verified')).toBeTruthy();
-    const contract = timeline.querySelectorAll('[data-update-kind="system"]')[1].textContent ?? '';
-    expect(contract).toContain('v3');
-    expect(contract).toContain('contract.fieldName.checks');
-    expect(contract).toContain('contract.fieldName.merge_policy');
+    const changed = timeline.querySelectorAll('[data-update-kind="system"]')[1].textContent ?? '';
+    expect(changed).toContain('event.goal_changed');
+    expect(changed).toContain('changedField.checks');
+    expect(changed).toContain('changedField.token_budget');
     expect(screen.queryByText('timeline.reported')).toBeNull();
   });
 

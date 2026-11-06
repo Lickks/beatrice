@@ -342,7 +342,6 @@ describe('TeamLayout', () => {
       ['nav.squads', '/team/s1/squads'],
       ['nav.skills', '/team/s1/skills'],
       ['nav.usage', '/team/s1/usage'],
-      ['nav.settings', '/team/s1/settings'],
     ]);
     for (const label of ['nav.groups.pinned', 'nav.groups.work', 'nav.groups.aiTeam']) {
       expect(screen.getByText(label)).toBeTruthy();

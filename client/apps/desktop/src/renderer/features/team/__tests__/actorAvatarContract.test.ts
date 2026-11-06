@@ -22,12 +22,12 @@ const TEAM_ROOT = resolve(__dirname, '..');
 const DIRECT_AVATAR_ALLOWED = new Map<string, string>([
   ['avatar/ActorAvatar.tsx', '字典解析后的唯一画法'],
   ['ModeSwitcher.tsx', '本人账号头像取登录资料；Solo 侧栏也用它，那里没有团队字典'],
-  ['pages/SettingsPage.tsx', '设置页侧栏组头是本人账号头像，取登录资料'],
   ['onboarding/TeamOnboarding.tsx', '新建空间引导页不在团队外壳里，这时还没有员工'],
   ['templates/TemplateDetail.tsx', '模板里的员工 / 小队是模板自带的定义，不是空间里的对象，没有 id；新建空间引导页（外壳外）也用它'],
 ]);
 
-const CATALOG_SHELLS = new Set(['TeamLayout.tsx', 'TeamIssueWindowLayout.tsx', 'issues/catalog.tsx']);
+// 设置页里团队空间那一块（TeamSettingsSection）不在 Team 外壳里，自己挂字典
+const CATALOG_SHELLS = new Set(['TeamLayout.tsx', 'TeamIssueWindowLayout.tsx', 'issues/catalog.tsx', 'pages/settings/TeamSettingsSection.tsx']);
 
 // 模块级缓存的例外：存的不是会被别人改掉的服务端数据
 const MODULE_CACHE_ALLOWED = new Map<string, string>([

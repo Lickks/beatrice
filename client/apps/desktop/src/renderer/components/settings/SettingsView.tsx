@@ -54,6 +54,17 @@ import { getLastWorkingDir, subscribeToLastWorkingDir } from '@/state/lastWorkin
 import { BillingSettingsSection } from '@/features/billing/BillingPage';
 import { canAccessBillingSettings } from './billingVisibility';
 import { UsageHistorySection } from './usage/UsageHistorySection';
+import { TeamProfileFields } from '@/features/team/pages/settings/TeamProfileFields';
+import {
+  TeamSettingsNav,
+  TeamSettingsPanel,
+  TeamSettingsScope,
+  resolveTeamSettingsTab,
+  useSettingsTeamSpace,
+  useTeamSettingsSearchDocs,
+} from '@/features/team/pages/settings/TeamSettingsSection';
+import { searchSettings as searchTeamSettings } from '@/features/team/pages/settings/searchIndex';
+import type { ExtraSettingsSearch } from './SettingsSearchBox';
 import { awbHiddenSettingsTabs, isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 import { CURRENT_CINDY_REGION } from '../../../shared/brandRegion';
 
@@ -79,6 +90,11 @@ export function SettingsView() {
   );
   const rawTab = searchParams.get('tab');
   const rawSection = searchParams.get('section');
+  // 从 Team 进来时带 ?space=：导航下面接上这个团队空间的设置；?team= 是选中的团队空间分区
+  const spaceParam = searchParams.get('space');
+  const { space: teamSpace, loaded: teamSpacesLoaded } = useSettingsTeamSpace(spaceParam);
+  const teamTab = teamSpace && searchParams.has('team') ? resolveTeamSettingsTab(searchParams.get('team')) : null;
+  const [teamJump, setTeamJump] = useState<{ anchor: string; n: number } | null>(null);
   const canAccessBilling = canAccessBillingSettings({
     mode,
     membershipKind: user?.membershipKind ?? null,
@@ -121,6 +137,15 @@ export function SettingsView() {
     setSearchParams(next, { replace: true });
   }, [canAccessBilling, rawTab, searchParams, setSearchParams]);
 
+  // 已不在这个团队空间（被移出 / 空间删了）：去掉团队空间那一块，留在应用设置
+  useEffect(() => {
+    if (!spaceParam || !teamSpacesLoaded || teamSpace) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete('space');
+    next.delete('team');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams, spaceParam, teamSpace, teamSpacesLoaded]);
+
   // 「IM 机器人」官方/个人已纵向同页展示；?imGroup=cindy|personal 只负责把
   // 深链滚动到对应分区。旧「飞书机器人」深链继续定位到「个人」。
   const activeImGroupRaw = activeTab === 'im-bot' ? searchParams.get('imGroup') : null;
@@ -137,12 +162,13 @@ export function SettingsView() {
   const contentScrollRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     contentScrollRef.current?.scrollTo({ top: 0 });
-  }, [activeTab]);
+  }, [activeTab, teamTab]);
 
   const handleSelectTab = useCallback(
     (tab: SettingsTab) => {
-      if (tab === activeTab) return;
+      if (tab === activeTab && !teamTab) return;
       const next = new URLSearchParams(searchParams);
+      next.delete('team');
       next.delete('openPanel');
       next.delete('ghost');
       next.delete('imGroup');
@@ -159,14 +185,43 @@ export function SettingsView() {
       }
       setSearchParams(next, { replace: true });
     },
-    [activeTab, searchParams, setSearchParams],
+    [activeTab, searchParams, setSearchParams, teamTab],
+  );
+
+  /** 切到团队空间的某个分区：应用设置的参数和上一个分区自己的参数（workflow、install 等）都不带过去 */
+  const selectTeamTab = useCallback(
+    (tab: string, jump: { anchor: string; n: number } | null = null) => {
+      setTeamJump(jump);
+      if (tab === teamTab) return;
+      setSearchParams({ space: spaceParam ?? '', team: tab }, { replace: true });
+    },
+    [setSearchParams, spaceParam, teamTab],
+  );
+  const teamDocs = useTeamSettingsSearchDocs();
+  const teamSearch = useMemo<ExtraSettingsSearch | undefined>(
+    () =>
+      teamSpace
+        ? {
+            search: (query) =>
+              searchTeamSettings(teamDocs, query).map((doc) => ({
+                id: doc.id,
+                title: doc.label,
+                meta: [teamSpace.name, doc.tabLabel].filter(Boolean).join(' · '),
+              })),
+            onSelect: (id) => {
+              const doc = teamDocs.find((d) => d.id === id);
+              if (doc) selectTeamTab(doc.tab, doc.anchor ? { anchor: doc.anchor, n: Date.now() } : null);
+            },
+          }
+        : undefined,
+    [selectTeamTab, teamDocs, teamSpace],
   );
 
   const handleSelectSearchResult = useCallback(
     ({ tab, sectionId }: { tab: SettingsTab; sectionId: string }) => {
       setSearchActivation((value) => value + 1);
       const next = new URLSearchParams(searchParams);
-      for (const key of ['openPanel', 'ghost', 'imGroup', 'connect', 'wizard', 'intent']) {
+      for (const key of ['openPanel', 'ghost', 'imGroup', 'connect', 'wizard', 'intent', 'team']) {
         next.delete(key);
       }
       if (tab === 'general') next.delete('tab');
@@ -232,7 +287,7 @@ export function SettingsView() {
   // working without leaving a second plugin management UI under Settings.
   if (shouldRedirectToPlugins) return <Navigate to="/plugins" replace />;
 
-  return (
+  const page = (
     <SettingsSearchNavigationContext.Provider value={searchNavigation}>
     <div
       ref={settingsRootRef}
@@ -270,10 +325,13 @@ export function SettingsView() {
           <SettingsSidebarNav
             tabIds={visibleTabIds}
             searchContext={searchContext}
-            activeTab={activeTab}
+            activeTab={teamTab ? null : activeTab}
             onSelectTab={handleSelectTab}
             onSelectSearchResult={handleSelectSearchResult}
+            extraSearch={teamSearch}
+            groupLabel={teamSpace ? t('settings.groups.app') : undefined}
           />
+          {teamSpace && <TeamSettingsNav spaceId={teamSpace.id} active={teamTab} onSelect={(tab) => selectTeamTab(tab)} />}
         </aside>
 
         {/* Content column — capped and centered in the remaining space.
@@ -287,19 +345,21 @@ export function SettingsView() {
           ref={contentScrollRef}
           className={cn(
             'flex h-full min-h-0 min-w-0 flex-1 flex-col pl-4 pr-6 [scrollbar-gutter:stable]',
-            activeTab === 'import' ? 'overflow-hidden' : 'overflow-y-auto',
+            activeTab === 'import' && !teamTab ? 'overflow-hidden' : 'overflow-y-auto',
           )}
         >
           {/* key={activeTab}:切分区时 wrapper 重挂跑 150ms 淡入(面板内容本就
               按 activeTab 条件卸载重挂,key 不额外丢状态;滚动容器在外层不重挂)。 */}
           <div
-            key={activeTab}
+            key={teamTab ? `team:${teamTab}` : activeTab}
             className={cn(
               'mx-auto w-full min-w-0 max-w-[920px] px-1 animate-fade-in',
-              activeTab === 'import' ? 'h-full min-h-0' : 'pb-32',
+              activeTab === 'import' && !teamTab ? 'h-full min-h-0' : 'pb-32',
             )}
           >
-            {activeTab === 'general' && (
+            {teamSpace && teamTab && <TeamSettingsPanel spaceId={teamSpace.id} tab={teamTab} jump={teamJump} />}
+
+            {!teamTab && activeTab === 'general' && (
               <div
                 role="tabpanel"
                 id="settings-panel-general"
@@ -309,6 +369,13 @@ export function SettingsView() {
                 <section id="settings-search-target-general-user" className="pb-[18px]" aria-label={t('settings.sections.user')}>
                   <UserProfileCard />
                 </section>
+
+                {/* 「关于你」和时区跟人走、所有团队空间共用；取不到 Team 的个人资料时整节不显示 */}
+                {isAwbProductModeEnabled() && (
+                  <section id="settings-search-target-general-profile" className="py-[18px] empty:hidden">
+                    <TeamProfileFields />
+                  </section>
+                )}
 
                 {/* Section — Language (py 18) */}
                 <section id="settings-search-target-general-language" className="py-[18px]" aria-label={t('settings.sections.language')}>
@@ -400,7 +467,7 @@ export function SettingsView() {
               </div>
             )}
 
-            {activeTab === 'billing' && (
+            {!teamTab && activeTab === 'billing' && (
               <div
                 role="tabpanel"
                 id="settings-panel-billing"
@@ -415,7 +482,7 @@ export function SettingsView() {
               </div>
             )}
 
-            {activeTab === 'usage' && (
+            {!teamTab && activeTab === 'usage' && (
               <div role="tabpanel" id="settings-panel-usage" aria-labelledby="settings-tab-usage">
                 <section aria-label={t('settings.tabs.usage')}>
                   <UsageHistorySection />
@@ -423,7 +490,7 @@ export function SettingsView() {
               </div>
             )}
 
-            {activeTab === 'appearance' && (
+            {!teamTab && activeTab === 'appearance' && (
               <div
                 role="tabpanel"
                 id="settings-panel-appearance"
@@ -439,7 +506,7 @@ export function SettingsView() {
               </div>
             )}
 
-            {activeTab === 'personalization' && (
+            {!teamTab && activeTab === 'personalization' && (
               <div
                 role="tabpanel"
                 id="settings-panel-personalization"
@@ -484,7 +551,7 @@ export function SettingsView() {
               </div>
             )}
 
-            {activeTab === 'voice-input' && (
+            {!teamTab && activeTab === 'voice-input' && (
               <div
                 role="tabpanel"
                 id="settings-panel-voice-input"
@@ -496,7 +563,7 @@ export function SettingsView() {
               </div>
             )}
 
-            {activeTab === 'shortcuts' && (
+            {!teamTab && activeTab === 'shortcuts' && (
               <div
                 role="tabpanel"
                 id="settings-panel-shortcuts"
@@ -509,7 +576,7 @@ export function SettingsView() {
               </div>
             )}
 
-            {activeTab === 'providers' && (
+            {!teamTab && activeTab === 'providers' && (
               <div
                 role="tabpanel"
                 id="settings-panel-providers"
@@ -527,7 +594,7 @@ export function SettingsView() {
               </div>
             )}
 
-            {activeTab === 'remote-control' && (
+            {!teamTab && activeTab === 'remote-control' && (
               <div
                 role="tabpanel"
                 id="settings-panel-remote-control"
@@ -539,7 +606,7 @@ export function SettingsView() {
               </div>
             )}
 
-            {activeTab === 'builtin-tools' && (
+            {!teamTab && activeTab === 'builtin-tools' && (
               <div
                 role="tabpanel"
                 id="settings-panel-builtin-tools"
@@ -555,7 +622,7 @@ export function SettingsView() {
               </div>
             )}
 
-            {activeTab === 'computer-use' && (
+            {!teamTab && activeTab === 'computer-use' && (
               <div
                 role="tabpanel"
                 id="settings-panel-computer-use"
@@ -567,7 +634,7 @@ export function SettingsView() {
               </div>
             )}
 
-            {activeTab === 'import' && (
+            {!teamTab && activeTab === 'import' && (
               <div
                 role="tabpanel"
                 id="settings-panel-import"
@@ -580,7 +647,7 @@ export function SettingsView() {
               </div>
             )}
 
-            {activeTab === 'im-bot' && (
+            {!teamTab && activeTab === 'im-bot' && (
               <div role="tabpanel" id="settings-panel-im-bot" aria-labelledby="settings-tab-im-bot">
                 {/* 官方/个人纵向同页展示；imGroup 只保留深链定位语义。 */}
                 <section aria-label={t('settings.sections.imBot')}>
@@ -589,7 +656,7 @@ export function SettingsView() {
               </div>
             )}
 
-            {activeTab === 'help' && (
+            {!teamTab && activeTab === 'help' && (
               <div role="tabpanel" id="settings-panel-help" aria-labelledby="settings-tab-help">
                 <section aria-label={t('settings.sections.help')}>
                   <HelpSection onAskHelp={() => setHelpAssistantOpen(true)} />
@@ -597,7 +664,7 @@ export function SettingsView() {
               </div>
             )}
 
-            {activeTab === 'about' && (
+            {!teamTab && activeTab === 'about' && (
               <div role="tabpanel" id="settings-panel-about" aria-labelledby="settings-tab-about">
                 <section aria-label={t('settings.sections.about')}>
                   <AboutSection />
@@ -611,4 +678,7 @@ export function SettingsView() {
     </div>
     </SettingsSearchNavigationContext.Provider>
   );
+  // 团队空间那一块（导航和分区）要 Team 的查询缓存、团队字典和空间 id：设置页不在 Team 外壳里，这里挂上。
+  // 按地址里的 space 挂（不等空间列表取回来），免得列表到了再整页重挂
+  return spaceParam ? <TeamSettingsScope spaceId={spaceParam}>{page}</TeamSettingsScope> : page;
 }

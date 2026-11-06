@@ -118,7 +118,7 @@ test(acc.case('D-201', '切换器列出「个人」、团队空间和新建；�
 
   await enterSpace(space);
   const links = (await teamNav().getByRole('link').allInnerTexts()).map((t) => t.trim());
-  assert.deepEqual(links, ['收件箱', '我的任务', '对话', '目标', '任务', '项目', '自动化', '数字员工', '小队', 'Skill', '用量', '设置']);
+  assert.deepEqual(links, ['收件箱', '我的任务', '对话', '目标', '任务', '项目', '自动化', '数字员工', '小队', 'Skill', '用量']);
   for (const group of ['工作', 'AI 团队']) {
     await seen(teamNav().getByText(group, { exact: true }), `导航里没有分组「${group}」`);
   }
@@ -190,7 +190,7 @@ test(acc.case('D-259', '团队导航：收起 / Ctrl+B 展开、「新建任务�
   const work = teamNav().getByRole('button', { name: '工作', exact: true });
   try {
     // 账号栏在「团队导航」地标外面（不算导航项，D-201 只数导航链接）
-    await seen(page.getByRole('link', { name: /^应用设置，当前用户：/ }), '导航底部没有账号栏');
+    await seen(page.getByRole('link', { name: /^设置，当前用户：/ }), '导航底部没有账号栏');
 
     await press(toggle);
     await teamNav().waitFor({ state: 'hidden' });

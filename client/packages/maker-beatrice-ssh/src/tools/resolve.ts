@@ -40,19 +40,6 @@ export function resolveHost(hosts: HostEntry[], nameOrIp: string): ResolveHostRe
   };
 }
 
-/** Reject a resolved host outside the goal's SSH allowlist (null = no allowlist). */
-function restrictToAllowed(resolved: ResolveHostResult, allowedHosts: string[] | null): ResolveHostResult {
-  if (!allowedHosts || !resolved.ok || allowedHosts.includes(resolved.entry.id)) return resolved;
-  return {
-    ok: false,
-    result: errorPayload(
-      'HOST_NOT_ALLOWED',
-      `Host "${resolved.entry.id}" is not allowed for this goal. Allowed hosts: ${allowedHosts.join(', ') || '(none)'}. ` +
-        "Ask the goal's proposer to add it to the goal's SSH hosts.",
-    ),
-  };
-}
-
 /**
  * Resolve the host for a call, falling back to the session's bound target.
  *
@@ -63,11 +50,10 @@ export function resolveHostOrTarget(
   hosts: HostEntry[],
   nameOrIp: string | undefined,
   target: SshSessionTarget | null,
-  allowedHosts: string[] | null = null,
 ): ResolveHostResult {
   const explicit = String(nameOrIp ?? '').trim();
   const name = explicit || target?.host;
-  if (name) return restrictToAllowed(resolveHost(hosts, name), allowedHosts);
+  if (name) return resolveHost(hosts, name);
   return {
     ok: false,
     result: errorPayload(

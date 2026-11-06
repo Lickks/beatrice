@@ -28,6 +28,7 @@ export function ActorField({
   onChange,
   placeholder,
   disabled,
+  triggerClassName,
 }: {
   id?: string;
   ariaLabel: string;
@@ -37,6 +38,8 @@ export function ActorField({
   /** value 不在选项里时显示的灰字 */
   placeholder?: string;
   disabled?: boolean;
+  /** 换掉默认的 SelectField 外框，跟所在面板里的其它下拉一致（如工作流编辑器） */
+  triggerClassName?: string;
 }) {
   const current = options.find((o) => o.value === value);
   return (
@@ -54,7 +57,7 @@ export function ActorField({
           aria-label={ariaLabel}
           data-value={value}
           data-placeholder={current ? undefined : ''}
-          className={cn(selectTriggerClass(), 'w-full')}
+          className={triggerClassName ?? cn(selectTriggerClass(), 'w-full')}
         >
           {current?.icon}
           <span className="min-w-0 flex-1 truncate text-left">{current?.label ?? placeholder}</span>

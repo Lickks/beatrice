@@ -145,7 +145,7 @@ describe('workflow model', () => {
 
 describe('WorkflowsSettings', () => {
   it('lists workflows with their step chain and the status library', async () => {
-    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows']}><WorkflowsSettings /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/settings?space=s1&team=workflows']}><WorkflowsSettings /></MemoryRouter>);
     expect(await screen.findByText('Delivery')).toBeTruthy();
     expect(screen.getByText('defaultName')).toBeTruthy();
     expect(screen.getAllByText('· Sentinel').length).toBe(1);
@@ -157,7 +157,7 @@ describe('WorkflowsSettings', () => {
 
   it('creates a workflow from a template, creating its new status on save', async () => {
     api.post.mockResolvedValue({ ...DELIVERY, id: 'wf-new' });
-    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows&workflow=new&template=content']}>
+    render(<MemoryRouter initialEntries={['/settings?space=s1&team=workflows&workflow=new&template=content']}>
       <WorkflowsSettings />
     </MemoryRouter>);
     await waitFor(() => expect(screen.getAllByText('templates.content.statuses.drafting').length).toBeGreaterThan(0));
@@ -175,7 +175,7 @@ describe('WorkflowsSettings', () => {
   it('member: a template whose statuses the space lacks cannot be saved, and says which ones (照 Multica #9388)', async () => {
     space.role = 'member';
     api.post.mockResolvedValue({ ...DELIVERY, id: 'wf-new' });
-    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows&workflow=new&template=content']}>
+    render(<MemoryRouter initialEntries={['/settings?space=s1&team=workflows&workflow=new&template=content']}>
       <WorkflowsSettings />
     </MemoryRouter>);
     await waitFor(() => expect(screen.getAllByText('templates.content.statuses.drafting').length).toBeGreaterThan(0));
@@ -188,7 +188,7 @@ describe('WorkflowsSettings', () => {
 
   it('新建保存成功后先把新工作流写进列表缓存再跳转，重取回来之前编辑器也找得到它', async () => {
     api.post.mockResolvedValue({ ...DELIVERY, id: 'wf-new' });
-    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows&workflow=new&template=content']}>
+    render(<MemoryRouter initialEntries={['/settings?space=s1&team=workflows&workflow=new&template=content']}>
       <WorkflowsSettings />
     </MemoryRouter>);
     await waitFor(() => expect(screen.getAllByText('templates.content.statuses.drafting').length).toBeGreaterThan(0));
@@ -202,7 +202,7 @@ describe('WorkflowsSettings', () => {
     api.patch.mockResolvedValue(DELIVERY);
     render(
       <IssueCatalogProvider spaceId="s1">
-        <MemoryRouter initialEntries={['/team/s1/settings?tab=workflows&workflow=wf-1']}><WorkflowsSettings /></MemoryRouter>
+        <MemoryRouter initialEntries={['/settings?space=s1&team=workflows&workflow=wf-1']}><WorkflowsSettings /></MemoryRouter>
       </IssueCatalogProvider>,
     );
     await screen.findByRole('button', { name: /^statusName\.in_progress/ });
@@ -224,7 +224,7 @@ describe('WorkflowsSettings', () => {
   });
 
   it('the default next column counts an unsaved new status, like the server will after saving', async () => {
-    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows&workflow=wf-1']}><WorkflowsSettings /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/settings?space=s1&team=workflows&workflow=wf-1']}><WorkflowsSettings /></MemoryRouter>);
     await screen.findByRole('button', { name: /^statusName\.in_progress/ });
     openMenu('editor.addStep');
     fireEvent.click(await screen.findByText('editor.newStatus'));
@@ -241,7 +241,7 @@ describe('WorkflowsSettings', () => {
     api.patch
       .mockRejectedValueOnce(new TeamApiError('need mapping', 'workflow_status_mapping_required', 409, { plan }))
       .mockResolvedValueOnce(DELIVERY);
-    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows&workflow=wf-1']}><WorkflowsSettings /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/settings?space=s1&team=workflows&workflow=wf-1']}><WorkflowsSettings /></MemoryRouter>);
     // 内置状态显示中文名（statusName.*），不再是库里的英文名
     fireEvent.click(await screen.findByRole('button', { name: /^statusName\.in_progress/ }));
     fireEvent.click(screen.getByRole('button', { name: 'editor.remove' }));
@@ -254,7 +254,7 @@ describe('WorkflowsSettings', () => {
 
   it('lets plain members create a workflow, but not statuses', async () => {
     space.role = 'member';
-    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows']}><WorkflowsSettings /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/settings?space=s1&team=workflows']}><WorkflowsSettings /></MemoryRouter>);
     await screen.findByText('Delivery');
     expect(screen.getByRole('button', { name: /settings.new/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'statuses.add' })).toBeNull();
@@ -268,16 +268,16 @@ describe('WorkflowsSettings', () => {
     const theirs = { ...DELIVERY, id: 'wf-9', name: 'Theirs', owner_id: 'u-alice', project_ids: [] };
     api.get.mockImplementation(async (path: string) =>
       (path === '/team/v1/spaces/s1/workflows' ? { workflows: [DEFAULT, mine, theirs], total: 3 } : get(path)));
-    const { unmount } = render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows&workflow=wf-1']}><WorkflowsSettings /></MemoryRouter>);
+    const { unmount } = render(<MemoryRouter initialEntries={['/settings?space=s1&team=workflows&workflow=wf-1']}><WorkflowsSettings /></MemoryRouter>);
     expect(await screen.findByRole('button', { name: 'settings.delete' })).toBeTruthy();
     unmount();
     cleanup();
-    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows&workflow=wf-9']}><WorkflowsSettings /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/settings?space=s1&team=workflows&workflow=wf-9']}><WorkflowsSettings /></MemoryRouter>);
     expect(await screen.findByDisplayValue('Theirs')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'settings.delete' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'editor.duplicate' })).toBeNull();
     cleanup();
-    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows&workflow=wf-default']}><WorkflowsSettings /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/settings?space=s1&team=workflows&workflow=wf-default']}><WorkflowsSettings /></MemoryRouter>);
     expect(await screen.findByDisplayValue('Default')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'settings.delete' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'editor.duplicate' })).toBeNull();
@@ -292,7 +292,7 @@ describe('拖动排序', () => {
 
   it('状态库：分类内拖抓手，立刻换序并把整分类的顺序存给服务端', async () => {
     api.patch.mockResolvedValue([]);
-    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows']}><WorkflowsSettings /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/settings?space=s1&team=workflows']}><WorkflowsSettings /></MemoryRouter>);
     await screen.findByText('Delivery');
     expect(keys()).toEqual(['backlog', 'todo', 'in_progress', 'in_review', 'blocked', 'qa', 'done', 'cancelled']);
     dragOnto('st-qa', 'st-in_progress');
@@ -307,7 +307,7 @@ describe('拖动排序', () => {
 
   it('状态库：保存失败时顺序回到原样并弹错误', async () => {
     api.patch.mockRejectedValue(new TeamApiError('stale', 'team_status_reorder_stale', 409));
-    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows']}><WorkflowsSettings /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/settings?space=s1&team=workflows']}><WorkflowsSettings /></MemoryRouter>);
     await screen.findByText('Delivery');
     dragOnto('st-qa', 'st-in_progress');
     await waitFor(() => expect(toastError).toHaveBeenCalled());
@@ -316,7 +316,7 @@ describe('拖动排序', () => {
 
   it('状态库：「⋯」里的上移 / 下移走同一个保存；成员没有抓手', async () => {
     api.patch.mockResolvedValue([]);
-    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows']}><WorkflowsSettings /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/settings?space=s1&team=workflows']}><WorkflowsSettings /></MemoryRouter>);
     await screen.findByText('Delivery');
     openMenu('statuses.actions:QA');
     fireEvent.click(await screen.findByRole('menuitem', { name: 'statuses.moveUp' }));
@@ -324,14 +324,14 @@ describe('拖动排序', () => {
     expect(api.patch.mock.calls[0]![1].ids).toEqual(['st-in_progress', 'st-in_review', 'st-qa', 'st-blocked']);
     cleanup();
     space.role = 'member';
-    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows']}><WorkflowsSettings /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/settings?space=s1&team=workflows']}><WorkflowsSettings /></MemoryRouter>);
     await screen.findByText('Delivery');
     expect(screen.queryByRole('button', { name: /^statuses.reorder/ })).toBeNull();
   });
 
   it('工作流编辑器：拖中间步骤换序，保存时按新顺序提交', async () => {
     api.patch.mockResolvedValue(DELIVERY);
-    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows&workflow=wf-1']}><WorkflowsSettings /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/settings?space=s1&team=workflows&workflow=wf-1']}><WorkflowsSettings /></MemoryRouter>);
     await screen.findByRole('button', { name: 'common.save' });
     expect(screen.getAllByRole('button', { name: /^editor.reorder/ }).length).toBe(2);
     dragOnto('in_review', 'in_progress');
@@ -593,7 +593,7 @@ describe('CreateHandoffHint and IssueFlowCard', () => {
     render(<MemoryRouter><Catalog><IssueFlowCard spaceId="s1" projectId="p1" currentStatus="in_review" /><Where /></Catalog></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: /Delivery/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'project.manage' }));
-    expect(screen.getByTestId('where').textContent).toBe('/team/s1/settings?tab=workflows&workflow=wf-1');
+    expect(screen.getByTestId('where').textContent).toBe('/settings?space=s1&team=workflows&workflow=wf-1');
   });
 
   it('a plain member who does not own the workflow sees no manage entry', async () => {

@@ -23,7 +23,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { TeamApiError, teamApi } from '../api';
-import { teamPath, useTeamSpaceId } from '../nav';
+import { teamSettingsPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { issueDetailKeys, issuePullRequestsOptions } from '../query/issueDetail';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
@@ -321,7 +321,7 @@ function SectionMenu({
             <DropdownMenuSeparator />
           </>
         )}
-        <DropdownMenuItem onSelect={() => navigate(`${teamPath(spaceId, 'settings')}?tab=code`)}>
+        <DropdownMenuItem onSelect={() => navigate(teamSettingsPath(spaceId, 'code'))}>
           <Settings className="mr-2 h-3.5 w-3.5" />
           {t('pr.settings')}
         </DropdownMenuItem>

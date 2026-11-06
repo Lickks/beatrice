@@ -321,7 +321,7 @@ function EmployeeList() {
                 options={ACCESS_LEVELS.map((a) => ({ value: a, label: t(`access.${a}`) }))}
                 onChange={(access) => patchFilters({ access })}
               />
-              <MultiFilterMenu label={t('filter.owner')} value={filters.owners} options={ownerOptions} onToggle={(v) => toggleIn('owners', v)} />
+              <MultiFilterMenu label={t('filter.owner')} value={filters.owners} options={ownerOptions.map((o) => ({ ...o, icon: <ActorFace type="member" id={o.value} name={o.label} /> }))} onToggle={(v) => toggleIn('owners', v)} />
               {modelOptions.length > 0 && (
                 <MultiFilterMenu label={t('filter.model')} value={filters.models} options={modelOptions} onToggle={(v) => toggleIn('models', v)} />
               )}
