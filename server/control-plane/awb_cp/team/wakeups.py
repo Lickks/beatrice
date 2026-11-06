@@ -861,38 +861,39 @@ class WakeupService:
     def capture(self, session: Session, issue: tm.TeamIssue | None, event_type: str, *, key: str,
                 run_id: str | None = None, employee_id: str | None = None, actor_type: str = ACTOR_SYSTEM,
                 actor_id: str = "", handed_to: str | None = None, **extra: Any) -> None:
-        if issue is None or _closed(session, issue):
+        if issue is None:
             return
-        # ``run.status`` is usually dirty when the bus handler runs from
-        # ``_set_status``.  Do not autoflush that row while merely looking up
-        # wakeup rules: the extra UPDATE can deadlock with the node poll
-        # transaction that is dispatching the same run.
+        # ``run.status`` is usually dirty when the bus handler runs from ``_set_status``.  Nothing in this
+        # capture may autoflush it (the closed check, the rule lookup and the receipt lookup all SELECT): the
+        # extra UPDATE can deadlock with the node poll transaction that is dispatching the same run.
         with session.no_autoflush:
+            if _closed(session, issue):
+                return
             rules = [w for w in session.scalars(select(tm.TeamWakeup).where(
                 tm.TeamWakeup.issue_id == issue.id, tm.TeamWakeup.enabled.is_(True), tm.TeamWakeup.kind == "event",
                 tm.TeamWakeup.system_rule.is_(None))) if event_type in (w.event_types_json or [])]
             if not rules:
                 return
             source = session.get(tm.TeamRun, run_id) if run_id else None
-        if employee_id is None and actor_type == ACTOR_EMPLOYEE:
-            employee_id = actor_id or None
-        payload = {"event_id": key, "event_type": event_type, "version": 1, "occurred_at": iso(),
-                   "space_id": issue.space_id, "issue_id": issue.id, "source_run_id": run_id,
-                   "employee_id": employee_id, "actor_type": actor_type or ACTOR_SYSTEM,
-                   "actor_id": actor_id or employee_id or "", **extra}
-        for w in rules:
-            if w.filter_actor_type and (w.filter_actor_type != payload["actor_type"]
-                                        or w.filter_actor_id != payload["actor_id"]):
-                continue
-            if w.filter_employee_id and w.filter_employee_id != employee_id:
-                continue
-            if w.filter_run_id and w.filter_run_id != run_id:
-                continue
-            if run_id and (w.source_run_id == run_id or (source is not None and source.comment_thread_id == w.id)):
-                continue  # 登记它的那次运行、它自己起的运行产生的事件不算
-            if event_type.startswith("issue.") and handed_to and w.employee_id == handed_to:
-                continue  # 这次写入本身就把任务交给了它，会起一次运行，不重复唤醒
-            self._add_receipt(session, w, event_type, payload)
+            if employee_id is None and actor_type == ACTOR_EMPLOYEE:
+                employee_id = actor_id or None
+            payload = {"event_id": key, "event_type": event_type, "version": 1, "occurred_at": iso(),
+                       "space_id": issue.space_id, "issue_id": issue.id, "source_run_id": run_id,
+                       "employee_id": employee_id, "actor_type": actor_type or ACTOR_SYSTEM,
+                       "actor_id": actor_id or employee_id or "", **extra}
+            for w in rules:
+                if w.filter_actor_type and (w.filter_actor_type != payload["actor_type"]
+                                            or w.filter_actor_id != payload["actor_id"]):
+                    continue
+                if w.filter_employee_id and w.filter_employee_id != employee_id:
+                    continue
+                if w.filter_run_id and w.filter_run_id != run_id:
+                    continue
+                if run_id and (w.source_run_id == run_id or (source is not None and source.comment_thread_id == w.id)):
+                    continue  # 登记它的那次运行、它自己起的运行产生的事件不算
+                if event_type.startswith("issue.") and handed_to and w.employee_id == handed_to:
+                    continue  # 这次写入本身就把任务交给了它，会起一次运行，不重复唤醒
+                self._add_receipt(session, w, event_type, payload)
 
     def _issue_events(self, session: Session, issue: tm.TeamIssue, prev: dict[str, Any], changes: set[str],
                       actor_type: str, actor_id: str, run_id: str | None) -> None:

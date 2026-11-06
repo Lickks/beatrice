@@ -166,5 +166,4 @@ ALTER TABLE team_employee_revisions MODIFY COLUMN action VARCHAR(32) NOT NULL;
 INSERT INTO schema_meta(component, version, updated_at)
 VALUES ('control-plane', 14, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);
-ALTER TABLE team_employee_revisions MODIFY COLUMN action VARCHAR(32) NOT NULL;
 

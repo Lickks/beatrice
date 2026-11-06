@@ -708,3 +708,40 @@ def test_condition_check_clears_stale_error_keeps_disabled_note() -> None:
     w = rule(None)
     WakeupService._diagnose(w, None)
     assert w.last_error is None
+
+
+def test_run_status_capture_never_autoflushes_the_dirty_run() -> None:
+    """运行状态变了（完成）时，捕获事件不能先把这条脏的 run 行 flush 进库：那条 UPDATE 会和节点轮询事务死锁。
+    命中规则时要照常写回执。"""
+    from sqlalchemy import event
+
+    from awb_cp.team.core import new_id
+
+    e = Env()
+    issue_id = e.issue()["id"]
+    e.wake(issue_id, event_types=["task.completed"])
+    with e.h.ctx.session() as s:
+        issue = s.get(tm.TeamIssue, issue_id)
+        run_id = new_id("run")
+        run = tm.TeamRun(id=run_id, space_id=issue.space_id, employee_id=e.emp, issue_id=issue_id,
+                         status="running", engine="claude", model="m", created_at=iso())
+        s.add(run)
+        s.flush()
+        run.status = "completed"  # _set_status 之后、bus 处理之前：这一行是脏的
+        statements: list[str] = []
+
+        def record(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+            statements.append(statement)
+
+        bind = s.get_bind()
+        event.listen(bind, "before_cursor_execute", record)
+        try:
+            e.svc.on_run_status_changed(s, run, "running")
+        finally:
+            event.remove(bind, "before_cursor_execute", record)
+        assert not [q for q in statements if q.lstrip().upper().startswith("UPDATE")], statements
+        s.commit()
+    with e.h.ctx.session() as s:
+        receipts = list(s.scalars(select(tm.TeamWakeupReceipt).where(tm.TeamWakeupReceipt.event_type == "task.completed")))
+        assert len(receipts) == 1
+        assert receipts[0].payload_json["source_run_id"] == run_id
