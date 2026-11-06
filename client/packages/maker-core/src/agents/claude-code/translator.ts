@@ -1903,6 +1903,12 @@ function handleStreamEvent(
         ctx.rt.activeUsageSegmentByParent.get(parentStreamKey) ??
         `claude:${++ctx.rt.usageSegmentSeq}:${parentStreamKey}`;
       ctx.rt.activeUsageSegmentByParent.set(parentStreamKey, segmentId);
+      const hasCompleteUsageSnapshot = [
+        'input_tokens',
+        'output_tokens',
+        'cache_read_input_tokens',
+        'cache_creation_input_tokens',
+      ].every((field) => Object.prototype.hasOwnProperty.call(usage, field));
       const previousOutput = ctx.tracker.getTurnUsage().output;
       ctx.tracker.upsertApiCallUsage(segmentId, {
         id: segmentId,
@@ -1981,6 +1987,7 @@ function handleStreamEvent(
       const dIn = mIn;
       const dCacheRead = mCacheRead;
       const dCacheCreate = mCacheCreate;
+      const dCacheCreate1h = cacheCreate1hTokensFromUsage(usage);
       if (dIn > 0 || dCacheRead > 0 || dCacheCreate > 0) {
         ctx.tracker.upsertApiCallUsage(segmentId, {
           id: segmentId,

@@ -429,6 +429,46 @@ export function isCodexRollbackUnavailableError(error: unknown): boolean {
   return isCodexPaginatedRollbackUnsupportedError(error) || isCodexRollbackMethodRemovedError(error);
 }
 
+/**
+ * 以 ``threadId`` 为对象的请求(resume / fork)的归档容忍封装: 撞 ``is archived``
+ * 时先 best-effort unarchive 再重试一次。
+ *
+ * **unarchive 的报错不能当失败。** codex 0.145 的 ``thread/unarchive`` 已经把
+ * rollout 移回却会回 ``thread-store internal error``; 真正的成功判据只有一条:
+ * 紧随其后的重试能不能过。unarchive 的错误只记日志。
+ */
+function isThreadArchivedError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /is archived|archived thread|thread .*archived/i.test(message);
+}
+
+async function requestToleratingArchivedThread<T>(
+  host: AppServerHost,
+  method: typeof Method.ThreadResume | typeof Method.ThreadFork,
+  params: { threadId: string },
+  log: Logger,
+  opts?: { timeoutMs?: number },
+): Promise<T> {
+  const send = () => (opts ? host.request<T>(method, params, opts) : host.request<T>(method, params));
+  try {
+    return await send();
+  } catch (e) {
+    if (!isThreadArchivedError(e)) throw e;
+    log.info(`${method} hit archived thread; unarchiving (best-effort) then retrying`, {
+      threadId: params.threadId,
+    });
+    try {
+      await host.unarchiveThread(params.threadId);
+    } catch (unarchiveErr) {
+      log.warn(`thread/unarchive reported an error; retrying ${method} anyway`, {
+        threadId: params.threadId,
+        error: unarchiveErr instanceof Error ? unarchiveErr.message : String(unarchiveErr),
+      });
+    }
+    return await send();
+  }
+}
+
 function normalizeNativeForkTurnId(value: string | undefined): string | undefined {
   const normalized = value?.trim();
   return normalized ? normalized : undefined;

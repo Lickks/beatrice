@@ -44,7 +44,7 @@ import type {
   RewindFilesResult,
   SendOrigin,
 } from './types/events.js';
-import { isTerminalAgentErrorEvent, isTurnWatchdogLivenessEvent } from './types/events.js';
+import { isTerminalAgentErrorEvent, isTerminalTurnEvent, isTurnWatchdogLivenessEvent } from './types/events.js';
 import type { ContextUsageData } from './types/context-usage.js';
 import type { PiRuntimeCapabilityManifest } from './types/pi-runtime-capabilities.js';
 import type {
@@ -374,6 +374,9 @@ type SendReservation = {
 
 type SendReservationOutcome = 'accepted' | 'undispatched' | 'unconfirmed';
 
+/** `holdEventStream` 的最长等待(ms)。 */
+export const EVENT_STREAM_HOLD_MS = 20_000;
+
 function createSendReservation(generation: number): SendReservation {
   let resolveSettled!: (outcome: SendReservationOutcome) => void;
   const settled = new Promise<SendReservationOutcome>((resolve) => {
@@ -460,7 +463,7 @@ export class Session {
    * N+1 before N's terminal is consumed and steal its origin / generation.
    */
   private eventStreamHoldFence = false;
-  private readonly eventStreamHoldMs: number;
+  private readonly eventStreamHoldMs: number = EVENT_STREAM_HOLD_MS;
   /** The blocked next() that was pending when the current send entered handle.send. */
   private inFlightSendOwnsBlockedWait = false;
   /** True from handle.send() start until that send settles. */
@@ -858,7 +861,7 @@ export class Session {
    */
   cancelPendingSend(): boolean {
     const reservation = this.sendReservation;
-    if (!reservation || reservation.accepted || reservation.phase !== 'accepting') return false;
+    if (!reservation || reservation.phase !== 'accepting') return false;
     this.cancelSendReservation(reservation);
     return true;
   }

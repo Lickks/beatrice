@@ -143,6 +143,10 @@ export interface SendOrigin {
 }
 
 export interface AgentEvent {
+  /**
+   * 由宿主投影出来的补充事件，不属于模型正文；渲染端据此区分。
+   */
+  hostProjection?: true;
   type: AgentEventType;
   data: unknown;
   /** 事件来源标识，便于调试 */
