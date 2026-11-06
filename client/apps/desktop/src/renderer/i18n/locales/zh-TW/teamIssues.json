@@ -276,7 +276,8 @@
     "archiveNotification": "歸檔",
     "restoreToInbox": "恢復到收件箱",
     "restoredToInbox": "已恢復到收件箱",
-    "selectAllSubIssues": "全選子任務"
+    "selectAllSubIssues": "全選子任務",
+    "archivedNote": "已歸檔：預設列表和搜尋中不顯示，重新打開會自動取消歸檔"
   },
   "activity": {
     "system": "系統",
@@ -338,7 +339,9 @@
     "revertedVia": "{{who}} 把{{field}}改為「{{via}}」後又改回「{{to}}」",
     "blockedOn": "{{who}} 標為受阻，等 {{name}}：{{ask}}",
     "blockedOnIssue": "{{who}} 標為受阻，等任務 {{identifier}}",
-    "childAttention": "子任務 {{identifier}} 變成「{{status}}」，已叫醒負責人"
+    "childAttention": "子任務 {{identifier}} 變成「{{status}}」，已叫醒負責人",
+    "archived": "{{who}} 歸檔了任務",
+    "unarchived": "{{who}} 取消了歸檔"
   },
   "comment": {
     "placeholder": "寫評論…（@ 提及，{{shortcut}} 發送）",
@@ -551,7 +554,9 @@
     "clearDate": "清除日期",
     "copyIdentifier": "複製編號",
     "identifierCopied": "已複製 {{identifier}}",
-    "stopAgentRun": "停止 {{name}} 的執行"
+    "stopAgentRun": "停止 {{name}} 的執行",
+    "archive": "歸檔",
+    "unarchive": "取消歸檔"
   },
   "revision": {
     "compareTitle": "標題存在並發修改，請比較兩個版本。",

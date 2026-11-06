@@ -276,7 +276,8 @@
     "archiveNotification": "アーカイブ",
     "restoreToInbox": "受信トレイに戻す",
     "restoredToInbox": "受信トレイに戻しました",
-    "selectAllSubIssues": "サブ Issue をすべて選択"
+    "selectAllSubIssues": "サブ Issue をすべて選択",
+    "archivedNote": "アーカイブ済み：既定の一覧と検索に表示されません。再オープンすると解除されます"
   },
   "activity": {
     "system": "システム",
@@ -338,7 +339,9 @@
     "revertedVia": "{{who}}が{{field}}を「{{via}}」に変更した後、「{{to}}」に戻しました",
     "blockedOn": "{{who}}がブロック中に設定しました。{{name}}の対応待ち：{{ask}}",
     "blockedOnIssue": "{{who}}がブロック中に設定しました。{{identifier}}の対応待ち",
-    "childAttention": "サブ課題 {{identifier}} が「{{status}}」になったため担当者を起こしました"
+    "childAttention": "サブイシュー {{identifier}} が「{{status}}」になったため担当者を起こしました",
+    "archived": "{{who}}がイシューをアーカイブしました",
+    "unarchived": "{{who}} がアーカイブを解除しました"
   },
   "comment": {
     "placeholder": "コメントを入力…（@でメンション、{{shortcut}}で送信）",
@@ -551,7 +554,9 @@
     "clearDate": "日付をクリア",
     "copyIdentifier": "識別子をコピー",
     "identifierCopied": "{{identifier}} をコピーしました",
-    "stopAgentRun": "{{name}} の実行を停止"
+    "stopAgentRun": "{{name}} の実行を停止",
+    "archive": "アーカイブ",
+    "unarchive": "アーカイブを解除"
   },
   "revision": {
     "compareTitle": "タイトルが同時に変更されました。両方の内容を比較してください。",

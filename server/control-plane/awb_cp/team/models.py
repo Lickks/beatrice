@@ -68,6 +68,7 @@ class TeamSpace(ControlBase):
     issue_counter: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     #: system_wakeup_child_done(bool) / system_wakeup_child_done_instruction /
     #: pr_merge_status("done"|状态 key|"none") / vcs_auto_link(bool) / vcs_pr_sidebar(bool) / vcs_co_author(bool) / notification 默认等
+    #: / auto_archive_days(1-365，结束满这么多天的任务自动归档；没有 = 关)
     settings_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
     created_by: Mapped[str] = _id()
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
@@ -289,6 +290,8 @@ class TeamIssue(ControlBase):
     unblock_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     #: 合并 PR 后不改状态
     pr_auto_complete_disabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
+    #: 归档时间（ADR-0026 第 9 条）：只有已结束的任务能归档，列表 / 搜索默认不出现；重新打开时清空
+    archived_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     first_executed_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     last_activity_at: Mapped[str] = mapped_column(TS, nullable=False)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)

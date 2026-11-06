@@ -47,6 +47,8 @@ export interface IssueFilters {
   subscribed?: boolean;
   /** 已读状态：`unread` 只要我有未读的，`read` 只要没有的；两个都选 = 不筛（服务端按未读表算） */
   read_state?: string[];
+  /** 已归档的：默认不含；include 一起列出，only 只列已归档的 */
+  archived?: 'include' | 'only';
   sort?: IssueSort;
   direction?: 'asc' | 'desc';
   limit?: number;
@@ -98,6 +100,7 @@ export function issueQuery(filters: IssueFilters, scope?: MyIssuesScope): string
     working: filters.working || undefined,
     subscribed: filters.subscribed || undefined,
     read_state: join(filters.read_state),
+    archived: filters.archived,
     sort: filters.sort,
     direction: filters.direction,
     limit: filters.limit ?? 500,

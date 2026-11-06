@@ -345,6 +345,16 @@ export function SubscribedFilterMenu({ value, onChange }: { value: boolean; onCh
   );
 }
 
+/** 「含已归档」开关：已归档的任务默认不列出，打开后一起列出（ADR-0026 第 9 条） */
+export function ArchivedFilterMenu({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
+  const { t } = useTranslation('teamIssueViews');
+  return (
+    <button type="button" aria-pressed={value} aria-label={t('filter.archived')} className="w-full" onClick={() => onChange(!value)}>
+      <FilterButton label={t('filter.archived')} count={value ? 1 : 0} />
+    </button>
+  );
+}
+
 export function WorkingToggle({
   on,
   onChange,
@@ -662,6 +672,8 @@ export function FilterChipsBar({
         return [ti('field.creator'), (filters.creator ?? []).map(actor).join(', ')];
       case 'subscribed':
         return [t('filter.subscribed'), ''];
+      case 'archived':
+        return [t('filter.archived'), ''];
       case 'read_state':
         return [ti('field.readState'), (filters.read_state ?? []).map((v) => ti(`readState.${v}`)).join(', ')];
       case 'project':

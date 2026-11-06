@@ -422,6 +422,8 @@ def _property_filter(session: Session, ident: RunIdentity, item: str) -> str:
                                    "different properties must ALL match", items={"type": "string"}),
            "subscribed": _p("boolean", "Only issues the viewer is subscribed to (the viewer is you; inside an "
                                        "employee run, its owner)"),
+           "archived": _p("string", "Archived issues: exclude (default), include, or only", enum=[
+               "exclude", "include", "only"]),
            "sort": _p("string", "Sort field: position, priority, created_at, updated_at, due_date, start_date, title, "
                                 "status, or property:<name or id> to sort by a custom property"),
            "direction": _p("string", "asc or desc", enum=["asc", "desc"]),
@@ -429,8 +431,8 @@ def _property_filter(session: Session, ident: RunIdentity, item: str) -> str:
            "offset": _p("integer", "Offset", minimum=0),
        })
 def issue_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    params: dict[str, Any] = {k: args[k] for k in ("status", "priority", "q", "sort", "direction", "limit", "offset")
-                              if k in args}
+    params: dict[str, Any] = {k: args[k] for k in ("status", "priority", "q", "sort", "direction", "limit", "offset",
+                                                   "archived") if k in args}
     if args.get("subscribed"):
         params["subscribed"] = "true"
     if args.get("assignee"):
@@ -681,6 +683,16 @@ def issue_status(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
     if unblock is not None:
         fields["unblock"] = unblock
     return _update(session, ctx, ident, issue, fields, args.get("no_start", False))
+
+
+@_tool("issue_archive", "issue", "Archive a finished (done or cancelled) issue so it drops out of default lists "
+       "and search, or unarchive it. Reopening an archived issue unarchives it automatically.", {
+    "issue_id": _ISSUE_REF,
+    "archived": _p("boolean", "true to archive, false to unarchive"),
+}, required=("issue_id", "archived"))
+def issue_archive(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    issue = _issue(session, ctx, ident, args["issue_id"])
+    return _update(session, ctx, ident, issue, {"archived": bool(args["archived"])}, True)
 
 
 @_tool("issue_children", "issue", "Sub-issues grouped by stage (multica issue children).", {"issue_id": _ISSUE_REF},

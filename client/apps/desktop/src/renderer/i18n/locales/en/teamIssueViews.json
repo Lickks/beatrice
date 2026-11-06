@@ -154,7 +154,8 @@
     "runsLog": "Transcript",
     "runsElapsed": "Running for {{time}}",
     "issueCount_other": "{{count}} issues",
-    "issueCount_one": "{{count}} issue"
+    "issueCount_one": "{{count}} issue",
+    "archived": "Include archived"
   },
   "batch": {
     "label": "Bulk actions",

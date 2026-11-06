@@ -113,6 +113,8 @@ export interface TeamIssue {
   duplicate_of?: { id: string; identifier: string; title: string; status: string } | null;
   /** 受阻时等谁、等什么（离开受阻即清空） */
   unblock?: IssueUnblock | null;
+  /** 归档时间：只有已结束的任务能归档，默认列表和搜索里不出现；重新打开时清空 */
+  archived_at?: string | null;
   last_activity_at: string;
   created_at: string;
   updated_at: string;

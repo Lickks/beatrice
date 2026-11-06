@@ -51,6 +51,7 @@ from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
     ACTOR_SQUAD,
+    ACTOR_SYSTEM,
     ROLE_ADMIN,
     ROLE_OWNER,
     TeamConflict,
@@ -65,7 +66,9 @@ from awb_cp.team.core import (
     iso,
     member_role,
     new_id,
+    now_dt,
     ok,
+    parse_iso,
     parse_position,
     publish,
     record_activity,
@@ -89,14 +92,14 @@ from awb_cp.team.issue_unread import unread_issue_ids
 ISSUE_FIELDS = (
     "title", "description", "status", "priority", "assignee_type", "assignee_id", "parent_id", "stage",
     "project_id", "start_date", "due_date", "position", "label_ids", "properties", "attachment_ids", "inline_attachment_ids", "goal_id",
-    "unblock",
+    "unblock", "archived",
 )
 INTERNAL_FIELDS = ("origin_type", "origin_id")
 #: issue.updated 的 prev 快照里的列（外加 labels）
 TRACKED = (
     "title", "description", "status", "priority", "assignee_type", "assignee_id", "parent_id", "stage",
     "project_id", "start_date", "due_date", "position", "properties_json", "metadata_json", "duplicate_of_issue_id",
-    "goal_id", "unblock_json",
+    "goal_id", "unblock_json", "archived_at",
 )
 PROPERTY_TYPES = ("text", "number", "select", "multi_select", "date", "checkbox", "url", "actor", "multi_actor",
                   "multi_text", "multi_url")
@@ -226,6 +229,7 @@ def issue_views(session: Session, issues: list[tm.TeamIssue]) -> list[dict[str, 
             "origin_id": issue.origin_id,
             "revision": int(issue.revision),
             "pr_auto_complete_disabled": bool(issue.pr_auto_complete_disabled),
+            "archived_at": issue.archived_at,
             "goal_id": issue.goal_id,
             "goal": goals.get(issue.goal_id or ""),
             "duplicate_of_issue_id": original.id if original else None,
@@ -594,7 +598,59 @@ def _apply_fields(
         issue.duplicate_of_issue_id = None
         changes.add("duplicate_of_issue_id")
     _apply_unblock(session, issue, f, changes, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
+    _apply_archived(session, issue, f, changes)
     return changes
+
+
+def _apply_archived(session: Session, issue: tm.TeamIssue, f: dict[str, Any], changes: set[str]) -> None:
+    """``archived``：true 归档、false 取消归档。只有已结束（done / cancelled 分类）的任务能归档；
+    重新打开（改到没结束的状态）时自动取消归档。"""
+    terminal = is_terminal(session, issue.space_id, issue.status)
+    if "archived" in f:
+        want = f["archived"]
+        if not isinstance(want, bool):
+            raise _bad("archived must be true or false")
+        if want and not terminal:
+            raise _bad("only finished issues (done or cancelled) can be archived")
+        if want and issue.archived_at is None:
+            issue.archived_at = iso()
+            changes.add("archived_at")
+        elif not want and issue.archived_at is not None:
+            issue.archived_at = None
+            changes.add("archived_at")
+    if not terminal and issue.archived_at is not None:
+        issue.archived_at = None
+        changes.add("archived_at")
+
+
+#: 自动归档每小时扫一次
+AUTO_ARCHIVE_SEC = 3600.0
+
+
+def auto_archive(ctx: TeamContext, now: str | None = None) -> int:
+    """开了「结束满 N 天自动归档」的团队空间：结束（done / cancelled 分类）后 N 天没再动过的任务归档。
+    以 ``updated_at`` 为准（改状态会刷新它），归档以系统身份记一条动态。返回归档了几条。"""
+    from datetime import timedelta
+
+    count = 0
+    current = parse_iso(now) if now else now_dt()
+    with ctx.session() as session:
+        spaces = [(sp.id, int(sp.settings_json["auto_archive_days"])) for sp in session.scalars(select(tm.TeamSpace))
+                  if isinstance((sp.settings_json or {}).get("auto_archive_days"), int)]
+    for space_id, days in spaces:
+        cutoff = iso(current - timedelta(days=days))
+        with ctx.session() as session:
+            closed = [k for k, st in status_map(session, space_id).items()
+                      if is_terminal(session, space_id, k)]
+            ids = list(session.scalars(select(tm.TeamIssue.id).where(
+                tm.TeamIssue.space_id == space_id, tm.TeamIssue.archived_at.is_(None),
+                tm.TeamIssue.status.in_(closed or [""]), tm.TeamIssue.updated_at < cutoff).limit(500)))
+        for issue_id in ids:
+            with ctx.session() as session:
+                update_issue(session, ctx, issue_id, actor_type=ACTOR_SYSTEM, actor_id="", fields={"archived": True},
+                             suppress_run=True)
+                count += 1
+    return count
 
 
 def is_blocked(session: Session, space_id: str, status: str) -> bool:
@@ -742,6 +798,8 @@ def _record_changes(session: Session, issue: tm.TeamIssue, prev: dict[str, Any],
                                  "to_type": issue.assignee_type, "to_id": issue.assignee_id})
     if "description" in changes:
         rec("description_updated", {})
+    if "archived_at" in changes:
+        rec("archived" if issue.archived_at else "unarchived", {})
     if "unblock_json" in changes and issue.unblock_json:
         rec("blocked_on", unblock_view(session, issue.unblock_json))
     if "labels" in changes:
@@ -1268,6 +1326,13 @@ def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str 
     I = tm.TeamIssue
     conds: list[Any] = [I.space_id == space_id]
     statuses = status_map(session, space_id)
+    archived = params.get("archived") or "exclude"
+    if archived == "exclude":
+        conds.append(I.archived_at.is_(None))
+    elif archived == "only":
+        conds.append(I.archived_at.is_not(None))
+    elif archived != "include":
+        raise _bad("archived must be exclude, include or only")
     if scope == "assigned":
         conds += [I.assignee_type == ACTOR_MEMBER, I.assignee_id == user_id]
     elif scope == "created":
@@ -1383,6 +1448,7 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
     - ``working=true``：只要有数字员工正在运行的（照 Multica：只算 running，排队 / 已派发不算）
     - ``subscribed=true``：只要我订阅了的（按订阅表，退订的不算；需要 ``user_id``）
     - ``read_state``：逗号分隔的 ``unread`` / ``read``（我的未读，见 :mod:`awb_cp.team.issue_unread`；需要 ``user_id``）；两个都要 = 不筛
+    - ``archived`` = exclude（默认，不含已归档）| include | only
 
     排序 ``sort`` = position（默认，升序）| priority | created_at | updated_at | due_date | start_date | title | status
     | ``property:<属性 id>``（没填的排最后；select 按选项顺序），``direction`` = asc|desc；
@@ -1938,6 +2004,7 @@ def _issue_body(body: dict[str, Any]) -> dict[str, Any]:
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
     ctx.services["issues"] = sys.modules[__name__]
+    ctx.jobs.add("team-issue-auto-archive", AUTO_ARCHIVE_SEC, lambda: auto_archive(ctx))
     ctx.bus.on("issue.created", lambda session, **kw: _on_issue_created_unblock(ctx, session, **kw))
     ctx.bus.on("issue.updated", lambda session, **kw: _on_issue_updated_unblock(ctx, session, **kw))
     current_user = user_dependency(ctx)

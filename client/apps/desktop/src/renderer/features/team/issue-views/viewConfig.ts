@@ -98,6 +98,8 @@ export interface ViewFilters {
   subscribed?: boolean;
   /** 已读状态：unread / read（照 Multica 的「已读状态 → 未读」，这里加「已读」；存进视图） */
   read_state?: ReadState[];
+  /** 列出已归档的任务（默认不含；存进视图） */
+  archived?: boolean;
 }
 
 export type ReadState = 'unread' | 'read';
@@ -249,6 +251,7 @@ export function configToFilters(c: ViewConfig): IssueFilters {
     property: f.property,
     subscribed: f.subscribed || undefined,
     read_state: f.read_state?.length ? f.read_state : undefined,
+    archived: f.archived ? 'include' : undefined,
     ...(date?.from ? { [`${date.field}_from`]: date.from } : {}),
     ...(date?.to ? { [`${date.field}_to`]: date.to } : {}),
     assignee_types:
@@ -269,6 +272,7 @@ export type FilterDimension =
   | 'label'
   | 'date'
   | 'subscribed'
+  | 'archived'
   | 'read_state'
   | `property:${string}`;
 
@@ -282,6 +286,7 @@ export function activeDimensions(f: ViewFilters): FilterDimension[] {
     if (values.length) out.push(`property:${id}`);
   if (f.date && (f.date.from || f.date.to)) out.push('date');
   if (f.subscribed) out.push('subscribed');
+  if (f.archived) out.push('archived');
   return out;
 }
 
@@ -293,6 +298,7 @@ export function clearDimension(f: ViewFilters, dim: FilterDimension): ViewFilter
   }
   if (dim === 'date') return { ...f, date: null };
   if (dim === 'subscribed') return { ...f, subscribed: false };
+  if (dim === 'archived') return { ...f, archived: false };
   return { ...f, [dim]: [] };
 }
 

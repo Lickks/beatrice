@@ -77,7 +77,11 @@
     "details": "스페이스 정보",
     "copySlug": "URL 복사",
     "slugCopied": "URL을 복사했습니다",
-    "copyFailed": "복사하지 못했습니다"
+    "copyFailed": "복사하지 못했습니다",
+    "autoArchive": "완료된 이슈 자동 보관",
+    "autoArchiveHint": "완료/취소 후 이 기간 동안 변경이 없는 이슈를 보관합니다. ‘보관된 항목 포함’으로 다시 볼 수 있습니다",
+    "autoArchiveOff": "끄기",
+    "autoArchiveDays": "{{count}}일 후"
   },
   "members": {
     "title": "멤버 ({{count}})",

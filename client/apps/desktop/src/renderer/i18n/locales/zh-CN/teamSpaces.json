@@ -77,7 +77,11 @@
     "details": "空间信息",
     "copySlug": "复制 URL",
     "slugCopied": "已复制 URL",
-    "copyFailed": "复制失败"
+    "copyFailed": "复制失败",
+    "autoArchive": "自动归档已结束的任务",
+    "autoArchiveHint": "已完成或已取消、这么久没再动过的任务自动归档；筛选里打开「含已归档」仍能找到",
+    "autoArchiveOff": "关闭",
+    "autoArchiveDays": "{{count}} 天后"
   },
   "members": {
     "title": "成员（{{count}}）",

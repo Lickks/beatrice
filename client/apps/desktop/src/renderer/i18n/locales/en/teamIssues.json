@@ -280,7 +280,8 @@
     "archiveNotification": "Archive",
     "restoreToInbox": "Restore to inbox",
     "restoredToInbox": "Restored to inbox",
-    "selectAllSubIssues": "Select all sub-issues"
+    "selectAllSubIssues": "Select all sub-issues",
+    "archivedNote": "Archived: hidden from default lists and search. Reopening it unarchives it."
   },
   "activity": {
     "system": "System",
@@ -342,7 +343,9 @@
     "revertedVia": "{{who}} changed {{field}} to \"{{via}}\", then back to \"{{to}}\"",
     "blockedOn": "{{who}} marked this blocked, waiting on {{name}}: {{ask}}",
     "blockedOnIssue": "{{who}} marked this blocked, waiting on {{identifier}}",
-    "childAttention": "Sub-issue {{identifier}} moved to {{status}}; woke the assignee"
+    "childAttention": "Sub-issue {{identifier}} moved to {{status}}; woke the assignee",
+    "archived": "{{who}} archived the issue",
+    "unarchived": "{{who}} unarchived the issue"
   },
   "comment": {
     "placeholder": "Leave a comment… (@ to mention, {{shortcut}} to send)",
@@ -556,7 +559,9 @@
     "clearDate": "Clear date",
     "copyIdentifier": "Copy identifier",
     "identifierCopied": "Copied {{identifier}}",
-    "stopAgentRun": "Stop {{name}}’s run"
+    "stopAgentRun": "Stop {{name}}’s run",
+    "archive": "Archive",
+    "unarchive": "Unarchive"
   },
   "revision": {
     "compareTitle": "The title was changed concurrently. Compare both versions.",

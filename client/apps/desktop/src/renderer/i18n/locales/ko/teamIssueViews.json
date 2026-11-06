@@ -153,7 +153,8 @@
     "runsOnly": "이 항목만 보기",
     "runsLog": "실행 기록",
     "runsElapsed": "{{time}}째 실행 중",
-    "issueCount_other": "이슈 {{count}}개"
+    "issueCount_other": "이슈 {{count}}개",
+    "archived": "보관된 항목 포함"
   },
   "batch": {
     "label": "일괄 작업",

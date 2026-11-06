@@ -59,6 +59,7 @@ import { DuplicatesSection } from '../issues/detail/DuplicatesSection';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { AgentActivityChip } from '../issues/detail/AgentActivityChip';
 import { ExecutionLog, FailedRunBanner, latestFailedRun } from '../issues/detail/ExecutionLog';
+import { ArchivedLine } from '../issues/detail/ArchivedLine';
 import { BlockedOnLine, UnblockDialog } from '../issues/detail/BlockedOn';
 import { ParentLine } from '../issues/detail/ParentLine';
 import { IssueAsideSkeleton, IssueBodySkeleton, TimelineSkeleton } from '../issues/detail/IssueDetailSkeleton';
@@ -639,6 +640,7 @@ export function IssueDetailBody({
             )}
             {issue.source_context && <SourceContextBadge context={issue.source_context} parent={parent} />}
             {parent && !issue.source_context && <ParentLine parent={parent} />}
+            <ArchivedLine issue={issue} onUnarchive={() => changeProps({ archived: false })} />
             <BlockedOnLine issue={issue} />
             <FailedRunBanner runs={detail.runs} onChanged={detail.loadRuns} />
             <PreviewSequenceProvider items={attachmentSequence}>

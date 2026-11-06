@@ -190,6 +190,10 @@ export function useActivitySentence(): (entry: ActivityEntry) => string {
         return t('activity.title', { who, to: val(d.to) });
       case 'description_updated':
         return t('activity.description', { who });
+      case 'archived':
+        return t('activity.archived', { who });
+      case 'unarchived':
+        return t('activity.unarchived', { who });
       case 'start_date_changed':
         return t('activity.startDate', { who, to: val(d.to) });
       case 'due_date_changed':

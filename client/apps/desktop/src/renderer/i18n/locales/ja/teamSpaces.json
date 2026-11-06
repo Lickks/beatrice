@@ -77,7 +77,11 @@
     "details": "スペース情報",
     "copySlug": "URL をコピー",
     "slugCopied": "URL をコピーしました",
-    "copyFailed": "コピーできませんでした"
+    "copyFailed": "コピーできませんでした",
+    "autoArchive": "終了したイシューを自動アーカイブ",
+    "autoArchiveHint": "完了またはキャンセル後この期間更新のないイシューをアーカイブします。「アーカイブ済みを含む」で表示できます",
+    "autoArchiveOff": "オフ",
+    "autoArchiveDays": "{{count}} 日後"
   },
   "members": {
     "title": "メンバー（{{count}}）",

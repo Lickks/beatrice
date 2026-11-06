@@ -149,7 +149,8 @@
     "runsOnly": "只看这些",
     "runsLog": "执行记录",
     "runsElapsed": "已运行 {{time}}",
-    "issueCount_other": "{{count}} 个任务"
+    "issueCount_other": "{{count}} 个任务",
+    "archived": "含已归档"
   },
   "batch": {
     "label": "批量操作",

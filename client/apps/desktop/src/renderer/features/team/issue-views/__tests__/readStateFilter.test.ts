@@ -17,3 +17,16 @@ describe('已读状态筛选', () => {
     expect(issueQuery(off)).not.toContain('read_state');
   });
 });
+
+describe('含已归档筛选', () => {
+  it('shows as a filter dimension and clears on its own', () => {
+    const f = { archived: true };
+    expect(activeDimensions(f)).toEqual(['archived']);
+    expect(clearDimension(f, 'archived').archived).toBe(false);
+  });
+
+  it('asks the list for archived=include only when on', () => {
+    expect(issueQuery(configToFilters({ ...DEFAULT_CONFIG, filters: { archived: true } }))).toContain('archived=include');
+    expect(issueQuery(configToFilters({ ...DEFAULT_CONFIG, filters: {} }))).not.toContain('archived');
+  });
+});

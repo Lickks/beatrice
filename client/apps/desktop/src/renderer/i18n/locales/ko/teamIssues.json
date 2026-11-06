@@ -276,7 +276,8 @@
     "archiveNotification": "보관",
     "restoreToInbox": "받은편지함으로 복원",
     "restoredToInbox": "받은편지함으로 복원했습니다",
-    "selectAllSubIssues": "하위 작업 모두 선택"
+    "selectAllSubIssues": "하위 작업 모두 선택",
+    "archivedNote": "보관됨: 기본 목록과 검색에 표시되지 않으며, 다시 열면 보관이 해제됩니다"
   },
   "activity": {
     "system": "시스템",
@@ -338,7 +339,9 @@
     "revertedVia": "{{who}}이(가) {{field}}을(를) \"{{via}}\"(으)로 변경했다가 \"{{to}}\"(으)로 되돌렸습니다",
     "blockedOn": "{{who}}이(가) 차단됨으로 표시했습니다. {{name}} 대기 중: {{ask}}",
     "blockedOnIssue": "{{who}}이(가) 차단됨으로 표시했습니다. {{identifier}} 대기 중",
-    "childAttention": "하위 이슈 {{identifier}}이(가) '{{status}}'(으)로 바뀌어 담당자를 깨웠습니다"
+    "childAttention": "하위 이슈 {{identifier}}이(가) '{{status}}'(으)로 바뀌어 담당자를 깨웠습니다",
+    "archived": "{{who}}님이 이슈를 보관했습니다",
+    "unarchived": "{{who}}님이 보관을 해제했습니다"
   },
   "comment": {
     "placeholder": "댓글 남기기… (@로 멘션, {{shortcut}}로 전송)",
@@ -551,7 +554,9 @@
     "clearDate": "날짜 지우기",
     "copyIdentifier": "식별자 복사",
     "identifierCopied": "{{identifier}} 복사됨",
-    "stopAgentRun": "{{name}}의 실행 중지"
+    "stopAgentRun": "{{name}}의 실행 중지",
+    "archive": "보관",
+    "unarchive": "보관 해제"
   },
   "revision": {
     "compareTitle": "제목이 동시에 변경되었습니다. 두 버전을 비교하세요.",

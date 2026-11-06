@@ -771,6 +771,7 @@ CREATE TABLE IF NOT EXISTS team_issues (
 	goal_id VARCHAR(64), 
 	unblock_json JSON, 
 	pr_auto_complete_disabled BOOL NOT NULL DEFAULT 0, 
+	archived_at VARCHAR(40), 
 	first_executed_at VARCHAR(40), 
 	last_activity_at VARCHAR(40) NOT NULL, 
 	created_at VARCHAR(40) NOT NULL, 

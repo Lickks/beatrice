@@ -9,7 +9,7 @@
  * 状态 / 优先级 / 负责人右边写当前值，只留打开 / 置顶 / 复制编号，运行中的每次运行一条「停止」（`onStopRun`，由调用方确认并停）。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { ArrowDown, ArrowUp, Calendar, CalendarClock, Check, CircleEqual, Copy, ExternalLink, Network, Pencil, Pin, PinOff, Plus, Square, Trash2, Unlink, UserRound } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Calendar, CalendarClock, Check, CircleEqual, Copy, ExternalLink, Network, Pencil, Pin, PinOff, Plus, Square, Trash2, Unlink, UserRound } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -374,6 +374,12 @@ function IssueMenuItems({
         </DropdownMenuSubContent>
       </DropdownMenuSub>
       <DropdownMenuSeparator />
+      {(issue.archived_at || issue.status_category === 'done' || issue.status_category === 'closed') && (
+        <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => void change({ archived: !issue.archived_at })}>
+          {issue.archived_at ? <ArchiveRestore size={14} /> : <Archive size={14} />}
+          {issue.archived_at ? t('menu.unarchive') : t('menu.archive')}
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem className={MENU_ITEM_CLASS} variant="danger" disabled={!canDelete}
         title={canDelete ? undefined : t('detail.deleteRestricted')} onSelect={() => void remove()}>
         <Trash2 size={14} />

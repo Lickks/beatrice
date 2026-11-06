@@ -13,6 +13,7 @@ const ROWS: { tab: string; anchor: string; label: string; hint?: string }[] = [
   { tab: 'general', anchor: 'context', label: 'teamSpaces:general.context', hint: 'teamSpaces:general.contextHint' },
   { tab: 'general', anchor: 'slug', label: 'teamSpaces:general.slug', hint: 'teamSpaces:general.slugHint' },
   { tab: 'general', anchor: 'prefix', label: 'teamSpaces:general.prefix' },
+  { tab: 'general', anchor: 'auto-archive', label: 'teamSpaces:general.autoArchive' },
   { tab: 'members', anchor: 'add', label: 'teamSpaces:members.addTitle' },
   { tab: 'profile', anchor: 'identity', label: 'teamSpaces:profile.identity', hint: 'teamSpaces:profile.identityHint' },
   { tab: 'profile', anchor: 'about', label: 'teamSpaces:profile.about', hint: 'teamSpaces:profile.aboutHint' },

@@ -404,6 +404,10 @@ def update_space_row(session: Session, space_id: str, user_id: str, body: dict[s
     if "settings" in body:
         if not isinstance(body["settings"], dict):
             raise TeamError("settings must be an object", "team_settings_invalid")
+        days = body["settings"].get("auto_archive_days")
+        if days is not None and (isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 365):
+            raise TeamError("auto_archive_days must be an integer from 1 to 365, or null to turn it off",
+                            "team_settings_invalid")
         # 浅合并：只改传来的开关，值为 null 表示删掉这个开关
         merged = {**(space.settings_json or {}), **body["settings"]}
         space.settings_json = {k: v for k, v in merged.items() if v is not None}

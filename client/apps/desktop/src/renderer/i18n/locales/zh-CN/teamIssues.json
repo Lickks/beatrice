@@ -276,7 +276,8 @@
     "archiveNotification": "归档",
     "restoreToInbox": "恢复到收件箱",
     "restoredToInbox": "已恢复到收件箱",
-    "selectAllSubIssues": "全选子任务"
+    "selectAllSubIssues": "全选子任务",
+    "archivedNote": "已归档：默认列表和搜索里不显示，重新打开会自动取消归档"
   },
   "activity": {
     "system": "系统",
@@ -338,7 +339,9 @@
     "revertedVia": "{{who}} 把{{field}}改为「{{via}}」后又改回「{{to}}」",
     "blockedOn": "{{who}} 标为受阻，等 {{name}}：{{ask}}",
     "blockedOnIssue": "{{who}} 标为受阻，等任务 {{identifier}}",
-    "childAttention": "子任务 {{identifier}} 变成「{{status}}」，已叫醒负责人"
+    "childAttention": "子任务 {{identifier}} 变成「{{status}}」，已叫醒负责人",
+    "archived": "{{who}} 归档了任务",
+    "unarchived": "{{who}} 取消了归档"
   },
   "comment": {
     "placeholder": "写评论…（@ 提及，{{shortcut}} 发送）",
@@ -551,7 +554,9 @@
     "clearDate": "清除日期",
     "copyIdentifier": "复制编号",
     "identifierCopied": "已复制 {{identifier}}",
-    "stopAgentRun": "停止 {{name}} 的运行"
+    "stopAgentRun": "停止 {{name}} 的运行",
+    "archive": "归档",
+    "unarchive": "取消归档"
   },
   "revision": {
     "compareTitle": "标题存在并发修改，请比较两个版本。",

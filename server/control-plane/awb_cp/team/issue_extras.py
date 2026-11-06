@@ -103,7 +103,7 @@ def _snippet(text: str, phrase: str, terms: list[str]) -> str:
 
 
 def search(session: Session, space_id: str, q: str, limit: int = SEARCH_LIMIT) -> dict[str, Any]:
-    """任务按编号、标题、描述、评论匹配，项目按标题、描述匹配；含已关闭的。排序照 Multica：已取消的（编号或标题
+    """任务按编号、标题、描述、评论匹配，项目按标题、描述匹配；含已关闭的，不含已归档的（按编号搜除外）。排序照 Multica：已取消的（编号或标题
     完全命中的除外）排最后，其次按命中位置（编号 > 标题全等 > 标题开头 > 标题包含 > 描述 > 评论），再按状态、更新时间。
 
     ponytail: 候选在 Python 里排序，一个团队空间几千条任务内够用；更大时改成 SQL 排序 + 分页。
@@ -122,10 +122,14 @@ def search(session: Session, space_id: str, q: str, limit: int = SEARCH_LIMIT) -
     m = _NUMBER.fullmatch(q.strip())
     number = int(m.group(1)) if m else None
     matches = [_has_all(I.title, terms), _has_all(I.description, terms), I.id.in_(list(comments) or [""])]
+    # 已归档的不出现，只有按编号直接搜它时才给（ADR-0026 第 9 条）
+    visible = I.archived_at.is_(None)
     if number is not None:
         matches.append(I.number == number)
+        visible = or_(visible, I.number == number)
     # 先按更新时间倒序，再按 rank 稳定排序，rank 相同的新改的在前
-    rows = list(session.scalars(select(I).where(I.space_id == space_id, or_(*matches)).order_by(I.updated_at.desc())))
+    rows = list(session.scalars(select(I).where(I.space_id == space_id, or_(*matches), visible)
+                                .order_by(I.updated_at.desc())))
     statuses = status_map(session, space_id)
 
     def rank(issue: tm.TeamIssue) -> tuple[Any, ...]:
@@ -169,14 +173,14 @@ def search(session: Session, space_id: str, q: str, limit: int = SEARCH_LIMIT) -
 
 
 def search_catalog(session: Session, space_id: str) -> dict[str, Any]:
-    """本空间全部任务的编号、标题、状态、负责人，按更新时间倒序。桌面命令面板拿它在内存里秒出编号 / 标题命中，
+    """本空间未归档任务的编号、标题、状态、负责人，按更新时间倒序。桌面命令面板拿它在内存里秒出编号 / 标题命中，
     描述、评论命中仍走 :func:`search`（偏离 Multica 本地索引，见 ADR-0024 第 44 条）。"""
     I = tm.TeamIssue
     space = session.get(tm.TeamSpace, space_id)
     prefix = space.issue_prefix if space else ""
     statuses = status_map(session, space_id)
     rows = session.execute(select(I.id, I.number, I.title, I.status, I.assignee_type, I.assignee_id)
-                           .where(I.space_id == space_id).order_by(I.updated_at.desc()))
+                           .where(I.space_id == space_id, I.archived_at.is_(None)).order_by(I.updated_at.desc()))
     return {"issues": [{"id": r.id, "identifier": f"{prefix}-{r.number}", "number": r.number, "title": r.title,
                         "status_category": statuses[r.status].category if r.status in statuses else None,
                         "assignee_type": r.assignee_type, "assignee_id": r.assignee_id} for r in rows]}

@@ -38,7 +38,7 @@ import { TeamTip } from '../components/TeamTip';
 import { EmptyState, NoMatches } from '../inbox/EmptyState';
 import { BatchToolbar } from '../issue-views/BatchToolbar';
 import { DisplayMenu } from '../issue-views/DisplayMenu';
-import { DateFilterMenu, FilterButton, FilterChipsBar, PropertyFilterMenu, RunsChip, SubscribedFilterMenu } from '../issue-views/FilterExtras';
+import { ArchivedFilterMenu, DateFilterMenu, FilterButton, FilterChipsBar, PropertyFilterMenu, RunsChip, SubscribedFilterMenu } from '../issue-views/FilterExtras';
 import { IssueGanttView } from '../issue-views/IssueGanttView';
 import { IssueSwimlaneView } from '../issue-views/IssueSwimlaneView';
 import { IssueTableView } from '../issue-views/IssueTableView';
@@ -712,6 +712,7 @@ export function IssuesView({
       <DateFilterMenu value={filters.date} onChange={(v) => setFilter('date', v)} />
       <PropertyFilterMenu value={filters.property} onChange={(v) => setFilter('property', v)} />
       <SubscribedFilterMenu value={!!filters.subscribed} onChange={(v) => setFilter('subscribed', v)} />
+      <ArchivedFilterMenu value={!!filters.archived} onChange={(v) => setFilter('archived', v)} />
       <MultiFilter
         label={t('field.readState')}
         value={filters.read_state ?? []}

@@ -77,7 +77,11 @@
     "details": "Space details",
     "copySlug": "Copy URL",
     "slugCopied": "URL copied",
-    "copyFailed": "Copy failed"
+    "copyFailed": "Copy failed",
+    "autoArchive": "Auto-archive finished issues",
+    "autoArchiveHint": "Done or cancelled issues untouched for this long are archived; you can still find them with “Include archived”.",
+    "autoArchiveOff": "Off",
+    "autoArchiveDays": "After {{count}} days"
   },
   "members": {
     "title": "Members ({{count}})",

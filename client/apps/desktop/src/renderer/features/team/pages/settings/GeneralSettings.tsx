@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { FormField } from '@/components/ui/form-field';
 import { Input, Textarea } from '@/components/ui/input';
+import { SelectField } from '@/components/ui/select';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import { AvatarControl } from '@/components/avatar/AvatarControl';
@@ -78,6 +79,9 @@ function Row({
 }
 
 const Divider = () => <div className={SETTINGS_ROW_DIVIDER_CLASS} />;
+
+/** 「结束满 N 天自动归档」的可选天数（服务端接受 1–365） */
+const AUTO_ARCHIVE_DAYS = [7, 14, 30, 90, 180];
 
 const SPACE_ICONS = ['🚀', '🎯', '🧩', '🛠️', '🧪', '📦', '📝', '📊', '💡', '🔬', '🌐', '🔒', '🎨', '📚', '🧠', '⚡', '🐞', '⭐', '🏠', '🌱', '🔥', '🤖', '💼', '🎮'];
 
@@ -217,6 +221,19 @@ export function GeneralSettings() {
     }
   };
 
+  const autoArchive = typeof space.settings?.auto_archive_days === 'number' ? String(space.settings.auto_archive_days) : 'off';
+  const saveAutoArchive = async (value: string) => {
+    try {
+      await teamApi.patch(`/team/v1/spaces/${encodeURIComponent(spaceId)}`, {
+        settings: { auto_archive_days: value === 'off' ? null : Number(value) },
+      });
+      toast.success(t('general.saved'));
+      refresh();
+    } catch (error) {
+      toast.error(spaceErrorText(t, error));
+    }
+  };
+
   const copySlug = async (slug: string) => {
     try {
       await navigator.clipboard.writeText(slug);
@@ -326,6 +343,22 @@ export function GeneralSettings() {
                   </Button>
                 )}
               </span>
+            )}
+          </Row>
+          <Divider />
+          <Row anchor="auto-archive" label={t('general.autoArchive')} hint={t('general.autoArchiveHint')} align="end">
+            {() => (
+              <SelectField
+                className="w-36"
+                ariaLabel={t('general.autoArchive')}
+                value={autoArchive}
+                disabled={!canManage}
+                onValueChange={(v) => v !== autoArchive && void saveAutoArchive(v)}
+                options={[
+                  { value: 'off', label: t('general.autoArchiveOff') },
+                  ...AUTO_ARCHIVE_DAYS.map((d) => ({ value: String(d), label: t('general.autoArchiveDays', { count: d }) })),
+                ]}
+              />
             )}
           </Row>
         </div>

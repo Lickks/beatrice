@@ -77,7 +77,11 @@
     "details": "空間資訊",
     "copySlug": "複製 URL",
     "slugCopied": "已複製 URL",
-    "copyFailed": "複製失敗"
+    "copyFailed": "複製失敗",
+    "autoArchive": "自動歸檔已結束的任務",
+    "autoArchiveHint": "已完成或已取消、這麼久沒再動過的任務自動歸檔；篩選裡打開「含已歸檔」仍能找到",
+    "autoArchiveOff": "關閉",
+    "autoArchiveDays": "{{count}} 天後"
   },
   "members": {
     "title": "成員（{{count}}）",
