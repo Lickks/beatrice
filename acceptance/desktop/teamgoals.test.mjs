@@ -113,7 +113,7 @@ async function until(pred, label, timeoutMs = 15_000) {
   assert.fail(label);
 }
 
-test(acc.case('D-440', '从导航进目标页，填标题、负责人和额度上限，加一条人工检查创建，详情是推进中、判据 0/1'), async () => {
+test(acc.case('D-440', '从导航进目标页，填标题、负责人和额度上限，加一条人工检查创建，详情是推进中、判据 0/1，任务树和目标列表都对'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const title = accName('goal');
@@ -147,6 +147,26 @@ test(acc.case('D-440', '从导航进目标页，填标题、负责人和额度�
     '「现在在干什么」不是「马上开下一轮」或「第 1 轮进行中」',
   );
   await seen(page.getByRole('region', { name: '任务', exact: true }), '详情里没有任务区');
+
+  const goalId = (await hash()).split('/goals/')[1];
+  const parent = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token: me.token, body: { title: accName('goal-issue'), goal_id: goalId } });
+  const child = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token: me.token, body: { title: accName('goal-sub'), parent_id: parent.id } });
+  const tree = page.getByRole('list', { name: '任务', exact: true });
+  const parentRow = tree.locator(`[data-issue-id="${parent.id}"]`);
+  const childRow = tree.locator(`[data-issue-id="${child.id}"]`);
+  await parentRow.waitFor();
+  await childRow.waitFor();
+  const indent = (row) => row.evaluate((el) => parseFloat(el.style.paddingLeft));
+  assert.ok((await indent(childRow)) > (await indent(parentRow)), '子任务没有缩进在父任务下面');
+  await seen(parentRow.getByText(`${me.name} 建`), '任务树没写谁建的');
+  await press(parentRow);
+  await until(async () => (await hash()).endsWith(`/issues/${parent.id}`), '点任务树里的任务没进到任务详情');
+
+  await go(page, `#/team/${space.id}/goals`);
+  const row = page.getByRole('region', { name: '推进中', exact: true }).locator(`[data-goal-id="${goalId}"]`);
+  await row.waitFor();
+  await seen(row.getByText(title), '目标页「推进中」组里没有这个目标');
+  await seen(row.getByText('0/1'), '目标行的判据进度不是 0/1');
 });
 
 test(acc.case('D-441', '过了截止日期的目标被平台暂停：目标列表这一行有「已暂停」标签'), { timeout: 300_000 }, async () => {

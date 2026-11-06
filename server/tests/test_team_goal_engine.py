@@ -432,3 +432,32 @@ def test_startup_migrates_old_goals() -> None:
         assert "Done: wrote tests" in ledger[1].detail and "Dropped: mocks" in ledger[1].detail
         assert [r.kind for r in conn.execute(text("SELECT kind FROM team_goal_updates"))] == ["comment"]
     ControlStore(engine=engine)  # 可重入
+
+
+def test_cancel_or_delete_goal_cancels_its_queued_run() -> None:
+    e = Env()
+    for close in ("cancel", "delete"):
+        g = e.goal()
+        step(e, g["id"])
+        run_id = latest(e, g["id"]).run_id
+        if close == "cancel":
+            e.post(f"/goals/{g['id']}/cancel")
+        else:
+            assert e.req("DELETE", f"/goals/{g['id']}").status_code == 200
+        with e.h.ctx.session() as s:
+            assert s.get(tm.TeamRun, run_id).status == "cancelled", close
+
+
+def test_deleting_the_space_removes_goal_tables() -> None:
+    e = Env()
+    pid = e.project()
+    g = e.goal(checks=[cmd(pid)])
+    iterate(e, g["id"], fail())
+    with e.h.ctx.session() as s:
+        for model in (tm.TeamGoalIteration, tm.TeamGoalCheckResult, tm.TeamGoalLedgerEntry):
+            assert s.query(model).filter_by(space_id=e.space).count() > 0, model
+    assert e.req("DELETE", f"/spaces/{e.space}").status_code == 200
+    with e.h.ctx.session() as s:
+        for model in (tm.TeamGoal, tm.TeamGoalCheck, tm.TeamGoalIteration, tm.TeamGoalCheckResult,
+                      tm.TeamGoalLedgerEntry, tm.TeamGoalUpdate, tm.TeamGoalContractVersion):
+            assert s.query(model).filter_by(space_id=e.space).count() == 0, model
