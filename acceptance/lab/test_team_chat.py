@@ -62,7 +62,8 @@ def test_chat_is_private_and_manageable(cp: Cp, me: Node, tmp_account) -> None:
         assert must(team("PATCH", f"/chats/{cid}", me, {"project_id": None}), "取消项目")["project_id"] is None
         assert must(team("PATCH", f"/chats/{cid}/pin", me, {"pinned": True}), "置顶")["pinned"] is True
         must(team("PATCH", f"/chats/{cid}/archive", me, {"archived": True}), "归档")
-        assert team("POST", f"/chats/{cid}/messages", me, {"content": "acc 归档后"}).status == 409
+        assert team("POST", f"/chats/{cid}/messages", me,
+                    {"content": "acc 归档后", "locale": "zh-CN"}).status == 409
         assert cid not in [c["id"] for c in must(team("GET", f"/spaces/{sid}/chats", me), "列对话")]
         must(team("PATCH", f"/chats/{cid}/archive", me, {"archived": False}), "取消归档")
         send(me, cid, "acc 取消归档后")

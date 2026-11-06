@@ -61,8 +61,8 @@ def loopback(node_id: str, path: str, body: dict[str, Any]) -> tuple[int, dict[s
     return int(status), json.loads(rest or "{}")
 
 
-def call(node_id: str, token: str, name: str, **args: Any) -> tuple[int, dict[str, Any]]:
-    return loopback(node_id, "tool", {"token": token, "name": name, "args": args})
+def call(node_id: str, token: str, tool_name: str, **args: Any) -> tuple[int, dict[str, Any]]:
+    return loopback(node_id, "tool", {"token": token, "name": tool_name, "args": args})
 
 
 def listing(node_id: str, token: str, category: str | None = None) -> tuple[int, dict[str, Any]]:

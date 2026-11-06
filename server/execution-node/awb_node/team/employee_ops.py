@@ -114,12 +114,15 @@ def admin_handlers(node_ops: Any) -> dict[str, Callable[[dict[str, Any]], Any]]:
         from awb_common.quota import token as token_quota
 
         status = token_quota.status(operator(params), node_ops.store)
+        window_start = status.get("windowStart")
+        if isinstance(window_start, (int, float)):
+            window_start = datetime.fromtimestamp(window_start, token_quota._TZ).isoformat(timespec="seconds")
         resets_at = status["resetsAt"]
         return {
             "limit": status["limit"],
             "used": status["used"],
             "utilization": status["utilization"],
-            "window_start": status["windowStart"],
+            "window_start": window_start,
             # 这一段还没用过（没有活动窗口，订阅档也给不出）时为 None
             "resets_at": datetime.fromtimestamp(resets_at, token_quota._TZ).isoformat(timespec="seconds")  # noqa: SLF001
             if resets_at else None,
