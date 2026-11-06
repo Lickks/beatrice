@@ -1,4 +1,4 @@
-"""目标重做（ADR-0032）的存量迁移在真 MySQL 上：升级脚本 alter-control-1.6.0-to-1.7.0.sql 的目标段、CP 启动迁移，都可重入。"""
+"""目标重做（ADR-0032）和去掉子目标的存量迁移在真 MySQL 上：升级脚本 alter-control-1.6.0-to-1.7.0.sql 的目标段、CP 启动迁移，都可重入。"""
 
 from __future__ import annotations
 
@@ -47,7 +47,9 @@ def _make_legacy(config: Any) -> None:
     stmts += ["DROP INDEX idx_team_goals_loop ON team_goals"]
     stmts += [f"DROP TABLE {t}" for t in ("team_goal_iterations", "team_goal_check_results", "team_goal_ledger")]
     stmts += [f"ALTER TABLE team_goals ADD COLUMN {c} {d}" for c, d in OLD_GOAL_COLUMNS]
-    stmts += ["CREATE INDEX idx_team_goals_review ON team_goals (status, next_review_at)"]
+    stmts += ["CREATE INDEX idx_team_goals_review ON team_goals (status, next_review_at)",
+              "ALTER TABLE team_goals ADD COLUMN parent_id VARCHAR(64) NULL",
+              "CREATE INDEX idx_team_goals_parent ON team_goals (parent_id)"]
     stmts += [f"ALTER TABLE team_goal_updates ADD COLUMN {c} TEXT NULL" for c in
               ("achievements", "next_steps", "risks", "abandoned")]
     stmts += ["ALTER TABLE team_goal_updates ADD COLUMN decisions_json JSON NULL",
@@ -56,15 +58,18 @@ def _make_legacy(config: Any) -> None:
               "name VARCHAR(256), comparator VARCHAR(8), target_value DOUBLE, current_value DOUBLE, unit VARCHAR(32), "
               "position DOUBLE)",
               "CREATE TABLE team_goal_kr_changes (id VARCHAR(64) PRIMARY KEY)"]
-    for gid, status, approval, plan, stop in (("g1", "planning", 1, "1. do it", ""), ("g2", "active", 0, "", "API"),
-                                              ("g3", "in_review", 1, "", "")):
+    # g2 是 g1 的子目标、g3 是 g2 的子目标，都没设额度
+    for gid, status, approval, plan, stop, parent, budget in (
+            ("g1", "planning", 1, "1. do it", "", "NULL", "500"), ("g2", "active", 0, "", "API", "'g1'", "NULL"),
+            ("g3", "in_review", 1, "", "", "'g2'", "NULL")):
         stmts.append(
             "INSERT INTO team_goals (id, space_id, title, description, status, owner_type, owner_id, proposer_id, "
             "created_by_type, created_by_id, stall_threshold, scope, scope_project_ids_json, constraints, "
             "protected_paths_json, contract_version, revision, created_at, updated_at, require_plan_confirm, plan, "
-            "plan_confirmed_at, plan_confirmed_by, submitted_at, stop_when, require_merge_approval) VALUES "
+            "plan_confirmed_at, plan_confirmed_by, submitted_at, stop_when, require_merge_approval, parent_id, "
+            "token_budget) VALUES "
             f"('{gid}', 's', 'T', '', '{status}', 'employee', 'e', 'u', 'member', 'u', 3, '', '[]', 'keep API', '[]', "
-            f"1, 1, 't', 't', 1, '{plan}', 'c1', 'u', 's1', '{stop}', {approval})")
+            f"1, 1, 't', 't', 1, '{plan}', 'c1', 'u', 's1', '{stop}', {approval}, {parent}, {budget})")
     stmts += ["INSERT INTO team_goal_key_results VALUES ('k1', 'g2', 's', 'coverage', 'gte', 95, 96, '%', 0), "
               "('k2', 'g2', 's', 'bugs', 'lte', 0, 3, '', 1)",
               "INSERT INTO team_goal_updates (id, goal_id, space_id, kind, author_type, author_id, content, event, "
@@ -78,14 +83,15 @@ def _assert_migrated(config: Any) -> None:
     db = config.database
     cols = {r["COLUMN_NAME"] for r in _fetch_all(config, "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE "
                                                          f"TABLE_SCHEMA = '{db}' AND TABLE_NAME = 'team_goals'")}
-    assert not cols & {c for c, _ in OLD_GOAL_COLUMNS}
+    assert not cols & {c for c, _ in OLD_GOAL_COLUMNS} and "parent_id" not in cols
     assert {"merge_policy", "pending_reasons_json", "ladder_level"} <= cols
     tables = {r["TABLE_NAME"] for r in _fetch_all(config, "SELECT TABLE_NAME FROM information_schema.TABLES WHERE "
                                                           f"TABLE_SCHEMA = '{db}'")}
     assert {"team_goal_iterations", "team_goal_check_results", "team_goal_ledger"} <= tables
     assert not {"team_goal_key_results", "team_goal_kr_changes"} & tables
     goals = {r["id"]: r for r in _fetch_all(config, "SELECT id, status, merge_policy, verifier_confirmed_at, "
-                                                    "constraints FROM team_goals")}
+                                                    "constraints, token_budget FROM team_goals")}
+    assert [goals[i]["token_budget"] for i in ("g1", "g2", "g3")] == [500, 500, 500]  # 子目标沿用上级的额度
     assert [(goals[i]["status"], goals[i]["merge_policy"]) for i in ("g1", "g2", "g3")] == [
         ("drafting", "approve"), ("running", "gate"), ("verified", "approve")]
     assert goals["g3"]["verifier_confirmed_at"] == "c1"

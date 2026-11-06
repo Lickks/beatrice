@@ -22,10 +22,7 @@
     "employees": "數位員工",
     "squads": "小隊",
     "dueDate": "截止日期",
-    "parent": "上級目標",
-    "parentNone": "無",
     "goal": "所屬目標",
-    "subGoal": "子目標",
     "status": "狀態",
     "proposer": "提出人",
     "ladder": "換路階梯",
@@ -57,15 +54,11 @@
   "detail": {
     "notFound": "目標不存在或已刪除。",
     "properties": "屬性",
-    "openParent": "開啟上級目標",
     "usage": "用量",
     "usageSummary": "{{runs}} 次執行 · {{tokens}} tokens",
     "noUsage": "還沒有花費",
     "issues": "任務",
-    "noIssues": "還沒有任務。",
-    "subGoals": "子目標",
-    "addSubGoal": "新增子目標",
-    "noSubGoals": "沒有子目標"
+    "noIssues": "還沒有任務。"
   },
   "tree": {
     "createdBy": "{{name}} 建",
@@ -101,9 +94,7 @@
     "escalated": "交給你拍板",
     "ladder": "換路",
     "decision_answered": "回答了決策",
-    "merge_gate_failed": "合併門沒過",
-    "sub_goal_accepted": "驗收了子目標",
-    "sub_goal_returned": "退回了子目標"
+    "merge_gate_failed": "合併門沒過"
   },
   "project": {
     "title": "目標"
@@ -164,7 +155,7 @@
     "protectedPaths": "不許改的檔案",
     "protectedPathsHint": "改到這些檔案時暫停。",
     "tokenBudget": "額度上限（tokens）",
-    "tokenBudgetHint": "用完就暫停；留空 = 不限。",
+    "tokenBudgetHint": "用完就暫停。",
     "limitSsh": "限定可連的 SSH 主機",
     "sshHosts": "SSH 主機名單",
     "sshHostPlaceholder": "輸入主機名後按 Enter",

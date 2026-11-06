@@ -61,7 +61,6 @@ REASON_TEXT = {
     "issue_done": "An issue under this goal was completed.",
     "issue_blocked": "An issue under this goal is blocked.",
     "issue_failed": "A run on an issue under this goal failed for good.",
-    "sub_goal": "One of this goal's sub-goals changed state.",
     "merged": "The platform merged a merge request you opened.",
     "merge_rejected": "The proposer rejected a merge request you opened.",
     "merge_failed": "The platform could not merge a merge request.",
@@ -482,11 +481,8 @@ class GoalEngine:
 
         if "status" not in changes:
             return
-        parent = session.get(tm.TeamGoal, goal.parent_id) if goal.parent_id else None
         if goal.status == "verified":
-            if parent is not None:  # 子目标交给上级负责人验收，不推人
-                self.mark_event(session, parent, "sub_goal")
-            elif goal.auto_achieve:
+            if goal.auto_achieve:
                 g.transition(session, self.ctx, goal, "achieved", allowed=("verified",), event="achieved",
                              content="Every check passed; achieved automatically.", actor_type=ACTOR_SYSTEM,
                              actor_id="", achieved_at=iso())
@@ -496,8 +492,6 @@ class GoalEngine:
                 self._notify(session, goal, [goal.proposer_id], type="goal_verified", severity="action_required",
                              title=f"Goal \"{goal.title}\" passed its verifier",
                              body="Every command check passed. Look at the result and accept it, or send it back.")
-        elif goal.status in ("achieved", "cancelled") and parent is not None:
-            self.mark_event(session, parent, "sub_goal")
 
     def _notify(self, session: Session, goal: tm.TeamGoal, recipients: list[str], **kw: Any) -> None:
         inbox = self.ctx.services.get("inbox")
@@ -520,7 +514,7 @@ class GoalEngine:
                 g.pause_goal(session, self.ctx, goal, "deadline", {"due_date": goal.due_date})
         cutoff = iso_after(-DIGEST_SECONDS)
         for goal in session.scalars(select(tm.TeamGoal).where(
-                tm.TeamGoal.status.in_(g.OPEN), tm.TeamGoal.parent_id.is_(None),
+                tm.TeamGoal.status.in_(g.OPEN),
                 func.coalesce(tm.TeamGoal.last_digest_at, tm.TeamGoal.created_at) <= cutoff)).all():
             self._digest(session, goal)
         for goal in session.scalars(select(tm.TeamGoal).where(
@@ -588,12 +582,10 @@ GOAL_WORKFLOW = (
     "every iteration you take the next step, the platform waits for the work you started, runs the goal's checks "
     "(the verifier) and starts the next iteration. The goal is done when every check passes — not when you say so.\n\n"
     "- Read the work ledger below first. It is your memory: do not repeat attempts that already failed.\n"
-    "- Take one meaningful step: do it yourself, or create issues for others (they are attached to the goal), or "
-    "split a sub-goal with `goal_create`. Pick the project for each issue yourself; a goal can span projects.\n"
+    "- Take one meaningful step: do it yourself, or create issues for others (they are attached to the goal). Pick the project for each issue yourself; a goal can span projects.\n"
     "- **You accept the issues under this goal.** When one is `in_review`, check the delivery: if it is good, set it "
     "to `done`; if not, comment what is missing and set it back to `in_progress`. Issues a human created stay for "
     "the human.\n"
-    "- Sub-goals whose checks all passed wait for you: accept or send back with `goal_accept_sub`.\n"
     "- Never change the files the checks read, or the goal's protected files. The platform pauses the goal if you do.\n"
     "- Do not wait for humans. When something needs a human choice, record it in `goal_ledger_update` as a decision "
     "with your default, and go on with the default. Only for something you cannot undo, or outside the goal's scope "
@@ -613,9 +605,8 @@ GOAL_OUTPUT = (
 
 def contract_lines(session: Session, goal: tm.TeamGoal) -> str:
     """委托单给数字员工看的那几行（目标运行和目标下的每次运行都带）。"""
-    from awb_cp.team.goals import checks_of, effective_budget, goal_chain, project_names, protected_patterns
+    from awb_cp.team.goals import checks_of, goal_budget, project_names, protected_patterns
 
-    chain = goal_chain(session, goal)
     out = [f"Contract v{int(goal.contract_version or 1)}:"]
     if (goal.scope or "").strip() or goal.scope_project_ids_json:
         names = project_names(session, list(goal.scope_project_ids_json or []))
@@ -627,13 +618,13 @@ def contract_lines(session: Session, goal: tm.TeamGoal) -> str:
         out.append("- Protected files (enforced; changing them pauses the goal): " + ", ".join(protected))
     if (goal.constraints or "").strip():
         out.append(f"- Constraints (follow them; the platform cannot check them): {goal.constraints.strip()}")
-    hosts = next((g.ssh_hosts_json for g in chain if g.ssh_hosts_json is not None), None)
+    hosts = goal.ssh_hosts_json
     if hosts is not None:
         out.append("- SSH hosts allowed (enforced): " + (", ".join(hosts) if hosts else "none"))
     out.append("- Merging into a default branch: use merge_request_create; "
                + ("the proposer approves each one" if goal.merge_policy == "approve"
                   else "the platform runs the checks on your branch and merges it if nothing got worse"))
-    budget = effective_budget(session, goal)
+    budget = goal_budget(session, goal)
     if budget is not None:
         out.append(f"- Token budget: {budget['used']} of {budget['limit']} used (enforced; the goal pauses at the "
                    "limit)")
@@ -752,12 +743,6 @@ def goal_prompt(session: Session, run: tm.TeamRun) -> str:
             + (" — waits for your acceptance" if i.status == "in_review" and views.get(i.id, {}).get("creator_type")
                == ACTOR_EMPLOYEE else "")
             for i in issues) + "\n\n"
-    subs = list(session.scalars(select(tm.TeamGoal).where(tm.TeamGoal.parent_id == goal.id)))
-    if subs:
-        out += "Sub-goals:\n" + "\n".join(
-            f"- `{s.id}` `{s.status}` {s.title} — {owner_name(session, s)}"
-            + (" — passed its checks, accept or send back with goal_accept_sub" if s.status == "verified" else "")
-            for s in subs) + "\n\n"
     if role == "draft":
         out += ("The goal is drafting. Read the projects in scope, then propose how it will be judged done with "
                 "`goal_verifier_propose`: checks the platform can run in a clean copy of a project (exit code 0 = pass; "

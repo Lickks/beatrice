@@ -31,6 +31,7 @@
 --     team_goal_updates 删掉进展汇报的 6 列
 --     存量目标：状态改名（planning→drafting、active→running、in_review→verified）；合并审批开 → approve、关 → gate；
 --       关键结果转成人工检查（已达标的标通过）；计划文本转成一条里程碑；进展汇报转成账本里的尝试记录；stop_when 并进 constraints
+--     team_goals 删掉 parent_id 和索引 idx_team_goals_parent  不再有子目标；存量子目标变成独立目标，没设额度的沿用最近一级上级的额度上限
 --   其余加列带默认值或可空，不改存量数据；team_template_installs 删掉的两列只记了当时安装用的引擎和模型，没有别处在读。
 --
 -- 说明
@@ -464,6 +465,25 @@ PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
 DELETE FROM team_goal_updates WHERE kind = 'report';
 UPDATE team_goal_checks SET protects_json = JSON_ARRAY() WHERE protects_json IS NULL;
+
+-- 子目标变成独立目标：没设额度的沿用最近一级上级的额度上限（跑 4 遍覆盖 4 层）
+SET @goal_parent := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'parent_id');
+SET @stmt := IF(@goal_parent > 0, 'UPDATE team_goals c JOIN team_goals p ON c.parent_id = p.id SET c.token_budget = p.token_budget WHERE c.token_budget IS NULL AND p.token_budget IS NOT NULL', 'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(@goal_parent > 0, 'UPDATE team_goals c JOIN team_goals p ON c.parent_id = p.id SET c.token_budget = p.token_budget WHERE c.token_budget IS NULL AND p.token_budget IS NOT NULL', 'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(@goal_parent > 0, 'UPDATE team_goals c JOIN team_goals p ON c.parent_id = p.id SET c.token_budget = p.token_budget WHERE c.token_budget IS NULL AND p.token_budget IS NOT NULL', 'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(@goal_parent > 0, 'UPDATE team_goals c JOIN team_goals p ON c.parent_id = p.id SET c.token_budget = p.token_budget WHERE c.token_budget IS NULL AND p.token_budget IS NOT NULL', 'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF((SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND INDEX_NAME = 'idx_team_goals_parent') > 0,
+    'DROP INDEX idx_team_goals_parent ON team_goals', 'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(@goal_parent > 0, 'ALTER TABLE team_goals DROP COLUMN parent_id', 'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
 SET @stmt := IF((SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND INDEX_NAME = 'idx_team_goals_review') > 0,
     'DROP INDEX idx_team_goals_review ON team_goals', 'DO 0');

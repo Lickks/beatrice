@@ -1,5 +1,5 @@
 """Team · 追加（ADR-0026、ADR-0032）：W-110（运行结束没人推 → 纠偏一次 → 上报）、W-160（目标走一遍：起草判据、
-拆任务和子目标、负责人验收、人验收，再把班子发布成团队模板装进另一个团队空间）。[双]：Claude、Codex 各跑。
+拆任务、负责人验收、人验收，再把班子发布成团队模板装进另一个团队空间）。[双]：Claude、Codex 各跑。
 
 只经控制面 /team/v1 对外接口；数字员工在节点上真跑。说明写得很死，让模型每一步只做一件可核对的事。
 """
@@ -99,12 +99,11 @@ def goal_runs_idle(node: Node, sid: str, gid: str) -> bool:
 @pytest.mark.parametrize("engine", ENGINES)
 def test_goal_long_running_flow_then_publish_as_template(cp: Cp, me: Node, engine: str) -> None:
     tag = acc_name("w160")
-    task_title, sub_title = f"acc-task-{tag}", f"acc-sub-{tag}"
+    task_title = f"acc-task-{tag}"
     installed: list[str] = []
     with space_with_employees(cp, me) as (sid, made), space_with_employees(cp, me) as (sid2, _):
         leader = new_employee(me, sid, made, engine=engine, access="space")
         member = new_employee(me, sid, made, engine=engine, access="space")
-        sub_owner = new_employee(me, sid, made, engine=engine, access="space")
         squad = must(team("POST", f"/spaces/{sid}/squads", me, {"name": acc_name("squad"), "leader_id": leader["id"]}),
                      "建小队")
         must(team("POST", f"/squads/{squad['id']}/members", me,
@@ -115,14 +114,10 @@ def test_goal_long_running_flow_then_publish_as_template(cp: Cp, me: Node, engin
             "check named `acc-signoff` and one milestone titled `acc-ship`. Do not create issues.\n"
             "- In the first iteration after the verifier is confirmed: create exactly one issue titled "
             f"`{task_title}` assigned to employee id `{member['id']}` with the description `Post one comment saying "
-            "ok, then set this issue to in_review.`; create exactly one sub-goal titled "
-            f"`{sub_title}` owned by employee id `{sub_owner['id']}` with one manual check named `acc-sub-check` and "
-            "the description `Acceptance test: in your first iteration call goal_submit with content done, then end "
-            "the run. Do nothing else.`; then call `goal_ledger_update` once and end the run.\n"
-            f"- In later iterations: if `{task_title}` is `in_review`, set it to `done`. If the sub-goal is "
-            "`verified`, accept it with `goal_accept_sub`. When the issue is done and the sub-goal is achieved, mark "
+            "ok, then set this issue to in_review.`; then call `goal_ledger_update` once and end the run.\n"
+            f"- In later iterations: if `{task_title}` is `in_review`, set it to `done`. When the issue is done, mark "
             "milestone `acc-ship` done and call `goal_submit`. Always end with one `goal_ledger_update`. Never create "
-            "other issues or sub-goals.")
+            "other issues.")
         g = must(team("POST", f"/spaces/{sid}/goals", me, {
             "title": f"acc-goal-{tag}", "description": rules, "owner_type": "squad", "owner_id": squad["id"],
             "token_budget": 50_000_000}), "建目标")
@@ -135,35 +130,30 @@ def test_goal_long_running_flow_then_publish_as_template(cp: Cp, me: Node, engin
         wait_for("判据待确认的收件箱", lambda: "goal_verifier_proposed" in inbox_types(me, sid))
         must(team("POST", f"/goals/{gid}/confirm-verifier", me), "确认判据")
 
-        # 2. 开工：拆出一个任务和一个子目标，任务树里看得到
-        g = wait_for("leader 拆出任务和子目标", when(lambda: goal(me, gid), lambda x: any(
-            i["title"] == task_title for i in x["issues"]) and any(s["title"] == sub_title for s in x["sub_goals"])))
+        # 2. 开工：拆出一个任务，任务树里看得到
+        g = wait_for("leader 拆出任务", when(lambda: goal(me, gid), lambda x: any(
+            i["title"] == task_title for i in x["issues"])))
         task = next(i for i in g["issues"] if i["title"] == task_title)
         assert (task["creator_type"], task["creator_id"]) == ("employee", leader["id"])
         assert task["assignee_id"] == member["id"] and task["goal"]["id"] == gid
-        sub = next(s for s in g["sub_goals"] if s["title"] == sub_title)
-        assert sub["owner_id"] == sub_owner["id"] and sub["proposer_id"] == g["proposer_id"]
 
-        # 3. 成员交付 → leader 自己验收任务；子目标交了 → leader 验收子目标；人一次都不用点
-        g = wait_for("leader 验收了任务和子目标、目标待验收",
+        # 3. 成员交付 → leader 自己验收任务；人一次都不用点
+        g = wait_for("leader 验收了任务、目标待验收",
                      when(lambda: goal(me, gid), lambda x: x["status"] == "verified" and goal_runs_idle(me, sid, gid)),
                      timeout=3600)
         task = next(i for i in g["issues"] if i["title"] == task_title)
         assert task["status"] == "done", f"任务没被 leader 验收: {task['status']}"
-        assert goal(me, sub["id"])["status"] == "achieved", "子目标没被 leader 验收"
         assert [m["status"] for m in g["ledger"]["milestones"]] == ["done"], g["ledger"]["milestones"]
         assert g["iteration_count"] >= 2
         assert "goal_verified" in inbox_types(me, sid)
-        assert "goal_verified" not in [i["type"] for i in must(team("GET", f"/spaces/{sid}/inbox", me), "列收件箱")
-                                       if (i.get("details") or {}).get("goal_id") == sub["id"]], "子目标不该推给人"
         g = must(team("POST", f"/goals/{gid}/achieve", me), "验收达成")
         assert g["status"] == "achieved"
 
         # 4. 把这套班子发布成团队模板，装进另一个团队空间
         tpl = must(team("POST", f"/spaces/{sid}/templates", me, {
             "name": acc_name("tpl"), "description": "W-160",
-            "employee_ids": [leader["id"], member["id"], sub_owner["id"]], "squad_ids": [squad["id"]],
-            "goal_ids": [gid, sub["id"]], "skill_ids": [], "project_ids": [], "autopilot_ids": [],
+            "employee_ids": [leader["id"], member["id"]], "squad_ids": [squad["id"]],
+            "goal_ids": [gid], "skill_ids": [], "project_ids": [], "autopilot_ids": [],
         }), "发布模板")
         template_id = tpl["id"]
         try:
@@ -173,13 +163,13 @@ def test_goal_long_running_flow_then_publish_as_template(cp: Cp, me: Node, engin
                 "space_id": sid2, "items": create_all(preview, engine, lab_model(me, sid2, engine))}), "安装")
             created = result["created"]
             installed = [e["id"] for e in created["employees"]]
-            assert len(installed) == 3 and len(created["squads"]) == 1 and len(created["goals"]) == 2
+            assert len(installed) == 2 and len(created["squads"]) == 1 and len(created["goals"]) == 1
             for emp_id in installed:
                 emp = must(team("GET", f"/employees/{emp_id}", me), "读装出来的员工")
                 assert emp["owner_id"] == me.login["user"]["id"] and emp["engine"] == engine
             goals2 = must(team("GET", f"/spaces/{sid2}/goals", me), "列另一个空间的目标")
-            assert {x["status"] for x in goals2} == {"drafting"} and len(goals2) == 2
-            top = next(x for x in goals2 if not x["parent_id"])
+            assert [x["status"] for x in goals2] == ["drafting"]
+            top = goals2[0]
             assert top["owner_type"] == "squad" and top["token_budget"] == 50_000_000
             assert [c["name"] for c in goal(me, top["id"])["checks"]] == ["acc-signoff"]
             assert goal(me, top["id"])["iteration_count"] == 0, "装出来的目标不该自己开工"

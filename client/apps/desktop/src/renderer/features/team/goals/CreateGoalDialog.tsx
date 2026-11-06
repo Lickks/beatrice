@@ -1,6 +1,6 @@
 /**
- * 新建目标：常显标题、描述、负责人、额度上限（根目标必填）和截止日；「高级」折叠区放判据（检查清单）、
- * 范围与范围内项目、约束、不许改的文件、SSH 主机名单、合并方式、判据全过自动达成和上级目标。
+ * 新建目标：常显标题、描述、负责人、额度上限（必填）和截止日；「高级」折叠区放判据（检查清单）、
+ * 范围与范围内项目、约束、不许改的文件、SSH 主机名单、合并方式、判据全过自动达成。
  * 一条检查都不写也能建（目标从起草判据开始）；判据写了一半则不放行。
  */
 import { ChevronDown, ChevronRight, Plus, X } from 'lucide-react';
@@ -9,7 +9,6 @@ import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
-import { SelectField } from '@/components/ui/select';
 
 import { teamApi } from '../api';
 import { DateChip } from '../issues/pickers';
@@ -34,16 +33,11 @@ export function CreateGoalDialog({
   open,
   onOpenChange,
   spaceId,
-  goals,
-  defaultParentId = '',
   onCreated,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   spaceId: string;
-  /** 上级目标的候选 */
-  goals: TeamGoal[];
-  defaultParentId?: string;
   onCreated: (goal: TeamGoal) => void;
 }) {
   const { t } = useTranslation('teamGoals');
@@ -55,7 +49,6 @@ export function CreateGoalDialog({
   const [contract, setContract] = useState(emptyContractDraft);
   const [checks, setChecks] = useState<CheckDraft[]>([]);
   const [dueDate, setDueDate] = useState<string | null>(null);
-  const [parentId, setParentId] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -68,12 +61,11 @@ export function CreateGoalDialog({
     setContract(emptyContractDraft());
     setChecks([]);
     setDueDate(null);
-    setParentId(defaultParentId);
     setError('');
-  }, [open, defaultParentId]);
+  }, [open]);
 
   const issue = verifierIssue(checks);
-  const canCreate = !!title.trim() && !!owner && !issue && contractDraftValid(contract, { requireBudget: !parentId }) && !busy;
+  const canCreate = !!title.trim() && !!owner && !issue && contractDraftValid(contract) && !busy;
   const setCheck = (i: number, patch: Partial<CheckDraft>) => setChecks((list) => list.map((c, j) => (j === i ? { ...c, ...patch } : c)));
   const ownerEmployeeId = owner.startsWith('employee:') ? owner.slice('employee:'.length) : '';
 
@@ -89,7 +81,6 @@ export function CreateGoalDialog({
         owner_type: owner.slice(0, at),
         owner_id: owner.slice(at + 1),
         due_date: dueDate,
-        parent_id: parentId || null,
         checks: filledChecks(checks).map(checkInputOf),
         ...contractFields(contract),
       });
@@ -136,7 +127,7 @@ export function CreateGoalDialog({
         <DateChip label={t('field.dueDate')} value={dueDate} onChange={setDueDate} />
       </div>
 
-      <Field label={t('contract.tokenBudget')} hint={parentId ? t('contract.tokenBudgetHint') : undefined}>
+      <Field label={t('contract.tokenBudget')}>
         <Input value={contract.tokenBudget} onChange={(tokenBudget) => setContract((d) => ({ ...d, tokenBudget }))} size="sm" type="number" min={1} ariaLabel={t('contract.tokenBudget')} placeholder="1000000" />
       </Field>
 
@@ -174,15 +165,6 @@ export function CreateGoalDialog({
 
           <ContractFields draft={contract} onChange={(patch) => setContract((d) => ({ ...d, ...patch }))} ownerEmployeeId={ownerEmployeeId} showBudget={false} />
 
-          <Field label={t('field.parent')}>
-            <SelectField ariaLabel={t('field.parent')} className="w-full" value={parentId} onValueChange={setParentId}
-              options={[
-                { value: '', label: t('field.parentNone') },
-                ...goals
-                  .filter((g) => g.status !== 'achieved' && g.status !== 'cancelled')
-                  .map((g) => ({ value: g.id, label: g.title })),
-              ]} />
-          </Field>
         </div>
       )}
     </ProjectDialog>

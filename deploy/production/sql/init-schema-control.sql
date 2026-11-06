@@ -615,7 +615,6 @@ CREATE TABLE IF NOT EXISTS team_goal_updates (
 CREATE TABLE IF NOT EXISTS team_goals (
 	id VARCHAR(64) NOT NULL, 
 	space_id VARCHAR(64) NOT NULL, 
-	parent_id VARCHAR(64), 
 	title VARCHAR(512) NOT NULL, 
 	description TEXT NOT NULL, 
 	status VARCHAR(16) NOT NULL, 
@@ -660,7 +659,6 @@ CREATE TABLE IF NOT EXISTS team_goals (
 	updated_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
 	KEY idx_team_goals_loop (status, next_iteration_at), 
-	KEY idx_team_goals_parent (parent_id), 
 	KEY idx_team_goals_space (space_id, status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 

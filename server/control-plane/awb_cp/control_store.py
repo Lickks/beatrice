@@ -50,6 +50,8 @@ _RETIRED_TEAM_COLUMNS = (
         "fail_limit", "stop_when", "consecutive_failures", "require_merge_approval", "submitted_at")),
     # 换路阶梯不再请顾问（第 2 级改成新会话清空重来），1.7.0 开发期加过的顾问列删掉
     ("team_goals", "consultant_id", None),
+    # 不再有子目标：存量子目标变成独立目标（_detach_sub_goals）
+    ("team_goals", "parent_id", None),
     *(("team_goal_updates", c, None) for c in (
         "achievements", "next_steps", "risks", "decisions_json", "kr_changes_json", "abandoned")),
 )
@@ -407,6 +409,8 @@ class ControlStore:
             goal_indexes = {i["name"] for i in inspector.get_indexes("team_goals")} if "team_goals" in tables else set()
             if "require_plan_confirm" in retired_cols.get("team_goals", set()):
                 self._migrate_goal_redesign(session, tables, goal_indexes)
+            if "parent_id" in retired_cols.get("team_goals", set()):
+                self._detach_sub_goals(session, goal_indexes)
             for table_name, column_name, revision_field in _RETIRED_TEAM_COLUMNS:
                 if column_name in retired_cols.get(table_name, set()):
                     session.execute(text(f"ALTER TABLE {table_name} DROP COLUMN {column_name}"))
@@ -471,6 +475,21 @@ class ControlStore:
         # SQLite 删不了带索引的列；MySQL 上这条索引也只剩 status 一列，一并删掉
         if "idx_team_goals_review" in goal_indexes:
             session.execute(text("DROP INDEX idx_team_goals_review" +
+                                 (" ON team_goals" if self.engine.dialect.name == "mysql" else "")))
+
+    def _detach_sub_goals(self, session: Any, goal_indexes: set[str]) -> None:
+        """子目标变成独立目标：没设额度的沿用最近一级上级的额度上限（独立目标的额度必填）。删 ``parent_id`` 之前跑。"""
+        rows = {gid: (parent, budget) for gid, parent, budget in session.execute(text(
+            "SELECT id, parent_id, token_budget FROM team_goals")).all()}
+        for gid, (parent, budget) in rows.items():
+            seen = {gid}
+            while budget is None and parent in rows and parent not in seen:
+                seen.add(parent)
+                parent, budget = rows[parent]
+            if rows[gid][0] and rows[gid][1] is None and budget is not None:
+                session.execute(text("UPDATE team_goals SET token_budget = :b WHERE id = :id"), {"b": budget, "id": gid})
+        if "idx_team_goals_parent" in goal_indexes:
+            session.execute(text("DROP INDEX idx_team_goals_parent" +
                                  (" ON team_goals" if self.engine.dialect.name == "mysql" else "")))
 
     def _add_missing_team_indexes(self) -> None:

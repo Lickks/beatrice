@@ -416,6 +416,29 @@ def test_startup_migrates_old_goals() -> None:
     ControlStore(engine=engine)  # 可重入
 
 
+def test_startup_detaches_sub_goals() -> None:
+    """不再有子目标：存量子目标变成独立目标，没设额度的沿用最近一级上级的额度，再删 parent_id 和它的索引。"""
+    engine = create_engine("sqlite://", future=True)
+    ControlStore(engine=engine)
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE team_goals ADD COLUMN parent_id VARCHAR(64)"))
+        conn.execute(text("CREATE INDEX idx_team_goals_parent ON team_goals (parent_id)"))
+        for gid, parent, budget in (("root", None, 1000), ("mid", "root", None), ("leaf", "mid", None),
+                                    ("own", "root", 50), ("free", None, None)):
+            conn.execute(text(
+                "INSERT INTO team_goals (id, space_id, parent_id, title, description, status, owner_type, owner_id, "
+                "proposer_id, created_by_type, created_by_id, stall_threshold, scope, scope_project_ids_json, "
+                "constraints, protected_paths_json, contract_version, revision, created_at, updated_at, "
+                "pending_reasons_json, token_budget) VALUES (:id, 's', :p, 'T', '', 'running', 'employee', 'e', 'u', "
+                "'member', 'u', 3, '', '[]', '', '[]', 1, 1, 't', 't', '[]', :b)"), {"id": gid, "p": parent, "b": budget})
+    ControlStore(engine=engine)
+    assert "parent_id" not in {c["name"] for c in inspect(engine).get_columns("team_goals")}
+    with engine.connect() as conn:
+        budgets = dict(conn.execute(text("SELECT id, token_budget FROM team_goals")).all())
+    assert budgets == {"root": 1000, "mid": 1000, "leaf": 1000, "own": 50, "free": None}
+    ControlStore(engine=engine)  # 可重入
+
+
 def test_cancel_or_delete_goal_cancels_its_queued_run() -> None:
     e = Env()
     for close in ("cancel", "delete"):

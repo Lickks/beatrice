@@ -1,8 +1,8 @@
 /**
  * 目标列表：页头照项目列表（图标、大标题、个数、右侧「新建目标」），按状态分组（起草判据 / 推进中 / 待验收 / 已达成 / 已取消），
- * 每行：状态圈、标题（子目标前有 ↳）、暂停标（橙，排在组内最前）、负责人、判据通过数、截止日期。点行进详情。
+ * 每行：状态圈、标题、暂停标（橙，排在组内最前）、负责人、判据通过数、截止日期。点行进详情。
  */
-import { CornerDownRight, Plus, Target } from 'lucide-react';
+import { Plus, Target } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -71,7 +71,6 @@ function Goals({ spaceId }: { spaceId: string }) {
                       data-goal-id={g.id}
                     >
                       <span className="flex min-w-0 flex-1 items-center gap-2">
-                        {g.parent_id && <CornerDownRight size={13} className="shrink-0 text-[var(--text-tertiary)]" aria-label={t('field.subGoal')} />}
                         <span className="truncate" title={g.title}>{g.title}</span>
                         {g.paused && <GoalPausedTag />}
                       </span>
@@ -97,7 +96,6 @@ function Goals({ spaceId }: { spaceId: string }) {
         open={creating}
         onOpenChange={setCreating}
         spaceId={spaceId}
-        goals={goals}
         onCreated={(g) => navigate(teamPath(spaceId, `goals/${g.id}`))}
       />
     </TeamPage>

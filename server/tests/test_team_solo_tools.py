@@ -104,7 +104,7 @@ def test_employee_only_tools_are_hidden_and_unknown() -> None:
     assert {"attachment_upload", "attachment_download", "employee_create", "employee_update", "employee_env_set",
             "squad_create", "squad_member_set_role", "skill_create", "autopilot_create",
             "repo_list", "repo_add", "repo_remove", "repo_checkout"} <= names
-    for hidden in ("issue_wakeup_create", "goal_create", "chat_history", "squad_activity",
+    for hidden in ("issue_wakeup_create", "goal_get", "chat_history", "squad_activity",
                    "space_delete", "space_member_add", "space_member_set_role"):
         assert hidden not in names
         r = e.call(token, hidden)

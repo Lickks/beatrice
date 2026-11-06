@@ -1459,15 +1459,12 @@ class TeamGoal(ControlBase):
     __tablename__ = "team_goals"
     __table_args__ = (
         Index("idx_team_goals_space", "space_id", "status"),
-        Index("idx_team_goals_parent", "parent_id"),
         Index("idx_team_goals_loop", "status", "next_iteration_at"),
         {**_TABLE_ARGS},
     )
 
     id: Mapped[str] = _id(primary=True)
     space_id: Mapped[str] = _id()
-    #: 上级目标（子目标）
-    parent_id: Mapped[str | None] = _id(nullable=True)
     title: Mapped[str] = mapped_column(String(512), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: drafting / running / verified / achieved / cancelled
@@ -1724,6 +1721,6 @@ class TeamGoalUpdate(ControlBase):
     content: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: system：verifier_proposed / verifier_confirmed / verified / achieved / reopened / cancelled / contract_updated /
     #: paused / resumed / question / escalated / ladder / checks_passed / checks_failed / merge_requested /
-    #: merge_gate_failed / merge_approved / merge_rejected / merged / merge_failed / sub_goal_accepted / sub_goal_returned
+    #: merge_gate_failed / merge_approved / merge_rejected / merged / merge_failed
     event: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     created_at: Mapped[str] = mapped_column(TS, nullable=False)

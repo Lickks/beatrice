@@ -227,15 +227,14 @@ class GoalCheckRunner:
     def run_merge_gate(self, mr_id: str) -> None:
         """在 MR 源分支上跑这个项目的命令检查：之前在默认分支上过了的，这次都得过，才合并。"""
         from awb_cp.team.goal_engine import owner_target
-        from awb_cp.team.goals import checks_of, get_goal, goal_chain
+        from awb_cp.team.goals import checks_of, get_goal
 
         with self.ctx.session() as session:
             row = session.get(tm.TeamMergeRequest, mr_id)
             if row is None or row.state != "verifying":
                 return
             goal = get_goal(session, row.goal_id) if row.goal_id else None
-            chain = goal_chain(session, goal) if goal is not None else []
-            checks = [c for rows in checks_of(session, [x.id for x in chain]).values() for c in rows
+            checks = [c for c in (checks_of(session, [goal.id])[goal.id] if goal is not None else [])
                       if c.kind == "command" and c.project_id == row.project_id]
             baseline = {c.id: c.state for c in checks}
             target = owner_target(session, goal) if goal is not None else None

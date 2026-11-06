@@ -22,10 +22,7 @@
     "employees": "数字员工",
     "squads": "小队",
     "dueDate": "截止日期",
-    "parent": "上级目标",
-    "parentNone": "无",
     "goal": "所属目标",
-    "subGoal": "子目标",
     "status": "状态",
     "proposer": "提出人",
     "ladder": "换路阶梯",
@@ -57,15 +54,11 @@
   "detail": {
     "notFound": "目标不存在或已删除。",
     "properties": "属性",
-    "openParent": "打开上级目标",
     "usage": "用量",
     "usageSummary": "{{runs}} 次运行 · {{tokens}} tokens",
     "noUsage": "还没有花费",
     "issues": "任务",
-    "noIssues": "还没有任务。",
-    "subGoals": "子目标",
-    "addSubGoal": "新建子目标",
-    "noSubGoals": "没有子目标"
+    "noIssues": "还没有任务。"
   },
   "tree": {
     "createdBy": "{{name}} 建",
@@ -101,9 +94,7 @@
     "escalated": "交给你拍板",
     "ladder": "换路",
     "decision_answered": "回答了决策",
-    "merge_gate_failed": "合并门没过",
-    "sub_goal_accepted": "验收了子目标",
-    "sub_goal_returned": "退回了子目标"
+    "merge_gate_failed": "合并门没过"
   },
   "project": {
     "title": "目标"
@@ -164,7 +155,7 @@
     "protectedPaths": "不许改的文件",
     "protectedPathsHint": "改到这些文件时暂停。",
     "tokenBudget": "额度上限（tokens）",
-    "tokenBudgetHint": "用完就暂停；留空 = 不限。",
+    "tokenBudgetHint": "用完就暂停。",
     "limitSsh": "限定可连的 SSH 主机",
     "sshHosts": "SSH 主机名单",
     "sshHostPlaceholder": "输入主机名后回车",

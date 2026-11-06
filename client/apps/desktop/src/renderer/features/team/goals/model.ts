@@ -156,7 +156,6 @@ export type MergePolicy = 'gate' | 'approve';
 export interface TeamGoal {
   id: string;
   space_id: string;
-  parent_id: string | null;
   title: string;
   description: string;
   status: GoalStatus;
@@ -314,7 +313,6 @@ export interface GoalUsage {
 
 export interface GoalDetail extends TeamGoal {
   issues: GoalIssue[];
-  sub_goals: TeamGoal[];
   updates: GoalUpdate[];
   usage: GoalUsage | null;
   checks: GoalCheck[];
@@ -499,10 +497,9 @@ export const contractDraftOf = (g: TeamGoal): ContractDraft => ({
 });
 
 const positiveInt = (s: string) => Number.isInteger(Number(s)) && Number(s) >= 1;
-const optPositiveInt = (s: string) => s.trim() === '' || positiveInt(s);
 
-export const contractDraftValid = (d: ContractDraft, { requireBudget }: { requireBudget: boolean }) =>
-  requireBudget ? positiveInt(d.tokenBudget) : optPositiveInt(d.tokenBudget);
+/** 额度上限必填，正整数 */
+export const contractDraftValid = (d: ContractDraft) => positiveInt(d.tokenBudget);
 
 /** 委托单字段的提交形状（空额度 = null；没限定 SSH 主机 = null） */
 export function contractFields(d: ContractDraft) {

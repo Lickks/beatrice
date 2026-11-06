@@ -22,10 +22,7 @@
     "employees": "AI employees",
     "squads": "Squads",
     "dueDate": "Due date",
-    "parent": "Parent goal",
-    "parentNone": "None",
     "goal": "Goal",
-    "subGoal": "Sub-goal",
     "status": "Status",
     "proposer": "Proposer",
     "ladder": "Escalation ladder",
@@ -57,15 +54,11 @@
   "detail": {
     "notFound": "This goal does not exist or has been deleted.",
     "properties": "Properties",
-    "openParent": "Open parent goal",
     "usage": "Usage",
     "usageSummary": "{{runs}} runs · {{tokens}} tokens",
     "noUsage": "Nothing spent yet",
     "issues": "Issues",
-    "noIssues": "No issues under this goal yet.",
-    "subGoals": "Sub-goals",
-    "addSubGoal": "New sub-goal",
-    "noSubGoals": "No sub-goals"
+    "noIssues": "No issues under this goal yet."
   },
   "tree": {
     "createdBy": "Created by {{name}}",
@@ -101,9 +94,7 @@
     "escalated": "Handed to you for a decision",
     "ladder": "Changed course",
     "decision_answered": "Decision answered",
-    "merge_gate_failed": "Merge gate failed",
-    "sub_goal_accepted": "Accepted a sub-goal",
-    "sub_goal_returned": "Sent back a sub-goal"
+    "merge_gate_failed": "Merge gate failed"
   },
   "project": {
     "title": "Goals"
@@ -164,7 +155,7 @@
     "protectedPaths": "Protected files",
     "protectedPathsHint": "The goal pauses if these files change.",
     "tokenBudget": "Token budget",
-    "tokenBudgetHint": "Pauses when used up; empty = unlimited.",
+    "tokenBudgetHint": "Pauses when used up.",
     "limitSsh": "Limit SSH hosts",
     "sshHosts": "SSH host list",
     "sshHostPlaceholder": "Type a host and press Enter",

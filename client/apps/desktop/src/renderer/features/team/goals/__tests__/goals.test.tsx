@@ -45,7 +45,7 @@ import {
 } from '../model';
 
 const goal = (over: Partial<TeamGoal>): TeamGoal => ({
-  id: 'g1', space_id: 's1', parent_id: null, title: 'Sign-off', description: '', status: 'running',
+  id: 'g1', space_id: 's1', title: 'Sign-off', description: '', status: 'running',
   owner_type: 'employee', owner_id: 'e1', owner_name: 'Eve', proposer_id: 'u1', proposer_name: 'Alice',
   due_date: null, stall_threshold: 3, auto_achieve: false,
   verifier_confirmed_at: null, verified_at: null, ladder_level: 0, no_progress: 0, idle_level: 0,
@@ -219,12 +219,11 @@ describe('goal model', () => {
       .toEqual({ token_budget: null, merge_policy: 'approve', auto_achieve: true });
   });
 
-  it('the root budget is required; sub-goals and edits may leave it empty', () => {
-    expect(contractDraftValid({ ...emptyContractDraft(), tokenBudget: '' }, { requireBudget: true })).toBe(false);
-    expect(contractDraftValid({ ...emptyContractDraft(), tokenBudget: '' }, { requireBudget: false })).toBe(true);
-    expect(contractDraftValid({ ...emptyContractDraft(), tokenBudget: '1000' }, { requireBudget: true })).toBe(true);
-    expect(contractDraftValid({ ...emptyContractDraft(), tokenBudget: '0' }, { requireBudget: true })).toBe(false);
-    expect(contractDraftValid({ ...emptyContractDraft(), tokenBudget: '1.5' }, { requireBudget: false })).toBe(false);
+  it('the token budget is required and must be a positive integer', () => {
+    expect(contractDraftValid({ ...emptyContractDraft(), tokenBudget: '' })).toBe(false);
+    expect(contractDraftValid({ ...emptyContractDraft(), tokenBudget: '1000' })).toBe(true);
+    expect(contractDraftValid({ ...emptyContractDraft(), tokenBudget: '0' })).toBe(false);
+    expect(contractDraftValid({ ...emptyContractDraft(), tokenBudget: '1.5' })).toBe(false);
   });
 });
 
@@ -313,7 +312,7 @@ describe('GoalsPage', () => {
     expect(url).toBe('/team/v1/spaces/s1/goals');
     expect(body).toEqual({
       title: 'Ship A', description: '',
-      owner_type: 'employee', owner_id: 'e1', due_date: null, parent_id: null,
+      owner_type: 'employee', owner_id: 'e1', due_date: null,
       checks: [],
       scope: '', scope_project_ids: [], constraints: '', protected_paths: [], token_budget: 1000,
       merge_policy: 'gate', auto_achieve: false, ssh_hosts: null,
@@ -364,7 +363,6 @@ describe('GoalDetailPage', () => {
       { id: 'i1', identifier: 'S-1', title: 'RTL', status: 'in_progress', parent_id: null, creator_type: 'employee', creator_id: 'e1', assignee_type: 'employee', assignee_id: 'e1' },
       { id: 'i2', identifier: 'S-2', title: 'Lint', status: 'todo', parent_id: 'i1', creator_type: 'member', creator_id: 'u1', assignee_type: null, assignee_id: null },
     ],
-    sub_goals: [goal({ id: 'g2', title: 'Child', parent_id: 'g1' })],
     updates: [
       { id: 'u1', goal_id: 'g1', kind: 'comment', author_type: 'member', author_id: 'u1', author_name: 'Alice', run_id: null, content: 'round 1 comment', event: '', created_at: '2026-10-02T00:00:00Z' },
       { id: 'u2', goal_id: 'g1', kind: 'system', author_type: 'system', author_id: '', author_name: '', run_id: null, content: '', event: 'verified', created_at: '2026-10-03T00:00:00Z' },
@@ -373,7 +371,7 @@ describe('GoalDetailPage', () => {
     ...over,
   });
 
-  it('renders the verifier, ledger, iterations, issue tree, sub-goals and timeline in order', async () => {
+  it('renders the verifier, ledger, iterations, issue tree and timeline in order', async () => {
     respond({ '/team/v1/goals/g1': detail() });
     renderAt('/team/s1/goals/g1');
 
@@ -413,7 +411,7 @@ describe('GoalDetailPage', () => {
     const rows = within(tree).getAllByRole('button');
     expect(rows.map((r) => r.getAttribute('data-issue-id'))).toEqual(['i1', 'i2']);
     expect(rows[1].style.paddingLeft).toBe('32px');
-    expect(screen.getByText('Child')).toBeTruthy();
+    expect(screen.queryByText('detail.subGoals')).toBeNull();
 
     const timeline = screen.getByRole('list', { name: 'timeline.title' });
     expect(within(timeline).getByText('round 1 comment')).toBeTruthy();

@@ -1,8 +1,8 @@
 /**
  * 目标详情：顶栏「目标」（点回列表）+ 按状态和身份出现的操作（确认判据 / 确认达成 / 退回 / 取消）+「属性」开关。
  * 主栏：暂停横幅 → 标题、状态与判据进度 → 现在在干什么 / 在等什么 → 描述 → 判据 → 工作账本（里程碑、尝试、已知事实、
- * 待定决策）→ 迭代 → 委托单 → 合并请求 → 任务树 → 子目标 → 时间线和留言框。
- * 右栏：属性（状态、负责人、提出人、截止、上级目标、换路阶梯、合并方式、自动达成）和用量。
+ * 待定决策）→ 迭代 → 委托单 → 合并请求 → 任务树 → 时间线和留言框。
+ * 右栏：属性（状态、负责人、提出人、截止、换路阶梯、合并方式、自动达成）和用量。
  * 收到 `goal:*`、`goal_update:created`、`goal_ledger:*`、`goal_iteration:*`、`goal_check:updated`、`issue:*` 或 reset 重取；本目标被删回列表。
  */
 import { ChevronDown, ChevronRight, Clock, Target } from 'lucide-react';
@@ -25,7 +25,6 @@ import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { revealBottom } from '../components/scrollFollow';
 import { TeamPage } from '../components/TeamPage';
 import { ContractCard, useContractFieldList } from '../goals/ContractCard';
-import { CreateGoalDialog } from '../goals/CreateGoalDialog';
 import { DoneConditions } from '../goals/DoneConditions';
 import { goalApi } from '../goals/goalApi';
 import { GoalPausedTag, GoalStatusIcon } from '../goals/GoalBits';
@@ -130,7 +129,6 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
   const [busy, setBusy] = useState(false);
   const [comment, setComment] = useState('');
   const [reopenNote, setReopenNote] = useState('');
-  const [creatingSub, setCreatingSub] = useState(false);
   const commentRef = useRef<HTMLDivElement>(null);
   const backLink = useBackLink(back);
   const errorText = useGoalErrorText();
@@ -241,7 +239,6 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
 
   const usage = goal.usage;
   const tokens = usageTokens(usage);
-  const parent = goal.parent_id ? { id: goal.parent_id } : null;
   const aside = (
     <div className="space-y-3 py-3 pl-3">
       <Card title={t('detail.properties')}>
@@ -264,13 +261,6 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
           </span>
         </PropRow>
         <PropRow label={t('field.dueDate')}>{goal.due_date ?? <span className="text-[var(--text-tertiary)]">—</span>}</PropRow>
-        {parent && (
-          <PropRow label={t('field.parent')}>
-            <button type="button" className="truncate text-left hover:underline" onClick={() => navigate(teamPath(spaceId, `goals/${parent.id}`))}>
-              {t('detail.openParent')}
-            </button>
-          </PropRow>
-        )}
         <PropRow label={t('field.ladder')}>{t(`ladder.${goal.ladder_level}`)}</PropRow>
         <PropRow label={t('field.mergePolicy')}>{t(`mergePolicy.${goal.merge_policy}`)}</PropRow>
         <PropRow label={t('field.autoAchieve')}>{goal.auto_achieve ? t('contract.on') : t('contract.off')}</PropRow>
@@ -347,45 +337,6 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
           )}
         </Section>
 
-        <Section
-          title={t('detail.subGoals')}
-          extra={
-            goal.status !== 'achieved' && goal.status !== 'cancelled' && (
-              <Button variant="secondary" tone="quiet" size="xxs" compact className="ml-auto" onClick={() => setCreatingSub(true)}>
-                {t('detail.addSubGoal')}
-              </Button>
-            )
-          }
-        >
-          {goal.sub_goals.length ? (
-            <ul className="space-y-1">
-              {goal.sub_goals.map((g) => {
-                const p = verifierProgress(g);
-                return (
-                  <li key={g.id}>
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-[var(--surface-hover)]"
-                      onClick={() => navigate(teamPath(spaceId, `goals/${g.id}`))}
-                    >
-                      <GoalStatusIcon status={g.status} />
-                      <span className="min-w-0 flex-1 truncate">{g.title}</span>
-                      {g.paused && <GoalPausedTag />}
-                      <span className="shrink-0 text-xs text-[var(--text-secondary)]">{g.owner_name}</span>
-                      <span className="shrink-0 text-xs tabular-nums text-[var(--text-tertiary)]">
-                        {p.met}/{p.total}
-                      </span>
-                      <ChevronRight size={13} className="shrink-0 text-[var(--text-tertiary)]" />
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="text-sm text-[var(--text-secondary)]">{t('detail.noSubGoals')}</p>
-          )}
-        </Section>
-
         <Section title={t('timeline.title')}>
           <ol className="space-y-3" aria-label={t('timeline.title')}>
             {goal.updates.map((u) => <UpdateItem key={u.id} update={u} />)}
@@ -412,14 +363,6 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
           </div>
         </Section>
       </div>
-      <CreateGoalDialog
-        open={creatingSub}
-        onOpenChange={setCreatingSub}
-        spaceId={spaceId}
-        goals={[goal, ...goal.sub_goals]}
-        defaultParentId={goal.id}
-        onCreated={(g) => navigate(teamPath(spaceId, `goals/${g.id}`))}
-      />
     </TeamPage>
   );
 }

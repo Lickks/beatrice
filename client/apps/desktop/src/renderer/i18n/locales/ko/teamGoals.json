@@ -22,10 +22,7 @@
     "employees": "AI 직원",
     "squads": "스쿼드",
     "dueDate": "마감일",
-    "parent": "상위 목표",
-    "parentNone": "없음",
     "goal": "목표",
-    "subGoal": "하위 목표",
     "status": "상태",
     "proposer": "제안자",
     "ladder": "진행 방식 단계",
@@ -57,15 +54,11 @@
   "detail": {
     "notFound": "목표가 없거나 삭제되었습니다.",
     "properties": "속성",
-    "openParent": "상위 목표 열기",
     "usage": "사용량",
     "usageSummary": "실행 {{runs}}회 · {{tokens}} tokens",
     "noUsage": "아직 사용량이 없습니다",
     "issues": "작업",
-    "noIssues": "아직 작업이 없습니다.",
-    "subGoals": "하위 목표",
-    "addSubGoal": "하위 목표 추가",
-    "noSubGoals": "하위 목표가 없습니다"
+    "noIssues": "아직 작업이 없습니다."
   },
   "tree": {
     "createdBy": "{{name}} 생성",
@@ -101,9 +94,7 @@
     "escalated": "당신의 결정을 기다립니다",
     "ladder": "방향을 바꿨습니다",
     "decision_answered": "결정에 답변했습니다",
-    "merge_gate_failed": "병합 게이트를 통과하지 못했습니다",
-    "sub_goal_accepted": "하위 목표를 검수했습니다",
-    "sub_goal_returned": "하위 목표를 되돌렸습니다"
+    "merge_gate_failed": "병합 게이트를 통과하지 못했습니다"
   },
   "project": {
     "title": "목표"
@@ -164,7 +155,7 @@
     "protectedPaths": "수정 금지 파일",
     "protectedPathsHint": "이 파일이 수정되면 목표가 일시 중지됩니다.",
     "tokenBudget": "토큰 한도",
-    "tokenBudgetHint": "다 쓰면 일시 중지. 비우면 제한 없음.",
+    "tokenBudgetHint": "다 쓰면 일시 중지.",
     "limitSsh": "접속 가능한 SSH 호스트 제한",
     "sshHosts": "SSH 호스트 목록",
     "sshHostPlaceholder": "호스트 이름을 입력하고 Enter",

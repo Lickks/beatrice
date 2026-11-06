@@ -10,7 +10,7 @@ from awb_cp.team import models as tm
 from awb_cp.team import vcs
 from awb_cp.team.core import iso
 from awb_cp.team.goal_checks import GoalCheckRunner
-from awb_cp.team.goals import effective_ssh_hosts
+from awb_cp.team.goals import goal_ssh_hosts
 from awb_cp.team.runs import RunService
 from test_team_goals import MANUAL, Env
 
@@ -186,12 +186,11 @@ def test_merge_protection_reports_what_gitlab_enforces(gitlab: Any) -> None:
 
 def test_ssh_host_allowlist_and_changed_files() -> None:
     e = Env()
-    parent = e.goal(ssh_hosts=["build-01"])
-    child = e.goal(parent_id=parent["id"], token_budget=None, checks=MANUAL)
+    limited = e.goal(ssh_hosts=["build-01"])
     free = e.goal()
     with e.h.ctx.session() as s:
-        assert effective_ssh_hosts(s, child["id"]) == ["build-01"]
-        assert effective_ssh_hosts(s, free["id"]) is None and effective_ssh_hosts(s, None) is None
+        assert goal_ssh_hosts(s, limited["id"]) == ["build-01"]
+        assert goal_ssh_hosts(s, free["id"]) is None and goal_ssh_hosts(s, None) is None
     run = tm.TeamRun()
     RunService._apply_report(run, {"changed_files": ["a", "b"], "usage": {"input_tokens": 3}})  # noqa: SLF001
     assert (run.changed_files_json, run.input_tokens) == (["a", "b"], 3)

@@ -118,8 +118,9 @@ def test_goal_with_checks_starts_running_and_without_starts_drafting() -> None:
     assert (g["owner_type"], g["owner_id"], g["owner_name"]) == ("employee", e.emp, "Eve")
     assert g["merge_policy"] == "gate" and g["auto_achieve"] is False and g["stall_threshold"] == 3
     assert g["verifier"] == {"passed": 0, "total": 0, "manual_passed": 0, "manual_total": 1}
-    for key in ("checks", "iterations", "ledger", "wait", "usage", "issues", "sub_goals", "updates", "merge_requests"):
+    for key in ("checks", "iterations", "ledger", "wait", "usage", "issues", "updates", "merge_requests"):
         assert key in g, key
+    assert not {"parent_id", "sub_goals"} & set(g)
     assert g["ledger"] == {"milestones": [], "attempts": [], "facts": [], "decisions": []}
     assert g["wait"]["kind"] == "starting" and g["pending_reasons"] == ["created"]
     assert g["usage"]["budget"] == {"goal_id": g["id"], "limit": 100000, "used": 0}
@@ -254,18 +255,6 @@ def test_budget_pause_and_resume() -> None:
     assert "resumed" in e.get(g["id"]).pending_reasons_json
 
 
-def test_sub_goal_shares_the_parent_budget() -> None:
-    e = Env()
-    parent = e.goal(token_budget=100)
-    child = e.goal(parent_id=parent["id"], token_budget=None)
-    assert child["usage"]["budget"]["goal_id"] == parent["id"]
-    finished_run(e, child["id"], tokens=120)
-    assert e.detail(parent["id"])["pause_reason"] == "budget"
-    token, _ = e.token(goal_id=child["id"])
-    r = e.call(token, "issue_create", {"title": "more work"})
-    assert r.json()["code"] == "goal_paused"
-
-
 def test_deadline_pause() -> None:
     e = Env()
     g = e.goal(due_date=(date.today() - timedelta(days=2)).isoformat())
@@ -289,9 +278,8 @@ def test_protected_files_include_what_checks_read() -> None:
     d = e.detail(g["id"])
     assert d["pause_reason"] == "protected_paths" and d["pause_detail"]["files"] == ["pytest.ini"]
     e.post(f"/goals/{g['id']}/resume")
-    child = e.goal(parent_id=g["id"], token_budget=None)
-    finished_run(e, child["id"], files=["infra/main.tf"])  # 上级的不许改的文件管到子目标
-    assert e.detail(child["id"])["pause_reason"] == "protected_paths"
+    finished_run(e, g["id"], files=["infra/main.tf"])
+    assert e.detail(g["id"])["pause_reason"] == "protected_paths"
 
 
 # ---------------------------------------------------------------------------
@@ -406,36 +394,6 @@ def test_submit_only_without_command_checks() -> None:
     assert e.call(token2, "goal_submit", {}).json()["code"] == "team_goal_verified_by_checks"
 
 
-def test_sub_goals_are_accepted_by_the_parent_owner() -> None:
-    e = Env()
-    parent = e.goal(token_budget=1000)
-    token, _ = e.token(goal_id=parent["id"], kind="goal")
-    assert e.call(token, "goal_create", {"parent_id": parent["id"], "title": "docs", "owner": "Finn",
-                                         "checks": []}).json()["code"] == "team_goal_verifier_required"
-    assert e.call(token, "goal_create", {"parent_id": parent["id"], "title": "docs", "owner": "Finn",
-                                         "checks": MANUAL, "token_budget": 5000}).json()["code"] == \
-        "team_goal_budget_exceeded"
-    sub = e.tool(token, "goal_create", {"parent_id": parent["id"], "title": "docs", "owner": "Finn",
-                                        "checks": MANUAL, "token_budget": 300})
-    assert (sub["status"], sub["proposer_id"], sub["owner_id"], sub["merge_policy"]) == \
-        ("running", e.alice["id"], e.emp2, "gate")
-    assert sub["verifier_confirmed_at"] is None  # 员工定的判据，没人确认过
-    e.set_goal(parent["id"], pending_reasons_json=[])
-    e.set_goal(sub["id"], status="verified")
-    with e.h.ctx.session() as s:  # 子目标进待验收 → 上级负责人有事件，不推人
-        sg = s.get(tm.TeamGoal, sub["id"])
-        e.engine.on_goal_updated(s, sg, {}, {"status"})
-    assert e.get(parent["id"]).pending_reasons_json == ["sub_goal"]
-    assert ("goal_verified", "action_required") not in e.inbox(e.alice)
-    stranger, _ = e.token(employee=e.emp2, goal_id=sub["id"], kind="goal")
-    assert e.call(stranger, "goal_accept_sub", {"goal_id": sub["id"], "accept": True}).status_code == 403
-    assert e.call(token, "goal_accept_sub", {"goal_id": sub["id"], "accept": False}).status_code == 400
-    back = e.tool(token, "goal_accept_sub", {"goal_id": sub["id"], "accept": False, "content": "add examples"})
-    assert back["status"] == "running" and "reopened" in e.get(sub["id"]).pending_reasons_json
-    e.set_goal(sub["id"], status="verified")
-    assert e.tool(token, "goal_accept_sub", {"goal_id": sub["id"], "accept": True})["status"] == "achieved"
-
-
 def test_tools_scope_to_owner_side() -> None:
     e = Env()
     g = e.goal()
@@ -456,13 +414,11 @@ def test_tools_scope_to_owner_side() -> None:
 def test_delete_goal_cleans_everything() -> None:
     e = Env()
     g = e.goal()
-    child = e.goal(parent_id=g["id"], token_budget=None)
     token, _ = e.token(goal_id=g["id"], kind="goal")
     issue = e.tool(token, "issue_create", {"title": "x"})
     e.tool(token, "goal_ledger_update", {"facts": ["f"]})
     assert e.req("DELETE", f"/goals/{g['id']}").status_code == 200
     assert e.req("GET", f"/goals/{g['id']}").status_code == 404
-    assert e.detail(child["id"])["parent_id"] is None
     assert e.req("GET", f"/issues/{issue['id']}").json()["result"]["goal_id"] is None
     with e.h.ctx.session() as s:
         for model in (tm.TeamGoalLedgerEntry, tm.TeamGoalCheck, tm.TeamGoalUpdate, tm.TeamGoalIteration):

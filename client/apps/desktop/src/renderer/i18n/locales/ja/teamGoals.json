@@ -22,10 +22,7 @@
     "employees": "AI 社員",
     "squads": "チーム",
     "dueDate": "期限",
-    "parent": "上位目標",
-    "parentNone": "なし",
     "goal": "目標",
-    "subGoal": "サブ目標",
     "status": "ステータス",
     "proposer": "提案者",
     "ladder": "進め方の段階",
@@ -57,15 +54,11 @@
   "detail": {
     "notFound": "この目標は存在しないか削除されました。",
     "properties": "プロパティ",
-    "openParent": "上位目標を開く",
     "usage": "使用量",
     "usageSummary": "{{runs}} 回の実行 · {{tokens}} tokens",
     "noUsage": "まだ使用していません",
     "issues": "タスク",
-    "noIssues": "まだタスクはありません。",
-    "subGoals": "サブ目標",
-    "addSubGoal": "サブ目標を追加",
-    "noSubGoals": "サブ目標はありません"
+    "noIssues": "まだタスクはありません。"
   },
   "tree": {
     "createdBy": "{{name}} が作成",
@@ -101,9 +94,7 @@
     "escalated": "あなたの判断を仰ぎます",
     "ladder": "進め方を変えました",
     "decision_answered": "判断に回答しました",
-    "merge_gate_failed": "マージゲートを通過できませんでした",
-    "sub_goal_accepted": "サブ目標を受け入れました",
-    "sub_goal_returned": "サブ目標を差し戻しました"
+    "merge_gate_failed": "マージゲートを通過できませんでした"
   },
   "project": {
     "title": "目標"
@@ -164,7 +155,7 @@
     "protectedPaths": "変更禁止ファイル",
     "protectedPathsHint": "これらが変更されると目標が一時停止します。",
     "tokenBudget": "トークン上限",
-    "tokenBudgetHint": "使い切ると一時停止。空 = 無制限。",
+    "tokenBudgetHint": "使い切ると一時停止。",
     "limitSsh": "接続できる SSH ホストを限定",
     "sshHosts": "SSH ホストリスト",
     "sshHostPlaceholder": "ホスト名を入力して Enter",

@@ -816,10 +816,10 @@ class RunService:
         skills = self.ctx.services.get("skills")
         skill_payload = skills.employee_skills_payload(session, employee.user_id) if skills is not None else []
         run.skill_versions_json = {s["skill_id"]: s["version"] for s in skill_payload if s.get("skill_id")}
-        from awb_cp.team.goals import effective_ssh_hosts
+        from awb_cp.team.goals import goal_ssh_hosts
         from awb_cp.team.vcs import space_gitlab_hosts
 
-        ssh_hosts = effective_ssh_hosts(session, run.goal_id)
+        ssh_hosts = goal_ssh_hosts(session, run.goal_id)
         payload = {
             # 目标委托单限定的 SSH 主机名单（节点写进 ssh target，beatrice_ssh 只认这些主机）；不限时不带
             **({"ssh_allowed_hosts": ssh_hosts} if ssh_hosts is not None else {}),

@@ -5,9 +5,9 @@
 
 接口（团队空间成员；外人一律 404）：
 
-- ``GET    /team/v1/spaces/{id}/goals?status=&parent_id=&project_id=&owner_type=&owner_id=`` 列表
+- ``GET    /team/v1/spaces/{id}/goals?status=&project_id=&owner_type=&owner_id=`` 列表
 - ``POST   /team/v1/spaces/{id}/goals``      新建；带检查 → running，不带 → drafting（负责人起草判据）
-- ``GET    /team/v1/goals/{id}``              详情：判据（含历次结果）、迭代、账本、``wait``、用量、任务树、子目标、时间线
+- ``GET    /team/v1/goals/{id}``              详情：判据（含历次结果）、迭代、账本、``wait``、用量、任务树、时间线
 - ``PATCH  /team/v1/goals/{id}``              管理者：委托单与设置
 - ``POST   /team/v1/goals/{id}/confirm-verifier`` 提出人：drafting → running
 - ``POST   /team/v1/goals/{id}/achieve|reopen|cancel|resume``、``DELETE /team/v1/goals/{id}`` 管理者
@@ -232,7 +232,7 @@ def goal_views(session: Session, goals: list[tm.TeamGoal]) -> list[dict[str, Any
     for g in goals:
         scope_ids = list(g.scope_project_ids_json or [])
         out.append({
-            "id": g.id, "space_id": g.space_id, "parent_id": g.parent_id, "title": g.title,
+            "id": g.id, "space_id": g.space_id, "title": g.title,
             "description": g.description, "status": g.status, "owner_type": g.owner_type, "owner_id": g.owner_id,
             "owner_name": tl._actor_name(session, g.owner_type, g.owner_id),  # noqa: SLF001
             "proposer_id": g.proposer_id, "proposer_name": display_name(session, g.proposer_id),
@@ -304,16 +304,6 @@ def iteration_view(row: tm.TeamGoalIteration) -> dict[str, Any]:
             "tokens": int(row.tokens or 0), "started_at": row.started_at, "finished_at": row.finished_at}
 
 
-def goal_tree_ids(session: Session, goal: tm.TeamGoal) -> list[str]:
-    """这个目标和它所有层级的子目标。"""
-    ids, frontier = [goal.id], [goal.id]
-    while frontier:
-        frontier = [i for i in session.scalars(select(tm.TeamGoal.id).where(tm.TeamGoal.parent_id.in_(frontier)))
-                    if i not in ids]
-        ids += frontier
-    return ids
-
-
 def issue_tree(session: Session, goal: tm.TeamGoal) -> list[dict[str, Any]]:
     """挂在目标上的任务及其各级子任务（子任务挂没挂目标都算），带创建者、负责人名字。"""
     from awb_cp.team.issues import issue_views
@@ -338,9 +328,8 @@ def issue_tree(session: Session, goal: tm.TeamGoal) -> list[dict[str, Any]]:
 
 
 def _goal_runs(session: Session, goal: tm.TeamGoal, *, since: str | None = None) -> list[tm.TeamRun]:
-    ids = goal_tree_ids(session, goal)
-    issue_ids = select(tm.TeamIssue.id).where(tm.TeamIssue.goal_id.in_(ids))
-    conds: list[Any] = [or_(tm.TeamRun.goal_id.in_(ids),
+    issue_ids = select(tm.TeamIssue.id).where(tm.TeamIssue.goal_id == goal.id)
+    conds: list[Any] = [or_(tm.TeamRun.goal_id == goal.id,
                             and_(tm.TeamRun.goal_id.is_(None), tm.TeamRun.issue_id.in_(issue_ids)))]
     if since:
         conds.append(tm.TeamRun.created_at >= since)
@@ -348,7 +337,7 @@ def _goal_runs(session: Session, goal: tm.TeamGoal, *, since: str | None = None)
 
 
 def goal_usage(session: Session, goal: tm.TeamGoal) -> dict[str, Any]:
-    """已花额度（本目标和子目标下的运行），加近 24 小时的消耗速度和按这个速度预计用完的时刻。"""
+    """已花额度（目标下的运行），加近 24 小时的消耗速度和按这个速度预计用完的时刻。"""
     from awb_cp.team.core import iso_after
     from awb_cp.team.usage import TOKEN_FIELDS, totals, unpriced_models
 
@@ -358,7 +347,7 @@ def goal_usage(session: Session, goal: tm.TeamGoal) -> dict[str, Any]:
     recent = _goal_runs(session, goal, since=iso_after(-86400))
     burn = sum(int(totals(recent).get(f) or 0) for f in TOKEN_FIELDS)
     out["burn_per_day"] = burn
-    budget = effective_budget(session, goal)
+    budget = goal_budget(session, goal)
     out["budget"] = budget
     out["projected_exhaust_at"] = None
     if budget is not None and burn > 0:
@@ -373,55 +362,31 @@ def tokens_used(session: Session, goal: tm.TeamGoal) -> int:
     return sum(int(totals(_goal_runs(session, goal)).get(f) or 0) for f in TOKEN_FIELDS)
 
 
-def effective_budget(session: Session, goal: tm.TeamGoal) -> dict[str, Any] | None:
-    """离目标最近的设了额度上限的目标（自己或上级）：``{goal_id, limit, used}``；都没设 None。"""
-    for g in goal_chain(session, goal):
-        if g.token_budget:
-            return {"goal_id": g.id, "limit": int(g.token_budget), "used": tokens_used(session, g)}
-    return None
-
-
-def goal_chain(session: Session, goal: tm.TeamGoal) -> list[tm.TeamGoal]:
-    """这个目标和它的各级上级目标（近的在前）。"""
-    chain, seen = [goal], {goal.id}
-    while chain[-1].parent_id and chain[-1].parent_id not in seen:
-        parent = session.get(tm.TeamGoal, chain[-1].parent_id)
-        if parent is None:
-            break
-        chain.append(parent)
-        seen.add(parent.id)
-    return chain
-
-
-def root_of(session: Session, goal: tm.TeamGoal) -> tm.TeamGoal:
-    return goal_chain(session, goal)[-1]
+def goal_budget(session: Session, goal: tm.TeamGoal) -> dict[str, Any] | None:
+    """额度上限和已用：``{goal_id, limit, used}``；没设 None。"""
+    if not goal.token_budget:
+        return None
+    return {"goal_id": goal.id, "limit": int(goal.token_budget), "used": tokens_used(session, goal)}
 
 
 def paused_goal_for(session: Session, goal_id: str | None) -> tm.TeamGoal | None:
-    """运行所属目标或它的上级被暂停了就返回那个被暂停的目标（runs._claimable 用）。"""
+    """运行所属目标被暂停了就返回它（runs._claimable 用）。"""
     goal = session.get(tm.TeamGoal, goal_id) if goal_id else None
-    if goal is None:
-        return None
-    return next((g for g in goal_chain(session, goal) if g.paused_at and g.status not in CLOSED), None)
+    return goal if goal is not None and goal.paused_at and goal.status not in CLOSED else None
 
 
-def effective_ssh_hosts(session: Session, goal_id: str | None) -> list[str] | None:
-    """离运行最近的设了 SSH 主机名单的目标；都没设返回 None（不限）。"""
+def goal_ssh_hosts(session: Session, goal_id: str | None) -> list[str] | None:
+    """目标的 SSH 主机名单；没设返回 None（不限）。"""
     goal = session.get(tm.TeamGoal, goal_id) if goal_id else None
-    if goal is None:
+    if goal is None or goal.ssh_hosts_json is None:
         return None
-    for g in goal_chain(session, goal):
-        if g.ssh_hosts_json is not None:
-            return [str(h) for h in g.ssh_hosts_json]
-    return None
+    return [str(h) for h in goal.ssh_hosts_json]
 
 
 def protected_patterns(session: Session, goal: tm.TeamGoal) -> list[str]:
-    """不许改的文件：这条链上每个目标的委托单 + 各自检查的 ``protects``。"""
-    chain = goal_chain(session, goal)
-    out = [p for g in chain for p in (g.protected_paths_json or [])]
-    for rows in checks_of(session, [g.id for g in chain]).values():
-        out += [p for c in rows for p in (c.protects_json or [])]
+    """不许改的文件：委托单里的 + 各条检查的 ``protects``。"""
+    out = list(goal.protected_paths_json or [])
+    out += [p for c in checks_of(session, [goal.id])[goal.id] for p in (c.protects_json or [])]
     return list(dict.fromkeys(out))
 
 
@@ -445,8 +410,6 @@ def goal_detail(session: Session, goal: tm.TeamGoal) -> dict[str, Any]:
     view["wait"] = wait_state(session, goal)
     view["usage"] = goal_usage(session, goal)
     view["issues"] = issue_tree(session, goal)
-    view["sub_goals"] = goal_views(session, list(session.scalars(
-        select(tm.TeamGoal).where(tm.TeamGoal.parent_id == goal.id).order_by(tm.TeamGoal.created_at))))
     view["updates"] = [update_view(session, u) for u in session.scalars(
         select(tm.TeamGoalUpdate).where(tm.TeamGoalUpdate.goal_id == goal.id).order_by(tm.TeamGoalUpdate.created_at))]
     view["merge_requests"] = goal_merge_requests(session, goal.id)
@@ -799,7 +762,7 @@ def resume_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_
     if not goal.paused_at:
         raise TeamConflict("goal is not paused", "team_goal_not_paused")
     if goal.pause_reason == "budget":
-        budget = effective_budget(session, goal)
+        budget = goal_budget(session, goal)
         if budget is not None and budget["used"] >= budget["limit"]:
             raise TeamConflict("the goal is still over its token budget: raise token_budget first",
                                "team_goal_budget_exceeded")
@@ -809,7 +772,7 @@ def resume_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_
 
 
 def enforce_after_run(session: Session, ctx: TeamContext, run: tm.TeamRun) -> None:
-    """一次运行结束后查硬边界：改了不许改的文件、额度用完（本目标或上级的上限）。"""
+    """一次运行结束后查硬边界：改了不许改的文件、额度用完。"""
     goal = session.get(tm.TeamGoal, run.goal_id) if run.goal_id else None
     if goal is None or goal.status in CLOSED:
         return
@@ -821,11 +784,10 @@ def enforce_after_run(session: Session, ctx: TeamContext, run: tm.TeamRun) -> No
         ident = f"{space.issue_prefix}-{issue.number}" if issue is not None and space is not None else ""
         pause_goal(session, ctx, goal, "protected_paths",
                    {"files": hits[:50], "issue_id": run.issue_id, "issue_identifier": ident, "run_id": run.id})
-    for g in goal_chain(session, goal):
-        if g.token_budget and g.status not in CLOSED and not g.paused_at:
-            used = tokens_used(session, g)
-            if used >= int(g.token_budget):
-                pause_goal(session, ctx, g, "budget", {"used": used, "budget": int(g.token_budget)})
+    if goal.token_budget and not goal.paused_at:
+        used = tokens_used(session, goal)
+        if used >= int(goal.token_budget):
+            pause_goal(session, ctx, goal, "budget", {"used": used, "budget": int(goal.token_budget)})
 
 
 def request_checks(session: Session, ctx: TeamContext, goal: tm.TeamGoal, purpose: str, *, actor_type: str,
@@ -912,22 +874,20 @@ def _publish_ledger(session: Session, goal: tm.TeamGoal, rows: list[tm.TeamGoalL
 def create_goal(session: Session, ctx: TeamContext, *, space_id: str, actor_type: str, actor_id: str,
                 proposer_id: str, body: dict[str, Any], status: str | None = None,
                 start: bool = True) -> tm.TeamGoal:
-    """新建目标（人、负责人拆子目标、模板安装共用）。带检查 → running，否则 drafting（负责人起草判据）。
+    """新建目标（人、模板安装共用）。带检查 → running，否则 drafting（负责人起草判据）。
 
-    根目标必须有额度上限；子目标可以不给（吃上级的）。``start=False``（模板安装）时不叫负责人起草，等人确认判据。"""
+    必须有额度上限。``start=False``（模板安装）时不叫负责人起草，等人确认判据。"""
     fields = _settings(body, create=True)
     fields.update(_contract(session, space_id, body, create=True))
     owner_type, owner_id = body.get("owner_type"), body.get("owner_id")
     _check_owner(session, space_id, owner_type, owner_id, proposer_id)
-    parent_id = body.get("parent_id") or None
-    parent = get_goal(session, str(parent_id), space_id) if parent_id else None
-    if parent is None and not fields["token_budget"]:
+    if not fields["token_budget"]:
         raise _bad("a goal needs a token budget (token_budget)", "team_goal_budget_required")
     checks = _parse_checks(session, space_id, body.get("checks"))
     status = status or ("running" if checks else "drafting")
     now = iso()
     goal = tm.TeamGoal(
-        id=new_id("tgoal"), space_id=space_id, parent_id=parent.id if parent else None, owner_type=owner_type,
+        id=new_id("tgoal"), space_id=space_id, owner_type=owner_type,
         owner_id=owner_id, proposer_id=proposer_id, created_by_type=actor_type, created_by_id=actor_id, status=status,
         verifier_confirmed_at=now if status == "running" and actor_type == ACTOR_MEMBER else None,
         verifier_confirmed_by=actor_id if status == "running" and actor_type == ACTOR_MEMBER else None,
@@ -951,7 +911,7 @@ def update_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, body: dic
         raise _bad(f"unknown fields: {', '.join(sorted(unknown))}")
     values = _settings(body, create=False)
     values.update(_contract(session, goal.space_id, body, create=False))
-    if "token_budget" in values and values["token_budget"] is None and goal.parent_id is None:
+    if "token_budget" in values and values["token_budget"] is None:
         raise _bad("a goal needs a token budget (token_budget)", "team_goal_budget_required")
     if "token_budget" in values and values["token_budget"] != goal.token_budget:
         values["budget_warned_at"] = None
@@ -1030,14 +990,10 @@ def _checks_changed(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, ac
 
 
 def delete_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_type: str, actor_id: str) -> None:
-    """删目标：子目标变顶层、任务摘掉目标，连同判据、迭代、账本、时间线一起删。"""
+    """删目标：任务摘掉目标，连同判据、迭代、账本、时间线一起删。"""
     from awb_cp.team.issues import issue_view
 
     cancel_queued_goal_runs(session, ctx, goal)
-    for child in list(session.scalars(select(tm.TeamGoal).where(tm.TeamGoal.parent_id == goal.id))):
-        prev = _snapshot(child)
-        _save(session, ctx, child, prev, _assign(child, {"parent_id": None}), actor_type=actor_type,
-              actor_id=actor_id)
     now = iso()
     for issue in list(session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.goal_id == goal.id))):
         issue.goal_id = None
@@ -1264,7 +1220,7 @@ def register_tools(ctx: TeamContext) -> None:
         return {"goals": goal_views(session, list(session.scalars(select(G).where(*conds).order_by(G.created_at))))}
 
     @tool("goal_get", "One goal: the verifier (checks with their latest results), iterations, the work ledger, what "
-          "the goal is waiting for, usage, the issue tree, sub-goals and the timeline.", {"goal_id": goal_ref})
+          "the goal is waiting for, usage, the issue tree and the timeline.", {"goal_id": goal_ref})
     def goal_get(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         return goal_detail(session, _tool_goal(session, ident, args.get("goal_id"), owner_only=False))
 
@@ -1398,61 +1354,6 @@ def register_tools(ctx: TeamContext) -> None:
         goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=False)
         return {"requested": request_checks(session, ctx_, goal, "manual", **me(ident))}
 
-    @tool("goal_create", "Split part of a goal you own into a sub-goal for another digital employee or squad. Give it "
-          "its own checks (part of yours, or narrower ones). It starts running at once, keeps the proposer, and when "
-          "its checks pass it comes back to you to accept with goal_accept_sub.", {
-              "parent_id": p("string", "Parent goal id (must be yours)"), "title": p("string", "Title"),
-              "description": p("string", "Description"),
-              "checks": p("array", "At least one", items=_CHECK_ITEM),
-              "owner": p("string", "Digital employee or squad (id or name)"),
-              "token_budget": p(["integer", "null"], "Its share of the parent's budget; leave out to share the "
-                                                     "parent's"),
-              "due_date": p(["string", "null"], "YYYY-MM-DD")},
-          ("parent_id", "title", "checks", "owner"))
-    def goal_create(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        parent = _tool_goal(session, ident, args["parent_id"], owner_only=True)
-        if parent.status != "running":
-            raise TeamConflict(f"parent goal is {parent.status}; sub-goals can only be added to a running goal",
-                               "team_goal_status_invalid", data={"status": parent.status})
-        if not args.get("checks"):
-            raise _bad("a sub-goal needs at least one check", "team_goal_verifier_required")
-        budget = args.get("token_budget")
-        if budget is not None:
-            limit = effective_budget(session, parent)
-            if limit is not None and budget > limit["limit"] - limit["used"]:
-                raise _bad(f"token_budget is more than what is left of the parent's ({limit['limit'] - limit['used']})",
-                           "team_goal_budget_exceeded")
-        owner_type, owner_id = tl._resolve_actor(session, ident.space_id, args["owner"])  # noqa: SLF001
-        goal = create_goal(session, ctx_, space_id=ident.space_id, proposer_id=parent.proposer_id, status="running",
-                           body={**{k: args[k] for k in ("title", "description", "checks", "due_date", "token_budget")
-                                    if k in args},
-                                 "owner_type": owner_type, "owner_id": owner_id, "parent_id": parent.id,
-                                 "stall_threshold": int(parent.stall_threshold), "merge_policy": parent.merge_policy},
-                           **me(ident))
-        return goal_view(session, goal)
-
-    @tool("goal_accept_sub", "Accept a sub-goal of yours whose checks all passed (it becomes achieved), or send it "
-          "back with what is still missing.", {
-              "goal_id": p("string", "The sub-goal"), "accept": p("boolean", "true = achieved, false = send back"),
-              "content": p("string", "Why; required when sending back")},
-          ("goal_id", "accept"))
-    def goal_accept_sub(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        sub = get_goal(session, str(args["goal_id"]), ident.space_id)
-        parent = session.get(tm.TeamGoal, sub.parent_id) if sub.parent_id else None
-        if parent is None or not on_owner_side(session, parent, ident.employee_id):
-            raise TeamForbidden("you can only accept sub-goals of goals you own", "team_goal_forbidden")
-        content = str(args.get("content") or "").strip()
-        if args["accept"]:
-            transition(session, ctx_, sub, "achieved", allowed=("verified",), event="sub_goal_accepted",
-                       content=content, run_id=ident.run_id, achieved_at=iso(), **me(ident))
-        else:
-            if not content:
-                raise _bad("say what is still missing (content)")
-            transition(session, ctx_, sub, "running", allowed=("verified",), event="sub_goal_returned",
-                       content=content, run_id=ident.run_id, verified_at=None, **me(ident))
-            event(session, ctx_, sub, "reopened")
-        return goal_view(session, sub)
-
     @tool("goal_submit", "Only for goals without command checks: tell the platform the work is done, so the goal goes "
           "to the proposer's review. Goals with command checks go to review by themselves when every check passes.",
           {"goal_id": goal_ref, "content": p("string", "Why it is done")})
@@ -1493,10 +1394,6 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             conds: list[Any] = [G.space_id == space_id]
             if v := _csv(q.get("status")):
                 conds.append(G.status.in_(v))
-            if (parent := q.get("parent_id")) == "none":
-                conds.append(G.parent_id.is_(None))
-            elif parent:
-                conds.append(G.parent_id == parent)
             if q.get("owner_type"):
                 conds.append(G.owner_type == q["owner_type"])
             if q.get("owner_id"):
@@ -1545,7 +1442,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if user["id"] != goal.proposer_id:
                 raise TeamForbidden("only the proposer can confirm the verifier", "team_goal_forbidden")
             _require_verifier(session, goal.id)
-            if goal.parent_id is None and not goal.token_budget:
+            if not goal.token_budget:
                 raise _bad("set a token budget (token_budget) first", "team_goal_budget_required")
             transition(session, ctx, goal, "running", allowed=("drafting",), event="verifier_confirmed",
                        actor_type=ACTOR_MEMBER, actor_id=user["id"], verifier_confirmed_at=iso(),

@@ -74,7 +74,7 @@ function ContractDialog({ goal, spaceId, onClose }: { goal: TeamGoal; spaceId: s
           <Button variant="secondary" size="md" onClick={onClose}>
             {t('action.cancel')}
           </Button>
-          <Button variant="primary" size="md" disabled={busy || !contractDraftValid(draft, { requireBudget: goal.parent_id == null })} onClick={() => void submit()}>
+          <Button variant="primary" size="md" disabled={busy || !contractDraftValid(draft)} onClick={() => void submit()}>
             {t('contract.save')}
           </Button>
         </>

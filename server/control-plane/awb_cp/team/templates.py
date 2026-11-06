@@ -115,7 +115,6 @@ def build_snapshot(session: Session, space_id: str, body: dict[str, Any]) -> dic
         if missing := [i for i in ids if i not in found]:
             raise TeamError(f"{field}: {missing[0]} is not in this team space", "template_invalid")
         rows[kind] = [found[i] for i in ids]
-    rows["goals"] = _parents_first(rows["goals"])
     keys = {(kind, getattr(r, MODEL[kind][1])): f"{PREFIX[kind]}{n}"
             for kind in KINDS for n, r in enumerate(rows[kind], 1)}
     missing: list[dict[str, Any]] = []
@@ -201,7 +200,6 @@ def build_snapshot(session: Session, space_id: str, body: dict[str, Any]) -> dic
         content["goals"].append({
             "key": keys[("goals", g.id)], "title": g.title, "description": g.description,
             "owner": owner_ref(g.owner_type, g.owner_id, "goals", g),
-            "parent_key": ref("goals", g.parent_id, "goals", g, required=False),
             "stall_threshold": int(g.stall_threshold), "auto_achieve": bool(g.auto_achieve),
             # 委托单：SSH 主机名单是员工自己的主机，不进模板
             "contract": {"scope": g.scope or "", "constraints": g.constraints or "",
@@ -221,19 +219,6 @@ def build_snapshot(session: Session, space_id: str, body: dict[str, Any]) -> dic
                           f"{m['required_by']['name']!r})" for m in missing)
         raise TeamError(f"add these to the template too: {names}", "template_incomplete", data={"missing": missing})
     return content
-
-
-def _parents_first(goals: list[tm.TeamGoal]) -> list[tm.TeamGoal]:
-    """上级目标排在子目标前面，安装时按顺序建就能接上 parent。"""
-    by_id = {g.id: g for g in goals}
-
-    def depth(g: tm.TeamGoal) -> int:
-        d, parent = 0, g.parent_id
-        while parent in by_id and d < len(by_id):
-            d, parent = d + 1, by_id[parent].parent_id
-        return d
-
-    return sorted(goals, key=depth)
 
 
 def _workflow_snapshot(session: Session, wf: tm.TeamWorkflow, key: str, keys: dict[tuple[str, str], str]) -> dict:
@@ -741,7 +726,7 @@ def _install_goal(ctx: TeamContext, session: Session, space_id: str, user_id: st
     contract = g.get("contract") or {}
     now = iso()
     goal = tm.TeamGoal(
-        id=new_id("tgoal"), space_id=space_id, parent_id=ids.get(g.get("parent_key") or ""), title=title,
+        id=new_id("tgoal"), space_id=space_id, title=title,
         description=g["description"], status="drafting", owner_type=g["owner"]["type"],
         owner_id=ids[g["owner"]["key"]], proposer_id=user_id, created_by_type=ACTOR_MEMBER, created_by_id=user_id,
         stall_threshold=int(g.get("stall_threshold") or 3), auto_achieve=bool(g.get("auto_achieve")),

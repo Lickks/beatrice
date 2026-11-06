@@ -40,7 +40,7 @@ def test_goal_detail_fields_and_outsider_404(cp: Cp, me: Node, tmp_account) -> N
         assert detail["usage"]["budget"]["limit"] == BUDGET
         assert detail["wait"]["kind"] in ("starting", "iterating"), detail["wait"]
         assert set(detail["ledger"]) == {"milestones", "attempts", "facts", "decisions"}
-        for key in ("issues", "sub_goals", "updates", "iterations", "checks", "merge_requests", "due_date"):
+        for key in ("issues", "updates", "iterations", "checks", "merge_requests", "due_date"):
             assert key in detail, key
         draft = new_goal(me, sid, emp["id"], checks=[])
         # 没给检查：起草判据，平台给负责人开一轮起草（还没开就显示等人确认）
@@ -111,22 +111,19 @@ def test_issues_attach_to_goal_and_tree(cp: Cp, me: Node) -> None:
 
 
 @pytest.mark.case("W-158")
-def test_goal_comment_sub_goal_and_delete(cp: Cp, me: Node) -> None:
+def test_goal_comment_and_delete(cp: Cp, me: Node) -> None:
     with space_with_employees(cp, me) as (sid, made):
         emp = new_employee(me, sid, made, access="space")
         g = new_goal(me, sid, emp["id"])
-        sub = new_goal(me, sid, emp["id"], parent_id=g["id"], token_budget=None)
-        assert sub["usage"]["budget"]["goal_id"] == g["id"], "子目标没吃上级的额度"
         must(team("POST", f"/goals/{g['id']}/comments", me, {"content": "acc-comment"}), "留言")
         detail = must(team("GET", f"/goals/{g['id']}", me), "读目标")
         assert [u["content"] for u in detail["updates"] if u["kind"] == "comment"] == ["acc-comment"]
         assert "comment" in detail["pending_reasons"] or detail["iteration_count"] >= 1
-        assert [s["id"] for s in detail["sub_goals"]] == [sub["id"]]
+        assert not {"parent_id", "sub_goals"} & set(detail), "目标不该再有上级、子目标"
         # 旧接口都没了
         for path in (f"/goals/{g['id']}/confirm-plan", f"/goals/{g['id']}/unstall", f"/goals/{g['id']}/key-results"):
             assert team("POST", path, me, {}).status in (404, 405), path
         issue = must(team("POST", f"/spaces/{sid}/issues", me, {"title": "acc-t", "goal_id": g["id"]}), "建任务")
         must(team("DELETE", f"/goals/{g['id']}", me), "删目标")
         assert team("GET", f"/goals/{g['id']}", me).status == 404
-        assert must(team("GET", f"/goals/{sub['id']}", me), "读子目标")["parent_id"] is None
         assert must(team("GET", f"/issues/{issue['id']}", me), "读任务")["goal"] is None
