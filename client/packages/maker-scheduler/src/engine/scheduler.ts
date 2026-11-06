@@ -572,6 +572,8 @@ export class Scheduler extends EventEmitter {
   // rely on the interval scheduled in start(); use runNow() (not tick) for force-fire.
   async tick(): Promise<void> {
     const now = this.clock.now();
+    // 捕获本次 tick 的定时器句柄:await 期间 stop() 换掉句柄后,旧 tick 不再继续干活。
+    const tickHandle = this.tickHandle;
     // 挂起唤醒防误杀:tick 间隔出现大缺口说明进程刚从系统睡眠恢复。同机共库的
     // 实例一起睡一起醒,此刻所有 in-flight 心跳都停留在睡前——立刻清扫会把对方
     // 仍活着的 run 误判成僵尸。推迟一个完整过期窗口,给所有 owner 续心跳的机会。
@@ -1108,7 +1110,11 @@ export class Scheduler extends EventEmitter {
     }
   }
 
-  private async runNowInner(id: string, runId: string): Promise<{ runId: string }> {
+  private async runNowInner(
+    id: string,
+    runId: string,
+    options?: { deferToCaller?: boolean; expectedSchedule?: ScheduleMutationGuard },
+  ): Promise<{ runId: string }> {
     const schedule = await this.storage.get(id);
     if (!schedule) throw new Error(`Schedule not found: ${id}`);
     this.updateInflightAttempt(runId, 'persisting', schedule);
