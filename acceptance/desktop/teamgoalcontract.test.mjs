@@ -1,5 +1,5 @@
-// Team · 目标委托单（桌面）：D-1895 新建目标只填标题和负责人、详情看委托单卡片；D-1896 过了截止日期的目标暂停横幅与「继续」；
-// D-1897 完成条件区确认人工检查；D-1898 收件箱里的暂停通知与行内「继续」；D-1899 修改委托单、看版本历史；
+// Team · 目标委托单（桌面）：D-1895 新建目标只填标题、负责人和额度，详情看委托单卡片；D-1896 过了截止日期的目标暂停横幅与「继续」；
+// D-1897 判据区确认人工检查；D-1898 收件箱里的暂停通知与行内「继续」；D-1899 修改委托单、看版本历史；
 // D-1901 时间线和版本历史里委托单改动的字段名按中文显示。
 // 团队空间、数字员工、目标经控制面对外接口准备，收尾先停运行，再删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
@@ -54,11 +54,10 @@ function newGoal(token, spaceId, emp, body = {}) {
     body: {
       title: accName('goal'),
       description: 'acc：验收用例，什么都不用做。',
-      key_results: [{ name: 'acc-完成数', comparator: 'gte', target_value: 1, current_value: 0 }],
+      token_budget: 1_000_000,
+      checks: [{ kind: 'manual', name: accName('签核') }],
       owner_type: 'employee',
       owner_id: emp.id,
-      review_interval_seconds: null,
-      require_plan_confirm: false,
       ...body,
     },
   });
@@ -104,7 +103,7 @@ async function quiet(token, spaceId) {
   }
 }
 
-/** 过了截止日期的进行中目标：等平台（每分钟扫一次）把它暂停。 */
+/** 过了截止日期的推进中目标：等平台（每分钟扫一次）把它暂停。 */
 async function overdueGoalPaused(token, spaceId, emp) {
   const goal = await newGoal(token, spaceId, emp, { due_date: dayOffset(-2) });
   await quiet(token, spaceId);
@@ -116,7 +115,7 @@ async function overdueGoalPaused(token, spaceId, emp) {
   assert.fail('2 分半内平台没有把过了截止日期的目标暂停');
 }
 
-test(acc.case('D-1895', '新建目标只填标题和负责人：自主程度默认「计划要我确认」、其余几栏收起，建好后详情是规划中、委托单卡片写 v1 和默认边界'), async () => {
+test(acc.case('D-1895', '新建目标只填标题和负责人：额度没填时「创建」禁用、「其余几栏」默认收起，填上额度建好后是起草判据、委托单卡片写 v1 和合并门'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const title = accName('goal');
@@ -127,20 +126,20 @@ test(acc.case('D-1895', '新建目标只填标题和负责人：自主程度默�
   await dialog.getByLabel('标题', { exact: true }).fill(title);
   await press(dialog.getByRole('button', { name: '负责人', exact: true }));
   await press(page.getByRole('listbox', { name: '负责人' }).getByRole('option', { name: emp.name }));
-  await seen(dialog.getByText('计划要我确认', { exact: true }), '自主程度默认不是「计划要我确认」');
   assert.equal(await dialog.getByTestId('goal-more-fields').count(), 0, '「其余几栏」没有默认收起');
-  await press(dialog.getByRole('button', { name: '创建', exact: true }));
+  const create = dialog.getByRole('button', { name: '创建', exact: true });
+  assert.equal(await create.isDisabled(), true, '额度没填时「创建」不是禁用');
+  await dialog.getByLabel('额度上限（tokens）', { exact: true }).fill('1000000');
+  await press(create);
   const goalId = (await until(async () => /\/goals\/([^/?]+)$/.exec(await hash()), '建好后没有进入目标详情'))[1];
   await quiet(me.token, space.id);
 
-  await seen(page.getByText('规划中').first(), '新目标不是「规划中」');
+  await seen(page.getByText('起草判据').first(), '新目标不是「起草判据」');
   const card = page.getByTestId('goal-contract');
   await seen(card.getByRole('button', { name: '版本历史', exact: true }).getByText('v1'), '委托单卡片没写 v1');
-  const merge = card.locator('li').filter({ hasText: '合并要我批准：' }).first();
-  await seen(merge, '委托单卡片没有「合并要我批准」');
-  assert.match(await merge.innerText(), /合并要我批准：\s*开/, '合并要我批准不是「开」');
-  await seen(card.getByText('平台判断的停止条件', { exact: true }), '委托单卡片没有「平台判断的停止条件」');
-  await seen(card.getByText('连续失败 3 次', { exact: true }), '停止条件里没写「连续失败 3 次」');
+  const merge = card.locator('li').filter({ hasText: '合并方式：' }).first();
+  await seen(merge, '委托单卡片没有合并方式');
+  assert.match(await merge.innerText(), /合并方式：\s*合并门：判据没退步就合/, '合并方式不是「合并门：判据没退步就合」');
   const saved = await teamGoal(me.token, goalId);
   assert.equal(saved.owner_id, emp.id);
   assert.equal(saved.contract_version, 1);
@@ -162,24 +161,24 @@ test(acc.case('D-1896', '过了截止日期被暂停的目标：详情顶部警�
   await quiet(me.token, space.id);
 });
 
-test(acc.case('D-1897', '完成条件区：人工检查「等你确认」，点「确认」后变「通过」、达成数变 1/1'), async () => {
+test(acc.case('D-1897', '判据区：人工检查「等你确认」，点「确认」后变「通过」、判据进度变 1/1'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
-  const goal = await newGoal(me.token, space.id, emp, { key_results: [], checks: [{ kind: 'manual', name: 'acc-签核' }] });
+  const goal = await newGoal(me.token, space.id, emp, { checks: [{ kind: 'manual', name: 'acc-签核' }] });
   await quiet(me.token, space.id);
 
   await go(page, `#/team/${space.id}/goals/${goal.id}`);
-  const section = page.getByRole('region', { name: '完成条件', exact: true });
+  const section = page.getByRole('region', { name: '判据', exact: true });
   const row = section.locator('li[data-check-id]');
-  await seen(row.getByText('acc-签核'), '完成条件里没有这条人工检查');
+  await seen(row.getByText('acc-签核'), '判据里没有这条人工检查');
   await seen(row.getByText('等你确认'), '人工检查没写「等你确认」');
-  await seen(section.getByText('完成条件达成 0/1'), '完成条件达成数不是 0/1');
+  await seen(section.getByText('已通过 0 / 1', { exact: true }), '判据进度不是 0/1');
   await press(row.getByRole('button', { name: '确认', exact: true }));
   await until(async () => (await row.getAttribute('data-check-state')) === 'passed', '点「确认」后这一条没有变成通过');
   await seen(row.getByText('通过', { exact: true }), '这一条没写「通过」');
   await seen(row.getByText(/已确认/), '这一条没写谁确认的');
-  await seen(section.getByText('完成条件达成 1/1'), '完成条件达成数不是 1/1');
-  assert.equal((await teamGoal(me.token, goal.id)).done_progress.met, 1);
+  await seen(section.getByText('已通过 1 / 1', { exact: true }), '判据进度不是 1/1');
+  assert.equal((await teamGoal(me.token, goal.id)).verifier.manual_passed, 1);
 });
 
 test(acc.case('D-1898', '收件箱里目标暂停的通知：第二行写原因，点开有「继续」，点后目标不再暂停'), { timeout: 300_000 }, async () => {
@@ -203,7 +202,7 @@ test(acc.case('D-1898', '收件箱里目标暂停的通知：第二行写原因�
 test(acc.case('D-1899', '修改委托单的约束：卡片变 v2，展开版本历史有 v2、v1 两条'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
-  const goal = await newGoal(me.token, space.id, emp, { require_plan_confirm: true });
+  const goal = await newGoal(me.token, space.id, emp);
   await quiet(me.token, space.id);
   const text = accName('约束');
 
@@ -230,7 +229,7 @@ test(acc.case('D-1899', '修改委托单的约束：卡片变 v2，展开版本�
 test(acc.case('D-1901', '加一条检查后委托单变 v2：时间线写「委托单已修改 · v2 · 检查」，版本历史 v2 写「检查」'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
-  const goal = await newGoal(me.token, space.id, emp, { require_plan_confirm: true });
+  const goal = await newGoal(me.token, space.id, emp);
   await quiet(me.token, space.id);
   await api('POST', `/team/v1/goals/${goal.id}/checks`, { token: me.token, body: { kind: 'manual', name: accName('签核') } });
   assert.equal((await teamGoal(me.token, goal.id)).contract_version, 2);

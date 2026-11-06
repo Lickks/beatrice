@@ -49,11 +49,10 @@ const createGoal = (space, emp) =>
     body: {
       title: accName('goal'),
       description: 'acc：验收用例，什么都不用做。',
-      key_results: [{ name: 'acc-完成数', comparator: 'gte', target_value: 1, current_value: 0 }],
+      token_budget: 1_000_000,
+      checks: [{ kind: 'manual', name: accName('签核') }],
       owner_type: 'employee',
       owner_id: emp.id,
-      review_interval_seconds: null,
-      require_plan_confirm: false,
     },
   });
 

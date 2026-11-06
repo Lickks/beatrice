@@ -148,11 +148,10 @@ test(acc.case('D-1875', '第一次进任务 / 项目 / 目标 / 收件箱页：�
     body: {
       title: accName('goal'),
       description: 'acc：验收用例，什么都不用做。',
-      key_results: [{ name: 'acc-完成数', comparator: 'gte', target_value: 1, current_value: 0 }],
+      token_budget: 1_000_000,
+      checks: [{ kind: 'manual', name: accName('签核') }],
       owner_type: 'employee',
       owner_id: emp.id,
-      review_interval_seconds: null,
-      require_plan_confirm: false,
     },
   });
   // 这个空间是刚建的，缓存里没有它的任何列表：从没进过的页面都是「重启后第一次进」。先停在一个不取这四份数据的页面
