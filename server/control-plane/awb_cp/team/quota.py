@@ -66,7 +66,9 @@ def fetch_quota(ctx: TeamContext, employee_id: str) -> dict[str, Any]:
     try:
         return quota_view(_node(ctx, employee_id, "team_quota", {}, timeout=10))
     except Exception as error:  # noqa: BLE001 - 取不到就是 unknown
-        log.info("quota for employee %s unavailable: %s", employee_id, error)
+        # 没有归属节点是员工的配置状态，每次刷新都一样，不进 INFO；节点不通才是信号。
+        level = logging.DEBUG if getattr(error, "code", "") == "team_no_home_node" else logging.INFO
+        log.log(level, "quota for employee %s unavailable: %s", employee_id, error)
         return quota_view(None)
 
 

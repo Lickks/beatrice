@@ -146,3 +146,19 @@ def test_poll_reports_latest_memory_sample():
     assert path == "/node/v1/poll" and body["runs"] == [] and body["command_results"] == []
     assert {k: v for k, v in body["resources"].items() if k != "age_sec"} == sample
     assert 4 <= body["resources"]["age_sec"] < 30
+
+
+def test_wrap_up_logs_rejected_report_in_one_line(caplog: pytest.LogCaptureFixture) -> None:
+    """CP 拒收回报（运行已不存在）只记一行带错误码的 WARNING，不带堆栈。"""
+    class RejectingCP(RecordingCP):
+        def post(self, path: str, body: dict[str, Any], **_: object) -> Any:
+            raise CPError("run not found", "team_run_not_found", 404)
+
+    ex = _execution(RejectingCP(), record_usage=lambda *a: None, mark_quota_stop=lambda *a: None)
+    with caplog.at_level("WARNING", logger="awb.team.runner"):
+        ex._wrap_up(SimpleNamespace(), TurnResult(failure_reason="timeout", error="x"),
+                    SimpleNamespace(session_id=None), node_session_id="ns_1", cwd=None, branch=None,
+                    prepared={}, gc_dir=None)
+    rejected = [r for r in caplog.records if "final report rejected" in r.getMessage()]
+    assert len(rejected) == 1 and rejected[0].levelname == "WARNING" and not rejected[0].exc_info
+    assert "404" in rejected[0].getMessage() and "team_run_not_found" in rejected[0].getMessage()

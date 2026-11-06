@@ -1789,6 +1789,10 @@ def registered_workspace_root_stat(op: Operator, path: Path) -> os.stat_result |
     return info
 
 
+#: 修复时已报过缺失的 ``(operator_id, 工作区路径)``，避免每次起 daemon 重复告警。
+_REPORTED_MISSING_WORKSPACES: set[tuple[str, str]] = set()
+
+
 def repair_os_tree(
     op: Operator,
     settings: Settings,
@@ -1817,11 +1821,14 @@ def repair_os_tree(
     )
     for path in workspace_paths or []:
         if registered_workspace_root_stat(op, path) is None:
-            logging.getLogger("awb.isolation").warning(
-                "registered workspace unavailable during repair operator_id=%s workspace_name=%s",
-                op.id,
-                Path(path).name,
-            )
+            # 每次起 daemon 都会修一遍；同一个缺失的工作区进程内只报一次。
+            if (op.id, str(path)) not in _REPORTED_MISSING_WORKSPACES:
+                _REPORTED_MISSING_WORKSPACES.add((op.id, str(path)))
+                logging.getLogger("awb.isolation").warning(
+                    "registered workspace unavailable during repair operator_id=%s workspace_name=%s",
+                    op.id,
+                    Path(path).name,
+                )
             continue
         chown_tree_to_operator(Path(path), uid=ident.unix_uid, gid=ident.unix_gid, strict=True)
     return ident

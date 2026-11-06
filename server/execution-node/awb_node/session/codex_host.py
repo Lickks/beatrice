@@ -1756,7 +1756,10 @@ class CodexHost:
                             except Exception:
                                 log.exception("codex refusal record failed")
             except ConnectionClosed as e:
-                log.warning("codex control socket closed operator=%s: %s", operator.id, e)
+                # 任一方发了正常关闭码就是正常收尾（对端没回关闭帧也一样），不算告警。
+                normal = any(f is not None and f.code in (1000, 1001) for f in (e.sent, e.rcvd))
+                log.log(logging.DEBUG if normal else logging.WARNING,
+                        "codex control socket closed operator=%s: %s", operator.id, e)
             except (asyncio.CancelledError, ConnectionError, OSError):
                 pass
             finally:

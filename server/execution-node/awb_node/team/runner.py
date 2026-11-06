@@ -630,7 +630,11 @@ class RunExecution(threading.Thread):
                     result.output, root=Path(cwd), upload=self._upload_reply_image)) if cwd else None
                 self.runner.cp.post(f"/node/v1/runs/{self.run_id}/complete",
                                     {**body, "output": result.output if output is None else output})
-        except Exception:  # noqa: BLE001 - 报不上去：CP 会按节点没报判 runtime_recovery 重试
+        except CPError as error:
+            # CP 明确拒收（运行已取消 / 已删除）只需一行；报不上去时 CP 按节点没报判 runtime_recovery 重试
+            log.warning("team run %s: final report rejected (HTTP %s, %s): %s",
+                        self.run_id, error.status, error.code, error)
+        except Exception:  # noqa: BLE001
             log.exception("team run %s: final report failed", self.run_id)
 
     def _upload_reply_image(self, name: str, data: bytes, ctype: str) -> str | None:
