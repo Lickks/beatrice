@@ -182,4 +182,5 @@ export function createCindyDocsMcpServer(
   return server;
 }
 
-export type { DocsMcpDeps, DocsMcpSessionCtx } from './cindy-docs/types.js';
+export type { DocsMcpDeps, DocsMcpSessionCtx, WriteDocsOutputFn } from './cindy-docs/types.js';
+export { DocsPathError } from './cindy-docs/index.js';

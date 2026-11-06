@@ -55,7 +55,8 @@ COPY client/packages/maker-beatrice-ssh ./packages/maker-beatrice-ssh
 COPY client/packages/maker-beatrice-helper ./packages/maker-beatrice-helper
 COPY client/packages/maker-beatrice-mcp-proxy ./packages/maker-beatrice-mcp-proxy
 COPY client/packages/maker-beatrice-memory ./packages/maker-beatrice-memory
-RUN for p in maker-cc-manager maker-beatrice-ssh maker-beatrice-helper maker-beatrice-mcp-proxy maker-beatrice-memory; do \
+COPY client/packages/maker-beatrice-docs ./packages/maker-beatrice-docs
+RUN for p in maker-cc-manager maker-beatrice-ssh maker-beatrice-helper maker-beatrice-mcp-proxy maker-beatrice-memory maker-beatrice-docs; do \
       (cd packages/$p && node build.mjs) || exit 1; \
     done
 
@@ -186,18 +187,24 @@ COPY --from=maker-bundles-build /opt/awb/client/packages/maker-beatrice-ssh/dist
 COPY --from=maker-bundles-build /opt/awb/client/packages/maker-beatrice-helper/dist/beatrice-helper.cjs /opt/awb/cc-mgr/beatrice-helper.cjs
 COPY --from=maker-bundles-build /opt/awb/client/packages/maker-beatrice-mcp-proxy/dist/beatrice-mcp-proxy.cjs /opt/awb/cc-mgr/beatrice-mcp-proxy.cjs
 COPY --from=maker-bundles-build /opt/awb/client/packages/maker-beatrice-memory/dist/beatrice-memory.cjs /opt/awb/cc-mgr/beatrice-memory.cjs
+COPY --from=maker-bundles-build /opt/awb/client/packages/maker-beatrice-docs/dist/beatrice-docs.cjs /opt/awb/cc-mgr/beatrice-docs.cjs
 COPY server/execution-node/awb_node /opt/awb/server/execution-node/awb_node
 # 这批 bundle 是以 operator 身份（awb_marcus 这类，既非属主也不在 awb 组）用
 # `node <file>` 读的，读不到就 EACCES 退出、Claude/SSH 会话全都起不来。下面的自检
 # 以 root 跑，root 读得动 0640，拦不住，所以权限在这里钉死。
-RUN chmod 0755 /opt/awb/cc-mgr \
+# beatrice_docs 的运行期依赖装在 bundle 旁边的 /opt/awb/cc-mgr/node_modules：sharp 是原生模块，
+# bundle 一加载就会 require；jszip / exceljs 由 read_sheet 的 worker 按绝对路径 require。版本与仓库 bun.lock 一致。
+RUN npm install --prefix /opt/awb/cc-mgr --omit=dev --no-audit --no-fund --no-package-lock jszip@3.10.2 exceljs@4.4.0 sharp@0.35.4 \
+    && chmod 0755 /opt/awb/cc-mgr \
     && chmod 0644 /opt/awb/cc-mgr/* \
+    && chmod -R a+rX /opt/awb/cc-mgr/node_modules \
     && node /opt/awb/cc-mgr/cc-mgr.mjs --version \
     && node /opt/awb/cc-mgr/beatrice-ssh.cjs --version \
     && node /opt/awb/cc-mgr/file-service.mjs --version \
     && node /opt/awb/cc-mgr/beatrice-helper.cjs --version \
     && node /opt/awb/cc-mgr/beatrice-mcp-proxy.cjs --version \
     && node --no-warnings /opt/awb/cc-mgr/beatrice-memory.cjs --version \
+    && node --no-warnings /opt/awb/cc-mgr/beatrice-docs.cjs --version \
     && chown -R awb:awb /opt/awb
 
 ARG AWB_SERVER_VERSION=dev

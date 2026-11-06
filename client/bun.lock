@@ -402,6 +402,20 @@
         "vitest": "^3.2.4",
       },
     },
+    "packages/maker-beatrice-docs": {
+      "name": "@cindy/maker-beatrice-docs",
+      "version": "0.0.0",
+      "dependencies": {
+        "@cindy/mcps": "workspace:*",
+        "@modelcontextprotocol/sdk": "^1.29.0",
+      },
+      "devDependencies": {
+        "@types/node": "*",
+        "esbuild": "^0.28.1",
+        "typescript": "^5.7.0",
+        "vitest": "^3.2.4",
+      },
+    },
     "packages/maker-beatrice-helper": {
       "name": "@cindy/maker-beatrice-helper",
       "version": "0.0.0",
@@ -819,6 +833,8 @@
     "@cindy/heartbeat-client": ["@cindy/heartbeat-client@workspace:packages/heartbeat-client"],
 
     "@cindy/im": ["@cindy/im@workspace:packages/lizi-im"],
+
+    "@cindy/maker-beatrice-docs": ["@cindy/maker-beatrice-docs@workspace:packages/maker-beatrice-docs"],
 
     "@cindy/maker-beatrice-helper": ["@cindy/maker-beatrice-helper@workspace:packages/maker-beatrice-helper"],
 

@@ -40,6 +40,9 @@ MCP_SSH_BUNDLE = "/opt/awb/cc-mgr/beatrice-ssh.cjs"
 #: 上报给控制面的改动文件条数上限
 CHANGED_FILES_LIMIT = 500
 MCP_MEMORY_BUNDLE = "/opt/awb/cc-mgr/beatrice-memory.cjs"
+MCP_DOCS_BUNDLE = "/opt/awb/cc-mgr/beatrice-docs.cjs"
+#: 引擎名 → beatrice_docs 的 --agent-kind（bundle 的 SessionCtx 类型只认这两个值）
+DOCS_AGENT_KIND = {"claude": "claude-code", "codex": "codex"}
 #: 自定义环境变量不得覆盖的键（凭证由平台注入，PATH/HOME 由隔离层定）
 _ENV_DENY_PREFIX = ("ANTHROPIC_", "CLAUDE_", "CODEX_", "OPENAI_", "AWB_", "XDT_")
 _ENV_DENY = {"PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "SHELL"}
@@ -1214,6 +1217,10 @@ class TeamRunner:
             },
             "beatrice_ssh": {"command": "node", "args": [MCP_SSH_BUNDLE, "--session", node_session_id]},
         }
+        # beatrice_docs：文档工坊，团队运行一律挂，输出钳在本次运行的工作目录内。节点没有 Chromium / pdfjs，
+        # render_pdf、inspect_pdf 在 bundle 里不注册。
+        mcp["beatrice_docs"] = {"command": "node", "args": ["--no-warnings", MCP_DOCS_BUNDLE, "--cwd", cwd,
+                                                            "--agent-kind", DOCS_AGENT_KIND[engine]]}
         brief_parts = [str(payload.get("brief") or "")]
         memory = payload.get("memory") or {}
         if memory.get("enabled") and memory.get("scope_key"):

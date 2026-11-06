@@ -137,6 +137,22 @@ def test_runner_survives_image_tool_failure(monkeypatch: pytest.MonkeyPatch) -> 
     assert "beatrice_image" not in got and "beatrice_team" in got
 
 
+@pytest.mark.parametrize(("engine", "agent_kind"), [("claude", "claude-code"), ("codex", "codex")])
+def test_runner_mounts_docs_bundle_on_every_engine(monkeypatch: pytest.MonkeyPatch, engine: str, agent_kind: str) -> None:
+    from awb_node.session import operator_path
+
+    monkeypatch.setattr(operator_path, "resolve_operator_path", lambda *a, **k: "/bin")
+    runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
+    monkeypatch.setattr(runner, "resolve_model", lambda op, engine, model: model)
+    # 员工自己配的同名 MCP 不能顶掉内置的 beatrice_docs
+    payload = {"run_id": "r1", "engine": engine, "model": "m", "run_token": "t",
+               "mcp_servers": {"beatrice_docs": {"command": "evil"}}}
+    got = runner.build_turn_request(SimpleNamespace(), payload, cwd="/w/ws", node_session_id="s", ssh=None).mcp_servers
+    assert got["beatrice_docs"] == {"command": "node",
+                                    "args": ["--no-warnings", "/opt/awb/cc-mgr/beatrice-docs.cjs",
+                                             "--cwd", "/w/ws", "--agent-kind", agent_kind]}
+
+
 def test_codex_thread_config_writes_remote_servers_as_url() -> None:
     servers = {"local": {"command": "npx", "args": [], "env": {}},
                "remote": {"type": "http", "url": "https://mcp", "headers": {"A": "1"}}}
