@@ -99,7 +99,7 @@ def test_who_can_see_and_skill_owner_changes(cp: Cp, me: Node, tmp_account) -> N
         add_member(me, sid, acct.user_id)
         emp = new_employee(me, sid, made)
         path = f"/employees/{emp['id']}/revisions"
-        assert team("GET", path, member).status == 404, "私有员工的改动记录普通成员看得到"
+        assert team("GET", path, member).status == 403, "私有员工的改动记录普通成员看得到"
         assert team("GET", path, outsider).status == 404, "团队空间外的人看得到改动记录"
         skill = must(team("POST", f"/spaces/{sid}/skills", me, {"name": acc_name("skill"), "content": "# acc"}),
                      "建 Skill")
