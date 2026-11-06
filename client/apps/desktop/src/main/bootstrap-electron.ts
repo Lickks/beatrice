@@ -348,7 +348,7 @@ import {
   broadcastVoiceInputPowerState,
   installVoiceInputPowerRelease,
 } from './voice-input/powerReleaseNotifier';
-import { reapClaudeOrphansSync } from './claude-orphan-reaper';
+import { reapClaudeOrphansAtStartup, reapClaudeOrphansSync } from './claude-orphan-reaper';
 import { startAgentProcessPriorityWatcher } from './agent-process-priority';
 import { registerProcessMonitorIpc } from './process-monitor/ipc.js';
 import { disposeWindowsProcessScanWorkers } from './process-monitor/windowsProcessScanWorkerClient.js';
@@ -1484,14 +1484,9 @@ authManager.setAccountSwitchTeardown(async () => {
 });
 authManager.setAuthSessionTeardown(teardownAuthAccountBoundary);
 
-try {
-  reapClaudeOrphansSync();
-} catch (err) {
-  // Defensive: reapClaudeOrphansSync already catches its own scan/kill errors
-  // and logs to debug. This only fires on truly unexpected throws (e.g. module
-  // load failure) and must never abort bootstrap.
-  createLogger('claude-orphan-reaper').warn('initial reap threw', { error: String(err) });
-}
+// 启动期的孤儿收割已挪到 createWindow 之后异步执行(见 startup 段):
+// Windows 上它要起 powershell.exe 扫进程表(冷启动 2-3s),同步跑会把窗口创建
+// 整体挡在后面。退出路径仍在 quit hooks 里同步收割(见 reap-claude-children)。
 
 // ── agent 进程优先级降档 watcher(agent 资源占用治理)─────────────────────
 // 设置(processPriority)为 normal 且无欠恢复进程时,每 tick 零成本(不扫进程表);
@@ -7058,7 +7053,6 @@ app.on('ready', async () => {
   //
   // 必须在创建任何 Notification 之前调用。macOS / Linux 不需要。
   if (process.platform === 'win32') {
-    await cleanupLegacyDevShortcut();
     app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
     console.log('[AUMID] runtime=%s', WINDOWS_APP_USER_MODEL_ID);
   }
@@ -7556,6 +7550,11 @@ app.on('ready', async () => {
   }
   startupWindowCreationAllowed = true;
   createWindow();
+  // 启动期两次 PowerShell 都挪到窗口创建之后，不再挡首屏：
+  // 1) 老 dev 快捷方式清理（生产包每次也在扫开始菜单，冷启动 2-3s）；
+  // 2) 崩溃遗留的孤儿进程收割（异步扫描，只清历史孤儿，不碰本次运行的子进程）。
+  if (process.platform === 'win32') void cleanupLegacyDevShortcut();
+  void reapClaudeOrphansAtStartup();
   initUpdateService();
   // 在线人数心跳:App 启动即上报,内部走 deviceId / userId 兜底,登录前后都活
   initHeartbeatService();

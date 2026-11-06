@@ -7,6 +7,8 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+type ExecFileCallback = (err: Error | null, stdout?: string) => void;
+
 const logger = {
   trace: vi.fn(),
   debug: vi.fn(),
@@ -17,6 +19,7 @@ const logger = {
 };
 
 type ExecFileSyncMock = ReturnType<typeof vi.fn>;
+type ExecFileMock = ReturnType<typeof vi.fn>;
 type SpawnSyncMock = ReturnType<typeof vi.fn>;
 
 const originalPlatform = process.platform;
@@ -38,6 +41,7 @@ function restorePlatform(): void {
 async function importReaper(options: {
   platform: NodeJS.Platform;
   execFileSync?: ExecFileSyncMock;
+  execFile?: ExecFileMock;
   spawnSync?: SpawnSyncMock;
 }) {
   vi.resetModules();
@@ -46,6 +50,7 @@ async function importReaper(options: {
     createLogger: () => logger,
   }));
   vi.doMock('node:child_process', () => ({
+    execFile: options.execFile ?? vi.fn(),
     execFileSync: options.execFileSync ?? vi.fn(),
     spawnSync: options.spawnSync ?? vi.fn(),
   }));
@@ -354,5 +359,80 @@ describe('reapClaudeOrphansSync', () => {
     }
     // pgrep is no longer used — the old recursive walk is gone.
     expect(spawnSync).not.toHaveBeenCalledWith('pgrep', expect.anything(), expect.anything());
+  });
+});
+
+describe('reapClaudeOrphansAtStartup', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.doUnmock('../logger');
+    vi.doUnmock('node:child_process');
+    restorePlatform();
+    logger.debug.mockReset();
+    logger.info.mockReset();
+    logger.warn.mockReset();
+  });
+
+  it('only reaps historical orphans: children of the current process belong to this run', async () => {
+    const selfChildPid = process.pid + 40;
+    const historicalPid = process.pid + 41;
+    const execFile = vi.fn(
+      (
+        _file: string,
+        _args?: readonly string[],
+        _opts?: unknown,
+        cb?: ExecFileCallback,
+      ) => {
+        cb?.(
+          null,
+          [
+            `${selfChildPid}|${process.pid}|C:\\tools\\claude.exe`,
+            `${historicalPid}|4|C:\\Users\\me\\AppData\\Roaming\\CindyGlobal\\claude-code\\claude.exe`,
+          ].join('\n'),
+        );
+      },
+    );
+    const execFileSync = vi.fn(() => '');
+    const { reapClaudeOrphansAtStartup } = await importReaper({
+      platform: 'win32',
+      execFile,
+      execFileSync,
+    });
+
+    const result = await reapClaudeOrphansAtStartup();
+
+    expect(result.scannedTotal).toBe(2);
+    expect(result.killedSelfSpawned).toBe(0);
+    expect(result.killedHistoricalOrphans).toBe(1);
+    expect(execFileSync).toHaveBeenCalledWith(
+      'taskkill',
+      ['/T', '/F', '/PID', String(historicalPid)],
+      expect.anything(),
+    );
+    expect(execFileSync).not.toHaveBeenCalledWith(
+      'taskkill',
+      ['/T', '/F', '/PID', String(selfChildPid)],
+      expect.anything(),
+    );
+  });
+
+  it('returns an empty result and logs when the async scan fails', async () => {
+    const execFile = vi.fn(
+      (_file: string, _args?: readonly string[], _opts?: unknown, cb?: ExecFileCallback) => {
+        cb?.(new Error('scan failed'));
+      },
+    );
+    const { reapClaudeOrphansAtStartup } = await importReaper({
+      platform: 'win32',
+      execFile,
+    });
+
+    const result = await reapClaudeOrphansAtStartup();
+
+    expect(result.scannedTotal).toBe(0);
+    expect(logger.debug).toHaveBeenCalledWith(
+      'failed to scan claude processes (startup)',
+      expect.objectContaining({ error: 'scan failed' }),
+    );
   });
 });

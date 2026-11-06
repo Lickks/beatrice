@@ -24,9 +24,16 @@
  *   - External Claude installs (for example `/usr/local/bin/claude`) do not
  *     contain the xdt-maker marker and are not historical-orphan candidates.
  *   - Scan / kill failures are best-effort and never block app startup or quit.
+ *
+ * Startup vs quit:
+ *   - Quit uses the synchronous reap (`reapClaudeOrphansSync`) because the
+ *     timing trap above makes ordering with the SDK abort load-bearing.
+ *   - Startup only cleans historical orphans and runs after the first window is
+ *     created (`reapClaudeOrphansAtStartup`, async scan): on Windows the scan
+ *     spawns powershell.exe (2-3s cold) and must not delay window creation.
  */
 
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { allUserDataDirNames } from '@cindy/maker-shared/brand-identity';
 import { CURRENT_CINDY_REGION } from '../shared/brandRegion.js';
 import { createLogger } from './logger';
@@ -100,26 +107,18 @@ function parseProcessLine(line: string): ProcessRow | null {
   };
 }
 
-function scanWindowsClaudeProcesses(): ProcessRow[] {
-  // 注意行尾的管道符:没有它,Get-CimInstance 与 ForEach-Object 会被 PowerShell
-  // 当成两条独立语句执行——前者输出格式化表格、后者拿不到管道输入,parse 永远
-  // 得到 0 行,收割器在 Windows 上整体失明(2026-07-14 实锤修复,曾静默失效)。
-  const script = [
-    'Get-CimInstance Win32_Process -Filter "Name=\'claude.exe\'" |',
-    'ForEach-Object {',
-    '  $cmd = ([string]$_.CommandLine) -replace "`r|`n", " "',
-    '  Write-Output ("{0}|{1}|{2}" -f $_.ProcessId, $_.ParentProcessId, $cmd)',
-    '}',
-  ].join('\n');
+// 注意行尾的管道符:没有它,Get-CimInstance 与 ForEach-Object 会被 PowerShell
+// 当成两条独立语句执行——前者输出格式化表格、后者拿不到管道输入,parse 永远
+// 得到 0 行,收割器在 Windows 上整体失明(2026-07-14 实锤修复,曾静默失效)。
+const WINDOWS_CLAUDE_SCAN_SCRIPT = [
+  'Get-CimInstance Win32_Process -Filter "Name=\'claude.exe\'" |',
+  'ForEach-Object {',
+  '  $cmd = ([string]$_.CommandLine) -replace "`r|`n", " "',
+  '  Write-Output ("{0}|{1}|{2}" -f $_.ProcessId, $_.ParentProcessId, $cmd)',
+  '}',
+].join('\n');
 
-  // 冷启动的 powershell.exe 经常超过 1.5s,超时会被上层吞成"扫到 0 个",
-  // 与真实空结果不可区分——放宽到 5s,宁可启动多等一拍也不要静默漏收割。
-  const stdout = execFileSync(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-Command', script],
-    { encoding: 'utf8', timeout: 5000, windowsHide: true },
-  );
-
+function parseWindowsScanOutput(stdout: string): ProcessRow[] {
   const lines = stdout
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -136,6 +135,32 @@ function scanWindowsClaudeProcesses(): ProcessRow[] {
     });
   }
   return rows;
+}
+
+function scanWindowsClaudeProcesses(): ProcessRow[] {
+  // 冷启动的 powershell.exe 经常超过 1.5s,超时会被上层吞成"扫到 0 个",
+  // 与真实空结果不可区分——放宽到 5s,宁可启动多等一拍也不要静默漏收割。
+  const stdout = execFileSync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_CLAUDE_SCAN_SCRIPT],
+    { encoding: 'utf8', timeout: 5000, windowsHide: true },
+  );
+  return parseWindowsScanOutput(stdout);
+}
+
+/** 启动期用的异步版本：同一脚本、同一超时，但不阻塞主进程 / 窗口创建。 */
+function scanWindowsClaudeProcessesAsync(): Promise<ProcessRow[]> {
+  return new Promise<ProcessRow[]>((resolve, reject) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_CLAUDE_SCAN_SCRIPT],
+      { encoding: 'utf8', timeout: 5000, windowsHide: true },
+      (err, stdout) => {
+        if (err) reject(err);
+        else resolve(parseWindowsScanOutput(String(stdout ?? '')));
+      },
+    );
+  });
 }
 
 function isClaudeCommandLine(cmdLine: string): boolean {
@@ -196,6 +221,13 @@ function scanPosixAllProcesses(): ScanResult {
 function scanClaudeProcesses(): ScanResult {
   if (process.platform === 'win32') {
     return { rows: scanWindowsClaudeProcesses(), childrenByParent: new Map() };
+  }
+  return scanPosixAllProcesses();
+}
+
+async function scanClaudeProcessesAsync(): Promise<ScanResult> {
+  if (process.platform === 'win32') {
+    return { rows: await scanWindowsClaudeProcessesAsync(), childrenByParent: new Map() };
   }
   return scanPosixAllProcesses();
 }
@@ -278,6 +310,34 @@ export function killProcessTree(pid: number, childrenByParent: Map<number, numbe
   }
 }
 
+/** 对一次扫描结果做收割与计数（sync / async 两个入口共用）。 */
+function reapFromScan(scan: ScanResult, startMs: number, killSelfSpawned: boolean): ReaperResult {
+  let killedSelfSpawned = 0;
+  let killedHistoricalOrphans = 0;
+
+  for (const proc of scan.rows) {
+    if (proc.pid === process.pid) continue;
+
+    if (killSelfSpawned && proc.ppid === process.pid) {
+      if (killProcessTree(proc.pid, scan.childrenByParent)) killedSelfSpawned += 1;
+      continue;
+    }
+
+    if (hasXdtClaudeMarker(proc.cmdLine) && !isParentAlive(proc.ppid)) {
+      if (killProcessTree(proc.pid, scan.childrenByParent)) killedHistoricalOrphans += 1;
+    }
+  }
+
+  const result = {
+    scannedTotal: scan.rows.length,
+    killedSelfSpawned,
+    killedHistoricalOrphans,
+    durationMs: Date.now() - startMs,
+  };
+  log.info('claude orphan reap completed', result);
+  return result;
+}
+
 /**
  * Synchronously reaps Claude Code process trees owned by this app instance, plus
  * historical same-region bundled Claude processes whose parent has already died.
@@ -294,28 +354,29 @@ export function reapClaudeOrphansSync(): ReaperResult {
     });
   }
 
-  let killedSelfSpawned = 0;
-  let killedHistoricalOrphans = 0;
+  return reapFromScan(scan, start, true);
+}
 
-  for (const proc of scan.rows) {
-    if (proc.pid === process.pid) continue;
+/**
+ * 启动期收割：异步扫描，只清历史孤儿。
+ *
+ * 与退出路径的同步版分开：
+ * - 扫描走 `execFile`，不阻塞主进程——Windows 上冷启动的 powershell.exe 要
+ *   2-3s，原来在模块加载时同步跑，会把窗口创建整体挡在后面；
+ * - 不杀本进程的子进程：异步扫描可能与启动期新起的 agent 并发，那些属于本次
+ *   运行，不是孤儿。退出路径仍由 `reapClaudeOrphansSync` 负责它们。
+ */
+export async function reapClaudeOrphansAtStartup(): Promise<ReaperResult> {
+  const start = Date.now();
+  let scan: ScanResult = { rows: [], childrenByParent: new Map() };
 
-    if (proc.ppid === process.pid) {
-      if (killProcessTree(proc.pid, scan.childrenByParent)) killedSelfSpawned += 1;
-      continue;
-    }
-
-    if (hasXdtClaudeMarker(proc.cmdLine) && !isParentAlive(proc.ppid)) {
-      if (killProcessTree(proc.pid, scan.childrenByParent)) killedHistoricalOrphans += 1;
-    }
+  try {
+    scan = await scanClaudeProcessesAsync();
+  } catch (err) {
+    log.debug('failed to scan claude processes (startup)', {
+      error: err instanceof Error ? err.message : String(err),
+    });
   }
 
-  const result = {
-    scannedTotal: scan.rows.length,
-    killedSelfSpawned,
-    killedHistoricalOrphans,
-    durationMs: Date.now() - start,
-  };
-  log.info('claude orphan reap completed', result);
-  return result;
+  return reapFromScan(scan, start, false);
 }
