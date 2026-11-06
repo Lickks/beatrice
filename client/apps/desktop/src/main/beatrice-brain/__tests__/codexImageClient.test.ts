@@ -31,16 +31,13 @@ function channel(
 describe('Codex standalone Images API', () => {
   it('generates with the image model, without a Responses host or hosted tool', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => response());
-    // 通道接口只声明 aspectRatio；显式 size/quality 经变量传入，走结构类型而不是对象字面量超量检查。
-    const explicit = { ...params, size: '1024x1024', quality: 'low' };
-    const result = await channel(fetch).generateImage(explicit);
+    const result = await channel(fetch).generateImage({ ...params, aspectRatio: '1:1' });
     const [url, init] = fetch.mock.calls[0]!;
     expect(url).toBe('https://chatgpt.com/backend-api/codex/images/generations');
     expect(JSON.parse(String(init?.body))).toEqual({
       model: 'gpt-image-2',
       prompt: params.prompt,
       size: '1024x1024',
-      quality: 'low',
       background: 'opaque',
     });
     expect(init?.headers).toMatchObject({
@@ -92,23 +89,16 @@ describe('Codex standalone Images API', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  it('preserves explicit options and leaves unspecified options omitted', async () => {
+  it('only sends the channel aspect ratio; stray size / quality never reach the request', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => response());
-    const explicit = { ...params, model: 'openai/gpt-image-2.5-sunburst', size: '1760x3824', quality: 'max' };
-    await channel(fetch).generateImage(explicit);
-    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toMatchObject({
-      size: '1760x3824',
-      quality: 'max',
-    });
-    await channel(fetch).generateImage(params);
-    const body = JSON.parse(String(fetch.mock.calls[1]?.[1]?.body));
+    // 通道接口只有 aspectRatio；结构上多带的 size / quality 不进请求
+    const stray = { ...params, size: '1760x3824', quality: 'max' };
+    await channel(fetch).generateImage(stray);
+    const body = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body));
     expect(body).not.toHaveProperty('size');
     expect(body).not.toHaveProperty('quality');
-    const oversized = { ...params, size: '1320x2868' };
-    await expect(channel(fetch).generateImage(oversized)).rejects.toThrow(
-      'divisible by 16',
-    );
-    expect(fetch).toHaveBeenCalledTimes(2);
+    await channel(fetch).generateImage({ ...params, aspectRatio: '2:3' });
+    expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toMatchObject({ size: '1024x1536' });
   });
 
   it('does not dispatch if the selected account changes during preparation', async () => {

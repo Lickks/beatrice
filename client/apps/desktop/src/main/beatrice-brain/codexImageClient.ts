@@ -70,7 +70,8 @@ export function createCodexImageChannel(opts: CreateCodexImageChannelOptions): I
   const doFetch = opts.fetchImplementation ?? fetch;
 
   async function generate(
-    params: ImageParameters & {
+    // 通道只给比例（ImageChannel 接口）；size / quality 没有上游会传，不在这里收
+    params: Pick<ImageParameters, 'aspectRatio'> & {
       model: string;
       prompt: string;
       imagePaths?: string[];
@@ -82,7 +83,7 @@ export function createCodexImageChannel(opts: CreateCodexImageChannelOptions): I
     if (operation === 'edits' && !params.imagePaths?.length) {
       throw new Error('Codex image edit requires at least one reference image');
     }
-    const options = normalizeImageParameters('openai', params.model, params);
+    const options = normalizeImageParameters('openai', params.model, { aspectRatio: params.aspectRatio });
     if (!params.model.startsWith('openai/') || !params.model.slice('openai/'.length).trim()) {
       throw new Error(`Codex 图像通道不支持模型:${params.model}`);
     }
