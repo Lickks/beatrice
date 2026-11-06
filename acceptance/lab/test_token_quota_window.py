@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import pytest
 
 from bridge import ClaudeBridge, CodexBridge, pick_cheap_model
@@ -49,7 +51,10 @@ def _codex_thread_start(node: Node, cwd: str, model: str) -> None:
 
 def _window(node: Node) -> tuple[int | None, int | None, int]:
     status = node.must("quota_status")
-    return status.get("windowStart"), status.get("resetsAt"), int(status.get("used") or 0)
+    start = status.get("windowStart")
+    if isinstance(start, str):
+        start = int(datetime.fromisoformat(start).timestamp())
+    return start, status.get("resetsAt"), int(status.get("used") or 0)
 
 
 @pytest.mark.case("T-22")
