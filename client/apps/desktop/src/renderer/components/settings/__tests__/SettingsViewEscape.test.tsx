@@ -12,6 +12,8 @@ import { SettingsView } from '../SettingsView';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
+  // 设置页带着团队空间那一块的模块，间接加载了 i18n 初始化
+  initReactI18next: { type: '3rdParty', init: () => {} },
 }));
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ mode: 'local', dataOwnerId: null, user: null }),

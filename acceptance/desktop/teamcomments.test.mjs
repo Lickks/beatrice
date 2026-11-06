@@ -197,7 +197,7 @@ test(acc.case('D-244', '提及 chip 可点开员工 / 任务；时间线一次�
   assert.equal((await composer.innerText()).trim(), '', `退格后评论框里还剩：${await composer.innerText()}`);
 
   // 设置·通知：关掉「显示系统通知」→ 刷新仍关，服务端偏好记成 muted
-  await go(page, `#/team/${space.id}/settings?tab=notifications`);
+  await go(page, `#/settings?space=${space.id}&team=notifications`);
   const toggle = page.getByRole('switch', { name: '显示系统通知', exact: true });
   await until(async () => (await toggle.getAttribute('aria-checked')) === 'true' && (await toggle.isEnabled()), '「显示系统通知」开关没就绪');
   await press(toggle);

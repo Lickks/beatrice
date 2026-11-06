@@ -1,10 +1,12 @@
 import { useRef, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Flame, Shield, Smartphone } from 'lucide-react';
+import { Flame, Settings, Shield, Smartphone } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { Avatar } from '@/components/avatar/Avatar';
+import { Tip } from '@/components/ui/tooltip';
+import { useSettingsPath } from '@/features/team/nav';
 import { useAuth } from '@/contexts/AuthContext';
 import { useUpdateStatus } from '@/hooks/useUpdateStatus';
 import { useUpdateBannerDismiss } from '@/hooks/useUpdateBannerDismiss';
@@ -25,6 +27,8 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
   const [mobileDownloadOpen, setMobileDownloadOpen] = useState(false);
   const mobileDownloadButtonRef = useRef<HTMLButtonElement>(null);
   const { t } = useTranslation();
+  // 在团队空间里打开这个空间的设置（设置页下面接上团队空间那一块），其他地方打开应用设置
+  const settingsPath = useSettingsPath();
 
   // 火焰按钮双职责:
   // - 正常情况(无 pending update 或 banner 未 dismiss)→ 弹更新历史 Dialog。
@@ -67,8 +71,8 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
   const remoteAvailable = mode === 'cloud';
 
   const handleClick = () => {
-    if (location.pathname !== '/settings') {
-      navigate('/settings');
+    if (`${location.pathname}${location.search}` !== settingsPath) {
+      navigate(settingsPath);
     }
   };
 
@@ -159,6 +163,7 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
           'flex h-10 items-center rounded-full border border-[var(--sidebar-user-card-border)] bg-[var(--sidebar-user-card-bg)] px-[7px]',
           'transition-colors hover:bg-[var(--sidebar-user-card-bg-hover)]',
           'has-[.flame-btn:hover]:bg-[var(--sidebar-user-card-bg)]',
+          'has-[.settings-btn:hover]:bg-[var(--sidebar-user-card-bg)]',
           'has-[.mobile-download-btn:hover]:bg-[var(--sidebar-user-card-bg)]',
         )}
       >
@@ -213,6 +218,24 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
         </button>
 
         {mobileDownloadEntry}
+
+        {/* 设置入口：整张卡点了也进设置，齿轮让人一眼认出来 */}
+        <Tip text={t('sidebar.user.openSettings')} side="top">
+          <button
+            type="button"
+            onClick={handleClick}
+            aria-label={t('sidebar.user.openSettings')}
+            className={cn(
+              'settings-btn',
+              'mr-1 flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full',
+              'border border-[var(--sidebar-user-card-border)] bg-[var(--sidebar-user-card-bg)]',
+              'text-[var(--sidebar-user-card-text)] transition-colors hover:bg-sidebar-item-hover',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
+            )}
+          >
+            <Settings className="h-3 w-3" aria-hidden="true" />
+          </button>
+        </Tip>
 
         {/* Flame icon button — 默认打开更新历史;banner 被 dismiss 且有 pending
           update 时切换为「唤回 banner」入口,视觉涂黑(fill 实心 + foreground 主色)

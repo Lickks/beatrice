@@ -141,7 +141,7 @@ test(acc.case('D-992', '偏好设置选「悬浮预览」后普通点击是预�
   const space = await createSpace();
   const [a, b] = [await createIssue(space), await createIssue(space)];
   const choose = async (label) => {
-    await go(page, `#/team/${space.id}/settings?tab=preferences`);
+    await go(page, `#/settings?space=${space.id}&team=preferences`);
     const radio = page.getByRole('radio', { name: label, exact: true });
     await press(radio);
     await until(async () => (await radio.getAttribute('aria-checked')) === 'true', `没选上「${label}」`);

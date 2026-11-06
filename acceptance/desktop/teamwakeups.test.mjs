@@ -97,7 +97,7 @@ test(acc.case('D-236', '任务侧栏「唤醒」：新建 1 小时后唤醒、�
   await press(section.getByRole('button', { name: /^历史唤醒 1/ }));
   await until(async () => (await rows.count()) === 1 && (await rows.first().innerText()).includes('已关闭'), '历史里看不到「已关闭」的这条');
 
-  await go(page, `#/team/${space.id}/settings?tab=wakeups`);
+  await go(page, `#/settings?space=${space.id}&team=wakeups`);
   const toggle = page.getByRole('switch', { name: '子任务结束时唤醒负责人', exact: true });
   await until(async () => (await toggle.getAttribute('aria-checked')) === 'true' && (await toggle.isEnabled()), '默认开关没就绪');
   await press(toggle);
@@ -163,7 +163,7 @@ test(acc.case('D-2094', '唤醒、快捷操作里的选人框和任务负责人�
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
 
-  await go(page, `#/team/${space.id}/settings?tab=quick-actions`);
+  await go(page, `#/settings?space=${space.id}&team=quick-actions`);
   await press(page.getByRole('button', { name: '新建快捷操作', exact: true }));
   const qa = page.getByRole('dialog', { name: '新建快捷操作' });
   const target = qa.getByLabel('目标', { exact: true });

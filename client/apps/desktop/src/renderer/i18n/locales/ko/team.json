@@ -32,7 +32,7 @@
     }
   },
   "settings": {
-    "general": "일반",
+    "general": "스페이스 정보",
     "members": "멤버",
     "templates": "팀 템플릿",
     "labels": "레이블",
@@ -40,7 +40,6 @@
     "workflows": "상태 및 워크플로",
     "quick-actions": "빠른 작업",
     "wakeups": "웨이크업",
-    "profile": "프로필",
     "notifications": "알림",
     "code": "코드",
     "mcp": "MCP 서버",

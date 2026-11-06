@@ -1,5 +1,5 @@
 // Team 列宽：D-2026 收件箱与对话的列表栏共用一个宽度，拖一处两处都变，双击还原 320；
-// D-2027 团队设置的二级菜单跟主导航同宽，拖主导航时它跟着变。
+// D-2027 设置页左栏和 Team 主导航同宽（两边共用一份侧栏宽度）。
 // 团队空间经控制面 /team/v1 对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -97,23 +97,18 @@ test(acc.case('D-2026', '收件箱与对话的列表栏共用一个宽度：拖�
   assert.equal(await styleWidth('inbox-list-pane'), '320px', '双击还原后收件箱没跟着回到 320');
 });
 
-test(acc.case('D-2027', '团队设置的二级菜单跟主导航同宽，拖主导航时它跟着变'), async () => {
+test(acc.case('D-2027', '设置页左栏和 Team 主导航同宽：在 Team 里把导航拖宽后点账号卡的齿轮进设置，设置左栏也是这个宽度'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   await go(page, '#/cc-agent');
   if ((await sidebarToggle().getAttribute('aria-expanded')) === 'false') await press(sidebarToggle());
   await switcher().waitFor();
-  await go(page, `#/team/${space.id}/settings`);
+  await go(page, `#/team/${space.id}/inbox`);
   await teamNav().waitFor();
-
-  const settingsNav = page.getByRole('navigation', { name: '设置', exact: true });
-  await settingsNav.waitFor();
   const widthOf = async (locator) => (await locator.boundingBox()).width;
   const navBefore = await widthOf(teamNav());
-  const menuBefore = await widthOf(settingsNav);
-  assert.ok(Math.abs(navBefore - menuBefore) <= 2, `进设置时二级菜单（${menuBefore}）和主导航（${navBefore}）不同宽`);
 
-  // 拖主导航右缘 60px，设置菜单跟着变宽
+  // 拖主导航右缘 60px
   const navBox = await teamNav().boundingBox();
   const handle = { x: navBox.x + navBox.width - 2, y: navBox.y + navBox.height / 2 };
   await page.mouse.move(handle.x, handle.y);
@@ -121,11 +116,22 @@ test(acc.case('D-2027', '团队设置的二级菜单跟主导航同宽，拖主�
   await page.mouse.move(handle.x + 60, handle.y, { steps: 6 });
   await page.mouse.up();
   const navAfter = await widthOf(teamNav());
-  const menuAfter = await widthOf(settingsNav);
   assert.ok(navAfter > navBefore + 40, `主导航没拖宽：${navBefore} → ${navAfter}`);
-  assert.ok(Math.abs(navAfter - menuAfter) <= 2, `拖动后二级菜单（${menuAfter}）没跟上主导航（${navAfter}）`);
 
-  // 还原主导航宽度，别把存档留在拖宽后的值
-  await page.mouse.dblclick(handle.x + 60, handle.y);
-  await page.waitForFunction(() => localStorage.getItem('sidebar-width') === '260');
+  try {
+    // 点账号卡上的齿轮进设置：设置左栏和刚拖宽的主导航一样宽
+    await press(page.getByRole('button', { name: '设置', exact: true }));
+    const settingsMenu = page.getByRole('complementary', { name: '设置', exact: true });
+    await settingsMenu.waitFor();
+    const menu = await widthOf(settingsMenu);
+    assert.ok(Math.abs(navAfter - menu) <= 2, `设置左栏（${menu}）和主导航（${navAfter}）不同宽`);
+    await press(page.getByRole('button', { name: '返回', exact: true }));
+    await teamNav().waitFor();
+  } finally {
+    // 还原主导航宽度，别把存档留在拖宽后的值
+    await go(page, `#/team/${space.id}/inbox`);
+    const box = await teamNav().boundingBox();
+    await page.mouse.dblclick(box.x + box.width - 2, box.y + box.height / 2);
+    await page.waitForFunction(() => localStorage.getItem('sidebar-width') === '260');
+  }
 });

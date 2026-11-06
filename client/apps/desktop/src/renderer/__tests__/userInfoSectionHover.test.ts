@@ -85,7 +85,7 @@ describe('UserInfoSection — version label', () => {
 describe('UserInfoSection — Canary avatar badge', () => {
   it('shows only the shield decoration when isCanary is true', () => {
     expect(source).toContain(
-      "import { Flame, Shield, Smartphone } from 'lucide-react';",
+      "import { Flame, Settings, Shield, Smartphone } from 'lucide-react';",
     );
     expect(source).toContain('const { user, mode, isCanary } = useAuth();');
     expect(source).toContain('{isCanary && (');
@@ -117,7 +117,7 @@ describe('UserInfoSection — 未登录态头像兜底', () => {
 describe('UserInfoSection — mobile download entry', () => {
   it('uses the local Lucide Smartphone icon in a matching 22x22 capsule action', () => {
     expect(source).toContain(
-      "import { Flame, Shield, Smartphone } from 'lucide-react';",
+      "import { Flame, Settings, Shield, Smartphone } from 'lucide-react';",
     );
     expect(source).toMatch(/'mobile-download-btn',\s*\n\s*'flex h-\[22px\] w-\[22px\]/);
     expect(source).toContain("!isCollapsed && 'mr-1'");
@@ -173,7 +173,7 @@ describe('UserInfoSection — inner main button no longer owns hover background'
     expect(source).toContain('onClick={handleClick}');
     expect(source).toContain('role="link"');
     expect(source).toContain("aria-label={t('sidebar.user.settingsLink', { name: displayName })}");
-    expect(locale.sidebar.user.settingsLink).toBe('应用设置，当前用户：{{name}}');
+    expect(locale.sidebar.user.settingsLink).toBe('设置，当前用户：{{name}}');
   });
 });
 

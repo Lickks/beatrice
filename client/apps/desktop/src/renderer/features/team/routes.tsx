@@ -3,13 +3,14 @@
  * 页面文件都在 `pages/`，各项只改自己的页面文件。
  */
 import { useEffect } from 'react';
-import { Navigate, useNavigate, type RouteObject } from 'react-router-dom';
+import { Navigate, useNavigate, useSearchParams, type RouteObject } from 'react-router-dom';
 
 import { RouteErrorFallback } from '@/components/error/RouteErrorFallback';
 import { useAuth } from '@/contexts/AuthContext';
 import { isTeamIssueWindow } from '@/lib/secondaryWindow';
 
 import { loadMode, modeHomePath, resolveModePath } from './modeStore';
+import { teamSettingsPath, useTeamSpaceId } from './nav';
 import { ONBOARDING_PATH } from './onboarding/onboardingCommon';
 import { TeamOnboarding } from './onboarding/TeamOnboarding';
 import { AutopilotDetailPage } from './pages/AutopilotDetailPage';
@@ -26,7 +27,6 @@ import { MemberDetailPage } from './pages/MemberDetailPage';
 import { MyIssuesPage } from './pages/MyIssuesPage';
 import { ProjectDetailPage } from './pages/ProjectDetailPage';
 import { ProjectsPage } from './pages/ProjectsPage';
-import { SettingsPage } from './pages/SettingsPage';
 import { SkillDetailPage } from './pages/SkillDetailPage';
 import { SkillsPage } from './pages/SkillsPage';
 import { SquadDetailPage } from './pages/SquadDetailPage';
@@ -34,6 +34,18 @@ import { SquadsPage } from './pages/SquadsPage';
 import { UsagePage } from './pages/UsagePage';
 import { TeamIssueWindowLayout } from './TeamIssueWindowLayout';
 import { TeamLayout } from './TeamLayout';
+
+/**
+ * 团队空间设置挪进了设置页：上次停在旧设置页的人重开桌面时（modeStore 记的路由）转到新地址。
+ * 旧的「个人资料」分区并进了应用设置「通用」。
+ */
+function OldSettingsRedirect() {
+  const spaceId = useTeamSpaceId();
+  const [params] = useSearchParams();
+  const { tab, ...extra } = Object.fromEntries(params);
+  const to = tab === 'profile' ? '/settings' : teamSettingsPath(spaceId, tab, extra);
+  return <Navigate to={to} replace />;
+}
 
 export const teamRoute: RouteObject = {
   path: 'team/:spaceId',
@@ -65,7 +77,7 @@ export const teamRoute: RouteObject = {
         { path: 'skills/:skillId', element: <SkillDetailPage /> },
         { path: 'members/:userId', element: <MemberDetailPage /> },
         { path: 'usage', element: <UsagePage /> },
-        { path: 'settings', element: <SettingsPage /> },
+        { path: 'settings', element: <OldSettingsRedirect /> },
         // 不认识的页面（版本切换后恢复了新版本才有的页面）回收件箱，不整页崩
         { path: '*', element: <Navigate to="inbox" replace /> },
       ],

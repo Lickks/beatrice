@@ -42,7 +42,7 @@ test(acc.case('D-238', '设置·代码：合并后状态与自动关联开关；
   cleanups.push(() => api('DELETE', `/team/v1/spaces/${space.id}`, { token }));
 
   const openCode = async () => {
-    await go(page, `#/team/${space.id}/settings?tab=code`);
+    await go(page, `#/settings?space=${space.id}&team=code`);
     await page.getByRole('heading', { name: '代码托管', exact: true }).waitFor();
   };
   await openCode();
@@ -80,7 +80,7 @@ test(acc.case('D-390', '设置·代码：GitLab 连不上时在实例地址下�
   const space = await api('POST', '/team/v1/spaces', { token, body: { name, slug: name } });
   cleanups.push(() => api('DELETE', `/team/v1/spaces/${space.id}`, { token }));
 
-  await go(page, `#/team/${space.id}/settings?tab=code`);
+  await go(page, `#/settings?space=${space.id}&team=code`);
   await page.getByRole('heading', { name: '代码托管', exact: true }).waitFor();
   await seen(page.getByText('未连接 GitLab，连上后生效', { exact: true }), '没连 GitLab 时「自动关联 MR」旁没有提示');
   const url = page.getByLabel('实例地址', { exact: true });
@@ -106,7 +106,7 @@ test(acc.case('D-1060', '设置·代码：「MR 侧栏」「Co-authored-by」缺
   const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token, body: { title: 'acc-sidebar' } });
 
   const openCode = async () => {
-    await go(page, `#/team/${space.id}/settings?tab=code`);
+    await go(page, `#/settings?space=${space.id}&team=code`);
     await page.getByRole('heading', { name: '代码托管', exact: true }).waitFor();
   };
   await openCode();

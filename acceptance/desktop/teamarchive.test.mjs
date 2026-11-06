@@ -1,5 +1,5 @@
 // Team · 任务归档（ADR-0026 第 9 条）：D-2116 详情「…」菜单归档、列表隐藏、「含已归档」筛选、灰条取消归档；
-// D-2117 空间设置·通用的「自动归档已结束的任务」。团队空间和任务经控制面 /team/v1 对外接口准备，收尾经接口删空间。
+// D-2117 团队空间设置·空间信息的「自动归档已结束的任务」。团队空间和任务经控制面 /team/v1 对外接口准备，收尾经接口删空间。
 import assert from 'node:assert/strict';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
 
@@ -89,9 +89,9 @@ test(acc.case('D-2116', '已完成的任务在详情「…」里归档：标题�
   await until(async () => !(await api('GET', `/team/v1/issues/${done.id}`)).archived_at, '取消归档没写到服务端');
 });
 
-test(acc.case('D-2117', '空间设置·通用「自动归档已结束的任务」：默认「关闭」，选「30 天后」存进空间设置，选回「关闭」清掉'), async () => {
+test(acc.case('D-2117', '团队空间设置·空间信息「自动归档已结束的任务」：默认「关闭」，选「30 天后」存进空间设置，选回「关闭」清掉'), async () => {
   const space = await newSpace();
-  await go(page, `#/team/${space.id}/settings?tab=general`);
+  await go(page, `#/settings?space=${space.id}&team=general`);
   const select = page.getByRole('combobox', { name: '自动归档已结束的任务', exact: true });
   await select.waitFor();
   assert.match(await select.innerText(), /关闭/);

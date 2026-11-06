@@ -26,11 +26,13 @@ describe('MenuButton — settings menu item (#1881)', () => {
     expect(source).toContain("t('titleBar.menuItems.settings')");
   });
 
-  it('navigates to /settings with the open-settings same-path guard (pathname + search)', () => {
+  it('navigates to the settings entry with the open-settings same-path guard (pathname + search)', () => {
     // 与 MainLayout 'open-settings' 相同判定(currentPathRef = pathname + search):
     // 已在设置默认页不重复导航;在 /settings?tab=xxx 子页回到设置默认页。
+    // 去处和左下角账号卡同一个(useSettingsPath):团队空间里是这个空间的设置,其他地方是应用设置。
+    expect(source).toContain('const settingsPath = useSettingsPath();');
     expect(source).toMatch(
-      /if \(`\$\{location\.pathname\}\$\{location\.search\}` !== '\/settings'\) \{\s*\n\s*navigate\('\/settings'\);/,
+      /if \(`\$\{location\.pathname\}\$\{location\.search\}` !== settingsPath\) \{\s*\n\s*navigate\(settingsPath\);/,
     );
     expect(source).toContain("import { useLocation, useNavigate } from 'react-router-dom';");
   });

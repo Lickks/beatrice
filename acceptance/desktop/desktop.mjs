@@ -169,24 +169,30 @@ export async function onLoginPage(page) {
     .catch(() => false);
 }
 
-/** 点侧栏底部头像卡打开设置页。头像是开关而不是纯链接——已经开着时再点一下会关掉，
- * 所以点完要确认「退出登录」按钮真的出现了，没出现就再点一次（最多 3 次）。 */
+/** 点侧栏底部头像卡打开设置页，停在「通用」。头像是开关而不是纯链接——已经开着时再点一下会关掉，
+ * 所以点完要确认「退出登录」按钮真的出现了，没出现就再点一次（最多 3 次）。
+ * 上次停在团队空间时，点头像打开的是这个空间的设置（选中团队空间的分区），要再点一下左栏的「通用」。 */
 export async function openProfileSettings(page) {
   await go(page, '#/');
-  const avatar = page.getByRole('link', { name: /^应用设置，当前用户：/ }).first();
-  await avatar.waitFor({ state: 'visible', timeout: 15_000 });
+  const avatar = page.getByRole('link', { name: /^设置，当前用户：/ }).first();
+  const general = page.locator('#settings-tab-general');
   for (let i = 0; i < 3; i += 1) {
     if (await page.getByRole('button', { name: '退出登录' }).first().isVisible().catch(() => false)) return;
-    await avatar.click();
+    if (await general.isVisible().catch(() => false)) {
+      await general.click();
+    } else {
+      await avatar.waitFor({ state: 'visible', timeout: 15_000 });
+      await avatar.click();
+    }
     await page.waitForTimeout(600);
   }
 }
 
-/** 当前登录的是不是公用测试账号：侧栏头像的 aria-label 是「应用设置，当前用户：<显示名>」。
+/** 当前登录的是不是公用测试账号：侧栏头像的 aria-label 是「设置，当前用户：<显示名>」。
  * 上一轮用例中途失败时可能停在临时账号上（D-01/D-02），这时后面所有用例都会跑在错的账号上。 */
 async function ensureTestAccount(page) {
   if (await onLoginPage(page)) return ensureLoggedIn(page);
-  const label = await page.getByRole('link', { name: /^应用设置，当前用户：/ }).first()
+  const label = await page.getByRole('link', { name: /^设置，当前用户：/ }).first()
     .getAttribute('aria-label', { timeout: 10_000 }).catch(() => null);
   if (!label || label.endsWith(USER === 'marcus' ? 'Marcus' : USER)) return;
   await openProfileSettings(page);

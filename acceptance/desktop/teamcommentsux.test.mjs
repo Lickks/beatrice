@@ -186,7 +186,7 @@ test(acc.case('D-782', '设置·评论关掉「评论栏固定在底部」→ �
       return r.top >= 0 && r.bottom <= window.innerHeight + 1;
     });
   const toggle = async (on) => {
-    await go(page, `#/team/${space.id}/settings?tab=comments`);
+    await go(page, `#/settings?space=${space.id}&team=comments`);
     const sw = page.getByRole('switch', { name: '评论栏固定在底部', exact: true });
     await sw.waitFor();
     if ((await sw.getAttribute('aria-checked')) !== String(on)) await press(sw);
@@ -220,7 +220,7 @@ test(acc.case('D-783', '设置·评论把「回复正在运行的数字员工时
     description: '先运行 `sleep 60`，再运行 `sleep 60`，结束后回复 OK。',
   });
   try {
-    await go(page, `#/team/${space.id}/settings?tab=comments`);
+    await go(page, `#/settings?space=${space.id}&team=comments`);
     await press(page.getByRole('combobox', { name: '回复正在运行的数字员工时', exact: true }));
     await press(page.getByRole('option', { name: '这一轮结束后开始', exact: true }));
     await page.getByRole('combobox', { name: '回复正在运行的数字员工时', exact: true }).getByText('这一轮结束后开始').waitFor();

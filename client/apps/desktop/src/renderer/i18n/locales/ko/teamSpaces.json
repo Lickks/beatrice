@@ -74,7 +74,7 @@
     "deleteConfirmTitle": "이 팀 스페이스를 삭제할까요?",
     "deleteConfirmDesc": "\"{{name}}\"의 모든 내용이 모든 멤버에게서 영구 삭제됩니다.",
     "deleteTypeLabel": "확인하려면 \"{{name}}\"을(를) 입력하세요",
-    "details": "스페이스 정보",
+    "details": "기본 정보",
     "copySlug": "URL 복사",
     "slugCopied": "URL을 복사했습니다",
     "copyFailed": "복사하지 못했습니다",
@@ -208,18 +208,6 @@
     "deleted": "속성을 삭제했습니다",
     "deleteConfirmTitle": "속성을 삭제할까요?",
     "deleteConfirmDesc": "\"{{name}}\"이(가) 영구 삭제되어 이슈 상세, 필터, 열 설정에 더 이상 표시되지 않습니다. 되돌릴 수 없습니다."
-  },
-  "profile": {
-    "about": "내 소개",
-    "aboutHint": "내가 소유한 디지털 직원이 실행할 때마다 전달됩니다.",
-    "aboutPlaceholder": "예: Go와 Postgres를 쓰는 백엔드 엔지니어. 간결한 PR과 변경사항에 맞춘 테스트를 선호합니다.",
-    "tooLong": "프로필이 너무 깁니다(최대 {{max}}자, 현재 {{count}}자).",
-    "timezone": "시간대",
-    "timezoneSystem": "시스템 따름({{city}})",
-    "failed": "저장하지 못했습니다. 다시 시도하세요.",
-    "identity": "이름과 아바타",
-    "changeAvatar": "클릭하여 아바타 변경",
-    "section": "프로필"
   },
   "member": {
     "breadcrumb": "멤버",

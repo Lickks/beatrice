@@ -19,16 +19,29 @@ import type { SettingsTab } from '@/lib/tabLabels';
 import {
   buildSettingsSearchDocuments,
   searchSettings,
-  type SettingsSearchDocument,
 } from './settingsSearchCatalog';
+
+/** 应用设置之外一起搜的条目（设置页里团队空间那一块）；排在应用设置的结果后面 */
+export interface ExtraSettingsSearch {
+  search: (query: string) => { id: string; title: string; meta: string }[];
+  onSelect: (id: string) => void;
+}
 
 interface SettingsSearchBoxProps {
   visibleTabIds: readonly SettingsTab[];
   searchContext?: SettingsSearchContext;
   onSelect?: (result: { tab: SettingsTab; sectionId: string }) => void;
+  extra?: ExtraSettingsSearch;
 }
 
-export function SettingsSearchBox({ visibleTabIds, searchContext, onSelect }: SettingsSearchBoxProps) {
+interface SearchRow {
+  id: string;
+  title: string;
+  meta: string;
+  pick: () => void;
+}
+
+export function SettingsSearchBox({ visibleTabIds, searchContext, onSelect, extra }: SettingsSearchBoxProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -46,7 +59,23 @@ export function SettingsSearchBox({ visibleTabIds, searchContext, onSelect }: Se
     () => buildSettingsSearchDocuments(t, visibleTabIds, searchContext),
     [t, visibleTabIds, searchContext],
   );
-  const results = useMemo(() => searchSettings(documents, query), [documents, query]);
+  const results = useMemo<SearchRow[]>(
+    () => [
+      ...searchSettings(documents, query).map((result) => ({
+        id: result.entry.id,
+        title: result.title,
+        meta: result.entry.id === result.entry.tab ? result.category : `${result.category} · ${result.section}`,
+        pick: () => onSelect?.({ tab: result.entry.tab, sectionId: result.entry.id }),
+      })),
+      ...(extra && query.trim() ? extra.search(query) : []).map((row) => ({
+        id: `extra-${row.id}`,
+        title: row.title,
+        meta: row.meta,
+        pick: () => extra!.onSelect(row.id),
+      })),
+    ],
+    [documents, query, onSelect, extra],
+  );
   const hasQuery = query.trim().length > 0;
   const activeResult = results[activeIndex];
 
@@ -56,12 +85,12 @@ export function SettingsSearchBox({ visibleTabIds, searchContext, onSelect }: Se
 
   useEffect(() => {
     if (!activeResult) return;
-    const element = document.getElementById(`settings-search-result-${activeResult.entry.id}`);
+    const element = document.getElementById(`settings-search-result-${activeResult.id}`);
     element?.scrollIntoView?.({ block: 'nearest' });
   }, [activeResult]);
 
-  const selectResult = (result: SettingsSearchDocument) => {
-    onSelect?.({ tab: result.entry.tab, sectionId: result.entry.id });
+  const selectResult = (result: SearchRow) => {
+    result.pick();
     setQuery('');
     setActiveIndex(0);
   };
@@ -89,7 +118,7 @@ export function SettingsSearchBox({ visibleTabIds, searchContext, onSelect }: Se
           aria-expanded={hasQuery}
           aria-controls={hasQuery ? 'settings-search-results' : undefined}
           aria-autocomplete="list"
-          aria-activedescendant={activeResult ? 'settings-search-result-' + activeResult.entry.id : undefined}
+          aria-activedescendant={activeResult ? 'settings-search-result-' + activeResult.id : undefined}
           inputClassName="pl-9 pr-9"
           onKeyDown={(event) => {
             if (!hasQuery) return;
@@ -143,8 +172,8 @@ export function SettingsSearchBox({ visibleTabIds, searchContext, onSelect }: Se
           {results.length > 0 ? (
             results.map((result, index) => (
               <button
-                key={result.entry.id}
-                id={'settings-search-result-' + result.entry.id}
+                key={result.id}
+                id={'settings-search-result-' + result.id}
                 type="button"
                 role="option"
                 aria-selected={index === activeIndex}
@@ -160,9 +189,7 @@ export function SettingsSearchBox({ visibleTabIds, searchContext, onSelect }: Se
               >
                 {withMenuLabels(<span className="w-full truncate">{result.title}</span>)}
                 <span className="w-full truncate text-12 font-normal leading-[1.33] text-[var(--cmd-palette-item-meta)]">
-                  {result.entry.id === result.entry.tab
-                    ? result.category
-                    : `${result.category} · ${result.section}`}
+                  {result.meta}
                 </span>
               </button>
             ))

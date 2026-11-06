@@ -1,9 +1,9 @@
-// Team · 团队空间与成员：D-204 新建团队空间后切进去；D-205 设置·成员；D-206 设置·通用改名称和任务前缀；
-// D-289 中文名称自动转拼音生成 URL、转不了的字符提示手动确认；D-369 设置·标签；D-1545 标签使用数、删除确认写影响数量、取色器；D-370 设置·属性；D-464 设置·属性删除；D-371 设置导航分组（个人在最上、组头带头像名字）、900 宽仍竖排；
-// D-379 通用页圆形图标与改完自动存；D-380 窄于 768 时导航是分组下拉；D-389 900 宽直接打开后面的分区时它在竖排导航里露出并高亮。
+// Team · 团队空间与成员：D-204 新建团队空间后切进去；D-205 设置·成员；D-206 设置·空间信息改名称和任务前缀；
+// D-289 中文名称自动转拼音生成 URL、转不了的字符提示手动确认；D-369 设置·标签；D-1545 标签使用数、删除确认写影响数量、取色器；D-370 设置·属性；D-464 设置·属性删除；D-371 从团队空间进设置时左栏下面接着这个空间一块；
+// D-379 空间信息页圆形图标与改完自动存；D-380 窄窗口时团队空间设置仍在左栏竖排；D-389 900 宽直接打开后面的分区时它在左栏露出并高亮。
 // 临时号、任务经控制面对外接口准备，团队空间收尾经接口删掉。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, pickOption, press, seen, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -71,14 +71,16 @@ async function until(pred, label, timeoutMs = 10_000) {
   assert.fail(label);
 }
 
-/** 窄屏设置下拉的四个分组（D-380） */
-const GROUPS = ['团队空间', '任务与工作流', '个人', '连接'];
-/** 宽屏设置左栏的四个分组，自上而下（D-371）：个人在最上，照 Multica */
-const NAV_GROUPS = ['个人', '团队空间', '任务与工作流', '连接'];
+/** 设置页里团队空间那一块的小组，自上而下（D-371）；第一组「空间信息 / 成员 / 团队模板」直接挂在组头下面 */
+const TEAM_GROUPS = ['任务与工作流', '个人', '连接'];
+/** 设置页左栏里团队空间那一块 */
+const teamBlock = () => page.getByRole('group', { name: '团队空间', exact: true });
+/** 设置页左栏整列（应用设置 + 团队空间） */
+const settingsColumn = () => page.getByRole('complementary', { name: '设置', exact: true });
 
-/** 进团队空间的某个设置分区（设置页按 ?tab= 切换）。 */
+/** 进团队空间的某个设置分区（设置页 ?space= 是哪个空间、?team= 是哪个分区）。 */
 async function openSettings(space, tab) {
-  await go(page, `#/team/${space.id}/settings?tab=${tab}`);
+  await go(page, `#/settings?space=${space.id}&team=${tab}`);
   await page.getByRole('heading', { name: '设置', exact: true }).waitFor();
 }
 
@@ -162,7 +164,7 @@ test(acc.case('D-205', '设置·成员：搜索添加、改角色、移除；唯
   assert.ok(!spaces.some((s) => s.id === space.id), '被移除的人还能看到这个团队空间');
 });
 
-test(acc.case('D-206', '设置·通用改名称、在弹窗里确认改任务前缀：切换器显示新名称，任务编号换成新前缀'), async () => {
+test(acc.case('D-206', '设置·空间信息改名称、在弹窗里确认改任务前缀：切换器显示新名称，任务编号换成新前缀'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token: me.token, body: { title: 'acc-前缀' } });
@@ -293,57 +295,42 @@ test(acc.case('D-370', '设置·属性：新建单选属性，归档后默认不
   await until(async () => Boolean((await props()).find((p) => p.name === 'acc-环境')?.archived_at), '服务端没有归档');
 });
 
-test(acc.case('D-371', '设置导航按组分（个人在最上、组头带头像和名字）、带「危险区」；900 宽视口时仍是左侧竖排导航带分组小标题'), async () => {
+test(acc.case('D-371', '从团队空间进设置：左栏上面是「应用」一组，下面是这个团队空间一块（组头是空间头像和名字，分「任务与工作流」「个人」「连接」小组）；空间信息页有「基本信息」卡片和「危险区」'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
-  const nav = page.getByRole('navigation', { name: '设置', exact: true });
-  const groupLabels = () => nav.getByRole('group').evaluateAll((gs) => gs.map((g) => g.getAttribute('aria-label')));
+  const block = teamBlock();
+  const appGroup = page.getByRole('tablist', { name: '应用', exact: true });
   await withViewport(1400, 900, async () => {
     await openSettings(space, 'general');
-    for (const group of NAV_GROUPS) {
-      await seen(nav.getByRole('group', { name: group, exact: true }), `宽视口导航没有「${group}」分组`);
-    }
-    assert.deepEqual(await groupLabels(), NAV_GROUPS, '宽视口导航的分组顺序不是 个人 → 团队空间 → 任务与工作流 → 连接');
-    const personalHead = nav.getByRole('group', { name: '个人', exact: true }).locator('> div').first();
-    const personalText = (await personalHead.innerText()).replace('个人', '').trim();
-    assert.ok(personalText.length > 0, '「个人」组头除了组名外没有我的名字');
-    assert.ok((await personalHead.locator('img, [data-avatar], svg').count()) > 0, '「个人」组头没有头像');
-    await seen(nav.getByRole('group', { name: '团队空间', exact: true }).getByText(space.name, { exact: true }), '「团队空间」组头没有空间名');
-    await seen(page.getByRole('region', { name: '空间信息', exact: true }), '「通用」没有「空间信息」卡片');
-    await seen(page.getByRole('region', { name: '危险区', exact: true }), '「通用」没有单独的「危险区」');
-  });
-  await withViewport(900, 800, async () => {
-    for (const group of NAV_GROUPS) {
-      await seen(nav.getByRole('group', { name: group, exact: true }), `900 宽视口导航没有「${group}」分组小标题`);
-    }
-    // 视口刚缩窄时左侧栏还在收起动画里，整块往左移；等三项位置停稳再量
-    let boxes = [];
-    for (const deadline = Date.now() + 5000; ;) {
-      boxes = [];
-      for (const name of ['通用', '成员', '代码']) boxes.push(await nav.getByRole('button', { name, exact: true }).boundingBox());
-      if (boxes.every((b) => b && Math.abs(b.x - boxes[0].x) < 2) || Date.now() > deadline) break;
-      await page.waitForTimeout(200);
-    }
-    assert.ok(boxes.every((b) => b && Math.abs(b.x - boxes[0].x) < 2), `900 宽视口导航不是竖排（左缘不齐）：${boxes.map((b) => b?.x).join(', ')}`);
-    assert.ok(boxes[0].y < boxes[1].y && boxes[1].y < boxes[2].y, `900 宽视口导航不是自上而下竖排：${boxes.map((b) => b?.y).join(', ')}`);
-    await press(nav.getByRole('button', { name: '成员', exact: true }));
-    await seen(page.getByRole('heading', { name: '成员', exact: true }), '点「成员」后内容区大标题不是「成员」');
+    await seen(appGroup, '左栏没有「应用」一组');
+    await seen(block.getByText(space.name, { exact: true }), '团队空间那一块的组头没有空间名');
+    assert.ok((await block.locator('[data-avatar="space"]').count()) > 0, '团队空间那一块的组头没有空间头像');
+    for (const name of ['空间信息', '成员', '团队模板']) await seen(block.getByRole('button', { name, exact: true }), `团队空间那一块没有「${name}」`);
+    const groupLabels = await block.getByRole('group').evaluateAll((gs) => gs.map((g) => g.getAttribute('aria-label')));
+    assert.deepEqual(groupLabels, TEAM_GROUPS, '团队空间那一块的小组不是 任务与工作流 → 个人 → 连接');
+    const [appBox, teamBox] = await Promise.all([appGroup.boundingBox(), block.boundingBox()]);
+    assert.ok(appBox.y + appBox.height <= teamBox.y + 1, '团队空间那一块不在应用设置下面');
+    assert.equal(await block.locator('[aria-current="page"]').textContent(), '空间信息', '选中的不是「空间信息」');
+    await seen(page.getByRole('heading', { level: 2, name: '空间信息', exact: true }), '右侧大标题不是「空间信息」');
+    await seen(page.getByRole('region', { name: '基本信息', exact: true }), '「空间信息」页没有「基本信息」卡片');
+    await seen(page.getByRole('region', { name: '危险区', exact: true }), '「空间信息」页没有单独的「危险区」');
   });
 });
 
-test(acc.case('D-379', '设置·通用：改完自动存，没有「保存」按钮：点图标选表情就存；描述、名称离开输入框就存；名称清空会恢复'), async () => {
+
+test(acc.case('D-379', '设置·空间信息：改完自动存，没有「保存」按钮：点图标选表情就存；描述、名称离开输入框就存；名称清空会恢复'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const remote = () => api('GET', `/team/v1/spaces/${space.id}`, { token: me.token });
   await openSettings(space, 'general');
   await seen(page.getByText(/不会发给数字员工/), '「描述」下面没有说明它显示在哪');
-  assert.equal(await page.getByRole('button', { name: '保存', exact: true }).count(), 0, '通用页还留着「保存」按钮');
+  assert.equal(await page.getByRole('button', { name: '保存', exact: true }).count(), 0, '空间信息页还留着「保存」按钮');
 
   await press(page.getByRole('button', { name: '更换头像', exact: true }));
   await press(page.locator('[data-avatar-popover]').getByRole('button', { name: '🚀', exact: true }));
   await until(async () => (await remote()).icon === '🚀', '选的图标没有自动保存到服务端');
 
-  const nav = page.getByRole('navigation', { name: '设置', exact: true });
+  const nav = teamBlock();
   const desc = page.getByLabel('描述', { exact: true });
   await desc.fill('acc-自动存的描述');
   await press(nav.getByRole('button', { name: '成员', exact: true }));
@@ -351,7 +338,7 @@ test(acc.case('D-379', '设置·通用：改完自动存，没有「保存」按
   assert.equal(await page.getByRole('alertdialog').count(), 0, '切页签时还弹出了「未保存」提示');
   await until(async () => (await remote()).description === 'acc-自动存的描述', '离开输入框后描述没有自动保存到服务端');
 
-  await press(nav.getByRole('button', { name: '通用', exact: true }));
+  await press(nav.getByRole('button', { name: '空间信息', exact: true }));
   const name = page.getByLabel('名称', { exact: true });
   const original = await name.inputValue();
   await name.fill('');
@@ -366,7 +353,7 @@ const TINY_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADU
 /** 圆角 / 边长：圆角方形约 0.22，圆是 0.5 */
 const radiusRatio = (locator) => locator.evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius) / el.getBoundingClientRect().width);
 
-test(acc.case('D-1988', '设置·通用：空间图标能上传图片，裁剪后自动存；左上角切换器里空间头像换成这张图，是圆角方形'), async () => {
+test(acc.case('D-1988', '设置·空间信息：空间图标能上传图片，裁剪后自动存；左上角切换器里空间头像换成这张图，是圆角方形'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const remote = () => api('GET', `/team/v1/spaces/${space.id}`, { token: me.token });
@@ -390,43 +377,39 @@ test(acc.case('D-1988', '设置·通用：空间图标能上传图片，裁剪�
   assert.ok(ratio > 0.15 && ratio < 0.3, `切换器里的空间头像不是圆角方形：圆角 / 边长 = ${ratio}`);
 });
 
-test(acc.case('D-380', '窄于 768 的设置页：导航换成按分组排的下拉，选一项就切过去'), async () => {
+test(acc.case('D-380', '窄窗口（700 宽）的设置页：团队空间那一块仍在左栏竖排，点一项就切过去'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   await withViewport(700, 800, async () => {
     await openSettings(space, 'general');
-    const picker = page.getByRole('combobox', { name: '设置', exact: true });
-    await picker.waitFor();
-    assert.equal(await page.getByRole('navigation', { name: '设置', exact: true }).count(), 0, '窄于 768 时还留着竖排导航');
-    assert.equal(await picker.getAttribute('data-value'), 'general', '下拉的选中值不是当前分区「通用」');
-    await press(picker);
-    const groupNames = await page.getByRole('listbox').getByRole('group').evaluateAll((gs) => gs.map((g) => document.getElementById(g.getAttribute('aria-labelledby') ?? '')?.textContent ?? ''));
-    assert.deepEqual(groupNames, GROUPS, '下拉没有按四个分组排');
-    await page.keyboard.press('Escape');
-    await pickOption(picker, { label: '代码' });
-    await seen(page.getByRole('heading', { name: '代码', exact: true }), '下拉选「代码」后内容区大标题不是「代码」');
-    await until(async () => (await picker.getAttribute('data-value')) === 'code', '切到「代码」后下拉的选中值没跟着变');
+    const code = teamBlock().getByRole('button', { name: '代码', exact: true });
+    await code.scrollIntoViewIfNeeded();
+    await press(code);
+    await seen(page.getByRole('heading', { level: 2, name: '代码', exact: true }), '点「代码」后内容区大标题不是「代码」');
+    await until(async () => (await hash()).includes('team=code'), '点「代码」后地址没切到 team=code');
   });
 });
 
-test(acc.case('D-389', '900 宽视口直接打开排在后面的设置分区：竖排导航里它整个露出来并高亮'), async () => {
+
+test(acc.case('D-389', '900 宽视口直接打开排在后面的团队空间设置分区：左栏里它整个露出来并高亮'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
-  const nav = page.getByRole('navigation', { name: '设置', exact: true });
+  const column = settingsColumn();
   const shown = async (name) => {
-    const box = await nav.boundingBox();
-    const item = await nav.getByRole('button', { name, exact: true }).boundingBox();
+    const box = await column.boundingBox();
+    const item = await teamBlock().getByRole('button', { name, exact: true }).boundingBox();
     return Boolean(box && item && item.y >= box.y - 1 && item.y + item.height <= box.y + box.height + 1);
   };
   await withViewport(900, 800, async () => {
     for (const [tab, name] of [['quick-actions', '快捷操作'], ['code', '代码']]) {
       await openSettings(space, tab);
-      await page.getByRole('heading', { name, exact: true }).waitFor();
-      await until(() => shown(name), `900 宽视口打开「${name}」后，它没有整个露在竖排导航里`);
-      assert.equal(await nav.locator('[aria-current="page"]').textContent(), name, `导航里高亮的不是「${name}」`);
+      await page.getByRole('heading', { level: 2, name, exact: true }).waitFor();
+      await until(() => shown(name), `900 宽视口打开「${name}」后，它没有整个露在左栏里`);
+      assert.equal(await teamBlock().locator('[aria-current="page"]').textContent(), name, `左栏里高亮的不是「${name}」`);
     }
   });
 });
+
 
 test(acc.case('D-464', '设置·属性：行尾「…」→「删除」并确认，打开「显示已归档」也看不到它'), async () => {
   const me = await login(USER, PASSWORD);
@@ -446,48 +429,50 @@ test(acc.case('D-464', '设置·属性：行尾「…」→「删除」并确认
   assert.ok(!props.some((p) => p.name === name), '服务端「已归档」列表里还有这个属性');
 });
 
-test(acc.case('D-1380', '设置页搜索：输入设置名（含拼音）列出命中项，回车跳到那个分区并让那一行闪一下；没有匹配写「没有匹配的设置」；× 清空回到导航'), async () => {
+test(acc.case('D-1380', '设置页搜索也搜团队空间：输入设置名（含拼音）列出命中项并写明在哪个空间、哪个分区，回车跳到那个分区并让那一行闪一下；没有匹配写「没有匹配的设置」；× 清空'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
-  const nav = page.getByRole('navigation', { name: '设置', exact: true });
-  const box = nav.getByRole('searchbox', { name: '搜索设置', exact: true });
+  const column = settingsColumn();
+  const box = column.getByRole('combobox', { name: '搜索设置', exact: true });
+  const results = column.getByRole('listbox', { name: '设置搜索结果', exact: true });
   await withViewport(1400, 900, async () => {
     await openSettings(space, 'general');
     await box.fill('zzzz-acc-不存在');
-    await seen(nav.getByText('没有匹配的设置', { exact: true }), '搜不到时没有写「没有匹配的设置」');
-    await press(nav.getByRole('button', { name: '清除搜索', exact: true }));
-    await seen(nav.getByRole('group', { name: '个人', exact: true }), '点 × 后左栏没有回到分组导航');
+    await seen(results.getByText('没有匹配的设置', { exact: true }), '搜不到时没有写「没有匹配的设置」');
+    await press(column.getByRole('button', { name: '清除搜索', exact: true }));
     assert.equal(await box.inputValue(), '', '点 × 后搜索框没有清空');
+    assert.equal(await results.count(), 0, '点 × 后结果列表还在');
 
-    await box.fill('shiqu');
-    const hit = nav.getByRole('option').filter({ hasText: '时区' });
-    await seen(hit.first(), '拼音「shiqu」没有搜到「时区」');
-    await seen(hit.first().getByText('个人资料', { exact: true }), '结果里没有写它在哪个分区');
+    await box.fill('renwuqianzhui');
+    const hit = results.getByRole('option').filter({ hasText: '任务前缀' });
+    await seen(hit.first(), '拼音「renwuqianzhui」没有搜到团队空间的「任务前缀」');
+    await seen(hit.first().getByText(`${space.name} · 空间信息`, { exact: true }), '结果里没有写它在哪个空间、哪个分区');
     await box.press('Enter');
-    await seen(page.getByRole('heading', { level: 2, name: '个人资料', exact: true }), '回车后没有跳到「个人资料」');
-    const row = page.locator('[data-settings-anchor="timezone"]');
-    await until(async () => (await row.getAttribute('data-flash')) === 'true', '跳过去后「时区」这一行没有闪');
+    await seen(page.getByRole('heading', { level: 2, name: '空间信息', exact: true }), '回车后没有跳到「空间信息」');
+    const row = page.locator('[data-settings-anchor="prefix"]');
+    await until(async () => (await row.getAttribute('data-flash')) === 'true', '跳过去后「任务前缀」这一行没有闪');
     await until(async () => (await row.getAttribute('data-flash')) === null, '闪过之后高亮没有消失', 4000);
     assert.equal(await box.inputValue(), '', '跳转后搜索框没有清空');
 
-    await box.fill('成员');
-    await press(nav.getByRole('option').filter({ hasText: '添加成员' }).first());
+    await box.fill('添加成员');
+    await press(results.getByRole('option').filter({ hasText: '添加成员' }).first());
     await seen(page.getByRole('heading', { level: 2, name: '成员', exact: true }), '点结果「添加成员」没有跳到「成员」');
   });
 });
+
 
 test(acc.case('D-1381', '设置页只读：普通成员打开只有所有者 / 管理员能改的分区，左栏那一项带锁、页内顶部有「你只能查看此页」卡片并写出该找谁；所有者看不到'), async () => {
   const me = await login(USER, PASSWORD);
   const other = await tmpAccount();
   const space = await createSpace(other.token);
   await api('POST', `/team/v1/spaces/${space.id}/members`, { token: other.token, body: { user_id: me.userId, role: 'member' } });
-  const nav = page.getByRole('navigation', { name: '设置', exact: true });
+  const nav = teamBlock();
   const notice = page.getByRole('note', { name: '你只能查看此页', exact: true });
   await withViewport(1400, 900, async () => {
     await openSettings(space, 'general');
-    await seen(notice, '普通成员打开「通用」没有「你只能查看此页」卡片');
+    await seen(notice, '普通成员打开「空间信息」没有「你只能查看此页」卡片');
     await seen(notice.getByText(other.username, { exact: false }), '卡片没有写出该联系的所有者');
-    for (const tab of ['通用', '成员', '代码']) {
+    for (const tab of ['空间信息', '成员', '代码']) {
       assert.equal(await nav.getByRole('button', { name: tab, exact: true }).getAttribute('title'), '只有所有者和管理员可以修改', `「${tab}」没有带锁提示`);
     }
     assert.equal(await nav.getByRole('button', { name: '标签', exact: true }).getAttribute('title'), null, '普通成员也能改的「标签」不该带锁');
@@ -499,9 +484,9 @@ test(acc.case('D-1381', '设置页只读：普通成员打开只有所有者 / �
   const mine = await createSpace(me.token);
   await withViewport(1400, 900, async () => {
     await openSettings(mine, 'general');
-    await page.getByRole('heading', { level: 2, name: '通用', exact: true }).waitFor();
-    assert.equal(await notice.count(), 0, '所有者的「通用」页不该有只读卡片');
-    assert.equal(await nav.getByRole('button', { name: '通用', exact: true }).getAttribute('title'), null, '所有者的「通用」不该带锁');
+    await page.getByRole('heading', { level: 2, name: '空间信息', exact: true }).waitFor();
+    assert.equal(await notice.count(), 0, '所有者的「空间信息」页不该有只读卡片');
+    assert.equal(await nav.getByRole('button', { name: '空间信息', exact: true }).getAttribute('title'), null, '所有者的「空间信息」不该带锁');
   });
 });
 

@@ -32,7 +32,7 @@
     }
   },
   "settings": {
-    "general": "一般",
+    "general": "空間資訊",
     "members": "成員",
     "templates": "團隊模板",
     "labels": "標籤",
@@ -40,7 +40,6 @@
     "workflows": "狀態與工作流程",
     "quick-actions": "快捷操作",
     "wakeups": "喚醒",
-    "profile": "個人資料",
     "notifications": "通知",
     "code": "程式碼",
     "mcp": "MCP 伺服器",

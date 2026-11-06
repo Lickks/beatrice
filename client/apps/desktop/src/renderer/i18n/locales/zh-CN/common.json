@@ -103,7 +103,7 @@
     }
   },
   "settings": {
-    "title": "应用设置",
+    "title": "设置",
     "search": {
       "ariaLabel": "搜索设置",
       "placeholder": "搜索设置",
@@ -4272,6 +4272,19 @@
       "hint": "远程 IM 会为需要审批的操作保留确认流程。",
       "fullAccessDisabled": "远程 IM 不支持完全访问，避免无法安全确认的操作被直接执行。",
       "permissionModeDisabled": "远程 IM 使用 Beatrice 桌面端确认策略，因此该权限模式不可用。"
+    },
+    "groups": {
+      "app": "应用"
+    },
+    "teamProfile": {
+      "about": "关于你",
+      "aboutHint": "你名下的数字员工每次运行都会带上这段介绍。",
+      "aboutPlaceholder": "例如：后端工程师（Go + Postgres）。喜欢简洁的 PR，改动同时附上测试。",
+      "tooLong": "资料过长（最多 {{max}} 字符，当前 {{count}}）。",
+      "timezone": "时区",
+      "timezoneSystem": "跟随系统（{{city}}）",
+      "failed": "保存失败，请重试。",
+      "section": "个人资料"
     }
   },
   "remoteDevice": {
@@ -5614,13 +5627,14 @@
       "issues": "Issue"
     },
     "user": {
-      "settingsLink": "应用设置，当前用户：{{name}}",
+      "settingsLink": "设置，当前用户：{{name}}",
       "canaryBadge": "灰度用户",
       "regionCodeCn": "CN",
       "regionCodeDev": "Dev",
       "viewReleaseNotes": "查看版本日志",
       "reopenUpdateBanner": "有更新待重启，点击查看",
-      "downloadMobile": "下载 Beatrice 移动端"
+      "downloadMobile": "下载 Beatrice 移动端",
+      "openSettings": "设置"
     },
     "mobileDownload": {
       "title": "远程控制 Beatrice",

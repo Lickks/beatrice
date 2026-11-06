@@ -74,7 +74,7 @@
     "deleteConfirmTitle": "このチームスペースを削除しますか？",
     "deleteConfirmDesc": "「{{name}}」内のすべてが、すべてのメンバーに対して完全に削除されます。",
     "deleteTypeLabel": "確認のため「{{name}}」と入力してください",
-    "details": "スペース情報",
+    "details": "基本情報",
     "copySlug": "URL をコピー",
     "slugCopied": "URL をコピーしました",
     "copyFailed": "コピーできませんでした",
@@ -208,18 +208,6 @@
     "deleted": "プロパティを削除しました",
     "deleteConfirmTitle": "プロパティを削除しますか？",
     "deleteConfirmDesc": "「{{name}}」は完全に削除され、Issue の詳細、フィルター、列設定に表示されなくなります。元に戻せません。"
-  },
-  "profile": {
-    "about": "自己紹介",
-    "aboutHint": "あなたが所有するデジタル社員の実行に毎回共有されます。",
-    "aboutPlaceholder": "例: Go と Postgres を使うバックエンドエンジニア。簡潔な PR と変更に合わせたテストを好みます。",
-    "tooLong": "プロフィールが長すぎます（最大 {{max}} 文字、現在 {{count}} 文字）。",
-    "timezone": "タイムゾーン",
-    "timezoneSystem": "システムに従う（{{city}}）",
-    "failed": "保存できませんでした。もう一度お試しください。",
-    "identity": "名前とアバター",
-    "changeAvatar": "クリックしてアイコンを変更",
-    "section": "プロフィール"
   },
   "member": {
     "breadcrumb": "メンバー",

@@ -37,7 +37,7 @@ import { StatusIcon } from '../issues/icons';
 import type { StatusCategory } from '../issues/types';
 import { ActorFace } from '../avatar/ActorAvatar';
 import { prefillNewChat } from '../chat/newChatDraft';
-import { teamPath } from '../nav';
+import { teamPath, teamSettingsPath } from '../nav';
 import { NAV_ROW_CLASS, UnreadBadge } from '../NavBits';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
 import { useSpaceActors } from '../projects/model';
@@ -356,7 +356,7 @@ export function TeamSearch({
   const items = useMemo<Item[]>(() => {
     if (!open) return [];
     const q = text.toLowerCase();
-    const go = (page: string) => () => navigate(teamPath(spaceId, page));
+    const go = (page: string) => () => navigate(page === 'settings' ? teamSettingsPath(spaceId) : teamPath(spaceId, page));
     const recent = recentItems(spaceId);
     const issueId = pathname.match(/\/issues\/([^/]+)$/)?.[1];
     const current = issueId

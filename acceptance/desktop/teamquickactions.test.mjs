@@ -86,7 +86,7 @@ after(async () => {
 test(acc.case('D-228', '设置·快捷操作：新建团队操作出现在表格，模板变量被拦，归档 / 恢复 / 删除'), async () => {
   const { space, emp } = await spaceWithEmployee();
   const name = accName('qa').slice(0, 32);
-  await go(page, `#/team/${space.id}/settings?tab=quick-actions`);
+  await go(page, `#/settings?space=${space.id}&team=quick-actions`);
   await press(page.getByRole('button', { name: '新建快捷操作', exact: true }));
   const dialog = page.getByRole('dialog', { name: '新建快捷操作' });
   await dialog.getByLabel('名称', { exact: true }).fill(name);

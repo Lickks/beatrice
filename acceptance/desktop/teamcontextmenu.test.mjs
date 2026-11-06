@@ -209,7 +209,7 @@ test(acc.case('D-459', '评论和设置里的标签行右键弹「…」那份�
     return entries.find((e) => e.id === comment.id)?.resolved_at;
   }, '右键解决讨论后服务端没标已解决');
 
-  await go(page, `#/team/${space.id}/settings?tab=labels`);
+  await go(page, `#/settings?space=${space.id}&team=labels`);
   menu = await rightClick(page.getByRole('row').filter({ hasText: label.name }));
   assert.deepEqual(await itemsOf(menu), ['编辑', '删除'], '标签行的右键菜单项不对');
   await closeMenu();

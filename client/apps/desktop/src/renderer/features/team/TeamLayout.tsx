@@ -106,10 +106,10 @@ export const TEAM_NAV: { group: string | null; items: NavItem[] }[] = [
   },
 ];
 
-export const TEAM_NAV_FOOTER: NavItem[] = [
-  { page: 'usage', label: 'usage', icon: BarChart3 },
-  { page: 'settings', label: 'settings', icon: Settings },
-];
+export const TEAM_NAV_FOOTER: NavItem[] = [{ page: 'usage', label: 'usage', icon: BarChart3 }];
+
+/** 设置不在侧栏里（入口是左下角账号卡），搜索里仍能跳过去：打开设置页、选中这个团队空间 */
+const SETTINGS_PAGE: NavItem = { page: 'settings', label: 'settings', icon: Settings };
 
 function NavRow({ to, icon: Icon, label, count = 0, draggable }: { to: string; icon: LucideIcon; label: string; count?: number; draggable?: boolean }) {
   return (
@@ -408,7 +408,7 @@ function TeamShell() {
               <TeamSearch
                 key={spaceId}
                 spaceId={spaceId}
-                pages={[...TEAM_NAV.flatMap((g) => g.items), ...TEAM_NAV_FOOTER]}
+                pages={[...TEAM_NAV.flatMap((g) => g.items), ...TEAM_NAV_FOOTER, SETTINGS_PAGE]}
                 spaces={spaces.spaces}
                 unread={spaces.unread}
               />

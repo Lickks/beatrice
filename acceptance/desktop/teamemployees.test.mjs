@@ -5,7 +5,7 @@
 // D-345 归档横幅与「恢复」、已归档列表；D-346 重名不分大小写；D-347 未保存确认框 Ctrl+Enter 是继续编辑；
 // D-462 删除已归档的员工（确认框写释放多少磁盘）；D-690「工作」页签；D-691 列表统计列、排序、列显隐；D-692 拼音搜索、模型筛选；
 // D-693 批量归档 / 恢复；D-694 概览成功率、平均耗时；D-695 开场建议预览与对话里的「自定义开场建议」；D-600 停一次运行、停止全部运行。
-// D-1525 手填的新建表单离开再回来还在；D-1526 头像上传先裁剪；D-1982 头像弹层悬停预览、点击选中、看大图；D-1983 头像形状与头像库只给数字员工；D-2001 头像按钮和头像一样大；D-1527 选 Skill 的两处列表可搜索；D-1528 运行列表行自带任务编号和标题、可键盘打开；
+// D-1525 手填的新建表单离开再回来还在；D-1526 头像上传先裁剪；D-1982 头像弹层悬停预览、点击选中、看大图；D-1983 头像形状；D-2001 头像按钮和头像一样大；D-1527 选 Skill 的两处列表可搜索；D-1528 运行列表行自带任务编号和标题、可键盘打开；
 // D-1529 执行记录搜索与类型过滤多选并记住；D-1530 设置页自动存。
 // D-1675 新建时「指令」是富文本编辑器、Markdown 原样存；D-1805 模型和思考强度一开始就是具体值，没有「引擎默认」；
 // D-2002 新建页面包屑「数字员工」点得动、底栏按钮不被右下角浮动对话钮盖住；D-2005 详情页签分「能力」「设置」两组、Skill / MCP 各是一个列表。
@@ -1384,7 +1384,7 @@ test(acc.case('D-1982', '头像弹层：停在一张预设上先在顶部预览�
 /** 圆角 / 边长：圆角方形约 0.22，圆是 0.5 */
 const radiusRatio = (locator) => locator.evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius) / el.getBoundingClientRect().width);
 
-test(acc.case('D-1983', '头像形状：数字员工和真人都是圆角方形；个人资料的头像弹层没有头像库，只有上传'), async () => {
+test(acc.case('D-1983', '头像形状：数字员工和真人都是圆角方形'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const emp = await createEmployee(me.token, space.id, { avatar: 'preset:steins-gate/okabe' });
@@ -1394,16 +1394,12 @@ test(acc.case('D-1983', '头像形状：数字员工和真人都是圆角方形�
   const empRatio = await radiusRatio(empFace);
   assert.ok(empRatio > 0.15 && empRatio < 0.3, `数字员工头像不是圆角方形：圆角 / 边长 = ${empRatio}`);
 
-  await go(page, `#/team/${space.id}/settings?tab=profile`);
-  const trigger = page.getByRole('button', { name: '点击更换头像', exact: true });
-  await trigger.waitFor();
-  const meRatio = await radiusRatio(trigger.locator('[data-avatar="member"]'));
-  assert.ok(meRatio > 0.15 && meRatio < 0.3, `个人资料的头像不是圆角方形：圆角 / 边长 = ${meRatio}`);
-  await press(trigger);
-  const pop = page.locator('[data-avatar-popover]');
-  await seen(pop.getByText('上传图片', { exact: true }), '个人资料的头像弹层没有「上传图片」');
-  assert.equal(await pop.getByRole('tablist').count(), 0, '个人资料的头像弹层出现了头像库');
-  await page.keyboard.press('Escape');
+  // 真人：团队空间成员名册里我的头像
+  await go(page, `#/settings?space=${space.id}&team=members`);
+  const meFace = page.getByRole('tabpanel', { name: '成员', exact: true }).locator('[data-avatar="member"]').first();
+  await seen(meFace, '成员名册里没有真人头像');
+  const meRatio = await radiusRatio(meFace);
+  assert.ok(meRatio > 0.15 && meRatio < 0.3, `成员名册里真人头像不是圆角方形：圆角 / 边长 = ${meRatio}`);
 });
 
 test(acc.case('D-1989', 'Solo 设置·通用的资料卡：编辑弹窗里点头像只有上传，选图先裁剪，保存后服务端和侧栏账号头像都换成裁好的图；资料卡头像是圆角方形，左下角账号头像是圆形'), async () => {
@@ -1438,7 +1434,7 @@ test(acc.case('D-1989', 'Solo 设置·通用的资料卡：编辑弹窗里点头
     const card = page.getByRole('button', { name: '编辑名字和头像', exact: true }).locator('[data-avatar="member"]');
     await seen(card.locator('img[src^="data:image/"]'), '资料卡上的头像没有换成新图');
     await go(page, '#/cc-agent/new');
-    const sidebar = page.getByRole('link', { name: /^应用设置，当前用户/ }).locator('[data-avatar="member"]');
+    const sidebar = page.getByRole('link', { name: /^设置，当前用户/ }).locator('[data-avatar="member"]');
     await seen(sidebar.locator('img[src^="data:image/"]'), '侧栏底部的账号头像没有换成新图');
     const sidebarRatio = await radiusRatio(sidebar);
     assert.ok(sidebarRatio >= 0.5, `左下角账号头像不是圆形：圆角 / 边长 = ${sidebarRatio}`);
@@ -1694,7 +1690,6 @@ test(acc.case('D-2001', '头像按钮和头像一样大：换头像、看大图�
   const space = await createSpace(me.token);
   const emp = await createEmployee(me.token, space.id, { avatar: 'preset:steins-gate/kurisu' });
   const checks = [
-    ['团队空间个人资料的换头像按钮', `#/team/${space.id}/settings?tab=profile`, page.getByRole('button', { name: '点击更换头像', exact: true })],
     ['数字员工详情的查看大图按钮', `#/team/${space.id}/employees/${emp.id}`, page.getByRole('button', { name: '查看大图', exact: true })],
     ['Solo 资料卡的编辑名字和头像按钮', '#/settings?tab=general', page.getByRole('button', { name: '编辑名字和头像', exact: true })],
   ];
@@ -1704,14 +1699,21 @@ test(acc.case('D-2001', '头像按钮和头像一样大：换头像、看大图�
     const gap = await boxGap(button);
     assert.ok(gap.w < 1 && gap.h < 1 && gap.top < 1, `${where}比头像大：宽差 ${gap.w}、高差 ${gap.h}、上沿差 ${gap.top}`);
   }
-  await go(page, `#/team/${space.id}/settings?tab=profile`);
-  const trigger = page.getByRole('button', { name: '点击更换头像', exact: true });
+  // 资料编辑弹窗里的换头像按钮：外框和头像一样大，悬停遮罩也一样大
+  await go(page, '#/settings?tab=general');
+  await press(page.getByRole('button', { name: '编辑名字和头像', exact: true }));
+  const editDialog = page.getByRole('alertdialog', { name: '编辑个人资料' });
+  const trigger = editDialog.getByRole('button', { name: '更换头像', exact: true });
+  await seen(trigger.locator('[data-avatar]'), '资料编辑弹窗里没有头像');
+  const gap = await boxGap(trigger);
+  assert.ok(gap.w < 1 && gap.h < 1 && gap.top < 1, `资料编辑弹窗的换头像按钮比头像大：宽差 ${gap.w}、高差 ${gap.h}、上沿差 ${gap.top}`);
   await trigger.hover();
   const overlay = await trigger.evaluate((el) => {
     const a = el.querySelector('[data-avatar]').getBoundingClientRect();
     const o = [...el.querySelectorAll('span')].find((s) => getComputedStyle(s).position === 'absolute')?.getBoundingClientRect();
     return o && { w: Math.abs(o.width - a.width), h: Math.abs(o.height - a.height) };
   });
+  await press(editDialog.getByRole('button', { name: '取消', exact: true }));
   assert.ok(overlay, '悬停换头像按钮没有出现遮罩');
   assert.ok(overlay.w < 1 && overlay.h < 1, `悬停遮罩比头像大：宽差 ${overlay.w}、高差 ${overlay.h}`);
 });

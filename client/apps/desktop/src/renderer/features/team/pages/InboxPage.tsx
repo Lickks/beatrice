@@ -79,7 +79,7 @@ import { StatusIcon } from '../issues/icons';
 import { EMPTY_VIRTUOSO_COMPONENTS, VIRTUOSO_SEED_COUNT, VirtuosoSeed } from '../issues/virtual';
 import { matches, useStatusLabel } from '../issues/pickers';
 import type { StatusCategory } from '../issues/types';
-import { teamPath, useTeamSpaceId } from '../nav';
+import { teamSettingsPath, useTeamSpaceId } from '../nav';
 import { useListColumnWidth } from '../useListColumnWidth';
 import { useTeamShortcut } from '../useTeamShortcut';
 import {
@@ -803,7 +803,7 @@ function InboxBody() {
         title={t('list.empty')}
         action={
           <>
-            <Button variant="secondary" size="sm" compact onClick={() => navigate(teamPath(spaceId, 'settings?tab=notifications'))}>
+            <Button variant="secondary" size="sm" compact onClick={() => navigate(teamSettingsPath(spaceId, 'notifications'))}>
               <Settings className="h-3.5 w-3.5" />
               {t('list.notification_settings')}
             </Button>

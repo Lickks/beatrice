@@ -32,7 +32,7 @@
     }
   },
   "settings": {
-    "general": "General",
+    "general": "Space info",
     "members": "Members",
     "templates": "Templates",
     "labels": "Labels",
@@ -40,7 +40,6 @@
     "workflows": "Statuses & workflows",
     "quick-actions": "Quick actions",
     "wakeups": "Wakeups",
-    "profile": "Profile",
     "notifications": "Notifications",
     "code": "Code",
     "mcp": "MCP servers",

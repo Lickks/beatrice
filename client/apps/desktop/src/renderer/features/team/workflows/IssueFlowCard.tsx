@@ -15,7 +15,7 @@ import { isTeamIssueWindow } from '@/lib/secondaryWindow';
 import { cn } from '@/lib/utils';
 
 import { ActorAvatar } from '../avatar/ActorAvatar';
-import { teamPath } from '../nav';
+import { teamSettingsPath } from '../nav';
 import { useSpace } from '../spaces/useSpace';
 import { useHandlerName } from './ColumnHandoff';
 import { canEditWorkflow, stepHandlerActor } from './model';
@@ -81,7 +81,7 @@ export function IssueFlowCard({
           <button
             type="button"
             className="mt-2 flex w-full items-center gap-2 rounded-md border-t border-[var(--border-default)] px-2 pt-2 text-12 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            onClick={() => navigate(`${teamPath(spaceId, 'settings')}?tab=workflows&workflow=${encodeURIComponent(workflow.id)}`)}
+            onClick={() => navigate(teamSettingsPath(spaceId, 'workflows', { workflow: workflow.id }))}
           >
             <Settings size={13} aria-hidden />
             {t('project.manage')}

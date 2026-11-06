@@ -4716,7 +4716,7 @@
       "toggleAria": "切換對話記錄語義索引"
     },
     "back": "返回",
-    "title": "應用程式設定",
+    "title": "設定",
     "experimental": {
       "title": "實驗性功能",
       "toggleAria": "切換實驗功能：{{title}}"
@@ -4725,6 +4725,19 @@
       "label": "輸入框推薦提示詞",
       "description": "AI 回覆結束後，輸入框會顯示預測的後續提示詞，按 Tab 鍵可快速填入。",
       "toggleAria": "切換輸入框推薦提示詞"
+    },
+    "groups": {
+      "app": "應用程式"
+    },
+    "teamProfile": {
+      "about": "關於你",
+      "aboutHint": "你名下的數位員工每次執行都會帶上這段介紹。",
+      "aboutPlaceholder": "例如：後端工程師（Go + Postgres）。喜歡簡潔的 PR，改動同時附上測試。",
+      "tooLong": "資料過長（最多 {{max}} 字元，目前 {{count}}）。",
+      "timezone": "時區",
+      "timezoneSystem": "跟隨系統（{{city}}）",
+      "failed": "儲存失敗，請重試。",
+      "section": "個人資料"
     }
   },
   "ccAgent": {
@@ -9301,10 +9314,11 @@
       "canaryBadge": "灰度使用者",
       "regionCodeCn": "CN",
       "reopenUpdateBanner": "有更新待重啟，點選檢視",
-      "settingsLink": "應用程式設定，當前使用者：{{name}}",
+      "settingsLink": "設定，當前使用者：{{name}}",
       "viewReleaseNotes": "檢視版本日誌",
       "downloadMobile": "下載 Beatrice 移動端",
-      "regionCodeDev": "Dev"
+      "regionCodeDev": "Dev",
+      "openSettings": "設定"
     },
     "horizontalTabbarAria": "主區域檢視切換",
     "vendorReadiness": {

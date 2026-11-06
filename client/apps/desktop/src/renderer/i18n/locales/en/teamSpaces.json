@@ -74,7 +74,7 @@
     "deleteConfirmTitle": "Delete this team space?",
     "deleteConfirmDesc": "Everything in “{{name}}” will be permanently deleted for all members.",
     "deleteTypeLabel": "Type “{{name}}” to confirm",
-    "details": "Space details",
+    "details": "Basics",
     "copySlug": "Copy URL",
     "slugCopied": "URL copied",
     "copyFailed": "Copy failed",
@@ -212,18 +212,6 @@
     "deleted": "Property deleted",
     "deleteConfirmTitle": "Delete property?",
     "deleteConfirmDesc": "\"{{name}}\" will be permanently deleted and no longer shown in issue details, filters or columns. This can't be undone."
-  },
-  "profile": {
-    "about": "About you",
-    "aboutHint": "Included in every run of the digital employees you own.",
-    "aboutPlaceholder": "e.g. Backend engineer (Go + Postgres). Prefer terse PRs and tests alongside the change.",
-    "tooLong": "Profile is too long (max {{max}} characters; currently {{count}}).",
-    "timezone": "Time zone",
-    "timezoneSystem": "System ({{city}})",
-    "failed": "Failed to save. Please try again.",
-    "identity": "Name and avatar",
-    "changeAvatar": "Click to change avatar",
-    "section": "Profile"
   },
   "member": {
     "breadcrumb": "Members",

@@ -115,13 +115,13 @@ test(acc.case('D-232', '收件箱按任务合并一行；点开标已读、右�
 test(acc.case('D-233', '设置·通知关掉「评论」后不再收到评论通知，打开后恢复'), async () => {
   const { me, other, space, issue } = await setup();
   const commentsPref = async () => (await api('GET', `/team/v1/spaces/${space.id}/notification-preferences`, { token: me.token })).preferences?.comments;
-  await go(page, `#/team/${space.id}/settings?tab=notifications`);
+  await go(page, `#/settings?space=${space.id}&team=notifications`);
   const toggle = page.getByRole('switch', { name: '评论', exact: true });
   await until(async () => (await toggle.getAttribute('aria-checked')) === 'true' && (await toggle.isEnabled()), '「评论」开关没就绪');
   await press(toggle);
   await until(async () => (await toggle.getAttribute('aria-checked')) === 'false', '「评论」没关掉');
   await go(page, `#/team/${space.id}/inbox`);
-  await go(page, `#/team/${space.id}/settings?tab=notifications`);
+  await go(page, `#/settings?space=${space.id}&team=notifications`);
   await until(async () => (await toggle.getAttribute('aria-checked')) === 'false', '刷新后「评论」又开了');
 
   await commentAs(other, issue, 'acc-静音期间的评论');
@@ -130,7 +130,7 @@ test(acc.case('D-233', '设置·通知关掉「评论」后不再收到评论通
   await page.waitForTimeout(2000);
   assert.ok(!(await rows().first().innerText()).includes('acc-静音期间的评论'), '关掉「评论」后还收到了评论通知');
 
-  await go(page, `#/team/${space.id}/settings?tab=notifications`);
+  await go(page, `#/settings?space=${space.id}&team=notifications`);
   await until(async () => (await toggle.isEnabled()), '「评论」开关没就绪');
   await press(toggle);
   await until(async () => (await toggle.getAttribute('aria-checked')) === 'true', '「评论」没打开');
@@ -163,7 +163,7 @@ test(acc.case('D-255', '离开团队空间后，那里没发出去的评论草�
   await page.reload();
   await until(async () => (await composer.innerText().catch(() => '')).includes('acc-没发的草稿'), '刷新后草稿没了，看不出离开时清了');
 
-  await go(page, `#/team/${space.id}/settings?tab=general`);
+  await go(page, `#/settings?space=${space.id}&team=general`);
   await press(page.getByRole('button', { name: '离开', exact: true }));
   await press(page.getByRole('alertdialog').getByRole('button', { name: '离开', exact: true }));
   await until(async () => page.url().includes('#/cc-agent'), '离开后没回到 Solo');

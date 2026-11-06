@@ -149,7 +149,7 @@ describe('TeamSearch', () => {
     const input = await open();
     fireEvent.change(input, { target: { value: 'sett' } });
     fireEvent.click(await screen.findByRole('option', { name: /nav.settings/ }));
-    expect(nav).toHaveBeenCalledWith('/team/s1/settings');
+    expect(nav).toHaveBeenCalledWith('/settings?space=s1&team=general');
     fireEvent.keyDown(window, { key: 'k', code: 'KeyK', ctrlKey: true });
     fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'dark' } });
     fireEvent.click(await screen.findByRole('option', { name: /search.commands.dark/ }));

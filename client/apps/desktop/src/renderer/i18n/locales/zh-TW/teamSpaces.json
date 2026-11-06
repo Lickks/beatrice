@@ -74,7 +74,7 @@
     "deleteConfirmTitle": "確定刪除這個團隊空間？",
     "deleteConfirmDesc": "「{{name}}」裡的一切將對所有成員永久刪除。",
     "deleteTypeLabel": "輸入「{{name}}」以確認",
-    "details": "空間資訊",
+    "details": "基本資訊",
     "copySlug": "複製 URL",
     "slugCopied": "已複製 URL",
     "copyFailed": "複製失敗",
@@ -208,18 +208,6 @@
     "deleted": "已刪除屬性",
     "deleteConfirmTitle": "刪除屬性？",
     "deleteConfirmDesc": "「{{name}}」將被永久刪除，任務詳情、篩選和欄位設定中都不再顯示。此操作無法復原。"
-  },
-  "profile": {
-    "about": "關於你",
-    "aboutHint": "你名下的數位員工每次執行都會帶上這段介紹。",
-    "aboutPlaceholder": "例如：後端工程師（Go + Postgres）。喜歡簡潔的 PR，改動同時附上測試。",
-    "tooLong": "資料過長（最多 {{max}} 字元，目前 {{count}}）。",
-    "timezone": "時區",
-    "timezoneSystem": "跟隨系統（{{city}}）",
-    "failed": "儲存失敗，請重試。",
-    "identity": "名字和頭像",
-    "changeAvatar": "點擊更換頭像",
-    "section": "資料"
   },
   "member": {
     "breadcrumb": "成員",

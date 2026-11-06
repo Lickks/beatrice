@@ -103,7 +103,7 @@
     }
   },
   "settings": {
-    "title": "App settings",
+    "title": "Settings",
     "search": {
       "ariaLabel": "Search settings",
       "placeholder": "Search settings",
@@ -4274,6 +4274,19 @@
       "hint": "Remote IM keeps confirmation enabled for actions that need approval.",
       "fullAccessDisabled": "Full Access is unavailable for remote IM because actions that cannot be safely confirmed must not run directly.",
       "permissionModeDisabled": "This permission mode is unavailable because remote IM uses Beatrice Desktop's confirmation policy."
+    },
+    "groups": {
+      "app": "App"
+    },
+    "teamProfile": {
+      "about": "About you",
+      "aboutHint": "Included in every run of the digital employees you own.",
+      "aboutPlaceholder": "e.g. Backend engineer (Go + Postgres). Prefer terse PRs and tests alongside the change.",
+      "tooLong": "Profile is too long (max {{max}} characters; currently {{count}}).",
+      "timezone": "Time zone",
+      "timezoneSystem": "System ({{city}})",
+      "failed": "Failed to save. Please try again.",
+      "section": "Profile"
     }
   },
   "remoteDevice": {
@@ -5616,13 +5629,14 @@
       "issues": "Issues"
     },
     "user": {
-      "settingsLink": "App settings, current user: {{name}}",
+      "settingsLink": "Settings, current user: {{name}}",
       "canaryBadge": "Canary user",
       "regionCodeCn": "CN",
       "regionCodeDev": "Dev",
       "viewReleaseNotes": "View release notes",
       "reopenUpdateBanner": "Update ready — click to review",
-      "downloadMobile": "Download Beatrice Mobile"
+      "downloadMobile": "Download Beatrice Mobile",
+      "openSettings": "Settings"
     },
     "mobileDownload": {
       "title": "Control Beatrice Remotely",
