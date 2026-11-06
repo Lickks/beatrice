@@ -135,7 +135,7 @@ export function CsvTable({ text, delimiter }: { text: string; delimiter: ',' | '
     const dir = sort?.column === column ? sort.dir : null;
     const Icon = dir === 'asc' ? ArrowUp : dir === 'desc' ? ArrowDown : ArrowUpDown;
     return (
-      <th key={column} className="sticky top-0 z-10 border-b border-[var(--border-default)] bg-[var(--bg-primary,#fff)] px-0 py-0 text-left" aria-sort={dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none'}>
+      <th key={column} className="sticky top-0 z-10 border-b border-[var(--border-default)] bg-[var(--surface)] px-0 py-0 text-left" aria-sort={dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none'}>
         <button type="button" className="group/sort flex w-full min-w-[72px] max-w-[320px] items-center gap-1 px-3 py-2 text-xs font-medium" onClick={() => toggle(column)}>
           <span className="truncate" title={title}>
             {title}
@@ -163,7 +163,7 @@ export function CsvTable({ text, delimiter }: { text: string; delimiter: ',' | '
               </colgroup>
               <thead>
                 <tr>
-                  <th className="sticky left-0 top-0 z-20 w-12 border-b border-[var(--border-default)] bg-[var(--bg-primary,#fff)] px-3 py-2 text-right text-xs font-medium text-[var(--text-tertiary)]">#</th>
+                  <th className="sticky left-0 top-0 z-20 w-12 border-b border-[var(--border-default)] bg-[var(--surface)] px-3 py-2 text-right text-xs font-medium text-[var(--text-tertiary)]">#</th>
                   {headerCells}
                 </tr>
               </thead>
@@ -185,7 +185,7 @@ export function CsvTable({ text, delimiter }: { text: string; delimiter: ',' | '
                     </colgroup>
                     <tbody>
                       <tr className="hover:bg-[var(--surface-hover-soft)]">
-                        <td className="sticky left-0 w-12 border-b border-[var(--border-default)] bg-[var(--bg-primary,#fff)] px-3 py-1.5 text-right text-xs tabular-nums text-[var(--text-tertiary)]">{rowNumber(row)}</td>
+                        <td className="sticky left-0 w-12 border-b border-[var(--border-default)] bg-[var(--surface)] px-3 py-1.5 text-right text-xs tabular-nums text-[var(--text-tertiary)]">{rowNumber(row)}</td>
                         {row.cells.map((cell, column) => (
                           <td key={column} className={cellClass} title={cell}>
                             {cell}
@@ -204,14 +204,14 @@ export function CsvTable({ text, delimiter }: { text: string; delimiter: ',' | '
           <table className="min-w-full border-separate border-spacing-0 text-sm">
             <thead>
               <tr>
-                <th className="sticky left-0 top-0 z-20 w-12 border-b border-[var(--border-default)] bg-[var(--bg-primary,#fff)] px-3 py-2 text-right text-xs font-medium text-[var(--text-tertiary)]">#</th>
+                <th className="sticky left-0 top-0 z-20 w-12 border-b border-[var(--border-default)] bg-[var(--surface)] px-3 py-2 text-right text-xs font-medium text-[var(--text-tertiary)]">#</th>
                 {headerCells}
               </tr>
             </thead>
             <tbody>
               {page.rows.map((row) => (
                 <tr key={row.position} className="hover:bg-[var(--surface-hover-soft)]">
-                  <td className="sticky left-0 border-b border-[var(--border-default)] bg-[var(--bg-primary,#fff)] px-3 py-1.5 text-right text-xs tabular-nums text-[var(--text-tertiary)]">{rowNumber(row)}</td>
+                  <td className="sticky left-0 border-b border-[var(--border-default)] bg-[var(--surface)] px-3 py-1.5 text-right text-xs tabular-nums text-[var(--text-tertiary)]">{rowNumber(row)}</td>
                   {row.cells.map((cell, column) => (
                     <td key={column} className={cellClass} title={cell}>
                       {cell}
