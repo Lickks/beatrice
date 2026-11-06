@@ -506,6 +506,17 @@ describe('增量回放', () => {
     expect(first.unchanged).toBeUndefined();
   });
 
+  it('两个窗口看同一对话：先追上的窗口不会让落后的窗口拿到 unchanged 而漏掉新消息', async () => {
+    const h = harness([page([raw(1)]), page([raw(2)], 2), { ...page([]), next_cursor: 2, high_watermark: 2 }],
+      () => [{ type: 'text', data: { text: 'x', isFinal: true } }]);
+    await h.service.replay({ chatId: 'chat', reset: true });
+    const a = await h.service.replay({ chatId: 'chat', afterSeq: 1 });
+    expect(a.events.map((event) => event.seq)).toEqual([2]);
+    const b = await h.service.replay({ chatId: 'chat', afterSeq: 1 });
+    expect(b.unchanged).toBeUndefined();
+    expect(b.events.map((event) => event.seq)).toEqual([2]);
+  });
+
   it('再来的增量事件仍然从头到尾完整返回，不受二分切片影响', async () => {
     const h = harness([page([raw(1), raw(2)]), page([raw(3)], 3)], () => [{ type: 'text', data: { text: 'x', isFinal: true } }]);
     await h.service.replay({ chatId: 'chat' });

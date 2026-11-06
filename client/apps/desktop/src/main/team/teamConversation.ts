@@ -184,8 +184,9 @@ export class TeamConversationReplayService {
         // 多窗口同时要求 reset 时，后到的窗口仍取完整快照，但不会再次喂入同一批事件。
         if (reset) state.resetSeq = state.cursor;
         reset ||= input.reset === true || after === 0 || replaced || after < state.resetSeq || branchRevision !== state.branchRevision;
-        // 没有新事件、锚点 / 媒体也没动：直接复用上次快照，渲染端据此跳过 setSnapshot
-        if (!reset && !state.dirty && state.lastSnapshot) {
+        // 请求方已追到当前游标、投影也没动：直接复用上次快照，渲染端据此跳过 setSnapshot。
+        // 快照按对话共用、不分窗口，落后的窗口（after < cursor）必须拿到增量
+        if (!reset && after >= state.cursor && !state.dirty && state.lastSnapshot) {
           if (!state.lastSnapshot.unchanged) state.lastSnapshot = { ...state.lastSnapshot, unchanged: true as const };
           return state.lastSnapshot;
         }

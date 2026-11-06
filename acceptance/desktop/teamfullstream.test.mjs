@@ -1,8 +1,9 @@
-// 完整共享信息流 D-1958..D-1961、D-2022（计划清单置顶胶囊）。D-1962依清单用定向原生响应/Renderer测试，不能注入计划伪造E2E。
+// 完整共享信息流 D-1958..D-1961、D-2022（计划清单置顶胶囊）、D-2110（两个窗口同看一段聊天）。D-1962依清单用定向原生响应/Renderer测试，不能注入计划伪造E2E。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, node, press, SSH_BASE, TEAM_MODEL, test, WEEKLY } from './desktop.mjs';
 
 let page;
+let browser;
 let token;
 const weekly = { skip: !WEEKLY && '每周档' };
 const stream = (view = page) => view.locator('.msg-stream-items');
@@ -122,7 +123,7 @@ async function menu(text) {
   await message(text).hover();
   await press(message(text).getByRole('button', { name: '更多消息操作', exact: true }));
 }
-before(async () => { ({ page } = await app()); token = (await node()).token; });
+before(async () => { ({ browser, page } = await app()); token = (await node()).token; });
 after(async () => { await detach(); });
 
 for (const engine of ['claude', 'codex']) for (const kind of ['awb', 'ssh']) {
@@ -341,6 +342,38 @@ for (const engine of ['claude', 'codex']) for (const kind of ['awb', 'ssh']) {
       await page.reload();
       await stream().getByText(done, { exact: true }).waitFor();
       assert.equal(await pinned.count(), 0, '跑完的计划重载后又冒出胶囊');
+    });
+  });
+}
+
+// 两个 Electron 窗口同看一段聊天：主窗口在对话页，任务弹出窗口开着「问员工」。主进程的回放快照按聊天共用，
+// 先追上的窗口不能让另一个窗口拿到「没变化」而漏掉新回复。只跑 AWB：这是桌面主进程的回放，和 SSH 无关。
+for (const engine of ['claude', 'codex']) {
+  test(acc.case('D-2110', `两个窗口同看一段 Team 聊天，两边都收到对方发的回复（${engine}）`), weekly, async () => {
+    await fixture(engine, 'awb', async (ctx) => {
+      const chatHash = await page.evaluate(() => location.hash);
+      await go(page, `#/team/${ctx.space.id}/issues/${ctx.issue.id}`);
+      await press(page.getByRole('button', { name: '在新窗口打开', exact: true }));
+      const popupOf = () => browser.contexts().flatMap((c) => c.pages())
+        .find((p) => !p.isClosed() && p.url().includes('teamIssueWindow=1') && p.url().includes(ctx.issue.id)) ?? null;
+      const popup = await until(async () => popupOf(), (p) => p !== null, '点「在新窗口打开」后没有出现任务窗口');
+      try {
+        popup.setDefaultTimeout(60_000);
+        await press(popup.getByRole('button', { name: '问员工', exact: true }));
+        const dock = popup.getByRole('complementary', { name: '问员工', exact: true });
+        await stream(dock).getByText(ctx.ready, { exact: true }).waitFor();
+        await go(page, chatHash);
+        await stream().getByText(ctx.ready, { exact: true }).waitFor();
+        for (const [from, other, label] of [[page, dock, 'main'], [dock, page, 'popup']]) {
+          const reply = accName(`two-windows-${label}`);
+          await send(ctx, `不要调用工具，只回复 ${reply}。`, reply, from);
+          await stream(other).getByText(reply, { exact: true }).waitFor({ timeout: 30_000 });
+          assert.equal(await stream(other).getByText(reply, { exact: true }).count(), 1, `另一个窗口里 ${reply} 不是恰好一条`);
+          assert.equal(await stream(from).getByText(reply, { exact: true }).count(), 1, `发送窗口里 ${reply} 不是恰好一条`);
+        }
+      } finally {
+        await popup.close();
+      }
     });
   });
 }
