@@ -81,16 +81,15 @@
     "unblock_request": "Waiting on you",
     "quota_warning": "5-hour quota running low",
     "quota_exhausted": "5-hour quota used up",
-    "goal_stalled": "Goal stalled",
-    "goal_decision": "Goal needs your decision",
-    "goal_plan_submitted": "Goal plan awaiting confirmation",
-    "goal_submitted": "Goal submitted as achieved",
-    "goal_due_soon": "Goal due soon",
+    "goal_decision": "Goal has open decisions (going on with the defaults)",
     "handoff_stalled": "Still stuck after handoff",
     "goal_paused": "Goal paused",
-    "goal_question": "The employee has a question",
     "merge_approval": "Merge request awaiting approval",
-    "goal_checks_failed": "Goal re-check failed"
+    "goal_verifier_proposed": "Goal verifier needs your confirmation",
+    "goal_verified": "Goal passed its verifier, ready for acceptance",
+    "goal_achieved": "Goal achieved",
+    "goal_digest": "Goal daily progress",
+    "goal_budget_warning": "Goal is running out of budget"
   },
   "labels": {
     "set_status_to": "Set status to",
@@ -113,12 +112,11 @@
     "quota_exhausted_soon": "Beatrice 5-hour quota used up, resets soon",
     "goal_paused": {
       "budget": "Budget used up",
-      "failures": "Consecutive failures",
       "deadline": "Past the due date",
       "protected_paths": "Protected files changed",
-      "question": "Employee question"
-    },
-    "goal_checks_failed": "Failed: {{names}}"
+      "question": "Employee question",
+      "escalated": "Tried several ways without progress"
+    }
   },
   "priorities": {
     "urgent": "Urgent",
@@ -205,6 +203,8 @@
   },
   "actions": {
     "reply": "Reply",
-    "replyPlaceholder": "Answer the question; the goal continues automatically"
+    "replyPlaceholder": "Answer the question; the goal continues automatically",
+    "confirmVerifier": "Confirm verifier",
+    "achieve": "Accept as achieved"
   }
 }

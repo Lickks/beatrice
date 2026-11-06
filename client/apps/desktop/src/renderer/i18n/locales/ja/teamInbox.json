@@ -81,16 +81,15 @@
     "unblock_request": "あなたの対応待ち",
     "quota_warning": "5 時間クォータが残りわずかです",
     "quota_exhausted": "5 時間クォータを使い切りました",
-    "goal_stalled": "目標が停滞しています",
-    "goal_decision": "目標があなたの判断を待っています",
-    "goal_plan_submitted": "目標の計画が確認待ちです",
-    "goal_submitted": "目標が達成として提出されました",
-    "goal_due_soon": "目標の期限が近づいています",
+    "goal_decision": "目標に未決事項があります（既定案で進行中）",
     "handoff_stalled": "引き継ぎ後も進んでいません",
     "goal_paused": "目標が一時停止",
-    "goal_question": "AI 社員から質問",
     "merge_approval": "マージリクエストが承認待ち",
-    "goal_checks_failed": "目標の再チェック失敗"
+    "goal_verifier_proposed": "目標の判定基準の確認待ち",
+    "goal_verified": "目標の判定基準をすべて満たしました（受け入れ待ち）",
+    "goal_achieved": "目標を達成しました",
+    "goal_digest": "目標の日次進捗",
+    "goal_budget_warning": "目標の予算が尽きそうです"
   },
   "labels": {
     "set_status_to": "ステータスを変更:",
@@ -113,12 +112,11 @@
     "quota_exhausted_soon": "Beatrice の 5 時間クォータを使い切りました、まもなくリセット",
     "goal_paused": {
       "budget": "トークン上限に到達",
-      "failures": "連続失敗",
       "deadline": "期限超過",
       "protected_paths": "変更禁止ファイルを変更",
-      "question": "AI 社員の質問"
-    },
-    "goal_checks_failed": "失敗：{{names}}"
+      "question": "AI 社員の質問",
+      "escalated": "いくつかの方法を試しても進展がありません"
+    }
   },
   "priorities": {
     "urgent": "緊急",
@@ -205,6 +203,8 @@
   },
   "actions": {
     "reply": "返信",
-    "replyPlaceholder": "質問に答えると目標は自動で再開します"
+    "replyPlaceholder": "質問に答えると目標は自動で再開します",
+    "confirmVerifier": "判定基準を確認",
+    "achieve": "達成として受け入れ"
   }
 }

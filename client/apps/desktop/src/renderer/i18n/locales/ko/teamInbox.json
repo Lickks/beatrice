@@ -81,16 +81,15 @@
     "unblock_request": "확인 대기 중",
     "quota_warning": "5시간 할당량 거의 소진",
     "quota_exhausted": "5시간 할당량 소진",
-    "goal_stalled": "목표가 정체됨",
-    "goal_decision": "목표가 결정을 기다리는 중",
-    "goal_plan_submitted": "목표 계획 확인 대기",
-    "goal_submitted": "목표 달성 제출됨",
-    "goal_due_soon": "목표 마감 임박",
+    "goal_decision": "목표에 미결 사항이 있습니다(기본안으로 진행 중)",
     "handoff_stalled": "인계 후에도 진행되지 않음",
     "goal_paused": "목표 일시 중지",
-    "goal_question": "AI 직원의 질문",
     "merge_approval": "병합 요청 승인 대기",
-    "goal_checks_failed": "목표 재검사 실패"
+    "goal_verifier_proposed": "목표 판정 기준 확인 대기",
+    "goal_verified": "목표 판정 기준을 모두 통과, 검수 대기",
+    "goal_achieved": "목표 달성",
+    "goal_digest": "목표 일일 진행 상황",
+    "goal_budget_warning": "목표 예산이 곧 소진됩니다"
   },
   "labels": {
     "set_status_to": "상태 변경:",
@@ -113,12 +112,11 @@
     "quota_exhausted_soon": "Beatrice 5시간 할당량 소진, 곧 초기화",
     "goal_paused": {
       "budget": "토큰 한도 소진",
-      "failures": "연속 실패",
       "deadline": "마감일 경과",
       "protected_paths": "수정 금지 파일 변경",
-      "question": "AI 직원 질문"
-    },
-    "goal_checks_failed": "실패: {{names}}"
+      "question": "AI 직원 질문",
+      "escalated": "여러 방법을 시도했지만 진전이 없습니다"
+    }
   },
   "priorities": {
     "urgent": "긴급",
@@ -205,6 +203,8 @@
   },
   "actions": {
     "reply": "답장",
-    "replyPlaceholder": "질문에 답하면 목표가 자동으로 계속됩니다"
+    "replyPlaceholder": "질문에 답하면 목표가 자동으로 계속됩니다",
+    "confirmVerifier": "판정 기준 확인",
+    "achieve": "달성으로 검수"
   }
 }

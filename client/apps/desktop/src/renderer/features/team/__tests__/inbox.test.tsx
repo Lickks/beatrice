@@ -161,8 +161,9 @@ describe('inbox model', () => {
     expect(detailLabel(t, item({ type: 'unblock_request', details: { ask: '给密码' } }), name)).toBe('labels.unblock_request(给密码)');
     expect(detailLabel(t, item({ type: 'children_done', details: { stage: 2, total: 3 } }), name)).toBe('labels.children_done_stage_total(2,3)');
     expect(detailLabel(t, item({ type: 'goal_paused', issue_id: null, details: { goal_id: 'g', reason: 'budget' } }), name)).toBe('labels.goal_paused.budget');
-    expect(detailLabel(t, item({ type: 'goal_question', issue_id: null, body: 'use\nA or B?', details: { goal_id: 'g' } }), name)).toBe('use A or B?');
-    expect(detailLabel(t, item({ type: 'goal_checks_failed', issue_id: null, details: { goal_id: 'g', failed: ['unit', 'lint'] } }), name)).toBe('labels.goal_checks_failed(unit、lint)');
+    expect(detailLabel(t, item({ type: 'goal_paused', issue_id: null, details: { goal_id: 'g', reason: 'escalated' } }), name)).toBe('labels.goal_paused.escalated');
+    expect(detailLabel(t, item({ type: 'goal_digest', issue_id: null, body: '3 iterations\nchecks 1/2', details: { goal_id: 'g' } }), name)).toBe('3 iterations');
+    expect(detailLabel(t, item({ type: 'goal_decision', issue_id: null, body: '', details: { goal_id: 'g' } }), name)).toBe('goal_decision');
     expect(detailLabel(t, item({ type: 'merge_approval', issue_id: null, details: { goal_id: 'g', merge_request_id: 'm' } }), name)).toBe('merge_approval');
   });
 
@@ -553,16 +554,16 @@ describe('InboxPage layout & recovery', () => {
   it('a goal notification (no issue) shows the goal title and type, and embeds the goal detail', async () => {
     api.get.mockResolvedValue([
       item({
-        id: 'g1', type: 'goal_stalled', issue_id: null, title: 'Goal "Site" has stalled', issue_identifier: null,
+        id: 'g1', type: 'goal_verified', issue_id: null, title: 'Goal "Site" passed its verifier', issue_identifier: null,
         issue_title: null, issue_status: null, issue_status_category: null, issue_priority: null,
-        details: { goal_id: 'tgl1' }, goal_id: 'tgl1', goal_title: 'Site', goal_status: 'active', actor_id: null, actor_type: null,
+        details: { goal_id: 'tgl1' }, goal_id: 'tgl1', goal_title: 'Site', goal_status: 'verified', actor_id: null, actor_type: null,
       }),
     ]);
     renderAt();
     const row = await screen.findByTestId('inbox-row');
     expect(row.textContent).toContain('Site');
-    expect(row.textContent).not.toContain('has stalled');
-    expect(row.textContent).toContain('goal_stalled'); // 桩 t 没译文时退回类型名
+    expect(row.textContent).not.toContain('passed its verifier');
+    expect(row.textContent).toContain('goal_verified'); // 桩 t 没译文时退回类型名
     fireEvent.click(row);
     expect(screen.getByTestId('goal-detail').textContent).toBe('s1/tgl1');
     fireEvent.click(screen.getByRole('button', { name: 'detail.open_goal' }));

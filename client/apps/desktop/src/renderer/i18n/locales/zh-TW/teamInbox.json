@@ -81,16 +81,15 @@
     "unblock_request": "在等你處理",
     "quota_warning": "5 小時額度快用完了",
     "quota_exhausted": "5 小時額度已用完",
-    "goal_stalled": "目標已停滯",
-    "goal_decision": "目標在等你決定",
-    "goal_plan_submitted": "目標計畫待確認",
-    "goal_submitted": "目標已提交達成，待確認",
-    "goal_due_soon": "目標快到期了",
+    "goal_decision": "目標有待定決策（按預設在推進）",
     "handoff_stalled": "交接後仍沒人推進",
     "goal_paused": "目標已暫停",
-    "goal_question": "數位員工有問題問你",
     "merge_approval": "合併請求待批准",
-    "goal_checks_failed": "目標複核沒通過"
+    "goal_verifier_proposed": "目標判據待確認",
+    "goal_verified": "目標判據全部通過，待驗收",
+    "goal_achieved": "目標已達成",
+    "goal_digest": "目標每日進展",
+    "goal_budget_warning": "目標額度快用完了"
   },
   "labels": {
     "set_status_to": "狀態設為",
@@ -113,12 +112,11 @@
     "quota_exhausted_soon": "Beatrice 5 小時額度已用完，稍後恢復",
     "goal_paused": {
       "budget": "額度用完",
-      "failures": "連續失敗",
       "deadline": "已過截止日期",
       "protected_paths": "改到了不許改的檔案",
-      "question": "數位員工提問"
-    },
-    "goal_checks_failed": "沒過：{{names}}"
+      "question": "數位員工提問",
+      "escalated": "換了幾種辦法都沒進展"
+    }
   },
   "priorities": {
     "urgent": "緊急",
@@ -205,6 +203,8 @@
   },
   "actions": {
     "reply": "回覆",
-    "replyPlaceholder": "回覆數位員工的問題，回覆後目標自動繼續"
+    "replyPlaceholder": "回覆數位員工的問題，回覆後目標自動繼續",
+    "confirmVerifier": "確認判據",
+    "achieve": "驗收達成"
   }
 }

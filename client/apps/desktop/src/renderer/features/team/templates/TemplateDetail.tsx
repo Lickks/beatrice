@@ -357,11 +357,15 @@ function TemplateContents({ content, narrow, selection }: { content: TemplateCon
                 {t('detail.owner')} {actor(g.owner)}
               </Meta>
             )}
-            {g.key_results?.length ? (
+            {g.checks?.length ? (
               <ul className="mt-1.5 list-disc pl-4 text-12 text-[var(--text-secondary)]">
-                {g.key_results.map((k, i) => (
+                {g.checks.map((c, i) => (
                   <li key={i}>
-                    {[k.name, k.target_value != null && k.target_value !== '' && `${COMPARATOR[k.comparator ?? ''] ?? ''} ${k.target_value}${k.unit ? ` ${k.unit}` : ''}`]
+                    {[
+                      c.name,
+                      c.metric && `${COMPARATOR[c.metric.comparator ?? 'gte'] ?? ''} ${c.metric.target}${c.metric.unit ? ` ${c.metric.unit}` : ''}`,
+                      c.kind === 'command' && c.command && `· ${c.command}`,
+                    ]
                       .filter(Boolean)
                       .join(' ')}
                   </li>

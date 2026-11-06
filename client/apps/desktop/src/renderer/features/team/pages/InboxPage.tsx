@@ -182,12 +182,6 @@ export function detailLabel(t: T, item: InboxItem, statusName: StatusName, lang 
       const reason = d.reason != null ? String(d.reason) : '';
       return reason ? t(`labels.goal_paused.${reason}`) : t('types.goal_paused');
     }
-    case 'goal_question':
-      return item.body ? item.body.replace(/\s+/g, ' ').trim() : t('types.goal_question');
-    case 'goal_checks_failed': {
-      const names = Array.isArray(d.failed) ? d.failed.join('、') : '';
-      return names ? t('labels.goal_checks_failed', { names }) : t('types.goal_checks_failed');
-    }
     case 'unblock_request':
       return d.ask ? t('labels.unblock_request', { ask: String(d.ask) }) : t('types.unblock_request');
     case 'children_done': {
@@ -199,6 +193,11 @@ export function detailLabel(t: T, item: InboxItem, statusName: StatusName, lang 
       }
       return total ? t('labels.children_done_total', { total }) : t('types.children_done');
     }
+    case 'goal_decision':
+    case 'goal_digest':
+    case 'goal_budget_warning':
+      if (item.body) return item.body.split('\n')[0].trim();
+    // falls through：没有正文时和其它类型一样显示类型名
     default: {
       const label = t(`types.${item.type}`);
       return label === `types.${item.type}` ? item.type : label;

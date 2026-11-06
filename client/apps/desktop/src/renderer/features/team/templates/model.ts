@@ -108,7 +108,14 @@ export interface TemplateGoal {
   title: string;
   description?: string;
   owner?: TemplateActorRef;
-  key_results?: { name: string; comparator?: string; target_value?: number | string | null; unit?: string }[];
+  /** 判据：命令检查可带指标（从输出里读一个数和目标值比），人工检查只有名字 */
+  checks?: {
+    kind: 'command' | 'manual';
+    name: string;
+    command?: string;
+    metric?: { pattern: string; comparator?: string; target: number; unit?: string } | null;
+  }[];
+  contract?: { token_budget?: number | null; merge_policy?: string };
 }
 export interface TemplateContent {
   employees?: TemplateEmployee[];
