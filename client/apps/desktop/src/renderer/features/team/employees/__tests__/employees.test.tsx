@@ -537,7 +537,7 @@ describe('EmployeeDetailPage', () => {
     expect(screen.queryByRole('tab', { name: 'tabs.ssh' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'actions.assign' })).toBeTruthy();
     openMenu(screen.getByRole('button', { name: 'actions.more' }));
-    expect(await screen.findByRole('menuitem', { name: /actions.copy/ })).toBeTruthy();
+    expect(await screen.findByRole('menuitem', { name: 'actions.copy' })).toBeTruthy();
     expect(screen.queryByRole('menuitem', { name: /actions.transfer/ })).toBeNull();
     expect(screen.queryByRole('menuitem', { name: /actions.archive/ })).toBeNull();
     expect(screen.queryByRole('menuitem', { name: /actions.delete/ })).toBeNull();
@@ -653,7 +653,7 @@ describe('EmployeeDetailPage · runs and actions', () => {
 
     openMenu(screen.getByRole('button', { name: 'actions.more' }));
     const items = (await screen.findAllByRole('menuitem')).map((i) => i.textContent);
-    expect(items).toEqual(['actions.edit', 'actions.copy', 'actions.transfer', 'actions.stopAll', 'actions.archive', 'actions.delete']);
+    expect(items).toEqual(['actions.edit', 'actions.copy', 'actions.copyToSpace', 'actions.transfer', 'actions.stopAll', 'actions.archive', 'actions.delete']);
     fireEvent.click(screen.getByRole('menuitem', { name: 'actions.stopAll' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/employees/e1/cancel-tasks'));
     expect(confirm).toHaveBeenCalledWith(expect.objectContaining({
@@ -758,7 +758,7 @@ describe('EmployeeDetailPage · runs and actions', () => {
     });
     openMenu(screen.getByRole('button', { name: 'actions.more' }));
     const items = (await screen.findAllByRole('menuitem')).map((i) => i.textContent);
-    expect(items).toEqual(['actions.edit', 'actions.copy', 'actions.transfer', 'actions.archive', 'actions.delete']);
+    expect(items).toEqual(['actions.edit', 'actions.copy', 'actions.copyToSpace', 'actions.transfer', 'actions.archive', 'actions.delete']);
     fireEvent.click(screen.getByRole('menuitem', { name: 'actions.edit' }));
     expect(screen.getByRole('tab', { name: 'tabs.settings' }).getAttribute('aria-selected')).toBe('true');
   });

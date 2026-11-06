@@ -1,5 +1,5 @@
 /** 列表与详情共用的小块：工作负载、Access 标签、筛选胶囊、行菜单与详情「⋯」菜单（编辑 / 复制 / 转交 / 停止全部运行 / 归档 / 恢复 / 删除）。 */
-import { Archive, ArchiveRestore, Check, ChevronDown, Copy, Globe, Lock, MoreHorizontal, Pencil, Square, Trash2, UserRoundCog, Users } from 'lucide-react';
+import { Archive, ArchiveRestore, Check, ChevronDown, Copy, CopyPlus, Globe, Lock, MoreHorizontal, Pencil, Square, Trash2, UserRoundCog, Users } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -219,6 +219,7 @@ export function EmployeeMenu({
   workload,
   onEdit,
   onTransfer,
+  onCopyToSpace,
   triggerClassName,
   ctx,
 }: {
@@ -227,6 +228,8 @@ export function EmployeeMenu({
   workload?: { running: number; queued: number };
   onEdit?: () => void;
   onTransfer?: () => void;
+  /** 复制到另一个团队空间（详情页给，打开选空间的弹窗） */
+  onCopyToSpace?: () => void;
   triggerClassName?: string;
   ctx?: ContextMenuState;
 }) {
@@ -245,6 +248,12 @@ export function EmployeeMenu({
       <DropdownMenuItem key="copy" className={MENU_ITEM_CLASS} onSelect={() => void actions.copy(employee)}>
         <Copy size={14} />
         {t('actions.copy')}
+      </DropdownMenuItem>
+    ),
+    !archived && onCopyToSpace && (
+      <DropdownMenuItem key="copy-to-space" className={MENU_ITEM_CLASS} onSelect={onCopyToSpace}>
+        <CopyPlus size={14} />
+        {t('actions.copyToSpace')}
       </DropdownMenuItem>
     ),
     manage && onTransfer && (

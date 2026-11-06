@@ -1643,6 +1643,22 @@ def _may_manage_employees(session: Session, ident: RunIdentity) -> bool:
     return bool(me and me.allow_manage_employees)
 
 
+def target_space(session: Session, ident: RunIdentity, ref: str) -> str:
+    """复制的目标团队空间（id、slug 或名字）：只有人自己（Solo 里）能跨空间复制，且要是那个空间的成员。"""
+    from awb_cp.team.solo_tokens import user_spaces
+
+    if ident.actor_type != ACTOR_MEMBER:
+        raise TeamForbidden("a digital employee cannot copy into another team space; ask a person to do it",
+                            "team_copy_cross_space_forbidden")
+    ref = str(ref).strip()
+    for space, _role in user_spaces(session, ident.employee_id):
+        if ref in (space.id, space.slug) or space.name.lower() == ref.lower():
+            if space.id == ident.space_id:
+                raise _bad("target_space is this team space; leave it out to copy here")
+            return space.id
+    raise TeamNotFound(f"team space not found among yours: {ref}", "team_space_not_found")
+
+
 def _creator(session: Session, ident: RunIdentity) -> str:
     """新员工的所有者 = 令牌背后的人；他得还在这个空间里。"""
     owner, role = _owner_role(session, ident)
@@ -1679,12 +1695,15 @@ def employee_create(session: Session, ctx: TeamContext, ident: RunIdentity, args
     return employee_view(session, row, _viewer(ident))
 
 
-@_tool("employee_copy", "employee", "Copy a digital employee into a new one in this team space (multica agent copy). "
-       "Instructions, model, avatar, access and skills are copied; environment variables and MCP config never are."
-       + _CREATE_NOTE, {
+@_tool("employee_copy", "employee", "Copy a digital employee into a new one (multica agent copy), in this team space "
+       "or, for a person acting as themselves, into another team space they belong to (target_space). "
+       "Instructions, model, avatar, access and skills are copied (into another space a skill with the same name is "
+       "reused, otherwise copied); environment variables, MCP config and memory never are." + _CREATE_NOTE, {
            "employee_id": _EMPLOYEE_REF,
-           "name": _p("string", "Name of the copy (default: \"<source name> (copy)\")"),
+           "name": _p("string", "Name of the copy (default: \"<source name> (copy)\"; in another space the source "
+                                "name when free)"),
            "with_skills": _p("boolean", "Also copy the skill bindings (default true)"),
+           "target_space": _p("string", "Another team space (id, slug or name) to copy into; see space_list"),
        }, required=("employee_id",), visible=_may_manage_employees)
 def employee_copy(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     from awb_cp.team.employees import employee_view
@@ -1693,8 +1712,9 @@ def employee_copy(session: Session, ctx: TeamContext, ident: RunIdentity, args: 
     src = _employee(session, ident, args["employee_id"])
     if src.deleted_at or not can_view_employee(session, src, owner):
         raise TeamNotFound(f"employee not found: {args['employee_id']}", "team_employee_not_found")
+    target = target_space(session, ident, args["target_space"]) if args.get("target_space") else None
     row = _svc(ctx, "employees", "copy_row")(ctx, session, src, owner_id=owner, name=args.get("name"),
-                                             with_skills=args.get("with_skills", True))
+                                             with_skills=args.get("with_skills", True), space_id=target)
     _svc(ctx, "employees", "push_after_commit")(ctx, session, [row.user_id])
     return employee_view(session, row, _viewer(ident))
 

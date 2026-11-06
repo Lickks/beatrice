@@ -90,7 +90,8 @@
     "deleteErrors": {
       "team_employee_leads_squad": "它仍是某個小隊的隊長，請先為小隊更換隊長或刪除小隊。",
       "team_employee_node_cleanup_failed": "執行節點暫時無法連線，數位員工已歸檔，磁碟尚未清理，請稍後再刪除一次。"
-    }
+    },
+    "copyToSpace": "複製到團隊空間…"
   },
   "create": {
     "squadJoinFailed": "數位員工已建立，但加入小隊失敗：{{error}}",

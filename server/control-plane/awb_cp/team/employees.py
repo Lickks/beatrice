@@ -764,26 +764,72 @@ def transfer_row(session: Session, row: tm.TeamEmployee, owner_id: str, *, actor
     _publish(session, "employee:updated", row, actor_id, actor_type)
 
 
+def free_name(session: Session, space_id: str, base: str) -> str:
+    """这个空间里还没被占的名字：原名、``原名 (copy)``、``原名 (copy 2)``…"""
+    for i in range(100):
+        name = (base if i == 0 else f"{base} (copy)" if i == 1 else f"{base} (copy {i})")[:MAX_NAME]
+        if session.scalar(select(tm.TeamEmployee.user_id).where(
+                tm.TeamEmployee.space_id == space_id, tm.TeamEmployee.name == name,
+                tm.TeamEmployee.deleted_at.is_(None))) is None:
+            return name
+    raise TeamConflict(f"no free name for {base!r} in this team space", "team_employee_name_taken")
+
+
+def skills_into(session: Session, skill_ids: list[str], space_id: str, creator_id: str) -> list[str]:
+    """把别的团队空间的 Skill 接到 ``space_id``：同名的接上目标空间已有的那个，没有就连文件一起复制一份（照模板安装）。"""
+    from awb_cp.team import skills
+
+    out: list[str] = []
+    for skill_id in skill_ids:
+        src = session.get(tm.TeamSkill, skill_id)
+        if src is None:
+            continue
+        if src.space_id == space_id:
+            out.append(src.id)
+            continue
+        same = session.scalar(select(tm.TeamSkill).where(tm.TeamSkill.space_id == space_id,
+                                                         tm.TeamSkill.name == src.name))
+        if same is None:
+            files = {f.path: f.content for f in session.scalars(
+                select(tm.TeamSkillFile).where(tm.TeamSkillFile.skill_id == src.id))}
+            same = skills.create_skill(session, space_id=space_id, creator_id=creator_id, name=src.name,
+                                       description=src.description, content=src.content, files=files,
+                                       config=dict(src.config_json or {}))
+        out.append(same.id)
+    return list(dict.fromkeys(out))
+
+
 def copy_row(ctx: TeamContext, session: Session, src: tm.TeamEmployee, *, owner_id: str, name: str | None,
-                  with_skills: bool) -> tm.TeamEmployee:
-    """跨项服务：在同一团队空间复制出一个新数字员工，``owner_id`` 是新员工的所有者（也决定它落在哪个节点）。
-    环境变量、MCP 配置、「允许管理员工」永不复制。权限由调用方判。"""
-    name = _text(name, "name", MAX_NAME, required=True) if name is not None else f"{src.name} (copy)"[:MAX_NAME]
+             with_skills: bool, space_id: str | None = None) -> tm.TeamEmployee:
+    """跨项服务：复制出一个新数字员工，``owner_id`` 是新员工的所有者（也决定它落在哪个节点）。
+    ``space_id`` 给了别的团队空间就复制到那里（#4019）：Skill 同名的接上、没有的复制一份；「指定成员」名单只留
+    目标空间里也是成员的人；名字撞了加 ``(copy)``。环境变量、MCP 配置、记忆、「允许管理员工」永不复制。权限由调用方判。"""
+    target = space_id or src.space_id
+    cross = target != src.space_id
+    if name is not None:
+        name = _text(name, "name", MAX_NAME, required=True)
+    else:
+        name = free_name(session, target, src.name) if cross else f"{src.name} (copy)"[:MAX_NAME]
     skill_ids = []
     if with_skills:
         # 只带启用着的挂载：源员工关掉的技能不会在副本里被重新打开
         skill_ids = list(session.scalars(select(tm.TeamEmployeeSkill.skill_id).where(
             tm.TeamEmployeeSkill.employee_id == src.user_id, tm.TeamEmployeeSkill.enabled.is_(True))))
+        if cross:
+            skill_ids = skills_into(session, skill_ids, target, owner_id)
+    members = list(src.access_members_json or [])
+    if cross:
+        members = [m for m in members if member_role(session, target, str(m)) is not None]
     fields = {
         "name": name, "avatar": src.avatar, "description": src.description,
         "instructions": src.instructions, "starters_json": list(src.starters_json or []),
         "engine": src.engine, "model": src.model, "effort": src.effort, "access": src.access,
-        "access_members_json": list(src.access_members_json or []),
+        "access_members_json": members,
         "memory_enabled": bool(src.memory_enabled), "max_concurrent": int(src.max_concurrent),
         "ssh_enabled": bool(src.ssh_enabled), "docs_enabled": bool(src.docs_enabled),
         "custom_env_json": {}, "mcp_config_json": {},
     }
-    return _create(ctx, session, space_id=src.space_id, owner_id=owner_id, fields=fields, skill_ids=skill_ids)
+    return _create(ctx, session, space_id=target, owner_id=owner_id, fields=fields, skill_ids=skill_ids)
 
 
 def _default_model(ctx: TeamContext, user_id: str, engine: str) -> tuple[str, str]:
@@ -1303,12 +1349,15 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.post("/v1/employees/{employee_id}/copy")
     def copy_employee(employee_id: str, body: dict[str, Any] = Body(default_factory=dict),
                       user: dict = Depends(current_user)):
-        """照 Multica ``agent copy``：同一团队空间里新建一个数字员工（新的 AI 用户），复制者是所有者。
-        环境变量和 MCP 配置永不复制。"""
+        """照 Multica ``agent copy``：新建一个数字员工（新的 AI 用户），复制者是所有者。默认在同一团队空间；
+        给 ``target_space_id`` 就复制到那个空间（复制者要是那里的成员，#4019）。环境变量和 MCP 配置永不复制。"""
         with ctx.session() as session:
             src = _visible(session, employee_id, user["id"])
+            target = str(body.get("target_space_id") or "") or None
+            if target:
+                require_member(session, target, user["id"])
             row = copy_row(ctx, session, src, owner_id=user["id"], name=body.get("name"),
-                                with_skills=_bool(body.get("with_skills", True), "with_skills"))
+                           with_skills=_bool(body.get("with_skills", True), "with_skills"), space_id=target)
             new_id = row.user_id
         warnings = _push_projections(ctx, [new_id])
         with ctx.session() as session:

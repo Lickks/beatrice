@@ -113,7 +113,8 @@
     "archiveSquad": "歸檔小隊",
     "notFoundTitle": "找不到該小隊",
     "loadFailedTitle": "無法載入該小隊",
-    "backToList": "返回小隊列表"
+    "backToList": "返回小隊列表",
+    "copyToSpace": "複製到團隊空間…"
   },
   "instructions": {
     "placeholder": "例如：始终先編寫失敗测試。提交應保持小而獨立。",

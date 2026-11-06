@@ -47,6 +47,7 @@ import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { EmployeeMcpTab } from '../mcp/EmployeeMcpTab';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { rememberRecent } from '../search/recent';
+import { CopyToSpaceDialog } from '../spaces/CopyToSpaceDialog';
 import { EmployeeSkillsTab } from '../skills/EmployeeSkillsTab';
 import { EmployeeUsageCard } from '../usage/EmployeeUsageCard';
 
@@ -144,6 +145,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   const [dirty, setDirty] = useState(false);
   const [assigning, setAssigning] = useState(false);
   const [transferring, setTransferring] = useState(false);
+  const [copying, setCopying] = useState(false);
   const [transcript, setTranscript] = useState<EmployeeRun | null>(null);
   const askDiscard = useDiscardGuard(dirty);
 
@@ -291,6 +293,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
             workload={workloadOf(runs, employee.id)}
             onEdit={() => switchTab('general')}
             onTransfer={() => setTransferring(true)}
+            onCopyToSpace={() => setCopying(true)}
           />
         </div>
       </header>
@@ -394,6 +397,8 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
         members={members}
         onDone={setEmployee}
       />
+      <CopyToSpaceDialog kind="employee" sourceId={employee.id} sourceName={employee.name} currentSpaceId={spaceId}
+        open={copying} onOpenChange={setCopying} />
       <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} onChanged={load} />
     </TeamPage>
   );

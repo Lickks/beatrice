@@ -237,6 +237,17 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     ].join(' '),
   },
   {
+    key: 'team-copy-to-space',
+    title: '数字员工 / 小队复制到另一个团队空间(Team 模式)',
+    oneLiner: '在一个团队空间调好的数字员工或小队, 直接复制一份到自己也在的另一个团队空间, 不用走模板发布。',
+    detail: [
+      '入口: 数字员工详情顶栏「⋯」→ 复制到团队空间…; 小队详情顶栏「⋯」→ 复制到团队空间…。弹窗里选目标空间(只列我也是成员的), 确认后新建, 复制的人是副本的所有者。',
+      '带上指令、模型、推理强度、头像、谁能用(「指定成员」名单只留目标空间里也在的人)和 Skill: 目标空间有同名 Skill 就接上它, 没有就连文件复制一份。不带环境变量、MCP 配置和凭据、记忆。名字在目标空间撞了自动加 (copy)。',
+      '小队: 队长和数字员工成员各复制一份并带原角色, 真人成员只带目标空间里也在的; 项目、任务不跟着走。',
+      'agent 侧: beatrice_team 的 employee_copy 加 target_space 参数, squad_copy {squad_id, target_space}; 跨空间复制只有用户本人(Solo 里)能做, 数字员工调用会被拒。',
+    ].join(' '),
+  },
+  {
     key: 'team-command-bar',
     title: '团队命令面板(Ctrl/⌘+K)',
     oneLiner: '团队空间里按 Ctrl/⌘+K 搜任务、项目、成员和数字员工、跳页面、跑命令; 打开任务详情后能「问数字员工」。',

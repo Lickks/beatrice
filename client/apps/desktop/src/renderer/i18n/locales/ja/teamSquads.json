@@ -113,7 +113,8 @@
     "archiveSquad": "スクワッドをアーカイブ",
     "notFoundTitle": "スクワッドが見つかりません",
     "loadFailedTitle": "スクワッドを読み込めません",
-    "backToList": "スクワッド一覧に戻る"
+    "backToList": "スクワッド一覧に戻る",
+    "copyToSpace": "チームスペースにコピー…"
   },
   "instructions": {
     "placeholder": "例: 必ず失敗するテストを先に書く。コミットは小さく分割する。",

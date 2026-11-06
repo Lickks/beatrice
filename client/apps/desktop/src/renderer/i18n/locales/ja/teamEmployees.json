@@ -90,7 +90,8 @@
     "deleteErrors": {
       "team_employee_leads_squad": "まだスクワッドのリーダーです。先にリーダーを変更するか、スクワッドを削除してください。",
       "team_employee_node_cleanup_failed": "実行ノードに接続できません。デジタル社員はアーカイブ済みですが、ディスクはまだ消去されていません。後でもう一度削除してください。"
-    }
+    },
+    "copyToSpace": "チームスペースにコピー…"
   },
   "create": {
     "squadJoinFailed": "デジタル社員は作成しましたが、スクワッドへの追加に失敗しました: {{error}}",

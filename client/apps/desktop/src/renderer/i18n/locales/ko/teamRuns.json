@@ -74,7 +74,7 @@
       "window_exhausted": "Beatrice 5시간 할당량이 소진되었습니다. {{time}}에 재설정됩니다",
       "window_exhausted_soon": "Beatrice 5시간 할당량이 소진되었습니다. 곧 재설정됩니다"
     },
-    "api_invalid_request": "세션 손상, 새 세션으로 재시도"
+    "api_invalid_request": "대화 기록 손상, 처음부터 재시도"
   },
   "waiting": "디지털 직원이 시작되기를 기다리는 중…",
   "copyAll": "모두 복사",

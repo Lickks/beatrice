@@ -272,5 +272,14 @@
     "installFailed": "The team space “{{name}}” was created, but the template was not installed: {{reason}}",
     "amadeusFailed": "The team space “{{name}}” was created, but Amadeus was not enabled: {{reason}}",
     "failedHint": "Retry the unfinished part, or open the team space now: install templates from Settings · Team templates, and enable Amadeus from the chat in the bottom-right corner."
+  },
+  "copyTo": {
+    "title": "Copy “{{name}}” to another team space",
+    "employeeDesc": "Instructions, model, reasoning effort and Skills are copied (a Skill with the same name there is reused). Environment variables, MCP credentials and memory are not. You own the copy.",
+    "squadDesc": "The leader and digital-employee members are copied too (you own the copies); people are kept only if they are members there.",
+    "target": "Target team space",
+    "noOtherSpace": "You are not in any other team space.",
+    "confirm": "Copy",
+    "done": "Copied “{{name}}” to {{space}}"
   }
 }

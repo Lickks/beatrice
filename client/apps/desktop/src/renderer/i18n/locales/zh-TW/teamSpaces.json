@@ -266,5 +266,14 @@
     "installFailed": "團隊空間「{{name}}」已經建好，但範本沒裝上：{{reason}}",
     "amadeusFailed": "團隊空間「{{name}}」已經建好，但 Amadeus 沒啟用成功：{{reason}}",
     "failedHint": "可以重試未完成的部分，或先進入團隊空間：範本到設定·團隊範本裡安裝，Amadeus 在右下角的對話裡啟用。"
+  },
+  "copyTo": {
+    "title": "把「{{name}}」複製到另一個團隊空間",
+    "employeeDesc": "帶上指令、模型、推理強度和 Skill（目標空間有同名的就接上）；不帶環境變數、MCP 憑據和記憶。副本歸你所有。",
+    "squadDesc": "隊長和數位員工成員一起複製（副本歸你所有）；真人成員只帶目標空間裡也在的。",
+    "target": "目標團隊空間",
+    "noOtherSpace": "你還不在別的團隊空間裡。",
+    "confirm": "複製",
+    "done": "已把「{{name}}」複製到 {{space}}"
   }
 }

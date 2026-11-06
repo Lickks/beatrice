@@ -114,7 +114,8 @@
     "archiveSquad": "Archive squad",
     "notFoundTitle": "Squad not found",
     "loadFailedTitle": "Couldn't load this squad",
-    "backToList": "Back to squads"
+    "backToList": "Back to squads",
+    "copyToSpace": "Copy to team space…"
   },
   "instructions": {
     "placeholder": "e.g. Always start by writing a failing test. Prefer small, atomic commits.",

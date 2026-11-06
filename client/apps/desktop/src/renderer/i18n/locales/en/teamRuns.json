@@ -74,7 +74,7 @@
       "window_exhausted": "Beatrice 5-hour quota used up, resets at {{time}}",
       "window_exhausted_soon": "Beatrice 5-hour quota used up, resets soon"
     },
-    "api_invalid_request": "Session broken, retrying with a fresh one"
+    "api_invalid_request": "Conversation history broken, retrying from scratch"
   },
   "waiting": "Waiting for the digital employee to start…",
   "copyAll": "Copy all",

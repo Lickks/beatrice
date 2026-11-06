@@ -30,6 +30,7 @@ import { teamQueryClient } from '../query/client';
 import { squadDetailOptions, squadKeys, squadMembersOptions, squadStatusOptions } from '../query/pageQueries';
 import { AvatarControl } from '@/components/avatar/AvatarControl';
 import { ZoomableAvatar } from '@/components/avatar/ZoomableAvatar';
+import { CopyToSpaceDialog } from '../spaces/CopyToSpaceDialog';
 import { SquadInstructions } from '../squads/SquadInstructions';
 import { SquadMembersTab } from '../squads/SquadMembersTab';
 import { SquadRecentWork } from '../squads/SquadRecentWork';
@@ -111,6 +112,7 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
   const members = useQuery(squadMembersOptions(spaceId, squadId), teamQueryClient).data ?? NO_MEMBERS;
   const statuses = useQuery(squadStatusOptions(spaceId, squadId), teamQueryClient).data ?? NO_STATUSES;
   const [descDraft, setDescDraft] = useState<string | null>(null);
+  const [copying, setCopying] = useState(false);
 
   const base = squadPath(squadId);
   /** 改完让这个小队的详情、成员、状态和列表一起重取 */
@@ -194,7 +196,7 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
           )}
         </>,
       )}
-      actions={squad.can_manage && (
+      actions={(squad.can_manage || !squad.archived_at) && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button size="sm" variant="secondary" tone="quiet" compact aria-label={t('detail.menu')}>
@@ -203,13 +205,18 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             {!squad.archived_at && (
+              <DropdownMenuItem onSelect={() => setCopying(true)}>{t('detail.copyToSpace')}</DropdownMenuItem>
+            )}
+            {squad.can_manage && !squad.archived_at && (
               <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void archive('archive')}>
                 {t('detail.archiveSquad')}
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void archive('delete')}>
-              {t('delete.action')}
-            </DropdownMenuItem>
+            {squad.can_manage && (
+              <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void archive('delete')}>
+                {t('delete.action')}
+              </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       )}
@@ -297,6 +304,8 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
           </div>
         </section>
       </div>
+      <CopyToSpaceDialog kind="squad" sourceId={squad.id} sourceName={squad.name} currentSpaceId={spaceId}
+        open={copying} onOpenChange={setCopying} />
     </TeamPage>
   );
 }

@@ -90,7 +90,8 @@
     "deleteErrors": {
       "team_employee_leads_squad": "It still leads a squad. Change the squad's leader or delete the squad first.",
       "team_employee_node_cleanup_failed": "The execution node is unreachable. The employee is archived but its disk wasn't cleaned yet. Try deleting again later."
-    }
+    },
+    "copyToSpace": "Copy to team space…"
   },
   "create": {
     "squadJoinFailed": "The employee was created, but adding it to the squad failed: {{error}}",

@@ -203,6 +203,41 @@ def create_squad(session: Session, space_id: str, user_id: str, body: dict[str, 
     return _touch(session, squad, user_id, "squad:created")
 
 
+def copy_squad(ctx: TeamContext, session: Session, squad: tm.TeamSquad, user_id: str, space_id: str
+               ) -> tuple[dict[str, Any], list[str]]:
+    """把小队复制到另一个团队空间（#4019）：队长和员工成员各复制一份（规则同复制数字员工，复制者是所有者），
+    真人成员只带目标空间里也是成员的。返回 (新小队, 新建的员工 id)。复制者要能用源小队里的这些员工（同建小队的规则）。"""
+    from awb_cp.team import employees
+
+    if space_id == squad.space_id:
+        raise TeamError("target_space_id must be another team space", "team_squad_invalid")
+    require_member(session, space_id, user_id)
+    made: dict[str, tm.TeamEmployee] = {}
+
+    def copy_of(emp_id: str) -> tm.TeamEmployee:
+        if emp_id not in made:
+            src = _wireable_employee(session, squad.space_id, emp_id, user_id, "member")
+            made[emp_id] = employees.copy_row(ctx, session, src, owner_id=user_id, name=None, with_skills=True,
+                                              space_id=space_id)
+        return made[emp_id]
+
+    leader = copy_of(squad.leader_id)
+    view = create_squad(session, space_id, user_id, {
+        "name": squad.name, "description": squad.description, "instructions": squad.instructions,
+        "avatar": squad.avatar, "leader_id": leader.user_id})
+    new = session.get(tm.TeamSquad, view["id"])
+    for m in session.scalars(select(tm.TeamSquadMember).where(tm.TeamSquadMember.squad_id == squad.id)
+                             .order_by(tm.TeamSquadMember.created_at)):
+        if m.member_type == ACTOR_EMPLOYEE:
+            emp = session.get(tm.TeamEmployee, m.member_id)
+            if m.member_id == squad.leader_id or emp is None or emp.archived_at or emp.deleted_at:
+                continue
+            add_member(session, new, user_id, ACTOR_EMPLOYEE, copy_of(m.member_id).user_id, m.role)
+        elif member_role(session, space_id, m.member_id) is not None:
+            add_member(session, new, user_id, m.member_type, m.member_id, m.role)
+    return squad_view(session, new), [e.user_id for e in made.values()]
+
+
 def update_squad(session: Session, squad: tm.TeamSquad, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
     _require_manage(session, squad, user_id)
     if "name" in body:
@@ -725,14 +760,15 @@ def register_tools(ctx: TeamContext) -> None:
     squad_ref = _p("string", "Squad id (or exact name)")
     member_type = _p("string", "Member type", enum=list(MEMBER_TYPES))
 
-    def tool(name: str, description: str, props: dict[str, Any], required: tuple[str, ...] = ()) -> Any:
+    def tool(name: str, description: str, props: dict[str, Any], required: tuple[str, ...] = (),
+             visible: Any = None) -> Any:
         schema: dict[str, Any] = {"type": "object", "properties": props, "additionalProperties": False}
         if required:
             schema["required"] = list(required)
 
         def deco(fn: Any) -> Any:
-            ctx.tools.register(name, category="squad", description=description, input_schema=schema)(
-                _checked(schema, fn))
+            ctx.tools.register(name, category="squad", description=description, input_schema=schema,
+                               visible=visible)(_checked(schema, fn))
             return fn
 
         return deco
@@ -755,6 +791,21 @@ def register_tools(ctx: TeamContext) -> None:
         return create_squad(session, ident.space_id, _owner(session, ident), {
             "name": args["name"], "leader_id": _employee_ref(session, ident, args["leader"]),
             "description": args.get("description", ""), "avatar": args.get("avatar_url", "")})
+
+    @tool("squad_copy", "Copy a squad into another team space you belong to (only for a person acting as themselves). "
+          "The leader and employee members are copied like employee_copy (you own the copies); people are kept "
+          "only if they are members there.", {"squad_id": squad_ref,
+                                               "target_space": _p("string", "Team space id, slug or name")},
+          ("squad_id", "target_space"), visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+    def squad_copy(session: Session, tctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        from awb_cp.team.employees import push_after_commit
+        from awb_cp.team.tools import target_space
+
+        squad = _squad_ref(session, ident, args["squad_id"])
+        view, made = copy_squad(tctx, session, squad, _owner(session, ident),
+                                target_space(session, ident, args["target_space"]))
+        push_after_commit(tctx, session, made)
+        return view
 
     @tool("squad_update", "Update a squad (multica squad update). Allowed when your owner created the squad or is a "
           "team-space owner / admin.", {
@@ -881,6 +932,17 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             squad = _load_for_user(session, squad_id, user["id"])
             return ok((delete_squad if permanent else archive_squad)(session, ctx, squad, user["id"]))
+
+    @router.post("/v1/squads/{squad_id}/copy")
+    def copy_route(squad_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                   user: dict = Depends(current_user)) -> Any:
+        from awb_cp.team.employees import push_after_commit
+
+        with ctx.session() as session:
+            squad = _load_for_user(session, squad_id, user["id"])
+            view, made = copy_squad(ctx, session, squad, user["id"], str(body.get("target_space_id") or ""))
+            push_after_commit(ctx, session, made)
+            return ok(view)
 
     @router.get("/v1/squads/{squad_id}/members")
     def members_route(squad_id: str, user: dict = Depends(current_user)) -> Any:
