@@ -328,6 +328,7 @@ class ControlStore:
             col["name"] for col in inspect(self.engine).get_columns("team_workflows")
         }
         self._add_missing_team_columns()
+        self._add_missing_team_indexes()
         if workflow_owner_missing:
             self._backfill_workflow_owners()
         if needs_user_kind_column:
@@ -403,6 +404,27 @@ class ControlStore:
             for table_name in _RETIRED_TEAM_TABLES:
                 if table_name in tables:
                     session.execute(text(f"DROP TABLE {table_name}"))
+
+    def _add_missing_team_indexes(self) -> None:
+        """给已建的 team_* 表补 ORM 上新加的索引（``create_all`` 不会给已有表加索引）。
+
+        只在 MySQL 上做；SQLite 测试库每次按 ORM 建表，索引本来就在。可重入。
+        """
+        if self.engine.dialect.name != "mysql":
+            return
+        inspector = inspect(self.engine)
+        tables = set(inspector.get_table_names())
+        with self._session() as session:
+            for table in m.ControlBase.metadata.sorted_tables:
+                if not table.name.startswith("team_") or table.name not in tables:
+                    continue
+                have = {row["name"] for row in inspector.get_indexes(table.name)}
+                for index in table.indexes:
+                    if index.name in have:
+                        continue
+                    kind = "UNIQUE KEY" if index.unique else "KEY"
+                    columns = ", ".join(column.name for column in index.columns)
+                    session.execute(text(f"ALTER TABLE {table.name} ADD {kind} {index.name} ({columns})"))
 
     def _upgrade_migration_progress(self, columns: set[str]) -> None:
         """v12→v13：迁移作业表换成按轮进度。只按实际列判断，可重入。

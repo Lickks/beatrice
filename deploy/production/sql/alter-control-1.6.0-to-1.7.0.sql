@@ -19,6 +19,8 @@
 --     新表 team_issue_unread                          任务对成员未读（数字员工跑完的任务，侧栏圆点用）；存量为空，不会有任务亮起来
 --     team_employees 新增 ssh_enabled / docs_enabled  数字员工的「SSH 工具」「文档工具」开关（员工设置里改）；存量员工为开
 --     team_pull_requests 新增 conflicted / conflict_sha / conflict_checked_at  MR 合并冲突结论（唤醒条件「有合并冲突」用）；存量为未冲突、无结论，下一轮扫描补上
+--     team_runs 新增索引 (space_id, completed_at) / (space_id, created_at)、team_attachments 新增索引 (chat_message_id)
+--       用量统计按结束 / 创建时间分两段走索引，对话列表批量取附件不再全表扫；只加索引，不改数据
 --   加列带默认值或可空，不改存量数据；删掉的两列只记了当时安装用的引擎和模型，没有别处在读。
 --
 -- 说明
@@ -182,6 +184,28 @@ UPDATE team_workflows SET owner_id = (
 WHERE is_default = 0 AND owner_id IS NULL;
 
 ALTER TABLE team_employee_revisions MODIFY COLUMN action VARCHAR(32) NOT NULL;
+
+-- 用量统计与对话列表的索引（只加索引，不动列；已存在就跳过，可重入）
+SET @stmt := IF((SELECT COUNT(*) FROM information_schema.STATISTICS
+  WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_runs'
+    AND INDEX_NAME = 'idx_team_runs_space_completed') = 0,
+  'ALTER TABLE team_runs ADD KEY idx_team_runs_space_completed (space_id, completed_at)',
+  'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF((SELECT COUNT(*) FROM information_schema.STATISTICS
+  WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_runs'
+    AND INDEX_NAME = 'idx_team_runs_space_created') = 0,
+  'ALTER TABLE team_runs ADD KEY idx_team_runs_space_created (space_id, created_at)',
+  'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF((SELECT COUNT(*) FROM information_schema.STATISTICS
+  WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_attachments'
+    AND INDEX_NAME = 'idx_team_attachments_chat_message') = 0,
+  'ALTER TABLE team_attachments ADD KEY idx_team_attachments_chat_message (chat_message_id)',
+  'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
 INSERT INTO schema_meta(component, version, updated_at)
 VALUES ('control-plane', 14, UTC_TIMESTAMP())

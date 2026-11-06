@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -29,6 +30,9 @@ log = logging.getLogger("awb.cp.team.quota")
 WINDOW_EXHAUSTED = "quota.window_exhausted"
 WARN_PCT = 80.0
 WINDOW = timedelta(hours=5)
+#: 一轮额度检查的总时限：最多 8 个员工并发，超出就放弃剩下的，下一轮再查
+DRAIN_TIMEOUT = 15.0
+DRAIN_WORKERS = 8
 #: 节点那边的时区（``awb_common.quota.token._TZ``），通知正文里的「几点恢复」按它写
 _TZ = ZoneInfo("Asia/Shanghai")
 _RESETS_AT_RE = re.compile(r"\[quota\.window_exhausted resets_at=([^\]\s]+)\]")
@@ -141,11 +145,21 @@ class QuotaAlerts:
     def drain(self) -> None:
         with self._lock:
             pending, self._pending = self._pending, {}
-        for employee_id, error in pending.items():
-            try:
-                self._check(employee_id, error)
-            except Exception:  # noqa: BLE001 - 一个员工出错不影响别的
-                log.exception("quota alert for employee %s failed", employee_id)
+        if not pending:
+            return
+        pool = ThreadPoolExecutor(max_workers=min(DRAIN_WORKERS, len(pending)),
+                                  thread_name_prefix="team-quota")
+        futures = {pool.submit(self._check, employee_id, error): employee_id
+                   for employee_id, error in pending.items()}
+        done, not_done = wait(futures, timeout=DRAIN_TIMEOUT)
+        for future in done:
+            error = future.exception()
+            if error is not None:
+                log.error("quota alert for employee %s failed", futures[future], exc_info=error)
+        for future in not_done:
+            log.warning("quota alert for employee %s timed out after %.0fs", futures[future], DRAIN_TIMEOUT)
+        # 不 join：在跑的请求自己带 10 秒超时，线程池线程会自然结束，这轮不再等它们。
+        pool.shutdown(wait=False, cancel_futures=True)
 
     def _check(self, employee_id: str, error: str | None) -> None:
         q = fetch_quota(self.ctx, employee_id)
@@ -174,7 +188,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     alerts = QuotaAlerts(ctx)
     ctx.services["quota"] = alerts
     ctx.bus.on("run.status_changed", alerts.on_run_status_changed)
-    ctx.jobs.add("team-quota-alerts", 5.0, alerts.drain)
+    ctx.jobs.add("team-quota-alerts", 5.0, alerts.drain, threaded=True)
 
     @router.get("/v1/employees/{employee_id}/quota")
     def get_quota(employee_id: str, user: dict = Depends(current_user)):

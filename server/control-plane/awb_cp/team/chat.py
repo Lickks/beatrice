@@ -45,8 +45,10 @@ import re
 import threading
 from typing import Any
 
+from awb_cp import models as cm
+
 from fastapi import APIRouter, Body, Depends, Query
-from sqlalchemy import and_, event, func, or_, select
+from sqlalchemy import and_, case, event, func, or_, select
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
@@ -278,60 +280,116 @@ def _attachments(session: Session, message_ids: list[str]) -> dict[str, list[dic
 
 def message_views(session: Session, rows: list[tm.TeamChatMessage]) -> list[dict[str, Any]]:
     atts = _attachments(session, [r.id for r in rows])
-    return [{
-        "id": r.id, "chat_id": r.chat_id, "role": r.role, "content": r.content, "run_id": r.run_id,
-        "failure_reason": r.failure_reason, "failure_dismissed": r.failure_dismissed_at is not None,
-        "elapsed_ms": r.elapsed_ms, "created_at": r.created_at,
-        "attachments": atts.get(r.id, []), "quick_actions": r.quick_actions_json or [],
-        "file_snapshot": ((session.get(tm.TeamRun, r.run_id).context_json or {}).get("file_snapshot")
-                          if r.run_id and session.get(tm.TeamRun, r.run_id) else None),
-        "file_snapshot_end": ((session.get(tm.TeamRun, r.run_id).context_json or {}).get("file_snapshot_end")
-                              if r.run_id and session.get(tm.TeamRun, r.run_id) else None),
-        "native_output": bool(r.run_id and session.scalar(select(tm.TeamChatEventBatch.run_id).where(
-            tm.TeamChatEventBatch.run_id == r.run_id).limit(1))),
-    } for r in rows]
+    run_ids = {r.run_id for r in rows if r.run_id}
+    runs: dict[str, tm.TeamRun] = {}
+    native: set[str] = set()
+    if run_ids:
+        runs = {run.id: run for run in session.scalars(select(tm.TeamRun).where(tm.TeamRun.id.in_(run_ids)))}
+        native = set(session.scalars(select(tm.TeamChatEventBatch.run_id).where(
+            tm.TeamChatEventBatch.run_id.in_(run_ids)).distinct()))
+    out = []
+    for r in rows:
+        context = (runs[r.run_id].context_json or {}) if r.run_id in runs else {}
+        out.append({
+            "id": r.id, "chat_id": r.chat_id, "role": r.role, "content": r.content, "run_id": r.run_id,
+            "failure_reason": r.failure_reason, "failure_dismissed": r.failure_dismissed_at is not None,
+            "elapsed_ms": r.elapsed_ms, "created_at": r.created_at,
+            "attachments": atts.get(r.id, []), "quick_actions": r.quick_actions_json or [],
+            "file_snapshot": context.get("file_snapshot"),
+            "file_snapshot_end": context.get("file_snapshot_end"),
+            "native_output": bool(r.run_id and r.run_id in native),
+        })
+    return out
+
+
+def _employee_map(session: Session, chats: list[tm.TeamChat]) -> dict[str, tm.TeamEmployee]:
+    employee_ids = {chat.employee_id for chat in chats}
+    if not employee_ids:
+        return {}
+    return {row.user_id: row for row in session.scalars(
+        select(tm.TeamEmployee).where(tm.TeamEmployee.user_id.in_(employee_ids)))}
+
+
+def _warm_employee_owners(session: Session, employees: list[tm.TeamEmployee]) -> None:
+    """一次把归属人查进会话缓存：``can_invoke_employee`` 里逐个 ``session.get(User)`` 就不再各发一条 SQL。"""
+    owner_ids = {employee.owner_id for employee in employees if employee.owner_id}
+    if owner_ids:
+        list(session.scalars(select(cm.User).where(cm.User.id.in_(owner_ids))))
+
+
+def chat_views(session: Session, chats: list[tm.TeamChat],
+               employees: dict[str, tm.TeamEmployee] | None = None) -> list[dict[str, Any]]:
+    """整页对话一次算完：最后一条、首条用户消息、未读数各一条批量 SQL，不再每个对话查一遍。"""
+    if not chats:
+        return []
+    if employees is None:
+        employees = _employee_map(session, chats)
+    _warm_employee_owners(session, list(employees.values()))
+    M = tm.TeamChatMessage
+    chat_ids = [chat.id for chat in chats]
+    bounds = session.execute(
+        select(M.chat_id, func.min(case((M.role == "user", M.created_at))), func.max(M.created_at))
+        .where(M.chat_id.in_(chat_ids)).group_by(M.chat_id)).all()
+    first_at = {chat_id: first for chat_id, first, _last in bounds}
+    last_at = {chat_id: last for chat_id, _first, last in bounds}
+    firsts: dict[str, tm.TeamChatMessage] = {}
+    lasts: dict[str, tm.TeamChatMessage] = {}
+    stamps = {stamp for stamp in (*first_at.values(), *last_at.values()) if stamp}
+    if stamps:
+        # 时间相同的消息可能不止一条：再按 id 取最大的那条，和原来 order_by(created_at, id) 的口径一致
+        for row in session.scalars(select(M).where(M.chat_id.in_(chat_ids), M.created_at.in_(stamps))):
+            if row.role == "user" and first_at.get(row.chat_id) == row.created_at:
+                if row.chat_id not in firsts or row.id > firsts[row.chat_id].id:
+                    firsts[row.chat_id] = row
+            if last_at.get(row.chat_id) == row.created_at:
+                if row.chat_id not in lasts or row.id > lasts[row.chat_id].id:
+                    lasts[row.chat_id] = row
+    C = tm.TeamChat
+    unread_rows = session.execute(
+        select(M.chat_id, func.count()).join(C, C.id == M.chat_id).where(
+            M.chat_id.in_(chat_ids), M.role == "assistant",
+            or_(C.last_read_at.is_(None), M.created_at > C.last_read_at)).group_by(M.chat_id)).all()
+    unread = {chat_id: int(count) for chat_id, count in unread_rows}
+    out = []
+    for chat in chats:
+        employee = employees.get(chat.employee_id)
+        last = lasts.get(chat.id)
+        first = firsts.get(chat.id)
+        count = unread.get(chat.id, 0)
+        out.append({
+            "id": chat.id,
+            "space_id": chat.space_id,
+            "employee_id": chat.employee_id,
+            "employee_name": employee.name if employee else "",
+            "employee_archived": bool(employee is None or employee.archived_at),
+            "can_invoke": bool(employee) and can_invoke_employee(session, employee, actor_type=ACTOR_MEMBER,
+                                                                 actor_id=chat.user_id),
+            "user_id": chat.user_id,
+            "title": chat.title,
+            "project_id": chat.project_id,
+            "generation": chat.generation,
+            "resume_anchor": chat.resume_anchor_json,
+            "revision": chat.revision,
+            "high_watermark": int(chat.high_watermark or 0),
+            "issue_id": leading_issue_id(first.content if first else None),
+            "status": chat.status,
+            "pinned": bool(chat.pinned_at),
+            "pinned_at": chat.pinned_at,
+            "has_unread": count > 0,
+            "unread_count": count,
+            "last_message": {"role": last.role, "content": last.content[:200],
+                             "failure_reason": None if last.failure_dismissed_at else last.failure_reason,
+                             "created_at": last.created_at} if last else None,
+            "last_read_at": chat.last_read_at,
+            "created_at": chat.created_at,
+            "updated_at": chat.updated_at,
+        })
+    return out
 
 
 def chat_view(session: Session, chat: tm.TeamChat) -> dict[str, Any]:
-    employee = session.get(tm.TeamEmployee, chat.employee_id)
-    last = session.scalars(select(tm.TeamChatMessage).where(tm.TeamChatMessage.chat_id == chat.id)
-                           .order_by(tm.TeamChatMessage.created_at.desc(), tm.TeamChatMessage.id.desc())).first()
-    unread_q = select(func.count()).select_from(tm.TeamChatMessage).where(
-        tm.TeamChatMessage.chat_id == chat.id, tm.TeamChatMessage.role == "assistant")
-    if chat.last_read_at:
-        unread_q = unread_q.where(tm.TeamChatMessage.created_at > chat.last_read_at)
-    unread = int(session.scalar(unread_q) or 0)
-    first = session.scalar(select(tm.TeamChatMessage.content).where(
-        tm.TeamChatMessage.chat_id == chat.id, tm.TeamChatMessage.role == "user")
-        .order_by(tm.TeamChatMessage.created_at, tm.TeamChatMessage.id).limit(1))
-    return {
-        "id": chat.id,
-        "space_id": chat.space_id,
-        "employee_id": chat.employee_id,
-        "employee_name": employee.name if employee else "",
-        "employee_archived": bool(employee is None or employee.archived_at),
-        "can_invoke": bool(employee) and can_invoke_employee(session, employee, actor_type=ACTOR_MEMBER,
-                                                             actor_id=chat.user_id),
-        "user_id": chat.user_id,
-        "title": chat.title,
-        "project_id": chat.project_id,
-        "generation": chat.generation,
-        "resume_anchor": chat.resume_anchor_json,
-        "revision": chat.revision,
-        "high_watermark": int(chat.high_watermark or 0),
-        "issue_id": leading_issue_id(first),
-        "status": chat.status,
-        "pinned": bool(chat.pinned_at),
-        "pinned_at": chat.pinned_at,
-        "has_unread": unread > 0,
-        "unread_count": unread,
-        "last_message": {"role": last.role, "content": last.content[:200],
-                         "failure_reason": None if last.failure_dismissed_at else last.failure_reason,
-                         "created_at": last.created_at} if last else None,
-        "last_read_at": chat.last_read_at,
-        "created_at": chat.created_at,
-        "updated_at": chat.updated_at,
-    }
+    views = chat_views(session, [chat])
+    return views[0] if views else {}
 
 
 def _publish_chat(session: Session, chat: tm.TeamChat, event_type: str, payload: dict[str, Any] | None = None) -> None:
@@ -966,12 +1024,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 q = q.where(tm.TeamChat.status == "archived")
             elif status != "all":
                 q = q.where(tm.TeamChat.status == "active")
-            out = []
-            for chat in session.scalars(q.order_by(tm.TeamChat.updated_at.desc())):
-                employee = session.get(tm.TeamEmployee, chat.employee_id)
-                if employee is not None and can_view_employee(session, employee, user["id"]):
-                    out.append(chat_view(session, chat))
-            return ok(out)
+            chats = list(session.scalars(q.order_by(tm.TeamChat.updated_at.desc())))
+            employees = _employee_map(session, chats)
+            visible = [chat for chat in chats
+                       if (employee := employees.get(chat.employee_id)) is not None
+                       and can_view_employee(session, employee, user["id"])]
+            return ok(chat_views(session, visible, employees=employees))
 
     @router.get("/v1/spaces/{space_id}/chats/pending")
     def list_pending(space_id: str, user: dict = Depends(current_user)) -> Any:

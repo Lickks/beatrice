@@ -182,7 +182,7 @@ class _ProgressReader:
 
 
 def create_control_plane_app(settings: Settings) -> FastAPI:
-    from awb_cp.service import ControlPlaneError, ControlPlaneService, operator_identifier
+    from awb_cp.service import ControlPlaneError, ControlPlaneService, call_nodes, operator_identifier
     from awb_cp.control_store import (
         AuthenticationError,
         ConflictError,
@@ -1117,12 +1117,18 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             str(n.get("id") or ""): str(n.get("name") or n.get("id") or "")
             for n in service.list_nodes_with_user_counts()
         }
-        for node_id, node_params in targets:
-            body = {**node_params, "date": date}
-            try:
-                result = _node_admin_call(node_id, "log_day_list", body, timeout=AGGREGATE_TIMEOUT)
-            except ControlPlaneError as error:
-                errors.append({"node_id": node_id, "node_name": node_names.get(node_id) or node_id, "error": str(error)})
+        target_ids = [node_id for node_id, _params in targets]
+        target_params = dict(targets)
+        fetched = call_nodes(
+            target_ids,
+            lambda node_id: _node_admin_call(
+                node_id, "log_day_list", {**target_params[node_id], "date": date}, timeout=AGGREGATE_TIMEOUT
+            ),
+        )
+        for (node_id, _node_params), (result, error) in zip(targets, fetched):
+            if error is not None:
+                errors.append({"node_id": node_id, "node_name": node_names.get(node_id) or node_id,
+                               "error": str(error)})
                 continue
             name = node_names.get(node_id) or node_id
             for item in (result or {}).get("files") or []:
@@ -1491,8 +1497,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             except Exception as error:  # noqa: BLE001
                 return {"error": str(error)[:500]}
         node_ids = [str(node["id"]) for node in service.list_nodes_with_user_counts() if node.get("status") == "online"]
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            return {"nodes": dict(zip(node_ids, pool.map(probe, node_ids)))}
+        return {"nodes": dict(zip(node_ids, (result for result, _error in call_nodes(node_ids, probe))))}
 
     def _engine_update_rollback(params: dict[str, Any]) -> dict[str, Any]:
         engine = str(params.get("engine") or "").strip().lower()
@@ -1910,15 +1915,17 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 str(n.get("id") or ""): str(n.get("name") or n.get("id") or "")
                 for n in service.list_nodes_with_user_counts()
             }
-            for node_id, node_params in targets:
-                try:
-                    result = _node_admin_call(
-                        node_id,
-                        "log_export_day",
-                        {**node_params, "date": date},
-                        timeout=AGGREGATE_TIMEOUT,
-                    )
-                except ControlPlaneError as error:
+            target_ids = [node_id for node_id, _params in targets]
+            target_params = dict(targets)
+            exported = call_nodes(
+                target_ids,
+                lambda node_id: _node_admin_call(
+                    node_id, "log_export_day", {**target_params[node_id], "date": date},
+                    timeout=AGGREGATE_TIMEOUT,
+                ),
+            )
+            for (node_id, _node_params), (result, error) in zip(targets, exported):
+                if error is not None:
                     errors.append(f"{node_id}: {error}")
                     continue
                 node_dir = (node_names.get(node_id) or node_id).replace("/", "_")

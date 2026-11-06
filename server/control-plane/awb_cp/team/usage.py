@@ -33,7 +33,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from awb_cp.team import models as tm
 from awb_cp.team.core import (
@@ -153,18 +153,43 @@ def _outcome(run: tm.TeamRun) -> tuple[str, str]:
     return "failed", run.failure_reason or "unclassified"
 
 
+#: 用量统计只读这些列：``result_output`` / ``issue_snapshot_json`` / ``changed_files_json`` 这类大字段
+#: 不进查询，整行也就不用拖回来。新增字段先确认这里，别让 ORM 再逐行懒加载。
+_USAGE_RUN_FIELDS = (
+    "id", "space_id", "employee_id", "kind", "issue_id", "chat_id", "autopilot_run_id", "status",
+    "goal_id", "handoff_source_run_id", "delegated_from_run_id", "skill_versions_json", "trigger_source",
+    "trigger_comment_id", "trigger_summary", "context_json", "is_leader", "squad_id", "attempt",
+    "max_attempts", "retry_of_run_id", "rerun_of_run_id", "engine", "model", "branch_name", "wait_reason",
+    "failure_reason", "error", "cancelled_by_type", "cancelled_by_id", "input_tokens", "output_tokens",
+    "cache_read_tokens", "cache_creation_tokens", "fire_at", "dispatched_at", "started_at",
+    "completed_at", "created_at",
+)
+
+
 def ended_runs(session: Session, *, space_id: str | None = None, employee_id: str | None = None,
                cutoff: str, project_id: str | None = None) -> list[tm.TeamRun]:
+    """已结束、且在查看窗口内的运行。
+
+    ``completed_at >= cutoff`` 与 ``completed_at IS NULL AND created_at >= cutoff`` 拆成两条
+    查询，各自能走 (space_id, completed_at) / (space_id, created_at) 索引；原来的
+    ``OR + IS NULL`` 即使有索引也常常退化成整表扫。两段条件互斥，结果直接拼接。
+    """
     R = tm.TeamRun
-    q = select(R).where(R.status.in_(TERMINAL), ((R.completed_at >= cutoff)
-                                                 | (R.completed_at.is_(None) & (R.created_at >= cutoff))))
-    if space_id:
-        q = q.where(R.space_id == space_id)
-    if employee_id:
-        q = q.where(R.employee_id == employee_id)
-    if project_id:
-        q = q.join(tm.TeamIssue, tm.TeamIssue.id == R.issue_id).where(tm.TeamIssue.project_id == project_id)
-    return list(session.scalars(q))
+    fields = [getattr(R, field) for field in _USAGE_RUN_FIELDS]
+
+    def build(*where: Any) -> Any:
+        q = select(R).options(load_only(*fields)).where(R.status.in_(TERMINAL), *where)
+        if space_id:
+            q = q.where(R.space_id == space_id)
+        if employee_id:
+            q = q.where(R.employee_id == employee_id)
+        if project_id:
+            q = q.join(tm.TeamIssue, tm.TeamIssue.id == R.issue_id).where(tm.TeamIssue.project_id == project_id)
+        return q
+
+    ended = build(R.completed_at.is_not(None), R.completed_at >= cutoff)
+    undated = build(R.completed_at.is_(None), R.created_at >= cutoff)
+    return list(session.scalars(ended)) + list(session.scalars(undated))
 
 
 def restricted_ids(session: Session, space_id: str, user_id: str, employee_ids: Iterable[str]) -> set[str]:

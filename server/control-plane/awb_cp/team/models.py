@@ -421,6 +421,7 @@ class TeamAttachment(ControlBase):
     __table_args__ = (
         Index("idx_team_attachments_issue", "issue_id"),
         Index("idx_team_attachments_comment", "comment_id"),
+        Index("idx_team_attachments_chat_message", "chat_message_id"),
         {**_TABLE_ARGS},
     )
 
@@ -542,6 +543,9 @@ class TeamRun(ControlBase):
     __tablename__ = "team_runs"
     __table_args__ = (
         Index("idx_team_runs_employee_status", "employee_id", "status"),
+        #: 用量统计按结束时间 / 创建时间取已结束运行，两段 UNION ALL 各走一条索引
+        Index("idx_team_runs_space_completed", "space_id", "completed_at"),
+        Index("idx_team_runs_space_created", "space_id", "created_at"),
         Index("idx_team_runs_issue", "issue_id", "created_at"),
         Index("idx_team_runs_status", "status", "node_id"),
         Index("idx_team_runs_chat", "chat_id"),
