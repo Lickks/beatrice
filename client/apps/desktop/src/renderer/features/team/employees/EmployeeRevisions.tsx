@@ -198,7 +198,7 @@ function TextDiff({ before, after }: { before: string; after: string }) {
           data-diff={line.kind}
           className={cn(
             'whitespace-pre-wrap break-words px-3',
-            line.kind === 'add' && 'bg-[var(--success-bg)] text-[var(--success-fg)]',
+            line.kind === 'add' && 'bg-[var(--diff-add-bg)] text-[var(--diff-add-fg)]',
             line.kind === 'del' && 'bg-[var(--error-bg)] text-[var(--error-fg)]',
             line.kind === 'same' && 'text-[var(--text-secondary)]',
           )}

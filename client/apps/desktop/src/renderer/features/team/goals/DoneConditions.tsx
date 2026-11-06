@@ -20,8 +20,8 @@ const fmtTime = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
 
 const STATE_COLOR: Record<CheckState, string> = {
   pending: 'var(--text-tertiary)',
-  running: '#f59e0b',
-  passed: '#22c55e',
+  running: 'var(--warning-fg)',
+  passed: 'var(--diff-add-fg)',
   failed: 'var(--error-fg)',
   error: 'var(--error-fg)',
 };

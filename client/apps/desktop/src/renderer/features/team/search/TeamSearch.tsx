@@ -180,7 +180,7 @@ function Highlight({ text, query }: { text: string; query: string }) {
     <>
       {splitHighlight(text, query).map((part, i) =>
         part.hit ? (
-          <mark key={i} className="rounded-sm bg-yellow-200 text-inherit dark:bg-yellow-900/60">
+          <mark key={i} className="rounded-sm bg-search-match-bg text-search-match-fg">
             {part.text}
           </mark>
         ) : (

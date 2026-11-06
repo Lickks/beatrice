@@ -309,7 +309,7 @@ export function ThreadMinimap({
                 >
                   <span className="flex min-w-0 flex-1 items-center gap-1.5">
                     <span className="truncate">{title(it.comment)}</span>
-                    {it.thread.root.resolved_at && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--success-fg)]" aria-hidden />}
+                    {it.thread.root.resolved_at && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--diff-add-fg)]" aria-hidden />}
                   </span>
                   <span className="flex shrink-0" aria-hidden>
                     <AvatarStack size="sm" more={people.length - 3}>

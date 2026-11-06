@@ -742,7 +742,7 @@ const CommentCard = memo(function CommentCard({
           </TeamTip>
         )}
         {isConclusion && (
-          <span className="flex shrink-0 items-center gap-0.5 text-12 font-medium text-[var(--success-fg)]">
+          <span className="flex shrink-0 items-center gap-0.5 text-12 font-medium text-[var(--diff-add-fg)]">
             <Star className="h-3 w-3" />
             {t('comment.conclusion')}
           </span>

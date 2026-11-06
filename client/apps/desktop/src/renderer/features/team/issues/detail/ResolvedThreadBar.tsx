@@ -29,7 +29,7 @@ export function ResolvedThreadBar({
       data-resolved-bar
       onClick={onExpand}
     >
-      <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--success-fg)]" aria-hidden />
+      <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--diff-add-fg)]" aria-hidden />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex min-w-0 items-center gap-2 text-14">
           <span className="shrink-0 font-medium text-[var(--text-primary)]">{author}</span>

@@ -389,7 +389,7 @@ export function TaskTagEditor({
             type="button"
             onClick={() => void createTag()}
             disabled={!newName.trim()}
-            className="rounded-md bg-[var(--accent-cta-bg)] px-2 py-1 text-xs text-[var(--accent-cta-text)] disabled:opacity-40"
+            className="rounded-md bg-[var(--accent-cta-bg)] px-2 py-1 text-xs text-[var(--accent-pure-cta-fg)] disabled:opacity-40"
           >
             {t('taskTags.create')}
           </button>

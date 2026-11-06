@@ -109,7 +109,7 @@ function AttachmentFileLink({ blobId, name }: { blobId: string; name: string }) 
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" data-file-link={blobId} className="text-[var(--accent-link,var(--text-primary))] underline" onClick={() => setOpen(true)}>
+      <button type="button" data-file-link={blobId} className="text-[var(--msg-link)] underline" onClick={() => setOpen(true)}>
         {name}
       </button>
       {open && <AttachmentPreviewLayer file={previewFile(blobId, name)} onClose={() => setOpen(false)} />}

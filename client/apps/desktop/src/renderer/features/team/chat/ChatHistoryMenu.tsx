@@ -210,7 +210,7 @@ export function ChatHistoryMenu({
       )}
       {othersUnread > 0 && (
         <span
-          className="flex h-[16px] min-w-[16px] shrink-0 items-center justify-center rounded-full bg-[var(--accent-cta-bg)] px-1 text-11 font-semibold text-[var(--accent-cta-text)]"
+          className="flex h-[16px] min-w-[16px] shrink-0 items-center justify-center rounded-full bg-[var(--accent-cta-bg)] px-1 text-11 font-semibold text-[var(--accent-pure-cta-fg)]"
           title={t('dock.othersUnread', { count: othersUnread })}
           data-chat-history-others-unread
         >

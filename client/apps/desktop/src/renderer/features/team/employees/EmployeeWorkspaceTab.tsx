@@ -330,7 +330,7 @@ function RowButton({
         </span>
       </span>
       {running && (
-        <span className="shrink-0 rounded-full bg-[var(--surface-chip)] px-1.5 py-0.5 text-11 text-[var(--success-fg)]">
+        <span className="shrink-0 rounded-full bg-[var(--surface-chip)] px-1.5 py-0.5 text-11 text-[var(--diff-add-fg)]">
           {t('workspace.running')}
         </span>
       )}

@@ -118,12 +118,12 @@ export function CsvTable({ text, delimiter }: { text: string; delimiter: ',' | '
         <table className="min-w-full border-separate border-spacing-0 text-sm">
           <thead>
             <tr>
-              <th className="sticky left-0 top-0 z-20 w-12 border-b border-[var(--border-default)] bg-[var(--bg-primary,#fff)] px-3 py-2 text-right text-xs font-medium text-[var(--text-tertiary)]">#</th>
+              <th className="sticky left-0 top-0 z-20 w-12 border-b border-[var(--border-default)] bg-[var(--surface)] px-3 py-2 text-right text-xs font-medium text-[var(--text-tertiary)]">#</th>
               {table.header.map((title, column) => {
                 const dir = sort?.column === column ? sort.dir : null;
                 const Icon = dir === 'asc' ? ArrowUp : dir === 'desc' ? ArrowDown : ArrowUpDown;
                 return (
-                  <th key={column} className="sticky top-0 z-10 border-b border-[var(--border-default)] bg-[var(--bg-primary,#fff)] px-0 py-0 text-left" aria-sort={dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none'}>
+                  <th key={column} className="sticky top-0 z-10 border-b border-[var(--border-default)] bg-[var(--surface)] px-0 py-0 text-left" aria-sort={dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none'}>
                     <button type="button" className="group/sort flex w-full min-w-[72px] max-w-[320px] items-center gap-1 px-3 py-2 text-xs font-medium" onClick={() => toggle(column)}>
                       <span className="truncate" title={title}>
                         {title}
@@ -138,7 +138,7 @@ export function CsvTable({ text, delimiter }: { text: string; delimiter: ',' | '
           <tbody>
             {rows.slice(0, shown).map((row) => (
               <tr key={row.position} className="hover:bg-[var(--surface-hover-soft)]">
-                <td className="sticky left-0 border-b border-[var(--border-default)] bg-[var(--bg-primary,#fff)] px-3 py-1.5 text-right text-xs tabular-nums text-[var(--text-tertiary)]">{row.position + 1}</td>
+                <td className="sticky left-0 border-b border-[var(--border-default)] bg-[var(--surface)] px-3 py-1.5 text-right text-xs tabular-nums text-[var(--text-tertiary)]">{row.position + 1}</td>
                 {row.cells.map((cell, column) => (
                   <td key={column} className="max-w-[320px] truncate border-b border-[var(--border-default)] px-3 py-1.5" title={cell}>
                     {cell}
@@ -178,7 +178,7 @@ const entriesOf = (v: Container): Array<[string, unknown]> => (Array.isArray(v) 
 const formatKey = (key: string) => (/^[\p{L}\p{N}_$-]+$/u.test(key) ? key : JSON.stringify(key));
 const primitiveText = (v: unknown) => (typeof v === 'string' ? JSON.stringify(v) : String(v));
 const primitiveClass = (v: unknown) =>
-  typeof v === 'string' ? 'text-emerald-600 dark:text-emerald-400' : typeof v === 'number' ? 'text-sky-600 dark:text-sky-400' : 'text-amber-600 dark:text-amber-400';
+  typeof v === 'string' ? 'text-[var(--diff-add-fg)]' : typeof v === 'number' ? 'text-[var(--msg-link)]' : 'text-[var(--warning-fg)]';
 
 /** 折叠时行尾的预览：`{ id: 1, name: "a", … }`，嵌套的容器缩成 `{…}` / `[…]` */
 export function previewOf(value: Container): string {

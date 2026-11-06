@@ -107,7 +107,7 @@ function SourceContextContent({
               <div
                 className={cn(
                   kind && '-my-1 -mr-2 rounded-md px-2 py-1.5',
-                  kind === 'added' && 'bg-[var(--success-bg)]',
+                  kind === 'added' && 'bg-[var(--diff-add-bg)]',
                   kind === 'changed' && 'bg-[var(--warning-bg-soft)]',
                   kind === 'deleted' && 'bg-[var(--error-bg)]',
                 )}

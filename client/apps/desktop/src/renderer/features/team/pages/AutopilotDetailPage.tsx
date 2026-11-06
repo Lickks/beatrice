@@ -188,7 +188,7 @@ function repoFix(ap: Autopilot, code: string | null | undefined): RepoFix | null
 const STATUS_TONE: Record<string, string> = {
   // 运行中：蓝（和数字员工「工作中」同色）
   running: 'text-[var(--msg-link)]',
-  completed: 'text-[var(--success-fg)]',
+  completed: 'text-[var(--diff-add-fg)]',
   failed: 'text-[var(--error-fg)]',
   rejected: 'text-[var(--error-fg)]',
   skipped: 'text-muted-foreground',

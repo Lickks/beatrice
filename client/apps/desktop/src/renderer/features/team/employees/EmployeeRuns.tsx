@@ -364,7 +364,7 @@ export function RunsTab({
                     onKeyDown={(e) => openOnKey(e, () => onOpen(run))}
                     tabIndex={0}
                     title={t('runs.openTranscript')}
-                    className="group cursor-pointer border-b border-[var(--settings-theme-card-border)] last:border-b-0 hover:bg-[var(--surface-hover)] focus-visible:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--border-focus,var(--text-tertiary))]"
+                    className="group cursor-pointer border-b border-[var(--settings-theme-card-border)] last:border-b-0 hover:bg-[var(--surface-hover)] focus-visible:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)]"
                   >
                     <td className="w-full min-w-[220px] py-2.5 pl-4 pr-3">
                       <span className="flex min-w-0 items-start gap-2">

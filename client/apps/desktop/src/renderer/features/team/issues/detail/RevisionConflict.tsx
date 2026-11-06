@@ -81,7 +81,7 @@ function DiffCell({ side, cell }: { side: 'server' | 'local'; cell?: Cell }) {
         'grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)] px-2 py-1 font-mono text-xs leading-relaxed',
         !cell && 'bg-[var(--surface-chip)]',
         changed && side === 'server' && 'bg-[var(--error-bg)] text-[var(--error-fg)]',
-        changed && side === 'local' && 'bg-[var(--success-bg)] text-[var(--success-fg)]',
+        changed && side === 'local' && 'bg-[var(--diff-add-bg)] text-[var(--diff-add-fg)]',
       )}
     >
       <span className="select-none text-center opacity-70">{changed ? (side === 'server' ? '−' : '+') : ''}</span>

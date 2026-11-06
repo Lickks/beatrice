@@ -453,7 +453,7 @@ function KrCard({ kr }: { kr: GoalKeyResult }) {
           {kr.name}
         </span>
         {kr.met ? (
-          <span className="flex shrink-0 items-center gap-1 text-xs" style={{ color: GOAL_STATUS_LOOK.achieved.color }}>
+          <span className="flex shrink-0 items-center gap-1 text-xs" style={{ color: 'var(--msg-link)' }}>
             <CheckCircle2 size={13} aria-hidden />
             {t('kr.met')}
           </span>

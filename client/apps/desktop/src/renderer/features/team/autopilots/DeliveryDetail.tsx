@@ -25,7 +25,7 @@ import { canReplay, formatShortDateTime, type AutopilotDelivery, type AutopilotR
 
 const TRUNCATE_AT = 4096;
 const SIGNATURE_TONE: Record<string, string> = {
-  valid: 'border-transparent bg-[var(--success-bg)] text-[var(--success-fg)]',
+  valid: 'border-transparent bg-[var(--diff-add-bg)] text-[var(--diff-add-fg)]',
   invalid: 'border-transparent bg-[var(--error-bg)] text-[var(--error-fg)]',
 };
 
@@ -53,7 +53,7 @@ function CopyButton({ value }: { value: string }) {
       e.stopPropagation();
       void copy(value);
     }} className="flex items-center gap-1 rounded px-2 py-0.5 hover:bg-[var(--surface-hover)]">
-      {copied ? <Check size={12} className="text-[var(--success-fg)]" /> : <Copy size={12} />}
+      {copied ? <Check size={12} className="text-[var(--diff-add-fg)]" /> : <Copy size={12} />}
       {copied ? t('delivery.copiedShort') : t('delivery.copy')}
     </button>
   );
