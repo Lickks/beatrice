@@ -652,3 +652,31 @@ def test_claude_bridge_establishes_context_before_forwarding(store, monkeypatch,
     else:
         assert not forwarded
         assert json.loads(replies[0])["error"]["code"] == "INVALID_PARAMS"
+
+
+def test_unattributed_usage_warns_once_then_drops(store, monkeypatch, caplog):
+    import logging
+    import time
+    from awb_node import usage_meter as mod
+
+    op, sid = _setup(store, "claude")
+    root = Path(op.personal_root)
+    ledger = root / "state" / "ccmgr"
+    _write(ledger / "usage-ledger.1.ingest", [{**_claude_line("orphan", 10), "awbSessionId": "sess_missing"}])
+    meter = UsageMeter(store, codex_home=lambda _: root / "none", ccmgr_dir=lambda _: ledger,
+                       live_operator_ids=lambda: [op.id])
+    now = time.time()
+    caplog.set_level(logging.WARNING, logger="awb.usage_meter")
+    for offset in (0, 7200, 7300):
+        monkeypatch.setattr(mod.time, "time", lambda o=offset: now + o)
+        assert meter.scan_once()["pending"] == 1
+    messages = [r.getMessage() for r in caplog.records]
+    assert sum("unresolved session" in m for m in messages) == 1
+    assert sum("attribution pending" in m for m in messages) == 1
+    assert not any(r.exc_info for r in caplog.records)
+
+    monkeypatch.setattr(mod.time, "time", lambda: now + mod.PENDING_DROP_SEC + 1)
+    assert meter.scan_once()["pending"] == 0
+    assert any("attribution dropped" in r.getMessage() and "tokens=11" in r.getMessage() for r in caplog.records)
+    assert meter.scan_once()["pending"] == 0
+    assert not _turns(store)

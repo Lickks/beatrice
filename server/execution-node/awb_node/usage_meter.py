@@ -13,7 +13,8 @@
 
 两边都按引擎会话号找服务端绑定，按 10 分钟累加进 turns、按记录键去重。
 读取偏移和待入账记录先原子落盘，再删除已读取的 Claude 文件；数据库提交成功后才确认
-待入账记录。归属未知或数据库不可用时持续重试，节点重启不会丢掉待入账记录。
+待入账记录。数据库不可用时持续重试，节点重启不会丢掉待入账记录；归属超过
+:data:`PENDING_DROP_SEC` 仍未知（多半是会话已删除）就丢弃并记一条告警。
 
 每 :data:`SCAN_INTERVAL_SEC` 只扫有 daemon 在跑的账号，全部账号每 :data:`FULL_SCAN_SEC`
 扫一遍，兜住 daemon 已经退出、记录还没读完的账号。
@@ -41,8 +42,10 @@ log = logging.getLogger("awb.usage_meter")
 
 #: 扫描间隔。额度闸看的是 turns 表，间隔就是长轮里用量最多晚到多久。
 SCAN_INTERVAL_SEC = 10.0
-#: 归属仍未知超过多久后记录告警，原始用量继续保留。
+#: 归属仍未知超过多久后记录告警（每个会话只记一次），原始用量继续保留。
 PENDING_WARN_SEC = 3600.0
+#: 归属仍未知超过多久后丢弃：会话已删除时这些用量永远入不了账，留着只会每轮重扫。
+PENDING_DROP_SEC = 86400.0
 #: 全部账号（含 daemon 没在跑的）多久扫一遍。
 FULL_SCAN_SEC = 600.0
 #: 单个文件每轮最多读这么多字节，剩下的下一轮接着读。
@@ -295,6 +298,8 @@ class UsageMeter:
         self._live_operator_ids = live_operator_ids
         self._rollouts: dict[str, _RolloutState] = {}
         self._pending: set[str] = set()
+        #: 已告警过的会话，同一个会话每轮重扫不再重复告警（进程内记忆，重启后再报一次）。
+        self._warned: set[tuple[str, ...]] = set()
         self._last_full = 0.0
         #: 上一轮新入账了用量的账号——还有东西在烧额度，额度叫停只看它们（见 ``quota_stop``）。
         self.charged: list[Operator] = []
@@ -363,8 +368,10 @@ class UsageMeter:
             try:
                 self._store.bind_usage_session(op, sid, native_id, engine=engine)
                 self._store.sync_session_resume(op, sid, engine, native_id)
-            except ValueError:
-                log.warning("usage meter: unresolved session operator=%s session=%s", op.id, sid, exc_info=True)
+            except ValueError as error:
+                if ("unresolved", op.id, sid) not in self._warned:
+                    self._warned.add(("unresolved", op.id, sid))
+                    log.warning("usage meter: unresolved session operator=%s session=%s: %s", op.id, sid, error)
         bound = self._store.metered_session_ids(op.id, groups) if groups else {}
         calls: list[MeteredCall] = []
         keep: dict[tuple[str, str], list[MeteredRow]] = {}
@@ -372,8 +379,15 @@ class UsageMeter:
         for pair, rows in groups.items():
             session_id = bound.get(pair)
             if session_id is None:
+                age = now - min(r.first_seen for r in rows)
+                if age >= PENDING_DROP_SEC:
+                    self._warned.discard(("pending", op.id, *pair))
+                    log.warning("usage meter: attribution dropped after %.0fh operator=%s engine=%s session=%s "
+                                "rows=%d tokens=%d", age / 3600, op.id, *pair, len(rows), sum(r.tokens for r in rows))
+                    continue
                 keep[pair] = rows
-                if now - min(r.first_seen for r in rows) >= PENDING_WARN_SEC:
+                if age >= PENDING_WARN_SEC and ("pending", op.id, *pair) not in self._warned:
+                    self._warned.add(("pending", op.id, *pair))
                     log.warning("usage meter: attribution pending operator=%s engine=%s session=%s rows=%d",
                                 op.id, *pair, len(rows))
                 continue
