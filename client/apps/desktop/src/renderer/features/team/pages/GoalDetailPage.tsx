@@ -1,8 +1,8 @@
 /**
  * 目标详情：顶栏「目标」（点回列表）+ 按状态和身份出现的操作（确认判据 / 确认达成 / 退回 / 取消）+「属性」开关。
  * 主栏：暂停横幅 → 标题、状态与判据进度 → 现在在干什么 / 在等什么 → 描述 → 判据 → 工作账本（里程碑、尝试、已知事实、
- * 待定决策）→ 迭代 → 委托单 → 合并请求 → 任务树 → 时间线和留言框。
- * 右栏：属性（状态、负责人、提出人、截止、换路阶梯、合并方式、自动达成）和用量。
+ * 待定决策）→ 迭代 → 合并请求（含合并保护）→ 任务树 → 时间线和留言框。
+ * 右栏：属性（状态、负责人、提出人、截止日期、额度上限，后两项管理者可改；换路阶梯）和用量。
  * 收到 `goal:*`、`goal_update:created`、`goal_ledger:*`、`goal_iteration:*`、`goal_check:updated`、`issue:*` 或 reset 重取；本目标被删回列表。
  */
 import { ChevronDown, ChevronRight, Clock, Target } from 'lucide-react';
@@ -24,15 +24,15 @@ import { useBackLink, type BackLink } from '../components/backLink';
 import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { revealBottom } from '../components/scrollFollow';
 import { TeamPage } from '../components/TeamPage';
-import { ContractCard, useContractFieldList } from '../goals/ContractCard';
 import { DoneConditions } from '../goals/DoneConditions';
 import { goalApi } from '../goals/goalApi';
 import { GoalPausedTag, GoalStatusIcon } from '../goals/GoalBits';
 import { useGoalErrorText, useGoalRunner } from '../goals/GoalActionBits';
-import { MergeRequests } from '../goals/MergeRequests';
+import { MergeProtectionLines, MergeRequests } from '../goals/MergeRequests';
 import { PauseBanner } from '../goals/PauseBanner';
 import {
   buildIssueTree,
+  changedFields,
   type GoalDetail,
   type GoalIssue,
   type GoalIteration,
@@ -42,12 +42,14 @@ import {
   type MilestoneNode,
   goalActions,
   milestoneTree,
-  parseContractUpdate,
+  type TeamGoal,
   usageTokens,
+  validBudget,
   verifierProgress,
 } from '../goals/model';
 import { useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
+import { DateChip } from '../issues/pickers';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { useStatusLabel } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
@@ -64,6 +66,48 @@ function Card({ title, children, className }: { title?: ReactNode; children: Rea
       {title && <h3 className="mb-2 text-xs font-medium text-[var(--text-secondary)]">{title}</h3>}
       {children}
     </section>
+  );
+}
+
+/** 额度上限：已用 / 上限；管理者点开就地改 */
+function BudgetProp({ goal, used, canManage, busy, run }: {
+  goal: TeamGoal;
+  used: number;
+  canManage: boolean;
+  busy: boolean;
+  run: (fn: () => Promise<unknown>) => Promise<boolean>;
+}) {
+  const { t } = useTranslation('teamGoals');
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState('');
+  const label = goal.token_budget == null ? '—' : t('usage.budget', { used: fmtTokens(used), limit: fmtTokens(goal.token_budget) });
+  if (!canManage) return <span className="truncate tabular-nums">{label}</span>;
+  const save = async () => {
+    if (await run(() => goalApi.patch(goal.id, { token_budget: Number(value) }))) setOpen(false);
+  };
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (o) setValue(goal.token_budget == null ? '' : String(goal.token_budget));
+      }}
+    >
+      <PopoverTrigger asChild>
+        <button type="button" aria-label={t('budget.edit')} className="-mx-1 truncate rounded px-1 tabular-nums hover:bg-[var(--surface-hover)]">
+          {label}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="z-[10001] w-56 p-2.5">
+        <Input value={value} onChange={setValue} size="sm" type="number" min={1} ariaLabel={t('field.tokenBudget')} />
+        <p className="mt-1 text-xs text-[var(--text-tertiary)]">{t('create.budgetHint')}</p>
+        <div className="mt-2 flex justify-end">
+          <Button variant="primary" size="xs" disabled={busy || !validBudget(value)} onClick={() => void save()}>
+            {t('budget.save')}
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -260,10 +304,17 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
             <span className="truncate">{goal.proposer_name}</span>
           </span>
         </PropRow>
-        <PropRow label={t('field.dueDate')}>{goal.due_date ?? <span className="text-[var(--text-tertiary)]">—</span>}</PropRow>
+        <PropRow label={t('field.dueDate')}>
+          {can.manage ? (
+            <DateChip label={t('field.dueDate')} value={goal.due_date} onChange={(due_date) => void run(() => goalApi.patch(goal.id, { due_date }))} />
+          ) : (
+            goal.due_date ?? <span className="text-[var(--text-tertiary)]">—</span>
+          )}
+        </PropRow>
+        <PropRow label={t('field.tokenBudget')}>
+          <BudgetProp goal={goal} used={usage?.budget?.used ?? tokens} canManage={can.manage} busy={busy} run={run} />
+        </PropRow>
         <PropRow label={t('field.ladder')}>{t(`ladder.${goal.ladder_level}`)}</PropRow>
-        <PropRow label={t('field.mergePolicy')}>{t(`mergePolicy.${goal.merge_policy}`)}</PropRow>
-        <PropRow label={t('field.autoAchieve')}>{goal.auto_achieve ? t('contract.on') : t('contract.off')}</PropRow>
       </Card>
       <Card title={t('detail.usage')}>
         {usage && (usage.run_count ?? 0) > 0 ? (
@@ -273,11 +324,6 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
           </>
         ) : (
           <p className="text-sm text-[var(--text-secondary)]">{t('detail.noUsage')}</p>
-        )}
-        {usage?.budget && (
-          <p className="mt-1 text-xs tabular-nums text-[var(--text-secondary)]">
-            {t('usage.budget', { used: fmtTokens(usage.budget.used), limit: fmtTokens(usage.budget.limit) })}
-          </p>
         )}
         {usage && (usage.burn_per_day ?? 0) > 0 && <p className="mt-1 text-xs text-[var(--text-secondary)]">{t('usage.burn', { tokens: fmtTokens(usage.burn_per_day ?? 0) })}</p>}
         {usage?.projected_exhaust_at && <p className="mt-1 text-xs text-[var(--text-secondary)]">{t('usage.exhaust', { time: fmtTime(usage.projected_exhaust_at) })}</p>}
@@ -317,11 +363,10 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
 
         <Iterations items={goal.iterations} />
 
-        <ContractCard goal={goal} spaceId={spaceId} canManage={can.manage} usedTokens={tokens} />
-
         {goal.merge_requests.length > 0 && (
           <Section title={t('merge.title')} extra={<span className="text-xs text-[var(--text-tertiary)]">{goal.merge_requests.length}</span>}>
             <MergeRequests items={goal.merge_requests} spaceId={spaceId} canManage={can.manage} />
+            <MergeProtectionLines goalId={goal.id} spaceId={spaceId} />
           </Section>
         )}
 
@@ -582,17 +627,18 @@ function IssueTreeRow({ node, depth, onOpen }: { node: IssueNode; depth: number;
 function UpdateItem({ update: u }: { update: GoalUpdate }) {
   const { t } = useTranslation('teamGoals');
   const catalog = useIssueCatalog();
-  const fieldList = useContractFieldList();
   const author = u.author_name || catalog.actorName(u.author_type, u.author_id) || t('timeline.system');
   const when = <span className="text-xs text-[var(--text-tertiary)]">{fmtTime(u.created_at)}</span>;
   if (u.kind === 'system') {
-    const contract = u.event === 'contract_updated' ? parseContractUpdate(u.content) : null;
+    const fields = u.event === 'goal_changed' ? changedFields(u.content) : null;
     return (
       <li className="flex items-center gap-2 text-13 text-[var(--text-secondary)]" data-update-kind="system">
         <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--text-tertiary)]" aria-hidden />
         <span className="min-w-0 flex-1">
           {t(`event.${u.event}`, { defaultValue: u.event })}
-          {contract ? ` · v${contract.version} · ${fieldList(contract.fields)}` : u.content && ` · ${u.content}`}
+          {fields
+            ? ` · ${fields.map((k) => t(`changedField.${k}`, { defaultValue: k })).join(t('changedFieldSep'))}`
+            : u.content && ` · ${u.content}`}
         </span>
         {when}
       </li>

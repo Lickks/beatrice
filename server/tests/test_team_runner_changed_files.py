@@ -148,37 +148,21 @@ def _target(op: Operator, sid: str) -> Path:
     return Path(op.home_dir).parent / "state" / "ssh" / "targets" / f"{sid}.json"
 
 
-def test_bind_ssh_target_writes_allowed_hosts(tmp_path: Path) -> None:
+def test_bind_ssh_target_writes_host_and_cwd(tmp_path: Path) -> None:
     runner, op = _runner_with_home(tmp_path)
     runner._bind_ssh_target(op, "s1", "web-1", "/srv/app")
-    assert json.loads(_target(op, "s1").read_text()) == {"host": "web-1", "cwd": "/srv/app"}
-
-    runner._bind_ssh_target(op, "s2", "web-1", "/srv/app", ["web-1", "db"])
-    assert json.loads(_target(op, "s2").read_text()) == {"host": "web-1", "cwd": "/srv/app", "allowedHosts": ["web-1", "db"]}
-
-    runner._bind_ssh_target(op, "s3", "", "", [])
-    target = _target(op, "s3")
-    assert json.loads(target.read_text()) == {"allowedHosts": []}
+    target = _target(op, "s1")
+    assert json.loads(target.read_text()) == {"host": "web-1", "cwd": "/srv/app"}
     st = target.stat()
     assert oct(st.st_mode & 0o777) == "0o600" and (st.st_uid, st.st_gid) == (op.unix_uid, op.unix_gid)
 
 
 @pytest.mark.parametrize("ssh", [None, {"host_id": "web-1", "dir": "/srv/app"}])
-def test_turn_request_binds_target_only_when_needed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ssh: dict | None) -> None:
+def test_turn_request_binds_target_only_for_ssh_projects(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                         ssh: dict | None) -> None:
     runner, op = _runner_with_home(tmp_path)
     monkeypatch.setattr(runner, "resolve_model", lambda *a: "m")
     monkeypatch.setattr("awb_node.session.operator_path.resolve_operator_path", lambda *a, **k: "/usr/bin")
     base = {"engine": "claude", "run_id": "r1", "builtin_tools": {"ssh": True, "docs": False}, "prompt": "p", "fresh_prompt": "p"}
-
-    def build(sid: str, **extra: Any) -> None:
-        runner.build_turn_request(op, {**base, **extra}, cwd=str(tmp_path), node_session_id=sid, ssh=ssh)
-
-    build("none")
-    assert (_target(op, "none").exists()) == bool(ssh)
-    if ssh:
-        assert "allowedHosts" not in json.loads(_target(op, "none").read_text())
-    build("some", ssh_allowed_hosts=["a"])
-    expected = {"allowedHosts": ["a"], **({"host": "web-1", "cwd": "/srv/app"} if ssh else {})}
-    assert json.loads(_target(op, "some").read_text()) == expected
-    build("empty", ssh_allowed_hosts=[])
-    assert json.loads(_target(op, "empty").read_text())["allowedHosts"] == []
+    runner.build_turn_request(op, base, cwd=str(tmp_path), node_session_id="s", ssh=ssh)
+    assert _target(op, "s").exists() == bool(ssh)

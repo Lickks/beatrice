@@ -200,13 +200,7 @@ def build_snapshot(session: Session, space_id: str, body: dict[str, Any]) -> dic
         content["goals"].append({
             "key": keys[("goals", g.id)], "title": g.title, "description": g.description,
             "owner": owner_ref(g.owner_type, g.owner_id, "goals", g),
-            "stall_threshold": int(g.stall_threshold), "auto_achieve": bool(g.auto_achieve),
-            # 委托单：SSH 主机名单是员工自己的主机，不进模板
-            "contract": {"scope": g.scope or "", "constraints": g.constraints or "",
-                         "protected_paths": list(g.protected_paths_json or []), "token_budget": g.token_budget,
-                         "merge_policy": g.merge_policy or "gate",
-                         "scope_project_keys": [k for k in (ref("projects", pid, "goals", g, required=True)
-                                                            for pid in g.scope_project_ids_json or []) if k]},
+            "stall_threshold": int(g.stall_threshold), "token_budget": g.token_budget,
             "checks": [{"kind": c.kind, "name": c.name, "command": c.command or "",
                         "timeout_seconds": int(c.timeout_seconds or 600), "metric": c.metric_json,
                         "protects": list(c.protects_json or []),
@@ -324,8 +318,8 @@ def _existing(session: Session, space_id: str, kind: str) -> list[dict[str, str]
 
 
 def needs_of(content: dict[str, Any]) -> dict[str, list[str]]:
-    """缺了就装不起来的引用：模板内 key → 它要的 key。小队的 leader、自动化的执行方、目标的负责人、目标委托单里的
-    项目和命令检查跑在哪个项目。可有可无的（Skill 挂载、小队成员、项目负责人、自动化的项目、上级目标）不算。"""
+    """缺了就装不起来的引用：模板内 key → 它要的 key。小队的 leader、自动化的执行方、目标的负责人和
+    命令检查跑在哪个项目。可有可无的（Skill 挂载、小队成员、项目负责人、自动化的项目）不算。"""
     out: dict[str, list[str]] = {}
 
     def put(key: str, refs: list[Any]) -> None:
@@ -336,8 +330,7 @@ def needs_of(content: dict[str, Any]) -> dict[str, list[str]]:
     for a in content.get("autopilots") or []:
         put(a["key"], [(a.get("assignee") or {}).get("key")])
     for g in content.get("goals") or []:
-        contract = g.get("contract") or {}
-        put(g["key"], [(g.get("owner") or {}).get("key"), *(contract.get("scope_project_keys") or []),
+        put(g["key"], [(g.get("owner") or {}).get("key"),
                        *(c.get("project_key") for c in g.get("checks") or [] if c.get("kind") == "command")])
     return out
 
@@ -721,21 +714,15 @@ def _install_workflow(session: Session, space_id: str, user_id: str, w: dict[str
 
 def _install_goal(ctx: TeamContext, session: Session, space_id: str, user_id: str, g: dict[str, Any], title: str,
                   ids: dict[str, str]) -> tm.TeamGoal:
-    """目标骨架装成 drafting、提出人是安装人，不叫负责人起草：等安装人看过判据和额度后确认判据才开工。委托单带过来记成 v1。
+    """目标骨架装成 drafting、提出人是安装人，不叫负责人起草：等安装人看过判据和额度后确认判据才开工。
     这里直接写表，照 goals.py 的口径发 ``goal.created`` 领域事件和 ``goal:created`` 实时事件。"""
-    contract = g.get("contract") or {}
     now = iso()
     goal = tm.TeamGoal(
         id=new_id("tgoal"), space_id=space_id, title=title,
         description=g["description"], status="drafting", owner_type=g["owner"]["type"],
         owner_id=ids[g["owner"]["key"]], proposer_id=user_id, created_by_type=ACTOR_MEMBER, created_by_id=user_id,
-        stall_threshold=int(g.get("stall_threshold") or 3), auto_achieve=bool(g.get("auto_achieve")),
-        created_at=now, updated_at=now, scope=str(contract.get("scope") or ""),
-        constraints=str(contract.get("constraints") or ""),
-        protected_paths_json=[str(p) for p in contract.get("protected_paths") or []],
-        token_budget=contract.get("token_budget"), merge_policy=contract.get("merge_policy") or "gate",
-        scope_project_ids_json=[ids[k] for k in contract.get("scope_project_keys") or [] if k in ids],
-        ssh_hosts_json=None, contract_version=1, ladder_level=0, no_progress=0, best_passed=0, idle_level=0,
+        stall_threshold=int(g.get("stall_threshold") or 3), created_at=now, updated_at=now,
+        token_budget=g["token_budget"], ladder_level=0, no_progress=0, best_passed=0, idle_level=0,
         pending_reasons_json=[],
     )
     session.add(goal)
@@ -747,9 +734,6 @@ def _install_goal(ctx: TeamContext, session: Session, space_id: str, user_id: st
             protects_json=[str(p) for p in c.get("protects") or []], state="pending", output="", ref="",
             created_at=now, updated_at=now))
     session.flush()
-    from awb_cp.team.goals import _record_contract
-
-    _record_contract(session, goal, [], actor_type=ACTOR_MEMBER, actor_id=user_id)
     ctx.bus.emit(session, "goal.created", goal=goal, actor_type=ACTOR_MEMBER, actor_id=user_id)
     goals_svc = ctx.services.get("goals")
     view = (goals_svc.goal_view(session, goal) if hasattr(goals_svc, "goal_view")

@@ -26,16 +26,17 @@
     "status": "狀態",
     "proposer": "提出人",
     "ladder": "換路階梯",
-    "mergePolicy": "合併方式",
-    "autoAchieve": "判據全過自動達成"
+    "tokenBudget": "額度上限（tokens）"
   },
   "create": {
     "title": "新增目標",
     "titlePlaceholder": "如：模組 A 驗證簽核",
     "resultLabel": "要達成的結果",
-    "moreFields": "其餘幾欄（可不填）",
     "addCheck": "新增檢查",
-    "removeCheck": "刪除檢查"
+    "removeCheck": "刪除檢查",
+    "budgetHint": "用完就暫停。",
+    "checksEmpty": "不填就由負責人起草，你確認後開工。",
+    "achieveHint": "判據全是命令檢查時，全過就自動達成；想自己驗收，就加一條人工檢查。"
   },
   "action": {
     "cancel": "取消",
@@ -78,7 +79,6 @@
     "achieved": "已確認達成",
     "reopened": "已退回",
     "cancelled": "已取消",
-    "contract_updated": "委託單已修改",
     "paused": "目標已暫停",
     "resumed": "目標已繼續",
     "checks_passed": "複核通過：所有檢查都過了",
@@ -95,7 +95,8 @@
     "escalated": "交給你拍板",
     "ladder": "換路",
     "decision_answered": "回答了決策",
-    "merge_gate_failed": "合併門沒過"
+    "merge_gate_failed": "合併門沒過",
+    "goal_changed": "目標已修改"
   },
   "project": {
     "title": "目標"
@@ -141,70 +142,6 @@
     "metricUnit": "單位",
     "incomplete": "有判據還沒填完。"
   },
-  "contract": {
-    "title": "委託單",
-    "history": "版本歷史",
-    "edit": "修改",
-    "editTitle": "修改委託單",
-    "save": "儲存",
-    "created": "建立",
-    "scope": "範圍",
-    "scopeProjects": "涉及的專案",
-    "scopeProjectsNone": "不限定專案",
-    "constraints": "限制",
-    "constraintsHint": "只作提醒寫進數位員工的上下文，平台不強制。",
-    "protectedPaths": "不許改的檔案",
-    "protectedPathsHint": "改到這些檔案時暫停。",
-    "tokenBudget": "額度上限（tokens）",
-    "tokenBudgetHint": "用完就暫停。",
-    "limitSsh": "限定可連的 SSH 主機",
-    "sshHosts": "SSH 主機名單",
-    "sshHostPlaceholder": "輸入主機名後按 Enter",
-    "sshNone": "名單為空：一台主機都不能連。",
-    "pick": "選擇",
-    "addItem": "新增",
-    "addItemPlaceholder": "輸入後按 Enter",
-    "removeItem": "移除 {{name}}",
-    "enforced": "平台強制",
-    "reminder": "僅提醒",
-    "stopPlatform": "平台會在這些時候暫停",
-    "stop": {
-      "budget": "額度用完",
-      "deadline": "已過截止日期 {{date}}",
-      "protected": "改到了不許改的檔案"
-    },
-    "unlimited": "不限",
-    "none": "未填",
-    "on": "開",
-    "off": "關",
-    "budgetUsed": "已用 {{used}} / {{limit}}",
-    "fieldName": {
-      "title": "標題",
-      "description": "描述",
-      "due_date": "截止日期",
-      "checks": "檢查",
-      "scope": "範圍",
-      "scope_project_ids": "涉及的專案",
-      "constraints": "限制",
-      "protected_paths": "不許改的檔案",
-      "token_budget": "額度上限",
-      "ssh_hosts": "SSH 主機名單",
-      "merge_policy": "合併方式",
-      "auto_achieve": "自動達成"
-    },
-    "protection": {
-      "title": "合併保護",
-      "loading": "正在查合併保護…",
-      "failed": "合併保護沒查到",
-      "protected": "已生效",
-      "notEffective": "沒生效：{{reason}}",
-      "unprotected": "目標分支沒開保護",
-      "unknown": "暫時判斷不了",
-      "no_connection": "專案沒連上 GitLab",
-      "not_git": "不是 Git 專案"
-    },
-    "fieldSep": "、"
-  },
   "pause": {
     "reason": {
       "budget": "額度用完，目標已暫停",
@@ -249,10 +186,6 @@
     "1": "清空重來",
     "2": "交給你拍板"
   },
-  "mergePolicy": {
-    "gate": "合併門：判據沒退步就合",
-    "approve": "每次都要我批"
-  },
   "wait": {
     "paused": "已暫停",
     "accept": "等你驗收",
@@ -270,7 +203,8 @@
     "metric": "指標",
     "target": "目標 {{value}}",
     "protects": "這些檔案不許改",
-    "empty": "還沒有判據，負責人會先起草"
+    "empty": "還沒有判據，負責人會先起草",
+    "protectsPlaceholder": "檢查讀的檔案（如 tests/、ci/coverage.sh），改到就暫停"
   },
   "ledger": {
     "title": "工作帳本",
@@ -314,5 +248,28 @@
     "burn": "近 24 小時 {{tokens}} tokens",
     "exhaust": "按這個速度 {{time}} 用完",
     "budget": "已用 {{used}} / 上限 {{limit}}"
+  },
+  "changedField": {
+    "title": "標題",
+    "description": "描述",
+    "due_date": "截止日期",
+    "token_budget": "額度上限",
+    "checks": "判據"
+  },
+  "changedFieldSep": "、",
+  "protection": {
+    "title": "合併保護",
+    "loading": "正在查合併保護…",
+    "failed": "合併保護沒查到",
+    "protected": "已生效",
+    "notEffective": "沒生效：{{reason}}",
+    "unprotected": "目標分支沒開保護",
+    "unknown": "暫時判斷不了",
+    "no_connection": "專案沒連上 GitLab",
+    "not_git": "不是 Git 專案"
+  },
+  "budget": {
+    "edit": "修改額度上限",
+    "save": "儲存"
   }
 }

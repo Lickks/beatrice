@@ -73,7 +73,7 @@ export function CheckDraftRow({ draft, onChange, lockKind = false }: { draft: Ch
               <Input value={draft.metricUnit} onChange={(metricUnit) => onChange({ metricUnit })} size="sm" ariaLabel={t('check.metricUnit')} placeholder="%" />
             </div>
           )}
-          <Textarea value={protectsText} onChange={setProtects} rows={2} aria-label={t('verifier.protects')} placeholder={t('contract.protectedPathsHint')} />
+          <Textarea value={protectsText} onChange={setProtects} rows={2} aria-label={t('verifier.protects')} placeholder={t('verifier.protectsPlaceholder')} />
         </>
       )}
     </div>

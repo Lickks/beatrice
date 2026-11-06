@@ -1,4 +1,4 @@
-"""目标（ADR-0032）：判据、委托单、工作账本的接口与数字员工工具；任务挂目标（issues.py 经 :func:`attach_issue_goal` 调进来）。
+"""目标（ADR-0032）：判据、工作账本的接口与数字员工工具；任务挂目标（issues.py 经 :func:`attach_issue_goal` 调进来）。
 
 闭环（开轮、等运行、跑判据、结算、换路阶梯、退避、摘要）在 goal_engine.py；这里改了目标、来了事件，一律交给
 ``event(...)`` 记下原因，由引擎下一次 tick 开轮。
@@ -8,14 +8,13 @@
 - ``GET    /team/v1/spaces/{id}/goals?status=&project_id=&owner_type=&owner_id=`` 列表
 - ``POST   /team/v1/spaces/{id}/goals``      新建；带检查 → running，不带 → drafting（负责人起草判据）
 - ``GET    /team/v1/goals/{id}``              详情：判据（含历次结果）、迭代、账本、``wait``、用量、任务树、时间线
-- ``PATCH  /team/v1/goals/{id}``              管理者：委托单与设置
+- ``PATCH  /team/v1/goals/{id}``              管理者：标题、描述、负责人、截止日期、额度
 - ``POST   /team/v1/goals/{id}/confirm-verifier`` 提出人：drafting → running
 - ``POST   /team/v1/goals/{id}/achieve|reopen|cancel|resume``、``DELETE /team/v1/goals/{id}`` 管理者
 - ``POST   /team/v1/goals/{id}/comments``     任何成员：留言；员工提问暂停时这条留言就是回答
 - ``POST   /team/v1/goal-ledger/{id}/answer`` 任何成员：回答一条待定决策
 - ``POST   /team/v1/goals/{id}/checks``、``PATCH|DELETE /team/v1/goal-checks/{id}`` 管理者：判据；人工检查 ``PATCH {confirmed}``
 - ``POST   /team/v1/goals/{id}/run-checks``   管理者：立即复核命令检查
-- ``GET    /team/v1/goals/{id}/contract-versions`` 成员：委托单历次版本
 
 管理者 = 提出人 / 团队空间 owner / admin。
 """
@@ -65,7 +64,6 @@ OPEN = ("drafting", "running")
 CLOSED = ("achieved", "cancelled")
 COMPARATORS = ("gte", "lte", "eq")
 CHECK_KINDS = ("command", "manual")
-MERGE_POLICIES = ("gate", "approve")
 CHECK_TIMEOUT_DEFAULT = 600
 CHECK_TIMEOUT_RANGE = (10, 3600)
 DEFAULT_STALL_THRESHOLD = 3
@@ -75,21 +73,11 @@ MAX_LIST_ITEMS = 100
 MILESTONE_STATES = ("todo", "doing", "done", "dropped")
 ATTEMPT_RESULTS = ("worked", "failed", "partial", "regressed")
 #: 人发起的事件：清换路阶梯、不受每小时自动开轮上限
-HUMAN_REASONS = frozenset({"created", "verifier_confirmed", "comment", "reopened", "resumed", "contract_changed",
+HUMAN_REASONS = frozenset({"created", "verifier_confirmed", "comment", "reopened", "resumed", "goal_changed",
                            "decision_answered", "merge_rejected", "merged"})
-#: 委托单字段：接口里的名字 → 列名
-CONTRACT_COLUMNS = {
-    "scope": "scope", "scope_project_ids": "scope_project_ids_json", "constraints": "constraints",
-    "protected_paths": "protected_paths_json", "token_budget": "token_budget", "ssh_hosts": "ssh_hosts_json",
-    "merge_policy": "merge_policy",
-}
-#: 这些列变了就出一个新的委托单版本（另有检查的定义）
-VERSIONED_COLUMNS = {"title": "title", "description": "description", "due_date": "due_date",
-                     "auto_achieve": "auto_achieve", **CONTRACT_COLUMNS}
-PATCHABLE = ("title", "description", "due_date", "stall_threshold", "owner_type", "owner_id", "auto_achieve",
-             *CONTRACT_COLUMNS)
-#: 负责人起草判据时能填的委托单字段；额度、SSH 主机名单、合并方式是人给的边界
-DRAFTABLE = ("scope", "scope_project_ids", "constraints", "protected_paths")
+#: 人改了这些，时间线记一条、负责人下一轮按新的干（另有检查的定义）
+NOTED_FIELDS = ("title", "description", "due_date", "token_budget")
+PATCHABLE = ("title", "description", "due_date", "stall_threshold", "owner_type", "owner_id", "token_budget")
 
 
 def _bad(message: str, code: str = "team_goal_invalid") -> TeamError:
@@ -227,28 +215,22 @@ def goal_views(session: Session, goals: list[tm.TeamGoal]) -> list[dict[str, Any
     iterations = dict(session.execute(
         select(tm.TeamGoalIteration.goal_id, func.count()).where(tm.TeamGoalIteration.goal_id.in_(ids))
         .group_by(tm.TeamGoalIteration.goal_id)).tuples().all())
-    names = project_names(session, sorted({p for g in goals for p in (g.scope_project_ids_json or [])}))
     out = []
     for g in goals:
-        scope_ids = list(g.scope_project_ids_json or [])
         out.append({
             "id": g.id, "space_id": g.space_id, "title": g.title,
             "description": g.description, "status": g.status, "owner_type": g.owner_type, "owner_id": g.owner_id,
             "owner_name": tl._actor_name(session, g.owner_type, g.owner_id),  # noqa: SLF001
             "proposer_id": g.proposer_id, "proposer_name": display_name(session, g.proposer_id),
-            "due_date": g.due_date, "stall_threshold": int(g.stall_threshold), "auto_achieve": bool(g.auto_achieve),
+            "due_date": g.due_date, "stall_threshold": int(g.stall_threshold),
             "verifier_confirmed_at": g.verifier_confirmed_at, "verified_at": g.verified_at,
             "ladder_level": int(g.ladder_level or 0), "no_progress": int(g.no_progress or 0),
             "idle_level": int(g.idle_level or 0), "next_iteration_at": g.next_iteration_at,
             "pending_reasons": list(g.pending_reasons_json or []), "iteration_count": int(iterations.get(g.id, 0)),
             "issue_count": int(counts.get(g.id, 0)), "created_at": g.created_at, "updated_at": g.updated_at,
-            "scope": g.scope or "", "scope_project_ids": scope_ids,
-            "scope_projects": [{"id": p, "name": names.get(p, "")} for p in scope_ids],
-            "constraints": g.constraints or "", "protected_paths": list(g.protected_paths_json or []),
-            "token_budget": g.token_budget, "merge_policy": g.merge_policy or "gate",
-            "ssh_hosts": None if g.ssh_hosts_json is None else list(g.ssh_hosts_json),
+            "token_budget": g.token_budget,
             "paused": bool(g.paused_at), "paused_at": g.paused_at, "pause_reason": g.pause_reason,
-            "pause_detail": g.pause_detail_json, "contract_version": int(g.contract_version or 1),
+            "pause_detail": g.pause_detail_json,
             "checks_running": bool(g.checks_requested_at), "verifier": verifier_summary(checks[g.id]),
         })
     return out
@@ -375,19 +357,20 @@ def paused_goal_for(session: Session, goal_id: str | None) -> tm.TeamGoal | None
     return goal if goal is not None and goal.paused_at and goal.status not in CLOSED else None
 
 
-def goal_ssh_hosts(session: Session, goal_id: str | None) -> list[str] | None:
-    """目标的 SSH 主机名单；没设返回 None（不限）。"""
-    goal = session.get(tm.TeamGoal, goal_id) if goal_id else None
-    if goal is None or goal.ssh_hosts_json is None:
-        return None
-    return [str(h) for h in goal.ssh_hosts_json]
+def achieves_by_itself(session: Session, goal: tm.TeamGoal) -> bool:
+    """判据全是命令检查（没有要人看的）：全过就自动达成，不等人验收。"""
+    checks = checks_of(session, [goal.id])[goal.id]
+    return bool(checks) and all(c.kind == "command" for c in checks)
+
+
+def merge_needs_approval(session: Session, goal: tm.TeamGoal, project_id: str | None) -> bool:
+    """这个项目上没有命令检查，平台验不了，合并要提出人批。"""
+    return not any(c.kind == "command" and c.project_id == project_id for c in checks_of(session, [goal.id])[goal.id])
 
 
 def protected_patterns(session: Session, goal: tm.TeamGoal) -> list[str]:
-    """不许改的文件：委托单里的 + 各条检查的 ``protects``。"""
-    out = list(goal.protected_paths_json or [])
-    out += [p for c in checks_of(session, [goal.id])[goal.id] for p in (c.protects_json or [])]
-    return list(dict.fromkeys(out))
+    """不许改的文件：各条检查的 ``protects``。"""
+    return list(dict.fromkeys(p for c in checks_of(session, [goal.id])[goal.id] for p in (c.protects_json or [])))
 
 
 def goal_detail(session: Session, goal: tm.TeamGoal) -> dict[str, Any]:
@@ -481,12 +464,12 @@ def _settings(body: dict[str, Any], *, create: bool) -> dict[str, Any]:
         out["stall_threshold"] = value
     elif create:
         out["stall_threshold"] = DEFAULT_STALL_THRESHOLD
-    if "auto_achieve" in body:
-        if not isinstance(body["auto_achieve"], bool):
-            raise _bad("auto_achieve must be a boolean")
-        out["auto_achieve"] = body["auto_achieve"]
-    elif create:
-        out["auto_achieve"] = False
+    if "token_budget" in body or create:
+        value = body.get("token_budget")
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise _bad("a goal needs a token budget: token_budget must be an integer >= 1",
+                       "team_goal_budget_required")
+        out["token_budget"] = value
     return out
 
 
@@ -499,49 +482,6 @@ def _str_list(value: Any, field: str, *, size: int = 512) -> list[str]:
             raise _bad(f"{field} items must be non-empty strings")
         out.append(item.strip()[:size])
     return list(dict.fromkeys(out))
-
-
-def _budget(value: Any) -> int | None:
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise _bad("token_budget must be an integer >= 1", "team_goal_budget_required")
-    return value
-
-
-def _contract(session: Session, space_id: str, body: dict[str, Any], *, create: bool,
-              only: tuple[str, ...] = tuple(CONTRACT_COLUMNS)) -> dict[str, Any]:
-    """委托单字段 → 列值（只取 ``only`` 里的；新建时没给的填默认）。"""
-    def given(key: str) -> bool:
-        return key in only and key in body
-
-    out: dict[str, Any] = {}
-    for key in ("scope", "constraints"):
-        if given(key) or create:
-            out[key] = str(body.get(key) or "")
-    if given("scope_project_ids") or create:
-        ids = _str_list(body.get("scope_project_ids") or [], "scope_project_ids", size=64)
-        for pid in ids:
-            project = session.get(tm.TeamProject, pid)
-            if project is None or project.space_id != space_id:
-                raise _bad(f"project {pid} is not in this team space", "team_goal_project_invalid")
-        out["scope_project_ids_json"] = ids
-    if given("protected_paths") or create:
-        out["protected_paths_json"] = [p.removeprefix("./") for p in
-                                       _str_list(body.get("protected_paths") or [], "protected_paths")]
-    if given("token_budget") or create:
-        out["token_budget"] = _budget(body.get("token_budget"))
-    if given("ssh_hosts"):
-        hosts = body["ssh_hosts"]
-        out["ssh_hosts_json"] = None if hosts is None else _str_list(hosts, "ssh_hosts", size=256)
-    elif create:
-        out["ssh_hosts_json"] = None
-    if given("merge_policy") or create:
-        policy = body.get("merge_policy") or ("gate" if create and "merge_policy" not in body else None)
-        if policy not in MERGE_POLICIES:
-            raise _bad("merge_policy must be 'gate' or 'approve'")
-        out["merge_policy"] = policy
-    return out
 
 
 def _check_fields(session: Session, space_id: str, raw: Any, *, kind: str | None = None) -> dict[str, Any]:
@@ -621,52 +561,15 @@ def _require_verifier(session: Session, goal_id: str) -> None:
         raise _bad("the goal needs at least one check in its verifier", "team_goal_verifier_required")
 
 
-# ---------------------------------------------------------------------------
-# 委托单版本
-# ---------------------------------------------------------------------------
-
-
-def contract_snapshot(session: Session, goal: tm.TeamGoal) -> dict[str, Any]:
-    view = goal_view(session, goal)
-    snap = {key: view[key] for key in VERSIONED_COLUMNS}
-    snap["checks"] = [{"kind": c.kind, "name": c.name, "command": c.command or "", "project_id": c.project_id,
-                       "timeout_seconds": int(c.timeout_seconds or CHECK_TIMEOUT_DEFAULT), "metric": c.metric_json,
-                       "protects": list(c.protects_json or [])}
-                      for c in checks_of(session, [goal.id])[goal.id]]
-    return snap
-
-
-def _record_contract(session: Session, goal: tm.TeamGoal, changed: list[str], *, actor_type: str,
-                     actor_id: str) -> None:
-    session.add(tm.TeamGoalContractVersion(
-        id=new_id("tgcv"), goal_id=goal.id, space_id=goal.space_id, version=int(goal.contract_version or 1),
-        snapshot_json=contract_snapshot(session, goal), changed_json=sorted(changed), author_type=actor_type,
-        author_id=actor_id or "", created_at=iso()))
-    session.flush()
-
-
-def contract_changed(session: Session, ctx: TeamContext, goal: tm.TeamGoal, changed: set[str], *,
-                     actor_type: str, actor_id: str) -> None:
-    """委托单变了：版本 +1、存快照、记时间线；人改的、目标在推进中就记一个事件让负责人按新版干。调用方负责 ``_save``。"""
+def goal_changed(session: Session, ctx: TeamContext, goal: tm.TeamGoal, changed: set[str], *,
+                 actor_type: str, actor_id: str) -> None:
+    """目标的内容或判据被改了：记时间线；人改的、目标在推进中就记一个事件让负责人按新的干。调用方负责 ``_save``。"""
     if not changed:
         return
-    goal.contract_version = int(goal.contract_version or 1) + 1
-    _record_contract(session, goal, sorted(changed), actor_type=actor_type, actor_id=actor_id)
-    fields = ", ".join(sorted(changed))
     add_timeline(session, goal, kind="system", author_type=actor_type, author_id=actor_id,
-                 event="contract_updated", content=f"v{goal.contract_version}: {fields}")
+                 event="goal_changed", content=", ".join(sorted(changed)))
     if actor_type == ACTOR_MEMBER and goal.status == "running":
-        event(session, ctx, goal, "contract_changed")
-
-
-def contract_versions(session: Session, goal: tm.TeamGoal) -> list[dict[str, Any]]:
-    rows = session.scalars(select(tm.TeamGoalContractVersion).where(tm.TeamGoalContractVersion.goal_id == goal.id)
-                           .order_by(tm.TeamGoalContractVersion.version.desc(),
-                                     tm.TeamGoalContractVersion.created_at.desc()))
-    return [{"id": r.id, "version": int(r.version), "snapshot": r.snapshot_json or {}, "changed": r.changed_json or [],
-             "author_type": r.author_type, "author_id": r.author_id,
-             "author_name": tl._actor_name(session, r.author_type, r.author_id),  # noqa: SLF001
-             "created_at": r.created_at} for r in rows]
+        event(session, ctx, goal, "goal_changed")
 
 
 # ---------------------------------------------------------------------------
@@ -908,11 +811,8 @@ def create_goal(session: Session, ctx: TeamContext, *, space_id: str, actor_type
 
     必须有额度上限。``start=False``（模板安装）时不叫负责人起草，等人确认判据。"""
     fields = _settings(body, create=True)
-    fields.update(_contract(session, space_id, body, create=True))
     owner_type, owner_id = body.get("owner_type"), body.get("owner_id")
     _check_owner(session, space_id, owner_type, owner_id, proposer_id)
-    if not fields["token_budget"]:
-        raise _bad("a goal needs a token budget (token_budget)", "team_goal_budget_required")
     checks = _parse_checks(session, space_id, body.get("checks"))
     status = status or ("running" if checks else "drafting")
     now = iso()
@@ -922,11 +822,10 @@ def create_goal(session: Session, ctx: TeamContext, *, space_id: str, actor_type
         verifier_confirmed_at=now if status == "running" and actor_type == ACTOR_MEMBER else None,
         verifier_confirmed_by=actor_id if status == "running" and actor_type == ACTOR_MEMBER else None,
         ladder_level=0, no_progress=0, best_passed=0, idle_level=0, pending_reasons_json=[], revision=1,
-        contract_version=1, created_at=now, updated_at=now, **fields)
+        created_at=now, updated_at=now, **fields)
     session.add(goal)
     session.flush()
     _add_checks(session, goal, checks)
-    _record_contract(session, goal, [], actor_type=actor_type, actor_id=actor_id)
     publish(session, "goal:created", {"goal": goal_view(session, goal)}, space_id=space_id, actor_type=actor_type,
             actor_id=actor_id)
     ctx.bus.emit(session, "goal.created", goal=goal, actor_type=actor_type, actor_id=actor_id)
@@ -940,9 +839,6 @@ def update_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, body: dic
     if unknown:
         raise _bad(f"unknown fields: {', '.join(sorted(unknown))}")
     values = _settings(body, create=False)
-    values.update(_contract(session, goal.space_id, body, create=False))
-    if "token_budget" in values and values["token_budget"] is None:
-        raise _bad("a goal needs a token budget (token_budget)", "team_goal_budget_required")
     if "token_budget" in values and values["token_budget"] != goal.token_budget:
         values["budget_warned_at"] = None
     if "owner_type" in body or "owner_id" in body:
@@ -952,10 +848,7 @@ def update_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, body: dic
         values["owner_type"], values["owner_id"] = owner
     prev = _snapshot(goal)
     changes = _assign(goal, values)
-    contract_changed(session, ctx, goal, {k for k, col in VERSIONED_COLUMNS.items() if col in changes},
-                     actor_type=ACTOR_MEMBER, actor_id=actor_id)
-    if goal.contract_version != prev["contract_version"]:
-        changes.add("contract_version")
+    goal_changed(session, ctx, goal, changes & set(NOTED_FIELDS), actor_type=ACTOR_MEMBER, actor_id=actor_id)
     _save(session, ctx, goal, prev, changes, actor_type=ACTOR_MEMBER, actor_id=actor_id)
 
 
@@ -1013,10 +906,10 @@ def answer_decision(session: Session, ctx: TeamContext, row: tm.TeamGoalLedgerEn
 
 
 def _checks_changed(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_type: str, actor_id: str) -> None:
-    """判据的定义变了（检查的增删改）：委托单出新版本。"""
+    """判据的定义变了（检查的增删改）。"""
     prev = _snapshot(goal)
-    contract_changed(session, ctx, goal, {"checks"}, actor_type=actor_type, actor_id=actor_id)
-    _save(session, ctx, goal, prev, {"checks", "contract_version"}, actor_type=actor_type, actor_id=actor_id)
+    goal_changed(session, ctx, goal, {"checks"}, actor_type=actor_type, actor_id=actor_id)
+    _save(session, ctx, goal, prev, {"checks"}, actor_type=actor_type, actor_id=actor_id)
 
 
 def delete_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_type: str, actor_id: str) -> None:
@@ -1033,7 +926,7 @@ def delete_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_
                                            "changes": ["goal_id"]},
                 space_id=issue.space_id, actor_type=actor_type, actor_id=actor_id)
     _drop_checks(session, goal.id)
-    for model in (tm.TeamGoalIteration, tm.TeamGoalLedgerEntry, tm.TeamGoalUpdate, tm.TeamGoalContractVersion):
+    for model in (tm.TeamGoalIteration, tm.TeamGoalLedgerEntry, tm.TeamGoalUpdate):
         session.execute(delete(model).where(model.goal_id == goal.id))
     for mr in session.scalars(select(tm.TeamMergeRequest).where(tm.TeamMergeRequest.goal_id == goal.id)):
         mr.goal_id = None
@@ -1274,16 +1167,11 @@ def register_tools(ctx: TeamContext) -> None:
         return goal_detail(session, _tool_goal(session, ident, args.get("goal_id"), owner_only=False))
 
     @tool("goal_verifier_propose", "While the goal is drafting: propose its verifier (the checks that decide when it "
-          "is done) and draft the contract and first milestones, for the proposer to confirm. Prefer command checks "
+          "is done) and the first milestones, for the proposer to confirm. Prefer command checks "
           "the platform can run; add a metric when progress is a number. Replaces all checks.", {
               "goal_id": goal_ref,
               "checks": p("array", "At least one", items=_CHECK_ITEM),
-              "milestones": p("array", "Initial milestones of the plan", items=_MILESTONE),
-              "scope": p("string", "What is in scope (and what is not)"),
-              "scope_project_ids": p("array", "Projects in scope", items={"type": "string"}),
-              "constraints": p("string", "Rules to follow that the platform cannot check"),
-              "protected_paths": p("array", "Other files that must not change (globs relative to the repo root; a "
-                                            "trailing / covers a directory)", items={"type": "string"})},
+              "milestones": p("array", "Initial milestones of the plan", items=_MILESTONE)},
           ("checks",))
     def goal_verifier_propose(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=True)
@@ -1296,12 +1184,7 @@ def register_tools(ctx: TeamContext) -> None:
         prev = _snapshot(goal)
         _drop_checks(session, goal.id)
         _add_checks(session, goal, checks)
-        values = _contract(session, goal.space_id, args, create=False, only=DRAFTABLE)
-        changes = _assign(goal, values)
-        changed = {"checks"} | {k for k, col in CONTRACT_COLUMNS.items() if col in changes}
-        goal.contract_version = int(goal.contract_version or 1) + 1
-        _record_contract(session, goal, sorted(changed), **me(ident))
-        changes |= changed | {"contract_version"}
+        changes = {"checks"}
         if args.get("milestones"):
             ledger_update(session, goal, {"milestones": args["milestones"]}, **{
                 "author_type": ACTOR_EMPLOYEE, "author_id": ident.employee_id})
@@ -1423,13 +1306,8 @@ def register_tools(ctx: TeamContext) -> None:
               "owner": p("string", "The digital employee or squad that works on it (name or id)"),
               "token_budget": p("integer", "Token budget for all its runs", minimum=1),
               "due_date": p("string", "YYYY-MM-DD"),
-              "checks": p("array", "The verifier", items=_CHECK_ITEM),
-              "scope": p("string", "What is in scope (and what is not)"),
-              "scope_project_ids": p("array", "Projects in scope", items={"type": "string"}),
-              "constraints": p("string", "Rules to follow that the platform cannot check"),
-              "protected_paths": p("array", "Files that must not change (globs relative to the repo root)",
-                                   items={"type": "string"}),
-              "auto_achieve": p("boolean", "Mark it achieved by itself once verified, without the proposer's review")},
+              "checks": p("array", "The verifier. When every check is a command check and they all pass, the goal "
+                                   "is achieved by itself; add a manual check to review it yourself", items=_CHECK_ITEM)},
           ("title", "owner", "token_budget"), visible=person_only)
     def goal_create(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         kind, owner_id = tl._resolve_actor(session, ident.space_id, args["owner"])  # noqa: SLF001
@@ -1661,12 +1539,6 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if not request_checks(session, ctx, goal, "manual", actor_type=ACTOR_MEMBER, actor_id=user["id"]):
                 raise _bad("this goal has no command checks", "team_goal_no_command_checks")
             return ok(goal_view(session, goal))
-
-    @router.get("/v1/goals/{goal_id}/contract-versions")
-    def contract_versions_route(goal_id: str, user: dict = Depends(current_user)):
-        with ctx.session() as session:
-            goal, _ = load_goal_for_user(session, goal_id, user["id"])
-            return ok(contract_versions(session, goal))
 
     # ---- 留言、决策 ----
 

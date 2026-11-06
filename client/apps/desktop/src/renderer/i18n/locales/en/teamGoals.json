@@ -26,16 +26,17 @@
     "status": "Status",
     "proposer": "Proposer",
     "ladder": "Escalation ladder",
-    "mergePolicy": "Merge policy",
-    "autoAchieve": "Achieve automatically when all checks pass"
+    "tokenBudget": "Token budget"
   },
   "create": {
     "title": "New goal",
     "titlePlaceholder": "e.g. Module A verification sign-off",
     "resultLabel": "Result to achieve",
-    "moreFields": "Other fields (optional)",
     "addCheck": "Add check",
-    "removeCheck": "Remove check"
+    "removeCheck": "Remove check",
+    "budgetHint": "The goal pauses when it is used up.",
+    "checksEmpty": "Leave it empty and the owner drafts the checks; work starts once you confirm them.",
+    "achieveHint": "When every check is a command check, the goal is achieved as soon as they all pass. Add a manual check if you want to review it yourself."
   },
   "action": {
     "cancel": "Cancel",
@@ -78,7 +79,6 @@
     "achieved": "Confirmed achieved",
     "reopened": "Sent back",
     "cancelled": "Cancelled",
-    "contract_updated": "Contract updated",
     "paused": "Goal paused",
     "resumed": "Goal resumed",
     "checks_passed": "Re-check passed: all checks are green",
@@ -95,7 +95,8 @@
     "escalated": "Handed to you for a decision",
     "ladder": "Changed course",
     "decision_answered": "Decision answered",
-    "merge_gate_failed": "Merge gate failed"
+    "merge_gate_failed": "Merge gate failed",
+    "goal_changed": "Goal changed"
   },
   "project": {
     "title": "Goals"
@@ -141,70 +142,6 @@
     "metricUnit": "Unit",
     "incomplete": "A check is still incomplete."
   },
-  "contract": {
-    "title": "Contract",
-    "history": "Version history",
-    "edit": "Edit",
-    "editTitle": "Edit contract",
-    "save": "Save",
-    "created": "Created",
-    "scope": "Scope",
-    "scopeProjects": "Projects involved",
-    "scopeProjectsNone": "Any project",
-    "constraints": "Constraints",
-    "constraintsHint": "Reminder only: added to the employee's context, not enforced by the platform.",
-    "protectedPaths": "Protected files",
-    "protectedPathsHint": "The goal pauses if these files change.",
-    "tokenBudget": "Token budget",
-    "tokenBudgetHint": "Pauses when used up.",
-    "limitSsh": "Limit SSH hosts",
-    "sshHosts": "SSH host list",
-    "sshHostPlaceholder": "Type a host and press Enter",
-    "sshNone": "Empty list: no host can be reached.",
-    "pick": "Select",
-    "addItem": "Add",
-    "addItemPlaceholder": "Type and press Enter",
-    "removeItem": "Remove {{name}}",
-    "enforced": "Enforced by the platform",
-    "reminder": "Reminder only",
-    "stopPlatform": "The platform pauses when",
-    "stop": {
-      "budget": "Budget used up",
-      "deadline": "Past the due date {{date}}",
-      "protected": "Protected files changed"
-    },
-    "unlimited": "Unlimited",
-    "none": "Not set",
-    "on": "On",
-    "off": "Off",
-    "budgetUsed": "Used {{used}} / {{limit}}",
-    "fieldName": {
-      "title": "Title",
-      "description": "Description",
-      "due_date": "Due date",
-      "checks": "Checks",
-      "scope": "Scope",
-      "scope_project_ids": "Projects involved",
-      "constraints": "Constraints",
-      "protected_paths": "Protected files",
-      "token_budget": "Token budget",
-      "ssh_hosts": "SSH host list",
-      "merge_policy": "Merge policy",
-      "auto_achieve": "Auto achieve"
-    },
-    "protection": {
-      "title": "Merge protection",
-      "loading": "Checking merge protection…",
-      "failed": "Merge protection could not be checked",
-      "protected": "In effect",
-      "notEffective": "Not in effect: {{reason}}",
-      "unprotected": "Target branch is not protected",
-      "unknown": "Cannot tell for now",
-      "no_connection": "Project is not connected to GitLab",
-      "not_git": "Not a Git project"
-    },
-    "fieldSep": ", "
-  },
   "pause": {
     "reason": {
       "budget": "Budget used up, goal paused",
@@ -249,10 +186,6 @@
     "1": "Start over in a fresh session",
     "2": "Hand it to you"
   },
-  "mergePolicy": {
-    "gate": "Merge gate: merge when checks have not regressed",
-    "approve": "Approve every merge"
-  },
   "wait": {
     "paused": "Paused",
     "accept": "Waiting for your acceptance",
@@ -270,7 +203,8 @@
     "metric": "Metric",
     "target": "Target {{value}}",
     "protects": "These files must not change",
-    "empty": "No checks yet; the owner will draft them first"
+    "empty": "No checks yet; the owner will draft them first",
+    "protectsPlaceholder": "Files the check reads (e.g. tests/, ci/coverage.sh); changing them pauses the goal"
   },
   "ledger": {
     "title": "Work ledger",
@@ -314,5 +248,28 @@
     "burn": "{{tokens}} tokens in the last 24 hours",
     "exhaust": "At this rate, used up {{time}}",
     "budget": "Used {{used}} / limit {{limit}}"
+  },
+  "changedField": {
+    "title": "Title",
+    "description": "Description",
+    "due_date": "Due date",
+    "token_budget": "Token budget",
+    "checks": "Checks"
+  },
+  "changedFieldSep": ", ",
+  "protection": {
+    "title": "Merge protection",
+    "loading": "Checking merge protection…",
+    "failed": "Merge protection could not be checked",
+    "protected": "In effect",
+    "notEffective": "Not in effect: {{reason}}",
+    "unprotected": "Target branch is not protected",
+    "unknown": "Cannot tell for now",
+    "no_connection": "Project is not connected to GitLab",
+    "not_git": "Not a Git project"
+  },
+  "budget": {
+    "edit": "Edit token budget",
+    "save": "Save"
   }
 }

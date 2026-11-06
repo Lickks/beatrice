@@ -1,9 +1,8 @@
 /**
- * 新建目标：常显标题、描述、负责人、额度上限（必填）和截止日；「高级」折叠区放判据（检查清单）、
- * 范围与范围内项目、约束、不许改的文件、SSH 主机名单、合并方式、判据全过自动达成。
- * 一条检查都不写也能建（目标从起草判据开始）；判据写了一半则不放行。
+ * 新建目标：要达成的结果、描述、负责人、截止日、额度上限（预填，必填）和判据（检查清单），一屏放完。
+ * 一条检查都不写也能建（目标从负责人起草判据开始）；判据写了一半则不放行。
  */
-import { ChevronDown, ChevronRight, Plus, X } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -14,18 +13,16 @@ import { teamApi } from '../api';
 import { DateChip } from '../issues/pickers';
 import { Field, ProjectDialog } from '../projects/controls';
 import { CheckDraftRow } from './CheckDraftRow';
-import { ContractFields } from './ContractFields';
 import { useGoalErrorText } from './GoalActionBits';
 import { OwnerPicker } from './GoalBits';
 import {
   type CheckDraft,
   checkInputOf,
-  contractDraftValid,
-  contractFields,
+  DEFAULT_TOKEN_BUDGET,
   emptyCheck,
-  emptyContractDraft,
   filledChecks,
   type TeamGoal,
+  validBudget,
   verifierIssue,
 } from './model';
 
@@ -45,8 +42,7 @@ export function CreateGoalDialog({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [owner, setOwner] = useState('');
-  const [more, setMore] = useState(false);
-  const [contract, setContract] = useState(emptyContractDraft);
+  const [budget, setBudget] = useState(DEFAULT_TOKEN_BUDGET);
   const [checks, setChecks] = useState<CheckDraft[]>([]);
   const [dueDate, setDueDate] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -57,17 +53,15 @@ export function CreateGoalDialog({
     setTitle('');
     setDescription('');
     setOwner('');
-    setMore(false);
-    setContract(emptyContractDraft());
+    setBudget(DEFAULT_TOKEN_BUDGET);
     setChecks([]);
     setDueDate(null);
     setError('');
   }, [open]);
 
   const issue = verifierIssue(checks);
-  const canCreate = !!title.trim() && !!owner && !issue && contractDraftValid(contract) && !busy;
+  const canCreate = !!title.trim() && !!owner && !issue && validBudget(budget) && !busy;
   const setCheck = (i: number, patch: Partial<CheckDraft>) => setChecks((list) => list.map((c, j) => (j === i ? { ...c, ...patch } : c)));
-  const ownerEmployeeId = owner.startsWith('employee:') ? owner.slice('employee:'.length) : '';
 
   const submit = async () => {
     if (!canCreate) return;
@@ -82,7 +76,7 @@ export function CreateGoalDialog({
         owner_id: owner.slice(at + 1),
         due_date: dueDate,
         checks: filledChecks(checks).map(checkInputOf),
-        ...contractFields(contract),
+        token_budget: Number(budget),
       });
       onOpenChange(false);
       onCreated(goal);
@@ -93,7 +87,6 @@ export function CreateGoalDialog({
     }
   };
 
-  const MoreIcon = more ? ChevronDown : ChevronRight;
   return (
     <ProjectDialog
       open={open}
@@ -127,46 +120,35 @@ export function CreateGoalDialog({
         <DateChip label={t('field.dueDate')} value={dueDate} onChange={setDueDate} />
       </div>
 
-      <Field label={t('contract.tokenBudget')}>
-        <Input value={contract.tokenBudget} onChange={(tokenBudget) => setContract((d) => ({ ...d, tokenBudget }))} size="sm" type="number" min={1} ariaLabel={t('contract.tokenBudget')} placeholder="1000000" />
+      <Field label={t('field.tokenBudget')} hint={t('create.budgetHint')}>
+        <Input value={budget} onChange={setBudget} size="sm" type="number" min={1} ariaLabel={t('field.tokenBudget')} />
       </Field>
 
-      <button type="button" aria-expanded={more} className="mb-3 flex items-center gap-1 text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)]" onClick={() => setMore((v) => !v)}>
-        <MoreIcon size={14} aria-hidden />
-        {t('create.moreFields')}
-      </button>
-
-      {more && (
-        <div data-testid="goal-more-fields" className="border-l border-[var(--border-default)] pl-3">
-          <div className="mb-3">
-            <div className="mb-1 flex items-center justify-between">
-              <span className="text-xs text-muted-foreground">{t('verifier.title')}</span>
-              <Button variant="secondary" size="xs" compact onClick={() => setChecks((list) => [...list, emptyCheck()])}>
-                <Plus size={12} /> {t('create.addCheck')}
-              </Button>
-            </div>
-            {checks.length > 0 ? (
-              <ul className="space-y-2" aria-label={t('verifier.title')}>
-                {checks.map((c, i) => (
-                  <li key={i} className="flex items-start gap-1.5">
-                    <CheckDraftRow draft={c} onChange={(patch) => setCheck(i, patch)} />
-                    <button type="button" aria-label={t('create.removeCheck')} className="mt-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                      onClick={() => setChecks((list) => list.filter((_, j) => j !== i))}>
-                      <X size={14} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-xs text-muted-foreground">{t('verifier.empty')}</p>
-            )}
-            {issue && <p className="mt-1 text-xs text-[var(--error-fg)]">{t('check.incomplete')}</p>}
-          </div>
-
-          <ContractFields draft={contract} onChange={(patch) => setContract((d) => ({ ...d, ...patch }))} ownerEmployeeId={ownerEmployeeId} showBudget={false} />
-
+      <div className="mb-3">
+        <div className="mb-1 flex items-center justify-between">
+          <span className="text-xs text-muted-foreground">{t('verifier.title')}</span>
+          <Button variant="secondary" size="xs" compact onClick={() => setChecks((list) => [...list, emptyCheck()])}>
+            <Plus size={12} /> {t('create.addCheck')}
+          </Button>
         </div>
-      )}
+        {checks.length > 0 ? (
+          <ul className="space-y-2" aria-label={t('verifier.title')}>
+            {checks.map((c, i) => (
+              <li key={i} className="flex items-start gap-1.5">
+                <CheckDraftRow draft={c} onChange={(patch) => setCheck(i, patch)} />
+                <button type="button" aria-label={t('create.removeCheck')} className="mt-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  onClick={() => setChecks((list) => list.filter((_, j) => j !== i))}>
+                  <X size={14} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-xs text-muted-foreground">{t('create.checksEmpty')}</p>
+        )}
+        {issue && <p className="mt-1 text-xs text-[var(--error-fg)]">{t('check.incomplete')}</p>}
+        <p className="mt-1.5 text-xs text-muted-foreground">{t('create.achieveHint')}</p>
+      </div>
     </ProjectDialog>
   );
 }

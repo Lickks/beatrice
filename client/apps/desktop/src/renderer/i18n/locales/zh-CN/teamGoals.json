@@ -26,16 +26,17 @@
     "status": "状态",
     "proposer": "提出人",
     "ladder": "换路阶梯",
-    "mergePolicy": "合并方式",
-    "autoAchieve": "判据全过自动达成"
+    "tokenBudget": "额度上限（tokens）"
   },
   "create": {
     "title": "新建目标",
     "titlePlaceholder": "如：模块 A 验证签核",
     "resultLabel": "要达成的结果",
-    "moreFields": "其余几栏（可不填）",
     "addCheck": "添加检查",
-    "removeCheck": "删除检查"
+    "removeCheck": "删除检查",
+    "budgetHint": "用完就暂停。",
+    "checksEmpty": "不填就由负责人起草，你确认后开工。",
+    "achieveHint": "判据全是命令检查时，全过就自动达成；想自己验收，就加一条人工检查。"
   },
   "action": {
     "cancel": "取消",
@@ -78,7 +79,6 @@
     "achieved": "已确认达成",
     "reopened": "已退回",
     "cancelled": "已取消",
-    "contract_updated": "委托单已修改",
     "paused": "目标已暂停",
     "resumed": "目标已继续",
     "checks_passed": "复核通过：所有检查都过了",
@@ -95,7 +95,8 @@
     "escalated": "交给你拍板",
     "ladder": "换路",
     "decision_answered": "回答了决策",
-    "merge_gate_failed": "合并门没过"
+    "merge_gate_failed": "合并门没过",
+    "goal_changed": "目标已修改"
   },
   "project": {
     "title": "目标"
@@ -141,70 +142,6 @@
     "metricUnit": "单位",
     "incomplete": "有判据还没填完。"
   },
-  "contract": {
-    "title": "委托单",
-    "history": "版本历史",
-    "edit": "修改",
-    "editTitle": "修改委托单",
-    "save": "保存",
-    "created": "创建",
-    "scope": "范围",
-    "scopeProjects": "涉及的项目",
-    "scopeProjectsNone": "不限定项目",
-    "constraints": "约束",
-    "constraintsHint": "只作提醒写进数字员工的上下文，平台不强制。",
-    "protectedPaths": "不许改的文件",
-    "protectedPathsHint": "改到这些文件时暂停。",
-    "tokenBudget": "额度上限（tokens）",
-    "tokenBudgetHint": "用完就暂停。",
-    "limitSsh": "限定可连的 SSH 主机",
-    "sshHosts": "SSH 主机名单",
-    "sshHostPlaceholder": "输入主机名后回车",
-    "sshNone": "名单为空：一台主机都不能连。",
-    "pick": "选择",
-    "addItem": "添加",
-    "addItemPlaceholder": "输入后回车",
-    "removeItem": "移除 {{name}}",
-    "enforced": "平台强制",
-    "reminder": "仅提醒",
-    "stopPlatform": "平台会在这些时候暂停",
-    "stop": {
-      "budget": "额度用完",
-      "deadline": "过了截止日期 {{date}}",
-      "protected": "改到了不许改的文件"
-    },
-    "unlimited": "不限",
-    "none": "未填",
-    "on": "开",
-    "off": "关",
-    "budgetUsed": "已用 {{used}} / {{limit}}",
-    "fieldName": {
-      "title": "标题",
-      "description": "描述",
-      "due_date": "截止日期",
-      "checks": "检查",
-      "scope": "范围",
-      "scope_project_ids": "涉及的项目",
-      "constraints": "约束",
-      "protected_paths": "不许改的文件",
-      "token_budget": "额度上限",
-      "ssh_hosts": "SSH 主机名单",
-      "merge_policy": "合并方式",
-      "auto_achieve": "自动达成"
-    },
-    "protection": {
-      "title": "合并保护",
-      "loading": "正在查合并保护…",
-      "failed": "合并保护没查到",
-      "protected": "已生效",
-      "notEffective": "没生效：{{reason}}",
-      "unprotected": "目标分支没开保护",
-      "unknown": "暂时判断不了",
-      "no_connection": "项目没连上 GitLab",
-      "not_git": "不是 Git 项目"
-    },
-    "fieldSep": "、"
-  },
   "pause": {
     "reason": {
       "budget": "额度用完，目标已暂停",
@@ -249,10 +186,6 @@
     "1": "清空重来",
     "2": "交给你拍板"
   },
-  "mergePolicy": {
-    "gate": "合并门：判据没退步就合",
-    "approve": "每次都要我批"
-  },
   "wait": {
     "paused": "已暂停",
     "accept": "等你验收",
@@ -270,7 +203,8 @@
     "metric": "指标",
     "target": "目标 {{value}}",
     "protects": "这些文件不许改",
-    "empty": "还没有判据，负责人会先起草"
+    "empty": "还没有判据，负责人会先起草",
+    "protectsPlaceholder": "检查读的文件（如 tests/、ci/coverage.sh），改到就暂停"
   },
   "ledger": {
     "title": "工作账本",
@@ -314,5 +248,28 @@
     "burn": "近 24 小时 {{tokens}} tokens",
     "exhaust": "按这个速度 {{time}} 用完",
     "budget": "已用 {{used}} / 上限 {{limit}}"
+  },
+  "changedField": {
+    "title": "标题",
+    "description": "描述",
+    "due_date": "截止日期",
+    "token_budget": "额度上限",
+    "checks": "判据"
+  },
+  "changedFieldSep": "、",
+  "protection": {
+    "title": "合并保护",
+    "loading": "正在查合并保护…",
+    "failed": "合并保护没查到",
+    "protected": "已生效",
+    "notEffective": "没生效：{{reason}}",
+    "unprotected": "目标分支没开保护",
+    "unknown": "暂时判断不了",
+    "no_connection": "项目没连上 GitLab",
+    "not_git": "不是 Git 项目"
+  },
+  "budget": {
+    "edit": "修改额度上限",
+    "save": "保存"
   }
 }

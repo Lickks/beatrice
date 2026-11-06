@@ -1,10 +1,33 @@
 /**
- * 「合并请求」区：员工提的合并请求。待批的管理者可批准 / 驳回，其余显示状态和 GitLab 链接。
+ * 「合并请求」区：员工提的合并请求。待批的管理者可批准 / 驳回，其余显示状态和 GitLab 链接；
+ * 下面懒加载各项目的合并保护是否生效（员工能不能绕开平台自己合，取决于 GitLab 上主分支的保护）。
  */
+import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
+import { teamQueryClient } from '../query/client';
+import { goalMergeProtectionOptions } from '../query/pageQueries';
 import { MergeDecision, useGoalRunner } from './GoalActionBits';
 import type { GoalMergeRequest } from './model';
+
+export function MergeProtectionLines({ goalId, spaceId }: { goalId: string; spaceId: string }) {
+  const { t } = useTranslation('teamGoals');
+  const query = useQuery(goalMergeProtectionOptions(spaceId, goalId, true), teamQueryClient);
+  if (query.isLoading) return <p className="mt-1.5 text-xs text-[var(--text-tertiary)]">{t('protection.loading')}</p>;
+  if (query.isError) return <p className="mt-1.5 text-xs text-[var(--text-tertiary)]">{t('protection.failed')}</p>;
+  return (
+    <ul className="mt-1.5 space-y-0.5" aria-label={t('protection.title')}>
+      {(query.data ?? []).map((p) => {
+        const ok = p.state === 'protected';
+        return (
+          <li key={p.project_id} className={ok ? 'text-xs text-[var(--text-secondary)]' : 'text-xs text-[var(--error-fg)]'} data-protection-state={p.state}>
+            {t('protection.title')} · {p.project_name} · {ok ? t('protection.protected') : t('protection.notEffective', { reason: p.detail || t(`protection.${p.state}`) })}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
 export function MergeRequestItem({ mr, spaceId, canManage }: { mr: GoalMergeRequest; spaceId: string; canManage: boolean }) {
   const { t } = useTranslation('teamGoals');

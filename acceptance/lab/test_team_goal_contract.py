@@ -1,4 +1,4 @@
-"""Team · 目标委托单与闭环：W-966 ~ W-974、W-983（换路阶梯）、W-1086（每轮跑判据量进度）（ADR-0029、ADR-0032）。
+"""Team · 目标的边界与闭环：W-966 ~ W-974、W-983（换路阶梯）、W-1086（每轮跑判据量进度）（ADR-0029、ADR-0032）。
 [双]的几条（W-972 ~ W-974、W-983、W-1086）Claude、Codex 各跑。
 
 只经控制面 /team/v1 对外接口。建目标、确认判据、继续都会让平台给负责人开一轮运行：快档的几条只看接口结果，
@@ -21,7 +21,7 @@ from test_team_project_runs import git_daemon
 from test_team_tools import ENGINES, must, need_docker, new_issue, team, team_space, wait_run
 
 TERMINAL = ("completed", "failed", "cancelled")
-QUIET_RULES = ("This is an acceptance test. Do nothing on your own: create no issues and sub-goals, change no files. In "
+QUIET_RULES = ("This is an acceptance test. Do nothing on your own: create no issues, change no files. In "
                "every iteration only do exactly what the newest human comment on the goal says, then call "
                "`goal_ledger_update` once with one attempt titled `acc-iteration` (result partial) and end the run.")
 
@@ -77,7 +77,8 @@ def test_light_goal_needs_a_verifier_to_start(cp: Cp, me: Node, tmp_account) -> 
         g = new_contract_goal(me, sid, emp)
         gid = g["id"]
         assert g["status"] == "drafting" and g["checks"] == []
-        assert (g["contract_version"], g["merge_policy"], g["auto_achieve"], g["ssh_hosts"]) == (1, "gate", False, None)
+        assert not {"contract_version", "merge_policy", "auto_achieve", "ssh_hosts", "scope", "constraints",
+                    "protected_paths"} & set(g)
         # 没有判据：确认判据是 400；根目标不给额度也是 400
         need_error(team("POST", f"/goals/{gid}/confirm-verifier", me), 400, "team_goal_verifier_required")
         need_error(team("POST", f"/spaces/{sid}/goals", me, {
@@ -88,31 +89,26 @@ def test_light_goal_needs_a_verifier_to_start(cp: Cp, me: Node, tmp_account) -> 
         assert [c["name"] for c in added["checks"]] == ["acc-signoff"]
         assert must(team("POST", f"/goals/{gid}/confirm-verifier", me), "确认判据")["status"] == "running"
         quiet(me, sid)
-        # 团队空间外的人看不到委托单版本
-        assert team("GET", f"/goals/{gid}/contract-versions", outsider).status == 404
+        # 团队空间外的人看不到这个目标；委托单版本接口已经没有了
+        assert team("GET", f"/goals/{gid}", outsider).status == 404
+        assert team("GET", f"/goals/{gid}/contract-versions", me).status == 404
 
 
 @pytest.mark.case("W-967")
-def test_contract_edits_make_versions(cp: Cp, me: Node) -> None:
+def test_goal_edits_are_noted_and_contract_fields_are_gone(cp: Cp, me: Node) -> None:
     with team_space(cp, me, "claude") as (sid, emp):
         gid = new_contract_goal(me, sid, emp)["id"]
-        edit = {"constraints": "acc-no-network", "token_budget": 500000, "protected_paths": ["acc-secret.cfg"],
-                "ssh_hosts": ["acc-host"], "merge_policy": "approve"}
-        g = must(team("PATCH", f"/goals/{gid}", me, edit), "改委托单")
-        assert g["contract_version"] == 2
-        versions = must(team("GET", f"/goals/{gid}/contract-versions", me), "列版本")
-        assert [v["version"] for v in versions] == [2, 1]
-        assert set(versions[0]["changed"]) == set(edit)
-        snap = versions[0]["snapshot"]
-        assert all(snap[k] == v for k, v in edit.items()), snap
-        assert versions[0]["author_id"] == me.login["user"]["id"]
-        assert events(goal(me, gid)).count("contract_updated") == 1
-        # 只改阶梯每级几轮：不是委托单字段，不出新版本
+        g = must(team("PATCH", f"/goals/{gid}", me, {"description": "acc-no-network", "token_budget": 500000}), "改目标")
+        assert (g["description"], g["token_budget"]) == ("acc-no-network", 500000)
+        changed = [u for u in goal(me, gid)["updates"] if u["event"] == "goal_changed"]
+        assert [(u["content"], u["author_id"]) for u in changed] == [("description, token_budget", me.login["user"]["id"])]
+        # 只改阶梯每级几轮：是设置，不记「目标已修改」
         must(team("PATCH", f"/goals/{gid}", me, {"stall_threshold": 4}), "改阶梯轮数")
-        assert goal(me, gid)["contract_version"] == 2
-        assert len(must(team("GET", f"/goals/{gid}/contract-versions", me), "列版本")) == 2
-        # 不许改的文件必须是字符串列表；额度不能清空
-        assert team("PATCH", f"/goals/{gid}", me, {"protected_paths": "acc-secret.cfg"}).status == 400
+        assert events(goal(me, gid)).count("goal_changed") == 1
+        # 委托单的字段都没有了：带上就是 400；额度不能清空
+        for gone in ({"scope": "x"}, {"constraints": "x"}, {"protected_paths": ["x"]}, {"ssh_hosts": ["x"]},
+                     {"merge_policy": "approve"}, {"auto_achieve": True}):
+            assert team("PATCH", f"/goals/{gid}", me, gone).status == 400, gone
         need_error(team("PATCH", f"/goals/{gid}", me, {"token_budget": None}), 400, "team_goal_budget_required")
 
 
@@ -280,7 +276,9 @@ def test_touching_protected_file_pauses_goal(cp: Cp, me: Node, engine: str) -> N
                   {"kind": "awb", "ref": {"source": "git", "git_url": url, "ref": "main"}}), "挂 Git 资源")
         gid = must(team("POST", f"/spaces/{sid}/goals", me, {
             "title": acc_name("goal"), "owner_type": "employee", "owner_id": emp["id"], "token_budget": BUDGET,
-            "checks": MANUAL, "protected_paths": [locked], "description": QUIET_RULES}), "建目标")["id"]
+            "description": QUIET_RULES, "checks": [*MANUAL, {"kind": "command", "name": "acc-noop", "command": "true",
+                                                            "project_id": project, "protects": [locked]}]}),
+            "建目标")["id"]
         wait_for("开工那一轮运行结束", lambda: goal_runs_settled(me, sid, gid), timeout=600)
         issue = new_issue(me, sid, project_id=project, goal_id=gid, assignee_type="employee", assignee_id=emp["id"],
                           description=(f"In your working directory (the project's Git checkout), create a file named "
@@ -299,7 +297,7 @@ def test_touching_protected_file_pauses_goal(cp: Cp, me: Node, engine: str) -> N
 
 STAY_STILL = ("This is an acceptance test. In every iteration do exactly one thing: call `goal_ledger_update` with one "
               "attempt titled `acc-still` (result failed, detail `acc`), then end the run. Never change files, never "
-              "create issues or sub-goals. When you are told you are at escalation level 2, call `goal_escalate` "
+              "create issues. When you are told you are at escalation level 2, call `goal_escalate` "
               "with summary `acc-stuck`, tried `acc`, options [`acc-a`, `acc-b`], recommendation `acc-a`, then end "
               "the run.")
 
@@ -341,7 +339,7 @@ def test_no_progress_climbs_the_ladder_then_hands_to_a_human(cp: Cp, me: Node, e
 @pytest.mark.weekly
 @pytest.mark.slow(2700)
 @pytest.mark.parametrize("engine", ENGINES)
-def test_platform_measures_progress_every_iteration_until_verified(cp: Cp, me: Node, engine: str) -> None:
+def test_platform_measures_progress_every_iteration_until_achieved(cp: Cp, me: Node, engine: str) -> None:
     need_docker()
     host_id = acc_name("sshhost")
     remote_dir = f"/home/{TARGET_USER}/{acc_name('w1086')}"
@@ -358,22 +356,23 @@ def test_platform_measures_progress_every_iteration_until_verified(cp: Cp, me: N
                      f"`{host_id}`, create ONE new empty file in `{remote_dir}` named `acc-step-<n>` where <n> is the "
                      "number of acc-step files already there plus one. Then call `goal_ledger_update` with one attempt "
                      "titled `acc-step-<n>` (result worked) and end the run. Never create more than one file per "
-                     "iteration, never create issues or sub-goals.")
+                     "iteration, never create issues.")
             gid = must(team("POST", f"/spaces/{sid}/goals", me, {
                 "title": acc_name("goal"), "owner_type": "employee", "owner_id": emp["id"], "token_budget": BUDGET,
                 "description": rules, "checks": [{
                     "kind": "command", "name": "acc-steps", "project_id": project,
                     "command": "echo steps: $(ls acc-step-* 2>/dev/null | wc -l)",
                     "metric": {"pattern": r"steps: (\d+)", "comparator": "gte", "target": 2}}]}), "建目标")["id"]
-            done = wait_for("判据全过、目标待验收", when(lambda: goal(me, gid), lambda g: g["status"] == "verified"),
+            # 判据全是命令检查：全过就自动达成，不等人验收
+            done = wait_for("判据全过、目标自动达成", when(lambda: goal(me, gid), lambda g: g["status"] == "achieved"),
                             timeout=2400)
             check = done["checks"][0]
             assert (check["state"], check["metric_value"]) == ("passed", 2), f"{check!r:.400}"
             values = [r["metric_value"] for r in check["history"] if r["purpose"] == "iteration"]
             assert values == sorted(values) and values[-1] == 2 and len(values) >= 2, values
             assert len(done["iterations"]) >= 2 and done["ledger"]["attempts"], f"{done['iterations']!r:.400}"
-            assert inbox_items(me, sid, "goal_verified", gid), "提出人没收到待验收"
-            assert must(team("POST", f"/goals/{gid}/achieve", me), "验收")["status"] == "achieved"
+            assert inbox_items(me, sid, "goal_achieved", gid), "提出人没收到达成通知"
+            assert not inbox_items(me, sid, "goal_verified", gid), "全是命令检查却还要人验收"
     finally:
         rc, out = target_sh(f"rm -rf {remote_dir}")
         assert rc == 0, f"清理靶机目录失败: {out}"

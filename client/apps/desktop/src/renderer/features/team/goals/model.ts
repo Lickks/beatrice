@@ -131,17 +131,6 @@ export interface GoalMergeRequest {
   updated_at: string;
 }
 
-export interface ContractVersion {
-  id: string;
-  version: number;
-  snapshot: Record<string, unknown>;
-  changed: string[];
-  author_type: ActorType;
-  author_id: string;
-  author_name: string;
-  created_at: string;
-}
-
 export type MergeProtectionState = 'protected' | 'unprotected' | 'unknown' | 'no_connection' | 'not_git';
 
 export interface MergeProtection {
@@ -150,8 +139,6 @@ export interface MergeProtection {
   state: MergeProtectionState;
   detail: string;
 }
-
-export type MergePolicy = 'gate' | 'approve';
 
 export interface TeamGoal {
   id: string;
@@ -167,7 +154,6 @@ export interface TeamGoal {
   due_date: string | null;
   /** 换路阶梯每级几轮：连续这么多轮无进展就升一级 */
   stall_threshold: number;
-  auto_achieve: boolean;
   verifier_confirmed_at: string | null;
   verified_at: string | null;
   ladder_level: number;
@@ -176,20 +162,11 @@ export interface TeamGoal {
   next_iteration_at: string | null;
   pending_reasons: string[];
   iteration_count: number;
-  scope: string;
-  scope_project_ids: string[];
-  scope_projects: { id: string; name: string }[];
-  constraints: string;
-  protected_paths: string[];
   token_budget: number | null;
-  merge_policy: MergePolicy;
-  /** null = 不限 */
-  ssh_hosts: string[] | null;
   paused: boolean;
   paused_at: string | null;
   pause_reason: PauseReason | null;
   pause_detail: PauseDetail | null;
-  contract_version: number;
   checks_running: boolean;
   issue_count: number;
   /** 命令检查通过数 / 人工检查通过数，各自带总数 */
@@ -351,11 +328,8 @@ export function metricSeries(check: Pick<GoalCheck, 'history'>): number[] {
     .filter((v): v is number => v !== null);
 }
 
-/** 服务端「委托单已修改」那条时间线的内容是 `v<版本>: <字段>, <字段>`（goals.py ``contract_changed``）。 */
-export function parseContractUpdate(content: string): { version: number; fields: string[] } | null {
-  const m = /^v(\d+): (.+)$/.exec(content.trim());
-  return m ? { version: Number(m[1]), fields: m[2].split(',').map((f) => f.trim()).filter(Boolean) } : null;
-}
+/** 服务端「目标已修改」那条时间线的内容是改了哪些字段：`<字段>, <字段>`（goals.py ``goal_changed``）。 */
+export const changedFields = (content: string): string[] => content.split(',').map((f) => f.trim()).filter(Boolean);
 
 /**
  * 走势小图的折线点（SVG `points`）和目标值那条虚线的 y：纵轴同时容下走势和目标值，上下留 2px。
@@ -473,53 +447,11 @@ export function verifierIssue(checks: CheckDraft[]): 'invalid' | null {
 
 export const filledChecks = (checks: CheckDraft[]) => checks.filter((c) => !blankCheck(c));
 
-export interface ContractDraft {
-  scope: string;
-  scopeProjectIds: string[];
-  constraints: string;
-  protectedPaths: string[];
-  tokenBudget: string;
-  mergePolicy: MergePolicy;
-  autoAchieve: boolean;
-  limitSsh: boolean;
-  sshHosts: string[];
-}
+/** 额度上限：正整数 */
+export const validBudget = (s: string) => Number.isInteger(Number(s)) && Number(s) >= 1;
 
-export const emptyContractDraft = (): ContractDraft => ({
-  scope: '', scopeProjectIds: [], constraints: '', protectedPaths: [], tokenBudget: '',
-  mergePolicy: 'gate', autoAchieve: false, limitSsh: false, sshHosts: [],
-});
-
-export const contractDraftOf = (g: TeamGoal): ContractDraft => ({
-  scope: g.scope, scopeProjectIds: g.scope_project_ids, constraints: g.constraints, protectedPaths: g.protected_paths,
-  tokenBudget: g.token_budget == null ? '' : String(g.token_budget), mergePolicy: g.merge_policy,
-  autoAchieve: g.auto_achieve, limitSsh: g.ssh_hosts != null, sshHosts: g.ssh_hosts ?? [],
-});
-
-const positiveInt = (s: string) => Number.isInteger(Number(s)) && Number(s) >= 1;
-
-/** 额度上限必填，正整数 */
-export const contractDraftValid = (d: ContractDraft) => positiveInt(d.tokenBudget);
-
-/** 委托单字段的提交形状（空额度 = null；没限定 SSH 主机 = null） */
-export function contractFields(d: ContractDraft) {
-  return {
-    scope: d.scope.trim(),
-    scope_project_ids: d.scopeProjectIds,
-    constraints: d.constraints.trim(),
-    protected_paths: d.protectedPaths,
-    token_budget: d.tokenBudget.trim() === '' ? null : Number(d.tokenBudget),
-    merge_policy: d.mergePolicy,
-    auto_achieve: d.autoAchieve,
-    ssh_hosts: d.limitSsh ? d.sshHosts : null,
-  };
-}
-
-/** 只留跟当前目标不一样的字段（没改就不发，免得白涨版本号） */
-export function contractPatch(goal: TeamGoal, next: Record<string, unknown>): Record<string, unknown> {
-  const cur = goal as unknown as Record<string, unknown>;
-  return Object.fromEntries(Object.entries(next).filter(([k, v]) => JSON.stringify(cur[k]) !== JSON.stringify(v)));
-}
+/** 新建目标时预填的额度上限 */
+export const DEFAULT_TOKEN_BUDGET = '1000000';
 
 export interface IssueNode {
   issue: GoalIssue;

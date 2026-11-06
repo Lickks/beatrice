@@ -101,7 +101,6 @@ function makeCtx(target: { host: string; cwd?: string } | null): ToolContext {
     home,
     sessionId: 's1',
     target: () => target,
-    allowedHosts: () => null,
     pool: {} as ToolContext['pool'],
   };
 }

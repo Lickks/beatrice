@@ -55,7 +55,7 @@ REASON_TEXT = {
     "comment": "A human left a message on the goal.",
     "reopened": "The goal was sent back from review: it is not achieved yet.",
     "resumed": "A human resumed the goal after it was paused (or answered your question).",
-    "contract_changed": "A human changed the goal's contract.",
+    "goal_changed": "A human changed the goal (its description, verifier, due date or budget).",
     "decision_answered": "A human answered one of your open decisions.",
     "issue_in_review": "An issue under this goal was delivered and waits for your acceptance.",
     "issue_done": "An issue under this goal was completed.",
@@ -482,7 +482,7 @@ class GoalEngine:
         if "status" not in changes:
             return
         if goal.status == "verified":
-            if goal.auto_achieve:
+            if g.achieves_by_itself(session, goal):
                 g.transition(session, self.ctx, goal, "achieved", allowed=("verified",), event="achieved",
                              content="Every check passed; achieved automatically.", actor_type=ACTOR_SYSTEM,
                              actor_id="", achieved_at=iso())
@@ -586,10 +586,10 @@ GOAL_WORKFLOW = (
     "- **You accept the issues under this goal.** When one is `in_review`, check the delivery: if it is good, set it "
     "to `done`; if not, comment what is missing and set it back to `in_progress`. Issues a human created stay for "
     "the human.\n"
-    "- Never change the files the checks read, or the goal's protected files. The platform pauses the goal if you do.\n"
+    "- Never change the files the checks read (their protected files). The platform pauses the goal if you do.\n"
     "- Do not wait for humans. When something needs a human choice, record it in `goal_ledger_update` as a decision "
-    "with your default, and go on with the default. Only for something you cannot undo, or outside the goal's scope "
-    "or constraints, call `goal_question_ask` and end the run.\n"
+    "with your default, and go on with the default. Only for something you cannot undo, or outside what the goal's "
+    "description allows, call `goal_question_ask` and end the run.\n"
     "- Never merge into or push to a project's default branch yourself. When a branch is ready, call "
     "`merge_request_create`; the platform checks and merges it.\n\n"
 )
@@ -603,31 +603,20 @@ GOAL_OUTPUT = (
 )
 
 
-def contract_lines(session: Session, goal: tm.TeamGoal) -> str:
-    """委托单给数字员工看的那几行（目标运行和目标下的每次运行都带）。"""
-    from awb_cp.team.goals import checks_of, goal_budget, project_names, protected_patterns
+def boundary_lines(session: Session, goal: tm.TeamGoal) -> str:
+    """平台管的边界和判据，给数字员工看的那几行（目标运行和目标下的每次运行都带）。"""
+    from awb_cp.team.goals import checks_of, goal_budget, protected_patterns
 
-    out = [f"Contract v{int(goal.contract_version or 1)}:"]
-    if (goal.scope or "").strip() or goal.scope_project_ids_json:
-        names = project_names(session, list(goal.scope_project_ids_json or []))
-        projects = ", ".join(names.get(p, p) for p in goal.scope_project_ids_json or [])
-        out.append("- Scope: " + " ".join(x for x in ((goal.scope or "").strip(),
-                                                     f"(projects: {projects})" if projects else "") if x))
+    out = ["Rules the platform enforces:"]
     protected = protected_patterns(session, goal)
     if protected:
-        out.append("- Protected files (enforced; changing them pauses the goal): " + ", ".join(protected))
-    if (goal.constraints or "").strip():
-        out.append(f"- Constraints (follow them; the platform cannot check them): {goal.constraints.strip()}")
-    hosts = goal.ssh_hosts_json
-    if hosts is not None:
-        out.append("- SSH hosts allowed (enforced): " + (", ".join(hosts) if hosts else "none"))
-    out.append("- Merging into a default branch: use merge_request_create; "
-               + ("the proposer approves each one" if goal.merge_policy == "approve"
-                  else "the platform runs the checks on your branch and merges it if nothing got worse"))
+        out.append("- Protected files (changing them pauses the goal): " + ", ".join(protected))
+    out.append("- Merging into a default branch: use merge_request_create. In a project the verifier has command "
+               "checks for, the platform runs them on your branch and merges it if nothing got worse; anywhere else "
+               "the proposer approves it")
     budget = goal_budget(session, goal)
     if budget is not None:
-        out.append(f"- Token budget: {budget['used']} of {budget['limit']} used (enforced; the goal pauses at the "
-                   "limit)")
+        out.append(f"- Token budget: {budget['used']} of {budget['limit']} used (the goal pauses at the limit)")
     if goal.due_date:
         out.append(f"- Due {goal.due_date} (the goal pauses after it)")
     checks = checks_of(session, [goal.id])[goal.id]
@@ -722,7 +711,7 @@ def goal_prompt(session: Session, run: tm.TeamRun) -> str:
     out += f"Status: `{goal.status}`. Proposer: {display_name(session, goal.proposer_id)}.\n\n"
     if goal.description.strip():
         out += f"Description:\n{goal.description.strip()}\n\n"
-    out += contract_lines(session, goal) + "\n\n"
+    out += boundary_lines(session, goal) + "\n\n"
     failing = [c for c in checks_of(session, [goal.id])[goal.id] if c.kind == "command" and c.state != "passed"
                and (c.output or "").strip()]
     if failing:
@@ -744,11 +733,12 @@ def goal_prompt(session: Session, run: tm.TeamRun) -> str:
                == ACTOR_EMPLOYEE else "")
             for i in issues) + "\n\n"
     if role == "draft":
-        out += ("The goal is drafting. Read the projects in scope, then propose how it will be judged done with "
-                "`goal_verifier_propose`: checks the platform can run in a clean copy of a project (exit code 0 = pass; "
-                "add a metric when progress is a number, and list the files each check reads in `protects`), or "
-                "manual checks a human confirms at the end; plus the scope, constraints and first milestones. Do not "
-                "start the work yet: it starts when the proposer confirms.\n")
+        out += ("The goal is drafting. Read the description and the projects it touches, then propose how it will be "
+                "judged done with `goal_verifier_propose`: checks the platform can run in a clean copy of a project "
+                "(exit code 0 = pass; add a metric when progress is a number, and list the files each check reads in "
+                "`protects`), or manual checks a human confirms at the end; plus the first milestones. When every "
+                "check is a command check the goal is achieved as soon as they all pass, so add a manual check for "
+                "anything a human should look at. Do not start the work yet: it starts when the proposer confirms.\n")
     elif role == "escalate":
         out += ("**Escalation level 2.** The goal has not moved for several iterations, even after starting over "
                 "in a fresh session. Do not try again. Call `goal_escalate` with where things stand, what was tried, "
@@ -766,7 +756,7 @@ def goal_prompt(session: Session, run: tm.TeamRun) -> str:
 
 
 def goal_context_extension(session: Session, run: tm.TeamRun) -> str | None:
-    """目标下所有运行（任务运行、子任务运行）每轮都带目标和委托单；目标运行自己的 prompt 里已有。"""
+    """目标下所有运行（任务运行、子任务运行）每轮都带目标、平台边界和判据；目标运行自己的 prompt 里已有。"""
     if run.kind == "goal" or not run.goal_id:
         return None
     goal = session.get(tm.TeamGoal, run.goal_id)
@@ -776,7 +766,7 @@ def goal_context_extension(session: Session, run: tm.TeamRun) -> str | None:
            f"{owner_name(session, goal)}).\n")
     if goal.description.strip():
         out += goal.description.strip()[:1500] + "\n"
-    out += contract_lines(session, goal) + "\n"
+    out += boundary_lines(session, goal) + "\n"
     return out
 
 

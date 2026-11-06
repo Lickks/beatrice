@@ -1,9 +1,9 @@
 """合并进主分支走平台：数字员工 ``merge_request_create`` → 平台用团队空间的 GitLab 连接开 MR →
-目标 ``merge_policy=gate``（默认）时平台在 MR 源分支上跑这个项目的命令检查（goal_checks.run_merge_gate），之前在默认分支上
-过了的都还过才合并，有退步就不合、叫醒负责人；``approve`` 时推提出人收件箱，批准后平台合并；不在任何目标下的只开 MR、
+目标的判据在这个项目上有命令检查时，平台在 MR 源分支上跑它们（goal_checks.run_merge_gate），之前在默认分支上过了的都还过
+才合并，有退步就不合、叫醒负责人；没有命令检查（平台验不了）就推提出人收件箱，批准后平台合并；不在任何目标下的只开 MR、
 交给 GitLab 上的人。
 
-真正拦住员工自己推主分支的是 GitLab 的分支保护：``GET /team/v1/goals/{id}/merge-protection`` 按目标涉及的项目现查
+真正拦住员工自己推主分支的是 GitLab 的分支保护：``GET /team/v1/goals/{id}/merge-protection`` 按判据和任务涉及的项目现查
 主分支是否受保护、负责人自己的 GitLab 账号（它的 ``GITLAB_TOKEN``）能不能推 / 合并，没生效就如实标出来。
 
 - ``POST /team/v1/merge-requests/{id}/approve`` 管理者：pending → merging → merged / failed
@@ -167,7 +167,7 @@ def merge(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, *, actor
 
 def create_merge_request(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]
                          ) -> dict[str, Any]:
-    from awb_cp.team.goals import paused_goal_for
+    from awb_cp.team.goals import merge_needs_approval, paused_goal_for
 
     issue_id = str(args.get("issue_id") or ident.issue_id or "")
     issue = session.get(tm.TeamIssue, issue_id) if issue_id else None
@@ -218,7 +218,7 @@ def create_merge_request(session: Session, ctx: TeamContext, ident: RunIdentity,
         data = found[0] if isinstance(found, list) and found else None
         if data is None:
             raise
-    need = goal is not None and goal.merge_policy == "approve"
+    need = goal is not None and merge_needs_approval(session, goal, issue.project_id)
     now = iso()
     row = tm.TeamMergeRequest(
         id=new_id("tmr"), space_id=issue.space_id, goal_id=goal.id if goal else None, issue_id=issue.id,
@@ -269,9 +269,11 @@ def _can(levels: Any, user_id: int, level: int) -> bool:
 def merge_protection(session: Session, goal: tm.TeamGoal) -> list[dict[str, Any]]:
     from awb_cp.team.goal_engine import owner_target
 
-    ids = list(goal.scope_project_ids_json or [])
-    ids += [p for p in session.scalars(select(tm.TeamIssue.project_id).where(
-        tm.TeamIssue.goal_id == goal.id, tm.TeamIssue.project_id.is_not(None)).distinct()) if p not in ids]
+    from awb_cp.team.goals import checks_of
+
+    ids = list(dict.fromkeys([c.project_id for c in checks_of(session, [goal.id])[goal.id] if c.project_id] + list(
+        session.scalars(select(tm.TeamIssue.project_id).where(
+            tm.TeamIssue.goal_id == goal.id, tm.TeamIssue.project_id.is_not(None)).distinct()))))
     target = owner_target(session, goal)
     employee = session.get(tm.TeamEmployee, target[0]) if target else None
     token = str((employee.custom_env_json or {}).get("GITLAB_TOKEN") or "") if employee else ""
