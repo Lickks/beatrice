@@ -24,7 +24,8 @@ import { TeamTip } from '../components/TeamTip';
 import { teamApi } from '../api';
 import { useConditionNames } from './useConditionNames';
 import { IssueSearchList } from '../issues/detail/IssueSearchList';
-import { OptionsPicker } from '../issues/pickers';
+import { ActorFace } from '../avatar/ActorAvatar';
+import { OptionsPicker, type PickerOption } from '../issues/pickers';
 import type { TeamIssue } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
@@ -63,7 +64,7 @@ function FilterPick({
 }: {
   label: string;
   value: string;
-  options: { value: string; label: string }[];
+  options: PickerOption[];
   onChange: (value: string) => void;
 }) {
   return (
@@ -378,7 +379,7 @@ function WorkspaceWakeupsList({ onTotal }: { onTotal?: (total: number) => void }
           onChange={narrow(setEmployeeId)}
           options={[
             { value: '', label: t('inventory.all_agents') },
-            ...(data?.employees ?? []).map((e) => ({ value: e.id, label: e.name })),
+            ...(data?.employees ?? []).map((e) => ({ value: e.id, label: e.name, icon: <ActorFace name={e.name} type="employee" id={e.id} /> })),
           ]}
         />
         <div className="relative">

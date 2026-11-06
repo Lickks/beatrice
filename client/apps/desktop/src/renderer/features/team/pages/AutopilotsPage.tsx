@@ -168,7 +168,10 @@ export function AutopilotsPage() {
       {
         key: 'creator',
         label: t('table.creator'),
-        options: [...creators].map(([id, n]) => ({ value: id, label: scopeRows.find((x) => x.created_by === id)?.creator_name || id, trailing: countTrailing(n) })),
+        options: [...creators].map(([id, n]) => {
+          const name = scopeRows.find((x) => x.created_by === id)?.creator_name || id;
+          return { value: id, label: name, icon: <ActorAvatar name={name} type="member" id={id} />, trailing: countTrailing(n) };
+        }),
       },
       { key: 'mode', label: t('table.mode'), options: [...modes].map(([m, n]) => ({ value: m, label: t(`mode.${m}`), trailing: countTrailing(n) })) },
       { key: 'trigger', label: t('table.trigger'), options: [...triggers].map(([k, n]) => ({ value: k, label: t(`triggerKind.${k}`), trailing: countTrailing(n) })) },

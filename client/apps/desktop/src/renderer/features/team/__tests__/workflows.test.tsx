@@ -200,7 +200,11 @@ describe('WorkflowsSettings', () => {
 
   it('a new status is selected right away and takes a handoff before saving (照 Multica #9385)', async () => {
     api.patch.mockResolvedValue(DELIVERY);
-    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows&workflow=wf-1']}><WorkflowsSettings /></MemoryRouter>);
+    render(
+      <IssueCatalogProvider spaceId="s1">
+        <MemoryRouter initialEntries={['/team/s1/settings?tab=workflows&workflow=wf-1']}><WorkflowsSettings /></MemoryRouter>
+      </IssueCatalogProvider>,
+    );
     await screen.findByRole('button', { name: /^statusName\.in_progress/ });
     openMenu('editor.addStep');
     fireEvent.click(await screen.findByText('editor.newStatus'));
@@ -209,7 +213,7 @@ describe('WorkflowsSettings', () => {
     // 加完直接选中它，右栏就能设交接（不用先保存）
     expect(screen.getByRole('heading', { name: 'Polish' })).toBeTruthy();
     fireEvent.click(screen.getByRole('radio', { name: /handoff.mode.employee/ }));
-    openMenu('handoff.pickEmployee');
+    fireEvent.click(screen.getByRole('button', { name: 'handoff.pickEmployee' }));
     // 左边 in_review 的卡片上也写着 Sentinel，菜单项是最后挂上的那个
     fireEvent.click((await screen.findAllByText('Sentinel')).at(-1)!);
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
@@ -481,7 +485,7 @@ describe('ColumnHandoff', () => {
     expect(screen.getByText('handoff.scopeLineShared')).toBeTruthy();
     // 改成交给成员 → 项目负责人：问这次修改用在哪
     fireEvent.click(screen.getByRole('radio', { name: /handoff.mode.member/ }));
-    openMenu('handoff.pickMember');
+    fireEvent.click(screen.getByRole('button', { name: 'handoff.pickMember' }));
     fireEvent.click(await screen.findByText('handler.projectLead'));
     expect(screen.getByText('handoff.scopeQuestion')).toBeTruthy();
     fireEvent.click(screen.getByRole('radio', { name: /handoff.scopeProject/ }));
@@ -515,7 +519,7 @@ describe('ColumnHandoff', () => {
     render(<Board projectId="p1" status="in_progress" />);
     fireEvent.click(await screen.findByText('handoff.add'));
     fireEvent.click(screen.getByRole('radio', { name: /handoff.mode.employee/ }));
-    openMenu('handoff.pickEmployee');
+    fireEvent.click(screen.getByRole('button', { name: 'handoff.pickEmployee' }));
     fireEvent.click(await screen.findByText('Sentinel'));
     expect(screen.queryByText('handoff.scopeQuestion')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
@@ -537,7 +541,7 @@ describe('ColumnHandoff copy scope (D-2042)', () => {
     render(<Board projectId="p1" status="in_review" manage={false} />);
     fireEvent.click(await screen.findByRole('button', { name: 'handsOffTo:Sentinel' }));
     fireEvent.click(screen.getByRole('radio', { name: /handoff.mode.member/ }));
-    openMenu('handoff.pickMember');
+    fireEvent.click(screen.getByRole('button', { name: 'handoff.pickMember' }));
     fireEvent.click(await screen.findByText('handler.projectLead'));
     expect(screen.queryByText('handoff.scopeQuestion')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));

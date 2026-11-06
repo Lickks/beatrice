@@ -27,6 +27,7 @@ export function ActorField({
   value,
   onChange,
   placeholder,
+  disabled,
 }: {
   id?: string;
   ariaLabel: string;
@@ -35,6 +36,7 @@ export function ActorField({
   onChange: (value: string) => void;
   /** value 不在选项里时显示的灰字 */
   placeholder?: string;
+  disabled?: boolean;
 }) {
   const current = options.find((o) => o.value === value);
   return (
@@ -48,6 +50,7 @@ export function ActorField({
         <button
           type="button"
           id={id}
+          disabled={disabled}
           aria-label={ariaLabel}
           data-value={value}
           data-placeholder={current ? undefined : ''}

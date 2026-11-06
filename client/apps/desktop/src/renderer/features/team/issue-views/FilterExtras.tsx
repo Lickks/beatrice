@@ -77,7 +77,7 @@ export function FilterButton({ label, count = 0 }: { label: string; count?: numb
   );
 }
 
-function Row({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
+function Row({ on, onClick, icon, children }: { on: boolean; onClick: () => void; icon?: ReactNode; children: ReactNode }) {
   return (
     <button
       type="button"
@@ -86,6 +86,7 @@ function Row({ on, onClick, children }: { on: boolean; onClick: () => void; chil
       className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-[var(--surface-hover)]"
       onClick={onClick}
     >
+      {icon}
       <span className="min-w-0 flex-1 truncate">{children}</span>
       {on && <Check className="h-3.5 w-3.5 shrink-0" />}
     </button>
@@ -96,7 +97,7 @@ function Row({ on, onClick, children }: { on: boolean; onClick: () => void; chil
 function propertyChoices(
   p: TeamProperty,
   members: { user_id: string; display_name: string; username: string }[],
-) {
+): { value: string; label: string; icon?: ReactNode }[] {
   if (p.type === 'select' || p.type === 'multi_select')
     return (p.config.options ?? []).map((o) => ({ value: o.id, label: o.name }));
   if (p.type === 'checkbox')
@@ -108,6 +109,7 @@ function propertyChoices(
     return members.map((m) => ({
       value: `member:${m.user_id}`,
       label: m.display_name || m.username,
+      icon: <ActorFace name={m.display_name || m.username} type="member" id={m.user_id} />,
     }));
   return [];
 }
@@ -218,7 +220,7 @@ export function PropertyFilterMenu({
             <div key={p.id} className="pb-1">
               <div className="px-2 pb-0.5 pt-1.5 text-xs text-[var(--text-tertiary)]">{p.name}</div>
               {choices.map((c) => (
-                <Row key={c.value} on={sel.includes(c.value)} onClick={() => toggle(p.id, c.value)}>
+                <Row key={c.value} on={sel.includes(c.value)} icon={c.icon} onClick={() => toggle(p.id, c.value)}>
                   {c.label}
                 </Row>
               ))}

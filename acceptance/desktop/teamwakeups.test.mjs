@@ -1,7 +1,7 @@
 // Team · 事件唤醒：D-236 任务侧栏「唤醒」区新建、关闭、历史；设置·唤醒的默认开关。D-258 标题旁 chip 显示子任务完成的系统规则。
 // D-1802 / D-1803 新建唤醒的条件：其他任务、子任务阶段、关联 PR、任务字段。
 // D-2077 / D-2078 关联 PR 的「有合并冲突」条件：下拉能选、侧栏和标题写出来。
-// D-2088 唤醒、快捷操作里的选人框和任务负责人同款（头像、搜索、分组）。
+// D-2094 唤醒、快捷操作里的选人框和任务负责人同款（头像、搜索、分组）。
 // D-2052 定时唤醒的动态写成「设置了定时」，不再「设置了唤醒：…唤醒」（照 Multica #9497）。
 // 团队空间、数字员工、任务经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
@@ -105,7 +105,7 @@ test(acc.case('D-236', '任务侧栏「唤醒」：新建 1 小时后唤醒、�
   assert.equal(detail.settings.system_wakeup_child_done, false);
 });
 
-test(acc.case('D-2088', '唤醒、快捷操作里的选人框和任务负责人同款：带搜索、有头像、按成员 / 数字员工分组'), async () => {
+test(acc.case('D-2094', '唤醒、快捷操作里的选人框和任务负责人同款：带搜索、有头像、按成员 / 数字员工分组'), async () => {
   const me = await login(USER, PASSWORD);
   const name = accName('team');
   const space = await api('POST', '/team/v1/spaces', { token: me.token, body: { name, slug: name } });

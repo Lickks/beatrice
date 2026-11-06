@@ -4,7 +4,7 @@
 // D-2081 编辑器里新建状态后不用先保存就能设交接（照 Multica #9385）；D-2085 流程卡「管理工作流…」（照 Multica #9352）；D-2088 交接去向的文案（照 Multica #9414）。
 // 团队空间、项目、任务经控制面对外接口准备，团队空间收尾经接口删掉（连同其中的工作流、状态、任务）。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -139,7 +139,7 @@ test(acc.case('D-227', '工作流编辑器：设交接给项目负责人；去�
   await press(page.getByRole('button', { name: /^待办/ }));
   await press(page.getByRole('radio', { name: /交给成员/ }));
   await press(page.getByRole('button', { name: '选择成员', exact: true }));
-  await press(page.getByRole('menuitem', { name: '项目负责人', exact: true }));
+  await press(page.getByRole('option', { name: '项目负责人', exact: true }));
   await press(page.getByRole('button', { name: /^待验收/ }));
   await press(page.getByRole('button', { name: '移除列', exact: true }));
   await press(page.getByRole('button', { name: '保存', exact: true }));
@@ -173,7 +173,7 @@ test(acc.case('D-2081', '工作流编辑器里新建状态：加完直接选中�
   assert.equal(await page.getByText('先保存工作流', { exact: false }).count(), 0, '还在提示先保存');
   await press(page.getByRole('radio', { name: /交给成员/ }));
   await press(page.getByRole('button', { name: '选择成员', exact: true }));
-  await press(page.getByRole('menuitem', { name: '项目负责人', exact: true }));
+  await press(page.getByRole('option', { name: '项目负责人', exact: true }));
   await press(page.getByRole('button', { name: '保存', exact: true }));
   const saved = await until(async () => {
     const w = await api('GET', `/team/v1/workflows/${flow.id}`, { token });
@@ -202,6 +202,43 @@ test(acc.case('D-2088', '工作流编辑器给一列选「交给数字员工」�
   await page.getByText(/两项都会写进处理人收到的说明里.*受阻用「受阻」/).waitFor();
 });
 
+test(acc.case('D-2096', '工作流交接选数字员工 / 成员：带搜索的弹出列表、有头像，成员列表第一项是项目负责人'), async () => {
+  const me = await loginAs();
+  const space = await createSpace(me.token);
+  const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
+    token: me.token, body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
+  });
+  cleanups.push(async () => {
+    await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+    await admin('admin_operator_delete', { name: emp.username });
+  });
+  const flow = await api('POST', `/team/v1/spaces/${space.id}/workflows`, {
+    token: me.token, body: { name: accName('flow'), steps: [{ status_key: 'in_progress' }, { status_key: 'in_review' }] },
+  });
+  await openWorkflows(space, `&workflow=${flow.id}`);
+  await press(page.getByRole('button', { name: /^进行中/ }));
+
+  await press(page.getByRole('radio', { name: /交给数字员工/ }));
+  const empField = page.getByRole('button', { name: '选择数字员工', exact: true });
+  await press(empField);
+  const empList = page.getByRole('listbox', { name: '选择数字员工' });
+  await empList.waitFor();
+  await empList.locator('xpath=..').getByPlaceholder('搜索…', { exact: true }).waitFor();
+  const empRow = empList.locator(`[role="option"][data-value="employee:${emp.id}"]`);
+  await empRow.locator('[data-avatar]').waitFor();
+  await press(empRow);
+  await empList.waitFor({ state: 'detached' });
+  await empField.locator('[data-avatar]').waitFor();
+  assert.ok((await empField.innerText()).includes(emp.name), '选中后框里没显示这个数字员工');
+
+  await press(page.getByRole('radio', { name: /^交给成员/ }));
+  await press(page.getByRole('button', { name: '选择成员', exact: true }));
+  const memberList = page.getByRole('listbox', { name: '选择成员' });
+  await memberList.waitFor();
+  assert.equal((await memberList.getByRole('option').first().innerText()).trim(), '项目负责人', '成员列表第一项不是「项目负责人」');
+  await memberList.locator(`[role="option"][data-value="member:${me.userId}"] [data-avatar]`).waitFor();
+});
+
 test(acc.case('D-900', '项目看板列头「交给…」：改共用工作流的一列时问用在哪，选只用于本项目 → 复制一份给本项目'), async () => {
   const token = await login();
   const space = await createSpace(token);
@@ -217,7 +254,7 @@ test(acc.case('D-900', '项目看板列头「交给…」：改共用工作流�
   await page.getByText(`属于「${flow.name}」，也用于 ${second.title}`, { exact: true }).waitFor();
   await press(page.getByRole('radio', { name: /^交给成员/ }));
   await press(page.getByRole('button', { name: '选择成员', exact: true }));
-  await press(page.getByRole('menuitem', { name: '项目负责人', exact: true }));
+  await press(page.getByRole('option', { name: '项目负责人', exact: true }));
   await page.getByText('这次修改用在哪？', { exact: true }).waitFor();
   await press(page.getByRole('radio', { name: new RegExp(`^只用于${first.title}`) }));
   await press(page.getByRole('button', { name: '保存', exact: true }));
@@ -401,7 +438,7 @@ test(acc.case('D-2042', '看板列头「交给…」：成员改自己的工作�
   await press(column.getByRole('button', { name: '交给…', exact: true }));
   await press(page.getByRole('radio', { name: /^交给成员/ }));
   await press(page.getByRole('button', { name: '选择成员', exact: true }));
-  await press(page.getByRole('menuitem', { name: '项目负责人', exact: true }));
+  await press(page.getByRole('option', { name: '项目负责人', exact: true }));
   await page.getByText('这次修改用在哪？', { exact: true }).count().then((n) => assert.equal(n, 0, '非负责人看到了「这次修改用在哪？」'));
   await page.keyboard.press('Escape');
 
@@ -411,7 +448,7 @@ test(acc.case('D-2042', '看板列头「交给…」：成员改自己的工作�
   await press(column.getByRole('button', { name: /^交给/ }).first());
   await press(page.getByRole('radio', { name: /^交给成员/ }));
   await press(page.getByRole('button', { name: '选择成员', exact: true }));
-  await press(page.getByRole('menuitem', { name: '项目负责人', exact: true }));
+  await press(page.getByRole('option', { name: '项目负责人', exact: true }));
   await page.getByText('这次修改用在哪？', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
 });

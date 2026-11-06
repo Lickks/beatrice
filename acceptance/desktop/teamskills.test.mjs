@@ -377,3 +377,25 @@ test(acc.case('D-460', '新建 Skill「从本机复制」：全选勾上全部�
     for (const dir of locals) fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test(acc.case('D-2095', '「从数字员工工位复制」选数字员工：带搜索的弹出列表、有头像，选中后框里显示头像和名字'), async () => {
+  const me = await login();
+  const space = await createSpace(me.token);
+  const emp = await createEmployee(me.token, space.id);
+  await go(page, `#/team/${space.id}/skills`);
+  await press(page.getByRole('button', { name: '新建 Skill', exact: true }).first());
+  const dialog = page.getByRole('dialog');
+  await press(dialog.getByText('从数字员工工位复制', { exact: true }));
+  const field = dialog.getByLabel('数字员工', { exact: true });
+  assert.equal((await field.innerText()).trim(), '选择数字员工', '没选时框里不是「选择数字员工」');
+  await press(field);
+  const list = page.getByRole('listbox', { name: '数字员工' });
+  await list.waitFor();
+  await list.locator('xpath=..').getByPlaceholder('搜索…', { exact: true }).waitFor();
+  const row = list.locator(`[role="option"][data-value="${emp.id}"]`);
+  await row.locator('[data-avatar]').waitFor();
+  await press(row);
+  await list.waitFor({ state: 'detached' });
+  await field.locator('[data-avatar]').waitFor();
+  assert.ok((await field.innerText()).includes(emp.name), '选中后框里没显示这个数字员工');
+});

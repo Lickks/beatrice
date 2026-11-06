@@ -181,7 +181,10 @@ export function SkillsPage() {
       {
         key: 'creator',
         label: t('table.createdBy'),
-        options: [...creator].map(([id, n]) => ({ value: id, label: skills.find((s) => s.created_by === id)?.created_by_name || id, trailing: countTrailing(n) })),
+        options: [...creator].map(([id, n]) => {
+          const name = skills.find((s) => s.created_by === id)?.created_by_name || id;
+          return { value: id, label: name, icon: <ActorFace type="member" id={id} name={name} size="sm" />, trailing: countTrailing(n) };
+        }),
       },
       {
         key: 'label',

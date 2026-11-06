@@ -15,7 +15,7 @@ import {
 } from '@dnd-kit/core';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { ChevronRight, Copy, CornerDownRight, GripVertical, Plus, Trash2, UserRound } from 'lucide-react';
+import { ChevronRight, CircleUser, Copy, CornerDownRight, GripVertical, Plus, Trash2, UserRound } from 'lucide-react';
 import { useEffect, useMemo, useState, type HTMLAttributes, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -33,6 +33,7 @@ import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { ActorField, actorOption } from '../components/ActorField';
 import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError, teamApi } from '../api';
 import {
@@ -662,9 +663,9 @@ export function HandoffFields({
   const statusOption = (k: string) => ({ value: k, label: <StatusLabel statusKey={k} statusOf={statusOf} /> });
 
   const handlerOptions = mode === 'employee'
-    ? data.employees.filter((e) => !e.archived_at).map((e) => ({ value: `employee:${e.id}`, label: e.name }))
-    : [{ value: 'project_lead:', label: t('handler.projectLead') },
-      ...data.members.map((m) => ({ value: `member:${m.user_id}`, label: m.display_name || m.username }))];
+    ? data.employees.filter((e) => !e.archived_at).map((e) => actorOption('employee', e.id, e.name, `employee:${e.id}`))
+    : [{ value: 'project_lead:', label: t('handler.projectLead'), icon: <CircleUser className="h-4 w-4 text-[var(--text-tertiary)]" /> },
+      ...data.members.map((m) => actorOption('member', m.user_id, m.display_name || m.username, `member:${m.user_id}`))];
   const handlerValue = h.handler.type === 'project_lead' ? 'project_lead:' : h.handler.id ? `${h.handler.type}:${h.handler.id}` : '';
 
   return (
@@ -682,7 +683,7 @@ export function HandoffFields({
             </button>
             {m === mode && m !== 'none' && (
               <div className="px-3 pb-3 pl-9">
-                <Picker
+                <ActorField
                   ariaLabel={m === 'employee' ? t('handoff.pickEmployee') : t('handoff.pickMember')}
                   placeholder={m === 'employee' ? t('handoff.pickEmployee') : t('handoff.pickMember')}
                   value={handlerValue}

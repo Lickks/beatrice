@@ -387,10 +387,9 @@ describe('CreateSkillDialog', () => {
       throw new Error(`unexpected ${path}`);
     });
     api.post.mockResolvedValue({ status: 'created', skill: DETAIL });
-    render(<CreateSkillDialog open onOpenChange={() => {}} spaceId="s1" onCreated={onCreated} />);
+    render(<IssueCatalogProvider spaceId="s1"><CreateSkillDialog open onOpenChange={() => {}} spaceId="s1" onCreated={onCreated} /></IssueCatalogProvider>);
     fireEvent.click(screen.getByText('create.employee.title'));
-    const select = await screen.findByRole('combobox', { name: 'create.employee.employee' });
-    fireEvent.keyDown(select, { key: 'ArrowDown', code: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('button', { name: 'create.employee.employee' }));
     const mine = await screen.findByRole('option', { name: 'Mine' });
     expect(screen.queryByRole('option', { name: 'Theirs' })).toBeNull();
     fireEvent.click(mine);

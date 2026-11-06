@@ -14,10 +14,10 @@ import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { FormField } from '@/components/ui/form-field';
 import { Input, Textarea } from '@/components/ui/input';
-import { SelectField } from '@/components/ui/select';
 import { toast } from '@/lib/toast';
 
 import { decodeTeamError, teamApi } from '../api';
+import { ActorField, actorOption } from '../components/ActorField';
 import { teamQueryClient } from '../query/client';
 import { employeeListOptions } from '../query/queries';
 import { useSpace } from '../spaces/useSpace';
@@ -584,17 +584,16 @@ function EmployeeForm({ spaceId, onDone, onCancel }: FormProps) {
     <>
       <FormField label={t('create.employee.employee')}>
         {(control) => (
-          <SelectField
-            id={control.id}
-            ariaLabel={t('create.employee.employee')}
-            className="mt-1 w-full"
-            value={employeeId}
-            onValueChange={setEmployeeId}
-            options={[
-              { value: '', label: t('create.employee.pick') },
-              ...mine.map((e) => ({ value: e.id, label: e.name })),
-            ]}
-          />
+          <div className="mt-1">
+            <ActorField
+              id={control.id}
+              ariaLabel={t('create.employee.employee')}
+              placeholder={t('create.employee.pick')}
+              value={employeeId}
+              onChange={setEmployeeId}
+              options={mine.map((e) => actorOption('employee', e.id, e.name, e.id))}
+            />
+          </div>
         )}
       </FormField>
       {mine.length === 0 && <p className="mt-2 text-12 text-muted-foreground">{t('create.employee.noneOwned')}</p>}
