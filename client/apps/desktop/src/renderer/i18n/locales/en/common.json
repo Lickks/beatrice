@@ -4061,6 +4061,7 @@
         "removeRow": "Remove row",
         "command": "Command",
         "commandPlaceholder": "e.g. node, python, uvx",
+        "commandHelp": "Runs on this computer. Use commands and paths from this machine.",
         "args": "Arguments (optional)",
         "argsPlaceholder": "One argument per line",
         "argsHelp": "One argument per line — spaces inside a path are fine.",

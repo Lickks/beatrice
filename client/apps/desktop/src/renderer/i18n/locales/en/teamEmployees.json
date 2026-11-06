@@ -460,6 +460,7 @@
       "transport": "Transport",
       "command": "Command",
       "commandRequired": "Enter a command.",
+      "commandHint": "Runs in the digital employee's workspace (Linux on the Server), not on your computer. Local paths and Windows commands won't work.",
       "args": "Arguments",
       "addArg": "Add argument",
       "removeArg": "Remove argument",

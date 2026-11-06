@@ -4060,6 +4060,7 @@
         "removeRow": "删除此行",
         "command": "命令",
         "commandPlaceholder": "如 node、python、uvx",
+        "commandHelp": "命令在你这台电脑上运行，按本机的命令和路径填写。",
         "args": "参数(可选)",
         "argsPlaceholder": "一行一个参数",
         "argsHelp": "每行一个参数，不用逗号或空格分隔——路径里带空格也不会拆错。",

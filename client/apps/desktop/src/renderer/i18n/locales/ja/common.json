@@ -4060,6 +4060,7 @@
         "removeRow": "この行を削除",
         "command": "コマンド",
         "commandPlaceholder": "例: node、python、uvx",
+        "commandHelp": "このパソコン上で実行されます。このマシンのコマンドとパスを入力してください。",
         "args": "引数(任意)",
         "argsPlaceholder": "1 行に 1 つの引数",
         "argsHelp": "1 行に 1 つの引数を入力してください。パスにスペースが含まれていても問題ありません。",

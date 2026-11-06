@@ -565,6 +565,7 @@
         "envValuePlaceholder": "值",
         "token": "Bearer Token(可選)",
         "commandPlaceholder": "如 node、python、uvx",
+        "commandHelp": "命令在你這台電腦上執行，按本機的命令和路徑填寫。",
         "args": "參數(可選)",
         "env": "環境變數(可選)",
         "transport": "傳輸型別",

@@ -460,6 +460,7 @@
       "transport": "接続方式",
       "command": "起動コマンド",
       "commandRequired": "起動コマンドを入力してください。",
+      "commandHint": "デジタル社員のワークスペース（Server 上の Linux）で実行され、あなたのパソコンでは動きません。ローカルのパスや Windows のコマンドは使えません。",
       "args": "起動引数",
       "addArg": "引数を追加",
       "removeArg": "引数を削除",

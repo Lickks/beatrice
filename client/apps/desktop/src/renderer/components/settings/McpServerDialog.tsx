@@ -460,6 +460,7 @@ export function McpServerDialog({ initial, existingIds, onSaved, onClose }: McpS
                   id={`${id}-command`}
                   label={t('settings.mcp.fields.command')}
                   required
+                  hint={t('settings.mcp.fields.commandHelp')}
                   error={errors.command}
                   reserveFeedback
                 >

@@ -459,6 +459,7 @@
       "transport": "連線方式",
       "command": "啟動命令",
       "commandRequired": "請輸入啟動命令。",
+      "commandHint": "在數位員工的工位（Server 上的 Linux）裡執行，不在你的電腦上。本機路徑和 Windows 命令用不了。",
       "args": "啟動參數",
       "addArg": "新增參數",
       "removeArg": "移除參數",

@@ -110,6 +110,7 @@ describe('EmployeeMcpTab', () => {
     expect(within(dialog).getByText('mcp.dialog.nameDuplicate')).toBeTruthy();
     fireEvent.change(within(dialog).getByLabelText('mcp.dialog.name'), { target: { value: 'files' } });
     fireEvent.change(within(dialog).getByLabelText('mcp.dialog.command'), { target: { value: 'npx' } });
+    expect(within(dialog).getByText('mcp.dialog.commandHint')).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'mcp.dialog.addEnv' }));
     fireEvent.change(within(dialog).getByLabelText('mcp.dialog.envKey'), { target: { value: 'TOKEN' } });
     fireEvent.change(within(dialog).getByLabelText('mcp.dialog.value'), { target: { value: 's3cret' } });

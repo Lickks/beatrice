@@ -185,6 +185,7 @@ describe('McpServerDialog — transport 切换字段 (stdio)', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'stdio' }));
     expect(screen.getByPlaceholderText('settings.mcp.fields.commandPlaceholder')).toBeTruthy();
     expect(screen.getByPlaceholderText('settings.mcp.fields.argsPlaceholder')).toBeTruthy();
+    expect(screen.getByText('settings.mcp.fields.commandHelp')).toBeTruthy();
     expect(screen.getByPlaceholderText('settings.mcp.fields.envNamePlaceholder')).toBeTruthy();
     expect(screen.queryByPlaceholderText('settings.mcp.fields.urlPlaceholder')).toBeNull();
     expect(screen.queryByPlaceholderText('settings.mcp.fields.headerNamePlaceholder')).toBeNull();

@@ -4060,6 +4060,7 @@
         "removeRow": "이 행 삭제",
         "command": "명령",
         "commandPlaceholder": "예: node, python, uvx",
+        "commandHelp": "이 컴퓨터에서 실행됩니다. 이 PC의 명령과 경로를 입력하세요.",
         "args": "인수(선택)",
         "argsPlaceholder": "한 줄에 하나씩 입력",
         "argsHelp": "한 줄에 인수 하나씩 입력하세요. 경로에 공백이 있어도 괜찮습니다.",

@@ -222,7 +222,7 @@ export function McpServerDialog({
                 </fieldset>
                 {form.transport === 'stdio' ? (
                   <>
-                    <FormField label={t('mcp.dialog.command')} error={attempted ? formError : null}>
+                    <FormField label={t('mcp.dialog.command')} hint={t('mcp.dialog.commandHint')} error={attempted ? formError : null}>
                       {(control) => <Input {...control} mono value={form.command} placeholder="npx" onChange={(command) => set({ command })} />}
                     </FormField>
                     <ListField label={t('mcp.dialog.args')} addLabel={t('mcp.dialog.addArg')}

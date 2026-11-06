@@ -459,6 +459,7 @@
       "transport": "连接方式",
       "command": "启动命令",
       "commandRequired": "请输入启动命令。",
+      "commandHint": "在数字员工的工位（Server 上的 Linux）里运行，不在你的电脑上。本机路径和 Windows 命令用不了。",
       "args": "启动参数",
       "addArg": "添加参数",
       "removeArg": "移除参数",
