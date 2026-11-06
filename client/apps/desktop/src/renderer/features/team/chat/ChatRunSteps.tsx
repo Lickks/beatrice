@@ -1,6 +1,6 @@
 /**
  * 一轮回复的过程，用 Solo 会话同一个「已工作 Ns ›」工作组（WorkGroupBlock）就地展开（Multica「N steps」）：
- * 运行中是「正在工作…」加最近几步的实时预览，下面一行「<员工头像> 员工名 ⟳ 思考中 · 12s」（14px 次要文字、转圈常在、秒数每秒跳，照 Multica「Typing · 15s」）；
+ * 运行中钉在输入框正上方的状态行（{@link LiveStatus}）：员工名 ⟳ 文案 · 12s，文案跟引擎状态走（和 Solo 运行状态条同一套译法），转圈常在、秒数每秒跳；
  * 结束后折叠在回复上方，点开才去取这一轮的执行记录；失败的一轮展开后只列步骤，报错只在下面的失败卡片里出现一次。
  * 「查看详情」只在跑完后出现（展开「已工作」最下面），打开执行记录弹窗（筛选、时间轴、复制全部）；运行中照 Multica 状态行不放入口。
  */
@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 
 import { CHAT_ICON_BUTTON_CLASS } from '@/components/chat/chatChrome';
+import { localizeAgentStatus } from '@/features/cc-agent/lib/localizeAgentStatus';
 import { WorkGroupBlock, type WorkGroupChild } from '@/components/chat/WorkGroupBlock';
 import { Spinner } from '@/components/ui/spinner';
 import type { ChatMessage as MakerMessage } from '@/lib/makerChatStore';
@@ -22,7 +23,6 @@ import { ActorFace } from '../avatar/ActorAvatar';
 import { buildTranscript, summarizeTeamResult, type TranscriptItem } from '../issues/detail/ExecutionLog';
 import { useRunMessages } from '../issues/detail/runMessages';
 import { TeamMarkdown } from '../issues/mentions';
-import type { TeamRunMessage } from '../issues/types';
 import { pickStage, type ChatPending } from './model';
 
 const blockId = (runId: string) => `team-chat-run:${runId}`;
@@ -148,45 +148,22 @@ function useWaitedSeconds(since: number): number {
   return Math.max(0, Math.floor((now - since) / 1000));
 }
 
-/** 正在跑的一轮在消息流里的部分：工作组实时预览 + 已经说出来的话（谁在回、阶段、秒数见 {@link LiveStatus}）。 */
-export function LiveSteps({ pending, runMessages }: { pending: ChatPending; runMessages: TeamRunMessage[] }) {
-  const { t } = useTranslation('teamRuns');
-  const runId = pending.run_id ?? '';
-  const items = useMemo(() => buildTranscript(runMessages, null, t), [runMessages, t]);
-  // 最后一个动作之后说的话就是正在写的回复，放在工作组下面
-  let cut = items.length;
-  while (cut > 0 && items[cut - 1].kind === 'text') cut -= 1;
-  const work = items.slice(0, cut);
-  const said = items.slice(cut);
-  const children = workChildren(work, runId, true, t);
-  const started = Date.parse(pending.started_at ?? pending.created_at ?? '');
-  if (!work.length && !said.length) return null;
-  return (
-    <div className="flex flex-col gap-2">
-      {work.length > 0 && (
-        <WorkGroupBlock blockId={blockId(runId)} isStreaming startedAtMs={Number.isNaN(started) ? undefined : started} childItems={children} />
-      )}
-      {said.map((i) => (
-        <ReplyMarkdown key={i.seq} content={i.content ?? ''} />
-      ))}
-    </div>
-  );
-}
-
 /** 正在跑的一轮的状态行，钉在输入框正上方（消息再短也不飘到顶上）：转圈、员工名、当前阶段、实时秒数。 */
 export function LiveStatus({
   pending,
-  runMessages,
+  agentStatus,
   name,
   employeeId,
 }: {
   pending: ChatPending;
-  runMessages: TeamRunMessage[];
+  /** 引擎当前状态（同 Solo 的 agentStatus.status，只在这一轮真的在跑时传）；没有就是还没开始 */
+  agentStatus: string | null;
   name: string;
   employeeId: string | undefined;
 }) {
   const { t: tc } = useTranslation('teamChat');
-  const { stage, tool, toolName } = pickStage(pending.status, runMessages);
+  const { t } = useTranslation();
+  const stage = pickStage(pending.status, agentStatus);
   const [mountedAt] = useState(() => Date.now());
   const queuedAt = Date.parse(pending.created_at ?? pending.started_at ?? '');
   // 服务端时钟比本机快时 created_at 在「未来」，秒数会一直停在 0：取不晚于打开时的那个
@@ -208,7 +185,9 @@ export function LiveStatus({
           <ShimmerText active={stage !== 'waiting'}>
             {stage === 'queued' && pending.wait_reason === 'node_busy'
               ? tc('stage.nodeBusy')
-              : tc(`stage.${stage}`) + (tool ? ` · ${tc(`tool.${tool}`, { name: toolName })}` : '') + (stage === 'waiting' && pending.wait_reason ? ` · ${pending.wait_reason}` : '')}
+              : stage === 'agent' && agentStatus
+                ? localizeAgentStatus(agentStatus, t)
+                : tc(`stage.${stage}`) + (stage === 'waiting' && pending.wait_reason ? ` · ${pending.wait_reason}` : '')}
           </ShimmerText>
         </span>
         <span className="shrink-0 tabular-nums" data-waited>

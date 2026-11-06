@@ -70,17 +70,7 @@
     "queued": "排隊中",
     "nodeBusy": "節點繁忙，排隊中",
     "waiting": "等待工作目錄",
-    "starting": "正在啟動",
-    "thinking": "思考中",
-    "typing": "正在回覆"
-  },
-  "tool": {
-    "command": "運行命令",
-    "reading": "讀取文件",
-    "searching": "搜索代碼",
-    "editing": "修改文件",
-    "web": "搜索網頁",
-    "tool": "使用 {{name}}"
+    "starting": "正在啟動"
   },
   "window": {
     "employeeSettings": "數位員工設定",

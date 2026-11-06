@@ -2,7 +2,7 @@
 import i18n from '../../../i18n';
 import { qs, teamApi } from '../api';
 import { MENTION_RE, mentionMarkdown, SLASH_SKILL_RE } from '../issues/mentions';
-import type { StatusCategory, TeamAttachment, TeamRun, TeamRunMessage } from '../issues/types';
+import type { StatusCategory, TeamAttachment, TeamRun } from '../issues/types';
 import type { UploadedBlob } from '../issues/attachments';
 import { sanitizeSessionChipTitle, summarizeSessionMessageChipLabel } from '@/components/new-chat/sessionLinkPaste';
 import { shortSessionId } from '@/lib/sessionId';
@@ -211,46 +211,18 @@ export function formatChatTime(iso: string, locale: string, now = new Date()): s
   return d.toLocaleDateString(locale);
 }
 
-export type Stage = 'retrying' | 'queued' | 'waiting' | 'starting' | 'thinking' | 'typing';
-export type ToolActivity = 'command' | 'reading' | 'searching' | 'editing' | 'web' | 'tool';
+/** 排队、重试、等目录、节点繁忙这些是运行前的状态；跑起来后的文案来自引擎状态（{@link pickStage}）。 */
+export type Stage = 'retrying' | 'queued' | 'waiting' | 'starting' | 'agent';
 
-const TOOL_BY_SLUG: Record<string, ToolActivity> = {
-  bash: 'command',
-  exec: 'command',
-  shell: 'command',
-  read: 'reading',
-  glob: 'reading',
-  grep: 'searching',
-  write: 'editing',
-  edit: 'editing',
-  multiedit: 'editing',
-  multi_edit: 'editing',
-  apply_patch: 'editing',
-  web_search: 'web',
-  websearch: 'web',
-  webfetch: 'web',
-};
-
-/** 照 Multica task-status-pill pickStageKeys：排队状态看运行状态，跑起来后看最近一条执行记录。 */
-export function pickStage(
-  status: string | null | undefined,
-  messages: readonly TeamRunMessage[],
-): { stage: Stage; tool?: ToolActivity; toolName?: string } {
-  if (status === 'deferred') return { stage: 'retrying' };
-  if (status === 'waiting_local_directory') return { stage: 'waiting' };
-  if (status === 'queued') return { stage: 'queued' };
-  if (status === 'dispatched' && !messages.length) return { stage: 'starting' };
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i];
-    if (m.type === 'error' || m.type === 'tool_result') continue;
-    if (m.type === 'text') return { stage: 'typing' };
-    if (m.type === 'tool_use') {
-      const name = m.tool ?? '';
-      return { stage: 'thinking', tool: TOOL_BY_SLUG[name.toLowerCase()] ?? 'tool', toolName: name };
-    }
-    return { stage: 'thinking' };
-  }
-  return { stage: 'thinking' };
+/**
+ * 运行状态行的阶段：排队相关状态看 run 的 status；跑起来后，有引擎状态（同 Solo 的 agentStatus.status）就用它，
+ * 还没有就是「正在启动」。文案由调用方用 Solo 的 localizeAgentStatus 译。
+ */
+export function pickStage(status: string | null | undefined, agentStatus: string | null): Stage {
+  if (status === 'deferred') return 'retrying';
+  if (status === 'waiting_local_directory') return 'waiting';
+  if (status === 'queued') return 'queued';
+  return agentStatus ? 'agent' : 'starting';
 }
 
 export const FALLBACK_STARTERS = ['capabilities', 'firstTask', 'recommend'] as const;

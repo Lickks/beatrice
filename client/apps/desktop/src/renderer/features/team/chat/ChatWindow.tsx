@@ -306,7 +306,6 @@ export function ChatWindow({
   const firstRef = empty ? ref : null;
 
   const native = useTeamConversation(chatId);
-  const runMessages: never[] = [];
   /** 滚到顶自动补更早的一页（照 Multica startReached）；同一时刻只补一页 */
   const loadOlder = async () => {
     if (!chatId || !cursor || olderBusy.current) return false;
@@ -926,7 +925,7 @@ export function ChatWindow({
                   ))}
                 </div>
               )}
-              {pending?.run_id && <LiveStatus pending={pending} runMessages={runMessages} name={name} employeeId={empId} />}
+              {pending?.run_id && <LiveStatus pending={pending} agentStatus={native.state?.agentStatus?.isRunning ? native.state.agentStatus.status : null} name={name} employeeId={empId} />}
               {chatId && (
                 <TeamConversationInteractions chatId={chatId} engine={employee?.engine} onChanged={native.refresh}>
                   <div className="flex justify-center">

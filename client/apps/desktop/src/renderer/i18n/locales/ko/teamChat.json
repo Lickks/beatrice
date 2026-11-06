@@ -70,17 +70,7 @@
     "queued": "대기 중",
     "nodeBusy": "노드 혼잡, 대기 중",
     "waiting": "작업 디렉터리 대기 중",
-    "starting": "시작 중",
-    "thinking": "생각 중",
-    "typing": "답변 작성 중"
-  },
-  "tool": {
-    "command": "명령 실행",
-    "reading": "파일 읽기",
-    "searching": "코드 검색",
-    "editing": "파일 수정",
-    "web": "웹 검색",
-    "tool": "{{name}} 사용"
+    "starting": "시작 중"
   },
   "window": {
     "employeeSettings": "디지털 직원 설정",
