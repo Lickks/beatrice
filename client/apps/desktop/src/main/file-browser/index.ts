@@ -90,6 +90,7 @@ import {
   awbPersonalDownloadWithContext,
   awbPersonalStatWithContext,
   isAwbOutOfScopeError,
+  isAwbNotFoundError,
   captureBoundAwbFsContext,
   awbWriteFile,
   awbUploadBytes,
@@ -858,7 +859,9 @@ export function registerFileBrowserIpc(): void {
         await awbEnsureWorkspaceNamed(parseAwbWorkdir(args.workdir), { createIfMissing: false });
         return await awbListDir(args.workdir, args.relPath ?? '');
       } catch (err) {
-        log.warn('awb list-dir failed', { workdir: args.workdir, error: String(err) });
+        // 目录不存在是预期状态（展开过的目录被删了），renderer 会自行收起它。
+        if (isAwbNotFoundError(err)) log.debug('awb list-dir: path gone', { workdir: args.workdir, relPath: args.relPath });
+        else log.warn('awb list-dir failed', { workdir: args.workdir, error: String(err) });
         throwRemoteFsIpcError(err);
       }
     }

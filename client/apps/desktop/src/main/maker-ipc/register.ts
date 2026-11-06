@@ -7416,14 +7416,17 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     await assertCurrent?.();
     await options.waitForAccountProviderModelsReady();
     await assertCurrent?.();
-    log.info('bs phase: waitForAccountProviderModelsReady', { ms: Math.round(performance.now() - _bt0) });
+    // 各阶段的累计耗时，建成后合成一行打（逐阶段各打一行只是把同一件事拆成四行）。
+    const phaseMs: Record<string, number> = {};
+    const markPhase = (name: string) => { phaseMs[name] = Math.round(performance.now() - _bt0); };
+    markPhase('providerModels');
     await applyPersistedReviewMode(o);
     await assertCurrent?.();
     const didInjectOrcaInstructions = o.reviewMode === true ? false : applyOrcaInstructions(o);
     const didInjectProjectContext =
       o.reviewMode === true ? false : await applyProjectContextInjection(o);
     await assertCurrent?.();
-    log.info('bs phase: orca+projectContext', { ms: Math.round(performance.now() - _bt0) });
+    markPhase('orcaProjectContext');
 
     if (o.extraDirs && o.extraDirs.length > 0) {
       const validation = await validateExtraDirs(o.extraDirs, o.workingDir);
@@ -7461,12 +7464,13 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         if (reroute && !o.providerId) o.providerId = reroute;
       }
     }
-    log.info('bs phase: model-route', { ms: Math.round(performance.now() - _bt0) });
+    markPhase('modelRoute');
     await assertCurrent?.();
     const session = await maker.createSession(o);
     try {
     await assertCurrent?.();
-    log.info('bs phase: maker.createSession', { ms: Math.round(performance.now() - _bt0) });
+    markPhase('createSession');
+    log.info('bs phases (cumulative ms)', { sessionId: session.id, ...phaseMs });
     await markProjectContextIfNeeded(session.id, didInjectProjectContext);
     await assertCurrent?.();
     wireSessionToIpc(session);

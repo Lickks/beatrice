@@ -7617,8 +7617,9 @@ app.on('ready', async () => {
   });
   powerMonitor.on('unlock-screen', handleProviderModelScreenUnlock);
 
-  // Memory diagnostics — dev only, log per-process memory every 30s
-  if (!app.isPackaged) {
+  // Memory diagnostics — dev only and opt-in (CINDY_MEM_DIAG=1): every 30s per-process memory.
+  // 默认不开：常开时一天上千行恒定快照，把 dev 日志里的真信号埋掉。
+  if (!app.isPackaged && process.env.CINDY_MEM_DIAG === '1') {
     setInterval(() => {
       const parts = app
         .getAppMetrics()

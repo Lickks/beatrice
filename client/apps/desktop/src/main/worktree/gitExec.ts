@@ -12,6 +12,7 @@
  */
 
 import { execFile, type ChildProcess, type ExecFileOptions } from 'node:child_process';
+import { existsSync } from 'node:fs';
 
 import { killProcessTree } from '../scheduler-host/proc-util';
 import {
@@ -146,6 +147,17 @@ async function queryWin32ProcessTable(
   }
 }
 
+/** 第一个非选项参数（`-c k=v` / `-C dir` 这类带值的选项跳过），只取已知形状的子命令名。 */
+function gitSubcommand(args: readonly string[]): string {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '-c' || arg === '-C') { i++; continue; }
+    if (arg.startsWith('-')) continue;
+    return /^[a-z][a-z-]{0,30}$/.test(arg) ? arg : 'other';
+  }
+  return 'none';
+}
+
 /**
  * 执行一次 git, 不做 dubious-ownership 自动重试(底层用)。
  */
@@ -196,7 +208,13 @@ function execFileOnce(
     };
     const rejectWithGitError = (error: GitExecError) =>
       settle(() => {
-        if (error.exitCode === null) diagnostic.fail(error.cause ?? error);
+        // spawn 失败（ENOENT 多半是 cwd 已不存在）时带上子命令和 cwd 是否存在，才查得出是谁在调。
+        if (error.exitCode === null) {
+          diagnostic.fail(error.cause ?? error, {
+            gitCommand: gitSubcommand(args),
+            ...(cwd ? { cwdExists: existsSync(cwd) } : {}),
+          });
+        }
         else diagnostic.succeed();
         reject(error);
       });

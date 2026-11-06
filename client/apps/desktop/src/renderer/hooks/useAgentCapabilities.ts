@@ -619,7 +619,7 @@ export async function loadLocalCapabilitiesSnapshot(): Promise<LocalCapabilities
               ? String(error.message)
               : String(error);
         if (agent !== 'pi' || !message.includes("Agent 'pi' is not registered")) throw error;
-        log.warn('optional Pi capabilities unavailable; continuing with core agents:', error);
+        log.debug('optional Pi capabilities unavailable; continuing with core agents:', error);
         return null;
       }
     }),

@@ -178,6 +178,21 @@ function trimBuffer(recent: Buffer): Buffer {
  *
  * 调用前提: 对该文件的 fd 都已关掉 (否则 writeFileSync 在 Windows 上可能失败)。
  */
+/**
+ * Electron 在 ipcMain.handle 的处理器 reject 时自己打一行 `Error occurred in handler for '<channel>':`
+ * 加整段堆栈。下面这些是调用方预期并已处理的拒绝，按 ERROR 打只是噪声；精确到 channel + 错误文本，
+ * 其余 handler 错误照旧 ERROR。
+ *
+ * - `maker:get-capabilities` 查 `pi`：本 fork 没有 Pi host，renderer 每次刷新能力都会查一次并按
+ *   「未注册」跳过（useAgentCapabilities.loadLocalCapabilitiesSnapshot）。
+ */
+export function isExpectedIpcHandlerError(args: readonly unknown[]): boolean {
+  if (args[0] !== "Error occurred in handler for 'maker:get-capabilities':") return false;
+  const err = args[1];
+  const message = err instanceof Error ? err.message : String(err);
+  return message.includes("Agent 'pi' is not registered");
+}
+
 export function keepRecentSync(filePath: string): void {
   let size = 0;
   try { size = fs.statSync(filePath).size; } catch { return; }
@@ -443,6 +458,10 @@ export function initLogger(opts?: InitOptions): void {
   console.error = (...args: unknown[]) => {
     if (typeof args[0] === 'string' && NODE_PROC_WARNING_PREFIX.test(args[0])) {
       fallback.warn(...args);
+      return;
+    }
+    if (isExpectedIpcHandlerError(args)) {
+      fallback.debug(...args);
       return;
     }
     fallback.error(...args);

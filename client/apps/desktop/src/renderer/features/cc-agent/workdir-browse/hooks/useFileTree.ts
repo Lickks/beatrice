@@ -267,6 +267,12 @@ function getOrCreateStore(opts: Required<UseFileTreeOptions>): FileTreeStore {
   return store;
 }
 
+/** 列目录失败是因为目录已不存在：AWB 报 `path not found`，SSH 报 `remote directory not found`。 */
+export function isDirectoryGoneError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return /\b(?:path|remote directory) not found\b/.test(message);
+}
+
 /** 把 fetchDir 抽成 store 方法 —— 所有订阅者(无论挂在哪个 hook 实例)共享同
  *  一份 entries / loadingPaths 状态。 */
 async function fetchDirOnce(store: FileTreeStore, relPath: string): Promise<void> {
@@ -294,6 +300,19 @@ async function fetchDirOnce(store: FileTreeStore, relPath: string): Promise<void
     store.snapshot = { ...store.snapshot, entries: nextEntries };
     emit(store);
   } catch (err) {
+    // 展开过的目录被删了：从展开集合（含持久化的那份）里摘掉，否则之后每次挂载
+    // 文件树都会再拉一遍这条死路径，一次失败在 main / renderer 各刷一份日志。
+    if (relPath !== ROOT_KEY && isDirectoryGoneError(err)) {
+      log.debug(`listDir: ${relPath} no longer exists, collapsing`);
+      if (store.snapshot.expanded.has(relPath)) {
+        const next = new Set(store.snapshot.expanded);
+        next.delete(relPath);
+        saveExpandedSet(store.workdir, next);
+        store.snapshot = { ...store.snapshot, expanded: next };
+        emit(store);
+      }
+      return;
+    }
     log.warn(`listDir failed for ${relPath}`, err);
     // root 失败要可见:空树 + 无提示会被读成"项目是空的"。device-link 的
     // 版本偏差(老被控端无 remote-op channel)单独标记,渲染升级提示。

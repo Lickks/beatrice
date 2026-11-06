@@ -18,7 +18,8 @@ type DiagnosticFailureLevel = 'info' | 'warn';
 export interface ExecFileDiagnosticSpan {
   readonly callId: number;
   succeed(): void;
-  fail(error: unknown): void;
+  /** `context` 只放不含用户内容的字段（子命令名、cwd 是否存在），不放参数和路径。 */
+  fail(error: unknown, context?: Record<string, string | boolean>): void;
 }
 
 interface ExecFileDiagnosticSpanOptions {
@@ -63,13 +64,14 @@ export function beginExecFileDiagnostic(
       if (settled) return;
       settled = true;
     },
-    fail(error: unknown) {
+    fail(error: unknown, context?: Record<string, string | boolean>) {
       if (settled) return;
       settled = true;
       const metadata = {
         callId,
         source,
         durationMs: elapsedMs(startedAt, now()),
+        ...context,
         ...safeErrorMetadata(error),
       };
       if (options.failureLevel === 'info') {

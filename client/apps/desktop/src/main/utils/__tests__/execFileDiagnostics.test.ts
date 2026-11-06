@@ -17,7 +17,11 @@ vi.mock('../../logger.js', () => ({
   }),
 }));
 
-import { execFileWithDiagnostics, type DiagnosticExecFile } from '../execFileDiagnostics.js';
+import {
+  beginExecFileDiagnostic,
+  execFileWithDiagnostics,
+  type DiagnosticExecFile,
+} from '../execFileDiagnostics.js';
 
 class FakeChild extends EventEmitter {
   stdout = new EventEmitter();
@@ -104,5 +108,19 @@ describe('execFileWithDiagnostics', () => {
       expect.objectContaining({ code: 'ENOENT', syscall: 'spawn' }),
     );
     expect(JSON.stringify(logger.warn.mock.calls)).not.toContain(privatePath);
+  });
+});
+
+describe('beginExecFileDiagnostic', () => {
+  it('failure carries the caller context alongside the error code', () => {
+    const span = beginExecFileDiagnostic('worktree.git');
+    span.fail(Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT', syscall: 'spawn' }), {
+      gitCommand: 'status',
+      cwdExists: false,
+    });
+    expect(logger.warn).toHaveBeenCalledWith(
+      'execFile call failed',
+      expect.objectContaining({ source: 'worktree.git', gitCommand: 'status', cwdExists: false, code: 'ENOENT' }),
+    );
   });
 });

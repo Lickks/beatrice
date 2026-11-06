@@ -41,7 +41,7 @@ vi.mock('@/lib/fileBrowserTransport', () => ({
 }));
 
 vi.mock('@/lib/logger', () => ({
-  createLogger: () => ({ warn: vi.fn() }),
+  createLogger: () => ({ warn: vi.fn(), debug: vi.fn() }),
 }));
 
 vi.mock('../../lib/expandedStore', () => ({
@@ -112,6 +112,45 @@ describe('useFileTree refresh scheduling', () => {
     await waitFor(() => expect(view.result.current.loadingPaths.size).toBe(0));
     expect(mocks.listDir).toHaveBeenCalledTimes(3);
 
+    view.unmount();
+  });
+});
+
+describe('useFileTree deleted expanded folders', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.eventCallbacks.length = 0;
+    mocks.fileBrowserApiFor.mockReturnValue({ listDir: mocks.listDir });
+  });
+
+  it.each([
+    "Error invoking remote method 'maker:file-browser:list-dir': Error: [REMOTE_FS_UNAVAILABLE] path not found",
+    "Error invoking remote method 'maker:file-browser:list-dir': Error: [REMOTE_FS_UNAVAILABLE] remote directory not found: /srv/x/gone",
+  ])('collapses a restored folder that no longer exists: %s', async (message) => {
+    mocks.loadExpandedSet.mockReturnValueOnce(new Set(['gone', 'kept']));
+    mocks.listDir.mockImplementation(({ relPath }: { relPath: string }) =>
+      relPath === 'gone' ? Promise.reject(new Error(message)) : Promise.resolve([]),
+    );
+    const view = renderHook(() => useFileTree({ workdir: `/workdir-gone-${message.length}` }));
+    await waitFor(() => expect(view.result.current.initialLoading).toBe(false));
+    expect(view.result.current.expanded.has('gone')).toBe(false);
+    expect(view.result.current.expanded.has('kept')).toBe(true);
+    expect(mocks.saveExpandedSet).toHaveBeenLastCalledWith(
+      expect.any(String),
+      new Set(['', 'kept']),
+    );
+    view.unmount();
+  });
+
+  it('keeps a folder expanded when listing fails for another reason', async () => {
+    mocks.loadExpandedSet.mockReturnValueOnce(new Set(['flaky']));
+    mocks.listDir.mockImplementation(({ relPath }: { relPath: string }) =>
+      relPath === 'flaky' ? Promise.reject(new Error('[REMOTE_FS_UNAVAILABLE] network down')) : Promise.resolve([]),
+    );
+    const view = renderHook(() => useFileTree({ workdir: '/workdir-flaky' }));
+    await waitFor(() => expect(view.result.current.initialLoading).toBe(false));
+    expect(view.result.current.expanded.has('flaky')).toBe(true);
+    expect(mocks.saveExpandedSet).not.toHaveBeenCalled();
     view.unmount();
   });
 });

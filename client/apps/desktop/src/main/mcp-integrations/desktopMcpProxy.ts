@@ -385,7 +385,7 @@ export async function handleDesktopMcpProxy(
         remaining,
         `mcp proxy ${server} listTools`,
       );
-      log.info('mcp proxy ok', { server, sessionId, op, ms: Date.now() - started });
+      log.debug('mcp proxy ok', { server, sessionId, op, ms: Date.now() - started });
       return { ok: true, payload };
     }
     const callParams = (params.params ?? {}) as { name: string; arguments?: unknown };
@@ -399,7 +399,7 @@ export async function handleDesktopMcpProxy(
       undefined,
       { timeout: MCP_PROXY_CALL_TOOL_TIMEOUT_MS },
     );
-    log.info('mcp proxy ok', { server, sessionId, op, ms: Date.now() - started });
+    log.info('mcp proxy ok', { server, sessionId, op, tool: callParams.name, ms: Date.now() - started });
     return { ok: true, payload };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
