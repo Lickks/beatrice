@@ -400,6 +400,7 @@ function AssigneeSubMenu({
   const { t } = useTranslation('teamIssues');
   const options = useAssigneeOptions();
   const [query, setQuery] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
   const q = query.trim().toLowerCase();
   const shown = q ? options.filter((o) => matches(o.label, q)) : options;
   const current = issue.assignee_type && issue.assignee_id ? `${issue.assignee_type}:${issue.assignee_id}` : 'none';
@@ -417,8 +418,16 @@ function AssigneeSubMenu({
         <span className="flex-1">{t('field.assignee')}</span>
         {currentLabel && <span className="max-w-28 truncate text-[var(--text-secondary)]">{currentLabel}</span>}
       </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent className="w-60">
+      <DropdownMenuSubContent
+        className="w-60"
+        // 用键盘（→ / 回车）打开时 Radix 把焦点给子菜单本身，这里转给搜索框，直接打字就能搜；
+        // 鼠标悬停打开时 Radix 不动焦点，也就不会被抢走（Radix 子菜单不让覆盖 onOpenAutoFocus）
+        onFocus={(e) => {
+          if (e.target === e.currentTarget) inputRef.current?.focus();
+        }}
+      >
         <input
+          ref={inputRef}
           aria-label={t('picker.search')}
           placeholder={t('picker.search')}
           value={query}

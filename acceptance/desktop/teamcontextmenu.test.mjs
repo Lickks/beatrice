@@ -1,5 +1,6 @@
 // Team · 右键菜单（桌面）：D-456（任务的列表行、看板卡片、甘特图、子任务右键）、D-457（任务详情「…」是同一份菜单）、
 // D-458（对话、项目、数字员工列表右键弹「…」那份菜单）、D-459（评论、设置里的标签右键）。
+// D-2115 「负责人」子菜单键盘打开时焦点在搜索框，鼠标打开不抢焦点。
 // 团队空间、数字员工、任务、对话、项目、评论、标签经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -247,4 +248,31 @@ test(acc.case('D-2057', '任务右键菜单「负责人」悬停展开成子菜�
   await press(menu.getByRole('menuitem', { name: '负责人', exact: true }));
   await press(page.getByRole('menuitem', { name: '无负责人', exact: true }));
   await until(async () => !(await getIssue(issue)).assignee_id, '选「无负责人」后服务端负责人没清空');
+});
+
+test(acc.case('D-2115', '任务右键菜单「负责人」：鼠标点开不抢焦点；键盘 → 打开时焦点在搜索框，直接打字就是在搜'), async () => {
+  const space = await createSpace();
+  const emp = await createEmployee(space);
+  const issue = await createIssue(space, { status: 'todo' });
+  await go(page, `#/team/${space.id}/issues`);
+  const search = page.getByPlaceholder('搜索…', { exact: true });
+  const searchFocused = () => search.evaluate((el) => el === document.activeElement);
+
+  let menu = await rightClick(page.locator(`[data-issue-id="${issue.id}"]`).first());
+  await press(menu.getByRole('menuitem', { name: '负责人', exact: true }));
+  await search.waitFor();
+  assert.equal(await searchFocused(), false, '鼠标打开负责人子菜单时焦点被抢进了搜索框');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+
+  menu = await rightClick(page.locator(`[data-issue-id="${issue.id}"]`).first());
+  await menu.getByRole('menuitem', { name: '负责人', exact: true }).hover();
+  await page.keyboard.press('ArrowRight');
+  await search.waitFor();
+  await until(searchFocused, '键盘打开负责人子菜单后焦点不在搜索框');
+  await page.keyboard.type(emp.name);
+  assert.equal(await search.inputValue(), emp.name, '打的字没进搜索框');
+  await page.getByRole('menuitem').filter({ hasText: emp.name }).first().waitFor();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
 });
