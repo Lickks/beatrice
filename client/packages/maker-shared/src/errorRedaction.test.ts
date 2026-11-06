@@ -239,7 +239,13 @@ describe('agent error envelopes shared by desktop and mobile', () => {
     'MODEL_SELECTION_UNAVAILABLE',
     'HARNESS_SWITCH_NOT_READY',
   ])('parses %s directly and inside an IPC error', (code) => {
-    for (const prefix of ['', '[IPC_ERROR] ', "Error invoking remote method 'maker:send': Error: "]) {
+    for (const prefix of [
+      '',
+      '[IPC_ERROR] ',
+      "Error invoking remote method 'maker:send': Error: ",
+      // Host send 失败会把启动错误包在 LAZY_CREATE_FAILED: 信封里，仍要认出 code。
+      'LAZY_CREATE_FAILED: ',
+    ]) {
       expect(parseAgentErrorCode(`${prefix}[${code}] first line\nsecond line`)).toEqual({
         code,
         fallback: 'first line\nsecond line',

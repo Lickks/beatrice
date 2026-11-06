@@ -53,6 +53,10 @@
     "details": "Error details"
   },
   "localDbFatal": {
+    "passiveCorrupt": {
+      "title": "Shared database can't be recovered",
+      "description": "The shared database is in use by another instance, so Beatrice will not automatically recover or modify its schema while that instance is running. Close the passive instance sharing this userData and retry, or use --isolated."
+    },
     "databaseCleanup": {
       "interruptedTitle": "Database Cleanup Was Interrupted",
       "interruptedDescription": "Database cleanup stopped unexpectedly. Restart Beatrice so it can recover safely from the saved maintenance state.",
@@ -3336,6 +3340,14 @@
           "label": "Toggle sidebar",
           "description": "Collapse or expand the session list sidebar"
         },
+        "session-history-back": {
+          "label": "Previous task",
+          "description": "Go back to the task you viewed before"
+        },
+        "session-history-forward": {
+          "label": "Next task",
+          "description": "Go forward to the task you viewed next"
+        },
         "open-settings": {
           "label": "Open settings",
           "description": "Open the settings page"
@@ -4754,6 +4766,10 @@
   },
   "titleBar": {
     "menu": "Menu",
+    "historyBack": "Back to previous task",
+    "historyForward": "Forward to next task",
+    "historyBackUnavailable": "No previous task",
+    "historyForwardUnavailable": "No next task",
     "minimize": "Minimize",
     "maximize": "Maximize",
     "close": "Close",
@@ -7814,6 +7830,14 @@
         "description": "Restore {{count}} archived sessions in this chat group? They will move from Archived to Active.",
         "empty": "No archived sessions in this chat group can be restored"
       },
+      "automationArchiveAll": {
+        "description": "Archive {{count}} sessions created by this automation. The automation will continue to run as scheduled.",
+        "descriptionWithSkip": "Archive {{count}} sessions created by this automation, skipping {{skip}} sessions. The automation will continue to run as scheduled.",
+        "allPinnedOrRunning": "All sessions from this automation are pinned or running. Nothing to archive.",
+        "allPinned": "All sessions from this automation are pinned. Nothing to archive.",
+        "allRunning": "All sessions from this automation are running. Nothing to archive yet.",
+        "empty": "This automation has no sessions to archive."
+      },
       "archiveAll": {
         "title": "Archive all sessions",
         "confirm": "Archive all",
@@ -7823,6 +7847,7 @@
         "skipRunning": "{{count}} running",
         "skipPinned": "{{count}} pinned",
         "skipSeparator": ", ",
+        "skipped": "Skipped {{skip}} sessions",
         "archived_one": "Archived {{count}} session",
         "archived_other": "Archived {{count}} sessions",
         "partialFailure": "Archived {{ok}}, {{fail}} failed, please retry",

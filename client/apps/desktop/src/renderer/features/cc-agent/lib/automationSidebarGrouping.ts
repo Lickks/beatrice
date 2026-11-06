@@ -59,6 +59,8 @@ export interface AutomationSessionGroup {
   nextFireAt?: number;
   workingDir?: string;
   projectConfigId?: string;
+  /** 分组所属的 device-link 被控设备；本机分组为 null / 缺省。 */
+  deviceLinkDeviceId?: string | null;
   title: string;
   sessions: Session[];
   attentionSessionIds: string[];
@@ -68,7 +70,8 @@ export type SidebarSessionEntry =
   | { kind: 'session'; session: Session }
   | { kind: 'automation-group'; group: AutomationSessionGroup };
 
-export type AutomationScheduleAction = 'run' | 'edit' | 'toggle-pause' | 'delete' | 'mark-read';
+export type AutomationScheduleAction =
+  'run' | 'edit' | 'toggle-pause' | 'delete' | 'mark-read' | 'archive-all';
 
 interface ScopedAutomationGroupKey {
   key: string;
@@ -100,6 +103,7 @@ export function getAutomationSidebarGroupInfo(
   nextFireAt?: number;
   workingDir?: string;
   projectConfigId?: string;
+  deviceLinkDeviceId?: string | null;
 } | null {
   if (!isAutomationGeneratedSession(session)) return null;
 
@@ -114,6 +118,7 @@ export function getAutomationSidebarGroupInfo(
       nextFireAt: indexed.nextFireAt,
       workingDir: indexed.workingDir,
       projectConfigId: indexed.projectConfigId,
+      deviceLinkDeviceId: session.deviceLinkDeviceId ?? null,
       title: indexed.scheduleName,
     };
   }
@@ -121,6 +126,7 @@ export function getAutomationSidebarGroupInfo(
   const fallbackKey = fallbackAutomationGroupKey(session);
   return {
     ...fallbackKey,
+    deviceLinkDeviceId: session.deviceLinkDeviceId ?? null,
     title: getAutomationSessionDisplayTitle(session),
   };
 }
@@ -156,6 +162,7 @@ export function groupAutomationSidebarEntries(
         nextFireAt: groupInfo.nextFireAt,
         workingDir: groupInfo.workingDir,
         projectConfigId: groupInfo.projectConfigId,
+        deviceLinkDeviceId: groupInfo.deviceLinkDeviceId ?? null,
         title: groupInfo.title,
         sessions: [session],
         attentionSessionIds: options.notifications.has(session.id) ? [session.id] : [],

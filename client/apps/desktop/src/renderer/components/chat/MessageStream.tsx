@@ -431,6 +431,8 @@ interface MessageStreamProps {
    *  triggers extra re-renders mid-session. */
   workingDir: string;
   messages: ChatMessage[];
+  /** Persisted row already owned by the live error banner; keep its recovery state there. */
+  activeErrorClientId?: string | null;
   historyLoaded: boolean;
   /** The task shell remains, but all prior message content was intentionally cleared. */
   historyCleared?: boolean;
@@ -2596,6 +2598,7 @@ export interface MessageStreamItemContext extends WorkGroupRenderContext {
   latestInlinePlanKey?: string | null;
   onOpenForkOrigin?: () => void;
   ghostCardSnapshot?: ReturnType<typeof getGhostCardSnapshot>;
+  activeErrorClientId?: string | null;
 }
 
 /** One dispatcher for every viewport and for expanded work-group children. */
@@ -2608,7 +2611,7 @@ export function MessageStreamItem({ item, context }: { item: RenderItem; context
     subagentModelByToolUseId, userTurnUsageDetailsByAssistantId, conversation,
     shareSelectionActive = false, highlightMessageClientId, lastMessageClientId,
     latestInlinePlanBelongsToActiveTurn, latestInlinePlanKey, onOpenForkOrigin,
-    ghostCardSnapshot,
+    ghostCardSnapshot, activeErrorClientId,
   } = context;
                     if (item.type === 'fork_origin') {
                       return (
@@ -2840,6 +2843,7 @@ export function MessageStreamItem({ item, context }: { item: RenderItem; context
                             continuationInFlightProjectionCapability
                           }
                           isLastMessage={msg.clientId === lastMessageClientId}
+                          isActiveError={msg.role === 'error' && msg.clientId === activeErrorClientId}
                           conversation={conversation}
                           localFileRefs={localFileRefs}
                         />
@@ -2896,6 +2900,7 @@ function CompleteMessageStream({
   remoteHostId,
   workingDir,
   messages,
+  activeErrorClientId = null,
   historyLoaded,
   historyCleared = false,
   taskUpdates,
@@ -6138,7 +6143,7 @@ function CompleteMessageStream({
                     return <MessageStreamItem key={item.key} item={item} context={{
                       ...workGroupRenderContext, shareSelectionActive, highlightMessageClientId,
                       lastMessageClientId, latestInlinePlanBelongsToActiveTurn, latestInlinePlanKey,
-                      onOpenForkOrigin, ghostCardSnapshot,
+                      onOpenForkOrigin, ghostCardSnapshot, activeErrorClientId,
                     }} />;
                   })}
                 </div>}</MessageViewport>
@@ -6230,6 +6235,7 @@ const MessageItem = memo(function MessageItem({
   isContinuationTurnOwner,
   continuationInFlightProjectionCapability,
   isLastMessage,
+  isActiveError,
   localFileRefs,
   conversation,
 }: {
@@ -6279,6 +6285,7 @@ const MessageItem = memo(function MessageItem({
    *  error-tail-banner: a trailing un-dismissed error row is rendered by the
    *  actionable banner above the composer instead of an inline card. */
   isLastMessage?: boolean;
+  isActiveError?: boolean;
   localFileRefs: readonly KnownLocalFileRef[];
 }) {
   // silent-stop 自动续跑行(isSyntheticTrigger + systemCardType):渲染成
@@ -6422,10 +6429,9 @@ const MessageItem = memo(function MessageItem({
       // error-tail-banner:普通失败行是尾部消息且未被忽略时,由输入框上方的可操作
       // 红条(重试/关闭)独家承载,流内不重复渲染,避免双红条;被忽略或后续有新
       // 消息后回落为流内静态历史卡。
-      if (isLastMessage && !message.errorDismissed) return null;
-      // 历史里的 turn 失败记录(role='error' 持久化行)——静态时间线卡,
-      // live 报错仍走输入框上方的 ErrorBanner,两者不会同时出现
-      // (error 行落库时不广播,只在历史加载路径进入消息流)。
+      if (isActiveError || (isLastMessage && !message.errorDismissed)) return null;
+      // 历史里的 turn 失败记录(role='error' 持久化行)——静态时间线卡;
+      // live 报错由输入框上方的 ErrorBanner 承载,按持久化 id 避免同一条双显。
       return <ErrorMessageCard message={message.content} reason={message.errorReason} />;
     case 'thinking':
       // Defensive fallback only — MessageStream renders thinking inline.

@@ -1544,6 +1544,7 @@ export function CCAgentSessionView({
     usageLimitRecovery,
     errorIsRecoverable,
     errorRetryText,
+    errorPersistId,
     disposedErrorPersistId,
     credentialSwitchWait,
     continuationInFlightClientId,
@@ -4286,6 +4287,7 @@ export function CCAgentSessionView({
       // a TS-narrowing fallback, never expected to fire at runtime.
       workingDir={session?.workingDir ?? ''}
       messages={messages}
+      activeErrorClientId={error ? errorPersistId : null}
       historyLoaded={historyLoaded}
       historyCleared={Boolean(session?.clearedAt)}
       taskUpdates={taskUpdates}

@@ -53,6 +53,10 @@
     "details": "오류 정보"
   },
   "localDbFatal": {
+    "passiveCorrupt": {
+      "title": "공유 데이터베이스를 복구할 수 없습니다",
+      "description": "공유 데이터베이스를 다른 인스턴스가 사용 중이므로, Beatrice는 해당 인스턴스가 실행되는 동안 스키마를 자동으로 복구하거나 수정하지 않습니다. 이 userData를 공유하는 passive 인스턴스를 닫고 다시 시도하거나 --isolated를 사용하세요."
+    },
     "databaseCleanup": {
       "interruptedTitle": "데이터베이스 정리가 중단되었습니다",
       "interruptedDescription": "데이터베이스 정리가 예기치 않게 중단되었습니다. Beatrice를 다시 시작하면 저장된 유지 관리 상태를 바탕으로 안전하게 복구합니다.",
@@ -3335,6 +3339,14 @@
           "label": "사이드바 전환",
           "description": "왼쪽 세션 목록을 접거나 펼칩니다"
         },
+        "session-history-back": {
+          "label": "이전 세션",
+          "description": "탐색 순서대로 이전에 열었던 세션으로 돌아갑니다"
+        },
+        "session-history-forward": {
+          "label": "다음 세션",
+          "description": "탐색 순서대로 다음에 열었던 세션으로 이동합니다"
+        },
         "open-settings": {
           "label": "설정 열기",
           "description": "설정 페이지를 엽니다"
@@ -4752,6 +4764,10 @@
   },
   "titleBar": {
     "menu": "메뉴",
+    "historyBack": "이전 세션으로 돌아가기",
+    "historyForward": "다음 세션으로 이동",
+    "historyBackUnavailable": "이전 세션이 없습니다",
+    "historyForwardUnavailable": "다음 세션이 없습니다",
     "minimize": "최소화",
     "maximize": "최대화",
     "close": "닫기",
@@ -7792,6 +7808,14 @@
         "description": "이 대화 그룹의 보관된 세션 {{count}}개를 복원합니다. 복원 후 '보관됨' 목록에서 '활성' 목록으로 이동합니다.",
         "empty": "이 대화 그룹에 복원할 수 있는 세션이 없습니다"
       },
+      "automationArchiveAll": {
+        "description": "이 자동화가 만든 세션 {{count}}개를 보관합니다. 자동화는 계속 예정대로 실행됩니다.",
+        "descriptionWithSkip": "이 자동화가 만든 세션 {{count}}개를 보관하며, {{skip}} 세션은 건너뜁니다. 자동화는 계속 예정대로 실행됩니다.",
+        "allPinnedOrRunning": "이 자동화의 세션이 모두 고정되었거나 실행 중이므로 보관할 항목이 없습니다",
+        "allPinned": "이 자동화의 세션이 모두 고정되어 있어 보관하지 않습니다",
+        "allRunning": "이 자동화의 세션이 모두 실행 중이므로 지금은 보관할 항목이 없습니다",
+        "empty": "이 자동화에는 보관할 세션이 없습니다"
+      },
       "archiveAll": {
         "title": "모든 세션 보관",
         "confirm": "모두 보관",
@@ -7801,6 +7825,7 @@
         "skipRunning": "{{count}}개 실행 중",
         "skipPinned": "{{count}}개 고정됨",
         "skipSeparator": ", ",
+        "skipped": "{{skip}} 세션을 건너뛰었습니다",
         "archived_one": "{{count}}개 세션을 보관했습니다",
         "archived_other": "{{count}}개 세션을 보관했습니다",
         "partialFailure": "{{ok}}개 보관, {{fail}}개 실패. 다시 시도하세요",

@@ -3399,6 +3399,14 @@
           "label": "切換側邊欄",
           "description": "收起或展開左側任務列表"
         },
+        "session-history-back": {
+          "label": "上一個任務",
+          "description": "依瀏覽順序回到上一個開啟的任務"
+        },
+        "session-history-forward": {
+          "label": "下一個任務",
+          "description": "依瀏覽順序前往下一個任務"
+        },
         "team-go-forward": {
           "description": "回到上一頁之前的頁面",
           "label": "下一頁"
@@ -4962,12 +4970,21 @@
         "flat": "平鋪"
       },
       "awbImporting": "正在上傳工作區到 AWB…",
+      "automationArchiveAll": {
+        "description": "將歸檔此自動化產生的 {{count}} 個任務。自動化仍會按排程執行。",
+        "descriptionWithSkip": "將歸檔此自動化產生的 {{count}} 個任務，略過{{skip}}的任務。自動化仍會按排程執行。",
+        "allPinnedOrRunning": "此自動化的任務全部已置頂或正在執行，無可歸檔項目",
+        "allPinned": "此自動化的任務全部已置頂，不會歸檔",
+        "allRunning": "此自動化的任務全部正在執行，暫無可歸檔項目",
+        "empty": "此自動化沒有可歸檔的任務"
+      },
       "archiveAll": {
         "title": "歸檔全部任務",
         "allRunning": "該專案下所有任務都在執行中，請先停止後再歸檔",
         "cancel": "取消",
         "allPinnedOrRunning": "該專案下任務全部已置頂或在執行中，無可歸檔項",
         "skipSeparator": "、",
+        "skipped": "已略過{{skip}}的任務",
         "empty": "該專案下沒有可歸檔的任務",
         "skipPinned": "{{count}} 個已置頂",
         "descriptionWithSkip": "將歸檔該專案下 {{count}} 個任務，{{skip}}的任務會被跳過。歸檔後將從列表中移除。",
@@ -8369,6 +8386,10 @@
       "title": "正在關閉…"
     },
     "menu": "選單",
+    "historyBack": "瀏覽上一個任務",
+    "historyForward": "瀏覽下一個任務",
+    "historyBackUnavailable": "沒有上一個任務",
+    "historyForwardUnavailable": "沒有下一個任務",
     "maximize": "最大化",
     "updateCheckToast": {
       "downloading": "正在下載新版本，請稍後…",
@@ -10584,6 +10605,10 @@
     "failedDescription": "本次資料遷移未能完成。你可以繼續使用 {{appName}}，下次登入時會自動重試。"
   },
   "localDbFatal": {
+    "passiveCorrupt": {
+      "title": "共享資料庫無法復原",
+      "description": "共享資料庫目前由其他執行個體使用，Beatrice 不會在其執行期間自動復原或修改 schema。請關閉共用該 userData 的 passive 執行個體後重試，或改用 --isolated。"
+    },
     "databaseCleanup": {
       "interruptedTitle": "資料庫清理中斷",
       "recoveryFailedDescription": "資料庫清理復原失敗，Beatrice 已停止開啟本地資料庫，以避免覆寫原始資料。",

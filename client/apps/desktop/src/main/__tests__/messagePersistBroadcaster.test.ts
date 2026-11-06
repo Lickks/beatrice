@@ -2074,7 +2074,7 @@ describe('thinking persistence', () => {
           isRedacted: false,
           finishedAt,
         },
-        createdAt: finishedAt,
+        createdAt: finishedAt - 7_000,
       }),
       broadcastGuard(),
     );

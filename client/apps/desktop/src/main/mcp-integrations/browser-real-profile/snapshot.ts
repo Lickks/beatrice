@@ -71,43 +71,32 @@ function asObject(value: unknown): Record<string, unknown> | null {
 }
 
 /**
- * Copies last_used cookies into dest `Default`. Chrome still honors
- * Local State `profile.last_used`, so a verbatim copy would open the original
- * folder (often an empty `Profile 2`) and look signed-out. Point every
- * selection field at Default and keep only that info_cache entry, taking
- * metadata from the source last_used profile when present. Stamp the chip
- * name to `Beatrice` so a copied "Dash" / "Person 1" label never leaks; launch
- * decoration uses the same display name.
+ * Only the encryption metadata is needed to reuse website cookies. Never
+ * clone Chrome's device/sign-in identity or profile account cache: this copy
+ * has no matching browser OAuth identity and must not reconcile Google cookies.
+ * Select dest Default explicitly so Chrome cannot reopen an empty sibling.
  */
 export function rewriteLocalStateForManagedDefault(
   localStateRaw: string,
-  sourceProfile: string,
 ): string {
-  let parsed =
-    asObject(
-      (() => {
-        try {
-          return JSON.parse(localStateRaw) as unknown;
-        } catch {
-          return {};
-        }
-      })(),
-    ) ?? {};
-  const profile = { ...(asObject(parsed.profile) ?? {}) };
-  const infoCache = asObject(profile.info_cache) ?? {};
-  const sourceInfo = {
-    ...(asObject(infoCache[sourceProfile]) ?? asObject(infoCache.Default) ?? {}),
+  const source = parseJsonObject(localStateRaw);
+  const parsed = {
+    ...(source?.os_crypt ? { os_crypt: source.os_crypt } : {}),
+    profile: {
+      last_used: 'Default',
+      last_active_profiles: ['Default'],
+      profiles_order: ['Default'],
+      profiles_created: 1,
+      show_picker_on_startup: false,
+      info_cache: {
+        Default: {
+          name: MANAGED_PROFILE,
+          shortcut_name: MANAGED_PROFILE,
+          user_name: MANAGED_PROFILE,
+        },
+      },
+    },
   };
-  sourceInfo.name = MANAGED_PROFILE;
-  sourceInfo.shortcut_name = MANAGED_PROFILE;
-  sourceInfo.user_name = MANAGED_PROFILE;
-  profile.last_used = 'Default';
-  profile.last_active_profiles = ['Default'];
-  profile.profiles_order = ['Default'];
-  profile.profiles_created = 1;
-  profile.show_picker_on_startup = false;
-  profile.info_cache = { Default: sourceInfo };
-  parsed = { ...parsed, profile };
   return `${JSON.stringify(parsed)}\n`;
 }
 
@@ -350,6 +339,59 @@ async function copyAuthFile(src: string, dest: string, isSqlite: boolean): Promi
   await fs.promises.copyFile(src, dest);
 }
 
+function parseJsonObject(raw: string | null): Record<string, unknown> | null {
+  if (raw === null) return null;
+  try {
+    return asObject(JSON.parse(raw) as unknown);
+  } catch {
+    return null;
+  }
+}
+
+function readFileIfExists(filePath: string): string | null {
+  try {
+    return fs.readFileSync(filePath, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+/**
+ * Source `Preferences` refreshed onto dest, except the `extensions` subtree,
+ * which belongs to the agent browser (install signature, commands, pins).
+ * Missing/malformed sources may fall back to the old dest, but every path
+ * removes browser identity before Chrome starts. Otherwise DICE can issue a
+ * Google logout when copied cookies have no matching browser refresh tokens.
+ */
+export function mergeManagedPreferences(
+  sourceRaw: string | null,
+  destRaw: string | null,
+): string {
+  const dest = parseJsonObject(destRaw);
+  const source = parseJsonObject(sourceRaw);
+  const merged: Record<string, unknown> = { ...(source ?? dest ?? {}) };
+  const destExtensions = dest?.extensions;
+  if (destExtensions === undefined) {
+    delete merged.extensions;
+  } else {
+    merged.extensions = destExtensions;
+  }
+  for (const key of [
+    'account_info',
+    'account_values',
+    'account_tracker_service_last_update',
+    'google',
+    'gaia_cookie',
+    'sync',
+  ]) {
+    delete merged[key];
+  }
+  // Chromium recomputes allowed at startup from allowed_on_next_startup.
+  merged.signin = { allowed: false, allowed_on_next_startup: false };
+  return JSON.stringify(merged);
+}
+
 export async function snapshotRealProfile(options: {
   source: InstalledChromium;
   destDir: string;
@@ -410,7 +452,7 @@ export async function snapshotRealProfile(options: {
 
     await fs.promises.writeFile(
       path.join(stagingDir, 'Local State'),
-      rewriteLocalStateForManagedDefault(localStateRaw, sourceProfile),
+      rewriteLocalStateForManagedDefault(localStateRaw),
       'utf8',
     );
     filesCopied.push('Local State');
@@ -421,6 +463,9 @@ export async function snapshotRealProfile(options: {
       const dest = path.join(stagingProfileDir, relative);
       try {
         await copyAuthFile(src, dest, true);
+        // Web Data 里还有 Chrome 的 OAuth 刷新令牌:让 Chrome 在启动时撤销它,
+        // 会连带把日常浏览器的同一个令牌在服务端撤掉。
+        if (relative === 'Web Data') removeCopiedBrowserTokens(dest);
         filesCopied.push(path.join('Default', relative));
         copiedRelative.add(relative);
         authDbCopied += 1;
@@ -453,7 +498,11 @@ export async function snapshotRealProfile(options: {
       const src = path.join(sourceProfileDir, relative);
       if (!fs.existsSync(src)) continue;
       const dest = path.join(stagingProfileDir, relative);
-      await fs.promises.copyFile(src, dest);
+      const mergedPreferences = mergeManagedPreferences(
+        readFileIfExists(src),
+        readFileIfExists(path.join(destDir, 'Default', relative)),
+      );
+      await fs.promises.writeFile(dest, mergedPreferences, 'utf8');
       filesCopied.push(path.join('Default', relative));
       copiedRelative.add(relative);
     }

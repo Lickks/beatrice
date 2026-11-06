@@ -84,6 +84,10 @@
     },
     {
       "file": "extension/src/browser/routes/agent.act.ts",
+      "desc": "execute fixed structured DOM reads in an isolated world without the interaction grace delay"
+    },
+    {
+      "file": "extension/src/browser/routes/agent.act.ts",
       "desc": "resolve the selected tab alias before comparing or executing action targets"
     },
     {
@@ -112,7 +116,7 @@
     }
   ],
   "fileCount": 335,
-  "contentHash": "fa58607d5d0f04ce2e89543418928033e7cd227b87981a22f0bfb8d4efcd239d",
+  "contentHash": "1e5b9ed7f2156b726934dd3f3fd1f2c306129d12dc25bdd1471b2e233e390d24",
   "fsSafe": {
     "package": "@openclaw/fs-safe",
     "version": "0.4.0"
