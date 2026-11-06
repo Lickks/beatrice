@@ -19,35 +19,56 @@ import { SpaceCatalogProvider } from '../../issues/catalog';
 import { GoalDetailPage } from '../../pages/GoalDetailPage';
 import { GoalsPage } from '../../pages/GoalsPage';
 import {
-  autonomyFlags,
-  autonomyOf,
   buildIssueTree,
+  checkDraftValid,
+  checkInputOf,
   COMPARATOR_SIGN,
   contractDraftOf,
+  contractDraftValid,
   contractFields,
   contractPatch,
-  doneConditionIssue,
   emptyCheck,
-  emptyKr,
+  emptyContractDraft,
   goalActions,
-  goalProgress,
   groupGoals,
-  krSeries,
+  metricSeries,
+  milestoneTree,
   parseContractUpdate,
   sparkPoints,
+  verifierIssue,
+  verifierProgress,
+  type GoalCheckResult,
+  type LedgerEntry,
   type TeamGoal,
 } from '../model';
 
 const goal = (over: Partial<TeamGoal>): TeamGoal => ({
-  id: 'g1', space_id: 's1', parent_id: null, title: 'Sign-off', description: '', status: 'active',
+  id: 'g1', space_id: 's1', parent_id: null, title: 'Sign-off', description: '', status: 'running',
   owner_type: 'employee', owner_id: 'e1', owner_name: 'Eve', proposer_id: 'u1', proposer_name: 'Alice',
-  due_date: null, review_interval_seconds: 86400, stall_threshold: 3, require_plan_confirm: true, plan: '',
-  plan_submitted_at: null, plan_confirmed_at: null, stalled: false, stalled_at: null, unchanged_reviews: 0,
-  next_review_at: null, last_review_at: null, key_results: [], progress: { met: 0, total: 1 }, done_progress: { met: 0, total: 1 }, issue_count: 0,
-  scope: '', scope_project_ids: [], scope_projects: [], constraints: '', protected_paths: [], token_budget: null, fail_limit: 3,
-  stop_when: '', ssh_hosts: null, require_merge_approval: true, paused: false, paused_at: null, pause_reason: null,
-  pause_detail: null, consecutive_failures: 0, contract_version: 1, checks_running: false,
+  due_date: null, stall_threshold: 3, auto_achieve: false, consultant_id: null, consultant_name: '',
+  verifier_confirmed_at: null, verified_at: null, ladder_level: 0, no_progress: 0, idle_level: 0,
+  next_iteration_at: null, pending_reasons: [], iteration_count: 0, issue_count: 0,
+  scope: '', scope_project_ids: [], scope_projects: [], constraints: '', protected_paths: [], token_budget: null,
+  merge_policy: 'gate', ssh_hosts: null, paused: false, paused_at: null, pause_reason: null, pause_detail: null,
+  contract_version: 1, checks_running: false, verifier: { passed: 0, total: 0, manual_passed: 0, manual_total: 0 },
   created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z', ...over,
+});
+
+const NO_ACTIONS = {
+  confirmVerifier: false, achieve: false, reopen: false, cancel: false,
+  manage: false, runChecks: false, resume: false, answer: false,
+};
+
+const checkResult = (metric_value: number | null): GoalCheckResult => ({
+  id: 'r1', check_id: 'c1', iteration_id: null, merge_request_id: null, purpose: 'iteration', state: 'passed',
+  exit_code: 0, metric_value, ref: '', output: '', created_at: '2026-10-01T00:00:00Z',
+});
+
+const milestone = (id: string, parent_id: string | null): LedgerEntry => ({
+  id, goal_id: 'g1', kind: 'milestone', title: id, detail: '', status: 'todo', parent_id, position: 0,
+  options: [], default: '', answer: '', answered_by: null, answered_by_name: '', answered_at: null,
+  iteration_id: null, author_type: 'employee', author_id: 'e1', author_name: 'Eve',
+  created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z',
 });
 
 describe('goal model', () => {
@@ -57,23 +78,18 @@ describe('goal model', () => {
     expect(parseContractUpdate('something else')).toBeNull();
   });
 
-  it('groups by status in lifecycle order, stalled first, empty groups dropped', () => {
+  it('groups by status in lifecycle order, paused first, empty groups dropped', () => {
     const groups = groupGoals([
       goal({ id: 'a', status: 'achieved' }),
-      goal({ id: 'b', status: 'active', updated_at: '2026-10-03' }),
-      goal({ id: 'c', status: 'active', stalled: true, updated_at: '2026-10-01' }),
-      goal({ id: 'd', status: 'planning' }),
+      goal({ id: 'b', status: 'running', updated_at: '2026-10-03' }),
+      goal({ id: 'c', status: 'running', paused: true, updated_at: '2026-10-01' }),
+      goal({ id: 'd', status: 'drafting' }),
     ]);
     expect(groups.map((g) => [g.status, g.goals.map((x) => x.id)])).toEqual([
-      ['planning', ['d']],
-      ['active', ['c', 'b']],
+      ['drafting', ['d']],
+      ['running', ['c', 'b']],
       ['achieved', ['a']],
     ]);
-  });
-
-  it('series starts from the value before the first change; no history draws start → current', () => {
-    expect(krSeries({ start_value: 0, current_value: 40, history: [] })).toEqual([0, 40]);
-    expect(krSeries({ start_value: 0, current_value: 80, history: [{ prev_value: 10, value: 50 }, { prev_value: 50, value: 80 }] })).toEqual([10, 50, 80]);
   });
 
   it('spark points span the width and fit target and values', () => {
@@ -84,14 +100,42 @@ describe('goal model', () => {
   });
 
   it('action buttons follow status and who is looking', () => {
-    const planning = goal({ status: 'planning' });
-    expect(goalActions(planning, 'u1', 'member')).toMatchObject({ confirmPlan: true, achieve: false, cancel: true });
-    // admin 不能替提出人确认计划
-    expect(goalActions(planning, 'u9', 'admin')).toMatchObject({ confirmPlan: false, cancel: true });
-    expect(goalActions(planning, 'u9', 'member')).toEqual({ confirmPlan: false, achieve: false, reopen: false, cancel: false, unstall: false, manage: false, runChecks: false, resume: false });
-    expect(goalActions(goal({ status: 'in_review' }), 'u1', 'member')).toMatchObject({ achieve: true, reopen: true });
-    expect(goalActions(goal({ status: 'active', stalled: true }), 'u9', 'owner')).toMatchObject({ achieve: true, reopen: false, unstall: true });
-    expect(goalActions(goal({ status: 'achieved', stalled: true }), 'u1', 'owner')).toEqual({ confirmPlan: false, achieve: false, reopen: false, cancel: false, unstall: false, manage: false, runChecks: false, resume: false });
+    expect(goalActions(goal({ status: 'drafting' }), 'u1', 'member')).toEqual({
+      confirmVerifier: true, achieve: false, reopen: false, cancel: true, manage: true, runChecks: false, resume: false, answer: true,
+    });
+    // admin 不能替提出人确认判据
+    expect(goalActions(goal({ status: 'drafting' }), 'u9', 'admin')).toMatchObject({ confirmVerifier: false, cancel: true, answer: true });
+    // 普通成员在起草阶段只能回答决策
+    expect(goalActions(goal({ status: 'drafting' }), 'u9', 'member')).toEqual({ ...NO_ACTIONS, answer: true });
+    // running 也能由管理者直接确认达成
+    expect(goalActions(goal({ status: 'running' }), 'u9', 'owner')).toMatchObject({
+      achieve: true, reopen: false, runChecks: true, cancel: true, manage: true, answer: true,
+    });
+    // verified 能退回、复核
+    expect(goalActions(goal({ status: 'verified' }), 'u1', 'member')).toMatchObject({
+      confirmVerifier: false, achieve: true, reopen: true, runChecks: true,
+    });
+    // 暂停的目标管理者能继续
+    expect(goalActions(goal({ status: 'running', paused: true }), 'u9', 'admin')).toMatchObject({ resume: true });
+    expect(goalActions(goal({ status: 'running' }), 'u9', 'admin')).toMatchObject({ resume: false });
+    // 达成之后什么都没有
+    expect(goalActions(goal({ status: 'achieved' }), 'u1', 'owner')).toEqual(NO_ACTIONS);
+  });
+
+  it('verifier progress adds command and manual checks', () => {
+    expect(verifierProgress(goal({ verifier: { passed: 2, total: 3, manual_passed: 1, manual_total: 2 } }))).toEqual({ met: 3, total: 5 });
+    expect(verifierProgress(goal({ verifier: { passed: 0, total: 0, manual_passed: 0, manual_total: 0 } }))).toEqual({ met: 0, total: 0 });
+  });
+
+  it('metric series keeps only the rounds that read a number', () => {
+    expect(metricSeries({ history: [checkResult(3), checkResult(null), checkResult(5)] })).toEqual([3, 5]);
+    expect(metricSeries({})).toEqual([]);
+  });
+
+  it('builds the milestone tree; orphans whose parent is outside the group become roots', () => {
+    const tree = milestoneTree([milestone('a', null), milestone('b', 'a'), milestone('d', 'outside')]);
+    expect(tree.map((n) => n.entry.id)).toEqual(['a', 'd']);
+    expect(tree[0].children.map((n) => n.entry.id)).toEqual(['b']);
   });
 
   it('builds the issue tree; orphans whose parent is outside the goal become roots', () => {
@@ -103,37 +147,65 @@ describe('goal model', () => {
     expect(tree[0].children[0].children[0].issue.id).toBe('c');
   });
 
-  it('autonomy level is the pair of plan / merge flags; confirm_plan forces merge approval', () => {
-    expect(autonomyOf({ require_plan_confirm: true, require_merge_approval: true })).toBe('confirm_plan');
-    expect(autonomyOf({ require_plan_confirm: true, require_merge_approval: false })).toBe('confirm_plan');
-    expect(autonomyOf({ require_plan_confirm: false, require_merge_approval: true })).toBe('confirm_merge');
-    expect(autonomyOf({ require_plan_confirm: false, require_merge_approval: false })).toBe('full');
-    expect(autonomyFlags('confirm_plan')).toEqual({ require_plan_confirm: true, require_merge_approval: true });
-    expect(autonomyFlags('confirm_merge')).toEqual({ require_plan_confirm: false, require_merge_approval: true });
-    expect(autonomyFlags('full')).toEqual({ require_plan_confirm: false, require_merge_approval: false });
+  it('validates and submits checks with a metric and protects', () => {
+    const base = { ...emptyCheck(), name: 'unit', command: 'pytest', projectId: 'p1', timeout: '120' };
+    expect(checkDraftValid(base)).toBe(true);
+    expect(checkInputOf(base)).toEqual({ kind: 'command', name: 'unit', command: 'pytest', project_id: 'p1', timeout_seconds: 120 });
+
+    const withMetric = {
+      ...base, metricPattern: 'coverage: (\\d+)', metricComparator: 'gte' as const,
+      metricTarget: '95', metricUnit: '%', protects: ['tests/**'],
+    };
+    expect(checkDraftValid(withMetric)).toBe(true);
+    expect(checkInputOf(withMetric)).toEqual({
+      kind: 'command', name: 'unit', command: 'pytest', project_id: 'p1', timeout_seconds: 120,
+      metric: { pattern: 'coverage: (\\d+)', comparator: 'gte', target: 95, unit: '%' },
+      protects: ['tests/**'],
+    });
+
+    // 只有 pattern 没 target 判无效
+    expect(checkDraftValid({ ...base, metricPattern: '(\\d+)', metricTarget: '' })).toBe(false);
+    expect(checkDraftValid({ ...base, metricPattern: '(\\d+)', metricTarget: 'ninety' })).toBe(false);
+    expect(checkDraftValid({ ...emptyCheck('manual'), name: 'ui ok' })).toBe(true);
+    expect(checkInputOf({ ...emptyCheck('manual'), name: 'ui ok' })).toEqual({ kind: 'manual', name: 'ui ok' });
   });
 
-  it('progress is done_progress (key results + checks), not the key-result-only count', () => {
-    expect(goalProgress(goal({ progress: { met: 1, total: 1 }, done_progress: { met: 2, total: 4 } }))).toEqual({ met: 2, total: 4 });
+  it('verifier draft blocks half-written checks; an empty list is fine', () => {
+    expect(verifierIssue([])).toBeNull();
+    expect(verifierIssue([emptyCheck()])).toBeNull();
+    expect(verifierIssue([{ ...emptyCheck('manual'), name: 'ui ok' }])).toBeNull();
+    expect(verifierIssue([{ ...emptyCheck(), name: 'unit', command: 'pytest', projectId: 'p1' }])).toBeNull();
+    expect(verifierIssue([{ ...emptyCheck(), command: 'pytest' }])).toBe('invalid');
+    expect(verifierIssue([{ ...emptyCheck(), name: 'unit' }])).toBe('invalid');
   });
 
-  it('done conditions: only the confirm_plan level may be empty; half-written rows block', () => {
-    const kr = { ...emptyKr(), name: 'cov', target: '95' };
-    const cmd = { ...emptyCheck(), name: 'unit', command: 'pytest', projectId: 'p1' };
-    expect(doneConditionIssue('confirm_plan', [emptyKr()], [])).toBeNull();
-    expect(doneConditionIssue('confirm_merge', [emptyKr()], [])).toBe('required');
-    expect(doneConditionIssue('full', [emptyKr()], [cmd])).toBeNull();
-    expect(doneConditionIssue('full', [kr], [])).toBeNull();
-    expect(doneConditionIssue('full', [{ ...kr, target: '' }], [])).toBe('invalid');
-    expect(doneConditionIssue('confirm_plan', [emptyKr()], [{ ...cmd, projectId: '' }])).toBe('invalid');
-    expect(doneConditionIssue('full', [emptyKr()], [{ ...emptyCheck('manual'), name: 'ui ok' }])).toBeNull();
-  });
+  it('contract fields carry merge policy and auto-achieve, never the retired limits', () => {
+    const d = {
+      ...emptyContractDraft(), scope: ' api ', tokenBudget: '1000', mergePolicy: 'approve' as const,
+      autoAchieve: true, limitSsh: true, sshHosts: ['h1'],
+    };
+    const fields = contractFields(d);
+    expect(fields).toEqual({
+      scope: 'api', scope_project_ids: [], constraints: '', protected_paths: [], token_budget: 1000,
+      merge_policy: 'approve', auto_achieve: true, ssh_hosts: ['h1'],
+    });
+    expect('fail_limit' in fields).toBe(false);
+    expect('stop_when' in fields).toBe(false);
 
-  it('contract patch keeps only changed fields; empty budget / unlimited ssh map to null', () => {
-    const g = goal({ scope: 'api', token_budget: 1000, ssh_hosts: null });
+    const g = goal({ scope: 'api', token_budget: 1000, merge_policy: 'gate', auto_achieve: false, ssh_hosts: null });
     const draft = contractDraftOf(g);
+    expect(draft).toMatchObject({ tokenBudget: '1000', mergePolicy: 'gate', autoAchieve: false });
     expect(contractPatch(g, contractFields(draft))).toEqual({});
-    expect(contractPatch(g, contractFields({ ...draft, tokenBudget: '', limitSsh: true, sshHosts: [] }))).toEqual({ token_budget: null, ssh_hosts: [] });
+    expect(contractPatch(g, contractFields({ ...draft, tokenBudget: '', mergePolicy: 'approve', autoAchieve: true })))
+      .toEqual({ token_budget: null, merge_policy: 'approve', auto_achieve: true });
+  });
+
+  it('the root budget is required; sub-goals and edits may leave it empty', () => {
+    expect(contractDraftValid({ ...emptyContractDraft(), tokenBudget: '' }, { requireBudget: true })).toBe(false);
+    expect(contractDraftValid({ ...emptyContractDraft(), tokenBudget: '' }, { requireBudget: false })).toBe(true);
+    expect(contractDraftValid({ ...emptyContractDraft(), tokenBudget: '1000' }, { requireBudget: true })).toBe(true);
+    expect(contractDraftValid({ ...emptyContractDraft(), tokenBudget: '0' }, { requireBudget: true })).toBe(false);
+    expect(contractDraftValid({ ...emptyContractDraft(), tokenBudget: '1.5' }, { requireBudget: false })).toBe(false);
   });
 });
 

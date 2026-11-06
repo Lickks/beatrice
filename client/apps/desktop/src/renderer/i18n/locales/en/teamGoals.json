@@ -8,17 +8,11 @@
     "emptyDescription": "A goal is the outcome you're working toward. Its tasks and progress show up under it."
   },
   "status": {
-    "planning": "Planning",
-    "active": "Active",
-    "in_review": "Awaiting confirmation",
+    "drafting": "Drafting verifier",
+    "running": "Running",
+    "verified": "Awaiting acceptance",
     "achieved": "Achieved",
     "cancelled": "Cancelled"
-  },
-  "stalled": {
-    "tag": "Stalled",
-    "title": "Stalled: key results have not moved for {{n}} reviews in a row",
-    "body": "The owner has stopped creating new issues for it and is waiting for you. Leave a comment to adjust the direction, or lift the stall to let it continue as is.",
-    "comment": "Leave a comment"
   },
   "field": {
     "title": "Title",
@@ -31,15 +25,15 @@
     "dueDate": "Due date",
     "parent": "Parent goal",
     "parentNone": "None",
-    "reviewInterval": "Review interval",
-    "nextReview": "Next review",
-    "stallThreshold": "Stall threshold",
     "goal": "Goal",
     "subGoal": "Sub-goal",
     "krProgressHint": "Key results met / total",
     "status": "Status",
     "proposer": "Proposer",
-    "autonomy": "Autonomy"
+    "ladder": "Escalation ladder",
+    "mergePolicy": "Merge policy",
+    "autoAchieve": "Achieve automatically when all checks pass",
+    "consultant": "Consultant"
   },
   "create": {
     "title": "New goal",
@@ -56,27 +50,10 @@
     "doneRequired": "This level needs at least one done condition (a key result or a check).",
     "doneHintRequired": "At least one."
   },
-  "kr": {
-    "name": "Name",
-    "comparator": "Comparison",
-    "target": "Target",
-    "current": "Current",
-    "unit": "Unit",
-    "met": "Met",
-    "notMet": "Not met"
-  },
-  "interval": {
-    "3600": "Every hour",
-    "21600": "Every 6 hours",
-    "86400": "Every day",
-    "604800": "Every week",
-    "off": "Off"
-  },
   "action": {
     "cancel": "Cancel",
     "create": "Create",
-    "unstall": "Lift stall",
-    "confirmPlan": "Confirm plan",
+    "confirmVerifier": "Confirm verifier",
     "reopen": "Send back",
     "reopenNote": "What is still missing (optional)",
     "achieve": "Confirm achieved",
@@ -104,11 +81,6 @@
     "checks": "Checks",
     "doneMet": "Done conditions met {{met}}/{{total}}"
   },
-  "plan": {
-    "title": "Plan drafted by the owner",
-    "drafting": "{{name}} is still drafting the plan.",
-    "waitProposer": "Waiting for {{name}} to confirm the plan."
-  },
   "tree": {
     "createdBy": "Created by {{name}}",
     "assignee": "Working on it",
@@ -130,21 +102,10 @@
     "decisions": "Needs your decision",
     "abandoned": "Tried and dropped"
   },
-  "evidence": {
-    "ci": "CI link",
-    "attachment": "Attachment",
-    "comment": "Comment"
-  },
   "event": {
-    "stalled": "Stalled: key results unchanged for several reviews",
-    "unstalled": "Stall lifted",
-    "plan_submitted": "Owner submitted the plan",
-    "plan_confirmed": "Plan confirmed",
-    "submitted": "Owner submitted it as achieved",
     "achieved": "Confirmed achieved",
     "reopened": "Sent back",
     "cancelled": "Cancelled",
-    "due_soon": "Due in 3 days with key results not met",
     "contract_updated": "Contract updated",
     "paused": "Goal paused",
     "resumed": "Goal resumed",
@@ -155,18 +116,19 @@
     "merge_rejected": "Merge rejected",
     "merged": "Merged",
     "merge_failed": "Merge failed",
-    "question": "The employee asked a question"
+    "question": "The employee asked a question",
+    "verifier_proposed": "The owner proposed the verifier",
+    "verifier_confirmed": "Verifier confirmed",
+    "verified": "All checks passed",
+    "escalated": "Handed to you for a decision",
+    "ladder": "Changed course",
+    "decision_answered": "Decision answered",
+    "merge_gate_failed": "Merge gate failed",
+    "sub_goal_accepted": "Accepted a sub-goal",
+    "sub_goal_returned": "Sent back a sub-goal"
   },
   "project": {
     "title": "Goals"
-  },
-  "autonomy": {
-    "confirm_plan": "I confirm the plan",
-    "confirm_planHint": "The employee drafts a plan first and starts only after you confirm; merges also need your approval.",
-    "confirm_merge": "I approve merges",
-    "confirm_mergeHint": "The employee plans and works on its own, and waits for your approval before merging code.",
-    "full": "Fully automatic",
-    "fullHint": "The employee plans and merges on its own, and stops only at the red lines in the contract."
   },
   "error": {
     "doneRequired": "There are no done conditions yet. Add a key result or a check first."
@@ -282,13 +244,12 @@
   "pause": {
     "reason": {
       "budget": "Budget used up, goal paused",
-      "failures": "Too many failures, goal paused",
       "deadline": "Past the due date, goal paused",
       "protected_paths": "Protected files were changed, goal paused",
-      "question": "The employee has a question for you, goal paused"
+      "question": "The employee has a question for you, goal paused",
+      "escalated": "The AI employee tried several ways without progress and needs your decision"
     },
     "budgetDetail": "Used {{used}} of {{limit}} tokens.",
-    "failuresDetail": "{{count}} consecutive failures (limit {{limit}}).",
     "deadlineDetail": "The due date {{date}} has passed.",
     "protectedDetail": "Task {{issue}} changed these files:",
     "resume": "Continue",
@@ -306,11 +267,75 @@
     "rejectedReason": "Rejected: {{reason}}",
     "state": {
       "pending": "Waiting for you",
+      "verifying": "Verifying merge gate",
       "merging": "Merging",
       "merged": "Merged",
       "rejected": "Rejected",
       "failed": "Merge failed",
       "open": "Submitted, not merged"
     }
+  },
+  "ladder": {
+    "0": "Normal",
+    "1": "Reflect and change course",
+    "2": "Ask for a second opinion",
+    "3": "Hand it to you"
+  },
+  "mergePolicy": {
+    "gate": "Merge gate: merge when checks have not regressed",
+    "approve": "Approve every merge"
+  },
+  "wait": {
+    "paused": "Paused",
+    "accept": "Waiting for your acceptance",
+    "confirm": "Waiting for you to confirm the verifier",
+    "starting": "Next iteration starting soon",
+    "backoff": "Nothing to do for now; check again {{time}}",
+    "iterating": "Iteration {{n}} in progress",
+    "quota": "Quota used up; resumes after {{time}}",
+    "work": "Iteration {{n}}: waiting for {{runs}} runs to finish",
+    "verifying": "Iteration {{n}}: the platform is running the checks"
+  },
+  "verifier": {
+    "title": "Verifier",
+    "progress": "{{met}} / {{total}} passed",
+    "metric": "Metric",
+    "target": "Target {{value}}",
+    "protects": "These files must not change",
+    "empty": "No checks yet; the owner will draft them first"
+  },
+  "ledger": {
+    "title": "Work ledger",
+    "milestones": "Milestones",
+    "attempts": "Attempts",
+    "facts": "Known facts",
+    "decisions": "Open decisions",
+    "consults": "Second opinions",
+    "default": "Default: {{value}}",
+    "answer": "Answer",
+    "answered": "Answered: {{value}}"
+  },
+  "milestone": {
+    "todo": "To do",
+    "doing": "In progress",
+    "done": "Done",
+    "dropped": "Dropped"
+  },
+  "attempt": {
+    "worked": "Worked",
+    "failed": "Failed",
+    "partial": "Partial",
+    "regressed": "Regressed"
+  },
+  "iteration": {
+    "title": "Iterations",
+    "seq": "Iteration {{n}}",
+    "progress": "Progress",
+    "noProgress": "No progress",
+    "abandoned": "Did not run (environment problem)"
+  },
+  "usage": {
+    "burn": "{{tokens}} tokens in the last 24 hours",
+    "exhaust": "At this rate, used up {{time}}"
   }
 }

@@ -2,22 +2,17 @@
   "page": {
     "title": "目標",
     "new": "新規目標",
+    "count_one": "{{count}} 件の目標",
     "count_other": "{{count}} 件の目標",
     "empty": "目標はまだありません",
     "emptyDescription": "目標は達成したい成果です。そのためのタスクと進捗がここに並びます。"
   },
   "status": {
-    "planning": "計画中",
-    "active": "進行中",
-    "in_review": "達成確認待ち",
+    "drafting": "判据を起草中",
+    "running": "進行中",
+    "verified": "受け入れ待ち",
     "achieved": "達成済み",
     "cancelled": "キャンセル済み"
-  },
-  "stalled": {
-    "tag": "停滞",
-    "title": "停滞中：{{n}} 回連続で振り返っても主要な成果が変化していません",
-    "body": "担当者はこの目標の新しいタスク作成を止め、あなたの判断を待っています。コメントで方向を調整するか、停滞を解除してそのまま続行させてください。",
-    "comment": "コメントする"
   },
   "field": {
     "title": "タイトル",
@@ -30,15 +25,15 @@
     "dueDate": "期限",
     "parent": "上位目標",
     "parentNone": "なし",
-    "reviewInterval": "振り返り間隔",
-    "nextReview": "次回の振り返り",
-    "stallThreshold": "停滞しきい値",
     "goal": "目標",
     "subGoal": "サブ目標",
     "krProgressHint": "達成した主要な成果 / 全体",
     "status": "ステータス",
     "proposer": "提案者",
-    "autonomy": "自律度"
+    "ladder": "進め方の段階",
+    "mergePolicy": "マージ方法",
+    "autoAchieve": "判据がすべて通れば自動達成",
+    "consultant": "顧問"
   },
   "create": {
     "title": "新規目標",
@@ -55,27 +50,10 @@
     "doneRequired": "このレベルでは完了条件（主要な成果またはチェック）が 1 つ以上必要です。",
     "doneHintRequired": "1 つ以上必要です。"
   },
-  "kr": {
-    "name": "名前",
-    "comparator": "比較方法",
-    "target": "目標値",
-    "current": "現在値",
-    "unit": "単位",
-    "met": "達成",
-    "notMet": "未達成"
-  },
-  "interval": {
-    "3600": "1 時間ごと",
-    "21600": "6 時間ごと",
-    "86400": "毎日",
-    "604800": "毎週",
-    "off": "オフ"
-  },
   "action": {
     "cancel": "キャンセル",
     "create": "作成",
-    "unstall": "停滞を解除",
-    "confirmPlan": "計画を確定",
+    "confirmVerifier": "判据を確定",
     "reopen": "差し戻す",
     "reopenNote": "まだ足りないこと（任意）",
     "achieve": "達成を確認",
@@ -103,11 +81,6 @@
     "checks": "チェック",
     "doneMet": "完了条件 {{met}}/{{total}} 達成"
   },
-  "plan": {
-    "title": "担当者が作成した計画",
-    "drafting": "{{name}} が計画を作成中です。",
-    "waitProposer": "{{name}} の計画確認待ちです。"
-  },
   "tree": {
     "createdBy": "{{name}} が作成",
     "assignee": "担当",
@@ -129,21 +102,10 @@
     "decisions": "判断が必要",
     "abandoned": "試して断念"
   },
-  "evidence": {
-    "ci": "CI リンク",
-    "attachment": "添付ファイル",
-    "comment": "コメント"
-  },
   "event": {
-    "stalled": "停滞：複数回の振り返りで主要な成果が変化なし",
-    "unstalled": "停滞を解除",
-    "plan_submitted": "担当者が計画を提出",
-    "plan_confirmed": "計画を確定",
-    "submitted": "担当者が達成を報告",
     "achieved": "達成を確認",
     "reopened": "差し戻し",
     "cancelled": "キャンセル",
-    "due_soon": "3 日後が期限で、未達成の主要な成果があります",
     "contract_updated": "依頼書を更新",
     "paused": "目標を一時停止",
     "resumed": "目標を再開",
@@ -154,18 +116,19 @@
     "merge_rejected": "マージを却下",
     "merged": "マージ済み",
     "merge_failed": "マージ失敗",
-    "question": "AI 社員から質問"
+    "question": "AI 社員から質問",
+    "verifier_proposed": "担当者が判据を提出しました",
+    "verifier_confirmed": "判据を確定しました",
+    "verified": "判据がすべて通りました",
+    "escalated": "あなたの判断を仰ぎます",
+    "ladder": "進め方を変えました",
+    "decision_answered": "判断に回答しました",
+    "merge_gate_failed": "マージゲートを通過できませんでした",
+    "sub_goal_accepted": "サブ目標を受け入れました",
+    "sub_goal_returned": "サブ目標を差し戻しました"
   },
   "project": {
     "title": "目標"
-  },
-  "autonomy": {
-    "confirm_plan": "計画は私が確認",
-    "confirm_planHint": "AI 社員がまず計画を作成し、あなたが確認してから着手します。マージも承認が必要です。",
-    "confirm_merge": "マージは私が承認",
-    "confirm_mergeHint": "計画も作業も AI 社員に任せ、コードをマージする前に承認を待ちます。",
-    "full": "完全自動",
-    "fullHint": "計画もマージも AI 社員に任せ、依頼書の一線に触れたときだけ止まります。"
   },
   "error": {
     "doneRequired": "完了条件がまだありません。主要な成果かチェックを追加してください。"
@@ -281,13 +244,12 @@
   "pause": {
     "reason": {
       "budget": "トークン上限に達したため、目標を一時停止しました",
-      "failures": "連続失敗のため、目標を一時停止しました",
       "deadline": "期限を過ぎたため、目標を一時停止しました",
       "protected_paths": "変更禁止ファイルが変更されたため、目標を一時停止しました",
-      "question": "AI 社員から質問があるため、目標を一時停止しました"
+      "question": "AI 社員から質問があるため、目標を一時停止しました",
+      "escalated": "AI 社員がいくつかの方法を試しても進展せず、あなたの判断が必要です"
     },
     "budgetDetail": "上限 {{limit}} トークンのうち {{used}} を使用。",
-    "failuresDetail": "{{count}} 回連続で失敗（上限 {{limit}}）。",
     "deadlineDetail": "期限 {{date}} を過ぎました。",
     "protectedDetail": "タスク {{issue}} が次のファイルを変更しました：",
     "resume": "続行",
@@ -305,11 +267,75 @@
     "rejectedReason": "却下：{{reason}}",
     "state": {
       "pending": "承認待ち",
+      "verifying": "マージゲートを検証中",
       "merging": "マージ中",
       "merged": "マージ済み",
       "rejected": "却下済み",
       "failed": "マージ失敗",
       "open": "提出済み（未マージ）"
     }
+  },
+  "ladder": {
+    "0": "通常",
+    "1": "振り返って進め方を変える",
+    "2": "セカンドオピニオンを求める",
+    "3": "あなたに判断を委ねる"
+  },
+  "mergePolicy": {
+    "gate": "マージゲート：判据が後退していなければマージ",
+    "approve": "毎回マージの承認が必要"
+  },
+  "wait": {
+    "paused": "一時停止中",
+    "accept": "あなたの受け入れ待ち",
+    "confirm": "判据の確認待ち",
+    "starting": "まもなく次のラウンドを開始",
+    "backoff": "今はやることがありません。{{time}} に再度確認",
+    "iterating": "第 {{n}} ラウンド進行中",
+    "quota": "クォータを使い切り、{{time}} 後に再開",
+    "work": "第 {{n}} ラウンド：{{runs}} 件の実行完了待ち",
+    "verifying": "第 {{n}} ラウンド：プラットフォームが判据を実行中"
+  },
+  "verifier": {
+    "title": "判据",
+    "progress": "{{met}} / {{total}} 通過",
+    "metric": "指標",
+    "target": "目標 {{value}}",
+    "protects": "これらのファイルは変更禁止",
+    "empty": "判据はまだありません。担当者が先に起草します"
+  },
+  "ledger": {
+    "title": "作業台帳",
+    "milestones": "マイルストーン",
+    "attempts": "試行",
+    "facts": "既知の事実",
+    "decisions": "未決の判断",
+    "consults": "セカンドオピニオン",
+    "default": "既定：{{value}}",
+    "answer": "回答",
+    "answered": "回答済み：{{value}}"
+  },
+  "milestone": {
+    "todo": "未着手",
+    "doing": "進行中",
+    "done": "完了",
+    "dropped": "中止"
+  },
+  "attempt": {
+    "worked": "成功",
+    "failed": "失敗",
+    "partial": "一部",
+    "regressed": "後退"
+  },
+  "iteration": {
+    "title": "反復",
+    "seq": "第 {{n}} ラウンド",
+    "progress": "進展あり",
+    "noProgress": "進展なし",
+    "abandoned": "実行できず（環境の問題）"
+  },
+  "usage": {
+    "burn": "直近 24 時間 {{tokens}} tokens",
+    "exhaust": "このペースだと {{time}} に使い切ります"
   }
 }

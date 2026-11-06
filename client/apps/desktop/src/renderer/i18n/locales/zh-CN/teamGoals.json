@@ -2,22 +2,17 @@
   "page": {
     "title": "目标",
     "new": "新建目标",
+    "count_one": "{{count}} 个目标",
     "count_other": "{{count}} 个目标",
     "empty": "还没有目标",
     "emptyDescription": "目标是这一段要达到的结果，下面挂着为它拆出的任务和进展。"
   },
   "status": {
-    "planning": "规划中",
-    "active": "进行中",
-    "in_review": "待确认达成",
+    "drafting": "起草判据",
+    "running": "推进中",
+    "verified": "待验收",
     "achieved": "已达成",
     "cancelled": "已取消"
-  },
-  "stalled": {
-    "tag": "停滞",
-    "title": "目标停滞：连续 {{n}} 次复盘关键结果都没有变化",
-    "body": "负责人已暂停为它建新任务，在等你定方向。留言调整方向，或解除停滞让它按原计划继续。",
-    "comment": "去留言"
   },
   "field": {
     "title": "标题",
@@ -30,15 +25,15 @@
     "dueDate": "截止日期",
     "parent": "上级目标",
     "parentNone": "无",
-    "reviewInterval": "复盘间隔",
-    "nextReview": "下次复盘",
-    "stallThreshold": "停滞阈值",
     "goal": "所属目标",
     "subGoal": "子目标",
     "krProgressHint": "达标的关键结果 / 全部",
     "status": "状态",
     "proposer": "提出人",
-    "autonomy": "自主程度"
+    "ladder": "换路阶梯",
+    "mergePolicy": "合并方式",
+    "autoAchieve": "判据全过自动达成",
+    "consultant": "顾问"
   },
   "create": {
     "title": "新建目标",
@@ -55,27 +50,10 @@
     "doneRequired": "这个档位至少要写一条完成条件（关键结果或检查）。",
     "doneHintRequired": "至少要有一条。"
   },
-  "kr": {
-    "name": "名称",
-    "comparator": "比较方式",
-    "target": "目标值",
-    "current": "当前值",
-    "unit": "单位",
-    "met": "已达标",
-    "notMet": "未达标"
-  },
-  "interval": {
-    "3600": "每小时",
-    "21600": "每 6 小时",
-    "86400": "每天",
-    "604800": "每周",
-    "off": "关闭"
-  },
   "action": {
     "cancel": "取消",
     "create": "创建",
-    "unstall": "解除停滞",
-    "confirmPlan": "确认计划",
+    "confirmVerifier": "确认判据",
     "reopen": "退回",
     "reopenNote": "还差什么（可选）",
     "achieve": "确认达成",
@@ -103,11 +81,6 @@
     "checks": "检查",
     "doneMet": "完成条件达成 {{met}}/{{total}}"
   },
-  "plan": {
-    "title": "负责人起草的计划",
-    "drafting": "{{name}} 还在起草计划。",
-    "waitProposer": "等 {{name}} 确认计划。"
-  },
   "tree": {
     "createdBy": "{{name}} 建",
     "assignee": "谁在做",
@@ -129,21 +102,10 @@
     "decisions": "待拍板",
     "abandoned": "试过、放弃"
   },
-  "evidence": {
-    "ci": "CI 链接",
-    "attachment": "附件",
-    "comment": "评论"
-  },
   "event": {
-    "stalled": "停滞：连续多次复盘关键结果没变",
-    "unstalled": "解除停滞",
-    "plan_submitted": "负责人提交了计划",
-    "plan_confirmed": "计划已确认",
-    "submitted": "负责人提交达成",
     "achieved": "已确认达成",
     "reopened": "已退回",
     "cancelled": "已取消",
-    "due_soon": "3 天后截止，仍有关键结果未达标",
     "contract_updated": "委托单已修改",
     "paused": "目标已暂停",
     "resumed": "目标已继续",
@@ -154,18 +116,19 @@
     "merge_rejected": "合并被驳回",
     "merged": "已合并",
     "merge_failed": "合并失败",
-    "question": "数字员工提了一个问题"
+    "question": "数字员工提了一个问题",
+    "verifier_proposed": "负责人提交了判据",
+    "verifier_confirmed": "确认了判据",
+    "verified": "判据全部通过",
+    "escalated": "交给你拍板",
+    "ladder": "换路",
+    "decision_answered": "回答了决策",
+    "merge_gate_failed": "合并门没过",
+    "sub_goal_accepted": "验收了子目标",
+    "sub_goal_returned": "退回了子目标"
   },
   "project": {
     "title": "目标"
-  },
-  "autonomy": {
-    "confirm_plan": "计划要我确认",
-    "confirm_planHint": "数字员工先起草计划，你确认后才开工；合并代码也要你批。",
-    "confirm_merge": "合并要我批",
-    "confirm_mergeHint": "数字员工自己定计划、自己干活，合并代码前停下来等你批。",
-    "full": "全自动",
-    "fullHint": "数字员工自己定计划、自己合并，只在碰到委托单里的红线时停下来找你。"
   },
   "error": {
     "doneRequired": "还没有任何完成条件，先添加关键结果或检查。"
@@ -281,13 +244,12 @@
   "pause": {
     "reason": {
       "budget": "额度用完，目标已暂停",
-      "failures": "连续失败，目标已暂停",
       "deadline": "过了截止日期，目标已暂停",
       "protected_paths": "改到了不许改的文件，目标已暂停",
-      "question": "数字员工有问题要问你，目标已暂停"
+      "question": "数字员工有问题要问你，目标已暂停",
+      "escalated": "数字员工换了几种办法都没进展，需要你拍板"
     },
     "budgetDetail": "已用 {{used}} / 上限 {{limit}} tokens。",
-    "failuresDetail": "连续失败 {{count}} 次（上限 {{limit}}）。",
     "deadlineDetail": "截止日期 {{date}} 已过。",
     "protectedDetail": "任务 {{issue}} 改到了这些文件：",
     "resume": "继续",
@@ -305,11 +267,75 @@
     "rejectedReason": "驳回原因：{{reason}}",
     "state": {
       "pending": "等你批准",
+      "verifying": "合并门校验中",
       "merging": "合并中",
       "merged": "已合并",
       "rejected": "已驳回",
       "failed": "合并失败",
       "open": "已提交，未合并"
     }
+  },
+  "ladder": {
+    "0": "正常",
+    "1": "反思换路",
+    "2": "请第二意见",
+    "3": "交给你拍板"
+  },
+  "mergePolicy": {
+    "gate": "合并门：判据没退步就合",
+    "approve": "每次都要我批"
+  },
+  "wait": {
+    "paused": "已暂停",
+    "accept": "等你验收",
+    "confirm": "等你确认判据",
+    "starting": "马上开下一轮",
+    "backoff": "暂时没事可做，{{time}} 再看",
+    "iterating": "第 {{n}} 轮进行中",
+    "quota": "额度用完，{{time}} 恢复后继续",
+    "work": "第 {{n}} 轮：等 {{runs}} 个运行跑完",
+    "verifying": "第 {{n}} 轮：平台正在跑判据"
+  },
+  "verifier": {
+    "title": "判据",
+    "progress": "已通过 {{met}} / {{total}}",
+    "metric": "指标",
+    "target": "目标 {{value}}",
+    "protects": "这些文件不许改",
+    "empty": "还没有判据，负责人会先起草"
+  },
+  "ledger": {
+    "title": "工作账本",
+    "milestones": "里程碑",
+    "attempts": "尝试",
+    "facts": "已知事实",
+    "decisions": "待定决策",
+    "consults": "第二意见",
+    "default": "默认：{{value}}",
+    "answer": "回答",
+    "answered": "已回答：{{value}}"
+  },
+  "milestone": {
+    "todo": "待做",
+    "doing": "进行中",
+    "done": "完成",
+    "dropped": "放弃"
+  },
+  "attempt": {
+    "worked": "成功",
+    "failed": "失败",
+    "partial": "部分",
+    "regressed": "回退"
+  },
+  "iteration": {
+    "title": "迭代",
+    "seq": "第 {{n}} 轮",
+    "progress": "有进展",
+    "noProgress": "没进展",
+    "abandoned": "没跑成（环境问题）"
+  },
+  "usage": {
+    "burn": "近 24 小时 {{tokens}} tokens",
+    "exhaust": "按这个速度 {{time}} 用完"
   }
 }

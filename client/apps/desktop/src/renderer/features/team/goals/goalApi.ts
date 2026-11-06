@@ -1,9 +1,10 @@
 import { teamApi } from '../api';
-import type { GoalCheck } from './model';
+import type { GoalCheck, GoalMetric } from './model';
 
 const goalUrl = (id: string) => `/team/v1/goals/${encodeURIComponent(id)}`;
 const checkUrl = (id: string) => `/team/v1/goal-checks/${encodeURIComponent(id)}`;
 const mrUrl = (id: string) => `/team/v1/merge-requests/${encodeURIComponent(id)}`;
+const ledgerUrl = (id: string) => `/team/v1/goal-ledger/${encodeURIComponent(id)}`;
 
 export interface CheckInput {
   kind: 'command' | 'manual';
@@ -11,10 +12,14 @@ export interface CheckInput {
   command?: string;
   project_id?: string;
   timeout_seconds?: number;
+  metric?: GoalMetric;
+  protects?: string[];
 }
 
 export const goalApi = {
   patch: (id: string, body: Record<string, unknown>) => teamApi.patch(goalUrl(id), body),
+  confirmVerifier: (id: string) => teamApi.post(`${goalUrl(id)}/confirm-verifier`),
+  answer: (entryId: string, answer: string) => teamApi.post(`${ledgerUrl(entryId)}/answer`, { answer }),
   resume: (id: string, content?: string) => teamApi.post(`${goalUrl(id)}/resume`, content ? { content } : {}),
   comment: (id: string, content: string) => teamApi.post(`${goalUrl(id)}/comments`, { content }),
   runChecks: (id: string) => teamApi.post(`${goalUrl(id)}/run-checks`),

@@ -38,7 +38,16 @@ export interface InboxItem {
 export type InboxView = 'inbox' | 'archived';
 
 /** 目标委托单带来的、要人当场处理的通知：各占一行，右侧嵌目标详情（即使 details 里也带着任务） */
-export const GOAL_CONTRACT_TYPES = new Set(['goal_paused', 'goal_question', 'merge_approval', 'goal_checks_failed']);
+export const GOAL_CONTRACT_TYPES = new Set([
+  'goal_verifier_proposed',
+  'goal_verified',
+  'goal_paused',
+  'goal_decision',
+  'goal_digest',
+  'goal_budget_warning',
+  'goal_achieved',
+  'merge_approval',
+]);
 
 export const goalIdOf = (item: InboxItem): string | null => {
   if (item.goal_id) return item.goal_id;

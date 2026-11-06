@@ -33,7 +33,8 @@ export const PAGE_RULES: Rule[] = [
   { prefix: 'issue:', keys: (s) => inSpace(s, squadKeys.workAll) },
   { prefix: 'goal:', keys: (s) => inSpace(s, goalKeys.all) },
   { prefix: 'goal_update:', keys: (s) => inSpace(s, goalKeys.all) },
-  { prefix: 'goal_kr:', keys: (s) => inSpace(s, goalKeys.all) },
+  { prefix: 'goal_ledger:', keys: (s) => inSpace(s, goalKeys.detailAll) },
+  { prefix: 'goal_iteration:', keys: (s) => inSpace(s, goalKeys.all) },
   { prefix: 'goal_check:', keys: (s) => inSpace(s, goalKeys.detailAll) },
   // 目标详情里挂着任务的进度，任务变了详情跟着变（列表不带任务，不动）
   { prefix: 'issue:', keys: (s) => inSpace(s, goalKeys.detailAll) },

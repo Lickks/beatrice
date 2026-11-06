@@ -1,6 +1,6 @@
 /**
- * 目标（第 32 项）：接口形状、状态外观、纯函数（分组、进度、走势点、按钮可见性、任务树）、列表钩子。
- * 接口见 server/control-plane/awb_cp/team/goals.py（契约 docs/plans/数字员工协作-契约.md 9.11）。
+ * 目标（第 32 项，ADR-0032）：接口形状、状态外观、纯函数（分组、判据进度、指标走势、按钮可见性、账本树、任务树）、列表钩子。
+ * 接口见 server/control-plane/awb_cp/team/goals.py。
  */
 import { useQuery } from '@tanstack/react-query';
 import { useCallback } from 'react';
@@ -10,60 +10,30 @@ import type { ActorType, StatusCategory } from '../issues/types';
 import { teamQueryClient } from '../query/client';
 import { goalListOptions } from '../query/pageQueries';
 
-export const GOAL_STATUSES = ['planning', 'active', 'in_review', 'achieved', 'cancelled'] as const;
+export const GOAL_STATUSES = ['drafting', 'running', 'verified', 'achieved', 'cancelled'] as const;
 export type GoalStatus = (typeof GOAL_STATUSES)[number];
 export type Comparator = 'gte' | 'lte' | 'eq';
 export const COMPARATORS: Comparator[] = ['gte', 'lte', 'eq'];
 export const COMPARATOR_SIGN: Record<Comparator, string> = { gte: '≥', lte: '≤', eq: '=' };
 
 /**
- * 目标状态借任务状态圈和同语义的颜色（全界面一个状态一个颜色）：规划中 = 待办灰空圈，进行中 = 进行中橙半圈，
- * 待确认达成 = 待检查绿 3/4 圈，已达成 = 已完成蓝勾，已取消 = 灰叉。停滞另用阻塞红（GoalStalledTag）。
+ * 目标状态借任务状态圈和同语义的颜色（全界面一个状态一个颜色）：起草判据 = 待办灰空圈，推进中 = 进行中橙半圈，
+ * 待验收 = 待检查绿 3/4 圈，已达成 = 已完成蓝勾，已取消 = 灰叉。
  */
 export const GOAL_STATUS_LOOK: Record<GoalStatus, { category: StatusCategory; key: string; color: string }> = {
-  planning: { category: 'unstarted', key: 'todo', color: '#6b7280' },
-  active: { category: 'started', key: 'in_progress', color: '#f59e0b' },
-  in_review: { category: 'started', key: 'in_review', color: '#22c55e' },
+  drafting: { category: 'unstarted', key: 'todo', color: '#6b7280' },
+  running: { category: 'started', key: 'in_progress', color: '#f59e0b' },
+  verified: { category: 'started', key: 'in_review', color: '#22c55e' },
   achieved: { category: 'done', key: 'done', color: '#3b82f6' },
   cancelled: { category: 'closed', key: 'cancelled', color: '#6b7280' },
 };
 
-export interface KrChange {
-  key_result_id?: string;
-  name?: string;
-  prev_value: number;
-  value: number;
-  evidence?: Evidence[];
-  note?: string;
-  actor_type?: ActorType;
-  actor_id?: string;
-  created_at?: string;
-}
-
-export type Evidence = { type: 'attachment'; id: string } | { type: 'ci'; url: string } | { type: 'comment'; id: string };
-
-export interface GoalKeyResult {
-  id: string;
-  name: string;
-  comparator: Comparator;
-  target_value: number;
-  current_value: number;
-  start_value: number;
-  unit: string;
-  met: boolean;
-  /** 详情接口才带：当前值每次变更（时间正序） */
-  history?: KrChange[];
-}
-
-export type PauseReason = 'budget' | 'failures' | 'deadline' | 'protected_paths' | 'question';
+export type PauseReason = 'budget' | 'deadline' | 'protected_paths' | 'question' | 'escalated';
 
 /** 暂停时服务端附的现场；字段按 pause_reason 分，其余为空 */
 export interface PauseDetail {
   used?: number;
   budget?: number;
-  count?: number;
-  limit?: number;
-  last_failure?: string;
   due_date?: string;
   files?: string[];
   issue_id?: string;
@@ -72,9 +42,38 @@ export interface PauseDetail {
   question?: string;
   asked_by_run?: string;
   employee_id?: string;
+  /** escalated：决策包 */
+  summary?: string;
+  tried?: string;
+  options?: string[];
+  recommendation?: string;
+  partial?: string;
 }
 
 export type CheckState = 'pending' | 'running' | 'passed' | 'failed' | 'error';
+
+/** 判据的指标：从输出里正则捕获一个数，和目标值比。 */
+export interface GoalMetric {
+  pattern: string;
+  comparator: Comparator;
+  target: number;
+  unit: string;
+}
+
+/** 一条命令检查的一次结果（详情里的 history）。 */
+export interface GoalCheckResult {
+  id: string;
+  check_id: string;
+  iteration_id: string | null;
+  merge_request_id: string | null;
+  purpose: string;
+  state: CheckState;
+  exit_code: number | null;
+  metric_value: number | null;
+  ref: string;
+  output: string;
+  created_at: string;
+}
 
 export interface GoalCheck {
   id: string;
@@ -84,11 +83,15 @@ export interface GoalCheck {
   command: string;
   project_id: string | null;
   project_name: string;
-  timeout_seconds: number | null;
+  timeout_seconds: number;
+  metric: GoalMetric | null;
+  protects: string[];
   state: CheckState;
   exit_code: number | null;
   output: string;
   ref: string;
+  metric_value: number | null;
+  best_metric: number | null;
   checked_at: string | null;
   confirmed_by: string | null;
   confirmed_by_name: string;
@@ -96,9 +99,11 @@ export interface GoalCheck {
   position: number;
   created_at: string;
   updated_at: string;
+  /** 详情接口才带：最近的结果（时间正序） */
+  history?: GoalCheckResult[];
 }
 
-export type MergeRequestState = 'pending' | 'merging' | 'merged' | 'rejected' | 'failed' | 'open';
+export type MergeRequestState = 'pending' | 'verifying' | 'merging' | 'merged' | 'rejected' | 'failed' | 'open';
 
 export interface GoalMergeRequest {
   id: string;
@@ -146,6 +151,8 @@ export interface MergeProtection {
   detail: string;
 }
 
+export type MergePolicy = 'gate' | 'approve';
+
 export interface TeamGoal {
   id: string;
   space_id: string;
@@ -159,41 +166,37 @@ export interface TeamGoal {
   proposer_id: string;
   proposer_name: string;
   due_date: string | null;
-  review_interval_seconds: number | null;
+  /** 换路阶梯每级几轮：连续这么多轮无进展就升一级 */
   stall_threshold: number;
-  require_plan_confirm: boolean;
-  plan: string;
-  plan_submitted_at: string | null;
-  plan_confirmed_at: string | null;
-  stalled: boolean;
-  stalled_at: string | null;
-  unchanged_reviews: number;
-  next_review_at: string | null;
-  last_review_at: string | null;
-  key_results: GoalKeyResult[];
-  /** 只算关键结果 */
-  progress: { met: number; total: number };
-  /** 关键结果达标数 + 检查通过数 / 两者总数 */
-  done_progress: { met: number; total: number };
+  auto_achieve: boolean;
+  consultant_id: string | null;
+  consultant_name: string;
+  verifier_confirmed_at: string | null;
+  verified_at: string | null;
+  ladder_level: number;
+  no_progress: number;
+  idle_level: number;
+  next_iteration_at: string | null;
+  pending_reasons: string[];
+  iteration_count: number;
   scope: string;
   scope_project_ids: string[];
   scope_projects: { id: string; name: string }[];
   constraints: string;
   protected_paths: string[];
   token_budget: number | null;
-  fail_limit: number | null;
-  stop_when: string;
+  merge_policy: MergePolicy;
   /** null = 不限 */
   ssh_hosts: string[] | null;
-  require_merge_approval: boolean;
   paused: boolean;
   paused_at: string | null;
   pause_reason: PauseReason | null;
   pause_detail: PauseDetail | null;
-  consecutive_failures: number;
   contract_version: number;
   checks_running: boolean;
   issue_count: number;
+  /** 命令检查通过数 / 人工检查通过数，各自带总数 */
+  verifier: { passed: number; total: number; manual_passed: number; manual_total: number };
   created_at: string;
   updated_at: string;
 }
@@ -216,22 +219,82 @@ export interface GoalIssue {
 
 export interface GoalUpdate {
   id: string;
-  kind: 'report' | 'comment' | 'system';
+  goal_id: string;
+  kind: 'comment' | 'system';
   author_type: ActorType;
   author_id: string;
-  author_name?: string;
-  run_id?: string | null;
+  author_name: string;
+  run_id: string | null;
   content: string;
-  achievements: string;
-  next_steps: string;
-  risks: string;
-  decisions: string[];
-  /** 试过、放弃的方案 */
-  abandoned?: string;
-  kr_changes: KrChange[];
   event: string;
   created_at: string;
 }
+
+export type LedgerEntryKind = 'milestone' | 'attempt' | 'fact' | 'decision' | 'consult';
+
+export interface LedgerEntry {
+  id: string;
+  goal_id: string;
+  kind: LedgerEntryKind;
+  title: string;
+  detail: string;
+  status: string;
+  parent_id: string | null;
+  position: number;
+  options: string[];
+  default: string;
+  answer: string;
+  answered_by: string | null;
+  answered_by_name: string;
+  answered_at: string | null;
+  iteration_id: string | null;
+  author_type: ActorType;
+  author_id: string;
+  author_name: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GoalLedger {
+  milestones: LedgerEntry[];
+  attempts: LedgerEntry[];
+  facts: LedgerEntry[];
+  decisions: LedgerEntry[];
+  consults: LedgerEntry[];
+}
+
+export type IterationRole = 'work' | 'draft' | 'consult' | 'escalate';
+export type IterationPhase = 'running' | 'work' | 'verifying' | 'done' | 'abandoned';
+
+export interface GoalIteration {
+  id: string;
+  seq: number;
+  role: IterationRole;
+  run_id: string | null;
+  reasons: string[];
+  phase: IterationPhase;
+  passed: number | null;
+  total: number | null;
+  progress: boolean | null;
+  regressed: string[];
+  ladder_level: number;
+  ledger_missing: boolean;
+  tokens: number;
+  started_at: string;
+  finished_at: string | null;
+}
+
+/** 详情里的「现在在干什么 / 等什么」，形状照 goal_engine.wait_state()。 */
+export type GoalWait =
+  | { kind: 'paused'; reason: PauseReason }
+  | { kind: 'accept' }
+  | { kind: 'confirm' }
+  | { kind: 'starting' }
+  | { kind: 'backoff'; until: string; idle_level: number }
+  | { kind: 'iterating'; iteration: number; role: IterationRole; run_id: string | null; run_status: string | null }
+  | { kind: 'quota'; iteration: number; role: IterationRole; until: string }
+  | { kind: 'work'; iteration: number; role: IterationRole; runs: number }
+  | { kind: 'verifying'; iteration: number; role: IterationRole };
 
 export interface GoalUsage {
   cost_usd?: number;
@@ -241,6 +304,15 @@ export interface GoalUsage {
   cache_read_tokens?: number;
   cache_creation_tokens?: number;
   total_seconds?: number;
+  duration_count?: number;
+  failed_count?: number;
+  cancelled_count?: number;
+  issue_count?: number;
+  unpriced_models?: string[];
+  total_tokens?: number;
+  burn_per_day?: number;
+  budget?: { goal_id: string; limit: number; used: number } | null;
+  projected_exhaust_at?: string | null;
 }
 
 export interface GoalDetail extends TeamGoal {
@@ -249,51 +321,44 @@ export interface GoalDetail extends TeamGoal {
   updates: GoalUpdate[];
   usage: GoalUsage | null;
   checks: GoalCheck[];
+  iterations: GoalIteration[];
+  ledger: GoalLedger;
+  wait: GoalWait | null;
   merge_requests: GoalMergeRequest[];
 }
 
 export const usageTokens = (usage: GoalUsage | null | undefined): number =>
   usage ? (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0) + (usage.cache_read_tokens ?? 0) + (usage.cache_creation_tokens ?? 0) : 0;
 
-/** 按状态分组（规划中 → 进行中 → 待确认达成 → 已达成 → 已取消），空组不出；组内停滞的排前面，其余按更新时间倒序。 */
+/** 按状态分组（起草判据 → 推进中 → 待验收 → 已达成 → 已取消），空组不出；组内暂停的排前面，其余按更新时间倒序。 */
 export function groupGoals(goals: TeamGoal[]): { status: GoalStatus; goals: TeamGoal[] }[] {
   return GOAL_STATUSES.map((status) => ({
     status,
     goals: goals
       .filter((g) => g.status === status)
-      .sort((a, b) => Number(b.stalled) - Number(a.stalled) || (b.updated_at ?? '').localeCompare(a.updated_at ?? '')),
+      .sort((a, b) => Number(b.paused) - Number(a.paused) || (b.updated_at ?? '').localeCompare(a.updated_at ?? '')),
   })).filter((g) => g.goals.length > 0);
 }
 
-/** 完成条件（关键结果 + 检查）达成数 / 总数，用服务端算好的 done_progress。 */
-export function goalProgress(goal: Pick<TeamGoal, 'done_progress'>): { met: number; total: number } {
-  return goal.done_progress;
+/** 判据通过数：命令检查通过 + 人工检查通过 / 两者总数。 */
+export function verifierProgress(goal: Pick<TeamGoal, 'verifier'>): { met: number; total: number } {
+  return {
+    met: goal.verifier.passed + goal.verifier.manual_passed,
+    total: goal.verifier.total + goal.verifier.manual_total,
+  };
 }
 
-/** 自主档位：两个布尔的三种常见组合；第四种（要确认计划、不要合并审批）按「计划要我确认」显示。 */
+/** 指标走势：history 里读到的指标值（时间正序），跳过没读到数的轮次。 */
+export function metricSeries(check: Pick<GoalCheck, 'history'>): number[] {
+  return (check.history ?? [])
+    .map((r) => r.metric_value)
+    .filter((v): v is number => v !== null);
+}
+
 /** 服务端「委托单已修改」那条时间线的内容是 `v<版本>: <字段>, <字段>`（goals.py ``contract_changed``）。 */
 export function parseContractUpdate(content: string): { version: number; fields: string[] } | null {
   const m = /^v(\d+): (.+)$/.exec(content.trim());
   return m ? { version: Number(m[1]), fields: m[2].split(',').map((f) => f.trim()).filter(Boolean) } : null;
-}
-
-export const AUTONOMY_LEVELS = ['confirm_plan', 'confirm_merge', 'full'] as const;
-export type Autonomy = (typeof AUTONOMY_LEVELS)[number];
-
-export function autonomyOf(goal: Pick<TeamGoal, 'require_plan_confirm' | 'require_merge_approval'>): Autonomy {
-  if (goal.require_plan_confirm) return 'confirm_plan';
-  return goal.require_merge_approval ? 'confirm_merge' : 'full';
-}
-
-export function autonomyFlags(level: Autonomy): { require_plan_confirm: boolean; require_merge_approval: boolean } {
-  return { require_plan_confirm: level === 'confirm_plan', require_merge_approval: level !== 'full' };
-}
-
-/** 关键结果的走势：起点（第一次变更前的值，没有变更时是起始值）+ 每次变更后的值；只有一个点时画成平线。 */
-export function krSeries(kr: Pick<GoalKeyResult, 'start_value' | 'current_value' | 'history'>): number[] {
-  const history = kr.history ?? [];
-  if (!history.length) return [kr.start_value, kr.current_value];
-  return [history[0].prev_value ?? kr.start_value, ...history.map((h) => h.value)];
 }
 
 /**
@@ -313,24 +378,25 @@ export function sparkPoints(values: number[], target: number, width: number, hei
 }
 
 export interface GoalActions {
-  confirmPlan: boolean;
+  confirmVerifier: boolean;
   achieve: boolean;
   reopen: boolean;
   cancel: boolean;
-  unstall: boolean;
   /** 改委托单、增删改检查、批 / 驳合并请求 */
   manage: boolean;
   /** 立即复核（目标已开工才有意义） */
   runChecks: boolean;
   resume: boolean;
+  /** 回答账本里的待定决策 */
+  answer: boolean;
 }
 
 /**
- * 详情页头的操作按钮（和服务端权限同口径）：确认计划只给提出人；确认达成 / 退回 / 取消 / 解除停滞 / 继续 / 改委托单给提出人和团队空间
- * owner / admin。达成、取消之后什么都没有。
+ * 详情页头的操作按钮（和服务端权限同口径）：确认判据只给提出人；达成 / 退回 / 取消 / 继续 / 改委托单给提出人和团队空间
+ * owner / admin；回答决策给任何团队空间成员。达成、取消之后什么都没有。
  */
 export function goalActions(
-  goal: Pick<TeamGoal, 'status' | 'stalled' | 'proposer_id' | 'paused'>,
+  goal: Pick<TeamGoal, 'status' | 'proposer_id' | 'paused'>,
   meId: string | undefined,
   role: string | undefined,
 ): GoalActions {
@@ -338,23 +404,15 @@ export function goalActions(
   const manager = proposer || role === 'owner' || role === 'admin';
   const open = goal.status !== 'achieved' && goal.status !== 'cancelled';
   return {
-    confirmPlan: proposer && goal.status === 'planning',
-    achieve: manager && (goal.status === 'active' || goal.status === 'in_review'),
-    reopen: manager && goal.status === 'in_review',
+    confirmVerifier: proposer && goal.status === 'drafting',
+    achieve: manager && (goal.status === 'verified' || goal.status === 'running'),
+    reopen: manager && goal.status === 'verified',
     cancel: manager && open,
-    unstall: manager && open && goal.stalled,
     manage: manager && open,
-    runChecks: manager && (goal.status === 'active' || goal.status === 'in_review'),
+    runChecks: manager && (goal.status === 'running' || goal.status === 'verified'),
     resume: manager && open && goal.paused,
+    answer: !!meId && open,
   };
-}
-
-export interface KrDraft {
-  name: string;
-  comparator: Comparator;
-  target: string;
-  current: string;
-  unit: string;
 }
 
 export interface CheckDraft {
@@ -364,22 +422,28 @@ export interface CheckDraft {
   projectId: string;
   /** 秒；空 = 用服务端默认 */
   timeout: string;
+  metricPattern: string;
+  metricComparator: Comparator;
+  metricTarget: string;
+  metricUnit: string;
+  protects: string[];
 }
 
-export const emptyKr = (): KrDraft => ({ name: '', comparator: 'gte', target: '', current: '', unit: '' });
-export const emptyCheck = (kind: CheckDraft['kind'] = 'command'): CheckDraft => ({ kind, name: '', command: '', projectId: '', timeout: '' });
+export const emptyCheck = (kind: CheckDraft['kind'] = 'command'): CheckDraft => ({
+  kind, name: '', command: '', projectId: '', timeout: '',
+  metricPattern: '', metricComparator: 'gte', metricTarget: '', metricUnit: '', protects: [],
+});
 
-const blankKr = (k: KrDraft) => !k.name.trim() && !k.target.trim() && !k.current.trim() && !k.unit.trim();
-const blankCheck = (c: CheckDraft) => !c.name.trim() && !c.command.trim();
+const blankCheck = (c: CheckDraft) =>
+  !c.name.trim() && !c.command.trim() && !c.projectId && !c.timeout.trim() &&
+  !c.metricPattern.trim() && !c.metricTarget.trim() && !c.metricUnit.trim() && c.protects.length === 0;
 const toNum = (s: string) => (s.trim() === '' ? NaN : Number(s));
-
-export const krDraftValid = (k: KrDraft) =>
-  !!k.name.trim() && Number.isFinite(toNum(k.target)) && (k.current.trim() === '' || Number.isFinite(toNum(k.current)));
 
 export function checkDraftValid(c: CheckDraft): boolean {
   if (!c.name.trim()) return false;
   const t = c.timeout.trim();
   if (t !== '' && !(Number.isInteger(Number(t)) && Number(t) >= 1 && Number(t) <= 3600)) return false;
+  if (c.metricPattern.trim() !== '' && !Number.isFinite(toNum(c.metricTarget))) return false;
   return c.kind === 'manual' || (!!c.command.trim() && !!c.projectId);
 }
 
@@ -391,22 +455,28 @@ export function checkInputOf(c: CheckDraft) {
     name: c.name.trim(),
     ...(c.kind === 'command' ? { command: c.command.trim(), project_id: c.projectId } : {}),
     ...(c.kind === 'command' && timeout ? { timeout_seconds: Number(timeout) } : {}),
+    ...(c.kind === 'command' && c.metricPattern.trim() !== ''
+      ? {
+          metric: {
+            pattern: c.metricPattern.trim(),
+            comparator: c.metricComparator,
+            target: Number(c.metricTarget),
+            unit: c.metricUnit.trim(),
+          },
+        }
+      : {}),
+    ...(c.protects.length ? { protects: c.protects } : {}),
   };
 }
 
 /**
- * 新建时完成条件的前端门禁：写了一半的行不放行；档位不是「计划要我确认」时至少要一条（关键结果或检查）。
- * 空行不算。
+ * 新建时判据的前端门禁：写了一半的行不放行。空行不算；一条检查都不写也放行（目标从「起草判据」开始）。
  */
-export function doneConditionIssue(level: Autonomy, krs: KrDraft[], checks: CheckDraft[]): 'invalid' | 'required' | null {
-  const filledKrs = krs.filter((k) => !blankKr(k));
-  const filledChecks = checks.filter((c) => !blankCheck(c));
-  if (!filledKrs.every(krDraftValid) || !filledChecks.every(checkDraftValid)) return 'invalid';
-  if (level !== 'confirm_plan' && filledKrs.length + filledChecks.length === 0) return 'required';
-  return null;
+export function verifierIssue(checks: CheckDraft[]): 'invalid' | null {
+  const filled = checks.filter((c) => !blankCheck(c));
+  return filled.every(checkDraftValid) ? null : 'invalid';
 }
 
-export const filledKrs = (krs: KrDraft[]) => krs.filter((k) => !blankKr(k));
 export const filledChecks = (checks: CheckDraft[]) => checks.filter((c) => !blankCheck(c));
 
 export interface ContractDraft {
@@ -415,30 +485,30 @@ export interface ContractDraft {
   constraints: string;
   protectedPaths: string[];
   tokenBudget: string;
-  failLimit: string;
-  stopWhen: string;
+  mergePolicy: MergePolicy;
+  autoAchieve: boolean;
   limitSsh: boolean;
   sshHosts: string[];
 }
 
-export const DEFAULT_FAIL_LIMIT = 3;
-
 export const emptyContractDraft = (): ContractDraft => ({
   scope: '', scopeProjectIds: [], constraints: '', protectedPaths: [], tokenBudget: '',
-  failLimit: String(DEFAULT_FAIL_LIMIT), stopWhen: '', limitSsh: false, sshHosts: [],
+  mergePolicy: 'gate', autoAchieve: false, limitSsh: false, sshHosts: [],
 });
 
 export const contractDraftOf = (g: TeamGoal): ContractDraft => ({
   scope: g.scope, scopeProjectIds: g.scope_project_ids, constraints: g.constraints, protectedPaths: g.protected_paths,
-  tokenBudget: g.token_budget == null ? '' : String(g.token_budget), failLimit: g.fail_limit == null ? '' : String(g.fail_limit),
-  stopWhen: g.stop_when, limitSsh: g.ssh_hosts != null, sshHosts: g.ssh_hosts ?? [],
+  tokenBudget: g.token_budget == null ? '' : String(g.token_budget), mergePolicy: g.merge_policy,
+  autoAchieve: g.auto_achieve, limitSsh: g.ssh_hosts != null, sshHosts: g.ssh_hosts ?? [],
 });
 
-const optPositiveInt = (s: string) => s.trim() === '' || (Number.isInteger(Number(s)) && Number(s) >= 1);
+const positiveInt = (s: string) => Number.isInteger(Number(s)) && Number(s) >= 1;
+const optPositiveInt = (s: string) => s.trim() === '' || positiveInt(s);
 
-export const contractDraftValid = (d: ContractDraft) => optPositiveInt(d.tokenBudget) && optPositiveInt(d.failLimit);
+export const contractDraftValid = (d: ContractDraft, { requireBudget }: { requireBudget: boolean }) =>
+  requireBudget ? positiveInt(d.tokenBudget) : optPositiveInt(d.tokenBudget);
 
-/** 委托单字段的提交形状（空额度 / 空失败上限 = null = 不限 / 不判；没限定 SSH 主机 = null） */
+/** 委托单字段的提交形状（空额度 = null；没限定 SSH 主机 = null） */
 export function contractFields(d: ContractDraft) {
   return {
     scope: d.scope.trim(),
@@ -446,8 +516,8 @@ export function contractFields(d: ContractDraft) {
     constraints: d.constraints.trim(),
     protected_paths: d.protectedPaths,
     token_budget: d.tokenBudget.trim() === '' ? null : Number(d.tokenBudget),
-    fail_limit: d.failLimit.trim() === '' ? null : Number(d.failLimit),
-    stop_when: d.stopWhen.trim(),
+    merge_policy: d.mergePolicy,
+    auto_achieve: d.autoAchieve,
     ssh_hosts: d.limitSsh ? d.sshHosts : null,
   };
 }
@@ -476,9 +546,23 @@ export function buildIssueTree(issues: GoalIssue[]): IssueNode[] {
   return roots;
 }
 
-/** 复盘间隔的预设（秒，null = 关）；默认每天。 */
-export const REVIEW_INTERVALS: (number | null)[] = [3600, 6 * 3600, 86400, 7 * 86400, null];
-export const DEFAULT_REVIEW_INTERVAL = 86400;
+export interface MilestoneNode {
+  entry: LedgerEntry;
+  children: MilestoneNode[];
+}
+
+/** 里程碑树：父里程碑不在这一组里的当根；顺序照接口给的。 */
+export function milestoneTree(entries: LedgerEntry[]): MilestoneNode[] {
+  const ids = new Set(entries.map((e) => e.id));
+  const nodes = new Map(entries.map((e) => [e.id, { entry: e, children: [] as MilestoneNode[] }]));
+  const roots: MilestoneNode[] = [];
+  for (const entry of entries) {
+    const node = nodes.get(entry.id)!;
+    if (entry.parent_id && ids.has(entry.parent_id) && entry.parent_id !== entry.id) nodes.get(entry.parent_id)!.children.push(node);
+    else roots.push(node);
+  }
+  return roots;
+}
 
 /** 「12.5 %」：值 + 单位（单位是 % 时不加空格）。 */
 export function fmtValue(value: number, unit: string): string {
@@ -487,7 +571,7 @@ export function fmtValue(value: number, unit: string): string {
   return unit === '%' ? `${n}%` : `${n} ${unit}`;
 }
 
-/** 团队空间的目标列表；`goal:*` / `goal_update:*` / `goal_kr:*` 事件由实时同步失效。 */
+/** 团队空间的目标列表；`goal:*` / `goal_update:*` / `goal_ledger:*` / `goal_iteration:*` 事件由实时同步失效。 */
 export function useGoals(spaceId: string, params: Record<string, string> = {}): { goals: TeamGoal[]; loaded: boolean; error: string; refresh: () => void } {
   const query = useQuery(goalListOptions(spaceId, qs(params)), teamQueryClient);
   const { refetch } = query;

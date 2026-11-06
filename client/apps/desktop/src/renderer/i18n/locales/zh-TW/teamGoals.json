@@ -2,22 +2,17 @@
   "page": {
     "title": "目標",
     "new": "新增目標",
+    "count_one": "{{count}} 個目標",
     "count_other": "{{count}} 個目標",
     "empty": "還沒有目標",
     "emptyDescription": "目標是這一段時間要達到的結果，底下掛著為它拆出的任務和進展。"
   },
   "status": {
-    "planning": "規劃中",
-    "active": "進行中",
-    "in_review": "待確認達成",
+    "drafting": "起草判據",
+    "running": "推進中",
+    "verified": "待驗收",
     "achieved": "已達成",
     "cancelled": "已取消"
-  },
-  "stalled": {
-    "tag": "停滯",
-    "title": "目標停滯：連續 {{n}} 次複盤關鍵結果都沒有變化",
-    "body": "負責人已暫停為它建新任務，在等你定方向。留言調整方向，或解除停滯讓它按原計畫繼續。",
-    "comment": "去留言"
   },
   "field": {
     "title": "標題",
@@ -30,15 +25,15 @@
     "dueDate": "截止日期",
     "parent": "上級目標",
     "parentNone": "無",
-    "reviewInterval": "複盤間隔",
-    "nextReview": "下次複盤",
-    "stallThreshold": "停滯閾值",
     "goal": "所屬目標",
     "subGoal": "子目標",
     "krProgressHint": "達標的關鍵結果 / 全部",
     "status": "狀態",
     "proposer": "提出人",
-    "autonomy": "自主程度"
+    "ladder": "換路階梯",
+    "mergePolicy": "合併方式",
+    "autoAchieve": "判據全過自動達成",
+    "consultant": "顧問"
   },
   "create": {
     "title": "新增目標",
@@ -55,27 +50,10 @@
     "doneRequired": "這個檔位至少要寫一條完成條件（關鍵結果或檢查）。",
     "doneHintRequired": "至少要有一條。"
   },
-  "kr": {
-    "name": "名稱",
-    "comparator": "比較方式",
-    "target": "目標值",
-    "current": "當前值",
-    "unit": "單位",
-    "met": "已達標",
-    "notMet": "未達標"
-  },
-  "interval": {
-    "3600": "每小時",
-    "21600": "每 6 小時",
-    "86400": "每天",
-    "604800": "每週",
-    "off": "關閉"
-  },
   "action": {
     "cancel": "取消",
     "create": "建立",
-    "unstall": "解除停滯",
-    "confirmPlan": "確認計畫",
+    "confirmVerifier": "確認判據",
     "reopen": "退回",
     "reopenNote": "還差什麼（可選）",
     "achieve": "確認達成",
@@ -103,11 +81,6 @@
     "checks": "檢查",
     "doneMet": "完成條件達成 {{met}}/{{total}}"
   },
-  "plan": {
-    "title": "負責人起草的計畫",
-    "drafting": "{{name}} 還在起草計畫。",
-    "waitProposer": "等 {{name}} 確認計畫。"
-  },
   "tree": {
     "createdBy": "{{name}} 建",
     "assignee": "誰在做",
@@ -129,21 +102,10 @@
     "decisions": "待拍板",
     "abandoned": "試過、放棄"
   },
-  "evidence": {
-    "ci": "CI 連結",
-    "attachment": "附件",
-    "comment": "評論"
-  },
   "event": {
-    "stalled": "停滯：連續多次複盤關鍵結果沒變",
-    "unstalled": "解除停滯",
-    "plan_submitted": "負責人提交了計畫",
-    "plan_confirmed": "計畫已確認",
-    "submitted": "負責人提交達成",
     "achieved": "已確認達成",
     "reopened": "已退回",
     "cancelled": "已取消",
-    "due_soon": "3 天後截止，仍有關鍵結果未達標",
     "contract_updated": "委託單已修改",
     "paused": "目標已暫停",
     "resumed": "目標已繼續",
@@ -154,18 +116,19 @@
     "merge_rejected": "合併被駁回",
     "merged": "已合併",
     "merge_failed": "合併失敗",
-    "question": "數位員工提了一個問題"
+    "question": "數位員工提了一個問題",
+    "verifier_proposed": "負責人提交了判據",
+    "verifier_confirmed": "確認了判據",
+    "verified": "判據全部通過",
+    "escalated": "交給你拍板",
+    "ladder": "換路",
+    "decision_answered": "回答了決策",
+    "merge_gate_failed": "合併門沒過",
+    "sub_goal_accepted": "驗收了子目標",
+    "sub_goal_returned": "退回了子目標"
   },
   "project": {
     "title": "目標"
-  },
-  "autonomy": {
-    "confirm_plan": "計畫要我確認",
-    "confirm_planHint": "數位員工先起草計畫，你確認後才開工；合併程式碼也要你批准。",
-    "confirm_merge": "合併要我批准",
-    "confirm_mergeHint": "數位員工自己定計畫、自己做事，合併程式碼前停下來等你批准。",
-    "full": "全自動",
-    "fullHint": "數位員工自己定計畫、自己合併，只在碰到委託單裡的紅線時停下來找你。"
   },
   "error": {
     "doneRequired": "還沒有任何完成條件，先新增關鍵結果或檢查。"
@@ -281,13 +244,12 @@
   "pause": {
     "reason": {
       "budget": "額度用完，目標已暫停",
-      "failures": "連續失敗，目標已暫停",
       "deadline": "已過截止日期，目標已暫停",
       "protected_paths": "改到了不許改的檔案，目標已暫停",
-      "question": "數位員工有問題要問你，目標已暫停"
+      "question": "數位員工有問題要問你，目標已暫停",
+      "escalated": "數位員工換了幾種辦法都沒進展，需要你拍板"
     },
     "budgetDetail": "已用 {{used}} / 上限 {{limit}} tokens。",
-    "failuresDetail": "連續失敗 {{count}} 次（上限 {{limit}}）。",
     "deadlineDetail": "截止日期 {{date}} 已過。",
     "protectedDetail": "任務 {{issue}} 改到了這些檔案：",
     "resume": "繼續",
@@ -305,11 +267,75 @@
     "rejectedReason": "駁回原因：{{reason}}",
     "state": {
       "pending": "等你批准",
+      "verifying": "合併門校驗中",
       "merging": "合併中",
       "merged": "已合併",
       "rejected": "已駁回",
       "failed": "合併失敗",
       "open": "已提交，未合併"
     }
+  },
+  "ladder": {
+    "0": "正常",
+    "1": "反思換路",
+    "2": "請第二意見",
+    "3": "交給你拍板"
+  },
+  "mergePolicy": {
+    "gate": "合併門：判據沒退步就合",
+    "approve": "每次都要我批"
+  },
+  "wait": {
+    "paused": "已暫停",
+    "accept": "等你驗收",
+    "confirm": "等你確認判據",
+    "starting": "馬上開下一輪",
+    "backoff": "暫時沒事可做，{{time}} 再看",
+    "iterating": "第 {{n}} 輪進行中",
+    "quota": "額度用完，{{time}} 恢復後繼續",
+    "work": "第 {{n}} 輪：等 {{runs}} 個執行跑完",
+    "verifying": "第 {{n}} 輪：平台正在跑判據"
+  },
+  "verifier": {
+    "title": "判據",
+    "progress": "已通過 {{met}} / {{total}}",
+    "metric": "指標",
+    "target": "目標 {{value}}",
+    "protects": "這些檔案不許改",
+    "empty": "還沒有判據，負責人會先起草"
+  },
+  "ledger": {
+    "title": "工作帳本",
+    "milestones": "里程碑",
+    "attempts": "嘗試",
+    "facts": "已知事實",
+    "decisions": "待定決策",
+    "consults": "第二意見",
+    "default": "預設：{{value}}",
+    "answer": "回答",
+    "answered": "已回答：{{value}}"
+  },
+  "milestone": {
+    "todo": "待做",
+    "doing": "進行中",
+    "done": "完成",
+    "dropped": "放棄"
+  },
+  "attempt": {
+    "worked": "成功",
+    "failed": "失敗",
+    "partial": "部分",
+    "regressed": "回退"
+  },
+  "iteration": {
+    "title": "迭代",
+    "seq": "第 {{n}} 輪",
+    "progress": "有進展",
+    "noProgress": "沒進展",
+    "abandoned": "沒跑成（環境問題）"
+  },
+  "usage": {
+    "burn": "近 24 小時 {{tokens}} tokens",
+    "exhaust": "按這個速度 {{time}} 用完"
   }
 }
