@@ -2,15 +2,15 @@
 
 > 桌面代码 `client/` 是 [makecindy/cindy](https://github.com/makecindy/cindy) 的桌面 fork（不含 Android / iOS）。本文说明：**每次要把 Cindy 新版本的功能挑进 Beatrice 时，怎么做**。
 
-## 当前基线（2026-09-07 记录）
+## 当前基线（2026-11-06 记录）
 
 | 项 | 值 |
 |---|---|
 | 上游仓库 | [github.com/makecindy/cindy](https://github.com/makecindy/cindy) |
-| 对齐的官方 tag | **[v0.1.44](https://github.com/makecindy/cindy/releases/tag/v0.1.44)**（2026-08-11） |
+| 对齐的官方 tag | **[v0.1.121](https://github.com/makecindy/cindy/releases/tag/v0.1.121)**（2026-11-05） |
 | fork 点（上游 `main`） | `764d0b942`（2026-08-12，即 `v0.1.45-8`） |
-| 上游当前最新 | `59fdd45394`（GitHub main 只读参照）；协作范围按 [差异核查](../plans/Cindy协作模式差异核查-2026-10-30.md) 管理，其他功能未整体接入。`.cindy-upstream/latest` 与该参照一致 |
-| 已接入进度 | A 档 51 条、B 档 60 条、C 档批次 1~3、5、5b、7、8（25 条）；C 档已无待接，批次 6 的 3 条回滚、批次 4 与上下文换窗 / Acrylic 转入不接。另外 codex 引擎线已按文件追平到 `v0.1.66`（见接入历史 2026-09-07）；v0.1.94 分档清单第一批 18 条、第二批 34 条、第三批 6 条、第四批 11 条、第五批 7 条、第六批 14 条、第七批 17 条（见接入历史 2026-09-29 / 09-30），B / C 档全接 137 条（见接入历史 2026-10-08；待接与未接原因见 `docs/plans/Cindy上游接入清单-2026-09-29.md`）；v0.1.108-beta 分档清单 A 档 41 条、第二批 B / C 档与本仓自修（见接入历史 2026-10-15 两行；其余见 `docs/plans/Cindy上游接入清单-2026-10-15.md`）；`v0.1.108-beta..9e244c9ad` 分档清单接入上游 44 条（A 30、B 5、C 摘 5、漏判补判 4）和本仓自修 2 条（见接入历史 2026-10-24；未接见 `docs/plans/Cindy上游接入清单-2026-10-24.md`）；同日第二轮 C 档 51 条接入 47 条（6 条只接一部分），连同前置共 61 个提交，另有本仓修复 3 条 |
+| 上游当前最新 | `4f9027921d`（2026-11-06，`v0.1.121` 之后）；`.cindy-upstream/latest` 仍是 `9e244c9ad`，跟进方法见第 7 节 |
+| 已接入进度 | （历史见下方各行）`9e244c9ad..4f9027921d` 一轮：A+B+C 三档一次接完，A 75 / B 70 / C 66 里落地 **152 条**，59 条因缺前置或结构分叉没接（见接入历史 2026-11-06 与 `docs/plans/Cindy上游接入清单-2026-11-06.md`） |
 | 桌面目录 | `client/`（本仓直接存放，非 submodule） |
 | 本地 remote | `upstream`，已 unshallow（`git rev-parse --is-shallow-repository` 必须是 `false`） |
 
@@ -21,6 +21,7 @@
 
 | 日期 | 接入内容 | 上游基线 | 合入分支 |
 |---|---|---|---|
+| 2026-11-06 | `9e244c9ad..4f9027921d` 一轮 A+B+C **梭哈**（用户拍板「一次性全接」）：908 个 PR 单元里 800 个碰桌面，分档 A 75 / B 70 / C 66 / 已包含 20 / D 569；实际落地 **152 条**，59 条因缺前置或结构分叉没接（清单 `docs/plans/Cindy上游接入清单-2026-11-06.md`）。4 条并行线各在一个 worktree 解冲突后整合。过程要点：① 分档后又补了一轮「上游修的缺陷本仓是否真有」核对，153 条 A/B 里 96 条确有、49 条需按本仓改写、5 条本仓无此路径转 D、3 条已包含；② 上游提交带进来的 24 个 CRLF 文件归一 LF（否则合并整文件报冲突）；③ 合并遗留的「只搬调用没搬定义」逐处补回：`hasCompleteUsageSnapshot`、`dCacheCreate1h`、`requestToleratingArchivedThread`、`isTerminalTurnEvent`、`AgentEvent.hostProjection`、`isToolResultFailureLike`、`ScheduleMutationGuard`/`assertScheduleMutationGuard`；④ 测试与源码版本差按新行为对齐（agent-input-coordinator 342、sessionsStore 26、maker-shared 1298、maker-scheduler 261、maker-core 仅剩基线 3 条环境相关失败）；⑤ `ScheduleFormDialog` 的上游页签式重写没接（合并后 JSX 结构不闭合，回退本仓版本）。验证口径：落点闸门干净、单包 typecheck 与基线一致、相关单测对比基线。 | `4f9027921d`（main，`v0.1.121` 之后） | `Beatrice` |
 | 2026-10-30 | 协作补齐冷恢复串行取消、持续任务授权、账号选择恢复、回报身份、图片插话、Lead缓存、身份差量、队列失败保留与Worker错误/待确认通知；接入interrupt/merge/update/status/history及带expected_generation的运行配置工具。新增D-1942～D-1951；当前边界和验证见[协作现状](../plans/Cindy协作模式差异核查-2026-10-30.md)。 | `59fdd45394`（定向协作） | `Beatrice` |
 | 2026-10-30 | Orca 九组定向对账：交付凭证、稳定计划执行快照、回报归属、错误/等待投影、完整创建选择、目标准入与同仓库源分支、FIFO 提示、诊断脱敏。AWB/SSH × Claude/Codex 保留 Server 适配；凭证增加权限/计划往返代次失效。新增 D-1930～D-1935，完整差异与验证边界见 [核查报告](../plans/Cindy协作模式差异核查-2026-10-30.md)。 | `59fdd45394`（定向取协作逻辑） | `Beatrice` |
 | 2026-10-30 | 单条直取 `a0eac6cbea`（#6103）：订阅生图从 Responses 宿主模型改走 Codex 独立的 `images/generations` / `images/edits`，修部分账号 400。按终态手工映射到 `beatrice-brain`，不 cherry-pick：多账号 `providerId`、`imageProtocol` 和上游媒体文档本仓没有，一律剔除；前置 `a1f677a49`、`b8ab1d51c` 不接。这个适配器在产品模式下只有 Ghost 插件的 `GhostCindySlot` 会调，AWB 会话走不到，接入是为了让节点侧 `awb_node/image_tool.py` 与上游同一份协议（用户拍板） | `9e244c9ad`（main，`v0.1.115` 之后） | `Beatrice` |
