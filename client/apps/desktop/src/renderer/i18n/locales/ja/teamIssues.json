@@ -294,6 +294,7 @@
     "parent": "{{who}}が親イシューを変更しました",
     "parentRemoved": "{{who}}が親イシューを外しました",
     "runCancelled": "{{who}}が{{employee}}の実行を停止しました",
+    "runBlockedSshDisabled": "{{employee}}はSSHツールがオフのため、このSSHプロジェクトでは実行できません",
     "workflowHandoff": "{{who}}がステータスを「{{status}}」にし、{{to}}に引き継ぎました",
     "workflowStatus": "{{who}}がステータスを「{{status}}」に変更しました",
     "prAutoCompleted": "{{prs}}がマージされ、ステータスが自動で「{{to}}」に変わりました",
@@ -418,7 +419,8 @@
       "invocation_not_allowed": "このデジタル社員を呼び出す権限がありません",
       "target_unavailable": "利用不可（アーカイブ済み、または所有者が無効）",
       "self_trigger_suppressed": "自身はトリガーされません",
-      "iteration_limit": "連続実行回数が上限を超えました"
+      "iteration_limit": "連続実行回数が上限を超えました",
+      "ssh_disabled": "このメンバーのSSHツールはオフです"
     }
   },
   "steer": {

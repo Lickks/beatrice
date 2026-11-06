@@ -69,3 +69,33 @@ def test_ssh_switch_off_blocks_an_ssh_project_until_it_is_on(cp: Cp, me: Node) -
         later = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"])
         assert wait_run(me, later["id"])["status"] in ("completed", "failed")
         assert runs(me, later["id"]), "SSH 开关打开后派单仍没起运行"
+
+
+def _ssh_project(me: Node, sid: str) -> str:
+    project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")["id"]
+    must(team("POST", f"/projects/{project}/resources", me,
+              {"kind": "ssh", "ref": {"host_id": "acc-host", "dir": "/data/acc-proj"}}), "挂 SSH 资源")
+    return project
+
+
+@pytest.mark.case("W-1087")
+def test_ssh_switch_off_refuses_a_chat_message_on_an_ssh_project(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, access="space", ssh_enabled=False)
+        chat = must(team("POST", f"/spaces/{sid}/chats", me,
+                         {"employee_id": emp["id"], "project_id": _ssh_project(me, sid)}), "建对话")
+        refused = team("POST", f"/chats/{chat['id']}/messages", me, {"content": "ping", "locale": "zh-CN"})
+        assert refused.status == 409 and refused.body.get("code") == "ssh_disabled", refused.body
+        must(team("PATCH", f"/employees/{emp['id']}", me, {"ssh_enabled": True}), "打开 SSH 开关")
+        must(team("POST", f"/chats/{chat['id']}/messages", me, {"content": "ping", "locale": "zh-CN"}), "发消息")
+
+
+@pytest.mark.case("W-1088")
+def test_blocked_assignment_leaves_a_timeline_entry(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, access="space", ssh_enabled=False)
+        issue = new_issue(me, sid, project_id=_ssh_project(me, sid), assignee_type="employee", assignee_id=emp["id"])
+        assert runs(me, issue["id"]) == [], "SSH 开关关着，派单却起了运行"
+        entries = must(team("GET", f"/issues/{issue['id']}/timeline", me), "读时间线")["entries"]
+        blocked = [e for e in entries if e["type"] == "activity" and e["action"] == "run_blocked"]
+        assert len(blocked) == 1 and blocked[0]["details"] == {"employee_id": emp["id"], "reason": "ssh_disabled"}, blocked

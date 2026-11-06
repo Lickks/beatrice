@@ -359,7 +359,12 @@ class RunService:
         if context.get("wakeup_id"):
             thread_id = str(context["wakeup_id"])
         issue = session.get(tm.TeamIssue, issue_id) if issue_id else None
-        if self._ssh_switch_blocks(session, employee, issue):
+        # 项目取法与 _workspace_spec 一致：任务的项目优先，没有任务就用聊天的项目
+        project_id = issue.project_id if issue is not None else None
+        if project_id is None and chat_id:
+            chat_row = session.get(tm.TeamChat, chat_id)
+            project_id = chat_row.project_id if chat_row is not None else None
+        if self._ssh_switch_blocks(session, employee, project_id):
             return {"status": "blocked", "run_id": None, "reason": "ssh_disabled"}
         if goal_id is None and issue is not None:
             goal_id = issue.goal_id
@@ -906,15 +911,15 @@ class RunService:
             return {"session_id": prior.session_id, "work_dir": prior.work_dir}
         return None
 
-    def _ssh_switch_blocks(self, session: Session, employee: tm.TeamEmployee, issue: tm.TeamIssue | None) -> bool:
-        """SSH 开关关着的员工不接 SSH 项目的任务：派单结果记成 blocked / ssh_disabled，不起运行，
+    def _ssh_switch_blocks(self, session: Session, employee: tm.TeamEmployee, project_id: str | None) -> bool:
+        """SSH 开关关着的员工不接 SSH 项目的任务（派单和聊天都一样）：结果记成 blocked / ssh_disabled，不起运行，
         也不让它在草稿目录里假装能连远程机。判定与 _workspace_spec 一致：项目有 awb 资源就走 awb，否则看 ssh 资源。"""
-        if issue is None or issue.project_id is None or employee.ssh_enabled:
+        if project_id is None or employee.ssh_enabled:
             return False
         projects = self.ctx.services.get("projects")
         if projects is None:
             return False
-        resources = projects.project_resources(session, issue.project_id)
+        resources = projects.project_resources(session, project_id)
         primary = next((r for r in resources if r.kind == "awb"), None) or next(
             (r for r in resources if r.kind == "ssh"), None)
         return primary is not None and primary.kind == "ssh"

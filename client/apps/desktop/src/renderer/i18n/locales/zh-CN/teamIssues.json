@@ -294,6 +294,7 @@
     "parent": "{{who}} 修改了父任务",
     "parentRemoved": "{{who}} 移除了父任务",
     "runCancelled": "{{who}} 停止了 {{employee}} 的运行",
+    "runBlockedSshDisabled": "{{employee}} 的「SSH 工具」已关闭，不能在这个 SSH 项目上运行",
     "workflowHandoff": "{{who}} 把状态改为「{{status}}」，交给 {{to}}",
     "workflowStatus": "{{who}} 把状态改为「{{status}}」",
     "prAutoCompleted": "{{prs}} 合并后自动改为「{{to}}」",
@@ -418,7 +419,8 @@
       "invocation_not_allowed": "你无权调用这个数字员工",
       "target_unavailable": "不可用（已归档或所有者停用）",
       "self_trigger_suppressed": "不会触发自己",
-      "iteration_limit": "连续运行次数过多"
+      "iteration_limit": "连续运行次数过多",
+      "ssh_disabled": "这名数字员工的「SSH 工具」已关闭"
     }
   },
   "steer": {

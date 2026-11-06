@@ -294,6 +294,7 @@
     "parent": "{{who}}이(가) 상위 이슈를 변경했습니다",
     "parentRemoved": "{{who}}이(가) 상위 이슈를 해제했습니다",
     "runCancelled": "{{who}}이(가) {{employee}}의 실행을 중지했습니다",
+    "runBlockedSshDisabled": "{{employee}}의 SSH 도구가 꺼져 있어 이 SSH 프로젝트에서 실행할 수 없습니다",
     "workflowHandoff": "{{who}}이(가) 상태를 {{status}}(으)로 변경하고 {{to}}에게 넘겼습니다",
     "workflowStatus": "{{who}}이(가) 상태를 {{status}}(으)로 변경했습니다",
     "prAutoCompleted": "{{prs}} 병합되어 상태가 {{to}}(으)로 자동 변경되었습니다",
@@ -418,7 +419,8 @@
       "invocation_not_allowed": "이 디지털 직원을 호출할 권한이 없습니다",
       "target_unavailable": "사용할 수 없음(보관됨 또는 소유자 비활성화)",
       "self_trigger_suppressed": "자신은 실행하지 않음",
-      "iteration_limit": "연속 실행 횟수가 너무 많습니다"
+      "iteration_limit": "연속 실행 횟수가 너무 많습니다",
+      "ssh_disabled": "이 직원의 SSH 도구가 꺼져 있습니다"
     }
   },
   "steer": {

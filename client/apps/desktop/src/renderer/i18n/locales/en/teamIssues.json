@@ -298,6 +298,7 @@
     "parent": "{{who}} changed the parent issue",
     "parentRemoved": "{{who}} removed the parent issue",
     "runCancelled": "{{who}} stopped {{employee}}’s run",
+    "runBlockedSshDisabled": "{{employee}} has the SSH tool turned off, so it can't run on this SSH project",
     "workflowHandoff": "{{who}} moved the issue to {{status}} and handed it to {{to}}",
     "workflowStatus": "{{who}} moved the issue to {{status}}",
     "prAutoCompleted": "{{prs}} merged; status automatically changed to {{to}}",
@@ -422,7 +423,8 @@
       "invocation_not_allowed": "you cannot invoke this digital employee",
       "target_unavailable": "unavailable (archived or owner disabled)",
       "self_trigger_suppressed": "would trigger itself",
-      "iteration_limit": "too many runs in a row"
+      "iteration_limit": "too many runs in a row",
+      "ssh_disabled": "This employee's SSH tool is turned off"
     }
   },
   "steer": {

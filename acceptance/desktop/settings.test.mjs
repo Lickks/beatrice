@@ -156,7 +156,7 @@ test(acc.case('D-60', '用量历史选定某一天，概览显示那一天的 to
   assertShows(await statValue(`${label} token`), days.get(day), days.get(day), `${day} 的 token`);
 });
 
-test(acc.case('D-2017', '用量历史的日期框是自绘日历：今天之后的日子置灰点不了，选中的日子显示在框里，「无日期」清掉它'), async () => {
+test(acc.case('D-2099', '用量历史的日期框是自绘日历：今天之后的日子置灰点不了，选中的日子显示在框里，「无日期」清掉它'), async () => {
   await openUsage();
   const cal = await openUsageCalendar();
   const future = dayKey(new Date(Date.now() + 86_400_000));
