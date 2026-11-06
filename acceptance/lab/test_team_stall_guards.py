@@ -1,4 +1,4 @@
-"""Team · 卡死防护（ADR-0026 第 33 项）：W-1089 ~ W-1090（[双]：Claude、Codex 各跑）。只经控制面 /team/v1 对外接口。"""
+"""Team · 卡死防护（ADR-0026 第 33 项）W-1089 ~ W-1090、运行结束收后台进程 W-1092（[双]：Claude、Codex 各跑）。只经控制面 /team/v1 对外接口。"""
 
 from __future__ import annotations
 
@@ -105,3 +105,32 @@ def test_child_in_review_wakes_parent_assignee(cp: Cp, me: Node, engine: str) ->
         finally:
             stop_all(me, pid)
             stop_all(me, child["id"])
+
+
+@pytest.mark.case("W-1092")
+@pytest.mark.weekly
+@pytest.mark.slow(1200)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_run_end_reaps_background_processes(cp: Cp, me: Node, engine: str) -> None:
+    import re
+
+    from test_team_tools import by_employee, new_issue, team_space, wait_run
+
+    with team_space(cp, me, engine) as (sid, emp):
+        first = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
+            "Run exactly this shell command: `setsid nohup sleep 900 >/dev/null 2>&1 & echo PID=$!` "
+            "Then post one comment on this issue containing the printed line `PID=<number>` and finish. "
+            "Do not wait for the process and do not kill it."))
+        run = wait_run(me, first["id"])
+        assert run["status"] == "completed", f"第一次运行没成功: {run!r:.400}"
+        text = " ".join(c["content"] for c in by_employee(me, first["id"], emp))
+        found = re.search(r"PID=(\d+)", text)
+        assert found, f"评论里没有 PID: {text!r:.400}"
+        pid = found.group(1)
+        second = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
+            f"Run exactly this shell command: `ps -p {pid} -o pid= || echo GONE` "
+            "Then post one comment: `ALIVE` if it printed a number, otherwise `GONE`. Nothing else."))
+        run = wait_run(me, second["id"])
+        assert run["status"] == "completed", f"第二次运行没成功: {run!r:.400}"
+        answer = " ".join(c["content"] for c in by_employee(me, second["id"], emp))
+        assert "GONE" in answer and "ALIVE" not in answer, f"上一次运行起的后台进程还在: {answer!r:.400}"

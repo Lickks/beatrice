@@ -73,7 +73,8 @@
     "quota": {
       "window_exhausted": "Beatrice の 5 時間クォータを使い切りました。{{time}} にリセットされます",
       "window_exhausted_soon": "Beatrice の 5 時間クォータを使い切りました。まもなくリセットされます"
-    }
+    },
+    "api_invalid_request": "セッション破損、新しいセッションで再試行"
   },
   "waiting": "デジタル社員の起動を待っています…",
   "copyAll": "すべてコピー",

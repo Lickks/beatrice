@@ -73,7 +73,8 @@
     "quota": {
       "window_exhausted": "Beatrice 5 小時額度已用完，{{time}} 恢復",
       "window_exhausted_soon": "Beatrice 5 小時額度已用完，稍後恢復"
-    }
+    },
+    "api_invalid_request": "會話壞了，換新會話重試"
   },
   "waiting": "等待數位員工開始…",
   "copyAll": "複製全部",

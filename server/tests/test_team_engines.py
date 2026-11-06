@@ -295,6 +295,11 @@ def test_classify_error() -> None:
     assert classify_error("API Error: 529 overloaded") == "agent_error.provider_capacity_or_rate_limit"
     assert classify_error("socket hang up") == "agent_error.provider_network"
     assert classify_error("weird") == "agent_error.unknown"
+    # 会话被毒化（#6066）：归成不能续接
+    assert classify_error("Invalid request: the message at position 37 with role 'assistant' must not be empty") \
+        == "api_invalid_request"
+    assert classify_error('{"type":"invalid_request_error","message":"bad"}') == "api_invalid_request"
+    assert classify_error("Invalid request: model gpt-x does not exist") == "agent_error.model_not_found_or_unavailable"
     # 余额不足带着 403：归额度不足，不是认证失败
     assert classify_error("Failed to authenticate. API Error: 403 Insufficient account balance") == "agent_error.provider_quota_limit"
     assert classify_error("403 余额不足") == "agent_error.provider_quota_limit"
@@ -353,6 +358,8 @@ def test_codex_first_turn_without_progress_is_semantic_inactivity(monkeypatch) -
     server.shutdown()
     assert result.failure_reason == "codex_semantic_inactivity" and not result.interrupted
     assert "no progress timeout" in result.error
+    # 排查用的上下文：模型、线程、这一轮的号、去哪看日志
+    assert "thread th-1" in result.error and "turn turn-1" in result.error and "codex.log" in result.error
     assert any(m.get("method") == "turn/interrupt" for m in received)
 
 

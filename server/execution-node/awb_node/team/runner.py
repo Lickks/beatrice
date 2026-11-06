@@ -22,7 +22,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
-from awb_node.team import gc
+from awb_node.team import gc, reaper
 from awb_node.team.engines import (
     QUOTA_WINDOW_EXHAUSTED, EngineError, TurnRequest, TurnResult, make_turn, window_exhausted_error,
 )
@@ -112,6 +112,22 @@ class CPClient:
             raise CPError(f"HTTP {error.code}", "", error.code) from error
         except (urllib.error.URLError, OSError) as error:
             raise CPError(f"control plane unreachable: {error}", "cp_unreachable") from error
+
+
+#: 完成 / 失败上报报不上去时重发多久（控制面重启、网络闪断一般几分钟内恢复）
+FINAL_REPORT_RETRY_SEC = 30 * 60
+
+
+def backoff_delay(attempt: int, *, base: float = 1.0, cap: float = 60.0) -> float:
+    """指数退避加全抖动：第 n 次在 [0, min(cap, base·2^(n-1))] 里随机取，避免所有运行同时重发。"""
+    import random
+
+    return random.uniform(0, min(cap, base * 2 ** (attempt - 1)))
+
+
+def retryable_cp_error(error: "CPError") -> bool:
+    """连不上、限流、服务端出错才重发；其余 4xx 是控制面明确拒收（运行已停 / 已删），重发也没用。"""
+    return error.code == "cp_unreachable" or error.status in (0, 408, 429) or error.status >= 500
 
 
 class CPError(RuntimeError):
@@ -871,6 +887,9 @@ class RunExecution(threading.Thread):
         ):
             # 节点因额度叫停：Claude 的结果带着标记，Codex 只看得到这一轮被打断（runner 自己没停它）。
             guarded("quota stop check", lambda: self.runner.mark_quota_stop(op, result))
+        if op is not None and not self.payload.get("chat_id"):
+            # 任务运行结束就收掉它起的 dev server / watcher；对话里一轮接一轮，后台进程留给下一轮用
+            guarded("reap processes", lambda: reaper.reap(self.runner.operator_uid(op), self.run_id))
         if op is not None and node_session_id:
             guarded("usage record", lambda: self.runner.record_usage(op, node_session_id, self.payload, result))
         if branch and cwd and op is not None:
@@ -890,23 +909,40 @@ class RunExecution(threading.Thread):
                 op, cwd, base_ref=prepared.get("base_ref"))) or {})
         try:
             if self.cancelled.is_set() or result.interrupted:
-                self.runner.cp.post(f"/node/v1/runs/{self.run_id}/complete", {**body, "output": result.output})
+                self._report_final("complete", {**body, "output": result.output})
             elif result.failure_reason:
                 log.warning("team run %s failed: %s %s", self.run_id, result.failure_reason, (result.error or "")[:500])
-                self.runner.cp.post(f"/node/v1/runs/{self.run_id}/fail",
-                                    {**body, "failure_reason": result.failure_reason, "error": result.error or ""})
+                self._report_final("fail", {**body, "failure_reason": result.failure_reason,
+                                            "error": result.error or ""})
             else:
                 # 正文里的本地图先换成团队附件：路径只在工作区里有效，团队里的人读不到
                 output = guarded("inline reply images", lambda: inline_local_images(
                     result.output, root=Path(cwd), upload=self._upload_reply_image)) if cwd else None
-                self.runner.cp.post(f"/node/v1/runs/{self.run_id}/complete",
-                                    {**body, "output": result.output if output is None else output})
+                self._report_final("complete", {**body, "output": result.output if output is None else output})
         except CPError as error:
-            # CP 明确拒收（运行已取消 / 已删除）只需一行；报不上去时 CP 按节点没报判 runtime_recovery 重试
+            # CP 明确拒收（运行已取消 / 已删除）只需一行；重发到期仍报不上去时 CP 按节点没报判 runtime_recovery 重试
             log.warning("team run %s: final report rejected (HTTP %s, %s): %s",
                         self.run_id, error.status, error.code, error)
         except Exception:  # noqa: BLE001
             log.exception("team run %s: final report failed", self.run_id)
+
+    def _report_final(self, kind: str, body: dict[str, Any]) -> None:
+        """完成 / 失败上报：控制面连不上、限流、5xx 时退避重发，别为一次网络抖动整轮重跑。
+        重发期间运行仍是 running 状态报在长轮询里，控制面不会判它丢了；控制面按运行号幂等接收。"""
+        deadline = time.monotonic() + FINAL_REPORT_RETRY_SEC
+        attempt = 0
+        while True:
+            try:
+                self.runner.cp.post(f"/node/v1/runs/{self.run_id}/{kind}", body)
+                return
+            except CPError as error:
+                if not retryable_cp_error(error) or time.monotonic() >= deadline or self.runner._stop.is_set():
+                    raise
+                attempt += 1
+                delay = backoff_delay(attempt)
+                log.warning("team run %s: final report failed (%s), retry #%d in %.1fs", self.run_id, error,
+                            attempt, delay)
+                self.runner._stop.wait(delay)  # noqa: SLF001 - 节点停机时立刻放弃
 
     def _upload_reply_image(self, name: str, data: bytes, ctype: str) -> str | None:
         """经控制面团队工具传一张图，身份认这一轮的运行令牌；传不上去返回 None，正文里的路径原样保留。"""
@@ -1508,6 +1544,8 @@ class TeamRunner:
         env.pop(COAUTHOR_ENV, None)
         if payload.get("coauthor"):
             env[COAUTHOR_ENV] = str(payload["coauthor"])
+        # 运行结束时按它收掉这次运行派生的进程（reaper），自定义环境变量里的同名键不算
+        env[reaper.RUN_ENV] = str(payload["run_id"])
         python = str(_host_bin("python3") or _host_bin("python") or "python3")
         port = int(getattr(self.settings, "port", 8788) or 8788)
         # 员工设置里的工具开关（控制面每次派发都带，缺了直接报错）
@@ -1666,6 +1704,12 @@ class TeamRunner:
                                 uid=op.unix_uid, gid=op.unix_gid, mode=0o600)
         finally:
             os.close(dir_fd)
+
+    @staticmethod
+    def operator_uid(op: Any) -> int:
+        import pwd
+
+        return pwd.getpwnam(str(op.unix_user)).pw_uid
 
     def record_usage(self, op: Any, node_session_id: str, payload: dict[str, Any], result: TurnResult) -> None:
         if result.session_id:

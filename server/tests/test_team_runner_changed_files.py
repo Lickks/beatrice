@@ -168,7 +168,7 @@ def test_turn_request_binds_target_only_when_needed(tmp_path: Path, monkeypatch:
     runner, op = _runner_with_home(tmp_path)
     monkeypatch.setattr(runner, "resolve_model", lambda *a: "m")
     monkeypatch.setattr("awb_node.session.operator_path.resolve_operator_path", lambda *a, **k: "/usr/bin")
-    base = {"engine": "claude", "run_id": "r1", "prompt": "p", "fresh_prompt": "p"}
+    base = {"engine": "claude", "run_id": "r1", "builtin_tools": {"ssh": True, "docs": False}, "prompt": "p", "fresh_prompt": "p"}
 
     def build(sid: str, **extra: Any) -> None:
         runner.build_turn_request(op, {**base, **extra}, cwd=str(tmp_path), node_session_id=sid, ssh=ssh)

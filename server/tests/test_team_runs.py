@@ -485,6 +485,33 @@ def test_resume_invalid_failure_retries_fresh_and_never_reuses_the_dead_session(
     assert poll(h)[0]["run"]["resume"]["session_id"] == "sdk-2"
 
 
+def test_poisoned_session_retries_fresh_and_older_runs_on_it_are_not_resumed() -> None:
+    """#6066：被停掉的一轮把会话毒化，续接时网关报 assistant 消息为空（api_invalid_request）→ 换新会话重试一次；
+    之后的运行也不会跳过坏的那次、又接回更早一次在同一个会话上的运行。"""
+    h = TeamHarness()
+    x = setup(h)
+    hand_back_to_human(h)
+    finish(h, enqueue(h, x)["run_id"], "sdk-1")
+    second = enqueue(h, x, trigger_source="mention", trigger_comment_id=add_comment(h, x.alice["id"]))["run_id"]
+    finish(h, second, "sdk-1")
+    third = enqueue(h, x, trigger_source="mention", trigger_comment_id=add_comment(h, x.alice["id"]))["run_id"]
+    assert poll(h)[0]["run"]["resume"]["session_id"] == "sdk-1"
+    node(h, f"runs/{third}/start", {"work_dir": "/w"})
+    node(h, f"runs/{third}/fail", {"failure_reason": "api_invalid_request", "session_id": "sdk-1",
+                                   "error": "Invalid request: the message at position 37 with role 'assistant' "
+                                            "must not be empty"})
+    with h.ctx.session() as s:
+        retry = s.query(tm.TeamRun).filter(tm.TeamRun.retry_of_run_id == third).one()
+        assert retry.status == "queued" and retry.attempt == 2
+        retry_id = retry.id
+    cmd = poll(h)[0]["run"]
+    assert cmd["run_id"] == retry_id and cmd["resume"] == {"session_id": None, "work_dir": "/w"}
+    h.client.post(f"/team/v1/runs/{retry_id}/cancel", headers=x.alice["headers"])
+    enqueue(h, x, trigger_source="mention", trigger_comment_id=add_comment(h, x.alice["id"]))
+    resume = poll(h)[0]["run"]["resume"]
+    assert not resume or resume.get("session_id") is None
+
+
 def test_dispatch_carries_a_fresh_prompt_for_when_the_node_cannot_resume() -> None:
     """有可续接的会话时同时下发不带续接的完整提示词（含「上下文没带过来」的说明），节点在目录对不上时改用它；没有会话时两份一样。"""
     h = TeamHarness()

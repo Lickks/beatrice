@@ -85,6 +85,11 @@ TERMINAL = ("completed", "failed", "cancelled")
 #: 批量取运行详情的单次上限
 RUNS_BATCH_LIMIT = 100
 
+RATE_LIMITED = "agent_error.provider_capacity_or_rate_limit"
+#: 限流重试的退避：第 n 次失败后等 RATE_LIMIT_BASE_SEC·2^(n-1)（±20% 抖动），报错里带了 Retry-After 就至少等它，最多等这么久
+RATE_LIMIT_BASE_SEC = 30.0
+RATE_LIMIT_MAX_DELAY_SEC = 15 * 60
+_RETRY_AFTER = re.compile(r"retry[- _]after[\"':=\s]*(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|sec|seconds?)?", re.I)
 #: 可自动重试的失败原因（Multica retryableReasons）
 RETRYABLE = {
     "runtime_offline",
@@ -92,14 +97,20 @@ RETRYABLE = {
     "timeout",
     "codex_semantic_inactivity",
     "agent_error.provider_network",
+    #: 模型网关限流 / 过载：Multica 不重试；无人值守的任务撞上一次 429 就整条停掉，这里按退避重试（ADR-0026 第 8 条）
+    RATE_LIMITED,
     "skill_bundle_unavailable",
     "resume_invalid",
+    #: 会话坏了（#6066 被打断的一轮留下空 assistant 消息、上下文满）：Multica 不重试，之后每次续接都同样失败；
+    #: 这里丢掉会话、用完整提示词重试一次（ADR-0026 第 8 条）
+    "api_invalid_request",
+    "agent_error.context_overflow",
 }
 #: Beatrice 账号额度用完。Multica 把额度失败交给人手动重试（要去充值）；Beatrice 的额度
 #: 到点自己重置，不用人处理，所以排到重置时刻自动重跑，也不占重试次数（ADR-0024 第 24 条）。
 QUOTA_EXHAUSTED = "quota.window_exhausted"
 #: 环境类失败：不是任务本身干砸了（节点掉线、超时、网络、额度）。目标闭环里这类失败的一轮作废、退避重开，不算无进展
-ENV_FAILURES = frozenset({"runtime_offline", "runtime_recovery", "timeout", "agent_error.provider_network",
+ENV_FAILURES = frozenset({"runtime_offline", "runtime_recovery", "timeout", "agent_error.provider_network", RATE_LIMITED,
                           "skill_bundle_unavailable", "quota.window_exhausted"})
 #: 节点给不出重置时刻时，隔多久再试一次。
 QUOTA_RETRY_FALLBACK_SEC = 15 * 60
@@ -128,12 +139,26 @@ CLAIM_REPORT_GRACE_SEC = 60
 def retry_ceiling(reason: str, max_attempts: int) -> int:
     if max_attempts <= 1:
         return max_attempts
-    if reason == "agent_error.provider_network" and max_attempts < 3:
+    if reason in ("agent_error.provider_network", RATE_LIMITED) and max_attempts < 3:
         return 3
     return max_attempts
 
 
-def retry_delay(reason: str, failed_attempt: int) -> float:
+def retry_after_sec(error: str) -> float:
+    """报错里的 Retry-After（秒；写了 ms 的换算成秒），没有返回 0。"""
+    match = _RETRY_AFTER.search(error or "")
+    if not match:
+        return 0.0
+    value = float(match.group(1))
+    return value / 1000 if (match.group(2) or "").lower().startswith("m") else value
+
+
+def retry_delay(reason: str, failed_attempt: int, error: str = "") -> float:
+    if reason == RATE_LIMITED:
+        import random
+
+        backoff = RATE_LIMIT_BASE_SEC * 2 ** max(0, failed_attempt - 1) * random.uniform(0.8, 1.2)
+        return min(RATE_LIMIT_MAX_DELAY_SEC, max(backoff, retry_after_sec(error)))
     if reason == "runtime_offline":
         return 1.0
     if reason == "agent_error.provider_network" and failed_attempt >= 2:
@@ -910,8 +935,13 @@ class RunService:
             q = q.where(tm.TeamRun.kind == "goal", tm.TeamRun.goal_id == run.goal_id)
         else:
             return None
+        poisoned: set[str] = set()
         for prior in session.scalars(q.order_by(tm.TeamRun.completed_at.desc()).limit(10)):
             if prior.failure_reason in RESUME_UNSAFE or prior.retired_session_id == prior.session_id:
+                # 更早那次的会话号多半就是同一个会话：不能跳过坏的这次又接回去（#6066）
+                poisoned.add(prior.session_id)
+                continue
+            if prior.session_id in poisoned:
                 continue
             return {"session_id": prior.session_id, "work_dir": prior.work_dir}
         return None
@@ -1151,7 +1181,7 @@ class RunService:
         self._set_status(session, run, "failed", failure_reason=reason, error=error[:20000] or None,
                          completed_at=iso())
         if want_retry and not has_successor:
-            delay = quota_retry_delay(error) if quota else retry_delay(reason, run.attempt)
+            delay = quota_retry_delay(error) if quota else retry_delay(reason, run.attempt, error)
             retry = tm.TeamRun(
                 id=new_id("trn"), space_id=run.space_id, employee_id=run.employee_id, kind=run.kind,
                 issue_id=run.issue_id, chat_id=run.chat_id, autopilot_run_id=run.autopilot_run_id,

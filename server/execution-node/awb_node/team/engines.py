@@ -125,6 +125,11 @@ def classify_error(text: str) -> str:
         return "agent_error.context_overflow"
     if any(k in low for k in ("model not found", "model_not_found", "does not exist", "unknown model")):
         return "agent_error.model_not_found_or_unavailable"
+    # 会话被毒化（#6066：被打断的那轮留下一条空的 assistant 消息，之后每次续接都被网关拒）：归成不能续接，
+    # 下一次运行丢掉这个会话用完整提示词重开（控制面 RESUME_UNSAFE）
+    if ("must not be empty" in low and "assistant" in low) or "invalid request" in low \
+            or "invalid_request_error" in low:
+        return "api_invalid_request"
     if any(k in low for k in ("econnreset", "etimedout", "network", "socket hang up", "connection reset", "fetch failed")):
         return "agent_error.provider_network"
     if _has_code(low, "500", "502", "503") or any(k in low for k in ("internal server error", "bad gateway")):
@@ -281,6 +286,8 @@ class ClaudeTurn(NativeConversation):
         self._last_event_at = time.monotonic()
         #: 节点因 Beatrice 账号额度用完叫停了这一轮（cc-mgr 合成的错误信封）。
         self._quota_stopped = False
+        #: system/init 里的 claude_code_version，只用于失败诊断
+        self._cli_version = ""
         self._result_seen_at: float | None = None
         self._turn_active = False
         self._native_user_ids: list[str] = []
@@ -395,12 +402,19 @@ class ClaudeTurn(NativeConversation):
         if method == "approval/request":
             self._raw(response, "outbound")
 
+    def _diagnostic(self) -> str:
+        """失败原因后面附上排查用的上下文：引擎版本、模型、会话号（不带任何报错原文，可能含凭据）。"""
+        return (f" [claude-code {self._cli_version or 'version unknown'}, model {self.req.model or '-'}, "
+                f"session {self._result.session_id or '-'}; node log: cc-mgr.log]")
+
     def _handle_sdk(self, message: dict[str, Any]) -> None:
         mtype = message.get("type")
         if mtype == "system":
-            if message.get("subtype") == "init" and message.get("session_id"):
-                self._result.session_id = str(message["session_id"])
-                self.sink.session(self._result.session_id)
+            if message.get("subtype") == "init":
+                self._cli_version = str(message.get("claude_code_version") or self._cli_version or "")
+                if message.get("session_id"):
+                    self._result.session_id = str(message["session_id"])
+                    self.sink.session(self._result.session_id)
             return
         if mtype == "assistant":
             self._result_seen_at = None
@@ -492,7 +506,7 @@ class ClaudeTurn(NativeConversation):
                     self._finish()
                 elif not self._waiting() and idle > IDLE_WATCHDOG_SEC:
                     self._fail(f"agent produced no new messages for {IDLE_WATCHDOG_SEC}s; force-stopped by idle "
-                               "watchdog", IDLE_WATCHDOG)
+                               "watchdog" + self._diagnostic(), IDLE_WATCHDOG)
                     self._interrupt_query()
         except EngineError as error:
             self._fail(str(error), error.reason)
@@ -757,6 +771,8 @@ class CodexTurn(NativeConversation):
         self._plan_followup: tuple[str, str] | None = None
         self._plan_wake = threading.Event()
         self._stopping = threading.Event()
+        #: initialize 回包里的 userAgent（带 Codex 版本），只用于失败诊断
+        self._user_agent = ""
 
     def _send(self, payload: dict[str, Any]) -> None:
         with self._send_lock:
@@ -969,11 +985,19 @@ class CodexTurn(NativeConversation):
         if self._turn_started_at is not None and not self._progress_seen \
                 and now - self._turn_started_at > CODEX_FIRST_TURN_NO_PROGRESS_SEC:
             return (f"codex app-server no progress timeout after {CODEX_FIRST_TURN_NO_PROGRESS_SEC}s: received turn "
-                    "start but no item, message, tool, turn/completed, or error event")
+                    "start but no item, message, tool, turn/completed, or error event. The model gateway accepted "
+                    "the turn but sent nothing back: check that the model name exists on the gateway and the "
+                    "subscription / key is valid. Retrying starts a fresh session." + self._diagnostic())
         if now - self._last_activity > CODEX_SEMANTIC_INACTIVITY_SEC:
             return (f"codex semantic inactivity timeout after {CODEX_SEMANTIC_INACTIVITY_SEC}s without agent progress "
-                    f"(last activity: {self._last_activity_what})")
+                    f"(last activity: {self._last_activity_what}). Retrying starts a fresh session."
+                    + self._diagnostic())
         return None
+
+    def _diagnostic(self) -> str:
+        """失败原因后面附上排查用的上下文：引擎版本、模型、线程和这一轮的号（不带 stderr：可能回显凭据）。"""
+        return (f" [codex {self._user_agent or 'version unknown'}, model {self.req.model or '-'}, "
+                f"thread {self._thread_id or '-'}, turn {self._turn_id or '-'}; node log: codex.log]")
 
     def _handle_item(self, item: dict[str, Any]) -> None:
         itype = item.get("type")
@@ -1231,8 +1255,9 @@ class CodexTurn(NativeConversation):
         self._call("turn/start", params, 120)
 
     def _run_turn(self) -> None:
-        self._call("initialize", {"clientInfo": {"name": "awb-team-runner", "version": "1"},
-                                  "capabilities": {"experimentalApi": True}}, 30)
+        init = self._call("initialize", {"clientInfo": {"name": "awb-team-runner", "version": "1"},
+                                         "capabilities": {"experimentalApi": True}}, 30)
+        self._user_agent = str((init or {}).get("userAgent") or "") if isinstance(init, dict) else ""
         self._send({"method": "initialized", "params": {}})
         params = self._thread_params()
         thread: dict[str, Any] | None = None

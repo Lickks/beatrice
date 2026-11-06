@@ -162,3 +162,71 @@ def test_wrap_up_logs_rejected_report_in_one_line(caplog: pytest.LogCaptureFixtu
     rejected = [r for r in caplog.records if "final report rejected" in r.getMessage()]
     assert len(rejected) == 1 and rejected[0].levelname == "WARNING" and not rejected[0].exc_info
     assert "404" in rejected[0].getMessage() and "team_run_not_found" in rejected[0].getMessage()
+
+
+def test_final_report_retries_when_control_plane_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """控制面闪断：完成上报退避重发，报上去为止；明确拒收（4xx）不重发。"""
+    import threading
+
+    class FlakyCP(RecordingCP):
+        def __init__(self) -> None:
+            super().__init__()
+            self.failures = [CPError("down", "cp_unreachable"), CPError("busy", "", 429), CPError("oops", "", 502)]
+
+        def post(self, path: str, body: dict[str, Any], **kw: object) -> Any:
+            if self.failures:
+                raise self.failures.pop(0)
+            return super().post(path, body, **kw)
+
+    monkeypatch.setattr(runner_mod, "backoff_delay", lambda attempt: 0.0)
+    cp = FlakyCP()
+    ex = _execution(cp, record_usage=lambda *a: None, mark_quota_stop=lambda *a: None, _stop=threading.Event())
+    ex._wrap_up(SimpleNamespace(), TurnResult(output="ok"), SimpleNamespace(session_id=None),
+                node_session_id="ns_1", cwd=None, branch=None, prepared={}, gc_dir=None)
+    assert [p for p, _ in cp.posts] == ["/node/v1/runs/trn_abcdef123456/complete"] and not cp.failures
+
+
+def test_backoff_delay_is_capped_and_jittered() -> None:
+    from awb_node.team.runner import backoff_delay, retryable_cp_error
+
+    assert all(0 <= backoff_delay(n) <= min(60, 2 ** (n - 1)) for n in range(1, 12) for _ in range(20))
+    assert retryable_cp_error(CPError("x", "cp_unreachable")) and retryable_cp_error(CPError("x", "", 503))
+    assert not retryable_cp_error(CPError("x", "team_run_not_found", 404))
+
+
+def test_reaper_kills_only_processes_of_this_run() -> None:
+    """带这次运行标记的进程（含 setsid 脱离进程组的）被收掉；别的运行的、没标记的不动。"""
+    import subprocess
+
+    from awb_node.team import reaper
+
+    base = {k: v for k, v in os.environ.items() if k != reaper.RUN_ENV}
+    mine = subprocess.Popen(["sleep", "60"], env={**base, reaper.RUN_ENV: "trn_me"}, start_new_session=True)
+    other = subprocess.Popen(["sleep", "60"], env={**base, reaper.RUN_ENV: "trn_other"})
+    plain = subprocess.Popen(["sleep", "60"], env=base)
+    try:
+        assert reaper.run_processes(os.getuid(), "trn_me") == [mine.pid]
+        assert reaper.reap(os.getuid(), "trn_me", grace=2) == 1
+        assert mine.wait(5) is not None
+        assert other.poll() is None and plain.poll() is None
+    finally:
+        for p in (mine, other, plain):
+            p.kill()
+            p.wait()
+
+
+def test_turn_env_carries_run_marker(monkeypatch: pytest.MonkeyPatch) -> None:
+    """两个引擎的环境都带这次运行号，自定义环境变量里写同名键盖不掉。"""
+    from awb_node.session import operator_path
+    from awb_node.team import reaper
+
+    monkeypatch.setattr(operator_path, "resolve_operator_path", lambda *a, **k: "/bin")
+    runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None,
+                        credential="")
+    monkeypatch.setattr(runner, "resolve_model", lambda op, engine, model: model)
+    for engine in ("claude", "codex"):
+        payload = {"run_id": "trn_real", "builtin_tools": {"ssh": False, "docs": False}, "engine": engine,
+                   "model": "m", "run_token": "t", "env": {reaper.RUN_ENV: "spoof"}}
+        monkeypatch.setattr(runner, "_claude_options", lambda: {})
+        env = runner.build_turn_request(SimpleNamespace(), payload, cwd="/w", node_session_id="s", ssh=None).env
+        assert env[reaper.RUN_ENV] == "trn_real"
