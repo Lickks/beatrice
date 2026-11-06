@@ -13,10 +13,10 @@ import { goalKeys } from '../query/pageQueries';
 import { goalApi } from './goalApi';
 import type { GoalMergeRequest } from './model';
 
-/** 完成条件缺失的 422 给人话，其余原样 */
+/** 判据缺失的 422 给人话，其余原样 */
 export function useGoalErrorText() {
   const { t } = useTranslation('teamGoals');
-  return (e: unknown) => (decodeTeamError(e).code === 'team_goal_done_condition_required' ? t('error.doneRequired') : e instanceof Error ? e.message : String(e));
+  return (e: unknown) => (decodeTeamError(e).code === 'team_goal_verifier_required' ? t('error.verifierRequired') : e instanceof Error ? e.message : String(e));
 }
 
 /** 执行一个动作：忙碌态、报错文案、成功后让目标详情 / 列表重取。run 返回是否成功。 */

@@ -17,7 +17,6 @@
   "field": {
     "title": "Title",
     "description": "Description",
-    "keyResults": "Key results",
     "owner": "Owner",
     "ownerNone": "Pick an AI employee or squad",
     "employees": "AI employees",
@@ -27,7 +26,6 @@
     "parentNone": "None",
     "goal": "Goal",
     "subGoal": "Sub-goal",
-    "krProgressHint": "Key results met / total",
     "status": "Status",
     "proposer": "Proposer",
     "ladder": "Escalation ladder",
@@ -38,17 +36,10 @@
   "create": {
     "title": "New goal",
     "titlePlaceholder": "e.g. Module A verification sign-off",
-    "addKr": "Add key result",
-    "krRow": "Key result {{n}}",
-    "krNamePlaceholder": "e.g. Functional coverage",
-    "removeKr": "Remove key result",
-    "stallHint": "After this many reviews without key result changes the goal stalls and waits for you.",
     "resultLabel": "Result to achieve",
     "moreFields": "Other fields (optional)",
     "addCheck": "Add check",
-    "removeCheck": "Remove check",
-    "doneRequired": "This level needs at least one done condition (a key result or a check).",
-    "doneHintRequired": "At least one."
+    "removeCheck": "Remove check"
   },
   "action": {
     "cancel": "Cancel",
@@ -68,18 +59,14 @@
     "notFound": "This goal does not exist or has been deleted.",
     "properties": "Properties",
     "openParent": "Open parent goal",
-    "stallCount": "{{n}} / {{threshold}} reviews unchanged",
-    "usage": "Spent",
+    "usage": "Usage",
     "usageSummary": "{{runs}} runs · {{tokens}} tokens",
     "noUsage": "Nothing spent yet",
     "issues": "Issues",
     "noIssues": "No issues under this goal yet.",
     "subGoals": "Sub-goals",
     "addSubGoal": "New sub-goal",
-    "noSubGoals": "No sub-goals",
-    "doneConditions": "Done conditions",
-    "checks": "Checks",
-    "doneMet": "Done conditions met {{met}}/{{total}}"
+    "noSubGoals": "No sub-goals"
   },
   "tree": {
     "createdBy": "Created by {{name}}",
@@ -92,15 +79,7 @@
     "commentPlaceholder": "Adjust the direction, answer a pending decision…",
     "send": "Comment",
     "system": "System",
-    "commented": "commented",
-    "reported": "progress report",
-    "noKrChange": "No key result changed in this round.",
-    "krChanges": "Key result changes",
-    "achievements": "Done this round",
-    "nextSteps": "Next steps",
-    "risks": "Risks",
-    "decisions": "Needs your decision",
-    "abandoned": "Tried and dropped"
+    "commented": "commented"
   },
   "event": {
     "achieved": "Confirmed achieved",
@@ -131,7 +110,7 @@
     "title": "Goals"
   },
   "error": {
-    "doneRequired": "There are no done conditions yet. Add a key result or a check first."
+    "verifierRequired": "There is no verifier yet. Add a check first."
   },
   "check": {
     "row": "Check",
@@ -163,9 +142,13 @@
     "editTitle": "Edit check",
     "addTitle": "Add check",
     "save": "Save",
-    "none": "No checks yet.",
     "runNow": "Re-check now",
-    "running": "Checking…"
+    "running": "Checking…",
+    "metricPattern": "Regex (capture one number from the output)",
+    "metricComparator": "Comparator",
+    "metricTarget": "Target value",
+    "metricUnit": "Unit",
+    "incomplete": "A check is still incomplete."
   },
   "contract": {
     "title": "Contract",
@@ -183,9 +166,6 @@
     "protectedPathsHint": "The goal pauses if these files change.",
     "tokenBudget": "Token budget",
     "tokenBudgetHint": "Pauses when used up; empty = unlimited.",
-    "failLimit": "Consecutive failure limit",
-    "failLimitHint": "Pauses after this many failures in a row; empty = not judged.",
-    "stopWhen": "Stop conditions the employee judges",
     "limitSsh": "Limit SSH hosts",
     "sshHosts": "SSH host list",
     "sshHostPlaceholder": "Type a host and press Enter",
@@ -194,18 +174,13 @@
     "addItem": "Add",
     "addItemPlaceholder": "Type and press Enter",
     "removeItem": "Remove {{name}}",
-    "mergeApproval": "Merges need my approval",
-    "mergeApprovalLocked": "With \"I confirm the plan\", merges always need your approval.",
     "enforced": "Enforced by the platform",
     "reminder": "Reminder only",
-    "stopPlatform": "Stop conditions judged by the platform",
-    "stopSelf": "Stop conditions reported by the employee",
+    "stopPlatform": "The platform pauses when",
     "stop": {
       "budget": "Budget used up",
-      "failures": "{{n}} consecutive failures",
       "deadline": "Past the due date {{date}}",
-      "protected": "Protected files changed",
-      "stalled": "Key results unchanged for {{n}} reviews"
+      "protected": "Protected files changed"
     },
     "unlimited": "Unlimited",
     "none": "Not set",
@@ -217,16 +192,14 @@
       "description": "Description",
       "due_date": "Due date",
       "checks": "Checks",
-      "key_results": "Key results",
       "scope": "Scope",
       "scope_project_ids": "Projects involved",
       "constraints": "Constraints",
       "protected_paths": "Protected files",
       "token_budget": "Token budget",
-      "fail_limit": "Failure limit",
-      "stop_when": "Employee stop conditions",
       "ssh_hosts": "SSH host list",
-      "require_merge_approval": "Merge approval"
+      "merge_policy": "Merge policy",
+      "auto_achieve": "Auto achieve"
     },
     "protection": {
       "title": "Merge protection",
@@ -255,7 +228,12 @@
     "resume": "Continue",
     "resumeNote": "Anything to tell the employee (optional)",
     "reply": "Reply",
-    "replyPlaceholder": "Answer the question; the goal continues automatically"
+    "replyPlaceholder": "Answer the question; the goal continues automatically",
+    "summary": "Where it stands",
+    "tried": "What was tried",
+    "options": "Ways forward",
+    "recommendation": "Recommendation",
+    "partial": "What can be delivered now"
   },
   "merge": {
     "title": "Merge requests",
@@ -313,7 +291,8 @@
     "consults": "Second opinions",
     "default": "Default: {{value}}",
     "answer": "Answer",
-    "answered": "Answered: {{value}}"
+    "answered": "Answered: {{value}}",
+    "detail": "Details"
   },
   "milestone": {
     "todo": "To do",
@@ -332,10 +311,19 @@
     "seq": "Iteration {{n}}",
     "progress": "Progress",
     "noProgress": "No progress",
-    "abandoned": "Did not run (environment problem)"
+    "abandoned": "Did not run (environment problem)",
+    "role": {
+      "work": "Work",
+      "draft": "Draft verifier",
+      "consult": "Second opinion",
+      "escalate": "Escalated"
+    },
+    "more": "Show all",
+    "less": "Show less"
   },
   "usage": {
     "burn": "{{tokens}} tokens in the last 24 hours",
-    "exhaust": "At this rate, used up {{time}}"
+    "exhaust": "At this rate, used up {{time}}",
+    "budget": "Used {{used}} / limit {{limit}}"
   }
 }

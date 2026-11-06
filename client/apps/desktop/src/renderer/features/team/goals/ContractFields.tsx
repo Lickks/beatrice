@@ -1,6 +1,6 @@
 /**
  * 委托单的可编辑字段（新建目标的折叠区和「改委托单」弹窗共用）：范围、约束、不许改的文件、额度上限、
- * 连续失败上限、员工自报停止条件、SSH 主机名单。
+ * 合并方式、判据全过自动达成、SSH 主机名单。
  */
 import { Plus, X } from 'lucide-react';
 import { useState } from 'react';
@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 
 import { Input, Textarea } from '@/components/ui/input';
+import { SelectField } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 
 import { teamApi } from '../api';
@@ -94,11 +95,14 @@ export function ContractFields({
   draft,
   onChange,
   ownerEmployeeId,
+  showBudget = true,
 }: {
   draft: ContractDraft;
   onChange: (patch: Partial<ContractDraft>) => void;
   /** 负责人是数字员工时，SSH 主机名单从它的 SSH 主机里选 */
   ownerEmployeeId: string;
+  /** 新建弹窗把额度放在常显区，折叠区里不再重复 */
+  showBudget?: boolean;
 }) {
   const { t } = useTranslation('teamGoals');
   const catalog = useIssueCatalog();
@@ -147,17 +151,29 @@ export function ContractFields({
         placeholder="ci/coverage.sh、tests/fixtures/"
         hint={t('contract.protectedPathsHint')}
       />
-      <div className="grid grid-cols-2 gap-3">
+      {showBudget && (
         <Field label={t('contract.tokenBudget')} hint={t('contract.tokenBudgetHint')}>
           <Input value={draft.tokenBudget} onChange={(v) => onChange({ tokenBudget: v })} size="sm" type="number" min={1} ariaLabel={t('contract.tokenBudget')} placeholder="1000000" />
         </Field>
-        <Field label={t('contract.failLimit')} hint={t('contract.failLimitHint')}>
-          <Input value={draft.failLimit} onChange={(v) => onChange({ failLimit: v })} size="sm" type="number" min={1} ariaLabel={t('contract.failLimit')} />
+      )}
+      <div className="mb-3 grid gap-3 sm:grid-cols-2">
+        <Field label={t('field.mergePolicy')}>
+          <SelectField
+            ariaLabel={t('field.mergePolicy')}
+            className="w-full"
+            value={draft.mergePolicy}
+            onValueChange={(v) => onChange({ mergePolicy: v as ContractDraft['mergePolicy'] })}
+            options={[
+              { value: 'gate', label: t('mergePolicy.gate') },
+              { value: 'approve', label: t('mergePolicy.approve') },
+            ]}
+          />
         </Field>
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <span className="text-sm">{t('field.autoAchieve')}</span>
+          <Switch checked={draft.autoAchieve} onCheckedChange={(v) => onChange({ autoAchieve: v })} aria-label={t('field.autoAchieve')} />
+        </div>
       </div>
-      <Field label={t('contract.stopWhen')}>
-        <Textarea value={draft.stopWhen} onChange={(v) => onChange({ stopWhen: v })} rows={2} aria-label={t('contract.stopWhen')} />
-      </Field>
       <div className="mb-3">
         <div className="flex items-center justify-between gap-3">
           <span className="text-sm">{t('contract.limitSsh')}</span>

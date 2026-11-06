@@ -1,20 +1,20 @@
 /**
- * 「完成条件」区：关键结果（children）在前，下面是检查清单。命令型检查由平台在项目里跑，人工型等人确认；
- * 头部有「立即复核」，管理者可加 / 改 / 删检查。
+ * 「判据」区：命令型判据由平台在项目里跑，人工型等人确认；有指标时显示当前值 → 目标值和走势小图，
+ * 依赖的不许改文件也列在这里。头部有「立即复核」，管理者可加 / 改 / 删判据；没有判据时提示负责人起草。
  */
 import { CheckCircle2, ChevronDown, ChevronRight, Loader2, Pencil, Plus, X } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
-import { cn } from '@/lib/utils';
 
 import { ProjectDialog } from '../projects/controls';
+import { Sparkline } from './GoalBits';
 import { CheckDraftRow } from './CheckDraftRow';
 import { goalApi } from './goalApi';
 import { useGoalRunner } from './GoalActionBits';
-import { checkDraftValid, checkInputOf, emptyCheck, type CheckDraft, type CheckState, type GoalCheck, type GoalDetail } from './model';
+import { checkDraftValid, checkInputOf, COMPARATOR_SIGN, emptyCheck, fmtValue, type CheckDraft, type CheckState, type GoalCheck, type GoalDetail, metricSeries, verifierProgress } from './model';
 
 const fmtTime = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '—');
 
@@ -35,6 +35,11 @@ const draftOf = (c: GoalCheck): CheckDraft => ({
   command: c.command,
   projectId: c.project_id ?? '',
   timeout: c.timeout_seconds == null ? '' : String(c.timeout_seconds),
+  metricPattern: c.metric?.pattern ?? '',
+  metricComparator: c.metric?.comparator ?? 'gte',
+  metricTarget: c.metric == null ? '' : String(c.metric.target),
+  metricUnit: c.metric?.unit ?? '',
+  protects: c.protects,
 });
 
 function CheckDialog({ check, goalId, spaceId, open, onOpenChange }: { check: GoalCheck | null; goalId: string; spaceId: string; open: boolean; onOpenChange: (o: boolean) => void }) {
@@ -88,6 +93,7 @@ function CheckRow({ check, spaceId, canManage, onEdit }: { check: GoalCheck; spa
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 text-sm">
             <span className="font-medium">{check.name}</span>
+            <span className="text-xs text-[var(--text-secondary)]">{t(manual ? 'check.kindManual' : 'check.kindCommand')}</span>
             <span className="text-xs" style={{ color: STATE_COLOR[check.state] }}>
               {t(`check.state.${stateKey}`)}
             </span>
@@ -102,6 +108,21 @@ function CheckRow({ check, spaceId, canManage, onEdit }: { check: GoalCheck; spa
               {check.checked_at && <span>{fmtTime(check.checked_at)}</span>}
               {check.ref && <span className="font-mono">{check.ref.slice(0, 8)}</span>}
             </div>
+          )}
+          {!manual && check.metric && (
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <span className="text-sm tabular-nums" data-testid="check-metric-value">
+                {check.metric_value === null ? '—' : fmtValue(check.metric_value, check.metric.unit)}
+                {' → '}
+                {COMPARATOR_SIGN[check.metric.comparator]} {fmtValue(check.metric.target, check.metric.unit)}
+              </span>
+              <Sparkline values={metricSeries(check)} target={check.metric.target} met={check.state === 'passed'} />
+            </div>
+          )}
+          {!manual && check.protects.length > 0 && (
+            <p className="mt-1 text-xs text-[var(--text-secondary)]">
+              {t('verifier.protects')}：<span className="font-mono">{check.protects.join('、')}</span>
+            </p>
           )}
           {!manual && check.output && (
             <>
@@ -139,17 +160,23 @@ function CheckRow({ check, spaceId, canManage, onEdit }: { check: GoalCheck; spa
   );
 }
 
-export function DoneConditions({ goal, spaceId, canManage, canRunChecks, children }: { goal: GoalDetail; spaceId: string; canManage: boolean; canRunChecks: boolean; children: ReactNode }) {
+export function DoneConditions({ goal, spaceId, canManage, canRunChecks }: { goal: GoalDetail; spaceId: string; canManage: boolean; canRunChecks: boolean }) {
   const { t } = useTranslation('teamGoals');
   const { busy, error, run } = useGoalRunner(spaceId);
   const [editing, setEditing] = useState<GoalCheck | 'new' | null>(null);
-  const { met, total } = goal.done_progress;
+  const { met, total } = verifierProgress(goal);
   return (
-    <section aria-label={t('detail.doneConditions')} className="mt-6">
+    <section aria-label={t('verifier.title')} className="mt-6">
       <header className="mb-2 flex items-center gap-2">
-        <h2 className="text-sm font-medium">{t('detail.doneConditions')}</h2>
-        <span className="text-xs text-[var(--text-tertiary)]">{t('detail.doneMet', { met, total })}</span>
+        <h2 className="text-sm font-medium">{t('verifier.title')}</h2>
+        <span className="text-xs text-[var(--text-tertiary)]">{t('verifier.progress', { met, total })}</span>
         <span className="flex-1" />
+        {canManage && (
+          <Button variant="secondary" tone="quiet" size="xxs" compact onClick={() => setEditing('new')}>
+            <Plus size={12} aria-hidden />
+            {t('create.addCheck')}
+          </Button>
+        )}
         {canRunChecks && goal.checks.length > 0 && (
           <Button variant="secondary" tone="quiet" size="xxs" compact disabled={busy || goal.checks_running} onClick={() => void run(() => goalApi.runChecks(goal.id))}>
             {goal.checks_running ? t('check.running') : t('check.runNow')}
@@ -157,28 +184,15 @@ export function DoneConditions({ goal, spaceId, canManage, canRunChecks, childre
         )}
       </header>
       {error && <p className="mb-2 text-sm text-[var(--error-fg)]">{error}</p>}
-      {children}
-      <div className={cn('mt-3', goal.checks.length === 0 && !canManage && 'hidden')}>
-        <div className="mb-1 flex items-center gap-2">
-          <h3 className="text-xs font-medium text-[var(--text-secondary)]">{t('detail.checks')}</h3>
-          <span className="flex-1" />
-          {canManage && (
-            <Button variant="secondary" tone="quiet" size="xxs" compact onClick={() => setEditing('new')}>
-              <Plus size={12} aria-hidden />
-              {t('create.addCheck')}
-            </Button>
-          )}
-        </div>
-        {goal.checks.length > 0 ? (
-          <ul className="divide-y divide-[var(--border-default)] overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]" aria-label={t('detail.checks')}>
-            {goal.checks.map((c) => (
-              <CheckRow key={c.id} check={c} spaceId={spaceId} canManage={canManage} onEdit={setEditing} />
-            ))}
-          </ul>
-        ) : (
-          <p className="text-sm text-[var(--text-secondary)]">{t('check.none')}</p>
-        )}
-      </div>
+      {goal.checks.length > 0 ? (
+        <ul className="divide-y divide-[var(--border-default)] overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]" aria-label={t('verifier.title')}>
+          {goal.checks.map((c) => (
+            <CheckRow key={c.id} check={c} spaceId={spaceId} canManage={canManage} onEdit={setEditing} />
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-[var(--text-secondary)]">{t('verifier.empty')}</p>
+      )}
       {editing && (
         <CheckDialog key={editing === 'new' ? 'new' : editing.id} check={editing === 'new' ? null : editing} goalId={goal.id} spaceId={spaceId} open onOpenChange={(o) => !o && setEditing(null)} />
       )}

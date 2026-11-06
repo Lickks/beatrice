@@ -1,11 +1,11 @@
 /**
- * 目标详情：顶栏「目标」（点回列表）+ 按状态和身份出现的操作（确认计划 / 确认达成 / 退回 / 取消 / 解除停滞）+「属性」开关。
- * 主栏：暂停横幅（原因、继续、回答员工提问）→ 停滞警示 → 标题与描述 → 规划中时负责人起草的计划和「确认计划」→
- * 完成条件（关键结果卡片 + 检查清单）→ 委托单（范围、约束、停止条件、版本）→ 合并请求 → 任务树 → 子目标 → 进展时间线和留言框。
- * 右栏：属性（状态、负责人、提出人、截止、上级目标、复盘、停滞阈值、自主程度）和已花额度。
- * 收到 `goal:*`、`goal_update:created`、`goal_kr:changed`、`goal_check:updated`、`issue:*` 或 reset 重取；本目标被删回列表。
+ * 目标详情：顶栏「目标」（点回列表）+ 按状态和身份出现的操作（确认判据 / 确认达成 / 退回 / 取消）+「属性」开关。
+ * 主栏：暂停横幅 → 标题、状态与判据进度 → 现在在干什么 / 在等什么 → 描述 → 判据 → 工作账本（里程碑、尝试、已知事实、
+ * 待定决策、第二意见）→ 迭代 → 委托单 → 合并请求 → 任务树 → 子目标 → 时间线和留言框。
+ * 右栏：属性（状态、负责人、提出人、截止、上级目标、换路阶梯、合并方式、自动达成、顾问）和用量。
+ * 收到 `goal:*`、`goal_update:created`、`goal_ledger:*`、`goal_iteration:*`、`goal_check:updated`、`issue:*` 或 reset 重取；本目标被删回列表。
  */
-import { AlertTriangle, CheckCircle2, ChevronRight, Target } from 'lucide-react';
+import { ChevronDown, ChevronRight, Clock, Target } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -14,7 +14,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
-import { Textarea } from '@/components/ui/input';
+import { Input, Textarea } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 
@@ -27,27 +27,25 @@ import { TeamPage } from '../components/TeamPage';
 import { ContractCard, useContractFieldList } from '../goals/ContractCard';
 import { CreateGoalDialog } from '../goals/CreateGoalDialog';
 import { DoneConditions } from '../goals/DoneConditions';
-import { GoalStalledTag, GoalStatusIcon, Sparkline } from '../goals/GoalBits';
-import { useGoalErrorText } from '../goals/GoalActionBits';
+import { goalApi } from '../goals/goalApi';
+import { GoalPausedTag, GoalStatusIcon } from '../goals/GoalBits';
+import { useGoalErrorText, useGoalRunner } from '../goals/GoalActionBits';
 import { MergeRequests } from '../goals/MergeRequests';
 import { PauseBanner } from '../goals/PauseBanner';
 import {
   buildIssueTree,
-  COMPARATOR_SIGN,
-  fmtValue,
   type GoalDetail,
   type GoalIssue,
-  type GoalKeyResult,
+  type GoalIteration,
   type GoalUpdate,
-  autonomyOf,
   type IssueNode,
-  GOAL_STATUS_LOOK,
+  type LedgerEntry,
+  type MilestoneNode,
   goalActions,
-  goalProgress,
-  krSeries,
-  type KrChange,
+  milestoneTree,
   parseContractUpdate,
   usageTokens,
+  verifierProgress,
 } from '../goals/model';
 import { useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
@@ -83,6 +81,28 @@ function Section({ title, extra, children }: { title: string; extra?: ReactNode;
 }
 
 const fmtTime = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '—');
+
+/** 现在在干什么 / 在等什么：一行说清（时间用 fmtTime，轮次用 iteration / runs）。 */
+function WaitLine({ goal }: { goal: GoalDetail }) {
+  const { t } = useTranslation('teamGoals');
+  const wait = goal.wait;
+  if (!wait) return null;
+  let text: string;
+  if (wait.kind === 'backoff' || wait.kind === 'quota') text = t(`wait.${wait.kind}`, { time: fmtTime(wait.until) });
+  else if (wait.kind === 'iterating') text = t('wait.iterating', { n: wait.iteration });
+  else if (wait.kind === 'work') text = t('wait.work', { n: wait.iteration, runs: wait.runs });
+  else if (wait.kind === 'verifying') text = t('wait.verifying', { n: wait.iteration });
+  else text = t(`wait.${wait.kind}`);
+  return (
+    <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 pl-7 text-xs text-[var(--text-secondary)]" data-testid="goal-wait">
+      <Clock size={13} className="shrink-0" aria-hidden />
+      <span>{text}</span>
+      {goal.ladder_level > 0 && (
+        <span className="rounded-full bg-[var(--surface-hover)] px-1.5 py-0.5 font-medium">{t(`ladder.${goal.ladder_level}`)}</span>
+      )}
+    </p>
+  );
+}
 
 /**
  * 嵌在别处（收件箱）时：`extraActions` 追加到头部右侧；`back` 在面包屑最前放一个返回（窄窗口回到通知列表）。
@@ -123,10 +143,10 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
     if (deleted) navigate(teamPath(spaceId, 'goals'));
   }, [deleted, navigate, spaceId]);
 
-  const act = async (path: string, body?: unknown) => {
+  const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
     try {
-      await teamApi.post(`/team/v1/goals/${goalId}/${path}`, body);
+      await fn();
       setError('');
       await load();
       return true;
@@ -137,6 +157,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
       setBusy(false);
     }
   };
+  const act = (path: string, body?: unknown) => run(() => teamApi.post(`/team/v1/goals/${goalId}/${path}`, body));
 
   const crumb = (
     <TeamBreadcrumb
@@ -162,7 +183,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
   if (!goal) return <TeamPage title={crumb} />;
 
   const can = goalActions(goal, me?.id, catalog.me?.role);
-  const { met, total } = goalProgress(goal);
+  const { met, total } = verifierProgress(goal);
   const cancel = async () => {
     const ok = confirm
       ? await confirm.confirm({
@@ -174,21 +195,12 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
       : true;
     if (ok) await act('cancel');
   };
-  const focusComment = () => {
-    commentRef.current?.scrollIntoView({ block: 'center' });
-    commentRef.current?.querySelector('textarea')?.focus();
-  };
 
   const actions = (
     <>
-      {can.unstall && (
-        <Button variant="secondary" size="sm" compact disabled={busy} onClick={() => void act('unstall')}>
-          {t('action.unstall')}
-        </Button>
-      )}
-      {can.confirmPlan && (
-        <Button variant="cta" size="sm" compact disabled={busy} onClick={() => void act('confirm-plan')}>
-          {t('action.confirmPlan')}
+      {can.confirmVerifier && (
+        <Button variant="cta" size="sm" compact disabled={busy} onClick={() => void run(() => goalApi.confirmVerifier(goal.id))}>
+          {t('action.confirmVerifier')}
         </Button>
       )}
       {can.reopen && (
@@ -214,7 +226,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
         </Popover>
       )}
       {can.achieve && (
-        <Button variant={goal.status === 'in_review' ? 'cta' : 'secondary'} size="sm" compact disabled={busy} onClick={() => void act('achieve')}>
+        <Button variant={goal.status === 'verified' ? 'cta' : 'secondary'} size="sm" compact disabled={busy} onClick={() => void act('achieve')}>
           {t('action.achieve')}
         </Button>
       )}
@@ -259,10 +271,17 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
             </button>
           </PropRow>
         )}
-        <PropRow label={t('field.reviewInterval')}>{t(`interval.${goal.review_interval_seconds ?? 'off'}`, { defaultValue: `${goal.review_interval_seconds}s` })}</PropRow>
-        {goal.review_interval_seconds != null && goal.next_review_at && <PropRow label={t('field.nextReview')}>{fmtTime(goal.next_review_at)}</PropRow>}
-        <PropRow label={t('field.stallThreshold')}>{t('detail.stallCount', { n: goal.unchanged_reviews, threshold: goal.stall_threshold })}</PropRow>
-        <PropRow label={t('field.autonomy')}>{t(`autonomy.${autonomyOf(goal)}`)}</PropRow>
+        <PropRow label={t('field.ladder')}>{t(`ladder.${goal.ladder_level}`)}</PropRow>
+        <PropRow label={t('field.mergePolicy')}>{t(`mergePolicy.${goal.merge_policy}`)}</PropRow>
+        <PropRow label={t('field.autoAchieve')}>{goal.auto_achieve ? t('contract.on') : t('contract.off')}</PropRow>
+        {goal.consultant_id && (
+          <PropRow label={t('field.consultant')}>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <ActorAvatar name={goal.consultant_name} type="employee" id={goal.consultant_id} hoverCard />
+              <span className="truncate">{goal.consultant_name}</span>
+            </span>
+          </PropRow>
+        )}
       </Card>
       <Card title={t('detail.usage')}>
         {usage && (usage.run_count ?? 0) > 0 ? (
@@ -273,6 +292,13 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
         ) : (
           <p className="text-sm text-[var(--text-secondary)]">{t('detail.noUsage')}</p>
         )}
+        {usage?.budget && (
+          <p className="mt-1 text-xs tabular-nums text-[var(--text-secondary)]">
+            {t('usage.budget', { used: fmtTokens(usage.budget.used), limit: fmtTokens(usage.budget.limit) })}
+          </p>
+        )}
+        {usage && (usage.burn_per_day ?? 0) > 0 && <p className="mt-1 text-xs text-[var(--text-secondary)]">{t('usage.burn', { tokens: fmtTokens(usage.burn_per_day ?? 0) })}</p>}
+        {usage?.projected_exhaust_at && <p className="mt-1 text-xs text-[var(--text-secondary)]">{t('usage.exhaust', { time: fmtTime(usage.projected_exhaust_at) })}</p>}
       </Card>
     </div>
   );
@@ -281,25 +307,6 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
     <TeamPage title={crumb} actions={actions} aside={aside}>
       <div className="mx-auto max-w-4xl px-6 pb-10 pt-4">
         <PauseBanner goal={goal} spaceId={spaceId} canResume={can.resume} />
-        {goal.stalled && (
-          <div role="alert" className="mb-4 rounded-xl border border-[var(--error-fg)]/30 bg-[var(--error-bg)] px-4 py-3" data-testid="goal-stalled-banner">
-            <div className="flex items-center gap-2 text-sm font-medium text-[var(--error-fg)]">
-              <AlertTriangle size={15} aria-hidden />
-              {t('stalled.title', { n: goal.unchanged_reviews || goal.stall_threshold })}
-            </div>
-            <p className="mt-1 text-13 text-[var(--text-primary)]">{t('stalled.body')}</p>
-            <div className="mt-2 flex gap-2">
-              <Button variant="secondary" size="xs" onClick={focusComment}>
-                {t('stalled.comment')}
-              </Button>
-              {can.unstall && (
-                <Button variant="primary" size="xs" disabled={busy} onClick={() => void act('unstall')}>
-                  {t('action.unstall')}
-                </Button>
-              )}
-            </div>
-          </div>
-        )}
         {error && <p className="mb-2 text-sm text-[var(--error-fg)]">{error}</p>}
 
         <div className="flex items-start gap-2">
@@ -312,40 +319,21 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
             {t(`status.${goal.status}`)}
           </span>
           <span>·</span>
-          <span>{t('detail.doneMet', { met, total })}</span>
-          {goal.stalled && <GoalStalledTag />}
+          <span>{t('verifier.progress', { met, total })}</span>
+          {goal.paused && <GoalPausedTag />}
         </div>
+        <WaitLine goal={goal} />
         {goal.description && (
           <div className="mt-3 pl-7 text-sm">
             <MarkdownRenderer content={goal.description} workingDir="" />
           </div>
         )}
 
-        {goal.status === 'planning' && (
-          <Card className="mt-4 border-[var(--accent-cta-bg)]" title={t('plan.title')}>
-            {goal.plan ? (
-              <div className="text-sm" data-testid="goal-plan">
-                <MarkdownRenderer content={goal.plan} workingDir="" />
-              </div>
-            ) : (
-              <p className="text-sm text-[var(--text-secondary)]">{t('plan.drafting', { name: goal.owner_name })}</p>
-            )}
-            <div className="mt-3 flex items-center gap-3">
-              {can.confirmPlan && (
-                <Button variant="cta" size="sm" compact disabled={busy} onClick={() => void act('confirm-plan')}>
-                  {t('action.confirmPlan')}
-                </Button>
-              )}
-              {!can.confirmPlan && <span className="text-xs text-[var(--text-secondary)]">{t('plan.waitProposer', { name: goal.proposer_name })}</span>}
-            </div>
-          </Card>
-        )}
+        <DoneConditions goal={goal} spaceId={spaceId} canManage={can.manage} canRunChecks={can.runChecks} />
 
-        <DoneConditions goal={goal} spaceId={spaceId} canManage={can.manage} canRunChecks={can.runChecks}>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {goal.key_results.map((kr) => <KrCard key={kr.id} kr={kr} />)}
-          </div>
-        </DoneConditions>
+        <LedgerSection goal={goal} spaceId={spaceId} canAnswer={can.answer} />
+
+        <Iterations items={goal.iterations} />
 
         <ContractCard goal={goal} spaceId={spaceId} canManage={can.manage} usedTokens={tokens} />
 
@@ -380,7 +368,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
           {goal.sub_goals.length ? (
             <ul className="space-y-1">
               {goal.sub_goals.map((g) => {
-                const p = goalProgress(g);
+                const p = verifierProgress(g);
                 return (
                   <li key={g.id}>
                     <button
@@ -390,7 +378,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
                     >
                       <GoalStatusIcon status={g.status} />
                       <span className="min-w-0 flex-1 truncate">{g.title}</span>
-                      {g.stalled && <GoalStalledTag />}
+                      {g.paused && <GoalPausedTag />}
                       <span className="shrink-0 text-xs text-[var(--text-secondary)]">{g.owner_name}</span>
                       <span className="shrink-0 text-xs tabular-nums text-[var(--text-tertiary)]">
                         {p.met}/{p.total}
@@ -444,33 +432,180 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
   );
 }
 
-function KrCard({ kr }: { kr: GoalKeyResult }) {
+function LedgerGroup({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="mb-3 last:mb-0">
+      <h3 className="mb-1 text-xs font-medium text-[var(--text-secondary)]">{title}</h3>
+      <ul className="divide-y divide-[var(--border-default)] overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
+        {children}
+      </ul>
+    </div>
+  );
+}
+
+function MilestoneRows({ nodes, depth = 0 }: { nodes: MilestoneNode[]; depth?: number }) {
   const { t } = useTranslation('teamGoals');
   return (
-    <Card className="flex flex-col gap-1.5">
-      <div className="flex items-start gap-2" data-kr-id={kr.id}>
-        <span className="min-w-0 flex-1 text-sm font-medium" title={kr.name}>
-          {kr.name}
-        </span>
-        {kr.met ? (
-          <span className="flex shrink-0 items-center gap-1 text-xs" style={{ color: 'var(--msg-link)' }}>
-            <CheckCircle2 size={13} aria-hidden />
-            {t('kr.met')}
-          </span>
-        ) : (
-          <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{t('kr.notMet')}</span>
-        )}
-      </div>
-      <div className="flex items-end justify-between gap-2">
-        <div>
-          <div className="text-lg font-semibold tabular-nums">{fmtValue(kr.current_value, kr.unit)}</div>
-          <div className="text-xs text-[var(--text-secondary)]">
-            {t('kr.target')} {COMPARATOR_SIGN[kr.comparator]} {fmtValue(kr.target_value, kr.unit)}
+    <>
+      {nodes.map((node) => (
+        <li key={node.entry.id}>
+          <div className="flex items-center gap-2 py-1.5 pr-3" style={{ paddingLeft: 12 + depth * 18 }}>
+            <span className="shrink-0 rounded-full bg-[var(--surface-hover)] px-1.5 py-0.5 text-xs text-[var(--text-secondary)]">
+              {t(`milestone.${node.entry.status}`)}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-sm">{node.entry.title}</span>
           </div>
-        </div>
-        <Sparkline values={krSeries(kr)} target={kr.target_value} met={kr.met} />
+          {node.entry.detail && <p className="whitespace-pre-wrap break-words pb-1.5 pr-3 text-xs text-[var(--text-secondary)]" style={{ paddingLeft: 32 + depth * 18 }}>{node.entry.detail}</p>}
+          {node.children.length > 0 && (
+            <ul className="divide-y divide-[var(--border-default)]">
+              <MilestoneRows nodes={node.children} depth={depth + 1} />
+            </ul>
+          )}
+        </li>
+      ))}
+    </>
+  );
+}
+
+function AttemptRow({ entry }: { entry: LedgerEntry }) {
+  const { t } = useTranslation('teamGoals');
+  const [open, setOpen] = useState(false);
+  return (
+    <li className="px-3 py-2">
+      <div className="flex flex-wrap items-center gap-x-2 text-sm">
+        <span className="shrink-0 rounded-full bg-[var(--surface-hover)] px-1.5 py-0.5 text-xs text-[var(--text-secondary)]">
+          {t(`attempt.${entry.status}`)}
+        </span>
+        <span className="min-w-0 flex-1 font-medium">{entry.title}</span>
       </div>
-    </Card>
+      {entry.detail && (
+        <>
+          <button type="button" className="mt-1 flex items-center gap-0.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+            {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+            {t('ledger.detail')}
+          </button>
+          {open && <p className="mt-1 whitespace-pre-wrap break-words text-xs text-[var(--text-secondary)]">{entry.detail}</p>}
+        </>
+      )}
+    </li>
+  );
+}
+
+function DecisionRow({ entry, canAnswer, onAnswer }: { entry: LedgerEntry; canAnswer: boolean; onAnswer: (id: string, text: string) => Promise<boolean> }) {
+  const { t } = useTranslation('teamGoals');
+  const [text, setText] = useState('');
+  const answered = !!entry.answered_at;
+  return (
+    <li className="px-3 py-2">
+      <p className="text-sm font-medium">{entry.title}</p>
+      {entry.detail && <p className="mt-0.5 whitespace-pre-wrap break-words text-xs text-[var(--text-secondary)]">{entry.detail}</p>}
+      {entry.options.length > 0 && (
+        <ul className="mt-1 list-disc pl-5 text-xs text-[var(--text-secondary)]">
+          {entry.options.map((o) => (
+            <li key={o}>{o}</li>
+          ))}
+        </ul>
+      )}
+      {entry.default && <p className="mt-1 text-xs text-[var(--text-tertiary)]">{t('ledger.default', { value: entry.default })}</p>}
+      {answered ? (
+        <p className="mt-1 text-xs text-[var(--text-secondary)]">{t('ledger.answered', { value: entry.answer })}</p>
+      ) : entry.status === 'open' && canAnswer ? (
+        <div className="mt-1.5 flex items-center gap-2">
+          <Input value={text} onChange={setText} size="sm" className="min-w-0 flex-1" ariaLabel={t('ledger.answer')} placeholder={t('ledger.answer')} />
+          <Button variant="primary" size="xs" disabled={!text.trim()} onClick={() => void onAnswer(entry.id, text.trim()).then((ok) => ok && setText(''))}>
+            {t('ledger.answer')}
+          </Button>
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+function LedgerSection({ goal, spaceId, canAnswer }: { goal: GoalDetail; spaceId: string; canAnswer: boolean }) {
+  const { t } = useTranslation('teamGoals');
+  const { error, run } = useGoalRunner(spaceId);
+  const l = goal.ledger;
+  const empty = !l.milestones.length && !l.attempts.length && !l.facts.length && !l.decisions.length && !l.consults.length;
+  if (empty) return null;
+  const latest = l.consults[0];
+  return (
+    <Section title={t('ledger.title')}>
+      {error && <p className="mb-2 text-sm text-[var(--error-fg)]">{error}</p>}
+      {l.milestones.length > 0 && (
+        <LedgerGroup title={t('ledger.milestones')}>
+          <MilestoneRows nodes={milestoneTree(l.milestones)} />
+        </LedgerGroup>
+      )}
+      {l.attempts.length > 0 && (
+        <LedgerGroup title={t('ledger.attempts')}>
+          {l.attempts.map((entry) => <AttemptRow key={entry.id} entry={entry} />)}
+        </LedgerGroup>
+      )}
+      {l.facts.length > 0 && (
+        <LedgerGroup title={t('ledger.facts')}>
+          {l.facts.map((entry) => (
+            <li key={entry.id} className="px-3 py-2">
+              <p className="text-sm font-medium">{entry.title}</p>
+              {entry.detail && <p className="mt-0.5 whitespace-pre-wrap break-words text-xs text-[var(--text-secondary)]">{entry.detail}</p>}
+            </li>
+          ))}
+        </LedgerGroup>
+      )}
+      {l.decisions.length > 0 && (
+        <LedgerGroup title={t('ledger.decisions')}>
+          {l.decisions.map((entry) => (
+            <DecisionRow key={entry.id} entry={entry} canAnswer={canAnswer} onAnswer={(id, text) => run(() => goalApi.answer(id, text))} />
+          ))}
+        </LedgerGroup>
+      )}
+      {latest && (
+        <LedgerGroup title={t('ledger.consults')}>
+          <li className="px-3 py-2">
+            <p className="text-sm font-medium">{latest.title}</p>
+            {latest.detail && <p className="mt-0.5 whitespace-pre-wrap break-words text-xs text-[var(--text-secondary)]">{latest.detail}</p>}
+          </li>
+        </LedgerGroup>
+      )}
+    </Section>
+  );
+}
+
+function IterationRow({ iteration: it }: { iteration: GoalIteration }) {
+  const { t } = useTranslation('teamGoals');
+  return (
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 text-xs">
+      <span className="text-sm font-medium">{t('iteration.seq', { n: it.seq })}</span>
+      <span className="text-[var(--text-secondary)]">{t(`iteration.role.${it.role}`)}</span>
+      <span className="tabular-nums text-[var(--text-secondary)]">{it.passed ?? '—'} / {it.total ?? '—'}</span>
+      {it.phase === 'abandoned' ? (
+        <span className="text-[var(--error-fg)]">{t('iteration.abandoned')}</span>
+      ) : it.progress === true ? (
+        <span className="text-[var(--diff-add-fg)]">{t('iteration.progress')}</span>
+      ) : it.progress === false ? (
+        <span className="text-[var(--text-tertiary)]">{t('iteration.noProgress')}</span>
+      ) : null}
+      <span className="tabular-nums text-[var(--text-tertiary)]">{fmtTokens(it.tokens)}</span>
+      <span className="text-[var(--text-tertiary)]">{fmtTime(it.started_at)}</span>
+    </li>
+  );
+}
+
+function Iterations({ items }: { items: GoalIteration[] }) {
+  const { t } = useTranslation('teamGoals');
+  const [all, setAll] = useState(false);
+  if (!items.length) return null;
+  const shown = all ? items : items.slice(0, 5);
+  return (
+    <Section title={t('iteration.title')}>
+      <ul className="divide-y divide-[var(--border-default)] overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]" aria-label={t('iteration.title')}>
+        {shown.map((it) => <IterationRow key={it.id} iteration={it} />)}
+      </ul>
+      {items.length > 5 && (
+        <Button variant="secondary" tone="quiet" size="xxs" compact className="mt-1.5" onClick={() => setAll((v) => !v)}>
+          {all ? t('iteration.less') : t('iteration.more')}
+        </Button>
+      )}
+    </Section>
   );
 }
 
@@ -518,34 +653,6 @@ function IssueTreeRow({ node, depth, onOpen }: { node: IssueNode; depth: number;
   );
 }
 
-function KrChanges({ changes }: { changes: KrChange[] }) {
-  const { t } = useTranslation('teamGoals');
-  if (!changes.length) return <p className="text-xs text-[var(--text-secondary)]">{t('timeline.noKrChange')}</p>;
-  return (
-    <ul className="space-y-0.5 text-13">
-      {changes.map((c, idx) => (
-        <li key={idx} className="flex flex-wrap items-center gap-x-2">
-          <span className="font-medium">{c.name}</span>
-          <span className="tabular-nums">
-            {c.prev_value} → {c.value}
-          </span>
-          {(c.evidence ?? []).map((ev, j) =>
-            ev.type === 'ci' ? (
-              <a key={j} href={ev.url} target="_blank" rel="noreferrer" className="text-xs text-[var(--accent-cta-bg)] hover:underline">
-                {t('evidence.ci')}
-              </a>
-            ) : (
-              <span key={j} className="text-xs text-[var(--text-secondary)]">
-                {t(`evidence.${ev.type}`)}
-              </span>
-            ),
-          )}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 function UpdateItem({ update: u }: { update: GoalUpdate }) {
   const { t } = useTranslation('teamGoals');
   const catalog = useIssueCatalog();
@@ -565,65 +672,17 @@ function UpdateItem({ update: u }: { update: GoalUpdate }) {
       </li>
     );
   }
-  const head = (label: string) => (
-    <div className="mb-1.5 flex items-center gap-2 text-sm">
-      <ActorAvatar name={author} type={u.author_type} id={u.author_id} hoverCard />
-      <span className="font-medium">{author}</span>
-      <span className="text-xs text-[var(--text-secondary)]">{label}</span>
-      <span className="flex-1" />
-      {when}
-    </div>
-  );
-  if (u.kind === 'comment') {
-    return (
-      <li data-update-kind="comment">
-        {head(t('timeline.commented'))}
-        <div className="pl-6 text-sm">
-          <MarkdownRenderer content={u.content} workingDir="" />
-        </div>
-      </li>
-    );
-  }
-  // ponytail: 契约没写视图字段名，按 decisions / kr_changes 取，服务端用了 *_json 也认
-  const raw = u as GoalUpdate & { decisions_json?: string[]; kr_changes_json?: KrChange[] };
-  const decisions = raw.decisions ?? raw.decisions_json ?? [];
-  const changes = raw.kr_changes ?? raw.kr_changes_json ?? [];
-  const block = (title: string, text: string) =>
-    text ? (
-      <div>
-        <div className="text-xs font-medium text-[var(--text-secondary)]">{title}</div>
-        <div className="text-sm">
-          <MarkdownRenderer content={text} workingDir="" />
-        </div>
-      </div>
-    ) : null;
   return (
-    <li data-update-kind="report">
-      {head(t('timeline.reported'))}
-      <div className="ml-6 space-y-2 rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] p-3">
-        {u.content && (
-          <div className="text-sm">
-            <MarkdownRenderer content={u.content} workingDir="" />
-          </div>
-        )}
-        <div>
-          <div className="text-xs font-medium text-[var(--text-secondary)]">{t('timeline.krChanges')}</div>
-          <KrChanges changes={changes} />
-        </div>
-        {block(t('timeline.achievements'), u.achievements)}
-        {block(t('timeline.nextSteps'), u.next_steps)}
-        {block(t('timeline.risks'), u.risks)}
-        {block(t('timeline.abandoned'), u.abandoned ?? '')}
-        {decisions.length > 0 && (
-          <div className="rounded-lg bg-[var(--warning-bg-soft)] px-3 py-2">
-            <div className="text-xs font-medium text-[var(--warning-fg)]">{t('timeline.decisions')}</div>
-            <ul className="list-disc pl-4 text-sm">
-              {decisions.map((d, i) => (
-                <li key={i}>{d}</li>
-              ))}
-            </ul>
-          </div>
-        )}
+    <li data-update-kind="comment">
+      <div className="mb-1.5 flex items-center gap-2 text-sm">
+        <ActorAvatar name={author} type={u.author_type} id={u.author_id} hoverCard />
+        <span className="font-medium">{author}</span>
+        <span className="text-xs text-[var(--text-secondary)]">{t('timeline.commented')}</span>
+        <span className="flex-1" />
+        {when}
+      </div>
+      <div className="pl-6 text-sm">
+        <MarkdownRenderer content={u.content} workingDir="" />
       </div>
     </li>
   );

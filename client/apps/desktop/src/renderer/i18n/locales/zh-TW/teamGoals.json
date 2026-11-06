@@ -17,7 +17,6 @@
   "field": {
     "title": "標題",
     "description": "描述",
-    "keyResults": "關鍵結果",
     "owner": "負責人",
     "ownerNone": "選擇數位員工或小隊",
     "employees": "數位員工",
@@ -27,7 +26,6 @@
     "parentNone": "無",
     "goal": "所屬目標",
     "subGoal": "子目標",
-    "krProgressHint": "達標的關鍵結果 / 全部",
     "status": "狀態",
     "proposer": "提出人",
     "ladder": "換路階梯",
@@ -38,17 +36,10 @@
   "create": {
     "title": "新增目標",
     "titlePlaceholder": "如：模組 A 驗證簽核",
-    "addKr": "新增關鍵結果",
-    "krRow": "關鍵結果 {{n}}",
-    "krNamePlaceholder": "如：功能覆蓋率",
-    "removeKr": "刪除關鍵結果",
-    "stallHint": "連續這麼多次複盤關鍵結果都沒變，就停下來等你。",
     "resultLabel": "要達成的結果",
     "moreFields": "其餘幾欄（可不填）",
     "addCheck": "新增檢查",
-    "removeCheck": "刪除檢查",
-    "doneRequired": "這個檔位至少要寫一條完成條件（關鍵結果或檢查）。",
-    "doneHintRequired": "至少要有一條。"
+    "removeCheck": "刪除檢查"
   },
   "action": {
     "cancel": "取消",
@@ -68,18 +59,14 @@
     "notFound": "目標不存在或已刪除。",
     "properties": "屬性",
     "openParent": "開啟上級目標",
-    "stallCount": "{{n}} / {{threshold}} 次沒變",
-    "usage": "已花額度",
+    "usage": "用量",
     "usageSummary": "{{runs}} 次執行 · {{tokens}} tokens",
     "noUsage": "還沒有花費",
     "issues": "任務",
     "noIssues": "還沒有任務。",
     "subGoals": "子目標",
     "addSubGoal": "新增子目標",
-    "noSubGoals": "沒有子目標",
-    "doneConditions": "完成條件",
-    "checks": "檢查",
-    "doneMet": "完成條件達成 {{met}}/{{total}}"
+    "noSubGoals": "沒有子目標"
   },
   "tree": {
     "createdBy": "{{name}} 建",
@@ -92,15 +79,7 @@
     "commentPlaceholder": "調方向、回覆待拍板的事…",
     "send": "留言",
     "system": "系統",
-    "commented": "留言",
-    "reported": "進展匯報",
-    "noKrChange": "這一輪關鍵結果沒有變化。",
-    "krChanges": "關鍵結果變化",
-    "achievements": "本輪成果",
-    "nextSteps": "下一步",
-    "risks": "風險",
-    "decisions": "待拍板",
-    "abandoned": "試過、放棄"
+    "commented": "留言"
   },
   "event": {
     "achieved": "已確認達成",
@@ -131,7 +110,7 @@
     "title": "目標"
   },
   "error": {
-    "doneRequired": "還沒有任何完成條件，先新增關鍵結果或檢查。"
+    "verifierRequired": "還沒有判據，先新增一條檢查。"
   },
   "check": {
     "row": "檢查",
@@ -163,9 +142,13 @@
     "editTitle": "編輯檢查",
     "addTitle": "新增檢查",
     "save": "儲存",
-    "none": "還沒有檢查。",
     "runNow": "立即複核",
-    "running": "複核中…"
+    "running": "複核中…",
+    "metricPattern": "正則（從輸出裡取一個數）",
+    "metricComparator": "比較符",
+    "metricTarget": "目標值",
+    "metricUnit": "單位",
+    "incomplete": "有判據還沒填完。"
   },
   "contract": {
     "title": "委託單",
@@ -183,9 +166,6 @@
     "protectedPathsHint": "改到這些檔案時暫停。",
     "tokenBudget": "額度上限（tokens）",
     "tokenBudgetHint": "用完就暫停；留空 = 不限。",
-    "failLimit": "連續失敗上限",
-    "failLimitHint": "連續失敗這麼多次就暫停；留空 = 不判斷。",
-    "stopWhen": "數位員工自己判斷的停止條件",
     "limitSsh": "限定可連的 SSH 主機",
     "sshHosts": "SSH 主機名單",
     "sshHostPlaceholder": "輸入主機名後按 Enter",
@@ -194,18 +174,13 @@
     "addItem": "新增",
     "addItemPlaceholder": "輸入後按 Enter",
     "removeItem": "移除 {{name}}",
-    "mergeApproval": "合併要我批准",
-    "mergeApprovalLocked": "「計畫要我確認」檔位下合併一定要你批准。",
     "enforced": "平台強制",
     "reminder": "僅提醒",
-    "stopPlatform": "平台判斷的停止條件",
-    "stopSelf": "數位員工自報的停止條件",
+    "stopPlatform": "平台會在這些時候暫停",
     "stop": {
       "budget": "額度用完",
-      "failures": "連續失敗 {{n}} 次",
       "deadline": "已過截止日期 {{date}}",
-      "protected": "改到了不許改的檔案",
-      "stalled": "關鍵結果連續 {{n}} 次複盤沒變化"
+      "protected": "改到了不許改的檔案"
     },
     "unlimited": "不限",
     "none": "未填",
@@ -217,16 +192,14 @@
       "description": "描述",
       "due_date": "截止日期",
       "checks": "檢查",
-      "key_results": "關鍵結果",
       "scope": "範圍",
       "scope_project_ids": "涉及的專案",
       "constraints": "限制",
       "protected_paths": "不許改的檔案",
       "token_budget": "額度上限",
-      "fail_limit": "連續失敗上限",
-      "stop_when": "數位員工自報停止條件",
       "ssh_hosts": "SSH 主機名單",
-      "require_merge_approval": "合併審批"
+      "merge_policy": "合併方式",
+      "auto_achieve": "自動達成"
     },
     "protection": {
       "title": "合併保護",
@@ -255,7 +228,12 @@
     "resume": "繼續",
     "resumeNote": "想對數位員工說的話（可選）",
     "reply": "回覆",
-    "replyPlaceholder": "回覆數位員工的問題，回覆後目標自動繼續"
+    "replyPlaceholder": "回覆數位員工的問題，回覆後目標自動繼續",
+    "summary": "現況",
+    "tried": "試過",
+    "options": "可選做法",
+    "recommendation": "建議",
+    "partial": "現在能交付的部分"
   },
   "merge": {
     "title": "合併請求",
@@ -313,7 +291,8 @@
     "consults": "第二意見",
     "default": "預設：{{value}}",
     "answer": "回答",
-    "answered": "已回答：{{value}}"
+    "answered": "已回答：{{value}}",
+    "detail": "詳情"
   },
   "milestone": {
     "todo": "待做",
@@ -332,10 +311,19 @@
     "seq": "第 {{n}} 輪",
     "progress": "有進展",
     "noProgress": "沒進展",
-    "abandoned": "沒跑成（環境問題）"
+    "abandoned": "沒跑成（環境問題）",
+    "role": {
+      "work": "推進",
+      "draft": "起草判據",
+      "consult": "第二意見",
+      "escalate": "交人拍板"
+    },
+    "more": "展開全部",
+    "less": "收合"
   },
   "usage": {
     "burn": "近 24 小時 {{tokens}} tokens",
-    "exhaust": "按這個速度 {{time}} 用完"
+    "exhaust": "按這個速度 {{time}} 用完",
+    "budget": "已用 {{used}} / 上限 {{limit}}"
   }
 }

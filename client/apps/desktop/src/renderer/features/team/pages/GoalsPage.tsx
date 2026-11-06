@@ -1,6 +1,6 @@
 /**
- * 目标列表：页头照项目列表（图标、大标题、个数、右侧「新建目标」），按状态分组（规划中 / 进行中 / 待确认达成 / 已达成 / 已取消），
- * 每行：状态圈、标题（子目标前有 ↳）、停滞标（红，排在组内最前）、负责人、关键结果达标数、截止日期。点行进详情。
+ * 目标列表：页头照项目列表（图标、大标题、个数、右侧「新建目标」），按状态分组（起草判据 / 推进中 / 待验收 / 已达成 / 已取消），
+ * 每行：状态圈、标题（子目标前有 ↳）、暂停标（橙，排在组内最前）、负责人、判据通过数、截止日期。点行进详情。
  */
 import { CornerDownRight, Plus, Target } from 'lucide-react';
 import { useState } from 'react';
@@ -12,8 +12,8 @@ import { Button } from '@/components/ui/button';
 import { SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { CreateGoalDialog } from '../goals/CreateGoalDialog';
-import { GoalStalledTag, GoalStatusIcon } from '../goals/GoalBits';
-import { goalProgress, groupGoals, useGoals } from '../goals/model';
+import { GoalPausedTag, GoalStatusIcon } from '../goals/GoalBits';
+import { groupGoals, useGoals, verifierProgress } from '../goals/model';
 import { EmptyState } from '../inbox/EmptyState';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { teamPath, useTeamSpaceId } from '../nav';
@@ -61,7 +61,7 @@ function Goals({ spaceId }: { spaceId: string }) {
             </h2>
             <ul className="overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
               {rows.map((g) => {
-                const { met, total } = goalProgress(g);
+                const { met, total } = verifierProgress(g);
                 return (
                   <li key={g.id} className="border-b border-[var(--border-default)] last:border-b-0">
                     <button
@@ -73,13 +73,13 @@ function Goals({ spaceId }: { spaceId: string }) {
                       <span className="flex min-w-0 flex-1 items-center gap-2">
                         {g.parent_id && <CornerDownRight size={13} className="shrink-0 text-[var(--text-tertiary)]" aria-label={t('field.subGoal')} />}
                         <span className="truncate" title={g.title}>{g.title}</span>
-                        {g.stalled && <GoalStalledTag />}
+                        {g.paused && <GoalPausedTag />}
                       </span>
                       <span className="flex w-36 shrink-0 items-center gap-1.5 truncate text-[var(--text-secondary)]">
                         <ActorAvatar name={g.owner_name} type={g.owner_type} id={g.owner_id} hoverCard />
                         <span className="truncate">{g.owner_name}</span>
                       </span>
-                      <span className="w-28 shrink-0" title={t('field.krProgressHint')}>
+                      <span className="w-28 shrink-0" title={t('verifier.progress', { met, total })}>
                         <ProgressBar done={met} total={total} />
                       </span>
                       <span className="w-24 shrink-0 text-right text-xs tabular-nums text-[var(--text-secondary)]">

@@ -17,7 +17,6 @@
   "field": {
     "title": "标题",
     "description": "描述",
-    "keyResults": "关键结果",
     "owner": "负责人",
     "ownerNone": "选择数字员工或小队",
     "employees": "数字员工",
@@ -27,7 +26,6 @@
     "parentNone": "无",
     "goal": "所属目标",
     "subGoal": "子目标",
-    "krProgressHint": "达标的关键结果 / 全部",
     "status": "状态",
     "proposer": "提出人",
     "ladder": "换路阶梯",
@@ -38,17 +36,10 @@
   "create": {
     "title": "新建目标",
     "titlePlaceholder": "如：模块 A 验证签核",
-    "addKr": "添加关键结果",
-    "krRow": "关键结果 {{n}}",
-    "krNamePlaceholder": "如：功能覆盖率",
-    "removeKr": "删除关键结果",
-    "stallHint": "连续这么多次复盘关键结果都没变，就停下来等你。",
     "resultLabel": "要达成的结果",
     "moreFields": "其余几栏（可不填）",
     "addCheck": "添加检查",
-    "removeCheck": "删除检查",
-    "doneRequired": "这个档位至少要写一条完成条件（关键结果或检查）。",
-    "doneHintRequired": "至少要有一条。"
+    "removeCheck": "删除检查"
   },
   "action": {
     "cancel": "取消",
@@ -68,18 +59,14 @@
     "notFound": "目标不存在或已删除。",
     "properties": "属性",
     "openParent": "打开上级目标",
-    "stallCount": "{{n}} / {{threshold}} 次没变",
-    "usage": "已花额度",
+    "usage": "用量",
     "usageSummary": "{{runs}} 次运行 · {{tokens}} tokens",
     "noUsage": "还没有花费",
     "issues": "任务",
     "noIssues": "还没有任务。",
     "subGoals": "子目标",
     "addSubGoal": "新建子目标",
-    "noSubGoals": "没有子目标",
-    "doneConditions": "完成条件",
-    "checks": "检查",
-    "doneMet": "完成条件达成 {{met}}/{{total}}"
+    "noSubGoals": "没有子目标"
   },
   "tree": {
     "createdBy": "{{name}} 建",
@@ -92,15 +79,7 @@
     "commentPlaceholder": "调方向、回复待拍板的事…",
     "send": "留言",
     "system": "系统",
-    "commented": "留言",
-    "reported": "进展汇报",
-    "noKrChange": "这一轮关键结果没有变化。",
-    "krChanges": "关键结果变化",
-    "achievements": "本轮成果",
-    "nextSteps": "下一步",
-    "risks": "风险",
-    "decisions": "待拍板",
-    "abandoned": "试过、放弃"
+    "commented": "留言"
   },
   "event": {
     "achieved": "已确认达成",
@@ -131,7 +110,7 @@
     "title": "目标"
   },
   "error": {
-    "doneRequired": "还没有任何完成条件，先添加关键结果或检查。"
+    "verifierRequired": "还没有判据，先添加一条检查。"
   },
   "check": {
     "row": "检查",
@@ -163,9 +142,13 @@
     "editTitle": "编辑检查",
     "addTitle": "添加检查",
     "save": "保存",
-    "none": "还没有检查。",
     "runNow": "立即复核",
-    "running": "复核中…"
+    "running": "复核中…",
+    "metricPattern": "正则（从输出里取一个数）",
+    "metricComparator": "比较符",
+    "metricTarget": "目标值",
+    "metricUnit": "单位",
+    "incomplete": "有判据还没填完。"
   },
   "contract": {
     "title": "委托单",
@@ -183,9 +166,6 @@
     "protectedPathsHint": "改到这些文件时暂停。",
     "tokenBudget": "额度上限（tokens）",
     "tokenBudgetHint": "用完就暂停；留空 = 不限。",
-    "failLimit": "连续失败上限",
-    "failLimitHint": "连续失败这么多次就暂停；留空 = 不判断。",
-    "stopWhen": "数字员工自己判断的停止条件",
     "limitSsh": "限定可连的 SSH 主机",
     "sshHosts": "SSH 主机名单",
     "sshHostPlaceholder": "输入主机名后回车",
@@ -194,18 +174,13 @@
     "addItem": "添加",
     "addItemPlaceholder": "输入后回车",
     "removeItem": "移除 {{name}}",
-    "mergeApproval": "合并要我批准",
-    "mergeApprovalLocked": "「计划要我确认」档位下合并一定要你批。",
     "enforced": "平台强制",
     "reminder": "仅提醒",
-    "stopPlatform": "平台判断的停止条件",
-    "stopSelf": "数字员工自报的停止条件",
+    "stopPlatform": "平台会在这些时候暂停",
     "stop": {
       "budget": "额度用完",
-      "failures": "连续失败 {{n}} 次",
       "deadline": "过了截止日期 {{date}}",
-      "protected": "改到了不许改的文件",
-      "stalled": "关键结果连续 {{n}} 次复盘没变化"
+      "protected": "改到了不许改的文件"
     },
     "unlimited": "不限",
     "none": "未填",
@@ -217,16 +192,14 @@
       "description": "描述",
       "due_date": "截止日期",
       "checks": "检查",
-      "key_results": "关键结果",
       "scope": "范围",
       "scope_project_ids": "涉及的项目",
       "constraints": "约束",
       "protected_paths": "不许改的文件",
       "token_budget": "额度上限",
-      "fail_limit": "连续失败上限",
-      "stop_when": "数字员工自报停止条件",
       "ssh_hosts": "SSH 主机名单",
-      "require_merge_approval": "合并审批"
+      "merge_policy": "合并方式",
+      "auto_achieve": "自动达成"
     },
     "protection": {
       "title": "合并保护",
@@ -255,7 +228,12 @@
     "resume": "继续",
     "resumeNote": "想对数字员工说的话（可选）",
     "reply": "回复",
-    "replyPlaceholder": "回复数字员工的问题，回复后目标自动继续"
+    "replyPlaceholder": "回复数字员工的问题，回复后目标自动继续",
+    "summary": "现状",
+    "tried": "试过",
+    "options": "可选做法",
+    "recommendation": "建议",
+    "partial": "现在能交付的部分"
   },
   "merge": {
     "title": "合并请求",
@@ -313,7 +291,8 @@
     "consults": "第二意见",
     "default": "默认：{{value}}",
     "answer": "回答",
-    "answered": "已回答：{{value}}"
+    "answered": "已回答：{{value}}",
+    "detail": "详情"
   },
   "milestone": {
     "todo": "待做",
@@ -332,10 +311,19 @@
     "seq": "第 {{n}} 轮",
     "progress": "有进展",
     "noProgress": "没进展",
-    "abandoned": "没跑成（环境问题）"
+    "abandoned": "没跑成（环境问题）",
+    "role": {
+      "work": "推进",
+      "draft": "起草判据",
+      "consult": "第二意见",
+      "escalate": "交人拍板"
+    },
+    "more": "展开全部",
+    "less": "收起"
   },
   "usage": {
     "burn": "近 24 小时 {{tokens}} tokens",
-    "exhaust": "按这个速度 {{time}} 用完"
+    "exhaust": "按这个速度 {{time}} 用完",
+    "budget": "已用 {{used}} / 上限 {{limit}}"
   }
 }

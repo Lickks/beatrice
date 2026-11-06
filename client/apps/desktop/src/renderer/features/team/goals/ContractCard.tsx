@@ -1,6 +1,6 @@
 /**
- * 「委托单」卡片：范围、约束（平台强制 / 仅提醒）、停止条件（平台判断 / 员工自报）、版本历史；管理者可改。
- * 合并审批旁懒加载各项目的合并保护是否生效。
+ * 「委托单」卡片：范围、约束（平台强制 / 仅提醒）、平台会暂停的硬边界（额度、截止日、不许改的文件）、
+ * 合并方式、自动达成和版本历史；管理者可改。合并方式是 approve 时旁懒加载各项目的合并保护是否生效。
  */
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Pencil } from 'lucide-react';
@@ -8,7 +8,6 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
-import { Switch } from '@/components/ui/switch';
 
 import { ProjectDialog } from '../projects/controls';
 import { teamQueryClient } from '../query/client';
@@ -59,9 +58,8 @@ function ContractDialog({ goal, spaceId, onClose }: { goal: TeamGoal; spaceId: s
   const { t } = useTranslation('teamGoals');
   const { busy, error, run } = useGoalRunner(spaceId);
   const [draft, setDraft] = useState<ContractDraft>(() => contractDraftOf(goal));
-  const [mergeApproval, setMergeApproval] = useState(goal.require_merge_approval);
   const submit = async () => {
-    const patch = contractPatch(goal, { ...contractFields(draft), require_merge_approval: mergeApproval });
+    const patch = contractPatch(goal, contractFields(draft));
     if (Object.keys(patch).length === 0 || (await run(() => goalApi.patch(goal.id, patch)))) onClose();
   };
   return (
@@ -76,20 +74,13 @@ function ContractDialog({ goal, spaceId, onClose }: { goal: TeamGoal; spaceId: s
           <Button variant="secondary" size="md" onClick={onClose}>
             {t('action.cancel')}
           </Button>
-          <Button variant="primary" size="md" disabled={busy || !contractDraftValid(draft)} onClick={() => void submit()}>
+          <Button variant="primary" size="md" disabled={busy || !contractDraftValid(draft, { requireBudget: goal.parent_id == null })} onClick={() => void submit()}>
             {t('contract.save')}
           </Button>
         </>
       }
     >
       <ContractFields draft={draft} onChange={(p) => setDraft((d) => ({ ...d, ...p }))} ownerEmployeeId={goal.owner_type === 'employee' ? goal.owner_id : ''} />
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <span>
-          <span className="block text-sm">{t('contract.mergeApproval')}</span>
-          {goal.require_plan_confirm && <span className="block text-xs text-muted-foreground">{t('contract.mergeApprovalLocked')}</span>}
-        </span>
-        <Switch checked={mergeApproval} disabled={goal.require_plan_confirm} onCheckedChange={setMergeApproval} aria-label={t('contract.mergeApproval')} />
-      </div>
     </ProjectDialog>
   );
 }
@@ -102,6 +93,7 @@ export function ContractCard({ goal, spaceId, canManage, usedTokens }: { goal: T
   const versions = useQuery(goalVersionsOptions(spaceId, goal.id, history), teamQueryClient);
   const none = <span className="text-[var(--text-tertiary)]">{t('contract.none')}</span>;
   const hosts = goal.ssh_hosts;
+  const stops = goal.token_budget != null || !!goal.due_date || goal.protected_paths.length > 0;
   return (
     <section aria-label={t('contract.title')} className="mt-6 rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] p-3.5" data-testid="goal-contract">
       <header className="flex items-center gap-2">
@@ -150,9 +142,13 @@ export function ContractCard({ goal, spaceId, canManage, usedTokens }: { goal: T
           {goal.token_budget == null ? t('contract.unlimited') : t('contract.budgetUsed', { used: fmtTokens(usedTokens), limit: fmtTokens(goal.token_budget) })}
         </li>
         <li>
-          <span className="text-[var(--text-secondary)]">{t('contract.mergeApproval')}：</span>
-          {goal.require_merge_approval ? t('contract.on') : t('contract.off')}
-          {goal.require_merge_approval && <MergeProtectionLines goal={goal} spaceId={spaceId} />}
+          <span className="text-[var(--text-secondary)]">{t('field.mergePolicy')}：</span>
+          {t(`mergePolicy.${goal.merge_policy}`)}
+          {goal.merge_policy === 'approve' && <MergeProtectionLines goal={goal} spaceId={spaceId} />}
+        </li>
+        <li>
+          <span className="text-[var(--text-secondary)]">{t('field.autoAchieve')}：</span>
+          {goal.auto_achieve ? t('contract.on') : t('contract.off')}
         </li>
         <li>
           <span className="text-[var(--text-secondary)]">{t('contract.sshHosts')}：</span>
@@ -163,16 +159,13 @@ export function ContractCard({ goal, spaceId, canManage, usedTokens }: { goal: T
         <li>{goal.constraints || none}</li>
       </Group>
 
-      <Group title={t('contract.stopPlatform')}>
-        {goal.token_budget != null && <li>{t('contract.stop.budget')}</li>}
-        {goal.fail_limit != null && <li>{t('contract.stop.failures', { n: goal.fail_limit })}</li>}
-        {goal.due_date && <li>{t('contract.stop.deadline', { date: goal.due_date })}</li>}
-        {goal.protected_paths.length > 0 && <li>{t('contract.stop.protected')}</li>}
-        <li>{t('contract.stop.stalled', { n: goal.stall_threshold })}</li>
-      </Group>
-      <Group title={t('contract.stopSelf')}>
-        <li>{goal.stop_when || none}</li>
-      </Group>
+      {stops && (
+        <Group title={t('contract.stopPlatform')}>
+          {goal.token_budget != null && <li>{t('contract.stop.budget')}</li>}
+          {goal.due_date && <li>{t('contract.stop.deadline', { date: goal.due_date })}</li>}
+          {goal.protected_paths.length > 0 && <li>{t('contract.stop.protected')}</li>}
+        </Group>
+      )}
       {editing && <ContractDialog goal={goal} spaceId={spaceId} onClose={() => setEditing(false)} />}
     </section>
   );

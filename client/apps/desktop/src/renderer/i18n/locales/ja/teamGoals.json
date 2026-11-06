@@ -17,7 +17,6 @@
   "field": {
     "title": "タイトル",
     "description": "説明",
-    "keyResults": "主要な成果",
     "owner": "担当者",
     "ownerNone": "AI 社員またはチームを選択",
     "employees": "AI 社員",
@@ -27,7 +26,6 @@
     "parentNone": "なし",
     "goal": "目標",
     "subGoal": "サブ目標",
-    "krProgressHint": "達成した主要な成果 / 全体",
     "status": "ステータス",
     "proposer": "提案者",
     "ladder": "進め方の段階",
@@ -38,17 +36,10 @@
   "create": {
     "title": "新規目標",
     "titlePlaceholder": "例：モジュール A の検証サインオフ",
-    "addKr": "主要な成果を追加",
-    "krRow": "主要な成果 {{n}}",
-    "krNamePlaceholder": "例：機能カバレッジ",
-    "removeKr": "主要な成果を削除",
-    "stallHint": "この回数連続で主要な成果が変わらないと停滞し、あなたを待ちます。",
     "resultLabel": "達成したい成果",
     "moreFields": "その他の項目（空でも可）",
     "addCheck": "チェックを追加",
-    "removeCheck": "チェックを削除",
-    "doneRequired": "このレベルでは完了条件（主要な成果またはチェック）が 1 つ以上必要です。",
-    "doneHintRequired": "1 つ以上必要です。"
+    "removeCheck": "チェックを削除"
   },
   "action": {
     "cancel": "キャンセル",
@@ -68,7 +59,6 @@
     "notFound": "この目標は存在しないか削除されました。",
     "properties": "プロパティ",
     "openParent": "上位目標を開く",
-    "stallCount": "{{n}} / {{threshold}} 回変化なし",
     "usage": "使用量",
     "usageSummary": "{{runs}} 回の実行 · {{tokens}} tokens",
     "noUsage": "まだ使用していません",
@@ -76,10 +66,7 @@
     "noIssues": "まだタスクはありません。",
     "subGoals": "サブ目標",
     "addSubGoal": "サブ目標を追加",
-    "noSubGoals": "サブ目標はありません",
-    "doneConditions": "完了条件",
-    "checks": "チェック",
-    "doneMet": "完了条件 {{met}}/{{total}} 達成"
+    "noSubGoals": "サブ目標はありません"
   },
   "tree": {
     "createdBy": "{{name}} が作成",
@@ -92,15 +79,7 @@
     "commentPlaceholder": "方向の調整や判断待ちへの回答…",
     "send": "コメント",
     "system": "システム",
-    "commented": "コメント",
-    "reported": "進捗報告",
-    "noKrChange": "このラウンドで主要な成果は変化していません。",
-    "krChanges": "主要な成果の変化",
-    "achievements": "今回の成果",
-    "nextSteps": "次のステップ",
-    "risks": "リスク",
-    "decisions": "判断が必要",
-    "abandoned": "試して断念"
+    "commented": "コメント"
   },
   "event": {
     "achieved": "達成を確認",
@@ -131,7 +110,7 @@
     "title": "目標"
   },
   "error": {
-    "doneRequired": "完了条件がまだありません。主要な成果かチェックを追加してください。"
+    "verifierRequired": "検証基準がまだありません。先にチェックを追加してください。"
   },
   "check": {
     "row": "チェック",
@@ -163,9 +142,13 @@
     "editTitle": "チェックを編集",
     "addTitle": "チェックを追加",
     "save": "保存",
-    "none": "チェックはまだありません。",
     "runNow": "今すぐ再チェック",
-    "running": "チェック中…"
+    "running": "チェック中…",
+    "metricPattern": "正規表現（出力から数値を1つ取り出す）",
+    "metricComparator": "比較演算子",
+    "metricTarget": "目標値",
+    "metricUnit": "単位",
+    "incomplete": "未入力の検証基準があります。"
   },
   "contract": {
     "title": "依頼書",
@@ -183,9 +166,6 @@
     "protectedPathsHint": "これらが変更されると目標が一時停止します。",
     "tokenBudget": "トークン上限",
     "tokenBudgetHint": "使い切ると一時停止。空 = 無制限。",
-    "failLimit": "連続失敗の上限",
-    "failLimitHint": "この回数連続で失敗すると一時停止。空 = 判定しない。",
-    "stopWhen": "AI 社員が判断する停止条件",
     "limitSsh": "接続できる SSH ホストを限定",
     "sshHosts": "SSH ホストリスト",
     "sshHostPlaceholder": "ホスト名を入力して Enter",
@@ -194,18 +174,13 @@
     "addItem": "追加",
     "addItemPlaceholder": "入力して Enter",
     "removeItem": "{{name}} を削除",
-    "mergeApproval": "マージは私の承認が必要",
-    "mergeApprovalLocked": "「計画は私が確認」のレベルでは、マージは必ず承認が必要です。",
     "enforced": "プラットフォームが強制",
     "reminder": "リマインドのみ",
-    "stopPlatform": "プラットフォームが判断する停止条件",
-    "stopSelf": "AI 社員が自己申告する停止条件",
+    "stopPlatform": "プラットフォームが一時停止する場合",
     "stop": {
       "budget": "トークン上限に到達",
-      "failures": "{{n}} 回連続で失敗",
       "deadline": "期限 {{date}} を超過",
-      "protected": "変更禁止ファイルが変更された",
-      "stalled": "主要な成果が {{n}} 回の振り返りで変化なし"
+      "protected": "変更禁止ファイルが変更された"
     },
     "unlimited": "無制限",
     "none": "未設定",
@@ -217,16 +192,14 @@
       "description": "説明",
       "due_date": "期限",
       "checks": "チェック",
-      "key_results": "主要な成果",
       "scope": "範囲",
       "scope_project_ids": "対象プロジェクト",
       "constraints": "制約",
       "protected_paths": "変更禁止ファイル",
       "token_budget": "トークン上限",
-      "fail_limit": "連続失敗の上限",
-      "stop_when": "自己申告の停止条件",
       "ssh_hosts": "SSH ホストリスト",
-      "require_merge_approval": "マージ承認"
+      "merge_policy": "マージ方法",
+      "auto_achieve": "自動達成"
     },
     "protection": {
       "title": "マージ保護",
@@ -255,7 +228,12 @@
     "resume": "続行",
     "resumeNote": "AI 社員への一言（任意）",
     "reply": "返信",
-    "replyPlaceholder": "質問に答えると目標は自動で再開します"
+    "replyPlaceholder": "質問に答えると目標は自動で再開します",
+    "summary": "現状",
+    "tried": "試したこと",
+    "options": "進め方の候補",
+    "recommendation": "おすすめ",
+    "partial": "今出せるもの"
   },
   "merge": {
     "title": "マージリクエスト",
@@ -313,7 +291,8 @@
     "consults": "セカンドオピニオン",
     "default": "既定：{{value}}",
     "answer": "回答",
-    "answered": "回答済み：{{value}}"
+    "answered": "回答済み：{{value}}",
+    "detail": "詳細"
   },
   "milestone": {
     "todo": "未着手",
@@ -332,10 +311,19 @@
     "seq": "第 {{n}} ラウンド",
     "progress": "進展あり",
     "noProgress": "進展なし",
-    "abandoned": "実行できず（環境の問題）"
+    "abandoned": "実行できず（環境の問題）",
+    "role": {
+      "work": "実行",
+      "draft": "検証基準の草案",
+      "consult": "セカンドオピニオン",
+      "escalate": "判断を依頼"
+    },
+    "more": "すべて表示",
+    "less": "折りたたむ"
   },
   "usage": {
     "burn": "直近 24 時間 {{tokens}} tokens",
-    "exhaust": "このペースだと {{time}} に使い切ります"
+    "exhaust": "このペースだと {{time}} に使い切ります",
+    "budget": "使用済み {{used}} / 上限 {{limit}}"
   }
 }

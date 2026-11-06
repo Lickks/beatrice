@@ -1,7 +1,7 @@
 /**
- * 目标的小件：状态图标、「停滞」标、走势小图、负责人选择器（数字员工 / 小队）、任务属性栏里的「所属目标」选择器。
+ * 目标的小件：状态图标、「已暂停」标、走势小图、负责人选择器（数字员工 / 小队）、任务属性栏里的「所属目标」选择器。
  */
-import { AlertTriangle, CircleUser, Target } from 'lucide-react';
+import { CircleUser, PauseCircle, Target } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -14,33 +14,33 @@ import { OptionsPicker, PropertyButton, type PickerOption } from '../issues/pick
 import { GOAL_STATUS_LOOK, type GoalStatus, sparkPoints, useGoals } from './model';
 
 export function GoalStatusIcon({ status, className }: { status: GoalStatus; className?: string }) {
-  const look = GOAL_STATUS_LOOK[status] ?? GOAL_STATUS_LOOK.planning;
+  const look = GOAL_STATUS_LOOK[status];
   // 只借状态圈的形状和颜色（待检查画 3/4 圈要 key）
   return <StatusIcon status={{ key: look.key, category: look.category, color: look.color } as TeamStatus} className={className} />;
 }
 
-/** 停滞：和「阻塞」「运行失败」同一个红（要人管）。 */
-export function GoalStalledTag({ className }: { className?: string }) {
+/** 暂停：和「等你处理」同一个橙，不是错误。 */
+export function GoalPausedTag({ className }: { className?: string }) {
   const { t } = useTranslation('teamGoals');
   return (
     <span
       className={cn(
-        'inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-[var(--error-bg)] px-1.5 text-xs font-medium text-[var(--error-fg)]',
+        'inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-[var(--warning-bg-soft)] px-1.5 text-xs font-medium text-[var(--warning-fg)]',
         className,
       )}
-      data-testid="goal-stalled-tag"
+      data-testid="goal-paused-tag"
     >
-      <AlertTriangle className="h-3 w-3" aria-hidden />
-      {t('stalled.tag')}
+      <PauseCircle className="h-3 w-3" aria-hidden />
+      {t('wait.paused')}
     </span>
   );
 }
 
-/** 关键结果走势小图：折线 + 目标值虚线；达标时折线用「已完成」蓝，否则用正文色。 */
+/** 指标走势小图：折线 + 目标值虚线；达标时折线用「已完成」蓝，否则用正文色。 */
 export function Sparkline({ values, target, met, width = 120, height = 32 }: { values: number[]; target: number; met: boolean; width?: number; height?: number }) {
   const { points, targetY } = sparkPoints(values, target, width, height);
   return (
-    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden className="shrink-0 overflow-visible" data-testid="kr-sparkline">
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden className="shrink-0 overflow-visible" data-testid="metric-sparkline">
       <line x1={0} x2={width} y1={targetY} y2={targetY} stroke="var(--text-tertiary)" strokeWidth={1} strokeDasharray="3 3" />
       <polyline
         points={points}

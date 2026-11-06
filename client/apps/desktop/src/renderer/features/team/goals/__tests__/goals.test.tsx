@@ -22,7 +22,6 @@ import {
   buildIssueTree,
   checkDraftValid,
   checkInputOf,
-  COMPARATOR_SIGN,
   contractDraftOf,
   contractDraftValid,
   contractFields,
@@ -37,7 +36,10 @@ import {
   sparkPoints,
   verifierIssue,
   verifierProgress,
+  type GoalCheck,
   type GoalCheckResult,
+  type GoalDetail,
+  type GoalIteration,
   type LedgerEntry,
   type TeamGoal,
 } from '../model';
@@ -64,16 +66,32 @@ const checkResult = (metric_value: number | null): GoalCheckResult => ({
   exit_code: 0, metric_value, ref: '', output: '', created_at: '2026-10-01T00:00:00Z',
 });
 
-const milestone = (id: string, parent_id: string | null): LedgerEntry => ({
-  id, goal_id: 'g1', kind: 'milestone', title: id, detail: '', status: 'todo', parent_id, position: 0,
+const check = (over: Partial<GoalCheck>): GoalCheck => ({
+  id: 'c1', goal_id: 'g1', kind: 'command', name: 'unit', command: 'pytest', project_id: 'p1', project_name: 'P1',
+  timeout_seconds: 120, metric: null, protects: [], state: 'pending', exit_code: null, output: '', ref: '',
+  metric_value: null, best_metric: null, checked_at: null, confirmed_by: null, confirmed_by_name: '',
+  confirmed_at: null, position: 0, created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z', ...over,
+});
+
+const iteration = (over: Partial<GoalIteration>): GoalIteration => ({
+  id: 'it1', seq: 1, role: 'work', run_id: null, reasons: [], phase: 'done', passed: 1, total: 2, progress: true,
+  regressed: [], ladder_level: 0, ledger_missing: false, tokens: 100, started_at: '2026-10-01T00:00:00Z',
+  finished_at: null, ...over,
+});
+
+const ledgerEntry = (over: Partial<LedgerEntry>): LedgerEntry => ({
+  id: 'l1', goal_id: 'g1', kind: 'fact', title: '', detail: '', status: '', parent_id: null, position: 0,
   options: [], default: '', answer: '', answered_by: null, answered_by_name: '', answered_at: null,
   iteration_id: null, author_type: 'employee', author_id: 'e1', author_name: 'Eve',
-  created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z',
+  created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z', ...over,
 });
+
+const milestone = (id: string, parent_id: string | null): LedgerEntry =>
+  ledgerEntry({ id, kind: 'milestone', title: id, status: 'todo', parent_id });
 
 describe('goal model', () => {
   it('parses the contract-updated timeline content into version and field keys', () => {
-    expect(parseContractUpdate('v3: checks, key_results')).toEqual({ version: 3, fields: ['checks', 'key_results'] });
+    expect(parseContractUpdate('v3: checks, merge_policy')).toEqual({ version: 3, fields: ['checks', 'merge_policy'] });
     expect(parseContractUpdate('v2: scope')).toEqual({ version: 2, fields: ['scope'] });
     expect(parseContractUpdate('something else')).toBeNull();
   });
@@ -190,8 +208,6 @@ describe('goal model', () => {
       scope: 'api', scope_project_ids: [], constraints: '', protected_paths: [], token_budget: 1000,
       merge_policy: 'approve', auto_achieve: true, ssh_hosts: ['h1'],
     });
-    expect('fail_limit' in fields).toBe(false);
-    expect('stop_when' in fields).toBe(false);
 
     const g = goal({ scope: 'api', token_budget: 1000, merge_policy: 'gate', auto_achieve: false, ssh_hosts: null });
     const draft = contractDraftOf(g);
@@ -246,21 +262,21 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('GoalsPage', () => {
-  it('lists goals grouped by status with owner, progress, stalled tag and due date; row opens detail', async () => {
+  it('lists goals grouped by status with owner, verifier progress, paused tag and due date; row opens detail', async () => {
     respond({
       '/team/v1/spaces/s1/goals': [
-        goal({ id: 'g1', title: 'Coverage', stalled: true, done_progress: { met: 1, total: 2 }, due_date: '2026-12-01' }),
-        goal({ id: 'g2', title: 'Plan me', status: 'planning' }),
+        goal({ id: 'g1', title: 'Coverage', status: 'running', paused: true, verifier: { passed: 1, total: 2, manual_passed: 0, manual_total: 0 }, due_date: '2026-12-01' }),
+        goal({ id: 'g2', title: 'Draft me', status: 'drafting' }),
       ],
     });
     renderAt('/team/s1/goals');
-    const active = await screen.findByRole('region', { name: 'status.active' });
+    const active = await screen.findByRole('region', { name: 'status.running' });
     expect(within(active).getByText('Coverage')).toBeTruthy();
-    expect(within(active).getByTestId('goal-stalled-tag')).toBeTruthy();
+    expect(within(active).getByTestId('goal-paused-tag')).toBeTruthy();
     expect(within(active).getByText('1/2')).toBeTruthy();
     expect(within(active).getByText('2026-12-01')).toBeTruthy();
     expect(within(active).getByText('Eve')).toBeTruthy();
-    expect(within(screen.getByRole('region', { name: 'status.planning' })).getByText('Plan me')).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'status.drafting' })).getByText('Draft me')).toBeTruthy();
     fireEvent.click(within(active).getByText('Coverage'));
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/goals/g1');
   });
@@ -276,60 +292,73 @@ describe('GoalsPage', () => {
     expect(container.querySelector('[data-skeleton]')).toBeNull();
   });
 
-  it('creates a goal with two key results and the defaults', async () => {
+  it('requires a budget and submits only the contract fields the server accepts', async () => {
     respond({ '/team/v1/spaces/s1/goals': [] });
     api.post.mockResolvedValue(goal({ id: 'g9' }));
     renderAt('/team/s1/goals');
     await screen.findByText('page.empty');
     fireEvent.click(screen.getByRole('button', { name: /page.new/ }));
     fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Ship A' } });
-    fireEvent.click(screen.getByRole('button', { name: /create.moreFields/ }));
-    fireEvent.click(screen.getByRole('button', { name: /create.addKr/ }));
-    const names = screen.getAllByLabelText('kr.name');
-    const targets = screen.getAllByLabelText('kr.target');
-    fireEvent.change(names[0], { target: { value: 'coverage' } });
-    fireEvent.change(targets[0], { target: { value: '95' } });
-    fireEvent.change(names[1], { target: { value: 'bugs' } });
-    fireEvent.keyDown(screen.getAllByRole('combobox', { name: 'kr.comparator' })[1], { key: 'ArrowDown', code: 'ArrowDown' });
-    fireEvent.click(await screen.findByRole('option', { name: COMPARATOR_SIGN.lte }));
-    fireEvent.change(targets[1], { target: { value: '0' } });
-    fireEvent.change(screen.getAllByLabelText('kr.current')[1], { target: { value: '7' } });
-    const create = screen.getByRole('button', { name: 'action.create' });
-    expect((create as HTMLButtonElement).disabled).toBe(true); // 还没选负责人
     fireEvent.click(screen.getByRole('button', { name: 'field.owner' }));
     fireEvent.click(await screen.findByRole('option', { name: 'Eve' }));
+    const create = screen.getByRole('button', { name: 'action.create' });
+    expect((create as HTMLButtonElement).disabled).toBe(true); // 额度还没填
+    fireEvent.change(screen.getByLabelText('contract.tokenBudget'), { target: { value: '1000' } });
+    expect((create as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(create);
     await waitFor(() => expect(api.post).toHaveBeenCalled());
-    expect(api.post.mock.calls[0]).toEqual([
-      '/team/v1/spaces/s1/goals',
-      {
-        title: 'Ship A', description: '',
-        key_results: [
-          { name: 'coverage', comparator: 'gte', target_value: 95, current_value: 0, unit: '' },
-          { name: 'bugs', comparator: 'lte', target_value: 0, current_value: 7, unit: '' },
-        ],
-        checks: [],
-        scope: '', scope_project_ids: [], constraints: '', protected_paths: [], token_budget: null, fail_limit: 3, stop_when: '', ssh_hosts: null,
-        require_plan_confirm: true, require_merge_approval: true,
-        owner_type: 'employee', owner_id: 'e1', due_date: null, parent_id: null,
-        review_interval_seconds: 86400, stall_threshold: 3,
-      },
-    ]);
+    const [url, body] = api.post.mock.calls[0];
+    expect(url).toBe('/team/v1/spaces/s1/goals');
+    expect(body).toEqual({
+      title: 'Ship A', description: '',
+      owner_type: 'employee', owner_id: 'e1', due_date: null, parent_id: null,
+      checks: [],
+      scope: '', scope_project_ids: [], constraints: '', protected_paths: [], token_budget: 1000,
+      merge_policy: 'gate', auto_achieve: false, ssh_hosts: null,
+      consultant_id: null,
+    });
+    expect(body).toMatchObject({ token_budget: 1000 });
+    for (const retired of ['key_results', 'review_interval_seconds', 'require_plan_confirm']) expect(body).not.toHaveProperty(retired);
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/team/s1/goals/g9'));
   });
 });
 
 describe('GoalDetailPage', () => {
-  const detail = (over: Partial<TeamGoal> = {}) => ({
+  const detail = (over: Partial<GoalDetail> = {}) => ({
     ...goal(over),
-    key_results: [
-      { id: 'k1', name: 'coverage', comparator: 'gte', target_value: 95, current_value: 60, start_value: 0, unit: '%', met: false,
-        history: [{ prev_value: 0, value: 60, created_at: '2026-10-02' }] },
-      { id: 'k2', name: 'bugs', comparator: 'lte', target_value: 0, current_value: 0, start_value: 7, unit: '', met: true, history: [] },
+    verifier: { passed: 0, total: 1, manual_passed: 0, manual_total: 1 },
+    checks: [
+      check({
+        id: 'c1', name: 'coverage', metric: { pattern: 'coverage: (\\d+)', comparator: 'gte', target: 95, unit: '%' },
+        protects: ['tests/**'], state: 'failed', metric_value: 60, checked_at: '2026-10-05T00:00:00Z',
+        history: [checkResult(50), checkResult(60)],
+      }),
+      check({ id: 'c2', kind: 'manual', name: 'ui sign-off', command: '', project_id: null, project_name: '', metric: null, protects: [], state: 'pending' }),
     ],
-    progress: { met: 1, total: 2 },
-    done_progress: { met: 1, total: 2 },
-    checks: [],
+    iterations: [
+      iteration({ id: 'it7', seq: 7, progress: true, passed: 3, total: 3 }),
+      iteration({ id: 'it6', seq: 6, progress: false, passed: 1, total: 3 }),
+      iteration({ id: 'it5', seq: 5, phase: 'abandoned', progress: null, passed: null, total: null }),
+      iteration({ id: 'it4', seq: 4 }),
+      iteration({ id: 'it3', seq: 3 }),
+      iteration({ id: 'it2', seq: 2 }),
+      iteration({ id: 'it1', seq: 1 }),
+    ],
+    ledger: {
+      milestones: [milestone('m1', null), { ...milestone('m2', 'm1'), status: 'doing' }],
+      attempts: [ledgerEntry({ id: 'a1', kind: 'attempt', title: 'Tried A', detail: 'pytest failed', status: 'failed' })],
+      facts: [ledgerEntry({ id: 'f1', kind: 'fact', title: 'Uses Postgres', detail: 'connection string in env' })],
+      decisions: [ledgerEntry({
+        id: 'd1', kind: 'decision', title: 'Which DB?', detail: 'Need one store', status: 'open',
+        options: ['Postgres', 'SQLite'], default: 'Postgres',
+      })],
+      consults: [ledgerEntry({ id: 'q1', kind: 'consult', title: 'Second opinion', detail: 'Use Postgres' })],
+    },
+    wait: { kind: 'work' as const, iteration: 2, role: 'work' as const, runs: 1 },
+    usage: {
+      cost_usd: 1.5, run_count: 3, input_tokens: 1000, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0,
+      burn_per_day: 2000, budget: { goal_id: 'g1', limit: 10000, used: 3000 }, projected_exhaust_at: '2026-10-20T00:00:00Z',
+    },
     merge_requests: [],
     issues: [
       { id: 'i1', identifier: 'S-1', title: 'RTL', status: 'in_progress', parent_id: null, creator_type: 'employee', creator_id: 'e1', assignee_type: 'employee', assignee_id: 'e1' },
@@ -337,69 +366,149 @@ describe('GoalDetailPage', () => {
     ],
     sub_goals: [goal({ id: 'g2', title: 'Child', parent_id: 'g1' })],
     updates: [
-      { id: 'u1', kind: 'report', author_type: 'employee', author_id: 'e1', content: 'round 1', achievements: 'wrote tests', next_steps: 'more',
-        risks: '', decisions: ['pick simulator'], kr_changes: [{ name: 'coverage', prev_value: 0, value: 60, evidence: [{ type: 'ci', url: 'https://ci/1' }] }],
-        event: '', created_at: '2026-10-02T00:00:00Z' },
-      { id: 'u2', kind: 'system', author_type: 'system', author_id: '', content: '', achievements: '', next_steps: '', risks: '', decisions: [], kr_changes: [], event: 'stalled', created_at: '2026-10-03T00:00:00Z' },
-      { id: 'u3', kind: 'system', author_type: 'member', author_id: 'u1', content: 'v3: checks, key_results', achievements: '', next_steps: '', risks: '', decisions: [], kr_changes: [], event: 'contract_updated', created_at: '2026-10-04T00:00:00Z' },
+      { id: 'u1', goal_id: 'g1', kind: 'comment', author_type: 'member', author_id: 'u1', author_name: 'Alice', run_id: null, content: 'round 1 comment', event: '', created_at: '2026-10-02T00:00:00Z' },
+      { id: 'u2', goal_id: 'g1', kind: 'system', author_type: 'system', author_id: '', author_name: '', run_id: null, content: '', event: 'verified', created_at: '2026-10-03T00:00:00Z' },
+      { id: 'u3', goal_id: 'g1', kind: 'system', author_type: 'member', author_id: 'u1', author_name: 'Alice', run_id: null, content: 'v3: checks, merge_policy', event: 'contract_updated', created_at: '2026-10-04T00:00:00Z' },
     ],
-    usage: { cost_usd: 1.5, run_count: 3, input_tokens: 1000, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0 },
+    ...over,
   });
 
-  it('shows key result cards with trend, the issue tree, sub-goals and the timeline', async () => {
+  it('renders the verifier, ledger, iterations, issue tree, sub-goals and timeline in order', async () => {
     respond({ '/team/v1/goals/g1': detail() });
     renderAt('/team/s1/goals/g1');
-    const krs = await screen.findByRole('region', { name: 'detail.doneConditions' });
-    expect(within(krs).getByText('60%')).toBeTruthy();
-    expect(within(krs).getAllByTestId('kr-sparkline')).toHaveLength(2);
-    expect(within(krs).getByText('kr.met')).toBeTruthy();
+
+    const verifier = await screen.findByRole('region', { name: 'verifier.title' });
+    expect(within(verifier).getByText('coverage')).toBeTruthy();
+    expect(within(verifier).getByTestId('check-metric-value').textContent).toContain('60%');
+    expect(within(verifier).getByTestId('check-metric-value').textContent).toContain('≥ 95%');
+    expect(within(verifier).getByTestId('metric-sparkline')).toBeTruthy();
+    expect(within(verifier).getByText('ui sign-off')).toBeTruthy();
+    expect(within(verifier).getByText('check.state.waiting')).toBeTruthy();
+    expect(within(verifier).getByText('tests/**')).toBeTruthy();
+
+    expect(screen.getByTestId('goal-wait').textContent).toContain('wait.work:2');
+
+    const ledger = screen.getByRole('region', { name: 'ledger.title' });
+    expect(within(ledger).getByText('ledger.milestones')).toBeTruthy();
+    expect(within(ledger).getByText('m1')).toBeTruthy();
+    expect(within(ledger).getByText('milestone.doing')).toBeTruthy();
+    expect(within(ledger).getByText('Tried A')).toBeTruthy();
+    expect(within(ledger).getByText('attempt.failed')).toBeTruthy();
+    expect(within(ledger).getByText('Uses Postgres')).toBeTruthy();
+    expect(within(ledger).getByText('Which DB?')).toBeTruthy();
+    expect(within(ledger).getByText('Postgres')).toBeTruthy();
+    expect(within(ledger).getByText('ledger.default')).toBeTruthy();
+    expect(within(ledger).getByText('Second opinion')).toBeTruthy();
+
+    const iterations = screen.getByRole('region', { name: 'iteration.title' });
+    expect(within(iterations).getByText('iteration.seq:7')).toBeTruthy();
+    expect(within(iterations).getAllByText('iteration.role.work').length).toBeGreaterThan(0);
+    expect(within(iterations).getAllByText('iteration.progress').length).toBeGreaterThan(0);
+    expect(within(iterations).getByText('iteration.abandoned')).toBeTruthy();
+    expect(within(iterations).queryByText('iteration.seq:2')).toBeNull();
+    fireEvent.click(within(iterations).getByRole('button', { name: 'iteration.more' }));
+    expect(within(iterations).getByText('iteration.seq:2')).toBeTruthy();
+
     const tree = screen.getByRole('list', { name: 'detail.issues' });
     const rows = within(tree).getAllByRole('button');
     expect(rows.map((r) => r.getAttribute('data-issue-id'))).toEqual(['i1', 'i2']);
     expect(rows[1].style.paddingLeft).toBe('32px');
+    expect(screen.getByText('Child')).toBeTruthy();
+
+    const timeline = screen.getByRole('list', { name: 'timeline.title' });
+    expect(within(timeline).getByText('round 1 comment')).toBeTruthy();
+    expect(within(timeline).getByText('event.verified')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/(?:stalled|kr|plan)\./);
+
     fireEvent.click(rows[0]);
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/issues/i1');
   });
 
-  it('timeline renders a report with key result changes, evidence and decisions', async () => {
-    respond({ '/team/v1/goals/g1': detail() });
+  it('shows what the goal is waiting for, including the ladder level', async () => {
+    respond({ '/team/v1/goals/g1': detail({ ladder_level: 1 }) });
     renderAt('/team/s1/goals/g1');
-    const timeline = await screen.findByRole('list', { name: 'timeline.title' });
-    expect(within(timeline).getByText('pick simulator')).toBeTruthy();
-    expect(within(timeline).getByText('0 → 60')).toBeTruthy();
-    expect(within(timeline).getByText('evidence.ci').getAttribute('href')).toBe('https://ci/1');
-    expect(within(timeline).getByText('event.stalled')).toBeTruthy();
-    // 委托单改动那条：字段名走翻译，不直接露出服务端的 key
-    const contract = timeline.querySelectorAll('[data-update-kind="system"]')[1].textContent ?? '';
-    expect(contract).toContain('v3');
-    expect(contract).toContain('contract.fieldName.checks');
-    expect(contract).toContain('contract.fieldName.key_results');
-    expect(screen.getByText('Child')).toBeTruthy();
+    const wait = await screen.findByTestId('goal-wait');
+    expect(wait.textContent).toContain('wait.work:2');
+    expect(wait.textContent).toContain('ladder.1');
   });
 
-  it('stalled goal shows the warning with unstall for the proposer; comment posts to the goal', async () => {
-    respond({ '/team/v1/goals/g1': detail({ stalled: true, unchanged_reviews: 3 }) });
+  it('shows confirm verifier to the proposer only and posts to confirm-verifier', async () => {
     api.post.mockResolvedValue({});
+    respond({ '/team/v1/goals/g1': detail({ status: 'drafting' }) });
     renderAt('/team/s1/goals/g1');
-    const banner = await screen.findByTestId('goal-stalled-banner');
-    expect(banner.textContent).toContain('stalled.title');
-    fireEvent.click(within(banner).getByRole('button', { name: 'action.unstall' }));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/goals/g1/unstall', undefined));
-    fireEvent.change(screen.getByLabelText('timeline.comment'), { target: { value: 'try B' } });
-    fireEvent.click(screen.getByRole('button', { name: 'timeline.send' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'action.confirmVerifier' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/goals/g1/confirm-verifier'));
+
+    cleanup();
+    teamQueryClient.clear();
+    respond({ '/team/v1/goals/g1': detail({ status: 'drafting', proposer_id: 'u9' }) });
+    renderAt('/team/s1/goals/g1');
+    await screen.findByRole('heading', { name: 'Sign-off' });
+    expect(screen.queryByRole('button', { name: 'action.confirmVerifier' })).toBeNull();
+  });
+
+  it('answers an open ledger decision', async () => {
+    api.post.mockResolvedValue({});
+    respond({ '/team/v1/goals/g1': detail() });
+    renderAt('/team/s1/goals/g1');
+    const ledger = await screen.findByRole('region', { name: 'ledger.title' });
+    fireEvent.change(within(ledger).getByLabelText('ledger.answer'), { target: { value: 'Postgres' } });
+    fireEvent.click(within(ledger).getByRole('button', { name: 'ledger.answer' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/goal-ledger/d1/answer', { answer: 'Postgres' }));
+  });
+
+  it('renders an escalated pause packet with every option and replies with a comment', async () => {
+    api.post.mockResolvedValue({});
+    respond({
+      '/team/v1/goals/g1': detail({
+        paused: true,
+        pause_reason: 'escalated',
+        wait: { kind: 'paused', reason: 'escalated' },
+        pause_detail: {
+          summary: 'Stuck on the migration',
+          tried: 'Two approaches both failed',
+          options: ['Rewrite the loader', 'Drop the old table'],
+          recommendation: 'Rewrite the loader',
+          partial: 'Schema is ready',
+        },
+      }),
+    });
+    renderAt('/team/s1/goals/g1');
+    const banner = await screen.findByTestId('goal-paused-banner');
+    expect(banner.textContent).toContain('pause.reason.escalated');
+    expect(within(banner).getByText('Rewrite the loader')).toBeTruthy();
+    expect(within(banner).getByText('Drop the old table')).toBeTruthy();
+    expect(banner.textContent).toContain('pause.recommendation');
+    expect(banner.textContent).toContain('pause.partial');
+
+    fireEvent.change(within(banner).getByLabelText('pause.replyPlaceholder'), { target: { value: 'try B' } });
+    fireEvent.click(within(banner).getByRole('button', { name: 'pause.reply' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/goals/g1/comments', { content: 'try B' }));
   });
 
-  it('planning goal shows the drafted plan and confirm for the proposer only', async () => {
-    respond({ '/team/v1/goals/g1': detail({ status: 'planning', plan: '1. split work' }) });
+  it('renders comments and system events in the timeline without progress reports', async () => {
+    respond({ '/team/v1/goals/g1': detail() });
     renderAt('/team/s1/goals/g1');
-    expect((await screen.findByTestId('goal-plan')).textContent).toBe('1. split work');
-    await waitFor(() => expect(screen.getAllByRole('button', { name: 'action.confirmPlan' })).toHaveLength(2));
-    cleanup();
-    teamQueryClient.clear();
-    respond({ '/team/v1/goals/g1': detail({ status: 'planning', plan: 'x', proposer_id: 'u9' }) });
+    const timeline = await screen.findByRole('list', { name: 'timeline.title' });
+    expect(within(timeline).getByText('round 1 comment')).toBeTruthy();
+    expect(within(timeline).getByText('event.verified')).toBeTruthy();
+    const contract = timeline.querySelectorAll('[data-update-kind="system"]')[1].textContent ?? '';
+    expect(contract).toContain('v3');
+    expect(contract).toContain('contract.fieldName.checks');
+    expect(contract).toContain('contract.fieldName.merge_policy');
+    expect(screen.queryByText('timeline.reported')).toBeNull();
+  });
+
+  it('hides empty ledger and iteration sections instead of drawing bare headers', async () => {
+    respond({
+      '/team/v1/goals/g1': detail({
+        ledger: { milestones: [], attempts: [], facts: [], decisions: [], consults: [] },
+        iterations: [],
+      }),
+    });
     renderAt('/team/s1/goals/g1');
-    await screen.findByTestId('goal-plan');
-    expect(screen.queryByRole('button', { name: 'action.confirmPlan' })).toBeNull();
+    await screen.findByRole('region', { name: 'verifier.title' });
+    expect(screen.queryByRole('region', { name: 'ledger.title' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'iteration.title' })).toBeNull();
   });
 });
