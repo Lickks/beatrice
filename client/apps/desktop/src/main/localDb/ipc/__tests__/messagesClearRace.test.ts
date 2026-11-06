@@ -61,7 +61,7 @@ import {
   purgeRewoundSchedulerPrompts,
   retractPersistedAssistantMessage,
   rewindPersistedUserMessageAfterClear,
-'} from '../messages';
+} from '../messages';
 
 function createDb(): Database.Database {
   const sqlite = new Database(':memory:');
