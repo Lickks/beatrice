@@ -515,7 +515,6 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
       listWorkers: wrap((s, params) => s.listWorkers(params)),
       switchFocus: wrap((s, params) => s.switchFocus(params)),
       sendToWorker: wrap((s, params) => s.sendToWorker(params)),
-      getWorkerQueueStatus: wrap((s, params) => s.getWorkerQueueStatus(params)),
       interruptWorker: wrap((s, params) => s.interruptWorker(params)),
       mergeWorkerQueuedMessages: wrap((s, params) => s.mergeWorkerQueuedMessages(params)),
       updateWorker: wrap((s, params) => s.updateWorker(params)),

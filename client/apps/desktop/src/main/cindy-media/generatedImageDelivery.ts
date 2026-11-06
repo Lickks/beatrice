@@ -56,11 +56,9 @@ interface CodexImageData {
 
 function isGenerationEvent(event: AgentEvent): event is AgentEvent & { data: CodexImageData } {
   if (event.type !== 'image' || event.source !== 'codex') return false;
-  const data = event.data;
-  return !!data && typeof data === 'object' && !Array.isArray(data) &&
-    (data as CodexImageData).kind === 'generation' &&
-    typeof (data as CodexImageData).blockId === 'string' &&
-    (data as CodexImageData).blockId.length > 0;
+  if (!event.data || typeof event.data !== 'object' || Array.isArray(event.data)) return false;
+  const { kind, blockId } = event.data as CodexImageData;
+  return kind === 'generation' && typeof blockId === 'string' && blockId.length > 0;
 }
 
 function stableImageIds(blockId: string): { toolUseId: string; useClientId: string; resultClientId: string } {

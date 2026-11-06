@@ -6707,7 +6707,7 @@ export function reduceConversationEvent(
   envelope: import('../../shared/teamConversation').TeamConversationEvent,
 ): SessionChatState {
   const { event, createdAt, engine, persistId, resolvedContent } = envelope;
-  const agentKind = engine === 'codex' ? 'codex' : 'claude-code';
+  const agentKind: SessionChatState['agentKind'] = engine === 'codex' ? 'codex' : 'claude-code';
   const current = state.agentKind === agentKind ? state : { ...state, agentKind };
   const data = event.data as Record<string, unknown> | null;
   let next: SessionChatState;

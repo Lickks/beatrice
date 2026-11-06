@@ -1,6 +1,7 @@
 import { isDialogueSession } from '@/lib/sessionKind';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { shouldShowOpenPathError } from '../../../shared/openPathResult';
+import { isImDefaultEffort } from '../../../shared/imDefaultSettings';
 /**
  * CCAgentSessionView
  * ---------------------------------------------------------------------------
@@ -2441,7 +2442,7 @@ export function CCAgentSessionView({
   // Lead 与 Worker 都要能从可见入口管理协同；MCP 仍是自动化入口。
   const collabEnabled = isOrcaLeadSessionView;
   const [collabWorker, setCollabWorker] = useState<'cc' | 'codex'>(
-    session?.agentKind === 'claude-code' ? 'codex' : 'cc',
+    session?.agentKind === 'cc' ? 'codex' : 'cc',
   );
   const [collabToggleBusy, setCollabToggleBusy] = useState(false);
   // 「开启协同」富弹窗(CreateWorkerPopover):「+」→协同 OFF 态点击打开,确认后走 requestEnableCollab。
@@ -2643,7 +2644,8 @@ export function CCAgentSessionView({
         role: form.role,
         label: createWorkerLabel(form.role, []),
         model: form.model,
-        effort: form.effort,
+        // 表单的 effort 是任意字符串，IPC 只收标准档位；不在档位表里的不传，由 main 按模型默认
+        effort: isImDefaultEffort(form.effort) ? form.effort : undefined,
         fast: form.fast,
         // null(未显式选来源)不传字段:IPC 侧只认非空 string 为显式来源。
         providerId: form.providerId ?? undefined,

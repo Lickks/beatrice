@@ -357,7 +357,7 @@ export function createTeamEngineAdapter(options: {
         // Typed translators validate provider-specific item contents. The full frame
         // remains intact; this boundary only narrows the method and envelope.
         const call = <F extends (...args: never[]) => unknown>(fn: F, context = true) => {
-          const invoke = fn as (...args: unknown[]) => unknown;
+          const invoke = fn as unknown as (...args: unknown[]) => unknown;
           invoke(params, translationQueue, ...(context ? [translationContext] : []));
         };
         switch (method) {

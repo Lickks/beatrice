@@ -116,6 +116,8 @@ export interface AutopilotRun {
   failure_code?: string | null;
   /** 能重试时是任务上最后失败的那次运行（走任务页同一个 /runs/{id}/retry） */
   retry_run_id?: string | null;
+  /** 这条是重放出来的投递时，指向原投递的 id */
+  replayed_from?: string | null;
   triggered_at: string;
   completed_at: string | null;
   /** 各次尝试（最初那次 + 自动重试 + 手动重试），按时间先后 */

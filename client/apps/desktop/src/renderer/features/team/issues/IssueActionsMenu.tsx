@@ -400,7 +400,6 @@ function AssigneeSubMenu({
   const { t } = useTranslation('teamIssues');
   const options = useAssigneeOptions();
   const [query, setQuery] = useState('');
-  const inputRef = useRef<HTMLInputElement>(null);
   const q = query.trim().toLowerCase();
   const shown = q ? options.filter((o) => matches(o.label, q)) : options;
   const current = issue.assignee_type && issue.assignee_id ? `${issue.assignee_type}:${issue.assignee_id}` : 'none';
@@ -418,16 +417,8 @@ function AssigneeSubMenu({
         <span className="flex-1">{t('field.assignee')}</span>
         {currentLabel && <span className="max-w-28 truncate text-[var(--text-secondary)]">{currentLabel}</span>}
       </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent
-        className="w-60"
-        // 打开时焦点落在搜索框，不被菜单默认的「第一项」抢走
-        onOpenAutoFocus={(e) => {
-          e.preventDefault();
-          inputRef.current?.focus();
-        }}
-      >
+      <DropdownMenuSubContent className="w-60">
         <input
-          ref={inputRef}
           aria-label={t('picker.search')}
           placeholder={t('picker.search')}
           value={query}

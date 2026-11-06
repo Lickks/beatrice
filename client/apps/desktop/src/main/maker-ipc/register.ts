@@ -11272,7 +11272,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         targetSessionId, rawContent: message, source: 'lead', senderLabel: 'Lead', workerId,
         meta: dispatchMeta, ...callbacks,
       });
-      return result.ok ? result : { ok: false, dispatchOutcome: result.dispatchOutcome };
+      if (!result.ok) return { ok: false, dispatchOutcome: result.dispatchOutcome };
+      return { ...result, targetTitle: result.targetTitle ?? null, targetLastUserSendAt: result.targetLastUserSendAt ?? null };
     },
     requestWorkerInterrupt: async (sessionId) => {
       const result = await sessionControlService.stopSessionTurn({ targetSessionId: sessionId });
@@ -16351,7 +16352,10 @@ const generatedImageDelivery = createGeneratedImageDelivery({
     const row = await getSessionRowSnapshotStrict(sessionId);
     return row ? { status: row.status, clearedAt: row.clearedAt ?? null } : null;
   },
-  createMessage: (sessionId, body, options) => createDbMessage(sessionId, body, options),
+  createMessage: (sessionId, body, options) => createDbMessage(sessionId, body, {
+    ...options,
+    broadcastOwnerScope: options.broadcastOwnerScope as ReturnType<typeof captureDataOwnerBroadcastScope> | undefined,
+  }),
   commitMedia: async (sessionId, content) => {
     const committed = await cindyChatAttachments.commitMessageMediaRefs({
       sessionId,

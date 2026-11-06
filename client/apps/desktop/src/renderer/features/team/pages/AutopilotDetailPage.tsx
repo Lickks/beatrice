@@ -363,7 +363,7 @@ export function AutopilotDetailPage() {
   const cols = narrow ? 5 : 6;
   const deliveries = runs.filter((r) => r.source === 'webhook');
   const replay = (d: AutopilotRun) =>
-    act(() => teamApi.post(`${base}/runs/${encodeURIComponent(d.id)}/replay`), t('detail.replayed')).then((ok) => ok && revealHistory());
+    act(() => teamApi.post(`${base}/runs/${encodeURIComponent(d.id)}/replay`), t('detail.replayed')).then((ok) => { if (ok) revealHistory(); return ok; });
   const grantable = members.filter((m) => m.kind !== 'ai' && m.user_id !== ap.created_by
     && !ap.collaborators.some((c) => c.user_id === m.user_id));
 

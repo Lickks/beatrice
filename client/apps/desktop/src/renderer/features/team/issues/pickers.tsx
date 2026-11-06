@@ -98,7 +98,7 @@ export function closeSubmenu() {
  * 点击只展开不收起，所以悬停已经展开后再点不会合上。
  */
 export function useSubmenu(open: boolean, setOpen: (v: boolean) => void, close: () => void) {
-  const timer = useRef<number>();
+  const timer = useRef<number | undefined>(undefined);
   const me = useRef({ close });
   me.current.close = close;
   useEffect(() => {

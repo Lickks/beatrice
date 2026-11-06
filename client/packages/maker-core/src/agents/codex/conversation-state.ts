@@ -59,7 +59,7 @@ export function beginCodexConversationTurn(rt: CodexRuntimeState): void {
 export function captureCodexDoneUsage(
   tracker: UsageTracker,
   rt: CodexRuntimeState,
-  turn: { id: string; durationMs?: number },
+  turn: { id: string; durationMs?: number | null },
 ) {
   const usage = tracker.getTurnUsage();
   const segments = tracker.getTurnUsageSegments();

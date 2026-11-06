@@ -225,7 +225,7 @@ export function createOrcaLifecycleService(deps: OrcaLifecycleDeps): OrcaLifecyc
       const initialTask = hasNonEmptyInitialTask(params.initialTask) ? params.initialTask : undefined;
       // 图片只能随首条任务发送;没有任务时显式报错,不静默丢图。
       if (params.initialTaskImages?.length && !initialTask) {
-        return { ok: false, errorCode: 'INVALID_ARGS', message: 'initial task images require a non-empty initial_task' };
+        return { ok: false, errorCode: 'INVALID_PARAMS', message: 'initial task images require a non-empty initial_task' };
       }
       const request = { ...params, teamId: team.id, workerPermissionMode: workerPermissionModeForCreate(params.workerPermissionMode) };
       const result = await (assertCurrent ? deps.createWorkerInTeam(request, assertCurrent) : deps.createWorkerInTeam(request));

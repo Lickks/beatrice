@@ -604,7 +604,7 @@ export const wakeupCuesOptions = (spaceId: string) =>
     queryFn: async (): Promise<WakeupCues> => {
       const [summaries, paused] = await Promise.all([
         teamApi.get<Record<string, WakeupSummary>>(`${base(spaceId)}/wakeup-summaries`).catch(() => null),
-        teamApi.get<{ issue_id: string }[]>(`${base(spaceId)}/wakeups/paused`).catch(() => []),
+        teamApi.get<{ issue_id: string }[]>(`${base(spaceId)}/wakeups/paused`).catch((): { issue_id: string }[] => []),
       ]);
       return { summaries: summaries ?? {}, paused: new Set(array(paused).map((p) => p.issue_id)) };
     },

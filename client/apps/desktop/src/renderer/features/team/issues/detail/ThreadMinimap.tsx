@@ -35,10 +35,8 @@ interface CommentItem {
   comment: TeamComment;
   thread: MinimapThread;
 }
-interface SectionItem {
-  kind: 'overview' | 'subIssues';
-  id: string;
-}
+// 每种分节单列一个成员：kind 是字面量联合时，排除掉几种后 TS 收窄不到 CommentItem
+type SectionItem = { kind: 'overview'; id: string } | { kind: 'subIssues'; id: string };
 type Item = CommentItem | SectionItem;
 
 /** 子任务区的完成进度；没有子任务时不传 */

@@ -22,6 +22,7 @@ function createdWorker(overrides: Partial<Extract<OrcaWorkerCreationResult, { ok
     teamId: 'team-1',
     workerId: 'worker-1',
     workerSessionId: 'worker-session-1',
+    workingDir: '/work/worker-1',
     softLimitExceeded: false,
     resolved: {
       agent: 'codex',
@@ -405,7 +406,7 @@ describe('OrcaLifecycleService', () => {
       }),
     ).resolves.toEqual({
       ok: false,
-      errorCode: 'INVALID_ARGS',
+      errorCode: 'INVALID_PARAMS',
       message: 'initial task images require a non-empty initial_task',
     });
 

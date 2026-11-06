@@ -3092,7 +3092,7 @@ export class AgentInputCoordinator {
     if (selected.some((entry, index) => state.pendingQueue[start + index] !== entry
       || state.steeringQueueClientIds.includes(entry.clientId)
       || state.queueEditLocks.includes(entry.clientId)
-      || state.recovery?.clientId === entry.clientId
+      || (state.recovery?.kind === 'queue-head' && state.recovery.clientId === entry.clientId)
       || (expectedEntries && expectedEntries[index] !== entry))) return false;
     const replacement = this.preserveRestoredQueueProvenance(first, { ...next, hostAcceptedAtMs: first.hostAcceptedAtMs });
     state.pendingQueue = [...state.pendingQueue.slice(0, start), replacement, ...state.pendingQueue.slice(start + selected.length)];

@@ -11,7 +11,6 @@ export { IssueCatalogProvider, isAgentAssignee, useIssueCatalog, useLoadIssueCat
 export type { IssueCatalog } from './catalog';
 export { CATEGORY_ORDER, groupStatuses, PriorityIcon, StatusIcon } from './icons';
 export {
-  ActorAvatar,
   AssigneePicker,
   DateField,
   LabelChips,

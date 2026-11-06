@@ -14,10 +14,12 @@ import { cn } from '@/lib/utils';
 
 import type { CommentEditorHandle, ComposerTrigger } from '../comments/CommentEditor';
 import { scrollPickerRowIntoView } from '../components/pickerKeys';
-import type { EmployeeSkill } from '../skills/skills';
 import { filterSkills } from '../skills/skills';
 import { isImeComposing } from '../issues/detail/mentionOptions';
 import { mentionMarkdown } from '../issues/mentions';
+
+/** 斜杠菜单只用到这几项；数字员工详情（employees/types）和技能页（skills）的技能对象都满足 */
+type SlashSkill = { id: string; name: string; description: string; enabled: boolean };
 
 export function useSkillSlash({
   editor,
@@ -25,7 +27,7 @@ export function useSkillSlash({
   placement = 'above',
 }: {
   editor: RefObject<CommentEditorHandle | null>;
-  skills: EmployeeSkill[];
+  skills: SlashSkill[];
   placement?: 'above' | 'below';
 }) {
   const { t } = useTranslation('teamChat');
@@ -36,7 +38,7 @@ export function useSkillSlash({
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => scrollPickerRowIntoView(listRef.current), [active]);
 
-  const insert = (s: EmployeeSkill) => {
+  const insert = (s: SlashSkill) => {
     if (!slash) return;
     editor.current?.replace(slash.from, slash.to, `${mentionMarkdown('skill', s.id, s.name)} `);
   };

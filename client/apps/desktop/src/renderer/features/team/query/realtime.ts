@@ -108,15 +108,16 @@ export function applyChatEvent(qc: QueryClient, spaceId: string | null, event: T
     ? (payload.message as { role?: unknown; content?: unknown; failure_reason?: unknown; created_at?: unknown })
     : null;
   if (!message || typeof message.content !== 'string' || typeof message.created_at !== 'string') return;
+  const { content, created_at: createdAt } = message;
   const patch = (chat: TeamChat): TeamChat => ({
     ...chat,
     last_message: {
       role: typeof message.role === 'string' ? message.role : chat.last_message?.role ?? 'assistant',
-      content: message.content.slice(0, 200),
+      content: content.slice(0, 200),
       failure_reason: typeof message.failure_reason === 'string' ? message.failure_reason : null,
-      created_at: message.created_at as string,
+      created_at: createdAt,
     },
-    updated_at: message.created_at as string,
+    updated_at: createdAt,
   });
   update(activeKey, (list) => list.map((chat) => (chat.id === chatId ? patch(chat) : chat)));
   update(archivedKey, (list) => list.map((chat) => (chat.id === chatId ? patch(chat) : chat)));

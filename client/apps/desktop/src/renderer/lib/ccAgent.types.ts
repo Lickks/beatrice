@@ -2,7 +2,7 @@ import type { Effort, PermissionMode } from '@/lib/userPreferences.types';
 import type { SessionSource } from '../../shared/sessionSource';
 import type { TurnUsageDetails } from '../../shared/turnUsageDetails';
 import type { RegionalMoney } from '../../shared/regionalMoney';
-import type { AutoResumeInfo, RecoveryCheckpoint } from '../../shared/agentInputQueue';
+import type { AgentInputQueuedMessage, AutoResumeInfo, RecoveryCheckpoint } from '../../shared/agentInputQueue';
 import type { ReviewRunMeta } from '../../shared/reviewRun';
 import type { AgentTaskTerminalStatus } from '@cindy/maker-shared/agent-task';
 
@@ -104,7 +104,8 @@ export interface CcMeta {
    * Host-side origin marker（与 delivery 同类，非 SDK 字段）。
    * scheduler 注入的 user 消息携带；用户手动输入的消息无此字段。
    */
-  origin?: MessageAutomationOrigin;
+  /** 落库的来源：自动化（scheduleName 老数据可能缺）或排队项的协同 / 跨任务发送；渲染端只把 kind==='scheduler' 画成自动化标签 */
+  origin?: MessageAutomationOrigin | Exclude<AgentInputQueuedMessage['origin'], { kind: 'scheduler' } | undefined>;
 
   /**
    * Host-side silent-stop 自动续跑标记(与 delivery 同类,非 SDK 字段)。
