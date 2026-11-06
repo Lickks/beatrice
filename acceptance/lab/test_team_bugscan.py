@@ -112,23 +112,28 @@ def test_deleting_an_option_in_use_is_a_conflict_not_a_500(me: Node) -> None:
 
 
 @pytest.mark.case("W-986")
-def test_key_result_decimals_round_trip_and_unchanged_value_adds_no_history(cp: Cp, me: Node) -> None:
+def test_metric_decimals_round_trip_and_unchanged_check_adds_no_version(cp: Cp, me: Node) -> None:
     with space_with_employees(cp, me) as (sid, made):
         emp = new_employee(me, sid, made, access="space")
-        g = new_goal(me, sid, emp["id"], require_plan_confirm=False, key_results=[
-            {"name": "acc-big", "comparator": "gte", "target_value": 123456789, "current_value": 0}])
-        kr = g["key_results"][0]["id"]
+        project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")["id"]
+        g = new_goal(me, sid, emp["id"], checks=[{
+            "kind": "command", "name": "acc-big", "command": "true", "project_id": project,
+            "metric": {"pattern": r"value: ([\d.]+)", "comparator": "gte", "target": 123456789.3}}])
 
         def read() -> dict[str, Any]:
-            return must(team("GET", f"/goals/{g['id']}", me), "读目标")["key_results"][0]
+            return must(team("GET", f"/goals/{g['id']}", me), "读目标")
 
-        must(team("PATCH", f"/key-results/{kr}", me, {"current_value": 0.3}), "设当前值 0.3")
         got = read()
-        assert (got["target_value"], got["current_value"]) == (123456789, 0.3), f"读回的值被截断: {got!r:.300}"
-        assert len(got["history"]) == 1, f"{got['history']!r:.300}"
-        must(team("PATCH", f"/key-results/{kr}", me, {"current_value": 0.3}), "再提交 0.3")
-        again = read()
-        assert again["current_value"] == 0.3 and len(again["history"]) == 1, f"值没变却记了历史: {again['history']!r:.300}"
+        assert got["checks"][0]["metric"]["target"] == 123456789.3, f"读回的值被截断: {got['checks'][0]!r:.300}"
+        version = got["contract_version"]
+        cid = got["checks"][0]["id"]
+        must(team("PATCH", f"/goal-checks/{cid}", me, {"metric": {"pattern": r"value: ([\d.]+)", "comparator": "gte",
+                                                                  "target": 0.3}}), "目标值改成 0.3")
+        got = read()
+        assert got["checks"][0]["metric"]["target"] == 0.3 and got["contract_version"] == version + 1
+        must(team("PATCH", f"/goal-checks/{cid}", me, {"metric": {"pattern": r"value: ([\d.]+)", "comparator": "gte",
+                                                                  "target": 0.3, "unit": ""}}), "再提交一次 0.3")
+        assert read()["contract_version"] == version + 1, "判据没变却出了新版本"
 
 
 @pytest.mark.case("W-987")

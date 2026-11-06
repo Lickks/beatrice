@@ -66,7 +66,7 @@ def test_publish_preview_install_into_another_space(cp: Cp, me: Node) -> None:
             "建自动化")["id"]
         goal = must(team("POST", f"/spaces/{src}/goals", me, {
             "title": acc_name("goal"), "description": "acc", "owner_type": "employee", "owner_id": emp["id"],
-            "key_results": [{"name": "acc-kr", "comparator": "gte", "target_value": 1}]}), "建目标")["id"]
+            "token_budget": 1_000_000, "checks": [{"kind": "manual", "name": "acc-check"}]}), "建目标")["id"]
         # 目标空间里先有一个同名数字员工 → 预览撞名
         new_employee(me, dst, made_dst, name=emp["name"])
 
@@ -101,8 +101,9 @@ def test_publish_preview_install_into_another_space(cp: Cp, me: Node) -> None:
             assert (new_ap["status"], new_ap["assignee_id"], new_ap["project_id"]) == (
                 "paused", new_emp["id"], made["projects"]["p1"])
             new_goal = must(team("GET", f"/goals/{made['goals']['g1']}", me), "读目标")
-            assert (new_goal["status"], new_goal["proposer_id"], new_goal["owner_id"]) == (
-                "planning", my_id, new_emp["id"])
+            assert (new_goal["status"], new_goal["proposer_id"], new_goal["owner_id"], new_goal["token_budget"]) == (
+                "drafting", my_id, new_emp["id"], 1_000_000)
+            assert [c["name"] for c in new_goal["checks"]] == ["acc-check"]
             assert must(team("GET", f"/templates/{tpl['id']}", me), "读模板")["install_count"] == 1
         finally:
             withdraw(me, tpl["id"])
