@@ -56,6 +56,7 @@
     "members": "指定成员",
     "space": "整个团队空间",
     "noMembers": "团队空间里还没有其他成员。",
+    "pickMembers": "选择成员",
     "ownerOnly": "只有所有者能改谁能用。"
   },
   "actions": {

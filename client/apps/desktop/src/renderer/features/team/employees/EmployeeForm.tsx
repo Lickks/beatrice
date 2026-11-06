@@ -22,6 +22,7 @@ import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
+import { ActorMultiField, actorOption } from '../components/ActorField';
 import { LoadFailed } from '../components/LoadStates';
 import { InstructionsEditor } from '../components/InstructionsEditor';
 import { StarterList, useShownStarters } from '../chat/StarterList';
@@ -356,21 +357,18 @@ export function AccessPicker({
       </div>
       {access === 'members' && (
         <div className="px-4 py-3">
-          <div className="flex max-h-48 flex-col overflow-auto rounded-lg border border-[var(--settings-theme-card-border)]">
-            {candidates.length === 0 && <span className="p-2 text-xs text-[var(--text-secondary)]">{t('access.noMembers')}</span>}
-            {candidates.map((m) => (
-              <label key={m.user_id} className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm hover:bg-[var(--surface-hover)]">
-                <input
-                  type="checkbox"
-                  checked={selected.includes(m.user_id)}
-                  disabled={disabled}
-                  onChange={() => toggle(m.user_id)}
-                />
-                <span className="truncate">{m.display_name || m.username}</span>
-                <span className="truncate text-xs text-[var(--text-secondary)]">{m.username}</span>
-              </label>
-            ))}
-          </div>
+          {candidates.length === 0 ? (
+            <span className="text-12 text-[var(--text-secondary)]">{t('access.noMembers')}</span>
+          ) : (
+            <ActorMultiField
+              ariaLabel={t('access.members')}
+              placeholder={t('access.pickMembers')}
+              values={selected}
+              disabled={disabled}
+              onToggle={toggle}
+              options={candidates.map((m) => actorOption('member', m.user_id, m.display_name || m.username, m.user_id))}
+            />
+          )}
         </div>
       )}
     </>

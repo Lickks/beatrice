@@ -810,6 +810,31 @@ describe('EmployeeDetailPage · runs and actions', () => {
     expect((await screen.findByRole('status')).textContent).toBe('common.saved');
   });
 
+  it('谁能用选「指定成员」：成员从带头像的弹出列表里勾，框里列出选中的人，保存带上名单', async () => {
+    routes({
+      '/team/v1/employees/e1': emp({}),
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/spaces/s1/employees': [emp({})],
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+    });
+    api.patch.mockImplementation(async (_path: string, body: Partial<TeamEmployee>) => emp({ ...body }));
+    at('/team/s1/employees/e1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.settings' }));
+    const access = screen.getByRole('region', { name: 'form.access' });
+    fireEvent.click(within(access).getByRole('radio', { name: 'access.members' }));
+    const field = within(access).getByRole('button', { name: 'access.members' });
+    expect(field.textContent).toBe('access.pickMembers');
+    expect(within(access).queryByRole('checkbox')).toBeNull();
+    fireEvent.click(field);
+    const bob = await screen.findByRole('option', { name: 'Bob' });
+    expect(bob.querySelector('[data-avatar]')).toBeTruthy();
+    fireEvent.click(bob);
+    expect(field.textContent).toContain('Bob');
+    await waitFor(() => expect(api.patch).toHaveBeenCalled(), { timeout: 3000 });
+    expect(api.patch.mock.calls.at(-1)![1]).toMatchObject({ access: 'members', access_members: ['u2'] });
+  });
+
   it('a space admin who is not the owner saves without touching 谁能用', async () => {
     routes({
       '/team/v1/employees/e1': emp({ is_owner: false }),

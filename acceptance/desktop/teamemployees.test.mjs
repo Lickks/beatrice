@@ -338,7 +338,17 @@ test(acc.case('D-209', 'Access 设为指定成员后，名单里的成员能看�
   await openDetail(space, emp);
   await press(page.getByRole('tab', { name: '设置', exact: true }));
   await press(page.getByRole('radio', { name: '指定成员', exact: true }));
-  await page.getByRole('checkbox', { name: new RegExp(listed.username) }).check();
+  const field = page.getByRole('button', { name: '指定成员', exact: true });
+  assert.equal((await field.innerText()).trim(), '选择成员', '没选人时框里不是「选择成员」');
+  await press(field);
+  const list = page.getByRole('listbox', { name: '指定成员' });
+  await list.locator('xpath=..').getByPlaceholder('搜索…', { exact: true }).waitFor();
+  const row = list.locator(`[role="option"][data-value="${listed.userId}"]`);
+  await row.locator('[data-avatar]').waitFor();
+  await press(row);
+  await page.keyboard.press('Escape');
+  await list.waitFor({ state: 'detached' });
+  await field.locator('[data-avatar]').waitFor();
 
   const seen = await waitFor(async () => {
     const r = await api('GET', `/team/v1/employees/${emp.id}`, { token: listed.token });

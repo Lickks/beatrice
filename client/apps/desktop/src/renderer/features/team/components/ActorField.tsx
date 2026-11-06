@@ -64,3 +64,58 @@ export function ActorField({
     />
   );
 }
+
+/** 多选版：框里排已选的人（头像 + 名字），点开同款列表勾选，选完不关 */
+export function ActorMultiField({
+  id,
+  ariaLabel,
+  options,
+  values,
+  onToggle,
+  placeholder,
+  disabled,
+}: {
+  id?: string;
+  ariaLabel: string;
+  options: PickerOption[];
+  values: string[];
+  onToggle: (value: string) => void;
+  placeholder: string;
+  disabled?: boolean;
+}) {
+  const picked = options.filter((o) => values.includes(o.value));
+  return (
+    <OptionsPicker
+      multiple
+      ariaLabel={ariaLabel}
+      options={options}
+      selected={values}
+      onSelect={onToggle}
+      width="w-[var(--radix-popover-trigger-width)]"
+      trigger={
+        <button
+          type="button"
+          id={id}
+          aria-label={ariaLabel}
+          disabled={disabled}
+          data-placeholder={picked.length ? undefined : ''}
+          className={cn(selectTriggerClass(), 'h-auto min-h-9 w-full py-1')}
+        >
+          {picked.length ? (
+            <span className="flex min-w-0 flex-1 flex-wrap gap-1">
+              {picked.map((o) => (
+                <span key={o.value} className="inline-flex max-w-40 items-center gap-1 rounded-full bg-[var(--surface-chip)] py-0.5 pl-0.5 pr-2 text-12 text-[var(--text-primary)]">
+                  {o.icon}
+                  <span className="truncate">{o.label}</span>
+                </span>
+              ))}
+            </span>
+          ) : (
+            <span className="min-w-0 flex-1 truncate text-left">{placeholder}</span>
+          )}
+          <ChevronDown size={14} className="shrink-0 text-[var(--settings-eye-icon)]" aria-hidden="true" />
+        </button>
+      }
+    />
+  );
+}
