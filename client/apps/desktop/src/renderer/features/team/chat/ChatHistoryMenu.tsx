@@ -1,7 +1,8 @@
 /**
  * 浮动 / 停靠对话头部的「标题 ▾」历史对话下拉（照 Multica chat-window SessionDropdown）：
  * - 触发器是当前对话标题，当前对话在跑时标题后跟扫光的「正在回复…」；触发器右边汇总别的对话：几个在回复、几个有新回复
- * - 列表是置顶 + 最近（不含归档），每行员工头像、标题（从任务发起的带任务小图标），右边「正在回复… / 状态点 / 时间」
+ * - 列表分「置顶」「最近」两组（不含归档），紧凑单行：24px 员工头像、标题（从任务发起的带任务小图标），右边「正在回复… / 状态点 / 时间」；
+ *   标题常规字重、未读加粗，当前对话左侧一条细色条
  * - 悬停：在跑的行只有「停止」（行内确认），其余行「重命名」「归档」；不给删除，删除只在对话页（照 Multica：浮窗不提供硬删）
  */
 import { Archive, ChevronDown, ListTodo, Pencil, Square } from 'lucide-react';
@@ -18,14 +19,7 @@ import { ShimmerText } from '../components/motion';
 import { RenameInput } from './ChatMenu';
 import { ConfirmRow, RowIcon } from './ChatThreadList';
 import { chatApi, formatChatTime, groupChats, type TeamChat } from './model';
-import {
-  LIST_ROW_AVATAR_SIZE,
-  LIST_ROW_AVATAR_SLOT,
-  LIST_ROW_BASE,
-  LIST_ROW_TITLE,
-  LIST_ROW_TWO_LINE,
-  listRowState,
-} from '../components/listRow';
+import { LIST_ROW_BASE, LIST_ROW_ONE_LINE, LIST_ROW_TITLE, listRowState } from '../components/listRow';
 
 export function ChatHistoryMenu({
   chats,
@@ -52,6 +46,7 @@ export function ChatHistoryMenu({
   const [confirmStop, setConfirmStop] = useState<string | null>(null);
   const { pinned, recent } = groupChats(chats);
   const list = [...pinned, ...recent];
+  const header = (label: string) => <div className="px-2 pb-1 pt-1.5 text-xs text-[var(--text-tertiary)]">{label}</div>;
   const othersRunning = list.filter((c) => c.id !== activeId && running.has(c.id)).length;
   const othersUnread = list.filter((c) => c.id !== activeId && c.has_unread).length;
 
@@ -70,14 +65,15 @@ export function ChatHistoryMenu({
     const unread = chat.has_unread && chat.id !== activeId;
     const failed = Boolean(chat.last_message?.failure_reason);
     const stopping = typing && confirmStop === chat.id;
+    const current = chat.id === activeId;
     return (
       <div
         key={chat.id}
         role="button"
         tabIndex={0}
         data-chat-history-row={chat.id}
-        aria-current={chat.id === activeId ? 'true' : undefined}
-        className={cn('group relative cursor-pointer', LIST_ROW_TITLE, LIST_ROW_BASE, LIST_ROW_TWO_LINE, listRowState(chat.id === activeId))}
+        aria-current={current ? 'true' : undefined}
+        className={cn('group relative cursor-pointer', LIST_ROW_TITLE, LIST_ROW_BASE, LIST_ROW_ONE_LINE, listRowState(current))}
         onClick={() => {
           setOpen(false);
           onSelect(chat);
@@ -88,8 +84,9 @@ export function ChatHistoryMenu({
           onSelect(chat);
         }}
       >
-        <span className={LIST_ROW_AVATAR_SLOT}>
-          <ActorFace type="employee" id={chat.employee_id} name={chat.employee_name} size={LIST_ROW_AVATAR_SIZE} />
+        {current && <span className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-[var(--accent-cta-bg)]" aria-hidden data-chat-history-current />}
+        <span className="relative flex size-6 shrink-0 items-center justify-center">
+          <ActorFace type="employee" id={chat.employee_id} name={chat.employee_name} size="md" />
         </span>
         {stopping ? (
           <ConfirmRow
@@ -117,7 +114,7 @@ export function ChatHistoryMenu({
         ) : (
           <>
             {chat.issue_id && <ListTodo size={13} className="shrink-0 text-[var(--text-tertiary)]" aria-label={t('list.issueChat')} />}
-            <span className={cn('min-w-0 flex-1 truncate', unread ? 'font-semibold' : 'font-medium')} title={rowTitle}>
+            <span className={cn('min-w-0 flex-1 truncate', unread ? 'font-semibold' : 'font-normal')} title={rowTitle}>
               {rowTitle}
             </span>
             <span className="flex shrink-0 items-center gap-1 text-11 group-hover:invisible group-focus-within:invisible">
@@ -196,7 +193,16 @@ export function ChatHistoryMenu({
           </button>
         </PopoverTrigger>
         <PopoverContent align="start" className="z-[10001] max-h-[360px] w-80 overflow-y-auto p-1" data-chat-history-list>
-          {list.length ? list.map(row) : <p className="px-2 py-3 text-xs text-[var(--text-tertiary)]">{t('list.empty')}</p>}
+          {list.length ? (
+            <>
+              {pinned.length > 0 && header(t('list.pinnedGroup'))}
+              {pinned.map(row)}
+              {recent.length > 0 && header(t('list.recent'))}
+              {recent.map(row)}
+            </>
+          ) : (
+            <p className="px-2 py-3 text-xs text-[var(--text-tertiary)]">{t('list.empty')}</p>
+          )}
         </PopoverContent>
       </Popover>
       {othersRunning > 0 && (

@@ -12,6 +12,9 @@ export const LIST_ROW_BASE = 'flex w-full min-w-0 items-center gap-2.5 rounded-m
 /** 两行式行（标题 + 第二行）的固定高度；悬停操作和确认条不会让列表跳动 */
 export const LIST_ROW_TWO_LINE = 'h-14';
 
+/** 单行式行（只有标题：对话历史下拉）的固定高度；头像用 md（24px），放在 24px 槽位里 */
+export const LIST_ROW_ONE_LINE = 'h-10';
+
 /** 标题字号（14px，即 Multica 的 text-body） */
 export const LIST_ROW_TITLE = 'text-sm';
 

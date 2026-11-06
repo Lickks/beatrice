@@ -325,6 +325,33 @@ describe('floating chat panel', () => {
     expect(localStorage.getItem(LAST_CHAT)).toBe('c1');
   });
 
+  it('历史下拉分「置顶」「最近」两组，当前对话左侧有细色条', async () => {
+    api.post.mockResolvedValue({});
+    serve({
+      '/team/v1/spaces/s1/chats?status=active': [
+        chat('c1', { updated_at: '2026-10-03T00:00:00Z' }),
+        chat('c2', { updated_at: '2026-10-02T00:00:00Z', pinned: true, pinned_at: '2026-10-01T00:00:00Z' }),
+      ],
+      '/team/v1/spaces/s1/chats/pending': [],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+    localStorage.setItem(LAST_CHAT, 'c1');
+    renderAt('/team/s1/issues');
+    fireEvent.click(fab()!);
+    await waitFor(() => expect(title()).toBe('Chat c1'));
+    fireEvent.click(screen.getByRole('button', { name: 'dock.history' }));
+    const list = document.querySelector('[data-chat-history-list]')!;
+    expect([...list.children].map((el) => el.getAttribute('data-chat-history-row') ?? el.textContent)).toEqual([
+      'list.pinnedGroup',
+      'c2',
+      'list.recent',
+      'c1',
+    ]);
+    expect(document.querySelector('[data-chat-history-row="c1"] [data-chat-history-current]')).toBeTruthy();
+    expect(document.querySelector('[data-chat-history-row="c2"] [data-chat-history-current]')).toBeNull();
+  });
+
   it('历史里归档正在看的对话：切到相邻的那段', async () => {
     twoChats();
     api.patch.mockImplementation(async () => chat('c2', { status: 'archived' }));

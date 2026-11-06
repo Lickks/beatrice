@@ -8,6 +8,7 @@ import {
   LIST_ROW_BASE,
   LIST_ROW_META,
   LIST_ROW_MENU_TRIGGER,
+  LIST_ROW_ONE_LINE,
   LIST_ROW_TITLE,
   LIST_ROW_TWO_LINE,
   listRowState,
@@ -19,9 +20,11 @@ const TEAM_DIR = fileURLToPath(new URL('..', import.meta.url));
 const TWO_LINE_ROWS = [
   'pages/InboxPage.tsx',
   'chat/ChatThreadList.tsx',
-  'chat/ChatHistoryMenu.tsx',
   'employees/EmployeeWorkspaceTab.tsx',
 ];
+
+/** 单行式行：只有标题一行，固定 h-10 */
+const ONE_LINE_ROWS = ['chat/ChatHistoryMenu.tsx'];
 
 /** 多行或带进度条的行：只共用外壳（圆角、选中/悬停色），高度自定 */
 const SHELL_ROWS = ['employees/EmployeeRuns.tsx', 'vcs/PullRequestsSection.tsx', 'issue-views/FilterExtras.tsx'];
@@ -29,8 +32,9 @@ const SHELL_ROWS = ['employees/EmployeeRuns.tsx', 'vcs/PullRequestsSection.tsx',
 const read = (rel: string) => readFileSync(`${TEAM_DIR}${rel}`, 'utf8');
 
 describe('列表行规格', () => {
-  it('规格取值照 Multica：两行式行 h-14、标题 14px、次要文字 12px、头像 lg', () => {
+  it('规格取值照 Multica：两行式行 h-14、单行式行 h-10、标题 14px、次要文字 12px、头像 lg', () => {
     expect(LIST_ROW_TWO_LINE).toBe('h-14');
+    expect(LIST_ROW_ONE_LINE).toBe('h-10');
     expect(LIST_ROW_TITLE).toBe('text-sm');
     expect(LIST_ROW_META).toBe('text-12');
     expect(LIST_ROW_AVATAR_SIZE).toBe('lg');
@@ -50,6 +54,12 @@ describe('列表行规格', () => {
     expect(src).toContain('LIST_ROW_TWO_LINE');
   });
 
+  it.each(ONE_LINE_ROWS)('%s 引用共享规格并固定单行式高度', (rel) => {
+    const src = read(rel);
+    expect(src).toContain("components/listRow'");
+    expect(src).toContain('LIST_ROW_ONE_LINE');
+  });
+
   it('行尾「…」按钮：24px 方块，平时透明，悬停时淡入', () => {
     expect(LIST_ROW_MENU_TRIGGER).toContain('h-6 w-6');
     expect(LIST_ROW_MENU_TRIGGER).toContain('opacity-0');
@@ -60,7 +70,7 @@ describe('列表行规格', () => {
     expect(read(rel)).toContain('LIST_ROW_MENU_TRIGGER');
   });
 
-  it.each([...TWO_LINE_ROWS, ...SHELL_ROWS])('%s 引用共享规格，不手写行外壳', (rel) => {
+  it.each([...TWO_LINE_ROWS, ...ONE_LINE_ROWS, ...SHELL_ROWS])('%s 引用共享规格，不手写行外壳', (rel) => {
     expect(read(rel)).toContain("components/listRow'");
   });
 
