@@ -190,9 +190,10 @@ def test_ladder_reflect_then_second_opinion_then_escalate() -> None:
     g = e.goal(checks=[cmd(pid)], stall_threshold=1)
     gid = g["id"]
     iterate(e, gid, fail())
-    assert e.get(gid).ladder_level == 1
+    row = e.get(gid)
+    assert row.ladder_level == 1 and row.idle_level == 0  # 升一级就立刻换思路，不退避
+    assert parse_iso(row.next_iteration_at) <= now_dt()
     assert [u["event"] for u in e.detail(gid)["updates"]][-1] == "ladder"
-    e.set_goal(gid, next_iteration_at=None)
     step(e, gid)
     with e.h.ctx.session() as s:
         assert "Escalation level 1 — reflect" in goal_prompt(s, s.get(tm.TeamRun, latest(e, gid).run_id))

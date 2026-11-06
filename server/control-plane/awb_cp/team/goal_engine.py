@@ -442,15 +442,16 @@ class GoalEngine:
             self._verified(session, goal)
             return
         # 换路阶梯
+        climbed = False
         if progress:
             goal.ladder_level, goal.no_progress = 0, 0
         else:
             goal.no_progress = int(goal.no_progress or 0) + 1
             if goal.no_progress >= max(1, int(goal.stall_threshold or 3)) and int(goal.ladder_level or 0) < 3:
-                goal.ladder_level, goal.no_progress = int(goal.ladder_level or 0) + 1, 0
+                goal.ladder_level, goal.no_progress, climbed = int(goal.ladder_level or 0) + 1, 0, True
                 self._ladder_note(session, goal, goal.ladder_level, "")
-        # 下一轮
-        if progress or goal.pending_reasons_json:
+        # 下一轮：有进展、来过事件、刚升一级（要换思路）立即开；同一级里没进展就退避
+        if progress or climbed or goal.pending_reasons_json:
             goal.idle_level, goal.next_iteration_at = 0, iso()
         else:
             goal.idle_level = min(int(goal.idle_level or 0) + 1, len(BACKOFF) - 1)
