@@ -348,9 +348,10 @@ export function verifierProgress(goal: Pick<TeamGoal, 'verifier'>): { met: numbe
   };
 }
 
-/** 指标走势：history 里读到的指标值（时间正序），跳过没读到数的轮次。 */
+/** 指标走势：默认分支上读到的指标值（时间正序）；合并门在 MR 分支上跑的、没读到数的跳过。 */
 export function metricSeries(check: Pick<GoalCheck, 'history'>): number[] {
   return (check.history ?? [])
+    .filter((r) => r.purpose !== 'merge')
     .map((r) => r.metric_value)
     .filter((v): v is number => v !== null);
 }

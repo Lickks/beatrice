@@ -129,6 +129,7 @@ describe('goal model', () => {
 
   it('metric series keeps only the rounds that read a number', () => {
     expect(metricSeries({ history: [checkResult(3), checkResult(null), checkResult(5)] })).toEqual([3, 5]);
+    expect(metricSeries({ history: [checkResult(3), { ...checkResult(9), purpose: 'merge' }] })).toEqual([3]);
     expect(metricSeries({})).toEqual([]);
   });
 
