@@ -712,7 +712,7 @@ def _install_workflow(session: Session, space_id: str, user_id: str, w: dict[str
         raw = {"handler": handler, "instructions": step.get("instructions", "")}
         raw.update({"new_status": step["status"]} if step.get("status") else {"status_key": step["status_key"]})
         inputs.append(raw)
-    steps, created_status = workflows._resolve_inputs(session, space_id, inputs)
+    steps, created_status = workflows._resolve_inputs(session, space_id, inputs, allow_create=True)
     key_map = {src["status_key"]: dst["status_key"] for src, dst in zip(w["steps"], steps)}
     for src, dst in zip(w["steps"], steps):
         for ref_key in ("next_status_key", "back_status_key"):
