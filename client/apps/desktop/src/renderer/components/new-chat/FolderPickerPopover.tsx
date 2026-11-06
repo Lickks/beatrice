@@ -154,6 +154,10 @@ interface FolderPickerPopoverProps {
     option?: FolderPickerOption,
   ) => void | Promise<void>;
   projectOptions?: readonly FolderPickerOption[];
+  /** 列出「对话」那一行（选 Worker 项目目录时关掉） */
+  allowDialogue?: boolean;
+  /** 项目行带删除按钮（选 Worker 项目目录时关掉） */
+  allowRemove?: boolean;
   /**
    * 非空 = 项目区列的是这台对端设备的项目(本机时不传)。只用于空态文案与「浏览文件夹」
    * 的目标设备,行本身的归属仍看每个 option 的 remoteDevice。
@@ -189,6 +193,8 @@ export function FolderPickerPopover({
   onOpenChange,
   onSelect,
   projectOptions,
+  allowDialogue = true,
+  allowRemove = true,
   deviceScope,
   onRemoveRemoteProject,
   onAddRemoteProject,
@@ -300,11 +306,11 @@ export function FolderPickerPopover({
   };
 
   const renderProject = (project: FolderPickerOption, index: number) => {
-    const canRemove = project.awbWorkspace
+    const canRemove = allowRemove && (project.awbWorkspace
       ? isAwbWorkspaceDeletable(awbWorkspaceNameFromWorkingDir(project.path))
       : project.sshProject
         ? false
-        : !project.remoteDevice || onRemoveRemoteProject !== undefined;
+        : !project.remoteDevice || onRemoveRemoteProject !== undefined);
     // 有搜索词时首个结果常亮:回车选中的就是它。
     const isEnterTarget = activeProjectQuery !== '' && index === 0;
     return (
@@ -508,26 +514,30 @@ export function FolderPickerPopover({
       >
         {isProjectPicker && (
           <>
-            <div className="px-3 py-2">
-              <span className="text-xs font-normal text-[var(--folder-label)]">
-                {t('newChat.folderPicker.dialogueOrSelectProject')}
-              </span>
-            </div>
-            <button
-              type="button"
-              disabled={selectionPending}
-              onClick={() => handleSelectPath('', 'dialogue')}
-              className={cn(
-                'flex w-full items-center gap-3 rounded-[8px] px-3 py-[10px] text-left',
-                'transition-colors outline-none',
-                'hover:bg-[var(--folder-item-hover)]',
-              )}
-            >
-              <MessageCircle size={20} className="shrink-0 text-[var(--folder-item-icon)]" />
-              <span className="relative top-px text-sm font-medium text-[var(--folder-item-name)]">
-                {t('newChat.folderPicker.dialogue')}
-              </span>
-            </button>
+            {allowDialogue && (
+              <>
+                <div className="px-3 py-2">
+                  <span className="text-xs font-normal text-[var(--folder-label)]">
+                    {t('newChat.folderPicker.dialogueOrSelectProject')}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={selectionPending}
+                  onClick={() => handleSelectPath('', 'dialogue')}
+                  className={cn(
+                    'flex w-full items-center gap-3 rounded-[8px] px-3 py-[10px] text-left',
+                    'transition-colors outline-none',
+                    'hover:bg-[var(--folder-item-hover)]',
+                  )}
+                >
+                  <MessageCircle size={20} className="shrink-0 text-[var(--folder-item-icon)]" />
+                  <span className="relative top-px text-sm font-medium text-[var(--folder-item-name)]">
+                    {t('newChat.folderPicker.dialogue')}
+                  </span>
+                </button>
+              </>
+            )}
             <div className="px-3 pb-1 pt-3">
               <span className="text-xs font-normal text-[var(--folder-label)]">
                 {t('newChat.folderPicker.projects')}

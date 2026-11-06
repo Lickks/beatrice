@@ -334,8 +334,9 @@ export function CreateWorkerPopover({
     const remembered = stored.modelSelectionByHost[selectionScope];
     const selection = remembered?.agentDeviceId === (deviceId ?? null) ? remembered : undefined;
     const preferredAgent = selection?.agent ?? stored.lastAgent;
+    // 账号里记住的选择可能是 pi（工具创建的），这个面板只有 Claude / Codex，按默认引擎开
     const restoredAgent =
-      hidden.has(preferredAgent === 'claude-code' ? 'cc' : preferredAgent)
+      preferredAgent === 'pi' || hidden.has(preferredAgent === 'claude-code' ? 'cc' : preferredAgent)
         ? defaultWorkerAgent
         : preferredAgent;
     const agentPrefs = selection?.agent === restoredAgent ? selection : stored[restoredAgent];

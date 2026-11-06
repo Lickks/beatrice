@@ -662,14 +662,20 @@ export async function copyClaudeSiviDirs(
  *   9. git config --global --add safe.directory <path>
  *  10. worktreeStore.set(sessionId, meta) → 同步写 sessions.worktree_path
  */
-export async function createWorktree(req: CreateWorktreeReq): Promise<CreateWorktreeResp> {
-  const create = () => withCreateWorktreeQueue(req.baseRepo, () => createWorktreeInner(req));
+// 只有要等后台检出的调用方（Worker 进子目录前）才登记句柄；普通创建照旧不等
+const backgroundCheckouts = new Map<string, Promise<void>>();
+export async function awaitBackgroundCheckout(sessionId: string): Promise<void> {
+  await backgroundCheckouts.get(sessionId);
+}
+
+export async function createWorktree(req: CreateWorktreeReq, options?: { trackBackgroundCheckout?: boolean }): Promise<CreateWorktreeResp> {
+  const create = () => withCreateWorktreeQueue(req.baseRepo, () => createWorktreeInner(req, options));
   return req.recoveryKey === undefined
     ? create()
     : withPrecreatedWorktreeOperationQueue(req.sessionId, create);
 }
 
-async function createWorktreeInner(req: CreateWorktreeReq): Promise<CreateWorktreeResp> {
+async function createWorktreeInner(req: CreateWorktreeReq, options?: { trackBackgroundCheckout?: boolean }): Promise<CreateWorktreeResp> {
   const snap: CreatedSnapshot = {};
   const totalStartedAt = Date.now();
   try {
@@ -808,6 +814,13 @@ async function createWorktreeInner(req: CreateWorktreeReq): Promise<CreateWorktr
     try {
       const stageRes = await timed('stage checkout', () => stageCheckout(worktreePath));
       bgPromise = stageRes.fullCheckoutPromise;
+      if (options?.trackBackgroundCheckout) {
+        const settled = bgPromise.catch(() => undefined);
+        backgroundCheckouts.set(req.sessionId, settled);
+        void settled.finally(() => {
+          if (backgroundCheckouts.get(req.sessionId) === settled) backgroundCheckouts.delete(req.sessionId);
+        });
+      }
     } catch (err) {
       // stageCheckout 内部已记 warn, 这里再保险记一条; 不视为致命
       log.warn(
