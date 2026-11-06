@@ -3,8 +3,10 @@
  * （~/.claude/skills、~/.codex/skills、~/.agents/skills，Server 扫出来，`team-*` 不算）合在一起。
  * 团队空间来的标「团队空间」，可以停用、卸载、点进详情；它自己装的标「它自己装的」，只能停用（从下一次运行起对它隐藏）。
  * 能不能改看 `canManage`（数字员工所有者、空间 owner/admin，即员工视图的 can_manage）。
+ * 「添加 Skill」弹窗只列团队空间里还没挂的；左下角「新建 Skill」打开团队 Skills 页同一个新建弹窗，
+ * 建好的存进团队空间并直接挂给这名员工，取消则回到挂 Skill 弹窗（ADR-0032）。
  *
- *   <EmployeeSkillsTab spaceId={spaceId} employeeId={employee.id} canManage={employee.can_manage} />
+ *   <EmployeeSkillsTab spaceId={spaceId} employeeId={employee.id} employeeName={employee.name} canManage={employee.can_manage} />
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { Plus, X } from 'lucide-react';
@@ -24,8 +26,9 @@ import { teamApi } from '../api';
 import { CAPABILITY_LIST_CLASS, CAPABILITY_ROW_CLASS, CapabilityEmpty, CapabilityHeader, Chip } from '../employees/CapabilityList';
 import { teamPath } from '../nav';
 import { teamQueryClient } from '../query/client';
-import { employeeSkillsOptions, localSkillsOptions, skillListOptions } from '../query/pageQueries';
+import { employeeSkillsOptions, localSkillsOptions, skillKeys, skillListOptions } from '../query/pageQueries';
 import { useTeamQuery } from '../query/useTeamQuery';
+import { CreateSkillDialog } from './CreateSkillDialog';
 import {
   filterSkills,
   originKey,
@@ -34,9 +37,10 @@ import {
   type LocalSkill,
 } from './skills';
 
-export function EmployeeSkillsTab({ spaceId, employeeId, canManage }: {
+export function EmployeeSkillsTab({ spaceId, employeeId, employeeName, canManage }: {
   spaceId: string;
   employeeId: string;
+  employeeName: string;
   canManage: boolean;
 }) {
   const { t } = useTranslation('teamSkills');
@@ -46,12 +50,24 @@ export function EmployeeSkillsTab({ spaceId, employeeId, canManage }: {
   const assigned = useTeamQuery<EmployeeSkill[]>(employeeSkillsOptions(spaceId, employeeId), []);
   const local = useTeamQuery<LocalSkill[]>(localSkillsOptions(spaceId, employeeId), []);
   const [adding, setAdding] = useState(false);
+  const [creating, setCreating] = useState(false);
   const skills = Array.isArray(assigned.data) ? assigned.data : [];
   const locals = Array.isArray(local.data) ? local.data : [];
 
   const call = async (fn: () => Promise<EmployeeSkill[]>) => {
     try {
       assigned.setData(await fn());
+    } catch (e) {
+      toast.error(skillErrorText(t, e));
+      assigned.refresh();
+    }
+  };
+  /** 新建弹窗里建好的 skill 已在团队空间，这里挂给这名员工 */
+  const attachCreated = async (skillId: string) => {
+    setAdding(false);
+    try {
+      assigned.setData(await teamApi.post<EmployeeSkill[]>(`${base}/add`, { skill_ids: [skillId] }));
+      toast.success(t('employeeTab.createdAttached', { name: employeeName }));
     } catch (e) {
       toast.error(skillErrorText(t, e));
       assigned.refresh();
@@ -121,9 +137,20 @@ export function EmployeeSkillsTab({ spaceId, employeeId, canManage }: {
         </ul>
       )}
       {adding && (
-        <AddSkillsDialog spaceId={spaceId} attached={new Set(skills.map((s) => s.id))} onClose={() => setAdding(false)}
+        <AddSkillsDialog spaceId={spaceId} employeeName={employeeName} attached={new Set(skills.map((s) => s.id))}
+          onClose={() => setAdding(false)}
+          onCreate={() => { setAdding(false); setCreating(true); }}
           onAdd={(ids) => call(() => teamApi.post<EmployeeSkill[]>(`${base}/add`, { skill_ids: ids }))} />
       )}
+      {/* 关掉（取消、或一次复制了多个）回到挂 Skill 弹窗；建好一个时 onCreated 紧随其后把它挂上并关掉 */}
+      <CreateSkillDialog open={creating} spaceId={spaceId}
+        onOpenChange={(open) => {
+          setCreating(open);
+          if (open) return;
+          void teamQueryClient.invalidateQueries({ queryKey: skillKeys.list(spaceId) });
+          setAdding(true);
+        }}
+        onCreated={(skill) => void attachCreated(skill.id)} />
     </section>
   );
 }
@@ -140,10 +167,12 @@ export function CardHead({ title, hint, children }: { title: string; hint?: stri
   );
 }
 
-function AddSkillsDialog({ spaceId, attached, onClose, onAdd }: {
+function AddSkillsDialog({ spaceId, employeeName, attached, onClose, onCreate, onAdd }: {
   spaceId: string;
+  employeeName: string;
   attached: Set<string>;
   onClose: () => void;
+  onCreate: () => void;
   onAdd: (ids: string[]) => Promise<void>;
 }) {
   const { t } = useTranslation('teamSkills');
@@ -168,9 +197,12 @@ function AddSkillsDialog({ spaceId, attached, onClose, onAdd }: {
           style={WINDOW_NO_DRAG_STYLE}
           aria-describedby={undefined}
         >
-          <Dialog.Title className="text-lg font-medium">{t('employeeTab.addTitle')}</Dialog.Title>
+          <Dialog.Title className="text-lg font-medium">{t('employeeTab.addTitle', { name: employeeName })}</Dialog.Title>
+          <p className="mt-1 text-12 text-[var(--text-secondary)]">{t('employeeTab.addHint')}</p>
           {options.length === 0 ? (
-            <p className="mt-4 text-13 text-muted-foreground">{t('employeeTab.noneLeft')}</p>
+            <p className="mt-4 rounded-xl border border-dashed border-[var(--settings-theme-card-border)] px-4 py-5 text-13 text-[var(--text-secondary)]">
+              {t('employeeTab.noneLeft')}
+            </p>
           ) : (
             <>
             <Input size="sm" className="mt-4" value={query} onChange={setQuery}
@@ -191,7 +223,12 @@ function AddSkillsDialog({ spaceId, attached, onClose, onAdd }: {
             </ul>
             </>
           )}
-          <div className="mt-4 flex justify-end gap-2">
+          <div className="mt-4 flex items-center gap-2">
+            <Button variant="secondary" tone="quiet" onClick={onCreate}>
+              <Plus size={14} />
+              {t('new')}
+            </Button>
+            <span className="flex-1" />
             <Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button>
             <Button variant="primary" disabled={picked.size === 0} loading={busy} onClick={() => void (async () => {
               setBusy(true);

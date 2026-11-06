@@ -153,9 +153,11 @@
   },
   "employeeTab": {
     "add": "Skill 추가",
-    "addTitle": "Skill 추가",
+    "addTitle": "{{name}}에 Skill 연결",
+    "addHint": "여기 있는 것은 팀 공간의 Skill이며 모든 디지털 직원이 함께 씁니다.",
     "addSubmit": "추가({{count}})",
-    "noneLeft": "이 팀 공간의 모든 Skill이 이미 연결되어 있습니다.",
+    "createdAttached": "팀 공간에 추가하고 {{name}}에 연결했습니다",
+    "noneLeft": "이 팀 공간의 모든 Skill이 이미 연결되어 있습니다. 새로 추가하려면 왼쪽 아래 “새 Skill”을 사용하세요.",
     "search": "skill 검색…",
     "noMatch": "일치하는 skill이 없습니다.",
     "empty": "아직 Skill이 없습니다.",

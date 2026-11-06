@@ -1,7 +1,7 @@
 // Team · Skills：D-222 手动新建 skill、加支持文件、回列表；D-223 在 skill 详情里挂载 / 停用 / 卸载数字员工、删除 skill；
 // D-348 详情默认预览、「原文」里改、未保存提示与 Ctrl+S；D-349 列表写挂载员工名字、新建弹窗预填模板；D-350 挂载弹层搜索、点员工名字进员工详情；
 // D-352 详情页头就地改名称 / 描述、「挂到数字员工」、元信息定位员工列表、删除图标；D-353「保存并离开」、保存只在原文有改动时出现、预览里相对链接打开支持文件；
-// D-354 新建弹窗撞名报在名称框下、SKILL.md 清空写明原因；D-460 从本机复制：全选、多选、同名全部覆盖。
+// D-354 新建弹窗撞名报在名称框下、SKILL.md 清空写明原因；D-460 从本机复制：全选、多选、同名全部覆盖。 D-2098 员工详情挂 Skill 弹窗就地新建。
 // 团队空间、数字员工、skill 经控制面对外接口准备，收尾经接口删团队空间（skill 随空间删）和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -398,4 +398,59 @@ test(acc.case('D-2095', '「从数字员工工位复制」选数字员工：带�
   await list.waitFor({ state: 'detached' });
   await field.locator('[data-avatar]').waitFor();
   assert.ok((await field.innerText()).includes(emp.name), '选中后框里没显示这个数字员工');
+});
+
+test(acc.case('D-2098', '员工详情挂 Skill 弹窗：写明来自团队空间，能就地新建并挂上，全挂完时提示去新建'), async () => {
+  const me = await login();
+  const space = await createSpace(me.token);
+  const emp = await createEmployee(me.token, space.id);
+  const old = await api('POST', `/team/v1/spaces/${space.id}/skills`, { token: me.token, body: { name: accName('skill'), content: '# acc' } });
+  const fresh = accName('skill');
+  const detail = `#/team/${space.id}/employees/${emp.id}`;
+  await go(page, detail);
+  await press(page.getByRole('tab', { name: '能力', exact: true }));
+  await press(page.getByRole('tab', { name: 'Skill', exact: true }));
+
+  const openPicker = async () => {
+    await press(page.getByRole('button', { name: '添加 Skill', exact: true }));
+    const d = page.getByRole('dialog', { name: `给 ${emp.name} 挂上 Skill` });
+    await seen(d, '挂 Skill 弹窗标题不对');
+    await seen(d.getByText('这里列的是团队空间里的 Skill，所有数字员工共用。', { exact: true }), '弹窗里没写 Skill 来自团队空间');
+    return d;
+  };
+
+  let picker = await openPicker();
+  await seen(picker.getByText(old.name, { exact: true }), '列表里没有团队空间那个 skill');
+  await press(picker.getByRole('button', { name: '新建 Skill', exact: true }));
+  const create = page.getByRole('dialog', { name: '新建 Skill' });
+  await seen(create.getByText('手动创建', { exact: true }), '没有换成新建弹窗');
+  await press(create.getByRole('button', { name: '关闭', exact: true }));
+  picker = page.getByRole('dialog', { name: `给 ${emp.name} 挂上 Skill` });
+  await seen(picker, '关掉新建弹窗没有回到挂 Skill 弹窗');
+
+  await press(picker.getByRole('button', { name: '新建 Skill', exact: true }));
+  const dialog = page.getByRole('dialog');
+  await press(dialog.getByText('手动创建', { exact: true }));
+  await dialog.getByLabel('名称', { exact: true }).fill(fresh);
+  await dialog.getByLabel('SKILL.md', { exact: true }).fill('# acc 新建');
+  await press(dialog.getByRole('button', { name: '创建', exact: true }));
+  const section = page.getByRole('region', { name: 'Skill', exact: true });
+  await seen(section.getByText(fresh, { exact: true }), '新建后员工的 Skill 列表里没有它');
+  assert.ok((await page.evaluate(() => location.hash)).startsWith(detail), '新建后离开了员工详情');
+  const spaceSkills = await api('GET', `/team/v1/spaces/${space.id}/skills`, { token: me.token });
+  const created = spaceSkills.find((s) => s.name === fresh);
+  assert.ok(created, '服务端团队空间里没有新建的 skill');
+  await until(async () => (await api('GET', `/team/v1/employees/${emp.id}/skills`, { token: me.token }))
+    .some((s) => s.id === created.id), '服务端员工没挂上新建的 skill');
+
+  picker = await openPicker();
+  await press(picker.getByRole('checkbox'));
+  await press(picker.getByRole('button', { name: /^添加/ }));
+  await until(async () => (await api('GET', `/team/v1/employees/${emp.id}/skills`, { token: me.token }))
+    .some((s) => s.id === old.id), '服务端员工没挂上原来那个 skill');
+
+  picker = await openPicker();
+  await seen(picker.getByText('团队空间里的 Skill 都已经挂上了。要加新的，点左下角「新建 Skill」。', { exact: true }), '全挂完时没有提示');
+  await seen(picker.getByRole('button', { name: '新建 Skill', exact: true }), '全挂完时没有「新建 Skill」');
+  await press(picker.getByRole('button', { name: '取消', exact: true }));
 });

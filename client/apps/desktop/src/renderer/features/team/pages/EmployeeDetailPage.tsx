@@ -364,7 +364,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
           )}
           {current === 'work' && <WorkTab spaceId={spaceId} employeeId={employee.id} />}
           {current === 'instructions' && <InstructionsTab employee={employee} onSaved={setEmployee} onDirtyChange={setDirty} />}
-          {current === 'skills' && <EmployeeSkillsTab spaceId={spaceId} employeeId={employee.id} canManage={manage} />}
+          {current === 'skills' && <EmployeeSkillsTab spaceId={spaceId} employeeId={employee.id} employeeName={employee.name} canManage={manage} />}
           {current === 'mcp' && <EmployeeMcpTab employee={employee} onSaved={setEmployee} />}
           {current === 'workspace' && manage && (
             <Suspense fallback={null}>
