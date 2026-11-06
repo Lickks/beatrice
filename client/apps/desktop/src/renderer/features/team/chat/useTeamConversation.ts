@@ -176,7 +176,8 @@ export function useConversationRunMetadata(runIds: readonly string[], activeRunI
     queryKey: ['team', 'conversation-run', id],
     queryFn: () => teamApi.get<ConversationRunMetadata>(`/team/v1/runs/${encodeURIComponent(id)}`),
     staleTime: Infinity,
-    enabled: !batch.isPending,
+    // 批量取完后 batchIds 变空，那个禁用的空 key 查询会一直 pending；只在批量真在取时才等它
+    enabled: !batchIds.length || !batch.isPending,
     refetchInterval: (query: { state: { data?: ConversationRunMetadata } }) => id === activeRunId || !query.state.data?.completed_at ? 2000 : false,
   })) }, teamQueryClient);
   // Map 只在数据真变了才换引用：下游 streamMessages / metadataById 的 useMemo 才有意义（打字时不重算整串消息）

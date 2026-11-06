@@ -148,7 +148,9 @@ describe('Team raw conversation projection', () => {
     vi.useFakeTimers();
     teamQueryClient.clear();
     const running = { id: 'r1', model: 'model-a', status: 'running', completed_at: null, usage: { input_tokens: 2, output_tokens: 3, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 0 } };
-    runApi.get.mockResolvedValueOnce(running).mockResolvedValue({ ...running, status: 'completed', completed_at: '2026-10-31T00:00:01Z' });
+    // 首次按 `GET /team/v1/runs?ids=` 批量取（返回数组），之后进行中的运行走单条轮询
+    const single = vi.fn().mockResolvedValue({ ...running, status: 'completed', completed_at: '2026-10-31T00:00:01Z' });
+    runApi.get.mockImplementation((path: string) => (path.startsWith('/team/v1/runs?ids=') ? Promise.resolve([running]) : single(path)));
     const first = renderHook(({ active }) => useConversationRunMetadata(['r1', 'r1'], active), { initialProps: { active: 'r1' as string | null } });
     const second = renderHook(() => useConversationRunMetadata(['r1'], 'r1'));
     try {
