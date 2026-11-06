@@ -134,6 +134,8 @@ export function useCCSessions(options?: UseCCSessionsOptions): UseCCSessionsRetu
           previous.data === next && previous.filter === filter ? previous : { data: next, filter },
         );
         setIsLoading(false);
+        // 别的调用方刷新成功（例如 forceRefresh / onRefresh）后，旧的加载错误不再成立。
+        setError(null);
       }
     });
 
