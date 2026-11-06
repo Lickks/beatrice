@@ -4596,6 +4596,7 @@
     "monthlyLimitLabel": "주기 {{spend}}/{{limit}}",
     "creditLabel": "{{used}}/{{total}}",
     "sessionCostLabel": "세션 {{cost}}",
+    "sessionTokensLabel": "세션 {{tokens}} tokens",
     "codex": {
       "waiting": "Codex --",
       "noUsageLabel": "아직 사용량 없음",

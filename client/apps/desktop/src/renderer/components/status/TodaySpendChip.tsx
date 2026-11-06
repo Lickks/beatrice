@@ -1236,7 +1236,12 @@ export function TodaySpendChip({
 
   // totalMoney 可能因旧版歧义估值口径归零,即使 actualMoney / estimatedValueMoney
   // 各自有值 —— 这种情况回退拼接两个分量,不让本会话累计价值悄悄从 chip 上消失。
-  const sessionSegment = sessionUsage.totalMoney?.amount
+  // 芯片主位默认显示本任务 token;金额只在没有 token 计数时兜底,完整金额在悬浮卡片里。
+  const sessionSegment = hasPositiveSessionTokens(sessionTokens)
+    ? t('todaySpend.sessionTokensLabel', {
+        tokens: formatCompactTokens(Math.floor(sessionTokens!)),
+      })
+    : sessionUsage.totalMoney?.amount
     ? t(
         sessionUsage.totalMoney.kind === 'value-estimate'
           ? 'todaySpend.codex.sessionValueLabel'
@@ -1498,19 +1503,10 @@ export function TodaySpendChip({
   } else {
     const slots = computeMetricSlots(claudeQuota, creditTotals, sessionSegment, t);
     const chipSegments = getGatewayChipSegments(slots);
-    const codexApiHasTokenFallback =
-      isCodexApi && !slots.session.available && hasPositiveSessionTokens(sessionTokens);
     const codexApiEmptyState =
       isCodexApi && !slots.session.available && !hasPositiveSessionTokens(sessionTokens)
         ? getCodexApiEmptyState(latestTurnUsage)
         : null;
-    if (codexApiHasTokenFallback) {
-      chipSegments.push(
-        t('todaySpend.codex.sessionTokensLine', {
-          tokens: formatCompactTokens(Math.floor(sessionTokens ?? 0)),
-        }),
-      );
-    }
     // 账号额度与任务累计花费是两回事。API / 远程路由都不借用它。
     if (usesGatewayQuota) {
       account.title = t('quotaCard.gatewayTitle');

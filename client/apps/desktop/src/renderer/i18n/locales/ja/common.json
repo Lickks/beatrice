@@ -4596,6 +4596,7 @@
     "monthlyLimitLabel": "周期 {{spend}}/{{limit}}",
     "creditLabel": "{{used}}/{{total}}",
     "sessionCostLabel": "セッション {{cost}}",
+    "sessionTokensLabel": "セッション {{tokens}} tokens",
     "codex": {
       "waiting": "Codex --",
       "noUsageLabel": "使用量なし",

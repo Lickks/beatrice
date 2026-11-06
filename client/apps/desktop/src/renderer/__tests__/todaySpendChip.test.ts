@@ -205,7 +205,10 @@ describe('TodaySpendChip dashboard routing', () => {
     expect(source).toMatch(
       /useSessionUsageMoney\(sessionId, sessionInitialMoney, sessionInitialCostUsd\)/,
     );
-    expect(compact(source)).toContain(compact('const sessionSegment = sessionUsage.totalMoney?.amount'));
+    expect(compact(source)).toContain(
+      compact("const sessionSegment = hasPositiveSessionTokens(sessionTokens) ? t('todaySpend.sessionTokensLabel',"),
+    );
+    expect(compact(source)).toContain(compact(': sessionUsage.totalMoney?.amount'));
     expect(compact(source)).toContain(
       compact("sessionUsage.totalMoney.kind === 'value-estimate'"),
     );
@@ -237,10 +240,8 @@ describe('TodaySpendChip dashboard routing', () => {
       compact('isCodexApi || isCodexSubscription || isSubscriptionBridge || isDeviceLinkRemote'),
     );
     expect(compact(source)).toContain(compact('function hasPositiveSessionTokens(sessionTokens: number | null)'));
-    expect(compact(source)).toContain(compact('const codexApiHasTokenFallback ='));
     expect(compact(source)).toContain(compact('const codexApiEmptyState ='));
     expect(source.match(/getCodexApiEmptyState\(latestTurnUsage\)/g)).toHaveLength(1);
-    expect(compact(source)).toContain(compact('todaySpend.codex.sessionTokensLine'));
     expect(compact(source)).toContain(compact('todaySpend.codex.noUsageLabel'));
     expect(compact(source)).toContain(compact('todaySpend.codex.unavailableLabel'));
     expect(compact(source)).toContain(compact('todaySpend.codex.noUsageDetail'));

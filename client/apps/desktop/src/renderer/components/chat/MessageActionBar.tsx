@@ -6,7 +6,7 @@
  * Layout:
  *   - Bar gap 2px, align-items: center
  *   - Order is `align`-driven:
- *       align="left"  → [CopyBtn][ForkBtn][MoreMenu][TimeText][CostText] (assistant)
+ *       align="left"  → [CopyBtn][ForkBtn][MoreMenu][TimeText][UsageText] (assistant)
  *       align="right" → [TimeText][CopyBtn][ForkBtn][EditBtn][MoreMenu] (user)
  *   - Action buttons are 24×24; More uses a pill trigger and a 12px menu
  *     containing message deep-link copy and single-message deletion.
@@ -365,7 +365,7 @@ export function MessageActionBar({
             // 视觉分组:user 侧(right)时间在最左、后面跟 4 个操作图标
             // ([copy][fork][edit][more],彼此 gap-0.5=2px 是一组)。时间与图标组
             // 之间额外 +6px(共 8px),让"元信息 | 操作组"两段读起来是独立分组
-            // —— 与 assistant 侧 costText 的 ml-1.5 同一间距语言。
+            // —— 与 assistant 侧 usageText 的 ml-1.5 同一间距语言。
             align === 'right' && 'mr-1.5',
             'text-[var(--settings-section-desc)] cursor-default',
           )}
@@ -398,30 +398,12 @@ export function MessageActionBar({
     : turnCostIsEstimate;
   const isUserTurnTotal = effectiveUserTurnMoney != null;
 
-  // 费用 — 样式与 timeText 完全一致(12px + 同色 + 0.5px 光学修正)。
-  // 仅 assistant(align='left')会拿到值;估算值(Codex 折算)表达为 token 价值。
-  const turnCostTooltipNode =
-    displayedMoney && displayedMoney.amount > 0 && turnUsageDetails ? (
-      <span className="whitespace-pre-line">
-        {buildTurnUsageTooltipLines({
-          details: turnUsageDetails,
-          t,
-          money: displayedMoney,
-          isEstimate: displayedCostIsEstimate,
-          ...(isUserTurnTotal ? { title: t('chat.messageActionBar.userTurnCostDetailsTitle') } : {}),
-        }).join('\n')}
-      </span>
-    ) : (
-      t(
-        displayedCostIsEstimate
-          ? 'chat.messageActionBar.turnCostEstimated'
-          : 'chat.messageActionBar.turnCost',
-      )
-    );
+  const hasMoney = Boolean(displayedMoney && displayedMoney.amount > 0);
+  const hasTokens = Boolean(turnUsageDetails && turnUsageDetails.totalTokens > 0);
 
   // 时间戳之后那一格的排版口径:与 timeText 同为 12px 次要文本 + 0.5px 光学修正;
   // bar 的 gap-0.5(2px)对两段相邻文本太挤,额外 6px 左距(共 8px)让「时间 | 用量」
-  // 读成两个独立信息组。金额与 token 回退共用同一套 —— 换的是内容,不是位置。
+  // 读成两个独立信息组。
   const metaTextClassName = cn(
     'inline-flex h-6 items-center text-12 font-normal whitespace-nowrap',
     'relative top-[0.5px]',
@@ -429,44 +411,45 @@ export function MessageActionBar({
     'text-[var(--settings-section-desc)] cursor-default',
   );
 
-  const costText = displayedMoney && displayedMoney.amount > 0 && (
-    <Tooltip.Root key="cost">
+  // 用量格默认显示 token 总量,金额只进 tooltip。只有旧消息缺 token 明细时才显示金额。
+  // 估算值(Codex 折算)在 tooltip 里表达为 token 价值。
+  const usageText = (hasTokens || hasMoney) && (
+    <Tooltip.Root key="usage">
       <Tooltip.Trigger asChild>
         <span className={metaTextClassName}>
-          {displayedCostIsEstimate
-            ? t('chat.messageActionBar.turnCostEstimatedValue', {
-                cost: formatTurnCostMoney(displayedMoney),
+          {hasTokens
+            ? t('chat.messageActionBar.turnTokens', {
+                tokens: formatCompactTokens(turnUsageDetails!.totalTokens),
               })
-            : formatTurnCostMoney(displayedMoney)}
+            : displayedCostIsEstimate
+              ? t('chat.messageActionBar.turnCostEstimatedValue', {
+                  cost: formatTurnCostMoney(displayedMoney!),
+                })
+              : formatTurnCostMoney(displayedMoney!)}
         </span>
       </Tooltip.Trigger>
       <Tooltip.Content>
-        {turnCostTooltipNode}
+        {turnUsageDetails ? (
+          <span className="whitespace-pre-line">
+            {buildTurnUsageTooltipLines({
+              details: turnUsageDetails,
+              t,
+              ...(hasMoney ? { money: displayedMoney, isEstimate: displayedCostIsEstimate } : {}),
+              ...(hasMoney && isUserTurnTotal
+                ? { title: t('chat.messageActionBar.userTurnCostDetailsTitle') }
+                : {}),
+            }).join('\n')}
+          </span>
+        ) : (
+          t(
+            displayedCostIsEstimate
+              ? 'chat.messageActionBar.turnCostEstimated'
+              : 'chat.messageActionBar.turnCost',
+          )
+        )}
       </Tooltip.Content>
     </Tooltip.Root>
   );
-
-  // 金额缺席时的回退:显示本轮 token 总量。成因可能是网关目录整体不下发价格、
-  // 模型不在价表、或订阅估值也 miss —— 对用户都一样,这一格不该因此空着。
-  // 钱算不出来不代表用量算不出来:明细由 main 在 turn 结束时落库,与金额同源。
-  const tokensText = !(displayedMoney && displayedMoney.amount > 0) &&
-    turnUsageDetails &&
-    turnUsageDetails.totalTokens > 0 && (
-      <Tooltip.Root key="tokens">
-        <Tooltip.Trigger asChild>
-          <span className={metaTextClassName}>
-            {t('chat.messageActionBar.turnTokens', {
-              tokens: formatCompactTokens(turnUsageDetails.totalTokens),
-            })}
-          </span>
-        </Tooltip.Trigger>
-        <Tooltip.Content>
-          <span className="whitespace-pre-line">
-            {buildTurnUsageTooltipLines({ details: turnUsageDetails, t }).join('\n')}
-          </span>
-        </Tooltip.Content>
-      </Tooltip.Root>
-    );
 
   // Edit (Pencil) button — last user message only. Enters the inline edit
   // state owned by UserMessage; keep it disabled while any message action is
@@ -608,7 +591,7 @@ export function MessageActionBar({
   // align='right' → [time][copy][share][fork][edit][more]   (user)
   const items =
     align === 'left'
-      ? [copyBtn, shareBtn, forkBtn, moreMenu, timeText, costText || tokensText]
+      ? [copyBtn, shareBtn, forkBtn, moreMenu, timeText, usageText]
       : [timeText, copyBtn, shareBtn, forkBtn, editBtn, moreMenu];
 
   return (

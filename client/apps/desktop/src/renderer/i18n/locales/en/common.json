@@ -4598,6 +4598,7 @@
     "monthlyLimitLabel": "Cycle {{spend}}/{{limit}}",
     "creditLabel": "{{used}}/{{total}}",
     "sessionCostLabel": "Session {{cost}}",
+    "sessionTokensLabel": "Session {{tokens}} tokens",
     "codex": {
       "waiting": "Codex --",
       "noUsageLabel": "No usage yet",

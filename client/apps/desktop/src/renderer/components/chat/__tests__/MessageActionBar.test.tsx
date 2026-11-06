@@ -317,7 +317,7 @@ describe('MessageActionBar', () => {
       expect(tooltip.textContent).not.toContain('usageDetails.costLine');
     });
 
-    it('有金额 → 仍显示金额,不出现 token 回退', () => {
+    it('有金额也有 token 明细 → 默认显示 token,金额只在 tooltip 里', () => {
       render(
         <MessageActionBar
           copyText="message body"
@@ -325,6 +325,20 @@ describe('MessageActionBar', () => {
           hovered
           turnMoney={{ amount: 1.5, currency: 'CNY', approximate: false, kind: 'actual-cost' }}
           turnUsageDetails={details}
+        />,
+      );
+
+      expect(screen.getByText('chat.messageActionBar.turnTokens')).toBeTruthy();
+      expect(screen.queryByText('¥1.50')).toBeNull();
+    });
+
+    it('有金额但旧消息没有 token 明细 → 显示金额', () => {
+      render(
+        <MessageActionBar
+          copyText="message body"
+          align="left"
+          hovered
+          turnMoney={{ amount: 1.5, currency: 'CNY', approximate: false, kind: 'actual-cost' }}
         />,
       );
 

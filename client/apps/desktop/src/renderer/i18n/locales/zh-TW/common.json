@@ -8042,6 +8042,7 @@
     },
     "creditLabel": "{{used}}/{{total}}",
     "sessionCostLabel": "本任務 {{cost}}",
+    "sessionTokensLabel": "本任務 {{tokens}} tokens",
     "resetPendingSegment": "{{label}} 重置中",
     "monthlyLimitLabel": "本週期 {{spend}}/{{limit}}",
     "openCodexUsage": "開啟 Codex 用量限制頁面",
