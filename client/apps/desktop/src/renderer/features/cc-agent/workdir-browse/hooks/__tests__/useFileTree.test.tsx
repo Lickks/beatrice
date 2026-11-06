@@ -49,7 +49,7 @@ vi.mock('../../lib/expandedStore', () => ({
   saveExpandedSet: mocks.saveExpandedSet,
 }));
 
-import { useFileTree, type DirEntry } from '../useFileTree';
+import { RESTORE_EXPANDED_CONCURRENCY, useFileTree, type DirEntry } from '../useFileTree';
 
 function deferred<T>(): Deferred<T> {
   let resolve!: (value: T) => void;
@@ -133,7 +133,8 @@ describe('useFileTree deleted expanded folders', () => {
     );
     const view = renderHook(() => useFileTree({ workdir: `/workdir-gone-${message.length}` }));
     await waitFor(() => expect(view.result.current.initialLoading).toBe(false));
-    expect(view.result.current.expanded.has('gone')).toBe(false);
+    // 恢复展开目录在首绘之后后台跑：等 gone 落定（失败 → 收起）再断言。
+    await waitFor(() => expect(view.result.current.expanded.has('gone')).toBe(false));
     expect(view.result.current.expanded.has('kept')).toBe(true);
     expect(mocks.saveExpandedSet).toHaveBeenLastCalledWith(
       expect.any(String),
@@ -149,8 +150,80 @@ describe('useFileTree deleted expanded folders', () => {
     );
     const view = renderHook(() => useFileTree({ workdir: '/workdir-flaky' }));
     await waitFor(() => expect(view.result.current.initialLoading).toBe(false));
+    // 后台那次 flaky 请求发出后把微任务跑完，确认失败没有把它从展开集合里摘掉。
+    await waitFor(() =>
+      expect(mocks.listDir.mock.calls.some(([args]) => args.relPath === 'flaky')).toBe(true),
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     expect(view.result.current.expanded.has('flaky')).toBe(true);
     expect(mocks.saveExpandedSet).not.toHaveBeenCalled();
+    view.unmount();
+  });
+});
+
+describe('useFileTree lazy restore', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.eventCallbacks.length = 0;
+    mocks.fileBrowserApiFor.mockReturnValue({ listDir: mocks.listDir });
+  });
+
+  it('releases the first paint after the root listing and restores expanded folders in the background', async () => {
+    const rootEntries: readonly DirEntry[] = [
+      { name: 'src', relPath: 'src', type: 'directory', size: 0, mtimeMs: 1 },
+      { name: 'docs', relPath: 'docs', type: 'directory', size: 0, mtimeMs: 1 },
+    ];
+    const pending: Record<string, Deferred<readonly DirEntry[]>> = {};
+    mocks.loadExpandedSet.mockReturnValueOnce(new Set(['src', 'docs']));
+    mocks.listDir.mockImplementation(({ relPath }: { relPath: string }) => {
+      if (relPath === '') return Promise.resolve(rootEntries);
+      const request = deferred<readonly DirEntry[]>();
+      pending[relPath] = request;
+      return request.promise;
+    });
+
+    const view = renderHook(() => useFileTree({ workdir: '/workdir-lazy-restore' }));
+    await waitFor(() => expect(view.result.current.initialLoading).toBe(false));
+
+    // 根目录已经画出来，两个已展开目录还在后台请求中，不挡首绘。
+    expect(view.result.current.entries.get('')).toEqual(rootEntries);
+    expect(view.result.current.entries.has('src')).toBe(false);
+    expect(view.result.current.entries.has('docs')).toBe(false);
+    expect(mocks.listDir.mock.calls.map(([args]) => args.relPath).sort()).toEqual(['', 'docs', 'src']);
+
+    await act(async () => {
+      pending.src.resolve([]);
+      pending.docs.resolve([]);
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(view.result.current.entries.has('src')).toBe(true));
+    expect(view.result.current.entries.has('docs')).toBe(true);
+    expect(view.result.current.loadingPaths.size).toBe(0);
+    view.unmount();
+  });
+
+  it('restores expanded folders with bounded concurrency', async () => {
+    const dirs = Array.from({ length: RESTORE_EXPANDED_CONCURRENCY * 2 }, (_, i) => `d${i}`);
+    mocks.loadExpandedSet.mockReturnValueOnce(new Set(dirs));
+    let inFlight = 0;
+    let peak = 0;
+    mocks.listDir.mockImplementation(({ relPath }: { relPath: string }) => {
+      if (relPath === '') return Promise.resolve([]);
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      return new Promise<readonly DirEntry[]>((resolve) => {
+        setTimeout(() => {
+          inFlight -= 1;
+          resolve([]);
+        }, 0);
+      });
+    });
+
+    const view = renderHook(() => useFileTree({ workdir: '/workdir-bounded-restore' }));
+    await waitFor(() => expect(view.result.current.entries.size).toBe(dirs.length + 1));
+    expect(peak).toBeLessThanOrEqual(RESTORE_EXPANDED_CONCURRENCY);
     view.unmount();
   });
 });

@@ -134,6 +134,33 @@ const ROOT_KEY = '';
 export const EVENT_REFRESH_COALESCE_MS = 50;
 
 /**
+ * 恢复历史展开目录 / 刷新整棵树时的并发上限。进入文件视图会把该工作区
+ * localStorage 里展开过的目录一次性预取；AWB 下每个目录还先打一次
+ * `workspace_list`，K 个目录就是 2K 个 RPC。不设上限时，展开过的大目录会把
+ * 节点的默认线程池和这条链路一起拖住。8 是经验值：够并行，又不会一次打满。
+ */
+export const RESTORE_EXPANDED_CONCURRENCY = 8;
+
+/** 以固定并发跑一批异步任务（每项完成后才取下一条）。 */
+async function forEachWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  run: (item: T) => Promise<void>,
+): Promise<void> {
+  const width = Math.min(Math.max(1, Math.floor(limit)), items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: width }, async () => {
+      while (next < items.length) {
+        const item = items[next];
+        next += 1;
+        await run(item);
+      }
+    }),
+  );
+}
+
+/**
  * 结构等价判定 —— name/type/relPath 完全相同(顺序也相同, listDir 是稳定排序),
  * 只有 mtime/size 变化时返回 true。
  *
@@ -425,6 +452,19 @@ function queueEventRefresh(store: FileTreeStore, eventRelPath: string): void {
   }, EVENT_REFRESH_COALESCE_MS);
 }
 
+/**
+ * 后台恢复 localStorage 里的展开目录。store 可能在恢复途中因路由切走被 dispose
+ * （stores 表里已经不是这个 store），这里逐项重新确认，dispose 后立即停手。
+ */
+async function restoreExpandedDirs(store: FileTreeStore, dirs: readonly string[]): Promise<void> {
+  await forEachWithConcurrency(dirs, RESTORE_EXPANDED_CONCURRENCY, async (relPath) => {
+    if (stores.get(store.key) !== store) return;
+    // 恢复途中目录可能已被用户展开 / expandToPath 拉过，不重复请求。
+    if (store.snapshot.entries.has(relPath)) return;
+    await fetchDir(store, relPath);
+  });
+}
+
 /** 首次挂载触发:initial fetch + 恢复 localStorage expanded + 启动 watcher。
  *  幂等:重复调用直接 no-op(refCount 已 >0)。 */
 async function initStore(store: FileTreeStore): Promise<void> {
@@ -461,14 +501,15 @@ async function initStore(store: FileTreeStore): Promise<void> {
     });
   }
 
-  // Initial root fetch + 已 restore expanded 目录的并行 lazy fetch。每个 listDir
-  // <12ms,即使 50 个 restored 也能在 <1s 内 warm 完。
-  await Promise.all([
-    fetchDir(store, ROOT_KEY),
-    ...[...restored].map((p) => fetchDir(store, p)),
-  ]);
+  // 首绘只等根目录：历史展开目录在后台按 RESTORE_EXPANDED_CONCURRENCY 补齐。
+  // 之前把 root 和全部 restored 一起 await 再放开 initialLoading，而
+  // FileTreeView 在 initialLoading 期间整块不渲染 —— 任何一个大目录都会把整棵
+  // 树扣在它（最慢的那次目录扫描）上；分层之后根级先出，子目录随数据到达填进来，
+  // 滚动位置恢复本来就按「锚点行还没出现就等下一次 rows 变化」处理。
+  await fetchDir(store, ROOT_KEY);
   store.snapshot = { ...store.snapshot, initialLoading: false };
   emit(store);
+  void restoreExpandedDirs(store, [...restored]);
 }
 
 /** 最后一个订阅者离开:停 watcher、从 stores 表移除。store 对象被回收。 */
@@ -525,7 +566,9 @@ function collapseAll(store: FileTreeStore): void {
 
 async function refresh(store: FileTreeStore): Promise<void> {
   const targets = [...store.snapshot.entries.keys()];
-  await Promise.all(targets.map((p) => fetchDir(store, p)));
+  // 手动刷新 / watch resync 会重拉所有已缓存目录，与恢复展开目录共用并发上限：
+  // 一次 N 个 listDir（AWB 下每个再带一次 workspace_list）会把节点默认线程池占住。
+  await forEachWithConcurrency(targets, RESTORE_EXPANDED_CONCURRENCY, (p) => fetchDir(store, p));
 }
 
 async function expandToPath(store: FileTreeStore, relPath: string): Promise<void> {
