@@ -513,3 +513,11 @@ export interface ScheduleTemplate {
   createdAt?: number;
   updatedAt?: number;
 }
+
+/**
+ * 审批式操作的期望快照：resume / runNow 执行前拿它比对库里的行，
+ * 变了就拒绝，避免把批准过的动作落到另一份配置上。
+ */
+export type ScheduleMutationGuard = Readonly<Schedule> & {
+  effectiveWorkingDir?: string;
+};
