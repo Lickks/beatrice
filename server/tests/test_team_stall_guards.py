@@ -168,7 +168,7 @@ def test_member_trigger_and_assignee_worker_do_not_wake() -> None:
     e = Env()
     with e.h.ctx.session() as s:
         child = e.h.ctx.services["issues"].create_issue(
-            s, e.h.ctx, space_id=e.space, actor_type="employee", actor_id=e.coord, run_id=e.coord_run,
+            s, e.h.ctx, space_id=e.space, allow_duplicate=True, actor_type="employee", actor_id=e.coord, run_id=e.coord_run,
             fields={"title": "child", "parent_id": e.issue, "assignee_type": "employee", "assignee_id": e.worker})
         child_id = child.id
     (run,) = e.runs(issue_id=child_id, employee_id=e.worker)

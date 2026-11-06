@@ -167,6 +167,7 @@
     "another": "계속 만들기",
     "done": "{{id}} 생성됨",
     "open": "보기",
+    "duplicate": "같은 제목의 작업이 이미 있습니다: {{id}} {{title}}",
     "discardDraft": "초안 버리기",
     "restored": "보내지 않은 초안을 복원했습니다",
     "restoredAt": "· {{time}} 저장",

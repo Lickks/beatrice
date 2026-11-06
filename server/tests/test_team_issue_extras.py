@@ -34,7 +34,7 @@ class Env:
         return r.json()["result"]
 
     def issue(self, space: str | None = None, **body: Any) -> dict:
-        return self.ok("POST", f"/spaces/{space or self.space}/issues", json={"title": "T", **body})
+        return self.ok("POST", f"/spaces/{space or self.space}/issues", json={"title": "T", "allow_duplicate": True, **body})
 
     def actions(self, issue_id: str) -> list[tuple[str, dict]]:
         entries = self.ok("GET", f"/issues/{issue_id}/timeline")["entries"]

@@ -167,6 +167,7 @@
     "another": "Create another",
     "done": "Created {{id}}",
     "open": "Open",
+    "duplicate": "An open issue with this title already exists: {{id}} {{title}}",
     "discardDraft": "Discard draft",
     "restored": "Restored your unsent draft",
     "restoredAt": "· saved {{time}}",

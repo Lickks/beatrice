@@ -269,6 +269,18 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     ].join(' '),
   },
   {
+    key: 'team-mcp-tools',
+    title: '让 AI 通过 beatrice_team 操作团队空间(Team 模式)',
+    oneLiner: 'AI 能管工作流(数字员工按所有者的权限), Solo 会话里还能管唤醒、保存的视图、目标; 都能按次重跑运行、导入本地 Skill 包; 建任务时同一项目同一父任务下已有同名没结束的任务会被拦下。',
+    detail: [
+      '工作流: beatrice_team 的 workflow 类工具 workflow_list / workflow_get / workflow_create / workflow_update / workflow_delete / workflow_handoff_set, 以及 project_workflow_get / project_workflow_set; workflow 参数收 id、名称或 default, 步骤的 handler 写 none / project_lead / 成员或数字员工名字; 改步骤或切项目时有任务停在被去掉的状态上要给 status_mapping, 先带 dry_run 看计划。改 / 删限工作流的 owner 和空间 owner / admin, 切项目限 owner / admin 和项目负责人, 和设置 → 工作流页面一致。',
+      'Solo 会话(用户本人)另外能用: issue_wakeup_* 给任务建 / 改 / 删唤醒(不填 employee_id 时唤醒任务的负责员工, 负责人不是数字员工就要填); view_list / view_get / view_issues 读保存的视图; 目标 goal_list / goal_get / goal_create / goal_confirm_verifier / goal_achieve / goal_reopen / goal_cancel / goal_resume / goal_comment / goal_decision_answer。这些目标工具只给人: 数字员工不能建目标(ADR-0032), 也不能自己判达成或收尾, 它负责的目标照旧用 goal_verifier_propose / goal_submit 等。',
+      'issue_rerun_task {run_id, fresh?}: 失败或已取消的那次运行按原来的员工和上下文再跑一次(任务换了负责人也一样), 默认续接原会话, fresh 为真时新会话; 同一次运行的重跑还没结束时再调回 coalesced。',
+      '同名任务: 在同一项目、同一父任务下已有标题相同(不分大小写、多余空格不算)且没完成 / 没取消的任务时, 新建任务弹窗、从评论建子任务、issue_create 都会被拒(409 active_duplicate_issue, 带那条任务); 弹窗右下角提示"已有同名任务"和「查看」按钮。确实要再建一条时 issue_create 传 allow_duplicate: true。自动化建的任务不受影响。',
+      'skill_import 除了 url 还收本地 .skill / .zip 包: path(会话工作目录里的文件, 由工具桥读取)或 content_base64。',
+    ].join(' '),
+  },
+  {
     key: 'auto-update',
     title: '客户端更新',
     oneLiner: '管理员在管理端"发版"页上传新版本, 客户端后台自动拉取, 不打断会话。',

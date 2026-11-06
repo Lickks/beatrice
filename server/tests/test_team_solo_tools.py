@@ -55,7 +55,7 @@ def test_space_selection_and_listing() -> None:
     assert ambiguous.status_code == 400 and ambiguous.json()["code"] == "SPACE_REQUIRED"
     assert {s["slug"] for s in ambiguous.json()["data"]["spaces"]} == {"acme", "beta"}
     for ref in ("beta", "Beta", second, "BET"):
-        made = e.ok(token, "issue_create", {"title": f"in {ref}", "space": ref})
+        made = e.ok(token, "issue_create", {"title": f"in {ref}", "space": ref, "allow_duplicate": True})
         assert made["space_id"] == second
     assert e.call(token, "issue_list", {"space": "nope"}).status_code == 404
 
@@ -104,12 +104,15 @@ def test_employee_only_tools_are_hidden_and_unknown() -> None:
     assert {"attachment_upload", "attachment_download", "employee_create", "employee_update", "employee_env_set",
             "squad_create", "squad_member_set_role", "skill_create", "autopilot_create",
             "repo_list", "repo_add", "repo_remove", "repo_checkout"} <= names
-    for hidden in ("issue_wakeup_create", "goal_get", "chat_history", "squad_activity",
-                   "space_delete", "space_member_add", "space_member_set_role"):
+    # 界面上人也能做的：工作流、唤醒、视图、目标的建 / 放行 / 收尾、按次重跑
+    assert {"workflow_create", "project_workflow_set", "issue_wakeup_create", "view_list", "goal_create",
+            "goal_achieve", "issue_rerun_task"} <= names
+    for hidden in ("issue_wakeup_checkin", "goal_submit", "goal_escalate", "goal_question_ask", "chat_history",
+                   "squad_activity", "space_delete", "space_member_add", "space_member_set_role"):
         assert hidden not in names
         r = e.call(token, hidden)
         assert r.status_code == 404 and r.json()["code"] == "UNKNOWN_TOOL", hidden
-    assert not {n for n in names if n.startswith(("issue_wakeup", "goal_", "chat_"))}
+    assert not {n for n in names if n.startswith("chat_")}
     issue_tool = next(t for t in e.list_tools(token, "issue")["tools"] if t["name"] == "issue_get")
     assert "space" in issue_tool["input_schema"]["properties"]
     space_list = next(t for t in e.list_tools(token, "space")["tools"] if t["name"] == "space_list")

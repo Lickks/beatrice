@@ -29,6 +29,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { ArrowLeftRight, CalendarDays, CalendarPlus, CircleUser, FolderKanban, GitBranch, History, Maximize2, MoreHorizontal, Minimize2, Tag } from 'lucide-react';
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
@@ -39,6 +40,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
+import { teamPath } from '../nav';
 import { CreateHandoffHint } from '../workflows/CreateHandoffHint';
 import { FileDropOverlay, FileUploadButton, uploadFiles, useFileDropZone, type UploadedBlob } from './attachments';
 import { resolveIssueRef } from './detail/CommentComposer';
@@ -235,6 +237,9 @@ function ParentPicker({
   );
 }
 
+/** 409 ``active_duplicate_issue`` 带回的那条已有任务 */
+type DuplicateIssue = { id: string; identifier: string; title: string };
+
 export function CreateIssueDialog({
   spaceId,
   open,
@@ -253,6 +258,7 @@ export function CreateIssueDialog({
 }) {
   const { t } = useTranslation('teamIssues');
   const common = useTranslation().t;
+  const navigate = useNavigate();
   const catalog = useIssueCatalog();
   const [draft, setDraft] = useState<IssueDraft>({ ...EMPTY, ...defaults });
   const [files, setFilesState] = useState<UploadedBlob[]>([]);
@@ -594,7 +600,22 @@ export function CreateIssueDialog({
       }
       onCreated?.(issue);
     } catch (e) {
-      setError(decodeTeamError(e).message);
+      const err = decodeTeamError(e);
+      // 照 Multica：同一项目、同一父任务下已有同名没结束的任务，不建第二条，提示并给「查看」
+      const dup = err.code === 'active_duplicate_issue' ? (err.data as { issue?: DuplicateIssue } | undefined)?.issue : undefined;
+      if (dup) {
+        toast.warning(t('create.duplicate', { id: dup.identifier, title: dup.title }), {
+          action: {
+            label: t('create.open'),
+            onClick: () => {
+              onOpenChange(false);
+              navigate(teamPath(spaceId, `issues/${dup.id}`));
+            },
+          },
+        });
+      } else {
+        setError(err.message);
+      }
     } finally {
       setBusy(false);
     }

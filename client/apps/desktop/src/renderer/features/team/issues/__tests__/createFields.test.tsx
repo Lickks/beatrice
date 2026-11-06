@@ -2,14 +2,18 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { post, get, toastSuccess } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), toastSuccess: vi.fn() }));
+const { post, get, toastSuccess, toastWarning, navigate } = vi.hoisted(() => ({
+  post: vi.fn(), get: vi.fn(), toastSuccess: vi.fn(), toastWarning: vi.fn(), navigate: vi.fn(),
+}));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'en' } }),
   initReactI18next: { type: '3rdParty', init: () => {} },
 }));
 vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, get, patch: vi.fn() } }));
-vi.mock('@/lib/toast', () => ({ toast: { success: toastSuccess, error: vi.fn() } }));
+vi.mock('@/lib/toast', () => ({ toast: { success: toastSuccess, warning: toastWarning, error: vi.fn() } }));
+vi.mock('react-router-dom', async (orig) => ({ ...((await orig()) as object), useNavigate: () => navigate }));
+
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: () => null }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
@@ -40,6 +44,7 @@ vi.mock('../catalog', async (orig) => ({
   }),
 }));
 
+import { TeamApiError } from '../../api';
 import { CreateIssueDialog } from '../CreateIssueDialog';
 import { resetCreateFieldsForTest, setCreateFieldVisible } from '../createFields';
 
@@ -111,5 +116,25 @@ describe('new issue dialog toolbar fields', () => {
     fireEvent.click(screen.getByText('quick.toAgent'));
     expect(screen.queryByRole('button', { name: 'field.dueDate' })).toBeNull();
     expect(screen.getByRole('button', { name: 'field.project' })).toBeTruthy();
+  });
+});
+
+describe('new issue dialog duplicate title', () => {
+  it('keeps the dialog, warns with the existing issue and opens it from the toast', async () => {
+    const dup = { id: 'tiss_1', identifier: 'S-1', title: 'Same', status: 'todo' };
+    post.mockRejectedValue(new TeamApiError('Active duplicate issue exists', 'active_duplicate_issue', 409, { issue: dup }));
+    const onOpenChange = vi.fn();
+    const onCreated = vi.fn();
+    render(<CreateIssueDialog spaceId="s1" open onOpenChange={onOpenChange} onCreated={onCreated} />);
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Same' } });
+    fireEvent.click(screen.getByRole('button', { name: 'create.submit' }));
+    await waitFor(() => expect(toastWarning).toHaveBeenCalledTimes(1));
+    const [message, options] = toastWarning.mock.calls[0];
+    expect(message).toBe('create.duplicate');
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    options.action.onClick();
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(navigate).toHaveBeenCalledWith(expect.stringContaining('issues/tiss_1'));
   });
 });

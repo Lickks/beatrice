@@ -45,7 +45,7 @@ class Env:
                                                                               **body})
 
     def issue(self, user: dict | None = None, **body: Any) -> dict:
-        return self.call("POST", f"/spaces/{self.space}/issues", user, json={"title": "T", **body})
+        return self.call("POST", f"/spaces/{self.space}/issues", user, json={"title": "T", "allow_duplicate": True, **body})
 
     def runs_of(self, issue_id: str, **where: Any) -> list[tm.TeamRun]:
         with self.h.ctx.session() as s:

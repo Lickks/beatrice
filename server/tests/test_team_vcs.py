@@ -85,7 +85,7 @@ class Env:
         assert r.status_code == 202, r.text
 
     def issue(self, **body: Any) -> dict:
-        return self.call("POST", f"/spaces/{self.space}/issues", json={"title": "T", **body})
+        return self.call("POST", f"/spaces/{self.space}/issues", json={"title": "T", "allow_duplicate": True, **body})
 
     def status(self, issue_id: str) -> str:
         return self.call("GET", f"/issues/{issue_id}")["status"]

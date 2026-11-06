@@ -21,7 +21,7 @@ class Env:
         for user, role in ((self.bob, "member"), (self.dave, "admin")):
             h.client.post(f"/team/v1/spaces/{self.space}/members", json={"user_id": user["id"], "role": role},
                           headers=self.alice["headers"])
-        self.issue = self.req("POST", f"/spaces/{self.space}/issues", json={"title": "T"}).json()["result"]
+        self.issue = self.req("POST", f"/spaces/{self.space}/issues", json={"title": "T", "allow_duplicate": True}).json()["result"]
         self.bus: list[tuple[str, dict[str, Any]]] = []
         for name in ("comment.created", "comment.updated", "comment.deleted", "reaction.added"):
             h.ctx.bus.on(name, lambda session, _n=name, **kw: self.bus.append((_n, kw)))

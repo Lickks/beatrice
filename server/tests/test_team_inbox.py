@@ -37,7 +37,7 @@ class Env:
         return ai["id"]
 
     def issue(self, user: dict | None = None, **body: Any) -> dict:
-        return self.req("POST", f"/spaces/{self.space}/issues", user, json={"title": "T", **body})
+        return self.req("POST", f"/spaces/{self.space}/issues", user, json={"title": "T", "allow_duplicate": True, **body})
 
     def patch(self, issue_id: str, user: dict | None = None, **body: Any) -> dict:
         return self.req("PATCH", f"/issues/{issue_id}", user, json=body)
@@ -185,7 +185,7 @@ def test_delegated_subscriber_narrow_tier_and_subtree_optout() -> None:
     with e.h.ctx.session() as s:
         run_id = runs.enqueue(s, employee_id=emp, trigger_source="assign", issue_id=base["id"],
                               originator_user_id=e.bob["id"])["run_id"]
-        made = issues.create_issue(s, e.h.ctx, space_id=e.space, actor_type="employee", actor_id=emp,
+        made = issues.create_issue(s, e.h.ctx, space_id=e.space, allow_duplicate=True, actor_type="employee", actor_id=emp,
                                    fields={"title": "sub", "parent_id": base["id"]}, run_id=run_id)
         made_id = made.id
     assert e.subs(made_id) == {emp: "creator", e.bob["id"]: "delegated"}
@@ -203,7 +203,7 @@ def test_delegated_subscriber_narrow_tier_and_subtree_optout() -> None:
     # 子树退订后，数字员工再建子任务不会把人订回来
     e.req("POST", f"/issues/{base['id']}/unsubscribe/subtree", e.bob)
     with e.h.ctx.session() as s:
-        again = issues.create_issue(s, e.h.ctx, space_id=e.space, actor_type="employee", actor_id=emp,
+        again = issues.create_issue(s, e.h.ctx, space_id=e.space, allow_duplicate=True, actor_type="employee", actor_id=emp,
                                     fields={"title": "sub2", "parent_id": made_id}, run_id=run_id).id
     assert e.bob["id"] not in e.subs(again)
 

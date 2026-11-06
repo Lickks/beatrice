@@ -48,7 +48,7 @@ class Env:
         return self.req("POST", f"/projects/{project_id}/workflow", json={"workflow_id": workflow_id, **body})
 
     def issue(self, **body: Any) -> dict:
-        return self.req("POST", f"/spaces/{self.space}/issues", json={"title": "T", **body})
+        return self.req("POST", f"/spaces/{self.space}/issues", json={"title": "T", "allow_duplicate": True, **body})
 
     def patch(self, issue_id: str, user: dict | None = None, **body: Any) -> dict:
         return self.req("PATCH", f"/issues/{issue_id}", user, json=body)

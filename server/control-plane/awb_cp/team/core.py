@@ -395,9 +395,17 @@ class JobRunner:
 
 #: Solo 会话里用户本人能用的工具（白名单，新工具默认不开放）。权限 = 用户在 Team 界面上的权限：
 #: 每个工具都按这个用户在该空间的角色判，和 Team HTTP 对同一用户的检查一致。范围对齐 Multica CLI；
-#: 不开放的：Multica CLI 没有的（删空间、移除成员、改成员角色、离开空间），以及只对员工有意义或依赖
-#: 「本次运行」上下文的（唤醒、目标、聊天、squad_activity）
+#: 不开放的：Multica CLI 没有的（删空间、移除成员、改成员角色、离开空间），以及只有运行中的员工才用得上的
+#: （唤醒的 checkin、聊天、squad_activity、目标负责人那一侧的起草 / 账本 / 提问 / 上报 / 提交 / 复核）
 USER_TOOLS = frozenset({
+    "workflow_list", "workflow_get", "workflow_create", "workflow_update", "workflow_delete", "workflow_handoff_set",
+    "project_workflow_get", "project_workflow_set",
+    "view_list", "view_get", "view_issues",
+    "issue_wakeup_create", "issue_wakeup_update", "issue_wakeup_list", "issue_wakeup_get", "issue_wakeup_disable",
+    "issue_wakeup_trigger", "issue_wakeup_delete", "issue_wakeup_runs", "issue_wakeup_events",
+    "goal_list", "goal_get", "goal_create", "goal_confirm_verifier", "goal_achieve", "goal_reopen", "goal_cancel",
+    "goal_resume", "goal_comment", "goal_decision_answer",
+    "issue_rerun_task",
     "space_list", "space_get", "space_member_list", "space_create", "space_update", "space_member_invite",
     "user_profile_get", "user_profile_update",
     "repo_list", "repo_add", "repo_remove", "repo_checkout",

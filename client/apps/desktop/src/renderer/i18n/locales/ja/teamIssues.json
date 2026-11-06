@@ -167,6 +167,7 @@
     "another": "続けて作成",
     "done": "{{id}}を作成しました",
     "open": "開く",
+    "duplicate": "同じタイトルの課題がすでにあります：{{id}} {{title}}",
     "discardDraft": "下書きを破棄",
     "restored": "未送信の下書きを復元しました",
     "restoredAt": "・{{time}}に保存",

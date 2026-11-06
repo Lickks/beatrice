@@ -58,7 +58,7 @@ class Env:
         return self.call("GET", f"/spaces/{self.space}/quick-actions", user, params=params)
 
     def issue(self) -> dict:
-        return self.call("POST", f"/spaces/{self.space}/issues", json={"title": "T"})
+        return self.call("POST", f"/spaces/{self.space}/issues", json={"title": "T", "allow_duplicate": True})
 
     def runs_of(self, issue_id: str) -> list[tm.TeamRun]:
         with self.h.ctx.session() as s:

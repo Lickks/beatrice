@@ -52,7 +52,7 @@ class Env:
         return self.call("POST", f"/spaces/{self.space}/projects", json={"title": "P"})["id"]
 
     def issue(self, project_id: str | None = None) -> str:
-        return self.call("POST", f"/spaces/{self.space}/issues", json={"title": "T", "project_id": project_id})["id"]
+        return self.call("POST", f"/spaces/{self.space}/issues", json={"title": "T", "project_id": project_id, "allow_duplicate": True})["id"]
 
     def run(self, emp: str, issue_id: str | None, *, status: str = "completed", cost: float = 1.0,
             tokens: tuple[int, int, int] = (100, 10, 5), seconds: int = 60, ago: timedelta = timedelta(0),

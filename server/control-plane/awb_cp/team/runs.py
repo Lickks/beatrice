@@ -589,6 +589,34 @@ class RunService:
             count += 1
         return count
 
+    def retry_run(self, session: Session, run: tm.TeamRun, *, actor_type: str, actor_id: str,
+                  originator_user_id: str | None, fresh: bool) -> dict[str, Any]:
+        """手动重试（Multica rerun-task）：再次调用当时负责这次运行的数字员工（不是现任负责人），要有 Access。
+        ``fresh`` 为真时这次不续接原会话、也不用原工作目录，为假时照原样续接。"""
+        if run.status not in ("failed", "cancelled"):
+            raise TeamError("only failed or cancelled runs can be retried", "team_run_not_retryable")
+        employee = session.get(tm.TeamEmployee, run.employee_id)
+        if employee is None or not can_invoke_employee(session, employee, actor_type=actor_type, actor_id=actor_id,
+                                                       originator_user_id=originator_user_id):
+            raise TeamForbidden("you cannot invoke this digital employee", "invocation_not_allowed")
+        # 同一条失败运行已经重试出一条没结束的：连点 / 两个人同时点都只认第一条，不再起第二个新运行。
+        # 先锁住这条失败运行的行，并发的重试排队等到前一个提交，再查就能看到它起的新运行
+        session.get(tm.TeamRun, run.id, with_for_update=True, populate_existing=True)
+        pending = session.scalars(select(tm.TeamRun).where(
+            tm.TeamRun.rerun_of_run_id == run.id, tm.TeamRun.status.in_(PENDING + ACTIVE),
+        ).order_by(tm.TeamRun.created_at)).first()
+        if pending is not None:
+            return {"status": "coalesced", "run_id": pending.id, "reason": "already_retried"}
+        return self.enqueue(
+            session, employee_id=run.employee_id, trigger_source="rerun", kind=run.kind, issue_id=run.issue_id,
+            chat_id=run.chat_id, trigger_comment_id=run.trigger_comment_id, handoff_note=run.handoff_note,
+            context=dict(run.context_json or {}), is_leader=run.is_leader, squad_id=run.squad_id,
+            originator_user_id=originator_user_id, rerun_of_run_id=run.id, workflow_step=run.workflow_step,
+            autopilot_run_id=run.autopilot_run_id, goal_id=run.goal_id,
+            delegated_from_run_id=run.delegated_from_run_id, handoff_source_run_id=run.handoff_source_run_id,
+            force_fresh_session=fresh,
+        )
+
     def rerun_issue(self, session: Session, issue: tm.TeamIssue, *, actor_type: str, actor_id: str,
                     originator_user_id: str | None) -> dict[str, Any]:
         """照 Multica RerunIssue：不要求上次失败；目标是任务现任负责人（小队就是队长），新开会话。
@@ -1669,36 +1697,14 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.post("/v1/runs/{run_id}/retry")
     def retry_run(run_id: str, body: dict[str, Any] = Body(default_factory=dict),
                   user: dict = Depends(current_user)) -> Any:
-        """手动重试：再次调用当时负责这次运行的数字员工（不是现任负责人），要有 Access。
-        ``fresh``（默认 false）为真时这次不续接原会话、也不用原工作目录（Multica rerun-task --fresh），为假时照原样续接。"""
+        """手动重试：见 :meth:`RunService.retry_run`。``fresh``（默认 false）为真时不续接原会话、也不用原工作目录。"""
         fresh = body.get("fresh", False)
         if not isinstance(fresh, bool):
             raise TeamError("fresh must be true or false", "invalid_request")
         with ctx.session() as session:
             run = _visible_run(session, run_id, user["id"])
-            if run.status not in ("failed", "cancelled"):
-                raise TeamError("only failed or cancelled runs can be retried", "team_run_not_retryable")
-            employee = session.get(tm.TeamEmployee, run.employee_id)
-            if employee is None or not can_invoke_employee(session, employee, actor_type=ACTOR_MEMBER, actor_id=user["id"]):
-                raise TeamForbidden("you cannot invoke this digital employee", "invocation_not_allowed")
-            # 同一条失败运行已经重试出一条没结束的：连点 / 两个人同时点都只认第一条，不再起第二个新运行。
-            # 先锁住这条失败运行的行，并发的重试排队等到前一个提交，再查就能看到它起的新运行
-            session.get(tm.TeamRun, run.id, with_for_update=True, populate_existing=True)
-            pending = session.scalars(select(tm.TeamRun).where(
-                tm.TeamRun.rerun_of_run_id == run.id, tm.TeamRun.status.in_(PENDING + ACTIVE),
-            ).order_by(tm.TeamRun.created_at)).first()
-            if pending is not None:
-                return ok({"status": "coalesced", "run_id": pending.id, "reason": "already_retried"})
-            result = service.enqueue(
-                session, employee_id=run.employee_id, trigger_source="rerun", kind=run.kind, issue_id=run.issue_id,
-                chat_id=run.chat_id, trigger_comment_id=run.trigger_comment_id, handoff_note=run.handoff_note,
-                context=dict(run.context_json or {}), is_leader=run.is_leader, squad_id=run.squad_id,
-                originator_user_id=user["id"], rerun_of_run_id=run.id, workflow_step=run.workflow_step,
-                autopilot_run_id=run.autopilot_run_id, goal_id=run.goal_id,
-                delegated_from_run_id=run.delegated_from_run_id, handoff_source_run_id=run.handoff_source_run_id,
-                force_fresh_session=fresh,
-            )
-            return ok(result)
+            return ok(service.retry_run(session, run, actor_type=ACTOR_MEMBER, actor_id=user["id"],
+                                        originator_user_id=user["id"], fresh=fresh))
 
     # ---------------- 节点 ----------------
 

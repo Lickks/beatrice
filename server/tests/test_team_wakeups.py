@@ -45,7 +45,7 @@ class Env:
         return r.json()["result"]
 
     def issue(self, **body: Any) -> dict:
-        return self.req("POST", f"/spaces/{self.space}/issues", json={"title": "T", **body})
+        return self.req("POST", f"/spaces/{self.space}/issues", json={"title": "T", "allow_duplicate": True, **body})
 
     def wake(self, issue_id: str, user: dict | None = None, **body: Any) -> dict:
         return self.req("POST", f"/issues/{issue_id}/wakeups", user,

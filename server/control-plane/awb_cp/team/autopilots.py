@@ -1024,6 +1024,7 @@ class AutopilotService:
                     "priority": "none", "assignee_type": ap.assignee_type, "assignee_id": ap.assignee_id,
                     "project_id": ap.project_id, "origin_type": "autopilot", "origin_id": ap.id},
             run_id=queued["run_id"], suppress_run=True,
+            allow_duplicate=True,  # 照 Multica：自动化建的任务不走同名检查
         )
         task = session.get(tm.TeamRun, queued["run_id"])
         task.issue_id = issue.id

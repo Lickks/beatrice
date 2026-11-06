@@ -64,7 +64,7 @@ def test_delegated_subscriber_is_not_marked() -> None:
     with e.h.ctx.session() as s:
         run_id = runs.enqueue(s, employee_id=emp, trigger_source="assign", issue_id=base["id"],
                               originator_user_id=e.bob["id"])["run_id"]
-        made = issues.create_issue(s, e.h.ctx, space_id=e.space, actor_type="employee", actor_id=emp,
+        made = issues.create_issue(s, e.h.ctx, space_id=e.space, allow_duplicate=True, actor_type="employee", actor_id=emp,
                                    fields={"title": "sub", "parent_id": base["id"]}, run_id=run_id)
         made_id = made.id
     assert e.subs(made_id)[e.bob["id"]] == "delegated"

@@ -213,7 +213,8 @@ def create_sub_issue(session: Session, ctx: TeamContext, anchor_id: str, user_id
             raise TeamError("title is required", "invalid_request")
         outcomes: list[Any] = []
         issue = create_issue(session, ctx, space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=user_id,
-                             fields={**_issue_body(req), "parent_id": source_id}, outcomes=outcomes)
+                             fields={**_issue_body(req), "parent_id": source_id}, allow_duplicate=False,
+                             outcomes=outcomes)
         _persist(session, space_id, built, user_id, issue_id=issue.id)
         return 201, {**issue_detail(session, issue), "source_context": detail(session, issue),
                      "trigger_outcomes": outcomes}

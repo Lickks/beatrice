@@ -14,7 +14,7 @@ Solo 会话（用户本人的 AI）用 ``--session <会话 id>`` 起：地址和
 ``<operator 根>/state/team/solo/<会话 id>.json``（``{url, token}``）读，令牌轮换、吊销都不用重起引擎；
 可用的工具由控制面按令牌身份决定，工具多带一个 ``space`` 参数。
 
-``attachment_upload`` / ``employee_avatar`` 的 ``path`` 与 ``attachment_download`` 的落盘在这里做（相对工作目录），
+``attachment_upload`` / ``employee_avatar`` / ``skill_import`` 的 ``path`` 与 ``attachment_download`` 的落盘在这里做（相对工作目录），
 免得文件内容经模型上下文来回搬。Solo 会话的 ``repo_checkout`` 也在这里做：控制面只认出已登记的仓库并回 ``checkout``，
 ``git clone`` 在会话工作目录里跑（awb:// 与 ssh:// 项目的 agent 都在节点工作区里，凭据用引擎进程自己的环境）。
 """
@@ -37,11 +37,11 @@ DEFAULT_PROTOCOL = "2025-06-18"
 TIMEOUT_SEC = 120
 GIT_TIMEOUT_SEC = 600
 MAX_FILE_BYTES = 20 * 1024 * 1024
-CATEGORIES = ["issue", "view", "comment", "project", "label", "property", "space", "employee", "skill", "squad",
-              "autopilot", "wakeup", "attachment", "chat", "repo", "goal", "template", "mcp", "user"]
+CATEGORIES = ["issue", "view", "comment", "project", "workflow", "label", "property", "space", "employee", "skill",
+              "squad", "autopilot", "wakeup", "attachment", "chat", "repo", "goal", "template", "mcp", "user"]
 
 LIST_TOOLS_DESC = (
-    "Discover Beatrice team tools (issues, comments, projects, labels, properties, team space, digital employees, "
+    "Discover Beatrice team tools (issues, comments, projects, workflows, labels, properties, team space, digital employees, "
     "attachments, repositories, team templates ...). Without category: every category with its tool count. With category: that "
     "category's tools with name, description and input_schema. Then run one with call_tool({name, args})."
 )
@@ -275,7 +275,7 @@ def call_tool(arguments: dict):
         args = {}
     if not isinstance(args, dict):
         raise ToolError("args must be a JSON object", "INVALID_ARGS")
-    if name in ("attachment_upload", "employee_avatar"):
+    if name in ("attachment_upload", "employee_avatar", "skill_import"):
         args = prepare_upload(args)
         if name == "employee_avatar":
             args.pop("filename", None)  # 头像不收文件名

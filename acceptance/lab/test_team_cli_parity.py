@@ -1,4 +1,4 @@
-"""Team · 工具对齐 Multica CLI：W-950 ~ W-955、W-977。
+"""Team · 工具对齐 Multica CLI：W-950 ~ W-955、W-977、W-1102 ~ W-1110。
 
 用户本人（Solo 会话令牌）和数字员工（运行令牌）各验。工具入口只在节点回环上开放，所以要 docker exec 进节点容器去打，
 只在测试机上跑。W-953 要让数字员工在节点上真起一次运行才有运行令牌（[双]：Claude、Codex 各跑）。
@@ -6,13 +6,16 @@
 
 from __future__ import annotations
 
+import base64
+import io
+import zipfile
 from typing import Any
 
 import pytest
 
 from lab import Cp, Node, acc_name
 from test_team_employees import add_member, new_employee, space_with_employees
-from test_team_solo import call, code_of, issue_token, solo_token
+from test_team_solo import call, code_of, issue_token, loopback, solo_token
 from test_team_spaces import new_space
 from test_team_tools import ENGINES, must, need_docker, new_issue, run_token, team, tool_via_node, wait_run
 
@@ -250,3 +253,243 @@ def test_solo_member_writes_repos_and_only_owner_changes_access(cp: Cp, me: Node
             assert (got["access"], got["description"]) == ("space", "acc-by-owner")
         finally:
             must(team("DELETE", f"/me/solo-token/{session_id}", bob), "吊销令牌")
+
+
+# ---------------------------------------------------------------------------
+# 第二批：工作流、Solo 里的唤醒 / 视图 / 目标、按次重跑、同名任务、本地 Skill 包
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.case("W-1102")
+@pytest.mark.weekly
+def test_solo_workflow_tools_handoff_switch_project_and_delete(cp: Cp, me: Node) -> None:
+    need_docker()
+    node_id = str(me.login["node"]["id"])
+    with space_with_employees(cp, me) as (sid, made), solo_token(me) as token:
+        emp = new_employee(me, sid, made, access="space")
+        project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")
+        issue = new_issue(me, sid, project_id=project["id"], status="backlog")
+        assert ok(node_id, token, "workflow_list", space=sid)["workflows"][0]["name"] == "Default"
+        name = acc_name("wf")
+        wf = ok(node_id, token, "workflow_create", space=sid, name=name, steps=[
+            {"status_key": "todo"}, {"status_key": "in_progress", "handler": emp["id"], "instructions": "acc build"},
+            {"status_key": "in_review"}, {"status_key": "done"}])
+        steps = {s["status_key"]: s for s in wf["steps"]}
+        assert steps["in_progress"]["handler"] == {"type": "employee", "id": emp["id"]}, wf["steps"]
+        assert "backlog" not in steps
+        assert ok(node_id, token, "workflow_get", space=sid, workflow=name)["id"] == wf["id"]
+        after = ok(node_id, token, "workflow_handoff_set", space=sid, workflow=name, status_key="in_review",
+                   handler=me.login["user"]["username"])
+        steps = {s["status_key"]: s for s in after["steps"]}
+        assert steps["in_review"]["handler"] == {"type": "member", "id": me.login["user"]["id"]}
+        assert (steps["in_progress"]["handler"]["id"], steps["in_progress"]["instructions"]) == (emp["id"], "acc build")
+        plan = ok(node_id, token, "project_workflow_set", space=sid, project=project["id"], workflow=name, dry_run=True)
+        assert [r["status_key"] for r in plan["plan"]["required"]] == ["backlog"], plan
+        assert must(team("GET", f"/issues/{issue['id']}", me), "读任务")["status"] == "backlog"
+        refused(node_id, token, "project_workflow_set", 409, "workflow_status_mapping_required", space=sid,
+                project=project["id"], workflow=name)
+        done = ok(node_id, token, "project_workflow_set", space=sid, project=project["id"], workflow=name,
+                  status_mapping={"backlog": "todo"})
+        assert done["updated_issues"] == 1
+        assert must(team("GET", f"/issues/{issue['id']}", me), "读任务")["status"] == "todo"
+        assert ok(node_id, token, "project_workflow_get", space=sid, project=project["id"])["workflow"]["id"] == wf["id"]
+        refused(node_id, token, "workflow_delete", 409, "workflow_in_use", space=sid, workflow=name)
+        ok(node_id, token, "project_workflow_set", space=sid, project=project["id"], workflow="default")
+        assert ok(node_id, token, "workflow_delete", space=sid, workflow=name) == {"deleted": True}
+
+
+@pytest.mark.case("W-1103")
+@pytest.mark.weekly
+def test_member_workflow_writes_follow_their_role(cp: Cp, me: Node, tmp_account) -> None:
+    need_docker()
+    node_id = str(me.login["node"]["id"])
+    bob_acct = tmp_account()
+    bob = bob_acct.login()
+    with new_space(me) as sp, solo_token(me) as owner_token:
+        sid = sp["id"]
+        add_member(me, sid, bob_acct.user_id)
+        project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")
+        owned = acc_name("wf")
+        ok(node_id, owner_token, "workflow_create", space=sid, name=owned, steps=[{"status_key": "todo"}])
+        session_id = acc_name("solo")
+        bob_token = issue_token(bob, session_id)
+        assert bob_token
+        try:
+            refused(node_id, bob_token, "workflow_update", 403, "workflow_owner_required", space=sid, workflow=owned,
+                    description="acc-no")
+            refused(node_id, bob_token, "project_workflow_set", 403, "team_admin_required", space=sid,
+                    project=project["id"], workflow=owned)
+            refused(node_id, bob_token, "workflow_create", 403, "status_create_forbidden", space=sid,
+                    name=acc_name("wf"), steps=[{"new_status": {"name": acc_name("st")}}])
+            mine = acc_name("wf")
+            made = ok(node_id, bob_token, "workflow_create", space=sid, name=mine, steps=[{"status_key": "in_review"}])
+            assert made["owner_id"] == bob_acct.user_id
+            assert ok(node_id, bob_token, "workflow_update", space=sid, workflow=mine,
+                      description="acc-mine")["description"] == "acc-mine"
+        finally:
+            must(team("DELETE", f"/me/solo-token/{session_id}", bob), "吊销令牌")
+
+
+@pytest.mark.case("W-1104")
+@pytest.mark.weekly
+def test_solo_wakeups_and_saved_views(cp: Cp, me: Node) -> None:
+    need_docker()
+    node_id = str(me.login["node"]["id"])
+    with space_with_employees(cp, me) as (sid, made), solo_token(me) as token:
+        emp = new_employee(me, sid, made, access="space")
+        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], status="backlog")
+        rule = ok(node_id, token, "issue_wakeup_create", space=sid, issue_id=issue["identifier"],
+                  instruction="acc check back", kind="at", after="1h")
+        assert rule["employee_id"] == emp["id"]
+        listed = ok(node_id, token, "issue_wakeup_list", space=sid, issue_id=issue["identifier"])
+        assert [(w["id"], w["created_by"]) for w in listed] == [(rule["id"], me.login["user"]["id"])], listed
+        ok(node_id, token, "issue_wakeup_delete", space=sid, issue_id=issue["identifier"], wakeup_id=rule["id"])
+        assert ok(node_id, token, "issue_wakeup_list", space=sid, issue_id=issue["identifier"]) == []
+        view_name = acc_name("view")
+        must(team("POST", f"/spaces/{sid}/issue-views", me, {"name": view_name, "shared": True, "config": {}}), "存视图")
+        assert view_name in [v["name"] for v in ok(node_id, token, "view_list", space=sid)]
+        shown = ok(node_id, token, "view_issues", space=sid, view=view_name)["issues"]
+        assert issue["id"] in [i["id"] for i in shown]
+
+
+@pytest.mark.case("W-1105")
+@pytest.mark.weekly
+def test_solo_reruns_one_cancelled_run(cp: Cp, me: Node) -> None:
+    need_docker()
+    node_id = str(me.login["node"]["id"])
+    with space_with_employees(cp, me) as (sid, made), solo_token(me) as token:
+        emp = new_employee(me, sid, made, access="space")
+        issue = ok(node_id, token, "issue_create", space=sid, title=acc_name("rerun"), assignee=emp["id"],
+                   description="Reply OK and stop.")
+        first = ok(node_id, token, "issue_runs", space=sid, issue_id=issue["identifier"])["runs"][0]["id"]
+        ok(node_id, token, "issue_cancel_task", space=sid, run_id=first)
+        again = ok(node_id, token, "issue_rerun_task", space=sid, run_id=first)
+        try:
+            got = must(team("GET", f"/runs/{again['run_id']}", me), "读新运行")
+            assert (got["rerun_of_run_id"], got["employee_id"]) == (first, emp["id"]), got
+            assert ok(node_id, token, "issue_rerun_task", space=sid, run_id=first)["status"] == "coalesced"
+            refused(node_id, token, "issue_rerun_task", 400, "team_run_not_retryable", space=sid, run_id=again["run_id"])
+        finally:
+            ok(node_id, token, "issue_cancel_task", space=sid, run_id=again["run_id"])
+
+
+@pytest.mark.case("W-1106")
+def test_duplicate_title_is_refused_until_allowed_or_finished(me: Node) -> None:
+    with new_space(me) as sp:
+        sid = sp["id"]
+        project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")
+        title = acc_name("同名 X")
+
+        def create(t: str, **body: Any) -> Any:
+            return team("POST", f"/spaces/{sid}/issues", me, {"title": t, "project_id": project["id"], **body})
+
+        first = must(create(title), "建第一条")
+        r = create("  " + title.upper().replace(" ", "   ") + " ")
+        assert (r.status, r.body.get("code")) == (409, "active_duplicate_issue"), f"{r.status} {r.body!r:.300}"
+        dup = r.body["data"]["issue"]
+        assert (dup["identifier"], dup["title"]) == (first["identifier"], title)
+        must(create(title, allow_duplicate=True), "放行再建")
+        must(create(title, parent_id=first["id"]), "换父任务建同名")
+        for i in must(team("GET", f"/spaces/{sid}/issues?project={project['id']}", me), "列任务")["issues"]:
+            if i["title"] == title and not i["parent_id"]:
+                must(team("PATCH", f"/issues/{i['id']}", me, {"status": "done"}), "标完成")
+        must(create(title), "都结束后再建")
+
+
+@pytest.mark.case("W-1107")
+@pytest.mark.weekly
+def test_solo_issue_create_refuses_duplicate_title(cp: Cp, me: Node) -> None:
+    need_docker()
+    node_id = str(me.login["node"]["id"])
+    with new_space(me) as sp, solo_token(me) as token:
+        sid = sp["id"]
+        title = acc_name("同名 Y")
+        first = ok(node_id, token, "issue_create", space=sid, title=title)
+        status, body = call(node_id, token, "issue_create", space=sid, title=title.lower())
+        assert (status, code_of(body)) == (409, "active_duplicate_issue"), f"{status} {body!r:.300}"
+        assert body["data"]["issue"]["identifier"] == first["identifier"]
+        ok(node_id, token, "issue_create", space=sid, title=title, allow_duplicate=True)
+
+
+def _skill_zip(name: str) -> str:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(f"{name}/SKILL.md", f"---\nname: {name}\ndescription: acc zipped\n---\nbody\n")
+        zf.writestr(f"{name}/scripts/run.sh", "echo hi\n")
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+@pytest.mark.case("W-1108")
+@pytest.mark.weekly
+def test_solo_imports_skill_from_local_archive(cp: Cp, me: Node) -> None:
+    need_docker()
+    node_id = str(me.login["node"]["id"])
+    with new_space(me) as sp, solo_token(me) as token:
+        sid = sp["id"]
+        name = acc_name("zip-skill")
+        ok(node_id, token, "skill_import", space=sid, content_base64=_skill_zip(name), filename=f"{name}.zip")
+        skill = ok(node_id, token, "skill_get", space=sid, skill_id=name)
+        assert [f["path"] for f in skill["files"]] == ["scripts/run.sh"], skill["files"]
+        refused(node_id, token, "skill_import", 400, "INVALID_ARGS", space=sid)
+        refused(node_id, token, "skill_import", 400, "INVALID_ARGS", space=sid, url="https://github.com/acc/x",
+                content_base64=_skill_zip(acc_name("zip-skill")))
+        status, body = call(node_id, token, "skill_import", space=sid,
+                            content_base64=base64.b64encode(b"not a zip").decode())
+        assert status == 400, f"{status} {body!r:.300}"
+
+
+@pytest.mark.case("W-1109")
+@pytest.mark.weekly
+def test_solo_creates_confirms_and_closes_goals(cp: Cp, me: Node) -> None:
+    need_docker()
+    node_id = str(me.login["node"]["id"])
+    with space_with_employees(cp, me) as (sid, made), solo_token(me) as token:
+        emp = new_employee(me, sid, made, access="space")
+        goal = ok(node_id, token, "goal_create", space=sid, title=acc_name("goal"), owner=emp["id"], token_budget=1000)
+        assert (goal["status"], goal["proposer_id"]) == ("drafting", me.login["user"]["id"])
+        try:
+            assert goal["id"] in [g["id"] for g in ok(node_id, token, "goal_list", space=sid)["goals"]]
+            assert ok(node_id, token, "goal_get", space=sid, goal_id=goal["id"])["id"] == goal["id"]
+            refused(node_id, token, "goal_confirm_verifier", 400, "team_goal_verifier_required", space=sid,
+                    goal_id=goal["id"])
+            must(team("POST", f"/goals/{goal['id']}/checks", me, {"kind": "manual", "name": "acc looks right"}), "加检查")
+            assert ok(node_id, token, "goal_confirm_verifier", space=sid, goal_id=goal["id"])["status"] == "running"
+            note = ok(node_id, token, "goal_comment", space=sid, goal_id=goal["id"], content="acc go")
+            assert (note["author_type"], note["author_id"]) == ("member", me.login["user"]["id"])
+            assert ok(node_id, token, "goal_achieve", space=sid, goal_id=goal["id"])["status"] == "achieved"
+            other = ok(node_id, token, "goal_create", space=sid, title=acc_name("goal"), owner=emp["id"], token_budget=10)
+            assert ok(node_id, token, "goal_cancel", space=sid, goal_id=other["id"])["status"] == "cancelled"
+            status, body = call(node_id, token, "goal_reopen", space=sid, goal_id=other["id"])
+            assert status == 409, f"{status} {body!r:.300}"
+        finally:
+            for row in ok(node_id, token, "goal_list", space=sid)["goals"]:
+                must(team("DELETE", f"/goals/{row['id']}", me), "删目标")
+
+
+@pytest.mark.case("W-1110")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_employee_cannot_create_or_close_goals(cp: Cp, me: Node, engine: str) -> None:
+    need_docker()
+    node_id = str(me.login["node"]["id"])
+    with space_with_employees(cp, me) as (sid, made), solo_token(me) as solo:
+        sleep = ("First call the beatrice_team list_tools tool once. Then run the shell command `sleep 120` and wait "
+                 "for it to finish. Then stop; do nothing else.")
+        emp = new_employee(me, sid, made, engine=engine, access="space")
+        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=sleep)
+        token = run_token(node_id, emp["username"])
+        goal = ok(node_id, solo, "goal_create", space=sid, title=acc_name("goal"), owner=emp["id"], token_budget=10)
+        try:
+            status, body = loopback(node_id, "tools/list", {"token": token, "list": True, "category": "goal"})
+            assert status == 200, f"{status} {body!r:.300}"
+            names = {t["name"] for t in body["result"]["tools"]}
+            assert not names & {"goal_create", "goal_achieve", "goal_cancel", "goal_confirm_verifier",
+                                "goal_decision_answer"}, names
+            for name, args in (("goal_create", {"title": acc_name("goal"), "owner": emp["id"], "token_budget": 10}),
+                               ("goal_achieve", {"goal_id": goal["id"]})):
+                status, body = tool_via_node(node_id, token, name, args)
+                assert (status, code_of(body)) == (404, "UNKNOWN_TOOL"), f"{name}: {status} {body!r:.300}"
+        finally:
+            must(team("DELETE", f"/goals/{goal['id']}", me), "删目标")
+        wait_run(me, issue["id"])

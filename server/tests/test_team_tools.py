@@ -35,7 +35,7 @@ class Env:
         return ai["id"]
 
     def issue(self, space: str | None = None, **body: Any) -> dict:
-        r = self.h.client.post(f"/team/v1/spaces/{space or self.space}/issues", json={"title": "T", **body},
+        r = self.h.client.post(f"/team/v1/spaces/{space or self.space}/issues", json={"title": "T", "allow_duplicate": True, **body},
                                headers=self.alice["headers"])
         assert r.status_code == 200, r.text
         return r.json()["result"]

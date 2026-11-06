@@ -47,7 +47,7 @@ class Env:
         return sid
 
     def issue(self, user: dict | None = None, **body: Any) -> dict:
-        return self.req("POST", f"/spaces/{self.space}/issues", user, json={"title": "T", **body})
+        return self.req("POST", f"/spaces/{self.space}/issues", user, json={"title": "T", "allow_duplicate": True, **body})
 
     def patch(self, issue_id: str, user: dict | None = None, **body: Any) -> dict:
         return self.req("PATCH", f"/issues/{issue_id}", user, json=body)

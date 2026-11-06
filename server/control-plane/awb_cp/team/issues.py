@@ -885,11 +885,41 @@ def _goal_hook(session: Session, ctx: TeamContext, issue: tm.TeamIssue, f: dict[
     return goals.attach_issue_goal(session, issue, f, **kw)
 
 
+def normalize_title(title: str) -> str:
+    return " ".join(title.split()).lower()
+
+
+def reject_active_duplicate(session: Session, space_id: str, project_id: str | None, parent_id: str | None,
+                            title: str) -> None:
+    """Multica issueguard：同一项目、同一父任务下有标题相同（不分大小写、多余空白不算）且没结束（不是 done / closed
+    类状态）的任务时拒绝新建，回 409 ``active_duplicate_issue`` 并带上那条任务。"""
+    norm = normalize_title(title)
+    if not norm:
+        return
+    inactive = [k for k, c in BUILTIN_CATEGORY.items() if c in (CATEGORY_DONE, CATEGORY_CLOSED)]
+    inactive += [k for k, row in status_map(session, space_id).items() if row.category in (CATEGORY_DONE, CATEGORY_CLOSED)]
+    I = tm.TeamIssue  # noqa: N806
+    # ponytail: 按范围把标题全取回来在内存里比（空白折叠 SQL 做不了），也不像 Multica 那样加锁，同一瞬间两次同名新建
+    # 都会放过；范围内任务上万、或要严格防并发时，加一列规整后的标题建索引 + 唯一约束
+    rows = session.execute(select(I.id, I.title).where(
+        I.space_id == space_id, I.project_id.is_(None) if not project_id else I.project_id == project_id,
+        I.parent_id.is_(None) if not parent_id else I.parent_id == parent_id, I.status.not_in(inactive)))
+    hit = next((r.id for r in rows if normalize_title(r.title) == norm), None)
+    if hit is None:
+        return
+    dup = session.get(I, hit)
+    ident = identifier(session, dup)
+    raise TeamConflict(f"Active duplicate issue exists: {ident} {dup.title} (status: {dup.status}). "
+                       "Set allow_duplicate=true to create another.", "active_duplicate_issue",
+                       data={"issue": {"id": dup.id, "identifier": ident, "title": dup.title, "status": dup.status}})
+
+
 def create_issue(
     session: Session, ctx: TeamContext, *, space_id: str, actor_type: str, actor_id: str, fields: dict[str, Any],
-    run_id: str | None = None, suppress_run: bool = False, outcomes: list[Any] | None = None,
+    allow_duplicate: bool, run_id: str | None = None, suppress_run: bool = False, outcomes: list[Any] | None = None,
 ) -> tm.TeamIssue:
     """新建任务。``fields`` 取 :data:`ISSUE_FIELDS`；状态默认 todo；子任务不给项目时继承父任务的项目。
+    ``allow_duplicate`` 为假时先过同名检查（:func:`reject_active_duplicate`）。
     触发结果（第 9 项订阅方填）追加进 ``outcomes``。"""
     space = session.get(tm.TeamSpace, space_id)
     if space is None:
@@ -913,6 +943,8 @@ def create_issue(
     inline_attachments = f.pop("inline_attachment_ids", None)
     _goal_hook(session, ctx, issue, f, is_create=True, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
     _apply_fields(session, issue, f, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
+    if not allow_duplicate:  # 字段（含负责人权限）都校验过再查，照 Multica 的先后
+        reject_active_duplicate(session, space_id, issue.project_id, issue.parent_id, issue.title)
     if f.get("position") is None:
         issue.position = _top_position(session, space_id, issue.status)
     session.execute(update(tm.TeamSpace).where(tm.TeamSpace.id == space_id)
@@ -2043,9 +2075,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         outcomes: list[Any] = []
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
+            allow_duplicate = body.get("allow_duplicate", False)
+            if not isinstance(allow_duplicate, bool):
+                raise _bad("allow_duplicate must be true or false")
             issue = create_issue(session, ctx, space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=user["id"],
-                                 fields=_issue_body(body), suppress_run=bool(body.get("suppress_run")),
-                                 outcomes=outcomes)
+                                 fields=_issue_body(body), allow_duplicate=allow_duplicate,
+                                 suppress_run=bool(body.get("suppress_run")), outcomes=outcomes)
             return ok({**issue_detail(session, issue), "trigger_outcomes": outcomes})
 
     @router.post("/v1/spaces/{space_id}/issues/quick-create", status_code=202)

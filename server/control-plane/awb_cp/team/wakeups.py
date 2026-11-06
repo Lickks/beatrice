@@ -1742,8 +1742,14 @@ def _tool_body(session: Session, ctx: TeamContext, ident: RunIdentity, issue: tm
     from awb_cp.team import tools as tl
 
     body: dict[str, Any] = {"instruction": args.get("instruction") or "", "kind": args.get("kind") or "event"}
-    body["employee_id"] = tl._employee(session, ident, args["employee_id"]).user_id if args.get("employee_id") \
-        else ident.employee_id  # noqa: SLF001
+    if args.get("employee_id"):
+        body["employee_id"] = tl._employee(session, ident, args["employee_id"]).user_id  # noqa: SLF001
+    elif ident.actor_type != ACTOR_MEMBER:
+        body["employee_id"] = ident.employee_id
+    elif issue.assignee_type == ACTOR_EMPLOYEE and issue.assignee_id:
+        body["employee_id"] = issue.assignee_id  # 照 Multica 侧栏：负责人是数字员工时预选它
+    else:
+        raise TeamError("employee_id is required: the issue is not assigned to a digital employee", "INVALID_ARGS")
     for key, dest in (("mode", "mode"), ("filter_actor_type", "filter_actor_type"), ("parent", "parent_comment_id"),
                       ("at", "at"), ("cron", "cron_expression"), ("timezone", "timezone"),
                       ("expires_at", "expires_at"), ("on_timeout", "on_timeout"), ("max_fires", "max_fires")):
@@ -1815,7 +1821,8 @@ def _register_tools(ctx: TeamContext, service: WakeupService) -> None:
     wakeup_p = p("string", "Wakeup id.")
     config = {
         "issue_id": issue_p,
-        "employee_id": p("string", "Digital employee to wake (id or name). Defaults to yourself."),
+        "employee_id": p("string", "Digital employee to wake (id or name). Defaults to yourself; in a person's "
+                                    "session, to the issue's assignee when that is a digital employee."),
         "instruction": p("string", "Instruction for the next run."),
         "kind": p("string", "event (default), at, every or cron.", enum=["event", "at", "every", "cron"]),
         "mode": p("string", "once or continuous. Events default to once; every/cron use continuous.",

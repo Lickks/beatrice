@@ -32,6 +32,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import io
 import json
 import os
@@ -1479,17 +1480,32 @@ def _register_tools(ctx: TeamContext) -> None:
         delete_skill(session, row, **_actor(ident))
         return {"deleted": skill_id}
 
-    @tool("skill_import", "skill", "Import a skill from a URL — github.com (a repo or a folder with SKILL.md), "
-          "skills.sh or clawhub.ai (multica skill import --url). The employee's owner becomes its creator. on_conflict "
-          "decides what happens when a skill with that name exists: fail (default), overwrite (only if your owner "
-          "created it), rename, skip.",
-          {"url": _p("string", "Skill URL"), "on_conflict": _p("string", "Same-name strategy", enum=list(ON_CONFLICT))},
-          ("url",))
+    @tool("skill_import", "skill", "Import a skill (multica skill import): from a URL — github.com (a repo or a "
+          "folder with SKILL.md), skills.sh or clawhub.ai — or from a local .skill / .zip archive: give path (a file "
+          "in your working directory, read by the tool bridge) or content_base64. The employee's owner becomes its "
+          "creator. on_conflict decides what happens when a skill with that name exists: fail (default), overwrite "
+          "(only if your owner created it), rename, skip.",
+          {"url": _p("string", "Skill URL"),
+           "path": _p("string", "Local .skill / .zip archive, relative to your working directory"),
+           "content_base64": _p("string", "The archive's content, base64"),
+           "filename": _p("string", "Archive file name (defaults to the basename of path)"),
+           "on_conflict": _p("string", "Same-name strategy", enum=list(ON_CONFLICT))})
     def skill_import(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        if args.get("path"):
+            raise TeamError("path is read by the MCP bridge; send content_base64 instead", "INVALID_ARGS")
+        if ("url" in args) == ("content_base64" in args):
+            raise TeamError("give exactly one of url, path, content_base64", "INVALID_ARGS")
         user_id = owner(session, ident)
         on_conflict = _on_conflict(args.get("on_conflict"))
-        session.commit()  # 外网下载最长几十秒，不占着事务（同 HTTP 导入）
-        bundle = fetch_url(args["url"])
+        if "content_base64" in args:
+            try:
+                data = base64.b64decode(args["content_base64"], validate=True)
+            except (binascii.Error, ValueError) as error:
+                raise TeamError("content_base64 is not valid base64", "INVALID_ARGS") from error
+            bundle = parse_archive(data, args.get("filename") or "skill.zip")
+        else:
+            session.commit()  # 外网下载最长几十秒，不占着事务（同 HTTP 导入）
+            bundle = fetch_url(args["url"])
         return import_bundle(session, space_id=ident.space_id, user_id=user_id, bundle=bundle,
                              on_conflict=on_conflict)
 

@@ -204,9 +204,11 @@ def test_user_tools_match_the_ui_and_hide_run_context_ones(cp: Cp, me: Node) -> 
                 "employee_create", "employee_update", "employee_archive", "employee_env_get", "employee_env_set",
                 "squad_create", "squad_member_set_role", "skill_create", "autopilot_create",
                 "repo_list", "repo_add", "repo_remove", "repo_checkout"} <= names
-        # 只对员工有意义、或依赖「本次运行」的：整类隐藏，调用当不存在
-        assert not {n for n in names if n.startswith(("issue_wakeup", "goal_", "chat_"))}
-        for hidden in ("issue_wakeup_create", "goal_create", "chat_history", "squad_activity"):
+        # 人在界面上也能做的：工作流、唤醒、视图、目标
+        assert {"issue_wakeup_create", "view_list", "workflow_list", "goal_create"} <= names
+        # 只有运行中的员工才用得上的：隐藏，调用当不存在
+        assert not {n for n in names if n.startswith("chat_")}
+        for hidden in ("chat_history", "squad_activity", "goal_submit"):
             assert hidden not in names, hidden
             status, body = call(node_id, token, hidden, space=sid)
             assert status == 404 and code_of(body) == "UNKNOWN_TOOL", f"{hidden}: {status} {body!r:.300}"

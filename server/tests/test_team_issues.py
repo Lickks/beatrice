@@ -30,7 +30,7 @@ class Env:
         return self.h.client.request(method, f"/team/v1{path}", headers=(user or self.alice)["headers"], **kw)
 
     def create(self, user: dict | None = None, **body: Any) -> dict:
-        r = self.req("POST", f"/spaces/{self.space}/issues", user, json={"title": "T", **body})
+        r = self.req("POST", f"/spaces/{self.space}/issues", user, json={"title": "T", "allow_duplicate": True, **body})
         assert r.status_code == 200, r.text
         return r.json()["result"]
 
@@ -355,7 +355,7 @@ def test_revision_bus_events_activity_and_outcomes() -> None:
     emp = e.employee(e.alice, access="space")
     with e.h.ctx.session() as s:
         svc = e.h.ctx.services["issues"]
-        row = svc.create_issue(s, e.h.ctx, space_id=e.space, actor_type=ACTOR_EMPLOYEE, actor_id=emp,
+        row = svc.create_issue(s, e.h.ctx, space_id=e.space, allow_duplicate=True, actor_type=ACTOR_EMPLOYEE, actor_id=emp,
                                fields={"title": "by bot", "parent_id": issue["id"]}, run_id="trun_x")
         assert svc.identifier(s, row) == "ACM-2" and svc.issue_view(s, row)["creator_type"] == "employee"
         svc.update_issue(s, e.h.ctx, row.id, actor_type="system", actor_id="", fields={"status": "in_progress"},

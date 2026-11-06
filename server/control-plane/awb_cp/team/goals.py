@@ -758,6 +758,36 @@ def _unpause(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_id:
         event(session, ctx, goal, "resumed")
 
 
+def confirm_verifier(session: Session, ctx: TeamContext, goal: tm.TeamGoal, user_id: str) -> None:
+    """提出人确认判据：drafting → running。"""
+    if user_id != goal.proposer_id:
+        raise TeamForbidden("only the proposer can confirm the verifier", "team_goal_forbidden")
+    _require_verifier(session, goal.id)
+    if not goal.token_budget:
+        raise _bad("set a token budget (token_budget) first", "team_goal_budget_required")
+    transition(session, ctx, goal, "running", allowed=("drafting",), event="verifier_confirmed",
+               actor_type=ACTOR_MEMBER, actor_id=user_id, verifier_confirmed_at=iso(), verifier_confirmed_by=user_id)
+    event(session, ctx, goal, "verifier_confirmed")
+
+
+def achieve_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, user_id: str) -> None:
+    transition(session, ctx, goal, "achieved", allowed=("verified", "running"), event="achieved",
+               actor_type=ACTOR_MEMBER, actor_id=user_id, achieved_at=iso(), achieved_by=user_id)
+
+
+def reopen_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, user_id: str, note: str) -> None:
+    transition(session, ctx, goal, "running", allowed=("verified",), event="reopened", content=note,
+               actor_type=ACTOR_MEMBER, actor_id=user_id, verified_at=None)
+    if note:
+        add_timeline(session, goal, kind="comment", author_type=ACTOR_MEMBER, author_id=user_id, content=note)
+    event(session, ctx, goal, "reopened")
+
+
+def cancel_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, user_id: str) -> None:
+    transition(session, ctx, goal, "cancelled", allowed=("drafting", "running", "verified"), event="cancelled",
+               actor_type=ACTOR_MEMBER, actor_id=user_id, cancelled_at=iso(), cancelled_by=user_id)
+
+
 def resume_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_id: str, content: str = "") -> None:
     if not goal.paused_at:
         raise TeamConflict("goal is not paused", "team_goal_not_paused")
@@ -1152,10 +1182,13 @@ def on_owner_side(session: Session, goal: tm.TeamGoal, employee_id: str) -> bool
 
 
 def _tool_goal(session: Session, ident: RunIdentity, ref: Any, *, owner_only: bool) -> tm.TeamGoal:
+    """员工：只认自己（或所在小队）负责的目标和本次运行的目标；Solo 会话里的人：本团队空间的任何目标（同界面）。"""
     goal_id = str(ref or "").strip() or ident.goal_id
     if not goal_id:
         raise TeamError("goal_id is required (this run has no goal)", "INVALID_ARGS")
     goal = get_goal(session, goal_id, ident.space_id)
+    if ident.actor_type == ACTOR_MEMBER:
+        return goal
     if on_owner_side(session, goal, ident.employee_id) or (not owner_only and goal.id == ident.goal_id):
         return goal
     raise TeamForbidden("you can only " + ("do this on goals you or your squad own" if owner_only else
@@ -1189,33 +1222,49 @@ def register_tools(ctx: TeamContext) -> None:
     p = tl._p  # noqa: SLF001
     goal_ref = p("string", "Goal id; defaults to the goal of your current run")
 
-    def tool(name: str, description: str, props: dict[str, Any], required: tuple[str, ...] = ()) -> Any:
+    def tool(name: str, description: str, props: dict[str, Any], required: tuple[str, ...] = (),
+             visible: Any = None) -> Any:
         schema: dict[str, Any] = {"type": "object", "properties": props, "additionalProperties": False}
         if required:
             schema["required"] = list(required)
 
         def deco(fn: Any) -> Any:
-            ctx.tools.register(name, category="goal", description=description, input_schema=schema)(
-                tl._checked(schema, fn))  # noqa: SLF001
+            ctx.tools.register(name, category="goal", description=description, input_schema=schema,
+                               visible=visible)(tl._checked(schema, fn))  # noqa: SLF001
             return fn
 
         return deco
+
+    def person_only(_session: Session, ident: RunIdentity) -> bool:
+        """建目标和放行、收尾、回答只给人（Solo 会话）：员工不能自己判自己达成，也不再自己开目标（ADR-0032 删了
+        员工建子目标，分活由负责人派任务）。"""
+        return ident.actor_type == ACTOR_MEMBER
+
+    def manager(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamGoal:
+        goal = _tool_goal(session, ident, ref, owner_only=False)
+        _require_manager(goal, ident.employee_id, require_member(session, goal.space_id, ident.employee_id))
+        return goal
 
     def me(ident: RunIdentity) -> dict[str, Any]:
         return {"actor_type": ACTOR_EMPLOYEE, "actor_id": ident.employee_id}
 
     @tool("goal_list", "Goals you can work on: owned by you or a squad you lead / belong to, plus the goal of your "
-          "current run.", {"status": p("string", "Statuses, comma-separated (drafting, running, verified, achieved, "
-                                                 "cancelled)")})
+          "current run. In a person's session: every goal of the team space.",
+          {"status": p("string", "Statuses, comma-separated (drafting, running, verified, achieved, cancelled)")})
     def goal_list(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         G, S, SM = tm.TeamGoal, tm.TeamSquad, tm.TeamSquadMember
+        statuses = [s.strip() for s in str(args.get("status") or "").split(",") if s.strip()]
+        if ident.actor_type == ACTOR_MEMBER:
+            where = [G.space_id == ident.space_id, *([G.status.in_(statuses)] if statuses else [])]
+            return {"goals": goal_views(session, list(session.scalars(
+                select(G).where(*where).order_by(G.created_at.desc(), G.id))))}
         squads = select(S.id).where(S.space_id == ident.space_id, or_(
             S.leader_id == ident.employee_id,
             S.id.in_(select(SM.squad_id).where(SM.member_type == ACTOR_EMPLOYEE, SM.member_id == ident.employee_id))))
         conds = [G.space_id == ident.space_id, or_(
             (G.owner_type == ACTOR_EMPLOYEE) & (G.owner_id == ident.employee_id),
             (G.owner_type == ACTOR_SQUAD) & G.owner_id.in_(squads), G.id == (ident.goal_id or ""))]
-        if statuses := [s.strip() for s in str(args.get("status") or "").split(",") if s.strip()]:
+        if statuses:
             conds.append(G.status.in_(statuses))
         return {"goals": goal_views(session, list(session.scalars(select(G).where(*conds).order_by(G.created_at))))}
 
@@ -1366,6 +1415,85 @@ def register_tools(ctx: TeamContext) -> None:
                    content=str(args.get("content") or ""), run_id=ident.run_id, verified_at=iso(), **me(ident))
         return goal_view(session, goal)
 
+    @tool("goal_create", "Create a goal: an outcome a digital employee or squad works toward on its own until the "
+          "verifier (its checks) passes. A token budget is required. With checks it starts running; without, it "
+          "starts drafting and the owner proposes a verifier for you (the proposer) to confirm.", {
+              "title": p("string", "What should be true when the goal is achieved"),
+              "description": p("string", "Background and details"),
+              "owner": p("string", "The digital employee or squad that works on it (name or id)"),
+              "token_budget": p("integer", "Token budget for all its runs", minimum=1),
+              "due_date": p("string", "YYYY-MM-DD"),
+              "checks": p("array", "The verifier", items=_CHECK_ITEM),
+              "scope": p("string", "What is in scope (and what is not)"),
+              "scope_project_ids": p("array", "Projects in scope", items={"type": "string"}),
+              "constraints": p("string", "Rules to follow that the platform cannot check"),
+              "protected_paths": p("array", "Files that must not change (globs relative to the repo root)",
+                                   items={"type": "string"}),
+              "auto_achieve": p("boolean", "Mark it achieved by itself once verified, without the proposer's review")},
+          ("title", "owner", "token_budget"), visible=person_only)
+    def goal_create(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        kind, owner_id = tl._resolve_actor(session, ident.space_id, args["owner"])  # noqa: SLF001
+        if kind not in (ACTOR_EMPLOYEE, ACTOR_SQUAD):
+            raise _bad("owner must be a digital employee or a squad", "team_goal_owner_invalid")
+        body = {k: v for k, v in args.items() if k != "owner"}
+        body.update(owner_type=kind, owner_id=owner_id)
+        goal = create_goal(session, ctx_, space_id=ident.space_id, actor_type=ACTOR_MEMBER, actor_id=ident.employee_id,
+                           proposer_id=ident.employee_id, body=body)
+        return goal_detail(session, goal)
+
+    @tool("goal_confirm_verifier", "As the proposer, confirm the goal's verifier: drafting → running, the owner "
+          "starts working.", {"goal_id": goal_ref}, ("goal_id",), visible=person_only)
+    def goal_confirm_verifier(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        goal = _tool_goal(session, ident, args["goal_id"], owner_only=False)
+        confirm_verifier(session, ctx_, goal, ident.employee_id)
+        return goal_view(session, goal)
+
+    @tool("goal_achieve", "Mark the goal achieved (from verified, or running when you accept it as is). Proposer or "
+          "team-space owner / admin.", {"goal_id": goal_ref}, ("goal_id",), visible=person_only)
+    def goal_achieve(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        goal = manager(session, ident, args["goal_id"])
+        achieve_goal(session, ctx_, goal, ident.employee_id)
+        return goal_view(session, goal)
+
+    @tool("goal_reopen", "Send a verified goal back to work, with what is still missing. Proposer or team-space "
+          "owner / admin.", {"goal_id": goal_ref, "content": p("string", "What is still missing")}, ("goal_id",),
+          visible=person_only)
+    def goal_reopen(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        goal = manager(session, ident, args["goal_id"])
+        reopen_goal(session, ctx_, goal, ident.employee_id, str(args.get("content") or "").strip())
+        return goal_view(session, goal)
+
+    @tool("goal_cancel", "Cancel the goal; its owner stops working on it. Proposer or team-space owner / admin.",
+          {"goal_id": goal_ref}, ("goal_id",), visible=person_only)
+    def goal_cancel(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        goal = manager(session, ident, args["goal_id"])
+        cancel_goal(session, ctx_, goal, ident.employee_id)
+        return goal_view(session, goal)
+
+    @tool("goal_resume", "Resume a paused goal (budget, deadline, protected files ...). Proposer or team-space "
+          "owner / admin.", {"goal_id": goal_ref, "content": p("string", "Note for the owner")}, ("goal_id",),
+          visible=person_only)
+    def goal_resume(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        goal = manager(session, ident, args["goal_id"])
+        resume_goal(session, ctx_, goal, actor_id=ident.employee_id, content=str(args.get("content") or "").strip())
+        return goal_view(session, goal)
+
+    @tool("goal_comment", "Leave a note on the goal's timeline. When the goal is paused on a question from its owner, "
+          "this note is the answer and the goal continues.", {"goal_id": goal_ref, "content": p("string", "Note")},
+          ("goal_id", "content"), visible=person_only)
+    def goal_comment(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        goal = _tool_goal(session, ident, args["goal_id"], owner_only=False)
+        return update_view(session, add_comment(session, ctx_, goal, args["content"], user_id=ident.employee_id))
+
+    @tool("goal_decision_answer", "Answer an open decision in the goal's work ledger (goal_get ledger, kind "
+          "decision).", {"entry_id": p("string", "Ledger entry id"), "answer": p("string", "The answer")},
+          ("entry_id", "answer"), visible=person_only)
+    def goal_decision_answer(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        row = session.get(tm.TeamGoalLedgerEntry, args["entry_id"])
+        if row is None or get_goal(session, row.goal_id).space_id != ident.space_id:
+            raise TeamNotFound("ledger entry not found", "team_goal_ledger_not_found")
+        return ledger_view(session, answer_decision(session, ctx_, row, args["answer"], user_id=ident.employee_id))
+
 
 # ---------------------------------------------------------------------------
 # 路由
@@ -1439,23 +1567,14 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def confirm_verifier_route(goal_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             goal, _ = load_goal_for_user(session, goal_id, user["id"])
-            if user["id"] != goal.proposer_id:
-                raise TeamForbidden("only the proposer can confirm the verifier", "team_goal_forbidden")
-            _require_verifier(session, goal.id)
-            if not goal.token_budget:
-                raise _bad("set a token budget (token_budget) first", "team_goal_budget_required")
-            transition(session, ctx, goal, "running", allowed=("drafting",), event="verifier_confirmed",
-                       actor_type=ACTOR_MEMBER, actor_id=user["id"], verifier_confirmed_at=iso(),
-                       verifier_confirmed_by=user["id"])
-            event(session, ctx, goal, "verifier_confirmed")
+            confirm_verifier(session, ctx, goal, user["id"])
             return ok(goal_view(session, goal))
 
     @router.post("/v1/goals/{goal_id}/achieve")
     def achieve_route(goal_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             goal = managed(session, goal_id, user)
-            transition(session, ctx, goal, "achieved", allowed=("verified", "running"), event="achieved",
-                       actor_type=ACTOR_MEMBER, actor_id=user["id"], achieved_at=iso(), achieved_by=user["id"])
+            achieve_goal(session, ctx, goal, user["id"])
             return ok(goal_view(session, goal))
 
     @router.post("/v1/goals/{goal_id}/reopen")
@@ -1463,22 +1582,14 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                      user: dict = Depends(current_user)):
         with ctx.session() as session:
             goal = managed(session, goal_id, user)
-            note = str(body.get("content") or "").strip()
-            transition(session, ctx, goal, "running", allowed=("verified",), event="reopened", content=note,
-                       actor_type=ACTOR_MEMBER, actor_id=user["id"], verified_at=None)
-            if note:
-                add_timeline(session, goal, kind="comment", author_type=ACTOR_MEMBER, author_id=user["id"],
-                             content=note)
-            event(session, ctx, goal, "reopened")
+            reopen_goal(session, ctx, goal, user["id"], str(body.get("content") or "").strip())
             return ok(goal_view(session, goal))
 
     @router.post("/v1/goals/{goal_id}/cancel")
     def cancel_route(goal_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             goal = managed(session, goal_id, user)
-            transition(session, ctx, goal, "cancelled", allowed=("drafting", "running", "verified"),
-                       event="cancelled", actor_type=ACTOR_MEMBER, actor_id=user["id"], cancelled_at=iso(),
-                       cancelled_by=user["id"])
+            cancel_goal(session, ctx, goal, user["id"])
             return ok(goal_view(session, goal))
 
     @router.post("/v1/goals/{goal_id}/resume")

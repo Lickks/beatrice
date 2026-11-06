@@ -167,6 +167,7 @@
     "another": "繼續建立",
     "done": "已建立 {{id}}",
     "open": "查看",
+    "duplicate": "已有同名任務：{{id}} {{title}}",
     "discardDraft": "捨棄草稿",
     "restored": "已恢復上次沒提交的草稿",
     "restoredAt": "· {{time}}儲存",

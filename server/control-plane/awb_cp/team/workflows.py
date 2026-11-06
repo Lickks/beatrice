@@ -1066,6 +1066,170 @@ def _load_status(session: Session, status_id: str, user_id: str) -> tm.TeamStatu
 
 
 # ---------------------------------------------------------------------------
+# 工作流的读写（HTTP 路由和 MCP 工具共用；``user_id`` 是操作的人）
+# ---------------------------------------------------------------------------
+
+
+def list_for(session: Session, space_id: str, user_id: str) -> dict[str, Any]:
+    require_member(session, space_id, user_id)
+    ensure_default(session, space_id)
+    rows = list(session.scalars(select(tm.TeamWorkflow).where(tm.TeamWorkflow.space_id == space_id)))
+    rows.sort(key=lambda r: (not r.is_default, r.name.lower(), r.created_at))
+    used = _projects_by_workflow(session, space_id)
+    views = [workflow_view(r, used.get(r.id, [])) for r in rows]
+    return {"workflows": views, "total": len(views)}
+
+
+def create_for(session: Session, space_id: str, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    role = require_member(session, space_id, user_id)
+    ensure_default(session, space_id)  # 先存 Default，这次新建的状态不进它
+    steps, created = _resolve_inputs(session, space_id, body.get("steps") or [],
+                                     allow_create=role in (ROLE_OWNER, ROLE_ADMIN))
+    name, description = str(body.get("name") or "").strip(), str(body.get("description") or "").strip()
+    steps = arrange(steps)
+    validate(name, description, steps, False, status_map(session, space_id))
+    _check_handlers(session, space_id, steps, [], user_id)
+    if _name_taken(session, space_id, name):
+        raise TeamConflict("a workflow with this name already exists", "workflow_name_taken")
+    now = iso()
+    row = tm.TeamWorkflow(id=new_id("twf"), space_id=space_id, name=name, description=description,
+                          initial_status_key=START_STATUS, steps_json=encode_steps(steps), is_default=False,
+                          owner_id=user_id, created_at=now, updated_at=now)
+    session.add(row)
+    session.flush()
+    if created:
+        _status_changed(session, space_id, user_id, "created")
+    _workflow_changed(session, space_id, user_id, "created")
+    return _view_one(session, row)
+
+
+def update_for(session: Session, workflow_id: str, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    row, role = _load_editable(session, workflow_id, user_id)
+    current = flow_of(row)
+    name = row.name if row.is_default or "name" not in body else str(body.get("name") or "").strip()
+    description = str(body["description"] or "").strip() if "description" in body else row.description
+    steps, created = current.steps, False
+    if "steps" in body:
+        steps, created = _resolve_inputs(session, row.space_id, body.get("steps") or [],
+                                         allow_create=role in (ROLE_OWNER, ROLE_ADMIN))
+    steps = arrange(steps)
+    catalog = status_map(session, row.space_id)
+    validate(name, description, steps, bool(row.is_default), catalog)
+    _check_handlers(session, row.space_id, steps, current.steps, user_id)
+    if not row.is_default and _name_taken(session, row.space_id, name, exclude=row.id):
+        raise TeamConflict("a workflow with this name already exists", "workflow_name_taken")
+    # Default 改它不搬任务（它不做映射，只改交接和步骤）
+    project_ids = [] if row.is_default else _projects_by_workflow(session, row.space_id).get(row.id, [])
+    nxt = Flow(name, False, steps, row.id)
+    plan = mapping_plan(
+        _census(session, row.space_id, project_ids), nxt.has,
+        lambda k: move_target(nxt, k, lambda x: catalog[x].category if x in catalog else BUILTIN_CATEGORY.get(x)),
+    )
+    if body.get("dry_run"):
+        return _dry_run(session, {"dry_run": True, "plan": plan})
+    _check_mapping(plan, body.get("status_mapping"), nxt.has)
+    row.name, row.description, row.steps_json, row.updated_at = name, description, encode_steps(steps), iso()
+    _remap(session, row.space_id, project_ids, plan, body.get("status_mapping") or {}, user_id)
+    if created:
+        _status_changed(session, row.space_id, user_id, "created")
+    _workflow_changed(session, row.space_id, user_id, "updated")
+    return _view_one(session, row)
+
+
+def delete_for(session: Session, workflow_id: str, user_id: str) -> dict[str, Any]:
+    row, _ = _load_editable(session, workflow_id, user_id)
+    if row.is_default:
+        raise TeamError("the Default workflow cannot be deleted", "workflow_is_default")
+    count = session.scalar(select(func.count()).select_from(tm.TeamProject).where(
+        tm.TeamProject.workflow_id == row.id)) or 0
+    if count:
+        raise TeamConflict(f"{count} project(s) still use this workflow; switch them to another workflow first",
+                           "workflow_in_use", data={"project_count": int(count)})
+    space_id = row.space_id
+    session.delete(row)
+    _workflow_changed(session, space_id, user_id, "deleted")
+    return {"deleted": True}
+
+
+def set_handoff_for(session: Session, ctx: TeamContext, workflow_id: str, status_key: str, user_id: str,
+                    body: dict[str, Any]) -> dict[str, Any]:
+    """Multica SetIssueWorkflowHandoff：只改一列的交接，对所有用它的项目生效；带 ``copy_for_project_id`` 时
+    工作流不动，复制一份「名称 (项目)」改在副本上并让这个项目改用它（列一样，任务不搬）。"""
+    row, _ = _load_editable(session, workflow_id, user_id)
+    flow = flow_of(row)
+    step = normalize_step({**body, "status_key": status_key})
+    validate_handoff(step, flow)
+    _check_handlers(session, row.space_id, [step], flow.steps, user_id)
+    steps = encode_steps([step if s["status_key"] == status_key else s for s in flow.steps])
+    copy_for = body.get("copy_for_project_id") or None
+    if not copy_for:
+        row.steps_json, row.updated_at = steps, iso()
+        _workflow_changed(session, row.space_id, user_id, "updated")
+        return _view_one(session, row)
+    if row.is_default:
+        raise TeamError("the Default workflow cannot be copied for one project", "invalid_handoff")
+    project = session.get(tm.TeamProject, copy_for)
+    if project is None or project.space_id != row.space_id:
+        raise TeamNotFound("project not found", "team_project_not_found")
+    if not _can_manage_project(session, project, user_id):
+        raise TeamForbidden("only team space admins and the project lead can change this project's workflow",
+                            "team_admin_required")
+    if project.workflow_id != row.id:
+        raise TeamConflict("the project does not use this workflow", "invalid_handoff")
+    now = iso()
+    copy = tm.TeamWorkflow(id=new_id("twf"), space_id=row.space_id, name=copy_name(session, row, project.title),
+                           description=row.description, initial_status_key=START_STATUS, steps_json=steps,
+                           is_default=False, owner_id=user_id, created_at=now, updated_at=now)
+    session.add(copy)
+    project.workflow_id, project.updated_at = copy.id, now
+    session.flush()
+    _workflow_changed(session, row.space_id, user_id, "created")
+    publish(session, "project:updated", {"project": ctx.services["projects"].project_view(session, project)},
+            space_id=row.space_id, actor_type=ACTOR_MEMBER, actor_id=user_id)
+    return _view_one(session, copy)
+
+
+def set_project_workflow_for(session: Session, ctx: TeamContext, project_id: str, user_id: str,
+                             body: dict[str, Any]) -> dict[str, Any]:
+    project = session.get(tm.TeamProject, project_id)
+    if project is None:
+        raise TeamNotFound("project not found", "team_project_not_found")
+    require_member(session, project.space_id, user_id)
+    if not _can_manage_project(session, project, user_id):
+        raise TeamForbidden("only team space admins and the project lead can change this project's workflow",
+                            "team_admin_required")
+    target: Flow | None = None
+    target_id = str_id(body.get("workflow_id"), "workflow_id")
+    if target_id:
+        row = session.get(tm.TeamWorkflow, target_id)
+        if row is None or row.space_id != project.space_id:
+            raise TeamError("workflow not found in this team space", "team_workflow_not_found")
+        if row.is_default:
+            target_id = None  # 选 Default 行 = 回到 Default
+        else:
+            target = flow_of(row)
+    catalog = status_map(session, project.space_id)
+    if target is None:
+        allowed = lambda k: k in catalog or k in BUILTIN_CATEGORY  # noqa: E731
+        accepts = lambda k: (k in catalog and not catalog[k].archived_at) or k in BUILTIN_CATEGORY  # noqa: E731
+        suggest: Callable[[str], str] = lambda _k: START_STATUS  # noqa: E731
+    else:
+        allowed = accepts = target.has
+        suggest = lambda k: move_target(  # noqa: E731
+            target, k, lambda x: catalog[x].category if x in catalog else BUILTIN_CATEGORY.get(x))
+    plan = mapping_plan(_census(session, project.space_id, [project.id]), allowed, suggest)
+    if body.get("dry_run"):
+        return _dry_run(session, {"dry_run": True, "plan": plan})
+    _check_mapping(plan, body.get("status_mapping"), accepts)
+    project.workflow_id, project.updated_at = target_id, iso()
+    moved = _remap(session, project.space_id, [project.id], plan, body.get("status_mapping") or {}, user_id)
+    view = ctx.services["projects"].project_view(session, project)
+    publish(session, "project:updated", {"project": view}, space_id=project.space_id,
+            actor_type=ACTOR_MEMBER, actor_id=user_id)
+    return {"project": view, "updated_issues": moved, "plan": plan}
+
+
+# ---------------------------------------------------------------------------
 # 路由
 # ---------------------------------------------------------------------------
 
@@ -1182,38 +1346,13 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.get("/v1/spaces/{space_id}/workflows")
     def list_workflows(space_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
-            require_member(session, space_id, user["id"])
-            ensure_default(session, space_id)
-            rows = list(session.scalars(select(tm.TeamWorkflow).where(tm.TeamWorkflow.space_id == space_id)))
-            rows.sort(key=lambda r: (not r.is_default, r.name.lower(), r.created_at))
-            used = _projects_by_workflow(session, space_id)
-            views = [workflow_view(r, used.get(r.id, [])) for r in rows]
-            return ok({"workflows": views, "total": len(views)})
+            return ok(list_for(session, space_id, user["id"]))
 
     @router.post("/v1/spaces/{space_id}/workflows")
     def create_workflow(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
                         user: dict = Depends(current_user)):
         with ctx.session() as session:
-            role = require_member(session, space_id, user["id"])
-            ensure_default(session, space_id)  # 先存 Default，这次新建的状态不进它
-            steps, created = _resolve_inputs(session, space_id, body.get("steps") or [],
-                                             allow_create=role in (ROLE_OWNER, ROLE_ADMIN))
-            name, description = str(body.get("name") or "").strip(), str(body.get("description") or "").strip()
-            steps = arrange(steps)
-            validate(name, description, steps, False, status_map(session, space_id))
-            _check_handlers(session, space_id, steps, [], user["id"])
-            if _name_taken(session, space_id, name):
-                raise TeamConflict("a workflow with this name already exists", "workflow_name_taken")
-            now = iso()
-            row = tm.TeamWorkflow(id=new_id("twf"), space_id=space_id, name=name, description=description,
-                                  initial_status_key=START_STATUS, steps_json=encode_steps(steps), is_default=False,
-                                  owner_id=user["id"], created_at=now, updated_at=now)
-            session.add(row)
-            session.flush()
-            if created:
-                _status_changed(session, space_id, user["id"], "created")
-            _workflow_changed(session, space_id, user["id"], "created")
-            return ok(_view_one(session, row))
+            return ok(create_for(session, space_id, user["id"], body))
 
     @router.get("/v1/workflows/{workflow_id}")
     def get_workflow(workflow_id: str, user: dict = Depends(current_user)):
@@ -1224,52 +1363,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def update_workflow(workflow_id: str, body: dict[str, Any] = Body(default_factory=dict),
                         user: dict = Depends(current_user)):
         with ctx.session() as session:
-            row, role = _load_editable(session, workflow_id, user["id"])
-            current = flow_of(row)
-            name = row.name if row.is_default or "name" not in body else str(body.get("name") or "").strip()
-            description = str(body["description"] or "").strip() if "description" in body else row.description
-            steps, created = current.steps, False
-            if "steps" in body:
-                steps, created = _resolve_inputs(session, row.space_id, body.get("steps") or [],
-                                                 allow_create=role in (ROLE_OWNER, ROLE_ADMIN))
-            steps = arrange(steps)
-            catalog = status_map(session, row.space_id)
-            validate(name, description, steps, bool(row.is_default), catalog)
-            _check_handlers(session, row.space_id, steps, current.steps, user["id"])
-            if not row.is_default and _name_taken(session, row.space_id, name, exclude=row.id):
-                raise TeamConflict("a workflow with this name already exists", "workflow_name_taken")
-            # Default 改它不搬任务（它不做映射，只改交接和步骤）
-            project_ids = [] if row.is_default else _projects_by_workflow(session, row.space_id).get(row.id, [])
-            nxt = Flow(name, False, steps, row.id)
-            plan = mapping_plan(
-                _census(session, row.space_id, project_ids), nxt.has,
-                lambda k: move_target(nxt, k, lambda x: catalog[x].category if x in catalog else BUILTIN_CATEGORY.get(x)),
-            )
-            if body.get("dry_run"):
-                return ok(_dry_run(session, {"dry_run": True, "plan": plan}))
-            _check_mapping(plan, body.get("status_mapping"), nxt.has)
-            row.name, row.description, row.steps_json, row.updated_at = name, description, encode_steps(steps), iso()
-            _remap(session, row.space_id, project_ids, plan, body.get("status_mapping") or {}, user["id"])
-            if created:
-                _status_changed(session, row.space_id, user["id"], "created")
-            _workflow_changed(session, row.space_id, user["id"], "updated")
-            return ok(_view_one(session, row))
+            return ok(update_for(session, workflow_id, user["id"], body))
 
     @router.delete("/v1/workflows/{workflow_id}")
     def delete_workflow(workflow_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
-            row, _ = _load_editable(session, workflow_id, user["id"])
-            if row.is_default:
-                raise TeamError("the Default workflow cannot be deleted", "workflow_is_default")
-            count = session.scalar(select(func.count()).select_from(tm.TeamProject).where(
-                tm.TeamProject.workflow_id == row.id)) or 0
-            if count:
-                raise TeamConflict(f"{count} project(s) still use this workflow; switch them to another workflow first",
-                                   "workflow_in_use", data={"project_count": int(count)})
-            space_id = row.space_id
-            session.delete(row)
-            _workflow_changed(session, space_id, user["id"], "deleted")
-            return ok({"deleted": True})
+            return ok(delete_for(session, workflow_id, user["id"]))
 
     @router.post("/v1/workflows/{workflow_id}/brief")
     def preview_brief(workflow_id: str, body: dict[str, Any] = Body(default_factory=dict),
@@ -1304,82 +1403,14 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.put("/v1/workflows/{workflow_id}/handoffs/{status_key}")
     def set_handoff(workflow_id: str, status_key: str, body: dict[str, Any] = Body(default_factory=dict),
                     user: dict = Depends(current_user)):
-        """Multica SetIssueWorkflowHandoff：只改一列的交接，对所有用它的项目生效；带 ``copy_for_project_id`` 时
-        工作流不动，复制一份「名称 (项目)」改在副本上并让这个项目改用它（列一样，任务不搬）。"""
         with ctx.session() as session:
-            row, _ = _load_editable(session, workflow_id, user["id"])
-            flow = flow_of(row)
-            step = normalize_step({**body, "status_key": status_key})
-            validate_handoff(step, flow)
-            _check_handlers(session, row.space_id, [step], flow.steps, user["id"])
-            steps = encode_steps([step if s["status_key"] == status_key else s for s in flow.steps])
-            copy_for = body.get("copy_for_project_id") or None
-            if not copy_for:
-                row.steps_json, row.updated_at = steps, iso()
-                _workflow_changed(session, row.space_id, user["id"], "updated")
-                return ok(_view_one(session, row))
-            if row.is_default:
-                raise TeamError("the Default workflow cannot be copied for one project", "invalid_handoff")
-            project = session.get(tm.TeamProject, copy_for)
-            if project is None or project.space_id != row.space_id:
-                raise TeamNotFound("project not found", "team_project_not_found")
-            if not _can_manage_project(session, project, user["id"]):
-                raise TeamForbidden("only team space admins and the project lead can change this project's workflow",
-                                    "team_admin_required")
-            if project.workflow_id != row.id:
-                raise TeamConflict("the project does not use this workflow", "invalid_handoff")
-            now = iso()
-            copy = tm.TeamWorkflow(id=new_id("twf"), space_id=row.space_id, name=copy_name(session, row, project.title),
-                                   description=row.description, initial_status_key=START_STATUS, steps_json=steps,
-                                   is_default=False, owner_id=user["id"], created_at=now, updated_at=now)
-            session.add(copy)
-            project.workflow_id, project.updated_at = copy.id, now
-            session.flush()
-            _workflow_changed(session, row.space_id, user["id"], "created")
-            publish(session, "project:updated", {"project": ctx.services["projects"].project_view(session, project)},
-                    space_id=row.space_id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
-            return ok(_view_one(session, copy))
+            return ok(set_handoff_for(session, ctx, workflow_id, status_key, user["id"], body))
 
     @router.post("/v1/projects/{project_id}/workflow")
     def set_project_workflow(project_id: str, body: dict[str, Any] = Body(default_factory=dict),
                              user: dict = Depends(current_user)):
         with ctx.session() as session:
-            project = session.get(tm.TeamProject, project_id)
-            if project is None:
-                raise TeamNotFound("project not found", "team_project_not_found")
-            require_member(session, project.space_id, user["id"])
-            if not _can_manage_project(session, project, user["id"]):
-                raise TeamForbidden("only team space admins and the project lead can change this project's workflow",
-                                    "team_admin_required")
-            target: Flow | None = None
-            target_id = str_id(body.get("workflow_id"), "workflow_id")
-            if target_id:
-                row = session.get(tm.TeamWorkflow, target_id)
-                if row is None or row.space_id != project.space_id:
-                    raise TeamError("workflow not found in this team space", "team_workflow_not_found")
-                if row.is_default:
-                    target_id = None  # 选 Default 行 = 回到 Default
-                else:
-                    target = flow_of(row)
-            catalog = status_map(session, project.space_id)
-            if target is None:
-                allowed = lambda k: k in catalog or k in BUILTIN_CATEGORY  # noqa: E731
-                accepts = lambda k: (k in catalog and not catalog[k].archived_at) or k in BUILTIN_CATEGORY  # noqa: E731
-                suggest: Callable[[str], str] = lambda _k: START_STATUS  # noqa: E731
-            else:
-                allowed = accepts = target.has
-                suggest = lambda k: move_target(  # noqa: E731
-                    target, k, lambda x: catalog[x].category if x in catalog else BUILTIN_CATEGORY.get(x))
-            plan = mapping_plan(_census(session, project.space_id, [project.id]), allowed, suggest)
-            if body.get("dry_run"):
-                return ok(_dry_run(session, {"dry_run": True, "plan": plan}))
-            _check_mapping(plan, body.get("status_mapping"), accepts)
-            project.workflow_id, project.updated_at = target_id, iso()
-            moved = _remap(session, project.space_id, [project.id], plan, body.get("status_mapping") or {}, user["id"])
-            view = ctx.services["projects"].project_view(session, project)
-            publish(session, "project:updated", {"project": view}, space_id=project.space_id,
-                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
-            return ok({"project": view, "updated_issues": moved, "plan": plan})
+            return ok(set_project_workflow_for(session, ctx, project_id, user["id"], body))
 
     @router.get("/v1/issues/{issue_id}/workflow-handoff")
     def preview_handoff(issue_id: str, request: Request, user: dict = Depends(current_user)):

@@ -600,8 +600,12 @@ def issue_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict
 
 @_tool("issue_create", "issue", "Create an issue or sub-issue (multica issue create). status defaults to todo; "
        "an issue assigned to a digital employee starts its run unless status is backlog or no_start is set. "
-       "A local image in the description, `![name](path)` with a file in your working directory, is uploaded and shown as an attachment automatically.",
-       dict(_ISSUE_WRITE_PROPS), required=("title",))
+       "A local image in the description, `![name](path)` with a file in your working directory, is uploaded and shown as an attachment automatically. "
+       "An open issue with the same title in the same project and parent blocks it (409 active_duplicate_issue with "
+       "that issue): use it instead, or pass allow_duplicate when another one is really wanted.",
+       {**_ISSUE_WRITE_PROPS, "allow_duplicate": _p("boolean", "Create it even if an open issue with the same title "
+                                                               "exists in the same project and parent (Multica "
+                                                               "--allow-duplicate)")}, required=("title",))
 def issue_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     outcomes: list[Any] = []
     fields = _issue_fields(session, ctx, ident, args)
@@ -626,7 +630,7 @@ def issue_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
         if picked:
             fields["attachment_ids"] = list(dict.fromkeys([*picked, *(fields.get("attachment_ids") or [])]))
     issue = _svc(ctx, "issues", "create_issue")(
-        session, ctx, space_id=ident.space_id, fields=fields,
+        session, ctx, space_id=ident.space_id, fields=fields, allow_duplicate=bool(args.get("allow_duplicate")),
         run_id=ident.run_id, suppress_run=bool(args.get("no_start")), outcomes=outcomes, **_actor(ident))
     if run is not None and run.kind == "quick_create":
         _svc(ctx, "source_context", "attach_pending")(session, run, issue)
@@ -772,6 +776,19 @@ def issue_rerun(session: Session, ctx: TeamContext, ident: RunIdentity, args: di
     issue = _issue(session, ctx, ident, args["issue_id"])
     return _svc(ctx, "runs", "rerun_issue")(session, issue, originator_user_id=ident.originator_user_id,
                                             **_actor(ident))
+
+
+@_tool("issue_rerun_task", "issue", "Repeat one failed or cancelled run with the digital employee and trigger "
+       "context it had, even if the issue has since been reassigned (multica issue rerun-task). By default the new run "
+       "resumes the old session and working directory; fresh starts both anew. Repeating the same run again while "
+       "its repeat is still going returns that repeat (status coalesced).", {
+           "run_id": _p("string", "Run id (from issue_runs)"),
+           "fresh": _p("boolean", "New session and working directory"),
+       }, required=("run_id",))
+def issue_rerun_task(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    run = _in_space(session, tm.TeamRun, ident, args["run_id"], "run")
+    return _svc(ctx, "runs", "retry_run")(session, run, fresh=bool(args.get("fresh")),
+                                          originator_user_id=ident.originator_user_id, **_actor(ident))
 
 
 @_tool("issue_cancel_task", "issue", "Stop a queued or running run (multica issue cancel-task). The stop is "
@@ -1342,6 +1359,153 @@ def project_resource_remove(session: Session, ctx: TeamContext, ident: RunIdenti
     res = _in_space(session, tm.TeamProjectResource, ident, args["resource_id"], "project resource")
     _svc(ctx, "projects", "remove_resource")(session, ctx, res.id, **_actor(ident))
     return {"deleted": True}
+
+
+# ---------------------------------------------------------------------------
+# workflow（multica workflow … / project workflow get|set）
+# ---------------------------------------------------------------------------
+
+_WORKFLOW_REF = _p("string", "Workflow id, exact name, or default (the team space's Default workflow)")
+_HANDLER = _p("string", "Who takes the issue when it enters this status: none (keep the assignee), project_lead, "
+                        "or a member / digital employee name or id")
+_STEP_ITEM = {"type": "object", "additionalProperties": False, "properties": {
+    "status_key": _p("string", "An existing status key (see space_get statuses)"),
+    "new_status": {"type": "object", "additionalProperties": False, "required": ["name"],
+                   "description": "Instead of status_key: reuse the status with this name, or create it (creating "
+                                  "needs a team-space owner / admin)",
+                   "properties": {"name": {"type": "string"},
+                                  "category": {"type": "string", "enum": ["unstarted", "started", "done", "closed"]},
+                                  "color": {"type": "string", "description": "#rrggbb"}}},
+    "handler": _HANDLER,
+    "instructions": _p("string", "What the handler should do in this step"),
+    "next_status_key": _p("string", "Where the handler moves the issue when done (default: the next column)"),
+    "back_status_key": _p("string", "Where the issue goes back when this step rejects the work")}}
+_STATUS_MAPPING = _p("object", "{removed status key: destination status key} for issues sitting on statuses the "
+                               "workflow no longer lists; a dry_run tells you which ones need a destination")
+_DRY_RUN = _p("boolean", "Only return the status migration plan, change nothing")
+
+
+def _workflows(ctx: TeamContext) -> Any:
+    return ctx.services["workflows"]
+
+
+def _workflow(session: Session, ctx: TeamContext, ident: RunIdentity, ref: Any) -> tm.TeamWorkflow:
+    if str(ref or "").strip().lower() == "default":
+        return _workflows(ctx).ensure_default(session, ident.space_id)
+    return _by_id_or_name(session, tm.TeamWorkflow, ident, ref, "workflow", tm.TeamWorkflow.name)
+
+
+def _handler(session: Session, ident: RunIdentity, ref: Any) -> dict[str, Any]:
+    ref = str(ref or "").strip()
+    if ref in ("", "none", "project_lead"):
+        return {"type": ref or "none"}
+    kind, actor_id = _resolve_actor(session, ident.space_id, ref)
+    if kind == ACTOR_SQUAD:
+        raise _bad("hand off to a member, a digital employee or project_lead, not a squad")
+    return {"type": kind, "id": actor_id}
+
+
+def _steps_in(session: Session, ident: RunIdentity, steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{**s, "handler": _handler(session, ident, s.get("handler"))} for s in steps]
+
+
+def _workflow_body(session: Session, ident: RunIdentity, args: dict[str, Any]) -> dict[str, Any]:
+    body = {k: args[k] for k in ("name", "description", "status_mapping", "dry_run") if k in args}
+    if "steps" in args:
+        body["steps"] = _steps_in(session, ident, args["steps"])
+    return body
+
+
+@_tool("workflow_list", "workflow", "Workflows of this team space with the projects using each (multica workflow "
+       "list). Default applies to projects that chose no workflow.")
+def workflow_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return _workflows(ctx).list_for(session, ident.space_id, _owner(session, ident))
+
+
+@_tool("workflow_get", "workflow", "One workflow: its statuses in order and who each one hands the issue to "
+       "(multica workflow get).", {"workflow": _WORKFLOW_REF}, required=("workflow",))
+def workflow_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return _workflows(ctx)._view_one(session, _workflow(session, ctx, ident, args["workflow"]))  # noqa: SLF001
+
+
+@_tool("workflow_create", "workflow", "Create a workflow; you (or your owner) become its owner (multica workflow "
+       "create). backlog / todo come first and blocked / done / cancelled last whatever the order given; todo, done "
+       "and cancelled are added when missing. Projects keep their workflow until switched with "
+       "project_workflow_set.", {
+           "name": _p("string", "Name (1-64 characters, not Default)"),
+           "description": _p("string", "Description"),
+           "steps": _p("array", "The statuses (columns) and their handoffs", items=_STEP_ITEM),
+       }, required=("name", "steps"))
+def workflow_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return _workflows(ctx).create_for(session, ident.space_id, _owner(session, ident),
+                                      _workflow_body(session, ident, args))
+
+
+@_tool("workflow_update", "workflow", "Change a workflow's name, description or steps; steps replaces every step "
+       "(multica workflow update). Issues of projects using it that sit on a removed status need status_mapping; "
+       "try dry_run first. Only the workflow's owner and team-space owners / admins (Default: owners / admins).", {
+           "workflow": _WORKFLOW_REF, "name": _p("string", "New name"), "description": _p("string", "Description"),
+           "steps": _p("array", "All steps, replacing the current ones", items=_STEP_ITEM),
+           "status_mapping": _STATUS_MAPPING, "dry_run": _DRY_RUN,
+       }, required=("workflow",))
+def workflow_update(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    row = _workflow(session, ctx, ident, args["workflow"])
+    return _workflows(ctx).update_for(session, row.id, _owner(session, ident), _workflow_body(session, ident, args))
+
+
+@_tool("workflow_delete", "workflow", "Delete a workflow no project uses (multica workflow delete). Default cannot be "
+       "deleted.", {"workflow": _WORKFLOW_REF}, required=("workflow",))
+def workflow_delete(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    row = _workflow(session, ctx, ident, args["workflow"])
+    return _workflows(ctx).delete_for(session, row.id, _owner(session, ident))
+
+
+@_tool("workflow_handoff_set", "workflow", "Set one step's handoff (multica workflow handoff set): who takes the "
+       "issue, the instructions, where it goes next or back. Fields you leave out keep their value; an empty string "
+       "clears next_status_key / back_status_key. With copy_for_project the workflow stays as it is and the change "
+       "goes to a copy only that project switches to.", {
+           "workflow": _WORKFLOW_REF, "status_key": _p("string", "The step's status key"), "handler": _HANDLER,
+           "instructions": _p("string", "What the handler should do in this step"),
+           "next_status_key": _p("string", "Where the handler moves the issue when done"),
+           "back_status_key": _p("string", "Where the issue goes back when the step rejects the work"),
+           "copy_for_project": _p("string", "Project id or title: change a copy of the workflow for this project only"),
+       }, required=("workflow", "status_key"))
+def workflow_handoff_set(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    wf = _workflows(ctx)
+    row = _workflow(session, ctx, ident, args["workflow"])
+    current = wf.flow_of(row).step(args["status_key"]) or {}
+    body: dict[str, Any] = {k: current[k] for k in ("handler", "instructions", "next_status_key", "back_status_key")
+                            if k in current}
+    body.update({k: args[k] for k in ("instructions", "next_status_key", "back_status_key") if k in args})
+    if "handler" in args:
+        body["handler"] = _handler(session, ident, args["handler"])
+    if args.get("copy_for_project"):
+        body["copy_for_project_id"] = _project(session, ident, args["copy_for_project"]).id
+    return wf.set_handoff_for(session, ctx, row.id, args["status_key"], _owner(session, ident), body)
+
+
+@_tool("project_workflow_get", "workflow", "The workflow a project uses now (multica project workflow get).",
+       {"project": _PROJECT_REF}, required=("project",))
+def project_workflow_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    wf = _workflows(ctx)
+    project = _project(session, ident, args["project"])
+    row = session.get(tm.TeamWorkflow, project.workflow_id) if project.workflow_id else None
+    if row is None or row.space_id != ident.space_id:
+        row = wf.ensure_default(session, ident.space_id)
+    return {"project_id": project.id, "workflow": wf._view_one(session, row)}  # noqa: SLF001
+
+
+@_tool("project_workflow_set", "workflow", "Switch a project to another workflow, or back to default (multica "
+       "project workflow set). Issues on statuses the new workflow lacks need status_mapping; try dry_run first. "
+       "Nothing is reassigned and no run starts. Team-space owners / admins and the project lead only.", {
+           "project": _PROJECT_REF, "workflow": _WORKFLOW_REF, "status_mapping": _STATUS_MAPPING, "dry_run": _DRY_RUN,
+       }, required=("project", "workflow"))
+def project_workflow_set(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    project = _project(session, ident, args["project"])
+    row = _workflow(session, ctx, ident, args["workflow"])
+    body = {"workflow_id": None if row.is_default else row.id,
+            **{k: args[k] for k in ("status_mapping", "dry_run") if k in args}}
+    return _workflows(ctx).set_project_workflow_for(session, ctx, project.id, _owner(session, ident), body)
 
 
 # ---------------------------------------------------------------------------

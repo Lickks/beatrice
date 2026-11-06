@@ -101,6 +101,7 @@ def test_mcp_protocol_and_tool_forwarding(tmp_path: Path) -> None:
         {"jsonrpc": "2.0", "id": 11, "method": "ping"},
         {"jsonrpc": "2.0", "id": 12, "method": "resources/list"},
         call(13, "employee_avatar", {"employee_id": "e1", "path": "shot.png"}),
+        call(14, "skill_import", {"path": "shot.png", "on_conflict": "rename"}),
     ]
     out, stdout, stderr = run_session(messages, {"BEATRICE_TEAM_URL": node.url, "BEATRICE_TEAM_TOKEN": TOKEN}, tmp_path)
     init = out[1]["result"]
@@ -122,6 +123,9 @@ def test_mcp_protocol_and_tool_forwarding(tmp_path: Path) -> None:
     assert out[11]["result"] == {} and out[12]["error"]["code"] == -32601
     avatar_args = payload(out[13])["args"]  # 头像也由桥读文件，且不带文件名
     assert avatar_args == {"employee_id": "e1", "content_base64": base64.b64encode(b"\x89PNG").decode()}
+    skill_args = payload(out[14])["args"]  # 本地 Skill 包同样由桥读成 content_base64
+    assert skill_args == {"on_conflict": "rename", "filename": "shot.png",
+                          "content_base64": base64.b64encode(b"\x89PNG").decode()}
     assert None not in out  # 通知不回
     assert TOKEN not in stdout and TOKEN not in stderr
     sent = [b for _, b in node.requests]
