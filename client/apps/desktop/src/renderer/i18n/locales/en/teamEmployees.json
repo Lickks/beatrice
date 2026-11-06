@@ -43,7 +43,6 @@
     "runningOf": "Running {{n}} / {{max}}"
   },
   "profileCard": {
-    "settings": "Settings",
     "label": "Employee card",
     "detailLink": "Details →",
     "engineModel": "Engine · Model",

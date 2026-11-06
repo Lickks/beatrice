@@ -43,7 +43,6 @@
     "runningOf": "실행 중 {{n}} / {{max}}"
   },
   "profileCard": {
-    "settings": "설정",
     "label": "디지털 직원 카드",
     "detailLink": "상세 →",
     "engineModel": "엔진 · 모델",

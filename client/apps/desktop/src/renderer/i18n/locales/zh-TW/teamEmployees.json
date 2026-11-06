@@ -43,7 +43,6 @@
     "runningOf": "執行中 {{n}} / {{max}}"
   },
   "profileCard": {
-    "settings": "設定",
     "label": "數位員工資料卡",
     "detailLink": "詳情 →",
     "engineModel": "引擎 · 模型",

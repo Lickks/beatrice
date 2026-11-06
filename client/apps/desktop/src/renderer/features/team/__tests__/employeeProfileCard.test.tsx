@@ -135,6 +135,18 @@ describe('数字员工头像', () => {
     expect(nav).toHaveBeenCalledWith('/team/s1/employees/e1');
   });
 
+  it('能管的人看资料卡也没有「设置」按钮，只留「详情 →」', async () => {
+    employee = { ...EMP, can_manage: true } as typeof EMP;
+    inSpace(<ActorAvatar name="Zed" type="employee" id="e1" hoverCard />);
+    await hover();
+    await waitFor(() => {
+      const el = document.querySelector('[data-hover-card="employee"]') as HTMLElement;
+      expect(el.textContent).toContain('Zed');
+    });
+    expect(screen.queryByRole('button', { name: 'profileCard.settings' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'profileCard.detailLink' })).toBeTruthy();
+  });
+
   it('已归档的写已归档、没有「详情 →」', async () => {
     employee = { ...EMP, engine: 'claude', model: 'm1', archived_at: '2026-01-01' };
     inSpace(<ActorAvatar name="Zed" type="employee" id="e1" hoverCard />);

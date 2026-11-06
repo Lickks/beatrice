@@ -43,7 +43,6 @@
     "runningOf": "実行中 {{n}} / {{max}}"
   },
   "profileCard": {
-    "settings": "設定",
     "label": "デジタル社員カード",
     "detailLink": "詳細 →",
     "engineModel": "エンジン · モデル",
