@@ -220,6 +220,12 @@ test(acc.case('D-2096', '工作流交接选数字员工 / 成员：带搜索的�
 
   await press(page.getByRole('radio', { name: /交给数字员工/ }));
   const empField = page.getByRole('button', { name: '选择数字员工', exact: true });
+  // 外框跟同一面板里「完成后进入」的下拉一样（高度、圆角、字号）
+  const shape = (el) => el.evaluate((n) => {
+    const st = getComputedStyle(n);
+    return { height: n.getBoundingClientRect().height, radius: st.borderTopLeftRadius, font: st.fontSize };
+  });
+  assert.deepEqual(await shape(empField), await shape(page.getByRole('button', { name: '完成后进入', exact: true })), '「选择数字员工」和「完成后进入」两个框长得不一样');
   await press(empField);
   const empList = page.getByRole('listbox', { name: '选择数字员工' });
   await empList.waitFor();

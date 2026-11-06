@@ -948,6 +948,14 @@ test(acc.case('D-2202', '员工列表「所有者」筛选是同款选人列表�
   await list.waitFor({ state: 'detached' });
   assert.match(await page.getByRole('button', { name: '所有者', exact: true }).innerText(), /1/, '筛选按钮上没写 1');
   await seen(rowOf(emp.name), '按自己筛选后这名数字员工不见了');
+
+  // 同一排的「引擎」筛选点开也是同款列表
+  await press(page.getByRole('button', { name: '引擎', exact: true }));
+  const engines = page.getByRole('listbox', { name: '引擎' });
+  await engines.waitFor();
+  assert.equal((await engines.getByRole('option').first().innerText()).trim(), '全部引擎', '「引擎」列表第一项不是「全部引擎」');
+  await page.keyboard.press('Escape');
+  await engines.waitFor({ state: 'detached' });
 });
 
 test(acc.case('D-693', '员工列表多选后批量归档、批量恢复'), async () => {
