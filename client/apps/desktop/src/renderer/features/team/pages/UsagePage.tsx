@@ -201,7 +201,7 @@ export function UsagePage() {
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <SelectField
-            aria-label={t('page.range')}
+            ariaLabel={t('page.range')}
             value={String(days)}
             onValueChange={(v) => setDays(Number(v) as TimeRange)}
             options={TIME_RANGES.map((d) => ({ value: String(d), label: t('range.days', { count: d }) }))}
@@ -257,7 +257,7 @@ const runParts = (u: UsageTotals | undefined) =>
   !u ? [0, 0, 0] : [Math.max(0, u.run_count - u.failed_count - u.cancelled_count), u.failed_count, u.cancelled_count];
 
 function UsageTab({ data, days, filtered, onShowAll }: {
-  data: Data;
+  data: UsagePageData;
   days: TimeRange;
   /** 筛了单个项目：空状态说「这个项目没有运行」，给回到全部项目的按钮 */
   filtered: boolean;
@@ -462,7 +462,7 @@ type Drill = { kind: 'reason'; key: string } | { kind: 'employee'; key: string; 
 const inDrill = (d: Drill) => (r: { reason: string; employee_id: string }) =>
   d.kind === 'reason' ? r.reason === d.key : r.employee_id === d.key;
 
-function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
+function ErrorsTab({ data, days }: { data: UsagePageData; days: TimeRange }) {
   const { t } = useTranslation('teamUsage');
   const grains = grainsFor(days);
   const [grain, setGrain] = useState<Grain>(grains[0]);

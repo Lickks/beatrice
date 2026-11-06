@@ -445,7 +445,7 @@ function WorkspaceBody({
             <SquareTerminal size={13} aria-hidden />
             {t('workspace.terminal')}
           </span>
-          <Button variant="ghost" size="sm" compact onClick={() => setTerminalOpen((v) => !v)} data-testid="employee-workspace-terminal-toggle">
+          <Button variant="secondary" tone="quiet" size="sm" compact onClick={() => setTerminalOpen((v) => !v)} data-testid="employee-workspace-terminal-toggle">
             {terminalOpen ? <X size={13} /> : <SquareTerminal size={13} />}
             {terminalOpen ? t('workspace.closeTerminal') : t('workspace.openTerminal')}
           </Button>
