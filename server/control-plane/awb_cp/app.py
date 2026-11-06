@@ -18,9 +18,9 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from threading import RLock
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, unquote, urlencode
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -186,6 +186,76 @@ LOG_EXPORT_MAX_BYTES = 1024 * 1024 * 1024
 #: 日志导出单文件上限。与节点 ``operator_diagnostics.EXPORT_MAX_BYTES_PER_FILE`` 对齐。
 LOG_EXPORT_MAX_FILE_BYTES = 64 * 1024 * 1024
 
+#: 登录这种小 JSON 的请求体上限：一个用户名 + 密码不可能这么大。
+MAX_LOGIN_BODY_BYTES = 64 * 1024
+#: 其余 JSON RPC 的上限。最大的正文是带 base64 内容的平台设置，远小于这个值。
+MAX_JSON_BODY_BYTES = 8 * 1024 * 1024
+#: 走原始字节流、自己限量的上传端点：不受上面的 JSON 上限约束。
+_STREAMING_UPLOAD_PREFIXES = ("/admin/node-images/",)
+_STREAMING_UPLOAD_PATHS = frozenset({"/admin/client-releases/assets"})
+
+
+class _BodySizeLimit:
+    """在 FastAPI 解析请求体**之前**挡住超大 body。
+
+    CP 是唯一实例，登录 / RPC / 发版上传都在鉴权前读 body；没有这道闸，一个匿名
+    ``POST /rpc`` 或 ``POST /auth/login`` 带几个 GB 的 body 就能把控制面 OOM。
+    上传端点自己先鉴权、再按块读，故豁免。
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path") or ""
+        if path in _STREAMING_UPLOAD_PATHS or path.startswith(_STREAMING_UPLOAD_PREFIXES):
+            await self.app(scope, receive, send)
+            return
+        limit = MAX_LOGIN_BODY_BYTES if path == "/auth/login" else MAX_JSON_BODY_BYTES
+        for key, value in scope.get("headers") or ():
+            if key == b"content-length" and value.isdigit() and int(value) > limit:
+                await JSONResponse({"detail": "request body too large"}, status_code=413)(
+                    scope, receive, send
+                )
+                return
+        received = 0
+
+        async def limited_receive() -> Any:
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body") or b"")
+                if received > limit:
+                    raise HTTPException(status_code=413, detail="request body too large")
+            return message
+
+        await self.app(scope, limited_receive, send)
+
+
+class _RawBodyReader:
+    """``request.stream()`` 的 ``read(n)`` 适配层，给先鉴权后读体的上传端点用。"""
+
+    def __init__(self, request: Request) -> None:
+        self._stream = request.stream()
+        self._buf = bytearray()
+
+    async def read(self, n: int) -> bytes:
+        while len(self._buf) < n:
+            try:
+                chunk = await self._stream.__anext__()
+            except StopAsyncIteration:
+                break
+            if chunk:
+                self._buf.extend(chunk)
+        take = min(n, len(self._buf))
+        out = bytes(self._buf[:take])
+        del self._buf[:take]
+        return out
+
+
 
 def create_control_plane_app(settings: Settings) -> FastAPI:
     from awb_cp.service import ControlPlaneError, ControlPlaneService, call_nodes, operator_identifier
@@ -277,6 +347,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
     legacy_migration.run(settings.data_dir, store, objects, client_releases, node_upgrades)
     app = FastAPI(title="Beatrice Control Plane", version="0.1.0")
+    app.add_middleware(_BodySizeLimit)
     app.state.role = "control-plane"
     app.state.settings = settings
     app.state.control_store = store
@@ -1722,21 +1793,39 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
     @app.post("/admin/client-releases/assets")
     async def upload_release_asset(
-        version: str = Form(...),
-        platform: str = Form(...),
-        file: UploadFile = File(...),
+        request: Request,
+        version: str = Query(...),
+        platform: str = Query(...),
         authorization: str | None = Header(default=None),
+        x_filename: str = Header(default=""),
     ) -> Any:
+        # 先认管理员、再读 body：旧实现把 file 当 Form/File 参数，FastAPI 会在鉴权
+        # 之前解析 multipart 并 spool 到 /tmp，匿名请求即可打满 CP 磁盘。
         _require_admin(authorization)
+        filename = unquote(x_filename) if x_filename else ""
+        if not filename:
+            return JSONResponse(
+                status_code=400,
+                content={"error": "X-Filename header required", "code": "invalid_file"},
+            )
+        capacity = int(getattr(client_releases, "max_upload_bytes", 0) or 0)
+        declared = request.headers.get("content-length")
+        if capacity and declared and declared.isdigit() and int(declared) > capacity:
+            return JSONResponse(
+                status_code=413,
+                content={"error": "file exceeds upload size limit", "code": "file_too_large"},
+            )
         try:
-            return {"result": await client_releases.upload(version, platform, file.filename, file)}
+            return {
+                "result": await client_releases.upload(
+                    version, platform, filename, _RawBodyReader(request)
+                )
+            }
         except ClientReleaseError as exc:
             return JSONResponse(
                 status_code=exc.status,
                 content={"error": exc.message, "code": exc.code},
             )
-        finally:
-            await file.close()
 
     @app.put("/admin/node-images/{version}")
     async def upload_node_image(

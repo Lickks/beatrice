@@ -25,7 +25,7 @@ from collections import defaultdict
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
@@ -337,6 +337,13 @@ def delete_comment(session: Session, ctx: TeamContext, comment_id: str, *, actor
     while cursor is not None:
         parent = session.get(tm.TeamComment, cursor.parent_id) if cursor.parent_id else None
         removed_id = cursor.id
+        # 运行行里存着触发它的评论 id；评论被硬删后这个引用会指向不存在的行，
+        # 运行完成时兜底评论按它找父评论就会整笔回滚。删评论的同一个事务里清掉。
+        session.execute(
+            update(tm.TeamRun)
+            .where(tm.TeamRun.trigger_comment_id == removed_id)
+            .values(trigger_comment_id=None)
+        )
         session.delete(cursor)
         session.flush()
         publish(session, "comment:deleted", {"issue_id": issue.id, "comment_id": removed_id,

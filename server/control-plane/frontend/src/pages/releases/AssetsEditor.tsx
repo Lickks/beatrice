@@ -42,10 +42,7 @@ export default function AssetsEditor({
 
     requests.current[platform]?.abort();
     const request = new XMLHttpRequest();
-    const form = new FormData();
-    form.append("version", version.trim());
-    form.append("platform", platform);
-    form.append("file", file);
+    const params = new URLSearchParams({ version: version.trim(), platform });
     requests.current[platform] = request;
     setState(platform, { progress: 0 });
     sync();
@@ -55,8 +52,12 @@ export default function AssetsEditor({
       setState(platform, state);
       sync();
     };
-    request.open("POST", "/admin/client-releases/assets");
+    request.open("POST", `/admin/client-releases/assets?${params.toString()}`);
     request.setRequestHeader("Authorization", `Bearer ${token}`);
+    // 元数据走 query/header，body 是原始 ZIP 字节：服务端先认管理员、再按块读，
+    // 未认证请求不会在解析 multipart 时被落到 CP 的 /tmp。
+    request.setRequestHeader("Content-Type", "application/octet-stream");
+    request.setRequestHeader("X-Filename", encodeURIComponent(file.name));
     request.upload.onprogress = (p) => {
       if (p.lengthComputable) setState(platform, { progress: Math.round((p.loaded / p.total) * 100) });
     };
@@ -77,7 +78,7 @@ export default function AssetsEditor({
     };
     request.onerror = () => finish({ progress: 0, error: "网络错误，上传失败" });
     request.onabort = () => finish({ progress: 0, error: "已取消上传" });
-    request.send(form);
+    request.send(file);
   };
 
   return (

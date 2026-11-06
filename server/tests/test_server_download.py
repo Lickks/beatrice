@@ -200,8 +200,8 @@ class DownloadTests(unittest.TestCase):
         response = self.client.post(
             "/fs/upload",
             headers=self._headers(token),
-            data={"workspace": "proj", "path": path},
-            files={"file": (Path(path).name, content, "application/octet-stream")},
+            params={"workspace": "proj", "path": path},
+            content=content,
         )
         self.assertNotEqual(response.status_code, 429, response.text)
         return response
@@ -422,14 +422,14 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(response.headers["content-range"], "bytes 2-5/10")
 
     def _op_put(self, token: str, path: str, content: bytes, *, workspace: str | None = None, overwrite: bool = False):
-        data = {"path": path, "overwrite": "true" if overwrite else "false"}
+        params = {"path": path, "overwrite": "true" if overwrite else "false"}
         if workspace:
-            data["workspace"] = workspace
+            params["workspace"] = workspace
         return self.client.post(
             "/fs/operator/put",
             headers=self._headers(token),
-            data=data,
-            files={"file": ("f", content, "application/octet-stream")},
+            params=params,
+            content=content,
         )
 
     def _op_get(self, token: str, path: str, *, workspace: str | None = None):
@@ -502,7 +502,7 @@ class DownloadTests(unittest.TestCase):
                     lambda: self._rpc(self.alice_token, "fs_write_bytes", {"workspace": name, "path": "acc-new/bytes.bin", "content_base64": "a2VlcA=="}),
                     lambda: self._rpc(self.alice_token, "fs_mkdir", {"workspace": name, "path": "acc-new/sub"}),
                     lambda: self._rpc(self.alice_token, "fs_list", {"workspace": name, "path": ""}),
-                    lambda: self.client.post("/fs/upload", headers=self._headers(self.alice_token), data={"workspace": name, "path": "acc-new/upload.bin"}, files={"file": ("upload.bin", b"keep")}),
+                    lambda: self.client.post("/fs/upload", headers=self._headers(self.alice_token), params={"workspace": name, "path": "acc-new/upload.bin"}, content=b"keep"),
                     lambda: self._op_put(self.alice_token, "acc-new/operator.bin", b"keep", workspace=name),
                     lambda: self._op_get(self.alice_token, "acc-new/operator.bin", workspace=name),
                     lambda: self.client.get("/fs/download", headers=self._headers(self.alice_token), params={"workspace": name, "path": "acc-new/upload.bin"}),

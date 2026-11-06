@@ -292,7 +292,7 @@ export function isAwbNotFoundError(error: unknown): boolean {
   return candidate?.status === 404 || code === 'NOT_FOUND' || code === 'FS_NOT_FOUND';
 }
 
-/** Soft cap kept in sync with server multipart limit. */
+/** Soft cap kept in sync with server upload limit. */
 export const AWB_UPLOAD_MAX_BYTES = 500 * 1024 * 1024;
 
 /**
@@ -348,7 +348,7 @@ export async function getAwbUploadMaxBytes(): Promise<number> {
 }
 
 /**
- * Upload local file bytes into AWB workspace (multipart /fs/upload).
+ * Upload local file bytes into AWB workspace (raw body /fs/upload).
  *
  * 默认不做 workspace 探测：fs_upload 对不存在的工作区返回 404，错误由 Server
  * 给出。批量上传（stageAttachments / file-browser）在批次开头 ensure 一次，
@@ -406,7 +406,7 @@ export function awbUploadSourceFromBufferFile(localPath: string, size: number): 
 }
 
 /**
- * Stream-upload a re-openable source into an AWB workspace (multipart).
+ * Stream-upload a re-openable source into an AWB workspace (raw body).
  *
  * 与 `awbUploadBytes` 的差异:文件体不进内存,transport 按块写并尊重
  * backpressure。调用方必须先保证 `source.size ≤ getAwbUploadMaxBytes()`

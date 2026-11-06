@@ -7,6 +7,7 @@ import http.client
 import json
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import pytest
@@ -16,19 +17,14 @@ from lab import Cp, Node
 
 
 def _multipart_upload(node: Node, *, workspace: str, path: str, data: bytes) -> tuple[int, bytes]:
-    boundary = "AccBound123"
-    body = (
-        f'--{boundary}\r\nContent-Disposition: form-data; name="workspace"\r\n\r\n{workspace}\r\n'
-        f'--{boundary}\r\nContent-Disposition: form-data; name="path"\r\n\r\n{path}\r\n'
-        f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="f.bin"\r\n'
-        f"Content-Type: application/octet-stream\r\n\r\n"
-    ).encode() + data + f"\r\n--{boundary}--\r\n".encode()
+    # 上传端点是「先鉴权、再读原始字节」：元数据走 query，body 不再包 multipart。
+    query = urllib.parse.urlencode({"workspace": workspace, "path": path})
     req = urllib.request.Request(
-        node.url + "/fs/upload",
-        data=body,
+        node.url + "/fs/upload?" + query,
+        data=data,
         method="POST",
         headers={
-            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "Content-Type": "application/octet-stream",
             "Authorization": f"Bearer {node.token}",
         },
     )
@@ -238,6 +234,43 @@ def test_oversized_request_body_rejected(me: Node) -> None:
     conn.close()
     assert resp.status == 413, f"超大请求体应被拒: {resp.status} {detail!r:.300}"
     assert detail, "应带明确错误信息"
+
+
+@pytest.mark.case("F-13")
+def test_upload_rejected_before_body_is_read(me: Node, workspace: str) -> None:
+    """上传端点先鉴权、再按 Content-Length 限流：匿名 401，超限 413，都不落盘。
+
+    旧实现把 file 声明成 multipart 参数，FastAPI 在鉴权之前就解析并 spool 到节点
+    /tmp；Nginx 又放开大小，匿名请求即可打满节点盘。
+    """
+    parts = urllib.parse.urlsplit(me.url)
+    target = f"/fs/upload?workspace={urllib.parse.quote(workspace)}&path=uploads/f13.bin"
+
+    def _post(token: str | None, declared: int) -> tuple[int, bytes]:
+        conn = http.client.HTTPConnection(parts.hostname, parts.port, timeout=15)
+        try:
+            conn.putrequest("POST", target)
+            conn.putheader("Content-Type", "application/octet-stream")
+            if token:
+                conn.putheader("Authorization", f"Bearer {token}")
+            conn.putheader("Content-Length", str(declared))
+            conn.endheaders()
+            resp = conn.getresponse()
+            return resp.status, resp.read()
+        finally:
+            conn.close()
+
+    # 不带 token：在写盘之前就被拒（不回读 2 GiB 的 body）。
+    status, _ = _post(None, 2 * 1024 * 1024 * 1024)
+    assert status == 401, f"匿名上传应 401，实际 {status}"
+
+    # 带 token 但声明超过上限：鉴权后立刻 413，不必真的把超大 body 发完。
+    status, body = _post(me.token, 2 * 1024 * 1024 * 1024)
+    assert status == 413, f"超限上传应 413，实际 {status} {body!r:.300}"
+
+    # 文件不存在：拒绝发生在落盘之前。
+    listing = me.must("fs_list", {"workspace": workspace, "path": ""})
+    assert "f13.bin" not in {e["name"] for e in listing.get("entries", [])}
 
 
 @pytest.mark.case("F-09")

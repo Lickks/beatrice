@@ -64,33 +64,6 @@ class _AsyncUploadFile:
         return chunk
 
 
-class _DiskFullWriter:
-    """写到指定偏移后抛 OSError(ENOSPC)，模拟磁盘满。
-
-    非原子异常——路由要把 OSError 转成 FsError(fs_write_failed)。
-    """
-
-    def __init__(self, handle: Any, fail_after: int) -> None:
-        self._handle = handle
-        self._fail_after = fail_after
-        self._written = 0
-
-    def write(self, data: bytes) -> int:
-        self._written += len(data)
-        if self._written > self._fail_after:
-            raise OSError(28, "No space left on device")
-        return self._handle.write(data)
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._handle, name)
-
-    def __enter__(self) -> "_DiskFullWriter":
-        return self
-
-    def __exit__(self, *_exc) -> None:
-        self._handle.close()
-
-
 def test_fs_stream_to_file_writes_exact_bytes(tmp_path: Path) -> None:
     """按块流式写入后最终文件字节与逐块拼接一致。"""
     target = tmp_path / "out.bin"
@@ -101,33 +74,35 @@ def test_fs_stream_to_file_writes_exact_bytes(tmp_path: Path) -> None:
             yield chunk
 
     written = asyncio.run(
-        fs_stream_to_file(target, source(), owner_uid=None, owner_gid=None)
+        fs_stream_to_file(tmp_path, "out.bin", source(), owner_uid=None, owner_gid=None)
     )
     assert written == len(PAYLOAD) * PAYLOAD_CHUNKS
     assert target.read_bytes() == b"".join(chunks)
 
 
 def test_fs_stream_to_file_uses_same_dir_tmp_and_no_leftovers(tmp_path: Path) -> None:
-    """临时文件必须建在目标同目录（保证 os.replace 原子性），成功后无残留。"""
+    """临时文件必须建在目标同目录（rename 才是同目录原子操作），成功后无残留。"""
     target = tmp_path / "sub" / "out.bin"
-    target.parent.mkdir(parents=True)
 
     async def source() -> AsyncIterator[bytes]:
         yield PAYLOAD
 
     async def run() -> int:
-        seen_tmp: list[Path] = []
-        real_replace = os.replace
+        seen: list[tuple[str, str]] = []
+        real_rename = os.rename
 
-        def spy_replace(src: Any, dst: Any) -> None:
-            seen_tmp.append(Path(str(src)))
-            real_replace(src, dst)
+        def spy_rename(src: Any, dst: Any, *args: Any, **kwargs: Any) -> None:
+            seen.append((str(src), str(dst)))
+            real_rename(src, dst, *args, **kwargs)
 
         with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(os, "replace", spy_replace)
-            written = await fs_stream_to_file(target, source(), owner_uid=None, owner_gid=None)
-        assert seen_tmp, "未走 os.replace 落位"
-        assert seen_tmp[0].parent == target.parent, "临时文件不在目标同目录"
+            mp.setattr(fsmod.os, "rename", spy_rename)
+            written = await fs_stream_to_file(
+                tmp_path, "sub/out.bin", source(), owner_uid=None, owner_gid=None
+            )
+        assert seen, "未走 os.rename 落位"
+        assert seen[0][0].startswith(".upload-"), "临时文件名不对"
+        assert seen[0][1] == "out.bin", "落位目标不是同一目录里的叶子名"
         return written
 
     written = asyncio.run(run())
@@ -136,61 +111,54 @@ def test_fs_stream_to_file_uses_same_dir_tmp_and_no_leftovers(tmp_path: Path) ->
     assert not list(target.parent.glob(".upload-*.tmp"))
 
 
-def test_fs_stream_to_file_fsyncs_before_replace(tmp_path: Path, monkeypatch) -> None:
-    """os.replace 前必须 flush + fsync（崩溃时 replace 后不丢内容）。"""
+def test_fs_stream_to_file_fsyncs_before_rename(tmp_path: Path, monkeypatch) -> None:
+    """rename 前必须 fsync（崩溃时落位后不丢内容）。"""
     events: list[str] = []
-    real_replace = os.replace
+    real_rename = os.rename
     real_fsync = os.fsync
 
     def record_fsync(fd: int) -> None:
         events.append("fsync")
         real_fsync(fd)
 
-    def spy_replace(src: Any, dst: Any) -> None:
-        events.append("replace")
-        real_replace(src, dst)
+    def spy_rename(src: Any, dst: Any, *args: Any, **kwargs: Any) -> None:
+        events.append("rename")
+        real_rename(src, dst, *args, **kwargs)
 
     monkeypatch.setattr(fsmod.os, "fsync", record_fsync)
-    monkeypatch.setattr(fsmod.os, "replace", spy_replace)
-
-    target = tmp_path / "out.bin"
+    monkeypatch.setattr(fsmod.os, "rename", spy_rename)
 
     async def source() -> AsyncIterator[bytes]:
         yield PAYLOAD
 
-    asyncio.run(fs_stream_to_file(target, source(), owner_uid=None, owner_gid=None))
-    assert events == ["fsync", "replace"], f"落位顺序错误：{events}"
+    asyncio.run(fs_stream_to_file(tmp_path, "out.bin", source(), owner_uid=None, owner_gid=None))
+    assert events == ["fsync", "rename"], f"落位顺序错误：{events}"
 
 
 def test_fs_stream_to_file_chown_mode_and_parent(tmp_path: Path, monkeypatch) -> None:
-    """最终文件显式 chown 0o644，parent 目录 chown 语义保持（无 mode）。"""
-    seen: list[tuple[Path, int | None, int | None, int | None]] = []
+    """最终文件显式 chown 0o644；新建父目录也交给 operator（0o755）。"""
+    seen: list[tuple[int, int | None, int | None, int | None]] = []
 
-    def fake_chown(path: Path, *, uid: int | None, gid: int | None, mode: int | None = None) -> None:
-        seen.append((Path(path), uid, gid, mode))
+    def fake_chown(fd: int, *, uid: int | None, gid: int | None, mode: int | None = None) -> None:
+        seen.append((fd, uid, gid, mode))
 
-    monkeypatch.setattr(fsmod, "chown_path_to_operator", fake_chown)
-
-    target = tmp_path / "out.bin"
-    chunks = [PAYLOAD] * 2
+    monkeypatch.setattr(fsmod, "chown_fd_to_operator", fake_chown)
 
     async def source() -> AsyncIterator[bytes]:
-        for chunk in chunks:
-            yield chunk
+        for _ in range(2):
+            yield PAYLOAD
 
     asyncio.run(
-        fs_stream_to_file(target, source(), owner_uid=30001, owner_gid=30002)
+        fs_stream_to_file(tmp_path, "up/out.bin", source(), owner_uid=30001, owner_gid=30002)
     )
 
-    # 临时文件与最终文件同一 inode：落位前的 chown 即最终文件的
-    # uid/gid 传参、mode 0o644（与 fs_write_bytes 现状一致）。
-    final = [s for s in seen if s[0].name.startswith(".upload-")]
+    # 最后一次 chown 是临时文件（即最终文件）的 uid/gid 与 mode 0o644。
+    final = [s for s in seen if s[3] == 0o644]
     assert final and final[-1][1] == 30001 and final[-1][2] == 30002
-    assert final[-1][3] == 0o644
-    # parent 目录 chown（无 mode），语义与 fs_write_bytes 一致。
-    parent = [s for s in seen if s[0] == target.parent]
-    assert parent and parent[-1][3] is None
-    assert not list(tmp_path.glob(".upload-*.tmp"))
+    # 新建的 up 目录交给 operator，语义与 fs_write_bytes 的 parent chown 一致。
+    dirs = [s for s in seen if s[3] == 0o755]
+    assert dirs and dirs[-1][1] == 30001 and dirs[-1][2] == 30002
+    assert not list(tmp_path.glob("up/.upload-*.tmp"))
 
 
 def test_fs_stream_to_file_uid_none_keeps_best_effort_noop(tmp_path: Path) -> None:
@@ -200,7 +168,9 @@ def test_fs_stream_to_file_uid_none_keeps_best_effort_noop(tmp_path: Path) -> No
     async def source() -> AsyncIterator[bytes]:
         yield PAYLOAD
 
-    written = asyncio.run(fs_stream_to_file(target, source(), owner_uid=None, owner_gid=None))
+    written = asyncio.run(
+        fs_stream_to_file(tmp_path, "out.bin", source(), owner_uid=None, owner_gid=None)
+    )
     assert written == len(PAYLOAD)
     assert target.is_file()
 
@@ -208,20 +178,22 @@ def test_fs_stream_to_file_uid_none_keeps_best_effort_noop(tmp_path: Path) -> No
 def test_fs_stream_to_file_disk_full_cleans_tmp_keeps_target(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """磁盘满：抛 FsError(fs_write_failed)、临时文件清理、原目标文件保持不变。"""
+    """磁盘满：抛 OSError、临时文件清理、原目标文件保持不变。"""
     target = tmp_path / "out.bin"
     target.write_bytes(b"ORIGINAL-CONTENT")  # 旧文件已存在
 
-    real_open = Path.open
     fail_after = CHUNK + 1
+    written_total = 0
+    real_write = os.write
 
-    def disk_full_open(self, mode="r", *args, **kwargs):
-        handle = real_open(self, mode, *args, **kwargs)
-        if "w" in mode and "b" in mode:
-            return _DiskFullWriter(handle, fail_after)
-        return handle
+    def disk_full(fd: int, data: Any) -> int:
+        nonlocal written_total
+        written_total += len(data)
+        if written_total > fail_after:
+            raise OSError(28, "No space left on device")
+        return real_write(fd, data)
 
-    monkeypatch.setattr(Path, "open", disk_full_open)
+    monkeypatch.setattr(fsmod.os, "write", disk_full)
 
     chunks = [PAYLOAD] * 4
 
@@ -229,8 +201,10 @@ def test_fs_stream_to_file_disk_full_cleans_tmp_keeps_target(
         for chunk in chunks:
             yield chunk
 
-    with pytest.raises((fsmod.FsError, OSError)):
-        asyncio.run(fs_stream_to_file(target, source(), owner_uid=None, owner_gid=None))
+    with pytest.raises(OSError):
+        asyncio.run(
+            fs_stream_to_file(tmp_path, "out.bin", source(), owner_uid=None, owner_gid=None)
+        )
     assert target.read_bytes() == b"ORIGINAL-CONTENT"
     assert not list(tmp_path.glob(".upload-*.tmp"))
 
@@ -243,8 +217,10 @@ def test_fs_stream_to_file_source_error_cleans_tmp(tmp_path: Path) -> None:
         yield PAYLOAD
         raise ConnectionError("client disconnected")
 
-    with pytest.raises((fsmod.FsError, ConnectionError)):
-        asyncio.run(fs_stream_to_file(target, source(), owner_uid=None, owner_gid=None))
+    with pytest.raises(ConnectionError):
+        asyncio.run(
+            fs_stream_to_file(tmp_path, "out.bin", source(), owner_uid=None, owner_gid=None)
+        )
     assert not target.exists()
     assert not list(tmp_path.glob(".upload-*.tmp"))
 

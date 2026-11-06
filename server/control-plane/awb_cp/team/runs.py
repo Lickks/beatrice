@@ -1245,10 +1245,24 @@ class RunService:
         comments = self.ctx.services.get("comments")
         if comments is None or not run.issue_id:
             return
-        comments.create_comment(
-            session, self.ctx, issue_id=run.issue_id, actor_type=ACTOR_EMPLOYEE, actor_id=run.employee_id,
-            content=content, type=ctype, parent_id=run.trigger_comment_id, run_id=run.id,
-        )
+        parent_id = run.trigger_comment_id
+        if parent_id:
+            parent = session.get(tm.TeamComment, parent_id)
+            if parent is None or parent.issue_id != run.issue_id:
+                # 触发评论在运行期间被删了：这条兜底评论改成线程根，不能把运行
+                # 完成整笔回滚（成果和任务状态都还没落库）。
+                parent_id = None
+                run.trigger_comment_id = None
+        try:
+            # 独立 savepoint：评论写失败（并发删除 / 约束冲突）只丢这一条评论，
+            # 运行本身照常完成。
+            with session.begin_nested():
+                comments.create_comment(
+                    session, self.ctx, issue_id=run.issue_id, actor_type=ACTOR_EMPLOYEE, actor_id=run.employee_id,
+                    content=content, type=ctype, parent_id=parent_id, run_id=run.id,
+                )
+        except Exception:  # noqa: BLE001
+            log.warning("fallback comment failed; run completion continues", exc_info=True)
 
     def _replay_planned_comments(self, session: Session, run: tm.TeamRun) -> None:
         """运行期间合并进来、但没织进这一轮的评论 → 结束后合成一次跟进运行（Multica completion reconcile）。"""
@@ -1258,6 +1272,10 @@ class RunService:
         if not planned:
             return
         for comment_id in planned:
+            if session.get(tm.TeamComment, comment_id) is None:
+                # 合并进来的评论在运行期间被删了：没有可触发的评论，起一轮只会
+                # 立刻再撞一次「父评论不存在」。
+                continue
             self.enqueue(session, employee_id=run.employee_id, trigger_source="conversation_continuation",
                          issue_id=run.issue_id, trigger_comment_id=comment_id,
                          originator_user_id=run.originator_user_id, is_leader=run.is_leader, squad_id=run.squad_id)

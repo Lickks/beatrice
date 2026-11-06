@@ -32,18 +32,13 @@ def _cwd_for(me: Node, workspace_name: str) -> str:
 
 
 def _multipart_put(me: Node, path: str, data: bytes) -> None:
-    boundary = "AccT12Bound"
-    body = (
-        f'--{boundary}\r\nContent-Disposition: form-data; name="path"\r\n\r\n{path}\r\n'
-        f'--{boundary}\r\nContent-Disposition: form-data; name="overwrite"\r\n\r\nfalse\r\n'
-        f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="t.jsonl"\r\n'
-        "Content-Type: application/octet-stream\r\n\r\n"
-    ).encode() + data + f"\r\n--{boundary}--\r\n".encode()
+    # 元数据走 query，body 是原始文件字节（端点先鉴权、再按块读）。
+    url = f"{me.url}/fs/operator/put?path={quote(path)}&overwrite=false"
     r = http(
         "POST",
-        f"{me.url}/fs/operator/put",
-        data=body,
-        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        url,
+        data=data,
+        headers={"Content-Type": "application/octet-stream"},
         token=me.token,
     )
     assert r.ok, f"放入会话记录失败：{r.status} {r.body!r:.300}"

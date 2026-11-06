@@ -316,9 +316,19 @@ def term_ro_binds(home: Path, helper_dir: Path | None) -> list[str] | None:
     return paths or None
 
 
-def operator_term_helper_dir(*, home_dir: Path, operator: Operator | None = None) -> Path:
-    """bashrc / deny-bin 放 HOME，不放 state/ —— 终端会把整棵 state overlay 掉。"""
-    return Path(home_dir) / ".awb" / "term"
+def operator_term_helper_dir(*, settings: Settings, operator: Operator | None = None) -> Path:
+    """bashrc / deny-bin 落在平台侧 data_dir，不放 operator HOME。
+
+    原因有两条：
+    - 终端会把整棵 ``state/`` overlay 掉，所以不能放 state；
+    - 放在 operator HOME 里等于把「root 按路径写 operator 可写目录」这件事留了个口子：
+      operator 把 ``~/.awb`` 换成软链，root 的 ``write_text`` 就会写到链接指向的位置。
+      平台侧目录归 root 所有、operator 只读，路径写不会跟到别处。
+    """
+    ident = str(getattr(operator, "id", "") or "").strip()
+    if not ident or ident in (".", "..") or "/" in ident or "\\" in ident:
+        raise TermError("operator id is not a safe directory name", "term_operator_invalid")
+    return Path(settings.data_dir) / "term-helpers" / ident
 
 
 def build_term_env(
@@ -351,8 +361,12 @@ def build_term_env(
 
 
 def write_term_bashrc(state_dir: Path) -> Path:
-    """Write the deny-claude bash rcfile under operator state (mode 0644)."""
+    """Write the deny-claude bash rcfile into the platform-owned helper dir (mode 0644)."""
     state_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(state_dir, 0o755)
+    except OSError:
+        pass
     path = state_dir / "term.bashrc"
     path.write_text(_TERM_BASHRC, encoding="utf-8")
     try:
@@ -378,6 +392,10 @@ def write_term_deny_bin(state_dir: Path) -> Path:
     """
     bin_dir = state_dir / "deny-bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(bin_dir, 0o755)
+    except OSError:
+        pass
     for name in ("claude", "claude-code"):
         path = bin_dir / name
         path.write_text(_DENY_STUB_SCRIPT, encoding="utf-8")
@@ -413,7 +431,13 @@ class TermSession:
     def resize(self, cols: int, rows: int) -> None:
         cols = max(1, min(int(cols), 500))
         rows = max(1, min(int(rows), 500))
-        with self.lock:
+        # 等锁不能超过一次用户按键的感知时间：等不到就跳过这次 resize，让下一次
+        # 窗口事件再试。绝不能像旧实现那样在事件循环线程上无限等一把可能被写满的
+        # PTY 占着的锁。
+        if not self.lock.acquire(timeout=0.2):
+            self.touch()
+            return
+        try:
             if self.closed:
                 return
             try:
@@ -423,22 +447,47 @@ class TermSession:
             self.cols = cols
             self.rows = rows
             self.touch()
+        finally:
+            self.lock.release()
 
     def write(self, data: bytes) -> None:
-        with self.lock:
-            if self.closed:
-                return
-            view = memoryview(data)
-            while view:
+        """把一段输入写进 PTY master。
+
+        PTY 缓冲区满时**不能**在锁里 ``continue`` 空转：旧实现那样会把 CPU 烧在
+        一个线程上，同时 `resize` / `close` 在事件循环线程上抢同一把锁，一个粘贴
+        大段文本的终端就能把整台节点冻住。这里改为：只在校验 + 本次 ``os.write``
+        期间持锁，遇 ``EAGAIN`` 立即放锁，用 ``select`` 等可写（或等会话被关掉）
+        再继续；``close`` 因此永远能在有限时间内拿到锁。
+        """
+        view = memoryview(data)
+        if not view:
+            return
+        while view:
+            with self.lock:
+                if self.closed:
+                    return
+                fd = self.master_fd
                 try:
-                    n = os.write(self.master_fd, view)
-                except OSError as e:
-                    if e.errno in (errno.EAGAIN, errno.EINTR):
-                        continue
-                    raise
-                view = view[n:]
-            if data:
+                    written = os.write(fd, view)
+                except InterruptedError:
+                    written = 0
+                except BlockingIOError:
+                    written = 0
+            if written > 0:
+                view = view[written:]
                 self.touch()
+                continue
+            # 缓冲区满或被打断：不占锁，等可写（0.5s 一轮，顺便让 close 有机会插进来）。
+            self._wait_writable(fd, 0.5)
+
+    def _wait_writable(self, fd: int, timeout: float) -> None:
+        import select
+
+        try:
+            select.select([], [fd], [], timeout)
+        except (OSError, ValueError):
+            # fd 已关：让下一轮 os.write 拿到 EBADF 或 closed 标记后退出。
+            time.sleep(0.05)
 
     def close(self, reason: str | None = None) -> None:
         with self.lock:
@@ -609,10 +658,10 @@ class TermHost:
         bashrc_path: Path | None = None
         deny_bin: Path | None = None
         try:
-            helper_dir = operator_term_helper_dir(home_dir=home, operator=operator)
+            helper_dir = operator_term_helper_dir(settings=self._settings, operator=operator)
             bashrc_path = write_term_bashrc(helper_dir)
             deny_bin = write_term_deny_bin(helper_dir)
-        except OSError:
+        except (OSError, TermError):
             # Fallback: temp dir, ro-bound the same way.
             helper_dir = None
             try:
@@ -634,6 +683,12 @@ class TermHost:
         )
 
         master_fd, slave_fd = pty.openpty()
+        # master 非阻塞：写满 PTY 时 os.write 返回 EAGAIN，TermSession.write 用
+        # select 等可写而不是占着锁空转（见 TermSession.write）。
+        try:
+            os.set_blocking(master_fd, False)
+        except OSError:
+            pass
         proc = None
         try:
             _set_winsize(master_fd, rows, cols)
@@ -765,7 +820,7 @@ class TermHost:
         try:
             await websocket.send_json({"type": "ready", "pid": session.pid})
         except Exception:
-            session.close()
+            await asyncio.to_thread(session.close)
             self._unregister(session)
             raise
 
@@ -857,7 +912,8 @@ class TermHost:
                     exit_code = session.proc.poll()
                 except Exception:
                     exit_code = None
-            session.close()
+            # close 会 kill 进程、删临时目录；放在线程里做，事件循环只等结果。
+            await asyncio.to_thread(session.close)
             # Read after close(): an eviction sets the reason while closing, and
             # that is exactly the case the desktop must not render as an
             # ordinary "process exited" — the user would read it as a crash.

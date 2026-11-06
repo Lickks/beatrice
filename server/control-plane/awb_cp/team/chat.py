@@ -1196,12 +1196,20 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if not _pinnable(session, space_id, employee_id, user["id"]):
                 raise TeamNotFound("digital employee not found", "team_employee_not_found")
             existing = _pinned(session, space_id, user["id"])
-            row = next((p for p in existing if p.employee_id == employee_id), None)
+            # 归档 / 权限变了的置顶行列表里已经看不见了，却还占着上限：用户会卡在
+            # 「已达上限」且没有任何可取消的行。这里顺手清掉，上限只按可见行算。
+            visible = []
+            for pinned in existing:
+                if _pinnable(session, space_id, pinned.employee_id, user["id"]):
+                    visible.append(pinned)
+                else:
+                    session.delete(pinned)
+            row = next((p for p in visible if p.employee_id == employee_id), None)
             if row is None:
-                if len(existing) >= MAX_PINNED_EMPLOYEES:
+                if len(visible) >= MAX_PINNED_EMPLOYEES:
                     raise TeamError("pinned employee limit reached", "team_chat_pin_limit")
                 row = tm.TeamChatPinnedEmployee(space_id=space_id, user_id=user["id"], employee_id=employee_id,
-                                                position=max((p.position for p in existing), default=0) + 1,
+                                                position=max((p.position for p in visible), default=0) + 1,
                                                 created_at=iso())
                 if not insert_if_absent(session, row):  # 并发的另一次刚置顶过：当作已置顶
                     # 加锁读才能看到对方刚提交的行（MySQL 可重复读下普通读还是旧快照）

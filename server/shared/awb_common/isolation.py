@@ -39,7 +39,12 @@ from awb_common.config import (
     ISOLATION_ENV_FORBIDDEN_PREFIXES as _FORBIDDEN_PREFIXES,
     Settings,
 )
-from awb_common.ownership import chown_path_to_operator
+from awb_common.ownership import (
+    chown_path_to_operator,
+    open_operator_dir,
+    read_operator_file,
+    replace_operator_file,
+)
 from awb_common.store.types import Operator
 
 
@@ -1473,12 +1478,28 @@ def merge_legacy_claude_enabled_plugins(
     拿去判断插件是否启用——``uid``/``gid`` 都给到才会持久化落盘；缺一个就只在
     内存里合并返回，不写文件（没法把归属交还给 operator 的写入违反硬约束）。
     """
-    real_path = home / ".xdt-server" / "v1" / "claude-home" / "settings.json"
-    real = _read_json_dict(real_path) or {}
+    def _read_settings(parts: tuple[str, ...]) -> dict[str, Any] | None:
+        try:
+            fd = open_operator_dir(home, parts, uid=None, gid=None, create=False)
+        except OSError:
+            return None
+        try:
+            raw = read_operator_file(fd, "settings.json")
+        finally:
+            os.close(fd)
+        if raw is None:
+            return None
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
+
+    real = _read_settings((".xdt-server", "v1", "claude-home")) or {}
     real_enabled = real.get("enabledPlugins")
     real_enabled = dict(real_enabled) if isinstance(real_enabled, dict) else {}
 
-    legacy = _read_json_dict(home / ".claude" / "settings.json")
+    legacy = _read_settings((".claude",))
     legacy_enabled = legacy.get("enabledPlugins") if legacy else None
     if not isinstance(legacy_enabled, dict):
         return real_enabled
@@ -1490,9 +1511,25 @@ def merge_legacy_claude_enabled_plugins(
     merged = {**real_enabled, **missing}
     if uid is not None and gid is not None:
         real["enabledPlugins"] = merged
-        real_path.parent.mkdir(parents=True, exist_ok=True)
-        real_path.write_text(json.dumps(real, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        chown_path_to_operator(real_path, uid=uid, gid=gid, mode=0o644)
+        # 逐级 O_NOFOLLOW 打开再原子替换：operator 把 .xdt-server / claude-home 换成
+        # 软链时这段 root 写入直接失败，不会写到别人家里。
+        try:
+            dir_fd = open_operator_dir(
+                home, (".xdt-server", "v1", "claude-home"), uid=uid, gid=gid, create=True
+            )
+        except OSError:
+            return merged
+        try:
+            replace_operator_file(
+                dir_fd,
+                "settings.json",
+                (json.dumps(real, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+                uid=uid,
+                gid=gid,
+                mode=0o644,
+            )
+        finally:
+            os.close(dir_fd)
     return merged
 
 

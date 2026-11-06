@@ -45,8 +45,8 @@
         that: '("Loaded image: " ~ image) in loaded.stdout'
         fail_msg: 镜像包里不是 {{ image }}
 
-    - name: 记下当前镜像（回滚用）
-      ansible.builtin.command: docker inspect --format {% raw %}'{{.Config.Image}}'{% endraw %} {{ node_container }}
+    - name: 记下当前镜像 ID（回滚用）
+      ansible.builtin.command: docker inspect --format {% raw %}'{{.Image}}'{% endraw %} {{ node_container }}
       register: old_image
       changed_when: false
 
@@ -76,13 +76,41 @@
           delay: "{{ node_ready_delay | default(5) }}"
           changed_when: false
       rescue:
+        # 回滚目标必须是**镜像 ID**，不能是 tag：如果这次升级的版本号复用了旧 tag，
+        # 或者 docker load 把同名 tag 指到了新镜像，按 tag 回滚等于又起了新镜像。
         - name: 回滚到旧镜像
           ansible.builtin.shell: >-
             docker rm -f {{ node_container }};
             docker run -d --name {{ node_container }} --init {{ node_run_args }} {{ old_image.stdout }}
 
-        - ansible.builtin.fail:
-            msg: "{{ node_container }} 升级到 {{ version }} 失败，已回滚到 {{ old_image.stdout }}"
+        - name: 等回滚后的节点就绪
+          ansible.builtin.command: docker exec {{ node_container }} curl -fsS http://127.0.0.1:8788/ready
+          register: rollback_ready
+          until: rollback_ready.rc == 0
+          retries: "{{ node_rollback_ready_retries | default(24) }}"
+          delay: "{{ node_ready_delay | default(5) }}"
+          changed_when: false
+          failed_when: false
+
+        - name: 检查回滚容器状态
+          ansible.builtin.command: docker inspect --format {% raw %}'{{.State.Status}}'{% endraw %} {{ node_container }}
+          register: rollback_state
+          changed_when: false
+          failed_when: false
+
+        # 旧镜像不一定起得来：这一版可能已经 ALTER 过库结构，旧代码启动即退出。
+        # 那种情况下「已回滚」是假的——节点其实已经停了，必须如实报出来。
+        - name: 回滚结果
+          ansible.builtin.fail:
+            msg: >-
+              {%- if rollback_ready.rc | default(1) == 0 -%}
+              {{ node_container }} 升级到 {{ version }} 失败，已回滚到镜像 {{ old_image.stdout }}
+              {%- else -%}
+              {{ node_container }} 升级到 {{ version }} 失败；旧镜像 {{ old_image.stdout }}
+              无法启动（状态 {{ rollback_state.stdout | default('unknown') }}），节点已停。
+              多半是本版已升级数据库结构、旧镜像不兼容：请修复新镜像后重跑升级，
+              或按部署手册手工恢复节点；不要反复重试回滚。
+              {%- endif -%}
 
     - name: 清理其他版本的镜像包
       ansible.builtin.shell: find {{ image_dir }} -name '*.tar' ! -name 'beatrice-execution-node-{{ version }}.tar' -delete

@@ -102,6 +102,31 @@ def test_fallback_comment_posted_when_employee_silent() -> None:
     assert posted and posted[0]["content"] == "final answer" and posted[0]["actor_type"] == "employee"
 
 
+def test_fallback_comment_survives_deleted_trigger_comment() -> None:
+    """运行期间触发评论被删：兜底评论改成线程根，运行本身必须照常完成。
+
+    旧行为：兜底评论的 parent_id 指向已硬删的评论，create_comment 抛
+    team_comment_parent_invalid → report_complete 整笔回滚，成果丢失、任务退回
+    todo，重试继续撞同一个不存在的父评论。
+    """
+    h = TeamHarness()
+    x = setup(h)
+    trigger = add_comment(h, x.alice["id"])
+    run_id = enqueue(h, x, trigger_source="mention", trigger_comment_id=trigger)["run_id"]
+    poll(h)
+    node(h, f"runs/{run_id}/start", {})
+    with h.ctx.session() as s:
+        h.ctx.services["comments"].delete_comment(
+            s, h.ctx, trigger, actor_type="member", actor_id=x.alice["id"]
+        )
+    assert node(h, f"runs/{run_id}/complete", {"output": "done anyway"})["status"] == "completed"
+    with h.ctx.session() as s:
+        run = s.get(tm.TeamRun, run_id)
+        assert run.status == "completed" and run.trigger_comment_id is None
+        replies = list(s.query(tm.TeamComment).filter(tm.TeamComment.source_run_id == run_id))
+        assert replies and replies[0].parent_id is None
+
+
 def test_retryable_failure_creates_retry_and_terminal_failure_resets_status() -> None:
     h = TeamHarness()
     x = setup(h)

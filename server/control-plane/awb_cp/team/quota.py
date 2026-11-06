@@ -157,7 +157,15 @@ class QuotaAlerts:
             if error is not None:
                 log.error("quota alert for employee %s failed", futures[future], exc_info=error)
         for future in not_done:
-            log.warning("quota alert for employee %s timed out after %.0fs", futures[future], DRAIN_TIMEOUT)
+            employee_id = futures[future]
+            log.warning("quota alert for employee %s timed out after %.0fs", employee_id, DRAIN_TIMEOUT)
+        # 超时的不是「已经通知过」：把它们的待办放回去，下一轮 drain 再试。
+        # 只 log 的话用户永远收不到「额度几点恢复」这条提醒。
+        if not_done:
+            with self._lock:
+                for future in not_done:
+                    employee_id = futures[future]
+                    self._pending.setdefault(employee_id, pending[employee_id])
         # 不 join：在跑的请求自己带 10 秒超时，线程池线程会自然结束，这轮不再等它们。
         pool.shutdown(wait=False, cancel_futures=True)
 

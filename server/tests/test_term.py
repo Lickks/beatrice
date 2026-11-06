@@ -6,6 +6,7 @@ import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -170,8 +171,12 @@ class TermHelpersTest(unittest.TestCase):
             op.home_dir = str(root / "home")
             hidden = discover_term_hide_paths(op)
             self.assertTrue(any(Path(p).resolve() == state.resolve() for p in hidden))
-            helper = operator_term_helper_dir(home_dir=Path(op.home_dir), operator=op)
-            self.assertTrue(str(helper).replace("\\", "/").endswith("/home/.awb/term"))
+            helper = operator_term_helper_dir(
+                settings=SimpleNamespace(data_dir=Path(td) / "data"), operator=op
+            )
+            # 平台侧目录：root 所有，不在 operator HOME 里（HOME 可被 operator 换成软链）。
+            self.assertTrue(str(helper).replace("\\", "/").endswith(f"/data/term-helpers/{op.id}"))
+            self.assertFalse(str(helper).startswith(str(Path(op.home_dir))))
             argv = build_bwrap_command(
                 op,
                 ["/bin/bash", "-i"],
@@ -355,6 +360,60 @@ class TermBashrcTest(unittest.TestCase):
             first_path, user_rc_ran = out.split("|")
             self.assertEqual(first_path, str(deny_bin))
             self.assertEqual(user_rc_ran, "1")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX pipe / fd 行为")
+def test_write_backpressure_releases_lock_and_close_wins() -> None:
+    """PTY 写满时不能占着锁空转：resize / close 必须能在有限时间内拿到锁。
+
+    旧实现遇 EAGAIN 在锁内 ``continue``：一段大粘贴就能让 resize 在事件循环线程
+    上无限等锁；close 也永远轮不到，桥和 fd 一起泄漏。
+    """
+    import threading
+    import time
+
+    read_fd, write_fd = os.pipe()
+    os.set_blocking(write_fd, False)
+    session = TermSession(
+        operator_id="op_test",
+        workspace="alpha",
+        master_fd=write_fd,
+        pid=0,  # 不让 close 去 kill 进程组
+        proc=None,
+        cols=80,
+        rows=24,
+    )
+    try:
+        # 先把管道写满，后面的 write 一定拿 EAGAIN。
+        try:
+            while True:
+                os.write(write_fd, b"x" * 65536)
+        except BlockingIOError:
+            pass
+
+        writer = threading.Thread(target=session.write, args=(b"y" * (1024 * 1024),), daemon=True)
+        writer.start()
+        time.sleep(0.1)
+        assert writer.is_alive(), "写满的 PTY 上 write 应该还卡着"
+
+        began = time.monotonic()
+        session.resize(100, 50)  # 旧实现会在这里一直等锁
+        assert time.monotonic() - began < 0.5, "resize 不应被写满的 PTY 卡住"
+
+        began = time.monotonic()
+        session.close()
+        assert time.monotonic() - began < 0.5, "close 不应被写满的 PTY 卡住"
+        writer.join(timeout=2)
+        assert not writer.is_alive(), "close 之后 write 应退出"
+    finally:
+        try:
+            os.close(read_fd)
+        except OSError:
+            pass
+        try:
+            os.close(write_fd)
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":

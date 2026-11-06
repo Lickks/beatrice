@@ -29,24 +29,6 @@ def _zip_with_manifest(folder: str, manifest_rel: str, name: str, description: s
     return base64.b64encode(buf.getvalue()).decode()
 
 
-def _multipart(fields: dict, file_field: str, filename: str, content: bytes) -> tuple[bytes, str]:
-    boundary = uuid.uuid4().hex
-    parts = []
-    for key, value in fields.items():
-        parts.append(
-            f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
-        )
-    parts.append(
-        (
-            f'--{boundary}\r\nContent-Disposition: form-data; name="{file_field}"; '
-            f'filename="{filename}"\r\nContent-Type: application/octet-stream\r\n\r\n'
-        ).encode()
-    )
-    parts.append(content)
-    parts.append(f"\r\n--{boundary}--\r\n".encode())
-    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
-
-
 def _operator_fs_get(me: Node, path: str) -> str:
     """读 operator 沙箱里任意一个绝对路径；不存在就当空文件（新种的场景常见）。"""
     r = http("GET", f"{me.url}/fs/operator/get?path={quote(path)}", token=me.token)
@@ -57,8 +39,15 @@ def _operator_fs_get(me: Node, path: str) -> str:
 
 
 def _operator_fs_put(me: Node, path: str, content: str) -> None:
-    body, ctype = _multipart({"path": path, "overwrite": "true"}, "file", "payload", content.encode("utf-8"))
-    r = http("POST", f"{me.url}/fs/operator/put", data=body, headers={"Content-Type": ctype}, token=me.token)
+    # 元数据走 query，body 是原始字节。
+    url = f"{me.url}/fs/operator/put?path={quote(path)}&overwrite=true"
+    r = http(
+        "POST",
+        url,
+        data=content.encode("utf-8"),
+        headers={"Content-Type": "application/octet-stream"},
+        token=me.token,
+    )
     assert r.ok, f"operator_fs put 失败: {r.status} {r.body!r:.500}"
 
 

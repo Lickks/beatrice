@@ -239,6 +239,23 @@ class PlatformSettingsTests(unittest.TestCase):
         self.assertNotIn("ccmgr.session_idle_ms", self.db)
         self.assertEqual(ps.sessions_idle_ms(), 120_000)
 
+    def test_migrate_copies_legacy_auth_mode_to_codex(self) -> None:
+        """拆键前 Claude / Codex 共用一个 mode：升级后 Codex 不能静默掉网关。"""
+        self.db["engine_auth.mode"] = {"mode": "claude_subscription"}
+        changed = ps.migrate_stored_rows()
+        self.assertIn("engine_auth.mode.codex", changed)
+        self.assertEqual(self.db["engine_auth.mode.codex"], {"mode": "claude_subscription"})
+        # 旧键保留：Claude 那边仍然读它。
+        self.assertEqual(self.db["engine_auth.mode"], {"mode": "claude_subscription"})
+        self.assertEqual(ps.migrate_stored_rows(), [])
+
+    def test_migrate_keeps_explicit_codex_auth_mode(self) -> None:
+        """拆键后管理员明确设过 Codex 模式：迁移不能把旧值盖回去。"""
+        self.db["engine_auth.mode"] = {"mode": "claude_subscription"}
+        self.db["engine_auth.mode.codex"] = {"mode": "gateway"}
+        ps.migrate_stored_rows()
+        self.assertEqual(self.db["engine_auth.mode.codex"], {"mode": "gateway"})
+
     def test_sessions_idle_ms_patch_and_default(self) -> None:
         os.environ.pop("AWB_SESSION_IDLE_MS", None)
         self.assertEqual(ps.sessions_idle_ms(), 1_800_000)

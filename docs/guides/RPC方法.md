@@ -187,7 +187,8 @@ CP `admin_*` RPC 分组：
 |---|---|---|
 | `GET /health`、`/ready` | 无 | 返回 `role=execution-node` 和 `node_id` |
 | `GET /whoami` | Node access token | 当前用户投影，等价于 `whoami` RPC |
-| `POST /fs/upload` | Node access token | multipart 上传到当前用户 workspace |
+| `POST /fs/upload` | Node access token | 原始字节上传到当前用户 workspace；query 为 `workspace`、`path`，先鉴权再按块读并限量 |
+| `POST /fs/operator/put` | Node access token | 以 operator 身份写任意可达路径；query 为 `path`、`workspace?`、`overwrite?`，body 原始字节，`Content-Length` 必填 |
 | `GET /fs/download` | Node access token | 下载当前用户 workspace 文件 |
 | `WebSocket /fs/watch` | Node access token | 监听当前用户 workspace 文件变化；query 为 `workspace`、`path?`，帧为 `ready` 或 `events` |
 | `WebSocket /cc-mgr` | Node access token | Claude 对话、流式结果和工具审批 |

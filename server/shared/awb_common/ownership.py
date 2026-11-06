@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import shutil
 import stat
+import uuid
 from pathlib import Path
 
 SSH_KEYS_DIR = "keys"
@@ -196,11 +197,13 @@ def open_operator_dir(
     uid: int | None,
     gid: int | None,
     mode: int = 0o755,
+    create: bool = True,
 ) -> int:
     """逐级打开 ``root/parts...`` 并返回最后一级的目录 fd（调用方负责 close）。
 
     ``root`` 是路径（自身不能是软链）或已打开的目录 fd（会 dup，不动原 fd）。缺的目录按 ``mode`` 建出来并交给
-    operator；路上任何一级是软链都打不开（``ELOOP`` / ``ENOTDIR``），调用方据此失败，不会写到别处。
+    operator；``create=False`` 时缺目录直接 ``FileNotFoundError``。路上任何一级是软链都打不开（``ELOOP`` /
+    ``ENOTDIR``），调用方据此失败，不会写到别处。
     """
     fd = os.dup(root) if isinstance(root, int) else os.open(root, _DIR_FLAGS)
     try:
@@ -210,6 +213,8 @@ def open_operator_dir(
             try:
                 child = os.open(part, _DIR_FLAGS, dir_fd=fd)
             except FileNotFoundError:
+                if not create:
+                    raise
                 os.mkdir(part, mode, dir_fd=fd)
                 child = os.open(part, _DIR_FLAGS, dir_fd=fd)
                 chown_fd_to_operator(child, uid=uid, gid=gid, mode=mode)
@@ -219,6 +224,27 @@ def open_operator_dir(
     except BaseException:
         os.close(fd)
         raise
+
+
+def open_operator_parent(
+    root: Path | int,
+    parts: tuple[str, ...] | list[str],
+    *,
+    uid: int | None,
+    gid: int | None,
+    mode: int = 0o755,
+    create: bool = True,
+) -> tuple[int, str]:
+    """打开 ``root/parts[:-1]`` 并返回 ``(父目录 fd, 叶子名)``。
+
+    叶子本身不打开：调用方拿到父目录 fd 后按名字做 open / rename / unlink，任何一步都
+    不会顺着软链离开 ``root``。``parts`` 为空时直接报错（那等于操作 root 自己）。
+    """
+    items = tuple(parts)
+    if not items:
+        raise OSError("empty operator path")
+    parent = open_operator_dir(root, items[:-1], uid=uid, gid=gid, mode=mode, create=create)
+    return parent, items[-1]
 
 
 def remove_operator_entry(dir_fd: int, name: str) -> None:
@@ -231,6 +257,33 @@ def remove_operator_entry(dir_fd: int, name: str) -> None:
         shutil.rmtree(name, dir_fd=dir_fd)
     else:
         os.unlink(name, dir_fd=dir_fd)
+
+
+def rename_operator_entry(
+    src_fd: int,
+    src_name: str,
+    dst_fd: int,
+    dst_name: str,
+) -> None:
+    """在目录 fd 之间改名 / 移动一项，全程按名字操作，不重新解析路径。
+
+    调用方负责先确认目标名不存在（``os.stat(..., follow_symlinks=False)``）；这里只用
+    ``os.rename``，软链本身被移动，指向的东西不在解析范围内，因此不会被换到别处。
+    """
+    os.rename(src_name, dst_name, src_dir_fd=src_fd, dst_dir_fd=dst_fd)
+
+
+def symlink_operator_entry(
+    dir_fd: int,
+    name: str,
+    target: str,
+    *,
+    uid: int | None,
+    gid: int | None,
+) -> None:
+    """在目录 fd 下建一个软链并把链接本身交给 operator（不跟链接改属主）。"""
+    os.symlink(target, name, dir_fd=dir_fd)
+    chown_name_to_operator(dir_fd, name, uid=uid, gid=gid)
 
 
 def read_operator_file(dir_fd: int, name: str) -> bytes | None:
@@ -258,11 +311,17 @@ def write_operator_file(
     mode: int = 0o644,
 ) -> None:
     """在目录 fd 下写文件并交给 operator。原来是软链就先删掉链接本身；写入用 ``O_NOFOLLOW``，
-    检查和打开之间被换成软链也只会打开失败。"""
+    检查和打开之间被换成软链也只会打开失败。
+
+    已存在的非常规文件（FIFO / 设备 / socket）直接拒绝：``O_WRONLY`` 打开 FIFO 会一直等
+    读端，root 的写入线程就挂在那里了。
+    """
     try:
         st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
         if stat.S_ISLNK(st.st_mode):
             os.unlink(name, dir_fd=dir_fd)
+        elif not stat.S_ISREG(st.st_mode):
+            raise OSError(f"refusing to write non-regular file: {name!r}")
     except FileNotFoundError:
         pass
     fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, mode, dir_fd=dir_fd)
@@ -275,3 +334,43 @@ def write_operator_file(
             os.fchmod(fd, mode)
     finally:
         os.close(fd)
+
+
+def replace_operator_file(
+    dir_fd: int,
+    name: str,
+    data: bytes,
+    *,
+    uid: int | None,
+    gid: int | None,
+    mode: int = 0o644,
+) -> None:
+    """原子替换目录 fd 下的文件：同目录临时文件写完再 rename，崩溃不会留下半截配置。
+
+    临时文件同样 ``O_NOFOLLOW | O_EXCL`` 创建，rename 在同一个目录 fd 上完成，
+    目标即使是软链也只会被替换成新文件，不会写到链接指向的位置。
+    """
+    tmp_name = f".{name}.tmp-{os.getpid()}-{uuid.uuid4().hex}"
+    fd = os.open(
+        tmp_name,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+        mode,
+        dir_fd=dir_fd,
+    )
+    try:
+        try:
+            view = memoryview(data)
+            while view:
+                view = view[os.write(fd, view):]
+            chown_fd_to_operator(fd, uid=uid, gid=gid, mode=mode)
+            if uid is None or gid is None:
+                os.fchmod(fd, mode)
+        finally:
+            os.close(fd)
+        os.rename(tmp_name, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    except BaseException:
+        try:
+            os.unlink(tmp_name, dir_fd=dir_fd)
+        except OSError:
+            pass
+        raise

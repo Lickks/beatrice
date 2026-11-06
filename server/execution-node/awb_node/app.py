@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -285,6 +285,32 @@ def _request_reader(request: Any, loop: asyncio.AbstractEventLoop) -> io.Buffere
     return io.BufferedReader(_RequestBody(request, loop), buffer_size=1024 * 1024)
 
 
+class _RawBodyReader:
+    """``request.stream()`` 的 ``read(n)`` 适配层，给上传端点用。
+
+    上传端点先鉴权、再读体，因此不能用 FastAPI 的 ``UploadFile``（它会在依赖解析
+    阶段、鉴权之前就把整个 multipart 解析并 spool 到 /tmp）。这里只按块读取原始
+    字节，内存峰值钉在 ``read(n)`` 的 ``n`` 加上单块分帧大小。
+    """
+
+    def __init__(self, request: Any) -> None:
+        self._stream = request.stream()
+        self._buf = bytearray()
+
+    async def read(self, n: int) -> bytes:
+        while len(self._buf) < n:
+            try:
+                chunk = await self._stream.__anext__()
+            except StopAsyncIteration:
+                break
+            if chunk:
+                self._buf.extend(chunk)
+        take = min(n, len(self._buf))
+        out = bytes(self._buf[:take])
+        del self._buf[:take]
+        return out
+
+
 # /fs/upload 的单块大小：按固定块读入 + 流式落盘，内存峰值被钉在单块（B2）。
 FS_UPLOAD_STREAM_CHUNK_BYTES = 256 * 1024
 
@@ -341,8 +367,10 @@ async def _fs_upload_stream(
 
     try:
         written = await fsmod.fs_stream_to_file(
-            target,
+            root,
+            rel,
             _bounded_chunks(),
+            personal_root=Path(operator.personal_root) if operator else None,
             owner_uid=operator.unix_uid if operator else None,
             owner_gid=operator.unix_gid if operator else None,
         )
@@ -896,9 +924,8 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     @app.post("/fs/upload")
     async def fs_upload(
         request: Request,
-        workspace: str = Form(...),
-        path: str = Form(...),
-        file: UploadFile = File(...),
+        workspace: str = Query(...),
+        path: str = Query(...),
         ctx: AuthContext = Depends(workspace_auth),
     ) -> Any:
         try:
@@ -906,16 +933,23 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             rel = (path or "").replace("\\", "/").lstrip("/")
             if not rel or rel in (".", "/"):
                 raise RpcError("path required (relative file path)", "bad_params")
+            limit = await asyncio.to_thread(platset.upload_max_bytes)
+            declared = request.headers.get("content-length")
+            if declared and declared.isdigit() and int(declared) > limit:
+                return JSONResponse(
+                    status_code=413,
+                    content={"error": f"file too large (max {limit} bytes)", "code": "fs_too_large"},
+                )
             # 流式落盘（B2）：按固定块读入、同目录临时文件写、fsync + chown +
-            # os.replace 原子落位。不再攒 list + join + 第二次拷贝，内存峰值钉在
+            # 原子落位。不再攒 list + join + 第二次拷贝，内存峰值钉在
             # 单块；quota 增量判定、413 报文、错误码与返回字段全部保持。
             op = ctx.operator
             result = await _fs_upload_stream(
-                file,
+                _RawBodyReader(request),
                 root=root,
                 rel=rel,
                 operator=op,
-                limit=await asyncio.to_thread(platset.upload_max_bytes),
+                limit=limit,
                 settings=settings,
             )
             return {"result": result}
@@ -1049,18 +1083,19 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
     @app.post("/fs/operator/put")
     async def fs_operator_put(
-        path: str = Form(...),
-        workspace: str | None = Form(None),
-        overwrite: bool = Form(False),
-        file: UploadFile = File(...),
+        request: Request,
+        path: str = Query(...),
+        workspace: str | None = Query(None),
+        overwrite: bool = Query(False),
         ctx: AuthContext = Depends(execution_auth),
     ) -> Any:
         try:
             target = await asyncio.to_thread(_operator_fs_target, ctx, path, workspace)
             assert ctx.operator is not None
-            size = file.size
-            if size is None:
+            declared = request.headers.get("content-length")
+            if declared is None or not declared.isdigit():
                 raise RpcError("upload size unknown", "bad_params")
+            size = int(declared)
             limit = await asyncio.to_thread(platset.upload_max_bytes)
             if size > limit:
                 return JSONResponse(
@@ -1070,12 +1105,22 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             await asyncio.to_thread(router._quota_check, ctx, delta=size)
             spawn = await asyncio.to_thread(operator_fs.operator_spawn, settings, ctx.operator)
             put = await asyncio.to_thread(operator_fs.PutSession, spawn, target, size, overwrite)
+            received = 0
             try:
-                while chunk := await file.read(operator_fs.CHUNK_BYTES):
+                async for chunk in request.stream():
+                    received += len(chunk)
+                    if received > size:
+                        raise RpcError("upload exceeds declared size", "bad_params")
                     await asyncio.to_thread(put.write, chunk)
             except BaseException:
                 await asyncio.to_thread(put.abort)
                 raise
+            if received != size:
+                await asyncio.to_thread(put.abort)
+                return JSONResponse(
+                    status_code=400,
+                    content={"error": "upload ended before declared size", "code": "fs_size_mismatch"},
+                )
             result = await asyncio.to_thread(put.finish)
             router._quota_invalidate(ctx)
             return {"result": result}

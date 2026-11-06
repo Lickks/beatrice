@@ -712,11 +712,13 @@ export async function node(username = USER, password = PASSWORD) {
     },
     /** 以 operator 身份写它名下任意文件（工作区外也行，已存在则覆盖）。 */
     async writeOperatorFile(path, content) {
-      const form = new FormData();
-      form.set('path', path);
-      form.set('overwrite', 'true');
-      form.set('file', new Blob([content]), path.split('/').pop());
-      const res = await fetch(`${url}/fs/operator/put`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
+      // 元数据走 query，body 是原始字节（节点先鉴权、再按 Content-Length 读）。
+      const query = new URLSearchParams({ path, overwrite: 'true' });
+      const res = await fetch(`${url}/fs/operator/put?${query}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream' },
+        body: content,
+      });
       if (!res.ok) throw new Error(`写 ${path} 失败: ${res.status} ${(await res.text()).slice(0, 300)}`);
     },
     /** 准备数据用：经节点 /term 在工作区里跑一段 shell（git init 这类接口没有的操作），返回输出。 */

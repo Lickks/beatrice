@@ -77,4 +77,28 @@ describe('sessions.awb_session_id 绑定列', () => {
     dbSelectRows.current = [{ sdkSessionId: 'awb:sess_legacy', awbSessionId: null, workingDir: 'awb://demo' }];
     expect(await readAwbSessionIdBinding('d-legacy')).toBe('sess_legacy');
   });
+
+  it('复用前按 engine 对账：不一致就 session_set_engine 并复核', async () => {
+    dbSelectRows.current = [{ awbSessionId: 'sess_switch', workingDir: 'awb://demo' }];
+    rpc.mockResolvedValueOnce({ id: 'sess_switch', workspace_name: 'demo', engine: 'claude' });
+    rpc.mockResolvedValueOnce({ id: 'sess_switch', engine: 'codex', updated: true });
+    rpc.mockResolvedValueOnce({ id: 'sess_switch', workspace_name: 'demo', engine: 'codex' });
+    const got = await ensureAwbServerSession('d-switch', 'awb://demo', 'codex');
+    expect(got).toBe('sess_switch');
+    expect(rpc.mock.calls.map((c) => c[0])).toEqual([
+      'session_get',
+      'session_set_engine',
+      'session_get',
+    ]);
+    expect(rpc.mock.calls[1][1]).toMatchObject({ session_id: 'sess_switch', engine: 'codex' });
+  });
+
+  it('引擎对账改不过来时让本次发送可见失败，不继续按旧引擎记账', async () => {
+    dbSelectRows.current = [{ awbSessionId: 'sess_switch', workingDir: 'awb://demo' }];
+    rpc.mockResolvedValueOnce({ id: 'sess_switch', workspace_name: 'demo', engine: 'claude' });
+    rpc.mockRejectedValueOnce(Object.assign(new Error('boom'), { code: 'rpc_error' }));
+    await expect(ensureAwbServerSession('d-switch', 'awb://demo', 'codex')).rejects.toMatchObject({
+      code: 'session_engine_mismatch',
+    });
+  });
 });

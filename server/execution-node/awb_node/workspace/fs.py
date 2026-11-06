@@ -6,9 +6,8 @@ import io
 import json
 import os
 import re
-import subprocess
-import shutil
 import stat
+import subprocess
 import tempfile
 import threading
 import time
@@ -29,7 +28,15 @@ from awb_common.ownership import (
     chown_name_to_operator,
     chown_path_to_operator,
     chown_tree_to_operator,
+    open_operator_dir,
+    open_operator_parent,
+    read_operator_file,
+    remove_operator_entry,
+    rename_operator_entry,
+    replace_operator_file,
     repair_ssh_tree_to_operator,
+    symlink_operator_entry,
+    write_operator_file,
 )
 from awb_common.skill_md import ensure_frontmatter
 from awb_node.git.git_probe import drop_privileges_preexec, run_git
@@ -122,6 +129,94 @@ def resolve_under(
     if personal_root is not None:
         assert_not_operator_state(target, personal_root)
     return target
+
+
+def _resolved_rel_parts(root: Path, target: Path) -> tuple[str, ...]:
+    """``target``（已由 ``resolve_under`` 解析并验过）相对 ``root`` 的分量。
+
+    解析过的路径里没有软链，之后再用 ``openat(O_NOFOLLOW)`` 逐级打开同样的分量：路上
+    某一级被换成软链时打开会失败，而不是把 root 的写入带出 root。
+    """
+    try:
+        rel = Path(target).relative_to(root.resolve())
+    except ValueError as e:
+        raise FsError("path escapes personal root", "fs_path_escape") from e
+    parts = tuple(p for p in rel.parts if p not in ("", "."))
+    if not parts:
+        raise FsError("cannot write workspace root", "fs_path_invalid")
+    return parts
+
+
+def _open_parent_of(root: Path, parts: tuple[str, ...], *, uid: int | None, gid: int | None, create: bool) -> tuple[int, str]:
+    """打开 ``root/parts[:-1]``，返回 ``(父目录 fd, 叶子名)``；软链分量一律打不开。"""
+    try:
+        return open_operator_parent(
+            root.resolve(), parts, uid=uid, gid=gid, create=create, mode=0o755
+        )
+    except OSError as e:
+        raise FsError(f"path is not safe to access: {parts[-1]}", "fs_path_escape") from e
+
+
+def _prepare_package_dir(
+    home: Path,
+    parts: tuple[str, ...],
+    *,
+    overwrite: bool,
+    uid: int | None,
+    gid: int | None,
+    exists_code: str = "package_exists",
+) -> tuple[int, int]:
+    """在 operator 家里建 / 换一个包目录，返回 ``(父目录 fd, 包目录 fd)``。
+
+    目录逐级 ``openat(O_NOFOLLOW)``：``.claude`` / ``.agents`` / ``.codex`` 被换成
+    软链时直接报错，不会把解包内容写到别人家里。``overwrite`` 为假且目录已存在时
+    抛 ``package_exists``。
+    """
+    try:
+        parent_fd = open_operator_dir(home, parts[:-1], uid=uid, gid=gid, create=True, mode=0o755)
+    except OSError as e:
+        raise FsError(f"path is not safe to install into: {parts[-1]}", "fs_path_escape") from e
+    name = parts[-1]
+    try:
+        try:
+            st = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            st = None
+        if st is not None:
+            if not overwrite:
+                raise FsError(f"already exists: {name}", exists_code)
+            remove_operator_entry(parent_fd, name)
+        os.mkdir(name, 0o755, dir_fd=parent_fd)
+        fd = os.open(name, _DIR_FLAGS, dir_fd=parent_fd)
+        chown_fd_to_operator(fd, uid=uid, gid=gid, mode=0o755)
+        return parent_fd, fd
+    except BaseException:
+        os.close(parent_fd)
+        raise
+
+
+def _remove_path_under(root: Path, parts: tuple[str, ...]) -> None:
+    """按分量删掉 ``root/parts`` 这一项（软链只删链接本身），不重新解析路径。"""
+    parent_fd, name = _open_parent_of(root, parts, uid=None, gid=None, create=False)
+    try:
+        remove_operator_entry(parent_fd, name)
+    finally:
+        os.close(parent_fd)
+
+
+def _stat_under(root: Path, parts: tuple[str, ...]) -> os.stat_result | None:
+    """按分量 lstat ``root/parts``；不存在或路上有软链返回 ``None``。"""
+    try:
+        parent_fd, name = _open_parent_of(root, parts, uid=None, gid=None, create=False)
+    except FsError:
+        return None
+    try:
+        try:
+            return os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        except OSError:
+            return None
+    finally:
+        os.close(parent_fd)
 
 
 def resolve_under_personal(personal_root: Path | str, abs_path: str) -> Path:
@@ -1459,18 +1554,25 @@ def _repair_claude_agents_skill_links(
                 out.append(name)
         return out
 
+    # Both skill dirs live under the same root (home or workspace): ``<root>/.claude/skills``
+    # and ``<root>/.agents/skills``.
+    root = claude_skills_dir.parent.parent
+    claude_parts = claude_skills_dir.relative_to(root).parts
+    agents_parts = agents_skills_dir.relative_to(root).parts
     for name in _skill_names(claude_skills_dir):
         _sync_skill_symlink(
+            root,
+            (*agents_parts, name),
             claude_skills_dir / name,
-            agents_skills_dir / name,
             overwrite=False,
             owner_uid=owner_uid,
             owner_gid=owner_gid,
         )
     for name in _skill_names(agents_skills_dir):
         _sync_skill_symlink(
+            root,
+            (*claude_parts, name),
             agents_skills_dir / name,
-            claude_skills_dir / name,
             overwrite=False,
             owner_uid=owner_uid,
             owner_gid=owner_gid,
@@ -1648,31 +1750,36 @@ def install_claude_skill(
         # User scope 对齐上游 Cindy 的方向：真身放共享的 .agents/skills（Codex
         # 原生认这个目录），.claude/skills 只是指回去的链接，专门迁就不认识
         # .agents/ 的 Claude Code。
-        real_base = root / ".agents" / "skills"
-        link_base = root / ".claude" / "skills"
+        real_parts = (".agents", "skills", skill_name)
+        link_parts = (".claude", "skills", skill_name)
     else:
         if workspace_root is None:
             raise FsError("workspace required for project scope", "skill_workspace_required")
         root = Path(workspace_root).resolve()
         scope_out = "project"
-        real_base = root / ".claude" / "skills"
-        link_base = root / ".agents" / "skills"
+        real_parts = (".claude", "skills", skill_name)
+        link_parts = (".agents", "skills", skill_name)
 
-    dest_dir = real_base / skill_name
-    dest_file = dest_dir / "SKILL.md"
-    if dest_dir.exists() and not overwrite:
-        raise FsError(f"skill already exists: {skill_name}", "skill_exists")
-
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    # Ensure parents under real_base are operator-owned when uid known.
-    for p in (real_base.parent, real_base, dest_dir):
-        chown_path_to_operator(p, uid=owner_uid, gid=owner_gid, mode=0o755)
-    dest_file.write_text(_codex_loadable(body, skill_name), encoding="utf-8")
-    chown_path_to_operator(dest_file, uid=owner_uid, gid=owner_gid, mode=0o644)
+    parent_fd, dest_fd = _prepare_package_dir(
+        root, real_parts, overwrite=overwrite, uid=owner_uid, gid=owner_gid, exists_code="skill_exists"
+    )
+    try:
+        write_operator_file(
+            dest_fd,
+            "SKILL.md",
+            _codex_loadable(body, skill_name).encode("utf-8"),
+            uid=owner_uid,
+            gid=owner_gid,
+            mode=0o644,
+        )
+    finally:
+        os.close(dest_fd)
+        os.close(parent_fd)
 
     _sync_skill_symlink(
-        dest_dir,
-        link_base / skill_name,
+        root,
+        link_parts,
+        root.joinpath(*real_parts),
         overwrite=overwrite,
         owner_uid=owner_uid,
         owner_gid=owner_gid,
@@ -1681,7 +1788,7 @@ def install_claude_skill(
     return {
         "name": skill_name,
         "scope": scope_out,
-        "path": str(dest_file.as_posix()),
+        "path": str(root.joinpath(*real_parts, "SKILL.md").as_posix()),
         "installed": True,
         "overwrite": bool(overwrite),
     }
@@ -1707,11 +1814,17 @@ def ensure_claude_skill_dirs(
         ".agents",
         ".agents/skills",
     ):
+        parts = tuple(rel.split("/"))
         p = home / rel
-        if not p.exists():
-            p.mkdir(parents=True, exist_ok=True)
+        was_missing = not p.exists() and not p.is_symlink()
+        # 逐级确认 / 创建：某一级被换成软链时直接报错，不跟着链去建目录。
+        try:
+            fd = open_operator_dir(home, parts, uid=owner_uid, gid=owner_gid, mode=0o755, create=True)
+        except OSError as e:
+            raise FsError(f"cannot prepare {rel} under operator home", "skill_home_invalid") from e
+        os.close(fd)
+        if was_missing:
             created.append(str(p.as_posix()))
-        chown_path_to_operator(p, uid=owner_uid, gid=owner_gid, mode=0o755)
     return {"home": str(home.as_posix()), "created": created}
 
 
@@ -1851,19 +1964,26 @@ def _extract_zip_package(
     marker_files: tuple[str, ...],
     owner_uid: int | None,
     owner_gid: int | None,
+    root_fd: int | None = None,
 ) -> list[str]:
-    dest_dir = dest_dir.resolve()
-    dest_dir.mkdir(parents=True, exist_ok=True)
+    """把 zip 解进 ``dest_dir``；``root_fd`` 给定时按该目录 fd 解，不再按路径解析。
+
+    调用方（安装技能 / 插件）从 operator 家目录逐级 ``O_NOFOLLOW`` 打开目标目录后
+    把 fd 传进来：``.claude`` / ``.agents`` / ``.codex`` 被换成软链时安装直接失败，
+    不会把内容解到别人家里。
+    """
+    owned_root = root_fd is None
+    if root_fd is None:
+        dest_dir = dest_dir.resolve()
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        root_fd = _open_root_dir_fd(dest_dir)
     written: list[str] = []
     uncompressed = 0
-    # Same dir_fd + O_NOFOLLOW discipline as fs_extract_archive and for the same
-    # reason: dest_dir is freshly emptied by the caller's _replace_dir(), but a
-    # concurrent process in the operator's own home (a running agent turn) can
-    # still swap a directory this loop is about to create/enter for a symlink
-    # between the resolve()+relative_to() check below and the actual write.
+    # Same dir_fd + O_NOFOLLOW discipline as fs_extract_archive: every component a
+    # concurrent process in the operator's own home (a running agent turn) may
+    # swap for a symlink is opened relative to the previous component's fd.
     dir_fd_cache: dict[tuple[str, ...], int] = {}
     created_dirs: list[tuple[int, str, int]] = []
-    root_fd = _open_root_dir_fd(dest_dir)
     dir_fd_cache[()] = root_fd
     try:
         with zipfile.ZipFile(io.BytesIO(blob)) as zf:
@@ -1898,12 +2018,13 @@ def _extract_zip_package(
                 if stat.S_ISLNK(info.external_attr >> 16):
                     raise FsError("archive symlinks are not allowed", "fs_archive_symlink")
                 # Cheap path-string filter; the dir_fd walk below is what actually
-                # keeps a symlink swapped in mid-extraction from escaping dest_dir.
-                out_path = (dest_dir / name).resolve()
-                try:
-                    out_path.relative_to(dest_dir)
-                except ValueError as e:
-                    raise FsError("archive entry escapes dest", "fs_archive_traversal") from e
+                # keeps a symlink swapped in mid-extraction from escaping dest.
+                if owned_root:
+                    out_path = (dest_dir / name).resolve()
+                    try:
+                        out_path.relative_to(dest_dir)
+                    except ValueError as e:
+                        raise FsError("archive entry escapes dest", "fs_archive_traversal") from e
                 if is_dir:
                     _walk_dir_chain(root_fd, parts, dir_fd_cache, created_dirs, mode=0o755)
                     continue
@@ -1946,6 +2067,8 @@ def _extract_zip_package(
         for _parent_fd, _name, fd in created_dirs:
             chown_fd_to_operator(fd, uid=owner_uid, gid=owner_gid, mode=0o755)
         for fd in dir_fd_cache.values():
+            if not owned_root and fd == root_fd:
+                continue
             try:
                 os.close(fd)
             except OSError:
@@ -1955,51 +2078,61 @@ def _extract_zip_package(
     return written
 
 
-def _replace_dir(dest_dir: Path, *, overwrite: bool) -> None:
-    if dest_dir.exists() or dest_dir.is_symlink():
-        if not overwrite:
-            raise FsError(f"already exists: {dest_dir.name}", "package_exists")
-        # Symlink check must come first: a symlinked dir passes .is_dir() too
-        # (it follows the link), and shutil.rmtree() refuses to touch a symlink.
-        if dest_dir.is_symlink() or dest_dir.is_file():
-            dest_dir.unlink()
-        elif dest_dir.is_dir():
-            shutil.rmtree(dest_dir)
-
-
 def _sync_skill_symlink(
+    home: Path,
+    link_parts: tuple[str, ...],
     real_dir: Path,
-    link_path: Path,
     *,
     overwrite: bool,
     owner_uid: int | None,
     owner_gid: int | None,
 ) -> None:
-    """Create/refresh a directory symlink at ``link_path`` pointing to ``real_dir``.
+    """Create/refresh a directory symlink at ``home/<link_parts>`` pointing to ``real_dir``.
 
     Keeps list_agent_skills's dual-layout scan (``.claude/skills`` + ``.agents/skills``)
     finding the same skill from either directory, regardless of which one holds the
     real content for this particular scope/install path.
 
-    ``real_dir`` and ``link_path`` can collide across install paths that disagree on
+    ``real_dir`` and the link can collide across install paths that disagree on
     which side is canonical (e.g. a skill installed before a direction change) — if
     they already resolve to the same place there is nothing to do, and no existing
-    content should be touched.
+    content should be touched. 建链按目录 fd 做：``.claude`` / ``.agents`` 被换成软
+    链时不会把链接建到别人家里。
     """
     try:
-        if link_path.exists() and link_path.resolve() == real_dir.resolve():
-            return
-        if link_path.exists() or link_path.is_symlink():
-            if link_path.is_symlink() or link_path.is_file():
-                link_path.unlink()
-            elif link_path.is_dir() and overwrite:
-                shutil.rmtree(link_path)
-        if not link_path.exists():
-            link_path.parent.mkdir(parents=True, exist_ok=True)
-            os.symlink(real_dir, link_path, target_is_directory=True)
-            chown_path_to_operator(link_path, uid=owner_uid, gid=owner_gid)
+        parent_fd, name = open_operator_parent(
+            home, link_parts, uid=owner_uid, gid=owner_gid, create=True, mode=0o755
+        )
+    except OSError:
+        return
+    try:
+        try:
+            st = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            st = None
+        if st is not None:
+            link_dir = home.joinpath(*link_parts[:-1])
+            same_target = False
+            if stat.S_ISLNK(st.st_mode):
+                try:
+                    body = os.readlink(name, dir_fd=parent_fd)
+                except OSError:
+                    body = ""
+                if body:
+                    same_target = os.path.realpath(link_dir / body) == os.path.realpath(real_dir)
+            if same_target:
+                return
+            if stat.S_ISDIR(st.st_mode):
+                if not overwrite:
+                    return
+                remove_operator_entry(parent_fd, name)
+            else:
+                os.unlink(name, dir_fd=parent_fd)
+        symlink_operator_entry(parent_fd, name, str(real_dir), uid=owner_uid, gid=owner_gid)
     except OSError:
         pass
+    finally:
+        os.close(parent_fd)
 
 
 def install_claude_skill_package(
@@ -2038,25 +2171,38 @@ def install_claude_skill_package(
                 raise FsError("SKILL.md not found in archive", "package_manifest_missing") from e
             skill_name = _parse_skill_frontmatter_name(text) or (root.rsplit("/", 1)[-1] if root else "")
     skill_name = _validate_skill_name(skill_name)
-    dest = home / ".agents" / "skills" / skill_name
-    _replace_dir(dest, overwrite=overwrite)
-    files = _extract_zip_package(
-        blob,
-        dest,
-        marker_files=("SKILL.md", "skill.md"),
-        owner_uid=owner_uid,
-        owner_gid=owner_gid,
+    dest_parts = (".agents", "skills", skill_name)
+    dest = home.joinpath(*dest_parts)
+    parent_fd, dest_fd = _prepare_package_dir(
+        home, dest_parts, overwrite=overwrite, uid=owner_uid, gid=owner_gid
     )
-    main = next((dest / n for n in ("SKILL.md", "skill.md") if (dest / n).is_file() and not (dest / n).is_symlink()), None)
-    if main is not None:
-        text = main.read_text(encoding="utf-8", errors="replace")
-        fixed = _codex_loadable(text, skill_name)
-        if fixed != text:
-            main.write_text(fixed, encoding="utf-8")
-            chown_path_to_operator(main, uid=owner_uid, gid=owner_gid, mode=0o644)
+    try:
+        files = _extract_zip_package(
+            blob,
+            dest,
+            marker_files=("SKILL.md", "skill.md"),
+            owner_uid=owner_uid,
+            owner_gid=owner_gid,
+            root_fd=dest_fd,
+        )
+        for main_name in ("SKILL.md", "skill.md"):
+            raw = read_operator_file(dest_fd, main_name)
+            if raw is None:
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            fixed = _codex_loadable(text, skill_name)
+            if fixed != text:
+                replace_operator_file(
+                    dest_fd, main_name, fixed.encode("utf-8"), uid=owner_uid, gid=owner_gid, mode=0o644
+                )
+            break
+    finally:
+        os.close(dest_fd)
+        os.close(parent_fd)
     _sync_skill_symlink(
+        home,
+        (".claude", "skills", skill_name),
         dest,
-        home / ".claude" / "skills" / skill_name,
         overwrite=overwrite,
         owner_uid=owner_uid,
         owner_gid=owner_gid,
@@ -2083,18 +2229,15 @@ def uninstall_claude_skill(
     if home is None:
         raise FsError("operator home not available", "skill_home_missing")
     dests = [
-        home / ".claude" / "skills" / skill_name,
-        home / ".agents" / "skills" / skill_name,
+        (".claude", "skills", skill_name),
+        (".agents", "skills", skill_name),
     ]
     removed: list[str] = []
-    for dest in dests:
-        if not dest.exists() and not dest.is_symlink():
+    for parts in dests:
+        if _stat_under(home, parts) is None:
             continue
-        if dest.is_symlink() or dest.is_file():
-            dest.unlink()
-        else:
-            shutil.rmtree(dest)
-        removed.append(str(dest.as_posix()))
+        _remove_path_under(home, parts)
+        removed.append(str(home.joinpath(*parts).as_posix()))
     if not removed:
         raise FsError(f"skill not found: {skill_name}", "skill_not_found")
     return {"name": skill_name, "removed": removed, "uninstalled": True}
@@ -2586,24 +2729,39 @@ def _mark_plugin_enabled(
     owner_uid: int | None = None,
     owner_gid: int | None = None,
 ) -> None:
-    settings_path = _claude_settings_json_path(home)
-    settings_path.parent.mkdir(parents=True, exist_ok=True)
-    data = _load_json_object(settings_path) or {}
-    enabled_plugins = data.get("enabledPlugins")
-    if not isinstance(enabled_plugins, dict):
-        enabled_plugins = {}
-    key = f"{plugin_name}@{marketplace}" if marketplace else plugin_name
-    enabled_plugins[key] = bool(enabled)
-    if plugin_name not in enabled_plugins:
-        enabled_plugins[plugin_name] = bool(enabled)
-    data["enabledPlugins"] = enabled_plugins
-    settings_path.write_text(
-        json.dumps(data, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    # Server writes as root; keep settings.json operator-owned so Claude can
-    # read/update its own config under isolation.
-    chown_path_to_operator(settings_path, uid=owner_uid, gid=owner_gid, mode=0o644)
+    try:
+        dir_fd = open_operator_dir(
+            home, REMOTE_CLAUDE_CONFIG_SEGMENTS, uid=owner_uid, gid=owner_gid, create=True
+        )
+    except OSError as e:
+        raise FsError("claude settings.json is not writable", "settings_write_failed") from e
+    try:
+        raw = read_operator_file(dir_fd, "settings.json")
+        try:
+            parsed = json.loads(raw) if raw else {}
+        except ValueError:
+            parsed = {}
+        data = parsed if isinstance(parsed, dict) else {}
+        enabled_plugins = data.get("enabledPlugins")
+        if not isinstance(enabled_plugins, dict):
+            enabled_plugins = {}
+        key = f"{plugin_name}@{marketplace}" if marketplace else plugin_name
+        enabled_plugins[key] = bool(enabled)
+        if plugin_name not in enabled_plugins:
+            enabled_plugins[plugin_name] = bool(enabled)
+        data["enabledPlugins"] = enabled_plugins
+        # Server writes as root; keep settings.json operator-owned so Claude can
+        # read/update its own config under isolation.
+        replace_operator_file(
+            dir_fd,
+            "settings.json",
+            (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+            uid=owner_uid,
+            gid=owner_gid,
+            mode=0o644,
+        )
+    finally:
+        os.close(dir_fd)
 
 
 def list_claude_plugins(
@@ -2760,15 +2918,23 @@ def install_claude_plugin_package(
                 f"name 参数 {override!r} 与 plugin.json name {plugin_name!r} 不一致",
                 "plugin_name_mismatch",
             )
-    dest = home / ".claude" / "plugins" / plugin_name
-    _replace_dir(dest, overwrite=overwrite)
-    files = _extract_zip_package(
-        blob,
-        dest,
-        marker_files=("plugin.json",),
-        owner_uid=owner_uid,
-        owner_gid=owner_gid,
+    dest_parts = (".claude", "plugins", plugin_name)
+    dest = home.joinpath(*dest_parts)
+    parent_fd, dest_fd = _prepare_package_dir(
+        home, dest_parts, overwrite=overwrite, uid=owner_uid, gid=owner_gid
     )
+    try:
+        files = _extract_zip_package(
+            blob,
+            dest,
+            marker_files=("plugin.json",),
+            owner_uid=owner_uid,
+            owner_gid=owner_gid,
+            root_fd=dest_fd,
+        )
+    finally:
+        os.close(dest_fd)
+        os.close(parent_fd)
     try:
         _mark_plugin_enabled(
             home,
@@ -2776,7 +2942,7 @@ def install_claude_plugin_package(
             owner_uid=owner_uid,
             owner_gid=owner_gid,
         )
-    except OSError:
+    except (OSError, FsError):
         pass
     return {
         "name": plugin_name,
@@ -2828,11 +2994,17 @@ def uninstall_claude_plugin(
     real = dest.parent.resolve() / dest.name if dest.is_symlink() else dest.resolve()
     if not _is_within(real, plugins_root):
         raise FsError("plugin path escapes plugins dir", "plugin_name_invalid")
+    try:
+        # 用解析后的真实路径拆分量：生产里 ``claude-home/plugins`` 是指向
+        # ``~/.claude/plugins`` 的软链，按账本原样的拼法走 O_NOFOLLOW 会打不开。
+        dest_parts = real.relative_to(home.resolve()).parts
+    except ValueError as e:
+        raise FsError("plugin path escapes plugins dir", "plugin_name_invalid") from e
+    if not dest_parts:
+        raise FsError("plugin path escapes plugins dir", "plugin_name_invalid")
     _prune_plugin_ledger_entry(home, plugin_name, marketplace=marketplace)
-    if dest.is_symlink() or dest.is_file():
-        dest.unlink()
-    else:
-        shutil.rmtree(dest)
+    # 按名字在父目录 fd 上删：dest 是软链时只删链接本身，不跟到链接目标。
+    _remove_path_under(home, tuple(dest_parts))
     _prune_empty_plugin_dirs(dest, plugins_root)
     return {"name": plugin_name, "removed": [str(dest.as_posix())], "uninstalled": True}
 
@@ -2876,7 +3048,7 @@ def set_claude_plugin_enabled(
             owner_uid=owner_uid,
             owner_gid=owner_gid,
         )
-    except OSError:
+    except (OSError, FsError):
         pass
     return {"name": plugin_name, "enabled": bool(enabled)}
 
@@ -3068,9 +3240,16 @@ def _toml_remove_table(text: str, header: str) -> str:
 
 def _read_codex_config_toml(home: Path) -> str:
     try:
-        return _codex_config_toml_path(home).read_text(encoding="utf-8")
+        fd = open_operator_dir(home, _CODEX_HOME_SEGMENTS, uid=None, gid=None, create=False)
     except OSError:
         return ""
+    try:
+        raw = read_operator_file(fd, "config.toml")
+    finally:
+        os.close(fd)
+    if raw is None:
+        return ""
+    return raw.decode("utf-8", errors="replace")
 
 
 def write_codex_config_toml(
@@ -3084,17 +3263,21 @@ def write_codex_config_toml(
 
     这张文件一坏 codex 整个起不来，而这层代码是在用文本改写操作一份 codex 自己
     也在写的文件，所以落盘前拿 tomllib 复核一遍，宁可报错也不留下一份读不动的
-    配置。
+    配置。写入同样逐级 ``O_NOFOLLOW``：``.xdt-server`` 被换成软链时拒绝落盘。
     """
     if text.strip() and not _toml_parse(text):
         raise FsError("refusing to write an unparseable codex config.toml", "config_toml_invalid")
-    path = _codex_config_toml_path(home)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}-{int(time.time() * 1000)}")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
-    # config.toml 归 operator：codex 自己（以及 agent 跑 codex CLI）必须能接着改它。
-    chown_path_to_operator(path, uid=owner_uid, gid=owner_gid, mode=0o600)
+    try:
+        dir_fd = open_operator_dir(home, _CODEX_HOME_SEGMENTS, uid=owner_uid, gid=owner_gid, create=True)
+    except OSError as e:
+        raise FsError("codex config.toml is not writable", "config_toml_write_failed") from e
+    try:
+        # config.toml 归 operator：codex 自己（以及 agent 跑 codex CLI）必须能接着改它。
+        replace_operator_file(
+            dir_fd, "config.toml", text.encode("utf-8"), uid=owner_uid, gid=owner_gid, mode=0o600
+        )
+    finally:
+        os.close(dir_fd)
 
 
 def _config_plugins_map(text: str) -> dict[str, bool]:
@@ -3127,7 +3310,6 @@ def set_codex_plugin_enabled_in_config(
     if _config_plugins_map(updated).get(plugin_id) is not bool(enabled):
         raise FsError("codex config.toml plugin entry did not take", "config_toml_write_failed")
     write_codex_config_toml(home, updated, owner_uid=owner_uid, owner_gid=owner_gid)
-
 
 def read_codex_hook_trust(home: Path, *, text: str | None = None) -> dict[str, str]:
     """config.toml 里的 ``{hook key: trusted_hash}``；读不到当空。"""
@@ -3369,20 +3551,30 @@ def install_codex_plugin_package(
                 f"name 参数 {override!r} 与 plugin.json name {plugin_name!r} 不一致",
                 "plugin_name_mismatch",
             )
-    dest = (
-        _codex_plugin_cache_root(home)
-        / _CODEX_PLUGIN_LOCAL_MARKETPLACE
-        / plugin_name
-        / _CODEX_PLUGIN_LOCAL_VERSION
+    dest_parts = (
+        ".codex",
+        "plugins",
+        "cache",
+        _CODEX_PLUGIN_LOCAL_MARKETPLACE,
+        plugin_name,
+        _CODEX_PLUGIN_LOCAL_VERSION,
     )
-    _replace_dir(dest, overwrite=overwrite)
-    files = _extract_zip_package(
-        blob,
-        dest,
-        marker_files=("plugin.json",),
-        owner_uid=owner_uid,
-        owner_gid=owner_gid,
+    dest = home.joinpath(*dest_parts)
+    parent_fd, dest_fd = _prepare_package_dir(
+        home, dest_parts, overwrite=overwrite, uid=owner_uid, gid=owner_gid
     )
+    try:
+        files = _extract_zip_package(
+            blob,
+            dest,
+            marker_files=("plugin.json",),
+            owner_uid=owner_uid,
+            owner_gid=owner_gid,
+            root_fd=dest_fd,
+        )
+    finally:
+        os.close(dest_fd)
+        os.close(parent_fd)
     # 内容落进 cache 之后再声明启用：声明在前而解包失败的话，config.toml 里就留下
     # 一条指向空 cache 的条目，codex 会去找一个不存在的插件。
     set_codex_plugin_enabled_in_config(
@@ -3435,10 +3627,17 @@ def uninstall_codex_plugin(
             market = dest.parent.parent.name
         except (AttributeError, IndexError):
             market = _CODEX_PLUGIN_LOCAL_MARKETPLACE
-    if dest.is_symlink() or dest.is_file():
-        dest.unlink()
-    else:
-        shutil.rmtree(dest)
+    real = dest.parent.resolve() / dest.name if dest.is_symlink() else dest.resolve()
+    cache_root = _codex_plugin_cache_root(home)
+    if not _is_within(real, cache_root):
+        raise FsError("plugin path escapes codex cache", "plugin_name_invalid")
+    try:
+        dest_parts = real.relative_to(home.resolve()).parts
+    except ValueError as e:
+        raise FsError("plugin path escapes operator home", "plugin_name_invalid") from e
+    if not dest_parts:
+        raise FsError("plugin path escapes operator home", "plugin_name_invalid")
+    _remove_path_under(home, tuple(dest_parts))
     _prune_empty_plugin_dirs(dest, _codex_plugin_cache_root(home))
     # 启用条目与 hook 信任一起清掉：信任记录的 key 以 ``<plugin_id>:`` 开头
     # (codex 的 key 形状)，插件没了还留着指向不存在 hook 的信任条目只是垃圾。
@@ -3757,9 +3956,19 @@ def write_personal_skill_file(
     if not target.exists() or not target.is_file():
         raise FsError("can only overwrite an existing skill file", "fs_not_file")
     _reject_special_file(target, op="write")
+    home = _operator_home_dir(personal_root, home_dir)
+    if home is None:
+        raise FsError("operator home not available", "skill_home_missing")
     data = content.encode("utf-8")
-    target.write_bytes(data)
-    chown_path_to_operator(target, uid=owner_uid, gid=owner_gid, mode=0o644)
+    # 写的是 operator 家目录里她自己能改的文件：仍按 fd 逐级 O_NOFOLLOW 打开，
+    # 免得目标在解析之后被换成软链、让 root 写到别处。
+    parent_fd, name = _open_parent_of(
+        home, _resolved_rel_parts(home, target), uid=owner_uid, gid=owner_gid, create=False
+    )
+    try:
+        write_operator_file(parent_fd, name, data, uid=owner_uid, gid=owner_gid, mode=0o644)
+    finally:
+        os.close(parent_fd)
     return {"path": str(target.as_posix()), "size": len(data), "written": True}
 
 
@@ -3929,6 +4138,87 @@ def _agent_transcript_roots(
     return [home.joinpath(*segments) for segments in dirs]
 
 
+def _lexical_parts_under(target: Path, root: Path) -> tuple[str, ...] | None:
+    """``target`` 相对 ``root`` 的字面分量；不做 ``resolve()``（不跟软链）。
+
+    只用规范化的路径字符串做前缀判断，随后由 ``openat(O_NOFOLLOW)`` 逐级打开；
+    路上某级是软链时打开失败，因此这里就算看走眼也走不出 ``root``。
+    """
+    root_text = os.path.normpath(str(root))
+    target_text = os.path.normpath(str(target))
+    if target_text == root_text:
+        return ()
+    prefix = root_text.rstrip("/") + "/"
+    if not target_text.startswith(prefix):
+        return None
+    return tuple(target_text[len(prefix):].split("/"))
+
+
+def _transcript_segments(agent: str) -> tuple[tuple[str, ...], ...]:
+    dirs = _AGENT_TRANSCRIPT_DIRS.get(str(agent or "").strip())
+    if dirs is None:
+        valid = " | ".join(sorted(_AGENT_TRANSCRIPT_DIRS))
+        raise FsError(f"agent required, one of: {valid}", "transcript_agent_invalid")
+    return dirs
+
+
+def _collect_transcript_files(
+    dir_fd: int,
+    base: Path,
+    *,
+    floor_ms: int,
+    cap: int,
+    files: list[dict[str, Any]],
+) -> bool:
+    """在已打开的目录 fd 下递归收集 ``.jsonl``；返回是否因 ``cap`` 截断。
+
+    目录按名字在父 fd 上打开（``O_NOFOLLOW``），软链目录 / 软链文件都不会被跟进。
+    """
+    stack: list[tuple[int, Path]] = [(dir_fd, base)]
+    try:
+        while stack:
+            fd, current = stack.pop()
+            try:
+                names = sorted(os.listdir(fd))
+            except OSError:
+                close_fd = fd != dir_fd
+                if close_fd:
+                    os.close(fd)
+                continue
+            for name in names:
+                if len(files) >= cap:
+                    if fd != dir_fd:
+                        os.close(fd)
+                    return True
+                try:
+                    st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                except OSError:
+                    continue
+                if stat.S_ISDIR(st.st_mode):
+                    try:
+                        child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                    except OSError:
+                        continue
+                    stack.append((child, current / name))
+                    continue
+                if not stat.S_ISREG(st.st_mode) or not name.endswith(".jsonl"):
+                    continue
+                mtime_ms = int(st.st_mtime * 1000)
+                if floor_ms and mtime_ms < floor_ms:
+                    continue
+                files.append({"path": str(current / name), "size": st.st_size, "mtimeMs": mtime_ms})
+            if fd != dir_fd:
+                os.close(fd)
+    finally:
+        for fd, _base in stack:
+            if fd != dir_fd:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+    return False
+
+
 def list_agent_transcripts(
     *,
     agent: str,
@@ -3944,43 +4234,41 @@ def list_agent_transcripts(
 
     可读范围钉死在 operator 自己 HOME 里的引擎记录目录（见
     ``_AGENT_TRANSCRIPT_DIRS``）：目录不存在时返回空列表而不是报错（新 operator
-    还没跑过会话是常态）。
+    还没跑过会话是常态）。记录目录本身也必须是真目录——``.claude`` /
+    ``.xdt-server`` 被换成软链时这一路直接跳过，不会顺着链接去读别人的记录。
     """
-    roots = _agent_transcript_roots(agent, home_dir, personal_root)
-    if not roots:
+    segments_list = _transcript_segments(agent)
+    home = _operator_home_dir(
+        Path(personal_root) if personal_root is not None else None,
+        Path(home_dir) if home_dir is not None else None,
+    )
+    if home is None:
         raise FsError("operator home unavailable", "fs_path_forbidden")
 
     cap = max(1, min(int(max_files or TRANSCRIPT_LIST_MAX_FILES), TRANSCRIPT_LIST_MAX_FILES))
     floor_ms = max(0, int(since_ms or 0))
     files: list[dict[str, Any]] = []
     truncated = False
-    for root in roots:
-        if truncated or not root.is_dir():
+    roots = [home.joinpath(*segments) for segments in segments_list]
+    for root, segments in zip(roots, segments_list):
+        if truncated:
+            break
+        try:
+            fd = open_operator_dir(home, segments, uid=None, gid=None, create=False)
+        except (FileNotFoundError, NotADirectoryError):
             continue
-        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-            dirnames[:] = sorted(d for d in dirnames if not Path(dirpath, d).is_symlink())
-            for name in sorted(filenames):
-                if not name.endswith(".jsonl"):
-                    continue
-                target = Path(dirpath, name)
-                if target.is_symlink():
-                    continue
-                try:
-                    st = target.stat()
-                except OSError:
-                    continue
-                if not stat.S_ISREG(st.st_mode):
-                    continue
-                mtime_ms = int(st.st_mtime * 1000)
-                if floor_ms and mtime_ms < floor_ms:
-                    continue
-                if len(files) >= cap:
-                    truncated = True
-                    break
-                files.append({"path": str(target), "size": st.st_size, "mtimeMs": mtime_ms})
-            if truncated:
-                break
+        except OSError:
+            continue
+        try:
+            truncated = _collect_transcript_files(
+                fd, root, floor_ms=floor_ms, cap=cap, files=files
+            )
+        finally:
+            os.close(fd)
     files.sort(key=lambda item: item["mtimeMs"], reverse=True)
+    if len(files) > cap:
+        files = files[:cap]
+        truncated = True
     return {"roots": [str(r) for r in roots], "files": files, "truncated": truncated}
 
 
@@ -4003,47 +4291,78 @@ def read_agent_transcript(
     记录目录下的 ``.jsonl`` 常规文件，形状不符一律 ``fs_path_forbidden``，不构成
     任意文件读取。文件不存在返回 ``None``。
 
+    路径按调用方给的字符串做字面判定，再用 ``openat(O_NOFOLLOW)`` 逐级打开：
+    记录目录或文件被换成软链时打开失败，因此「A 把 projects 指到 B 的目录」这条路
+    走不通。
+
     ``offset`` 大于当前大小说明文件被重写/轮转过，此时从 0 重读并置
     ``reset=True``，让桌面丢掉该文件的旧解析结果。
     """
     raw = str(abs_path or "").strip()
     if not raw:
         raise FsError("path required", "bad_params")
-    roots = _agent_transcript_roots(agent, home_dir, personal_root)
-    if not roots:
+    segments_list = _transcript_segments(agent)
+    home = _operator_home_dir(
+        Path(personal_root) if personal_root is not None else None,
+        Path(home_dir) if home_dir is not None else None,
+    )
+    if home is None:
         raise FsError("operator home unavailable", "fs_path_forbidden")
 
-    target = Path(raw)
-    if not target.is_absolute():
+    raw_path = Path(raw)
+    if not raw_path.is_absolute():
         raise FsError("path must be absolute", "fs_path_invalid")
-    try:
-        target = target.resolve()
-    except OSError as e:
-        raise FsError("path not resolvable", "fs_path_invalid") from e
-    if not any(_is_within(target, root) for root in roots):
+
+    matched: tuple[tuple[str, ...], tuple[str, ...]] | None = None
+    for segments in segments_list:
+        rel = _lexical_parts_under(raw_path, home.joinpath(*segments))
+        if rel is None:
+            continue
+        if not rel or any(part in ("", ".", "..") for part in rel):
+            break
+        matched = (segments, rel)
+        break
+    if matched is None:
         raise FsError("path escapes agent transcripts root", "fs_path_escape")
-    if target.suffix != ".jsonl":
+    segments, rel = matched
+    if not rel[-1].endswith(".jsonl"):
         raise FsError("not a transcript file", "fs_path_forbidden")
-    if personal_root is not None:
-        assert_not_operator_state(target, personal_root)
 
-    if not target.exists():
+    try:
+        parent_fd, name = open_operator_parent(
+            home, (*segments, *rel[:-1]), uid=None, gid=None, create=False
+        )
+    except FileNotFoundError:
         return None
-    _reject_special_file(target, op="read")
-    if not target.is_file():
-        raise FsError("not a file", "fs_not_file")
+    except OSError as e:
+        raise FsError("path escapes agent transcripts root", "fs_path_escape") from e
 
-    st = target.stat()
-    size = st.st_size
-    start = max(0, int(offset or 0))
-    reset = start > size
-    if reset:
-        start = 0
-    cap = max(64 * 1024, min(int(max_bytes or TRANSCRIPT_READ_MAX_BYTES), TRANSCRIPT_READ_MAX_BYTES))
-    with target.open("rb") as fh:
-        if start:
-            fh.seek(start)
-        data = fh.read(cap)
+    try:
+        try:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
+        except FileNotFoundError:
+            return None
+        except OSError as e:
+            raise FsError("not a transcript file", "fs_path_forbidden") from e
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise FsError("not a transcript file", "fs_path_forbidden")
+            size = st.st_size
+            start = max(0, int(offset or 0))
+            reset = start > size
+            if reset:
+                start = 0
+            cap = max(64 * 1024, min(int(max_bytes or TRANSCRIPT_READ_MAX_BYTES), TRANSCRIPT_READ_MAX_BYTES))
+            with os.fdopen(os.dup(fd), "rb") as fh:
+                if start:
+                    fh.seek(start)
+                data = fh.read(cap)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(parent_fd)
+
     end = start + len(data)
     if end < size:
         # 没读到文件尾：按最后一个换行截断，半行留给下一轮。
@@ -4051,7 +4370,7 @@ def read_agent_transcript(
         data = data[: cut + 1] if cut >= 0 else b""
         end = start + len(data)
     return {
-        "path": str(target),
+        "path": raw,
         "size": size,
         "mtimeMs": int(st.st_mtime * 1000),
         "offset": start,
@@ -4078,12 +4397,16 @@ def fs_write(
         raise FsError("cannot write workspace root", "fs_path_invalid")
     if target.exists():
         _reject_special_file(target, op="write")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    # Parent dirs created as root must still be writable by the operator Claude uid.
-    chown_path_to_operator(target.parent, uid=owner_uid, gid=owner_gid)
     data = content.encode(encoding) if isinstance(content, str) else content
-    target.write_bytes(data)
-    chown_path_to_operator(target, uid=owner_uid, gid=owner_gid, mode=0o644)
+    parts = _resolved_rel_parts(root, target)
+    parent_fd, name = _open_parent_of(root, parts, uid=owner_uid, gid=owner_gid, create=True)
+    try:
+        try:
+            write_operator_file(parent_fd, name, data, uid=owner_uid, gid=owner_gid, mode=0o644)
+        except OSError as e:
+            raise FsError(f"failed to write path: {rel}", "fs_write_failed") from e
+    finally:
+        os.close(parent_fd)
     return {"path": rel, "size": len(data), "written": True}
 
 
@@ -4104,11 +4427,16 @@ def fs_write_bytes(
         raise FsError("content must be bytes", "fs_bad_content")
     if target.exists():
         _reject_special_file(target, op="write")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    chown_path_to_operator(target.parent, uid=owner_uid, gid=owner_gid)
     blob = bytes(data)
-    target.write_bytes(blob)
-    chown_path_to_operator(target, uid=owner_uid, gid=owner_gid, mode=0o644)
+    parts = _resolved_rel_parts(root, target)
+    parent_fd, name = _open_parent_of(root, parts, uid=owner_uid, gid=owner_gid, create=True)
+    try:
+        try:
+            write_operator_file(parent_fd, name, blob, uid=owner_uid, gid=owner_gid, mode=0o644)
+        except OSError as e:
+            raise FsError(f"failed to write path: {rel}", "fs_write_failed") from e
+    finally:
+        os.close(parent_fd)
     return {"path": rel, "size": len(blob), "written": True}
 
 
@@ -4117,60 +4445,93 @@ UPLOAD_TMP_PREFIX = ".upload-"
 
 
 async def fs_stream_to_file(
-    target: Path,
+    root: Path,
+    rel: str,
     chunks: Any,
     *,
+    personal_root: Path | str | None = None,
     owner_uid: int | None = None,
     owner_gid: int | None = None,
 ) -> int:
-    """把 async 字节块迭代器流式落盘到 ``target``，原子落位（B2）。
+    """把 async 字节块迭代器流式落盘到 ``root/rel``，原子落位（B2）。
 
     旧路径把整个上传攒成 list + ``join``、``fs_write_bytes`` 内部再拷贝一次，
     峰值 ≈ 2× 上限（默认 500MB）。这里改为：同目录临时文件逐块写 →
     ``flush + os.fsync`` → 显式 chown/chmod（mode 0o644，与
-    :func:`fs_write_bytes` 一致）→ ``os.replace`` 原子落位。临时文件建在目标
-    同目录，保证 replace 不跨文件系统；任何一步失败（超限/断连/磁盘满/取消）
-    都在 ``finally`` 清理临时文件，原目标文件保持不变。``owner_uid/gid`` 为
-    None 时 chown 是 best-effort no-op，行为与既有写入路径一致。
+    :func:`fs_write_bytes` 一致）→ 原子落位。临时文件建在目标同目录，任何一步
+    失败（超限/断连/磁盘满/取消）都在 ``finally`` 清理临时文件，原目标文件保持不变。
 
-    ``chunks`` 是 ``async for chunk in ...`` 的字节块迭代器（如
-    ``file.read(UPLOAD_STREAM_CHUNK_BYTES)`` 按固定块分片），禁止一次读全。
-    返回写入字节数。
+    目录打开沿用 ``openat(O_NOFOLLOW)`` 逐级锚定：调用方给的 ``rel`` 先按路径规则
+    解析、验过在 ``root`` 内，再用解析后的分量逐级打开；解压/写入的任何一步都不会
+    顺着 operator 中途换上的软链写到个人根之外。
 
-    所有磁盘操作都走 ``asyncio.to_thread``：慢盘上的 write/fsync 留在事件循环
-    上会冻住节点上所有人的会话流。
+    ``chunks`` 是 ``async for chunk in ...`` 的字节块迭代器，禁止一次读全。
+    返回写入字节数。所有磁盘操作都走 ``asyncio.to_thread``：慢盘上的 write/fsync
+    留在事件循环上会冻住节点上所有人的会话流。
     """
+    target = resolve_under(root, rel, personal_root=personal_root)
+    if not rel or rel in (".", "/"):
+        raise FsError("cannot write workspace root", "fs_path_invalid")
+    if target.exists():
+        _reject_special_file(target, op="write")
+    parts = _resolved_rel_parts(root, target)
+    parent_fd = await asyncio.to_thread(
+        _open_parent_of, root, parts, uid=owner_uid, gid=owner_gid, create=True
+    )
+    name = parts[-1]
+    tmp_name = f"{UPLOAD_TMP_PREFIX}{uuid.uuid4().hex}.tmp"
+    fd = -1
 
-    def prepare() -> Any:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        # parent 目录 chown 语义与 fs_write_bytes 一致（mkdir 之后交给 operator）。
-        chown_path_to_operator(target.parent, uid=owner_uid, gid=owner_gid)
-        return temporary.open("wb")
+    def prepare() -> int:
+        return os.open(
+            tmp_name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=parent_fd,
+        )
 
-    def seal(handle: Any) -> None:
-        with handle:
-            handle.flush()
-            os.fsync(handle.fileno())
-        # 临时文件与最终文件是同一个 inode：落位前 chown/chmod 即最终文件的
-        # 属主与 mode（0o644，与 fs_write_bytes 现状一致）。
-        chown_path_to_operator(temporary, uid=owner_uid, gid=owner_gid, mode=0o644)
-        os.replace(temporary, target)
+    def write_all(data: bytes) -> None:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
 
-    def discard(handle: Any) -> None:
-        handle.close()
-        temporary.unlink(missing_ok=True)
+    def seal() -> None:
+        os.fsync(fd)
+        chown_fd_to_operator(fd, uid=owner_uid, gid=owner_gid, mode=0o644)
+        if owner_uid is None or owner_gid is None:
+            os.fchmod(fd, 0o644)
+        os.close(fd)
+        # 临时文件与最终文件同目录，rename 原子落位；目标是软链时替换的是链接本身。
+        os.rename(tmp_name, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
 
-    temporary = target.parent / f"{UPLOAD_TMP_PREFIX}{uuid.uuid4().hex}.tmp"
+    def discard() -> None:
+        nonlocal fd
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            fd = -1
+        try:
+            os.unlink(tmp_name, dir_fd=parent_fd)
+        except FileNotFoundError:
+            pass
+        try:
+            os.close(parent_fd)
+        except OSError:
+            pass
+
     total = 0
-    handle = await asyncio.to_thread(prepare)
     try:
+        fd = await asyncio.to_thread(prepare)
         async for chunk in chunks:
-            await asyncio.to_thread(handle.write, chunk)
+            await asyncio.to_thread(write_all, chunk)
             total += len(chunk)
-        await asyncio.to_thread(seal, handle)
+        await asyncio.to_thread(seal)
+        fd = -1
         return total
     finally:
-        await asyncio.to_thread(discard, handle)
+        await asyncio.to_thread(discard)
 
 
 def fs_mkdir(
@@ -4184,24 +4545,17 @@ def fs_mkdir(
     target = resolve_under(root, rel, personal_root=personal_root)
     if not rel or rel in (".",):
         raise FsError("invalid mkdir path", "fs_path_invalid")
-    target.mkdir(parents=True, exist_ok=True)
-    # Walk newly created parents under root and chown them.
+    parts = _resolved_rel_parts(root, target)
     try:
-        cur = target
-        root_r = root.resolve()
-        while True:
-            chown_path_to_operator(cur, uid=owner_uid, gid=owner_gid, mode=0o755)
-            if cur.resolve() == root_r or cur.parent == cur:
-                break
-            try:
-                cur.resolve().relative_to(root_r)
-            except ValueError:
-                break
-            if cur == root_r:
-                break
-            cur = cur.parent
-    except OSError:
-        pass
+        fd = open_operator_dir(
+            root.resolve(), parts, uid=owner_uid, gid=owner_gid, mode=0o755, create=True
+        )
+    except OSError as e:
+        raise FsError(f"cannot create directory: {rel}", "fs_path_escape") from e
+    try:
+        chown_fd_to_operator(fd, uid=owner_uid, gid=owner_gid, mode=0o755)
+    finally:
+        os.close(fd)
     return {"path": rel, "created": True}
 
 
@@ -4218,27 +4572,48 @@ def fs_rename(
     resolved_root = root.resolve()
     if source == resolved_root or target == resolved_root:
         raise FsError("cannot rename workspace root", "fs_path_invalid")
-    if not source.exists():
-        raise FsError("source path not found", "fs_not_found")
-    if target.exists():
-        raise FsError("target path already exists", "fs_target_exists")
-    if not target.parent.exists():
-        raise FsError("target parent not found", "fs_not_found")
-    if not target.parent.is_dir():
-        raise FsError("target parent is not a directory", "fs_not_dir")
-    if source.exists():
-        _reject_special_file(source, op="rename")
+    src_fd, src_name = _open_parent_of(
+        root, _resolved_rel_parts(root, source), uid=None, gid=None, create=False
+    )
     try:
-        source.rename(target)
-    except OSError as e:
-        raise FsError("failed to rename path", "fs_rename_failed") from e
-    stat = target.stat()
-    is_dir = target.is_dir()
+        try:
+            src_stat = os.stat(src_name, dir_fd=src_fd, follow_symlinks=False)
+        except FileNotFoundError as e:
+            raise FsError("source path not found", "fs_not_found") from e
+        if not (stat.S_ISREG(src_stat.st_mode) or stat.S_ISDIR(src_stat.st_mode) or stat.S_ISLNK(src_stat.st_mode)):
+            raise FsError("special files are not allowed (rename)", "fs_special_file")
+        try:
+            dst_fd, dst_name = _open_parent_of(
+                root, _resolved_rel_parts(root, target), uid=None, gid=None, create=False
+            )
+        except FsError:
+            # 目标父目录不存在 / 不是目录：保持与旧实现一致的错误码。
+            raise FsError("target parent not found", "fs_not_found")
+        try:
+            try:
+                os.stat(dst_name, dir_fd=dst_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+            else:
+                raise FsError("target path already exists", "fs_target_exists")
+            try:
+                rename_operator_entry(src_fd, src_name, dst_fd, dst_name)
+            except OSError as e:
+                raise FsError("failed to rename path", "fs_rename_failed") from e
+            try:
+                new_stat = os.stat(dst_name, dir_fd=dst_fd, follow_symlinks=False)
+            except OSError as e:
+                raise FsError("failed to rename path", "fs_rename_failed") from e
+        finally:
+            os.close(dst_fd)
+    finally:
+        os.close(src_fd)
+    is_dir = stat.S_ISDIR(new_stat.st_mode)
     return {
         "path": to_rel,
         "type": "dir" if is_dir else "file",
-        "size": 0 if is_dir else int(stat.st_size),
-        "mtime": int(stat.st_mtime),
+        "size": 0 if is_dir else int(new_stat.st_size),
+        "mtime": int(new_stat.st_mtime),
         "renamed": True,
     }
 
@@ -4252,21 +4627,26 @@ def fs_delete(
     target = resolve_under(root, rel, personal_root=personal_root)
     if target == root.resolve():
         raise FsError("cannot delete workspace root", "fs_path_invalid")
-    if not target.exists():
-        raise FsError("path not found", "fs_not_found")
-    _reject_special_file(target, op="delete")
-    # resolve_under 已解析符号链接；删链接本身只删链接，不能把指向的目录整棵删掉。
+    # 删除按调用方给的名字定位，不用解析后的目标：``rel`` 是软链时删链接本身，
+    # 不能把链接指向的真实目录整棵删掉。
     clean = PurePosixPath(rel.replace("\\", "/").strip().strip("/"))
-    entry = resolve_under(root, str(clean.parent), personal_root=personal_root) / clean.name
+    parts = tuple(p for p in clean.parts if p not in ("", "."))
+    if not parts or any(p == ".." for p in parts):
+        raise FsError("path not found", "fs_not_found")
+    parent_fd, name = _open_parent_of(root, parts, uid=None, gid=None, create=False)
     try:
-        if entry.is_symlink():
-            entry.unlink()
-        elif target.is_dir():
-            shutil.rmtree(target)
-        else:
-            target.unlink()
-    except OSError as e:
-        raise FsError("failed to delete path", "fs_delete_failed") from e
+        try:
+            st = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        except FileNotFoundError as e:
+            raise FsError("path not found", "fs_not_found") from e
+        if not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode)):
+            raise FsError("special files are not allowed (delete)", "fs_special_file")
+        try:
+            remove_operator_entry(parent_fd, name)
+        except OSError as e:
+            raise FsError("failed to delete path", "fs_delete_failed") from e
+    finally:
+        os.close(parent_fd)
     return {"path": rel, "deleted": True}
 
 

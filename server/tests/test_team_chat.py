@@ -697,6 +697,10 @@ def test_pinned_employees_per_user_and_space() -> None:
     with h.ctx.session() as s:
         s.get(tm.TeamEmployee, extra[0]).archived_at = iso()
     assert extra[0] not in {p["employee_id"] for p in api(h, "GET", base, x.alice)}
+    # 上限按列表里看得见的行算：归档一个之后还能再置顶，不会卡在「已达上限」
+    assert api(h, "POST", base, x.alice, {"employee_id": extra[4]})["employee_id"] == extra[4]
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamChatPinnedEmployee, ("tsp", x.alice["id"], extra[0])) is None
     api(h, "DELETE", f"{base}/{x.emp}", x.alice)
     assert x.emp not in {p["employee_id"] for p in api(h, "GET", base, x.alice)}
     api(h, "GET", "/v1/spaces/tsp/chat-pinned-employees", h.add_user("zed"), status=404)

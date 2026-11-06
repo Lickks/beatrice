@@ -2656,7 +2656,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
      * 把本机绝对路径文件/文件夹上传/复制进 workdir。
      * - 文件：destDir/<basename>
      * - 文件夹：递归展开，保留相对路径 destDir/<folderName>/...
-     * AWB session: multipart → Server /fs/upload；本地: copyFile。
+     * AWB session: 原始字节 → Server /fs/upload；本地: copyFile。
      */
     uploadLocal: (params: {
       uploadId: string;

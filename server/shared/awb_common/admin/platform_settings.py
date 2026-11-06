@@ -513,6 +513,7 @@ def migrate_stored_rows(*, actor: str = "migrate") -> list[str]:
 
     - ``ccmgr.session_idle_ms`` → ``sessions.idle_ms``（新键已有值以新键为准），旧键删除
     - ``models.groups`` 里旧格式 ``{分组 id: [模型 id]}`` 补成按引擎分的结构
+    - ``engine_auth.mode`` → ``engine_auth.mode.codex``（按引擎拆键前的旧值，见下）
     """
     changed: list[str] = []
     legacy_idle = _unwrap(_read(_LEGACY_CCMGR_IDLE))
@@ -525,6 +526,24 @@ def migrate_stored_rows(*, actor: str = "migrate") -> list[str]:
     if isinstance(groups, dict) and any(isinstance(v, list) for v in groups.values()):
         _write(KEY_MODEL_GROUPS, upgrade_legacy_model_groups(groups), actor=actor)
         changed.append(KEY_MODEL_GROUPS)
+    # 按引擎拆认证模式之前只有一个 ``engine_auth.mode``，Claude / Codex 共用。
+    # 升级后 Codex 读自己的新键，缺这个键就静默回落 gateway——已经启用 Codex
+    # 订阅的部署会掉到网关，没配网关则直接起不来。新键不存在时把旧值搬过去；
+    # 新键已有值说明拆键后管理员明确设过，以新键为准。
+    from awb_common.engine import engine_auth
+
+    legacy_mode = _unwrap(_read(engine_auth.SETTING_MODE_KEY))
+    if isinstance(legacy_mode, dict):
+        legacy_mode = legacy_mode.get("mode")
+    mode = str(legacy_mode or "").strip().lower()
+    if mode in engine_auth.VALID_MODES and _read(engine_auth.SETTING_CODEX_MODE_KEY) is None:
+        if _store is None:
+            raise RuntimeError("platform_settings store not configured")
+        _store.set_platform_setting(
+            engine_auth.SETTING_CODEX_MODE_KEY, {"mode": mode}, updated_by=actor
+        )
+        _cache_clear(engine_auth.SETTING_CODEX_MODE_KEY)
+        changed.append(engine_auth.SETTING_CODEX_MODE_KEY)
     return changed
 
 

@@ -2,7 +2,7 @@
  * Import a local directory tree into a new AWB workspace (content at workspace root).
  *
  * Pipeline: local walk → zip pack → single /fs/upload → server fs_extract_archive.
- * Avoids N-roundtrip per-file multipart which is painfully slow for large trees.
+ * Avoids N-roundtrip per-file uploads which are painfully slow for large trees.
  */
 
 import fs from 'node:fs/promises';

@@ -10,7 +10,7 @@
  * - JSON/错误响应走 **有界** collector(`MAX_JSON_RESPONSE_BYTES`),超限立即断开;
  * - 文件/大响应由 `fsDownload` 直接暴露网络 stream,客户端边收边消费,
  *   不再有「整段 body → new Response 内存切片」;
- * - multipart 上传走 `fsUploadStream`:head → openStream() → tail 顺序写,
+ * - 文件上传走 `fsUploadStream`:openStream() 逐块写成原始 body,元数据走 query,
  *   尊重 backpressure;401 重试时**重新 openStream**,绝不 Buffer.concat 全量拼接;
  * - 连接按 origin 复用(keep-alive agent 池),`destroyHttpAgents()` 在 app quit
  *   时销毁全部 agent,不留挂着的 socket。
@@ -441,11 +441,11 @@ export class AwbHttpClient {
   }
 
   /**
-   * Multipart binary upload → POST /fs/upload, streaming variant (E2c).
+   * 原始字节上传 → POST /fs/upload, streaming variant (E2c)。
    *
-   * 顺序写 head → openStream() 产出 → tail,每块通过 `req.write` 的
-   * backpressure(返回 false 时等 drain)送给 server;**没有**
-   * `Buffer.concat([head, mid, tail])` 全量拼接。401 时重试 = 第二次调用
+   * 文件字节就是请求体，元数据走 query（Server 先鉴权、再按块读并限量）；
+   * 每块通过 `req.write` 的 backpressure(返回 false 时等 drain)送给 server，
+   * **没有** `Buffer.concat([head, mid, tail])` 全量拼接。401 时重试 = 第二次调用
    * `openStream()` 重新取源,进度回调按字节推进(Phase 级,不逐 chunk 打扰上层)。
    *
    * `body` 为 `Uint8Array | ArrayBuffer | Blob` 时内部包成单块 source;
@@ -455,11 +455,10 @@ export class AwbHttpClient {
     workspace: string,
     path: string,
     source: AwbUploadSource,
-    filename?: string,
+    _filename?: string,
     opts?: AwbUploadStreamOptions,
   ): Promise<{ path: string; size: number; written: boolean }> {
-    const name = filename || path.split('/').pop() || 'upload.bin';
-    return this.uploadMultipart('/fs/upload', { workspace, path }, source, name, opts);
+    return this.uploadRaw('/fs/upload', { workspace, path }, source, opts);
   }
 
   /**
@@ -474,50 +473,38 @@ export class AwbHttpClient {
     overwrite: boolean,
     signal?: AbortSignal,
   ): Promise<{ path: string; size: number; written: boolean }> {
-    const fields: Record<string, string> = { path, overwrite: overwrite ? 'true' : 'false' };
-    if (workspace) fields.workspace = workspace;
-    const name = path.split('/').pop() || 'upload.bin';
-    return this.uploadMultipart('/fs/operator/put', fields, source, name, { signal });
+    return this.uploadRaw(
+      '/fs/operator/put',
+      { path, overwrite: overwrite ? 'true' : 'false', workspace: workspace ?? undefined },
+      source,
+      { signal },
+    );
   }
 
-  private uploadMultipart(
+  private uploadRaw(
     endpoint: string,
-    fields: Record<string, string>,
+    query: Record<string, string | undefined>,
     source: AwbUploadSource,
-    name: string,
     opts?: AwbUploadStreamOptions,
   ): Promise<{ path: string; size: number; written: boolean }> {
     return this.withNodeRefresh(async () => {
-      const boundary = `----awb${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
-
       const sendOnce = async (): Promise<{
         status: number;
         json: { result?: { path: string; size: number; written: boolean }; error?: string; code?: string } | null;
       }> => {
+        // 请求体就是文件原始字节：元数据走 query。Server 先鉴权、再按 Content-Length
+        // 与累计字节限流，未认证请求不会在解析 multipart 时被 spool 到节点 /tmp。
         const stream = source.openStream();
-        const head = Buffer.from(
-          [
-            ...Object.entries(fields).flatMap(([key, value]) => [
-              `--${boundary}`,
-              `Content-Disposition: form-data; name="${key}"`,
-              '',
-              value,
-            ]),
-            `--${boundary}`,
-            `Content-Disposition: form-data; name="file"; filename="${name.replace(/"/g, '')}"`,
-            'Content-Type: application/octet-stream',
-            '',
-            '',
-          ].join('\r\n'),
-          'utf8',
-        );
-        const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
-        const contentLength = head.byteLength + source.size + tail.byteLength;
+        const params = new URLSearchParams();
+        for (const [key, value] of Object.entries(query)) {
+          if (value !== undefined) params.set(key, value);
+        }
+        const url = joinUrl(this.serverUrl, endpoint) + (params.size ? `?${params.toString()}` : '');
 
-        const { req, response } = openStreamingRequest(joinUrl(this.serverUrl, endpoint), {
+        const { req, response } = openStreamingRequest(url, {
           headers: this.authHeaders({
-            'Content-Type': `multipart/form-data; boundary=${boundary}`,
-            'Content-Length': String(contentLength),
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': String(source.size),
           }),
         });
         // 请求被销毁(取消/对端断开)时,response promise 会被 'error' reject;
@@ -525,8 +512,6 @@ export class AwbHttpClient {
         // (await 处仍持有同一 promise 的引用,成功/失败都能正常取到)。
         response.catch(() => undefined);
 
-        // 请求体头两个定长块先行写出(小负载,无背压等待意义,但仍走 write)。
-        req.write(head);
         const writeChunk = (chunk: Uint8Array | string): Promise<void> =>
           new Promise<void>((resolve, reject) => {
             const ok = req.write(chunk, (err?: Error | null) => {
@@ -562,10 +547,9 @@ export class AwbHttpClient {
             await writeChunk(chunk);
           }
           if (abortErr) throw abortErr;
-          await writeChunk(tail);
           req.end();
         } catch (err) {
-          // 失败/取消:立刻断开,server 不会收到完整 multipart,也不会部分落地。
+          // 失败/取消:立刻断开;server 侧收到的字节不足 Content-Length,不会落位。
           req.destroy();
           throw err;
         } finally {
@@ -624,7 +608,7 @@ export class AwbHttpClient {
   }
 
   /**
-   * Multipart binary upload → POST /fs/upload.
+   * 原始字节上传 → POST /fs/upload。
    * 小负载(内存里已有的字节)入口;大文件走 `fsUploadStream` + `AwbUploadSource`。
    */
   async fsUpload(

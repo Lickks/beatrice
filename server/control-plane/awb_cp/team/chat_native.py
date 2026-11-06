@@ -850,13 +850,30 @@ class NativeChatService:
                 envelope["run_seq"] = copied_run_seqs[envelope["run_id"]]
                 envelope["generation"] = target.generation
                 _write_batch(self.ctx, session, target, SimpleNamespace(id=envelope["run_id"]), [envelope])
+            copied_messages: dict[str, str] = {}
             for message in session.scalars(select(tm.TeamChatMessage).where(
                     tm.TeamChatMessage.chat_id == chat.id, tm.TeamChatMessage.run_id.in_(selected_runs))
                     .order_by(tm.TeamChatMessage.created_at, tm.TeamChatMessage.id)):
-                session.add(tm.TeamChatMessage(id=new_id("tcmsg"), chat_id=target.id, role=message.role,
+                cloned_id = new_id("tcmsg")
+                copied_messages[message.id] = cloned_id
+                session.add(tm.TeamChatMessage(id=cloned_id, chat_id=target.id, role=message.role,
                     content=message.content, run_id=run_map.get(message.run_id), failure_reason=message.failure_reason,
                     elapsed_ms=message.elapsed_ms, quick_actions_json=message.quick_actions_json,
                     created_at=message.created_at))
+            # 附件跟着消息一起派生：只克隆消息行的话，派生对话里用户上传的截图 /
+            # zip 卡片会凭空消失。blob 复用（内容不可变），只换 attachment / message id。
+            if copied_messages:
+                for attachment in session.scalars(select(tm.TeamAttachment).where(
+                        tm.TeamAttachment.chat_message_id.in_(list(copied_messages)))):
+                    session.add(tm.TeamAttachment(
+                        id=new_id("tatt"), space_id=target.space_id, blob_id=attachment.blob_id,
+                        chat_message_id=copied_messages[attachment.chat_message_id],
+                        run_id=run_map.get(attachment.run_id),
+                        uploader_type=attachment.uploader_type, uploader_id=attachment.uploader_id,
+                        filename=attachment.filename, content_type=attachment.content_type,
+                        size_bytes=attachment.size_bytes, embedded=attachment.embedded,
+                        created_at=attachment.created_at,
+                    ))
             _publish_chat(session, target, "chat:session_created")
             return
         # 节点先停止并 flush；现在旧代际彻底封口，排队中的旧轮次也不能再被领取。

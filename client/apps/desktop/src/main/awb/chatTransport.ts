@@ -288,23 +288,13 @@ export async function ensureAwbServerSession(
   };
 
   const tryReuse = async (awbSessionId: string, source: string): Promise<string | null> => {
+    let sess: { id: string; workspace_name?: string; engine?: string };
     try {
-      const sess = await c.rpc<{
+      sess = await c.rpc<{
         id: string;
         workspace_name?: string;
+        engine?: string;
       }>('session_get', { session_id: awbSessionId });
-      const name = String(sess.workspace_name || '').trim();
-      if (name && name !== workspace) {
-        log.warn('AWB session workspace mismatch; creating new binding', {
-          desktopSessionId,
-          awbSessionId,
-          expectedWorkspace: workspace,
-          actualWorkspace: name,
-          source,
-        });
-        return null;
-      }
-      return remember(sess.id || awbSessionId, source);
     } catch (err) {
       const code = (err as { code?: string })?.code;
       log.warn('AWB session_get failed; will create if needed', {
@@ -316,6 +306,48 @@ export async function ensureAwbServerSession(
       });
       return null;
     }
+    const name = String(sess.workspace_name || '').trim();
+    if (name && name !== workspace) {
+      log.warn('AWB session workspace mismatch; creating new binding', {
+        desktopSessionId,
+        awbSessionId,
+        expectedWorkspace: workspace,
+        actualWorkspace: name,
+        source,
+      });
+      return null;
+    }
+    // 复用判定必须带 engine：引擎列是建行时写死的，换引擎那次同步一旦失败（网络 /
+    // CP 抖动），旧代码会继续复用这条会话，此后每一轮 token / 用量都记到旧引擎上。
+    // 这里按实际列对账，并把 resume_id 一起清掉（服务端在同一次写入里做）。
+    const actualEngine = String(sess.engine || '').trim();
+    if (actualEngine && actualEngine !== engine) {
+      log.warn('AWB session engine mismatch; syncing to target engine', {
+        desktopSessionId,
+        awbSessionId,
+        expectedEngine: engine,
+        actualEngine,
+        source,
+      });
+      try {
+        await c.rpc('session_set_engine', { session_id: awbSessionId, engine });
+        const after = await c.rpc<{ engine?: string }>('session_get', { session_id: awbSessionId });
+        const synced = String(after.engine || '').trim();
+        if (synced !== engine) {
+          throw new AwbHttpError(
+            `AWB 会话引擎仍是 ${synced || '未知'}，本次发送已中止`,
+            'session_engine_mismatch',
+          );
+        }
+      } catch (err) {
+        if (err instanceof AwbHttpError) throw err;
+        throw new AwbHttpError(
+          `同步 AWB 会话引擎失败：${err instanceof Error ? err.message : String(err)}`,
+          'session_engine_mismatch',
+        );
+      }
+    }
+    return remember(sess.id || awbSessionId, source);
   };
 
   // 内存绑定也必须重验：learn-* 应用/放弃后会删除 Server 工作区与 session。

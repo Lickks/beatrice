@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import time
+import urllib.parse
 import uuid
 import zipfile
 
@@ -60,24 +61,6 @@ def _wait_settings_applied(cp: Cp, timeout: float = 60.0) -> dict:
     return settings
 
 
-def _multipart(fields: dict, file_field: str, filename: str, content: bytes) -> tuple[bytes, str]:
-    boundary = uuid.uuid4().hex
-    parts = []
-    for key, value in fields.items():
-        parts.append(
-            f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
-        )
-    parts.append(
-        (
-            f'--{boundary}\r\nContent-Disposition: form-data; name="{file_field}"; '
-            f'filename="{filename}"\r\nContent-Type: application/octet-stream\r\n\r\n'
-        ).encode()
-    )
-    parts.append(content)
-    parts.append(f"\r\n--{boundary}--\r\n".encode())
-    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
-
-
 def _empty_zip_bytes() -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w"):
@@ -86,12 +69,16 @@ def _empty_zip_bytes() -> bytes:
 
 
 def _upload_release_asset(version: str, platform: str, content: bytes) -> "object":
-    body, ctype = _multipart({"version": version, "platform": platform}, "file", "asset.zip", content)
+    # 元数据走 query + X-Filename，body 是原始 ZIP 字节（服务端先认管理员、再按块读）。
+    query = urllib.parse.urlencode({"version": version, "platform": platform})
     return http(
         "POST",
-        f"{CP_URL}/admin/client-releases/assets",
-        data=body,
-        headers={"Content-Type": ctype},
+        f"{CP_URL}/admin/client-releases/assets?{query}",
+        data=content,
+        headers={
+            "Content-Type": "application/octet-stream",
+            "X-Filename": urllib.parse.quote("asset.zip"),
+        },
         token=ADMIN_TOKEN,
     )
 

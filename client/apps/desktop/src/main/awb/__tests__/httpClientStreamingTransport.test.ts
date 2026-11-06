@@ -255,11 +255,13 @@ describe('E2c fsUpload streams multipart via openStream', () => {
     };
   }
 
-  it('writes head, then file bytes, then tail — server receives a valid multipart body', async () => {
-    // 旧实现:Buffer.concat([head, mid, tail]) 后一次性发整包。
+  it('sends the file bytes as the raw body and metadata as query params', async () => {
     const received: Buffer[] = [];
+    const seen: { url?: string; contentType?: string; contentLength?: string } = {};
     const started = await listen((req, res) => {
-      void req;
+      seen.url = req.url;
+      seen.contentType = String(req.headers['content-type'] ?? '');
+      seen.contentLength = String(req.headers['content-length'] ?? '');
       req.on('data', (c: Buffer) => received.push(c));
       req.on('end', () => {
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -272,16 +274,14 @@ describe('E2c fsUpload streams multipart via openStream', () => {
     const out = await client.fsUploadStream('ws1', 'dir/a.bin', src, 'a.bin');
     expect(out).toEqual({ path: 'a.bin', size: 3, written: true });
 
-    const body = Buffer.concat(received).toString('utf8');
-    expect(body).toContain('name="workspace"');
-    expect(body).toContain('ws1');
-    expect(body).toContain('name="path"');
-    expect(body).toContain('dir/a.bin');
-    expect(body).toContain('filename="a.bin"');
-    expect(body).toContain('abc');
-    expect(body.endsWith('\r\n')).toBe(true);
-    // 尾部是终止 boundary,而不是又一个字段头。
-    expect(body.endsWith(`\r\n--${body.match(/----awb[0-9a-f]+/)?.[0] ?? '____'}--\r\n`)).toBe(true);
+    // 元数据在 query 上，Server 才能先鉴权再读体；body 就是原始字节。
+    const url = new URL(seen.url ?? '', 'http://127.0.0.1');
+    expect(url.pathname).toBe('/fs/upload');
+    expect(url.searchParams.get('workspace')).toBe('ws1');
+    expect(url.searchParams.get('path')).toBe('dir/a.bin');
+    expect(seen.contentType).toBe('application/octet-stream');
+    expect(seen.contentLength).toBe('3');
+    expect(Buffer.concat(received).toString('utf8')).toBe('abc');
   });
 
   it('respects backpressure: file chunks are written piecewise, not pre-concatenated', async () => {
@@ -301,9 +301,8 @@ describe('E2c fsUpload streams multipart via openStream', () => {
     const src = makeStreamSource([big, big]);
     await client.fsUploadStream('ws1', 'big.bin', src, 'big.bin');
     const total = writeSizes.reduce((a, b) => a + b, 0);
-    // 全量 = head + 512KiB 文件 + tail(multipart 封装字节)。
-    expect(total).toBeGreaterThan(512 * 1024);
-    expect(total).toBeLessThan(512 * 1024 + 1024);
+    // 全量 = 512 KiB 文件字节，不再有 multipart 封装开销。
+    expect(total).toBe(512 * 1024);
   });
 
   it('retries 401 by calling openStream twice (re-openable source contract)', async () => {

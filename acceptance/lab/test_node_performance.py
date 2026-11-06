@@ -43,17 +43,11 @@ def _upload_zip(me: Node, workspace: str, path: str, names: list[str]) -> None:
     with zipfile.ZipFile(packed, "w", compression=zipfile.ZIP_STORED) as archive:
         for name in names:
             archive.writestr(name, f"{name}\n".encode())
-    boundary = acc_name("multipart")
-    body = (
-        f'--{boundary}\r\nContent-Disposition: form-data; name="workspace"\r\n\r\n{workspace}\r\n'
-        f'--{boundary}\r\nContent-Disposition: form-data; name="path"\r\n\r\n{path}\r\n'
-        f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="acc-burst.zip"\r\n'
-        "Content-Type: application/zip\r\n\r\n"
-    ).encode() + packed.getvalue() + f"\r\n--{boundary}--\r\n".encode()
+    query = urlencode({"workspace": workspace, "path": path})
     response = me.post(
-        "/fs/upload",
-        data=body,
-        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        f"/fs/upload?{query}",
+        data=packed.getvalue(),
+        headers={"Content-Type": "application/zip"},
         timeout=15,
     )
     assert response.ok, f"上传 zip 失败: {response.status} {response.body!r:.400}"

@@ -156,12 +156,12 @@ def main() -> int:
             assert r.json()["result"]["written"] is True
             assert r.json()["result"]["size"] == len(blob)
 
-            # multipart /fs/upload
+            # /fs/upload：元数据走 query，body 是原始字节
             r = client.post(
                 "/fs/upload",
                 headers={"Authorization": f"Bearer {bob_tok}"},
-                data={"workspace": "proj", "path": "upload/hello.txt"},
-                files={"file": ("hello.txt", b"hello-upload", "text/plain")},
+                params={"workspace": "proj", "path": "upload/hello.txt"},
+                content=b"hello-upload",
             )
             assert r.status_code == 200, r.text
             assert r.json()["result"]["written"] is True
