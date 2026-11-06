@@ -201,17 +201,17 @@ describe('resolveAutoReviewDecision', () => {
     expect(called).toBe(false);
   });
 
-  it('silently blocks oversized gray actions instead of reviewing a truncated sample', async () => {
+  it('asks the user for oversized gray actions instead of reviewing a truncated sample', async () => {
     let called = false;
     await expect(resolveAutoReviewDecision(
-      request({ kind: 'exec', command: `npm run build -- ${'x'.repeat(4_100)}` }),
+      request({ kind: 'exec', command: `npm run build -- ${'x'.repeat(140_000)}` }),
       async () => {
         called = true;
         return { verdict: 'allow' };
       },
     )).resolves.toMatchObject({
-      verdict: 'block',
-      reason: expect.stringContaining('at most 4096 characters'),
+      verdict: 'ask',
+      reason: expect.stringContaining('too large for automatic review'),
     });
     expect(called).toBe(false);
   });
@@ -219,14 +219,14 @@ describe('resolveAutoReviewDecision', () => {
   it('counts exec cwd in the complete evidence size limit', async () => {
     let called = false;
     await expect(resolveAutoReviewDecision(
-      request({ kind: 'exec', command: 'pwd', cwd: `/${'x'.repeat(4_100)}` }),
+      request({ kind: 'exec', command: 'pwd', cwd: `/${'x'.repeat(140_000)}` }),
       async () => {
         called = true;
         return { verdict: 'allow' };
       },
     )).resolves.toMatchObject({
-      verdict: 'block',
-      reason: expect.stringContaining('at most 4096 characters'),
+      verdict: 'ask',
+      reason: expect.stringContaining('too large for automatic review'),
     });
     expect(called).toBe(false);
   });
@@ -330,10 +330,10 @@ describe('resolveAutoReviewDecision', () => {
       expect(noEvidence.unavailable).toBeUndefined();
 
       const oversized = await resolveAutoReviewDecision(
-        request({ kind: 'exec', command: `npm run build -- ${'x'.repeat(4_100)}` }),
+        request({ kind: 'exec', command: `npm run build -- ${'x'.repeat(140_000)}` }),
         async () => ({ verdict: 'allow' }),
       );
-      expect(oversized.verdict).toBe('block');
+      expect(oversized.verdict).toBe('ask');
       expect(oversized.unavailable).toBeUndefined();
     });
 
@@ -532,16 +532,16 @@ describe('user authorization across ordinary follow-ups', () => {
     expect(intentText(intent)).not.toContain(approval);
   });
 
-  it('rejects oversized actions before static parsing or model review', async () => {
+  it('escalates oversized actions before static parsing or model review', async () => {
     const classifier = vi.spyOn(staticReview, 'reviewAction');
     const delegate = vi.fn(async () => ({ verdict: 'allow' as const }));
     for (const action of [
-      { kind: 'exec', command: ' '.repeat(50_000) + '!' },
-      { kind: 'network', target: 'https://' + '/'.repeat(50_000) },
-      { kind: 'file-write', path: '/'.repeat(50_000) },
+      { kind: 'exec', command: ' '.repeat(140_000) + '!' },
+      { kind: 'network', target: 'https://' + '/'.repeat(140_000) },
+      { kind: 'file-write', path: '/'.repeat(140_000) },
     ] as const) {
       expect(await resolveAutoReviewDecision(request(action), delegate))
-        .toMatchObject({ verdict: 'block', reason: expect.stringContaining('4096') });
+        .toMatchObject({ verdict: 'ask', reason: expect.stringContaining('too large') });
     }
     expect(classifier).not.toHaveBeenCalled();
     expect(delegate).not.toHaveBeenCalled();
