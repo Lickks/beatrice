@@ -448,25 +448,23 @@ export function checkDraftValid(c: CheckDraft): boolean {
   return c.kind === 'manual' || (!!c.command.trim() && !!c.projectId);
 }
 
-/** 提交给服务端的检查（人工型不带命令 / 项目） */
+/**
+ * 提交给服务端的检查（人工型不带命令 / 项目）。命令检查总是带上 `metric`（没写正则就是 null）和 `protects`，
+ * 编辑已有检查时才能把指标、依赖文件清掉。
+ */
 export function checkInputOf(c: CheckDraft) {
   const timeout = c.timeout.trim();
+  if (c.kind !== 'command') return { kind: c.kind, name: c.name.trim() };
   return {
     kind: c.kind,
     name: c.name.trim(),
-    ...(c.kind === 'command' ? { command: c.command.trim(), project_id: c.projectId } : {}),
-    ...(c.kind === 'command' && timeout ? { timeout_seconds: Number(timeout) } : {}),
-    ...(c.kind === 'command' && c.metricPattern.trim() !== ''
-      ? {
-          metric: {
-            pattern: c.metricPattern.trim(),
-            comparator: c.metricComparator,
-            target: Number(c.metricTarget),
-            unit: c.metricUnit.trim(),
-          },
-        }
-      : {}),
-    ...(c.protects.length ? { protects: c.protects } : {}),
+    command: c.command.trim(),
+    project_id: c.projectId,
+    ...(timeout ? { timeout_seconds: Number(timeout) } : {}),
+    metric: c.metricPattern.trim() === ''
+      ? null
+      : { pattern: c.metricPattern.trim(), comparator: c.metricComparator, target: Number(c.metricTarget), unit: c.metricUnit.trim() },
+    protects: c.protects,
   };
 }
 

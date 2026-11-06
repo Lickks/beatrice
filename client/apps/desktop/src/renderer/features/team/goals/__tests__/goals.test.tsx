@@ -169,7 +169,9 @@ describe('goal model', () => {
   it('validates and submits checks with a metric and protects', () => {
     const base = { ...emptyCheck(), name: 'unit', command: 'pytest', projectId: 'p1', timeout: '120' };
     expect(checkDraftValid(base)).toBe(true);
-    expect(checkInputOf(base)).toEqual({ kind: 'command', name: 'unit', command: 'pytest', project_id: 'p1', timeout_seconds: 120 });
+    expect(checkInputOf(base)).toEqual({
+      kind: 'command', name: 'unit', command: 'pytest', project_id: 'p1', timeout_seconds: 120, metric: null, protects: [],
+    });
 
     const withMetric = {
       ...base, metricPattern: 'coverage: (\\d+)', metricComparator: 'gte' as const,
@@ -468,7 +470,7 @@ describe('GoalDetailPage', () => {
           summary: 'Stuck on the migration',
           tried: 'Two approaches both failed',
           options: ['Rewrite the loader', 'Drop the old table'],
-          recommendation: 'Rewrite the loader',
+          recommendation: 'Go with the rewrite, it is reversible',
           partial: 'Schema is ready',
         },
       }),
@@ -479,6 +481,8 @@ describe('GoalDetailPage', () => {
     expect(within(banner).getByText('Rewrite the loader')).toBeTruthy();
     expect(within(banner).getByText('Drop the old table')).toBeTruthy();
     expect(banner.textContent).toContain('pause.recommendation');
+    expect(within(banner).getByText('Go with the rewrite, it is reversible')).toBeTruthy();
+    expect(within(banner).getByText('Schema is ready')).toBeTruthy();
     expect(banner.textContent).toContain('pause.partial');
 
     fireEvent.change(within(banner).getByLabelText('pause.replyPlaceholder'), { target: { value: 'try B' } });

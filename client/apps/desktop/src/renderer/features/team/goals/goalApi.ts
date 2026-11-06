@@ -12,7 +12,8 @@ export interface CheckInput {
   command?: string;
   project_id?: string;
   timeout_seconds?: number;
-  metric?: GoalMetric;
+  /** null = 不读指标（编辑时用来清掉） */
+  metric?: GoalMetric | null;
   protects?: string[];
 }
 

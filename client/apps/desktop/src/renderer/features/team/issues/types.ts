@@ -1,5 +1,6 @@
 /** 任务、评论、运行的接口形状（与控制面 awb_cp/team/issues.py、comments.py、runs.py 一致）。 */
 import type { IssueUnblock } from './unblock';
+import type { GoalStatus } from '../goals/model';
 
 export type ActorType = 'member' | 'employee' | 'squad' | 'system';
 export type IssuePriority = 'urgent' | 'high' | 'medium' | 'low' | 'none';
@@ -100,7 +101,7 @@ export interface TeamIssue {
   stage: number | null;
   project_id: string | null;
   /** 所属目标（第 32 项） */
-  goal?: { id: string; title: string; status: 'planning' | 'active' | 'in_review' | 'achieved' | 'cancelled' } | null;
+  goal?: { id: string; title: string; status: GoalStatus } | null;
   position: number;
   start_date: string | null;
   due_date: string | null;
