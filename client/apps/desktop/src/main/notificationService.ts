@@ -22,6 +22,7 @@ import { markSessionNeedsAttention } from './appBadgeService';
 import { isFocusedAppContentWindow } from './windowFocusClassifier';
 import { getMobileNotifyGeneration, sendMobileSessionNotify } from './device-link';
 import { latestMessageText } from './localDb/latestMessageText';
+import { isSessionNotificationsMutedSync } from './localDb/sessionFlagRegistry';
 import { drainPersistQueue } from './messagePersistBroadcaster';
 import { createLogger } from './logger';
 import { closeSessionChibiToast, showSessionChibiToast } from './sessionChibiToast';
@@ -151,6 +152,9 @@ export function showDesktopSessionEvent(
 ): void {
   const { sessionId, title, kind } = payload;
   if (sessionId) markSessionNeedsAttention(sessionId);
+  // 「消息免打扰」任务不再走外向提醒通道（系统 toast / 灵动岛 / 手机 / 飞书）；
+  // 未读与角标已在上一行照常记账，任务内的提醒不受影响。
+  if (isSessionNotificationsMutedSync(sessionId)) return;
   const safeTitle = title?.trim() || sessionId.slice(0, 8) || getSessionNotificationUntitled();
   if (chibiNotifyMode === 'off') return;
   if (chibiNotifyMode === 'unfocused' && isBeatriceInForeground(getWindow)) return;
@@ -208,6 +212,12 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
       // channels 缺省/未传 → 默认仅桌面 (防御漏传,见 ShowSessionEventPayload 注释)。
       const wantDesktop = channels?.desktop ?? true;
       const wantFeishu = channels?.feishu === true;
+      // 「消息免打扰」任务不再走任何外向提醒通道（系统 toast / 手机 / 飞书）；
+      // 未读与角标照常记账，任务内的提醒不受影响。
+      if (isSessionNotificationsMutedSync(sessionId)) {
+        markSessionNeedsAttention(sessionId);
+        return;
+      }
 
       if (wantDesktop) {
         showDesktopSessionEvent(getWindow, { sessionId, title: safeTitle, kind });

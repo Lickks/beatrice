@@ -197,7 +197,7 @@ import {
   ProjectsSection,
   viewedPriorityHold,
 } from './sidebar/sections/ProjectsSection';
-import { advanceViewedPriorityHold } from './lib/mainListModel';
+import { advanceViewedPriorityHold, sortSessionsForMainList } from './lib/mainListModel';
 import { isAutomationGeneratedSession } from './lib/scheduledSessionGrouping';
 import { sidebarPriorityContext } from './lib/sidebarPriorityContext';
 import { toStoredSessionTitle } from './lib/sessionDisplayTitle';
@@ -1750,7 +1750,7 @@ function ExpandedView({
         waitingSessionIds: waiting,
       },
       [
-        ...visibleProjects.flatMap((project) => project.sessions),
+        ...allProjectGroups.projects.flatMap((project) => project.sessions),
         ...visibleDialogues,
         ...visibleUnclassified,
       ],
@@ -1784,10 +1784,27 @@ function ExpandedView({
     urgentSet,
     viewedSessionId,
     visibleDialogues,
-    visibleProjects,
+    allProjectGroups.projects,
     visibleUnclassified,
   ]);
   const projectPriorityContext = projectPriorityProjection.context;
+  // 只重排置顶项目的子任务；置顶项自身仍按用户的拖拽顺序排列。
+  const pinnedSortContext = filter.sortBy === 'priority' ? projectPriorityContext : undefined;
+  const sortedPinnedEntries = useMemo(
+    () => visiblePinnedEntries.map((entry) =>
+      entry.kind === 'project'
+        ? {
+            ...entry,
+            displaySessions: sortSessionsForMainList(
+              entry.displaySessions ?? entry.project.sessions,
+              filter.sortBy,
+              pinnedSortContext,
+            ),
+          }
+        : entry,
+    ),
+    [visiblePinnedEntries, filter.sortBy, pinnedSortContext],
+  );
 
   const visibleProjectsWithVendor = useMemo(() => {
     const unpinnedProjects = visibleProjects.filter(
@@ -3596,7 +3613,7 @@ function ExpandedView({
                * 在列表前，便于用户知道已有内容不是本轮权威结果。
                */}
               <PinnedSection
-                entries={visiblePinnedEntries}
+                entries={sortedPinnedEntries}
                 allKnownProjects={visibleProjectUniverse}
                 renderProject={(
                   project,

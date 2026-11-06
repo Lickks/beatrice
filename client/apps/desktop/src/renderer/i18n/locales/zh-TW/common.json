@@ -549,6 +549,7 @@
     "refreshFromSource": "從來源更新"
   },
   "settings": {
+    "newChatDefaults": { "title": "新任務預設權限" },
     "mcp": {
       "dialog": {
         "editTitle": "編輯 MCP 伺服器",
@@ -4767,6 +4768,8 @@
         "rename": "重新命名",
         "moreActions": "更多",
         "unpin": "取消置頂",
+        "muteNotifications": "訊息免打擾",
+        "unmuteNotifications": "允許訊息通知",
         "compact": "壓縮上下文",
         "exportHtmlFailed": "HTML 匯出失敗",
         "exportShare": "匯出任務…"
@@ -5069,6 +5072,7 @@
       },
       "newDialogue": "新任務",
       "pinFailed": "操作失敗",
+      "muteNotificationsFailed": "設定訊息免打擾失敗",
       "filterHeading": "篩選",
       "foldAll": {
         "expandAll": "展開所有分組",

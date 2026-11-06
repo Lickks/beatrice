@@ -272,11 +272,13 @@ export function ErrorBanner({
   const isAwbQuotaStop = isAwbQuotaError(error, errorReason);
   // 跑到一半被叫停(结构化 reason)→「继续」;否则是发送被拒 / 历史行 → 重发原文。
   const isAwbQuotaMidRunStop = errorReason === AWB_QUOTA_EXCEEDED_REASON;
+  // 余额耗尽：非 xd 来源也走供应商通用文案（不再只对网关生效）。
+  const isQuotaExhausted = isQuotaExhaustedErrorMessage(error);
   const isGatewayQuotaExhausted =
     !isAwbQuotaStop &&
     (errorSourceProviderId?.trim() || null) === 'xd' &&
     Boolean(onViewBalance) &&
-    isQuotaExhaustedErrorMessage(error);
+    isQuotaExhausted;
   const hasExplicitOpenAiProvider = normalizedProviderId === 'openai';
   const hasImplicitOpenAiProvider =
     normalizedProviderId === null &&
@@ -480,6 +482,8 @@ export function ErrorBanner({
           : 'chat.errorBanner.codexUsageLimit',
       );
     }
+  } else if (isQuotaExhausted) {
+    displayError = t('providerError.QUOTA_EXCEEDED');
   } else if (terminalRateLimitRetryProgress) {
     // daemon 已耗尽内部 retry budget 的终态 429，由 maker-core 做受限外层重投。
     // 它不是模型容量过载，也不是用户网络异常；独立文案避免误导用户切模型或查网络。
@@ -570,7 +574,8 @@ export function ErrorBanner({
     isCodexUsageLimitError ||
     Boolean(terminalRateLimitRetryProgress) ||
     isClaudeGatewayOpusPlanMismatch ||
-    isClaudeSubscriptionOpusPlanMismatch;
+    isClaudeSubscriptionOpusPlanMismatch ||
+    isQuotaExhausted;
 
   const handleSwitchToClaudeSubscription = async (): Promise<void> => {
     if (!onSwitchToClaudeSubscription || switchingClaudeSubscription) return;

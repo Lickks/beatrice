@@ -28,7 +28,11 @@ import {
   type ScreenPoint,
 } from './windowBounds.js';
 import { readWindowBehaviorSettings } from './window-behavior-settings-store.js';
-import { resolveVibrancyConfig, type WindowsBackdropMaterial } from './vibrancyConfig.js';
+import {
+  resolveVibrancyConfig,
+  resolveWindowVibrancyConfig,
+  type WindowsBackdropMaterial,
+} from './vibrancyConfig.js';
 import { installSelectionContextMenu } from './selection-context-menu.js';
 import { applyAppearanceToWindow } from './appearance-settings-ipc.js';
 import { lockWindowTitle } from './windowTitle.js';
@@ -277,7 +281,7 @@ export function isSecondaryAppWindow(win: BrowserWindow | null | undefined): boo
 export function applyVibrancyToSecondaryWindows(familyId: string, isDark: boolean): void {
   for (const win of secondaryWindows) {
     if (win.isDestroyed()) continue;
-    const config = resolveVibrancyConfig(familyId, isDark, process.platform);
+    const config = resolveWindowVibrancyConfig(win, familyId, isDark, process.platform);
     if (process.platform === 'darwin') {
       win.setVibrancy(config.vibrancy as 'under-window' | null);
     }

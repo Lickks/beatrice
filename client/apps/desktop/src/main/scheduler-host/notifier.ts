@@ -18,6 +18,7 @@ import type { Logger } from '@cindy/maker-scheduler';
 
 import { stripTrailingPathSeparators } from '../../shared/pathText';
 import { showDesktopSessionEvent } from '../notificationService';
+import { isSessionNotificationsMutedSync } from '../localDb/sessionFlagRegistry';
 import { getMobileNotifyGeneration, sendMobileSessionNotify } from '../device-link';
 import type { WecomGroupNotificationPublisher } from '../wecomGroupNotification';
 
@@ -37,7 +38,10 @@ export class DesktopNotifier implements Notifier {
     // 链路代次在任何 await 之前捕获:飞书分支的 await 期间可能发生登出/换号,
     // 发送侧按代次不一致丢弃,旧账号调度的通知不会进新账号的链路。
     const generation = getMobileNotifyGeneration();
-    if (schedule.notify.desktop && this.deps.shouldNotifyDesktop()) {
+    // 「消息免打扰」任务不再发个人提醒。wecomGroup 是共享群通知,不跟个人静音走;
+    // 手机通道在 sendMobileSessionNotify 内另有同一道门,覆盖不走这里的调用方。
+    const muted = run.sessionId ? isSessionNotificationsMutedSync(run.sessionId) : false;
+    if (schedule.notify.desktop && !muted && this.deps.shouldNotifyDesktop()) {
       try {
         this.notifyDesktop(schedule, run);
       } catch (err) {

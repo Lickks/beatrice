@@ -21,7 +21,7 @@ import {
   type WebContents,
 } from 'electron';
 import { showOpenDialog } from './openDialog';
-import { resolveVibrancyConfig } from './vibrancyConfig';
+import { resolveVibrancyConfig, resolveWindowVibrancyConfig, setWindowWallpaperCovered } from './vibrancyConfig';
 import { rememberResolvedAppTheme } from './resolved-app-theme.js';
 import { applyVibrancyToSecondaryWindows } from './secondary-windows';
 import { lockWindowTitle } from './windowTitle';
@@ -351,6 +351,8 @@ import {
 import { reapClaudeOrphansAtStartup, reapClaudeOrphansSync } from './claude-orphan-reaper';
 import { startAgentProcessPriorityWatcher } from './agent-process-priority';
 import { registerProcessMonitorIpc } from './process-monitor/ipc.js';
+import { readMainHeapSamplingFlag, startMainHeapSampling } from './process-monitor/heap-sampling.js';
+import { startMemoryLog } from './process-monitor/memory-log.js';
 import { disposeWindowsProcessScanWorkers } from './process-monitor/windowsProcessScanWorkerClient.js';
 import { initAppBadgeService, clearAllSessionAttention } from './appBadgeService';
 import { initNotificationService } from './notificationService';
@@ -3346,7 +3348,7 @@ const registerIpcHandlers = () => {
   function applyWindowVibrancy(familyId: string, isDark: boolean): void {
     const win = mainWindowRef;
     if (!win || win.isDestroyed()) return;
-    const config = resolveVibrancyConfig(familyId, isDark, process.platform);
+    const config = resolveWindowVibrancyConfig(win, familyId, isDark, process.platform);
     if (process.platform === 'darwin') {
       win.setVibrancy(config.vibrancy as 'under-window' | null);
     }
@@ -3357,9 +3359,16 @@ const registerIpcHandlers = () => {
     applyVibrancyToSecondaryWindows(familyId, isDark);
   }
 
-  ipcMain.on('theme:apply-vibrancy', (_event, payload: { familyId: string; isDark: boolean }) => {
+  ipcMain.on('theme:apply-vibrancy', (event, payload: { familyId: string; isDark: boolean; wallpaperCovered?: boolean }) => {
     // 记下渲染进程解析出的主题:之后才创建的窗口(如 Review 授权确认窗)拿不到
     // 渲染态,只能靠这份快照,否则会退回系统主题、和主窗口深浅不一致。
+    // 壁纸盖住原生材质时,由渲染进程一并告知;主进程按窗口记下再决定材质参数。
+    if (payload.wallpaperCovered !== undefined) {
+      const senderWindow = BrowserWindow.fromWebContents(event.sender);
+      if (senderWindow && !senderWindow.isDestroyed()) {
+        setWindowWallpaperCovered(senderWindow, payload.wallpaperCovered);
+      }
+    }
     rememberResolvedAppTheme(payload.isDark);
     applyWindowVibrancy(payload.familyId, payload.isDark);
   });

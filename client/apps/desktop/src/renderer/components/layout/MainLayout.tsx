@@ -1383,6 +1383,23 @@ export function MainLayout() {
     { stopImmediate: true },
   );
 
+  // Session/tool-pane declarations update Shell state during navigation. Keep
+  // unrelated updates from invalidating the entire routed conversation again.
+  const outletContext = useMemo(() => ({
+    sidebarWidth,
+    // detached 模式下"折叠态"= 子窗口是否关闭(chip / 按钮显示口径统一)
+    rightSidebarCollapsed: rsbDetached ? !rsbWindow.open : isRightSidebarCollapsed,
+    onToggleRightSidebar: handleToggleRightSidebar,
+    // B2b:面板所在侧,聊天视图据此决定展开入口落左上还是右上。
+    rightSidebarSide,
+    setRightSidebarAvailable,
+    setRightSidebarSessionId: declareRightSidebarSessionId,
+    setRightSidebarWorkdir,
+  }), [
+    sidebarWidth, rsbDetached, rsbWindow.open, isRightSidebarCollapsed, handleToggleRightSidebar,
+    rightSidebarSide, declareRightSidebarSessionId, setRightSidebarWorkdir,
+  ]);
+
   return (
     // Shell wraps its entire subtree (Sidebar + <Outlet /> inside <main>) in
     // the feature-sidebar slot provider. Any Feature Layout rendered through
@@ -1504,21 +1521,7 @@ export function MainLayout() {
                   <CredentialStoreBanner />
                   <AwbOfflineBanner />
                   <FadeSwitcher key={location.pathname.split('/')[1] || 'root'}>
-                    <Outlet
-                      context={{
-                        sidebarWidth,
-                        // detached 模式下"折叠态"= 子窗口是否关闭(chip / 按钮显示口径统一)
-                        rightSidebarCollapsed: rsbDetached
-                          ? !rsbWindow.open
-                          : isRightSidebarCollapsed,
-                        onToggleRightSidebar: handleToggleRightSidebar,
-                        // B2b:面板所在侧,聊天视图据此决定展开入口落左上还是右上。
-                        rightSidebarSide,
-                        setRightSidebarAvailable,
-                        setRightSidebarSessionId: declareRightSidebarSessionId,
-                        setRightSidebarWorkdir,
-                      }}
-                    />
+                    <Outlet context={outletContext} />
                   </FadeSwitcher>
                 </ContentHeaderSlot>
               </main>

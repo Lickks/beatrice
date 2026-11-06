@@ -35,6 +35,17 @@ export interface ModelPriceQuote {
   outputPerMtok: number;
   cacheReadPerMtok?: number;
   cacheCreatePerMtok?: number;
+  /** 1h TTL cache write price; missing → 1h writes use cacheCreatePerMtok. */
+  cacheCreate1hPerMtok?: number;
+  /** Declared fast/priority tariff. Missing fields make that request unpriceable. */
+  priority?: {
+    inputPerMtok?: number;
+    outputPerMtok?: number;
+    cacheReadPerMtok?: number;
+    cacheCreatePerMtok?: number;
+    cacheCreate1hPerMtok?: number;
+    inputTokenPriceBands?: ModelPriceQuote['inputTokenPriceBands'];
+  };
   /**
    * Context-length pricing bands. minInputTokens is inclusive and maxInputTokens
    * is exclusive; omitted prices inherit the quote's baseline field.
@@ -46,6 +57,7 @@ export interface ModelPriceQuote {
     outputPerMtok?: number;
     cacheReadPerMtok?: number;
     cacheCreatePerMtok?: number;
+    cacheCreate1hPerMtok?: number;
   }>;
   /** Gateway 声明的折扣比例；计费金额按原价 × (1 - costDiscount)。 */
   costDiscount?: number;
