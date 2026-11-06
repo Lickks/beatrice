@@ -125,7 +125,9 @@ def test_library_mcp_and_avatar_changes_are_recorded(cp: Cp, me: Node) -> None:
         must(team("PUT", f"{path}/{srv['id']}/enabled", me, {"enabled": False}), "停用")
         must(team("DELETE", f"{path}/{srv['id']}", me), "解除")
         must(team("DELETE", f"/spaces/{sid}/mcp-servers/{srv['id']}", me), "删库条目")
-        must(team("PATCH", f"/employees/{emp['id']}", me, {"avatar": "data:image/png;base64,acc"}), "换头像")
+        must(team("PATCH", f"/employees/{emp['id']}", me, {
+            "avatar": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGJQAAAABJRU5ErkJggg==",
+        }), "换头像")
         rows = revisions(me, emp)
         lib = [r for r in rows if r["field"] == "mcp_library"]
         assert [r["new"] for r in lib] == [[], [{"name": srv["name"], "enabled": False}], [{"name": srv["name"], "enabled": True}]], lib
