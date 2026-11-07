@@ -96,7 +96,7 @@ describe('composer synthetic suggestion open contract', () => {
     const deriveEnd = source.indexOf('\n}\n\nexport function ChatInput', deriveStart);
     const derive = source.slice(deriveStart, deriveEnd);
     const handlerStart = source.indexOf('const handleComposerSuggestionOpenChange = useCallback');
-    const handlerEnd = source.indexOf('const composerSuggestionFocusTarget', handlerStart);
+    const handlerEnd = source.indexOf('// ── Send / Stop wiring', handlerStart);
     const handler = source.slice(handlerStart, handlerEnd);
 
     expect(deriveStart).toBeGreaterThanOrEqual(0);
@@ -109,7 +109,7 @@ describe('composer synthetic suggestion open contract', () => {
 
   it('打开 + 时保留同一 typed @ run 的 Esc suppression', () => {
     const start = source.indexOf('const handleComposerSuggestionOpenChange = useCallback');
-    const end = source.indexOf('const composerSuggestionFocusTarget', start);
+    const end = source.indexOf('// ── Send / Stop wiring', start);
     const handler = source.slice(start, end);
 
     expect(start).toBeGreaterThanOrEqual(0);

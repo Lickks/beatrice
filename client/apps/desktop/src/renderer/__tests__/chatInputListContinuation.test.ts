@@ -9,42 +9,37 @@ const chatInputSource = readFileSync(
 
 /**
  * ChatInput 列表接续接线契约:
- * - Shift/Alt+Enter 优先处理结构化列表，再兼容旧纯文本列表;
- * - 普通 Enter 不由列表接续拦截,发送或原生换行由共享快捷键 resolver 决定;
+ * - 换行键交给 handleComposerListEnter:结构化列表优先，再兼容旧纯文本列表;
+ * - 发送键不由列表接续拦截,发送或原生换行由共享快捷键 resolver 决定;
  * - 守住 IME composition 边界。
  * 结构化与旧纯文本接续行为由各自的编辑器测试覆盖。
  */
 describe('ChatInput list continuation wiring contract', () => {
-  it('imports both structured-list commands and the legacy plain-text fallback', () => {
+  it('imports the structured-list commands and the legacy plain-text backspace fallback', () => {
     expect(chatInputSource).toContain('handleStructuredListBackspace');
-    expect(chatInputSource).toContain('handleStructuredListBreak');
+    expect(chatInputSource).toContain('handleComposerListEnter');
     expect(chatInputSource).toContain('applyListBackspace');
-    expect(chatInputSource).toContain('applyListContinuation');
   });
 
-  it('tries structured and legacy continuation on Shift/Alt+Enter', () => {
+  // #7248:换行键(Shift/Alt+Enter,以及「Enter 换行」偏好下的 Enter)统一交给
+  // handleComposerListEnter 判断,结构化列表优先、旧纯文本列表兜底,IME 与修饰键守卫在函数里。
+  it('routes newline keys through the shared list handler with the send preference', () => {
     const block = extractBetween(
       chatInputSource,
-      '// Shift/Alt+Enter — split or exit a structured item.',
+      '// Newline keys follow the send preference for both structured lists',
       '// Resolve the configurable send shortcut after structured list handling.',
     );
-    expect(block).toContain('(event.shiftKey || event.altKey) &&');
-    expect(block).toContain('!event.metaKey');
-    expect(block).toContain('!event.ctrlKey');
-    expect(block).toContain('!event.isComposing');
     expect(block).toContain(
-      'if (handleStructuredListBreak(view) || applyListContinuation(view)) {',
+      'if (handleComposerListEnter(view, event, getComposerSendShortcutPreference())) {',
     );
     expect(block).not.toContain('resolveComposerEnterIntent');
-    // 非列表行必须放行给 ComposerHardBreak 默认换行
-    expect(block).toContain('return false;');
   });
 
   it('intercepts bare Backspace for empty-item deletion, leaving modified backspace alone', () => {
     const block = extractBetween(
       chatInputSource,
       '// Backspace — structured list items exit through the schema command;',
-      '// Shift/Alt+Enter — split or exit a structured item.',
+      '// Newline keys follow the send preference for both structured lists',
     );
     expect(block).toContain("event.key === 'Backspace'");
     expect(block).toContain('!event.metaKey');
