@@ -366,7 +366,7 @@ def test_employee_ref_by_name_skips_deleted_and_prefers_unarchived() -> None:
 
 def test_saved_view_tools_follow_the_view_and_the_caller_sees_only_their_views() -> None:
     """数字员工读保存的任务视图（照 Multica #9855）：视图的筛选 / 隐藏状态 / 订阅都由服务端执行；
-    只看得见所有者自己的和共享的视图；「订阅的我」按员工所有者算。"""
+    只看得见所有者自己的和共享的视图；「我订阅的」按员工所有者算。"""
     e = Env()
     a = e.issue(title="alpha", status="in_progress")
     b = e.issue(title="beta", status="todo")

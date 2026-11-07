@@ -1449,7 +1449,7 @@ def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str 
     if str(params.get("working") or "").lower() in ("1", "true"):
         conds.append(I.id.in_(select(tm.TeamRun.issue_id).where(
             tm.TeamRun.space_id == space_id, tm.TeamRun.status == "running")))
-    if str(params.get("subscribed") or "").lower() in ("1", "true"):  # 订阅的我：退订的墓碑不算（照 inbox._active_subscribers）
+    if str(params.get("subscribed") or "").lower() in ("1", "true"):  # 我订阅的：退订的墓碑不算（照 inbox._active_subscribers）
         conds.append(I.id.in_(select(tm.TeamSubscriber.issue_id).where(
             tm.TeamSubscriber.user_id == user_id, tm.TeamSubscriber.unsubscribed_at.is_(None))))
     if read_states := set(_csv(params.get("read_state"))):

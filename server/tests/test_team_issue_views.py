@@ -242,7 +242,7 @@ def test_saved_view_shared_and_position_validated() -> None:
 
 
 def test_subscribed_filter_follows_active_subscriptions_and_drops_unsubscribed() -> None:
-    """筛选「订阅的我」：只看我当前订阅着的（退订的墓碑不算），列表接口生效（照 Multica #9877）。"""
+    """筛选「我订阅的」：只看我当前订阅着的（退订的墓碑不算），列表接口生效（照 Multica #9877）。"""
     e = Env()
     a, b = e.create(title="a"), e.create(title="b")
     e.req("POST", f"/issues/{a['id']}/subscribe", e.bob, json={})

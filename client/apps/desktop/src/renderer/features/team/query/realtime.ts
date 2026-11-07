@@ -153,7 +153,7 @@ export const REFRESH_MAP: Rule[] = [
   },
   // 对话行由 applyChatEvent 原位更新（整行 chat 或消息字段）；这里只刷新在跑队列与未读汇总
   { prefix: 'chat:', keys: (s) => inSpace(s, chatKeys.pending, chatKeys.unread) },
-  // 订阅变了：「订阅的我」筛选的结果跟着变，任务列表重取（筛选在服务端算，客户端没有本地判断）
+  // 订阅变了：「我订阅的」筛选的结果跟着变，任务列表重取（筛选在服务端算，客户端没有本地判断）
   { prefix: 'subscriber:', keys: (s) => inSpace(s, issueListKeys.all) },
   // 任务未读变了（运行结束记上、打开清掉）：置顶行的圆点、「已读状态」筛选的结果跟着变
   { prefix: 'issue_unread:', keys: (s) => inSpace(s, pinKeys.all, issueListKeys.all) },

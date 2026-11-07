@@ -1,4 +1,4 @@
-// Team · 任务视图（桌面）：D-2034 订阅的我筛选；D-239 ~ D-240、D-246 ~ D-248、D-903（每组滚到底加载更多）、D-904（负责人按常用度排）。
+// Team · 任务视图（桌面）：D-2034 我订阅的筛选；D-239 ~ D-240、D-246 ~ D-248、D-903（每组滚到底加载更多）、D-904（负责人按常用度排）。
 // 团队空间、任务经控制面对外接口准备；收尾删团队空间（视图、置顶随空间一起删）。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -362,7 +362,7 @@ test(acc.case('D-904', '新建任务的负责人选择器：常派的数字员�
   await dialog.waitFor({ state: 'detached' });
 });
 
-test(acc.case('D-2034', '任务页「筛选」里「订阅的我」：打开只剩我订阅了的任务，筛选条出现「订阅的我」chip，点 × 清掉恢复全部'), async () => {
+test(acc.case('D-2034', '任务页「筛选」里「我订阅的」：打开只剩我订阅了的任务，筛选条出现「我订阅的」chip，点 × 清掉恢复全部'), async () => {
   const space = await createSpace();
   const a = await createIssue(space, { title: accName('sub-a') });
   const b = await createIssue(space, { title: accName('sub-b') });
@@ -371,7 +371,7 @@ test(acc.case('D-2034', '任务页「筛选」里「订阅的我」：打开只�
   await page.locator(`[data-issue-id="${a.id}"]`).waitFor();
   await page.locator(`[data-issue-id="${b.id}"]`).waitFor();
   await press(page.getByRole('button', { name: '筛选', exact: true }));
-  await press(page.getByRole('button', { name: '订阅的我', exact: true }));
+  await press(page.getByRole('button', { name: '我订阅的', exact: true }));
   await page.keyboard.press('Escape');
   await page.locator(`[data-issue-id="${b.id}"]`).waitFor({ state: 'detached' });
   await page.locator(`[data-issue-id="${a.id}"]`).waitFor();
