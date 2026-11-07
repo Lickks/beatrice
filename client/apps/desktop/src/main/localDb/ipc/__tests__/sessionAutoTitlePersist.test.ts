@@ -6,7 +6,6 @@
  * 如实反映"库里现在是不是目标标题"——不能凭期望值想当然报成功(PR #510 review)。
  */
 import Database from 'better-sqlite3';
-import os from 'node:os';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -18,8 +17,6 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('electron', () => ({
-  // 导入链会静态引到 WorktreeManager → workdir-probe-host,后者在模块顶层读 app.once。
-  app: { getPath: () => os.tmpdir(), once: vi.fn() },
   ipcMain: { handle: vi.fn() },
   BrowserWindow: { getAllWindows: () => [] },
 }));
@@ -78,6 +75,9 @@ function createDb(initialTitle: string): void {
       working_dir TEXT,
       model TEXT NOT NULL DEFAULT 'claude-sonnet-4-6',
       scheduled_model_baseline TEXT,
+      awb_session_id TEXT,
+      awb_quota_resume_at INTEGER,
+      awb_quota_resume_mode TEXT,
       effort TEXT NOT NULL DEFAULT 'high',
       permission_mode TEXT NOT NULL DEFAULT 'ask',
       status TEXT NOT NULL DEFAULT 'active',
@@ -89,7 +89,6 @@ function createDb(initialTitle: string): void {
       total_cost_is_approximate INTEGER NOT NULL DEFAULT 0,
       context_tokens INTEGER NOT NULL DEFAULT 0,
       context_window INTEGER NOT NULL DEFAULT 0,
-      context_window_runtime INTEGER,
       fast_mode INTEGER NOT NULL DEFAULT 0,
       cleared_at INTEGER,
       pinned_at INTEGER,
@@ -99,7 +98,6 @@ function createDb(initialTitle: string): void {
       updated_at INTEGER NOT NULL,
       agent_kind TEXT NOT NULL DEFAULT 'cc',
       user_send_at INTEGER,
-      last_activity_at INTEGER,
       parent_session_id TEXT,
       forked_at_message_id TEXT,
       worktree_path TEXT,
@@ -110,16 +108,12 @@ function createDb(initialTitle: string): void {
       extra_dirs TEXT NOT NULL DEFAULT '[]',
       writable_dirs TEXT NOT NULL DEFAULT '[]',
       one_m INTEGER NOT NULL DEFAULT 0,
-      workspace_kind TEXT NOT NULL DEFAULT 'project',
       orca_role TEXT,
       remote_host_id TEXT,
-      agent_device_id TEXT,
-      orca_remote_lead TEXT,
       codex_history_has_product_prompt INTEGER,
       codex_plan_json TEXT,
       im_bot_context_id TEXT,
       im_user_id TEXT,
-      im_default_route TEXT,
       summary TEXT,
       provider_id TEXT,
       plan_mode_enabled INTEGER NOT NULL DEFAULT 0,
@@ -144,8 +138,8 @@ function createDb(initialTitle: string): void {
   `);
   sqlite
     .prepare(
-      `INSERT INTO sessions (id, title, working_dir, workspace_kind, created_at, updated_at)
-       VALUES (?, ?, '/proj', 'project', 1, 1)`,
+      `INSERT INTO sessions (id, title, working_dir, created_at, updated_at)
+       VALUES (?, ?, '/proj', 1, 1)`,
     )
     .run(SESSION_ID, initialTitle);
   h.sqlite = sqlite;

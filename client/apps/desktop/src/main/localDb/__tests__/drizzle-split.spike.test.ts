@@ -58,6 +58,9 @@ function findDesktopDir(): string {
 function migrationStatements(sqlText: string): string[] {
   return sqlText
     .split('--> statement-breakpoint')
+    // 少数旧迁移(0071 / 0097 / 0114)一个分段里有多条语句;生产按整段 exec 没问题,这里
+    // 走 DbClient 的单语句 exec,要再按行尾分号拆开。触发器体里也有分号,含 BEGIN 的段不拆。
+    .flatMap((chunk) => (/\bBEGIN\b/i.test(chunk) ? [chunk] : chunk.split(/;[ \t]*(?:\r?\n|$)/)))
     .map((statement) => statement.trim())
     .filter((statement) =>
       statement.split(/\r?\n/).some((line) => {
@@ -123,39 +126,18 @@ async function runMigrationStatement(target: DbClient, statement: string): Promi
 }
 
 function applyMigrationScriptSync(db: Sqlite, fileName: string): void {
-  if (fileName === '0138_talented_blacklash.sql') {
-    ensureColumnSync(db, 'session_pr_refs', 'pinned', 'integer DEFAULT false NOT NULL');
-    ensureColumnSync(db, 'session_pr_refs', 'priority', 'integer DEFAULT 0 NOT NULL');
-    ensureColumnSync(db, 'session_pr_refs', 'manually_added', 'integer DEFAULT false NOT NULL');
-    ensureColumnSync(db, 'session_pr_refs', 'removed_at', 'integer');
-    return;
-  }
-  if (fileName === '0125_magical_night_thrasher.sql') {
-    ensureColumnSync(db, 'orca_workers', 'pending_remote_report', 'text');
-    ensureColumnSync(db, 'orca_workers', 'remote_stop_confirmed_at', 'integer');
-    db.exec('CREATE TABLE IF NOT EXISTS orca_remote_opens (remote_session_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, created_at INTEGER NOT NULL)');
-    return;
-  }
-  if (fileName === '0124_funny_glorian.sql') {
-    ensureColumnSync(db, 'orca_workers', 'execution_device_id', 'text');
-    ensureColumnSync(db, 'orca_workers', 'remote_session_id', 'text');
-    ensureColumnSync(db, 'orca_workers', 'last_bridged_message_id', 'text');
-    ensureColumnSync(db, 'orca_workers', 'remote_released_at', 'integer');
-    ensureColumnSync(db, 'sessions', 'orca_remote_lead', 'text');
-    return;
-  }
-  if (fileName === '0097_fresh_stryfe.sql') {
+  if (fileName === '0102_add_session_list_preview_cache.sql') {
     ensureColumnSync(db, 'sessions', 'list_preview', 'text');
     ensureColumnSync(db, 'sessions', 'list_preview_role', 'text');
     ensureColumnSync(db, 'sessions', 'list_message_count', 'integer');
     return;
   }
-  if (fileName === '0099_boring_champions.sql') {
-    ensureColumnSync(db, 'sessions', 'writable_dirs', "text DEFAULT '[]' NOT NULL");
+  if (fileName === '0105_schedule_model_harness.sql') {
+    ensureColumnSync(db, 'schedules', 'model_agent_kind', 'text');
     return;
   }
-  if (fileName === '0091_amazing_blur.sql') {
-    ensureColumnSync(db, 'sessions', 'codex_plan_json', 'text');
+  if (fileName === '0104_writable_dirs.sql') {
+    ensureColumnSync(db, 'sessions', 'writable_dirs', "text DEFAULT '[]' NOT NULL");
     return;
   }
   if (fileName === '0038_add_session_remote_host_id.sql') {
@@ -240,39 +222,18 @@ function applyMigrationScriptSync(db: Sqlite, fileName: string): void {
 }
 
 async function applyMigrationScript(target: DbClient, fileName: string): Promise<void> {
-  if (fileName === '0138_talented_blacklash.sql') {
-    await ensureColumn(target, 'session_pr_refs', 'pinned', 'integer DEFAULT false NOT NULL');
-    await ensureColumn(target, 'session_pr_refs', 'priority', 'integer DEFAULT 0 NOT NULL');
-    await ensureColumn(target, 'session_pr_refs', 'manually_added', 'integer DEFAULT false NOT NULL');
-    await ensureColumn(target, 'session_pr_refs', 'removed_at', 'integer');
-    return;
-  }
-  if (fileName === '0125_magical_night_thrasher.sql') {
-    await ensureColumn(target, 'orca_workers', 'pending_remote_report', 'text');
-    await ensureColumn(target, 'orca_workers', 'remote_stop_confirmed_at', 'integer');
-    await target.exec('CREATE TABLE IF NOT EXISTS orca_remote_opens (remote_session_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, created_at INTEGER NOT NULL)');
-    return;
-  }
-  if (fileName === '0124_funny_glorian.sql') {
-    await ensureColumn(target, 'orca_workers', 'execution_device_id', 'text');
-    await ensureColumn(target, 'orca_workers', 'remote_session_id', 'text');
-    await ensureColumn(target, 'orca_workers', 'last_bridged_message_id', 'text');
-    await ensureColumn(target, 'orca_workers', 'remote_released_at', 'integer');
-    await ensureColumn(target, 'sessions', 'orca_remote_lead', 'text');
-    return;
-  }
-  if (fileName === '0097_fresh_stryfe.sql') {
+  if (fileName === '0102_add_session_list_preview_cache.sql') {
     await ensureColumn(target, 'sessions', 'list_preview', 'text');
     await ensureColumn(target, 'sessions', 'list_preview_role', 'text');
     await ensureColumn(target, 'sessions', 'list_message_count', 'integer');
     return;
   }
-  if (fileName === '0099_boring_champions.sql') {
-    await ensureColumn(target, 'sessions', 'writable_dirs', "text DEFAULT '[]' NOT NULL");
+  if (fileName === '0105_schedule_model_harness.sql') {
+    await ensureColumn(target, 'schedules', 'model_agent_kind', 'text');
     return;
   }
-  if (fileName === '0091_amazing_blur.sql') {
-    await ensureColumn(target, 'sessions', 'codex_plan_json', 'text');
+  if (fileName === '0104_writable_dirs.sql') {
+    await ensureColumn(target, 'sessions', 'writable_dirs', "text DEFAULT '[]' NOT NULL");
     return;
   }
   if (fileName === '0038_add_session_remote_host_id.sql') {
