@@ -13,6 +13,8 @@ if [ -z "${ACC_DEPLOY_COPY:-}" ]; then
   ACC_DEPLOY_COPY="$tmp" exec sh "$tmp" "$@"
 fi
 trap 'rm -f "$ACC_DEPLOY_COPY"' EXIT
+# 用例要的凭据（LDAP 绑定密码这类）放测试机的 ~/.config/beatrice-acc.env（600），不进仓库
+if [ -f "$HOME/.config/beatrice-acc.env" ]; then set -a; . "$HOME/.config/beatrice-acc.env"; set +a; fi
 
 locks="$HOME/.beatrice-locks"
 mkdir -p "$locks"
