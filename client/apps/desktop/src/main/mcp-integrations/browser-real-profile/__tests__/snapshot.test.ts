@@ -17,6 +17,7 @@ import {
   realProfileDestDir,
   realProfileProfileDir,
   rememberCopiedLoginsCdpPort,
+  removeCopiedBrowserTokens,
   rewriteLocalStateForManagedDefault,
   snapshotRealProfile,
 } from '../snapshot.js';
@@ -90,6 +91,28 @@ function seedSource(root: string, lastUsed = 'Profile 6'): InstalledChromium {
     userDataDir,
   };
 }
+
+describe('removeCopiedBrowserTokens', () => {
+  it('clears Chrome OAuth tokens from the copied Web Data and keeps other tables', () => {
+    const file = path.join(makeTempDir(), 'Web Data');
+    writeSqlite(file, 'autofill', 'kept');
+    const db = new DatabaseSync(file);
+    db.exec("CREATE TABLE token_service (service TEXT, encrypted_token BLOB); INSERT INTO token_service VALUES ('AccountId-x', x'00');");
+    db.close();
+    removeCopiedBrowserTokens(file);
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare('SELECT COUNT(*) AS n FROM token_service').get()).toEqual({ n: 0 });
+    check.close();
+    expect(readSqlite(file, 'autofill')).toBe('kept');
+  });
+
+  it('leaves a Web Data without the token table untouched', () => {
+    const file = path.join(makeTempDir(), 'Web Data');
+    writeSqlite(file, 'autofill', 'kept');
+    expect(() => removeCopiedBrowserTokens(file)).not.toThrow();
+    expect(readSqlite(file, 'autofill')).toBe('kept');
+  });
+});
 
 describe('lastUsedProfileName', () => {
   it('reads profile.last_used and falls back to Default', () => {

@@ -339,6 +339,23 @@ async function copyAuthFile(src: string, dest: string, isSqlite: boolean): Promi
   await fs.promises.copyFile(src, dest);
 }
 
+/**
+ * Chrome 把账号 OAuth 刷新令牌存在 Web Data 的 token_service 表。副本里留着它,
+ * 托管浏览器启动时会因身份对不上而撤销令牌,日常浏览器的同一个令牌也跟着在服务端失效。
+ * 网站 cookie 在 Cookies 库里,与这张表无关。
+ */
+export function removeCopiedBrowserTokens(webDataPath: string): void {
+  const db = new DatabaseSync(webDataPath);
+  try {
+    const table = db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'token_service'")
+      .get();
+    if (table) db.exec('DELETE FROM token_service');
+  } finally {
+    db.close();
+  }
+}
+
 function parseJsonObject(raw: string | null): Record<string, unknown> | null {
   if (raw === null) return null;
   try {

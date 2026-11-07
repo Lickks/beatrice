@@ -50,12 +50,6 @@ describe('managed browser runtime config', () => {
     },
   );
 
-  it.each([false, true])('allows private-network browsing with useRealProfile=%s', (useRealProfile) => {
-    expect(buildManagedConfig({ useRealProfile }).browser?.ssrfPolicy).toEqual({
-      dangerouslyAllowPrivateNetwork: true,
-    });
-  });
-
   it('allows only proxy fake-IP ranges without disabling private-network protection', () => {
     expect(buildManagedConfig().browser?.ssrfPolicy).toEqual({
       allowRfc2544BenchmarkRange: true,
