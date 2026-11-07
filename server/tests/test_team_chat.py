@@ -5,6 +5,10 @@ from __future__ import annotations
 import time
 from types import SimpleNamespace
 
+import pytest
+from sqlalchemy import event
+
+from awb_cp import models as cm
 from awb_cp.team import models as tm
 from awb_cp.team.chat import fallback_title, plain_mentions
 from awb_cp.team.titles import build_regenerate_title_prompt, normalize_auto_title, validate_title_output
@@ -77,6 +81,113 @@ def tool_output(h, run_id):
 
 def events(h, user_id=None, type_=None):
     return [(e["user_id"], e["space_id"], e["payload"]) for e in h.delivered if not type_ or e["type"] == type_]
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+@pytest.mark.parametrize("actor_name", ["alice", "bob", "carol"])
+def test_chat_list_identity_queries_are_bounded(engine: str, actor_name: str) -> None:
+    """W-1112：同一请求的权限查询不随对话数或员工数逐行增长；两引擎、所有者/成员/管理员同路。"""
+    h = TeamHarness()
+    try:
+        x = setup(h)
+        actor = getattr(x, actor_name)
+        employee_ids = [x.emp]
+        with h.ctx.session() as s:
+            s.get(tm.TeamEmployee, x.emp).engine = engine
+            for i in range(29):
+                user = h.store.create_user(username=f"emp-list-{i}", password="x", kind="ai")
+                employee_ids.append(user["id"])
+                owner = (x.alice, x.bob, x.carol)[i % 3]
+                s.add(tm.TeamEmployee(user_id=user["id"], space_id="tsp", owner_id=owner["id"],
+                                      name=f"List {i}", engine=engine, model="m", access="space",
+                                      created_at=iso(), updated_at=iso()))
+
+        def seed(start: int, count: int) -> None:
+            with h.ctx.session() as s:
+                for i in range(start, start + count):
+                    s.add(tm.TeamChat(id=f"list-{i}", space_id="tsp", employee_id=employee_ids[i % len(employee_ids)],
+                                      user_id=actor["id"], title=f"Chat {i}", created_at=iso(), updated_at=iso()))
+
+        def measured_list() -> tuple[list[dict], list[str]]:
+            statements = []
+
+            def record(_conn, _cursor, statement, *_args):
+                if statement.lstrip().upper().startswith("SELECT"):
+                    statements.append(statement)
+
+            event.listen(h.store.engine, "before_cursor_execute", record)
+            try:
+                rows = api(h, "GET", "/v1/spaces/tsp/chats?status=active", actor)
+            finally:
+                event.remove(h.store.engine, "before_cursor_execute", record)
+            return rows, statements
+
+        seed(0, 6)
+        small, small_sql = measured_list()
+        seed(6, 294)
+        large, large_sql = measured_list()
+        assert len(small) == 6 and len(large) == 300
+        assert len({row["id"] for row in large}) == 300
+        assert all(row["can_invoke"] for row in large)
+        # 包含 HTTP 鉴权的查询；不能靠同一 Session 造数据留下的 identity map 蒙混过关。
+        assert len(large_sql) == len(small_sql), (len(small_sql), len(large_sql))
+        assert len(large_sql) <= 12, large_sql
+        for table in ("team_members", "users"):
+            assert sum(f"FROM {table}" in sql for sql in large_sql) <= 3, large_sql
+    finally:
+        h.close()
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_chat_list_access_changes_are_not_cached_across_requests(engine: str) -> None:
+    """W-1112：复用请求内身份数据不改变可见/可调用规则，也不跨请求保留旧权限。"""
+    h = TeamHarness()
+    try:
+        x = setup(h)
+        with h.ctx.session() as s:
+            s.get(tm.TeamEmployee, x.emp).engine = engine
+        mine = new_chat(h, x)
+        members = {name: new_chat(h, x, getattr(x, name)) for name in ("bob", "carol")}
+
+        def view(name: str) -> list[dict]:
+            return api(h, "GET", "/v1/spaces/tsp/chats?status=all", getattr(x, name))
+
+        assert all(view(name)[0]["can_invoke"] for name in ("alice", "bob", "carol"))
+        with h.ctx.session() as s:
+            employee = s.get(tm.TeamEmployee, x.emp)
+            employee.access = "private"
+        assert view("bob") == []
+        assert view("carol")[0]["id"] == members["carol"]["id"]
+        assert view("carol")[0]["can_invoke"] is False  # 管理员能看员工，不绕过 private 调用门禁
+        with h.ctx.session() as s:
+            s.get(tm.TeamMember, ("tsp", x.carol["id"])).role = "member"
+        assert view("carol") == []
+        with h.ctx.session() as s:
+            s.get(tm.TeamMember, ("tsp", x.carol["id"])).role = "admin"
+        assert view("carol")[0]["can_invoke"] is False
+        assert view("alice")[0]["id"] == mine["id"]
+        assert view("alice")[0]["can_invoke"] is True
+        with h.ctx.session() as s:
+            employee = s.get(tm.TeamEmployee, x.emp)
+            employee.access = "members"
+            employee.access_members_json = [x.bob["id"]]
+        assert view("bob")[0]["id"] == members["bob"]["id"]
+        assert view("bob")[0]["can_invoke"] is True
+        assert view("carol")[0]["can_invoke"] is False
+        with h.ctx.session() as s:
+            s.get(cm.User, x.alice["id"]).active = False
+        assert view("bob")[0]["can_invoke"] is False
+        with h.ctx.session() as s:
+            s.get(cm.User, x.alice["id"]).active = True
+            s.get(tm.TeamEmployee, x.emp).archived_at = iso()
+        assert view("bob")[0]["employee_archived"] is True
+        assert view("bob")[0]["can_invoke"] is False
+        with h.ctx.session() as s:
+            s.get(tm.TeamEmployee, x.emp).archived_at = None
+            s.delete(s.get(tm.TeamMember, ("tsp", x.bob["id"])))
+        assert api(h, "GET", "/v1/spaces/tsp/chats", x.bob, status=404)["code"] == "team_space_not_found"
+    finally:
+        h.close()
 
 
 def test_chat_is_private_to_creator_even_for_admins() -> None:

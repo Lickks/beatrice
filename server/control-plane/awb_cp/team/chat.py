@@ -48,7 +48,7 @@ from typing import Any
 from awb_cp import models as cm
 
 from fastapi import APIRouter, Body, Depends, Query
-from sqlalchemy import and_, case, event, func, or_, select
+from sqlalchemy import and_, case, event, func, or_, select, tuple_
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
@@ -310,11 +310,21 @@ def _employee_map(session: Session, chats: list[tm.TeamChat]) -> dict[str, tm.Te
         select(tm.TeamEmployee).where(tm.TeamEmployee.user_id.in_(employee_ids)))}
 
 
-def _warm_employee_owners(session: Session, employees: list[tm.TeamEmployee]) -> None:
-    """一次把归属人查进会话缓存：``can_invoke_employee`` 里逐个 ``session.get(User)`` 就不再各发一条 SQL。"""
+def _employee_owners(session: Session, employees: list[tm.TeamEmployee]) -> list[cm.User]:
+    """调用方须保留返回值：SQLAlchemy 的 identity map 对干净对象只持弱引用。"""
     owner_ids = {employee.owner_id for employee in employees if employee.owner_id}
-    if owner_ids:
-        list(session.scalars(select(cm.User).where(cm.User.id.in_(owner_ids))))
+    return list(session.scalars(select(cm.User).where(cm.User.id.in_(owner_ids)))) if owner_ids else []
+
+
+def _chat_members(session: Session, chats: list[tm.TeamChat],
+                  employees: dict[str, tm.TeamEmployee]) -> list[tm.TeamMember]:
+    """只批量读本页权限判断会用的成员；强引用仅活在调用方的本次请求内。"""
+    keys = {(employee.space_id, chat.user_id) for chat in chats
+            if (employee := employees.get(chat.employee_id)) is not None}
+    if not keys:
+        return []
+    return list(session.scalars(select(tm.TeamMember).where(
+        tuple_(tm.TeamMember.space_id, tm.TeamMember.user_id).in_(keys))))
 
 
 def chat_views(session: Session, chats: list[tm.TeamChat],
@@ -324,7 +334,16 @@ def chat_views(session: Session, chats: list[tm.TeamChat],
         return []
     if employees is None:
         employees = _employee_map(session, chats)
-    _warm_employee_owners(session, list(employees.values()))
+    # 两份强引用必须覆盖整个组装过程，否则后续 session.get 会重新逐行发 SQL。
+    owners = _employee_owners(session, list(employees.values()))
+    members = _chat_members(session, chats, employees)
+    invokable: dict[tuple[str, str], bool] = {}
+    for chat in chats:
+        key = (chat.employee_id, chat.user_id)
+        if key not in invokable:
+            employee = employees.get(chat.employee_id)
+            invokable[key] = bool(employee) and can_invoke_employee(
+                session, employee, actor_type=ACTOR_MEMBER, actor_id=chat.user_id)
     M = tm.TeamChatMessage
     chat_ids = [chat.id for chat in chats]
     bounds = session.execute(
@@ -362,8 +381,7 @@ def chat_views(session: Session, chats: list[tm.TeamChat],
             "employee_id": chat.employee_id,
             "employee_name": employee.name if employee else "",
             "employee_archived": bool(employee is None or employee.archived_at),
-            "can_invoke": bool(employee) and can_invoke_employee(session, employee, actor_type=ACTOR_MEMBER,
-                                                                 actor_id=chat.user_id),
+            "can_invoke": invokable[(chat.employee_id, chat.user_id)],
             "user_id": chat.user_id,
             "title": chat.title,
             "project_id": chat.project_id,
@@ -1026,9 +1044,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 q = q.where(tm.TeamChat.status == "active")
             chats = list(session.scalars(q.order_by(tm.TeamChat.updated_at.desc())))
             employees = _employee_map(session, chats)
-            visible = [chat for chat in chats
-                       if (employee := employees.get(chat.employee_id)) is not None
-                       and can_view_employee(session, employee, user["id"])]
+            members = _chat_members(session, chats, employees)
+            visible_employees = {employee_id for employee_id, employee in employees.items()
+                                 if can_view_employee(session, employee, user["id"])}
+            visible = [chat for chat in chats if chat.employee_id in visible_employees]
             return ok(chat_views(session, visible, employees=employees))
 
     @router.get("/v1/spaces/{space_id}/chats/pending")

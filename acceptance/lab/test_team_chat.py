@@ -1,4 +1,4 @@
-"""Team · 对话：W-58 ~ W-60、W-401、W-402、W-601、W-720、W-731、W-886、W-887、W-1032。只经控制面 /team/v1 对外接口；W-60、W-401 等数字员工在节点上真跑完（[双]）。"""
+"""Team · 对话：W-58 ~ W-60、W-401、W-402、W-601、W-720、W-731、W-886、W-887、W-1032、W-1112。只经控制面 /team/v1 对外接口；W-60、W-401 等数字员工在节点上真跑完（[双]）。"""
 
 from __future__ import annotations
 
@@ -73,6 +73,82 @@ def test_chat_is_private_and_manageable(cp: Cp, me: Node, tmp_account) -> None:
         r = team("POST", f"/spaces/{sid}/chats", other, {"employee_id": private["id"]})
         assert r.status == 403 and r.body.get("code") == "invocation_not_allowed", f"{r.status} {r.body!r:.300}"
         assert must(team("GET", f"/spaces/{sid}/chats?status=all", other), "临时号列对话") == []
+
+
+@pytest.mark.case("W-1112")
+def test_full_chat_lists_keep_identity_and_refresh_employee_permissions(cp: Cp, me: Node, tmp_account) -> None:
+    """只建对话、不发消息；覆盖同一空间的两引擎，不涉及 AWB / SSH 项目执行。
+
+    HTTP 只能守住完整列表和权限行为；身份 SQL 不随对话数增长由 server/tests/test_team_chat.py 计数验证。
+    """
+    owner_acct, member_acct = tmp_account(), tmp_account()
+    employee_owner, member = owner_acct.login(), member_acct.login()
+    my_id = me.login["user"]["id"]
+    with space_with_employees(cp, me) as (sid, made):  # finally 删空间（含对话）及员工账号
+        add_member(me, sid, owner_acct.user_id)
+        add_member(me, sid, member_acct.user_id)
+        employees = [new_employee(employee_owner, sid, made, engine=engine, access="space") for engine in ENGINES]
+        expected: dict[str, dict[str, dict[str, Any]]] = {my_id: {}, member_acct.user_id: {}}
+        for emp in employees:
+            assert emp["owner_id"] == owner_acct.user_id
+            for actor, user_id, count in ((me, my_id, 20), (member, member_acct.user_id, 4)):
+                for index in range(count):
+                    title = acc_name(f"chat-{emp['engine']}-{index}")
+                    chat = new_chat(actor, sid, emp, title=title)
+                    status = "archived" if index % 4 == 0 else "active"
+                    if status == "archived":
+                        must(team("PATCH", f"/chats/{chat['id']}/archive", actor, {"archived": True}), "归档对话")
+                    expected[user_id][chat["id"]] = {
+                        "id": chat["id"], "space_id": sid, "employee_id": emp["id"], "employee_name": emp["name"],
+                        "employee_archived": False, "user_id": user_id, "title": title, "status": status,
+                        "project_id": None,
+                    }
+
+        def check_lists(actor: Node, user_id: str, permissions: dict[str, bool]) -> None:
+            # 每次调用各列表只 GET 一次：不轮询、不重试，改权限后的下一 GET 必须就是新结果。
+            for suffix, status in (("", "active"), ("?status=archived", "archived"), ("?status=all", None)):
+                rows = must(team("GET", f"/spaces/{sid}/chats{suffix}", actor), f"列对话 {suffix or '默认'}")
+                want = {cid: row for cid, row in expected[user_id].items()
+                        if row["employee_id"] in permissions and (status is None or row["status"] == status)}
+                ids = [row["id"] for row in rows]
+                assert len(ids) == len(set(ids)), f"{suffix}: 对话重复: {ids}"
+                assert set(ids) == set(want), f"{suffix}: 对话遗漏或越权，多 {set(ids) - set(want)}，少 {set(want) - set(ids)}"
+                for row in rows:
+                    assert {key: row[key] for key in want[row["id"]]} == want[row["id"]], row
+                    assert row["can_invoke"] is permissions[row["employee_id"]], row
+
+        allowed = {emp["id"]: True for emp in employees}
+        member_visible = dict(allowed)
+        check_lists(me, my_id, allowed)
+        check_lists(member, member_acct.user_id, member_visible)
+        # 员工所有者也不能看到这两个调用者的私聊。
+        for suffix in ("", "?status=archived", "?status=all"):
+            assert must(team("GET", f"/spaces/{sid}/chats{suffix}", employee_owner), "员工所有者列对话") == []
+
+        for emp in employees:
+            eid = emp["id"]
+            url = f"/employees/{eid}"
+            # 空间 owner 仍可见，但不在指定名单就不能调用；普通成员在名单内照常可见、可调用。
+            must(team("PATCH", url, employee_owner,
+                      {"access": "members", "access_members": [member_acct.user_id]}), "改为指定临时成员")
+            allowed[eid] = False
+            check_lists(me, my_id, allowed)
+            check_lists(member, member_acct.user_id, member_visible)
+
+            must(team("PATCH", url, employee_owner, {"access": "private"}), "改为仅员工所有者")
+            member_visible.pop(eid)
+            check_lists(member, member_acct.user_id, member_visible)
+            check_lists(me, my_id, allowed)
+
+            must(team("PATCH", url, employee_owner,
+                      {"access": "members", "access_members": [my_id, member_acct.user_id]}), "指定两名调用者")
+            allowed[eid] = member_visible[eid] = True
+            check_lists(me, my_id, allowed)
+            check_lists(member, member_acct.user_id, member_visible)
+
+            must(team("PATCH", url, employee_owner, {"access": "space"}), "恢复整个团队空间")
+            check_lists(me, my_id, allowed)
+            check_lists(member, member_acct.user_id, member_visible)
 
 
 @pytest.mark.case("W-59")
