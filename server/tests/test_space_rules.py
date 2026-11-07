@@ -135,8 +135,11 @@ def test_restart_fails_running_orders(env) -> None:
 
 def test_list_routes_to_account_or_node(env) -> None:
     env.cleanup.list({"user_id": "alice", "path": "home"})
-    env.cleanup.list({"node_id": "n2", "path": ""})
-    assert env.calls == [("n1", "space_list", {"user_id": "u1", "path": "home"}), ("n2", "space_list", {"scope": "node", "path": ""})]
+    env.cleanup.list({"node_id": "n2", "path": "", "refresh": True})
+    assert env.calls == [
+        ("n1", "space_list", {"user_id": "u1", "path": "home", "refresh": False}),
+        ("n2", "space_list", {"scope": "node", "path": "", "refresh": True}),
+    ]
     assert _code(lambda: env.cleanup.list({"user_id": "u1", "path": "a/../b"})) == "space_path_invalid"
 
 

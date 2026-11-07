@@ -141,10 +141,11 @@ class SpaceCleanup:
         if params.get("node_id"):
             node_id = str(params["node_id"])
             self._audit("browse", ip, node=node_id, path=rel or "/")
-            return self.node_call(node_id, "space_list", {"scope": "node", "path": rel}, timeout=LIST_TIMEOUT)
+            body = {"scope": "node", "path": rel, "refresh": bool(params.get("refresh"))}
+            return self.node_call(node_id, "space_list", body, timeout=LIST_TIMEOUT)
         user = self._user(params.get("user_id"))
         self._audit("browse", ip, user=user["username"], path=rel or "/")
-        return self._call(user, "space_list", {"path": rel}, LIST_TIMEOUT)
+        return self._call(user, "space_list", {"path": rel, "refresh": bool(params.get("refresh"))}, LIST_TIMEOUT)
 
     # -- 回收站 -------------------------------------------------------------
 

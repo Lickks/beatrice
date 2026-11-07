@@ -134,9 +134,10 @@ class SpaceOps:
     def list(self, params: dict[str, Any]) -> dict[str, Any]:
         rel = self._rel(params.get("path"))
         try:
+            refresh = bool(params.get("refresh"))
             if params.get("scope") == "node":
-                return space.list_dir(Path(self.node_ops.settings.data_dir), rel, readonly=True)
-            return space.list_dir(Path(self._operator(params).personal_root), rel)
+                return space.list_dir(Path(self.node_ops.settings.data_dir), rel, readonly=True, refresh=refresh)
+            return space.list_dir(Path(self._operator(params).personal_root), rel, refresh=refresh)
         except space.SpaceError as error:
             raise NodeOpsError(str(error), error.code) from error
 
@@ -164,12 +165,12 @@ class SpaceOps:
         candidates: list[space.Unit] = []
         if params.get("paths") is not None:
             for raw in params.get("paths") or []:
-                rel = self._rel(raw)
-                checked = self._check_path(root, rel)
-                if isinstance(checked, str):
-                    skipped.append({"path": rel, "reason": checked})
-                else:
-                    candidates.append(checked)
+                for rel in space.expand_path(root, self._rel(raw)):
+                    checked = self._check_path(root, rel)
+                    if isinstance(checked, str):
+                        skipped.append({"path": rel, "reason": checked})
+                    else:
+                        candidates.append(checked)
         else:
             # 执行时按同一套规则重新判一次：预览之后被改过、已不符合条件的不会在这里
             scans = space.scan_items(root, self._items(params.get("items")), now=self.now())
@@ -215,7 +216,7 @@ class SpaceOps:
         if not os.path.lexists(target):
             return "space_path_missing"
         stats = space.tree_stats(target)
-        if stats.has_protected:
+        if stats.has_protected and space._under(rel, "home"):  # noqa: SLF001
             return "space_path_protected"
         return space.Unit(rel, stats.bytes)
 

@@ -1,13 +1,23 @@
 // 空间清理几处页面共用的文案和小工具。
-import { spaceApi, type SpaceCatalogItem, type SpaceEntryTag, type SpaceItemParams, type SpaceOrder } from "../../api";
+import { spaceApi, type SpaceCatalogItem, type SpaceEntryTag, type SpaceItemParams, type SpaceOrder, type SpaceProtectReason } from "../../api";
 
 export const TAG_LABEL: Record<SpaceEntryTag, string> = {
   protected: "受保护",
+  workspace: "工作区",
   tmp: "临时文件",
   cache: "下载缓存",
   regenerable: "可重新生成",
   user: "用户文件",
   readonly: "只读",
+};
+
+/** 受保护条目的标签文字和鼠标悬停说明 */
+export const REASON_LABEL: Record<Exclude<SpaceProtectReason, "root">, [string, string]> = {
+  session: ["会话记录", "会话记录和回退要用的文件，不能删"],
+  trash: ["回收站", "回收站在下面的「回收站」里放回或清空"],
+  credential: ["凭证", "SSH 密钥、Git / GitHub 登录这类凭证，不能删"],
+  agent_config: ["账号配置", "账号的 Claude / Codex / Agents 配置，不能删"],
+  contains: ["含受保护内容", "里面有不能删的东西，展开后逐项勾选"],
 };
 
 export const SKIP_REASON: Record<string, string> = {

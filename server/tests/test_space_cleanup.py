@@ -70,18 +70,23 @@ def env(tmp_path: Path):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("rel", [
-    "", "home", "workspaces", "workspaces/demo", "state", "state/x",
-    "home/.xdt-server", "home/.xdt-server/v1/claude-home/projects/p/s.jsonl",
-    "home/.xdt-server/v1/codex-home/sessions", "home/.beatrice-trash", "home/.ssh/id_rsa",
-    "home/.config", "home/.config/gh/hosts.yml", "workspaces/demo/.claude", "workspaces/demo/sub/.agents/x",
-    "home/.codex",
+@pytest.mark.parametrize(("rel", "reason"), [
+    ("", "root"), ("home", "root"), ("workspaces", "root"),
+    ("state", "session"), ("state/x", "session"), ("home/.xdt-server", "session"),
+    ("home/.xdt-server/v1/claude-home/projects/p/s.jsonl", "session"), ("home/.xdt-server/v1/codex-home/sessions", "session"),
+    ("home/.beatrice-trash", "trash"), ("home/.ssh/id_rsa", "credential"), ("home/.config/gh/hosts.yml", "credential"),
+    ("home/.config", "contains"), ("home/.docker", "contains"),
+    ("home/.codex", "agent_config"), ("home/.agents/skills/x", "agent_config"), ("home/plugins/p/.claude", "agent_config"),
 ])
-def test_protected(rel: str) -> None:
-    assert space.is_protected(rel)
+def test_protected(rel: str, reason: str) -> None:
+    assert space.protect_reason(rel) == reason
 
 
-@pytest.mark.parametrize("rel", ["home/tmp", "home/tmp/a", "home/.npm/_cacache", "workspaces/demo/node_modules", "home/film"])
+@pytest.mark.parametrize("rel", [
+    "home/tmp", "home/tmp/a", "home/.npm/_cacache", "workspaces/demo/node_modules", "home/film",
+    # 工作区里的 .claude / .agents 是项目文件；工作区根目录勾了是清空里面
+    "workspaces/demo", "workspaces/demo/.claude", "workspaces/demo/sub/.agents/x",
+])
 def test_not_protected(rel: str) -> None:
     assert not space.is_protected(rel)
 
@@ -95,6 +100,7 @@ def test_invalid_paths_rejected(raw: str) -> None:
 
 def test_tags() -> None:
     assert space.tag_of("home/.xdt-server") == "protected"
+    assert space.tag_of("workspaces/demo") == "workspace"
     assert space.tag_of("home/tmp") == "tmp"
     assert space.tag_of("home/.cache/pip") == "cache"
     assert space.tag_of("workspaces/demo/web/node_modules") == "regenerable"
@@ -164,7 +170,6 @@ def test_scan_cache_roots(env) -> None:
 def test_scan_workspace_regenerable_only_when_workspace_idle(env) -> None:
     _write(env.root, "workspaces/idle/src/main.py", "print()")
     _write(env.root, "workspaces/idle/web/node_modules/pkg/index.js", "x" * 50)
-    _write(env.root, "workspaces/idle/.claude/node_modules/keep", "x")  # 受保护目录里的不进
     _age_dir(env.root / "workspaces/idle", 40)
     _write(env.root, "workspaces/idle/web/node_modules/pkg/fresh.js", "y")  # node_modules 自己新不算工作区在改
     _write(env.root, "workspaces/busy/src/main.py", "print()")
@@ -222,19 +227,19 @@ def test_purge_mode_deletes_readonly_trees(env) -> None:
 
 def test_paths_mode_refuses_protected_symlink_and_missing(env) -> None:
     _write(env.root, "home/.xdt-server/v1/claude-home/projects/p/s.jsonl", "session")
-    _write(env.root, "workspaces/demo/sub/.claude/settings.json", "{}")
-    _write(env.root, "workspaces/demo/sub/code.py", "x")
+    _write(env.root, "home/plugins/p/.claude/settings.json", "{}")
     os.symlink(env.root / "home/.xdt-server", env.root / "home/link")
     paths = [
-        "home/.xdt-server/v1/claude-home/projects/p/s.jsonl", "workspaces/demo", "workspaces/demo/sub",
+        "home/.xdt-server/v1/claude-home/projects/p/s.jsonl", "home", "workspaces", "home/plugins",
         "home/link/v1/claude-home/projects", "home/nothing",
     ]
     out = env.ops.clean({"user_id": "u1", "order_id": "ord4", "mode": "purge", "paths": paths})
     assert out["cleaned"] == []
     assert {s["path"]: s["reason"] for s in out["skipped"]} == {
         "home/.xdt-server/v1/claude-home/projects/p/s.jsonl": "space_path_protected",
-        "workspaces/demo": "space_path_protected",
-        "workspaces/demo/sub": "space_path_protected",  # 里面有 .claude
+        "home": "space_path_protected",
+        "workspaces": "space_path_protected",
+        "home/plugins": "space_path_protected",  # home 下的目录里有 .claude
         "home/link/v1/claude-home/projects": "space_path_invalid",  # 中间是软链
         "home/nothing": "space_path_missing",
     }
@@ -242,6 +247,19 @@ def test_paths_mode_refuses_protected_symlink_and_missing(env) -> None:
     with pytest.raises(NodeOpsError) as exc:
         env.ops.clean({"user_id": "u1", "order_id": "ord5", "mode": "purge", "paths": ["../x"]})
     assert exc.value.code == "space_path_invalid"
+
+
+def test_workspace_root_is_emptied_and_can_be_restored(env) -> None:
+    _write(env.root, "workspaces/demo/repo/.claude/settings.json", "{}")
+    _write(env.root, "workspaces/demo/repo/code.py", "x" * 10)
+    _write(env.root, "workspaces/demo/notes.md", "n")
+    out = env.ops.clean({"user_id": "u1", "order_id": "ord9", "mode": "trash", "paths": ["workspaces/demo"]})
+    assert sorted(out["cleaned"]) == ["workspaces/demo/notes.md", "workspaces/demo/repo"]
+    assert out["freed_bytes"] == 13
+    assert (env.root / "workspaces/demo").is_dir() and not any((env.root / "workspaces/demo").iterdir())
+    back = env.ops.trash_restore({"user_id": "u1", "batch_id": "ord9"})
+    assert sorted(back["restored"]) == ["workspaces/demo/notes.md", "workspaces/demo/repo"]
+    assert (env.root / "workspaces/demo/repo/.claude/settings.json").read_text() == "{}"
 
 
 def test_symlink_target_itself_is_removed_not_followed(env) -> None:
@@ -298,7 +316,34 @@ def test_list_dir_sorted_and_tagged(env) -> None:
     listing = env.ops.list({"user_id": "u1", "path": "home"})
     names = [e["name"] for e in listing["entries"]]
     assert names == ["tmp", ".xdt-server", "notes.txt"]
-    tags = {e["name"]: (e["tag"], e["protected"]) for e in listing["entries"]}
-    assert tags == {"tmp": ("tmp", False), ".xdt-server": ("protected", True), "notes.txt": ("user", False)}
+    tags = {e["name"]: (e["tag"], e["protected"], e["reason"]) for e in listing["entries"]}
+    assert tags == {
+        "tmp": ("tmp", False, None), ".xdt-server": ("protected", True, "session"), "notes.txt": ("user", False, None),
+    }
+    _write(env.root, "home/plugins/p/.claude/x", "x")
+    _write(env.root, "workspaces/demo/.claude/x", "x")
+    assert {e["name"]: e["reason"] for e in env.ops.list({"user_id": "u1", "path": "home"})["entries"]}["plugins"] == "contains"
+    ws = env.ops.list({"user_id": "u1", "path": "workspaces"})["entries"]
+    assert [(e["name"], e["tag"], e["protected"]) for e in ws] == [("demo", "workspace", False)]
+    assert env.ops.list({"user_id": "u1", "path": ""})["entries"][0]["reason"] == "root"
     node = env.ops.list({"scope": "node", "path": ""})
     assert node["entries"] and all(e["protected"] and e["tag"] == "readonly" for e in node["entries"])
+
+
+def test_stats_levels_match_tree_stats_and_cache_children(env) -> None:
+    _write(env.root, "workspaces/a/b/c/d/e.txt", "x" * 7)
+    _write(env.root, "workspaces/a/b/f.txt", "y" * 3)
+    _write(env.root, "workspaces/a/.claude/s", "z")
+    levels = space.tree_stats_levels(env.root / "workspaces", 3)
+    for rel in ("workspaces", "workspaces/a", "workspaces/a/b", "workspaces/a/b/c"):
+        want = space.tree_stats(env.root / rel)
+        got = levels[str(env.root / rel)]
+        assert (got.bytes, got.newest, got.has_protected) == (want.bytes, want.newest, want.has_protected), rel
+    assert str(env.root / "workspaces/a/b/c/d") not in levels  # 只记三层
+
+    cache = space._StatsCache()
+    assert cache.get(env.root / "workspaces").bytes == 11
+    _write(env.root, "workspaces/a/b/g.txt", "q" * 100)
+    assert cache.get(env.root / "workspaces/a/b").bytes == 10  # 展开下一层用的是同一次统计
+    cache.drop(env.root / "workspaces/a")
+    assert cache.get(env.root / "workspaces/a/b").bytes == 110

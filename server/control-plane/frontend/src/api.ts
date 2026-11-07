@@ -1349,8 +1349,13 @@ export type SpaceCatalogItem = {
   days: number | null;
   roots: string[];
 };
-export type SpaceEntryTag = "protected" | "tmp" | "cache" | "regenerable" | "user" | "readonly";
-export type SpaceEntry = { name: string; path: string; type: "dir" | "file" | "link"; bytes: number; mtime: number; tag: SpaceEntryTag; protected: boolean };
+export type SpaceEntryTag = "protected" | "workspace" | "tmp" | "cache" | "regenerable" | "user" | "readonly";
+/** 不能删的原因；root 是只能展开、不能整个删的容器目录 */
+export type SpaceProtectReason = "root" | "session" | "trash" | "credential" | "agent_config" | "contains";
+export type SpaceEntry = {
+  name: string; path: string; type: "dir" | "file" | "link"; bytes: number; mtime: number;
+  tag: SpaceEntryTag; protected: boolean; reason: SpaceProtectReason | null;
+};
 export type SpaceScanUser = {
   user_id: string;
   username?: string;
@@ -1405,8 +1410,10 @@ export const spaceApi = {
   catalog: (token: string) => rpc<{ items: SpaceCatalogItem[]; trash_ttl_sec: number }>(token, "admin_space_catalog"),
   scan: (token: string, userIds: string[], items: SpaceItemParams, topFiles = false) =>
     rpc<{ users: SpaceScanUser[] }>(token, "admin_space_scan", { user_ids: userIds, items, top_files: topFiles }),
-  list: (token: string, target: { userId: string } | { nodeId: string }, path: string) =>
-    rpc<{ path: string; entries: SpaceEntry[] }>(token, "admin_space_list", "userId" in target ? { user_id: target.userId, path } : { node_id: target.nodeId, path }),
+  list: (token: string, target: { userId: string } | { nodeId: string }, path: string, refresh = false) =>
+    rpc<{ path: string; entries: SpaceEntry[] }>(
+      token, "admin_space_list", "userId" in target ? { user_id: target.userId, path, refresh } : { node_id: target.nodeId, path, refresh },
+    ),
   clean: (token: string, mode: SpaceMode, targets: SpaceTarget[]) => rpc<SpaceOrder>(token, "admin_space_clean", { mode, targets }),
   orders: (token: string, limit = 100) => rpc<{ orders: SpaceOrder[] }>(token, "admin_space_orders", { limit }),
   order: (token: string, orderId: string) => rpc<SpaceOrder>(token, "admin_space_order_get", { order_id: orderId }),

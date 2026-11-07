@@ -23,20 +23,24 @@ TRASH_DIR = "home/.beatrice-trash"
 TRASH_TTL_SEC = 72 * 3600
 _BATCH_RE = re.compile(r"^(\d{10})-([A-Za-z0-9_-]{1,80})$")
 
-#: 这些路径（及其下面的一切）任何入口都删不掉：会话记录、恢复 / 回退要用的、凭证、回收站本身
-PROTECTED_PREFIXES = (
-    "state",
-    "home/.xdt-server",
-    TRASH_DIR,
-    "home/.ssh",
-    "home/.gnupg",
-    "home/.netrc",
-    "home/.git-credentials",
-    "home/.config/gh",
-    "home/.docker/config.json",
-)
-#: 路径里任何一段叫这些名字就受保护：项目和账号的 Claude / Codex / Agents 配置
+#: 这些路径（及其下面的一切）任何入口都删不掉，值是原因：会话记录和回退要用的、回收站本身、凭证
+PROTECTED_PREFIXES: dict[str, str] = {
+    "state": "session",
+    "home/.xdt-server": "session",
+    TRASH_DIR: "trash",
+    "home/.ssh": "credential",
+    "home/.gnupg": "credential",
+    "home/.netrc": "credential",
+    "home/.git-credentials": "credential",
+    "home/.config/gh": "credential",
+    "home/.docker/config.json": "credential",
+}
+#: home 下路径里任何一段叫这些名字就受保护：账号的 Claude / Codex / Agents 配置。
+#: 工作区里的同名目录是项目文件，不在此列。
 PROTECTED_NAMES = frozenset({".claude", ".codex", ".agents"})
+#: 只能进去、不能整个删的容器目录
+ROOTS = ("", "home", "workspaces")
+_WORKSPACE_RE = re.compile(r"^workspaces/[^/]+$")
 #: 工作区里能重新生成的目录
 REGENERABLE_NAMES = frozenset({"node_modules", ".venv", "__pycache__", ".pytest_cache", ".next", ".turbo"})
 _CORE_RE = re.compile(r"^core(\.\d+)?$")
@@ -111,18 +115,38 @@ def _under(rel: str, prefix: str) -> bool:
     return rel == prefix or rel.startswith(prefix + "/")
 
 
+def protect_reason(rel: str) -> str | None:
+    """这条路径为什么不能删：``root`` 容器目录 / ``session`` / ``trash`` / ``credential`` /
+    ``agent_config`` / ``contains``（删它会连带删到受保护的东西）；能删返回 None。
+
+    只看路径；目录里藏着 home 下的 ``.claude`` 这类要另看 ``TreeStats.has_protected``。
+    """
+    if rel in ROOTS:
+        return "root"
+    for prefix, reason in PROTECTED_PREFIXES.items():
+        if _under(rel, prefix):
+            return reason
+    if _under(rel, "home") and any(part in PROTECTED_NAMES for part in rel.split("/")):
+        return "agent_config"
+    if any(prefix.startswith(rel + "/") for prefix in PROTECTED_PREFIXES):
+        return "contains"
+    return None
+
+
 def is_protected(rel: str) -> bool:
-    """这条路径本身受保护、或删它会连带删到受保护的东西。"""
-    if rel in ("", "home", "workspaces") or re.fullmatch(r"workspaces/[^/]+", rel):
-        return True
-    if any(_under(rel, p) or p.startswith(rel + "/") for p in PROTECTED_PREFIXES):
-        return True
-    return any(part in PROTECTED_NAMES for part in rel.split("/"))
+    return protect_reason(rel) is not None
+
+
+def is_workspace_root(rel: str) -> bool:
+    """``workspaces/<名字>``：勾它 = 清空里面的东西，工作区本身和会话留着。"""
+    return bool(_WORKSPACE_RE.match(rel))
 
 
 def tag_of(rel: str) -> str:
     if is_protected(rel):
         return "protected"
+    if is_workspace_root(rel):
+        return "workspace"
     if _under(rel, "home/tmp"):
         return "tmp"
     if any(_under(rel, root) for root in CACHE_ROOTS):
@@ -179,10 +203,55 @@ def tree_stats(path: Path, *, skip_names: frozenset[str] = frozenset()) -> TreeS
     return out
 
 
-class _StatsCache:
-    """浏览时按层统计子目录大小，同一目录两分钟内不重算。"""
+def tree_stats_levels(path: Path, depth: int) -> dict[str, TreeStats]:
+    """走一遍子树，返回 ``path`` 和它往下 ``depth`` 层里每个目录的统计（口径同 ``tree_stats``）。"""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return {str(path): TreeStats()}
+    if not stat.S_ISDIR(st.st_mode):
+        return {str(path): TreeStats(bytes=st.st_size, newest=st.st_mtime)}
+    # 广度优先记下每个目录和它的父目录下标，倒着把子目录合进父目录
+    dirs: list[tuple[str, int, int]] = [(str(path), -1, 0)]
+    acc = [TreeStats(newest=st.st_mtime)]
+    i = 0
+    while i < len(dirs):
+        current, _parent, level = dirs[i]
+        own = acc[i]
+        try:
+            entries = list(os.scandir(current))
+        except OSError:
+            entries = []
+        for entry in entries:
+            try:
+                est = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if est.st_mtime > own.newest:
+                own.newest = est.st_mtime
+            if entry.name in PROTECTED_NAMES:
+                own.has_protected = True
+            if stat.S_ISDIR(est.st_mode):
+                dirs.append((entry.path, i, level + 1))
+                acc.append(TreeStats(newest=est.st_mtime))
+            else:
+                own.bytes += est.st_size
+        i += 1
+    for j in range(len(dirs) - 1, 0, -1):
+        child, parent = acc[j], acc[dirs[j][1]]
+        parent.bytes += child.bytes
+        parent.newest = max(parent.newest, child.newest)
+        parent.has_protected = parent.has_protected or child.has_protected
+    return {dirs[j][0]: acc[j] for j in range(len(dirs)) if dirs[j][2] <= depth}
 
-    def __init__(self, ttl: float = 120.0) -> None:
+
+class _StatsCache:
+    """浏览用的目录统计缓存。算一个目录时顺手把往下三层的目录都记下，展开文件树不再重算。"""
+
+    LEVELS = 3
+    MAX_ITEMS = 200_000
+
+    def __init__(self, ttl: float = 600.0) -> None:
         self.ttl = ttl
         self._lock = threading.Lock()
         self._items: dict[str, tuple[float, TreeStats]] = {}
@@ -193,12 +262,20 @@ class _StatsCache:
             hit = self._items.get(key)
             if hit and now - hit[0] <= self.ttl:
                 return hit[1]
-        value = tree_stats(path)
+        levels = tree_stats_levels(path, self.LEVELS)
         with self._lock:
-            if len(self._items) > 20000:
+            if len(self._items) + len(levels) > self.MAX_ITEMS:
                 self._items.clear()
-            self._items[key] = (now, value)
-        return value
+            for k, v in levels.items():
+                self._items[k] = (now, v)
+        return levels[key]
+
+    def drop(self, path: Path) -> None:
+        """这个目录和它下面的统计作废（管理端点了刷新）。"""
+        prefix = str(path).rstrip("/") + "/"
+        with self._lock:
+            for key in [k for k in self._items if k == str(path) or k.startswith(prefix)]:
+                del self._items[key]
 
     def clear(self) -> None:
         with self._lock:
@@ -208,11 +285,13 @@ class _StatsCache:
 STATS_CACHE = _StatsCache()
 
 
-def list_dir(root: Path, rel: str, *, readonly: bool = False) -> dict[str, Any]:
-    """列一层：每个子项的大小、修改时间、类别、能不能删，按大小从大到小。"""
+def list_dir(root: Path, rel: str, *, readonly: bool = False, refresh: bool = False) -> dict[str, Any]:
+    """列一层：每个子项的大小、修改时间、类别、能不能删和不能删的原因，按大小从大到小。"""
     target = root / rel if rel else root
     if not target.is_dir() or target.is_symlink():
         raise SpaceError(f"not a directory: {rel or '/'}", "space_path_missing")
+    if refresh:
+        STATS_CACHE.drop(target)
     entries = []
     for entry in os.scandir(target):
         child = f"{rel}/{entry.name}" if rel else entry.name
@@ -221,11 +300,15 @@ def list_dir(root: Path, rel: str, *, readonly: bool = False) -> dict[str, Any]:
         except OSError:
             continue
         kind = "dir" if stat.S_ISDIR(st.st_mode) else "link" if stat.S_ISLNK(st.st_mode) else "file"
-        size = STATS_CACHE.get(Path(entry.path)).bytes if kind == "dir" else st.st_size
-        tag = "readonly" if readonly else tag_of(child)
+        stats = STATS_CACHE.get(Path(entry.path)) if kind == "dir" else None
+        size = stats.bytes if stats else st.st_size
+        reason = None if readonly else protect_reason(child)
+        if reason is None and not readonly and stats and stats.has_protected and _under(child, "home"):
+            reason = "contains"
+        tag = "readonly" if readonly else "protected" if reason else tag_of(child)
         entries.append({
             "name": entry.name, "path": child, "type": kind, "bytes": size, "mtime": int(st.st_mtime),
-            "tag": tag, "protected": readonly or tag == "protected",
+            "tag": tag, "protected": readonly or reason is not None, "reason": reason,
         })
     entries.sort(key=lambda e: (-e["bytes"], e["name"]))
     return {"path": rel, "entries": entries}
@@ -321,8 +404,7 @@ def _walk_files(root: Path) -> Iterable[tuple[str, os.stat_result]]:
             except OSError:
                 continue
             if stat.S_ISDIR(st.st_mode):
-                if not (_under(child, TRASH_DIR) or _under(child, "state") or _under(child, "home/.xdt-server")
-                        or entry.name in PROTECTED_NAMES):
+                if protect_reason(child) in (None, "root", "contains"):
                     stack.append(child)
             elif stat.S_ISREG(st.st_mode):
                 yield child, st
@@ -340,12 +422,10 @@ def _workspace_units(root: Path, cutoff: float) -> list[Unit]:
             rel = stack.pop()
             for child in _children(root, rel):
                 name = child.rsplit("/", 1)[-1]
-                if not _is_dir(root / child) or name in PROTECTED_NAMES:
+                if not _is_dir(root / child):
                     continue
                 if name in REGENERABLE_NAMES:
-                    st = tree_stats(root / child)
-                    if not st.has_protected:
-                        out.append(Unit(child, st.bytes))
+                    out.append(Unit(child, tree_stats(root / child).bytes))
                 else:
                     stack.append(child)
     return out
@@ -390,6 +470,13 @@ def top_files(root: Path, limit: int = TOP_FILES) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------
 # 执行前的逐条检查
 # ---------------------------------------------------------------------------
+
+
+def expand_path(root: Path, rel: str) -> list[str]:
+    """按路径清理时，工作区根目录换成它下面的每一项（清空工作区，目录本身留着）。"""
+    if is_workspace_root(rel) and _is_dir(root / rel):
+        return _children(root, rel)
+    return [rel]
 
 
 def has_symlink_parent(root: Path, rel: str) -> bool:
