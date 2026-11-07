@@ -180,7 +180,9 @@
     "general": "常规",
     "env": "环境变量",
     "ssh": "SSH 主机",
-    "history": "改动记录"
+    "history": "改动记录",
+    "access": "谁能用",
+    "tools": "工具"
   },
   "detail": {
     "notFound": "这名数字员工不存在，或你看不到它。",

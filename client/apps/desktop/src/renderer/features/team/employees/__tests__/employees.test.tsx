@@ -545,6 +545,8 @@ describe('EmployeeDetailPage', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'tabs.settings' }));
     expect(screen.queryByRole('tab', { name: 'tabs.env' })).toBeNull();
     expect(screen.getByRole('tab', { name: 'tabs.history' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.access' }));
+    expect(within(screen.getByRole('region', { name: 'form.access' })).getByRole('radio', { name: 'access.space' })).toHaveProperty('disabled', true);
     fireEvent.click(screen.getByRole('tab', { name: 'tabs.capabilities' }));
     expect(screen.getByRole('tab', { name: 'tabs.instructions' }).getAttribute('aria-selected')).toBe('true');
     expect(screen.queryByRole('textbox', { name: 'form.instructions' })).toBeNull();
@@ -783,7 +785,34 @@ describe('EmployeeDetailPage · runs and actions', () => {
     expect((await screen.findByRole('status')).textContent).toBe('common.saved');
   });
 
-  it('settings 没有保存按钮：改完停手自动存整张表单（谁能用也在内），页顶显示保存中 / 已保存', async () => {
+  it('设置分页：小导航是常规 / 谁能用 / 环境变量 / SSH 主机 / 改动记录，能力多一页「工具」；常规里没有谁能用和工具开关', async () => {
+    routes({
+      '/team/v1/employees/e1/skills': [],
+      '/team/v1/employees/e1/local-skills': [],
+      '/team/v1/employees/e1': emp({}),
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/spaces/s1/employees': [emp({})],
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+    });
+    at('/team/s1/employees/e1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.settings' }));
+    const subNav = (label: string) =>
+      within(screen.getByRole('tablist', { name: label })).getAllByRole('tab').map((t) => t.textContent);
+    expect(subNav('tabs.settings')).toEqual(['tabs.general', 'tabs.access', 'tabs.env', 'tabs.ssh', 'tabs.history']);
+    expect(screen.getByLabelText('form.name')).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'form.access' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'form.memory' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'settings.manageEmployees' })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.capabilities' }));
+    expect(subNav('tabs.capabilities')).toEqual(['tabs.instructions', 'tabs.skills', 'tabs.mcp', 'tabs.tools']);
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.tools' }));
+    for (const name of ['form.memory', 'form.sshTool', 'form.docsTool', 'settings.manageEmployees']) {
+      expect(screen.getByRole('switch', { name })).toBeTruthy();
+    }
+  });
+
+  it('settings 没有保存按钮：改完停手自动存本页字段，页顶显示保存中 / 已保存；谁能用在自己那页单独存', async () => {
     routes({
       '/team/v1/employees/e1': emp({}),
       '/team/v1/spaces/s1/runs': [],
@@ -795,19 +824,23 @@ describe('EmployeeDetailPage · runs and actions', () => {
     at('/team/s1/employees/e1');
     fireEvent.click(await screen.findByRole('tab', { name: 'tabs.settings' }));
     expect(screen.queryByRole('button', { name: 'common.save' })).toBeNull();
-    const access = screen.getByRole('region', { name: 'form.access' });
     fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Renamed' } });
-    fireEvent.click(within(access).getByRole('radio', { name: 'access.space' }));
-    expect(within(access).queryByRole('button', { name: 'common.save' })).toBeNull();
     expect(screen.getByRole('status').textContent).toBe('common.saving');
     expect(api.patch).not.toHaveBeenCalled();
     await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1), { timeout: 3000 });
     expect(screen.queryByRole('button', { name: 'common.save' })).toBeNull();
     const body = api.patch.mock.calls[0][1];
-    expect(body).toMatchObject({ name: 'Renamed', access: 'space', access_members: [] });
-    expect(body).not.toHaveProperty('instructions');
-    expect(body).not.toHaveProperty('mcp_config');
+    expect(body).toMatchObject({ name: 'Renamed' });
+    for (const k of ['instructions', 'mcp_config', 'access', 'access_members', 'memory_enabled', 'allow_manage_employees']) {
+      expect(body).not.toHaveProperty(k);
+    }
     expect((await screen.findByRole('status')).textContent).toBe('common.saved');
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.access' }));
+    const access = screen.getByRole('region', { name: 'form.access' });
+    fireEvent.click(within(access).getByRole('radio', { name: 'access.space' }));
+    expect(within(access).queryByRole('button', { name: 'common.save' })).toBeNull();
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    expect(api.patch.mock.calls[1][1]).toEqual({ access: 'space', access_members: [] });
   });
 
   it('谁能用选「指定成员」：成员从带头像的弹出列表里勾，框里列出选中的人，保存带上名单', async () => {
@@ -821,6 +854,7 @@ describe('EmployeeDetailPage · runs and actions', () => {
     api.patch.mockImplementation(async (_path: string, body: Partial<TeamEmployee>) => emp({ ...body }));
     at('/team/s1/employees/e1');
     fireEvent.click(await screen.findByRole('tab', { name: 'tabs.settings' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.access' }));
     const access = screen.getByRole('region', { name: 'form.access' });
     fireEvent.click(within(access).getByRole('radio', { name: 'access.members' }));
     const field = within(access).getByRole('button', { name: 'access.members' });
@@ -910,14 +944,15 @@ describe('EmployeeDetailPage · runs and actions', () => {
       });
       api.patch.mockImplementation(async (_path: string, body: Partial<TeamEmployee>) => emp({ ...over, ...body }));
       at('/team/s1/employees/e1');
-      fireEvent.click(await screen.findByRole('tab', { name: 'tabs.settings' }));
+      fireEvent.click(await screen.findByRole('tab', { name: 'tabs.capabilities' }));
+      fireEvent.click(screen.getByRole('tab', { name: 'tabs.tools' }));
       return screen.getByRole('switch', { name: 'settings.manageEmployees' }) as HTMLButtonElement;
     };
     const sw = await open({ is_space_admin: true });
     expect(sw.disabled).toBe(false);
     fireEvent.click(sw);
     await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1), { timeout: 3000 });
-    expect(api.patch.mock.calls[0][1]).toMatchObject({ allow_manage_employees: true });
+    expect(api.patch.mock.calls[0][1]).toEqual({ memory_enabled: true, ssh_enabled: true, docs_enabled: true, allow_manage_employees: true });
   });
 
   it('员工所有者不是空间管理员时「允许管理员工」不可改、保存也不带它', async () => {
@@ -930,12 +965,14 @@ describe('EmployeeDetailPage · runs and actions', () => {
     });
     api.patch.mockImplementation(async (_path: string, body: Partial<TeamEmployee>) => emp({ allow_manage_employees: true, ...body }));
     at('/team/s1/employees/e1');
-    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.settings' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.capabilities' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.tools' }));
     const sw = screen.getByRole('switch', { name: 'settings.manageEmployees' }) as HTMLButtonElement;
     expect(sw.disabled).toBe(true);
     expect(sw.getAttribute('aria-checked')).toBe('true');
-    fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Renamed' } });
+    fireEvent.click(screen.getByRole('switch', { name: 'form.memory' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect(api.patch.mock.calls[0][1]).toMatchObject({ memory_enabled: false });
     expect(api.patch.mock.calls[0][1]).not.toHaveProperty('allow_manage_employees');
   });
 

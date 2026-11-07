@@ -1,7 +1,7 @@
 // Team · 数字员工：D-207 手动新建 + 登记 SSH 主机；D-208 AI 起草后修改保存；D-1090 起草后继续和 AI 对话改；D-1091 没建完的 AI 草稿接着做、丢弃；D-209 Access 指定成员；D-210 转交所有者；
 // D-307 顶栏「对话 / 分配任务 / ⋯」；D-308 概览「进行中 / 最近完成」与完整运行列表；D-314 新建直接是左栏对话与右栏表单、表单默认值；D-1984 新建页只有一个页面、不发话也能直接建；
 // D-315 指令页签直接改、保留换行；D-331 完整运行列表的任务 / 对话链接；D-332 未保存提醒与「已保存」；
-// D-333 新建时头像不预设、选好才能建，勾 Skills；D-334 详情标题区；D-340 名称重名（新建、改名）；D-344 设置页整页自动存、整段 MCP JSON 在「能力 → MCP」；
+// D-333 新建时头像不预设、选好才能建，勾 Skills；D-334 详情标题区；D-340 名称重名（新建、改名）；D-344 设置页自动存（常规、谁能用各存各的）、整段 MCP JSON 在「能力 → MCP」；
 // D-345 归档横幅与「恢复」、已归档列表；D-346 重名不分大小写；D-347 未保存确认框 Ctrl+Enter 是继续编辑；
 // D-462 删除已归档的员工（确认框写释放多少磁盘）；D-690「工作」页签；D-691 列表统计列、排序、列显隐；D-692 拼音搜索、模型筛选；
 // D-693 批量归档 / 恢复；D-694 概览成功率、平均耗时；D-695 开场建议预览与对话里的「自定义开场建议」；D-600 停一次运行、停止全部运行。
@@ -337,6 +337,7 @@ test(acc.case('D-209', 'Access 设为指定成员后，名单里的成员能看�
 
   await openDetail(space, emp);
   await press(page.getByRole('tab', { name: '设置', exact: true }));
+  await press(page.getByRole('tab', { name: '谁能用', exact: true }));
   await press(page.getByRole('radio', { name: '指定成员', exact: true }));
   const field = page.getByRole('button', { name: '指定成员', exact: true });
   assert.equal((await field.innerText()).trim(), '选择成员', '没选人时框里不是「选择成员」');
@@ -635,7 +636,8 @@ test(acc.case('D-334', '详情标题区写状态、引擎和模型、谁能用�
     assert.equal(await aside.getByText(label, { exact: true }).count(), 0, `属性栏还有「${label}」`);
   }
   await press(page.getByRole('tab', { name: '设置', exact: true }));
-  await seen(page.getByRole('heading', { name: '谁能用', exact: true }), '设置页签没有「谁能用」');
+  await press(page.getByRole('tab', { name: '谁能用', exact: true }));
+  await seen(page.getByRole('heading', { name: '谁能用', exact: true }), '「设置 → 谁能用」页里那一组不叫「谁能用」');
   assert.equal(await page.getByText('Access', { exact: true }).count(), 0, '页面上还有英文「Access」');
 });
 
@@ -733,7 +735,7 @@ test(acc.case('D-345', '归档的数字员工：列表工作负载写「—」�
   assert.equal(await page.getByText('已归档：不能被分配或 @，历史记录保留。', { exact: true }).count(), 0, '恢复后横幅还在');
 });
 
-test(acc.case('D-344', '设置页签整页自动存，谁能用一起存；MCP 在「能力 → MCP」按条用 JSON 添加'), async () => {
+test(acc.case('D-344', '设置页签自动存，常规和谁能用各存各的；MCP 在「能力 → MCP」按条用 JSON 添加'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const emp = await createEmployee(me.token, space.id);
@@ -745,14 +747,18 @@ test(acc.case('D-344', '设置页签整页自动存，谁能用一起存；MCP �
   assert.equal(await page.getByRole('button', { name: '保存', exact: true }).count(), 0, '设置页有「保存」按钮');
   assert.equal(await page.getByText('MCP 配置', { exact: true }).count(), 0, '设置页签里还有 MCP 配置');
   await page.getByLabel('名称', { exact: true }).fill(name);
-  await press(page.getByRole('radio', { name: '整个团队空间', exact: true }));
   assert.equal(await page.getByText(/项改动未保存/).count(), 0, '设置页还有「N 项改动未保存」');
+  await waitFor(async () => (await must('GET', `/team/v1/employees/${emp.id}`, { token: me.token })).name === name,
+    '改名没有自动存到服务端', 15_000);
+  await seen(page.getByRole('status').getByText('已保存', { exact: true }), '存好后页顶没有「已保存」');
+  await press(page.getByRole('tab', { name: '谁能用', exact: true }));
+  await press(page.getByRole('radio', { name: '整个团队空间', exact: true }));
   const saved = await waitFor(async () => {
     const e = await must('GET', `/team/v1/employees/${emp.id}`, { token: me.token });
-    return e.name === name && e.access === 'space' ? e : null;
-  }, '名称和谁能用没有一起自动存到服务端', 15_000);
-  assert.equal(saved.name, name);
-  await seen(page.getByRole('status').getByText('已保存', { exact: true }), '存好后页顶没有「已保存」');
+    return e.access === 'space' ? e : null;
+  }, '「谁能用」没有自动存到服务端', 15_000);
+  assert.equal(saved.name, name, '存「谁能用」时把名称冲掉了');
+  await seen(page.getByRole('status').getByText('已保存', { exact: true }), '「谁能用」存好后页顶没有「已保存」');
 
   await press(page.getByRole('tab', { name: '能力', exact: true }));
   await press(page.getByRole('tab', { name: 'MCP', exact: true }));
@@ -783,7 +789,7 @@ test(acc.case('D-2005', '详情顶部页签是概览 / 工作 / 能力 / 工位 
   assert.deepEqual(await names(top), ['概览', '工作', '能力', '工位', '设置'], '顶部页签不对');
 
   await press(top.getByRole('tab', { name: '能力', exact: true }));
-  assert.deepEqual(await names(sub), ['指令', 'Skill', 'MCP'], '「能力」的小导航不对');
+  assert.deepEqual(await names(sub), ['指令', 'Skill', 'MCP', '工具'], '「能力」的小导航不对');
   assert.equal(await sub.getByRole('tab', { name: '指令', exact: true }).getAttribute('aria-selected'), 'true', '点「能力」没有停在「指令」');
 
   await press(sub.getByRole('tab', { name: 'Skill', exact: true }));
@@ -799,8 +805,19 @@ test(acc.case('D-2005', '详情顶部页签是概览 / 工作 / 能力 / 工位 
     'MCP 页上还有「⋯」整段 JSON 入口');
 
   await press(top.getByRole('tab', { name: '设置', exact: true }));
-  assert.deepEqual(await names(sub), ['常规', '环境变量', 'SSH 主机', '改动记录'], '「设置」的小导航不对');
+  assert.deepEqual(await names(sub), ['常规', '谁能用', '环境变量', 'SSH 主机', '改动记录'], '「设置」的小导航不对');
   assert.equal(await sub.getByRole('tab', { name: '常规', exact: true }).getAttribute('aria-selected'), 'true', '点「设置」没有停在「常规」');
+  await page.getByLabel('名称', { exact: true }).waitFor();
+  for (const name of ['记忆', 'SSH 工具', '文档工具', '允许管理员工']) {
+    assert.equal(await page.getByRole('switch', { name, exact: true }).count(), 0, `「常规」里还有「${name}」开关`);
+  }
+  assert.equal(await page.getByRole('radio', { name: '整个团队空间', exact: true }).count(), 0, '「常规」里还有「谁能用」');
+
+  await press(top.getByRole('tab', { name: '能力', exact: true }));
+  await press(sub.getByRole('tab', { name: '工具', exact: true }));
+  for (const name of ['记忆', 'SSH 工具', '文档工具', '允许管理员工']) {
+    await seen(page.getByRole('switch', { name, exact: true }), `「能力 → 工具」里没有「${name}」开关`);
+  }
 });
 
 test(acc.case('D-462', '已归档的数字员工能删除：确认框写着将释放多少磁盘，删掉后「已归档」里也没有'), async () => {
@@ -1085,14 +1102,15 @@ test(acc.case('D-600', '员工概览「进行中」每行能停一次运行，�
   await page.keyboard.press('Escape');
 });
 
-test(acc.case('D-1110', '空间所有者在数字员工设置页打开「允许管理员工」自动存，详情属性栏跟着写「开」'), async () => {
+test(acc.case('D-1110', '空间所有者在数字员工「能力 → 工具」打开「允许管理员工」自动存，详情属性栏跟着写「开」'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const emp = await createEmployee(me.token, space.id);
   assert.equal(emp.allow_manage_employees, false, '新建的数字员工默认应关着');
 
   await openDetail(space, emp);
-  await press(page.getByRole('tab', { name: '设置', exact: true }));
+  await press(page.getByRole('tab', { name: '能力', exact: true }));
+  await press(page.getByRole('tab', { name: '工具', exact: true }));
   const sw = page.getByRole('switch', { name: '允许管理员工', exact: true });
   await sw.waitFor();
   assert.equal(await sw.isDisabled(), false, '空间所有者改不了「允许管理员工」');
@@ -1109,7 +1127,7 @@ test(acc.case('D-1110', '空间所有者在数字员工设置页打开「允许�
   await seen(page.getByText('允许管理员工', { exact: true }), '详情属性栏没有「允许管理员工」');
 });
 
-test(acc.case('D-1111', '不是空间管理员的人，在自己那名数字员工的设置页看到「允许管理员工」是灰的'), async () => {
+test(acc.case('D-1111', '不是空间管理员的人，在自己那名数字员工的「能力 → 工具」看到「允许管理员工」是灰的'), async () => {
   const me = await login(USER, PASSWORD);
   const boss = await tmpAccount();
   const space = await createSpace(boss.token);
@@ -1117,18 +1135,19 @@ test(acc.case('D-1111', '不是空间管理员的人，在自己那名数字员�
   const emp = await createEmployee(me.token, space.id);
 
   await openDetail(space, emp);
-  await press(page.getByRole('tab', { name: '设置', exact: true }));
+  await press(page.getByRole('tab', { name: '能力', exact: true }));
+  await press(page.getByRole('tab', { name: '工具', exact: true }));
   const sw = page.getByRole('switch', { name: '允许管理员工', exact: true });
   await sw.waitFor();
   assert.equal(await sw.isDisabled(), true, '普通成员能改「允许管理员工」');
   await seen(page.getByText('只有团队空间的 owner / admin 能改这个开关。', { exact: true }), '没写只有 owner / admin 能改');
-  // 改别的字段保存，开关值不动
-  const renamed = accName('emp');
-  await page.getByLabel('名称', { exact: true }).fill(renamed);
+  // 改同页别的开关保存，「允许管理员工」不动
+  const memory = (await must('GET', `/team/v1/employees/${emp.id}`, { token: me.token })).memory_enabled;
+  await press(page.getByRole('switch', { name: '记忆', exact: true }));
   const saved = await waitFor(async () => {
     const e = await must('GET', `/team/v1/employees/${emp.id}`, { token: me.token });
-    return e.name === renamed ? e : null;
-  }, '改名没有自动存到服务端', 15_000);
+    return e.memory_enabled !== memory ? e : null;
+  }, '「记忆」开关没有自动存到服务端', 15_000);
   await seen(page.getByRole('status').getByText('已保存', { exact: true }), '存好后页顶没有「已保存」');
   assert.equal(saved.allow_manage_employees, false, '普通成员的自动存改动了开关');
 });

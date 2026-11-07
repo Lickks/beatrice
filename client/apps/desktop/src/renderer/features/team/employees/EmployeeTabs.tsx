@@ -1,7 +1,7 @@
 /**
- * 数字员工详情页各页签：概览（开场建议）、指令、环境变量、SSH 主机、设置（运行列表在 EmployeeRuns，Skill 在 skills/EmployeeSkillsTab）。
+ * 数字员工详情页各页签：概览（开场建议）、指令、环境变量、SSH 主机、常规 / 谁能用 / 工具（运行列表在 EmployeeRuns，Skill 在 skills/EmployeeSkillsTab）。
  * 都放在 Solo 设置页那种卡片里，卡片头放标题、说明和「添加」，「保存」在卡片底部右侧；没改动时按不了，存好后按钮旁写 2 秒「已保存」。
- * 设置页签没有保存按钮，改完自动存（见 SettingsTab）；「能力 → MCP」在 mcp/EmployeeMcpTab。
+ * 常规、谁能用、工具没有保存按钮，改完自动存（见 SettingsTab）；「能力 → MCP」在 mcp/EmployeeMcpTab。
  * 报错只显示中文，服务端原文放 title。
  * 指令有没保存的修改，以及设置页签里存不了的修改，通过 `onDirtyChange` 告诉详情页，离开前由详情页问「放弃修改 / 继续编辑」。
  */
@@ -27,6 +27,7 @@ import {
   IdentityFields,
   RuntimeFields,
   StartersEditor,
+  ToolFields,
   employeeError,
   isNameTaken,
   type EmployeeError,
@@ -44,7 +45,8 @@ import { useAutoSave } from './useAutoSave';
 import { sameName, useNameTaken } from './useEmployees';
 
 /** 详情页的一页：顶部页签「能力」「设置」下面再按左侧小导航分页 */
-export type DetailTab = 'overview' | 'work' | 'instructions' | 'skills' | 'mcp' | 'workspace' | 'general' | 'env' | 'ssh' | 'history';
+export type DetailTab =
+  | 'overview' | 'work' | 'instructions' | 'skills' | 'mcp' | 'tools' | 'workspace' | 'general' | 'access' | 'env' | 'ssh' | 'history';
 
 /** 页签正文：撑满详情页宽度，各页签同宽同卡片 */
 export const TAB_BODY = 'flex w-full flex-col gap-5';
@@ -338,29 +340,37 @@ export function SshTab({ employee }: { employee: TeamEmployee }) {
   );
 }
 
-/** 设置页要存的字段：除指令（在「指令」页签单独存）外的整张表单；谁能用只有所有者能改，允许管理员工只有空间管理员能改 */
-function settingsBody(draft: EmployeeDraft, accessEditable: boolean, manageEditable: boolean): string {
-  const body = draftPayload(draft);
-  delete body.instructions;
-  if (!accessEditable) {
-    delete body.access;
-    delete body.access_members;
-  }
-  if (!manageEditable) delete body.allow_manage_employees;
-  return JSON.stringify(body);
+/** 自动存的三页：设置 → 常规、设置 → 谁能用、能力 → 工具 */
+export type SettingsPart = 'general' | 'access' | 'tools';
+
+const PART_FIELDS: Record<SettingsPart, (keyof EmployeeDraft)[]> = {
+  general: ['name', 'avatar', 'description', 'starters', 'engine', 'model', 'effort', 'max_concurrent'],
+  access: ['access', 'access_members'],
+  tools: ['memory_enabled', 'ssh_enabled', 'docs_enabled', 'allow_manage_employees'],
+};
+
+/** 这一页要存的字段；谁能用只有所有者能改，允许管理员工只有空间管理员能改 */
+function settingsBody(draft: EmployeeDraft, part: SettingsPart, accessEditable: boolean, manageEditable: boolean): string {
+  const all = draftPayload(draft);
+  const keys = PART_FIELDS[part].filter(
+    (k) => (accessEditable || (k !== 'access' && k !== 'access_members')) && (manageEditable || k !== 'allow_manage_employees'),
+  );
+  return JSON.stringify(Object.fromEntries(keys.map((k) => [k, all[k]])));
 }
 
 /**
- * 设置：身份、运行（引擎 / 模型 / 思考强度 / 并发 / 记忆）、谁能用。没有保存按钮，照 Multica 改完停手 0.65 秒自动存整张表单，
- * 离开输入框立刻存；页顶一行状态：保存中… / 已保存 / 报错。名称为空或重名时不存，名称框标红；这时离开页面或存失败时，
- * 由详情页问「放弃修改 / 继续编辑」，其余情况离开前会先把没存的补存。
+ * 常规（身份、开场建议、引擎 / 模型 / 思考强度 / 并发）、谁能用、工具（记忆 / SSH / 文档 / 允许管理员工）各一页，只存本页字段。
+ * 没有保存按钮，照 Multica 改完停手 0.65 秒自动存，离开输入框立刻存；页顶一行状态：保存中… / 已保存 / 报错。
+ * 名称为空或重名时不存，名称框标红；这时离开页面或存失败时，由详情页问「放弃修改 / 继续编辑」，其余情况离开前会先把没存的补存。
  */
 export function SettingsTab({
+  part,
   employee,
   members,
   onSaved,
   onDirtyChange,
 }: {
+  part: SettingsPart;
   employee: TeamEmployee;
   members: SpaceMember[];
   onSaved: (e: TeamEmployee) => void;
@@ -402,13 +412,14 @@ export function SettingsTab({
     setError(null);
     setDraft((d) => ({ ...d, ...p }));
   };
-  const body = settingsBody(draft, accessEditable, manageEditable);
-  const dirty = editable && body !== settingsBody(draftOf(employee), accessEditable, manageEditable);
-  const valid = Boolean(draft.name.trim()) && !nameTaken && Boolean(draft.model);
+  const body = settingsBody(draft, part, accessEditable, manageEditable);
+  const savedBody = settingsBody(draftOf(employee), part, accessEditable, manageEditable);
+  const dirty = editable && body !== savedBody;
+  const valid = part !== 'general' || (Boolean(draft.name.trim()) && !nameTaken && Boolean(draft.model));
 
   const { status, flush } = useAutoSave({
     value: body,
-    savedValue: settingsBody(draftOf(employee), accessEditable, manageEditable),
+    savedValue: savedBody,
     enabled: editable && valid,
     onSave: async (json) => {
       setError(null);
@@ -452,44 +463,55 @@ export function SettingsTab({
           ) : null}
         </div>
       )}
-      <FormSection title={t('form.sectionIdentity')}>
-        <IdentityFields value={draft} disabled={!editable} nameTaken={editable && nameTaken} nameRef={nameRef} onChange={patch} />
-        <div ref={startersRef}>
-          <Field label={t('form.starters')} hint={t('form.startersHint')} stack>
-            {editable ? (
-              <StartersEditor value={draft.starters} onChange={(starters) => patch({ starters })} />
-            ) : (
-              <p className="text-13 text-[var(--text-secondary)]">
-                {draft.starters.length ? draft.starters.map((s) => s.label).join(' · ') : t('detail.noStarters')}
-              </p>
-            )}
+      {part === 'general' && (
+        <>
+          <FormSection title={t('form.sectionIdentity')}>
+            <IdentityFields value={draft} disabled={!editable} nameTaken={editable && nameTaken} nameRef={nameRef} onChange={patch} />
+            <div ref={startersRef}>
+              <Field label={t('form.starters')} hint={t('form.startersHint')} stack>
+                {editable ? (
+                  <StartersEditor value={draft.starters} onChange={(starters) => patch({ starters })} />
+                ) : (
+                  <p className="text-13 text-[var(--text-secondary)]">
+                    {draft.starters.length ? draft.starters.map((s) => s.label).join(' · ') : t('detail.noStarters')}
+                  </p>
+                )}
+              </Field>
+            </div>
+          </FormSection>
+          <FormSection title={t('form.sectionRuntime')}>
+            <RuntimeFields value={draft} disabled={!editable} onChange={patch} />
+          </FormSection>
+        </>
+      )}
+      {part === 'tools' && (
+        <FormSection title={t('tabs.tools')}>
+          <ToolFields value={draft} disabled={!editable} onChange={patch} />
+          <Field
+            label={t('settings.manageEmployees')}
+            hint={employee.is_space_admin ? t('settings.manageEmployeesHint') : t('settings.manageEmployeesAdminOnly')}
+          >
+            <Switch
+              checked={Boolean(draft.allow_manage_employees)}
+              disabled={!manageEditable}
+              onCheckedChange={(allow_manage_employees: boolean) => patch({ allow_manage_employees })}
+              aria-label={t('settings.manageEmployees')}
+            />
           </Field>
-        </div>
-      </FormSection>
-      <FormSection title={t('form.sectionRuntime')}>
-        <RuntimeFields value={draft} disabled={!editable} onChange={patch} />
-        <Field
-          label={t('settings.manageEmployees')}
-          hint={employee.is_space_admin ? t('settings.manageEmployeesHint') : t('settings.manageEmployeesAdminOnly')}
-        >
-          <Switch
-            checked={Boolean(draft.allow_manage_employees)}
-            disabled={!manageEditable}
-            onCheckedChange={(allow_manage_employees: boolean) => patch({ allow_manage_employees })}
-            aria-label={t('settings.manageEmployees')}
+        </FormSection>
+      )}
+      {part === 'access' && (
+        <FormSection title={t('form.access')} hint={employee.is_owner ? undefined : t('access.ownerOnly')}>
+          <AccessPicker
+            access={draft.access}
+            members={members}
+            selected={draft.access_members}
+            ownerId={employee.owner_id}
+            disabled={!accessEditable}
+            onChange={patch}
           />
-        </Field>
-      </FormSection>
-      <FormSection title={t('form.access')} hint={employee.is_owner ? undefined : t('access.ownerOnly')}>
-        <AccessPicker
-          access={draft.access}
-          members={members}
-          selected={draft.access_members}
-          ownerId={employee.owner_id}
-          disabled={!accessEditable}
-          onChange={patch}
-        />
-      </FormSection>
+        </FormSection>
+      )}
     </div>
   );
 }

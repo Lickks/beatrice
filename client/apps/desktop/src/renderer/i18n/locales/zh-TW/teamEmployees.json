@@ -180,7 +180,9 @@
     "general": "一般",
     "env": "環境變量",
     "ssh": "SSH 主機",
-    "history": "改動記錄"
+    "history": "改動記錄",
+    "access": "誰能用",
+    "tools": "工具"
   },
   "detail": {
     "notFound": "這名數字員工不存在，或你看不到它。",

@@ -180,7 +180,9 @@
     "general": "General",
     "env": "Environment",
     "ssh": "SSH hosts",
-    "history": "Change history"
+    "history": "Change history",
+    "access": "Access",
+    "tools": "Tools"
   },
   "detail": {
     "notFound": "This digital employee doesn't exist or you can't see it.",

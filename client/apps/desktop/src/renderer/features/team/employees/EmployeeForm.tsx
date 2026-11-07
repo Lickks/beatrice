@@ -477,7 +477,7 @@ export function RuntimeFields({
   disabled,
   onChange,
 }: {
-  value: Pick<EmployeeDraft, 'engine' | 'model' | 'effort' | 'max_concurrent' | 'memory_enabled' | 'ssh_enabled' | 'docs_enabled'>;
+  value: Pick<EmployeeDraft, 'engine' | 'model' | 'effort' | 'max_concurrent'>;
   disabled?: boolean;
   onChange: (patch: Partial<EmployeeDraft>) => void;
 }) {
@@ -488,6 +488,23 @@ export function RuntimeFields({
       <Field label={t('form.concurrency')} hint={t('settings.concurrencyHint')}>
         <ConcurrencyInput value={value.max_concurrent} disabled={disabled} onChange={(max_concurrent) => onChange({ max_concurrent })} />
       </Field>
+    </>
+  );
+}
+
+/** 内置工具开关：记忆、SSH、文档。详情页在「能力 → 工具」，新建表单放在「运行」里 */
+export function ToolFields({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: Pick<EmployeeDraft, 'memory_enabled' | 'ssh_enabled' | 'docs_enabled'>;
+  disabled?: boolean;
+  onChange: (patch: Partial<EmployeeDraft>) => void;
+}) {
+  const { t } = useTranslation('teamEmployees');
+  return (
+    <>
       <Field label={t('form.memory')}>
         <Switch
           checked={value.memory_enabled}
@@ -603,6 +620,7 @@ export function EmployeeForm({
       </FormSection>
       <FormSection title={t('form.sectionRuntime')}>
         <RuntimeFields value={value} onChange={onChange} />
+        <ToolFields value={value} onChange={onChange} />
       </FormSection>
       <FormSection title={t('form.access')}>
         <AccessPicker access={value.access} members={members} selected={value.access_members} onChange={onChange} />

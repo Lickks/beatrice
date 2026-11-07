@@ -180,7 +180,9 @@
     "general": "일반",
     "env": "환경 변수",
     "ssh": "SSH 호스트",
-    "history": "변경 기록"
+    "history": "변경 기록",
+    "access": "사용 권한",
+    "tools": "도구"
   },
   "detail": {
     "notFound": "이 디지털 직원이 없거나 볼 수 있는 권한이 없습니다.",

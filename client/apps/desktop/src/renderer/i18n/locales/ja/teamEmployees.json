@@ -180,7 +180,9 @@
     "general": "一般",
     "env": "環境変数",
     "ssh": "SSH ホスト",
-    "history": "変更履歴"
+    "history": "変更履歴",
+    "access": "利用できる人",
+    "tools": "ツール"
   },
   "detail": {
     "notFound": "このデジタル社員は存在しないか、閲覧権限がありません。",

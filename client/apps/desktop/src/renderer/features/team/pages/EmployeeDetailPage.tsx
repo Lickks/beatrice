@@ -1,7 +1,7 @@
 /**
  * 数字员工详情（照 Multica agent-detail-page）：标题区左边头像、名字 + 带底色的工作状态（运行中 n / 并发上限）、描述、
  * 元信息一行（引擎 · 模型 · 谁能用 · 所有者 · 更新时间），右边「对话」+ 实心「分配任务」+「⋯」（编辑 / 复制 / 转交所有者 / 归档）；
- * 顶部页签照 Multica agent-overview-pane：概览、工作、能力、工位、设置；「能力」（指令 / Skill / MCP）和「设置」（常规 / 环境变量 / SSH 主机 /
+ * 顶部页签照 Multica agent-overview-pane：概览、工作、能力、工位、设置；「能力」（指令 / Skill / MCP / 工具）和「设置」（常规 / 谁能用 / 环境变量 / SSH 主机 /
  * 改动记录）里左侧再一列小导航。概览里「查看全部」就地换成完整运行列表（带筛选）。「工作」照 Multica ActorIssuesPanel：
  * 「已分配 / 已创建」两档，下面是任务页同一个列表（只有列表视图，按负责人 / 创建者定死这名员工）；右侧属性栏只放标题区没有的字段、可以收起，
  * 下面照 Multica Agent 卡列出挂了几个 Skill、叫什么，点了去「能力 → Skill」。
@@ -102,14 +102,14 @@ type Section = 'overview' | 'work' | 'capabilities' | 'workspace' | 'settings';
 
 /** 顶部页签下的各页；只有一页的页签没有左侧小导航。工位、环境变量、SSH 主机只给能管它的人 */
 function sectionViews(section: Section, manage: boolean): DetailTab[] {
-  if (section === 'capabilities') return ['instructions', 'skills', 'mcp'];
-  if (section === 'settings') return manage ? ['general', 'env', 'ssh', 'history'] : ['general', 'history'];
+  if (section === 'capabilities') return ['instructions', 'skills', 'mcp', 'tools'];
+  if (section === 'settings') return manage ? ['general', 'access', 'env', 'ssh', 'history'] : ['general', 'access', 'history'];
   return [section];
 }
 
 const sectionOf = (view: DetailTab): Section =>
-  view === 'instructions' || view === 'skills' || view === 'mcp' ? 'capabilities'
-    : view === 'general' || view === 'env' || view === 'ssh' || view === 'history' ? 'settings'
+  view === 'instructions' || view === 'skills' || view === 'mcp' || view === 'tools' ? 'capabilities'
+    : view === 'general' || view === 'access' || view === 'env' || view === 'ssh' || view === 'history' ? 'settings'
       : view;
 
 function EmployeeDetail({ spaceId }: { spaceId: string }) {
@@ -377,7 +377,9 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
           {current === 'env' && manage && <EnvTab employee={employee} />}
           {current === 'ssh' && manage && <SshTab employee={employee} />}
           {current === 'history' && <RevisionsTab employeeId={employee.id} spaceId={spaceId} />}
-          {current === 'general' && <SettingsTab employee={employee} members={members} onSaved={setEmployee} onDirtyChange={setDirty} />}
+          {(current === 'general' || current === 'access' || current === 'tools') && (
+            <SettingsTab key={current} part={current} employee={employee} members={members} onSaved={setEmployee} onDirtyChange={setDirty} />
+          )}
         </div>
       </div>
 
