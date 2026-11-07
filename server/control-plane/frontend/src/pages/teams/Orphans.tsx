@@ -1,4 +1,4 @@
-// 团队空间已删除后留下的数字员工账号（只剩 Linux 用户和工位），在这里列出并清理。
+// 团队空间删除时没能自动清掉的数字员工账号（节点离线等），在这里列出并手动删除。
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { deleteOperator, type ControlPlaneOperator } from "../../api";
@@ -27,7 +27,7 @@ export default function Orphans({ token, rows, onChanged }: { token: string; row
   };
 
   return (
-    <Section title="已删空间遗留的数字员工" desc="团队空间删除后，这些员工的 Linux 用户和工位还在节点上，需要手动清理。" flush>
+    <Section title="已删空间遗留的数字员工" desc="团队空间删除时会自动清掉员工在节点上的 Linux 用户和工位；节点离线等原因没清掉的留在这里，可以手动删除。" flush>
       <div className="ltable">
         <table>
           <thead>

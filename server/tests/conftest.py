@@ -103,6 +103,14 @@ def object_store(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _team_background_inline(monkeypatch):
+    """删空间后清理数字员工的后台线程改成同步跑：断言不用等，用例结束后也不会有线程还在碰库。"""
+    from awb_cp.team import employees
+
+    monkeypatch.setattr(employees, "in_background", lambda fn, *args: fn(*args))
+
+
+@pytest.fixture(autouse=True)
 def _repair_marker_owned_by_test_user(monkeypatch):
     """修复标记要求 root 属主；开发工作区不是 root，chown 到 0 直接 EPERM。
     换成当前身份后属主、权限位校验照样真跑。"""

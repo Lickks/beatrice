@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 from awb_cp import models as cm
+from awb_cp.team import employees
 from awb_cp.team import models as tm
 from team_harness import TeamHarness
 
@@ -366,13 +367,16 @@ def test_member_removed_archives_owned_employees_and_purges_access_lists() -> No
     assert (got["owner_id"], got["archived_at"]) == (carol["id"], None)
 
 
-def test_space_deleted_archives_employees_and_disables_ai_users() -> None:
+def test_space_deleted_archives_employees_and_purges_ai_users(monkeypatch) -> None:
+    """删空间：员工归档、AI 用户停用并推给节点；提交后节点删 Linux 用户和工位，再删 AI 账号。"""
     h = TeamHarness()
     alice = h.add_user("alice")
     sid = _space(h, alice)
     emp = _emp(h, alice, sid)
     archived: list[str] = []
     h.ctx.bus.on("employee.archived", lambda session, employee, **_: archived.append(employee.user_id))
+    purges: list[tuple] = []
+    monkeypatch.setattr(employees, "in_background", lambda fn, *args: purges.append((fn, args)))
     h.pushed.clear()
     assert h.client.delete(f"/team/v1/spaces/{sid}", headers=alice["headers"]).status_code == 200
     assert archived == [emp["id"]]
@@ -380,7 +384,24 @@ def test_space_deleted_archives_employees_and_disables_ai_users() -> None:
     assert (user["active"], user["lifecycle"]) == (False, "archived")
     # 提交之后推给节点，推的是停用后的投影
     assert [(u["id"], u["active"]) for _n, u in h.pushed] == [(emp["id"], False)]
-    assert h.store.get_user_assignment(emp["id"]) is not None  # Linux 用户、工位不删
+    [(fn, args)] = purges
+    fn(*args)
+    assert (h.default_node["id"], "user_delete", {"user_id": emp["id"]}) in h.node_calls
+    assert h.store.get_user(emp["id"]) is None
+
+
+def test_space_deleted_purge_keeps_ai_user_when_node_fails() -> None:
+    """节点清不掉就留着 AI 账号（管理端「遗留员工」里手动删），不先删控制面这行。"""
+    def fail(_node_id, method, _params):
+        if method == "user_delete":
+            raise RuntimeError("node down")
+        return {"ok": True}
+    h = TeamHarness(node_handler=fail)
+    alice = h.add_user("alice")
+    sid = _space(h, alice)
+    emp = _emp(h, alice, sid)
+    assert h.client.delete(f"/team/v1/spaces/{sid}", headers=alice["headers"]).status_code == 200
+    assert h.store.get_user(emp["id"]) is not None and h.store.get_user_assignment(emp["id"]) is not None
 
 
 def test_env_read_write_only_for_owner_and_space_admins() -> None:

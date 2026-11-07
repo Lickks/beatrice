@@ -35,6 +35,7 @@ import logging
 import re
 import secrets
 import sys
+import threading
 import time
 from datetime import timedelta
 from typing import Any
@@ -387,6 +388,23 @@ def _push_projections(ctx: TeamContext, user_ids: list[str]) -> list[str]:
 def push_after_commit(ctx: TeamContext, session: Session, user_ids: list[str]) -> None:
     """总线订阅者在别人的事务里，提交后再推投影。"""
     event.listen(session, "after_commit", lambda _s: _push_projections(ctx, user_ids), once=True)
+
+
+def in_background(fn: Any, *args: Any) -> None:
+    """测试里替换成同步调用。"""
+    threading.Thread(target=fn, args=args, name="team-purge-ai-users", daemon=True).start()
+
+
+def purge_ai_users(ctx: TeamContext, user_ids: list[str]) -> None:
+    """空间删除后的 AI 账号：节点删 Linux 用户和个人目录，成功了再删控制面账号（同管理端删遗留账号的顺序）。"""
+    for user_id in user_ids:
+        try:
+            assignment = ctx.store.get_user_assignment(user_id)
+            if assignment is not None:
+                ctx.node_call(str(assignment["node_id"]), "user_delete", {"user_id": user_id}, timeout=600)
+            ctx.service.delete_operator(user_id)
+        except Exception:  # noqa: BLE001 - 清不掉的留在管理端「遗留员工」里
+            log.warning("cleanup of digital employee %s after space deletion failed", user_id, exc_info=True)
 
 
 def _node(ctx: TeamContext, user_id: str, method: str, params: dict[str, Any], timeout: float = 30) -> Any:
@@ -1459,8 +1477,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     def on_space_deleted(session: Session, space_id: str, actor_id: str = "", actor_type: str = ACTOR_MEMBER,
                          **_: Any) -> None:
-        """团队空间删了：数字员工全部归档（运行随之取消），AI 用户停用并推给节点让它停。
-        Linux 用户和工位不删，和真人账号一样由管理员在管理端清理。"""
+        """团队空间删了：数字员工全部归档（运行随之取消），AI 用户停用并推给节点让它停；
+        提交后在后台删掉它们在节点上的 Linux 用户和工位、再删 AI 账号。清不掉的留在管理端「遗留员工」里手动删。"""
         user_ids = []
         for row in session.scalars(select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == space_id)):
             archive_row(ctx, session, row, actor_id, actor_type, space_deleted=True)
@@ -1470,6 +1488,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 user_ids.append(ai_user.id)
         if user_ids:
             push_after_commit(ctx, session, user_ids)
+            event.listen(session, "after_commit", lambda _s: in_background(purge_ai_users, ctx, user_ids), once=True)
 
     ctx.bus.on("member.removed", on_member_removed)
     ctx.bus.on("space.deleted", on_space_deleted)

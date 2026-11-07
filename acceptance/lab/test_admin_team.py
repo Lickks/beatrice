@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
-from lab import Cp, Node, acc_name, delete_operator
-from test_team_employees import lab_model, must, new_employee, operators, team, view
+from lab import Cp, Node, acc_name
+from test_team_employees import lab_model, must, new_employee, operators, team, view, wait_ai_users_gone
 
 
 def op_row(cp: Cp, user_id: str) -> dict[str, Any] | None:
@@ -33,10 +33,7 @@ def space_with_emps(cp: Cp, owner: Node) -> Iterator[tuple[str, list[dict[str, A
         if space_row(cp, sid):
             cp.must("admin_team_space_delete", {"space_id": sid}, timeout=600)
         assert space_row(cp, sid) is None, "团队空间没删掉"
-        for emp in made:
-            if op_row(cp, emp["id"]):
-                delete_operator(cp, emp["username"])
-            assert op_row(cp, emp["id"]) is None, "数字员工的 AI 账号没删掉"
+        wait_ai_users_gone(cp, made)
 
 
 @pytest.mark.case("C-26")
@@ -127,12 +124,9 @@ def test_admin_rescues_space_when_sole_owner_leaves(cp: Cp, me: Node, tmp_accoun
 
 
 @pytest.mark.case("C-30")
-def test_admin_delete_space_leaves_orphan_account_to_clean(cp: Cp, me: Node) -> None:
+def test_admin_delete_space_cleans_up_employee_accounts(cp: Cp, me: Node) -> None:
     with space_with_emps(cp, me) as (sid, made):
-        emp = new_employee(me, sid, made)
+        new_employee(me, sid, made)
         cp.must("admin_team_space_delete", {"space_id": sid}, timeout=600)
         assert space_row(cp, sid) is None
-        row = op_row(cp, emp["id"])
-        assert row and row["employee"] is None, row
-        cp.must("admin_operator_delete", {"name": emp["username"]}, timeout=600)
-        assert op_row(cp, emp["id"]) is None
+        wait_ai_users_gone(cp, made)

@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from lab import CP_URL, Cp, Node, Resp, acc_name, delete_operator, http
+from lab import CP_URL, Cp, Node, Resp, acc_name, http
 from test_team_spaces import listen
 
 
@@ -50,9 +50,19 @@ def space_with_employees(cp: Cp, owner: Node) -> Iterator[tuple[str, list[dict[s
         yield sid, made
     finally:
         must(team("DELETE", f"/spaces/{sid}", owner), "删团队空间")
-        for emp in made:
-            delete_operator(cp, emp["username"])
-            assert not [u for u in operators(cp) if u["id"] == emp["id"]], "数字员工的 AI 账号没删掉"
+        wait_ai_users_gone(cp, made)
+
+
+def wait_ai_users_gone(cp: Cp, made: list[dict[str, Any]], timeout: float = 300) -> None:
+    """删空间后控制面在后台删掉员工在节点上的 Linux 用户和工位、再删 AI 账号；等它们从账号列表里消失。"""
+    deadline, left = time.monotonic() + timeout, []
+    while time.monotonic() < deadline:
+        ids = {u["id"] for u in operators(cp)}
+        left = [e["username"] for e in made if e["id"] in ids]
+        if not left:
+            return
+        time.sleep(2)
+    raise AssertionError(f"删空间后数字员工的 AI 账号没被自动清掉: {left}")
 
 
 def lab_model(owner: Node, sid: str, engine: str) -> str:
