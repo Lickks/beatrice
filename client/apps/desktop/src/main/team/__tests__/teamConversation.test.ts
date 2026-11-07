@@ -3,6 +3,7 @@ import { createTeamEngineAdapter } from '@cindy/maker-core';
 import type { AgentEvent, TeamEngineAdapter } from '@cindy/maker-core';
 import { safeRelativeTarget } from '../../turn-change-set/projection.js';
 import { createGeneratedImageDelivery } from '../../cindy-media/generatedImageDelivery.js';
+import type { TeamConversationReplayResult, TeamConversationReplaySnapshot } from '../../../shared/teamConversation';
 import { firstEventAfterSeq, MAX_CACHED_TEAM_CHATS, parseTeamConversationReplayInput, TeamConversationReplayService, TEAM_CHAT_ACTIVE_MS, type TeamRawConversationEvent, type TeamRawConversationPage } from '../teamConversation';
 
 const at = '2026-10-30T12:00:00.000Z';
@@ -20,6 +21,12 @@ function fixtureEvent(input: { event: unknown }): Record<string, unknown> {
   if (!isEventRecord(input.event)) throw new Error('fixture event must be a record');
   return input.event;
 }
+/** 读快照字段的用例都在投影有变化时取：顺带断言拿到的不是 unchanged 瘦包、收窄类型 */
+function snapshotOf(result: TeamConversationReplayResult): TeamConversationReplaySnapshot {
+  if (result.unchanged) throw new Error('expected a snapshot, got an unchanged replay');
+  return result;
+}
+
 function harness(pages: TeamRawConversationPage[], translate: (event: Record<string, unknown>) => AgentEvent[] = () => []) {
   const adapter: TeamEngineAdapter = {
     start: vi.fn(() => []), accept: vi.fn(input => translate(input.event as Record<string, unknown>)),
@@ -43,7 +50,7 @@ describe('Team replay boundary', () => {
   it('从0分页重建固定高水位，并拦截真实生命周期', async () => {
     const h = harness([page([raw(1, { type: 'team_run_started', model: 'model', context_window: 200000, fresh_execution: false })], 3),
       page([raw(2), raw(3, { type: 'team_run_finished', status: 'completed' }), raw(4)], 4)]);
-    const result = await h.service.replay({ chatId: 'chat', reset: true });
+    const result = snapshotOf(await h.service.replay({ chatId: 'chat', reset: true }));
     expect(result).toMatchObject({ reset: true, next_cursor: 3, high_watermark: 3, generation: 'g1', revision: 1 });
     expect(h.fetchPage.mock.calls).toEqual([['chat', 0], ['chat', 1]]);
     expect(h.adapter.start).toHaveBeenCalledWith({ run_id: 'run', generation: 'g1', engine: 'claude', model: 'model', contextWindow: 200000, freshExecution: false });
@@ -55,7 +62,7 @@ describe('Team replay boundary', () => {
   it('重新进页面不带reset时复用已有投影：只从游标往后补，返回完整快照，不重新转换旧事件', async () => {
     const h = harness([page([raw(1), raw(2)]), page([raw(3)], 3)], () => [{ type: 'text', data: { text: 'hello', isFinal: true } }]);
     await h.service.replay({ chatId: 'chat', reset: true });
-    const again = await h.service.replay({ chatId: 'chat', afterSeq: 0 });
+    const again = snapshotOf(await h.service.replay({ chatId: 'chat', afterSeq: 0 }));
     expect(h.fetchPage.mock.calls).toEqual([['chat', 0], ['chat', 2]]);
     expect(h.adapter.reset).toHaveBeenCalledTimes(1);
     expect(h.adapter.accept).toHaveBeenCalledTimes(3);
@@ -66,7 +73,7 @@ describe('Team replay boundary', () => {
   it('多窗口同时reset只转换一次，同seq多个UI事件完整返回', async () => {
     const h = harness([page([raw(1)]), { ...page([]), next_cursor: 1, high_watermark: 1 }],
       () => [{ type: 'text', data: { text: 'hello', isFinal: false } }, { type: 'text', data: { text: 'hello', isFinal: true } }]);
-    const [a, b] = await Promise.all([h.service.replay({ chatId: 'chat', reset: true }), h.service.replay({ chatId: 'chat', reset: true })]);
+    const [a, b] = await Promise.all([h.service.replay({ chatId: 'chat', reset: true }).then(snapshotOf), h.service.replay({ chatId: 'chat', reset: true }).then(snapshotOf)]);
     expect(h.adapter.accept).toHaveBeenCalledTimes(1);
     expect(a.events).toHaveLength(2);
     expect(b.events).toEqual(a.events);
@@ -80,10 +87,10 @@ describe('Team replay boundary', () => {
       () => vi.mocked(h.adapter.accept).mock.calls.length === 1 ? [{ type: 'tool_result', data: { toolUseIds: ['tool'], summary: 'summary' } }] :
         vi.mocked(h.adapter.accept).mock.calls.length === 2 ? [{ type: 'tool_result_full', data: { toolUseId: 'tool', fullText: full } }] :
         [{ type: 'tool_result', data: { toolUseIds: ['tool'], summary: 'late summary' } }]);
-    const snapshot = await h.service.replay({ chatId: 'chat' });
+    const snapshot = snapshotOf(await h.service.replay({ chatId: 'chat' }));
     expect(new Set(snapshot.events.map(event => event.persistId)).size).toBe(1);
     expect(snapshot.events.map(event => event.resolvedContent)).toEqual(['summary', full, full]);
-    const delta = await h.service.replay({ chatId: 'chat', afterSeq: 3 });
+    const delta = snapshotOf(await h.service.replay({ chatId: 'chat', afterSeq: 3 }));
     expect(delta.reset).toBeUndefined();
     expect(delta.events).toHaveLength(1);
     expect(delta.events[0].resolvedContent).toBe(full);
@@ -94,7 +101,7 @@ describe('Team replay boundary', () => {
     const h = harness([page([raw(1)]), page([raw(3)], 3), page([raw(1), raw(2), raw(3)], 3)],
       () => [{ type: 'text', data: { text: 'x', isFinal: false } }]);
     await h.service.replay({ chatId: 'chat' });
-    const result = await h.service.replay({ chatId: 'chat', afterSeq: 1 });
+    const result = snapshotOf(await h.service.replay({ chatId: 'chat', afterSeq: 1 }));
     expect(h.fetchPage.mock.calls).toEqual([['chat', 0], ['chat', 1], ['chat', 0]]);
     expect(result.reset).toBe(true);
     // 三条原始事件都重放了；完整快照把同一块的增量拼成一条
@@ -106,7 +113,7 @@ describe('Team replay boundary', () => {
     const g2 = raw(2, {}, { run_id: 'run2', run_seq: 1, generation: 'g2' });
     const h = harness([page([raw(1)]), page([g2], 2, 'g2'), page([raw(1), g2], 2, 'g2')]);
     await h.service.replay({ chatId: 'chat' });
-    const result = await h.service.replay({ chatId: 'chat', afterSeq: 1 });
+    const result = snapshotOf(await h.service.replay({ chatId: 'chat', afterSeq: 1 }));
     expect(result).toMatchObject({ reset: true, generation: 'g2', next_cursor: 2 });
     expect(h.adapter.start).toHaveBeenLastCalledWith({ run_id: 'run2', generation: 'g2', engine: 'claude' });
   });
@@ -133,7 +140,7 @@ describe('Team replay boundary', () => {
       raw(3, { type: 'team_history_message', message: { type: 'tool_use', call_id: 'call', tool: 'Read', input: { path: 'a' } } }),
       raw(4, { type: 'team_history_message', message: { type: 'tool_result', call_id: 'call', output: 'full historical result' } }),
     ])]);
-    const result = await h.service.replay({ chatId: 'chat' });
+    const result = snapshotOf(await h.service.replay({ chatId: 'chat' }));
     expect(result.events.map(row => row.event.type)).toEqual(['text', 'tool_use', 'tool_result_full']);
     expect(result.events[2].resolvedContent).toBe('full historical result');
     expect(h.adapter.start).not.toHaveBeenCalled();
@@ -146,7 +153,7 @@ describe('Team replay boundary', () => {
     ]), page([raw(3, { type: 'team_branch_reset', cutoff_seq: 1, anchor_run_id: 'run', mode: 'after' },
       { run_id: 'tctrl_command', run_seq: 1 })], 3)], () => [{ type: 'text', data: { text: 'x', isFinal: true } }]);
     await h.service.replay({ chatId: 'chat' });
-    const reset = await h.service.replay({ chatId: 'chat', afterSeq: 2 });
+    const reset = snapshotOf(await h.service.replay({ chatId: 'chat', afterSeq: 2 }));
     expect(reset).toMatchObject({ reset: true, next_cursor: 3, visibleRunIds: ['run'] });
     expect(reset.events.map(row => row.seq)).toEqual([1]);
     expect(h.adapter.start).toHaveBeenCalledTimes(2);
@@ -159,12 +166,12 @@ describe('Team replay boundary', () => {
       raw(1), raw(2, { type: 'team_media', source_path: '/work/image.png', path: '/tmp/chats/chat/image.png', mime: 'image/png' }),
     ]), page([raw(3, { type: 'team_branch_reset', cutoff_seq: 1, anchor_run_id: 'run', mode: 'after' },
       { run_id: 'tctrl_command', run_seq: 1 })], 3), { ...page([]), next_cursor: 3, high_watermark: 3 }]);
-    const first = await h.service.replay({ chatId: 'chat' });
+    const first = snapshotOf(await h.service.replay({ chatId: 'chat' }));
     expect(first.media).toEqual([{ runId: 'run', seq: 2, sourcePath: '/work/image.png', path: '/tmp/chats/chat/image.png', mime: 'image/png' }]);
     expect(h.adapter.accept).toHaveBeenCalledTimes(1);
-    const reset = await h.service.replay({ chatId: 'chat', afterSeq: 2 });
+    const reset = snapshotOf(await h.service.replay({ chatId: 'chat', afterSeq: 2 }));
     expect(reset.media).toEqual([]);
-    const otherWindow = await h.service.replay({ chatId: 'chat', afterSeq: 2 });
+    const otherWindow = snapshotOf(await h.service.replay({ chatId: 'chat', afterSeq: 2 }));
     expect(otherWindow.reset).toBe(true);
     expect(otherWindow.media).toEqual([]);
   });
@@ -176,7 +183,7 @@ describe('Team replay boundary', () => {
       raw(3, { type: 'team_branch_reset', cutoff_seq: 2, anchor_run_id: 'cutoff', mode }, { run_id: 'tctrl_command', run_seq: 1 }),
     ];
     const h = harness([page(events)], event => [{ type: 'text', data: { text: String(event.uuid), isFinal: true } }]);
-    const result = await h.service.replay({ chatId: 'chat' });
+    const result = snapshotOf(await h.service.replay({ chatId: 'chat' }));
     expect(result.events.map(event => event.seq)).toEqual(mode === 'before' ? [1] : [1, 2]);
     expect(result.anchors.every(anchor => mode === 'before' ? anchor.seq < 2 : anchor.seq <= 2)).toBe(true);
     expect(result.visibleRunIds).toEqual(mode === 'before' ? ['old'] : ['old', 'cutoff']);
@@ -184,7 +191,7 @@ describe('Team replay boundary', () => {
       raw(1, { type: 'team_media', source_path: '/a', path: '/tmp/a', mime: 'image/png' }),
       raw(2, { type: 'team_branch_reset', cutoff_seq: 1, anchor_run_id: 'run', mode }, { run_id: 'tctrl_command', run_seq: 1 }),
     ])]);
-    const projected = await media.service.replay({ chatId: 'chat' });
+    const projected = snapshotOf(await media.service.replay({ chatId: 'chat' }));
     expect(projected.media.map(item => item.seq)).toEqual(mode === 'before' ? [] : [1]);
     expect(projected.visibleRunIds).toEqual(mode === 'before' ? [] : ['run']);
   });
@@ -197,7 +204,7 @@ describe('Team replay boundary', () => {
     ])], event => event.type === 'stream_event' || event.type === 'assistant' ? [
       { type: 'text', data: { text: 'answer', isFinal: event.type === 'assistant' } },
     ] : []);
-    const result = await h.service.replay({ chatId: 'chat' });
+    const result = snapshotOf(await h.service.replay({ chatId: 'chat' }));
     const id = result.events[0].persistId;
     expect(result.events[1].persistId).toBe(id);
     expect(result.anchors.filter(anchor => anchor.clientId === id)).toHaveLength(1);
@@ -219,7 +226,7 @@ describe('Team replay boundary', () => {
       codex(9, { method: 'turn/completed', params: { threadId: 'child', turn: { id: 'child-turn' } } }),
       codex(10, { method: 'item/completed', params: { threadId: 'root', turnId: 'root-turn' } }),
     ])], event => event.method === 'item/completed' ? [{ type: 'text', data: { text: 'message', isFinal: true } }] : []);
-    const result = await h.service.replay({ chatId: 'chat' });
+    const result = snapshotOf(await h.service.replay({ chatId: 'chat' }));
     expect(result.anchors.some(anchor => anchor.sessionId === 'child' || anchor.turnId === 'child-turn')).toBe(false);
     const child = result.events.find(event => event.seq === 7)!;
     expect(result.anchors.find(anchor => anchor.clientId === child.persistId)).toBeUndefined();
@@ -246,7 +253,7 @@ describe('Team replay boundary', () => {
     ];
     const service = new TeamConversationReplayService({ createAdapter: createTeamEngineAdapter,
       fetchPage: async () => page(rows), getScope: () => 'fake-account' });
-    const result = await service.replay({ chatId: 'chat' });
+    const result = snapshotOf(await service.replay({ chatId: 'chat' }));
     expect(result.events.find(row => row.event.type === 'text')?.event.data).toMatchObject({ text: 'answer' });
     const results = result.events.filter(row => ['tool_result', 'tool_result_full'].includes(row.event.type));
     expect(results.length).toBeGreaterThanOrEqual(2);
@@ -273,7 +280,7 @@ describe('Team replay boundary', () => {
       raw(5, { type: 'team_run_finished', status: 'completed' }, { engine: 'codex' })];
     const service = new TeamConversationReplayService({ createAdapter: createTeamEngineAdapter,
       fetchPage: async () => page(rows), getScope: () => 'fake-account' });
-    const result = await service.replay({ chatId: 'chat' });
+    const result = snapshotOf(await service.replay({ chatId: 'chat' }));
     expect(result.anchors).toEqual(expect.arrayContaining([
       expect.objectContaining({ sessionId: 'thread', threadStart: true }),
       expect.objectContaining({ sessionId: 'thread', turnId: 'turn', clientId: expect.any(String) }),
@@ -296,7 +303,7 @@ describe('Team replay boundary', () => {
     const resolveMedia = vi.fn(async () => [{ kind: 'image' as const, url }]);
     const service = new TeamConversationReplayService({ createAdapter: () => adapter, getScope: () => 'account',
       resolveMedia, fetchPage: async () => page([raw(1), raw(2)]) });
-    const result = await service.replay({ chatId: 'chat' });
+    const result = snapshotOf(await service.replay({ chatId: 'chat' }));
     expect(result.events.map(row => ({ event: row.event, ...(row.resolvedContent ? { resolvedContent: row.resolvedContent } : {}) }))).toEqual(published);
     expect(resolveMedia).toHaveBeenCalledTimes(1);
     expect(new Set(result.events.map(row => row.persistId)).size).toBe(2);
@@ -307,7 +314,7 @@ describe('Team replay boundary', () => {
     const h = harness([page([raw(1, { type: 'team_turn_change_set', native_turn_id: 'native', provider: 'claude-code',
       cwd: '/data/operators/user/work', diff: diff('file.ts') + diff('.env'), phase: 'completed', isComplete: true,
       hasOpaqueWrite: true, incompleteReasons: [] })])]);
-    const result = await h.service.replay({ chatId: 'chat' });
+    const result = snapshotOf(await h.service.replay({ chatId: 'chat' }));
     expect(result.events).toEqual([]);
     expect(h.adapter.accept).not.toHaveBeenCalled();
     expect(result.turnChangeSets).toHaveLength(1);
@@ -330,7 +337,7 @@ describe('Team replay boundary', () => {
       codex(7, { method: 'turn/started', params: { threadId: 'root', turn: { id: 'second' } } }),
       codex(8, { type: 'team_native_turn_completed', native_turn_id: 'second', file_snapshot: null }),
     ])]);
-    const result = await h.service.replay({ chatId: 'chat' });
+    const result = snapshotOf(await h.service.replay({ chatId: 'chat' }));
     expect(result.anchors.find(anchor => anchor.kind === 'user' && anchor.seq === 6)).toMatchObject({ seq: 6, turnId: 'first', threadStart: false });
     expect(result.anchors.some(anchor => anchor.kind === 'user' && anchor.turnId === 'second')).toBe(false);
     expect(result.anchors.find(anchor => anchor.kind === 'assistant' && anchor.seq === 8)).toMatchObject({ turnId: 'second', fileSnapshot: null });
@@ -349,7 +356,7 @@ describe('Team replay boundary', () => {
       raw(7, { type: 'assistant', uuid: 'A2', session_id: 'session' }),
       raw(8, { type: 'team_native_turn_completed', native_turn_id: 'U2', file_snapshot: snapshot('after2') }),
     ])], event => event.type === 'assistant' ? [{ type: 'text', data: { text: String(event.uuid), isFinal: true } }] : []);
-    const result = await h.service.replay({ chatId: 'chat' });
+    const result = snapshotOf(await h.service.replay({ chatId: 'chat' }));
     for (const [index, turn] of ['U1', 'U2'].entries()) {
       const row = result.events.find(row => (row.event.data as { text?: string }).text === `A${index + 1}`)!;
       expect(result.anchors.find(anchor => anchor.clientId === row.persistId)).toMatchObject({ turnId: turn,
@@ -370,7 +377,7 @@ describe('Team replay boundary', () => {
     const resolveMedia = vi.fn(async () => [{ kind: 'image' as const, url: 'team-media://chats/chat/%2Fwork%2Foriginal.png', delivered: true }]);
     const service = new TeamConversationReplayService({ createAdapter: () => adapter, getScope: () => 'account', resolveMedia,
       fetchPage: async () => page(events.map((_, index) => raw(index + 1, { index }))) });
-    const result = await service.replay({ chatId: 'chat' });
+    const result = snapshotOf(await service.replay({ chatId: 'chat' }));
     expect(resolveMedia).toHaveBeenCalledWith('chat', 'run', [{ kind: 'image', path: '/work/original.png', delivered: true }], []);
     expect(JSON.parse(result.events.find(row => row.event.type === 'tool_result_full')!.resolvedContent!)).toMatchObject({
       cindy_process_media: [{ delivered: true }], xdt_image_urls: ['team-media://chats/chat/%2Fwork%2Foriginal.png'] });
@@ -387,7 +394,7 @@ describe('Team replay boundary', () => {
       fetchPage: async () => page(events), resolveMedia: async (_chat, _run, items) => items.map(item => ({ kind: item.kind,
         url: `team-media://chats/chat/${encodeURIComponent(item.path!)}` })) });
     const first = create();
-    const replay = await first.replay({ chatId: 'chat' });
+    const replay = snapshotOf(await first.replay({ chatId: 'chat' }));
     const results = replay.events.filter(row => row.event.type === 'tool_result_full');
     expect(results).toHaveLength(2);
     expect(new Set(results.map(row => row.persistId)).size).toBe(2);
@@ -411,7 +418,7 @@ describe('Team replay boundary', () => {
     const service = new TeamConversationReplayService({ createAdapter: () => adapter, getScope: () => 'account', resolveMedia,
       fetchPage: async () => page([raw(1, { type: 'assistant', uuid: 'A', session_id: 'session' }), raw(2, { type: 'result' }),
         raw(3, { type: 'team_run_finished', status: 'completed' })]) });
-    const result = await service.replay({ chatId: 'chat' });
+    const result = snapshotOf(await service.replay({ chatId: 'chat' }));
     const orphan = result.events.find(row => row.event.type === 'tool_result_full')!;
     expect(orphan.resolvedContent).toContain('team-media://');
     expect(JSON.stringify(result)).not.toContain(encoded);
@@ -436,12 +443,12 @@ describe('Team replay boundary', () => {
       raw(5, state('second', 'applied', false), { engine }), raw(6, state('first', 'undone', true, true), { engine })];
     const fetchPage = vi.fn(async () => page(rows.slice(0, 4)));
     const service = new TeamConversationReplayService({ createAdapter: createTeamEngineAdapter, fetchPage, getScope: () => 'account', preferCache: true });
-    const initial = await service.replay({ chatId: 'chat' });
+    const initial = snapshotOf(await service.replay({ chatId: 'chat' }));
     expect(initial.turnChangeSets.find(value => value.providerTurnId === 'first')).toMatchObject({ anchorRunId: 'run', isReversible: true, workspaceState: 'applied' });
     expect(initial.turnChangeSets.find(value => value.providerTurnId === 'second')?.isReversible).toBe(false);
     await service.acceptLive(rows[4]);
     await service.acceptLive(rows[5]);
-    const live = await service.replay({ chatId: 'chat', afterSeq: 4 });
+    const live = snapshotOf(await service.replay({ chatId: 'chat', afterSeq: 4 }));
     expect(fetchPage).toHaveBeenCalledTimes(1);
     expect(live.turnChangeSets.find(value => value.providerTurnId === 'first')).toMatchObject({ isReversible: true, workspaceState: 'undone' });
     expect(live.turnChangeSets.find(value => value.providerTurnId === 'second')?.isReversible).toBe(false);
@@ -482,7 +489,7 @@ describe('Team replay boundary', () => {
       { type: 'account_usage', data: { secret: true } }, { type: 'session_id', data: { sessionId: 'private' } },
       { type: 'text', data: { text, isFinal: true }, sessionInstanceId: 'internal' },
     ]);
-    const result = await h.service.replay({ chatId: 'chat' });
+    const result = snapshotOf(await h.service.replay({ chatId: 'chat' }));
     expect(result.events).toHaveLength(1);
     expect(result.events[0].event.data).toMatchObject({ text });
     expect(result.events[0].event).not.toHaveProperty('sessionInstanceId');
@@ -501,16 +508,14 @@ describe('增量回放', () => {
     expect(firstEventAfterSeq([], 3)).toBe(0);
   });
 
-  it('没有新事件且投影没变化时直接返回原快照，并标 unchanged', async () => {
+  it('没有新事件且投影没变化时只回游标和版本，不带历史', async () => {
     const h = harness([page([raw(1)]), { ...page([]), next_cursor: 1, high_watermark: 1 }, { ...page([]), next_cursor: 1, high_watermark: 1 }],
       () => [{ type: 'text', data: { text: 'x', isFinal: true } }]);
-    const first = await h.service.replay({ chatId: 'chat', reset: true });
+    const first = snapshotOf(await h.service.replay({ chatId: 'chat', reset: true }));
     const second = await h.service.replay({ chatId: 'chat', afterSeq: 1 });
-    expect(second.unchanged).toBe(true);
-    expect(second.events).toEqual(first.events);
-    expect(second.next_cursor).toBe(1);
-    // 第二次起复用同一份快照对象：数组不再重新切片
-    expect(await h.service.replay({ chatId: 'chat', afterSeq: 1 })).toBe(second);
+    // 瘦控制包：每 2 秒的空转对账不再把整段对话跨 IPC 克隆
+    expect(second).toEqual({ unchanged: true, next_cursor: 1, high_watermark: 1, generation: first.generation, revision: first.revision });
+    expect(await h.service.replay({ chatId: 'chat', afterSeq: 1 })).toEqual(second);
     // 有变化时不带 unchanged
     expect(first.unchanged).toBeUndefined();
   });
@@ -519,9 +524,9 @@ describe('增量回放', () => {
     const h = harness([page([raw(1)]), page([raw(2)], 2), { ...page([]), next_cursor: 2, high_watermark: 2 }],
       () => [{ type: 'text', data: { text: 'x', isFinal: true } }]);
     await h.service.replay({ chatId: 'chat', reset: true });
-    const a = await h.service.replay({ chatId: 'chat', afterSeq: 1 });
+    const a = snapshotOf(await h.service.replay({ chatId: 'chat', afterSeq: 1 }));
     expect(a.events.map((event) => event.seq)).toEqual([2]);
-    const b = await h.service.replay({ chatId: 'chat', afterSeq: 1 });
+    const b = snapshotOf(await h.service.replay({ chatId: 'chat', afterSeq: 1 }));
     expect(b.unchanged).toBeUndefined();
     expect(b.events.map((event) => event.seq)).toEqual([2]);
   });
@@ -529,7 +534,7 @@ describe('增量回放', () => {
   it('再来的增量事件仍然从头到尾完整返回，不受二分切片影响', async () => {
     const h = harness([page([raw(1), raw(2)]), page([raw(3)], 3)], () => [{ type: 'text', data: { text: 'x', isFinal: true } }]);
     await h.service.replay({ chatId: 'chat' });
-    const delta = await h.service.replay({ chatId: 'chat', afterSeq: 2 });
+    const delta = snapshotOf(await h.service.replay({ chatId: 'chat', afterSeq: 2 }));
     expect(delta.unchanged).toBeUndefined();
     expect(delta.events.map((event) => event.seq)).toEqual([3]);
   });

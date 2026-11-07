@@ -164,8 +164,9 @@ export function registerTeamIpc(): void {
     try { input = parseTeamConversationFileInput(raw); }
     catch { return throwIpcError('INVALID_PARAMS', 'Invalid Team conversation file input'); }
     try {
+      // afterSeq 0 一律给完整快照，不会是 unchanged
       const snapshot = await teamConversationReplay.replay({ chatId: input.chatId });
-      const media = [...snapshot.media].reverse().find(item => item.sourcePath === input.path || item.path === input.path);
+      const media = [...(snapshot.unchanged ? [] : snapshot.media)].reverse().find(item => item.sourcePath === input.path || item.path === input.path);
       const target = media?.path || input.path;
       return await readTeamConversationFile({ chatId: input.chatId, path: target });
     }

@@ -4,7 +4,7 @@ import { createToolResultProjectionState, flushPendingToolResults, generatedImag
 import { projectGeneratedImageDelivery } from '../cindy-media/generatedImageDelivery.js';
 import { detailTurnChangeSet, projectTurnChangeSet } from '../turn-change-set/projection.js';
 import type { TurnChangeSetDetail, TurnChangeIncompleteReason } from '../../shared/turnChangeSet.js';
-import { compactStreamDeltas, type TeamConversationAnchor, type TeamConversationEvent, type TeamConversationMedia, type TeamConversationReplayInput, type TeamConversationReplayResult } from '../../shared/teamConversation.js';
+import { compactStreamDeltas, type TeamConversationAnchor, type TeamConversationEvent, type TeamConversationMedia, type TeamConversationReplayInput, type TeamConversationReplayResult, type TeamConversationReplaySnapshot } from '../../shared/teamConversation.js';
 
 /** CP 私有聊天流的原始事件；只能由 main 的受控 HTTP / SSE 入口提供。 */
 export interface TeamRawConversationEvent {
@@ -73,7 +73,7 @@ interface ChatState {
   /** 最近一次被窗口回放（挂载中的视图每 2 秒回放一次），LRU 回收时跳过 */
   lastAccess: number;
   /** 上次回放返回的快照（数组已切片，可安全复用）；没有变化时直接返回它 */
-  lastSnapshot?: TeamConversationReplayResult;
+  lastSnapshot?: TeamConversationReplaySnapshot;
   /** consume 之后投影有变化；false 时回放可以走「没有变化」快路径 */
   dirty: boolean;
 }
@@ -184,13 +184,13 @@ export class TeamConversationReplayService {
         // 多窗口同时要求 reset 时，后到的窗口仍取完整快照，但不会再次喂入同一批事件。
         if (reset) state.resetSeq = state.cursor;
         reset ||= input.reset === true || after === 0 || replaced || after < state.resetSeq || branchRevision !== state.branchRevision;
-        // 请求方已追到当前游标、投影也没动：直接复用上次快照，渲染端据此跳过 setSnapshot。
+        // 请求方已追到当前游标、投影也没动：只回游标和版本，渲染端据此跳过 setSnapshot。
         // 快照按对话共用、不分窗口，落后的窗口（after < cursor）必须拿到增量
         if (!reset && after >= state.cursor && !state.dirty && state.lastSnapshot) {
-          if (!state.lastSnapshot.unchanged) state.lastSnapshot = { ...state.lastSnapshot, unchanged: true as const };
-          return state.lastSnapshot;
+          const { next_cursor, high_watermark, generation, revision } = state.lastSnapshot;
+          return { unchanged: true as const, next_cursor, high_watermark, generation, revision };
         }
-        const snapshot: TeamConversationReplayResult = {
+        const snapshot: TeamConversationReplaySnapshot = {
           // 增量只切出新 seq 的那一小段（二分定位）；完整快照把流式增量压实
           events: reset ? compactStreamDeltas(state.events) : state.events.slice(firstEventAfterSeq(state.events, after)),
           anchors: state.anchors.slice(),

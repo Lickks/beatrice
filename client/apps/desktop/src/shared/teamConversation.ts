@@ -47,7 +47,7 @@ export interface TeamConversationMedia {
 }
 
 /** 游标基于 CP 原始事件；同一 seq 可以产生多个展示事件。 */
-export interface TeamConversationReplayResult {
+export interface TeamConversationReplaySnapshot {
   events: TeamConversationEvent[];
   anchors: TeamConversationAnchor[];
   visibleRunIds: string[];
@@ -59,12 +59,22 @@ export interface TeamConversationReplayResult {
   revision: number;
   /** 为 true 时，events 是从 0 重建的快照，调用方应替换展示状态。 */
   reset?: true;
-  /**
-   * 为 true 时主进程投影自上次回放后没有任何变化（没有新事件、锚点 / 媒体也没动）：
-   * 调用方应只推进游标，不重建展示状态、不 setSnapshot。
-   */
-  unchanged?: true;
+  unchanged?: never;
 }
+
+/**
+ * 主进程投影自上次回放后没有任何变化（没有新事件、锚点 / 媒体也没动）：只带游标和版本，
+ * 调用方只推进游标，不重建展示状态、不 setSnapshot。不带历史，免得每次对账都把整段对话跨 IPC 克隆一遍。
+ */
+export interface TeamConversationReplayUnchanged {
+  unchanged: true;
+  next_cursor: number;
+  high_watermark: number;
+  generation: string;
+  revision: number;
+}
+
+export type TeamConversationReplayResult = TeamConversationReplaySnapshot | TeamConversationReplayUnchanged;
 
 export const TEAM_CONVERSATION_REPLAY_CHANNEL = 'team:replayConversation';
 
