@@ -148,7 +148,7 @@ _ACCOUNT_PATH = re.compile(r"^operators/([^/]+)(?:/(.+))?$")
 class NodeView:
     """判定节点数据目录要的现场：哪些 ``operators/<目录>`` 是现有账号、哪些引擎版本在用。"""
 
-    #: 个人目录名 → 节点上的账号名（控制面的 username）
+    #: 个人目录名 → 节点上的账号名（就是控制面的账号 id）
     accounts: dict[str, str]
     #: 引擎的当前版和上一版（``engine-runtimes/<引擎>/versions/<版本>``）
     keep: frozenset[str]

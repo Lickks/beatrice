@@ -152,7 +152,7 @@ def test_list_routes_to_account_or_node(env) -> None:
 
 
 def test_node_listing_maps_account_name_to_control_id(env) -> None:
-    entries = [{"name": "alice", "reason": "account", "account": "alice"}, {"name": "gone", "reason": None}]
+    entries = [{"name": "alice", "reason": "account", "account": "u1"}, {"name": "gone", "reason": None}]
     original = env.cleanup.node_call
     env.cleanup.node_call = lambda *a, **k: {"path": "operators", "entries": [dict(e) for e in entries]}
     try:
