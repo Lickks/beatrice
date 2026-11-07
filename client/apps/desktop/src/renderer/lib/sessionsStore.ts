@@ -100,6 +100,8 @@ let sessionSpendRevision = 0;
 type StoreChange = 'updated' | 'reset';
 
 const subs = new Set<(change: StoreChange) => void>();
+type SessionPatchListener = (id: string, patch: Partial<Session>, row: Session | null) => void;
+const patchSubs = new Set<SessionPatchListener>();
 
 function notify(change: StoreChange = 'updated'): void {
   subs.forEach((fn) => fn(change));
@@ -732,10 +734,16 @@ function applyAuthoritativeStatusSession(
     touched = true;
   }
   if (touched) notify();
+  patchSubs.forEach((fn) => fn(session.id, session, session));
   for (const filter of toBackfill) requestFilterBackfill(filter);
 }
 
 export const sessionsStore = {
+  /** 每次权威写入都通知,包括不在已加载窗口里的行(row 为 null)。 */
+  subscribePatches(fn: SessionPatchListener): () => void {
+    patchSubs.add(fn);
+    return () => { patchSubs.delete(fn); };
+  },
   subscribe(fn: (change: StoreChange) => void): () => void {
     subs.add(fn);
     return () => {
@@ -1155,6 +1163,7 @@ export const sessionsStore = {
       }
     }
     if (touched) notify();
+    patchSubs.forEach((fn) => fn(id, patch, migratedSession ?? this.findById(id)));
     if (
       pendingBeforePatch &&
       patch.status !== undefined &&

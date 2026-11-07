@@ -50,9 +50,9 @@ interface ChromeActionsProps {
   onToggleSidebar: () => void;
   /**
    * 任务浏览栈。由常驻壳层 MainLayout 持有：设置页会整个卸载本按钮簇，
-   * 快捷键监听不能跟着按钮一起消失。
+   * 快捷键监听不能跟着按钮一起消失。Team 页没有任务浏览栈，不传则不显示这两个按钮。
    */
-  browseHistory: SessionBrowseNavigation;
+  browseHistory?: SessionBrowseNavigation;
   /**
    * 完全隐藏态 hover peek 的触发钮 props(useSidebarPeek)——只挂在折叠按钮上,
    * MenuButton 的 hover 有自己的语义(打开菜单),不参与 peek。
@@ -103,7 +103,7 @@ export function ChromeActions({
       {/* 任务浏览历史：与浏览器同惯例，左键后退、右键前进；到边界置灰并把
           tooltip 换成「为什么不可用」。尺寸与相邻的菜单/折叠按钮同为 28px，
           圆角走 ChromeIconButton 默认的控件 pill（DESIGN §5）。 */}
-      <SessionHistoryButtons {...browseHistory} />
+      {browseHistory && <SessionHistoryButtons {...browseHistory} />}
     </div>
   );
 }

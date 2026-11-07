@@ -15,6 +15,8 @@ export const CHROME_ACTIONS_GEOMETRY = {
    * 加删按钮时同步改这里，挖洞与占位都跟着它。
    */
   clusterWidth: 124,
+  /** Team 页没有任务浏览历史，只有折叠、菜单两个按钮。 */
+  teamClusterWidth: 60,
 } as const;
 
 /** macOS 非全屏时浮动按钮簇的右缘（窗口坐标）。 */

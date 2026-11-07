@@ -319,7 +319,7 @@ function TeamShell() {
   const isMac = window.electronAPI?.platform === 'darwin';
   // ChromeActions 钉在窗口左上角（mac 让红绿灯），切换器紧跟其后，与 Solo 侧栏顶行同一位置
   const chromeLeft = isMac ? CHROME_ACTIONS_GEOMETRY.macTrafficLightLeft : CHROME_ACTIONS_GEOMETRY.defaultLeft;
-  const chromeRight = chromeLeft + CHROME_ACTIONS_GEOMETRY.clusterWidth;
+  const chromeRight = chromeLeft + CHROME_ACTIONS_GEOMETRY.teamClusterWidth;
 
   // 记住在这个团队空间里看到哪了，切走再切回、重开桌面都回到这里
   useEffect(() => saveRoute(dataOwnerId, teamMode(spaceId), `${pathname}${search}`), [dataOwnerId, spaceId, pathname, search]);

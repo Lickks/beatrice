@@ -257,6 +257,8 @@ describe('ModeSwitcher', () => {
       </MemoryRouter>,
     );
     expect(trigger().textContent).toBe('switcher.solo11');
+    // 键盘焦点才弹提示（指针交互后的焦点不弹，见 Tip）。
+    fireEvent.keyDown(document, { key: 'Tab' });
     fireEvent.focus(trigger());
     expect((await screen.findByRole('tooltip')).textContent).toBe('switcher.unreadInSpace\nswitcher.unreadInSpace');
   });
@@ -286,6 +288,7 @@ describe('ModeSwitcher', () => {
     );
     const trigger = container.querySelector('button[aria-label="switcher.label"]')!;
     expect(trigger.textContent).toBe('I3');
+    fireEvent.keyDown(document, { key: 'Tab' });
     fireEvent.focus(trigger);
     expect((await screen.findByRole('tooltip')).textContent).toBe('Infra\nswitcher.unreadInSpace');
   });
