@@ -1,12 +1,13 @@
 import type { AdminData, ControlPlaneNode, ModelGroup, OperatorMigration } from "../../api";
 import type { OperatorRow } from "../operatorShared";
 
-export type Tab = "overview" | "sessions" | "usage" | "workspace";
+export type Tab = "overview" | "sessions" | "usage" | "workspace" | "space";
 export const TABS: Array<{ id: Tab; label: string }> = [
   { id: "overview", label: "概况" },
   { id: "sessions", label: "会话" },
   { id: "usage", label: "用量" },
   { id: "workspace", label: "工作区" },
+  { id: "space", label: "空间" },
 ];
 
 export function parseTab(raw: string | null): Tab {

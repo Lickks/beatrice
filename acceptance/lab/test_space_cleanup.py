@@ -173,7 +173,12 @@ def test_only_selected_account_is_purged(cp: Cp, tmp_account) -> None:
 @pytest.mark.case("C-35")
 def test_browse_account_and_node(cp: Cp) -> None:
     box = Box(cp, "marcus")
-    listing = cp.must("admin_space_list", {"user_id": box.user_id, "path": "home"}, timeout=180)
+    rel = f"home/tmp/{acc_name('b')}.txt"
+    box.write(rel, "acc-browse")  # 单跑这条时 tmp 也一定在
+    try:
+        listing = cp.must("admin_space_list", {"user_id": box.user_id, "path": "home"}, timeout=180)
+    finally:
+        box.remove(rel)
     entries = listing["entries"]
     sizes = [e["bytes"] for e in entries]
     assert sizes == sorted(sizes, reverse=True), "子项没按大小从大到小排"

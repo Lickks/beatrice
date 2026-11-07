@@ -1240,6 +1240,10 @@ class ControlPlaneService:
                 "unix_uid": resource_user.get("unix_uid"),
                 "unix_gid": resource_user.get("unix_gid"),
                 "workspace_count": len(disk.get("workspaces") or []),
+                # 个人目录占用和配额：管理端「空间清理」按这几个筛账号；节点没报上来时为 null
+                "disk_used_bytes": disk.get("total_usage_bytes"),
+                "disk_quota_bytes": disk.get("quota_bytes") if disk.get("quota_enabled") else None,
+                "disk_quota_percent": disk.get("quota_used_percent") if disk.get("quota_enabled") else None,
                 "session_count": live_sessions,
                 "last_session_at": resource_user.get("last_activity_at"),
                 # 模型分组：null = 没挂组 = 目录全放行。

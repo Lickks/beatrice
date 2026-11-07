@@ -112,7 +112,10 @@ class OperatorListPayloadTests(unittest.TestCase):
                             "unix_user": "alice",
                             "unix_uid": 1001,
                             "unix_gid": 1001,
-                            "disk": {"workspaces": ["ws-a", "ws-b"]},
+                            "disk": {
+                                "workspaces": ["ws-a", "ws-b"], "total_usage_bytes": 900,
+                                "quota_enabled": True, "quota_bytes": 1000, "quota_used_percent": 90.0,
+                            },
                             # claude 明确可采（2 个活跃），codex 明确没探过（available=false
                             # 记未知）；求和只算 claude → 2，不能塌成 3 或 0。
                             "claude": {"live_sessions": {"count": 2, "available": True}},
@@ -146,6 +149,8 @@ class OperatorListPayloadTests(unittest.TestCase):
         alice_row = rows["alice"]
         self.assertEqual(alice_row["session_count"], 2)
         self.assertEqual(alice_row["workspace_count"], 2)
+        self.assertEqual((alice_row["disk_used_bytes"], alice_row["disk_quota_bytes"], alice_row["disk_quota_percent"]), (900, 1000, 90.0))
+        self.assertIsNone(rows["bob"]["disk_used_bytes"])
         self.assertEqual(alice_row["unix_uid"], 1001)
         self.assertEqual(alice_row["model_group_name"], "重装")
         self.assertEqual(rows["bob"]["session_count"], None)

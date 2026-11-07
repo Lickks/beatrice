@@ -10,12 +10,13 @@ import { IconRefresh } from "../../icons";
 import AccountsTab from "./AccountsTab";
 import EnginesTab from "./EnginesTab";
 import SessionsTab from "./SessionsTab";
+import SpaceBrowser from "../space/SpaceBrowser";
 import { configSyncWarning, cpuOf, message, ratio, snapshotStale, system, type NodeRow, type Versions } from "./shared";
 import { Note } from "./widgets";
 
-export type Tab = "accounts" | "sessions" | "engines";
+export type Tab = "accounts" | "sessions" | "engines" | "data";
 export const TABS: Array<{ id: Tab; label: string }> = [
-  { id: "accounts", label: "账号" }, { id: "sessions", label: "会话" }, { id: "engines", label: "引擎与认证" },
+  { id: "accounts", label: "账号" }, { id: "sessions", label: "会话" }, { id: "engines", label: "引擎与认证" }, { id: "data", label: "数据目录" },
 ];
 /** 旧链接 ?tab=auth 落到「引擎与认证」；其余不认识的值（含已取消的 config / overview）落到默认页签。 */
 export function parseTab(value: string | null): Tab {
@@ -112,6 +113,10 @@ export default function NodeDetail({
         <AsideStat label="CPU" value={pct(cpu)} unit={cpu === null ? undefined : "%"} meter={meter(cpu)} sub={cpu === null ? "不可用" : undefined} />
         <AsideStat label="内存" value={pct(mem.value)} unit={mem.value === null ? undefined : "%"} meter={meter(mem.value)} sub={mem.value === null ? "不可用" : mem.used !== null ? `${bytes(mem.used)} / ${bytes(mem.total)}` : undefined} />
         <AsideStat label="磁盘" value={pct(disk.value)} unit={disk.value === null ? undefined : "%"} meter={meter(disk.value)} sub={disk.value === null ? "不可用" : disk.used !== null ? `${bytes(disk.used)} / ${bytes(disk.total)}` : undefined} />
+        <div className="nw-space-acts">
+          <button type="button" className="secondary sm" onClick={() => navigate(`/space?node=${encodeURIComponent(node.id)}`)}>清理空间</button>
+          <button type="button" className="quiet sm" onClick={() => onTab("data")}>浏览数据目录</button>
+        </div>
         <AsideStat label="运行中会话" value={sessionCount === null ? "—" : count(sessionCount)} sub={sessionCount === null ? "不可用" : undefined} onClick={() => onTab("sessions")} />
         <AsideStat label="Agent 进程" value={processCount === null ? "—" : count(processCount)} sub={processCount === null ? "不可用" : undefined} onClick={() => onTab("accounts")} />
       </PropGroup>
@@ -138,6 +143,7 @@ export default function NodeDetail({
 
       {tab === "accounts" && <AccountsTab users={users} collecting={collecting} onCollect={() => void collect()} />}
       {tab === "sessions" && <SessionsTab nodeId={node.id} operators={operators} users={users} reloadKey={reloadKey} />}
+      {tab === "data" && <SpaceBrowser token={token!} target={{ nodeId: node.id }} />}
       {tab === "engines" && <EnginesTab nodeId={node.id} installed={versions[node.id]} latest={latest} reloadKey={reloadKey}
         onUpgrade={(engine) => navigate(`/upgrades?node=${encodeURIComponent(node.id)}&engine=${engine}`)} />}
     </DetailLayout>

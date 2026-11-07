@@ -1,0 +1,68 @@
+// 空间清理几处页面共用的文案和小工具。
+import { spaceApi, type SpaceCatalogItem, type SpaceEntryTag, type SpaceItemParams, type SpaceOrder } from "../../api";
+
+export const TAG_LABEL: Record<SpaceEntryTag, string> = {
+  protected: "受保护",
+  tmp: "临时文件",
+  cache: "下载缓存",
+  regenerable: "可重新生成",
+  user: "用户文件",
+  readonly: "只读",
+};
+
+export const SKIP_REASON: Record<string, string> = {
+  space_path_protected: "受保护",
+  space_in_use: "有进程正在使用",
+  space_path_missing: "已不存在",
+  space_path_invalid: "路径中间有软链",
+  space_restore_target_exists: "原位置已有同名文件",
+  space_restore_failed: "放回失败",
+};
+
+export const ORDER_STATUS: Record<SpaceOrder["status"], [string, "ok" | "warn" | "bad" | "off"]> = {
+  running: ["执行中", "warn"],
+  done: ["已完成", "ok"],
+  partial: ["部分失败", "warn"],
+  failed: ["失败", "bad"],
+  cancelled: ["已取消", "off"],
+};
+
+export const ORDER_SOURCE: Record<SpaceOrder["source"], string> = { manual: "按项目清理", browse: "文件浏览", rule: "清理规则" };
+export const MODE_LABEL = { trash: "移到回收站", purge: "立即释放" } as const;
+
+export const TRIGGER_LABEL = { daily: "每天定时", node_disk: "节点磁盘超过", user_quota: "账号配额超过" } as const;
+
+/** 清理项目的默认勾选和天数 */
+export function defaultItems(catalog: SpaceCatalogItem[], onlyDefault = true): SpaceItemParams {
+  const out: SpaceItemParams = {};
+  for (const item of catalog) if (!onlyDefault || item.default) out[item.key] = item.days == null ? {} : { days: item.days };
+  return out;
+}
+
+/** 按分组排好的清理项目：[分组名, 项目][] */
+export function groupedCatalog(catalog: SpaceCatalogItem[]): Array<[string, SpaceCatalogItem[]]> {
+  const groups = new Map<string, SpaceCatalogItem[]>();
+  for (const item of catalog) groups.set(item.group, [...(groups.get(item.group) || []), item]);
+  return [...groups.entries()];
+}
+
+/** 等清理单跑完（浏览里勾选删除用：几秒内就完） */
+export async function waitOrder(token: string, orderId: string, timeoutMs = 10 * 60_000): Promise<SpaceOrder> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const order = await spaceApi.order(token, orderId);
+    if (order.status !== "running" || Date.now() > deadline) return order;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
+export function orderSummary(order: SpaceOrder): { cleaned: number; skipped: number; failed: number } {
+  return order.results.reduce(
+    (acc, r) => ({ cleaned: acc.cleaned + r.cleaned.length, skipped: acc.skipped + r.skipped.length, failed: acc.failed + r.failed.length + (r.status === "failed" ? 1 : 0) }),
+    { cleaned: 0, skipped: 0, failed: 0 },
+  );
+}
+
+export function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}

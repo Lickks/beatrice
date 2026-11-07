@@ -37,6 +37,7 @@ import OverviewPage from "./pages/OverviewPage";
 import QuotasPage from "./pages/QuotasPage";
 import ResourcesPage from "./pages/ResourcesPage";
 import SettingsPage from "./pages/SettingsPage";
+import SpacePage from "./pages/space/SpacePage";
 import TeamSpacesPage from "./pages/TeamSpacesPage";
 import UsagePage from "./pages/UsagePage";
 
@@ -46,6 +47,19 @@ function IconQuota() {
     <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
       <path d="M4 17a8 8 0 1 1 16 0" />
       <path d="M12 17l4-5" />
+    </svg>
+  );
+}
+
+/** 空间清理：磁盘 + 扫帚线。 */
+function IconSpace() {
+  return (
+    <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <ellipse cx="12" cy="6" rx="7" ry="2.5" />
+      <path d="M5 6v6c0 1.4 3.1 2.5 7 2.5" />
+      <path d="M19 6v4" />
+      <path d="M15 21l5-5" />
+      <path d="M14 15l5 5" />
     </svg>
   );
 }
@@ -72,6 +86,7 @@ const NAV: { title?: string; items: NavItem[] }[] = [
       { to: "/domain-accounts", label: "域账号", icon: <IconIdCard /> },
       { to: "/teams", label: "团队空间", icon: <IconTeamSpace /> },
       { to: "/nodes", label: "节点", icon: <IconServer />, badge: "nodes" },
+      { to: "/space", label: "空间清理", icon: <IconSpace /> },
       { to: "/upgrades", label: "引擎与升级", icon: <IconUpload /> },
     ],
   },
@@ -354,6 +369,7 @@ export default function App() {
       <Route path="/nodes" element={page(<ResourcesPage />)} />
       <Route path="/nodes/:nodeId" element={page(<NodeDetailPage />)} />
       <Route path="/resources" element={<Navigate to="/nodes" replace />} />
+      <Route path="/space" element={page(<SpacePage />)} />
       <Route path="/upgrades" element={page(<NodeUpgradePage />)} />
       <Route path="/node-upgrades" element={<Navigate to="/upgrades" replace />} />
       <Route path="/models" element={<ModelsRoute />} />

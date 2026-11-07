@@ -40,6 +40,7 @@ import NodeMoveDialog from "./NodeMoveDialog";
 import OverviewTab from "./OverviewTab";
 import QuotaModal from "./QuotaModal";
 import SessionsTab from "./SessionsTab";
+import SpaceTab from "./SpaceTab";
 import { HumanImpact, humanDeleteBlock, spaceLink } from "./teamParts";
 import { TABS, type ConfirmKind, type DetailCtx, type NodeMoveMode, type QuotaKind, type Tab } from "./types";
 import UsageTab from "./UsageTab";
@@ -240,6 +241,7 @@ export default function OperatorDetail({
         {tab === "sessions" && <SessionsTab ctx={ctx} />}
         {tab === "usage" && <UsageTab ctx={ctx} />}
         {tab === "workspace" && <WorkspaceTab ctx={ctx} />}
+        {tab === "space" && <SpaceTab ctx={ctx} />}
       </DetailLayout>
 
       {moveMode && <NodeMoveDialog ctx={ctx} mode={moveMode} onClose={() => setMoveMode(null)} />}

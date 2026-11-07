@@ -59,7 +59,7 @@ CATALOG: tuple[dict[str, Any], ...] = (
      "roots": ("home/.cache/go-build", "home/go/pkg/mod/cache/download")},
     {"key": "cache_electron", "label": "electron", "group": "包下载缓存", "risk": "medium", "default": False, "days": None,
      "roots": ("home/.cache/electron",)},
-    {"key": "workspace_regenerable", "label": "工作区里能重新生成的目录（node_modules、.venv 等）", "group": "工作区",
+    {"key": "workspace_regenerable", "label": "node_modules、.venv 等可重新生成的目录", "group": "工作区",
      "risk": "medium", "default": False, "days": 30},
 )
 CATALOG_BY_KEY = {item["key"]: item for item in CATALOG}

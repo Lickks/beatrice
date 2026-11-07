@@ -1,5 +1,6 @@
-// 列表底部的批量操作条：分配节点（只对未分配的）、改模型分组、停用、恢复。逐个执行，汇总成功 / 失败。
+// 列表底部的批量操作条：分配节点（只对未分配的）、改模型分组、停用、恢复、清理空间（带着所选账号去空间清理页）。逐个执行，汇总成功 / 失败。
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { assignOperatorNode, setOperatorModelGroup, type ControlPlaneNode, type ModelGroup } from "../../api";
 import { accountName } from "../../components/AccountLabel";
 import ConfirmDialog from "../../components/ConfirmDialog";
@@ -27,6 +28,7 @@ export default function BulkBar({
   onDone: () => Promise<void>;
   onError: (text: string) => void;
 }) {
+  const navigate = useNavigate();
   const [dialog, setDialog] = useState<Dialog>(null);
   const [busy, setBusy] = useState(false);
   const [nodeId, setNodeId] = useState("");
@@ -78,6 +80,11 @@ export default function BulkBar({
           disabled={busy || !resumable.length}
           onClick={() => void runBatch("恢复启用", resumable, (row) => setOperatorLifecycle(token, row.id, "active"))}
         >恢复</button>
+        <button
+          className="secondary sm"
+          disabled={busy || !picked.some((row) => row.home_node_id)}
+          onClick={() => navigate(`/space?users=${picked.filter((row) => row.home_node_id).map((row) => encodeURIComponent(row.id)).join(",")}`)}
+        >清理空间</button>
         <button className="quiet sm" onClick={onClear}>取消</button>
       </div>
 

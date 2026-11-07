@@ -145,6 +145,13 @@ export type ControlPlaneOperator = {
   unix_gid?: number | null;
   workspace_count?: number;
   session_count?: number;
+  /** 个人目录占用、配额（没开配额为 null）；节点没报上来时为 null */
+  disk_used_bytes?: number | null;
+  disk_quota_bytes?: number | null;
+  disk_quota_percent?: number | null;
+  /** 最近一次会话活动（节点心跳里的） */
+  last_session_at?: string | null;
+  lifecycle?: string;
   model_group_id?: string | null;
   model_group_name?: string | null;
   /** 绑定的域账号；空 = 用本地密码登录 */
@@ -1300,3 +1307,87 @@ export function startNodeUpgrade(token: string, version: string, nodeIds: string
 export function getNodeUpgradeLog(token: string, jobId: string, offset: number) {
   return rpc<{ job: NodeUpgradeJob; text: string; offset: number }>(token, "admin_node_upgrade_log", { job_id: jobId, offset });
 }
+
+// ── 空间清理 ────────────────────────────────────────────────────────────────
+
+export type SpaceItemParams = Record<string, { days?: number }>;
+export type SpaceCatalogItem = {
+  key: string;
+  label: string;
+  group: string;
+  risk: "low" | "medium";
+  default: boolean;
+  /** 默认「多少天没改」；null = 这一项不看时间 */
+  days: number | null;
+  roots: string[];
+};
+export type SpaceEntryTag = "protected" | "tmp" | "cache" | "regenerable" | "user" | "readonly";
+export type SpaceEntry = { name: string; path: string; type: "dir" | "file" | "link"; bytes: number; mtime: number; tag: SpaceEntryTag; protected: boolean };
+export type SpaceScanUser = {
+  user_id: string;
+  username?: string;
+  node_id?: string;
+  ok: boolean;
+  error?: string;
+  items?: Record<string, { bytes: number; count: number; paths: string[] }>;
+  top_files?: Array<{ path: string; bytes: number; mtime: number; tag: SpaceEntryTag }>;
+};
+export type SpaceTarget = { user_id: string; items?: SpaceItemParams; paths?: string[] };
+export type SpaceMode = "trash" | "purge";
+export type SpaceOrderResult = {
+  user_id: string;
+  username: string;
+  node_id: string;
+  status: "done" | "failed";
+  cleaned: string[];
+  skipped: Array<{ path: string; reason: string }>;
+  failed: string[];
+  freed_bytes: number;
+  error?: string;
+};
+export type SpaceOrder = {
+  id: string;
+  source: "manual" | "browse" | "rule";
+  rule_id: string | null;
+  mode: SpaceMode;
+  status: "running" | "done" | "partial" | "failed" | "cancelled";
+  targets: SpaceTarget[];
+  results: SpaceOrderResult[];
+  freed_bytes: number;
+  cancel_requested: boolean;
+  error: string | null;
+  client_ip: string | null;
+  created_at: string;
+  finished_at: string | null;
+};
+export type SpaceTrashBatch = { id: string; created_at: number; expires_at: number; bytes: number; entries: Array<{ path: string; bytes: number }> };
+export type SpaceRuleTrigger = { kind: "daily"; hour: number } | { kind: "node_disk" | "user_quota"; percent: number };
+export type SpaceRule = {
+  id: string;
+  name: string;
+  enabled: boolean;
+  trigger: SpaceRuleTrigger;
+  scope: { node_ids?: string[]; user_ids?: string[]; kind?: "human" | "ai" };
+  exclude_user_ids: string[];
+  items: SpaceItemParams;
+  mode: SpaceMode;
+};
+
+export const spaceApi = {
+  catalog: (token: string) => rpc<{ items: SpaceCatalogItem[]; trash_ttl_sec: number }>(token, "admin_space_catalog"),
+  scan: (token: string, userIds: string[], items: SpaceItemParams, topFiles = false) =>
+    rpc<{ users: SpaceScanUser[] }>(token, "admin_space_scan", { user_ids: userIds, items, top_files: topFiles }),
+  list: (token: string, target: { userId: string } | { nodeId: string }, path: string) =>
+    rpc<{ path: string; entries: SpaceEntry[] }>(token, "admin_space_list", "userId" in target ? { user_id: target.userId, path } : { node_id: target.nodeId, path }),
+  clean: (token: string, mode: SpaceMode, targets: SpaceTarget[]) => rpc<SpaceOrder>(token, "admin_space_clean", { mode, targets }),
+  orders: (token: string, limit = 100) => rpc<{ orders: SpaceOrder[] }>(token, "admin_space_orders", { limit }),
+  order: (token: string, orderId: string) => rpc<SpaceOrder>(token, "admin_space_order_get", { order_id: orderId }),
+  cancel: (token: string, orderId: string) => rpc<SpaceOrder>(token, "admin_space_order_cancel", { order_id: orderId }),
+  trash: (token: string, userId: string) => rpc<{ batches: SpaceTrashBatch[] }>(token, "admin_space_trash_list", { user_id: userId }),
+  restore: (token: string, userId: string, batchId: string) =>
+    rpc<{ restored: string[]; skipped: Array<{ path: string; reason: string }> }>(token, "admin_space_trash_restore", { user_id: userId, batch_id: batchId }),
+  purgeTrash: (token: string, userId: string, batchId: string) => rpc<{ freed_bytes: number }>(token, "admin_space_trash_purge", { user_id: userId, batch_id: batchId }),
+  rules: (token: string) => rpc<{ rules: SpaceRule[]; catalog: SpaceCatalogItem[] }>(token, "admin_space_rules_get"),
+  saveRules: (token: string, rules: SpaceRule[]) => rpc<{ rules: SpaceRule[] }>(token, "admin_space_rules_set", { rules }),
+  runRule: (token: string, ruleId: string) => rpc<SpaceOrder>(token, "admin_space_rule_run", { rule_id: ruleId }),
+};
