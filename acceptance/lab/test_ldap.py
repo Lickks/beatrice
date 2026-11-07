@@ -1,6 +1,6 @@
-"""LDAP / AD 登录：A-06 ~ A-09。连的是测试 AD（默认 10.0.9.249，bgintech.local）。
+"""LDAP / AD 登录：A-06 ~ A-12。连的是测试 AD（默认 10.0.10.171，company.local，和 lab 平时连的是同一台）。
 
-测试域账号要求：在 AD 里存在、启用，且 lab 上没有同名 Beatrice 账号、没被任何账号绑定。
+测试域账号（ACC_LDAP_USER，现用 administrator）要求：在 AD 里存在、启用，且 lab 上没有同名 Beatrice 账号、没被任何账号绑定。
 绑定密码和测试域账号的密码走环境变量；缺了直接判失败，不 skip。
 lab 自己平时开着 LDAP（marcus 绑了域账号走域登录）。用例把设置临时指向测试 AD，收尾放回原值；
 接口读不出原来的绑定密码，所以要 ACC_LAB_LDAP_BIND_PASSWORD 把它带回去，缺了不改设置直接判失败，
@@ -19,12 +19,12 @@ from lab import Cp, acc_name, delete_operator
 LDAP = {
     "enabled": True,
     "label": "acc-ldap",
-    "host": os.environ.get("ACC_LDAP_HOST", "10.0.9.249"),
+    "host": os.environ.get("ACC_LDAP_HOST", "10.0.10.171"),
     "port": int(os.environ.get("ACC_LDAP_PORT", "389")),
     "tls": os.environ.get("ACC_LDAP_TLS", "none"),
-    "bind_dn": os.environ.get("ACC_LDAP_BIND_DN", "cn=Administrator,cn=Users,dc=bgintech,dc=local"),
+    "bind_dn": os.environ.get("ACC_LDAP_BIND_DN", "Administrator@company.local"),
     "bind_password": os.environ.get("ACC_LDAP_BIND_PASSWORD", ""),
-    "search_base": os.environ.get("ACC_LDAP_BASE", "dc=bgintech,dc=local"),
+    "search_base": os.environ.get("ACC_LDAP_BASE", "DC=company,DC=local"),
     "username_attr": "sAMAccountName",
     "mail_attr": "mail",
     "filter": "(&(objectCategory=person)(objectClass=user))",
