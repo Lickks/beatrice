@@ -1919,7 +1919,6 @@ export async function readPriorUserRoundCost(
     money,
     costUsd: money?.currency === 'USD' ? money.amount : 0,
     hasEstimatedValue,
-    ...(additionalCosts.length ? { additionalCosts } : {}),
     ...(isFirstUserRound ? { isFirstUserRound } : {}),
   };
 }

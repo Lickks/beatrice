@@ -33,73 +33,6 @@ export interface TurnTokenDeltas {
   cacheCreate1hTokens?: number;
 }
 
-export interface TurnUsageSegment extends TurnTokenDeltas {
-  id?: string;
-  model?: string;
-  priceVariant?: PriceVariant;
-  costUsd?: number;
-  complete?: boolean;
-}
-
-function finiteNonNegative(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
-}
-
-export function normalizeTurnUsageSegments(value: unknown): TurnUsageSegment[] {
-  if (!Array.isArray(value)) return [];
-  const segments: TurnUsageSegment[] = [];
-  for (const item of value) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-    const raw = item as Record<string, unknown>;
-    const segment: TurnUsageSegment = {
-      inputTokens: finiteNonNegative(raw.inputTokens),
-      outputTokens: finiteNonNegative(raw.outputTokens),
-      cacheReadTokens: finiteNonNegative(raw.cacheReadTokens),
-      cacheCreateTokens: finiteNonNegative(raw.cacheCreateTokens),
-    };
-    const costUsd = finiteNonNegative(raw.costUsd);
-    if (
-      segment.inputTokens === 0 &&
-      segment.outputTokens === 0 &&
-      segment.cacheReadTokens === 0 &&
-      segment.cacheCreateTokens === 0 &&
-      costUsd === 0
-    )
-      continue;
-    if (typeof raw.id === 'string' && raw.id) segment.id = raw.id;
-    if (typeof raw.model === 'string' && raw.model.trim()) segment.model = raw.model.trim();
-    if (
-      raw.priceVariant === 'standard' ||
-      raw.priceVariant === 'priority' ||
-      raw.priceVariant === 'fast' ||
-      raw.priceVariant === 'batch' || raw.priceVariant === 'ultrafast'
-    ) {
-      segment.priceVariant = raw.priceVariant;
-    }
-    const cacheCreate1hTokens = Math.min(
-      finiteNonNegative(raw.cacheCreate1hTokens),
-      segment.cacheCreateTokens,
-    );
-    if (cacheCreate1hTokens > 0) segment.cacheCreate1hTokens = cacheCreate1hTokens;
-    if (costUsd > 0) segment.costUsd = costUsd;
-    if (raw.complete === true || raw.complete === false) segment.complete = raw.complete;
-    segments.push(segment);
-  }
-  return segments;
-}
-
-export function sumTurnUsageSegments(segments: readonly TurnUsageSegment[]): TurnTokenDeltas {
-  return segments.reduce(
-    (sum, segment) => ({
-      inputTokens: sum.inputTokens + segment.inputTokens,
-      outputTokens: sum.outputTokens + segment.outputTokens,
-      cacheReadTokens: sum.cacheReadTokens + segment.cacheReadTokens,
-      cacheCreateTokens: sum.cacheCreateTokens + segment.cacheCreateTokens,
-    }),
-    { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreateTokens: 0 },
-  );
-}
-
 export type BillingRoute = 'xd-gateway' | 'provider-api' | 'subscription' | 'unknown';
 
 /**
@@ -180,11 +113,16 @@ export function computeGatewayTurnCost(
     band?.cacheReadPerMtok ?? price.cacheReadPerMtok ?? inputPrice;
   const cacheCreatePrice =
     band?.cacheCreatePerMtok ?? price.cacheCreatePerMtok ?? inputPrice;
+  // 1h TTL 写入单价高于 5m;没报 1h 价时按 5m 价计。
+  const cacheCreate1hPrice =
+    band?.cacheCreate1hPerMtok ?? price.cacheCreate1hPerMtok ?? cacheCreatePrice;
+  const cacheCreate1hTokens = Math.min(tokens.cacheCreate1hTokens ?? 0, tokens.cacheCreateTokens);
   return (
     (tokens.inputTokens * inputPrice +
       tokens.outputTokens * outputPrice +
       tokens.cacheReadTokens * cacheReadPrice +
-      tokens.cacheCreateTokens * cacheCreatePrice) /
+      (tokens.cacheCreateTokens - cacheCreate1hTokens) * cacheCreatePrice +
+      cacheCreate1hTokens * cacheCreate1hPrice) /
     1_000_000
   );
 }

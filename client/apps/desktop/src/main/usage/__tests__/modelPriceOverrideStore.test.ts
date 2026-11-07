@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import { BUNDLED_CATALOG } from '@cindy/model-providers';
+
+import { providerReferencePriceQuote } from '../../../shared/modelPriceQuote';
 import { __testing } from '../modelPriceOverrideStore';
 
 describe('model price override sparse persistence', () => {

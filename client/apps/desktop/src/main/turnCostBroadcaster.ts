@@ -226,13 +226,14 @@ export async function recordTurnCostOnMessage(
       if (turnOrigin?.kind === 'scheduler' && typeof turnOrigin.runId === 'string' && turnOrigin.runId) {
         patch.origin = turnOrigin;
       }
-      if (turnUsageDetails) patch.turnUsageDetails = turnUsageDetails;
+      const details = withFirstUserRound(turnUsageDetails, prior.isFirstUserRound);
+      if (details) patch.turnUsageDetails = details;
       const patchedMeta = await patchAgentMetaPreservingTurnDuration(
         deps,
         sessionId,
         clientId,
         patch,
-        turnUsageDetails,
+        details,
       );
       if (!patchedMeta) return null;
       const { result } = patchedMeta;
@@ -326,12 +327,11 @@ export async function recordTurnUsageOnMessage(
       // 与 recordTurnCostOnMessage 同一条 durable FIFO,所以这里看得到本用户轮此前
       // 每个 segment 已落库的费用。
       const prior = await deps.readPriorUserRoundCost(sessionId, clientId);
-      const detailsWithAdditional = withFirstUserRound(prior.additionalCosts?.length
-        ? { ...turnUsageDetails, additionalCosts: prior.additionalCosts } : turnUsageDetails,
-      prior.isFirstUserRound) ?? turnUsageDetails;
+      const detailsWithFirstRound =
+        withFirstUserRound(turnUsageDetails, prior.isFirstUserRound) ?? turnUsageDetails;
       const userTurnMoney =
         prior.money && prior.money.amount > 0 ? prior.money : null;
-      const patch: Record<string, unknown> = { turnUsageDetails };
+      const patch: Record<string, unknown> = { turnUsageDetails: detailsWithFirstRound };
       if (userTurnMoney) {
         patch.userTurnCost = userTurnMoney;
         patch.userTurnCostIsEstimate = prior.hasEstimatedValue;
@@ -344,10 +344,10 @@ export async function recordTurnUsageOnMessage(
         sessionId,
         clientId,
         patch,
-        turnUsageDetails,
+        detailsWithFirstRound,
       );
       if (!patchedMeta) return null;
-      persistedTurnUsageDetails = patchedMeta.turnUsageDetails ?? turnUsageDetails;
+      persistedTurnUsageDetails = patchedMeta.turnUsageDetails ?? detailsWithFirstRound;
       return { userTurnMoney, userTurnCostIsEstimate: prior.hasEstimatedValue };
     });
     if (!outcome) return false;
