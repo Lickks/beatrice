@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useUpdateStatus } from '@/hooks/useUpdateStatus';
 import { localDbFatalDetailsText } from '../../../shared/localDbFatalDetails';
@@ -32,8 +31,6 @@ export function LocalDbFatalScreen({
   const { status, progress } = useUpdateStatus();
   // 点了「重启并安装更新」后应用即将退出重启，期间锁住按钮防止重复触发。
   const [installing, setInstalling] = useState(false);
-  // 复制失败（无剪贴板权限、Wayland 写入落空等）时展开技术细节，用户仍可手动选中复制。
-  const [copyFailed, setCopyFailed] = useState(false);
 
   const view = resolveLocalDbFatalView(status, code);
 
@@ -115,22 +112,8 @@ export function LocalDbFatalScreen({
                 {t('localDbFatal.preparing.progress', { progress: Math.round(progress) })}
               </p>
             )}
-            {(view === 'corrupt' || view === 'init-failed') && (message || code) && (
-              <Button
-                variant="secondary"
-                size="sm"
-                style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-                onClick={() => {
-                  const text = localDbFatalDetailsText({ code, message });
-                  // 经主进程写入并回读确认；失败时不静默，展开下方细节供手动复制。
-                  void window.electronAPI.copyTextToClipboard({ text }).then(() => setCopyFailed(false)).catch(() => setCopyFailed(true));
-                }}
-              >
-                {t('localDbFatal.corrupt.copy')}
-              </Button>
-            )}
             {(message || code) && (
-              <details className="mt-1 w-full" open={copyFailed || undefined}>
+              <details className="mt-1 w-full">
                 <summary className="cursor-pointer text-12 text-[var(--text-tertiary)] transition-colors hover:text-[var(--text-secondary)]">
                   {t('localDbFatal.details')}
                 </summary>

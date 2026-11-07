@@ -26,10 +26,12 @@
 import type Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { app, dialog, BrowserWindow } from 'electron';
+import path from 'node:path';
 import fs from 'node:fs';
 
+import { BRAND_IDENTITY } from '@cindy/maker-shared/brand-identity';
+
 import { createBetterSqliteDatabase } from './betterSqliteFactory';
-import { ensureCjkFtsTempTriggersInstalled } from './registerCjkSeg';
 import {
   getDrizzleDir,
   prepareBackupDiskSpace,
@@ -43,8 +45,6 @@ import { reconcileKnownEquivalentMigrationHashes } from './schemaDriftCompatibil
 import { cleanupStaleOrcaLeadIndex, hasStaleOrcaLeadIndex } from './orcaStaleIndexCleanup';
 import { reconcileStrandedOrcaLeads } from './orcaStrandedLeadReconcile';
 import { initializeCodexHistoryPromptState } from './codexHistoryPromptInit';
-import { dialogueWorkspaceRoots } from './dialogueWorkspace';
-import { repairManagedDialogueWorkspaceSessions } from './managedDialogueWorkspaceRepair';
 import * as schema from './schema';
 import { loadSqliteVec, resetSqliteVecState } from './sqliteVecLoader';
 import {
@@ -65,7 +65,6 @@ import {
 import { shouldShowNativeFatalDialog, type EnsureReadyErrorCode } from './fatalDialogPolicy';
 import { runPendingDbSlimmingAtStartup } from './dbSlimmingStartup';
 import { deferReleaseUntilDbSlimmingWorkerTermination } from './dbSlimmingWorkerClient';
-import { ownerDatabasePath, prepareModelDefaultsProfile } from './modelDefaultsProfile';
 
 import { createLogger } from '../logger';
 import { recordDesktopDevLocalDbStartupResult } from '../devStartupStatus';
@@ -106,7 +105,7 @@ export function getCurrentUserId(): string | null {
 }
 
 function dbPath(userId: string): string {
-  return ownerDatabasePath(app.getPath('userData'), userId);
+  return path.join(app.getPath('userData'), `${BRAND_IDENTITY.dbFilePrefix}-${userId}.db`);
 }
 
 export function getDbPathForUser(userId: string): string {
@@ -239,7 +238,6 @@ export async function ensureReady(userId: string): Promise<EnsureReadyResult> {
   }
 
   try {
-    if (startupLease.kind === 'writer') prepareModelDefaultsProfile(filePath);
     _db = openWithPragmas(filePath);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -404,31 +402,6 @@ export async function ensureReady(userId: string): Promise<EnsureReadyResult> {
     startupWriterLease = null;
   }
 
-  try {
-    const repaired = dialogueWorkspaceRoots().reduce(
-      (count, root) => count + repairManagedDialogueWorkspaceSessions(db, root), 0,
-    );
-    if (repaired > 0) {
-      log.info(
-        JSON.stringify({
-          event: 'localDb.ensureReady.managedDialogueWorkspaceRepair',
-          userId,
-          dbPath: filePath,
-          repaired,
-        }),
-      );
-    }
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    log.warn(
-      JSON.stringify({
-        event: 'localDb.ensureReady.managedDialogueWorkspaceRepairFailed',
-        userId,
-        dbPath: filePath,
-        message,
-      }),
-    );
-  }
 
   try {
     initializeCodexHistoryPromptState(db);
@@ -449,12 +422,6 @@ export async function ensureReady(userId: string): Promise<EnsureReadyResult> {
   // 见 orcaStrandedLeadReconcile.ts。同样必须在 migration / drift-repair 之后跑(依赖 orca_teams)。
   reconcileStrandedOrcaLeads(db);
 
-  // #3841：openWithPragmas 时三表可能还不存在（全新库），ensure 会早退。
-  // migration / drift-repair 建完表后必须再收口一次，否则 in-proc 回退走这条
-  // 主连接写 messages 时，持久触发器因 cjk_seg 已注册而跳过、TEMP 又不在，
-  // 增量消息继续漏 FTS。已挂则是 no-op。
-  ensureCjkFtsTempTriggersInstalled(db);
-
   // 启动 optimize: 0x10002 mask 会强制对从未 ANALYZE 过的表跑一次,
   // 之后挂 24h 周期任务按需更新统计。详见 runOptimize 注释。
   runOptimize(0x10002);
@@ -465,11 +432,6 @@ export async function ensureReady(userId: string): Promise<EnsureReadyResult> {
 }
 
 function openWithPragmas(filePath: string): Database.Database {
-  // 顺序硬约束（#3841）：`temp_store` 一旦变更会立即删除连接上所有已存在的 TEMP
-  // 对象（SQLite 文档化语义），而工厂内部会注册 cjk_seg 并挂 TEMP 触发器。
-  // 理想顺序是「pragma → 工厂」，但工厂承担 native binding 解析与权限收紧，
-  // 不宜绕开；故保持「工厂 → pragma」，由 ensureCjkFtsTempTriggersInstalled
-  // 在 pragma 清掉刚挂的触发器后重挂收口。新增 pragma 时禁止挪到收口之后。
   const db = createBetterSqliteDatabase(filePath);
   try {
     db.pragma('journal_mode = WAL');
@@ -486,8 +448,6 @@ function openWithPragmas(filePath: string): Database.Database {
     db.pragma('mmap_size = 268435456');
     db.pragma('cache_size = -65536');
     db.pragma('busy_timeout = 5000');
-    // temp_store 切换刚清掉了工厂挂的 TEMP 触发器；收口重挂（#3841）。
-    ensureCjkFtsTempTriggersInstalled(db);
     return db;
   } catch (err) {
     try {

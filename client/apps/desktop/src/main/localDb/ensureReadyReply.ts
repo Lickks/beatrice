@@ -1,7 +1,5 @@
 import { performance } from 'node:perf_hooks';
 
-import { issueLocalDbFatalDetails } from './fatalDetailsClipboard.js';
-
 export type EnsureReadyReply =
   | { ready: true }
   | { ready: false; error: { code: string; message: string } };
@@ -23,8 +21,7 @@ export async function replyToEnsureReady(userId: unknown, deps: EnsureReadyReply
   const finish = (result: EnsureReadyReply): EnsureReadyReply => {
     record(result);
     // 致命界面的「复制技术细节」走主进程剪贴板，只接受 Main 签发的文本：返回前登记同一份细节串。
-    issueLocalDbFatalDetails(result);
-    return result;
+      return result;
   };
   log.info(JSON.stringify({
     event: 'localDb.ipc.ensure-ready.recv',
