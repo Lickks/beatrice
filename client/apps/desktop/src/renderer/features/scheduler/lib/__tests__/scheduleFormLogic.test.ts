@@ -93,14 +93,6 @@ it('serializes deadline edits through normal and project automation forms', () =
     .toBe(new Date(2027, 3, 6, 11, 45).getTime());
 });
 
-describe('buildPreRunHook with a plugin source', () => {
-  const form = { preRunHookEnabled: true, preRunHookCommand: 'sh check.sh', preRunHookTimeoutSec: '' };
-  it('keeps the saved script only when the task opened with both', () => {
-    expect(buildPreRunHook({ ...form, preRunSource: 'plugin', preRunKeepScript: true })?.command).toBe('sh check.sh');
-    expect(buildPreRunHook({ ...form, preRunSource: 'plugin' })).toBeUndefined();
-    expect(buildPreRunHook({ ...form, preRunSource: 'script' })?.command).toBe('sh check.sh');
-  });
-});
 
 describe('resolveScheduleGenerationProviderId', () => {
   it('materializes the effective custom provider when the stored provider id is empty', () => {

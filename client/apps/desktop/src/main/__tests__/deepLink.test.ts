@@ -347,12 +347,13 @@ describe('parseDeepLink', () => {
     });
   });
 
-  it('tolerates the device-frozen link format when routing a click', () => {
-    // 远程会话深链带 `?device=`(renderer 生成);main 端点击路由按 sessionId
-    // 导航即可,未知参数不拖累 session / message 解析。
+  it('carries the device of a device-frozen link when routing a click', () => {
+    // 远程会话深链带 `?device=`(renderer 生成);#7115 起 main 端把它一并解析出来,
+    // 不拖累 session / message 解析。
     expect(parseDeepLink(buildSessionDeepLink('abc-123', { deviceId: 'dev-1' }))).toEqual({
       type: 'session',
       id: 'abc-123',
+      deviceId: 'dev-1',
     });
     expect(
       parseDeepLink(buildSessionMessageDeepLink('abc-123', 'm1', { deviceId: 'dev-1' })),
@@ -360,6 +361,7 @@ describe('parseDeepLink', () => {
       type: 'session',
       id: 'abc-123',
       messageClientId: 'm1',
+      deviceId: 'dev-1',
     });
   });
 

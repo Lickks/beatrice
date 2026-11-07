@@ -12,7 +12,12 @@ export function useSmoothMessageFollow(
   active = true,
 ) {
   const previousTop = useRef<number | null>(null);
-  const initialized = useRef(false);
+  // Initial positioning: reopening a long task mounts, measures and re-measures
+  // its rows over several frames. Every pin in that window is applied directly;
+  // only after two quiet frames with real overflow do later changes animate.
+  const initializing = useRef(true);
+  const settleFrame = useRef<number | null>(null);
+  const quietFrames = useRef(0);
   const animation = useRef<Animation | null>(null);
   const trajectory = useRef<{ offset: number; start: number; duration: number; curve: number[] } | null>(null);
 
@@ -57,9 +62,34 @@ export function useSmoothMessageFollow(
     animation.current.startTime = start;
   }, [contentRef]);
 
+  const cancelSettle = useCallback(() => {
+    if (settleFrame.current !== null) cancelAnimationFrame(settleFrame.current);
+    settleFrame.current = null;
+  }, []);
+
+  const settleTick = useCallback(() => {
+    settleFrame.current = null;
+    if (!initializing.current) return;
+    const scroll = scrollRef.current;
+    // A history page that has not arrived yet leaves nothing to scroll: stay in
+    // initial positioning until real content can be pinned.
+    if (!scroll || scroll.scrollHeight <= scroll.clientHeight) return;
+    quietFrames.current += 1;
+    if (quietFrames.current >= 2) initializing.current = false;
+    else settleFrame.current = requestAnimationFrame(settleTick);
+  }, [scrollRef]);
+
+  const restartSettle = useCallback(() => {
+    cancelSettle();
+    quietFrames.current = 0;
+    settleFrame.current = requestAnimationFrame(settleTick);
+  }, [cancelSettle, settleTick]);
+
   useLayoutEffect(() => {
     if (!active) {
-      initialized.current = false;
+      cancelSettle();
+      initializing.current = true;
+      quietFrames.current = 0;
       previousTop.current = null;
       return;
     }
@@ -101,8 +131,9 @@ export function useSmoothMessageFollow(
         scroll.removeEventListener(event, takeOver, true);
       }
       reduced?.removeEventListener('change', reduce);
+      cancelSettle();
     };
-  }, [scrollRef, currentOffset, retarget, active]);
+  }, [scrollRef, currentOffset, retarget, active, cancelSettle]);
 
   return useCallback(() => {
     const scroll = scrollRef.current;
@@ -113,8 +144,14 @@ export function useSmoothMessageFollow(
     scroll.scrollTop = scroll.scrollHeight;
     const delta = scroll.scrollTop - before;
     previousTop.current = scroll.scrollTop;
-    if (!initialized.current) { initialized.current = true; return; }
+    if (initializing.current) {
+      // A repeated unchanged pin must not starve the quiet-frame countdown.
+      if (Math.abs(delta) >= 0.25 || (settleFrame.current === null && quietFrames.current === 0)) {
+        restartSettle();
+      }
+      return;
+    }
     if (Math.abs(delta) < 0.25) return;
     retarget(offset + delta);
-  }, [scrollRef, contentRef, currentOffset, retarget, active]);
+  }, [scrollRef, contentRef, currentOffset, retarget, active, restartSettle]);
 }

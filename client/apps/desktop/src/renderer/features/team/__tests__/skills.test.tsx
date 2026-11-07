@@ -197,6 +197,8 @@ describe('SkillsPage', () => {
     await screen.findByText('review');
     const links = screen.getAllByRole('link', { name: 'origin.github' });
     expect(links).toHaveLength(1);
+    // 键盘焦点才弹提示（指针交互后的焦点不弹，见 Tip / #8631）。
+    fireEvent.keyDown(document, { key: 'Tab' });
     fireEvent.focus(links[0]);
     expect((await screen.findByRole('tooltip')).textContent).toBe('https://github.com/a/b');
     fireEvent.blur(links[0]);
