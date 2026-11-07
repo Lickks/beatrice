@@ -440,27 +440,35 @@ def test_solo_imports_skill_from_local_archive(cp: Cp, me: Node) -> None:
 
 @pytest.mark.case("W-1109")
 @pytest.mark.weekly
-def test_solo_creates_confirms_and_closes_goals(cp: Cp, me: Node) -> None:
+def test_solo_creates_achieves_and_closes_goals(cp: Cp, me: Node) -> None:
     need_docker()
     node_id = str(me.login["node"]["id"])
+    hold = "Acceptance test fixture: do nothing in any iteration, never call goal_submit or goal_stop, end the run."
+    done_when = "The proposer has commented exactly `acc-done` on this goal."
     with space_with_employees(cp, me) as (sid, made), solo_token(me) as token:
         emp = new_employee(me, sid, made, access="space")
-        goal = ok(node_id, token, "goal_create", space=sid, title=acc_name("goal"), owner=emp["id"], token_budget=1000)
-        assert (goal["status"], goal["proposer_id"]) == ("drafting", me.login["user"]["id"])
+        refused(node_id, token, "goal_create", 400, "INVALID_ARGS", space=sid, title=acc_name("goal"),
+                owner=emp["id"], token_budget=1000, description=hold)
+        refused(node_id, token, "goal_create", 400, "team_goal_done_when_required", space=sid, title=acc_name("goal"),
+                owner=emp["id"], token_budget=1000, description=hold, done_when="  ")
+        goal = ok(node_id, token, "goal_create", space=sid, title=acc_name("goal"), owner=emp["id"], token_budget=1000,
+                  description=hold, done_when=done_when, stop_if="acc-stop-if")
+        assert (goal["status"], goal["proposer_id"], goal["done_when"], goal["stop_if"]) == (
+            "running", me.login["user"]["id"], done_when, "acc-stop-if")
         try:
             assert goal["id"] in [g["id"] for g in ok(node_id, token, "goal_list", space=sid)["goals"]]
             assert ok(node_id, token, "goal_get", space=sid, goal_id=goal["id"])["id"] == goal["id"]
-            refused(node_id, token, "goal_confirm_verifier", 400, "team_goal_verifier_required", space=sid,
-                    goal_id=goal["id"])
-            must(team("POST", f"/goals/{goal['id']}/checks", me, {"kind": "manual", "name": "acc looks right"}), "加检查")
-            assert ok(node_id, token, "goal_confirm_verifier", space=sid, goal_id=goal["id"])["status"] == "running"
             note = ok(node_id, token, "goal_comment", space=sid, goal_id=goal["id"], content="acc go")
             assert (note["author_type"], note["author_id"]) == ("member", me.login["user"]["id"])
             assert ok(node_id, token, "goal_achieve", space=sid, goal_id=goal["id"])["status"] == "achieved"
-            other = ok(node_id, token, "goal_create", space=sid, title=acc_name("goal"), owner=emp["id"], token_budget=10)
-            assert ok(node_id, token, "goal_cancel", space=sid, goal_id=other["id"])["status"] == "cancelled"
-            status, body = call(node_id, token, "goal_reopen", space=sid, goal_id=other["id"])
+            assert ok(node_id, token, "goal_reopen", space=sid, goal_id=goal["id"],
+                      content="acc still missing")["status"] == "running"
+            assert ok(node_id, token, "goal_cancel", space=sid, goal_id=goal["id"])["status"] == "cancelled"
+            status, body = call(node_id, token, "goal_reopen", space=sid, goal_id=goal["id"])
             assert status == 409, f"{status} {body!r:.300}"
+            # 判据那一套的工具没了
+            for gone in ("goal_confirm_verifier", "goal_verifier_propose", "goal_checks_run"):
+                refused(node_id, token, gone, 404, "UNKNOWN_TOOL", space=sid, goal_id=goal["id"])
         finally:
             for row in ok(node_id, token, "goal_list", space=sid)["goals"]:
                 must(team("DELETE", f"/goals/{row['id']}", me), "删目标")
@@ -479,14 +487,16 @@ def test_employee_cannot_create_or_close_goals(cp: Cp, me: Node, engine: str) ->
         emp = new_employee(me, sid, made, engine=engine, access="space")
         issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=sleep)
         token = run_token(node_id, emp["username"])
-        goal = ok(node_id, solo, "goal_create", space=sid, title=acc_name("goal"), owner=emp["id"], token_budget=10)
+        goal = ok(node_id, solo, "goal_create", space=sid, title=acc_name("goal"), owner=emp["id"], token_budget=10,
+                  done_when="acc: the proposer comments `acc-done`")
         try:
             status, body = loopback(node_id, "tools/list", {"token": token, "list": True, "category": "goal"})
             assert status == 200, f"{status} {body!r:.300}"
             names = {t["name"] for t in body["result"]["tools"]}
-            assert not names & {"goal_create", "goal_achieve", "goal_cancel", "goal_confirm_verifier",
-                                "goal_decision_answer"}, names
-            for name, args in (("goal_create", {"title": acc_name("goal"), "owner": emp["id"], "token_budget": 10}),
+            assert not names & {"goal_create", "goal_achieve", "goal_cancel", "goal_decision_answer",
+                                "goal_evaluation_report"}, names
+            for name, args in (("goal_create", {"title": acc_name("goal"), "owner": emp["id"], "token_budget": 10,
+                                                "done_when": "acc"}),
                                ("goal_achieve", {"goal_id": goal["id"]})):
                 status, body = tool_via_node(node_id, token, name, args)
                 assert (status, code_of(body)) == (404, "UNKNOWN_TOOL"), f"{name}: {status} {body!r:.300}"

@@ -1,6 +1,7 @@
-"""Team · 目标：W-155 ~ W-158（ADR-0032）。只经控制面 /team/v1 对外接口。
+"""Team · 目标：W-155 ~ W-158（ADR-0032、ADR-0036）。只经控制面 /team/v1 对外接口。
 
-带检查建的目标直接推进中，平台很快会给负责人开第一轮运行；这几条只看接口结果，不等运行，收尾删团队空间时一并取消。
+目标一建好就推进中，平台很快会给负责人开第一轮运行；这几条只看接口结果，不等运行。说明里写死让负责人什么都不做，
+达成条件也是负责人自己做不到的（要人留言），收尾删团队空间时一并取消。
 """
 
 from __future__ import annotations
@@ -12,14 +13,18 @@ import pytest
 from lab import Cp, Node, acc_name
 from test_team_employees import add_member, must, new_employee, space_with_employees, team
 
-MANUAL = [{"kind": "manual", "name": "acc-signoff"}]
 BUDGET = 1_000_000
+#: 负责人什么都不做：这几条只验接口，不要它交审计、停下或建任务
+HOLD = ("This is an acceptance test fixture. In every iteration do nothing at all: create no issues, change no "
+        "files, never call goal_submit, goal_stop, goal_question_ask or goal_escalate. Just end the run.")
+#: 负责人自己做不到的达成条件：只有人留言才算
+DONE_WHEN = "The proposer has commented exactly `acc-done` on this goal."
 
 
 def new_goal(node: Node, sid: str, owner_id: str, **body: Any) -> dict[str, Any]:
     return must(team("POST", f"/spaces/{sid}/goals", node, {
         "title": acc_name("goal"), "owner_type": "employee", "owner_id": owner_id, "token_budget": BUDGET,
-        "checks": MANUAL, **body}), "建目标")
+        "description": HOLD, "done_when": DONE_WHEN, **body}), "建目标")
 
 
 @pytest.mark.case("W-155")
@@ -27,28 +32,29 @@ def test_goal_detail_fields_and_outsider_404(cp: Cp, me: Node, tmp_account) -> N
     outsider = tmp_account().login()
     with space_with_employees(cp, me) as (sid, made):
         emp = new_employee(me, sid, made, access="space")
-        r = team("POST", f"/spaces/{sid}/goals", me, {"title": acc_name("goal"), "owner_type": "employee",
-                                                       "owner_id": emp["id"]})
-        assert (r.status, r.code) == (400, "team_goal_budget_required"), r.body
-        g = new_goal(me, sid, emp["id"], description="acc goal", due_date="2030-01-01")
+        sections = {"scope": "acc-scope: only web/**", "constraints": "acc-constraints: no new deps",
+                    "done_when": DONE_WHEN, "stop_if": "acc-stop-if: the database schema must change"}
+        g = new_goal(me, sid, emp["id"], due_date="2030-01-01", **sections)
         detail = must(team("GET", f"/goals/{g['id']}", me), "读目标")
+        # 建好立即推进中，五段原样存下
         assert detail["status"] == "running" and detail["owner_name"] == emp["name"]
-        assert detail["proposer_id"] == me.login["user"]["id"] and detail["verifier_confirmed_at"]
-        assert detail["verifier"] == {"passed": 0, "total": 0, "manual_passed": 0, "manual_total": 1}
-        assert (detail["stall_threshold"], detail["ladder_level"], detail["token_budget"]) == (3, 0, BUDGET)
-        # 没有委托单：范围、约束、不许改的文件、SSH 主机名单、合并方式、自动达成、版本号都不在了
-        assert not {"scope", "constraints", "protected_paths", "ssh_hosts", "merge_policy", "auto_achieve",
-                    "contract_version"} & set(detail)
+        assert detail["proposer_id"] == me.login["user"]["id"]
+        assert {k: detail[k] for k in sections} == sections and detail["description"] == HOLD
+        assert (detail["stall_threshold"], detail["ladder_level"], detail["token_budget"], detail["due_date"]) == (
+            3, 0, BUDGET, "2030-01-01")
         assert detail["usage"]["budget"]["limit"] == BUDGET
+        # 还没评估过：详情没有最近一次评估，列表没有满足条数
+        assert detail["evaluation"] is None and detail["evaluated"] is None
         assert detail["wait"]["kind"] in ("starting", "iterating"), detail["wait"]
         assert set(detail["ledger"]) == {"milestones", "attempts", "facts", "decisions"}
-        for key in ("issues", "updates", "iterations", "checks", "merge_requests", "due_date"):
+        for key in ("issues", "updates", "iterations", "merge_requests", "evaluation_streak"):
             assert key in detail, key
-        draft = new_goal(me, sid, emp["id"], checks=[])
-        # 没给检查：起草判据，平台给负责人开一轮起草（还没开就显示等人确认）
-        assert draft["status"] == "drafting" and draft["wait"]["kind"] in ("confirm", "iterating"), draft["wait"]
-        listed = [x["id"] for x in must(team("GET", f"/spaces/{sid}/goals?status=drafting", me), "列目标")]
-        assert listed == [draft["id"]]
+        # 判据那一套和委托单的字段都不在了
+        assert not {"checks", "verifier", "verifier_confirmed_at", "verified_at", "protected_paths", "ssh_hosts",
+                    "merge_policy", "auto_achieve", "contract_version", "parent_id"} & set(detail), sorted(detail)
+        listed = must(team("GET", f"/spaces/{sid}/goals?status=running", me), "列目标")
+        assert [x["id"] for x in listed] == [g["id"]] and listed[0]["evaluated"] is None
+        assert must(team("GET", f"/spaces/{sid}/goals?status=drafting", me), "按旧状态筛") == []
         # 团队空间外的人：读、列、留言都是 404
         for method, path, body in (("GET", f"/goals/{g['id']}", None), ("GET", f"/spaces/{sid}/goals", None),
                                    ("POST", f"/goals/{g['id']}/comments", {"content": "acc-x"})):
@@ -63,31 +69,29 @@ def test_goal_status_flow_and_permissions(cp: Cp, me: Node, tmp_account) -> None
     with space_with_employees(cp, me) as (sid, made):
         add_member(me, sid, acct.user_id)
         emp = new_employee(me, sid, made, access="space")
-        g = new_goal(me, sid, emp["id"], checks=[])
-        gid = g["id"]
-        # 没有判据不能确认；加一条人工检查
-        r = team("POST", f"/goals/{gid}/confirm-verifier", me)
-        assert (r.status, r.code) == (400, "team_goal_verifier_required"), r.body
-        must(team("POST", f"/goals/{gid}/checks", me, {"kind": "manual", "name": "acc-signoff"}), "加检查")
-        # 非提出人：确认判据、改、标达成都 403
-        r = team("POST", f"/goals/{gid}/confirm-verifier", member)
-        assert (r.status, r.code) == (403, "team_goal_forbidden"), r.body
+        gid = new_goal(me, sid, emp["id"])["id"]
+        # 非提出人（普通成员）：改、标达成、取消、继续都 403
         assert team("PATCH", f"/goals/{gid}", member, {"title": "acc-hack"}).status == 403
-        assert team("POST", f"/goals/{gid}/achieve", member).status == 403
-        # 提出人确认 → running；再确认 409；只有待验收能退回
-        assert must(team("POST", f"/goals/{gid}/confirm-verifier", me), "确认判据")["status"] == "running"
-        assert team("POST", f"/goals/{gid}/confirm-verifier", me).status == 409
+        for action in ("achieve", "cancel", "resume"):
+            r = team("POST", f"/goals/{gid}/{action}", member)
+            assert (r.status, r.code) == (403, "team_goal_forbidden"), (action, r.body)
+        # 没暂停不能继续；推进中不能重开
+        r = team("POST", f"/goals/{gid}/resume", me)
+        assert (r.status, r.code) == (409, "team_goal_not_paused"), r.body
         assert team("POST", f"/goals/{gid}/reopen", me).status == 409
         # 成员可以留言
         must(team("POST", f"/goals/{gid}/comments", member, {"content": "acc-note"}), "留言")
+        # 人可以不等评估直接标达成；达成后能重开，再取消
         assert must(team("POST", f"/goals/{gid}/achieve", me), "标达成")["status"] == "achieved"
+        assert team("POST", f"/goals/{gid}/achieve", me).status == 409
         assert team("POST", f"/goals/{gid}/cancel", me).status == 409
+        assert must(team("POST", f"/goals/{gid}/reopen", me), "重开")["status"] == "running"
+        assert must(team("POST", f"/goals/{gid}/cancel", me), "取消")["status"] == "cancelled"
+        assert team("POST", f"/goals/{gid}/reopen", me).status == 409
         events = [(u["kind"], u["event"]) for u in must(team("GET", f"/goals/{gid}", me), "读目标")["updates"]
                   if u["event"] != "goal_changed"]
-        assert events == [("system", "verifier_confirmed"), ("comment", ""), ("system", "achieved")], events
-        other = new_goal(me, sid, emp["id"])
-        assert other["status"] == "running"
-        assert must(team("POST", f"/goals/{other['id']}/cancel", me), "取消")["status"] == "cancelled"
+        assert events == [("comment", ""), ("system", "achieved"), ("system", "reopened"),
+                          ("system", "cancelled")], events
 
 
 @pytest.mark.case("W-157")
@@ -122,9 +126,12 @@ def test_goal_comment_and_delete(cp: Cp, me: Node) -> None:
         assert [u["content"] for u in detail["updates"] if u["kind"] == "comment"] == ["acc-comment"]
         assert "comment" in detail["pending_reasons"] or detail["iteration_count"] >= 1
         assert not {"parent_id", "sub_goals"} & set(detail), "目标不该再有上级、子目标"
-        # 旧接口都没了
-        for path in (f"/goals/{g['id']}/confirm-plan", f"/goals/{g['id']}/unstall", f"/goals/{g['id']}/key-results"):
+        # 旧接口都没了：计划、阶梯、关键结果，判据、复核、确认判据
+        gone = [f"/goals/{g['id']}/{p}" for p in ("confirm-plan", "unstall", "key-results", "checks", "run-checks",
+                                                  "confirm-verifier")]
+        for path in gone:
             assert team("POST", path, me, {}).status in (404, 405), path
+        assert team("PATCH", "/goal-checks/acc-none", me, {"confirmed": True}).status in (404, 405)
         issue = must(team("POST", f"/spaces/{sid}/issues", me, {"title": "acc-t", "goal_id": g["id"]}), "建任务")
         must(team("DELETE", f"/goals/{g['id']}", me), "删目标")
         assert team("GET", f"/goals/{g['id']}", me).status == 404

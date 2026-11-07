@@ -238,10 +238,6 @@ export const FOREIGN_CONFIG_REFERENCE_ALLOWLIST = [
     reason: "注释：说明本仓用 bun workspaces、没有 pnpm-workspace.yaml，是在否认而不是当哨兵",
   },
   {
-    pattern: "server/tests/test_team_goal_contract.py",
-    reason: "测试夹具：任务分支改动文件清单里的任意文件名，验的是委托单的路径匹配",
-  },
-  {
     pattern: "client/docs/dev-rules/engineering-conventions.md",
     reason: "规则正文：讲「不许拿它当本仓哨兵」时必须写出文件名，否则读不懂",
   },

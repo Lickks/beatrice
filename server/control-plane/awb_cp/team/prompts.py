@@ -1280,9 +1280,9 @@ class PromptService:
         elif kind == "autopilot":
             parts.append(_workflow_autopilot())
         elif kind == "goal":
-            from awb_cp.team.goal_engine import GOAL_WORKFLOW
+            from awb_cp.team.goal_engine import goal_workflow
 
-            parts.append(GOAL_WORKFLOW)
+            parts.append(goal_workflow(f.run))
         else:
             parts.append(_workflow_issue(f, bool(f.custom_statuses())))
             if f.run.issue_id:
@@ -1291,9 +1291,9 @@ class PromptService:
         if kind == "issue":
             parts += [_mentions(f), _attachments()]
         if kind == "goal":
-            from awb_cp.team.goal_engine import GOAL_OUTPUT
+            from awb_cp.team.goal_engine import goal_output
 
-            parts += [_always_use_mcp(), _installing(), GOAL_OUTPUT]
+            parts += [_always_use_mcp(), _installing(), goal_output(f.run)]
         else:
             parts += [_always_use_mcp(), _installing(), _output(f)]
         return "".join(parts)

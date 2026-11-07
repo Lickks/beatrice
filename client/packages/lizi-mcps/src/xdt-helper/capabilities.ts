@@ -242,7 +242,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     detail: [
       '入口: 设置 · 团队模板(发布、模板库、本空间装过的模板), 数字员工页和自动化页页头的"从模板安装", 以及新建团队空间时"从哪开始"选模板。发布、安装、撤销只有团队空间所有者 / 管理员能做, 普通成员只能看。',
       '安装时每一项可以新建、用本空间已有的同类对象(Skill / 数字员工 / 小队 / 项目)或者不装; 某项不装时离不开它的项(比如小队离不开队长)一起不装。撞名的 Skill 默认直接接上同名的那个。',
-      '新建的数字员工默认共用一套引擎和模型, 也可以逐个单独设; 环境变量只带变量名, 安装时可以当场填值。自动化装完先暂停, 目标装成起草判据, 安装人确认判据后才开工。',
+      '新建的数字员工默认共用一套引擎和模型, 也可以逐个单独设; 环境变量只带变量名, 安装时可以当场填值。自动化和目标装完都先暂停, 安装人看过目标的五段和额度后点继续才开工。',
       '撤销: 删掉这次装进来、还没被用起来的东西(自动化归档), 已有任务或跑过的留下并写明原因; 用本空间已有对象的那些不受影响。',
       '来源团队空间的所有者 / 管理员可以"发布新版本", 版本号加 1; 已装过的空间不受影响, 在安装记录里看到"有新版本"。',
       'agent 侧: beatrice_team 的 template 类工具(template_list / template_get / template_preview / template_install / template_installs_list / template_install_undo), 安装和撤销按用户本人或数字员工所有者的角色判权限。凭据、MCP 配置、SSH 主机、项目资源、记忆不会进模板。',
@@ -296,7 +296,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     oneLiner: 'AI 能管工作流(数字员工按所有者的权限), Solo 会话里还能管唤醒、保存的视图、目标; 都能按次重跑运行、导入本地 Skill 包; 建任务时同一项目同一父任务下已有同名没结束的任务会被拦下。',
     detail: [
       '工作流: beatrice_team 的 workflow 类工具 workflow_list / workflow_get / workflow_create / workflow_update / workflow_delete / workflow_handoff_set, 以及 project_workflow_get / project_workflow_set; workflow 参数收 id、名称或 default, 步骤的 handler 写 none / project_lead / 成员或数字员工名字; 改步骤或切项目时有任务停在被去掉的状态上要给 status_mapping, 先带 dry_run 看计划。改 / 删限工作流的 owner 和空间 owner / admin, 切项目限 owner / admin 和项目负责人, 和设置 → 团队空间 · 状态与工作流页面一致。',
-      'Solo 会话(用户本人)另外能用: issue_wakeup_* 给任务建 / 改 / 删唤醒(不填 employee_id 时唤醒任务的负责员工, 负责人不是数字员工就要填); view_list / view_get / view_issues 读保存的视图; 目标 goal_list / goal_get / goal_create / goal_confirm_verifier / goal_achieve / goal_reopen / goal_cancel / goal_resume / goal_comment / goal_decision_answer。goal_create 只要结果、描述、负责人、额度(必填)、截止日和判据: 判据全是命令检查时全过就自动达成, 有人工检查就等人验收; 合并时判据在那个项目上有命令检查就走合并门自动合, 没有就等提出人批。这些目标工具只给人: 数字员工不能建目标(ADR-0032), 也不能自己判达成或收尾, 它负责的目标照旧用 goal_verifier_propose / goal_submit 等。',
+      'Solo 会话(用户本人)另外能用: issue_wakeup_* 给任务建 / 改 / 删唤醒(不填 employee_id 时唤醒任务的负责员工, 负责人不是数字员工就要填); view_list / view_get / view_issues 读保存的视图; 目标 goal_list / goal_get / goal_create / goal_achieve / goal_reopen / goal_cancel / goal_resume / goal_comment / goal_decision_answer。goal_create 按五段写: 最终目标(title, 可加 description)、改动范围 scope、约束 constraints(不许做的事)、达成条件 done_when(必填, 一行一条, 要能验证: 命令和结果、带阈值的数、必须存在的文件)、停止条件 stop_if(碰到就停下来找人), 外加负责人、额度(必填)、截止日。建好立即开工: 负责人拆任务去做, 认为做完后先自查再交审计, 由独立的 AI 评估(全新会话, 自己读代码、跑命令)逐条核对达成条件、范围和约束, 全部满足才算达成, 不用人验收(人可以重开); 碰到停止条件或连续 3 次评估不过就暂停找人。目标下的合并请求也由同一种评估审分支, 通过才由平台合并。这些目标工具只给人: 数字员工不能建目标(ADR-0032), 也不能自己判达成或收尾, 它负责的目标用 goal_submit / goal_stop / goal_ledger_update 等。',
       'issue_rerun_task {run_id, fresh?}: 失败或已取消的那次运行按原来的员工和上下文再跑一次(任务换了负责人也一样), 默认续接原会话, fresh 为真时新会话; 同一次运行的重跑还没结束时再调回 coalesced。',
       '同名任务: 在同一项目、同一父任务下已有标题相同(不分大小写、多余空格不算)且没完成 / 没取消的任务时, 新建任务弹窗、从评论建子任务、issue_create 都会被拒(409 active_duplicate_issue, 带那条任务); 弹窗右下角提示"已有同名任务"和「查看」按钮。确实要再建一条时 issue_create 传 allow_duplicate: true。自动化建的任务不受影响。',
       'skill_import 除了 url 还收本地 .skill / .zip 包: path(会话工作目录里的文件, 由工具桥读取)或 content_base64。',

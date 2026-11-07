@@ -147,9 +147,9 @@ test(acc.case('D-1875', '第一次进任务 / 项目 / 目标 / 收件箱页：�
   const goal = await api('POST', `/team/v1/spaces/${space.id}/goals`, {
     body: {
       title: accName('goal'),
-      description: 'acc：验收用例，什么都不用做。',
+      description: 'acc：验收用例，什么都不用做：不建任务、不改文件，不调 goal_submit / goal_stop，直接结束运行。',
+      done_when: '提出人在这个目标下留言 `acc-done`。',
       token_budget: 1_000_000,
-      checks: [{ kind: 'manual', name: accName('签核') }],
       owner_type: 'employee',
       owner_id: emp.id,
     },

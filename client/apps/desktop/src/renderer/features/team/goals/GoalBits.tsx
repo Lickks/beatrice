@@ -1,5 +1,5 @@
 /**
- * 目标的小件：状态图标、「已暂停」标、走势小图、负责人选择器（数字员工 / 小队）、任务属性栏里的「所属目标」选择器。
+ * 目标的小件：状态图标、「已暂停」标、负责人选择器（数字员工 / 小队）、任务属性栏里的「所属目标」选择器。
  */
 import { CircleUser, PauseCircle, Target } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -11,7 +11,7 @@ import { StatusIcon } from '../issues/icons';
 import type { TeamStatus } from '../issues/types';
 import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
 import { OptionsPicker, PropertyButton, type PickerOption } from '../issues/pickers';
-import { GOAL_STATUS_LOOK, type GoalStatus, sparkPoints, useGoals } from './model';
+import { GOAL_STATUS_LOOK, type GoalStatus, useGoals } from './model';
 
 export function GoalStatusIcon({ status, className }: { status: GoalStatus; className?: string }) {
   const look = GOAL_STATUS_LOOK[status];
@@ -33,24 +33,6 @@ export function GoalPausedTag({ className }: { className?: string }) {
       <PauseCircle className="h-3 w-3" aria-hidden />
       {t('wait.paused')}
     </span>
-  );
-}
-
-/** 指标走势小图：折线 + 目标值虚线；达标时折线用「已完成」蓝，否则用正文色。 */
-export function Sparkline({ values, target, met, width = 120, height = 32 }: { values: number[]; target: number; met: boolean; width?: number; height?: number }) {
-  const { points, targetY } = sparkPoints(values, target, width, height);
-  return (
-    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden className="shrink-0 overflow-visible" data-testid="metric-sparkline">
-      <line x1={0} x2={width} y1={targetY} y2={targetY} stroke="var(--text-tertiary)" strokeWidth={1} strokeDasharray="3 3" />
-      <polyline
-        points={points}
-        fill="none"
-        stroke={met ? GOAL_STATUS_LOOK.achieved.color : 'var(--text-secondary)'}
-        strokeWidth={1.6}
-        strokeLinejoin="round"
-        strokeLinecap="round"
-      />
-    </svg>
   );
 }
 

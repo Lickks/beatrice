@@ -84,9 +84,6 @@
     "goal_decision": "Goal has open decisions (going on with the defaults)",
     "handoff_stalled": "Still stuck after handoff",
     "goal_paused": "Goal paused",
-    "merge_approval": "Merge request awaiting approval",
-    "goal_verifier_proposed": "Goal verifier needs your confirmation",
-    "goal_verified": "Goal passed its verifier, ready for acceptance",
     "goal_achieved": "Goal achieved",
     "goal_digest": "Goal daily progress",
     "goal_budget_warning": "Goal is running out of budget",
@@ -204,8 +201,6 @@
   },
   "actions": {
     "reply": "Reply",
-    "replyPlaceholder": "Answer the question; the goal continues automatically",
-    "confirmVerifier": "Confirm verifier",
-    "achieve": "Accept as achieved"
+    "replyPlaceholder": "Answer the question; the goal continues automatically"
   }
 }

@@ -1,4 +1,5 @@
-"""目标（ADR-0032）控制面：接口、委托单、判据、账本、数字员工目标工具、任务挂目标。闭环本身见 test_team_goal_engine.py。"""
+"""目标（ADR-0032、ADR-0036）控制面：接口、五段、暂停、账本、数字员工目标工具、任务挂目标。闭环和评估见
+test_team_goal_engine.py。"""
 
 from __future__ import annotations
 
@@ -8,10 +9,8 @@ from typing import Any
 
 from awb_cp.team import models as tm
 from awb_cp.team.core import iso, iso_after, new_token, sha256_hex
-from awb_cp.team.goals import enforce_after_run, goal_usage, tokens_used, metric_better, metric_met, protected_hits, read_metric
+from awb_cp.team.goals import enforce_after_run, goal_usage, tokens_used
 from team_harness import TeamHarness
-
-MANUAL = [{"kind": "manual", "name": "signed off"}]
 
 
 class Env:
@@ -60,7 +59,7 @@ class Env:
 
     def goal(self, user: dict | None = None, **body: Any) -> dict:
         payload = {"title": "Ship A", "owner_type": "employee", "owner_id": self.emp, "token_budget": 100000,
-                   "checks": MANUAL, **body}
+                   "done_when": "pytest exits 0", **body}
         return self.post(f"/spaces/{self.space}/goals", payload, user)
 
     def detail(self, goal_id: str) -> dict:
@@ -111,90 +110,85 @@ class Env:
 # ---------------------------------------------------------------------------
 
 
-def test_goal_with_checks_starts_running_and_without_starts_drafting() -> None:
+def test_goal_starts_running_with_its_five_sections() -> None:
     e = Env()
-    g = e.goal(description="the A module", due_date="2026-12-31")
-    assert g["status"] == "running" and g["verifier_confirmed_at"] and g["proposer_name"] == "Alice"
+    g = e.goal(description="the A module", scope="src/a/**", constraints="no new deps\nno migration scripts",
+               done_when="pytest tests/a exits 0", stop_if="the API has to change", due_date="2026-12-31")
+    assert g["status"] == "running" and g["proposer_name"] == "Alice"
     assert (g["owner_type"], g["owner_id"], g["owner_name"]) == ("employee", e.emp, "Eve")
-    assert g["stall_threshold"] == 3 and g["token_budget"] == 100000
-    assert g["verifier"] == {"passed": 0, "total": 0, "manual_passed": 0, "manual_total": 1}
-    for key in ("checks", "iterations", "ledger", "wait", "usage", "issues", "updates", "merge_requests"):
+    assert (g["scope"], g["constraints"], g["done_when"], g["stop_if"]) == (
+        "src/a/**", "no new deps\nno migration scripts", "pytest tests/a exits 0", "the API has to change")
+    assert g["stall_threshold"] == 3 and g["token_budget"] == 100000 and g["evaluation"] is None
+    assert g["evaluated"] is None
+    for key in ("iterations", "ledger", "wait", "usage", "issues", "updates", "merge_requests"):
         assert key in g, key
-    assert not {"parent_id", "sub_goals", "scope", "constraints", "protected_paths", "ssh_hosts", "merge_policy",
-                "auto_achieve", "contract_version"} & set(g)
+    assert not {"checks", "verifier", "verified_at", "verifier_confirmed_at", "parent_id", "protected_paths",
+                "merge_policy", "auto_achieve"} & set(g)
     assert g["ledger"] == {"milestones": [], "attempts": [], "facts": [], "decisions": []}
     assert g["wait"]["kind"] == "starting" and g["pending_reasons"] == ["created"]
     assert g["usage"]["budget"] == {"goal_id": g["id"], "limit": 100000, "used": 0}
-    draft = e.goal(checks=[])
-    assert draft["status"] == "drafting" and draft["verifier_confirmed_at"] is None
-    assert draft["wait"]["kind"] == "confirm" and draft["pending_reasons"] == ["created"]
     outsider = e.h.add_user("mallory")
     assert e.req("GET", f"/goals/{g['id']}", user=outsider).status_code == 404
     assert e.req("GET", f"/spaces/{e.space}/goals", user=outsider).status_code == 404
-    listed = e.req("GET", f"/spaces/{e.space}/goals?status=drafting", user=e.bob).json()["result"]
-    assert [x["id"] for x in listed] == [draft["id"]]
+    listed = e.req("GET", f"/spaces/{e.space}/goals?status=running", user=e.bob).json()["result"]
+    assert [x["id"] for x in listed] == [g["id"]]
 
 
 def test_create_validation() -> None:
     e = Env()
-    r = e.req("POST", f"/spaces/{e.space}/goals", {"title": "x", "owner_type": "employee", "owner_id": e.emp})
+    base = {"title": "x", "owner_type": "employee", "owner_id": e.emp, "done_when": "it works"}
+    r = e.req("POST", f"/spaces/{e.space}/goals", base)
     assert (r.status_code, r.json()["code"]) == (400, "team_goal_budget_required")
-    r = e.req("POST", f"/spaces/{e.space}/goals", {"title": "x", "owner_type": "employee", "owner_id": e.emp,
-                                                   "token_budget": 0})
+    r = e.req("POST", f"/spaces/{e.space}/goals", {**base, "token_budget": 0})
     assert (r.status_code, r.json()["code"]) == (400, "team_goal_budget_required")
-    r = e.req("POST", f"/spaces/{e.space}/goals", {"title": "x", "owner_type": "member", "owner_id": e.bob["id"],
+    r = e.req("POST", f"/spaces/{e.space}/goals", {**base, "token_budget": 10, "checks": []})
+    assert (r.status_code, r.json()["code"]) == (400, "team_goal_invalid")  # 没有判据这回事了
+    for done in (None, "", "   "):
+        r = e.req("POST", f"/spaces/{e.space}/goals", {**base, "token_budget": 10, "done_when": done})
+        assert (r.status_code, r.json()["code"]) == (400, "team_goal_done_when_required"), done
+    r = e.req("POST", f"/spaces/{e.space}/goals", {**base, "owner_type": "member", "owner_id": e.bob["id"],
                                                    "token_budget": 10})
     assert (r.status_code, r.json()["code"]) == (400, "team_goal_owner_invalid")
     private = e.employee("Priv", access="private")  # alice 私有
-    r = e.req("POST", f"/spaces/{e.space}/goals", {"title": "x", "owner_type": "employee", "owner_id": private,
-                                                   "token_budget": 10}, e.bob)
+    r = e.req("POST", f"/spaces/{e.space}/goals", {**base, "owner_id": private, "token_budget": 10}, e.bob)
     assert (r.status_code, r.json()["code"]) == (403, "team_invoke_forbidden")
-    pid = e.project()
-    for bad in ({"pattern": "no group", "target": 1}, {"pattern": "(", "target": 1},
-                {"pattern": r"cov (\d+)", "target": "x"}):
-        r = e.req("POST", f"/spaces/{e.space}/goals", {
-            "title": "x", "owner_type": "employee", "owner_id": e.emp, "token_budget": 10,
-            "checks": [{"kind": "command", "name": "c", "command": "true", "project_id": pid, "metric": bad}]})
-        assert (r.status_code, r.json()["code"]) == (400, "team_goal_check_invalid"), bad
     g = e.goal(e.bob)
     assert e.req("PATCH", f"/goals/{g['id']}", {"owner_type": "employee", "owner_id": private}, e.bob).status_code == 403
     assert e.req("PATCH", f"/goals/{g['id']}", {"status": "achieved"}, e.bob).status_code == 400
     assert e.req("PATCH", f"/goals/{g['id']}", {"token_budget": None}, e.bob).json()["code"] == \
         "team_goal_budget_required"
-    for gone in ({"merge_policy": "approve"}, {"protected_paths": ["tests/"]}, {"auto_achieve": True}):
+    assert e.req("PATCH", f"/goals/{g['id']}", {"done_when": ""}, e.bob).json()["code"] == \
+        "team_goal_done_when_required"
+    for gone in ({"checks": []}, {"merge_policy": "approve"}, {"protected_paths": ["tests/"]}):
         assert e.req("PATCH", f"/goals/{g['id']}", gone, e.bob).status_code == 400, gone
+    for path in (f"/goals/{g['id']}/confirm-verifier", f"/goals/{g['id']}/checks", f"/goals/{g['id']}/run-checks"):
+        assert e.req("POST", path).status_code in (404, 405), path
 
 
-def test_confirm_verifier_flow_and_permissions() -> None:
+def test_achieve_reopen_cancel_and_permissions() -> None:
     e = Env()
-    g = e.goal(checks=[])
+    g = e.goal()
     gid = g["id"]
-    r = e.req("POST", f"/goals/{gid}/confirm-verifier")
-    assert (r.status_code, r.json()["code"]) == (400, "team_goal_verifier_required")
-    e.post(f"/goals/{gid}/checks", {"kind": "manual", "name": "demo works"})
-    assert e.req("POST", f"/goals/{gid}/confirm-verifier", user=e.carol).status_code == 403  # 只有提出人
-    out = e.post(f"/goals/{gid}/confirm-verifier")
-    assert out["status"] == "running" and out["verifier_confirmed_at"]
-    assert e.req("POST", f"/goals/{gid}/confirm-verifier").status_code == 409
-    assert e.get(gid).pending_reasons_json == ["created", "verifier_confirmed"]
-    assert e.req("POST", f"/goals/{gid}/reopen").status_code == 409  # 只有待验收能退回
+    assert e.req("POST", f"/goals/{gid}/reopen").status_code == 409  # 只有已达成的能重开
     assert e.req("POST", f"/goals/{gid}/achieve", user=e.bob).status_code == 403
-    e.set_goal(gid, status="verified")
-    back = e.post(f"/goals/{gid}/reopen", {"content": "not yet: the demo crashes"})
-    assert back["status"] == "running" and "reopened" in e.get(gid).pending_reasons_json
-    e.set_goal(gid, status="verified")
     assert e.post(f"/goals/{gid}/achieve", user=e.carol)["status"] == "achieved"
+    e.set_goal(gid, evaluation_streak=2, ladder_level=1)
+    back = e.post(f"/goals/{gid}/reopen", {"content": "not yet: the demo crashes"})
+    assert back["status"] == "running" and back["achieved_at"] is None and back["evaluation_streak"] == 0
+    assert "reopened" in e.get(gid).pending_reasons_json and e.get(gid).ladder_level == 0
+    assert e.post(f"/goals/{gid}/cancel")["status"] == "cancelled"
     assert e.req("POST", f"/goals/{gid}/cancel").status_code == 409
     events = [u["event"] or u["kind"] for u in e.detail(gid)["updates"]]
-    assert events == ["goal_changed", "verifier_confirmed", "reopened", "comment", "achieved"]
+    assert events == ["achieved", "reopened", "comment", "cancelled"]
 
 
 def test_changes_are_noted_on_the_timeline() -> None:
     e = Env()
     g = e.goal()
-    e.req("PATCH", f"/goals/{g['id']}", {"description": "no new deps", "token_budget": 5000})
+    e.req("PATCH", f"/goals/{g['id']}", {"constraints": "no new deps", "stop_if": "a schema change",
+                                         "token_budget": 5000})
     updates = e.detail(g["id"])["updates"]
-    assert (updates[-1]["event"], updates[-1]["content"]) == ("goal_changed", "description, token_budget")
+    assert (updates[-1]["event"], updates[-1]["content"]) == ("goal_changed", "constraints, stop_if, token_budget")
     assert "goal_changed" in e.get(g["id"]).pending_reasons_json
     e.req("PATCH", f"/goals/{g['id']}", {"stall_threshold": 5})  # 设置，不记时间线
     assert len(e.detail(g["id"])["updates"]) == len(updates)
@@ -288,72 +282,26 @@ def test_deadline_pause() -> None:
     assert e.post(f"/goals/{g['id']}/resume")["paused"] is False
 
 
-def test_protected_files_include_what_checks_read() -> None:
+def test_done_when_missing_and_installed_pauses_need_the_sections() -> None:
     e = Env()
-    pid = e.project()
-    g = e.goal(checks=[{"kind": "command", "name": "tests", "command": "pytest", "project_id": pid,
-                        "protects": ["tests/**", "./pytest.ini"]},
-                       {"kind": "command", "name": "plan", "command": "terraform plan", "project_id": pid,
-                        "protects": ["infra/"]}])
-    assert protected_hits(["tests/**"], ["tests/unit/test_a.py", "src/a.py"]) == ["tests/unit/test_a.py"]
-    finished_run(e, g["id"], files=["src/a.py"])
+    g = e.goal()
+    e.set_goal(g["id"], done_when="", paused_at=iso(), pause_reason="done_when_missing")
+    assert e.req("POST", f"/goals/{g['id']}/resume").json()["code"] == "team_goal_done_when_required"
+    e.req("PATCH", f"/goals/{g['id']}", {"done_when": "the report is in docs/"})
+    assert e.post(f"/goals/{g['id']}/resume")["paused"] is False
+
+
+def test_changed_files_do_not_pause_the_goal() -> None:
+    """范围和约束交给评估判，平台不按文件拦。"""
+    e = Env()
+    g = e.goal(scope="src/**", constraints="do not touch tests/")
+    finished_run(e, g["id"], files=["tests/test_a.py", "infra/main.tf"])
     assert e.detail(g["id"])["paused"] is False
-    finished_run(e, g["id"], files=["src/a.py", "pytest.ini"])
-    d = e.detail(g["id"])
-    assert d["pause_reason"] == "protected_paths" and d["pause_detail"]["files"] == ["pytest.ini"]
-    e.post(f"/goals/{g['id']}/resume")
-    finished_run(e, g["id"], files=["infra/main.tf"])
-    assert e.detail(g["id"])["pause_reason"] == "protected_paths"
-
-
-# ---------------------------------------------------------------------------
-# 指标
-# ---------------------------------------------------------------------------
-
-
-def test_metric_helpers() -> None:
-    gte = {"pattern": r"coverage: ([\d.]+)%", "comparator": "gte", "target": 95}
-    assert read_metric("coverage: 80.5%\ncoverage: 91%", gte) == 91.0
-    assert read_metric("nothing", gte) is None
-    assert metric_met(95, gte) and not metric_met(94.9, gte) and not metric_met(None, gte)
-    assert metric_better(91, 80, gte) and not metric_better(80, 91, gte) and metric_better(1, None, gte)
-    assert not metric_better(99, 96, gte)  # 已经达标：不算更好
-    lte = {"pattern": r"(\d+) bugs", "comparator": "lte", "target": 0}
-    assert metric_better(2, 4, lte) and not metric_better(4, 2, lte)
-    eq = {"pattern": r"(\d+)", "comparator": "eq", "target": 10}
-    assert metric_better(11, 13, eq) and not metric_better(14, 13, eq) and metric_met(10, eq)
 
 
 # ---------------------------------------------------------------------------
 # 员工工具
 # ---------------------------------------------------------------------------
-
-
-def test_owner_proposes_the_verifier_and_the_proposer_confirms() -> None:
-    e = Env()
-    pid = e.project()
-    g = e.goal(checks=[], token_budget=5000)
-    token, _ = e.token(goal_id=g["id"], kind="goal")
-    other, _ = e.token(employee=e.emp2, goal_id=g["id"], kind="goal")
-    args = {"checks": [{"kind": "command", "name": "coverage", "command": "make cov", "project_id": pid,
-                        "metric": {"pattern": r"TOTAL.* (\d+)%", "target": 95, "unit": "%"},
-                        "protects": ["tests/"]}],
-            "milestones": [{"title": "measure"}, {"title": "fill gaps"}], "token_budget": 1}
-    assert e.call(other, "goal_verifier_propose", {k: v for k, v in args.items() if k != "token_budget"}
-                  ).status_code == 403
-    assert e.call(token, "goal_verifier_propose", args).status_code == 400  # 额度不归员工起草
-    del args["token_budget"]
-    assert e.call(token, "goal_verifier_propose", {**args, "checks": []}).json()["code"] == \
-        "team_goal_verifier_required"
-    out = e.tool(token, "goal_verifier_propose", args)
-    assert out["status"] == "drafting"
-    d = e.detail(g["id"])
-    assert [c["name"] for c in d["checks"]] == ["coverage"] and d["checks"][0]["metric"]["comparator"] == "gte"
-    assert d["checks"][0]["protects"] == ["tests/"] and d["token_budget"] == 5000
-    assert [m["title"] for m in d["ledger"]["milestones"]] == ["measure", "fill gaps"]
-    assert ("goal_verifier_proposed", "action_required") in e.inbox(e.alice)
-    e.post(f"/goals/{g['id']}/confirm-verifier")
-    assert e.call(token, "goal_verifier_propose", args).status_code == 409
 
 
 def test_ledger_update_and_decisions() -> None:
@@ -406,16 +354,6 @@ def test_question_and_escalate_pause_until_a_human_answers() -> None:
     assert e.detail(g["id"])["paused"] is False
 
 
-def test_submit_only_without_command_checks() -> None:
-    e = Env()
-    pid = e.project()
-    g = e.goal()
-    token, _ = e.token(goal_id=g["id"], kind="goal")
-    assert e.tool(token, "goal_submit", {"content": "done"})["status"] == "verified"
-    with_cmd = e.goal(checks=[{"kind": "command", "name": "t", "command": "true", "project_id": pid}])
-    token2, _ = e.token(goal_id=with_cmd["id"], kind="goal")
-    assert e.call(token2, "goal_submit", {}).json()["code"] == "team_goal_verified_by_checks"
-
 
 def test_tools_scope_to_owner_side() -> None:
     e = Env()
@@ -444,5 +382,5 @@ def test_delete_goal_cleans_everything() -> None:
     assert e.req("GET", f"/goals/{g['id']}").status_code == 404
     assert e.req("GET", f"/issues/{issue['id']}").json()["result"]["goal_id"] is None
     with e.h.ctx.session() as s:
-        for model in (tm.TeamGoalLedgerEntry, tm.TeamGoalCheck, tm.TeamGoalUpdate, tm.TeamGoalIteration):
+        for model in (tm.TeamGoalLedgerEntry, tm.TeamGoalUpdate, tm.TeamGoalIteration):
             assert s.query(model).filter_by(goal_id=g["id"]).count() == 0, model

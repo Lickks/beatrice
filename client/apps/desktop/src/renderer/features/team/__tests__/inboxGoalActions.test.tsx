@@ -35,16 +35,6 @@ describe('InboxGoalActions', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/goals/g1/resume', {}));
   });
 
-  it('confirms a proposed verifier and accepts a verified goal', async () => {
-    const { unmount } = render(<InboxGoalActions item={item('goal_verifier_proposed')} spaceId="s1" />);
-    fireEvent.click(screen.getByRole('button', { name: 'actions.confirmVerifier' }));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/goals/g1/confirm-verifier'));
-    unmount();
-    render(<InboxGoalActions item={item('goal_verified')} spaceId="s1" />);
-    fireEvent.click(screen.getByRole('button', { name: 'actions.achieve' }));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/goals/g1/achieve'));
-  });
-
   it('informational goal notifications have no inline action', () => {
     for (const type of ['goal_digest', 'goal_decision', 'goal_budget_warning', 'goal_achieved']) {
       const { container, unmount } = render(<InboxGoalActions item={item(type)} spaceId="s1" />);

@@ -963,6 +963,8 @@ class RunService:
             return None
         poisoned: set[str] = set()
         for prior in session.scalars(q.order_by(tm.TeamRun.completed_at.desc()).limit(10)):
+            if run.kind == "goal" and (prior.context_json or {}).get("goal_role") in ("evaluate", "review_merge"):
+                continue  # 评估运行是独立的全新会话：负责人不接它的，它也不接负责人的（force_fresh_session）
             if prior.failure_reason in RESUME_UNSAFE or prior.retired_session_id == prior.session_id:
                 # 更早那次的会话号多半就是同一个会话：不能跳过坏的这次又接回去（#6066）
                 poisoned.add(prior.session_id)

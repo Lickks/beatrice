@@ -1,18 +1,22 @@
-"""目标闭环（ADR-0032）：平台一轮一轮推，人只在开头确认判据、结尾验收、碰到硬边界时出现。
+"""目标闭环（ADR-0032、ADR-0036）：平台一轮一轮推，达成由独立评估判，人只在碰到停止条件、硬边界时出现。
 
 一轮（``team_goal_iterations``）：
 
 1. 开轮：running 的目标没有进行中的一轮、到了 ``next_iteration_at``（或来过事件）→ 给负责人入队一次 ``kind="goal"`` 运行。
-   drafting 的目标只在来过事件时开一轮起草判据。
+   负责人在自己的空工作区里拆任务、验收任务，不直接改项目代码。
 2. ``running``：等这次运行结束；重试沿 ``retry_of_run_id`` 往下跟。环境类失败（节点掉线、额度……）这一轮作废、退避后重开，
    不算无进展。
 3. ``work``：等目标下其它排队 / 在跑的运行（负责人派出的任务）清空。
-4. ``verifying``：有命令检查就请平台跑（goal_checks.py），跑完清掉 ``checks_requested_at``。
-5. 结算：通过数超过历史最好、或任一指标更接近目标 = 进展（没有命令检查的看本轮完成的里程碑）；之前过的这轮没过 = 回退，
-   写进账本；命令检查全过 → verified。换路阶梯：连续 ``stall_threshold`` 轮无进展升一级（1 不接旧会话、只凭账本清空重来，
-   2 收窄找人），有进展回 0。下一轮：有进展或来过事件立即开，否则按 :data:`BACKOFF` 退避。
+4. ``evaluating``：负责人本轮 ``goal_submit`` 交了完成审计 → 用负责人那名员工的全新会话开一次评估运行（``goal_role=evaluate``），
+   它读代码、跑命令，用 ``goal_evaluation_report`` 交结论。
+5. 结算：``met`` → 直接 achieved；``stop`` → 暂停；``not_met`` → 逐条理由记进账本、立即开下一轮，连续
+   :data:`~awb_cp.team.goals.EVALUATION_CAP` 次不过就暂停。进展 = 本轮有里程碑完成或评估满足的条数超过历史最好。
+   换路阶梯：连续 ``stall_threshold`` 轮无进展升一级（1 不接旧会话、只凭账本清空重来，2 收窄找人），有进展回 0。
+   下一轮：有进展或来过事件立即开，否则按 :data:`BACKOFF` 退避。
 
-事件（任务状态、留言、子目标、合并、决策被回答……）只经 :meth:`GoalEngine.mark_event` 记下原因、把下一轮拉到现在，
+合并请求的审查（``goal_role=review_merge``）也走评估运行，结论交给 merge_requests.review_done。
+
+事件（任务状态、留言、合并、决策被回答……）只经 :meth:`GoalEngine.mark_event` 记下原因、把下一轮拉到现在，
 一轮里来再多事件也只开一轮。另外：截止日暂停、每日摘要、额度预警。
 """
 
@@ -51,21 +55,20 @@ LADDER_TEXT = {1: "start over in a fresh session", 2: "narrow down and hand to a
 
 REASON_TEXT = {
     "created": "The goal was just created and handed to you.",
-    "verifier_confirmed": "The proposer confirmed the verifier. Start working.",
     "comment": "A human left a message on the goal.",
-    "reopened": "The goal was sent back from review: it is not achieved yet.",
+    "reopened": "A human reopened the goal after it was achieved: it is not achieved yet.",
     "resumed": "A human resumed the goal after it was paused (or answered your question).",
-    "goal_changed": "A human changed the goal (its description, verifier, due date or budget).",
+    "goal_changed": "A human changed the goal (one of its sections, the due date or the budget).",
     "decision_answered": "A human answered one of your open decisions.",
     "issue_in_review": "An issue under this goal was delivered and waits for your acceptance.",
     "issue_done": "An issue under this goal was completed.",
     "issue_blocked": "An issue under this goal is blocked.",
     "issue_failed": "A run on an issue under this goal failed for good.",
     "merged": "The platform merged a merge request you opened.",
-    "merge_rejected": "The proposer rejected a merge request you opened.",
     "merge_failed": "The platform could not merge a merge request.",
-    "merge_gate_failed": "A merge request did not pass the merge gate: some checks got worse on its branch.",
-    "checks": "The platform ran the checks.",
+    "merge_review_failed": "The review of a merge request found problems; it was not merged (see the timeline).",
+    "evaluation_failed": "The independent evaluation found the goal not achieved yet. Its findings are in the "
+                         "ledger and below: fix what it found, then submit again.",
 }
 
 
@@ -126,6 +129,17 @@ def _follow(session: Session, run_id: str | None) -> tm.TeamRun | None:
     return None
 
 
+def iteration_runs(session: Session, it: tm.TeamGoalIteration) -> set[str]:
+    """这一轮负责人的运行，连同自动重试出来的那几次。"""
+    out: set[str] = set()
+    run = session.get(tm.TeamRun, it.run_id) if it.run_id else None
+    while run is not None and run.id not in out:
+        out.add(run.id)
+        run = session.scalar(select(tm.TeamRun).where(tm.TeamRun.retry_of_run_id == run.id)
+                             .order_by(tm.TeamRun.created_at.desc()).limit(1))
+    return out
+
+
 def _outstanding(session: Session, goal: tm.TeamGoal, exclude: str | None) -> int:
     from awb_cp.team.runs import ACTIVE, PENDING
 
@@ -140,12 +154,8 @@ def wait_state(session: Session, goal: tm.TeamGoal) -> dict[str, Any] | None:
         return None
     if goal.paused_at:
         return {"kind": "paused", "reason": goal.pause_reason}
-    if goal.status == "verified":
-        return {"kind": "accept"}
     it = open_iteration(session, goal.id)
     if it is None:
-        if goal.status == "drafting":
-            return {"kind": "confirm"}
         due = parse_iso(goal.next_iteration_at)
         if goal.pending_reasons_json or due is None or due <= now_dt():
             return {"kind": "starting"}
@@ -158,7 +168,7 @@ def wait_state(session: Session, goal: tm.TeamGoal) -> dict[str, Any] | None:
         return {**base, "kind": "iterating", "run_id": run.id if run else None, "run_status": run.status if run else None}
     if it.phase == "work":
         return {**base, "kind": "work", "runs": _outstanding(session, goal, it.run_id)}
-    return {**base, "kind": "verifying"}
+    return {**base, "kind": "evaluating", "run_id": it.evaluation_run_id}
 
 
 # ---------------------------------------------------------------------------
@@ -216,10 +226,6 @@ class GoalEngine:
         if goal.paused_at:
             return
         reasons = list(goal.pending_reasons_json or [])
-        if goal.status == "drafting":
-            if reasons:
-                self._start(session, goal, "draft", reasons)
-            return
         due = parse_iso(goal.next_iteration_at)
         if not reasons and due is not None and due > now_dt():
             return
@@ -246,26 +252,43 @@ class GoalEngine:
                               .order_by(I.seq.desc()).limit(1))
         return last is not None and int(last.ladder_level or 0) >= 1
 
+    def _runner(self, session: Session, goal: tm.TeamGoal) -> tuple[str, bool, str | None] | None:
+        """负责人落到的、现在能叫起来的数字员工；叫不起来就排到最长退避后再看。"""
+        target = owner_target(session, goal)
+        employee = session.get(tm.TeamEmployee, target[0]) if target else None
+        if employee is None or not can_invoke_employee(session, employee, actor_type=ACTOR_SYSTEM, actor_id="",
+                                                       originator_user_id=goal.proposer_id):
+            log.info("goal %s: owner %s cannot be run", goal.id, target[0] if target else None)
+            goal.next_iteration_at = iso_after(BACKOFF[-1])
+            return None
+        return target
+
+    def enqueue_evaluation(self, session: Session, goal: tm.TeamGoal, role: str, context: dict[str, Any]
+                           ) -> str | None:
+        """开一次评估运行（目标评估 / 合并审查）：负责人那名员工、全新会话，不接干活那边的上下文。"""
+        target = self._runner(session, goal)
+        if target is None:
+            return None
+        employee_id, is_leader, squad_id = target
+        result = self.ctx.services["runs"].enqueue(
+            session, employee_id=employee_id, kind="goal", trigger_source="goal", goal_id=goal.id,
+            handoff_note="Evaluate the goal." if role == "evaluate" else "Review a merge request of the goal.",
+            context={"goal_role": role, "trigger_summary": f"evaluate: {goal.title}"[:200], **context},
+            is_leader=is_leader, squad_id=squad_id, originator_user_id=goal.proposer_id, force_fresh_session=True)
+        return result.get("run_id")
+
     def _start(self, session: Session, goal: tm.TeamGoal, role: str, reasons: list[str]) -> None:
         from awb_cp.team.core import new_id
 
-        target = owner_target(session, goal)
+        target = self._runner(session, goal)
         if target is None:
-            log.info("goal %s has no owner to run", goal.id)
-            goal.next_iteration_at = iso_after(BACKOFF[-1])
             return
         employee_id, is_leader, squad_id = target
-        employee = session.get(tm.TeamEmployee, employee_id)
-        if employee is None or not can_invoke_employee(session, employee, actor_type=ACTOR_SYSTEM, actor_id="",
-                                                       originator_user_id=goal.proposer_id):
-            log.info("goal %s: %s cannot be run", goal.id, employee_id)
-            goal.next_iteration_at = iso_after(BACKOFF[-1])
-            return
         seq = int(session.scalar(select(func.max(tm.TeamGoalIteration.seq))
                                  .where(tm.TeamGoalIteration.goal_id == goal.id)) or 0) + 1
         it = tm.TeamGoalIteration(
             id=new_id("tgit"), goal_id=goal.id, space_id=goal.space_id, seq=seq, role=role, reasons_json=reasons,
-            phase="running", ladder_level=int(goal.ladder_level or 0), regressed_json=[], ledger_missing=False,
+            phase="running", ladder_level=int(goal.ladder_level or 0), ledger_missing=False, submission="",
             tokens=0, started_at=iso())
         session.add(it)
         session.flush()
@@ -296,6 +319,9 @@ class GoalEngine:
         from awb_cp.team import goals as g
         from awb_cp.team.runs import ENV_FAILURES, TERMINAL
 
+        def unusable(run: tm.TeamRun) -> bool:
+            return run.status == "cancelled" or (run.status == "failed" and (run.failure_reason or "") in ENV_FAILURES)
+
         if it.phase == "running":
             run = _follow(session, it.run_id)
             if run is None:
@@ -303,11 +329,8 @@ class GoalEngine:
                 return
             if run.status not in TERMINAL:
                 return
-            if run.status == "cancelled" or (run.status == "failed" and (run.failure_reason or "") in ENV_FAILURES):
+            if unusable(run):
                 self._abandon(session, goal, it)
-                return
-            if it.role == "draft":
-                self._finish(session, goal, it, run, counted=False)
                 return
             if it.role == "escalate":
                 self._finish(session, goal, it, run, counted=False)
@@ -318,18 +341,25 @@ class GoalEngine:
                 return
             it.phase = "work"
         if it.phase == "work":
-            if _outstanding(session, goal, it.run_id):
+            if _outstanding(session, goal, it.run_id) or goal.paused_at:
                 return
-            if goal.paused_at:
-                return
-            if g.request_checks(session, self.ctx, goal, "iteration", actor_type=ACTOR_SYSTEM, actor_id=""):
-                it.phase = "verifying"
-                self._publish(session, goal, it)
+            if it.submission:
+                # 负责人叫不起来时先不结算：下一次 tick 再开评估，交上来的审计不作废
+                it.evaluation_run_id = self.enqueue_evaluation(session, goal, "evaluate",
+                                                               {"goal_iteration_id": it.id})
+                if it.evaluation_run_id:
+                    it.phase = "evaluating"
+                    self._publish(session, goal, it)
                 return
             self._settle(session, goal, it)
             return
-        if it.phase == "verifying" and not goal.checks_requested_at:
-            self._settle(session, goal, it)
+        if it.phase == "evaluating":
+            run = _follow(session, it.evaluation_run_id)
+            if run is None or (run.status in TERMINAL and unusable(run)):
+                self._abandon(session, goal, it)
+                return
+            if run.status in TERMINAL:
+                self._settle(session, goal, it)
 
     def _abandon(self, session: Session, goal: tm.TeamGoal, it: tm.TeamGoalIteration) -> None:
         """运行没跑成（环境问题、被取消）：这一轮作废，不算无进展，退避后重开。"""
@@ -362,51 +392,30 @@ class GoalEngine:
                                                                 tm.TeamRun.created_at >= it.started_at)))
             it.tokens = sum(int(totals(runs).get(f) or 0) for f in TOKEN_FIELDS)
         it.phase, it.finished_at = "done", iso()
-        if not counted:  # 起草等人确认
+        if not counted:
             goal.next_iteration_at = iso() if goal.pending_reasons_json else None
         self._publish(session, goal, it)
 
     def _settle(self, session: Session, goal: tm.TeamGoal, it: tm.TeamGoalIteration) -> None:
         from awb_cp.team import goals as g
 
-        checks = g.checks_of(session, [goal.id])[goal.id]
-        command = [c for c in checks if c.kind == "command"]
-        R = tm.TeamGoalCheckResult
-        progress = False
-        regressed: list[str] = []
-        if command:
-            mine = {r.check_id: r for r in session.scalars(select(R).where(R.iteration_id == it.id))}
-            passed = sum(1 for c in command if c.state == "passed")
-            it.passed, it.total = passed, len(command)
-            if passed > int(goal.best_passed or 0):
-                progress, goal.best_passed = True, passed
-            for c in command:
-                if c.metric_json and g.metric_better(c.metric_value, c.best_metric, c.metric_json):
-                    if c.best_metric is not None:
-                        progress = True
-                    c.best_metric = c.metric_value
-                prev = session.scalar(select(R).where(R.check_id == c.id, R.purpose != "merge",
-                                                      R.id != (mine[c.id].id if c.id in mine else ""))
-                                      .order_by(R.created_at.desc()).limit(1))
-                if prev is not None and prev.state == "passed" and c.state != "passed":
-                    regressed.append(c.name)
-        else:
-            done = session.scalar(select(func.count()).select_from(tm.TeamGoalLedgerEntry).where(
-                tm.TeamGoalLedgerEntry.goal_id == goal.id, tm.TeamGoalLedgerEntry.kind == "milestone",
-                tm.TeamGoalLedgerEntry.status == "done", tm.TeamGoalLedgerEntry.updated_at >= it.started_at))
-            progress = bool(done)
-        run = _follow(session, it.run_id)
-        if regressed:
-            g.add_ledger(session, goal, "attempt", author_type=ACTOR_SYSTEM, author_id="", iteration_id=it.id,
-                         title="Checks got worse: " + ", ".join(regressed), status="regressed",
-                         detail="These checks passed before and fail now. Find what broke them first.")
-        it.progress, it.regressed_json = progress, regressed
-        self._finish(session, goal, it, run, counted=True)
+        verdict = dict(it.verdict_json) if it.verdict_json else None
+        if it.submission and verdict is None:
+            verdict = {"verdict": "not_met", "items": [], "summary": "The evaluation ended without reporting a verdict."}
+            it.verdict_json, it.passed, it.total = verdict, 0, 0
+        done = session.scalar(select(func.count()).select_from(tm.TeamGoalLedgerEntry).where(
+            tm.TeamGoalLedgerEntry.goal_id == goal.id, tm.TeamGoalLedgerEntry.kind == "milestone",
+            tm.TeamGoalLedgerEntry.status == "done", tm.TeamGoalLedgerEntry.updated_at >= it.started_at))
+        progress = bool(done)
+        if it.passed is not None and it.passed > int(goal.best_passed or 0):
+            progress, goal.best_passed = True, int(it.passed)
+        it.progress = progress
+        self._finish(session, goal, it, _follow(session, it.run_id), counted=True)
         if it.ledger_missing:
             progress = it.progress = False
-        if command and all(c.state == "passed" for c in command):
-            self._verified(session, goal)
-            return
+        if verdict is not None:
+            if self._apply_verdict(session, goal, it, verdict):
+                return
         # 换路阶梯
         climbed = False
         if progress:
@@ -424,6 +433,73 @@ class GoalEngine:
             goal.next_iteration_at = iso_after(BACKOFF[goal.idle_level])
         g._save(session, self.ctx, goal, {}, {"iteration"}, actor_type=ACTOR_SYSTEM, actor_id="")  # noqa: SLF001
 
+    def _apply_verdict(self, session: Session, goal: tm.TeamGoal, it: tm.TeamGoalIteration,
+                       verdict: dict[str, Any]) -> bool:
+        """按评估结论走：达成 / 停下 / 没过（记账本、叫下一轮，连续几次不过就暂停）。返回 True = 这一轮不再排下一轮。"""
+        from awb_cp.team import goals as g
+
+        summary = str(verdict.get("summary") or "")
+        run_id = it.evaluation_run_id
+        if verdict.get("verdict") == "met":
+            g.transition(session, self.ctx, goal, "achieved", allowed=("running",), event="achieved",
+                         content=summary, actor_type=ACTOR_SYSTEM, actor_id="", run_id=run_id, achieved_at=iso(),
+                         next_iteration_at=None, idle_level=0, ladder_level=0, no_progress=0, evaluation_streak=0)
+            self._notify(session, goal, [goal.proposer_id], type="goal_achieved", severity="info",
+                         title=f"Goal \"{goal.title}\" was achieved",
+                         body=f"The independent evaluation found every done condition met. {summary}".strip())
+            return True
+        if verdict.get("verdict") == "stop":
+            g.pause_goal(session, self.ctx, goal, "stop_condition",
+                         {"condition": "found by the evaluation", "detail": summary, "run_id": run_id})
+            return True
+        missing = [i for i in verdict.get("items") or [] if not i.get("met")]
+        detail = "\n".join(f"- {i.get('condition')}: {i.get('evidence')}" for i in missing) or summary
+        g.add_ledger(session, goal, "attempt", author_type=ACTOR_SYSTEM, author_id="", iteration_id=it.id,
+                     title=f"Evaluation: not achieved yet. {summary}"[:512], detail=detail, status="failed")
+        g.add_timeline(session, goal, kind="system", author_type=ACTOR_SYSTEM, author_id="", event="evaluation_failed",
+                       content=f"{summary}\n{detail}".strip()[:8000], run_id=run_id)
+        goal.evaluation_streak = int(goal.evaluation_streak or 0) + 1
+        if goal.evaluation_streak >= g.EVALUATION_CAP:
+            g.pause_goal(session, self.ctx, goal, "evaluation_capped", {"summary": summary, "run_id": run_id})
+            return True
+        self.mark_event(session, goal, "evaluation_failed")
+        return False
+
+    def record_verdict(self, session: Session, ident: Any, args: dict[str, Any]) -> dict[str, Any]:
+        """评估运行用 ``goal_evaluation_report`` 交结论：目标评估记到这一轮上，合并审查交给 merge_requests。"""
+        from awb_cp.team import goals as g
+        from awb_cp.team.core import TeamConflict, TeamError
+
+        run = session.get(tm.TeamRun, ident.run_id) if ident.run_id else None
+        context = (run.context_json or {}) if run is not None else {}
+        role = context.get("goal_role")
+        if role not in g.EVALUATION_ROLES:
+            raise TeamConflict("only an evaluation run can report a verdict", "team_goal_not_evaluation")
+        if args["verdict"] not in g.VERDICTS:
+            raise TeamError("verdict must be met, not_met or stop", "INVALID_ARGS")
+        items = [{"condition": str(i["condition"])[:2000], "met": bool(i["met"]),
+                  "evidence": str(i["evidence"])[:4000]} for i in args["items"]][:50]
+        verdict = {"verdict": args["verdict"], "items": items, "summary": str(args["summary"]).strip()[:4000]}
+        if verdict["verdict"] == "met" and any(not i["met"] for i in items):
+            verdict["verdict"] = "not_met"
+        if role == "review_merge":
+            from awb_cp.team.merge_requests import review_done
+
+            row = session.get(tm.TeamMergeRequest, str(context.get("merge_request_id") or ""))
+            if row is None or row.review_run_id != run.id or row.state != "verifying":
+                raise TeamConflict("this review is no longer waited for", "team_goal_not_evaluation")
+            review_done(session, self.ctx, row, verdict)
+            return {"recorded": True, "message": "Verdict recorded. End this run now."}
+        it = session.get(tm.TeamGoalIteration, str(context.get("goal_iteration_id") or ""))
+        if it is None or it.evaluation_run_id != run.id or it.phase != "evaluating":
+            raise TeamConflict("this evaluation is no longer waited for", "team_goal_not_evaluation")
+        it.verdict_json = verdict
+        it.passed, it.total = sum(1 for i in items if i["met"]), len(items)
+        goal = session.get(tm.TeamGoal, it.goal_id)
+        if goal is not None:
+            self._publish(session, goal, it)
+        return {"recorded": True, "message": "Verdict recorded. End this run now."}
+
     def _ladder_note(self, session: Session, goal: tm.TeamGoal, level: int, why: str) -> None:
         from awb_cp.team.goals import add_timeline
 
@@ -431,15 +507,6 @@ class GoalEngine:
                f"({LADDER_TEXT.get(level, '')})" + (f"; {why}" if why else "") + "."
         add_timeline(session, goal, kind="system", author_type=ACTOR_SYSTEM, author_id="", event="ladder",
                      content=text)
-
-    def _verified(self, session: Session, goal: tm.TeamGoal) -> None:
-        from awb_cp.team import goals as g
-
-        if goal.status != "running":
-            return
-        g.transition(session, self.ctx, goal, "verified", allowed=("running",), event="verified",
-                     content="Every command check passed.", actor_type=ACTOR_SYSTEM, actor_id="", verified_at=iso(),
-                     next_iteration_at=None, idle_level=0, ladder_level=0, no_progress=0)
 
     # ---------------- 订阅 ----------------
 
@@ -475,24 +542,6 @@ class GoalEngine:
         if reason:
             self.mark_event(session, goal, reason)
 
-    def on_goal_updated(self, session: Session, goal: tm.TeamGoal, prev: dict[str, Any], changes: set[str],
-                        **_: Any) -> None:
-        from awb_cp.team import goals as g
-
-        if "status" not in changes:
-            return
-        if goal.status == "verified":
-            if g.achieves_by_itself(session, goal):
-                g.transition(session, self.ctx, goal, "achieved", allowed=("verified",), event="achieved",
-                             content="Every check passed; achieved automatically.", actor_type=ACTOR_SYSTEM,
-                             actor_id="", achieved_at=iso())
-                self._notify(session, goal, [goal.proposer_id], type="goal_achieved", severity="info",
-                             title=f"Goal \"{goal.title}\" was achieved", body="Every check passed.")
-            else:
-                self._notify(session, goal, [goal.proposer_id], type="goal_verified", severity="action_required",
-                             title=f"Goal \"{goal.title}\" passed its verifier",
-                             body="Every command check passed. Look at the result and accept it, or send it back.")
-
     def _notify(self, session: Session, goal: tm.TeamGoal, recipients: list[str], **kw: Any) -> None:
         inbox = self.ctx.services.get("inbox")
         if inbox is None:
@@ -505,7 +554,9 @@ class GoalEngine:
 
     def housekeeping(self, session: Session) -> None:
         from awb_cp.team import goals as g
+        from awb_cp.team.merge_requests import sweep_reviews
 
+        sweep_reviews(session, self.ctx)
         now = now_dt()
         for goal in session.scalars(select(tm.TeamGoal).where(tm.TeamGoal.status.in_(g.OPEN),
                                                               tm.TeamGoal.paused_at.is_(None),
@@ -549,8 +600,7 @@ class GoalEngine:
         its = list(session.scalars(select(I).where(I.goal_id == goal.id, I.started_at >= since).order_by(I.seq)))
         if not its:
             return
-        checks = g.verifier_summary(g.checks_of(session, [goal.id])[goal.id])
-        first = next((i.passed for i in its if i.passed is not None), None)
+        evaluation = g.last_evaluation(session, goal.id)
         done = list(session.scalars(select(tm.TeamGoalLedgerEntry).where(
             tm.TeamGoalLedgerEntry.goal_id == goal.id, tm.TeamGoalLedgerEntry.kind == "milestone",
             tm.TeamGoalLedgerEntry.status == "done", tm.TeamGoalLedgerEntry.updated_at >= since)))
@@ -558,8 +608,11 @@ class GoalEngine:
             tm.TeamGoalLedgerEntry.goal_id == goal.id, tm.TeamGoalLedgerEntry.kind == "decision",
             tm.TeamGoalLedgerEntry.status == "open")))
         usage = g.goal_usage(session, goal)
-        lines = [f"{len(its)} iterations; checks passing: {checks['passed']}/{checks['total']}"
-                 + (f" (was {first})" if first is not None and first != checks["passed"] else "")]
+        lines = [f"{len(its)} iterations"]
+        if evaluation is not None:
+            met = sum(1 for i in evaluation.get("items") or [] if i.get("met"))
+            lines.append(f"Latest evaluation: {met}/{len(evaluation.get('items') or [])} done conditions met. "
+                         f"{evaluation.get('summary') or ''}".strip())
         if done:
             lines.append("Milestones done: " + "; ".join(m.title for m in done))
         if open_decisions:
@@ -579,59 +632,101 @@ class GoalEngine:
 
 GOAL_WORKFLOW = (
     "**This run is one iteration of a goal you own, not a single issue.** The platform drives the goal in a loop: "
-    "every iteration you take the next step, the platform waits for the work you started, runs the goal's checks "
-    "(the verifier) and starts the next iteration. The goal is done when every check passes — not when you say so.\n\n"
-    "- Read the work ledger below first. It is your memory: do not repeat attempts that already failed.\n"
-    "- Take one meaningful step: do it yourself, or create issues for others (they are attached to the goal). Pick the project for each issue yourself; a goal can span projects.\n"
-    "- **You accept the issues under this goal.** When one is `in_review`, check the delivery: if it is good, set it "
-    "to `done`; if not, comment what is missing and set it back to `in_progress`. Issues a human created stay for "
-    "the human.\n"
-    "- Never change the files the checks read (their protected files). The platform pauses the goal if you do.\n"
-    "- Do not wait for humans. When something needs a human choice, record it in `goal_ledger_update` as a decision "
-    "with your default, and go on with the default. Only for something you cannot undo, or outside what the goal's "
-    "description allows, call `goal_question_ask` and end the run.\n"
-    "- Never merge into or push to a project's default branch yourself. When a branch is ready, call "
-    "`merge_request_create`; the platform checks and merges it.\n\n"
+    "every iteration you take the next step, the platform waits for the issues you started, and when you submit, an "
+    "independent evaluation (a fresh session that does not see your reasoning) checks every done condition against "
+    "the real state. The goal is achieved when the evaluation says so — not when you say so.\n\n"
+    "- The goal's five sections below are the contract: the objective, the scope (what may change), the constraints "
+    "(what must not be done), the done conditions and the stop conditions. Treat them as the task, and keep the full "
+    "objective: do not shrink it to something easier, narrower or merely easier to test.\n"
+    "- Read the work ledger first. It is your memory: do not repeat attempts that already failed. If the last "
+    "evaluation found problems, they are listed; fix those first.\n"
+    "- **The work happens in issues.** You run in an empty scratch directory: do not change project code here. Create "
+    "issues for the work (assign them to yourself or to others; pick the project for each; a goal can span projects). "
+    "Every issue under the goal carries the five sections.\n"
+    "- **You accept the issues under this goal.** When one is `in_review`, check the delivery against the goal: if it "
+    "is good, set it to `done`; if not, comment what is missing and set it back to `in_progress`. Issues a human "
+    "created stay for the human.\n"
+    "- **Stop conditions are hard.** If one is hit, or going on would mean breaking one, call `goal_stop` and end the "
+    "run. Do not look for a way around it.\n"
+    "- Do not wait for humans otherwise. When something needs a human choice, record it in `goal_ledger_update` as a "
+    "decision with your default, and go on with the default. Only for something you cannot undo, call "
+    "`goal_question_ask` and end the run.\n"
+    "- Never merge into or push to a project's default branch yourself. When a branch is ready, have "
+    "`merge_request_create` called; the platform has it reviewed against the goal and merges it if it passes.\n"
+    "- **Before you submit, audit.** Treat completion as unproven. For every done condition, find the evidence that "
+    "proves it on the current state — merged code, command output you saw this iteration, files that exist — not "
+    "intent, memory or a plausible summary. Match the check to the condition's scope. Check that the scope and the "
+    "constraints were kept. Uncertain or indirect evidence means not done: keep working. Only when everything is "
+    "proven, call `goal_submit` with the audit.\n\n"
 )
 
 GOAL_OUTPUT = (
     "## Output\n\n"
     "⚠️ **Every iteration MUST end with one `goal_ledger_update`**: the milestones you moved, what you tried and how "
     "it went (result: worked / failed / partial), facts worth remembering, and open decisions with defaults. "
-    "An iteration without it counts as no progress. While the goal is `drafting`, propose the verifier with "
-    "`goal_verifier_propose` instead.\n\n"
+    "An iteration without it counts as no progress.\n\n"
+)
+
+EVALUATION_WORKFLOW = (
+    "**This run is an independent evaluation, not work.** You do not see the conversations of whoever did the work, "
+    "and you must not rely on their claims. Your only job is to decide, from evidence you gather yourself, whether "
+    "the goal below is achieved.\n\n"
+    "- Do not change anything: no edits to project files, no commits, no pushes, no issue changes, no comments. Read "
+    "and run read-only commands only. Work in a temporary directory.\n"
+    "- Look at the real state: clone the projects' repositories (or open the SSH directories with the `beatrice_ssh` "
+    "tools), check out the branches named below, read the code, run the commands the done conditions name, and "
+    "compare what you see with each condition.\n"
+    "- Go through every done condition one by one. A condition is met only when your evidence proves it; uncertain, "
+    "indirect or missing evidence means not met. Do not use a narrow check to support a broad claim.\n"
+    "- Check the scope and the constraints too: changes outside the scope, or anything the constraints forbid (for "
+    "example a shortcut the constraints rule out), make the verdict not_met; list each as an item.\n"
+    "- If a stop condition is hit, the verdict is stop.\n"
+    "- A done condition written so vaguely that it cannot be checked is not met; say so in its evidence.\n\n"
+)
+
+EVALUATION_OUTPUT = (
+    "## Output\n\n"
+    "⚠️ **End by calling `goal_evaluation_report` exactly once** with the verdict, one item per done condition (plus "
+    "one per broken scope / constraint) and a one-sentence summary. Without it the evaluation counts as not met.\n\n"
 )
 
 
-def boundary_lines(session: Session, goal: tm.TeamGoal) -> str:
-    """平台管的边界和判据，给数字员工看的那几行（目标运行和目标下的每次运行都带）。"""
-    from awb_cp.team.goals import checks_of, goal_budget, protected_patterns
+def goal_workflow(run: tm.TeamRun) -> str:
+    from awb_cp.team.goals import EVALUATION_ROLES
 
-    out = ["Rules the platform enforces:"]
-    protected = protected_patterns(session, goal)
-    if protected:
-        out.append("- Protected files (changing them pauses the goal): " + ", ".join(protected))
-    out.append("- Merging into a default branch: use merge_request_create. In a project the verifier has command "
-               "checks for, the platform runs them on your branch and merges it if nothing got worse; anywhere else "
-               "the proposer approves it")
+    return EVALUATION_WORKFLOW if (run.context_json or {}).get("goal_role") in EVALUATION_ROLES else GOAL_WORKFLOW
+
+
+def goal_output(run: tm.TeamRun) -> str:
+    from awb_cp.team.goals import EVALUATION_ROLES
+
+    return EVALUATION_OUTPUT if (run.context_json or {}).get("goal_role") in EVALUATION_ROLES else GOAL_OUTPUT
+
+
+def goal_sections(goal: tm.TeamGoal) -> str:
+    """目标的五段原文：负责人、目标下的每次运行、评估都按它来。"""
+    out = [f"Objective: {goal.title}"]
+    if goal.description.strip():
+        out.append(goal.description.strip())
+    for label, text in (("Scope (what may be changed)", goal.scope), ("Constraints (what must not be done)",
+                        goal.constraints), ("Done conditions", goal.done_when),
+                        ("Stop conditions (stop and ask instead of going on)", goal.stop_if)):
+        out.append(f"{label}:\n{text.strip() or '(none given)'}")
+    return "\n\n".join(out)
+
+
+def boundary_lines(session: Session, goal: tm.TeamGoal) -> str:
+    """平台管的硬边界，给数字员工看的那几行（目标运行和目标下的每次运行都带）。"""
+    from awb_cp.team.goals import goal_budget
+
+    out = ["Rules the platform enforces:",
+           "- Merging into a default branch: use merge_request_create. The platform has the branch reviewed against "
+           "the goal and merges it if the review passes"]
     budget = goal_budget(session, goal)
     if budget is not None:
         out.append(f"- Token budget: {budget['used']} of {budget['limit']} used (the goal pauses at the limit)")
     if goal.due_date:
         out.append(f"- Due {goal.due_date} (the goal pauses after it)")
-    checks = checks_of(session, [goal.id])[goal.id]
-    if checks:
-        out.append("- Verifier:")
-        for c in checks:
-            if c.kind == "command":
-                metric = c.metric_json
-                what = f"`{c.command}` must exit 0" + (
-                    f" and print a number matching /{metric['pattern']}/ that is {metric['comparator']} "
-                    f"{metric['target']:g}{metric.get('unit') or ''}" if metric else "")
-                now = c.state + (f", value {c.metric_value:g}" if c.metric_value is not None else "")
-            else:
-                what, now = "confirmed by a human at acceptance", c.state
-            out.append(f"  - {c.name}: {what}; now {now}")
     if goal.paused_at:
         out.append(f"- PAUSED ({goal.pause_reason}): do not continue the work until a human resumes the goal.")
     return "\n".join(out)
@@ -695,28 +790,103 @@ def _since_last(session: Session, goal: tm.TeamGoal, run: tm.TeamRun) -> str:
                      f"{r.content.strip()[:1200]}" for r in rows)
 
 
+def _work_lines(session: Session, goal: tm.TeamGoal) -> str:
+    """目标下的任务：状态、负责人、所在项目、分支、最近一次运行改过的文件；加上合并请求。评估看这些去核对。"""
+    from awb_cp.team.prompts import _format_resource  # noqa: PLC2701
+    from awb_cp.team.projects import project_resources
+
+    space = session.get(tm.TeamSpace, goal.space_id)
+    prefix = space.issue_prefix if space else ""
+    issues = list(session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.goal_id == goal.id)
+                                  .order_by(tm.TeamIssue.number).limit(60)))
+    out: list[str] = []
+    projects: dict[str, tm.TeamProject] = {}
+    for i in issues:
+        run = session.scalar(select(tm.TeamRun).where(tm.TeamRun.issue_id == i.id, tm.TeamRun.status == "completed")
+                             .order_by(tm.TeamRun.completed_at.desc()).limit(1))
+        project = session.get(tm.TeamProject, i.project_id) if i.project_id else None
+        if project is not None:
+            projects[project.id] = project
+        line = f"- {prefix}-{i.number} `{i.status}` {i.title}" + (f" (project: {project.title})" if project else "")
+        if run is not None and run.branch_name:
+            line += f", branch `{run.branch_name}`"
+        files = list((run.changed_files_json or []) if run is not None else [])
+        if files:
+            line += f"\n  changed: {', '.join(files[:40])}" + (f" … (+{len(files) - 40})" if len(files) > 40 else "")
+        out.append(line)
+    mrs = list(session.scalars(select(tm.TeamMergeRequest).where(tm.TeamMergeRequest.goal_id == goal.id)
+                               .order_by(tm.TeamMergeRequest.created_at)))
+    for mr in mrs:
+        if mr.project_id not in projects and (project := session.get(tm.TeamProject, mr.project_id)) is not None:
+            projects[project.id] = project
+    text = "Issues under this goal:\n" + ("\n".join(out) if out else "(none yet)")
+    if mrs:
+        text += "\n\nMerge requests:\n" + "\n".join(
+            f"- `{mr.state}` {mr.source_branch} → {mr.target_branch} ({mr.repo})" + (f" {mr.mr_url}" if mr.mr_url else "")
+            for mr in mrs)
+    if projects:
+        text += "\n\nProjects involved:\n" + "\n".join(
+            f"- {p.title}: " + "; ".join(_format_resource(r) for r in project_resources(session, p.id))
+            for p in projects.values())
+    return text
+
+
+def _evaluation_lines(session: Session, goal: tm.TeamGoal) -> str:
+    from awb_cp.team.goals import last_evaluation
+
+    ev = last_evaluation(session, goal.id)
+    if ev is None or ev.get("verdict") == "met":
+        return ""
+    missing = [i for i in ev.get("items") or [] if not i.get("met")]
+    return (f"The last evaluation (iteration {ev['iteration']}) found the goal not achieved: {ev.get('summary') or ''}\n"
+            + "\n".join(f"- {i.get('condition')}: {i.get('evidence')}" for i in missing))
+
+
+def evaluation_prompt(session: Session, run: tm.TeamRun, goal: tm.TeamGoal) -> str:
+    context = run.context_json or {}
+    out = (f"Evaluate goal **{goal.title}** (goal ID: `{goal.id}`).\n\n"
+           f"The goal, as its proposer wrote it:\n\n{goal_sections(goal)}\n\n")
+    if context.get("goal_role") == "review_merge":
+        mr = session.get(tm.TeamMergeRequest, str(context.get("merge_request_id") or ""))
+        if mr is None:
+            return out + "The merge request no longer exists. Report not_met and stop.\n"
+        project = session.get(tm.TeamProject, mr.project_id)
+        out += (f"**Review this merge request, not the whole goal:** `{mr.source_branch}` → `{mr.target_branch}` in "
+                f"{mr.repo}" + (f" (project {project.title})" if project else "") + (f", {mr.mr_url}" if mr.mr_url
+                else "") + f".\nTitle: {mr.title}\n{mr.description.strip()[:3000]}\n\n"
+                "Clone the repository, diff the source branch against the target branch and judge the change: it "
+                "must stay inside the scope, break none of the constraints, and must not make any done condition "
+                "that held on the target branch fail (run the commands the done conditions name on both). It does "
+                "not have to finish the goal. Verdict met = safe to merge; not_met = do not merge (list why); stop = "
+                "it hits a stop condition.\n\n")
+        return out + _work_lines(session, goal) + "\n"
+    it = session.get(tm.TeamGoalIteration, str(context.get("goal_iteration_id") or ""))
+    if it is not None and it.submission:
+        out += ("The owner believes the goal is achieved and submitted this audit. Treat it as claims to verify, not "
+                f"as evidence:\n\n{it.submission.strip()[:8000]}\n\n")
+    return out + _work_lines(session, goal) + "\n"
+
+
 def goal_prompt(session: Session, run: tm.TeamRun) -> str:
-    from awb_cp.team.goals import checks_of
+    from awb_cp.team.goals import EVALUATION_ROLES
     from awb_cp.team.issues import issue_views
 
     goal = session.get(tm.TeamGoal, run.goal_id) if run.goal_id else None
     if goal is None:
         return run.handoff_note or "The goal for this run no longer exists. Stop."
     role = (run.context_json or {}).get("goal_role") or "work"
+    if role in EVALUATION_ROLES:
+        return evaluation_prompt(session, run, goal)
     squad_line = ""
     if goal.owner_type == ACTOR_SQUAD:
         squad_line = f" You lead squad **{owner_name(session, goal)}**, which owns this goal; use your squad members."
     out = (f"You are the owner of goal **{goal.title}** (goal ID: `{goal.id}`).{squad_line}\n\n"
            f"Why this iteration started:\n{run.handoff_note or 'Scheduled iteration.'}\n\n")
     out += f"Status: `{goal.status}`. Proposer: {display_name(session, goal.proposer_id)}.\n\n"
-    if goal.description.strip():
-        out += f"Description:\n{goal.description.strip()}\n\n"
-    out += boundary_lines(session, goal) + "\n\n"
-    failing = [c for c in checks_of(session, [goal.id])[goal.id] if c.kind == "command" and c.state != "passed"
-               and (c.output or "").strip()]
-    if failing:
-        out += "Latest output of the failing checks:\n" + "\n".join(
-            f"- {c.name} (exit {c.exit_code}):\n```\n{c.output[-1500:]}\n```" for c in failing[:5]) + "\n\n"
+    out += goal_sections(goal) + "\n\n" + boundary_lines(session, goal) + "\n\n"
+    evaluation = _evaluation_lines(session, goal)
+    if evaluation:
+        out += evaluation + "\n\n"
     out += f"Work ledger:\n{_ledger_lines(session, goal)}\n\n"
     since = _since_last(session, goal, run)
     if since:
@@ -732,48 +902,37 @@ def goal_prompt(session: Session, run: tm.TeamRun) -> str:
             + (" — waits for your acceptance" if i.status == "in_review" and views.get(i.id, {}).get("creator_type")
                == ACTOR_EMPLOYEE else "")
             for i in issues) + "\n\n"
-    if role == "draft":
-        out += ("The goal is drafting. Read the description and the projects it touches, then propose how it will be "
-                "judged done with `goal_verifier_propose`: checks the platform can run in a clean copy of a project "
-                "(exit code 0 = pass; add a metric when progress is a number, and list the files each check reads in "
-                "`protects`), or manual checks a human confirms at the end; plus the first milestones. When every "
-                "check is a command check the goal is achieved as soon as they all pass, so add a manual check for "
-                "anything a human should look at. Do not start the work yet: it starts when the proposer confirms.\n")
-    elif role == "escalate":
+    if role == "escalate":
         out += ("**Escalation level 2.** The goal has not moved for several iterations, even after starting over "
                 "in a fresh session. Do not try again. Call `goal_escalate` with where things stand, what was tried, "
                 "2–3 ways forward, your recommendation and anything that can be delivered now, then end the run.\n")
-    elif role in ("work", "restart"):
+    else:
         if role == "restart":
             out += (f"**Starting over.** The last {int(goal.stall_threshold or 3)} iterations made no progress, so this "
                     "is a fresh session: you do not see the earlier conversations, only the ledger above. Do not "
                     "continue or vary the attempts recorded there. First write down why they did not work, then choose "
                     "a clearly different approach, record it as an attempt and restructure the milestones if needed. "
-                    "If this approach does not move the checks either, the goal goes to a human.\n")
-        out += ("Take the next step now. If every check already passes, nothing else is needed; the platform moves "
-                "the goal to review by itself.\n")
+                    "If this approach does not move the goal either, it goes to a human.\n")
+        out += ("Take the next step now: plan and create issues, accept delivered ones, or — when your audit proves "
+                "every done condition — submit with `goal_submit`.\n")
     return out
 
 
 def goal_context_extension(session: Session, run: tm.TeamRun) -> str | None:
-    """目标下所有运行（任务运行、子任务运行）每轮都带目标、平台边界和判据；目标运行自己的 prompt 里已有。"""
+    """目标下所有运行（任务运行、子任务运行）每轮都带目标五段和平台边界；目标运行自己的 prompt 里已有。"""
     if run.kind == "goal" or not run.goal_id:
         return None
     goal = session.get(tm.TeamGoal, run.goal_id)
     if goal is None or goal.status in ("achieved", "cancelled"):
         return None
-    out = (f"[Goal context] This work is part of goal **{goal.title}** (`{goal.status}`, owner: "
-           f"{owner_name(session, goal)}).\n")
-    if goal.description.strip():
-        out += goal.description.strip()[:1500] + "\n"
-    out += boundary_lines(session, goal) + "\n"
-    return out
+    return (f"[Goal context] This work is part of goal **{goal.title}** (`{goal.status}`, owner: "
+            f"{owner_name(session, goal)}). Keep to its scope and constraints; if a stop condition is hit, stop and "
+            f"say so in the issue instead of going on.\n\n{goal_sections(goal)}\n\n{boundary_lines(session, goal)}\n")
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
     engine = GoalEngine(ctx)
     ctx.services["goal_engine"] = engine
-    ctx.bus.on("goal.updated", engine.on_goal_updated)
     ctx.bus.on("issue.updated", engine.on_issue_updated)
     ctx.bus.on("run.status_changed", engine.on_run_status_changed)
     ctx.jobs.add("team-goal-engine", 15.0, engine.tick)

@@ -1,13 +1,9 @@
 """合并进主分支走平台：数字员工 ``merge_request_create`` → 平台用团队空间的 GitLab 连接开 MR →
-目标的判据在这个项目上有命令检查时，平台在 MR 源分支上跑它们（goal_checks.run_merge_gate），之前在默认分支上过了的都还过
-才合并，有退步就不合、叫醒负责人；没有命令检查（平台验不了）就推提出人收件箱，批准后平台合并；不在任何目标下的只开 MR、
-交给 GitLab 上的人。
+在目标下的，平台开一次独立评估运行（``goal_role=review_merge``）对照目标五段审这个分支：通过就合并，不通过就不合
+（rejected）、把理由记进时间线、叫醒负责人（ADR-0036）；不在任何目标下的只开 MR、交给 GitLab 上的人。
 
-真正拦住员工自己推主分支的是 GitLab 的分支保护：``GET /team/v1/goals/{id}/merge-protection`` 按判据和任务涉及的项目现查
+真正拦住员工自己推主分支的是 GitLab 的分支保护：``GET /team/v1/goals/{id}/merge-protection`` 按任务涉及的项目现查
 主分支是否受保护、负责人自己的 GitLab 账号（它的 ``GITLAB_TOKEN``）能不能推 / 合并，没生效就如实标出来。
-
-- ``POST /team/v1/merge-requests/{id}/approve`` 管理者：pending → merging → merged / failed
-- ``POST /team/v1/merge-requests/{id}/reject`` ``{reason}`` 管理者：pending → rejected，唤醒负责人
 """
 
 from __future__ import annotations
@@ -15,7 +11,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import quote, urlparse
 
-from fastapi import APIRouter, Body, Depends
+from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -24,14 +20,12 @@ from awb_cp.team import tools as tl
 from awb_cp.team import vcs
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
-    ACTOR_MEMBER,
     ACTOR_SYSTEM,
     RunIdentity,
     TeamConflict,
     TeamContext,
     TeamError,
     TeamNotFound,
-    display_name,
     iso,
     new_id,
     ok,
@@ -39,7 +33,7 @@ from awb_cp.team.core import (
     user_dependency,
 )
 
-OPEN_STATES = ("pending", "verifying", "merging", "open")
+OPEN_STATES = ("verifying", "merging", "open")
 
 
 def _ident(session: Session, issue: tm.TeamIssue | None) -> str:
@@ -59,9 +53,7 @@ def mr_view(session: Session, row: tm.TeamMergeRequest) -> dict[str, Any]:
             "employee_name": employee.name if employee else "", "source_branch": row.source_branch,
             "target_branch": row.target_branch, "title": row.title, "description": row.description,
             "mr_iid": row.mr_iid, "mr_url": row.mr_url, "state": row.state, "error": row.error or "",
-            "reason": row.reason or "", "decided_by": row.decided_by,
-            "decided_by_name": display_name(session, row.decided_by) if row.decided_by else "",
-            "decided_at": row.decided_at, "created_at": row.created_at, "updated_at": row.updated_at}
+            "reason": row.reason or "", "review_run_id": row.review_run_id, "decided_at": row.decided_at, "created_at": row.created_at, "updated_at": row.updated_at}
 
 
 def goal_merge_requests(session: Session, goal_id: str) -> list[dict[str, Any]]:
@@ -125,18 +117,59 @@ def _wake_owner(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, re
         event(session, ctx, goal, reason)
 
 
-def gate_done(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, worse: list[str]) -> None:
-    """合并门跑完：没退步就合并；有退步不合并（state=rejected），把退步的检查和输出记进时间线、叫醒负责人。"""
-    if not worse:
+def start_review(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest) -> None:
+    """开一次评估运行审这个分支；开不起来（负责人叫不起来）留着 review_run_id 为空，sweep_reviews 再试。"""
+    goal = session.get(tm.TeamGoal, row.goal_id) if row.goal_id else None
+    engine = ctx.services.get("goal_engine")
+    if goal is None or engine is None:
+        return
+    row.review_run_id, row.updated_at = engine.enqueue_evaluation(session, goal, "review_merge",
+                                                                  {"merge_request_id": row.id}), iso()
+
+
+def review_done(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, verdict: dict[str, Any]) -> None:
+    """审查交了结论：通过就合并；不通过不合并（state=rejected），把理由记进时间线、叫醒负责人。"""
+    if verdict.get("verdict") == "met":
         merge(session, ctx, row, actor_type=ACTOR_SYSTEM, actor_id="")
         return
-    detail = "\n\n".join(worse)
-    row.state, row.reason, row.decided_at, row.updated_at = "rejected", f"merge gate: checks got worse\n{detail}"[:8000], \
-        iso(), iso()
-    _timeline(session, row, "merge_gate_failed", f"{row.source_branch} → {row.target_branch}: checks got worse on "
-              f"the branch, not merged.\n{detail}"[:8000], actor_type=ACTOR_SYSTEM, actor_id="")
+    failed = [i for i in verdict.get("items") or [] if not i.get("met")]
+    detail = (str(verdict.get("summary") or "") + "\n" + "\n".join(
+        f"- {i.get('condition')}: {i.get('evidence')}" for i in failed)).strip()
+    row.state, row.reason, row.decided_at, row.updated_at = "rejected", detail[:8000], iso(), iso()
+    _timeline(session, row, "merge_review_failed", f"{row.source_branch} → {row.target_branch}: the review did not "
+              f"pass, not merged.\n{detail}"[:8000], actor_type=ACTOR_SYSTEM, actor_id="")
     _publish(session, row, ACTOR_SYSTEM, "")
-    _wake_owner(session, ctx, row, "merge_gate_failed", detail)
+    _wake_owner(session, ctx, row, "merge_review_failed", detail)
+    goal = session.get(tm.TeamGoal, row.goal_id) if row.goal_id else None
+    if goal is not None and verdict.get("verdict") == "stop":
+        from awb_cp.team.goals import pause_goal
+
+        pause_goal(session, ctx, goal, "stop_condition",
+                   {"condition": "found by the merge review", "detail": detail[:8000], "run_id": row.review_run_id})
+
+
+def sweep_reviews(session: Session, ctx: TeamContext) -> None:
+    """在审的 MR：目标取消 / 删了的不再审；审查运行没开起来的再开；跑完没交结论的按不通过；环境原因没跑成的重开审查。"""
+    from awb_cp.team.runs import ENV_FAILURES, TERMINAL
+
+    for row in list(session.scalars(select(tm.TeamMergeRequest).where(tm.TeamMergeRequest.state == "verifying"))):
+        goal = session.get(tm.TeamGoal, row.goal_id) if row.goal_id else None
+        if goal is None or goal.status == "cancelled":
+            row.state, row.reason, row.decided_at, row.updated_at = "rejected", "The goal was cancelled or deleted.", \
+                iso(), iso()
+            _publish(session, row, ACTOR_SYSTEM, "")
+            continue
+        run = session.get(tm.TeamRun, row.review_run_id) if row.review_run_id else None
+        if run is None:
+            start_review(session, ctx, row)
+            continue
+        if run.status not in TERMINAL:
+            continue
+        if run.status == "cancelled" or (run.status == "failed" and (run.failure_reason or "") in ENV_FAILURES):
+            start_review(session, ctx, row)
+            continue
+        review_done(session, ctx, row, {"verdict": "not_met", "items": [],
+                                        "summary": "The review ended without reporting a verdict."})
 
 
 def merge(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, *, actor_type: str, actor_id: str) -> None:
@@ -167,7 +200,7 @@ def merge(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, *, actor
 
 def create_merge_request(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]
                          ) -> dict[str, Any]:
-    from awb_cp.team.goals import merge_needs_approval, paused_goal_for
+    from awb_cp.team.goals import paused_goal_for
 
     issue_id = str(args.get("issue_id") or ident.issue_id or "")
     issue = session.get(tm.TeamIssue, issue_id) if issue_id else None
@@ -218,34 +251,24 @@ def create_merge_request(session: Session, ctx: TeamContext, ident: RunIdentity,
         data = found[0] if isinstance(found, list) and found else None
         if data is None:
             raise
-    need = goal is not None and merge_needs_approval(session, goal, issue.project_id)
     now = iso()
     row = tm.TeamMergeRequest(
         id=new_id("tmr"), space_id=issue.space_id, goal_id=goal.id if goal else None, issue_id=issue.id,
         project_id=issue.project_id, employee_id=ident.employee_id, run_id=ident.run_id, connection_id=conn.id,
         repo=repo, source_branch=source, target_branch=target, title=title[:512], description=description,
         mr_iid=int((data or {}).get("iid") or 0) or None, mr_url=str((data or {}).get("web_url") or ""),
-        state="pending" if need else ("verifying" if goal is not None else "open"), error="", reason="",
+        state="verifying" if goal is not None else "open", error="", reason="",
         created_at=now, updated_at=now)
     session.add(row)
     session.flush()
     _timeline(session, row, "merge_requested", f"{_ident(session, issue)}: {source} → {target} ({row.mr_url})",
               actor_type=ACTOR_EMPLOYEE, actor_id=ident.employee_id)
     _publish(session, row, ACTOR_EMPLOYEE, ident.employee_id)
-    if need:
-        inbox = ctx.services.get("inbox")
-        if inbox is not None:
-            inbox.notify(session, space_id=row.space_id, recipient_id=goal.proposer_id, type="merge_approval",
-                         severity="action_required", issue_id=issue.id,
-                         title=f"Merge {source} → {target} for goal \"{goal.title}\"?",
-                         body=f"{title}\n{row.mr_url}", actor_type=ACTOR_EMPLOYEE, actor_id=ident.employee_id,
-                         details={"goal_id": goal.id, "merge_request_id": row.id, "issue_id": issue.id})
-        return {**mr_view(session, row), "message": "Merge request opened; it waits for the proposer's approval. "
-                                                    "Do not merge it yourself."}
     if row.state == "verifying":
-        return {**mr_view(session, row), "message": "Merge request opened. The platform now runs the goal's checks on "
-                "your branch and merges it if nothing got worse; you will hear back in a later iteration. Do not merge "
-                "it yourself."}
+        start_review(session, ctx, row)
+        return {**mr_view(session, row), "message": "Merge request opened. An independent review now checks your "
+                "branch against the goal and the platform merges it if the review passes; you will hear back in a "
+                "later iteration. Do not merge it yourself."}
     return {**mr_view(session, row), "message": "Merge request opened in GitLab; humans merge it there."}
 
 
@@ -269,11 +292,8 @@ def _can(levels: Any, user_id: int, level: int) -> bool:
 def merge_protection(session: Session, goal: tm.TeamGoal) -> list[dict[str, Any]]:
     from awb_cp.team.goal_engine import owner_target
 
-    from awb_cp.team.goals import checks_of
-
-    ids = list(dict.fromkeys([c.project_id for c in checks_of(session, [goal.id])[goal.id] if c.project_id] + list(
-        session.scalars(select(tm.TeamIssue.project_id).where(
-            tm.TeamIssue.goal_id == goal.id, tm.TeamIssue.project_id.is_not(None)).distinct()))))
+    ids = list(session.scalars(select(tm.TeamIssue.project_id).where(
+        tm.TeamIssue.goal_id == goal.id, tm.TeamIssue.project_id.is_not(None)).distinct()))
     target = owner_target(session, goal)
     employee = session.get(tm.TeamEmployee, target[0]) if target else None
     token = str((employee.custom_env_json or {}).get("GITLAB_TOKEN") or "") if employee else ""
@@ -347,49 +367,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     ctx.tools.register("merge_request_create", category="goal", input_schema=schema, description=(
         "Ask to merge your issue branch into the project's default branch. The platform opens the GitLab merge "
-        "request; if the goal requires approval it waits for the proposer, otherwise the platform merges it. Never "
-        "merge or push to the default branch yourself."))(tl._checked(schema, tool))  # noqa: SLF001
-
-    def managed_mr(session: Session, mr_id: str, user: dict) -> tm.TeamMergeRequest:
-        row = session.get(tm.TeamMergeRequest, mr_id)
-        if row is None:
-            raise TeamNotFound("merge request not found", "team_merge_request_not_found")
-        if not row.goal_id:
-            g.require_member(session, row.space_id, user["id"])
-            raise TeamConflict("this merge request is not under a goal; handle it in GitLab",
-                               "team_merge_request_unmanaged")
-        goal, role = g.load_goal_for_user(session, row.goal_id, user["id"])
-        g._require_manager(goal, user["id"], role)  # noqa: SLF001
-        if row.state != "pending":
-            raise TeamConflict(f"merge request is {row.state}", "team_merge_request_status_invalid",
-                               data={"state": row.state})
-        return row
-
-    @router.post("/v1/merge-requests/{mr_id}/approve")
-    def approve_route(mr_id: str, user: dict = Depends(current_user)):
-        with ctx.session() as session:
-            row = managed_mr(session, mr_id, user)
-            row.decided_by, row.decided_at = user["id"], iso()
-            _timeline(session, row, "merge_approved", f"{row.source_branch} → {row.target_branch}",
-                      actor_type=ACTOR_MEMBER, actor_id=user["id"])
-            merge(session, ctx, row, actor_type=ACTOR_MEMBER, actor_id=user["id"])
-            return ok(mr_view(session, row))
-
-    @router.post("/v1/merge-requests/{mr_id}/reject")
-    def reject_route(mr_id: str, body: dict[str, Any] = Body(default_factory=dict),
-                     user: dict = Depends(current_user)):
-        with ctx.session() as session:
-            row = managed_mr(session, mr_id, user)
-            reason = str(body.get("reason") or "").strip()
-            row.state, row.reason, row.decided_by, row.decided_at, row.updated_at = (
-                "rejected", reason, user["id"], iso(), iso())
-            _timeline(session, row, "merge_rejected", f"{row.source_branch} → {row.target_branch}: {reason}",
-                      actor_type=ACTOR_MEMBER, actor_id=user["id"])
-            _publish(session, row, ACTOR_MEMBER, user["id"])
-            _wake_owner(session, ctx, row, "merge_rejected",
-                        f"Merge request {row.mr_url or row.source_branch} was rejected"
-                        + (f": {reason}" if reason else "."))
-            return ok(mr_view(session, row))
+        "request; under a goal, an independent review checks the branch against the goal and the platform merges it "
+        "if the review passes. Never merge or push to the default branch yourself."))(tl._checked(schema, tool))  # noqa: SLF001
 
     @router.get("/v1/goals/{goal_id}/merge-protection")
     def protection_route(goal_id: str, user: dict = Depends(current_user)):

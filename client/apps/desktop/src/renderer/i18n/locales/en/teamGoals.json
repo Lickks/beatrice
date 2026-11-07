@@ -8,9 +8,7 @@
     "emptyDescription": "A goal is the outcome you're working toward. Its tasks and progress show up under it."
   },
   "status": {
-    "drafting": "Drafting verifier",
     "running": "Running",
-    "verified": "Awaiting acceptance",
     "achieved": "Achieved",
     "cancelled": "Cancelled"
   },
@@ -30,21 +28,15 @@
   },
   "create": {
     "title": "New goal",
-    "titlePlaceholder": "e.g. Module A verification sign-off",
-    "resultLabel": "Result to achieve",
-    "addCheck": "Add check",
-    "removeCheck": "Remove check",
     "budgetHint": "The goal pauses when it is used up.",
-    "checksEmpty": "Leave it empty and the owner drafts the checks; work starts once you confirm them.",
-    "achieveHint": "When every check is a command check, the goal is achieved as soon as they all pass. Add a manual check if you want to review it yourself."
+    "achieveHint": "It starts right away. The owner splits it into issues; when it's done, an independent AI evaluation checks every done condition, and the goal is achieved only when all of them are met."
   },
   "action": {
     "cancel": "Cancel",
     "create": "Create",
-    "confirmVerifier": "Confirm verifier",
-    "reopen": "Send back",
+    "reopen": "Reopen",
     "reopenNote": "What is still missing (optional)",
-    "achieve": "Confirm achieved",
+    "achieve": "Mark achieved",
     "cancelGoal": "Cancel goal",
     "cancelTitle": "Cancel \"{{name}}\"?",
     "cancelHint": "The owner stops working on it. Its issues stay as they are."
@@ -76,8 +68,8 @@
     "commented": "commented"
   },
   "event": {
-    "achieved": "Confirmed achieved",
-    "reopened": "Sent back",
+    "achieved": "Achieved",
+    "reopened": "Reopened",
     "cancelled": "Cancelled",
     "paused": "Goal paused",
     "resumed": "Goal resumed",
@@ -96,63 +88,30 @@
     "ladder": "Changed course",
     "decision_answered": "Decision answered",
     "merge_gate_failed": "Merge gate failed",
-    "goal_changed": "Goal changed"
+    "goal_changed": "Goal changed",
+    "submitted": "The owner thinks it's done and submitted an audit",
+    "evaluation_failed": "Evaluation not passed",
+    "merge_review_failed": "Merge review not passed"
   },
   "project": {
     "title": "Goals"
   },
   "error": {
-    "verifierRequired": "There is no verifier yet. Add a check first."
-  },
-  "check": {
-    "row": "Check",
-    "kind": "Type",
-    "kindCommand": "Run command",
-    "kindManual": "Manual confirm",
-    "name": "Check name",
-    "namePlaceholder": "e.g. Auth module unit tests pass",
-    "project": "Project to run in",
-    "projectPlaceholder": "Select a project",
-    "timeout": "Timeout (seconds)",
-    "timeoutPlaceholder": "Timeout (seconds, default)",
-    "command": "Command",
-    "state": {
-      "pending": "Not checked",
-      "running": "Checking",
-      "passed": "Passed",
-      "failed": "Failed",
-      "error": "Error",
-      "waiting": "Waiting for you"
-    },
-    "output": "Output",
-    "confirm": "Confirm",
-    "undo": "Undo confirm",
-    "confirmedBy": "Confirmed by {{name}}",
-    "edit": "Edit check",
-    "delete": "Delete check",
-    "deleteTitle": "Delete check \"{{name}}\"?",
-    "editTitle": "Edit check",
-    "addTitle": "Add check",
-    "save": "Save",
-    "runNow": "Re-check now",
-    "running": "Checking…",
-    "metricPattern": "Regex (capture one number from the output)",
-    "metricComparator": "Comparator",
-    "metricTarget": "Target value",
-    "metricUnit": "Unit",
-    "incomplete": "A check is still incomplete."
+    "doneWhenRequired": "Done conditions are required: say when it counts as achieved."
   },
   "pause": {
     "reason": {
       "budget": "Budget used up, goal paused",
       "deadline": "Past the due date, goal paused",
-      "protected_paths": "Protected files were changed, goal paused",
       "question": "The employee has a question for you, goal paused",
-      "escalated": "The AI employee tried several ways without progress and needs your decision"
+      "escalated": "The AI employee tried several ways without progress and needs your decision",
+      "stop_condition": "A stop condition was hit; the goal stopped",
+      "evaluation_capped": "The evaluation failed 3 times in a row; the goal is paused",
+      "done_when_missing": "No done conditions yet; the goal is paused",
+      "installed": "Installed from a template; waiting for you to look it over"
     },
     "budgetDetail": "Used {{used}} of {{limit}} tokens.",
     "deadlineDetail": "The due date {{date}} has passed.",
-    "protectedDetail": "Task {{issue}} changed these files:",
     "resume": "Continue",
     "resumeNote": "Anything to tell the employee (optional)",
     "reply": "Reply",
@@ -161,22 +120,21 @@
     "tried": "What was tried",
     "options": "Ways forward",
     "recommendation": "Recommendation",
-    "partial": "What can be delivered now"
+    "partial": "What can be delivered now",
+    "condition": "Stop condition",
+    "cappedDetail": "Latest evaluation: {{summary}}",
+    "installedDetail": "Read the goal terms and budget, then press Resume to start.",
+    "doneWhenMissingDetail": "Add done conditions under Goal terms, then press Resume."
   },
   "merge": {
     "title": "Merge requests",
-    "approve": "Approve merge",
-    "reject": "Reject",
-    "rejectReason": "Reason for rejecting",
-    "confirmReject": "Confirm reject",
     "openGitlab": "Open in GitLab",
-    "rejectedReason": "Rejected: {{reason}}",
+    "rejectedReason": "Review not passed: {{reason}}",
     "state": {
-      "pending": "Waiting for you",
-      "verifying": "Verifying merge gate",
+      "verifying": "Under review",
       "merging": "Merging",
       "merged": "Merged",
-      "rejected": "Rejected",
+      "rejected": "Review not passed",
       "failed": "Merge failed",
       "open": "Submitted, not merged"
     }
@@ -188,23 +146,12 @@
   },
   "wait": {
     "paused": "Paused",
-    "accept": "Waiting for your acceptance",
-    "confirm": "Waiting for you to confirm the verifier",
     "starting": "Next iteration starting soon",
     "backoff": "Nothing to do for now; check again {{time}}",
     "iterating": "Iteration {{n}} in progress",
     "quota": "Quota used up; resumes after {{time}}",
     "work": "Iteration {{n}}: waiting for {{runs}} runs to finish",
-    "verifying": "Iteration {{n}}: the platform is running the checks"
-  },
-  "verifier": {
-    "title": "Verifier",
-    "progress": "{{met}} / {{total}} passed",
-    "metric": "Metric",
-    "target": "Target {{value}}",
-    "protects": "These files must not change",
-    "empty": "No checks yet; the owner will draft them first",
-    "protectsPlaceholder": "Files the check reads (e.g. tests/, ci/coverage.sh); changing them pauses the goal"
+    "evaluating": "Iteration {{n}}: the independent evaluation is checking"
   },
   "ledger": {
     "title": "Work ledger",
@@ -237,12 +184,12 @@
     "abandoned": "Did not run (environment problem)",
     "role": {
       "work": "Work",
-      "draft": "Draft verifier",
       "restart": "Started over",
       "escalate": "Escalated"
     },
     "more": "Show all",
-    "less": "Show less"
+    "less": "Show less",
+    "submitted": "Audit submitted"
   },
   "usage": {
     "burn": "{{tokens}} tokens in the last 24 hours",
@@ -254,7 +201,11 @@
     "description": "Description",
     "due_date": "Due date",
     "token_budget": "Token budget",
-    "checks": "Checks"
+    "checks": "Checks",
+    "scope": "scope",
+    "constraints": "constraints",
+    "done_when": "done conditions",
+    "stop_if": "stop conditions"
   },
   "changedFieldSep": ", ",
   "protection": {
@@ -271,5 +222,39 @@
   "budget": {
     "edit": "Edit token budget",
     "save": "Save"
+  },
+  "section": {
+    "title": "Goal terms",
+    "objective": "Objective",
+    "objectivePlaceholder": "What is true when it's done, e.g. migrate the HTML prototypes in prototype/ to a Vue 3 app in web/",
+    "descriptionPlaceholder": "Background and details (optional)",
+    "scope": "Scope",
+    "scopeHint": "Which files, modules or projects may change; nothing outside them.",
+    "scopePlaceholder": "e.g. only web/**; prototype/ is read-only",
+    "constraints": "Constraints",
+    "constraintsHint": "What must not be done, one per line.",
+    "constraintsPlaceholder": "e.g. no scripts that convert pages in bulk; migrate each page by hand",
+    "done_when": "Done when",
+    "done_whenHint": "When it counts as achieved, one per line, each checkable: a command and its result, a number with a threshold, a file that must exist. A vague condition can't be checked and counts as not met.",
+    "done_whenPlaceholder": "e.g. cd web && npm run build exits 0",
+    "stop_if": "Stop if",
+    "stop_ifHint": "When to stop and come to you instead of going on, one per line.",
+    "stop_ifPlaceholder": "e.g. finishing it needs a database schema change",
+    "none": "Not set",
+    "edit": "Edit",
+    "editTitle": "Edit goal",
+    "save": "Save"
+  },
+  "evaluation": {
+    "title": "Latest evaluation",
+    "when": "Iteration {{n}} · {{time}}",
+    "none": "Not evaluated yet. When the owner thinks it's done, it audits its own work, then an independent evaluation checks every condition.",
+    "verdict": {
+      "met": "Achieved",
+      "not_met": "Not achieved",
+      "stop": "Stop condition hit"
+    },
+    "items": "Per condition",
+    "progress": "{{met}} / {{total}} met"
   }
 }

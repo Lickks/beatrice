@@ -64,9 +64,11 @@ def test_publish_preview_install_into_another_space(cp: Cp, me: Node) -> None:
             "assignee_type": "employee", "assignee_id": emp["id"], "project_id": project,
             "triggers": [{"kind": "schedule", "cron_expression": "0 9 1 1 *", "timezone": "Asia/Shanghai"}]}),
             "建自动化")["id"]
+        sections = {"description": "acc", "scope": "acc-scope", "constraints": "acc-constraints",
+                    "done_when": "acc-done-when", "stop_if": "acc-stop-if"}
         goal = must(team("POST", f"/spaces/{src}/goals", me, {
-            "title": acc_name("goal"), "description": "acc", "owner_type": "employee", "owner_id": emp["id"],
-            "token_budget": 1_000_000, "checks": [{"kind": "manual", "name": "acc-check"}]}), "建目标")["id"]
+            "title": acc_name("goal"), "owner_type": "employee", "owner_id": emp["id"], "token_budget": 1_000_000,
+            **sections}), "建目标")["id"]
         # 目标空间里先有一个同名数字员工 → 预览撞名
         new_employee(me, dst, made_dst, name=emp["name"])
 
@@ -102,8 +104,11 @@ def test_publish_preview_install_into_another_space(cp: Cp, me: Node) -> None:
                 "paused", new_emp["id"], made["projects"]["p1"])
             new_goal = must(team("GET", f"/goals/{made['goals']['g1']}", me), "读目标")
             assert (new_goal["status"], new_goal["proposer_id"], new_goal["owner_id"], new_goal["token_budget"]) == (
-                "drafting", my_id, new_emp["id"], 1_000_000)
-            assert [c["name"] for c in new_goal["checks"]] == ["acc-check"]
+                "running", my_id, new_emp["id"], 1_000_000)
+            assert {k: new_goal[k] for k in sections} == sections, "模板没带上目标的五段"
+            # 装好的目标等安装人看过再恢复：暂停在 installed，没有开过轮
+            assert (new_goal["paused"], new_goal["pause_reason"], new_goal["iteration_count"]) == (
+                True, "installed", 0), f"{new_goal!r:.400}"
             assert must(team("GET", f"/templates/{tpl['id']}", me), "读模板")["install_count"] == 1
         finally:
             withdraw(me, tpl["id"])

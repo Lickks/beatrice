@@ -1,6 +1,6 @@
 """Team · 全量扫描修复（服务端）：W-984 ~ W-993。只经控制面 /team/v1 对外接口。
 
-W-984 并发改同一条任务 / 评论的乐观锁；W-985 删在用的属性选项；W-986 关键结果小数与重复提交；
+W-984 并发改同一条任务 / 评论的乐观锁；W-985 删在用的属性选项；W-986 目标达成条件原样读回、没改不记修改；
 W-987 非法字段一律 400；W-988 员工归档后快捷操作照常改；W-989 附件上传的大小与成员门禁；
 W-990 禁用账号后事件流断开；W-991 工具按名字设属性认没删的；W-992 归档的自动化不收触发器改动；
 W-993 同一员工的两条任务挂同一个上传项目，第二条等目录后自动开跑（[双]，周档）。
@@ -112,31 +112,24 @@ def test_deleting_an_option_in_use_is_a_conflict_not_a_500(me: Node) -> None:
 
 
 @pytest.mark.case("W-986")
-def test_metric_decimals_round_trip_and_unchanged_check_adds_no_version(cp: Cp, me: Node) -> None:
+def test_done_when_round_trips_and_unchanged_edit_adds_no_note(cp: Cp, me: Node) -> None:
     with space_with_employees(cp, me) as (sid, made):
         emp = new_employee(me, sid, made, access="space")
-        project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")["id"]
-        g = new_goal(me, sid, emp["id"], checks=[{
-            "kind": "command", "name": "acc-big", "command": "true", "project_id": project,
-            "metric": {"pattern": r"value: ([\d.]+)", "comparator": "gte", "target": 123456789.3}}])
+        text = "acc: `make cov` prints TOTAL >= 123456789.3\n- second line"
+        g = new_goal(me, sid, emp["id"], done_when=text)
 
         def read() -> dict[str, Any]:
             return must(team("GET", f"/goals/{g['id']}", me), "读目标")
 
-        got = read()
-        assert got["checks"][0]["metric"]["target"] == 123456789.3, f"读回的值被截断: {got['checks'][0]!r:.300}"
-        def changes() -> int:
-            return [u["event"] for u in read()["updates"]].count("goal_changed")
+        def changes() -> list[str]:
+            return [u["content"] for u in read()["updates"] if u["event"] == "goal_changed"]
 
+        assert read()["done_when"] == text, "达成条件读回来变了"
         before = changes()
-        cid = got["checks"][0]["id"]
-        must(team("PATCH", f"/goal-checks/{cid}", me, {"metric": {"pattern": r"value: ([\d.]+)", "comparator": "gte",
-                                                                  "target": 0.3}}), "目标值改成 0.3")
-        got = read()
-        assert got["checks"][0]["metric"]["target"] == 0.3 and changes() == before + 1
-        must(team("PATCH", f"/goal-checks/{cid}", me, {"metric": {"pattern": r"value: ([\d.]+)", "comparator": "gte",
-                                                                  "target": 0.3, "unit": ""}}), "再提交一次 0.3")
-        assert changes() == before + 1, "判据没变却记了一条「目标已修改」"
+        must(team("PATCH", f"/goals/{g['id']}", me, {"done_when": "acc: TOTAL >= 0.3"}), "改达成条件")
+        assert read()["done_when"] == "acc: TOTAL >= 0.3" and changes() == [*before, "done_when"]
+        must(team("PATCH", f"/goals/{g['id']}", me, {"done_when": "acc: TOTAL >= 0.3"}), "再提交一次同样的")
+        assert changes() == [*before, "done_when"], "达成条件没变却记了一条「目标已修改」"
 
 
 @pytest.mark.case("W-987")

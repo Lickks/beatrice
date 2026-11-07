@@ -1,5 +1,6 @@
-"""Team · 追加（ADR-0026、ADR-0032）：W-110（运行结束没人推 → 纠偏一次 → 上报）、W-160（目标走一遍：起草判据、
-拆任务、负责人验收、人验收，再把班子发布成团队模板装进另一个团队空间）。[双]：Claude、Codex 各跑。
+"""Team · 追加（ADR-0026、ADR-0032、ADR-0036）：W-110（运行结束没人推 → 纠偏一次 → 上报）、W-160（目标走一遍：
+拆任务、负责人验收任务、交审计、独立评估判达成，人一次都不点；再把班子发布成团队模板装进另一个团队空间）。
+[双]：Claude、Codex 各跑。
 
 只经控制面 /team/v1 对外接口；数字员工在节点上真跑。说明写得很死，让模型每一步只做一件可核对的事。
 """
@@ -88,9 +89,32 @@ def goal(node: Node, gid: str) -> dict[str, Any]:
     return must(team("GET", f"/goals/{gid}", node), "读目标")
 
 
-def goal_runs_idle(node: Node, sid: str, gid: str) -> bool:
-    active = must(team("GET", f"/spaces/{sid}/runs?status=active", node), "列运行")
-    return not [r for r in active if r.get("goal_id") == gid]
+def evaluation_run(node: Node, sid: str, g: dict[str, Any]) -> dict[str, Any]:
+    """最近一次评估的那次运行：负责人那名员工、目标运行、触发摘要以 evaluate: 开头，不是干活那一轮的运行。"""
+    run_id = g["evaluation"]["run_id"]
+    run = next((r for r in must(team("GET", f"/spaces/{sid}/runs?limit=500", node), "列运行") if r["id"] == run_id), None)
+    assert run is not None, f"运行列表里没有评估运行 {run_id}"
+    assert (run["kind"], run["goal_id"]) == ("goal", g["id"]) and run["trigger_summary"].startswith("evaluate:"), \
+        f"{run!r:.400}"
+    assert run_id not in {i["run_id"] for i in g["iterations"]}, "评估用的是干活那一轮的运行"
+    return run
+
+
+def assert_achieved_by_evaluation(node: Node, sid: str, g: dict[str, Any]) -> None:
+    """目标是评估判达成的：交过审计、评估 met 且逐条满足、达成记在系统名下、提出人收到达成通知、没有待人验收那一套。"""
+    assert g["status"] == "achieved", g["status"]
+    events = [u["event"] for u in g["updates"] if u["event"] in ("submitted", "achieved")]
+    assert "submitted" in events and events[-1] == "achieved", events
+    achieved = [u for u in g["updates"] if u["event"] == "achieved"][-1]
+    ev = g["evaluation"]
+    assert ev["verdict"] == "met" and ev["items"] and all(i["met"] and i["evidence"].strip() for i in ev["items"]), \
+        f"{ev!r:.800}"
+    assert (achieved["author_type"], achieved["run_id"]) == ("system", ev["run_id"]), achieved
+    assert g["evaluated"] == {"met": len(ev["items"]), "total": len(ev["items"])}, g["evaluated"]
+    evaluation_run(node, sid, g)
+    types = inbox_types(node, sid)
+    assert "goal_achieved" in types, types
+    assert not {"goal_verified", "goal_verifier_proposed", "merge_approval"} & set(types), types
 
 
 @pytest.mark.case("W-160")
@@ -110,46 +134,39 @@ def test_goal_long_running_flow_then_publish_as_template(cp: Cp, me: Node, engin
                   {"member_type": "employee", "member_id": member["id"], "role": "worker"}), "加小队成员")
         rules = (
             "This is an acceptance test with exact steps. Follow them literally and do nothing else.\n"
-            "- While the goal is `drafting`: propose the verifier with `goal_verifier_propose`: exactly one manual "
-            "check named `acc-signoff` and one milestone titled `acc-ship`. Do not create issues.\n"
-            "- In the first iteration after the verifier is confirmed: create exactly one issue titled "
+            "- In the first iteration: create exactly one issue titled "
             f"`{task_title}` assigned to employee id `{member['id']}` with the description `Post one comment saying "
-            "ok, then set this issue to in_review.`; then call `goal_ledger_update` once and end the run.\n"
+            "ok, then set this issue to in_review.`; add one milestone titled `acc-ship` with `goal_ledger_update` "
+            "and end the run.\n"
             f"- In later iterations: if `{task_title}` is `in_review`, set it to `done`. When the issue is done, mark "
-            "milestone `acc-ship` done and call `goal_submit`. Always end with one `goal_ledger_update`. Never create "
-            "other issues.")
+            "milestone `acc-ship` done, do your completion audit and call `goal_submit` with it. Always end with one "
+            "`goal_ledger_update`. Never create other issues.")
+        done_when = (f"The issue `{task_title}` under this goal has status `done` and has a comment saying `ok` "
+                     "from the employee it was assigned to.")
         g = must(team("POST", f"/spaces/{sid}/goals", me, {
-            "title": f"acc-goal-{tag}", "description": rules, "owner_type": "squad", "owner_id": squad["id"],
-            "token_budget": 50_000_000}), "建目标")
+            "title": f"acc-goal-{tag}", "description": rules, "done_when": done_when,
+            "scope": "acc-scope: issues of this team space only", "stop_if": "acc-stop-if: any project code must change",
+            "owner_type": "squad", "owner_id": squad["id"], "token_budget": 50_000_000}), "建目标")
         gid = g["id"]
-        assert g["status"] == "drafting" and g["proposer_id"] == me.login["user"]["id"]
+        assert g["status"] == "running" and g["proposer_id"] == me.login["user"]["id"]
 
-        # 1. leader 起草判据 → 提出人收到确认请求 → 确认
-        g = wait_for("leader 提交判据", when(lambda: goal(me, gid), lambda x: bool(x["checks"])))
-        assert [c["name"] for c in g["checks"]] == ["acc-signoff"] and g["status"] == "drafting"
-        wait_for("判据待确认的收件箱", lambda: "goal_verifier_proposed" in inbox_types(me, sid))
-        must(team("POST", f"/goals/{gid}/confirm-verifier", me), "确认判据")
-
-        # 2. 开工：拆出一个任务，任务树里看得到
+        # 1. 开工：leader 拆出一个任务，任务树里看得到
         g = wait_for("leader 拆出任务", when(lambda: goal(me, gid), lambda x: any(
             i["title"] == task_title for i in x["issues"])))
         task = next(i for i in g["issues"] if i["title"] == task_title)
         assert (task["creator_type"], task["creator_id"]) == ("employee", leader["id"])
         assert task["assignee_id"] == member["id"] and task["goal"]["id"] == gid
 
-        # 3. 成员交付 → leader 自己验收任务；人一次都不用点
-        g = wait_for("leader 验收了任务、目标待验收",
-                     when(lambda: goal(me, gid), lambda x: x["status"] == "verified" and goal_runs_idle(me, sid, gid)),
-                     timeout=3600)
+        # 2. 成员交付 → leader 验收任务、交审计 → 独立评估判达成；人一次都不用点
+        g = wait_for("评估判目标达成", when(lambda: goal(me, gid), lambda x: x["status"] == "achieved"), timeout=3600)
         task = next(i for i in g["issues"] if i["title"] == task_title)
         assert task["status"] == "done", f"任务没被 leader 验收: {task['status']}"
         assert [m["status"] for m in g["ledger"]["milestones"]] == ["done"], g["ledger"]["milestones"]
         assert g["iteration_count"] >= 2
-        assert "goal_verified" in inbox_types(me, sid)
-        g = must(team("POST", f"/goals/{gid}/achieve", me), "验收达成")
-        assert g["status"] == "achieved"
+        assert_achieved_by_evaluation(me, sid, g)
+        assert evaluation_run(me, sid, g)["employee_id"] == leader["id"], "评估不是用负责小队 leader 跑的"
 
-        # 4. 把这套班子发布成团队模板，装进另一个团队空间
+        # 3. 把这套班子发布成团队模板，装进另一个团队空间
         tpl = must(team("POST", f"/spaces/{sid}/templates", me, {
             "name": acc_name("tpl"), "description": "W-160",
             "employee_ids": [leader["id"], member["id"]], "squad_ids": [squad["id"]],
@@ -168,11 +185,11 @@ def test_goal_long_running_flow_then_publish_as_template(cp: Cp, me: Node, engin
                 emp = must(team("GET", f"/employees/{emp_id}", me), "读装出来的员工")
                 assert emp["owner_id"] == me.login["user"]["id"] and emp["engine"] == engine
             goals2 = must(team("GET", f"/spaces/{sid2}/goals", me), "列另一个空间的目标")
-            assert [x["status"] for x in goals2] == ["drafting"]
-            top = goals2[0]
+            assert [(x["status"], x["pause_reason"]) for x in goals2] == [("running", "installed")], goals2
+            top = goal(me, goals2[0]["id"])
             assert top["owner_type"] == "squad" and top["token_budget"] == 50_000_000
-            assert [c["name"] for c in goal(me, top["id"])["checks"]] == ["acc-signoff"]
-            assert goal(me, top["id"])["iteration_count"] == 0, "装出来的目标不该自己开工"
+            assert (top["done_when"], top["description"]) == (done_when, rules), "模板没带上目标的五段"
+            assert top["iteration_count"] == 0, "装出来的目标不该自己开工"
         finally:
             usernames = [must(team("GET", f"/employees/{e}", me), "读员工")["username"] for e in installed]
             must(team("POST", f"/templates/{template_id}/withdraw", me), "撤回模板")

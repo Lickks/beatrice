@@ -185,11 +185,11 @@ def seed(me: Node) -> dict[str, Any]:
 
 def seed_goals(me: Node, sid: str, *, squad: dict[str, Any], fe: dict[str, Any], be: dict[str, Any],
                qa: dict[str, Any], site_issues: list[str]) -> dict[str, Any]:
-    """目标：一个小队负责的进行中目标（挂着官网任务、关键结果有走势和证据、leader 真跑一次复盘），它下面一个子目标，
-    一个要先确认计划的目标（负责人真跑一次起草计划），一个已达成的目标。"""
+    """目标（ADR-0036，五段）：一个小队负责的进行中目标（挂着官网任务，leader 真跑一轮），一个交给员工、还没开跑的目标，
+    一个已达成的目标。"""
 
     def goal(**body: Any) -> dict[str, Any]:
-        return must(me, "POST", f"/spaces/{sid}/goals", {"review_interval_seconds": 86400, "stall_threshold": 3, **body})
+        return must(me, "POST", f"/spaces/{sid}/goals", {"token_budget": 2000000, **body})
 
     def quiet(goal_id: str) -> None:
         """只为凑状态建的目标不让负责人真跑：建好时排上的那次运行停掉。"""
@@ -199,51 +199,32 @@ def seed_goals(me: Node, sid: str, *, squad: dict[str, Any], fe: dict[str, Any],
 
     site = goal(
         title="官网改版 11 月底上线", owner_type="squad", owner_id=squad["id"], due_date="2026-11-28",
-        require_plan_confirm=False,
-        description="新官网按时上线，并且比旧版更快、移动端没有严重问题。任务和子目标由小队自己拆。",
-        key_results=[
-            {"name": "首页首屏加载时间", "comparator": "lte", "target_value": 2, "current_value": 3.4, "unit": "秒"},
-            {"name": "改版完成的核心页面", "comparator": "gte", "target_value": 3, "current_value": 1, "unit": "页"},
-            {"name": "移动端严重缺陷", "comparator": "lte", "target_value": 0, "current_value": 2, "unit": "个"},
-        ])
+        description="新官网按时上线，并且比旧版更快、移动端没有严重问题。",
+        scope="官网仓库的 web/ 目录；旧版 legacy/ 只读",
+        constraints="不引入新的 UI 组件库\n不改后端接口",
+        done_when="首页、产品页、价格页三个核心页面都已上线到预发\n移动端 Lighthouse 首屏加载时间 ≤ 2 秒\n"
+                  "移动端严重缺陷为 0（缺陷列表里没有 urgent 级的移动端 bug）",
+        stop_if="要改后端接口才能完成\n要下掉旧版里还有流量的页面")
     for issue_id in site_issues:
         must(me, "PATCH", f"/issues/{issue_id}", {"goal_id": site["id"]})
-    krs = {k["name"]: k["id"] for k in site["key_results"]}
-    for value, run_no in ((2.9, 1201), (2.4, 1214)):
-        must(me, "PATCH", f"/key-results/{krs['首页首屏加载时间']}", {
-            "current_value": value, "note": "Lighthouse 测速（移动端，4G）",
-            "evidence": [{"type": "ci", "url": f"https://ci.example.invalid/beatrice-site/pipelines/{run_no}"}]})
-    must(me, "PATCH", f"/key-results/{krs['改版完成的核心页面']}", {
-        "current_value": 2, "evidence": [{"type": "ci", "url": "https://ci.example.invalid/beatrice-site/pipelines/1215"}],
-        "note": "首页、产品页已上预发"})
     must(me, "POST", f"/goals/{site['id']}/comments", {
         "content": "价格页优先级往前提，11 月中要给销售演示。移动端的两个严重缺陷先修。"})
 
-    mobile = goal(
-        title="移动端体验达标", parent_id=site["id"], owner_type="employee", owner_id=qa["id"],
-        due_date="2026-11-21", require_plan_confirm=False,
-        description="iPhone / Android 主流机型上核心流程无严重缺陷。",
-        key_results=[{"name": "移动端严重缺陷", "comparator": "lte", "target_value": 0, "current_value": 2, "unit": "个"},
-                     {"name": "核心流程真机走查", "comparator": "gte", "target_value": 6, "current_value": 2, "unit": "台"}])
-    quiet(mobile["id"])
-
     points = goal(
         title="会员积分系统年底上线", owner_type="employee", owner_id=be["id"], due_date="2026-12-31",
-        require_plan_confirm=True,
-        description="下单得积分、积分抵扣、积分明细三块能力上线；负责人先起草计划，我确认后再开工。",
-        key_results=[{"name": "积分相关接口上线", "comparator": "gte", "target_value": 3, "current_value": 0, "unit": "个"},
-                     {"name": "积分对账差异", "comparator": "eq", "target_value": 0, "current_value": 0, "unit": "笔"}])
+        description="下单得积分、积分抵扣、积分明细三块能力上线。",
+        scope="积分服务仓库", constraints="接口按「接口设计规范」来\n不直接改订单库的表结构",
+        done_when="下单得积分、积分抵扣、积分明细三个接口上线，接口文档里有示例请求和返回\n积分对账差异为 0 笔",
+        stop_if="要改订单库的表结构")
+    quiet(points["id"])
 
     old_site = goal(
         title="旧版官网平滑下线", owner_type="employee", owner_id=fe["id"], due_date="2026-10-20",
-        require_plan_confirm=False, review_interval_seconds=None,
-        description="旧链接全部 301 到新页面，搜索流量不掉。",
-        key_results=[{"name": "旧链接 301 覆盖率", "comparator": "gte", "target_value": 100, "current_value": 100,
-                      "unit": "%"}])
+        description="旧链接全部 301 到新页面，搜索流量不掉。", done_when="旧链接 301 覆盖率 100%")
     quiet(old_site["id"])
     must(me, "POST", f"/goals/{old_site['id']}/achieve", {})
 
-    return {"site": site["id"], "mobile": mobile["id"], "points_planning": points["id"], "achieved": old_site["id"]}
+    return {"site": site["id"], "points": points["id"], "achieved": old_site["id"]}
 
 
 def main() -> None:

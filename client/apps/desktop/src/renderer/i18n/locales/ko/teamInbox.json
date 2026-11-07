@@ -84,9 +84,6 @@
     "goal_decision": "목표에 미결 사항이 있습니다(기본안으로 진행 중)",
     "handoff_stalled": "인계 후에도 진행되지 않음",
     "goal_paused": "목표 일시 중지",
-    "merge_approval": "병합 요청 승인 대기",
-    "goal_verifier_proposed": "목표 판정 기준 확인 대기",
-    "goal_verified": "목표 판정 기준을 모두 통과, 검수 대기",
     "goal_achieved": "목표 달성",
     "goal_digest": "목표 일일 진행 상황",
     "goal_budget_warning": "목표 예산이 곧 소진됩니다",
@@ -204,8 +201,6 @@
   },
   "actions": {
     "reply": "답장",
-    "replyPlaceholder": "질문에 답하면 목표가 자동으로 계속됩니다",
-    "confirmVerifier": "판정 기준 확인",
-    "achieve": "달성으로 검수"
+    "replyPlaceholder": "질문에 답하면 목표가 자동으로 계속됩니다"
   }
 }

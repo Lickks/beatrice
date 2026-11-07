@@ -108,13 +108,11 @@ export interface TemplateGoal {
   title: string;
   description?: string;
   owner?: TemplateActorRef;
-  /** 判据：命令检查可带指标（从输出里读一个数和目标值比），人工检查只有名字 */
-  checks?: {
-    kind: 'command' | 'manual';
-    name: string;
-    command?: string;
-    metric?: { pattern: string; comparator?: string; target: number; unit?: string } | null;
-  }[];
+  /** 目标的另外四段（ADR-0036） */
+  scope?: string;
+  constraints?: string;
+  done_when?: string;
+  stop_if?: string;
   token_budget?: number | null;
 }
 export interface TemplateContent {

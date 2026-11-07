@@ -53,7 +53,7 @@ const DETAIL = {
     projects: [{ key: 'p1', title: 'Website', lead_key: 'e1', workflow_key: 'w1' }],
     workflows: [{ key: 'w1', name: 'Delivery', steps: [{ status_key: 'todo' }, { status_key: 'qa', status: { name: 'QA' } }] }],
     autopilots: [{ key: 'a1', title: 'Nightly', assignee: { type: 'employee', key: 'e1' }, triggers: [{ cron_expression: '0 2 * * *', timezone: 'UTC' }] }],
-    goals: [{ key: 'g1', title: 'Ship it', owner: { type: 'employee', key: 'e1' }, checks: [{ kind: 'command', name: 'Pass rate', command: 'make test', metric: { pattern: '(\\d+)%', comparator: 'gte', target: 98, unit: '%' } }, { kind: 'manual', name: 'Demo signed off' }] }],
+    goals: [{ key: 'g1', title: 'Ship it', owner: { type: 'employee', key: 'e1' }, done_when: 'make test pass rate ≥ 98%\nDemo signed off' }],
   },
   needs: { q1: ['e1'], a1: ['e1'], g1: ['e1'] },
 };
@@ -240,8 +240,7 @@ describe('TeamOnboarding', () => {
     expect(project.getByText('Website')).toBeTruthy();
     expect(project.getByText('QA')).toBeTruthy();
     expect((await section('autopilot')).getByText('detail.paused')).toBeTruthy();
-    expect((await section('goal')).getByText('Pass rate ≥ 98 % · make test')).toBeTruthy();
-    expect((await section('goal')).getByText('Demo signed off')).toBeTruthy();
+    expect((await section('goal')).getByText(/make test pass rate ≥ 98%\s+Demo signed off/)).toBeTruthy();
     expect(api.get).toHaveBeenCalledWith('/team/v1/templates/t1');
     // 摘要：名称还没填、Amadeus + 模板里的 1 名员工、建好去对话
     expect(screen.getByTestId('onboarding-summary').textContent).toBe(

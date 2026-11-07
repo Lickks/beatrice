@@ -27,20 +27,19 @@
 --       （编辑重发、回滚、分叉读整段对话历史时，对象存储往返从每轮几百次降到一两次）
 --     新表 team_chat_event_trash                      合并掉的旧事件对象，10 分钟后由 CP 删掉；存量为空
 --       用量统计按结束 / 创建时间分两段走索引，对话列表批量取附件不再全表扫；只加索引，不改数据
---   团队协作 · 目标重做（ADR-0032）：
---     team_goals 新增 verifier_confirmed_at / verifier_confirmed_by / ladder_level / no_progress /
---       best_passed / next_iteration_at / idle_level / pending_reasons_json / verified_at /
---       last_digest_at / budget_warned_at；删掉复盘、停滞、计划确认、连续失败、合并审批开关等 16 列
---     team_goal_checks 新增 metric_json / protects_json / metric_value / best_metric
---     新表 team_goal_iterations / team_goal_check_results / team_goal_ledger；删表 team_goal_key_results / team_goal_kr_changes
---     team_goal_updates 删掉进展汇报的 6 列
---     存量目标：状态改名（planning→drafting、active→running、in_review→verified）；
---       关键结果转成人工检查（已达标的标通过）；计划文本转成一条里程碑；进展汇报转成账本里的尝试记录；stop_when 并进 constraints
+--   团队协作 · 目标（ADR-0032、ADR-0036）：目标写成五段，由独立的 AI 评估判达成
+--     team_goals 新增 done_when / stop_if（达成条件、停止条件）/ evaluation_streak / ladder_level / no_progress /
+--       best_passed / next_iteration_at / idle_level / pending_reasons_json / last_digest_at / budget_warned_at；
+--       scope / constraints 留作改动范围、约束；删掉复盘、停滞、计划确认、连续失败、合并审批、委托单、判据请求等 27 列
+--     新表 team_goal_iterations / team_goal_ledger；删表 team_goal_checks / team_goal_key_results / team_goal_kr_changes /
+--       team_goal_contract_versions
+--     team_goal_updates 删掉进展汇报的 6 列；team_merge_requests 新增 review_run_id、删掉 decided_by
+--     存量目标：planning、active → running，in_review → achieved；stop_when 成为停止条件；关键结果、判据并进达成条件
+--       （每条一行，命令检查写明在哪个项目里跑什么命令、退出码为 0）；委托单上不许改的文件并进约束；计划文本转成一条
+--       里程碑；进展汇报转成账本里的尝试记录；时间线里「委托单已修改」改成「目标已修改」；没有达成条件的在跑目标
+--       暂停（done_when_missing），补上才能恢复；等提出人批的合并请求改由评估审；等人确认判据、验收、批合并的通知删掉
 --     team_goals 删掉 parent_id 和索引 idx_team_goals_parent  不再有子目标；存量子目标变成独立目标，没设额度的沿用最近一级上级的额度上限
---     team_goals 删掉委托单的 scope / constraints / scope_project_ids_json / protected_paths_json / ssh_hosts_json /
---       contract_version；删表 team_goal_contract_versions  范围和约束并进描述；目标上的「不许改的文件」并进它的第一条命令检查的
---       protects（没有命令检查的写进描述）；涉及的项目改从检查和任务推出；SSH 主机只由员工自己配的主机决定；时间线里
---       「委托单已修改」改成「目标已修改」
+--     团队模板快照里的目标由 CP 启动时按同一口径改写（JSON 改写不放在本脚本里）
 --   账号 · LDAP / AD 登录：
 --     users 新增 ldap_username 和唯一键 uq_control_users_ldap_username  绑定的域账号；存量为空，照旧用本地密码登录
 --   管理端 · 空间清理：
@@ -326,24 +325,36 @@ SET @stmt := IF((SELECT COUNT(*) FROM information_schema.STATISTICS
   'DO 0');
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
--- ---- 目标重做（ADR-0032）：判据驱动的闭环、工作账本、换路阶梯 ----
--- 先加新列、建新表，再在旧列还在时迁存量数据（@goal_old），最后删旧列旧表。整段可重入。
+-- ---- 目标（ADR-0032、ADR-0036）：五段 + 独立评估判达成的闭环、工作账本、换路阶梯 ----
+-- 先加新列、建新表，再在旧列旧表还在时迁存量数据，最后删旧列旧表。每一步都看旧列 / 旧表还在不在，整段可重入。
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'verifier_confirmed_at') = 0,
-    'ALTER TABLE team_goals ADD COLUMN verifier_confirmed_at VARCHAR(40)',
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'scope') = 0,
+    'ALTER TABLE team_goals ADD COLUMN scope TEXT NOT NULL',
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'verifier_confirmed_by') = 0,
-    'ALTER TABLE team_goals ADD COLUMN verifier_confirmed_by VARCHAR(64)',
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'constraints') = 0,
+    'ALTER TABLE team_goals ADD COLUMN constraints TEXT NOT NULL',
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'done_when') = 0,
+    'ALTER TABLE team_goals ADD COLUMN done_when TEXT NOT NULL',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'stop_if') = 0,
+    'ALTER TABLE team_goals ADD COLUMN stop_if TEXT NOT NULL',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'ladder_level') = 0,
@@ -351,7 +362,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'no_progress') = 0,
@@ -359,7 +369,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'best_passed') = 0,
@@ -367,7 +376,13 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'evaluation_streak') = 0,
+    'ALTER TABLE team_goals ADD COLUMN evaluation_streak INTEGER NOT NULL DEFAULT 0',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'next_iteration_at') = 0,
@@ -375,7 +390,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'idle_level') = 0,
@@ -383,7 +397,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'pending_reasons_json') = 0,
@@ -391,15 +404,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
-SET @stmt := IF(
-    (SELECT COUNT(*) FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'verified_at') = 0,
-    'ALTER TABLE team_goals ADD COLUMN verified_at VARCHAR(40)',
-    'DO 0'
-);
-PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'last_digest_at') = 0,
@@ -407,7 +411,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'budget_warned_at') = 0,
@@ -415,39 +418,13 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_checks' AND COLUMN_NAME = 'metric_json') = 0,
-    'ALTER TABLE team_goal_checks ADD COLUMN metric_json JSON',
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_merge_requests' AND COLUMN_NAME = 'review_run_id') = 0,
+    'ALTER TABLE team_merge_requests ADD COLUMN review_run_id VARCHAR(64)',
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
-SET @stmt := IF(
-    (SELECT COUNT(*) FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_checks' AND COLUMN_NAME = 'protects_json') = 0,
-    'ALTER TABLE team_goal_checks ADD COLUMN protects_json JSON',
-    'DO 0'
-);
-PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
-SET @stmt := IF(
-    (SELECT COUNT(*) FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_checks' AND COLUMN_NAME = 'metric_value') = 0,
-    'ALTER TABLE team_goal_checks ADD COLUMN metric_value DOUBLE',
-    'DO 0'
-);
-PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
-SET @stmt := IF(
-    (SELECT COUNT(*) FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_checks' AND COLUMN_NAME = 'best_metric') = 0,
-    'ALTER TABLE team_goal_checks ADD COLUMN best_metric DOUBLE',
-    'DO 0'
-);
-PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 CREATE TABLE IF NOT EXISTS team_goal_iterations (
 	id VARCHAR(64) NOT NULL, 
 	goal_id VARCHAR(64) NOT NULL, 
@@ -457,10 +434,12 @@ CREATE TABLE IF NOT EXISTS team_goal_iterations (
 	run_id VARCHAR(64), 
 	reasons_json JSON NOT NULL, 
 	phase VARCHAR(16) NOT NULL, 
+	submission TEXT NOT NULL, 
+	evaluation_run_id VARCHAR(64), 
+	verdict_json JSON, 
 	passed INTEGER, 
 	total INTEGER, 
 	progress BOOL, 
-	regressed_json JSON NOT NULL, 
 	ladder_level INTEGER NOT NULL DEFAULT 0, 
 	ledger_missing BOOL NOT NULL DEFAULT 0, 
 	tokens BIGINT NOT NULL DEFAULT 0, 
@@ -469,26 +448,6 @@ CREATE TABLE IF NOT EXISTS team_goal_iterations (
 	PRIMARY KEY (id), 
 	KEY idx_team_goal_iterations_goal (goal_id, seq)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
-CREATE TABLE IF NOT EXISTS team_goal_check_results (
-	id VARCHAR(64) NOT NULL, 
-	goal_id VARCHAR(64) NOT NULL, 
-	space_id VARCHAR(64) NOT NULL, 
-	check_id VARCHAR(64) NOT NULL, 
-	iteration_id VARCHAR(64), 
-	merge_request_id VARCHAR(64), 
-	purpose VARCHAR(16) NOT NULL, 
-	state VARCHAR(16) NOT NULL, 
-	exit_code INTEGER, 
-	metric_value DOUBLE, 
-	ref VARCHAR(256) NOT NULL, 
-	output TEXT NOT NULL, 
-	created_at VARCHAR(40) NOT NULL, 
-	PRIMARY KEY (id), 
-	KEY idx_team_goal_check_results_check (check_id, created_at), 
-	KEY idx_team_goal_check_results_goal (goal_id, created_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
 CREATE TABLE IF NOT EXISTS team_goal_ledger (
 	id VARCHAR(64) NOT NULL, 
 	goal_id VARCHAR(64) NOT NULL, 
@@ -515,28 +474,26 @@ CREATE TABLE IF NOT EXISTS team_goal_ledger (
 
 SET @goal_old := (SELECT COUNT(*) FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'require_plan_confirm');
+SET @goal_checks := (SELECT COUNT(*) FROM information_schema.TABLES
+    WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_checks');
+SET @goal_krs := (SELECT COUNT(*) FROM information_schema.TABLES
+    WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_key_results');
+SET @goal_contract := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'protected_paths_json');
 SET @now := DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%s+00:00');
+UPDATE team_goals SET pending_reasons_json = JSON_ARRAY() WHERE pending_reasons_json IS NULL;
 
--- 状态改名；确认计划 → 确认判据；闭环状态从零开始
-SET @stmt := IF(@goal_old > 0, 'UPDATE team_goals SET status = CASE status WHEN ''planning'' THEN ''drafting'' WHEN ''active'' THEN ''running'' WHEN ''in_review'' THEN ''verified'' ELSE status END, verifier_confirmed_at = plan_confirmed_at, verifier_confirmed_by = plan_confirmed_by, verified_at = submitted_at, next_iteration_at = NULL, ladder_level = 0, no_progress = 0, best_passed = 0, idle_level = 0, pending_reasons_json = JSON_ARRAY()', 'DO 0');
+-- 状态只剩 running / achieved / cancelled：待验收的算已达成；闭环状态从零开始；员工自报的 stop_when 成为停止条件
+SET @stmt := IF(@goal_old > 0, 'UPDATE team_goals SET achieved_at = COALESCE(achieved_at, submitted_at, updated_at) WHERE status = ''in_review''', 'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(@goal_old > 0, 'UPDATE team_goals SET status = CASE status WHEN ''planning'' THEN ''running'' WHEN ''active'' THEN ''running'' WHEN ''in_review'' THEN ''achieved'' ELSE status END, next_iteration_at = NULL, ladder_level = 0, no_progress = 0, best_passed = 0, idle_level = 0, evaluation_streak = 0, pending_reasons_json = JSON_ARRAY()', 'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(@goal_old > 0, 'UPDATE team_goals SET stop_if = TRIM(stop_when) WHERE TRIM(COALESCE(stop_when, '''')) <> '''' AND TRIM(stop_if) = ''''', 'DO 0');
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
--- 员工自报的停止条件并进约束
-SET @stmt := IF(@goal_old > 0, 'UPDATE team_goals SET constraints = CONCAT_WS(CHAR(10), NULLIF(TRIM(constraints), ''''), CONCAT(''Stop and ask when: '', TRIM(stop_when))) WHERE TRIM(COALESCE(stop_when, '''')) <> ''''', 'DO 0');
-PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
--- 计划文本 → 一条里程碑
+-- 计划文本 → 一条里程碑；进展汇报 → 账本里的尝试记录，时间线只留留言和系统记录
 SET @stmt := IF(@goal_old > 0, 'INSERT INTO team_goal_ledger (id, goal_id, space_id, kind, title, detail, status, position, options_json, default_choice, answer, author_type, author_id, created_at, updated_at) SELECT CONCAT(''tgl'', REPLACE(UUID(), ''-'', '''')), id, space_id, ''milestone'', ''Plan'', plan, ''doing'', 0, JSON_ARRAY(), '''', '''', ''system'', '''', @now, @now FROM team_goals WHERE TRIM(COALESCE(plan, '''')) <> ''''', 'DO 0');
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
--- 每条关键结果 → 一条人工检查（已达标的标通过）
-SET @stmt := IF((SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_key_results') = 1,
-    'INSERT INTO team_goal_checks (id, goal_id, space_id, kind, name, command, project_id, timeout_seconds, position, state, output, ref, protects_json, created_at, updated_at) SELECT CONCAT(''tgck'', REPLACE(UUID(), ''-'', '''')), goal_id, space_id, ''manual'', LEFT(CONCAT(name, '' '', CASE comparator WHEN ''lte'' THEN ''<='' WHEN ''eq'' THEN ''='' ELSE ''>='' END, '' '', TRIM(TRAILING ''.'' FROM TRIM(TRAILING ''0'' FROM CAST(target_value AS DECIMAL(30,6)))), unit), 256), '''', NULL, 600, 1000 + position, CASE WHEN (comparator = ''lte'' AND current_value <= target_value) OR (comparator = ''eq'' AND ABS(current_value - target_value) < 1e-9) OR (comparator NOT IN (''lte'', ''eq'') AND current_value >= target_value) THEN ''passed'' ELSE ''pending'' END, '''', '''', JSON_ARRAY(), @now, @now FROM team_goal_key_results',
-    'DO 0'
-);
-PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
--- 进展汇报 → 账本里的尝试记录；时间线只留留言和系统记录
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_updates' AND COLUMN_NAME = 'achievements') = 1,
@@ -544,9 +501,7 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 DELETE FROM team_goal_updates WHERE kind = 'report';
-UPDATE team_goal_checks SET protects_json = JSON_ARRAY() WHERE protects_json IS NULL;
 
 -- 子目标变成独立目标：没设额度的沿用最近一级上级的额度上限（跑 4 遍覆盖 4 层）
 SET @goal_parent := (SELECT COUNT(*) FROM information_schema.COLUMNS
@@ -559,105 +514,53 @@ SET @stmt := IF(@goal_parent > 0, 'UPDATE team_goals c JOIN team_goals p ON c.pa
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 SET @stmt := IF(@goal_parent > 0, 'UPDATE team_goals c JOIN team_goals p ON c.parent_id = p.id SET c.token_budget = p.token_budget WHERE c.token_budget IS NULL AND p.token_budget IS NOT NULL', 'DO 0');
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF((SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND INDEX_NAME = 'idx_team_goals_parent') > 0,
     'DROP INDEX idx_team_goals_parent ON team_goals', 'DO 0');
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
-SET @stmt := IF(@goal_parent > 0, 'ALTER TABLE team_goals DROP COLUMN parent_id', 'DO 0');
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'parent_id') = 1,
+    'ALTER TABLE team_goals DROP COLUMN parent_id',
+    'DO 0'
+);
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
--- 委托单并进目标：范围、约束并进描述；不许改的文件并进第一条命令检查的 protects（没有命令检查的写进描述）
-SET @goal_contract := (SELECT COUNT(*) FROM information_schema.COLUMNS
-    WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'scope');
-SET @stmt := IF(@goal_contract > 0, 'UPDATE team_goals g SET description = CONCAT_WS(CHAR(10, 10), NULLIF(TRIM(description), ''''), IF(TRIM(COALESCE(scope, '''')) <> '''', CONCAT(''Scope: '', TRIM(scope)), NULL), IF(TRIM(COALESCE(constraints, '''')) <> '''', CONCAT(''Constraints: '', TRIM(constraints)), NULL), IF(JSON_LENGTH(COALESCE(protected_paths_json, JSON_ARRAY())) > 0 AND NOT EXISTS (SELECT 1 FROM team_goal_checks c WHERE c.goal_id = g.id AND c.kind = ''command''), CONCAT(''Protected files: '', REPLACE(SUBSTRING(CAST(protected_paths_json AS CHAR), 3, CHAR_LENGTH(CAST(protected_paths_json AS CHAR)) - 4), ''", "'', '', '')), NULL)) WHERE TRIM(COALESCE(scope, '''')) <> '''' OR TRIM(COALESCE(constraints, '''')) <> '''' OR (JSON_LENGTH(COALESCE(protected_paths_json, JSON_ARRAY())) > 0 AND NOT EXISTS (SELECT 1 FROM team_goal_checks c WHERE c.goal_id = g.id AND c.kind = ''command''))', 'DO 0');
+-- 关键结果和判据并进达成条件（每条一行；命令检查写明在哪个项目里跑什么、要什么结果），检查读的文件和委托单上
+-- 不许改的文件并进约束（「不许改这些文件：…」）。旧表、旧列删掉之前跑，删掉之后不会再跑
+SET SESSION group_concat_max_len = 1048576;
+DROP TEMPORARY TABLE IF EXISTS tmp_goal_lines;
+CREATE TEMPORARY TABLE tmp_goal_lines (goal_id VARCHAR(64) NOT NULL, pos DOUBLE NOT NULL, line TEXT NOT NULL)
+    DEFAULT CHARSET=utf8mb4;
+SET @stmt := IF(@goal_krs > 0, 'INSERT INTO tmp_goal_lines SELECT goal_id, 1000000 + position, CONCAT(name, '' '', CASE comparator WHEN ''lte'' THEN ''≤'' WHEN ''eq'' THEN ''='' ELSE ''≥'' END, '' '', TRIM(TRAILING ''.'' FROM TRIM(TRAILING ''0'' FROM CAST(target_value AS DECIMAL(30,6)))), COALESCE(unit, '''')) FROM team_goal_key_results', 'DO 0');
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-DROP TEMPORARY TABLE IF EXISTS tmp_goal_first_check;
-CREATE TEMPORARY TABLE tmp_goal_first_check AS
-    SELECT c.goal_id, MIN(c.id) AS check_id FROM team_goal_checks c
-    JOIN (SELECT goal_id, MIN(position) AS p FROM team_goal_checks WHERE kind = 'command' GROUP BY goal_id) f
-      ON f.goal_id = c.goal_id AND f.p = c.position
-    WHERE c.kind = 'command'
-    GROUP BY c.goal_id;
-SET @stmt := IF(@goal_contract > 0, 'UPDATE team_goal_checks c JOIN tmp_goal_first_check f ON f.check_id = c.id JOIN team_goals g ON g.id = f.goal_id SET c.protects_json = JSON_MERGE_PRESERVE(COALESCE(c.protects_json, JSON_ARRAY()), g.protected_paths_json) WHERE JSON_LENGTH(COALESCE(g.protected_paths_json, JSON_ARRAY())) > 0', 'DO 0');
+SET @stmt := IF(@goal_checks > 0, 'INSERT INTO tmp_goal_lines SELECT c.goal_id, c.position, CASE WHEN c.kind = ''command'' THEN CONCAT(c.name, ''：'', IF(p.title IS NULL, '''', CONCAT(''在项目「'', p.title, ''」里'')), ''运行 `'', c.command, ''`，退出码为 0'') ELSE c.name END FROM team_goal_checks c LEFT JOIN team_projects p ON p.id = c.project_id', 'DO 0');
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-DROP TEMPORARY TABLE tmp_goal_first_check;
+UPDATE team_goals g JOIN (SELECT goal_id, GROUP_CONCAT(line ORDER BY pos SEPARATOR '\n') AS joined FROM tmp_goal_lines GROUP BY goal_id) l
+    ON l.goal_id = g.id
+    SET g.done_when = CONCAT_WS(CHAR(10), NULLIF(TRIM(g.done_when), ''), l.joined);
+DROP TEMPORARY TABLE tmp_goal_lines;
+SET @stmt := IF(@goal_contract > 0, 'UPDATE team_goals SET constraints = CONCAT_WS(CHAR(10), NULLIF(TRIM(constraints), ''''), CONCAT(''不许改这些文件：'', REPLACE(SUBSTRING(CAST(protected_paths_json AS CHAR), 3, CHAR_LENGTH(CAST(protected_paths_json AS CHAR)) - 4), ''", "'', '', ''))) WHERE JSON_LENGTH(COALESCE(protected_paths_json, JSON_ARRAY())) > 0', 'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 UPDATE team_goal_updates SET event = 'goal_changed', content = SUBSTRING(content, LOCATE(': ', content) + 2)
     WHERE event = 'contract_updated';
-DROP TABLE IF EXISTS team_goal_contract_versions;
 
-SET @stmt := IF(
-    (SELECT COUNT(*) FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'scope') = 1,
-    'ALTER TABLE team_goals DROP COLUMN scope',
-    'DO 0'
-);
-PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+-- 起草中的开始跑、待验收的算已达成；没有达成条件的在跑目标暂停（done_when_missing），补上才能恢复；
+-- 等提出人批的合并请求改由评估审，等人确认判据 / 验收 / 批合并的通知删掉
+UPDATE team_goals SET achieved_at = COALESCE(achieved_at, updated_at) WHERE status = 'verified';
+UPDATE team_goals SET status = CASE status WHEN 'drafting' THEN 'running' ELSE 'achieved' END
+    WHERE status IN ('drafting', 'verified');
+UPDATE team_goals SET paused_at = @now, pause_reason = 'done_when_missing', pause_detail_json = JSON_OBJECT()
+    WHERE status = 'running' AND paused_at IS NULL AND TRIM(done_when) = '';
+UPDATE team_merge_requests SET state = 'verifying' WHERE state = 'pending';
+DELETE FROM team_inbox WHERE type IN ('goal_verifier_proposed', 'goal_verified', 'merge_approval');
 
-SET @stmt := IF(
-    (SELECT COUNT(*) FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'constraints') = 1,
-    'ALTER TABLE team_goals DROP COLUMN constraints',
-    'DO 0'
-);
-PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
-SET @stmt := IF(
-    (SELECT COUNT(*) FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'scope_project_ids_json') = 1,
-    'ALTER TABLE team_goals DROP COLUMN scope_project_ids_json',
-    'DO 0'
-);
-PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
-SET @stmt := IF(
-    (SELECT COUNT(*) FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'protected_paths_json') = 1,
-    'ALTER TABLE team_goals DROP COLUMN protected_paths_json',
-    'DO 0'
-);
-PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
-SET @stmt := IF(
-    (SELECT COUNT(*) FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'ssh_hosts_json') = 1,
-    'ALTER TABLE team_goals DROP COLUMN ssh_hosts_json',
-    'DO 0'
-);
-PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
-SET @stmt := IF(
-    (SELECT COUNT(*) FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'contract_version') = 1,
-    'ALTER TABLE team_goals DROP COLUMN contract_version',
-    'DO 0'
-);
-PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
-SET @stmt := IF(
-    (SELECT COUNT(*) FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'merge_policy') = 1,
-    'ALTER TABLE team_goals DROP COLUMN merge_policy',
-    'DO 0'
-);
-PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
-SET @stmt := IF(
-    (SELECT COUNT(*) FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'auto_achieve') = 1,
-    'ALTER TABLE team_goals DROP COLUMN auto_achieve',
-    'DO 0'
-);
-PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
+-- 删旧列旧表
 SET @stmt := IF((SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND INDEX_NAME = 'idx_team_goals_review') > 0,
     'DROP INDEX idx_team_goals_review ON team_goals', 'DO 0');
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF((SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND INDEX_NAME = 'idx_team_goals_loop') = 0,
     'CREATE INDEX idx_team_goals_loop ON team_goals (status, next_iteration_at)', 'DO 0');
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'review_interval_seconds') = 1,
@@ -665,7 +568,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'require_plan_confirm') = 1,
@@ -673,7 +575,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'plan') = 1,
@@ -681,7 +582,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'plan_submitted_at') = 1,
@@ -689,7 +589,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'plan_confirmed_at') = 1,
@@ -697,7 +596,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'plan_confirmed_by') = 1,
@@ -705,7 +603,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'unchanged_reviews') = 1,
@@ -713,7 +610,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'stalled_at') = 1,
@@ -721,7 +617,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'next_review_at') = 1,
@@ -729,7 +624,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'last_review_at') = 1,
@@ -737,7 +631,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'due_reminded_at') = 1,
@@ -745,7 +638,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'fail_limit') = 1,
@@ -753,7 +645,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'stop_when') = 1,
@@ -761,7 +652,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'consecutive_failures') = 1,
@@ -769,7 +659,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'require_merge_approval') = 1,
@@ -777,7 +666,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'submitted_at') = 1,
@@ -785,7 +673,83 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'scope_project_ids_json') = 1,
+    'ALTER TABLE team_goals DROP COLUMN scope_project_ids_json',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'protected_paths_json') = 1,
+    'ALTER TABLE team_goals DROP COLUMN protected_paths_json',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'ssh_hosts_json') = 1,
+    'ALTER TABLE team_goals DROP COLUMN ssh_hosts_json',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'contract_version') = 1,
+    'ALTER TABLE team_goals DROP COLUMN contract_version',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'merge_policy') = 1,
+    'ALTER TABLE team_goals DROP COLUMN merge_policy',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'auto_achieve') = 1,
+    'ALTER TABLE team_goals DROP COLUMN auto_achieve',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'verifier_confirmed_at') = 1,
+    'ALTER TABLE team_goals DROP COLUMN verifier_confirmed_at',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'verifier_confirmed_by') = 1,
+    'ALTER TABLE team_goals DROP COLUMN verifier_confirmed_by',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'verified_at') = 1,
+    'ALTER TABLE team_goals DROP COLUMN verified_at',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'checks_requested_at') = 1,
+    'ALTER TABLE team_goals DROP COLUMN checks_requested_at',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'checks_purpose') = 1,
+    'ALTER TABLE team_goals DROP COLUMN checks_purpose',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_updates' AND COLUMN_NAME = 'achievements') = 1,
@@ -793,7 +757,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_updates' AND COLUMN_NAME = 'next_steps') = 1,
@@ -801,7 +764,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_updates' AND COLUMN_NAME = 'risks') = 1,
@@ -809,7 +771,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_updates' AND COLUMN_NAME = 'decisions_json') = 1,
@@ -817,7 +778,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_updates' AND COLUMN_NAME = 'kr_changes_json') = 1,
@@ -825,7 +785,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_updates' AND COLUMN_NAME = 'abandoned') = 1,
@@ -833,9 +792,25 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
-
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_iterations' AND COLUMN_NAME = 'regressed_json') = 1,
+    'ALTER TABLE team_goal_iterations DROP COLUMN regressed_json',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_merge_requests' AND COLUMN_NAME = 'decided_by') = 1,
+    'ALTER TABLE team_merge_requests DROP COLUMN decided_by',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 DROP TABLE IF EXISTS team_goal_kr_changes;
 DROP TABLE IF EXISTS team_goal_key_results;
+DROP TABLE IF EXISTS team_goal_contract_versions;
+DROP TABLE IF EXISTS team_goal_check_results;
+DROP TABLE IF EXISTS team_goal_checks;
 
 INSERT INTO schema_meta(component, version, updated_at)
 VALUES ('control-plane', 14, UTC_TIMESTAMP())

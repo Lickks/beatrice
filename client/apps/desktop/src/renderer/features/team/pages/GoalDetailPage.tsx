@@ -1,9 +1,9 @@
 /**
- * 目标详情：顶栏「目标」（点回列表）+ 按状态和身份出现的操作（确认判据 / 确认达成 / 退回 / 取消）+「属性」开关。
- * 主栏：暂停横幅 → 标题、状态与判据进度 → 现在在干什么 / 在等什么 → 描述 → 判据 → 工作账本（里程碑、尝试、已知事实、
- * 待定决策）→ 迭代 → 合并请求（含合并保护）→ 任务树 → 时间线和留言框。
+ * 目标详情：顶栏「目标」（点回列表）+ 按状态和身份出现的操作（标记达成 / 重开 / 取消）+「属性」开关。
+ * 主栏：暂停横幅 → 最终目标（标题、状态、说明）→ 现在在干什么 / 在等什么 → 五段（管理者可改）→ 最近一次评估 →
+ * 任务树 → 工作账本（里程碑、尝试、已知事实、待定决策）→ 迭代 → 合并请求（含合并保护）→ 时间线和留言框。
  * 右栏：属性（状态、负责人、提出人、截止日期、额度上限，后两项管理者可改；换路阶梯）和用量。
- * 收到 `goal:*`、`goal_update:created`、`goal_ledger:*`、`goal_iteration:*`、`goal_check:updated`、`issue:*` 或 reset 重取；本目标被删回列表。
+ * 收到 `goal:*`、`goal_update:created`、`goal_ledger:*`、`goal_iteration:*`、`issue:*` 或 reset 重取；本目标被删回列表。
  */
 import { ChevronDown, ChevronRight, Clock, Target } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
@@ -24,11 +24,11 @@ import { useBackLink, type BackLink } from '../components/backLink';
 import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { revealBottom } from '../components/scrollFollow';
 import { TeamPage } from '../components/TeamPage';
-import { DoneConditions } from '../goals/DoneConditions';
 import { goalApi } from '../goals/goalApi';
 import { GoalPausedTag, GoalStatusIcon } from '../goals/GoalBits';
 import { useGoalErrorText, useGoalRunner } from '../goals/GoalActionBits';
 import { MergeProtectionLines, MergeRequests } from '../goals/MergeRequests';
+import { EditGoalSectionsDialog, EvaluationCard, GoalSectionsView } from '../goals/GoalSections';
 import { PauseBanner } from '../goals/PauseBanner';
 import {
   buildIssueTree,
@@ -45,7 +45,6 @@ import {
   type TeamGoal,
   usageTokens,
   validBudget,
-  verifierProgress,
 } from '../goals/model';
 import { useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
@@ -134,7 +133,7 @@ function WaitLine({ goal }: { goal: GoalDetail }) {
   if (wait.kind === 'backoff' || wait.kind === 'quota') text = t(`wait.${wait.kind}`, { time: fmtTime(wait.until) });
   else if (wait.kind === 'iterating') text = t('wait.iterating', { n: wait.iteration });
   else if (wait.kind === 'work') text = t('wait.work', { n: wait.iteration, runs: wait.runs });
-  else if (wait.kind === 'verifying') text = t('wait.verifying', { n: wait.iteration });
+  else if (wait.kind === 'evaluating') text = t('wait.evaluating', { n: wait.iteration });
   else text = t(`wait.${wait.kind}`);
   return (
     <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 pl-7 text-xs text-[var(--text-secondary)]" data-testid="goal-wait">
@@ -173,6 +172,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
   const [busy, setBusy] = useState(false);
   const [comment, setComment] = useState('');
   const [reopenNote, setReopenNote] = useState('');
+  const [editing, setEditing] = useState(false);
   const commentRef = useRef<HTMLDivElement>(null);
   const backLink = useBackLink(back);
   const errorText = useGoalErrorText();
@@ -225,7 +225,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
   if (!goal) return <TeamPage title={crumb} />;
 
   const can = goalActions(goal, me?.id, catalog.me?.role);
-  const { met, total } = verifierProgress(goal);
+  const evaluation = goal.evaluation;
   const cancel = async () => {
     const ok = confirm
       ? await confirm.confirm({
@@ -240,11 +240,6 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
 
   const actions = (
     <>
-      {can.confirmVerifier && (
-        <Button variant="cta" size="sm" compact disabled={busy} onClick={() => void run(() => goalApi.confirmVerifier(goal.id))}>
-          {t('action.confirmVerifier')}
-        </Button>
-      )}
       {can.reopen && (
         <Popover>
           <PopoverTrigger asChild>
@@ -268,7 +263,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
         </Popover>
       )}
       {can.achieve && (
-        <Button variant={goal.status === 'verified' ? 'cta' : 'secondary'} size="sm" compact disabled={busy} onClick={() => void act('achieve')}>
+        <Button variant="secondary" size="sm" compact disabled={busy} onClick={() => void act('achieve')}>
           {t('action.achieve')}
         </Button>
       )}
@@ -346,8 +341,12 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
             <GoalStatusIcon status={goal.status} />
             {t(`status.${goal.status}`)}
           </span>
-          <span>·</span>
-          <span>{t('verifier.progress', { met, total })}</span>
+          {evaluation && evaluation.items.length > 0 && (
+            <>
+              <span>·</span>
+              <span>{t('evaluation.progress', { met: evaluation.items.filter((i) => i.met).length, total: evaluation.items.length })}</span>
+            </>
+          )}
           {goal.paused && <GoalPausedTag />}
         </div>
         <WaitLine goal={goal} />
@@ -357,18 +356,10 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
           </div>
         )}
 
-        <DoneConditions goal={goal} spaceId={spaceId} canManage={can.manage} canRunChecks={can.runChecks} />
+        <GoalSectionsView goal={goal} canManage={can.manage} onEdit={() => setEditing(true)} />
+        <EditGoalSectionsDialog goal={goal} open={editing} onOpenChange={setEditing} onSaved={() => void load()} />
 
-        <LedgerSection goal={goal} spaceId={spaceId} canAnswer={can.answer} />
-
-        <Iterations items={goal.iterations} />
-
-        {goal.merge_requests.length > 0 && (
-          <Section title={t('merge.title')} extra={<span className="text-xs text-[var(--text-tertiary)]">{goal.merge_requests.length}</span>}>
-            <MergeRequests items={goal.merge_requests} spaceId={spaceId} canManage={can.manage} />
-            <MergeProtectionLines goalId={goal.id} spaceId={spaceId} />
-          </Section>
-        )}
+        <EvaluationCard evaluation={evaluation} />
 
         <Section title={t('detail.issues')} extra={<span className="text-xs text-[var(--text-tertiary)]">{goal.issues.length}</span>}>
           {goal.issues.length ? (
@@ -381,6 +372,17 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
             <p className="text-sm text-[var(--text-secondary)]">{t('detail.noIssues')}</p>
           )}
         </Section>
+
+        <LedgerSection goal={goal} spaceId={spaceId} canAnswer={can.answer} />
+
+        <Iterations items={goal.iterations} />
+
+        {goal.merge_requests.length > 0 && (
+          <Section title={t('merge.title')} extra={<span className="text-xs text-[var(--text-tertiary)]">{goal.merge_requests.length}</span>}>
+            <MergeRequests items={goal.merge_requests} />
+            <MergeProtectionLines goalId={goal.id} spaceId={spaceId} />
+          </Section>
+        )}
 
         <Section title={t('timeline.title')}>
           <ol className="space-y-3" aria-label={t('timeline.title')}>
@@ -547,7 +549,14 @@ function IterationRow({ iteration: it }: { iteration: GoalIteration }) {
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 text-xs">
       <span className="text-sm font-medium">{t('iteration.seq', { n: it.seq })}</span>
       <span className="text-[var(--text-secondary)]">{t(`iteration.role.${it.role}`)}</span>
-      <span className="tabular-nums text-[var(--text-secondary)]">{it.passed ?? '—'} / {it.total ?? '—'}</span>
+      {it.verdict ? (
+        <span className="text-[var(--text-secondary)]">
+          {t(`evaluation.verdict.${it.verdict.verdict}`)}
+          {it.total ? ` · ${it.passed ?? 0} / ${it.total}` : ''}
+        </span>
+      ) : it.submission ? (
+        <span className="text-[var(--text-secondary)]">{t('iteration.submitted')}</span>
+      ) : null}
       {it.phase === 'abandoned' ? (
         <span className="text-[var(--error-fg)]">{t('iteration.abandoned')}</span>
       ) : it.progress === true ? (

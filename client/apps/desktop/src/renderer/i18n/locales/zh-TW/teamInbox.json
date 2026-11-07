@@ -84,9 +84,6 @@
     "goal_decision": "目標有待定決策（按預設在推進）",
     "handoff_stalled": "交接後仍沒人推進",
     "goal_paused": "目標已暫停",
-    "merge_approval": "合併請求待批准",
-    "goal_verifier_proposed": "目標判據待確認",
-    "goal_verified": "目標判據全部通過，待驗收",
     "goal_achieved": "目標已達成",
     "goal_digest": "目標每日進展",
     "goal_budget_warning": "目標額度快用完了",
@@ -204,8 +201,6 @@
   },
   "actions": {
     "reply": "回覆",
-    "replyPlaceholder": "回覆數位員工的問題，回覆後目標自動繼續",
-    "confirmVerifier": "確認判據",
-    "achieve": "驗收達成"
+    "replyPlaceholder": "回覆數位員工的問題，回覆後目標自動繼續"
   }
 }

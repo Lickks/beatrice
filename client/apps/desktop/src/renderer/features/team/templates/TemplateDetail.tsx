@@ -36,7 +36,6 @@ const SECTIONS: { kind: TemplateKind; field: keyof TemplateContent }[] = [
   { kind: 'autopilot', field: 'autopilots' },
   { kind: 'goal', field: 'goals' },
 ];
-const COMPARATOR: Record<string, string> = { gte: '≥', lte: '≤', eq: '=' };
 
 export function TemplateIcon({ size = 36, className }: { size?: number; className?: string }) {
   return (
@@ -210,6 +209,7 @@ function TemplateContents({ content, narrow, selection }: { content: TemplateCon
     ) : null;
   const dim = (key: string) => !!selection && !selection.selected.has(key) && 'opacity-60';
   const { t: ta } = useTranslation('teamAutopilots');
+  const { t: tg } = useTranslation('teamGoals');
   const statusLabel = useStatusLabel();
   const employees = content.employees ?? [];
   const byKey = new Map(employees.map((e) => [e.key, e]));
@@ -365,20 +365,11 @@ function TemplateContents({ content, narrow, selection }: { content: TemplateCon
                 {t('detail.owner')} {actor(g.owner)}
               </Meta>
             )}
-            {g.checks?.length ? (
-              <ul className="mt-1.5 list-disc pl-4 text-12 text-[var(--text-secondary)]">
-                {g.checks.map((c, i) => (
-                  <li key={i}>
-                    {[
-                      c.name,
-                      c.metric && `${COMPARATOR[c.metric.comparator ?? 'gte'] ?? ''} ${c.metric.target}${c.metric.unit ? ` ${c.metric.unit}` : ''}`,
-                      c.kind === 'command' && c.command && `· ${c.command}`,
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}
-                  </li>
-                ))}
-              </ul>
+            {g.done_when ? (
+              <div className="mt-1.5 text-12 text-[var(--text-secondary)]">
+                <span>{tg('section.done_when')}：</span>
+                <span className="whitespace-pre-wrap break-words">{g.done_when}</span>
+              </div>
             ) : null}
           </Item>
         ))}

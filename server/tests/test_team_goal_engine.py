@@ -1,4 +1,5 @@
-"""目标闭环（ADR-0032）：开轮、等运行、跑判据、进展 / 回退、退避、换路阶梯、环境失败、起草、自动达成、摘要、迁移。"""
+"""目标闭环（ADR-0032、ADR-0036）：开轮、等运行、交审计、独立评估、按结论达成 / 打回 / 停下、退避、换路阶梯、
+环境失败、摘要、迁移。"""
 
 from __future__ import annotations
 
@@ -10,15 +11,10 @@ from sqlalchemy import create_engine, inspect, text
 
 from awb_cp.control_store import ControlStore
 from awb_cp.team import models as tm
-from awb_cp.team.core import iso, iso_after, parse_iso, now_dt
-from awb_cp.team.goal_checks import GoalCheckRunner
+from awb_cp.team.core import iso, iso_after, new_token, parse_iso, now_dt, sha256_hex
 from awb_cp.team.goal_engine import BACKOFF, goal_prompt
 from awb_cp.team.goals import ledger_update
-from test_team_goals import MANUAL, Env
-
-
-def cmd(pid: str, name: str = "tests", **extra: Any) -> dict:
-    return {"kind": "command", "name": name, "command": f"run {name}", "project_id": pid, **extra}
+from test_team_goals import Env
 
 
 def step(e: Env, gid: str) -> None:
@@ -47,50 +43,68 @@ def finish(e: Env, run_id: str, *, status: str = "completed", output: str = "", 
         run.status, run.result_output, run.failure_reason, run.completed_at = status, output, failure, iso()
 
 
+def token_for(e: Env, run_id: str) -> str:
+    token = new_token("trt")
+    with e.h.ctx.session() as s:
+        run = s.get(tm.TeamRun, run_id)
+        s.add(tm.TeamRunToken(token_hash=sha256_hex(token), run_id=run_id, employee_id=run.employee_id,
+                              space_id=e.space, expires_at=iso_after(3600), created_at=iso()))
+    return token
+
+
 def write_ledger(e: Env, gid: str, employee: str | None = None, **args: Any) -> None:
     with e.h.ctx.session() as s:
         ledger_update(s, s.get(tm.TeamGoal, gid), args or {"attempts": [{"title": "x", "result": "partial"}]},
                       author_type="employee", author_id=employee or e.emp)
 
 
-def checks(e: Env, gid: str, *replies: dict) -> None:
-    queue = list(replies)
-    GoalCheckRunner(e.h.ctx, node_call=lambda emp, method, params: queue.pop(0)).run_goal(gid)
+def met(*conditions: str) -> dict:
+    return {"verdict": "met", "items": [{"condition": c, "met": True, "evidence": "ran it"} for c in conditions],
+            "summary": "all good"}
 
 
-def ok(output: str = "ok") -> dict:
-    return {"exit_code": 0, "output": output, "timed_out": False, "ref": "abc"}
+def not_met(missing: str = "tests pass", ok: str = "") -> dict:
+    items = [{"condition": missing, "met": False, "evidence": "2 tests fail"}]
+    if ok:
+        items.insert(0, {"condition": ok, "met": True, "evidence": "seen"})
+    return {"verdict": "not_met", "items": items, "summary": "not yet"}
 
 
-def fail(output: str = "boom") -> dict:
-    return {"exit_code": 1, "output": output, "timed_out": False, "ref": "abc"}
-
-
-def iterate(e: Env, gid: str, *replies: dict, output: str = "", ledger: bool = True) -> tm.TeamGoalIteration:
-    """跑完整一轮：开轮 → 负责人运行结束 → 跑判据 → 结算。"""
+def iterate(e: Env, gid: str, verdict: dict | None = None, *, output: str = "", ledger: bool = True,
+            audit: str = "every condition checked") -> tm.TeamGoalIteration:
+    """跑完整一轮：开轮 → 负责人（交审计）→ 运行结束 → 评估交结论 → 结算。``verdict`` 为空 = 本轮没交。"""
     e.set_goal(gid, next_iteration_at=None)
     step(e, gid)
     it = latest(e, gid)
     assert it.phase == "running", it.phase
     if ledger:
         write_ledger(e, gid)
+    if verdict is not None:
+        assert e.tool(token_for(e, it.run_id), "goal_submit", {"audit": audit})["submitted"]
     finish(e, it.run_id, output=output)
     step(e, gid)
-    if replies:
-        assert latest(e, gid).phase == "verifying"
-        checks(e, gid, *replies)
+    if verdict is not None:
+        it = latest(e, gid)
+        assert it.phase == "evaluating" and it.evaluation_run_id
+        evaluate(e, it.evaluation_run_id, verdict)
         step(e, gid)
     return latest(e, gid)
+
+
+def evaluate(e: Env, run_id: str, verdict: dict | None) -> None:
+    """评估运行交结论（``None`` = 没交）后结束。"""
+    if verdict is not None:
+        assert e.tool(token_for(e, run_id), "goal_evaluation_report", verdict)["recorded"]
+    finish(e, run_id)
 
 
 # ---------------------------------------------------------------------------
 
 
-def test_iteration_waits_for_work_runs_checks_and_measures_progress() -> None:
+def test_iteration_waits_for_work_then_an_independent_evaluation_decides() -> None:
     e = Env()
-    pid = e.project()
-    g = e.goal(checks=[cmd(pid, "unit"), cmd(pid, "coverage", metric={"pattern": r"coverage: (\d+)%", "target": 95}),
-                       {"kind": "manual", "name": "report reads well"}])
+    g = e.goal(scope="src/auth/**", constraints="no new dependencies", done_when="pytest tests/auth exits 0\nREADME has a usage section",
+               stop_if="the database schema has to change")
     gid = g["id"]
     step(e, gid)
     it = latest(e, gid)
@@ -99,65 +113,162 @@ def test_iteration_waits_for_work_runs_checks_and_measures_progress() -> None:
         run = s.get(tm.TeamRun, it.run_id)
         assert (run.kind, run.goal_id, run.employee_id, run.status) == ("goal", gid, e.emp, "queued")
         assert run.context_json["goal_role"] == "work" and run.context_json["goal_iteration_id"] == it.id
-        assert "created and handed to you" in run.handoff_note
         prompt = goal_prompt(s, run)
-    assert "Work ledger" in prompt and "run coverage" in prompt and "/coverage: (\\d+)%/" in prompt
-    assert e.get(gid).pending_reasons_json == []
+    for text_ in ("src/auth/**", "no new dependencies", "pytest tests/auth exits 0", "database schema has to change",
+                  "Work ledger"):
+        assert text_ in prompt
     assert e.detail(gid)["wait"]["kind"] == "iterating"
-    step(e, gid)  # 运行还没完：不动
-    assert len(iterations(e, gid)) == 1
-    # 负责人派了一个任务运行出去：这一轮等它
+    # 负责人派了一个任务运行出去，并交了审计：这一轮先等任务，再评估
     work = f"trun_{uuid.uuid4().hex}"
     with e.h.ctx.session() as s:
         s.add(tm.TeamRun(id=work, space_id=e.space, employee_id=e.emp2, kind="issue", goal_id=gid, status="queued",
                          trigger_source="assign", coalesced_comment_ids_json=[], delivered_comment_ids_json=[],
                          context_json={}, issue_snapshot_json={}, engine="claude", created_at=iso()))
     write_ledger(e, gid)
+    e.tool(token_for(e, it.run_id), "goal_submit", {"audit": "pytest: 12 passed; README section added"})
+    assert [u["event"] for u in e.detail(gid)["updates"]][-1] == "submitted"
     finish(e, it.run_id)
     step(e, gid)
-    assert latest(e, gid).phase == "work" and e.detail(gid)["wait"] == {"iteration": 1, "role": "work",
-                                                                        "kind": "work", "runs": 1}
+    assert e.detail(gid)["wait"] == {"iteration": 1, "role": "work", "kind": "work", "runs": 1}
     finish(e, work)
     step(e, gid)
-    assert latest(e, gid).phase == "verifying" and e.get(gid).checks_purpose == "iteration"
-    checks(e, gid, ok(), ok("coverage: 80%"))
-    d = e.detail(gid)
-    assert [(c["state"], c["metric_value"]) for c in d["checks"]] == [("passed", None), ("failed", 80.0), ("pending", None)]
+    it = latest(e, gid)
+    assert it.phase == "evaluating" and e.detail(gid)["wait"]["kind"] == "evaluating"
+    with e.h.ctx.session() as s:
+        ev = s.get(tm.TeamRun, it.evaluation_run_id)
+        assert (ev.kind, ev.employee_id, ev.force_fresh_session) == ("goal", e.emp, True)
+        assert ev.context_json["goal_role"] == "evaluate"
+        prompt = goal_prompt(s, ev)
+        brief = e.h.ctx.services["prompts"].build(s, ev)["brief"]
+    assert "independent evaluation, not work" in brief and "goal_evaluation_report" in brief
+    assert "pytest: 12 passed" in prompt and "claims to verify" in prompt and "pytest tests/auth exits 0" in prompt
+    # 负责人自己不能交结论；评估运行能
+    assert e.call(token_for(e, latest(e, gid).run_id), "goal_evaluation_report", met("x")).status_code != 200
+    evaluate(e, it.evaluation_run_id, not_met("README has a usage section", ok="pytest tests/auth exits 0"))
     step(e, gid)
     it = latest(e, gid)
     assert (it.phase, it.passed, it.total, it.progress) == ("done", 1, 2, True)
-    row = e.get(gid)
-    assert (row.best_passed, row.ladder_level, row.idle_level) == (1, 0, 0)
-    assert parse_iso(row.next_iteration_at) <= now_dt()
-    with e.h.ctx.session() as s:
-        results = s.query(tm.TeamGoalCheckResult).filter_by(iteration_id=it.id).all()
-        assert sorted(r.state for r in results) == ["failed", "passed"]
-    # 第 2 轮：指标从 80 到 85 —— 进展
-    it = iterate(e, gid, ok(), ok("coverage: 85%"))
-    assert (it.seq, it.progress) == (2, True)
-    # 第 3 轮：原地不动 —— 无进展，开始退避
-    it = iterate(e, gid, ok(), ok("coverage: 85%"))
-    assert it.progress is False
-    row = e.get(gid)
-    assert (row.no_progress, row.idle_level) == (1, 1)
-    assert e.detail(gid)["wait"]["kind"] == "backoff"
-    step(e, gid)  # 退避期内不开轮
-    assert len(iterations(e, gid)) == 3
-    # 第 4 轮：全过 → 待验收，推提出人
-    it = iterate(e, gid, ok(), ok("coverage: 96%"))
     d = e.detail(gid)
-    assert d["status"] == "verified" and d["verified_at"] and d["wait"] == {"kind": "accept"}
-    assert ("goal_verified", "action_required") in e.inbox(e.alice)
-    assert [i["seq"] for i in d["iterations"]] == [4, 3, 2, 1]
+    assert d["status"] == "running" and d["evaluation"]["verdict"] == "not_met" and d["evaluation_streak"] == 1
+    assert d["evaluated"] == {"met": 1, "total": 2}
+    assert e.req("GET", f"/spaces/{e.space}/goals").json()["result"][0]["evaluated"] == {"met": 1, "total": 2}
+    attempt = d["ledger"]["attempts"][0]
+    assert attempt["status"] == "failed" and "README has a usage section: 2 tests fail" in attempt["detail"]
+    assert "evaluation_failed" in e.get(gid).pending_reasons_json
+    # 下一轮负责人看得到评估的发现
+    e.set_goal(gid, next_iteration_at=None)
+    step(e, gid)
+    with e.h.ctx.session() as s:
+        prompt = goal_prompt(s, s.get(tm.TeamRun, latest(e, gid).run_id))
+    assert "The last evaluation" in prompt and "README has a usage section: 2 tests fail" in prompt
+    finish(e, latest(e, gid).run_id)
+    step(e, gid)
+    # 第 3 轮：评估说达成 → 直接已达成，推提出人
+    it = iterate(e, gid, met("pytest tests/auth exits 0", "README has a usage section"))
+    d = e.detail(gid)
+    assert d["status"] == "achieved" and d["achieved_at"] and d["wait"] is None and d["evaluation_streak"] == 0
+    assert ("goal_achieved", "info") in e.inbox(e.alice)
+    assert [u["event"] for u in d["updates"]][-1] == "achieved"
+
+
+def test_verdict_rules_stop_cap_and_missing_report() -> None:
+    e = Env()
+    # 有一条没满足却报 met：按 not_met 算
+    g = e.goal()
+    it = iterate(e, g["id"], {**not_met(), "verdict": "met"})
+    assert it.verdict_json["verdict"] == "not_met" and e.get(g["id"]).status == "running"
+    # 评估没交结论：按没过算；连续 3 次不过就暂停找人
+    e.set_goal(g["id"], next_iteration_at=None)
+    step(e, g["id"])
+    run_id = latest(e, g["id"]).run_id
+    e.tool(token_for(e, run_id), "goal_submit", {"audit": "done"})
+    finish(e, run_id)
+    step(e, g["id"])
+    evaluate(e, latest(e, g["id"]).evaluation_run_id, None)
+    step(e, g["id"])
+    assert latest(e, g["id"]).verdict_json["summary"].startswith("The evaluation ended without")
+    iterate(e, g["id"], not_met())
+    d = e.detail(g["id"])
+    assert d["pause_reason"] == "evaluation_capped" and ("goal_paused", "action_required") in e.inbox(e.alice)
+    e.post(f"/goals/{g['id']}/resume")
+    assert e.get(g["id"]).evaluation_streak == 0
+    # 评估发现踩了停止条件：暂停
+    stop = e.goal()
+    iterate(e, stop["id"], {"verdict": "stop", "items": [], "summary": "needs a schema change"})
+    d = e.detail(stop["id"])
+    assert d["pause_reason"] == "stop_condition" and "needs a schema change" in d["pause_detail"]["detail"]
+    # 评估运行没跑成（环境问题）：这一轮作废，下一轮负责人重新交
+    env = e.goal()
+    e.set_goal(env["id"], next_iteration_at=None)
+    step(e, env["id"])
+    run_id = latest(e, env["id"]).run_id
+    e.tool(token_for(e, run_id), "goal_submit", {"audit": "done"})
+    finish(e, run_id)
+    step(e, env["id"])
+    finish(e, latest(e, env["id"]).evaluation_run_id, status="failed", failure="runtime_offline")
+    step(e, env["id"])
+    assert latest(e, env["id"]).phase == "abandoned" and e.get(env["id"]).status == "running"
+
+
+def test_evaluation_sessions_stay_separate_from_the_owner() -> None:
+    e = Env()
+    g = e.goal()
+    gid = g["id"]
+    first = iterate(e, gid, not_met())
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamRun, first.run_id).session_id = "owner-session"
+        s.get(tm.TeamRun, first.evaluation_run_id).session_id = "eval-session"
+        s.get(tm.TeamRun, first.evaluation_run_id).completed_at = iso_after(5)
+    e.set_goal(gid, next_iteration_at=None)
+    step(e, gid)
+    with e.h.ctx.session() as s:
+        runs = e.h.ctx.services["runs"]
+        resume = runs._prior_session(s, s.get(tm.TeamRun, latest(e, gid).run_id))  # noqa: SLF001
+    assert resume["session_id"] == "owner-session"
+
+
+def test_a_retried_owner_run_can_still_submit() -> None:
+    e = Env()
+    g = e.goal()
+    gid = g["id"]
+    step(e, gid)
+    it = latest(e, gid)
+    finish(e, it.run_id, status="failed", failure="agent_error.provider_network")
+    retry = f"trun_{uuid.uuid4().hex}"
+    with e.h.ctx.session() as s:
+        s.add(tm.TeamRun(id=retry, space_id=e.space, employee_id=e.emp, kind="goal", goal_id=gid, status="running",
+                         trigger_source="goal", coalesced_comment_ids_json=[], delivered_comment_ids_json=[],
+                         context_json={}, issue_snapshot_json={}, engine="claude", retry_of_run_id=it.run_id,
+                         created_at=iso()))
+    assert e.tool(token_for(e, retry), "goal_submit", {"audit": "done"})["submitted"]
+    assert latest(e, gid).submission == "done"
+
+
+def test_goal_stop_and_owner_only_tools() -> None:
+    e = Env()
+    g = e.goal(stop_if="a migration is needed")
+    gid = g["id"]
+    step(e, gid)
+    token = token_for(e, latest(e, gid).run_id)
+    # 交审计只能在本目标这一轮的负责人运行里
+    other, _ = e.token(goal_id=gid)
+    assert e.call(other, "goal_submit", {"audit": "x"}).json()["code"] == "team_goal_not_in_iteration"
+    out = e.tool(token, "goal_stop", {"condition": "a migration is needed", "detail": "users table needs a column"})
+    assert out["paused"]
+    d = e.detail(gid)
+    assert d["pause_reason"] == "stop_condition" and d["pause_detail"]["condition"] == "a migration is needed"
+    assert ("goal_paused", "action_required") in e.inbox(e.alice)
+    assert e.call(token, "goal_submit", {"audit": "x"}).status_code in (403, 409)  # 停下了就交不了
+    e.post(f"/goals/{gid}/resume", {"content": "add the column"})
+    assert e.get(gid).paused_at is None
 
 
 def test_events_cut_the_backoff_and_hourly_cap() -> None:
     e = Env()
-    pid = e.project()
-    g = e.goal(checks=[cmd(pid)])
+    g = e.goal()
     gid = g["id"]
-    iterate(e, gid, fail())
-    iterate(e, gid, fail())
+    iterate(e, gid)
+    iterate(e, gid)
     row = e.get(gid)
     assert row.idle_level == 2 and parse_iso(row.next_iteration_at) > now_dt()
     issue = e.post(f"/spaces/{e.space}/issues", {"title": "child", "goal_id": gid})
@@ -175,7 +286,7 @@ def test_events_cut_the_backoff_and_hourly_cap() -> None:
         s.query(tm.TeamGoalIteration).filter_by(goal_id=gid, phase="running").update({"phase": "done"})
         for seq in range(10, 16):
             s.add(tm.TeamGoalIteration(id=f"tgit_{seq}", goal_id=gid, space_id=e.space, seq=seq, role="work",
-                                       reasons_json=[], phase="done", regressed_json=[], started_at=iso()))
+                                       reasons_json=[], phase="done", submission="", started_at=iso()))
     with e.h.ctx.session() as s:
         e.engine.mark_event(s, s.get(tm.TeamGoal, gid), "issue_done")
     step(e, gid)
@@ -188,12 +299,11 @@ def test_events_cut_the_backoff_and_hourly_cap() -> None:
 def test_ladder_starts_over_in_a_fresh_session_then_escalates() -> None:
     e = Env()
     e.employee("Cody", engine="codex")  # 空间里有别的引擎也不找人：阶梯只靠负责人自己
-    pid = e.project()
-    g = e.goal(checks=[cmd(pid)], stall_threshold=2)
+    g = e.goal(stall_threshold=2)
     gid = g["id"]
-    first = iterate(e, gid, fail())
+    first = iterate(e, gid)
     assert e.get(gid).ladder_level == 0 and e.get(gid).idle_level == 1
-    iterate(e, gid, fail())
+    iterate(e, gid)
     row = e.get(gid)
     assert row.ladder_level == 1 and row.idle_level == 0  # 升一级就立刻重来，不退避
     assert parse_iso(row.next_iteration_at) <= now_dt()
@@ -209,10 +319,10 @@ def test_ladder_starts_over_in_a_fresh_session_then_escalates() -> None:
     finish(e, it.run_id, status="failed", failure="runtime_offline")
     step(e, gid)
     assert latest(e, gid).phase == "abandoned"
-    it = iterate(e, gid, fail())
+    it = iterate(e, gid)
     assert it.role == "restart" and e.get(gid).ladder_level == 1
     # 重来之后这一级里接着新会话推进，不再每轮清空
-    it = iterate(e, gid, fail())
+    it = iterate(e, gid)
     with e.h.ctx.session() as s:
         run = s.get(tm.TeamRun, it.run_id)
         assert (it.role, run.force_fresh_session) == ("work", False)
@@ -237,8 +347,7 @@ def test_ladder_starts_over_in_a_fresh_session_then_escalates() -> None:
 
 def test_environment_failures_do_not_count_and_retries_are_followed() -> None:
     e = Env()
-    pid = e.project()
-    g = e.goal(checks=[cmd(pid)])
+    g = e.goal()
     gid = g["id"]
     step(e, gid)
     it = latest(e, gid)
@@ -262,8 +371,6 @@ def test_environment_failures_do_not_count_and_retries_are_followed() -> None:
     step(e, gid)
     finish(e, latest(e, gid).run_id, status="failed", failure="agent_error.tool")
     step(e, gid)
-    checks(e, gid, fail())
-    step(e, gid)
     assert e.get(gid).no_progress == 1
     attempt = e.detail(gid)["ledger"]["attempts"][0]
     assert attempt["status"] == "partial" and "agent_error.tool" in attempt["detail"]
@@ -271,13 +378,13 @@ def test_environment_failures_do_not_count_and_retries_are_followed() -> None:
 
 def test_missing_ledger_falls_back_and_counts_as_no_progress() -> None:
     e = Env()
-    g = e.goal(checks=MANUAL)
+    g = e.goal()
     gid = g["id"]
     it = iterate(e, gid, output="Did a few things\nmore", ledger=False)
     assert (it.ledger_missing, it.progress) == (True, False)
     attempt = e.detail(gid)["ledger"]["attempts"][0]
     assert (attempt["title"], attempt["status"]) == ("Did a few things", "partial")
-    # 没有命令检查的目标看里程碑
+    # 里程碑完成算进展
     e.set_goal(gid, next_iteration_at=None)
     step(e, gid)
     write_ledger(e, gid, milestones=[{"title": "draft written", "status": "done"}])
@@ -286,63 +393,19 @@ def test_missing_ledger_falls_back_and_counts_as_no_progress() -> None:
     assert latest(e, gid).progress is True and e.get(gid).no_progress == 0
 
 
-def test_regression_goes_into_the_ledger() -> None:
+def test_paused_goals_do_not_iterate() -> None:
     e = Env()
-    pid = e.project()
-    g = e.goal(checks=[cmd(pid, "unit"), cmd(pid, "lint")])
-    gid = g["id"]
-    iterate(e, gid, ok(), fail())
-    it = iterate(e, gid, fail(), fail())
-    assert it.regressed_json == ["unit"] and it.progress is False
-    attempt = e.detail(gid)["ledger"]["attempts"][0]
-    assert attempt["status"] == "regressed" and "unit" in attempt["title"]
-    e.set_goal(gid, next_iteration_at=None)
-    step(e, gid)
-    with e.h.ctx.session() as s:
-        assert "[regressed] Checks got worse: unit" in goal_prompt(s, s.get(tm.TeamRun, latest(e, gid).run_id))
-
-
-def test_drafting_runs_once_then_waits_for_confirmation() -> None:
-    e = Env()
-    g = e.goal(checks=[])
-    gid = g["id"]
-    step(e, gid)
-    it = latest(e, gid)
-    assert it.role == "draft"
-    with e.h.ctx.session() as s:
-        assert "goal_verifier_propose" in goal_prompt(s, s.get(tm.TeamRun, it.run_id))
-    finish(e, it.run_id)
-    step(e, gid)
-    step(e, gid)
-    assert [i.phase for i in iterations(e, gid)] == ["done"] and e.detail(gid)["wait"] == {"kind": "confirm"}
-    e.post(f"/goals/{gid}/checks", {"kind": "manual", "name": "ok"})
-    e.post(f"/goals/{gid}/confirm-verifier")
-    step(e, gid)
-    assert latest(e, gid).role == "work" and latest(e, gid).seq == 2
-
-
-def test_command_only_verifier_achieves_by_itself_and_paused_goals_do_not_iterate() -> None:
-    e = Env()
-    pid = e.project()
-    g = e.goal(checks=[cmd(pid)])
-    iterate(e, g["id"], ok())
-    d = e.detail(g["id"])
-    assert d["status"] == "achieved" and ("goal_achieved", "info") in e.inbox(e.alice)
-    looked = e.goal(checks=[cmd(pid), {"kind": "manual", "name": "demo looks right"}])  # 有人工检查：等人验收
-    iterate(e, looked["id"], ok())
-    assert e.detail(looked["id"])["status"] == "verified" and ("goal_verified", "action_required") in e.inbox(e.alice)
-    other = e.goal(checks=[cmd(pid)])
-    e.set_goal(other["id"], paused_at=iso(), pause_reason="budget")
-    step(e, other["id"])
-    assert iterations(e, other["id"]) == []
+    g = e.goal()
+    e.set_goal(g["id"], paused_at=iso(), pause_reason="budget")
+    step(e, g["id"])
+    assert iterations(e, g["id"]) == []
 
 
 def test_digest_and_budget_warning() -> None:
     e = Env()
-    pid = e.project()
-    g = e.goal(checks=[cmd(pid)], token_budget=1000)
+    g = e.goal(token_budget=1000)
     gid = g["id"]
-    iterate(e, gid, fail())
+    iterate(e, gid, not_met("bugs = 0", ok="tests pass"))
     with e.h.ctx.session() as s:
         e.engine.housekeeping(s)
     assert ("goal_digest", "info") not in e.inbox(e.alice)  # 还不到一天
@@ -357,7 +420,8 @@ def test_digest_and_budget_warning() -> None:
         e.engine.housekeeping(s)
     with e.h.ctx.session() as s:
         items = {r.type: r for r in s.query(tm.TeamInboxItem).filter_by(recipient_id=e.alice["id"]).all()}
-    assert items["goal_digest"].severity == "info" and "checks passing: 0/1" in items["goal_digest"].body
+    assert items["goal_digest"].severity == "info" and "Latest evaluation: 1/2 done conditions met" in \
+        items["goal_digest"].body
     assert items["goal_budget_warning"].severity == "attention"
     with e.h.ctx.session() as s:
         e.engine.housekeeping(s)
@@ -366,10 +430,15 @@ def test_digest_and_budget_warning() -> None:
         assert s.query(tm.TeamInboxItem).filter_by(recipient_id=e.alice["id"], type="goal_budget_warning").count() == 1
 
 
-#: 1.6.0 的委托单列（ORM 已删）
-LEGACY_CONTRACT = (("scope", "TEXT NOT NULL DEFAULT ''"), ("scope_project_ids_json", "JSON NOT NULL DEFAULT '[]'"),
-                   ("constraints", "TEXT NOT NULL DEFAULT ''"), ("protected_paths_json", "JSON NOT NULL DEFAULT '[]'"),
-                   ("ssh_hosts_json", "JSON"), ("contract_version", "INTEGER NOT NULL DEFAULT 1"))
+#: 1.6.0 的委托单列（ORM 已删；范围、约束还是目标的列）
+LEGACY_CONTRACT = (("scope_project_ids_json", "JSON NOT NULL DEFAULT '[]'"),
+                   ("protected_paths_json", "JSON NOT NULL DEFAULT '[]'"), ("ssh_hosts_json", "JSON"),
+                   ("contract_version", "INTEGER NOT NULL DEFAULT 1"))
+#: ADR-0036 之前的判据（ORM 已删）
+LEGACY_CHECKS = ("CREATE TABLE team_goal_checks (id VARCHAR(64), goal_id VARCHAR(64), space_id VARCHAR(64), "
+                 "kind VARCHAR(16), name VARCHAR(256), command TEXT, project_id VARCHAR(64), timeout_seconds INTEGER, "
+                 "position FLOAT, state VARCHAR(16), output TEXT, ref VARCHAR(256), metric_json JSON, "
+                 "protects_json JSON, created_at VARCHAR(40), updated_at VARCHAR(40))")
 
 
 def add_legacy_contract(conn: Any) -> None:
@@ -378,8 +447,27 @@ def add_legacy_contract(conn: Any) -> None:
     conn.execute(text("CREATE TABLE team_goal_contract_versions (id VARCHAR(64), goal_id VARCHAR(64))"))
 
 
-def test_startup_migrates_old_goals() -> None:
-    """1.6.0 的目标：状态改名、关键结果转人工检查、计划和汇报进账本、停止条件并进约束（再随委托单并进描述），再删旧列旧表。"""
+def add_legacy_checks(conn: Any) -> None:
+    for col in ("verifier_confirmed_at", "verified_at", "checks_requested_at"):
+        conn.execute(text(f"ALTER TABLE team_goals ADD COLUMN {col} VARCHAR(40)"))
+    conn.execute(text(LEGACY_CHECKS))
+    conn.execute(text("CREATE TABLE team_goal_check_results (id VARCHAR(64))"))
+    conn.execute(text("ALTER TABLE team_merge_requests ADD COLUMN decided_by VARCHAR(64)"))
+    conn.execute(text("ALTER TABLE team_goal_iterations ADD COLUMN regressed_json JSON"))
+
+
+def insert_goal(conn: Any, gid: str, status: str = "running", **cols: Any) -> None:
+    values = {"id": gid, "space_id": "s", "title": "T", "description": "", "scope": "", "constraints": "",
+              "done_when": "", "stop_if": "", "status": status, "owner_type": "employee", "owner_id": "e",
+              "proposer_id": "u", "created_by_type": "member", "created_by_id": "u", "stall_threshold": 3,
+              "revision": 1, "created_at": "t", "updated_at": "t", "pending_reasons_json": "[]", **cols}
+    conn.execute(text(f"INSERT INTO team_goals ({', '.join(values)}) VALUES ({', '.join(':' + k for k in values)})"),
+                 values)
+
+
+def test_startup_migrates_1_6_goals() -> None:
+    """1.6.0 的目标：状态改名（待验收的算已达成）、关键结果成为达成条件、stop_when 成为停止条件、计划和汇报进账本、
+    委托单上的不许改的文件并进约束；没有达成条件的在跑目标暂停等人补；再删旧列旧表。"""
     engine = create_engine("sqlite://", future=True)
     ControlStore(engine=engine)
     with engine.begin() as conn:
@@ -396,19 +484,16 @@ def test_startup_migrates_old_goals() -> None:
                           "space_id VARCHAR(64), name VARCHAR(256), comparator VARCHAR(8), target_value FLOAT, "
                           "current_value FLOAT, unit VARCHAR(32), position FLOAT)"))
         conn.execute(text("CREATE TABLE team_goal_kr_changes (id VARCHAR(64))"))
-        for gid, status, approval in (("g1", "planning", 1), ("g2", "active", 0), ("g3", "in_review", 1)):
-            conn.execute(text(
-                "INSERT INTO team_goals (id, space_id, title, description, status, owner_type, owner_id, proposer_id, "
-                "created_by_type, created_by_id, stall_threshold, scope, scope_project_ids_json, constraints, "
-                "protected_paths_json, contract_version, revision, created_at, updated_at, require_plan_confirm, "
-                "plan, plan_confirmed_at, plan_confirmed_by, submitted_at, stop_when, require_merge_approval, "
-                "pending_reasons_json) VALUES "
-                "(:id, 's', 'T', '', :st, 'employee', 'e', 'u', 'member', 'u', 3, '', '[]', 'keep API', '[]', 1, 1, "
-                "'t', 't', 1, :plan, 'c1', 'u', 's1', :stop, :ap, '[\"x\"]')"),
-                {"id": gid, "st": status, "ap": approval, "plan": "1. do it" if gid == "g1" else "",
-                 "stop": "the API changes" if gid == "g2" else ""})
+        conn.execute(text(LEGACY_CHECKS))
+        for gid, status in (("g1", "planning"), ("g2", "active"), ("g3", "in_review")):
+            insert_goal(conn, gid, status, scope="src/" if gid == "g2" else "", constraints="keep API",
+                        protected_paths_json='["infra/"]' if gid == "g2" else "[]", contract_version=1,
+                        require_plan_confirm=1, plan="1. do it" if gid == "g1" else "", plan_confirmed_at="c1",
+                        submitted_at="s1", stop_when="the API changes" if gid == "g2" else "", require_merge_approval=1)
         conn.execute(text("INSERT INTO team_goal_key_results VALUES ('k1', 'g2', 's', 'coverage', 'gte', 95, 96, "
                           "'%', 0), ('k2', 'g2', 's', 'bugs', 'lte', 0, 3, '', 1)"))
+        conn.execute(text("INSERT INTO team_goal_checks (id, goal_id, space_id, kind, name, command, position) "
+                          "VALUES ('c1', 'g3', 's', 'manual', 'demo signed off', '', 0)"))
         conn.execute(text("INSERT INTO team_goal_updates (id, goal_id, space_id, kind, author_type, author_id, "
                           "content, event, created_at, achievements, next_steps, abandoned) VALUES ('u1', 'g2', 's', "
                           "'report', 'employee', 'e', 'round 1', '', 't', 'wrote tests', 'more', 'mocks'), "
@@ -416,23 +501,27 @@ def test_startup_migrates_old_goals() -> None:
     ControlStore(engine=engine)
     cols = {c["name"] for c in inspect(engine).get_columns("team_goals")}
     assert not cols & {"require_plan_confirm", "plan", "stop_when", "require_merge_approval", "next_review_at",
-                       "constraints"}
-    assert not {"team_goal_key_results", "team_goal_kr_changes"} & set(inspect(engine).get_table_names())
+                       "protected_paths_json", "verified_at"}
+    assert {"scope", "constraints", "done_when", "stop_if"} <= cols
+    assert not {"team_goal_key_results", "team_goal_kr_changes", "team_goal_checks"} & \
+        set(inspect(engine).get_table_names())
     with engine.connect() as conn:
         goals = {r.id: r for r in conn.execute(text(
-            "SELECT id, status, verifier_confirmed_at, verified_at, description FROM team_goals"))}
-        assert [goals[i].status for i in ("g1", "g2", "g3")] == ["drafting", "running", "verified"]
-        assert (goals["g3"].verifier_confirmed_at, goals["g3"].verified_at) == ("c1", "s1")
-        assert goals["g1"].description == "Constraints: keep API"
-        assert goals["g2"].description == "Constraints: keep API\nStop and ask when: the API changes"
-        checks = conn.execute(text("SELECT name, kind, state FROM team_goal_checks WHERE goal_id = 'g2' "
-                                   "ORDER BY position")).all()
-        assert [tuple(c) for c in checks] == [("coverage >= 95%", "manual", "passed"), ("bugs <= 0", "manual", "pending")]
+            "SELECT id, status, achieved_at, scope, constraints, done_when, stop_if, pause_reason FROM team_goals"))}
+        assert [goals[i].status for i in ("g1", "g2", "g3")] == ["running", "running", "achieved"]
+        assert goals["g3"].achieved_at == "s1" and goals["g3"].done_when == "demo signed off"
+        g2 = goals["g2"]
+        assert (g2.scope, g2.constraints, g2.stop_if) == ("src/", "keep API\n不许改这些文件：infra/", "the API changes")
+        assert g2.done_when == "coverage ≥ 95%\nbugs ≤ 0" and g2.pause_reason is None
+        assert goals["g1"].pause_reason == "done_when_missing"  # 没有达成条件：等人补
         ledger = conn.execute(text("SELECT goal_id, kind, title, detail FROM team_goal_ledger ORDER BY goal_id")).all()
         assert [(r.goal_id, r.kind, r.title) for r in ledger] == [("g1", "milestone", "Plan"), ("g2", "attempt", "round 1")]
         assert "Done: wrote tests" in ledger[1].detail and "Dropped: mocks" in ledger[1].detail
         assert [r.kind for r in conn.execute(text("SELECT kind FROM team_goal_updates"))] == ["comment"]
     ControlStore(engine=engine)  # 可重入
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT done_when FROM team_goals WHERE id = 'g2'")).scalar() == \
+            "coverage ≥ 95%\nbugs ≤ 0"
 
 
 def test_startup_detaches_sub_goals() -> None:
@@ -440,17 +529,11 @@ def test_startup_detaches_sub_goals() -> None:
     engine = create_engine("sqlite://", future=True)
     ControlStore(engine=engine)
     with engine.begin() as conn:
-        add_legacy_contract(conn)
         conn.execute(text("ALTER TABLE team_goals ADD COLUMN parent_id VARCHAR(64)"))
         conn.execute(text("CREATE INDEX idx_team_goals_parent ON team_goals (parent_id)"))
         for gid, parent, budget in (("root", None, 1000), ("mid", "root", None), ("leaf", "mid", None),
                                     ("own", "root", 50), ("free", None, None)):
-            conn.execute(text(
-                "INSERT INTO team_goals (id, space_id, parent_id, title, description, status, owner_type, owner_id, "
-                "proposer_id, created_by_type, created_by_id, stall_threshold, scope, scope_project_ids_json, "
-                "constraints, protected_paths_json, contract_version, revision, created_at, updated_at, "
-                "pending_reasons_json, token_budget) VALUES (:id, 's', :p, 'T', '', 'running', 'employee', 'e', 'u', "
-                "'member', 'u', 3, '', '[]', '', '[]', 1, 1, 't', 't', '[]', :b)"), {"id": gid, "p": parent, "b": budget})
+            insert_goal(conn, gid, parent_id=parent, token_budget=budget, done_when="x")
     ControlStore(engine=engine)
     assert "parent_id" not in {c["name"] for c in inspect(engine).get_columns("team_goals")}
     with engine.connect() as conn:
@@ -459,55 +542,68 @@ def test_startup_detaches_sub_goals() -> None:
     ControlStore(engine=engine)  # 可重入
 
 
-def test_startup_folds_the_contract_into_the_goal() -> None:
-    """没有委托单了：范围、约束并进描述；不许改的文件并进第一条命令检查（没有的写进描述）；版本表删掉；
-    「委托单已修改」改成「目标已修改」；模板快照里的目标一并摊开。"""
+def test_startup_folds_checks_into_done_conditions() -> None:
+    """判据（ADR-0036 之前）：每条检查成为达成条件里的一行，检查读的文件并进约束；起草中的开始跑、待验收的算已达成；
+    等人批的合并请求改由评估审；模板快照里的目标一并摊开。"""
     engine = create_engine("sqlite://", future=True)
     ControlStore(engine=engine)
     with engine.begin() as conn:
-        add_legacy_contract(conn)
-        for gid, desc, scope, cons, paths in (("c1", "ship A", "auth only", "no deps", '["infra/", "ci.sh"]'),
-                                              ("c2", "", "", "", '["docs/"]'), ("c3", "plain", "", "", "[]")):
+        add_legacy_checks(conn)
+        conn.execute(text("INSERT INTO team_projects (id, space_id, title, description, icon, status, priority, "
+                          "created_by, created_at, updated_at) VALUES ('p1', 's', 'App', '', '', 'planned', 'none', "
+                          "'u', 't', 't')"))
+        insert_goal(conn, "a", description="ship A", constraints="no deps")
+        insert_goal(conn, "b", "verified", verified_at="v1")
+        insert_goal(conn, "c", "drafting")
+        for cid, gid, kind, name, command, pid, metric, protects, pos in (
+                ("k1", "a", "command", "unit", "pytest", "p1", None, '["tests/"]', 0),
+                ("k2", "a", "command", "cov", "make cov", "p1",
+                 '{"pattern": "cov (\\\\d+)", "comparator": "gte", "target": 90, "unit": "%"}', '["ci.sh"]', 1),
+                ("k3", "a", "manual", "demo looks right", "", None, None, "[]", 2),
+                ("k4", "b", "manual", "signed off", "", None, None, "[]", 0)):
             conn.execute(text(
-                "INSERT INTO team_goals (id, space_id, title, description, status, owner_type, owner_id, proposer_id, "
-                "created_by_type, created_by_id, stall_threshold, scope, constraints, protected_paths_json, revision, "
-                "created_at, updated_at, pending_reasons_json, token_budget) VALUES (:id, 's', 'T', :d, 'running', "
-                "'employee', 'e', 'u', 'member', 'u', 3, :sc, :co, :pp, 1, 't', 't', '[]', 10)"),
-                {"id": gid, "d": desc, "sc": scope, "co": cons, "pp": paths})
-        for cid, gid, kind, pos, protects in (("k0", "c1", "manual", 0, "[]"), ("k1", "c1", "command", 1, '["ci.sh"]'),
-                                              ("k2", "c1", "command", 2, "[]"), ("k3", "c2", "manual", 0, "[]")):
-            conn.execute(text(
-                "INSERT INTO team_goal_checks (id, goal_id, space_id, kind, name, command, timeout_seconds, position, "
-                "state, output, ref, protects_json, created_at, updated_at) VALUES (:id, :g, 's', :k, 'c', 'true', "
-                "600, :p, 'pending', '', '', :pr, 't', 't')"), {"id": cid, "g": gid, "k": kind, "p": pos, "pr": protects})
-        conn.execute(text("INSERT INTO team_goal_updates (id, goal_id, space_id, kind, author_type, author_id, content, "
-                          "event, created_at) VALUES ('u1', 'c1', 's', 'system', 'member', 'u', 'v2: scope, checks', "
-                          "'contract_updated', 't')"))
-        template = {"goals": [{"key": "g1", "title": "T", "description": "d", "auto_achieve": True,
+                "INSERT INTO team_goal_checks (id, goal_id, space_id, kind, name, command, project_id, metric_json, "
+                "protects_json, position) VALUES (:id, :g, 's', :k, :n, :c, :p, :m, :pr, :pos)"),
+                {"id": cid, "g": gid, "k": kind, "n": name, "c": command, "p": pid, "m": metric, "pr": protects,
+                 "pos": pos})
+        conn.execute(text(
+            "INSERT INTO team_merge_requests (id, space_id, goal_id, project_id, employee_id, connection_id, repo, "
+            "source_branch, target_branch, title, description, mr_url, state, error, reason, created_at, updated_at) "
+            "VALUES ('m1', 's', 'a', 'p1', 'e', 'c', 'acme/app', 'f', 'main', '', '', '', 'pending', '', '', 't', 't')"))
+        template = {"projects": [{"key": "p1", "title": "App"}],
+                    "goals": [{"key": "g1", "title": "T", "description": "d", "auto_achieve": True,
                                "contract": {"scope": "auth", "constraints": "", "protected_paths": ["infra/"],
                                             "token_budget": 500, "merge_policy": "approve"},
                                "checks": [{"kind": "manual", "name": "m"},
-                                          {"kind": "command", "name": "c", "protects": ["x"]}]}]}
+                                          {"kind": "command", "name": "c", "command": "true", "project_key": "p1",
+                                           "protects": ["x"]}]},
+                              {"key": "g2", "title": "U", "description": "", "token_budget": 9, "checks": []}]}
         conn.execute(text("INSERT INTO team_templates (id, name, description, source_space_id, published_by, status, "
                           "content_json, summary_json, install_count, created_at, updated_at) VALUES ('tpl1', 'n', '', "
                           "'s', 'u', 'published', :c, '{}', 0, 't', 't')"),
                      {"c": json.dumps(template)})
     ControlStore(engine=engine)
-    assert not {c for c, _ in LEGACY_CONTRACT} & {c["name"] for c in inspect(engine).get_columns("team_goals")}
-    assert "team_goal_contract_versions" not in inspect(engine).get_table_names()
+    assert not {"team_goal_checks", "team_goal_check_results"} & set(inspect(engine).get_table_names())
+    assert not {"verifier_confirmed_at", "verified_at", "checks_requested_at"} & \
+        {c["name"] for c in inspect(engine).get_columns("team_goals")}
+    assert "decided_by" not in {c["name"] for c in inspect(engine).get_columns("team_merge_requests")}
     with engine.connect() as conn:
-        desc = dict(conn.execute(text("SELECT id, description FROM team_goals")).all())
-        assert desc == {"c1": "ship A\n\nScope: auth only\n\nConstraints: no deps", "c2": "Protected files: docs/",
-                        "c3": "plain"}
-        protects = {r.id: json.loads(r.protects_json) for r in conn.execute(text(
-            "SELECT id, protects_json FROM team_goal_checks"))}
-        assert protects == {"k0": [], "k1": ["ci.sh", "infra/"], "k2": [], "k3": []}
-        assert tuple(conn.execute(text("SELECT event, content FROM team_goal_updates")).one()) == \
-            ("goal_changed", "scope, checks")
-        goal = json.loads(conn.execute(text("SELECT content_json FROM team_templates")).scalar())["goals"][0]
-        assert goal == {"key": "g1", "title": "T", "description": "d\n\nScope: auth", "token_budget": 500,
-                        "checks": [{"kind": "manual", "name": "m"},
-                                   {"kind": "command", "name": "c", "protects": ["x", "infra/"]}]}
+        goals = {r.id: r for r in conn.execute(text(
+            "SELECT id, status, achieved_at, constraints, done_when, pause_reason FROM team_goals"))}
+        assert goals["a"].done_when == ("unit：在项目「App」里运行 `pytest`，退出码为 0\n"
+                                        "cov：在项目「App」里运行 `make cov`，退出码为 0，且输出里 /cov (\\d+)/ 取到的数 ≥ 90%\n"
+                                        "demo looks right")
+        assert goals["a"].constraints == "no deps\n不许改这些文件：tests/, ci.sh"
+        assert (goals["b"].status, goals["b"].achieved_at, goals["b"].done_when) == ("achieved", "v1", "signed off")
+        assert (goals["c"].status, goals["c"].pause_reason) == ("running", "done_when_missing")
+        assert goals["a"].pause_reason is None
+        assert conn.execute(text("SELECT state FROM team_merge_requests")).scalar() == "verifying"
+        tpl = json.loads(conn.execute(text("SELECT content_json FROM team_templates")).scalar())["goals"]
+        assert tpl[0] == {"key": "g1", "title": "T", "description": "d", "token_budget": 500, "scope": "auth",
+                          "constraints": "不许改这些文件：infra/, x", "stop_if": "",
+                          "done_when": "m\nc：在项目「App」里运行 `true`，退出码为 0"}
+        assert tpl[1] == {"key": "g2", "title": "U", "description": "", "token_budget": 9, "scope": "",
+                          "constraints": "", "done_when": "", "stop_if": ""}
     ControlStore(engine=engine)  # 可重入
 
 
@@ -527,14 +623,12 @@ def test_cancel_or_delete_goal_cancels_its_queued_run() -> None:
 
 def test_deleting_the_space_removes_goal_tables() -> None:
     e = Env()
-    pid = e.project()
-    g = e.goal(checks=[cmd(pid)])
-    iterate(e, g["id"], fail())
+    g = e.goal()
+    iterate(e, g["id"], not_met())
     with e.h.ctx.session() as s:
-        for model in (tm.TeamGoalIteration, tm.TeamGoalCheckResult, tm.TeamGoalLedgerEntry):
+        for model in (tm.TeamGoalIteration, tm.TeamGoalLedgerEntry):
             assert s.query(model).filter_by(space_id=e.space).count() > 0, model
     assert e.req("DELETE", f"/spaces/{e.space}").status_code == 200
     with e.h.ctx.session() as s:
-        for model in (tm.TeamGoal, tm.TeamGoalCheck, tm.TeamGoalIteration, tm.TeamGoalCheckResult,
-                      tm.TeamGoalLedgerEntry, tm.TeamGoalUpdate):
+        for model in (tm.TeamGoal, tm.TeamGoalIteration, tm.TeamGoalLedgerEntry, tm.TeamGoalUpdate):
             assert s.query(model).filter_by(space_id=e.space).count() == 0, model

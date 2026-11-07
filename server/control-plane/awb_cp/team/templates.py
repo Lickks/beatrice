@@ -198,15 +198,10 @@ def build_snapshot(session: Session, space_id: str, body: dict[str, Any]) -> dic
         })
     for g in rows["goals"]:
         content["goals"].append({
-            "key": keys[("goals", g.id)], "title": g.title, "description": g.description,
+            "key": keys[("goals", g.id)], "title": g.title, "description": g.description, "scope": g.scope,
+            "constraints": g.constraints, "done_when": g.done_when, "stop_if": g.stop_if,
             "owner": owner_ref(g.owner_type, g.owner_id, "goals", g),
             "stall_threshold": int(g.stall_threshold), "token_budget": g.token_budget,
-            "checks": [{"kind": c.kind, "name": c.name, "command": c.command or "",
-                        "timeout_seconds": int(c.timeout_seconds or 600), "metric": c.metric_json,
-                        "protects": list(c.protects_json or []),
-                        "project_key": ref("projects", c.project_id, "goals", g, required=c.kind == "command")}
-                       for c in session.scalars(select(tm.TeamGoalCheck).where(tm.TeamGoalCheck.goal_id == g.id)
-                                                .order_by(tm.TeamGoalCheck.position))],
         })
     if missing:
         names = "; ".join(f"{m['kind']} {m['name']!r} (needed by {m['required_by']['kind']} "
@@ -330,8 +325,7 @@ def needs_of(content: dict[str, Any]) -> dict[str, list[str]]:
     for a in content.get("autopilots") or []:
         put(a["key"], [(a.get("assignee") or {}).get("key")])
     for g in content.get("goals") or []:
-        put(g["key"], [(g.get("owner") or {}).get("key"),
-                       *(c.get("project_key") for c in g.get("checks") or [] if c.get("kind") == "command")])
+        put(g["key"], [(g.get("owner") or {}).get("key")])
     return out
 
 
@@ -600,7 +594,7 @@ def undo(ctx: TeamContext, session: Session, rec: tm.TeamTemplateInstall, user_i
         bucket.append({**item, "reason": reason} if reason else item)
 
     for _k, g in rows("goals"):
-        if g.status != "drafting" or _count(session, tm.TeamIssue, tm.TeamIssue.goal_id == g.id) \
+        if g.pause_reason != "installed" or _count(session, tm.TeamIssue, tm.TeamIssue.goal_id == g.id) \
                 or _count(session, tm.TeamRun, tm.TeamRun.goal_id == g.id):
             note(kept, "goals", g, "started")
             continue
@@ -714,25 +708,20 @@ def _install_workflow(session: Session, space_id: str, user_id: str, w: dict[str
 
 def _install_goal(ctx: TeamContext, session: Session, space_id: str, user_id: str, g: dict[str, Any], title: str,
                   ids: dict[str, str]) -> tm.TeamGoal:
-    """目标骨架装成 drafting、提出人是安装人，不叫负责人起草：等安装人看过判据和额度后确认判据才开工。
+    """目标装成暂停（``installed``）、提出人是安装人：等安装人看过五段和额度、点恢复才开工。
     这里直接写表，照 goals.py 的口径发 ``goal.created`` 领域事件和 ``goal:created`` 实时事件。"""
     now = iso()
     goal = tm.TeamGoal(
-        id=new_id("tgoal"), space_id=space_id, title=title,
-        description=g["description"], status="drafting", owner_type=g["owner"]["type"],
-        owner_id=ids[g["owner"]["key"]], proposer_id=user_id, created_by_type=ACTOR_MEMBER, created_by_id=user_id,
-        stall_threshold=int(g.get("stall_threshold") or 3), created_at=now, updated_at=now,
-        token_budget=g["token_budget"], ladder_level=0, no_progress=0, best_passed=0, idle_level=0,
-        pending_reasons_json=[],
+        id=new_id("tgoal"), space_id=space_id, title=title, description=g["description"], scope=g.get("scope") or "",
+        constraints=g.get("constraints") or "", done_when=g.get("done_when") or "", stop_if=g.get("stop_if") or "",
+        status="running",
+        owner_type=g["owner"]["type"], owner_id=ids[g["owner"]["key"]], proposer_id=user_id,
+        created_by_type=ACTOR_MEMBER, created_by_id=user_id, stall_threshold=int(g.get("stall_threshold") or 3),
+        created_at=now, updated_at=now, token_budget=g["token_budget"], ladder_level=0, no_progress=0, best_passed=0,
+        idle_level=0, evaluation_streak=0, pending_reasons_json=[], paused_at=now, pause_reason="installed",
+        pause_detail_json={},
     )
     session.add(goal)
-    for pos, c in enumerate(g.get("checks") or []):
-        session.add(tm.TeamGoalCheck(
-            id=new_id("tgck"), goal_id=goal.id, space_id=space_id, kind=c["kind"], name=c["name"],
-            command=c.get("command") or "", project_id=ids.get(c.get("project_key") or ""),
-            timeout_seconds=int(c.get("timeout_seconds") or 600), position=float(pos), metric_json=c.get("metric"),
-            protects_json=[str(p) for p in c.get("protects") or []], state="pending", output="", ref="",
-            created_at=now, updated_at=now))
     session.flush()
     ctx.bus.emit(session, "goal.created", goal=goal, actor_type=ACTOR_MEMBER, actor_id=user_id)
     goals_svc = ctx.services.get("goals")
@@ -958,8 +947,8 @@ def _register_tools(ctx: TeamContext) -> None:
     @tool("template_install", "Install a template into this team space. Every item is created unless listed in "
           "skip (not installed) or use (mapped onto an existing skill / employee / squad / project here: its id). "
           "Created items get the suggested name unless names gives one. Created employees all use engine / model / "
-          "effort; env gives their environment variable values by employee key. Autopilots arrive paused, goals "
-          "drafting (they start once you confirm their verifier). Fails with template_dependency_skipped if a kept "
+          "effort; env gives their environment variable values by employee key. Autopilots and goals arrive paused "
+          "(resume a goal once you have read its sections and budget). Fails with template_dependency_skipped if a kept "
           "item needs a skipped one. Owner / admin only.",
           {"template_id": template_ref,
            "engine": _p("string", "Engine for created employees", enum=["claude", "codex"]),

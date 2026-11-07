@@ -52,15 +52,44 @@ _RETIRED_TEAM_COLUMNS = (
     ("team_goals", "consultant_id", None),
     # 不再有子目标：存量子目标变成独立目标（_detach_sub_goals）
     ("team_goals", "parent_id", None),
-    # 委托单并进目标（_fold_goal_contract）：范围、约束进描述，不许改的文件进检查，合并方式和自动达成按判据推出
+    # 委托单并进目标（_fold_goal_contract）：范围、约束留在目标的五段里，不许改的文件并进约束
     *(("team_goals", c, None) for c in (
-        "scope", "constraints", "scope_project_ids_json", "protected_paths_json", "ssh_hosts_json", "contract_version",
-        "merge_policy", "auto_achieve")),
+        "scope_project_ids_json", "protected_paths_json", "ssh_hosts_json", "contract_version", "merge_policy",
+        "auto_achieve")),
+    # 目标改由 AI 评估判达成（ADR-0036，_fold_goal_checks）：判据并进达成条件，没有确认判据、待验收这两步
+    *(("team_goals", c, None) for c in (
+        "verifier_confirmed_at", "verifier_confirmed_by", "verified_at", "checks_requested_at", "checks_purpose")),
+    ("team_goal_iterations", "regressed_json", None),
+    ("team_merge_requests", "decided_by", None),
     *(("team_goal_updates", c, None) for c in (
         "achievements", "next_steps", "risks", "decisions_json", "kr_changes_json", "abandoned")),
 )
-#: 已从 team_* ORM 删掉、启动时从旧库上删掉的整张表（实时事件改为只在内存里推送；关键结果并进判据；委托单没有版本了）
-_RETIRED_TEAM_TABLES = ("team_events", "team_goal_kr_changes", "team_goal_key_results", "team_goal_contract_versions")
+#: 已从 team_* ORM 删掉、启动时从旧库上删掉的整张表（实时事件改为只在内存里推送；关键结果、判据并进达成条件；
+#: 委托单没有版本了）
+_RETIRED_TEAM_TABLES = ("team_events", "team_goal_kr_changes", "team_goal_key_results", "team_goal_contract_versions",
+                        "team_goal_check_results", "team_goal_checks")
+_COMPARATOR_SIGN = {"gte": "≥", "lte": "≤", "eq": "="}
+
+
+def _number(value: Any) -> str:
+    return f"{float(value):g}"
+
+
+def _done_line(kind: str, name: str, command: str, project: str | None, metric: Any = None) -> str:
+    """一条旧判据 → 达成条件里的一行（启动迁移和模板快照迁移共用；alter SQL 同一口径）。"""
+    if kind != "command":
+        return name
+    where = f"在项目「{project}」里" if project else ""
+    line = f"{name}：{where}运行 `{command}`，退出码为 0"
+    metric = json.loads(metric) if isinstance(metric, (str, bytes)) else metric
+    if isinstance(metric, dict) and metric.get("pattern"):
+        line += (f"，且输出里 /{metric['pattern']}/ 取到的数 {_COMPARATOR_SIGN.get(metric.get('comparator'), '≥')} "
+                 f"{_number(metric.get('target') or 0)}{metric.get('unit') or ''}")
+    return line
+
+
+def _protected_line(paths: list[str]) -> str:
+    return "不许改这些文件：" + ", ".join(paths)
 
 
 def _json_list(value: Any) -> list[str]:
@@ -448,14 +477,20 @@ class ControlStore:
             retired_cols = {t: {c["name"] for c in inspector.get_columns(t)}
                             for t in {t for t, _c, _f in _RETIRED_TEAM_COLUMNS} if t in tables}
             goal_indexes = {i["name"] for i in inspector.get_indexes("team_goals")} if "team_goals" in tables else set()
+            check_cols = {c["name"] for c in inspector.get_columns("team_goal_checks")} \
+                if "team_goal_checks" in tables else set()
             if "require_plan_confirm" in retired_cols.get("team_goals", set()):
                 self._migrate_goal_redesign(session, tables, goal_indexes)
             if "parent_id" in retired_cols.get("team_goals", set()):
                 self._detach_sub_goals(session, goal_indexes)
-            if "scope" in retired_cols.get("team_goals", set()):
+            if "protected_paths_json" in retired_cols.get("team_goals", set()):
                 self._fold_goal_contract(session)
+            if "team_goal_checks" in tables:
+                self._fold_goal_checks(session, check_cols)
+            if "team_goals" in tables:
+                self._settle_goal_states(session, retired_cols.get("team_goals", set()))
             if "team_templates" in tables:
-                self._fold_template_goal_contracts(session)
+                self._fold_template_goals(session)
             for table_name, column_name, revision_field in _RETIRED_TEAM_COLUMNS:
                 if column_name in retired_cols.get(table_name, set()):
                     session.execute(text(f"ALTER TABLE {table_name} DROP COLUMN {column_name}"))
@@ -469,20 +504,21 @@ class ControlStore:
     def _migrate_goal_redesign(self, session: Any, tables: set[str], goal_indexes: set[str]) -> None:
         """目标重做（ADR-0032）的存量数据：在删旧列、旧表之前跑，只跑一次（看 ``require_plan_confirm`` 还在不在）。
 
-        状态改名；确认计划 → 确认判据；``stop_when`` 并进约束；每条关键结果转成一条人工检查
-        （已达标的标通过）；计划文本转成一条里程碑；进展汇报转成账本里的尝试记录。"""
+        状态改名（待验收的算已达成）；``stop_when`` 成为停止条件；每条关键结果转成达成条件里的一行；计划文本转成
+        一条里程碑；进展汇报转成账本里的尝试记录。"""
         now = iso_utc()
         session.execute(text(
-            "UPDATE team_goals SET status = CASE status WHEN 'planning' THEN 'drafting' WHEN 'active' THEN 'running' "
-            "WHEN 'in_review' THEN 'verified' ELSE status END, "
-            "verifier_confirmed_at = plan_confirmed_at, verifier_confirmed_by = plan_confirmed_by, "
-            "verified_at = submitted_at, next_iteration_at = NULL, ladder_level = 0, no_progress = 0, "
-            "best_passed = 0, idle_level = 0, pending_reasons_json = '[]'"))
-        for gid, space_id, plan, stop_when, constraints in session.execute(text(
-                "SELECT id, space_id, plan, stop_when, constraints FROM team_goals")).all():
+            "UPDATE team_goals SET achieved_at = COALESCE(achieved_at, submitted_at, updated_at) "
+            "WHERE status = 'in_review'"))
+        session.execute(text(
+            "UPDATE team_goals SET status = CASE status WHEN 'planning' THEN 'running' WHEN 'active' THEN 'running' "
+            "WHEN 'in_review' THEN 'achieved' ELSE status END, next_iteration_at = NULL, ladder_level = 0, "
+            "no_progress = 0, best_passed = 0, idle_level = 0, evaluation_streak = 0, pending_reasons_json = '[]'"))
+        for gid, space_id, plan, stop_when in session.execute(text(
+                "SELECT id, space_id, plan, stop_when FROM team_goals")).all():
             if (stop_when or "").strip():
-                merged = "\n".join(x for x in ((constraints or "").strip(), f"Stop and ask when: {stop_when.strip()}") if x)
-                session.execute(text("UPDATE team_goals SET constraints = :c WHERE id = :id"), {"c": merged, "id": gid})
+                session.execute(text("UPDATE team_goals SET stop_if = :c WHERE id = :id"),
+                                {"c": stop_when.strip(), "id": gid})
             if (plan or "").strip():
                 session.execute(text(
                     "INSERT INTO team_goal_ledger (id, goal_id, space_id, kind, title, detail, status, position, "
@@ -490,19 +526,12 @@ class ControlStore:
                     "(:id, :g, :s, 'milestone', 'Plan', :d, 'doing', 0, '[]', '', '', 'system', '', :t, :t)"),
                     {"id": new_id("tgl"), "g": gid, "s": space_id, "d": plan, "t": now})
         if "team_goal_key_results" in tables:
-            ops = {"gte": ">=", "lte": "<=", "eq": "="}
-            for kid, gid, space_id, name, comp, target, current, unit, pos in session.execute(text(
-                    "SELECT id, goal_id, space_id, name, comparator, target_value, current_value, unit, position "
-                    "FROM team_goal_key_results")).all():
-                met = (current <= target) if comp == "lte" else (abs(current - target) < 1e-9) if comp == "eq" \
-                    else (current >= target)
-                label = f"{name} {ops.get(comp, '>=')} {target:g}{unit or ''}"[:256]
-                session.execute(text(
-                    "INSERT INTO team_goal_checks (id, goal_id, space_id, kind, name, command, project_id, "
-                    "timeout_seconds, position, state, output, ref, protects_json, created_at, updated_at) VALUES "
-                    "(:id, :g, :s, 'manual', :n, '', NULL, 600, :p, :st, '', '', '[]', :t, :t)"),
-                    {"id": new_id("tgck"), "g": gid, "s": space_id, "n": label, "p": 1000 + float(pos or 0),
-                     "st": "passed" if met else "pending", "t": now})
+            lines: dict[str, list[str]] = {}
+            for gid, name, comp, target, unit in session.execute(text(
+                    "SELECT goal_id, name, comparator, target_value, unit FROM team_goal_key_results "
+                    "ORDER BY goal_id, position, id")).all():
+                lines.setdefault(gid, []).append(f"{name} {_COMPARATOR_SIGN.get(comp, '≥')} {_number(target)}{unit or ''}")
+            self._append_done_when(session, lines)
         for uid, gid, space_id, content, achievements, next_steps, abandoned, created in session.execute(text(
                 "SELECT id, goal_id, space_id, content, achievements, next_steps, abandoned, created_at "
                 "FROM team_goal_updates WHERE kind = 'report'")).all():
@@ -515,7 +544,6 @@ class ControlStore:
                 {"id": new_id("tgl"), "g": gid, "s": space_id, "title": (content or achievements or "Report")[:512],
                  "d": detail, "t": created or now})
         session.execute(text("DELETE FROM team_goal_updates WHERE kind = 'report'"))
-        session.execute(text("UPDATE team_goal_checks SET protects_json = '[]' WHERE protects_json IS NULL"))
         # SQLite 删不了带索引的列；MySQL 上这条索引也只剩 status 一列，一并删掉
         if "idx_team_goals_review" in goal_indexes:
             session.execute(text("DROP INDEX idx_team_goals_review" +
@@ -536,59 +564,95 @@ class ControlStore:
             session.execute(text("DROP INDEX idx_team_goals_parent" +
                                  (" ON team_goals" if self.engine.dialect.name == "mysql" else "")))
 
+    def _append_done_when(self, session: Any, lines: dict[str, list[str]]) -> None:
+        for gid, items in lines.items():
+            current = session.scalar(text("SELECT done_when FROM team_goals WHERE id = :id"), {"id": gid})
+            merged = "\n".join(x for x in ((current or "").strip(), *items) if x)
+            session.execute(text("UPDATE team_goals SET done_when = :d WHERE id = :id"), {"d": merged, "id": gid})
+
+    def _append_constraints(self, session: Any, lines: dict[str, list[str]]) -> None:
+        for gid, items in lines.items():
+            current = session.scalar(text("SELECT constraints FROM team_goals WHERE id = :id"), {"id": gid})
+            merged = "\n".join(x for x in ((current or "").strip(), *items) if x)
+            session.execute(text("UPDATE team_goals SET constraints = :c WHERE id = :id"), {"c": merged, "id": gid})
+
     def _fold_goal_contract(self, session: Any) -> None:
-        """委托单并进目标：范围、约束并进描述；目标上的不许改的文件并进第一条命令检查的 ``protects``（没有的写进描述）；
-        「委托单已修改」时间线改成「目标已修改」。删委托单各列之前跑。"""
-        first: dict[str, tuple[str, str]] = {}
-        for cid, gid, protects in session.execute(text(
-                "SELECT id, goal_id, protects_json FROM team_goal_checks WHERE kind = 'command' "
-                "ORDER BY position, id")).all():
-            first.setdefault(gid, (cid, protects))
-        for gid, description, scope, constraints, protected in session.execute(text(
-                "SELECT id, description, scope, constraints, protected_paths_json FROM team_goals")).all():
-            paths = _json_list(protected)
-            parts = [(description or "").strip(), *(f"{k}: {v.strip()}" for k, v in (
-                ("Scope", scope), ("Constraints", constraints)) if (v or "").strip())]
-            if paths and gid in first:
-                cid, protects = first[gid]
-                merged = list(dict.fromkeys([*_json_list(protects), *paths]))
-                session.execute(text("UPDATE team_goal_checks SET protects_json = :p WHERE id = :id"),
-                                {"p": json.dumps(merged), "id": cid})
-            elif paths:
-                parts.append("Protected files: " + ", ".join(paths))
-            merged_text = "\n\n".join(p for p in parts if p)
-            if merged_text != (description or ""):
-                session.execute(text("UPDATE team_goals SET description = :d WHERE id = :id"),
-                                {"d": merged_text, "id": gid})
+        """委托单并进目标：范围、约束本来就是目标的列；目标上的不许改的文件并进约束；「委托单已修改」时间线改成
+        「目标已修改」。删委托单各列之前跑（看 ``protected_paths_json`` 还在不在）。"""
+        lines = {gid: [_protected_line(paths)] for gid, raw in session.execute(text(
+            "SELECT id, protected_paths_json FROM team_goals")).all() if (paths := _json_list(raw))}
+        self._append_constraints(session, lines)
         for uid, content in session.execute(text(
                 "SELECT id, content FROM team_goal_updates WHERE event = 'contract_updated'")).all():
             session.execute(text("UPDATE team_goal_updates SET event = 'goal_changed', content = :c WHERE id = :id"),
                             {"c": (content or "").split(": ", 1)[-1], "id": uid})
 
-    def _fold_template_goal_contracts(self, session: Any) -> None:
-        """模板快照里目标的 ``contract`` 按 :meth:`_fold_goal_contract` 的口径摊开：额度提到目标上，范围、约束并进描述，
-        不许改的文件并进第一条命令检查。只改还带 ``contract`` 的模板，可重入。"""
+    def _fold_goal_checks(self, session: Any, cols: set[str]) -> None:
+        """判据并进达成条件（ADR-0036）：每条检查一行（命令检查写明在哪个项目里跑什么、要什么结果），检查读的文件并进
+        约束。删 ``team_goal_checks`` 之前跑，表一删就不会再跑。"""
+        extra = ", ".join(c if c in cols else f"NULL AS {c}" for c in ("metric_json", "protects_json"))
+        done: dict[str, list[str]] = {}
+        protects: dict[str, list[str]] = {}
+        for gid, kind, name, command, project, metric, paths in session.execute(text(
+                f"SELECT c.goal_id, c.kind, c.name, c.command, p.title, {extra} FROM team_goal_checks c "
+                "LEFT JOIN team_projects p ON p.id = c.project_id ORDER BY c.goal_id, c.position, c.id")).all():
+            done.setdefault(gid, []).append(_done_line(kind, name, command or "", project, metric))
+            protects.setdefault(gid, []).extend(_json_list(paths))
+        self._append_done_when(session, done)
+        self._append_constraints(session, {gid: [_protected_line(list(dict.fromkeys(p)))]
+                                           for gid, p in protects.items() if p})
+
+    def _settle_goal_states(self, session: Any, goal_cols: set[str]) -> None:
+        """只剩 running / achieved / cancelled：起草中的开始跑，待验收的算已达成；没有达成条件的在跑目标暂停等人补；
+        等人批的合并请求改由评估审，等人确认判据 / 验收 / 批合并的通知删掉。旧列还在时跑（迁移的同一个事务里删掉）。"""
+        if not goal_cols & {"verified_at", "require_plan_confirm"}:
+            return
+        if "verified_at" in goal_cols:
+            session.execute(text("UPDATE team_goals SET achieved_at = COALESCE(achieved_at, verified_at, updated_at) "
+                                 "WHERE status = 'verified'"))
+        session.execute(text("UPDATE team_goals SET status = CASE status WHEN 'drafting' THEN 'running' "
+                             "WHEN 'verified' THEN 'achieved' ELSE status END WHERE status IN ('drafting', 'verified')"))
+        session.execute(text(
+            "UPDATE team_goals SET paused_at = :t, pause_reason = 'done_when_missing', pause_detail_json = '{}' "
+            "WHERE status = 'running' AND paused_at IS NULL AND TRIM(COALESCE(done_when, '')) = ''"), {"t": iso_utc()})
+        session.execute(text("UPDATE team_merge_requests SET state = 'verifying' WHERE state = 'pending'"))
+        # 等人确认判据 / 验收 / 批合并的通知没有对应的动作了
+        session.execute(text("DELETE FROM team_inbox WHERE type IN ('goal_verifier_proposed', 'goal_verified', "
+                             "'merge_approval')"))
+
+    def _fold_template_goals(self, session: Any) -> None:
+        """模板快照里的目标按目标表的口径摊开：委托单的额度提到目标上、范围和约束成为目标的两段；判据并进达成条件，
+        检查读的文件和不许改的文件并进约束。只改还带 ``contract`` / ``checks`` 的模板，可重入。"""
         for tid, raw in session.execute(text(
-                "SELECT id, content_json FROM team_templates WHERE content_json LIKE '%\"contract\"%'")).all():
+                "SELECT id, content_json FROM team_templates WHERE content_json LIKE '%\"contract\"%' "
+                "OR content_json LIKE '%\"checks\"%'")).all():
             content = json.loads(raw) if isinstance(raw, (str, bytes)) else raw
             goals = content.get("goals") if isinstance(content, dict) else None
-            if not isinstance(goals, list) or not any(isinstance(g, dict) and "contract" in g for g in goals):
+            if not isinstance(goals, list) or not any(isinstance(g, dict) and ("contract" in g or "checks" in g)
+                                                      for g in goals):
                 continue
+            projects = {p.get("key"): p.get("title") for p in content.get("projects") or [] if isinstance(p, dict)}
             for g in goals:
-                if not isinstance(g, dict) or "contract" not in g:
+                if not isinstance(g, dict) or not ("contract" in g or "checks" in g):
                     continue
-                contract = g.pop("contract") or {}
+                contract = g.pop("contract", None) or {}
+                checks = g.pop("checks", None) or []
                 g.pop("auto_achieve", None)
-                g["token_budget"] = contract.get("token_budget")
-                parts = [str(g.get("description") or "").strip(), *(f"{k}: {str(v).strip()}" for k, v in (
-                    ("Scope", contract.get("scope")), ("Constraints", contract.get("constraints"))) if str(v or "").strip())]
+                if contract:
+                    g["token_budget"] = contract.get("token_budget")
                 paths = [str(p) for p in contract.get("protected_paths") or []]
-                check = next((c for c in g.get("checks") or [] if c.get("kind") == "command"), None)
-                if paths and check is not None:
-                    check["protects"] = list(dict.fromkeys([*(check.get("protects") or []), *paths]))
-                elif paths:
-                    parts.append("Protected files: " + ", ".join(paths))
-                g["description"] = "\n\n".join(p for p in parts if p)
+                paths += [str(p) for c in checks for p in c.get("protects") or []]
+                constraints = [str(x).strip() for x in (g.get("constraints"), contract.get("constraints")) if x]
+                if paths:
+                    constraints.append(_protected_line(list(dict.fromkeys(paths))))
+                done = [str(g.get("done_when") or "").strip()] + [
+                    _done_line(c.get("kind") or "manual", str(c.get("name") or ""), str(c.get("command") or ""),
+                               projects.get(c.get("project_key")), c.get("metric")) for c in checks]
+                g["scope"] = "\n".join(x for x in (str(g.get("scope") or "").strip(),
+                                                    str(contract.get("scope") or "").strip()) if x)
+                g["constraints"] = "\n".join(constraints)
+                g["done_when"] = "\n".join(x for x in done if x)
+                g.setdefault("stop_if", "")
             session.execute(text("UPDATE team_templates SET content_json = :c WHERE id = :id"),
                             {"c": json.dumps(content, ensure_ascii=False), "id": tid})
 

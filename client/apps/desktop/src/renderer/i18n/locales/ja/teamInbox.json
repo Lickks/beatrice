@@ -84,9 +84,6 @@
     "goal_decision": "目標に未決事項があります（既定案で進行中）",
     "handoff_stalled": "引き継ぎ後も進んでいません",
     "goal_paused": "目標が一時停止",
-    "merge_approval": "マージリクエストが承認待ち",
-    "goal_verifier_proposed": "目標の判定基準の確認待ち",
-    "goal_verified": "目標の判定基準をすべて満たしました（受け入れ待ち）",
     "goal_achieved": "目標を達成しました",
     "goal_digest": "目標の日次進捗",
     "goal_budget_warning": "目標の予算が尽きそうです",
@@ -204,8 +201,6 @@
   },
   "actions": {
     "reply": "返信",
-    "replyPlaceholder": "質問に答えると目標は自動で再開します",
-    "confirmVerifier": "判定基準を確認",
-    "achieve": "達成として受け入れ"
+    "replyPlaceholder": "質問に答えると目標は自動で再開します"
   }
 }

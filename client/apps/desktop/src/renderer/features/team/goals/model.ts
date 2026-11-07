@@ -1,5 +1,5 @@
 /**
- * 目标（第 32 项，ADR-0032）：接口形状、状态外观、纯函数（分组、判据进度、指标走势、按钮可见性、账本树、任务树）、列表钩子。
+ * 目标（第 32 项，ADR-0032、ADR-0036）：接口形状、状态外观、纯函数（分组、按钮可见性、五段门禁、账本树、任务树）、列表钩子。
  * 接口见 server/control-plane/awb_cp/team/goals.py。
  */
 import { useQuery } from '@tanstack/react-query';
@@ -10,39 +10,41 @@ import type { ActorType, StatusCategory } from '../issues/types';
 import { teamQueryClient } from '../query/client';
 import { goalListOptions } from '../query/pageQueries';
 
-export const GOAL_STATUSES = ['drafting', 'running', 'verified', 'achieved', 'cancelled'] as const;
+export const GOAL_STATUSES = ['running', 'achieved', 'cancelled'] as const;
 export type GoalStatus = (typeof GOAL_STATUSES)[number];
-export type Comparator = 'gte' | 'lte' | 'eq';
-export const COMPARATORS: Comparator[] = ['gte', 'lte', 'eq'];
-export const COMPARATOR_SIGN: Record<Comparator, string> = { gte: '≥', lte: '≤', eq: '=' };
 
 /**
- * 目标状态借任务状态圈和同语义的颜色（全界面一个状态一个颜色）：起草判据 = 待办灰空圈，推进中 = 进行中橙半圈，
- * 待验收 = 待检查绿 3/4 圈，已达成 = 已完成蓝勾，已取消 = 灰叉。
+ * 目标状态借任务状态圈和同语义的颜色（全界面一个状态一个颜色）：推进中 = 进行中橙半圈，已达成 = 已完成蓝勾，
+ * 已取消 = 灰叉。
  */
 export const GOAL_STATUS_LOOK: Record<GoalStatus, { category: StatusCategory; key: string; color: string }> = {
-  drafting: { category: 'unstarted', key: 'todo', color: '#6b7280' },
   running: { category: 'started', key: 'in_progress', color: '#f59e0b' },
-  verified: { category: 'started', key: 'in_review', color: '#22c55e' },
   achieved: { category: 'done', key: 'done', color: '#3b82f6' },
   cancelled: { category: 'closed', key: 'cancelled', color: '#6b7280' },
 };
 
-export type PauseReason = 'budget' | 'deadline' | 'protected_paths' | 'question' | 'escalated';
+export type PauseReason =
+  | 'budget'
+  | 'deadline'
+  | 'question'
+  | 'escalated'
+  | 'stop_condition'
+  | 'evaluation_capped'
+  | 'done_when_missing'
+  | 'installed';
 
 /** 暂停时服务端附的现场；字段按 pause_reason 分，其余为空 */
 export interface PauseDetail {
   used?: number;
   budget?: number;
   due_date?: string;
-  files?: string[];
-  issue_id?: string;
-  issue_identifier?: string;
   run_id?: string;
   question?: string;
-  asked_by_run?: string;
   employee_id?: string;
-  /** escalated：决策包 */
+  /** stop_condition：哪一条、碰到了什么 */
+  condition?: string;
+  detail?: string;
+  /** escalated：决策包；evaluation_capped：最近一次评估的结论 */
   summary?: string;
   tried?: string;
   options?: string[];
@@ -50,60 +52,26 @@ export interface PauseDetail {
   partial?: string;
 }
 
-export type CheckState = 'pending' | 'running' | 'passed' | 'failed' | 'error';
+/** 目标的五段：最终目标是标题 + 描述，另外四段是这四列（顺序即界面顺序）。 */
+export const GOAL_SECTIONS = ['scope', 'constraints', 'done_when', 'stop_if'] as const;
+export type GoalSection = (typeof GOAL_SECTIONS)[number];
 
-/** 判据的指标：从输出里正则捕获一个数，和目标值比。 */
-export interface GoalMetric {
-  pattern: string;
-  comparator: Comparator;
-  target: number;
-  unit: string;
+export type Verdict = 'met' | 'not_met' | 'stop';
+
+/** 一次独立评估的结论（goals.last_evaluation / 迭代上的 verdict）。 */
+export interface GoalVerdict {
+  verdict: Verdict;
+  items: { condition: string; met: boolean; evidence: string }[];
+  summary: string;
 }
 
-/** 一条命令检查的一次结果（详情里的 history）。 */
-export interface GoalCheckResult {
-  id: string;
-  check_id: string;
-  iteration_id: string | null;
-  merge_request_id: string | null;
-  purpose: string;
-  state: CheckState;
-  exit_code: number | null;
-  metric_value: number | null;
-  ref: string;
-  output: string;
-  created_at: string;
+export interface GoalEvaluation extends GoalVerdict {
+  iteration: number;
+  run_id: string | null;
+  at: string;
 }
 
-export interface GoalCheck {
-  id: string;
-  goal_id: string;
-  kind: 'command' | 'manual';
-  name: string;
-  command: string;
-  project_id: string | null;
-  project_name: string;
-  timeout_seconds: number;
-  metric: GoalMetric | null;
-  protects: string[];
-  state: CheckState;
-  exit_code: number | null;
-  output: string;
-  ref: string;
-  metric_value: number | null;
-  best_metric: number | null;
-  checked_at: string | null;
-  confirmed_by: string | null;
-  confirmed_by_name: string;
-  confirmed_at: string | null;
-  position: number;
-  created_at: string;
-  updated_at: string;
-  /** 详情接口才带：最近的结果（时间正序） */
-  history?: GoalCheckResult[];
-}
-
-export type MergeRequestState = 'pending' | 'verifying' | 'merging' | 'merged' | 'rejected' | 'failed' | 'open';
+export type MergeRequestState = 'verifying' | 'merging' | 'merged' | 'rejected' | 'failed' | 'open';
 
 export interface GoalMergeRequest {
   id: string;
@@ -123,9 +91,9 @@ export interface GoalMergeRequest {
   mr_url: string;
   state: MergeRequestState;
   error: string;
+  /** 审查没过时的理由 */
   reason: string;
-  decided_by: string | null;
-  decided_by_name: string;
+  review_run_id: string | null;
   decided_at: string | null;
   created_at: string;
   updated_at: string;
@@ -145,6 +113,10 @@ export interface TeamGoal {
   space_id: string;
   title: string;
   description: string;
+  scope: string;
+  constraints: string;
+  done_when: string;
+  stop_if: string;
   status: GoalStatus;
   owner_type: 'employee' | 'squad';
   owner_id: string;
@@ -154,11 +126,11 @@ export interface TeamGoal {
   due_date: string | null;
   /** 换路阶梯每级几轮：连续这么多轮无进展就升一级 */
   stall_threshold: number;
-  verifier_confirmed_at: string | null;
-  verified_at: string | null;
   ladder_level: number;
   no_progress: number;
   idle_level: number;
+  /** 连续几次评估没通过（到 3 暂停） */
+  evaluation_streak: number;
   next_iteration_at: string | null;
   pending_reasons: string[];
   iteration_count: number;
@@ -167,10 +139,10 @@ export interface TeamGoal {
   paused_at: string | null;
   pause_reason: PauseReason | null;
   pause_detail: PauseDetail | null;
-  checks_running: boolean;
+  achieved_at: string | null;
+  /** 最近一次评估满足了几条 / 共几条；没评估过 null */
+  evaluated: { met: number; total: number } | null;
   issue_count: number;
-  /** 命令检查通过数 / 人工检查通过数，各自带总数 */
-  verifier: { passed: number; total: number; manual_passed: number; manual_total: number };
   created_at: string;
   updated_at: string;
 }
@@ -236,8 +208,8 @@ export interface GoalLedger {
   decisions: LedgerEntry[];
 }
 
-export type IterationRole = 'work' | 'draft' | 'restart' | 'escalate';
-export type IterationPhase = 'running' | 'work' | 'verifying' | 'done' | 'abandoned';
+export type IterationRole = 'work' | 'restart' | 'escalate';
+export type IterationPhase = 'running' | 'work' | 'evaluating' | 'done' | 'abandoned';
 
 export interface GoalIteration {
   id: string;
@@ -246,10 +218,13 @@ export interface GoalIteration {
   run_id: string | null;
   reasons: string[];
   phase: IterationPhase;
+  /** 负责人交上来的完成审计；空 = 本轮没交 */
+  submission: string;
+  evaluation_run_id: string | null;
+  verdict: GoalVerdict | null;
   passed: number | null;
   total: number | null;
   progress: boolean | null;
-  regressed: string[];
   ladder_level: number;
   ledger_missing: boolean;
   tokens: number;
@@ -260,14 +235,12 @@ export interface GoalIteration {
 /** 详情里的「现在在干什么 / 等什么」，形状照 goal_engine.wait_state()。 */
 export type GoalWait =
   | { kind: 'paused'; reason: PauseReason }
-  | { kind: 'accept' }
-  | { kind: 'confirm' }
   | { kind: 'starting' }
   | { kind: 'backoff'; until: string; idle_level: number }
   | { kind: 'iterating'; iteration: number; role: IterationRole; run_id: string | null; run_status: string | null }
   | { kind: 'quota'; iteration: number; role: IterationRole; until: string }
   | { kind: 'work'; iteration: number; role: IterationRole; runs: number }
-  | { kind: 'verifying'; iteration: number; role: IterationRole };
+  | { kind: 'evaluating'; iteration: number; role: IterationRole; run_id: string | null };
 
 export interface GoalUsage {
   cost_usd?: number;
@@ -292,7 +265,8 @@ export interface GoalDetail extends TeamGoal {
   issues: GoalIssue[];
   updates: GoalUpdate[];
   usage: GoalUsage | null;
-  checks: GoalCheck[];
+  /** 最近一次评估；没评估过 null */
+  evaluation: GoalEvaluation | null;
   iterations: GoalIteration[];
   ledger: GoalLedger;
   wait: GoalWait | null;
@@ -302,7 +276,7 @@ export interface GoalDetail extends TeamGoal {
 export const usageTokens = (usage: GoalUsage | null | undefined): number =>
   usage ? (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0) + (usage.cache_read_tokens ?? 0) + (usage.cache_creation_tokens ?? 0) : 0;
 
-/** 按状态分组（起草判据 → 推进中 → 待验收 → 已达成 → 已取消），空组不出；组内暂停的排前面，其余按更新时间倒序。 */
+/** 按状态分组（推进中 → 已达成 → 已取消），空组不出；组内暂停的排前面，其余按更新时间倒序。 */
 export function groupGoals(goals: TeamGoal[]): { status: GoalStatus; goals: TeamGoal[] }[] {
   return GOAL_STATUSES.map((status) => ({
     status,
@@ -312,58 +286,23 @@ export function groupGoals(goals: TeamGoal[]): { status: GoalStatus; goals: Team
   })).filter((g) => g.goals.length > 0);
 }
 
-/** 判据通过数：命令检查通过 + 人工检查通过 / 两者总数。 */
-export function verifierProgress(goal: Pick<TeamGoal, 'verifier'>): { met: number; total: number } {
-  return {
-    met: goal.verifier.passed + goal.verifier.manual_passed,
-    total: goal.verifier.total + goal.verifier.manual_total,
-  };
-}
-
-/** 指标走势：默认分支上读到的指标值（时间正序）；合并门在 MR 分支上跑的、没读到数的跳过。 */
-export function metricSeries(check: Pick<GoalCheck, 'history'>): number[] {
-  return (check.history ?? [])
-    .filter((r) => r.purpose !== 'merge')
-    .map((r) => r.metric_value)
-    .filter((v): v is number => v !== null);
-}
-
 /** 服务端「目标已修改」那条时间线的内容是改了哪些字段：`<字段>, <字段>`（goals.py ``goal_changed``）。 */
 export const changedFields = (content: string): string[] => content.split(',').map((f) => f.trim()).filter(Boolean);
 
-/**
- * 走势小图的折线点（SVG `points`）和目标值那条虚线的 y：纵轴同时容下走势和目标值，上下留 2px。
- * 目标值落在图外（全平）时取中线。
- */
-export function sparkPoints(values: number[], target: number, width: number, height: number): { points: string; targetY: number } {
-  const all = [...values, target];
-  const lo = Math.min(...all);
-  const hi = Math.max(...all);
-  const pad = 2;
-  const y = (v: number) => (hi === lo ? height / 2 : pad + (1 - (v - lo) / (hi - lo)) * (height - pad * 2));
-  const step = values.length > 1 ? width / (values.length - 1) : 0;
-  const round = (n: number) => Math.round(n * 10) / 10;
-  const points = values.map((v, i) => `${round(i * step)},${round(y(v))}`).join(' ');
-  return { points, targetY: round(y(target)) };
-}
-
 export interface GoalActions {
-  confirmVerifier: boolean;
   achieve: boolean;
   reopen: boolean;
   cancel: boolean;
-  /** 改委托单、增删改检查、批 / 驳合并请求 */
+  /** 改五段、额度、截止日期、负责人 */
   manage: boolean;
-  /** 立即复核（目标已开工才有意义） */
-  runChecks: boolean;
   resume: boolean;
   /** 回答账本里的待定决策 */
   answer: boolean;
 }
 
 /**
- * 详情页头的操作按钮（和服务端权限同口径）：确认判据只给提出人；达成 / 退回 / 取消 / 继续 / 改委托单给提出人和团队空间
- * owner / admin；回答决策给任何团队空间成员。达成、取消之后什么都没有。
+ * 详情页头的操作按钮（和服务端权限同口径）：手动达成 / 重开 / 取消 / 继续 / 改目标给提出人和团队空间 owner / admin；
+ * 回答决策给任何团队空间成员。达成之后只能重开，取消之后什么都没有。
  */
 export function goalActions(
   goal: Pick<TeamGoal, 'status' | 'proposer_id' | 'paused'>,
@@ -372,80 +311,28 @@ export function goalActions(
 ): GoalActions {
   const proposer = !!meId && meId === goal.proposer_id;
   const manager = proposer || role === 'owner' || role === 'admin';
-  const open = goal.status !== 'achieved' && goal.status !== 'cancelled';
+  const running = goal.status === 'running';
   return {
-    confirmVerifier: proposer && goal.status === 'drafting',
-    achieve: manager && (goal.status === 'verified' || goal.status === 'running'),
-    reopen: manager && goal.status === 'verified',
-    cancel: manager && open,
-    manage: manager && open,
-    runChecks: manager && (goal.status === 'running' || goal.status === 'verified'),
-    resume: manager && open && goal.paused,
-    answer: !!meId && open,
+    achieve: manager && running,
+    reopen: manager && goal.status === 'achieved',
+    cancel: manager && running,
+    manage: manager && running,
+    resume: manager && running && goal.paused,
+    answer: !!meId && running,
   };
 }
 
-export interface CheckDraft {
-  kind: 'command' | 'manual';
-  name: string;
-  command: string;
-  projectId: string;
-  /** 秒；空 = 用服务端默认 */
-  timeout: string;
-  metricPattern: string;
-  metricComparator: Comparator;
-  metricTarget: string;
-  metricUnit: string;
-  protects: string[];
+/** 新建 / 修改目标时的五段：最终目标（标题）和达成条件必填。 */
+export interface GoalSectionsDraft {
+  title: string;
+  description: string;
+  scope: string;
+  constraints: string;
+  done_when: string;
+  stop_if: string;
 }
 
-export const emptyCheck = (kind: CheckDraft['kind'] = 'command'): CheckDraft => ({
-  kind, name: '', command: '', projectId: '', timeout: '',
-  metricPattern: '', metricComparator: 'gte', metricTarget: '', metricUnit: '', protects: [],
-});
-
-const blankCheck = (c: CheckDraft) =>
-  !c.name.trim() && !c.command.trim() && !c.projectId && !c.timeout.trim() &&
-  !c.metricPattern.trim() && !c.metricTarget.trim() && !c.metricUnit.trim() && c.protects.length === 0;
-const toNum = (s: string) => (s.trim() === '' ? NaN : Number(s));
-
-export function checkDraftValid(c: CheckDraft): boolean {
-  if (!c.name.trim()) return false;
-  const t = c.timeout.trim();
-  if (t !== '' && !(Number.isInteger(Number(t)) && Number(t) >= 1 && Number(t) <= 3600)) return false;
-  if (c.metricPattern.trim() !== '' && !Number.isFinite(toNum(c.metricTarget))) return false;
-  return c.kind === 'manual' || (!!c.command.trim() && !!c.projectId);
-}
-
-/**
- * 提交给服务端的检查（人工型不带命令 / 项目）。命令检查总是带上 `metric`（没写正则就是 null）和 `protects`，
- * 编辑已有检查时才能把指标、依赖文件清掉。
- */
-export function checkInputOf(c: CheckDraft) {
-  const timeout = c.timeout.trim();
-  if (c.kind !== 'command') return { kind: c.kind, name: c.name.trim() };
-  return {
-    kind: c.kind,
-    name: c.name.trim(),
-    command: c.command.trim(),
-    project_id: c.projectId,
-    ...(timeout ? { timeout_seconds: Number(timeout) } : {}),
-    metric: c.metricPattern.trim() === ''
-      ? null
-      : { pattern: c.metricPattern.trim(), comparator: c.metricComparator, target: Number(c.metricTarget), unit: c.metricUnit.trim() },
-    protects: c.protects,
-  };
-}
-
-/**
- * 新建时判据的前端门禁：写了一半的行不放行。空行不算；一条检查都不写也放行（目标从「起草判据」开始）。
- */
-export function verifierIssue(checks: CheckDraft[]): 'invalid' | null {
-  const filled = checks.filter((c) => !blankCheck(c));
-  return filled.every(checkDraftValid) ? null : 'invalid';
-}
-
-export const filledChecks = (checks: CheckDraft[]) => checks.filter((c) => !blankCheck(c));
+export const sectionsReady = (d: Pick<GoalSectionsDraft, 'title' | 'done_when'>) => !!d.title.trim() && !!d.done_when.trim();
 
 /** 额度上限：正整数 */
 export const validBudget = (s: string) => Number.isInteger(Number(s)) && Number(s) >= 1;
@@ -487,13 +374,6 @@ export function milestoneTree(entries: LedgerEntry[]): MilestoneNode[] {
     else roots.push(node);
   }
   return roots;
-}
-
-/** 「12.5 %」：值 + 单位（单位是 % 时不加空格）。 */
-export function fmtValue(value: number, unit: string): string {
-  const n = Number.isInteger(value) ? String(value) : String(Math.round(value * 100) / 100);
-  if (!unit) return n;
-  return unit === '%' ? `${n}%` : `${n} ${unit}`;
 }
 
 /** 团队空间的目标列表；`goal:*` / `goal_update:*` / `goal_ledger:*` / `goal_iteration:*` 事件由实时同步失效。 */

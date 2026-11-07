@@ -1,13 +1,18 @@
-// Team · 目标的边界（桌面）：D-1895 新建目标一屏放完、没有委托单；D-1896 过了截止日期的目标暂停横幅与「继续」；
-// D-1897 判据区确认人工检查；D-1898 收件箱里的暂停通知与行内「继续」；D-1899 在属性里改额度上限；
-// D-1901 时间线里「目标已修改」的字段名按中文显示。
+// Team · 目标的五段与 AI 评估（桌面，ADR-0036）：D-1895 新建目标的五段输入和必填校验；D-1896 过了截止日期的目标暂停横幅与「继续」；
+// D-1897 页头「标记达成」「重开」「取消目标」，没有「确认判据」；D-1898 收件箱里的暂停通知与行内「继续」；
+// D-1899 在属性里改额度上限；D-1901 时间线里「目标已修改」的字段名按中文显示；
+// D-2252（周档）独立评估判达成后，详情「最近一次评估」逐条列出结论和证据，目标列表写满足条数。
 // 团队空间、数字员工、目标经控制面对外接口准备，收尾先停运行，再删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 const cleanups = [];
 const ACTIVE_RUN = ['deferred', 'queued', 'dispatched', 'running', 'waiting', 'waiting_local_directory'];
+/** 负责人什么都不做：这些用例只看界面，不要它交审计、停下或建任务 */
+const HOLD = 'acc：验收用例的目标。每一轮什么都不做：不建任务、不改文件，不调 goal_submit / goal_stop / goal_question_ask / goal_escalate，直接结束运行。';
+/** 负责人自己做不到的达成条件：只有人留言才算 */
+const DONE_WHEN = '提出人在这个目标下留言 `acc-done`。';
 
 async function api(method, path, { token, body } = {}) {
   const res = await fetch(`${CP_URL}${path}`, {
@@ -53,9 +58,9 @@ function newGoal(token, spaceId, emp, body = {}) {
     token,
     body: {
       title: accName('goal'),
-      description: 'acc：验收用例，什么都不用做。',
+      description: HOLD,
+      done_when: DONE_WHEN,
       token_budget: 1_000_000,
-      checks: [{ kind: 'manual', name: accName('签核') }],
       owner_type: 'employee',
       owner_id: emp.id,
       ...body,
@@ -115,7 +120,7 @@ async function overdueGoalPaused(token, spaceId, emp) {
   assert.fail('2 分半内平台没有把过了截止日期的目标暂停');
 }
 
-test(acc.case('D-1895', '新建目标一屏放完：额度预填好、判据直接露出、没有委托单那几栏；建好后是起草判据，详情没有委托单卡片'), async () => {
+test(acc.case('D-1895', '新建目标是五段输入：额度预填、没有判据；最终目标、达成条件、负责人、额度缺一样「创建」就不能点；建好直接推进中'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const title = accName('goal');
@@ -123,31 +128,48 @@ test(acc.case('D-1895', '新建目标一屏放完：额度预填好、判据直�
   await go(page, `#/team/${space.id}/goals`);
   await press(page.getByRole('button', { name: '新建目标', exact: true }).first());
   const dialog = page.getByRole('dialog', { name: '新建目标' });
-  await dialog.getByLabel('标题', { exact: true }).fill(title);
-  await press(dialog.getByRole('button', { name: '负责人', exact: true }));
-  await press(page.getByRole('listbox', { name: '负责人' }).getByRole('option', { name: emp.name }));
-  const budget = dialog.getByLabel('额度上限（tokens）', { exact: true });
-  assert.equal(await budget.inputValue(), '1000000', '额度上限没有预填 1000000');
-  await seen(dialog.getByRole('button', { name: '添加检查' }), '判据没有直接露出来');
-  await seen(dialog.getByText('不填就由负责人起草，你确认后开工。'), '判据区没写不填会怎样');
-  for (const gone of ['其余几栏（可不填）', '合并方式', '限定可连的 SSH 主机', '范围', '约束', '不许改的文件']) {
+  for (const label of ['最终目标', '改动范围', '约束', '达成条件', '停止条件']) {
+    await seen(dialog.getByText(label, { exact: true }).first(), `新建目标没有「${label}」这一段`);
+  }
+  for (const label of ['标题', '描述', '改动范围', '约束', '达成条件', '停止条件']) {
+    await seen(dialog.getByLabel(label, { exact: true }), `新建目标没有「${label}」输入框`);
+  }
+  for (const gone of ['添加检查', '判据', '其余几栏（可不填）', '合并方式', '限定可连的 SSH 主机', '不许改的文件']) {
     assert.equal(await dialog.getByText(gone, { exact: true }).count(), 0, `新建目标还有「${gone}」`);
   }
+  const budget = dialog.getByLabel('额度上限（tokens）', { exact: true });
+  assert.equal(await budget.inputValue(), '1000000', '额度上限没有预填 1000000');
   const create = dialog.getByRole('button', { name: '创建', exact: true });
+  const doneWhen = dialog.getByLabel('达成条件', { exact: true });
+
+  await dialog.getByLabel('标题', { exact: true }).fill(title);
+  await doneWhen.fill(DONE_WHEN);
+  assert.equal(await create.isDisabled(), true, '没选负责人时「创建」不是禁用');
+  await press(dialog.getByRole('button', { name: '负责人', exact: true }));
+  await press(page.getByRole('listbox', { name: '负责人' }).getByRole('option', { name: emp.name }));
+  assert.equal(await create.isDisabled(), false, '最终目标、达成条件、负责人、额度都齐了「创建」还是禁用');
+  await doneWhen.fill('   ');
+  assert.equal(await create.isDisabled(), true, '达成条件只有空白时「创建」不是禁用');
+  await doneWhen.fill(DONE_WHEN);
+  await dialog.getByLabel('标题', { exact: true }).fill('');
+  assert.equal(await create.isDisabled(), true, '没写最终目标时「创建」不是禁用');
+  await dialog.getByLabel('标题', { exact: true }).fill(title);
   await budget.fill('');
   assert.equal(await create.isDisabled(), true, '额度清空后「创建」不是禁用');
   await budget.fill('1000000');
+  await dialog.getByLabel('描述', { exact: true }).fill(HOLD);
+  await dialog.getByLabel('停止条件', { exact: true }).fill('acc 要改数据库结构');
   await press(create);
   const goalId = (await until(async () => /\/goals\/([^/?]+)$/.exec(await hash()), '建好后没有进入目标详情'))[1];
   await quiet(me.token, space.id);
 
-  await seen(page.getByText('起草判据').first(), '新目标不是「起草判据」');
-  assert.equal(await page.getByTestId('goal-contract').count(), 0, '详情还有委托单卡片');
+  await seen(page.getByText('推进中').first(), '新目标不是「推进中」');
+  assert.equal(await page.getByRole('button', { name: '确认判据', exact: true }).count(), 0, '详情还有「确认判据」');
   await seen(page.getByRole('button', { name: '修改额度上限', exact: true }), '属性里没有可改的额度上限');
   const saved = await teamGoal(me.token, goalId);
-  assert.equal(saved.owner_id, emp.id);
-  assert.equal(saved.token_budget, 1_000_000);
-  assert.equal(saved.contract_version, undefined, '接口还带着委托单版本号');
+  assert.deepEqual([saved.status, saved.owner_id, saved.token_budget, saved.done_when, saved.stop_if, saved.scope],
+    ['running', emp.id, 1_000_000, DONE_WHEN, 'acc 要改数据库结构', '']);
+  assert.equal(saved.checks, undefined, '接口还带着判据');
 });
 
 test(acc.case('D-1896', '过了截止日期被暂停的目标：详情顶部警示写截止日期，点「继续」前先改到下周，点完警示消失'), { timeout: 300_000 }, async () => {
@@ -166,24 +188,32 @@ test(acc.case('D-1896', '过了截止日期被暂停的目标：详情顶部警�
   await quiet(me.token, space.id);
 });
 
-test(acc.case('D-1897', '判据区：人工检查「等你确认」，点「确认」后变「通过」、判据进度变 1/1'), async () => {
+test(acc.case('D-1897', '推进中的目标页头有「标记达成」「取消目标」、没有「确认判据」；标记达成后变「已达成」、出现「重开」；带一句说明重开 → 回到推进中，说明进了时间线'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
-  const goal = await newGoal(me.token, space.id, emp, { checks: [{ kind: 'manual', name: 'acc-签核' }] });
+  const goal = await newGoal(me.token, space.id, emp);
   await quiet(me.token, space.id);
+  const note = 'acc 还差一个页面没迁';
 
   await go(page, `#/team/${space.id}/goals/${goal.id}`);
-  const section = page.getByRole('region', { name: '判据', exact: true });
-  const row = section.locator('li[data-check-id]');
-  await seen(row.getByText('acc-签核'), '判据里没有这条人工检查');
-  await seen(row.getByText('等你确认'), '人工检查没写「等你确认」');
-  await seen(section.getByText('已通过 0 / 1', { exact: true }), '判据进度不是 0/1');
-  await press(row.getByRole('button', { name: '确认', exact: true }));
-  await until(async () => (await row.getAttribute('data-check-state')) === 'passed', '点「确认」后这一条没有变成通过');
-  await seen(row.getByText('通过', { exact: true }), '这一条没写「通过」');
-  await seen(row.getByText(/已确认/), '这一条没写谁确认的');
-  await seen(section.getByText('已通过 1 / 1', { exact: true }), '判据进度不是 1/1');
-  assert.equal((await teamGoal(me.token, goal.id)).verifier.manual_passed, 1);
+  const achieve = page.getByRole('button', { name: '标记达成', exact: true });
+  const reopen = page.getByRole('button', { name: '重开', exact: true });
+  await seen(achieve, '推进中的目标没有「标记达成」');
+  await seen(page.getByRole('button', { name: '取消目标', exact: true }), '推进中的目标没有「取消目标」');
+  assert.equal(await page.getByRole('button', { name: '确认判据', exact: true }).count(), 0, '页头还有「确认判据」');
+  assert.equal(await reopen.count(), 0, '推进中的目标就有「重开」');
+
+  await press(achieve);
+  await until(async () => (await teamGoal(me.token, goal.id)).status === 'achieved', '点「标记达成」后服务端不是已达成');
+  await seen(page.getByText('已达成').first(), '标记达成后状态没写「已达成」');
+  await achieve.waitFor({ state: 'detached' });
+  await press(reopen.first());
+  await page.getByLabel('还差什么（可选）', { exact: true }).fill(note);
+  await press(page.getByRole('dialog').getByRole('button', { name: '重开', exact: true }));
+  await until(async () => (await teamGoal(me.token, goal.id)).status === 'running', '重开后服务端不是推进中');
+  await quiet(me.token, space.id);
+  await seen(page.getByText('推进中').first(), '重开后状态没写「推进中」');
+  await seen(page.locator('[data-update-kind="comment"]').getByText(note), '重开时写的说明没进时间线');
 });
 
 test(acc.case('D-1898', '收件箱里目标暂停的通知：第二行写原因，点开有「继续」，点后目标不再暂停'), { timeout: 300_000 }, async () => {
@@ -223,18 +253,57 @@ test(acc.case('D-1899', '在属性里改额度上限：服务端额度变了，�
   assert.doesNotMatch(text, /token_budget/, `时间线露出了字段 key: ${text}`);
 });
 
-test(acc.case('D-1901', '加一条检查后时间线写「目标已修改 · 判据」，不露出字段 key'), async () => {
+test(acc.case('D-1901', '经接口改达成条件和改动范围后，时间线写「目标已修改 · 达成条件、改动范围」，不露出字段 key'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const goal = await newGoal(me.token, space.id, emp);
   await quiet(me.token, space.id);
-  await api('POST', `/team/v1/goals/${goal.id}/checks`, { token: me.token, body: { kind: 'manual', name: accName('签核') } });
+  await api('PATCH', `/team/v1/goals/${goal.id}`, { token: me.token, body: { done_when: `${DONE_WHEN}\n第二条`, scope: 'acc 只改 web/**' } });
   await quiet(me.token, space.id);
 
   await go(page, `#/team/${space.id}/goals/${goal.id}`);
   const row = page.locator('[data-update-kind="system"]').filter({ hasText: '目标已修改' }).first();
   await seen(row, '时间线没有「目标已修改」');
   const text = await row.innerText();
-  assert.match(text, /目标已修改 · 判据/, `时间线这条不是「目标已修改 · 判据」: ${text}`);
-  assert.doesNotMatch(text, /checks/, `时间线露出了字段 key: ${text}`);
+  assert.match(text, /目标已修改 · 达成条件、改动范围/, `时间线这条不是「目标已修改 · 达成条件、改动范围」: ${text}`);
+  assert.doesNotMatch(text, /done_when|scope/, `时间线露出了字段 key: ${text}`);
+});
+
+const weekly = { skip: !WEEKLY && '每周档', timeout: 2_400_000 };
+
+test(acc.case('D-2252', '（周档）负责人交审计、独立评估判达成后：详情是已达成，「最近一次评估」写「达成」、总结和逐条条件证据，页头和目标列表写满足条数'), weekly, async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+  const goal = await newGoal(me.token, space.id, emp, {
+    description: 'acc：验收用例。第一轮里在 shell 里运行 `expr 6 \\* 7`，看到输出 42 后用 goal_submit 交审计（写上命令和输出），然后结束运行。别的什么都不做，不建任务。',
+    done_when: '在 shell 里运行 `expr 6 \\* 7` 输出 `42`。',
+  });
+  let done;
+  const deadline = Date.now() + 1_800_000;
+  while (Date.now() < deadline) {
+    done = await teamGoal(me.token, goal.id);
+    if (done.status !== 'running' || done.paused) break;
+    await page.waitForTimeout(10_000);
+  }
+  assert.equal(done.status, 'achieved', `30 分钟内评估没判达成: ${done.status} ${done.pause_reason ?? ''}`);
+  const ev = done.evaluation;
+  assert.equal(ev.verdict, 'met');
+  assert.ok(ev.items.length > 0 && ev.items.every((i) => i.met), `评估没有逐条满足: ${JSON.stringify(ev).slice(0, 400)}`);
+  const n = ev.items.length;
+
+  await go(page, `#/team/${space.id}/goals/${goal.id}`);
+  await seen(page.getByText('已达成').first(), '详情状态不是「已达成」');
+  await seen(page.getByText(`满足 ${n} / ${n} 条`).first(), '页头没写满足条数');
+  const card = page.getByTestId('goal-evaluation');
+  await seen(card.locator('[data-verdict="met"]').getByText('达成', { exact: true }), '「最近一次评估」结论不是「达成」');
+  if (ev.summary) await seen(card.getByText(ev.summary, { exact: true }), '「最近一次评估」没写总结');
+  const items = card.getByRole('list', { name: '逐条结论', exact: true }).locator('li');
+  assert.equal(await items.count(), n, '逐条结论的条数和评估交的不一样');
+  assert.equal(await card.locator('li[data-met="false"]').count(), 0, '逐条结论里有一条写着没满足');
+  await seen(items.first().getByText(ev.items[0].condition, { exact: true }), '逐条结论没写条件原文');
+  await seen(items.first().getByText(ev.items[0].evidence, { exact: true }), '逐条结论没写证据');
+
+  await go(page, `#/team/${space.id}/goals`);
+  const row = page.getByRole('region', { name: '已达成', exact: true }).locator(`[data-goal-id="${goal.id}"]`);
+  await seen(row.locator(`[title="满足 ${n} / ${n} 条"]`).getByText(`${n}/${n}`).first(), '目标列表这一行没写满足条数');
 });

@@ -8,9 +8,7 @@
     "emptyDescription": "목표는 달성하려는 결과입니다. 목표에 딸린 작업과 진행 상황이 여기에 표시됩니다."
   },
   "status": {
-    "drafting": "판정 기준 작성 중",
     "running": "진행 중",
-    "verified": "검수 대기",
     "achieved": "달성됨",
     "cancelled": "취소됨"
   },
@@ -30,21 +28,15 @@
   },
   "create": {
     "title": "새 목표",
-    "titlePlaceholder": "예: 모듈 A 검증 승인",
-    "resultLabel": "달성할 결과",
-    "addCheck": "검사 추가",
-    "removeCheck": "검사 삭제",
     "budgetHint": "다 쓰면 일시 중지됩니다.",
-    "checksEmpty": "비워 두면 담당자가 판정 기준을 작성하고, 확인하면 작업을 시작합니다.",
-    "achieveHint": "판정 기준이 모두 명령 검사이면 전부 통과하는 즉시 자동으로 달성됩니다. 직접 확인하려면 수동 검사를 추가하세요."
+    "achieveHint": "만들면 바로 시작합니다. 담당자가 작업으로 나눠 진행하고, 끝나면 독립 AI 평가가 달성 조건을 하나씩 확인해 모두 충족해야 달성으로 봅니다."
   },
   "action": {
     "cancel": "취소",
     "create": "만들기",
-    "confirmVerifier": "판정 기준 확인",
-    "reopen": "되돌리기",
+    "reopen": "다시 열기",
     "reopenNote": "아직 부족한 점 (선택)",
-    "achieve": "달성 확인",
+    "achieve": "달성으로 표시",
     "cancelGoal": "목표 취소",
     "cancelTitle": "\"{{name}}\"을(를) 취소할까요?",
     "cancelHint": "담당자가 더 이상 추진하지 않습니다. 기존 작업은 그대로 남습니다."
@@ -76,8 +68,8 @@
     "commented": "댓글"
   },
   "event": {
-    "achieved": "달성 확인됨",
-    "reopened": "되돌려짐",
+    "achieved": "달성",
+    "reopened": "다시 열림",
     "cancelled": "취소됨",
     "paused": "목표 일시 중지",
     "resumed": "목표 재개",
@@ -96,63 +88,30 @@
     "ladder": "방향을 바꿨습니다",
     "decision_answered": "결정에 답변했습니다",
     "merge_gate_failed": "병합 게이트를 통과하지 못했습니다",
-    "goal_changed": "목표 수정됨"
+    "goal_changed": "목표 수정됨",
+    "submitted": "담당자가 끝났다고 보고 점검 결과를 제출했습니다",
+    "evaluation_failed": "평가 미통과",
+    "merge_review_failed": "병합 심사 미통과"
   },
   "project": {
     "title": "목표"
   },
   "error": {
-    "verifierRequired": "판정 기준이 없습니다. 먼저 검사를 추가하세요."
-  },
-  "check": {
-    "row": "검사",
-    "kind": "유형",
-    "kindCommand": "명령 실행",
-    "kindManual": "수동 확인",
-    "name": "검사 이름",
-    "namePlaceholder": "예: 인증 모듈 단위 테스트 모두 통과",
-    "project": "실행할 프로젝트",
-    "projectPlaceholder": "프로젝트 선택",
-    "timeout": "제한 시간(초)",
-    "timeoutPlaceholder": "제한 시간(초, 기본값)",
-    "command": "명령",
-    "state": {
-      "pending": "미검사",
-      "running": "검사 중",
-      "passed": "통과",
-      "failed": "실패",
-      "error": "오류",
-      "waiting": "확인 대기"
-    },
-    "output": "출력",
-    "confirm": "확인",
-    "undo": "확인 취소",
-    "confirmedBy": "{{name}} 님이 확인함",
-    "edit": "검사 편집",
-    "delete": "검사 삭제",
-    "deleteTitle": "검사 \"{{name}}\"을(를) 삭제할까요?",
-    "editTitle": "검사 편집",
-    "addTitle": "검사 추가",
-    "save": "저장",
-    "runNow": "지금 재검사",
-    "running": "검사 중…",
-    "metricPattern": "정규식(출력에서 숫자 하나 추출)",
-    "metricComparator": "비교 연산자",
-    "metricTarget": "목표 값",
-    "metricUnit": "단위",
-    "incomplete": "아직 채우지 않은 판정 기준이 있습니다."
+    "doneWhenRequired": "달성 조건은 필수입니다. 어디까지 하면 달성인지 적어 주세요."
   },
   "pause": {
     "reason": {
       "budget": "토큰 한도를 다 써서 목표가 일시 중지되었습니다",
       "deadline": "마감일이 지나 목표가 일시 중지되었습니다",
-      "protected_paths": "수정 금지 파일이 변경되어 목표가 일시 중지되었습니다",
       "question": "AI 직원이 질문이 있어 목표가 일시 중지되었습니다",
-      "escalated": "AI 직원이 여러 방법을 시도했지만 진전이 없어 결정이 필요합니다"
+      "escalated": "AI 직원이 여러 방법을 시도했지만 진전이 없어 결정이 필요합니다",
+      "stop_condition": "중지 조건에 걸려 목표를 멈췄습니다",
+      "evaluation_capped": "평가가 3번 연속 통과하지 못해 목표를 일시 중지했습니다",
+      "done_when_missing": "달성 조건이 없어 목표를 일시 중지했습니다",
+      "installed": "템플릿에서 설치했습니다. 확인한 뒤 시작합니다"
     },
     "budgetDetail": "한도 {{limit}} 토큰 중 {{used}} 사용.",
     "deadlineDetail": "마감일 {{date}}이(가) 지났습니다.",
-    "protectedDetail": "작업 {{issue}}이(가) 다음 파일을 변경했습니다:",
     "resume": "계속",
     "resumeNote": "AI 직원에게 전할 말 (선택)",
     "reply": "답장",
@@ -161,22 +120,21 @@
     "tried": "시도한 것",
     "options": "진행 방법",
     "recommendation": "권장안",
-    "partial": "지금 전달할 수 있는 것"
+    "partial": "지금 전달할 수 있는 것",
+    "condition": "중지 조건",
+    "cappedDetail": "최근 평가: {{summary}}",
+    "installedDetail": "목표 약정과 한도를 확인한 뒤 「계속」을 눌러 시작하세요.",
+    "doneWhenMissingDetail": "「목표 약정」에 달성 조건을 추가한 뒤 「계속」을 누르세요."
   },
   "merge": {
     "title": "병합 요청",
-    "approve": "병합 승인",
-    "reject": "반려",
-    "rejectReason": "반려 사유",
-    "confirmReject": "반려 확정",
     "openGitlab": "GitLab에서 열기",
-    "rejectedReason": "반려: {{reason}}",
+    "rejectedReason": "심사 미통과: {{reason}}",
     "state": {
-      "pending": "승인 대기",
-      "verifying": "병합 게이트 확인 중",
+      "verifying": "평가 심사 중",
       "merging": "병합 중",
       "merged": "병합됨",
-      "rejected": "반려됨",
+      "rejected": "심사 미통과",
       "failed": "병합 실패",
       "open": "제출됨 (미병합)"
     }
@@ -188,23 +146,12 @@
   },
   "wait": {
     "paused": "일시 중지됨",
-    "accept": "검수 대기 중",
-    "confirm": "판정 기준 확인 대기 중",
     "starting": "곧 다음 회차 시작",
     "backoff": "지금은 할 일이 없습니다. {{time}}에 다시 확인",
     "iterating": "{{n}}회차 진행 중",
     "quota": "할당량을 다 써서 {{time}} 이후 계속",
     "work": "{{n}}회차: {{runs}}개 실행 완료 대기",
-    "verifying": "{{n}}회차: 플랫폼이 판정 기준을 실행 중"
-  },
-  "verifier": {
-    "title": "판정 기준",
-    "progress": "{{met}} / {{total}} 통과",
-    "metric": "지표",
-    "target": "목표 {{value}}",
-    "protects": "이 파일은 수정 금지",
-    "empty": "아직 판정 기준이 없습니다. 담당자가 먼저 작성합니다",
-    "protectsPlaceholder": "검사가 읽는 파일(예: tests/, ci/coverage.sh). 수정되면 일시 중지됩니다"
+    "evaluating": "{{n}}회차: 독립 평가가 확인 중"
   },
   "ledger": {
     "title": "작업 장부",
@@ -237,12 +184,12 @@
     "abandoned": "실행되지 않음 (환경 문제)",
     "role": {
       "work": "작업",
-      "draft": "판정 기준 초안",
       "restart": "다시 시작",
       "escalate": "판단 요청"
     },
     "more": "모두 보기",
-    "less": "접기"
+    "less": "접기",
+    "submitted": "점검 제출함"
   },
   "usage": {
     "burn": "최근 24시간 {{tokens}} tokens",
@@ -254,7 +201,11 @@
     "description": "설명",
     "due_date": "마감일",
     "token_budget": "토큰 한도",
-    "checks": "판정 기준"
+    "checks": "판정 기준",
+    "scope": "변경 범위",
+    "constraints": "제약",
+    "done_when": "달성 조건",
+    "stop_if": "중지 조건"
   },
   "changedFieldSep": ", ",
   "protection": {
@@ -271,5 +222,39 @@
   "budget": {
     "edit": "토큰 한도 수정",
     "save": "저장"
+  },
+  "section": {
+    "title": "목표 약정",
+    "objective": "최종 목표",
+    "objectivePlaceholder": "끝나면 무엇이 사실이 되는지. 예: prototype/의 HTML 프로토타입을 web/의 Vue 3 앱으로 옮기기",
+    "descriptionPlaceholder": "배경과 세부 내용(선택)",
+    "scope": "변경 범위",
+    "scopeHint": "바꿔도 되는 파일·모듈·프로젝트. 범위 밖은 건드리지 않습니다.",
+    "scopePlaceholder": "예: web/**만 변경, prototype/은 읽기 전용",
+    "constraints": "제약",
+    "constraintsHint": "하면 안 되는 일, 한 줄에 하나.",
+    "constraintsPlaceholder": "예: 페이지를 일괄 변환하는 스크립트 금지, 페이지마다 직접 옮기기",
+    "done_when": "달성 조건",
+    "done_whenHint": "어디까지 하면 달성인지, 한 줄에 하나씩 검증할 수 있게: 명령과 결과, 기준값이 있는 수치, 있어야 하는 파일. 모호한 조건은 판단할 수 없어 미달성으로 봅니다.",
+    "done_whenPlaceholder": "예: cd web && npm run build 종료 코드 0",
+    "stop_if": "중지 조건",
+    "stop_ifHint": "여기에 걸리면 더 진행하지 않고 멈춰서 당신에게 묻습니다. 한 줄에 하나.",
+    "stop_ifPlaceholder": "예: 끝내려면 데이터베이스 구조를 바꿔야 함",
+    "none": "없음",
+    "edit": "수정",
+    "editTitle": "목표 수정",
+    "save": "저장"
+  },
+  "evaluation": {
+    "title": "최근 평가",
+    "when": "{{n}}회차 · {{time}}",
+    "none": "아직 평가하지 않았습니다. 담당자가 끝났다고 판단하면 스스로 점검한 뒤, 독립 평가가 조건을 하나씩 확인합니다.",
+    "verdict": {
+      "met": "달성",
+      "not_met": "미달성",
+      "stop": "중지 조건 해당"
+    },
+    "items": "조건별 결론",
+    "progress": "{{total}}개 중 {{met}}개 충족"
   }
 }

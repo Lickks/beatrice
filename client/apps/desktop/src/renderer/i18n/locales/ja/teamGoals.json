@@ -8,9 +8,7 @@
     "emptyDescription": "目標は達成したい成果です。そのためのタスクと進捗がここに並びます。"
   },
   "status": {
-    "drafting": "判据を起草中",
     "running": "進行中",
-    "verified": "受け入れ待ち",
     "achieved": "達成済み",
     "cancelled": "キャンセル済み"
   },
@@ -30,21 +28,15 @@
   },
   "create": {
     "title": "新規目標",
-    "titlePlaceholder": "例：モジュール A の検証サインオフ",
-    "resultLabel": "達成したい成果",
-    "addCheck": "チェックを追加",
-    "removeCheck": "チェックを削除",
     "budgetHint": "使い切ると一時停止します。",
-    "checksEmpty": "空欄なら担当者が判据を起草し、あなたが確認すると着手します。",
-    "achieveHint": "判据がすべてコマンドチェックなら、全部通った時点で自動的に達成になります。自分で確認したい場合は手動チェックを追加してください。"
+    "achieveHint": "作成するとすぐに始まります。担当者がタスクに分けて進め、完了後は独立した AI 評価が達成条件を 1 つずつ確認し、すべて満たしたときに達成となります。"
   },
   "action": {
     "cancel": "キャンセル",
     "create": "作成",
-    "confirmVerifier": "判据を確定",
-    "reopen": "差し戻す",
+    "reopen": "再オープン",
     "reopenNote": "まだ足りないこと（任意）",
-    "achieve": "達成を確認",
+    "achieve": "達成にする",
     "cancelGoal": "目標をキャンセル",
     "cancelTitle": "「{{name}}」をキャンセルしますか？",
     "cancelHint": "担当者は推進をやめます。既存のタスクはそのまま残ります。"
@@ -76,8 +68,8 @@
     "commented": "コメント"
   },
   "event": {
-    "achieved": "達成を確認",
-    "reopened": "差し戻し",
+    "achieved": "達成",
+    "reopened": "再オープン",
     "cancelled": "キャンセル",
     "paused": "目標を一時停止",
     "resumed": "目標を再開",
@@ -96,63 +88,30 @@
     "ladder": "進め方を変えました",
     "decision_answered": "判断に回答しました",
     "merge_gate_failed": "マージゲートを通過できませんでした",
-    "goal_changed": "目標を更新"
+    "goal_changed": "目標を更新",
+    "submitted": "担当者が完了と判断し、監査を提出しました",
+    "evaluation_failed": "評価が不合格",
+    "merge_review_failed": "マージ審査が不合格"
   },
   "project": {
     "title": "目標"
   },
   "error": {
-    "verifierRequired": "検証基準がまだありません。先にチェックを追加してください。"
-  },
-  "check": {
-    "row": "チェック",
-    "kind": "種類",
-    "kindCommand": "コマンド実行",
-    "kindManual": "手動確認",
-    "name": "チェック名",
-    "namePlaceholder": "例：認証モジュールの単体テストが全て成功",
-    "project": "実行するプロジェクト",
-    "projectPlaceholder": "プロジェクトを選択",
-    "timeout": "タイムアウト（秒）",
-    "timeoutPlaceholder": "タイムアウト（秒、既定）",
-    "command": "コマンド",
-    "state": {
-      "pending": "未チェック",
-      "running": "チェック中",
-      "passed": "成功",
-      "failed": "失敗",
-      "error": "エラー",
-      "waiting": "確認待ち"
-    },
-    "output": "出力",
-    "confirm": "確認",
-    "undo": "確認を取り消す",
-    "confirmedBy": "{{name}} が確認済み",
-    "edit": "チェックを編集",
-    "delete": "チェックを削除",
-    "deleteTitle": "チェック「{{name}}」を削除しますか？",
-    "editTitle": "チェックを編集",
-    "addTitle": "チェックを追加",
-    "save": "保存",
-    "runNow": "今すぐ再チェック",
-    "running": "チェック中…",
-    "metricPattern": "正規表現（出力から数値を1つ取り出す）",
-    "metricComparator": "比較演算子",
-    "metricTarget": "目標値",
-    "metricUnit": "単位",
-    "incomplete": "未入力の検証基準があります。"
+    "doneWhenRequired": "達成条件は必須です。どこまでできたら達成かを書いてください。"
   },
   "pause": {
     "reason": {
       "budget": "トークン上限に達したため、目標を一時停止しました",
       "deadline": "期限を過ぎたため、目標を一時停止しました",
-      "protected_paths": "変更禁止ファイルが変更されたため、目標を一時停止しました",
       "question": "AI 社員から質問があるため、目標を一時停止しました",
-      "escalated": "AI 社員がいくつかの方法を試しても進展せず、あなたの判断が必要です"
+      "escalated": "AI 社員がいくつかの方法を試しても進展せず、あなたの判断が必要です",
+      "stop_condition": "停止条件に当たったため、目標を止めました",
+      "evaluation_capped": "評価が 3 回続けて不合格のため、目標を一時停止しました",
+      "done_when_missing": "達成条件がないため、目標を一時停止しました",
+      "installed": "テンプレートからインストールしました。確認してから開始します"
     },
     "budgetDetail": "上限 {{limit}} トークンのうち {{used}} を使用。",
     "deadlineDetail": "期限 {{date}} を過ぎました。",
-    "protectedDetail": "タスク {{issue}} が次のファイルを変更しました：",
     "resume": "続行",
     "resumeNote": "AI 社員への一言（任意）",
     "reply": "返信",
@@ -161,22 +120,21 @@
     "tried": "試したこと",
     "options": "進め方の候補",
     "recommendation": "おすすめ",
-    "partial": "今出せるもの"
+    "partial": "今出せるもの",
+    "condition": "停止条件",
+    "cappedDetail": "最新の評価：{{summary}}",
+    "installedDetail": "目標の取り決めと予算を確認してから「再開」を押すと始まります。",
+    "doneWhenMissingDetail": "「目標の取り決め」に達成条件を追加してから「再開」を押してください。"
   },
   "merge": {
     "title": "マージリクエスト",
-    "approve": "マージを承認",
-    "reject": "却下",
-    "rejectReason": "却下の理由",
-    "confirmReject": "却下を確定",
     "openGitlab": "GitLab で開く",
-    "rejectedReason": "却下：{{reason}}",
+    "rejectedReason": "審査不合格：{{reason}}",
     "state": {
-      "pending": "承認待ち",
-      "verifying": "マージゲートを検証中",
+      "verifying": "評価で審査中",
       "merging": "マージ中",
       "merged": "マージ済み",
-      "rejected": "却下済み",
+      "rejected": "審査不合格",
       "failed": "マージ失敗",
       "open": "提出済み（未マージ）"
     }
@@ -188,23 +146,12 @@
   },
   "wait": {
     "paused": "一時停止中",
-    "accept": "あなたの受け入れ待ち",
-    "confirm": "判据の確認待ち",
     "starting": "まもなく次のラウンドを開始",
     "backoff": "今はやることがありません。{{time}} に再度確認",
     "iterating": "第 {{n}} ラウンド進行中",
     "quota": "クォータを使い切り、{{time}} 後に再開",
     "work": "第 {{n}} ラウンド：{{runs}} 件の実行完了待ち",
-    "verifying": "第 {{n}} ラウンド：プラットフォームが判据を実行中"
-  },
-  "verifier": {
-    "title": "判据",
-    "progress": "{{met}} / {{total}} 通過",
-    "metric": "指標",
-    "target": "目標 {{value}}",
-    "protects": "これらのファイルは変更禁止",
-    "empty": "判据はまだありません。担当者が先に起草します",
-    "protectsPlaceholder": "チェックが読むファイル（例：tests/、ci/coverage.sh）。変更されると一時停止します"
+    "evaluating": "第 {{n}} ラウンド：独立した評価が確認中"
   },
   "ledger": {
     "title": "作業台帳",
@@ -237,12 +184,12 @@
     "abandoned": "実行できず（環境の問題）",
     "role": {
       "work": "実行",
-      "draft": "検証基準の草案",
       "restart": "やり直し",
       "escalate": "判断を依頼"
     },
     "more": "すべて表示",
-    "less": "折りたたむ"
+    "less": "折りたたむ",
+    "submitted": "監査を提出済み"
   },
   "usage": {
     "burn": "直近 24 時間 {{tokens}} tokens",
@@ -254,7 +201,11 @@
     "description": "説明",
     "due_date": "期限",
     "token_budget": "トークン上限",
-    "checks": "判据"
+    "checks": "判据",
+    "scope": "変更範囲",
+    "constraints": "制約",
+    "done_when": "達成条件",
+    "stop_if": "停止条件"
   },
   "changedFieldSep": "、",
   "protection": {
@@ -271,5 +222,39 @@
   "budget": {
     "edit": "トークン上限を編集",
     "save": "保存"
+  },
+  "section": {
+    "title": "目標の取り決め",
+    "objective": "最終目標",
+    "objectivePlaceholder": "完了したら何が成り立っているか。例：prototype/ の HTML プロトタイプを web/ の Vue 3 アプリに移行する",
+    "descriptionPlaceholder": "背景と詳細（任意）",
+    "scope": "変更範囲",
+    "scopeHint": "変更してよいファイル・モジュール・プロジェクト。範囲外は触らない。",
+    "scopePlaceholder": "例：web/** のみ変更、prototype/ は読み取り専用",
+    "constraints": "制約",
+    "constraintsHint": "やってはいけないこと。1 行に 1 つ。",
+    "constraintsPlaceholder": "例：ページを一括変換するスクリプトは書かない。各ページを手で移行する",
+    "done_when": "達成条件",
+    "done_whenHint": "どこまでできたら達成か。1 行に 1 つ、検証できる形で：コマンドと結果、しきい値付きの数値、存在すべきファイル。あいまいな条件は判定できず、未達成として扱われます。",
+    "done_whenPlaceholder": "例：cd web && npm run build の終了コードが 0",
+    "stop_if": "停止条件",
+    "stop_ifHint": "これに当たったら先に進まず止まってあなたに相談する。1 行に 1 つ。",
+    "stop_ifPlaceholder": "例：完了にデータベース構造の変更が必要になる",
+    "none": "未設定",
+    "edit": "編集",
+    "editTitle": "目標を編集",
+    "save": "保存"
+  },
+  "evaluation": {
+    "title": "最新の評価",
+    "when": "第 {{n}} ラウンド · {{time}}",
+    "none": "まだ評価していません。担当者が完了したと判断すると自己監査を行い、その後に独立した評価が条件を 1 つずつ確認します。",
+    "verdict": {
+      "met": "達成",
+      "not_met": "未達成",
+      "stop": "停止条件に該当"
+    },
+    "items": "条件ごとの結論",
+    "progress": "{{met}} / {{total}} 件を満たす"
   }
 }

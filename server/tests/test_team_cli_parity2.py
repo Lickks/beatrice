@@ -165,30 +165,28 @@ def test_skill_import_from_a_local_archive() -> None:
 def test_solo_manages_goals_and_employees_cannot() -> None:
     e = Env()
     token = e.solo_token()
-    goal = e.ok(token, "goal_create", {"title": "Ship it", "owner": "Eve", "token_budget": 1000})
-    assert (goal["status"], goal["proposer_id"]) == ("drafting", e.alice["id"])
+    assert code(e.call(token, "goal_create", {"title": "Ship it", "owner": "Eve", "token_budget": 1000})) == \
+        (400, "INVALID_ARGS")  # 达成条件必填
+    goal = e.ok(token, "goal_create", {"title": "Ship it", "owner": "Eve", "token_budget": 1000,
+                                       "done_when": "the release tag exists", "constraints": "no scripts"})
+    assert (goal["status"], goal["proposer_id"], goal["constraints"]) == ("running", e.alice["id"], "no scripts")
     assert goal["id"] in [g["id"] for g in e.ok(token, "goal_list")["goals"]]
     assert e.ok(token, "goal_get", {"goal_id": goal["id"]})["title"] == "Ship it"
-    assert code(e.call(token, "goal_confirm_verifier", {"goal_id": goal["id"]})) == (400, "team_goal_verifier_required")
-    http(e, "POST", f"/goals/{goal['id']}/checks", body={"kind": "manual", "name": "looks right"})
-    assert e.ok(token, "goal_confirm_verifier", {"goal_id": goal["id"]})["status"] == "running"
+    assert code(e.call(token, "goal_confirm_verifier", {"goal_id": goal["id"]})) == (404, "UNKNOWN_TOOL")
     note = e.ok(token, "goal_comment", {"goal_id": goal["id"], "content": "go"})
     assert (note["author_type"], note["author_id"]) == ("member", e.alice["id"])
     assert e.ok(token, "goal_achieve", {"goal_id": goal["id"]})["status"] == "achieved"
-    other = e.ok(token, "goal_create", {"title": "Other", "owner": "Eve", "token_budget": 10})
+    assert e.ok(token, "goal_reopen", {"goal_id": goal["id"], "content": "the tag is wrong"})["status"] == "running"
+    other = e.ok(token, "goal_create", {"title": "Other", "owner": "Eve", "token_budget": 10, "done_when": "x"})
     assert e.ok(token, "goal_cancel", {"goal_id": other["id"]})["status"] == "cancelled"
     assert e.call(token, "goal_reopen", {"goal_id": other["id"]}).status_code == 409
     # bob 不是提出人也不是管理员
     assert code(e.call(e.solo_token(e.bob), "goal_cancel", {"goal_id": goal["id"]})) == (403, "team_goal_forbidden")
-    # 数字员工：建目标和放行类工具都看不见（ADR-0032：员工不自己开目标）
+    # 数字员工：建目标和放行类工具、评估交结论都看不见（评估只在评估运行里出现）
     run_token, _ = e.token()
     names = {t["name"] for t in e.list_tools(run_token, "goal")["tools"]}
-    assert not names & {"goal_create", "goal_achieve", "goal_cancel", "goal_confirm_verifier", "goal_decision_answer",
-                        "goal_comment"}
-    assert {"goal_get", "goal_submit"} <= names
+    assert not names & {"goal_create", "goal_achieve", "goal_cancel", "goal_decision_answer", "goal_comment",
+                        "goal_evaluation_report"}
+    assert {"goal_get", "goal_submit", "goal_stop"} <= names
     for hidden in ("goal_create", "goal_achieve"):
         assert code(e.call(run_token, hidden, {"goal_id": goal["id"]})) == (404, "UNKNOWN_TOOL")
-    # 人建时带了检查就直接 running
-    checked = e.ok(token, "goal_create", {"title": "Checked", "owner": "Eve", "token_budget": 10,
-                                          "checks": [{"kind": "manual", "name": "ok"}]})
-    assert checked["status"] == "running"

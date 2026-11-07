@@ -84,9 +84,6 @@
     "goal_decision": "目标有待定决策（按默认在推进）",
     "handoff_stalled": "交接后仍没人推进",
     "goal_paused": "目标已暂停",
-    "merge_approval": "合并请求待批准",
-    "goal_verifier_proposed": "目标判据待确认",
-    "goal_verified": "目标判据全部通过，待验收",
     "goal_achieved": "目标已达成",
     "goal_digest": "目标每日进展",
     "goal_budget_warning": "目标额度快用完了",
@@ -204,8 +201,6 @@
   },
   "actions": {
     "reply": "回复",
-    "replyPlaceholder": "回复数字员工的问题，回复后目标自动继续",
-    "confirmVerifier": "确认判据",
-    "achieve": "验收达成"
+    "replyPlaceholder": "回复数字员工的问题，回复后目标自动继续"
   }
 }

@@ -8,9 +8,7 @@
     "emptyDescription": "目标是这一段要达到的结果，下面挂着为它拆出的任务和进展。"
   },
   "status": {
-    "drafting": "起草判据",
     "running": "推进中",
-    "verified": "待验收",
     "achieved": "已达成",
     "cancelled": "已取消"
   },
@@ -30,21 +28,15 @@
   },
   "create": {
     "title": "新建目标",
-    "titlePlaceholder": "如：模块 A 验证签核",
-    "resultLabel": "要达成的结果",
-    "addCheck": "添加检查",
-    "removeCheck": "删除检查",
     "budgetHint": "用完就暂停。",
-    "checksEmpty": "不填就由负责人起草，你确认后开工。",
-    "achieveHint": "判据全是命令检查时，全过就自动达成；想自己验收，就加一条人工检查。"
+    "achieveHint": "建好就开工。负责人拆成任务去做，做完后由独立的 AI 评估逐条核对达成条件，全部满足才算达成。"
   },
   "action": {
     "cancel": "取消",
     "create": "创建",
-    "confirmVerifier": "确认判据",
-    "reopen": "退回",
+    "reopen": "重开",
     "reopenNote": "还差什么（可选）",
-    "achieve": "确认达成",
+    "achieve": "标记达成",
     "cancelGoal": "取消目标",
     "cancelTitle": "取消「{{name}}」？",
     "cancelHint": "负责人不再推进它，已有任务保持原样。"
@@ -76,8 +68,8 @@
     "commented": "留言"
   },
   "event": {
-    "achieved": "已确认达成",
-    "reopened": "已退回",
+    "achieved": "已达成",
+    "reopened": "已重开",
     "cancelled": "已取消",
     "paused": "目标已暂停",
     "resumed": "目标已继续",
@@ -96,63 +88,30 @@
     "ladder": "换路",
     "decision_answered": "回答了决策",
     "merge_gate_failed": "合并门没过",
-    "goal_changed": "目标已修改"
+    "goal_changed": "目标已修改",
+    "submitted": "负责人认为已完成，交了审计",
+    "evaluation_failed": "评估没通过",
+    "merge_review_failed": "合并审查没过"
   },
   "project": {
     "title": "目标"
   },
   "error": {
-    "verifierRequired": "还没有判据，先添加一条检查。"
-  },
-  "check": {
-    "row": "检查",
-    "kind": "类型",
-    "kindCommand": "跑命令",
-    "kindManual": "人工确认",
-    "name": "检查名称",
-    "namePlaceholder": "如：认证模块单测全绿",
-    "project": "在哪个项目里跑",
-    "projectPlaceholder": "选择项目",
-    "timeout": "超时（秒）",
-    "timeoutPlaceholder": "超时（秒，默认）",
-    "command": "命令",
-    "state": {
-      "pending": "未检查",
-      "running": "检查中",
-      "passed": "通过",
-      "failed": "未通过",
-      "error": "出错",
-      "waiting": "等你确认"
-    },
-    "output": "输出",
-    "confirm": "确认",
-    "undo": "撤销确认",
-    "confirmedBy": "{{name}} 已确认",
-    "edit": "编辑检查",
-    "delete": "删除检查",
-    "deleteTitle": "删除检查「{{name}}」？",
-    "editTitle": "编辑检查",
-    "addTitle": "添加检查",
-    "save": "保存",
-    "runNow": "立即复核",
-    "running": "复核中…",
-    "metricPattern": "正则（从输出里取一个数）",
-    "metricComparator": "比较符",
-    "metricTarget": "目标值",
-    "metricUnit": "单位",
-    "incomplete": "有判据还没填完。"
+    "doneWhenRequired": "达成条件必填：写清做到什么程度算达成。"
   },
   "pause": {
     "reason": {
       "budget": "额度用完，目标已暂停",
       "deadline": "过了截止日期，目标已暂停",
-      "protected_paths": "改到了不许改的文件，目标已暂停",
       "question": "数字员工有问题要问你，目标已暂停",
-      "escalated": "数字员工换了几种办法都没进展，需要你拍板"
+      "escalated": "数字员工换了几种办法都没进展，需要你拍板",
+      "stop_condition": "碰到停止条件，目标已停下",
+      "evaluation_capped": "连续 3 次评估都没通过，目标已暂停",
+      "done_when_missing": "还没有达成条件，目标已暂停",
+      "installed": "从模板装好，等你看过再开工"
     },
     "budgetDetail": "已用 {{used}} / 上限 {{limit}} tokens。",
     "deadlineDetail": "截止日期 {{date}} 已过。",
-    "protectedDetail": "任务 {{issue}} 改到了这些文件：",
     "resume": "继续",
     "resumeNote": "想对数字员工说的话（可选）",
     "reply": "回复",
@@ -161,22 +120,21 @@
     "tried": "试过",
     "options": "可选做法",
     "recommendation": "建议",
-    "partial": "现在能交付的部分"
+    "partial": "现在能交付的部分",
+    "condition": "停止条件",
+    "cappedDetail": "最近一次评估：{{summary}}",
+    "installedDetail": "看过目标约定和额度后点「继续」开工。",
+    "doneWhenMissingDetail": "在「目标约定」里补上达成条件，再点「继续」。"
   },
   "merge": {
     "title": "合并请求",
-    "approve": "批准合并",
-    "reject": "驳回",
-    "rejectReason": "驳回原因",
-    "confirmReject": "确认驳回",
     "openGitlab": "在 GitLab 打开",
-    "rejectedReason": "驳回原因：{{reason}}",
+    "rejectedReason": "审查没过：{{reason}}",
     "state": {
-      "pending": "等你批准",
-      "verifying": "合并门校验中",
+      "verifying": "评估审查中",
       "merging": "合并中",
       "merged": "已合并",
-      "rejected": "已驳回",
+      "rejected": "审查没过",
       "failed": "合并失败",
       "open": "已提交，未合并"
     }
@@ -188,23 +146,12 @@
   },
   "wait": {
     "paused": "已暂停",
-    "accept": "等你验收",
-    "confirm": "等你确认判据",
     "starting": "马上开下一轮",
     "backoff": "暂时没事可做，{{time}} 再看",
     "iterating": "第 {{n}} 轮进行中",
     "quota": "额度用完，{{time}} 恢复后继续",
     "work": "第 {{n}} 轮：等 {{runs}} 个运行跑完",
-    "verifying": "第 {{n}} 轮：平台正在跑判据"
-  },
-  "verifier": {
-    "title": "判据",
-    "progress": "已通过 {{met}} / {{total}}",
-    "metric": "指标",
-    "target": "目标 {{value}}",
-    "protects": "这些文件不许改",
-    "empty": "还没有判据，负责人会先起草",
-    "protectsPlaceholder": "检查读的文件（如 tests/、ci/coverage.sh），改到就暂停"
+    "evaluating": "第 {{n}} 轮：独立评估正在核对"
   },
   "ledger": {
     "title": "工作账本",
@@ -237,12 +184,12 @@
     "abandoned": "没跑成（环境问题）",
     "role": {
       "work": "推进",
-      "draft": "起草判据",
       "restart": "清空重来",
       "escalate": "交人拍板"
     },
     "more": "展开全部",
-    "less": "收起"
+    "less": "收起",
+    "submitted": "已交审计"
   },
   "usage": {
     "burn": "近 24 小时 {{tokens}} tokens",
@@ -254,7 +201,11 @@
     "description": "描述",
     "due_date": "截止日期",
     "token_budget": "额度上限",
-    "checks": "判据"
+    "checks": "判据",
+    "scope": "改动范围",
+    "constraints": "约束",
+    "done_when": "达成条件",
+    "stop_if": "停止条件"
   },
   "changedFieldSep": "、",
   "protection": {
@@ -271,5 +222,39 @@
   "budget": {
     "edit": "修改额度上限",
     "save": "保存"
+  },
+  "section": {
+    "title": "目标约定",
+    "objective": "最终目标",
+    "objectivePlaceholder": "做完以后什么是真的，如：把 prototype/ 下的 HTML 原型迁成 web/ 下的 Vue 3 工程",
+    "descriptionPlaceholder": "背景和细节（可选）",
+    "scope": "改动范围",
+    "scopeHint": "能改哪些文件、模块、项目，范围外的不许动。",
+    "scopePlaceholder": "如：只改 web/**，prototype/ 只读",
+    "constraints": "约束",
+    "constraintsHint": "不许做的事，一行一条。",
+    "constraintsPlaceholder": "如：不许写脚本批量转换页面，每个页面手工迁",
+    "done_when": "达成条件",
+    "done_whenHint": "做到什么程度算达成，一行一条，要能验证：命令和结果、带阈值的数、必须存在的文件。含糊的条件评估判不了，就算没达成。",
+    "done_whenPlaceholder": "如：cd web && npm run build 退出码为 0",
+    "stop_if": "停止条件",
+    "stop_ifHint": "碰到就停下来找你，不再往下做，一行一条。",
+    "stop_ifPlaceholder": "如：要改数据库结构才能完成",
+    "none": "没写",
+    "edit": "修改",
+    "editTitle": "修改目标",
+    "save": "保存"
+  },
+  "evaluation": {
+    "title": "最近一次评估",
+    "when": "第 {{n}} 轮 · {{time}}",
+    "none": "还没评估过。负责人认为做完了会先自查，再交给独立的评估逐条核对。",
+    "verdict": {
+      "met": "达成",
+      "not_met": "没达成",
+      "stop": "碰到停止条件"
+    },
+    "items": "逐条结论",
+    "progress": "满足 {{met}} / {{total}} 条"
   }
 }

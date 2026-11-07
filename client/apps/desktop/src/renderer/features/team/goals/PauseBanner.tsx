@@ -10,7 +10,7 @@ import { goalApi } from './goalApi';
 import { ReplyBox, ResumeControl, useGoalRunner } from './GoalActionBits';
 import type { TeamGoal } from './model';
 
-/** 暂停原因下面的具体数字 / 文件 / 问题 / 决策包 */
+/** 暂停原因下面的具体数字 / 停止条件 / 问题 / 决策包 / 评估结论 */
 export function PauseDetailView({ goal }: { goal: Pick<TeamGoal, 'pause_reason' | 'pause_detail'> }) {
   const { t } = useTranslation('teamGoals');
   const d = goal.pause_detail ?? {};
@@ -19,17 +19,23 @@ export function PauseDetailView({ goal }: { goal: Pick<TeamGoal, 'pause_reason' 
       return <p className="mt-1 text-13">{t('pause.budgetDetail', { used: fmtTokens(d.used ?? 0), limit: fmtTokens(d.budget ?? 0) })}</p>;
     case 'deadline':
       return <p className="mt-1 text-13">{t('pause.deadlineDetail', { date: d.due_date ?? '' })}</p>;
-    case 'protected_paths':
+    case 'stop_condition':
       return (
-        <>
-          <p className="mt-1 text-13">{t('pause.protectedDetail', { issue: d.issue_identifier ?? '' })}</p>
-          <ul className="mt-1 list-disc pl-5 font-mono text-xs">
-            {(d.files ?? []).map((f) => (
-              <li key={f}>{f}</li>
-            ))}
-          </ul>
-        </>
+        <div className="mt-1 space-y-1 text-13">
+          {d.condition && (
+            <p className="whitespace-pre-wrap break-words">
+              <span className="text-[var(--text-secondary)]">{t('pause.condition')}：</span>
+              {d.condition}
+            </p>
+          )}
+          {d.detail && <p className="whitespace-pre-wrap break-words">{d.detail}</p>}
+        </div>
       );
+    case 'evaluation_capped':
+      return <p className="mt-1 whitespace-pre-wrap break-words text-13">{t('pause.cappedDetail', { summary: d.summary ?? '' })}</p>;
+    case 'done_when_missing':
+    case 'installed':
+      return <p className="mt-1 text-13">{t(`pause.${goal.pause_reason === 'installed' ? 'installedDetail' : 'doneWhenMissingDetail'}`)}</p>;
     case 'question':
       return <p className="mt-1 whitespace-pre-wrap break-words text-13">{d.question ?? ''}</p>;
     case 'escalated':

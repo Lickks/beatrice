@@ -39,14 +39,11 @@ export type InboxView = 'inbox' | 'archived';
 
 /** 目标带来的、要人当场处理的通知：各占一行，右侧嵌目标详情（即使 details 里也带着任务） */
 export const GOAL_CONTRACT_TYPES = new Set([
-  'goal_verifier_proposed',
-  'goal_verified',
   'goal_paused',
   'goal_decision',
   'goal_digest',
   'goal_budget_warning',
   'goal_achieved',
-  'merge_approval',
 ]);
 
 export const goalIdOf = (item: InboxItem): string | null => {

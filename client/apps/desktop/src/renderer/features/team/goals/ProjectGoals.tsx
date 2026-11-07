@@ -1,4 +1,4 @@
-/** 项目详情右栏「目标」卡片：本项目下有任务挂着的目标（状态圈、标题、暂停标、判据通过数），点了进目标详情。没有就不出。 */
+/** 项目详情右栏「目标」卡片：本项目下有任务挂着的目标（状态圈、标题、暂停标、最近一次评估满足的条数），点了进目标详情。没有就不出。 */
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -6,7 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { teamPath } from '../nav';
 import { GoalPausedTag, GoalStatusIcon } from './GoalBits';
-import { useGoals, verifierProgress } from './model';
+import { useGoals } from './model';
 
 export function ProjectGoals({ spaceId, projectId }: { spaceId: string; projectId: string }) {
   const { t } = useTranslation('teamGoals');
@@ -22,7 +22,6 @@ export function ProjectGoals({ spaceId, projectId }: { spaceId: string; projectI
       <SidebarSectionHeader title={t('project.title')} open={open} onToggle={() => setOpen(!open)} />
       {open && <ul className="-mx-1.5 space-y-0.5 pl-2">
         {goals.map((g) => {
-          const { met, total } = verifierProgress(g);
           return (
             <li key={g.id}>
               <button
@@ -33,9 +32,11 @@ export function ProjectGoals({ spaceId, projectId }: { spaceId: string; projectI
                 <GoalStatusIcon status={g.status} />
                 <span className="min-w-0 flex-1 truncate" title={g.title}>{g.title}</span>
                 {g.paused && <GoalPausedTag />}
-                <span className="shrink-0 text-xs tabular-nums text-[var(--text-tertiary)]" title={t('verifier.progress', { met, total })}>
-                  {met}/{total}
-                </span>
+                {g.evaluated && (
+                  <span className="shrink-0 text-xs tabular-nums text-[var(--text-tertiary)]" title={t('evaluation.progress', g.evaluated)}>
+                    {g.evaluated.met}/{g.evaluated.total}
+                  </span>
+                )}
               </button>
             </li>
           );

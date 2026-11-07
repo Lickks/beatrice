@@ -1,31 +1,25 @@
-"""目标（ADR-0032）：判据、工作账本的接口与数字员工工具；任务挂目标（issues.py 经 :func:`attach_issue_goal` 调进来）。
+"""目标（ADR-0032、ADR-0036）：五段（最终目标、改动范围、约束、达成条件、停止条件）、工作账本的接口与数字员工工具；
+任务挂目标（issues.py 经 :func:`attach_issue_goal` 调进来）。
 
-闭环（开轮、等运行、跑判据、结算、换路阶梯、退避、摘要）在 goal_engine.py；这里改了目标、来了事件，一律交给
-``event(...)`` 记下原因，由引擎下一次 tick 开轮。
+五段只给 AI 读，平台不解析；达成由独立评估判。闭环（开轮、等运行、评估、结算、换路阶梯、退避、摘要）在 goal_engine.py；
+这里改了目标、来了事件，一律交给 ``event(...)`` 记下原因，由引擎下一次 tick 开轮。
 
 接口（团队空间成员；外人一律 404）：
 
 - ``GET    /team/v1/spaces/{id}/goals?status=&project_id=&owner_type=&owner_id=`` 列表
-- ``POST   /team/v1/spaces/{id}/goals``      新建；带检查 → running，不带 → drafting（负责人起草判据）
-- ``GET    /team/v1/goals/{id}``              详情：判据（含历次结果）、迭代、账本、``wait``、用量、任务树、时间线
-- ``PATCH  /team/v1/goals/{id}``              管理者：标题、描述、负责人、截止日期、额度
-- ``POST   /team/v1/goals/{id}/confirm-verifier`` 提出人：drafting → running
+- ``POST   /team/v1/spaces/{id}/goals``      新建（running，负责人立即开工）
+- ``GET    /team/v1/goals/{id}``              详情：五段、迭代（含评估结论）、账本、``wait``、用量、任务树、时间线
+- ``PATCH  /team/v1/goals/{id}``              管理者：五段、负责人、截止日期、额度
 - ``POST   /team/v1/goals/{id}/achieve|reopen|cancel|resume``、``DELETE /team/v1/goals/{id}`` 管理者
 - ``POST   /team/v1/goals/{id}/comments``     任何成员：留言；员工提问暂停时这条留言就是回答
 - ``POST   /team/v1/goal-ledger/{id}/answer`` 任何成员：回答一条待定决策
-- ``POST   /team/v1/goals/{id}/checks``、``PATCH|DELETE /team/v1/goal-checks/{id}`` 管理者：判据；人工检查 ``PATCH {confirmed}``
-- ``POST   /team/v1/goals/{id}/run-checks``   管理者：立即复核命令检查
 
 管理者 = 提出人 / 团队空间 owner / admin。
 """
 
 from __future__ import annotations
 
-import fnmatch
-import math
-import re
 import sys
-from collections import defaultdict
 from datetime import date
 from typing import Any
 
@@ -59,97 +53,32 @@ from awb_cp.team.core import (
     user_dependency,
 )
 
-STATUSES = ("drafting", "running", "verified", "achieved", "cancelled")
-OPEN = ("drafting", "running")
+STATUSES = ("running", "achieved", "cancelled")
+OPEN = ("running",)
 CLOSED = ("achieved", "cancelled")
-COMPARATORS = ("gte", "lte", "eq")
-CHECK_KINDS = ("command", "manual")
-CHECK_TIMEOUT_DEFAULT = 600
-CHECK_TIMEOUT_RANGE = (10, 3600)
 DEFAULT_STALL_THRESHOLD = 3
 MAX_STALL_THRESHOLD = 50
-PAUSE_REASONS = ("budget", "deadline", "protected_paths", "question", "escalated")
+#: 连续这么多次评估没通过就暂停找人
+EVALUATION_CAP = 3
+PAUSE_REASONS = ("budget", "deadline", "question", "escalated", "stop_condition", "evaluation_capped",
+                 "done_when_missing", "installed")
+VERDICTS = ("met", "not_met", "stop")
+#: 评估运行的两种：目标评估、合并审查
+EVALUATION_ROLES = ("evaluate", "review_merge")
+#: 五段里的长文本（最终目标的 title 另算）
+SECTIONS = ("description", "scope", "constraints", "done_when", "stop_if")
 MAX_LIST_ITEMS = 100
 MILESTONE_STATES = ("todo", "doing", "done", "dropped")
 ATTEMPT_RESULTS = ("worked", "failed", "partial", "regressed")
 #: 人发起的事件：清换路阶梯、不受每小时自动开轮上限
-HUMAN_REASONS = frozenset({"created", "verifier_confirmed", "comment", "reopened", "resumed", "goal_changed",
-                           "decision_answered", "merge_rejected", "merged"})
-#: 人改了这些，时间线记一条、负责人下一轮按新的干（另有检查的定义）
-NOTED_FIELDS = ("title", "description", "due_date", "token_budget")
-PATCHABLE = ("title", "description", "due_date", "stall_threshold", "owner_type", "owner_id", "token_budget")
+HUMAN_REASONS = frozenset({"created", "comment", "reopened", "resumed", "goal_changed", "decision_answered", "merged"})
+#: 人改了这些，时间线记一条、负责人下一轮按新的干
+NOTED_FIELDS = ("title", *SECTIONS, "due_date", "token_budget")
+PATCHABLE = ("title", *SECTIONS, "due_date", "stall_threshold", "owner_type", "owner_id", "token_budget")
 
 
 def _bad(message: str, code: str = "team_goal_invalid") -> TeamError:
     return TeamError(message, code)
-
-
-# ---------------------------------------------------------------------------
-# 指标
-# ---------------------------------------------------------------------------
-
-
-def metric_met(value: float | None, metric: dict[str, Any]) -> bool:
-    if value is None:
-        return False
-    target = float(metric["target"])
-    if metric["comparator"] == "lte":
-        return value <= target
-    if metric["comparator"] == "eq":
-        return math.isclose(value, target, rel_tol=1e-9, abs_tol=1e-9)
-    return value >= target
-
-
-def metric_better(value: float | None, best: float | None, metric: dict[str, Any]) -> bool:
-    """``value`` 比历史最好 ``best`` 更接近目标。"""
-    if value is None:
-        return False
-    if best is None:
-        return True
-    target = float(metric["target"])
-    if metric["comparator"] == "gte":
-        return value > best and best < target
-    if metric["comparator"] == "lte":
-        return value < best and best > target
-    return abs(value - target) < abs(best - target)
-
-
-def read_metric(output: str, metric: dict[str, Any]) -> float | None:
-    """输出里最后一处匹配的第一个捕获组；读不出数返回 None。"""
-    try:
-        matches = list(re.finditer(metric["pattern"], output or "", re.M))
-    except re.error:
-        return None
-    if not matches:
-        return None
-    try:
-        value = float(matches[-1].group(1))
-    except (IndexError, TypeError, ValueError):
-        return None
-    return value if math.isfinite(value) else None
-
-
-def _metric_fields(raw: Any) -> dict[str, Any] | None:
-    if raw is None:
-        return None
-    if not isinstance(raw, dict):
-        raise _bad("metric must be an object {pattern, comparator, target, unit?}", "team_goal_check_invalid")
-    pattern = str(raw.get("pattern") or "")
-    if not pattern or len(pattern) > 500:
-        raise _bad("metric.pattern is required (a regex, at most 500 characters)", "team_goal_check_invalid")
-    try:
-        if re.compile(pattern).groups < 1:
-            raise _bad("metric.pattern needs a capture group for the number", "team_goal_check_invalid")
-    except re.error as error:
-        raise _bad(f"metric.pattern is not a valid regex: {error}", "team_goal_check_invalid") from error
-    comparator = raw.get("comparator") or "gte"
-    if comparator not in COMPARATORS:
-        raise _bad("metric.comparator must be gte, lte or eq", "team_goal_check_invalid")
-    target = raw.get("target")
-    if isinstance(target, bool) or not isinstance(target, (int, float)) or not math.isfinite(target):
-        raise _bad("metric.target must be a number", "team_goal_check_invalid")
-    return {"pattern": pattern, "comparator": comparator, "target": float(target),
-            "unit": str(raw.get("unit") or "")[:32]}
 
 
 # ---------------------------------------------------------------------------
@@ -164,74 +93,37 @@ def project_names(session: Session, ids: list[str]) -> dict[str, str]:
                                 .where(tm.TeamProject.id.in_(ids))).tuples().all())
 
 
-def checks_of(session: Session, goal_ids: list[str]) -> dict[str, list[tm.TeamGoalCheck]]:
-    out: dict[str, list[tm.TeamGoalCheck]] = defaultdict(list)
-    if goal_ids:
-        for c in session.scalars(select(tm.TeamGoalCheck).where(tm.TeamGoalCheck.goal_id.in_(goal_ids))
-                                 .order_by(tm.TeamGoalCheck.position, tm.TeamGoalCheck.created_at)):
-            out[c.goal_id].append(c)
-    return out
-
-
-def result_view(row: tm.TeamGoalCheckResult) -> dict[str, Any]:
-    return {"id": row.id, "check_id": row.check_id, "iteration_id": row.iteration_id,
-            "merge_request_id": row.merge_request_id, "purpose": row.purpose, "state": row.state,
-            "exit_code": row.exit_code, "metric_value": row.metric_value, "ref": row.ref, "output": row.output,
-            "created_at": row.created_at}
-
-
-def check_view(session: Session, c: tm.TeamGoalCheck, names: dict[str, str] | None = None,
-               history: list[tm.TeamGoalCheckResult] | None = None) -> dict[str, Any]:
-    if names is None:
-        names = project_names(session, [c.project_id] if c.project_id else [])
-    view = {"id": c.id, "goal_id": c.goal_id, "kind": c.kind, "name": c.name, "command": c.command or "",
-            "project_id": c.project_id, "project_name": names.get(c.project_id or "", ""),
-            "timeout_seconds": int(c.timeout_seconds or CHECK_TIMEOUT_DEFAULT), "metric": c.metric_json,
-            "protects": list(c.protects_json or []), "state": c.state, "exit_code": c.exit_code,
-            "output": c.output or "", "ref": c.ref or "", "metric_value": c.metric_value, "best_metric": c.best_metric,
-            "checked_at": c.checked_at, "confirmed_by": c.confirmed_by,
-            "confirmed_by_name": display_name(session, c.confirmed_by) if c.confirmed_by else "",
-            "confirmed_at": c.confirmed_at, "position": c.position, "created_at": c.created_at,
-            "updated_at": c.updated_at}
-    if history is not None:
-        view["history"] = [result_view(r) for r in history]
-    return view
-
-
-def verifier_summary(checks: list[tm.TeamGoalCheck]) -> dict[str, int]:
-    command = [c for c in checks if c.kind == "command"]
-    manual = [c for c in checks if c.kind == "manual"]
-    return {"passed": sum(1 for c in command if c.state == "passed"), "total": len(command),
-            "manual_passed": sum(1 for c in manual if c.state == "passed"), "manual_total": len(manual)}
-
-
 def goal_views(session: Session, goals: list[tm.TeamGoal]) -> list[dict[str, Any]]:
     if not goals:
         return []
     ids = [g.id for g in goals]
-    checks = checks_of(session, ids)
     counts = dict(session.execute(select(tm.TeamIssue.goal_id, func.count()).where(tm.TeamIssue.goal_id.in_(ids))
                                   .group_by(tm.TeamIssue.goal_id)).tuples().all())
     iterations = dict(session.execute(
         select(tm.TeamGoalIteration.goal_id, func.count()).where(tm.TeamGoalIteration.goal_id.in_(ids))
         .group_by(tm.TeamGoalIteration.goal_id)).tuples().all())
+    I = tm.TeamGoalIteration
+    newest = select(I.goal_id, func.max(I.seq).label("seq")).where(I.goal_id.in_(ids), I.verdict_json.is_not(None)) \
+        .group_by(I.goal_id).subquery()
+    evaluated = {gid: {"met": int(p or 0), "total": int(t or 0)} for gid, p, t in session.execute(
+        select(I.goal_id, I.passed, I.total).join(newest, (newest.c.goal_id == I.goal_id) & (newest.c.seq == I.seq)))}
     out = []
     for g in goals:
         out.append({
             "id": g.id, "space_id": g.space_id, "title": g.title,
-            "description": g.description, "status": g.status, "owner_type": g.owner_type, "owner_id": g.owner_id,
+            "description": g.description, "scope": g.scope, "constraints": g.constraints,
+            "done_when": g.done_when, "stop_if": g.stop_if, "status": g.status, "owner_type": g.owner_type, "owner_id": g.owner_id,
             "owner_name": tl._actor_name(session, g.owner_type, g.owner_id),  # noqa: SLF001
             "proposer_id": g.proposer_id, "proposer_name": display_name(session, g.proposer_id),
             "due_date": g.due_date, "stall_threshold": int(g.stall_threshold),
-            "verifier_confirmed_at": g.verifier_confirmed_at, "verified_at": g.verified_at,
             "ladder_level": int(g.ladder_level or 0), "no_progress": int(g.no_progress or 0),
-            "idle_level": int(g.idle_level or 0), "next_iteration_at": g.next_iteration_at,
+            "idle_level": int(g.idle_level or 0), "evaluation_streak": int(g.evaluation_streak or 0), "next_iteration_at": g.next_iteration_at,
             "pending_reasons": list(g.pending_reasons_json or []), "iteration_count": int(iterations.get(g.id, 0)),
             "issue_count": int(counts.get(g.id, 0)), "created_at": g.created_at, "updated_at": g.updated_at,
             "token_budget": g.token_budget,
             "paused": bool(g.paused_at), "paused_at": g.paused_at, "pause_reason": g.pause_reason,
-            "pause_detail": g.pause_detail_json,
-            "checks_running": bool(g.checks_requested_at), "verifier": verifier_summary(checks[g.id]),
+            "pause_detail": g.pause_detail_json, "achieved_at": g.achieved_at,
+            "evaluated": evaluated.get(g.id),
         })
     return out
 
@@ -280,10 +172,22 @@ def ledger_groups(session: Session, goal_id: str) -> dict[str, list[dict[str, An
 
 def iteration_view(row: tm.TeamGoalIteration) -> dict[str, Any]:
     return {"id": row.id, "seq": int(row.seq), "role": row.role, "run_id": row.run_id,
-            "reasons": list(row.reasons_json or []), "phase": row.phase, "passed": row.passed, "total": row.total,
-            "progress": row.progress, "regressed": list(row.regressed_json or []),
+            "reasons": list(row.reasons_json or []), "phase": row.phase, "submission": row.submission or "",
+            "evaluation_run_id": row.evaluation_run_id, "verdict": row.verdict_json, "passed": row.passed,
+            "total": row.total, "progress": row.progress,
             "ladder_level": int(row.ladder_level or 0), "ledger_missing": bool(row.ledger_missing),
             "tokens": int(row.tokens or 0), "started_at": row.started_at, "finished_at": row.finished_at}
+
+
+def last_evaluation(session: Session, goal_id: str) -> dict[str, Any] | None:
+    """最近一次评估：``{iteration, verdict..., at}``；没评估过 None。"""
+    I = tm.TeamGoalIteration
+    row = session.scalar(select(I).where(I.goal_id == goal_id, I.verdict_json.is_not(None))
+                         .order_by(I.seq.desc()).limit(1))
+    if row is None:
+        return None
+    return {**dict(row.verdict_json), "iteration": int(row.seq), "run_id": row.evaluation_run_id,
+            "at": row.finished_at or row.started_at}
 
 
 def issue_tree(session: Session, goal: tm.TeamGoal) -> list[dict[str, Any]]:
@@ -365,35 +269,12 @@ def paused_goal_for(session: Session, goal_id: str | None) -> tm.TeamGoal | None
     return goal if goal is not None and goal.paused_at and goal.status not in CLOSED else None
 
 
-def achieves_by_itself(session: Session, goal: tm.TeamGoal) -> bool:
-    """判据全是命令检查（没有要人看的）：全过就自动达成，不等人验收。"""
-    checks = checks_of(session, [goal.id])[goal.id]
-    return bool(checks) and all(c.kind == "command" for c in checks)
-
-
-def merge_needs_approval(session: Session, goal: tm.TeamGoal, project_id: str | None) -> bool:
-    """这个项目上没有命令检查，平台验不了，合并要提出人批。"""
-    return not any(c.kind == "command" and c.project_id == project_id for c in checks_of(session, [goal.id])[goal.id])
-
-
-def protected_patterns(session: Session, goal: tm.TeamGoal) -> list[str]:
-    """不许改的文件：各条检查的 ``protects``。"""
-    return list(dict.fromkeys(p for c in checks_of(session, [goal.id])[goal.id] for p in (c.protects_json or [])))
-
-
 def goal_detail(session: Session, goal: tm.TeamGoal) -> dict[str, Any]:
     from awb_cp.team.goal_engine import wait_state
     from awb_cp.team.merge_requests import goal_merge_requests
 
     view = goal_view(session, goal)
-    rows = checks_of(session, [goal.id])[goal.id]
-    history: dict[str, list[tm.TeamGoalCheckResult]] = defaultdict(list)
-    R = tm.TeamGoalCheckResult
-    for r in session.scalars(select(R).where(R.goal_id == goal.id).order_by(R.created_at.desc()).limit(30 * 20)):
-        if len(history[r.check_id]) < 30:
-            history[r.check_id].append(r)
-    names = project_names(session, sorted({c.project_id for c in rows if c.project_id}))
-    view["checks"] = [check_view(session, c, names, list(reversed(history.get(c.id, [])))) for c in rows]
+    view["evaluation"] = last_evaluation(session, goal.id)
     view["iterations"] = [iteration_view(r) for r in session.scalars(
         select(tm.TeamGoalIteration).where(tm.TeamGoalIteration.goal_id == goal.id)
         .order_by(tm.TeamGoalIteration.seq.desc()).limit(20))]
@@ -456,8 +337,12 @@ def _settings(body: dict[str, Any], *, create: bool) -> dict[str, Any]:
         if not title:
             raise _bad("title is required")
         out["title"] = title[:512]
-    if "description" in body or create:
-        out["description"] = str(body.get("description") or "")
+    for key in SECTIONS:
+        if key in body or create:
+            out[key] = str(body.get(key) or "").strip()
+    if "done_when" in out and not out["done_when"]:
+        raise _bad("a goal needs done conditions: done_when says what must be true, checkably, for it to be "
+                   "achieved", "team_goal_done_when_required")
     if body.get("due_date") not in (None, ""):
         try:
             out["due_date"] = date.fromisoformat(str(body["due_date"])).isoformat()
@@ -481,97 +366,9 @@ def _settings(body: dict[str, Any], *, create: bool) -> dict[str, Any]:
     return out
 
 
-def _str_list(value: Any, field: str, *, size: int = 512) -> list[str]:
-    if not isinstance(value, list) or len(value) > MAX_LIST_ITEMS:
-        raise _bad(f"{field} must be a list of at most {MAX_LIST_ITEMS} strings")
-    out = []
-    for item in value:
-        if not isinstance(item, str) or not item.strip():
-            raise _bad(f"{field} items must be non-empty strings")
-        out.append(item.strip()[:size])
-    return list(dict.fromkeys(out))
-
-
-def _check_fields(session: Session, space_id: str, raw: Any, *, kind: str | None = None) -> dict[str, Any]:
-    """一条检查的字段。``kind`` 给了表示改已有的那条（部分字段）。"""
-    if not isinstance(raw, dict):
-        raise _bad("each check must be an object", "team_goal_check_invalid")
-    partial = kind is not None
-    out: dict[str, Any] = {}
-    if not partial:
-        kind = raw.get("kind")
-        if kind not in CHECK_KINDS:
-            raise _bad("check kind must be 'command' or 'manual'", "team_goal_check_invalid")
-        out["kind"] = kind
-    if "name" in raw or not partial:
-        name = str(raw.get("name") or "").strip()
-        if not name:
-            raise _bad("check name is required", "team_goal_check_invalid")
-        out["name"] = name[:256]
-    if kind != "command":
-        return out
-    if "command" in raw or not partial:
-        command = str(raw.get("command") or "").strip()
-        if not command:
-            raise _bad("a command check needs a command", "team_goal_check_invalid")
-        out["command"] = command
-    if "project_id" in raw or not partial:
-        pid = str(raw.get("project_id") or "")
-        project = session.get(tm.TeamProject, pid) if pid else None
-        if project is None or project.space_id != space_id:
-            raise _bad("a command check needs a project of this team space", "team_goal_check_invalid")
-        out["project_id"] = pid
-    if "timeout_seconds" in raw:
-        value, (low, high) = raw["timeout_seconds"], CHECK_TIMEOUT_RANGE
-        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
-            raise _bad(f"timeout_seconds must be an integer between {low} and {high}", "team_goal_check_invalid")
-        out["timeout_seconds"] = value
-    if "metric" in raw:
-        out["metric_json"] = _metric_fields(raw["metric"])
-    if "protects" in raw:
-        out["protects_json"] = [p.removeprefix("./") for p in _str_list(raw["protects"] or [], "protects")]
-    return out
-
-
-def _parse_checks(session: Session, space_id: str, raw: Any) -> list[dict[str, Any]]:
-    if raw is None:
-        return []
-    if not isinstance(raw, list):
-        raise _bad("checks must be a list", "team_goal_check_invalid")
-    return [_check_fields(session, space_id, item) for item in raw]
-
-
-def _add_checks(session: Session, goal: tm.TeamGoal, items: list[dict[str, Any]]) -> None:
-    now = iso()
-    base = session.scalar(select(func.max(tm.TeamGoalCheck.position)).where(tm.TeamGoalCheck.goal_id == goal.id)) or 0
-    for i, item in enumerate(items, start=1):
-        session.add(tm.TeamGoalCheck(
-            id=new_id("tgck"), goal_id=goal.id, space_id=goal.space_id, kind=item["kind"], name=item["name"],
-            command=item.get("command", ""), project_id=item.get("project_id"),
-            timeout_seconds=item.get("timeout_seconds", CHECK_TIMEOUT_DEFAULT), position=float(base) + i,
-            metric_json=item.get("metric_json"), protects_json=item.get("protects_json", []),
-            state="pending", output="", ref="", created_at=now, updated_at=now))
-    session.flush()
-
-
-def _drop_checks(session: Session, goal_id: str) -> None:
-    session.execute(delete(tm.TeamGoalCheckResult).where(tm.TeamGoalCheckResult.goal_id == goal_id))
-    session.execute(delete(tm.TeamGoalCheck).where(tm.TeamGoalCheck.goal_id == goal_id))
-
-
-def check_count(session: Session, goal_id: str) -> int:
-    return int(session.scalar(select(func.count()).select_from(tm.TeamGoalCheck)
-                              .where(tm.TeamGoalCheck.goal_id == goal_id)) or 0)
-
-
-def _require_verifier(session: Session, goal_id: str) -> None:
-    if not check_count(session, goal_id):
-        raise _bad("the goal needs at least one check in its verifier", "team_goal_verifier_required")
-
-
 def goal_changed(session: Session, ctx: TeamContext, goal: tm.TeamGoal, changed: set[str], *,
                  actor_type: str, actor_id: str) -> None:
-    """目标的内容或判据被改了：记时间线；人改的、目标在推进中就记一个事件让负责人按新的干。调用方负责 ``_save``。"""
+    """目标的内容被改了：记时间线；人改的、目标在推进中就记一个事件让负责人按新的干。调用方负责 ``_save``。"""
     if not changed:
         return
     add_timeline(session, goal, kind="system", author_type=actor_type, author_id=actor_id,
@@ -592,28 +389,20 @@ def overdue(goal: tm.TeamGoal) -> bool:
         return False
 
 
-def protected_hits(patterns: list[str], files: list[str]) -> list[str]:
-    """改动文件里命中「不许改」的；``dir/`` 结尾的模式管整个目录，其余按 glob（``*`` 跨目录）。"""
-    hits = []
-    for path in files:
-        name = str(path).removeprefix("./")
-        for pattern in patterns:
-            if (pattern.endswith("/") and name.startswith(pattern)) or name == pattern or \
-                    fnmatch.fnmatchcase(name, pattern):
-                hits.append(name)
-                break
-    return hits
-
-
 def pause_text(reason: str, detail: dict[str, Any]) -> str:
     if reason == "budget":
         return f"Paused: token budget used up ({detail.get('used')} of {detail.get('budget')} tokens)."
     if reason == "deadline":
         return f"Paused: past the due date {detail.get('due_date')}."
-    if reason == "protected_paths":
-        files = ", ".join(detail.get("files") or [])
-        where = f" in {detail['issue_identifier']}" if detail.get("issue_identifier") else ""
-        return f"Paused: protected files were changed{where}: {files}."
+    if reason == "stop_condition":
+        return f"Stopped on a stop condition: {detail.get('condition') or ''}\n{detail.get('detail') or ''}".strip()
+    if reason == "evaluation_capped":
+        return (f"Paused: the evaluation found the goal not achieved {EVALUATION_CAP} times in a row. "
+                f"Latest: {detail.get('summary') or ''}").strip()
+    if reason == "installed":
+        return "Installed from a template: read its sections and budget, then resume it to start."
+    if reason == "done_when_missing":
+        return "Paused: the goal has no done conditions yet. Fill in done_when, then resume it."
     if reason == "question":
         return f"The owner stopped to ask: {detail.get('question') or ''}"
     if reason == "escalated":
@@ -649,7 +438,8 @@ def pause_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, reason: st
         recipients = [goal.proposer_id] if reason in ("question", "escalated") else \
             [goal.proposer_id, *owner_owners(session, goal)]
         title = {"question": f"Goal \"{goal.title}\": the owner has a question",
-                 "escalated": f"Goal \"{goal.title}\" needs your decision"}.get(
+                 "escalated": f"Goal \"{goal.title}\" needs your decision",
+                 "stop_condition": f"Goal \"{goal.title}\" stopped on a stop condition"}.get(
             reason, f"Goal \"{goal.title}\" was paused")
         for user_id in dict.fromkeys(r for r in recipients if r):
             inbox.notify(session, space_id=goal.space_id, recipient_id=user_id, type="goal_paused",
@@ -661,7 +451,8 @@ def pause_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, reason: st
 
 def _unpause(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_id: str, content: str) -> None:
     prev = _snapshot(goal)
-    changes = _assign(goal, {"paused_at": None, "pause_reason": None, "pause_detail_json": None})
+    changes = _assign(goal, {"paused_at": None, "pause_reason": None, "pause_detail_json": None,
+                             "evaluation_streak": 0})
     add_timeline(session, goal, kind="system", author_type=ACTOR_MEMBER, author_id=actor_id, event="resumed",
                  content=content)
     _save(session, ctx, goal, prev, changes, actor_type=ACTOR_MEMBER, actor_id=actor_id)
@@ -669,33 +460,22 @@ def _unpause(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_id:
         event(session, ctx, goal, "resumed")
 
 
-def confirm_verifier(session: Session, ctx: TeamContext, goal: tm.TeamGoal, user_id: str) -> None:
-    """提出人确认判据：drafting → running。"""
-    if user_id != goal.proposer_id:
-        raise TeamForbidden("only the proposer can confirm the verifier", "team_goal_forbidden")
-    _require_verifier(session, goal.id)
-    if not goal.token_budget:
-        raise _bad("set a token budget (token_budget) first", "team_goal_budget_required")
-    transition(session, ctx, goal, "running", allowed=("drafting",), event="verifier_confirmed",
-               actor_type=ACTOR_MEMBER, actor_id=user_id, verifier_confirmed_at=iso(), verifier_confirmed_by=user_id)
-    event(session, ctx, goal, "verifier_confirmed")
-
-
 def achieve_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, user_id: str) -> None:
-    transition(session, ctx, goal, "achieved", allowed=("verified", "running"), event="achieved",
+    transition(session, ctx, goal, "achieved", allowed=("running",), event="achieved",
                actor_type=ACTOR_MEMBER, actor_id=user_id, achieved_at=iso(), achieved_by=user_id)
 
 
 def reopen_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, user_id: str, note: str) -> None:
-    transition(session, ctx, goal, "running", allowed=("verified",), event="reopened", content=note,
-               actor_type=ACTOR_MEMBER, actor_id=user_id, verified_at=None)
+    transition(session, ctx, goal, "running", allowed=("achieved",), event="reopened", content=note,
+               actor_type=ACTOR_MEMBER, actor_id=user_id, achieved_at=None, achieved_by=None, evaluation_streak=0,
+               ladder_level=0, no_progress=0)
     if note:
         add_timeline(session, goal, kind="comment", author_type=ACTOR_MEMBER, author_id=user_id, content=note)
     event(session, ctx, goal, "reopened")
 
 
 def cancel_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, user_id: str) -> None:
-    transition(session, ctx, goal, "cancelled", allowed=("drafting", "running", "verified"), event="cancelled",
+    transition(session, ctx, goal, "cancelled", allowed=("running",), event="cancelled",
                actor_type=ACTOR_MEMBER, actor_id=user_id, cancelled_at=iso(), cancelled_by=user_id)
 
 
@@ -709,38 +489,20 @@ def resume_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_
                                "team_goal_budget_exceeded")
     if goal.pause_reason == "deadline" and overdue(goal):
         raise TeamConflict("the goal is still past its due date: change due_date first", "team_goal_overdue")
+    if not goal.done_when.strip():
+        raise TeamConflict("the goal has no done conditions: fill in done_when first", "team_goal_done_when_required")
     _unpause(session, ctx, goal, actor_id=actor_id, content=content)
 
 
 def enforce_after_run(session: Session, ctx: TeamContext, run: tm.TeamRun) -> None:
-    """一次运行结束后查硬边界：改了不许改的文件、额度用完。"""
+    """一次运行结束后查硬边界：额度用完。"""
     goal = session.get(tm.TeamGoal, run.goal_id) if run.goal_id else None
     if goal is None or goal.status in CLOSED:
         return
-    patterns = protected_patterns(session, goal)
-    hits = protected_hits(patterns, list(run.changed_files_json or [])) if patterns else []
-    if hits:
-        issue = session.get(tm.TeamIssue, run.issue_id) if run.issue_id else None
-        space = session.get(tm.TeamSpace, goal.space_id)
-        ident = f"{space.issue_prefix}-{issue.number}" if issue is not None and space is not None else ""
-        pause_goal(session, ctx, goal, "protected_paths",
-                   {"files": hits[:50], "issue_id": run.issue_id, "issue_identifier": ident, "run_id": run.id})
     if goal.token_budget and not goal.paused_at:
         used = tokens_used(session, goal)
         if used >= int(goal.token_budget):
             pause_goal(session, ctx, goal, "budget", {"used": used, "budget": int(goal.token_budget)})
-
-
-def request_checks(session: Session, ctx: TeamContext, goal: tm.TeamGoal, purpose: str, *, actor_type: str,
-                   actor_id: str) -> bool:
-    """请平台跑一遍命令检查（goal_checks.py 异步跑）。没有命令检查返回 False；已在排队时一轮结算优先。"""
-    if not any(c.kind == "command" for c in checks_of(session, [goal.id])[goal.id]):
-        return False
-    prev = _snapshot(goal)
-    purpose = "iteration" if "iteration" in (purpose, goal.checks_purpose) else purpose
-    changes = _assign(goal, {"checks_requested_at": goal.checks_requested_at or iso(), "checks_purpose": purpose})
-    _save(session, ctx, goal, prev, changes, actor_type=actor_type, actor_id=actor_id)
-    return True
 
 
 # ---------------------------------------------------------------------------
@@ -813,32 +575,26 @@ def _publish_ledger(session: Session, goal: tm.TeamGoal, rows: list[tm.TeamGoalL
 
 
 def create_goal(session: Session, ctx: TeamContext, *, space_id: str, actor_type: str, actor_id: str,
-                proposer_id: str, body: dict[str, Any], status: str | None = None,
-                start: bool = True) -> tm.TeamGoal:
-    """新建目标（人、模板安装共用）。带检查 → running，否则 drafting（负责人起草判据）。
-
-    必须有额度上限。``start=False``（模板安装）时不叫负责人起草，等人确认判据。"""
+                proposer_id: str, body: dict[str, Any]) -> tm.TeamGoal:
+    """新建目标，立即 running。必须有达成条件和额度上限。"""
+    unknown = set(body) - set(PATCHABLE)
+    if unknown:
+        raise _bad(f"unknown fields: {', '.join(sorted(unknown))}")
     fields = _settings(body, create=True)
     owner_type, owner_id = body.get("owner_type"), body.get("owner_id")
     _check_owner(session, space_id, owner_type, owner_id, proposer_id)
-    checks = _parse_checks(session, space_id, body.get("checks"))
-    status = status or ("running" if checks else "drafting")
     now = iso()
     goal = tm.TeamGoal(
         id=new_id("tgoal"), space_id=space_id, owner_type=owner_type,
-        owner_id=owner_id, proposer_id=proposer_id, created_by_type=actor_type, created_by_id=actor_id, status=status,
-        verifier_confirmed_at=now if status == "running" and actor_type == ACTOR_MEMBER else None,
-        verifier_confirmed_by=actor_id if status == "running" and actor_type == ACTOR_MEMBER else None,
-        ladder_level=0, no_progress=0, best_passed=0, idle_level=0, pending_reasons_json=[], revision=1,
-        created_at=now, updated_at=now, **fields)
+        owner_id=owner_id, proposer_id=proposer_id, created_by_type=actor_type, created_by_id=actor_id,
+        status="running", ladder_level=0, no_progress=0, best_passed=0, idle_level=0, evaluation_streak=0,
+        pending_reasons_json=[], revision=1, created_at=now, updated_at=now, **fields)
     session.add(goal)
     session.flush()
-    _add_checks(session, goal, checks)
     publish(session, "goal:created", {"goal": goal_view(session, goal)}, space_id=space_id, actor_type=actor_type,
             actor_id=actor_id)
     ctx.bus.emit(session, "goal.created", goal=goal, actor_type=actor_type, actor_id=actor_id)
-    if start:
-        event(session, ctx, goal, "created")
+    event(session, ctx, goal, "created")
     return goal
 
 
@@ -913,15 +669,8 @@ def answer_decision(session: Session, ctx: TeamContext, row: tm.TeamGoalLedgerEn
     return row
 
 
-def _checks_changed(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_type: str, actor_id: str) -> None:
-    """判据的定义变了（检查的增删改）。"""
-    prev = _snapshot(goal)
-    goal_changed(session, ctx, goal, {"checks"}, actor_type=actor_type, actor_id=actor_id)
-    _save(session, ctx, goal, prev, {"checks"}, actor_type=actor_type, actor_id=actor_id)
-
-
 def delete_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_type: str, actor_id: str) -> None:
-    """删目标：任务摘掉目标，连同判据、迭代、账本、时间线一起删。"""
+    """删目标：任务摘掉目标，连同迭代、账本、时间线一起删。"""
     from awb_cp.team.issues import issue_view
 
     cancel_queued_goal_runs(session, ctx, goal)
@@ -933,7 +682,6 @@ def delete_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_
         publish(session, "issue:updated", {"issue": issue_view(session, issue), "issue_revision": int(issue.revision),
                                            "changes": ["goal_id"]},
                 space_id=issue.space_id, actor_type=actor_type, actor_id=actor_id)
-    _drop_checks(session, goal.id)
     for model in (tm.TeamGoalIteration, tm.TeamGoalLedgerEntry, tm.TeamGoalUpdate):
         session.execute(delete(model).where(model.goal_id == goal.id))
     for mr in session.scalars(select(tm.TeamMergeRequest).where(tm.TeamMergeRequest.goal_id == goal.id)):
@@ -1097,21 +845,6 @@ def _tool_goal(session: Session, ident: RunIdentity, ref: Any, *, owner_only: bo
                         "team_goal_forbidden")
 
 
-_METRIC = {"type": "object", "description": "Read a number from the output: the first capture group of the last "
-           "match of `pattern`; the check passes only if it meets `comparator` `target`",
-           "properties": {"pattern": {"type": "string"}, "comparator": {"type": "string", "enum": list(COMPARATORS)},
-                          "target": {"type": "number"}, "unit": {"type": "string"}},
-           "required": ["pattern", "target"], "additionalProperties": False}
-_CHECK_ITEM = {"type": "object", "properties": {
-    "kind": {"type": "string", "enum": list(CHECK_KINDS)}, "name": {"type": "string"},
-    "command": {"type": "string", "description": "command checks: run with sh -c in a clean copy of the project's "
-                                                 "default branch; exit code 0 = pass"},
-    "project_id": {"type": "string", "description": "command checks: the project to run it in"},
-    "timeout_seconds": {"type": "integer"}, "metric": _METRIC,
-    "protects": {"type": "array", "items": {"type": "string"},
-                 "description": "Files this check reads (tests, fixtures, thresholds), as globs; nobody may change "
-                                "them while the goal runs"}},
-    "required": ["kind", "name"], "additionalProperties": False}
 _MILESTONE = {"type": "object", "properties": {
     "id": {"type": "string", "description": "Existing milestone to change; leave out to add one"},
     "title": {"type": "string"}, "detail": {"type": "string"},
@@ -1151,7 +884,7 @@ def register_tools(ctx: TeamContext) -> None:
 
     @tool("goal_list", "Goals you can work on: owned by you or a squad you lead / belong to, plus the goal of your "
           "current run. In a person's session: every goal of the team space.",
-          {"status": p("string", "Statuses, comma-separated (drafting, running, verified, achieved, cancelled)")})
+          {"status": p("string", "Statuses, comma-separated (running, achieved, cancelled)")})
     def goal_list(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         G, S, SM = tm.TeamGoal, tm.TeamSquad, tm.TeamSquadMember
         statuses = [s.strip() for s in str(args.get("status") or "").split(",") if s.strip()]
@@ -1169,46 +902,11 @@ def register_tools(ctx: TeamContext) -> None:
             conds.append(G.status.in_(statuses))
         return {"goals": goal_views(session, list(session.scalars(select(G).where(*conds).order_by(G.created_at))))}
 
-    @tool("goal_get", "One goal: the verifier (checks with their latest results), iterations, the work ledger, what "
-          "the goal is waiting for, usage, the issue tree and the timeline.", {"goal_id": goal_ref})
+    @tool("goal_get", "One goal: its five sections (objective, scope, constraints, done conditions, stop conditions), "
+          "the latest evaluation, iterations, the work ledger, what the goal is waiting for, usage, the issue tree "
+          "and the timeline.", {"goal_id": goal_ref})
     def goal_get(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         return goal_detail(session, _tool_goal(session, ident, args.get("goal_id"), owner_only=False))
-
-    @tool("goal_verifier_propose", "While the goal is drafting: propose its verifier (the checks that decide when it "
-          "is done) and the first milestones, for the proposer to confirm. Prefer command checks "
-          "the platform can run; add a metric when progress is a number. Replaces all checks.", {
-              "goal_id": goal_ref,
-              "checks": p("array", "At least one", items=_CHECK_ITEM),
-              "milestones": p("array", "Initial milestones of the plan", items=_MILESTONE)},
-          ("checks",))
-    def goal_verifier_propose(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=True)
-        if goal.status != "drafting":
-            raise TeamConflict(f"goal is {goal.status}; a verifier can only be proposed while drafting",
-                               "team_goal_status_invalid", data={"status": goal.status})
-        checks = _parse_checks(session, goal.space_id, args["checks"])
-        if not checks:
-            raise _bad("propose at least one check", "team_goal_verifier_required")
-        prev = _snapshot(goal)
-        _drop_checks(session, goal.id)
-        _add_checks(session, goal, checks)
-        changes = {"checks"}
-        if args.get("milestones"):
-            ledger_update(session, goal, {"milestones": args["milestones"]}, **{
-                "author_type": ACTOR_EMPLOYEE, "author_id": ident.employee_id})
-        summary = "\n".join(f"- {c['name']}" + (f": `{c['command']}`" if c.get("command") else " (manual)")
-                            for c in checks)
-        add_timeline(session, goal, kind="system", author_type=ACTOR_EMPLOYEE, author_id=ident.employee_id,
-                     event="verifier_proposed", content=summary, run_id=ident.run_id)
-        inbox = ctx_.services.get("inbox")
-        if inbox is not None:
-            inbox.notify(session, space_id=goal.space_id, recipient_id=goal.proposer_id,
-                         type="goal_verifier_proposed", severity="action_required",
-                         title=f"Confirm how goal \"{goal.title}\" will be judged done", body=summary[:2000],
-                         actor_type=ACTOR_EMPLOYEE, actor_id=ident.employee_id, details={"goal_id": goal.id})
-        _save(session, ctx_, goal, prev, changes, **me(ident))
-        return {**goal_view(session, goal), "message": "Verifier proposed. Work starts once the proposer confirms it; "
-                                                       "end this run now."}
 
     @tool("goal_ledger_update", "Update the goal's work ledger, your memory across iterations. Call it once every "
           "iteration: mark milestones, record what you tried and how it went, add facts you learned, and record "
@@ -1287,36 +985,80 @@ def register_tools(ctx: TeamContext) -> None:
         pause_goal(session, ctx_, goal, "escalated", detail, **me(ident))
         return {"paused": True, "message": "Decision packet sent; the goal is paused. End your run now."}
 
-    @tool("goal_checks_run", "Ask the platform to run the goal's command checks now (each in a clean copy of its "
-          "project's default branch). Results arrive in a while; read them with goal_get. The platform also runs "
-          "them by itself at the end of every iteration.", {"goal_id": goal_ref})
-    def goal_checks_run(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=False)
-        return {"requested": request_checks(session, ctx_, goal, "manual", **me(ident))}
-
-    @tool("goal_submit", "Only for goals without command checks: tell the platform the work is done, so the goal goes "
-          "to the proposer's review. Goals with command checks go to review by themselves when every check passes.",
-          {"goal_id": goal_ref, "content": p("string", "Why it is done")})
+    @tool("goal_submit", "You believe the goal is achieved. Only after your completion audit: go through every done "
+          "condition, find the evidence that proves it on the current state (files, command output you ran this "
+          "iteration, merged branches) and check the scope and constraints were kept. The platform then starts an "
+          "independent evaluation; it decides, not you. Uncertain or indirect evidence means not done: keep working "
+          "instead.", {"goal_id": goal_ref,
+                       "audit": p("string", "Each done condition with the evidence that proves it; scope and "
+                                            "constraints kept")}, ("audit",))
     def goal_submit(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=True)
-        if any(c.kind == "command" for c in checks_of(session, [goal.id])[goal.id]):
-            raise TeamConflict("this goal has command checks: it goes to review by itself when they all pass",
-                               "team_goal_verified_by_checks")
-        transition(session, ctx_, goal, "verified", allowed=("running",), event="verified",
-                   content=str(args.get("content") or ""), run_id=ident.run_id, verified_at=iso(), **me(ident))
-        return goal_view(session, goal)
+        if goal.status != "running" or goal.paused_at:
+            raise TeamConflict(f"goal is {'paused' if goal.paused_at else goal.status}", "team_goal_status_invalid",
+                               data={"status": goal.status})
+        audit = str(args["audit"]).strip()
+        if not audit:
+            raise TeamError("audit is required", "INVALID_ARGS")
+        from awb_cp.team.goal_engine import iteration_runs
 
-    @tool("goal_create", "Create a goal: an outcome a digital employee or squad works toward on its own until the "
-          "verifier (its checks) passes. A token budget is required. With checks it starts running; without, it "
-          "starts drafting and the owner proposes a verifier for you (the proposer) to confirm.", {
-              "title": p("string", "What should be true when the goal is achieved"),
-              "description": p("string", "Background and details"),
+        it = current_iteration(session, goal.id)
+        if it is None or ident.run_id not in iteration_runs(session, it) or it.phase not in ("running", "work"):
+            raise TeamConflict("submit from the goal's own iteration run", "team_goal_not_in_iteration")
+        it.submission = audit[:20000]
+        add_timeline(session, goal, kind="system", author_type=ACTOR_EMPLOYEE, author_id=ident.employee_id,
+                     event="submitted", content=audit[:4000], run_id=ident.run_id)
+        return {"submitted": True, "message": "Submitted. When the work you started has finished, an independent "
+                                              "evaluation checks the goal. End this run now."}
+
+    @tool("goal_stop", "Stop the goal because one of its stop conditions is hit (or would have to be broken to go "
+          "on). The goal is paused and the proposer is told; end your run right after.", {
+              "goal_id": goal_ref, "condition": p("string", "Which stop condition, as written in the goal"),
+              "detail": p("string", "What you found that hits it")}, ("condition", "detail"))
+    def goal_stop(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=False)
+        if goal.status in CLOSED:
+            raise TeamConflict(f"goal is {goal.status}", "team_goal_status_invalid", data={"status": goal.status})
+        pause_goal(session, ctx_, goal, "stop_condition",
+                   {"condition": str(args["condition"]).strip()[:2000], "detail": str(args["detail"]).strip()[:8000],
+                    "run_id": ident.run_id}, **me(ident))
+        return {"paused": True, "message": "The goal is stopped and the proposer is told. End your run now."}
+
+    def evaluator(session: Session, ident: RunIdentity) -> bool:
+        """只在评估运行里出现（目标评估、合并审查）。"""
+        run = session.get(tm.TeamRun, ident.run_id) if ident.actor_type == ACTOR_EMPLOYEE and ident.run_id else None
+        return run is not None and (run.context_json or {}).get("goal_role") in EVALUATION_ROLES
+
+    @tool("goal_evaluation_report", "Only in an evaluation run: report your verdict. One item per done condition "
+          "(and per scope / constraint you found broken), each with the evidence you checked yourself.", {
+              "verdict": p("string", "met: every done condition is proven and nothing in scope / constraints was "
+                                     "broken; not_met: anything missing, broken or unproven; stop: a stop condition "
+                                     "is hit", enum=list(VERDICTS)),
+              "items": p("array", "Per condition", items={"type": "object", "properties": {
+                  "condition": {"type": "string"}, "met": {"type": "boolean"},
+                  "evidence": {"type": "string", "description": "What you looked at or ran, and what it showed"}},
+                  "required": ["condition", "met", "evidence"], "additionalProperties": False}),
+              "summary": p("string", "One or two sentences")}, ("verdict", "items", "summary"), visible=evaluator)
+    def goal_evaluation_report(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        engine = ctx_.services.get("goal_engine")
+        if engine is None:
+            raise TeamError("goal engine is not running", "team_goal_engine_unavailable")
+        return engine.record_verdict(session, ident, args)
+
+    @tool("goal_create", "Create a goal: an outcome a digital employee or squad works toward on its own, through "
+          "issues, until an independent AI evaluation finds every done condition met. It starts right away. Write "
+          "the done conditions so they can be checked (a command and its exit code, a number with a threshold, a "
+          "file that must exist), not vague wishes.", {
+              "title": p("string", "The objective: what should be true at the end"),
+              "description": p("string", "More about the objective"),
+              "scope": p("string", "Which files / modules / projects may be changed"),
+              "constraints": p("string", "What must not be done (one per line)"),
+              "done_when": p("string", "Done conditions, one per line, each checkable"),
+              "stop_if": p("string", "When to stop and ask instead of going on (one per line)"),
               "owner": p("string", "The digital employee or squad that works on it (name or id)"),
               "token_budget": p("integer", "Token budget for all its runs", minimum=1),
-              "due_date": p("string", "YYYY-MM-DD"),
-              "checks": p("array", "The verifier. When every check is a command check and they all pass, the goal "
-                                   "is achieved by itself; add a manual check to review it yourself", items=_CHECK_ITEM)},
-          ("title", "owner", "token_budget"), visible=person_only)
+              "due_date": p("string", "YYYY-MM-DD")},
+          ("title", "done_when", "owner", "token_budget"), visible=person_only)
     def goal_create(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         kind, owner_id = tl._resolve_actor(session, ident.space_id, args["owner"])  # noqa: SLF001
         if kind not in (ACTOR_EMPLOYEE, ACTOR_SQUAD):
@@ -1327,21 +1069,14 @@ def register_tools(ctx: TeamContext) -> None:
                            proposer_id=ident.employee_id, body=body)
         return goal_detail(session, goal)
 
-    @tool("goal_confirm_verifier", "As the proposer, confirm the goal's verifier: drafting → running, the owner "
-          "starts working.", {"goal_id": goal_ref}, ("goal_id",), visible=person_only)
-    def goal_confirm_verifier(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        goal = _tool_goal(session, ident, args["goal_id"], owner_only=False)
-        confirm_verifier(session, ctx_, goal, ident.employee_id)
-        return goal_view(session, goal)
-
-    @tool("goal_achieve", "Mark the goal achieved (from verified, or running when you accept it as is). Proposer or "
+    @tool("goal_achieve", "Mark a running goal achieved yourself, without waiting for the evaluation. Proposer or "
           "team-space owner / admin.", {"goal_id": goal_ref}, ("goal_id",), visible=person_only)
     def goal_achieve(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         goal = manager(session, ident, args["goal_id"])
         achieve_goal(session, ctx_, goal, ident.employee_id)
         return goal_view(session, goal)
 
-    @tool("goal_reopen", "Send a verified goal back to work, with what is still missing. Proposer or team-space "
+    @tool("goal_reopen", "Send an achieved goal back to work, with what is still missing. Proposer or team-space "
           "owner / admin.", {"goal_id": goal_ref, "content": p("string", "What is still missing")}, ("goal_id",),
           visible=person_only)
     def goal_reopen(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
@@ -1356,8 +1091,8 @@ def register_tools(ctx: TeamContext) -> None:
         cancel_goal(session, ctx_, goal, ident.employee_id)
         return goal_view(session, goal)
 
-    @tool("goal_resume", "Resume a paused goal (budget, deadline, protected files ...). Proposer or team-space "
-          "owner / admin.", {"goal_id": goal_ref, "content": p("string", "Note for the owner")}, ("goal_id",),
+    @tool("goal_resume", "Resume a paused goal (budget, deadline, stop condition, evaluation ...). Proposer or "
+          "team-space owner / admin.", {"goal_id": goal_ref, "content": p("string", "Note for the owner")}, ("goal_id",),
           visible=person_only)
     def goal_resume(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         goal = manager(session, ident, args["goal_id"])
@@ -1449,13 +1184,6 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     # ---- 状态 ----
 
-    @router.post("/v1/goals/{goal_id}/confirm-verifier")
-    def confirm_verifier_route(goal_id: str, user: dict = Depends(current_user)):
-        with ctx.session() as session:
-            goal, _ = load_goal_for_user(session, goal_id, user["id"])
-            confirm_verifier(session, ctx, goal, user["id"])
-            return ok(goal_view(session, goal))
-
     @router.post("/v1/goals/{goal_id}/achieve")
     def achieve_route(goal_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
@@ -1484,68 +1212,6 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             goal = managed(session, goal_id, user)
             resume_goal(session, ctx, goal, actor_id=user["id"], content=str(body.get("content") or "").strip())
-            return ok(goal_view(session, goal))
-
-    # ---- 判据 ----
-
-    def managed_check(session: Session, check_id: str, user: dict) -> tuple[tm.TeamGoalCheck, tm.TeamGoal]:
-        check = session.get(tm.TeamGoalCheck, check_id)
-        if check is None:
-            raise TeamNotFound("check not found", "team_goal_check_not_found")
-        return check, managed(session, check.goal_id, user)
-
-    @router.post("/v1/goals/{goal_id}/checks")
-    def add_check_route(goal_id: str, body: dict[str, Any] = Body(default_factory=dict),
-                        user: dict = Depends(current_user)):
-        with ctx.session() as session:
-            goal = managed(session, goal_id, user)
-            _add_checks(session, goal, [_check_fields(session, goal.space_id, body)])
-            _checks_changed(session, ctx, goal, actor_type=ACTOR_MEMBER, actor_id=user["id"])
-            return ok(goal_detail(session, goal))
-
-    @router.patch("/v1/goal-checks/{check_id}")
-    def update_check_route(check_id: str, body: dict[str, Any] = Body(default_factory=dict),
-                           user: dict = Depends(current_user)):
-        with ctx.session() as session:
-            check, goal = managed_check(session, check_id, user)
-            confirmed = body.pop("confirmed", None)
-            fields = _check_fields(session, goal.space_id, body, kind=check.kind) if body else {}
-            if any(getattr(check, k) != v for k, v in fields.items()):
-                for k, v in fields.items():
-                    setattr(check, k, v)
-                check.state, check.exit_code, check.output, check.ref, check.checked_at = "pending", None, "", "", None
-                check.metric_value, check.best_metric, check.updated_at = None, None, iso()
-                _checks_changed(session, ctx, goal, actor_type=ACTOR_MEMBER, actor_id=user["id"])
-            if confirmed is not None:
-                if check.kind != "manual" or not isinstance(confirmed, bool):
-                    raise _bad("only manual checks can be confirmed, with confirmed: true|false",
-                               "team_goal_check_invalid")
-                check.state = "passed" if confirmed else "pending"
-                check.confirmed_by, check.confirmed_at = (user["id"], iso()) if confirmed else (None, None)
-                check.updated_at = iso()
-                publish(session, "goal_check:updated", {"goal_id": goal.id, "check": check_view(session, check)},
-                        space_id=goal.space_id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
-                _save(session, ctx, goal, _snapshot(goal), {"checks"}, actor_type=ACTOR_MEMBER, actor_id=user["id"])
-            return ok(check_view(session, check))
-
-    @router.delete("/v1/goal-checks/{check_id}")
-    def delete_check_route(check_id: str, user: dict = Depends(current_user)):
-        with ctx.session() as session:
-            check, goal = managed_check(session, check_id, user)
-            if goal.status != "drafting" and check_count(session, goal.id) <= 1:
-                raise _bad("the goal needs at least one check in its verifier", "team_goal_verifier_required")
-            session.execute(delete(tm.TeamGoalCheckResult).where(tm.TeamGoalCheckResult.check_id == check.id))
-            session.delete(check)
-            session.flush()
-            _checks_changed(session, ctx, goal, actor_type=ACTOR_MEMBER, actor_id=user["id"])
-            return ok(goal_detail(session, goal))
-
-    @router.post("/v1/goals/{goal_id}/run-checks")
-    def run_checks_route(goal_id: str, user: dict = Depends(current_user)):
-        with ctx.session() as session:
-            goal = managed(session, goal_id, user)
-            if not request_checks(session, ctx, goal, "manual", actor_type=ACTOR_MEMBER, actor_id=user["id"]):
-                raise _bad("this goal has no command checks", "team_goal_no_command_checks")
             return ok(goal_view(session, goal))
 
     # ---- 留言、决策 ----

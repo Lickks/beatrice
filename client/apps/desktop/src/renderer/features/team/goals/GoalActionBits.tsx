@@ -1,7 +1,7 @@
 /**
- * 目标详情页和收件箱共用的操作小件：带忙碌 / 报错 / 刷新的动作执行器、回复框、合并请求的批准 / 驳回、继续按钮。
+ * 目标详情页和收件箱共用的操作小件：带忙碌 / 报错 / 刷新的动作执行器、回复框、继续按钮。
  */
-import { useCallback, useState, type ReactNode } from 'react';
+import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
@@ -11,12 +11,11 @@ import { decodeTeamError } from '../api';
 import { teamQueryClient } from '../query/client';
 import { goalKeys } from '../query/pageQueries';
 import { goalApi } from './goalApi';
-import type { GoalMergeRequest } from './model';
 
-/** 判据缺失的 422 给人话，其余原样 */
+/** 达成条件缺失给人话，其余原样 */
 export function useGoalErrorText() {
   const { t } = useTranslation('teamGoals');
-  return (e: unknown) => (decodeTeamError(e).code === 'team_goal_verifier_required' ? t('error.verifierRequired') : e instanceof Error ? e.message : String(e));
+  return (e: unknown) => (decodeTeamError(e).code === 'team_goal_done_when_required' ? t('error.doneWhenRequired') : e instanceof Error ? e.message : String(e));
 }
 
 /** 执行一个动作：忙碌态、报错文案、成功后让目标详情 / 列表重取。run 返回是否成功。 */
@@ -83,40 +82,5 @@ export function ResumeControl({ goalId, busy, run }: { goalId: string; busy: boo
         {t('pause.resume')}
       </Button>
     </span>
-  );
-}
-
-/** 待批的合并请求：批准合并 / 驳回（填原因） */
-export function MergeDecision({ mr, busy, run, extra }: { mr: Pick<GoalMergeRequest, 'id'>; busy: boolean; run: (fn: () => Promise<unknown>) => Promise<boolean>; extra?: ReactNode }) {
-  const { t } = useTranslation('teamGoals');
-  const [rejecting, setRejecting] = useState(false);
-  const [reason, setReason] = useState('');
-  return (
-    <div className="mt-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <Button variant="cta" size="xs" disabled={busy} onClick={() => void run(() => goalApi.approveMerge(mr.id))}>
-          {t('merge.approve')}
-        </Button>
-        {!rejecting && (
-          <Button variant="secondary" size="xs" disabled={busy} onClick={() => setRejecting(true)}>
-            {t('merge.reject')}
-          </Button>
-        )}
-        {extra}
-      </div>
-      {rejecting && (
-        <div className="mt-2 flex items-center gap-2">
-          <Input value={reason} onChange={setReason} size="sm" className="min-w-0 flex-1" ariaLabel={t('merge.rejectReason')} placeholder={t('merge.rejectReason')} />
-          <Button
-            variant="secondary"
-            size="xs"
-            disabled={busy || !reason.trim()}
-            onClick={() => void run(() => goalApi.rejectMerge(mr.id, reason.trim())).then((ok) => ok && (setRejecting(false), setReason('')))}
-          >
-            {t('merge.confirmReject')}
-          </Button>
-        </div>
-      )}
-    </div>
   );
 }
