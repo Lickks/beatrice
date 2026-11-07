@@ -156,8 +156,6 @@ export interface NewMakerDraft {
    * 也不得在已打标后改写 lastByVendor.model / providerId / effort。
    */
   modelChosenByVendor: Partial<Record<MakerVendor, boolean>>;
-  /** Local new-task default. null follows the product default (auto). */
-  newChatDefaultPermissionMode?: PermissionMode | null;
 }
 
 /**
@@ -227,7 +225,6 @@ function makeDefault(): NewMakerDraft {
       codex: defaultVendorPrefs('codex'),
     },
     modelChosenByVendor: {},
-    newChatDefaultPermissionMode: null,
   };
 }
 
@@ -329,11 +326,8 @@ function sanitize(raw: unknown): NewMakerDraft {
     };
   })();
   const collab: CollabDraft = { enabled: collabEnabled, worker: collabWorker, workerConfig };
-  const newChatDefaultPermissionMode =
-    r.newChatDefaultPermissionMode === 'auto' || r.newChatDefaultPermissionMode === 'bypassPermissions'
-      ? r.newChatDefaultPermissionMode : null;
   const sanitizeVendorPrefs = (p: Partial<VendorPrefs> | undefined, v: MakerVendor): VendorPrefs => {
-    const fallback = { ...defaultVendorPrefs(v), permissionMode: newChatDefaultPermissionMode ?? 'auto' };
+    const fallback = defaultVendorPrefs(v);
     const permissionModeCustomized = p?.permissionModeCustomized === true ||
       (p?.permissionModeCustomized === undefined && typeof p?.permissionMode === 'string' &&
         p.permissionMode !== 'auto' && p.permissionMode !== 'plan');
@@ -402,7 +396,6 @@ function sanitize(raw: unknown): NewMakerDraft {
       codex: sanitizeVendorPrefs(lastByVendorRaw.codex, 'codex'),
     },
     modelChosenByVendor,
-    newChatDefaultPermissionMode,
   };
 }
 
@@ -642,25 +635,10 @@ export function setWorktreePreference(enabled: boolean): void {
   emit();
 }
 
-/** Only explicit settings changes update the default; preserve independent picker choices. */
-export function setNewChatDefaultPermissionMode(mode: PermissionMode | null): void {
-  if (mode !== null && mode !== 'auto' && mode !== 'bypassPermissions') return;
-  const lastByVendor = { ...currentDraft.lastByVendor };
-  for (const vendor of ['cc', 'pi', 'codex', 'orca'] as const) {
-    if (!lastByVendor[vendor].permissionModeCustomized) {
-      lastByVendor[vendor] = { ...lastByVendor[vendor], permissionMode: mode ?? 'auto', permissionModeCustomized: false };
-    }
-  }
-  currentDraft = { ...currentDraft, newChatDefaultPermissionMode: mode, lastByVendor };
-  scheduleWrite();
-  emit();
-}
-
 export function patchDraft(patch: Partial<NewMakerDraft>): void {
   const normalizedPatch: Partial<NewMakerDraft> = { ...patch };
   // worktree 偏好只能经 setWorktreePreference 写入。把这条约束放在 store 边界，
   // 避免项目切换、草稿恢复或未来的通用 patch 调用方绕过「仅 checkbox 修改」契约。
-  delete normalizedPatch.newChatDefaultPermissionMode;
   delete normalizedPatch.worktreeEnabled;
   delete normalizedPatch.worktreePreferenceCustomized;
   if ('workingDir' in normalizedPatch) {

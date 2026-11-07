@@ -206,7 +206,6 @@ import {
   getVisibleSidebarSessionIds,
   pickSessionIdAfterRemoval,
 } from './lib/sessionRemovalNavigation';
-import { onRequestSessionSwitch, pickAdjacentSessionId } from './lib/sessionSwitchCommands';
 import {
   unreadSuccessScheduleRunIds,
   type AutomationScheduleAction,

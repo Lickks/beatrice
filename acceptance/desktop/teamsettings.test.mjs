@@ -71,7 +71,7 @@ test(acc.case('D-930', 'Team 快捷键在应用设置里能看能改：改了新
   const space = await createSpace(me.token);
   await go(page, '#/settings?tab=shortcuts');
   const expected = [['新建任务', 'C'], ['搜索', 'Ctrl+K'], ['打开或关闭对话', 'Ctrl+J'], ['打开或关闭右侧栏', 'Ctrl+/'],
-    ['后退', 'Ctrl+['], ['前进', 'Ctrl+]'], ['搜索任务', '/'], ['归档通知', 'E'], ['前往收件箱', '未设置']];
+    ['搜索任务', '/'], ['归档通知', 'E'], ['前往收件箱', '未设置']];
   for (const [label, keys] of expected) {
     const text = await teamShortcutRow(label).innerText();
     assert.ok(text.includes(keys), `「团队」里「${label}」不是 ${keys}：${text}`);

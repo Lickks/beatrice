@@ -550,9 +550,6 @@
     "refreshFromSource": "從來源更新"
   },
   "settings": {
-    "newChatDefaults": {
-      "title": "新任務預設權限"
-    },
     "mcp": {
       "dialog": {
         "editTitle": "編輯 MCP 伺服器",
@@ -3402,14 +3399,6 @@
         "toggle-sidebar": {
           "label": "切換側邊欄",
           "description": "收起或展開左側任務列表"
-        },
-        "session-history-back": {
-          "label": "上一個任務",
-          "description": "依瀏覽順序回到上一個開啟的任務"
-        },
-        "session-history-forward": {
-          "label": "下一個任務",
-          "description": "依瀏覽順序前往下一個任務"
         },
         "team-go-forward": {
           "description": "回到上一頁之前的頁面",
@@ -8409,10 +8398,6 @@
       "title": "正在關閉…"
     },
     "menu": "選單",
-    "historyBack": "瀏覽上一個任務",
-    "historyForward": "瀏覽下一個任務",
-    "historyBackUnavailable": "沒有上一個任務",
-    "historyForwardUnavailable": "沒有下一個任務",
     "maximize": "最大化",
     "updateCheckToast": {
       "downloading": "正在下載新版本，請稍後…",
