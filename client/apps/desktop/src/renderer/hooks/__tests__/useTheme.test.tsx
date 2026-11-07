@@ -35,9 +35,6 @@ function wrapper({ children }: { children: ReactNode }) {
   return createElement(ThemeProvider, null, children);
 }
 
-function utilityWindowWrapper({ children }: { children: ReactNode }) {
-  return createElement(ThemeProvider, { children, syncWindowVibrancy: false });
-}
 
 // 构造 storage 事件:用普通 Event + 显式 key/newValue,避免依赖 jsdom 对
 // StorageEvent 构造函数第二参数(init)的重载支持(CodeQL: superfluous trailing arguments)。

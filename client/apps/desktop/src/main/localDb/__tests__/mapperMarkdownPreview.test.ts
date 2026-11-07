@@ -6,7 +6,7 @@ vi.mock('../../../shared/markdownPreviewText', async (importOriginal) => {
   return { ...actual, markdownPreviewText: vi.fn(actual.markdownPreviewText) };
 });
 
-import { extractMessagePreview, finalizePlainPreview, sessionToCamel } from '../mapper';
+import { extractMessagePreview, finalizePlainPreview, sessionToCamel, type SessionRowWithCount } from '../mapper';
 
 describe('sidebar Markdown preview', () => {
   // Unit regression: repeated task-list reads must reuse the same pure preview

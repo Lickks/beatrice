@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  normalizeWorkingDirForComparison,
   normalizeWorkingDirForGrouping,
   normalizeWorkingDirForProjectSettings,
   normalizeWorkingDirForStorage,
-  workingDirEquals,
 } from '../workingDir';
 
 describe('workingDir normalization', () => {

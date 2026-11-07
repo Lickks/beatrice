@@ -36,7 +36,6 @@ vi.mock('../components/chat/ImageMissingPlaceholder', async (importOriginal) => 
 });
 
 import { ChatImageView } from '../components/chat/ChatImageView';
-import { prepareShareMessageClone } from '../lib/shareConversationImage';
 import { activateInlineLinkFromKeyboard } from '../components/chat/linkInteraction';
 
 afterEach(() => {

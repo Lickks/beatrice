@@ -36,9 +36,6 @@ interface ComparablePrice {
   cacheReadPerMtok: number | null;
   cacheCreatePerMtok: number | null;
   inputTokenPriceBands?: ModelPriceQuote['inputTokenPriceBands'];
-  /** 比较口径不含 1h 缓存写入价和 Fast 价(见 comparable),以保存基线做合并时这两项取不到。 */
-  cacheCreate1hPerMtok?: undefined;
-  priority?: undefined;
 }
 
 interface StoredModelPriceOverride extends ModelPriceOverrideTarget {
@@ -259,7 +256,8 @@ function mergedQuote(
   baseReference?: ComparablePrice | null,
 ): ModelPriceQuote | undefined {
   if (!values) return reference;
-  const savedBaseQuote = baseReference
+  // 保存基线不含 1h 缓存写入价和 Fast 价(见 comparable),按完整报价类型读取时这两项为空。
+  const savedBaseQuote: ModelPriceQuote | undefined = baseReference
     ? {
         providerId: target.providerId,
         modelId: target.modelId,

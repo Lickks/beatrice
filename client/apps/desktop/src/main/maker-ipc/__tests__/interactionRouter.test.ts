@@ -3,11 +3,9 @@ import type { InteractionDecision, InteractionRequest, InteractionResolver } fro
 
 import {
   beginInteractionRoute,
-  getActiveInteractionRoute,
   requestHostInteraction,
   installDesktopInteractionHandler,
   installInteractionLifecycleObserver,
-  noteInteractionRouteSteer,
   type InteractionHandler,
 } from '../interactionRouter';
 import { beginUnattendedTurn } from '../../mcp-integrations/unattendedTurn';

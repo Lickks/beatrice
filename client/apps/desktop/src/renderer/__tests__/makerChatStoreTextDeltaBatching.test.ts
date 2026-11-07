@@ -4756,7 +4756,6 @@ describe('makerChatStore text delta batching', () => {
       resolveProjection = resolve;
     }));
     const before = makerChatStore.getSnapshot(SESSION_ID);
-    const onInputCreated = vi.fn();
     const beforeEnqueue = vi.fn(async () => true);
     const file: AttachedFile = {
       id: 'draft-image', name: 'draft.png', path: 'draft.png', ext: '.png',
@@ -4766,7 +4765,7 @@ describe('makerChatStore text delta batching', () => {
     try {
       const result = makerChatStore.steerMessage(
         SESSION_ID, 'keep my draft', MODEL, EFFORT, PERMISSION_MODE, WORKING_DIR,
-        [file], undefined, { onInputCreated, beforeEnqueue },
+        [file], undefined, { beforeEnqueue },
       );
       expect(getToastSnapshot()).toContainEqual(expect.objectContaining({
         variant: 'warning', message: i18n.t('newChat.chatInput.steerNotSent'),
@@ -4780,7 +4779,6 @@ describe('makerChatStore text delta batching', () => {
       expect(makerChatStore.getSnapshot(SESSION_ID).pendingQueue).toEqual(before.pendingQueue);
       expect(input.steer).not.toHaveBeenCalled();
       expect(input.enqueue).not.toHaveBeenCalled();
-      expect(onInputCreated).not.toHaveBeenCalled();
       expect(beforeEnqueue).not.toHaveBeenCalled();
       expect(messageService.create).not.toHaveBeenCalled();
       expect(sessionService.touchUserSend).not.toHaveBeenCalled();
