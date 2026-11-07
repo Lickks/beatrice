@@ -180,7 +180,7 @@ function SquadsList({ spaceId }: { spaceId: string }) {
       title={t('page.title')}
       icon={Users}
       count={squads !== null ? t('page.count', { count: scopeRows.length }) : undefined}
-      actions={!none && newButton('md')}
+      actions={squads !== null && !none && newButton('md')}
     >
       {none ? (
         <EmptyState icon={Users} title={t('page.empty')} hint={t('page.emptyDescription')} action={newButton('sm')} />

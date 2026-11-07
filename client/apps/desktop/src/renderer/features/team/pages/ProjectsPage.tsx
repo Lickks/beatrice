@@ -427,7 +427,7 @@ export function ProjectsPage() {
       icon={FolderKanban}
       count={loaded && !loadFailed ? t('page.count', { count: projects.length }) : undefined}
       actions={
-        !empty && (
+        loaded && !empty && (
           <Button variant="cta" size="md" compact onClick={() => setCreating(true)}>
             <Plus className="h-3.5 w-3.5" />
             {t('page.new')}

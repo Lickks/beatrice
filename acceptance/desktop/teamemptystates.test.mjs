@@ -1,5 +1,6 @@
 // Team · 空状态统一（桌面）：D-2068 首次空的标题不带句号、标题下一句说明；D-2069 筛选 / 搜索无结果只给清除按钮、不给新建；
-// D-2086 任务页空态「用对话拆解需求」；D-2087 空项目「添加已有任务」（照 Multica #9843）。
+// D-2086 任务页空态「用对话拆解需求」；D-2087 空项目「添加已有任务」（照 Multica #9843）；
+// D-2251 项目、小队、Skills、目标首次空时空状态居中、新建按钮只在空状态里。
 // 团队空间、任务、项目、数字员工、Skill 经控制面 /team/v1 对外接口准备，收尾删团队空间，数字员工的 AI 账号一并清掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -104,6 +105,33 @@ test(acc.case('D-2068', '空团队空间：任务（列表）、项目、小队�
     if (view) await chooseMode(view); // 任务页默认是看板，空看板不出空状态
     await seen(page.getByRole('heading', { name: title, exact: true }), `${path} 空状态标题不是「${title}」（不带句号）`);
     await seen(page.getByText(desc, { exact: false }), `${path} 空状态标题下没有一句说明`);
+  }
+});
+
+test(acc.case('D-2251', '空团队空间：项目、小队、Skills、目标页的空状态在内容区上下居中，「新建」按钮只出现一次、在空状态里，页头没有；点它打开新建对话框'), async () => {
+  const space = await createSpace();
+  const pages = [
+    ['projects', '还没有项目', '新建项目'],
+    ['squads', '还没有小队', '新建小队'],
+    ['skills', '还没有 Skill', '新建 Skill'],
+    ['goals', '还没有目标', '新建目标'],
+  ];
+  for (const [path, title, label] of pages) {
+    await go(page, `#/team/${space.id}/${path}`);
+    const heading = page.getByRole('heading', { name: title, exact: true });
+    await seen(heading, `${path} 没有空状态「${title}」`);
+    const button = page.getByRole('button', { name: label, exact: true });
+    assert.equal(await button.count(), 1, `${path}：「${label}」应只有空状态里那一个（页头不该再有）`);
+    assert.equal(await heading.locator('xpath=..').getByRole('button', { name: label, exact: true }).count(), 1, `${path}：「${label}」不在空状态里`);
+    const box = await heading.boundingBox();
+    const { height } = page.viewportSize() ?? await page.evaluate(() => ({ height: window.innerHeight }));
+    const ratio = (box.y + box.height / 2) / height;
+    assert.ok(ratio > 0.38 && ratio < 0.65, `${path}：空状态没有上下居中（标题在窗口高度的 ${Math.round(ratio * 100)}% 处）`);
+    await press(button);
+    const dialog = page.getByRole('dialog');
+    await seen(dialog, `${path}：点「${label}」没打开新建对话框`);
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
   }
 });
 
