@@ -361,26 +361,37 @@ def member_status(session: Session, squad: tm.TeamSquad) -> list[dict[str, Any]]
     Beatrice 没有运行时在线状态，不在工作即「空闲」；最近活动取在办运行的派发时间，没有就取最近一次运行的结束时间。"""
     space = session.get(tm.TeamSpace, squad.space_id)
     prefix = space.issue_prefix if space else ""
+    members = _member_rows(session, squad)
+    emp_ids = [m.member_id for m in members if m.member_type == ACTOR_EMPLOYEE]
+    emps = {e.user_id: e for e in session.scalars(select(tm.TeamEmployee).where(tm.TeamEmployee.user_id.in_(emp_ids)))}
+    runs_of: dict[str, list[tm.TeamRun]] = {}
+    for run in session.scalars(select(tm.TeamRun).where(tm.TeamRun.employee_id.in_(emp_ids),
+                                                         tm.TeamRun.status.in_(IN_FLIGHT))
+                               .order_by(tm.TeamRun.dispatched_at.desc())):
+        runs_of.setdefault(run.employee_id, []).append(run)
+    issue_ids = {r.issue_id for rows in runs_of.values() for r in rows if r.issue_id}
+    issues = {i.id: i for i in session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.id.in_(issue_ids)))}
+    idle = [e for e in emp_ids if not any(r.dispatched_at for r in runs_of.get(e, []))]
+    last_done = dict(session.execute(
+        select(tm.TeamRun.employee_id, func.max(tm.TeamRun.completed_at))
+        .where(tm.TeamRun.employee_id.in_(idle)).group_by(tm.TeamRun.employee_id)).all()) if idle else {}
     out = []
-    for m in _member_rows(session, squad):
+    for m in members:
         entry: dict[str, Any] = {"member_type": m.member_type, "member_id": m.member_id, "status": None,
                                  "active_issues": [], "last_active_at": None}
         if m.member_type == ACTOR_EMPLOYEE:
-            emp = session.get(tm.TeamEmployee, m.member_id)
-            runs = list(session.scalars(select(tm.TeamRun).where(tm.TeamRun.employee_id == m.member_id,
-                                                                 tm.TeamRun.status.in_(IN_FLIGHT))
-                                        .order_by(tm.TeamRun.dispatched_at.desc())))
+            emp = emps.get(m.member_id)
+            runs = runs_of.get(m.member_id, [])
             seen: set[str] = set()
             for run in runs:
-                issue = session.get(tm.TeamIssue, run.issue_id) if run.issue_id else None
+                issue = issues.get(run.issue_id) if run.issue_id else None
                 if issue is not None and issue.id not in seen:
                     seen.add(issue.id)
                     entry["active_issues"].append({"issue_id": issue.id, "identifier": f"{prefix}-{issue.number}",
                                                    "title": issue.title, "issue_status": issue.status})
             dispatched = [r.dispatched_at for r in runs if r.dispatched_at]
             # Multica 没有在办运行时退到运行时心跳；Beatrice 没有心跳，退到最近一次结束的运行
-            entry["last_active_at"] = max(dispatched) if dispatched else session.scalar(
-                select(func.max(tm.TeamRun.completed_at)).where(tm.TeamRun.employee_id == m.member_id))
+            entry["last_active_at"] = max(dispatched) if dispatched else last_done.get(m.member_id)
             if emp is None or emp.archived_at:
                 entry["status"] = "archived"
             else:

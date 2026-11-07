@@ -42,6 +42,8 @@ from awb_cp.team.core import (
     TeamForbidden,
     TeamNotFound,
     can_view_employee,
+    get_kept,
+    preload_kept,
     iso,
     now_dt,
     ok,
@@ -276,6 +278,8 @@ def failed_runs(session: Session, runs: list[tm.TeamRun], space_id: str, user_id
     chats = {c.id: c for c in session.scalars(select(tm.TeamChat).where(
         tm.TeamChat.id.in_({r.chat_id for r in failed if r.chat_id})))} if any(r.chat_id for r in failed) else {}
     space = session.get(tm.TeamSpace, space_id)
+    preload_kept(session, tm.TeamEmployee, (r.employee_id for r in failed))
+    preload_kept(session, tm.TeamIssue, (r.issue_id for r in failed))
     rows: list[dict[str, Any]] = []
     hidden: dict[tuple[str, str, str], int] = defaultdict(int)
     for run in failed:
@@ -290,7 +294,7 @@ def failed_runs(session: Session, runs: list[tm.TeamRun], space_id: str, user_id
         elif len(rows) >= FAILED_RUNS_LIMIT:
             cause = "limit"
         else:
-            issue = session.get(tm.TeamIssue, run.issue_id) if run.issue_id else None
+            issue = get_kept(session, tm.TeamIssue, run.issue_id) if run.issue_id else None
             rows.append({**run_view(session, run), "reason": reason,
                          "issue_identifier": f"{space.issue_prefix}-{issue.number}" if issue and space else None,
                          "issue_title": issue.title if issue else None,
@@ -309,7 +313,7 @@ def unpriced_models(runs: Iterable[tm.TeamRun]) -> list[str]:
 
 
 def run_usage_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
-    emp = session.get(tm.TeamEmployee, run.employee_id)
+    emp = get_kept(session, tm.TeamEmployee, run.employee_id)
     return {
         "id": run.id, "employee_id": run.employee_id, "employee_name": emp.name if emp else "",
         "status": run.status, "trigger_source": run.trigger_source, "failure_reason": run.failure_reason,
@@ -333,6 +337,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             issue, _ = ctx.services["issues"].load_issue_for_user(session, issue_id, user["id"])
             runs = list(session.scalars(select(tm.TeamRun).where(tm.TeamRun.issue_id == issue.id)
                                         .order_by(tm.TeamRun.created_at, tm.TeamRun.id)))
+            preload_kept(session, tm.TeamEmployee, (r.employee_id for r in runs))
             total = totals(r for r in runs if r.status in TERMINAL)
             return ok({"issue_id": issue.id, "totals": {**total, "all_run_count": len(runs)},
                        "runs": [run_usage_view(session, r) for r in runs], "unpriced_models": unpriced_models(runs)})

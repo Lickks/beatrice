@@ -750,8 +750,30 @@ def authenticate_node(ctx: TeamContext, request: Request, authorization: str | N
 # ---------------------------------------------------------------------------
 
 
+def get_kept(session: Session, model: Any, key: Any) -> Any:
+    """``session.get``，取到的行在本会话里一直留着。
+
+    会话的 identity map 是弱引用：没人持有的行用完就被回收，下次 ``get`` 同一行又查一次库，
+    循环里逐个取员工、取成员角色就成了 N+1。留住之后同一行只查一次；行被改、被删照旧由会话跟踪。
+    """
+    row = session.get(model, key)
+    if row is not None:
+        session.info.setdefault("team_kept_rows", {})[(model, key)] = row
+    return row
+
+
+def preload_kept(session: Session, model: Any, keys: Any) -> None:
+    """一条查询把这些主键的行取进会话并留住，之后逐个 ``get_kept`` 不再查库（单列主键）。"""
+    keys = set(keys) - {None}
+    if keys:
+        pk = model.__mapper__.primary_key[0]
+        kept = session.info.setdefault("team_kept_rows", {})
+        for row in session.scalars(select(model).where(pk.in_(keys))):
+            kept[(model, getattr(row, pk.key))] = row
+
+
 def member_role(session: Session, space_id: str, user_id: str) -> str | None:
-    row = session.get(tm.TeamMember, (space_id, user_id))
+    row = get_kept(session, tm.TeamMember, (space_id, user_id))
     return row.role if row else None
 
 

@@ -36,6 +36,8 @@ from awb_cp.team.core import (
     ACTOR_SYSTEM,
     RunIdentity,
     TeamConflict,
+    get_kept,
+    preload_kept,
     TeamContext,
     TeamError,
     TeamForbidden,
@@ -202,7 +204,7 @@ def is_trivial_done(text: str) -> bool:
 
 
 def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
-    employee = session.get(tm.TeamEmployee, run.employee_id)
+    employee = get_kept(session, tm.TeamEmployee, run.employee_id)
     return {
         "id": run.id,
         "space_id": run.space_id,
@@ -1527,6 +1529,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             rows = session.scalars(
                 select(tm.TeamRun).where(tm.TeamRun.issue_id == issue_id).order_by(tm.TeamRun.created_at.desc())
             ).all()
+            preload_kept(session, tm.TeamEmployee, (r.employee_id for r in rows))
             sups: dict[str, list[dict[str, Any]]] = {}
             if rows:
                 for sup in session.scalars(select(tm.TeamRunSupplement).where(tm.TeamRunSupplement.run_id.in_([r.id for r in rows]))):
@@ -1568,6 +1571,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             elif status:
                 q = q.where(tm.TeamRun.status == status)
             rows = session.scalars(q.order_by(tm.TeamRun.created_at.desc()).limit(limit)).all()
+            preload_kept(session, tm.TeamEmployee, (r.employee_id for r in rows))
             views = [run_view(session, r) for r in rows]
             # 每行带上任务编号和标题，客户端不用再逐个取任务（照 Multica 运行列表一次出齐）
             space = session.get(tm.TeamSpace, space_id)
@@ -1612,9 +1616,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             rows = {r.id: r for r in session.scalars(select(tm.TeamRun).where(tm.TeamRun.id.in_(run_ids)))}
             if not rows:
                 return ok(out)
-            # 先把员工 / 归属人一次查进会话缓存，run_view 里逐个 session.get 不再各发 SQL。
-            session.scalars(select(tm.TeamEmployee).where(
-                tm.TeamEmployee.user_id.in_({r.employee_id for r in rows.values()})))
+            preload_kept(session, tm.TeamEmployee, (r.employee_id for r in rows.values()))
             chats = {c.id: c for c in session.scalars(select(tm.TeamChat).where(
                 tm.TeamChat.id.in_({r.chat_id for r in rows.values() if r.chat_id})))}
             for run_id in run_ids:

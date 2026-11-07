@@ -44,6 +44,7 @@ from awb_cp.team.core import (
     can_view_employee,
     display_name,
     member_role,
+    preload_kept,
 )
 from awb_cp.team.issue_views import issue_views_for, view_query_params
 from awb_cp.team.issues import PROPERTY_TYPES
@@ -709,7 +710,8 @@ def issue_children(session: Session, ctx: TeamContext, ident: RunIdentity, args:
 def _runs(session: Session, ctx: TeamContext, where: list[Any], limit: int) -> list[dict[str, Any]]:
     from awb_cp.team.runs import run_view
 
-    rows = session.scalars(select(tm.TeamRun).where(*where).order_by(tm.TeamRun.created_at.desc()).limit(limit))
+    rows = session.scalars(select(tm.TeamRun).where(*where).order_by(tm.TeamRun.created_at.desc()).limit(limit)).all()
+    preload_kept(session, tm.TeamEmployee, (r.employee_id for r in rows))
     return [run_view(session, r) for r in rows]
 
 
