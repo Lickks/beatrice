@@ -63,6 +63,7 @@ def production_run(monkeypatch, tmp_path, engine, failures, *, waiting=False):
     monkeypatch.setattr(mod, 'CLOSE_FLUSH_RETRY_SEC', (0, 0))
     # 只关闭定时调度；真实 close / flush 和 RunExecution 的重试循环照常执行。
     monkeypatch.setattr(mod.MessageSink, '_loop', lambda self: None)
+    monkeypatch.setattr(mod.RawEventSink, '_loop', lambda self: None)
     monkeypatch.setattr(engines.ClaudeTurn, '_reader', lambda self: None)
     monkeypatch.setattr(engines.CodexTurn, '_reader', lambda self: None)
     transport = SimpleNamespace(closed=False, close_calls=0)

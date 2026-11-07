@@ -19,6 +19,7 @@ import urllib.error
 import urllib.request
 import uuid
 from collections import deque
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable
 
@@ -32,6 +33,7 @@ log = logging.getLogger("awb.team.runner")
 
 POLL_WAIT_SEC = 25
 MESSAGE_FLUSH_SEC = 0.5
+RAW_EVENT_FLUSH_SEC = 0.1
 #: 收尾时最后一批消息发不出去的重试间隔（秒）
 CLOSE_FLUSH_RETRY_SEC = (0, 1, 3)
 #: turn 建好前到的插话最多等多久让这一轮真正开始（Claude query/start 最长 120 秒）
@@ -503,7 +505,31 @@ class RawEventSink(MessageSink):
         self._active_native_turn: str | None = None
         self._native_before: dict[str, Any] = {}
         self._native_finished: set[str] = set()
+        self._urgent_seq = 0
+        self._acked_seq = 0
+        self._interaction_count = 0
+        self._acked_interactions = 0
         super().__init__(cp, run_id, spool_dir=None)
+
+    def _loop(self) -> None:
+        # First output after idle leads immediately; later ordinary events share
+        # a fixed window. Wakes do not slide the deadline forward.
+        deadline: float | None = None
+        while not self._stop.is_set():
+            self._wake.wait(None if deadline is None else max(0.0, deadline - time.monotonic()))
+            self._wake.clear()
+            if self._stop.is_set():
+                return
+            with self._lock:
+                pending = not self._raw_buf.drained() or not self._interaction_buf.drained()
+                urgent = self._urgent_seq > self._acked_seq or self._interaction_count > self._acked_interactions
+            now = time.monotonic()
+            if not pending:
+                deadline = None
+                continue
+            if deadline is None or urgent or now >= deadline:
+                self.flush(_one_batch=True)
+                deadline = time.monotonic() + RAW_EVENT_FLUSH_SEC
 
     def prepare_native_turn(self) -> None:
         collector = self.make_turn_changes() if self.make_turn_changes else None
@@ -568,6 +594,8 @@ class RawEventSink(MessageSink):
                 return
             if event.get("type") == "team_run_finished":
                 self._raw_finished = True
+            if event.get("type") in ("team_run_finished", "result", "control_request", "control_response", "error") or event.get("method") in ("turn/completed", "error"):
+                self._urgent_seq = self._seq + 1
             self._seq += 1
             self._raw_buf.append({"chat_id": self.payload["chat_id"], "run_id": self.run_id,
                 "engine": self.payload["engine"], "run_seq": self._seq, "generation": self.generation,
@@ -579,6 +607,7 @@ class RawEventSink(MessageSink):
         with self._lock:
             self._interaction_buf.append({"request_id": request_id, "kind": kind, "request": request,
                                           "status": status})
+            self._interaction_count += 1
         self._wake.set()
 
     def session(self, session_id: str) -> None:
@@ -595,7 +624,7 @@ class RawEventSink(MessageSink):
         return error.status in (404, 410) or (
             error.status == 409 and error.code == "team_chat_stale_generation")
 
-    def flush(self) -> None:
+    def flush(self, *, _one_batch: bool = False) -> None:
         with self._flush_lock:
             while self.delivery_error is None:
                 with self._lock:
@@ -634,7 +663,15 @@ class RawEventSink(MessageSink):
                 with self._lock:
                     self._raw_buf.commit(raw_batch)
                     self._interaction_buf.commit(interactions)
+                    if raw_batch.items:
+                        self._acked_seq = raw_batch.items[-1]["run_seq"]
+                    self._acked_interactions += len(interactions.items)
+                    # Advance confirmed control watermarks even when ordinary
+                    # deltas arrive during HTTP; they must not inherit urgency.
+                    urgent = self._urgent_seq > self._acked_seq or self._interaction_count > self._acked_interactions
                 self.cancel_requested = self.cancel_requested or bool(response.get("cancel"))
+                if _one_batch and not urgent:
+                    return
 
     def close(self) -> None:
         self._stop.set()
@@ -1356,20 +1393,22 @@ class TeamRunner:
         if kind == "dir":
             from awb_node.team import repos
 
-            blob_path = None
             source = spec.get("source") or "empty"
-            try:
-                if source == "upload" and spec.get("blob_id"):
-                    # 下到节点自己的临时目录：operator 可写的 home/tmp 里，root 写文件会跟着它放的软链走
-                    fd, name_ = tempfile.mkstemp(prefix=f"team-{payload['run_id'][-12:]}-", suffix=".zip")
-                    os.close(fd)
-                    blob_path = Path(name_)
-                    self.cp.download(f"/node/v1/blobs/{spec['blob_id']}", blob_path)
-                info = repos.prepare_project_workspace(self.settings, self.store, op, workspace=name, source=source,
-                                                       blob_path=blob_path)
-            finally:
-                if blob_path is not None:
-                    blob_path.unlink(missing_ok=True)
+            @contextmanager
+            def archive():
+                # Keep the private download outside the operator-writable tree.
+                fd, temporary = tempfile.mkstemp(prefix=f"team-{payload['run_id'][-12:]}-", suffix=".zip")
+                os.close(fd)
+                target = Path(temporary)
+                try:
+                    self.cp.download(f"/node/v1/blobs/{spec['blob_id']}", target)
+                    yield target
+                finally:
+                    target.unlink(missing_ok=True)
+            info = repos.prepare_project_workspace(
+                self.settings, self.store, op, workspace=name, source=source,
+                load_blob=archive if source == "upload" and spec.get("blob_id") else None,
+            )
             return {"cwd": str(info["path"]), "workspace": self._workspace(op, name)}
         ws = self._workspace(op, name)
         out: dict[str, Any] = {"cwd": str(ws.path), "workspace": ws}

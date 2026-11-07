@@ -456,25 +456,27 @@ def list_savepoints(root: Path, op: Operator, session_id: str) -> list[dict[str,
     if not tip:
         return []
 
+    # NUL-delimited fields keep multiline/folded trailers intact; one Git process
+    # returns messages and parent lists for the complete first-parent chain.
     out = _run_ok(
         root,
-        ["rev-list", "--first-parent", tip],
+        ["log", "--first-parent", "--no-show-signature", "-z", "--format=%H%x00%P%x00%B", tip],
         op=op,
-        what="rev-list",
+        what="log",
     ).decode("utf-8", "replace")
-    commits = [line.strip() for line in out.splitlines() if line.strip()]
+    records = out.split("\0")
 
     entries: list[dict[str, Any]] = []
-    for commit in commits:
-        raw = _run_ok(root, ["log", "-1", "--format=%B", commit], op=op, what="log")
-        label, fields = parse_trailer_block(raw.decode("utf-8", "replace"))
+    for index in range(0, len(records) - 2, 3):
+        commit, parents, message = records[index:index + 3]
+        label, fields = parse_trailer_block(message)
         if fields.get("Session") != sid or not fields.get("Kind"):
             continue
         entry: dict[str, Any] = {
             "commit": commit,
             "kind": fields["Kind"],
             "label": label,
-            "parentCount": _commit_parent_count(root, op, commit),
+            "parentCount": len(parents.split()),
         }
         optional = {
             "Anchor": "anchor",

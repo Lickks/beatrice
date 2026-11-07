@@ -28,8 +28,9 @@ import re
 import shutil
 import urllib.parse
 import urllib.request
+from contextlib import nullcontext
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, ContextManager, Iterable
 
 from awb_common.config import Settings
 from awb_common.ownership import chown_fd_to_operator, chown_path_to_operator, open_operator_dir, remove_operator_entry
@@ -283,6 +284,7 @@ def prepare_project_workspace(
     git_url: str | None = None,
     ref: str | None = None,
     blob_path: str | Path | None = None,
+    load_blob: Callable[[], ContextManager[Path]] | None = None,
     env: dict[str, str] | None = None,
     gitlab_hosts: list[str] | tuple[str, ...] = (),
 ) -> dict[str, Any]:
@@ -310,11 +312,13 @@ def prepare_project_workspace(
         install_coauthor_hook(operator, repo)
         return {"path": str(repo), "is_git": True, "base_ref": resolve_base_ref(settings, operator, repo, ref)}
     if source == "upload":
-        if not blob_path:
-            raise RepoError("blob_path required", "bad_params")
-        # 上次解压被打断留下的临时目录不算内容，否则之后永远不再解压
+        if not blob_path and load_blob is None:
+            raise RepoError("upload archive required", "bad_params")
+        # Check before acquiring the archive: initialized projects reuse their
+        # operator-owned contents and must not download an unused ZIP each run.
         if not any(p.name != fsmod.AWB_UPLOAD_TMP_DIR_NAME for p in ws.iterdir()):
-            _extract_upload(operator, ws, Path(blob_path))
+            with load_blob() if load_blob is not None else nullcontext(Path(blob_path)) as archive:
+                _extract_upload(operator, ws, archive)
     elif source != "empty":
         raise RepoError(f"unknown source: {source!r}", "bad_params")
     return {"path": str(ws), "is_git": (ws / ".git").is_dir(), "base_ref": None}

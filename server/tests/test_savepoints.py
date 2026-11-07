@@ -122,6 +122,37 @@ class SavepointTests(unittest.TestCase):
         # Every entry mirrors the planner's expectation of a non-merge commit.
         self.assertTrue(all(e["parentCount"] <= 1 for e in entries))
 
+    def test_list_uses_one_history_read_and_preserves_foreign_merge_metadata(self) -> None:
+        from unittest.mock import patch
+
+        first = savepoints.capture(self.root, self.op, session_id="sess_batch", kind="turn-start", anchor="m")
+        original_run = savepoints._run
+        with patch.object(savepoints, "_run", wraps=original_run) as calls:
+            short = savepoints.list_savepoints(self.root, self.op, "sess_batch")
+            short_count = calls.call_count
+        self.assertEqual([entry["commit"] for entry in short], [first["commit"]])
+        tree = _git(self.root, "rev-parse", "HEAD^{tree}").stdout.strip()
+        head = _git(self.root, "rev-parse", "HEAD").stdout.strip()
+        foreign = _git(self.root, "commit-tree", tree, "-p", first["commit"], "-m", "Foreign message").stdout.strip()
+        message = "Batch label\nsecond line\n\n" + savepoints.build_trailer_block({
+            "sessionId": "sess_batch", "kind": "after-edit", "anchor": "m",
+            "baselineCommit": first["commit"], "branch": "main",
+        }) + "\nX-Beatrice-ProtectRef: refs/beatrice/example\n continuation"
+        merge = _git(self.root, "commit-tree", tree, "-p", foreign, "-p", head, "-m", message).stdout.strip()
+        _git(self.root, "update-ref", savepoints._ref_for("sess_batch"), merge)
+        with patch.object(savepoints, "_run", wraps=original_run) as calls:
+            entries = savepoints.list_savepoints(self.root, self.op, "sess_batch")
+            self.assertEqual(calls.call_count, short_count)
+            history_reads = [call.args[1] for call in calls.call_args_list if call.args[1][0] in {"log", "rev-list"}]
+            self.assertEqual(len(history_reads), 1)
+        self.assertEqual([entry["commit"] for entry in entries], [merge, first["commit"]])
+        self.assertEqual(entries[0]["parentCount"], 2)
+        self.assertEqual(entries[0]["anchor"], "m")
+        self.assertEqual(entries[0]["baselineCommit"], first["commit"])
+        self.assertEqual(entries[0]["branch"], "main")
+        self.assertEqual(entries[0]["label"], "Batch label\nsecond line")
+        self.assertEqual(entries[0]["protectRef"], "refs/beatrice/example continuation")
+
     def test_capture_skips_when_tree_matches_baseline(self) -> None:
         (self.root / "a.txt").write_text("one\n", encoding="utf-8")
         start = savepoints.capture(

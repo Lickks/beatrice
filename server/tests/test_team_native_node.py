@@ -206,6 +206,89 @@ def test_cancel_releases_interactions(engine):
     assert sink.interactions[-1][-1] == 'resolved'
 
 
+@pytest.mark.parametrize('engine', ['claude', 'codex'])
+def test_raw_loop_uses_fixed_window_without_delaying_control_events(monkeypatch, engine):
+    import awb_node.team.runner as runner_mod
+
+    monkeypatch.setattr(threading.Thread, 'start', lambda self: None)
+    clock = [0.0]
+    monkeypatch.setattr(runner_mod.time, 'monotonic', lambda: clock[0])
+    cp = CP()
+    sink = RawEventSink(cp, {**payload(), 'engine': engine})
+    sent_at = []
+    original = cp.post
+    def post(path, body, **kwargs):
+        sent_at.append(clock[0])
+        return original(path, body, **kwargs)
+    cp.post = post
+    # A sparse live stream is slower than a network round-trip but much faster
+    # than the flush window; a control interaction must bypass that window.
+    schedule = [(0.00, 'first'), (0.02, 'a'), (0.04, 'b'), (0.06, 'c'),
+                (0.08, 'd'), (0.11, 'e'), (0.12, 'interaction'), (0.13, 'tail'), (0.14, 'end')]
+    class Wake:
+        def wait(self, timeout=None):
+            deadline = float('inf') if timeout is None else clock[0] + timeout
+            if schedule and schedule[0][0] <= deadline:
+                clock[0], item = schedule.pop(0)
+                if item == 'interaction':
+                    sink.interaction(1, 'ask', {'question': 'q'}, status='pending')
+                else:
+                    sink.raw_event({'type': 'team_run_finished' if item == 'end' else 'stream_event', 'text': item})
+                return True
+            if not schedule:
+                sink._stop.set()
+            else:
+                clock[0] = deadline
+            return False
+        def clear(self): pass
+        def set(self): pass
+    sink._wake = Wake()
+    sink._loop()
+    batches = [body for path, body in cp.calls if path.endswith('/raw-events')]
+    assert sent_at == pytest.approx([0.0, 0.1, 0.12, 0.14])
+    assert [len(body['raw_events']) for body in batches] == [1, 4, 1, 2]
+    assert batches[2]['interactions'][0]['request_id'] == 1
+    assert [e['run_seq'] for body in batches for e in body['raw_events']] == list(range(1, 9))
+
+
+@pytest.mark.parametrize('engine', ['claude', 'codex'])
+@pytest.mark.parametrize('urgent_kind', ['raw', 'interaction'])
+def test_acknowledged_urgent_does_not_keep_flushing_new_ordinary_output(monkeypatch, engine, urgent_kind):
+    monkeypatch.setattr(threading.Thread, 'start', lambda self: None)
+    cp = CP()
+    sink = RawEventSink(cp, {**payload(), 'engine': engine})
+    original = cp.post
+    append_during_post = True
+
+    def post(path, body, **kwargs):
+        response = original(path, body, **kwargs)
+        # Model a reader producing the next delta before each HTTP ACK returns.
+        # Bound the producer so a regression fails deterministically, not by hanging.
+        if append_during_post and len(cp.calls) <= 6:
+            sink.raw_event({'type': 'stream_event', 'text': f'delta-{len(cp.calls)}'})
+        return response
+
+    cp.post = post
+    if urgent_kind == 'raw':
+        sink.raw_event({'type': 'control_response', 'response': {'request_id': 'question-1'}})
+    else:
+        sink.interaction('question-1', 'ask', {'question': 'q'}, status='pending')
+    sink.flush(_one_batch=True)
+    assert len(cp.calls) == 1, 'an acknowledged urgent item must not make later ordinary deltas urgent'
+    assert not sink.drained()
+    append_during_post = False
+    sink.flush()
+    assert sink.drained()
+    events = [event for _, body in cp.calls for event in body['raw_events']]
+    assert [event['run_seq'] for event in events] == list(range(1, len(events) + 1))
+    if urgent_kind == 'raw':
+        assert events[0]['event']['type'] == 'control_response'
+    else:
+        assert cp.calls[0][1]['interactions'][0]['request_id'] == 'question-1'
+    sink._raw_buf.cleanup()
+    sink._interaction_buf.cleanup()
+
+
 def test_raw_sink_preserves_full_events_and_retries_same_seq():
     cp = CP()
     sink = RawEventSink(cp, payload())
@@ -728,6 +811,7 @@ def test_explicit_claude_fork_keeps_resume_across_workspace_change(monkeypatch, 
     monkeypatch.setattr(runner, '_claude_options', lambda: {})
     anchor = {'session_id': 'source-sdk', 'assistant_uuid': 'selected-assistant', 'fork_session': True}
     data = {**payload(), 'prompt': 'RESUMED', 'fresh_prompt': 'FRESH',
+        'builtin_tools': {'ssh': False, 'docs': False},
         'resume': {'session_id': 'source-sdk', 'work_dir': '/source-work', 'resume_anchor': anchor}}
     request = runner.build_turn_request(SimpleNamespace(), data, cwd='/target-work', node_session_id='target', ssh=None)
     assert request.resume_id == 'source-sdk' and request.prompt == 'RESUMED'

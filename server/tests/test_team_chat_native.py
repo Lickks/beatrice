@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 from sqlalchemy import select
 
@@ -39,10 +41,11 @@ def test_raw_roundtrip_private_cursor_retry_and_no_task_projection(engine):
     h, x, chat, rid, dispatch = native_setup(engine)
     raw = [envelope(chat, rid, dispatch, event={"method": "item/agentMessage/delta", "params": {"delta": "完整" + "x" * 9000}})]
     result = report(h, rid, "raw-events", {"raw_events": raw})
-    assert result["next_cursor"] == 1 and result["events"][0]["event"] == raw[0]["event"]
-    assert report(h, rid, "raw-events", {"raw_events": raw})["events"] == []
+    assert result["next_cursor"] == 1 and "events" not in result
+    retry = report(h, rid, "raw-events", {"raw_events": raw})
+    assert retry["next_cursor"] == 1 and "events" not in retry
     page = api(h, "GET", f"/v1/chats/{chat['id']}/events?limit=1", x.alice)
-    assert page["events"] == result["events"] and page["high_watermark"] == 1
+    assert page["events"][0]["event"] == raw[0]["event"] and page["high_watermark"] == 1
     assert api(h, "GET", f"/v1/chats/{chat['id']}/events?after_seq=1", x.alice)["events"] == []
     api(h, "GET", f"/v1/chats/{chat['id']}/events", x.carol, status=403)
     with h.ctx.session() as s:
@@ -545,7 +548,7 @@ def test_native_boundary_prior_never_crosses_engine_or_thread(source_engine):
               ("inbound", {"type": "team_native_turn_started", "native_turn_id": "new-turn", "file_snapshot": None})]
     reported = report(h, new_id, "raw-events", {"raw_events": [envelope(chat, new_id, new_dispatch, i, event, direction)
                       for i, (direction, event) in enumerate(frames, 1)]})
-    anchor = {"kind": "user", "seq": reported["events"][0]["seq"], "session_id": "new-root", "run_id": new_id}
+    anchor = {"kind": "user", "seq": reported["next_cursor"] - len(frames) + 1, "session_id": "new-root", "run_id": new_id}
     api(h, "POST", f"/v1/chats/{chat['id']}/commands", x.alice, {
         "type": "rollback", "request_id": "wrong-lineage", "expected_revision": 1,
         "anchor": {**anchor, "turn_id": prior_turn}}, status=400)
@@ -661,3 +664,213 @@ def test_event_page_reads_only_its_page_without_locking_chat(monkeypatch):
     assert [e["seq"] for e in page["events"]] == [2] and page["high_watermark"] == 3
     assert "branch_visible_run_ids" not in page
     assert len(reads) == 1, reads
+
+
+def object_counts(h, monkeypatch):
+    counts = {"get": [], "put": []}
+    get, put = h.ctx.objects.get_bytes, h.ctx.objects.put_bytes
+    def counted_get(key):
+        counts["get"].append(key)
+        return get(key)
+    def counted_put(key, data, **kwargs):
+        counts["put"].append((key, data))
+        return put(key, data, **kwargs)
+    monkeypatch.setattr(h.ctx.objects, "get_bytes", counted_get)
+    monkeypatch.setattr(h.ctx.objects, "put_bytes", counted_put)
+    return counts
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+@pytest.mark.parametrize("workspace_type", ["scratch", "ssh"])
+def test_control_history_loaded_once_per_stage_and_fork_batches_contiguous_runs(monkeypatch, engine, workspace_type):
+    """W-1130：对象 GET 随源批次数线性增长，PUT 随连续 run 分组而非事件数增长。"""
+    h, x, chat, rid, dispatch = native_setup(engine)
+    sid, runs, originals = "native-source", [], []
+    for index in range(3):
+        if index:
+            rid = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": f"q{index}"})["run_id"]
+            dispatch = next(c["run"] for c in poll(h) if c["type"] == "run")
+        runs.append(rid)
+        report(h, rid, "start", {"generation": dispatch["generation"], "session_id": sid})
+        tid = f"u{index}"
+        user = ({"type": "user", "uuid": tid, "session_id": sid, "message": {"content": tid}}
+                if engine == "claude" else {"method": "turn/start", "params": {"threadId": sid}})
+        assistant = ({"type": "assistant", "uuid": f"a{index}", "session_id": sid, "message": {"content": "answer"}}
+                     if engine == "claude" else {"method": "item/completed", "params": {
+                         "threadId": sid, "turnId": tid, "item": {"type": "agentMessage", "text": "answer"}}})
+        frames = [("outbound", user),
+                  ("inbound", {"type": "team_native_turn_started", "native_turn_id": tid, "file_snapshot": None}),
+                  ("inbound", assistant),
+                  ("inbound", {"type": "team_native_turn_completed", "native_turn_id": tid, "file_snapshot": None})]
+        originals.extend(event for _, event in frames)
+        report(h, rid, "raw-events", {"raw_events": [envelope(chat, rid, dispatch, i, event, direction)
+               for i, (direction, event) in enumerate(frames, 1)]})
+        report(h, rid, "complete", {"generation": dispatch["generation"], "session_id": sid})
+    counts = object_counts(h, monkeypatch)
+    from awb_cp.team import chat_native
+    native_sizes, real_native = [], chat_native.native_turns
+    def counted_native(events, run_id, context):
+        assert all(e["run_id"] == run_id for e in events), "native_turns must receive only this run's events"
+        native_sizes.append(len(events))
+        return real_native(events, run_id, context)
+    monkeypatch.setattr(chat_native, "native_turns", counted_native)
+    current, anchor_run, session_id, revision = chat["id"], rid, sid, 1
+    expected_batches = 3
+    for round_index, kind in enumerate(("fork", "fork", "rollback", "rollback")):
+        counts["get"].clear(); counts["put"].clear()
+        anchor = {"kind": "assistant", "seq": 11, "run_id": anchor_run, "session_id": session_id,
+                  **({"user_uuid": "u2", "assistant_uuid": "a2"} if engine == "claude" else {"turn_id": "u2"})}
+        command = api(h, "POST", f"/v1/chats/{current}/commands", x.alice, {
+            "type": kind, "request_id": f"count-{round_index}", "expected_revision": revision, "anchor": anchor})
+        assert len(counts["get"]) == expected_batches
+        counts["get"].clear()
+        sent = next(c["command"] for c in poll(h) if c["type"] == "chat_command")
+        assert len(counts["get"]) == expected_batches
+        counts["get"].clear()
+        if kind == "fork":
+            target = sent["target_chat_id"]
+            ack_command(h, command, {"session_id": "fork-" + str(round_index), "target_chat_id": target,
+                "workspace_spec": {"type": workspace_type, "workspace": "independent-" + target,
+                                   **({"host_id": "ssh-host", "path": "/remote/project"} if workspace_type == "ssh" else {})}})
+            assert len(counts["get"]) == expected_batches
+            assert len(counts["put"]) == 3
+            batches = [json.loads(data) for _, data in counts["put"]]
+            assert [len(batch) for batch in batches] == [4, 4, 4]
+            assert all(len({e["run_id"] for e in batch}) == 1 for batch in batches)
+            copied = [e for batch in batches for e in batch]
+            assert [e["seq"] for e in copied] == list(range(1, 13))
+            assert [e["run_seq"] for e in copied] == [1, 2, 3, 4] * 3
+            assert [e["event"] for e in copied] == originals
+            assert all(e["chat_id"] == target and e["generation"] != dispatch["generation"] for e in copied)
+            assert not set(runs) & {e["run_id"] for e in copied}
+            current, anchor_run, session_id = target, copied[-1]["run_id"], "fork-" + str(round_index)
+        else:
+            ack_command(h, command, {"session_id": session_id})
+            assert len(counts["get"]) == expected_batches
+            assert len(counts["put"]) == 1
+            expected_batches += 1
+            revision += 1
+    assert native_sizes and max(native_sizes) == 4
+
+
+@pytest.mark.parametrize("max_events,max_bytes,expected_sizes", [
+    (2, 1100, [2, 1, 1, 1, 1]),
+    (2000, 500, [1, 1, 1, 1, 1, 1]),
+])
+def test_fork_batch_limits_preserve_oversized_event_and_interleaved_run_order(
+        monkeypatch, max_events, max_bytes, expected_sizes):
+    from awb_cp.team import chat_native
+    h, x, chat, rid, dispatch = native_setup()
+    counts = object_counts(h, monkeypatch)
+    monkeypatch.setattr(chat_native, "_FORK_BATCH_MAX_EVENTS", max_events)
+    monkeypatch.setattr(chat_native, "_FORK_BATCH_MAX_BYTES", max_bytes)
+    rows = [envelope(chat, rid, dispatch, index + 1, {"type": "assistant", "text": text})
+            for index, text in enumerate(("small", "small", "巨" * 1500, "small", "small", "small"))]
+    # 同一个 run 稍后再出现也不能跨过别的 run 合并、打乱 chat seq。
+    rows[4]["run_id"] = "another-run"
+    with h.ctx.session() as s:
+        c = chat_native.locked_chat(s, chat["id"])
+        chat_native._write_fork_batches(h.ctx, s, c, rows)
+    batches = [json.loads(data) for _, data in counts["put"]]
+    assert [e["event"] for batch in batches for e in batch] == [e["event"] for e in rows]
+    assert [e["seq"] for batch in batches for e in batch] == list(range(1, 7))
+    assert [len(batch) for batch in batches] == expected_sizes
+    for (_, data), batch in zip(counts["put"], batches):
+        assert len(data) <= max_bytes or (len(batch) == 1 and batch[0]["event"]["text"] == "巨" * 1500)
+        assert len({e["run_id"] for e in batch}) == 1
+
+
+def test_fork_failed_ack_rolls_back_all_uploaded_batches_and_can_retry(monkeypatch):
+    h, x, chat, rid, dispatch = native_setup()
+    report(h, rid, "start", {"generation": dispatch["generation"], "session_id": "sdk"})
+    seqs = report_control_history(h, chat, rid, dispatch, [envelope(chat, rid, dispatch)])
+    command = api(h, "POST", f"/v1/chats/{chat['id']}/commands", x.alice, {
+        "type": "fork", "request_id": "failed-batch", "expected_revision": 1,
+        "anchor": {"kind": "assistant", "seq": seqs[0], "session_id": "sdk", "run_id": rid,
+                   "user_uuid": "u1", "assistant_uuid": "a1"}})
+    sent = next(c["command"] for c in poll(h) if c["type"] == "chat_command")
+    target = sent["target_chat_id"]
+    from awb_cp.team import chat_native
+    monkeypatch.setattr(chat_native, "_FORK_BATCH_MAX_EVENTS", 2)
+    real_publish = chat_native._publish
+    def fail_after_second_batch(session, c, name, payload):
+        if c.id == target and payload.get("seq") == 4:
+            raise ValueError("failure after multiple uploads")
+        return real_publish(session, c, name, payload)
+    monkeypatch.setattr(chat_native, "_publish", fail_after_second_batch)
+    result = {"session_id": "fork-sdk", "target_chat_id": target}
+    with pytest.raises(ValueError, match="failure after multiple uploads"):
+        ack_command(h, command, result)
+    assert list(h.ctx.objects.list_keys(f"team/chat-events/{target}/")) == []
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamChatCommand, command["command_id"]).status == "pending"
+        assert not list(s.scalars(select(tm.TeamChatEventBatch).where(tm.TeamChatEventBatch.chat_id == target)))
+        assert not list(s.scalars(select(tm.TeamRun).where(tm.TeamRun.chat_id == target)))
+        assert s.get(tm.TeamChat, target).high_watermark == 0
+    monkeypatch.setattr(chat_native, "_publish", real_publish)
+    ack_command(h, command, result)
+    assert len(list(h.ctx.objects.list_keys(f"team/chat-events/{target}/"))) == 2
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_fork_batch_retains_target_owned_snapshots_media_and_patch_without_changing_source(monkeypatch, engine):
+    h, x, chat, rid, dispatch = native_setup(engine)
+    report(h, rid, "start", {"generation": dispatch["generation"], "session_id": "sdk", "work_dir": "/source"})
+    before = {"session_id": "team-chat-" + chat["id"], "run_id": rid,
+              "commit": "before", "anchor_id": "native-turn:u:before"}
+    after = {**before, "commit": "after", "anchor_id": "native-turn:u:after"}
+    media = {"type": "team_media", "source_path": "image.png", "path": "/source/media.png"}
+    state = {"type": "team_turn_change_state", "native_turn_id": "u", "record_id": "a" * 64,
+             "digest": "b" * 64, "workspace_state": "applied", "is_reversible": True}
+    user = {"type": "user", "uuid": "u", "session_id": "sdk", "message": {"content": "question"}}
+    assistant = {"type": "assistant", "uuid": "a", "session_id": "sdk", "message": {"content": "answer"}}
+    if engine == "codex":
+        user = {"method": "turn/start", "params": {"threadId": "sdk"}}
+        assistant = {"method": "item/completed", "params": {"threadId": "sdk", "turnId": "u",
+                     "item": {"type": "agentMessage", "text": "answer"}}}
+    frames = [("outbound", user),
+              ("inbound", {"type": "team_native_turn_started", "native_turn_id": "u", "file_snapshot": before}),
+              ("inbound", media), ("inbound", assistant),
+              ("inbound", {"type": "team_native_turn_completed", "native_turn_id": "u", "file_snapshot": after}),
+              ("inbound", {"type": "team_turn_change_set", "native_turn_id": "u", "cwd": "/source", "diff": "raw-diff"}),
+              ("inbound", state)]
+    report(h, rid, "raw-events", {"raw_events": [envelope(chat, rid, dispatch, i, event, direction)
+           for i, (direction, event) in enumerate(frames, 1)]})
+    source = api(h, "GET", f"/v1/chats/{chat['id']}/events", x.alice)
+    counts = object_counts(h, monkeypatch)
+    command = api(h, "POST", f"/v1/chats/{chat['id']}/commands", x.alice, {
+        "type": "fork", "request_id": "owned-batch", "expected_revision": 1,
+        "anchor": {"kind": "assistant", "seq": 4, "session_id": "sdk", "run_id": rid,
+                   **({"user_uuid": "u", "assistant_uuid": "a"} if engine == "claude" else {"turn_id": "u"})}})
+    assert len(counts["get"]) == 1
+    counts["get"].clear()
+    sent = next(c["command"] for c in poll(h) if c["type"] == "chat_command")
+    assert len(counts["get"]) == 1
+    assert sent["history_snapshots"] == [before, after]
+    assert sent["history_media"] == [media]
+    assert sent["history_patches"] == [{k: state[k] for k in ("record_id", "digest", "native_turn_id")}]
+    target = sent["target_chat_id"]
+    mapped_state = {**state, "record_id": "c" * 64, "digest": "d" * 64}
+    mapped_media = {**media, "path": "/target/media.png", "source_path": "ignored-by-cp.png"}
+    counts["get"].clear()
+    ack_command(h, command, {"session_id": "fork-sdk", "target_chat_id": target,
+        "snapshot_map": [{"source": snap, "target": {**snap, "session_id": "team-chat-" + target,
+                          "commit": "target-" + snap["commit"]}} for snap in (before, after)],
+        "patch_map": [{"source": sent["history_patches"][0], "event": mapped_state}],
+        "media_map": [{"source": media, "event": mapped_media}]})
+    assert len(counts["get"]) == 1 and len(counts["put"]) == 1
+    copied = json.loads(counts["put"][0][1])
+    clone_id = copied[0]["run_id"]
+    assert len(copied) == 7 and copied[3]["event"] == assistant
+    assert copied[2]["event"] == {**mapped_media, "source_path": media["source_path"]}
+    assert copied[-1]["event"] == mapped_state
+    assert copied[-2]["event"]["cwd"] == "/fork-workspaces/" + target
+    for index in (1, 4):
+        snapshot = copied[index]["event"]["file_snapshot"]
+        assert snapshot["session_id"] == "team-chat-" + target and snapshot["run_id"] == clone_id
+        assert snapshot["commit"].startswith("target-")
+    with h.ctx.session() as s:
+        turn = s.get(tm.TeamRun, clone_id).context_json["native_turns"][0]
+        assert turn["before"] == copied[1]["event"]["file_snapshot"]
+        assert turn["after"] == copied[4]["event"]["file_snapshot"]
+    assert api(h, "GET", f"/v1/chats/{chat['id']}/events", x.alice) == source

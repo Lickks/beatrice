@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
-const { handlers, replay, trusted, readFile } = vi.hoisted(() => ({
-  handlers: new Map<string, (...args: unknown[]) => unknown>(), replay: vi.fn(), trusted: vi.fn(), readFile: vi.fn(),
+const { handlers, replay, readMediaFile, trusted, readFile } = vi.hoisted(() => ({
+  handlers: new Map<string, (...args: unknown[]) => unknown>(), replay: vi.fn(), readMediaFile: vi.fn(), trusted: vi.fn(), readFile: vi.fn(),
 }));
 vi.mock('electron', () => ({ ipcMain: { handle: (channel: string, fn: (...args: unknown[]) => unknown) => handlers.set(channel, fn) },
   BrowserWindow: {}, dialog: {}, Notification: class {}, shell: {} }));
-vi.mock('../teamConversationRuntime.js', () => ({ teamConversationReplay: { replay } }));
+vi.mock('../teamConversationRuntime.js', () => ({ teamConversationReplay: { replay, readMediaFile } }));
 vi.mock('../teamConversationFiles.js', async (original) => ({
   ...await original<typeof import('../teamConversationFiles')>(), readTeamConversationFile: readFile,
 }));
@@ -42,12 +42,28 @@ describe('Team replay IPC', () => {
     expect(replay.mock.calls.length).toBe(before);
   });
 
-  it('文件IPC用chat受控media映射替换原工位路径再取票', async () => {
-    replay.mockResolvedValueOnce({ media: [{ runId: 'run', seq: 1, sourcePath: '/workspace/image.png',
-      path: '/employee/tmp/chats/chat/image.png', mime: 'image/png' }] });
-    readFile.mockResolvedValueOnce({ dataUrl: 'data:image/png;base64,AA==', mimeType: 'image/png', byteLength: 1 });
-    await handlers.get('team:readConversationFile')!({ sender: {} }, { chatId: 'chat', path: '/workspace/image.png' });
+  it('K文件IPC只走按chat/path受控入口，不请求UI replay，每次仍读取文件取票', async () => {
+    const input = { chatId: 'chat', path: '/workspace/image.png' };
+    const result = { dataUrl: 'data:image/png;base64,AA==', mimeType: 'image/png', byteLength: 1 };
+    const before = replay.mock.calls.length;
+    // Keep the old replay path viable so mutation fails on the forbidden call, not missing fixture data.
+    replay.mockResolvedValue({ media: [{ sourcePath: input.path, path: '/employee/tmp/chats/chat/image.png' }] });
+    readMediaFile.mockImplementation(async (_input, read) => read('/employee/tmp/chats/chat/image.png'));
+    readFile.mockResolvedValue(result);
+    const results = await Promise.all(Array.from({ length: 8 }, () => handlers.get('team:readConversationFile')!({ sender: {} }, input)));
+    expect(results).toEqual(Array(8).fill(result));
+    expect(readMediaFile).toHaveBeenCalledWith(input, expect.any(Function));
+    expect(readFile).toHaveBeenCalledTimes(8);
     expect(readFile).toHaveBeenCalledWith({ chatId: 'chat', path: '/employee/tmp/chats/chat/image.png' });
+    expect(replay.mock.calls.length).toBe(before);
+  });
+
+  it('inline同样先经受控入口鉴权，撤权不读字节且不透出错误内容', async () => {
+    const before = readFile.mock.calls.length;
+    readMediaFile.mockRejectedValueOnce(new Error('revoked secret-token'));
+    await expect(handlers.get('team:readConversationFile')!({ sender: {} }, { chatId: 'chat', path: 'inline/hash' }))
+      .rejects.toThrow('[INTERNAL] Unable to read Team conversation file');
+    expect(readFile.mock.calls.length).toBe(before);
   });
 
   it('CP和adapter错误返回固定IPC错误，不透出凭证/原始内容', async () => {

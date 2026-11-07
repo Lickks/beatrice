@@ -76,6 +76,8 @@ interface ChatState {
   lastSnapshot?: TeamConversationReplaySnapshot;
   /** consume 之后投影有变化；false 时回放可以走「没有变化」快路径 */
   dirty: boolean;
+  /** 仅合并当前在途的媒体对账，不把成功鉴权缓存到下一批读取。 */
+  mediaSync?: { epoch: number; version: number; work: Promise<void> };
 }
 
 /** 每个对话的投影最多留 20 份（照 Solo makerChatStore 的 LRU）；更久没被打开的回收，重建时再走一次 HTTP */
@@ -135,21 +137,75 @@ export class TeamConversationReplayService {
     this.deps.clearMedia?.();
   }
 
-  /** main-only hint: a caught-up caller still performs HTTP reconciliation. */
-  replay(input: TeamConversationReplayInput, options: { preferCache?: boolean } = {}): Promise<TeamConversationReplayResult> {
+  /** main-only: mappings are not authority; every batch reconciles CP access, including inline bytes. */
+  async readMediaFile<T>(input: { chatId: string; path: string }, read: (path: string) => Promise<T>): Promise<T> {
+    const { scope, state } = this.getChat(input.chatId);
+    let flight = state.mediaSync;
+    if (!flight || flight.epoch !== state.epoch || flight.version !== state.syncVersion) {
+      const work = state.queue.then(async () => {
+        this.assertScope(scope, input.chatId, state);
+        try {
+          // No preferCache here: inline reads have no file-access ticket of their own.
+          await this.synchronize(input.chatId, state, scope, !state.generation,
+            () => { if (flight) flight.epoch = state.epoch; });
+          this.assertScope(scope, input.chatId, state);
+        } catch (error) {
+          if (scope === this.deps.getScope() && this.chats.get(input.chatId) === state) {
+            this.deps.clearMedia?.(input.chatId);
+            this.clear(state);
+          }
+          throw error;
+        }
+      });
+      flight = { epoch: state.epoch, version: state.syncVersion, work };
+      state.mediaSync = flight;
+      state.queue = work.catch(() => undefined);
+      const current = flight;
+      // Remove on settlement, not a timeout: the next request must authorize again.
+      void work.then(() => { if (state.mediaSync === current) state.mediaSync = undefined; },
+        () => { if (state.mediaSync === current) state.mediaSync = undefined; });
+    }
+    await flight.work;
+    this.assertScope(scope, input.chatId, state);
+    if (flight.epoch !== state.epoch || flight.version !== state.syncVersion || !state.hydrated) {
+      throw new Error('Team conversation changed during media reconciliation');
+    }
+    const { epoch, generation, branchRevision, syncVersion } = state;
+    let target = input.path;
+    for (let index = state.media.length - 1; index >= 0; index--) {
+      const media = state.media[index];
+      if (media.sourcePath === input.path || media.path === input.path) { target = media.path || input.path; break; }
+    }
+    const result = await read(target);
+    this.assertScope(scope, input.chatId, state);
+    if (state.epoch !== epoch || state.generation !== generation || state.branchRevision !== branchRevision || state.syncVersion !== syncVersion) {
+      throw new Error('Team conversation changed during media read');
+    }
+    return result;
+  }
+
+  private getChat(chatId: string): { scope: string; state: ChatState } {
     const scope = this.deps.getScope();
-    if (!scope) return Promise.reject(new Error('Team conversation requires a signed-in account'));
+    if (!scope) throw new Error('Team conversation requires a signed-in account');
     if (scope !== this.scope) { this.dispose(); this.scope = scope; }
-    let chat = this.chats.get(input.chatId);
+    let chat = this.chats.get(chatId);
     if (!chat) {
       chat = { adapter: this.deps.createAdapter(), cursor: 0, generation: '', revision: 0, highWatermark: 0,
         events: [], anchors: [], media: [], runAnchors: new Map(), codexAnchors: new Map(), visibleRuns: new Map(), branchRevision: 0, resetSeq: 0, runs: new Set(), runSeqs: new Map(), results: new Map(), resultMedia: new Map(), knownTools: new Map(), toolNames: new Map(), nativeTurnIds: new Map(), textBlocks: new Map(), turnChangeSets: new Map(), turnChangeStates: new Map(), userAnchors: new Map(), nativeSnapshots: new Map(), epoch: 0, queue: Promise.resolve(), hydrated: false, needsSync: true, syncVersion: 0, pendingLive: 0, activeRuns: new Set(), lastAccess: 0, dirty: true };
-      this.chats.set(input.chatId, chat);
+      this.chats.set(chatId, chat);
     }
-    const state = chat;
     // 打开 / 对账都算一次访问；顺带把超出上限、久未打开且不在跑的投影 LRU 回收
-    this.touch(input.chatId);
-    this.evict(input.chatId);
+    this.touch(chatId);
+    this.evict(chatId);
+    return { scope, state: chat };
+  }
+
+  /** main-only hint: a caught-up caller still performs HTTP reconciliation. */
+  replay(input: TeamConversationReplayInput, options: { preferCache?: boolean } = {}): Promise<TeamConversationReplayResult> {
+    let context: { scope: string; state: ChatState };
+    try { context = this.getChat(input.chatId); }
+    catch (error) { return Promise.reject(error); }
+    const { scope, state } = context;
     const requestedEpoch = state.epoch;
     const work = state.queue.then(async () => {
       this.assertScope(scope, input.chatId, state);
@@ -160,25 +216,7 @@ export class TeamConversationReplayService {
       try {
         const cached = (options.preferCache ?? this.deps.preferCache) === true && !reset && state.hydrated && !state.needsSync && after > 0 && after < state.cursor;
         if (!cached) {
-          if (reset) { this.deps.clearMedia?.(input.chatId); this.clear(state); }
-          const syncVersion = state.syncVersion;
-          const page = await this.deps.fetchPage(input.chatId, state.cursor);
-          this.assertScope(scope, input.chatId, state);
-          this.validatePage(page, input.chatId);
-          if (state.generation && (page.generation !== state.generation || page.revision < state.revision ||
-              page.high_watermark < state.cursor || !this.isContiguous(state, page))) {
-            reset = true;
-            replaced = true;
-            this.deps.clearMedia?.(input.chatId);
-            this.clear(state);
-            await this.rebuild(input.chatId, state, scope);
-          } else if (reset) {
-            await this.rebuild(input.chatId, state, scope, page);
-          } else {
-            await this.consume(state, page, page.high_watermark);
-          }
-          state.hydrated = true;
-          state.needsSync = state.syncVersion !== syncVersion || state.cursor < state.highWatermark;
+          if (await this.synchronize(input.chatId, state, scope, reset)) { reset = true; replaced = true; }
         }
         this.assertScope(scope, input.chatId, state);
         // 多窗口同时要求 reset 时，后到的窗口仍取完整快照，但不会再次喂入同一批事件。
@@ -209,6 +247,33 @@ export class TeamConversationReplayService {
     });
     state.queue = work.catch(() => undefined);
     return work;
+  }
+
+  /** Reconcile the existing projection only; callers decide whether to build a UI snapshot. */
+  private async synchronize(chatId: string, state: ChatState, scope: string, reset: boolean, onReset?: () => void): Promise<boolean> {
+    if (reset) { this.deps.clearMedia?.(chatId); this.clear(state); onReset?.(); }
+    const syncVersion = state.syncVersion;
+    const page = await this.deps.fetchPage(chatId, state.cursor);
+    this.assertScope(scope, chatId, state);
+    this.validatePage(page, chatId);
+    let replaced = false;
+    if (state.generation && (page.generation !== state.generation || page.revision < state.revision ||
+        page.high_watermark < state.cursor || !this.isContiguous(state, page))) {
+      replaced = true;
+      this.deps.clearMedia?.(chatId);
+      this.clear(state);
+      onReset?.();
+      await this.rebuild(chatId, state, scope);
+    } else if (reset) {
+      await this.rebuild(chatId, state, scope, page);
+    } else {
+      await this.consume(state, page, page.high_watermark);
+    }
+    state.hydrated = true;
+    state.needsSync = state.syncVersion !== syncVersion || state.cursor < state.highWatermark;
+    // A media-triggered rebuild must also reset any already-mounted, older UI projection.
+    if (reset || replaced) state.resetSeq = state.cursor;
+    return replaced;
   }
 
   /** The stream owns raw events; unopened/cold chats never retain them. */

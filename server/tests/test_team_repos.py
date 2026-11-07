@@ -142,6 +142,69 @@ def test_upload_extracts_once_and_empty_is_empty(env: SimpleNamespace) -> None:
     assert Path(e["path"]).is_dir() and list(Path(e["path"]).iterdir()) == [] and e["base_ref"] is None
 
 
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_runner_downloads_upload_only_when_initializing(tmp_path, monkeypatch, engine):
+    from awb_node.team.runner import TeamRunner
+
+    op = SimpleNamespace(id="op1", personal_root=str(tmp_path / "op"), unix_uid=None, unix_gid=None)
+    Path(op.personal_root, "workspaces").mkdir(parents=True)
+    store = FakeStore()
+    runner = object.__new__(TeamRunner)
+    runner.settings, runner.store = None, store
+    runner.materialize_skills = runner.apply_disabled_skills = lambda *args: None
+    downloads = []
+    extracted = []
+
+    def download(route, target):
+        downloads.append(Path(target))
+        assert route == "/node/v1/blobs/zip-1"
+        Path(target).write_bytes(b"synthetic zip")
+
+    def extract(operator, workspace, archive):
+        assert Path(archive).read_bytes() == b"synthetic zip"
+        extracted.append(workspace)
+        (workspace / "README").write_text("initial", encoding="utf-8")
+
+    runner.cp = SimpleNamespace(download=download)
+    monkeypatch.setattr(repos, "_extract_upload", extract)
+    request = {"run_id": "run-1", "engine": engine, "workspace": {
+        "workspace": "tp-upload", "type": "dir", "source": "upload", "blob_id": "zip-1"}}
+    first = runner.prepare_workspace(op, request)
+    assert len(downloads) == len(extracted) == 1
+    assert not downloads[0].exists()
+    readme = Path(first["cwd"], "README")
+    readme.write_text("employee change", encoding="utf-8")
+    runner.prepare_workspace(op, {**request, "run_id": "run-2"})
+    assert len(downloads) == len(extracted) == 1
+    assert readme.read_text(encoding="utf-8") == "employee change"
+    readme.unlink()
+    # An interrupted extraction's private temp directory is not initialized content.
+    Path(first["cwd"], repos.fsmod.AWB_UPLOAD_TMP_DIR_NAME).mkdir()
+    runner.prepare_workspace(op, {**request, "run_id": "run-3"})
+    assert len(downloads) == len(extracted) == 2
+    assert all(not path.exists() for path in downloads)
+
+
+def test_runner_upload_download_failure_cleans_private_temp(tmp_path, monkeypatch):
+    from awb_node.team.runner import TeamRunner
+
+    op = SimpleNamespace(id="op1", personal_root=str(tmp_path / "op"), unix_uid=None, unix_gid=None)
+    Path(op.personal_root, "workspaces").mkdir(parents=True)
+    runner = object.__new__(TeamRunner)
+    runner.settings, runner.store = None, FakeStore()
+    runner.materialize_skills = runner.apply_disabled_skills = lambda *args: None
+    targets = []
+    def download(route, target):
+        targets.append(Path(target))
+        Path(target).write_bytes(b"partial")
+        raise RuntimeError("download failed")
+    runner.cp = SimpleNamespace(download=download)
+    with pytest.raises(RuntimeError, match="download failed"):
+        runner.prepare_workspace(op, {"run_id": "run-1", "workspace": {
+            "workspace": "tp-upload", "type": "dir", "source": "upload", "blob_id": "zip-1"}})
+    assert len(targets) == 1 and not targets[0].exists()
+
+
 def test_upload_zip_slip_and_bad_inputs_rejected(env: SimpleNamespace) -> None:
     evil = _zip(env.tmp / "evil.zip", {"../../escaped.txt": "x"})
     assert code(lambda: prepare(env, workspace="tp-evil", source="upload", blob_path=evil)).startswith("fs_")

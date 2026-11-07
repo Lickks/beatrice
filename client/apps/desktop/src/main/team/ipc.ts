@@ -164,11 +164,9 @@ export function registerTeamIpc(): void {
     try { input = parseTeamConversationFileInput(raw); }
     catch { return throwIpcError('INVALID_PARAMS', 'Invalid Team conversation file input'); }
     try {
-      // afterSeq 0 一律给完整快照，不会是 unchanged
-      const snapshot = await teamConversationReplay.replay({ chatId: input.chatId });
-      const media = [...(snapshot.unchanged ? [] : snapshot.media)].reverse().find(item => item.sourcePath === input.path || item.path === input.path);
-      const target = media?.path || input.path;
-      return await readTeamConversationFile({ chatId: input.chatId, path: target });
+      // 对账与映射留在 main：inline 也必须重新鉴权，但不需要任何 UI 历史快照。
+      return await teamConversationReplay.readMediaFile(input,
+        target => readTeamConversationFile({ chatId: input.chatId, path: target }));
     }
     catch { return throwIpcError('INTERNAL', 'Unable to read Team conversation file'); }
   });
