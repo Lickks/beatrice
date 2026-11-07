@@ -4,7 +4,7 @@ import { createToolResultProjectionState, flushPendingToolResults, generatedImag
 import { projectGeneratedImageDelivery } from '../cindy-media/generatedImageDelivery.js';
 import { detailTurnChangeSet, projectTurnChangeSet } from '../turn-change-set/projection.js';
 import type { TurnChangeSetDetail, TurnChangeIncompleteReason } from '../../shared/turnChangeSet.js';
-import type { TeamConversationAnchor, TeamConversationEvent, TeamConversationMedia, TeamConversationReplayInput, TeamConversationReplayResult } from '../../shared/teamConversation.js';
+import { compactStreamDeltas, type TeamConversationAnchor, type TeamConversationEvent, type TeamConversationMedia, type TeamConversationReplayInput, type TeamConversationReplayResult } from '../../shared/teamConversation.js';
 
 /** CP 私有聊天流的原始事件；只能由 main 的受控 HTTP / SSE 入口提供。 */
 export interface TeamRawConversationEvent {
@@ -191,8 +191,8 @@ export class TeamConversationReplayService {
           return state.lastSnapshot;
         }
         const snapshot: TeamConversationReplayResult = {
-          // 增量只切出新 seq 的那一小段（二分定位）；重建才拷整串
-          events: reset ? state.events.slice() : state.events.slice(firstEventAfterSeq(state.events, after)),
+          // 增量只切出新 seq 的那一小段（二分定位）；完整快照把流式增量压实
+          events: reset ? compactStreamDeltas(state.events) : state.events.slice(firstEventAfterSeq(state.events, after)),
           anchors: state.anchors.slice(),
           visibleRunIds: [...state.visibleRuns.keys()], media: state.media.slice(),
           turnChangeSets: [...state.turnChangeSets.values()].map(value => value.detail),

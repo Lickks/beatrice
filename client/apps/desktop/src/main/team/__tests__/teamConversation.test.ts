@@ -97,7 +97,8 @@ describe('Team replay boundary', () => {
     const result = await h.service.replay({ chatId: 'chat', afterSeq: 1 });
     expect(h.fetchPage.mock.calls).toEqual([['chat', 0], ['chat', 1], ['chat', 0]]);
     expect(result.reset).toBe(true);
-    expect(result.events).toHaveLength(3);
+    // 三条原始事件都重放了；完整快照把同一块的增量拼成一条
+    expect(result.events.map(entry => (entry.event.data as { text: string }).text)).toEqual(['xxx']);
     expect(h.adapter.start).toHaveBeenCalledTimes(2);
   });
 
