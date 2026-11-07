@@ -946,7 +946,18 @@ class TeamChatEventBatch(ControlBase):
     last_run_seq: Mapped[int] = mapped_column(Integer, nullable=False)
     object_key: Mapped[str] = mapped_column(String(512), nullable=False)
     visible_output: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #: 后台已把这一轮结束后的批次合并过（见 chat_native.compact_chat）；存量为 0，由后台任务逐个合并
+    compacted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"), default=False)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamChatEventTrash(ControlBase):
+    """合并掉的旧批次对象：留一段宽限期再删，合并那一刻正在读旧批次的请求照样读得到。"""
+    __tablename__ = "team_chat_event_trash"
+    __table_args__ = (Index("idx_team_chat_event_trash_due", "delete_after"), {**_TABLE_ARGS})
+    id: Mapped[str] = _id(primary=True)
+    object_key: Mapped[str] = mapped_column(String(512), nullable=False)
+    delete_after: Mapped[str] = mapped_column(TS, nullable=False)
 
 
 class TeamChatInteraction(ControlBase):

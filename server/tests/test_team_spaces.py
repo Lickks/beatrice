@@ -363,7 +363,8 @@ def test_existing_users_table_gets_avatar_column() -> None:
 
 
 # 没有 space_id 列、也不随空间删除的全局表
-_GLOBAL_TABLES = {"team_solo_tokens", "team_spaces", "team_templates", "team_user_profiles"}
+# team_chat_event_trash：合并掉的旧对象，不分空间，10 分钟后自己删掉
+_GLOBAL_TABLES = {"team_chat_event_trash", "team_solo_tokens", "team_spaces", "team_templates", "team_user_profiles"}
 
 
 def test_every_space_scoped_table_is_cleared_on_space_delete() -> None:

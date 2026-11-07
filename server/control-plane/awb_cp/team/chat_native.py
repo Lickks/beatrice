@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import posixpath
 import uuid
 from types import SimpleNamespace
@@ -9,14 +10,16 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Header, Query, Request
-from sqlalchemy import event, func, select
+from sqlalchemy import event, func, or_, select
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
 from awb_cp.team.core import (ACTOR_MEMBER, TeamConflict, TeamContext, TeamError, TeamNotFound,
-                              authenticate_node, iso, new_id, ok, user_dependency)
+                              authenticate_node, iso, iso_after, new_id, ok, user_dependency)
+from awb_common.objectstore import ObjectNotFound
 
 
+log = logging.getLogger(__name__)
 _UPLOADS = "team_native_chat_uploads"
 _FORK_BATCH_MAX_EVENTS = 2000
 _FORK_BATCH_MAX_BYTES = 1024 * 1024
@@ -127,20 +130,26 @@ def _write_fork_batches(ctx, session, chat, envelopes):
     A single oversized SDK event must remain intact; write it alone rather than drop it.
     Size the final seq-bearing envelope, including JSON array separators, before flushing.
     """
-    batch, size = [], 2
-    first = int(chat.high_watermark or 0) + 1
-    for seq, envelope in enumerate(envelopes, first):
+    for seq, envelope in enumerate(envelopes, int(chat.high_watermark or 0) + 1):
         envelope["seq"] = seq
+    for batch in _chunks(envelopes):
+        _write_batch(ctx, session, chat, SimpleNamespace(id=batch[0]["run_id"]), batch)
+
+
+def _chunks(envelopes):
+    """按「同一轮连续、不超过条数和编码后字节数」切成一个个对象；单条超大的事件独占一个对象，不丢。"""
+    batch, size = [], 2
+    for envelope in envelopes:
         encoded_size = len(json.dumps(envelope, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
         if batch and (batch[-1]["run_id"] != envelope["run_id"] or
                       len(batch) >= _FORK_BATCH_MAX_EVENTS or
                       size + 1 + encoded_size > _FORK_BATCH_MAX_BYTES):
-            _write_batch(ctx, session, chat, SimpleNamespace(id=batch[0]["run_id"]), batch)
+            yield batch
             batch, size = [], 2
         size += encoded_size + bool(batch)
         batch.append(envelope)
     if batch:
-        _write_batch(ctx, session, chat, SimpleNamespace(id=batch[0]["run_id"]), batch)
+        yield batch
 
 
 def migrate_history(ctx, session, chat):
@@ -999,9 +1008,133 @@ def cleanup_chat(ctx, session, chat_id):
         event.listen(session, "after_commit", remove_objects, once=True)
 
 
+#: 合并掉的旧对象留多久再删：合并那一刻正在读旧批次的请求（翻页、长轮询取命令）都远短于它
+COMPACT_GRACE_SEC = 600
+#: 后台每轮最多合并几个对话、删几个旧对象；存量对话升级后分几轮合完
+COMPACT_CHATS_PER_TICK = 20
+TRASH_PER_TICK = 500
+
+
+def compact_due(ctx):
+    """后台任务：合并已结束轮次的事件批次，删掉宽限期已过的旧对象。
+
+    节点每 0.1 秒上报一次原始事件，每次存一个对象，一轮下来几百个；编辑重发、回滚、分叉要读整段历史，
+    每个对象一次往返。轮次结束后把它连续的批次合成按条数 / 字节数切的大对象，读历史的往返数降到每轮一两个。
+    """
+    from awb_cp.team.runs import TERMINAL
+    batch, run = tm.TeamChatEventBatch, tm.TeamRun
+    with ctx.session() as session:
+        # 标记批次（回滚 / 分叉的 tctrl_）没有运行行，同样算已结束
+        chat_ids = list(session.scalars(
+            select(batch.chat_id).outerjoin(run, run.id == batch.run_id)
+            .where(batch.compacted.is_(False), or_(run.id.is_(None), run.status.in_(TERMINAL)))
+            .distinct().limit(COMPACT_CHATS_PER_TICK)))
+    for chat_id in chat_ids:
+        try:
+            compact_chat(ctx, chat_id)
+        except Exception:  # noqa: BLE001 - 一个对话合并失败不挡别的对话，下轮再试
+            log.exception("compacting chat %s events failed", chat_id)
+    purge_trash(ctx)
+
+
+def compact_chat(ctx, chat_id):
+    """合并一个对话里已结束轮次的连续批次。读对象、写新对象都不锁对话，最后锁住核对批次没变再换。"""
+    from awb_cp.team.runs import TERMINAL
+    store = ctx.objects
+    with ctx.session() as session:
+        rows = list(session.scalars(select(tm.TeamChatEventBatch).where(tm.TeamChatEventBatch.chat_id == chat_id)
+                                    .order_by(tm.TeamChatEventBatch.first_seq)))
+        live = set(session.scalars(select(tm.TeamRun.id).where(
+            tm.TeamRun.id.in_({r.run_id for r in rows}), tm.TeamRun.status.not_in(TERMINAL))))
+        snapshot = [(r.first_seq, r.last_seq, r.run_id, r.object_key, r.compacted, r.created_at) for r in rows]
+    # 连续、同一轮、轮次已结束、还没合并过的批次分成一组
+    done = {first: key for first, _, run_id, key, compacted, _ in snapshot if not compacted and run_id not in live}
+    groups = []
+    for row in snapshot:
+        prev = groups[-1][-1] if groups else None
+        if row[0] in done and prev and prev[0] in done and prev[2] == row[2] and prev[1] + 1 == row[0]:
+            groups[-1].append(row)
+        else:
+            groups.append([row])
+    plans = []  # (旧批次, 新对象 [(key, events)])
+    try:
+        for group in groups:
+            if len(group) < 2 or group[0][0] not in done:
+                continue
+            try:
+                events = [e for row in group for e in json.loads(store.get_bytes(row[3]))]
+            except ObjectNotFound:
+                log.warning("chat %s has a missing event object; leaving its batches as they are", chat_id)
+                continue
+            chunks = list(_chunks(events))
+            if len(chunks) >= len(group):
+                continue
+            written = []
+            for chunk in chunks:
+                key = f"team/chat-events/{chat_id}/{chunk[0]['seq']}-{uuid.uuid4().hex}.json"
+                store.put_bytes(key, json.dumps(chunk, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+                                content_type="application/json")
+                written.append((key, chunk))
+            plans.append((group, written))
+        applied = _swap_compacted(ctx, chat_id, done, plans)
+    except BaseException:
+        for _, written in plans:
+            for key, _ in written:
+                store.delete(key)
+        raise
+    for index, (_, written) in enumerate(plans):
+        if index not in applied:
+            for key, _ in written:
+                store.delete(key)
+
+
+def _swap_compacted(ctx, chat_id, done, plans):
+    """锁住对话，核对每组批次还和读的时候一样，换成新对象；旧对象进待删表。返回换成功的组号。"""
+    applied = set()
+    with ctx.session() as session:
+        try:
+            locked_chat(session, chat_id)
+        except TeamNotFound:
+            return applied  # 对话刚被删了
+        current = {r.first_seq: r for r in session.scalars(select(tm.TeamChatEventBatch).where(
+            tm.TeamChatEventBatch.chat_id == chat_id))}
+        delete_after = iso_after(COMPACT_GRACE_SEC)
+        for index, (group, written) in enumerate(plans):
+            if any(current.get(row[0]) is None or current[row[0]].object_key != row[3] for row in group):
+                continue
+            for row in group:
+                session.delete(current.pop(row[0]))
+                session.add(tm.TeamChatEventTrash(id=new_id("tcet"), object_key=row[3], delete_after=delete_after))
+            session.flush()
+            for key, chunk in written:
+                session.add(tm.TeamChatEventBatch(
+                    chat_id=chat_id, first_seq=chunk[0]["seq"], last_seq=chunk[-1]["seq"], run_id=chunk[0]["run_id"],
+                    first_run_seq=chunk[0]["run_seq"], last_run_seq=chunk[-1]["run_seq"], object_key=key,
+                    visible_output=any(visible_event(e) for e in chunk), compacted=True, created_at=group[0][5]))
+            applied.add(index)
+        # 这一轮看过的批次都标上，单个的、对象缺了的不再反复挑出来
+        for first, key in done.items():
+            if first in current and current[first].object_key == key:
+                current[first].compacted = True
+    return applied
+
+
+def purge_trash(ctx):
+    with ctx.session() as session:
+        rows = list(session.scalars(select(tm.TeamChatEventTrash).where(tm.TeamChatEventTrash.delete_after <= iso())
+                                    .order_by(tm.TeamChatEventTrash.delete_after).limit(TRASH_PER_TICK)))
+        for row in rows:
+            try:
+                ctx.objects.delete(row.object_key)
+            except ObjectNotFound:
+                pass
+            session.delete(row)
+
+
 def register(router: APIRouter, ctx: TeamContext):
     service = NativeChatService(ctx)
     ctx.services["chat_native"] = service
+    ctx.jobs.add("team-chat-event-compact", 60.0, lambda: compact_due(ctx), threaded=True)
     def space_deleted(session, space_id, **_):
         for chat_id in session.scalars(select(tm.TeamChat.id).where(tm.TeamChat.space_id == space_id)):
             cleanup_chat(ctx, session, chat_id)

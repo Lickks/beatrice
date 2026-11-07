@@ -874,3 +874,102 @@ def test_fork_batch_retains_target_owned_snapshots_media_and_patch_without_chang
         assert turn["before"] == copied[1]["event"]["file_snapshot"]
         assert turn["after"] == copied[4]["event"]["file_snapshot"]
     assert api(h, "GET", f"/v1/chats/{chat['id']}/events", x.alice) == source
+
+
+def _batches(h, chat_id):
+    with h.ctx.session() as s:
+        return [(b.first_seq, b.last_seq, b.run_id, b.object_key, b.compacted, b.visible_output)
+                for b in s.scalars(select(tm.TeamChatEventBatch).where(tm.TeamChatEventBatch.chat_id == chat_id)
+                                   .order_by(tm.TeamChatEventBatch.first_seq))]
+
+
+def _all_pages(h, x, chat_id):
+    return api(h, "GET", f"/v1/chats/{chat_id}/events?limit=2000", x.alice)["events"]
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_finished_turn_batches_compacted_history_unchanged_old_objects_deleted_after_grace(engine):
+    """节点每 0.1 秒一报、一报一个对象；轮次结束后台合并成大对象，历史逐条不变，旧对象过了宽限期才删。"""
+    from awb_cp.team import chat_native
+    h, x, chat, rid, dispatch = native_setup(engine)
+    raw = [envelope(chat, rid, dispatch, i, {"type": "assistant", "uuid": f"a{i}",
+                                             "message": {"content": [{"type": "text", "text": f"t{i}"}]}})
+           for i in range(1, 31)]
+    for item in raw:  # 30 次上报 → 30 个批次
+        report(h, rid, "raw-events", {"raw_events": [item]})
+    report(h, rid, "complete", {"generation": dispatch["generation"], "output": "done"})
+    # 第二轮还在跑：它的批次不动
+    rid2 = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "again"})["run_id"]
+    dispatch2 = next(c["run"] for c in poll(h) if c["type"] == "run")
+    for i in range(1, 4):
+        report(h, rid2, "raw-events", {"raw_events": [envelope(chat, rid2, dispatch2, i)]})
+    before, old = _all_pages(h, x, chat["id"]), _batches(h, chat["id"])
+    assert len([b for b in old if b[2] == rid]) == 30
+
+    chat_native.compact_due(h.ctx)
+
+    after = _batches(h, chat["id"])
+    first_turn = [b for b in after if b[2] == rid]
+    assert [(b[0], b[1], b[4], b[5]) for b in first_turn] == [(1, 30, True, True)]
+    assert [b for b in after if b[2] == rid2] == [b for b in old if b[2] == rid2]  # 在跑的一轮不合并、不标记
+    assert _all_pages(h, x, chat["id"]) == before
+    assert api(h, "GET", f"/v1/chats/{chat['id']}/events?after_seq=10&limit=5", x.alice)["events"] == before[10:15]
+    # 节点重发已收过的事件照旧去重
+    report(h, rid, "raw-events", {"raw_events": raw[-1:]})
+    assert _batches(h, chat["id"]) == after
+    # 宽限期内旧对象还在（合并那一刻正在读的请求读得到），过了才删
+    old_keys = [b[3] for b in old if b[2] == rid]
+    chat_native.purge_trash(h.ctx)
+    assert all(h.ctx.objects.exists(k) for k in old_keys)
+    with h.ctx.session() as s:
+        for row in s.scalars(select(tm.TeamChatEventTrash)):
+            row.delete_after = "2000-01-01T00:00:00Z"
+    chat_native.purge_trash(h.ctx)
+    assert not any(h.ctx.objects.exists(k) for k in old_keys)
+    assert h.ctx.objects.exists(first_turn[0][3])
+    with h.ctx.session() as s:
+        assert s.scalar(select(tm.TeamChatEventTrash)) is None
+    assert _all_pages(h, x, chat["id"]) == before
+    # 再跑一轮没有新东西可合并
+    chat_native.compact_due(h.ctx)
+    assert _batches(h, chat["id"]) == after
+
+
+def test_compaction_reads_far_fewer_objects_for_control_commands(monkeypatch):
+    """回滚要读整段历史：合并前每个批次一次 GET，合并后每轮一次。"""
+    from awb_cp.team import chat_native
+    h, x, chat, rid, dispatch = native_setup()
+    sid = "native-session"
+    report(h, rid, "start", {"generation": dispatch["generation"], "session_id": sid})
+    frames = [("outbound", {"type": "user", "uuid": "u1", "session_id": sid, "message": {"content": "u1"}}),
+              ("inbound", {"type": "team_native_turn_started", "native_turn_id": "u1", "file_snapshot": None}),
+              *[("inbound", {"type": "stream_event", "event": {"delta": f"d{i}"}}) for i in range(20)],
+              ("inbound", {"type": "assistant", "uuid": "a1", "session_id": sid, "message": {"content": "answer"}}),
+              ("inbound", {"type": "team_native_turn_completed", "native_turn_id": "u1", "file_snapshot": None})]
+    for i, (direction, event) in enumerate(frames, 1):
+        report(h, rid, "raw-events", {"raw_events": [envelope(chat, rid, dispatch, i, event, direction)]})
+    report(h, rid, "complete", {"generation": dispatch["generation"], "session_id": sid})
+    chat_native.compact_due(h.ctx)
+    counts = object_counts(h, monkeypatch)
+    anchor = {"kind": "assistant", "seq": len(frames) - 1, "run_id": rid, "session_id": sid,
+              "user_uuid": "u1", "assistant_uuid": "a1"}
+    api(h, "POST", f"/v1/chats/{chat['id']}/commands", x.alice,
+        {"type": "rollback", "request_id": "r1", "expected_revision": 1, "anchor": anchor})
+    assert len(counts["get"]) == 1
+
+
+def test_compaction_abandons_new_objects_when_chat_is_deleted_midway(monkeypatch):
+    from awb_cp.team import chat_native
+    h, x, chat, rid, dispatch = native_setup()
+    for i in range(1, 6):
+        report(h, rid, "raw-events", {"raw_events": [envelope(chat, rid, dispatch, i)]})
+    report(h, rid, "complete", {"generation": dispatch["generation"], "output": "done"})
+    put = h.ctx.objects.put_bytes
+
+    def put_then_delete_chat(key, data, **kwargs):
+        put(key, data, **kwargs)
+        api(h, "DELETE", f"/v1/chats/{chat['id']}", x.alice)
+
+    monkeypatch.setattr(h.ctx.objects, "put_bytes", put_then_delete_chat)
+    chat_native.compact_chat(h.ctx, chat["id"])
+    assert list(h.ctx.objects.list_keys(f"team/chat-events/{chat['id']}/")) == []

@@ -354,6 +354,7 @@ CREATE TABLE IF NOT EXISTS team_chat_event_batches (
 	last_run_seq INTEGER NOT NULL,
 	object_key VARCHAR(512) NOT NULL,
 	visible_output BOOL NOT NULL,
+	compacted BOOL NOT NULL DEFAULT 0,
 	created_at VARCHAR(40) NOT NULL,
 	PRIMARY KEY (chat_id, first_seq),
 	KEY idx_team_chat_batches_run (run_id, last_run_seq)

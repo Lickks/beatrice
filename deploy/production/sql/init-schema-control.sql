@@ -334,9 +334,18 @@ CREATE TABLE IF NOT EXISTS team_chat_event_batches (
 	last_run_seq INTEGER NOT NULL,
 	object_key VARCHAR(512) NOT NULL,
 	visible_output BOOL NOT NULL,
+	compacted BOOL NOT NULL DEFAULT 0,
 	created_at VARCHAR(40) NOT NULL,
 	PRIMARY KEY (chat_id, first_seq),
 	KEY idx_team_chat_batches_run (run_id, last_run_seq)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_chat_event_trash (
+	id VARCHAR(64) NOT NULL, 
+	object_key VARCHAR(512) NOT NULL, 
+	delete_after VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	KEY idx_team_chat_event_trash_due (delete_after)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS team_chat_interactions (

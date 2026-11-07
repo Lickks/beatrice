@@ -23,6 +23,9 @@
 --     team_issues 新增 archived_at                    任务归档时间（已结束的任务能归档，默认列表和搜索不显示）；存量为空（未归档）
 --     team_pull_requests 新增 conflicted / conflict_sha / conflict_checked_at  MR 合并冲突结论（唤醒条件「有合并冲突」用）；存量为未冲突、无结论，下一轮扫描补上
 --     team_runs 新增索引 (space_id, completed_at) / (space_id, created_at)、team_attachments 新增索引 (chat_message_id)
+--     team_chat_event_batches 新增 compacted         这一轮的事件批次后台已合并过；存量为 0，CP 后台每分钟合并一批已结束的轮次
+--       （编辑重发、回滚、分叉读整段对话历史时，对象存储往返从每轮几百次降到一两次）
+--     新表 team_chat_event_trash                      合并掉的旧事件对象，10 分钟后由 CP 删掉；存量为空
 --       用量统计按结束 / 创建时间分两段走索引，对话列表批量取附件不再全表扫；只加索引，不改数据
 --   团队协作 · 目标重做（ADR-0032）：
 --     team_goals 新增 verifier_confirmed_at / verifier_confirmed_by / ladder_level / no_progress /
@@ -70,6 +73,10 @@
 --      AND COLUMN_NAME IN ('conflicted', 'conflict_sha', 'conflict_checked_at'); -- 应为 3
 --   SELECT COUNT(*) FROM information_schema.TABLES
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_issue_unread'; -- 应为 1
+--   SELECT COUNT(*) FROM information_schema.COLUMNS
+--    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_chat_event_batches' AND COLUMN_NAME = 'compacted'; -- 应为 1
+--   SELECT COUNT(*) FROM information_schema.TABLES
+--    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_chat_event_trash'; -- 应为 1
 --   SELECT COUNT(*) FROM information_schema.COLUMNS
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'ldap_username'; -- 应为 1
 --   SELECT COUNT(*) FROM information_schema.TABLES
@@ -211,6 +218,22 @@ CREATE TABLE IF NOT EXISTS team_issue_unread (
     created_at VARCHAR(40) NOT NULL,
     PRIMARY KEY (user_id, issue_id),
     KEY idx_team_issue_unread_issue (issue_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_chat_event_batches' AND COLUMN_NAME = 'compacted') = 0,
+    'ALTER TABLE team_chat_event_batches ADD COLUMN compacted BOOL NOT NULL DEFAULT 0 AFTER visible_output',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+CREATE TABLE IF NOT EXISTS team_chat_event_trash (
+    id VARCHAR(64) NOT NULL,
+    object_key VARCHAR(512) NOT NULL,
+    delete_after VARCHAR(40) NOT NULL,
+    PRIMARY KEY (id),
+    KEY idx_team_chat_event_trash_due (delete_after)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS space_cleanup_orders (
