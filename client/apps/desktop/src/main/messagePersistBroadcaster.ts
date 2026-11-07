@@ -70,7 +70,7 @@ import {
 } from '@cindy/maker-shared/agent-task';
 import { normalizeSubagentObservation } from '@cindy/maker-shared/subagent-observation';
 import { getSessionProvider } from './maker-host/session-provider-store.js';
-import type { AgentMeta } from '../renderer/lib/ccAgent.types';
+import type { AgentMeta, Message } from '../renderer/lib/ccAgent.types';
 
 const log = createLogger('messagePersistBroadcaster');
 
@@ -373,6 +373,7 @@ export function noteSessionClearBoundary(sessionId: string, clearedAt: string | 
     clearBoundaryBySession.set(sessionId, parsed);
     sealedAssistantLateFinalBySession.delete(sessionId);
     lastBoundaryFlushedAssistantBySession.delete(sessionId);
+    clearSessionThinkingSnapshots(sessionId);
     // A cleared transcript must not be revived by a late terminal update from an
     // older background task. New tool calls repopulate this linkage after the boundary.
     clearAgentTaskPersistState(sessionId);
@@ -782,11 +783,15 @@ function enqueueVisibleDbMessage(
   label: string,
   sessionId: string,
   body: CreateDbMessageBody,
+  /** 只在这一行真正写成功后调用;写失败时调用方的内存快照要留着,等显式清理。 */
+  onPersisted?: () => void,
 ): void {
   const stamped = withAgentKindStamp(sessionId, body);
-  enqueueWrite(sessionId, label, (ownerScope) =>
-    createVisibleDbMessage(sessionId, stamped, ownerScope),
-  );
+  enqueueWrite(sessionId, label, async (ownerScope) => {
+    const result = await createVisibleDbMessage(sessionId, stamped, ownerScope);
+    onPersisted?.();
+    return result;
+  });
 }
 
 /**
@@ -1593,11 +1598,12 @@ export function prepareSyntheticToolEventForBroadcast(
  */
 export function onThinkingEvent(
   sessionId: string,
-  data: { stage?: unknown; blockId?: unknown; text?: unknown; durationMs?: unknown },
+  data: { stage?: unknown; blockId?: unknown; text?: unknown; durationMs?: unknown; startedAt?: unknown },
   agentMeta: AgentMeta | null,
 ): void {
   const blockId = typeof data.blockId === 'string' ? data.blockId : '';
   if (!blockId) return;
+  const receivedAt = Date.now();
   const meta = agentMeta ?? lastAgentMetaBySession.get(sessionId) ?? null;
   noteAssistantTranscriptUuid(sessionId, meta);
 
@@ -1652,10 +1658,11 @@ export function onThinkingEvent(
       // 行在此刻才写入,但排序锚点用块的真实起点:按落库时刻排的话,一个跨过最终
       // 回复的思考块会落到回复之后,渲染层就为它多折出一段「已工作」。
       createdAt: finishedAt - Math.max(0, durationMs),
-    });
+    }, releaseSnapshot);
     notePersistedMessage(sessionId, 'thinking', blockId);
   } else if (data.stage === 'redacted') {
-    const finishedAt = Date.now();
+    releaseSnapshot();
+    const finishedAt = receivedAt;
     enqueueVisibleDbMessage(`thinking_redacted:${sessionId}:${blockId}`, sessionId, {
       clientId: blockId,
       role: 'thinking',
@@ -2878,6 +2885,7 @@ export function clearCodexPlanRowsForSession(sessionId: string): void {
 
 export function clearSessionPersistState(sessionId: string): void {
   assistantItemPersistIds.delete(sessionId);
+  clearSessionThinkingSnapshots(sessionId);
   clearCodexPlanRowsForSession(sessionId);
   assistantBlocks.delete(sessionId);
   sealedAssistantLateFinalBySession.delete(sessionId);

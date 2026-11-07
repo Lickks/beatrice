@@ -173,6 +173,8 @@ import {
   saveTurnStartedAtForDeferred,
   preserveTurnPersistStateForBackground,
   redactToolInputForUntrustedBoundary,
+  getSessionThinkingSnapshots,
+  clearSessionThinkingSnapshots,
 } from '../messagePersistBroadcaster.js';
 
 describe('Solo and Team production tool projection parity', () => {
