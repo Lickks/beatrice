@@ -29,6 +29,23 @@ export function appendMessage(data: ChatMessagesData, message: ChatMessage): Cha
 
 export function createChatSync(qc: QueryClient): ChatSync {
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  // One reconciliation per unknown run, not per token. This cache lives with the
+  // owner-scoped realtime sync and has a fixed bound for long-running clients.
+  const rawFirstRuns = new Set<string>();
+  const offCache = qc.getQueryCache().subscribe((event) => {
+    if (event.type !== 'removed') return;
+    const [kind, section, chatId] = event.query.queryKey;
+    if (kind !== 'chat' || section !== 'messages' || typeof chatId !== 'string') return;
+    // Account clears remove each chat's history query. Ordinary GC of a run or
+    // employee query must not cancel another chat's already scheduled reconciliation.
+    const prefix = `[${JSON.stringify(chatId)},`;
+    for (const id of rawFirstRuns) if (id.startsWith(prefix)) rawFirstRuns.delete(id);
+    for (const key of [chatDetailKeys.messages(chatId), chatDetailKeys.pending(chatId), chatDetailKeys.restores(chatId)]) {
+      const id = JSON.stringify(key);
+      clearTimeout(timers.get(id));
+      timers.delete(id);
+    }
+  });
   const soon = (key: QueryKey) => {
     const id = JSON.stringify(key);
     clearTimeout(timers.get(id));
@@ -47,7 +64,18 @@ export function createChatSync(qc: QueryClient): ChatSync {
       const p = (event.payload ?? {}) as Payload;
       const chatId = p.chat_id as string | undefined;
       if (!chatId) return;
-      if (type === 'chat:message') {
+      if (type === 'chat:engine_event') {
+        const runId = typeof p.run_id === 'string' ? p.run_id : null;
+        if (!runId) return;
+        const cached = qc.getQueryData<ChatMessagesData>(chatDetailKeys.messages(chatId));
+        if (cached?.messages.some((message) => message.role === 'user' && message.run_id === runId)) return;
+        const id = JSON.stringify([chatId, runId]);
+        if (rawFirstRuns.has(id)) return;
+        rawFirstRuns.add(id);
+        if (rawFirstRuns.size > 256) rawFirstRuns.delete(rawFirstRuns.values().next().value!);
+        soon(chatDetailKeys.pending(chatId));
+        soon(chatDetailKeys.messages(chatId));
+      } else if (type === 'chat:message') {
         const message = p.message as ChatMessage | undefined;
         const key = chatDetailKeys.messages(chatId);
         const cached = qc.getQueryData<ChatMessagesData>(key);
@@ -67,8 +95,10 @@ export function createChatSync(qc: QueryClient): ChatSync {
       } else if (type.startsWith('run:')) soon(chatDetailKeys.pending(chatId));
     },
     dispose() {
+      offCache();
       timers.forEach(clearTimeout);
       timers.clear();
+      rawFirstRuns.clear();
     },
   };
 }

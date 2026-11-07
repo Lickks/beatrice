@@ -48,6 +48,7 @@ vi.mock('../../nav', async (orig) => ({ ...(await orig<typeof import('../../nav'
 vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api')>()), teamApi: api }));
 
 import { __test_internals as expandedBlocks } from '@/hooks/useExpandedBlockMemory';
+import { _resetMessageNavRailPreferenceForTests } from '@/hooks/useMessageNavRailPreference';
 import { commentDrafts, draftKeys, resetCommentDraftsForTest } from '../../comments/drafts';
 import { SpaceCatalogProvider } from '../../issues/catalog';
 import { ChatPage } from '../../pages/ChatPage';
@@ -876,6 +877,82 @@ describe('ChatPage', () => {
     fireEvent.keyDown(box(), { key: 'Enter' });
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages', { content: 'half-written', attachment_ids: [], locale: 'zh-CN' }));
     await waitFor(() => expect(commentDrafts.get(draftKeys.chat('s1', 'c1')).content).toBe(''));
+  });
+
+  it('D-2211 pages CP users, attachments and native replies as one window instead of exposing the full raw history', async () => {
+    // The short fixture must not trigger optional nav-rail idle backfill before the explicit scroll.
+    localStorage.setItem('chat.messageNavRail.enabled', 'false');
+    _resetMessageNavRailPreferenceForTests();
+    const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(500);
+    const scrollHeight = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(2000);
+    const at = (index: number) => new Date(1700000000000 + index * 1000).toISOString();
+    const user = (index: number) => msg(`user-${index}`, 'user', `history question ${index}`, `r${index}`, { created_at: at(index * 2) });
+    const reply = (index: number) => msg(`reply-${index}`, 'assistant', `CP reply ${index}`, `r${index}`, { created_at: at(index * 2 + 1) });
+    const attachment = { id: 'history-file', blob_id: 'history-file', filename: 'acc-history.txt', content_type: 'text/plain', size: 8, url: '/file' };
+    const first = [user(1), reply(1), user(2), reply(2)];
+    serve({
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: first, has_more: true, next_cursor: 'older' },
+      '/team/v1/chats/c1/messages?before=older&limit=50': { messages: [{ ...user(0), attachments: [attachment] }, reply(0)], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+    const previous = window.electronAPI;
+    window.electronAPI = { ...previous, team: { ...previous?.team, replayConversation: vi.fn().mockResolvedValue({
+      events: [0, 1, 2].map((index) => ({ event: { type: 'text', data: { text: `Native reply ${index}`, isFinal: true } }, persistId: `raw-${index}`, createdAt: Date.parse(at(index * 2 + 1)), runId: `r${index}`, seq: index + 1, eventIndex: 0, generation: 'g', engine: 'codex' })),
+      anchors: [], visibleRunIds: ['r0', 'r1', 'r2'], media: [], turnChangeSets: [], next_cursor: 3, high_watermark: 3, generation: 'g', revision: 1, reset: true,
+    }) } } as never;
+    try {
+      const { container } = renderAt('/team/s1/chat?session=c1');
+      await screen.findByText('Native reply 2');
+      expect(screen.getByText('history question 1')).toBeTruthy();
+      expect(screen.queryByText('Native reply 0')).toBeNull();
+      expect(screen.queryByText('history question 0')).toBeNull();
+      expect(api.get.mock.calls.filter(([path]) => String(path).includes('before='))).toHaveLength(0);
+      const scroll = container.querySelector('[data-scroll-container]') as HTMLElement;
+      Object.defineProperty(scroll, 'clientHeight', { configurable: true, value: 500 });
+      Object.defineProperty(scroll, 'scrollHeight', { configurable: true, value: 2000 });
+      scroll.scrollTop = 0;
+      fireEvent.scroll(scroll);
+      await screen.findByText('history question 0');
+      expect(screen.getAllByText('Native reply 0')).toHaveLength(1);
+      expect(screen.getByText('acc-history.txt')).toBeTruthy();
+      expect(api.get.mock.calls.filter(([path]) => String(path).includes('before=older'))).toHaveLength(1);
+    } finally { window.electronAPI = previous; height.mockRestore(); scrollHeight.mockRestore(); _resetMessageNavRailPreferenceForTests(); }
+  });
+
+  it.each(['success', 'failure', 'stalled'] as const)('D-2211 skips rolled-back-only pages and permits retry without draining valid history (%s)', async (mode) => {
+    const previous = window.electronAPI;
+    const nativeEvent = { event: { type: 'text', data: { text: 'Retained native answer', isFinal: true } }, persistId: 'retained-raw', createdAt: 1700000001000, runId: 'retained', seq: 1, eventIndex: 0, generation: 'g2', engine: 'codex' };
+    serve({
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('deleted-user', 'user', 'Rolled back question', 'removed'), msg('deleted-reply', 'assistant', 'Rolled back answer', 'removed')], has_more: true, next_cursor: 'older' },
+      '/team/v1/chats/c1/messages?before=older&limit=50': { messages: [msg('retained-user', 'user', 'Retained question', 'retained')], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+    const get = api.get.getMockImplementation()!;
+    let failed = false;
+    api.get.mockImplementation(async (path: string) => {
+      if (path.includes('before=older') && !failed && mode !== 'success') {
+        failed = true;
+        if (mode === 'failure') throw new Error('history fetch failed');
+        return { messages: [], has_more: true, next_cursor: 'older' };
+      }
+      return get(path);
+    });
+    window.electronAPI = { ...previous, team: { ...previous?.team, replayConversation: vi.fn().mockResolvedValue({ events: [nativeEvent], anchors: [], visibleRunIds: ['retained'], media: [], turnChangeSets: [], next_cursor: 1, high_watermark: 1, generation: 'g2', revision: 2, reset: true }) } } as never;
+    try {
+      renderAt('/team/s1/chat?session=c1');
+      if (mode !== 'success') {
+        const retry = await screen.findByRole('button', { name: 'state.retry' });
+        expect(api.get.mock.calls.filter(([path]) => String(path).includes('before=older'))).toHaveLength(1);
+        fireEvent.click(retry);
+      }
+      await screen.findByText('Retained question');
+      expect(screen.getAllByText('Retained native answer')).toHaveLength(1);
+      expect(screen.queryByText('Rolled back question')).toBeNull();
+      expect(screen.queryByText('Rolled back answer')).toBeNull();
+      expect(api.get.mock.calls.filter(([path]) => String(path).includes('before=older'))).toHaveLength(mode === 'success' ? 1 : 2);
+    } finally { window.electronAPI = previous; }
   });
 
   it('scrolling to the top loads the earlier page once, without a button', async () => {

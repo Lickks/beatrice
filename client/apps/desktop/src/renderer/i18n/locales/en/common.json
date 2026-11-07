@@ -9505,6 +9505,7 @@
       "conflictDialog": {
         "title": "Target already has a skill with this name",
         "description": "Will overwrite {{path}}/{{name}}; the old version will be moved to the {{appName}} backup directory, so originals are preserved.\n\nContinue?",
+        "remoteDescription": "This will replace the existing contents of {{name}} in this account's remote personal directory. No local backup will be created.\n\nContinue?",
         "confirm": "Overwrite install",
         "cancel": "Cancel"
       },

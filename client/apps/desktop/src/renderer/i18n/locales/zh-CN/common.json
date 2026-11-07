@@ -9489,6 +9489,7 @@
       "conflictDialog": {
         "title": "目标目录已存在同名 Skill",
         "description": "会覆盖 {{path}}/{{name}} 下已有内容，旧版本会移到 {{appName}} 备份目录，原文件不会丢失。\n\n是否继续？",
+        "remoteDescription": "会替换当前账号远程个人目录中「{{name}}」的已有内容，不会创建本机备份。\n\n是否继续？",
         "confirm": "覆盖安装",
         "cancel": "取消"
       },

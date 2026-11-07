@@ -868,9 +868,13 @@ export function registerSkillhubIpc(options: RegisterSkillhubIpcOptions): void {
             absolutePath: remote.absolutePath,
           };
         } catch (err) {
+          const code = err && typeof err === 'object' && 'code' in err ? err.code : undefined;
           return {
             success: false,
-            errorCode: 'INTERNAL',
+            // 与本机导入共用覆盖确认协议；不消费 grant，取消后仍可在原窗口重试。
+            errorCode: code === 'skill_exists' || code === 'package_exists'
+              ? 'CONFLICT_USER_OWNED'
+              : 'INTERNAL',
             message: err instanceof Error ? err.message : String(err),
           };
         }

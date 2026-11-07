@@ -120,15 +120,23 @@ export function isConversationMetadataReply(message: NativeMessage): boolean {
 }
 
 /** Metadata supplies user attachments/failures; raw events alone supply agent prose. */
-export function conversationMessages(native: NativeConversation, metadata: ChatMessage[], pendingRunIds: readonly string[] = []): NativeMessage[] {
+export function conversationMessages(native: NativeConversation, metadata: ChatMessage[], pendingRunIds: readonly string[] = [], history: { hasMore: boolean } = { hasMore: false }): NativeMessage[] {
   const raw = native.state?.messages ?? [];
   const rawRuns = new Set(native.events.map((entry) => entry.runId));
+  const coveredRuns = new Set(metadata.flatMap((message) => message.role === 'user' && message.run_id ? [message.run_id] : []));
+  const pendingRuns = new Set(pendingRunIds);
+  // Replay still owns full runtime state and anchors. Only prose follows CP pagination;
+  // execution order cannot identify this window because queued inputs may be prioritized.
+  // Raw-first prose waits for CP/pending reconciliation, without dropping its replay events.
+  const inHistoryWindow = (runId: string | null | undefined) => !history.hasMore || Boolean(runId &&
+    (coveredRuns.has(runId) || pendingRuns.has(runId)));
   const failedRuns = new Set(metadata.filter((message) => message.failure_reason).map((message) => message.run_id));
-  const rows = raw.filter((message) => !(message.role === 'error' && failedRuns.has(native.messageRuns[message.clientId])));
+  const rows = raw.filter((message) => inHistoryWindow(native.messageRuns[message.clientId]) && !(message.role === 'error' && failedRuns.has(native.messageRuns[message.clientId])));
   const visible = new Set([...native.visibleRunIds, ...pendingRunIds]);
   for (const message of metadata) {
     // 已忽略的失败回复整条不显示；它的原始报错行已经由上面的 failedRuns 过滤掉
     if (message.failure_dismissed) continue;
+    if (message.role !== 'user' && !inHistoryWindow(message.run_id)) continue;
     if (native.loaded && native.visibilityAuthoritative && message.run_id && !visible.has(message.run_id) && !rawRuns.has(message.run_id)) continue;
     if (message.role === 'assistant' && !message.failure_reason && message.run_id && rawRuns.has(message.run_id)) {
       if (!raw.some((row) => isConversationMetadataReply(row) && native.messageRuns[row.clientId] === message.run_id)) rows.push({ clientId: message.id, role: 'assistant', content: message.content === 'Stopped.' ? message.content : '', createdAt: message.created_at });

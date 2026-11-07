@@ -67,6 +67,7 @@ import { useChatRailResize } from './hooks/useChatRailResize';
 import { useChatRailCollapsed } from './hooks/useChatRailCollapsed';
 import { FileBodyView, type FileBodyHandle } from './FileBodyView';
 import { useConfirmSwitchAwayIfDirty } from './hooks/useConfirmSwitchAwayIfDirty';
+import { useFileRouteLeaveGuard } from './hooks/useFileRouteLeaveGuard';
 import { FileTabsBar } from './FileTabsBar';
 import { SessionTabsBar } from './SessionTabsBar';
 import { addTab as storeAddTab } from './lib/openTabsStore';
@@ -177,6 +178,7 @@ export function WorkdirBrowseRoute() {
   }, [sessionsHook.sessions, browsableWorkdir, currentSession]);
 
   const selectedPath = searchParams.get('file');
+  useFileRouteLeaveGuard(fileBodyRef, selectedPath);
   const { content, setLocal: setLocalContent } = useFileContent(browsableWorkdir, selectedPath, remoteHostId, deviceId);
   const rail = useChatRailResize();
   const railCollapse = useChatRailCollapsed();
@@ -265,7 +267,7 @@ export function WorkdirBrowseRoute() {
         cancelText: t('ccAgent.workdirBrowse.confirmSwitchAway.cancel'),
       });
       if (choice === 'cancel') return false;
-      if (choice === 'tertiary') return true;
+      if (choice === 'tertiary') { handle.discard(); return true; }
       // choice === 'confirm' → 触发保存。失败时 FileBodyView 自己显示 saveError,
       // 这里阻止关闭让用户看到错误并决定下一步。
       return await handle.save();

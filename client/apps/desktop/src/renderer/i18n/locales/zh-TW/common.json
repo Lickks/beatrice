@@ -419,6 +419,7 @@
         "confirm": "覆蓋安裝",
         "title": "目標目錄已存在同名 Skill",
         "description": "會覆蓋 {{path}}/{{name}} 下已有內容，舊版本會移到 {{appName}} 備份目錄，原檔案不會丟失。\n\n是否繼續？",
+        "remoteDescription": "會取代目前帳號遠端個人目錄中「{{name}}」的既有內容，不會建立本機備份。\n\n是否繼續？",
         "cancel": "取消"
       },
       "loadingProjects": "載入中…",

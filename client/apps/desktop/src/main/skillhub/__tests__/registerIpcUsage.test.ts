@@ -87,11 +87,21 @@ vi.mock('../usageIndexer', () => ({
   setTranscriptProviderResolver,
 }));
 
-// 本文件测本机扫描那一路；不 mock 的话会去读真实的 AWB 登录态（app.getPath）而抛错。
-vi.mock('../awbRemoteInstall.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../awbRemoteInstall.js')>()),
-  isAwbRemoteSkillTarget: () => false,
+const awbImport = vi.hoisted(() => ({ enabled: false, importLocalFileToAwb: vi.fn() }));
+// 默认测本机路径；AWB 导入回归显式启用，绝不读真实登录态或访问节点。
+vi.mock('../awbRemoteInstall.js', () => ({
+  isAwbRemoteSkillTarget: () => awbImport.enabled,
+  importLocalFileToAwb: awbImport.importLocalFileToAwb,
   requireAwbRemoteSkillTarget: () => {},
+  isAwbRemoteSkillPath: () => false,
+  isAwbSkillPathGranted: () => false,
+  awbSkillGrantRoot: vi.fn(),
+  listAwbSkillHubDir: vi.fn(),
+  readAwbSkillHubFile: vi.fn(),
+  scanAwbRemoteSkills: vi.fn(),
+  setAwbSkillEnabled: vi.fn(),
+  uninstallAwbSkillByPathOrName: vi.fn(),
+  writeAwbSkillHubFile: vi.fn(),
 }));
 
 vi.mock('../installService', () => installServiceMocks);
@@ -115,6 +125,8 @@ describe('registerSkillhubIpc usage handlers', () => {
   beforeEach(async () => {
     handlers.clear();
     vi.clearAllMocks();
+    awbImport.enabled = false;
+    awbImport.importLocalFileToAwb.mockReset();
     getCurrentDataOwnerId.mockReturnValue('local-v1');
     ensureReady.mockResolvedValue({ ready: true });
     requestLocalSkillUsageAnalyticsRefresh.mockReturnValue(null);
@@ -428,6 +440,54 @@ describe('registerSkillhubIpc usage handlers', () => {
     expect(replay).toMatchObject({ success: false, errorCode: 'PERMISSION_DENIED' });
     expect(importLocalSkillMocks.importLocalSkill).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    ['folder', '/selected/demo-skill', 'package_exists'],
+    ['ZIP', '/selected/demo-skill.zip', 'package_exists'],
+    ['SKILL.md', '/selected/SKILL.md', 'skill_exists'],
+  ])('preserves AWB %s conflicts for confirmation and retries the same grant with explicit force', async (_format, filePath, code) => {
+    awbImport.enabled = true;
+    showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [filePath] });
+    importLocalSkillMocks.inspectLocalSkill.mockResolvedValueOnce({
+      success: true, name: 'demo-skill', description: 'Demo', version: '2.0.0',
+    });
+    const remote = { name: 'demo-skill', description: 'Demo', version: '', absolutePath: 'awb://personal/.agents/skills/demo-skill' };
+    awbImport.importLocalFileToAwb
+      .mockRejectedValueOnce(Object.assign(new Error('already exists: demo-skill'), { code }))
+      .mockResolvedValueOnce(remote);
+    const sender = { id: 11 };
+    const picked = await handlers.get('skillhub:pick-local')?.({ sender }) as { grantToken: string };
+    const invoke = handlers.get('skillhub:import-local')!;
+
+    await expect(invoke({ sender }, { grantToken: picked.grantToken })).resolves.toMatchObject({
+      success: false, errorCode: 'CONFLICT_USER_OWNED', message: 'already exists: demo-skill',
+    });
+    expect(awbImport.importLocalFileToAwb).toHaveBeenNthCalledWith(1, filePath, false);
+    // 保留的选择授权仍受原窗口限制；冲突不是可以绕过 grant 的新入口。
+    await expect(invoke({ sender: { id: 22 } }, { grantToken: picked.grantToken, force: true }))
+      .resolves.toMatchObject({ success: false, errorCode: 'PERMISSION_DENIED' });
+    expect(awbImport.importLocalFileToAwb).toHaveBeenCalledTimes(1);
+    await expect(invoke({ sender }, { grantToken: picked.grantToken, force: true }))
+      .resolves.toEqual({ success: true, ...remote });
+    expect(awbImport.importLocalFileToAwb).toHaveBeenNthCalledWith(2, filePath, true);
+    await expect(invoke({ sender }, { grantToken: picked.grantToken, force: true }))
+      .resolves.toMatchObject({ success: false, errorCode: 'PERMISSION_DENIED' });
+    expect(importLocalSkillMocks.importLocalSkill).not.toHaveBeenCalled();
+  });
+
+  it.each(['fs_permission_denied', 'rpc_timeout', 'package_manifest_invalid', undefined])(
+    'does not turn AWB %s failures into overwrite permission', async (code) => {
+      awbImport.enabled = true;
+      showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/selected/demo-skill.zip'] });
+      importLocalSkillMocks.inspectLocalSkill.mockResolvedValueOnce({ success: true, name: 'demo-skill', description: 'Demo', version: '' });
+      awbImport.importLocalFileToAwb.mockRejectedValueOnce(Object.assign(new Error('install failed'), { code }));
+      const sender = { id: 11 };
+      const picked = await handlers.get('skillhub:pick-local')?.({ sender }) as { grantToken: string };
+      await expect(handlers.get('skillhub:import-local')?.({ sender }, { grantToken: picked.grantToken }))
+        .resolves.toMatchObject({ success: false, errorCode: 'INTERNAL', message: 'install failed' });
+      expect(awbImport.importLocalFileToAwb).toHaveBeenCalledWith('/selected/demo-skill.zip', false);
+    },
+  );
 
   it('rejects missing grants and grants issued to another renderer', async () => {
     const importHandler = handlers.get('skillhub:import-local');

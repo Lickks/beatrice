@@ -61,6 +61,69 @@ describe('createChatSync', () => {
     expect(appendMessage(data(['m1']), m('m1')).messages).toHaveLength(1);
   });
 
+  it('reconciles unknown raw-first runs once per chat without making a request for every delta', () => {
+    qc.setQueryData(chatDetailKeys.messages('c1'), { messages: [m('u1', { run_id: 'known' })], cursor: 'older' });
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    sync.handle(ev('chat:engine_event', { chat_id: 'c1', run_id: 'known' }));
+    for (let index = 0; index < 100; index++) sync.handle(ev('chat:engine_event', { chat_id: 'c1', run_id: 'new' }));
+    vi.advanceTimersByTime(100);
+    expect(spy.mock.calls.map((call) => call[0]?.queryKey)).toEqual([chatDetailKeys.pending('c1'), chatDetailKeys.messages('c1')]);
+    spy.mockClear();
+    for (let index = 0; index < 100; index++) sync.handle(ev('chat:engine_event', { chat_id: 'c1', run_id: 'new' }));
+    vi.advanceTimersByTime(1000);
+    expect(spy).not.toHaveBeenCalled();
+    sync.handle(ev('chat:engine_event', { chat_id: 'c2', run_id: 'new' }));
+    vi.advanceTimersByTime(100);
+    expect(spy.mock.calls.map((call) => call[0]?.queryKey)).toEqual([chatDetailKeys.pending('c2'), chatDetailKeys.messages('c2')]);
+  });
+
+  it('bounds raw-first run memory and drops owner-scoped reconciliation state on dispose', () => {
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    for (let index = 0; index < 257; index++) sync.handle(ev('chat:engine_event', { chat_id: 'c1', run_id: `run-${index}` }));
+    vi.advanceTimersByTime(100);
+    spy.mockClear();
+    sync.handle(ev('chat:engine_event', { chat_id: 'c1', run_id: 'run-0' }));
+    vi.advanceTimersByTime(100);
+    expect(spy).toHaveBeenCalledTimes(2); // oldest entry was evicted at the fixed bound
+    qc.setQueryData(chatDetailKeys.messages('c1'), data(['owner-message']));
+    qc.clear(); spy.mockClear();
+    sync.handle(ev('chat:engine_event', { chat_id: 'c1', run_id: 'run-256' }));
+    vi.advanceTimersByTime(100);
+    expect(spy).toHaveBeenCalledTimes(2); // account cache clear also clears run reconciliation memory
+    sync.dispose(); spy.mockClear();
+    sync.handle(ev('chat:engine_event', { chat_id: 'c1', run_id: 'run-256' }));
+    vi.advanceTimersByTime(100);
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not cancel a chat done reconciliation when an unrelated query is garbage collected', () => {
+    const other = ['team', 'conversation-run', 'unrelated'];
+    qc.setQueryData(other, { id: 'unrelated' });
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    sync.handle(ev('chat:done', { chat_id: 'c1', run_id: 'r1', status: 'completed' }));
+    qc.removeQueries({ queryKey: other, exact: true });
+    vi.advanceTimersByTime(100);
+    expect(spy.mock.calls.map((call) => call[0]?.queryKey)).toEqual([
+      chatDetailKeys.messages('c1'), chatDetailKeys.pending('c1'), chatDetailKeys.restores('c1'),
+    ]);
+  });
+
+  it('cleans only the removed chat history while keeping other chats scheduled and deduplicated', () => {
+    qc.setQueryData(chatDetailKeys.messages('c1'), data(['c1-user']));
+    qc.setQueryData(chatDetailKeys.messages('c2'), data(['c2-user']));
+    sync.handle(ev('chat:engine_event', { chat_id: 'c1', run_id: 'new-1' }));
+    sync.handle(ev('chat:engine_event', { chat_id: 'c2', run_id: 'new-2' }));
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    qc.removeQueries({ queryKey: chatDetailKeys.messages('c1'), exact: true });
+    vi.advanceTimersByTime(100);
+    expect(spy.mock.calls.map((call) => call[0]?.queryKey)).toEqual([chatDetailKeys.pending('c2'), chatDetailKeys.messages('c2')]);
+    spy.mockClear();
+    sync.handle(ev('chat:engine_event', { chat_id: 'c1', run_id: 'new-1' }));
+    sync.handle(ev('chat:engine_event', { chat_id: 'c2', run_id: 'new-2' }));
+    vi.advanceTimersByTime(100);
+    expect(spy.mock.calls.map((call) => call[0]?.queryKey)).toEqual([chatDetailKeys.pending('c1'), chatDetailKeys.messages('c1')]);
+  });
+
   it('invalidates the pending / history of that chat only, merged within 100ms', () => {
     const spy = vi.spyOn(qc, 'invalidateQueries');
     sync.handle(ev('run:status', { chat_id: 'c1', run_id: 'r1' }));

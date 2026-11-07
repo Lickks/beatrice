@@ -9502,6 +9502,7 @@
       "conflictDialog": {
         "title": "대상 디렉토리에 동일한 이름의 skill 이 있습니다",
         "description": "{{path}}/{{name}} 의 기존 내용을 덮어씁니다. 이전 버전은 {{appName}} 백업 디렉토리로 이동되며, 원본 파일은 보존됩니다.\n\n계속하시겠습니까?",
+        "remoteDescription": "이 계정의 원격 개인 디렉토리에 있는 {{name}}의 기존 내용을 교체합니다. 로컬 백업은 생성되지 않습니다.\n\n계속하시겠습니까?",
         "confirm": "덮어쓰기 설치",
         "cancel": "취소"
       },

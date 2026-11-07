@@ -48,7 +48,7 @@ import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError } from '../api';
 import { commentDrafts, draftKeys, useCommentDraft } from '../comments/drafts';
 import { MentionChip } from '../comments/MentionChip';
-import { Skeleton } from '../components/LoadStates';
+import { LoadFailed, Skeleton } from '../components/LoadStates';
 import type { TeamEmployee } from '../employees/types';
 import { AttachmentCards, PreviewSequenceProvider, type UploadedBlob } from '../issues/attachments';
 import { attachmentLinks, chipMentions, renderMentionLink, renderAttachmentImage } from '../issues/mentions';
@@ -231,7 +231,11 @@ export function ChatWindow({
   const [ref, setRef] = useState<IssueRef | null>(issueRef ?? null);
   const headRun = pending?.run_id ?? null;
   const [loadingOlder, setLoadingOlder] = useState(false);
-  const olderBusy = useRef(false);
+  const olderBusy = useRef<string | null>(null);
+  const historyScope = useRef(chatId);
+  historyScope.current = chatId;
+  const [olderError, setOlderError] = useState<string | null>(null);
+  useEffect(() => { setOlderError(null); setLoadingOlder(false); }, [chatId]);
 
   /** 重取最新一页消息 / 这个对话在跑的和排队的；返回的 promise 在重取完成后落地 */
   const loadMessages = useCallback(
@@ -307,24 +311,31 @@ export function ChatWindow({
 
   const native = useTeamConversation(chatId);
   /** 滚到顶自动补更早的一页（照 Multica startReached）；同一时刻只补一页 */
-  const loadOlder = async () => {
-    if (!chatId || !cursor || olderBusy.current) return false;
-    olderBusy.current = true;
+  const loadOlder = useCallback(async () => {
+    if (!chatId || !cursor || olderBusy.current === chatId) return false;
+    olderBusy.current = chatId;
     setLoadingOlder(true);
+    setOlderError(null);
     try {
       const page = await chatApi.messages(chatId, cursor);
+      if (historyScope.current !== chatId) return false;
+      if (page.has_more && (!page.next_cursor || page.next_cursor === cursor)) throw new Error('History pagination did not advance');
       teamQueryClient.setQueryData<ChatMessagesData>(chatDetailKeys.messages(chatId), (prev) =>
-        prev ? { messages: [...page.messages, ...prev.messages], cursor: page.has_more ? page.next_cursor : null } : prev,
+        prev && prev.cursor === cursor ? { messages: [...page.messages.filter((message) => !prev.messages.some((entry) => entry.id === message.id)), ...prev.messages], cursor: page.has_more ? page.next_cursor : null } : prev,
       );
       return page.messages.length > 0;
     } catch (e) {
-      toast.error(decodeTeamError(e).message);
+      if (historyScope.current === chatId) {
+        const message = decodeTeamError(e).message;
+        setOlderError(message);
+        toast.error(message);
+      }
       return false;
     } finally {
-      olderBusy.current = false;
-      setLoadingOlder(false);
+      if (olderBusy.current === chatId) olderBusy.current = null;
+      if (historyScope.current === chatId) setLoadingOlder(false);
     }
-  };
+  }, [chatId, cursor]);
 
   const blocked = chat
     ? chat.status === 'archived'
@@ -497,10 +508,24 @@ export function ChatWindow({
   const [turnReview, setTurnReview] = useState<ReviewState | null>(null);
   const turnChangeSets = useMemo(() => conversationTurnChangeSets(native, messages), [native.turnChangeSets, messages]);
   const [filePreview, setFilePreview] = useState<string | null>(null);
-  const runMetadata = useConversationRunMetadata([...native.visibleRunIds, ...messages.flatMap((message) => message.run_id ? [message.run_id] : [])], headRun);
-  const projectedMessages = useMemo(() => conversationMessages(native, [...messages, ...(optimisticMessage ? [optimisticMessage] : [])], [headRun, ...(pending?.queued.map((entry) => entry.run_id) ?? [])].filter((id): id is string => Boolean(id))), [native.state, native.events, native.visibleRunIds, native.visibilityAuthoritative, native.loaded, messages, optimisticMessage, headRun, pending]);
+  const projectedMessages = useMemo(() => conversationMessages(native, [...messages, ...(optimisticMessage ? [optimisticMessage] : [])], [headRun, ...(pending?.queued.map((entry) => entry.run_id) ?? [])].filter((id): id is string => Boolean(id)), { hasMore: !messagesQuery.data || Boolean(cursor) }), [native.state, native.events, native.anchors, native.visibleRunIds, native.visibilityAuthoritative, native.loaded, messages, optimisticMessage, headRun, pending, cursor, messagesQuery.data]);
+  // A cold page can contain only metadata from a rolled-back tail. Skip those pages
+  // serially until one retained user/run is covered; never drain valid history eagerly.
+  const hasRetainedHistory = useMemo(() => {
+    const shown = new Set(projectedMessages.map((message) => message.clientId));
+    return messages.some((message) => shown.has(message.id));
+  }, [projectedMessages, messages]);
+  const recoveringHistory = Boolean(native.loaded && messagesQuery.data && cursor && !hasRetainedHistory);
+  useEffect(() => {
+    if (recoveringHistory && !loadingOlder && !olderError) void loadOlder();
+  }, [recoveringHistory, loadingOlder, olderError, loadOlder]);
   // CP 消息行先按 id 建表，消息关联和用量回填都只查表，不再逐条 find
   const messagesById = useMemo(() => messagesByIdMap(messages), [messages]);
+  const displayedRunIds = useMemo(() => [...new Set(projectedMessages.flatMap((message) => {
+    const runId = native.messageRuns[message.clientId] ?? messagesById.get(message.clientId)?.run_id;
+    return runId ? [runId] : [];
+  }))], [projectedMessages, native.messageRuns, messagesById]);
+  const runMetadata = useConversationRunMetadata(headRun ? [...displayedRunIds, headRun] : displayedRunIds, headRun);
   const streamMessages = useMemo(
     () => applyConversationRunMetadata(projectedMessages, native.messageRuns, messagesById, runMetadata),
     [projectedMessages, native.messageRuns, messagesById, runMetadata],
@@ -852,7 +877,9 @@ export function ChatWindow({
             <div className="min-h-0 flex-1 px-4" aria-label={t('window.messages')}>
               <TopRightChipStackProvider>
               <PreviewSequenceProvider items={attachmentSequence}>
-                {showSkeleton ? (
+                {recoveringHistory && olderError ? (
+                  <LoadFailed message={olderError} onRetry={() => { setOlderError(null); void loadOlder(); }} />
+                ) : showSkeleton || (recoveringHistory && projectedMessages.length === 0) ? (
                   <div className="mx-auto" style={{ maxWidth: DEFAULT_CONTENT_MAX_WIDTH }}>
                     <ChatMessageSkeleton />
                   </div>

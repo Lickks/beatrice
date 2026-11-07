@@ -176,7 +176,9 @@ export function InstallTargetPicker({
         const targetLabel = installPath ?? '~/.agents/skills';
         const ok = await confirm({
           title: t('skillhub.installPicker.conflictDialog.title'),
-          description: t('skillhub.installPicker.conflictDialog.description', {
+          description: t(awbConfigured
+            ? 'skillhub.installPicker.conflictDialog.remoteDescription'
+            : 'skillhub.installPicker.conflictDialog.description', {
             path: targetLabel,
             name: skill.name,
           }),

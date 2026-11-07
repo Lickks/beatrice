@@ -43,7 +43,7 @@ export function useConfirmSwitchAwayIfDirty() {
         cancelText: t('ccAgent.workdirBrowse.confirmSwitchAway.cancel'),
       });
       if (choice === 'cancel') return false;
-      if (choice === 'tertiary') return true;
+      if (choice === 'tertiary') { handle.discard(); return true; }
       // choice === 'confirm' → 触发保存,成功才放行;失败留在原文件让用户看错误。
       return await handle.save();
     },

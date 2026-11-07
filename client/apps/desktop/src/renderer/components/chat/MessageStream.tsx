@@ -3195,7 +3195,7 @@ function CompleteMessageStream({
     && (item.message.content.trim().length > 0 || item.message.images?.length || item.message.files?.length)
     ? [item.key] : []).join('\0');
   const entranceKeys = useMemo(() => entranceSignature ? entranceSignature.split('\0') : [], [entranceSignature]);
-  const enterMessage = useMessageEntrance(entranceKeys, !isLoadingMore && (!historySnapshot || historySnapshot.ready));
+  const enterMessage = useMessageEntrance(entranceKeys, historyLoaded && !isLoadingMore);
   const latestInlinePlan = useMemo(() => {
     for (let index = allRenderItems.length - 1; index >= 0; index -= 1) {
       const item = allRenderItems[index];

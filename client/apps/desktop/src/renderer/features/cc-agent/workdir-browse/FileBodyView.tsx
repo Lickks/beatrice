@@ -83,6 +83,7 @@ import { PdfPreview } from './PdfPreview';
 import { UnrenderablePlaceholder } from './UnrenderablePlaceholder';
 import { DocSearchBar } from './DocSearchBar';
 import { setActiveFileBodyHandle } from './lib/activeFileBodyHandle';
+import { createFileSaveCoordinator, type FileSaveOptions } from './lib/fileSaveCoordinator';
 import { loadFileScroll, saveFileScroll } from './lib/fileScrollStore';
 import { basename, formatBytes, formatMtime } from './lib/fileMeta';
 import { OpenInSystemActions } from './OpenInSystemActions';
@@ -174,11 +175,20 @@ export interface FileBodyViewProps {
 export interface FileBodyHandle {
   /** true = 当前可编辑内容相对原始内容已变化(LF 归一后比对)。 */
   isDirty(): boolean;
-  /** 写入磁盘。无 dirty 时直接 resolve(true) 不做任何 IO。返回 false = 写入失败。 */
+  /** 串行写入；false = 写入失败或在途期间又有新编辑，不能据此离开。 */
   save(): Promise<boolean>;
+  /** Suppress pending autosave when the user explicitly chooses not to save. */
+  discard(): void;
 }
 
-export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(function FileBodyView(
+// A complete transport/file identity owns its editor and pending save queue. Even
+// the same relative name on a different machine must start a fresh lifetime.
+export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(function FileBodyView(props, ref) {
+  const identity = JSON.stringify([props.deviceId ?? null, props.remoteHostId ?? null, props.workdir, props.relPath]);
+  return <FileBodyViewForFile key={identity} {...props} ref={ref} />;
+});
+
+const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(function FileBodyViewForFile(
   {
     workdir,
     remoteHostId = null,
@@ -202,12 +212,14 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   // 阈值后浮现 spinner(见 useDelayedFlag 注释)。
   const showContentSpinner = useDelayedFlag(content.kind === 'loading');
   // ── Edit state ──────────────────────────────────────────────────────────
-  // 全部 per-file:relPath 变化时通过下方 effect 一次性清空,避免上一文件的 dirty
-  // 错带到新文件里。
+  // 完整传输端点 + workdir + relPath 的 keyed lifetime；旧写入完成不能
+  // 污染切换后的编辑器，未卸载时继续使用当前文件的 refs。
   const [editMode, setEditMode] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const discardedRef = useRef(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const editorRef = useRef<PlaintextEditorHandle>(null);
   const getSelectedSourceText = useCallback(
@@ -345,13 +357,15 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   dirtyRef.current = dirty;
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       autosave.cancel();
       // markdown 是静默自动保存：离开文件视图（侧栏「新建」/ 插件 / 机器切换）时，
       // debounce 窗口里最后那批输入还只在内存里，卸载后没人再写盘就等于静默丢掉
       // —— 而 markdown 按设计不显示「未保存」角标，用户完全无从察觉。
       // 有未保存改动才补写，避免拿旧缓存盖掉外部改动。
-      if (isMarkdownRef.current && dirtyRef.current) {
+      if (isMarkdownRef.current && (dirtyRef.current || savingRef.current) && !discardedRef.current) {
         void writeToDiskRef.current?.({ silent: true, guardExternalChange: true });
       }
     };
@@ -375,7 +389,7 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   // 同步时把 initialContentRef 一起更新,这样下一次 setDirty 比对的基准也是
   // 磁盘最新内容,不会因为外部刷盘把当前空内容判成"改过"。
   useEffect(() => {
-    if (dirty) return;
+    if (dirty || savingRef.current) return;
     if (editMode && !alwaysEdit) return;
     if (content.kind !== 'text') return;
     const editor = editorRef.current;
@@ -431,85 +445,54 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   // markdown / alwaysEdit 模式下保存成功都停留在当前编辑器里。
   // 写盘成功后同步推进 initialContentRef = next,这样下一次 setDirty 比对的基
   // 准就是磁盘最新内容 —— 用户继续敲字的 dirty 判定才正确。
-  // 返回值:true = 已保存(或本来就无变化),false = IO 失败(setSaveError 已写)。
-  const writeToDisk = useCallback(async (opts?: {
-    silent?: boolean;
-    guardExternalChange?: boolean;
-  }): Promise<boolean> => {
-    if (!allowEdit) return true;
-    if (!relPath) return true;
-    const editorValue = editorRef.current?.getValue() ?? latestEditorValueRef.current;
-    if (editorValue == null) return true;
-    // textarea.value 按 HTML 规范会把行尾规范化成 LF,但磁盘原文在 Windows
-    // 上常是 CRLF。两件事要分开处理:
-    //   1) 脏判定 —— 两侧都归一到 LF 再比,避免"没改"被误判成"改了"。
-    //   2) 写回磁盘 —— 如果原文是 CRLF,要把 editor 的 LF 还原回 CRLF,
-    //      否则一次保存会把整个文件行尾静默换掉,git diff 会炸。
-    const normalize = (s: string) => s.replace(/\r\n/g, '\n');
-    const original = initialContentRef.current;
-    if (normalize(editorValue) === normalize(original)) {
-      // 无变化直接退出 —— 避免一次空写入触发 chokidar 反弹。
-      setDirty(false);
-      return true;
-    }
-    if (
-      opts?.guardExternalChange &&
-      normalize(latestDiskContentRef.current) !== normalize(original)
-    ) {
-      const msg = t('ccAgent.workdirBrowse.fileBody.externalChangeBlocked');
-      setSaveError(msg);
-      toast.error(t('ccAgent.workdirBrowse.fileBody.saveFailed', { message: msg }));
-      return false;
-    }
-    const originalUsesCRLF = original.includes('\r\n');
-    const next = originalUsesCRLF
-      ? editorValue.replace(/\r?\n/g, '\r\n')
-      : editorValue;
-    setSaving(true);
-    savingRef.current = true;
-    setSaveError(null);
-    try {
-      const res = await fileBrowserApiFor(deviceId).writeFile({
-        workdir,
-        remoteHostId,
-        relPath,
-        content: next,
-      });
-      if (!res.ok) {
-        setSaveError(res.message);
-        // 写盘失败:toast 立即提示 + saveError banner 持续展示详情,两者互补
-        // (toast 1.2s 自动消失,banner 留到下一次保存或切文件)。
-        toast.error(t('ccAgent.workdirBrowse.fileBody.saveFailed', { message: res.message }));
-        return false;
-      }
-      // 同步推进 baseline,后续 dirty 比对从磁盘最新内容算起。
-      setBaseline(next);
-      latestDiskContentRef.current = next;
-      setDirty(false);
-      // 把刚写到磁盘的内容直接回传给父层(走 setLocal 路径同步推 cache + state),
-      // 不走 refresh() 触发的 cache miss + loading 中间态 → 没有空白闪帧。
-      // canEdit 已经把 truncated 文件挡掉(见 canEdit = !isTruncated),所以
-      // 走到这里的保存内容一定是完整文件,truncated 固定 false。
-      onSaved?.({
-        content: next,
-        size: res.size,
-        mtimeMs: res.mtimeMs,
-        truncated: false,
-      });
-      if (!opts?.silent) {
-        toast.success(t('ccAgent.workdirBrowse.fileBody.saved'));
-      }
-      return true;
-    } catch (err) {
-      const msg = String(err);
-      setSaveError(msg);
-      toast.error(t('ccAgent.workdirBrowse.fileBody.saveFailed', { message: msg }));
-      return false;
-    } finally {
-      setSaving(false);
-      savingRef.current = false;
-    }
-  }, [allowEdit, relPath, workdir, remoteHostId, deviceId, onSaved, t, setBaseline]);
+  // 返回值:true = 已保存且当前输入无新增差异；false = IO 失败或仍有新输入。
+  const saveCallbacksRef = useRef({ onSaved, t });
+  saveCallbacksRef.current = { onSaved, t };
+  const saveCoordinatorRef = useRef<ReturnType<typeof createFileSaveCoordinator> | null>(null);
+  if (saveCoordinatorRef.current === null) {
+    saveCoordinatorRef.current = createFileSaveCoordinator({
+      read: () => ({
+        value: discardedRef.current ? null : editorRef.current?.getValue() ?? latestEditorValueRef.current,
+        baseline: initialContentRef.current,
+        external: latestDiskContentRef.current,
+      }),
+      write: (next) => fileBrowserApiFor(deviceId).writeFile({ workdir, remoteHostId, relPath: relPath!, content: next }),
+      committed: (next, changed, result, options) => {
+        // Always advance this file's baseline, even after unmount: a queued
+        // markdown unload flush must compare against the preceding write.
+        setBaseline(next);
+        latestDiskContentRef.current = next;
+        dirtyRef.current = changed;
+        if (!mountedRef.current || discardedRef.current) return;
+        setDirty(changed);
+        // A revert while saving can cancel the editor's debounce against the
+        // old baseline. The completed write changed that baseline, so re-arm
+        // trailing autosave if the current markdown now differs from disk.
+        if (changed && isMarkdownRef.current) autosave.schedule();
+        saveCallbacksRef.current.onSaved?.({ content: next, size: result.size, mtimeMs: result.mtimeMs, truncated: false });
+        if (!options.silent) toast.success(saveCallbacksRef.current.t('ccAgent.workdirBrowse.fileBody.saved'));
+      },
+      failed: (message) => {
+        if (mountedRef.current) setSaveError(message);
+        toast.error(saveCallbacksRef.current.t('ccAgent.workdirBrowse.fileBody.saveFailed', { message }));
+      },
+      externalChangeMessage: () => saveCallbacksRef.current.t('ccAgent.workdirBrowse.fileBody.externalChangeBlocked'),
+      saving: (next) => {
+        savingRef.current = next;
+        if (mountedRef.current) { setSaving(next); if (next) setSaveError(null); }
+      },
+    });
+  }
+  const writeToDisk = useCallback((options?: FileSaveOptions): Promise<boolean> => {
+    if (!allowEdit || !relPath) return Promise.resolve(true);
+    return saveCoordinatorRef.current!.save(options);
+  }, [allowEdit, relPath]);
+  const discard = useCallback(() => {
+    discardedRef.current = true;
+    dirtyRef.current = false;
+    autosave.cancel();
+    setDirty(false);
+  }, [autosave]);
 
   // autosave 调度器经 ref 取最新 writeToDisk(实例只建一次,身份不随 deps 漂)。
   useEffect(() => {
@@ -519,10 +502,11 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   useImperativeHandle(
     ref,
     () => ({
-      isDirty: () => allowEdit && editMode && dirty,
+      isDirty: () => allowEdit && editMode && !discardedRef.current && (dirtyRef.current || savingRef.current),
       save: () => (allowEdit ? writeToDisk() : Promise.resolve(true)),
+      discard,
     }),
-    [allowEdit, editMode, dirty, writeToDisk],
+    [allowEdit, editMode, writeToDisk, discard],
   );
 
   // 同步把当前 FileBodyView 的 handle 注册到 module-level singleton,让
@@ -531,11 +515,12 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   // editMode/dirty 变化时刷新 store 引用。unmount 时清空。
   useEffect(() => {
     setActiveFileBodyHandle({
-      isDirty: () => allowEdit && editMode && dirty,
+      isDirty: () => allowEdit && editMode && !discardedRef.current && (dirtyRef.current || savingRef.current),
       save: () => (allowEdit ? writeToDisk() : Promise.resolve(true)),
+      discard,
     });
     return () => setActiveFileBodyHandle(null);
-  }, [allowEdit, editMode, dirty, writeToDisk]);
+  }, [allowEdit, editMode, writeToDisk, discard]);
 
   // ── find-in-page / search-in-project capture ───────────────────────────
   // 组合键定义在 shared/appShortcuts registry (默认 Ctrl/Cmd+F 与
@@ -594,9 +579,9 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
     () => {
       if (mermaidModalOpen()) return false;
       if (!canEdit || !editMode) return false;
-      // 已经在写盘就不再排队,避免并发 IPC writeFile / chokidar 反弹混乱。
-      // 仍然消费事件, 压住浏览器默认"保存网页"弹窗。
-      if (!saving) void writeToDisk();
+      // All callers share the file queue: a second Ctrl+S captures trailing
+      // edits after the current write instead of silently dropping the request.
+      void writeToDisk();
       return true;
     },
     { stopImmediate: true },
@@ -1091,9 +1076,11 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
                   ? (val) => {
                       // unmount flush 时 editorRef 已置空，先把原文缓存下来。
                       latestEditorValueRef.current = val;
+                      discardedRef.current = false;
                       // val 来自 CodeMirror,行尾恒为 LF;基准的归一化在
                       // setBaseline 时一次性完成,这里每键只付一次原生比较。
                       const hasChange = val !== initialContentNormalizedRef.current;
+                      dirtyRef.current = hasChange;
                       setDirty(hasChange);
                       if (isMarkdown) {
                         if (hasChange) autosave.schedule();
