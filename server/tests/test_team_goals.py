@@ -8,7 +8,7 @@ from typing import Any
 
 from awb_cp.team import models as tm
 from awb_cp.team.core import iso, iso_after, new_token, sha256_hex
-from awb_cp.team.goals import enforce_after_run, metric_better, metric_met, protected_hits, read_metric
+from awb_cp.team.goals import enforce_after_run, goal_usage, tokens_used, metric_better, metric_met, protected_hits, read_metric
 from team_harness import TeamHarness
 
 MANUAL = [{"kind": "manual", "name": "signed off"}]
@@ -248,6 +248,33 @@ def test_budget_pause_and_resume() -> None:
     e.req("PATCH", f"/goals/{g['id']}", {"token_budget": 1000})
     assert e.post(f"/goals/{g['id']}/resume", {"content": "more"})["paused"] is False
     assert "resumed" in e.get(g["id"]).pending_reasons_json
+
+
+def test_goal_usage_reads_runs_once_and_keeps_the_24h_burn() -> None:
+    from sqlalchemy import event
+
+    e = Env()
+    g = e.goal(token_budget=1000)
+    old = finished_run(e, g["id"], tokens=300)
+    finished_run(e, g["id"], tokens=40)
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamRun, old).created_at = iso_after(-3 * 86400)
+    with e.h.ctx.session() as s:
+        goal = s.get(tm.TeamGoal, g["id"])
+        seen: list[str] = []
+        engine = s.get_bind()
+        listener = lambda *a: seen.append(a[2])  # noqa: E731
+        event.listen(engine, "before_cursor_execute", listener)
+        try:
+            usage = goal_usage(s, goal)
+        finally:
+            event.remove(engine, "before_cursor_execute", listener)
+        assert (usage["total_tokens"], usage["burn_per_day"], usage["budget"]) == \
+            (340, 40, {"goal_id": g["id"], "limit": 1000, "used": 340})
+        assert usage["projected_exhaust_at"] is not None
+        assert sum("team_runs" in sql for sql in seen) == 1
+        assert not any("context_json" in sql for sql in seen)
+        assert tokens_used(s, goal) == 340
 
 
 def test_deadline_pause() -> None:

@@ -309,27 +309,31 @@ def issue_tree(session: Session, goal: tm.TeamGoal) -> list[dict[str, Any]]:
     return out
 
 
-def _goal_runs(session: Session, goal: tm.TeamGoal, *, since: str | None = None) -> list[tm.TeamRun]:
+def _goal_run_conds(goal: tm.TeamGoal) -> list[Any]:
     issue_ids = select(tm.TeamIssue.id).where(tm.TeamIssue.goal_id == goal.id)
-    conds: list[Any] = [or_(tm.TeamRun.goal_id == goal.id,
-                            and_(tm.TeamRun.goal_id.is_(None), tm.TeamRun.issue_id.in_(issue_ids)))]
-    if since:
-        conds.append(tm.TeamRun.created_at >= since)
-    return list(session.scalars(select(tm.TeamRun).where(*conds)))
+    return [or_(tm.TeamRun.goal_id == goal.id, and_(tm.TeamRun.goal_id.is_(None), tm.TeamRun.issue_id.in_(issue_ids)))]
+
+
+#: 用量统计要的列（totals / unpriced_models / 24 小时窗口），不读上下文、交接说明这些大字段
+_GOAL_USAGE_FIELDS = ("model", "status", "issue_id", "created_at", "started_at", "completed_at",
+                      "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
 
 
 def goal_usage(session: Session, goal: tm.TeamGoal) -> dict[str, Any]:
     """已花额度（目标下的运行），加近 24 小时的消耗速度和按这个速度预计用完的时刻。"""
+    from sqlalchemy.orm import load_only
+
     from awb_cp.team.core import iso_after
     from awb_cp.team.usage import TOKEN_FIELDS, totals, unpriced_models
 
-    runs = _goal_runs(session, goal)
+    runs = list(session.scalars(select(tm.TeamRun).options(
+        load_only(*(getattr(tm.TeamRun, f) for f in _GOAL_USAGE_FIELDS))).where(*_goal_run_conds(goal))))
     out = {**totals(runs), "unpriced_models": unpriced_models(runs)}
     out["total_tokens"] = sum(int(out.get(f) or 0) for f in TOKEN_FIELDS)
-    recent = _goal_runs(session, goal, since=iso_after(-86400))
-    burn = sum(int(totals(recent).get(f) or 0) for f in TOKEN_FIELDS)
+    since = iso_after(-86400)
+    burn = sum(int(getattr(r, f) or 0) for r in runs if (r.created_at or "") >= since for f in TOKEN_FIELDS)
     out["burn_per_day"] = burn
-    budget = goal_budget(session, goal)
+    budget = _budget(goal, out["total_tokens"])
     out["budget"] = budget
     out["projected_exhaust_at"] = None
     if budget is not None and burn > 0:
@@ -339,16 +343,20 @@ def goal_usage(session: Session, goal: tm.TeamGoal) -> dict[str, Any]:
 
 
 def tokens_used(session: Session, goal: tm.TeamGoal) -> int:
-    from awb_cp.team.usage import TOKEN_FIELDS, totals
+    R = tm.TeamRun
+    return int(session.scalar(select(func.coalesce(func.sum(
+        func.coalesce(R.input_tokens, 0) + func.coalesce(R.output_tokens, 0)
+        + func.coalesce(R.cache_read_tokens, 0) + func.coalesce(R.cache_creation_tokens, 0)), 0))
+        .where(*_goal_run_conds(goal))) or 0)
 
-    return sum(int(totals(_goal_runs(session, goal)).get(f) or 0) for f in TOKEN_FIELDS)
+
+def _budget(goal: tm.TeamGoal, used: int) -> dict[str, Any] | None:
+    return {"goal_id": goal.id, "limit": int(goal.token_budget), "used": used} if goal.token_budget else None
 
 
 def goal_budget(session: Session, goal: tm.TeamGoal) -> dict[str, Any] | None:
     """额度上限和已用：``{goal_id, limit, used}``；没设 None。"""
-    if not goal.token_budget:
-        return None
-    return {"goal_id": goal.id, "limit": int(goal.token_budget), "used": tokens_used(session, goal)}
+    return _budget(goal, tokens_used(session, goal)) if goal.token_budget else None
 
 
 def paused_goal_for(session: Session, goal_id: str | None) -> tm.TeamGoal | None:
