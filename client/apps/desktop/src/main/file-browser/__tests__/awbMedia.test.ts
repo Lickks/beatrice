@@ -1,4 +1,6 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -13,8 +15,9 @@ vi.mock('../../awb/fsBridge.js', () => ({
 }));
 vi.mock('../../awb/sshFsBridge.js', () => ({ sshStatAbs: vi.fn(), sshDownloadFileAbs: vi.fn() }));
 vi.mock('../remote-deps.js', () => ({ getRemoteFileBrowser: vi.fn() }));
+const logInfo = vi.hoisted(() => vi.fn());
 vi.mock('../../logger', () => ({
-  createLogger: () => ({ warn: vi.fn() }),
+  createLogger: () => ({ warn: vi.fn(), info: logInfo }),
 }));
 
 const open = vi.hoisted(() => vi.fn());
@@ -200,5 +203,99 @@ describe('serveAwbSshProjectMedia', () => {
     const response = await serveAwbSshProjectMedia(origin, urlOf('/etc/a.png'), null, deps);
     expect(response.status).toBe(403);
     expect(deps.fetchToCache).not.toHaveBeenCalled();
+  });
+});
+
+describe('images already shown once', () => {
+  const origin = { workdir: 'awb://default' };
+  const scratchUrl = (name: string) =>
+    `xdt-file://local/?path=${encodeURIComponent(`/data/operators/alice/home/tmp/s/scratchpad/${name}`)}`;
+  const never = () => new Promise<never>(() => undefined);
+
+  /** fetchToCache 落一份真实的本机副本,第二次显示才有东西可直接出。 */
+  function cachedDeps(name: string, overrides: Partial<AwbMediaDeps> = {}): AwbMediaDeps {
+    const cachePath = path.join(mkdtempSync(path.join(os.tmpdir(), 'awb-media-')), name);
+    writeFileSync(cachePath, Buffer.from([1, 2, 3, 4]));
+    return makeDeps({
+      fetchToCache: vi.fn().mockResolvedValue(cachePath) as unknown as AwbMediaDeps['fetchToCache'],
+      ...overrides,
+    });
+  }
+
+  it('shows the local copy without waiting for the Server check', async () => {
+    const deps = cachedDeps('fast.png');
+    expect((await serveAwbRemoteMedia(origin, scratchUrl('fast.png'), null, deps)).status).toBe(200);
+
+    const personalStat = vi.fn(never);
+    const response = await serveAwbRemoteMedia(origin, scratchUrl('fast.png'), null, { ...deps, personalStat });
+    expect(response.status).toBe(200);
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3, 4]));
+    expect(personalStat).toHaveBeenCalledTimes(1);
+  });
+
+  it('a file deleted on the Server is missing on the next display', async () => {
+    const deps = cachedDeps('gone.png');
+    await serveAwbRemoteMedia(origin, scratchUrl('gone.png'), null, deps);
+    const notFound = Object.assign(new Error('nope'), { code: 'FS_NOT_FOUND' });
+    const goneDeps = { ...deps, personalStat: vi.fn().mockRejectedValue(notFound) };
+
+    expect((await serveAwbRemoteMedia(origin, scratchUrl('gone.png'), null, goneDeps)).status).toBe(200);
+    await vi.waitFor(() => expect(goneDeps.personalStat).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect((await serveAwbRemoteMedia(origin, scratchUrl('gone.png'), null, goneDeps)).status).toBe(404);
+  });
+
+  it('a file changed on the Server is fetched again on the next display', async () => {
+    const deps = cachedDeps('changed.png');
+    await serveAwbRemoteMedia(origin, scratchUrl('changed.png'), null, deps);
+    const newer = cachedDeps('changed.png', {
+      personalStat: vi.fn().mockResolvedValue({ type: 'file', size: 4, mtimeMs: 999 }),
+    });
+    await serveAwbRemoteMedia(origin, scratchUrl('changed.png'), null, newer);
+    await vi.waitFor(() => expect(newer.fetchToCache).toHaveBeenCalledWith(
+      expect.objectContaining({ mtimeMs: 999 }),
+      expect.any(Function),
+      expect.any(Function),
+    ));
+  });
+
+  it('does not use the local copy after switching accounts', async () => {
+    const deps = cachedDeps('account.png');
+    await serveAwbRemoteMedia(origin, scratchUrl('account.png'), null, deps);
+    const switched = { ...deps, isContextCurrent: vi.fn(() => false) };
+    expect((await serveAwbRemoteMedia(origin, scratchUrl('account.png'), null, switched)).status).toBe(502);
+  });
+
+  it('logs where the time went when an image is slow', async () => {
+    let now = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 200));
+    try {
+      await serveAwbRemoteMedia(origin, scratchUrl('slow.png'), null, cachedDeps('slow.png'));
+    } finally {
+      clock.mockRestore();
+    }
+    expect(logInfo).toHaveBeenCalledWith('awb media slow', {
+      relPath: '/data/operators/alice/home/tmp/s/scratchpad/slow.png',
+      statMs: 200,
+      fetchMs: 200,
+      totalMs: 1000,
+    });
+  });
+
+  it('an SSH project image found on the Server last time skips the SSH machine', async () => {
+    const sshOrigin = { remoteHostId: 'box', workdir: 'ssh://box/srv/app' };
+    const scratch = '/data/operators/alice/home/tmp/s/scratchpad/ssh-fast.png';
+    const deps = cachedDeps('ssh-fast.png', { sshStat: vi.fn().mockRejectedValue(new Error('No such file')) });
+    await serveAwbSshProjectMedia(sshOrigin, `xdt-file://local/?path=${encodeURIComponent(scratch)}`, null, deps);
+
+    const sshStat = vi.fn(never);
+    const response = await serveAwbSshProjectMedia(
+      sshOrigin,
+      `xdt-file://local/?path=${encodeURIComponent(scratch)}`,
+      null,
+      { ...deps, sshStat, personalStat: vi.fn(never) },
+    );
+    expect(response.status).toBe(200);
+    expect(sshStat).not.toHaveBeenCalled();
   });
 });

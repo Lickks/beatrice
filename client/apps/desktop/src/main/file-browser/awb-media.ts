@@ -86,18 +86,39 @@ async function streamFromSource(
   return new Response(upstream.body, { status: upstream.status, headers });
 }
 
-/** stat 失败直接抛给调用方,由它决定换下一个来源还是报错。 */
-async function serveFromSource(
+/**
+ * 在 Server 上核对过的缓存副本。同一张图再显示时直接从本机缓存出图，对 Server 的
+ * 核对挪到后台：文件改了下次显示换新图，删了或换了账号下次显示走原来的失败路径。
+ * 键里的 endpointId 带 operator + 节点，换账号不会拿到别人的副本。
+ */
+// ponytail: 不设上限，每项两个短字段；看过的图多到占内存再换 LRU。
+const verifiedCopies = new Map<string, { cachePath: string; size: number }>();
+const revalidating = new Set<string>();
+
+/** 取图慢于这个值时记一行日志，分段写清时间花在哪。 */
+const SLOW_MEDIA_MS = 300;
+
+function copyKey(source: MediaSource): string {
+  return `${source.endpointId}\n${source.workdir}\n${source.relPath}`;
+}
+
+type Timing = { statMs?: number; fetchMs?: number };
+
+/** 向 Server 核对并按需取回到本机缓存;不是文件返回 null。stat 失败直接抛。 */
+async function verifyCopy(
   source: MediaSource,
-  mime: string,
-  rangeHeader: string | null,
   deps: AwbMediaDeps,
-): Promise<Response> {
-  if (source.openRange && /^(video|audio)\//.test(mime)) {
-    return streamFromSource(source.openRange, mime, rangeHeader);
-  }
+  timing: Timing = {},
+): Promise<{ cachePath: string; size: number } | null> {
+  const key = copyKey(source);
+  const statStart = Date.now();
   const stat = await source.stat();
-  if (stat.type !== 'file') return new Response(null, { status: 404 });
+  timing.statMs = Date.now() - statStart;
+  if (stat.type !== 'file') {
+    verifiedCopies.delete(key);
+    return null;
+  }
+  const fetchStart = Date.now();
   const cachePath = await deps.fetchToCache(
     {
       transport: 'ssh',
@@ -122,13 +143,62 @@ async function serveFromSource(
     },
     noopProgress,
   );
+  timing.fetchMs = Date.now() - fetchStart;
+  const copy = { cachePath, size: stat.size };
+  verifiedCopies.set(key, copy);
+  return copy;
+}
+
+function revalidateInBackground(source: MediaSource, deps: AwbMediaDeps): void {
+  const key = copyKey(source);
+  if (revalidating.has(key)) return;
+  revalidating.add(key);
+  void verifyCopy(source, deps)
+    .catch(() => verifiedCopies.delete(key))
+    .finally(() => revalidating.delete(key));
+}
+
+/** 核对过、本机副本还在且账号没换:直接出图,后台再核对一次。否则 null。 */
+async function serveVerifiedCopy(
+  source: MediaSource,
+  mime: string,
+  rangeHeader: string | null,
+  deps: AwbMediaDeps,
+): Promise<Response | null> {
+  if (source.openRange && /^(video|audio)\//.test(mime)) return null;
+  const known = verifiedCopies.get(copyKey(source));
+  if (!known || !deps.isContextCurrent()) return null;
+  const size = await fsPromises.stat(known.cachePath).then((st) => st.size, () => -1);
+  if (size !== known.size) return null;
+  revalidateInBackground(source, deps);
+  return serveCachedFile(known.cachePath, known.size, mime, rangeHeader);
+}
+
+/** stat 失败直接抛给调用方,由它决定换下一个来源还是报错。 */
+async function serveFromSource(
+  source: MediaSource,
+  mime: string,
+  rangeHeader: string | null,
+  deps: AwbMediaDeps,
+): Promise<Response> {
+  if (source.openRange && /^(video|audio)\//.test(mime)) {
+    return streamFromSource(source.openRange, mime, rangeHeader);
+  }
+  const start = Date.now();
+  const fast = await serveVerifiedCopy(source, mime, rangeHeader, deps);
+  if (fast) return fast;
+  const timing: Timing = {};
+  const copy = await verifyCopy(source, deps, timing);
+  if (!copy) return new Response(null, { status: 404 });
   // Cache hit can return old-profile bytes without invoking the guarded
   // downloader; never serve them after a profile switch.
   if (!deps.isContextCurrent()) {
     log.warn('awb media aborted: session credentials changed during fetch', { relPath: source.relPath });
     return new Response(null, { status: 502 });
   }
-  return serveCachedFile(cachePath, stat.size, mime, rangeHeader);
+  const totalMs = Date.now() - start;
+  if (totalMs > SLOW_MEDIA_MS) log.info('awb media slow', { relPath: source.relPath, ...timing, totalMs });
+  return serveCachedFile(copy.cachePath, copy.size, mime, rangeHeader);
 }
 
 function errorResponse(error: unknown, relPath: string): Response {
@@ -209,6 +279,12 @@ export async function serveAwbSshProjectMedia(
     stat: () => deps.sshStat(origin.workdir, absPath),
     download: (onChunk) => deps.sshDownload(origin.workdir, absPath, onChunk),
   };
+  const serverSource = personalSource(absPath, deps);
+  // 上次从哪边取到的就先用哪边的本机副本,不必再等 SSH 机器那一问。
+  const fast =
+    (await serveVerifiedCopy(sshSource, mime, rangeHeader, deps)) ??
+    (await serveVerifiedCopy(serverSource, mime, rangeHeader, deps));
+  if (fast) return fast;
   try {
     const response = await serveFromSource(sshSource, mime, rangeHeader, deps);
     if (response.status !== 404) return response;
@@ -216,7 +292,7 @@ export async function serveAwbSshProjectMedia(
     // SSH 机器上没有(或够不着)→ 退到 Server 个人目录。
   }
   try {
-    return await serveFromSource(personalSource(absPath, deps), mime, rangeHeader, deps);
+    return await serveFromSource(serverSource, mime, rangeHeader, deps);
   } catch (error) {
     return errorResponse(error, absPath);
   }
