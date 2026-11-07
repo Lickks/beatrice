@@ -115,3 +115,15 @@
     - name: 清理其他版本的镜像包
       ansible.builtin.shell: find {{ image_dir }} -name '*.tar' ! -name 'beatrice-execution-node-{{ version }}.tar' -delete
       changed_when: false
+
+    # 只留当前版和上一版（回滚用）；还有容器在用的镜像（含停着的）一律不动
+    - name: 清理其他版本的节点镜像
+      ansible.builtin.shell: |
+        new=$(docker image inspect --format {% raw %}'{{.Id}}'{% endraw %} {{ image }})
+        used=$(docker ps -aq | xargs -r docker inspect --format {% raw %}'{{.Image}}'{% endraw %})
+        for id in $(docker images --no-trunc --format {% raw %}'{{.ID}}'{% endraw %} beatrice-execution-node | sort -u); do
+          [ "$id" = "$new" ] || [ "$id" = "{{ old_image.stdout }}" ] && continue
+          printf '%s\n' "$used" | grep -qx "$id" && continue
+          docker image rm -f "$id" >/dev/null 2>&1 || true
+        done
+      changed_when: false

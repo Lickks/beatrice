@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import contextvars
 import functools
 import http.client
 import json
@@ -1774,9 +1775,18 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_node_upgrade_log": lambda p: node_upgrades.log(p.get("job_id"), p.get("offset")),
     }
 
+    from awb_cp import space_cleanup
+
+    space = space_cleanup.SpaceCleanup(store=service.store, service=service, node_call=_node_admin_call)
+    rpc_client_ip: contextvars.ContextVar[str | None] = contextvars.ContextVar("rpc_client_ip", default=None)
+    control_methods.update(space_cleanup.control_methods(space, rpc_client_ip.get))
+
     @app.post("/rpc")
-    def control_rpc(payload: RpcBody, authorization: str | None = Header(default=None)) -> Any:
+    def control_rpc(
+        payload: RpcBody, request: Request, authorization: str | None = Header(default=None)
+    ) -> Any:
         _require_admin(authorization)
+        rpc_client_ip.set(request.client.host if request.client else None)
         handler = control_methods.get(payload.method)
         if handler is None:
             # 未知方法多半是管理端前端与服务端版本对不上；带上方法名才修得动。
@@ -2200,17 +2210,17 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     from awb_cp.team import mount_team
     from awb_cp.team.core import TeamContext
 
-    mount_team(
-        app,
-        TeamContext(
-            store=store,
-            settings=settings,
-            signer=signer,
-            service=service,
-            node_call=lambda node_id, method, params, timeout=30: _node_admin_call(
-                node_id, method, params, timeout=timeout
-            ),
-            push_projection=_push_user_projection,
+    team_ctx = TeamContext(
+        store=store,
+        settings=settings,
+        signer=signer,
+        service=service,
+        node_call=lambda node_id, method, params, timeout=30: _node_admin_call(
+            node_id, method, params, timeout=timeout
         ),
+        push_projection=_push_user_projection,
     )
+    # 空间清理规则的定时触发挂在同一个后台任务调度器上
+    team_ctx.jobs.add("space-cleanup-rules", space_cleanup.RULE_TICK_SEC, space.tick, threaded=True)
+    mount_team(app, team_ctx)
     return app

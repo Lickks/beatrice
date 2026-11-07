@@ -115,8 +115,12 @@ def resolve_target(path: str, workspace_root: Path | None, personal_root: Path |
     return target
 
 
-def operator_spawn(settings: Settings, operator: Operator) -> Spawn:
-    """Spawn inside the /cmd sandbox (whole home + workspaces, no state/)."""
+def operator_spawn(settings: Settings, operator: Operator, *, enforce_quota: bool = True) -> Spawn:
+    """Spawn inside the /cmd sandbox (whole home + workspaces, no state/).
+
+    ``enforce_quota=False`` keeps the tree writable when the operator is over
+    quota (space cleanup must still be able to delete).
+    """
     ident = operator_identity(operator, settings)
     env = build_term_env(settings, unix_user=ident.unix_user, home_dir=ident.home_dir)
     env["PATH"] = resolve_operator_path(settings, operator, engine="claude")
@@ -133,6 +137,7 @@ def operator_spawn(settings: Settings, operator: Operator) -> Spawn:
             stderr=subprocess.PIPE,
             include_agent_tools=False,
             hide_paths=discover_term_hide_paths(operator),
+            enforce_workspace_quota=enforce_quota,
             new_session=False,
         )
 

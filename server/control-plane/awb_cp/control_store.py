@@ -1228,6 +1228,57 @@ class ControlStore:
                 for row in rows
             }
 
+    # ---- 空间清理单 ------------------------------------------------------
+
+    def create_space_order(
+        self, *, id: str, source: str, rule_id: str | None, mode: str, targets: list[dict[str, Any]], client_ip: str | None
+    ) -> dict[str, Any]:
+        with self._session() as session:
+            row = m.SpaceCleanupOrder(
+                id=id, source=source, rule_id=rule_id, mode=mode, status="running", targets_json=targets,
+                results_json=[], freed_bytes=0, cancel_requested=False, client_ip=client_ip, created_at=iso_utc(),
+            )
+            session.add(row)
+            session.flush()
+            return self._public_space_order(row)
+
+    def update_space_order(self, order_id: str, **changes: Any) -> None:
+        columns = {"results": "results_json"}
+        values = {columns.get(key, key): value for key, value in changes.items()}
+        with self._session() as session:
+            session.execute(update(m.SpaceCleanupOrder).where(m.SpaceCleanupOrder.id == order_id).values(**values).execution_options(**_NO_SYNC))
+
+    def get_space_order(self, order_id: str) -> dict[str, Any] | None:
+        with self._session() as session:
+            row = session.get(m.SpaceCleanupOrder, order_id)
+            return self._public_space_order(row) if row else None
+
+    def list_space_orders(self, limit: int) -> list[dict[str, Any]]:
+        with self._session() as session:
+            rows = session.scalars(
+                select(m.SpaceCleanupOrder).order_by(m.SpaceCleanupOrder.created_at.desc(), m.SpaceCleanupOrder.id).limit(limit)
+            )
+            return [self._public_space_order(row) for row in rows]
+
+    def fail_running_space_orders(self, reason: str) -> int:
+        with self._session() as session:
+            return int(session.execute(
+                update(m.SpaceCleanupOrder).where(m.SpaceCleanupOrder.status == "running")
+                .values(status="failed", error_text=reason, finished_at=iso_utc()).execution_options(**_NO_SYNC)
+            ).rowcount or 0)
+
+    @staticmethod
+    def _public_space_order(row: m.SpaceCleanupOrder) -> dict[str, Any]:
+        def loaded(value: Any) -> Any:
+            return json.loads(value) if isinstance(value, (str, bytes)) else value
+
+        return {
+            "id": row.id, "source": row.source, "rule_id": row.rule_id, "mode": row.mode, "status": row.status,
+            "targets": loaded(row.targets_json) or [], "results": loaded(row.results_json) or [],
+            "freed_bytes": int(row.freed_bytes or 0), "cancel_requested": bool(row.cancel_requested),
+            "error": row.error_text, "client_ip": row.client_ip, "created_at": row.created_at, "finished_at": row.finished_at,
+        }
+
     def get_platform_setting(self, key: str) -> Any | None:
         with self._session() as session:
             raw = session.scalar(

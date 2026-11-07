@@ -38,11 +38,14 @@
 --       「委托单已修改」改成「目标已修改」
 --   账号 · LDAP / AD 登录：
 --     users 新增 ldap_username 和唯一键 uq_control_users_ldap_username  绑定的域账号；存量为空，照旧用本地密码登录
+--   管理端 · 空间清理：
+--     新表 space_cleanup_orders                       清理单与每个账号的结果；存量为空。清理规则存在 platform_settings
+--       （space.cleanup.rules / space.cleanup.rule_state），没存过时用内置的默认规则
 --   其余加列带默认值或可空，不改存量数据；team_template_installs 删掉的两列只记了当时安装用的引擎和模型，没有别处在读。
 --
 -- 说明
 --   先查 information_schema，列已存在（或已删）就跳过，重复跑不会报错。CP 启动时也会自动补齐。
---   执行前请备份；回滚 = 删掉本文件新增的列，并按 1.6.0 的 init-schema-control.sql 加回 engine / model。
+--   执行前请备份；回滚 = 删掉本文件新增的列和表，并按 1.6.0 的 init-schema-control.sql 加回 engine / model。
 --
 -- 校验
 --   SELECT COUNT(*) FROM information_schema.COLUMNS
@@ -66,6 +69,8 @@
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_issue_unread'; -- 应为 1
 --   SELECT COUNT(*) FROM information_schema.COLUMNS
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'ldap_username'; -- 应为 1
+--   SELECT COUNT(*) FROM information_schema.TABLES
+--    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'space_cleanup_orders'; -- 应为 1
 
 SET @db := DATABASE();
 
@@ -204,6 +209,23 @@ CREATE TABLE IF NOT EXISTS team_issue_unread (
     PRIMARY KEY (user_id, issue_id),
     KEY idx_team_issue_unread_issue (issue_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS space_cleanup_orders (
+    id VARCHAR(64) PRIMARY KEY COMMENT '清理单 ID',
+    source VARCHAR(16) NOT NULL COMMENT 'manual（按清理项目）/ browse（按路径）/ rule（清理规则触发）',
+    rule_id VARCHAR(128) NULL COMMENT '触发它的清理规则 ID',
+    mode VARCHAR(16) NOT NULL COMMENT 'trash（进回收站）/ purge（立即释放）',
+    status VARCHAR(16) NOT NULL DEFAULT 'running' COMMENT 'running / done / partial / failed / cancelled',
+    targets_json JSON NOT NULL COMMENT '目标：[{user_id, items | paths}]',
+    results_json JSON NULL COMMENT '每个账号的结果：清掉、跳过、失败的路径和释放字节',
+    freed_bytes BIGINT NOT NULL DEFAULT 0 COMMENT '已释放字节合计',
+    cancel_requested TINYINT(1) NOT NULL DEFAULT 0 COMMENT '管理员已请求取消；下一个账号开始前生效',
+    error_text TEXT NULL COMMENT '整单失败原因（如控制面重启中断）',
+    client_ip VARCHAR(64) NULL COMMENT '发起请求的管理端 IP；规则触发为 rule',
+    created_at VARCHAR(40) NOT NULL COMMENT '创建时间',
+    finished_at VARCHAR(40) NULL COMMENT '结束时间；NULL 表示仍在跑',
+    KEY idx_space_orders_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='管理端空间清理单与每个账号的结果';
 
 -- 存量命名工作流归到所在空间最早的 owner / admin（加入时间最早）；Default 不归任何人。只回填还没 owner 的行，可重入。
 UPDATE team_workflows SET owner_id = (
