@@ -31,6 +31,7 @@ import {
   setAgentIslandPointerZones,
   setAgentIslandSessionDisplaySuppressed,
   setAgentIslandVisibleSession,
+  buildAllSessionActivitySnapshots,
 } from '../state.js';
 
 const REMOTE_DAEMON_CLOSED_REASON = 'remote_daemon_closed';

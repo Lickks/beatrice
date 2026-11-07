@@ -155,8 +155,8 @@ describe('formatIslandToolDetail', () => {
       .toBe('intent:test');
     expect(formatIslandToolDetail('Read', { file_path: '/repo/a.ts' }, { wording: fake }))
       .toBe('verb:read a.ts');
-    // 协作控制调用:token 经 collabToolLabel 槽换名,不把 `wait` 原样上屏。
+    // 协作控制调用没有可读元数据时按 #7474 退回通用文案,不把 `wait` 原样上屏。
     expect(formatIslandToolDetail('collab:wait', { receiverThreadIds: ['a'] }, { wording: fake }))
-      .toBe('verb:use collab:wait');
+      .toBe('正在调用工具…');
   });
 });

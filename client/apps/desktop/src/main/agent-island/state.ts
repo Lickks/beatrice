@@ -227,25 +227,6 @@ export interface AgentIslandRemoteUnreadTerminal {
   lastActivityAt: number;
 }
 
-// 卡片身份的无碰撞活动代数:全局单调递增、不复用。不要退回毫秒时间戳 —— 重试在同一
-// 毫秒内再落新终态时时间戳会撞上(review P1),旧点击会误处置新提醒。
-let agentIslandActivityGeneration = 0;
-
-function nextActivityGeneration(): number {
-  return ++agentIslandActivityGeneration;
-}
-
-/** 活动时间戳照常推进;卡片身份不动 —— 记账 / 样式事件不得驱逐被点击的卡(review P1)。 */
-function touchSessionActivity(session: AgentIslandSessionState, now: number): void {
-  session.lastActivityAt = now;
-}
-
-/** 新一轮 / 新失败 / 新完成真正换卡时推进身份代数,被点击的旧卡随之失效。 */
-function replaceAgentIslandCard(session: AgentIslandSessionState, now: number): void {
-  session.lastActivityAt = now;
-  session.activityGeneration = nextActivityGeneration();
-}
-
 export function createAgentIslandState(): AgentIslandState {
   return {
     sessions: new Map(),
@@ -2370,15 +2351,16 @@ export function setAgentIslandSessionDisplaySuppressed(
 function isUnreadTerminalLedger(
   session: AgentIslandSessionState,
 ): session is AgentIslandSessionState & { phase: 'completed' | 'error' } {
-  return !session.groupChat && session.unread && (session.phase === 'completed' || session.phase === 'error');
+  return session.unread && (session.phase === 'completed' || session.phase === 'error');
 }
 
 function syncRemoteUnreadTerminal(state: AgentIslandState, session: AgentIslandSessionState): void {
-  // 账本只服务本机任务的对外 relay;其它设备的任务由它自己的设备负责未读。
-  if (session.sourceDeviceId !== null) return;
   if (isUnreadTerminalLedger(session)) {
     state.remoteUnreadTerminals.set(session.sessionId, {
-      ...(session.phase === 'completed' && session.completionNotification ? { completionNotification: session.completionNotification } : {}),
+      // 「消息免打扰」的任务完成时远端也不出声。
+      ...(session.phase === 'completed' && state.displaySuppressedSessionIds.has(session.sessionId)
+        ? { completionNotification: 'silent' as const }
+        : {}),
       sessionId: session.sessionId,
       phase: session.phase,
       lastActivityAt: session.lastActivityAt,

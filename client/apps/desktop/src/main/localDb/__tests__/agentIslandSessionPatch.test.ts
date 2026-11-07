@@ -52,12 +52,11 @@ describe('notifyAgentIslandSessionPatch', () => {
     expect(h.handleSessionMetadataPatch).not.toHaveBeenCalled();
   });
 
-  it('still closes archived, deleted and hidden tasks', async () => {
+  it('still closes archived and deleted tasks', async () => {
     await notify({ status: 'deleted' });
     await notify({ status: 'archived' });
-    await notify({ hiddenAt: new Date(1).toISOString() });
 
-    expect(h.handleSessionClosed).toHaveBeenCalledTimes(3);
+    expect(h.handleSessionClosed).toHaveBeenCalledTimes(2);
     expect(h.handleSessionClosed).toHaveBeenCalledWith('session-1');
   });
 

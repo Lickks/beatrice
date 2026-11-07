@@ -18,6 +18,8 @@ export interface DesktopConfirmNoticeDeps {
   /** 会话绑定的飞书 openId;非飞书会话返回 null(桌面本来就是唯一交互面)。 */
   getFeishuOpenId(sessionId: string): Promise<string | null>;
   sendFeishuText(openId: string, markdown: string): Promise<unknown>;
+  /** 「消息免打扰」的任务不发 IM 提示。 */
+  isSuppressed?(sessionId: string): boolean;
   logWarn?(message: string): void;
 }
 
@@ -58,6 +60,7 @@ export function createDesktopConfirmNotifier(
   return (sessionId, what) => {
     void (async () => {
       try {
+        if (deps.isSuppressed?.(sessionId)) return;
         const openId = await deps.getFeishuOpenId(sessionId);
         if (!openId) return;
         // 解析 openId 要查库,期间用户可能刚开了免打扰:真正发之前再确认一次
