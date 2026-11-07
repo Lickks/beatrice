@@ -1,6 +1,6 @@
 // Team · 收件箱与订阅：D-2033 普通成员的删除任务入口（任务详情「…」）、D-2035 从任务打开时的收件箱已读；D-232 收件箱列表、已读未读、归档与恢复；D-233 设置·通知关掉「评论」；
 // D-254 收件箱地址带 ?issue= 时选中那一行（角落角色点开的目标）；D-255 离开团队空间清掉那里的评论草稿；
-// D-2242 Team 收件箱新通知弹角落角色（空间名、任务标题、主题色，点开落到收件箱，正在看时不弹）；
+// D-2244 Team 收件箱新通知弹角落角色（空间名、任务标题、主题色，点开落到收件箱，正在看时不弹）；
 // D-750 已归档分页加载、服务端筛选；D-1022 筛选「没有数字员工在工作」；D-1280 详情头「标记为已完成」；D-1281 行上「正在工作」徽标；D-2080 任务页恢复已归档的通知。
 // 临时号建团队空间、拉我进去、派任务和评论，都经控制面 /team/v1 对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
@@ -169,7 +169,7 @@ const toastText = (toast) => toast.evaluate(() => ({
   background: getComputedStyle(document.querySelector('.card')).backgroundColor,
 }));
 
-test(acc.case('D-2242', 'Team 收件箱新通知在 Solo 页面弹角落角色：空间名、任务标题、主题色；点开落到收件箱；正在看时不弹'), async () => {
+test(acc.case('D-2244', 'Team 收件箱新通知在 Solo 页面弹角落角色：空间名、任务标题、主题色；点开落到收件箱；正在看时不弹'), async () => {
   // 「角落角色」设成「始终弹出」（窗口在前台也弹），收尾还原
   await go(page, '#/settings?tab=general');
   const modes = page.getByRole('radiogroup', { name: '选择角落角色提示方式', exact: true });
