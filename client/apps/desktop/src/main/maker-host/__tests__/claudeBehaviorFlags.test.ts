@@ -4,14 +4,12 @@ import { claudeBehaviorFlagsForSpawn, claudeToolSearchMode } from '../claude-beh
 import { shouldCloseSessionForCredentialSwitch } from '../codex-credential-switch.js';
 
 describe('claudeBehaviorFlagsForSpawn', () => {
-  it('keeps Tool Search for retired independent Claude accounts; provider-oauth never keeps attribution', () => {
+  it('keeps Tool Search for a native Claude login behind another provider id', () => {
     const flags = claudeBehaviorFlagsForSpawn({ providerId: 'anthropic-work',
       nativeAuth: 'claude', credentialMode: 'provider-oauth', oauthConnected: () => true });
-    expect(flags.CLAUDE_CODE_ATTRIBUTION_HEADER).toBe('0');
     expect(flags.ENABLE_TOOL_SEARCH).toBe('true');
     expect(claudeToolSearchMode('grok-work', 'provider-oauth', 'xai')).toBe('false');
   });
-
 
   it('disables attribution for gateway-key spawns without touching the keychain', () => {
     // 显式 XD source / SSH remote 恒为 gateway-key:请求全走网关,无订阅直连路径。

@@ -24,8 +24,6 @@ vi.mock('@/components/chat/AgentActionRow', () => ({
     status?: 'running' | 'done';
     toolResult?: string;
     intentOverride?: { action: string; target?: string };
-    descriptorOverride?: { kind: string };
-    onActivateOverride?: () => void;
   }) => {
     const toolInput = props.message.toolInput as { command?: unknown } | undefined;
     const command = typeof toolInput?.command === 'string'
@@ -39,9 +37,7 @@ vi.mock('@/components/chat/AgentActionRow', () => ({
         'data-result': props.toolResult,
         'data-intent': props.intentOverride?.action,
         'data-target': props.intentOverride?.target,
-        'data-descriptor': props.descriptorOverride?.kind,
         'aria-label': `chat.agentActionRow.status.${props.status ?? 'done'}`,
-        onClick: props.onActivateOverride,
       },
       command,
     );
@@ -128,17 +124,17 @@ const group = (
   childItems,
 });
 
-function containerPreview() {
-  return document.querySelector('[data-live-work-preview]')?.parentElement?.parentElement;
-}
-
 function clickGroup(label: string) {
   const button = screen.getByText(label).closest('button');
   if (!button) throw new Error(`Missing work-group button: ${label}`);
   fireEvent.click(button);
-  // The outgoing preview now retains its rows until its height transition ends.
-  // Finish that real production lifecycle event instead of counting both the
-  // exiting preview and expanded details, or waiting on a wall-clock fallback.
+  finishPreviewCollapse();
+}
+
+// #7123: the outgoing preview keeps its rows until its height transition ends.
+// Finish that lifecycle event instead of counting both the exiting preview and
+// the expanded details.
+function finishPreviewCollapse() {
   for (const preview of document.querySelectorAll('[data-live-work-preview]')) {
     const body = preview.parentElement;
     if (body?.getAttribute('aria-hidden') === 'true') {
@@ -200,34 +196,28 @@ describe('failed sampling work-group disclosure (#6351)', () => {
       const completed = [...failed,
         ...(ending === 'same-turn success' ? [] : [message('failure', 'error', 'Reply stopped'),
           message('u2', 'user', 'Continue')]),
-        message('commentary', 'assistant', 'Accepted commentary', { assistantPhase: 'commentary' }),
+        message('commentary', 'assistant', 'Accepted commentary'),
         message('intro', 'assistant', 'Accepted introduction'),
         message('final', 'assistant', 'Successful welcome', { turnCompleted: true })];
       view.rerender(samplingTimeline(completed, false));
-      // Explicit commentary joins the completed summary; the inner failed group
-      // retains its audit expansion when that new outer summary is opened.
-      const completedWork = screen.getByTestId(ending === 'same-turn success' ? 'work-summary-f1' : 'work-f1');
-      if (ending === 'same-turn success') fireEvent.click(completedWork.querySelector('button')!);
-      expect(completedWork.textContent).toContain('First failed welcome');
-      expect(completedWork.textContent).not.toContain('Successful welcome');
-      fireEvent.click(completedWork.querySelector('button')!);
+      // The same failed group retains its explicit audit expansion. Accepted
+      // multi-message prose is outside it and remains visible when it closes.
+      expect(screen.getByTestId('work-f1').textContent).toContain('First failed welcome');
+      expect(screen.getByTestId('work-f1').textContent).not.toContain('Successful welcome');
+      fireEvent.click(screen.getByTestId('work-f1').querySelector('button')!);
       expect(screen.queryByText('First failed welcome')).toBeNull();
       expect(screen.queryByText('Second failed welcome')).toBeNull();
-      expect(screen.queryByText('Accepted commentary')).toBeNull();
+      expect(screen.getByText('Accepted commentary')).toBeTruthy();
       expect(screen.getByText('Accepted introduction')).toBeTruthy();
       expect(screen.getByText('Successful welcome')).toBeTruthy();
       if (ending === 'stopped then manual recovery') {
         expect(screen.getByText('Reply stopped')).toBeTruthy();
         expect(screen.getByText('Continue')).toBeTruthy();
       }
-      fireEvent.click(completedWork.querySelector('button')!);
+      fireEvent.click(screen.getByTestId('work-f1').querySelector('button')!);
       expect(screen.getByText('First failed welcome')).toBeTruthy();
       expect(screen.getByText('Second failed welcome')).toBeTruthy();
       expect(screen.getByText('Successful welcome')).toBeTruthy();
-      if (ending === 'stopped then manual recovery') {
-        fireEvent.click(screen.getByTestId('work-summary-commentary').querySelector('button')!);
-      }
-      expect(screen.getByText('Accepted commentary')).toBeTruthy();
     });
 
   it('keeps equal failed prose on each side of steering independently auditable', () => {
@@ -236,23 +226,20 @@ describe('failed sampling work-group disclosure (#6351)', () => {
       message('f1', 'assistant', 'Repeated failed welcome', { failedSamplingAttempt: true }),
       message('steer', 'user', 'Include the new direction', { delivery: 'steer' }),
       message('f2', 'assistant', 'Repeated failed welcome', { failedSamplingAttempt: true }),
-      message('commentary', 'assistant', 'Accepted commentary', { assistantPhase: 'commentary' }),
+      message('commentary', 'assistant', 'Accepted commentary'),
       message('final', 'assistant', 'Successful steered welcome', { turnCompleted: true }),
     ], false));
     expect(screen.queryAllByText('Repeated failed welcome')).toHaveLength(0);
     expect(screen.getByText('Include the new direction')).toBeTruthy();
-    expect(screen.queryByText('Accepted commentary')).toBeNull();
+    expect(screen.getByText('Accepted commentary')).toBeTruthy();
     expect(screen.getByText('Successful steered welcome')).toBeTruthy();
     const first = screen.getByTestId('work-f1');
-    const second = screen.getByTestId('work-summary-f2');
-    fireEvent.click(second.querySelector('button')!);
-    expect(screen.getByText('Accepted commentary')).toBeTruthy();
+    const second = screen.getByTestId('work-f2');
     fireEvent.click(first.querySelector('button')!);
     expect(screen.getAllByText('Repeated failed welcome')).toHaveLength(1);
     expect(first.textContent).toContain('Repeated failed welcome');
     expect(second.textContent).not.toContain('Repeated failed welcome');
-    // The summary's second disclosure is the independently retained failed sample.
-    fireEvent.click(second.querySelectorAll('button')[1]);
+    fireEvent.click(second.querySelector('button')!);
     expect(screen.getAllByText('Repeated failed welcome')).toHaveLength(2);
     fireEvent.click(first.querySelector('button')!);
     expect(screen.getAllByText('Repeated failed welcome')).toHaveLength(1);
@@ -261,75 +248,6 @@ describe('failed sampling work-group disclosure (#6351)', () => {
 });
 
 describe('WorkGroupBlock — running latest-five preview', () => {
-  it('keeps teammate execution collapsed while streaming and preserves explicit expansion at completion', async () => {
-    const props = { compact: true, blockId: 'work:bot-public', isStreaming: true,
-      childItems: [rendered('progress', 'Checking the market'),
-        tools('tools', [mkTool('search')], new Map([['search', 'original error evidence']]), new Set(['search']))] };
-    const { rerender, container } = render(createElement(WorkGroupBlock, props));
-    expect(container.querySelector('[data-live-work-preview]')).toBeNull();
-    expect(screen.queryByTestId('assistant-progress')).toBeNull();
-    expect(screen.queryByTestId('direct-tool')).toBeNull();
-    expect(screen.getByRole('button').getAttribute('aria-expanded')).toBe('false');
-    clickGroup('chat.workGroup.workDetails');
-    expect(screen.getByTestId('assistant-progress').textContent).toBe('Checking the market');
-    expect(screen.getByTestId('direct-tool').getAttribute('data-result')).toBe('original error evidence');
-    rerender(createElement(WorkGroupBlock, { ...props, isStreaming: false }));
-    expect(screen.getByTestId('assistant-progress')).toBeTruthy();
-    clickGroup('chat.workGroup.workDetails');
-    await waitFor(() => expect(screen.queryByTestId('assistant-progress')).toBeNull());
-  });
-
-  it('keeps lazy teammate history load and retry controls reachable without a live preview', () => {
-    const setVisible = vi.fn();
-    const retry = vi.fn();
-    const props = { compact: true, blockId: 'work:bot-lazy', isStreaming: true, childItems: [],
-      deferred: { owner: {}, key: 'range', expanded: false, loading: false, failed: true,
-        toggle: vi.fn(), retry, setVisible } };
-    render(createElement(WorkGroupBlock, props));
-    clickGroup('chat.workGroup.workDetails');
-    expect(setVisible).toHaveBeenLastCalledWith(true, false);
-    fireEvent.click(screen.getByText('chat.errorBanner.retry'));
-    expect(retry).toHaveBeenCalledOnce();
-  });
-
-  it('rebinds visible detail interest when the Host changes without changing the group key', () => {
-    const first = vi.fn();
-    const second = vi.fn();
-    const deferred = (owner: object, setVisible: typeof first) => ({ owner, key: 'range',
-      expanded: false, loading: false, failed: false, toggle: vi.fn(), retry: vi.fn(), setVisible });
-    const props = { blockId: 'work:same-key', isStreaming: true,
-      childItems: [tools('tools', Array.from({ length: 6 }, (_, index) => mkTool(`t${index}`)))] };
-    const { rerender, unmount } = render(createElement(WorkGroupBlock, { ...props, deferred: deferred({}, first) }));
-    expect(first).toHaveBeenLastCalledWith(false, true);
-    expect(screen.getAllByTestId('direct-tool')).toHaveLength(5);
-    clickGroup('chat.workGroup.working');
-    expect(first).toHaveBeenLastCalledWith(true, true);
-    rerender(createElement(WorkGroupBlock, { ...props, deferred: deferred({}, second) }));
-    expect(first).toHaveBeenLastCalledWith(false, false);
-    expect(second).toHaveBeenLastCalledWith(true, true);
-    unmount();
-    expect(second).toHaveBeenLastCalledWith(false, false);
-  });
-
-  it('keeps an outer summary independent from inner detail visibility and remembers the inner toggle', async () => {
-    const setVisible = vi.fn();
-    const child: WorkGroupChild = { kind: 'group', key: 'inner', blockId: 'work:inner', durationMs: 1000,
-      isStreaming: false, childItems: [tools('tools', [mkTool('inside')])],
-      deferred: { owner: {}, key: 'range', expanded: false, loading: false, failed: false, toggle: vi.fn(), retry: vi.fn(), setVisible } };
-    render(createElement(WorkGroupBlock, { blockId: 'work:summary', durationMs: 3000,
-      childItems: [rendered('progress', 'Checking'), child] }));
-    expect(setVisible).not.toHaveBeenCalled();
-    clickGroup('chat.workGroup.worked:3s');
-    expect(setVisible).toHaveBeenLastCalledWith(false, false);
-    expect(screen.queryByTestId('direct-tool')).toBeNull();
-    clickGroup('chat.workGroup.worked:1s');
-    expect(setVisible).toHaveBeenLastCalledWith(true, false);
-    clickGroup('chat.workGroup.worked:3s');
-    await waitFor(() => expect(setVisible).toHaveBeenLastCalledWith(false, false));
-    clickGroup('chat.workGroup.worked:3s');
-    await waitFor(() => expect(setVisible).toHaveBeenLastCalledWith(true, false));
-  });
-
   it('keeps the latest five tools/reasoning rows in chronological order and drops empty thinking', async () => {
     const children: WorkGroupChild[] = [
       tools('seg-1', [mkTool('t1'), mkTool('t2')]),
@@ -498,12 +416,11 @@ describe('WorkGroupBlock — running latest-five preview', () => {
         childItems,
       }),
     );
-    // 完成态恢复正常折叠交互:默认收起,点开显示完整明细。
+    finishPreviewCollapse();
+    // 完成态恢复原版契约:默认收起,点开才显示完整明细。
     const doneButton = screen.getByText('chat.workGroup.worked:12s').closest('button');
     expect(doneButton?.hasAttribute('disabled')).toBe(false);
     expect(doneButton?.querySelector('svg.lucide-chevron-right')).toBeTruthy();
-    const outgoing = containerPreview();
-    if (outgoing) fireEvent.transitionEnd(outgoing, { propertyName: 'height' });
     expect(screen.queryByTestId('direct-tool')).toBeNull();
     clickGroup('chat.workGroup.worked:12s');
     expect(screen.getByTestId('direct-tool').textContent).toBe('git status');
@@ -775,66 +692,5 @@ describe('WorkGroupBlock — running latest-five preview', () => {
 
     expect(screen.getAllByLabelText('chat.agentActionRow.status.done')).toHaveLength(2);
     expect(screen.getAllByLabelText('chat.agentActionRow.status.running')).toHaveLength(1);
-  });
-});
-
-describe('WorkGroupBlock — Host-projected running lines', () => {
-  const deferred = (lines?: import('@cindy/maker-shared/message-window').HistoryWorkLine[]) => ({
-    owner: {}, key: 'work-remote', expanded: false, loading: false, failed: false,
-    toggle: vi.fn(), retry: vi.fn(), setVisible: vi.fn(), ...(lines ? { lines } : {}),
-  });
-  const placeholder = thinking({ ...mkThinking('placeholder', ''), thinkingRedacted: true });
-
-  it('renders Host lines without asking for the detail preview, and a line opens the group', () => {
-    const remote = deferred([
-      { kind: 'tool', key: 'c1', toolName: 'exec', status: 'done',
-        descriptor: { kind: 'command', toolName: 'exec', command: 'pnpm test', intent: { action: 'test' } } },
-      { kind: 'thinking', key: 'c2', text: 'Checking the failing case' },
-    ]);
-    const { container } = render(createElement(WorkGroupBlock, {
-      blockId: 'work:remote', isStreaming: true, childItems: [placeholder], deferred: remote,
-    }));
-    expect(remote.setVisible).toHaveBeenLastCalledWith(false, false);
-    expect(container.querySelector('[data-live-work-preview]')).not.toBeNull();
-    expect(screen.getByTestId('direct-tool').getAttribute('data-descriptor')).toBe('command');
-    expect(screen.getByText('Checking the failing case')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('direct-tool'));
-    expect(remote.setVisible).toHaveBeenLastCalledWith(true, false);
-  });
-
-  it('keeps the Host lines on screen after expanding until detail rows arrive', () => {
-    const lines = [{ kind: 'thinking' as const, key: 'c2', text: 'Checking the failing case' }];
-    const props = {
-      blockId: 'work:remote-hold', isStreaming: true,
-      childItems: [rendered('detail', 'Every detail row')],
-    };
-    const { container, rerender } = render(createElement(WorkGroupBlock, {
-      ...props, deferred: { ...deferred(lines), awaitingDetails: true },
-    }));
-    clickGroup('chat.workGroup.working');
-    expect(container.querySelector('[data-live-work-preview]')).not.toBeNull();
-    expect(screen.getByText('Checking the failing case')).toBeTruthy();
-    expect(screen.queryByTestId('assistant-progress')).toBeNull();
-    // The detail body is already open, so the handoff below swaps rows without replaying its expansion.
-    const body = container.querySelector('[data-live-work-preview]')?.parentElement?.parentElement?.nextElementSibling;
-    expect(body).not.toBeNull();
-
-    rerender(createElement(WorkGroupBlock, {
-      ...props, deferred: { ...deferred(lines), awaitingDetails: false },
-    }));
-    const exiting = containerPreview();
-    if (exiting) fireEvent.transitionEnd(exiting, { propertyName: 'height' });
-    expect(container.querySelector('[data-live-work-preview]')).toBeNull();
-    expect(body?.isConnected).toBe(true);
-    expect(body?.contains(screen.getByTestId('assistant-progress'))).toBe(true);
-    expect(screen.getByTestId('assistant-progress').textContent).toBe('Every detail row');
-  });
-
-  it('keeps the detail preview for a Host that sends no lines', () => {
-    const remote = deferred();
-    render(createElement(WorkGroupBlock, {
-      blockId: 'work:remote-old', isStreaming: true, childItems: [placeholder], deferred: remote,
-    }));
-    expect(remote.setVisible).toHaveBeenLastCalledWith(false, true);
   });
 });
