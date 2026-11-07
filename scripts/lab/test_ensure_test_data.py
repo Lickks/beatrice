@@ -58,7 +58,7 @@ class FakeClient:
 ACCOUNT = {
     "username": "marcus",
     "display_name": "Marcus",
-    "password": "Z8fzqZy5GYxNN5GY",
+    "password": "123456Aa",
     "node": "node_a",
 }
 
@@ -78,7 +78,7 @@ class EnsureAccountTests(unittest.TestCase):
         # create_operator 不吃 password，密码必须由随后的 update 钉住。
         self.assertNotIn("password", create)
         update = next(p for n, p in client.calls if n == "admin:admin_operator_update")
-        self.assertEqual(update["password"], "Z8fzqZy5GYxNN5GY")
+        self.assertEqual(update["password"], "123456Aa")
         self.assertTrue(any("create account marcus" in a for a in actions))
         self.assertTrue(any("pin password marcus" in a for a in actions))
 
@@ -87,8 +87,16 @@ class EnsureAccountTests(unittest.TestCase):
         actions: list[str] = []
         ensure.ensure_account(client, ACCOUNT, actions, dry_run=False)
         update = next(p for n, p in client.calls if n == "admin:admin_operator_update")
-        self.assertEqual(update, {"name": "marcus", "password": "Z8fzqZy5GYxNN5GY"})
+        self.assertEqual(update, {"name": "marcus", "password": "123456Aa"})
         self.assertNotIn("admin:admin_operator_create", _methods(client))
+
+    def test_leaves_domain_bound_password_alone(self):
+        client = FakeClient(operators=[
+            {"id": "op_marcus", "username": "marcus", "home_node_id": "node_a", "ldap_username": "marcus"}])
+        actions: list[str] = []
+        ensure.ensure_account(client, ACCOUNT, actions, dry_run=False)
+        self.assertNotIn("admin:admin_operator_update", _methods(client))
+        self.assertTrue(any("skip password marcus" in a for a in actions))
 
     def test_assigns_only_on_node_mismatch(self):
         same = FakeClient(operators=[{"id": "op_marcus", "username": "marcus", "home_node_id": "node_a"}])

@@ -90,7 +90,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--cp-url", required=True)
     ap.add_argument("--user", default="marcus")
-    ap.add_argument("--password", default="Z8fzqZy5GYxNN5GY")
+    ap.add_argument("--password", default="123456Aa")
     ap.add_argument("--admin-token", default="admin-docker-token")
     ap.add_argument("--container", default="beatrice-sshd-lab")
     ap.add_argument("--skip-gate", action="store_true")

@@ -14,7 +14,7 @@ export const CDP_URL = process.env.ACC_CDP_URL ?? 'http://127.0.0.1:9222';
 export const CP_URL = (process.env.ACC_CP_URL ?? 'http://10.0.9.217:8787').replace(/\/$/, '');
 export const ADMIN_TOKEN = process.env.ACC_ADMIN_TOKEN ?? 'admin-docker-token';
 export const USER = process.env.ACC_USER ?? 'marcus';
-export const PASSWORD = process.env.ACC_PASSWORD ?? 'Z8fzqZy5GYxNN5GY';
+export const PASSWORD = process.env.ACC_PASSWORD ?? '123456Aa';
 /** Team 用例建 Claude 数字员工用的模型：不填会落到网关目录第一个 deepseek-flash，lab 上常 500 */
 export const TEAM_MODEL = process.env.ACC_TEAM_MODEL ?? 'gpt-6-sol';
 export const WEEKLY = process.env.ACC_WEEKLY === '1';

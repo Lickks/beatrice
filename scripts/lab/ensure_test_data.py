@@ -31,7 +31,7 @@ MANIFEST: list[dict[str, Any]] = [
     {
         "username": "marcus",
         "display_name": "Marcus",
-        "password": "Z8fzqZy5GYxNN5GY",
+        "password": "123456Aa",
         "node": "node_a",
         "ssh_hosts": [
             {
@@ -176,10 +176,14 @@ def ensure_account(
                 (client.admin_rpc("admin_operator_list", {}) or {}).get("operators", []), username
             )
 
-    # 密码在库里是 hash，读不出来；每次跑都把它钉回清单里的值。
-    actions.append(f"pin password {username}")
-    if not dry_run:
-        client.admin_rpc("admin_operator_update", {"name": username, "password": account["password"]})
+    if current is not None and current.get("ldap_username"):
+        # 绑了域账号就只认域密码，管理端改本地密码会报 ldap_bound
+        actions.append(f"skip password {username} (bound to domain {current['ldap_username']})")
+    else:
+        # 密码在库里是 hash，读不出来；每次跑都把它钉回清单里的值。
+        actions.append(f"pin password {username}")
+        if not dry_run:
+            client.admin_rpc("admin_operator_update", {"name": username, "password": account["password"]})
 
     if current is not None and node_id and current.get("home_node_id") != node_id:
         actions.append(f"assign {username} -> {node_id}")

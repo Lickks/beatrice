@@ -2,6 +2,9 @@
 
 测试域账号要求：在 AD 里存在、启用，且 lab 上没有同名 Beatrice 账号、没被任何账号绑定。
 绑定密码和测试域账号的密码走环境变量；缺了直接判失败，不 skip。
+lab 自己平时开着 LDAP（marcus 绑了域账号走域登录）。用例把设置临时指向测试 AD，收尾放回原值；
+接口读不出原来的绑定密码，所以要 ACC_LAB_LDAP_BIND_PASSWORD 把它带回去，缺了不改设置直接判失败，
+免得收尾后 lab 的 LDAP 绑不上、marcus 登不进。
 """
 
 from __future__ import annotations
@@ -11,7 +14,7 @@ from typing import Any, Iterator
 
 import pytest
 
-from lab import PASSWORD, USER, Cp, acc_name, delete_operator
+from lab import Cp, acc_name, delete_operator
 
 LDAP = {
     "enabled": True,
@@ -28,21 +31,25 @@ LDAP = {
 }
 AD_USER = os.environ.get("ACC_LDAP_USER", "").lower()
 AD_PASSWORD = os.environ.get("ACC_LDAP_USER_PASSWORD", "")
+LAB_BIND_PASSWORD = os.environ.get("ACC_LAB_LDAP_BIND_PASSWORD", "")
 
 
 @pytest.fixture
 def ldap_on(cp: Cp) -> Iterator[dict[str, Any]]:
-    """把 LDAP 指向测试 AD 并启用，收尾按原值放回（绑定密码看不到原文，只能留着本用例填的）。"""
+    """把 LDAP 指向测试 AD 并启用，收尾按原值放回（含 lab 原来的绑定密码）。"""
     missing = [k for k, v in (("ACC_LDAP_BIND_PASSWORD", LDAP["bind_password"]), ("ACC_LDAP_USER", AD_USER),
                               ("ACC_LDAP_USER_PASSWORD", AD_PASSWORD)) if not v]
     if missing:
         pytest.fail(f"没配测试 AD 凭据：{', '.join(missing)}")
     before = cp.must("admin_ldap_settings_get")
+    if before["bind_password_configured"] and not LAB_BIND_PASSWORD:
+        pytest.fail("lab 已配了 LDAP，没有 ACC_LAB_LDAP_BIND_PASSWORD 收尾放不回原绑定密码")
     cp.must("admin_ldap_settings_set", LDAP)
     try:
         yield LDAP
     finally:
         restore = {k: v for k, v in before.items() if k not in ("bind_password_configured", "tls_modes")}
+        restore["bind_password"] = LAB_BIND_PASSWORD
         cp.must("admin_ldap_settings_set", restore)
 
 
@@ -84,8 +91,9 @@ def test_bound_account_signs_in_with_domain_password(cp: Cp, ldap_on, tmp_accoun
         assert cp.login_raw(AD_USER, "").status != 200
         assert cp.login_raw(AD_USER, "acc-wrong-password").code == "login_failed"
         assert cp.admin("admin_operator_reset_password", {"user_id": acct.user_id}).code == "ldap_bound"
-        # 没绑定的账号不受影响
-        cp.login(USER, PASSWORD)
+        # 没绑定的账号不受影响（marcus 在 lab 上绑了域账号，另建一个）
+        other = tmp_account()
+        cp.login(other.username, other.password)
     finally:
         _bind(cp, acct.user_id, None)
     # 解绑后回到本地密码
@@ -116,7 +124,8 @@ def test_unreachable_ad_is_not_reported_as_wrong_password(cp: Cp, ldap_on, tmp_a
     try:
         cp.must("admin_ldap_settings_set", {**LDAP, "host": "127.0.0.1", "port": 1})
         assert cp.login_raw(AD_USER, AD_PASSWORD).code == "ldap_unavailable"
-        cp.login(USER, PASSWORD)
+        other = tmp_account()
+        cp.login(other.username, other.password)
     finally:
         cp.must("admin_ldap_settings_set", LDAP)
         _bind(cp, acct.user_id, None)
