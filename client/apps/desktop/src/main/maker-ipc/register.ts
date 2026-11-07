@@ -5365,7 +5365,11 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
         const modelPromise =
           turnModelPromiseBySession.get(session.id) ?? readSessionModelForUsage(session.id);
         turnModelPromiseBySession.delete(session.id);
-        const usage = (event.data as { usage?: unknown } | undefined)?.usage;
+        const eventData = event.data as {
+          usage?: unknown;
+          descendantUsage?: unknown;
+        } | undefined;
+        const usage = eventData?.usage;
         if (usage) recordCodexTurnUsage(usage);
         // 按模型记账: codex done.data.usage 是 **per-turn 增量语义** (maker-core
         // codexDoneUsage 契约: promptTokens=本 turn 未命中输入, completionTokens=输出+推理
@@ -5386,9 +5390,30 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           const completionTokens = Number(u.completionTokens) || 0;
           const cachedTokens = Number(u.cachedTokens) || 0;
           const cacheCreationTokens = Number(u.cacheCreationTokens) || 0;
+          const descendantUsage = Array.isArray(eventData?.descendantUsage)
+            ? eventData.descendantUsage.filter((entry): entry is {
+                model: string | null;
+                promptTokens: number;
+                completionTokens: number;
+                cachedTokens: number;
+                cacheCreationTokens: number;
+              } => Boolean(entry && typeof entry === 'object'))
+            : [];
+          const totalPromptTokens = promptTokens + descendantUsage.reduce(
+            (sum, entry) => sum + (Number(entry.promptTokens) || 0), 0,
+          );
+          const totalCompletionTokens = completionTokens + descendantUsage.reduce(
+            (sum, entry) => sum + (Number(entry.completionTokens) || 0), 0,
+          );
+          const totalCachedTokens = cachedTokens + descendantUsage.reduce(
+            (sum, entry) => sum + (Number(entry.cachedTokens) || 0), 0,
+          );
+          const totalCacheCreationTokens = cacheCreationTokens + descendantUsage.reduce(
+            (sum, entry) => sum + (Number(entry.cacheCreationTokens) || 0), 0,
+          );
           void recordSessionTurnTokens(
             session.id,
-            promptTokens + completionTokens + cachedTokens + cacheCreationTokens,
+            totalPromptTokens + totalCompletionTokens + totalCachedTokens + totalCacheCreationTokens,
           );
           // 先落 daily_model_usage token 行, 再等价格表补 API cost。首页 usage push 会在
           // ~2s 后刷新, 不能让冷价格表 / 离线 fetch 把模型 token 行延后到刷新之后。
@@ -5447,14 +5472,55 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
             const modelUsageKey = isSubscriptionValue
               ? codexSubscriptionUsageModelKey(pricingModel)
               : codexApiUsageModelKey(pricingModel);
-            await recordModelTurnUsage({
-              agentKind: 'codex',
-              model: modelUsageKey,
+            const modelUsageRows = new Map<string, {
+              inputTokensDelta: number;
+              outputTokensDelta: number;
+              cacheReadTokensDelta: number;
+              cacheCreateTokensDelta: number;
+            }>();
+            const addModelUsage = (key: string, values: {
+              inputTokensDelta: number;
+              outputTokensDelta: number;
+              cacheReadTokensDelta: number;
+              cacheCreateTokensDelta: number;
+            }) => {
+              const row = modelUsageRows.get(key) ?? {
+                inputTokensDelta: 0,
+                outputTokensDelta: 0,
+                cacheReadTokensDelta: 0,
+                cacheCreateTokensDelta: 0,
+              };
+              row.inputTokensDelta += values.inputTokensDelta;
+              row.outputTokensDelta += values.outputTokensDelta;
+              row.cacheReadTokensDelta += values.cacheReadTokensDelta;
+              row.cacheCreateTokensDelta += values.cacheCreateTokensDelta;
+              modelUsageRows.set(key, row);
+            };
+            addModelUsage(modelUsageKey, {
               inputTokensDelta: promptTokens,
               outputTokensDelta: completionTokens,
               cacheReadTokensDelta: cachedTokens,
               cacheCreateTokensDelta: cacheCreationTokens,
-            }).finally(() => rebroadcastCodexTodayUsage());
+            });
+            for (const child of descendantUsage) {
+              const childPricingModel = normalizeModelIdForPricing(
+                typeof child.model === 'string' ? child.model : 'unknown',
+              );
+              addModelUsage(
+                isSubscriptionValue
+                  ? codexSubscriptionUsageModelKey(childPricingModel)
+                  : codexApiUsageModelKey(childPricingModel),
+                {
+                  inputTokensDelta: Number(child.promptTokens) || 0,
+                  outputTokensDelta: Number(child.completionTokens) || 0,
+                  cacheReadTokensDelta: Number(child.cachedTokens) || 0,
+                  cacheCreateTokensDelta: Number(child.cacheCreationTokens) || 0,
+                },
+              );
+            }
+            await Promise.all([...modelUsageRows.entries()].map(([model, row]) =>
+              recordModelTurnUsage({ agentKind: 'codex', model, ...row }),
+            )).finally(() => rebroadcastCodexTodayUsage());
 
             // Codex SDK 不报 $, 用价格表折算。普通模型 + oauth(订阅)显示为 token 价值;api 模式和 codex/
             // 折扣模型走 gateway API, 显示为 API cost。远端 Codex 由远端 daemon
@@ -5466,10 +5532,10 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
             // 拉不到 / 模型无条目 → 只落 token 明细,UI 退回显示本轮 token。
             // 明细在 try 外构造:它只依赖上面已拿到的 token 数,价格请求抛错时也要能落。
             const turnUsageDetails = buildTurnUsageDetails({
-              inputTokens: promptTokens,
-              outputTokens: completionTokens,
-              cacheReadTokens: cachedTokens,
-              cacheCreateTokens: cacheCreationTokens,
+              inputTokens: totalPromptTokens,
+              outputTokens: totalCompletionTokens,
+              cacheReadTokens: totalCachedTokens,
+              cacheCreateTokens: totalCacheCreationTokens,
               model: turnModel,
               durationMs: u.durationMs,
               turnDurationMs: u.turnDurationMs,

@@ -918,7 +918,9 @@ describe('maker:event hot path ordering', () => {
     );
     expect(codexDoneSource).toContain('turnModelPromiseBySession.delete(session.id);');
     expect(codexDoneSource).not.toContain('hasCodexOAuthLogin()');
-    expect(codexDoneSource).toContain('promptTokens + completionTokens + cachedTokens');
+    expect(codexDoneSource).toContain(
+      'totalPromptTokens + totalCompletionTokens + totalCachedTokens + totalCacheCreationTokens',
+    );
     expect(codexDoneSource).not.toContain('promptTokens + completionTokens + reasoningTokens + cachedTokens');
     expect(codexDoneSource).toContain('const isCustomProviderRoute =');
     expect(codexDoneSource).toContain('isUserProviderSession(session.id)');
@@ -965,9 +967,9 @@ describe('maker:event hot path ordering', () => {
     );
     expect(codexDoneSource).toContain('void recordTurnSpend(money);');
     expect(codexDoneSource).toContain('void recordSessionTurnSpend(session.id, money);');
-    expect(codexDoneSource).toMatch(
-      /await recordModelTurnUsage\(\{\s*agentKind: 'codex',\s*model: modelUsageKey,\s*inputTokensDelta: promptTokens,\s*outputTokensDelta: completionTokens,\s*cacheReadTokensDelta: cachedTokens,\s*cacheCreateTokensDelta: cacheCreationTokens,\s*\}\)\.finally\(\(\) => rebroadcastCodexTodayUsage\(\)\);[\s\S]*?const pricing = isSubscriptionValue/,
-    );
+    expect(codexDoneSource).toContain('const modelUsageRows = new Map');
+    expect(codexDoneSource).toContain('for (const child of descendantUsage)');
+    expect(codexDoneSource).toContain('Promise.all([...modelUsageRows.entries()]');
     expect(codexDoneSource).toMatch(
       /await recordModelTurnUsage\(\{\s*agentKind: 'codex',\s*model: modelUsageKey,\s*money,\s*inputTokensDelta: 0,\s*outputTokensDelta: 0,\s*cacheReadTokensDelta: 0,\s*cacheCreateTokensDelta: 0,\s*\}\);/,
     );
