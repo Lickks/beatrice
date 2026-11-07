@@ -156,18 +156,8 @@ export interface NewMakerDraft {
    * 也不得在已打标后改写 lastByVendor.model / providerId / effort。
    */
   modelChosenByVendor: Partial<Record<MakerVendor, boolean>>;
-  /**
-   * 用户是否明确改过新任务的模型组合（Harness / 来源 / 模型 / 思考深度 / Fast）。
-   * false 才允许连接态为新任务下放产品默认；目录热更与登录变化不得覆盖 true。
-   */
-  defaultTupleCustomized: boolean;
   /** Local new-task default. null follows the product default (auto). */
   newChatDefaultPermissionMode?: PermissionMode | null;
-  /**
-   * 自定义里是否包含 Harness / 来源 / 模型选择。与只调 effort / Fast 分开记，
-   * 这样「恢复推荐」只能撤销调档意图，不会顺手清掉真正的路由选择。
-   */
-  defaultTupleSelectionCustomized: boolean;
 }
 
 /**
@@ -237,9 +227,7 @@ function makeDefault(): NewMakerDraft {
       codex: defaultVendorPrefs('codex'),
     },
     modelChosenByVendor: {},
-    defaultTupleCustomized: false,
     newChatDefaultPermissionMode: null,
-    defaultTupleSelectionCustomized: false,
   };
 }
 
@@ -414,9 +402,7 @@ function sanitize(raw: unknown): NewMakerDraft {
       codex: sanitizeVendorPrefs(lastByVendorRaw.codex, 'codex'),
     },
     modelChosenByVendor,
-    defaultTupleCustomized,
     newChatDefaultPermissionMode,
-    defaultTupleSelectionCustomized,
   };
 }
 
@@ -659,7 +645,6 @@ export function setWorktreePreference(enabled: boolean): void {
 /** Only explicit settings changes update the default; preserve independent picker choices. */
 export function setNewChatDefaultPermissionMode(mode: PermissionMode | null): void {
   if (mode !== null && mode !== 'auto' && mode !== 'bypassPermissions') return;
-  rebaseStoredDefaultTuplePreference();
   const lastByVendor = { ...currentDraft.lastByVendor };
   for (const vendor of ['cc', 'pi', 'codex', 'orca'] as const) {
     if (!lastByVendor[vendor].permissionModeCustomized) {
@@ -667,7 +652,7 @@ export function setNewChatDefaultPermissionMode(mode: PermissionMode | null): vo
     }
   }
   currentDraft = { ...currentDraft, newChatDefaultPermissionMode: mode, lastByVendor };
-  scheduleWrite({ preserveStoredDefaultTuplePreference: false });
+  scheduleWrite();
   emit();
 }
 
