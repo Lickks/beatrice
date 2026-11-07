@@ -686,3 +686,53 @@ def test_error_code_matches_protocol_ts() -> None:
         / "client/packages/maker-cc-manager/src/protocol.ts"
     )
     assert f"| '{_QUOTA_ERROR_CODE}'" in protocol.read_text(encoding="utf-8")
+
+
+# --- 管理员重置本档用量 ---------------------------------------------------- #
+
+def test_reset_clears_usage_but_keeps_window() -> None:
+    """重置：已用量清零、能再发；窗口起点和重置时间不动；重启后用量也不回来。"""
+    platset.configure(store=_FakeSettingStore(), settings=None)
+    op = _op(token_quota_5h=1000)
+    store = _FakeStore(0)
+    token_quota.ensure_can_send(op, store)
+    token_quota.record(op, tokens=1200)
+    before = token_quota.status(op, store)
+    with pytest.raises(token_quota.TokenQuotaError):
+        token_quota.ensure_can_send(op, store)
+
+    done = token_quota.reset(op)
+    assert done == {"used_before": 1200, "limit": 1000,
+                    "window_start": before["windowStart"], "resets_at": before["resetsAt"]}
+    token_quota.ensure_can_send(op, store)
+    after = token_quota.status(op, store)
+    assert (after["used"], after["windowStart"], after["resetsAt"]) == (0, before["windowStart"], before["resetsAt"])
+
+    token_quota.record(op, tokens=50)
+    with token_quota._BUCKET_LOCK:
+        token_quota._BUCKETS.clear()
+    assert token_quota.status(op, store)["used"] == 50
+
+
+def test_reset_without_window_changes_nothing() -> None:
+    platset.configure(store=_FakeSettingStore(), settings=None)
+    op = _op(token_quota_5h=1000)
+    done = token_quota.reset(op)
+    assert done == {"used_before": 0, "limit": 1000, "window_start": None, "resets_at": None}
+    assert token_quota.status(op, _FakeStore(0))["windowStart"] is None
+
+
+def test_rebuilt_bucket_after_reset_only_counts_turns_since_reset() -> None:
+    """订阅重置点抖了一下导致桶重建：重新 SUM 从重置时刻算，重置掉的用量不回来。"""
+    platset.configure(store=_FakeSettingStore(), settings=None)
+    op = _op(token_quota_5h=1000)
+    store = _FakeStore(900)
+    snap = _snapshot(3600)
+    token_quota.status(op, store, snapshot=snap)
+    token_quota.reset(op)
+    counted_from = token_quota._load_bucket(op.id).counted_from
+
+    jitter = {"available": True, "fiveHour": {"resetsAt": snap["fiveHour"]["resetsAt"] + 1}}
+    store.used = 30
+    token_quota.status(op, store, snapshot=jitter)
+    assert store.calls[-1] == (op.id, counted_from)

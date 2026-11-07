@@ -1247,6 +1247,30 @@ class ControlStore:
                 for row in rows
             }
 
+    # ---- 额度重置记录 ----------------------------------------------------
+
+    def add_token_quota_reset(self, **fields: Any) -> dict[str, Any]:
+        with self._session() as session:
+            row = m.TokenQuotaReset(id=new_id("qr"), created_at=iso_utc(), **fields)
+            session.add(row)
+            session.flush()
+            return self._public_token_quota_reset(row)
+
+    def list_token_quota_resets(self, limit: int) -> list[dict[str, Any]]:
+        with self._session() as session:
+            rows = session.scalars(
+                select(m.TokenQuotaReset).order_by(m.TokenQuotaReset.created_at.desc(), m.TokenQuotaReset.id).limit(limit)
+            )
+            return [self._public_token_quota_reset(row) for row in rows]
+
+    @staticmethod
+    def _public_token_quota_reset(row: m.TokenQuotaReset) -> dict[str, Any]:
+        return {
+            "id": row.id, "user_id": row.user_id, "username": row.username, "node_id": row.node_id,
+            "used_before": int(row.used_before), "limit": row.limit_tokens, "window_start": row.window_start,
+            "resets_at": row.resets_at, "client_ip": row.client_ip, "created_at": row.created_at,
+        }
+
     # ---- 空间清理单 ------------------------------------------------------
 
     def create_space_order(

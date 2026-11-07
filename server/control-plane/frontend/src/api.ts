@@ -764,6 +764,32 @@ export function listTokenQuotas(token: string) {
   return rpc<TokenQuotaList>(token, "admin_token_quota_list");
 }
 
+/** 一次「重置本档用量」的记录：清零前用了多少、当时的上限和那一档的窗口。 */
+export type TokenQuotaReset = {
+  id: string;
+  user_id: string;
+  username: string;
+  node_id: string;
+  used_before: number;
+  limit: number | null;
+  window_start: string | null;
+  resets_at: number | null;
+  client_ip: string | null;
+  created_at: string;
+};
+
+/** 清零这些账号本档 5 小时用量（窗口和重置时间不动）；逐个返回成败。 */
+export function resetTokenQuotas(token: string, userIds: string[]) {
+  return rpc<{ results: Array<{ user_id: string; username?: string; ok: boolean; error?: string }> }>(
+    token, "admin_token_quota_reset", { user_ids: userIds },
+  );
+}
+
+/** 最近 200 条额度重置记录，新的在前。 */
+export function listTokenQuotaResets(token: string) {
+  return rpc<{ resets: TokenQuotaReset[] }>(token, "admin_token_quota_resets");
+}
+
 export function doctorOperatorNode(token: string, userId: string) {
   return rpc<AdminData>(token, "admin_operator_node_doctor", operatorNodeParams(userId));
 }

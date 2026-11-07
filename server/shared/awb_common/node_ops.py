@@ -438,6 +438,7 @@ class NodeOperations:
             "user_workspace_create": self.user_workspace_create,
             "user_quota_set": self.user_quota_set,
             "user_quota_list": lambda p: self.admin.list_operator_quotas(),
+            "user_token_quota_reset": self.user_token_quota_reset,
             "user_doctor": self.user_doctor,
             "user_provision": self.user_provision,
             "user_runtime_stop": self.user_runtime_stop,
@@ -1113,6 +1114,12 @@ class NodeOperations:
         if result is None:
             raise NodeOpsError("user not found", "not_found")
         return result
+
+    def user_token_quota_reset(self, params: dict[str, Any]) -> dict[str, Any]:
+        """清零本档 5 小时 token 用量；窗口和重置时间不动，用量明细不删。"""
+        from awb_common.quota import token as token_quota
+
+        return token_quota.reset(self._operator(params))
 
     def user_doctor(self, params: dict[str, Any]) -> dict[str, Any]:
         operator = self._operator(params)

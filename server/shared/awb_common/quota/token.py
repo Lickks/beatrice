@@ -31,6 +31,11 @@ token」（A3，Node 唯一 quota tracker）。
 两个引擎共用一个桶：都在订阅模式时只能跟 Claude 那一档对齐；都在活动窗口模式时
 窗口只按 operator 分，不按引擎分，所以天然是同一个窗口。
 
+管理员可以「重置本档用量」（``reset``）：已用量清零、``counted_from`` 记成重置时刻，
+窗口起点和重置时间都不动。之后冷加载只 SUM ``counted_from`` 之后的轮次，所以重启 /
+缓存失效后被重置的用量也不会回来。翻档后新窗口起点晚于它，它就不起作用了。重置只动
+这个桶，``turns`` 一行不删，用量统计不受影响。
+
 桶状态放在 platform_settings 而不是新表，是刻意的：单节点单进程内自洽（进程内
 cache + 写穿），迁移/重启/换节点走冷加载重建，不需要跨进程一致性，也就不需要
 新的 SQL 迁移。``operators.usage_send_bucket_id`` 指针列留给未来若需要把桶状态
@@ -243,6 +248,8 @@ class _Bucket:
     window_start: str
     used: int
     limit_ref: int
+    #: 管理员重置本档用量的时刻；冷加载只 SUM 它之后的轮次。空 = 从窗口起点算。
+    counted_from: str = ""
 
 
 def _load_bucket(operator_id: str) -> _Bucket | None:
@@ -254,6 +261,7 @@ def _load_bucket(operator_id: str) -> _Bucket | None:
             window_start=str(raw.get("window_start") or ""),
             used=int(raw.get("used") or 0),
             limit_ref=int(raw.get("limit_ref") or 0),
+            counted_from=str(raw.get("counted_from") or ""),
         )
     except (TypeError, ValueError):
         return None
@@ -267,6 +275,7 @@ def _save_bucket(operator_id: str, bucket: _Bucket) -> None:
             "window_start": bucket.window_start,
             "used": bucket.used,
             "limit_ref": bucket.limit_ref,
+            "counted_from": bucket.counted_from,
         },
         actor="quota-tracker",
     )
@@ -357,13 +366,44 @@ def _ensure_bucket(
             start_iso = _iso(now_ts)  # 活动窗口：这一次使用就是窗口起点
             log.info("token quota window: no subscription reset point, opened activity window operator=%s start=%s",
                      operator_id, start_iso)
+        # 本档被管理员重置过（桶因订阅重置点抖动等原因重建时）：只算重置之后的
+        counted_from = bucket.counted_from if bucket is not None and _later(bucket.counted_from, start_iso) else ""
         bucket = _Bucket(
             window_start=start_iso,
-            used=_window_usage(store, operator_id, start_iso),
+            used=_window_usage(store, operator_id, counted_from or start_iso),
             limit_ref=limit,
+            counted_from=counted_from,
         )
         _save_bucket(operator_id, bucket)
         return bucket
+
+
+def _later(a: str, b: str) -> bool:
+    try:
+        return bool(a) and datetime.fromisoformat(a) > datetime.fromisoformat(b)
+    except ValueError:
+        return False
+
+
+def reset(op: "Operator") -> dict[str, Any]:
+    """管理员重置本档用量：已用量清零，窗口起点和重置时间不动。
+
+    这一段没有有效窗口（没用过 / 已过期）时什么都不改，``used_before=0``。返回重置前
+    的快照，控制面据此写重置记录。
+    """
+    now_ts = time.time()
+    with _load_lock(op.id):
+        bucket = _read_cached(op.id) or _load_bucket(op.id)
+        if bucket is None or _expired(bucket, now_ts):
+            return {"used_before": 0, "limit": resolved_limit(op), "window_start": None, "resets_at": None}
+        _save_bucket(op.id, replace(bucket, used=0, counted_from=_iso(now_ts)))
+    log.info("token quota reset by admin operator=%s used_before=%s window_start=%s", op.id, bucket.used, bucket.window_start)
+    return {
+        "used_before": bucket.used,
+        "limit": resolved_limit(op),
+        "window_start": bucket.window_start,
+        "resets_at": _resets_at(bucket),
+    }
 
 
 def invalidate(operator_id: str) -> None:

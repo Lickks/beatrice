@@ -1812,6 +1812,67 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
         # 用量高的排前面，管理员一眼看见谁快超了。
         self.assertEqual(result["operators"][0]["username"], "alice")
 
+    def test_token_quota_reset_forwards_to_home_node_and_keeps_a_record(self) -> None:
+        """重置额度：转给归属节点，成功的写一条重置记录；一个失败不挡其余。"""
+        import json
+        import urllib.error
+
+        class NodeResponse:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return None
+
+            def read(self):
+                return json.dumps({"result": self.payload}).encode()
+
+        store = sqlite_control_store()
+        sent: list[dict] = []
+
+        def urlopen(request, timeout=0):
+            if "node-b.example" in request.full_url:
+                raise urllib.error.URLError("timed out")
+            sent.append(json.loads(request.data))
+            return NodeResponse({"used_before": 1200, "limit": 1000,
+                                 "window_start": "2026-11-07T10:00:00+08:00", "resets_at": 1_800_000_000})
+
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_cp.control_store.ControlStore", return_value=store
+        ), patch("awb_cp.app._NODE_DIRECT_OPENER.open", side_effect=urlopen):
+            settings = Settings(role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
+                                control_signing_key_path=Path(tmp) / "signing.key")
+            client = TestClient(create_control_plane_app(settings))
+            service = client.app.state.control_plane
+            nodes = {name: service.create_node(name=name, public_url=f"https://{name}.example")["node"]
+                     for name in ("node-a", "node-b")}
+            alice = service.create_user(username="alice", password="password-123", node_id=nodes["node-a"]["id"])["user"]
+            carol = service.create_user(username="carol", password="password-123", node_id=nodes["node-b"]["id"])["user"]
+
+            def rpc(method, params):
+                return client.post("/rpc", headers={"Authorization": "Bearer admin-test"},
+                                   json={"method": method, "params": params}).json()
+
+            result = rpc("admin_token_quota_reset", {"user_ids": [alice["id"], carol["id"]]})["result"]
+            resets = rpc("admin_token_quota_resets", {})["result"]["resets"]
+            missing = rpc("admin_token_quota_reset", {"user_ids": []})
+
+        by_name = {row["username"]: row for row in result["results"]}
+        self.assertTrue(by_name["alice"]["ok"])
+        self.assertFalse(by_name["carol"]["ok"])
+        self.assertEqual([body["method"] for body in sent], ["user_token_quota_reset"])
+        self.assertEqual(sent[0]["params"]["user_id"], alice["id"])
+        self.assertEqual(len(resets), 1)
+        self.assertEqual(
+            {k: resets[0][k] for k in ("user_id", "username", "used_before", "limit", "window_start", "resets_at")},
+            {"user_id": alice["id"], "username": "alice", "used_before": 1200, "limit": 1000,
+             "window_start": "2026-11-07T10:00:00+08:00", "resets_at": 1_800_000_000},
+        )
+        self.assertIn("user_ids", str(missing))
+
     def test_admin_node_list_flattens_resource_snapshot(self) -> None:
         store = sqlite_control_store()
         with tempfile.TemporaryDirectory() as tmp, patch(

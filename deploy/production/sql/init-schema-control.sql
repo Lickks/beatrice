@@ -121,6 +121,21 @@ CREATE TABLE IF NOT EXISTS operator_migrations (
     KEY idx_control_migrations_state (state)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户跨节点迁移作业与进度';
 
+CREATE TABLE IF NOT EXISTS token_quota_resets (
+    id VARCHAR(64) PRIMARY KEY COMMENT '重置记录 ID',
+    user_id VARCHAR(64) NOT NULL COMMENT '被重置的账号 ID',
+    username VARCHAR(128) NOT NULL COMMENT '重置当时的用户名',
+    node_id VARCHAR(64) NOT NULL COMMENT '账号当时的归属节点',
+    used_before BIGINT NOT NULL COMMENT '重置前本档已用 token',
+    limit_tokens BIGINT NULL COMMENT '当时生效的 5 小时上限；NULL 表示不限',
+    window_start VARCHAR(40) NULL COMMENT '被重置那一档的起点；NULL 表示当时没有窗口',
+    resets_at BIGINT NULL COMMENT '那一档的重置时刻（epoch 秒）',
+    client_ip VARCHAR(64) NULL COMMENT '发起重置的管理端 IP',
+    created_at VARCHAR(40) NOT NULL COMMENT '重置时间',
+    KEY idx_token_quota_resets_created (created_at),
+    KEY idx_token_quota_resets_user (user_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='管理员重置 5 小时 token 额度用量的记录';
+
 CREATE TABLE IF NOT EXISTS space_cleanup_orders (
     id VARCHAR(64) PRIMARY KEY COMMENT '清理单 ID',
     source VARCHAR(16) NOT NULL COMMENT 'manual（按清理项目）/ browse（按路径）/ rule（清理规则触发）',

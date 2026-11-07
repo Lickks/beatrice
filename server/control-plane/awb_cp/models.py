@@ -324,6 +324,36 @@ class PlatformSetting(ControlBase):
     updated_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
 
+class TokenQuotaReset(ControlBase):
+    """管理员「重置本档用量」的记录：一次重置一行，只增不改。
+
+    重置只清节点上额度闸的已用量（窗口、重置时间、用量明细都不动），这里留下谁被重置、
+    清掉多少、当时的上限和窗口，供管理端额度页「重置记录」查看。
+    """
+
+    __tablename__ = "token_quota_resets"
+    __table_args__ = (
+        Index("idx_token_quota_resets_created", "created_at"),
+        Index("idx_token_quota_resets_user", "user_id", "created_at"),
+        {**_TABLE_ARGS},
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: 重置当时的用户名（账号删了记录还看得懂）
+    username: Mapped[str] = mapped_column(String(128), nullable=False)
+    node_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    used_before: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    #: 当时生效的 5 小时上限；NULL = 不限
+    limit_tokens: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    #: 被重置的那一档的起点；NULL = 当时没有窗口，重置没改任何东西
+    window_start: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    #: 那一档的重置时刻（epoch 秒）
+    resets_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    client_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False)
+
+
 class SpaceCleanupOrder(ControlBase):
     """一张空间清理单：管理端手动发起、文件浏览勾选或清理规则触发。
 

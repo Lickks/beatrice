@@ -1,10 +1,12 @@
 // 额度：逐账号用量与上限。成员默认上限、数字员工默认上限在关键数字里点开就地改；账号上限在表格里点开就地改；勾选后底部批量条统一设 / 恢复。
+// 「重置用量」只清本档已用量（窗口和重置时间不动，用量统计不受影响），每次重置在页底「重置记录」留一行。
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { listTokenQuotas, setOperatorNodeTokenQuota, type TokenQuotaList, type TokenQuotaRow } from "../api";
+import { listTokenQuotaResets, listTokenQuotas, resetTokenQuotas, setOperatorNodeTokenQuota, type TokenQuotaList, type TokenQuotaReset, type TokenQuotaRow } from "../api";
 import { useAuth } from "../auth";
 import { AccountLabel, accountName, accountSearchText, useAccountIndex } from "../components/AccountLabel";
-import { EmptyState, ErrorBar, InlineText, Meter, PageBody, PageHeader, Section, Segmented, Stat, Stats, toast, Toolbar } from "../components/ui";
+import ConfirmDialog from "../components/ConfirmDialog";
+import { EmptyState, ErrorBar, InlineText, Meter, PageBody, PageHeader, RelTime, Section, Segmented, Stat, Stats, toast, Toolbar } from "../components/ui";
 import { IconRefresh, IconSearch } from "../icons";
 
 const toTokens = (m: string) => Math.round(Number(m) * 1e6);
@@ -58,6 +60,8 @@ export default function QuotasPage() {
   const [bulkM, setBulkM] = useState("");
   const [bulkOpen, setBulkOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [resetting, setResetting] = useState<TokenQuotaRow[] | null>(null);
+  const [resets, setResets] = useState<TokenQuotaReset[] | null>(null);
 
   const savedDefaultM = String((settings?.token_quota?.quota_5h ?? 0) / 1e6);
   const employeeDefault = settings?.token_quota?.employee_quota_5h ?? null;
@@ -67,10 +71,12 @@ export default function QuotasPage() {
     if (!token) return;
     setLoading(true);
     try {
-      setData(await listTokenQuotas(token));
+      const [list, history] = await Promise.all([listTokenQuotas(token), listTokenQuotaResets(token)]);
+      setData(list);
+      setResets(history.resets);
       setError("");
     } catch (e) {
-      setError(`额度读取失败：admin_token_quota_list · ${errorMessage(e)}`);
+      setError(`额度读取失败：${errorMessage(e)}`);
     } finally {
       setLoading(false);
     }
@@ -176,6 +182,26 @@ export default function QuotasPage() {
     });
   };
 
+  /** 清零本档用量；失败的一条 toast 报，成功的已写进重置记录（不可撤销）。 */
+  const resetUsage = async (targets: TokenQuotaRow[]) => {
+    if (!token || !targets.length) return;
+    setBusy(true);
+    try {
+      const { results } = await resetTokenQuotas(token, targets.map((r) => r.user_id));
+      const failed = results.filter((r) => !r.ok);
+      const okCount = results.length - failed.length;
+      if (okCount) toast(okCount === 1 && targets.length === 1 ? `${labelOf(targets[0])} 本档用量已重置` : `已重置 ${okCount} 个账号的本档用量`);
+      if (failed.length) notifyErr(`${failed.length} 个账号没重置成：${failed.map((r) => `${r.username || r.user_id}（${r.error}）`).join("；")}`);
+      setResetting(null);
+      clearPicked();
+    } catch (e) {
+      notifyErr(`重置失败：${errorMessage(e)}`);
+    } finally {
+      setBusy(false);
+      await load();
+    }
+  };
+
   const toggle = (id: string) =>
     setPicked((cur) => {
       const next = new Set(cur);
@@ -279,6 +305,7 @@ export default function QuotasPage() {
                 <th>本档重置</th>
                 <th>上限</th>
                 <th>来源</th>
+                <th className="w-3" aria-label="操作" />
               </tr>
             </thead>
             <tbody>
@@ -325,14 +352,59 @@ export default function QuotasPage() {
                         <button type="button" className="quiet sm quota-reset" disabled={busy} onClick={() => void saveOne(row, null).catch((e) => notifyErr(errorMessage(e)))}>恢复默认</button>
                       )}
                     </td>
+                    <td>
+                      {!row.node_missing && row.token_quota_used > 0 && (
+                        <button type="button" className="quiet sm" disabled={busy} onClick={() => setResetting([row])}>重置用量</button>
+                      )}
+                    </td>
                   </tr>
                 );
               })}
-              {!shown.length && <tr><td colSpan={6}><EmptyState loading={data === null && !error}>{rows.length ? "没有符合条件的账号" : "还没有账号"}</EmptyState></td></tr>}
+              {!shown.length && <tr><td colSpan={7}><EmptyState loading={data === null && !error}>{rows.length ? "没有符合条件的账号" : "还没有账号"}</EmptyState></td></tr>}
             </tbody>
           </table>
           </div>
         </Section>
+
+        <Section title="重置记录" desc="最近 200 次「重置用量」，新的在前" plain>
+          <div className="ltable">
+          <table className="mp-t">
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>账号</th>
+                <th>清掉的用量</th>
+                <th>当时上限</th>
+                <th>那一档重置于</th>
+                <th>管理端 IP</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(resets || []).map((r) => (
+                <tr key={r.id}>
+                  <td><RelTime value={r.created_at} /></td>
+                  <td><AccountLabel op={accounts.get(r.user_id)} fallback={r.username} /></td>
+                  <td>{r.window_start ? tokens(r.used_before) : <span className="muted">当时没有窗口，未改动</span>}</td>
+                  <td className="sub">{r.limit ? tokens(r.limit) : "不限"}</td>
+                  <td className="sub">{r.resets_at ? new Date(r.resets_at * 1000).toLocaleString("zh-CN", { hour12: false }) : "—"}</td>
+                  <td className="sub">{r.client_ip || "—"}</td>
+                </tr>
+              ))}
+              {!resets?.length && <tr><td colSpan={6}><EmptyState loading={resets === null && !error}>还没有重置过</EmptyState></td></tr>}
+            </tbody>
+          </table>
+          </div>
+        </Section>
+
+        <ConfirmDialog
+          open={resetting !== null}
+          title={resetting?.length === 1 ? `重置 ${labelOf(resetting[0])} 的本档用量？` : `重置 ${resetting?.length ?? 0} 个账号的本档用量？`}
+          body={<p className="muted">本档已用量清零，马上能继续发消息；窗口和重置时间不变，用量统计照常保留。会留一条重置记录。</p>}
+          confirmLabel="重置用量"
+          busy={busy}
+          onConfirm={() => resetting && void resetUsage(resetting)}
+          onCancel={() => setResetting(null)}
+        />
 
         {pickedRows.length > 0 && (
           <div className="quota-bulk" role="region" aria-label="批量操作">
@@ -360,6 +432,7 @@ export default function QuotasPage() {
             <span className="quota-bulk-n">已选 {pickedRows.length} 个</span>
             <button type="button" className="secondary" aria-expanded={bulkOpen} disabled={busy} onClick={() => setBulkOpen((open) => !open)}>设上限…</button>
             <button type="button" className="secondary" disabled={busy} onClick={() => void apply(pickedRows, null, "已恢复跟随默认").then(clearPicked)}>恢复默认</button>
+            <button type="button" className="secondary" disabled={busy} onClick={() => setResetting(pickedRows)}>重置用量</button>
             <button type="button" className="quiet" onClick={clearPicked}>取消选择</button>
           </div>
         )}

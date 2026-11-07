@@ -1912,6 +1912,36 @@ class ControlPlaneService:
         rows.sort(key=lambda r: (-(r["token_quota_used_percent"] or 0), -r["token_quota_used"], r["username"]))
         return {"operators": rows, "errors": errors}
 
+    def reset_token_quota(
+        self, user_ids: Any, reset_on_node: Callable[[str], Any], client_ip: str | None
+    ) -> dict[str, Any]:
+        """清零这些账号本档 5 小时用量（窗口不动），每个成功的写一条重置记录。
+
+        逐个转给账号的归属节点；一个失败不挡其余，失败的带原因返回。
+        """
+        if not isinstance(user_ids, list) or not user_ids:
+            raise ControlPlaneError("user_ids required")
+        results: list[dict[str, Any]] = []
+        for user_id in user_ids:
+            try:
+                user = self.operator_view(str(user_id))
+            except (ControlPlaneError, ControlStoreError) as error:
+                results.append({"user_id": str(user_id), "ok": False, "error": str(error)})
+                continue
+            base = {"user_id": user["id"], "username": user.get("username") or user["id"]}
+            try:
+                done = reset_on_node(user["id"]) or {}
+            except ControlPlaneError as error:
+                results.append({**base, "ok": False, "error": str(error)})
+                continue
+            record = self.store.add_token_quota_reset(
+                user_id=user["id"], username=base["username"], node_id=str(user.get("home_node_id") or ""),
+                used_before=int(done.get("used_before") or 0), limit_tokens=done.get("limit"),
+                window_start=done.get("window_start"), resets_at=done.get("resets_at"), client_ip=client_ip,
+            )
+            results.append({**base, "ok": True, "record": record})
+        return {"results": results}
+
     def usage_overview(
         self, params: dict[str, Any], fetch_usage: Callable[[str, str, str], Any]
     ) -> dict[str, Any]:
