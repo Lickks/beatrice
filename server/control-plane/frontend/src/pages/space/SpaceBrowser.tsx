@@ -1,4 +1,4 @@
-// 空间浏览：文件树。点箭头就地展开，任意层勾选、跨目录累计，底部一条操作栏直接删除（不进回收站）。
+// 空间浏览：文件树，进来全部折叠，点箭头就地展开；表头可排序（同层内排），任意层勾选、跨目录累计，底部一条操作栏直接删除（不进回收站）。
 // 每行带大小条（占同层的比例）。勾工作区 = 清空里面的东西，工作区和会话留着。
 // 节点数据目录也能删：日志、旧引擎版本、已删账号遗留的目录；现有账号的目录展开后按账号的规则，
 // 旁边「去清理」跳到账号的「空间」页签。能不能删、为什么不能删都由节点判定。
@@ -10,12 +10,19 @@ import { bytes, time } from "../../components/nodeResources";
 import { EmptyState, ErrorBar, Section, toast } from "../../components/ui";
 import { IconChevron, IconRefresh } from "../../icons";
 import { errorText, orderSummary, REASON_LABEL, SKIP_REASON, TAG_LABEL, waitOrder } from "./shared";
+import "../../styles/nodes.css";
 import "../../styles/settings.css";
 import "../../styles/space.css";
 
 type Target = { userId: string } | { nodeId: string };
 
 const isUnder = (path: string, dir: string) => path.startsWith(dir + "/");
+
+type SortKey = "name" | "kind" | "bytes" | "mtime";
+const SORT_COLS: [SortKey, string][] = [["name", "名称"], ["kind", "类别"], ["bytes", "大小"], ["mtime", "修改时间"]];
+const kindLabel = (e: SpaceEntry) => (e.reason && e.reason !== "root" ? REASON_LABEL[e.reason]?.[0] ?? e.reason : e.reason === "root" ? "" : TAG_LABEL[e.tag] ?? e.tag);
+const sortValue = (e: SpaceEntry, key: SortKey): number | string =>
+  key === "name" ? e.name : key === "kind" ? kindLabel(e) : key === "bytes" ? e.bytes : e.mtime;
 
 export default function SpaceBrowser({ token, target, onCleaned, rev = 0 }: {
   token: string;
@@ -33,6 +40,7 @@ export default function SpaceBrowser({ token, target, onCleaned, rev = 0 }: {
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const targetKey = "userId" in target ? `u:${target.userId}` : `n:${target.nodeId}`;
+  const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({ key: "bytes", dir: "desc" });
   const openRef = useRef(open);
   openRef.current = open;
 
@@ -51,25 +59,19 @@ export default function SpaceBrowser({ token, target, onCleaned, rev = 0 }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, targetKey]);
 
-  /** 读根目录（refresh 时让节点重算），再把展开着的目录按层重读；第一次进来把 home、workspaces 展开 */
-  const reload = useCallback(async (refresh: boolean, first = false) => {
+  /** 读根目录（refresh 时让节点重算），再把展开着的目录重读；进来时全部折叠 */
+  const reload = useCallback(async (refresh: boolean) => {
     setError("");
-    const root = await fetchDir("", refresh);
-    if (!root) return;
-    let expanded = openRef.current;
-    if (first) {
-      expanded = new Set(onNode ? [] : root.filter((e) => e.reason === "root" && e.type === "dir").map((e) => e.path));
-      setOpen(expanded);
-    }
-    const paths = [...expanded].sort((a, b) => a.split("/").length - b.split("/").length);
-    await Promise.all(paths.map((p) => fetchDir(p)));
-  }, [fetchDir, onNode]);
+    if (!(await fetchDir("", refresh))) return;
+    await Promise.all([...openRef.current].map((p) => fetchDir(p)));
+  }, [fetchDir]);
 
   useEffect(() => {
     setKids({});
     setPicked(new Map());
     setOpen(new Set());
-    void reload(false, true);
+    openRef.current = new Set();
+    void reload(false);
   }, [reload]);
 
   const lastRev = useRef(rev);
@@ -135,7 +137,13 @@ export default function SpaceBrowser({ token, target, onCleaned, rev = 0 }: {
       return <tr key={`${path}/~empty`}><td colSpan={cols} className="muted" style={{ paddingLeft: 12 + depth * 20 }}>空目录</td></tr>;
     }
     const total = entries.reduce((sum, e) => sum + e.bytes, 0) || 1;
-    return entries.map((entry) => {
+    const sign = sort.dir === "asc" ? 1 : -1;
+    const sorted = [...entries].sort((a, b) => {
+      const x = sortValue(a, sort.key);
+      const y = sortValue(b, sort.key);
+      return sign * (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), "zh-CN"));
+    });
+    return sorted.map((entry) => {
       const isDir = entry.type === "dir";
       const expanded = open.has(entry.path);
       const inherited = pickedUnder(entry.path);
@@ -200,10 +208,13 @@ export default function SpaceBrowser({ token, target, onCleaned, rev = 0 }: {
           <thead>
             <tr>
               <th className="w-3" />
-              <th>名称</th>
-              <th>类别</th>
-              <th className="r space-size-h">大小</th>
-              <th>修改时间</th>
+              {SORT_COLS.map(([key, label]) => (
+                <th key={key} className={key === "bytes" ? "r space-size-h" : undefined} aria-sort={sort.key === key ? (sort.dir === "asc" ? "ascending" : "descending") : undefined}>
+                  <button type="button" className="sortb" onClick={() => setSort((s) => ({ key, dir: s.key === key ? (s.dir === "asc" ? "desc" : "asc") : key === "bytes" || key === "mtime" ? "desc" : "asc" }))}>
+                    {label}{sort.key === key ? (sort.dir === "asc" ? " ↑" : " ↓") : ""}
+                  </button>
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
