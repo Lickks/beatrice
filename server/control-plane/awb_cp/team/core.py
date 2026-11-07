@@ -572,7 +572,13 @@ class TeamContext:
         pending = [event for event, _ in session.info[_PENDING]]
         if pending:
             self.hub.deliver(pending)
-            self.hub.notify()
+            if any(event["type"] not in DISPLAY_ONLY_EVENTS for event in pending):
+                self.hub.notify()
+
+
+#: 只给界面看的流式事件：它们所在的事务不会产生节点要领的命令（排队、停止、插话、原生命令、释放资源），
+#: 不唤醒节点长轮询；同一事务里只要还有别的事件照常唤醒
+DISPLAY_ONLY_EVENTS = frozenset({"run:message", "chat:engine_event"})
 
 
 #: 会话里攒着、等提交后才推送的事件：[(事件, 发出时所处的事务链)]

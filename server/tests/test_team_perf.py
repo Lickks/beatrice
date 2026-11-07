@@ -300,3 +300,17 @@ def test_sse_ends_when_login_expires_mid_stream(monkeypatch: pytest.MonkeyPatch)
         assert not h.ctx.hub._rooms
 
     asyncio.run(asyncio.wait_for(main(), 10))
+
+
+def test_streaming_only_commits_do_not_wake_node_polls() -> None:
+    h = TeamHarness()
+    version = h.ctx.hub.version
+    with h.ctx.session() as s:
+        publish(s, "run:message", {}, space_id="sp1")
+        publish(s, "chat:engine_event", {}, space_id="sp1")
+    assert [e["type"] for e in h.delivered] == ["run:message", "chat:engine_event"]  # 界面照收
+    assert h.ctx.hub.version == version
+    with h.ctx.session() as s:  # 同一事务里夹着调度相关的事件：照常唤醒
+        publish(s, "run:message", {}, space_id="sp1")
+        publish(s, "run:cancelled", {}, space_id="sp1")
+    assert h.ctx.hub.version == version + 1
