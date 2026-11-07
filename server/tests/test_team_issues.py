@@ -155,6 +155,29 @@ def test_facet_counts_drop_own_dimension() -> None:
     assert e.req("GET", f"/spaces/{e.space}/issues/facets", e.carol).status_code == 404
 
 
+def test_facet_counts_scan_properties_and_metadata_once(monkeypatch) -> None:
+    """属性 / metadata 筛选在 Python 里扫空间：一次筛选计数请求只扫一遍，不按 7 个维度 + 总数各扫一遍。"""
+    from awb_cp.team import issues as issues_mod
+
+    e = Env()
+    e.create(priority="urgent")
+    calls = {"properties": 0, "metadata": 0}
+    real_props, real_md = issues_mod._property_matches, issues_mod._metadata_matches  # noqa: SLF001
+
+    def props(*a):
+        calls["properties"] += 1
+        return real_props(*a)
+
+    def md(*a):
+        calls["metadata"] += 1
+        return real_md(*a)
+
+    monkeypatch.setattr(issues_mod, "_property_matches", props)
+    monkeypatch.setattr(issues_mod, "_metadata_matches", md)
+    r = e.list("property=prop_missing:x&metadata=k=1", "issues/facets")
+    assert r["total"] == 0 and calls == {"properties": 1, "metadata": 1}
+
+
 def test_project_status_filter_and_facets() -> None:
     """筛选「项目状态」：按任务所属项目的状态命中，没有项目的任务不算；facets 里这一维去掉自己的条件。"""
     e = Env()

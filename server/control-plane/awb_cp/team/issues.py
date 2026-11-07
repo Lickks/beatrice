@@ -1352,9 +1352,12 @@ def _involved(space_id: str, user_id: str) -> Any:
 
 
 def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str | None = None,
-                  scope: str | None = None, skip: tuple[str, ...] = ()) -> list[Any]:
+                  scope: str | None = None, skip: tuple[str, ...] = (),
+                  matched: dict[str, list[str]] | None = None) -> list[Any]:
     """:func:`query_issues` 的筛选条件；``skip`` 里的维度（status / priority / assignee / creator / project /
-    project_status / label）不加，给 :func:`facet_counts` 算「去掉这一维之后每项有几条」用。"""
+    project_status / label）不加，给 :func:`facet_counts` 算「去掉这一维之后每项有几条」用。
+    ``matched``：同一请求里多次建条件时传同一个 dict，属性 / metadata 匹配只扫一遍空间。"""
+    matched = {} if matched is None else matched
     I = tm.TeamIssue
     conds: list[Any] = [I.space_id == space_id]
     statuses = status_map(session, space_id)
@@ -1430,9 +1433,13 @@ def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str 
             ors.append(I.number == int(m.group(1)))
         conds.append(or_(*ors))
     if prop_filters := _property_filters(params):
-        conds.append(I.id.in_(_property_matches(session, space_id, prop_filters) or [""]))
+        if "properties" not in matched:
+            matched["properties"] = _property_matches(session, space_id, prop_filters)
+        conds.append(I.id.in_(matched["properties"] or [""]))
     if md_filters := _metadata_filters(params):
-        conds.append(I.id.in_(_metadata_matches(session, space_id, md_filters) or [""]))
+        if "metadata" not in matched:
+            matched["metadata"] = _metadata_matches(session, space_id, md_filters)
+        conds.append(I.id.in_(matched["metadata"] or [""]))
     for field in ("created", "updated"):
         col = getattr(I, f"{field}_at")
         if v := _date(params.get(f"{field}_from"), f"{field}_from"):
@@ -1533,9 +1540,10 @@ def facet_counts(session: Session, space_id: str, params: Any, *, user_id: str |
     → ``{total, facets: {status|priority|assignee|creator|project|project_status|label: {<项>: <条数>}}}``，
     assignee / project 的 ``none`` = 没填；条数为 0 的项不出现。"""
     I = tm.TeamIssue
+    matched: dict[str, list[str]] = {}
 
     def conds(skip: str) -> list[Any]:
-        return _filter_conds(session, space_id, params, user_id=user_id, scope=scope, skip=(skip,))
+        return _filter_conds(session, space_id, params, user_id=user_id, scope=scope, skip=(skip,), matched=matched)
 
     def grouped(skip: str, *cols: Any) -> list[tuple[Any, ...]]:
         return [tuple(r) for r in session.execute(select(*cols, func.count()).where(*conds(skip)).group_by(*cols))]
@@ -1556,7 +1564,7 @@ def facet_counts(session: Session, space_id: str, params: Any, *, user_id: str |
             .group_by(tm.TeamIssueLabel.label_id))},
     }
     total = session.scalar(select(func.count()).select_from(I).where(*_filter_conds(
-        session, space_id, params, user_id=user_id, scope=scope))) or 0
+        session, space_id, params, user_id=user_id, scope=scope, matched=matched))) or 0
     return {"total": int(total), "facets": {d: {k: int(n) for k, n in v.items()} for d, v in facets.items()}}
 
 
