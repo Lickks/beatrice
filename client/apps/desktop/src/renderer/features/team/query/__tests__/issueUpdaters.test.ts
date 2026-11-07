@@ -21,7 +21,7 @@ const data = (issues: TeamIssue[], over: Partial<IssueListData> = {}): IssueList
   hiddenTotal: 0,
   hiddenStatuses: [],
   hide: [],
-  perGroup: 50,
+  depths: {},
   ...listCriteria({}, undefined),
   ...over,
 });

@@ -179,6 +179,10 @@ def test_grouped_listing_counts_all_and_pages_each_group(me: Node) -> None:
         assert {g["key"]: g["total"] for g in by_assignee["groups"]} == {f"member:{mine}": 2, "none": 56}
         only = must(team("GET", f"/spaces/{sid}/issues?group_by=status&status=in_progress", me))
         assert only["groups"] == [{"key": "in_progress", "total": 2}]
+        deep = must(team("GET", f"/spaces/{sid}/issues?group_by=status&per_group=1&group_limit=todo:52"
+                                f"&hidden_status=cancelled", me))
+        assert [i["status"] for i in deep["issues"]] == ["todo"] * 52 + ["in_progress"]
+        assert [i["id"] for i in deep["issues"]][:50] == [i["id"] for i in out["issues"] if i["status"] == "todo"]
 
 
 @pytest.mark.case("W-502")

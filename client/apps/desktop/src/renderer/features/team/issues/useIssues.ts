@@ -137,6 +137,7 @@ export function useIssueFacets(spaceId: string, filters: IssueFilters, scope: My
 export const GROUP_PAGE = 50;
 /** 服务端一次最多给每组这么多条 */
 const GROUP_MAX = 500;
+const NO_DEPTHS: Record<string, number> = {};
 
 /** 按组分页的状态：每组全量条数（服务端算）、各组翻到哪、正在翻哪几组 */
 export interface GroupPaging {
@@ -176,20 +177,21 @@ function issueListOptions(spaceId: string, filters: IssueFilters, o: { scope?: M
       enabled: !!spaceId && o.enabled,
       placeholderData: keepPreviousData,
       queryFn: async (): Promise<IssueListData> => {
-        // 重取时每组至少取到已经翻到的条数（不把翻过的页收回去）
-        const perGroup = groupBy ? Math.max(GROUP_PAGE, teamQueryClient.getQueryData<IssueListData>(queryKey)?.perGroup ?? GROUP_PAGE) : GROUP_PAGE;
-        const res = await teamApi.get<ListResponse>(groupBy ? `${path}${groupQuery}&per_group=${perGroup}` : path);
+        // 重取时翻过页的组各自取到已经翻到的条数（不把翻过的页收回去），其余组只取第一页
+        const depths = groupBy ? (teamQueryClient.getQueryData<IssueListData>(queryKey)?.depths ?? NO_DEPTHS) : NO_DEPTHS;
+        const limits = Object.entries(depths).map(([k, n]) => `&group_limit=${encodeURIComponent(`${k}:${n}`)}`).join('');
+        const res = await teamApi.get<ListResponse>(groupBy ? `${path}${groupQuery}&per_group=${GROUP_PAGE}${limits}` : path);
         const totals = Object.fromEntries((res.groups ?? []).map((g) => [g.key, g.total]));
         return {
           issues: res.issues ?? NO_ISSUES,
           total: res.total ?? 0,
           groupBy: groupBy ?? null,
           totals: groupBy ? totals : {},
-          loaded: groupBy ? Object.fromEntries(Object.entries(totals).map(([k, n]) => [k, Math.min(n, perGroup)])) : {},
+          loaded: groupBy ? Object.fromEntries(Object.entries(totals).map(([k, n]) => [k, Math.min(n, depths[k] ?? GROUP_PAGE)])) : {},
           hiddenTotal: res.hidden_total ?? 0,
           hiddenStatuses: res.hidden_statuses ?? NO_STRINGS,
           hide: hidden,
-          perGroup,
+          depths,
           ...listCriteria(filters, scope),
         };
       },
@@ -278,8 +280,7 @@ export function useIssues(
               issues: [...d.issues, ...page.filter((i) => !seen.has(i.id))],
               loaded: { ...d.loaded, [key]: offset + page.length },
               totals: { ...d.totals, [key]: res.total ?? d.totals[key] ?? 0 },
-              // ponytail: 重取时按翻得最深的那组给每组都取这么多（最多 500）；要每组各取各的就让服务端收按组的条数
-              perGroup: Math.min(GROUP_MAX, Math.max(d.perGroup, offset + page.length)),
+              depths: { ...d.depths, [key]: Math.min(GROUP_MAX, Math.max(d.depths[key] ?? GROUP_PAGE, offset + page.length)) },
             };
           });
         })

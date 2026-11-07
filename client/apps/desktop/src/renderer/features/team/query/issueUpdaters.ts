@@ -30,8 +30,8 @@ export interface IssueListData {
   hiddenStatuses: string[];
   /** 请求里要求隐藏（不进任何组、只计数）的状态 */
   hide: string[];
-  /** 重取时每组至少取到这么多（不把翻过的页收回去） */
-  perGroup: number;
+  /** 翻过页的组重取时取到这么多（不把翻过的页收回去）；没翻过的组不在里面，只取第一页 */
+  depths: Record<string, number>;
   /** 已在列表里的任务，这些字段变了就拿不准它还在不在（`*` = 任何改动） */
   leaveOn: string[];
   /** 不在列表里的任务，这些字段变了就拿不准它会不会进来 */

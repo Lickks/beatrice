@@ -1751,5 +1751,12 @@ describe('paging by group (load more)', () => {
     expect(more).toContain('offset=50');
     expect(more).toContain('limit=50');
     expect(screen.getByText('list.total')).toBeTruthy();
+    // 重取整份列表：只有翻过页的 todo 取到 51 条，其余组仍只取第一页
+    get.mockClear();
+    await act(async () => { await teamQueryClient.invalidateQueries(); });
+    await waitFor(() => expect(get.mock.calls.some((c) => String(c[0]).includes('group_by=') && !String(c[0]).includes('group=todo'))).toBe(true));
+    const refetch = get.mock.calls.map((c) => String(c[0])).find((p) => p.includes('group_by=') && !p.includes('group=todo'))!;
+    expect(refetch).toContain('per_group=50');
+    expect(refetch).toContain(`group_limit=${encodeURIComponent('todo:51')}`);
   });
 });

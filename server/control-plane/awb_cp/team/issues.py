@@ -38,11 +38,11 @@ import re
 import sys
 from collections import defaultdict
 from datetime import date
-from typing import Any, Callable
+from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Body, Depends, Request
-from sqlalchemy import case, delete, func, or_, select, update
+from sqlalchemy import case, delete, func, literal, or_, select, update
 from sqlalchemy.orm import Session
 
 from awb_cp import models as cm
@@ -1576,64 +1576,84 @@ def _list_views(session: Session, rows: list[tm.TeamIssue]) -> list[dict[str, An
     return views
 
 
-def _group_of(session: Session, space_id: str, by: str) -> tuple[list[Any], Callable[[Any], str]]:
-    """分组用到的列和分组键（和看板 / 列表的列一致）：状态 key；负责人 ``<类型>:<id>`` / ``none``；项目 id / ``none``；
+def _group_key(session: Session, space_id: str, by: str) -> Any:
+    """分组键的 SQL 表达式（和看板 / 列表的列一致）：状态 key；负责人 ``<类型>:<id>`` / ``none``；项目 id / ``none``；
     单选属性的选项 id / ``none``（值不在选项里也算 none）。"""
     I = tm.TeamIssue
     if by == "status":
-        return [], lambda r: r.status
+        return I.status
     if by == "assignee":
-        return [I.assignee_type, I.assignee_id], \
-            lambda r: f"{r.assignee_type}:{r.assignee_id}" if r.assignee_id else "none"
+        return case((func.coalesce(I.assignee_id, "") == "", "none"), else_=I.assignee_type + ":" + I.assignee_id)
     if by == "project":
-        return [I.project_id], lambda r: r.project_id or "none"
+        return case((func.coalesce(I.project_id, "") == "", "none"), else_=I.project_id)
     if by.startswith("property:"):
         prop = session.get(tm.TeamProperty, by.removeprefix("property:"))
         if prop is None or prop.space_id != space_id or prop.type != "select":
             raise _bad("group_by property must be a select property of this team space", "team_property_not_found")
-        options = {o["id"] for o in (prop.config_json or {}).get("options", [])}
-
-        def key(r: Any) -> str:
-            v = (r.properties_json or {}).get(prop.id)
-            return v if isinstance(v, str) and v in options else "none"
-        return [I.properties_json], key
+        options = sorted({o["id"] for o in (prop.config_json or {}).get("options", [])})
+        value = I.properties_json[prop.id].as_string()
+        return case((value.in_(options), value), else_="none") if options else literal("none")
     raise _bad("group_by must be status, assignee, project or property:<id>")
+
+
+def _group_limits(params: Any) -> dict[str, int]:
+    """``group_limit=<组键>:<条数>``（可重复）：这几组比 ``per_group`` 取得多（翻过页的组重取时不收回去）。"""
+    out: dict[str, int] = {}
+    for item in _param_list(params, "group_limit"):
+        key, sep, raw = item.rpartition(":")
+        if not sep or not key:
+            raise _bad("group_limit must look like <group key>:<count>")
+        try:
+            out[key] = max(1, min(int(raw), 500))
+        except ValueError as error:
+            raise _bad("group_limit count must be an integer") from error
+    return out
 
 
 def _grouped(session: Session, space_id: str, conds: list[Any], order_by: list[Any], params: Any, *,
              limit: int, offset: int) -> dict[str, Any]:
-    """按组分页（照 Multica issue_table groups / rows）：计数按全量算。
+    """按组分页（照 Multica issue_table groups / rows）：计数按全量算，都在 SQL 里分组。
 
-    - 不带 ``group``：每组按排序取前 ``per_group`` 条（默认 50，最大 500），返回 ``{issues, total,
-      groups: [{key, total}], hidden_total, hidden_statuses}``；``hidden_status`` 列的状态不进任何组，只计数
+    - 不带 ``group``：每组按排序取前 ``per_group`` 条（默认 50，最大 500；``group_limit`` 单独给某几组更多），
+      返回 ``{issues, total, groups: [{key, total}], hidden_total, hidden_statuses}``；组和隐藏状态都按各自第一条在
+      排序里出现的先后排；``hidden_status`` 列的状态不进任何组，只计数
     - 带 ``group=<键>``：只翻这一组，``offset`` / ``limit``，返回 ``{issues, total}``（total 是这一组的条数）
-
-    ponytail: 每次把命中的任务按排序扫一遍窄列再在 Python 里分组；任务量到数万再换成 SQL 分组计数 + 每组游标。
     """
     I = tm.TeamIssue
-    cols, key_of = _group_of(session, space_id, str(params.get("group_by")))
-    hidden = set(_csv(params.get("hidden_status")))
+    key = _group_key(session, space_id, str(params.get("group_by")))
+    hidden = list(dict.fromkeys(_csv(params.get("hidden_status"))))
+    visible = [*conds, I.status.not_in(hidden)] if hidden else list(conds)
     only = params.get("group")
+    if only is not None:
+        total = session.scalar(select(func.count()).select_from(I).where(*visible, key == only)) or 0
+        ids = list(session.scalars(select(I.id).where(*visible, key == only).order_by(*order_by)
+                                   .offset(offset).limit(limit)))
+        return {"issues": _load_ordered(session, ids), "total": int(total)}
     try:
         per_group = max(1, min(int(params.get("per_group") or 50), 500))
     except ValueError as error:
         raise _bad("per_group must be an integer") from error
-    members: dict[str, list[str]] = {}
-    hidden_total, hidden_keys = 0, []
-    for r in session.execute(select(I.id, I.status, *cols).where(*conds).order_by(*order_by)):
-        if r.status in hidden:
-            hidden_total += 1
-            if r.status not in hidden_keys:
-                hidden_keys.append(r.status)
-            continue
-        members.setdefault(key_of(r), []).append(r.id)
-    if only is not None:
-        ids = members.get(only, [])
-        return {"issues": _load_ordered(session, ids[offset:offset + limit]), "total": len(ids)}
-    picked = [i for ids in members.values() for i in ids[:per_group]]
+    limits = _group_limits(params)
+    sub = select(I.id.label("id"), key.label("k"), func.row_number().over(order_by=order_by).label("pos"),
+                 func.row_number().over(partition_by=key, order_by=order_by).label("rn")).where(*visible).subquery()
+    groups = [(k, int(n)) for k, n, _ in session.execute(
+        select(sub.c.k, func.count(), func.min(sub.c.pos)).group_by(sub.c.k).order_by(func.min(sub.c.pos)))]
+    cap = case(limits, value=sub.c.k, else_=per_group) if limits else per_group
+    picked: dict[str, list[str]] = {k: [] for k, _ in groups}
+    for issue_id, k in session.execute(select(sub.c.id, sub.c.k).where(sub.c.rn <= cap).order_by(sub.c.pos)):
+        picked[k].append(issue_id)
+    hidden_keys, hidden_total = [], 0
+    if hidden:
+        hsub = select(I.status.label("status"), func.row_number().over(order_by=order_by).label("pos")).where(
+            *conds, I.status.in_(hidden)).subquery()
+        for status, n, _ in session.execute(select(hsub.c.status, func.count(), func.min(hsub.c.pos))
+                                            .group_by(hsub.c.status).order_by(func.min(hsub.c.pos))):
+            hidden_keys.append(status)
+            hidden_total += int(n)
     return {
-        "issues": _load_ordered(session, picked), "total": sum(len(v) for v in members.values()),
-        "groups": [{"key": k, "total": len(v)} for k, v in members.items()],
+        "issues": _load_ordered(session, [i for ids in picked.values() for i in ids]),
+        "total": sum(n for _, n in groups),
+        "groups": [{"key": k, "total": n} for k, n in groups],
         "hidden_total": hidden_total, "hidden_statuses": hidden_keys,
     }
 

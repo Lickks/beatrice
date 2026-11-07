@@ -205,6 +205,11 @@ def test_grouped_listing_counts_all_and_pages_each_group() -> None:
     assert e.list("group_by=status&status=in_progress")["groups"] == [{"key": "in_progress", "total": 3}]
     mine = e.req("GET", f"/spaces/{e.space}/my-issues?scope=assigned&group_by=status", e.bob).json()["result"]
     assert mine["groups"] == [{"key": "in_progress", "total": 3}]
+    # 翻过页的组单独取深：group_limit 只加深那一组，别的组还是 per_group
+    deep = e.list("group_by=status&per_group=1&group_limit=todo:6&hidden_status=cancelled")
+    assert [i["status"] for i in deep["issues"]] == ["todo"] * 6 + ["in_progress"]
+    assert [i["id"] for i in deep["issues"]][:5] == first
+    assert e.req("GET", f"/spaces/{e.space}/issues?group_by=status&group_limit=todo").status_code == 400
 
 
 def test_assignee_frequency_counts_assignments_and_created_issues() -> None:

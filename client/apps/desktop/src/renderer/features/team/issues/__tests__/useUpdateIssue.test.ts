@@ -19,7 +19,7 @@ const read = () => qc.getQueryData<IssueListData>(key)!.issues[0];
 beforeEach(() => {
   qc = createTeamQueryClient();
   qc.setQueryData<IssueListData>(key, {
-    issues: [mk('a')], total: 1, groupBy: 'status', totals: { todo: 1 }, loaded: { todo: 1 }, hiddenTotal: 0, hiddenStatuses: [], hide: [], perGroup: 50,
+    issues: [mk('a')], total: 1, groupBy: 'status', totals: { todo: 1 }, loaded: { todo: 1 }, hiddenTotal: 0, hiddenStatuses: [], hide: [], depths: {},
     ...listCriteria({}, undefined),
   });
 });
