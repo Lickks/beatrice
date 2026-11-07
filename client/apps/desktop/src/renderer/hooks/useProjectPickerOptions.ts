@@ -6,7 +6,6 @@ import {
   normalizeProjectAliases,
   projectIdentityKey,
   projectIdentityKeyForSession,
-  projectKeyComparisonKey,
 } from '@/features/cc-agent/lib/projectGrouping';
 import { useProjectAliases } from '@/features/cc-agent/hooks/useProjectAliases';
 import { useKnownAwbProjects } from '@/hooks/useKnownAwbProjects';
@@ -46,20 +45,19 @@ export function useProjectPickerOptions(): FolderPickerOption[] {
   const { entries } = useRecentWorkdirs();
   const knownAwbProjects = useKnownAwbProjects();
   const { aliases } = useProjectAliases();
-  const localPlatform = window.electronAPI.platform;
 
   return useMemo<FolderPickerOption[]>(() => {
-    const projectAliases = normalizeProjectAliases(aliases, localPlatform);
+    const projectAliases = normalizeProjectAliases(aliases);
     // AWB / SSH 项目的改名按侧栏同一套项目身份键取:产品模式下 picker 不出本机路径,
     // 本机 workingDir 那套键匹配不到 AWB 工作区与 SSH 项目。
     const aliasFor = (workingDir: string, remoteHostId: string | null): string | null => {
       const projectKey = projectIdentityKeyForSession({
         workingDir,
         remoteHostId,
-        deviceLinkDeviceId: null,
+        deviceLinkDeviceId: undefined,
       });
       if (!projectKey) return null;
-      return projectAliases.get(projectKeyComparisonKey(projectKey, localPlatform) ?? projectKey) ?? null;
+      return projectAliases.get(projectKey) ?? null;
     };
     if (productMode) {
       const workspaces = knownAwbProjects
@@ -88,7 +86,7 @@ export function useProjectPickerOptions(): FolderPickerOption[] {
       const posix = posixAll[idx];
       const { name } = extractDisplayName(posix, posixAll);
       const projectKey = projectIdentityKey('local', entry.path, null);
-      const alias = projectAliases.get(projectKeyComparisonKey(projectKey, localPlatform) ?? projectKey);
+      const alias = projectAliases.get(projectKey);
       return {
         path: entry.path,
         name: alias ?? name,
@@ -96,7 +94,7 @@ export function useProjectPickerOptions(): FolderPickerOption[] {
         missing: entry.exists === false,
       };
     });
-  }, [productMode, knownAwbProjects, entries, aliases, localPlatform]);
+  }, [productMode, knownAwbProjects, entries, aliases]);
 }
 
 export function getProjectPickerDisplayName(

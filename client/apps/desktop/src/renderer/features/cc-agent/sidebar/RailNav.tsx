@@ -24,10 +24,7 @@ import type { useNavigate } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import type { Session } from '@/lib/ccAgent.types';
 import type { AttentionKind } from '@/lib/sessionAttentionStore';
-import {
-  getRemoteSessionActivity,
-  useRemoteSessionActivityRevision,
-} from '@/features/device-link/remoteSessionActivityStore';
+import { useRemoteSessionActivityRevision } from '@/features/device-link/remoteSessionActivityStore';
 import { AttentionDot } from '@/components/sidebar/AttentionDot';
 import { SortableList } from '@/components/sidebar/SortableList';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
@@ -37,6 +34,7 @@ import { getSessionDisplayTitle } from '../lib/sessionDisplayTitle';
 import { SessionStatusIcon } from './SessionStatusIcon';
 import { formatSidebarTime } from '../lib/formatSidebarTime';
 import { railPanelStore, type RailPanelSection } from './railPanelStore';
+import { remoteLampOf } from '../lib/sessionLampAggregation';
 
 /** 预览卡宽度(px)——旧 RailFlyout 同宽。 */
 const PREVIEW_WIDTH = 208;
@@ -84,21 +82,8 @@ function dotToneOf(
   return 'done';
 }
 
-/** device-link 远程会话的灯语补充:本地 running/attention 链路对被控端后台会话
- *  是盲区,SessionItem 行内状态由 remoteSessionActivityStore 驱动 —— rail 聚合灯
- *  与置顶瓷砖必须并入同一镜像,否则远程会话「行亮而入口不亮」(codex review)。
- *  phase → 灯语映射与 SessionItem.remoteRightStatus 同一张表;镜像里 completed/
- *  error 条目仅在未读(attention)期间存在,存在即未读。 */
-export function remoteLampOf(id: string): { running: boolean; tone: AttentionKind | null } | null {
-  const remote = getRemoteSessionActivity(id);
-  if (!remote) return null;
-  if (remote.phase === 'running') return { running: true, tone: null };
-  return {
-    running: false,
-    tone:
-      remote.phase === 'error' ? 'error' : remote.phase === 'needs-interaction' ? 'awaiting' : 'done',
-  };
-}
+
+export { remoteLampOf };
 
 interface PreviewState {
   session: Session;

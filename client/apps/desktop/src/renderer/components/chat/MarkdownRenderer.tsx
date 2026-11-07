@@ -101,6 +101,7 @@ import {
   remotePathVerdictKey,
   revealRemoteChatFile,
   subscribeRemotePathVerdictChange,
+  toChatFileWireOrigin,
   verifyRemotePathCached,
   type RemoteFileOrigin,
 } from '@/lib/remoteFileOpen';
@@ -1590,7 +1591,7 @@ function MarkdownTargetLink({
         if (isRemoteFileOrigin(fileCtx.origin)) {
           const absPath = resolveLocalPath(target.href, workingDir);
           const { verdict } = await window.electronAPI.fileBrowser.chatStat({
-            origin: fileCtx.origin,
+            origin: toChatFileWireOrigin(fileCtx.origin),
             workdir: workingDir,
             absPath,
           });
@@ -1614,7 +1615,13 @@ function MarkdownTargetLink({
           return;
         }
         if (resolved.localKind !== 'directory' && isHtmlFilePath(resolved.absPath) && sidebarTargetSessionId) {
-          await openHtmlFileByPreference(sidebarTargetSessionId, resolved.absPath, t, fileCtx);
+          await openHtmlChatFile(
+            sidebarTargetSessionId,
+            isRemoteFileOrigin(fileCtx.origin) ? fileCtx.origin : null,
+            workingDir,
+            resolved.absPath,
+            t,
+          );
         } else {
           await activateResolvedLocalTarget(
             resolved, { ...fileCtx, sidebarTargetSessionId },

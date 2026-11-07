@@ -27,8 +27,8 @@ const TONE_RANK: Record<AttentionKind, number> = { error: 3, awaiting: 2, done: 
 
 /** device-link 远程会话的灯语补充。phase → 灯语映射与 SessionItem.remoteRightStatus
  *  同一张表;镜像里 completed/error 条目仅在未读(attention)期间存在,存在即未读。 */
-export function remoteLampOf(id: string, deviceId: string | null | undefined): { running: boolean; tone: AttentionKind | null } | null {
-  const remote = getRemoteSessionActivity(id, deviceId);
+export function remoteLampOf(id: string): { running: boolean; tone: AttentionKind | null } | null {
+  const remote = getRemoteSessionActivity(id);
   if (!remote) return null;
   if (remote.phase === 'running') return { running: true, tone: null };
   return {
@@ -80,7 +80,7 @@ export function aggregateSessionLamps(
     if (deviceLinkDeviceId && getSessionDeviceId(id) === deviceLinkDeviceId &&
         getStartingSessionIds().has(id)) running = true;
     consider(dotToneOf(id, ctx.notifications, ctx.attentionKinds, ctx.urgentSessionIds));
-    const remote = remoteLampOf(id, deviceLinkDeviceId);
+    const remote = remoteLampOf(id);
     if (remote) {
       if (remote.running) running = true;
       consider(remote.tone);

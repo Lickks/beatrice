@@ -143,9 +143,6 @@ function registerListToolsEntry(
                 tools: tools.map((t) => ({
                   name: t.name,
                   description: t.description,
-                  ...(t.category === 'bots' || t.category === 'skills' || t.category === 'auth' ? {
-                    inputSchema: z.toJSONSchema(z.strictObject(registry.get(t.name)!.inputShape)),
-                  } : {}),
                 })),
                 hint: '调用具体工具用 call_tool({name, args})。',
               }),

@@ -838,15 +838,14 @@ export function buildManualPinnedReorder(
   rankedOrder: readonly string[],
   activeEntryIds: readonly string[],
   visibleNewOrder: readonly string[],
-  comparisonKey: (entryId: string) => string = (entryId) => entryId,
 ): { baseOrder: string[]; order: string[] } {
-  const displayOrder = normalizeManualPinnedOrder(rankedOrder, activeEntryIds, comparisonKey);
-  const rankedIdentities = new Set(rankedOrder.map(comparisonKey));
+  const displayOrder = normalizeManualPinnedOrder(rankedOrder, activeEntryIds);
+  const ranked = new Set(rankedOrder);
   return {
     // Display-only pins are new entries, not concurrently removed ranks (#6345).
     // Keep ranks outside this status catalogue out of the base so Main retains them.
-    baseOrder: displayOrder.filter((entryId) => rankedIdentities.has(comparisonKey(entryId))),
-    order: mergeVisibleReorder(displayOrder, visibleNewOrder, comparisonKey),
+    baseOrder: displayOrder.filter((entryId) => ranked.has(entryId)),
+    order: mergeVisibleReorder(displayOrder, visibleNewOrder),
   };
 }
 

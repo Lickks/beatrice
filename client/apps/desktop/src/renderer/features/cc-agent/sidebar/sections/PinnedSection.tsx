@@ -225,20 +225,17 @@ export function PinnedSection({
     [visibleEntries],
   );
   // Pinned rows are absent from ProjectsSection's starting settlement.
-  // Settle only the activity being pushed, never an old waiting phase on rerender.
+  // Settle on activity pushes only, never an old waiting phase on rerender.
   useEffect(
     () =>
-      subscribeRemoteSessionActivity((deviceId, sessionId) => {
-        if (!deviceId || !sessionId || getSessionDeviceId(sessionId) !== deviceId) return;
-        if (
-          !pinnedSessions.some(
-            (session) => session.id === sessionId && session.deviceLinkDeviceId === deviceId,
-          )
-        )
-          return;
-        if (isRemoteSessionActivityActive(getRemoteSessionActivity(sessionId, deviceId))) {
-          absorbSessionStarting([sessionId]);
-        }
+      subscribeRemoteSessionActivity(() => {
+        const settled = pinnedSessions
+          .filter((session) =>
+            session.deviceLinkDeviceId &&
+            getSessionDeviceId(session.id) === session.deviceLinkDeviceId &&
+            isRemoteSessionActivityActive(getRemoteSessionActivity(session.id)))
+          .map((session) => session.id);
+        if (settled.length > 0) absorbSessionStarting(settled);
       }),
     [pinnedSessions],
   );

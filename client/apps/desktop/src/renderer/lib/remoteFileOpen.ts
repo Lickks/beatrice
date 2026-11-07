@@ -38,6 +38,15 @@ export function chatFileErrorText(code: Exclude<ChatFileFetchOutcome, { ok: true
   return i18n.t('chat.remoteFile.fetchFailed');
 }
 
+/** 主进程聊天文件通道只认 device / ssh;AWB 工作区按 remoteHostId 'awb' 的 ssh 走。 */
+export function toChatFileWireOrigin(
+  origin: RemoteFileOrigin,
+): { kind: 'device'; deviceId: string } | { kind: 'ssh'; remoteHostId: string } {
+  return origin.kind === 'device'
+    ? { kind: 'device', deviceId: origin.deviceId }
+    : { kind: 'ssh', remoteHostId: origin.kind === 'awb' ? 'awb' : origin.remoteHostId };
+}
+
 /** 裸取回(无 toast UX):TextLightbox 等有自己进度态的调用方用。 */
 export async function fetchChatFileToCache(
   origin: RemoteFileOrigin,
@@ -45,10 +54,7 @@ export async function fetchChatFileToCache(
   absPath: string,
   requestId?: string,
 ): Promise<ChatFileFetchOutcome> {
-  const wireOrigin =
-    origin.kind === 'device'
-      ? ({ kind: 'device', deviceId: origin.deviceId } as const)
-      : ({ kind: 'ssh', remoteHostId: origin.kind === 'awb' ? 'awb' : origin.remoteHostId } as const);
+  const wireOrigin = toChatFileWireOrigin(origin);
   try {
     return await window.electronAPI.fileBrowser.chatFetch({
       origin: wireOrigin,
@@ -331,10 +337,7 @@ export function verifyRemotePathCached(
     if (negativeUntil > Date.now()) return Promise.resolve('unknown');
     unknownUntil.delete(key);
   }
-  const wireOrigin =
-    origin.kind === 'device'
-      ? ({ kind: 'device', deviceId: origin.deviceId } as const)
-      : ({ kind: 'ssh', remoteHostId: origin.kind === 'awb' ? 'awb' : origin.remoteHostId } as const);
+  const wireOrigin = toChatFileWireOrigin(origin);
   const generation = verdictGeneration;
   const p = window.electronAPI.fileBrowser
     .chatStat({ origin: wireOrigin, workdir, absPath })

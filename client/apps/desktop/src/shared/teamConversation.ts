@@ -102,7 +102,7 @@ function streamDeltaKey(entry: TeamConversationEvent): string | null {
  */
 export function compactStreamDeltas(events: readonly TeamConversationEvent[]): TeamConversationEvent[] {
   const out: TeamConversationEvent[] = [];
-  let open: { key: string; at: number; texts: string[] } | null = null;
+  let open = null as { key: string; at: number; texts: string[] } | null;
   const close = () => {
     if (open && open.texts.length > 1) {
       const first = out[open.at];

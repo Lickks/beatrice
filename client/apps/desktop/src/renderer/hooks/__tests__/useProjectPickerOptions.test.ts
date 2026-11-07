@@ -30,6 +30,12 @@ vi.mock('@/hooks/useKnownAwbProjects', () => ({
   useKnownAwbProjects: () => knownProjects,
 }));
 
+const aliasState = vi.hoisted(() => ({ aliases: new Map<string, string>() }));
+vi.mock('@/features/cc-agent/hooks/useProjectAliases', () => ({
+  useProjectAliases: () => ({ aliases: aliasState.aliases, updateAlias: vi.fn() }),
+}));
+
+import { projectIdentityKeyForSession } from '@/features/cc-agent/lib/projectGrouping';
 import { useProjectPickerOptions } from '../useProjectPickerOptions';
 
 describe('useProjectPickerOptions — product mode', () => {
@@ -48,5 +54,21 @@ describe('useProjectPickerOptions — product mode', () => {
     });
 
     expect(result.current).toHaveLength(2);
+  });
+
+  it('shows the sidebar alias for AWB workspaces and SSH projects', () => {
+    const key = (workingDir: string, remoteHostId: string) =>
+      projectIdentityKeyForSession({ workingDir, remoteHostId, deviceLinkDeviceId: undefined })!;
+    aliasState.aliases = new Map([
+      [key('awb://alpha', 'awb'), '阿尔法'],
+      [key('ssh://box-1/srv/app', 'box-1'), '线上服务'],
+    ]);
+    try {
+      const { result } = renderHook(() => useProjectPickerOptions());
+      expect(result.current.find((o) => o.path === 'awb://alpha')?.name).toBe('阿尔法');
+      expect(result.current.find((o) => o.path === 'ssh://box-1/srv/app')?.name).toBe('线上服务');
+    } finally {
+      aliasState.aliases = new Map();
+    }
   });
 });
