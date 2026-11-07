@@ -46,6 +46,14 @@ describe('执行日志：已结束的运行一行', () => {
     expect(row.querySelector('.pl-6')).toBeNull();
   });
 
+  it('一行开头是员工头像，状态图标在右边', () => {
+    const { container } = renderLog([run({ id: 'a' })]);
+    const line = container.querySelector('[data-run-id="a"] > div') as HTMLElement;
+    expect((line.firstElementChild as HTMLElement).querySelector('[data-avatar="employee"]')
+      ?? (line.firstElementChild as HTMLElement).closest('[data-avatar="employee"]')).not.toBeNull();
+    expect(line.querySelector('[data-run-state] svg')).not.toBeNull();
+  });
+
   it('失败的运行一行里直接写原因，不再单独占第二行', () => {
     const { container } = renderLog([run({ id: 'f', status: 'failed', failure_reason: 'timeout' })]);
     const row = container.querySelector('[data-run-id="f"]') as HTMLElement;

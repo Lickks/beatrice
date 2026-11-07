@@ -61,7 +61,14 @@ export function EmployeeProfileCard({ employeeId }: { employeeId: string }) {
           {ENGINE_LABEL[emp.engine] ?? emp.engine} · {emp.model}
         </Meta>
         {skills.length > 0 && <Meta label={t('profileCard.skills')}>{skills.join('、')}</Meta>}
-        {emp.owner_name && <Meta label={t('profileCard.owner')}>{emp.owner_name}</Meta>}
+        {emp.owner_name && (
+          <Meta label={t('profileCard.owner')}>
+            <span className="inline-flex items-center gap-1 align-middle">
+              <ActorFace type="member" id={emp.owner_id} name={emp.owner_name} />
+              {emp.owner_name}
+            </span>
+          </Meta>
+        )}
       </div>
     </div>
   );

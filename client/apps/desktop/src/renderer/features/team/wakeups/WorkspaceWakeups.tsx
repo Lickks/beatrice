@@ -512,7 +512,12 @@ function WorkspaceWakeupsList({ onTotal }: { onTotal?: (total: number) => void }
                       ? row.employee_name
                         ? t('inventory.assignee_target', { name: row.employee_name })
                         : t('inventory.no_target')
-                      : row.employee_name}
+                      : row.employee_name && (
+                          <span className="inline-flex items-center gap-1.5">
+                            <ActorFace type="employee" id={row.employee_id} name={row.employee_name} />
+                            {row.employee_name}
+                          </span>
+                        )}
                   </td>
                   <td className="whitespace-nowrap px-3 py-2.5">{t(`inventory.sources.${row.source}`)}</td>
                   <td className="whitespace-nowrap px-3 py-2.5">{t(`rule_states.${wakeupState(row, !row.issue_open)}`)}</td>

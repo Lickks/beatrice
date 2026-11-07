@@ -753,8 +753,9 @@ function FailedRuns({ title, runs, hidden, onClose }: {
                   <span className={cn('min-w-0 truncate', !r.issue_title && 'text-[var(--text-secondary)]')} title={text}>{text}</span>
                 </button>
                 </TeamTip>
-                <span className="hidden max-w-[160px] shrink-0 truncate text-12 text-[var(--text-secondary)] sm:block" title={r.employee_name}>
-                  {r.employee_name}
+                <span className="hidden max-w-[160px] shrink-0 items-center gap-1.5 text-12 text-[var(--text-secondary)] sm:flex" title={r.employee_name}>
+                  <ActorFace type="employee" id={r.employee_id} name={r.employee_name} />
+                  <span className="min-w-0 truncate">{r.employee_name}</span>
                 </span>
                 <span className="max-w-[180px] shrink-0 truncate text-12 text-[var(--error-fg)]" title={r.error ?? r.reason}>
                   {reasonLabel(t, r.reason)}

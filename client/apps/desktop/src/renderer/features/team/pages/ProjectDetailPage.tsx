@@ -21,6 +21,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
+import { ActorFace } from '../avatar/ActorAvatar';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
 import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
@@ -193,8 +194,9 @@ function FailedIssues({
                 <span className="shrink-0 text-xs tabular-nums text-[var(--text-secondary)]">{issue.identifier}</span>
                 <span className="min-w-0 truncate">{issue.title}</span>
               </span>
-              <span className="w-full truncate text-xs text-[var(--error-fg)]">
-                {run.employee_name} · {reason(run)}
+              <span className="flex w-full min-w-0 items-center gap-1.5 text-xs text-[var(--error-fg)]">
+                <ActorFace type="employee" id={run.employee_id} name={run.employee_name} />
+                <span className="min-w-0 truncate">{run.employee_name} · {reason(run)}</span>
               </span>
               {detail && (
                 <span className="line-clamp-2 w-full break-words text-xs text-[var(--text-secondary)]" title={run.error ?? undefined}>

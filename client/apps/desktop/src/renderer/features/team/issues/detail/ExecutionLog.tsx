@@ -209,11 +209,7 @@ function RunRow({
       title={compact ? detail.join(' · ') : undefined}
     >
       <div className="flex items-center gap-2 text-xs">
-        {compact ? (
-          <RunStatusIcon status={run.status} />
-        ) : (
-          <ActorAvatar name={run.employee_name} type="employee" id={run.employee_id} working={run.status === 'running'} hoverCard />
-        )}
+        <ActorAvatar name={run.employee_name} type="employee" id={run.employee_id} working={run.status === 'running'} hoverCard />
         <span className="min-w-0 flex-1 truncate">
           <span className="font-medium">{run.employee_name}</span>
           <span className="text-[var(--text-secondary)]"> · {t(`trigger.${run.trigger_source}`, { defaultValue: run.trigger_source })}</span>
@@ -225,16 +221,14 @@ function RunRow({
                 <RunStatusIcon status={run.status} />
                 <RunTimer run={run} />
               </>
-            ) : compact ? (
-              failed ? (
-                <span className="max-w-28 truncate text-[var(--error-fg)]">{failed.label}</span>
-              ) : (
-                <span className="text-[var(--text-secondary)]">{priced ? fmtTokens(runTokens(run.usage!)) : '—'}</span>
-              )
             ) : (
               <>
                 <RunStatusIcon status={run.status} />
-                <span className="text-[var(--text-secondary)]">{priced ? fmtTokens(runTokens(run.usage!)) : '—'}</span>
+                {compact && failed ? (
+                  <span className="max-w-28 truncate text-[var(--error-fg)]">{failed.label}</span>
+                ) : (
+                  <span className="text-[var(--text-secondary)]">{priced ? fmtTokens(runTokens(run.usage!)) : '—'}</span>
+                )}
               </>
             )}
           </span>

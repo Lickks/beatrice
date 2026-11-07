@@ -23,6 +23,7 @@ import {
   type TemplateActorRef,
   type TemplateContent,
   type TemplateEmployee,
+  type TemplateSquad,
   type TemplateKind,
 } from './model';
 import { templateCounts } from './TemplateCard';
@@ -213,7 +214,7 @@ function TemplateContents({ content, narrow, selection }: { content: TemplateCon
   const employees = content.employees ?? [];
   const byKey = new Map(employees.map((e) => [e.key, e]));
   const skillName = new Map((content.skills ?? []).map((s) => [s.key, s.name]));
-  const squadName = new Map((content.squads ?? []).map((q) => [q.key, q.name]));
+  const squadByKey = new Map((content.squads ?? []).map((q) => [q.key, q]));
   const workflows = new Map((content.workflows ?? []).map((w) => [w.key, w]));
 
   const person = (e: TemplateEmployee | undefined) =>
@@ -223,8 +224,15 @@ function TemplateContents({ content, narrow, selection }: { content: TemplateCon
         {e.name}
       </span>
     ) : null;
+  const squad = (q: TemplateSquad | undefined) =>
+    q ? (
+      <span className="inline-flex items-center gap-1">
+        <Avatar kind="squad" name={q.name} avatar={q.avatar} size="xs" />
+        {q.name}
+      </span>
+    ) : null;
   const actor = (ref?: TemplateActorRef) =>
-    !ref?.key ? null : ref.type === 'squad' ? squadName.get(ref.key) ?? null : person(byKey.get(ref.key));
+    !ref?.key ? null : ref.type === 'squad' ? squad(squadByKey.get(ref.key)) : person(byKey.get(ref.key));
 
   const render: Record<TemplateKind, () => ReactNode> = {
     employee: () => (

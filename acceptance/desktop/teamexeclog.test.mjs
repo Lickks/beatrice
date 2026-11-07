@@ -1,4 +1,5 @@
-// Team · 执行日志与任务详情右栏（桌面）：D-2065（已结束的运行一行、排队的折叠）、D-2067（右栏里的绝对定位内容不溢出）。
+// Team · 执行日志与任务详情右栏（桌面）：D-2065（已结束的运行一行、排队的折叠）、D-2067（右栏里的绝对定位内容不溢出）、
+// D-2243（「最近」运行行和运行记录弹窗每行开头是员工头像）。
 // 参考 Multica #9659、#9361。团队空间、任务、数字员工经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -140,4 +141,35 @@ test(acc.case('D-2067', '打开 acc- 任务，右栏展开执行日志并让它�
   assert.equal(result.missing, false, '任务详情右栏没找到');
   assert.equal(result.contained, true, '右栏里的绝对定位内容没有以右栏为包含块');
   assert.deepEqual(result.grown, [], '绝对定位内容把外层滚动区撑高了');
+});
+
+test(acc.case('D-2243', '派给 acc- 数字员工的 acc- 任务跑起来后经接口停掉 → 打开任务，执行日志「最近」里这次运行一行开头是员工头像，状态图标在右边；点费用条打开「运行记录」→ 每行开头也是员工头像'), async () => {
+  const space = await createSpace();
+  const emp = await createEmployee(space, { instructions: '收到任务后先在 shell 里执行 sleep 120，然后只回复 OK。' });
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    body: { title: accName('issue'), status: 'in_progress', assignee_type: 'employee', assignee_id: emp.id },
+  });
+  const runsOf = () => api('GET', `/team/v1/issues/${issue.id}/runs`);
+  await until(async () => (await runsOf()).some((r) => r.status === 'running'), '任务没有开始运行');
+  await api('POST', `/team/v1/runs/${(await runsOf()).find((r) => r.status === 'running').id}/cancel`);
+  await until(async () => (await runsOf()).some((r) => r.status === 'cancelled'), '停止后没有已停止的运行');
+
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  const log = page.locator('section[aria-label="执行日志"]');
+  const row = log.locator('[data-run-status="cancelled"]').first();
+  await seen(row, '执行日志「最近」里没有已停止的运行');
+  // 头像可能包在悬浮卡 / 链接里，也可能就是这一行的第一个元素
+  const lead = row.locator(':scope > div > :first-child [data-avatar="employee"], :scope > div > [data-avatar="employee"]:first-child');
+  assert.ok((await lead.count()) > 0, '「最近」运行行开头不是员工头像');
+  assert.ok((await row.locator('[data-run-state] svg').count()) > 0, '「最近」运行行右边没有状态图标');
+
+  await press(log.getByRole('button', { name: /打开运行记录/ }));
+  const dialog = page.getByRole('dialog', { name: '运行记录' });
+  await seen(dialog, '点费用条没有打开运行记录');
+  const rows = dialog.locator('[data-timeline-run]');
+  await seen(rows.first(), '运行记录里没有运行');
+  for (let i = 0; i < (await rows.count()); i += 1) {
+    assert.ok((await rows.nth(i).locator('[data-avatar="employee"]').count()) > 0, `运行记录第 ${i + 1} 行没有员工头像`);
+  }
+  await page.keyboard.press('Escape');
 });

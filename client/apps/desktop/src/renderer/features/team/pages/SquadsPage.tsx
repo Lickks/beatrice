@@ -289,7 +289,14 @@ function SquadsList({ spaceId }: { spaceId: string }) {
                               <MemberStack squad={s} label={t('table.memberCount', { count: s.member_count })} />
                             </td>
                           )}
-                          {show('creator') && <td className="whitespace-nowrap px-3">{s.creator_name}</td>}
+                          {show('creator') && (
+                            <td className="whitespace-nowrap px-3">
+                              <span className="flex max-w-44 items-center gap-1.5">
+                                <ActorAvatar name={s.creator_name} type="member" id={s.creator_id} hoverCard size="sm" />
+                                <span className="truncate">{s.creator_name}</span>
+                              </span>
+                            </td>
+                          )}
                           {show('created') && (
                             <td className="whitespace-nowrap px-3 text-[var(--text-secondary)]">
                               {formatDate(s.created_at, i18n.language)}

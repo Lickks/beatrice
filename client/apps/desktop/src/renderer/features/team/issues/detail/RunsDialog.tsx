@@ -17,6 +17,7 @@ import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../../api';
+import { ActorAvatar } from '../../avatar/ActorAvatar';
 import { TeamTip } from '../../components/TeamTip';
 import { fmtCost, fmtTokens, viewerTz, type IssueUsage } from '../../usage/model';
 import { isActiveRun, type TeamRun } from '../types';
@@ -246,7 +247,7 @@ export function RunsDialog({
                 <ul>
                   {g.rows.map((r) => (
                     <li key={r.run.id} className="group flex items-center gap-2 py-1 text-xs" data-timeline-run={r.run.id}>
-                      <StatusIcon r={r} />
+                      <ActorAvatar name={r.run.employee_name} type="employee" id={r.run.employee_id} working={r.run.status === 'running'} hoverCard />
                       <span className="min-w-0 flex-1 truncate">
                         <span className="font-medium">{r.run.employee_name}</span>
                         <span className="text-[var(--text-secondary)]">
@@ -261,6 +262,7 @@ export function RunsDialog({
                           {r.run.model && ` · ${shortModel(r.run.model)}`}
                         </span>
                       </span>
+                      <StatusIcon r={r} />
                       <span className="w-14 shrink-0 text-right tabular-nums">{r.priced ? fmtTokens(r.tokens) : '—'}</span>
                       <TeamTip text={t('transcript')}>
                         <button
