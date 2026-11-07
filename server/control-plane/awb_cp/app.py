@@ -1701,6 +1701,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_ldap_settings_test": lambda p: service.test_ldap_settings(p),
         "admin_ldap_directory": lambda p: service.ldap_directory(),
         "admin_operator_ldap_bind": lambda p: service.bind_ldap_users(p.get("bindings")),
+        "admin_ldap_provision": lambda p: service.provision_ldap_users(p, _push_user_projection),
         "admin_platform_settings_get": lambda p: _platform_settings_get(),
         "admin_platform_settings_set": _platform_settings_set,
         "admin_global_model_catalog_refresh": _global_model_catalog_refresh,

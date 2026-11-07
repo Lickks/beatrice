@@ -181,6 +181,34 @@ class LdapLoginTests(unittest.TestCase):
         self.assertEqual(created["operator"]["ldap_username"], "lisi")
         self.assertEqual(self.login("lisi", "ls-pw")["user"]["username"], "lisi")
 
+    def test_batch_open_reports_each_item(self) -> None:
+        self.enable()
+        pushed: list[str] = []
+        result = self.service.provision_ldap_users(
+            {"node_id": self.node_id, "items": [
+                {"ldap_username": "LiSi", "username": "lisi"},
+                {"ldap_username": "nobody", "username": "nobody"},
+                {"ldap_username": "gone", "username": "marcus"},  # 账号名已被占用
+            ]},
+            lambda node_id, user: pushed.append(user["username"]) or {"ok": True},
+        )
+        by = {r["ldap_username"]: r for r in result["results"]}
+        self.assertEqual(result["created"], 1)
+        self.assertTrue(by["lisi"]["ok"])
+        self.assertEqual(by["lisi"]["operator"]["display_name"], "lisi 显示名")  # 显示名取自目录
+        self.assertEqual(by["lisi"]["operator"]["home_node_id"], self.node_id)
+        self.assertIn("not found", by["nobody"]["error"])
+        self.assertFalse(by["gone"]["ok"])
+        self.assertEqual(pushed, ["lisi"])
+        self.assertEqual(self.login("lisi", "ls-pw")["user"]["username"], "lisi")
+        with self.assertRaises(ConflictError):
+            self.service.provision_ldap_users(
+                {"node_id": self.node_id, "items": [{"ldap_username": "a", "username": "a"}, {"ldap_username": "A", "username": "b"}]},
+                lambda *_: {"ok": True},
+            )
+        with self.assertRaises(NotFoundError):
+            self.service.provision_ldap_users({"node_id": "node_missing", "items": [{"ldap_username": "lisi"}]}, lambda *_: {"ok": True})
+
     def test_reset_password_refused_for_bound_account(self) -> None:
         self.enable()
         self.service.bind_ldap_users([{"user_id": self.zs["id"], "ldap_username": "zhangsan"}])

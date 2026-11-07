@@ -499,6 +499,19 @@ export function getLdapDirectory(token: string) {
   return rpc<{ entries: LdapDirectoryEntry[]; unmatched_users: LdapUserBrief[] }>(token, "admin_ldap_directory");
 }
 
+export type LdapProvisionResult = {
+  ldap_username: string;
+  ok: boolean;
+  error?: string;
+  operator?: ControlPlaneOperator;
+  warnings?: string[];
+};
+
+/** 给一批域账号开号，放到同一个节点；逐条成功 / 失败，一条失败不影响其余 */
+export function provisionLdapUsers(token: string, nodeId: string, items: { ldap_username: string; username: string; display_name?: string }[]) {
+  return rpc<{ results: LdapProvisionResult[]; created: number }>(token, "admin_ldap_provision", { node_id: nodeId, items });
+}
+
 /** 批量绑定 / 解绑（ldap_username 为 null 即解绑） */
 export function bindLdapUsers(token: string, bindings: { user_id: string; ldap_username: string | null }[]) {
   return rpc<{ operators: ControlPlaneOperator[] }>(token, "admin_operator_ldap_bind", { bindings });

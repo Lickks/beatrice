@@ -1,6 +1,6 @@
 // 域账号：AD / LDAP 目录里的人和 Beatrice 账号的对照表。
 // 每个域账号一行：已绑定 / 有同名本地账号待确认 / 未开号（管理员点「开号」选节点后才能用）。
-// 下面另列本地有、域里对不上的账号，手动指定它对应哪个域账号。
+// 未开号的可以勾选后批量开号。下面另列本地有、域里对不上的账号，手动指定它对应哪个域账号。
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { bindLdapUsers, getLdapDirectory, listNodes, type ControlPlaneNode, type LdapDirectoryEntry, type LdapUserBrief } from "../api";
@@ -8,6 +8,8 @@ import { useAuth } from "../auth";
 import { EmptyState, ErrorBar, PageBody, PageHeader, Section, Segmented, StatusDot, Toolbar, toast } from "../components/ui";
 import { IconRefresh, IconSearch } from "../icons";
 import { message, operatorPath } from "./operatorShared";
+import "../styles/accounts.css";
+import BatchProvisionModal from "./operators/BatchProvisionModal";
 import CreateOperatorModal from "./operators/CreateOperatorModal";
 
 type Filter = "all" | "suggested" | "unprovisioned" | "bound";
@@ -27,6 +29,8 @@ export default function LdapDirectoryPage() {
   const [query, setQuery] = useState("");
   const [opening, setOpening] = useState<LdapDirectoryEntry | null>(null);
   const [manual, setManual] = useState<Record<string, string>>({});
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [batch, setBatch] = useState(false);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -36,6 +40,9 @@ export default function LdapDirectoryPage() {
       setEntries(dir.entries);
       setUnmatched(dir.unmatched_users);
       setNodes(nodeRows);
+      // 刷新后只留还能开号的勾选
+      const openable = new Set(dir.entries.filter(canOpen).map((e) => e.ldap_username));
+      setPicked((prev) => new Set([...prev].filter((n) => openable.has(n))));
       setError("");
     } catch (e) {
       setError(message(e));
@@ -67,6 +74,22 @@ export default function LdapDirectoryPage() {
     return entries.filter((e) => matches(e, filter) && (!q || `${e.ldap_username} ${e.display_name} ${e.mail} ${e.user?.username || ""}`.toLowerCase().includes(q)));
   }, [entries, filter, query]);
   const freeNames = useMemo(() => entries.filter((e) => !e.user).map((e) => e.ldap_username), [entries]);
+  const shownOpenable = shown.filter(canOpen);
+  const allShownPicked = shownOpenable.length > 0 && shownOpenable.every((e) => picked.has(e.ldap_username));
+  const toggle = (name: string) => setPicked((prev) => {
+    const next = new Set(prev);
+    if (next.has(name)) next.delete(name);
+    else next.add(name);
+    return next;
+  });
+  const toggleAllShown = () => setPicked((prev) => {
+    const next = new Set(prev);
+    for (const e of shownOpenable) {
+      if (allShownPicked) next.delete(e.ldap_username);
+      else next.add(e.ldap_username);
+    }
+    return next;
+  });
 
   return (
     <>
@@ -77,6 +100,9 @@ export default function LdapDirectoryPage() {
         actions={
           <>
             <button type="button" className="secondary" disabled={busy} onClick={() => void load()}><IconRefresh />刷新</button>
+            <button type="button" className="secondary" disabled={busy || picked.size === 0} onClick={() => setBatch(true)}>
+              批量开号{picked.size > 0 && `（${picked.size}）`}
+            </button>
             <button
               type="button"
               disabled={busy || suggested.length === 0}
@@ -122,6 +148,9 @@ export default function LdapDirectoryPage() {
                   <table>
                     <thead>
                       <tr>
+                        <th className="ck-col" onClick={toggleAllShown} title="勾选当前列表里所有未开号的">
+                          {shownOpenable.length > 0 && <span className={`ck any${allShownPicked ? " on" : ""}`} role="checkbox" aria-checked={allShownPicked} aria-label="全选未开号" />}
+                        </th>
                         <th>域账号</th>
                         <th>姓名</th>
                         <th>邮箱</th>
@@ -131,7 +160,12 @@ export default function LdapDirectoryPage() {
                     </thead>
                     <tbody>
                       {shown.map((e) => (
-                        <tr key={e.ldap_username}>
+                        <tr key={e.ldap_username} className={picked.has(e.ldap_username) ? "picked" : undefined}>
+                          <td className="ck-col" onClick={() => canOpen(e) && toggle(e.ldap_username)}>
+                            {canOpen(e) && (
+                              <span className={`ck${picked.has(e.ldap_username) ? " on" : ""}${picked.size ? " any" : ""}`} role="checkbox" aria-checked={picked.has(e.ldap_username)} aria-label={`选择 ${e.ldap_username}`} />
+                            )}
+                          </td>
                           <td className="mono">
                             {e.ldap_username}
                             {e.disabled && <> <StatusDot tone="off">域里已停用</StatusDot></>}
@@ -209,6 +243,18 @@ export default function LdapDirectoryPage() {
         )}
       </PageBody>
 
+      {batch && token && (
+        <BatchProvisionModal
+          token={token}
+          nodes={nodes}
+          entries={entries.filter((e) => picked.has(e.ldap_username))}
+          onClose={() => setBatch(false)}
+          onDone={() => {
+            setBatch(false);
+            void load();
+          }}
+        />
+      )}
       {opening && token && (
         <CreateOperatorModal
           token={token}
@@ -225,6 +271,11 @@ export default function LdapDirectoryPage() {
       )}
     </>
   );
+}
+
+/** 能开号：没绑也没有同名账号，且域里没停用 */
+function canOpen(e: LdapDirectoryEntry): boolean {
+  return !e.user && !e.suggested_user && !e.disabled;
 }
 
 function matches(e: LdapDirectoryEntry, f: Filter): boolean {

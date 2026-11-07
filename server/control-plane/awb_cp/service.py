@@ -15,6 +15,7 @@ from awb_cp import ldap_auth
 from awb_cp.control_store import (
     AuthenticationError,
     ConflictError,
+    ControlStoreError,
     ControlStore,
     NotFoundError,
     SessionRevokedError,
@@ -458,14 +459,12 @@ class ControlPlaneService:
         node_id: str | None = None,
         active: bool = True,
         ldap_username: str | None = None,
+        verify_ldap: bool = True,
     ) -> dict[str, Any]:
         initial_password = password or new_opaque_token("")[:16]
         if ldap_username:
             ldap_username = ldap_username.strip().lower()
-            cfg = self.ldap_config()
-            if not cfg["enabled"]:
-                raise ControlPlaneError("LDAP is not enabled")
-            if self._ldap_call(ldap_auth.find, cfg, ldap_username) is None:
+            if verify_ldap and ldap_username not in self._ldap_entries([ldap_username]):
                 raise NotFoundError(f"domain account not found: {ldap_username}")
         user = self.store.create_user(
             username=self._required(username, "username"),
@@ -662,6 +661,57 @@ class ControlPlaneService:
             ],
         }
 
+    def _ldap_entries(self, names: list[str]) -> dict[str, dict[str, Any]]:
+        """域里查得到的那些（域账号名 → 条目）。多个时取一次整份目录，不逐个连。"""
+        cfg = self.ldap_config()
+        if not cfg["enabled"]:
+            raise ControlPlaneError("LDAP is not enabled")
+        if len(names) == 1:
+            entry = self._ldap_call(ldap_auth.find, cfg, names[0])
+            return {names[0]: entry} if entry else {}
+        wanted = set(names)
+        return {e["ldap_username"]: e for e in self._ldap_call(ldap_auth.directory, cfg) if e["ldap_username"] in wanted}
+
+    def provision_ldap_users(
+        self, params: dict[str, Any], push_projection: Callable[[str, dict[str, Any]], Any]
+    ) -> dict[str, Any]:
+        """给一批域账号开号，都放到同一个节点。逐个建，一个失败不影响其余，结果逐条回报。"""
+        node_id = self._required(str(params.get("node_id") or ""), "node_id")
+        if self.store.get_node(node_id) is None:
+            raise NotFoundError(f"node not found: {node_id}")
+        items = params.get("items")
+        if not isinstance(items, list) or not items:
+            raise ControlPlaneError("items is required")
+        names = [str(item.get("ldap_username") or "").strip().lower() for item in items]
+        if not all(names):
+            raise ControlPlaneError("every item needs ldap_username")
+        if len(names) != len(set(names)):
+            raise ConflictError("duplicate domain account in items")
+        found = self._ldap_entries(names)
+        results = []
+        for item, name in zip(items, names):
+            row: dict[str, Any] = {"ldap_username": name}
+            entry = found.get(name)
+            if entry is None:
+                results.append({**row, "ok": False, "error": f"domain account not found: {name}"})
+                continue
+            try:
+                created = self.create_operator(
+                    {
+                        "username": str(item.get("username") or "").strip(),
+                        "display_name": item.get("display_name") or entry["display_name"],
+                        "node_id": node_id,
+                        "ldap_username": name,
+                    },
+                    push_projection,
+                    verify_ldap=False,
+                )
+            except (ControlPlaneError, ControlStoreError) as exc:
+                results.append({**row, "ok": False, "error": str(exc)})
+                continue
+            results.append({**row, "ok": True, "operator": created["operator"], "warnings": created["warnings"]})
+        return {"results": results, "created": sum(1 for r in results if r["ok"])}
+
     @staticmethod
     def _brief(user: dict[str, Any] | None) -> dict[str, Any] | None:
         if user is None:
@@ -672,7 +722,6 @@ class ControlPlaneService:
         """批量绑定 / 解绑。绑定前到域里确认这个人真的在。"""
         if not isinstance(bindings, list) or not bindings:
             raise ControlPlaneError("bindings is required")
-        cfg = self.ldap_config()
         plan: dict[str, str | None] = {}
         for item in bindings:
             user_id = self._required(str(item.get("user_id") or ""), "user_id")
@@ -682,15 +731,15 @@ class ControlPlaneService:
                 raise NotFoundError(f"user not found: {user_id}")
             if user.get("kind") != "human":
                 raise ControlPlaneError("digital employees cannot bind a domain account")
-            if name:
-                if not cfg["enabled"]:
-                    raise ControlPlaneError("LDAP is not enabled")
-                if self._ldap_call(ldap_auth.find, cfg, name) is None:
-                    raise NotFoundError(f"domain account not found: {name}")
             plan[user_id] = name
         names = [n for n in plan.values() if n]
         if len(names) != len(set(names)):
             raise ConflictError("one domain account can only bind one user")
+        if names:
+            found = self._ldap_entries(names)
+            missing = [n for n in names if n not in found]
+            if missing:
+                raise NotFoundError(f"domain account not found: {missing[0]}")
         self.store.set_user_ldap_usernames(plan)
         return {"operators": [self.operator_view(user_id) for user_id in plan]}
 
@@ -1222,7 +1271,11 @@ class ControlPlaneService:
         }
 
     def create_operator(
-        self, params: dict[str, Any], push_projection: Callable[[str, dict[str, Any]], Any]
+        self,
+        params: dict[str, Any],
+        push_projection: Callable[[str, dict[str, Any]], Any],
+        *,
+        verify_ldap: bool = True,
     ) -> dict[str, Any]:
         node_id = str(params.get("home_node_id") or params.get("node_id") or "")
         if not node_id:
@@ -1233,6 +1286,7 @@ class ControlPlaneService:
             node_id=node_id,
             active=bool(params.get("active", True)),
             ldap_username=params.get("ldap_username"),
+            verify_ldap=verify_ldap,
         )
         projection = push_projection(node_id, result["user"])
         warnings = list(result.get("warnings") or [])

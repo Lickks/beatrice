@@ -119,3 +119,29 @@ def test_unreachable_ad_is_not_reported_as_wrong_password(cp: Cp, ldap_on, tmp_a
     finally:
         cp.must("admin_ldap_settings_set", LDAP)
         _bind(cp, acct.user_id, None)
+
+
+@pytest.mark.case("A-10")
+def test_batch_open_reports_each_domain_account(cp: Cp, ldap_on) -> None:
+    username = acc_name("ldap").replace("-", "_")
+    ghost = acc_name("nobody").replace("-", "_")
+    dup = cp.admin("admin_ldap_provision", {"node_id": "node_a", "items": [
+        {"ldap_username": AD_USER, "username": username}, {"ldap_username": AD_USER.upper(), "username": ghost},
+    ]})
+    assert dup.status == 409, dup.body
+    assert _entry(cp, AD_USER)["user"] is None
+    try:
+        result = cp.must("admin_ldap_provision", {"node_id": "node_a", "items": [
+            {"ldap_username": AD_USER, "username": username},
+            {"ldap_username": ghost, "username": ghost},
+        ]}, timeout=120)
+        by = {r["ldap_username"]: r for r in result["results"]}
+        assert result["created"] == 1, result
+        assert by[AD_USER]["ok"] and by[AD_USER]["operator"]["home_node_id"] == "node_a"
+        assert by[AD_USER]["operator"]["display_name"] == _entry(cp, AD_USER)["display_name"]
+        assert not by[ghost]["ok"] and "not found" in by[ghost]["error"]
+        node = cp.login(AD_USER, AD_PASSWORD)
+        assert node.login["user"]["id"] == by[AD_USER]["operator"]["id"]
+        assert node.must("whoami")["kind"] == "operator"
+    finally:
+        delete_operator(cp, username)

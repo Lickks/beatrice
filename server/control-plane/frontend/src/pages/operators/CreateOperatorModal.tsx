@@ -5,7 +5,7 @@ import NodeSelect from "../../components/NodeSelect";
 import { message } from "../operatorShared";
 
 /** 账号名默认取域账号名，去掉 Linux 用户名不认的字符 */
-const suggestUsername = (ldapName: string) => ldapName.toLowerCase().replace(/[^a-z0-9_-]/g, "").replace(/^[^a-z_]+/, "");
+export const suggestUsername = (ldapName: string) => ldapName.toLowerCase().replace(/[^a-z0-9_-]/g, "").replace(/^[^a-z_]+/, "");
 
 /** 新建账号。成功后把一次性初始密码交给父组件弹出；服务端没返回密码时也要回调，让父组件提示去重置。
  *  传 ldap 时是给域账号开号：账号绑定该域账号，用域密码登录，不交付初始密码。 */
