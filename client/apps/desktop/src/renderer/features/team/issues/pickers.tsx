@@ -15,7 +15,7 @@ import {
   Tag,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -383,11 +383,12 @@ export function PropertyButton({
 
 export function useStatusLabel(): (status: TeamStatus | undefined, key?: string) => string {
   const { t } = useTranslation('teamIssues');
-  return (status, key) => {
+  // 稳定引用：表格的分组 useMemo 依赖它
+  return useCallback((status: TeamStatus | undefined, key?: string) => {
     const k = status?.key ?? key ?? '';
     if (status && !status.is_system) return status.name;
     return t(`statusName.${k}`, { defaultValue: status?.name ?? k });
-  };
+  }, [t]);
 }
 
 // ---------------------------------------------------------------------------

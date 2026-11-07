@@ -50,7 +50,9 @@ export function buildLanes(issues: TeamIssue[], by: SwimlaneGrouping, order: str
   const lanes = new Map<string, TeamIssue[]>();
   for (const issue of issues) {
     const key = laneKey(issue, by);
-    lanes.set(key, [...(lanes.get(key) ?? []), issue]);
+    const list = lanes.get(key);
+    if (list) list.push(issue);
+    else lanes.set(key, [issue]);
   }
   const out = [...lanes.entries()]
     .filter(([k]) => k !== 'none')

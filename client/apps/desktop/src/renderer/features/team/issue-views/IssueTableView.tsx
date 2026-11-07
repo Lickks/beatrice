@@ -7,7 +7,7 @@
  */
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Pencil, Plus } from 'lucide-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -139,7 +139,11 @@ export function hierarchyRows(issues: TeamIssue[], collapsed: ReadonlySet<string
   const ids = new Set(issues.map((i) => i.id));
   const kids = new Map<string, TeamIssue[]>();
   for (const i of issues)
-    if (i.parent_id && ids.has(i.parent_id)) kids.set(i.parent_id, [...(kids.get(i.parent_id) ?? []), i]);
+    if (i.parent_id && ids.has(i.parent_id)) {
+      const list = kids.get(i.parent_id);
+      if (list) list.push(i);
+      else kids.set(i.parent_id, [i]);
+    }
   const out: TableRow[] = [];
   const seen = new Set<string>();
   const walk = (issue: TeamIssue, depth: number) => {
@@ -367,35 +371,44 @@ export function IssueTableView({
     !(groupProp && (groupProp.type === 'select' || groupProp.type === 'checkbox'))
       ? 'none'
       : config.table_grouping;
-  const groups: (TableGroup | null)[] =
-    grouping === 'none'
-      ? [null]
-      : tableGroups(issues, grouping, {
-          statuses: groupStatuses(catalog.statuses).flatMap((g) => g.statuses),
-          statusLabel: (k) => statusLabel(catalog.status(k), k),
-          actorName: catalog.actorName,
-          projectTitle: (id) => catalog.projects.find((p) => p.id === id)?.title,
-          property: groupProp,
-          labels: {
-            noAssignee: ti('assignee.none'),
-            noProject: ti('project.none'),
-            noValue: t('filter.noValue'),
-          },
-        });
-  const rowsOf = (list: TeamIssue[]): TableRow[] =>
-    config.table_hierarchy
-      ? hierarchyRows(list, collapsedParents)
-      : list.map((issue) => ({ issue, depth: 0, hasChildren: false }));
-
-  // Shift+点击勾选用：屏幕上看得到的行的顺序（折叠的组、折叠的子任务不算），锚点是上一次点的那条
-  const visibleIds = groups.flatMap((g) =>
-    g && collapsedGroups.has(g.key) ? [] : rowsOf(g ? g.issues : issues).map((r) => r.issue.id),
+  // 分组和行模型只在任务、分组、折叠变化时重建：拖列宽时每帧都重渲染，不跟着重算
+  const groups = useMemo<(TableGroup | null)[]>(
+    () =>
+      grouping === 'none'
+        ? [null]
+        : tableGroups(issues, grouping, {
+            statuses: groupStatuses(catalog.statuses).flatMap((g) => g.statuses),
+            statusLabel: (k) => statusLabel(catalog.status(k), k),
+            actorName: catalog.actorName,
+            projectTitle: (id) => catalog.projects.find((p) => p.id === id)?.title,
+            property: groupProp,
+            labels: {
+              noAssignee: ti('assignee.none'),
+              noProject: ti('project.none'),
+              noValue: t('filter.noValue'),
+            },
+          }),
+    [issues, grouping, catalog, statusLabel, groupProp, ti, t],
   );
-  // 屏幕上要画的所有行（组标题行 + 任务行）拍平成一列，超过 TABLE_VIRTUALIZE_THRESHOLD 行只画进视野的
-  const entries: TableEntry[] = groups.flatMap((group) => [
-    ...(group ? [{ kind: 'group' as const, group }] : []),
-    ...(group && collapsedGroups.has(group.key) ? [] : rowsOf(group ? group.issues : issues).map((row) => ({ kind: 'row' as const, row }))),
-  ]);
+  // 屏幕上要画的所有行（组标题行 + 任务行）拍平成一列，超过 TABLE_VIRTUALIZE_THRESHOLD 行只画进视野的；
+  // visibleIds 是 Shift+点击勾选用的、屏幕上看得到的行的顺序（折叠的组、折叠的子任务不算），锚点是上一次点的那条
+  const { entries, visibleIds } = useMemo(() => {
+    const entries: TableEntry[] = [];
+    const visibleIds: string[] = [];
+    for (const group of groups) {
+      if (group) entries.push({ kind: 'group', group });
+      if (group && collapsedGroups.has(group.key)) continue;
+      const list = group ? group.issues : issues;
+      const rows = config.table_hierarchy
+        ? hierarchyRows(list, collapsedParents)
+        : list.map((issue) => ({ issue, depth: 0, hasChildren: false }));
+      for (const row of rows) {
+        entries.push({ kind: 'row', row });
+        visibleIds.push(row.issue.id);
+      }
+    }
+    return { entries, visibleIds };
+  }, [groups, issues, config.table_hierarchy, collapsedParents, collapsedGroups]);
   const virtual = entries.length > TABLE_VIRTUALIZE_THRESHOLD;
   const virtualizer = useVirtualizer({
     count: virtual ? entries.length : 0,
