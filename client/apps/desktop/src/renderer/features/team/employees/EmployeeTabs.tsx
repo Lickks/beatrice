@@ -490,6 +490,7 @@ export function SettingsTab({
           <Field
             label={t('settings.manageEmployees')}
             hint={employee.is_space_admin ? t('settings.manageEmployeesHint') : t('settings.manageEmployeesAdminOnly')}
+            toggle
           >
             <Switch
               checked={Boolean(draft.allow_manage_employees)}

@@ -1152,6 +1152,26 @@ test(acc.case('D-1111', '不是空间管理员的人，在自己那名数字员�
   assert.equal(saved.allow_manage_employees, false, '普通成员的自动存改动了开关');
 });
 
+test(acc.case('D-1112', '数字员工「能力 → 工具」的四个开关都贴卡片右边缘'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const emp = await createEmployee(me.token, space.id);
+
+  await openDetail(space, emp);
+  await press(page.getByRole('tab', { name: '能力', exact: true }));
+  await press(page.getByRole('tab', { name: '工具', exact: true }));
+  const card = page.getByRole('region', { name: '工具', exact: true }).locator(':scope > div').last();
+  await card.waitFor();
+  const cardRight = (await card.boundingBox()).x + (await card.boundingBox()).width;
+  for (const name of ['记忆', 'SSH 工具', '文档工具', '允许管理员工']) {
+    const sw = page.getByRole('switch', { name, exact: true });
+    await sw.waitFor();
+    const b = await sw.boundingBox();
+    const gap = cardRight - (b.x + b.width);
+    assert.ok(gap >= 0 && gap < 24, `「${name}」开关没贴卡片右边缘，离右边框 ${Math.round(gap)}px`);
+  }
+});
+
 test(acc.case('D-1300', '打开不存在的数字员工 / 小队详情，页面写「未找到」并给「返回列表」，不弹错误提示'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);

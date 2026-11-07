@@ -79,18 +79,34 @@ export function FormSection({ title, hint, children }: { title: string; hint?: s
   );
 }
 
-/** 卡片里的一行：左边名称 + 说明，右边控件；`stack` 时控件另起一行占满（指令、开场建议这种大块）。 */
+/**
+ * 卡片里的一行：左边名称 + 说明，右边控件；`stack` 时控件另起一行占满（指令、开场建议这种大块），
+ * `toggle` 时控件贴右边缘、上下居中（开关）。
+ */
 export function Field({
   label,
   hint,
   stack,
+  toggle,
   children,
 }: {
   label: string;
   hint?: ReactNode;
   stack?: boolean;
+  toggle?: boolean;
   children: ReactNode;
 }) {
+  if (toggle) {
+    return (
+      <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <span className={SETTINGS_ROW_LABEL_CLASS}>{label}</span>
+          {hint && <span className={SETTINGS_ROW_HINT_CLASS}>{hint}</span>}
+        </div>
+        <div className="shrink-0">{children}</div>
+      </div>
+    );
+  }
   return (
     <div className={cn('flex flex-col gap-2 px-4 py-3.5', !stack && 'sm:grid sm:grid-cols-[minmax(0,200px)_minmax(0,1fr)] sm:items-start sm:gap-4')}>
       <div className="flex min-w-0 flex-col gap-0.5 sm:pt-1.5">
@@ -505,7 +521,7 @@ export function ToolFields({
   const { t } = useTranslation('teamEmployees');
   return (
     <>
-      <Field label={t('form.memory')}>
+      <Field label={t('form.memory')} toggle>
         <Switch
           checked={value.memory_enabled}
           disabled={disabled}
@@ -513,7 +529,7 @@ export function ToolFields({
           aria-label={t('form.memory')}
         />
       </Field>
-      <Field label={t('form.sshTool')}>
+      <Field label={t('form.sshTool')} toggle>
         <Switch
           checked={value.ssh_enabled}
           disabled={disabled}
@@ -521,7 +537,7 @@ export function ToolFields({
           aria-label={t('form.sshTool')}
         />
       </Field>
-      <Field label={t('form.docsTool')}>
+      <Field label={t('form.docsTool')} toggle>
         <Switch
           checked={value.docs_enabled}
           disabled={disabled}
