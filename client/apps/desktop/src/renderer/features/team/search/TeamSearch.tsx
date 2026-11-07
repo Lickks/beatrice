@@ -506,7 +506,7 @@ export function TeamSearch({
       run: go(`members/${encodeURIComponent(m.user_id)}`),
     }));
     const employeeRows = (employeeList ?? [])
-      .filter((e) => !e.archived_at && matchesRow(e.name, [], q))
+      .filter((e) => !e.archived_at && (matchesRow(e.name, [], q) || String(e.number) === q))
       .slice(0, OBJECT_LIMIT)
       .map((e) => employeeItem(e, 'employees'));
     const squadRows = (squadList ?? [])

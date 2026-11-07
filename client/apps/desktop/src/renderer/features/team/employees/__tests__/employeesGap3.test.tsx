@@ -78,7 +78,7 @@ class ResizeObserverStub {
 
 function emp(over: Partial<TeamEmployee>): TeamEmployee {
   return {
-    id: 'e1', space_id: 's1', username: 'emp-a', owner_id: 'u1', owner_name: 'Alice', name: 'Reviewer',
+    id: 'e1', space_id: 's1', number: 1, owner_id: 'u1', owner_name: 'Alice', name: 'Reviewer',
     avatar: '', description: '', instructions: '', starters: [], engine: 'claude', model: 'claude-code-m', effort: 'medium',
     access: 'private', access_members: [], memory_enabled: true, ssh_enabled: true, docs_enabled: true, max_concurrent: 6, system_key: null,
     custom_env_count: 0, mcp_config: {}, mcp_config_redacted: false, skills: [], archived_at: null,

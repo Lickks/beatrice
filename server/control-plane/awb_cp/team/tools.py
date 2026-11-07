@@ -2044,10 +2044,9 @@ def repo_checkout(session: Session, ctx: TeamContext, ident: RunIdentity, args: 
     branch = ""
     if ident.issue_id:
         issue = session.get(tm.TeamIssue, ident.issue_id)
-        me = session.get(cm.User, ident.employee_id)
-        if issue is not None and me is not None:
+        if issue is not None:
             branch = _svc(ctx, "projects", "issue_branch")(
-                me.username, _svc(ctx, "issues", "identifier")(session, issue))
+                session, ident.employee_id, _svc(ctx, "issues", "identifier")(session, issue))
     steps = [f"git clone {url} <dir>", f"cd <dir> && git checkout {ref}" if ref else "",
              f"git checkout -b {branch}" if branch else ""]
     return {

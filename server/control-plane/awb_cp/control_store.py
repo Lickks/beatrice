@@ -350,10 +350,15 @@ class ControlStore:
         workflow_owner_missing = "team_workflows" in tables and "owner_id" not in {
             col["name"] for col in inspect(self.engine).get_columns("team_workflows")
         }
+        employee_number_missing = "team_employees" in tables and "number" not in {
+            col["name"] for col in inspect(self.engine).get_columns("team_employees")
+        }
         self._add_missing_team_columns()
         self._add_missing_team_indexes()
         if workflow_owner_missing:
             self._backfill_workflow_owners()
+        if employee_number_missing:
+            self._backfill_employee_numbers()
         if needs_user_kind_column:
             after = " AFTER lifecycle" if self.engine.dialect.name == "mysql" else ""
             with self._session() as session:
@@ -394,6 +399,20 @@ class ControlStore:
                 " ORDER BY m.created_at, m.user_id LIMIT 1)"
                 " WHERE is_default = 0 AND owner_id IS NULL"
             ))
+
+    def _backfill_employee_numbers(self) -> None:
+        """存量数字员工按建档时间在各自空间里从 1 发工号（删掉的也占号），空间的工号计数器停在最大号。"""
+        with self._session() as session:
+            rows = session.execute(text(
+                "SELECT user_id, space_id FROM team_employees ORDER BY space_id, created_at, user_id")).all()
+            counters: dict[str, int] = {}
+            for user_id, space_id in rows:
+                counters[space_id] = counters.get(space_id, 0) + 1
+                session.execute(text("UPDATE team_employees SET number = :n WHERE user_id = :u"),
+                                {"n": counters[space_id], "u": user_id})
+            for space_id, top in counters.items():
+                session.execute(text("UPDATE team_spaces SET employee_counter = :n WHERE id = :s"),
+                                {"n": top, "s": space_id})
 
     def _add_missing_team_columns(self) -> None:
         """team_* 表在同一个 schema 版本里新增的列补到已建的库上（create_all 只建缺的表、不补列）。

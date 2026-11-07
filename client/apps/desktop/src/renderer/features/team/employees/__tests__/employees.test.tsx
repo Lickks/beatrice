@@ -90,7 +90,7 @@ class ResizeObserverStub {
 
 function emp(over: Partial<TeamEmployee>): TeamEmployee {
   return {
-    id: 'e1', space_id: 's1', username: 'emp-a', owner_id: 'u1', owner_name: 'Alice', name: 'Reviewer',
+    id: 'e1', space_id: 's1', number: 1, owner_id: 'u1', owner_name: 'Alice', name: 'Reviewer',
     avatar: '', description: '', instructions: '', starters: [], engine: 'claude', model: 'claude-code-m', effort: 'medium',
     access: 'private', access_members: [], memory_enabled: true, ssh_enabled: true, docs_enabled: true, max_concurrent: 6, system_key: null,
     custom_env_count: 0, mcp_config: {}, mcp_config_redacted: false, skills: [], archived_at: null,
@@ -1012,13 +1012,18 @@ describe('EmployeeDetailPage · runs and actions', () => {
       '/team/v1/employees/e1/skills': [],
       '/team/v1/employees/e1/local-skills': [],
       '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
-      '/team/v1/employees/e1': emp({ skills: [{ id: 'sk1', name: 'review', description: '', enabled: true }] }),
+      '/team/v1/employees/e1': emp({ number: 7, skills: [{ id: 'sk1', name: 'review', description: '', enabled: true }] }),
       '/team/v1/spaces/s1/runs': [],
       '/team/v1/spaces/s1/members': MEMBERS,
     });
     at('/team/s1/employees/e1');
     const card = await screen.findByRole('region', { name: 'form.skills' });
     expect(within(card).getByText('1')).toBeTruthy();
+    // 属性里是工号，不露出 emp- 登录名
+    const props = screen.getByRole('region', { name: 'detail.properties' });
+    expect(within(props).getByText('detail.number')).toBeTruthy();
+    expect(within(props).getByText('7')).toBeTruthy();
+    expect(within(props).queryByText(/emp-/)).toBeNull();
     fireEvent.click(within(card).getByRole('button', { name: 'review' }));
     expect(screen.getByRole('tab', { name: 'tabs.skills' }).getAttribute('aria-selected')).toBe('true');
   });

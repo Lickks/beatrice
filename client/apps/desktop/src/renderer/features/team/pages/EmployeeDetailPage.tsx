@@ -474,8 +474,8 @@ function Properties({ employee, onOpenSkills }: { employee: TeamEmployee; onOpen
             <PropertyRow label={t('settings.manageEmployees')}>
               {employee.allow_manage_employees ? t('common.on') : t('common.off')}
             </PropertyRow>
-            <PropertyRow label={t('detail.account')}>
-              <span className="min-w-0 break-all font-mono">{employee.username}</span>
+            <PropertyRow label={t('detail.number')}>
+              <span className="tabular-nums">{employee.number}</span>
             </PropertyRow>
             <PropertyRow label={t('detail.created')}>{new Date(employee.created_at).toLocaleDateString()}</PropertyRow>
           </PropertyGrid>

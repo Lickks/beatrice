@@ -18,6 +18,8 @@
 --     team_workflows 新增 owner_id                   工作流的 owner（建它的成员）；存量命名工作流回填为所在空间最早的 owner / admin，Default 为空
 --     新表 team_issue_unread                          任务对成员未读（数字员工跑完的任务，侧栏圆点用）；存量为空，不会有任务亮起来
 --     team_employees 新增 ssh_enabled / docs_enabled  数字员工的「SSH 工具」「文档工具」开关（员工设置里改）；存量员工为开
+--     team_employees 新增 number、team_spaces 新增 employee_counter  数字员工工号（空间内顺序发、不回收，Git 分支名用它）；
+--       存量员工按建档时间在各自空间里从 1 补号
 --     team_issues 新增 archived_at                    任务归档时间（已结束的任务能归档，默认列表和搜索不显示）；存量为空（未归档）
 --     team_pull_requests 新增 conflicted / conflict_sha / conflict_checked_at  MR 合并冲突结论（唤醒条件「有合并冲突」用）；存量为未冲突、无结论，下一轮扫描补上
 --     team_runs 新增索引 (space_id, completed_at) / (space_id, created_at)、team_attachments 新增索引 (chat_message_id)
@@ -60,6 +62,7 @@
 --   SELECT COUNT(*) FROM information_schema.COLUMNS
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_employees'
 --      AND COLUMN_NAME IN ('ssh_enabled', 'docs_enabled');                    -- 应为 2
+--   SELECT COUNT(*) FROM team_employees WHERE number = 0;                    -- 应为 0
 --   SELECT COUNT(*) FROM information_schema.COLUMNS
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_issues' AND COLUMN_NAME = 'archived_at'; -- 应为 1
 --   SELECT COUNT(*) FROM information_schema.COLUMNS
@@ -232,6 +235,34 @@ UPDATE team_workflows SET owner_id = (
     WHERE m.space_id = team_workflows.space_id AND m.role IN ('owner', 'admin')
     ORDER BY m.created_at, m.user_id LIMIT 1)
 WHERE is_default = 0 AND owner_id IS NULL;
+
+-- 数字员工工号（ADR-0034）：存量员工按建档时间在各自空间里从 1 发号（删掉的也占号），计数器停在最大号。
+-- 只给还是 0 的行发号、只动还是 0 的计数器，可重入。
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_spaces' AND COLUMN_NAME = 'employee_counter') = 0,
+    'ALTER TABLE team_spaces ADD COLUMN employee_counter INTEGER NOT NULL DEFAULT 0 AFTER issue_counter',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_employees' AND COLUMN_NAME = 'number') = 0,
+    'ALTER TABLE team_employees ADD COLUMN number INTEGER NOT NULL DEFAULT 0 AFTER owner_id',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+UPDATE team_employees e
+JOIN (SELECT user_id, ROW_NUMBER() OVER (PARTITION BY space_id ORDER BY created_at, user_id) AS n
+      FROM team_employees) r ON r.user_id = e.user_id
+SET e.number = r.n
+WHERE e.number = 0;
+
+UPDATE team_spaces s SET employee_counter = (
+    SELECT COALESCE(MAX(e.number), 0) FROM team_employees e WHERE e.space_id = s.id)
+WHERE employee_counter = 0;
 
 ALTER TABLE team_employee_revisions MODIFY COLUMN action VARCHAR(32) NOT NULL;
 

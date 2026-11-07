@@ -23,6 +23,7 @@ from fastapi import APIRouter, Body, Depends
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
+from awb_cp import models as cm
 from awb_cp.team import models as tm
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
@@ -175,9 +176,22 @@ def _branch_segment(value: str, fallback: str) -> str:
     return s or fallback
 
 
-def issue_branch(employee_username: str, identifier: str) -> str:
-    """``agent/<数字员工>/<任务编号>``，如 ``agent/emp-alice/eng-12``。"""
-    return f"agent/{_branch_segment(employee_username, 'agent')}/{_branch_segment(identifier, 'task')}"
+def issue_branch(session: Session, employee_id: str, identifier: str) -> str:
+    """``agent/e<工号>/<任务编号>``，如 ``agent/e7/eng-12``。
+
+    工号上线前已按登录名起过分支（``agent/emp-alice/eng-12``）的同一员工同一任务，接着用那条，
+    不把一条线拆成两截。
+    """
+    tail = _branch_segment(identifier, "task")
+    employee = session.get(tm.TeamEmployee, employee_id)
+    branch = f"agent/e{employee.number if employee else 0}/{tail}"
+    user = session.get(cm.User, employee_id)
+    if user is not None:
+        legacy = f"agent/{_branch_segment(user.username, 'agent')}/{tail}"
+        if session.scalar(select(tm.TeamRun.id).where(tm.TeamRun.employee_id == employee_id,
+                                                      tm.TeamRun.branch_name == legacy).limit(1)):
+            return legacy
+    return branch
 
 
 # ---------------------------------------------------------------------------

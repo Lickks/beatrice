@@ -189,7 +189,7 @@ describe('TeamSearch', () => {
     api.get.mockImplementation(async (url: string) => {
       if (url.includes('/search?')) return RESULT;
       if (url.endsWith('/members')) return [{ user_id: 'u1', display_name: 'Login Lee', username: 'lee', role: 'member', kind: 'human' }];
-      if (url.endsWith('/employees?include_archived=true')) return [{ id: 'e1', name: 'Login bot', avatar: '', archived_at: null }];
+      if (url.endsWith('/employees?include_archived=true')) return [{ id: 'e1', name: 'Login bot', number: 7, avatar: '', archived_at: null }];
       if (url.endsWith('/squads')) return [{ id: 'q1', name: 'Login squad' }];
       return [];
     });
@@ -205,6 +205,11 @@ describe('TeamSearch', () => {
     await screen.findByRole('option', { name: /Login Lee/ });
     expect(options()).toEqual(['LLogin Lee', 'Login bot', 'Login squad']); // 成员行前的 L 是头像首字
     expect(['search.groups.members', 'search.groups.employees', 'search.groups.squads'].every((g) => screen.getByText(g))).toBe(true);
+
+    // 数字员工也能按工号找到
+    fireEvent.change(input, { target: { value: '@7' } });
+    await screen.findByRole('option', { name: /Login bot/ });
+    expect(options()).toEqual(['Login bot']);
 
     fireEvent.change(input, { target: { value: '#login' } });
     await screen.findByRole('option', { name: /the login page/ });

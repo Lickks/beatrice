@@ -26,7 +26,8 @@ export interface EmployeeSkill {
 export interface TeamEmployee {
   id: string;
   space_id: string;
-  username: string;
+  /** 工号：空间内顺序发、改名不变 */
+  number: number;
   owner_id: string;
   owner_name: string;
   name: string;

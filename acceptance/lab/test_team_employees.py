@@ -1,4 +1,4 @@
-"""Team · 数字员工：W-05 ~ W-09、W-161（删除后节点上的 Linux 用户和个人目录清掉）、W-300（没有自定义参数）、
+"""Team · 数字员工：W-05 ~ W-09、W-161（删除后节点上的 Linux 用户和个人目录清掉）、W-300（没有自定义参数）、W-1113（工号）、
 W-304（停止某员工的全部运行）、W-305（按现任负责人重跑）、W-800（运行列表每行直接带任务编号和标题）、W-640 / W-641（AI 多轮起草、未建完草稿的续接与私有）、W-978（移出成员时他的员工归档）。只经控制面 /team/v1、管理端 RPC；节点上的结果 docker exec 进节点容器独立核对。
 
 W-05、W-08、W-161 要 docker exec，只在测试机上跑。
@@ -516,3 +516,16 @@ def test_removed_members_employees_are_archived_then_restored_and_transferred(cp
         must(team("POST", f"/employees/{emp['id']}/restore", me), "恢复")
         moved = must(team("POST", f"/employees/{emp['id']}/transfer", me, {"owner_id": my_id}), "转交")
         assert (moved["owner_id"], moved["archived_at"]) == (my_id, None)
+
+
+@pytest.mark.case("W-1113")
+def test_employee_number_is_sequential_and_survives_rename(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, made):
+        a, b = new_employee(me, sid, made), new_employee(me, sid, made)
+        assert a["number"] >= 1 and b["number"] == a["number"] + 1, (a["number"], b["number"])
+        renamed = must(team("PATCH", f"/employees/{a['id']}", me, {"name": acc_name("工号员工")}), "改名")
+        assert renamed["number"] == a["number"], "改名后工号变了"
+        assert must(view(me, a), "读详情")["number"] == a["number"]
+        must(team("DELETE", f"/employees/{b['id']}", me), "删员工")
+        c = new_employee(me, sid, made)
+        assert c["number"] == b["number"] + 1, f"删掉的工号被回收了: {c['number']}"

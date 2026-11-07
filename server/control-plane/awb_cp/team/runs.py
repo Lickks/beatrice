@@ -985,8 +985,6 @@ class RunService:
 
     def _workspace_spec(self, session: Session, run: tm.TeamRun) -> dict[str, Any]:
         """决定工位：挂项目的走项目资源（第 3 项规则），否则一任务 / 一对话一个工作区。"""
-        user = session.get(cm.User, run.employee_id)
-        username = user.username if user else run.employee_id
         project_id = None
         identifier = None
         if run.issue_id:
@@ -1022,7 +1020,7 @@ class RunService:
                 if exe["type"] == "git":
                     spec.update(git_url=ref.get("git_url"), ref=ref.get("ref") or "")
                     tail = identifier or (f"chat-{run.chat_id[-8:]}" if run.chat_id else run.id[-8:])
-                    spec["branch"] = projects.issue_branch(username, tail)
+                    spec["branch"] = projects.issue_branch(session, run.employee_id, tail)
                 elif primary.kind == "awb":
                     spec["source"] = ref.get("source")
                     spec["blob_id"] = ref.get("blob_id")

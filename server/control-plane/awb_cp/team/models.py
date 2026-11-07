@@ -66,6 +66,8 @@ class TeamSpace(ControlBase):
     icon: Mapped[str] = mapped_column(AvatarText(length=256), nullable=False, default="")
     issue_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
     issue_counter: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    #: 已发出的最大工号（员工删掉后号不回收）
+    employee_counter: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     #: system_wakeup_child_done(bool) / system_wakeup_child_done_instruction /
     #: pr_merge_status("done"|状态 key|"none") / vcs_auto_link(bool) / vcs_pr_sidebar(bool) / vcs_co_author(bool) / notification 默认等
     #: / auto_archive_days(1-365，结束满这么多天的任务自动归档；没有 = 关)
@@ -103,6 +105,8 @@ class TeamEmployee(ControlBase):
     user_id: Mapped[str] = _id(primary=True)
     space_id: Mapped[str] = _id()
     owner_id: Mapped[str] = _id()
+    #: 工号：空间内从 1 顺序发、不回收，改名不变；Git 分支名用它（ADR-0034）
+    number: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     avatar: Mapped[str] = mapped_column(AvatarText(), nullable=False, default="")
     #: 只展示，不进提示词

@@ -191,11 +191,21 @@ def test_resource_execution_rules_and_service() -> None:
         assert resource_execution(git, employee_id="u")["workspace"] == g["workspace"]
 
 
-def test_issue_branch_is_a_safe_git_ref() -> None:
-    assert issue_branch("emp-alice", "ENG-12") == "agent/emp-alice/eng-12"
-    assert issue_branch("Eve Zhang!", "chat-ab12") == "agent/eve-zhang/chat-ab12"
-    assert issue_branch("数字员工", "") == "agent/agent/task"
-    assert len(issue_branch("x" * 80, "y" * 80)) == len("agent/") + 30 + 1 + 30
+def test_issue_branch_uses_employee_number_and_keeps_legacy_branch() -> None:
+    x = setup()
+    with x.h.ctx.session() as s:
+        s.get(tm.TeamEmployee, x.emp).number = 7
+    with x.h.ctx.session() as s:
+        assert issue_branch(s, x.emp, "ENG-12") == "agent/e7/eng-12"
+        assert issue_branch(s, x.emp, "") == "agent/e7/task"
+        assert len(issue_branch(s, x.emp, "y" * 80)) == len("agent/e7/") + 30
+        # 工号上线前已按登录名推过分支的任务接着用老分支，别的任务不受影响
+        s.add(tm.TeamRun(id="run_old", space_id="tsp", employee_id=x.emp, kind="issue", status="completed",
+                         branch_name="agent/emp-a/eng-12", context_json={}, issue_snapshot_json={},
+                         engine="codex", model="m", created_at=iso()))
+        s.flush()
+        assert issue_branch(s, x.emp, "ENG-12") == "agent/emp-a/eng-12"
+        assert issue_branch(s, x.emp, "ENG-13") == "agent/e7/eng-13"
 
 
 def test_service_functions_for_tools_use_employee_owner_role() -> None:

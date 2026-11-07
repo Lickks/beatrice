@@ -7,6 +7,7 @@ from typing import Any
 
 from awb_cp import models as cm
 from awb_cp.team import employees
+from sqlalchemy import select
 from awb_cp.team import models as tm
 from team_harness import TeamHarness
 
@@ -732,3 +733,29 @@ def test_draft_turn_appends_to_latest_history() -> None:
     got = h.client.post(url, json={"message": "第二轮", "engine": "claude", "model": "m1", "session_id": "tds_1"},
                         headers=alice["headers"]).json()["result"]
     assert [m["text"] for m in got["messages"]] == ["第一轮", "并发的一轮", "第二轮", "好"]
+
+
+def test_employee_number_is_sequential_per_space_and_never_reused() -> None:
+    """工号：空间内顺序发、改名不变、删掉后不回收；存量员工按建档时间补号。"""
+    h = TeamHarness()
+    alice = h.add_user("alice")
+    sid, other = _space(h, alice), _space(h, alice, slug="other")
+    a = _emp(h, alice, sid, name="代码审查员")
+    b = _emp(h, alice, sid, name="B")
+    c = _emp(h, alice, other, name="C")
+    assert b["number"] == a["number"] + 1 and c["number"] >= 1
+    r = h.client.patch(f"/team/v1/employees/{a['id']}", json={"name": "改名了"}, headers=alice["headers"])
+    assert r.status_code == 200 and r.json()["result"]["number"] == a["number"]
+    assert h.client.delete(f"/team/v1/employees/{b['id']}", headers=alice["headers"]).status_code == 200
+    assert _emp(h, alice, sid, name="D")["number"] == b["number"] + 1
+
+    with h.ctx.session() as s:
+        for row in s.scalars(select(tm.TeamEmployee)):
+            row.number = 0
+        s.get(tm.TeamSpace, sid).employee_counter = 0
+    h.store._backfill_employee_numbers()
+    with h.ctx.session() as s:
+        rows = s.scalars(select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == sid)
+                         .order_by(tm.TeamEmployee.created_at, tm.TeamEmployee.user_id)).all()
+        assert [r.number for r in rows] == list(range(1, len(rows) + 1))
+        assert s.get(tm.TeamSpace, sid).employee_counter == len(rows)

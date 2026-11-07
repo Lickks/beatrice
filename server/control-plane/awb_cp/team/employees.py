@@ -41,7 +41,7 @@ from datetime import timedelta
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Query
-from sqlalchemy import event, select
+from sqlalchemy import event, select, update
 from sqlalchemy.orm import Session
 
 from awb_common.avatar import AvatarInvalid, AvatarTooLarge, check_avatar_value
@@ -276,6 +276,7 @@ def employee_view(
         "id": row.user_id,
         "space_id": row.space_id,
         "username": user.username if user else "",
+        "number": int(row.number),
         "owner_id": row.owner_id,
         "owner_name": display_name(session, row.owner_id),
         "name": row.name,
@@ -649,8 +650,11 @@ def _create(
     _check_name_free(session, space_id, fields["name"])
     user = _new_ai_user(session, name=fields["name"], node_id=_home_node(session, owner_id))
     now = iso()
-    row = tm.TeamEmployee(user_id=user.id, space_id=space_id, owner_id=owner_id, created_at=now, updated_at=now,
-                          **fields)
+    session.execute(update(tm.TeamSpace).where(tm.TeamSpace.id == space_id)
+                    .values(employee_counter=tm.TeamSpace.employee_counter + 1))
+    number = int(session.scalar(select(tm.TeamSpace.employee_counter).where(tm.TeamSpace.id == space_id)))
+    row = tm.TeamEmployee(user_id=user.id, space_id=space_id, owner_id=owner_id, number=number, created_at=now,
+                          updated_at=now, **fields)
     session.add(row)
     for skill_id in skill_ids:
         session.add(tm.TeamEmployeeSkill(employee_id=user.id, skill_id=skill_id, enabled=True, created_at=now))
