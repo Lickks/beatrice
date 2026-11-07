@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "8e03edef-1f72-409a-b287-c0532ec96d4b",
+  "id": "4c3c7d40-9953-46f2-ae80-75cc6228f81d",
   "prevId": "3a89087e-bf03-4549-a670-df78f4421d14",
   "tables": {
     "account_usage_snapshots": {
@@ -80,1887 +80,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "auto_review_projections": {
-      "name": "auto_review_projections",
-      "columns": {
-        "session_id": {
-          "name": "session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "lead_id": {
-          "name": "lead_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "revision": {
-          "name": "revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "projected_revision": {
-          "name": "projected_revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": -1
-        },
-        "version": {
-          "name": "version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 1
-        },
-        "payload": {
-          "name": "payload",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "auto_review_projections_lead_idx": {
-          "name": "auto_review_projections_lead_idx",
-          "columns": [
-            "lead_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "auto_review_projections_session_id_sessions_id_fk": {
-          "name": "auto_review_projections_session_id_sessions_id_fk",
-          "tableFrom": "auto_review_projections",
-          "tableTo": "sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "auto_review_projections_lead_id_sessions_id_fk": {
-          "name": "auto_review_projections_lead_id_sessions_id_fk",
-          "tableFrom": "auto_review_projections",
-          "tableTo": "sessions",
-          "columnsFrom": [
-            "lead_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "auto_review_projections_session_id_lead_id_pk": {
-          "columns": [
-            "session_id",
-            "lead_id"
-          ],
-          "name": "auto_review_projections_session_id_lead_id_pk"
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "bot_delegations": {
-      "name": "bot_delegations",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "requesting_bot_id": {
-          "name": "requesting_bot_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "target_bot_id": {
-          "name": "target_bot_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "parent_session_id": {
-          "name": "parent_session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "child_session_id": {
-          "name": "child_session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "objective": {
-          "name": "objective",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "context_refs_json": {
-          "name": "context_refs_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'[]'"
-        },
-        "artifact_refs_json": {
-          "name": "artifact_refs_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'[]'"
-        },
-        "permission_snapshot_json": {
-          "name": "permission_snapshot_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'{}'"
-        },
-        "group_task_posts_json": {
-          "name": "group_task_posts_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'{}'"
-        },
-        "lineage_json": {
-          "name": "lineage_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'[]'"
-        },
-        "target_profile_version": {
-          "name": "target_profile_version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "depth": {
-          "name": "depth",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 1
-        },
-        "budget_tokens": {
-          "name": "budget_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "tokens_used": {
-          "name": "tokens_used",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'queued'"
-        },
-        "result_summary": {
-          "name": "result_summary",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "output_artifacts_json": {
-          "name": "output_artifacts_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'[]'"
-        },
-        "pending_interaction_json": {
-          "name": "pending_interaction_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "last_error": {
-          "name": "last_error",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "run_sequence": {
-          "name": "run_sequence",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 1
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "accepted_at": {
-          "name": "accepted_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "completed_at": {
-          "name": "completed_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "completion_delivered_at": {
-          "name": "completion_delivered_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "idx_bot_delegations_requester_status": {
-          "name": "idx_bot_delegations_requester_status",
-          "columns": [
-            "requesting_bot_id",
-            "status"
-          ],
-          "isUnique": false
-        },
-        "idx_bot_delegations_target_status": {
-          "name": "idx_bot_delegations_target_status",
-          "columns": [
-            "target_bot_id",
-            "status"
-          ],
-          "isUnique": false
-        },
-        "idx_bot_delegations_parent_session": {
-          "name": "idx_bot_delegations_parent_session",
-          "columns": [
-            "parent_session_id"
-          ],
-          "isUnique": false
-        },
-        "uniq_bot_delegations_child_session": {
-          "name": "uniq_bot_delegations_child_session",
-          "columns": [
-            "child_session_id"
-          ],
-          "isUnique": true
-        }
-      },
-      "foreignKeys": {
-        "bot_delegations_requesting_bot_id_bot_profiles_id_fk": {
-          "name": "bot_delegations_requesting_bot_id_bot_profiles_id_fk",
-          "tableFrom": "bot_delegations",
-          "tableTo": "bot_profiles",
-          "columnsFrom": [
-            "requesting_bot_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "bot_delegations_target_bot_id_bot_profiles_id_fk": {
-          "name": "bot_delegations_target_bot_id_bot_profiles_id_fk",
-          "tableFrom": "bot_delegations",
-          "tableTo": "bot_profiles",
-          "columnsFrom": [
-            "target_bot_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "bot_delegations_parent_session_id_sessions_id_fk": {
-          "name": "bot_delegations_parent_session_id_sessions_id_fk",
-          "tableFrom": "bot_delegations",
-          "tableTo": "sessions",
-          "columnsFrom": [
-            "parent_session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "bot_delegations_child_session_id_sessions_id_fk": {
-          "name": "bot_delegations_child_session_id_sessions_id_fk",
-          "tableFrom": "bot_delegations",
-          "tableTo": "sessions",
-          "columnsFrom": [
-            "child_session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "bot_direct_message_threads": {
-      "name": "bot_direct_message_threads",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "bot_a_id": {
-          "name": "bot_a_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "bot_b_id": {
-          "name": "bot_b_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'active'"
-        },
-        "close_reason": {
-          "name": "close_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "message_count": {
-          "name": "message_count",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "max_messages": {
-          "name": "max_messages",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "blocked_until": {
-          "name": "blocked_until",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "closed_at": {
-          "name": "closed_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "uniq_bot_dm_threads_active_pair": {
-          "name": "uniq_bot_dm_threads_active_pair",
-          "columns": [
-            "bot_a_id",
-            "bot_b_id"
-          ],
-          "isUnique": true,
-          "where": "\"bot_direct_message_threads\".\"status\" = 'active'"
-        },
-        "idx_bot_dm_threads_pair_updated": {
-          "name": "idx_bot_dm_threads_pair_updated",
-          "columns": [
-            "bot_a_id",
-            "bot_b_id",
-            "updated_at"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "bot_direct_messages": {
-      "name": "bot_direct_messages",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "thread_id": {
-          "name": "thread_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "sequence": {
-          "name": "sequence",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "sender_bot_id": {
-          "name": "sender_bot_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "recipient_bot_id": {
-          "name": "recipient_bot_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "sender_session_id": {
-          "name": "sender_session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "recipient_session_id": {
-          "name": "recipient_session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "delivery_status": {
-          "name": "delivery_status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'pending'"
-        },
-        "sender_name": {
-          "name": "sender_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "recipient_name": {
-          "name": "recipient_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "bridge_session_id": {
-          "name": "bridge_session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "content": {
-          "name": "content",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "uniq_bot_direct_messages_thread_sequence": {
-          "name": "uniq_bot_direct_messages_thread_sequence",
-          "columns": [
-            "thread_id",
-            "sequence"
-          ],
-          "isUnique": true
-        },
-        "idx_bot_direct_messages_thread_created": {
-          "name": "idx_bot_direct_messages_thread_created",
-          "columns": [
-            "thread_id",
-            "created_at"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "bot_direct_messages_thread_id_bot_direct_message_threads_id_fk": {
-          "name": "bot_direct_messages_thread_id_bot_direct_message_threads_id_fk",
-          "tableFrom": "bot_direct_messages",
-          "tableTo": "bot_direct_message_threads",
-          "columnsFrom": [
-            "thread_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "bot_direct_messages_sender_session_id_sessions_id_fk": {
-          "name": "bot_direct_messages_sender_session_id_sessions_id_fk",
-          "tableFrom": "bot_direct_messages",
-          "tableTo": "sessions",
-          "columnsFrom": [
-            "sender_session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "bot_direct_messages_recipient_session_id_sessions_id_fk": {
-          "name": "bot_direct_messages_recipient_session_id_sessions_id_fk",
-          "tableFrom": "bot_direct_messages",
-          "tableTo": "sessions",
-          "columnsFrom": [
-            "recipient_session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "bot_group_members": {
-      "name": "bot_group_members",
-      "columns": {
-        "group_id": {
-          "name": "group_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "bot_id": {
-          "name": "bot_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "position": {
-          "name": "position",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "last_seen_sequence": {
-          "name": "last_seen_sequence",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "joined_at": {
-          "name": "joined_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "idx_bot_group_members_bot": {
-          "name": "idx_bot_group_members_bot",
-          "columns": [
-            "bot_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "bot_group_members_group_id_bot_groups_id_fk": {
-          "name": "bot_group_members_group_id_bot_groups_id_fk",
-          "tableFrom": "bot_group_members",
-          "tableTo": "bot_groups",
-          "columnsFrom": [
-            "group_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "bot_group_members_bot_id_bot_profiles_id_fk": {
-          "name": "bot_group_members_bot_id_bot_profiles_id_fk",
-          "tableFrom": "bot_group_members",
-          "tableTo": "bot_profiles",
-          "columnsFrom": [
-            "bot_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "bot_group_members_group_id_bot_id_pk": {
-          "columns": [
-            "group_id",
-            "bot_id"
-          ],
-          "name": "bot_group_members_group_id_bot_id_pk"
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "bot_group_messages": {
-      "name": "bot_group_messages",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "group_id": {
-          "name": "group_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "sequence": {
-          "name": "sequence",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'message'"
-        },
-        "author_kind": {
-          "name": "author_kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "author_bot_id": {
-          "name": "author_bot_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "author_name": {
-          "name": "author_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "''"
-        },
-        "content": {
-          "name": "content",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "''"
-        },
-        "mentions_json": {
-          "name": "mentions_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'{\"all\":false,\"botIds\":[]}'"
-        },
-        "notice_code": {
-          "name": "notice_code",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "client_id": {
-          "name": "client_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "plan_id": {
-          "name": "plan_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "files_json": {
-          "name": "files_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'[]'"
-        },
-        "attachments_json": {
-          "name": "attachments_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'[]'"
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "uniq_bot_group_messages_group_sequence": {
-          "name": "uniq_bot_group_messages_group_sequence",
-          "columns": [
-            "group_id",
-            "sequence"
-          ],
-          "isUnique": true
-        },
-        "uniq_bot_group_messages_group_client": {
-          "name": "uniq_bot_group_messages_group_client",
-          "columns": [
-            "group_id",
-            "client_id"
-          ],
-          "isUnique": true,
-          "where": "\"bot_group_messages\".\"client_id\" IS NOT NULL"
-        }
-      },
-      "foreignKeys": {
-        "bot_group_messages_group_id_bot_groups_id_fk": {
-          "name": "bot_group_messages_group_id_bot_groups_id_fk",
-          "tableFrom": "bot_group_messages",
-          "tableTo": "bot_groups",
-          "columnsFrom": [
-            "group_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "bot_group_plan_steps": {
-      "name": "bot_group_plan_steps",
-      "columns": {
-        "plan_id": {
-          "name": "plan_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "position": {
-          "name": "position",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "bot_id": {
-          "name": "bot_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "bot_name": {
-          "name": "bot_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "task": {
-          "name": "task",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'pending'"
-        },
-        "result_message_id": {
-          "name": "result_message_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "started_at": {
-          "name": "started_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "finished_at": {
-          "name": "finished_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "bot_group_plan_steps_plan_id_bot_group_plans_id_fk": {
-          "name": "bot_group_plan_steps_plan_id_bot_group_plans_id_fk",
-          "tableFrom": "bot_group_plan_steps",
-          "tableTo": "bot_group_plans",
-          "columnsFrom": [
-            "plan_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "bot_group_plan_steps_plan_id_position_pk": {
-          "columns": [
-            "plan_id",
-            "position"
-          ],
-          "name": "bot_group_plan_steps_plan_id_position_pk"
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "bot_group_plans": {
-      "name": "bot_group_plans",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "group_id": {
-          "name": "group_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "request_text": {
-          "name": "request_text",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "attachments_json": {
-          "name": "attachments_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'[]'"
-        },
-        "organizer_bot_id": {
-          "name": "organizer_bot_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "organizer_name": {
-          "name": "organizer_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "current_step": {
-          "name": "current_step",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "work_dir": {
-          "name": "work_dir",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "branch": {
-          "name": "branch",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "idx_bot_group_plans_group_created": {
-          "name": "idx_bot_group_plans_group_created",
-          "columns": [
-            "group_id",
-            "created_at"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "bot_group_plans_group_id_bot_groups_id_fk": {
-          "name": "bot_group_plans_group_id_bot_groups_id_fk",
-          "tableFrom": "bot_group_plans",
-          "tableTo": "bot_groups",
-          "columnsFrom": [
-            "group_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "bot_groups": {
-      "name": "bot_groups",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "reply_mode": {
-          "name": "reply_mode",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'all'"
-        },
-        "speaking_mode": {
-          "name": "speaking_mode",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'auto'"
-        },
-        "organizer_bot_id": {
-          "name": "organizer_bot_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "project_dir": {
-          "name": "project_dir",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "idx_bot_groups_updated": {
-          "name": "idx_bot_groups_updated",
-          "columns": [
-            "updated_at"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "bot_lifecycle_events": {
-      "name": "bot_lifecycle_events",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "bot_id": {
-          "name": "bot_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "session_id": {
-          "name": "session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "event_type": {
-          "name": "event_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "payload_json": {
-          "name": "payload_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'{}'"
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "idx_bot_lifecycle_events_bot_created": {
-          "name": "idx_bot_lifecycle_events_bot_created",
-          "columns": [
-            "bot_id",
-            "created_at"
-          ],
-          "isUnique": false
-        },
-        "idx_bot_lifecycle_events_session_created": {
-          "name": "idx_bot_lifecycle_events_session_created",
-          "columns": [
-            "session_id",
-            "created_at"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "bot_lifecycle_events_bot_id_bot_profiles_id_fk": {
-          "name": "bot_lifecycle_events_bot_id_bot_profiles_id_fk",
-          "tableFrom": "bot_lifecycle_events",
-          "tableTo": "bot_profiles",
-          "columnsFrom": [
-            "bot_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "bot_lifecycle_events_session_id_sessions_id_fk": {
-          "name": "bot_lifecycle_events_session_id_sessions_id_fk",
-          "tableFrom": "bot_lifecycle_events",
-          "tableTo": "sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "bot_profile_versions": {
-      "name": "bot_profile_versions",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "bot_id": {
-          "name": "bot_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "version": {
-          "name": "version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "identity_source": {
-          "name": "identity_source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "''"
-        },
-        "capabilities_json": {
-          "name": "capabilities_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'{}'"
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "uniq_bot_profile_versions_bot_version": {
-          "name": "uniq_bot_profile_versions_bot_version",
-          "columns": [
-            "bot_id",
-            "version"
-          ],
-          "isUnique": true
-        },
-        "idx_bot_profile_versions_bot_created": {
-          "name": "idx_bot_profile_versions_bot_created",
-          "columns": [
-            "bot_id",
-            "created_at"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "bot_profile_versions_bot_id_bot_profiles_id_fk": {
-          "name": "bot_profile_versions_bot_id_bot_profiles_id_fk",
-          "tableFrom": "bot_profile_versions",
-          "tableTo": "bot_profiles",
-          "columnsFrom": [
-            "bot_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "bot_profiles": {
-      "name": "bot_profiles",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "display_name": {
-          "name": "display_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "description": {
-          "name": "description",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "''"
-        },
-        "avatar": {
-          "name": "avatar",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'🤖'"
-        },
-        "avatar_color": {
-          "name": "avatar_color",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'violet'"
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'active'"
-        },
-        "hidden_at": {
-          "name": "hidden_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "pinned_at": {
-          "name": "pinned_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "attention_reason": {
-          "name": "attention_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "attention_at": {
-          "name": "attention_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "current_version": {
-          "name": "current_version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 1
-        },
-        "canonical_session_id": {
-          "name": "canonical_session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "idx_bot_profiles_status_updated": {
-          "name": "idx_bot_profiles_status_updated",
-          "columns": [
-            "status",
-            "updated_at"
-          ],
-          "isUnique": false
-        },
-        "idx_bot_profiles_canonical_session": {
-          "name": "idx_bot_profiles_canonical_session",
-          "columns": [
-            "canonical_session_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "bot_profiles_canonical_session_id_sessions_id_fk": {
-          "name": "bot_profiles_canonical_session_id_sessions_id_fk",
-          "tableFrom": "bot_profiles",
-          "tableTo": "sessions",
-          "columnsFrom": [
-            "canonical_session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "bot_runtime_snapshots": {
-      "name": "bot_runtime_snapshots",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "bot_id": {
-          "name": "bot_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "session_id": {
-          "name": "session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "profile_version": {
-          "name": "profile_version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "agent_kind": {
-          "name": "agent_kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "working_dir": {
-          "name": "working_dir",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "memory_scope_key": {
-          "name": "memory_scope_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "configured_json": {
-          "name": "configured_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'{}'"
-        },
-        "resolved_json": {
-          "name": "resolved_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'{}'"
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "prepared_at": {
-          "name": "prepared_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "applied_at": {
-          "name": "applied_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "failed_at": {
-          "name": "failed_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "failure_json": {
-          "name": "failure_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "idx_bot_runtime_snapshots_bot_prepared": {
-          "name": "idx_bot_runtime_snapshots_bot_prepared",
-          "columns": [
-            "bot_id",
-            "prepared_at"
-          ],
-          "isUnique": false
-        },
-        "idx_bot_runtime_snapshots_session_prepared": {
-          "name": "idx_bot_runtime_snapshots_session_prepared",
-          "columns": [
-            "session_id",
-            "prepared_at"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "bot_runtime_snapshots_bot_id_bot_profiles_id_fk": {
-          "name": "bot_runtime_snapshots_bot_id_bot_profiles_id_fk",
-          "tableFrom": "bot_runtime_snapshots",
-          "tableTo": "bot_profiles",
-          "columnsFrom": [
-            "bot_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "bot_runtime_snapshots_session_id_sessions_id_fk": {
-          "name": "bot_runtime_snapshots_session_id_sessions_id_fk",
-          "tableFrom": "bot_runtime_snapshots",
-          "tableTo": "sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "bot_session_links": {
-      "name": "bot_session_links",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "bot_id": {
-          "name": "bot_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "session_id": {
-          "name": "session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "profile_version": {
-          "name": "profile_version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 1
-        },
-        "role": {
-          "name": "role",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "route_key": {
-          "name": "route_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "archived_at": {
-          "name": "archived_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "uniq_bot_session_links_session": {
-          "name": "uniq_bot_session_links_session",
-          "columns": [
-            "session_id"
-          ],
-          "isUnique": true
-        },
-        "uniq_bot_session_links_canonical_per_bot": {
-          "name": "uniq_bot_session_links_canonical_per_bot",
-          "columns": [
-            "bot_id"
-          ],
-          "isUnique": true,
-          "where": "\"bot_session_links\".\"role\" = 'canonical'"
-        },
-        "idx_bot_session_links_bot_role": {
-          "name": "idx_bot_session_links_bot_role",
-          "columns": [
-            "bot_id",
-            "role"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "bot_session_links_bot_id_bot_profiles_id_fk": {
-          "name": "bot_session_links_bot_id_bot_profiles_id_fk",
-          "tableFrom": "bot_session_links",
-          "tableTo": "bot_profiles",
-          "columnsFrom": [
-            "bot_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "bot_session_links_session_id_sessions_id_fk": {
-          "name": "bot_session_links_session_id_sessions_id_fk",
-          "tableFrom": "bot_session_links",
-          "tableTo": "sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "chat_cache_messages": {
-      "name": "chat_cache_messages",
-      "columns": {
-        "namespace": {
-          "name": "namespace",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "room_id": {
-          "name": "room_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "message_id": {
-          "name": "message_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "payload": {
-          "name": "payload",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "chat_cache_messages_namespace_room_id_message_id_pk": {
-          "columns": [
-            "namespace",
-            "room_id",
-            "message_id"
-          ],
-          "name": "chat_cache_messages_namespace_room_id_message_id_pk"
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "chat_cache_rooms": {
-      "name": "chat_cache_rooms",
-      "columns": {
-        "namespace": {
-          "name": "namespace",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "room_id": {
-          "name": "room_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "state": {
-          "name": "state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "version": {
-          "name": "version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "chat_cache_rooms_namespace_room_id_pk": {
-          "columns": [
-            "namespace",
-            "room_id"
-          ],
-          "name": "chat_cache_rooms_namespace_room_id_pk"
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "custom_mcp_servers": {
       "name": "custom_mcp_servers",
       "columns": {
@@ -1999,6 +118,27 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'{}'"
+        },
+        "command": {
+          "name": "command",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "args": {
+          "name": "args",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "env": {
+          "name": "env",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         },
         "sort_order": {
           "name": "sort_order",
@@ -2213,53 +353,6 @@
             "cost_currency"
           ],
           "name": "daily_model_usage_day_agent_kind_model_cost_currency_pk"
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "daily_session_usage": {
-      "name": "daily_session_usage",
-      "columns": {
-        "day": {
-          "name": "day",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "session_id": {
-          "name": "session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "tokens": {
-          "name": "tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "daily_session_usage_day_session_id_pk": {
-          "columns": [
-            "day",
-            "session_id"
-          ],
-          "name": "daily_session_usage_day_session_id_pk"
         }
       },
       "uniqueConstraints": {},
@@ -2877,75 +970,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "im_notification_origins": {
-      "name": "im_notification_origins",
-      "columns": {
-        "channel": {
-          "name": "channel",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "bot_context_id": {
-          "name": "bot_context_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "message_id": {
-          "name": "message_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "chat_id": {
-          "name": "chat_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "session_id": {
-          "name": "session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "im_notification_origins_channel_bot_context_id_user_id_message_id_pk": {
-          "columns": [
-            "channel",
-            "bot_context_id",
-            "user_id",
-            "message_id"
-          ],
-          "name": "im_notification_origins_channel_bot_context_id_user_id_message_id_pk"
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "media_blobs": {
       "name": "media_blobs",
       "columns": {
@@ -3001,110 +1025,6 @@
         }
       },
       "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "media_invocations": {
-      "name": "media_invocations",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "owner": {
-          "name": "owner",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "model_id": {
-          "name": "model_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "capability": {
-          "name": "capability",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "guide_revision": {
-          "name": "guide_revision",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "guide_json": {
-          "name": "guide_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "state": {
-          "name": "state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "task_id": {
-          "name": "task_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "response_json": {
-          "name": "response_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "media_invocations_owner_created_at_idx": {
-          "name": "media_invocations_owner_created_at_idx",
-          "columns": [
-            "owner",
-            "created_at"
-          ],
-          "isUnique": false
-        },
-        "media_invocations_owner_state_idx": {
-          "name": "media_invocations_owner_state_idx",
-          "columns": [
-            "owner",
-            "state"
-          ],
-          "isUnique": false
-        }
-      },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
@@ -3318,15 +1238,6 @@
             "rewind_at"
           ],
           "isUnique": false
-        },
-        "idx_messages_active_error_tail": {
-          "name": "idx_messages_active_error_tail",
-          "columns": [
-            "session_id",
-            "created_at"
-          ],
-          "isUnique": false,
-          "where": "\"messages\".\"role\" = 'error' AND \"messages\".\"rewind_at\" IS NULL"
         }
       },
       "foreignKeys": {
@@ -3433,37 +1344,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "orca_remote_opens": {
-      "name": "orca_remote_opens",
-      "columns": {
-        "remote_session_id": {
-          "name": "remote_session_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "device_id": {
-          "name": "device_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
           "autoincrement": false
         }
       },
@@ -3700,48 +1580,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "execution_device_id": {
-          "name": "execution_device_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "remote_session_id": {
-          "name": "remote_session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "last_bridged_message_id": {
-          "name": "last_bridged_message_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "remote_released_at": {
-          "name": "remote_released_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "pending_remote_report": {
-          "name": "pending_remote_report",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "remote_stop_confirmed_at": {
-          "name": "remote_stop_confirmed_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "integer",
@@ -3824,363 +1662,6 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "plugin_task_requests": {
-      "name": "plugin_task_requests",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "plugin_id": {
-          "name": "plugin_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "operation": {
-          "name": "operation",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "target_id": {
-          "name": "target_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "request_key": {
-          "name": "request_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "fingerprint": {
-          "name": "fingerprint",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "payload": {
-          "name": "payload",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "revision": {
-          "name": "revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "plugin_task_request_key": {
-          "name": "plugin_task_request_key",
-          "columns": [
-            "plugin_id",
-            "operation",
-            "target_id",
-            "request_key"
-          ],
-          "isUnique": true
-        },
-        "plugin_task_target": {
-          "name": "plugin_task_target",
-          "columns": [
-            "target_id",
-            "plugin_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "plugin_usage_events": {
-      "name": "plugin_usage_events",
-      "columns": {
-        "call_id": {
-          "name": "call_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "subject_id": {
-          "name": "subject_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "history_generation": {
-          "name": "history_generation",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "occurred_at": {
-          "name": "occurred_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "tool_name": {
-          "name": "tool_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "entry_kind": {
-          "name": "entry_kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'tool'"
-        },
-        "session_id": {
-          "name": "session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "version": {
-          "name": "version",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "release_id": {
-          "name": "release_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "outcome": {
-          "name": "outcome",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'unknown'"
-        },
-        "report_target": {
-          "name": "report_target",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "report_state": {
-          "name": "report_state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'not-applicable'"
-        },
-        "next_attempt_at": {
-          "name": "next_attempt_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "attempt_count": {
-          "name": "attempt_count",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        }
-      },
-      "indexes": {
-        "plugin_usage_events_time_idx": {
-          "name": "plugin_usage_events_time_idx",
-          "columns": [
-            "subject_id",
-            "occurred_at"
-          ],
-          "isUnique": false
-        },
-        "plugin_usage_events_task_idx": {
-          "name": "plugin_usage_events_task_idx",
-          "columns": [
-            "subject_id",
-            "session_id",
-            "occurred_at"
-          ],
-          "isUnique": false
-        },
-        "plugin_usage_events_pending_idx": {
-          "name": "plugin_usage_events_pending_idx",
-          "columns": [
-            "next_attempt_at",
-            "occurred_at"
-          ],
-          "isUnique": false,
-          "where": "\"plugin_usage_events\".\"report_state\" = 'pending'"
-        }
-      },
-      "foreignKeys": {
-        "plugin_usage_events_subject_id_plugin_usage_subjects_id_fk": {
-          "name": "plugin_usage_events_subject_id_plugin_usage_subjects_id_fk",
-          "tableFrom": "plugin_usage_events",
-          "tableTo": "plugin_usage_subjects",
-          "columnsFrom": [
-            "subject_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "plugin_usage_subjects": {
-      "name": "plugin_usage_subjects",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "stable_key": {
-          "name": "stable_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "source_kind": {
-          "name": "source_kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "plugin_id": {
-          "name": "plugin_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "organization_id": {
-          "name": "organization_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "source_key": {
-          "name": "source_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "server_root": {
-          "name": "server_root",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "ghost_id": {
-          "name": "ghost_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "display_name": {
-          "name": "display_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "binding_revision": {
-          "name": "binding_revision",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "recording_started_at": {
-          "name": "recording_started_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "history_generation": {
-          "name": "history_generation",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        }
-      },
-      "indexes": {
-        "plugin_usage_subjects_source_idx": {
-          "name": "plugin_usage_subjects_source_idx",
-          "columns": [
-            "stable_key"
-          ],
-          "isUnique": true
-        },
-        "plugin_usage_subjects_binding_idx": {
-          "name": "plugin_usage_subjects_binding_idx",
-          "columns": [
-            "ghost_id",
-            "binding_revision"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
@@ -4365,14 +1846,6 @@
           ],
           "isUnique": true,
           "where": "\"right_sidebar_tabs\".\"kind\" = 'subagents'"
-        },
-        "right_sidebar_tabs_bot_artifacts_singleton_idx": {
-          "name": "right_sidebar_tabs_bot_artifacts_singleton_idx",
-          "columns": [
-            "session_id"
-          ],
-          "isUnique": true,
-          "where": "\"right_sidebar_tabs\".\"kind\" = 'bot-artifacts'"
         }
       },
       "foreignKeys": {
@@ -4818,13 +2291,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "model_agent_device_id": {
-          "name": "model_agent_device_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "model": {
           "name": "model",
           "type": "text",
@@ -4834,13 +2300,6 @@
         },
         "provider_id": {
           "name": "provider_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "agent_device_id": {
-          "name": "agent_device_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -4868,13 +2327,12 @@
           "notNull": false,
           "autoincrement": false
         },
-        "workspace_kind": {
-          "name": "workspace_kind",
+        "remote_host_id": {
+          "name": "remote_host_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'project'"
+          "notNull": false,
+          "autoincrement": false
         },
         "use_worktree": {
           "name": "use_worktree",
@@ -5377,14 +2835,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "workspace_kind": {
-          "name": "workspace_kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'project'"
-        },
         "model": {
           "name": "model",
           "type": "text",
@@ -5426,6 +2876,27 @@
         },
         "sdk_session_id": {
           "name": "sdk_session_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "awb_session_id": {
+          "name": "awb_session_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "awb_quota_resume_at": {
+          "name": "awb_quota_resume_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "awb_quota_resume_mode": {
+          "name": "awb_quota_resume_mode",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -5485,13 +2956,6 @@
           "notNull": true,
           "autoincrement": false,
           "default": 0
-        },
-        "context_window_runtime": {
-          "name": "context_window_runtime",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         },
         "fast_mode": {
           "name": "fast_mode",
@@ -5554,13 +3018,6 @@
         },
         "user_send_at": {
           "name": "user_send_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "last_activity_at": {
-          "name": "last_activity_at",
           "type": "integer",
           "primaryKey": false,
           "notNull": false,
@@ -5638,13 +3095,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "im_default_route": {
-          "name": "im_default_route",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "used_project_context": {
           "name": "used_project_context",
           "type": "integer",
@@ -5685,20 +3135,6 @@
         },
         "remote_host_id": {
           "name": "remote_host_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "agent_device_id": {
-          "name": "agent_device_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "orca_remote_lead": {
-          "name": "orca_remote_lead",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -5800,13 +3236,6 @@
           ],
           "isUnique": false
         },
-        "idx_sessions_workspace_kind": {
-          "name": "idx_sessions_workspace_kind",
-          "columns": [
-            "workspace_kind"
-          ],
-          "isUnique": false
-        },
         "idx_sessions_parent_session_id": {
           "name": "idx_sessions_parent_session_id",
           "columns": [
@@ -5866,104 +3295,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "shared_task_events": {
-      "name": "shared_task_events",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "integer",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": true
-        },
-        "shared_task_id": {
-          "name": "shared_task_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "session_id": {
-          "name": "session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "revision": {
-          "name": "revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "terminal": {
-          "name": "terminal",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "snapshot": {
-          "name": "snapshot",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "recorded_at": {
-          "name": "recorded_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "shared_task_events_revision_idx": {
-          "name": "shared_task_events_revision_idx",
-          "columns": [
-            "shared_task_id",
-            "kind",
-            "revision"
-          ],
-          "isUnique": true
-        },
-        "shared_task_events_session_idx": {
-          "name": "shared_task_events_session_idx",
-          "columns": [
-            "session_id",
-            "id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "shared_task_events_session_id_sessions_id_fk": {
-          "name": "shared_task_events_session_id_sessions_id_fk",
-          "tableFrom": "shared_task_events",
-          "tableTo": "sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "skill_usage_exposures": {
       "name": "skill_usage_exposures",
       "columns": {
@@ -5981,6 +3312,14 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'6'"
+        },
+        "origin": {
+          "name": "origin",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'local'"
         },
         "raw_file_path": {
           "name": "raw_file_path",
@@ -6124,29 +3463,11 @@
           ],
           "isUnique": false
         },
-        "idx_skill_usage_exposures_skill_recent": {
-          "name": "idx_skill_usage_exposures_skill_recent",
+        "idx_skill_usage_exposures_origin_skill": {
+          "name": "idx_skill_usage_exposures_origin_skill",
           "columns": [
-            "skill_name",
-            "analyzer_version",
-            "seen_at"
-          ],
-          "isUnique": false
-        },
-        "idx_skill_usage_exposures_skill_recent_any_version": {
-          "name": "idx_skill_usage_exposures_skill_recent_any_version",
-          "columns": [
-            "skill_name",
-            "seen_at"
-          ],
-          "isUnique": false
-        },
-        "idx_skill_usage_exposures_analyzer_recent_source": {
-          "name": "idx_skill_usage_exposures_analyzer_recent_source",
-          "columns": [
-            "analyzer_version",
-            "seen_at",
-            "raw_file_path"
+            "origin",
+            "skill_name"
           ],
           "isUnique": false
         },
@@ -6193,6 +3514,14 @@
           "primaryKey": true,
           "notNull": true,
           "autoincrement": false
+        },
+        "origin": {
+          "name": "origin",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'local'"
         },
         "analyzer_version": {
           "name": "analyzer_version",
@@ -6438,6 +3767,13 @@
         },
         "title": {
           "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "agent_name": {
+          "name": "agent_name",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -7302,6 +4638,76 @@
           ],
           "isUnique": true,
           "where": "\"wechat_sync_state\".\"is_active\" = 1"
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "workspace_terminal_tabs": {
+      "name": "workspace_terminal_tabs",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "workspace_key": {
+          "name": "workspace_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "is_active": {
+          "name": "is_active",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'{}'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "workspace_terminal_tabs_workspace_idx": {
+          "name": "workspace_terminal_tabs_workspace_idx",
+          "columns": [
+            "workspace_key",
+            "position"
+          ],
+          "isUnique": false
         }
       },
       "foreignKeys": {},
