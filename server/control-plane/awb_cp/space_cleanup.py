@@ -139,7 +139,13 @@ class SpaceCleanup:
             node_id = str(params["node_id"])
             self._audit("browse", ip, node=node_id, path=rel or "/")
             body = {"scope": "node", "path": rel, "refresh": bool(params.get("refresh"))}
-            return self.node_call(node_id, "space_list", body, timeout=LIST_TIMEOUT)
+            listing = self.node_call(node_id, "space_list", body, timeout=LIST_TIMEOUT)
+            # 节点只认账号名；换成控制面的账号 id，管理端好跳到账号页
+            ids = {u.get("username"): u["id"] for u in self.service.list_operators()}
+            for entry in listing.get("entries") or []:
+                if "account" in entry:
+                    entry["account_id"] = ids.get(entry.pop("account"))
+            return listing
         user = self._user(params.get("user_id"))
         self._audit("browse", ip, user=user["username"], path=rel or "/")
         return self._call(user, "space_list", {"path": rel, "refresh": bool(params.get("refresh"))}, LIST_TIMEOUT)

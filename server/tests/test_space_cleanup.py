@@ -314,7 +314,7 @@ def test_node_list_rules(env) -> None:
     assert top["operators"] == ("protected", "root") and top["logs"] == ("protected", "root")
     assert top["codex-auth"] == ("protected", "node") and top["proc"] == ("protected", "node")
     ops = {e["name"]: e for e in env.ops.list({"scope": "node", "path": "operators"})["entries"]}
-    assert (ops["alice"]["reason"], ops["alice"]["account_id"]) == ("account", "u1")
+    assert (ops["alice"]["reason"], ops["alice"]["account"]) == ("account", "alice")
     assert (ops["gone-user"]["tag"], ops["gone-user"]["protected"]) == ("orphan", False)
     assert ops[".usage-meter"]["reason"] == "node"
     versions = {e["name"]: (e["tag"], e["reason"]) for e in env.ops.list({"scope": "node", "path": "engine-runtimes/claude/versions"})["entries"]}

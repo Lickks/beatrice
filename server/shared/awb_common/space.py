@@ -148,14 +148,14 @@ _ACCOUNT_PATH = re.compile(r"^operators/([^/]+)(?:/(.+))?$")
 class NodeView:
     """判定节点数据目录要的现场：哪些 ``operators/<目录>`` 是现有账号、哪些引擎版本在用。"""
 
-    #: 个人目录名 → 账号 id
+    #: 个人目录名 → 节点上的账号名（控制面的 username）
     accounts: dict[str, str]
     #: 引擎的当前版和上一版（``engine-runtimes/<引擎>/versions/<版本>``）
     keep: frozenset[str]
 
 
 def account_path(rel: str, view: NodeView) -> tuple[str, str] | None:
-    """``operators/<现有账号>/<子路径>`` → (账号 id, 子路径)；账号目录本身子路径是 ``""``。"""
+    """``operators/<现有账号>/<子路径>`` → (账号名, 子路径)；账号目录本身子路径是 ``""``。"""
     match = _ACCOUNT_PATH.match(rel)
     if match and match.group(1) in view.accounts:
         return view.accounts[match.group(1)], match.group(2) or ""
@@ -343,7 +343,7 @@ STATS_CACHE = _StatsCache()
 def list_dir(root: Path, rel: str, *, node: NodeView | None = None, refresh: bool = False) -> dict[str, Any]:
     """列一层：每个子项的大小、修改时间、类别、能不能删和不能删的原因，按大小从大到小。
 
-    ``node`` 给了就按节点数据目录的规则判（``root`` 是 ``data_dir``），现有账号的目录带上 ``account_id``。
+    ``node`` 给了就按节点数据目录的规则判（``root`` 是 ``data_dir``），现有账号的目录带上 ``account``（账号名）。
     """
     target = root / rel if rel else root
     if not target.is_dir() or target.is_symlink():
@@ -365,7 +365,7 @@ def list_dir(root: Path, rel: str, *, node: NodeView | None = None, refresh: boo
             reason = node_reason(child, node, is_dir=kind == "dir")
             tag = node_tag(child, reason)
             if reason == "account":
-                extra["account_id"] = node.accounts[entry.name]
+                extra["account"] = node.accounts[entry.name]
         else:
             reason = protect_reason(child)
             if reason is None and stats and stats.has_protected and _under(child, "home"):

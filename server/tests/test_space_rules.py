@@ -151,6 +151,18 @@ def test_list_routes_to_account_or_node(env) -> None:
     assert _code(lambda: env.cleanup.list({"user_id": "u1", "path": "a/../b"})) == "space_path_invalid"
 
 
+def test_node_listing_maps_account_name_to_control_id(env) -> None:
+    entries = [{"name": "alice", "reason": "account", "account": "alice"}, {"name": "gone", "reason": None}]
+    original = env.cleanup.node_call
+    env.cleanup.node_call = lambda *a, **k: {"path": "operators", "entries": [dict(e) for e in entries]}
+    try:
+        listing = env.cleanup.list({"node_id": "n1", "path": "operators"})
+    finally:
+        env.cleanup.node_call = original
+    assert listing["entries"][0]["account_id"] == "u1" and "account" not in listing["entries"][0]
+    assert "account_id" not in listing["entries"][1]
+
+
 # ---------------------------------------------------------------------------
 # 规则
 # ---------------------------------------------------------------------------

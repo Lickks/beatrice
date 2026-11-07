@@ -96,7 +96,7 @@ class SpaceOps:
 
     def _node_view(self) -> space.NodeView:
         data = Path(self.node_ops.settings.data_dir)
-        accounts = {Path(op.personal_root).name: op.id for op in self.node_ops.store.list_operators()}
+        accounts = {Path(op.personal_root).name: op.name for op in self.node_ops.store.list_operators()}
         keep: set[str] = set()
         engines = data / space.ENGINES_DIR
         for engine in os.listdir(engines) if engines.is_dir() else []:
@@ -121,9 +121,9 @@ class SpaceOps:
             if owned is None:
                 return space.list_dir(Path(self.node_ops.settings.data_dir), rel, node=view, refresh=refresh)
             # 现有账号的目录：按账号的规则列，路径换回节点数据目录下的写法
-            user_id, sub = owned
+            name, sub = owned
             prefix = rel[: len(rel) - len(sub)].rstrip("/") + "/"
-            listing = space.list_dir(Path(self._operator({"user_id": user_id}).personal_root), sub, refresh=refresh)
+            listing = space.list_dir(Path(self._operator({"user_id": name}).personal_root), sub, refresh=refresh)
             for entry in listing["entries"]:
                 entry["path"] = prefix + entry["path"]
             return {"path": rel, "entries": listing["entries"]}
@@ -251,9 +251,9 @@ class SpaceOps:
             else:
                 out["cleaned"].append(unit.rel)
                 out["freed_bytes"] += unit.bytes
-        for user_id, pairs in per_account.items():
+        for name, pairs in per_account.items():
             back = {sub: rel for rel, sub in pairs}
-            result = self.clean({"user_id": user_id, "order_id": order_id, "paths": [sub for _rel, sub in pairs]})
+            result = self.clean({"user_id": name, "order_id": order_id, "paths": [sub for _rel, sub in pairs]})
             out["cleaned"] += [back.get(p, p) for p in result["cleaned"]]
             out["failed"] += [back.get(p, p) for p in result["failed"]]
             out["skipped"] += [{**x, "path": back.get(x["path"], x["path"])} for x in result["skipped"]]
