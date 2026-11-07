@@ -23,11 +23,10 @@
  *   - **OSC stripping 暂不做**：codex 的 u1 函数过滤 cursor 查询响应等。xterm.js
  *     在 renderer 端已能正确处理标准序列，先不加这一层；后续真有需要再补。
  *
- *   - **encoding**：node-pty 默认 utf8，onData 直接给 string，无需 StringDecoder。
- *     codex s1 class 同样没显式包 decoder。
+ *   - **encoding**：onData 拿到的已是 string。本机 PTY 由 node-pty 的 utf8 模式处理字符边界，
+ *     AWB / SSH 终端由 termBridge 按连接用 StringDecoder 拼跨帧的字。
  */
 
-import { StringDecoder } from 'node:string_decoder';
 import type { IPty, IPtyForkOptions, IWindowsPtyForkOptions } from 'node-pty';
 import type { WebContents } from 'electron';
 
@@ -165,9 +164,6 @@ interface PtySession {
   /** node-pty IDisposable for data subscription；dispose 时手动解订阅。 */
   dataDisposer: { dispose(): void };
   exitDisposer: { dispose(): void };
-  /** UTF-8 分块兜底：理论上 node-pty utf8 模式已经处理边界，但保留一份本地 decoder
-   *  在收到不合法 surrogate 时仍能给出合理输出。 */
-  decoder: StringDecoder;
   /** AWB remote session closer (if any). */
   disposeRemote?: () => void;
 }
@@ -555,7 +551,6 @@ export class PtyManager {
       owner: input.owner,
       pendingInput: '',
       flushScheduled: false,
-      decoder: new StringDecoder('utf8'),
       dataDisposer: { dispose() {} },
       exitDisposer: { dispose() {} },
       disposeRemote: input.disposeRemote,

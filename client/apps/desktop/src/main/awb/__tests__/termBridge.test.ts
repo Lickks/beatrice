@@ -137,3 +137,19 @@ describe('openAwbTermPty 的过期票据', () => {
     expect(FakeWebSocket.opened).toBe(2);
   });
 });
+
+describe('openAwbTermPty 的输出解码', () => {
+  it('一个汉字被切在两个二进制帧里时拼回原字，不出替换符', async () => {
+    const { pty, ws } = await openTerminal();
+    const chunks: string[] = [];
+    pty.onData((chunk) => chunks.push(chunk));
+    const bytes = Buffer.from('acc-中文-ok', 'utf8');
+    // 「中」占 4..6 字节、「文」占 7..9：切口落在两个字的中间
+    ws.emit('message', bytes.subarray(0, 5), true);
+    ws.emit('message', bytes.subarray(5, 8), true);
+    ws.emit('message', bytes.subarray(8), true);
+
+    expect(chunks.join('')).toBe('acc-中文-ok');
+    expect(chunks.join('')).not.toContain('\uFFFD');
+  });
+});

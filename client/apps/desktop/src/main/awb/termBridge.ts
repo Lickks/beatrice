@@ -10,6 +10,8 @@
  *   - server may send `{"type":"ready","pid":N}` / `{"type":"exit",...}`
  */
 
+import { StringDecoder } from 'node:string_decoder';
+
 import type { IPty, IDisposable } from 'node-pty';
 
 import { createLogger } from '../logger.js';
@@ -117,6 +119,8 @@ export async function openAwbTermPty(
   let closed = false;
   const dataListeners = new Set<DataListener>();
   const exitListeners = new Set<ExitListener>();
+  // 节点按 PTY 读到多少发多少，不对齐字符边界：中文跨帧时要留着半个字等下一帧拼上。
+  const decoder = new StringDecoder('utf8');
 
   const emitData = (chunk: string) => {
     for (const fn of dataListeners) {
@@ -223,7 +227,8 @@ export async function openAwbTermPty(
       const buf = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
       clearTimeout(timer);
       resolve();
-      emitData(buf.toString('utf8'));
+      const text = decoder.write(buf);
+      if (text) emitData(text);
     });
 
     ws.on('unexpected-response', (_request, response) => {
