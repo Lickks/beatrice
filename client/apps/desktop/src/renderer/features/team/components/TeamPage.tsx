@@ -24,6 +24,7 @@ import { Loader2, PanelRight, type LucideIcon } from 'lucide-react';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { AwbOfflineBanner } from '@/components/layout/AwbOfflineBanner';
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { useHorizontalResize } from '@/hooks/useHorizontalResize';
 import { cn } from '@/lib/utils';
@@ -266,6 +267,8 @@ export function TeamPage({
           </div>
         )}
       </header>
+      {/* 连不上 Server 的提示条，和 Solo 一样在标题行下面；嵌在浮层里的不重复显示 */}
+      {!embedded && <AwbOfflineBanner />}
       <div className={cn('relative flex min-h-0 flex-1', resize.isDragging && 'cursor-col-resize select-none')}>
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable]" data-team-page-body>

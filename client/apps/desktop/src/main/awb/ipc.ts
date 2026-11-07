@@ -43,6 +43,7 @@ import { dropEmployeeTickets } from './nodeScope.js';
 import { deleteRemoteWorkspaceTerminalTabs } from '../localDb/ipc/workspaceTerminalTabs.js';
 import { isDbClientNotReadyError } from '../localDb/client/current.js';
 import { createLogger } from '../logger.js';
+import { onAwbReachabilityChange } from './reachability.js';
 import { cancelQuotaAutoResume } from './quotaAutoResume.js';
 
 const log = createLogger('awb/ipc');
@@ -172,6 +173,9 @@ export function broadcastAwbWorkspaceChanged(): void {
 export function registerAwbIpc(): void {
   if (registered) return;
   registered = true;
+
+  // 连通状态翻转时推一次快照：离线横幅不轮询，全靠这条。
+  onAwbReachabilityChange(() => broadcast(readAwbPublic()));
 
   ipcMain.handle('awb:get', (event) => {
     assertTrustedAppRendererEvent(event);

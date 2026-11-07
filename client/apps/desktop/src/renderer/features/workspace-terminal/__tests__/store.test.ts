@@ -234,6 +234,7 @@ describe('AWB identity change clears cached buckets', () => {
       nodeExpiresAt: null,
       lastOkAt: null,
       lastError: null,
+      offline: false,
     });
     __setBucketForTesting('awb://default', {
       hydrated: true,
@@ -255,6 +256,7 @@ describe('AWB identity change clears cached buckets', () => {
       nodeExpiresAt: null,
       lastOkAt: null,
       lastError: null,
+      offline: false,
     });
 
     expect(getBucket('awb://default')).toEqual({ hydrated: false, tabs: [], activeTabId: null });
@@ -274,6 +276,7 @@ describe('AWB identity change clears cached buckets', () => {
       nodeExpiresAt: null,
       lastOkAt: null,
       lastError: null,
+      offline: false,
     });
     __setBucketForTesting('awb://default', { hydrated: true, tabs: [], activeTabId: null });
     expect(getBucket('awb://default').hydrated).toBe(true);
@@ -288,6 +291,7 @@ describe('AWB identity change clears cached buckets', () => {
       nodeExpiresAt: null,
       lastOkAt: null,
       lastError: null,
+      offline: false,
     });
     expect(getBucket('awb://default').hydrated).toBe(false);
   });
@@ -305,6 +309,7 @@ describe('AWB identity change clears cached buckets', () => {
       nodeExpiresAt: null,
       lastOkAt: 1,
       lastError: null,
+      offline: false,
     });
     expect(getBucket('awb://default').hydrated).toBe(true);
   });
@@ -321,6 +326,7 @@ describe('AWB identity change clears cached buckets', () => {
       nodeExpiresAt: null,
       lastOkAt: null,
       lastError: null,
+      offline: false,
     };
     __triggerAwbIdentityChangeForTesting(snap);
     __setBucketForTesting('awb://default', { hydrated: true, tabs: [], activeTabId: null });

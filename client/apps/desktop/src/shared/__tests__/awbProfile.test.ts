@@ -25,6 +25,7 @@ describe('awbProfile renderer boundary', () => {
       nodeExpiresAt: 200,
       lastOkAt: null,
       lastError: null,
+      offline: false,
     };
     expect(Object.keys(snapshot).sort()).toEqual([
       'configured',
@@ -34,6 +35,7 @@ describe('awbProfile renderer boundary', () => {
       'lastOkAt',
       'nodeExpiresAt',
       'nodeId',
+      'offline',
       'operator',
       'user',
     ]);

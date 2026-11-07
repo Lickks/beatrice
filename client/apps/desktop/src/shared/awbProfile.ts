@@ -280,6 +280,8 @@ export interface AwbPublicSnapshot {
   nodeExpiresAt: number | null;
   lastOkAt: number | null;
   lastError: string | null;
+  /** 最近一次请求按错误码判定连不上 Server（主进程 `awb/reachability.ts`），离线横幅只看它。 */
+  offline: boolean;
   /** 上次登录态是被 Server 作废的（不是用户自己登出）：登录页据此说明原因。 */
   signedOutReason?: AwbSignedOutReason | null;
 }

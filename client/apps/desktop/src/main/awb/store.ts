@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { AwbPublicSnapshot, AwbSignedOutReason } from '../../shared/awbProfile.js';
 import { createLogger } from '../logger.js';
 import { atomicWriteFileSync } from '../utils/atomicWriteFile.js';
+import { isAwbOffline } from './reachability.js';
 import {
   bakedInAwbControlPlaneUrl,
   tryNormalizeAwbControlPlaneUrl,
@@ -216,6 +217,7 @@ export function readAwbPublic(): AwbPublicSnapshot {
     nodeExpiresAt: p?.nodeExpiresAt ?? null,
     lastOkAt: state.lastOkAt,
     lastError: state.lastError,
+    offline: isAwbOffline(),
     signedOutReason: state.signedOutReason,
   };
 }

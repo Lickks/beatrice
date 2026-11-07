@@ -1,8 +1,10 @@
 /**
  * AwbOfflineBanner —— AWB Server 暂时不可达时的全局提示条。
  *
- * 连接失败（ECONNREFUSED / 超时）只表示 Server 挂了，不是登录失效。
- * 本横幅挂在主界面顶部，不踢去 /login、不清 token。
+ * 连不上 Server 只表示网络或 Server 有问题，不是登录失效：不踢去 /login、不清 token。
+ * 断没断网由主进程按请求的错误码判（`main/awb/reachability.ts`），状态一翻转就经
+ * `awb:changed` 推过来，这里只看快照的 `offline`。Solo 挂在 MainLayout 顶部，
+ * Team 挂在 TeamPage 标题行下面。
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -13,20 +15,6 @@ import { Tip } from '@/components/ui/tooltip';
 
 import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 import type { AwbPublicSnapshot } from '../../../shared/awbProfile';
-
-function isNetworkError(message: string | null | undefined): boolean {
-  if (!message) return false;
-  const m = message.toLowerCase();
-  return (
-    m.includes('econnrefused') ||
-    m.includes('econnreset') ||
-    m.includes('etimedout') ||
-    m.includes('enotfound') ||
-    m.includes('network') ||
-    m.includes('fetch failed') ||
-    m.includes('socket hang up')
-  );
-}
 
 export function AwbOfflineBanner() {
   const { t } = useTranslation();
@@ -40,7 +28,7 @@ export function AwbOfflineBanner() {
       setOffline(false);
       return;
     }
-    const down = Boolean(snap.lastError && isNetworkError(snap.lastError));
+    const down = snap.offline;
     setOffline(down);
     if (!down) setDismissed(false);
   }, []);
@@ -70,7 +58,7 @@ export function AwbOfflineBanner() {
       const result = await api.testConnection();
       applySnapshot(result.snapshot);
     } catch {
-      // lastError 会经 onChanged 推上来
+      // 连通状态会经 onChanged 推上来
     } finally {
       setRetrying(false);
     }

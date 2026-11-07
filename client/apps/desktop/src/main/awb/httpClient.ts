@@ -20,6 +20,8 @@ import http from 'node:http';
 import https from 'node:https';
 import { URL } from 'node:url';
 
+import { noteAwbReachable, noteAwbRequestError } from './reachability.js';
+
 export class AwbHttpError extends Error {
   readonly code: string;
   readonly status: number;
@@ -193,6 +195,7 @@ function nodeRequestRaw(
         agent: agentFor(u),
       },
       (res) => {
+        noteAwbReachable();
         resolve({
           status: res.statusCode || 0,
           headers: res.headers,
@@ -201,7 +204,10 @@ function nodeRequestRaw(
         });
       },
     );
-    req.on('error', reject);
+    req.on('error', (err) => {
+      noteAwbRequestError(err);
+      reject(err);
+    });
     if (opts.signal) {
       if (opts.signal.aborted) {
         req.destroy(new Error('aborted'));
@@ -245,9 +251,13 @@ function openStreamingRequest(
   });
   const response = new Promise<{ status: number; headers: http.IncomingHttpHeaders; raw: http.IncomingMessage }>((resolve, reject) => {
     req.once('response', (res) => {
+      noteAwbReachable();
       resolve({ status: res.statusCode || 0, headers: res.headers, raw: res });
     });
-    req.once('error', (err) => reject(err));
+    req.once('error', (err) => {
+      noteAwbRequestError(err);
+      reject(err);
+    });
   });
   return { req, response };
 }
