@@ -48,7 +48,7 @@ export class DesktopNotifier implements Notifier {
         this.deps.logger.warn?.('desktop notify failed', err);
       }
     }
-    if (schedule.notify.feishu) {
+    if (schedule.notify.feishu && !muted) {
       try {
         await this.notifyFeishu(schedule, run);
       } catch (err) {

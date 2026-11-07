@@ -102,10 +102,7 @@ export function registerMcpAppsIpc(
           .returning();
         if (currentOwner() !== owner || !updated[0]) throw new Error('MCP_APP_CARD_UNAVAILABLE');
         broadcastMessageRow(sessionId, messageToCamel(updated[0]), scope);
-        await recomputePrRefsForSession(sessionId, {
-          dbClient: owner.client,
-          isCurrent: () => currentOwner() === owner,
-        });
+        await recomputePrRefsForSession(sessionId);
       } else {
         // Only the pending card may be inserted. Completion cannot resurrect a deleted grant.
         if (record.result !== undefined || record.cancelled !== undefined)

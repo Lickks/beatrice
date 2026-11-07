@@ -1581,7 +1581,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
       runId: ctx.runId,
     } as const;
     const waiter = this.createTurnCompletionWaiter(session, {
-      onProgress: ctx.onProgress, onQueueWaitStart: ctx.onQueueWaitStart, endQueueWait: ctx.endQueueWait, origin,
+      onProgress: ctx.onProgress, origin,
       onTurnSettled: () => holder.releaseUnattendedTurn?.(),
     });
     const turnFinished = waiter.turnFinished;
