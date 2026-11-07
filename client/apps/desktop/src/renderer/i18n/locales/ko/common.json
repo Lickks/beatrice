@@ -77,7 +77,25 @@
       "description": "로컬 데이터가 현재 앱 버전과 일치하지 않습니다(더 새로운 버전에서 업그레이드되었을 가능성이 높습니다). 업데이트를 다시 확인해 주세요. 문제가 계속되면 개발팀에 문의해 주세요.",
       "checkUpdate": "업데이트 확인"
     },
-    "details": "기술 세부 정보"
+    "details": "기술 세부 정보",
+    "schemaLease": {
+      "title": "아직 로컬 데이터를 열 수 없습니다",
+      "retry": "로컬 데이터 다시 열기",
+      "writer-active": "다른 Beatrice 인스턴스가 로컬 데이터를 유지 관리하고 있습니다. 완료된 후 다시 여세요.",
+      "readers-active": "다른 Beatrice 인스턴스가 이 로컬 데이터를 사용하고 있습니다. 해당 인스턴스를 종료한 후 다시 여세요.",
+      "lock-corrupt": "로컬 데이터 유지 관리 잠금 기록이 손상되어 사용 중인지 확인할 수 없습니다. 컴퓨터를 다시 시작한 후 Beatrice를 여세요. 문제가 계속되면 지원팀에 문의하세요. 데이터베이스 파일을 삭제하지 마세요.",
+      "lock-unreadable": "로컬 데이터 유지 관리 잠금을 읽거나 저장할 수 없습니다. 데이터 폴더 접근 권한을 확인하고 접근이 복원되면 다시 여세요. 문제가 계속되면 지원팀에 문의하세요.",
+      "recovery-busy": "다른 Beatrice 인스턴스가 로컬 데이터 유지 관리 잠금을 확인하고 있습니다. 잠시 후 다시 여세요."
+    },
+    "corrupt": {
+      "title": "로컬 데이터베이스가 손상되었습니다",
+      "description": "Beatrice가 로컬 데이터베이스를 읽을 수 없습니다. 파일이 손상되었거나 다른 인스턴스가 사용 중일 수 있습니다. 다른 Beatrice 인스턴스를 종료한 후 다시 시도하세요. 문제가 계속되면 개발팀에 문의하세요. 데이터베이스 파일을 삭제하지 마세요."
+    },
+    "initFailed": {
+      "title": "로컬 데이터베이스를 시작할 수 없습니다",
+      "description": "Beatrice가 로컬 데이터베이스를 여는 중 오류가 발생했습니다. 다시 시도하세요. 문제가 계속되면 개발팀에 문의하세요.",
+      "retry": "다시 시도"
+    }
   },
   "agentIsland": {
     "native": {
@@ -2790,7 +2808,8 @@
           "toast": {
             "success": "cua-driver가 최신 버전으로 업데이트되었습니다",
             "failed": "cua-driver 업데이트에 실패했습니다. 잠시 후 다시 시도해 주세요."
-          }
+          },
+          "rateLimited": "확인 횟수가 너무 많습니다. 잠시 후 다시 시도하세요."
         },
         "toast": {
           "enabled": "컴퓨터 직접 제어 활성화됨",
@@ -5711,7 +5730,8 @@
     },
     "systemErrorTips": {
       "transientNetwork": "네트워크 불안정 ({{code}}): 일부 백그라운드 요청이 시간 초과되었습니다. VPN 또는 네트워크 연결을 확인하세요."
-    }
+    },
+    "retry": "다시 시도"
   },
   "findInPage": {
     "dialogAriaLabel": "페이지에서 찾기",
@@ -6320,7 +6340,8 @@
           "cancel": "현재 Agent 유지",
           "dontShowAgain": "다음부터 표시하지 않기"
         }
-      }
+      },
+      "steerNotSent": "전송되지 않았습니다. 지금은 끼어들기를 사용할 수 없습니다. 초안은 유지됩니다."
     },
     "agentSelect": {
       "label": "엔진",
@@ -7182,7 +7203,8 @@
       "copyLink": "링크 복사",
       "linkCopied": "링크가 복사되었습니다",
       "viewSourceFile": "소스 보기",
-      "openInSidebarFailed": "사이드바 브라우저에서 열지 못했습니다"
+      "openInSidebarFailed": "사이드바 브라우저에서 열지 못했습니다",
+      "fileUnavailable": "파일을 찾거나 접근할 수 없습니다. 이동되었거나 삭제되었을 수 있습니다."
     },
     "ghostSummon": {
       "directiveLabel": "모델에 추가된 지시문",
@@ -8848,7 +8870,14 @@
         "daily": "매일 {{time}}",
         "weekdays": "평일 {{time}}",
         "weekly": "{{weekday}} {{time}}",
-        "monthly": "매월 {{day}}일 {{time}}"
+        "monthly": "매월 {{day}}일 {{time}}",
+        "everyMinute": "매분",
+        "hourlyAt": "매시 {{minutes}}분",
+        "atTimes": "{{times}}",
+        "atHoursMinutes": "{{hours}}시 {{minutes}}분",
+        "monthDays": "매월 {{days}}일",
+        "daysOrWeekdays": "{{days}} 또는 매주 {{weekdays}}",
+        "inMonths": "{{months}}"
       },
       "categories": {
         "dev-automation": "개발 자동화",

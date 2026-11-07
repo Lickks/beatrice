@@ -77,7 +77,25 @@
       "description": "Your local data doesn't match this version of the app (it was likely upgraded by a newer version). Try checking for updates again; if this keeps happening, please contact the team.",
       "checkUpdate": "Check for Updates"
     },
-    "details": "Technical details"
+    "details": "Technical details",
+    "schemaLease": {
+      "title": "Local data cannot be opened yet",
+      "retry": "Reopen Local Data",
+      "writer-active": "Another Beatrice instance is maintaining the local data. Reopen it after maintenance finishes.",
+      "readers-active": "Other Beatrice instances are using this local data. Close those instances before reopening it.",
+      "lock-corrupt": "The local data maintenance lock is damaged, so Beatrice cannot confirm whether it is still in use. Restart your computer, then reopen Beatrice. If this continues, contact support. Do not delete database files.",
+      "lock-unreadable": "The local data maintenance lock could not be read or saved. Check access to the data directory, then reopen it after access is restored. Contact support if this continues.",
+      "recovery-busy": "Another Beatrice instance is checking the local data maintenance lock. Reopen the local data shortly."
+    },
+    "corrupt": {
+      "title": "Local database is damaged",
+      "description": "Beatrice cannot read the local database. The file may be damaged or in use by another instance. Close other Beatrice instances and try again. If this continues, contact the development team. Do not delete database files."
+    },
+    "initFailed": {
+      "title": "Local database failed to start",
+      "description": "Beatrice hit an error opening the local database. Try again; if this continues, contact the development team.",
+      "retry": "Try again"
+    }
   },
   "agentIsland": {
     "native": {
@@ -2791,7 +2809,8 @@
           "toast": {
             "success": "cua-driver updated to the latest version",
             "failed": "Failed to update cua-driver. Please try again later."
-          }
+          },
+          "rateLimited": "Checked too often. Try again later."
         },
         "toast": {
           "enabled": "Direct computer control enabled",
@@ -5713,7 +5732,8 @@
     },
     "systemErrorTips": {
       "transientNetwork": "Network unstable ({{code}}): some background requests timed out. Check your VPN or network connection."
-    }
+    },
+    "retry": "Try again"
   },
   "findInPage": {
     "dialogAriaLabel": "Find in page",
@@ -6322,7 +6342,8 @@
           "cancel": "Keep Current Agent",
           "dontShowAgain": "Don’t remind me again"
         }
-      }
+      },
+      "steerNotSent": "Message not sent. Steer is temporarily unavailable; your draft has been kept."
     },
     "agentSelect": {
       "label": "Engine",
@@ -7188,7 +7209,8 @@
       "copyLink": "Copy link",
       "linkCopied": "Link copied",
       "viewSourceFile": "View source",
-      "openInSidebarFailed": "Failed to open in sidebar browser"
+      "openInSidebarFailed": "Failed to open in sidebar browser",
+      "fileUnavailable": "Can't find or access the file. It may have been moved or deleted."
     },
     "ghostSummon": {
       "directiveLabel": "Directive appended for the model",
@@ -8863,7 +8885,14 @@
         "daily": "Daily at {{time}}",
         "weekdays": "Weekdays at {{time}}",
         "weekly": "{{weekday}} at {{time}}",
-        "monthly": "Monthly on day {{day}} at {{time}}"
+        "monthly": "Monthly on day {{day}} at {{time}}",
+        "everyMinute": "Every minute",
+        "hourlyAt": "Hourly at minute {{minutes}}",
+        "atTimes": "At {{times}}",
+        "atHoursMinutes": "Hours {{hours}}, minutes {{minutes}}",
+        "monthDays": "Days {{days}} of the month",
+        "daysOrWeekdays": "{{days}} or {{weekdays}}",
+        "inMonths": "In {{months}}"
       },
       "categories": {
         "dev-automation": "Development automation",

@@ -3892,7 +3892,8 @@
           "available": "發現新版本 v{{version}}，更新後如系統權限失效需重新授權。",
           "checkFailed": "檢查更新失敗",
           "upToDate": "已是最新版本",
-          "readingVersion": "正在讀取版本…"
+          "readingVersion": "正在讀取版本…",
+          "rateLimited": "檢查更新太頻繁，請稍後再試"
         },
         "permissionIntro": {
           "description": "{{appName}} 將在本機安裝或啟動 Cua Driver，用於讀取螢幕並執行點選、輸入等操作。請僅在你主動發起自動操作電腦任務時啟用。",
@@ -6363,7 +6364,8 @@
       "linkCopied": "連結已複製",
       "fileCopied": "檔案已複製",
       "locateProject": "定位到專案",
-      "openInDefaultBrowser": "在瀏覽器開啟"
+      "openInDefaultBrowser": "在瀏覽器開啟",
+      "fileUnavailable": "無法找到或存取檔案，檔案可能已移動或刪除"
     },
     "generatedFiles": {
       "formats": {
@@ -7660,7 +7662,8 @@
       "createAgentPlaceholder": "你好，{{appName}}！",
       "recommendationShortcut": "Tab",
       "effortRuntimeDirty": "推理強度還在更新，稍等一下再傳送",
-      "switchFailed": "設定切換失敗，未生效"
+      "switchFailed": "設定切換失敗，未生效",
+      "steerNotSent": "未傳送，暫時無法插話，草稿已保留"
     },
     "homeSuggestions": {
       "morningBrief": {
@@ -9076,7 +9079,14 @@
         "monthly": "每月 {{day}} 日 {{time}}",
         "weekdays": "工作日 {{time}}",
         "daily": "每天 {{time}}",
-        "weekly": "{{weekday}} {{time}}"
+        "weekly": "{{weekday}} {{time}}",
+        "everyMinute": "每分鐘",
+        "hourlyAt": "每小時第 {{minutes}} 分",
+        "atTimes": "{{times}}",
+        "atHoursMinutes": "{{hours}} 時的第 {{minutes}} 分",
+        "monthDays": "每月 {{days}} 日",
+        "daysOrWeekdays": "{{days}}或每週 {{weekdays}}",
+        "inMonths": "{{months}}"
       },
       "categories": {
         "office-docs": "文件與辦公",
@@ -9884,7 +9894,8 @@
     },
     "toastContainer": {
       "ariaLabel": "通知區域"
-    }
+    },
+    "retry": "重試"
   },
   "voiceInputOverlay": {
     "submitWithShortcut": "完成並輸入（{{shortcut}}）",
@@ -10665,6 +10676,24 @@
       "confirm": "重啟並安裝更新",
       "title": "需要更新後才能繼續",
       "description": "本地資料已由更新版本的 Beatrice 升級，當前版本無法開啟。新版本已下載就緒，重啟安裝後即可恢復使用。"
+    },
+    "schemaLease": {
+      "title": "暫時無法開啟本機資料",
+      "retry": "重新開啟本機資料",
+      "writer-active": "另一個 Beatrice 執行個體正在維護本機資料。請等待維護結束後重新開啟。",
+      "readers-active": "其他 Beatrice 執行個體正在使用這份本機資料。請結束這些執行個體後重新開啟。",
+      "lock-corrupt": "本機資料的維護鎖記錄損壞，暫時無法確認是否仍有程式在使用它。請重新啟動電腦後開啟 Beatrice；若仍無法開啟，請聯絡支援人員。請勿刪除資料庫檔案。",
+      "lock-unreadable": "無法讀取或儲存本機資料的維護鎖。請檢查資料目錄的存取權限；恢復存取後重新開啟。若仍失敗，請聯絡支援人員。",
+      "recovery-busy": "另一個 Beatrice 執行個體正在檢查本機資料的維護鎖。請稍後重新開啟。"
+    },
+    "corrupt": {
+      "title": "本機資料庫已損壞",
+      "description": "Beatrice 無法讀取本機資料庫，檔案可能已損壞，或正被其他執行個體佔用。請關閉其他 Beatrice 執行個體後重試；若仍無法開啟，請聯絡開發團隊。請勿刪除資料庫檔案。"
+    },
+    "initFailed": {
+      "title": "本機資料庫啟動失敗",
+      "description": "Beatrice 開啟本機資料庫時發生錯誤。請重試；若持續出現，請聯絡開發團隊。",
+      "retry": "重試"
     }
   },
   "awbOffline": {

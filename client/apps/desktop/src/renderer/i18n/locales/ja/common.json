@@ -77,7 +77,25 @@
       "description": "ローカルデータがこのバージョンのアプリと一致しません（新しいバージョンで更新された可能性があります）。アップデートを再確認してください。解決しない場合は開発チームにお問い合わせください。",
       "checkUpdate": "アップデートを確認"
     },
-    "details": "技術的な詳細"
+    "details": "技術的な詳細",
+    "schemaLease": {
+      "title": "ローカルデータをまだ開けません",
+      "retry": "ローカルデータを開き直す",
+      "writer-active": "別の Beatrice がローカルデータを保守しています。完了後に開き直してください。",
+      "readers-active": "別の Beatrice がこのローカルデータを使用しています。そちらを終了してから開き直してください。",
+      "lock-corrupt": "ローカルデータの保守ロック記録が破損しているため、使用中か確認できません。パソコンを再起動してから Beatrice を開いてください。解決しない場合はサポートにお問い合わせください。データベースファイルは削除しないでください。",
+      "lock-unreadable": "ローカルデータの保守ロックを読み取り、または保存できません。データフォルダーへのアクセス権を確認し、アクセスを復旧してから開き直してください。解決しない場合はサポートにお問い合わせください。",
+      "recovery-busy": "別の Beatrice がローカルデータの保守ロックを確認しています。しばらくしてから開き直してください。"
+    },
+    "corrupt": {
+      "title": "ローカルデータベースが破損しています",
+      "description": "Beatrice がローカルデータベースを読み取れません。ファイルが破損しているか、別のインスタンスが使用中の可能性があります。他の Beatrice を終了してから再試行してください。解決しない場合は開発チームにお問い合わせください。データベースファイルは削除しないでください。"
+    },
+    "initFailed": {
+      "title": "ローカルデータベースを起動できません",
+      "description": "Beatrice がローカルデータベースを開く際にエラーが発生しました。再試行してください。解決しない場合は開発チームにお問い合わせください。",
+      "retry": "再試行"
+    }
   },
   "agentIsland": {
     "native": {
@@ -2790,7 +2808,8 @@
           "toast": {
             "success": "cua-driver を最新バージョンに更新しました",
             "failed": "cua-driver の更新に失敗しました。しばらくしてからもう一度お試しください。"
-          }
+          },
+          "rateLimited": "確認回数が多すぎます。しばらくしてから再試行してください。"
         },
         "toast": {
           "enabled": "コンピュータの直接操作を有効にしました",
@@ -5711,7 +5730,8 @@
     },
     "systemErrorTips": {
       "transientNetwork": "ネットワークが不安定です ({{code}})：一部のバックグラウンドリクエストがタイムアウトしました。VPN またはネットワーク接続を確認してください。"
-    }
+    },
+    "retry": "再試行"
   },
   "findInPage": {
     "dialogAriaLabel": "ページ内検索",
@@ -6320,7 +6340,8 @@
           "cancel": "現在の Agent を維持",
           "dontShowAgain": "次回から表示しない"
         }
-      }
+      },
+      "steerNotSent": "送信されていません。現在は割り込みできません。下書きは保持されています。"
     },
     "agentSelect": {
       "label": "エンジン",
@@ -7182,7 +7203,8 @@
       "copyLink": "リンクをコピー",
       "linkCopied": "リンクをコピーしました",
       "viewSourceFile": "ソースを表示",
-      "openInSidebarFailed": "サイドバーのブラウザで開けませんでした"
+      "openInSidebarFailed": "サイドバーのブラウザで開けませんでした",
+      "fileUnavailable": "ファイルが見つからないか、アクセスできません。移動または削除された可能性があります。"
     },
     "ghostSummon": {
       "directiveLabel": "モデルに追加された指示",
@@ -8848,7 +8870,14 @@
         "daily": "毎日 {{time}}",
         "weekdays": "平日 {{time}}",
         "weekly": "{{weekday}} {{time}}",
-        "monthly": "毎月{{day}}日 {{time}}"
+        "monthly": "毎月{{day}}日 {{time}}",
+        "everyMinute": "毎分",
+        "hourlyAt": "毎時 {{minutes}} 分",
+        "atTimes": "{{times}}",
+        "atHoursMinutes": "{{hours}} 時の {{minutes}} 分",
+        "monthDays": "毎月 {{days}} 日",
+        "daysOrWeekdays": "{{days}} または毎週 {{weekdays}}",
+        "inMonths": "{{months}}"
       },
       "categories": {
         "dev-automation": "開発自動化",

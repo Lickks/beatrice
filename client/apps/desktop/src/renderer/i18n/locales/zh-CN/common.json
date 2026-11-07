@@ -77,7 +77,25 @@
       "description": "本地数据版本与当前应用不匹配（通常是被更新版本升级过）。请重新检查更新；若持续出现，请联系开发团队。",
       "checkUpdate": "重新检查更新"
     },
-    "details": "技术细节"
+    "details": "技术细节",
+    "schemaLease": {
+      "title": "本地数据暂时无法打开",
+      "retry": "重新打开本地数据",
+      "writer-active": "另一个 Beatrice 实例正在维护本地数据。请等待维护结束后重新打开。",
+      "readers-active": "其他 Beatrice 实例正在使用这份本地数据。请退出这些实例后重新打开。",
+      "lock-corrupt": "本地数据的维护锁记录损坏，暂时无法确认是否仍有程序在使用它。请重启电脑后重新打开 Beatrice；若仍无法打开，请联系支持人员。请勿删除数据库文件。",
+      "lock-unreadable": "无法读取或保存本地数据的维护锁。请检查数据目录的访问权限；恢复访问后重新打开。若仍失败，请联系支持人员。",
+      "recovery-busy": "另一个 Beatrice 实例正在检查本地数据的维护锁。请稍后重新打开。"
+    },
+    "corrupt": {
+      "title": "本地数据库已损坏",
+      "description": "Beatrice 无法读取本地数据库，文件可能已损坏，或正被其它实例占用。请关闭其它 Beatrice 实例后重试；若仍无法打开，请联系开发团队。请勿删除数据库文件。"
+    },
+    "initFailed": {
+      "title": "本地数据库启动失败",
+      "description": "Beatrice 打开本地数据库时出错。请重试；若持续出现，请联系开发团队。",
+      "retry": "重试"
+    }
   },
   "agentIsland": {
     "native": {
@@ -2790,7 +2808,8 @@
           "toast": {
             "success": "cua-driver 已更新到最新版本",
             "failed": "cua-driver 更新失败，请稍后重试"
-          }
+          },
+          "rateLimited": "检查更新太频繁，请稍后再试"
         },
         "toast": {
           "enabled": "已启用直接电脑控制",
@@ -5711,7 +5730,8 @@
     },
     "systemErrorTips": {
       "transientNetwork": "网络不稳定 ({{code}})：部分后台请求超时，请检查 VPN 或网络连接"
-    }
+    },
+    "retry": "重试"
   },
   "findInPage": {
     "dialogAriaLabel": "页内查找",
@@ -6320,7 +6340,8 @@
           "cancel": "保留当前 Agent",
           "dontShowAgain": "下次不再提醒"
         }
-      }
+      },
+      "steerNotSent": "未发送，暂时无法插话，草稿已保留"
     },
     "agentSelect": {
       "label": "引擎",
@@ -7182,7 +7203,8 @@
       "copyLink": "复制链接",
       "linkCopied": "链接已复制",
       "viewSourceFile": "查看源代码",
-      "openInSidebarFailed": "在侧边栏浏览器中打开失败"
+      "openInSidebarFailed": "在侧边栏浏览器中打开失败",
+      "fileUnavailable": "无法找到或访问文件，文件可能已移动或删除"
     },
     "ghostSummon": {
       "directiveLabel": "追加给模型的指令",
@@ -8848,7 +8870,14 @@
         "daily": "每天 {{time}}",
         "weekdays": "工作日 {{time}}",
         "weekly": "{{weekday}} {{time}}",
-        "monthly": "每月 {{day}} 日 {{time}}"
+        "monthly": "每月 {{day}} 日 {{time}}",
+        "everyMinute": "每分钟",
+        "hourlyAt": "每小时第 {{minutes}} 分",
+        "atTimes": "{{times}}",
+        "atHoursMinutes": "{{hours}} 时的第 {{minutes}} 分",
+        "monthDays": "每月 {{days}} 日",
+        "daysOrWeekdays": "{{days}}或每周 {{weekdays}}",
+        "inMonths": "{{months}}"
       },
       "categories": {
         "dev-automation": "开发自动化",
