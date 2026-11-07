@@ -2431,3 +2431,52 @@ export function translateAccountRateLimitsUpdated(
     source: 'codex',
   });
 }
+
+/**
+ * collab 工具 → 状态条文案。三档,全部由 renderer 按 locale 落地
+ * (`localizeAgentStatus` 的 STATUS_KEYS 认这三个英文词):
+ * - spawn* → 启动新子代理;
+ * - `wait` → 等子代理(最常出现的长窗口);
+ * - 其余(sendInput / resumeAgent / closeAgent)→ 调度已有子代理。
+ */
+function collabStatusTextForTool(tool: string | undefined): string {
+  const name = (tool ?? '').toLowerCase();
+  if (name.startsWith('spawn')) return 'Spawning agent...';
+  if (name === 'wait') return 'Waiting for subagents...';
+  return 'Coordinating subagents...';
+}
+
+/**
+ * item.type → chip status 文案 (对齐 claude-code 6 类). null = 该 item 不触发 chip 切换
+ * (imageView/plan/userMessage/hookPrompt 等是 completed-only 或 UI 不暴露的 item)。
+ */
+export function statusTextForItem(item: { type?: string; command?: string; tool?: string; server?: string; kind?: string }): string | null {
+  switch (item.type) {
+    case 'reasoning':            return 'Thinking...';
+    case 'agentMessage':         return 'Generating...';
+    case 'commandExecution': {
+      // command 首词在 Windows 下可能是 `"C:\\...\\powershell.exe"` 完整路径带引号 —
+      // 直接拿会刷出超长 chip。剥引号 → 取 basename → 去 .exe 后缀, 显示 `powershell running...`。
+      const firstToken = (item.command ?? '').trim().split(/\s+/)[0] ?? '';
+      const unquoted = firstToken.replace(/^["']|["']$/g, '');
+      const basename = unquoted.split(/[\\/]/).pop() || '';
+      const head = basename.replace(/\.exe$/i, '') || 'shell';
+      return `${head} running...`;
+    }
+    case 'fileChange':           return 'Editing files...';
+    // 带上 server 拼成 `mcp:server:tool`,桌面状态条与 Claude 的 `mcp__server__tool` 走同一套解析。
+    case 'mcpToolCall':          return item.server && item.tool ? `mcp:${item.server}:${item.tool} running...` : `${item.tool ?? 'mcp'} running...`;
+    case 'dynamicToolCall':      return `${item.tool ?? 'tool'} running...`;
+    // 协作通道只给固定状态词,不拼 item.tool:`wait` / `sendInput` 这些原始工具名会原样
+    // 落进状态条(中文界面显示「wait 运行中…」),而且它们是对已有子代理的调度动作,
+    // 说成「某工具在跑」本身就是错的。三档语义见 collabStatusTextForTool。
+    case 'collabAgentToolCall':  return collabStatusTextForTool(item.tool);
+    // interacted/interrupted 活动(followup/send/interrupt 的伴生事件)不是新代理
+    // 启动,不闪启动状态 —— itemStarted 在 translator 静默这些 kind 之前就会推 chip。
+    case 'subAgentActivity':     return item.kind === 'started' ? 'Spawning agent...' : null;
+    case 'webSearch':            return 'Searching web...';
+    case 'imageGeneration':      return 'Generating image...';
+    case 'contextCompaction':    return 'Compacting...';
+    default:                     return null;
+  }
+}

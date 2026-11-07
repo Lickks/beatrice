@@ -190,6 +190,23 @@ describe('Team provider conversation replay', () => {
     adapter.dispose();
   });
 
+  it('Codex status follows the item stage like Solo and usage refreshes keep it', () => {
+    const adapter = createTeamEngineAdapter(); const run = codex();
+    expect(data(adapter.start(run), 'status').map(s => s.status)).toEqual(['Running']);
+    const accept = (method: string, params: unknown) => adapter.accept({ ...run, direction: 'inbound', event: { method, params } });
+    const statuses = (method: string, params: unknown) => data(accept(method, params), 'status').map(s => s.status);
+    accept('turn/started', { threadId: 'root', turn: { id: 't1' } });
+    expect(statuses('item/started', { threadId: 'root', turnId: 't1', item: { id: 'r', type: 'reasoning', summary: [], content: [] } })).toEqual(['Thinking...']);
+    expect(statuses('item/started', { threadId: 'root', turnId: 't1', item: { id: 'c', type: 'commandExecution', command: 'echo hi', cwd: '/tmp', status: 'inProgress' } })).toEqual(['echo running...']);
+    expect(statuses('item/completed', { threadId: 'root', turnId: 't1', item: { id: 'c', type: 'commandExecution', command: 'echo hi', cwd: '/tmp', status: 'completed', aggregatedOutput: 'hi', exitCode: 0 } })).toEqual(['Generating...']);
+    expect(statuses('item/started', { threadId: 'root', turnId: 't1', item: { id: 'm', type: 'agentMessage', text: '' } })).toEqual(['Generating...']);
+    const refresh = usage(120); refresh.params.threadId = 'root'; refresh.params.turnId = 't1';
+    expect(statuses(refresh.method, refresh.params)).toEqual(['Generating...']);
+    const final = accept('turn/completed', { threadId: 'root', turn: { id: 't1', status: 'completed' } });
+    expect(data(final, 'status').at(-1)).toMatchObject({ isRunning: false });
+    adapter.dispose();
+  });
+
   it('P1 child terminal errors update the child card without ending or interacting with root', () => {
     const adapter = createTeamEngineAdapter(); const run = codex(); adapter.start(run);
     const accept = (method: string, params: unknown) => adapter.accept({ ...run, direction: 'inbound', event: { method, params } });

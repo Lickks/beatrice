@@ -2,7 +2,7 @@ import type { AgentEvent } from './types/events.js';
 import type { AsyncQueue } from './agents/shared/async-queue.js';
 import { createCodexTurnDiffProjector } from './agents/codex/turn-diff.js';
 import { createSubagentLiveCardTracker, type SubagentLiveCardUpdate } from './agents/codex/subagent-live-cards.js';
-import { readCodexSubagentSpawnRegistration } from './agents/codex/translator.js';
+import { readCodexSubagentSpawnRegistration, statusTextForItem } from './agents/codex/translator.js';
 import { UsageTracker } from './agents/shared/usage-tracker.js';
 import { resetClaudeGenerationTiming } from './agents/claude-code/generation-timing.js';
 import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
@@ -77,6 +77,8 @@ interface Run {
   providerTurns: Set<string>;
   handledCollabTerminals: Set<string>;
   activeTurn?: string;
+  /** Last foreground status text; usage refreshes repeat it instead of resetting to Running. */
+  statusText: string;
   rootThread?: string;
   cwd: string;
   diff: ReturnType<typeof createCodexTurnDiffProjector>;
@@ -195,7 +197,7 @@ export function createTeamEngineAdapter(options: {
           modelUsageCumulativeStartsAtZero: () => input.freshExecution !== false,
         },
         codex: { rt: codexRt, log }, pending: new Map(), providerTurns: new Set(), handledCollabTerminals: new Set(),
-        done: false, finished: false, cwd: '', diff: createCodexTurnDiffProjector(),
+        statusText: 'Running', done: false, finished: false, cwd: '', diff: createCodexTurnDiffProjector(),
         childTerminals: new Set(), childRuntimes: new Map(),
       };
       runs.set(key(input), run);
@@ -375,6 +377,7 @@ export function createTeamEngineAdapter(options: {
             }
             run.activeTurn = turn.id;
             run.done = false;
+            run.statusText = 'Running';
             beginCodexGenerationTurn(run.codex.rt, turn.id);
             return;
           }
@@ -385,7 +388,7 @@ export function createTeamEngineAdapter(options: {
             if (typeof window === 'number') run.tracker.setContextWindow(window);
             ingestCodexUsage(params as unknown as Parameters<typeof ingestCodexUsage>[0], run.tracker,
               run.codex.rt, run.execution.cursors, input.generation, run.input.model, 'standard');
-            queue.push({ type: 'status', data: { status: 'Running', isRunning: true, ...run.tracker.snapshot() }, source: 'codex' });
+            queue.push({ type: 'status', data: { status: run.statusText, isRunning: true, ...run.tracker.snapshot() }, source: 'codex' });
             return;
           }
           case 'turn/completed': {
@@ -402,7 +405,16 @@ export function createTeamEngineAdapter(options: {
           default: if (run.done && !lateCollab && !isChild) return;
         }
         switch (method) {
-          case 'item/started': case 'item/updated': case 'item/completed':
+          case 'item/started': case 'item/updated': case 'item/completed': {
+            // Same status wording as Solo: the item kind names the stage, and a finished
+            // item falls back to Generating... until the next one starts or the turn ends.
+            const foreground = !isChild && !lateCollab && !run.done;
+            const pushStatus = (text: string | null) => {
+              if (!text) return;
+              run.statusText = text;
+              queue.push({ type: 'status', data: { status: text, isRunning: true, ...run.tracker.snapshot() }, source: 'codex' });
+            };
+            if (foreground && method === 'item/started') pushStatus(statusTextForItem(record(params.item) ?? {}));
             try {
               translateItemNotification(method.slice(5) as 'started' | 'updated' | 'completed',
                 params as unknown as Parameters<typeof translateItemNotification>[1], translationQueue, translationContext);
@@ -418,7 +430,9 @@ export function createTeamEngineAdapter(options: {
               } });
               else emitCard(update);
             }
+            if (foreground && method === 'item/completed') pushStatus('Generating...');
             return;
+          }
           case 'item/agentMessage/delta': call(translateAgentMessageDelta); return;
           case 'item/reasoning/summaryTextDelta': call(translateReasoningSummaryTextDelta); return;
           case 'item/reasoning/summaryPartAdded': call(translateReasoningSummaryPartAdded); return;
