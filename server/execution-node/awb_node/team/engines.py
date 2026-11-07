@@ -364,8 +364,13 @@ class ClaudeTurn(NativeConversation):
             if self.req.chat_id and params.get("sessionId") != self.req.session_key:
                 return
             self._last_event_at = time.monotonic()
-            self._raw(params.get("message") or {})
-            self._handle_sdk(params.get("message") or {})
+            message = params.get("message") or {}
+            if self.req.chat_id:  # TEAMDIAG 临时诊断：只记类型，不记内容
+                inner = message.get("event") if isinstance(message.get("event"), dict) else {}
+                sub = inner.get("type") if message.get("type") == "stream_event" else message.get("subtype")
+                log.info("TEAMDIAG raw session=%s type=%s sub=%s", self.req.session_key, message.get("type"), sub)
+            self._raw(message)
+            self._handle_sdk(message)
         elif method == "session/closed" and not self._done.is_set():
             reason = str(params.get("reason") or "")
             if self._result_seen_at is not None:
@@ -557,6 +562,8 @@ class ClaudeTurn(NativeConversation):
             params["captureFileChanges"] = True
             params["extraOptions"]["enableFileCheckpointing"] = True
             params["extraOptions"]["includePartialMessages"] = True
+            log.info("TEAMDIAG start session=%s includePartialMessages=%s", self.req.session_key,
+                     params["extraOptions"].get("includePartialMessages"))
         anchor = self.req.resume_anchor
         if anchor.get("assistant_uuid"):
             params["resumeSessionAt"] = anchor["assistant_uuid"]
