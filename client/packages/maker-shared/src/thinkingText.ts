@@ -107,3 +107,15 @@ export function tokenizeThinkingText(value: string): ThinkingTextToken[] {
   flushPlain(value.length);
   return tokens;
 }
+
+/** A blank line between two reasoning paragraphs (Codex joins summary sections this way). */
+export const THINKING_PARAGRAPH_BREAK = /\n\s*\n/;
+
+/** Single-line preview: paragraphs joined by a visible separator instead of running together. */
+export function thinkingPreviewText(content: string): string {
+  return content
+    .split(THINKING_PARAGRAPH_BREAK)
+    .map((paragraph) => paragraph.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join(' · ');
+}

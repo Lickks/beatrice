@@ -7,6 +7,8 @@
  * allows block layouts that do not belong inside compact activity rows.
  *
  * Supported syntax is intentionally narrow and deterministic:
+ *   - blank-line separated paragraphs → one line each with a small gap
+ *     (Codex reasoning summaries are a list of short sections joined this way);
  *   - paired `**text**` → medium-weight text (500, per docs/design-rules/cindy-design-system.md);
  *   - paired backtick runs → inline monospace text;
  *   - malformed / unmatched delimiters remain literal text.
@@ -15,13 +17,14 @@
  */
 
 import { Fragment, memo, useMemo } from 'react';
-import { tokenizeThinkingText } from '@cindy/maker-shared/thinking-text';
+import { THINKING_PARAGRAPH_BREAK, tokenizeThinkingText } from '@cindy/maker-shared/thinking-text';
 
-export { tokenizeThinkingText } from '@cindy/maker-shared/thinking-text';
+import { cn } from '@/lib/utils';
+
+export { thinkingPreviewText, tokenizeThinkingText } from '@cindy/maker-shared/thinking-text';
 export type { ThinkingTextToken } from '@cindy/maker-shared/thinking-text';
 
-/** Shared compact renderer for live, expanded, and standalone thinking views. */
-export const ThinkingText = memo(function ThinkingText({ content }: { content: string }) {
+function InlineThinkingText({ content }: { content: string }) {
   const tokens = useMemo(() => tokenizeThinkingText(content), [content]);
   return (
     <>
@@ -46,6 +49,24 @@ export const ThinkingText = memo(function ThinkingText({ content }: { content: s
         }
         return <Fragment key={`text-${index}`}>{token.value}</Fragment>;
       })}
+    </>
+  );
+}
+
+/** Shared compact renderer for live, expanded, and standalone thinking views. */
+export const ThinkingText = memo(function ThinkingText({ content }: { content: string }) {
+  const paragraphs = useMemo(
+    () => content.split(THINKING_PARAGRAPH_BREAK).filter((paragraph) => paragraph.trim()),
+    [content],
+  );
+  if (paragraphs.length <= 1) return <InlineThinkingText content={paragraphs[0] ?? ''} />;
+  return (
+    <>
+      {paragraphs.map((paragraph, index) => (
+        <span key={index} data-thinking-paragraph="" className={cn('block', index > 0 && 'mt-1')}>
+          <InlineThinkingText content={paragraph} />
+        </span>
+      ))}
     </>
   );
 });

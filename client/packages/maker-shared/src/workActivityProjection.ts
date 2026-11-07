@@ -11,6 +11,7 @@ import {
   commandIntentsFromActions,
   type CommandIntent,
 } from './commandIntent';
+import { thinkingPreviewText } from './thinkingText';
 import {
   describeToolUse,
   humanizeToolToken,
@@ -211,7 +212,7 @@ function projectThinkingMessage<TMessage extends WorkActivityMessageLike>(
 ): ProjectedThinkingActivity | null {
   if (message.thinkingRedacted) return null;
   const rawContent = message.content.trim();
-  const content = rawContent.replace(/\s+/g, ' ');
+  const content = thinkingPreviewText(rawContent);
   return content
     ? { kind: 'thinking', key: message.clientId, rawContent, content }
     : null;

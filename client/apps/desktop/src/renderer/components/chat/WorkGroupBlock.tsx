@@ -47,7 +47,7 @@ import {
 } from './activityRowChrome';
 import { AgentActionRow, type AgentActionRowProps } from './AgentActionRow';
 import { ThinkingCard, formatDuration } from './ThinkingCard';
-import { ThinkingText } from './ThinkingText';
+import { ThinkingText, thinkingPreviewText } from './ThinkingText';
 import {
   projectRecentWorkActivities,
   projectWorkActivities,
@@ -88,7 +88,7 @@ function thinkingActivityForMessage(
 ): ProjectedThinkingActivity | null {
   if (message.thinkingRedacted) return null;
   const rawContent = message.content.trim();
-  const content = rawContent.replace(/\s+/g, ' ');
+  const content = thinkingPreviewText(rawContent);
   return content
     ? { kind: 'thinking', key: message.clientId, rawContent, content }
     : null;

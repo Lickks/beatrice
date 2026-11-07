@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { tokenizeThinkingText } from '../thinkingText.js';
+import { thinkingPreviewText, tokenizeThinkingText } from '../thinkingText.js';
 
 describe('tokenizeThinkingText', () => {
   it('removes paired Codex strong markers and preserves inline code semantics', () => {
@@ -29,5 +29,18 @@ describe('tokenizeThinkingText', () => {
       { kind: 'code', value: 'a ` b' },
       { kind: 'text', value: ' and [docs](https://example.com)' },
     ]);
+  });
+});
+
+describe('thinkingPreviewText', () => {
+  it('keeps Codex summary sections apart in the one-line preview', () => {
+    expect(thinkingPreviewText('**Preparing exact crop**\n\n**Inspecting image boundaries**'))
+      .toBe('**Preparing exact crop** · **Inspecting image boundaries**');
+  });
+
+  it('folds single line breaks and stray blank lines into one paragraph', () => {
+    expect(thinkingPreviewText('checking the\ncurrent state')).toBe('checking the current state');
+    expect(thinkingPreviewText('\n\n  a\n \n\n b  \n')).toBe('a · b');
+    expect(thinkingPreviewText('  \n ')).toBe('');
   });
 });

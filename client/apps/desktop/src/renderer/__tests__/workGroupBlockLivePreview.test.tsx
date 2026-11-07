@@ -305,6 +305,27 @@ describe('WorkGroupBlock — running latest-five preview', () => {
     expect(document.querySelectorAll('[data-live-work-activity="thinking"]')).toHaveLength(1);
   });
 
+  it('separates Codex summary sections when collapsed and stacks them tightly when expanded', () => {
+    render(
+      createElement(WorkGroupBlock, {
+        blockId: 'work:t1',
+        isStreaming: true,
+        childItems: [thinking(mkThinking('th1', '**Preparing exact crop**\n\n**Inspecting image boundaries**'))],
+      }),
+    );
+    const row = document.querySelector<HTMLButtonElement>('[data-live-work-activity="thinking"]');
+    if (!row) throw new Error('Missing live thinking row');
+    expect(row.textContent).toBe('Preparing exact crop · Inspecting image boundaries');
+
+    fireEvent.click(row);
+    expect(row.getAttribute('aria-expanded')).toBe('true');
+    expect([...row.querySelectorAll('[data-thinking-paragraph]')].map((p) => p.textContent)).toEqual([
+      'Preparing exact crop',
+      'Inspecting image boundaries',
+    ]);
+    expect(row.textContent).not.toContain('\n');
+  });
+
   it('continues updating an expanded live reasoning row as deltas arrive', () => {
     const { rerender } = render(
       createElement(WorkGroupBlock, {

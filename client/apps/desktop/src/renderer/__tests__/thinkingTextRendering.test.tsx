@@ -54,6 +54,31 @@ describe('ThinkingText — limited inline markup', () => {
   });
 });
 
+describe('ThinkingText — paragraphs', () => {
+  it('puts each blank-line separated paragraph on its own line without an empty line between', () => {
+    const { container } = render(
+      createElement(ThinkingText, {
+        content: '**Checking image dimensions**\n\n**Cropping source image**',
+      }),
+    );
+    const paragraphs = container.querySelectorAll('[data-thinking-paragraph]');
+    expect([...paragraphs].map((p) => p.textContent)).toEqual([
+      'Checking image dimensions',
+      'Cropping source image',
+    ]);
+    expect(paragraphs[0].className).toContain('block');
+    expect(paragraphs[1].className).toContain('mt-1');
+    expect(container.textContent).not.toContain('\n');
+    expect(screen.getByText('Cropping source image').classList.contains('font-medium')).toBe(true);
+  });
+
+  it('renders a single paragraph inline', () => {
+    const { container } = render(createElement(ThinkingText, { content: 'one\nparagraph' }));
+    expect(container.querySelector('[data-thinking-paragraph]')).toBeNull();
+    expect(container.textContent).toBe('one\nparagraph');
+  });
+});
+
 describe('ThinkingCard — shared thinking presentation', () => {
   it('uses the same marker rendering after the standalone card is expanded', () => {
     const { container } = render(
