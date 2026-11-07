@@ -5,7 +5,7 @@ import type { QuotaKind } from "./types";
 
 const COPY = {
   token: { title: "自定义 5 小时 Token 额度", label: "每档上限（百万 Token）", step: "0.1", min: "0.1" },
-  workspace: { title: "自定义工作区配额", label: "配额（MB）", step: "1", min: "1" },
+  workspace: { title: "自定义磁盘配额", label: "配额（MB）", step: "1", min: "1" },
 } as const;
 
 export default function QuotaModal({

@@ -8,16 +8,20 @@ export const TAG_LABEL: Record<SpaceEntryTag, string> = {
   cache: "下载缓存",
   regenerable: "可重新生成",
   user: "用户文件",
-  readonly: "只读",
+  orphan: "已删账号遗留",
+  engine_old: "旧引擎版本",
+  log: "日志",
 };
 
 /** 受保护条目的标签文字和鼠标悬停说明 */
 export const REASON_LABEL: Record<Exclude<SpaceProtectReason, "root">, [string, string]> = {
   session: ["会话记录", "会话记录和回退要用的文件，不能删"],
-  trash: ["回收站", "回收站在下面的「回收站」里放回或清空"],
   credential: ["凭证", "SSH 密钥、Git / GitHub 登录这类凭证，不能删"],
   agent_config: ["账号配置", "账号的 Claude / Codex / Agents 配置，不能删"],
   contains: ["含受保护内容", "里面有不能删的东西，展开后逐项勾选"],
+  account: ["账号目录", "现有账号的个人目录，展开后按这个账号的规则勾选"],
+  engine_active: ["在用的引擎", "引擎的当前版或上一版，不能删"],
+  node: ["节点运行需要", "节点运行要用的文件（认证、密钥、socket、状态等），不能删"],
 };
 
 export const SKIP_REASON: Record<string, string> = {
@@ -25,8 +29,6 @@ export const SKIP_REASON: Record<string, string> = {
   space_in_use: "有进程正在使用",
   space_path_missing: "已不存在",
   space_path_invalid: "路径中间有软链",
-  space_restore_target_exists: "原位置已有同名文件",
-  space_restore_failed: "放回失败",
 };
 
 export const ORDER_STATUS: Record<SpaceOrder["status"], [string, "ok" | "warn" | "bad" | "off"]> = {
@@ -38,7 +40,6 @@ export const ORDER_STATUS: Record<SpaceOrder["status"], [string, "ok" | "warn" |
 };
 
 export const ORDER_SOURCE: Record<SpaceOrder["source"], string> = { manual: "按项目清理", browse: "文件浏览", rule: "清理规则" };
-export const MODE_LABEL = { trash: "移到回收站", purge: "立即释放" } as const;
 
 export const TRIGGER_LABEL = { daily: "每天定时", node_disk: "节点磁盘超过", user_quota: "账号配额超过" } as const;
 

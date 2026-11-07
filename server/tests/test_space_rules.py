@@ -87,46 +87,54 @@ def _code(fn) -> str:
 
 def test_clean_validates_targets(env) -> None:
     clean = env.cleanup.clean
-    assert _code(lambda: clean({"mode": "trash", "targets": [{"user_id": "u1", "paths": ["../etc"]}]})) == "space_path_invalid"
-    assert _code(lambda: clean({"mode": "trash", "targets": [{"user_id": "u1", "paths": ["/etc"]}]})) == "space_path_invalid"
-    assert _code(lambda: clean({"mode": "purge", "targets": [{"node_id": "n1", "paths": ["logs"]}]})) == "space_node_readonly"
-    assert _code(lambda: clean({"mode": "trash", "targets": [{"user_id": "u1", "items": {"nope": {}}}]})) == "space_items_invalid"
-    assert _code(lambda: clean({"mode": "trash", "targets": [{"user_id": "u1", "items": TMP, "paths": ["home/tmp"]}]})) == "bad_params"
-    assert _code(lambda: clean({"mode": "later", "targets": [{"user_id": "u1", "items": TMP}]})) == "bad_params"
+    assert _code(lambda: clean({"targets": [{"user_id": "u1", "paths": ["../etc"]}]})) == "space_path_invalid"
+    assert _code(lambda: clean({"targets": [{"user_id": "u1", "paths": ["/etc"]}]})) == "space_path_invalid"
+    assert _code(lambda: clean({"targets": [{"node_id": "n1", "items": TMP}]})) == "bad_params"
+    assert _code(lambda: clean({"targets": [{"node_id": "n1", "user_id": "u1", "paths": ["logs"]}]})) == "bad_params"
+    assert _code(lambda: clean({"targets": [{"user_id": "u1", "items": {"nope": {}}}]})) == "space_items_invalid"
+    assert _code(lambda: clean({"targets": [{"user_id": "u1", "items": TMP, "paths": ["home/tmp"]}]})) == "bad_params"
     assert env.calls == []
 
 
 def test_order_runs_each_account_and_records_results(env) -> None:
-    order = env.cleanup.clean({"mode": "trash", "targets": [{"user_id": "u1", "items": TMP}, {"user_id": "bob", "items": TMP}]})
+    order = env.cleanup.clean({"targets": [{"user_id": "u1", "items": TMP}, {"user_id": "bob", "items": TMP}]})
     done = env.cleanup.order_get({"order_id": order["id"]})
     assert done["status"] == "done" and done["source"] == "manual" and done["freed_bytes"] == 20
     assert [r["username"] for r in done["results"]] == ["alice", "bob"]
     node, method, params = env.calls[0]
     assert (node, method) == ("n1", "space_clean")
-    assert params == {"user_id": "u1", "order_id": order["id"], "mode": "trash", "items": TMP}
+    assert params == {"user_id": "u1", "order_id": order["id"], "items": TMP}
     assert done["finished_at"]
 
 
 def test_paths_order_is_browse_and_failures_are_partial(env) -> None:
     env.failing.add("u2")
-    order = env.cleanup.clean({"mode": "purge", "targets": [{"user_id": "u1", "paths": ["home/x"]}, {"user_id": "u2", "paths": ["home/y"]}]})
+    order = env.cleanup.clean({"targets": [{"user_id": "u1", "paths": ["home/x"]}, {"user_id": "u2", "paths": ["home/y"]}]})
     done = env.cleanup.order_get({"order_id": order["id"]})
     assert done["source"] == "browse" and done["status"] == "partial"
     assert done["results"][1]["status"] == "failed" and "unavailable" in done["results"][1]["error"]
     env.failing.add("u1")
-    again = env.cleanup.order_get({"order_id": env.cleanup.clean({"mode": "purge", "targets": [{"user_id": "u1", "paths": ["home/x"]}]})["id"]})
+    again = env.cleanup.order_get({"order_id": env.cleanup.clean({"targets": [{"user_id": "u1", "paths": ["home/x"]}]})["id"]})
     assert again["status"] == "failed"
+
+
+def test_node_target_goes_to_that_node(env) -> None:
+    order = env.cleanup.clean({"targets": [{"node_id": "n2", "paths": ["logs/a.log", "operators/gone"]}]})
+    done = env.cleanup.order_get({"order_id": order["id"]})
+    assert env.calls[-1] == ("n2", "space_clean", {"scope": "node", "order_id": order["id"], "paths": ["logs/a.log", "operators/gone"]})
+    assert done["status"] == "done" and done["source"] == "browse"
+    assert (done["results"][0]["node_id"], done["results"][0]["user_id"], done["freed_bytes"]) == ("n2", None, 10)
 
 
 def test_cancel_stops_before_next_account(env) -> None:
     env.hooks["space_clean"] = lambda params: env.store.update_space_order(params["order_id"], cancel_requested=True)
-    order = env.cleanup.clean({"mode": "trash", "targets": [{"user_id": "u1", "items": TMP}, {"user_id": "u2", "items": TMP}]})
+    order = env.cleanup.clean({"targets": [{"user_id": "u1", "items": TMP}, {"user_id": "u2", "items": TMP}]})
     done = env.cleanup.order_get({"order_id": order["id"]})
     assert done["status"] == "cancelled" and len(done["results"]) == 1
 
 
 def test_restart_fails_running_orders(env) -> None:
-    order = env.store.create_space_order(id="sco_x", source="manual", rule_id=None, mode="trash", targets=[], client_ip=None)
+    order = env.store.create_space_order(id="sco_x", source="manual", rule_id=None, targets=[], client_ip=None)
     assert order["status"] == "running"
     SpaceCleanup(store=env.store, service=env.service, node_call=lambda *a, **k: None)
     stale = env.store.get_space_order("sco_x")
@@ -151,7 +159,7 @@ def test_list_routes_to_account_or_node(env) -> None:
 def _rule(**over: Any) -> dict[str, Any]:
     base = {
         "id": "r1", "name": "每天三点", "enabled": True, "trigger": {"kind": "daily", "hour": 3},
-        "scope": {}, "exclude_user_ids": [], "items": TMP, "mode": "trash",
+        "scope": {}, "exclude_user_ids": [], "items": TMP,
     }
     return {**base, **over}
 
@@ -169,7 +177,7 @@ def test_rule_roundtrip_and_validation(env) -> None:
     assert env.cleanup.rules_get()["rules"] == [rule]
     for bad in (
         _rule(id="bad id"), _rule(name=""), _rule(trigger={"kind": "weekly"}), _rule(trigger={"kind": "daily", "hour": 24}),
-        _rule(trigger={"kind": "node_disk", "percent": 0}), _rule(items={"nope": {}}), _rule(mode="x"), _rule(scope={"kind": "robot"}),
+        _rule(trigger={"kind": "node_disk", "percent": 0}), _rule(items={"nope": {}}), _rule(scope={"kind": "robot"}),
     ):
         assert _code(lambda bad=bad: env.cleanup.rules_set({"rules": [bad]})) in ("space_rule_invalid", "bad_params")
     assert _code(lambda: env.cleanup.rules_set({"rules": [_rule(), _rule()]})) == "space_rule_invalid"
@@ -200,12 +208,12 @@ def test_disabled_rules_never_fire(env) -> None:
 
 
 def test_node_disk_rule_targets_that_node_with_cooldown(env) -> None:
-    env.cleanup.rules_set({"rules": [_rule(trigger={"kind": "node_disk", "percent": 85}, mode="purge")]})
+    env.cleanup.rules_set({"rules": [_rule(trigger={"kind": "node_disk", "percent": 85})]})
     assert env.cleanup.tick() == []
     env.service.nodes[0]["resource"]["disk_percent"] = 91.0
     [order_id] = env.cleanup.tick()
     order = env.cleanup.order_get({"order_id": order_id})
-    assert [t["user_id"] for t in order["targets"]] == ["u1", "u2"] and order["mode"] == "purge"
+    assert [t["user_id"] for t in order["targets"]] == ["u1", "u2"]
     assert env.cleanup.tick() == []  # 冷却中
     env.clock["now"] += RULE_COOLDOWN_SEC
     assert len(env.cleanup.tick()) == 1

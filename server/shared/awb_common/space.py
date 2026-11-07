@@ -1,10 +1,11 @@
 """空间清理的判定：清理项目清单、保护名单、类别标签、目录统计。
 
 节点按这一份判定能删什么、执行前再判定一次；控制面拿清单给管理端展示、校验参数。
-路径一律是相对账号个人目录（``personal_root``）的 POSIX 路径，比如 ``home/tmp/x``。
+账号的路径相对账号个人目录（``personal_root``），比如 ``home/tmp/x``；节点数据目录的路径
+相对节点 ``data_dir``，比如 ``logs/x.log``，其中 ``operators/<账号>/...`` 按那个账号的规则判。
 
-这里只读不写：统计、扫描都以 root 身份 ``lstat``，不跟随软链。删除由节点以账号自己的
-身份执行（``awb_node.space_ops``）。
+这里只读不写：统计、扫描都以 root 身份 ``lstat``，不跟随软链。删除由节点执行
+（``awb_node.space_ops``）：账号的东西以账号自己的身份删，节点自己的文件以 root 删。
 """
 
 from __future__ import annotations
@@ -18,16 +19,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
-#: 回收站：每张清理单一批，目录名 ``<创建时间戳>-<清理单 id>``，72 小时后由节点清空
-TRASH_DIR = "home/.beatrice-trash"
-TRASH_TTL_SEC = 72 * 3600
-_BATCH_RE = re.compile(r"^(\d{10})-([A-Za-z0-9_-]{1,80})$")
-
-#: 这些路径（及其下面的一切）任何入口都删不掉，值是原因：会话记录和回退要用的、回收站本身、凭证
+#: 这些路径（及其下面的一切）任何入口都删不掉，值是原因：会话记录和回退要用的、凭证
 PROTECTED_PREFIXES: dict[str, str] = {
     "state": "session",
     "home/.xdt-server": "session",
-    TRASH_DIR: "trash",
     "home/.ssh": "credential",
     "home/.gnupg": "credential",
     "home/.netrc": "credential",
@@ -116,7 +111,7 @@ def _under(rel: str, prefix: str) -> bool:
 
 
 def protect_reason(rel: str) -> str | None:
-    """这条路径为什么不能删：``root`` 容器目录 / ``session`` / ``trash`` / ``credential`` /
+    """这条路径为什么不能删：``root`` 容器目录 / ``session`` / ``credential`` /
     ``agent_config`` / ``contains``（删它会连带删到受保护的东西）；能删返回 None。
 
     只看路径；目录里藏着 home 下的 ``.claude`` 这类要另看 ``TreeStats.has_protected``。
@@ -135,6 +130,66 @@ def protect_reason(rel: str) -> str | None:
 
 def is_protected(rel: str) -> bool:
     return protect_reason(rel) is not None
+
+
+# ---------------------------------------------------------------------------
+# 节点数据目录
+# ---------------------------------------------------------------------------
+
+#: 只能展开的容器目录
+NODE_ROOTS = frozenset({"", "operators", "engine-runtimes", "logs", "client-logs", "tmp"})
+#: 里面的东西都能删：日志、临时文件
+NODE_FREE = ("logs", "client-logs", "tmp")
+ENGINES_DIR = "engine-runtimes"
+_ACCOUNT_PATH = re.compile(r"^operators/([^/]+)(?:/(.+))?$")
+
+
+@dataclass
+class NodeView:
+    """判定节点数据目录要的现场：哪些 ``operators/<目录>`` 是现有账号、哪些引擎版本在用。"""
+
+    #: 个人目录名 → 账号 id
+    accounts: dict[str, str]
+    #: 引擎的当前版和上一版（``engine-runtimes/<引擎>/versions/<版本>``）
+    keep: frozenset[str]
+
+
+def account_path(rel: str, view: NodeView) -> tuple[str, str] | None:
+    """``operators/<现有账号>/<子路径>`` → (账号 id, 子路径)；账号目录本身子路径是 ``""``。"""
+    match = _ACCOUNT_PATH.match(rel)
+    if match and match.group(1) in view.accounts:
+        return view.accounts[match.group(1)], match.group(2) or ""
+    return None
+
+
+def node_reason(rel: str, view: NodeView, *, is_dir: bool) -> str | None:
+    """节点数据目录里这条路径为什么不能删：``root`` / ``account``（现有账号的个人目录，进去按账号的规则）/
+    ``engine_active``（在用的引擎版本）/ ``node``（节点运行要用的）；能删返回 None。"""
+    if rel in NODE_ROOTS:
+        return "root"
+    parts = rel.split("/")
+    if parts[0] == "operators":
+        if parts[1] in view.accounts:
+            return "account"
+        return "node" if parts[1].startswith(".") else None  # .usage-meter 这类是节点自己的
+    if parts[0] == ENGINES_DIR:
+        if len(parts) == 2:
+            return "root" if is_dir else "node"
+        if parts[2] != "versions":
+            return "node"  # current / previous 软链
+        if len(parts) == 3:
+            return "root"
+        return "engine_active" if "/".join(parts[:4]) in view.keep else None
+    if parts[0] in NODE_FREE:
+        return None
+    return "node"
+
+
+def node_tag(rel: str, reason: str | None) -> str:
+    if reason:
+        return "protected"
+    top = rel.split("/", 1)[0]
+    return {"operators": "orphan", ENGINES_DIR: "engine_old", "tmp": "tmp"}.get(top, "log")
 
 
 def is_workspace_root(rel: str) -> bool:
@@ -285,8 +340,11 @@ class _StatsCache:
 STATS_CACHE = _StatsCache()
 
 
-def list_dir(root: Path, rel: str, *, readonly: bool = False, refresh: bool = False) -> dict[str, Any]:
-    """列一层：每个子项的大小、修改时间、类别、能不能删和不能删的原因，按大小从大到小。"""
+def list_dir(root: Path, rel: str, *, node: NodeView | None = None, refresh: bool = False) -> dict[str, Any]:
+    """列一层：每个子项的大小、修改时间、类别、能不能删和不能删的原因，按大小从大到小。
+
+    ``node`` 给了就按节点数据目录的规则判（``root`` 是 ``data_dir``），现有账号的目录带上 ``account_id``。
+    """
     target = root / rel if rel else root
     if not target.is_dir() or target.is_symlink():
         raise SpaceError(f"not a directory: {rel or '/'}", "space_path_missing")
@@ -302,13 +360,20 @@ def list_dir(root: Path, rel: str, *, readonly: bool = False, refresh: bool = Fa
         kind = "dir" if stat.S_ISDIR(st.st_mode) else "link" if stat.S_ISLNK(st.st_mode) else "file"
         stats = STATS_CACHE.get(Path(entry.path)) if kind == "dir" else None
         size = stats.bytes if stats else st.st_size
-        reason = None if readonly else protect_reason(child)
-        if reason is None and not readonly and stats and stats.has_protected and _under(child, "home"):
-            reason = "contains"
-        tag = "readonly" if readonly else "protected" if reason else tag_of(child)
+        extra: dict[str, Any] = {}
+        if node is not None:
+            reason = node_reason(child, node, is_dir=kind == "dir")
+            tag = node_tag(child, reason)
+            if reason == "account":
+                extra["account_id"] = node.accounts[entry.name]
+        else:
+            reason = protect_reason(child)
+            if reason is None and stats and stats.has_protected and _under(child, "home"):
+                reason = "contains"
+            tag = "protected" if reason else tag_of(child)
         entries.append({
             "name": entry.name, "path": child, "type": kind, "bytes": size, "mtime": int(st.st_mtime),
-            "tag": tag, "protected": readonly or reason is not None, "reason": reason,
+            "tag": tag, "protected": reason is not None, "reason": reason, **extra,
         })
     entries.sort(key=lambda e: (-e["bytes"], e["name"]))
     return {"path": rel, "entries": entries}
@@ -492,8 +557,8 @@ def has_symlink_parent(root: Path, rel: str) -> bool:
     return False
 
 
-def open_paths(uid: int, proc_root: str = "/proc") -> set[str]:
-    """这个 uid 的进程当前打开着的文件。"""
+def open_paths(uid: int | None, proc_root: str = "/proc") -> set[str]:
+    """进程正在用的路径：打开着的文件、可执行文件、当前目录。``uid`` 为 None 时看所有进程。"""
     out: set[str] = set()
     try:
         pids = [p for p in os.listdir(proc_root) if p.isdigit()]
@@ -502,18 +567,18 @@ def open_paths(uid: int, proc_root: str = "/proc") -> set[str]:
     for pid in pids:
         base = f"{proc_root}/{pid}"
         try:
-            if os.stat(base).st_uid != uid:
+            if uid is not None and os.stat(base).st_uid != uid:
                 continue
-            fds = os.listdir(f"{base}/fd")
+            links = [f"{base}/fd/{fd}" for fd in os.listdir(f"{base}/fd")]
         except OSError:
             continue
-        for fd in fds:
+        for link in [*links, f"{base}/exe", f"{base}/cwd"]:
             try:
-                target = os.readlink(f"{base}/fd/{fd}")
+                target = os.readlink(link)
             except OSError:
                 continue
             if target.startswith("/"):
-                out.add(target)
+                out.add(target.removesuffix(" (deleted)"))
     return out
 
 
@@ -521,11 +586,3 @@ def in_use(abs_path: str, opened: set[str]) -> bool:
     prefix = abs_path.rstrip("/") + "/"
     return any(path == abs_path or path.startswith(prefix) for path in opened)
 
-
-def batch_name(order_id: str, now: float | None = None) -> str:
-    return f"{int(time.time() if now is None else now):010d}-{order_id}"
-
-
-def parse_batch(name: str) -> tuple[int, str] | None:
-    match = _BATCH_RE.match(name)
-    return (int(match.group(1)), match.group(2)) if match else None

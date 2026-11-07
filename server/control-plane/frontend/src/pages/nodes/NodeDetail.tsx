@@ -50,7 +50,6 @@ export default function NodeDetail({
   const host = system(row);
   const operators = useMemo(() => list(row.snapshot, "operators"), [row.snapshot]);
   const users = useMemo(() => operators.map(normalizeUser), [operators]);
-  const accountIds = useMemo(() => Object.fromEntries(operators.map((raw) => [String(pick(raw, "name")), String(pick(raw, "operator_id", "name"))])), [operators]);
   const cpu = cpuOf(host), mem = ratio(host, "memory"), disk = ratio(host, "disk");
   const sessionCount = sum(users.map((user) => user.sessionCount));
   const processCount = sum(users.map((user) => user.processes));
@@ -144,7 +143,7 @@ export default function NodeDetail({
 
       {tab === "accounts" && <AccountsTab users={users} collecting={collecting} onCollect={() => void collect()} />}
       {tab === "sessions" && <SessionsTab nodeId={node.id} operators={operators} users={users} reloadKey={reloadKey} />}
-      {tab === "data" && <SpaceBrowser token={token!} target={{ nodeId: node.id }} accountIds={accountIds} />}
+      {tab === "data" && <SpaceBrowser token={token!} target={{ nodeId: node.id }} />}
       {tab === "engines" && <EnginesTab nodeId={node.id} installed={versions[node.id]} latest={latest} reloadKey={reloadKey}
         onUpgrade={(engine) => navigate(`/upgrades?node=${encodeURIComponent(node.id)}&engine=${engine}`)} />}
     </DetailLayout>

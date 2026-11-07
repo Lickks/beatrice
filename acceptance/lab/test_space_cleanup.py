@@ -1,4 +1,4 @@
-"""管理端空间清理：C-32 ~ C-36。
+"""管理端空间清理：C-32 ~ C-38。删除不进回收站，直接删。
 
 只经 CP 的 `/rpc`（管理员 token）驱动清理；造文件、核对属主用 `docker exec` 进节点容器，
 以账号自己的 uid 写，和用户在终端里写出来的一样。
@@ -70,19 +70,17 @@ def _user_result(order: dict[str, Any], user_id: str) -> dict[str, Any]:
     return next(r for r in order["results"] if r["user_id"] == user_id)
 
 
-def _restore_all(cp: Cp, box: Box, order_id: str) -> None:
-    """把这张单子在这个账号回收站里的那一批放回去（收尾用，批次已不在就算了）。"""
-    batches = cp.must("admin_space_trash_list", {"user_id": box.user_id})["batches"]
-    if any(b["id"] == order_id for b in batches):
-        cp.must("admin_space_trash_restore", {"user_id": box.user_id, "batch_id": order_id})
+def _node_sh(container: str, script: str) -> str:
+    p = subprocess.run(["docker", "exec", "-u", "0", container, "sh", "-c", script], capture_output=True, text=True)
+    assert p.returncode == 0, f"{script!r} 失败: {p.stderr}"
+    return p.stdout.strip()
 
 
 @pytest.mark.case("C-32")
-def test_scan_clean_to_trash_and_restore(cp: Cp) -> None:
+def test_scan_then_clean_deletes(cp: Cp) -> None:
     box = Box(cp, "marcus")
     old, new = f"home/tmp/{acc_name('old')}.txt", f"home/tmp/{acc_name('new')}.txt"
     payload = "acc-" + uuid.uuid4().hex
-    order_id = ""
     try:
         box.write(old, payload, days_old=5)
         box.write(new, "acc-fresh")
@@ -93,31 +91,17 @@ def test_scan_clean_to_trash_and_restore(cp: Cp) -> None:
         assert new not in item["paths"], "刚写的临时文件被列为可回收"
         assert item["bytes"] >= len(payload)
 
-        order = cp.must("admin_space_clean", {"mode": "trash", "targets": [{"user_id": box.user_id, "items": LOW_TMP}]})
-        order_id = order["id"]
-        done = _wait_order(cp, order_id)
+        order = cp.must("admin_space_clean", {"targets": [{"user_id": box.user_id, "items": LOW_TMP}]})
+        done = _wait_order(cp, order["id"])
         assert done["status"] == "done", done
         assert done["source"] == "manual"
         result = _user_result(done, box.user_id)
         assert old in result["cleaned"]
         assert done["freed_bytes"] >= len(payload)
-        assert not box.exists(old), "清理后旧文件还在原位置"
+        assert not box.exists(old), "清理后旧文件还在"
         assert box.exists(new), "刚写的临时文件被清掉了"
-
-        batch = next(b for b in cp.must("admin_space_trash_list", {"user_id": box.user_id})["batches"] if b["id"] == order_id)
-        assert old in [e["path"] for e in batch["entries"]]
-        owners = box.sh(f"find {box.root}/home/.beatrice-trash -path '*{order_id}*' -exec stat -c %u {{}} +", as_root=True)
-        assert set(owners.split()) <= {box.uid}, f"回收站里有不属于 marcus 的条目: {owners}"
-
-        restored = cp.must("admin_space_trash_restore", {"user_id": box.user_id, "batch_id": order_id})
-        assert old in restored["restored"]
-        assert box.read(old) == payload, "恢复后内容不一致"
-        order_id = ""
-        batches = cp.must("admin_space_trash_list", {"user_id": box.user_id})["batches"]
-        assert all(b["id"] != done["id"] for b in batches), "恢复后回收站里还有这一批"
+        assert not box.exists("home/.beatrice-trash"), "删除不该再进回收站"
     finally:
-        if order_id:
-            _restore_all(cp, box, order_id)
         box.remove(old)
         box.remove(new)
 
@@ -133,7 +117,7 @@ def test_protected_and_invalid_paths_are_refused(cp: Cp) -> None:
         box.write(f"{home_dir}/keep.txt", "acc-keep")
         # home 下藏着 .claude 的目录整个删会连带删到账号配置；home、workspaces 是容器目录
         protected = [session_file, "home/.xdt-server", "home", "workspaces", home_dir, f"{home_dir}/.claude"]
-        order = cp.must("admin_space_clean", {"mode": "purge", "targets": [{"user_id": box.user_id, "paths": protected}]})
+        order = cp.must("admin_space_clean", {"targets": [{"user_id": box.user_id, "paths": protected}]})
         done = _wait_order(cp, order["id"])
         skipped = {s["path"]: s["reason"] for s in _user_result(done, box.user_id)["skipped"]}
         for path in protected:
@@ -143,7 +127,7 @@ def test_protected_and_invalid_paths_are_refused(cp: Cp) -> None:
             assert box.exists(rel), f"{rel} 被删了"
 
         for bad in ("home/../../etc/passwd", "/etc/passwd"):
-            r = cp.admin("admin_space_clean", {"mode": "purge", "targets": [{"user_id": box.user_id, "paths": [bad]}]})
+            r = cp.admin("admin_space_clean", {"targets": [{"user_id": box.user_id, "paths": [bad]}]})
             assert r.code == "space_path_invalid", f"{bad}: {r.body!r:.300}"
     finally:
         box.remove(session_file.rsplit("/", 1)[0])
@@ -159,12 +143,11 @@ def test_only_selected_account_is_purged(cp: Cp, tmp_account) -> None:
     try:
         other.write(rel_other, "acc-tmp", days_old=5)
         me.write(rel_me, "acc-me", days_old=5)
-        order = cp.must("admin_space_clean", {"mode": "purge", "targets": [{"user_id": other.user_id, "items": LOW_TMP}]})
+        order = cp.must("admin_space_clean", {"targets": [{"user_id": other.user_id, "items": LOW_TMP}]})
         done = _wait_order(cp, order["id"])
         assert done["status"] == "done", done
         assert rel_other in _user_result(done, other.user_id)["cleaned"]
         assert not other.exists(rel_other), "立即释放后文件还在"
-        assert cp.must("admin_space_trash_list", {"user_id": other.user_id})["batches"] == [], "立即释放的东西进了回收站"
         assert me.exists(rel_me), "没选中的 marcus 的文件被清掉了"
     finally:
         me.remove(rel_me)
@@ -191,39 +174,66 @@ def test_browse_account_and_node(cp: Cp) -> None:
     assert ws and all(e["tag"] == "workspace" and not e["protected"] for e in ws if e["type"] == "dir"), ws
 
     node_id = str(_account(cp, "marcus")["home_node_id"])
-    node_listing = cp.must("admin_space_list", {"node_id": node_id, "path": ""}, timeout=180)
-    assert node_listing["entries"], "节点数据目录是空的"
-    assert all(e["protected"] for e in node_listing["entries"]), "节点数据目录里有能删的条目"
-    r = cp.admin("admin_space_clean", {"mode": "purge", "targets": [{"node_id": node_id, "paths": ["logs"]}]})
-    assert r.code == "space_node_readonly", r.body
+    top_node = {e["name"]: e for e in cp.must("admin_space_list", {"node_id": node_id, "path": ""}, timeout=180)["entries"]}
+    for name in ("operators", "logs", "engine-runtimes"):
+        assert top_node[name]["reason"] == "root", top_node[name]
+    assert (top_node["codex-auth"]["protected"], top_node["codex-auth"]["reason"]) == (True, "node")
+    ops = {e["name"]: e for e in cp.must("admin_space_list", {"node_id": node_id, "path": "operators"}, timeout=180)["entries"]}
+    assert (ops["marcus"]["reason"], ops["marcus"]["account_id"]) == ("account", box.user_id)
+    box.write(rel, "acc-browse")
+    try:
+        inside = {e["name"]: e for e in cp.must("admin_space_list", {"node_id": node_id, "path": "operators/marcus/home"}, timeout=180)["entries"]}
+    finally:
+        box.remove(rel)
+    assert (inside["tmp"]["tag"], inside["tmp"]["path"]) == ("tmp", "operators/marcus/home/tmp")
 
 
 @pytest.mark.case("C-37")
-def test_empty_workspace_to_trash_and_restore(cp: Cp) -> None:
+def test_empty_workspace(cp: Cp) -> None:
     box = Box(cp, "marcus")
     ws = f"workspaces/{acc_name('ws')}"
-    order_id = ""
     try:
         box.write(f"{ws}/repo/.claude/acc.md", "acc-claude")
         box.write(f"{ws}/repo/code.py", "acc-code")
         box.write(f"{ws}/notes.md", "acc-notes")
-        order = cp.must("admin_space_clean", {"mode": "trash", "targets": [{"user_id": box.user_id, "paths": [ws]}]})
-        order_id = order["id"]
-        done = _wait_order(cp, order_id)
+        order = cp.must("admin_space_clean", {"targets": [{"user_id": box.user_id, "paths": [ws]}]})
+        done = _wait_order(cp, order["id"])
         assert done["status"] == "done", done
         assert sorted(_user_result(done, box.user_id)["cleaned"]) == [f"{ws}/notes.md", f"{ws}/repo"]
         assert box.exists(ws), "工作区目录本身被删了"
         assert cp.must("admin_space_list", {"user_id": box.user_id, "path": ws})["entries"] == [], "工作区没清空"
-
-        back = cp.must("admin_space_trash_restore", {"user_id": box.user_id, "batch_id": order_id})
-        assert sorted(back["restored"]) == [f"{ws}/notes.md", f"{ws}/repo"]
-        order_id = ""
-        assert box.read(f"{ws}/repo/.claude/acc.md") == "acc-claude"
-        assert box.read(f"{ws}/notes.md") == "acc-notes"
     finally:
-        if order_id:
-            _restore_all(cp, box, order_id)
         box.remove(ws)
+
+
+@pytest.mark.case("C-38")
+def test_node_data_directory_clean(cp: Cp) -> None:
+    box = Box(cp, "marcus")
+    node_id, container = str(_account(cp, "marcus")["home_node_id"]), box.container
+    current = _node_sh(container, "basename \"$(readlink -f /data/engine-runtimes/claude/current)\"")
+    orphan, old_engine = f"operators/{acc_name('orphan')}", f"engine-runtimes/claude/versions/{acc_name('v')}"
+    log, mine = f"logs/{acc_name('log')}.log", f"home/tmp/{acc_name('n')}.txt"
+    try:
+        _node_sh(container, f"mkdir -p /data/{orphan}/home /data/{old_engine}/bin && echo acc > /data/{orphan}/home/x"
+                            f" && echo acc > /data/{old_engine}/bin/claude && echo acc > /data/{log}")
+        box.write(mine, "acc-node")
+        deletable = [orphan, old_engine, log, f"operators/marcus/{mine}"]
+        refused = [f"engine-runtimes/claude/versions/{current}", "codex-auth", "operators/marcus"]
+        order = cp.must("admin_space_clean", {"targets": [{"node_id": node_id, "paths": deletable + refused}]})
+        done = _wait_order(cp, order["id"])
+        result = done["results"][0]
+        assert (result["node_id"], result["user_id"], result["status"]) == (node_id, None, "done"), result
+        assert sorted(result["cleaned"]) == sorted(deletable), result
+        assert {s["path"]: s["reason"] for s in result["skipped"]} == {p: "space_path_protected" for p in refused}
+        for rel in (orphan, old_engine, log):
+            assert _node_sh(container, f"[ -e /data/{rel} ] && echo y || echo n") == "n", f"{rel} 没删掉"
+        assert not box.exists(mine), "marcus 目录下勾的文件没删掉"
+        for rel in (f"engine-runtimes/claude/versions/{current}", "codex-auth"):
+            assert _node_sh(container, f"[ -e /data/{rel} ] && echo y || echo n") == "y", f"{rel} 被删了"
+        assert box.exists("home"), "marcus 的账号目录被删了"
+    finally:
+        _node_sh(container, f"rm -rf /data/{orphan} /data/{old_engine} /data/{log}")
+        box.remove(mine)
 
 
 @pytest.mark.case("C-36")
@@ -241,7 +251,6 @@ def test_rule_roundtrip_and_manual_run(cp: Cp, tmp_account) -> None:
         "scope": {"user_ids": [me.user_id, other.user_id]},
         "exclude_user_ids": [other.user_id],
         "items": LOW_TMP,
-        "mode": "trash",
     }
     order_id = ""
     try:
@@ -259,8 +268,6 @@ def test_rule_roundtrip_and_manual_run(cp: Cp, tmp_account) -> None:
         assert other.exists(rel_other), "被豁免的账号的文件被清掉了"
         assert all(r["user_id"] != other.user_id for r in done["results"])
     finally:
-        if order_id:
-            _restore_all(cp, me, order_id)
         cp.must("admin_space_rules_set", {"rules": [r for r in cp.must("admin_space_rules_get")["rules"] if r["id"] != rule["id"]]})
         assert all(r["id"] != rule["id"] for r in cp.must("admin_space_rules_get")["rules"]), "删掉的规则还在"
         me.remove(rel_me)

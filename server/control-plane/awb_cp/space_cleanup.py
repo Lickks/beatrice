@@ -1,9 +1,9 @@
-"""管理端空间清理：扫描、清理单、浏览、回收站、清理规则。
+"""管理端空间清理：扫描、清理单、浏览、清理规则。删除不进回收站，直接删。
 
 判定和执行都在执行节点（``awb_node.space_ops``），这里只做三件事：校验参数、把一张清理单
-按账号逐个转给它们的归属节点并记进度、按规则定时 / 按阈值自动发起清理单。
+按目标（账号或节点数据目录）逐个转给节点并记进度、按规则定时 / 按阈值自动发起清理单。
 
-浏览、扫描、恢复、清空回收站不建清理单，记一行 ``space-audit`` 日志。
+浏览、扫描不建清理单，记一行 ``space-audit`` 日志。
 """
 
 from __future__ import annotations
@@ -48,8 +48,6 @@ DEFAULT_RULES: list[dict[str, Any]] = [
         "scope": {},
         "exclude_user_ids": [],
         "items": space.normalize_items({key: {} for key in sorted(space.LOW_RISK_KEYS)}),
-        # 磁盘告急时进回收站腾不出物理空间，所以默认规则直接释放；清的都是低风险项目
-        "mode": "purge",
     }
 ]
 
@@ -110,7 +108,6 @@ class SpaceCleanup:
     def catalog(self) -> dict[str, Any]:
         return {
             "items": [{k: v for k, v in item.items() if k != "roots"} | {"roots": list(item.get("roots", ()))} for item in space.CATALOG],
-            "trash_ttl_sec": space.TRASH_TTL_SEC,
         }
 
     def scan(self, params: dict[str, Any], ip: str | None = None) -> dict[str, Any]:
@@ -147,28 +144,6 @@ class SpaceCleanup:
         self._audit("browse", ip, user=user["username"], path=rel or "/")
         return self._call(user, "space_list", {"path": rel, "refresh": bool(params.get("refresh"))}, LIST_TIMEOUT)
 
-    # -- 回收站 -------------------------------------------------------------
-
-    def trash_list(self, params: dict[str, Any]) -> dict[str, Any]:
-        return self._call(self._user(params.get("user_id")), "space_trash_list", {}, LIST_TIMEOUT)
-
-    def trash_restore(self, params: dict[str, Any], ip: str | None = None) -> dict[str, Any]:
-        user = self._user(params.get("user_id"))
-        batch_id = str(params.get("batch_id") or "")
-        body: dict[str, Any] = {"batch_id": batch_id}
-        if params.get("paths") is not None:
-            body["paths"] = [_wrap(lambda p=p: space.normalize_rel(p)) for p in params["paths"]]
-        result = self._call(user, "space_trash_restore", body, CLEAN_TIMEOUT)
-        self._audit("restore", ip, user=user["username"], batch=batch_id, restored=len(result.get("restored") or []))
-        return result
-
-    def trash_purge(self, params: dict[str, Any], ip: str | None = None) -> dict[str, Any]:
-        user = self._user(params.get("user_id"))
-        batch_id = str(params.get("batch_id") or "")
-        result = self._call(user, "space_trash_purge", {"batch_id": batch_id}, CLEAN_TIMEOUT)
-        self._audit("trash_purge", ip, user=user["username"], batch=batch_id, freed=result.get("freed_bytes"))
-        return result
-
     # -- 清理单 -------------------------------------------------------------
 
     def _targets(self, raw: Any) -> list[dict[str, Any]]:
@@ -178,10 +153,15 @@ class SpaceCleanup:
         for target in raw:
             if not isinstance(target, dict):
                 raise SpaceError("target must be an object", "bad_params")
-            if target.get("node_id") and not target.get("user_id"):
-                raise SpaceError("node data directory is read-only", "space_node_readonly")
-            if not target.get("user_id"):
-                raise SpaceError("target.user_id required", "bad_params")
+            if bool(target.get("node_id")) == bool(target.get("user_id")):
+                raise SpaceError("each target needs exactly one of user_id / node_id", "bad_params")
+            if target.get("node_id"):
+                # 节点数据目录只能按路径删
+                paths = target.get("paths")
+                if target.get("items") is not None or not isinstance(paths, list) or not paths:
+                    raise SpaceError("node target needs a non-empty paths list", "bad_params")
+                out.append({"node_id": str(target["node_id"]), "paths": [_wrap(lambda p=p: space.normalize_rel(p)) for p in paths]})
+                continue
             has_items, has_paths = target.get("items") is not None, target.get("paths") is not None
             if has_items == has_paths:
                 raise SpaceError("each target needs exactly one of items / paths", "bad_params")
@@ -195,23 +175,15 @@ class SpaceCleanup:
             out.append(entry)
         return out
 
-    @staticmethod
-    def _mode(raw: Any) -> str:
-        if raw not in ("trash", "purge"):
-            raise SpaceError("mode must be trash or purge", "bad_params")
-        return str(raw)
-
     def clean(self, params: dict[str, Any], ip: str | None = None) -> dict[str, Any]:
         targets = self._targets(params.get("targets"))
         source = "browse" if any("paths" in t for t in targets) else "manual"
-        return self._start(source=source, rule_id=None, mode=self._mode(params.get("mode")), targets=targets, ip=ip)
+        return self._start(source=source, rule_id=None, targets=targets, ip=ip)
 
-    def _start(self, *, source: str, rule_id: str | None, mode: str, targets: list[dict[str, Any]], ip: str | None) -> dict[str, Any]:
+    def _start(self, *, source: str, rule_id: str | None, targets: list[dict[str, Any]], ip: str | None) -> dict[str, Any]:
         order_id = "sco_" + uuid.uuid4().hex[:20]
-        order = self.store.create_space_order(
-            id=order_id, source=source, rule_id=rule_id, mode=mode, targets=targets, client_ip=ip,
-        )
-        self._audit("clean", ip, order=order_id, source=source, mode=mode, users=len(targets))
+        order = self.store.create_space_order(id=order_id, source=source, rule_id=rule_id, targets=targets, client_ip=ip)
+        self._audit("clean", ip, order=order_id, source=source, targets=len(targets))
         self._run_async(lambda: self._run(order_id))
         return order
 
@@ -238,15 +210,19 @@ class SpaceCleanup:
         log.info("space order finished id=%s status=%s users=%d", order_id, status, len(results))
 
     def _run_one(self, order: dict[str, Any], target: dict[str, Any]) -> dict[str, Any]:
-        base: dict[str, Any] = {"user_id": target["user_id"], "username": "", "node_id": "",
+        base: dict[str, Any] = {"user_id": target.get("user_id"), "username": "", "node_id": target.get("node_id") or "",
                                 "cleaned": [], "skipped": [], "failed": [], "freed_bytes": 0}
         try:
-            user = self._user(target["user_id"])
-            base.update(username=user["username"], node_id=user["home_node_id"])
-            body = {"order_id": order["id"], "mode": order["mode"], **{k: v for k, v in target.items() if k != "user_id"}}
-            result = self._call(user, "space_clean", body, CLEAN_TIMEOUT)
-        except Exception as error:  # noqa: BLE001 — 一个账号失败不影响下一个
-            log.warning("space clean failed order=%s user=%s: %s", order["id"], target["user_id"], error)
+            if target.get("node_id"):
+                body = {"scope": "node", "order_id": order["id"], "paths": target["paths"]}
+                result = self.node_call(target["node_id"], "space_clean", body, timeout=CLEAN_TIMEOUT)
+            else:
+                user = self._user(target["user_id"])
+                base.update(username=user["username"], node_id=user["home_node_id"])
+                body = {"order_id": order["id"], **{k: v for k, v in target.items() if k != "user_id"}}
+                result = self._call(user, "space_clean", body, CLEAN_TIMEOUT)
+        except Exception as error:  # noqa: BLE001 — 一个目标失败不影响下一个
+            log.warning("space clean failed order=%s target=%s: %s", order["id"], target.get("user_id") or target.get("node_id"), error)
             return {**base, "status": "failed", "error": str(error)}
         return {**base, **result, "status": "done"}
 
@@ -335,7 +311,6 @@ class SpaceCleanup:
         return {
             "id": rule_id, "name": name, "enabled": bool(raw.get("enabled")), "trigger": clean_trigger,
             "scope": scope, "exclude_user_ids": [str(v) for v in exclude], "items": items,
-            "mode": self._mode(raw.get("mode")),
         }
 
     def _rule_users(self, rule: dict[str, Any], *, node_id: str | None = None, user_id: str | None = None) -> list[dict[str, Any]]:
@@ -361,7 +336,7 @@ class SpaceCleanup:
         if not users:
             return None
         targets = [{"user_id": u["id"], "items": rule["items"]} for u in users]
-        return self._start(source="rule", rule_id=rule["id"], mode=rule["mode"], targets=targets, ip=ip)
+        return self._start(source="rule", rule_id=rule["id"], targets=targets, ip=ip)
 
     def rule_run(self, params: dict[str, Any], ip: str | None = None) -> dict[str, Any]:
         rule_id = str(params.get("rule_id") or "")
@@ -440,9 +415,6 @@ def control_methods(cleanup: SpaceCleanup, ip: Callable[[], str | None]) -> dict
         "admin_space_orders": cleanup.orders,
         "admin_space_order_get": cleanup.order_get,
         "admin_space_order_cancel": cleanup.order_cancel,
-        "admin_space_trash_list": cleanup.trash_list,
-        "admin_space_trash_restore": lambda p: cleanup.trash_restore(p, ip()),
-        "admin_space_trash_purge": lambda p: cleanup.trash_purge(p, ip()),
         "admin_space_rules_get": lambda p: cleanup.rules_get(),
         "admin_space_rules_set": lambda p: cleanup.rules_set(p, ip()),
         "admin_space_rule_run": lambda p: cleanup.rule_run(p, ip()),

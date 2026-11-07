@@ -1,13 +1,13 @@
 // 「清理」页签：选账号（可按节点、配额占用、占用大小、多久没活动、状态、真人 / 数字员工筛）→ 勾清理项目和天数
-// → 预览「账号 × 项目」可回收量、逐格取消 → 选回收站或立即释放执行。执行后跳到清理记录看进度。
+// → 预览「账号 × 项目」可回收量、逐格取消 → 执行（直接删除）。执行后跳到清理记录看进度。
 import { useEffect, useMemo, useState } from "react";
-import { spaceApi, type ControlPlaneNode, type ControlPlaneOperator, type SpaceCatalogItem, type SpaceItemParams, type SpaceMode, type SpaceScanUser } from "../../api";
+import { spaceApi, type ControlPlaneNode, type ControlPlaneOperator, type SpaceCatalogItem, type SpaceItemParams, type SpaceScanUser } from "../../api";
 import { accountName, accountSearchText } from "../../components/AccountLabel";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { bytes, percent } from "../../components/nodeResources";
-import { EmptyState, ErrorBar, Section, Segmented, toast, Toolbar } from "../../components/ui";
+import { EmptyState, ErrorBar, Section, toast, Toolbar } from "../../components/ui";
 import { IconSearch } from "../../icons";
-import { defaultItems, errorText, groupedCatalog, MODE_LABEL } from "./shared";
+import { defaultItems, errorText, groupedCatalog } from "./shared";
 
 type Filters = { node: string; kind: "" | "human" | "ai"; state: "" | "active" | "inactive"; quota: string; usedGb: string; idleDays: string; q: string };
 const NO_FILTERS: Filters = { node: "", kind: "", state: "", quota: "", usedGb: "", idleDays: "", q: "" };
@@ -50,7 +50,6 @@ export default function CleanTab({
   const [items, setItems] = useState<SpaceItemParams>(() => defaultItems(catalog));
   const [scan, setScan] = useState<SpaceScanUser[] | null>(null);
   const [cells, setCells] = useState<Set<string>>(new Set());
-  const [mode, setMode] = useState<SpaceMode>("trash");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState(false);
@@ -98,7 +97,7 @@ export default function CleanTab({
     setConfirm(false);
     setBusy(true);
     try {
-      const order = await spaceApi.clean(token, mode, targets);
+      const order = await spaceApi.clean(token, targets);
       toast(`清理单已发起：${targets.length} 个账号`);
       onStarted(order.id);
     } catch (e) {
@@ -191,12 +190,9 @@ export default function CleanTab({
           desc="每格是这个账号这一项能腾出多少，点格子取消或选上。执行时节点会按同样的规则再判一次，预览后改过的、被进程占用的会跳过。"
           plain
           actions={
-            <>
-              <Segmented options={[{ value: "trash", label: MODE_LABEL.trash }, { value: "purge", label: MODE_LABEL.purge }]} value={mode} onChange={setMode} />
-              <button type="button" className={mode === "purge" ? "danger" : undefined} disabled={busy || !targets.length} onClick={() => setConfirm(true)}>
-                执行清理 · {bytes(total)}
-              </button>
-            </>
+            <button type="button" className="danger" disabled={busy || !targets.length} onClick={() => setConfirm(true)}>
+              删除 · {bytes(total)}
+            </button>
           }
         >
           <div className="ltable">
@@ -235,10 +231,10 @@ export default function CleanTab({
 
       <ConfirmDialog
         open={confirm}
-        title={`${MODE_LABEL[mode]}：${targets.length} 个账号，共 ${bytes(total)}？`}
-        body={mode === "purge" ? "直接删除、不进回收站，不能恢复。" : "移进各账号的回收站，保留 72 小时，期间可以在清理记录里放回原位置。"}
-        confirmLabel={MODE_LABEL[mode]}
-        danger={mode === "purge"}
+        title={`删除 ${targets.length} 个账号的这些文件，共 ${bytes(total)}？`}
+        body="直接删除，不能恢复。有进程正在用的会跳过。"
+        confirmLabel="删除"
+        danger
         busy={busy}
         onConfirm={() => void run()}
         onCancel={() => setConfirm(false)}

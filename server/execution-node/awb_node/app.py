@@ -667,17 +667,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
         asyncio.create_task(log_housekeep_loop())
 
-        async def trash_purge_loop() -> None:
-            """空间清理的回收站：每小时清掉过期（72 小时）的批次。"""
-            while True:
-                try:
-                    await asyncio.to_thread(node_ops.space.purge_expired)
-                except Exception:  # noqa: BLE001 — 清理失败不该拖垮节点
-                    logging.getLogger("awb.space").exception("trash purge failed")
-                await asyncio.sleep(3600.0)
-
-        asyncio.create_task(trash_purge_loop())
-
         async def session_reclaim_loop() -> None:
             """按空闲时长回收两个引擎的会话（见 ``session/reclaim.py``）。
 

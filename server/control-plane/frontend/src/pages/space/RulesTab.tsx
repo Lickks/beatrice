@@ -5,8 +5,8 @@ import { spaceApi, type ControlPlaneNode, type ControlPlaneOperator, type SpaceC
 import { accountName } from "../../components/AccountLabel";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import Modal from "../../components/Modal";
-import { EmptyState, ErrorBar, Section, Segmented, Switch, toast } from "../../components/ui";
-import { defaultItems, errorText, groupedCatalog, MODE_LABEL, TRIGGER_LABEL } from "./shared";
+import { EmptyState, ErrorBar, Section, Switch, toast } from "../../components/ui";
+import { defaultItems, errorText, groupedCatalog, TRIGGER_LABEL } from "./shared";
 
 function triggerText(rule: SpaceRule): string {
   const t = rule.trigger;
@@ -68,7 +68,7 @@ export default function RulesTab({
 
   const blank = (): SpaceRule => ({
     id: `rule-${Date.now().toString(36)}`, name: "", enabled: true, trigger: { kind: "daily", hour: 3 },
-    scope: {}, exclude_user_ids: [], items: defaultItems(catalog), mode: "trash",
+    scope: {}, exclude_user_ids: [], items: defaultItems(catalog),
   });
 
   return (
@@ -76,13 +76,13 @@ export default function RulesTab({
       {error && <ErrorBar>{error}</ErrorBar>}
       <Section
         title="清理规则"
-        desc="启用的规则每 5 分钟检查一次触发条件。没保存过规则时用内置的那一条：节点磁盘超过 85% 时释放低风险项目。"
+        desc="启用的规则每 5 分钟检查一次触发条件。没保存过规则时用内置的那一条：节点磁盘超过 85% 时删除低风险项目。规则触发后直接删除，不能恢复。"
         plain
         actions={<button type="button" disabled={busy} onClick={() => setEditing(blank())}>新建规则</button>}
       >
         <div className="ltable">
           <table className="mp-t">
-            <thead><tr><th>启用</th><th>名称</th><th>什么时候</th><th>清谁</th><th>清什么</th><th>方式</th><th /></tr></thead>
+            <thead><tr><th>启用</th><th>名称</th><th>什么时候</th><th>清谁</th><th>清什么</th><th /></tr></thead>
             <tbody>
               {rules.map((rule) => (
                 <tr key={rule.id}>
@@ -96,7 +96,6 @@ export default function RulesTab({
                     {rule.exclude_user_ids.length > 0 && ` · 豁免 ${rule.exclude_user_ids.map(nameOf).join("、")}`}
                   </td>
                   <td className="muted">{Object.keys(rule.items).map(itemLabel).join("、")}</td>
-                  <td>{MODE_LABEL[rule.mode]}</td>
                   <td className="r">
                     <button type="button" className="secondary sm" disabled={busy} onClick={() => void run(rule)}>立即运行</button>{" "}
                     <button type="button" className="secondary sm" disabled={busy} onClick={() => setEditing(rule)}>编辑</button>{" "}
@@ -247,10 +246,6 @@ function RuleModal({
             </div>
           ))}
         </fieldset>
-        <label>方式
-          <Segmented options={[{ value: "trash", label: MODE_LABEL.trash }, { value: "purge", label: MODE_LABEL.purge }]} value={draft.mode} onChange={(mode) => set({ mode })} />
-        </label>
-        <p className="muted">磁盘告急时进回收站腾不出物理空间（72 小时后才清），按磁盘比例触发的规则建议选「立即释放」。</p>
         <label className="space-item"><input type="checkbox" checked={draft.enabled} onChange={(e) => set({ enabled: e.target.checked })} /><span>启用</span></label>
       </form>
     </Modal>

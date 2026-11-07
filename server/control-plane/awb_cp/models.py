@@ -327,8 +327,8 @@ class PlatformSetting(ControlBase):
 class SpaceCleanupOrder(ControlBase):
     """一张空间清理单：管理端手动发起、文件浏览勾选或清理规则触发。
 
-    按账号逐个转给归属节点执行，``results_json`` 随每个账号做完更新（管理端据此显示进度）。
-    ``status``：running → done / partial（有账号失败或有条目删不掉）/ failed（全部账号失败）/ cancelled。
+    按目标（账号或节点数据目录）逐个转给节点执行，``results_json`` 随每个目标做完更新（管理端据此显示进度）。
+    ``status``：running → done / partial（有目标失败或有条目删不掉）/ failed（全部目标失败）/ cancelled。
     """
 
     __tablename__ = "space_cleanup_orders"
@@ -338,12 +338,10 @@ class SpaceCleanupOrder(ControlBase):
     # manual（按清理项目）| browse（按路径）| rule
     source: Mapped[str] = mapped_column(String(16), nullable=False)
     rule_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    # trash（进回收站）| purge（立即释放）
-    mode: Mapped[str] = mapped_column(String(16), nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="running")
-    #: [{user_id, items | paths}]
+    #: [{user_id, items | paths} | {node_id, paths}]
     targets_json: Mapped[Any] = mapped_column(JSON, nullable=False)
-    #: [{user_id, username, node_id, status, cleaned, skipped, failed, freed_bytes, error?}]
+    #: [{user_id | None, username, node_id, status, cleaned, skipped, failed, freed_bytes, error?}]
     results_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     freed_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))

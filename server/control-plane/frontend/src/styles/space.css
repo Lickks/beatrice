@@ -1,9 +1,9 @@
-/* 空间清理：清理页签、清理记录、规则、空间浏览、回收站 */
+/* 空间清理：清理页签、清理记录、规则、空间浏览（账号和节点数据目录的文件树） */
 button.space-link { display: inline; height: auto; padding: 0; border: 0; background: none; color: var(--t1); font: inherit; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 2px; cursor: pointer; }
 button.space-link:hover:not(:disabled) { background: none; text-decoration-color: var(--t1); }
 .space-ellipsis { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 td.nw { white-space: nowrap; }
-.tag.space-tag-tmp, .tag.space-tag-cache, .tag.space-tag-regenerable, .tag.space-tag-workspace { background: color-mix(in srgb, var(--blue) 12%, var(--card)); color: var(--blue); }
+.tag.space-tag-tmp, .tag.space-tag-cache, .tag.space-tag-regenerable, .tag.space-tag-workspace, .tag.space-tag-orphan, .tag.space-tag-engine_old, .tag.space-tag-log { background: color-mix(in srgb, var(--blue) 12%, var(--card)); color: var(--blue); }
 .space-num { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 400; color: var(--t2); white-space: nowrap; }
 .space-num input { width: 52px; padding: 2px 6px; text-align: right; font-variant-numeric: tabular-nums; }
 .toolbar .space-num { flex-direction: row; }
@@ -43,3 +43,6 @@ button.space-twisty:hover:not(:disabled) { background: none; color: var(--t1); }
 tr.space-row-picked td { background: color-mix(in srgb, var(--blue) 6%, var(--card)); }
 .space-selbar { margin-top: 12px; }
 .space-selbar > span { margin-right: auto; }
+.space-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-bottom: 4px; font-size: 13px; color: var(--t2); }
+.space-head b { color: var(--t1); font-weight: 600; }
+.space-head > button { margin-left: auto; }

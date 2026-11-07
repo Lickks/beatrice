@@ -1,4 +1,4 @@
-"""空间清理的判定与执行：保护名单、清理项目、重新判定、占用跳过、回收站、过期清空、配额不计回收站。
+"""空间清理的判定与执行：保护名单、清理项目、重新判定、占用跳过、节点数据目录、目录统计缓存。
 
 执行脚本用裸 ``sh`` 代替沙箱跑（和 test_operator_fs 一样）；真沙箱里的属主由 lab 用例 C-32 核对。
 """
@@ -74,7 +74,7 @@ def env(tmp_path: Path):
     ("", "root"), ("home", "root"), ("workspaces", "root"),
     ("state", "session"), ("state/x", "session"), ("home/.xdt-server", "session"),
     ("home/.xdt-server/v1/claude-home/projects/p/s.jsonl", "session"), ("home/.xdt-server/v1/codex-home/sessions", "session"),
-    ("home/.beatrice-trash", "trash"), ("home/.ssh/id_rsa", "credential"), ("home/.config/gh/hosts.yml", "credential"),
+    ("home/.ssh/id_rsa", "credential"), ("home/.config/gh/hosts.yml", "credential"),
     ("home/.config", "contains"), ("home/.docker", "contains"),
     ("home/.codex", "agent_config"), ("home/.agents/skills/x", "agent_config"), ("home/plugins/p/.claude", "agent_config"),
 ])
@@ -183,46 +183,22 @@ def test_scan_workspace_regenerable_only_when_workspace_idle(env) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_clean_trash_then_restore(env) -> None:
+def test_clean_deletes_directly(env) -> None:
     _write(env.root, "home/tmp/old.txt", "payload", age_days=5)
     _write(env.root, "home/tmp/new.txt", "new")
-    result = env.ops.clean({"user_id": "u1", "order_id": "ord1", "mode": "trash", "items": {"tmp_other": {}}})
+    result = env.ops.clean({"user_id": "u1", "order_id": "ord1", "items": {"tmp_other": {}}})
     assert result["cleaned"] == ["home/tmp/old.txt"] and result["freed_bytes"] == len("payload")
     assert not (env.root / "home/tmp/old.txt").exists() and (env.root / "home/tmp/new.txt").exists()
-
-    [batch] = env.ops.trash_list({"user_id": "u1"})["batches"]
-    assert batch["id"] == "ord1" and batch["entries"] == [{"path": "home/tmp/old.txt", "bytes": 7}]
-    assert batch["expires_at"] - batch["created_at"] == space.TRASH_TTL_SEC
-
-    restored = env.ops.trash_restore({"user_id": "u1", "batch_id": "ord1"})
-    assert restored == {"restored": ["home/tmp/old.txt"], "skipped": []}
-    assert (env.root / "home/tmp/old.txt").read_text() == "payload"
-    assert env.ops.trash_list({"user_id": "u1"})["batches"] == []
-
-
-def test_restore_does_not_overwrite(env) -> None:
-    _write(env.root, "home/tmp/a", "first", age_days=5)
-    _write(env.root, "home/tmp/b", "second", age_days=5)
-    env.ops.clean({"user_id": "u1", "order_id": "ord2", "mode": "trash", "items": {"tmp_other": {}}})
-    _write(env.root, "home/tmp/a", "newer")
-    out = env.ops.trash_restore({"user_id": "u1", "batch_id": "ord2"})
-    assert out["restored"] == ["home/tmp/b"]
-    assert out["skipped"] == [{"path": "home/tmp/a", "reason": "space_restore_target_exists"}]
-    assert (env.root / "home/tmp/a").read_text() == "newer"
-    [batch] = env.ops.trash_list({"user_id": "u1"})["batches"]
-    assert [e["path"] for e in batch["entries"]] == ["home/tmp/a"]  # 没放回去的还在回收站
-    env.ops.trash_purge({"user_id": "u1", "batch_id": "ord2"})
-    assert env.ops.trash_list({"user_id": "u1"})["batches"] == []
+    assert sorted(p.name for p in (env.root / "home").iterdir()) == ["tmp"]  # 没有回收站目录
 
 
 def test_purge_mode_deletes_readonly_trees(env) -> None:
     _write(env.root, "home/go/pkg/mod/cache/download/m/v1.zip", "zip")
     target = env.root / "home/go/pkg/mod/cache/download/m"
     target.chmod(0o555)
-    out = env.ops.clean({"user_id": "u1", "order_id": "ord3", "mode": "purge", "items": {"cache_go": {}}})
+    out = env.ops.clean({"user_id": "u1", "order_id": "ord3", "items": {"cache_go": {}}})
     assert out["cleaned"] == ["home/go/pkg/mod/cache/download"]
     assert not (env.root / "home/go/pkg/mod/cache/download").exists()
-    assert not (env.root / space.TRASH_DIR).exists()
 
 
 def test_paths_mode_refuses_protected_symlink_and_missing(env) -> None:
@@ -233,7 +209,7 @@ def test_paths_mode_refuses_protected_symlink_and_missing(env) -> None:
         "home/.xdt-server/v1/claude-home/projects/p/s.jsonl", "home", "workspaces", "home/plugins",
         "home/link/v1/claude-home/projects", "home/nothing",
     ]
-    out = env.ops.clean({"user_id": "u1", "order_id": "ord4", "mode": "purge", "paths": paths})
+    out = env.ops.clean({"user_id": "u1", "order_id": "ord4", "paths": paths})
     assert out["cleaned"] == []
     assert {s["path"]: s["reason"] for s in out["skipped"]} == {
         "home/.xdt-server/v1/claude-home/projects/p/s.jsonl": "space_path_protected",
@@ -245,27 +221,24 @@ def test_paths_mode_refuses_protected_symlink_and_missing(env) -> None:
     }
     assert (env.root / "home/.xdt-server/v1/claude-home/projects/p/s.jsonl").exists()
     with pytest.raises(NodeOpsError) as exc:
-        env.ops.clean({"user_id": "u1", "order_id": "ord5", "mode": "purge", "paths": ["../x"]})
+        env.ops.clean({"user_id": "u1", "order_id": "ord5", "paths": ["../x"]})
     assert exc.value.code == "space_path_invalid"
 
 
-def test_workspace_root_is_emptied_and_can_be_restored(env) -> None:
+def test_workspace_root_is_emptied(env) -> None:
     _write(env.root, "workspaces/demo/repo/.claude/settings.json", "{}")
     _write(env.root, "workspaces/demo/repo/code.py", "x" * 10)
     _write(env.root, "workspaces/demo/notes.md", "n")
-    out = env.ops.clean({"user_id": "u1", "order_id": "ord9", "mode": "trash", "paths": ["workspaces/demo"]})
+    out = env.ops.clean({"user_id": "u1", "order_id": "ord9", "paths": ["workspaces/demo"]})
     assert sorted(out["cleaned"]) == ["workspaces/demo/notes.md", "workspaces/demo/repo"]
     assert out["freed_bytes"] == 13
     assert (env.root / "workspaces/demo").is_dir() and not any((env.root / "workspaces/demo").iterdir())
-    back = env.ops.trash_restore({"user_id": "u1", "batch_id": "ord9"})
-    assert sorted(back["restored"]) == ["workspaces/demo/notes.md", "workspaces/demo/repo"]
-    assert (env.root / "workspaces/demo/repo/.claude/settings.json").read_text() == "{}"
 
 
 def test_symlink_target_itself_is_removed_not_followed(env) -> None:
     _write(env.root, "workspaces/demo/keep.txt", "keep")
     os.symlink(env.root / "workspaces/demo", env.root / "home/tmp-link")
-    out = env.ops.clean({"user_id": "u1", "order_id": "ord6", "mode": "purge", "paths": ["home/tmp-link"]})
+    out = env.ops.clean({"user_id": "u1", "order_id": "ord6", "paths": ["home/tmp-link"]})
     assert out["cleaned"] == ["home/tmp-link"]
     assert (env.root / "workspaces/demo/keep.txt").exists()
 
@@ -276,7 +249,7 @@ def test_open_files_are_skipped(env) -> None:
     fd_dir = env.proc / "4242" / "fd"
     fd_dir.mkdir(parents=True)
     os.symlink(str(held), fd_dir / "3")
-    out = env.ops.clean({"user_id": "u1", "order_id": "ord7", "mode": "purge", "items": {"tmp_other": {}}})
+    out = env.ops.clean({"user_id": "u1", "order_id": "ord7", "items": {"tmp_other": {}}})
     assert out["cleaned"] == ["home/tmp/free.log"]
     assert out["skipped"] == [{"path": "home/tmp/held.log", "reason": "space_in_use"}]
     assert held.exists()
@@ -287,26 +260,14 @@ def test_clean_rejudges_instead_of_trusting_preview(env) -> None:
     preview = space.scan_items(env.root, {"tmp_other": {"days": 3}}, now=NOW)["tmp_other"].view()
     assert preview["paths"] == ["home/tmp/old.txt"]
     _write(env.root, "home/tmp/old.txt", "touched since preview")
-    out = env.ops.clean({"user_id": "u1", "order_id": "ord8", "mode": "purge", "items": {"tmp_other": {}}})
+    out = env.ops.clean({"user_id": "u1", "order_id": "ord8", "items": {"tmp_other": {}}})
     assert out["cleaned"] == [] and (env.root / "home/tmp/old.txt").exists()
 
 
-def test_purge_expired_drops_old_batches_and_strays(env) -> None:
-    trash = env.root / space.TRASH_DIR
-    old = trash / space.batch_name("old", NOW - space.TRASH_TTL_SEC - 10)
-    fresh = trash / space.batch_name("fresh", NOW - 10)
-    stray = trash / "hidden-stuff"
-    for d in (old, fresh, stray):
-        (d / "items").mkdir(parents=True)
-        (d / "items" / "1").write_text("x")
-    assert env.ops.purge_expired() == 2
-    assert sorted(p.name for p in trash.iterdir()) == [fresh.name]
-
-
-def test_quota_usage_ignores_trash(env) -> None:
+def test_quota_usage_counts_everything(env) -> None:
     _write(env.root, "home/tmp/a", "x" * 100)
-    _write(env.root, f"{space.TRASH_DIR}/{space.batch_name('o')}/items/1", "y" * 1000)
-    assert quota.usage_bytes(env.root) == 100
+    _write(env.root, "home/.beatrice-trash/1/items/1", "y" * 1000)
+    assert quota.usage_bytes(env.root) == 1100
 
 
 def test_list_dir_sorted_and_tagged(env) -> None:
@@ -326,8 +287,79 @@ def test_list_dir_sorted_and_tagged(env) -> None:
     ws = env.ops.list({"user_id": "u1", "path": "workspaces"})["entries"]
     assert [(e["name"], e["tag"], e["protected"]) for e in ws] == [("demo", "workspace", False)]
     assert env.ops.list({"user_id": "u1", "path": ""})["entries"][0]["reason"] == "root"
-    node = env.ops.list({"scope": "node", "path": ""})
-    assert node["entries"] and all(e["protected"] and e["tag"] == "readonly" for e in node["entries"])
+
+
+# ---------------------------------------------------------------------------
+# 节点数据目录
+# ---------------------------------------------------------------------------
+
+
+def _node_files(env) -> None:
+    data = env.tmp
+    for version in ("1.0", "2.0", "3.0"):
+        _write(data, f"engine-runtimes/claude/versions/{version}/bin/claude", "b" * 10)
+    os.symlink(data / "engine-runtimes/claude/versions/3.0", data / "engine-runtimes/claude/current")
+    os.symlink(data / "engine-runtimes/claude/versions/2.0", data / "engine-runtimes/claude/previous")
+    _write(data, "engine-runtimes/state.json", "{}")
+    _write(data, "logs/node-2026-10-01.log", "l" * 20)
+    _write(data, "codex-auth/auth.json", "secret")
+    _write(data, "operators/gone-user/home/x", "z" * 30)
+    _write(data, "operators/.usage-meter/m", "m")
+    _write(env.root, "home/tmp/t.txt", "t", age_days=5)
+
+
+def test_node_list_rules(env) -> None:
+    _node_files(env)
+    top = {e["name"]: (e["tag"], e["reason"]) for e in env.ops.list({"scope": "node", "path": ""})["entries"]}
+    assert top["operators"] == ("protected", "root") and top["logs"] == ("protected", "root")
+    assert top["codex-auth"] == ("protected", "node") and top["proc"] == ("protected", "node")
+    ops = {e["name"]: e for e in env.ops.list({"scope": "node", "path": "operators"})["entries"]}
+    assert (ops["alice"]["reason"], ops["alice"]["account_id"]) == ("account", "u1")
+    assert (ops["gone-user"]["tag"], ops["gone-user"]["protected"]) == ("orphan", False)
+    assert ops[".usage-meter"]["reason"] == "node"
+    versions = {e["name"]: (e["tag"], e["reason"]) for e in env.ops.list({"scope": "node", "path": "engine-runtimes/claude/versions"})["entries"]}
+    assert versions == {"1.0": ("engine_old", None), "2.0": ("protected", "engine_active"), "3.0": ("protected", "engine_active")}
+    engines = {e["name"]: e["reason"] for e in env.ops.list({"scope": "node", "path": "engine-runtimes"})["entries"]}
+    assert engines == {"claude": "root", "state.json": "node"}
+    # 账号目录里按账号的规则列，路径是节点数据目录下的写法
+    inside = {e["path"]: e for e in env.ops.list({"scope": "node", "path": "operators/alice/home"})["entries"]}
+    assert inside["operators/alice/home/tmp"]["tag"] == "tmp"
+
+
+def test_node_clean_routes_and_refuses(env) -> None:
+    _node_files(env)
+    data = env.tmp
+    paths = [
+        "engine-runtimes/claude/versions/1.0", "engine-runtimes/claude/versions/3.0", "engine-runtimes/claude/current",
+        "logs/node-2026-10-01.log", "codex-auth", "operators/gone-user", "operators/alice", "operators/alice/home/tmp/t.txt",
+        "operators/alice/state", "logs/nothing",
+    ]
+    out = env.ops.clean({"scope": "node", "order_id": "ordn", "paths": paths})
+    assert sorted(out["cleaned"]) == [
+        "engine-runtimes/claude/versions/1.0", "logs/node-2026-10-01.log", "operators/alice/home/tmp/t.txt", "operators/gone-user",
+    ]
+    assert out["freed_bytes"] == 10 + 20 + 30 + 1
+    assert {x["path"]: x["reason"] for x in out["skipped"]} == {
+        "engine-runtimes/claude/versions/3.0": "space_path_protected",
+        "engine-runtimes/claude/current": "space_path_protected",
+        "codex-auth": "space_path_protected",
+        "operators/alice": "space_path_protected",
+        "operators/alice/state": "space_path_protected",
+        "logs/nothing": "space_path_missing",
+    }
+    assert (data / "engine-runtimes/claude/versions/3.0/bin/claude").exists() and (data / "codex-auth/auth.json").exists()
+    assert not (data / "operators/gone-user").exists() and not (env.root / "home/tmp/t.txt").exists()
+
+
+def test_node_clean_skips_running_engine(env) -> None:
+    _node_files(env)
+    exe_dir = env.proc / "77"
+    exe_dir.mkdir()
+    (exe_dir / "fd").mkdir()
+    os.symlink(str(env.tmp / "engine-runtimes/claude/versions/1.0/bin/claude"), exe_dir / "exe")
+    out = env.ops.clean({"scope": "node", "order_id": "ordr", "paths": ["engine-runtimes/claude/versions/1.0"]})
+    assert out["skipped"] == [{"path": "engine-runtimes/claude/versions/1.0", "reason": "space_in_use"}]
+    assert (env.tmp / "engine-runtimes/claude/versions/1.0").exists()
 
 
 def test_stats_levels_match_tree_stats_and_cache_children(env) -> None:

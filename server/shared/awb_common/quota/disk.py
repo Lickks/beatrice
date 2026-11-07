@@ -41,9 +41,7 @@ if TYPE_CHECKING:
     from awb_common.store.types import Operator
 
 from awb_common.admin import platform_settings as platset
-from awb_common.space import TRASH_DIR
 
-TRASH_NAME = TRASH_DIR.rsplit("/", 1)[-1]
 
 # personal_root -> (checked_at_monotonic, bytes)
 _usage_cache: dict[str, tuple[float, int]] = {}
@@ -98,12 +96,9 @@ def _walk_usage(root: Path) -> tuple[int, dict[str, int]]:
         return 0, {}
     workspaces_dir = root / "workspaces"
     ws_prefix = str(workspaces_dir)
-    home_dir = str(root / "home")
     total = 0
     per_workspace: dict[str, int] = {}
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        if dirpath == home_dir and TRASH_NAME in dirnames:
-            dirnames.remove(TRASH_NAME)  # 空间清理的回收站不计配额，72 小时后节点自动清空
         workspace = ""
         if dirpath == ws_prefix or dirpath.startswith(ws_prefix + os.sep):
             rel = os.path.relpath(dirpath, ws_prefix)

@@ -44,7 +44,6 @@ import SpaceTab from "./SpaceTab";
 import { HumanImpact, humanDeleteBlock, spaceLink } from "./teamParts";
 import { TABS, type ConfirmKind, type DetailCtx, type NodeMoveMode, type QuotaKind, type Tab } from "./types";
 import UsageTab from "./UsageTab";
-import WorkspaceTab from "./WorkspaceTab";
 
 export default function OperatorDetail({
   token,
@@ -173,7 +172,7 @@ export default function OperatorDetail({
   };
 
   const q = quotaInfo(detail);
-  const quotaName = quotaKind === "token" ? "Token 额度" : "工作区配额";
+  const quotaName = quotaKind === "token" ? "Token 额度" : "磁盘配额";
   const nodeName = operator.home_node_name || nodeLabelOf(nodes, operator.home_node_id || "") || "未分配节点";
 
   const aiBusy = (operator.employee?.active_runs ?? 0) > 0;
@@ -240,7 +239,6 @@ export default function OperatorDetail({
         {tab === "overview" && <OverviewTab ctx={ctx} />}
         {tab === "sessions" && <SessionsTab ctx={ctx} />}
         {tab === "usage" && <UsageTab ctx={ctx} />}
-        {tab === "workspace" && <WorkspaceTab ctx={ctx} />}
         {tab === "space" && <SpaceTab ctx={ctx} />}
       </DetailLayout>
 

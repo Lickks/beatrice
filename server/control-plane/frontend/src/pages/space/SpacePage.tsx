@@ -64,7 +64,7 @@ export default function SpacePage() {
             onStarted={showOrder}
           />
         )}
-        {tab === "orders" && <OrdersTab token={token} operators={operators} rules={rules} focus={params.get("order") || ""} onFocus={showOrder} />}
+        {tab === "orders" && <OrdersTab token={token} operators={operators} nodes={nodes} rules={rules} focus={params.get("order") || ""} onFocus={showOrder} />}
         {tab === "rules" && (
           <RulesTab token={token} rules={rules} catalog={catalog} operators={operators} nodes={nodes} onSaved={setRules} onRan={showOrder} />
         )}

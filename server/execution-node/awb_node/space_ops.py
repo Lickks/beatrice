@@ -1,15 +1,16 @@
-"""控制面调过来的空间清理操作：浏览、扫描、清理、回收站。
+"""控制面调过来的空间清理操作：浏览、扫描、清理。
 
-判定在 ``awb_common.space``（root 身份只读 ``lstat``）；真正的移动 / 删除以账号自己的
-身份在 /cmd 那套沙箱里跑 ``mv`` / ``rm``——内核和挂载表决定它够得到哪里，删不出它自己的树。
-回收站在账号的 ``home/.beatrice-trash/<时间戳>-<清理单 id>/`` 里，文件都是账号自己移进去的，
-属主不变；``items/<序号>`` 是移进来的条目，``manifest`` 每行 ``序号<TAB>原路径``。
+判定在 ``awb_common.space``（root 身份只读 ``lstat``）。删除不进回收站，直接删：
+账号的东西以账号自己的身份在 /cmd 那套沙箱里跑 ``rm``——内核和挂载表决定它够得到哪里；
+节点数据目录里节点自己的文件（日志、旧引擎版本、已删账号遗留的目录）以 root 删，
+``--one-file-system`` 不跨挂载点。``operators/<现有账号>/...`` 一律转成那个账号的清理。
 """
 
 from __future__ import annotations
 
 import logging
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -21,23 +22,9 @@ from awb_common.store.types import Operator
 
 log = logging.getLogger("awb.space")
 
-#: 一次清理最长等多久（立即释放大缓存目录要 rm 很多文件）
+#: 一次清理最长等多久（大缓存目录要 rm 很多文件）
 RUN_TIMEOUT_SEC = 1800.0
-
-# $1 = personal_root, $2 = 批次目录；stdin 每行一条相对路径。逐条回 ok / err。
-TRASH_SCRIPT = r"""
-root=$1 b=$2 i=0
-mkdir -p -- "$b/items" || exit 21
-chmod 700 -- "$b"
-while IFS= read -r rel; do
-  i=$((i+1))
-  if mv -- "$root/$rel" "$b/items/$i" 2>/dev/null; then
-    printf '%s\t%s\n' "$i" "$rel" >> "$b/manifest"; echo ok
-  else
-    echo err
-  fi
-done
-"""
+_ORDER_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 
 # $1 = personal_root；stdin 每行一条相对路径。只读目录（go mod 缓存）先补上写权限再删。
 PURGE_SCRIPT = r"""
@@ -48,30 +35,6 @@ while IFS= read -r rel; do
   rm -rf -- "$p" 2>/dev/null
   if [ -e "$p" ] || [ -L "$p" ]; then echo err; else echo ok; fi
 done
-"""
-
-# $1 = personal_root, $2 = 批次目录；stdin 每行 `序号<TAB>原路径`。原位置已有东西就不覆盖。
-RESTORE_SCRIPT = r"""
-root=$1 b=$2
-tab=$(printf '\t')
-while IFS= read -r line; do
-  i=${line%%"$tab"*} rel=${line#*"$tab"}
-  t="$root/$rel"
-  if [ -e "$t" ] || [ -L "$t" ]; then echo exists; continue; fi
-  if mkdir -p -- "$(dirname -- "$t")" && mv -- "$b/items/$i" "$t"; then echo ok; else echo err; fi
-done
-"""
-
-# $1 = 批次目录；stdin 是新的 manifest（空 = 整批删掉）
-REWRITE_SCRIPT = r"""
-b=$1
-cat > "$b/manifest.new" || exit 21
-if [ -s "$b/manifest.new" ]; then mv -f -- "$b/manifest.new" "$b/manifest"; else chmod -R u+w -- "$b" 2>/dev/null; rm -rf -- "$b"; fi
-"""
-
-# $1.. = 要删的批次目录
-DROP_SCRIPT = r"""
-for b in "$@"; do chmod -R u+w -- "$b" 2>/dev/null; rm -rf -- "$b"; done
 """
 
 Spawn = Callable[[list[str]], subprocess.Popen]
@@ -131,13 +94,39 @@ class SpaceOps:
 
     # -- 浏览 / 扫描 ---------------------------------------------------------
 
+    def _node_view(self) -> space.NodeView:
+        data = Path(self.node_ops.settings.data_dir)
+        accounts = {Path(op.personal_root).name: op.id for op in self.node_ops.store.list_operators()}
+        keep: set[str] = set()
+        engines = data / space.ENGINES_DIR
+        for engine in os.listdir(engines) if engines.is_dir() else []:
+            for link in ("current", "previous"):
+                target = engines / engine / link
+                if target.is_symlink():
+                    try:
+                        rel = Path(os.path.realpath(target)).relative_to(data.resolve())
+                    except ValueError:
+                        continue
+                    keep.add("/".join(rel.parts[:4]))
+        return space.NodeView(accounts=accounts, keep=frozenset(keep))
+
     def list(self, params: dict[str, Any]) -> dict[str, Any]:
         rel = self._rel(params.get("path"))
+        refresh = bool(params.get("refresh"))
         try:
-            refresh = bool(params.get("refresh"))
-            if params.get("scope") == "node":
-                return space.list_dir(Path(self.node_ops.settings.data_dir), rel, readonly=True, refresh=refresh)
-            return space.list_dir(Path(self._operator(params).personal_root), rel, refresh=refresh)
+            if params.get("scope") != "node":
+                return space.list_dir(Path(self._operator(params).personal_root), rel, refresh=refresh)
+            view = self._node_view()
+            owned = space.account_path(rel, view)
+            if owned is None:
+                return space.list_dir(Path(self.node_ops.settings.data_dir), rel, node=view, refresh=refresh)
+            # 现有账号的目录：按账号的规则列，路径换回节点数据目录下的写法
+            user_id, sub = owned
+            prefix = rel[: len(rel) - len(sub)].rstrip("/") + "/"
+            listing = space.list_dir(Path(self._operator({"user_id": user_id}).personal_root), sub, refresh=refresh)
+            for entry in listing["entries"]:
+                entry["path"] = prefix + entry["path"]
+            return {"path": rel, "entries": listing["entries"]}
         except space.SpaceError as error:
             raise NodeOpsError(str(error), error.code) from error
 
@@ -152,14 +141,18 @@ class SpaceOps:
 
     # -- 清理 ---------------------------------------------------------------
 
-    def clean(self, params: dict[str, Any]) -> dict[str, Any]:
-        operator = self._operator(params)
+    @staticmethod
+    def _order_id(params: dict[str, Any]) -> str:
         order_id = str(params.get("order_id") or "")
-        if not space._BATCH_RE.match(f"0000000000-{order_id}"):  # noqa: SLF001
+        if not _ORDER_ID.match(order_id):
             raise NodeOpsError("order_id required", "bad_params")
-        mode = str(params.get("mode") or "")
-        if mode not in ("trash", "purge"):
-            raise NodeOpsError("mode must be trash or purge", "bad_params")
+        return order_id
+
+    def clean(self, params: dict[str, Any]) -> dict[str, Any]:
+        if params.get("scope") == "node":
+            return self._clean_node(params)
+        operator = self._operator(params)
+        order_id = self._order_id(params)
         root = Path(operator.personal_root)
         skipped: list[dict[str, str]] = []
         candidates: list[space.Unit] = []
@@ -186,13 +179,7 @@ class SpaceOps:
         failed: list[str] = []
         freed = 0
         if ready:
-            spawn = self._spawn_for(operator)
-            listing = "".join(f"{u.rel}\n" for u in ready)
-            if mode == "trash":
-                batch = root / space.TRASH_DIR / space.batch_name(order_id, self.now())
-                lines = _run(spawn, TRASH_SCRIPT, [str(root), str(batch)], listing)
-            else:
-                lines = _run(spawn, PURGE_SCRIPT, [str(root)], listing)
+            lines = _run(self._spawn_for(operator), PURGE_SCRIPT, [str(root)], "".join(f"{u.rel}\n" for u in ready))
             for unit, status in zip(ready, lines + ["err"] * (len(ready) - len(lines))):
                 if status == "ok":
                     cleaned.append(unit.rel)
@@ -201,8 +188,8 @@ class SpaceOps:
                     failed.append(unit.rel)
         self._invalidate(operator)
         log.info(
-            "space clean user=%s order=%s mode=%s cleaned=%d skipped=%d failed=%d freed=%d",
-            operator.name, order_id, mode, len(cleaned), len(skipped), len(failed), freed,
+            "space clean user=%s order=%s cleaned=%d skipped=%d failed=%d freed=%d",
+            operator.name, order_id, len(cleaned), len(skipped), len(failed), freed,
         )
         return {"cleaned": cleaned, "skipped": skipped, "failed": failed, "freed_bytes": freed}
 
@@ -226,124 +213,63 @@ class SpaceOps:
         quota.invalidate(operator.personal_root)
         space.STATS_CACHE.clear()
 
-    # -- 回收站 -------------------------------------------------------------
-
-    def _batches(self, root: Path) -> list[tuple[Path, int, str]]:
-        trash = root / space.TRASH_DIR
-        out = []
-        try:
-            names = sorted(os.listdir(trash))
-        except OSError:
-            return out
-        for name in names:
-            parsed = space.parse_batch(name)
-            if parsed is not None:
-                out.append((trash / name, parsed[0], parsed[1]))
-        return out
-
-    @staticmethod
-    def _manifest(batch: Path) -> list[tuple[str, str]]:
-        try:
-            text = (batch / "manifest").read_text(encoding="utf-8")
-        except OSError:
-            return []
-        rows = []
-        for line in text.splitlines():
-            index, sep, rel = line.partition("\t")
-            if sep and index.isdigit():
-                rows.append((index, rel))
-        return rows
-
-    def trash_list(self, params: dict[str, Any]) -> dict[str, Any]:
-        root = Path(self._operator(params).personal_root)
-        batches = []
-        for batch, created, order_id in self._batches(root):
-            entries = [
-                {"path": rel, "bytes": space.tree_stats(batch / "items" / index).bytes}
-                for index, rel in self._manifest(batch)
-            ]
-            batches.append({
-                "id": order_id,
-                "created_at": created,
-                "expires_at": created + space.TRASH_TTL_SEC,
-                "bytes": sum(e["bytes"] for e in entries),
-                "entries": entries,
-            })
-        return {"batches": batches}
-
-    def _batch(self, root: Path, batch_id: str) -> Path:
-        for batch, _created, order_id in self._batches(root):
-            if order_id == batch_id:
-                return batch
-        raise NodeOpsError(f"trash batch not found: {batch_id}", "not_found")
-
-    def trash_restore(self, params: dict[str, Any]) -> dict[str, Any]:
-        operator = self._operator(params)
-        root = Path(operator.personal_root)
-        batch = self._batch(root, str(params.get("batch_id") or ""))
-        rows = self._manifest(batch)
-        wanted = None if params.get("paths") is None else {self._rel(p) for p in params["paths"]}
-        picked = [row for row in rows if wanted is None or row[1] in wanted]
-        spawn = self._spawn_for(operator)
-        lines = _run(spawn, RESTORE_SCRIPT, [str(root), str(batch)], "".join(f"{i}\t{rel}\n" for i, rel in picked)) if picked else []
-        restored, skipped = [], []
-        done: set[str] = set()
-        for (index, rel), status in zip(picked, lines + ["err"] * (len(picked) - len(lines))):
-            if status == "ok":
-                restored.append(rel)
-                done.add(index)
+    def _clean_node(self, params: dict[str, Any]) -> dict[str, Any]:
+        """节点数据目录里按路径删。现有账号目录下的转成账号清理，其余按节点规则以 root 删。"""
+        order_id = self._order_id(params)
+        paths = params.get("paths")
+        if not isinstance(paths, list) or not paths:
+            raise NodeOpsError("paths required", "bad_params")
+        data = Path(self.node_ops.settings.data_dir)
+        view = self._node_view()
+        per_account: dict[str, list[tuple[str, str]]] = {}
+        units: list[space.Unit] = []
+        out: dict[str, Any] = {"cleaned": [], "skipped": [], "failed": [], "freed_bytes": 0}
+        for raw in paths:
+            rel = self._rel(raw)
+            owned = space.account_path(rel, view) if rel else None
+            if owned and owned[1]:
+                per_account.setdefault(owned[0], []).append((rel, owned[1]))
+                continue
+            target = data / rel
+            if not rel or space.node_reason(rel, view, is_dir=target.is_dir() and not target.is_symlink()):
+                out["skipped"].append({"path": rel, "reason": "space_path_protected"})
+            elif space.has_symlink_parent(data, rel):
+                out["skipped"].append({"path": rel, "reason": "space_path_invalid"})
+            elif not os.path.lexists(target):
+                out["skipped"].append({"path": rel, "reason": "space_path_missing"})
             else:
-                skipped.append({"path": rel, "reason": "space_restore_target_exists" if status == "exists" else "space_restore_failed"})
-        left = [row for row in rows if row[0] not in done]
-        _run(spawn, REWRITE_SCRIPT, [str(batch)], "".join(f"{i}\t{rel}\n" for i, rel in left))
-        self._invalidate(operator)
-        log.info("space restore user=%s batch=%s restored=%d skipped=%d", operator.name, batch.name, len(restored), len(skipped))
-        return {"restored": restored, "skipped": skipped}
-
-    def trash_purge(self, params: dict[str, Any]) -> dict[str, Any]:
-        operator = self._operator(params)
-        batch = self._batch(Path(operator.personal_root), str(params.get("batch_id") or ""))
-        freed = space.tree_stats(batch).bytes
-        _run(self._spawn_for(operator), DROP_SCRIPT, [str(batch)])
-        self._invalidate(operator)
-        log.info("space trash purge user=%s batch=%s freed=%d", operator.name, batch.name, freed)
-        return {"freed_bytes": freed}
-
-    def purge_expired(self) -> int:
-        """清掉每个账号回收站里过期的批次，和不是按批次格式放进去的东西（防止拿回收站躲配额）。"""
-        removed = 0
-        cutoff = self.now() - space.TRASH_TTL_SEC
-        for operator in self.node_ops.store.list_operators():
-            trash = Path(operator.personal_root) / space.TRASH_DIR
-            try:
-                names = os.listdir(trash)
-            except OSError:
+                units.append(space.Unit(rel, space.tree_stats(target).bytes))
+        opened = space.open_paths(None, self.proc_root) if units else set()
+        for unit in units:
+            target = data / unit.rel
+            if space.in_use(str(target), opened):
+                out["skipped"].append({"path": unit.rel, "reason": "space_in_use"})
                 continue
-            stale = [
-                str(trash / name) for name in names
-                if (parsed := space.parse_batch(name)) is None or parsed[0] < cutoff
-            ]
-            if not stale:
-                continue
-            try:
-                _run(self._spawn_for(operator), DROP_SCRIPT, stale)
-            except Exception:  # noqa: BLE001 — 一个账号失败不影响别人
-                log.exception("trash purge failed user=%s", operator.name)
-                continue
-            removed += len(stale)
-            self._invalidate(operator)
-            log.info("space trash expired user=%s removed=%d", operator.name, len(stale))
-        return removed
+            subprocess.run(["rm", "-rf", "--one-file-system", "--", str(target)], capture_output=True, timeout=RUN_TIMEOUT_SEC)
+            if os.path.lexists(target):
+                out["failed"].append(unit.rel)
+            else:
+                out["cleaned"].append(unit.rel)
+                out["freed_bytes"] += unit.bytes
+        for user_id, pairs in per_account.items():
+            back = {sub: rel for rel, sub in pairs}
+            result = self.clean({"user_id": user_id, "order_id": order_id, "paths": [sub for _rel, sub in pairs]})
+            out["cleaned"] += [back.get(p, p) for p in result["cleaned"]]
+            out["failed"] += [back.get(p, p) for p in result["failed"]]
+            out["skipped"] += [{**x, "path": back.get(x["path"], x["path"])} for x in result["skipped"]]
+            out["freed_bytes"] += result["freed_bytes"]
+        space.STATS_CACHE.clear()
+        log.info(
+            "space clean node order=%s cleaned=%d skipped=%d failed=%d freed=%d",
+            order_id, len(out["cleaned"]), len(out["skipped"]), len(out["failed"]), out["freed_bytes"],
+        )
+        return out
 
 
 def admin_handlers(node_ops: Any, ops: SpaceOps | None = None) -> dict[str, Callable[[dict[str, Any]], Any]]:
     ops = ops or SpaceOps(node_ops)
-    node_ops.space = ops
     return {
         "space_list": ops.list,
         "space_scan": ops.scan,
         "space_clean": ops.clean,
-        "space_trash_list": ops.trash_list,
-        "space_trash_restore": ops.trash_restore,
-        "space_trash_purge": ops.trash_purge,
     }

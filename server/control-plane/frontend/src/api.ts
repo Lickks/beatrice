@@ -1349,12 +1349,15 @@ export type SpaceCatalogItem = {
   days: number | null;
   roots: string[];
 };
-export type SpaceEntryTag = "protected" | "workspace" | "tmp" | "cache" | "regenerable" | "user" | "readonly";
-/** 不能删的原因；root 是只能展开、不能整个删的容器目录 */
-export type SpaceProtectReason = "root" | "session" | "trash" | "credential" | "agent_config" | "contains";
+/** orphan / engine_old / log 只出现在节点数据目录里 */
+export type SpaceEntryTag = "protected" | "workspace" | "tmp" | "cache" | "regenerable" | "user" | "orphan" | "engine_old" | "log";
+/** 不能删的原因；root 是只能展开、不能整个删的容器目录；account 是节点上现有账号的个人目录 */
+export type SpaceProtectReason = "root" | "session" | "credential" | "agent_config" | "contains" | "account" | "engine_active" | "node";
 export type SpaceEntry = {
   name: string; path: string; type: "dir" | "file" | "link"; bytes: number; mtime: number;
   tag: SpaceEntryTag; protected: boolean; reason: SpaceProtectReason | null;
+  /** reason 为 account 时：这个目录属于哪个账号 */
+  account_id?: string;
 };
 export type SpaceScanUser = {
   user_id: string;
@@ -1365,10 +1368,10 @@ export type SpaceScanUser = {
   items?: Record<string, { bytes: number; count: number; paths: string[] }>;
   top_files?: Array<{ path: string; bytes: number; mtime: number; tag: SpaceEntryTag }>;
 };
-export type SpaceTarget = { user_id: string; items?: SpaceItemParams; paths?: string[] };
-export type SpaceMode = "trash" | "purge";
+export type SpaceTarget = { user_id: string; items?: SpaceItemParams; paths?: string[] } | { node_id: string; paths: string[] };
 export type SpaceOrderResult = {
-  user_id: string;
+  /** 节点数据目录的目标为 null */
+  user_id: string | null;
   username: string;
   node_id: string;
   status: "done" | "failed";
@@ -1382,7 +1385,6 @@ export type SpaceOrder = {
   id: string;
   source: "manual" | "browse" | "rule";
   rule_id: string | null;
-  mode: SpaceMode;
   status: "running" | "done" | "partial" | "failed" | "cancelled";
   targets: SpaceTarget[];
   results: SpaceOrderResult[];
@@ -1393,7 +1395,6 @@ export type SpaceOrder = {
   created_at: string;
   finished_at: string | null;
 };
-export type SpaceTrashBatch = { id: string; created_at: number; expires_at: number; bytes: number; entries: Array<{ path: string; bytes: number }> };
 export type SpaceRuleTrigger = { kind: "daily"; hour: number } | { kind: "node_disk" | "user_quota"; percent: number };
 export type SpaceRule = {
   id: string;
@@ -1403,25 +1404,20 @@ export type SpaceRule = {
   scope: { node_ids?: string[]; user_ids?: string[]; kind?: "human" | "ai" };
   exclude_user_ids: string[];
   items: SpaceItemParams;
-  mode: SpaceMode;
 };
 
 export const spaceApi = {
-  catalog: (token: string) => rpc<{ items: SpaceCatalogItem[]; trash_ttl_sec: number }>(token, "admin_space_catalog"),
+  catalog: (token: string) => rpc<{ items: SpaceCatalogItem[] }>(token, "admin_space_catalog"),
   scan: (token: string, userIds: string[], items: SpaceItemParams, topFiles = false) =>
     rpc<{ users: SpaceScanUser[] }>(token, "admin_space_scan", { user_ids: userIds, items, top_files: topFiles }),
   list: (token: string, target: { userId: string } | { nodeId: string }, path: string, refresh = false) =>
     rpc<{ path: string; entries: SpaceEntry[] }>(
       token, "admin_space_list", "userId" in target ? { user_id: target.userId, path, refresh } : { node_id: target.nodeId, path, refresh },
     ),
-  clean: (token: string, mode: SpaceMode, targets: SpaceTarget[]) => rpc<SpaceOrder>(token, "admin_space_clean", { mode, targets }),
+  clean: (token: string, targets: SpaceTarget[]) => rpc<SpaceOrder>(token, "admin_space_clean", { targets }),
   orders: (token: string, limit = 100) => rpc<{ orders: SpaceOrder[] }>(token, "admin_space_orders", { limit }),
   order: (token: string, orderId: string) => rpc<SpaceOrder>(token, "admin_space_order_get", { order_id: orderId }),
   cancel: (token: string, orderId: string) => rpc<SpaceOrder>(token, "admin_space_order_cancel", { order_id: orderId }),
-  trash: (token: string, userId: string) => rpc<{ batches: SpaceTrashBatch[] }>(token, "admin_space_trash_list", { user_id: userId }),
-  restore: (token: string, userId: string, batchId: string) =>
-    rpc<{ restored: string[]; skipped: Array<{ path: string; reason: string }> }>(token, "admin_space_trash_restore", { user_id: userId, batch_id: batchId }),
-  purgeTrash: (token: string, userId: string, batchId: string) => rpc<{ freed_bytes: number }>(token, "admin_space_trash_purge", { user_id: userId, batch_id: batchId }),
   rules: (token: string) => rpc<{ rules: SpaceRule[]; catalog: SpaceCatalogItem[] }>(token, "admin_space_rules_get"),
   saveRules: (token: string, rules: SpaceRule[]) => rpc<{ rules: SpaceRule[] }>(token, "admin_space_rules_set", { rules }),
   runRule: (token: string, ruleId: string) => rpc<SpaceOrder>(token, "admin_space_rule_run", { rule_id: ruleId }),

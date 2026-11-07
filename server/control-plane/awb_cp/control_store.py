@@ -1231,11 +1231,11 @@ class ControlStore:
     # ---- 空间清理单 ------------------------------------------------------
 
     def create_space_order(
-        self, *, id: str, source: str, rule_id: str | None, mode: str, targets: list[dict[str, Any]], client_ip: str | None
+        self, *, id: str, source: str, rule_id: str | None, targets: list[dict[str, Any]], client_ip: str | None
     ) -> dict[str, Any]:
         with self._session() as session:
             row = m.SpaceCleanupOrder(
-                id=id, source=source, rule_id=rule_id, mode=mode, status="running", targets_json=targets,
+                id=id, source=source, rule_id=rule_id, status="running", targets_json=targets,
                 results_json=[], freed_bytes=0, cancel_requested=False, client_ip=client_ip, created_at=iso_utc(),
             )
             session.add(row)
@@ -1273,7 +1273,7 @@ class ControlStore:
             return json.loads(value) if isinstance(value, (str, bytes)) else value
 
         return {
-            "id": row.id, "source": row.source, "rule_id": row.rule_id, "mode": row.mode, "status": row.status,
+            "id": row.id, "source": row.source, "rule_id": row.rule_id, "status": row.status,
             "targets": loaded(row.targets_json) or [], "results": loaded(row.results_json) or [],
             "freed_bytes": int(row.freed_bytes or 0), "cancel_requested": bool(row.cancel_requested),
             "error": row.error_text, "client_ip": row.client_ip, "created_at": row.created_at, "finished_at": row.finished_at,

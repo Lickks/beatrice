@@ -33,7 +33,7 @@ export function QuotaCell({ ctx, kind }: { ctx: DetailCtx; kind: QuotaKind }) {
   const toRaw = (m: string): number | null => (m === "unlimited" ? 0 : null);
   const prevRaw = quotaRaw(kind, q);
   const save = (raw: number | null) => saveQuota(ctx, kind, raw);
-  const name = token ? "Token 额度" : "工作区配额";
+  const name = token ? "Token 额度" : "磁盘配额";
 
   return (
     <InlineSelect
@@ -59,7 +59,7 @@ export function QuotaCell({ ctx, kind }: { ctx: DetailCtx; kind: QuotaKind }) {
   );
 }
 
-/** 本档 Token、工作区占用、近 7 天柱图；数字来自归属节点。 */
+/** 本档 Token、磁盘占用、近 7 天柱图；数字来自归属节点。 */
 function UsageGroup({ ctx }: { ctx: DetailCtx }) {
   const { token, operator, detail, nodeError } = ctx;
   const q = quotaInfo(detail);
@@ -89,7 +89,7 @@ function UsageGroup({ ctx }: { ctx: DetailCtx }) {
         sub={nodeError ? "不可用" : resets}
       />
       <AsideStat
-        label="工作区占用"
+        label="磁盘占用"
         value={nodeError ? "—" : bytes(q.wsUsed)}
         unit={nodeError ? undefined : q.wsPct === null ? "/ 不限" : `/ ${bytes(q.wsLimit)}`}
         meter={!nodeError && q.wsPct !== null ? <Meter value={q.wsPct} warnAt={79} badAt={99} label="" /> : undefined}
@@ -184,7 +184,7 @@ export default function Attrs({ ctx }: { ctx: DetailCtx }) {
         </Prop>
 
         <Prop label="5 小时额度"><QuotaCell ctx={ctx} kind="token" /></Prop>
-        <Prop label="工作区配额"><QuotaCell ctx={ctx} kind="workspace" /></Prop>
+        <Prop label="磁盘配额"><QuotaCell ctx={ctx} kind="workspace" /></Prop>
       </PropGroup>
 
       <UsageGroup ctx={ctx} />

@@ -535,8 +535,8 @@ export default function SettingsPage() {
           <SettingsRow label="SSH 上传" desc="允许上传到 SSH 项目。">
             <Switch label="允许上传到 SSH 项目" checked={form.uploadSshEnabled} onChange={(value) => setField("uploadSshEnabled", value)} />
           </SettingsRow>
-          <SettingsRow label="个人工作区配额" desc="超出后不能再上传文件，已有内容不受影响。">
-            <Switch label="启用个人工作区配额" checked={form.workspaceQuotaEnabled} onChange={(value) => setField("workspaceQuotaEnabled", value)} />
+          <SettingsRow label="个人磁盘配额" desc="按每个人的整个个人目录（home、工作区和会话数据）算，超出后不能再上传文件，已有内容不受影响。">
+            <Switch label="启用个人磁盘配额" checked={form.workspaceQuotaEnabled} onChange={(value) => setField("workspaceQuotaEnabled", value)} />
           </SettingsRow>
           <SettingsRow label="默认配额" desc="单位 MB，0 表示不限。">
             <input type="number" min="0" max="1048576" aria-label="默认配额（MB，0 为不限）" value={form.workspaceQuotaMb} onChange={(event) => setField("workspaceQuotaMb", event.target.value)} />
