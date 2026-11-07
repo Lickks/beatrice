@@ -259,6 +259,27 @@ describe('sessionsStore account boundaries', () => {
     expect(sessionsStore.getByFilter('all')).toBeNull();
   });
 
+  it('does not refetch lists when the created push is for a session already listed', async () => {
+    // 往后台进程已退出的老会话发消息会懒创建并广播 created；它本来就在侧栏里，
+    // 两份 1000 条列表整份重拉只会把主进程卡住。
+    setDataOwnerGeneration('owner-a', 1);
+    const a = session('a', { status: 'active' });
+    mocks.list.mockResolvedValueOnce([a]).mockResolvedValueOnce([a]);
+    await sessionsStore.ensureByFilter('active');
+    await sessionsStore.ensureByFilter('all');
+    mocks.list.mockClear();
+
+    mocks.emitSessionCreated('a', { dataOwnerId: 'owner-a', ownerGeneration: 1 });
+    await Promise.resolve();
+    expect(mocks.list).not.toHaveBeenCalled();
+
+    const b = session('b', { status: 'active' });
+    mocks.list.mockResolvedValue([b, a]);
+    mocks.emitSessionCreated('b', { dataOwnerId: 'owner-a', ownerGeneration: 1 });
+    await vi.waitFor(() => expect(sessionsStore.getByFilter('active')?.map(({ id }) => id)).toEqual(['b', 'a']));
+    expect(mocks.list.mock.calls.map((call) => call[1]).sort()).toEqual(['active', 'all']);
+  });
+
   it('rejects an old hook patch callback after the data owner changes', async () => {
     const pinnedAt = '2026-08-27T01:00:00.000Z';
     setDataOwnerGeneration('owner-a', 1);

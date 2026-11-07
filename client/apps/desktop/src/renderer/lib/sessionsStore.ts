@@ -1327,8 +1327,11 @@ if (typeof window !== 'undefined') {
       if (!isDataOwnerPushCurrent(ownerStamp)) return;
       sessionsStore.patchLocal(sessionId, patch);
     });
-    sessionsPush.onCreated((_payload, ownerStamp) => {
+    sessionsPush.onCreated(({ sessionId }, ownerStamp) => {
       if (!isDataOwnerPushCurrent(ownerStamp)) return;
+      // 往后台进程已退出的老会话发消息会懒创建,同样广播 created。它已在列表里,
+      // 之后的变化走 onPatched;整份重拉 1000 条会把主进程卡住半秒以上。
+      if (sessionsStore.findById(sessionId)) return;
       // payload 只有 sessionId 不带完整 Session row，prependCreated 用不上 ——
       // 直接重拉所有已加载桶让新 session 出现在 sidebar。
       refreshAfterNotification();
