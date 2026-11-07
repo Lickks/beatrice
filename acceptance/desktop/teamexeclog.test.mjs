@@ -1,5 +1,5 @@
 // Team · 执行日志与任务详情右栏（桌面）：D-2065（已结束的运行一行、排队的折叠）、D-2067（右栏里的绝对定位内容不溢出）、
-// D-2243（「最近」运行行和运行记录弹窗每行开头是员工头像）。
+// D-2245（「最近」运行行和运行记录弹窗每行开头是员工头像）。
 // 参考 Multica #9659、#9361。团队空间、任务、数字员工经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -143,7 +143,7 @@ test(acc.case('D-2067', '打开 acc- 任务，右栏展开执行日志并让它�
   assert.deepEqual(result.grown, [], '绝对定位内容把外层滚动区撑高了');
 });
 
-test(acc.case('D-2243', '派给 acc- 数字员工的 acc- 任务跑起来后经接口停掉 → 打开任务，执行日志「最近」里这次运行一行开头是员工头像，状态图标在右边；点费用条打开「运行记录」→ 每行开头也是员工头像'), async () => {
+test(acc.case('D-2245', '派给 acc- 数字员工的 acc- 任务跑起来后经接口停掉 → 打开任务，执行日志「最近」里这次运行一行开头是员工头像，状态图标在右边；点费用条打开「运行记录」→ 每行开头也是员工头像'), async () => {
   const space = await createSpace();
   const emp = await createEmployee(space, { instructions: '收到任务后先在 shell 里执行 sleep 120，然后只回复 OK。' });
   const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
