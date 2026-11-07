@@ -67,6 +67,7 @@ ensureSystemBinPathForMachineId();
 import { stripSensitiveAnthropicEnv } from '@cindy/maker-core';
 
 import { installDeviceLinkInvokeCapture } from '@beatrice/device-link-runtime';
+import { installIpcTiming, startEnvRequestedProfile, startStallMonitor } from './mainStallMonitor.js';
 
 const stripped = stripSensitiveAnthropicEnv();
 if (stripped.length > 0) {
@@ -74,6 +75,10 @@ if (stripped.length > 0) {
 }
 
 installDeviceLinkInvokeCapture();
+// 主进程卡顿诊断:IPC 计时要赶在任何 handler 注册之前装上。
+installIpcTiming();
+startStallMonitor();
+startEnvRequestedProfile();
 
 // dev-only 启动覆写(与 scripts/restart-desktop-remote.mjs 的 --passive/--isolated
 // 同义,人类直跑 bun run dev:desktop* 时参数经 electron-forge 的 `--` 透传到这里,
