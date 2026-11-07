@@ -84,7 +84,7 @@ export type FailedRun = TeamRun & {
 export type HiddenCause = 'restricted_employee' | 'private_chat' | 'deleted_chat' | 'limit';
 export const HIDDEN_CAUSES: HiddenCause[] = ['restricted_employee', 'private_chat', 'deleted_chat', 'limit'];
 
-/** `GET …/usage/failures/runs`：列出的 + 没列出的（按员工 × 原因 × 缘由计数），两者加起来等于失败数 */
+/** 用量总览 `GET …/usage/overview` 的 `failed_runs`：列出的 + 没列出的（按员工 × 原因 × 缘由计数），两者加起来等于失败数 */
 export interface FailedRunsPage {
   runs: FailedRun[];
   hidden: { employee_id: string; reason: string; cause: HiddenCause; run_count: number }[];

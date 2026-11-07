@@ -101,19 +101,19 @@ def test_space_daily_window_project_and_tz() -> None:
     e.run(emp, other, cost=8.0, ago=timedelta(days=3))
     e.run(emp, other, cost=100.0, ago=timedelta(days=40))  # 窗口外
     e.run(emp, other, status="running", cost=50.0)  # 未结束不计
-    rows = e.call("GET", f"/spaces/{e.space}/usage/daily")
+    rows = e.call("GET", f"/spaces/{e.space}/usage/overview")["daily"]
     assert sum(r["cost_usd"] for r in rows) == 15.0
     today = rows[-1]
     assert (today["run_count"], today["failed_count"], today["issue_count"], today["input_tokens"]) == (3, 1, 2, 300)
     assert len(rows) == 2 and rows[0]["date"] < today["date"]
-    assert sum(r["cost_usd"] for r in e.call("GET", f"/spaces/{e.space}/usage/daily", params={"days": 2})) == 7.0
-    proj = e.call("GET", f"/spaces/{e.space}/usage/daily", params={"project_id": p})
+    assert sum(r["cost_usd"] for r in e.call("GET", f"/spaces/{e.space}/usage/overview", params={"days": 2})["daily"]) == 7.0
+    proj = e.call("GET", f"/spaces/{e.space}/usage/overview", params={"project_id": p})["daily"]
     assert [r["cost_usd"] for r in proj] == [1.0]
-    tz_rows = e.call("GET", f"/spaces/{e.space}/usage/daily", params={"tz": "Asia/Shanghai"})
+    tz_rows = e.call("GET", f"/spaces/{e.space}/usage/overview", params={"tz": "Asia/Shanghai"})["daily"]
     assert sum(r["cost_usd"] for r in tz_rows) == 15.0
     for bad in ({"days": 0}, {"days": 366}, {"tz": "Mars/Base"}):
-        assert e.raw("GET", f"/spaces/{e.space}/usage/daily", params=bad).status_code == 400
-    assert e.raw("GET", f"/spaces/{e.space}/usage/daily", e.outsider).status_code == 404
+        assert e.raw("GET", f"/spaces/{e.space}/usage/overview", params=bad).status_code == 400
+    assert e.raw("GET", f"/spaces/{e.space}/usage/overview", e.outsider).status_code == 404
 
 
 def test_by_employee_folds_restricted() -> None:
@@ -126,14 +126,14 @@ def test_by_employee_folds_restricted() -> None:
     e.run(secret, issue, cost=2.0)
     e.run(secret2, issue, cost=3.0, status="failed", reason="agent_error.unknown")
     # 所有者 / admin 看得到每个人
-    rows = e.call("GET", f"/spaces/{e.space}/usage/by-employee")
+    rows = e.call("GET", f"/spaces/{e.space}/usage/overview")["by_employee"]
     assert [(r["name"], r["cost_usd"]) for r in rows] == [("Secret2", 3.0), ("Secret", 2.0), ("Shared", 1.0)]
     # 普通成员：私有员工合并成一栏，总数不变
-    rows = e.call("GET", f"/spaces/{e.space}/usage/by-employee", e.bob)
+    rows = e.call("GET", f"/spaces/{e.space}/usage/overview", e.bob)["by_employee"]
     assert {r["employee_id"]: r["cost_usd"] for r in rows} == {RESTRICTED: 5.0, shared: 1.0}
     restricted = next(r for r in rows if r["employee_id"] == RESTRICTED)
     assert (restricted["name"], restricted["run_count"], restricted["failed_count"]) == ("", 2, 1)
-    fails = e.call("GET", f"/spaces/{e.space}/usage/failures/by-employee", e.bob)
+    fails = e.call("GET", f"/spaces/{e.space}/usage/overview", e.bob)["failures_by_employee"]
     assert {(r["employee_id"], r["status"], r["failure_reason"], r["run_count"]) for r in fails} == {
         (shared, "completed", "", 1), (RESTRICTED, "completed", "", 1),
         (RESTRICTED, "failed", "agent_error.unknown", 1)}
@@ -148,7 +148,7 @@ def test_failures_daily_classifies_outcomes() -> None:
     e.run(emp, issue, status="failed", reason="agent_error.timeout")
     e.run(emp, issue, status="failed")
     e.run(emp, issue, status="cancelled", reason="cancelled")
-    rows = e.call("GET", f"/spaces/{e.space}/usage/failures/daily")
+    rows = e.call("GET", f"/spaces/{e.space}/usage/overview")["failures_daily"]
     assert {(r["status"], r["failure_reason"], r["run_count"]) for r in rows} == {
         ("completed", "", 1), ("failed", "agent_error.timeout", 1), ("failed", "unclassified", 1),
         ("cancelled", "cancelled", 1)}
@@ -180,7 +180,7 @@ def test_failed_runs_list_for_drilldown() -> None:
         s.get(tm.TeamRun, gone_chat).chat_id = "chat_deleted"
 
     def get(user: dict | None = None, **params: Any) -> dict[str, Any]:
-        return e.call("GET", f"/spaces/{e.space}/usage/failures/runs", user, params=params)
+        return e.call("GET", f"/spaces/{e.space}/usage/overview", user, params=params)["failed_runs"]
 
     out = get()
     rows = out["runs"]
@@ -196,8 +196,8 @@ def test_failed_runs_list_for_drilldown() -> None:
     assert [r["id"] for r in rows].index(new) < [r["id"] for r in rows].index(old)
     assert out["hidden"] == [{"employee_id": emp, "reason": "unclassified", "cause": c, "run_count": 1}
                              for c in ("deleted_chat", "private_chat")]
-    # 列出的 + 没列出的 = failures/by-employee 里的失败数
-    failed = sum(r["run_count"] for r in e.call("GET", f"/spaces/{e.space}/usage/failures/by-employee")
+    # 列出的 + 没列出的 = failures_by_employee 里的失败数
+    failed = sum(r["run_count"] for r in e.call("GET", f"/spaces/{e.space}/usage/overview")["failures_by_employee"]
                  if r["status"] == "failed")
     assert len(rows) + sum(h["run_count"] for h in out["hidden"]) == failed
 
@@ -208,7 +208,7 @@ def test_failed_runs_list_for_drilldown() -> None:
         (RESTRICTED, "restricted_employee", 1), (emp, "private_chat", 1), (emp, "deleted_chat", 1)}
     # 跟其余几张表一样按项目筛
     assert [r["id"] for r in get(project_id=project)["runs"]] == [old]
-    assert e.raw("GET", f"/spaces/{e.space}/usage/failures/runs", e.outsider).status_code in (403, 404)
+    assert e.raw("GET", f"/spaces/{e.space}/usage/overview", e.outsider).status_code in (403, 404)
 
 
 def test_failed_runs_over_the_limit_are_counted(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -219,7 +219,7 @@ def test_failed_runs_over_the_limit_are_counted(monkeypatch: pytest.MonkeyPatch)
     emp = e.employee(name="Bot")
     issue = e.issue()
     ids = [e.run(emp, issue, status="failed", ago=timedelta(hours=h)) for h in (1, 2, 3)]
-    out = e.call("GET", f"/spaces/{e.space}/usage/failures/runs")
+    out = e.call("GET", f"/spaces/{e.space}/usage/overview")["failed_runs"]
     assert [r["id"] for r in out["runs"]] == ids[:2]
     assert out["hidden"] == [{"employee_id": emp, "reason": "unclassified", "cause": "limit", "run_count": 1}]
 
@@ -300,3 +300,24 @@ def test_employee_activity_and_run_counts_follow_multica() -> None:
     assert e.raw("GET", f"/spaces/{e.space}/usage/employee-run-counts", e.outsider).status_code == 404
     assert e.raw("GET", f"/spaces/{e.space}/usage/employee-activity", e.outsider).status_code == 404
     assert e.call("GET", f"/employees/{emp}/usage")["totals"]["duration_count"] == 3
+
+
+def test_usage_overview_reads_the_window_once(monkeypatch) -> None:
+    """用量页一次请求拿齐五张图：窗口内的运行只读一遍。"""
+    from awb_cp.team import usage as usage_mod
+
+    e = Env()
+    emp = e.employee()
+    e.run(emp, e.issue(), cost=1.0, status="failed", reason="queued_expired")
+    calls = []
+    real = usage_mod.ended_runs
+
+    def counted(*a, **kw):
+        calls.append(kw)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(usage_mod, "ended_runs", counted)
+    out = e.call("GET", f"/spaces/{e.space}/usage/overview")
+    assert set(out) == {"daily", "by_employee", "failures_daily", "failures_by_employee", "failed_runs"}
+    assert len(calls) == 1 and out["daily"][0]["failed_count"] == 1 and len(out["failed_runs"]["runs"]) == 1
+    assert e.raw("GET", f"/spaces/{e.space}/usage/daily").status_code == 404

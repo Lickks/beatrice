@@ -48,20 +48,22 @@ def test_usage_counts_ended_runs_and_folds_hidden_employees(cp: Cp, me: Node, tm
         got = usage(me, f"/issues/{issue['id']}/usage")
         assert [(r["employee_id"], r["status"]) for r in got["runs"]] == [(secret["id"], "cancelled")]
         assert (got["totals"]["run_count"], got["totals"]["cancelled_count"]) == (1, 1)
-        daily = usage(me, f"/spaces/{sid}/usage/daily")
+        page = usage(me, f"/spaces/{sid}/usage/overview")
+        daily = page["daily"]
         assert daily and daily[-1]["run_count"] >= 1
-        outcomes = usage(me, f"/spaces/{sid}/usage/failures/daily")
+        outcomes = page["failures_daily"]
         assert any(r["status"] == "cancelled" for r in outcomes), outcomes
-        mine = usage(me, f"/spaces/{sid}/usage/by-employee")
+        mine = page["by_employee"]
         assert [(r["employee_id"], r["name"]) for r in mine] == [(secret["id"], secret["name"])]
-        theirs = usage(member, f"/spaces/{sid}/usage/by-employee")
+        theirs_page = usage(member, f"/spaces/{sid}/usage/overview")
+        theirs = theirs_page["by_employee"]
         assert [r["employee_id"] for r in theirs] == [RESTRICTED] and theirs[0]["run_count"] == 1
-        fails = usage(member, f"/spaces/{sid}/usage/failures/by-employee")
+        fails = theirs_page["failures_by_employee"]
         assert {r["employee_id"] for r in fails} == {RESTRICTED}
         assert team("GET", f"/employees/{secret['id']}/usage", member).status == 404
-        assert team("GET", f"/spaces/{sid}/usage/daily", outsider).status == 404
+        assert team("GET", f"/spaces/{sid}/usage/overview", outsider).status == 404
         for days in (0, 366):
-            assert team("GET", f"/spaces/{sid}/usage/daily?days={days}", me).status == 400
+            assert team("GET", f"/spaces/{sid}/usage/overview?days={days}", me).status == 400
 
 
 @pytest.mark.case("W-360")
@@ -114,8 +116,8 @@ def test_finished_run_shows_up_consistently(cp: Cp, me: Node, engine: str) -> No
         assert tokens > 0 and row["duration_seconds"] > 0, row
         t = got["totals"]
         emp_usage = usage(me, f"/employees/{emp['id']}/usage")["totals"]
-        daily = usage(me, f"/spaces/{sid}/usage/daily")
-        board = usage(me, f"/spaces/{sid}/usage/by-employee")
+        page = usage(me, f"/spaces/{sid}/usage/overview")
+        daily, board = page["daily"], page["by_employee"]
         day_cost = round(sum(d["cost_usd"] for d in daily), 6)
         day_input = sum(d["input_tokens"] for d in daily)
         (mine,) = [r for r in board if r["employee_id"] == emp["id"]]

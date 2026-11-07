@@ -262,7 +262,7 @@ test(acc.case('D-388', '用量页：页签叫「概览 / 错误」；没有 Toke
   await page.getByRole('tab', { name: '错误', exact: true }).waitFor();
   const metric = (label) => page.getByRole('radio', { name: label, exact: true });
   // 停掉的运行没有 Tokens、费用；跑没跑起来决定有没有时长。默认指标是 Tokens → 费用 → 时长 → 运行里第一个不为 0 的
-  const daily = await api('GET', `/team/v1/spaces/${space.id}/usage/daily?days=30`);
+  const { daily } = await api('GET', `/team/v1/spaces/${space.id}/usage/overview?days=30`);
   const sum = (f) => daily.reduce((n, d) => n + f(d), 0);
   const tokens = sum((d) => d.input_tokens + d.output_tokens + d.cache_read_tokens + d.cache_creation_tokens);
   assert.equal(tokens, 0, '停掉的运行竟然有 Tokens，造不出「Tokens 全为 0」');

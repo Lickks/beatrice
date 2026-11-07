@@ -386,21 +386,17 @@ export const usagePageOptions = (spaceId: string, days: number, projectId: strin
   queryOptions({
     queryKey: usageKeys.page(spaceId, days, projectId),
     queryFn: async (): Promise<UsagePageData> => {
-      const root = `${base(spaceId)}/usage`;
-      const q = qs({ days, project_id: projectId || undefined, tz: viewerTz() });
-      const get = <T>(p: string) => teamApi.get<T[]>(`${root}/${p}${q}`).then(array);
-      const [daily, byEmployee, failuresDaily, failuresByEmployee, failedRuns] = await Promise.all([
-        get<DailyUsage>('daily'),
-        get<EmployeeUsage>('by-employee'),
-        get<FailureDaily>('failures/daily'),
-        get<FailureByEmployee>('failures/by-employee'),
-        teamApi
-          .get<FailedRunsPage>(`${root}/failures/runs${q}`)
-          .then((r) => (r && Array.isArray(r.runs) ? { runs: r.runs, hidden: array(r.hidden) } : NO_RUNS))
-          // 失败运行明细是附带的列表，取不到只当没有，不拖垮整页
-          .catch(() => NO_RUNS),
-      ]);
-      return { daily, byEmployee, failuresDaily, failuresByEmployee, failedRuns };
+      // 一次请求拿齐五张图：服务端窗口内的运行只读一遍
+      const page = await teamApi.get<{
+        daily: DailyUsage[]; by_employee: EmployeeUsage[]; failures_daily: FailureDaily[];
+        failures_by_employee: FailureByEmployee[]; failed_runs: FailedRunsPage;
+      }>(`${base(spaceId)}/usage/overview${qs({ days, project_id: projectId || undefined, tz: viewerTz() })}`);
+      const runs = page?.failed_runs;
+      return {
+        daily: array(page?.daily), byEmployee: array(page?.by_employee), failuresDaily: array(page?.failures_daily),
+        failuresByEmployee: array(page?.failures_by_employee),
+        failedRuns: runs && Array.isArray(runs.runs) ? { runs: runs.runs, hidden: array(runs.hidden) } : NO_RUNS,
+      };
     },
     enabled: !!spaceId,
     // 用量按项目 / 员工名聚合，改名等不发运行事件：每次进来先显示缓存、同时重取

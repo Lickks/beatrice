@@ -7,18 +7,18 @@ Multica 在客户端算，我们在服务端算好下发），表里没有的模
 - ``GET /team/v1/issues/{id}/usage``                      总计 + 每次运行（时间正序，含进行中的）+
   ``unpriced_models``（有 tokens 但价目表里没有的模型，照 Multica 执行记录里的「没有维护价格」提示）
 - ``GET /team/v1/employees/{id}/usage?days=&tz=``          总计 + 按天
-- ``GET /team/v1/spaces/{id}/usage/daily?days=&project_id=&tz=``      按天：费用、tokens、运行时长、运行数、
-  任务数、失败数
-- ``GET /team/v1/spaces/{id}/usage/by-employee?…``        按数字员工排行
-- ``GET /team/v1/spaces/{id}/usage/failures/daily?…``     按天 × 结果（``status`` + ``failure_reason``）
-- ``GET /team/v1/spaces/{id}/usage/failures/by-employee?…`` 按数字员工 × 结果
+- ``GET /team/v1/spaces/{id}/usage/overview?days=&project_id=&tz=``  用量页一次要的五张图（窗口内的运行只读一遍）：
+  - ``daily`` 按天：费用、tokens、运行时长、运行数、任务数、失败数
+  - ``by_employee`` 按数字员工排行
+  - ``failures_daily`` 按天 × 结果（``status`` + ``failure_reason``）
+  - ``failures_by_employee`` 按数字员工 × 结果
+  - ``failed_runs`` ``{runs, hidden}``：查看者看得到的失败运行（最新在前，最多 200 条；运行视图 + 任务编号、标题、
+    对话名、归类后的 ``reason``，口径同上两张表），用量页「错误」点原因 / 数字员工时列出来；没列出的（私有数字员工、
+    别人的私聊、已删除的对话、超出上限）按缘由计数
 - ``GET /team/v1/spaces/{id}/usage/employee-activity?days=&tz=``  按数字员工 × 天（照 Multica ``agent-activity-30d``）：
   数字员工列表的「最近活跃」「近 7 天」走势和详情概览的成功率、平均耗时都读它；查看者看不见的数字员工直接不出
 - ``GET /team/v1/spaces/{id}/usage/employee-run-counts``  按数字员工近 30 天建出的运行数（照 Multica ``agent-run-counts``：
   按创建时间、含进行中的），列表「运行次数」列；看不见的数字员工同样不出
-- ``GET /team/v1/spaces/{id}/usage/failures/runs?…``        ``{runs, hidden}``：查看者看得到的失败运行（最新在前，
-  最多 200 条；运行视图 + 任务编号、标题、对话名、归类后的 ``reason``，口径同上两张表），用量页「错误」点原因 /
-  数字员工时列出来；没列出的（私有数字员工、别人的私聊、已删除的对话、超出上限）按缘由计数
 
 ``days`` 默认 30、最多 365。按员工的两张表里，查看者看不见的数字员工（私有、不在名单）合并成
 ``employee_id = "__restricted__"`` 一行（照 Multica ``__restricted_agents__``）：不丢行，排行加起来仍等于总数。
@@ -268,7 +268,7 @@ HIDDEN_CAUSES = ("restricted_employee", "private_chat", "deleted_chat", "limit")
 def failed_runs(session: Session, runs: list[tm.TeamRun], space_id: str, user_id: str) -> dict[str, Any]:
     """``runs``：查看者看得到的失败运行（最新在前，最多 FAILED_RUNS_LIMIT 条），任务上的带编号 / 标题（任务删了
     ``issue_deleted``），私聊的带 ``chat_title``。``hidden``：没列出的按（员工、原因、缘由）计数，员工口径同
-    failures/by-employee（看不见的合并成 RESTRICTED），前端按点开的那组加起来，和表里的失败数对得上。
+    failures_by_employee（看不见的合并成 RESTRICTED），前端按点开的那组加起来，和表里的失败数对得上。
     看得到 = 员工看得见（owner/admin 全看得见）且不是对话运行或对话是自己的（同 ``GET /runs/{id}`` 的口径）。"""
     failed = [r for r in runs if r.status == "failed"]
     failed.sort(key=lambda r: (_ended_at(r), r.id), reverse=True)
@@ -369,9 +369,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
         route.__name__ = f"usage_{path.replace('/', '_').replace('-', '_')}"
 
-    space_route("daily", lambda s, runs, sid, uid, zone: daily(runs, zone))
-    space_route("by-employee", lambda s, runs, sid, uid, zone: by_employee(s, runs, sid, uid))
+    # 用量页一次要的全部图表：窗口内的运行只读一遍，几张图共用
+    space_route("overview", lambda s, runs, sid, uid, zone: {
+        "daily": daily(runs, zone), "by_employee": by_employee(s, runs, sid, uid),
+        "failures_daily": failures_daily(runs, zone), "failures_by_employee": failures_by_employee(s, runs, sid, uid),
+        "failed_runs": failed_runs(s, runs, sid, uid)})
     space_route("employee-activity", lambda s, runs, sid, uid, zone: employee_activity(s, runs, sid, uid, zone))
-    space_route("failures/daily", lambda s, runs, sid, uid, zone: failures_daily(runs, zone))
-    space_route("failures/by-employee", lambda s, runs, sid, uid, zone: failures_by_employee(s, runs, sid, uid))
-    space_route("failures/runs", lambda s, runs, sid, uid, zone: failed_runs(s, runs, sid, uid))

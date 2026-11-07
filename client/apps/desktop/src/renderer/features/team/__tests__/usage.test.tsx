@@ -115,22 +115,23 @@ describe('SelectField', () => {
   });
 });
 
+/** 用量页总览接口的应答：没给的图当空 */
+const overview = (parts: Record<string, unknown>) =>
+  ({ daily: [], by_employee: [], failures_daily: [], failures_by_employee: [], failed_runs: { runs: [], hidden: [] }, ...parts });
+
 describe('UsagePage', () => {
   it('shows KPIs, leaderboard with the restricted row, and the errors tab', async () => {
     api.get.mockImplementation(async (path: string) => {
       if (path === '/team/v1/spaces/s1/projects') return [{ id: 'p1', title: 'Chip' }];
-      if (path.startsWith('/team/v1/spaces/s1/usage/daily')) return [{ date: today, ...totals({ cost_usd: 3.5, input_tokens: 1000, output_tokens: 500, total_seconds: 600, run_count: 4, failed_count: 1, issue_count: 2 }) }];
-      if (path.startsWith('/team/v1/spaces/s1/usage/by-employee')) return [
+      if (path.startsWith('/team/v1/spaces/s1/usage/overview')) return overview({ daily: [{ date: today, ...totals({ cost_usd: 3.5, input_tokens: 1000, output_tokens: 500, total_seconds: 600, run_count: 4, failed_count: 1, issue_count: 2 }) }], by_employee: [
         { employee_id: 'e1', name: 'Coder', avatar: '', archived: false, ...totals({ cost_usd: 2, run_count: 3 }) },
         { employee_id: RESTRICTED, name: '', avatar: '', archived: false, ...totals({ cost_usd: 1.5, run_count: 1, failed_count: 1 }) },
-      ];
-      if (path.startsWith('/team/v1/spaces/s1/usage/failures/daily')) return [
+      ], failures_daily: [
         { date: today, status: 'completed', failure_reason: '', run_count: 3 },
         { date: today, status: 'failed', failure_reason: 'agent_error.unknown', run_count: 1 },
-      ];
-      if (path.startsWith('/team/v1/spaces/s1/usage/failures/by-employee')) return [
+      ], failures_by_employee: [
         { employee_id: RESTRICTED, name: '', status: 'failed', failure_reason: 'agent_error.unknown', run_count: 1 },
-      ];
+      ] });
       throw new Error(`unexpected ${path}`);
     });
     render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><UsagePage /></IssueCatalogProvider></MemoryRouter>);
@@ -163,7 +164,7 @@ describe('UsagePage', () => {
     // 选了项目旁边有「×」，点了回到全部项目
     api.get.mockClear();
     fireEvent.click(screen.getByRole('button', { name: 'page.clearProject' }));
-    await waitFor(() => expect(api.get.mock.calls.some(([p]) => String(p).includes('usage/daily') && !String(p).includes('project_id'))).toBe(true));
+    await waitFor(() => expect(api.get.mock.calls.some(([p]) => String(p).includes('usage/overview') && !String(p).includes('project_id'))).toBe(true));
     expect(screen.queryByRole('button', { name: 'page.clearProject' })).toBeNull();
 
     fireEvent.click(screen.getByRole('tab', { name: 'tabs.errors' }));
@@ -191,20 +192,16 @@ describe('UsagePage failure mix and offender sort', () => {
   it('shows the class mix above the reasons and re-ranks employees by rate', async () => {
     api.get.mockImplementation(async (path: string) => {
       if (path === '/team/v1/spaces/s1/projects') return [];
-      if (path.startsWith('/team/v1/spaces/s1/usage/daily')) return [{ date: today, ...totals({ run_count: 22, failed_count: 7 }) }];
-      if (path.startsWith('/team/v1/spaces/s1/usage/by-employee')) return [];
-      if (path.startsWith('/team/v1/spaces/s1/usage/failures/daily')) return [
+      if (path.startsWith('/team/v1/spaces/s1/usage/overview')) return overview({ daily: [{ date: today, ...totals({ run_count: 22, failed_count: 7 }) }], by_employee: [], failures_daily: [
         { date: today, status: 'completed', failure_reason: '', run_count: 15 },
         { date: today, status: 'failed', failure_reason: 'agent_error.provider_network', run_count: 4 },
         { date: today, status: 'failed', failure_reason: 'agent_error.provider_auth_or_access', run_count: 3 },
-      ];
-      if (path.startsWith('/team/v1/spaces/s1/usage/failures/by-employee')) return [
+      ], failures_by_employee: [
         { employee_id: 'e1', name: 'Busy', status: 'failed', failure_reason: 'agent_error.provider_network', run_count: 4 },
         { employee_id: 'e1', name: 'Busy', status: 'completed', failure_reason: '', run_count: 16 },
         { employee_id: 'e2', name: 'Flaky', status: 'failed', failure_reason: 'agent_error.provider_auth_or_access', run_count: 3 },
         { employee_id: 'e2', name: 'Flaky', status: 'completed', failure_reason: '', run_count: 7 },
-      ];
-      if (path.startsWith('/team/v1/spaces/s1/usage/failures/runs')) return { runs: [], hidden: [] };
+      ], failed_runs: { runs: [], hidden: [] } });
       throw new Error(`unexpected ${path}`);
     });
     render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><UsagePage /></IssueCatalogProvider></MemoryRouter>);
@@ -223,7 +220,7 @@ describe('UsagePage failure mix and offender sort', () => {
 describe('UsagePage unpriced', () => {
   it('says the cost is not priced and defaults the trend to tokens', async () => {
     api.get.mockImplementation(async (path: string) => {
-      if (path.startsWith('/team/v1/spaces/s1/usage/daily')) return [{ date: today, ...totals({ input_tokens: 2000, run_count: 1 }) }];
+      if (path.startsWith('/team/v1/spaces/s1/usage/overview')) return overview({ daily: [{ date: today, ...totals({ input_tokens: 2000, run_count: 1 }) }] });
       return [];
     });
     render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><UsagePage /></IssueCatalogProvider></MemoryRouter>);
@@ -238,7 +235,7 @@ describe('UsagePage project filter', () => {
   it('says the project has no runs and offers all projects', async () => {
     api.get.mockImplementation(async (path: string) => {
       if (path === '/team/v1/spaces/s1/projects') return [{ id: 'p1', title: 'Quiet' }];
-      if (path.startsWith('/team/v1/spaces/s1/usage/daily') && !path.includes('project_id')) return [{ date: today, ...totals({ input_tokens: 10, run_count: 1 }) }];
+      if (path.startsWith('/team/v1/spaces/s1/usage/overview') && !path.includes('project_id')) return overview({ daily: [{ date: today, ...totals({ input_tokens: 10, run_count: 1 }) }] });
       return [];
     });
     render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><UsagePage /></IssueCatalogProvider></MemoryRouter>);
@@ -252,10 +249,9 @@ describe('UsagePage project filter', () => {
 
   it('never shows $0.00 when nothing is priced, even without tokens', async () => {
     api.get.mockImplementation(async (path: string) => {
-      if (path.startsWith('/team/v1/spaces/s1/usage/daily')) return [{ date: today, ...totals({ run_count: 2, failed_count: 2 }) }];
-      if (path.startsWith('/team/v1/spaces/s1/usage/by-employee')) return [
+      if (path.startsWith('/team/v1/spaces/s1/usage/overview')) return overview({ daily: [{ date: today, ...totals({ run_count: 2, failed_count: 2 }) }], by_employee: [
         { employee_id: 'e1', name: 'Coder', avatar: '', archived: false, ...totals({ run_count: 2, failed_count: 2 }) },
-      ];
+      ] });
       return [];
     });
     render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><UsagePage /></IssueCatalogProvider></MemoryRouter>);
@@ -288,7 +284,7 @@ describe('UsagePage 加载态', () => {
     let fail = true;
     api.get.mockImplementation(async (path: string) => {
       if (path === '/team/v1/spaces/s1/projects') return [];
-      if (fail && path.includes('/usage/daily')) throw new Error('boom');
+      if (fail && path.includes('/usage/overview')) throw new Error('boom');
       return [];
     });
     render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><UsagePage /></IssueCatalogProvider></MemoryRouter>);
@@ -312,24 +308,20 @@ describe('UsagePage 加载态', () => {
 describe('UsagePage drill-down', () => {
   it('opens the employee from the leaderboard and lists failed runs for a reason', async () => {
     api.get.mockImplementation(async (path: string) => {
-      if (path.startsWith('/team/v1/spaces/s1/usage/daily')) return [{ date: today, ...totals({ input_tokens: 100, run_count: 3, failed_count: 2 }) }];
-      if (path.startsWith('/team/v1/spaces/s1/usage/by-employee')) return [
+      if (path.startsWith('/team/v1/spaces/s1/usage/overview')) return overview({ daily: [{ date: today, ...totals({ input_tokens: 100, run_count: 3, failed_count: 2 }) }], by_employee: [
         { employee_id: 'e1', name: 'Coder', avatar: '', archived: false, ...totals({ input_tokens: 100, run_count: 3, failed_count: 2 }) },
-      ];
-      if (path.startsWith('/team/v1/spaces/s1/usage/failures/daily')) return [
+      ], failures_daily: [
         { date: today, status: 'completed', failure_reason: '', run_count: 1 },
         { date: today, status: 'failed', failure_reason: 'environment_prepare_failed', run_count: 2 },
-      ];
-      if (path.startsWith('/team/v1/spaces/s1/usage/failures/by-employee')) return [
+      ], failures_by_employee: [
         { employee_id: 'e1', name: 'Coder', status: 'failed', failure_reason: 'environment_prepare_failed', run_count: 2 },
-      ];
-      if (path.startsWith('/team/v1/spaces/s1/usage/failures/runs')) return {
+      ], failed_runs: {
         runs: [
           { id: 'r1', employee_id: 'e1', employee_name: 'Coder', issue_id: 'i1', issue_identifier: 'UX-7', issue_title: 'Broken repo',
             reason: 'environment_prepare_failed', status: 'failed', created_at: '2026-10-20T00:00:00Z', completed_at: '2026-10-20T00:01:00Z' },
         ],
         hidden: [{ employee_id: 'e1', reason: 'environment_prepare_failed', cause: 'deleted_chat', run_count: 1 }],
-      };
+      } });
       if (path.startsWith('/team/v1/runs/')) return [];
       return [];
     });
@@ -366,10 +358,9 @@ describe('UsagePage drill-down', () => {
 
   it('opens the employee detail from a leaderboard row', async () => {
     api.get.mockImplementation(async (path: string) => {
-      if (path.startsWith('/team/v1/spaces/s1/usage/by-employee')) return [
+      if (path.startsWith('/team/v1/spaces/s1/usage/overview')) return overview({ by_employee: [
         { employee_id: 'e1', name: 'Coder', avatar: '', archived: false, ...totals({ input_tokens: 100, run_count: 1 }) },
-      ];
-      if (path.startsWith('/team/v1/spaces/s1/usage/daily')) return [{ date: today, ...totals({ input_tokens: 100, run_count: 1 }) }];
+      ], daily: [{ date: today, ...totals({ input_tokens: 100, run_count: 1 }) }] });
       return [];
     });
     render(
@@ -388,13 +379,11 @@ describe('UsagePage drill-down', () => {
 describe('UsagePage failed runs outside issues', () => {
   it('lists chat runs and runs on deleted issues with a label and a transcript button', async () => {
     api.get.mockImplementation(async (path: string) => {
-      if (path.startsWith('/team/v1/spaces/s1/usage/failures/by-employee')) return [
+      if (path.startsWith('/team/v1/spaces/s1/usage/overview')) return overview({ failures_by_employee: [
         { employee_id: 'e1', name: 'Coder', status: 'failed', failure_reason: 'unclassified', run_count: 2 },
-      ];
-      if (path.startsWith('/team/v1/spaces/s1/usage/failures/daily')) return [
+      ], failures_daily: [
         { date: today, status: 'failed', failure_reason: 'unclassified', run_count: 2 },
-      ];
-      if (path.startsWith('/team/v1/spaces/s1/usage/failures/runs')) return {
+      ], failed_runs: {
         runs: [
           { id: 'r1', employee_id: 'e1', employee_name: 'Coder', issue_id: null, chat_id: 'c1', chat_title: 'Ask me', issue_identifier: null,
             issue_title: null, reason: 'unclassified', status: 'failed', created_at: '2026-10-20T00:00:00Z', completed_at: null },
@@ -402,7 +391,7 @@ describe('UsagePage failed runs outside issues', () => {
             issue_title: null, reason: 'unclassified', status: 'failed', created_at: '2026-10-20T00:00:00Z', completed_at: null },
         ],
         hidden: [],
-      };
+      } });
       return [];
     });
     render(<MemoryRouter initialEntries={['/team/s1/usage?tab=errors']}><IssueCatalogProvider spaceId="s1"><UsagePage /></IssueCatalogProvider></MemoryRouter>);
@@ -425,7 +414,7 @@ describe('UsagePage failed runs outside issues', () => {
 describe('UsagePage trend', () => {
   it('defaults to the first metric with data, stacks runs by outcome and explains an all-zero metric', async () => {
     api.get.mockImplementation(async (path: string) => {
-      if (path.startsWith('/team/v1/spaces/s1/usage/daily')) return [{ date: today, ...totals({ run_count: 11, failed_count: 10 }) }];
+      if (path.startsWith('/team/v1/spaces/s1/usage/overview')) return overview({ daily: [{ date: today, ...totals({ run_count: 11, failed_count: 10 }) }] });
       return [];
     });
     render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><UsagePage /></IssueCatalogProvider></MemoryRouter>);
