@@ -488,8 +488,8 @@ export default function SettingsPage() {
           <SettingsRow label="邮箱属性">
             <input className="sinput mono" aria-label="邮箱属性" value={form.ldap.mail_attr} onChange={(event) => setLdapField("mail_attr", event.target.value)} placeholder="mail" />
           </SettingsRow>
-          <SettingsRow label="搜索过滤器" desc="可选，和用户名条件「与」在一起，用来只放行某些人，比如某个组。">
-            <input className="sinput mono" aria-label="搜索过滤器" value={form.ldap.filter} onChange={(event) => setLdapField("filter", event.target.value)} placeholder="(&(objectCategory=person)(objectClass=user))" />
+          <SettingsRow label="搜索过滤器" desc="可选。只会查人（objectClass=person），AD 的组和计算机账号不会出现；这里再加条件，比如只放行某个组的成员。">
+            <input className="sinput mono" aria-label="搜索过滤器" value={form.ldap.filter} onChange={(event) => setLdapField("filter", event.target.value)} placeholder="(memberOf=CN=Beatrice,OU=Groups,DC=example,DC=local)" />
           </SettingsRow>
           <SettingsRow label="测试连接" desc="用上面填的值连一次，不保存。">
             <div className="srow-secret">

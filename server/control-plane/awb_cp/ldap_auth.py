@@ -96,7 +96,8 @@ def _service_conn(cfg: dict[str, Any]) -> ldap3.Connection:
 
 
 def _filter(cfg: dict[str, Any], value: str) -> str:
-    return f"(&{cfg['filter']}({cfg['username_attr']}={value}))"
+    # 只要人：AD 的组也有 sAMAccountName，不加这条会把内置安全组当成人列出来、能被开号
+    return f"(&(objectClass=person){cfg['filter']}({cfg['username_attr']}={value}))"
 
 
 def _ou_path(dn: str) -> str:

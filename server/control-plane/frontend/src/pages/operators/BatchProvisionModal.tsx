@@ -111,6 +111,7 @@ export default function BatchProvisionModal({
   return (
     <Modal
       open
+      wide
       title={`批量开号（${entries.length} 人）`}
       onClose={close}
       footer={

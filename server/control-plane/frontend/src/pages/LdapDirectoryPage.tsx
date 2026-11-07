@@ -24,7 +24,7 @@ import CreateOperatorModal from "./operators/CreateOperatorModal";
 
 type Filter = "all" | "suggested" | "unprovisioned" | "bound";
 
-/** 部门：AD 填了 department 用它，没填退到 OU 路径 */
+/** 部门：AD 里填了 department 用它，没填就用账号所在的 OU 路径 */
 const deptOf = (e: LdapDirectoryEntry) => e.department || e.ou || "";
 
 const userLabel = (u: LdapUserBrief) => (u.display_name && u.display_name !== u.username ? `${u.username}（${u.display_name}）` : u.username);
@@ -189,7 +189,7 @@ export default function LdapDirectoryPage() {
                 </label>
                 {depts.length > 0 && (
                   <select aria-label="部门" className={`acc-fsel${dept ? " on" : ""}`} value={dept} onChange={(e) => setDept(e.target.value)}>
-                    <option value="">全部部门</option>
+                    <option value="">全部部门 / OU</option>
                     {depts.map((d) => <option key={d} value={d}>{d}</option>)}
                   </select>
                 )}
@@ -216,7 +216,7 @@ export default function LdapDirectoryPage() {
                         </th>
                         <th>域账号</th>
                         <th>姓名</th>
-                        <th>部门</th>
+                        <th title="AD 的 department 属性；没填时显示账号所在的 OU">部门 / OU</th>
                         <th>邮箱</th>
                         <th>Beatrice 账号</th>
                         <th className="r">操作</th>

@@ -31,7 +31,7 @@ SERVICE_DN = f"cn=svc,{BASE}"
 CFG = {
     "enabled": True, "host": "ad.test", "port": 389, "tls": "none",
     "bind_dn": SERVICE_DN, "bind_password": "svc-pw", "search_base": BASE,
-    "username_attr": "sAMAccountName", "mail_attr": "mail", "filter": "(objectClass=user)",
+    "username_attr": "sAMAccountName", "mail_attr": "mail", "filter": "",  # 和 lab 一样留空
 }
 PEOPLE = {
     # sAMAccountName: (密码, userAccountControl)
@@ -49,11 +49,13 @@ def mock_connect(_cfg, user, password):
     conn.strategy.add_entry(SERVICE_DN, {"objectClass": "person", "userPassword": "svc-pw"})
     for name, (pw, uac) in PEOPLE.items():
         conn.strategy.add_entry(f"cn={name},ou=Dev,ou=HQ,{BASE}", {
-            "objectClass": "user", "sAMAccountName": name, "userPassword": pw,
+            "objectClass": ["top", "person", "organizationalPerson", "user"], "sAMAccountName": name, "userPassword": pw,
             "displayName": DISPLAY.get(name, f"{name} 显示名"), "mail": f"{name.lower()}@corp.local",
             "userAccountControl": uac, "department": "研发部" if name != "lisi" else "",
         })
-    conn.strategy.add_entry(f"cn=PC01,{BASE}", {"objectClass": "user", "sAMAccountName": "PC01$", "userPassword": "x"})
+    conn.strategy.add_entry(f"cn=PC01,{BASE}", {"objectClass": ["person", "user", "computer"], "sAMAccountName": "PC01$", "userPassword": "x"})
+    # AD 内置组同样有 sAMAccountName，不是人
+    conn.strategy.add_entry(f"cn=Account Operators,cn=Builtin,{BASE}", {"objectClass": ["top", "group"], "sAMAccountName": "Account Operators"})
     conn.bind()
     return conn
 
@@ -138,6 +140,7 @@ class LdapLoginTests(unittest.TestCase):
         view = self.service.ldap_directory()
         rows = {r["ldap_username"]: r for r in view["entries"]}
         self.assertNotIn("pc01$", rows)  # 计算机账号不是人
+        self.assertNotIn("account operators", rows)  # 组不是人
         self.assertEqual(rows["marcus"]["suggested_user"]["id"], self.marcus["id"])
         self.assertIsNone(rows["lisi"]["user"])
         self.assertIsNone(rows["lisi"]["suggested_user"])  # 未开号

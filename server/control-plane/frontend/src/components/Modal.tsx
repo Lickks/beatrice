@@ -13,12 +13,15 @@ export default function Modal({
   onClose,
   children,
   footer,
+  wide = false,
 }: {
   open: boolean;
   title: string;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  /** 放表格的弹窗用宽版 */
+  wide?: boolean;
 }) {
   useEffect(() => {
     if (!open) return;
@@ -34,7 +37,7 @@ export default function Modal({
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
-        className="modal form-modal"
+        className={`modal form-modal${wide ? " wide" : ""}`}
         role="dialog"
         aria-modal="true"
         onClick={(e) => e.stopPropagation()}

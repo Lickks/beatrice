@@ -378,6 +378,7 @@ td strong { font-weight: 400; }
 .modal-backdrop, .pal-backdrop { position: fixed; inset: 0; background: var(--overlay); backdrop-filter: blur(4px); z-index: 50; animation: fade-in 0.15s ease; }
 .modal-backdrop { display: flex; align-items: center; justify-content: center; padding: 16px; }
 .pal-backdrop { display: flex; align-items: flex-start; justify-content: center; padding: 14vh 16px 0; z-index: 60; }
+.modal.wide { width: min(1100px, 100%); }
 .modal { width: min(660px, 100%); max-height: 90vh; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: var(--menu); padding: 16px; animation: float-in 0.15s cubic-bezier(0.4, 0, 0.2, 1); }
 .modal h2 { margin: 0 0 4px; font-size: 16px; font-weight: 500; }
 .confirm-dialog { width: min(420px, 100%); }

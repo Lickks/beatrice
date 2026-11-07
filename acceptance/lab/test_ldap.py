@@ -71,6 +71,9 @@ def test_connect_test_ad_and_list_directory(cp: Cp, ldap_on) -> None:
     entry = _entry(cp, AD_USER)
     assert entry is not None, f"目录里没有测试域账号 {AD_USER}"
     assert "department" in entry and "ou" in entry
+    # 只列人：每个 AD 都有的内置组 Domain Users 不能出现
+    names = {r["ldap_username"] for r in cp.must("admin_ldap_directory", timeout=120)["entries"]}
+    assert "domain users" not in names, "目录里混进了 AD 组"
     assert entry["user"] is None and entry["suggested_user"] is None, f"测试域账号应是未开号: {entry}"
     # 绑定密码错 → 测试连接报 ldap_unavailable，不落库
     bad = cp.admin("admin_ldap_settings_test", {**LDAP, "bind_password": "acc-wrong-password"}, timeout=120)
@@ -83,7 +86,7 @@ def test_bound_account_signs_in_with_domain_password(cp: Cp, ldap_on, tmp_accoun
     _bind(cp, acct.user_id, AD_USER)
     try:
         assert _entry(cp, AD_USER)["user"]["id"] == acct.user_id
-        for name in (AD_USER, acct.username):
+        for name in (AD_USER, AD_USER.upper(), acct.username):
             node = cp.login(name, AD_PASSWORD)
             assert node.login["user"]["id"] == acct.user_id
             assert node.must("whoami")["display_name"] == acct.username
