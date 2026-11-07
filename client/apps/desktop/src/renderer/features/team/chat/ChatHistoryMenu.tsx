@@ -3,7 +3,7 @@
  * - 触发器是当前对话标题，当前对话在跑时标题后跟扫光的「正在回复…」；触发器右边汇总别的对话：几个在回复、几个有新回复
  * - 列表分「置顶」「最近」两组（不含归档），紧凑单行：24px 员工头像、标题（从任务发起的带任务小图标），右边「正在回复… / 状态点 / 时间」；
  *   标题常规字重、未读加粗
- * - 悬停：在跑的行只有「停止」（行内确认），其余行「重命名」「归档」；不给删除，删除只在对话页（照 Multica：浮窗不提供硬删）
+ * - 悬停或键盘聚焦（只认 focus-visible：弹层打开时会自动聚焦第一行，鼠标点开不该亮出按钮）：在跑的行只有「停止」（行内确认），其余行「重命名」「归档」；不给删除，删除只在对话页（照 Multica：浮窗不提供硬删）
  */
 import { Archive, ChevronDown, ListTodo, Pencil, Square } from 'lucide-react';
 import { useState } from 'react';
@@ -116,7 +116,7 @@ export function ChatHistoryMenu({
             <span className={cn('min-w-0 flex-1 truncate', unread ? 'font-semibold' : 'font-normal')} title={rowTitle}>
               {rowTitle}
             </span>
-            <span className="flex shrink-0 items-center gap-1 text-11 group-hover:invisible group-focus-within:invisible">
+            <span className="flex shrink-0 items-center gap-1 text-11 group-hover:invisible group-focus-visible:invisible group-has-[:focus-visible]:invisible">
               {/* 在跑：扫光的「正在回复…」顶掉时间；「要我处理」的点（失败 / 未读）照样跟在后面，等我回答时让给蓝点 */}
               {typing && !waiting && (
                 <ShimmerText className="text-[var(--text-secondary)]" data-chat-typing>
@@ -139,7 +139,7 @@ export function ChatHistoryMenu({
                 <span className="text-[var(--text-tertiary)]">{formatChatTime(chat.last_message?.created_at ?? chat.updated_at, i18n.language)}</span>
               )}
             </span>
-            <span className="invisible absolute right-1 flex items-center group-hover:visible group-focus-within:visible">
+            <span className="invisible absolute right-1 flex items-center group-hover:visible group-focus-visible:visible group-has-[:focus-visible]:visible">
               {typing ? (
                 <RowIcon label={t('list.stopAria')} data-chat-stop onClick={() => setConfirmStop(chat.id)}>
                   <Square size={11} fill="currentColor" />
