@@ -15336,5 +15336,8 @@
         "deny": "거부"
       }
     }
+  },
+  "folderUpload": {
+    "skippedDirs": "{{count}}개 폴더는 업로드하지 않았습니다: {{dirs}} (의존성, 캐시 또는 .gitignore로 무시된 빌드 산출물)"
   }
 }

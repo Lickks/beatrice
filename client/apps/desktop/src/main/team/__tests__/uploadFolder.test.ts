@@ -65,7 +65,7 @@ describe('uploadFolderAsBlob', () => {
       return { id: 'tblob_1' };
     });
 
-    expect(await uploadFolderAsBlob('tsp', root)).toEqual({ id: 'tblob_1' });
+    expect(await uploadFolderAsBlob('tsp', root)).toEqual({ blob: { id: 'tblob_1' }, skippedDirs: ['node_modules'] });
     const [spaceId, , file] = uploadStream.mock.calls[0] as [
       string,
       string,

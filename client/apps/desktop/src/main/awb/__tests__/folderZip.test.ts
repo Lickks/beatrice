@@ -7,6 +7,7 @@ import JSZip from 'jszip';
 import {
   awbTempArchiveRelPath,
   cleanupPackedFolderArchive,
+  FOLDER_ZIP_PROJECT_ARTIFACT_DIR_NAMES,
   FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
   FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
   packLocalFolderToZip,
@@ -35,6 +36,11 @@ async function makeTempDir(): Promise<string> {
 async function loadZip(archivePath: string): Promise<JSZip> {
   return JSZip.loadAsync(await readFile(archivePath));
 }
+
+const PROJECT_RULES: PackLocalFolderOptions = {
+  skipDirNames: FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
+  artifactDirNames: FOLDER_ZIP_PROJECT_ARTIFACT_DIR_NAMES,
+};
 
 describe('packLocalFolderToZip', () => {
   it('packs nested files with root-relative zip paths and skips node_modules', async () => {
@@ -77,12 +83,62 @@ describe('packLocalFolderToZip', () => {
       'src/index.ts',
     ]);
 
-    const projectPacked = await packLocalFolderToZip(root, {
-      skipDirNames: FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
-    });
+    const projectPacked = await packLocalFolderToZip(root, PROJECT_RULES);
     temps.push(path.dirname(projectPacked.archivePath));
     expect(projectPacked.files.map((f) => f.zipPath).sort()).toEqual(['src/index.ts']);
-    expect(projectPacked.skipped.some((s) => s.reason.includes('dist'))).toBe(true);
+    expect(projectPacked.skippedDirs).toEqual(['dist']);
+  });
+
+  it('non-git project: artifact names are skipped at any depth and listed in skippedDirs', async () => {
+    const root = await makeTempDir();
+    await mkdir(path.join(root, 'packages', 'a', 'build'), { recursive: true });
+    await mkdir(path.join(root, 'packages', 'a', 'node_modules', 'x'), { recursive: true });
+    await writeFile(path.join(root, 'packages', 'a', 'build', 'out.js'), '1', 'utf8');
+    await writeFile(path.join(root, 'packages', 'a', 'node_modules', 'x', 'i.js'), '1', 'utf8');
+    await writeFile(path.join(root, 'packages', 'a', 'index.ts'), 'export {}\n', 'utf8');
+
+    const packed = await packLocalFolderToZip(root, PROJECT_RULES);
+    temps.push(path.dirname(packed.archivePath));
+    expect(packed.files.map((f) => f.zipPath)).toEqual(['packages/a/index.ts']);
+    expect([...packed.skippedDirs].sort()).toEqual(['packages/a/build', 'packages/a/node_modules']);
+  });
+
+  it('git project: artifact dirs are uploaded unless .gitignore (any level, with negation) ignores them', async () => {
+    const root = await makeTempDir();
+    await mkdir(path.join(root, '.git', 'info'), { recursive: true });
+    await writeFile(path.join(root, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8');
+    await writeFile(path.join(root, '.git', 'info', 'exclude'), 'coverage/\n', 'utf8');
+    await writeFile(path.join(root, '.gitignore'), 'dist/\nout\n', 'utf8');
+    for (const d of ['tools/build', 'dist', 'coverage', 'web/out', 'web/dist', 'web/node_modules/x']) {
+      await mkdir(path.join(root, d), { recursive: true });
+      await writeFile(path.join(root, d, 'f.txt'), d, 'utf8');
+    }
+    // 子目录的 .gitignore 用 `!dist/` 把根上忽略的 dist 放回来，和 git 一样以更深的为准。
+    await writeFile(path.join(root, 'web', '.gitignore'), '!dist/\n', 'utf8');
+
+    const packed = await packLocalFolderToZip(root, PROJECT_RULES);
+    temps.push(path.dirname(packed.archivePath));
+    const files = packed.files.map((f) => f.zipPath);
+    expect(files).toContain('tools/build/f.txt');
+    expect(files).toContain('web/dist/f.txt');
+    expect(files).not.toContain('dist/f.txt');
+    expect(files).not.toContain('coverage/f.txt');
+    expect(files).not.toContain('web/out/f.txt');
+    // node_modules 不看 .gitignore，任何层级都跳。
+    expect(files).not.toContain('web/node_modules/x/f.txt');
+    expect([...packed.skippedDirs].sort()).toEqual(['coverage', 'dist', 'web/node_modules', 'web/out']);
+  });
+
+  it('a .git file (worktree / submodule) also turns on .gitignore rules', async () => {
+    const root = await makeTempDir();
+    await writeFile(path.join(root, '.git'), 'gitdir: ../elsewhere/.git\n', 'utf8');
+    await mkdir(path.join(root, 'build'), { recursive: true });
+    await writeFile(path.join(root, 'build', 'icon.ico'), 'ico', 'utf8');
+
+    const packed = await packLocalFolderToZip(root, PROJECT_RULES);
+    temps.push(path.dirname(packed.archivePath));
+    expect(packed.files.map((f) => f.zipPath).sort()).toEqual(['.git', 'build/icon.ico']);
+    expect(packed.skippedDirs).toEqual([]);
   });
 
   it('project import keeps .git including index; file-browser upload same', async () => {

@@ -22,6 +22,7 @@ import { BrowserWindow, dialog, ipcMain, Notification, shell } from 'electron';
 
 import {
   cleanupPackedFolderArchive,
+  FOLDER_ZIP_PROJECT_ARTIFACT_DIR_NAMES,
   FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
   isFolderZipTooLargeError,
   packLocalFolderToZip,
@@ -97,30 +98,33 @@ export function unmountHtmlPreview(url: unknown, caller: string): void {
 /** 空文件夹也要传一个合法的 zip（只有 end-of-central-directory 记录）。 */
 const EMPTY_ZIP = Buffer.concat([Buffer.from([0x50, 0x4b, 0x05, 0x06]), Buffer.alloc(18)]);
 
-/** 把本机文件夹打成 zip 传成团队空间的 blob（项目资源「从本机文件夹上传」）。 */
-export async function uploadFolderAsBlob(spaceId: string, folderPath: string): Promise<unknown> {
+/**
+ * 把本机文件夹打成 zip 传成团队空间的 blob（项目资源「从本机文件夹上传」、从本机文件夹导入技能）。
+ * 打包规则和 Solo「新建项目」一致；`skippedDirs` 是整个没传的目录，界面要告诉用户。
+ */
+export async function uploadFolderAsBlob(
+  spaceId: string,
+  folderPath: string,
+): Promise<{ blob: unknown; skippedDirs: string[] }> {
   if (!spaceId) throw new TeamHttpError('spaceId required', 'invalid_params', 400);
   const st = await fs.stat(folderPath).catch(() => null);
   if (!st?.isDirectory()) throw new TeamHttpError('folder not found', 'invalid_params', 400);
   let packed;
   try {
-    packed = await packLocalFolderToZip(folderPath, { skipDirNames: FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES });
+    packed = await packLocalFolderToZip(folderPath, {
+      skipDirNames: FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
+      artifactDirNames: FOLDER_ZIP_PROJECT_ARTIFACT_DIR_NAMES,
+    });
   } catch (error) {
     if (isFolderZipTooLargeError(error)) throw new TeamHttpError(describeTooLarge(error, '上传'), 'fs_too_large', 413);
     throw error;
   }
   try {
-    if (packed.archivePath) {
-      return await teamUploadBlobFromFile(spaceId, packed.archivePath, {
-        filename: `${path.basename(folderPath) || 'folder'}.zip`,
-        contentType: 'application/zip',
-      });
-    }
-    return await teamUploadBlob(spaceId, {
-      filename: `${path.basename(folderPath) || 'folder'}.zip`,
-      contentType: 'application/zip',
-      data: EMPTY_ZIP,
-    });
+    const filename = `${path.basename(folderPath) || 'folder'}.zip`;
+    const blob = packed.archivePath
+      ? await teamUploadBlobFromFile(spaceId, packed.archivePath, { filename, contentType: 'application/zip' })
+      : await teamUploadBlob(spaceId, { filename, contentType: 'application/zip', data: EMPTY_ZIP });
+    return { blob, skippedDirs: packed.skippedDirs };
   } finally {
     await cleanupPackedFolderArchive(packed.archivePath);
   }

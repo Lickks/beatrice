@@ -1148,6 +1148,7 @@ interface ElectronAPI {
       workingDir: string;
       uploaded: Array<{ relPath: string; size: number }>;
       errors: Array<{ localPath: string; message: string }>;
+      skippedDirs: string[];
       totalFiles: number;
       totalBytes: number;
     }>;
@@ -1182,8 +1183,8 @@ interface ElectronAPI {
         | { filePath: string; filename?: string; contentType?: string }
         | { filename: string; contentType?: string; base64: string },
     ) => Promise<unknown>;
-    /** 本机文件夹打成 zip 传成 blob（项目资源「从本机文件夹上传」），返回 blob 视图 */
-    uploadFolder: (spaceId: string, folderPath: string) => Promise<unknown>;
+    /** 本机文件夹打成 zip 传成 blob（项目资源「从本机文件夹上传」、从本机文件夹导入技能），返回 blob 视图和整个没传的目录 */
+    uploadFolder: (spaceId: string, folderPath: string) => Promise<{ blob: unknown; skippedDirs: string[] }>;
     /** 打开数字员工的工位（ADR-0028）：票留在 main，回 remoteHostId + 工作目录清单 */
     openEmployeeWorkspace: (
       employeeId: string,

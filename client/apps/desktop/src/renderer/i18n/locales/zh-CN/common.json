@@ -15017,5 +15017,8 @@
     "rendered": "查看文稿",
     "wrap": "自动换行",
     "lineNumbers": "行号"
+  },
+  "folderUpload": {
+    "skippedDirs": "没有上传 {{count}} 个目录：{{dirs}}（依赖、缓存或被 .gitignore 忽略的产物）"
   }
 }

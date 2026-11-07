@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { FormField } from '@/components/ui/form-field';
 import { Input, Textarea } from '@/components/ui/input';
 import { toast } from '@/lib/toast';
+import { notifySkippedDirs } from '@/lib/folderSkippedDirsNotice';
 
 import { decodeTeamError, teamApi } from '../api';
 import { ActorField, actorOption } from '../components/ActorField';
@@ -302,7 +303,9 @@ function LocalForm({ spaceId, onDone, onCancel }: FormProps) {
     const name = folder.split(/[\\/]/).filter(Boolean).pop() ?? folder;
     await upload(name, async () => {
       try {
-        return (await window.electronAPI.team.uploadFolder(spaceId, folder)) as { id: string };
+        const { blob, skippedDirs } = await window.electronAPI.team.uploadFolder(spaceId, folder);
+        notifySkippedDirs(skippedDirs, t);
+        return blob as { id: string };
       } catch (e) {
         throw decodeTeamError(e);
       }
@@ -531,7 +534,9 @@ function MachineForm({ spaceId, onDone, onCancel }: FormProps) {
     let blobId = blobs.current.get(folder);
     if (!blobId) {
       try {
-        blobId = ((await window.electronAPI.team.uploadFolder(spaceId, folder)) as { id: string }).id;
+        const { blob, skippedDirs } = await window.electronAPI.team.uploadFolder(spaceId, folder);
+        notifySkippedDirs(skippedDirs, t);
+        blobId = (blob as { id: string }).id;
       } catch (e) {
         throw decodeTeamError(e);
       }

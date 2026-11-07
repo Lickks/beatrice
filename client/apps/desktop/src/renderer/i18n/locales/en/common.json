@@ -15376,5 +15376,8 @@
         "deny": "Deny"
       }
     }
+  },
+  "folderUpload": {
+    "skippedDirs": "{{count}} folder(s) were not uploaded: {{dirs}} (dependencies, caches or build output ignored by .gitignore)"
   }
 }

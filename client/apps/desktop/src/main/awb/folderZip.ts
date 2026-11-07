@@ -24,6 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import archiver from 'archiver';
+import ignoreLib, { type Ignore } from 'ignore';
 import type { Dirent } from 'node:fs';
 
 import { getAwbUploadMaxBytes } from './fsBridge.js';
@@ -50,33 +51,37 @@ const CDH_SIG = 0x02014b50;
 const CDH_FIXED = 46;
 
 /**
- * Heavy trees skipped for "import project as workspace" only.
- * File-browser folder upload should NOT use this full set — uploading a
- * `dist/` or `build/` folder is a legitimate user action.
+ * 导入项目时任何层级都跳过的目录：依赖和缓存，绝不会是源码。
  *
- * NOTE: `.git` is intentionally NOT in this set — importing a project keeps its
- * git history so the Server workspace is a real git repo and the desktop
- * branch + worktree isolation flow (worktree_detect / create) can work against
- * it. Cost: larger uploads.
+ * `.git` 不在这里：导入的项目保留 git 历史，Server 上的工作区才是真 git 仓库，
+ * 分支 / worktree 隔离（worktree_detect / create）才能用。代价是包更大。
  */
 export const FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES = new Set([
   'node_modules',
-  '.venv',
-  'venv',
-  'target',
-  'build',
-  'dist',
-  'out',
-  '.next',
-  '.turbo',
-  '.vite',
   '__pycache__',
   '.pytest_cache',
   '.mypy_cache',
   '.ruff_cache',
   '.tox',
-  '.cache',
+]);
+
+/**
+ * 导入项目时「看名字像产物」的目录。同名目录也可能装着源码（electron-builder 的
+ * `build/` 资源、Go 布局的 `build/`），所以根目录有 `.git` 时按 `.gitignore`
+ * 判：被忽略才跳；不是 git 项目时按名字跳。
+ */
+export const FOLDER_ZIP_PROJECT_ARTIFACT_DIR_NAMES = new Set([
+  'build',
+  'dist',
+  'out',
+  'target',
+  'venv',
+  '.venv',
   'coverage',
+  '.cache',
+  '.next',
+  '.turbo',
+  '.vite',
 ]);
 
 /**
@@ -163,9 +168,6 @@ function isInsideGitDir(relBase: string): boolean {
   return relBase === '.git' || relBase.startsWith('.git/');
 }
 
-/** @deprecated use FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES / FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES */
-export const FOLDER_ZIP_SKIP_DIR_NAMES = FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES;
-
 export type FolderZipEntry = {
   localPath: string;
   /** Path inside the zip (posix, relative to folder root). */
@@ -196,6 +198,8 @@ export type FolderZipResult = {
   archiveValidated: boolean;
   /** Entries seen but skipped by name filters (for diagnostics / UI). */
   skipped: Array<{ localPath: string; reason: string }>;
+  /** 按目录规则整个跳过的目录（相对根的 posix 路径），给完成提示用；不含 `.git` 内部项。 */
+  skippedDirs: string[];
   errors: Array<{ localPath: string; message: string }>;
 };
 
@@ -209,6 +213,8 @@ export type PackLocalFolderOptions = {
    * Default: project-import set. File-browser should pass FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES.
    */
   skipDirNames?: Set<string>;
+  /** 产物目录名：根目录是 git 项目时被 `.gitignore` 忽略才跳，否则按名字跳。默认空。 */
+  artifactDirNames?: Set<string>;
   skipFileNames?: Set<string>;
 };
 
@@ -216,16 +222,44 @@ type WalkOutputs = {
   files: FolderZipEntry[];
   emptyDirs: string[];
   skipped: Array<{ localPath: string; reason: string }>;
+  skippedDirs: string[];
   errors: Array<{ localPath: string; message: string }>;
 };
+
+type WalkRules = {
+  maxFileBytes: number;
+  skipDirNames: Set<string>;
+  artifactDirNames: Set<string>;
+  skipFileNames: Set<string>;
+  /** 根目录有 `.git` 时为 true：产物目录改按 `.gitignore` 判。 */
+  gitMode: boolean;
+};
+
+/** 一份 `.gitignore`（或 `.git/info/exclude`）及其所在目录（相对根，根为 ''）。 */
+type GitIgnoreLayer = { base: string; ig: Ignore };
+
+/** 从根到最深逐层判，后面的层（更深的 `.gitignore`）覆盖前面的结论，和 git 一致。 */
+function isGitIgnoredDir(rel: string, layers: GitIgnoreLayer[]): boolean {
+  let ignored = false;
+  for (const { base, ig } of layers) {
+    const r = ig.test(`${base ? rel.slice(base.length + 1) : rel}/`);
+    if (r.ignored) ignored = true;
+    else if (r.unignored) ignored = false;
+  }
+  return ignored;
+}
+
+async function readIgnoreLayer(file: string, base: string): Promise<GitIgnoreLayer | null> {
+  const raw = await fs.readFile(file, 'utf8').catch(() => null);
+  return raw === null ? null : { base, ig: ignoreLib().add(raw) };
+}
 
 async function walkForZip(
   dirAbs: string,
   relBase: string,
   out: WalkOutputs,
-  maxFileBytes: number,
-  skipDirNames: Set<string>,
-  skipFileNames: Set<string>,
+  rules: WalkRules,
+  parentLayers: GitIgnoreLayer[],
 ): Promise<void> {
   let entries: Dirent[];
   try {
@@ -241,6 +275,12 @@ async function walkForZip(
   if (entries.length === 0) {
     if (relBase) out.emptyDirs.push(relBase);
     return;
+  }
+
+  let layers = parentLayers;
+  if (rules.gitMode && !isInsideGitDir(relBase) && entries.some((e) => e.name === '.gitignore')) {
+    const layer = await readIgnoreLayer(path.join(dirAbs, '.gitignore'), relBase);
+    if (layer) layers = [...parentLayers, layer];
   }
 
   let keptChild = false;
@@ -267,8 +307,13 @@ async function walkForZip(
     }
 
     if (isDir) {
-      if (skipDirNames.has(ent.name)) {
+      const skipDir =
+        rules.skipDirNames.has(ent.name) ||
+        (rules.artifactDirNames.has(ent.name) &&
+          (!rules.gitMode || isGitIgnoredDir(childRel, layers)));
+      if (skipDir) {
         out.skipped.push({ localPath: childAbs, reason: `skipped directory: ${ent.name}` });
+        out.skippedDirs.push(childRel);
         continue;
       }
       // `.git` 内部可丢弃项(仅一级): reflog/hooks/worktrees 等。
@@ -278,7 +323,7 @@ async function walkForZip(
       }
       const beforeFiles = out.files.length;
       const beforeEmpty = out.emptyDirs.length;
-      await walkForZip(childAbs, childRel, out, maxFileBytes, skipDirNames, skipFileNames);
+      await walkForZip(childAbs, childRel, out, rules, layers);
       if (out.files.length > beforeFiles || out.emptyDirs.length > beforeEmpty) {
         keptChild = true;
       }
@@ -289,7 +334,7 @@ async function walkForZip(
       out.skipped.push({ localPath: childAbs, reason: 'not a regular file' });
       continue;
     }
-    if (skipFileNames.has(ent.name)) {
+    if (rules.skipFileNames.has(ent.name)) {
       out.skipped.push({ localPath: childAbs, reason: `skipped file: ${ent.name}` });
       continue;
     }
@@ -315,8 +360,8 @@ async function walkForZip(
       out.skipped.push({ localPath: childAbs, reason: 'stat is not a regular file' });
       continue;
     }
-    if (st.size > maxFileBytes) {
-      throw createOversizeError([{ localPath: childAbs, size: st.size }], maxFileBytes);
+    if (st.size > rules.maxFileBytes) {
+      throw createOversizeError([{ localPath: childAbs, size: st.size }], rules.maxFileBytes);
     }
     out.files.push({ localPath: childAbs, zipPath: childRel, size: st.size });
     keptChild = true;
@@ -525,11 +570,22 @@ export async function packLocalFolderToZip(
   const serverMax = await getAwbUploadMaxBytes();
   const maxFileBytes = Number(options.maxFileBytes) || serverMax;
   const maxZipBytes = Number(options.maxZipBytes) || serverMax;
-  const skipDirNames = options.skipDirNames ?? FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES;
-  const skipFileNames = options.skipFileNames ?? FOLDER_ZIP_SKIP_FILE_NAMES;
+  const rules: WalkRules = {
+    maxFileBytes,
+    skipDirNames: options.skipDirNames ?? FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
+    artifactDirNames: options.artifactDirNames ?? new Set(),
+    skipFileNames: options.skipFileNames ?? FOLDER_ZIP_SKIP_FILE_NAMES,
+    // `.git` 可以是目录，也可以是 worktree / submodule 里指向别处的文件。
+    gitMode: await fs.stat(path.join(localDir, '.git')).then(() => true, () => false),
+  };
+  const rootLayers: GitIgnoreLayer[] = [];
+  if (rules.gitMode) {
+    const exclude = await readIgnoreLayer(path.join(localDir, '.git', 'info', 'exclude'), '');
+    if (exclude) rootLayers.push(exclude);
+  }
 
-  const out: WalkOutputs = { files: [], emptyDirs: [], skipped: [], errors: [] };
-  await walkForZip(localDir, '', out, maxFileBytes, skipDirNames, skipFileNames);
+  const out: WalkOutputs = { files: [], emptyDirs: [], skipped: [], skippedDirs: [], errors: [] };
+  await walkForZip(localDir, '', out, rules, rootLayers);
 
   const totalUncompressedBytes = out.files.reduce((sum, f) => sum + f.size, 0);
 
@@ -552,6 +608,7 @@ export async function packLocalFolderToZip(
       totalUncompressedBytes: 0,
       archiveValidated: true,
       skipped: out.skipped,
+      skippedDirs: out.skippedDirs,
       errors: out.errors,
     };
   }
@@ -655,6 +712,7 @@ export async function packLocalFolderToZip(
       totalUncompressedBytes,
       archiveValidated,
       skipped: out.skipped,
+      skippedDirs: out.skippedDirs,
       errors: out.errors,
     };
   } catch (err) {

@@ -300,7 +300,7 @@ describe('CreateSkillDialog', () => {
 
   it('imports a local folder zipped by main', async () => {
     const onCreated = vi.fn();
-    const uploadFolder = vi.fn(async () => ({ id: 'tblob_1', filename: 'my-skill.zip' }));
+    const uploadFolder = vi.fn(async () => ({ blob: { id: 'tblob_1', filename: 'my-skill.zip' }, skippedDirs: [] }));
     vi.stubGlobal('electronAPI', {
       showOpenDirectoryDialog: vi.fn(async () => ({ canceled: false, path: 'C:\\work\\my-skill' })),
       team: { uploadFolder },
@@ -319,7 +319,7 @@ describe('CreateSkillDialog', () => {
   it('copies several skills from this computer, with select-all and one choice for all name conflicts', async () => {
     const onCreated = vi.fn();
     const onOpenChange = vi.fn();
-    const uploadFolder = vi.fn(async (_space: string, folder: string) => ({ id: `blob-${folder}` }));
+    const uploadFolder = vi.fn(async (_space: string, folder: string) => ({ blob: { id: `blob-${folder}` }, skippedDirs: [] }));
     vi.stubGlobal('electronAPI', {
       awb: { listLocalPackages: vi.fn(async () => [
         { name: 'alpha', description: 'A', path: 'a', source: '~/.agents/skills' },
@@ -357,7 +357,7 @@ describe('CreateSkillDialog', () => {
         { name: 'alpha', description: '', path: 'a', source: '~/.agents/skills' },
         { name: 'beta', description: '', path: 'b', source: '~/.agents/skills' },
       ]) },
-      team: { uploadFolder: vi.fn(async () => ({ id: 'blob' })) },
+      team: { uploadFolder: vi.fn(async () => ({ blob: { id: 'blob' }, skippedDirs: [] })) },
     });
     api.post
       .mockRejectedValueOnce(new TeamApiError('taken', 'team_skill_name_taken', 409,

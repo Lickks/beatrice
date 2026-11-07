@@ -1071,6 +1071,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       workingDir: string;
       uploaded: Array<{ relPath: string; size: number }>;
       errors: Array<{ localPath: string; message: string }>;
+      skippedDirs: string[];
       totalFiles: number;
       totalBytes: number;
     }> => ipcRenderer.invoke('awb:import-local-folder', params),
@@ -1124,7 +1125,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       spaceId: string,
       file: { filePath: string; filename?: string; contentType?: string } | { filename: string; contentType?: string; base64: string },
     ): Promise<unknown> => ipcRenderer.invoke('team:upload', spaceId, file),
-    uploadFolder: (spaceId: string, folderPath: string): Promise<unknown> =>
+    uploadFolder: (spaceId: string, folderPath: string): Promise<{ blob: unknown; skippedDirs: string[] }> =>
       ipcRenderer.invoke('team:uploadFolder', spaceId, folderPath),
     /** 打开数字员工的工位（ADR-0028）：票留在 main，回 remoteHostId + 工作目录清单 */
     openEmployeeWorkspace: (

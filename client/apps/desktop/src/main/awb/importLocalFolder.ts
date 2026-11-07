@@ -21,6 +21,7 @@ import {
 import {
   awbTempArchiveRelPath,
   cleanupPackedFolderArchive,
+  FOLDER_ZIP_PROJECT_ARTIFACT_DIR_NAMES,
   FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
   isFolderZipTooLargeError,
   packLocalFolderToZip,
@@ -51,6 +52,8 @@ export type AwbImportLocalFolderResult = {
   workingDir: string;
   uploaded: Array<{ relPath: string; size: number }>;
   errors: Array<{ localPath: string; message: string }>;
+  /** 按目录规则跳过、没有上传的目录（相对项目根），完成提示里列给用户看。 */
+  skippedDirs: string[];
   totalFiles: number;
   totalBytes: number;
 };
@@ -192,6 +195,7 @@ export async function importLocalFolderAsWorkspace(
   try {
     packed = await packLocalFolderToZip(localPath, {
       skipDirNames: FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
+      artifactDirNames: FOLDER_ZIP_PROJECT_ARTIFACT_DIR_NAMES,
     });
   } catch (err) {
     if (isFolderZipTooLargeError(err)) {
@@ -232,17 +236,6 @@ export async function importLocalFolderAsWorkspace(
 
     if (totalFiles === 0 && packed.emptyDirs.length === 0) {
       // Empty project folder is valid: workspace already exists; nothing more to upload.
-      if (packed.skipped.length > 0) {
-        errors.push({
-          localPath,
-          message:
-            `empty workspace created; skipped ${packed.skipped.length} ` +
-            `(${packed.skipped
-              .slice(0, 5)
-              .map((s) => s.reason)
-              .join('; ')})`,
-        });
-      }
       emitProgress(sender, {
         importId,
         phase: 'done',
@@ -261,6 +254,7 @@ export async function importLocalFolderAsWorkspace(
         workingDir,
         uploaded: [],
         errors,
+        skippedDirs: packed.skippedDirs,
         totalFiles: 0,
         totalBytes: 0,
       };
@@ -355,6 +349,7 @@ export async function importLocalFolderAsWorkspace(
       workingDir,
       uploaded,
       errors,
+      skippedDirs: packed.skippedDirs,
       totalFiles,
       totalBytes,
     };

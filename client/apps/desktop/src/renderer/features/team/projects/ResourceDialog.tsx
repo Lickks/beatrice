@@ -17,6 +17,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { notifySkippedDirs } from '@/lib/folderSkippedDirsNotice';
 
 import type { TeamRun } from '../issues/types';
 import { teamQueryClient } from '../query/client';
@@ -111,7 +112,9 @@ export function ResourceForm({
     if (picked.canceled || !picked.path) return;
     setBusy(true);
     try {
-      const uploaded = (await window.electronAPI.team.uploadFolder(spaceId, picked.path)) as { id: string; filename: string };
+      const { blob, skippedDirs } = await window.electronAPI.team.uploadFolder(spaceId, picked.path);
+      notifySkippedDirs(skippedDirs, t);
+      const uploaded = blob as { id: string; filename: string };
       const name = picked.path.split(/[\\/]/).filter(Boolean).pop() ?? uploaded.filename;
       setBlob({ id: uploaded.id, name });
       if (!label) setLabel(name);

@@ -10,6 +10,7 @@
 import { createLogger } from '@/lib/logger';
 import { refreshKnownAwbProjects } from '@/hooks/useKnownAwbProjects';
 import { toast } from '@/lib/toast';
+import { notifySkippedDirs } from '@/lib/folderSkippedDirsNotice';
 
 const log = createLogger('awbImportLocalProject');
 
@@ -138,6 +139,7 @@ export async function importLocalProjectToAwb(
         }),
       );
     }
+    notifySkippedDirs(imported.skippedDirs, t);
 
     // 让下拉 / 侧栏立刻能看到新工作区。
     await refreshKnownAwbProjects();

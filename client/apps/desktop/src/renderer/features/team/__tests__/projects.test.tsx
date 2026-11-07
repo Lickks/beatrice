@@ -124,7 +124,7 @@ beforeEach(() => {
   (window as unknown as { electronAPI: unknown }).electronAPI = {
     platform: 'linux',
     showOpenDirectoryDialog: vi.fn(async () => ({ canceled: false, path: 'C:\\work\\chip-proj' })),
-    team: { uploadFolder: vi.fn(async () => ({ id: 'tblob_9', filename: 'chip-proj.zip' })) },
+    team: { uploadFolder: vi.fn(async () => ({ blob: { id: 'tblob_9', filename: 'chip-proj.zip' }, skippedDirs: [] })) },
   };
 });
 

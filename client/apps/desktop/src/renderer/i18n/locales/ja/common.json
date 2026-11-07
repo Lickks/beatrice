@@ -15336,5 +15336,8 @@
         "deny": "拒否"
       }
     }
+  },
+  "folderUpload": {
+    "skippedDirs": "{{count}} 個のフォルダーはアップロードしていません: {{dirs}}（依存関係、キャッシュ、または .gitignore で無視された生成物）"
   }
 }
