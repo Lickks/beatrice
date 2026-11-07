@@ -206,6 +206,11 @@ function initLoginFirstLaunchLightGate(): boolean {
   return firstLaunchLightSession;
 }
 
+/** 测试专用:清掉已定型的首启判定,让下一条用例重新走 bootstrap。 */
+export function __resetLoginFirstLaunchLightGateForTest(): void {
+  firstLaunchLightSession = null;
+}
+
 /** 首启亮色门当前是否激活(无副作用读取,供登录页卸载钩子判断)。 */
 export function loginFirstLaunchLightActive(): boolean {
   return firstLaunchLightSession === true;

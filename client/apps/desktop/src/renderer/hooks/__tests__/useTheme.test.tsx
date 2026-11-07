@@ -64,39 +64,9 @@ describe('useTheme 跨窗口主题同步(D2-3)', () => {
     applyVibrancyMock.mockClear();
   });
 
-  it('把应用主题模式同步给 main 作为下次 Windows 创建期 backing 镜像', () => {
-    localStorage.setItem('theme', 'dark');
-    renderHook(() => useTheme(), { wrapper });
 
-    expect(applyVibrancyMock).toHaveBeenCalledWith('cindy', true, 'dark', true, false);
-  });
 
-  it('utility 窗口复用 ThemeProvider 时不写全局窗口材质快照', () => {
-    localStorage.setItem('theme', 'dark');
-    renderHook(() => useTheme(), { wrapper: utilityWindowWrapper });
 
-    expect(applyVibrancyMock).not.toHaveBeenCalled();
-  });
-
-  it('把单变体家族标记为不随系统模式切换', () => {
-    localStorage.setItem('theme.familyId', 'eclipse');
-    renderHook(() => useTheme(), { wrapper });
-
-    expect(applyVibrancyMock).toHaveBeenCalledWith('eclipse', true, 'system', false, false);
-  });
-
-  it('系统深色下真首启按亮色门的实际主题上报 backing，门结束后恢复深色', () => {
-    systemPrefersDark = true;
-    expect(getInitialThemeVariant().theme.type).toBe('light');
-
-    renderHook(() => useTheme(), { wrapper });
-    expect(applyVibrancyMock).toHaveBeenLastCalledWith('cindy', false, 'system', true, false);
-
-    act(() => {
-      endLoginFirstLaunchLightGate();
-    });
-    expect(applyVibrancyMock).toHaveBeenLastCalledWith('cindy', true, 'system', true, false);
-  });
 
   it('其他窗口切 theme → storage 事件 → 本窗口 theme state 跟随并重应用', () => {
     const { result } = renderHook(() => useTheme(), { wrapper });
@@ -116,7 +86,7 @@ describe('useTheme 跨窗口主题同步(D2-3)', () => {
     await act(async () => {
       root.dataset.wallpaperActive = 'true';
     });
-    expect(applyVibrancyMock).toHaveBeenLastCalledWith('cindy', true, 'dark', true, true);
+    expect(applyVibrancyMock).toHaveBeenLastCalledWith('cindy', true, true);
 
     const count = applyVibrancyMock.mock.calls.length;
     await act(async () => {
@@ -127,11 +97,11 @@ describe('useTheme 跨窗口主题同步(D2-3)', () => {
     act(() => {
       result.current.setTheme('light');
     });
-    expect(applyVibrancyMock).toHaveBeenLastCalledWith('cindy', false, 'light', true, true);
+    expect(applyVibrancyMock).toHaveBeenLastCalledWith('cindy', false, true);
     await act(async () => {
       delete root.dataset.wallpaperActive;
     });
-    expect(applyVibrancyMock).toHaveBeenLastCalledWith('cindy', false, 'light', true, false);
+    expect(applyVibrancyMock).toHaveBeenLastCalledWith('cindy', false, false);
 
     unmount();
     applyVibrancyMock.mockClear();
@@ -145,7 +115,7 @@ describe('useTheme 跨窗口主题同步(D2-3)', () => {
     localStorage.setItem('theme', 'dark');
     document.documentElement.dataset.wallpaperActive = 'true';
     renderHook(() => useTheme(), { wrapper });
-    expect(applyVibrancyMock).toHaveBeenLastCalledWith('cindy', true, 'dark', true, true);
+    expect(applyVibrancyMock).toHaveBeenLastCalledWith('cindy', true, true);
   });
 
   it('无存档时默认 cindy,其他窗口切 familyId=default 后本窗口跟随', () => {

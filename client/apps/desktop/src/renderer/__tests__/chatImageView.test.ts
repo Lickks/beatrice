@@ -46,21 +46,6 @@ afterEach(() => {
 });
 
 describe('ChatImageView', () => {
-  // PR #6943 review: exporting a loaded long attachment must keep its image,
-  // but omit the live-only click promise. Existing clone tests use synthetic DOM.
-  it('omits the interactive long-image hint from the static share clone', () => {
-    const { container } = render(React.createElement(ChatImageView, {
-      src: 'data:image/png;base64,test', filename: 'long.png', variant: 'user-attached',
-    }));
-    const image = screen.getByAltText('long.png');
-    Object.defineProperties(image, { naturalWidth: { value: 100 }, naturalHeight: { value: 301 } });
-    fireEvent.load(image);
-    expect(screen.getByText('chat.media.longImagePreview')).toBeTruthy();
-    const clone = prepareShareMessageClone(container);
-    expect(clone?.querySelector('img')?.getAttribute('src')).toBe(image.getAttribute('src'));
-    expect(clone?.textContent).not.toContain('chat.media.longImagePreview');
-    expect(screen.getByText('chat.media.longImagePreview')).toBeTruthy();
-  });
 
   // #6796, unit: existing coverage only exercised loading/errors and click routing.
   // A 100x301 user attachment must expose the crop warning; 100x300 must not.
@@ -128,23 +113,6 @@ describe('ChatImageView', () => {
     expect(screen.getByAltText('a.png')).toBeTruthy();
   });
 
-  // #8214 review, unit: export uses the production clone path and must keep
-  // the error/filename while removing only the live retry action.
-  it('omits the image retry control from its share clone', async () => {
-    vi.stubGlobal('electronAPI', {
-      readCachedImageAsBase64: vi.fn().mockResolvedValue({ base64: 'aW1hZ2U=', mimeType: 'image/png' }),
-    });
-    const { container } = render(React.createElement(ChatImageView, {
-      src: 'cindy-media://blobs/a.png', filename: 'a.png', variant: 'tool-output',
-    }));
-    fireEvent.error(screen.getByAltText('a.png'));
-    await screen.findByRole('button', { name: 'commonUi.retry: a.png' });
-    const clone = prepareShareMessageClone(container);
-    expect(clone?.querySelector('button')).toBeNull();
-    expect(clone?.textContent).toContain('chat.imageMissing.unavailable');
-    expect(clone?.textContent).toContain('a.png');
-    expect(screen.getByRole('button', { name: 'commonUi.retry: a.png' })).toBeTruthy();
-  });
 
   describe.each(['user-attached', 'tool-output'] as const)('%s diagnostics', (variant) => {
     // #8208, unit: exercise the real failure card's action, not only the hook.

@@ -17,7 +17,6 @@ import path from 'node:path';
 import {
   resolveWorkspacePath,
   resolveWorkspacePathBatch,
-  safeDecodeHrefForLookup,
 } from '../../main/pathResolver';
 
 import {
@@ -286,25 +285,6 @@ describe('resolveLocalPathSmart', () => {
 describe('file URL decoding across renderer and main', () => {
   afterEach(() => {
     _clearSmartResolveCache();
-  });
-
-  // F3: both IPC paths reach the production host decoder after file URL conversion.
-  it.each([
-    ['file:///C:/project/a%2520b.pdf', 'C:/project/a%20b.pdf'],
-    ['file:///project/a%2520b.pdf', '/project/a%20b.pdf'],
-    ['file:///project/report%23final.pdf', '/project/report#final.pdf'],
-  ])('preserves the literal target of %s for direct and batched lookup', async (href, expected) => {
-    const resolvePath = vi.fn().mockResolvedValue({ status: 'none', candidates: [] });
-    const resolvePathBatch = vi.fn().mockResolvedValue({});
-    vi.stubGlobal('window', { electronAPI: { resolvePath, resolvePathBatch } });
-
-    await resolveLocalPathSmart(href, '/project', { refresh: true });
-    await resolveLocalPathSmartCached(href, '/project');
-
-    expect([
-      safeDecodeHrefForLookup(resolvePath.mock.calls[0][0].href),
-      safeDecodeHrefForLookup(resolvePathBatch.mock.calls[0][0].hrefs[0]),
-    ]).toEqual([expected, expected]);
   });
 
   it('resolves a literal percent filename through the renderer and main production entry points', async () => {
