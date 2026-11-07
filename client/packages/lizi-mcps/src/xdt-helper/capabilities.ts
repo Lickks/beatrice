@@ -225,6 +225,16 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     ].join(' '),
   },
   {
+    key: 'ldap-login',
+    title: '域账号(LDAP / AD)登录',
+    oneLiner: '管理员在管理端接入 LDAP / AD 后, 绑定了域账号的人用域账号密码登录, 没绑定的照旧用本地密码。',
+    detail: [
+      '【怎么登录】登录页的账号填 Beatrice 账号名或域账号名都行, 密码填域账号密码; 绑定后本地密码不再可用, 改密码要在 AD 里改。',
+      '【没开号】域里有、Beatrice 还没开号的人用正确的域密码登录会提示"账号还没开通", 要管理员在管理端「域账号」页开号并分配节点后才能用。',
+      '【连不上】提示"域认证服务暂时连不上"是 Server 连不到域控, 不是密码错, 找管理员。',
+    ].join(' '),
+  },
+  {
     key: 'team-templates',
     title: '团队模板(Team 模式)',
     oneLiner: '把一个团队空间调好的数字员工、Skill、小队、项目、自动化、目标发布到全公司模板库, 别的团队空间挑着装、能撤销。',

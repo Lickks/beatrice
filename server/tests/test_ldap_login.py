@@ -1,0 +1,221 @@
+"""LDAP / AD 登录：登录分流、空密码、未开号、对照表、绑定、开号、存量库迁移。
+
+目录服务用 ldap3 自带的 MOCK_SYNC 替身，bind 按条目的 userPassword 判定。
+"""
+
+from __future__ import annotations
+
+import unittest
+
+import ldap3
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from sqlalchemy import inspect, text
+
+from awb_common.config import Settings
+from awb_common.node_tokens import NodeTokenSigner
+from awb_cp import ldap_auth
+from awb_cp.control_store import ConflictError, ControlStore, NotFoundError
+from awb_cp.service import (
+    AccountNotProvisionedError,
+    ControlPlaneError,
+    ControlPlaneService,
+    LdapBoundError,
+    LdapUnavailableError,
+    LoginError,
+)
+from test_control_plane import sqlite_control_store
+
+BASE = "dc=corp,dc=local"
+SERVICE_DN = f"cn=svc,{BASE}"
+CFG = {
+    "enabled": True, "host": "ad.test", "port": 389, "tls": "none",
+    "bind_dn": SERVICE_DN, "bind_password": "svc-pw", "search_base": BASE,
+    "username_attr": "sAMAccountName", "mail_attr": "mail", "filter": "(objectClass=user)",
+}
+PEOPLE = {
+    # sAMAccountName: (密码, userAccountControl)
+    "Zhangsan": ("zs-pw", "512"),
+    "marcus": ("ad-marcus-pw", "512"),
+    "lisi": ("ls-pw", "512"),
+    "gone": ("gone-pw", "514"),  # AD 里已停用
+}
+
+
+def mock_connect(_cfg, user, password):
+    server = ldap3.Server("ad.test")
+    conn = ldap3.Connection(server, user=user, password=password, client_strategy=ldap3.MOCK_SYNC)
+    conn.strategy.add_entry(SERVICE_DN, {"objectClass": "person", "userPassword": "svc-pw"})
+    for name, (pw, uac) in PEOPLE.items():
+        conn.strategy.add_entry(f"cn={name},{BASE}", {
+            "objectClass": "user", "sAMAccountName": name, "userPassword": pw,
+            "displayName": f"{name} 显示名", "mail": f"{name.lower()}@corp.local", "userAccountControl": uac,
+        })
+    conn.strategy.add_entry(f"cn=PC01,{BASE}", {"objectClass": "user", "sAMAccountName": "PC01$", "userPassword": "x"})
+    conn.bind()
+    return conn
+
+
+def down_connect(*_args):
+    raise ldap3.core.exceptions.LDAPSocketOpenError("connection refused")
+
+
+class LdapLoginTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.store = sqlite_control_store()
+        self.service = ControlPlaneService(
+            self.store, NodeTokenSigner(Ed25519PrivateKey.generate()), Settings(),
+            node_access_ttl_seconds=600, node_admin_ttl_seconds=120,
+        )
+        self.node_id = self.service.create_node(name="n1", public_url="https://n1.example")["node"]["id"]
+        self._orig_connect = ldap_auth.connect
+        ldap_auth.connect = mock_connect
+        self.addCleanup(setattr, ldap_auth, "connect", self._orig_connect)
+        self.marcus = self.service.create_user(username="marcus", password="local-pw-123", node_id=self.node_id)["user"]
+        self.zs = self.service.create_user(username="zs", password="local-zs-123", node_id=self.node_id)["user"]
+
+    def enable(self) -> None:
+        self.service.set_ldap_settings(CFG)
+
+    def login(self, name: str, pw: str) -> dict:
+        return self.service.password_login(username=name, password=pw)
+
+    def test_disabled_ldap_keeps_local_password(self) -> None:
+        self.assertEqual(self.login("marcus", "local-pw-123")["user"]["id"], self.marcus["id"])
+
+    def test_bound_account_only_accepts_domain_password(self) -> None:
+        self.enable()
+        self.service.bind_ldap_users([{"user_id": self.zs["id"], "ldap_username": "Zhangsan"}])
+        # 域账号名、Beatrice 账号名都能登，进的是同一个账号
+        self.assertEqual(self.login("zhangsan", "zs-pw")["user"]["id"], self.zs["id"])
+        self.assertEqual(self.login("zs", "zs-pw")["user"]["id"], self.zs["id"])
+        with self.assertRaises(LoginError):
+            self.login("zs", "local-zs-123")
+        with self.assertRaises(LoginError):
+            self.login("zhangsan", "wrong")
+        # 未绑定的账号照旧用本地密码
+        self.assertEqual(self.login("marcus", "local-pw-123")["user"]["id"], self.marcus["id"])
+
+    def test_local_account_name_wins_over_someone_elses_domain_name(self) -> None:
+        self.enable()
+        lisi = self.service.create_user(username="lisi", password="local-lisi-1", node_id=self.node_id)["user"]
+        self.service.bind_ldap_users([{"user_id": self.zs["id"], "ldap_username": "lisi"}])
+        self.assertEqual(self.login("lisi", "local-lisi-1")["user"]["id"], lisi["id"])
+        self.assertEqual(self.login("zs", "ls-pw")["user"]["id"], self.zs["id"])
+
+    def test_empty_password_never_passes(self) -> None:
+        self.enable()
+        self.service.bind_ldap_users([{"user_id": self.zs["id"], "ldap_username": "zhangsan"}])
+        with self.assertRaises(LoginError):
+            self.login("zhangsan", "")
+
+    def test_disabled_ad_account_cannot_login(self) -> None:
+        self.enable()
+        gone = self.service.create_user(username="gone", node_id=self.node_id)["user"]
+        self.service.bind_ldap_users([{"user_id": gone["id"], "ldap_username": "gone"}])
+        with self.assertRaises(LoginError):
+            self.login("gone", "gone-pw")
+
+    def test_unprovisioned_domain_user_gets_distinct_error_only_with_right_password(self) -> None:
+        self.enable()
+        with self.assertRaises(AccountNotProvisionedError):
+            self.login("lisi", "ls-pw")
+        with self.assertRaises(LoginError) as ctx:
+            self.login("lisi", "wrong")
+        self.assertNotIsInstance(ctx.exception, AccountNotProvisionedError)
+
+    def test_ldap_down_is_reported_as_unavailable(self) -> None:
+        self.enable()
+        self.service.bind_ldap_users([{"user_id": self.zs["id"], "ldap_username": "zhangsan"}])
+        ldap_auth.connect = down_connect
+        with self.assertRaises(LdapUnavailableError):
+            self.login("zhangsan", "zs-pw")
+
+    def test_directory_matches_existing_accounts_and_lists_unprovisioned(self) -> None:
+        self.enable()
+        view = self.service.ldap_directory()
+        rows = {r["ldap_username"]: r for r in view["entries"]}
+        self.assertNotIn("pc01$", rows)  # 计算机账号不是人
+        self.assertEqual(rows["marcus"]["suggested_user"]["id"], self.marcus["id"])
+        self.assertIsNone(rows["lisi"]["user"])
+        self.assertIsNone(rows["lisi"]["suggested_user"])  # 未开号
+        self.assertTrue(rows["gone"]["disabled"])
+        self.assertEqual([u["id"] for u in view["unmatched_users"]], [self.zs["id"]])
+        self.service.bind_ldap_users([
+            {"user_id": self.marcus["id"], "ldap_username": "marcus"},
+            {"user_id": self.zs["id"], "ldap_username": "zhangsan"},
+        ])
+        view = self.service.ldap_directory()
+        rows = {r["ldap_username"]: r for r in view["entries"]}
+        self.assertEqual(rows["zhangsan"]["user"]["id"], self.zs["id"])
+        self.assertEqual(view["unmatched_users"], [])
+
+    def test_bind_rejects_unknown_and_duplicate_and_allows_swap(self) -> None:
+        self.enable()
+        with self.assertRaises(NotFoundError):
+            self.service.bind_ldap_users([{"user_id": self.zs["id"], "ldap_username": "nobody"}])
+        with self.assertRaises(ConflictError):
+            self.service.bind_ldap_users([
+                {"user_id": self.zs["id"], "ldap_username": "lisi"},
+                {"user_id": self.marcus["id"], "ldap_username": "lisi"},
+            ])
+        self.service.bind_ldap_users([{"user_id": self.zs["id"], "ldap_username": "lisi"}])
+        with self.assertRaises(ConflictError):
+            self.service.bind_ldap_users([{"user_id": self.marcus["id"], "ldap_username": "lisi"}])
+        # 互换在同一批里不撞唯一键
+        self.service.bind_ldap_users([{"user_id": self.marcus["id"], "ldap_username": "zhangsan"}])
+        self.service.bind_ldap_users([
+            {"user_id": self.zs["id"], "ldap_username": "zhangsan"},
+            {"user_id": self.marcus["id"], "ldap_username": "lisi"},
+        ])
+        self.assertEqual(self.store.get_user(self.zs["id"])["ldap_username"], "zhangsan")
+        # 解绑
+        self.service.bind_ldap_users([{"user_id": self.zs["id"], "ldap_username": None}])
+        self.assertIsNone(self.store.get_user(self.zs["id"])["ldap_username"])
+
+    def test_open_account_for_domain_user(self) -> None:
+        self.enable()
+        created = self.service.create_operator(
+            {"username": "lisi", "display_name": "李四", "home_node_id": self.node_id, "ldap_username": "LiSi"},
+            lambda *_: {"ok": True},
+        )
+        self.assertEqual(created["operator"]["ldap_username"], "lisi")
+        self.assertEqual(self.login("lisi", "ls-pw")["user"]["username"], "lisi")
+
+    def test_reset_password_refused_for_bound_account(self) -> None:
+        self.enable()
+        self.service.bind_ldap_users([{"user_id": self.zs["id"], "ldap_username": "zhangsan"}])
+        with self.assertRaises(LdapBoundError):
+            self.service.update_user(self.zs["id"], password="new-pw-12345")
+
+    def test_settings_hide_password_and_keep_it_when_blank(self) -> None:
+        view = self.service.set_ldap_settings(CFG)
+        self.assertNotIn("bind_password", view)
+        self.assertTrue(view["bind_password_configured"])
+        self.service.set_ldap_settings({**CFG, "bind_password": "", "host": "ad2.test"})
+        self.assertEqual(self.service.ldap_config()["bind_password"], "svc-pw")
+        with self.assertRaises(ControlPlaneError):
+            self.service.set_ldap_settings({**CFG, "filter": "objectClass=user"})
+        self.assertEqual(self.service.test_ldap_settings(CFG)["user_count"], 4)
+
+
+class LdapColumnMigrationTests(unittest.TestCase):
+    def test_existing_users_table_gets_nullable_ldap_column(self) -> None:
+        store = sqlite_control_store()
+        store.create_user(username="old", password="old-pw-1234")
+        # 造一张没有 ldap_username 的老 users 表（SQLite 删不掉带唯一约束的列，只能重建）
+        cols = ", ".join(c["name"] for c in inspect(store.engine).get_columns("users") if c["name"] != "ldap_username")
+        with store.engine.begin() as conn:
+            conn.execute(text("PRAGMA foreign_keys=OFF"))
+            conn.execute(text(f"CREATE TABLE users_old AS SELECT {cols} FROM users"))
+            conn.execute(text("DROP TABLE users"))
+            conn.execute(text("ALTER TABLE users_old RENAME TO users"))
+            conn.execute(text("PRAGMA foreign_keys=ON"))
+        upgraded = ControlStore(engine=store.engine)
+        self.assertIn("ldap_username", {c["name"] for c in inspect(upgraded.engine).get_columns("users")})
+        user = upgraded.get_user_by_username("old")
+        self.assertIsNone(user["ldap_username"])
+        self.assertIsNotNone(upgraded.authenticate_user("old", "old-pw-1234"))
+
+
+if __name__ == "__main__":
+    unittest.main()

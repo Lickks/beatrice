@@ -80,9 +80,11 @@ CREATE TABLE IF NOT EXISTS users (
     model_group_id VARCHAR(64) NULL COMMENT '挂哪个模型分组；NULL=没挂组=目录全放行',
     session_epoch BIGINT NOT NULL DEFAULT 1 COMMENT '会话代数。登出/改密码/停用 +1，该用户此前签发的节点票全部作废',
     last_login_at VARCHAR(40) NULL COMMENT '最近一次成功登录时间',
+    ldap_username VARCHAR(128) NULL COMMENT '绑定的域账号（小写）；NULL=没绑，用本地密码登录',
     created_at VARCHAR(40) NOT NULL COMMENT '创建时间',
     updated_at VARCHAR(40) NOT NULL COMMENT '最近更新时间',
     UNIQUE KEY uq_control_users_username (username),
+    UNIQUE KEY uq_control_users_ldap_username (ldap_username),
     KEY idx_control_users_model_group (model_group_id),
     CONSTRAINT fk_control_users_model_group FOREIGN KEY (model_group_id)
         REFERENCES model_groups(id) ON DELETE SET NULL

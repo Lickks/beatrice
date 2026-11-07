@@ -36,6 +36,8 @@
 --       contract_version；删表 team_goal_contract_versions  范围和约束并进描述；目标上的「不许改的文件」并进它的第一条命令检查的
 --       protects（没有命令检查的写进描述）；涉及的项目改从检查和任务推出；SSH 主机只由员工自己配的主机决定；时间线里
 --       「委托单已修改」改成「目标已修改」
+--   账号 · LDAP / AD 登录：
+--     users 新增 ldap_username 和唯一键 uq_control_users_ldap_username  绑定的域账号；存量为空，照旧用本地密码登录
 --   其余加列带默认值或可空，不改存量数据；team_template_installs 删掉的两列只记了当时安装用的引擎和模型，没有别处在读。
 --
 -- 说明
@@ -62,6 +64,8 @@
 --      AND COLUMN_NAME IN ('conflicted', 'conflict_sha', 'conflict_checked_at'); -- 应为 3
 --   SELECT COUNT(*) FROM information_schema.TABLES
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_issue_unread'; -- 应为 1
+--   SELECT COUNT(*) FROM information_schema.COLUMNS
+--    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'ldap_username'; -- 应为 1
 
 SET @db := DATABASE();
 
@@ -747,3 +751,10 @@ INSERT INTO schema_meta(component, version, updated_at)
 VALUES ('control-plane', 14, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);
 
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'users' AND COLUMN_NAME = 'ldap_username') = 0,
+    'ALTER TABLE users ADD COLUMN ldap_username VARCHAR(128) NULL AFTER last_login_at, ADD UNIQUE KEY uq_control_users_ldap_username (ldap_username)',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;

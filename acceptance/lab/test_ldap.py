@@ -1,0 +1,121 @@
+"""LDAP / AD 登录：A-06 ~ A-09。连的是测试 AD（默认 10.0.9.249，bgintech.local）。
+
+测试域账号要求：在 AD 里存在、启用，且 lab 上没有同名 Beatrice 账号、没被任何账号绑定。
+绑定密码和测试域账号的密码走环境变量；缺了直接判失败，不 skip。
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Any, Iterator
+
+import pytest
+
+from lab import PASSWORD, USER, Cp, acc_name, delete_operator
+
+LDAP = {
+    "enabled": True,
+    "label": "acc-ldap",
+    "host": os.environ.get("ACC_LDAP_HOST", "10.0.9.249"),
+    "port": int(os.environ.get("ACC_LDAP_PORT", "389")),
+    "tls": os.environ.get("ACC_LDAP_TLS", "none"),
+    "bind_dn": os.environ.get("ACC_LDAP_BIND_DN", "cn=Administrator,cn=Users,dc=bgintech,dc=local"),
+    "bind_password": os.environ.get("ACC_LDAP_BIND_PASSWORD", ""),
+    "search_base": os.environ.get("ACC_LDAP_BASE", "dc=bgintech,dc=local"),
+    "username_attr": "sAMAccountName",
+    "mail_attr": "mail",
+    "filter": "(&(objectCategory=person)(objectClass=user))",
+}
+AD_USER = os.environ.get("ACC_LDAP_USER", "").lower()
+AD_PASSWORD = os.environ.get("ACC_LDAP_USER_PASSWORD", "")
+
+
+@pytest.fixture
+def ldap_on(cp: Cp) -> Iterator[dict[str, Any]]:
+    """把 LDAP 指向测试 AD 并启用，收尾按原值放回（绑定密码看不到原文，只能留着本用例填的）。"""
+    missing = [k for k, v in (("ACC_LDAP_BIND_PASSWORD", LDAP["bind_password"]), ("ACC_LDAP_USER", AD_USER),
+                              ("ACC_LDAP_USER_PASSWORD", AD_PASSWORD)) if not v]
+    if missing:
+        pytest.fail(f"没配测试 AD 凭据：{', '.join(missing)}")
+    before = cp.must("admin_ldap_settings_get")
+    cp.must("admin_ldap_settings_set", LDAP)
+    try:
+        yield LDAP
+    finally:
+        restore = {k: v for k, v in before.items() if k not in ("bind_password_configured", "tls_modes")}
+        cp.must("admin_ldap_settings_set", restore)
+
+
+def _entry(cp: Cp, name: str) -> dict[str, Any] | None:
+    rows = cp.must("admin_ldap_directory", timeout=120)["entries"]
+    return next((r for r in rows if r["ldap_username"] == name), None)
+
+
+def _bind(cp: Cp, user_id: str, name: str | None) -> None:
+    cp.must("admin_operator_ldap_bind", {"bindings": [{"user_id": user_id, "ldap_username": name}]})
+
+
+@pytest.mark.case("A-06")
+def test_connect_test_ad_and_list_directory(cp: Cp, ldap_on) -> None:
+    tested = cp.must("admin_ldap_settings_test", LDAP, timeout=120)
+    assert tested["ok"] and tested["user_count"] > 0
+    view = cp.must("admin_ldap_settings_get")
+    assert view["enabled"] and view["bind_password_configured"] and "bind_password" not in view
+    entry = _entry(cp, AD_USER)
+    assert entry is not None, f"目录里没有测试域账号 {AD_USER}"
+    assert entry["user"] is None and entry["suggested_user"] is None, f"测试域账号应是未开号: {entry}"
+    # 绑定密码错 → 测试连接报 ldap_unavailable，不落库
+    bad = cp.admin("admin_ldap_settings_test", {**LDAP, "bind_password": "acc-wrong-password"}, timeout=120)
+    assert bad.code == "ldap_unavailable", bad.body
+
+
+@pytest.mark.case("A-07")
+def test_bound_account_signs_in_with_domain_password(cp: Cp, ldap_on, tmp_account) -> None:
+    acct = tmp_account()
+    _bind(cp, acct.user_id, AD_USER)
+    try:
+        assert _entry(cp, AD_USER)["user"]["id"] == acct.user_id
+        for name in (AD_USER, acct.username):
+            node = cp.login(name, AD_PASSWORD)
+            assert node.login["user"]["id"] == acct.user_id
+            assert node.must("whoami")["display_name"] == acct.username
+        assert cp.login_raw(acct.username, acct.password).code == "login_failed"
+        assert cp.login_raw(AD_USER, "").status != 200
+        assert cp.login_raw(AD_USER, "acc-wrong-password").code == "login_failed"
+        assert cp.admin("admin_operator_reset_password", {"user_id": acct.user_id}).code == "ldap_bound"
+        # 没绑定的账号不受影响
+        cp.login(USER, PASSWORD)
+    finally:
+        _bind(cp, acct.user_id, None)
+    # 解绑后回到本地密码
+    cp.login(acct.username, acct.password)
+
+
+@pytest.mark.case("A-08")
+def test_unprovisioned_domain_user_waits_for_admin(cp: Cp, ldap_on) -> None:
+    assert cp.login_raw(AD_USER, AD_PASSWORD).code == "account_not_provisioned"
+    assert cp.login_raw(AD_USER, "acc-wrong-password").code == "login_failed"
+    username = acc_name("ldap").replace("-", "_")
+    created = cp.must("admin_operator_create", {"username": username, "node_id": "node_a", "ldap_username": AD_USER})
+    try:
+        assert created["operator"]["ldap_username"] == AD_USER
+        node = cp.login(AD_USER, AD_PASSWORD)
+        assert node.login["node"]["id"] == "node_a"
+        assert node.must("whoami")["display_name"] == username
+        assert _entry(cp, AD_USER)["user"]["username"] == username
+    finally:
+        delete_operator(cp, username)
+    assert cp.login_raw(AD_USER, AD_PASSWORD).code == "account_not_provisioned"
+
+
+@pytest.mark.case("A-09")
+def test_unreachable_ad_is_not_reported_as_wrong_password(cp: Cp, ldap_on, tmp_account) -> None:
+    acct = tmp_account()
+    _bind(cp, acct.user_id, AD_USER)
+    try:
+        cp.must("admin_ldap_settings_set", {**LDAP, "host": "127.0.0.1", "port": 1})
+        assert cp.login_raw(AD_USER, AD_PASSWORD).code == "ldap_unavailable"
+        cp.login(USER, PASSWORD)
+    finally:
+        cp.must("admin_ldap_settings_set", LDAP)
+        _bind(cp, acct.user_id, None)

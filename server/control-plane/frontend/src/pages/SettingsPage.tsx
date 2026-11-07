@@ -1,9 +1,22 @@
-// 平台设置：概况 / 对外访问 / 认证方式 / GitLab 反馈 / 会话与工作区。
+// 平台设置：概况 / 对外访问 / 认证方式 / LDAP 登录 / GitLab 反馈 / 会话与工作区。
 // 模型目录在 /models，分组在 /model-groups，额度在 /quotas。客户端设置页同款布局，当前分区写在 ?section=。
 // 所有分区共用一份表单：改了哪儿左边导航就亮个点，底部浮条统一「放弃 / 保存」，只提交改过的字段。
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { listClientReleases, MODEL_ENGINE_LABELS, MODEL_ENGINES, type ClientRelease, type ControlSettings, type ControlSettingsPatch, type ModelEngine } from "../api";
+import {
+  getLdapSettings,
+  listClientReleases,
+  MODEL_ENGINE_LABELS,
+  MODEL_ENGINES,
+  setLdapSettings,
+  testLdapSettings,
+  type ClientRelease,
+  type ControlSettings,
+  type ControlSettingsPatch,
+  type LdapSettings,
+  type LdapSettingsPatch,
+  type ModelEngine,
+} from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { EmptyState, ErrorBar, Field, Fields, RelTime, Section, SettingsRow, StatusDot, Switch } from "../components/ui";
@@ -16,6 +29,7 @@ import {
   engineCatalogView,
   errorMessage,
   notifyErr,
+  notifyOk,
   saveSettings,
   savedAuthModes,
   useControlSettings,
@@ -26,6 +40,7 @@ const ITEMS = [
   { id: "overview", label: "概况" },
   { id: "access", label: "对外访问" },
   { id: "auth", label: "认证方式" },
+  { id: "ldap", label: "LDAP 登录" },
   { id: "gitlab", label: "GitLab 反馈" },
   { id: "session", label: "会话与工作区" },
 ] as const;
@@ -49,9 +64,22 @@ type FormState = {
   gitlabProject: string;
   gitlabToken: string;
   clearGitlabToken: boolean;
+  /** LDAP 走自己的接口存，绑定密码留空 = 沿用已存的 */
+  ldap: LdapSettingsPatch;
 };
 
-function toForm(settings: ControlSettings | null): FormState {
+const LDAP_DEFAULT: LdapSettingsPatch = {
+  enabled: false, label: "LDAP Server", host: "", port: 389, tls: "none", bind_dn: "", bind_password: "",
+  search_base: "", username_attr: "sAMAccountName", mail_attr: "mail", filter: "",
+};
+
+function toLdapForm(ldap: LdapSettings | null): LdapSettingsPatch {
+  if (!ldap) return LDAP_DEFAULT;
+  const { bind_password_configured: _configured, ...rest } = ldap;
+  return { ...LDAP_DEFAULT, ...rest, bind_password: "" };
+}
+
+function toForm(settings: ControlSettings | null, ldap: LdapSettings | null = null): FormState {
   const modes = savedAuthModes(settings);
   return {
     publicUrl: settings?.public_base_url || "",
@@ -69,12 +97,14 @@ function toForm(settings: ControlSettings | null): FormState {
     gitlabProject: settings?.gitlab?.project_path || "",
     gitlabToken: "",
     clearGitlabToken: false,
+    ldap: toLdapForm(ldap),
   };
 }
 
 const SECTION_KEYS: Record<Exclude<SectionId, "overview">, (keyof FormState)[]> = {
   access: ["publicUrl", "gatewayUrl", "gatewayKey", "clearGatewayKey"],
   auth: ["authMode", "codexAuthMode"],
+  ldap: ["ldap"],
   gitlab: ["gitlabUrl", "gitlabProject", "gitlabToken", "clearGitlabToken"],
   session: ["sessionIdleMinutes", "uploadMaxMb", "uploadSshEnabled", "workspaceQuotaEnabled", "workspaceQuotaMb"],
 };
@@ -171,11 +201,27 @@ export default function SettingsPage() {
   const [confirmClearSecret, setConfirmClearSecret] = useState<"gateway" | "gitlab" | null>(null);
   const [release, setRelease] = useState<ClientRelease | null>(null);
   const [releaseError, setReleaseError] = useState("");
+  const [ldap, setLdap] = useState<LdapSettings | null>(null);
+  const [ldapError, setLdapError] = useState("");
+  const [ldapTest, setLdapTest] = useState<{ busy: boolean; result?: string; tone?: "ok" | "err" }>({ busy: false });
+
+  const loadLdap = useCallback(async () => {
+    if (!token) return;
+    try {
+      setLdap(await getLdapSettings(token));
+      setLdapError("");
+    } catch (error) {
+      setLdapError(`LDAP 设置读取失败：admin_ldap_settings_get · ${errorMessage(error)}`);
+    }
+  }, [token]);
+  useEffect(() => {
+    void loadLdap();
+  }, [loadLdap]);
 
   // 设置重新读到 / 保存成功后，表单回到服务端的值。
   useEffect(() => {
-    setForm(toForm(settings));
-  }, [settings]);
+    setForm(toForm(settings, ldap));
+  }, [settings, ldap]);
 
   const loadRelease = useCallback(async () => {
     if (!token) return;
@@ -191,17 +237,20 @@ export default function SettingsPage() {
     void loadRelease();
   }, [loadRelease]);
 
-  const saved = useMemo(() => toForm(settings), [settings]);
+  const saved = useMemo(() => toForm(settings, ldap), [settings, ldap]);
   const setField = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((current) => ({ ...current, [key]: value }));
 
   // 密钥字段：只有真输入了新值才算改动，留空不覆盖
   const keyChanged = (key: keyof FormState) => {
     if (key === "gatewayKey") return form.gatewayKey.trim() !== "";
     if (key === "gitlabToken") return form.gitlabToken.trim() !== "";
+    if (key === "ldap") return JSON.stringify(form.ldap) !== JSON.stringify(saved.ldap);
     return form[key] !== saved[key];
   };
   const sectionDirty = (id: keyof typeof SECTION_KEYS) => SECTION_KEYS[id].some(keyChanged);
-  const dirtyMap = { access: sectionDirty("access"), auth: sectionDirty("auth"), gitlab: sectionDirty("gitlab"), session: sectionDirty("session") };
+  const dirtyMap = { access: sectionDirty("access"), auth: sectionDirty("auth"), ldap: sectionDirty("ldap"), gitlab: sectionDirty("gitlab"), session: sectionDirty("session") };
+  const setLdapField = <K extends keyof LdapSettingsPatch>(key: K, value: LdapSettingsPatch[K]) =>
+    setForm((current) => ({ ...current, ldap: { ...current.ldap, [key]: value } }));
   const dirty = Object.values(dirtyMap).some(Boolean);
   const guard = useLeaveGuard(dirty);
 
@@ -242,12 +291,35 @@ export default function SettingsPage() {
       return;
     }
     setBusy(true);
-    const result = await saveSettings(token, built.patch, built.success);
-    if (result) setSettings(result);
+    if (dirtyMap.ldap) {
+      try {
+        setLdap(await setLdapSettings(token, form.ldap));
+        if (Object.keys(built.patch).length === 0) notifyOk("LDAP 设置已保存");
+      } catch (error) {
+        notifyErr(`LDAP 设置没保存：${errorMessage(error)}`);
+        setBusy(false);
+        return;
+      }
+    }
+    if (Object.keys(built.patch).length > 0) {
+      const result = await saveSettings(token, built.patch, built.success);
+      if (result) setSettings(result);
+    }
     setBusy(false);
   };
 
-  const discard = () => setForm(toForm(settings));
+  const runLdapTest = async () => {
+    if (!token) return;
+    setLdapTest({ busy: true });
+    try {
+      const result = await testLdapSettings(token, form.ldap);
+      setLdapTest({ busy: false, tone: "ok", result: `连接成功，目录里有 ${result.user_count} 个账号` });
+    } catch (error) {
+      setLdapTest({ busy: false, tone: "err", result: errorMessage(error) });
+    }
+  };
+
+  const discard = () => setForm(toForm(settings, ldap));
 
   const modes = savedAuthModes(settings);
   const authModes = settings?.auth?.modes?.length ? settings.auth.modes : ["gateway", "claude_subscription"];
@@ -376,6 +448,57 @@ export default function SettingsPage() {
           ) : (
             <Note>改认证方式后，对应引擎的模型目录要到「模型目录」刷新一次。</Note>
           )}
+        </Section>
+      )}
+
+      {section === "ldap" && (
+        <Section title="LDAP 登录" flush>
+          {ldapError && <ErrorBar onRetry={() => void loadLdap()}>{ldapError}</ErrorBar>}
+          <SettingsRow label="启用 LDAP" desc="开启后，绑定了域账号的人用域账号密码登录（Beatrice 账号名或域账号名都行），本地密码不再可用；没绑定的照旧用本地密码。绑定和开号在「域账号」页。">
+            <Switch label="启用 LDAP" checked={form.ldap.enabled} onChange={(value) => setLdapField("enabled", value)} />
+          </SettingsRow>
+          <SettingsRow label="标签">
+            <input className="sinput" aria-label="标签" value={form.ldap.label} onChange={(event) => setLdapField("label", event.target.value)} placeholder="LDAP Server" />
+          </SettingsRow>
+          <SettingsRow label="主机">
+            <input className="sinput mono" aria-label="LDAP 主机" value={form.ldap.host} onChange={(event) => setLdapField("host", event.target.value)} placeholder="10.0.0.10" />
+          </SettingsRow>
+          <SettingsRow label="端口" desc="LDAP 一般 389，LDAPS 一般 636。">
+            <input type="number" min="1" max="65535" aria-label="LDAP 端口" value={form.ldap.port} onChange={(event) => setLdapField("port", Number(event.target.value))} />
+          </SettingsRow>
+          <SettingsRow label="TLS" desc="不加密时，用户的域密码会以明文经过网络，生产环境请用 LDAPS 或 StartTLS。">
+            <select aria-label="TLS" value={form.ldap.tls} onChange={(event) => setLdapField("tls", event.target.value as LdapSettingsPatch["tls"])}>
+              <option value="none">不加密</option>
+              <option value="starttls">StartTLS</option>
+              <option value="ldaps">LDAPS</option>
+            </select>
+          </SettingsRow>
+          <SettingsRow label="Application DN" desc="查人用的服务账号，只要只读权限，不必用域管理员。">
+            <input className="sinput mono" aria-label="Application DN" value={form.ldap.bind_dn} onChange={(event) => setLdapField("bind_dn", event.target.value)} placeholder="cn=svc-beatrice,cn=Users,dc=example,dc=local" />
+          </SettingsRow>
+          <SettingsRow label="Application DN 密码" desc={ldap?.bind_password_configured ? "已配置，留空保存不改" : "未配置"}>
+            <input className="sinput" type="password" autoComplete="new-password" aria-label="Application DN 密码" value={form.ldap.bind_password || ""} onChange={(event) => setLdapField("bind_password", event.target.value)} placeholder={ldap?.bind_password_configured ? "填写新值以更换" : "未配置"} />
+          </SettingsRow>
+          <SettingsRow label="搜索库">
+            <input className="sinput mono" aria-label="搜索库" value={form.ldap.search_base} onChange={(event) => setLdapField("search_base", event.target.value)} placeholder="dc=example,dc=local" />
+          </SettingsRow>
+          <SettingsRow label="用户名属性" desc="AD 用 sAMAccountName，OpenLDAP 一般用 uid。">
+            <input className="sinput mono" aria-label="用户名属性" value={form.ldap.username_attr} onChange={(event) => setLdapField("username_attr", event.target.value)} placeholder="sAMAccountName" />
+          </SettingsRow>
+          <SettingsRow label="邮箱属性">
+            <input className="sinput mono" aria-label="邮箱属性" value={form.ldap.mail_attr} onChange={(event) => setLdapField("mail_attr", event.target.value)} placeholder="mail" />
+          </SettingsRow>
+          <SettingsRow label="搜索过滤器" desc="可选，和用户名条件「与」在一起，用来只放行某些人，比如某个组。">
+            <input className="sinput mono" aria-label="搜索过滤器" value={form.ldap.filter} onChange={(event) => setLdapField("filter", event.target.value)} placeholder="(&(objectCategory=person)(objectClass=user))" />
+          </SettingsRow>
+          <SettingsRow label="测试连接" desc="用上面填的值连一次，不保存。">
+            <div className="srow-secret">
+              <button type="button" className="secondary" disabled={ldapTest.busy || !form.ldap.host} onClick={() => void runLdapTest()}>
+                {ldapTest.busy ? "连接中…" : "测试连接"}
+              </button>
+              {ldapTest.result && <StatusDot tone={ldapTest.tone === "ok" ? "ok" : "bad"}>{ldapTest.result}</StatusDot>}
+            </div>
+          </SettingsRow>
         </Section>
       )}
 

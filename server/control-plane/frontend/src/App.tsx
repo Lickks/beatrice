@@ -18,11 +18,13 @@ import {
   IconSun,
   IconUpload,
   IconUsage,
+  IconIdCard,
   IconUsers,
 } from "./icons";
 import { toggleTheme } from "./theme";
 import ClientReleasesPage from "./pages/ClientReleasesPage";
 import CompliancePage from "./pages/CompliancePage";
+import LdapDirectoryPage from "./pages/LdapDirectoryPage";
 import LoginPage from "./pages/LoginPage";
 import LogsPage from "./pages/LogsPage";
 import ModelGroupsPage from "./pages/ModelGroupsPage";
@@ -67,6 +69,7 @@ const NAV: { title?: string; items: NavItem[] }[] = [
     title: "人员与算力",
     items: [
       { to: "/operators", label: "账号", icon: <IconUsers /> },
+      { to: "/domain-accounts", label: "域账号", icon: <IconIdCard /> },
       { to: "/teams", label: "团队空间", icon: <IconTeamSpace /> },
       { to: "/nodes", label: "节点", icon: <IconServer />, badge: "nodes" },
       { to: "/upgrades", label: "引擎与升级", icon: <IconUpload /> },
@@ -345,6 +348,7 @@ export default function App() {
       <Route path="/overview" element={page(<OverviewPage />)} />
       <Route path="/operators" element={page(<OperatorsPage />)} />
       <Route path="/operators/:name" element={page(<OperatorDetailPage />)} />
+      <Route path="/domain-accounts" element={page(<LdapDirectoryPage />)} />
       <Route path="/teams" element={page(<TeamSpacesPage />)} />
       <Route path="/teams/:spaceId" element={page(<TeamSpacesPage />)} />
       <Route path="/nodes" element={page(<ResourcesPage />)} />

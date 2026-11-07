@@ -192,6 +192,11 @@ export default function Attrs({ ctx }: { ctx: DetailCtx }) {
       <PropGroup title="身份">
         <Prop label="类型">{ai ? "数字员工" : "真人"}</Prop>
         <Prop label="登录名"><Copyable text={operator.username} /></Prop>
+        {!ai && (
+          <Prop label="域账号" hint={<Link className="acc-link" to="/domain-accounts">域账号对照</Link>}>
+            {operator.ldap_username ? <Copyable text={operator.ldap_username} /> : <span className="muted">未绑定，用本地密码登录</span>}
+          </Prop>
+        )}
         <Prop label="Unix 用户">{operator.unix_user ? <Copyable text={operator.unix_user} /> : <span className="muted">未 provision</span>}</Prop>
         {operator.unix_user && <Prop label="UID"><Copyable text={String(operator.unix_uid ?? "")}>{operator.unix_uid ?? "?"}</Copyable></Prop>}
         <Prop label="ID"><Copyable text={operator.id}>{operator.id.length > 12 ? `${operator.id.slice(0, 8)}…` : operator.id}</Copyable></Prop>

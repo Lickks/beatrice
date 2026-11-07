@@ -9716,6 +9716,8 @@
       "offlineSubtitle": "伺服器暫時連不上。可以先進去，或等恢復後重試。",
       "serverUrlPlaceholder": "伺服器位址",
       "invalidCredentials": "帳號或密碼錯誤",
+      "notProvisioned": "帳號尚未開通，請聯絡管理員開通",
+      "ldapUnavailable": "網域認證服務暫時連不上，請稍後再試或聯絡管理員",
       "operatorPlaceholder": "帳號",
       "savedSessionSubtitle": "已記住上次登入。伺服器恢復後點繼續即可，不必重輸密碼。",
       "restoring": "正在還原上次登入…",

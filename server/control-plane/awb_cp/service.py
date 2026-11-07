@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from awb_cp import ldap_auth
 from awb_cp.control_store import (
     AuthenticationError,
     ConflictError,
@@ -166,6 +167,18 @@ class ImmutableUsernameError(ControlPlaneError):
 
 class LoginError(ControlPlaneError):
     code = "login_failed"
+
+
+class AccountNotProvisionedError(LoginError):
+    code = "account_not_provisioned"
+
+
+class LdapUnavailableError(ControlPlaneError):
+    code = "ldap_unavailable"
+
+
+class LdapBoundError(ControlPlaneError):
+    code = "ldap_bound"
 
 
 @dataclass
@@ -444,13 +457,22 @@ class ControlPlaneService:
         display_name: str | None = None,
         node_id: str | None = None,
         active: bool = True,
+        ldap_username: str | None = None,
     ) -> dict[str, Any]:
         initial_password = password or new_opaque_token("")[:16]
+        if ldap_username:
+            ldap_username = ldap_username.strip().lower()
+            cfg = self.ldap_config()
+            if not cfg["enabled"]:
+                raise ControlPlaneError("LDAP is not enabled")
+            if self._ldap_call(ldap_auth.find, cfg, ldap_username) is None:
+                raise NotFoundError(f"domain account not found: {ldap_username}")
         user = self.store.create_user(
             username=self._required(username, "username"),
             password=self._password(initial_password),
             display_name=display_name.strip() if display_name and display_name.strip() else None,
             active=active,
+            ldap_username=ldap_username or None,
         )
         warnings: list[str] = []
         assignment = None
@@ -489,6 +511,7 @@ class ControlPlaneService:
         if display_name is not None:
             changes["display_name"] = self._required(display_name, "display_name")
         if password is not None:
+            self.refuse_if_ldap_bound(user_id)
             changes["password"] = self._password(password)
         if active is not None:
             changes["active"] = active
@@ -515,6 +538,12 @@ class ControlPlaneService:
             "sessions_revoked": epoch_bumped,
         }
 
+    def refuse_if_ldap_bound(self, user_id: str) -> None:
+        """绑了域账号、LDAP 又开着：密码归 AD 管，本地改了也登不进来。"""
+        user = self.store.get_user(user_id)
+        if user and user.get("ldap_username") and self.ldap_config()["enabled"]:
+            raise LdapBoundError("这个账号用域账号密码登录，密码请在 AD 里改")
+
     def refuse_while_migrating(self, user_id: str) -> None:
         """账号迁移进行中，改归属 / 删号会和迁移的翻归属、回滚互相打架，一律拒绝。"""
         if self.store.active_migration_for_user(user_id):
@@ -531,11 +560,139 @@ class ControlPlaneService:
         return {"assignment": assignment, "warnings": self._node_warnings(node)}
 
     def password_login(self, *, username: str, password: str) -> dict[str, Any]:
-        user = self.store.authenticate_user(username, password)
+        """登录。LDAP 开着时，绑了域账号的人只认域密码，没绑的照旧用本地密码。
+
+        用户名可以填 Beatrice 账号名，也可以填绑定的域账号名。
+        """
+        name = username.strip()
+        cfg = self.ldap_config()
+        if cfg["enabled"]:
+            # 先认 Beatrice 账号名：另一个账号绑的域账号恰好和某个本地账号同名时，不能把本地那个人挤掉
+            user = self.store.get_user_by_username(name) or self.store.get_user_by_ldap_username(name.lower())
+            if user is not None and user.get("ldap_username"):
+                if user.get("kind") != "human" or not user.get("active"):
+                    raise LoginError("invalid username or password")
+                if self._ldap_call(ldap_auth.authenticate, cfg, user["ldap_username"], password) is None:
+                    raise LoginError("invalid username or password")
+                self.store.mark_user_login(user["id"])
+                return self._issue_session(user)
+        user = self.store.authenticate_user(name, password)
         if user is None:
+            # 本地对不上、但域里有这个人且密码对：说清楚是没开号，不是密码错。先验过密码，
+            # 不会被拿来探测域里有谁。
+            if cfg["enabled"] and self.store.get_user_by_username(name) is None:
+                if self._ldap_call(ldap_auth.authenticate, cfg, name, password) is not None:
+                    raise AccountNotProvisionedError("account not provisioned, ask the administrator to open it")
             raise LoginError("invalid username or password")
         self.store.mark_user_login(user["id"])
         return self._issue_session(user)
+
+    # ---- LDAP -----------------------------------------------------------
+
+    def ldap_config(self) -> dict[str, Any]:
+        saved = self.store.get_platform_setting(ldap_auth.SETTINGS_KEY)
+        return ldap_auth.normalize(saved) if isinstance(saved, dict) else dict(ldap_auth.DEFAULTS)
+
+    @staticmethod
+    def _ldap_call(fn: Callable[..., Any], *args: Any) -> Any:
+        try:
+            return fn(*args)
+        except ldap_auth.LdapUnavailable as exc:
+            raise LdapUnavailableError(str(exc)) from exc
+
+    def ldap_settings_view(self) -> dict[str, Any]:
+        cfg = self.ldap_config()
+        secret = self._secret_view(cfg.pop("bind_password"))
+        return {**cfg, "bind_password_configured": secret["configured"], "tls_modes": list(ldap_auth.TLS_MODES)}
+
+    def _ldap_merged(self, params: dict[str, Any]) -> dict[str, Any]:
+        """设置页提交的值叠在已存的上面；没填绑定密码 = 沿用原来的。"""
+        current = self.ldap_config()
+        patch = {k: v for k, v in params.items() if k in ldap_auth.DEFAULTS}
+        if not patch.get("bind_password"):
+            patch.pop("bind_password", None)
+        try:
+            return ldap_auth.normalize({**current, **patch})
+        except (TypeError, ValueError) as exc:
+            raise ControlPlaneError(str(exc)) from exc
+
+    def set_ldap_settings(self, params: dict[str, Any]) -> dict[str, Any]:
+        cfg = self._ldap_merged(params)
+        self.store.set_platform_setting(ldap_auth.SETTINGS_KEY, cfg, updated_by="admin")
+        return self.ldap_settings_view()
+
+    def test_ldap_settings(self, params: dict[str, Any]) -> dict[str, Any]:
+        """用设置页当前填的值（不落库）连一次：服务账号能绑上、能列出多少人。"""
+        cfg = {**self._ldap_merged({**params, "enabled": False}), "enabled": True}
+        entries = self._ldap_call(ldap_auth.directory, cfg)
+        return {"ok": True, "user_count": len(entries)}
+
+    def ldap_directory(self) -> dict[str, Any]:
+        """管理端的域账号对照表。
+
+        域里每个人一行：已绑到哪个账号；没绑的给出同名的本地账号作为建议匹配；两者都没有
+        就是「未开号」，管理员可以给他开号。另列本地有、域里对不上的账号。
+        """
+        cfg = self.ldap_config()
+        if not cfg["enabled"]:
+            raise ControlPlaneError("LDAP is not enabled")
+        entries = self._ldap_call(ldap_auth.directory, cfg)
+        humans = [u for u in self.store.list_users() if u.get("kind") == "human" and u.get("lifecycle") != "archived"]
+        by_ldap = {u["ldap_username"]: u for u in humans if u.get("ldap_username")}
+        unbound = {u["username"].lower(): u for u in humans if not u.get("ldap_username")}
+        rows = []
+        seen: set[str] = set()
+        for entry in entries:
+            bound = by_ldap.get(entry["ldap_username"])
+            suggested = None if bound else unbound.get(entry["ldap_username"])
+            if suggested:
+                seen.add(suggested["id"])
+            rows.append({
+                **{k: entry[k] for k in ("ldap_username", "display_name", "mail", "disabled")},
+                "user": self._brief(bound),
+                "suggested_user": self._brief(suggested),
+            })
+        directory_names = {e["ldap_username"] for e in entries}
+        return {
+            "entries": rows,
+            # 没绑也没有同名域账号的；以及绑了、但域里已经查不到那个人的
+            "unmatched_users": [
+                self._brief(u) for u in humans
+                if (u["ldap_username"] not in directory_names if u.get("ldap_username") else u["id"] not in seen)
+            ],
+        }
+
+    @staticmethod
+    def _brief(user: dict[str, Any] | None) -> dict[str, Any] | None:
+        if user is None:
+            return None
+        return {k: user.get(k) for k in ("id", "username", "display_name", "ldap_username", "lifecycle")}
+
+    def bind_ldap_users(self, bindings: list[dict[str, Any]]) -> dict[str, Any]:
+        """批量绑定 / 解绑。绑定前到域里确认这个人真的在。"""
+        if not isinstance(bindings, list) or not bindings:
+            raise ControlPlaneError("bindings is required")
+        cfg = self.ldap_config()
+        plan: dict[str, str | None] = {}
+        for item in bindings:
+            user_id = self._required(str(item.get("user_id") or ""), "user_id")
+            name = str(item.get("ldap_username") or "").strip().lower() or None
+            user = self.store.get_user(user_id)
+            if user is None:
+                raise NotFoundError(f"user not found: {user_id}")
+            if user.get("kind") != "human":
+                raise ControlPlaneError("digital employees cannot bind a domain account")
+            if name:
+                if not cfg["enabled"]:
+                    raise ControlPlaneError("LDAP is not enabled")
+                if self._ldap_call(ldap_auth.find, cfg, name) is None:
+                    raise NotFoundError(f"domain account not found: {name}")
+            plan[user_id] = name
+        names = [n for n in plan.values() if n]
+        if len(names) != len(set(names)):
+            raise ConflictError("one domain account can only bind one user")
+        self.store.set_user_ldap_usernames(plan)
+        return {"operators": [self.operator_view(user_id) for user_id in plan]}
 
     def logout(self, node_token: str) -> dict[str, Any]:
         """登出：把这个人的会话代数推进一格，节点票立即作废。
@@ -1075,6 +1232,7 @@ class ControlPlaneService:
             display_name=params.get("display_name"),
             node_id=node_id,
             active=bool(params.get("active", True)),
+            ldap_username=params.get("ldap_username"),
         )
         projection = push_projection(node_id, result["user"])
         warnings = list(result.get("warnings") or [])

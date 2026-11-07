@@ -4532,6 +4532,8 @@
       "operatorPlaceholder": "계정",
       "passwordPlaceholder": "비밀번호",
       "invalidCredentials": "계정 또는 비밀번호가 올바르지 않습니다",
+      "notProvisioned": "아직 계정이 개설되지 않았습니다. 관리자에게 개설을 요청하세요",
+      "ldapUnavailable": "도메인 인증 서비스에 연결할 수 없습니다. 잠시 후 다시 시도하거나 관리자에게 문의하세요",
       "rateLimited": "시도 횟수가 너무 많습니다. 잠시 후 다시 시도하세요.",
       "bridgeUnavailable": "AWB 브리지를 사용할 수 없습니다"
     }

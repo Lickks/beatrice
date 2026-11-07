@@ -543,6 +543,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
         current = service.operator_view(operator_identifier(params))
         team_admin.refuse_ai(_tctx(), current)
+        service.refuse_if_ldap_bound(current["id"])
         password = secrets.token_urlsafe(12)
         service.update_user(current["id"], password=password)
         return {"operator": current["username"], "password": password, "initial_password": password}
@@ -1695,6 +1696,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             )
         ),
         "admin_compliance_overview": _compliance_overview,
+        "admin_ldap_settings_get": lambda p: service.ldap_settings_view(),
+        "admin_ldap_settings_set": lambda p: service.set_ldap_settings(p),
+        "admin_ldap_settings_test": lambda p: service.test_ldap_settings(p),
+        "admin_ldap_directory": lambda p: service.ldap_directory(),
+        "admin_operator_ldap_bind": lambda p: service.bind_ldap_users(p.get("bindings")),
         "admin_platform_settings_get": lambda p: _platform_settings_get(),
         "admin_platform_settings_set": _platform_settings_set,
         "admin_global_model_catalog_refresh": _global_model_catalog_refresh,

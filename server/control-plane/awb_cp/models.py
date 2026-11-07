@@ -154,6 +154,7 @@ class User(ControlBase):
     __tablename__ = "users"
     __table_args__ = (
         UniqueConstraint("username", name="uq_control_users_username"),
+        UniqueConstraint("ldap_username", name="uq_control_users_ldap_username"),
         Index("idx_control_users_model_group", "model_group_id"),
         {**_TABLE_ARGS},
     )
@@ -183,6 +184,8 @@ class User(ControlBase):
         BigInteger, nullable=False, server_default=text("1")
     )
     last_login_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    #: 绑定的域账号（LDAP 用户名属性，小写）。NULL = 没绑，用本地密码登录
+    ldap_username: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[str] = mapped_column(String(40), nullable=False)
     updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
 

@@ -4,19 +4,25 @@ import Modal from "../../components/Modal";
 import NodeSelect from "../../components/NodeSelect";
 import { message } from "../operatorShared";
 
-/** 新建账号。成功后把一次性初始密码交给父组件弹出；服务端没返回密码时也要回调，让父组件提示去重置。 */
+/** 账号名默认取域账号名，去掉 Linux 用户名不认的字符 */
+const suggestUsername = (ldapName: string) => ldapName.toLowerCase().replace(/[^a-z0-9_-]/g, "").replace(/^[^a-z_]+/, "");
+
+/** 新建账号。成功后把一次性初始密码交给父组件弹出；服务端没返回密码时也要回调，让父组件提示去重置。
+ *  传 ldap 时是给域账号开号：账号绑定该域账号，用域密码登录，不交付初始密码。 */
 export default function CreateOperatorModal({
   token,
   nodes,
+  ldap,
   onClose,
   onCreated,
 }: {
   token: string;
   nodes: ControlPlaneNode[];
+  ldap?: { ldap_username: string; display_name: string };
   onClose: () => void;
   onCreated: (result: { id?: string; username: string; password: string }) => void;
 }) {
-  const [username, setUsername] = useState("");
+  const [username, setUsername] = useState(() => (ldap ? suggestUsername(ldap.ldap_username) : ""));
   const [nodeId, setNodeId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -26,7 +32,11 @@ export default function CreateOperatorModal({
     setBusy(true);
     setError("");
     try {
-      const created = await createOperator(token, { username: username.trim(), node_id: nodeId });
+      const created = await createOperator(token, {
+        username: username.trim(),
+        node_id: nodeId,
+        ...(ldap ? { ldap_username: ldap.ldap_username, display_name: ldap.display_name } : {}),
+      });
       onCreated({
         id: created.operator?.id,
         username: created.operator?.username || username.trim(),
@@ -41,19 +51,23 @@ export default function CreateOperatorModal({
   return (
     <Modal
       open
-      title="新建账号"
+      title={ldap ? "为域账号开号" : "新建账号"}
       onClose={onClose}
       footer={
         <>
           <button type="button" className="secondary" onClick={onClose} disabled={busy}>取消</button>
           <button type="submit" form="create-operator-form" disabled={busy || !username.trim() || !nodeId}>
-            {busy ? "创建中…" : "创建账号并生成密码"}
+            {busy ? "创建中…" : ldap ? "开号" : "创建账号并生成密码"}
           </button>
         </>
       }
     >
       <form id="create-operator-form" onSubmit={submit}>
-        <p className="muted">这里建的是真人账号。数字员工在团队空间里由成员创建，不在这里建。</p>
+        {ldap ? (
+          <p className="muted">开号后这个人用域账号 <span className="mono">{ldap.ldap_username}</span>（{ldap.display_name}）的密码登录，不需要本地密码。</p>
+        ) : (
+          <p className="muted">这里建的是真人账号。数字员工在团队空间里由成员创建，不在这里建。</p>
+        )}
         <div className="form-section">
           <div className="form-section-title">账号信息</div>
           <label>

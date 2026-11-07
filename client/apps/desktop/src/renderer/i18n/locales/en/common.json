@@ -4520,6 +4520,8 @@
       "operatorPlaceholder": "Account",
       "passwordPlaceholder": "Password",
       "invalidCredentials": "Incorrect account or password",
+      "notProvisioned": "Your account has not been set up yet. Ask an administrator to open it.",
+      "ldapUnavailable": "The domain sign-in service is unreachable. Try again later or contact an administrator.",
       "rateLimited": "Too many attempts. Try again later.",
       "bridgeUnavailable": "AWB bridge unavailable",
       "serverUrlPlaceholder": "Server address"

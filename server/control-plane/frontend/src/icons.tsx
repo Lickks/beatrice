@@ -28,6 +28,17 @@ export function IconUsers(props: P) {
   );
 }
 
+export function IconIdCard(props: P) {
+  return (
+    <svg {...base(props)}>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <circle cx="9" cy="11" r="2" />
+      <path d="M6 16c.5-1.4 1.6-2.2 3-2.2s2.5.8 3 2.2" />
+      <path d="M15 10h3M15 13.5h3" />
+    </svg>
+  );
+}
+
 export function IconSettings(props: P) {
   return (
     <svg {...base(props)}>

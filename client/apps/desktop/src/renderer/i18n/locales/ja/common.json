@@ -4532,6 +4532,8 @@
       "operatorPlaceholder": "アカウント",
       "passwordPlaceholder": "パスワード",
       "invalidCredentials": "アカウントまたはパスワードが正しくありません",
+      "notProvisioned": "アカウントがまだ開設されていません。管理者に開設を依頼してください",
+      "ldapUnavailable": "ドメイン認証サービスに接続できません。しばらくしてから再試行するか、管理者に連絡してください",
       "rateLimited": "試行回数が多すぎます。しばらくしてから再試行してください。",
       "bridgeUnavailable": "AWB ブリッジを利用できません"
     }

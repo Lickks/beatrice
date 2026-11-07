@@ -328,6 +328,8 @@ class ControlStore:
         needs_user_kind_column = "kind" not in user_columns
         # 同版本追加：users.avatar（本人改的头像 data URL），存量行为 NULL
         needs_user_avatar_column = "avatar" not in user_columns
+        # 同版本追加：users.ldap_username（绑定的域账号），存量行为 NULL = 照旧用本地密码
+        needs_user_ldap_column = "ldap_username" not in user_columns
 
         if needs_override_import:
             self._import_legacy_model_overrides()
@@ -363,6 +365,16 @@ class ControlStore:
             with self._session() as session:
                 session.execute(
                     text("ALTER TABLE users ADD COLUMN avatar " + ("MEDIUMTEXT NULL AFTER kind" if mysql else "TEXT NULL"))
+                )
+        if needs_user_ldap_column:
+            mysql = self.engine.dialect.name == "mysql"
+            with self._session() as session:
+                session.execute(
+                    text("ALTER TABLE users ADD COLUMN ldap_username VARCHAR(128) NULL"
+                         + (" AFTER last_login_at" if mysql else ""))
+                )
+                session.execute(
+                    text("CREATE UNIQUE INDEX uq_control_users_ldap_username ON users (ldap_username)")
                 )
         with self._session() as session:
             upsert(
@@ -669,6 +681,7 @@ class ControlStore:
             "model_group_id": row.model_group_id,
             "session_epoch": int(row.session_epoch or 1),
             "last_login_at": row.last_login_at,
+            "ldap_username": row.ldap_username,
             "created_at": row.created_at,
             "updated_at": row.updated_at,
             **extra,
@@ -972,6 +985,7 @@ class ControlStore:
         display_name: str | None = None,
         active: bool = True,
         kind: str = "human",
+        ldap_username: str | None = None,
     ) -> dict[str, Any]:
         now = iso_utc()
         user_id = new_id("user_")
@@ -982,12 +996,12 @@ class ControlStore:
                         id=user_id, username=username, display_name=display_name or username,
                         password_hash=hash_password(password), active=bool(active),
                         lifecycle="active" if active else "suspended",
-                        kind=kind,
+                        kind=kind, ldap_username=ldap_username,
                         created_at=now, updated_at=now,
                     )
                 )
         except IntegrityError as exc:
-            raise ConflictError(f"username already exists: {username}") from exc
+            raise ConflictError(f"username or domain account already in use: {username}") from exc
         user = self.get_user(user_id)
         assert user is not None
         return user
@@ -1065,6 +1079,35 @@ class ControlStore:
         with self._session() as session:
             row = session.get(m.User, user_id)
             return self._public_user(row) if row else None
+
+    def get_user_by_ldap_username(self, ldap_username: str) -> dict[str, Any] | None:
+        with self._session() as session:
+            row = session.scalars(select(m.User).where(m.User.ldap_username == ldap_username)).first()
+            return self._public_user(row) if row else None
+
+    def set_user_ldap_usernames(self, bindings: dict[str, str | None]) -> None:
+        """一次改多个账号的域账号绑定（user_id → 域账号 / None 解绑），同一事务。
+
+        先全部清空再写入，A、B 互换绑定时不会撞唯一键。
+        """
+        now = iso_utc()
+        try:
+            with self._session() as session:
+                ids = list(bindings)
+                found = set(session.scalars(select(m.User.id).where(m.User.id.in_(ids))).all())
+                missing = [i for i in ids if i not in found]
+                if missing:
+                    raise NotFoundError(f"user not found: {missing[0]}")
+                session.execute(update(m.User).where(m.User.id.in_(ids)).values(ldap_username=None))
+                session.flush()
+                for user_id, ldap_username in bindings.items():
+                    if ldap_username:
+                        session.execute(
+                            update(m.User).where(m.User.id == user_id)
+                            .values(ldap_username=ldap_username, updated_at=now)
+                        )
+        except IntegrityError as exc:
+            raise ConflictError("domain account is already bound to another user") from exc
 
     def get_user_by_username(self, username: str) -> dict[str, Any] | None:
         with self._session() as session:

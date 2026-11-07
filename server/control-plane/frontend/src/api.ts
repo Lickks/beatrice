@@ -147,6 +147,8 @@ export type ControlPlaneOperator = {
   session_count?: number;
   model_group_id?: string | null;
   model_group_name?: string | null;
+  /** 绑定的域账号；空 = 用本地密码登录 */
+  ldap_username?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
   /** kind=ai 才有；null = 档案已随团队空间删除，只剩 Linux 用户和工位待清理 */
@@ -348,7 +350,7 @@ export async function getOperator(token: string, userId: string): Promise<Contro
 
 export function createOperator(
   token: string,
-  params: { username: string; node_id: string }
+  params: { username: string; node_id: string; display_name?: string; ldap_username?: string }
 ) {
   return rpc<OperatorMutationResult>(token, "admin_operator_create", params);
 }
@@ -446,6 +448,60 @@ export function cleanupMigratedSource(
     user_id: params.userId,
     source_node_id: params.sourceNodeId,
   });
+}
+
+export type LdapTlsMode = "none" | "starttls" | "ldaps";
+
+export type LdapSettings = {
+  enabled: boolean;
+  label: string;
+  host: string;
+  port: number;
+  tls: LdapTlsMode;
+  bind_dn: string;
+  bind_password_configured: boolean;
+  search_base: string;
+  username_attr: string;
+  mail_attr: string;
+  filter: string;
+};
+
+/** 提交时的 LDAP 设置；bind_password 留空 = 沿用已存的 */
+export type LdapSettingsPatch = Omit<LdapSettings, "bind_password_configured"> & { bind_password?: string };
+
+export function getLdapSettings(token: string) {
+  return rpc<LdapSettings>(token, "admin_ldap_settings_get");
+}
+
+export function setLdapSettings(token: string, settings: LdapSettingsPatch) {
+  return rpc<LdapSettings>(token, "admin_ldap_settings_set", settings);
+}
+
+/** 用表单当前值（不保存）试连一次 */
+export function testLdapSettings(token: string, settings: LdapSettingsPatch) {
+  return rpc<{ ok: boolean; user_count: number }>(token, "admin_ldap_settings_test", settings);
+}
+
+export type LdapUserBrief = { id: string; username: string; display_name?: string | null; ldap_username?: string | null; lifecycle?: string };
+
+export type LdapDirectoryEntry = {
+  ldap_username: string;
+  display_name: string;
+  mail: string;
+  disabled: boolean;
+  /** 已绑定的 Beatrice 账号 */
+  user: LdapUserBrief | null;
+  /** 没绑定时，同名的本地账号（建议匹配） */
+  suggested_user: LdapUserBrief | null;
+};
+
+export function getLdapDirectory(token: string) {
+  return rpc<{ entries: LdapDirectoryEntry[]; unmatched_users: LdapUserBrief[] }>(token, "admin_ldap_directory");
+}
+
+/** 批量绑定 / 解绑（ldap_username 为 null 即解绑） */
+export function bindLdapUsers(token: string, bindings: { user_id: string; ldap_username: string | null }[]) {
+  return rpc<{ operators: ControlPlaneOperator[] }>(token, "admin_operator_ldap_bind", { bindings });
 }
 
 export function resetOperatorPassword(token: string, userId: string) {

@@ -1,0 +1,165 @@
+"""LDAP / AD 认证：查人、验密码、列目录。
+
+配置存在控制面自己的 ``platform_settings``（键 ``auth.ldap``），不进 ``runtime.config``：
+后者会下发到每台执行节点，绑定密码不该跟着走。
+"""
+
+from __future__ import annotations
+
+from typing import Any, Callable
+
+import ldap3
+from ldap3.core.exceptions import LDAPException
+from ldap3.utils.conv import escape_filter_chars
+
+SETTINGS_KEY = "auth.ldap"
+TLS_MODES = ("none", "starttls", "ldaps")
+DEFAULTS: dict[str, Any] = {
+    "enabled": False,
+    "label": "LDAP Server",
+    "host": "",
+    "port": 389,
+    "tls": "none",
+    "bind_dn": "",
+    "bind_password": "",
+    "search_base": "",
+    "username_attr": "sAMAccountName",
+    "mail_attr": "mail",
+    "filter": "",
+}
+TIMEOUT_SEC = 5
+#: AD userAccountControl 的「账号已停用」位
+_UAC_DISABLED = 0x2
+
+
+class LdapUnavailable(Exception):
+    """连不上目录服务，或服务账号绑不上：和「密码错」区分开报。"""
+
+
+def normalize(cfg: dict[str, Any]) -> dict[str, Any]:
+    out = {**DEFAULTS, **{k: v for k, v in cfg.items() if k in DEFAULTS and v is not None}}
+    out["enabled"] = bool(out["enabled"])
+    out["port"] = int(out["port"])
+    for key in ("label", "host", "bind_dn", "search_base", "username_attr", "mail_attr", "filter"):
+        out[key] = str(out[key]).strip()
+    if out["tls"] not in TLS_MODES:
+        raise ValueError(f"tls must be one of {', '.join(TLS_MODES)}")
+    if not 0 < out["port"] < 65536:
+        raise ValueError("port out of range")
+    if out["filter"] and not (out["filter"].startswith("(") and out["filter"].endswith(")")):
+        raise ValueError("filter must be wrapped in parentheses, e.g. (objectClass=user)")
+    if out["enabled"]:
+        for key in ("host", "bind_dn", "bind_password", "search_base", "username_attr"):
+            if not out[key]:
+                raise ValueError(f"{key} is required when LDAP is enabled")
+    return out
+
+
+def _server(cfg: dict[str, Any]) -> ldap3.Server:
+    return ldap3.Server(
+        cfg["host"], port=cfg["port"], use_ssl=cfg["tls"] == "ldaps",
+        connect_timeout=TIMEOUT_SEC, get_info=ldap3.NONE,
+    )
+
+
+def _open(cfg: dict[str, Any], user: str, password: str) -> ldap3.Connection:
+    """建连接并 bind；bind 失败返回未绑定的连接（``conn.bound`` 为 False）。"""
+    conn = ldap3.Connection(
+        _server(cfg), user=user, password=password,
+        receive_timeout=TIMEOUT_SEC, raise_exceptions=False, read_only=True,
+        # AD 会给 DomainDnsZones 之类回引用，追过去只会多等超时
+        auto_referrals=False,
+    )
+    if cfg["tls"] == "starttls":
+        conn.open()
+        conn.start_tls()
+    conn.bind()
+    return conn
+
+
+#: 测试替身入口：单测用 ldap3 的 MOCK_SYNC 连接替换它
+connect: Callable[[dict[str, Any], str, str], ldap3.Connection] = _open
+
+
+def _service_conn(cfg: dict[str, Any]) -> ldap3.Connection:
+    try:
+        conn = connect(cfg, cfg["bind_dn"], cfg["bind_password"])
+    except LDAPException as exc:
+        raise LdapUnavailable(f"cannot reach LDAP server: {exc}") from exc
+    if not conn.bound:
+        raise LdapUnavailable(f"service account bind failed: {conn.result.get('description')}")
+    return conn
+
+
+def _filter(cfg: dict[str, Any], value: str) -> str:
+    return f"(&{cfg['filter']}({cfg['username_attr']}={value}))"
+
+
+def _entry(cfg: dict[str, Any], raw: dict[str, Any]) -> dict[str, Any] | None:
+    attrs = raw.get("attributes") or {}
+
+    def first(name: str) -> str:
+        value = attrs.get(name)
+        if isinstance(value, list):
+            value = value[0] if value else ""
+        return str(value or "")
+
+    username = first(cfg["username_attr"])
+    # AD 的计算机账号也是 user 类，名字以 $ 结尾，不是人
+    if not username or username.endswith("$"):
+        return None
+    uac = first("userAccountControl")
+    return {
+        "ldap_username": username.lower(),
+        "display_name": first("displayName") or first("cn") or username,
+        "mail": first(cfg["mail_attr"]) if cfg["mail_attr"] else "",
+        "dn": raw.get("dn") or "",
+        "disabled": bool(uac.isdigit() and int(uac) & _UAC_DISABLED),
+    }
+
+
+def _attrs(cfg: dict[str, Any]) -> list[str]:
+    return [a for a in (cfg["username_attr"], cfg["mail_attr"], "displayName", "cn", "userAccountControl") if a]
+
+
+def find(cfg: dict[str, Any], username: str) -> dict[str, Any] | None:
+    conn = _service_conn(cfg)
+    try:
+        conn.search(cfg["search_base"], _filter(cfg, escape_filter_chars(username)), attributes=_attrs(cfg),
+                    size_limit=2)
+        entries = [e for e in (_entry(cfg, r) for r in conn.response or [] if r.get("type") == "searchResEntry") if e]
+    finally:
+        conn.unbind()
+    # 重名说明过滤条件没框住，宁可拒绝也不随便挑一个
+    return entries[0] if len(entries) == 1 else None
+
+
+def authenticate(cfg: dict[str, Any], username: str, password: str) -> dict[str, Any] | None:
+    """用户名 + 密码过目录服务。密码错 / 查无此人返回 None，服务不可用抛 LdapUnavailable。"""
+    # 空密码的 simple bind 在 AD 上是「匿名登录成功」，必须先挡
+    if not password or not username:
+        return None
+    entry = find(cfg, username)
+    if entry is None or entry["disabled"]:
+        return None
+    try:
+        conn = connect(cfg, entry["dn"], password)
+    except LDAPException as exc:
+        raise LdapUnavailable(f"cannot reach LDAP server: {exc}") from exc
+    try:
+        return entry if conn.bound else None
+    finally:
+        conn.unbind()
+
+
+def directory(cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """目录里所有人（分页取完）。"""
+    conn = _service_conn(cfg)
+    try:
+        raw = conn.extend.standard.paged_search(
+            cfg["search_base"], _filter(cfg, "*"), attributes=_attrs(cfg), paged_size=500, generator=False,
+        )
+        entries = [e for e in (_entry(cfg, r) for r in raw or [] if r.get("type") == "searchResEntry") if e]
+    finally:
+        conn.unbind()
+    return sorted(entries, key=lambda e: e["ldap_username"])

@@ -136,8 +136,14 @@ export function LoginPage() {
     const raw = cause instanceof Error ? cause.message : String(cause);
     const cleaned = raw.replace(/^\[[A-Z_]+\]\s*/, '');
     const code = cleaned.match(/\(([a-z_]+)\)$/)?.at(1);
-    if (code === 'auth_invalid_credentials') {
+    if (code === 'login_failed') {
       return t('login.awb.invalidCredentials', { defaultValue: '账号或密码错误' });
+    }
+    if (code === 'account_not_provisioned') {
+      return t('login.awb.notProvisioned', { defaultValue: '账号还没开通，请联系管理员开号' });
+    }
+    if (code === 'ldap_unavailable') {
+      return t('login.awb.ldapUnavailable', { defaultValue: '域认证服务暂时连不上，请稍后再试或联系管理员' });
     }
     if (code === 'login_rate_limited') {
       return t('login.awb.rateLimited', { defaultValue: '尝试次数过多，请稍后再试' });
