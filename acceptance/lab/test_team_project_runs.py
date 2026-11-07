@@ -70,7 +70,7 @@ def test_employee_pushes_task_branch_on_git_resource(cp: Cp, me: Node, engine: s
                                        "current branch to origin. Do nothing else."))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run.get('failure_reason')} {run.get('error')!r:.600}"
-        branch = f"agent/{seg(emp['username'])}/{seg(issue['identifier'])}"
+        branch = f"agent/e{emp['number']}/{seg(issue['identifier'])}"
         refs = git_sh(f"git --git-dir={bare} for-each-ref --format='%(refname:short)' refs/heads")
         assert branch in refs.split(), f"bare 仓库里没有任务分支 {branch}: {refs}"
         content = git_sh(f"git --git-dir={bare} show {branch}:{secret}.txt")
@@ -152,7 +152,7 @@ def push_task(me: Node, sid: str, emp: dict, url: str, secret: str) -> str:
                                    "(any message), and push the current branch to origin. Do nothing else."))
     run = wait_run(me, issue["id"])
     assert run["status"] == "completed", f"运行没成功: {run.get('failure_reason')} {run.get('error')!r:.600}"
-    return f"agent/{seg(emp['username'])}/{seg(issue['identifier'])}"
+    return f"agent/e{emp['number']}/{seg(issue['identifier'])}"
 
 
 @pytest.mark.case("W-620")
