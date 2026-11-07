@@ -6,7 +6,6 @@ import {
   type BrowserControlRuntime,
 } from '@cindy/browser-control-runtime';
 import { z } from 'zod';
-import { LOGIN_WALL_FN } from '@cindy/browser-control-runtime/dom-read';
 
 import {
   INLINE_IMAGE_TARGET_BYTES,
@@ -204,30 +203,6 @@ function elementQuerySchema(deps: BrowserMcpDeps) {
 // tool-result token budget with zero truncation — `responseBody.maxChars` and
 // `extract.limit` are optional + agent-controlled, so this is the backstop.
 const MAX_RESULT_BYTES = 200_000;
-
-/**
- * 代输入 hint on a page that asks for a password or a one-time code: the
- * owner should fill it from their own device. A cheap DOM check after a
- * snapshot; any failure means no hint.
- */
-async function detectLoginWall(runtime: BrowserControlRuntime, profile: unknown, targetId: unknown) {
-  try {
-    const checked = await runtime.call({
-      action: 'act',
-      ...(typeof profile === 'string' ? { profile } : {}),
-      ...(typeof targetId === 'string' ? { targetId } : {}),
-      request: { kind: 'evaluate', fn: LOGIN_WALL_FN, domRead: { kind: 'login-wall' }, timeoutMs: 2000 },
-    } as BrowserControlRequest);
-    const found = (checked.data as { result?: { password?: unknown; code?: unknown } } | undefined)?.result;
-    if (!checked.ok || (found?.password !== true && found?.code !== true)) return null;
-    return {
-      fields: [found.password === true ? 'password' : null, found.code === true ? 'one-time-code' : null].filter(Boolean),
-      hint: 'This page asks for a password or verification code. Do not type it yourself: call request_input_handoff with this browser window so the owner completes the sign-in from their phone or another computer, then continue when it ends.',
-    };
-  } catch {
-    return null;
-  }
-}
 
 function readTargetId(result: { data?: unknown }): string | undefined {
   const id = (result.data as { targetId?: unknown } | undefined)?.targetId;

@@ -516,10 +516,10 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
     await h.cleanup();
   });
 
-  it('call_tool(schedule_delete, non-existent id) returns NOT_FOUND', async () => {
+  it('schedule_delete (non-existent id) returns NOT_FOUND', async () => {
     const result = await h.client.callTool({
-      name: 'call_tool',
-      arguments: { name: 'schedule_delete', args: { id: 'does-not-exist' } },
+      name: 'schedule_delete',
+      arguments: { id: 'does-not-exist' },
     });
     const env = parseToolResult(result as { content: unknown[]; isError?: boolean }).envelope;
     expect(env).toMatchObject({ ok: false, code: 'NOT_FOUND' });
