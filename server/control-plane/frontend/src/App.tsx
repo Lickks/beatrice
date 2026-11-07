@@ -1,6 +1,6 @@
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, NavLink, Route, Routes, useNavigate, useSearchParams } from "react-router-dom";
-import { listNodeRegistrations, listNodes, listOperators, listTeamSpaces, rpc } from "./api";
+import { getLdapSyncStatus, listNodeRegistrations, listNodes, listOperators, listTeamSpaces, rpc } from "./api";
 import { useAuth } from "./auth";
 import { Toast } from "./components/ui";
 import {
@@ -76,14 +76,14 @@ function IconTeamSpace() {
   );
 }
 
-type NavItem = { to: string; label: string; icon: ReactNode; badge?: "nodes" | "compliance" };
+type NavItem = { to: string; label: string; icon: ReactNode; badge?: "nodes" | "compliance" | "ldap" };
 const NAV: { title?: string; items: NavItem[] }[] = [
   { items: [{ to: "/overview", label: "概览", icon: <IconHome /> }] },
   {
     title: "人员与算力",
     items: [
       { to: "/operators", label: "账号", icon: <IconUsers /> },
-      { to: "/domain-accounts", label: "域账号", icon: <IconIdCard /> },
+      { to: "/domain-accounts", label: "域账号", icon: <IconIdCard />, badge: "ldap" },
       { to: "/teams", label: "团队空间", icon: <IconTeamSpace /> },
       { to: "/nodes", label: "节点", icon: <IconServer />, badge: "nodes" },
       { to: "/space", label: "空间清理", icon: <IconSpace /> },
@@ -246,15 +246,18 @@ function Palette({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** 侧栏角标：待批准的节点注册（琥珀点）、近 7 天合规命中数。拿不到就不显示。 */
+/** 侧栏角标：待批准的节点注册（琥珀点）、近 7 天合规命中数、域账号待处理数。拿不到就不显示。 */
 function useBadges(token: string | null) {
   const [pending, setPending] = useState(0);
   const [hits, setHits] = useState(0);
+  const [ldapTodo, setLdapTodo] = useState(0);
   useEffect(() => {
     if (!token) return;
     let alive = true;
     const load = () => {
       listNodeRegistrations(token).then((r) => alive && setPending(r.length), () => {});
+      // 读的是定时同步 / 打开域账号页时记下的数，不连 AD
+      getLdapSyncStatus(token).then((s) => alive && setLdapTodo(s.enabled ? s.pending : 0), () => {});
       rpc<{ per_operator?: { recent_hits: number }[] }>(token, "admin_compliance_overview", { days: 7 }).then(
         (d) => alive && setHits((d.per_operator || []).reduce((a, r) => a + (r.recent_hits || 0), 0)),
         () => {}
@@ -267,7 +270,7 @@ function useBadges(token: string | null) {
       clearInterval(t);
     };
   }, [token]);
-  return { pending, hits };
+  return { pending, hits, ldapTodo };
 }
 
 function Shell({ children }: { children: ReactNode }) {
@@ -275,7 +278,7 @@ function Shell({ children }: { children: ReactNode }) {
   const [palette, setPalette] = useState(false);
   const [dark, setDark] = useState(() => document.documentElement.dataset.theme === "dark" ||
     (!document.documentElement.dataset.theme && window.matchMedia("(prefers-color-scheme: dark)").matches));
-  const { pending, hits } = useBadges(token);
+  const { pending, hits, ldapTodo } = useBadges(token);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -310,6 +313,7 @@ function Shell({ children }: { children: ReactNode }) {
                 <span className="nav-l">{n.label}</span>
                 {n.badge === "nodes" && pending > 0 && <i className="pip" title={`${pending} 个节点等待批准`} />}
                 {n.badge === "compliance" && hits > 0 && <span className="n" title={`近 7 天 ${hits} 次合规命中`}>{hits}</span>}
+                {n.badge === "ldap" && ldapTodo > 0 && <span className="n" title={`${ldapTodo} 个账号待确认匹配或对不上域账号`}>{ldapTodo}</span>}
               </NavLink>
             ))}
           </nav>

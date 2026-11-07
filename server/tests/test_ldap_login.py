@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 import ldap3
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -39,6 +40,7 @@ PEOPLE = {
     "lisi": ("ls-pw", "512"),
     "gone": ("gone-pw", "514"),  # AD 里已停用
 }
+DISPLAY: dict[str, str] = {}
 
 
 def mock_connect(_cfg, user, password):
@@ -46,9 +48,10 @@ def mock_connect(_cfg, user, password):
     conn = ldap3.Connection(server, user=user, password=password, client_strategy=ldap3.MOCK_SYNC)
     conn.strategy.add_entry(SERVICE_DN, {"objectClass": "person", "userPassword": "svc-pw"})
     for name, (pw, uac) in PEOPLE.items():
-        conn.strategy.add_entry(f"cn={name},{BASE}", {
+        conn.strategy.add_entry(f"cn={name},ou=Dev,ou=HQ,{BASE}", {
             "objectClass": "user", "sAMAccountName": name, "userPassword": pw,
-            "displayName": f"{name} 显示名", "mail": f"{name.lower()}@corp.local", "userAccountControl": uac,
+            "displayName": DISPLAY.get(name, f"{name} 显示名"), "mail": f"{name.lower()}@corp.local",
+            "userAccountControl": uac, "department": "研发部" if name != "lisi" else "",
         })
     conn.strategy.add_entry(f"cn=PC01,{BASE}", {"objectClass": "user", "sAMAccountName": "PC01$", "userPassword": "x"})
     conn.bind()
@@ -185,10 +188,10 @@ class LdapLoginTests(unittest.TestCase):
         self.enable()
         pushed: list[str] = []
         result = self.service.provision_ldap_users(
-            {"node_id": self.node_id, "items": [
-                {"ldap_username": "LiSi", "username": "lisi"},
-                {"ldap_username": "nobody", "username": "nobody"},
-                {"ldap_username": "gone", "username": "marcus"},  # 账号名已被占用
+            {"items": [
+                {"ldap_username": "LiSi", "username": "lisi", "node_id": self.node_id},
+                {"ldap_username": "nobody", "username": "nobody", "node_id": self.node_id},
+                {"ldap_username": "gone", "username": "marcus", "node_id": self.node_id},  # 账号名已被占用
             ]},
             lambda node_id, user: pushed.append(user["username"]) or {"ok": True},
         )
@@ -203,11 +206,104 @@ class LdapLoginTests(unittest.TestCase):
         self.assertEqual(self.login("lisi", "ls-pw")["user"]["username"], "lisi")
         with self.assertRaises(ConflictError):
             self.service.provision_ldap_users(
-                {"node_id": self.node_id, "items": [{"ldap_username": "a", "username": "a"}, {"ldap_username": "A", "username": "b"}]},
+                {"items": [{"ldap_username": "a", "username": "a", "node_id": self.node_id},
+                           {"ldap_username": "A", "username": "b", "node_id": self.node_id}]},
                 lambda *_: {"ok": True},
             )
         with self.assertRaises(NotFoundError):
-            self.service.provision_ldap_users({"node_id": "node_missing", "items": [{"ldap_username": "lisi"}]}, lambda *_: {"ok": True})
+            self.service.provision_ldap_users({"items": [{"ldap_username": "lisi", "node_id": "node_missing"}]}, lambda *_: {"ok": True})
+        with self.assertRaises(ControlPlaneError):
+            self.service.provision_ldap_users({"items": [{"ldap_username": "lisi", "username": "x"}]}, lambda *_: {"ok": True})
+
+    def test_batch_open_can_spread_over_nodes(self) -> None:
+        self.enable()
+        node2 = self.service.create_node(name="n2", public_url="https://n2.example")["node"]["id"]
+        self.service.create_user(username="seed", node_id=self.node_id)
+        result = self.service.provision_ldap_users(
+            {"items": [{"ldap_username": "lisi", "username": "lisi", "node_id": node2},
+                       {"ldap_username": "zhangsan", "username": "zhangsan", "node_id": self.node_id}]},
+            lambda *_: {"ok": True},
+        )
+        homes = {r["ldap_username"]: r["operator"]["home_node_id"] for r in result["results"]}
+        self.assertEqual(homes, {"lisi": node2, "zhangsan": self.node_id})
+
+    def test_directory_carries_department_and_ou(self) -> None:
+        self.enable()
+        rows = {r["ldap_username"]: r for r in self.service.ldap_directory()["entries"]}
+        self.assertEqual(rows["marcus"]["department"], "研发部")
+        self.assertEqual(rows["marcus"]["ou"], "HQ/Dev")
+        self.assertEqual(rows["lisi"]["department"], "")
+
+    def test_sync_suspends_disabled_and_resumes_only_its_own(self) -> None:
+        self.enable()
+        self.service.bind_ldap_users([
+            {"user_id": self.zs["id"], "ldap_username": "zhangsan"},
+            {"user_id": self.marcus["id"], "ldap_username": "marcus"},
+        ])
+        lisi = self.service.create_user(username="lisi", node_id=self.node_id)["user"]
+        self.service.bind_ldap_users([{"user_id": lisi["id"], "ldap_username": "lisi"}])
+        self.service.update_user(lisi["id"], active=False)  # 管理员手动停的
+        epoch = self.store.get_user(self.zs["id"])["session_epoch"]
+        with patch.dict(PEOPLE, {"Zhangsan": ("zs-pw", "514")}):
+            status = self.service.sync_ldap_users()
+        self.assertTrue(status["ok"])
+        self.assertEqual(status["changes"]["suspended"], ["zs"])
+        zs = self.store.get_user(self.zs["id"])
+        self.assertFalse(zs["active"])
+        self.assertGreater(zs["session_epoch"], epoch)  # 已签发的票作废
+        self.assertEqual(status["suspended_by_sync"], [self.zs["id"]])
+        # AD 里恢复 → 同步停的那个恢复；管理员手动停的 lisi 不动
+        status = self.service.sync_ldap_users()
+        self.assertEqual(status["changes"]["resumed"], ["zs"])
+        self.assertTrue(self.store.get_user(self.zs["id"])["active"])
+        self.assertFalse(self.store.get_user(lisi["id"])["active"])
+        self.assertEqual(status["suspended_by_sync"], [])
+
+    def test_sync_follows_display_name_and_removed_accounts(self) -> None:
+        self.enable()
+        self.service.bind_ldap_users([
+            {"user_id": self.zs["id"], "ldap_username": "zhangsan"},
+            {"user_id": self.marcus["id"], "ldap_username": "marcus"},
+        ])
+        lisi = self.service.create_user(username="lisi", node_id=self.node_id)["user"]
+        self.service.bind_ldap_users([{"user_id": lisi["id"], "ldap_username": "lisi"}])
+        removed = {k: v for k, v in PEOPLE.items() if k != "lisi"}
+        with patch.dict(DISPLAY, {"Zhangsan": "张三"}), patch.dict(PEOPLE, removed, clear=True):
+            status = self.service.sync_ldap_users()
+        self.assertEqual(self.store.get_user(self.zs["id"])["display_name"], "张三")
+        self.assertIn("zs", status["changes"]["renamed"])
+        self.assertEqual(status["changes"]["suspended"], ["lisi"])
+
+    def test_sync_pauses_when_directory_looks_misconfigured(self) -> None:
+        self.enable()
+        users = [self.service.create_user(username=f"u{i}", node_id=self.node_id)["user"] for i in range(4)]
+        for user, name in zip(users, ["zhangsan", "marcus", "lisi", "gone"]):
+            self.store.set_user_ldap_usernames({user["id"]: name})
+        with patch.dict(PEOPLE, {"Zhangsan": ("zs-pw", "514"), "marcus": ("x", "514")}):
+            status = self.service.sync_ldap_users()  # 4 个里 3 个停用
+        self.assertFalse(status["ok"])
+        self.assertIn("同步暂停", status["error"])
+        self.assertTrue(all(self.store.get_user(u["id"])["active"] for u in users))
+
+    def test_sync_keeps_everyone_when_ldap_is_down(self) -> None:
+        self.enable()
+        self.service.bind_ldap_users([{"user_id": self.zs["id"], "ldap_username": "zhangsan"}])
+        ldap_auth.connect = down_connect
+        status = self.service.sync_ldap_users()
+        self.assertFalse(status["ok"])
+        self.assertTrue(self.store.get_user(self.zs["id"])["active"])
+
+    def test_pending_count_tracks_suggestions_and_unmatched(self) -> None:
+        self.enable()
+        self.service.ldap_directory()
+        # marcus 有同名建议、zs 对不上
+        self.assertEqual(self.service.ldap_sync_status()["pending"], 2)
+        self.service.bind_ldap_users([
+            {"user_id": self.marcus["id"], "ldap_username": "marcus"},
+            {"user_id": self.zs["id"], "ldap_username": "zhangsan"},
+        ])
+        self.service.ldap_directory()
+        self.assertEqual(self.service.ldap_sync_status()["pending"], 0)
 
     def test_reset_password_refused_for_bound_account(self) -> None:
         self.enable()

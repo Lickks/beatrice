@@ -33,6 +33,7 @@ from awb_common.roles import (
     normalize_role,
     route_available,
 )
+from awb_cp import ldap_auth
 from awb_cp.team import admin as team_admin
 from awb_cp.team.core import TeamError, error_response
 
@@ -1703,6 +1704,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_ldap_directory": lambda p: service.ldap_directory(),
         "admin_operator_ldap_bind": lambda p: service.bind_ldap_users(p.get("bindings")),
         "admin_ldap_provision": lambda p: service.provision_ldap_users(p, _push_user_projection),
+        "admin_ldap_sync_status": lambda p: service.ldap_sync_status(),
+        "admin_ldap_sync_run": lambda p: service.sync_ldap_users(),
         "admin_platform_settings_get": lambda p: _platform_settings_get(),
         "admin_platform_settings_set": _platform_settings_set,
         "admin_global_model_catalog_refresh": _global_model_catalog_refresh,
@@ -2222,5 +2225,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     )
     # 空间清理规则的定时触发挂在同一个后台任务调度器上
     team_ctx.jobs.add("space-cleanup-rules", space_cleanup.RULE_TICK_SEC, space.tick, threaded=True)
+    # AD 里停用 / 删掉的人自动停用并踢下线，改名跟着改
+    team_ctx.jobs.add("ldap-sync", ldap_auth.SYNC_INTERVAL_SEC, service.sync_ldap_users, threaded=True)
     mount_team(app, team_ctx)
     return app

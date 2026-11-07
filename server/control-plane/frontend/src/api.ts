@@ -495,6 +495,10 @@ export type LdapDirectoryEntry = {
   ldap_username: string;
   display_name: string;
   mail: string;
+  /** AD 的 department 属性，可能为空 */
+  department: string;
+  /** DN 里的 OU 路径，如「总部/研发部」 */
+  ou: string;
   disabled: boolean;
   /** 已绑定的 Beatrice 账号 */
   user: LdapUserBrief | null;
@@ -514,9 +518,33 @@ export type LdapProvisionResult = {
   warnings?: string[];
 };
 
-/** 给一批域账号开号，放到同一个节点；逐条成功 / 失败，一条失败不影响其余 */
-export function provisionLdapUsers(token: string, nodeId: string, items: { ldap_username: string; username: string; display_name?: string }[]) {
-  return rpc<{ results: LdapProvisionResult[]; created: number }>(token, "admin_ldap_provision", { node_id: nodeId, items });
+/** 给一批域账号开号，每人一个节点；逐条成功 / 失败，一条失败不影响其余 */
+export function provisionLdapUsers(
+  token: string,
+  items: { ldap_username: string; username: string; node_id: string; display_name?: string }[]
+) {
+  return rpc<{ results: LdapProvisionResult[]; created: number }>(token, "admin_ldap_provision", { items });
+}
+
+export type LdapSyncStatus = {
+  enabled: boolean;
+  interval_sec: number;
+  last_run_at?: string;
+  ok?: boolean;
+  error?: string | null;
+  /** 上一轮同步改了谁（账号名） */
+  changes?: { suspended: string[]; resumed: string[]; renamed: string[] };
+  suspended_by_sync: string[];
+  /** 待确认匹配 + 对不上的账号数（侧栏角标） */
+  pending: number;
+};
+
+export function getLdapSyncStatus(token: string) {
+  return rpc<LdapSyncStatus>(token, "admin_ldap_sync_status");
+}
+
+export function runLdapSync(token: string) {
+  return rpc<LdapSyncStatus>(token, "admin_ldap_sync_run");
 }
 
 /** 批量绑定 / 解绑（ldap_username 为 null 即解绑） */

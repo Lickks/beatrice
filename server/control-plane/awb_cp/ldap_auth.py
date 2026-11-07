@@ -11,8 +11,12 @@ from typing import Any, Callable
 import ldap3
 from ldap3.core.exceptions import LDAPException
 from ldap3.utils.conv import escape_filter_chars
+from ldap3.utils.dn import parse_dn
 
 SETTINGS_KEY = "auth.ldap"
+#: 定时同步的结果和「哪些账号是同步停用的」（AD 里恢复后只自动启用这些，不碰管理员手动停的）
+SYNC_STATE_KEY = "auth.ldap.sync"
+SYNC_INTERVAL_SEC = 15 * 60
 TLS_MODES = ("none", "starttls", "ldaps")
 DEFAULTS: dict[str, Any] = {
     "enabled": False,
@@ -95,6 +99,15 @@ def _filter(cfg: dict[str, Any], value: str) -> str:
     return f"(&{cfg['filter']}({cfg['username_attr']}={value}))"
 
 
+def _ou_path(dn: str) -> str:
+    """DN 里的 OU 从上往下拼成「总部/研发部」。"""
+    try:
+        parts = parse_dn(dn)
+    except LDAPException:
+        return ""
+    return "/".join(value for attr, value, _sep in reversed(parts) if attr.upper() == "OU")
+
+
 def _entry(cfg: dict[str, Any], raw: dict[str, Any]) -> dict[str, Any] | None:
     attrs = raw.get("attributes") or {}
 
@@ -114,12 +127,14 @@ def _entry(cfg: dict[str, Any], raw: dict[str, Any]) -> dict[str, Any] | None:
         "display_name": first("displayName") or first("cn") or username,
         "mail": first(cfg["mail_attr"]) if cfg["mail_attr"] else "",
         "dn": raw.get("dn") or "",
+        "department": first("department"),
+        "ou": _ou_path(raw.get("dn") or ""),
         "disabled": bool(uac.isdigit() and int(uac) & _UAC_DISABLED),
     }
 
 
 def _attrs(cfg: dict[str, Any]) -> list[str]:
-    return [a for a in (cfg["username_attr"], cfg["mail_attr"], "displayName", "cn", "userAccountControl") if a]
+    return [a for a in (cfg["username_attr"], cfg["mail_attr"], "displayName", "cn", "department", "userAccountControl") if a]
 
 
 def find(cfg: dict[str, Any], username: str) -> dict[str, Any] | None:

@@ -627,16 +627,22 @@ class ControlPlaneService:
         return {"ok": True, "user_count": len(entries)}
 
     def ldap_directory(self) -> dict[str, Any]:
-        """管理端的域账号对照表。
-
-        域里每个人一行：已绑到哪个账号；没绑的给出同名的本地账号作为建议匹配；两者都没有
-        就是「未开号」，管理员可以给他开号。另列本地有、域里对不上的账号。
-        """
+        """管理端的域账号对照表。顺手刷新侧栏角标的待处理数，绑定 / 开号后页面重读就是最新的。"""
         cfg = self.ldap_config()
         if not cfg["enabled"]:
             raise ControlPlaneError("LDAP is not enabled")
-        entries = self._ldap_call(ldap_auth.directory, cfg)
-        humans = [u for u in self.store.list_users() if u.get("kind") == "human" and u.get("lifecycle") != "archived"]
+        view = self._directory_view(self._ldap_call(ldap_auth.directory, cfg), self._ldap_humans())
+        state = self.ldap_sync_state()
+        state["pending"] = self._pending_count(view)
+        self._save_ldap_sync_state(state)
+        return view
+
+    def _ldap_humans(self) -> list[dict[str, Any]]:
+        return [u for u in self.store.list_users() if u.get("kind") == "human" and u.get("lifecycle") != "archived"]
+
+    def _directory_view(self, entries: list[dict[str, Any]], humans: list[dict[str, Any]]) -> dict[str, Any]:
+        """域里每个人一行：已绑到哪个账号；没绑的给出同名的本地账号作为建议匹配；两者都没有
+        就是「未开号」。另列本地有、域里对不上的账号。"""
         by_ldap = {u["ldap_username"]: u for u in humans if u.get("ldap_username")}
         unbound = {u["username"].lower(): u for u in humans if not u.get("ldap_username")}
         rows = []
@@ -647,7 +653,7 @@ class ControlPlaneService:
             if suggested:
                 seen.add(suggested["id"])
             rows.append({
-                **{k: entry[k] for k in ("ldap_username", "display_name", "mail", "disabled")},
+                **{k: entry[k] for k in ("ldap_username", "display_name", "mail", "department", "ou", "disabled")},
                 "user": self._brief(bound),
                 "suggested_user": self._brief(suggested),
             })
@@ -660,6 +666,84 @@ class ControlPlaneService:
                 if (u["ldap_username"] not in directory_names if u.get("ldap_username") else u["id"] not in seen)
             ],
         }
+
+    @staticmethod
+    def _pending_count(view: dict[str, Any]) -> int:
+        """角标数：待确认的建议匹配 + 对不上的账号。「未开号」是常态，不算待办。"""
+        return sum(1 for e in view["entries"] if e["suggested_user"]) + len(view["unmatched_users"])
+
+    # ---- LDAP 定时同步 ---------------------------------------------------
+
+    def ldap_sync_state(self) -> dict[str, Any]:
+        saved = self.store.get_platform_setting(ldap_auth.SYNC_STATE_KEY)
+        state = dict(saved) if isinstance(saved, dict) else {}
+        state.setdefault("suspended_by_sync", [])
+        state.setdefault("pending", 0)
+        return state
+
+    def _save_ldap_sync_state(self, state: dict[str, Any]) -> None:
+        self.store.set_platform_setting(ldap_auth.SYNC_STATE_KEY, state, updated_by="ldap-sync")
+
+    def ldap_sync_status(self) -> dict[str, Any]:
+        state = self.ldap_sync_state()
+        state["enabled"] = self.ldap_config()["enabled"]
+        state["interval_sec"] = ldap_auth.SYNC_INTERVAL_SEC
+        return state
+
+    def sync_ldap_users(self) -> dict[str, Any]:
+        """跟 AD 对一遍已绑定的账号：域里停用 / 删掉的人停用并踢下线，域里恢复的（且是同步停的）
+        重新启用，AD 里改了姓名的显示名跟着改。LDAP 没开时什么都不做。"""
+        cfg = self.ldap_config()
+        if not cfg["enabled"]:
+            return self.ldap_sync_status()
+        state = self.ldap_sync_state()
+        state["last_run_at"] = iso_utc()
+        try:
+            entries = ldap_auth.directory(cfg)
+        except ldap_auth.LdapUnavailable as exc:
+            state.update(ok=False, error=str(exc))
+            self._save_ldap_sync_state(state)
+            return self.ldap_sync_status()
+        by_name = {e["ldap_username"]: e for e in entries}
+        humans = self._ldap_humans()
+        bound = [u for u in humans if u.get("ldap_username")]
+        gone = {u["id"] for u in bound if by_name.get(u["ldap_username"], {}).get("disabled", True)}
+        # 保险：目录读出来是空的，或一轮要停掉一半以上已绑定的人，多半是搜索库 / 过滤器配错了，不动手
+        if bound and (not entries or (len(gone) > 2 and len(gone) * 2 > len(bound))):
+            state.update(ok=False, error=(
+                f"同步暂停：{len(gone)}/{len(bound)} 个已绑定的账号在目录里查不到或已停用，"
+                "像是搜索库或过滤器配错了，确认后点「立即同步」"
+            ))
+            self._save_ldap_sync_state(state)
+            return self.ldap_sync_status()
+        auto = set(state["suspended_by_sync"])
+        changes: dict[str, list[str]] = {"suspended": [], "resumed": [], "renamed": []}
+        for user in bound:
+            uid = user["id"]
+            if uid in gone:
+                if user.get("active"):
+                    self.update_user(uid, active=False)
+                    auto.add(uid)
+                    changes["suspended"].append(user["username"])
+                continue
+            if not user.get("active") and uid in auto:
+                self.update_user(uid, active=True)
+                changes["resumed"].append(user["username"])
+            auto.discard(uid)
+            display = by_name[user["ldap_username"]]["display_name"]
+            if display and display != user.get("display_name"):
+                self.update_user(uid, display_name=display)
+                changes["renamed"].append(user["username"])
+        state.update(
+            ok=True, error=None, changes=changes,
+            # 只留仍绑着、仍停着的；解绑或删号的不再归同步管
+            suspended_by_sync=sorted(auto & {u["id"] for u in bound}),
+            pending=self._pending_count(self._directory_view(entries, self._ldap_humans())),
+        )
+        self._save_ldap_sync_state(state)
+        if any(changes.values()):
+            log.info("ldap sync: %s", changes)
+        return self.ldap_sync_status()
 
     def _ldap_entries(self, names: list[str]) -> dict[str, dict[str, Any]]:
         """域里查得到的那些（域账号名 → 条目）。多个时取一次整份目录，不逐个连。"""
@@ -675,13 +759,16 @@ class ControlPlaneService:
     def provision_ldap_users(
         self, params: dict[str, Any], push_projection: Callable[[str, dict[str, Any]], Any]
     ) -> dict[str, Any]:
-        """给一批域账号开号，都放到同一个节点。逐个建，一个失败不影响其余，结果逐条回报。"""
-        node_id = self._required(str(params.get("node_id") or ""), "node_id")
-        if self.store.get_node(node_id) is None:
-            raise NotFoundError(f"node not found: {node_id}")
+        """给一批域账号开号，每人一个节点（管理端预览里分好）。逐个建，一个失败不影响其余，结果逐条回报。"""
         items = params.get("items")
         if not isinstance(items, list) or not items:
             raise ControlPlaneError("items is required")
+        node_ids = [str(item.get("node_id") or "") for item in items]
+        if not all(node_ids):
+            raise ControlPlaneError("every item needs node_id")
+        for node_id in set(node_ids):
+            if self.store.get_node(node_id) is None:
+                raise NotFoundError(f"node not found: {node_id}")
         names = [str(item.get("ldap_username") or "").strip().lower() for item in items]
         if not all(names):
             raise ControlPlaneError("every item needs ldap_username")
@@ -689,7 +776,7 @@ class ControlPlaneService:
             raise ConflictError("duplicate domain account in items")
         found = self._ldap_entries(names)
         results = []
-        for item, name in zip(items, names):
+        for item, name, node_id in zip(items, names, node_ids):
             row: dict[str, Any] = {"ldap_username": name}
             entry = found.get(name)
             if entry is None:

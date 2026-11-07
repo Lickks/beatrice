@@ -63,6 +63,7 @@ def test_connect_test_ad_and_list_directory(cp: Cp, ldap_on) -> None:
     assert view["enabled"] and view["bind_password_configured"] and "bind_password" not in view
     entry = _entry(cp, AD_USER)
     assert entry is not None, f"目录里没有测试域账号 {AD_USER}"
+    assert "department" in entry and "ou" in entry
     assert entry["user"] is None and entry["suggested_user"] is None, f"测试域账号应是未开号: {entry}"
     # 绑定密码错 → 测试连接报 ldap_unavailable，不落库
     bad = cp.admin("admin_ldap_settings_test", {**LDAP, "bind_password": "acc-wrong-password"}, timeout=120)
@@ -125,19 +126,20 @@ def test_unreachable_ad_is_not_reported_as_wrong_password(cp: Cp, ldap_on, tmp_a
 def test_batch_open_reports_each_domain_account(cp: Cp, ldap_on) -> None:
     username = acc_name("ldap").replace("-", "_")
     ghost = acc_name("nobody").replace("-", "_")
-    dup = cp.admin("admin_ldap_provision", {"node_id": "node_a", "items": [
-        {"ldap_username": AD_USER, "username": username}, {"ldap_username": AD_USER.upper(), "username": ghost},
+    dup = cp.admin("admin_ldap_provision", {"items": [
+        {"ldap_username": AD_USER, "username": username, "node_id": "node_a"},
+        {"ldap_username": AD_USER.upper(), "username": ghost, "node_id": "node_b"},
     ]})
     assert dup.status == 409, dup.body
     assert _entry(cp, AD_USER)["user"] is None
     try:
-        result = cp.must("admin_ldap_provision", {"node_id": "node_a", "items": [
-            {"ldap_username": AD_USER, "username": username},
-            {"ldap_username": ghost, "username": ghost},
+        result = cp.must("admin_ldap_provision", {"items": [
+            {"ldap_username": AD_USER, "username": username, "node_id": "node_b"},
+            {"ldap_username": ghost, "username": ghost, "node_id": "node_a"},
         ]}, timeout=120)
         by = {r["ldap_username"]: r for r in result["results"]}
         assert result["created"] == 1, result
-        assert by[AD_USER]["ok"] and by[AD_USER]["operator"]["home_node_id"] == "node_a"
+        assert by[AD_USER]["ok"] and by[AD_USER]["operator"]["home_node_id"] == "node_b"
         assert by[AD_USER]["operator"]["display_name"] == _entry(cp, AD_USER)["display_name"]
         assert not by[ghost]["ok"] and "not found" in by[ghost]["error"]
         node = cp.login(AD_USER, AD_PASSWORD)
@@ -145,3 +147,48 @@ def test_batch_open_reports_each_domain_account(cp: Cp, ldap_on) -> None:
         assert node.must("whoami")["kind"] == "operator"
     finally:
         delete_operator(cp, username)
+
+
+@pytest.mark.case("A-11")
+def test_sync_suspends_accounts_gone_from_ad_and_resumes_them(cp: Cp, ldap_on, tmp_account) -> None:
+    acct = tmp_account()
+    _bind(cp, acct.user_id, AD_USER)
+    hidden = {**LDAP, "filter": f"(&{LDAP['filter']}(!(sAMAccountName={AD_USER})))"}
+    try:
+        node = cp.login(AD_USER, AD_PASSWORD)
+        status = cp.must("admin_ldap_sync_run", timeout=120)
+        assert status["ok"], status
+        # 显示名跟 AD 走
+        ad_name = _entry(cp, AD_USER)["display_name"]
+        assert cp.must("admin_operator_get", {"user_id": acct.user_id})["display_name"] == ad_name
+        # 用过滤器把他从目录里「拿掉」→ 同步停用并踢下线
+        cp.must("admin_ldap_settings_set", hidden)
+        status = cp.must("admin_ldap_sync_run", timeout=120)
+        assert status["ok"] and acct.username in status["changes"]["suspended"], status
+        assert acct.user_id in status["suspended_by_sync"]
+        assert not node.rpc("whoami").ok, "同步停用前拿到的票应立即失效"
+        assert cp.login_raw(AD_USER, AD_PASSWORD).status != 200
+        # 回到目录 → 同步恢复
+        cp.must("admin_ldap_settings_set", LDAP)
+        status = cp.must("admin_ldap_sync_run", timeout=120)
+        assert acct.username in status["changes"]["resumed"], status
+        cp.login(AD_USER, AD_PASSWORD)
+    finally:
+        cp.must("admin_ldap_settings_set", LDAP)
+        _bind(cp, acct.user_id, None)
+        cp.must("admin_operator_set_active", {"user_id": acct.user_id, "active": True})
+
+
+@pytest.mark.case("A-12")
+def test_badge_counts_unmatched_accounts(cp: Cp, ldap_on, tmp_account) -> None:
+    cp.must("admin_ldap_directory", timeout=120)
+    before = cp.must("admin_ldap_sync_status")["pending"]
+    acct = tmp_account()  # acc_ 开头，域里不会有同名 → 对不上
+    cp.must("admin_ldap_directory", timeout=120)
+    assert cp.must("admin_ldap_sync_status")["pending"] == before + 1
+    _bind(cp, acct.user_id, AD_USER)
+    try:
+        cp.must("admin_ldap_directory", timeout=120)
+        assert cp.must("admin_ldap_sync_status")["pending"] == before
+    finally:
+        _bind(cp, acct.user_id, None)

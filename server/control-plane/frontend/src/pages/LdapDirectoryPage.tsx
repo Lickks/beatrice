@@ -3,9 +3,19 @@
 // 未开号的可以勾选后批量开号。下面另列本地有、域里对不上的账号，手动指定它对应哪个域账号。
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { bindLdapUsers, getLdapDirectory, listNodes, type ControlPlaneNode, type LdapDirectoryEntry, type LdapUserBrief } from "../api";
+import {
+  bindLdapUsers,
+  getLdapDirectory,
+  getLdapSyncStatus,
+  listNodes,
+  runLdapSync,
+  type ControlPlaneNode,
+  type LdapDirectoryEntry,
+  type LdapSyncStatus,
+  type LdapUserBrief,
+} from "../api";
 import { useAuth } from "../auth";
-import { EmptyState, ErrorBar, PageBody, PageHeader, Section, Segmented, StatusDot, Toolbar, toast } from "../components/ui";
+import { EmptyState, ErrorBar, PageBody, PageHeader, RelTime, Section, Segmented, StatusDot, Toolbar, toast } from "../components/ui";
 import { IconRefresh, IconSearch } from "../icons";
 import { message, operatorPath } from "./operatorShared";
 import "../styles/accounts.css";
@@ -13,6 +23,9 @@ import BatchProvisionModal from "./operators/BatchProvisionModal";
 import CreateOperatorModal from "./operators/CreateOperatorModal";
 
 type Filter = "all" | "suggested" | "unprovisioned" | "bound";
+
+/** 部门：AD 填了 department 用它，没填退到 OU 路径 */
+const deptOf = (e: LdapDirectoryEntry) => e.department || e.ou || "";
 
 const userLabel = (u: LdapUserBrief) => (u.display_name && u.display_name !== u.username ? `${u.username}（${u.display_name}）` : u.username);
 
@@ -27,6 +40,9 @@ export default function LdapDirectoryPage() {
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
+  const [dept, setDept] = useState("");
+  const [sync, setSync] = useState<LdapSyncStatus | null>(null);
+  const [syncing, setSyncing] = useState(false);
   const [opening, setOpening] = useState<LdapDirectoryEntry | null>(null);
   const [manual, setManual] = useState<Record<string, string>>({});
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -37,6 +53,7 @@ export default function LdapDirectoryPage() {
     setBusy(true);
     try {
       const [dir, nodeRows] = await Promise.all([getLdapDirectory(token), listNodes(token)]);
+      getLdapSyncStatus(token).then(setSync, () => undefined);
       setEntries(dir.entries);
       setUnmatched(dir.unmatched_users);
       setNodes(nodeRows);
@@ -67,12 +84,35 @@ export default function LdapDirectoryPage() {
     }
   };
 
+  const syncNow = async () => {
+    if (!token) return;
+    setSyncing(true);
+    try {
+      const result = await runLdapSync(token);
+      setSync(result);
+      const c = result.changes;
+      if (!result.ok) toast(result.error || "同步失败", { ms: 8000 });
+      else toast(c && (c.suspended.length || c.resumed.length || c.renamed.length)
+        ? `同步完成：停用 ${c.suspended.length}、恢复 ${c.resumed.length}、改名 ${c.renamed.length}`
+        : "同步完成，没有变化");
+      await load();
+    } catch (e) {
+      toast(message(e), { ms: 8000 });
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   const suggested = entries.filter((e) => e.suggested_user);
+  const depts = useMemo(() => [...new Set(entries.map(deptOf).filter(Boolean))].sort((a, b) => a.localeCompare(b, "zh")), [entries]);
   const count = (f: Filter) => entries.filter((e) => matches(e, f)).length;
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return entries.filter((e) => matches(e, filter) && (!q || `${e.ldap_username} ${e.display_name} ${e.mail} ${e.user?.username || ""}`.toLowerCase().includes(q)));
-  }, [entries, filter, query]);
+    return entries.filter((e) =>
+      matches(e, filter)
+      && (!dept || deptOf(e) === dept)
+      && (!q || `${e.ldap_username} ${e.display_name} ${e.mail} ${deptOf(e)} ${e.user?.username || ""}`.toLowerCase().includes(q)));
+  }, [entries, filter, query, dept]);
   const freeNames = useMemo(() => entries.filter((e) => !e.user).map((e) => e.ldap_username), [entries]);
   const shownOpenable = shown.filter(canOpen);
   const allShownPicked = shownOpenable.length > 0 && shownOpenable.every((e) => picked.has(e.ldap_username));
@@ -120,6 +160,23 @@ export default function LdapDirectoryPage() {
             {/LDAP is not enabled/.test(error) && <> · 先到 <Link className="link" to="/settings?section=ldap">平台设置 → LDAP 登录</Link> 配好并启用</>}
           </ErrorBar>
         )}
+        {sync?.enabled && (
+          <div className="toolbar">
+            {sync.last_run_at ? (
+              <StatusDot tone={sync.ok ? "ok" : "bad"}>
+                和 AD 同步：<RelTime value={sync.last_run_at} />
+                {sync.ok ? `，每 ${Math.round(sync.interval_sec / 60)} 分钟一次` : ` · ${sync.error || "失败"}`}
+                {sync.suspended_by_sync.length > 0 && `，${sync.suspended_by_sync.length} 人因 AD 停用被停用`}
+              </StatusDot>
+            ) : (
+              <StatusDot tone="off">还没和 AD 同步过，每 {Math.round(sync.interval_sec / 60)} 分钟一次</StatusDot>
+            )}
+            <span className="toolbar-sp" />
+            <button type="button" className="secondary sm" disabled={syncing} onClick={() => void syncNow()} title="AD 里停用 / 删掉的人停用并踢下线，改名的跟着改">
+              {syncing ? "同步中…" : "立即同步"}
+            </button>
+          </div>
+        )}
         {!loaded ? (
           <EmptyState loading />
         ) : !error && (
@@ -128,8 +185,14 @@ export default function LdapDirectoryPage() {
               <Toolbar end={<span className="toolbar-count">{shown.length === entries.length ? `共 ${entries.length} 个` : `筛出 ${shown.length} / ${entries.length}`}</span>}>
                 <label className="input">
                   <IconSearch />
-                  <input aria-label="搜索域账号" placeholder="搜索域账号 / 姓名 / 邮箱 / Beatrice 账号" value={query} onChange={(e) => setQuery(e.target.value)} />
+                  <input aria-label="搜索域账号" placeholder="搜索域账号 / 姓名 / 邮箱 / 部门 / Beatrice 账号" value={query} onChange={(e) => setQuery(e.target.value)} />
                 </label>
+                {depts.length > 0 && (
+                  <select aria-label="部门" className={`acc-fsel${dept ? " on" : ""}`} value={dept} onChange={(e) => setDept(e.target.value)}>
+                    <option value="">全部部门</option>
+                    {depts.map((d) => <option key={d} value={d}>{d}</option>)}
+                  </select>
+                )}
                 <Segmented<Filter>
                   value={filter}
                   onChange={setFilter}
@@ -153,6 +216,7 @@ export default function LdapDirectoryPage() {
                         </th>
                         <th>域账号</th>
                         <th>姓名</th>
+                        <th>部门</th>
                         <th>邮箱</th>
                         <th>Beatrice 账号</th>
                         <th className="r">操作</th>
@@ -171,6 +235,7 @@ export default function LdapDirectoryPage() {
                             {e.disabled && <> <StatusDot tone="off">域里已停用</StatusDot></>}
                           </td>
                           <td>{e.display_name}</td>
+                          <td className="muted" title={e.ou || undefined}>{deptOf(e) || "-"}</td>
                           <td className="muted">{e.mail || "-"}</td>
                           <td>
                             {e.user ? (

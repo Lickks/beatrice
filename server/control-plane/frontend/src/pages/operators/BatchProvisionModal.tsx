@@ -1,11 +1,32 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useMemo, useState } from "react";
 import { provisionLdapUsers, type ControlPlaneNode, type LdapDirectoryEntry, type LdapProvisionResult } from "../../api";
 import Modal from "../../components/Modal";
-import NodeSelect from "../../components/NodeSelect";
+import NodeSelect, { nodeStatus } from "../../components/NodeSelect";
+import { Segmented } from "../../components/ui";
 import { message } from "../operatorShared";
 import { suggestUsername } from "./CreateOperatorModal";
 
-/** 给勾选的一批域账号开号：同一个节点，账号名默认取域账号名、可逐个改。开完逐条列结果，失败的留在表里可以改了再开。 */
+type Mode = "auto" | "same";
+
+/** 能分人的节点：没停用的。离线节点也能选，但自动分配只用在线的。 */
+const usable = (nodes: ControlPlaneNode[]) => nodes.filter((n) => n.status !== "disabled" && n.enabled !== false);
+
+/** 自动分配：每次把下一个人放到「现有人数 + 已分到人数」最少的在线节点。 */
+export function spreadOverNodes(names: string[], nodes: ControlPlaneNode[]): Record<string, string> {
+  const online = usable(nodes).filter((n) => n.status === "online");
+  const load = new Map(online.map((n) => [n.id, n.users_count || 0]));
+  const out: Record<string, string> = {};
+  for (const name of names) {
+    const best = [...online].sort((a, b) => (load.get(a.id)! - load.get(b.id)!) || a.name.localeCompare(b.name))[0];
+    if (!best) break;
+    out[name] = best.id;
+    load.set(best.id, load.get(best.id)! + 1);
+  }
+  return out;
+}
+
+/** 给勾选的一批域账号开号：先预览每人分到哪个节点，不满意逐个改；账号名默认取域账号名、可改。
+ *  开完逐条列结果，失败的留在表里可以改了再开。 */
 export default function BatchProvisionModal({
   token,
   nodes,
@@ -22,11 +43,39 @@ export default function BatchProvisionModal({
 }) {
   const [pending, setPending] = useState(entries);
   const [names, setNames] = useState<Record<string, string>>(() => Object.fromEntries(entries.map((e) => [e.ldap_username, suggestUsername(e.ldap_username)])));
-  const [nodeId, setNodeId] = useState("");
+  const [mode, setMode] = useState<Mode>("auto");
+  const [sameNode, setSameNode] = useState("");
+  const [placed, setPlaced] = useState<Record<string, string>>(() => spreadOverNodes(entries.map((e) => e.ldap_username), nodes));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [failed, setFailed] = useState<Record<string, string>>({});
   const [created, setCreated] = useState<LdapProvisionResult[]>([]);
+
+  const choices = usable(nodes);
+  const nodeName = (id: string) => nodes.find((n) => n.id === id)?.name || id;
+
+  const switchMode = (next: Mode) => {
+    setMode(next);
+    if (next === "auto") setPlaced(spreadOverNodes(pending.map((e) => e.ldap_username), nodes));
+    else setPlaced(Object.fromEntries(pending.map((e) => [e.ldap_username, sameNode])));
+  };
+  const pickSame = (id: string) => {
+    setSameNode(id);
+    setPlaced(Object.fromEntries(pending.map((e) => [e.ldap_username, id])));
+  };
+
+  // 预览：每个节点现有多少人、这批分到多少
+  const summary = useMemo(() => {
+    const added = new Map<string, number>();
+    for (const e of pending) {
+      const id = placed[e.ldap_username];
+      if (id) added.set(id, (added.get(id) || 0) + 1);
+    }
+    return [...added.entries()].map(([id, n]) => {
+      const node = nodes.find((x) => x.id === id);
+      return { id, name: nodeName(id), before: node?.users_count || 0, added: n, warn: node ? nodeStatus(node).warning : "" };
+    });
+  }, [pending, placed, nodes]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const close = () => (created.length ? onDone() : onClose());
 
@@ -37,8 +86,12 @@ export default function BatchProvisionModal({
     try {
       const { results } = await provisionLdapUsers(
         token,
-        nodeId,
-        pending.map((e) => ({ ldap_username: e.ldap_username, username: (names[e.ldap_username] || "").trim(), display_name: e.display_name })),
+        pending.map((e) => ({
+          ldap_username: e.ldap_username,
+          username: (names[e.ldap_username] || "").trim(),
+          node_id: placed[e.ldap_username],
+          display_name: e.display_name,
+        })),
       );
       const ok = results.filter((r) => r.ok);
       setCreated((prev) => [...prev, ...ok]);
@@ -52,6 +105,8 @@ export default function BatchProvisionModal({
   };
 
   const done = pending.length === 0;
+  const unplaced = pending.filter((e) => !placed[e.ldap_username]).length;
+  const ready = !busy && unplaced === 0 && pending.every((e) => (names[e.ldap_username] || "").trim());
 
   return (
     <Modal
@@ -64,7 +119,7 @@ export default function BatchProvisionModal({
         ) : (
           <>
             <button type="button" className="secondary" onClick={close} disabled={busy}>{created.length ? "关闭" : "取消"}</button>
-            <button type="submit" form="batch-provision-form" disabled={busy || !nodeId || pending.some((e) => !(names[e.ldap_username] || "").trim())}>
+            <button type="submit" form="batch-provision-form" disabled={!ready}>
               {busy ? "开号中…" : `开号 ${pending.length} 人`}
             </button>
           </>
@@ -75,10 +130,25 @@ export default function BatchProvisionModal({
         {created.length > 0 && <p className="muted">已开号 {created.length} 人，他们用域账号密码登录。{!done && "下面没开成的改一下再开。"}</p>}
         {!done && (
           <>
-            <p className="muted">这批人放到同一个节点，用域账号密码登录，不生成本地密码。账号名默认取域账号名，可以改。</p>
+            <p className="muted">开号后用域账号密码登录，不生成本地密码。账号名默认取域账号名，可以改。</p>
             <div className="form-section">
               <div className="form-section-title">节点分配</div>
-              <NodeSelect nodes={nodes} value={nodeId} onChange={setNodeId} required />
+              <Segmented<Mode>
+                value={mode}
+                onChange={switchMode}
+                options={[{ value: "auto", label: "自动分到人少的节点" }, { value: "same", label: "都放到同一个节点" }]}
+              />
+              {mode === "same" && <NodeSelect nodes={nodes} value={sameNode} onChange={pickSame} required />}
+              {mode === "auto" && unplaced > 0 && <p className="err">没有在线节点可以自动分配，改成「都放到同一个节点」手动选。</p>}
+              {summary.length > 0 && (
+                <ul className="muted">
+                  {summary.map((s) => (
+                    <li key={s.id}>
+                      {s.name}：{s.before} 人 → {s.before + s.added} 人（这批 {s.added} 人）{s.warn && <span className="err"> {s.warn}</span>}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
             <div className="ltable">
               <table>
@@ -87,6 +157,7 @@ export default function BatchProvisionModal({
                     <th>域账号</th>
                     <th>姓名</th>
                     <th>Beatrice 账号名</th>
+                    <th>节点</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -102,6 +173,20 @@ export default function BatchProvisionModal({
                           onChange={(ev) => setNames((m) => ({ ...m, [e.ldap_username]: ev.target.value }))}
                         />
                         {failed[e.ldap_username] && <p className="err">{failed[e.ldap_username]}</p>}
+                      </td>
+                      <td>
+                        <select
+                          aria-label={`${e.ldap_username} 分到的节点`}
+                          value={placed[e.ldap_username] || ""}
+                          onChange={(ev) => setPlaced((m) => ({ ...m, [e.ldap_username]: ev.target.value }))}
+                        >
+                          <option value="" disabled>选节点</option>
+                          {choices.map((n) => (
+                            <option key={n.id} value={n.id}>
+                              {n.name}{n.status !== "online" ? `（${nodeStatus(n).label}）` : ""}
+                            </option>
+                          ))}
+                        </select>
                       </td>
                     </tr>
                   ))}
