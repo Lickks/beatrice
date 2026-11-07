@@ -36,14 +36,16 @@ raise SystemExit(pytest.main(['-q','-p','no:cacheprovider','tests/test_team_chat
 '@ | python -
 ```
 
-## 尚未完成的门禁
+## Linux 补测与验收边界
 
-- 整个 repos/resilience 套件在本机实跑暴露7项 POSIX-only 环境失败，另有1项root skip；没有通过删断言/加skip制造绿。其余 delivery failures由新增 RawEventSink._loop 后原fixture只禁用父类loop导致，已同步fixture禁用两个定时调度，原生产close/flush/retry断言不变，完整delivery套件复绿。
-- 待 Linux 对本次相关 repos/resilience/fork_workspace/turn_changes 验证真实目录 fd、symlink、root/operator 读写、POSIX snapshots。当前无 WSL 发行版、本机无 docker 命令、无开发机SSH入口；不拿未知测试机当开发机，不动lab。
-- 全仓 acceptance/check_cases.py 已有失败：D-2122 两行重复、D-1985/D-1986 无脚本；已核对 origin/Beatrice 同样存在。这批新增 W-1130/D-2240/W-1131/W-1132/W-1133 无撞号且均实现/明确无E2E理由。没有放宽门禁。
+- 初次 Windows 全文件运行中的7项 POSIX-only 环境失败和1项root skip，已在真实 Linux 补测，不删断言、不加skip造绿。delivery fixture同步禁用新旧两个定时调度，保留生产close/flush/retry断言；完整delivery复绿。
+- 用户要求继续修复并尽可能推送合并后，使用现有 SSH 别名“测试服务器”（10.0.9.227）和已有 `beatrice-execution-node:lab` 镜像，在**无网络、无端口、无业务卷**的 `docker run --rm --network none --memory=3g --cpus=2` 一次性容器中运行提交源码快照。只读挂载任务专属临时输入，离线安装pytest/httpx2/ldap3；未操作该机lab检出或服务。
+- Linux相关10文件：**297 passed、44 subtests passed、2 skipped，128.38s**。文件为 native_node、run_delivery_cleanup、message_sink、runner_resilience、repos、savepoints、chat_native、turn_change_commands、turn_changes、fork_workspace。两项skip仅为显式非POSIX拒绝分支，Linux无法触发；root/operator读写、真实fd/symlink、快照/fork均跑到。镜像ID `sha256:5e21ccd1a19ff684ba4d57472bc029fbdd91b7d51ca1841e6d10c82cacf5d3ec`，Python3.11.16/SQLAlchemy2.1.6，CP仍使用独立SQLite单测库，无真实模型/SSH靶机。
+- 首轮Linux暴露已有reaper测试在Popen后立即读/proc的fork/exec竞态。测试改为子进程ready握手（select超时5s），仍严格检查只收本次运行、不伤其它进程；复测全绿。没有修改reaper产品代码。
+- 全仓清单原有D-2122撞号、D-1985/D-1986缺脚本已按真实行为补齐：保留更早Solo D-2122，Team重名任务用例改D-2126；新增真实生图与builtin设置验收脚本，不以Read图替代生图。当前清单检查与脚本语法检查通过。真实桌面验收仍待验收轮，未冒充已实跑。
 - 新增真实 ZIP 项目复用 E2E W-1131 已入库但未跑真环境；其余正常行为沿用 D-1953/1954/1955/1963/1964、原生对话公共入口，内部计数由相关单测负责。
 
-门禁未齐前不合主分支、不push；如需收尾仅允许本地 WIP 保全提交。线上/lab均未应用本批修复。
+线上/lab均未应用本批修复；push不会自动部署节点。发版/验收轮需CP与执行节点同版本，桌面也需更新后才能体验媒体读取改进。
 
 ## 后两项实验
 

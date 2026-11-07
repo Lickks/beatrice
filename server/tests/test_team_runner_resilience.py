@@ -200,19 +200,31 @@ def test_reaper_kills_only_processes_of_this_run() -> None:
 
     from awb_node.team import reaper
 
+    import sys
+
     base = {k: v for k, v in os.environ.items() if k != reaper.RUN_ENV}
-    mine = subprocess.Popen(["sleep", "60"], env={**base, reaper.RUN_ENV: "trn_me"}, start_new_session=True)
-    other = subprocess.Popen(["sleep", "60"], env={**base, reaper.RUN_ENV: "trn_other"})
-    plain = subprocess.Popen(["sleep", "60"], env=base)
+    # Popen may return before exec has installed the child's environment in /proc.
+    # Wait for a child-owned ready signal instead of racing fork/exec or sleeping.
+    child = [sys.executable, "-c", "import time; print('ready', flush=True); time.sleep(60)"]
+    mine = subprocess.Popen(child, env={**base, reaper.RUN_ENV: "trn_me"}, start_new_session=True,
+                            stdout=subprocess.PIPE, text=True)
+    other = subprocess.Popen(child, env={**base, reaper.RUN_ENV: "trn_other"}, stdout=subprocess.PIPE, text=True)
+    plain = subprocess.Popen(child, env=base, stdout=subprocess.PIPE, text=True)
     try:
+        import select
+        for process in (mine, other, plain):
+            assert select.select([process.stdout], [], [], 5)[0], "child readiness timed out"
+            assert process.stdout.readline().strip() == "ready"
         assert reaper.run_processes(os.getuid(), "trn_me") == [mine.pid]
         assert reaper.reap(os.getuid(), "trn_me", grace=2) == 1
         assert mine.wait(5) is not None
         assert other.poll() is None and plain.poll() is None
     finally:
         for p in (mine, other, plain):
-            p.kill()
-            p.wait()
+            if p.poll() is None:
+                p.kill()
+            p.wait(timeout=5)
+            p.stdout.close()
 
 
 def test_turn_env_carries_run_marker(monkeypatch: pytest.MonkeyPatch) -> None:
