@@ -47,6 +47,7 @@
 | 跟进 Multica 新功能 | [`Multica上游跟进手册`](docs/guides/Multica上游跟进手册.md)。只读 Multica 提交找功能点，不引入它的代码；出清单后先交用户逐档拍板 |
 | 团队页面里显示人 / 数字员工 / 小队，新加缓存，接口里带别的对象的名字 / 头像 | [`ADR-0030`](docs/adr/0030-团队里的显示快照按id取与display-changed.md)：按 id 从团队字典取，不自建缓存 |
 | 数字员工、团队任务协作 | [`CONTEXT.md`](CONTEXT.md)。行为以 Multica 为准，偏离要记 ADR。讨论或回答设计问题前先读 Multica 中文文档（<https://multica.ai/docs/zh>，本地 `.multica-upstream/apps/docs/content/docs/*.zh.mdx`），文档没写清再起 Explore 子 agent 去 `.multica-upstream/` 源码查证，要文件路径 + 行号 + 关键代码；能照抄就照抄，拿不准要不要做的功能 Multica 有就做，只拿和 Multica 不一样的地方问用户 |
+| 目标（Team 目标、Solo 会话目标）怎么判达成、何时停 | [`目标达成判定-三家对照`](docs/guides/目标达成判定-三家对照.md)：Cindy、Claude Code、Codex 各自的做法和原文出处 |
 
 ## 硬约束
 
