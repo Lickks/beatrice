@@ -2,6 +2,7 @@
 // D-441 过了截止日期的目标被平台暂停，目标列表这一行有暂停标签；D-442 任务详情挂到目标 / 清除；
 // D-443 项目详情列出本项目任务挂着的目标；D-444 起草判据的目标由提出人确认判据；
 // D-453 收件箱里的目标暂停通知（目标标题、类型文案、右边嵌目标详情、在目标页打开再回来）。
+// D-2250 评论里的目标链接显示成目标卡片，悬停看状态和负责人，点了进目标详情。
 // 团队空间、数字员工、目标、任务经控制面对外接口准备，收尾先停运行，再删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, pickOption, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -307,4 +308,26 @@ test(acc.case('D-1812', '目标详情页发留言：动态已经很长、页面�
     const inView = (loc) => loc.evaluate((el) => el.getBoundingClientRect().bottom <= window.innerHeight && el.getBoundingClientRect().bottom > 0);
     return (await inView(mine)) && (await inView(box));
   }, '发完留言后，新留言或留言框掉到了视口外');
+});
+
+test(acc.case('D-2250', '评论里的目标链接显示成目标卡片（状态图标 + 标题），悬停看状态和负责人，点了进目标详情'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+  const goal = await newGoal(me.token, space.id, emp);
+  await quiet(me.token, space.id);
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token: me.token, body: { title: accName('goalref') } });
+  const comment = await api('POST', `/team/v1/issues/${issue.id}/comments`, {
+    token: me.token, body: { content: `acc 关联 [${goal.title}](mention://goal/${goal.id})` },
+  });
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  const chip = page.locator(`[data-comment-content="${comment.id}"] [data-mention="goal"]`);
+  await chip.waitFor();
+  await until(async () => (await chip.innerText()).includes(goal.title), '目标卡片里没有目标标题');
+  await chip.hover();
+  const card = page.locator('[data-hover-card="goal"]');
+  await card.waitFor();
+  const text = await card.innerText();
+  assert.ok(text.includes(goal.title) && text.includes(emp.name), `悬停卡片应写目标标题和负责人，实际：${text}`);
+  await press(chip);
+  await until(async () => (await hash()).includes(`/team/${space.id}/goals/${goal.id}`), '点目标卡片没进目标详情');
 });

@@ -173,7 +173,7 @@ def test_repo_checkout_clones_into_working_directory(tmp_path: Path) -> None:
 
 
 def test_solo_session_teaches_reference_links(tmp_path: Path) -> None:
-    """W-1134：Solo 会话的 call_tool 描述教模型把任务 / 项目写成引用链接；数字员工运行的描述里没有。"""
+    """W-1134：Solo 会话的 call_tool 描述教模型把任务 / 项目 / 目标写成引用链接；数字员工运行的描述里没有。"""
     def call_tool_desc(*flags: str) -> str:
         proc = subprocess.run([sys.executable, str(SCRIPT), *flags],
                               input=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n",
@@ -182,5 +182,5 @@ def test_solo_session_teaches_reference_links(tmp_path: Path) -> None:
         return next(t["description"] for t in tools if t["name"] == "call_tool")
 
     solo = call_tool_desc("--session", "s1")
-    assert "mention://issue/<issue id>" in solo and "mention://project/<project id>" in solo
+    assert all(f"mention://{k}/<{k} id>" in solo for k in ("issue", "project", "goal"))
     assert "mention://" not in call_tool_desc()

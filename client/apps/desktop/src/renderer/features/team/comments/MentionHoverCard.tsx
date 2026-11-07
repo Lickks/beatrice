@@ -3,6 +3,7 @@
  *
  * - 任务：编号 · 状态、优先级、完整标题、描述前两行、负责人、项目、截止日期（Multica 还有父任务、子任务进度、PR、创建者，这里不取）
  * - 项目：图标 + 名称、状态、描述前三行、负责人
+ * - 目标：状态、标题、描述前两行、负责人、截止日期（判据、额度在目标详情里看）
  * - 数字员工：和员工头像同一张资料卡（employees/EmployeeProfileCard）；成员：和成员头像同一张资料卡（members/MemberBits MemberProfileCard）
  * - 外链（TeamMarkdown 里的 http(s) 链接）：地址 + 复制 / 打开
  *
@@ -29,7 +30,8 @@ import { MemberProfileCard } from '../members/MemberBits';
 import { ProjectIcon } from '../projects/pickers';
 import { teamQueryClient } from '../query/client';
 import { issueDetailOptions } from '../query/issueDetail';
-import { projectDetailOptions } from '../query/pageQueries';
+import { goalDetailOptions, projectDetailOptions } from '../query/pageQueries';
+import { GoalStatusIcon } from '../goals/GoalBits';
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -166,6 +168,34 @@ function ProjectCard({ id, label }: { id: string; label: string }) {
   );
 }
 
+function GoalCard({ id, label }: { id: string; label: string }) {
+  const { t } = useTranslation('teamGoals');
+  const catalog = useIssueCatalog();
+  const q = useQuery(goalDetailOptions(catalog.spaceId, id), teamQueryClient);
+  if (q.isPending) return <Loading />;
+  const goal = q.data?.id ? q.data : null;
+  if (!goal) return <Missing label={label} />;
+  const owner = catalog.actorName(goal.owner_type, goal.owner_id);
+  const preview = plain(goal.description || '');
+  return (
+    <div className="flex flex-col gap-2" data-hover-card="goal">
+      <span className="flex min-w-0 items-center gap-1.5 text-[var(--text-secondary)]">
+        <GoalStatusIcon status={goal.status} />
+        <span className="truncate">{t(`status.${goal.status}`)}</span>
+      </span>
+      <p className="break-words text-sm font-medium text-[var(--text-primary)]">{goal.title}</p>
+      {preview && <p className="line-clamp-2 text-[var(--text-secondary)]">{preview}</p>}
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-1.5 border-t border-[var(--border-default)] pt-2">
+        <Row label={t('field.owner')}>
+          <ActorAvatar name={owner} type={goal.owner_type} id={goal.owner_id} />
+          <span className="truncate">{owner}</span>
+        </Row>
+        {goal.due_date && <Row label={t('field.dueDate')}>{goal.due_date}</Row>}
+      </dl>
+    </div>
+  );
+}
+
 /** 有悬停卡片的提及种类；其余（小队、自动化、@all）只是 chip */
 export function mentionCard(kind: string, id: string, label: string): ReactNode | null {
   switch (kind) {
@@ -173,6 +203,8 @@ export function mentionCard(kind: string, id: string, label: string): ReactNode 
       return <IssueCard id={id} label={label} />;
     case 'project':
       return <ProjectCard id={id} label={label} />;
+    case 'goal':
+      return <GoalCard id={id} label={label} />;
     case 'employee':
       return <EmployeeProfileCard employeeId={id} />;
     case 'member':

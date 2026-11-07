@@ -53,6 +53,10 @@ beforeEach(() => {
     if (path === '/team/v1/issues/u1') return { id: 'u1', space_id: 's1', identifier: 'ABC-12', title: '修按钮', status: 'todo' };
     if (path === '/team/v1/projects/p1') return { id: 'p1', space_id: 's1', title: '官网改版', icon: '' };
     if (path === '/team/v1/spaces/s1/projects') return [{ id: 'p1', title: '官网改版', icon: '' }];
+    if (path === '/team/v1/goals/g1') {
+      return { id: 'g1', space_id: 's1', title: '11 月底上线', description: '官网改版按期上线', status: 'running', owner_type: 'employee', owner_id: 'e1', due_date: '2026-11-30' };
+    }
+    if (path.startsWith('/team/v1/spaces/s1/employees')) return [{ id: 'e1', name: '小研', avatar: '' }];
     if (path.startsWith('/team/v1/issues/') || path.startsWith('/team/v1/projects/')) throw new Error('404');
     return [];
   });
@@ -82,5 +86,20 @@ describe('Solo answers: team references', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(container.querySelector('[data-mention]')).toBeNull();
     expect(lookups()).toEqual([]);
+  });
+});
+
+describe('Solo answers: goal references', () => {
+  it('renders a goal link as status icon + title, hover shows status, owner and due date, click opens the goal', async () => {
+    const { container, getByTestId, findByText } = view('关联 [目标](mention://goal/g1)');
+    await waitFor(() => expect(container.querySelector('[data-mention="goal"]')?.textContent).toBe('11 月底上线'));
+    const chip = container.querySelector('[data-mention="goal"]')!;
+    fireEvent.mouseEnter(chip.parentElement!);
+    const card = (await findByText('status.running', {}, { timeout: 2000 })).closest('[data-hover-card="goal"]')!;
+    expect(card.textContent).toContain('11 月底上线');
+    expect(card.textContent).toContain('小研');
+    expect(card.textContent).toContain('2026-11-30');
+    fireEvent.click(chip);
+    expect(getByTestId('at').textContent).toBe('/team/s1/goals/g1');
   });
 });

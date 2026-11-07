@@ -1,5 +1,5 @@
 /**
- * 提及 chip：成员 / 数字员工 / 小队 / 任务 / 项目 / 自动化 / @all。数字员工 → 员工详情，小队 → 小队详情，任务 → 任务详情，
+ * 提及 chip：成员 / 数字员工 / 小队 / 任务 / 项目 / 目标 / 自动化 / @all。数字员工 → 员工详情，小队 → 小队详情，任务 → 任务详情，
  * 项目 → 项目详情，自动化 → 自动化详情；成员和 @all 只显示。已发评论（TeamMarkdown）和评论框里的提及都用它。
  * 照 Multica：人和小队显示写评论那一刻的名字（label）；任务实时取状态、编号和标题，项目实时取图标和名称，取不到时显示 label。
  * 任务、项目、数字员工、成员停一会儿弹悬停卡片（MentionHoverCard）。
@@ -17,7 +17,9 @@ import type { MentionKind } from '../issues/mentions';
 import { teamPath } from '../nav';
 import { ProjectIcon } from '../projects/pickers';
 import { teamQueryClient } from '../query/client';
+import { goalDetailOptions } from '../query/pageQueries';
 import { issueDetailOptions } from '../query/issueDetail';
+import { GoalStatusIcon } from '../goals/GoalBits';
 import { mentionCard } from './MentionHoverCard';
 
 
@@ -26,6 +28,7 @@ const PAGE: Partial<Record<MentionKind, string>> = {
   squad: 'squads',
   issue: 'issues',
   project: 'projects',
+  goal: 'goals',
   autopilot: 'autopilots',
 };
 
@@ -62,9 +65,21 @@ function ProjectChipContent({ id, label }: { id: string; label: string }) {
   );
 }
 
+function GoalChipContent({ id, label }: { id: string; label: string }) {
+  const goal = useQuery(goalDetailOptions(useIssueCatalog().spaceId, id), teamQueryClient).data;
+  if (!goal?.id) return <>{label}</>;
+  return (
+    <span className="inline-flex max-w-[24rem] items-center gap-1 align-bottom">
+      <GoalStatusIcon status={goal.status} />
+      <span className="min-w-0 truncate">{goal.title}</span>
+    </span>
+  );
+}
+
 function chipText({ kind, id, label }: ChipProps): ReactNode {
   if (kind === 'issue') return <IssueChipContent id={id} label={label} />;
   if (kind === 'project') return <ProjectChipContent id={id} label={label} />;
+  if (kind === 'goal') return <GoalChipContent id={id} label={label} />;
   return label;
 }
 

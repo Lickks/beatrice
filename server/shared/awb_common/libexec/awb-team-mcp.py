@@ -50,13 +50,13 @@ CALL_TOOL_DESC = (
     "never from args. Errors return {ok:false, code, error, data}: INVALID_ARGS carries the tool's schema, UNKNOWN_TOOL carries "
     "the available names, REPLY_PARENT_REQUIRED tells you which comment to reply under; fix the arguments and retry."
 )
-# Solo 会话：回复里提到的任务 / 项目写成引用链接，桌面渲染成可点的卡片（数字员工照 Multica 只在任务运行的提示词里学这个写法）
+# Solo 会话：回复里提到的任务 / 项目 / 目标写成引用链接，桌面渲染成可点的卡片（数字员工照 Multica 只在任务运行的提示词里学这个写法）
 SOLO = "--session" in sys.argv[:-1]
 if SOLO:
     CALL_TOOL_DESC += (
-        " When your reply to the user names a team issue or project, write it as a link so it shows as a clickable card: "
-        "[DEMO-5](mention://issue/<issue id>) or [Project name](mention://project/<project id>), using the id from tool "
-        "results. These links notify nobody."
+        " When your reply to the user names a team issue, project or goal, write it as a link so it shows as a clickable "
+        "card: [DEMO-5](mention://issue/<issue id>), [Project name](mention://project/<project id>) or "
+        "[Goal title](mention://goal/<goal id>), using the id from tool results. These links notify nobody."
     )
 
 TOOLS = [
