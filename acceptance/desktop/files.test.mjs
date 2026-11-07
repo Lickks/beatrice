@@ -1,4 +1,5 @@
-// 文件：D-16 文件树（展开、刷新、新建、改名、删除）、D-17 打开文件编辑保存、D-445 拖本机文件到文件夹行上传。
+// 文件：D-16 文件树（展开、刷新、新建、改名、删除）、D-17 打开文件编辑保存、D-445 拖本机文件到文件夹行上传、
+// D-2216 打开超过 2 MB 的文本文件。
 // 每一步都经 Server 接口独立核对，不只看界面。
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -14,6 +15,7 @@ let n;
 let WS;
 const DIR = accName('dir');
 const DROP_DIR = accName('drop');
+const BIG = `${accName('big')}.log`;
 const localDirs = [];
 
 before(async () => {
@@ -29,7 +31,7 @@ after(async () => {
     const list = await n.rpc('fs_list', { workspace: WS, path: DIR });
     for (const e of list.body.result?.entries ?? []) await n.rpc('fs_delete', { workspace: WS, path: `${DIR}/${e.name}` });
     await n.rpc('fs_delete', { workspace: WS, path: DIR });
-    await n.shell(WS, `rm -rf ${DROP_DIR}`);
+    await n.shell(WS, `rm -rf ${DROP_DIR} ${BIG}`);
     for (const d of localDirs) rmSync(d, { recursive: true, force: true });
   } finally {
     await detach();
@@ -180,4 +182,22 @@ test(acc.case('D-445', '拖本机文件到文件夹行上松手：上传进该�
   await overlay.waitFor({ state: 'detached', timeout: 5000 })
     .catch(() => assert.fail('松手后虚线拖入遮罩应消失'));
   assert.ok(!(await target.getAttribute('class')).includes('ring-inset'), '松手后文件夹行的落点高亮应消失');
+});
+
+test(acc.case('D-2216', '打开超过 2 MB 的文本文件：取回后预览出内容，不报读取失败'), async () => {
+  const head = `ACC-BIG-${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
+  // 3 MB 多一点，超过 Server 整读文件的 2 MiB 上限。
+  await n.shell(WS, `{ echo ${head}; yes 'acc filler line 0123456789abcdef' | head -c 3200000; } > ${BIG}`, 60_000);
+  const size = ((await n.must('fs_list', { workspace: WS, path: '' })).entries ?? []).find((e) => e.name === BIG)?.size ?? 0;
+  assert.ok(size > 3_000_000, `准备的文件只有 ${size} 字节，验不到大文件`);
+
+  await openFiles();
+  await refresh();
+  await fileRow(BIG).click();
+  const body = page.locator('pre').filter({ hasText: head }).first();
+  await body.waitFor({ timeout: 60_000 }).catch(async () => {
+    const shown = await page.getByText(/读取文件失败|file too large/).first().textContent().catch(() => null);
+    assert.fail(`预览区没出现文件开头的 ${head}${shown ? `，界面显示：${shown}` : ''}`);
+  });
+  assert.equal(await page.getByText(/读取文件失败|file too large/).count(), 0, '不该再显示读取失败或英文报错');
 });

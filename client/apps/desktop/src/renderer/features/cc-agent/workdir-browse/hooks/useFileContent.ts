@@ -267,7 +267,7 @@ export function useFileContent(
           return;
         }
         if (result.code === 'OVERSIZE' && result.stat) {
-          // 超帧限的大文件:走取回管线;失败回落"文件过大"占位卡。
+          // 超帧限 / 超 AWB 整读上限的大文件:走取回管线;失败回落"文件过大"占位卡。
           await startBigFetch(result.stat.size, result.stat.mtimeMs, {
             kind: 'oversize',
             stat: result.stat,

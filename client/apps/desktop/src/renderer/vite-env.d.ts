@@ -2463,7 +2463,7 @@ interface ElectronAPI {
             truncated: boolean;
           };
         }
-      /** OVERSIZE = 远程文本超传输上限(device-link 帧限预判),stat 供"文件过大"占位卡。 */
+      /** OVERSIZE = 远程文本超传输上限(device-link 帧限预判、AWB 整读 2 MiB 上限),stat 供取回缓存和"文件过大"占位卡。 */
       | { ok: false; code: 'BINARY_FILE' | 'READ_FAILED'; message?: string }
       | {
           ok: false;

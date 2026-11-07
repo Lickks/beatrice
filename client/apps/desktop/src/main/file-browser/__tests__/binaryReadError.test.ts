@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { isBinaryFileReadError } from '../binaryReadError';
+import { isBinaryFileReadError, isFileTooLargeReadError } from '../binaryReadError';
 
 describe('isBinaryFileReadError', () => {
   it('accepts Cindy BINARY_FILE and AWB fs_binary', () => {
@@ -20,5 +20,16 @@ describe('isBinaryFileReadError', () => {
       false,
     );
     expect(isBinaryFileReadError(null)).toBe(false);
+  });
+});
+
+describe('isFileTooLargeReadError', () => {
+  it('accepts AWB fs_too_large only', () => {
+    expect(
+      isFileTooLargeReadError(Object.assign(new Error('file too large (3145728 > 2097152)'), { code: 'fs_too_large' })),
+    ).toBe(true);
+    expect(isFileTooLargeReadError(Object.assign(new Error('binary'), { code: 'fs_binary' }))).toBe(false);
+    expect(isFileTooLargeReadError(new Error('file too large'))).toBe(false);
+    expect(isFileTooLargeReadError(null)).toBe(false);
   });
 });

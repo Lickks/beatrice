@@ -10,3 +10,13 @@ export function isBinaryFileReadError(error: unknown): boolean {
       : '';
   return code === 'BINARY_FILE' || code === 'fs_binary';
 }
+
+/**
+ * AWB Server fs_read 超过整读上限（2 MiB）抛 fs_too_large。IPC 边界把它转成
+ * OVERSIZE + stat，渲染层就走和 SSH / 设备一样的「取回到本机缓存再预览」。
+ */
+export function isFileTooLargeReadError(error: unknown): boolean {
+  return (
+    !!error && typeof error === 'object' && 'code' in error && (error as { code?: unknown }).code === 'fs_too_large'
+  );
+}

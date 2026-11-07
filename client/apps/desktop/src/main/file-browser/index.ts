@@ -163,7 +163,7 @@ import {
   type OversizeEntry,
 } from '../awb/folderZip.js';
 import { readAwbCacheEndpointId } from '../awb/store.js';
-import { isBinaryFileReadError } from './binaryReadError.js';
+import { isBinaryFileReadError, isFileTooLargeReadError } from './binaryReadError.js';
 
 const log = createLogger('file-browser/ipc');
 const activeDownloadIds = new Set<string>();
@@ -969,8 +969,18 @@ export function registerFileBrowserIpc(): void {
         return { ok: true as const, data };
       }
       if (isAwbRemoteHostId(args.remoteHostId)) {
-        const data = await awbReadFile(args.workdir, args.relPath);
-        return { ok: true as const, data };
+        try {
+          const data = await awbReadFile(args.workdir, args.relPath);
+          return { ok: true as const, data };
+        } catch (err) {
+          if (!isFileTooLargeReadError(err)) throw err;
+          const st = await awbStat(args.workdir, args.relPath);
+          return {
+            ok: false as const,
+            code: 'OVERSIZE' as const,
+            stat: { relPath: st.relPath, type: 'file' as const, size: st.size, mtimeMs: st.mtimeMs },
+          };
+        }
       }
       const data = args.remoteHostId
         ? await getRemoteFileBrowser().request(args.remoteHostId, 'readFile', {
