@@ -3,10 +3,13 @@
  * （点开是任务、悬停是卡片），查不到原样；查询结果按「团队空间 + 编号」缓存，不每次渲染都请求。
  * 跳过：代码围栏、行内代码、公式、已有链接 / 图片 / HTML 标签、网址 / 邮箱、`ABC-12.ts` 这类文件名、`FOO-1/bar` 这类路径。
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useMemo, useSyncExternalStore } from 'react';
 import { useParams } from 'react-router-dom';
 
 import { teamApi } from '../api';
+import { teamQueryClient } from '../query/client';
+import { spaceListOptions } from '../query/queries';
 import { useIssueCatalog } from './catalog';
 import type { TeamIssue } from './types';
 
@@ -60,6 +63,11 @@ const MISS_TTL_MS = 30_000;
 const MAX_LOOKUPS = 30;
 const cache = new Map<string, { at: number; id: string | null } | Promise<void>>();
 const listeners = new Set<() => void>();
+let revision = 0;
+const subscribe = (fn: () => void) => {
+  listeners.add(fn);
+  return () => void listeners.delete(fn);
+};
 
 /** 测试用 */
 export function resetIssueRefCacheForTest() {
@@ -81,33 +89,58 @@ function fetchMissing(spaceId: string, identifier: string) {
     .catch(() => null)
     .then((id) => {
       cache.set(key, { at: Date.now(), id });
+      revision++;
       listeners.forEach((fn) => fn());
     });
   cache.set(key, pending);
 }
 
-/** 正文里的裸任务编号换成任务提及；查询回来前原样显示，回来后自动换 */
-export function useIssueIdentifierLinks(content: string): string {
-  const routeSpace = useParams<{ spaceId: string }>().spaceId ?? '';
-  const spaceId = useIssueCatalog().spaceId || routeSpace;
-  const [, bump] = useState(0);
-  const candidates = useMemo(
-    () => [...new Set(findIssueIdentifiers(content).map((c) => c.identifier))].slice(0, MAX_LOOKUPS),
-    [content],
-  );
-  useEffect(() => {
-    const fn = () => bump((n) => n + 1);
-    listeners.add(fn);
-    return () => void listeners.delete(fn);
-  }, []);
-  useEffect(() => {
-    if (spaceId) for (const identifier of candidates) fetchMissing(spaceId, identifier);
-  }, [spaceId, candidates]);
-  if (!spaceId || !candidates.length) return content;
+/** 编号查询有结果时变：渲染里调了 {@link linkKnownIssueIdentifiers} 的组件靠它重渲染 */
+export function useIssueRefRevision(): number {
+  return useSyncExternalStore(subscribe, () => revision);
+}
+
+/**
+ * 查过的编号换成任务提及，没查过的发起查询（回来后 {@link useIssueRefRevision} 变）。
+ * `spaceOf` 给出编号去哪个空间查，给不出就原样。可以在渲染里调：查询按「空间 + 编号」去重。
+ */
+export function linkKnownIssueIdentifiers(content: string, spaceOf: (identifier: string) => string | undefined): string {
   const hits = new Map<string, string>();
+  const candidates = [...new Set(findIssueIdentifiers(content).map((c) => c.identifier))].slice(0, MAX_LOOKUPS);
   for (const identifier of candidates) {
+    const spaceId = spaceOf(identifier);
+    if (!spaceId) continue;
+    fetchMissing(spaceId, identifier);
     const id = peek(spaceId, identifier);
     if (id) hits.set(identifier, id);
   }
-  return linkIssueIdentifiers(content, hits);
+  return hits.size ? linkIssueIdentifiers(content, hits) : content;
+}
+
+/** 正文里的裸任务编号换成当前空间的任务提及；查询回来前原样显示，回来后自动换 */
+export function useIssueIdentifierLinks(content: string): string {
+  const routeSpace = useParams<{ spaceId: string }>().spaceId ?? '';
+  const spaceId = useIssueCatalog().spaceId || routeSpace;
+  useIssueRefRevision();
+  return spaceId ? linkKnownIssueIdentifiers(content, () => spaceId) : content;
+}
+
+/** 前缀 → 空间；两个空间用同一个前缀时这个前缀不算（分不清是哪个空间的任务） */
+export function spacesByUniquePrefix(spaces: readonly { id: string; issue_prefix: string }[]): Map<string, string> {
+  const seen = new Map<string, string | null>();
+  for (const s of spaces) if (s.issue_prefix) seen.set(s.issue_prefix, seen.has(s.issue_prefix) ? null : s.id);
+  return new Map([...seen].filter((e): e is [string, string] => e[1] !== null));
+}
+
+/**
+ * Solo 回复里的裸任务编号：Solo 没有「当前空间」，按编号前缀找我加入的空间，只有一个空间用这个前缀时才去查。
+ * 正文里没有像编号的东西时不取空间列表。
+ */
+export function useSoloIssueIdentifierLinks(content: string, enabled: boolean): string {
+  const active = enabled && /[A-Z][A-Z0-9]*-\d/.test(content);
+  const spaces = useQuery({ ...spaceListOptions(), enabled: active }, teamQueryClient).data;
+  const byPrefix = useMemo(() => spacesByUniquePrefix(spaces ?? []), [spaces]);
+  useIssueRefRevision();
+  if (!active || !byPrefix.size) return content;
+  return linkKnownIssueIdentifiers(content, (identifier) => byPrefix.get(identifier.slice(0, identifier.lastIndexOf('-'))));
 }

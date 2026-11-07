@@ -1,6 +1,7 @@
 // Team · Solo 会话以用户本人身份操作团队空间（桌面）。
 // D-1800 设置 → 工具 → 内置工具里的「团队空间」开关能切换并持久（服务端 /team/v1/me 的 solo_team_tools）。
 // D-1801 Solo 会话里让 AI 建任务，Team 里出现这条任务、创建人是登录账号本人 [双][A/S]。
+// D-2248 Solo 回复里提到刚建的任务 → 显示成任务卡片，点了进 Team 的任务详情 [双][A/S]；D-2249 不用工具时裸写的编号按前缀变卡片。
 // 团队空间、任务经控制面对外接口准备，收尾经接口删空间、删会话。
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -111,3 +112,61 @@ for (const engine of ['Claude', 'Codex']) {
     await runCase(engine, await ensureFixtureSshProject(page), { worktree: null });
   });
 }
+
+/** 任务前缀独一无二的 acc- 团队空间（Solo 的裸编号只认只属于一个空间的前缀） */
+async function uniquePrefixSpace() {
+  const prefix = `Q${randomBytes(3).toString('hex').toUpperCase()}`;
+  const space = await api('POST', '/team/v1/spaces', { token: me.token, body: { name: accName('ref'), slug: accName('ref'), issue_prefix: prefix } });
+  spaces.push(space.id);
+  return { space, prefix };
+}
+
+async function soloAsk(project, opts, engine, text) {
+  await api('PATCH', '/team/v1/me', { token: me.token, body: { solo_team_tools: true } });
+  await openNewDraftForProject(page, project, opts);
+  await chooseEngine(page, engine);
+  if (engine === 'Codex') await chooseCodexGpt6Model(page);
+  else await chooseModel(page, TEAM_MODEL);
+  await choosePermission(page, '完全访问');
+  await sendChatMessage(page, text);
+  await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
+  const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+  sessions.push(id);
+  await waitSessionIdle(page, id, 300_000);
+}
+
+const replyChips = () => page.locator('[data-role="assistant"] [data-mention="issue"]');
+
+async function refCase(engine, project, opts) {
+  const { space } = await uniquePrefixSpace();
+  const title = `acc-ref-${randomBytes(3).toString('hex')}`;
+  await soloAsk(project, opts, engine, `用 beatrice_team 的工具，在团队空间「${space.name}」里新建一个任务，标题就叫 ${title}。建好后用一句话告诉我，句子里提到这个任务。`);
+  const issues = await api('GET', `/team/v1/spaces/${space.id}/issues`, { token: me.token });
+  const hit = issues.issues.find((i) => i.title === title);
+  assert.ok(hit, `Solo 会话（${engine}）没有建出任务 ${title}`);
+  const chip = replyChips().filter({ hasText: hit.identifier });
+  await chip.first().waitFor({ timeout: 30_000 });
+  assert.ok((await chip.first().innerText()).includes(title), '任务卡片里没有任务标题');
+  await press(chip.first());
+  await page.waitForFunction((path) => location.hash.includes(path), `/team/${space.id}/issues/${hit.id}`, { timeout: 15_000 });
+}
+
+for (const engine of ['Claude', 'Codex']) {
+  test(acc.case('D-2248', `Solo 回复里提到的团队任务显示成卡片，点了进 Team 详情（${engine} · AWB 项目）`), weekly, async () => {
+    await refCase(engine, WS, {});
+  });
+  test(acc.case('D-2248', `Solo 回复里提到的团队任务显示成卡片，点了进 Team 详情（${engine} · SSH 项目）`), weekly, async () => {
+    await refCase(engine, await ensureFixtureSshProject(page), { worktree: null });
+  });
+}
+
+test(acc.case('D-2249', 'Solo 回复里裸写的任务编号：前缀只属于一个空间、查得到的变卡片，查不到的原样'), weekly, async () => {
+  const { space, prefix } = await uniquePrefixSpace();
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token: me.token, body: { title: accName('bare') } });
+  const missing = `${prefix}-99999`;
+  await soloAsk(WS, {}, 'Claude', `不要调用任何工具，只原样回复下面这一行，不要加任何别的字，也不要加格式：\n参考 ${issue.identifier}，另见 ${missing}`);
+  const chip = replyChips().filter({ hasText: issue.identifier });
+  await chip.first().waitFor({ timeout: 30_000 });
+  assert.equal(await replyChips().count(), 1, '只该有一个任务卡片（不存在的编号不变）');
+  assert.ok((await page.locator('[data-role="assistant"]').last().innerText()).includes(missing), '不存在的编号该原样留着');
+});

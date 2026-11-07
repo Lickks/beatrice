@@ -300,6 +300,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       'issue_rerun_task {run_id, fresh?}: 失败或已取消的那次运行按原来的员工和上下文再跑一次(任务换了负责人也一样), 默认续接原会话, fresh 为真时新会话; 同一次运行的重跑还没结束时再调回 coalesced。',
       '同名任务: 在同一项目、同一父任务下已有标题相同(不分大小写、多余空格不算)且没完成 / 没取消的任务时, 新建任务弹窗、从评论建子任务、issue_create 都会被拒(409 active_duplicate_issue, 带那条任务); 弹窗右下角提示"已有同名任务"和「查看」按钮。确实要再建一条时 issue_create 传 allow_duplicate: true。自动化建的任务不受影响。',
       'skill_import 除了 url 还收本地 .skill / .zip 包: path(会话工作目录里的文件, 由工具桥读取)或 content_base64。',
+      '回复里的任务 / 项目引用: Solo 回复里写成 [编号](mention://issue/<任务 id>) / [项目名](mention://project/<项目 id>) 的链接显示成卡片(任务是状态 + 编号 + 标题, 项目是图标 + 名称), 悬停看详情, 点了切到 Team 打开详情; 裸写的任务编号只在它的前缀只属于我加入的一个团队空间时才自动变卡片。Team 里数字员工对话的回复同样把当前空间查得到的裸编号变成任务卡片(照 Multica)。',
     ].join(' '),
   },
   {

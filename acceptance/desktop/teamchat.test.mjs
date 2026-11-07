@@ -18,6 +18,7 @@
 // D-2013 命令面板的键帽、底栏、「新建」组、混排的「最近」、@ / # 前缀和「和数字员工对话」。
 // D-2044 命令面板「问数字员工」在任务页出现，进对话页后新对话输入框先写着编号和标题；D-2045 只在任务页出现。
 // D-2084 对话头部「数字员工设置」按钮直达员工的设置页签（「…」菜单不变）。
+// D-2247 回复里裸写的任务编号变成任务卡片。
 // 团队空间、数字员工、项目经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -1211,4 +1212,18 @@ test(acc.case('D-2084', '对话头部「…」旁边有「数字员工设置」�
   await press(page.getByRole('button', { name: '数字员工设置', exact: true }));
   await until(async () => (await page.evaluate(() => location.hash)).includes(`/team/${space.id}/employees/${emp.id}`), '点「数字员工设置」没有进到员工详情');
   await until(async () => (await page.getByRole('tab', { name: '设置', exact: true }).getAttribute('aria-selected')) === 'true', '进去后不是「设置」页签');
+});
+
+test(acc.case('D-2247', '对话回复里裸写的任务编号变成任务卡片（状态图标 + 编号 + 标题），点了进这条任务'), weekly, async () => {
+  const { space, emp } = await spaceWithEmployee();
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('ref') } });
+  const chat = await openChat(space, emp, accName('引用卡片'));
+  await api('POST', `/team/v1/chats/${chat.id}/messages`, {
+    body: { content: `acc 只原样回复下面这一行，不要加任何别的字，也不要加格式：\n见 ${issue.identifier}` },
+  });
+  const chip = page.locator('[data-role="assistant"] [data-mention="issue"]').filter({ hasText: issue.identifier });
+  await chip.first().waitFor({ timeout: 300_000 });
+  assert.ok((await chip.first().innerText()).includes(issue.title), '任务卡片里没有任务标题');
+  await press(chip.first());
+  await until(async () => (await page.evaluate(() => location.hash)).includes(`/issues/${issue.id}`), '点任务卡片没进那条任务');
 });

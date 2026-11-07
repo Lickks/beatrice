@@ -15,6 +15,7 @@ export interface TeamSpace {
   slug: string;
   icon?: string | null;
   role: 'owner' | 'admin' | 'member';
+  issue_prefix: string;
 }
 
 export interface TeamSpacesState {

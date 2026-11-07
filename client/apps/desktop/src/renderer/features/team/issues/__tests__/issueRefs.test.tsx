@@ -17,7 +17,14 @@ vi.mock('../../api', async (importOriginal) => ({
 }));
 
 import { SpaceCatalogProvider } from '../catalog';
-import { findIssueIdentifiers, linkIssueIdentifiers, resetIssueRefCacheForTest } from '../issueRefs';
+import {
+  findIssueIdentifiers,
+  linkIssueIdentifiers,
+  linkKnownIssueIdentifiers,
+  resetIssueRefCacheForTest,
+  spacesByUniquePrefix,
+  useIssueRefRevision,
+} from '../issueRefs';
 import { TeamMarkdown } from '../mentions';
 
 const ids = (t: string) => findIssueIdentifiers(t).map((c) => c.identifier);
@@ -70,5 +77,44 @@ describe('TeamMarkdown bare identifiers', () => {
     view('又见 ABC-12');
     await waitFor(() => expect(document.querySelector('[data-mention="issue"]')).toBeTruthy());
     expect(lookups()).toBe(before);
+  });
+});
+
+describe('spacesByUniquePrefix', () => {
+  it('drops a prefix used by two spaces and empty prefixes', () => {
+    const map = spacesByUniquePrefix([
+      { id: 's1', issue_prefix: 'ABC' },
+      { id: 's2', issue_prefix: 'DUP' },
+      { id: 's3', issue_prefix: 'DUP' },
+      { id: 's4', issue_prefix: '' },
+    ]);
+    expect([...map]).toEqual([['ABC', 's1']]);
+  });
+});
+
+describe('linkKnownIssueIdentifiers in render (team chat replies)', () => {
+  beforeEach(() => {
+    get.mockReset();
+    resetIssueRefCacheForTest();
+  });
+
+  function Reply({ content }: { content: string }) {
+    useIssueRefRevision();
+    return <div data-testid="reply">{linkKnownIssueIdentifiers(content, () => 's1')}</div>;
+  }
+
+  it('looks up once and re-renders with the mention when the lookup lands', async () => {
+    get.mockResolvedValue({ issues: [{ id: 'u1', identifier: 'ABC-12' }] });
+    const { getByTestId, rerender } = render(<Reply content="见 ABC-12" />);
+    expect(getByTestId('reply').textContent).toBe('见 ABC-12');
+    await waitFor(() => expect(getByTestId('reply').textContent).toBe('见 [ABC-12](mention://issue/u1)'));
+    rerender(<Reply content="又见 ABC-12" />);
+    expect(getByTestId('reply').textContent).toBe('又见 [ABC-12](mention://issue/u1)');
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves identifiers alone when no space is known for them', () => {
+    expect(linkKnownIssueIdentifiers('见 ABC-12', () => undefined)).toBe('见 ABC-12');
+    expect(get).not.toHaveBeenCalled();
   });
 });

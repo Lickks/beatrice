@@ -36,7 +36,8 @@ export function mentionPath(spaceId: string, kind: MentionKind, id: string): str
   return page && spaceId ? teamPath(spaceId, `${page}/${encodeURIComponent(id)}`) : null;
 }
 
-type ChipProps = { kind: MentionKind; id: string; label: string; className?: string };
+/** `spaceId`：团队外壳外面（Solo 聊天）没有路由里的空间，由调用方给 */
+type ChipProps = { kind: MentionKind; id: string; label: string; className?: string; spaceId?: string };
 
 function IssueChipContent({ id, label }: { id: string; label: string }) {
   const catalog = useIssueCatalog();
@@ -78,9 +79,10 @@ function withCard(props: ChipProps, chip: ReactNode) {
   );
 }
 
-function RoutedChip({ kind, id, label, className }: ChipProps) {
+function RoutedChip({ kind, id, label, className, spaceId: given }: ChipProps) {
   const navigate = useNavigate();
-  const spaceId = useParams<{ spaceId: string }>().spaceId ?? '';
+  const routeSpace = useParams<{ spaceId: string }>().spaceId ?? '';
+  const spaceId = given ?? routeSpace;
   const to = mentionPath(spaceId, kind, id);
   if (!to) return <PlainChip kind={kind} id={id} label={label} className={className} />;
   const go = (e: MouseEvent | KeyboardEvent) => {

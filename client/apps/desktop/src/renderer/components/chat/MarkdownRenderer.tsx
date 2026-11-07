@@ -14,6 +14,8 @@
 import { splitRichAnswer, richMediaSource, richMarkdown, richString, youtubeVideo, type RichNode } from '@cindy/maker-shared/rich-answer';
 import { useConversationMessageBackend } from './ConversationMessageBackend';
 import { TeamChatLink, teamChatLinkRoute } from './TeamChatLink';
+import { TeamRefChip, teamRefFromHref } from '@/features/team/comments/TeamRefChip';
+import { useSoloIssueIdentifierLinks } from '@/features/team/issues/issueRefs';
 import { RichAnswer } from './RichAnswer';
 import { VideoSitePreview } from './VideoSitePreview';
 import { Tip } from '@/components/ui/tooltip';
@@ -370,6 +372,7 @@ const trustedUrlTransform: UrlTransform = (url, key) => {
     // device-link 入方向远程媒体:远程会话里的媒体 URL 被改写成此 scheme,经 OSS 中转取字节。
     url.startsWith('cindy-remote-media://') ||
     isDeepLinkUrl(url) ||
+    teamRefFromHref(url) ||
     url.startsWith('file://') ||
     WINDOWS_ABSOLUTE_HREF_RE.test(url) ||
     (key === 'src' && url.startsWith('data:'))
@@ -382,7 +385,7 @@ const trustedUrlTransform: UrlTransform = (url, key) => {
 const previewSafeUrlTransform: UrlTransform = (url, key) => {
   if (key === 'src' && url === CODEX_GENERATED_IMAGE_PLACEHOLDER) return url;
   if (key === 'src') return /^https?:\/\//i.test(url) ? url : '';
-  if (teamChatLinkRoute(url)) return url;
+  if (teamChatLinkRoute(url) || teamRefFromHref(url)) return url;
   return defaultUrlTransform(url);
 };
 
@@ -1823,11 +1826,14 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
   renderImage,
   renderCodeBlock,
   extraRemarkPlugins,
+  renderRichAnswers,
 }: MarkdownRendererProps) {
   const backend = useConversationMessageBackend();
   renderLink ??= backend?.renderLink;
   renderImage ??= backend?.renderImage;
-  const markdownContent = backend?.transformMarkdown?.(content) ?? content;
+  // Solo 回复里的裸任务编号（Team 的对话由 backend.transformMarkdown 换）
+  const soloLinked = useSoloIssueIdentifierLinks(content, !backend && !!renderRichAnswers);
+  const markdownContent = backend?.transformMarkdown?.(content) ?? soloLinked;
   const remarkPlugins = useMemo(() => {
     const base = allowPrivilegedLinks ? REMARK_PLUGINS_PRIVILEGED : REMARK_PLUGINS;
     return extraRemarkPlugins ? [...base, ...extraRemarkPlugins] : base;
@@ -2024,6 +2030,8 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
       //   text-local  → TextLightbox with the absolute filesystem path
       a: ({ children, href, ...props }) => {
         if (href && teamChatLinkRoute(href)) return <TeamChatLink href={href}>{children}</TeamChatLink>;
+        const teamRef = href ? teamRefFromHref(href) : null;
+        if (teamRef) return <TeamRefChip {...teamRef} label={nodeToText(children).trim()} />;
         const custom = href ? renderLink?.(href, children) : null;
         if (custom) return custom;
         // Strip className/node before spreading: react-markdown v10 doesn't

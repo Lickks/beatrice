@@ -100,8 +100,8 @@ function openMenu() {
 }
 
 const SPACES = [
-  { id: 's1', name: 'Chip', slug: 'chip', role: 'owner' as const },
-  { id: 's2', name: 'Infra', slug: 'infra', role: 'member' as const },
+  { id: 's1', name: 'Chip', slug: 'chip', role: 'owner' as const, issue_prefix: 'CHIP' },
+  { id: 's2', name: 'Infra', slug: 'infra', role: 'member' as const, issue_prefix: 'INF' },
 ];
 
 beforeEach(() => {
