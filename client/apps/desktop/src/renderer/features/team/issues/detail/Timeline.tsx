@@ -341,18 +341,16 @@ const VIA_ACTIONS = new Set(['status_changed', 'priority_changed']);
  */
 export function coalesceActivities(entries: ActivityEntry[]): ActivityRow[] {
   const rows: ActivityRow[] = [];
+  // 时间线按时间升序：同一人同一动作只可能并进它最近的那一行（最近的都超 5 分钟，更早的只会更远），按键记最后一行即可
+  const lastOf = new Map<string, ActivityRow>();
   for (const e of entries) {
-    const row = NEVER_COALESCE.has(e.action)
-      ? undefined
-      : rows.findLast(
-          (r) =>
-            r.entry.action === e.action &&
-            r.entry.actor_type === e.actor_type &&
-            r.entry.actor_id === e.actor_id &&
-            Math.abs(Date.parse(e.created_at) - Date.parse(r.entry.created_at)) <= COALESCE_MS,
-        );
+    const key = `${e.action}\0${e.actor_type}\0${e.actor_id}`;
+    const last = NEVER_COALESCE.has(e.action) ? undefined : lastOf.get(key);
+    const row = last && Math.abs(Date.parse(e.created_at) - Date.parse(last.entry.created_at)) <= COALESCE_MS ? last : undefined;
     if (!row) {
-      rows.push({ entry: e, count: 1 });
+      const fresh = { entry: e, count: 1 };
+      rows.push(fresh);
+      lastOf.set(key, fresh);
       continue;
     }
     const first = row.entry.details;
@@ -1209,7 +1207,10 @@ export const Timeline = memo(function Timeline({
     const next = new Map<string, TeamComment[]>();
     for (const c of entries) {
       // 删掉的回复不画（照 Multica：只有讨论首条留「已删除」占位），它的子回复平铺在原处
-      if (c.type === 'comment' && c.id !== c.thread_root_id && !c.deleted_at) next.set(c.thread_root_id, [...(next.get(c.thread_root_id) ?? []), c]);
+      if (c.type !== 'comment' || c.id === c.thread_root_id || c.deleted_at) continue;
+      const list = next.get(c.thread_root_id);
+      if (list) list.push(c);
+      else next.set(c.thread_root_id, [c]);
     }
     return (repliesCache.current = reuseGroups(repliesCache.current, next));
   }, [entries]);
@@ -1248,7 +1249,11 @@ export const Timeline = memo(function Timeline({
     const loose: TeamRun[] = [];
     for (const r of inlineRunsOf(runs, sourceRunIds)) {
       const root = r.trigger_comment_id ? rootOf.get(r.trigger_comment_id) : undefined;
-      if (root && roots.has(root)) byThread.set(root, [...(byThread.get(root) ?? []), r]);
+      if (root && roots.has(root)) {
+        const list = byThread.get(root);
+        if (list) list.push(r);
+        else byThread.set(root, [r]);
+      }
       else loose.push(r);
     }
     return { byThread: (byThreadCache.current = reuseGroups(byThreadCache.current, byThread)), loose };

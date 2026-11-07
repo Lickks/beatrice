@@ -658,6 +658,15 @@ describe('activity folding', () => {
     ]);
   });
 
+  it('keeps a long unbroken run of activities linear: distinct actors stay apart, one actor chained every 4 minutes folds into one line', () => {
+    const at = (min: number) => new Date(Date.UTC(2026, 9, 24, 9) + min * 60_000).toISOString();
+    const apart = Array.from({ length: 2000 }, (_, i) => act1(`a${i}`, 'status_changed', { from: 'todo', to: 'done' }, at(i / 100), `u${i}`));
+    const chain = Array.from({ length: 300 }, (_, i) => act1(`c${i}`, 'status_changed', { from: `s${i}`, to: `s${i + 1}` }, at(100 + i * 4), 'me'));
+    const rows = coalesceActivities([...apart, ...chain]);
+    expect(rows).toHaveLength(2001);
+    expect(rows[2000]).toMatchObject({ count: 300, entry: { id: 'c299', details: { from: 's0', to: 's300' } } });
+  });
+
   it('writes a reverted priority round trip in grey with the value it passed through', () => {
     render(<Timeline issue={ISSUE} entries={[act1('p1', 'priority_changed', { from: 'urgent', to: 'low' }, '2026-10-24T09:00:00Z'), act1('p2', 'priority_changed', { from: 'low', to: 'urgent' }, '2026-10-24T09:01:00Z')]} runs={[]} supplements={{}} onChanged={() => {}} />);
     const line = document.querySelector('[data-activity="priority_changed"]') as HTMLElement;
