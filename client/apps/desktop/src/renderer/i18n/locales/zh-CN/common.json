@@ -4287,6 +4287,19 @@
       "hint": "远程 IM 会为需要审批的操作保留确认流程。",
       "fullAccessDisabled": "远程 IM 不支持完全访问，避免无法安全确认的操作被直接执行。",
       "permissionModeDisabled": "远程 IM 使用 Beatrice 桌面端确认策略，因此该权限模式不可用。"
+    },
+    "groups": {
+      "app": "应用"
+    },
+    "teamProfile": {
+      "about": "关于你",
+      "aboutHint": "你名下的数字员工每次运行都会带上这段介绍。",
+      "aboutPlaceholder": "例如：后端工程师（Go + Postgres）。喜欢简洁的 PR，改动同时附上测试。",
+      "tooLong": "资料过长（最多 {{max}} 字符，当前 {{count}}）。",
+      "timezone": "时区",
+      "timezoneSystem": "跟随系统（{{city}}）",
+      "failed": "保存失败，请重试。",
+      "section": "个人资料"
     }
   },
   "remoteDevice": {
@@ -14989,9 +15002,6 @@
     "failed": "操作未完成，请重试或查看本地文件。"
   },
   "attachmentPreview": {
-    "fitWidth": "适应宽度",
-    "fitPage": "适应页面",
-    "pageNumber": "页码",
     "more": "更多操作",
     "retry": "重试",
     "image": "图片",
