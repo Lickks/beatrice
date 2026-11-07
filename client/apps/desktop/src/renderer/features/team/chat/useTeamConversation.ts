@@ -72,8 +72,10 @@ export function useTeamConversation(chatId: string | null) {
           }
           const restart = replace || page.reset === true || current.generation !== page.generation;
           let state = restart ? null : current.state;
-          const events = restart ? [] : [...current.events];
-          const messageRuns = restart ? {} : { ...current.messageRuns };
+          // 历史数组和消息映射只在这一页真有新事件时才复制一份（只带锚点 / 媒体变化的对账页不复制整段历史）
+          let events: NativeConversation['events'] = restart ? [] : current.events;
+          let messageRuns: NativeConversation['messageRuns'] = restart ? {} : current.messageRuns;
+          let copied = restart;
           if (restart) seen.clear();
           let urgent = restart || !current.loaded;
           let fresh = 0;
@@ -81,6 +83,7 @@ export function useTeamConversation(chatId: string | null) {
             const key = `${entry.generation}:${entry.seq}:${entry.eventIndex}`;
             if (seen.has(key)) continue;
             seen.add(key);
+            if (!copied) { events = [...events]; messageRuns = { ...messageRuns }; copied = true; }
             fresh++;
             urgent ||= !isDeferrableConversationEvent(entry.event);
             const previousLength = state?.messages.length ?? 0;
@@ -133,16 +136,23 @@ export function conversationMessages(native: NativeConversation, metadata: ChatM
   const failedRuns = new Set(metadata.filter((message) => message.failure_reason).map((message) => message.run_id));
   const rows = raw.filter((message) => inHistoryWindow(native.messageRuns[message.clientId]) && !(message.role === 'error' && failedRuns.has(native.messageRuns[message.clientId])));
   const visible = new Set([...native.visibleRunIds, ...pendingRunIds]);
+  // 已有原生回复的运行、已在列的消息 id：用 Set 查，不在 metadata 循环里反复扫原生消息（长对话是 原生数 × 元数据数）
+  const repliedRuns = new Set(raw.filter(isConversationMetadataReply).map((row) => native.messageRuns[row.clientId]));
+  const rowIds = new Set(rows.map((row) => row.clientId));
   for (const message of metadata) {
     // 已忽略的失败回复整条不显示；它的原始报错行已经由上面的 failedRuns 过滤掉
     if (message.failure_dismissed) continue;
     if (message.role !== 'user' && !inHistoryWindow(message.run_id)) continue;
     if (native.loaded && native.visibilityAuthoritative && message.run_id && !visible.has(message.run_id) && !rawRuns.has(message.run_id)) continue;
     if (message.role === 'assistant' && !message.failure_reason && message.run_id && rawRuns.has(message.run_id)) {
-      if (!raw.some((row) => isConversationMetadataReply(row) && native.messageRuns[row.clientId] === message.run_id)) rows.push({ clientId: message.id, role: 'assistant', content: message.content === 'Stopped.' ? message.content : '', createdAt: message.created_at });
+      if (!repliedRuns.has(message.run_id)) {
+        rows.push({ clientId: message.id, role: 'assistant', content: message.content === 'Stopped.' ? message.content : '', createdAt: message.created_at });
+        rowIds.add(message.id);
+      }
       continue;
     }
-    if (rows.some((row) => row.clientId === message.id)) continue;
+    if (rowIds.has(message.id)) continue;
+    rowIds.add(message.id);
     rows.push({ clientId: message.id, role: message.failure_reason ? 'error' : message.role, content: message.role === 'user' ? splitIssueRef(message.content).text : message.content, createdAt: message.created_at, ...(message.failure_reason ? { errorReason: message.failure_reason } : {}) } as NativeMessage);
   }
   return rows.sort((a, b) => Date.parse(a.createdAt ?? '') - Date.parse(b.createdAt ?? ''));
