@@ -180,14 +180,20 @@ git cherry-pick -x -X subtree=client <commit-sha>
 
 ### 6. 验证 + 并回 + 推送
 
-先跑出口闸门。它拦的不是编译错误，是**接进来了产品模式下不执行的代码**——解冲突时
-「我们侧为空、上游侧有内容就整块取 theirs」最容易在这里漏：
+先跑出口闸门。它拦两类事故：**接进来了产品模式下不执行的代码**（解冲突时「我们侧为空、
+上游侧有内容就整块取 theirs」最容易漏），以及**悬空 import**（上游整份替换某个文件时，
+把它对「我们从未接入的模块」的 import 一起带回来——落点干净、单测也跑不到，直到起 dev
+才炸，2026-11-06 #7141 就是这个）：
 
 ```bash
-scripts/upstream_gate.py diff Beatrice..HEAD    # 命中 REJECT 退出码 1
+scripts/upstream_gate.py diff Beatrice..HEAD    # 命中 REJECT 或悬空 import 退出码 1
 ```
 
 只对上游接入分支跑；我们自己改门禁代码（藏新入口）时命中属正常，不要跑这条。
+
+悬空 import 的判据：变更过的非测试源码里，`from './x'` / `from '../x'` 必须解析到仓库里
+的文件（`?raw` 之类按目标文件是否存在判断）。测试文件和 `scripts/fixtures/` 不扫——那里的
+内联 fixture 字符串会被误判。
 
 **基线对比是唯一可信的验收口径。** 本仓 typecheck 和单测都有大量存量失败，只看「有没有报错」必然误判——要比的是**接入前后的失败集合是否逐条一致**。
 
@@ -239,6 +245,11 @@ git push origin Beatrice
 19. **git rerere 缓存跨 worktree 共享**：本仓开着 `rerere.enabled`，`rr-cache` 在公共 `.git` 里，所有 worktree 共用。以前某次「保留本仓」的解法会被静默套到同一冲突块上，表面零冲突，实际丢了上游改动。cherry-pick 上游时关掉它：`git -c rerere.enabled=false cherry-pick -x -X subtree=client <sha>`。
 20. **多线并行时本地迁移由整合统一编号**：各线只用占位编号（如 `0190`）写迁移、不动 `drizzle/meta`；整合时由一个人按上游提交时间统一编号，补 `_journal.json` 与对应的 `<号>_snapshot.json`，跑 `bun run --cwd client/apps/desktop db:check` 确认 schema 与迁移链无差异。上游迁移与本仓同号时 cherry-pick 会出 add/add 冲突（本轮 `0097` 撞号），别把本仓原有的快照删掉。每个迁移都带旧数据迁移（新列可空或带回填脚本）。
 21. **加载 sqlite-vec 的本地库用例只能在 Windows 验**：随包只有 `native/sqlite-vec/win32-x64/vec0.dll`，`migrationReplay.test.ts` 等加载它的用例在 Linux 开发工作区必失败（Beatrice 主干同样失败），不能拿来判改动好坏。动迁移或本地库后，在用户本机 Windows 检出上跑这些用例。
+22. **上游整份替换文件会把「我们从未接入的模块」的 import 带回来**：`#7141`（B 档）的 diff 主体就是整份替换 `localDb/index.ts`，一挑就把它对 `registerCjkSeg`（#3569 / #3872）、`modelDefaultsProfile`（#4034）、`managedDialogueWorkspaceRepair`（本仓自己删的 `b0ddf30732`）、`textClipboard` 的 import 全部带回来——落点闸门当时只看路径、单测跑不到主进程，于是直到起 dev 才发现 `Could not resolve`。`#7382`（B 档）另有一条：`PinnedSection.tsx` 引用 `sessionLampAggregation`，那是更早的前置 PR。处理要求：
+   - 挑带整文件替换的条目之前，先 `git show <sha> -- <文件>` 看它是「改几行」还是「整份覆盖」；整份覆盖的要按本仓现状重放，不能 `--theirs`。
+   - 出口闸门现在会拦悬空 import（见第 6 步），别跳过。
+   - 只接了调用、没接定义时，症状是「类型检查过 / dev 起不来」；改完至少用 `bunx esbuild` 按 electron-vite 的口径 bundle 一次主进程入口。
+   - 上游测试也不能整份取：它们常引用本仓没有的导出（`AUTO_REVIEW_DELEGATED_CONTINUATION`、`MAIN_OWNED_SEND_CONTEXT`、`shared/forwardedRequest` 等），会直接把 suite 打成 transform 失败。
 
 ## 当前待接清单
 

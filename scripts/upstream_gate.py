@@ -58,6 +58,65 @@ def diff_args(sha: str) -> list[str]:
     return [f"{sha}^1", sha] if len(parents) > 1 else [f"{sha}^", sha]
 
 
+# ── 相对 import 解析检查 ────────────────────────────────────────────────
+# 出口闸门多拦一类事故:上游提交整份替换了某个文件,把它对「我们从未接入的模块」的
+# import 一起带回来 —— 落点干净、单测也跑不到,直到起 dev 才炸(2026-11-06 #7141)。
+# 判据只有一条:相对 import 必须能解析到仓库里的文件。
+
+IMPORT_RE = re.compile(r"""(?:from|import)\s*\(?\s*['"](\.[^'"]+)['"]""")
+_IMPORT_SUFFIXES = ("", ".ts", ".tsx", ".js", ".json", ".mjs", "/index.ts", "/index.tsx", "/index.js")
+
+
+def _strip_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r"(?m)^\s*//.*$", "", text)
+
+
+def _resolve_relative(path: str, spec: str, existing: set[str]) -> bool:
+    parts: list[str] = []
+    for seg in (Path(path).parent / spec.split("?", 1)[0]).as_posix().split("/"):
+        if seg == "..":
+            if parts:
+                parts.pop()
+        elif seg not in (".", ""):
+            parts.append(seg)
+    base = "/".join(parts)
+    if "?" in spec:  # vite ?raw / ?url 之类,目标文件存在即可
+        return any(base + s in existing for s in _IMPORT_SUFFIXES)
+    cands = [base]
+    for ext in (".js", ".jsx", ".mjs", ".cjs"):
+        if base.endswith(ext):
+            stem = base[: -len(ext)]
+            cands += [stem + ".ts", stem + ".tsx", stem + ".d.ts"]
+    return any(c + s in existing for c in cands for s in _IMPORT_SUFFIXES)
+
+
+def scan_imports(files: list[str], rev: str | None = None) -> list[tuple[str, str]]:
+    """files 是仓库路径(client/...);rev 给定时读该提交的内容,否则读工作区。
+
+    只扫非测试源码:测试里常有内联 fixture 字符串(内嵌 CSS / 代码片段)会被误判成 import。
+    """
+    existing = set(git("ls-tree", "-r", "--name-only", rev or "HEAD", "--", "client").split())
+    hits: list[tuple[str, str]] = []
+    for path in files:
+        if not path.endswith((".ts", ".tsx")):
+            continue
+        if "__tests__/" in path or ".test." in path or ".spec." in path or "/scripts/" in path:
+            continue
+        try:
+            text = git("show", f"{rev}:{path}") if rev else (ROOT / path).read_text(encoding="utf-8", errors="replace")
+        except (subprocess.CalledProcessError, OSError):
+            continue
+        for m in IMPORT_RE.finditer(_strip_comments(text)):
+            spec = m.group(1)
+            if " " in spec or "{" in spec or "}" in spec:
+                continue
+            if not _resolve_relative(path, spec, existing):
+                hits.append((path, spec))
+    return hits
+
+
+
 def scan(dargs: list[str], rules: dict[str, list[str]]) -> tuple[list, list, int]:
     files = [normalize(f) for f in git("diff", "--name-only", *dargs).splitlines() if f]
     rejects = [
@@ -98,6 +157,16 @@ def main(argv: list[str]) -> int:
         if rejects:
             print(f"\n拒收落点 {len(rejects)} 处 —— 这批接进了产品模式下不执行的代码。")
             return 1
+        changed = [f for f in git("diff", "--name-only", *targets[0].split("..")).splitlines() if f]
+        import_hits = scan_imports(changed)
+        if import_hits:
+            print(f"\n悬空 import {len(import_hits)} 处 —— 这批引用了仓库里不存在的模块"
+                  "(上游整份替换文件时最容易漏):")
+            for path, spec in import_hits[:50]:
+                print(f"    {path}  →  {spec}")
+            if len(import_hits) > 50:
+                print(f"    …… 另有 {len(import_hits) - 50} 处")
+            return 1
         print("落点干净。" + ("(有 WARN,按手册人工确认)" if warns else ""))
         return 0
 
@@ -116,3 +185,4 @@ def main(argv: list[str]) -> int:
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
+
