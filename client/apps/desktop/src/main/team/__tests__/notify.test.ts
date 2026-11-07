@@ -1,32 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
 
-const { handlers, shown, win } = vi.hoisted(() => ({
+const { handlers, showTeamInboxToast, win } = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
-  shown: [] as { opts: { title: string; body: string }; click?: () => void }[],
-  win: { isDestroyed: () => false, isVisible: () => false, isMinimized: () => true, show: vi.fn(), restore: vi.fn(), focus: vi.fn() },
+  showTeamInboxToast: vi.fn((..._args: unknown[]) => true),
+  win: { isDestroyed: () => false },
 }));
 
-vi.mock('electron', () => {
-  class Notification {
-    static isSupported = () => true;
-    entry: (typeof shown)[number];
-    constructor(opts: { title: string; body: string }) {
-      this.entry = { opts };
-    }
-    on(name: string, cb: () => void) {
-      if (name === 'click') this.entry.click = cb;
-    }
-    show() {
-      shown.push(this.entry);
-    }
-  }
-  return {
-    ipcMain: { handle: (ch: string, fn: (...args: unknown[]) => unknown) => handlers.set(ch, fn) },
-    shell: {},
-    Notification,
-    BrowserWindow: { fromWebContents: () => win },
-  };
-});
+vi.mock('electron', () => ({
+  ipcMain: { handle: (ch: string, fn: (...args: unknown[]) => unknown) => handlers.set(ch, fn) },
+  shell: {},
+  BrowserWindow: { fromWebContents: () => win },
+}));
+vi.mock('../../notificationService.js', () => ({ showTeamInboxToast }));
 vi.mock('../../security/trustedAppRenderer.js', () => ({ assertTrustedAppRendererEvent: vi.fn() }));
 vi.mock('../../secondary-windows.js', () => ({ openTeamIssueInNewWindow: vi.fn() }));
 vi.mock('../teamEvents.js', () => ({ teamEventStream: { start: vi.fn() } }));
@@ -36,27 +21,44 @@ vi.mock('../teamHttp.js', () => ({ TEAM_METHODS: [], TeamHttpError: Error }));
 
 import { parseTeamNotify, registerTeamIpc } from '../ipc';
 
+const base = {
+  itemId: 'tinb_1',
+  spaceName: '演示空间',
+  spaceAvatar: '',
+  title: 'T',
+  body: 'b',
+  kind: 'needs-reply',
+  route: '/team/s1/inbox?issue=i1',
+};
+
 describe('team:notify', () => {
-  it('only accepts team routes and trims the text', () => {
-    expect(parseTeamNotify({ title: 'T', body: 'b', route: '/team/s1/issues/i1' })).toEqual({ title: 'T', body: 'b', route: '/team/s1/issues/i1' });
-    expect(parseTeamNotify({ title: 'T', body: 'b', route: '/team/s1/inbox?issue=i1' })?.route).toBe('/team/s1/inbox?issue=i1');
-    expect(parseTeamNotify({ title: 'T', body: 'b', route: '/team/s1/inbox?next=https://evil.example' })).toBeNull();
-    expect(parseTeamNotify({ title: 'T', body: 'b', route: 'https://evil.example' })).toBeNull();
-    expect(parseTeamNotify({ title: 'T', route: '/settings' })).toBeNull();
-    expect(parseTeamNotify({ title: ' ', route: '/team/s1/issues/i1' })).toBeNull();
-    expect(parseTeamNotify({ title: 'x'.repeat(300), route: '/team/s1/inbox' })?.title.length).toBe(200);
+  it('only accepts team routes, known kinds and trims the text', () => {
+    expect(parseTeamNotify(base)).toEqual(base);
+    expect(parseTeamNotify({ ...base, route: '/team/s1/issues/i1' })?.route).toBe('/team/s1/issues/i1');
+    expect(parseTeamNotify({ ...base, route: '/team/s1/inbox?next=https://evil.example' })).toBeNull();
+    expect(parseTeamNotify({ ...base, route: 'https://evil.example' })).toBeNull();
+    expect(parseTeamNotify({ ...base, route: '/settings' })).toBeNull();
+    expect(parseTeamNotify({ ...base, title: ' ' })).toBeNull();
+    expect(parseTeamNotify({ ...base, spaceName: '' })).toBeNull();
+    expect(parseTeamNotify({ ...base, itemId: '../x' })).toBeNull();
+    expect(parseTeamNotify({ ...base, kind: 'pwned' })).toBeNull();
+    expect(parseTeamNotify({ ...base, spaceAvatar: undefined })).toBeNull();
+    expect(parseTeamNotify({ ...base, title: 'x'.repeat(300) })?.title.length).toBe(200);
   });
 
-  it('shows a system banner and routes the sender window on click', () => {
+  it('hands the item to the corner character and routes the sender window on click', () => {
     registerTeamIpc();
     const send = vi.fn();
+    const sender = { send, isDestroyed: () => false };
     const notify = handlers.get('team:notify')!;
-    expect(notify({ sender: { send } }, { title: 'Hi', body: 'there', route: 'javascript:alert(1)' })).toBe(false);
-    expect(notify({ sender: { send } }, { title: 'Hi', body: 'there', route: '/team/s1/issues/i1' })).toBe(true);
-    expect(shown.at(-1)?.opts).toEqual({ title: 'Hi', body: 'there' });
-    shown.at(-1)?.click?.();
-    expect(win.restore).toHaveBeenCalled();
-    expect(win.focus).toHaveBeenCalled();
-    expect(send).toHaveBeenCalledWith('team:navigate', '/team/s1/issues/i1');
+    expect(notify({ sender }, { ...base, route: 'javascript:alert(1)' })).toBe(false);
+    expect(showTeamInboxToast).not.toHaveBeenCalled();
+
+    expect(notify({ sender }, base)).toBe(true);
+    const [getWindow, payload, onActivate] = showTeamInboxToast.mock.calls[0] as [() => unknown, unknown, () => void];
+    expect(getWindow()).toBe(win);
+    expect(payload).toEqual(base);
+    onActivate();
+    expect(send).toHaveBeenCalledWith('team:navigate', '/team/s1/inbox?issue=i1');
   });
 });

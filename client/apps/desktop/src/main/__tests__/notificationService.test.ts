@@ -84,8 +84,10 @@ vi.mock('../messagePersistBroadcaster', () => ({
 }));
 
 const showSessionChibiToast = vi.fn();
+const setChibiToastPalette = vi.fn();
 vi.mock('../sessionChibiToast', () => ({
   showSessionChibiToast: (...args: unknown[]) => showSessionChibiToast(...args),
+  setChibiToastPalette: (...args: unknown[]) => setChibiToastPalette(...args),
   closeSessionChibiToast: vi.fn(),
   sessionEventKindToChibiVisual: (kind: string) =>
     kind === 'done' ? 'success' : kind === 'error' ? 'failure' : 'neutral',
@@ -119,6 +121,7 @@ async function freshService() {
   latestMessageText.mockClear();
   drainPersistQueue.mockClear();
   showSessionChibiToast.mockClear();
+  setChibiToastPalette.mockClear();
   isFocusedAppContentWindow.mockReset();
   isFocusedAppContentWindow.mockReturnValue(false);
   const service = await import('../notificationService');
@@ -128,10 +131,12 @@ async function freshService() {
   return service;
 }
 
+/** 大多数用例不关心来源：没写 project 的按「不在项目下」（null）发 */
 async function invokeHandler(payload: unknown): Promise<void> {
   const handler = registeredHandlers.get('notification:show-session-event');
   if (!handler) throw new Error('handler not registered');
-  await handler({} as unknown, payload);
+  const withProject = payload && typeof payload === 'object' && !('project' in payload) ? { project: null, ...payload } : payload;
+  await handler({} as unknown, withProject);
 }
 
 /** mobile 分支是 fire-and-forget 的独立 async 块;断言它之前先把微任务队列排空。 */
@@ -288,6 +293,8 @@ describe('notificationService — channels 分发', () => {
       { sessionId: 's1', title: 'x', kind: 'pwned' },
       { sessionId: 's1', title: 'x'.repeat(1025), kind: 'done' },
       { sessionId: 's1', title: 'x', kind: 'done', channels: 'all' },
+      { sessionId: 's1', title: 'x', kind: 'done', project: 5 },
+      { sessionId: 's1', title: 'x', kind: 'done', project: 'x'.repeat(513) },
       null,
     ];
     for (const payload of invalids) {
@@ -607,5 +614,105 @@ describe('notificationService — channels 分发', () => {
     expect(showSessionChibiToast).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0]![0]).toContain('feishu sendMarkdownText failed');
+  });
+});
+
+describe('notificationService — 角落卡片的来源、主题色与 Team 收件箱', () => {
+  const host = {
+    isDestroyed: () => false,
+    isFocused: () => true,
+    isFullScreen: () => false,
+    isSimpleFullScreen: () => false,
+    isMaximized: () => false,
+    isMinimized: () => false,
+    isVisible: () => true,
+    getBounds: () => ({ x: 0, y: 0, width: 1024, height: 768 }),
+    focus: vi.fn(),
+    moveTop: vi.fn(),
+    show: vi.fn(),
+    restore: vi.fn(),
+    setBounds: vi.fn(),
+  };
+  const team = (itemId: string) => ({
+    itemId,
+    spaceName: '演示空间',
+    spaceAvatar: '',
+    title: '官网改版',
+    body: '换了几种办法都没进展',
+    kind: 'needs-reply' as const,
+  });
+
+  it('Solo 会话第一行是项目名（文件夹图标）；不在项目下写「个人」', async () => {
+    const { initNotificationService } = await freshService();
+    initNotificationService(baseDeps(makeFeishuIm('ou_owner')));
+
+    await invokeHandler({ sessionId: 's1', title: 'Hello', kind: 'done', project: 'epm-platform' });
+    expect(showSessionChibiToast).toHaveBeenLastCalledWith(
+      expect.objectContaining({ source: { label: 'epm-platform', icon: { kind: 'folder' } } }),
+    );
+    await invokeHandler({ sessionId: 's1', title: 'Hello', kind: 'done', project: null });
+    expect(showSessionChibiToast).toHaveBeenLastCalledWith(
+      expect.objectContaining({ source: { label: '个人', icon: { kind: 'text', text: '个' } } }),
+    );
+  });
+
+  it('主题色经 IPC 校验后交给 toast；不像颜色的值直接拒', async () => {
+    const { initNotificationService } = await freshService();
+    initNotificationService(baseDeps(makeFeishuIm('ou_owner')));
+    const handler = registeredHandlers.get('notification:set-toast-palette')!;
+    const palette = {
+      surface: '#2c2c2a',
+      border: '#3c3c3a',
+      shadow: '0 4px 12px rgb(0 0 0 / 0.3)',
+      text: '#d4d4d4',
+      'text-secondary': '#a3a3a3',
+      'text-tertiary': '#737373',
+      chip: '#3c3c3a',
+    };
+    await handler({}, palette);
+    expect(setChibiToastPalette).toHaveBeenCalledWith(palette);
+    expect(() => handler({}, { ...palette, surface: '#000;}*{display:none' })).toThrow('invalid chibi toast palette');
+    expect(setChibiToastPalette).toHaveBeenCalledTimes(1);
+  });
+
+  it('Team 收件箱：空间名和头像进第一行，同一条只弹一次，点角色先拉窗口再回调', async () => {
+    const { showTeamInboxToast } = await freshService();
+    const onActivate = vi.fn();
+    expect(showTeamInboxToast(() => host as never, team('tinb_1'), onActivate)).toBe(true);
+    expect(showSessionChibiToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: { label: '演示空间', icon: { kind: 'text', text: '演' } },
+        title: '官网改版',
+        body: '换了几种办法都没进展',
+        kind: 'needs-reply',
+      }),
+    );
+    const { onActivate: activate } = showSessionChibiToast.mock.calls[0][0] as { onActivate: () => void };
+    activate();
+    expect(host.focus).toHaveBeenCalled();
+    expect(onActivate).toHaveBeenCalledTimes(1);
+
+    // 多个窗口 / 重连补发同一条：不再弹
+    expect(showTeamInboxToast(() => host as never, team('tinb_1'), onActivate)).toBe(false);
+    expect(showSessionChibiToast).toHaveBeenCalledTimes(1);
+    // 表情头像直接用
+    showTeamInboxToast(() => host as never, { ...team('tinb_2'), spaceAvatar: '🚀' }, onActivate);
+    expect(showSessionChibiToast).toHaveBeenLastCalledWith(
+      expect.objectContaining({ source: { label: '演示空间', icon: { kind: 'text', text: '🚀' } } }),
+    );
+  });
+
+  it('Team 收件箱跟 Solo 同一档：关闭不弹，仅失焦时前台不弹', async () => {
+    const { initNotificationService, showTeamInboxToast } = await freshService();
+    initNotificationService(baseDeps(makeFeishuIm('ou_owner')));
+    const mode = registeredHandlers.get('notification:set-chibi-mode')!;
+
+    await mode({}, 'off');
+    expect(showTeamInboxToast(() => host as never, team('tinb_a'), vi.fn())).toBe(false);
+    await mode({}, 'unfocused');
+    expect(showTeamInboxToast(() => host as never, team('tinb_b'), vi.fn())).toBe(false);
+    const away = { ...host, isFocused: () => false };
+    expect(showTeamInboxToast(() => away as never, team('tinb_c'), vi.fn())).toBe(true);
+    expect(showSessionChibiToast).toHaveBeenCalledTimes(1);
   });
 });

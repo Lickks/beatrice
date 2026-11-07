@@ -22,9 +22,12 @@ vi.mock('../../localDb/sessionFlagRegistry', () => ({
   isSessionNotificationsMutedSync: (sessionId: string) => isSessionNotificationsMutedSync(sessionId),
 }));
 
+// 角落卡片第一行：绑了目录的定时任务写目录名
+const PROJECT = 'epm-platform';
 const schedule = {
   id: 'schedule-1',
   name: '每日检查',
+  workingDir: 'D:\\work\\epm-platform\\',
   notify: { desktop: true, feishu: false },
 } as Schedule;
 
@@ -95,6 +98,7 @@ describe('DesktopNotifier desktop status mapping', () => {
       sessionId: 'session-1',
       title: '每日检查',
       kind: 'done',
+      project: PROJECT,
     });
   });
 
@@ -109,6 +113,7 @@ describe('DesktopNotifier desktop status mapping', () => {
         sessionId: 'session-1',
         title: '每日检查',
         kind: 'error',
+        project: PROJECT,
       });
     },
   );

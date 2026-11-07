@@ -10,7 +10,12 @@ vi.mock('@/lib/makerTransport', () => ({ isRemoteSessionSticky: () => false }));
 vi.mock('@/lib/sessionAttentionStore', () => ({}));
 vi.mock('@/features/cc-agent/hooks/workerProjectionStore', () => ({}));
 
-import { findSessionNotificationSession, resolveSessionEventNotification } from '@/lib/sessionEventNotification';
+import { projectIdentityKeyForSession, type ProjectNode } from '@/features/cc-agent/lib/projectGrouping';
+import {
+  findSessionNotificationSession,
+  resolveSessionEventNotification,
+  sessionNotificationProject,
+} from '@/lib/sessionEventNotification';
 
 beforeEach(() => { mocks.leadId = 'lead'; });
 
@@ -59,5 +64,32 @@ describe('findSessionNotificationSession', () => {
     expect(findSessionNotificationSession('same-session', [visible, complete])).toEqual(
       complete[0],
     );
+  });
+});
+
+describe('sessionNotificationProject', () => {
+  const local = { workingDir: '/work/epm-platform', remoteHostId: null, deviceLinkDeviceId: null };
+  const project = {
+    projectKey: projectIdentityKeyForSession(local)!,
+    scope: 'local',
+    workingDir: '/work/epm-platform',
+    remoteHostId: null,
+    deviceLinkDeviceId: null,
+    deviceLinkDeviceName: null,
+    deviceLinkConnectionStatus: null,
+    remoteMachineIdentity: null,
+    displayName: 'epm-platform',
+    segments: 1,
+    sessions: [],
+  } as unknown as ProjectNode;
+
+  it('uses the same name as the sidebar project row', () => {
+    expect(sessionNotificationProject(local, [project])).toBe('epm-platform');
+  });
+
+  it('is null for sessions outside any project, or when the session is unknown', () => {
+    expect(sessionNotificationProject({ ...local, workingDir: '/work/elsewhere' }, [project])).toBeNull();
+    expect(sessionNotificationProject({ ...local, workingDir: null as unknown as string }, [project])).toBeNull();
+    expect(sessionNotificationProject(null, [project])).toBeNull();
   });
 });

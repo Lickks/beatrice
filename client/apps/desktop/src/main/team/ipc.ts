@@ -10,7 +10,7 @@
  * - `team:htmlPreview:mount`(html)      → 隔离页地址：HTML 交给 MCP Apps 的 `cindy-mcp-app:` 协议托管，带自己的 CSP
  *   （主窗口 CSP 不许内联脚本，srcdoc iframe 会继承它，图表脚本跑不起来）；`team:htmlPreview:unmount`(url) 收回
  * - `team:events:start`()               → 开实时流，之后收 `team:event`
- * - `team:notify`({title, body, route})  → 系统通知横幅；点击把发起的窗口拉到前台并推 `team:navigate`(route)
+ * - `team:notify`({itemId, spaceName, spaceAvatar, title, body, kind, route}) → 角落角色（和 Solo 会话同一张卡、同一档开关）；点击把发起的窗口拉到前台并推 `team:navigate`(route)
  * - `team:openIssueWindow`(spaceId, issueId) → 新开一个只显示该任务详情的窗口（secondary-windows.ts）
  */
 import { randomUUID } from 'node:crypto';
@@ -18,7 +18,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { BrowserWindow, dialog, ipcMain, Notification, shell } from 'electron';
+import { BrowserWindow, dialog, ipcMain, shell } from 'electron';
 
 import {
   cleanupPackedFolderArchive,
@@ -29,6 +29,7 @@ import {
 } from '../awb/folderZip.js';
 import { describeTooLarge } from '../awb/importLocalFolder.js';
 import { assertMcpAppDocumentCaller, removeMcpAppDocument, supplyMcpAppDocument } from '../mcp-apps/sandboxProtocol.js';
+import { showTeamInboxToast, type TeamInboxToastPayload } from '../notificationService.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { openTeamIssueInNewWindow } from '../secondary-windows.js';
 import { employeeSshHome, openEmployeeWorkspace } from './employeeWorkspace.js';
@@ -130,14 +131,22 @@ export async function uploadFolderAsBlob(
   }
 }
 
-/** 只接受 Team 页面路由，标题 / 正文截断（payload 来自渲染进程，不可信）。 */
-export function parseTeamNotify(raw: unknown): { title: string; body: string; route: string } | null {
+const TEAM_NOTIFY_KINDS = new Set(['done', 'error', 'needs-reply']);
+
+/** 只接受 Team 页面路由和已知的角色姿势，文字截断（payload 来自渲染进程，不可信）。 */
+export function parseTeamNotify(raw: unknown): (TeamInboxToastPayload & { route: string }) | null {
   const p = (raw ?? {}) as Record<string, unknown>;
-  const title = typeof p.title === 'string' ? p.title.trim().slice(0, 200) : '';
-  const body = typeof p.body === 'string' ? p.body.slice(0, 500) : '';
+  const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : null);
+  const itemId = str(p.itemId, 128);
+  const spaceName = str(p.spaceName, 200)?.trim();
+  const spaceAvatar = str(p.spaceAvatar, 2_000_000);
+  const title = str(p.title, 200)?.trim();
+  const body = str(p.body, 500);
   const route = typeof p.route === 'string' ? p.route : '';
-  if (!title || !/^\/team\/[^/?#\s]+\/[\w\-/%.]*(\?issue=[\w\-%.]+)?$/.test(route)) return null;
-  return { title, body, route };
+  if (!itemId || !/^[\w-]+$/.test(itemId) || !spaceName || spaceAvatar === null || !title || body === null) return null;
+  if (typeof p.kind !== 'string' || !TEAM_NOTIFY_KINDS.has(p.kind)) return null;
+  if (!/^\/team\/[^/?#\s]+\/[\w\-/%.]*(\?issue=[\w\-%.]+)?$/.test(route)) return null;
+  return { itemId, spaceName, spaceAvatar, title, body, kind: p.kind as TeamInboxToastPayload['kind'], route };
 }
 
 /** 空间 / 任务 id 来自渲染进程，只收字母数字和 `_-`，拼进窗口地址前先过这一关。 */
@@ -329,19 +338,15 @@ export function registerTeamIpc(): void {
   ipcMain.handle('team:notify', (event, raw: unknown) => {
     assertTrustedAppRendererEvent(event);
     const payload = parseTeamNotify(raw);
-    if (!payload || !Notification.isSupported()) return false;
+    if (!payload) return false;
     const sender = event.sender;
-    const notification = new Notification({ title: payload.title, body: payload.body });
-    notification.on('click', () => {
-      const win = BrowserWindow.fromWebContents(sender);
-      if (!win || win.isDestroyed()) return;
-      if (!win.isVisible()) win.show();
-      if (win.isMinimized()) win.restore();
-      win.focus();
-      sender.send('team:navigate', payload.route);
-    });
-    notification.show();
-    return true;
+    return showTeamInboxToast(
+      () => BrowserWindow.fromWebContents(sender),
+      payload,
+      () => {
+        if (!sender.isDestroyed()) sender.send('team:navigate', payload.route);
+      },
+    );
   });
 
   ipcMain.handle('team:openIssueWindow', (event, spaceId: unknown, issueId: unknown) => {

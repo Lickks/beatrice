@@ -1204,8 +1204,20 @@ interface ElectronAPI {
     /** 新开一个只显示该任务详情的窗口；id 不合法时返回 false */
     openIssueWindow: (spaceId: string, issueId: string) => Promise<boolean>;
     onEvent: (callback: (frame: unknown) => void) => () => void;
-    /** 系统通知横幅；点击后主窗口前台并收到 onNavigate(route)。系统不支持时返回 false */
-    notify: (payload: { title: string; body: string; route: string }) => Promise<boolean>;
+    /**
+     * 收件箱新通知弹角落角色（和 Solo 会话同一张卡、同一档开关）；点击后发起的窗口前台并收到 onNavigate(route)。
+     * 被开关挡掉、同一条已弹过时返回 false
+     */
+    notify: (payload: {
+      itemId: string;
+      spaceName: string;
+      /** 空间头像：data URI 图片或表情 / 文字，没有时为空串 */
+      spaceAvatar: string;
+      title: string;
+      body: string;
+      kind: 'done' | 'error' | 'needs-reply';
+      route: string;
+    }) => Promise<boolean>;
     onNavigate: (callback: (route: string) => void) => () => void;
   };
   onApplicationMenuCommand: (callback: (command: ApplicationMenuCommand) => void) => () => void;
@@ -2760,6 +2772,8 @@ interface ElectronAPI {
     sessionId: string;
     title: string;
     kind: 'done' | 'error' | 'needs-reply';
+    /** 会话所在项目的显示名（和侧栏一致）；不在任何项目下为 null，角落卡片写「个人」 */
+    project: string | null;
     /**
      * 选择性走哪些通知通道; 缺省 / 未传 → 兼容旧行为(仅桌面)。
      * renderer 侧 gate(localStorage notifications.systemToastEnabled /
@@ -2771,6 +2785,8 @@ interface ElectronAPI {
   }) => Promise<void>;
   /** Sync the renderer-owned corner-chibi toast mode to main. */
   notificationSetChibiMode?: (mode: 'always' | 'unfocused' | 'off') => Promise<{ ok: true }>;
+  /** 把当前主题的几种颜色交给 main，角落卡片照着画（键见 main/sessionChibiToastHtml CHIBI_TOAST_PALETTE_KEYS） */
+  notificationSetToastPalette?: (palette: Record<string, string>) => Promise<{ ok: true }>;
   wecomGroupNotification: {
     getState: () => Promise<{ configured: boolean; enabled: boolean; maskedKey?: string }>;
     saveAndTest: (

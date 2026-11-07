@@ -1,5 +1,5 @@
-// Team · 评论体验与系统通知（桌面）：D-243 选区批注（评论「加入回复」、描述「加入评论」、草稿刷新可恢复、合并发送）；
-// D-244 提及 chip、时间线一次全取、设置·通知「系统通知」开关。团队空间、数字员工、任务、评论经控制面对外接口准备，收尾删掉。
+// Team · 评论体验与角落角色开关（桌面）：D-243 选区批注（评论「加入回复」、描述「加入评论」、草稿刷新可恢复、合并发送）；
+// D-244 提及 chip、时间线一次全取、设置·通知「弹出角落角色」开关。团队空间、数字员工、任务、评论经控制面对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER } from './desktop.mjs';
 
@@ -156,7 +156,7 @@ test(acc.case('D-243', '选区批注：评论「加入回复」、描述「加�
   assert.ok(fresh.content.startsWith('> ') && fresh.content.includes('描述原文'), `描述批注没拼成引用：${fresh.content}`);
 });
 
-test(acc.case('D-244', '提及 chip 可点开员工 / 任务；时间线一次全显示；设置·通知有「系统通知」开关'), async () => {
+test(acc.case('D-244', '提及 chip 可点开员工 / 任务；时间线一次全显示；设置·通知有「弹出角落角色」开关'), async () => {
   const space = await createSpace();
   const emp = await createEmployee(space);
   const other = await createIssue(space, {});
@@ -196,10 +196,10 @@ test(acc.case('D-244', '提及 chip 可点开员工 / 任务；时间线一次�
   await until(async () => (await composer.locator('[data-mention]').count()) === 0, '退格没把 chip 整块删掉');
   assert.equal((await composer.innerText()).trim(), '', `退格后评论框里还剩：${await composer.innerText()}`);
 
-  // 设置·通知：关掉「显示系统通知」→ 刷新仍关，服务端偏好记成 muted
+  // 设置·通知：关掉「弹出角落角色」→ 刷新仍关，服务端偏好记成 muted
   await go(page, `#/settings?space=${space.id}&team=notifications`);
-  const toggle = page.getByRole('switch', { name: '显示系统通知', exact: true });
-  await until(async () => (await toggle.getAttribute('aria-checked')) === 'true' && (await toggle.isEnabled()), '「显示系统通知」开关没就绪');
+  const toggle = page.getByRole('switch', { name: '弹出角落角色', exact: true });
+  await until(async () => (await toggle.getAttribute('aria-checked')) === 'true' && (await toggle.isEnabled()), '「弹出角落角色」开关没就绪');
   await press(toggle);
   await until(
     async () => (await api('GET', `/team/v1/spaces/${space.id}/notification-preferences`)).preferences.system_notifications === 'muted',

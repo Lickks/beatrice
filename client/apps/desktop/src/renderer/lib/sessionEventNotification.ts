@@ -4,6 +4,8 @@ import {
   formatOrcaWorkerNotificationTitle,
   shouldNotifyOrcaWorkerEvent,
 } from '@/features/cc-agent/lib/orcaLeadWorkerAttention';
+import { projectIdentityKeyForSession, type ProjectNode } from '@/features/cc-agent/lib/projectGrouping';
+import { projectDisplayLabelWithMachine } from '@/features/cc-agent/lib/remoteProjectIdentity';
 import { isReviewSessionSource } from '../../shared/sessionSource';
 
 type NotificationSession = {
@@ -79,4 +81,17 @@ export function findSessionNotificationSession<T extends { id: string; title?: u
     }
   }
   return fallback;
+}
+
+/**
+ * 角落卡片第一行的项目名：和侧栏项目行同一个叫法（同名目录带父目录、远程项目带机器名）。
+ * 会话不在任何项目下（对话），或找不到会话时返回 null，main 写「个人」。
+ */
+export function sessionNotificationProject(
+  session: Parameters<typeof projectIdentityKeyForSession>[0] | null,
+  projects: readonly ProjectNode[],
+): string | null {
+  const key = session ? projectIdentityKeyForSession(session) : null;
+  const project = key ? projects.find((candidate) => candidate.projectKey === key) : undefined;
+  return project ? projectDisplayLabelWithMachine(project) : null;
 }

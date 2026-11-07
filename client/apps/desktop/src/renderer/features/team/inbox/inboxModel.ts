@@ -156,3 +156,20 @@ export function failureKind(text = ''): FailureKind {
   if (/timed? ?out|timeout|inactivity/i.test(text)) return 'timeout';
   return 'generic';
 }
+
+/** 角落角色的姿势（和 Solo 会话同一套）：运行失败 / 额度用完一类用「失败」，有结果的用「完成」，其余都是要你看一眼 / 处理的 */
+const TOAST_ERROR_TYPES = new Set([
+  'task_failed',
+  'quick_create_failed',
+  'quota_exhausted',
+  'autopilot_paused',
+  'autopilot_quota_exceeded',
+  'agent_hop_limit',
+]);
+const TOAST_DONE_TYPES = new Set(['task_completed', 'agent_completed', 'children_done', 'quick_create_done', 'goal_achieved']);
+
+export function inboxToastKind(type: string): 'done' | 'error' | 'needs-reply' {
+  if (TOAST_ERROR_TYPES.has(type)) return 'error';
+  if (TOAST_DONE_TYPES.has(type)) return 'done';
+  return 'needs-reply';
+}

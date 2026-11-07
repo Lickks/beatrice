@@ -18,8 +18,14 @@ import path from 'node:path';
 
 import { getChibiVisualDataUri, type ChibiVisualKind } from './assets/chibiVisualAssets';
 import { createLogger } from './logger';
-import { buildSessionChibiToastHtml } from './sessionChibiToastHtml';
-import type { SessionEventKind } from './sessionNotificationCopy';
+import {
+  buildChibiToastContentScript,
+  buildSessionChibiToastHtml,
+  type ChibiToastContent,
+  type ChibiToastPalette,
+  type ChibiToastSource,
+} from './sessionChibiToastHtml';
+import { getChibiToastMoreLabel, type SessionEventKind } from './sessionNotificationCopy';
 
 const log = createLogger('sessionChibiToast');
 
@@ -57,6 +63,15 @@ interface ActiveToast {
   armed: boolean;
 }
 let currentToast: ActiveToast | null = null;
+/** 这一轮展示期间被新 toast 顶掉的条数：上一条还没收起就来了新的，卡片上写「另有 N 条」；收起后清零 */
+let stackedCount = 0;
+/** renderer 推来的当前主题色；推之前为 null，壳里用默认亮 / 暗主题的值 */
+let toastPalette: ChibiToastPalette | null = null;
+
+/** 主题色已在 IPC 入口校验过（parseChibiToastPalette）；下一条 toast 起生效 */
+export function setChibiToastPalette(palette: ChibiToastPalette): void {
+  toastPalette = palette;
+}
 
 export function sessionEventKindToChibiVisual(kind: SessionEventKind): ChibiVisualKind {
   return KIND_TO_VISUAL[kind];
@@ -66,6 +81,7 @@ export function sessionEventKindToChibiVisual(kind: SessionEventKind): ChibiVisu
 export function closeSessionChibiToast(): void {
   clearToastTimers();
   currentToast = null;
+  stackedCount = 0;
   const win = toastWindow;
   toastWindow = null;
   shellLoaded = false;
@@ -147,6 +163,7 @@ function activateCurrentToast(): void {
   } finally {
     if (currentToast?.token === toast.token) {
       currentToast = null;
+      stackedCount = 0;
       clearToastTimers();
       const win = toastWindow;
       if (win && !win.isDestroyed()) win.hide();
@@ -154,68 +171,31 @@ function activateCurrentToast(): void {
   }
 }
 
-interface ToastContent {
-  title: string;
-  body: string;
-  imageSrc: string;
-  soundSrc?: string;
-}
-
-/** 壳只 load 一次：后续 toast 经这一段脚本原地换内容并重放入场动画。 */
-function buildContentSwapScript(content: ToastContent): string {
-  const payload = JSON.stringify({
-    title: content.title,
-    body: content.body,
-    imageSrc: content.imageSrc,
-    soundSrc: content.soundSrc ?? null,
-  });
-  return `(function(){
-  var input = ${payload};
-  var pet = document.getElementById('pet');
-  if (pet) {
-    pet.classList.remove('out');
-    pet.style.animation = 'none';
-    void pet.offsetWidth;
-    pet.style.animation = '';
-  }
-  var img = pet ? pet.querySelector('img') : null;
-  if (img && input.imageSrc) img.src = input.imageSrc;
-  var titleEl = pet ? pet.querySelector('.title') : null;
-  if (titleEl) titleEl.textContent = input.title;
-  var bodyEl = pet ? pet.querySelector('.body') : null;
-  if (bodyEl) bodyEl.textContent = input.body;
-  var chime = document.getElementById('chime');
-  if (chime) {
-    if (input.soundSrc) {
-      chime.src = input.soundSrc;
-      chime.play().catch(function() {});
-    } else {
-      chime.removeAttribute('src');
-    }
-  }
-})();`;
-}
-
-function applyToastContent(win: BrowserWindow, content: ToastContent): Promise<void> {
-  return win.webContents.executeJavaScript(buildContentSwapScript(content)).then(() => undefined);
+function applyToastContent(win: BrowserWindow, content: ChibiToastContent): Promise<void> {
+  return win.webContents.executeJavaScript(buildChibiToastContentScript(content)).then(() => undefined);
 }
 
 export function showSessionChibiToast(input: {
+  source: ChibiToastSource;
   title: string;
   body: string;
   kind: SessionEventKind;
   getWindow: () => BrowserWindow | null;
   onActivate: () => void;
 }): void {
-  // 上一轮仍在展示：停掉它的定时器、作废它的激活回调。窗口复用，不销毁。
+  // 上一轮仍在展示：停掉它的定时器、作废它的激活回调，计一条「另有」。窗口复用，不销毁。
   clearToastTimers();
+  stackedCount = currentToast ? stackedCount + 1 : 0;
 
   const visual = sessionEventKindToChibiVisual(input.kind);
-  const content: ToastContent = {
+  const content: ChibiToastContent = {
+    source: input.source,
     title: input.title,
     body: input.body,
+    more: stackedCount > 0 ? getChibiToastMoreLabel(stackedCount) : '',
     imageSrc: getChibiVisualDataUri(visual),
     soundSrc: getChibiSoundDataUri(input.kind),
+    palette: toastPalette,
   };
 
   const token = activeToken + 1;
@@ -236,9 +216,8 @@ export function showSessionChibiToast(input: {
   const target = win as BrowserWindow;
 
   if (!shellLoaded) {
-    // 壳 load 用**当前这条** toast 的内容构建；等待期间又来了新 toast 时,
-    // load 收敛后统一应用最新 token 的内容再亮出来。
-    const html = buildSessionChibiToastHtml(content);
+    // 壳不带内容；load 收敛后统一应用最新 token 的内容再亮出来（等待期间来的新 toast 顶掉旧的）。
+    const html = buildSessionChibiToastHtml();
     shellLoad = target
       .loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
       .then(() => {
@@ -271,6 +250,7 @@ export function showSessionChibiToast(input: {
   void present().catch(() => {
     if (currentToast?.token === token && toastWindow === target) {
       currentToast = null;
+      stackedCount = 0;
       clearToastTimers();
       if (!target.isDestroyed()) target.hide();
     }
@@ -286,6 +266,7 @@ function fadeOutThenHide(token: number): void {
   fadeTimer = setTimeout(() => {
     if (currentToast?.token !== token) return;
     currentToast = null;
+    stackedCount = 0;
     clearToastTimers();
     if (!win.isDestroyed()) win.hide();
   }, FADE_MS);
@@ -362,6 +343,8 @@ export const __testing = {
   resetForTest: (): void => {
     clearToastTimers();
     currentToast = null;
+    stackedCount = 0;
+    toastPalette = null;
     toastWindow = null;
     shellLoaded = false;
     shellLoad = null;

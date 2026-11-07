@@ -1,8 +1,9 @@
 /**
- * notificationService — 会话终态桌面通知（CC Agent session 完成 / 待回复提醒）
+ * notificationService — 角落 Q 版 Beatrice 桌面通知：Solo 会话终态（完成 / 失败 / 待回复）与 Team 收件箱新通知
  * ---------------------------------------------------------------------------
- * 主进程层。提供单一 IPC handler `notification:show-session-event`：
- *   - 桌面通道只出角落 Q 版 Beatrice，不再发系统 Notification toast。
+ * 主进程层。IPC handler：`notification:show-session-event`（Solo 会话）、`notification:set-toast-palette`（当前主题色）；
+ * Team 收件箱经 `team:notify`（team/ipc.ts）调 {@link showTeamInboxToast}。两种通知同一张卡、同一档开关：
+ *   - 桌面通道只出角落 Q 版 Beatrice，卡片第一行是来源（Solo 项目名 / 「个人」，Team 空间名）。
  *   - 点角色后把窗口拉到前台，并通过 `notification:focus-session` 把 sessionId
  *     广播给 renderer，由 renderer 路由跳转。
  *   - 飞书通道:payload.channels.feishu === true 时,额外通过 feishuIm
@@ -25,11 +26,13 @@ import { latestMessageText } from './localDb/latestMessageText';
 import { isSessionNotificationsMutedSync } from './localDb/sessionFlagRegistry';
 import { drainPersistQueue } from './messagePersistBroadcaster';
 import { createLogger } from './logger';
-import { closeSessionChibiToast, showSessionChibiToast } from './sessionChibiToast';
+import { closeSessionChibiToast, setChibiToastPalette, showSessionChibiToast } from './sessionChibiToast';
+import { parseChibiToastPalette, type ChibiToastSource } from './sessionChibiToastHtml';
 import {
   getSessionExternalNotificationText,
   getSessionNotificationBody,
   getSessionNotificationUntitled,
+  getSoloNotificationSource,
   type SessionEventKind,
 } from './sessionNotificationCopy';
 
@@ -67,6 +70,8 @@ interface ShowSessionEventPayload {
   sessionId: string;
   title: string;
   kind: SessionEventKind;
+  /** 会话所在项目的显示名（和侧栏一致）；不在任何项目下为 null，角落卡片第一行写「个人」 */
+  project: string | null;
   /**
    * 渠道偏好。renderer 侧 gate 后填入,缺省时按"仅桌面"兼容,防御漏传——
    * 当前唯一 invoke 调用方 CCAgentSidebarUpper.tsx 总是显式传 channels,
@@ -148,9 +153,9 @@ function focusWindow(
  */
 export function showDesktopSessionEvent(
   getWindow: () => BrowserWindow | null,
-  payload: Pick<ShowSessionEventPayload, 'sessionId' | 'title' | 'kind'>,
+  payload: Pick<ShowSessionEventPayload, 'sessionId' | 'title' | 'kind' | 'project'>,
 ): void {
-  const { sessionId, title, kind } = payload;
+  const { sessionId, title, kind, project } = payload;
   if (sessionId) markSessionNeedsAttention(sessionId);
   // 「消息免打扰」任务不再走外向提醒通道（系统 toast / 灵动岛 / 手机 / 飞书）；
   // 未读与角标已在上一行照常记账，任务内的提醒不受影响。
@@ -163,6 +168,7 @@ export function showDesktopSessionEvent(
   const activate = () => focusWindow(getWindow, sessionId, placement);
   try {
     showSessionChibiToast({
+      source: soloSessionSource(project),
       title: safeTitle,
       body: getSessionNotificationBody(kind),
       kind,
@@ -172,6 +178,82 @@ export function showDesktopSessionEvent(
   } catch (error) {
     log.warn('[notification] session chibi toast failed', error);
   }
+}
+
+function soloSessionSource(project: string | null): ChibiToastSource {
+  if (project?.trim()) return { label: project.trim(), icon: { kind: 'folder' } };
+  const label = getSoloNotificationSource();
+  return { label, icon: { kind: 'text', text: Array.from(label)[0] ?? '' } };
+}
+
+/** Team 收件箱新通知：渲染进程（主窗口）判断过「正在看」和空间静音后经 `team:notify` 送来 */
+export interface TeamInboxToastPayload {
+  /** 收件箱通知 id：多个窗口各自收到同一条实时事件时，按它只弹一次 */
+  itemId: string;
+  spaceName: string;
+  /** 空间头像：data URI 图片，或表情 / 文字；没设时为空串，用空间名首字 */
+  spaceAvatar: string;
+  title: string;
+  body: string;
+  kind: SessionEventKind;
+}
+
+const shownTeamItems = new Set<string>();
+const SHOWN_TEAM_ITEMS_MAX = 1_000;
+
+/** 照 Multica notification-gate：同一条通知只弹一次（多窗口、重连补发都会重复收到），记住最近 1000 条 */
+function firstTimeTeamItem(itemId: string): boolean {
+  if (shownTeamItems.has(itemId)) return false;
+  shownTeamItems.add(itemId);
+  if (shownTeamItems.size > SHOWN_TEAM_ITEMS_MAX) {
+    const oldest = shownTeamItems.values().next().value;
+    if (oldest !== undefined) shownTeamItems.delete(oldest);
+  }
+  return true;
+}
+
+/**
+ * Team 收件箱通知走和 Solo 会话同一个角落角色（同一档「始终 / 仅失焦 / 关闭」）。
+ * 点角色：窗口拉到前台，再由 onActivate 把路由推给发起的窗口。返回是否弹出。
+ */
+export function showTeamInboxToast(
+  getWindow: () => BrowserWindow | null,
+  payload: TeamInboxToastPayload,
+  onActivate: () => void,
+): boolean {
+  if (!firstTimeTeamItem(payload.itemId)) return false;
+  if (chibiNotifyMode === 'off') return false;
+  if (chibiNotifyMode === 'unfocused' && isBeatriceInForeground(getWindow)) return false;
+  const host = getWindow();
+  const placement = host && !host.isDestroyed() ? snapshotWindowPlacement(host) : null;
+  const avatar = payload.spaceAvatar.trim();
+  try {
+    showSessionChibiToast({
+      source: {
+        label: payload.spaceName,
+        icon: avatar.startsWith('data:image/')
+          ? { kind: 'image', src: avatar }
+          : { kind: 'text', text: avatar || (Array.from(payload.spaceName.trim())[0] ?? '') },
+      },
+      title: payload.title,
+      body: payload.body,
+      kind: payload.kind,
+      getWindow,
+      onActivate: () => {
+        const win = getWindow();
+        if (win && !win.isDestroyed()) {
+          if (placement) restoreWindowPlacement(win, placement);
+          else if (win.isMinimized()) win.restore();
+          bringWindowForward(win);
+        }
+        onActivate();
+      },
+    });
+  } catch (error) {
+    log.warn('[notification] team inbox chibi toast failed', error);
+    return false;
+  }
+  return true;
 }
 
 export interface NotificationServiceDeps {
@@ -197,6 +279,14 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
     return { ok: true as const };
   });
 
+  // renderer 每次切主题 / 深浅后推一次当前主题的几种颜色，角落卡片下一条起照着画
+  ipcMain.handle('notification:set-toast-palette', (_event, raw: unknown) => {
+    const palette = parseChibiToastPalette(raw);
+    if (!palette) throw new TypeError('invalid chibi toast palette');
+    setChibiToastPalette(palette);
+    return { ok: true as const };
+  });
+
   ipcMain.handle(
     'notification:show-session-event',
     async (_event, payload: ShowSessionEventPayload): Promise<void> => {
@@ -205,7 +295,7 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
       // 不来自 renderer(main 侧读库),relay 有 per-user 频控、main 侧另有 5s
       // 去重与「被远程观看则不推」收口。
       assertValidSessionEventPayload(payload);
-      const { sessionId, title, kind, channels } = payload;
+      const { sessionId, title, kind, project, channels } = payload;
       // 兜底：title 为空（极早期 session 还没生成标题）也别炸，用 sessionId 前 8 位顶上。
       const safeTitle = title?.trim() || sessionId.slice(0, 8);
 
@@ -220,7 +310,7 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
       }
 
       if (wantDesktop) {
-        showDesktopSessionEvent(getWindow, { sessionId, title: safeTitle, kind });
+        showDesktopSessionEvent(getWindow, { sessionId, title: safeTitle, kind, project });
       } else {
         // Dock/taskbar 角标独立于外发通道；即便只开飞书或两个通知开关都关闭，
         // session 进入终态后仍要在 Beatrice 内标记为需要关注。
@@ -268,6 +358,7 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
 const SESSION_EVENT_KINDS: ReadonlySet<string> = new Set(['done', 'error', 'needs-reply']);
 const SESSION_ID_MAX_LENGTH = 256;
 const SESSION_TITLE_MAX_LENGTH = 1024;
+const PROJECT_NAME_MAX_LENGTH = 512;
 
 /** show-session-event 的运行时校验:非法直接抛(invoke reject),不进任何通知通道。 */
 function assertValidSessionEventPayload(
@@ -284,6 +375,7 @@ function assertValidSessionEventPayload(
     p.title.length > SESSION_TITLE_MAX_LENGTH ||
     typeof p.kind !== 'string' ||
     !SESSION_EVENT_KINDS.has(p.kind) ||
+    !(p.project === null || (typeof p.project === 'string' && p.project.length <= PROJECT_NAME_MAX_LENGTH)) ||
     (p.channels !== undefined && (typeof p.channels !== 'object' || p.channels === null))
   ) {
     throw new TypeError('invalid session event payload');

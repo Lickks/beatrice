@@ -625,7 +625,7 @@
     },
     "notifications": {
       "title": "通知",
-      "chibiLabel": "任务完成时弹出角落角色",
+      "chibiLabel": "任务结束或团队收件箱有新通知时弹出角落角色",
       "chibiAria": "选择角落角色提示方式",
       "chibiModes": {
         "always": "始终弹出",
@@ -633,7 +633,7 @@
         "off": "关闭"
       },
       "chibiHints": {
-        "always": "无论窗口是否在前台，完成、失败或等待回复时都会出现 Beatrice，并播放提示音。",
+        "always": "无论窗口是否在前台，任务完成、失败、等待回复，或团队收件箱有新通知时都会出现 Beatrice，并播放提示音；正在看的那一条不弹。",
         "unfocused": "只有切到其他软件后才弹出角色和提示音。",
         "off": "不弹出角落角色。"
       },
@@ -643,6 +643,8 @@
       "feishuAria": "切换任务完成的飞书通知",
       "sessionEvent": {
         "untitled": "未命名任务",
+        "more": "另有 {{count}} 条",
+        "soloSource": "个人",
         "done": "已完成 ✓",
         "error": "执行失败",
         "needsReply": "需要你回复",

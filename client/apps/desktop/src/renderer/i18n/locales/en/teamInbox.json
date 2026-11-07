@@ -182,8 +182,8 @@
       }
     },
     "system": {
-      "title": "System notifications",
-      "label": "Show system notifications"
+      "title": "Desktop alerts",
+      "label": "Show the corner character"
     }
   },
   "toast": {

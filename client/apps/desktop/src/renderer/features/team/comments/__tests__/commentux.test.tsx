@@ -343,10 +343,11 @@ describe('timeline', () => {
   });
 });
 
-describe('system notification banner', () => {
+describe('inbox corner character', () => {
   const notify = vi.fn();
   let navigateCb: ((route: string) => void) | null = null;
   beforeEach(() => {
+    teamQueryClient.clear();
     notify.mockReset().mockResolvedValue(true);
     (window as unknown as { electronAPI: unknown }).electronAPI = {
       team: {
@@ -357,43 +358,89 @@ describe('system notification banner', () => {
         },
       },
     };
-    vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
   });
+  const answer = (prefs: Record<string, string>) =>
+    get.mockImplementation(async (path: string) =>
+      path === '/team/v1/spaces' ? [{ id: 's2', name: '演示空间', slug: 'demo', icon: '🚀', role: 'member' }] : { preferences: prefs },
+    );
   function Host() {
     useInboxBanner();
     const loc = useLocation();
     return <span data-testid="where">{loc.pathname + loc.search}</span>;
   }
-  const item = { id: 'n1', space_id: 's2', issue_id: 'i9', title: 'Eve mentioned you', body: 'look' };
+  const item = { id: 'n1', space_id: 's2', issue_id: 'i9', type: 'new_comment', title: 'Fix login', body: 'look', details: {} };
 
-  it('shows a banner for new inbox items while unfocused, opens that inbox row on click and marks it read', async () => {
-    get.mockResolvedValue({ preferences: {} });
+  it('pops the corner character even while focused (mode is judged in main), opens that inbox row on click and marks it read', async () => {
+    answer({});
     render(
-      <MemoryRouter initialEntries={['/team/s1/inbox']}>
+      <MemoryRouter initialEntries={['/cc-agent']}>
         <Host />
       </MemoryRouter>,
     );
     act(() => events.handler?.({ type: 'inbox:new', space_id: 's2', payload: { item } }));
-    await waitFor(() => expect(notify).toHaveBeenCalledWith({ title: 'Eve mentioned you', body: 'look', route: '/team/s2/inbox?issue=i9' }));
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith({
+        itemId: 'n1',
+        spaceName: '演示空间',
+        spaceAvatar: '🚀',
+        title: 'Fix login',
+        body: 'look',
+        kind: 'needs-reply',
+        route: '/team/s2/inbox?issue=i9',
+      }),
+    );
     expect(get).toHaveBeenCalledWith('/team/v1/spaces/s2/notification-preferences');
     act(() => navigateCb?.('/team/s2/inbox?issue=i9'));
     expect(screen.getByTestId('where').textContent).toBe('/team/s2/inbox?issue=i9');
     expect(post).toHaveBeenCalledWith('/team/v1/inbox/n1/read');
   });
 
-  it('stays quiet when muted or when the window is focused', async () => {
-    get.mockResolvedValue({ preferences: { system_notifications: 'muted' } });
+  it('uses the failure line and the failure pose for a failed run', async () => {
+    answer({});
     render(
+      <MemoryRouter>
+        <Host />
+      </MemoryRouter>,
+    );
+    act(() => events.handler?.({ type: 'inbox:new', space_id: 's2', payload: { item: { ...item, id: 'n2', type: 'task_failed', body: 'boom' } } }));
+    await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'n2', kind: 'error', body: 'failure.generic' })));
+  });
+
+  it('stays quiet when the space is muted or while I am looking at that issue', async () => {
+    answer({ system_notifications: 'muted' });
+    const { unmount } = render(
       <MemoryRouter>
         <Host />
       </MemoryRouter>,
     );
     act(() => events.handler?.({ type: 'inbox:new', space_id: 's2', payload: { item } }));
     await waitFor(() => expect(get).toHaveBeenCalled());
-    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
-    act(() => events.handler?.({ type: 'inbox:new', space_id: 's2', payload: { item } }));
     await new Promise((r) => setTimeout(r, 10));
+    unmount();
+
+    answer({});
+    for (const where of ['/team/s2/issues/i9', '/team/s2/inbox?issue=i9']) {
+      const view = render(
+        <MemoryRouter initialEntries={[where]}>
+          <Host />
+        </MemoryRouter>,
+      );
+      act(() => events.handler?.({ type: 'inbox:new', space_id: 's2', payload: { item } }));
+      await new Promise((r) => setTimeout(r, 10));
+      view.unmount();
+    }
     expect(notify).not.toHaveBeenCalled();
+
+    // 同一个地址，但窗口不在前台：照弹
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    render(
+      <MemoryRouter initialEntries={['/team/s2/issues/i9']}>
+        <Host />
+      </MemoryRouter>,
+    );
+    act(() => events.handler?.({ type: 'inbox:new', space_id: 's2', payload: { item } }));
+    await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
   });
 
   it('settings toggle stores system_notifications in the notification preferences', async () => {

@@ -81,10 +81,15 @@ vi.mock('../assets/chibiVisualAssets', () => ({
   getChibiVisualDataUri: (kind: string) => `data:image/png;base64,${kind}`,
 }));
 
-import { __testing, closeSessionChibiToast, showSessionChibiToast } from '../sessionChibiToast';
+vi.mock('../i18n.js', () => ({
+  t: (key: string) => (key === 'settings.notifications.sessionEvent.more' ? '另有 {{count}} 条' : key),
+}));
+
+import { __testing, closeSessionChibiToast, setChibiToastPalette, showSessionChibiToast } from '../sessionChibiToast';
 
 function show(kind: 'done' | 'error' | 'needs-reply', onActivate: () => void = () => undefined) {
   showSessionChibiToast({
+    source: { label: 'epm-platform', icon: { kind: 'folder' } },
     title: `t-${kind}`,
     body: 'body',
     kind,
@@ -187,5 +192,40 @@ describe('session chibi toast window reuse (E11a)', () => {
 
     expect(onActivate).toHaveBeenCalledTimes(1);
     expect(win.hide).toHaveBeenCalled();
+  });
+
+  it('fills the card with source, palette and a 「另有 N 条」 count while the previous toast is still up', async () => {
+    setChibiToastPalette({
+      surface: '#2c2c2a',
+      border: '#3c3c3a',
+      shadow: '0 4px 12px rgb(0 0 0 / 0.3)',
+      text: '#d4d4d4',
+      'text-secondary': '#a3a3a3',
+      'text-tertiary': '#737373',
+      chip: '#3c3c3a',
+    });
+    show('done');
+    await settlePresentation();
+    show('error');
+    await settlePresentation();
+    const executed = () => h.windows[0].webContents.executeJavaScript.mock.calls as unknown as string[][];
+    const scripts = executed().map(([script]) => script);
+    const payloads = scripts
+      .filter((script) => script.startsWith('window.__setToast('))
+      .map((script) => JSON.parse(script.slice('window.__setToast('.length, -2)));
+    expect(payloads[0]).toMatchObject({
+      source: { label: 'epm-platform', icon: { kind: 'folder' } },
+      title: 't-done',
+      more: '',
+      palette: { surface: '#2c2c2a', 'text-tertiary': '#737373' },
+    });
+    expect(payloads[1]).toMatchObject({ title: 't-error', more: '另有 1 条' });
+
+    // 收起后清零：下一条不再带「另有」
+    await vi.advanceTimersByTimeAsync(3800 + 250);
+    show('done');
+    await settlePresentation();
+    const last = executed().at(-1)![0];
+    expect(JSON.parse(last.slice('window.__setToast('.length, -2)).more).toBe('');
   });
 });

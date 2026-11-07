@@ -625,7 +625,7 @@
     },
     "notifications": {
       "title": "Notifications",
-      "chibiLabel": "Show a corner character when a session finishes",
+      "chibiLabel": "Show a corner character when a session finishes or your team inbox gets a new notification",
       "chibiAria": "Choose when the corner character appears",
       "chibiModes": {
         "always": "Always",
@@ -633,7 +633,7 @@
         "off": "Off"
       },
       "chibiHints": {
-        "always": "Beatrice appears with a sound whenever a session finishes, fails, or needs a reply, even if the window is in front.",
+        "always": "Beatrice appears with a sound whenever a session finishes, fails, or needs a reply, or your team inbox gets a new notification, even if the window is in front. Nothing pops up for the item you are looking at.",
         "unfocused": "The character and sound appear only after you switch away from Beatrice.",
         "off": "Do not show the corner character."
       },
@@ -643,6 +643,8 @@
       "feishuAria": "Toggle session-done FeiShu notifications",
       "sessionEvent": {
         "untitled": "Untitled session",
+        "more": "{{count}} more",
+        "soloSource": "Solo",
         "done": "Completed ✓",
         "error": "Failed",
         "needsReply": "Reply needed",

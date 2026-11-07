@@ -1,7 +1,7 @@
 /**
  * 会话终态通知文案的 main 侧统一入口。
  *
- * Desktop toast、Device Link 手机推送和普通会话的飞书私聊都从这里读取同一组
+ * Desktop toast（Solo 会话、Team 收件箱）、Device Link 手机推送和普通会话的飞书私聊都从这里读取同一组
  * renderer locale key。函数每次调用都现场执行 t()，因此 renderer 通过
  * setMainLocale() 切换语言后，下一条通知会立即跟随，不需要额外缓存或事件机制。
  */
@@ -33,4 +33,14 @@ export function getSessionExternalNotificationText(title: string, kind: SessionE
   // replacement 必须是函数：任务标题是原样数据，`$&` / `$\`` / `$'` / `$$`
   // 等 JavaScript replacement token 不能被解释成模板控制符。
   return t(EXTERNAL_KEY_BY_KIND[kind]).replaceAll('{{title}}', () => title);
+}
+
+/** 角落 toast 第一行：「另有 N 条」（这一轮展示期间被顶掉的条数） */
+export function getChibiToastMoreLabel(count: number): string {
+  return t('settings.notifications.sessionEvent.more').replaceAll('{{count}}', () => String(count));
+}
+
+/** 角落 toast 第一行的来源：Solo 会话不在任何项目下时写「个人」（和模式切换里的叫法一致） */
+export function getSoloNotificationSource(): string {
+  return t('settings.notifications.sessionEvent.soloSource');
 }

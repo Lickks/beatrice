@@ -797,6 +797,17 @@ const fanOutAwbChanged = createIpcFanOut('awb:changed');
 const fanOutTeamEvent = createIpcFanOut('team:event');
 const fanOutTeamNavigate = createIpcFanOut('team:navigate');
 
+/** Team 收件箱新通知 → 角落角色（main/team/ipc.ts parseTeamNotify 校验） */
+interface TeamInboxNotifyPayload {
+  itemId: string;
+  spaceName: string;
+  spaceAvatar: string;
+  title: string;
+  body: string;
+  kind: 'done' | 'error' | 'needs-reply';
+  route: string;
+}
+
 // 跨 Agent 迁移项的 wire 形态（同 main/cross-agent-convert/types.ts 的 MigrationItem，
 // 但 preload 是单独编译单元，不便 import；renderer 真正消费在 vite-env.d.ts 重新声明）。
 interface CrossAgentMigrationItem {
@@ -1147,8 +1158,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     openIssueWindow: (spaceId: string, issueId: string): Promise<boolean> =>
       ipcRenderer.invoke('team:openIssueWindow', spaceId, issueId),
     onEvent: fanOutTeamEvent,
-    notify: (payload: { title: string; body: string; route: string }): Promise<boolean> =>
-      ipcRenderer.invoke('team:notify', payload),
+    notify: (payload: TeamInboxNotifyPayload): Promise<boolean> => ipcRenderer.invoke('team:notify', payload),
     onNavigate: (callback: (route: string) => void): (() => void) =>
       fanOutTeamNavigate((route) => {
         if (typeof route === 'string') callback(route);
@@ -3532,10 +3542,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     sessionId: string;
     title: string;
     kind: 'done' | 'error' | 'needs-reply';
+    project: string | null;
     channels?: { desktop?: boolean; feishu?: boolean; mobile?: boolean };
   }): Promise<void> => ipcRenderer.invoke('notification:show-session-event', payload),
   notificationSetChibiMode: (mode: 'always' | 'unfocused' | 'off'): Promise<{ ok: true }> =>
     ipcRenderer.invoke('notification:set-chibi-mode', mode),
+  notificationSetToastPalette: (palette: Record<string, string>): Promise<{ ok: true }> =>
+    ipcRenderer.invoke('notification:set-toast-palette', palette),
   wecomGroupNotification: {
     getState: (): Promise<{ configured: boolean; enabled: boolean; maskedKey?: string }> =>
       ipcRenderer.invoke('wecomGroupNotification:get-state'),

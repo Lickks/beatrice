@@ -3806,6 +3806,8 @@
       "sessionEvent": {
         "error": "執行失敗",
         "untitled": "未命名任務",
+        "more": "另有 {{count}} 則",
+        "soloSource": "個人",
         "needsReply": "需要你回覆",
         "externalDone": "Beatrice · 任務「{{title}}」已完成 ✓",
         "done": "已完成 ✓",
@@ -3816,7 +3818,7 @@
       "wecomGroupPlaceholder": "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…",
       "wecomGroupLabel": "企業微信群通知",
       "chibiHints": {
-        "always": "無論視窗是否在前景，完成、失敗或等待回覆時都會出現 Beatrice，並播放提示音。",
+        "always": "無論視窗是否在前景，任務完成、失敗、等待回覆，或團隊收件匣有新通知時都會出現 Beatrice，並播放提示音；正在看的那一則不彈。",
         "off": "不彈出角落角色。",
         "unfocused": "只有切到其他軟體後才彈出角色和提示音。"
       },
@@ -3832,7 +3834,7 @@
       "feishuLabel": "任務完成或需要回復時傳送飛書 / Lark 訊息",
       "wecomGroupAria": "切換企業微信群通知總開關",
       "wecomGroupSaveAndTest": "儲存並測試",
-      "chibiLabel": "任務完成時彈出角落角色",
+      "chibiLabel": "任務結束或團隊收件匣有新通知時彈出角落角色",
       "feishuDisabledHint": "需要先在「飛書 / Lark 機器人」中配置 bot 並向它傳送一條訊息以完成繫結。",
       "wecomGroupTestMessage": "Beatrice 企業微信群通知測試成功",
       "feishuHint": "透過已繫結的飛書或 Lark 機器人，向你私聊傳送一條訊息；僅在視窗失焦時傳送。",

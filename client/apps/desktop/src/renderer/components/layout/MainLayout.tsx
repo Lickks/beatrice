@@ -82,7 +82,6 @@ import {
 } from '@/hooks/useRightSidebarResize';
 import { isSecondaryWindow } from '@/lib/secondaryWindow';
 import { useUpdateNotice } from '@/hooks/useUpdateNotice';
-import { syncNotificationsEnabledToMain } from '@/hooks/useNotificationSettings';
 import { requestNewWorkerFromShortcut } from '@/features/cc-agent/lib/newWorkerShortcut';
 import { useSessionBrowseHistory } from '@/features/cc-agent/useSessionBrowseHistory';
 import { useAuth } from '@/contexts/AuthContext';
@@ -411,10 +410,6 @@ export function MainLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const { t } = useTranslation();
-
-  useEffect(() => {
-    syncNotificationsEnabledToMain();
-  }, []);
 
   const isSettingsRoute = location.pathname === '/settings';
   const hasInlineControlledBanner = hasInlineControlledBannerPath(location.pathname);

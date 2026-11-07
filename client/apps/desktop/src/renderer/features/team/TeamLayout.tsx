@@ -56,7 +56,6 @@ import { NavigationProgress } from './components/motion';
 import { useChatUnread } from './chat/useChatUnread';
 import { patchPins, refreshPins, usePinList } from './query/pins';
 import { TeamQueryProvider } from './query/TeamQueryProvider';
-import { useInboxBanner } from './inbox/useInboxBanner';
 import { useHasIssueDraft } from './issues/draftStore';
 import { ModeSwitcher } from './ModeSwitcher';
 import { saveRoute, teamMode } from './modeStore';
@@ -315,7 +314,6 @@ function TeamShell() {
   useTeamGlobalShortcuts(spaceId);
   const newIssueKey = useAppShortcutDisplay('team-new-issue');
   const hasIssueDraft = useHasIssueDraft(spaceId);
-  useInboxBanner();
   const isMac = window.electronAPI?.platform === 'darwin';
   // ChromeActions 钉在窗口左上角（mac 让红绿灯），切换器紧跟其后，与 Solo 侧栏顶行同一位置
   const chromeLeft = isMac ? CHROME_ACTIONS_GEOMETRY.macTrafficLightLeft : CHROME_ACTIONS_GEOMETRY.defaultLeft;

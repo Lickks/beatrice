@@ -625,7 +625,7 @@
     },
     "notifications": {
       "title": "알림",
-      "chibiLabel": "세션 완료 시 코너 캐릭터 표시",
+      "chibiLabel": "세션 완료 또는 팀 받은편지함에 새 알림이 오면 코너 캐릭터 표시",
       "chibiAria": "코너 캐릭터 표시 방식 선택",
       "chibiModes": {
         "always": "항상 표시",
@@ -633,7 +633,7 @@
         "off": "끄기"
       },
       "chibiHints": {
-        "always": "창이 앞에 있어도 완료, 실패, 답장 대기 시 Beatrice가 나타나고 알림음이 납니다.",
+        "always": "창이 앞에 있어도 완료, 실패, 답장 대기 시 또는 팀 받은편지함에 새 알림이 오면 Beatrice가 나타나고 알림음이 납니다. 보고 있는 항목은 표시하지 않습니다.",
         "unfocused": "Beatrice에서 벗어난 뒤에만 캐릭터와 알림음이 나타납니다.",
         "off": "코너 캐릭터를 표시하지 않습니다."
       },
@@ -643,6 +643,8 @@
       "feishuAria": "세션 완료 Feishu 알림 전환",
       "sessionEvent": {
         "untitled": "제목 없는 세션",
+        "more": "외 {{count}}건",
+        "soloSource": "개인",
         "done": "완료됨 ✓",
         "error": "실행 실패",
         "needsReply": "답변이 필요합니다",

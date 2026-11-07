@@ -121,6 +121,7 @@ import {
   findSessionNotificationSession,
   isReviewSessionNotificationTarget,
   resolveSessionEventNotification,
+  sessionNotificationProject,
 } from '@/lib/sessionEventNotification';
 import type { Session } from '@/lib/ccAgent.types';
 import {
@@ -1029,6 +1030,8 @@ function ExpandedView({
   // 是 `[]` 依赖的稳定回调,直接闭包 t 会钉住首次渲染的语言。
   const unnamedLabelRef = useRef('');
   unnamedLabelRef.current = t('ccAgent.common.unnamedSession');
+  // 角落卡片第一行的项目名和侧栏同一个叫法；项目目录（projectUniverse）在下面才算出来，这里先占 ref
+  const notificationProjectsRef = useRef<readonly ProjectNode[]>([]);
   const fireSessionNotification = useCallback(
     (sessionId: string, kind: 'done' | 'error' | 'needs-reply') => {
       // 完成提示走桌面 toast（只服从桌面通知开关）+ 飞书（独立外发通道）。
@@ -1054,6 +1057,7 @@ function ExpandedView({
           sessionId,
           title,
           kind,
+          project: sessionNotificationProject(session, notificationProjectsRef.current),
           channels: {
             desktop: desktopEnabled,
             feishu: feishuEnabled,
@@ -1434,6 +1438,7 @@ function ExpandedView({
     true,
     true,
   );
+  notificationProjectsRef.current = projectUniverse.projects;
   // Visibility is a negative overlay only. Keep the raw universe above for
   // filter/manual-order GC, and expose a separate catalogue to sidebar UI.
   const visibleProjectUniverse = useMemo(

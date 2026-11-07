@@ -88,6 +88,8 @@ export class DesktopNotifier implements Notifier {
       title: schedule.name,
       // Notifier 只接收终态 run；除 success 外都表示任务没有完成，不能显示“已完成”。
       kind: run.status === 'success' ? 'done' : 'error',
+      // 角落卡片第一行：项目目录名（侧栏项目也按目录名叫）；没绑目录的写「个人」
+      project: projectName(schedule.workingDir),
     });
   }
 
@@ -194,6 +196,11 @@ function formatDuration(diffMs: number): string {
   const m = Math.floor(sec / 60);
   const s = sec % 60;
   return s ? `${m}m ${s}s` : `${m}m`;
+}
+
+function projectName(p?: string): string | null {
+  if (!p) return null;
+  return stripTrailingPathSeparators(p).split(/[\\/]/).pop() || null;
 }
 
 function shortDir(p?: string): string | null {

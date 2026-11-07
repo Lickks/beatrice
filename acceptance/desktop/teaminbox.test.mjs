@@ -1,5 +1,6 @@
 // Team · 收件箱与订阅：D-2033 普通成员的删除任务入口（任务详情「…」）、D-2035 从任务打开时的收件箱已读；D-232 收件箱列表、已读未读、归档与恢复；D-233 设置·通知关掉「评论」；
-// D-254 收件箱地址带 ?issue= 时选中那一行（系统通知横幅点开的目标）；D-255 离开团队空间清掉那里的评论草稿；
+// D-254 收件箱地址带 ?issue= 时选中那一行（角落角色点开的目标）；D-255 离开团队空间清掉那里的评论草稿；
+// D-2242 Team 收件箱新通知弹角落角色（空间名、任务标题、主题色，点开落到收件箱，正在看时不弹）；
 // D-750 已归档分页加载、服务端筛选；D-1022 筛选「没有数字员工在工作」；D-1280 详情头「标记为已完成」；D-1281 行上「正在工作」徽标；D-2080 任务页恢复已归档的通知。
 // 临时号建团队空间、拉我进去、派任务和评论，都经控制面 /team/v1 对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
@@ -153,6 +154,73 @@ test(acc.case('D-254', '收件箱地址带 ?issue=<任务> 时选中这一行、
   await until(async () => (await selected.count()) === 1 && (await selected.innerText()).includes(issue.title), '选中的不是地址里那个任务');
   assert.ok(!(await rows().first().innerText()).includes(issue.title), '要选的任务排在第一行，看不出是按地址选中的');
   await page.getByText(issue.identifier, { exact: true }).first().waitFor();
+});
+
+/** 角落角色窗口（main 管的透明窗，壳里写着点击信号 cindy-chibi-activate）；还没弹过时为 undefined */
+function chibiToast() {
+  return app().then(({ browser }) =>
+    browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().startsWith('data:text/html') && p.url().includes('cindy-chibi-activate')));
+}
+const toastText = (toast) => toast.evaluate(() => ({
+  source: document.getElementById('source')?.textContent ?? '',
+  title: document.getElementById('title')?.textContent ?? '',
+  body: document.getElementById('body')?.textContent ?? '',
+  visible: document.visibilityState === 'visible',
+  background: getComputedStyle(document.querySelector('.card')).backgroundColor,
+}));
+
+test(acc.case('D-2242', 'Team 收件箱新通知在 Solo 页面弹角落角色：空间名、任务标题、主题色；点开落到收件箱；正在看时不弹'), async () => {
+  // 「角落角色」设成「始终弹出」（窗口在前台也弹），收尾还原
+  await go(page, '#/settings?tab=general');
+  const modes = page.getByRole('radiogroup', { name: '选择角落角色提示方式', exact: true });
+  const before = await modes.getByRole('radio', { checked: true }).innerText();
+  cleanups.push(async () => {
+    await go(page, '#/settings?tab=general');
+    await press(modes.getByRole('radio', { name: before.trim(), exact: true }));
+  });
+  await press(modes.getByRole('radio', { name: '始终弹出', exact: true }));
+
+  await go(page, '#/cc-agent');
+  await page.bringToFront();
+  const { other, space, issue } = await setup(); // 临时号把任务派给我 → 我的收件箱来一条「已分配」
+
+  let toast;
+  await until(async () => {
+    toast = await chibiToast();
+    if (!toast) return false;
+    const now = await toastText(toast).catch(() => null);
+    return now?.visible && now.title === issue.title;
+  }, '停在 Solo 页面时没弹出这条任务的角落角色', 20_000);
+  const shown = await toastText(toast);
+  assert.equal(shown.source.trim(), space.name, '卡片第一行不是团队空间的名字');
+  // 卡片底色 = 主窗口当前主题的面板底色
+  const expected = await page.evaluate(() => {
+    const probe = document.createElement('div');
+    probe.style.background = 'var(--cmd-palette-bg)';
+    document.body.appendChild(probe);
+    const color = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return color;
+  });
+  assert.equal(shown.background, expected, '卡片底色没跟 Beatrice 当前主题走');
+
+  await toast.click('#pet');
+  await until(async () => page.url().includes(`#/team/${space.id}/inbox?issue=${issue.id}`), '点角色后主窗口没打开这个空间的收件箱');
+  const selected = page.locator('[data-testid="inbox-row"][aria-current="true"]');
+  await until(async () => (await selected.count()) === 1 && (await selected.innerText()).includes(issue.title), '收件箱里选中的不是这个任务');
+
+  // 正停在这个任务上：临时号再评论 → 收件箱有这条，但不弹
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  await page.bringToFront();
+  await page.getByText(issue.identifier, { exact: true }).first().waitFor();
+  await commentAs(other, issue, 'acc-正在看时的评论');
+  const me = await login(USER, PASSWORD);
+  await until(async () => {
+    const items = await api('GET', `/team/v1/spaces/${space.id}/inbox`, { token: me.token });
+    return JSON.stringify(items).includes('acc-正在看时的评论');
+  }, '我的收件箱没收到那条评论');
+  await page.waitForTimeout(3_000);
+  assert.ok(!(await toastText(toast)).body.includes('acc-正在看时的评论'), '正在看这个任务时还是弹了');
 });
 
 test(acc.case('D-255', '离开团队空间后，那里没发出去的评论草稿被清掉'), async () => {
