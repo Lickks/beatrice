@@ -21,7 +21,7 @@
 
 | 日期 | 接入内容 | 上游基线 | 合入分支 |
 |---|---|---|---|
-| 2026-11-06 | `9e244c9ad..4f9027921d` 一轮 A+B+C **梭哈**（用户拍板「一次性全接」）：908 个 PR 单元里 800 个碰桌面，分档 A 75 / B 70 / C 66 / 已包含 20 / D 569；实际落地 **152 条**，59 条因缺前置或结构分叉没接（清单 `docs/plans/Cindy上游接入清单-2026-11-06.md`）。4 条并行线各在一个 worktree 解冲突后整合。过程要点：① 分档后又补了一轮「上游修的缺陷本仓是否真有」核对，153 条 A/B 里 96 条确有、49 条需按本仓改写、5 条本仓无此路径转 D、3 条已包含；② 上游提交带进来的 24 个 CRLF 文件归一 LF（否则合并整文件报冲突）；③ 合并遗留的「只搬调用没搬定义」逐处补回：`hasCompleteUsageSnapshot`、`dCacheCreate1h`、`requestToleratingArchivedThread`、`isTerminalTurnEvent`、`AgentEvent.hostProjection`、`isToolResultFailureLike`、`ScheduleMutationGuard`/`assertScheduleMutationGuard`；④ 测试与源码版本差按新行为对齐（agent-input-coordinator 342、sessionsStore 26、maker-shared 1298、maker-scheduler 261、maker-core 仅剩基线 3 条环境相关失败）；⑤ `ScheduleFormDialog` 的上游页签式重写没接（合并后 JSX 结构不闭合，回退本仓版本）。验证口径：落点闸门干净、单包 typecheck 与基线一致、相关单测对比基线。 | `4f9027921d`（main，`v0.1.121` 之后） | `Beatrice` |
+| 2026-11-06 | `9e244c9ad..4f9027921d` 一轮 A+B+C **梭哈**（用户拍板「一次性全接」）：908 个 PR 单元里 800 个碰桌面，分档 A 75 / B 70 / C 66 / 已包含 20 / D 569；实际落地 **152 条**，59 条因缺前置或结构分叉没接（清单 `docs/plans/Cindy上游接入清单-2026-11-06.md`）。4 条并行线各在一个 worktree 解冲突后整合。过程要点：① 分档后又补了一轮「上游修的缺陷本仓是否真有」核对，153 条 A/B 里 96 条确有、49 条需按本仓改写、5 条本仓无此路径转 D、3 条已包含；② 上游提交带进来的 24 个 CRLF 文件归一 LF（否则合并整文件报冲突）；③ 合并遗留的「只搬调用没搬定义」逐处补回：`hasCompleteUsageSnapshot`、`dCacheCreate1h`、`requestToleratingArchivedThread`、`isTerminalTurnEvent`、`AgentEvent.hostProjection`、`isToolResultFailureLike`、`ScheduleMutationGuard`/`assertScheduleMutationGuard`；④ 测试与源码版本差按新行为对齐（agent-input-coordinator 342、sessionsStore 26、maker-shared 1298、maker-scheduler 261、maker-core 仅剩基线 3 条环境相关失败）；⑤ `ScheduleFormDialog` 的上游页签式重写没接（合并后 JSX 结构不闭合，回退本仓版本）。验证口径当时只有落点闸门、单包 typecheck 和相关单测，漏掉了 desktop 全量 typecheck，合入后又补了一轮修复（见第 6 步与已知的坑 23、24）。 | `4f9027921d`（main，`v0.1.121` 之后） | `Beatrice` |
 | 2026-10-30 | 协作补齐冷恢复串行取消、持续任务授权、账号选择恢复、回报身份、图片插话、Lead缓存、身份差量、队列失败保留与Worker错误/待确认通知；接入interrupt/merge/update/status/history及带expected_generation的运行配置工具。新增D-1942～D-1951；当前边界和验证见[协作现状](../plans/Cindy协作模式差异核查-2026-10-30.md)。 | `59fdd45394`（定向协作） | `Beatrice` |
 | 2026-10-30 | Orca 九组定向对账：交付凭证、稳定计划执行快照、回报归属、错误/等待投影、完整创建选择、目标准入与同仓库源分支、FIFO 提示、诊断脱敏。AWB/SSH × Claude/Codex 保留 Server 适配；凭证增加权限/计划往返代次失效。新增 D-1930～D-1935，完整差异与验证边界见 [核查报告](../plans/Cindy协作模式差异核查-2026-10-30.md)。 | `59fdd45394`（定向取协作逻辑） | `Beatrice` |
 | 2026-10-30 | 单条直取 `a0eac6cbea`（#6103）：订阅生图从 Responses 宿主模型改走 Codex 独立的 `images/generations` / `images/edits`，修部分账号 400。按终态手工映射到 `beatrice-brain`，不 cherry-pick：多账号 `providerId`、`imageProtocol` 和上游媒体文档本仓没有，一律剔除；前置 `a1f677a49`、`b8ab1d51c` 不接。这个适配器在产品模式下只有 Ghost 插件的 `GhostCindySlot` 会调，AWB 会话走不到，接入是为了让节点侧 `awb_node/image_tool.py` 与上游同一份协议（用户拍板） | `9e244c9ad`（main，`v0.1.115` 之后） | `Beatrice` |
@@ -195,17 +195,26 @@ scripts/upstream_gate.py diff Beatrice..HEAD    # 命中 REJECT 或悬空 import
 的文件（`?raw` 之类按目标文件是否存在判断）。测试文件和 `scripts/fixtures/` 不扫——那里的
 内联 fixture 字符串会被误判。
 
-**基线对比是唯一可信的验收口径。** 本仓 typecheck 和单测都有大量存量失败，只看「有没有报错」必然误判——要比的是**接入前后的失败集合是否逐条一致**。
+**基线对比是唯一可信的验收口径。** 要比的是**接入前后的失败集合是否逐条一致**，不是「有没有报错」。
+
+上游接入属于跨 package 改动，**必须跑 desktop 全量 typecheck**（AGENTS.md 允许跨 package 时跑，先 `ps aux | grep tsc` 确认没人在跑）。单包 typecheck 看不到 renderer 和 main：2026-11-06 那轮只跑了单包，desktop 留下 300 个类型错误，其中 `Cannot find name` / 方法不存在的都是运行时必抛的错（登录后主界面崩、思考块不落库、费用记不上），全部是合完才被用户撞到。
 
 ```bash
-# 单包 typecheck（禁止全量，见 AGENTS.md）。分别在接入分支和 Beatrice 上跑，比对报错文件与条数
-bun run --cwd client/packages/<包> tsc --noEmit
+# desktop 全量 typecheck：接入分支与接入前基点各跑一次，新增错误必须清零
+cd client/apps/desktop && bun run typecheck
 
-# 单测：跑改动目录下的全部测试，两边比对失败用例名（去掉耗时后 diff）
-bun run --cwd client/packages/<包> vitest run --reporter=basic <文件列表>
+# 其它改到的包
+bun run --filter <包名> --if-present typecheck
+
+# 单测：接入改到的全部测试文件 + desktop 全量单测，与基点逐条比对失败用例
+ELECTRON_OVERRIDE_DIST_PATH=<主检出>/client/node_modules/electron/dist \
+  bunx vitest run --maxWorkers=4 --reporter=dot <文件列表>
+cd client && node scripts/check-i18n.mjs
 ```
 
-比对基线**不要用 `git worktree`**：worktree 里的 `node_modules` 只能软链回主检出，vitest 会因路径解析不一致把整个文件报成 collect 失败，看起来像「基线没这个问题」。正确做法是在主检出上 `git checkout Beatrice` 单跑，跑完切回来。
+基点用 `git worktree add --detach <草稿目录> <基点>` 开一份，在里面 `bun run install:deps`（不要软链主检出的 `node_modules`），跑完 `git worktree remove --force`。
+
+`check:i18n` 只比五种语言的 key 是否一致，**查不出「代码引用了、五种语言都没有」的 key**。接入后对改到的源码再扫一遍 `t('…')` 字面量和 `` t(`前缀.${x}`) `` 的前缀是否在 `zh-CN/common.json` 里（11-06 那轮漏了定时任务周期描述、本地库错误页等十几处，界面直接显示 key）。
 
 ```bash
 # 按 AGENTS.md「手动重启」用 restart:desktop:remote 重启桌面
@@ -250,6 +259,8 @@ git push origin Beatrice
    - 出口闸门现在会拦悬空 import（见第 6 步），别跳过。
    - 只接了调用、没接定义时，症状是「类型检查过 / dev 起不来」；改完至少用 `bunx esbuild` 按 electron-vite 的口径 bundle 一次主进程入口。
    - 上游测试也不能整份取：它们常引用本仓没有的导出（`AUTO_REVIEW_DELEGATED_CONTINUATION`、`MAIN_OWNED_SEND_CONTEXT`、`shared/forwardedRequest` 等），会直接把 suite 打成 transform 失败。
+23. **上游测试文件整份覆盖后，跑不起来也不会报在你眼前**：vitest 对 import 失败的文件只记一行 `FAIL`，`Tests N passed` 照样好看，只看用例数会误判全绿。看 `Test Files` 那行有没有 failed。11-06 那轮 `runnerQueuedDispatch`、`runnerBackgroundTasks` 被换成上游新版，引用本仓没有的 `botAutonomy`、`codex-custom-provider-route`，整文件没跑过。这类文件按「本仓版本 + 该 PR 真正针对已接入行为的用例」接，不整份取 theirs。
+24. **语言包也会被整份覆盖成 CRLF 或上游全集**：11-06 那轮 `zh-CN`、`en` 的 `common.json` 被换成 CRLF，另带进 3500 个本仓用不到的上游 key；合并 Beatrice 最新代码时又把 Beatrice 自己刚加的文案冲掉。接完 `git ls-files --eol client | grep -v 'w/lf'` 查换行，用接入前后的 key 集合比对查丢失。
 
 ## 当前待接清单
 
@@ -285,8 +296,8 @@ B 档没接的 7 条及依据：
 扫一眼，凡是「N 行全删」的文件都得用 `git merge-file` 三方重建。
 
 **「只搬调用、没搬定义」是本轮最高频的漏接**，而且单包 typecheck 和单测都拦不住
-（renderer 不在 `maker-core` 的 tsconfig 里，本机又禁止全量 typecheck），要到起 dev
-客户端才炸。本轮踩到五次：`resolved-app-theme.ts`、`window-theme-mode-store.ts`、
+（renderer 不在 `maker-core` 的 tsconfig 里），只有 desktop 全量 typecheck 能拦下，
+不跑就要到起 dev 客户端才炸。本轮踩到五次：`resolved-app-theme.ts`、`window-theme-mode-store.ts`、
 `sessionSwitchCommands.ts` 三个模块整份没带进来，`DIALOGUE_FILTER_KEY` 常量没带，
 `AgentIslandService.notifySessionActivityConsumer` 方法体没带。
 

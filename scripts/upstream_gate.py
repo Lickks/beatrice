@@ -157,7 +157,11 @@ def main(argv: list[str]) -> int:
         if rejects:
             print(f"\n拒收落点 {len(rejects)} 处 —— 这批接进了产品模式下不执行的代码。")
             return 1
-        changed = [f for f in git("diff", "--name-only", *targets[0].split("..")).splitlines() if f]
+        # 只有 client/ 是上游的落点;server/ 前端不在 existing 集合里,扫它全是误报。
+        changed = [
+            f for f in git("diff", "--name-only", *targets[0].split("..")).splitlines()
+            if f.startswith("client/")
+        ]
         import_hits = scan_imports(changed)
         if import_hits:
             print(f"\n悬空 import {len(import_hits)} 处 —— 这批引用了仓库里不存在的模块"
