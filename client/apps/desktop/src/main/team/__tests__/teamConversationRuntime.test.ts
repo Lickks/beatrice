@@ -9,7 +9,7 @@ const { handlers, request, soloWrite, makerConstructor, sessionConstructor, sent
 vi.mock('electron', () => ({ ipcMain: { handle: (channel: string, fn: (...args: unknown[]) => unknown) => handlers.set(channel, fn) },
   BrowserWindow: { getAllWindows: () => sent.map(frames => ({ isDestroyed: () => false,
     webContents: { send: (_channel: string, frame: unknown) => frames.push(frame) } })) }, dialog: {}, Notification: class {}, shell: {} }));
-vi.mock('../../messagePersistBroadcaster.js', () => new Proxy({}, { get: () => soloWrite }));
+vi.mock('../../messagePersistBroadcaster.js', () => new Proxy({}, { get: (_, key) => (key === 'then' ? undefined : soloWrite) }));
 vi.mock('../../localDb/ipc/messages.js', () => new Proxy({}, { get: () => soloWrite }));
 vi.mock('../../localDb/index.js', () => new Proxy({}, { get: () => soloWrite }));
 vi.mock('../../../../../../packages/maker-core/src/maker.js', () => ({ Maker: makerConstructor }));
@@ -26,10 +26,12 @@ vi.mock('../../awb/store.js', () => ({
   readAwbSessionCredentials: () => ({ operator: 'fake-operator', user: account.user, nodeId: 'fake-node' }),
   resolveAwbControlPlaneUrl: () => 'https://cp.example',
 }));
+vi.mock('../../notificationService.js', () => ({ showTeamInboxToast: vi.fn() }));
 vi.mock('../teamHttp.js', () => ({ TEAM_METHODS: ['GET', 'POST'], TeamHttpError: class extends Error {},
   assertTeamPath: (value: string) => value, teamRequest: request,
 }));
 
+import { snapshotOf } from '../../../test/vitest/teamConversationReplay';
 import { Maker, Session } from '@cindy/maker-core';
 import { registerTeamIpc } from '../ipc';
 import { teamConversationReplay } from '../teamConversationRuntime';
@@ -71,14 +73,14 @@ describe('production Team replay IPC → runtime → actual adapter', () => {
       raw(2, answer('first', 'one'), engine), raw(3, answer('second', 'two'), engine),
       raw(4, { type: 'team_run_finished', status: 'completed' }, engine)];
     request.mockResolvedValue(page([], 4)).mockResolvedValueOnce(page(rows.slice(0, 1)));
-    const initial = await replay(0, true);
+    const initial = snapshotOf(await replay(0, true));
     for (const event of rows.slice(1)) await stream(event);
     expect(request).toHaveBeenCalledTimes(1);
-    const [a, b] = await Promise.all([replay(1), replay(1)]);
+    const [a, b] = (await Promise.all([replay(1), replay(1)])).map((r) => snapshotOf(r));
     expect(request).toHaveBeenCalledTimes(1);
     expect(a).toEqual(b);
     await stream(rows[2]);
-    expect((await replay(1)).events).toEqual(a.events);
+    expect(snapshotOf(await replay(1)).events).toEqual(a.events);
     expect(request).toHaveBeenCalledTimes(1);
     expect(a.events.filter(row => row.event.type === 'text').map(row => (row.event.data as { text: string }).text)).toEqual(['first', 'second']);
     expect(sent[0]).toEqual(sent[1]);
@@ -92,7 +94,7 @@ describe('production Team replay IPC → runtime → actual adapter', () => {
     expect(request).toHaveBeenCalledTimes(2);
     expect(request).toHaveBeenLastCalledWith('GET', '/team/v1/chats/stream-chat/events?after_seq=4&limit=2000');
     request.mockResolvedValueOnce(page(rows));
-    const cold = await replay(0, true);
+    const cold = snapshotOf(await replay(0, true));
     expect(cold.events).toEqual([...initial.events, ...a.events]);
     expect(cold.anchors).toEqual(a.anchors);
   });
@@ -104,7 +106,7 @@ describe('production Team replay IPC → runtime → actual adapter', () => {
     await stream(raw(2, { method: 'item/completed', params: { threadId: 'thread', turnId: 'turn', item: {
       type: 'imageGeneration', id: 'image', status: 'completed', result: bytes,
     } } }, 'codex'));
-    const result = await replay(1);
+    const result = snapshotOf(await replay(1));
     expect(request).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(result)).toContain('team-media://');
     expect(JSON.stringify([result, sent])).not.toContain(bytes);
@@ -118,7 +120,7 @@ describe('production Team replay IPC → runtime → actual adapter', () => {
     await replay();
     await stream(rows[2]);
     request.mockResolvedValueOnce(page(rows.slice(1)));
-    const recovered = await replay(1);
+    const recovered = snapshotOf(await replay(1));
     expect(request).toHaveBeenCalledTimes(2);
     expect(recovered.next_cursor).toBe(3);
     expect(recovered.events.find(row => row.event.type === 'text')?.event.data).toMatchObject({ text: 'missing' });

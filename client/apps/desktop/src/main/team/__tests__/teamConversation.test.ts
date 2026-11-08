@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
+import { snapshotOf } from '../../../test/vitest/teamConversationReplay';
 import { createTeamEngineAdapter } from '@cindy/maker-core';
 import type { AgentEvent, TeamEngineAdapter } from '@cindy/maker-core';
 import { safeRelativeTarget } from '../../turn-change-set/projection.js';
 import { createGeneratedImageDelivery } from '../../cindy-media/generatedImageDelivery.js';
-import type { TeamConversationReplayResult, TeamConversationReplaySnapshot } from '../../../shared/teamConversation';
 import { firstEventAfterSeq, MAX_CACHED_TEAM_CHATS, parseTeamConversationReplayInput, TeamConversationReplayService, TEAM_CHAT_ACTIVE_MS, type TeamRawConversationEvent, type TeamRawConversationPage } from '../teamConversation';
 
 const at = '2026-10-30T12:00:00.000Z';
@@ -20,11 +20,6 @@ function isEventRecord(value: unknown): value is Record<string, unknown> {
 function fixtureEvent(input: { event: unknown }): Record<string, unknown> {
   if (!isEventRecord(input.event)) throw new Error('fixture event must be a record');
   return input.event;
-}
-/** 读快照字段的用例都在投影有变化时取：顺带断言拿到的不是 unchanged 瘦包、收窄类型 */
-function snapshotOf(result: TeamConversationReplayResult): TeamConversationReplaySnapshot {
-  if (result.unchanged) throw new Error('expected a snapshot, got an unchanged replay');
-  return result;
 }
 
 function harness(pages: TeamRawConversationPage[], translate: (event: Record<string, unknown>) => AgentEvent[] = () => []) {
@@ -404,7 +399,7 @@ describe('Team replay boundary', () => {
     ]);
     first.dispose();
     const cold = create();
-    expect((await cold.replay({ chatId: 'chat' })).events).toEqual(replay.events);
+    expect(snapshotOf(await cold.replay({ chatId: 'chat' })).events).toEqual(replay.events);
     cold.dispose();
   });
 
@@ -453,7 +448,7 @@ describe('Team replay boundary', () => {
     expect(live.turnChangeSets.find(value => value.providerTurnId === 'first')).toMatchObject({ isReversible: true, workspaceState: 'undone' });
     expect(live.turnChangeSets.find(value => value.providerTurnId === 'second')?.isReversible).toBe(false);
     const cold = new TeamConversationReplayService({ createAdapter: createTeamEngineAdapter, fetchPage: async () => page(rows), getScope: () => 'account' });
-    expect((await cold.replay({ chatId: 'chat' })).turnChangeSets).toEqual(live.turnChangeSets);
+    expect(snapshotOf(await cold.replay({ chatId: 'chat' })).turnChangeSets).toEqual(live.turnChangeSets);
     service.dispose(); cold.dispose();
   });
 
@@ -464,7 +459,7 @@ describe('Team replay boundary', () => {
       workspace_state: 'applied', is_reversible: false, incomplete_reasons: ['concurrent-workspace'] };
     for (const events of [[status, diff], [diff, status]]) {
       const h = harness([page(events.map((event, index) => raw(index + 1, event)))]);
-      expect((await h.service.replay({ chatId: 'chat' })).turnChangeSets[0]).toMatchObject({
+      expect(snapshotOf(await h.service.replay({ chatId: 'chat' })).turnChangeSets[0]).toMatchObject({
         state: 'partial', incompleteReasons: ['concurrent-workspace'], isReversible: false,
       });
     }
@@ -476,7 +471,7 @@ describe('Team replay boundary', () => {
     const status = { type: 'team_turn_change_state', native_turn_id: 'turn', record_id: 'record', digest: 'digest',
       workspace_state: 'applied', is_reversible: true, incomplete_reasons: [] };
     const h = harness([page([raw(1, diff), raw(2, status, { run_id: 'other', run_seq: 1 })])]);
-    expect((await h.service.replay({ chatId: 'chat' })).turnChangeSets[0].isReversible).toBe(false);
+    expect(snapshotOf(await h.service.replay({ chatId: 'chat' })).turnChangeSets[0].isReversible).toBe(false);
     for (const invalid of [raw(1, status, { direction: 'outbound' }), raw(1, { ...status, record_id: '' }),
       raw(1, { ...status, digest: '' }), raw(1, { ...status, command_id: 'unregistered' })]) {
       await expect(harness([page([invalid])]).service.replay({ chatId: 'chat' })).rejects.toThrow('Team turn change state');

@@ -1,4 +1,5 @@
 import { materializeToolProcessMedia } from '../cindy-media/toolProcessMedia.js';
+import { snapshotOf } from '../../test/vitest/teamConversationReplay';
 import { TeamConversationReplayService, type TeamRawConversationEvent } from '../team/teamConversation.js';
 import type { AgentEvent, TeamEngineAdapter } from '@cindy/maker-core';
 import { readToolProcessMedia, readToolProcessText } from '@cindy/maker-shared/tool-process-media';
@@ -212,7 +213,7 @@ describe('Solo and Team production tool projection parity', () => {
     const service = new TeamConversationReplayService({ createAdapter: () => adapter, getScope: () => 'account',
       fetchPage: async () => ({ events: rows, next_cursor: rows.length, high_watermark: rows.length, generation: 'generation', revision: 1 }),
       resolveMedia: async (_chatId, _runId, items) => materializeToolProcessMedia(items, {} as never, () => {}) });
-    const replay = await service.replay({ chatId: 'parity' });
+    const replay = snapshotOf(await service.replay({ chatId: 'parity' }));
     const normalize = (values: { persistId?: string; content: string }[]) => {
       const ids = new Map<string, number>();
       return values.map(value => {

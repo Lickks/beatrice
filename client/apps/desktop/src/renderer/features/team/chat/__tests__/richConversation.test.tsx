@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { snapshotOf } from '../../../../../test/vitest/teamConversationReplay';
 import { cleanup, fireEvent, render as testingRender, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -128,7 +129,7 @@ describe('Team shared rich stream', () => {
       resolveMedia: async (chatId, _runId, items) => items.map((item) => ({ kind: item.kind, url: teamProcessMediaUrl(chatId, item.path!), delivered: true })),
       fetchPage: async () => ({ events: [{ chat_id: 'chat', run_id: 'r', engine: 'codex', seq: 1, run_seq: 1, generation: 'g', direction: 'inbound', created_at: '2026-10-30T12:00:00Z', event: { method: 'item/completed', params: { threadId: 'th', turnId: 'turn', item: { type: 'imageGeneration', id: 'image', savedPath: '/tmp/generated.png', status: 'completed' } } } }], next_cursor: 1, high_watermark: 1, generation: 'g', revision: 1 }),
     });
-    const replayed = await service.replay({ chatId: 'chat', reset: true });
+    const replayed = snapshotOf(await service.replay({ chatId: 'chat', reset: true }));
     expect(replayed.events.some((entry) => entry.event.type === 'tool_use')).toBe(true);
     let state = createInitialState('codex');
     replayed.events.forEach((entry) => { state = reduceConversationEvent(state, entry); });

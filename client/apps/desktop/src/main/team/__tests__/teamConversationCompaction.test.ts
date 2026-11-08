@@ -2,6 +2,7 @@
  * 完整快照压实流式增量后，切回对话的窗口和一直开着、逐条增量对账的窗口拼出的消息必须完全一样。
  * 原始事件走真实的引擎适配器和主进程投影，展示状态走渲染端真实的 reducer。
  */
+import { snapshotOf } from '../../../test/vitest/teamConversationReplay';
 import { describe, expect, it } from 'vitest';
 import { createTeamEngineAdapter } from '@cindy/maker-core';
 import { compactStreamDeltas, type TeamConversationEvent, type TeamConversationReplayResult } from '../../../shared/teamConversation';
@@ -132,7 +133,7 @@ describe.each(['claude', 'codex'] as const)('%s：完整快照压实流式增量
       live.apply(await replay.replay({ chatId: 'chat', afterSeq: live.cursor }));
     }
     const reopened = view(engine);
-    const snapshot = await replay.replay({ chatId: 'chat', afterSeq: 0 });
+    const snapshot = snapshotOf(await replay.replay({ chatId: 'chat', afterSeq: 0 }));
     reopened.apply(snapshot);
 
     expect(reopened.messages.length).toBeGreaterThan(6);

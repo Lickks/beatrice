@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
+import { snapshotOf } from '../../../../../test/vitest/teamConversationReplay';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { TeamConversationEvent, TeamConversationReplayResult } from '../../../../../shared/teamConversation';
+import type { TeamConversationEvent, TeamConversationReplaySnapshot } from '../../../../../shared/teamConversation';
 import type { ChatMessage } from '../model';
 const bus = vi.hoisted(() => ({ emit: (_event: unknown) => {} }));
 vi.mock('../../events', () => ({ useTeamEvents: (handler: typeof bus.emit) => { bus.emit = handler; } }));
@@ -15,7 +16,7 @@ const metadata = (index: number, role: 'user' | 'assistant'): ChatMessage => ({
   content: `${role} ${index}`, created_at: date(index * 2 + (role === 'assistant' ? 1 : 0)),
   attachments: [], failure_reason: null, elapsed_ms: null, quick_actions: [],
 });
-function history(engine: 'claude' | 'codex', count = 100): TeamConversationReplayResult {
+function history(engine: 'claude' | 'codex', count = 100): TeamConversationReplaySnapshot {
   const events: TeamConversationEvent[] = Array.from({ length: count }, (_, index) => ({
     event: { type: 'text', data: { text: `assistant ${index}`, isFinal: true } },
     persistId: `raw-${index}`, createdAt: Date.parse(date(index * 2 + 1)),

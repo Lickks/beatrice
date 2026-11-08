@@ -68,7 +68,7 @@ describe('findSessionNotificationSession', () => {
 });
 
 describe('sessionNotificationProject', () => {
-  const local = { workingDir: '/work/epm-platform', remoteHostId: null, deviceLinkDeviceId: null };
+  const local = { workingDir: '/work/epm-platform', remoteHostId: undefined, deviceLinkDeviceId: undefined };
   const project = {
     projectKey: projectIdentityKeyForSession(local)!,
     scope: 'local',

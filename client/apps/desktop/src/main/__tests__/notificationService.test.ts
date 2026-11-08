@@ -566,7 +566,7 @@ describe('notificationService — channels 分发', () => {
     );
 
     showSessionChibiToast.mockClear();
-    showDesktopSessionEvent(() => null, { sessionId: '', title: '', kind: 'error' });
+    showDesktopSessionEvent(() => null, { sessionId: '', title: '', kind: 'error', project: null });
     expect(showSessionChibiToast).toHaveBeenCalledWith(
       expect.objectContaining({
         title: '未命名任務',

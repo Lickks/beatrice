@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { snapshotOf } from '../../../../../test/vitest/teamConversationReplay';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useMemo } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -81,7 +82,7 @@ describe('Team syntax through the production shared conversation body', () => {
       createAdapter: () => createTeamEngineAdapter(), getScope: () => 'account',
       fetchPage: async () => ({ events: [{ chat_id: 'chat', run_id: 'run', engine: 'codex', seq: 1, run_seq: 1, generation: 'generation', direction: 'inbound', created_at: '2026-10-31T12:00:00Z', event: { method: 'item/completed', params: { threadId: 'thread', turnId: 'turn', item: { type: 'agentMessage', id: 'answer', text: 'Original answer' } } } }], next_cursor: 1, high_watermark: 1, generation: 'generation', revision: 1 }),
     });
-    const replay = await service.replay({ chatId: 'chat', reset: true });
+    const replay = snapshotOf(await service.replay({ chatId: 'chat', reset: true }));
     let state = createInitialState('codex');
     replay.events.forEach((entry) => { state = reduceConversationEvent(state, entry); });
     const clientId = state.messages.find((message) => message.role === 'assistant')!.clientId;

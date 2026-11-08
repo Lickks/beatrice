@@ -15,7 +15,7 @@ function page(events: Record<string, unknown>[], after = 0, generation = 'g1'): 
 }
 function harness() {
   let scope = 'account';
-  const adapter: TeamEngineAdapter = { start: vi.fn(() => []), accept: vi.fn(() => [{ type: 'text', data: { text: 'delta', isFinal: false } }]),
+  const adapter: TeamEngineAdapter = { start: vi.fn(() => []), accept: vi.fn(() => [{ type: 'text' as const, data: { text: 'delta', isFinal: false } }]),
     finish: vi.fn(() => []), reset: vi.fn(), dispose: vi.fn() };
   const fetchPage = vi.fn<(chatId: string, after: number) => Promise<TeamRawConversationPage>>();
   const clearMedia = vi.fn();

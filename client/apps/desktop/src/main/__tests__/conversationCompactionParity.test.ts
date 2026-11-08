@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { snapshotOf } from '../../test/vitest/teamConversationReplay';
 import { resolve } from 'node:path';
 import { ScriptTarget, createSourceFile, isFunctionDeclaration, transpileModule } from 'typescript';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -6,7 +7,7 @@ import { createTeamEngineAdapter, type AgentEvent } from '@cindy/maker-core';
 import { createAsyncQueue } from '../../../../../packages/maker-core/src/agents/shared/async-queue.js';
 import { UsageTracker } from '../../../../../packages/maker-core/src/agents/shared/usage-tracker.js';
 import { beginClaudeConversationTurn, newClaudeTurnState, newRuntimeState, translateSdkMessage } from '../../../../../packages/maker-core/src/agents/claude-code/translator.js';
-import { newCodexRuntimeState, translateItemNotification } from '../../../../../packages/maker-core/src/agents/codex/translator.js';
+import { newCodexRuntimeState, statusTextForItem, translateItemNotification } from '../../../../../packages/maker-core/src/agents/codex/translator.js';
 import { TeamConversationReplayService, type TeamRawConversationEvent } from '../team/teamConversation.js';
 import { MAKER_PUSH } from '../maker-ipc/channels.js';
 import { isAwbBackedSession } from '../../shared/awbProfile.js';
@@ -125,7 +126,16 @@ async function soloTranslate(engine: 'claude' | 'codex', raw: Raw[]): Promise<Ag
   for (const event of raw) {
     const frame = createAsyncQueue<AgentEvent>();
     if (engine === 'claude') translateSdkMessage(event, frame, claude);
-    else translateItemNotification(event.method === 'item/started' ? 'started' : 'completed', event.params as never, frame, codex);
+    else {
+      // Production Solo (agents/codex/index.ts) pushes the item status chip on item/started and falls back to Generating... on item/completed.
+      const item = (event.params as { item: { type?: string } }).item;
+      if (event.method === 'item/started') {
+        const text = statusTextForItem(item);
+        if (text) frame.push({ type: 'status', data: { status: text, isRunning: true, ...tracker.snapshot() }, source: 'codex' } as AgentEvent);
+      }
+      translateItemNotification(event.method === 'item/started' ? 'started' : 'completed', event.params as never, frame, codex);
+      if (event.method === 'item/completed') frame.push({ type: 'status', data: { status: 'Generating...', isRunning: true, ...tracker.snapshot() }, source: 'codex' } as AgentEvent);
+    }
     frame.end();
     const batch: AgentEvent[] = [];
     for await (const translated of frame) batch.push(translated);
@@ -165,7 +175,7 @@ describe('D1956 raw compaction → Solo production wire and Team production repl
     if (engine === 'claude') {
       expect(batches[0].map(event => event.type)).toEqual(['status']);
       expect(batches[2]).toEqual([]); // status:null must not invent a Done/Thinking status.
-    } else expect(batches[0]).toEqual([]); // Codex start has no Solo compacting status.
+    } else expect(batches[0].map(event => event.type)).toEqual(['status']); // Solo chip: Compacting... on item/started.
     for (let index = 0; index < batches.length; index++) {
       for (const event of batches[index]) solo.emit(event);
       if (index === 1) {
@@ -177,14 +187,14 @@ describe('D1956 raw compaction → Solo production wire and Team production repl
     await persistence.drainPersistQueue();
     const live = solo.output();
     expect(live.map(value => value.event.type)).toEqual(engine === 'claude'
-      ? ['status', 'compact_boundary', 'text'] : ['compact_boundary', 'text']);
+      ? ['status', 'compact_boundary', 'text'] : ['status', 'compact_boundary', 'status', 'text', 'status']);
     const boundary = live.find(value => value.event.type === 'compact_boundary')!;
     expect(boundary.persistId).toBeUndefined();
     expect(boundary.event.data).toMatchObject({ boundaryId: engine === 'claude' ? `${trigger}-boundary` : 'codex-compact', trigger,
       preTokens: engine === 'claude' ? 190000 : 0, postTokens: 0, durationMs: 0 });
     expect(createMessage).toHaveBeenCalledTimes(1);
     expect(createMessage).toHaveBeenCalledWith(solo.sessionId, expect.objectContaining({
-      role: 'assistant', content: '压缩后继续回复', clientId: live.at(-1)!.persistId,
+      role: 'assistant', content: '压缩后继续回复', clientId: live.filter(value => value.event.type === 'text').at(-1)!.persistId,
     }), expect.anything());
     expect(solo.tap.mock.calls.filter(([channel]) => channel === MAKER_PUSH.EVENT).map(([, value]) => value)).toEqual(live);
 
@@ -201,14 +211,14 @@ describe('D1956 raw compaction → Solo production wire and Team production repl
       services.push(service); return service;
     };
     const replay = create();
-    const first = await replay.replay({ chatId: 'compaction' });
+    const first = snapshotOf(await replay.replay({ chatId: 'compaction' }));
     // Adapter.start owns Team run startup; compare the raw compaction window after it.
     expect(first.events[0].event).toMatchObject({ type: 'status', data: { status: 'Running', isRunning: true } });
     expect(normalize(first.events.slice(1))).toEqual(normalize(live));
     expect(first.events.filter(value => value.event.type === 'compact_boundary')).toHaveLength(1);
-    expect((await replay.replay({ chatId: 'compaction', afterSeq: first.next_cursor })).events).toEqual([]);
-    expect(normalize((await replay.replay({ chatId: 'compaction' })).events)).toEqual(normalize(first.events));
-    const cold = await create().replay({ chatId: 'compaction', reset: true });
+    expect(await replay.replay({ chatId: 'compaction', afterSeq: first.next_cursor })).toMatchObject({ unchanged: true, next_cursor: first.next_cursor });
+    expect(normalize(snapshotOf(await replay.replay({ chatId: 'compaction' })).events)).toEqual(normalize(first.events));
+    const cold = snapshotOf(await create().replay({ chatId: 'compaction', reset: true }));
     expect(normalize(cold.events)).toEqual(normalize(first.events));
     expect(new Set(cold.events.map(value => `${value.seq}:${value.eventIndex}`)).size).toBe(cold.events.length);
     expect(diagnostics).not.toHaveBeenCalled();
