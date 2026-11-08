@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import io
 import json
@@ -4330,7 +4331,7 @@ def read_agent_transcript(
 
     try:
         parent_fd, name = open_operator_parent(
-            home, (*segments, *rel[:-1]), uid=None, gid=None, create=False
+            home, (*segments, *rel), uid=None, gid=None, create=False
         )
     except FileNotFoundError:
         return None
@@ -4343,6 +4344,9 @@ def read_agent_transcript(
         except FileNotFoundError:
             return None
         except OSError as e:
+            # O_NOFOLLOW 命中叶子软链：链接指向根外，按越界处理
+            if e.errno == errno.ELOOP:
+                raise FsError("path escapes agent transcripts root", "fs_path_escape") from e
             raise FsError("not a transcript file", "fs_path_forbidden") from e
         try:
             st = os.fstat(fd)
