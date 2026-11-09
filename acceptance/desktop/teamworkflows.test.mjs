@@ -1,5 +1,5 @@
 // Team · 工作流与自定义状态：D-226 设置里新建状态、从模板建工作流；D-227 编辑器设交接、去掉在用的列时映射任务；
-// D-900 项目看板列头改交接、只用于本项目；D-901 完整流程面板与任务详情的流程卡；D-902 新建任务「创建后交给 X」。
+// D-900 项目看板列头改交接、只用于本项目；D-2263 列压到最窄时状态名不折行；D-901 完整流程面板与任务详情的流程卡；D-902 新建任务「创建后交给 X」。
 // D-2054 成员用模板建工作流、空间里缺模板要的状态：提示写出缺哪个、保存不可点；管理员补上后可以保存（照 Multica #9388）。
 // D-2081 编辑器里新建状态后不用先保存就能设交接（照 Multica #9385）；D-2085 流程卡「管理工作流…」（照 Multica #9352）；D-2088 交接去向的文案（照 Multica #9414）。
 // 团队空间、项目、任务经控制面对外接口准备，团队空间收尾经接口删掉（连同其中的工作流、状态、任务）。
@@ -529,4 +529,29 @@ test(acc.case('D-2060', '项目属性栏的工作流按钮只写名字，悬停�
   await item.waitFor();
   assert.match(await item.innerText(), /2 个状态 · 1 步自动交接/, '工作流选项第二行没写交接数');
   await page.keyboard.press('Escape');
+});
+
+test(acc.case('D-2263', '项目看板列压到最窄 220px、列头露出「交给…」时，「进行中」仍是一行，列头不超出列宽'), async () => {
+  const token = await login();
+  const space = await createSpace(token);
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { token, body: { title: accName('proj') } });
+  await sharedFlow(token, space, [project]);
+  await openProject(space, project);
+
+  const column = page.getByRole('region', { name: '进行中', exact: true });
+  await column.evaluate((el) => { el.style.maxWidth = '220px'; });
+  const header = column.locator('header');
+  await header.hover();
+  await column.getByRole('button', { name: '交给…', exact: true }).waitFor();
+  const m = await header.evaluate((el) => {
+    const label = [...el.querySelectorAll('span')].find((x) => x.textContent === '进行中');
+    return {
+      labelHeight: label?.getBoundingClientRect().height ?? -1,
+      lineHeight: parseFloat(getComputedStyle(el).lineHeight),
+      scroll: el.scrollWidth,
+      client: el.clientWidth,
+    };
+  });
+  assert.ok(m.labelHeight > 0 && m.labelHeight <= m.lineHeight + 1, `「进行中」折行了：高 ${m.labelHeight}px，单行 ${m.lineHeight}px`);
+  assert.ok(m.scroll <= m.client, `列头内容超出列宽：${m.scroll} > ${m.client}`);
 });

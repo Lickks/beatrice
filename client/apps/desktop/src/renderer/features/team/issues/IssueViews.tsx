@@ -943,7 +943,8 @@ function useGroups(
             header: (
               <>
                 <StatusIcon status={s} />
-                {label(s)}
+                {/* 状态名整行显示：列头右边的「交给…」等按钮挤不下时它们让，状态名不折行 */}
+                <span className="shrink-0 whitespace-nowrap">{label(s)}</span>
               </>
             ),
             has: (x) => x.status === s.key,

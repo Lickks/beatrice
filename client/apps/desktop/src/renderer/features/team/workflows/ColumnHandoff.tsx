@@ -221,10 +221,10 @@ export function ColumnHandoff({
         ) : (
           <button
             type="button"
-            className="inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-11 font-normal text-[var(--text-tertiary)] opacity-0 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover/col:opacity-100 data-[state=open]:opacity-100"
+            className="inline-flex min-w-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-11 font-normal text-[var(--text-tertiary)] opacity-0 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover/col:opacity-100 data-[state=open]:opacity-100"
           >
-            <Plus aria-hidden className="h-3 w-3" />
-            {t('handoff.add')}
+            <Plus aria-hidden className="h-3 w-3 shrink-0" />
+            <span className="truncate">{t('handoff.add')}</span>
           </button>
         )}
       </PopoverTrigger>
