@@ -305,6 +305,7 @@
   "wait": {
     "reply_from": "{{name}} の返信待ち",
     "reply_any": "返信待ち",
+    "reply_you": "あなたの返信待ち",
     "run_end": "{{agent}} の実行終了待ち",
     "run_end_any": "実行終了待ち",
     "status": "ステータス {{status}} 待ち",

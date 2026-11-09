@@ -305,6 +305,7 @@
   "wait": {
     "reply_from": "等 {{name}} 回复",
     "reply_any": "等回复",
+    "reply_you": "等你回复",
     "run_end": "等 {{agent}} 的运行结束",
     "run_end_any": "等运行结束",
     "status": "等状态变为{{status}}",

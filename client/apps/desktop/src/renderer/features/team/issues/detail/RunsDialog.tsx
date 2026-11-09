@@ -16,6 +16,7 @@ import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
+import { STATE } from '../../stateColors';
 import { teamApi } from '../../api';
 import { ActorAvatar } from '../../avatar/ActorAvatar';
 import { TeamTip } from '../../components/TeamTip';
@@ -31,14 +32,14 @@ const dayKey = (ms: number) => new Date(ms).toLocaleDateString('en-CA', { timeZo
 
 function StatusIcon({ r }: { r: TimelineRun }) {
   const cls = 'h-3.5 w-3.5 shrink-0';
-  if (r.active) return r.run.status === 'running' ? <Loader2 className={cn(cls, 'animate-spin text-[var(--diff-add-fg)]')} aria-hidden /> : <Clock className={cls} aria-hidden />;
-  if (r.run.status === 'completed') return <Check className={cn(cls, 'text-[var(--diff-add-fg)]')} aria-hidden />;
-  if (r.run.status === 'failed') return <AlertCircle className={cn(cls, 'text-[var(--error-fg)]')} aria-hidden />;
+  if (r.active) return r.run.status === 'running' ? <Loader2 className={cn(cls, 'animate-spin', STATE.orange.icon)} aria-hidden /> : <Clock className={cn(cls, STATE.gray.icon)} aria-hidden />;
+  if (r.run.status === 'completed') return <Check className={cn(cls, STATE.green.icon)} aria-hidden />;
+  if (r.run.status === 'failed') return <AlertCircle className={cn(cls, STATE.red.icon)} aria-hidden />;
   return <Ban className={cn(cls, 'text-[var(--text-tertiary)]')} aria-hidden />;
 }
 
 function barTone(r: TimelineRun): string {
-  if (r.active) return 'animate-pulse bg-[var(--info-700)] opacity-70';
+  if (r.active) return cn('animate-pulse opacity-70', STATE.orange.dot);
   if (r.run.status === 'failed') return 'bg-[var(--error-fg)] opacity-80';
   if (r.run.status === 'cancelled') return 'bg-[var(--text-disabled)] opacity-60';
   return r.priced ? 'bg-[var(--usage-model-1)] opacity-80' : 'border border-dashed border-[var(--text-disabled)]';

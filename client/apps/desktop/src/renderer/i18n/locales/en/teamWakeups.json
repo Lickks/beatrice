@@ -305,6 +305,7 @@
   "wait": {
     "reply_from": "waiting for {{name}} to reply",
     "reply_any": "waiting for a reply",
+    "reply_you": "waiting for your reply",
     "run_end": "waiting for {{agent}}'s run to end",
     "run_end_any": "waiting for a run to end",
     "status": "waiting for status {{status}}",

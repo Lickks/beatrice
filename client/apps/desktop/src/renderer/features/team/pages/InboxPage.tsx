@@ -27,6 +27,7 @@ import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
+import { STATE } from '../stateColors';
 import { matchesKeyboardEvent } from '../../../../shared/appShortcuts';
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
@@ -362,7 +363,7 @@ function InboxRow({
             {activity && (
               <span data-testid="inbox-activity-badge" data-activity={activity}>
                 {activity === 'running' ? (
-                  <ShimmerText className="text-[var(--warning-accent)]">{t('list.activity_running')}</ShimmerText>
+                  <ShimmerText className={STATE.orange.text}>{t('list.activity_running')}</ShimmerText>
                 ) : (
                   t('list.activity_queued')
                 )}

@@ -16,6 +16,7 @@ import { MENU_ITEM_CLASS } from '@/features/cc-agent/sidebar/menuStyles';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { STATE } from '../stateColors';
 import { decodeTeamError } from '../api';
 import { OptionsPicker } from '../issues/pickers';
 import type { ContextMenuState } from '../components/contextMenu';
@@ -24,15 +25,15 @@ import { formatBytes } from '../skills/skills';
 import { employeeApi, type Access, type TeamEmployee, type Workload } from './types';
 
 export const WORKLOAD_DOT: Record<Workload, string> = {
-  working: 'bg-[var(--warning-accent)]',
-  queued: 'bg-[var(--text-tertiary)]',
+  working: STATE.orange.dot,
+  queued: STATE.gray.dot,
   idle: 'bg-[var(--remote-status-disconnected)]',
 };
 
 /** 详情标题旁：点和字同色，工作中是和任务上「工作中」同一个橙，排队用三级灰，空闲用次级文字色（比三级灰深，白底上看得清） */
 const WORKLOAD_TONE: Record<Workload, { dot: string; text: string }> = {
-  working: { dot: 'bg-[var(--warning-accent)]', text: 'text-[var(--warning-accent)]' },
-  queued: { dot: 'bg-[var(--text-tertiary)]', text: 'text-[var(--text-tertiary)]' },
+  working: { dot: STATE.orange.dot, text: STATE.orange.text },
+  queued: { dot: STATE.gray.dot, text: STATE.gray.text },
   idle: { dot: 'bg-[var(--text-secondary)]', text: 'text-[var(--text-secondary)]' },
 };
 

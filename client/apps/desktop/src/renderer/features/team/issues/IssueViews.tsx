@@ -19,6 +19,7 @@ import { formatAbsolute, formatRelative } from '@/hooks/useRelativeTime';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
+import { STATE } from '../stateColors';
 import { useContextMenu } from '../components/contextMenu';
 import { HoverCard } from '../components/HoverCard';
 import { ShimmerText } from '../components/motion';
@@ -195,7 +196,7 @@ export function WorkingBadge({ employees, runs }: { employees?: WorkingEmployee[
                 <li key={i} className="flex items-center gap-2" data-run-state={state ?? undefined}>
                   <ActorFace name={r.employee_name} type="employee" id={r.employee_id} size="sm" />
                   <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">{nameOf(r.employee_id, r.employee_name)}</span>
-                  <span className={state === 'running' ? 'text-[var(--warning-accent)]' : 'text-[var(--text-tertiary)]'}>
+                  <span className={state === 'running' ? STATE.orange.text : STATE.gray.text}>
                     {state === 'queued' ? t('activity.queued') : t('activity.running')}
                   </span>
                   {state === 'running' && <Elapsed since={r.started_at ?? r.created_at} />}
@@ -209,9 +210,7 @@ export function WorkingBadge({ employees, runs }: { employees?: WorkingEmployee[
       <span
         className={cn(
           'inline-flex h-5 shrink-0 items-center gap-1 rounded-full pl-0.5 pr-2 text-xs font-medium',
-          working
-            ? 'bg-[color-mix(in_srgb,var(--warning-accent)_14%,transparent)] text-[var(--warning-accent)]'
-            : 'bg-[var(--surface-hover-soft)] text-[var(--text-tertiary)]',
+          working ? STATE.orange.tint : STATE.gray.tint,
         )}
         aria-label={t(working ? 'working.who' : 'activity.queuedWho', { names: shown.map((e) => nameOf(e.id, e.name)).join('、') })}
         data-testid={working ? 'working-badge' : 'queued-badge'}
@@ -250,7 +249,7 @@ export function FailedRunTag({ run, onOpen }: { run?: TeamRun; onOpen?: (run: Te
       tabIndex={onOpen ? 0 : undefined}
       data-failed-run-tag={run.id}
       title={t('failedBanner', { name: run.employee_name, reason })}
-      className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-[var(--error-bg)] px-1.5 text-xs font-medium text-[var(--error-fg)] hover:underline"
+      className={cn('inline-flex h-5 shrink-0 items-center gap-1 rounded-full px-1.5 text-xs font-medium hover:underline', STATE.red.tint)}
       onClick={open}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') open(e);

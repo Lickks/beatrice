@@ -1,4 +1,4 @@
-"""Team · 工作流与自定义状态：W-53 ~ W-55、W-500（看板列头改一列交接，可只用于一个项目）、W-752（状态库分类内拖动排序）、W-1049 ~ W-1052（状态进 Default、Default 限制状态、工作流 owner 权限）、W-1063（没有处理人的步骤连成一段说明）。只经控制面 /team/v1 对外接口。
+"""Team · 工作流与自定义状态：W-53 ~ W-55、W-500（看板列头改一列交接，可只用于一个项目）、W-752（状态库分类内拖动排序）、W-1049 ~ W-1052（状态进 Default、Default 限制状态、工作流 owner 权限）、W-1063（没有处理人的步骤连成一段说明）、W-1139（内置状态默认色是六色表的色号）。只经控制面 /team/v1 对外接口。
 
 交接出来的运行会被 lab 节点领走真跑；用例断言完立刻停掉。
 """
@@ -47,6 +47,16 @@ def test_status_library(cp: Cp, me: Node) -> None:
         assert must(team("DELETE", f"/statuses/{created['id']}", me), "归档状态")["archived_at"]
         assert created["key"] not in [s["key"] for s in statuses(me, sid)]
         assert team("PATCH", f"/issues/{issue['id']}", me, {"status": created["key"]}).status == 400
+
+
+@pytest.mark.case("W-1139")
+def test_builtin_status_colors(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, _made):
+        colors = {s["key"]: s["color"] for s in statuses(me, sid) if s["is_system"]}
+        assert colors == {
+            "backlog": "#6b7280", "todo": "#6b7280", "in_progress": "#f59e0b", "in_review": "#2aae5b",
+            "blocked": "#d91f37", "done": "#3b82f6", "cancelled": "#6b7280",
+        }, colors
 
 
 @pytest.mark.case("W-54")

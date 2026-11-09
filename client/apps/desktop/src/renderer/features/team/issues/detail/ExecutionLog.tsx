@@ -37,6 +37,7 @@ import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { STATE } from '../../stateColors';
 import { TeamTip } from '../../components/TeamTip';
 import { decodeTeamError, teamApi } from '../../api';
 import { teamPath } from '../../nav';
@@ -135,9 +136,9 @@ function runDuration(run: TeamRun): number | null {
 
 function RunStatusIcon({ status }: { status: TeamRun['status'] }) {
   const cls = 'h-3.5 w-3.5 shrink-0';
-  if (status === 'running') return <Loader2 className={cn(cls, 'animate-spin text-[var(--diff-add-fg)]')} aria-hidden />;
-  if (status === 'completed') return <Check className={cn(cls, 'text-[var(--diff-add-fg)]')} aria-hidden />;
-  if (status === 'failed') return <AlertCircle className={cn(cls, 'text-[var(--error-fg)]')} aria-hidden />;
+  if (status === 'running') return <Loader2 className={cn(cls, 'animate-spin', STATE.orange.icon)} aria-hidden />;
+  if (status === 'completed') return <Check className={cn(cls, STATE.green.icon)} aria-hidden />;
+  if (status === 'failed') return <AlertCircle className={cn(cls, STATE.red.icon)} aria-hidden />;
   if (status === 'cancelled') return <Ban className={cn(cls, 'text-[var(--text-tertiary)]')} aria-hidden />;
   return <Clock className={cn(cls, 'text-[var(--text-secondary)]')} aria-hidden />;
 }
@@ -485,9 +486,9 @@ export function LatestRunChip({ runs, onChanged }: { runs: TeamRun[]; onChanged:
         {failed ? (
           <AlertCircle className="h-3.5 w-3.5 shrink-0" />
         ) : run.status === 'completed' ? (
-          <Check className="h-3.5 w-3.5 shrink-0 text-[var(--diff-add-fg)]" />
+          <Check className={cn('h-3.5 w-3.5 shrink-0', STATE.green.icon)} />
         ) : run.status === 'running' ? (
-          <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--diff-add-fg)]" aria-hidden />
+          <span className={cn('h-2 w-2 shrink-0 animate-pulse rounded-full', STATE.orange.dot)} aria-hidden />
         ) : null}
         <span className="truncate">
           {failed ? t('failedTag') : t(`status.${run.status}`, { defaultValue: run.status })}
@@ -944,9 +945,9 @@ export function RunTranscriptDialog({
       .catch(() => {});
   const statusTone =
     view.status === 'failed'
-      ? 'bg-[var(--error-bg)] text-[var(--error-fg)]'
+      ? STATE.red.tint
       : view.status === 'completed'
-        ? 'bg-[var(--surface-chip)] text-[var(--diff-add-fg)]'
+        ? STATE.green.tint
         : 'bg-[var(--surface-chip)] text-[var(--text-secondary)]';
   const toolButton = 'flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]';
 

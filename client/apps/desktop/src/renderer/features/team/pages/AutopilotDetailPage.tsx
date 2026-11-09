@@ -35,6 +35,7 @@ import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { STATE } from '../stateColors';
 import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError, teamApi } from '../api';
 import { AutopilotDialog, usePickerData } from '../autopilots/AutopilotDialog';
@@ -186,11 +187,11 @@ function repoFix(ap: Autopilot, code: string | null | undefined): RepoFix | null
 }
 
 const STATUS_TONE: Record<string, string> = {
-  // 运行中：橙（和数字员工「工作中」同色）
-  running: 'text-[var(--warning-accent)]',
-  completed: 'text-[var(--diff-add-fg)]',
-  failed: 'text-[var(--error-fg)]',
-  rejected: 'text-[var(--error-fg)]',
+  // 状态六色表：运行中橙、完成绿、失败 / 被拒红
+  running: STATE.orange.text,
+  completed: STATE.green.text,
+  failed: STATE.red.text,
+  rejected: STATE.red.text,
   skipped: 'text-muted-foreground',
   ignored: 'text-muted-foreground',
 };
@@ -399,8 +400,7 @@ export function AutopilotDetailPage() {
             <TeamTip text={narrow ? failedLabel : null}>
               <button type="button" style={WINDOW_NO_DRAG_STYLE} onClick={showLatestFailure}
                 aria-label={narrow ? failedLabel : undefined}
-                className={cn('inline-flex shrink-0 items-center gap-1 rounded-full py-0.5 text-12 font-medium text-[var(--warning-accent)] hover:brightness-95',
-                  'bg-[color-mix(in_srgb,var(--warning-accent)_16%,transparent)] px-2')}>
+                className={cn('inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-12 font-medium hover:brightness-95', STATE.red.tint)}>
                 <AlertTriangle size={12} />{narrow ? failedShort : failedLabel}
               </button>
             </TeamTip>

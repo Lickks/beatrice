@@ -26,6 +26,10 @@ import { ACTIVE_RUN_STATUSES } from '../issues/types';
 import { teamPath } from '../nav';
 import { fmtTokens, totalTokens } from '../usage/model';
 import { employeeApi, type EmployeeRun } from './types';
+import { STATE } from '../stateColors';
+import { useTeamMe } from '../useTeamMe';
+import { awaitsReplyFrom, type Wakeup } from '../wakeups/model';
+import { useWakeupCues } from '../wakeups/WakeupCardCue';
 import { listRowState } from '../components/listRow';
 
 /** 概览「最近完成」最多列几条，更多去「运行」页签 */
@@ -85,29 +89,62 @@ function useRunFormat(live: boolean) {
   };
 }
 
-const ACTIVE = 'text-[var(--warning-accent)] bg-[color-mix(in_srgb,var(--warning-accent)_14%,transparent)]';
-const WAITING = 'text-[var(--text-tertiary)] bg-[var(--surface-hover-soft)]';
-/** 在跑的和任务上的「工作中」同一个橙，还没轮到的灰（和「排队中」一样） */
+/** 运行状态按状态六色表（stateColors）：在跑的橙、做完的绿、失败的红、还没轮到 / 已停止的灰 */
 const STATUS_TONE: Record<string, string> = {
-  running: ACTIVE,
-  dispatched: ACTIVE,
-  waiting_local_directory: WAITING,
-  queued: WAITING,
-  deferred: WAITING,
-  failed: 'text-[var(--error-fg)] bg-[color-mix(in_srgb,var(--error-fg)_12%,transparent)]',
+  running: STATE.orange.tint,
+  dispatched: STATE.orange.tint,
+  waiting_local_directory: STATE.gray.tint,
+  queued: STATE.gray.tint,
+  deferred: STATE.gray.tint,
+  cancelled: STATE.gray.tint,
+  completed: STATE.green.tint,
+  failed: STATE.red.tint,
 };
 
-export function RunStatusTag({ status }: { status: string }) {
+/**
+ * 跑完了、但在等你回复的运行：这位员工在这条任务上最近一次运行已完成，任务上还挂着这位员工「等你本人回复」的唤醒规则。
+ * 标签写青色「等你回复」，不写绿色「已完成」。
+ * ponytail: 唤醒只看空间摘要里每条任务的前几条预览，规则多到挤出预览时认不出；要准就让接口带上 awaiting 标记
+ */
+export function awaitingRunIds(
+  runs: EmployeeRun[],
+  summaries: Record<string, { previews: Wakeup[] }>,
+  meId: string | null | undefined,
+): Set<string> {
+  const latest = new Map<string, EmployeeRun>();
+  for (const run of runs) {
+    if (!run.issue_id) continue;
+    const key = `${run.issue_id}:${run.employee_id}`;
+    const cur = latest.get(key);
+    if (!cur || run.created_at > cur.created_at) latest.set(key, run);
+  }
+  const out = new Set<string>();
+  for (const run of latest.values()) {
+    if (run.status !== 'completed') continue;
+    const waits = summaries[run.issue_id!]?.previews ?? [];
+    if (waits.some((w) => w.employee_id === run.employee_id && awaitsReplyFrom(w, meId))) out.add(run.id);
+  }
+  return out;
+}
+
+function useAwaitingRuns(runs: EmployeeRun[], spaceId: string): Set<string> {
+  const me = useTeamMe();
+  const { summaries } = useWakeupCues(spaceId);
+  return useMemo(() => awaitingRunIds(runs, summaries, me?.id), [runs, summaries, me?.id]);
+}
+
+export function RunStatusTag({ status, awaiting = false }: { status: string; awaiting?: boolean }) {
   const { t } = useTranslation('teamRuns');
   return (
     <span
       data-run-status={status}
+      data-awaiting-me={awaiting || undefined}
       className={cn(
         'inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2 py-0.5 text-11 font-medium',
-        STATUS_TONE[status] ?? 'bg-[var(--surface-chip)] text-[var(--text-secondary)]',
+        awaiting ? STATE.teal.tint : (STATUS_TONE[status] ?? STATE.gray.tint),
       )}
     >
-      {t(`status.${status}`, { defaultValue: status })}
+      {awaiting ? t('status.awaiting') : t(`status.${status}`, { defaultValue: status })}
     </span>
   );
 }
@@ -176,11 +213,14 @@ function RunListRow({
   spaceId,
   onOpen,
   stoppable = false,
+  awaiting = false,
 }: {
   run: EmployeeRun;
   spaceId: string;
   onOpen: (run: EmployeeRun) => void;
   stoppable?: boolean;
+  /** 跑完了、在等你回复（见 awaitingRunIds） */
+  awaiting?: boolean;
 }) {
   const { t } = useTranslation('teamEmployees');
   const fmt = useRunFormat(isActive(run));
@@ -200,7 +240,7 @@ function RunListRow({
           </span>
         </span>
         <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-12 text-[var(--text-secondary)]">
-          <RunStatusTag status={run.status} />
+          <RunStatusTag status={run.status} awaiting={awaiting} />
           <span>{fmt.trigger(run)}</span>
           <span aria-hidden>·</span>
           <span>{fmt.duration(run)}</span>
@@ -247,6 +287,7 @@ export function RunsOverview({
   const { t } = useTranslation('teamEmployees');
   const { active, done } = useMemo(() => splitRuns(runs), [runs]);
   const recent = done.slice(0, RECENT_LIMIT);
+  const awaiting = useAwaitingRuns(runs, spaceId);
   const list = (items: EmployeeRun[], stoppable = false) => (
     <ul className="divide-y divide-[var(--settings-theme-card-border)] border-t border-[var(--settings-theme-card-border)]">
       {items.map((run) => (
@@ -256,6 +297,7 @@ export function RunsOverview({
           spaceId={spaceId}
           onOpen={onOpen}
           stoppable={stoppable}
+          awaiting={awaiting.has(run.id)}
         />
       ))}
     </ul>
@@ -319,6 +361,7 @@ export function RunsTab({
   const navigate = useNavigate();
   const [filter, setFilter] = useState<RunFilter>('all');
   const shown = useMemo(() => runs.filter(FILTERS[filter]), [runs, filter]);
+  const awaiting = useAwaitingRuns(runs, spaceId);
   const fmt = useRunFormat(shown.some(isActive));
   const th = 'whitespace-nowrap px-3 py-2 text-left font-normal';
   const td = 'whitespace-nowrap px-3 py-2.5';
@@ -397,7 +440,7 @@ export function RunsTab({
                       </span>
                     </td>
                     <td className={td}>
-                      <RunStatusTag status={run.status} />
+                      <RunStatusTag status={run.status} awaiting={awaiting.has(run.id)} />
                     </td>
                     <td className={cn(td, 'hidden text-[var(--text-secondary)]', WIDE)}>{fmt.trigger(run)}</td>
                     <td className={cn(td, 'tabular-nums text-[var(--text-secondary)]')}>{fmt.duration(run)}</td>

@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { STATE } from '../../stateColors';
 import { teamQueryClient } from '../../query/client';
 const { post, get, patch, confirm } = vi.hoisted(() => ({
   post: vi.fn(),
@@ -547,7 +548,7 @@ describe('WorkingToggle', () => {
     rerender(<WorkingToggle on={false} onChange={onChange} employees={[{ id: 'e1', name: 'Bot' }]} />);
     expect(button.textContent).toBe('filter.workingCount');
     expect(button.querySelector('.session-status-breathing')).toBeNull();
-    expect(button.innerHTML).toContain('text-[var(--warning-accent)]');
+    expect(button.innerHTML).toContain(STATE.orange.tint); // 状态六色表的「此刻正在跑」
   });
 });
 

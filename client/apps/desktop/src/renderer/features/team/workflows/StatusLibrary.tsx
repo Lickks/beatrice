@@ -38,13 +38,8 @@ import { CATEGORIES, type StatusCategory, type TeamStatus, type Workflow } from 
 import { useContextMenu } from '../components/contextMenu';
 import { useStatusLabel } from '../issues/pickers';
 import { Modal, StatusDot, errorText } from './parts';
+import { STATUS_DEFAULT_COLORS } from '../stateColors';
 
-const DEFAULT_COLORS: Record<StatusCategory, string> = {
-  unstarted: '#94a3b8',
-  started: '#3b82f6',
-  done: '#22c55e',
-  closed: '#64748b',
-};
 
 type Draft = { id?: string; name: string; category: StatusCategory; color: string; description: string };
 
@@ -105,8 +100,8 @@ function StatusDialog({
               aria-label={t('statuses.category')}
               value={current.category}
               onValueChange={(category) =>
-                !editing && set({ category, color: current.color === DEFAULT_COLORS[current.category]
-                  ? DEFAULT_COLORS[category] : current.color })}
+                !editing && set({ category, color: current.color === STATUS_DEFAULT_COLORS[current.category]
+                  ? STATUS_DEFAULT_COLORS[category] : current.color })}
               options={CATEGORIES.map((c) => ({ value: c, label: t(`categories.${c}`), disabled: editing }))}
             />
           )}
@@ -376,7 +371,7 @@ export function StatusLibrary({
         <h3 className={cn(SETTINGS_SECTION_TITLE_CLASS, 'flex-1')}>{t('statuses.title')}</h3>
         {canEdit && (
           <Button size="sm" variant="cta"
-            onClick={() => setDraft({ name: '', category: 'started', color: DEFAULT_COLORS.started, description: '' })}>
+            onClick={() => setDraft({ name: '', category: 'started', color: STATUS_DEFAULT_COLORS.started, description: '' })}>
             <Plus size={14} className="mr-1" />
             {t('statuses.add')}
           </Button>

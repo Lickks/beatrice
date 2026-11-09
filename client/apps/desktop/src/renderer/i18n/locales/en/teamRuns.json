@@ -25,7 +25,8 @@
     "running": "Running",
     "completed": "Completed",
     "failed": "Failed",
-    "cancelled": "Stopped"
+    "cancelled": "Stopped",
+    "awaiting": "Your reply needed"
   },
   "trigger": {
     "assign": "assigned",
