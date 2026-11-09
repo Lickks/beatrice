@@ -3,7 +3,7 @@
 // D-443 项目详情列出本项目任务挂着的目标；D-444 详情里「修改」目标约定，只提交改了的段；
 // D-453 收件箱里的目标暂停通知（目标标题、类型文案、右边嵌目标详情、在目标页打开再回来）。
 // D-2250 评论里的目标链接显示成目标卡片，悬停看状态和负责人，点了进目标详情。
-// D-2264 目标详情的排法：状态行 → 暂停横幅 → 达成条件 → 任务 → 动态 → 折叠的目标约定；右栏不重复状态。
+// D-2266 目标详情的排法：状态行 → 暂停横幅 → 达成条件 → 任务 → 动态 → 折叠的目标约定；右栏不重复状态。
 // 团队空间、数字员工、目标、任务经控制面对外接口准备，收尾先停运行，再删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, pickOption, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -363,7 +363,7 @@ test(acc.case('D-2250', '评论里的目标链接显示成目标卡片（状态�
   await until(async () => (await hash()).includes(`/team/${space.id}/goals/${goal.id}`), '点目标卡片没进目标详情');
 });
 
-test(acc.case('D-2264', '目标详情按人要看的排：标题下一行写状态和已暂停，暂停横幅在下面，再是达成条件、任务、动态，目标约定折叠在最后；右栏不重复状态和换路阶梯'), { timeout: 300_000 }, async () => {
+test(acc.case('D-2266', '目标详情按人要看的排：标题下一行写状态和已暂停，暂停横幅在下面，再是达成条件、任务、动态，目标约定折叠在最后；右栏不重复状态和换路阶梯'), { timeout: 300_000 }, async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const scope = 'acc 只改 web/**';
