@@ -384,3 +384,28 @@ def test_delete_goal_cleans_everything() -> None:
     with e.h.ctx.session() as s:
         for model in (tm.TeamGoalLedgerEntry, tm.TeamGoalUpdate, tm.TeamGoalIteration):
             assert s.query(model).filter_by(goal_id=g["id"]).count() == 0, model
+
+
+def test_startup_backfills_null_goal_sections() -> None:
+    """启动补列把 NOT NULL 的段按可空加上：存量目标的段是 NULL，回填成空串，接口不再吐 null（详情页 .trim() 会崩）。
+    已经这样补过、留着 NULL 的库，下次启动同样回填。"""
+    from sqlalchemy import text
+
+    from team_harness import sqlite_control_store
+
+    store = sqlite_control_store()
+    with store._session() as s:
+        s.add(tm.TeamGoal(id="tg_old", space_id="s", title="old", owner_type="employee", owner_id="e",
+                          proposer_id="u", created_by_id="u", created_at=iso(), updated_at=iso()))
+    with store.engine.begin() as conn:
+        for col in ("scope", "constraints", "stop_if"):
+            conn.execute(text(f"ALTER TABLE team_goals DROP COLUMN {col}"))
+    sections = "SELECT scope, constraints, stop_if FROM team_goals WHERE id = 'tg_old'"
+    store._add_missing_team_columns()
+    with store.engine.connect() as conn:
+        assert tuple(conn.execute(text(sections)).one()) == ("", "", "")
+    with store.engine.begin() as conn:
+        conn.execute(text("UPDATE team_goals SET scope = NULL, stop_if = NULL WHERE id = 'tg_old'"))
+    store._add_missing_team_columns()
+    with store.engine.connect() as conn:
+        assert tuple(conn.execute(text(sections)).one()) == ("", "", "")

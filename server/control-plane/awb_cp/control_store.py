@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Iterator
 
-from sqlalchemy import Engine, delete, func, inspect, select, text, update
+from sqlalchemy import Engine, bindparam, delete, func, inspect, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -455,6 +455,9 @@ class ControlStore:
         tables = set(inspector.get_table_names())
         mysql = self.engine.dialect.name == "mysql"
         with self._session() as session:
+            # ORM 里 NOT NULL 的列在库里却可空（下面按可空补上的，或旧版本这样补过的）：存量的 NULL 回填成 ORM 默认值，
+            # 否则接口会把 null 吐给只认字符串 / 数字的客户端
+            backfill: list[tuple[str, Any]] = []
             for table in m.ControlBase.metadata.sorted_tables:
                 if not table.name.startswith("team_") or table.name not in tables:
                     continue
@@ -462,6 +465,8 @@ class ControlStore:
                 have = set(existing)
                 for column in table.columns:
                     if column.name in have:
+                        if existing[column.name]["nullable"] and not column.nullable:
+                            backfill.append((table.name, column))
                         if mysql and isinstance(column.type, Double) and \
                                 type(existing[column.name]["type"]).__name__ == "FLOAT":
                             ddl = str(CreateColumn(column).compile(dialect=self.engine.dialect)).strip()
@@ -469,8 +474,9 @@ class ControlStore:
                         continue
                     ddl = str(CreateColumn(column).compile(dialect=self.engine.dialect)).strip()
                     if not column.nullable and column.server_default is None:
-                        # JSON 列在 MySQL 上不能带默认值：先按可空加，存量行由应用层的默认值兜底读
+                        # JSON 列在 MySQL 上不能带默认值：先按可空加，存量行回填 ORM 的标量默认值，没有标量默认值的由应用层兜底读
                         ddl = ddl.replace(" NOT NULL", "")
+                        backfill.append((table.name, column))
                     session.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {ddl}"))
             # 已从 ORM 删掉的列：留着的 NOT NULL JSON 列会让 MySQL 插入失败
             # 先把要删的列都查出来再动手：SQLite 上 inspector 和 session 共用连接，中途再查会回滚前面的写入
@@ -479,6 +485,10 @@ class ControlStore:
             goal_indexes = {i["name"] for i in inspector.get_indexes("team_goals")} if "team_goals" in tables else set()
             check_cols = {c["name"] for c in inspector.get_columns("team_goal_checks")} \
                 if "team_goal_checks" in tables else set()
+            for table_name, column in backfill:
+                if column.default is not None and column.default.is_scalar:
+                    session.execute(text(f"UPDATE {table_name} SET {column.name} = :d WHERE {column.name} IS NULL")
+                                    .bindparams(bindparam("d", column.default.arg, type_=column.type)))
             if "require_plan_confirm" in retired_cols.get("team_goals", set()):
                 self._migrate_goal_redesign(session, tables, goal_indexes)
             if "parent_id" in retired_cols.get("team_goals", set()):
@@ -666,6 +676,9 @@ class ControlStore:
         inspector = inspect(self.engine)
         tables = set(inspector.get_table_names())
         with self._session() as session:
+            # ORM 里 NOT NULL 的列在库里却可空（下面按可空补上的，或旧版本这样补过的）：存量的 NULL 回填成 ORM 默认值，
+            # 否则接口会把 null 吐给只认字符串 / 数字的客户端
+            backfill: list[tuple[str, Any]] = []
             for table in m.ControlBase.metadata.sorted_tables:
                 if not table.name.startswith("team_") or table.name not in tables:
                     continue
