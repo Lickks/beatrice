@@ -1,7 +1,7 @@
 // Team · 数字员工：D-207 手动新建 + 登记 SSH 主机；D-208 AI 起草后修改保存；D-1090 起草后继续和 AI 对话改；D-1091 没建完的 AI 草稿接着做、丢弃；D-209 Access 指定成员；D-210 转交所有者；
 // D-307 顶栏「对话 / 分配任务 / ⋯」；D-308 概览「进行中 / 最近完成」与完整运行列表；D-314 新建直接是左栏对话与右栏表单、表单默认值；D-1984 新建页只有一个页面、不发话也能直接建；
 // D-315 指令页签直接改、保留换行；D-331 完整运行列表的任务 / 对话链接；D-332 未保存提醒与「已保存」；
-// D-333 新建时头像不预设、选好才能建，勾 Skills；D-334 详情标题区；D-340 名称重名（新建、改名）；D-344 设置页自动存（常规、谁能用各存各的）、整段 MCP JSON 在「能力 → MCP」；
+// D-333 新建时头像不预设、选好才能建，勾 Skills；D-334 详情标题区和属性栏；D-340 名称重名（新建、改名）；D-344 设置页自动存（常规、谁能用各存各的）、整段 MCP JSON 在「能力 → MCP」；
 // D-345 归档横幅与「恢复」、已归档列表；D-346 重名不分大小写；D-347 未保存确认框 Ctrl+Enter 是继续编辑；
 // D-462 删除已归档的员工（确认框写释放多少磁盘）；D-690「工作」页签；D-691 列表统计列、排序、列显隐；D-692 拼音搜索、模型筛选；
 // D-693 批量归档 / 恢复；D-694 概览成功率、平均耗时；D-695 开场建议预览与对话里的「自定义开场建议」；D-600 停一次运行、停止全部运行。
@@ -372,7 +372,7 @@ test(acc.case('D-210', '转交所有者只改所有者'), async () => {
   const dialog = page.getByRole('dialog');
   await pickOption(dialog.getByLabel('新所有者', { exact: true }), { value: next.userId });
   await press(dialog.getByRole('button', { name: '确认转交', exact: true }));
-  await page.getByText(`所有者：${next.username}`, { exact: true }).waitFor();
+  await page.getByRole('region', { name: '属性', exact: true }).getByText(next.username, { exact: true }).waitFor();
 
   await openEmployees(space);
   assert.ok(!(await mineNames()).some((t) => t.includes(emp.name)), '转交后「我的」里还有它');
@@ -618,7 +618,7 @@ test(acc.case('D-333', '新建时头像不预设：没选头像时创建按不�
   await seen(page.getByRole('region', { name: 'Skill', exact: true }).getByText(skill.name, { exact: true }), '详情 Skills 页签没有这个 skill');
 });
 
-test(acc.case('D-334', '详情标题区写状态、引擎和模型、谁能用、所有者，属性栏不重复'), async () => {
+test(acc.case('D-334', '详情标题区只有名字、状态、描述；模型、所有者、谁能用、近 7 天、工号在属性栏，带 › 的行点了去对应页签'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const emp = await createEmployee(me.token, space.id);
@@ -626,17 +626,39 @@ test(acc.case('D-334', '详情标题区写状态、引擎和模型、谁能用�
   await openDetail(space, emp);
   const head = page.locator('header', { has: page.getByRole('heading', { name: emp.name, level: 2 }) });
   await seen(head.getByText('空闲', { exact: true }), '名字旁没有「空闲」');
-  for (const text of [`Claude Code · ${TEAM_MODEL}`, '仅自己', `所有者：${emp.owner_name}`]) {
-    await seen(head.getByText(text, { exact: true }), `标题区没有「${text}」`);
-  }
-  await seen(head.getByText(/^更新于 /), '标题区没有更新时间');
   await seen(head.getByRole('button', { name: '分配任务', exact: true }), '「分配任务」不在标题区');
-  const aside = page.getByRole('complementary');
-  for (const label of ['模型', '谁能用', '所有者']) {
-    assert.equal(await aside.getByText(label, { exact: true }).count(), 0, `属性栏还有「${label}」`);
+  for (const text of [`Claude Code · ${TEAM_MODEL}`, `所有者：${emp.owner_name}`]) {
+    assert.equal(await head.getByText(text, { exact: true }).count(), 0, `标题区还有「${text}」`);
   }
-  await press(page.getByRole('tab', { name: '设置', exact: true }));
-  await press(page.getByRole('tab', { name: '谁能用', exact: true }));
+  assert.equal(await head.getByText(/^更新于 /).count(), 0, '标题区还有更新时间');
+
+  const props = page.getByRole('region', { name: '属性', exact: true });
+  await seen(props.getByText(`Claude Code · ${TEAM_MODEL}`, { exact: true }), '属性栏没有「Claude Code · 模型」');
+  const text = await props.innerText();
+  const order = ['状态', '所有者', '模型', '思考强度', '谁能用', '近 7 天', '创建时间', '全部设置'].map((l) => text.indexOf(l));
+  assert.ok(order.every((i, k) => i >= 0 && (k === 0 || i > order[k - 1])), `属性栏的行不对：${text}`);
+  for (const old of ['引擎', '并发上限', '记忆', 'SSH 工具', '文档工具', '允许管理员工']) {
+    assert.ok(!text.includes(old), `属性栏还有「${old}」一行`);
+  }
+  await seen(props.getByText(emp.owner_name, { exact: true }), '属性栏「所有者」不是我');
+  await seen(props.getByText('0 次', { exact: true }), '「近 7 天」没写「0 次」');
+  await seen(props.getByText(`· 工号 ${emp.number}`, { exact: true }), '创建时间后面没有工号');
+
+  const caps = page.getByRole('region', { name: '能力', exact: true });
+  await seen(caps.getByText('未挂', { exact: true }), '「能力」里 Skills 没写「未挂」');
+  const tools = [['memory_enabled', '记忆'], ['ssh_enabled', 'SSH'], ['docs_enabled', '文档'], ['allow_manage_employees', '管理员工']]
+    .filter(([k]) => emp[k]).map(([, l]) => l).join(' · ') || '无';
+  await seen(caps.getByText(tools, { exact: true }), `「能力」里工具没写「${tools}」`);
+
+  const selected = (name) => page.getByRole('tab', { name, exact: true }).getAttribute('aria-selected');
+  await press(props.getByRole('button', { name: `Claude Code · ${TEAM_MODEL}` }));
+  assert.equal(await selected('常规'), 'true', '点「模型」没到「设置 → 常规」');
+  await press(caps.getByRole('button', { name: tools, exact: true }));
+  assert.equal(await selected('工具'), 'true', '点「工具」没到「能力 → 工具」');
+  await press(props.getByRole('button', { name: '全部设置', exact: true }));
+  assert.equal(await selected('常规'), 'true', '点「全部设置」没到「设置 → 常规」');
+  await press(props.getByRole('button', { name: '仅自己' }));
+  assert.equal(await selected('谁能用'), 'true', '点「谁能用」没到「设置 → 谁能用」');
   await seen(page.getByRole('heading', { name: '谁能用', exact: true }), '「设置 → 谁能用」页里那一组不叫「谁能用」');
   assert.equal(await page.getByText('Access', { exact: true }).count(), 0, '页面上还有英文「Access」');
 });
@@ -1102,7 +1124,7 @@ test(acc.case('D-600', '员工概览「进行中」每行能停一次运行，�
   await page.keyboard.press('Escape');
 });
 
-test(acc.case('D-1110', '空间所有者在数字员工「能力 → 工具」打开「允许管理员工」自动存，详情属性栏跟着写「开」'), async () => {
+test(acc.case('D-1110', '空间所有者在数字员工「能力 → 工具」打开「允许管理员工」自动存，详情属性栏「工具」一行跟着写上「管理员工」'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const emp = await createEmployee(me.token, space.id);
@@ -1124,7 +1146,7 @@ test(acc.case('D-1110', '空间所有者在数字员工「能力 → 工具」�
   await seen(page.getByRole('status').getByText('已保存', { exact: true }), '存好后页顶没有「已保存」');
 
   await press(page.getByRole('tab', { name: '概览', exact: true }));
-  await seen(page.getByText('允许管理员工', { exact: true }), '详情属性栏没有「允许管理员工」');
+  await seen(page.getByRole('region', { name: '能力', exact: true }).getByText(/管理员工/), '详情属性栏「工具」一行没有「管理员工」');
 });
 
 test(acc.case('D-1111', '不是空间管理员的人，在自己那名数字员工的「能力 → 工具」看到「允许管理员工」是灰的'), async () => {

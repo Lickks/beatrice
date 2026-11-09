@@ -186,7 +186,6 @@
   },
   "detail": {
     "notFound": "這名數字員工不存在，或你看不到它。",
-    "ownedBy": "所有者：{{name}}",
     "none": "無",
     "noStarters": "沒有對話開场建议。",
     "noInstructions": "還沒有指令。",
@@ -194,9 +193,7 @@
     "created": "創建時間",
     "noDescription": "沒有描述",
     "properties": "屬性",
-    "updated": "更新於 {{when}}",
-    "noSkills": "還沒有掛 Skill。",
-    "skillOff": "（已停用）",
+    "noSkills": "未掛",
     "archivedBanner": "已封存：不能被指派或 @，歷史紀錄保留。",
     "notFoundTitle": "找不到該數字員工",
     "noAccessTitle": "你沒有存取該數字員工的權限",
@@ -204,7 +201,22 @@
     "loadFailedTitle": "無法載入該數字員工",
     "loadFailedDefault": "取得該數字員工時發生錯誤。",
     "backToList": "返回數字員工列表",
-    "noInvokeToast": "你沒有權限與該數字員工對話。"
+    "noInvokeToast": "你沒有權限與該數字員工對話。",
+    "status": "狀態",
+    "owner": "所有者",
+    "limit": "上限 {{n}}",
+    "week": "近 7 天",
+    "runCount_other": "{{count}} 次",
+    "success": "成功 {{rate}}%",
+    "allSettings": "全部設定",
+    "skillCount_other": "{{count}} 個",
+    "noTools": "無",
+    "toolShort": {
+      "memory": "記憶",
+      "ssh": "SSH",
+      "docs": "文件",
+      "manage": "管理員工"
+    }
   },
   "runKind": {
     "issue": "任務",

@@ -68,6 +68,19 @@ export function lastActiveDays(activity: EmployeeActivity | undefined): number |
   return null;
 }
 
+/** 最近 days 天（含今天）的运行数和成功率（照 Multica summarizeActivityWindow） */
+export function windowSummary(activity: EmployeeActivity | undefined, days: number): { runs: number; rate: number | null } {
+  let runs = 0;
+  let completed = 0;
+  let failed = 0;
+  for (const b of activity?.buckets.slice(-days) ?? []) {
+    runs += b.total;
+    completed += b.completed;
+    failed += b.failed;
+  }
+  return { runs, rate: successRate(completed, failed) };
+}
+
 /** 成功率 = 成功 / (成功 + 失败)，已停止的不算；没有成功也没有失败时是 null（照 Multica，不能写 100%） */
 export function successRate(completed: number, failed: number): number | null {
   const outcomes = completed + failed;

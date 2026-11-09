@@ -69,7 +69,7 @@ vi.mock('../../issues/detail/ExecutionLog', () => ({
 import { EmployeeDetailPage } from '../../pages/EmployeeDetailPage';
 import { EmployeesPage } from '../../pages/EmployeesPage';
 import { dayKeys } from '../../usage/model';
-import { buildActivity, lastActiveDays, loadView, matchesPinyin, matchesSearch, sortRows, successRate, type ListRow } from '../activity';
+import { buildActivity, lastActiveDays, loadView, matchesPinyin, matchesSearch, sortRows, successRate, windowSummary, type ListRow } from '../activity';
 import type { TeamEmployee } from '../types';
 
 class ResizeObserverStub {
@@ -163,6 +163,10 @@ describe('employee activity helpers', () => {
     expect(lastActiveDays(a)).toBe(1);
     expect(lastActiveDays(map.get('e2'))).toBe(0);
     expect(lastActiveDays(undefined)).toBeNull();
+    // 昨天 1 成 1 败 1 停：近 2 天算进去，只看今天就没有
+    expect(windowSummary(a, 2)).toEqual({ runs: 3, rate: 50 });
+    expect(windowSummary(a, 1)).toEqual({ runs: 0, rate: null });
+    expect(windowSummary(undefined, 7)).toEqual({ runs: 0, rate: null });
   });
 
   it('success rate leaves stopped runs out and is null without outcomes (never a fake 100%)', () => {

@@ -186,7 +186,6 @@
   },
   "detail": {
     "notFound": "This digital employee doesn't exist or you can't see it.",
-    "ownedBy": "Owner: {{name}}",
     "none": "None",
     "noStarters": "No conversation starters.",
     "noInstructions": "No instructions yet.",
@@ -194,9 +193,7 @@
     "created": "Created",
     "noDescription": "No description",
     "properties": "Properties",
-    "updated": "Updated {{when}}",
-    "noSkills": "No skills assigned.",
-    "skillOff": "(off)",
+    "noSkills": "None",
     "archivedBanner": "Archived: it can't be assigned or @mentioned. History is kept.",
     "notFoundTitle": "Digital employee not found",
     "noAccessTitle": "You don't have access to this digital employee",
@@ -204,7 +201,24 @@
     "loadFailedTitle": "Couldn't load this digital employee",
     "loadFailedDefault": "Something went wrong while fetching this digital employee.",
     "backToList": "Back to digital employees",
-    "noInvokeToast": "You don't have permission to chat with this digital employee."
+    "noInvokeToast": "You don't have permission to chat with this digital employee.",
+    "status": "Status",
+    "owner": "Owner",
+    "limit": "limit {{n}}",
+    "week": "Last 7 days",
+    "runCount_one": "{{count}} run",
+    "runCount_other": "{{count}} runs",
+    "success": "{{rate}}% success",
+    "allSettings": "All settings",
+    "skillCount_one": "{{count}} skill",
+    "skillCount_other": "{{count}} skills",
+    "noTools": "None",
+    "toolShort": {
+      "memory": "Memory",
+      "ssh": "SSH",
+      "docs": "Docs",
+      "manage": "Manage employees"
+    }
   },
   "runKind": {
     "issue": "Task",

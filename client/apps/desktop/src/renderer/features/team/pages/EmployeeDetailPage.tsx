@@ -1,16 +1,15 @@
 /**
- * 数字员工详情（照 Multica agent-detail-page）：标题区左边头像、名字 + 带底色的工作状态（运行中 n / 并发上限）、描述、
- * 元信息一行（引擎 · 模型 · 谁能用 · 所有者 · 更新时间），右边「对话」+ 实心「分配任务」+「⋯」（编辑 / 复制 / 转交所有者 / 归档）；
+ * 数字员工详情（照 Multica agent-detail-page）：标题区左边头像、名字 + 工作状态（运行中 n / 并发上限）、描述，
+ * 右边「对话」+ 实心「分配任务」+「⋯」（编辑 / 复制 / 转交所有者 / 归档）；
  * 顶部页签照 Multica agent-overview-pane：概览、工作、能力、工位、设置；「能力」（指令 / Skill / MCP / 工具）和「设置」（常规 / 谁能用 / 环境变量 / SSH 主机 /
  * 改动记录）里左侧再一列小导航。概览里「查看全部」就地换成完整运行列表（带筛选）。「工作」照 Multica ActorIssuesPanel：
- * 「已分配 / 已创建」两档，下面是任务页同一个列表（只有列表视图，按负责人 / 创建者定死这名员工）；右侧属性栏只放标题区没有的字段、可以收起，
- * 下面照 Multica Agent 卡列出挂了几个 Skill、叫什么，点了去「能力 → Skill」。
+ * 「已分配 / 已创建」两档，下面是任务页同一个列表（只有列表视图，按负责人 / 创建者定死这名员工）；右侧属性栏见 Properties，可以收起。
  * 已归档时标题区下面一条横幅说明归档意味着什么，右侧「恢复」。
  * 指令、设置有没保存的修改时，切页签或离开页面先问：主按钮（Ctrl+Enter）是「继续编辑」，「放弃修改」是次要按钮。按 can_manage 控制可编辑。
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
-import { Archive, BookOpenText, Bot, Clock3, ListTodo, MessageSquare, Plus, UserRound } from 'lucide-react';
+import { Archive, ChevronRight, ListTodo, MessageSquare, Plus, Settings2 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useBlocker, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -26,10 +25,12 @@ import { cn } from '@/lib/utils';
 import { decodeTeamError } from '../api';
 import { ActorField, actorOption } from '../components/ActorField';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
-import { DashedEmpty, PropertyGrid, PropertyRow } from '../components/PropertyRow';
+import { PropertyGrid, PropertyRow } from '../components/PropertyRow';
 import { TeamPage } from '../components/TeamPage';
 import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { ZoomableAvatar } from '@/components/avatar/ZoomableAvatar';
+import { ActorAvatar } from '../avatar/ActorAvatar';
+import { useEmployeeStats, windowSummary } from '../employees/activity';
 import { AccessBadge, EmployeeMenu, WorkloadBadge, useEmployeeActions } from '../employees/EmployeeBits';
 import { RevisionsTab } from '../employees/EmployeeRevisions';
 import { RunsOverview, RunsTab } from '../employees/EmployeeRuns';
@@ -113,7 +114,7 @@ const sectionOf = (view: DetailTab): Section =>
       : view;
 
 function EmployeeDetail({ spaceId }: { spaceId: string }) {
-  const { t, i18n } = useTranslation('teamEmployees');
+  const { t } = useTranslation('teamEmployees');
   const { employeeId = '' } = useParams<{ employeeId: string }>();
   const navigate = useNavigate();
   const members = useSpaceMembers(spaceId);
@@ -203,7 +204,6 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   const archived = Boolean(employee.archived_at);
   const invocable = Boolean(employee.can_invoke) && !archived;
   const sections: Section[] = ['overview', 'work', 'capabilities', ...(manage ? (['workspace'] as Section[]) : []), 'settings'];
-  const updated = new Date(employee.updated_at);
   // 地址里的 ?tab= 不在可见页里（非管理员的 workspace）时显示概览
   const visible = sections.flatMap((s) => sectionViews(s, manage));
   const current: DetailTab = visible.includes(tab) ? tab : 'overview';
@@ -217,7 +217,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
           {employee.name}
         </span>,
       )}
-      aside={<Properties employee={employee} onOpenSkills={() => switchTab('skills')} />}
+      aside={<Properties employee={employee} spaceId={spaceId} workload={workloadOf(runs, employee.id)} onOpen={switchTab} />}
       asideCollapseKey="team.employeeDetail.asideHidden"
     >
       <header className="flex flex-wrap items-start gap-x-6 gap-y-3 px-6 pt-6">
@@ -239,27 +239,6 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
             <p className={cn('text-13', employee.description ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>
               {employee.description || t('detail.noDescription')}
             </p>
-            <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-12 text-[var(--text-secondary)]">
-              <span className="inline-flex min-w-0 items-center gap-1">
-                <Bot size={13} className="shrink-0" aria-hidden />
-                <span className="truncate">
-                  {ENGINE_LABEL[employee.engine]} · {employee.model}
-                </span>
-              </span>
-              <AccessBadge access={employee.access} />
-              <span className="inline-flex items-center gap-1">
-                <UserRound size={12} className="shrink-0" aria-hidden />
-                <span>{t('detail.ownedBy', { name: employee.owner_name })}</span>
-              </span>
-              {!Number.isNaN(updated.getTime()) && (
-                <span className="inline-flex items-center gap-1">
-                  <Clock3 size={12} className="shrink-0" aria-hidden />
-                  {t('detail.updated', {
-                    when: updated.toLocaleString(i18n.language, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
-                  })}
-                </span>
-              )}
-            </div>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -452,74 +431,129 @@ function WorkTab({ spaceId, employeeId }: { spaceId: string; employeeId: string 
   );
 }
 
-/** 属性栏：标题区已经写了模型、谁能用、所有者，这里不再重复；分「属性」和「Skill」两块，都是可折叠的分区（和任务详情右栏同款） */
-function Properties({ employee, onOpenSkills }: { employee: TeamEmployee; onOpenSkills: () => void }) {
-  const { t } = useTranslation('teamEmployees');
+/**
+ * 属性栏（照 Multica agent-properties-panel）：状态、所有者、模型、思考强度、谁能用、近 7 天运行和成功率、创建时间与工号，
+ * 下面「全部设置」；「能力」一块只写挂了几个 Skill、开了哪些工具。带 › 的行点了去对应页签。
+ */
+function Properties({
+  employee,
+  spaceId,
+  workload,
+  onOpen,
+}: {
+  employee: TeamEmployee;
+  spaceId: string;
+  workload: ReturnType<typeof workloadOf>;
+  onOpen: (tab: DetailTab) => void;
+}) {
+  const { t, i18n } = useTranslation('teamEmployees');
   const { t: tc } = useTranslation();
-  const skills = employee.skills ?? [];
+  const { activity } = useEmployeeStats(spaceId);
+  const week = windowSummary(activity.get(employee.id), 7);
   const [propsOpen, setPropsOpen] = useState(true);
-  const [skillsOpen, setSkillsOpen] = useState(true);
+  const [capsOpen, setCapsOpen] = useState(true);
+  const skills = employee.skills?.length ?? 0;
+  const tools = (
+    [
+      [employee.memory_enabled, 'memory'],
+      [employee.ssh_enabled, 'ssh'],
+      [employee.docs_enabled, 'docs'],
+      [employee.allow_manage_employees, 'manage'],
+    ] as const
+  )
+    .filter(([on]) => on)
+    .map(([, k]) => t(`detail.toolShort.${k}`));
+  const dim = (text: ReactNode) => <span className="text-[var(--text-secondary)]">{text}</span>;
   return (
     <div className="flex flex-col gap-3 py-3 pl-3">
       <section aria-label={t('detail.properties')}>
         <SidebarSectionHeader title={t('detail.properties')} open={propsOpen} onToggle={() => setPropsOpen((v) => !v)} />
         {propsOpen && (
-          <PropertyGrid>
-            <PropertyRow label={t('form.engine')}>{ENGINE_LABEL[employee.engine]}</PropertyRow>
-            <PropertyRow label={t('form.effort')}>
-              {employee.effort ? tc(`effortLevels.${employee.effort}`, { defaultValue: employee.effort }) : '—'}
-            </PropertyRow>
-            <PropertyRow label={t('form.concurrency')}>{employee.max_concurrent}</PropertyRow>
-            <PropertyRow label={t('form.memory')}>{employee.memory_enabled ? t('common.on') : t('common.off')}</PropertyRow>
-            <PropertyRow label={t('form.sshTool')}>{employee.ssh_enabled ? t('common.on') : t('common.off')}</PropertyRow>
-            <PropertyRow label={t('form.docsTool')}>{employee.docs_enabled ? t('common.on') : t('common.off')}</PropertyRow>
-            <PropertyRow label={t('settings.manageEmployees')}>
-              {employee.allow_manage_employees ? t('common.on') : t('common.off')}
-            </PropertyRow>
-            <PropertyRow label={t('detail.number')}>
-              <span className="tabular-nums">{employee.number}</span>
-            </PropertyRow>
-            <PropertyRow label={t('detail.created')}>{new Date(employee.created_at).toLocaleDateString()}</PropertyRow>
+          <>
+            <PropertyGrid className={ASIDE_GRID}>
+              <PropertyRow label={t('detail.status')}>
+                {employee.archived_at ? (
+                  t('archived')
+                ) : (
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <WorkloadBadge {...workload} />
+                    {dim(`· ${t('detail.limit', { n: employee.max_concurrent })}`)}
+                  </span>
+                )}
+              </PropertyRow>
+              <PropertyRow label={t('detail.owner')}>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <ActorAvatar name={employee.owner_name} type="member" id={employee.owner_id} hoverCard />
+                  <span className="truncate">{employee.owner_name}</span>
+                </span>
+              </PropertyRow>
+              <JumpRow label={t('form.model')} onClick={() => onOpen('general')}>
+                <span className="truncate" title={employee.model}>
+                  {ENGINE_LABEL[employee.engine]} · {employee.model}
+                </span>
+              </JumpRow>
+              <JumpRow label={t('form.effort')} onClick={() => onOpen('general')}>
+                {employee.effort ? tc(`effortLevels.${employee.effort}`, { defaultValue: employee.effort }) : '—'}
+              </JumpRow>
+              <JumpRow label={t('tabs.access')} onClick={() => onOpen('access')}>
+                <AccessBadge access={employee.access} />
+              </JumpRow>
+              <PropertyRow label={t('detail.week')}>
+                <span className="flex min-w-0 items-center gap-1.5 tabular-nums">
+                  {t('detail.runCount', { count: week.runs })}
+                  {week.rate !== null && dim(`· ${t('detail.success', { rate: week.rate })}`)}
+                </span>
+              </PropertyRow>
+              <PropertyRow label={t('detail.created')}>
+                <span className="flex min-w-0 items-center gap-1.5 tabular-nums">
+                  {new Date(employee.created_at).toLocaleDateString(i18n.language)}
+                  {dim(`· ${t('detail.number')} ${employee.number}`)}
+                </span>
+              </PropertyRow>
+            </PropertyGrid>
+            <div className="mt-1 border-t border-[var(--border-default)] pt-1">
+              <button
+                type="button"
+                onClick={() => onOpen('general')}
+                className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-xs text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+              >
+                <Settings2 size={14} className="shrink-0 text-[var(--text-tertiary)]" aria-hidden />
+                <span className="flex-1">{t('detail.allSettings')}</span>
+                <ChevronRight size={12} className="shrink-0 text-[var(--text-tertiary)]" aria-hidden />
+              </button>
+            </div>
+          </>
+        )}
+      </section>
+      <section aria-label={t('tabs.capabilities')}>
+        <SidebarSectionHeader title={t('tabs.capabilities')} open={capsOpen} onToggle={() => setCapsOpen((v) => !v)} />
+        {capsOpen && (
+          <PropertyGrid className={ASIDE_GRID}>
+            <JumpRow label={t('form.skills')} onClick={() => onOpen('skills')}>
+              {skills ? t('detail.skillCount', { count: skills }) : dim(t('detail.noSkills'))}
+            </JumpRow>
+            <JumpRow label={t('tabs.tools')} onClick={() => onOpen('tools')}>
+              <span className="truncate">{tools.length ? tools.join(' · ') : dim(t('detail.noTools'))}</span>
+            </JumpRow>
           </PropertyGrid>
         )}
       </section>
-      <section aria-label={t('form.skills')}>
-        <SidebarSectionHeader
-          title={t('form.skills')}
-          count={skills.length}
-          open={skillsOpen}
-          onToggle={() => setSkillsOpen((v) => !v)}
-        />
-        {skillsOpen && (
-          <div className="pl-2">
-            {skills.length === 0 ? (
-              <DashedEmpty>{t('detail.noSkills')}</DashedEmpty>
-            ) : (
-              <ul className="flex flex-col gap-0.5">
-                {skills.map((s) => (
-                  <li key={s.id}>
-                    <button
-                      type="button"
-                      onClick={onOpenSkills}
-                      title={s.name}
-                      className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--surface-hover)]"
-                    >
-                      <BookOpenText size={14} className="shrink-0 text-[var(--text-tertiary)]" aria-hidden />
-                      <span
-                        className={cn('min-w-0 flex-1 truncate', s.enabled ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}
-                      >
-                        {s.name}
-                      </span>
-                      {!s.enabled && <span className="shrink-0 text-[var(--text-secondary)]">{t('detail.skillOff')}</span>}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-      </section>
     </div>
+  );
+}
+
+/** 两块的标签列同宽，值上下对齐 */
+const ASIDE_GRID = 'grid-cols-[5.5rem_1fr]';
+
+/** 点了去别的页签的一行：整格是按钮，行尾 › */
+function JumpRow({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <PropertyRow label={label}>
+      <button type="button" onClick={onClick} className="flex h-8 w-full min-w-0 items-center gap-1.5 text-left text-[var(--text-primary)]">
+        <span className="flex min-w-0 flex-1 items-center gap-1.5">{children}</span>
+        <ChevronRight size={12} className="shrink-0 text-[var(--text-tertiary)]" aria-hidden />
+      </button>
+    </PropertyRow>
   );
 }
 

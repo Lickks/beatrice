@@ -186,7 +186,6 @@
   },
   "detail": {
     "notFound": "このデジタル社員は存在しないか、閲覧権限がありません。",
-    "ownedBy": "オーナー：{{name}}",
     "none": "なし",
     "noStarters": "会話のきっかけはありません。",
     "noInstructions": "指示はまだありません。",
@@ -194,9 +193,7 @@
     "created": "作成日",
     "noDescription": "説明なし",
     "properties": "プロパティ",
-    "updated": "{{when}} に更新",
-    "noSkills": "Skill はまだありません。",
-    "skillOff": "（無効）",
+    "noSkills": "なし",
     "archivedBanner": "アーカイブ済み：割り当てや @ はできません。履歴は残ります。",
     "notFoundTitle": "デジタル社員が見つかりません",
     "noAccessTitle": "このデジタル社員にアクセスする権限がありません",
@@ -204,7 +201,22 @@
     "loadFailedTitle": "デジタル社員を読み込めません",
     "loadFailedDefault": "デジタル社員の取得中にエラーが発生しました。",
     "backToList": "デジタル社員一覧に戻る",
-    "noInvokeToast": "このデジタル社員とチャットする権限がありません。"
+    "noInvokeToast": "このデジタル社員とチャットする権限がありません。",
+    "status": "状態",
+    "owner": "オーナー",
+    "limit": "上限 {{n}}",
+    "week": "過去 7 日",
+    "runCount_other": "{{count}} 回",
+    "success": "成功率 {{rate}}%",
+    "allSettings": "すべての設定",
+    "skillCount_other": "{{count}} 個",
+    "noTools": "なし",
+    "toolShort": {
+      "memory": "メモリ",
+      "ssh": "SSH",
+      "docs": "ドキュメント",
+      "manage": "社員の管理"
+    }
   },
   "runKind": {
     "issue": "タスク",

@@ -186,7 +186,6 @@
   },
   "detail": {
     "notFound": "이 디지털 직원이 없거나 볼 수 있는 권한이 없습니다.",
-    "ownedBy": "소유자: {{name}}",
     "none": "없음",
     "noStarters": "대화 시작 문구가 없습니다.",
     "noInstructions": "아직 지시가 없습니다.",
@@ -194,9 +193,7 @@
     "created": "생성일",
     "noDescription": "설명 없음",
     "properties": "속성",
-    "updated": "{{when}} 업데이트됨",
-    "noSkills": "아직 연결된 Skill이 없습니다.",
-    "skillOff": "(꺼짐)",
+    "noSkills": "없음",
     "archivedBanner": "보관됨: 할당하거나 @할 수 없으며, 기록은 유지됩니다.",
     "notFoundTitle": "디지털 직원을 찾을 수 없습니다",
     "noAccessTitle": "이 디지털 직원에 접근할 권한이 없습니다",
@@ -204,7 +201,22 @@
     "loadFailedTitle": "디지털 직원을 불러올 수 없습니다",
     "loadFailedDefault": "디지털 직원을 가져오는 중 오류가 발생했습니다.",
     "backToList": "디지털 직원 목록으로 돌아가기",
-    "noInvokeToast": "이 디지털 직원과 대화할 권한이 없습니다."
+    "noInvokeToast": "이 디지털 직원과 대화할 권한이 없습니다.",
+    "status": "상태",
+    "owner": "소유자",
+    "limit": "최대 {{n}}",
+    "week": "최근 7일",
+    "runCount_other": "{{count}}회",
+    "success": "성공률 {{rate}}%",
+    "allSettings": "전체 설정",
+    "skillCount_other": "{{count}}개",
+    "noTools": "없음",
+    "toolShort": {
+      "memory": "메모리",
+      "ssh": "SSH",
+      "docs": "문서",
+      "manage": "직원 관리"
+    }
   },
   "runKind": {
     "issue": "업무",

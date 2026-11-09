@@ -1045,25 +1045,40 @@ describe('EmployeeDetailPage · runs and actions', () => {
     await waitFor(() => expect(screen.queryByText('form.nameTaken')).toBeNull());
   });
 
-  it('lists its skills in the properties card and jumps to the Skills tab', async () => {
+  it('properties panel: owner, model, last 7 days, created with number, tools on; rows jump to their tabs', async () => {
     routes({
       '/team/v1/employees/e1/skills': [],
       '/team/v1/employees/e1/local-skills': [],
       '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
-      '/team/v1/employees/e1': emp({ number: 7, skills: [{ id: 'sk1', name: 'review', description: '', enabled: true }] }),
+      '/team/v1/employees/e1': emp({
+        number: 7,
+        docs_enabled: false,
+        allow_manage_employees: true,
+        skills: [{ id: 'sk1', name: 'review', description: '', enabled: true }],
+      }),
+      '/team/v1/spaces/s1/usage': [],
       '/team/v1/spaces/s1/runs': [],
       '/team/v1/spaces/s1/members': MEMBERS,
     });
     at('/team/s1/employees/e1');
-    const card = await screen.findByRole('region', { name: 'form.skills' });
-    expect(within(card).getByText('1')).toBeTruthy();
-    // 属性里是工号，不露出 emp- 登录名
-    const props = screen.getByRole('region', { name: 'detail.properties' });
-    expect(within(props).getByText('detail.number')).toBeTruthy();
-    expect(within(props).getByText('7')).toBeTruthy();
+    const props = await screen.findByRole('region', { name: 'detail.properties' });
+    // 引擎 · 模型、所有者挪到属性栏，标题区不再重复
+    expect(within(props).getByText('Claude Code · claude-code-m')).toBeTruthy();
+    expect(within(props).getByText('Alice')).toBeTruthy();
+    expect(screen.queryByText('detail.ownedBy')).toBeNull();
+    expect(within(props).getByText('detail.runCount')).toBeTruthy();
+    // 工号跟在创建时间后面，不露出 emp- 登录名
+    expect(within(props).getByText('· detail.number 7')).toBeTruthy();
     expect(within(props).queryByText(/emp-/)).toBeNull();
-    fireEvent.click(within(card).getByRole('button', { name: 'review' }));
+    // 能力：只列开着的工具
+    const caps = screen.getByRole('region', { name: 'tabs.capabilities' });
+    expect(within(caps).getByText('detail.toolShort.memory · detail.toolShort.ssh · detail.toolShort.manage')).toBeTruthy();
+    fireEvent.click(within(caps).getByRole('button', { name: 'detail.skillCount' }));
     expect(screen.getByRole('tab', { name: 'tabs.skills' }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(within(props).getByRole('button', { name: 'detail.allSettings' }));
+    expect(screen.getByRole('tab', { name: 'tabs.general' }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(within(caps).getByRole('button', { name: /detail\.toolShort\.memory/ }));
+    expect(screen.getByRole('tab', { name: 'tabs.tools' }).getAttribute('aria-selected')).toBe('true');
   });
 
   it('change history: who changed what, tool changes link to the run, env reads stand out, long text expands to a diff', async () => {

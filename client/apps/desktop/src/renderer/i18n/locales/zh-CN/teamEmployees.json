@@ -186,7 +186,6 @@
   },
   "detail": {
     "notFound": "这名数字员工不存在，或你看不到它。",
-    "ownedBy": "所有者：{{name}}",
     "none": "无",
     "noStarters": "没有对话开场建议。",
     "noInstructions": "还没有指令。",
@@ -194,9 +193,7 @@
     "created": "创建时间",
     "noDescription": "没有描述",
     "properties": "属性",
-    "updated": "更新于 {{when}}",
-    "noSkills": "还没有挂 Skill。",
-    "skillOff": "（已停用）",
+    "noSkills": "未挂",
     "archivedBanner": "已归档：不能被分配或 @，历史记录保留。",
     "notFoundTitle": "未找到该数字员工",
     "noAccessTitle": "你没有访问该数字员工的权限",
@@ -204,7 +201,22 @@
     "loadFailedTitle": "无法加载该数字员工",
     "loadFailedDefault": "获取该数字员工时出错。",
     "backToList": "返回数字员工列表",
-    "noInvokeToast": "你没有权限与该数字员工对话。"
+    "noInvokeToast": "你没有权限与该数字员工对话。",
+    "status": "状态",
+    "owner": "所有者",
+    "limit": "上限 {{n}}",
+    "week": "近 7 天",
+    "runCount_other": "{{count}} 次",
+    "success": "成功 {{rate}}%",
+    "allSettings": "全部设置",
+    "skillCount_other": "{{count}} 个",
+    "noTools": "无",
+    "toolShort": {
+      "memory": "记忆",
+      "ssh": "SSH",
+      "docs": "文档",
+      "manage": "管理员工"
+    }
   },
   "runKind": {
     "issue": "任务",
