@@ -41,25 +41,28 @@ class FakeExec:
 
 def test_prepare_checks_out_the_first_time_and_reports_the_copy_and_revision() -> None:
     fake = FakeExec([("svn checkout", {"stdout": "/home/a/beatrice/wc\n" + INFO.format(rev=40)})])
-    got = svn.prepare(fake, "etx", "svn://ic/usb/trunk", "tp-1-2")
+    got = svn.prepare(fake, "etx", "svn://ic/usb/trunk", "tp-1-2", "op_a")
     assert got == {"path": "/home/a/beatrice/wc", "revision": 40}
     host, command, timeout = fake.calls[0]
     assert host == "etx" and timeout == svn.SYNC_TIMEOUT_SEC
-    # 一次 sh -c：有副本就 update，没有才 checkout；语言固定、不交互、目录名按资源 + 地址
+    # 一次 sh -c：有副本就 update，没有才 checkout；语言固定、不交互、目录名按资源 + 员工 + 地址
     assert command.startswith("sh -c ") and "LC_ALL=C" in command and "--non-interactive" in command
-    assert "svn update" in command and svn.copy_dir_name("tp-1-2", "svn://ic/usb/trunk") in command
+    assert "svn update" in command and svn.copy_dir_name("tp-1-2", "op_a", "svn://ic/usb/trunk") in command
 
 
 def test_prepare_surfaces_svns_own_error() -> None:
     fake = FakeExec([("svn checkout", {"exitCode": 1, "stderr": "svn: E170013: Unable to connect to a repository"})])
     with pytest.raises(svn.SvnError, match="E170013: Unable to connect"):
-        svn.prepare(fake, "etx", "svn://ic/usb/trunk", "tp-1-2")
+        svn.prepare(fake, "etx", "svn://ic/usb/trunk", "tp-1-2", "op_a")
 
 
-def test_copy_dir_changes_with_the_url_only() -> None:
-    a = svn.copy_dir_name("tp-1-2", "svn://ic/usb/trunk")
-    assert a == svn.copy_dir_name("tp-1-2", "svn://ic/usb/trunk") != svn.copy_dir_name("tp-1-2", "svn://ic/usb/b1")
-    assert a.startswith("tp-1-2-")
+def test_copy_dir_is_per_employee_and_changes_with_the_url() -> None:
+    a = svn.copy_dir_name("tp-1-2", "op_a", "svn://ic/usb/trunk")
+    assert a == svn.copy_dir_name("tp-1-2", "op_a", "svn://ic/usb/trunk")
+    assert a != svn.copy_dir_name("tp-1-2", "op_a", "svn://ic/usb/b1")
+    # 两名员工登记同一个远程账号：同一个 home 下也各是各的副本
+    assert a != svn.copy_dir_name("tp-1-2", "op_b", "svn://ic/usb/trunk")
+    assert a.startswith("tp-1-2-op_a-")
 
 
 def test_collect_keeps_commits_naming_the_issue_and_lists_uncommitted_changes() -> None:
@@ -90,8 +93,9 @@ def test_runner_prepares_the_copy_and_points_beatrice_ssh_at_it(tmp_path, monkey
     payload = {"run_id": "trn_1", "workspace": {"type": "svn", "workspace": "tp-1-2",
                                                 "svn": {"host_id": "etx", "url": "svn://ic/usb/trunk",
                                                         "issue_key": "USB-12"}}}
-    got = TeamRunner.prepare_workspace(runner, SimpleNamespace(), payload)
+    got = TeamRunner.prepare_workspace(runner, SimpleNamespace(id="op_a"), payload)
     assert got["cwd"] == str(tmp_path / "tp-1-2")
+    assert svn.copy_dir_name("tp-1-2", "op_a", "svn://ic/usb/trunk") in fake.calls[0][1]
     assert got["ssh"] == {"host_id": "etx", "dir": "/home/a/beatrice/wc"}
     assert got["svn"] == {"host_id": "etx", "url": "svn://ic/usb/trunk", "issue_key": "USB-12",
                           "path": "/home/a/beatrice/wc", "start": 40}

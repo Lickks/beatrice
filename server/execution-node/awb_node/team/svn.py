@@ -30,9 +30,13 @@ class SvnError(Exception):
     pass
 
 
-def copy_dir_name(workspace: str, url: str) -> str:
-    """远程机上 ``~/beatrice/`` 下的目录名：资源的工作区名 + 地址的短哈希（资源改了地址就换一份新副本，不动旧的）。"""
-    return f"{workspace}-{hashlib.sha256(url.encode('utf-8')).hexdigest()[:6]}"
+def copy_dir_name(workspace: str, employee: str, url: str) -> str:
+    """远程机上 ``~/beatrice/`` 下的目录名：资源的工作区名 + 员工 + 地址的短哈希。
+
+    带员工：几名员工登记同一个远程账号时也各有一份副本（锁按员工 + 资源，不同员工会同时跑）；
+    带地址：资源改了地址就换一份新副本，不动旧的。
+    """
+    return f"{workspace}-{employee}-{hashlib.sha256(url.encode('utf-8')).hexdigest()[:6]}"
 
 
 def _run(exec_: Exec, host: str, script: str, *, timeout: float) -> str:
@@ -59,9 +63,9 @@ def _revision(info_xml: str) -> int:
     return int(entry.get("revision") or 0)
 
 
-def prepare(exec_: Exec, host: str, url: str, workspace: str) -> dict[str, Any]:
+def prepare(exec_: Exec, host: str, url: str, workspace: str, employee: str) -> dict[str, Any]:
     """第一次 checkout 到 ``~/beatrice/<目录>``，以后 update；返回 ``{path, revision}``（update 之后的版本）。"""
-    wc = f'"$HOME"/beatrice/{shlex.quote(copy_dir_name(workspace, url))}'
+    wc = f'"$HOME"/beatrice/{shlex.quote(copy_dir_name(workspace, employee, url))}'
     q = shlex.quote(url)
     out = _run(exec_, host,
                f'wc={wc}; if [ -d "$wc/.svn" ]; then svn update --non-interactive -q "$wc" >&2; '

@@ -1445,7 +1445,7 @@ class TeamRunner:
 
             # 本地只是草稿目录；活在远程机上员工自己那份工作副本里，beatrice_ssh 默认落在那里
             ref = spec.get("svn") or {}
-            copy = svn.prepare(self.ssh_exec(op), str(ref["host_id"]), str(ref["url"]), name)
+            copy = svn.prepare(self.ssh_exec(op), str(ref["host_id"]), str(ref["url"]), name, op.id)
             out["ssh"] = {"host_id": ref["host_id"], "dir": copy["path"]}
             out["svn"] = {**ref, "path": copy["path"], "start": copy["revision"]}
         return out

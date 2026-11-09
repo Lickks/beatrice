@@ -1,4 +1,4 @@
-"""Team · SVN 仓库资源（ADR-0039）：W-1143 ~ W-1146。
+"""Team · SVN 仓库资源（ADR-0039）：W-1143 ~ W-1146、W-1151。
 
 只经控制面 /team/v1 建项目、挂 SVN 资源、派任务。SVN 库建在 lab 靶机上（``svnadmin create``，``file://`` 地址），
 每名数字员工登记靶机上不同的账号；靶机上的库、账号和工作副本用 ``docker exec`` 独立核对，只在测试机上跑。
@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import secrets
+import shlex
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -163,3 +164,43 @@ def test_uncommitted_changes_are_listed_and_not_committed(cp: Cp, me: Node, engi
         assert svn.get("revisions") == []
         rc, _ = target_sh(f"svn cat {url}/{secret}.txt")
         assert rc != 0, "平台替它提交了"
+
+
+@pytest.mark.case("W-1151")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
+def test_employees_sharing_one_remote_account_get_their_own_copies(cp: Cp, me: Node) -> None:
+    need_docker()
+    host_id = acc_name("svnhost")
+    home = f"/home/{TARGET_USER}/beatrice/"
+    paths: list[str] = []
+    with svn_repo() as url, team_space(cp, me, "claude") as (sid, emp_a):
+        emp_b = must(team("POST", f"/spaces/{sid}/employees", me,
+                          {"name": acc_name("emp"), "engine": "claude", "access": "space",
+                           "model": lab_model(me, sid, "claude")}), "建第二名数字员工")
+        try:
+            for emp in (emp_a, emp_b):
+                register_host(me, emp, host_id, TARGET_USER, TARGET_PASSWORD)
+            project = svn_project(me, sid, host_id, url)
+            jobs = []
+            for emp in (emp_a, emp_b):
+                secret = acc_name("w1151")
+                issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
+                                  description=(f"In your SVN working copy, create a file `{secret}.txt` whose only "
+                                               f"content is `{secret}`. Do NOT svn add or commit it. Do nothing else."))
+                jobs.append((issue, secret))
+            for issue, secret in jobs:
+                run = wait_run(me, issue["id"], timeout=900)
+                assert run["status"] == "completed", f"运行没成功: {run.get('failure_reason')} {run.get('error')!r:.600}"
+                svn = run["svn"] or {}
+                path = str(svn.get("path") or "")
+                assert path.startswith(home), f"工作副本不在这个账号的 home 下: {svn!r:.300}"
+                paths.append(path)
+                others = {f"{s}.txt" for _, s in jobs} - {f"{secret}.txt"}
+                assert f"{secret}.txt" in svn.get("uncommitted", []), f"没列出自己没提交的文件: {svn!r:.400}"
+                assert not others & set(svn.get("uncommitted", [])), f"看到了另一名员工的改动: {svn!r:.400}"
+            assert len(set(paths)) == 2, f"两名员工落进了同一份副本: {paths}"
+        finally:
+            for path in paths:
+                root_sh(f"rm -rf {shlex.quote(path)}")
+            delete_operator(cp, emp_b["username"])
