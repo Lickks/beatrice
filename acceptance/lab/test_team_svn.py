@@ -73,7 +73,7 @@ def test_svn_resource_is_validated_and_gated_by_the_ssh_switch(cp: Cp, me: Node)
         for bad in ({"host_id": "h"}, {"url": "svn://ic/usb/trunk"}, {"host_id": "h", "url": "ic/usb/trunk"},
                     {"host_id": "h", "url": "https://u:secret@ic/usb/trunk"}):
             r = team("POST", path, me, {"kind": "svn", "ref": bad})
-            assert r.status == 400 and r.body["error"]["code"] == "team_invalid", f"{bad} 没被拒: {r.status} {r.body!r:.300}"
+            assert (r.status, r.code) == (400, "team_invalid"), f"{bad} 没被拒: {r.status} {r.body!r:.300}"
         res = must(team("POST", path, me, {"kind": "svn", "ref": {"host_id": "h", "url": "svn://ic/usb/trunk/"}}), "挂 SVN")
         assert res["kind"] == "svn" and res["ref"] == {"host_id": "h", "url": "svn://ic/usb/trunk"}
         assert team("POST", path, me, {"kind": "svn", "ref": {"host_id": "h", "url": "svn://ic/usb/trunk"}}).status == 409
