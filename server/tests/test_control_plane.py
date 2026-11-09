@@ -1858,6 +1858,8 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
 
             result = rpc("admin_token_quota_reset", {"user_ids": [alice["id"], carol["id"]]})["result"]
             resets = rpc("admin_token_quota_resets", {})["result"]["resets"]
+            mine = rpc("admin_token_quota_resets", {"user_id": alice["id"]})["result"]["resets"]
+            others = rpc("admin_token_quota_resets", {"user_id": carol["id"]})["result"]["resets"]
             missing = rpc("admin_token_quota_reset", {"user_ids": []})
 
         by_name = {row["username"]: row for row in result["results"]}
@@ -1871,6 +1873,8 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             {"user_id": alice["id"], "username": "alice", "used_before": 1200, "limit": 1000,
              "window_start": "2026-11-07T10:00:00+08:00", "resets_at": 1_800_000_000},
         )
+        self.assertEqual([r["id"] for r in mine], [resets[0]["id"]])
+        self.assertEqual(others, [])
         self.assertIn("user_ids", str(missing))
 
     def test_admin_node_list_flattens_resource_snapshot(self) -> None:

@@ -94,3 +94,12 @@
 .mp-used { display: inline-flex; align-items: center; gap: 10px; }
 .mp-used .meter.fill { width: 120px; }
 .mp-used > span:last-child { font-size: 13px; color: var(--t3); font-variant-numeric: tabular-nums; }
+
+/* 额度重置记录：抽屉和账号用量页共用的两行列表 */
+.qr-list { margin: 0; padding: 0; list-style: none; }
+.qr-list li { padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.qr-list li:last-child { border-bottom: 0; }
+.qr-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.qr-top > :last-child { flex-shrink: 0; color: var(--t3); font-size: 12px; }
+.qr-sub { margin-top: 2px; font-size: 12px; color: var(--t3); }
+.aside-stat-act { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

@@ -785,9 +785,9 @@ export function resetTokenQuotas(token: string, userIds: string[]) {
   );
 }
 
-/** 最近 200 条额度重置记录，新的在前。 */
-export function listTokenQuotaResets(token: string) {
-  return rpc<{ resets: TokenQuotaReset[] }>(token, "admin_token_quota_resets");
+/** 最近 200 条额度重置记录，新的在前；带 userId 只查这个账号的。 */
+export function listTokenQuotaResets(token: string, userId?: string) {
+  return rpc<{ resets: TokenQuotaReset[] }>(token, "admin_token_quota_resets", userId ? { user_id: userId } : {});
 }
 
 export function doctorOperatorNode(token: string, userId: string) {

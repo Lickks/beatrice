@@ -1702,7 +1702,9 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             lambda user_id: _operator_node_call({"user_id": user_id}, "user_token_quota_reset"),
             rpc_client_ip.get(),
         ),
-        "admin_token_quota_resets": lambda p: {"resets": service.store.list_token_quota_resets(200)},
+        "admin_token_quota_resets": lambda p: {
+            "resets": service.store.list_token_quota_resets(200, user_id=str(p.get("user_id") or "") or None)
+        },
         "admin_compliance_overview": _compliance_overview,
         "admin_ldap_settings_get": lambda p: service.ldap_settings_view(),
         "admin_ldap_settings_set": lambda p: service.set_ldap_settings(p),

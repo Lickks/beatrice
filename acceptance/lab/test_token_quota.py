@@ -113,5 +113,7 @@ def test_t24_admin_resets_current_usage_keeps_window(cp: Cp, tmp_account) -> Non
 
     mine = [r for r in cp.must("admin_token_quota_resets")["resets"] if r["user_id"] == acct.user_id]
     assert len(mine) == 1, f"应留下一条重置记录：{mine!r}"
+    own = cp.must("admin_token_quota_resets", {"user_id": acct.user_id})["resets"]
+    assert [r["id"] for r in own] == [mine[0]["id"]], f"按账号查重置记录（账号页用）应只有这一条：{own!r}"
     assert mine[0]["used_before"] >= used and mine[0]["limit"] == limit, f"重置记录内容不对：{mine[0]!r}"
     assert mine[0]["resets_at"] == before.get("resetsAt"), f"记录里的窗口应是被重置的那一档：{mine[0]!r}"

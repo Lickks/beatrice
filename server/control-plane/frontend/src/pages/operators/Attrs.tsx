@@ -1,8 +1,10 @@
-// 详情页右侧属性栏：归属节点、模型分组、两种额度可就地改；下面是本档用量和近 7 天趋势、账号身份信息。状态的修改在头部「⋯」菜单。
+// 详情页右侧属性栏：归属节点、模型分组、两种额度可就地改；下面是本档用量（可就地重置、带上次重置时间）和近 7 天趋势、账号身份信息。状态的修改在头部「⋯」菜单。
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { getOperatorNodeUsage, setOperatorModelGroup, setOperatorNodeTokenQuota, setOperatorNodeWorkspaceQuota, type AdminData, type ModelGroup } from "../../api";
+import { getOperatorNodeUsage, listTokenQuotaResets, setOperatorModelGroup, setOperatorNodeTokenQuota, setOperatorNodeWorkspaceQuota, type AdminData, type ModelGroup } from "../../api";
 import { nodeStatus } from "../../components/NodeSelect";
+import { accountName } from "../../components/AccountLabel";
+import { useQuotaReset } from "../../components/QuotaReset";
 import { AsideStat, Copyable, InlineSelect, Meter, Prop, PropGroup, RelTime, StatusDot } from "../../components/ui";
 import { isAi } from "../operatorShared";
 import { bytes, dotTone, pick, quotaInfo, quotaRaw, rowsOf, tokens } from "./data";
@@ -64,15 +66,20 @@ function UsageGroup({ ctx }: { ctx: DetailCtx }) {
   const { token, operator, detail, nodeError } = ctx;
   const q = quotaInfo(detail);
   const [daily, setDaily] = useState<AdminData[]>([]);
+  const [lastReset, setLastReset] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     getOperatorNodeUsage(token, operator.id, 7)
       .then((r) => live && setDaily(rowsOf(r, "daily")))
       .catch(() => live && setDaily([]));
+    listTokenQuotaResets(token, operator.id)
+      .then((r) => live && setLastReset(r.resets[0]?.created_at ?? null))
+      .catch(() => live && setLastReset(null));
     return () => {
       live = false;
     };
   }, [token, operator.id, ctx.rev]);
+  const reset = useQuotaReset(token, ctx.reloadAll);
   const maxDay = Math.max(1, ...daily.map((d) => Number(d.total_tokens || 0)));
   const weekTokens = daily.reduce((sum, d) => sum + Number(d.total_tokens || 0), 0);
   const resets = q.resetsAt
@@ -86,8 +93,18 @@ function UsageGroup({ ctx }: { ctx: DetailCtx }) {
         value={nodeError ? "—" : tokens(q.tokenUsed)}
         unit={nodeError ? undefined : q.tokenPct === null ? "/ 不限" : `/ ${tokens(q.tokenLimit)}`}
         meter={!nodeError && q.tokenPct !== null ? <Meter value={q.tokenPct} warnAt={79} badAt={99} label="" /> : undefined}
-        sub={nodeError ? "不可用" : resets}
+        sub={
+          nodeError ? "不可用" : (
+            <span className="aside-stat-act">
+              <span>{resets}{lastReset && <> · 上次重置 <RelTime value={lastReset} /></>}</span>
+              {q.tokenUsed > 0 && (
+                <button type="button" className="quiet sm" disabled={reset.busy} onClick={() => reset.ask([{ user_id: operator.id, label: accountName(operator) }])}>重置用量</button>
+              )}
+            </span>
+          )
+        }
       />
+      {reset.dialog}
       <AsideStat
         label="磁盘占用"
         value={nodeError ? "—" : bytes(q.wsUsed)}

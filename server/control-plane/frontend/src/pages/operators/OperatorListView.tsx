@@ -4,6 +4,7 @@ import type { ControlPlaneNode, ModelGroup } from "../../api";
 import { useAuth } from "../../auth";
 import { AccountLabel, accountName, accountSearchText, accountSpace } from "../../components/AccountLabel";
 import { nodeStatus } from "../../components/NodeSelect";
+import { useQuotaReset } from "../../components/QuotaReset";
 import { EmptyState, Meter, RelTime, Section, Segmented, Stat, Stats, StatusDot, Toolbar, usePersistedState } from "../../components/ui";
 import { IconSearch } from "../../icons";
 import {
@@ -49,6 +50,7 @@ export default function OperatorListView({
   onDropNode: (operator: OperatorRow, nodeId: string) => void;
 }) {
   const { token } = useAuth();
+  const reset = useQuotaReset(token, onReload);
   const [view, setView] = usePersistedState<View>("accounts.view", "node");
   const [kind, setKind] = usePersistedState<KindFilter>("accounts.kind", "all");
   const [status, setStatus] = usePersistedState<StatusFilter>("accounts.status", "all");
@@ -190,8 +192,8 @@ export default function OperatorListView({
   const unassigned = rows.filter((row) => !row.home_node_id);
   const tight = rows.filter((row) => (quotaPct[row.id] ?? 0) >= QUOTA_TIGHT_PERCENT);
   const todo = [
-    { title: "未分配节点", rows: unassigned, note: () => "" },
-    { title: "5 小时额度紧张", rows: tight, note: (row: OperatorRow) => `${quotaPct[row.id]}%` },
+    { title: "未分配节点", rows: unassigned, note: () => "", reset: false },
+    { title: "5 小时额度紧张", rows: tight, note: (row: OperatorRow) => `${quotaPct[row.id]}%`, reset: true },
   ].filter((group) => group.rows.length);
 
   const renderRow = (row: OperatorRow) => {
@@ -255,9 +257,14 @@ export default function OperatorListView({
               <h3 className="sub-title">{group.title} · {group.rows.length}</h3>
               <div className="acc-todo">
                 {group.rows.slice(0, 8).map((row) => (
-                  <button key={row.id} type="button" className="secondary sm" onClick={() => onOpen(row.id)}>
-                    <AccountLabel op={row} />{group.note(row) && <span className="muted"> {group.note(row)}</span>}
-                  </button>
+                  <span key={row.id} className="acc-todo-item">
+                    <button type="button" className="secondary sm" onClick={() => onOpen(row.id)}>
+                      <AccountLabel op={row} />{group.note(row) && <span className="muted"> {group.note(row)}</span>}
+                    </button>
+                    {group.reset && (
+                      <button type="button" className="quiet sm" disabled={reset.busy} onClick={() => reset.ask([{ user_id: row.id, label: accountName(row) }])}>重置用量</button>
+                    )}
+                  </span>
                 ))}
                 {group.rows.length > 8 && <span className="muted">还有 {group.rows.length - 8} 个</span>}
               </div>
@@ -265,6 +272,7 @@ export default function OperatorListView({
           ))}
         </Section>
       )}
+      {reset.dialog}
 
       <div className="acc-listing">
         <Toolbar end={<span className="toolbar-count">{shown.length === rows.length ? `共 ${rows.length} 个` : `筛出 ${shown.length} / ${rows.length}`}</span>}>

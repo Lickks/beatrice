@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { getOperatorNodeUsage, type AdminData } from "../../api";
+import { getOperatorNodeUsage, listTokenQuotaResets, type AdminData, type TokenQuotaReset } from "../../api";
+import { QuotaResetList } from "../../components/QuotaReset";
 import { barLabelStep, EmptyState, Field, Fields, Section, Stat, Stats } from "../../components/ui";
 import { IconRefresh } from "../../icons";
 import { enumLabel } from "../../labels";
@@ -28,6 +29,15 @@ export default function UsageTab({ ctx }: { ctx: DetailCtx }) {
     }
   }, [token, operator.id, days, ctx.rev]);
   useEffect(() => void load(), [load]);
+  const [resets, setResets] = useState<TokenQuotaReset[] | null>(null);
+  const [resetsError, setResetsError] = useState(false);
+  useEffect(() => {
+    let live = true;
+    listTokenQuotaResets(token, operator.id)
+      .then((r) => { if (live) { setResets(r.resets); setResetsError(false); } })
+      .catch(() => { if (live) { setResets([]); setResetsError(true); } });
+    return () => { live = false; };
+  }, [token, operator.id, ctx.rev]);
 
   const totals = obj(pick(usage, "totals"));
   const daily = rowsOf(usage, "daily");
@@ -98,6 +108,10 @@ export default function UsageTab({ ctx }: { ctx: DetailCtx }) {
             </tbody>
           </table>
         </div>
+      </Section>
+
+      <Section title="额度重置记录" desc="管理员「重置用量」只清当时那一档的已用量，上面的用量统计不受影响">
+        {resetsError ? <p className="resource-warning">重置记录读取失败</p> : <QuotaResetList resets={resets} showAccount={false} />}
       </Section>
     </div>
   );

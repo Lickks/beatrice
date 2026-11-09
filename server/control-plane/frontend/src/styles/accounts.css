@@ -38,6 +38,7 @@
 .acc-todo-group + .acc-todo-group { margin-top: 20px; }
 .acc-todo-group .sub-title { margin: 0 0 10px; font-size: 12px; font-weight: 500; color: var(--t3); }
 .acc-todo { display: flex; flex-wrap: wrap; gap: 8px; }
+.acc-todo-item { display: inline-flex; align-items: center; gap: 2px; }
 
 /* ── 详情页：账号名是页面级大标题 */
 .acc-op { display: flex; flex-direction: column; gap: 24px; min-width: 0; }

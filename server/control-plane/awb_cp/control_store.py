@@ -1345,10 +1345,13 @@ class ControlStore:
             session.flush()
             return self._public_token_quota_reset(row)
 
-    def list_token_quota_resets(self, limit: int) -> list[dict[str, Any]]:
+    def list_token_quota_resets(self, limit: int, *, user_id: str | None = None) -> list[dict[str, Any]]:
+        query = select(m.TokenQuotaReset)
+        if user_id:
+            query = query.where(m.TokenQuotaReset.user_id == user_id)
         with self._session() as session:
             rows = session.scalars(
-                select(m.TokenQuotaReset).order_by(m.TokenQuotaReset.created_at.desc(), m.TokenQuotaReset.id).limit(limit)
+                query.order_by(m.TokenQuotaReset.created_at.desc(), m.TokenQuotaReset.id).limit(limit)
             )
             return [self._public_token_quota_reset(row) for row in rows]
 
