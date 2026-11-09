@@ -1,13 +1,13 @@
 // Team · Skills：D-222 手动新建 skill、加支持文件、回列表；D-223 在 skill 详情里挂载 / 停用 / 卸载数字员工、删除 skill；
 // D-348 详情默认预览、「原文」里改、未保存提示与 Ctrl+S；D-349 列表写挂载员工名字、新建弹窗预填模板；D-350 挂载弹层搜索、点员工名字进员工详情；
 // D-352 详情页头就地改名称 / 描述、属性栏挂载 / 卸载 / 版本、删除图标；D-353「保存并离开」、保存只在原文有改动时出现、预览里相对链接打开支持文件；
-// D-354 新建弹窗撞名报在名称框下、SKILL.md 清空写明原因；D-460 从本机复制：全选、多选、同名全部覆盖。 D-2098 员工详情挂 Skill 弹窗就地新建。
+// D-354 新建弹窗撞名报在名称框下、SKILL.md 清空写明原因；D-460 从本机复制：全选、多选、同名全部覆盖。 D-2098 员工详情挂 Skill 弹窗就地新建；D-2271 从自己的 Solo 复制。
 // 团队空间、数字员工、skill 经控制面对外接口准备，收尾经接口删团队空间（skill 随空间删）和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import nodePath from 'node:path';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, node, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -409,6 +409,30 @@ test(acc.case('D-2095', '「从数字员工工位复制」选数字员工：带�
   await list.waitFor({ state: 'detached' });
   await field.locator('[data-avatar]').waitFor();
   assert.ok((await field.innerText()).includes(emp.name), '选中后框里没显示这个数字员工');
+});
+
+test(acc.case('D-2271', '新建 Skill「从 Solo 复制」：列出我 Solo 里的 Skill，勾上复制进团队空间，来源写「从 Solo 复制」'), async () => {
+  const me = await login();
+  const space = await createSpace(me.token);
+  const n = await node();
+  const name = accName('solo');
+  await n.must('skill_install', { skill_md: `---\nname: ${name}\ndescription: acc D-2271 占位 Skill\n---\n\n# ${name}\n`, name });
+  try {
+    await go(page, `#/team/${space.id}/skills`);
+    await press(page.getByRole('button', { name: '新建 Skill', exact: true }).first());
+    const dialog = page.getByRole('dialog');
+    await press(dialog.getByText('从 Solo 复制', { exact: true }));
+    await press(dialog.getByText(name, { exact: true }));
+    await press(dialog.getByRole('button', { name: '复制', exact: true }));
+    await dialog.waitFor({ state: 'detached' });
+    const skills = await api('GET', `/team/v1/spaces/${space.id}/skills`, { token: me.token });
+    const copied = skills.find((s) => s.name === name);
+    assert.ok(copied, '团队空间里没有复制过来的 Skill');
+    assert.equal(copied.origin?.type, 'solo', '来源不是「从 Solo 复制」');
+    await seen(page.getByText('从 Solo 复制', { exact: true }).first(), '列表里来源没写「从 Solo 复制」');
+  } finally {
+    await n.must('skill_uninstall', { name });
+  }
 });
 
 test(acc.case('D-2098', '员工详情挂 Skill 弹窗：写明来自团队空间，能就地新建并挂上，全挂完时提示去新建'), async () => {

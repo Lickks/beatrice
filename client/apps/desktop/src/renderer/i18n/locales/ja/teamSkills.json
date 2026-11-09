@@ -23,7 +23,8 @@
     "github": "GitHub",
     "skills_sh": "Skills.sh",
     "clawhub": "ClawHub",
-    "runtime_local": "ワークスペースからコピー"
+    "runtime_local": "ワークスペースからコピー",
+    "solo": "Solo からコピー"
   },
   "provider": {
     "claude": "Claude Code",
@@ -68,6 +69,12 @@
       "title": "このコンピューターからコピー",
       "scanning": "スキャン中…",
       "empty": "このコンピューターにスキルが見つかりません。",
+      "submit": "コピー"
+    },
+    "solo": {
+      "title": "Solo からコピー",
+      "scanning": "読み込み中…",
+      "empty": "Solo にはまだスキルがありません。",
       "submit": "コピー"
     },
     "employee": {

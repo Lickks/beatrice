@@ -1,6 +1,6 @@
-"""Team · Skills：W-47 ~ W-49、W-1069（导入的支持文件上限）。只经控制面 /team/v1；节点上的结果 docker exec 进节点容器独立核对。
+"""Team · Skills：W-47 ~ W-49、W-1069（导入的支持文件上限）、W-1152（从自己的 Solo 复制）。只经控制面 /team/v1；节点上的结果 docker exec 进节点容器独立核对。
 
-W-48、W-49 要 docker exec，只在测试机上跑。
+W-48、W-49、W-1152 要 docker exec，只在测试机上跑。
 """
 
 from __future__ import annotations
@@ -189,6 +189,39 @@ def test_copy_skill_from_employee_workspace(cp: Cp, me: Node, tmp_account) -> No
         assert copied["content"] == f"---\nname: {local}\ndescription: acc local\n---\nlocal body"
         assert [(f["path"], f["content"]) for f in copied["files"]] == [("refs/r.md", "ref")]
         assert copied["origin"]["type"] == "runtime_local" and copied["origin"]["employee_id"] == emp["id"]
+
+
+@pytest.mark.case("W-1152")
+def test_copy_skill_from_my_solo(cp: Cp, me: Node, tmp_account) -> None:
+    need_docker()
+    acct = tmp_account()
+    user = acct.login()
+    local = acc_name("solo")
+    with space(cp, me) as (sid, _made):
+        add_member(me, sid, acct.user_id)
+        home = f"/data/operators/{acct.username}/home"
+        linux_user = wait_owner(acct.node_id, home)
+        base = f"{home}/.agents/skills"
+        out = on_node(acct.node_id, (
+            f"mkdir -p {base}/{local}/refs {base}/team-acc-hidden && "
+            f"printf -- '---\\nname: {local}\\ndescription: acc solo\\n---\\nsolo body' > {base}/{local}/SKILL.md && "
+            f"printf 'ref' > {base}/{local}/refs/r.md && printf 'x' > {base}/team-acc-hidden/SKILL.md && echo done"),
+            user=linux_user)
+        assert out.endswith("done"), out
+        listed = must(team("GET", "/me/local-skills", user), "列自己 Solo 的 skill")
+        names = [s["name"] for s in listed]
+        assert local in names and "team-acc-hidden" not in names, names
+        item = next(s for s in listed if s["name"] == local)
+        path = f"/spaces/{sid}/skills/import-local"
+        r = team("POST", path, user, {"path": item["path"]})
+        assert (r.status, r.code) == (400, "team_skill_invalid")
+        copied = must(team("POST", path, user, {"mine": True, "path": item["path"]}), "复制")["skill"]
+        assert (copied["name"], copied["description"]) == (local, "acc solo")
+        assert copied["content"] == f"---\nname: {local}\ndescription: acc solo\n---\nsolo body"
+        assert [(f["path"], f["content"]) for f in copied["files"]] == [("refs/r.md", "ref")]
+        assert copied["origin"] == {"type": "solo", "provider": "agents", "source_path": item["path"]}
+        # 只读自己的 HOME：空间 owner 拿同一路径复制，读的是 owner 自己的 HOME，没有这个 skill
+        assert team("POST", path, me, {"mine": True, "path": item["path"]}).status >= 400
 
 
 def new_issue(node: Node, sid: str, **body: Any) -> dict[str, Any]:

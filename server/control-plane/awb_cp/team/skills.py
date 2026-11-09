@@ -8,9 +8,11 @@
 - ``POST   /team/v1/spaces/{id}/skills/import``              导入 ``{blob_id | url, on_conflict?}``（zip/.skill 包、GitHub / Skills.sh / ClawHub）
 - ``POST   /team/v1/skills/fetch-url``                       ``{url, kind: skill|plugin, agent?}`` 只下载打包成 zip 交回，不落库；
   给 Solo「从 URL 导入」装进个人 HOME 用（插件只认 GitHub 上带 ``.claude-plugin`` / ``.codex-plugin`` 清单的目录）
-- ``POST   /team/v1/spaces/{id}/skills/import-local``        从数字员工工位复制 ``{employee_id, path, name?, description?, on_conflict?}``
+- ``POST   /team/v1/spaces/{id}/skills/import-local``        从数字员工工位或自己的 Solo 复制
+  ``{employee_id | mine: true, path, name?, description?, on_conflict?}``
 - ``GET    /team/v1/employees/{id}/local-skills``            数字员工工位里已有的 skill（~/.claude/skills、~/.codex/skills、~/.agents/skills），
   每项带 ``disabled``
+- ``GET    /team/v1/me/local-skills``                        自己 Solo 个人 HOME 里已有的 skill（同上三个目录）
 - ``PUT    /team/v1/employees/{id}/runtime-skills/enabled``  ``{name, enabled}`` 停用 / 恢复工位自带的 skill（能管这个数字员工的人）；
   领取包带 ``disabled_skills``，节点在运行前把它们关掉
 - ``GET    /team/v1/skills/{id}/labels``、``POST .../labels`` ``{label_id}``、``DELETE .../labels/{label_id}``  Skill 标签
@@ -1134,6 +1136,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         result = _node(ctx, employee_id, "team_skill_list_local", {})
         return ok([{**item, "disabled": item.get("name") in disabled} for item in (result or {}).get("skills") or []])
 
+    @router.get("/v1/me/local-skills")
+    def my_local_skills(user: dict = Depends(current_user)):
+        return ok((_node(ctx, user["id"], "team_skill_list_local", {}) or {}).get("skills") or [])
+
     @router.put("/v1/employees/{employee_id}/runtime-skills/enabled")
     def set_runtime_skill(employee_id: str, body: dict[str, Any] = Body(default_factory=dict),
                           user: dict = Depends(current_user)):
@@ -1160,26 +1166,30 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                      user: dict = Depends(current_user)):
         on_conflict = _on_conflict(body.get("on_conflict"))
         employee_id, path = str(body.get("employee_id") or ""), str(body.get("path") or "")
-        if not employee_id or not path:
-            raise TeamError("employee_id and path are required", "team_skill_invalid")
+        mine = body.get("mine") is True
+        if bool(employee_id) == mine or not path:
+            raise TeamError("give path and exactly one of employee_id or mine", "team_skill_invalid")
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            emp = visible_employee(session, employee_id, user["id"])
-            if emp.space_id != space_id:
-                raise TeamNotFound("digital employee not found", "team_employee_not_found")
-            if emp.owner_id != user["id"]:
-                # 照 Multica：从运行时复制文件只给所有者，空间 owner/admin 也不行
-                raise TeamForbidden("only the digital employee's owner can copy skills from its workspace",
-                                    "team_skill_local_forbidden")
-        data = _node(ctx, employee_id, "team_skill_read_local", {"path": path}) or {}
+            if employee_id:
+                emp = visible_employee(session, employee_id, user["id"])
+                if emp.space_id != space_id:
+                    raise TeamNotFound("digital employee not found", "team_employee_not_found")
+                if emp.owner_id != user["id"]:
+                    # 照 Multica：从运行时复制文件只给所有者，空间 owner/admin 也不行
+                    raise TeamForbidden("only the digital employee's owner can copy skills from its workspace",
+                                        "team_skill_local_forbidden")
+        # 自己的 Solo 就是自己个人 HOME 里的 skills 目录，节点操作同一套，只是 user_id 换成自己
+        data = _node(ctx, employee_id or user["id"], "team_skill_read_local", {"path": path}) or {}
         content = str(data.get("content") or "")
         fm_name, fm_desc = parse_frontmatter(content)
         bundle = Bundle(
             name=_text(body.get("name"), "name") or fm_name or str(data.get("name") or ""),
             description=_text(body.get("description"), "description") or fm_desc,
             content=content,
-            origin={"type": "runtime_local", "employee_id": employee_id, "provider": data.get("provider") or "",
-                    "source_path": data.get("path") or path},
+            origin={"type": "solo", "provider": data.get("provider") or "", "source_path": data.get("path") or path}
+            if mine else {"type": "runtime_local", "employee_id": employee_id, "provider": data.get("provider") or "",
+                          "source_path": data.get("path") or path},
         )
         for f in data.get("files") or []:
             rel = clean_path(f.get("path"))

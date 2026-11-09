@@ -1,12 +1,12 @@
 /**
  * 新建 Skill（照 Multica create-skill-dialog）：右上角 ×、标题下一句说明，先选方式——手动创建 / 从本机导入（文件夹或 .zip / .skill）/
- * 从 URL 导入（GitHub、Skills.sh、ClawHub）/ 从本机复制 / 从数字员工工位复制。导入撞名时就地给出
+ * 从 URL 导入（GitHub、Skills.sh、ClawHub）/ 从本机复制 / 从 Solo 复制 / 从数字员工工位复制。导入撞名时就地给出
  * 覆盖（仅创建者）/ 另存为新名称 / 跳过；两种复制可多选，撞名的攒到一起一次处理。手动创建撞名时报错写在名称框下并标红；SKILL.md 清空时「创建」旁写明原因。
  * 字号三级：标题 18px、选项名 15px 中粗、说明 13px。
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ChevronRight, Download, FolderOpen, HardDrive, Laptop, Plus, X } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Download, FolderOpen, HardDrive, Laptop, Plus, User, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -32,7 +32,7 @@ import {
   type TeamSkillDetail,
 } from './skills';
 
-type Method = 'chooser' | 'manual' | 'local' | 'url' | 'machine' | 'employee';
+type Method = 'chooser' | 'manual' | 'local' | 'url' | 'machine' | 'solo' | 'employee';
 
 interface EmployeeLite {
   id: string;
@@ -104,6 +104,7 @@ export function CreateSkillDialog({
             {method === 'local' && <LocalForm {...props} />}
             {method === 'url' && <UrlForm {...props} />}
             {method === 'machine' && <MachineForm {...props} />}
+            {method === 'solo' && <SoloForm {...props} />}
             {method === 'employee' && <EmployeeForm {...props} />}
           </div>
         </Dialog.Content>
@@ -119,6 +120,7 @@ function Chooser({ onPick }: { onPick: (m: Method) => void }) {
     { key: 'local', icon: <FolderOpen size={16} /> },
     { key: 'url', icon: <Download size={16} /> },
     { key: 'machine', icon: <Laptop size={16} /> },
+    { key: 'solo', icon: <User size={16} /> },
     { key: 'employee', icon: <HardDrive size={16} /> },
   ];
   return (
@@ -551,6 +553,41 @@ function MachineForm({ spaceId, onDone, onCancel }: FormProps) {
       {items === null && !listError && <p className="mt-3 text-13 text-muted-foreground">{t('create.machine.scanning')}</p>}
       <BatchCopy items={items} listError={listError} empty={t('create.machine.empty')} submitLabel={t('create.machine.submit')}
         importOne={importOne} onDone={onDone} onCancel={onCancel} />
+    </>
+  );
+}
+
+/** 从自己 Solo 的个人 HOME（Server 上的 ~/.claude、~/.codex、~/.agents/skills）复制，不用选人。 */
+function SoloForm({ spaceId, onDone, onCancel }: FormProps) {
+  const { t } = useTranslation('teamSkills');
+  const [local, setLocal] = useState<LocalSkill[] | null>(null);
+  const [listError, setListError] = useState<unknown>(null);
+
+  useEffect(() => {
+    let live = true;
+    teamApi
+      .get<LocalSkill[]>('/team/v1/me/local-skills')
+      .then((list) => live && setLocal(Array.isArray(list) ? list : []))
+      .catch((e) => live && setListError(e));
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const items = useMemo(() => local?.map((s) => ({
+    key: s.path,
+    name: s.name,
+    sub: `${s.description || s.path} · ${t(`provider.${s.provider}`, { defaultValue: s.provider })}`,
+  })) ?? null, [local, t]);
+
+  return (
+    <>
+      {local === null && !listError && <p className="mt-3 text-13 text-muted-foreground">{t('create.solo.scanning')}</p>}
+      <BatchCopy items={items} listError={listError ? skillErrorText(t, listError) : ''} empty={t('create.solo.empty')}
+        submitLabel={t('create.solo.submit')} onDone={onDone} onCancel={onCancel}
+        importOne={(path, onConflict) => teamApi.post<ImportResult>(
+          `/team/v1/spaces/${encodeURIComponent(spaceId)}/skills/import-local`,
+          { mine: true, path, on_conflict: onConflict })} />
     </>
   );
 }

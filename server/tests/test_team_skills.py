@@ -310,6 +310,33 @@ def test_copy_from_employee_workspace_is_owner_only() -> None:
     assert e.req("POST", path, e.bob, body).status_code == 409
 
 
+def test_copy_from_my_solo_reads_my_own_home() -> None:
+    calls: list[tuple[str, dict]] = []
+
+    def node(_node_id: str, method: str, params: dict) -> Any:
+        calls.append((method, params))
+        if method == "team_skill_list_local":
+            return {"skills": [{"name": "notes", "description": "N", "provider": "agents",
+                                "path": ".agents/skills/notes"}]}
+        if method == "team_skill_read_local":
+            return {"name": "notes", "provider": "agents", "path": ".agents/skills/notes",
+                    "content": "Take notes.", "files": [{"path": "t/a.md", "content": "A"}]}
+        return {"ok": True}
+
+    e = Env(node)
+    emp = e.employee(e.bob)
+    listed = e.ok("GET", "/team/v1/me/local-skills", e.bob)
+    assert listed[0]["name"] == "notes" and calls[-1] == ("team_skill_list_local", {"user_id": e.bob["id"]})
+    path = f"/team/v1/spaces/{e.space}/skills/import-local"
+    for bad in ({"path": "x"}, {"mine": True}, {"mine": True, "employee_id": emp["id"], "path": "x"},
+                {"mine": "yes", "path": "x"}):
+        assert e.req("POST", path, e.bob, bad).status_code == 400, bad
+    s = e.ok("POST", path, e.bob, {"mine": True, "path": ".agents/skills/notes"})["skill"]
+    assert (s["name"], s["content"], [f["path"] for f in s["files"]]) == ("notes", "Take notes.", ["t/a.md"])
+    assert s["origin"] == {"type": "solo", "provider": "agents", "source_path": ".agents/skills/notes"}
+    assert calls[-1] == ("team_skill_read_local", {"path": ".agents/skills/notes", "user_id": e.bob["id"]})
+
+
 # ---------------------------------------------------------------------------
 # 挂载与领取包
 # ---------------------------------------------------------------------------

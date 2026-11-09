@@ -23,7 +23,8 @@
     "github": "GitHub",
     "skills_sh": "Skills.sh",
     "clawhub": "ClawHub",
-    "runtime_local": "작업 공간에서 복사"
+    "runtime_local": "작업 공간에서 복사",
+    "solo": "Solo에서 복사"
   },
   "provider": {
     "claude": "Claude Code",
@@ -68,6 +69,12 @@
       "title": "이 컴퓨터에서 복사",
       "scanning": "검색 중…",
       "empty": "이 컴퓨터에서 스킬을 찾지 못했습니다.",
+      "submit": "복사"
+    },
+    "solo": {
+      "title": "Solo에서 복사",
+      "scanning": "불러오는 중…",
+      "empty": "Solo에 아직 스킬이 없습니다.",
       "submit": "복사"
     },
     "employee": {

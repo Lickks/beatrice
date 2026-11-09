@@ -402,6 +402,23 @@ describe('CreateSkillDialog', () => {
     expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/skills/import-local',
       { employee_id: 'e1', path: '.claude/skills/notes', on_conflict: 'fail' });
   });
+
+  it('copies from my Solo without picking anyone', async () => {
+    const onCreated = vi.fn();
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/me/local-skills') return [
+        { name: 'notes', description: 'N', provider: 'agents', path: '.agents/skills/notes' }];
+      throw new Error(`unexpected ${path}`);
+    });
+    api.post.mockResolvedValue({ status: 'created', skill: DETAIL });
+    render(<IssueCatalogProvider spaceId="s1"><CreateSkillDialog open onOpenChange={() => {}} spaceId="s1" onCreated={onCreated} /></IssueCatalogProvider>);
+    fireEvent.click(screen.getByText('create.solo.title'));
+    fireEvent.click(await screen.findByText('notes'));
+    fireEvent.click(screen.getByText('create.solo.submit'));
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/skills/import-local',
+      { mine: true, path: '.agents/skills/notes', on_conflict: 'fail' });
+  });
 });
 
 describe('SkillDetailPage', () => {

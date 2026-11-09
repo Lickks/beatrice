@@ -1,14 +1,14 @@
 /**
- * Skill 来源：类型小图标（手动 Pencil、从工位复制 HardDrive、导入 Download）+ 来源名；
+ * Skill 来源：类型小图标（手动 Pencil、从工位复制 HardDrive、从 Solo 复制 User、导入 Download）+ 来源名；
  * 有合格的 source_url 时来源名是外链（悬停显示完整地址，在系统浏览器打开），点它不触发整行跳转。
  */
-import { Download, HardDrive, Pencil } from 'lucide-react';
+import { Download, HardDrive, Pencil, User } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { TeamTip } from '../components/TeamTip';
 import { originKey, originSourceUrl, type SkillOrigin } from './skills';
 
-const ICON = { manual: Pencil, runtime_local: HardDrive, github: Download, skills_sh: Download, clawhub: Download } as const;
+const ICON = { manual: Pencil, runtime_local: HardDrive, solo: User, github: Download, skills_sh: Download, clawhub: Download } as const;
 
 export function OriginIcon({ origin, size = 12 }: { origin: SkillOrigin | null | undefined; size?: number }) {
   const Icon = ICON[origin?.type ?? 'manual'];

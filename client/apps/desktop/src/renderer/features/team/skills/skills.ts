@@ -6,7 +6,7 @@ import type { TFunction } from 'i18next';
 import { matchesPinyin } from '../employees/activity';
 import { decodeTeamError } from '../api';
 
-export type SkillOriginType = 'github' | 'skills_sh' | 'clawhub' | 'runtime_local';
+export type SkillOriginType = 'github' | 'skills_sh' | 'clawhub' | 'runtime_local' | 'solo';
 
 export interface SkillOrigin {
   type: SkillOriginType;

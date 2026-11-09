@@ -23,7 +23,8 @@
     "github": "GitHub",
     "skills_sh": "Skills.sh",
     "clawhub": "ClawHub",
-    "runtime_local": "Copied from a workspace"
+    "runtime_local": "Copied from a workspace",
+    "solo": "Copy from Solo"
   },
   "provider": {
     "claude": "Claude Code",
@@ -68,6 +69,12 @@
       "title": "Copy from this computer",
       "scanning": "Scanning…",
       "empty": "No skills found on this computer.",
+      "submit": "Copy"
+    },
+    "solo": {
+      "title": "Copy from Solo",
+      "scanning": "Loading…",
+      "empty": "No skills in your Solo yet.",
       "submit": "Copy"
     },
     "employee": {

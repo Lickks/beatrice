@@ -77,7 +77,7 @@ const DEFAULT_VIEW: ListView<SortField, Column> = { sort: 'updated', dir: 'desc'
 const COLUMNS: Column[] = ['usedBy', 'source', 'createdBy', 'updated', 'created'];
 /** 表格一行的高度：名称 + 描述两行 */
 const ROW_HEIGHT = 56;
-const ORIGINS = ['manual', 'github', 'skills_sh', 'clawhub', 'runtime_local'];
+const ORIGINS = ['manual', 'github', 'skills_sh', 'clawhub', 'runtime_local', 'solo'];
 
 const sortValue = (field: SortField) => (s: TeamSkill): string | number =>
   field === 'usedBy' ? s.employee_count : field === 'updated' ? Date.parse(s.updated_at) : field === 'created' ? Date.parse(s.created_at) : s.name;

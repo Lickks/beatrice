@@ -23,7 +23,8 @@
     "github": "GitHub",
     "skills_sh": "Skills.sh",
     "clawhub": "ClawHub",
-    "runtime_local": "從工位複製"
+    "runtime_local": "從工位複製",
+    "solo": "從 Solo 複製"
   },
   "provider": {
     "claude": "Claude Code",
@@ -68,6 +69,12 @@
       "title": "從本機複製",
       "scanning": "正在掃描…",
       "empty": "這台電腦上沒有找到 Skill。",
+      "submit": "複製"
+    },
+    "solo": {
+      "title": "從 Solo 複製",
+      "scanning": "正在讀取…",
+      "empty": "你的 Solo 裡還沒有 Skill。",
       "submit": "複製"
     },
     "employee": {
