@@ -124,7 +124,8 @@
     "condition": "Stop condition",
     "cappedDetail": "Latest evaluation: {{summary}}",
     "installedDetail": "Read the goal terms and budget, then press Resume to start.",
-    "doneWhenMissingDetail": "Add done conditions under Goal terms, then press Resume."
+    "doneWhenMissingDetail": "Add done conditions under Goal terms, then press Resume.",
+    "background": "Where it stands, what was tried, what can ship now"
   },
   "merge": {
     "title": "Merge requests",
@@ -243,7 +244,8 @@
     "none": "Not set",
     "edit": "Edit",
     "editTitle": "Edit goal",
-    "save": "Save"
+    "save": "Save",
+    "lines": "{{n}} lines"
   },
   "evaluation": {
     "title": "Latest evaluation",
@@ -255,6 +257,15 @@
       "stop": "Stop condition hit"
     },
     "items": "Per condition",
-    "progress": "{{met}} / {{total}} met"
+    "progress": "{{met}} / {{total}} met",
+    "evidence": "Evidence",
+    "notEvaluated": "Not evaluated"
+  },
+  "need": {
+    "decisions": "{{n}} open decisions · the AI employee goes with the defaults until you answer"
+  },
+  "work": {
+    "title": "Work record",
+    "rounds": "{{n}} iterations"
   }
 }

@@ -124,7 +124,8 @@
     "condition": "停止條件",
     "cappedDetail": "最近一次評估：{{summary}}",
     "installedDetail": "看過目標約定和額度後點「繼續」開工。",
-    "doneWhenMissingDetail": "在「目標約定」裡補上達成條件，再點「繼續」。"
+    "doneWhenMissingDetail": "在「目標約定」裡補上達成條件，再點「繼續」。",
+    "background": "現況、試過的辦法、現在能交付的部分"
   },
   "merge": {
     "title": "合併請求",
@@ -243,7 +244,8 @@
     "none": "沒寫",
     "edit": "修改",
     "editTitle": "修改目標",
-    "save": "儲存"
+    "save": "儲存",
+    "lines": "{{n}} 條"
   },
   "evaluation": {
     "title": "最近一次評估",
@@ -255,6 +257,15 @@
       "stop": "碰到停止條件"
     },
     "items": "逐條結論",
-    "progress": "滿足 {{met}} / {{total}} 條"
+    "progress": "滿足 {{met}} / {{total}} 條",
+    "evidence": "證據",
+    "notEvaluated": "未評估"
+  },
+  "need": {
+    "decisions": "待定決策 {{n}} 條 · 數位員工先按預設往下做，你隨時可以改"
+  },
+  "work": {
+    "title": "工作記錄",
+    "rounds": "共 {{n}} 輪"
   }
 }

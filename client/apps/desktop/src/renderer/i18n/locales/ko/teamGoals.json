@@ -124,7 +124,8 @@
     "condition": "중지 조건",
     "cappedDetail": "최근 평가: {{summary}}",
     "installedDetail": "목표 약정과 한도를 확인한 뒤 「계속」을 눌러 시작하세요.",
-    "doneWhenMissingDetail": "「목표 약정」에 달성 조건을 추가한 뒤 「계속」을 누르세요."
+    "doneWhenMissingDetail": "「목표 약정」에 달성 조건을 추가한 뒤 「계속」을 누르세요.",
+    "background": "현황 · 시도한 방법 · 지금 낼 수 있는 것"
   },
   "merge": {
     "title": "병합 요청",
@@ -243,7 +244,8 @@
     "none": "없음",
     "edit": "수정",
     "editTitle": "목표 수정",
-    "save": "저장"
+    "save": "저장",
+    "lines": "{{n}}줄"
   },
   "evaluation": {
     "title": "최근 평가",
@@ -255,6 +257,15 @@
       "stop": "중지 조건 해당"
     },
     "items": "조건별 결론",
-    "progress": "{{total}}개 중 {{met}}개 충족"
+    "progress": "{{total}}개 중 {{met}}개 충족",
+    "evidence": "근거",
+    "notEvaluated": "미평가"
+  },
+  "need": {
+    "decisions": "미결 결정 {{n}}건 · 답할 때까지 AI 직원은 기본값대로 진행합니다"
+  },
+  "work": {
+    "title": "작업 기록",
+    "rounds": "총 {{n}}회차"
   }
 }

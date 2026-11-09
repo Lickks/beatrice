@@ -271,36 +271,71 @@ describe('GoalDetailPage', () => {
     ...over,
   });
 
-  it('renders the five sections, the latest evaluation, issue tree, ledger, iterations and timeline', async () => {
+  it('orders the page by what a person needs: status line, open decisions, done conditions, issues, timeline, then folds', async () => {
     respond({ '/team/v1/goals/g1': detail() });
     renderAt('/team/s1/goals/g1');
 
-    const sections = await screen.findByRole('region', { name: 'section.title' });
-    expect(within(sections).getByText('web/**')).toBeTruthy();
-    expect(within(sections).getByText('no bulk conversion scripts')).toBeTruthy();
-    expect(within(sections).getByText('npm run build exits 0')).toBeTruthy();
-    expect(within(sections).getByText('section.none')).toBeTruthy(); // 停止条件没写
-    const evaluation = screen.getByTestId('goal-evaluation');
-    expect(evaluation.textContent).toContain('evaluation.verdict.not_met');
-    expect(evaluation.textContent).toContain('build still fails');
-    expect(within(evaluation).getByText('exit 1: missing component')).toBeTruthy();
-    expect(evaluation.querySelectorAll('[data-met="false"]').length).toBe(1);
-    expect(screen.getByText('evaluation.progress')).toBeTruthy();
+    const done = await screen.findByTestId('goal-evaluation');
+    const status = screen.getByTestId('goal-wait');
+    const decisions = screen.getByRole('region', { name: 'ledger.decisions' });
+    const issues = screen.getByRole('list', { name: 'detail.issues' });
+    const timeline = screen.getByRole('list', { name: 'timeline.title' });
+    const terms = screen.getByRole('region', { name: 'section.title' });
+    const work = screen.getByRole('region', { name: 'work.title' });
+    const order = [status, decisions, done, issues, timeline, terms, work];
+    for (let i = 1; i < order.length; i += 1) {
+      expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
 
-    expect(screen.getByTestId('goal-wait').textContent).toContain('wait.work:2');
+    // 标题下一行：状态、在干什么；右栏不再重复状态和换路阶梯
+    expect(status.textContent).toContain('status.running');
+    expect(status.textContent).toContain('wait.work:2');
+    expect(screen.queryByText('field.status')).toBeNull();
+    expect(screen.queryByText('field.ladder')).toBeNull();
+    expect(screen.getByText('detail.usageTokens')).toBeTruthy();
 
-    const ledger = screen.getByRole('region', { name: 'ledger.title' });
-    expect(within(ledger).getByText('ledger.milestones')).toBeTruthy();
-    expect(within(ledger).getByText('m1')).toBeTruthy();
-    expect(within(ledger).getByText('milestone.doing')).toBeTruthy();
-    expect(within(ledger).getByText('Tried A')).toBeTruthy();
-    expect(within(ledger).getByText('attempt.failed')).toBeTruthy();
-    expect(within(ledger).getByText('Uses Postgres')).toBeTruthy();
-    expect(within(ledger).getByText('Which DB?')).toBeTruthy();
-    expect(within(ledger).getByText('Postgres')).toBeTruthy();
-    expect(within(ledger).getByText('ledger.default')).toBeTruthy();
+    // 没回答的决策在上面，详情和选项点开看
+    expect(within(decisions).getByText('need.decisions:1')).toBeTruthy();
+    expect(within(decisions).getByText('Which DB?')).toBeTruthy();
+    expect(within(decisions).getByText('ledger.default')).toBeTruthy();
+    expect(within(decisions).queryByText('SQLite')).toBeNull();
+    fireEvent.click(within(decisions).getByRole('button', { name: 'ledger.detail' }));
+    expect(within(decisions).getByText('SQLite')).toBeTruthy();
 
-    const iterations = screen.getByRole('region', { name: 'iteration.title' });
+    // 达成条件合着最近一次评估：结论、总结、满足几条；证据点开看
+    expect(done.textContent).toContain('section.done_when');
+    expect(done.textContent).toContain('evaluation.progress');
+    expect(done.textContent).toContain('evaluation.verdict.not_met');
+    expect(done.textContent).toContain('build still fails');
+    expect(done.querySelectorAll('[data-met="false"]').length).toBe(1);
+    expect(within(done).queryByText('exit 1: missing component')).toBeNull();
+    fireEvent.click(within(done).getAllByRole('button', { name: 'evaluation.evidence' })[0]);
+    expect(within(done).getByText('exit 1: missing component')).toBeTruthy();
+
+    // 目标约定折叠：摘要写每段几条，点开才有内容，达成条件不在这里重复
+    const termsToggle = within(terms).getByRole('button', { expanded: false });
+    expect(termsToggle.textContent).toContain('section.scope section.lines:1');
+    expect(termsToggle.textContent).toContain('section.stop_if section.none');
+    expect(within(terms).queryByText('web/**')).toBeNull();
+    fireEvent.click(termsToggle);
+    expect(within(terms).getByText('web/**')).toBeTruthy();
+    expect(within(terms).getByText('no bulk conversion scripts')).toBeTruthy();
+    expect(terms.querySelector('[data-goal-section="done_when"]')).toBeNull();
+
+    // 工作记录折叠：账本和迭代
+    const workToggle = within(work).getByRole('button', { expanded: false });
+    expect(workToggle.textContent).toContain('ledger.milestones 2');
+    expect(workToggle.textContent).toContain('work.rounds:7');
+    expect(within(work).queryByText('m1')).toBeNull();
+    fireEvent.click(workToggle);
+    expect(within(work).getByText('m1')).toBeTruthy();
+    expect(within(work).getByText('milestone.doing')).toBeTruthy();
+    expect(within(work).getByText('Tried A')).toBeTruthy();
+    expect(within(work).getByText('attempt.failed')).toBeTruthy();
+    expect(within(work).getByText('Uses Postgres')).toBeTruthy();
+    expect(within(work).queryByText('Which DB?')).toBeNull(); // 没回答的在上面
+
+    const iterations = within(work).getByRole('region', { name: 'iteration.title' });
     expect(within(iterations).getByText('iteration.seq:7')).toBeTruthy();
     expect(within(iterations).getAllByText('iteration.role.work').length).toBeGreaterThan(0);
     expect(within(iterations).getByText('iteration.role.restart')).toBeTruthy();
@@ -312,20 +347,29 @@ describe('GoalDetailPage', () => {
     fireEvent.click(within(iterations).getByRole('button', { name: 'iteration.more' }));
     expect(within(iterations).getByText('iteration.seq:2')).toBeTruthy();
 
-    const tree = screen.getByRole('list', { name: 'detail.issues' });
-    const rows = within(tree).getAllByRole('button');
+    const rows = within(issues).getAllByRole('button');
     expect(rows.map((r) => r.getAttribute('data-issue-id'))).toEqual(['i1', 'i2']);
     expect(rows[1].style.paddingLeft).toBe('32px');
     expect(screen.queryByText('detail.subGoals')).toBeNull();
     expect(screen.queryByRole('region', { name: 'verifier.title' })).toBeNull();
 
-    const timeline = screen.getByRole('list', { name: 'timeline.title' });
     expect(within(timeline).getByText('round 1 comment')).toBeTruthy();
     expect(within(timeline).getByText('event.verified')).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/(?:stalled|kr|plan)\./);
 
     fireEvent.click(rows[0]);
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/issues/i1');
+  });
+
+  it('lists the done conditions line by line as not evaluated before the first evaluation', async () => {
+    respond({ '/team/v1/goals/g1': detail({ evaluation: null, done_when: 'build passes\n\n  lint is clean  ' }) });
+    renderAt('/team/s1/goals/g1');
+    const done = await screen.findByTestId('goal-evaluation');
+    expect(done.textContent).toContain('evaluation.none');
+    expect(within(done).getByText('build passes')).toBeTruthy();
+    expect(within(done).getByText('lint is clean')).toBeTruthy();
+    expect(within(done).getAllByText('evaluation.notEvaluated')).toHaveLength(2);
+    expect(done.textContent).not.toContain('evaluation.progress');
   });
 
   it('lets the proposer change the token budget from the properties, with no contract card', async () => {
@@ -371,9 +415,9 @@ describe('GoalDetailPage', () => {
     api.post.mockResolvedValue({});
     respond({ '/team/v1/goals/g1': detail() });
     renderAt('/team/s1/goals/g1');
-    const ledger = await screen.findByRole('region', { name: 'ledger.title' });
-    fireEvent.change(within(ledger).getByLabelText('ledger.answer'), { target: { value: 'Postgres' } });
-    fireEvent.click(within(ledger).getByRole('button', { name: 'ledger.answer' }));
+    const decisions = await screen.findByRole('region', { name: 'ledger.decisions' });
+    fireEvent.change(within(decisions).getByLabelText('ledger.answer'), { target: { value: 'Postgres' } });
+    fireEvent.click(within(decisions).getByRole('button', { name: 'ledger.answer' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/goal-ledger/d1/answer', { answer: 'Postgres' }));
   });
 
@@ -390,6 +434,7 @@ describe('GoalDetailPage', () => {
           options: ['Rewrite the loader', 'Drop the old table'],
           recommendation: 'Go with the rewrite, it is reversible',
           partial: 'Schema is ready',
+          decision_id: 'd1',
         },
       }),
     });
@@ -400,8 +445,17 @@ describe('GoalDetailPage', () => {
     expect(within(banner).getByText('Drop the old table')).toBeTruthy();
     expect(banner.textContent).toContain('pause.recommendation');
     expect(within(banner).getByText('Go with the rewrite, it is reversible')).toBeTruthy();
+    // 现状、试过的、能交付的部分点开看
+    expect(within(banner).queryByText('Schema is ready')).toBeNull();
+    fireEvent.click(within(banner).getByRole('button', { name: 'pause.background' }));
+    expect(within(banner).getByText('Stuck on the migration')).toBeTruthy();
+    expect(within(banner).getByText('Two approaches both failed')).toBeTruthy();
     expect(within(banner).getByText('Schema is ready')).toBeTruthy();
     expect(banner.textContent).toContain('pause.partial');
+    // 账本里那条决策就是这个决策包，不再在「需要你」里列第二遍
+    expect(screen.queryByRole('region', { name: 'ledger.decisions' })).toBeNull();
+    // 横幅在标题和状态行下面
+    expect(screen.getByTestId('goal-wait').compareDocumentPosition(banner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     fireEvent.change(within(banner).getByLabelText('pause.replyPlaceholder'), { target: { value: 'try B' } });
     fireEvent.click(within(banner).getByRole('button', { name: 'pause.reply' }));
@@ -421,7 +475,7 @@ describe('GoalDetailPage', () => {
     expect(screen.queryByText('timeline.reported')).toBeNull();
   });
 
-  it('hides empty ledger and iteration sections instead of drawing bare headers', async () => {
+  it('hides the work record and the open decisions when there is nothing in them', async () => {
     respond({
       '/team/v1/goals/g1': detail({
         ledger: { milestones: [], attempts: [], facts: [], decisions: [] },
@@ -430,7 +484,7 @@ describe('GoalDetailPage', () => {
     });
     renderAt('/team/s1/goals/g1');
     await screen.findByRole('region', { name: 'section.title' });
-    expect(screen.queryByRole('region', { name: 'ledger.title' })).toBeNull();
-    expect(screen.queryByRole('region', { name: 'iteration.title' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'work.title' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'ledger.decisions' })).toBeNull();
   });
 });

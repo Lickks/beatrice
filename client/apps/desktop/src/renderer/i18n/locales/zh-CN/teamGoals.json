@@ -124,7 +124,8 @@
     "condition": "停止条件",
     "cappedDetail": "最近一次评估：{{summary}}",
     "installedDetail": "看过目标约定和额度后点「继续」开工。",
-    "doneWhenMissingDetail": "在「目标约定」里补上达成条件，再点「继续」。"
+    "doneWhenMissingDetail": "在「目标约定」里补上达成条件，再点「继续」。",
+    "background": "现状、试过的办法、现在能交付的部分"
   },
   "merge": {
     "title": "合并请求",
@@ -243,7 +244,8 @@
     "none": "没写",
     "edit": "修改",
     "editTitle": "修改目标",
-    "save": "保存"
+    "save": "保存",
+    "lines": "{{n}} 条"
   },
   "evaluation": {
     "title": "最近一次评估",
@@ -255,6 +257,15 @@
       "stop": "碰到停止条件"
     },
     "items": "逐条结论",
-    "progress": "满足 {{met}} / {{total}} 条"
+    "progress": "满足 {{met}} / {{total}} 条",
+    "evidence": "证据",
+    "notEvaluated": "未评估"
+  },
+  "need": {
+    "decisions": "待定决策 {{n}} 条 · 数字员工先按默认往下做，你随时可以改"
+  },
+  "work": {
+    "title": "工作记录",
+    "rounds": "共 {{n}} 轮"
   }
 }

@@ -450,6 +450,13 @@ def pause_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, reason: st
 
 
 def _unpause(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_id: str, content: str) -> None:
+    decision = session.get(tm.TeamGoalLedgerEntry, (goal.pause_detail_json or {}).get("decision_id") or "") \
+        if goal.pause_reason == "escalated" and content else None
+    if decision is not None and decision.status == "open":
+        # 交人拍板时人的回复就是对决策包的回答
+        decision.status, decision.answer, decision.answered_by, decision.answered_at, decision.updated_at = \
+            "resolved", content[:4000], actor_id, iso(), iso()
+        _publish_ledger(session, goal, [decision], actor_type=ACTOR_MEMBER, actor_id=actor_id)
     prev = _snapshot(goal)
     changes = _assign(goal, {"paused_at": None, "pause_reason": None, "pause_detail_json": None,
                              "evaluation_streak": 0})
@@ -979,9 +986,11 @@ def register_tools(ctx: TeamContext) -> None:
                   "recommendation": str(args["recommendation"])[:4000], "partial": str(args.get("partial") or "")[:4000],
                   "run_id": ident.run_id}
         it = current_iteration(session, goal.id)
-        add_ledger(session, goal, "decision", author_type=ACTOR_EMPLOYEE, author_id=ident.employee_id,
-                   iteration_id=it.id if it else None, title=detail["summary"], detail=detail["tried"],
-                   status="open", options=options, default=detail["recommendation"])
+        # 决策包同时记进账本（跨轮记忆）；记下是哪一条，人回复时用回复把它结掉
+        detail["decision_id"] = add_ledger(
+            session, goal, "decision", author_type=ACTOR_EMPLOYEE, author_id=ident.employee_id,
+            iteration_id=it.id if it else None, title=detail["summary"], detail=detail["tried"], status="open",
+            options=options, default=detail["recommendation"]).id
         pause_goal(session, ctx_, goal, "escalated", detail, **me(ident))
         return {"paused": True, "message": "Decision packet sent; the goal is paused. End your run now."}
 

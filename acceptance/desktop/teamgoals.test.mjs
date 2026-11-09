@@ -1,8 +1,9 @@
-// Team · 目标（桌面）：D-440 从导航进目标页、按五段新建目标，详情看目标约定、最近一次评估、现在在干什么和任务区；
+// Team · 目标（桌面）：D-440 从导航进目标页、按五段新建目标，详情看达成条件、折叠的目标约定、现在在干什么和任务区；
 // D-441 过了截止日期的目标被平台暂停，目标列表这一行有暂停标签；D-442 任务详情挂到目标 / 清除；
 // D-443 项目详情列出本项目任务挂着的目标；D-444 详情里「修改」目标约定，只提交改了的段；
 // D-453 收件箱里的目标暂停通知（目标标题、类型文案、右边嵌目标详情、在目标页打开再回来）。
 // D-2250 评论里的目标链接显示成目标卡片，悬停看状态和负责人，点了进目标详情。
+// D-2264 目标详情的排法：状态行 → 暂停横幅 → 达成条件 → 任务 → 动态 → 折叠的目标约定；右栏不重复状态。
 // 团队空间、数字员工、目标、任务经控制面对外接口准备，收尾先停运行，再删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, pickOption, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -142,13 +143,15 @@ test(acc.case('D-440', '从导航进目标页，按五段填好建目标，详�
   await quiet(me.token, space.id);
 
   await seen(page.getByText('推进中').first(), '新目标不是「推进中」');
+  const done = page.getByTestId('goal-evaluation');
+  await seen(done.locator('li').filter({ hasText: DONE_WHEN }).getByText('未评估', { exact: true }), '「达成条件」里没有填的那条，或没写「未评估」');
+  await seen(done.getByText(/^还没评估过/), '「达成条件」没写「还没评估过」');
   const sections = page.getByRole('region', { name: '目标约定', exact: true });
+  await press(sections.locator('button[aria-expanded="false"]'));
   await seen(sections.locator('[data-goal-section="constraints"]').getByText(constraints), '目标约定里的「约束」不是填的那段');
-  await seen(sections.locator('[data-goal-section="done_when"]').getByText(DONE_WHEN), '目标约定里的「达成条件」不是填的那段');
   for (const key of ['scope', 'stop_if']) {
     await seen(sections.locator(`[data-goal-section="${key}"]`).getByText('没写', { exact: true }), `没填的「${key}」没写「没写」`);
   }
-  await seen(page.getByTestId('goal-evaluation').getByText(/^还没评估过/), '「最近一次评估」没写「还没评估过」');
   assert.equal(await page.getByRole('region', { name: '判据', exact: true }).count(), 0, '详情还有判据区');
   await until(
     async () => /马上开下一轮|第 1 轮进行中|暂时没事可做/.test(await page.getByTestId('goal-wait').innerText().catch(() => '')),
@@ -271,6 +274,7 @@ test(acc.case('D-444', '详情「目标约定」点「修改」，改约束和�
   }, '保存后服务端约束没变');
   assert.deepEqual([saved.stop_if, saved.done_when, saved.scope, saved.title], [stopIf, DONE_WHEN, 'acc 只改 web/**', goal.title]);
   await quiet(me.token, space.id);
+  await press(sections.locator('button[aria-expanded="false"]'));
   await seen(sections.locator('[data-goal-section="constraints"]').getByText(constraints), '详情里的约束没更新');
   await seen(sections.locator('[data-goal-section="stop_if"]').getByText(stopIf), '详情里的停止条件没更新');
   const row = page.locator('[data-update-kind="system"]').filter({ hasText: '目标已修改' }).first();
@@ -305,7 +309,7 @@ test(acc.case('D-453', '收件箱里的目标暂停通知写目标标题和原�
   const open = page.getByRole('button', { name: '在目标页打开', exact: true });
   await seen(open, '点开后右边没有「在目标页打开」');
   await seen(page.getByText('过了截止日期，目标已暂停'), '右边没有嵌目标详情（暂停横幅）');
-  await seen(page.getByRole('region', { name: '目标约定', exact: true }).getByText(DONE_WHEN), '右边没有嵌目标详情（目标约定）');
+  await seen(page.getByTestId('goal-evaluation').getByText(DONE_WHEN), '右边没有嵌目标详情（达成条件）');
   assert.equal(await page.getByText('选择一条通知查看详情').count(), 0, '右边还是空态');
 
   await press(open);
@@ -356,4 +360,55 @@ test(acc.case('D-2250', '评论里的目标链接显示成目标卡片（状态�
   assert.ok(text.includes(goal.title) && text.includes(emp.name), `悬停卡片应写目标标题和负责人，实际：${text}`);
   await press(chip);
   await until(async () => (await hash()).includes(`/team/${space.id}/goals/${goal.id}`), '点目标卡片没进目标详情');
+});
+
+test(acc.case('D-2264', '目标详情按人要看的排：标题下一行写状态和已暂停，暂停横幅在下面，再是达成条件、任务、动态，目标约定折叠在最后；右栏不重复状态和换路阶梯'), { timeout: 300_000 }, async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+  const scope = 'acc 只改 web/**';
+  const goal = await newGoal(me.token, space.id, emp, { due_date: dayOffset(-2), scope });
+  await quiet(me.token, space.id);
+  await waitPaused(me.token, goal.id);
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token: me.token, body: { title: accName('goal-issue'), goal_id: goal.id } });
+
+  await go(page, `#/team/${space.id}/goals/${goal.id}`);
+  const status = page.getByTestId('goal-wait');
+  await seen(status.getByText('推进中', { exact: true }), '标题下一行没写状态');
+  await seen(status.getByText('已暂停', { exact: true }), '标题下一行没写「已暂停」');
+  const banner = page.getByTestId('goal-paused-banner');
+  await seen(banner.getByText('过了截止日期，目标已暂停'), '没有暂停横幅');
+  const done = page.getByTestId('goal-evaluation');
+  await seen(done.locator('li').filter({ hasText: DONE_WHEN }).getByText('未评估', { exact: true }), '「达成条件」没列出达成条件');
+  const tasks = page.getByRole('list', { name: '任务', exact: true });
+  await tasks.locator(`[data-issue-id="${issue.id}"]`).waitFor();
+  const timeline = page.getByRole('list', { name: '进展', exact: true });
+  const sections = page.getByRole('region', { name: '目标约定', exact: true });
+  const tops = [];
+  for (const [name, el] of [['标题', page.locator('h1').filter({ hasText: goal.title })], ['状态行', status], ['暂停横幅', banner],
+    ['达成条件', done], ['任务', tasks], ['动态', timeline], ['目标约定', sections]]) {
+    const box = await el.boundingBox();
+    assert.ok(box, `「${name}」不在页面上`);
+    tops.push([name, box.y]);
+  }
+  for (let i = 1; i < tops.length; i += 1) {
+    assert.ok(tops[i][1] > tops[i - 1][1], `「${tops[i][0]}」没排在「${tops[i - 1][0]}」下面: ${JSON.stringify(tops)}`);
+  }
+
+  // 目标约定默认折叠，摘要写每段几条；点开才看到内容
+  const toggle = sections.locator('button[aria-expanded="false"]');
+  await seen(toggle.getByText('改动范围 1 条 · 约束 没写 · 停止条件 没写', { exact: true }), '目标约定的摘要不对');
+  assert.equal(await sections.getByText(scope).count(), 0, '目标约定没折叠');
+  await press(toggle);
+  await seen(sections.locator('[data-goal-section="scope"]').getByText(scope), '点开目标约定没看到改动范围');
+  assert.equal(await sections.locator('[data-goal-section="done_when"]').count(), 0, '达成条件在目标约定里又列了一遍');
+  // 没有账本、没有迭代：不出「工作记录」
+  assert.equal(await page.getByRole('region', { name: '工作记录', exact: true }).count(), 0, '空的「工作记录」也出来了');
+
+  // 右栏：属性里有负责人、额度、用量，没有和页头重复的状态、换路阶梯
+  const props = page.getByRole('region', { name: '属性', exact: true });
+  await seen(props.getByText('负责人', { exact: true }), '右栏属性没有负责人');
+  await seen(props.getByText('用量', { exact: true }), '右栏属性没有用量');
+  for (const label of ['状态', '换路阶梯']) {
+    assert.equal(await props.getByText(label, { exact: true }).count(), 0, `右栏属性还有「${label}」`);
+  }
 });

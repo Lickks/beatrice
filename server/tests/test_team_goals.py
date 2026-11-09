@@ -350,8 +350,21 @@ def test_question_and_escalate_pause_until_a_human_answers() -> None:
     assert d["pause_reason"] == "escalated" and d["pause_detail"]["options"] == ["drop the test", "fix CI first"]
     assert d["ledger"]["decisions"][0]["default"] == "fix CI"
     assert [u["event"] for u in d["updates"]][-1] == "escalated"
+    decision = d["ledger"]["decisions"][0]
+    assert (d["pause_detail"]["decision_id"], decision["status"]) == (decision["id"], "open")
     e.post(f"/goals/{g['id']}/comments", {"content": "fix CI first"})
-    assert e.detail(g["id"])["paused"] is False
+    d = e.detail(g["id"])
+    assert d["paused"] is False
+    # 回复就是对决策包的回答：账本里那条决策结掉，不再挂着「待定」
+    assert (d["ledger"]["decisions"][0]["status"], d["ledger"]["decisions"][0]["answer"]) == ("resolved", "fix CI first")
+    # 带话点「继续」同样算回答；不带话只继续，决策留着（员工按默认做）
+    e.tool(token, "goal_escalate", {"summary": "again", "tried": "x", "options": ["a", "b"], "recommendation": "a"})
+    e.post(f"/goals/{g['id']}/resume", {})
+    assert e.detail(g["id"])["ledger"]["decisions"][0]["status"] == "open"
+    e.tool(token, "goal_escalate", {"summary": "third", "tried": "x", "options": ["a", "b"], "recommendation": "a"})
+    e.post(f"/goals/{g['id']}/resume", {"content": "go with b"})
+    third = e.detail(g["id"])["ledger"]["decisions"][0]
+    assert (third["title"], third["status"], third["answer"]) == ("third", "resolved", "go with b")
 
 
 

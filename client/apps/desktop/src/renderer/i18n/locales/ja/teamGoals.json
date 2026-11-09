@@ -124,7 +124,8 @@
     "condition": "停止条件",
     "cappedDetail": "最新の評価：{{summary}}",
     "installedDetail": "目標の取り決めと予算を確認してから「再開」を押すと始まります。",
-    "doneWhenMissingDetail": "「目標の取り決め」に達成条件を追加してから「再開」を押してください。"
+    "doneWhenMissingDetail": "「目標の取り決め」に達成条件を追加してから「再開」を押してください。",
+    "background": "現状・試した方法・今出せるもの"
   },
   "merge": {
     "title": "マージリクエスト",
@@ -243,7 +244,8 @@
     "none": "未設定",
     "edit": "編集",
     "editTitle": "目標を編集",
-    "save": "保存"
+    "save": "保存",
+    "lines": "{{n}} 行"
   },
   "evaluation": {
     "title": "最新の評価",
@@ -255,6 +257,15 @@
       "stop": "停止条件に該当"
     },
     "items": "条件ごとの結論",
-    "progress": "{{met}} / {{total}} 件を満たす"
+    "progress": "{{met}} / {{total}} 件を満たす",
+    "evidence": "根拠",
+    "notEvaluated": "未評価"
+  },
+  "need": {
+    "decisions": "未決の判断 {{n}} 件 · 回答するまで AI 社員は既定で進めます"
+  },
+  "work": {
+    "title": "作業記録",
+    "rounds": "全 {{n}} ラウンド"
   }
 }

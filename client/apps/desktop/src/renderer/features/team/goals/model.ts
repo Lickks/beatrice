@@ -50,6 +50,8 @@ export interface PauseDetail {
   options?: string[];
   recommendation?: string;
   partial?: string;
+  /** escalated：决策包记进账本的那条待定决策；人回复时服务端用回复把它结掉 */
+  decision_id?: string;
 }
 
 /** 目标的五段：最终目标是标题 + 描述，另外四段是这四列（顺序即界面顺序）。 */

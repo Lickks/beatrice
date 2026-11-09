@@ -1,11 +1,12 @@
 /**
  * 目标详情：顶栏「目标」（点回列表）+ 按状态和身份出现的操作（标记达成 / 重开 / 取消）+「属性」开关。
- * 主栏：暂停横幅 → 最终目标（标题、状态、说明）→ 现在在干什么 / 在等什么 → 五段（管理者可改）→ 最近一次评估 →
- * 任务树 → 工作账本（里程碑、尝试、已知事实、待定决策）→ 迭代 → 合并请求（含合并保护）→ 时间线和留言框。
- * 右栏：属性（状态、负责人、提出人、截止日期、额度上限，后两项管理者可改；换路阶梯）和用量。
+ * 主栏按人来看时问的顺序排：最终目标（标题、一行状态：在干什么 / 第几轮 / 换路阶梯、说明）→ 需要你（暂停横幅、
+ * 没回答的待定决策）→ 达成条件（合着最近一次评估）→ 任务树和合并请求 → 时间线和留言框 →
+ * 折叠的「目标约定」（其余三段，管理者可改）和「工作记录」（账本、迭代）。
+ * 右栏：属性（负责人、提出人、截止日期、额度上限和进度，后两项管理者可改；用量）。
  * 收到 `goal:*`、`goal_update:created`、`goal_ledger:*`、`goal_iteration:*`、`issue:*` 或 reset 重取；本目标被删回列表。
  */
-import { ChevronDown, ChevronRight, Clock, Target } from 'lucide-react';
+import { ChevronDown, ChevronRight, Target } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -28,7 +29,7 @@ import { goalApi } from '../goals/goalApi';
 import { GoalPausedTag, GoalStatusIcon } from '../goals/GoalBits';
 import { useGoalErrorText, useGoalRunner } from '../goals/GoalActionBits';
 import { MergeProtectionLines, MergeRequests } from '../goals/MergeRequests';
-import { EditGoalSectionsDialog, EvaluationCard, GoalSectionsView } from '../goals/GoalSections';
+import { DoneConditions, EditGoalSectionsDialog, Fold, GoalSectionsView } from '../goals/GoalSections';
 import { PauseBanner } from '../goals/PauseBanner';
 import {
   buildIssueTree,
@@ -61,7 +62,10 @@ import { useTeamMe } from '../useTeamMe';
 /** 和项目详情右栏同款的不透明卡片 */
 function Card({ title, children, className }: { title?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={cn('rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] p-3.5', className)}>
+    <section
+      aria-label={typeof title === 'string' ? title : undefined}
+      className={cn('rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] p-3.5', className)}
+    >
       {title && <h3 className="mb-2 text-xs font-medium text-[var(--text-secondary)]">{title}</h3>}
       {children}
     </section>
@@ -80,7 +84,15 @@ function BudgetProp({ goal, used, canManage, busy, run }: {
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState('');
   const label = goal.token_budget == null ? '—' : t('usage.budget', { used: fmtTokens(used), limit: fmtTokens(goal.token_budget) });
-  if (!canManage) return <span className="truncate tabular-nums">{label}</span>;
+  const meter = goal.token_budget != null && <BudgetMeter used={used} limit={goal.token_budget} />;
+  if (!canManage) {
+    return (
+      <span className="min-w-0 flex-1 py-1.5">
+        <span className="block truncate tabular-nums">{label}</span>
+        {meter}
+      </span>
+    );
+  }
   const save = async () => {
     if (await run(() => goalApi.patch(goal.id, { token_budget: Number(value) }))) setOpen(false);
   };
@@ -93,8 +105,9 @@ function BudgetProp({ goal, used, canManage, busy, run }: {
       }}
     >
       <PopoverTrigger asChild>
-        <button type="button" aria-label={t('budget.edit')} className="-mx-1 truncate rounded px-1 tabular-nums hover:bg-[var(--surface-hover)]">
-          {label}
+        <button type="button" aria-label={t('budget.edit')} className="-mx-1 min-w-0 flex-1 rounded px-1 py-1.5 text-left tabular-nums hover:bg-[var(--surface-hover)]">
+          <span className="block truncate">{label}</span>
+          {meter}
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="z-[10001] w-56 p-2.5">
@@ -124,25 +137,49 @@ function Section({ title, extra, children }: { title: string; extra?: ReactNode;
 
 const fmtTime = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '—');
 
-/** 现在在干什么 / 在等什么：一行说清（时间用 fmtTime，轮次用 iteration / runs）。 */
-function WaitLine({ goal }: { goal: GoalDetail }) {
+/** 标题下一行：状态、暂停、现在在干什么（时间用 fmtTime）、第几轮、换路阶梯 */
+function StatusLine({ goal }: { goal: GoalDetail }) {
   const { t } = useTranslation('teamGoals');
-  const wait = goal.wait;
-  if (!wait) return null;
-  let text: string;
-  if (wait.kind === 'backoff' || wait.kind === 'quota') text = t(`wait.${wait.kind}`, { time: fmtTime(wait.until) });
-  else if (wait.kind === 'iterating') text = t('wait.iterating', { n: wait.iteration });
-  else if (wait.kind === 'work') text = t('wait.work', { n: wait.iteration, runs: wait.runs });
-  else if (wait.kind === 'evaluating') text = t('wait.evaluating', { n: wait.iteration });
-  else text = t(`wait.${wait.kind}`);
+  const wait = goal.paused ? null : goal.wait;
+  let text = '';
+  if (wait?.kind === 'backoff' || wait?.kind === 'quota') text = t(`wait.${wait.kind}`, { time: fmtTime(wait.until) });
+  else if (wait?.kind === 'iterating') text = t('wait.iterating', { n: wait.iteration });
+  else if (wait?.kind === 'work') text = t('wait.work', { n: wait.iteration, runs: wait.runs });
+  else if (wait?.kind === 'evaluating') text = t('wait.evaluating', { n: wait.iteration });
+  else if (wait) text = t(`wait.${wait.kind}`);
+  // 「在干什么」里已经带轮次的就不再单写
+  const latest = wait && 'iteration' in wait ? null : goal.iterations[0];
+  const parts: ReactNode[] = [
+    <span key="status" className="flex items-center gap-1">
+      <GoalStatusIcon status={goal.status} />
+      {t(`status.${goal.status}`)}
+    </span>,
+    goal.paused && <GoalPausedTag key="paused" />,
+    text && <span key="wait">{text}</span>,
+    latest && <span key="round">{t('iteration.seq', { n: latest.seq })}</span>,
+    goal.ladder_level > 0 && (
+      <span key="ladder" className="rounded-full bg-[var(--surface-hover)] px-1.5 py-0.5 font-medium">{t(`ladder.${goal.ladder_level}`)}</span>
+    ),
+  ].filter(Boolean);
   return (
-    <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 pl-7 text-xs text-[var(--text-secondary)]" data-testid="goal-wait">
-      <Clock size={13} className="shrink-0" aria-hidden />
-      <span>{text}</span>
-      {goal.ladder_level > 0 && (
-        <span className="rounded-full bg-[var(--surface-hover)] px-1.5 py-0.5 font-medium">{t(`ladder.${goal.ladder_level}`)}</span>
-      )}
+    <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 pl-7 text-xs text-[var(--text-secondary)]" data-testid="goal-wait">
+      {parts.map((part, i) => (
+        <span key={i} className="contents">
+          {i > 0 && <span aria-hidden>·</span>}
+          {part}
+        </span>
+      ))}
     </p>
+  );
+}
+
+/** 额度：已用 / 上限，下面一条进度；八成以上标黄 */
+function BudgetMeter({ used, limit }: { used: number; limit: number }) {
+  const ratio = Math.min(1, used / limit);
+  return (
+    <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-[var(--surface-hover)]" aria-hidden>
+      <div className={cn('h-full rounded-full', ratio >= 0.8 ? 'bg-[var(--warning-fg)]' : 'bg-[var(--text-tertiary)]')} style={{ width: `${ratio * 100}%` }} />
+    </div>
   );
 }
 
@@ -225,7 +262,6 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
   if (!goal) return <TeamPage title={crumb} />;
 
   const can = goalActions(goal, me?.id, catalog.me?.role);
-  const evaluation = goal.evaluation;
   const cancel = async () => {
     const ok = confirm
       ? await confirm.confirm({
@@ -281,12 +317,6 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
   const aside = (
     <div className="space-y-3 py-3 pl-3">
       <Card title={t('detail.properties')}>
-        <PropRow label={t('field.status')}>
-          <span className="flex items-center gap-1.5">
-            <GoalStatusIcon status={goal.status} />
-            {t(`status.${goal.status}`)}
-          </span>
-        </PropRow>
         <PropRow label={t('field.owner')}>
           <span className="flex min-w-0 items-center gap-1.5">
             <ActorAvatar name={goal.owner_name} type={goal.owner_type} id={goal.owner_id} hoverCard />
@@ -309,57 +339,44 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
         <PropRow label={t('field.tokenBudget')}>
           <BudgetProp goal={goal} used={usage?.budget?.used ?? tokens} canManage={can.manage} busy={busy} run={run} />
         </PropRow>
-        <PropRow label={t('field.ladder')}>{t(`ladder.${goal.ladder_level}`)}</PropRow>
-      </Card>
-      <Card title={t('detail.usage')}>
-        {usage && (usage.run_count ?? 0) > 0 ? (
-          <>
-            <div className="text-lg font-medium tabular-nums">{t('detail.usageTokens', { tokens: fmtTokens(tokens) })}</div>
-            <div className="text-xs text-[var(--text-tertiary)]">{t('detail.usageSummary', { runs: usage.run_count ?? 0, cost: fmtCost(usage.cost_usd ?? 0) })}</div>
-          </>
-        ) : (
-          <p className="text-sm text-[var(--text-secondary)]">{t('detail.noUsage')}</p>
-        )}
-        {usage && (usage.burn_per_day ?? 0) > 0 && <p className="mt-1 text-xs text-[var(--text-secondary)]">{t('usage.burn', { tokens: fmtTokens(usage.burn_per_day ?? 0) })}</p>}
-        {usage?.projected_exhaust_at && <p className="mt-1 text-xs text-[var(--text-secondary)]">{t('usage.exhaust', { time: fmtTime(usage.projected_exhaust_at) })}</p>}
+        <PropRow label={t('detail.usage')}>
+          {usage && (usage.run_count ?? 0) > 0 ? (
+            <span className="min-w-0 py-1.5">
+              <span className="block tabular-nums">{t('detail.usageTokens', { tokens: fmtTokens(tokens) })}</span>
+              <span className="block text-xs text-[var(--text-tertiary)]">{t('detail.usageSummary', { runs: usage.run_count ?? 0, cost: fmtCost(usage.cost_usd ?? 0) })}</span>
+              {(usage.burn_per_day ?? 0) > 0 && <span className="block text-xs text-[var(--text-tertiary)]">{t('usage.burn', { tokens: fmtTokens(usage.burn_per_day ?? 0) })}</span>}
+              {usage.projected_exhaust_at && <span className="block text-xs text-[var(--text-tertiary)]">{t('usage.exhaust', { time: fmtTime(usage.projected_exhaust_at) })}</span>}
+            </span>
+          ) : (
+            <span className="text-[var(--text-secondary)]">{t('detail.noUsage')}</span>
+          )}
+        </PropRow>
       </Card>
     </div>
   );
+  // 交人拍板的那条决策就是暂停横幅里的决策包，不再列一遍
+  const openDecisions = goal.ledger.decisions.filter((d) => d.status === 'open' && !d.answered_at && d.id !== goal.pause_detail?.decision_id);
 
   return (
     <TeamPage title={crumb} actions={actions} aside={aside}>
       <div className="mx-auto max-w-4xl px-6 pb-10 pt-4">
-        <PauseBanner goal={goal} spaceId={spaceId} canResume={can.resume} />
         {error && <p className="mb-2 text-sm text-[var(--error-fg)]">{error}</p>}
 
         <div className="flex items-start gap-2">
           <Target size={20} className="mt-1 shrink-0 text-[var(--text-tertiary)]" />
           <h1 className="min-w-0 flex-1 text-xl font-semibold leading-snug">{goal.title}</h1>
         </div>
-        <div className="mt-1 flex flex-wrap items-center gap-2 pl-7 text-xs text-[var(--text-secondary)]">
-          <span className="flex items-center gap-1">
-            <GoalStatusIcon status={goal.status} />
-            {t(`status.${goal.status}`)}
-          </span>
-          {evaluation && evaluation.items.length > 0 && (
-            <>
-              <span>·</span>
-              <span>{t('evaluation.progress', { met: evaluation.items.filter((i) => i.met).length, total: evaluation.items.length })}</span>
-            </>
-          )}
-          {goal.paused && <GoalPausedTag />}
-        </div>
-        <WaitLine goal={goal} />
+        <StatusLine goal={goal} />
         {goal.description && (
           <div className="mt-3 pl-7 text-sm">
             <MarkdownRenderer content={goal.description} workingDir="" />
           </div>
         )}
 
-        <GoalSectionsView goal={goal} canManage={can.manage} onEdit={() => setEditing(true)} />
-        <EditGoalSectionsDialog goal={goal} open={editing} onOpenChange={setEditing} onSaved={() => void load()} />
+        <PauseBanner goal={goal} spaceId={spaceId} canResume={can.resume} />
+        {openDecisions.length > 0 && <OpenDecisions entries={openDecisions} spaceId={spaceId} canAnswer={can.answer} />}
 
-        <EvaluationCard evaluation={evaluation} />
+        <DoneConditions goal={goal} evaluation={goal.evaluation} />
 
         <Section title={t('detail.issues')} extra={<span className="text-xs text-[var(--text-tertiary)]">{goal.issues.length}</span>}>
           {goal.issues.length ? (
@@ -371,18 +388,16 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
           ) : (
             <p className="text-sm text-[var(--text-secondary)]">{t('detail.noIssues')}</p>
           )}
+          {goal.merge_requests.length > 0 && (
+            <section aria-label={t('merge.title')} className="mt-3">
+              <h3 className="mb-1 text-xs font-medium text-[var(--text-secondary)]">
+                {t('merge.title')} <span className="text-[var(--text-tertiary)]">{goal.merge_requests.length}</span>
+              </h3>
+              <MergeRequests items={goal.merge_requests} />
+              <MergeProtectionLines goalId={goal.id} spaceId={spaceId} />
+            </section>
+          )}
         </Section>
-
-        <LedgerSection goal={goal} spaceId={spaceId} canAnswer={can.answer} />
-
-        <Iterations items={goal.iterations} />
-
-        {goal.merge_requests.length > 0 && (
-          <Section title={t('merge.title')} extra={<span className="text-xs text-[var(--text-tertiary)]">{goal.merge_requests.length}</span>}>
-            <MergeRequests items={goal.merge_requests} />
-            <MergeProtectionLines goalId={goal.id} spaceId={spaceId} />
-          </Section>
-        )}
 
         <Section title={t('timeline.title')}>
           <ol className="space-y-3" aria-label={t('timeline.title')}>
@@ -409,6 +424,12 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
             </div>
           </div>
         </Section>
+
+        <div className="mt-8 border-t border-[var(--border-default)]">
+          <GoalSectionsView goal={goal} canManage={can.manage} onEdit={() => setEditing(true)} />
+          <WorkRecord goal={goal} spaceId={spaceId} canAnswer={can.answer} />
+        </div>
+        <EditGoalSectionsDialog goal={goal} open={editing} onOpenChange={setEditing} onSaved={() => void load()} />
       </div>
     </TeamPage>
   );
@@ -476,19 +497,27 @@ function AttemptRow({ entry }: { entry: LedgerEntry }) {
 function DecisionRow({ entry, canAnswer, onAnswer }: { entry: LedgerEntry; canAnswer: boolean; onAnswer: (id: string, text: string) => Promise<boolean> }) {
   const { t } = useTranslation('teamGoals');
   const [text, setText] = useState('');
+  const [open, setOpen] = useState(false);
   const answered = !!entry.answered_at;
+  const more = !!entry.detail || entry.options.length > 0;
   return (
     <li className="px-3 py-2">
       <p className="text-sm font-medium">{entry.title}</p>
-      {entry.detail && <p className="mt-0.5 whitespace-pre-wrap break-words text-xs text-[var(--text-secondary)]">{entry.detail}</p>}
-      {entry.options.length > 0 && (
+      {entry.default && <p className="mt-0.5 text-xs text-[var(--text-tertiary)]">{t('ledger.default', { value: entry.default })}</p>}
+      {more && (
+        <button type="button" className="mt-1 flex items-center gap-0.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+          {t('ledger.detail')}
+        </button>
+      )}
+      {open && entry.detail && <p className="mt-1 whitespace-pre-wrap break-words text-xs text-[var(--text-secondary)]">{entry.detail}</p>}
+      {open && entry.options.length > 0 && (
         <ul className="mt-1 list-disc pl-5 text-xs text-[var(--text-secondary)]">
           {entry.options.map((o) => (
             <li key={o}>{o}</li>
           ))}
         </ul>
       )}
-      {entry.default && <p className="mt-1 text-xs text-[var(--text-tertiary)]">{t('ledger.default', { value: entry.default })}</p>}
       {answered ? (
         <p className="mt-1 text-xs text-[var(--text-secondary)]">{t('ledger.answered', { value: entry.answer })}</p>
       ) : entry.status === 'open' && canAnswer ? (
@@ -503,14 +532,43 @@ function DecisionRow({ entry, canAnswer, onAnswer }: { entry: LedgerEntry; canAn
   );
 }
 
-function LedgerSection({ goal, spaceId, canAnswer }: { goal: GoalDetail; spaceId: string; canAnswer: boolean }) {
+/** 需要你：还没回答的待定决策。员工先按默认往下做，不阻塞；回答了就挪进工作记录。 */
+function OpenDecisions({ entries, spaceId, canAnswer }: { entries: LedgerEntry[]; spaceId: string; canAnswer: boolean }) {
+  const { t } = useTranslation('teamGoals');
+  const { error, run } = useGoalRunner(spaceId);
+  return (
+    <section aria-label={t('ledger.decisions')} className="mt-4 overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
+      <header className="px-3 pt-2.5 text-xs text-[var(--text-secondary)]">{t('need.decisions', { n: entries.length })}</header>
+      {error && <p className="px-3 pt-1 text-sm text-[var(--error-fg)]">{error}</p>}
+      <ul className="divide-y divide-[var(--border-default)]">
+        {entries.map((entry) => (
+          <DecisionRow key={entry.id} entry={entry} canAnswer={canAnswer} onAnswer={(id, text) => run(() => goalApi.answer(id, text))} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** 工作记录：账本（里程碑、尝试、已知事实、回答过的决策）和迭代，默认折叠，摘要写各有几条、共几轮。 */
+function WorkRecord({ goal, spaceId, canAnswer }: { goal: GoalDetail; spaceId: string; canAnswer: boolean }) {
   const { t } = useTranslation('teamGoals');
   const { error, run } = useGoalRunner(spaceId);
   const l = goal.ledger;
-  const empty = !l.milestones.length && !l.attempts.length && !l.facts.length && !l.decisions.length;
-  if (empty) return null;
+  const decisions = l.decisions.filter((d) => d.status !== 'open' || !!d.answered_at);
+  const groups = [
+    ['milestones', l.milestones.length],
+    ['attempts', l.attempts.length],
+    ['facts', l.facts.length],
+    ['decisions', decisions.length],
+  ] as const;
+  const latest = goal.iterations[0];
+  const summary = [
+    ...groups.filter(([, n]) => n > 0).map(([key, n]) => `${t(`ledger.${key}`)} ${n}`),
+    ...(latest ? [t('work.rounds', { n: latest.seq })] : []),
+  ];
+  if (!summary.length) return null;
   return (
-    <Section title={t('ledger.title')}>
+    <Fold title={t('work.title')} summary={summary.join(' · ')}>
       {error && <p className="mb-2 text-sm text-[var(--error-fg)]">{error}</p>}
       {l.milestones.length > 0 && (
         <LedgerGroup title={t('ledger.milestones')}>
@@ -532,14 +590,15 @@ function LedgerSection({ goal, spaceId, canAnswer }: { goal: GoalDetail; spaceId
           ))}
         </LedgerGroup>
       )}
-      {l.decisions.length > 0 && (
+      {decisions.length > 0 && (
         <LedgerGroup title={t('ledger.decisions')}>
-          {l.decisions.map((entry) => (
+          {decisions.map((entry) => (
             <DecisionRow key={entry.id} entry={entry} canAnswer={canAnswer} onAnswer={(id, text) => run(() => goalApi.answer(id, text))} />
           ))}
         </LedgerGroup>
       )}
-    </Section>
+      <Iterations items={goal.iterations} />
+    </Fold>
   );
 }
 
@@ -576,8 +635,9 @@ function Iterations({ items }: { items: GoalIteration[] }) {
   if (!items.length) return null;
   const shown = all ? items : items.slice(0, 5);
   return (
-    <Section title={t('iteration.title')}>
-      <ul className="divide-y divide-[var(--border-default)] overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]" aria-label={t('iteration.title')}>
+    <section aria-label={t('iteration.title')} className="mb-3 last:mb-0">
+      <h3 className="mb-1 text-xs font-medium text-[var(--text-secondary)]">{t('iteration.title')}</h3>
+      <ul className="divide-y divide-[var(--border-default)] overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
         {shown.map((it) => <IterationRow key={it.id} iteration={it} />)}
       </ul>
       {items.length > 5 && (
@@ -585,7 +645,7 @@ function Iterations({ items }: { items: GoalIteration[] }) {
           {all ? t('iteration.less') : t('iteration.more')}
         </Button>
       )}
-    </Section>
+    </section>
   );
 }
 
