@@ -2,13 +2,14 @@
  * 目标的五段（ADR-0036）：最终目标（标题 + 说明）、改动范围、约束、达成条件、停止条件。
  * 新建弹窗和详情页的「修改目标」共用一套输入。详情页上达成条件和最近一次评估合成一张清单，其余三段折叠在「目标约定」里。
  */
-import { CheckCircle2, ChevronDown, ChevronRight, Circle, CircleSlash, XCircle } from 'lucide-react';
+import { CheckCircle2, ChevronDown, ChevronRight, Circle, CircleSlash, Info, XCircle } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/input';
 
+import { TeamTip } from '../components/TeamTip';
 import { ProjectDialog } from '../projects/controls';
 import { goalApi } from './goalApi';
 import { useGoalErrorText } from './GoalActionBits';
@@ -28,11 +29,10 @@ export const sectionsOf = (goal: TeamGoal): GoalSectionsDraft => ({
 /** 达成条件单列，其余三段（改动范围、约束、停止条件）在新建时收进「边界」、在详情里收进「目标约定」 */
 const FOLDED_SECTIONS = ['scope', 'constraints', 'stop_if'] as const;
 
-const EXAMPLES = ['qualitative', 'quantitative', 'vague'] as const;
-
 /**
- * 五段的输入，按轻重排：最终目标是无框的大标题，说明紧跟；达成条件是唯一的卡片（必填，写清定性 / 量化都要能验证，
- * 下面常驻三行示例）；改动范围、约束、停止条件收在「边界（可选）」里，写过任何一段时打开就是展开的。
+ * 五段的输入，按轻重排：最终目标是无框的大标题，说明紧跟（空着只有一行高，打字自动长高）；达成条件只有标题和一个输入框，
+ * 怎么写、举例放在灰字里，「判不了」的反例和评估怎么核对放在标题旁的 ⓘ 提示里；改动范围、约束、停止条件收在
+ * 「边界（可选）」里，写过任何一段时打开就是展开的。
  */
 export function GoalSectionsFields({ value, onChange, autoFocus }: { value: GoalSectionsDraft; onChange: (patch: Partial<GoalSectionsDraft>) => void; autoFocus?: boolean }) {
   const { t } = useTranslation('teamGoals');
@@ -51,30 +51,33 @@ export function GoalSectionsFields({ value, onChange, autoFocus }: { value: Goal
         <textarea
           aria-label={t('field.description')}
           placeholder={t('section.descriptionPlaceholder')}
-          rows={2}
-          className="mt-1 w-full resize-none bg-transparent text-sm outline-none placeholder:text-[var(--chat-input-placeholder-subtle)]"
+          rows={1}
+          className="mt-1 w-full resize-none bg-transparent text-sm outline-none [field-sizing:content] placeholder:text-[var(--chat-input-placeholder-subtle)]"
           value={value.description}
           onChange={(e) => onChange({ description: e.target.value })}
         />
       </div>
 
-      <section aria-label={t('section.doneTitle')} className="rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] p-3.5">
-        <h3 className="text-sm font-medium">
+      <section aria-label={t('section.doneTitle')}>
+        <h3 className="mb-2 flex items-center gap-1 text-sm font-medium">
           {t('section.doneTitle')}
-          <span className="ml-0.5 text-[var(--error-fg)]" aria-hidden>
+          <span className="text-[var(--error-fg)]" aria-hidden>
             *
           </span>
+          <TeamTip
+            text={
+              <span className="block max-w-[340px] whitespace-normal">
+                {t('section.done_whenHint')}
+                <span className="mt-1.5 block opacity-75">{t('section.vagueExample')}</span>
+              </span>
+            }
+          >
+            <button type="button" aria-label={t('section.doneHelp')} className="ml-0.5 rounded text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]">
+              <Info size={14} aria-hidden />
+            </button>
+          </TeamTip>
         </h3>
-        <p className="mb-2 mt-0.5 text-xs text-[var(--text-secondary)]">{t('section.done_whenHint')}</p>
         <Textarea value={value.done_when} onChange={(done_when) => onChange({ done_when })} rows={3} aria-label={t('section.done_when')} placeholder={t('section.done_whenPlaceholder')} />
-        <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs">
-          {EXAMPLES.map((key) => (
-            <div key={key} className="contents" data-example={key}>
-              <dt className={key === 'vague' ? 'text-[var(--error-fg)]' : 'text-[var(--text-secondary)]'}>{t(`section.example.${key}`)}</dt>
-              <dd className="text-[var(--text-tertiary)]">{t(`section.example.${key}Text`)}</dd>
-            </div>
-          ))}
-        </dl>
       </section>
 
       <section aria-label={t('section.boundsTitle')}>

@@ -31,8 +31,7 @@
   },
   "create": {
     "title": "新建目标",
-    "budgetHint": "留空就是不限；设了上限，用完就暂停。",
-    "achieveHint": "建好就开工。负责人拆成任务去做，做完后由独立的 AI 评估逐条核对达成条件，全部满足才算达成。"
+    "budgetHint": "留空就是不限；设了上限，用完就暂停。"
   },
   "action": {
     "cancel": "取消",
@@ -238,7 +237,7 @@
   "section": {
     "title": "目标约定",
     "objective": "最终目标",
-    "objectivePlaceholder": "做完以后什么是真的，如：把 prototype/ 下的 HTML 原型迁成 web/ 下的 Vue 3 工程",
+    "objectivePlaceholder": "要达成什么",
     "descriptionPlaceholder": "背景和细节（可选）",
     "scope": "改动范围",
     "scopeHint": "能改哪些文件、模块、项目，范围外的不许动。",
@@ -247,8 +246,8 @@
     "constraintsHint": "不许做的事，一行一条。",
     "constraintsPlaceholder": "如：不许写脚本批量转换页面，每个页面手工迁",
     "done_when": "达成条件",
-    "done_whenHint": "一行一条。可以是定性的（某件事做到了），也可以是量化的（某个数到了多少），但每条都要写清拿什么验证：看代码、跑命令、看报告。说不清怎么验证的，评估一律判没达成。",
-    "done_whenPlaceholder": "一行一条，如：压测全部接口，p95 响应时间低于 3 秒",
+    "done_whenHint": "每条都要能验证：看代码、跑命令、看报告。说不清怎么验证的，评估一律判没达成；独立的 AI 评估逐条核对，全部满足才算达成。",
+    "done_whenPlaceholder": "一行一条，每条写清怎么验证，如：\n压测全部对外接口，p95 响应时间低于 3 秒\n所有对外接口都先读缓存，没命中才查库（看代码）",
     "stop_if": "停止条件",
     "stop_ifHint": "碰到就停下来找你，不再往下做，一行一条。",
     "stop_ifPlaceholder": "如：要改数据库结构才能完成",
@@ -257,16 +256,10 @@
     "save": "保存",
     "lines": "{{n}} 条",
     "doneTitle": "怎样算达成",
-    "example": {
-      "qualitative": "定性",
-      "qualitativeText": "所有对外接口都先读缓存，没命中才查库",
-      "quantitative": "量化",
-      "quantitativeText": "压测全部对外接口，p95 响应时间低于 3 秒",
-      "vague": "✗ 判不了",
-      "vagueText": "接口性能明显变好"
-    },
+    "vagueExample": "✗ 判不了：接口性能明显变好",
+    "doneHelp": "怎么写达成条件",
     "boundsTitle": "边界（可选）",
-    "boundsSummary": "改动范围、约束、停止条件；没写就不限制"
+    "boundsSummary": "改动范围、约束、停止条件"
   },
   "evaluation": {
     "title": "最近一次评估",

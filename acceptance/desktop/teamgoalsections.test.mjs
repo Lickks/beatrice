@@ -121,7 +121,7 @@ async function overdueGoalPaused(token, spaceId, emp) {
   assert.fail('2 分半内平台没有把过了截止日期的目标暂停');
 }
 
-test(acc.case('D-1895', '新建目标按轻重排：大标题、「怎样算达成」卡片带定性 / 量化 / 判不了示例、边界默认折叠，额度在底部属性行默认留空（不限）、没有判据；最终目标、达成条件、负责人缺一样或额度填 0「创建」就不能点；建好直接推进中'), async () => {
+test(acc.case('D-1895', '新建目标按轻重排：大标题不带示例、「怎样算达成」只有一个输入框（说明和例子在灰字里，判不了的反例在 ⓘ 提示里）、边界默认折叠，额度在底部属性行默认留空（不限）、没有判据；最终目标、达成条件、负责人缺一样或额度填 0「创建」就不能点；建好直接推进中'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const title = accName('goal');
@@ -132,13 +132,25 @@ test(acc.case('D-1895', '新建目标按轻重排：大标题、「怎样算达�
   for (const label of ['标题', '描述', '达成条件']) {
     await seen(dialog.getByLabel(label, { exact: true }), `新建目标没有「${label}」输入框`);
   }
-  // 达成条件是唯一的卡片：写清定性 / 量化都要能验证，下面三行示例
+  assert.equal(await dialog.getByLabel('标题', { exact: true }).getAttribute('placeholder'), '要达成什么', '标题的灰字不是「要达成什么」');
+  const desc = dialog.getByLabel('描述', { exact: true });
+  const line = await desc.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
+  assert.ok((await desc.boundingBox()).height < line * 1.6, '描述空着时不止一行高');
+  // 达成条件：只有标题和一个输入框，不套卡片；说明和例子在灰字里
   const done = dialog.getByRole('region', { name: '怎样算达成', exact: true });
-  await seen(done.getByText(/^一行一条。可以是定性的.*拿什么验证/), '「怎样算达成」没写定性 / 量化都要能验证');
-  for (const [kind, text] of [['定性', '所有对外接口都先读缓存，没命中才查库'], ['量化', '压测全部对外接口，p95 响应时间低于 3 秒'], ['✗ 判不了', '接口性能明显变好']]) {
-    await seen(done.getByText(kind, { exact: true }), `「怎样算达成」没有「${kind}」示例`);
-    await seen(done.getByText(text, { exact: true }), `「${kind}」示例不是「${text}」`);
+  assert.equal(await done.evaluate((el) => getComputedStyle(el).borderTopWidth), '0px', '「怎样算达成」外面还套着卡片');
+  const hint = await dialog.getByLabel('达成条件', { exact: true }).getAttribute('placeholder');
+  for (const text of ['一行一条，每条写清怎么验证', '压测全部对外接口，p95 响应时间低于 3 秒', '所有对外接口都先读缓存，没命中才查库']) {
+    assert.ok(hint.includes(text), `达成条件的灰字里没有「${text}」: ${hint}`);
   }
+  for (const gone of [/^一行一条。可以是定性的/, '✗ 判不了', /^建好就开工/]) {
+    assert.equal(await dialog.getByText(gone).count(), 0, `弹窗里还常显「${gone}」`);
+  }
+  await page.getByRole('button', { name: '怎么写达成条件', exact: true }).hover();
+  const tip = page.getByRole('tooltip');
+  await seen(tip.getByText(/每条都要能验证/), 'ⓘ 提示里没写「每条都要能验证」');
+  await seen(tip.getByText(/✗ 判不了：接口性能明显变好/), 'ⓘ 提示里没有「✗ 判不了」反例');
+  await dialog.getByLabel('标题', { exact: true }).hover();
   // 改动范围、约束、停止条件收在「边界（可选）」里，默认折叠
   const bounds = dialog.getByRole('button', { name: /^边界（可选）/ });
   assert.equal(await bounds.getAttribute('aria-expanded'), 'false', '「边界」默认不是折叠的');

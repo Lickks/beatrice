@@ -31,8 +31,7 @@
   },
   "create": {
     "title": "새 목표",
-    "budgetHint": "비워 두면 한도 없음. 한도를 정하면 다 쓰는 즉시 일시 중지됩니다.",
-    "achieveHint": "만들면 바로 시작합니다. 담당자가 작업으로 나눠 진행하고, 끝나면 독립 AI 평가가 달성 조건을 하나씩 확인해 모두 충족해야 달성으로 봅니다."
+    "budgetHint": "비워 두면 한도 없음. 한도를 정하면 다 쓰는 즉시 일시 중지됩니다."
   },
   "action": {
     "cancel": "취소",
@@ -238,7 +237,7 @@
   "section": {
     "title": "목표 약정",
     "objective": "최종 목표",
-    "objectivePlaceholder": "끝나면 무엇이 사실이 되는지. 예: prototype/의 HTML 프로토타입을 web/의 Vue 3 앱으로 옮기기",
+    "objectivePlaceholder": "무엇을 달성할지",
     "descriptionPlaceholder": "배경과 세부 내용(선택)",
     "scope": "변경 범위",
     "scopeHint": "바꿔도 되는 파일·모듈·프로젝트. 범위 밖은 건드리지 않습니다.",
@@ -247,8 +246,8 @@
     "constraintsHint": "하면 안 되는 일, 한 줄에 하나.",
     "constraintsPlaceholder": "예: 페이지를 일괄 변환하는 스크립트 금지, 페이지마다 직접 옮기기",
     "done_when": "달성 조건",
-    "done_whenHint": "한 줄에 하나. 정성(어떤 일이 되어 있음)이든 정량(어떤 수치가 어디까지 도달)이든 괜찮지만, 각 줄마다 무엇으로 확인할지 적어 주세요: 코드 확인, 명령 실행, 보고서 확인. 확인 방법을 말할 수 없는 조건은 평가에서 미달성으로 판정됩니다.",
-    "done_whenPlaceholder": "한 줄에 하나. 예: 모든 API 부하 테스트에서 p95 응답 시간 3초 미만",
+    "done_whenHint": "각 줄은 확인할 수 있어야 합니다: 코드 확인, 명령 실행, 보고서 확인. 확인 방법을 말할 수 없는 조건은 미달성으로 판정됩니다. 독립된 AI 평가가 한 줄씩 확인하고, 모두 충족해야 달성입니다.",
+    "done_whenPlaceholder": "한 줄에 하나, 확인 방법도 함께. 예:\n모든 외부 API 부하 테스트에서 p95 응답 시간 3초 미만\n모든 외부 API가 먼저 캐시를 읽고 미스일 때만 DB 조회(코드 확인)",
     "stop_if": "중지 조건",
     "stop_ifHint": "여기에 걸리면 더 진행하지 않고 멈춰서 당신에게 묻습니다. 한 줄에 하나.",
     "stop_ifPlaceholder": "예: 끝내려면 데이터베이스 구조를 바꿔야 함",
@@ -257,16 +256,10 @@
     "save": "저장",
     "lines": "{{n}}줄",
     "doneTitle": "무엇을 달성으로 볼지",
-    "example": {
-      "qualitative": "정성",
-      "qualitativeText": "모든 외부 API가 먼저 캐시를 읽고, 미스일 때만 DB를 조회",
-      "quantitative": "정량",
-      "quantitativeText": "모든 외부 API 부하 테스트에서 p95 응답 시간 3초 미만",
-      "vague": "✗ 판정 불가",
-      "vagueText": "API 성능이 눈에 띄게 좋아짐"
-    },
+    "vagueExample": "✗ 판정 불가: API 성능이 눈에 띄게 좋아짐",
+    "doneHelp": "달성 조건 작성법",
     "boundsTitle": "경계(선택)",
-    "boundsSummary": "변경 범위·제약·중지 조건. 비워 두면 제한 없음"
+    "boundsSummary": "변경 범위·제약·중지 조건"
   },
   "evaluation": {
     "title": "최근 평가",

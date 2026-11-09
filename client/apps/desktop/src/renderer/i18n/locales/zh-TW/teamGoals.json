@@ -31,8 +31,7 @@
   },
   "create": {
     "title": "新增目標",
-    "budgetHint": "留空就是不限；設了上限，用完就暫停。",
-    "achieveHint": "建好就開工。負責人拆成任務去做，做完後由獨立的 AI 評估逐條核對達成條件，全部滿足才算達成。"
+    "budgetHint": "留空就是不限；設了上限，用完就暫停。"
   },
   "action": {
     "cancel": "取消",
@@ -238,7 +237,7 @@
   "section": {
     "title": "目標約定",
     "objective": "最終目標",
-    "objectivePlaceholder": "做完以後什麼是真的，如：把 prototype/ 下的 HTML 原型遷成 web/ 下的 Vue 3 工程",
+    "objectivePlaceholder": "要達成什麼",
     "descriptionPlaceholder": "背景和細節（可選）",
     "scope": "改動範圍",
     "scopeHint": "能改哪些檔案、模組、專案，範圍外的不許動。",
@@ -247,8 +246,8 @@
     "constraintsHint": "不許做的事，一行一條。",
     "constraintsPlaceholder": "如：不許寫腳本批量轉換頁面，每個頁面手工遷",
     "done_when": "達成條件",
-    "done_whenHint": "一行一條。可以是定性的（某件事做到了），也可以是量化的（某個數到了多少），但每條都要寫清拿什麼驗證：看程式碼、跑命令、看報告。說不清怎麼驗證的，評估一律判沒達成。",
-    "done_whenPlaceholder": "一行一條，如：壓測全部介面，p95 回應時間低於 3 秒",
+    "done_whenHint": "每條都要能驗證：看程式碼、跑命令、看報告。說不清怎麼驗證的，評估一律判沒達成；獨立的 AI 評估逐條核對，全部滿足才算達成。",
+    "done_whenPlaceholder": "一行一條，每條寫清怎麼驗證，如：\n壓測全部對外介面，p95 回應時間低於 3 秒\n所有對外介面都先讀快取，沒命中才查資料庫（看程式碼）",
     "stop_if": "停止條件",
     "stop_ifHint": "碰到就停下來找你，不再往下做，一行一條。",
     "stop_ifPlaceholder": "如：要改資料庫結構才能完成",
@@ -257,16 +256,10 @@
     "save": "儲存",
     "lines": "{{n}} 條",
     "doneTitle": "怎樣算達成",
-    "example": {
-      "qualitative": "定性",
-      "qualitativeText": "所有對外介面都先讀快取，沒命中才查資料庫",
-      "quantitative": "量化",
-      "quantitativeText": "壓測全部對外介面，p95 回應時間低於 3 秒",
-      "vague": "✗ 判不了",
-      "vagueText": "介面效能明顯變好"
-    },
+    "vagueExample": "✗ 判不了：介面效能明顯變好",
+    "doneHelp": "怎麼寫達成條件",
     "boundsTitle": "邊界（可選）",
-    "boundsSummary": "改動範圍、約束、停止條件；沒寫就不限制"
+    "boundsSummary": "改動範圍、約束、停止條件"
   },
   "evaluation": {
     "title": "最近一次評估",

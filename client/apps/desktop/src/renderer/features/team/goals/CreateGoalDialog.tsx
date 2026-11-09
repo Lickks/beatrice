@@ -90,8 +90,7 @@ export function CreateGoalDialog({
     >
       <GoalSectionsFields value={sections} onChange={(patch) => setSections((d) => ({ ...d, ...patch }))} autoFocus />
 
-      <p className="mt-4 text-xs text-[var(--text-tertiary)]">{t('create.achieveHint')}</p>
-      <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-[var(--border-default)] pt-2">
+      <div className="mt-4 flex flex-wrap items-center gap-1 border-t border-[var(--border-default)] pt-2">
         <OwnerPicker value={owner} onChange={setOwner} />
         <DateChip label={t('field.dueDate')} value={dueDate} onChange={setDueDate} />
         {/* 额度照新建任务的「阶段」做成行内数字框：一直看得见，点了就改 */}

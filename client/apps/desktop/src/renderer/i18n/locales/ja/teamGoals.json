@@ -31,8 +31,7 @@
   },
   "create": {
     "title": "新規目標",
-    "budgetHint": "空欄なら上限なし。上限を設定すると、使い切った時点で一時停止します。",
-    "achieveHint": "作成するとすぐに始まります。担当者がタスクに分けて進め、完了後は独立した AI 評価が達成条件を 1 つずつ確認し、すべて満たしたときに達成となります。"
+    "budgetHint": "空欄なら上限なし。上限を設定すると、使い切った時点で一時停止します。"
   },
   "action": {
     "cancel": "キャンセル",
@@ -238,7 +237,7 @@
   "section": {
     "title": "目標の取り決め",
     "objective": "最終目標",
-    "objectivePlaceholder": "完了したら何が成り立っているか。例：prototype/ の HTML プロトタイプを web/ の Vue 3 アプリに移行する",
+    "objectivePlaceholder": "何を達成するか",
     "descriptionPlaceholder": "背景と詳細（任意）",
     "scope": "変更範囲",
     "scopeHint": "変更してよいファイル・モジュール・プロジェクト。範囲外は触らない。",
@@ -247,8 +246,8 @@
     "constraintsHint": "やってはいけないこと。1 行に 1 つ。",
     "constraintsPlaceholder": "例：ページを一括変換するスクリプトは書かない。各ページを手で移行する",
     "done_when": "達成条件",
-    "done_whenHint": "1 行に 1 つ。定性（何かができている）でも定量（ある数値がどこまで届いた）でも構いませんが、それぞれ何で確かめるかを書いてください：コードを見る、コマンドを実行する、レポートを見る。確かめ方が書けない条件は、評価で未達成と判定されます。",
-    "done_whenPlaceholder": "1 行に 1 つ。例：全 API を負荷試験し、p95 応答時間が 3 秒未満",
+    "done_whenHint": "各行は確かめられること：コードを見る、コマンドを実行する、レポートを見る。確かめ方が書けない条件は未達成と判定されます。独立した AI 評価が 1 行ずつ確認し、すべて満たして達成です。",
+    "done_whenPlaceholder": "1 行に 1 つ、確かめ方も書く。例：\n外部向け API をすべて負荷試験し、p95 応答時間が 3 秒未満\n外部向け API はすべて先にキャッシュを読み、ミス時だけ DB を引く（コードを見る）",
     "stop_if": "停止条件",
     "stop_ifHint": "これに当たったら先に進まず止まってあなたに相談する。1 行に 1 つ。",
     "stop_ifPlaceholder": "例：完了にデータベース構造の変更が必要になる",
@@ -257,16 +256,10 @@
     "save": "保存",
     "lines": "{{n}} 行",
     "doneTitle": "達成とみなす条件",
-    "example": {
-      "qualitative": "定性",
-      "qualitativeText": "外部向け API はすべて先にキャッシュを読み、ミス時だけ DB を引く",
-      "quantitative": "定量",
-      "quantitativeText": "外部向け API をすべて負荷試験し、p95 応答時間が 3 秒未満",
-      "vague": "✗ 判定できない",
-      "vagueText": "API の性能が目に見えて良くなる"
-    },
+    "vagueExample": "✗ 判定できない：API の性能が目に見えて良くなる",
+    "doneHelp": "達成条件の書き方",
     "boundsTitle": "境界（任意）",
-    "boundsSummary": "変更範囲・制約・停止条件。書かなければ制限なし"
+    "boundsSummary": "変更範囲・制約・停止条件"
   },
   "evaluation": {
     "title": "最新の評価",

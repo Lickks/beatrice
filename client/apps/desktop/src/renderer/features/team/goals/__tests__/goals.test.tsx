@@ -218,10 +218,13 @@ describe('GoalsPage', () => {
     fireEvent.click(await screen.findByRole('option', { name: 'Eve' }));
     const create = screen.getByRole('button', { name: 'action.create' });
     expect((create as HTMLButtonElement).disabled).toBe(true); // 达成条件必填
-    // 达成条件是唯一的卡片：写清定性 / 量化都要能验证，下面常驻定性、量化、判不了三行示例
+    // 达成条件只有标题和一个输入框：怎么写在灰字里，说明和判不了的反例收在 ⓘ 提示里、不常显
     const done = screen.getByRole('region', { name: 'section.doneTitle' });
-    expect(within(done).getByText('section.done_whenHint')).toBeTruthy();
-    expect([...done.querySelectorAll('[data-example]')].map((e) => e.getAttribute('data-example'))).toEqual(['qualitative', 'quantitative', 'vague']);
+    expect((within(done).getByLabelText('section.done_when') as HTMLTextAreaElement).placeholder).toBe('section.done_whenPlaceholder');
+    expect(within(done).getByRole('button', { name: 'section.doneHelp' })).toBeTruthy();
+    expect(screen.queryByText('section.done_whenHint')).toBeNull();
+    expect(screen.queryByText('section.vagueExample')).toBeNull();
+    expect(done.querySelector('[data-example]')).toBeNull();
     fireEvent.change(within(done).getByLabelText('section.done_when'), { target: { value: 'npm run build exits 0' } });
     // 边界默认折叠，点开才有三段
     expect(screen.queryByLabelText('section.constraints')).toBeNull();
@@ -236,7 +239,6 @@ describe('GoalsPage', () => {
     expect((create as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(budget, { target: { value: '1000' } });
     expect((create as HTMLButtonElement).disabled).toBe(false);
-    expect(screen.getByText('create.achieveHint')).toBeTruthy();
     fireEvent.click(create);
     await waitFor(() => expect(api.post).toHaveBeenCalled());
     const [url, body] = api.post.mock.calls[0];
