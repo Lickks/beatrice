@@ -218,18 +218,29 @@ def test_worker_rejects_escaping_paths(tmp_path: Path) -> None:
 
 @pytest.mark.skipif(os.name == "nt" or os.geteuid() != 0, reason="root 写入后交给 operator 的属主只能以 root 验")
 def test_root_pulled_files_are_owned_and_writable_by_operator(env: SimpleNamespace) -> None:
+    import shutil
+    import tempfile
+
     uid = gid = 54321
-    os.chown(env.ws, uid, gid)
-    env.op = SimpleNamespace(unix_uid=uid, unix_gid=gid)
-    pull(env, FakeCP({"dir/f.txt": b"x"}))
-    for p in (env.ws / "dir", env.ws / "dir" / "f.txt"):
-        st = p.stat()
-        assert (st.st_uid, st.st_gid) == (uid, gid), p
+    # pytest 的临时目录是 root 0700，operator 进不去；换一个 operator 走得到的工位（生产里工位在 operator 自己的目录下）
+    base = Path(tempfile.mkdtemp(dir="/tmp"))
+    try:
+        os.chmod(base, 0o755)
+        env.ws = base / "ws"
+        env.ws.mkdir()
+        os.chown(env.ws, uid, gid)
+        env.op = SimpleNamespace(unix_uid=uid, unix_gid=gid)
+        pull(env, FakeCP({"dir/f.txt": b"x"}))
+        for p in (env.ws / "dir", env.ws / "dir" / "f.txt"):
+            st = p.stat()
+            assert (st.st_uid, st.st_gid) == (uid, gid), p
 
-    def as_operator() -> None:
-        os.setgid(gid)
-        os.setuid(uid)
+        def as_operator() -> None:
+            os.setgid(gid)
+            os.setuid(uid)
 
-    probe = "cat dir/f.txt && echo y >> dir/f.txt && touch dir/new"
-    r = subprocess.run(["sh", "-c", probe], cwd=env.ws, preexec_fn=as_operator, capture_output=True, text=True)
-    assert r.returncode == 0, r.stderr
+        probe = "cat dir/f.txt && echo y >> dir/f.txt && touch dir/new"
+        r = subprocess.run(["sh", "-c", probe], cwd=env.ws, preexec_fn=as_operator, capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
