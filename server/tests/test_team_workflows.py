@@ -136,7 +136,7 @@ def test_workflow_crud_and_default() -> None:
     # 固定首尾补齐；新状态建好（started、默认色）
     assert [s["status_key"] for s in wf["steps"]] == ["todo", "in_progress", "in_review", "qa", "done", "cancelled"]
     qa = next(s for s in e.req("GET", f"/spaces/{e.space}/statuses") if s["key"] == "qa")
-    assert (qa["category"], qa["color"]) == ("started", "#3b82f6")
+    assert (qa["category"], qa["color"]) == ("started", "#f59e0b")
     review = next(s for s in wf["steps"] if s["status_key"] == "in_review")
     assert review["handler"] == {"type": "employee", "id": emp} and review["back_status_key"] == "in_progress"
     # 同名模板再用一次复用状态

@@ -305,6 +305,7 @@
   "wait": {
     "reply_from": "{{name}}의 답글 대기 중",
     "reply_any": "답글 대기 중",
+    "reply_you": "내 답글 대기 중",
     "run_end": "{{agent}}의 실행 종료 대기 중",
     "run_end_any": "실행 종료 대기 중",
     "status": "{{status}} 상태 대기 중",

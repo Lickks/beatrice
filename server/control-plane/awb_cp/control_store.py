@@ -384,6 +384,7 @@ class ControlStore:
         }
         self._add_missing_team_columns()
         self._add_missing_team_indexes()
+        self._recolor_builtin_statuses()
         if workflow_owner_missing:
             self._backfill_workflow_owners()
         if employee_number_missing:
@@ -442,6 +443,17 @@ class ControlStore:
             for space_id, top in counters.items():
                 session.execute(text("UPDATE team_spaces SET employee_counter = :n WHERE id = :s"),
                                 {"n": top, "s": space_id})
+
+    def _recolor_builtin_statuses(self) -> None:
+        """内置状态还是旧默认色的改成现在的默认色（状态六色表，ADR-0037）；用户改过颜色的不动。可重入。"""
+        from awb_cp.team.statuses import RECOLORED_BUILTINS
+
+        with self._session() as session:
+            for key, (old, new) in RECOLORED_BUILTINS.items():
+                session.execute(
+                    text("UPDATE team_statuses SET color = :new WHERE is_system = 1 AND `key` = :key AND color = :old"),
+                    {"new": new, "key": key, "old": old},
+                )
 
     def _add_missing_team_columns(self) -> None:
         """team_* 表在同一个 schema 版本里新增的列补到已建的库上（create_all 只建缺的表、不补列）。

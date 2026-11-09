@@ -4,6 +4,7 @@
 // D-2094 唤醒、快捷操作里的选人框和任务负责人同款（头像、搜索、分组）。
 // D-2052 定时唤醒的动态写成「设置了定时」，不再「设置了唤醒：…唤醒」（照 Multica #9497）。
 // D-2112 唤醒动态里的条件写名字：「当负责人变为 <数字员工名> 时」，不出现原始 id。
+// D-2256 任务列表 / 看板上的等待小标：等的是我本人时写青色「等你回复」，等任意人时写「等回复」。
 // 团队空间、数字员工、任务经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, pickOption, press, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -393,4 +394,40 @@ test(acc.case('D-2112', '唤醒的动态把条件里的人写成名字：时间�
   const text = await rows.first().innerText();
   assert.ok(text.includes(`当负责人变为 ${emp.name} 时`), `动态没写出员工名：${text}`);
   assert.ok(!text.includes(emp.id), `动态里出现了员工 id：${text}`);
+});
+
+test(acc.case('D-2256', '任务上挂着「等 marcus 回复」的唤醒规则 → 列表 / 看板上的等待小标写「等你回复」、带 data-awaiting-me；换成等任意人回复 → 写「等回复」、不带'), async () => {
+  const me = await login(USER, PASSWORD);
+  const name = accName('team');
+  const space = await api('POST', '/team/v1/spaces', { token: me.token, body: { name, slug: name } });
+  const emps = [];
+  cleanups.push(async () => {
+    await api('DELETE', `/team/v1/spaces/${space.id}`, { token: me.token });
+    for (const e of emps) {
+      await admin('admin_operator_node_data_cleanup', { name: e.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+      await admin('admin_operator_delete', { name: e.username });
+    }
+  });
+  const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
+    token: me.token, body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
+  });
+  emps.push(emp);
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token: me.token, body: { title: accName('wait-me') } });
+  const wakeups = `/team/v1/issues/${issue.id}/wakeups`;
+  const waitFor = (actor) => api('POST', wakeups, {
+    token: me.token,
+    body: { employee_id: emp.id, instruction: 'acc-看到回复再继续', event_types: ['comment.created'], mode: 'once', ...actor },
+  });
+  const mine = await waitFor({ filter_actor_type: 'member', filter_actor_id: me.userId });
+
+  await go(page, `#/team/${space.id}/issues`);
+  const cue = page.locator(`[data-issue-id="${issue.id}"]`).first().getByTestId('wakeup-cue');
+  await cue.waitFor();
+  await until(async () => (await cue.textContent())?.trim() === '等你回复', `等的是我本人却没写「等你回复」：${await cue.textContent()}`);
+  assert.equal(await cue.getAttribute('data-awaiting-me'), 'true', '等你回复的小标没带 data-awaiting-me');
+
+  await api('DELETE', `${wakeups}/${mine.id}`, { token: me.token });
+  await waitFor({});
+  await until(async () => (await cue.textContent())?.trim() === '等回复', `等任意人回复却没写「等回复」：${await cue.textContent()}`);
+  assert.equal(await cue.getAttribute('data-awaiting-me'), null, '等任意人回复也带了 data-awaiting-me');
 });

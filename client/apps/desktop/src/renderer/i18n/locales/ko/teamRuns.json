@@ -25,7 +25,8 @@
     "running": "실행 중",
     "completed": "완료됨",
     "failed": "실패",
-    "cancelled": "중지됨"
+    "cancelled": "중지됨",
+    "awaiting": "답글 필요"
   },
   "trigger": {
     "assign": "배정",

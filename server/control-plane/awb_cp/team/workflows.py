@@ -76,8 +76,8 @@ KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_]{0,31}$")
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 MAX_KEY = 32
 ICONS = ("", "dotted", "circle", "half", "three_quarters", "check", "slash", "cross")
-#: 工作流里新建状态的默认颜色
-NEW_STATUS_COLORS = {"unstarted": "#94a3b8", "started": "#3b82f6", "done": "#22c55e", "closed": "#64748b"}
+#: 工作流里顺手新建的状态按分类取默认色（状态六色表，ADR-0037；和内置状态同色：未开始灰、已开始琥珀、已完成蓝、已关闭灰）
+NEW_STATUS_COLORS = {"unstarted": "#6b7280", "started": "#f59e0b", "done": "#3b82f6", "closed": "#6b7280"}
 CATEGORY_RANK = {c: i for i, c in enumerate(CATEGORIES)}
 
 

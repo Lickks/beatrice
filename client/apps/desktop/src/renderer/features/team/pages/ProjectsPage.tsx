@@ -19,6 +19,7 @@ import { formatRelative } from '@/hooks/useRelativeTime';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { STATE } from '../stateColors';
 import { TeamTip } from '../components/TeamTip';
 import { teamApi } from '../api';
 import { useContextMenu } from '../components/contextMenu';
@@ -72,7 +73,7 @@ function RunSignals({ signal }: { signal?: ProjectRunSignal }) {
     <>
       {signal.failed > 0 && (
         <span
-          className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-[var(--error-bg)] px-1.5 text-xs font-medium text-[var(--error-fg)]"
+          className={cn('inline-flex h-5 shrink-0 items-center gap-1 rounded-full px-1.5 text-xs font-medium', STATE.red.tint)}
           title={t('page.failedHint', { count: signal.failed })}
           data-testid="project-row-failed"
         >
@@ -82,7 +83,7 @@ function RunSignals({ signal }: { signal?: ProjectRunSignal }) {
       )}
       {signal.working.length > 0 && (
         <span
-          className="inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full bg-[color-mix(in_srgb,var(--warning-accent)_14%,transparent)] px-2 text-xs font-medium text-[var(--warning-accent)]"
+          className={cn('inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full px-2 text-xs font-medium', STATE.orange.tint)}
           title={t('page.workingHint', { names: signal.working.join('、') })}
           data-testid="project-row-working"
         >

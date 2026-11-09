@@ -18,6 +18,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { STATE } from '../../stateColors';
 import { TeamTip } from '../../components/TeamTip';
 import { decodeTeamError } from '../../api';
 import { ShimmerText } from '../../components/motion';
@@ -127,7 +128,7 @@ function WorkingChip({ employees }: { employees: { id: string; name: string }[] 
   if (!employees.length) return null;
   return (
     <span
-      className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--warning-accent)_14%,transparent)] pl-0.5 pr-2 text-xs font-medium text-[var(--warning-accent)]"
+      className={cn('inline-flex h-5 shrink-0 items-center gap-1 rounded-full pl-0.5 pr-2 text-xs font-medium', STATE.orange.tint)}
       title={employees.map((e) => e.name).join('、')}
       data-testid="sub-issues-working"
     >

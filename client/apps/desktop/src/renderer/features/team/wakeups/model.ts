@@ -356,6 +356,15 @@ export function waitingText(t: TFunction, w: Wakeup, names: ConditionNames = {})
   return t('wait.event');
 }
 
+/** 这条规则在等 `userId` 本人回复：只等评论事件，且指定的回复人就是他（卡片上写青色的「等你回复」） */
+export function awaitsReplyFrom(w: Wakeup, userId: string | null | undefined): boolean {
+  const events = w.event_types ?? [];
+  return (
+    !!userId && w.kind === 'event' && !w.condition && events.length === 1 && events[0] === 'comment.created' &&
+    w.filter_actor_type === 'member' && w.filter_actor_id === userId
+  );
+}
+
 /** 标题里的整句：「<数字员工> 在等……」；定时规则本身已带名字。 */
 export function wakeupHeadline(t: TFunction, w: Wakeup, names: ConditionNames = {}): string {
   return w.kind !== 'event' && w.next_fire_at

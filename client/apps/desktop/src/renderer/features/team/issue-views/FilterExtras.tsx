@@ -13,6 +13,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
+import { STATE } from '../stateColors';
 import { TeamTip } from '../components/TeamTip';
 import { useIssueCatalog } from '../issues/catalog';
 import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
@@ -396,7 +397,7 @@ export function WorkingToggle({
             chipClass(on),
             busy &&
               !on &&
-              'border-transparent bg-[color-mix(in_srgb,var(--warning-accent)_14%,transparent)] font-medium text-[var(--warning-accent)]',
+              cn('border-transparent font-medium', STATE.orange.tint),
             !busy && !on && 'border-transparent text-[var(--text-tertiary)]',
           )}
         >
@@ -489,7 +490,7 @@ export function RunsChip({
         className={cn(chipClass(on), !on && 'border-transparent bg-[var(--surface-chip)]', 'font-medium')}
       >
         {employees.length > 0 && (
-          <span className="inline-flex items-center gap-1 text-[var(--warning-accent)]">
+          <span className={cn('inline-flex items-center gap-1', STATE.orange.text)}>
             {!compact && (
               <span className="flex items-center" aria-hidden data-testid="runs-avatars">
                 <AvatarStack size="xs" more={employees.length - 3}>
@@ -504,7 +505,7 @@ export function RunsChip({
         )}
         {employees.length > 0 && failedCount > 0 && <span className="text-[var(--text-tertiary)]">·</span>}
         {failedCount > 0 && (
-          <span className="inline-flex items-center gap-1 text-[var(--error-fg)]">
+          <span className={cn('inline-flex items-center gap-1', STATE.red.text)}>
             <AlertTriangle className="h-3 w-3" aria-hidden />
             {parts[parts.length - 1]}
           </span>

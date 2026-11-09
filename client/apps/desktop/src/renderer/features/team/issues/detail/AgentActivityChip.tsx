@@ -12,6 +12,7 @@ import { AvatarStack } from '@/components/avatar/AvatarStack';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
+import { STATE } from '../../stateColors';
 import { HoverCard } from '../../components/HoverCard';
 import { ShimmerText } from '../../components/motion';
 import { ActorAvatar } from '../../avatar/ActorAvatar';
@@ -60,7 +61,7 @@ function ActivityRows({ issueId, people, now }: { issueId: string; people: Activ
               onClick={() => openRun(issueId, p.run)}>
             <ActorAvatar name={p.name} type="employee" id={p.id} />
             <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
-            <span className={cn('shrink-0', p.working ? 'text-[var(--warning-accent)]' : 'text-[var(--text-secondary)]')}>
+            <span className={cn('shrink-0', p.working ? STATE.orange.text : 'text-[var(--text-secondary)]')}>
               {t(p.working ? 'agentActivity.running' : 'agentActivity.queued')}
             </span>
             {took != null && <span className="w-14 shrink-0 text-right tabular-nums text-[var(--text-tertiary)]">{formatSessionDuration(took, tc)}</span>}
@@ -101,8 +102,8 @@ export function AgentActivityChip({ issueId, runs }: { issueId: string; runs: re
         className={cn(
           'inline-flex h-7 min-w-0 max-w-72 items-center gap-1.5 rounded-full pl-1 pr-2.5 text-xs font-medium',
           working
-            ? 'bg-[color-mix(in_srgb,var(--warning-accent)_14%,transparent)] text-[var(--warning-accent)] hover:bg-[color-mix(in_srgb,var(--warning-accent)_22%,transparent)]'
-            : 'bg-[var(--surface-hover-soft)] text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]',
+            ? cn(STATE.orange.tint, 'hover:bg-[color-mix(in_srgb,var(--warning-accent)_22%,transparent)]')
+            : cn(STATE.gray.tint, 'hover:bg-[var(--surface-hover)]'),
         )}
         onClick={() => openRun(issueId, people[0]!.run)}
       >

@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input';
 import { formatRelative } from '@/hooks/useRelativeTime';
 import { cn } from '@/lib/utils';
 
+import { STATE } from '../stateColors';
 import { TeamTip } from '../components/TeamTip';
 import { useContextMenu } from '../components/contextMenu';
 import { useIssueCatalog } from '../issues/catalog';
@@ -26,10 +27,11 @@ import type { SpaceMember } from '../spaces/useSpace';
 import { AddSquadMemberDialog } from './AddSquadMemberDialog';
 import type { Squad, SquadMember, SquadMemberStatus, SquadMemberType, TeamEmployeeLite } from './squadData';
 
+/** 成员状态点按状态六色表：工作中橙，空闲、已归档灰 */
 const STATUS_DOT: Record<string, string> = {
-  working: 'bg-[var(--warning-accent)]',
-  idle: 'bg-[var(--text-tertiary)]',
-  archived: 'bg-[var(--warning-fg)]',
+  working: STATE.orange.dot,
+  idle: STATE.gray.dot,
+  archived: STATE.gray.dot,
 };
 
 function RoleEditor({ role, editable, label, onSave }: {
