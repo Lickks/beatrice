@@ -28,7 +28,7 @@
   },
   "create": {
     "title": "New goal",
-    "budgetHint": "The goal pauses when it is used up.",
+    "budgetHint": "Leave empty for no limit. With a limit, the goal pauses when it is used up.",
     "achieveHint": "It starts right away. The owner splits it into issues; when it's done, an independent AI evaluation checks every done condition, and the goal is achieved only when all of them are met."
   },
   "action": {
@@ -110,7 +110,7 @@
       "done_when_missing": "No done conditions yet; the goal is paused",
       "installed": "Installed from a template; waiting for you to look it over"
     },
-    "budgetDetail": "Used {{used}} of {{limit}} tokens.",
+    "budgetDetail": "Used {{used}} of {{limit}} tokens. Raise the token budget in the side panel, or clear it for no limit, and the goal resumes on its own.",
     "deadlineDetail": "The due date {{date}} has passed.",
     "resume": "Continue",
     "resumeNote": "Anything to tell the employee (optional)",
@@ -195,7 +195,7 @@
   "usage": {
     "burn": "{{tokens}} tokens in the last 24 hours",
     "exhaust": "At this rate, used up {{time}}",
-    "budget": "Used {{used}} / limit {{limit}}"
+    "budget": "Used {{used}} / limit {{limit}} · {{pct}}%"
   },
   "changedField": {
     "title": "Title",
@@ -222,7 +222,8 @@
   },
   "budget": {
     "edit": "Edit token budget",
-    "save": "Save"
+    "save": "Save",
+    "unlimited": "No limit"
   },
   "section": {
     "title": "Goal terms",

@@ -177,7 +177,8 @@ def test_solo_manages_goals_and_employees_cannot() -> None:
     assert (note["author_type"], note["author_id"]) == ("member", e.alice["id"])
     assert e.ok(token, "goal_achieve", {"goal_id": goal["id"]})["status"] == "achieved"
     assert e.ok(token, "goal_reopen", {"goal_id": goal["id"], "content": "the tag is wrong"})["status"] == "running"
-    other = e.ok(token, "goal_create", {"title": "Other", "owner": "Eve", "token_budget": 10, "done_when": "x"})
+    other = e.ok(token, "goal_create", {"title": "Other", "owner": "Eve", "done_when": "x"})
+    assert other["token_budget"] is None  # 不给额度就是不限
     assert e.ok(token, "goal_cancel", {"goal_id": other["id"]})["status"] == "cancelled"
     assert e.call(token, "goal_reopen", {"goal_id": other["id"]}).status_code == 409
     # bob 不是提出人也不是管理员

@@ -115,8 +115,8 @@ describe('goal model', () => {
     expect(tree[0].children[0].children[0].issue.id).toBe('c');
   });
 
-  it('the token budget is required and must be a positive integer', () => {
-    expect(validBudget('')).toBe(false);
+  it('the token budget is empty (no limit) or a positive integer', () => {
+    expect(validBudget('')).toBe(true);
     expect(validBudget('1000')).toBe(true);
     expect(validBudget('0')).toBe(false);
     expect(validBudget('1.5')).toBe(false);
@@ -189,7 +189,7 @@ describe('GoalsPage', () => {
     expect(container.querySelector('[data-skeleton]')).toBeNull();
   });
 
-  it('creates a goal from its five sections; objective, done conditions, owner and budget are required', async () => {
+  it('creates a goal from its five sections; objective, done conditions and owner are required, the budget defaults to no limit', async () => {
     respond({ '/team/v1/spaces/s1/goals': [] });
     api.post.mockResolvedValue(goal({ id: 'g9' }));
     renderAt('/team/s1/goals');
@@ -210,12 +210,13 @@ describe('GoalsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /section\.boundsTitle/ }));
     fireEvent.change(screen.getByLabelText('section.constraints'), { target: { value: ' no bulk scripts ' } });
     fireEvent.change(screen.getByLabelText('section.stop_if'), { target: { value: 'a schema change' } });
-    // 额度在底部属性行，预填、直接改
-    expect((screen.getByLabelText('field.tokenBudget') as HTMLInputElement).value).toBe('1000000');
+    // 额度在底部属性行，默认留空 = 不限；填了就得是正整数
+    const budget = screen.getByLabelText('field.tokenBudget') as HTMLInputElement;
+    expect([budget.value, budget.placeholder]).toEqual(['', 'budget.unlimited']);
     expect((create as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.change(screen.getByLabelText('field.tokenBudget'), { target: { value: '' } });
-    expect((create as HTMLButtonElement).disabled).toBe(true); // 额度必填
-    fireEvent.change(screen.getByLabelText('field.tokenBudget'), { target: { value: '1000' } });
+    fireEvent.change(budget, { target: { value: '0' } });
+    expect((create as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(budget, { target: { value: '1000' } });
     expect((create as HTMLButtonElement).disabled).toBe(false);
     expect(screen.getByText('create.achieveHint')).toBeTruthy();
     fireEvent.click(create);
@@ -390,6 +391,21 @@ describe('GoalDetailPage', () => {
     fireEvent.change(await screen.findByLabelText('field.tokenBudget'), { target: { value: '50000' } });
     fireEvent.click(screen.getByRole('button', { name: 'budget.save' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/goals/g1', { token_budget: 50000 }));
+    // 额度条和 Solo 额度同一根 QuotaBar：已用 3000 / 10000 是 30%
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('30');
+  });
+
+  it('shows no limit for a goal without a budget, and clearing the budget sends null', async () => {
+    api.patch.mockResolvedValue({});
+    respond({ '/team/v1/goals/g1': detail({ token_budget: null }) });
+    renderAt('/team/s1/goals/g1');
+    const edit = await screen.findByRole('button', { name: 'budget.edit' });
+    expect(edit.textContent).toContain('budget.unlimited');
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    fireEvent.click(edit);
+    fireEvent.change(await screen.findByLabelText('field.tokenBudget'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'budget.save' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/goals/g1', { token_budget: null }));
   });
 
   it('shows what the goal is waiting for, including the ladder level', async () => {

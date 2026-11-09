@@ -137,7 +137,7 @@ test(acc.case('D-440', '从导航进目标页，按五段填好建目标，详�
   await dialog.getByLabel('达成条件', { exact: true }).fill(DONE_WHEN);
   await press(dialog.getByRole('button', { name: '负责人', exact: true }));
   await press(page.getByRole('listbox', { name: '负责人' }).getByRole('option', { name: emp.name }));
-  assert.equal(await dialog.getByLabel('额度上限（tokens）', { exact: true }).inputValue(), '1000000', '额度上限没有预填');
+  assert.equal(await dialog.getByLabel('额度上限（tokens）', { exact: true }).inputValue(), '', '额度上限不是默认留空（不限）');
   await press(dialog.getByRole('button', { name: '创建', exact: true }));
   await until(async () => /\/goals\/[^/?]+$/.test(await hash()), '建好后没有进入目标详情');
   const goalId = (await hash()).split('/goals/')[1];
@@ -161,7 +161,7 @@ test(acc.case('D-440', '从导航进目标页，按五段填好建目标，详�
   await seen(page.getByRole('region', { name: '任务', exact: true }), '详情里没有任务区');
   const saved = await api('GET', `/team/v1/goals/${goalId}`, { token: me.token });
   assert.deepEqual([saved.title, saved.constraints, saved.done_when, saved.scope, saved.stop_if, saved.token_budget],
-    [title, constraints, DONE_WHEN, '', '', BUDGET]);
+    [title, constraints, DONE_WHEN, '', '', null]);
 
   const parent = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token: me.token, body: { title: accName('goal-issue'), goal_id: goalId } });
   const child = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token: me.token, body: { title: accName('goal-sub'), parent_id: parent.id } });

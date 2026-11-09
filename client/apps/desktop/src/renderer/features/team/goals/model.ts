@@ -334,10 +334,11 @@ export interface GoalSectionsDraft {
 export const sectionsReady = (d: Pick<GoalSectionsDraft, 'title' | 'done_when'>) => !!d.title.trim() && !!d.done_when.trim();
 
 /** 额度上限：正整数 */
-export const validBudget = (s: string) => Number.isInteger(Number(s)) && Number(s) >= 1;
+/** 额度上限输入：留空 = 不限，否则是正整数 */
+export const validBudget = (s: string) => !s.trim() || (Number.isInteger(Number(s)) && Number(s) >= 1);
 
-/** 新建目标时预填的额度上限 */
-export const DEFAULT_TOKEN_BUDGET = '1000000';
+/** 额度输入框的值 → 接口的 token_budget：留空是不限（null） */
+export const budgetValue = (s: string): number | null => (s.trim() ? Number(s) : null);
 
 export interface IssueNode {
   issue: GoalIssue;

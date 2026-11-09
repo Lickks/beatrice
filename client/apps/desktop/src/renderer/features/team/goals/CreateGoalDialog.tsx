@@ -1,6 +1,6 @@
 /**
  * 新建目标：五段（最终目标、达成条件，边界里的改动范围、约束、停止条件）+ 底部一排属性：负责人、截止日、
- * 额度上限（预填，必填，行内数字框）。最终目标、达成条件、负责人必填；建好立即开工，达成由独立的 AI 评估逐条核对（ADR-0036）。
+ * 额度上限（行内数字框，留空就是不限，默认留空）。最终目标、达成条件、负责人必填；建好立即开工，达成由独立的 AI 评估逐条核对（ADR-0036）。
  */
 import { Coins } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -15,7 +15,7 @@ import { ProjectDialog } from '../projects/controls';
 import { useGoalErrorText } from './GoalActionBits';
 import { OwnerPicker } from './GoalBits';
 import { EMPTY_SECTIONS, GoalSectionsFields } from './GoalSections';
-import { DEFAULT_TOKEN_BUDGET, type GoalSectionsDraft, sectionsReady, type TeamGoal, validBudget } from './model';
+import { budgetValue, type GoalSectionsDraft, sectionsReady, type TeamGoal, validBudget } from './model';
 
 export function CreateGoalDialog({
   open,
@@ -32,7 +32,7 @@ export function CreateGoalDialog({
   const errorText = useGoalErrorText();
   const [sections, setSections] = useState<GoalSectionsDraft>(EMPTY_SECTIONS);
   const [owner, setOwner] = useState('');
-  const [budget, setBudget] = useState(DEFAULT_TOKEN_BUDGET);
+  const [budget, setBudget] = useState('');
   const [dueDate, setDueDate] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -41,7 +41,7 @@ export function CreateGoalDialog({
     if (!open) return;
     setSections(EMPTY_SECTIONS);
     setOwner('');
-    setBudget(DEFAULT_TOKEN_BUDGET);
+    setBudget('');
     setDueDate(null);
     setError('');
   }, [open]);
@@ -59,7 +59,7 @@ export function CreateGoalDialog({
         owner_type: owner.slice(0, at),
         owner_id: owner.slice(at + 1),
         due_date: dueDate,
-        token_budget: Number(budget),
+        token_budget: budgetValue(budget),
       });
       onOpenChange(false);
       onCreated(goal);
@@ -102,7 +102,7 @@ export function CreateGoalDialog({
               type="number"
               min={1}
               aria-label={t('field.tokenBudget')}
-              placeholder={t('field.tokenBudget')}
+              placeholder={t('budget.unlimited')}
               className="w-24 bg-transparent tabular-nums outline-none"
               value={budget}
               onChange={(e) => setBudget(e.target.value)}

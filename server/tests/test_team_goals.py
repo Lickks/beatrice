@@ -137,10 +137,11 @@ def test_goal_starts_running_with_its_five_sections() -> None:
 def test_create_validation() -> None:
     e = Env()
     base = {"title": "x", "owner_type": "employee", "owner_id": e.emp, "done_when": "it works"}
-    r = e.req("POST", f"/spaces/{e.space}/goals", base)
-    assert (r.status_code, r.json()["code"]) == (400, "team_goal_budget_required")
-    r = e.req("POST", f"/spaces/{e.space}/goals", {**base, "token_budget": 0})
-    assert (r.status_code, r.json()["code"]) == (400, "team_goal_budget_required")
+    unlimited = e.post(f"/spaces/{e.space}/goals", base)  # 不给额度就是不限
+    assert (unlimited["token_budget"], unlimited["usage"]["budget"]) == (None, None)
+    for bad in (0, -1, "10", True, 1.5):
+        r = e.req("POST", f"/spaces/{e.space}/goals", {**base, "token_budget": bad})
+        assert (r.status_code, r.json()["code"]) == (400, "team_goal_budget_invalid"), bad
     r = e.req("POST", f"/spaces/{e.space}/goals", {**base, "token_budget": 10, "checks": []})
     assert (r.status_code, r.json()["code"]) == (400, "team_goal_invalid")  # 没有判据这回事了
     for done in (None, "", "   "):
@@ -155,8 +156,8 @@ def test_create_validation() -> None:
     g = e.goal(e.bob)
     assert e.req("PATCH", f"/goals/{g['id']}", {"owner_type": "employee", "owner_id": private}, e.bob).status_code == 403
     assert e.req("PATCH", f"/goals/{g['id']}", {"status": "achieved"}, e.bob).status_code == 400
-    assert e.req("PATCH", f"/goals/{g['id']}", {"token_budget": None}, e.bob).json()["code"] == \
-        "team_goal_budget_required"
+    assert e.req("PATCH", f"/goals/{g['id']}", {"token_budget": 0}, e.bob).json()["code"] == "team_goal_budget_invalid"
+    assert e.req("PATCH", f"/goals/{g['id']}", {"token_budget": None}, e.bob).json()["result"]["token_budget"] is None
     assert e.req("PATCH", f"/goals/{g['id']}", {"done_when": ""}, e.bob).json()["code"] == \
         "team_goal_done_when_required"
     for gone in ({"checks": []}, {"merge_policy": "approve"}, {"protected_paths": ["tests/"]}):
@@ -239,9 +240,35 @@ def test_budget_pause_and_resume() -> None:
     assert ("goal_paused", "action_required") in e.inbox(e.alice)
     r = e.req("POST", f"/goals/{g['id']}/resume")
     assert (r.status_code, r.json()["code"]) == (409, "team_goal_budget_exceeded")
-    e.req("PATCH", f"/goals/{g['id']}", {"token_budget": 1000})
-    assert e.post(f"/goals/{g['id']}/resume", {"content": "more"})["paused"] is False
+    # 调高但还不够：仍暂停
+    assert e.req("PATCH", f"/goals/{g['id']}", {"token_budget": 105}).json()["result"]["paused"] is True
+    # 调高到够用：自动接着跑，不用再点继续
+    assert e.req("PATCH", f"/goals/{g['id']}", {"token_budget": 1000}).json()["result"]["paused"] is False
     assert "resumed" in e.get(g["id"]).pending_reasons_json
+    # 调低到已用量以下：立即暂停；改成不限：自动接着跑
+    d = e.req("PATCH", f"/goals/{g['id']}", {"token_budget": 50}).json()["result"]
+    assert (d["paused"], d["pause_reason"]) == (True, "budget")
+    assert e.req("PATCH", f"/goals/{g['id']}", {"token_budget": None}).json()["result"]["paused"] is False
+    finished_run(e, g["id"], tokens=10_000)  # 不限额度的目标用多少都不暂停
+    assert e.detail(g["id"])["paused"] is False
+
+
+def test_budget_warning_at_80_percent_once() -> None:
+    e = Env()
+    g = e.goal(token_budget=100)
+    finished_run(e, g["id"], tokens=79)
+    assert ("goal_budget_warning", "attention") not in e.inbox(e.alice)
+    finished_run(e, g["id"], tokens=1)
+    assert ("goal_budget_warning", "attention") in e.inbox(e.alice)
+    finished_run(e, g["id"], tokens=5)
+    with e.h.ctx.session() as s:
+        warns = s.query(tm.TeamInboxItem).filter_by(recipient_id=e.alice["id"], type="goal_budget_warning").all()
+        assert len(warns) == 1 and "80%" in warns[0].title
+    # 改了额度重新算：调到 105，已用 85 ≥ 84，下一次运行结束再提醒一次
+    e.req("PATCH", f"/goals/{g['id']}", {"token_budget": 105})
+    finished_run(e, g["id"], tokens=1)
+    with e.h.ctx.session() as s:
+        assert s.query(tm.TeamInboxItem).filter_by(recipient_id=e.alice["id"], type="goal_budget_warning").count() == 2
 
 
 def test_goal_usage_reads_runs_once_and_keeps_the_24h_burn() -> None:

@@ -17,7 +17,7 @@
 合并请求的审查（``goal_role=review_merge``）也走评估运行，结论交给 merge_requests.review_done。
 
 事件（任务状态、留言、合并、决策被回答……）只经 :meth:`GoalEngine.mark_event` 记下原因、把下一轮拉到现在，
-一轮里来再多事件也只开一轮。另外：截止日暂停、每日摘要、额度预警。
+一轮里来再多事件也只开一轮。另外：截止日暂停、每日摘要；额度在每次运行结束时查（``goals.enforce_after_run``）。
 """
 
 from __future__ import annotations
@@ -550,14 +550,13 @@ class GoalEngine:
         for user_id in dict.fromkeys(r for r in recipients if r):
             inbox.notify(session, space_id=goal.space_id, recipient_id=user_id, details=details, **kw)
 
-    # ---------------- 截止日、每日摘要、额度预警 ----------------
+    # ---------------- 截止日、每日摘要 ----------------
 
     def housekeeping(self, session: Session) -> None:
         from awb_cp.team import goals as g
         from awb_cp.team.merge_requests import sweep_reviews
 
         sweep_reviews(session, self.ctx)
-        now = now_dt()
         for goal in session.scalars(select(tm.TeamGoal).where(tm.TeamGoal.status.in_(g.OPEN),
                                                               tm.TeamGoal.paused_at.is_(None),
                                                               tm.TeamGoal.due_date.is_not(None))).all():
@@ -568,28 +567,6 @@ class GoalEngine:
                 tm.TeamGoal.status.in_(g.OPEN),
                 func.coalesce(tm.TeamGoal.last_digest_at, tm.TeamGoal.created_at) <= cutoff)).all():
             self._digest(session, goal)
-        for goal in session.scalars(select(tm.TeamGoal).where(
-                tm.TeamGoal.status.in_(g.OPEN), tm.TeamGoal.token_budget.is_not(None),
-                tm.TeamGoal.budget_warned_at.is_(None), tm.TeamGoal.paused_at.is_(None))).all():
-            usage = g.goal_usage(session, goal)
-            at = parse_iso(usage["projected_exhaust_at"])
-            if at is None:
-                continue
-            due = None
-            if goal.due_date:
-                try:
-                    from datetime import date
-
-                    due = date.fromisoformat(goal.due_date)
-                except ValueError:
-                    due = None
-            soon = (at - now).total_seconds() < 86400 or (due is not None and at.date() < due)
-            if soon:
-                goal.budget_warned_at = iso()
-                self._notify(session, goal, [goal.proposer_id], type="goal_budget_warning", severity="attention",
-                             title=f"Goal \"{goal.title}\" will run out of budget",
-                             body=f"At the last 24 hours' pace ({usage['burn_per_day']} tokens/day) the budget runs "
-                                  f"out around {usage['projected_exhaust_at']}.")
 
     def _digest(self, session: Session, goal: tm.TeamGoal) -> None:
         from awb_cp.team import goals as g

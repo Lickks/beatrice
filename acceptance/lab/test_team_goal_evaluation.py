@@ -141,11 +141,16 @@ def test_goal_needs_done_when_and_budget_and_judge_api_is_gone(cp: Cp, me: Node,
     outsider = tmp_account().login()
     with team_space(cp, me, "claude") as (sid, emp):
         base = {"title": acc_name("goal"), "owner_type": "employee", "owner_id": emp["id"], "description": HOLD}
-        # 达成条件必填（全是空白也不行），额度必填
+        # 达成条件必填（全是空白也不行）；额度可不给（不限），给就得是正整数
         for body in ({**base, "token_budget": BUDGET}, {**base, "token_budget": BUDGET, "done_when": "  \n "}):
             need_error(team("POST", f"/spaces/{sid}/goals", me, body), 400, "team_goal_done_when_required")
-        need_error(team("POST", f"/spaces/{sid}/goals", me, {**base, "done_when": DONE_WHEN}), 400,
-                   "team_goal_budget_required")
+        for bad in (0, -5, "100"):
+            need_error(team("POST", f"/spaces/{sid}/goals", me, {**base, "done_when": DONE_WHEN, "token_budget": bad}),
+                       400, "team_goal_budget_invalid")
+        unlimited = must(team("POST", f"/spaces/{sid}/goals", me, {**base, "done_when": DONE_WHEN}), "不给额度建目标")
+        quiet(me, sid)
+        assert (unlimited["status"], unlimited["token_budget"], unlimited["usage"]["budget"]) == ("running", None, None)
+        must(team("POST", f"/goals/{unlimited['id']}/cancel", me), "取消不限额度的目标")
         # 只给标题、负责人、额度、达成条件 → 直接推进中，没有判据
         g = new_quiet_goal(me, sid, emp)
         gid = g["id"]
@@ -179,11 +184,12 @@ def test_goal_edits_are_noted_and_unknown_fields_rejected(cp: Cp, me: Node) -> N
         # 只改阶梯每级几轮：是设置，不记「目标已修改」
         must(team("PATCH", f"/goals/{gid}", me, {"stall_threshold": 4}), "改阶梯轮数")
         assert events(goal(me, gid)).count("goal_changed") == 2
-        # 判据、委托单的字段都没有了：带上就是 400；达成条件、额度不能清空
+        # 判据、委托单的字段都没有了：带上就是 400；达成条件不能清空，额度清空就是不限
         for gone in ({"checks": []}, {"protected_paths": ["x"]}, {"ssh_hosts": ["x"]}, {"merge_policy": "approve"},
                      {"auto_achieve": True}, {"status": "verified"}):
             assert team("PATCH", f"/goals/{gid}", me, gone).status == 400, gone
-        need_error(team("PATCH", f"/goals/{gid}", me, {"token_budget": None}), 400, "team_goal_budget_required")
+        assert must(team("PATCH", f"/goals/{gid}", me, {"token_budget": None}), "额度改成不限")["token_budget"] is None
+        need_error(team("PATCH", f"/goals/{gid}", me, {"token_budget": 0}), 400, "team_goal_budget_invalid")
         need_error(team("PATCH", f"/goals/{gid}", me, {"done_when": " "}), 400, "team_goal_done_when_required")
         assert goal(me, gid)["done_when"] == sections["done_when"]
         quiet(me, sid)
@@ -316,8 +322,13 @@ def test_budget_exhausted_pauses_goal_until_budget_raised(cp: Cp, me: Node, engi
         assert inbox_items(me, sid, "goal_paused", gid) or wait_for(
             "收件箱里的暂停通知", lambda: inbox_items(me, sid, "goal_paused", gid), timeout=60)
         need_error(team("POST", f"/goals/{gid}/resume", me), 409, "team_goal_budget_exceeded")
-        must(team("PATCH", f"/goals/{gid}", me, {"token_budget": 1_000_000_000}), "调高额度")
-        assert must(team("POST", f"/goals/{gid}/resume", me), "继续")["paused"] is False
+        # 调高额度就自动接着跑，不用再点继续
+        assert must(team("PATCH", f"/goals/{gid}", me, {"token_budget": 1_000_000_000}), "调高额度")["paused"] is False
+        quiet(me, sid)
+        # 调低到已用量以下立即暂停；改成不限又自动接着跑
+        low = must(team("PATCH", f"/goals/{gid}", me, {"token_budget": 1}), "调低额度")
+        assert (low["paused"], low["pause_reason"]) == (True, "budget"), f"{low!r:.500}"
+        assert must(team("PATCH", f"/goals/{gid}", me, {"token_budget": None}), "额度改成不限")["paused"] is False
         quiet(me, sid)
 
 

@@ -401,7 +401,7 @@ def test_paused_goals_do_not_iterate() -> None:
     assert iterations(e, g["id"]) == []
 
 
-def test_digest_and_budget_warning() -> None:
+def test_digest() -> None:
     e = Env()
     g = e.goal(token_budget=1000)
     gid = g["id"]
@@ -422,12 +422,11 @@ def test_digest_and_budget_warning() -> None:
         items = {r.type: r for r in s.query(tm.TeamInboxItem).filter_by(recipient_id=e.alice["id"]).all()}
     assert items["goal_digest"].severity == "info" and "Latest evaluation: 1/2 done conditions met" in \
         items["goal_digest"].body
-    assert items["goal_budget_warning"].severity == "attention"
+    assert "goal_budget_warning" not in items  # 额度提醒在运行结束时按八成发，见 test_team_goals
     with e.h.ctx.session() as s:
         e.engine.housekeeping(s)
-    with e.h.ctx.session() as s:  # 一天只发一条摘要、预警只发一次
+    with e.h.ctx.session() as s:  # 一天只发一条摘要
         assert s.query(tm.TeamInboxItem).filter_by(recipient_id=e.alice["id"], type="goal_digest").count() == 1
-        assert s.query(tm.TeamInboxItem).filter_by(recipient_id=e.alice["id"], type="goal_budget_warning").count() == 1
 
 
 #: 1.6.0 的委托单列（ORM 已删；范围、约束还是目标的列）

@@ -28,7 +28,7 @@
   },
   "create": {
     "title": "新建目标",
-    "budgetHint": "用完就暂停。",
+    "budgetHint": "留空就是不限；设了上限，用完就暂停。",
     "achieveHint": "建好就开工。负责人拆成任务去做，做完后由独立的 AI 评估逐条核对达成条件，全部满足才算达成。"
   },
   "action": {
@@ -110,7 +110,7 @@
       "done_when_missing": "还没有达成条件，目标已暂停",
       "installed": "从模板装好，等你看过再开工"
     },
-    "budgetDetail": "已用 {{used}} / 上限 {{limit}} tokens。",
+    "budgetDetail": "已用 {{used}} / 上限 {{limit}} tokens。在右栏调高额度上限或清空成不限，目标就自动接着跑。",
     "deadlineDetail": "截止日期 {{date}} 已过。",
     "resume": "继续",
     "resumeNote": "想对数字员工说的话（可选）",
@@ -195,7 +195,7 @@
   "usage": {
     "burn": "近 24 小时 {{tokens}} tokens",
     "exhaust": "按这个速度 {{time}} 用完",
-    "budget": "已用 {{used}} / 上限 {{limit}}"
+    "budget": "已用 {{used}} / 上限 {{limit}} · {{pct}}%"
   },
   "changedField": {
     "title": "标题",
@@ -222,7 +222,8 @@
   },
   "budget": {
     "edit": "修改额度上限",
-    "save": "保存"
+    "save": "保存",
+    "unlimited": "不限"
   },
   "section": {
     "title": "目标约定",

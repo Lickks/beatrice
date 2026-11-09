@@ -359,9 +359,8 @@ def _settings(body: dict[str, Any], *, create: bool) -> dict[str, Any]:
         out["stall_threshold"] = DEFAULT_STALL_THRESHOLD
     if "token_budget" in body or create:
         value = body.get("token_budget")
-        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-            raise _bad("a goal needs a token budget: token_budget must be an integer >= 1",
-                       "team_goal_budget_required")
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
+            raise _bad("token_budget must be null (no limit) or an integer >= 1", "team_goal_budget_invalid")
         out["token_budget"] = value
     return out
 
@@ -501,15 +500,40 @@ def resume_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_
     _unpause(session, ctx, goal, actor_id=actor_id, content=content)
 
 
+#: 用到额度上限的这个比例提醒提出人一次（和数字员工 5 小时额度同一个口径）；改额度后重新算
+BUDGET_WARN_RATIO = 0.8
+
+
 def enforce_after_run(session: Session, ctx: TeamContext, run: tm.TeamRun) -> None:
-    """一次运行结束后查硬边界：额度用完。"""
+    """一次运行结束后查额度：用完就暂停，用到八成提醒一次。不限额度（``token_budget`` 为空）的不查。"""
     goal = session.get(tm.TeamGoal, run.goal_id) if run.goal_id else None
-    if goal is None or goal.status in CLOSED:
+    if goal is None or goal.status in CLOSED or not goal.token_budget or goal.paused_at:
         return
-    if goal.token_budget and not goal.paused_at:
-        used = tokens_used(session, goal)
-        if used >= int(goal.token_budget):
-            pause_goal(session, ctx, goal, "budget", {"used": used, "budget": int(goal.token_budget)})
+    used, limit = tokens_used(session, goal), int(goal.token_budget)
+    if used >= limit:
+        pause_goal(session, ctx, goal, "budget", {"used": used, "budget": limit})
+    elif used >= limit * BUDGET_WARN_RATIO and not goal.budget_warned_at:
+        goal.budget_warned_at = iso()
+        inbox = ctx.services.get("inbox")
+        if inbox is not None and goal.proposer_id:
+            pct = used * 100 // limit
+            inbox.notify(session, space_id=goal.space_id, recipient_id=goal.proposer_id, type="goal_budget_warning",
+                         severity="attention", title=f"Goal \"{goal.title}\" has used {pct}% of its budget",
+                         body=f"Used {used} of {limit} tokens ({pct}%). The goal pauses when the budget runs out; "
+                              f"raise it to keep going.", details={"goal_id": goal.id, "used": used, "budget": limit})
+
+
+def _budget_changed(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_id: str) -> None:
+    """改了额度上限：调高到够用（或改成不限）时，因额度用完暂停的目标自动接着跑；调低到已用量以下立即暂停。"""
+    if goal.status in CLOSED:
+        return
+    used = tokens_used(session, goal)
+    over = bool(goal.token_budget) and used >= int(goal.token_budget)
+    if goal.paused_at and goal.pause_reason == "budget" and not over:
+        _unpause(session, ctx, goal, actor_id=actor_id, content="")
+    elif over and not goal.paused_at:
+        pause_goal(session, ctx, goal, "budget", {"used": used, "budget": int(goal.token_budget)},
+                   actor_type=ACTOR_MEMBER, actor_id=actor_id)
 
 
 # ---------------------------------------------------------------------------
@@ -621,6 +645,8 @@ def update_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, body: dic
     changes = _assign(goal, values)
     goal_changed(session, ctx, goal, changes & set(NOTED_FIELDS), actor_type=ACTOR_MEMBER, actor_id=actor_id)
     _save(session, ctx, goal, prev, changes, actor_type=ACTOR_MEMBER, actor_id=actor_id)
+    if "token_budget" in changes:
+        _budget_changed(session, ctx, goal, actor_id=actor_id)
 
 
 def transition(session: Session, ctx: TeamContext, goal: tm.TeamGoal, status: str, *, allowed: tuple[str, ...],
@@ -1068,9 +1094,10 @@ def register_tools(ctx: TeamContext) -> None:
                                           "not met."),
               "stop_if": p("string", "When to stop and ask instead of going on (one per line)"),
               "owner": p("string", "The digital employee or squad that works on it (name or id)"),
-              "token_budget": p("integer", "Token budget for all its runs", minimum=1),
+              "token_budget": p("integer", "Token cap for all its runs; omit for no limit. The goal pauses when "
+                                           "it is used up", minimum=1),
               "due_date": p("string", "YYYY-MM-DD")},
-          ("title", "done_when", "owner", "token_budget"), visible=person_only)
+          ("title", "done_when", "owner"), visible=person_only)
     def goal_create(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         kind, owner_id = tl._resolve_actor(session, ident.space_id, args["owner"])  # noqa: SLF001
         if kind not in (ACTOR_EMPLOYEE, ACTOR_SQUAD):

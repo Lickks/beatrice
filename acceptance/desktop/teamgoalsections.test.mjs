@@ -120,7 +120,7 @@ async function overdueGoalPaused(token, spaceId, emp) {
   assert.fail('2 分半内平台没有把过了截止日期的目标暂停');
 }
 
-test(acc.case('D-1895', '新建目标按轻重排：大标题、「怎样算达成」卡片带定性 / 量化 / 判不了示例、边界默认折叠，额度在底部属性行预填、没有判据；最终目标、达成条件、负责人、额度缺一样「创建」就不能点；建好直接推进中'), async () => {
+test(acc.case('D-1895', '新建目标按轻重排：大标题、「怎样算达成」卡片带定性 / 量化 / 判不了示例、边界默认折叠，额度在底部属性行默认留空（不限）、没有判据；最终目标、达成条件、负责人缺一样或额度填 0「创建」就不能点；建好直接推进中'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const title = accName('goal');
@@ -150,7 +150,7 @@ test(acc.case('D-1895', '新建目标按轻重排：大标题、「怎样算达�
     assert.equal(await dialog.getByText(gone, { exact: true }).count(), 0, `新建目标还有「${gone}」`);
   }
   const budget = dialog.getByLabel('额度上限（tokens）', { exact: true });
-  assert.equal(await budget.inputValue(), '1000000', '额度上限没有预填 1000000');
+  assert.deepEqual([await budget.inputValue(), await budget.getAttribute('placeholder')], ['', '不限'], '额度上限不是默认留空、灰字「不限」');
   const create = dialog.getByRole('button', { name: '创建', exact: true });
   const doneWhen = dialog.getByLabel('达成条件', { exact: true });
 
@@ -159,16 +159,17 @@ test(acc.case('D-1895', '新建目标按轻重排：大标题、「怎样算达�
   assert.equal(await create.isDisabled(), true, '没选负责人时「创建」不是禁用');
   await press(dialog.getByRole('button', { name: '负责人', exact: true }));
   await press(page.getByRole('listbox', { name: '负责人' }).getByRole('option', { name: emp.name }));
-  assert.equal(await create.isDisabled(), false, '最终目标、达成条件、负责人、额度都齐了「创建」还是禁用');
+  assert.equal(await create.isDisabled(), false, '最终目标、达成条件、负责人都齐了（额度不限）「创建」还是禁用');
   await doneWhen.fill('   ');
   assert.equal(await create.isDisabled(), true, '达成条件只有空白时「创建」不是禁用');
   await doneWhen.fill(DONE_WHEN);
   await dialog.getByLabel('标题', { exact: true }).fill('');
   assert.equal(await create.isDisabled(), true, '没写最终目标时「创建」不是禁用');
   await dialog.getByLabel('标题', { exact: true }).fill(title);
-  await budget.fill('');
-  assert.equal(await create.isDisabled(), true, '额度清空后「创建」不是禁用');
+  await budget.fill('0');
+  assert.equal(await create.isDisabled(), true, '额度填 0 时「创建」不是禁用');
   await budget.fill('1000000');
+  assert.equal(await create.isDisabled(), false, '额度填 1000000 后「创建」还是禁用');
   await dialog.getByLabel('描述', { exact: true }).fill(HOLD);
   await dialog.getByLabel('停止条件', { exact: true }).fill('acc 要改数据库结构');
   await press(create);
@@ -177,7 +178,9 @@ test(acc.case('D-1895', '新建目标按轻重排：大标题、「怎样算达�
 
   await seen(page.getByText('推进中').first(), '新目标不是「推进中」');
   assert.equal(await page.getByRole('button', { name: '确认判据', exact: true }).count(), 0, '详情还有「确认判据」');
-  await seen(page.getByRole('button', { name: '修改额度上限', exact: true }), '属性里没有可改的额度上限');
+  const budgetProp = page.getByRole('button', { name: '修改额度上限', exact: true });
+  await seen(budgetProp, '属性里没有可改的额度上限');
+  await seen(budgetProp.getByRole('progressbar'), '额度上限下面没有额度进度条');
   const saved = await teamGoal(me.token, goalId);
   assert.deepEqual([saved.status, saved.owner_id, saved.token_budget, saved.done_when, saved.stop_if, saved.scope],
     ['running', emp.id, 1_000_000, DONE_WHEN, 'acc 要改数据库结构', '']);
@@ -246,7 +249,7 @@ test(acc.case('D-1898', '收件箱里目标暂停的通知：第二行写原因�
   await quiet(me.token, space.id);
 });
 
-test(acc.case('D-1899', '在属性里改额度上限：服务端额度变了，时间线写「目标已修改 · 额度上限」'), async () => {
+test(acc.case('D-1899', '在属性里改额度上限：服务端额度变了，时间线写「目标已修改 · 额度上限」；清空保存就是不限'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const goal = await newGoal(me.token, space.id, emp);
@@ -263,6 +266,15 @@ test(acc.case('D-1899', '在属性里改额度上限：服务端额度变了，�
   const text = await row.innerText();
   assert.match(text, /目标已修改 · 额度上限/, `时间线这条不是「目标已修改 · 额度上限」: ${text}`);
   assert.doesNotMatch(text, /token_budget/, `时间线露出了字段 key: ${text}`);
+  // 清空保存就是不限：属性写「不限」，没有进度条
+  const prop = page.getByRole('button', { name: '修改额度上限', exact: true });
+  await press(prop);
+  await page.getByLabel('额度上限（tokens）', { exact: true }).fill('');
+  await press(page.getByRole('button', { name: '保存', exact: true }));
+  await until(async () => (await teamGoal(me.token, goal.id)).token_budget === null, '清空保存后服务端额度不是空（不限）');
+  await quiet(me.token, space.id);
+  await until(async () => (await prop.innerText()).includes('不限'), '清空后属性里没写「不限」');
+  assert.equal(await prop.getByRole('progressbar').count(), 0, '不限额度时还有额度进度条');
 });
 
 test(acc.case('D-1901', '经接口改达成条件和改动范围后，时间线写「目标已修改 · 达成条件、改动范围」，不露出字段 key'), async () => {

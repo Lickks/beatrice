@@ -16,6 +16,7 @@ import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Input, Textarea } from '@/components/ui/input';
+import { QuotaBar } from '@/components/status/QuotaBar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 
@@ -43,6 +44,7 @@ import {
   type MilestoneNode,
   goalActions,
   milestoneTree,
+  budgetValue,
   type TeamGoal,
   usageTokens,
   validBudget,
@@ -72,7 +74,7 @@ function Card({ title, children, className }: { title?: ReactNode; children: Rea
   );
 }
 
-/** 额度上限：已用 / 上限；管理者点开就地改 */
+/** 额度上限：已用 / 上限和进度条（和 Solo 额度同一根 QuotaBar），没设是「不限」；管理者点开就地改，清空就是不限 */
 function BudgetProp({ goal, used, canManage, busy, run }: {
   goal: TeamGoal;
   used: number;
@@ -83,8 +85,10 @@ function BudgetProp({ goal, used, canManage, busy, run }: {
   const { t } = useTranslation('teamGoals');
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState('');
-  const label = goal.token_budget == null ? '—' : t('usage.budget', { used: fmtTokens(used), limit: fmtTokens(goal.token_budget) });
-  const meter = goal.token_budget != null && <BudgetMeter used={used} limit={goal.token_budget} />;
+  const limit = goal.token_budget;
+  const pct = limit == null ? 0 : Math.floor((used * 100) / limit);
+  const label = limit == null ? t('budget.unlimited') : t('usage.budget', { used: fmtTokens(used), limit: fmtTokens(limit), pct });
+  const meter = limit != null && <QuotaBar usedPercent={pct} ariaLabel={label} className="mt-1" />;
   if (!canManage) {
     return (
       <span className="min-w-0 flex-1 py-1.5">
@@ -94,7 +98,7 @@ function BudgetProp({ goal, used, canManage, busy, run }: {
     );
   }
   const save = async () => {
-    if (await run(() => goalApi.patch(goal.id, { token_budget: Number(value) }))) setOpen(false);
+    if (await run(() => goalApi.patch(goal.id, { token_budget: budgetValue(value) }))) setOpen(false);
   };
   return (
     <Popover
@@ -111,7 +115,7 @@ function BudgetProp({ goal, used, canManage, busy, run }: {
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="z-[10001] w-56 p-2.5">
-        <Input value={value} onChange={setValue} size="sm" type="number" min={1} ariaLabel={t('field.tokenBudget')} />
+        <Input value={value} onChange={setValue} size="sm" type="number" min={1} placeholder={t('budget.unlimited')} ariaLabel={t('field.tokenBudget')} />
         <p className="mt-1 text-xs text-[var(--text-tertiary)]">{t('create.budgetHint')}</p>
         <div className="mt-2 flex justify-end">
           <Button variant="primary" size="xs" disabled={busy || !validBudget(value)} onClick={() => void save()}>
@@ -170,16 +174,6 @@ function StatusLine({ goal }: { goal: GoalDetail }) {
         </span>
       ))}
     </p>
-  );
-}
-
-/** 额度：已用 / 上限，下面一条进度；八成以上标黄 */
-function BudgetMeter({ used, limit }: { used: number; limit: number }) {
-  const ratio = Math.min(1, used / limit);
-  return (
-    <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-[var(--surface-hover)]" aria-hidden>
-      <div className={cn('h-full rounded-full', ratio >= 0.8 ? 'bg-[var(--warning-fg)]' : 'bg-[var(--text-tertiary)]')} style={{ width: `${ratio * 100}%` }} />
-    </div>
   );
 }
 

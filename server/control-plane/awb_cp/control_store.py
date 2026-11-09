@@ -572,7 +572,7 @@ class ControlStore:
                                  (" ON team_goals" if self.engine.dialect.name == "mysql" else "")))
 
     def _detach_sub_goals(self, session: Any, goal_indexes: set[str]) -> None:
-        """子目标变成独立目标：没设额度的沿用最近一级上级的额度上限（独立目标的额度必填）。删 ``parent_id`` 之前跑。"""
+        """子目标变成独立目标：没设额度的沿用最近一级上级的额度上限。删 ``parent_id`` 之前跑。"""
         rows = {gid: (parent, budget) for gid, parent, budget in session.execute(text(
             "SELECT id, parent_id, token_budget FROM team_goals")).all()}
         for gid, (parent, budget) in rows.items():

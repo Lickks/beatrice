@@ -28,7 +28,7 @@
   },
   "create": {
     "title": "新規目標",
-    "budgetHint": "使い切ると一時停止します。",
+    "budgetHint": "空欄なら上限なし。上限を設定すると、使い切った時点で一時停止します。",
     "achieveHint": "作成するとすぐに始まります。担当者がタスクに分けて進め、完了後は独立した AI 評価が達成条件を 1 つずつ確認し、すべて満たしたときに達成となります。"
   },
   "action": {
@@ -110,7 +110,7 @@
       "done_when_missing": "達成条件がないため、目標を一時停止しました",
       "installed": "テンプレートからインストールしました。確認してから開始します"
     },
-    "budgetDetail": "上限 {{limit}} トークンのうち {{used}} を使用。",
+    "budgetDetail": "使用済み {{used}} / 上限 {{limit}} tokens。右側でトークン上限を引き上げるか、空欄にして上限なしにすると、目標は自動で再開します。",
     "deadlineDetail": "期限 {{date}} を過ぎました。",
     "resume": "続行",
     "resumeNote": "AI 社員への一言（任意）",
@@ -195,7 +195,7 @@
   "usage": {
     "burn": "直近 24 時間 {{tokens}} tokens",
     "exhaust": "このペースだと {{time}} に使い切ります",
-    "budget": "使用済み {{used}} / 上限 {{limit}}"
+    "budget": "使用済み {{used}} / 上限 {{limit}} · {{pct}}%"
   },
   "changedField": {
     "title": "タイトル",
@@ -222,7 +222,8 @@
   },
   "budget": {
     "edit": "トークン上限を編集",
-    "save": "保存"
+    "save": "保存",
+    "unlimited": "上限なし"
   },
   "section": {
     "title": "目標の取り決め",
