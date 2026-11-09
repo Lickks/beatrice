@@ -1,5 +1,5 @@
 """Team · 目标的边界与 AI 评估（ADR-0029、ADR-0032、ADR-0036）：
-快档 W-966（建目标的校验、判据那一套没了）、W-967（改五段记「目标已修改」）、W-969（过了截止日期暂停）；
+快档 W-966（建目标的校验、判据那一套没了）、W-967（改五段记「目标已修改」）、W-969（过了截止日期暂停）、W-1138（暂停目标下的运行排队原因）；
 周档 [双]（Claude、Codex 各跑）W-970（评估在 Git 项目上自己读代码判达成）、W-971（评估在 SSH 项目上判没达成 → 打回再一轮）、
 W-972（额度用完暂停）、W-973（员工提问暂停）、W-974（违反约束，评估判没达成）、W-983（换路阶梯走完找人）、
 W-1086（负责人碰到停止条件 goal_stop 停下）。
@@ -22,7 +22,7 @@ from test_team_goal_flow import assert_achieved_by_evaluation, goal, wait_for, w
 from test_team_goals import BUDGET, DONE_WHEN, HOLD
 from test_team_project_runs import git_daemon, git_sh
 from test_team_solo import code_of, loopback
-from test_team_tools import ENGINES, must, need_docker, new_issue, run_token, team, team_space, tool_via_node
+from test_team_tools import ENGINES, must, need_docker, new_issue, run_token, runs, team, team_space, tool_via_node
 
 TERMINAL = ("completed", "failed", "cancelled")
 QUIET_RULES = ("This is an acceptance test. Do nothing on your own: create no issues, change no files, never call "
@@ -204,6 +204,25 @@ def test_overdue_goal_is_paused_until_due_date_moves(cp: Cp, me: Node) -> None:
         assert resumed["paused"] is False and resumed["pause_reason"] is None
         quiet(me, sid)
         assert [e for e in events(goal(me, gid)) if e in ("paused", "resumed")] == ["paused", "resumed"]
+
+
+@pytest.mark.case("W-1138")
+@pytest.mark.slow(300)
+def test_run_under_paused_goal_says_why_it_waits(cp: Cp, me: Node) -> None:
+    with team_space(cp, me, "claude") as (sid, emp):
+        gid = new_quiet_goal(me, sid, emp, due_date=today(-2))["id"]
+        wait_for("过了截止日期的目标被暂停", when(lambda: goal(me, gid), lambda g: g["paused"]), timeout=150)
+        issue = new_issue(me, sid, goal_id=gid, assignee_type="employee", assignee_id=emp["id"], description=HOLD)
+        held = wait_for("运行排队、原因是目标暂停", when(lambda: runs(me, issue["id"])[:1],
+                                                 lambda r: bool(r) and r[0]["wait_reason"] == "goal_paused"),
+                        timeout=60)[0]
+        assert held["status"] == "queued", held
+        must(team("PATCH", f"/goals/{gid}", me, {"due_date": today(7)}), "改截止日期")
+        must(team("POST", f"/goals/{gid}/resume", me), "继续")
+        left = wait_for("继续后运行离开排队", when(lambda: runs(me, issue["id"])[0],
+                                              lambda r: r["status"] != "queued"), timeout=90)
+        assert left["id"] == held["id"] and left["wait_reason"] != "goal_paused", left
+        quiet(me, sid)
 
 
 # ---------------------------------------------------------------------------

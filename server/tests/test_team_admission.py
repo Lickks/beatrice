@@ -160,3 +160,33 @@ def test_waiting_spaces_take_turns_and_fewer_running_goes_first() -> None:
     assert spaces(h, second) == {"tsp", "tsp2"}
     assert set(first + second) & set(later) == set(later)
     assert len(set(first + second) & set(flood)) == 2
+
+
+def test_run_under_paused_goal_waits_with_goal_paused_until_resumed() -> None:
+    h, x = harness()
+    with h.ctx.session() as s:
+        s.add(tm.TeamGoal(id="tg1", space_id="tsp", title="G", owner_type="employee", owner_id=x.emp,
+                          proposer_id="x", created_by_id="x", paused_at=iso(), created_at=iso(), updated_at=iso()))
+    iid = add_issue(h, "tsp", 10, x.emp)
+    with h.ctx.session() as s:
+        s.get(tm.TeamIssue, iid).goal_id = "tg1"
+        rid = x.runs.enqueue(s, employee_id=x.emp, trigger_source="assign", issue_id=iid)["run_id"]
+    assert poll(h, None) == []
+    assert statuses(h, [rid]) == [("queued", "goal_paused")]
+    r = h.client.get(f"/team/v1/issues/{iid}/runs", headers=x.alice["headers"])
+    assert r.status_code == 200 and r.json()["result"][0]["wait_reason"] == "goal_paused"
+    with h.ctx.session() as s:
+        s.get(tm.TeamGoal, "tg1").paused_at = None
+    assert poll(h, None) == [rid]
+    assert statuses(h, [rid]) == [("dispatched", None)]
+
+
+def test_stale_wait_reason_is_cleared_when_the_run_waits_for_something_else() -> None:
+    h, x = harness()
+    a, b = queue(h, x, 2)
+    with h.ctx.session() as s:
+        s.get(tm.TeamRun, b).wait_reason = "goal_paused"
+        s.get(tm.TeamRun, b).issue_id = s.get(tm.TeamRun, a).issue_id
+    # 同一任务上已有一条在跑：b 还在排队，但不再是因为目标暂停
+    assert poll(h, None) == [a]
+    assert statuses(h, [b]) == [("queued", None)]

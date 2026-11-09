@@ -80,6 +80,8 @@ ADMIT_RESERVE_SEC = 45
 ADMIT_PSI_FULL_AVG10 = 10.0
 #: 排队原因：节点内存不够，等前面的运行让出来
 WAIT_NODE_BUSY = "node_busy"
+#: 排队原因：所属目标暂停了，目标继续才派发
+WAIT_GOAL_PAUSED = "goal_paused"
 
 PENDING = ("queued", "deferred")
 ACTIVE = ("dispatched", "running", "waiting_local_directory")
@@ -314,6 +316,13 @@ def _publish_run(session: Session, event: str, payload: dict[str, Any], run: tm.
         publish(session, event, payload, space_id=chat.space_id if chat else None, user_id=chat.user_id if chat else None)
         return
     publish(session, event, payload, space_id=run.space_id)
+
+
+def _mark_waiting(session: Session, run: tm.TeamRun, reason: str | None) -> None:
+    """排队中的运行换了排队原因就记下并推一次 ``run:queued``；``None`` 是没有可以说给人听的原因。"""
+    if run.status == "queued" and run.wait_reason != reason:
+        run.wait_reason = reason
+        _publish_run(session, "run:queued", run_view(session, run), run)
 
 
 def co_author_trailer(session: Session, run: tm.TeamRun) -> str:
@@ -795,15 +804,17 @@ class RunService:
                         self._set_status(session, run, "waiting_local_directory",
                                          wait_reason="another run is using this project directory")
                     continue
+                if why == "goal_paused":
+                    _mark_waiting(session, run, WAIT_GOAL_PAUSED)
+                    continue
                 if why:
+                    _mark_waiting(session, run, None)
                     continue
                 if not run.model:
                     self.fail(session, run, "model_missing", "digital employee has no model; pick one in its settings")
                     continue
                 if budget is not None and len(claimed) >= budget:
-                    if run.status == "queued" and run.wait_reason != WAIT_NODE_BUSY:
-                        run.wait_reason = WAIT_NODE_BUSY
-                        _publish_run(session, "run:queued", run_view(session, run), run)
+                    _mark_waiting(session, run, WAIT_NODE_BUSY)
                     continue
                 payload = self._dispatch(session, run, node_id, spec)
                 claimed.append(payload)

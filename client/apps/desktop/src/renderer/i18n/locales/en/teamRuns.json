@@ -250,6 +250,7 @@
     "label": "{{name}}'s run",
     "queued": "Waiting for an available digital employee.",
     "nodeBusy": "The node is busy; queued until memory frees up.",
+    "goalPaused": "The goal this issue belongs to is paused; it starts once the goal resumes.",
     "starting": "Preparing the digital employee session.",
     "waitingDirectory": "Waiting for the workspace to be ready.",
     "waitingResponse": "Waiting for the digital employee to respond.",

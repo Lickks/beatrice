@@ -148,6 +148,11 @@ describe('InlineRunBlock', () => {
     expect(screen.getByRole('status').textContent).toBe('inline.nodeBusy');
   });
 
+  it('says the goal is paused when the run waits for its goal to resume', () => {
+    render(<InlineRunBlock run={makeRun({ id: 'r1', status: 'queued', wait_reason: 'goal_paused' })} onChanged={() => {}} />);
+    expect(screen.getByRole('status').textContent).toBe('inline.goalPaused');
+  });
+
   it('follows the latest step from run:message, dedupes by seq, and expands the step list', async () => {
     get.mockResolvedValue([msg(1, { type: 'thinking', content: 'plan the work' })]);
     render(<InlineRunBlock run={makeRun({ id: 'r1', status: 'running', started_at: '2026-10-24T10:00:00Z' })} onChanged={() => {}} />);
