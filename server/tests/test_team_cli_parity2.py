@@ -186,7 +186,7 @@ def test_solo_manages_goals_and_employees_cannot() -> None:
     # 数字员工：建目标和放行类工具、评估交结论都看不见（评估只在评估运行里出现）
     run_token, _ = e.token()
     names = {t["name"] for t in e.list_tools(run_token, "goal")["tools"]}
-    assert not names & {"goal_create", "goal_achieve", "goal_cancel", "goal_decision_answer", "goal_comment",
+    assert not names & {"goal_create", "goal_achieve", "goal_cancel", "goal_comment",
                         "goal_evaluation_report"}
     assert {"goal_get", "goal_submit", "goal_stop"} <= names
     for hidden in ("goal_create", "goal_achieve"):

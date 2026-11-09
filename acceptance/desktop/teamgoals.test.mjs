@@ -245,7 +245,7 @@ test(acc.case('D-443', '项目详情右栏列出本项目任务挂着的目标')
   assert.equal(await page.getByRole('region', { name: '目标', exact: true }).count(), 0, '没有任务挂目标的项目也出了「目标」卡片');
 });
 
-test(acc.case('D-444', '详情「目标约定」点「修改」，改约束和停止条件保存：服务端只改了这两段，详情按段显示新内容，时间线写「目标已修改 · 约束、停止条件」'), async () => {
+test(acc.case('D-444', '详情页头点「编辑」，改约束和停止条件保存：服务端只改了这两段，详情按段显示新内容，时间线写「目标已修改 · 约束、停止条件」'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const goal = await newGoal(me.token, space.id, emp, { scope: 'acc 只改 web/**' });
@@ -255,7 +255,9 @@ test(acc.case('D-444', '详情「目标约定」点「修改」，改约束和�
 
   await go(page, `#/team/${space.id}/goals/${goal.id}`);
   const sections = page.getByRole('region', { name: '目标约定', exact: true });
-  await press(sections.getByRole('button', { name: '修改', exact: true }));
+  await seen(sections, '详情没有「目标约定」');
+  assert.equal(await sections.getByRole('button', { name: '修改', exact: true }).count(), 0, '「目标约定」那栏还有自己的「修改」');
+  await press(page.getByRole('button', { name: '编辑', exact: true }));
   const dialog = page.getByRole('dialog', { name: '修改目标' });
   const save = dialog.getByRole('button', { name: '保存', exact: true });
   assert.equal(await dialog.getByLabel('达成条件', { exact: true }).inputValue(), DONE_WHEN, '修改弹窗里的达成条件不是现在的');

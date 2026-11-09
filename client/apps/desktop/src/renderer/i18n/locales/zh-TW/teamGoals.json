@@ -39,7 +39,8 @@
     "achieve": "標記達成",
     "cancelGoal": "取消目標",
     "cancelTitle": "取消「{{name}}」？",
-    "cancelHint": "負責人不再推進它，已有任務保持原樣。"
+    "cancelHint": "負責人不再推進它，已有任務保持原樣。",
+    "edit": "編輯"
   },
   "picker": {
     "none": "無目標"
@@ -74,10 +75,12 @@
   "timeline": {
     "title": "進展",
     "comment": "留言",
-    "commentPlaceholder": "調方向、回覆待拍板的事…",
+    "commentPlaceholder": "給數位員工調方向、補充資訊…",
     "send": "留言",
     "system": "系統",
-    "commented": "留言"
+    "commented": "留言",
+    "expand": "展開",
+    "collapse": "收起"
   },
   "event": {
     "achieved": "已達成",
@@ -103,7 +106,8 @@
     "goal_changed": "目標已修改",
     "submitted": "負責人認為已完成，交了審計",
     "evaluation_failed": "評估沒通過",
-    "merge_review_failed": "合併審查沒過"
+    "merge_review_failed": "合併審查沒過",
+    "plan_submitted": "負責人交了計畫"
   },
   "project": {
     "title": "目標"
@@ -126,8 +130,8 @@
     "deadlineDetail": "截止日期 {{date}} 已過。",
     "resume": "繼續",
     "resumeNote": "想對數位員工說的話（可選）",
-    "reply": "回覆",
-    "replyPlaceholder": "回覆數位員工的問題，回覆後目標自動繼續",
+    "reply": "回覆並繼續",
+    "replyPlaceholder": "寫下你的回覆",
     "summary": "現況",
     "tried": "試過",
     "options": "可選做法",
@@ -167,14 +171,9 @@
     "evaluating": "第 {{n}} 輪：獨立評估正在核對"
   },
   "ledger": {
-    "title": "工作帳本",
     "milestones": "里程碑",
     "attempts": "嘗試",
     "facts": "已知事實",
-    "decisions": "待定決策",
-    "default": "預設：{{value}}",
-    "answer": "回答",
-    "answered": "已回答：{{value}}",
     "detail": "詳情"
   },
   "milestone": {
@@ -190,7 +189,6 @@
     "regressed": "回退"
   },
   "iteration": {
-    "title": "迭代",
     "seq": "第 {{n}} 輪",
     "progress": "有進展",
     "noProgress": "沒進展",
@@ -200,8 +198,6 @@
       "restart": "清空重來",
       "escalate": "交人拍板"
     },
-    "more": "展開全部",
-    "less": "收合",
     "submitted": "已交審計"
   },
   "usage": {
@@ -253,7 +249,6 @@
     "stop_ifHint": "碰到就停下來找你，不再往下做，一行一條。",
     "stop_ifPlaceholder": "如：要改資料庫結構才能完成",
     "none": "沒寫",
-    "edit": "修改",
     "editTitle": "修改目標",
     "save": "儲存",
     "lines": "{{n}} 條",
@@ -283,11 +278,7 @@
     "evidence": "證據",
     "notEvaluated": "未評估"
   },
-  "need": {
-    "decisions": "待定決策 {{n}} 條 · 數位員工先按預設往下做，你隨時可以改"
-  },
   "work": {
-    "title": "工作記錄",
-    "rounds": "共 {{n}} 輪"
+    "title": "工作記錄"
   }
 }

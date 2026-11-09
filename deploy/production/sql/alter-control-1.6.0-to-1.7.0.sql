@@ -479,11 +479,6 @@ CREATE TABLE IF NOT EXISTS team_goal_ledger (
 	status VARCHAR(16) NOT NULL, 
 	parent_id VARCHAR(64), 
 	position DOUBLE NOT NULL DEFAULT 0, 
-	options_json JSON NOT NULL, 
-	default_choice TEXT NOT NULL, 
-	answer TEXT NOT NULL, 
-	answered_by VARCHAR(64), 
-	answered_at VARCHAR(40), 
 	iteration_id VARCHAR(64), 
 	author_type VARCHAR(16) NOT NULL, 
 	author_id VARCHAR(64) NOT NULL, 
@@ -513,12 +508,12 @@ SET @stmt := IF(@goal_old > 0, 'UPDATE team_goals SET stop_if = TRIM(stop_when) 
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
 -- 计划文本 → 一条里程碑；进展汇报 → 账本里的尝试记录，时间线只留留言和系统记录
-SET @stmt := IF(@goal_old > 0, 'INSERT INTO team_goal_ledger (id, goal_id, space_id, kind, title, detail, status, position, options_json, default_choice, answer, author_type, author_id, created_at, updated_at) SELECT CONCAT(''tgl'', REPLACE(UUID(), ''-'', '''')), id, space_id, ''milestone'', ''Plan'', plan, ''doing'', 0, JSON_ARRAY(), '''', '''', ''system'', '''', @now, @now FROM team_goals WHERE TRIM(COALESCE(plan, '''')) <> ''''', 'DO 0');
+SET @stmt := IF(@goal_old > 0, 'INSERT INTO team_goal_ledger (id, goal_id, space_id, kind, title, detail, status, position, author_type, author_id, created_at, updated_at) SELECT CONCAT(''tgl'', REPLACE(UUID(), ''-'', '''')), id, space_id, ''milestone'', ''Plan'', plan, ''doing'', 0, ''system'', '''', @now, @now FROM team_goals WHERE TRIM(COALESCE(plan, '''')) <> ''''', 'DO 0');
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_updates' AND COLUMN_NAME = 'achievements') = 1,
-    'INSERT INTO team_goal_ledger (id, goal_id, space_id, kind, title, detail, status, position, options_json, default_choice, answer, author_type, author_id, created_at, updated_at) SELECT CONCAT(''tgl'', REPLACE(UUID(), ''-'', '''')), goal_id, space_id, ''attempt'', LEFT(COALESCE(NULLIF(content, ''''), NULLIF(achievements, ''''), ''Report''), 512), CONCAT_WS(CHAR(10), IF(TRIM(COALESCE(achievements, '''')) <> '''', CONCAT(''Done: '', TRIM(achievements)), NULL), IF(TRIM(COALESCE(next_steps, '''')) <> '''', CONCAT(''Next: '', TRIM(next_steps)), NULL), IF(TRIM(COALESCE(abandoned, '''')) <> '''', CONCAT(''Dropped: '', TRIM(abandoned)), NULL)), ''partial'', 0, JSON_ARRAY(), '''', '''', ''system'', '''', created_at, created_at FROM team_goal_updates WHERE kind = ''report''',
+    'INSERT INTO team_goal_ledger (id, goal_id, space_id, kind, title, detail, status, position, author_type, author_id, created_at, updated_at) SELECT CONCAT(''tgl'', REPLACE(UUID(), ''-'', '''')), goal_id, space_id, ''attempt'', LEFT(COALESCE(NULLIF(content, ''''), NULLIF(achievements, ''''), ''Report''), 512), CONCAT_WS(CHAR(10), IF(TRIM(COALESCE(achievements, '''')) <> '''', CONCAT(''Done: '', TRIM(achievements)), NULL), IF(TRIM(COALESCE(next_steps, '''')) <> '''', CONCAT(''Next: '', TRIM(next_steps)), NULL), IF(TRIM(COALESCE(abandoned, '''')) <> '''', CONCAT(''Dropped: '', TRIM(abandoned)), NULL)), ''partial'', 0, ''system'', '''', created_at, created_at FROM team_goal_updates WHERE kind = ''report''',
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;

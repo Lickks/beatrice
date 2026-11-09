@@ -151,8 +151,8 @@ export function EditGoalSectionsDialog({ goal, open, onOpenChange, onSaved }: { 
   );
 }
 
-/** 详情页底部的折叠段：标题旁一句摘要，点开才渲染内容；`extra`（如「修改」）不随折叠。 */
-export function Fold({ title, summary, extra, children }: { title: string; summary?: string; extra?: ReactNode; children: ReactNode }) {
+/** 详情页底部的折叠段：标题旁一句摘要，点开才渲染内容。 */
+export function Fold({ title, summary, children }: { title: string; summary?: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <section aria-label={title} className="border-b border-[var(--border-default)]">
@@ -162,7 +162,6 @@ export function Fold({ title, summary, extra, children }: { title: string; summa
           <h2 className="shrink-0 text-sm font-medium">{title}</h2>
           {summary && <span className="min-w-0 truncate text-xs text-[var(--text-tertiary)]">{summary}</span>}
         </button>
-        {extra}
       </header>
       {open && <div className="pb-4">{children}</div>}
     </section>
@@ -172,8 +171,8 @@ export function Fold({ title, summary, extra, children }: { title: string; summa
 
 const lineCount = (text: string) => text.split('\n').filter((l) => l.trim()).length;
 
-/** 目标约定：改动范围、约束、停止条件，默认折叠，摘要写每段几条；空的段写「没写」。 */
-export function GoalSectionsView({ goal, canManage, onEdit }: { goal: TeamGoal; canManage: boolean; onEdit: () => void }) {
+/** 目标约定：改动范围、约束、停止条件，默认折叠，摘要写每段几条；空的段写「没写」。改在页头「编辑」。 */
+export function GoalSectionsView({ goal }: { goal: TeamGoal }) {
   const { t } = useTranslation('teamGoals');
   const summary = FOLDED_SECTIONS.map((key) => {
     const n = lineCount(goal[key]);
@@ -183,13 +182,6 @@ export function GoalSectionsView({ goal, canManage, onEdit }: { goal: TeamGoal; 
     <Fold
       title={t('section.title')}
       summary={summary}
-      extra={
-        canManage && (
-          <Button variant="secondary" tone="quiet" size="xxs" compact onClick={onEdit}>
-            {t('section.edit')}
-          </Button>
-        )
-      }
     >
       <dl className="divide-y divide-[var(--border-default)] overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
         {FOLDED_SECTIONS.map((key) => (

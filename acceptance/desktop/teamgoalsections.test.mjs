@@ -1,6 +1,7 @@
 // Team · 目标的五段与 AI 评估（桌面，ADR-0036）：D-1895 新建目标的五段输入和必填校验；D-1896 过了截止日期的目标暂停横幅与「继续」；
 // D-1897 页头「标记达成」「重开」「取消目标」，没有「确认判据」；D-1898 收件箱里的暂停通知与行内「继续」；
 // D-1899 在属性里改额度上限；D-1901 时间线里「目标已修改」的字段名按中文显示；
+// D-2267（周档）员工提问暂停：横幅只有一个回复框，「进展」里每一轮一行。
 // D-2252（周档）独立评估判达成后，详情「达成条件」逐条列出结论、点开看证据，目标列表写满足条数。
 // 团队空间、数字员工、目标经控制面对外接口准备，收尾先停运行，再删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
@@ -203,7 +204,7 @@ test(acc.case('D-1896', '过了截止日期被暂停的目标：详情顶部警�
   await quiet(me.token, space.id);
 });
 
-test(acc.case('D-1897', '推进中的目标页头有「标记达成」「取消目标」、没有「确认判据」；标记达成后变「已达成」、出现「重开」；带一句说明重开 → 回到推进中，说明进了时间线'), async () => {
+test(acc.case('D-1897', '推进中的目标页头有「编辑」「标记达成」「取消目标」、没有「确认判据」；标记达成后变「已达成」、出现「重开」；带一句说明重开 → 回到推进中，说明进了时间线'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const goal = await newGoal(me.token, space.id, emp);
@@ -215,6 +216,7 @@ test(acc.case('D-1897', '推进中的目标页头有「标记达成」「取消�
   const reopen = page.getByRole('button', { name: '重开', exact: true });
   await seen(achieve, '推进中的目标没有「标记达成」');
   await seen(page.getByRole('button', { name: '取消目标', exact: true }), '推进中的目标没有「取消目标」');
+  await seen(page.getByRole('button', { name: '编辑', exact: true }), '推进中的目标页头没有「编辑」');
   assert.equal(await page.getByRole('button', { name: '确认判据', exact: true }).count(), 0, '页头还有「确认判据」');
   assert.equal(await reopen.count(), 0, '推进中的目标就有「重开」');
 
@@ -231,7 +233,7 @@ test(acc.case('D-1897', '推进中的目标页头有「标记达成」「取消�
   await seen(page.locator('[data-update-kind="comment"]').getByText(note), '重开时写的说明没进时间线');
 });
 
-test(acc.case('D-1898', '收件箱里目标暂停的通知：第二行写原因，点开有「继续」，点后目标不再暂停'), { timeout: 300_000 }, async () => {
+test(acc.case('D-1898', '收件箱里目标暂停的通知：第二行写原因，点开右边目标详情的暂停横幅里有「继续」（上方不另有一份），点后目标不再暂停'), { timeout: 300_000 }, async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const goal = await overdueGoalPaused(me.token, space.id, emp);
@@ -242,9 +244,11 @@ test(acc.case('D-1898', '收件箱里目标暂停的通知：第二行写原因�
   await seen(row, '收件箱没有这条目标的通知', 30_000);
   await seen(row.getByText('过了截止日期', { exact: true }), '收件箱这一行第二行不是「过了截止日期」');
   await press(row);
-  const actions = page.getByTestId('inbox-goal-actions');
-  await seen(actions, '点开后没有目标的行内操作');
-  await press(actions.getByRole('button', { name: '继续', exact: true }));
+  const banner = page.getByTestId('goal-paused-banner');
+  await seen(banner, '点开后右边的目标详情没有暂停横幅');
+  assert.equal(await page.getByTestId('inbox-goal-actions').count(), 0, '收件箱上方还另有一份目标操作');
+  assert.equal(await page.getByRole('button', { name: '继续', exact: true }).count(), 1, '「继续」不止一个');
+  await press(banner.getByRole('button', { name: '继续', exact: true }));
   await until(async () => !(await teamGoal(me.token, goal.id)).paused, '点「继续」后服务端目标还是暂停');
   await quiet(me.token, space.id);
 });
@@ -294,6 +298,35 @@ test(acc.case('D-1901', '经接口改达成条件和改动范围后，时间线�
 });
 
 const weekly = { skip: !WEEKLY && '每周档', timeout: 2_400_000 };
+
+test(acc.case('D-2267', '（周档）员工提问暂停的目标：横幅只有一个回复框、按钮「回复并继续」，页面没有「继续」和「待定决策」；「进展」里每一轮一行；回复后不再暂停'), weekly, async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+  const goal = await newGoal(me.token, space.id, emp, {
+    description: 'acc：验收用例。第一轮只做一件事：调 goal_question_ask，问题写「acc：要不要删掉生产表？」，然后结束运行。别的什么都不做，不建任务、不改文件。',
+  });
+  let paused;
+  const deadline = Date.now() + 900_000;
+  while (Date.now() < deadline) {
+    paused = await teamGoal(me.token, goal.id);
+    if (paused.paused) break;
+    await page.waitForTimeout(10_000);
+  }
+  assert.equal(paused.pause_reason, 'question', `15 分钟内目标没因提问暂停: ${paused.paused} ${paused.pause_reason ?? ''}`);
+
+  await go(page, `#/team/${space.id}/goals/${goal.id}`);
+  const banner = page.getByTestId('goal-paused-banner');
+  await seen(banner.getByText('数字员工有问题要问你，目标已暂停'), '横幅没写「数字员工有问题要问你」');
+  assert.equal(await banner.getByRole('textbox').count(), 1, '横幅里不止一个输入框');
+  assert.equal(await page.getByRole('button', { name: '继续', exact: true }).count(), 0, '提问暂停时还有「继续」');
+  assert.equal(await page.getByRole('region', { name: '待定决策', exact: true }).count(), 0, '页面还有「待定决策」');
+  const timeline = page.getByRole('list', { name: '进展', exact: true });
+  await seen(timeline.locator('[data-update-kind="iteration"]').filter({ hasText: '第 1 轮' }), '「进展」里没有「第 1 轮」那一行');
+  await banner.getByRole('textbox').fill('acc：不要删');
+  await press(banner.getByRole('button', { name: '回复并继续', exact: true }));
+  await until(async () => !(await teamGoal(me.token, goal.id)).paused, '回复后服务端目标还是暂停');
+  await quiet(me.token, space.id);
+});
 
 test(acc.case('D-2252', '（周档）负责人交审计、独立评估判达成后：详情是已达成，「达成条件」写「达成」、总结和逐条条件，点开有证据，「达成条件」标题旁和目标列表写满足条数'), weekly, async () => {
   const me = await login(USER, PASSWORD);

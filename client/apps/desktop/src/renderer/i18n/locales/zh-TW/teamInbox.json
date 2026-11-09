@@ -81,7 +81,6 @@
     "unblock_request": "在等你處理",
     "quota_warning": "5 小時額度快用完了",
     "quota_exhausted": "5 小時額度已用完",
-    "goal_decision": "目標有待定決策（按預設在推進）",
     "handoff_stalled": "交接後仍沒人推進",
     "goal_paused": "目標已暫停",
     "goal_achieved": "目標已達成",
@@ -198,9 +197,5 @@
     "generic": "執行失敗，詳情見任務動態",
     "window": "Beatrice 5 小時額度已用完，{{time}} 恢復",
     "window_soon": "Beatrice 5 小時額度已用完，稍後恢復"
-  },
-  "actions": {
-    "reply": "回覆",
-    "replyPlaceholder": "回覆數位員工的問題，回覆後目標自動繼續"
   }
 }

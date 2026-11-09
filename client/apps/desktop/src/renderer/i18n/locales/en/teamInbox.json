@@ -81,7 +81,6 @@
     "unblock_request": "Waiting on you",
     "quota_warning": "5-hour quota running low",
     "quota_exhausted": "5-hour quota used up",
-    "goal_decision": "Goal has open decisions (going on with the defaults)",
     "handoff_stalled": "Still stuck after handoff",
     "goal_paused": "Goal paused",
     "goal_achieved": "Goal achieved",
@@ -198,9 +197,5 @@
     "generic": "Run failed, see issue activity",
     "window": "Beatrice 5-hour quota used up, resets at {{time}}",
     "window_soon": "Beatrice 5-hour quota used up, resets soon"
-  },
-  "actions": {
-    "reply": "Reply",
-    "replyPlaceholder": "Answer the question; the goal continues automatically"
   }
 }

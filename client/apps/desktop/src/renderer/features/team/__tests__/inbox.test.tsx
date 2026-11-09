@@ -163,7 +163,6 @@ describe('inbox model', () => {
     expect(detailLabel(t, item({ type: 'goal_paused', issue_id: null, details: { goal_id: 'g', reason: 'budget' } }), name)).toBe('labels.goal_paused.budget');
     expect(detailLabel(t, item({ type: 'goal_paused', issue_id: null, details: { goal_id: 'g', reason: 'escalated' } }), name)).toBe('labels.goal_paused.escalated');
     expect(detailLabel(t, item({ type: 'goal_digest', issue_id: null, body: '3 iterations\nchecks 1/2', details: { goal_id: 'g' } }), name)).toBe('3 iterations');
-    expect(detailLabel(t, item({ type: 'goal_decision', issue_id: null, body: '', details: { goal_id: 'g' } }), name)).toBe('goal_decision');
   });
 
   it('marks a group whose latest run failed and keeps the error report for the summary', () => {

@@ -1,5 +1,5 @@
 /**
- * 目标被暂停时的横幅：原因和现场、「继续」（管理者）、员工提问 / 交人拍板时的回复框。
+ * 目标被暂停时的横幅：原因和现场；员工提问 / 交人拍板时只有一个回复框（回复后目标接着跑），其余原因是「继续」（管理者）。
  * 目标详情页顶部和收件箱的行内操作共用。
  */
 import { ChevronDown, ChevronRight, PauseCircle } from 'lucide-react';
@@ -100,11 +100,14 @@ export function PauseBanner({ goal, spaceId, canResume }: { goal: TeamGoal; spac
         {t(`pause.reason.${goal.pause_reason}`)}
       </div>
       <PauseDetailView goal={goal} />
-      {replying && <ReplyBox placeholder={t('pause.replyPlaceholder')} submitLabel={t('pause.reply')} busy={busy} onSubmit={(text) => run(() => goalApi.comment(goal.id, text))} />}
-      {canResume && (
-        <div className="mt-2.5">
-          <ResumeControl goalId={goal.id} busy={busy} run={run} />
-        </div>
+      {replying ? (
+        <ReplyBox placeholder={t('pause.replyPlaceholder')} submitLabel={t('pause.reply')} busy={busy} onSubmit={(text) => run(() => goalApi.comment(goal.id, text))} />
+      ) : (
+        canResume && (
+          <div className="mt-2.5">
+            <ResumeControl goalId={goal.id} busy={busy} run={run} />
+          </div>
+        )
       )}
       {error && <p className="mt-1.5 text-xs text-[var(--error-fg)]">{error}</p>}
     </div>

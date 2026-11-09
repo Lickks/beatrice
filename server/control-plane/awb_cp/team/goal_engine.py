@@ -16,7 +16,7 @@
 
 合并请求的审查（``goal_role=review_merge``）也走评估运行，结论交给 merge_requests.review_done。
 
-事件（任务状态、留言、合并、决策被回答……）只经 :meth:`GoalEngine.mark_event` 记下原因、把下一轮拉到现在，
+事件（任务状态、留言、合并……）只经 :meth:`GoalEngine.mark_event` 记下原因、把下一轮拉到现在，
 一轮里来再多事件也只开一轮。另外：截止日暂停、每日摘要；额度在每次运行结束时查（``goals.enforce_after_run``）。
 """
 
@@ -59,7 +59,6 @@ REASON_TEXT = {
     "reopened": "A human reopened the goal after it was achieved: it is not achieved yet.",
     "resumed": "A human resumed the goal after it was paused (or answered your question).",
     "goal_changed": "A human changed the goal (one of its sections, the due date or the budget).",
-    "decision_answered": "A human answered one of your open decisions.",
     "issue_in_review": "An issue under this goal was delivered and waits for your acceptance.",
     "issue_done": "An issue under this goal was completed.",
     "issue_blocked": "An issue under this goal is blocked.",
@@ -581,9 +580,6 @@ class GoalEngine:
         done = list(session.scalars(select(tm.TeamGoalLedgerEntry).where(
             tm.TeamGoalLedgerEntry.goal_id == goal.id, tm.TeamGoalLedgerEntry.kind == "milestone",
             tm.TeamGoalLedgerEntry.status == "done", tm.TeamGoalLedgerEntry.updated_at >= since)))
-        open_decisions = list(session.scalars(select(tm.TeamGoalLedgerEntry).where(
-            tm.TeamGoalLedgerEntry.goal_id == goal.id, tm.TeamGoalLedgerEntry.kind == "decision",
-            tm.TeamGoalLedgerEntry.status == "open")))
         usage = g.goal_usage(session, goal)
         lines = [f"{len(its)} iterations"]
         if evaluation is not None:
@@ -592,9 +588,6 @@ class GoalEngine:
                          f"{evaluation.get('summary') or ''}".strip())
         if done:
             lines.append("Milestones done: " + "; ".join(m.title for m in done))
-        if open_decisions:
-            lines.append("Open decisions (work goes on with the defaults): "
-                         + "; ".join(f"{d.title} → {d.default_choice}" for d in open_decisions))
         if usage["budget"]:
             lines.append(f"Budget: {usage['budget']['used']} of {usage['budget']['limit']} tokens"
                          + (f", runs out around {usage['projected_exhaust_at']}" if usage["projected_exhaust_at"] else ""))
@@ -629,9 +622,9 @@ GOAL_WORKFLOW = (
     "created stay for the human.\n"
     "- **Stop conditions are hard.** If one is hit, or going on would mean breaking one, call `goal_stop` and end the "
     "run. Do not look for a way around it.\n"
-    "- Do not wait for humans otherwise. When something needs a human choice, record it in `goal_ledger_update` as a "
-    "decision with your default, and go on with the default. Only for something you cannot undo, call "
-    "`goal_question_ask` and end the run.\n"
+    "- Do not wait for humans otherwise. When something is unclear, make the call yourself, note it and why as a "
+    "fact in `goal_ledger_update`, and go on; a human can redirect you with a comment on the goal. Only for "
+    "something you cannot undo, or outside the scope or constraints, call `goal_question_ask` and end the run.\n"
     "- Never merge into or push to a project's default branch yourself. When a branch is ready, have "
     "`merge_request_create` called; the platform has it reviewed against the goal and merges it if it passes.\n"
     "- **Before you submit, audit.** Treat completion as unproven. For every done condition, find the evidence that "
@@ -644,7 +637,7 @@ GOAL_WORKFLOW = (
 GOAL_OUTPUT = (
     "## Output\n\n"
     "⚠️ **Every iteration MUST end with one `goal_ledger_update`**: the milestones you moved, what you tried and how "
-    "it went (result: worked / failed / partial), facts worth remembering, and open decisions with defaults. "
+    "it went (result: worked / failed / partial), and facts worth remembering (including calls you made on your own). "
     "An iteration without it counts as no progress.\n\n"
 )
 
@@ -749,15 +742,6 @@ def _ledger_lines(session: Session, goal: tm.TeamGoal) -> str:
     if facts:
         text = "\n".join(f"- {f.title} (`{f.id}`)" for f in facts)
         out.append("Facts:\n" + text[:4000])
-    decisions = [d for d in ledger_rows(session, goal.id, "decision") if d.status == "open" or d.answer]
-    answered = [d for d in decisions if d.answer][-10:]
-    pending = [d for d in decisions if d.status == "open"]
-    if answered:
-        out.append("Decisions answered by humans (follow them):\n"
-                   + "\n".join(f"- {d.title} → {d.answer}" for d in answered))
-    if pending:
-        out.append("Open decisions (you are following the default):\n"
-                   + "\n".join(f"- {d.title} → default: {d.default_choice}" for d in pending))
     return "\n".join(out) if out else "(empty — this is the first iteration)"
 
 

@@ -70,7 +70,6 @@ import {
   type InboxItem,
   type InboxView,
 } from '../inbox/inboxModel';
-import { InboxGoalActions } from '../inbox/InboxGoalActions';
 import { GoalDetailEmbed, IssueDetailEmbed } from '../inbox/IssueDetailEmbed';
 import { useActiveIssueIds, type IssueActivity } from '../inbox/useActiveIssueIds';
 import { useInboxList, type ArchivedFacets } from '../inbox/useInboxList';
@@ -194,7 +193,6 @@ export function detailLabel(t: T, item: InboxItem, statusName: StatusName, lang 
       }
       return total ? t('labels.children_done_total', { total }) : t('types.children_done');
     }
-    case 'goal_decision':
     case 'goal_digest':
     case 'goal_budget_warning':
       if (item.body) return item.body.split('\n')[0].trim();
@@ -957,16 +955,13 @@ function InboxBody() {
             </div>
           </div>
         ) : shown && GOAL_CONTRACT_TYPES.has(shown.type) && goalIdOf(shown) ? (
-          <div className="flex min-w-0 flex-1 flex-col">
-            <InboxGoalActions key={shown.id} item={shown} spaceId={spaceId} />
-            <div className="flex min-h-0 min-w-0 flex-1">
-              <GoalDetailEmbed
-                key={goalIdOf(shown)}
-                goalId={goalIdOf(shown) as string}
-                returnTo={returnTo}
-                onBack={detailOnly ? () => setSelectedKey('') : undefined}
-              />
-            </div>
+          <div className="flex min-h-0 min-w-0 flex-1">
+            <GoalDetailEmbed
+              key={goalIdOf(shown)}
+              goalId={goalIdOf(shown) as string}
+              returnTo={returnTo}
+              onBack={detailOnly ? () => setSelectedKey('') : undefined}
+            />
           </div>
         ) : shown?.issue_id ? (
           <IssueDetailEmbed

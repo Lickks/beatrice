@@ -12,7 +12,6 @@
 - ``PATCH  /team/v1/goals/{id}``              管理者：五段、负责人、截止日期、额度
 - ``POST   /team/v1/goals/{id}/achieve|reopen|cancel|resume``、``DELETE /team/v1/goals/{id}`` 管理者
 - ``POST   /team/v1/goals/{id}/comments``     任何成员：留言；员工提问暂停时这条留言就是回答
-- ``POST   /team/v1/goal-ledger/{id}/answer`` 任何成员：回答一条待定决策
 
 管理者 = 提出人 / 团队空间 owner / admin。
 """
@@ -72,7 +71,7 @@ MAX_LIST_ITEMS = 100
 MILESTONE_STATES = ("todo", "doing", "done", "dropped")
 ATTEMPT_RESULTS = ("worked", "failed", "partial", "regressed")
 #: 人发起的事件：清换路阶梯、不受每小时自动开轮上限
-HUMAN_REASONS = frozenset({"created", "comment", "reopened", "resumed", "goal_changed", "decision_answered", "merged"})
+HUMAN_REASONS = frozenset({"created", "comment", "reopened", "resumed", "goal_changed", "merged"})
 #: 人改了这些，时间线记一条、负责人下一轮按新的干
 NOTED_FIELDS = ("title", *SECTIONS, "due_date", "token_budget")
 PATCHABLE = ("title", *SECTIONS, "due_date", "stall_threshold", "owner_type", "owner_id", "token_budget")
@@ -143,10 +142,7 @@ def update_view(session: Session, row: tm.TeamGoalUpdate) -> dict[str, Any]:
 def ledger_view(session: Session, row: tm.TeamGoalLedgerEntry) -> dict[str, Any]:
     return {"id": row.id, "goal_id": row.goal_id, "kind": row.kind, "title": row.title, "detail": row.detail,
             "status": row.status, "parent_id": row.parent_id, "position": row.position,
-            "options": list(row.options_json or []), "default": row.default_choice, "answer": row.answer,
-            "answered_by": row.answered_by,
-            "answered_by_name": display_name(session, row.answered_by) if row.answered_by else "",
-            "answered_at": row.answered_at, "iteration_id": row.iteration_id, "author_type": row.author_type,
+            "iteration_id": row.iteration_id, "author_type": row.author_type,
             "author_id": row.author_id,
             "author_name": tl._actor_name(session, row.author_type, row.author_id),  # noqa: SLF001
             "created_at": row.created_at, "updated_at": row.updated_at}
@@ -166,8 +162,6 @@ def ledger_groups(session: Session, goal_id: str) -> dict[str, list[dict[str, An
         "attempts": [ledger_view(session, r) for r in ledger_rows(session, goal_id, "attempt", limit=30,
                                                                  newest_first=True)],
         "facts": [ledger_view(session, r) for r in ledger_rows(session, goal_id, "fact")],
-        "decisions": [ledger_view(session, r) for r in ledger_rows(session, goal_id, "decision", limit=30,
-                                                                  newest_first=True)],
     }
 
 
@@ -460,13 +454,6 @@ def pause_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, reason: st
 
 
 def _unpause(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_id: str, content: str) -> None:
-    decision = session.get(tm.TeamGoalLedgerEntry, (goal.pause_detail_json or {}).get("decision_id") or "") \
-        if goal.pause_reason == "escalated" and content else None
-    if decision is not None and decision.status == "open":
-        # 交人拍板时人的回复就是对决策包的回答
-        decision.status, decision.answer, decision.answered_by, decision.answered_at, decision.updated_at = \
-            "resolved", content[:4000], actor_id, iso(), iso()
-        _publish_ledger(session, goal, [decision], actor_type=ACTOR_MEMBER, actor_id=actor_id)
     prev = _snapshot(goal)
     changes = _assign(goal, {"paused_at": None, "pause_reason": None, "pause_detail_json": None,
                              "evaluation_streak": 0})
@@ -601,8 +588,7 @@ def add_ledger(session: Session, goal: tm.TeamGoal, kind: str, *, author_type: s
         id=new_id("tgl"), goal_id=goal.id, space_id=goal.space_id, kind=kind,
         title=str(fields.get("title") or "")[:512], detail=str(fields.get("detail") or ""),
         status=str(fields.get("status") or ""), parent_id=fields.get("parent_id"),
-        position=float(fields.get("position") or 0), options_json=list(fields.get("options") or []),
-        default_choice=str(fields.get("default") or ""), answer="", iteration_id=iteration_id,
+        position=float(fields.get("position") or 0), iteration_id=iteration_id,
         author_type=author_type, author_id=author_id or "", created_at=now, updated_at=now)
     session.add(row)
     session.flush()
@@ -695,24 +681,6 @@ def add_comment(session: Session, ctx: TeamContext, goal: tm.TeamGoal, content: 
     return row
 
 
-def answer_decision(session: Session, ctx: TeamContext, row: tm.TeamGoalLedgerEntry, answer: Any, *,
-                    user_id: str) -> tm.TeamGoalLedgerEntry:
-    text = str(answer or "").strip()
-    if not text:
-        raise _bad("answer is required")
-    if row.kind != "decision":
-        raise _bad("only decisions can be answered", "team_goal_ledger_invalid")
-    goal = get_goal(session, row.goal_id)
-    row.status, row.answer, row.answered_by, row.answered_at, row.updated_at = "resolved", text[:4000], user_id, \
-        iso(), iso()
-    add_timeline(session, goal, kind="system", author_type=ACTOR_MEMBER, author_id=user_id, event="decision_answered",
-                 content=f"{row.title}: {text}")
-    _publish_ledger(session, goal, [row], actor_type=ACTOR_MEMBER, actor_id=user_id)
-    if goal.status in OPEN:
-        event(session, ctx, goal, "decision_answered")
-    return row
-
-
 def delete_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_type: str, actor_id: str) -> None:
     """删目标：任务摘掉目标，连同迭代、账本、时间线一起删。"""
     from awb_cp.team.issues import issue_view
@@ -797,7 +765,7 @@ def _item(raw: Any, field: str) -> dict[str, Any]:
 
 def ledger_update(session: Session, goal: tm.TeamGoal, args: dict[str, Any], *, author_type: str,
                   author_id: str) -> list[tm.TeamGoalLedgerEntry]:
-    """员工写账本：改 / 加里程碑、记尝试、加 / 删事实、记待定决策（必须带默认）。返回动过的行。"""
+    """员工写账本：改 / 加里程碑、记尝试、加 / 删事实。返回动过的行。"""
     it = current_iteration(session, goal.id)
     it_id = it.id if it is not None and it.phase != "done" else None
     touched: list[tm.TeamGoalLedgerEntry] = []
@@ -845,14 +813,6 @@ def ledger_update(session: Session, goal: tm.TeamGoal, args: dict[str, Any], *, 
                                       iteration_id=it_id, title=fact))
     for fid in args.get("remove_fact_ids") or []:
         session.delete(_ledger_entry(session, goal, fid, "fact"))
-    for raw in args.get("decisions") or []:
-        d = _item(raw, "decisions")
-        if not str(d.get("title") or "").strip() or not str(d.get("default") or "").strip():
-            raise _bad("each decision needs a title and the default you will follow until a human answers",
-                       "team_goal_ledger_invalid")
-        touched.append(add_ledger(session, goal, "decision", author_type=author_type, author_id=author_id,
-                                  iteration_id=it_id, title=d["title"], detail=d.get("detail"), status="open",
-                                  options=[str(o)[:500] for o in d.get("options") or []][:10], default=d["default"]))
     session.flush()
     _publish_ledger(session, goal, touched, actor_type=author_type, actor_id=author_id)
     return touched
@@ -960,8 +920,8 @@ def register_tools(ctx: TeamContext) -> None:
         return {"runs": goal_runs(session, goal, args.get("limit") or 50)}
 
     @tool("goal_ledger_update", "Update the goal's work ledger, your memory across iterations. Call it once every "
-          "iteration: mark milestones, record what you tried and how it went, add facts you learned, and record "
-          "decisions you would like a human to make — always with the default you follow until they answer.", {
+          "iteration: mark milestones, record what you tried and how it went, and add facts you learned — including "
+          "any call you made on your own when something was unclear, and why.", {
               "goal_id": goal_ref,
               "milestones": p("array", "Milestones to change (by id) or add", items=_MILESTONE),
               "attempts": p("array", "What you tried this iteration", items={"type": "object", "properties": {
@@ -969,31 +929,18 @@ def register_tools(ctx: TeamContext) -> None:
                   "detail": {"type": "string", "description": "Why it worked or failed"}},
                   "required": ["title", "result"], "additionalProperties": False}),
               "facts": p("array", "Facts and pitfalls worth remembering", items={"type": "string"}),
-              "remove_fact_ids": p("array", "Facts that are no longer true", items={"type": "string"}),
-              "decisions": p("array", "Non-blocking decisions for the proposer", items={"type": "object",
-                             "properties": {"title": {"type": "string"}, "options": {"type": "array",
-                                            "items": {"type": "string"}}, "default": {"type": "string"},
-                                            "detail": {"type": "string"}},
-                             "required": ["title", "default"], "additionalProperties": False})})
+              "remove_fact_ids": p("array", "Facts that are no longer true", items={"type": "string"})})
     def goal_ledger_update(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=False)
         if goal.status in CLOSED:
             raise TeamConflict(f"goal is {goal.status}", "team_goal_status_invalid", data={"status": goal.status})
         rows = ledger_update(session, goal, args, author_type=ACTOR_EMPLOYEE, author_id=ident.employee_id)
-        decisions = [r for r in rows if r.kind == "decision"]
-        if decisions:
-            inbox = ctx_.services.get("inbox")
-            if inbox is not None:
-                inbox.notify(session, space_id=goal.space_id, recipient_id=goal.proposer_id, type="goal_decision",
-                             severity="info", title=f"Goal \"{goal.title}\": open decisions (work goes on with the "
-                                                    "defaults)",
-                             body="\n".join(f"- {d.title} → default: {d.default_choice}" for d in decisions),
-                             actor_type=ACTOR_EMPLOYEE, actor_id=ident.employee_id, details={"goal_id": goal.id})
         return {"entries": [ledger_view(session, r) for r in rows]}
 
     @tool("goal_question_ask", "Stop the goal and ask the proposer. Only for something you cannot undo, or something "
-          "outside the goal's scope or constraints. Everything else goes into goal_ledger_update as a decision with a "
-          "default, and you keep working. The goal is paused until the proposer answers; end your run right after.", {
+          "outside the goal's scope or constraints. Anything else you decide yourself: note the call and why in "
+          "goal_ledger_update facts, and keep working. The goal is paused until the proposer answers; end your run "
+          "right after.", {
               "goal_id": goal_ref, "question": p("string", "The question, with the options you see")},
           ("question",))
     def goal_question_ask(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
@@ -1029,12 +976,6 @@ def register_tools(ctx: TeamContext) -> None:
         detail = {"summary": str(args["summary"])[:4000], "tried": str(args["tried"])[:8000], "options": options,
                   "recommendation": str(args["recommendation"])[:4000], "partial": str(args.get("partial") or "")[:4000],
                   "run_id": ident.run_id}
-        it = current_iteration(session, goal.id)
-        # 决策包同时记进账本（跨轮记忆）；记下是哪一条，人回复时用回复把它结掉
-        detail["decision_id"] = add_ledger(
-            session, goal, "decision", author_type=ACTOR_EMPLOYEE, author_id=ident.employee_id,
-            iteration_id=it.id if it else None, title=detail["summary"], detail=detail["tried"], status="open",
-            options=options, default=detail["recommendation"]).id
         pause_goal(session, ctx_, goal, "escalated", detail, **me(ident))
         return {"paused": True, "message": "Decision packet sent; the goal is paused. End your run now."}
 
@@ -1163,16 +1104,6 @@ def register_tools(ctx: TeamContext) -> None:
         goal = _tool_goal(session, ident, args["goal_id"], owner_only=False)
         return update_view(session, add_comment(session, ctx_, goal, args["content"], user_id=ident.employee_id))
 
-    @tool("goal_decision_answer", "Answer an open decision in the goal's work ledger (goal_get ledger, kind "
-          "decision).", {"entry_id": p("string", "Ledger entry id"), "answer": p("string", "The answer")},
-          ("entry_id", "answer"), visible=person_only)
-    def goal_decision_answer(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        row = session.get(tm.TeamGoalLedgerEntry, args["entry_id"])
-        if row is None or get_goal(session, row.goal_id).space_id != ident.space_id:
-            raise TeamNotFound("ledger entry not found", "team_goal_ledger_not_found")
-        return ledger_view(session, answer_decision(session, ctx_, row, args["answer"], user_id=ident.employee_id))
-
-
 # ---------------------------------------------------------------------------
 # 路由
 # ---------------------------------------------------------------------------
@@ -1278,7 +1209,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             resume_goal(session, ctx, goal, actor_id=user["id"], content=str(body.get("content") or "").strip())
             return ok(goal_view(session, goal))
 
-    # ---- 留言、决策 ----
+    # ---- 留言 ----
 
     @router.post("/v1/goals/{goal_id}/comments")
     def comment_route(goal_id: str, body: dict[str, Any] = Body(default_factory=dict),
@@ -1286,13 +1217,3 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             goal, _ = load_goal_for_user(session, goal_id, user["id"])
             return ok(update_view(session, add_comment(session, ctx, goal, body.get("content"), user_id=user["id"])))
-
-    @router.post("/v1/goal-ledger/{entry_id}/answer")
-    def answer_route(entry_id: str, body: dict[str, Any] = Body(default_factory=dict),
-                     user: dict = Depends(current_user)):
-        with ctx.session() as session:
-            row = session.get(tm.TeamGoalLedgerEntry, entry_id)
-            if row is None:
-                raise TeamNotFound("ledger entry not found", "team_goal_ledger_not_found")
-            load_goal_for_user(session, row.goal_id, user["id"])
-            return ok(ledger_view(session, answer_decision(session, ctx, row, body.get("answer"), user_id=user["id"])))

@@ -39,7 +39,8 @@
     "achieve": "标记达成",
     "cancelGoal": "取消目标",
     "cancelTitle": "取消「{{name}}」？",
-    "cancelHint": "负责人不再推进它，已有任务保持原样。"
+    "cancelHint": "负责人不再推进它，已有任务保持原样。",
+    "edit": "编辑"
   },
   "picker": {
     "none": "无目标"
@@ -74,10 +75,12 @@
   "timeline": {
     "title": "进展",
     "comment": "留言",
-    "commentPlaceholder": "调方向、回复待拍板的事…",
+    "commentPlaceholder": "给数字员工调方向、补充信息…",
     "send": "留言",
     "system": "系统",
-    "commented": "留言"
+    "commented": "留言",
+    "expand": "展开",
+    "collapse": "收起"
   },
   "event": {
     "achieved": "已达成",
@@ -103,7 +106,8 @@
     "goal_changed": "目标已修改",
     "submitted": "负责人认为已完成，交了审计",
     "evaluation_failed": "评估没通过",
-    "merge_review_failed": "合并审查没过"
+    "merge_review_failed": "合并审查没过",
+    "plan_submitted": "负责人交了计划"
   },
   "project": {
     "title": "目标"
@@ -126,8 +130,8 @@
     "deadlineDetail": "截止日期 {{date}} 已过。",
     "resume": "继续",
     "resumeNote": "想对数字员工说的话（可选）",
-    "reply": "回复",
-    "replyPlaceholder": "回复数字员工的问题，回复后目标自动继续",
+    "reply": "回复并继续",
+    "replyPlaceholder": "写下你的回复",
     "summary": "现状",
     "tried": "试过",
     "options": "可选做法",
@@ -167,14 +171,9 @@
     "evaluating": "第 {{n}} 轮：独立评估正在核对"
   },
   "ledger": {
-    "title": "工作账本",
     "milestones": "里程碑",
     "attempts": "尝试",
     "facts": "已知事实",
-    "decisions": "待定决策",
-    "default": "默认：{{value}}",
-    "answer": "回答",
-    "answered": "已回答：{{value}}",
     "detail": "详情"
   },
   "milestone": {
@@ -190,7 +189,6 @@
     "regressed": "回退"
   },
   "iteration": {
-    "title": "迭代",
     "seq": "第 {{n}} 轮",
     "progress": "有进展",
     "noProgress": "没进展",
@@ -200,8 +198,6 @@
       "restart": "清空重来",
       "escalate": "交人拍板"
     },
-    "more": "展开全部",
-    "less": "收起",
     "submitted": "已交审计"
   },
   "usage": {
@@ -253,7 +249,6 @@
     "stop_ifHint": "碰到就停下来找你，不再往下做，一行一条。",
     "stop_ifPlaceholder": "如：要改数据库结构才能完成",
     "none": "没写",
-    "edit": "修改",
     "editTitle": "修改目标",
     "save": "保存",
     "lines": "{{n}} 条",
@@ -283,11 +278,7 @@
     "evidence": "证据",
     "notEvaluated": "未评估"
   },
-  "need": {
-    "decisions": "待定决策 {{n}} 条 · 数字员工先按默认往下做，你随时可以改"
-  },
   "work": {
-    "title": "工作记录",
-    "rounds": "共 {{n}} 轮"
+    "title": "工作记录"
   }
 }

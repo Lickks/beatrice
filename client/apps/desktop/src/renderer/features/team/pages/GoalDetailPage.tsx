@@ -1,8 +1,8 @@
 /**
- * 目标详情：顶栏「目标」（点回列表）+ 按状态和身份出现的操作（标记达成 / 重开 / 取消）+「属性」开关。
- * 主栏按人来看时问的顺序排：最终目标（标题、一行状态：在干什么 / 第几轮 / 换路阶梯、说明）→ 需要你（暂停横幅、
- * 没回答的待定决策）→ 达成条件（合着最近一次评估）→ 任务树和合并请求 → 时间线和留言框 →
- * 折叠的「目标约定」（其余三段，管理者可改）和「工作记录」（账本、迭代）。
+ * 目标详情：顶栏「目标」（点回列表）+ 按状态和身份出现的操作（编辑 / 标记达成 / 重开 / 取消）+「属性」开关。
+ * 主栏按人来看时问的顺序排：最终目标（标题、一行状态：在干什么 / 第几轮 / 换路阶梯、说明）→ 需要你（暂停横幅，
+ * 只有这一处会问人）→ 达成条件（合着最近一次评估）→ 任务树和合并请求 →「进展」（时间线和每一轮按时间合成一列，
+ * 长内容点开才看）和留言框 → 折叠的「目标约定」（其余三段）和「工作记录」（账本：里程碑、尝试、已知事实）。
  * 右栏见 GoalAside。
  * 收到 `goal:*`、`goal_update:created`、`goal_ledger:*`、`goal_iteration:*`、`issue:*` 或 reset 重取；本目标被删回列表。
  */
@@ -18,6 +18,7 @@ import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provide
 import { Input, Textarea } from '@/components/ui/input';
 import { QuotaBar } from '@/components/status/QuotaBar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
 import { LoadFailed } from '../components/LoadStates';
@@ -28,7 +29,7 @@ import { PropertyGrid, PropertyLinkRow, PropertyRow } from '../components/Proper
 import { TeamPage } from '../components/TeamPage';
 import { goalApi } from '../goals/goalApi';
 import { GoalPausedTag, GoalStatusIcon } from '../goals/GoalBits';
-import { useGoalErrorText, useGoalRunner } from '../goals/GoalActionBits';
+import { useGoalErrorText } from '../goals/GoalActionBits';
 import { MergeProtectionLines, MergeRequests } from '../goals/MergeRequests';
 import { DoneConditions, EditGoalSectionsDialog, Fold, GOAL_DONE_WHEN_ID, GoalSectionsView } from '../goals/GoalSections';
 import { PauseBanner } from '../goals/PauseBanner';
@@ -46,6 +47,7 @@ import {
   type MilestoneNode,
   goalActions,
   milestoneTree,
+  timelineEntries,
   budgetValue,
   type TeamGoal,
   usageTokens,
@@ -437,6 +439,11 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
           </PopoverContent>
         </Popover>
       )}
+      {can.manage && (
+        <Button variant="secondary" tone="quiet" size="sm" compact disabled={busy} onClick={() => setEditing(true)}>
+          {t('action.edit')}
+        </Button>
+      )}
       {can.achieve && (
         <Button variant="secondary" size="sm" compact disabled={busy} onClick={() => void act('achieve')}>
           {t('action.achieve')}
@@ -452,8 +459,6 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
   );
 
   const aside = <GoalAside spaceId={spaceId} goal={goal} canManage={can.manage} busy={busy} run={run} />;
-  // 交人拍板的那条决策就是暂停横幅里的决策包，不再列一遍
-  const openDecisions = goal.ledger.decisions.filter((d) => d.status === 'open' && !d.answered_at && d.id !== goal.pause_detail?.decision_id);
 
   return (
     <TeamPage title={crumb} actions={actions} aside={aside}>
@@ -472,7 +477,6 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
         )}
 
         <PauseBanner goal={goal} spaceId={spaceId} canResume={can.resume} />
-        {openDecisions.length > 0 && <OpenDecisions entries={openDecisions} spaceId={spaceId} canAnswer={can.answer} />}
 
         <DoneConditions goal={goal} evaluation={goal.evaluation} />
 
@@ -499,7 +503,9 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
 
         <Section title={t('timeline.title')}>
           <ol className="space-y-3" aria-label={t('timeline.title')}>
-            {goal.updates.map((u) => <UpdateItem key={u.id} update={u} />)}
+            {timelineEntries(goal.updates, goal.iterations).map((e) =>
+              'update' in e ? <UpdateItem key={e.update.id} update={e.update} /> : <IterationItem key={e.iteration.id} iteration={e.iteration} />,
+            )}
           </ol>
           <div ref={commentRef} className="mt-4">
             <Textarea value={comment} onChange={setComment} rows={3} aria-label={t('timeline.comment')} placeholder={t('timeline.commentPlaceholder')} />
@@ -524,8 +530,8 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
         </Section>
 
         <div className="mt-8 border-t border-[var(--border-default)]">
-          <GoalSectionsView goal={goal} canManage={can.manage} onEdit={() => setEditing(true)} />
-          <WorkRecord goal={goal} spaceId={spaceId} canAnswer={can.answer} />
+          <GoalSectionsView goal={goal} />
+          <WorkRecord goal={goal} />
         </div>
         <EditGoalSectionsDialog goal={goal} open={editing} onOpenChange={setEditing} onSaved={() => void load()} />
       </div>
@@ -592,82 +598,18 @@ function AttemptRow({ entry }: { entry: LedgerEntry }) {
   );
 }
 
-function DecisionRow({ entry, canAnswer, onAnswer }: { entry: LedgerEntry; canAnswer: boolean; onAnswer: (id: string, text: string) => Promise<boolean> }) {
+/** 工作记录：数字员工跨轮记住的东西（里程碑、尝试、已知事实），默认折叠，摘要写各有几条。每一轮在「进展」里。 */
+function WorkRecord({ goal }: { goal: GoalDetail }) {
   const { t } = useTranslation('teamGoals');
-  const [text, setText] = useState('');
-  const [open, setOpen] = useState(false);
-  const answered = !!entry.answered_at;
-  const more = !!entry.detail || entry.options.length > 0;
-  return (
-    <li className="px-3 py-2">
-      <p className="text-sm font-medium">{entry.title}</p>
-      {entry.default && <p className="mt-0.5 text-xs text-[var(--text-tertiary)]">{t('ledger.default', { value: entry.default })}</p>}
-      {more && (
-        <button type="button" className="mt-1 flex items-center gap-0.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-          {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-          {t('ledger.detail')}
-        </button>
-      )}
-      {open && entry.detail && <p className="mt-1 whitespace-pre-wrap break-words text-xs text-[var(--text-secondary)]">{entry.detail}</p>}
-      {open && entry.options.length > 0 && (
-        <ul className="mt-1 list-disc pl-5 text-xs text-[var(--text-secondary)]">
-          {entry.options.map((o) => (
-            <li key={o}>{o}</li>
-          ))}
-        </ul>
-      )}
-      {answered ? (
-        <p className="mt-1 text-xs text-[var(--text-secondary)]">{t('ledger.answered', { value: entry.answer })}</p>
-      ) : entry.status === 'open' && canAnswer ? (
-        <div className="mt-1.5 flex items-center gap-2">
-          <Input value={text} onChange={setText} size="sm" className="min-w-0 flex-1" ariaLabel={t('ledger.answer')} placeholder={t('ledger.answer')} />
-          <Button variant="primary" size="xs" disabled={!text.trim()} onClick={() => void onAnswer(entry.id, text.trim()).then((ok) => ok && setText(''))}>
-            {t('ledger.answer')}
-          </Button>
-        </div>
-      ) : null}
-    </li>
-  );
-}
-
-/** 需要你：还没回答的待定决策。员工先按默认往下做，不阻塞；回答了就挪进工作记录。 */
-function OpenDecisions({ entries, spaceId, canAnswer }: { entries: LedgerEntry[]; spaceId: string; canAnswer: boolean }) {
-  const { t } = useTranslation('teamGoals');
-  const { error, run } = useGoalRunner(spaceId);
-  return (
-    <section aria-label={t('ledger.decisions')} className="mt-4 overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
-      <header className="px-3 pt-2.5 text-xs text-[var(--text-secondary)]">{t('need.decisions', { n: entries.length })}</header>
-      {error && <p className="px-3 pt-1 text-sm text-[var(--error-fg)]">{error}</p>}
-      <ul className="divide-y divide-[var(--border-default)]">
-        {entries.map((entry) => (
-          <DecisionRow key={entry.id} entry={entry} canAnswer={canAnswer} onAnswer={(id, text) => run(() => goalApi.answer(id, text))} />
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-/** 工作记录：账本（里程碑、尝试、已知事实、回答过的决策）和迭代，默认折叠，摘要写各有几条、共几轮。 */
-function WorkRecord({ goal, spaceId, canAnswer }: { goal: GoalDetail; spaceId: string; canAnswer: boolean }) {
-  const { t } = useTranslation('teamGoals');
-  const { error, run } = useGoalRunner(spaceId);
   const l = goal.ledger;
-  const decisions = l.decisions.filter((d) => d.status !== 'open' || !!d.answered_at);
-  const groups = [
+  const summary = ([
     ['milestones', l.milestones.length],
     ['attempts', l.attempts.length],
     ['facts', l.facts.length],
-    ['decisions', decisions.length],
-  ] as const;
-  const latest = goal.iterations[0];
-  const summary = [
-    ...groups.filter(([, n]) => n > 0).map(([key, n]) => `${t(`ledger.${key}`)} ${n}`),
-    ...(latest ? [t('work.rounds', { n: latest.seq })] : []),
-  ];
+  ] as const).filter(([, n]) => n > 0).map(([key, n]) => `${t(`ledger.${key}`)} ${n}`);
   if (!summary.length) return null;
   return (
     <Fold title={t('work.title')} summary={summary.join(' · ')}>
-      {error && <p className="mb-2 text-sm text-[var(--error-fg)]">{error}</p>}
       {l.milestones.length > 0 && (
         <LedgerGroup title={t('ledger.milestones')}>
           <MilestoneRows nodes={milestoneTree(l.milestones)} />
@@ -688,63 +630,50 @@ function WorkRecord({ goal, spaceId, canAnswer }: { goal: GoalDetail; spaceId: s
           ))}
         </LedgerGroup>
       )}
-      {decisions.length > 0 && (
-        <LedgerGroup title={t('ledger.decisions')}>
-          {decisions.map((entry) => (
-            <DecisionRow key={entry.id} entry={entry} canAnswer={canAnswer} onAnswer={(id, text) => run(() => goalApi.answer(id, text))} />
-          ))}
-        </LedgerGroup>
-      )}
-      <Iterations items={goal.iterations} />
     </Fold>
   );
 }
 
-function IterationRow({ iteration: it }: { iteration: GoalIteration }) {
+/** 「进展」里的一条系统记录：一行写完（`preview` 跟在标题后）；有 `full` 时点「展开」看全文 */
+function SystemRow({ label, preview = '', full = '', at, strong, kind }: { label: string; preview?: string; full?: string; at: string; strong?: boolean; kind: string }) {
   const { t } = useTranslation('teamGoals');
+  const [open, setOpen] = useState(false);
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 text-xs">
-      <span className="text-sm font-medium">{t('iteration.seq', { n: it.seq })}</span>
-      <span className="text-[var(--text-secondary)]">{t(`iteration.role.${it.role}`)}</span>
-      {it.verdict ? (
-        <span className="text-[var(--text-secondary)]">
-          {t(`evaluation.verdict.${it.verdict.verdict}`)}
-          {it.total ? ` · ${it.passed ?? 0} / ${it.total}` : ''}
+    <li className="text-13 text-[var(--text-secondary)]" data-update-kind={kind}>
+      <div className="flex items-center gap-2">
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--text-tertiary)]" aria-hidden />
+        <span className={cn('min-w-0 flex-1 truncate', strong && 'text-[var(--text-primary)]')}>
+          {label}
+          {preview && !open && ` · ${preview}`}
         </span>
-      ) : it.submission ? (
-        <span className="text-[var(--text-secondary)]">{t('iteration.submitted')}</span>
-      ) : null}
-      {it.phase === 'abandoned' ? (
-        <span className="text-[var(--error-fg)]">{t('iteration.abandoned')}</span>
-      ) : it.progress === true ? (
-        <span className="text-[var(--diff-add-fg)]">{t('iteration.progress')}</span>
-      ) : it.progress === false ? (
-        <span className="text-[var(--text-tertiary)]">{t('iteration.noProgress')}</span>
-      ) : null}
-      <span className="tabular-nums text-[var(--text-tertiary)]">{fmtTokens(it.tokens)}</span>
-      <span className="text-[var(--text-tertiary)]">{fmtTime(it.started_at)}</span>
+        {full && (
+          <button type="button" className="shrink-0 text-xs text-[var(--text-tertiary)] hover:text-[var(--text-primary)]" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+            {open ? t('timeline.collapse') : t('timeline.expand')}
+          </button>
+        )}
+        <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{fmtTime(at)}</span>
+      </div>
+      {open && (
+        <div className="mt-1 pl-3.5 text-sm text-[var(--text-primary)]">
+          <MarkdownRenderer content={full} workingDir="" />
+        </div>
+      )}
     </li>
   );
 }
 
-function Iterations({ items }: { items: GoalIteration[] }) {
+/** 每一轮压成「进展」里的一行：第几轮 · 推进 / 清空重来 / 交人拍板 · 评估结论或有没有进展 · 用了多少；交过的审计点开看 */
+function IterationItem({ iteration: it }: { iteration: GoalIteration }) {
   const { t } = useTranslation('teamGoals');
-  const [all, setAll] = useState(false);
-  if (!items.length) return null;
-  const shown = all ? items : items.slice(0, 5);
-  return (
-    <section aria-label={t('iteration.title')} className="mb-3 last:mb-0">
-      <h3 className="mb-1 text-xs font-medium text-[var(--text-secondary)]">{t('iteration.title')}</h3>
-      <ul className="divide-y divide-[var(--border-default)] overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
-        {shown.map((it) => <IterationRow key={it.id} iteration={it} />)}
-      </ul>
-      {items.length > 5 && (
-        <Button variant="secondary" tone="quiet" size="xxs" compact className="mt-1.5" onClick={() => setAll((v) => !v)}>
-          {all ? t('iteration.less') : t('iteration.more')}
-        </Button>
-      )}
-    </section>
-  );
+  const bits = [t('iteration.seq', { n: it.seq }), t(`iteration.role.${it.role}`)];
+  if (it.verdict) bits.push(t(`evaluation.verdict.${it.verdict.verdict}`) + (it.total ? ` ${it.passed ?? 0} / ${it.total}` : ''));
+  else if (it.submission) bits.push(t('iteration.submitted'));
+  if (it.phase === 'abandoned') bits.push(t('iteration.abandoned'));
+  else if (it.progress === true) bits.push(t('iteration.progress'));
+  else if (it.progress === false) bits.push(t('iteration.noProgress'));
+  if (it.tokens) bits.push(`${fmtTokens(it.tokens)} tokens`);
+  const full = [it.verdict?.summary, it.submission].filter((x): x is string => !!x?.trim()).join('\n\n');
+  return <SystemRow label={bits.join(' · ')} full={full} at={it.started_at} strong kind="iteration" />;
 }
 
 function IssueTreeRow({ node, depth, onOpen }: { node: IssueNode; depth: number; onOpen: (id: string) => void }) {
@@ -798,18 +727,15 @@ function UpdateItem({ update: u }: { update: GoalUpdate }) {
   const when = <span className="text-xs text-[var(--text-tertiary)]">{fmtTime(u.created_at)}</span>;
   if (u.kind === 'system') {
     const fields = u.event === 'goal_changed' ? changedFields(u.content) : null;
-    return (
-      <li className="flex items-center gap-2 text-13 text-[var(--text-secondary)]" data-update-kind="system">
-        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--text-tertiary)]" aria-hidden />
-        <span className="min-w-0 flex-1">
-          {t(`event.${u.event}`, { defaultValue: u.event })}
-          {fields
-            ? ` · ${fields.map((k) => t(`changedField.${k}`, { defaultValue: k })).join(t('changedFieldSep'))}`
-            : u.content && ` · ${u.content}`}
-        </span>
-        {when}
-      </li>
-    );
+    const label = t(`event.${u.event}`, { defaultValue: u.event });
+    if (fields) {
+      const names = fields.map((k) => t(`changedField.${k}`, { defaultValue: k })).join(t('changedFieldSep'));
+      return <SystemRow label={`${label} · ${names}`} at={u.created_at} kind="system" />;
+    }
+    // 长内容（多行或一行写不下）只露第一行，点开看全文
+    const text = u.content.trim();
+    const long = text.includes('\n') || text.length > 80;
+    return <SystemRow label={label} preview={text.split('\n')[0]} full={long ? text : ''} at={u.created_at} kind="system" />;
   }
   return (
     <li data-update-kind="comment">

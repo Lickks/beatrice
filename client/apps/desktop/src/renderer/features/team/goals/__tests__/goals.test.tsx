@@ -46,7 +46,7 @@ const goal = (over: Partial<TeamGoal>): TeamGoal => ({
   created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z', ...over,
 });
 
-const NO_ACTIONS = { achieve: false, reopen: false, cancel: false, manage: false, resume: false, answer: false };
+const NO_ACTIONS = { achieve: false, reopen: false, cancel: false, manage: false, resume: false };
 
 const iteration = (over: Partial<GoalIteration>): GoalIteration => ({
   id: 'it1', seq: 1, role: 'work', run_id: null, reasons: [], phase: 'done', submission: '', evaluation_run_id: null,
@@ -56,7 +56,6 @@ const iteration = (over: Partial<GoalIteration>): GoalIteration => ({
 
 const ledgerEntry = (over: Partial<LedgerEntry>): LedgerEntry => ({
   id: 'l1', goal_id: 'g1', kind: 'fact', title: '', detail: '', status: '', parent_id: null, position: 0,
-  options: [], default: '', answer: '', answered_by: null, answered_by_name: '', answered_at: null,
   iteration_id: null, author_type: 'employee', author_id: 'e1', author_name: 'Eve',
   created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z', ...over,
 });
@@ -100,10 +99,10 @@ describe('goal model', () => {
 
   it('action buttons follow status and who is looking', () => {
     expect(goalActions(goal({ status: 'running' }), 'u1', 'member')).toEqual({
-      achieve: true, reopen: false, cancel: true, manage: true, resume: false, answer: true,
+      achieve: true, reopen: false, cancel: true, manage: true, resume: false,
     });
-    // 普通成员只能回答决策
-    expect(goalActions(goal({ status: 'running' }), 'u9', 'member')).toEqual({ ...NO_ACTIONS, answer: true });
+    // 普通成员什么都不能动（回复员工的问题走留言）
+    expect(goalActions(goal({ status: 'running' }), 'u9', 'member')).toEqual(NO_ACTIONS);
     // 暂停的目标管理者能继续
     expect(goalActions(goal({ status: 'running', paused: true }), 'u9', 'admin')).toMatchObject({ resume: true });
     // 达成之后只能重开
@@ -273,10 +272,6 @@ describe('GoalDetailPage', () => {
       milestones: [milestone('m1', null), { ...milestone('m2', 'm1'), status: 'doing' }],
       attempts: [ledgerEntry({ id: 'a1', kind: 'attempt', title: 'Tried A', detail: 'pytest failed', status: 'failed' })],
       facts: [ledgerEntry({ id: 'f1', kind: 'fact', title: 'Uses Postgres', detail: 'connection string in env' })],
-      decisions: [ledgerEntry({
-        id: 'd1', kind: 'decision', title: 'Which DB?', detail: 'Need one store', status: 'open',
-        options: ['Postgres', 'SQLite'], default: 'Postgres',
-      })],
     },
     wait: { kind: 'work' as const, iteration: 2, role: 'work' as const, runs: 1 },
     usage: {
@@ -350,18 +345,17 @@ describe('GoalDetailPage', () => {
     spy.mockRestore();
   });
 
-  it('orders the page by what a person needs: status line, open decisions, done conditions, issues, timeline, then folds', async () => {
+  it('orders the page by what a person needs: status line, done conditions, issues, timeline, then folds', async () => {
     respond({ '/team/v1/goals/g1': detail() });
     renderAt('/team/s1/goals/g1');
 
     const done = await screen.findByTestId('goal-evaluation');
     const status = screen.getByTestId('goal-wait');
-    const decisions = screen.getByRole('region', { name: 'ledger.decisions' });
     const issues = screen.getByRole('list', { name: 'detail.issues' });
     const timeline = screen.getByRole('list', { name: 'timeline.title' });
     const terms = screen.getByRole('region', { name: 'section.title' });
     const work = screen.getByRole('region', { name: 'work.title' });
-    const order = [status, decisions, done, issues, timeline, terms, work];
+    const order = [status, done, issues, timeline, terms, work];
     for (let i = 1; i < order.length; i += 1) {
       expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
@@ -373,13 +367,8 @@ describe('GoalDetailPage', () => {
     expect(screen.queryByText('field.ladder')).toBeNull();
     expect(screen.getAllByText('detail.usageTokens').length).toBeGreaterThan(0);
 
-    // 没回答的决策在上面，详情和选项点开看
-    expect(within(decisions).getByText('need.decisions:1')).toBeTruthy();
-    expect(within(decisions).getByText('Which DB?')).toBeTruthy();
-    expect(within(decisions).getByText('ledger.default')).toBeTruthy();
-    expect(within(decisions).queryByText('SQLite')).toBeNull();
-    fireEvent.click(within(decisions).getByRole('button', { name: 'ledger.detail' }));
-    expect(within(decisions).getByText('SQLite')).toBeTruthy();
+    // 没有待定决策（ADR-0041）：只有暂停横幅会问人
+    expect(screen.queryByRole('region', { name: 'ledger.decisions' })).toBeNull();
 
     // 达成条件合着最近一次评估：结论、总结、满足几条；证据点开看
     expect(done.textContent).toContain('section.done_when');
@@ -401,10 +390,10 @@ describe('GoalDetailPage', () => {
     expect(within(terms).getByText('no bulk conversion scripts')).toBeTruthy();
     expect(terms.querySelector('[data-goal-section="done_when"]')).toBeNull();
 
-    // 工作记录折叠：账本和迭代
+    // 工作记录折叠：只有账本（里程碑、尝试、已知事实），每一轮在「进展」里
     const workToggle = within(work).getByRole('button', { expanded: false });
     expect(workToggle.textContent).toContain('ledger.milestones 2');
-    expect(workToggle.textContent).toContain('work.rounds:7');
+    expect(workToggle.textContent).not.toContain('work.rounds');
     expect(within(work).queryByText('m1')).toBeNull();
     fireEvent.click(workToggle);
     expect(within(work).getByText('m1')).toBeTruthy();
@@ -412,19 +401,7 @@ describe('GoalDetailPage', () => {
     expect(within(work).getByText('Tried A')).toBeTruthy();
     expect(within(work).getByText('attempt.failed')).toBeTruthy();
     expect(within(work).getByText('Uses Postgres')).toBeTruthy();
-    expect(within(work).queryByText('Which DB?')).toBeNull(); // 没回答的在上面
-
-    const iterations = within(work).getByRole('region', { name: 'iteration.title' });
-    expect(within(iterations).getByText('iteration.seq:7')).toBeTruthy();
-    expect(within(iterations).getAllByText('iteration.role.work').length).toBeGreaterThan(0);
-    expect(within(iterations).getByText('iteration.role.restart')).toBeTruthy();
-    expect(within(iterations).getByText('iteration.submitted')).toBeTruthy();
-    expect(within(iterations).getByText(/evaluation\.verdict\.not_met · 1 \/ 2/)).toBeTruthy();
-    expect(within(iterations).getAllByText('iteration.progress').length).toBeGreaterThan(0);
-    expect(within(iterations).getByText('iteration.abandoned')).toBeTruthy();
-    expect(within(iterations).queryByText('iteration.seq:2')).toBeNull();
-    fireEvent.click(within(iterations).getByRole('button', { name: 'iteration.more' }));
-    expect(within(iterations).getByText('iteration.seq:2')).toBeTruthy();
+    expect(within(work).queryByText(/iteration\.seq/)).toBeNull();
 
     const rows = within(issues).getAllByRole('button');
     expect(rows.map((r) => r.getAttribute('data-issue-id'))).toEqual(['i1', 'i2']);
@@ -491,8 +468,10 @@ describe('GoalDetailPage', () => {
     api.patch.mockResolvedValue({});
     respond({ '/team/v1/goals/g1': detail() });
     renderAt('/team/s1/goals/g1');
-    const sections = await screen.findByRole('region', { name: 'section.title' });
-    fireEvent.click(within(sections).getByRole('button', { name: 'section.edit' }));
+    await screen.findByRole('region', { name: 'section.title' });
+    // 编辑在页头，「目标约定」那栏没有自己的按钮
+    expect(within(screen.getByRole('region', { name: 'section.title' })).queryByRole('button', { name: 'section.edit' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'action.edit' }));
     // 已经写了改动范围：修改弹窗里的边界默认展开
     expect((await screen.findByRole('button', { name: /section\.boundsTitle/ })).getAttribute('aria-expanded')).toBe('true');
     fireEvent.change(await screen.findByLabelText('section.stop_if'), { target: { value: 'needs a schema change' } });
@@ -503,18 +482,8 @@ describe('GoalDetailPage', () => {
     teamQueryClient.clear();
     respond({ '/team/v1/goals/g1': detail({ proposer_id: 'u9' }) });
     renderAt('/team/s1/goals/g1');
-    const readOnly = await screen.findByRole('region', { name: 'section.title' });
-    expect(within(readOnly).queryByRole('button', { name: 'section.edit' })).toBeNull();
-  });
-
-  it('answers an open ledger decision', async () => {
-    api.post.mockResolvedValue({});
-    respond({ '/team/v1/goals/g1': detail() });
-    renderAt('/team/s1/goals/g1');
-    const decisions = await screen.findByRole('region', { name: 'ledger.decisions' });
-    fireEvent.change(within(decisions).getByLabelText('ledger.answer'), { target: { value: 'Postgres' } });
-    fireEvent.click(within(decisions).getByRole('button', { name: 'ledger.answer' }));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/goal-ledger/d1/answer', { answer: 'Postgres' }));
+    await screen.findByRole('region', { name: 'section.title' });
+    expect(screen.queryByRole('button', { name: 'action.edit' })).toBeNull();
   });
 
   it('renders an escalated pause packet with every option and replies with a comment', async () => {
@@ -530,7 +499,6 @@ describe('GoalDetailPage', () => {
           options: ['Rewrite the loader', 'Drop the old table'],
           recommendation: 'Go with the rewrite, it is reversible',
           partial: 'Schema is ready',
-          decision_id: 'd1',
         },
       }),
     });
@@ -548,8 +516,9 @@ describe('GoalDetailPage', () => {
     expect(within(banner).getByText('Two approaches both failed')).toBeTruthy();
     expect(within(banner).getByText('Schema is ready')).toBeTruthy();
     expect(banner.textContent).toContain('pause.partial');
-    // 账本里那条决策就是这个决策包，不再在「需要你」里列第二遍
-    expect(screen.queryByRole('region', { name: 'ledger.decisions' })).toBeNull();
+    // 只有一个回复框：没有另一个「继续」输入框
+    expect(within(banner).getAllByRole('textbox')).toHaveLength(1);
+    expect(within(banner).queryByLabelText('pause.resumeNote')).toBeNull();
     // 横幅在标题和状态行下面
     expect(screen.getByTestId('goal-wait').compareDocumentPosition(banner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
@@ -571,16 +540,50 @@ describe('GoalDetailPage', () => {
     expect(screen.queryByText('timeline.reported')).toBeNull();
   });
 
-  it('hides the work record and the open decisions when there is nothing in them', async () => {
+  it('merges each round into the timeline by time and folds long entries', async () => {
+    const plan = '## Plan\n- step one\n- step two';
+    respond({ '/team/v1/goals/g1': detail({
+      iterations: [
+        iteration({ id: 'it2', seq: 2, role: 'restart', progress: false, tokens: 0, started_at: '2026-10-03T12:00:00Z' }),
+        iteration({ id: 'it1', seq: 1, progress: false, passed: 1, total: 2, tokens: 64945, submission: 'all done',
+          verdict: { verdict: 'not_met', items: [], summary: 'build still fails' }, started_at: '2026-10-02T12:00:00Z' }),
+      ],
+      updates: [
+        { id: 'u1', goal_id: 'g1', kind: 'system', author_type: 'employee', author_id: 'e1', author_name: '', run_id: null, content: plan, event: 'plan_submitted', created_at: '2026-10-01T00:00:00Z' },
+        { id: 'u2', goal_id: 'g1', kind: 'system', author_type: 'employee', author_id: 'e1', author_name: '', run_id: null, content: 'all done', event: 'submitted', created_at: '2026-10-02T13:00:00Z' },
+        { id: 'u3', goal_id: 'g1', kind: 'system', author_type: 'system', author_id: '', author_name: '', run_id: null, content: 'build still fails', event: 'evaluation_failed', created_at: '2026-10-02T14:00:00Z' },
+        { id: 'u4', goal_id: 'g1', kind: 'system', author_type: 'system', author_id: '', author_name: '', run_id: null, content: 'No progress for 3 iterations', event: 'ladder', created_at: '2026-10-03T11:59:00Z' },
+        { id: 'u5', goal_id: 'g1', kind: 'comment', author_type: 'member', author_id: 'u1', author_name: 'Alice', run_id: null, content: 'keep going', event: '', created_at: '2026-10-04T00:00:00Z' },
+      ],
+    }) });
+    renderAt('/team/s1/goals/g1');
+    const timeline = await screen.findByRole('list', { name: 'timeline.title' });
+    const rows = [...timeline.children].map((li) => li.getAttribute('data-update-kind'));
+    // 计划 → 第 1 轮 → 第 2 轮 → 留言；交审计、评估没过、换路并进那一轮，不单列
+    expect(rows).toEqual(['system', 'iteration', 'iteration', 'comment']);
+    expect(timeline.textContent).not.toMatch(/event\.(submitted|evaluation_failed|ladder)/);
+    const [planRow, round1, round2] = [...timeline.children] as HTMLElement[];
+    expect(round1.textContent).toContain('iteration.seq:1 · iteration.role.work · evaluation.verdict.not_met 1 / 2 · iteration.noProgress · 64.9k tokens');
+    expect(round1.textContent).not.toContain('build still fails'); // 结论和审计点开才看
+    expect(round2.textContent).toContain('iteration.seq:2 · iteration.role.restart · iteration.noProgress');
+    // 长内容一行写不下：只露第一行，点「展开」看全文
+    expect(planRow.textContent).toContain('event.plan_submitted · ## Plan');
+    expect(within(planRow).queryByText(/step two/)).toBeNull();
+    fireEvent.click(within(planRow).getByRole('button', { name: 'timeline.expand' }));
+    expect(within(planRow).getByText(/step two/)).toBeTruthy();
+    fireEvent.click(within(round1).getByRole('button', { name: 'timeline.expand' }));
+    expect(within(round1).getByText(/all done/)).toBeTruthy();
+  });
+
+  it('hides the work record when there is nothing in it', async () => {
     respond({
       '/team/v1/goals/g1': detail({
-        ledger: { milestones: [], attempts: [], facts: [], decisions: [] },
+        ledger: { milestones: [], attempts: [], facts: [] },
         iterations: [],
       }),
     });
     renderAt('/team/s1/goals/g1');
     await screen.findByRole('region', { name: 'section.title' });
     expect(screen.queryByRole('region', { name: 'work.title' })).toBeNull();
-    expect(screen.queryByRole('region', { name: 'ledger.decisions' })).toBeNull();
   });
 });

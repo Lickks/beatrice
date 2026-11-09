@@ -39,7 +39,8 @@
     "achieve": "달성으로 표시",
     "cancelGoal": "목표 취소",
     "cancelTitle": "\"{{name}}\"을(를) 취소할까요?",
-    "cancelHint": "담당자가 더 이상 추진하지 않습니다. 기존 작업은 그대로 남습니다."
+    "cancelHint": "담당자가 더 이상 추진하지 않습니다. 기존 작업은 그대로 남습니다.",
+    "edit": "편집"
   },
   "picker": {
     "none": "목표 없음"
@@ -74,10 +75,12 @@
   "timeline": {
     "title": "진행 상황",
     "comment": "댓글",
-    "commentPlaceholder": "방향 조정, 결정 대기 사항에 답변…",
+    "commentPlaceholder": "디지털 직원에게 방향 조정이나 보충 설명…",
     "send": "댓글",
     "system": "시스템",
-    "commented": "댓글"
+    "commented": "댓글",
+    "expand": "펼치기",
+    "collapse": "접기"
   },
   "event": {
     "achieved": "달성",
@@ -103,7 +106,8 @@
     "goal_changed": "목표 수정됨",
     "submitted": "담당자가 끝났다고 보고 점검 결과를 제출했습니다",
     "evaluation_failed": "평가 미통과",
-    "merge_review_failed": "병합 심사 미통과"
+    "merge_review_failed": "병합 심사 미통과",
+    "plan_submitted": "담당자가 계획을 제출했습니다"
   },
   "project": {
     "title": "목표"
@@ -126,8 +130,8 @@
     "deadlineDetail": "마감일 {{date}}이(가) 지났습니다.",
     "resume": "계속",
     "resumeNote": "AI 직원에게 전할 말 (선택)",
-    "reply": "답장",
-    "replyPlaceholder": "질문에 답하면 목표가 자동으로 계속됩니다",
+    "reply": "답장하고 계속",
+    "replyPlaceholder": "답장을 입력하세요",
     "summary": "현재 상황",
     "tried": "시도한 것",
     "options": "진행 방법",
@@ -167,14 +171,9 @@
     "evaluating": "{{n}}회차: 독립 평가가 확인 중"
   },
   "ledger": {
-    "title": "작업 장부",
     "milestones": "마일스톤",
     "attempts": "시도",
     "facts": "알려진 사실",
-    "decisions": "미결 결정",
-    "default": "기본: {{value}}",
-    "answer": "답변",
-    "answered": "답변됨: {{value}}",
     "detail": "상세"
   },
   "milestone": {
@@ -190,7 +189,6 @@
     "regressed": "후퇴"
   },
   "iteration": {
-    "title": "반복",
     "seq": "{{n}}회차",
     "progress": "진전 있음",
     "noProgress": "진전 없음",
@@ -200,8 +198,6 @@
       "restart": "다시 시작",
       "escalate": "판단 요청"
     },
-    "more": "모두 보기",
-    "less": "접기",
     "submitted": "점검 제출함"
   },
   "usage": {
@@ -253,7 +249,6 @@
     "stop_ifHint": "여기에 걸리면 더 진행하지 않고 멈춰서 당신에게 묻습니다. 한 줄에 하나.",
     "stop_ifPlaceholder": "예: 끝내려면 데이터베이스 구조를 바꿔야 함",
     "none": "없음",
-    "edit": "수정",
     "editTitle": "목표 수정",
     "save": "저장",
     "lines": "{{n}}줄",
@@ -283,11 +278,7 @@
     "evidence": "근거",
     "notEvaluated": "미평가"
   },
-  "need": {
-    "decisions": "미결 결정 {{n}}건 · 답할 때까지 AI 직원은 기본값대로 진행합니다"
-  },
   "work": {
-    "title": "작업 기록",
-    "rounds": "총 {{n}}회차"
+    "title": "작업 기록"
   }
 }

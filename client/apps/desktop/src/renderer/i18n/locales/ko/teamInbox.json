@@ -81,7 +81,6 @@
     "unblock_request": "확인 대기 중",
     "quota_warning": "5시간 할당량 거의 소진",
     "quota_exhausted": "5시간 할당량 소진",
-    "goal_decision": "목표에 미결 사항이 있습니다(기본안으로 진행 중)",
     "handoff_stalled": "인계 후에도 진행되지 않음",
     "goal_paused": "목표 일시 중지",
     "goal_achieved": "목표 달성",
@@ -198,9 +197,5 @@
     "generic": "실행 실패, 작업 활동에서 자세히 보기",
     "window": "Beatrice 5시간 할당량 소진, {{time}}에 초기화",
     "window_soon": "Beatrice 5시간 할당량 소진, 곧 초기화"
-  },
-  "actions": {
-    "reply": "답장",
-    "replyPlaceholder": "질문에 답하면 목표가 자동으로 계속됩니다"
   }
 }

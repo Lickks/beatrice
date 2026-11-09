@@ -124,7 +124,7 @@ def test_goal_starts_running_with_its_five_sections() -> None:
         assert key in g, key
     assert not {"checks", "verifier", "verified_at", "verifier_confirmed_at", "parent_id", "protected_paths",
                 "merge_policy", "auto_achieve"} & set(g)
-    assert g["ledger"] == {"milestones": [], "attempts": [], "facts": [], "decisions": []}
+    assert g["ledger"] == {"milestones": [], "attempts": [], "facts": []}
     assert g["wait"]["kind"] == "starting" and g["pending_reasons"] == ["created"]
     assert g["usage"]["budget"] == {"goal_id": g["id"], "limit": 100000, "used": 0}
     outsider = e.h.add_user("mallory")
@@ -331,36 +331,31 @@ def test_changed_files_do_not_pause_the_goal() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_ledger_update_and_decisions() -> None:
+def test_ledger_update() -> None:
     e = Env()
     g = e.goal()
     token, _ = e.token(goal_id=g["id"], kind="goal")
     out = e.tool(token, "goal_ledger_update", {
         "milestones": [{"title": "A"}, {"title": "B", "status": "doing"}],
         "attempts": [{"title": "cache the login", "result": "failed", "detail": "stale tokens"}],
-        "facts": ["CI runs on node 3"],
-        "decisions": [{"title": "drop IE11?", "options": ["drop", "keep"], "default": "drop"}]})
+        "facts": ["CI runs on node 3"]})
     by_kind = {e_["kind"]: e_ for e_ in out["entries"]}
-    assert set(by_kind) == {"milestone", "attempt", "fact", "decision"}
+    assert set(by_kind) == {"milestone", "attempt", "fact"}
+    assert not {"options", "default", "answer", "answered_by"} & set(by_kind["fact"])
     a = next(x for x in out["entries"] if x["title"] == "A")
     e.tool(token, "goal_ledger_update", {"milestones": [{"id": a["id"], "status": "done"},
                                                          {"title": "A.1", "parent_id": a["id"]}],
                                          "remove_fact_ids": [by_kind["fact"]["id"]]})
     ledger = e.detail(g["id"])["ledger"]
+    assert set(ledger) == {"milestones", "attempts", "facts"}  # 没有待定决策（ADR-0041）
     assert [(m["title"], m["status"], m["parent_id"]) for m in ledger["milestones"]] == [
         ("A", "done", None), ("B", "doing", None), ("A.1", "todo", a["id"])]
     assert ledger["facts"] == [] and ledger["attempts"][0]["status"] == "failed"
-    assert ("goal_decision", "info") in e.inbox(e.alice)  # 不阻塞：只是通知
-    for bad in ({"attempts": [{"title": "x", "result": "meh"}]}, {"decisions": [{"title": "x"}]},
+    assert not [t for t, _ in e.inbox(e.alice) if t == "goal_decision"]
+    for bad in ({"attempts": [{"title": "x", "result": "meh"}]}, {"decisions": [{"title": "x", "default": "y"}]},
                 {"milestones": [{"id": "tgl_missing", "status": "done"}]}, {"milestones": [{"status": "todo"}]}):
         assert e.call(token, "goal_ledger_update", bad).status_code in (400, 404), bad
-    decision = ledger["decisions"][0]
-    e.set_goal(g["id"], pending_reasons_json=[], ladder_level=1)
-    answered = e.post(f"/goal-ledger/{decision['id']}/answer", {"answer": "keep"}, e.bob)
-    assert (answered["status"], answered["answer"], answered["answered_by_name"]) == ("resolved", "keep", "Bob")
-    row = e.get(g["id"])
-    assert row.pending_reasons_json == ["decision_answered"] and row.ladder_level == 0
-    assert e.req("POST", f"/goal-ledger/{a['id']}/answer", {"answer": "x"}).status_code == 400
+    assert e.req("POST", f"/goal-ledger/{a['id']}/answer", {"answer": "x"}).status_code in (404, 405)
 
 
 def test_question_and_escalate_pause_until_a_human_answers() -> None:
@@ -375,23 +370,12 @@ def test_question_and_escalate_pause_until_a_human_answers() -> None:
                                           "options": ["drop the test", "fix CI first"], "recommendation": "fix CI"})
     d = e.detail(g["id"])
     assert d["pause_reason"] == "escalated" and d["pause_detail"]["options"] == ["drop the test", "fix CI first"]
-    assert d["ledger"]["decisions"][0]["default"] == "fix CI"
+    assert d["pause_detail"]["recommendation"] == "fix CI" and "decision_id" not in d["pause_detail"]
     assert [u["event"] for u in d["updates"]][-1] == "escalated"
-    decision = d["ledger"]["decisions"][0]
-    assert (d["pause_detail"]["decision_id"], decision["status"]) == (decision["id"], "open")
+    assert d["ledger"] == {"milestones": [], "attempts": [], "facts": []}  # 决策包只在暂停详情里，不进账本
     e.post(f"/goals/{g['id']}/comments", {"content": "fix CI first"})
     d = e.detail(g["id"])
-    assert d["paused"] is False
-    # 回复就是对决策包的回答：账本里那条决策结掉，不再挂着「待定」
-    assert (d["ledger"]["decisions"][0]["status"], d["ledger"]["decisions"][0]["answer"]) == ("resolved", "fix CI first")
-    # 带话点「继续」同样算回答；不带话只继续，决策留着（员工按默认做）
-    e.tool(token, "goal_escalate", {"summary": "again", "tried": "x", "options": ["a", "b"], "recommendation": "a"})
-    e.post(f"/goals/{g['id']}/resume", {})
-    assert e.detail(g["id"])["ledger"]["decisions"][0]["status"] == "open"
-    e.tool(token, "goal_escalate", {"summary": "third", "tried": "x", "options": ["a", "b"], "recommendation": "a"})
-    e.post(f"/goals/{g['id']}/resume", {"content": "go with b"})
-    third = e.detail(g["id"])["ledger"]["decisions"][0]
-    assert (third["title"], third["status"], third["answer"]) == ("third", "resolved", "go with b")
+    assert d["paused"] is False and d["updates"][-1]["content"] == "fix CI first"
 
 
 

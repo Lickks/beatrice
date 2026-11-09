@@ -81,7 +81,6 @@
     "unblock_request": "あなたの対応待ち",
     "quota_warning": "5 時間クォータが残りわずかです",
     "quota_exhausted": "5 時間クォータを使い切りました",
-    "goal_decision": "目標に未決事項があります（既定案で進行中）",
     "handoff_stalled": "引き継ぎ後も進んでいません",
     "goal_paused": "目標が一時停止",
     "goal_achieved": "目標を達成しました",
@@ -198,9 +197,5 @@
     "generic": "実行に失敗しました。詳細はタスクのアクティビティへ",
     "window": "Beatrice の 5 時間クォータを使い切りました、{{time}} にリセット",
     "window_soon": "Beatrice の 5 時間クォータを使い切りました、まもなくリセット"
-  },
-  "actions": {
-    "reply": "返信",
-    "replyPlaceholder": "質問に答えると目標は自動で再開します"
   }
 }

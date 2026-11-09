@@ -409,15 +409,15 @@ def test_no_progress_climbs_the_ladder_then_hands_to_a_human(cp: Cp, me: Node, e
         assert "restart" in roles and roles.index("restart") > 0 and roles[-1] == "escalate", roles
         assert any(a["title"] == "acc-still" for a in paused["ledger"]["attempts"])
         assert inbox_items(me, sid, "goal_paused", gid)
-        # 决策包同时记进账本，暂停现场记着是哪一条
-        packet = [d for d in paused["ledger"]["decisions"] if d["id"] == paused["pause_detail"].get("decision_id")]
-        assert packet and packet[0]["status"] == "open", f"{paused['pause_detail']!r:.300} {paused['ledger']['decisions']!r:.300}"
-        # 人回一句话：暂停解除、阶梯回到 0 级，账本里那条决策用这句话结掉
+        # 决策包（选项、建议）只在暂停详情里；账本里没有待定决策这一组（ADR-0041）
+        assert paused["pause_detail"].get("options") and paused["pause_detail"].get("recommendation"), \
+            f"{paused['pause_detail']!r:.300}"
+        assert set(paused["ledger"]) == {"milestones", "attempts", "facts"}, list(paused["ledger"])
+        # 人回一句话：暂停解除、阶梯回到 0 级，时间线最后是这句话
         must(team("POST", f"/goals/{gid}/comments", me, {"content": "acc: go with acc-a"}), "回答")
         g = goal(me, gid)
         assert (g["paused"], g["ladder_level"]) == (False, 0), f"{g['paused']} {g['ladder_level']}"
-        answered = next(d for d in g["ledger"]["decisions"] if d["id"] == packet[0]["id"])
-        assert (answered["status"], answered["answer"]) == ("resolved", "acc: go with acc-a"), answered
+        assert any(u["content"] == "acc: go with acc-a" for u in g["updates"][-2:]), g["updates"][-2:]
         quiet(me, sid)
 
 

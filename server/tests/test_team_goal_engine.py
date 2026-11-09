@@ -541,6 +541,42 @@ def test_startup_detaches_sub_goals() -> None:
     ControlStore(engine=engine)  # 可重入
 
 
+def test_startup_folds_decisions_into_facts() -> None:
+    """待定决策去掉了（ADR-0041）：存量决策转成已知事实，写明默认或人的回答；再删决策那几列。"""
+    engine = create_engine("sqlite://", future=True)
+    ControlStore(engine=engine)
+    with engine.begin() as conn:
+        for col, ddl in (("options_json", "JSON NOT NULL DEFAULT '[]'"), ("default_choice", "TEXT NOT NULL DEFAULT ''"),
+                         ("answer", "TEXT NOT NULL DEFAULT ''"), ("answered_by", "VARCHAR(64)"),
+                         ("answered_at", "VARCHAR(40)")):
+            conn.execute(text(f"ALTER TABLE team_goal_ledger ADD COLUMN {col} {ddl}"))
+        insert_goal(conn, "g", done_when="x")
+        for eid, kind, title, status, default, answer in (
+                ("d1", "decision", "drop IE11?", "open", "drop", ""),
+                ("d2", "decision", "cache layer", "resolved", "redis", "use memcached"),
+                ("f1", "fact", "CI on node 3", "", "", "")):
+            conn.execute(text(
+                "INSERT INTO team_goal_ledger (id, goal_id, space_id, kind, title, detail, status, position, "
+                "options_json, default_choice, answer, author_type, author_id, created_at, updated_at) VALUES "
+                "(:id, 'g', 's', :k, :t, '', :st, 0, '[]', :d, :a, 'employee', 'e', 't', 't')"),
+                {"id": eid, "k": kind, "t": title, "st": status, "d": default, "a": answer})
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO team_inbox (id, space_id, recipient_id, type, severity, title, body, "
+                          "details_json, read, archived, created_at) VALUES "
+                          "('in1', 's', 'u', 'goal_decision', 'info', 'x', '', '{}', 0, 0, 't')"))
+    ControlStore(engine=engine)
+    cols = {c["name"] for c in inspect(engine).get_columns("team_goal_ledger")}
+    assert not cols & {"options_json", "default_choice", "answer", "answered_by", "answered_at"}
+    with engine.connect() as conn:
+        rows = {r[0]: r[1:] for r in conn.execute(text("SELECT id, kind, status, title FROM team_goal_ledger"))}
+    assert rows == {"d1": ("fact", "", "（原待定决策）drop IE11? → 按默认：drop"),
+                    "d2": ("fact", "", "（原待定决策）cache layer → 已回答：use memcached"),
+                    "f1": ("fact", "", "CI on node 3")}
+    with engine.connect() as conn:
+        assert conn.scalar(text("SELECT COUNT(*) FROM team_inbox WHERE type = 'goal_decision'")) == 0
+    ControlStore(engine=engine)  # 可重入
+
+
 def test_startup_folds_checks_into_done_conditions() -> None:
     """判据（ADR-0036 之前）：每条检查成为达成条件里的一行，检查读的文件并进约束；起草中的开始跑、待验收的算已达成；
     等人批的合并请求改由评估审；模板快照里的目标一并摊开。"""

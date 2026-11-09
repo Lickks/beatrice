@@ -493,8 +493,7 @@ def test_employee_cannot_create_or_close_goals(cp: Cp, me: Node, engine: str) ->
             status, body = loopback(node_id, "tools/list", {"token": token, "list": True, "category": "goal"})
             assert status == 200, f"{status} {body!r:.300}"
             names = {t["name"] for t in body["result"]["tools"]}
-            assert not names & {"goal_create", "goal_achieve", "goal_cancel", "goal_decision_answer",
-                                "goal_evaluation_report"}, names
+            assert not names & {"goal_create", "goal_achieve", "goal_cancel", "goal_evaluation_report"}, names
             for name, args in (("goal_create", {"title": acc_name("goal"), "owner": emp["id"], "token_budget": 10,
                                                 "done_when": "acc"}),
                                ("goal_achieve", {"goal_id": goal["id"]})):

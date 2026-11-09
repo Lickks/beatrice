@@ -39,7 +39,8 @@
     "achieve": "Mark achieved",
     "cancelGoal": "Cancel goal",
     "cancelTitle": "Cancel \"{{name}}\"?",
-    "cancelHint": "The owner stops working on it. Its issues stay as they are."
+    "cancelHint": "The owner stops working on it. Its issues stay as they are.",
+    "edit": "Edit"
   },
   "picker": {
     "none": "No goal"
@@ -77,10 +78,12 @@
   "timeline": {
     "title": "Progress",
     "comment": "Comment",
-    "commentPlaceholder": "Adjust the direction, answer a pending decision…",
+    "commentPlaceholder": "Steer the digital employee or add context…",
     "send": "Comment",
     "system": "System",
-    "commented": "commented"
+    "commented": "commented",
+    "expand": "Show",
+    "collapse": "Hide"
   },
   "event": {
     "achieved": "Achieved",
@@ -106,7 +109,8 @@
     "goal_changed": "Goal changed",
     "submitted": "The owner thinks it's done and submitted an audit",
     "evaluation_failed": "Evaluation not passed",
-    "merge_review_failed": "Merge review not passed"
+    "merge_review_failed": "Merge review not passed",
+    "plan_submitted": "The owner submitted a plan"
   },
   "project": {
     "title": "Goals"
@@ -129,8 +133,8 @@
     "deadlineDetail": "The due date {{date}} has passed.",
     "resume": "Continue",
     "resumeNote": "Anything to tell the employee (optional)",
-    "reply": "Reply",
-    "replyPlaceholder": "Answer the question; the goal continues automatically",
+    "reply": "Reply and continue",
+    "replyPlaceholder": "Write your reply",
     "summary": "Where it stands",
     "tried": "What was tried",
     "options": "Ways forward",
@@ -170,14 +174,9 @@
     "evaluating": "Iteration {{n}}: the independent evaluation is checking"
   },
   "ledger": {
-    "title": "Work ledger",
     "milestones": "Milestones",
     "attempts": "Attempts",
     "facts": "Known facts",
-    "decisions": "Open decisions",
-    "default": "Default: {{value}}",
-    "answer": "Answer",
-    "answered": "Answered: {{value}}",
     "detail": "Details"
   },
   "milestone": {
@@ -193,7 +192,6 @@
     "regressed": "Regressed"
   },
   "iteration": {
-    "title": "Iterations",
     "seq": "Iteration {{n}}",
     "progress": "Progress",
     "noProgress": "No progress",
@@ -203,8 +201,6 @@
       "restart": "Started over",
       "escalate": "Escalated"
     },
-    "more": "Show all",
-    "less": "Show less",
     "submitted": "Audit submitted"
   },
   "usage": {
@@ -256,7 +252,6 @@
     "stop_ifHint": "When to stop and come to you instead of going on, one per line.",
     "stop_ifPlaceholder": "e.g. finishing it needs a database schema change",
     "none": "Not set",
-    "edit": "Edit",
     "editTitle": "Edit goal",
     "save": "Save",
     "lines": "{{n}} lines",
@@ -286,11 +281,7 @@
     "evidence": "Evidence",
     "notEvaluated": "Not evaluated"
   },
-  "need": {
-    "decisions": "{{n}} open decisions · the AI employee goes with the defaults until you answer"
-  },
   "work": {
-    "title": "Work record",
-    "rounds": "{{n}} iterations"
+    "title": "Work record"
   }
 }

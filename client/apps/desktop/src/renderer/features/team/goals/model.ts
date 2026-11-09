@@ -50,8 +50,6 @@ export interface PauseDetail {
   options?: string[];
   recommendation?: string;
   partial?: string;
-  /** escalated：决策包记进账本的那条待定决策；人回复时服务端用回复把它结掉 */
-  decision_id?: string;
 }
 
 
@@ -175,7 +173,7 @@ export interface GoalUpdate {
   created_at: string;
 }
 
-export type LedgerEntryKind = 'milestone' | 'attempt' | 'fact' | 'decision';
+export type LedgerEntryKind = 'milestone' | 'attempt' | 'fact';
 
 export interface LedgerEntry {
   id: string;
@@ -186,12 +184,6 @@ export interface LedgerEntry {
   status: string;
   parent_id: string | null;
   position: number;
-  options: string[];
-  default: string;
-  answer: string;
-  answered_by: string | null;
-  answered_by_name: string;
-  answered_at: string | null;
   iteration_id: string | null;
   author_type: ActorType;
   author_id: string;
@@ -204,7 +196,6 @@ export interface GoalLedger {
   milestones: LedgerEntry[];
   attempts: LedgerEntry[];
   facts: LedgerEntry[];
-  decisions: LedgerEntry[];
 }
 
 export type IterationRole = 'work' | 'restart' | 'escalate';
@@ -307,13 +298,11 @@ export interface GoalActions {
   /** 改五段、额度、截止日期、负责人 */
   manage: boolean;
   resume: boolean;
-  /** 回答账本里的待定决策 */
-  answer: boolean;
 }
 
 /**
- * 详情页头的操作按钮（和服务端权限同口径）：手动达成 / 重开 / 取消 / 继续 / 改目标给提出人和团队空间 owner / admin；
- * 回答决策给任何团队空间成员。达成之后只能重开，取消之后什么都没有。
+ * 详情页头的操作按钮（和服务端权限同口径）：手动达成 / 重开 / 取消 / 继续 / 改目标给提出人和团队空间 owner / admin。
+ * 达成之后只能重开，取消之后什么都没有。
  */
 export function goalActions(
   goal: Pick<TeamGoal, 'status' | 'proposer_id' | 'paused'>,
@@ -329,8 +318,22 @@ export function goalActions(
     cancel: manager && running,
     manage: manager && running,
     resume: manager && running && goal.paused,
-    answer: !!meId && running,
   };
+}
+
+/** 「进展」里一行：一条时间线记录，或一轮（每轮压成一行） */
+export type TimelineEntry = { at: string; update: GoalUpdate } | { at: string; iteration: GoalIteration };
+
+/** 这几种系统记录都属于某一轮（交审计、评估没过、换路开新一轮），已经并进那一轮的一行里，不再单列 */
+const ROUND_EVENTS = new Set(['submitted', 'evaluation_failed', 'ladder']);
+
+/** 时间线和每一轮按时间合成一条「进展」，旧的在上 */
+export function timelineEntries(updates: GoalUpdate[], iterations: GoalIteration[]): TimelineEntry[] {
+  const entries: TimelineEntry[] = [
+    ...updates.filter((u) => !(u.kind === 'system' && ROUND_EVENTS.has(u.event))).map((u) => ({ at: u.created_at, update: u })),
+    ...iterations.map((it) => ({ at: it.started_at, iteration: it })),
+  ];
+  return entries.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
 }
 
 /** 新建 / 修改目标时的五段：最终目标（标题）和达成条件必填。 */

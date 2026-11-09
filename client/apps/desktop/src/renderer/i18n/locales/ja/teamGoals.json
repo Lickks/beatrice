@@ -39,7 +39,8 @@
     "achieve": "達成にする",
     "cancelGoal": "目標をキャンセル",
     "cancelTitle": "「{{name}}」をキャンセルしますか？",
-    "cancelHint": "担当者は推進をやめます。既存のタスクはそのまま残ります。"
+    "cancelHint": "担当者は推進をやめます。既存のタスクはそのまま残ります。",
+    "edit": "編集"
   },
   "picker": {
     "none": "目標なし"
@@ -74,10 +75,12 @@
   "timeline": {
     "title": "進捗",
     "comment": "コメント",
-    "commentPlaceholder": "方向の調整や判断待ちへの回答…",
+    "commentPlaceholder": "デジタル社員に方向修正や補足を伝える…",
     "send": "コメント",
     "system": "システム",
-    "commented": "コメント"
+    "commented": "コメント",
+    "expand": "表示",
+    "collapse": "閉じる"
   },
   "event": {
     "achieved": "達成",
@@ -103,7 +106,8 @@
     "goal_changed": "目標を更新",
     "submitted": "担当者が完了と判断し、監査を提出しました",
     "evaluation_failed": "評価が不合格",
-    "merge_review_failed": "マージ審査が不合格"
+    "merge_review_failed": "マージ審査が不合格",
+    "plan_submitted": "担当者が計画を提出しました"
   },
   "project": {
     "title": "目標"
@@ -126,8 +130,8 @@
     "deadlineDetail": "期限 {{date}} を過ぎました。",
     "resume": "続行",
     "resumeNote": "AI 社員への一言（任意）",
-    "reply": "返信",
-    "replyPlaceholder": "質問に答えると目標は自動で再開します",
+    "reply": "返信して続行",
+    "replyPlaceholder": "返信を書く",
     "summary": "現状",
     "tried": "試したこと",
     "options": "進め方の候補",
@@ -167,14 +171,9 @@
     "evaluating": "第 {{n}} ラウンド：独立した評価が確認中"
   },
   "ledger": {
-    "title": "作業台帳",
     "milestones": "マイルストーン",
     "attempts": "試行",
     "facts": "既知の事実",
-    "decisions": "未決の判断",
-    "default": "既定：{{value}}",
-    "answer": "回答",
-    "answered": "回答済み：{{value}}",
     "detail": "詳細"
   },
   "milestone": {
@@ -190,7 +189,6 @@
     "regressed": "後退"
   },
   "iteration": {
-    "title": "反復",
     "seq": "第 {{n}} ラウンド",
     "progress": "進展あり",
     "noProgress": "進展なし",
@@ -200,8 +198,6 @@
       "restart": "やり直し",
       "escalate": "判断を依頼"
     },
-    "more": "すべて表示",
-    "less": "折りたたむ",
     "submitted": "監査を提出済み"
   },
   "usage": {
@@ -253,7 +249,6 @@
     "stop_ifHint": "これに当たったら先に進まず止まってあなたに相談する。1 行に 1 つ。",
     "stop_ifPlaceholder": "例：完了にデータベース構造の変更が必要になる",
     "none": "未設定",
-    "edit": "編集",
     "editTitle": "目標を編集",
     "save": "保存",
     "lines": "{{n}} 行",
@@ -283,11 +278,7 @@
     "evidence": "根拠",
     "notEvaluated": "未評価"
   },
-  "need": {
-    "decisions": "未決の判断 {{n}} 件 · 回答するまで AI 社員は既定で進めます"
-  },
   "work": {
-    "title": "作業記録",
-    "rounds": "全 {{n}} ラウンド"
+    "title": "作業記録"
   }
 }

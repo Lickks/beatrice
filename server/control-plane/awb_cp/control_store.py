@@ -61,6 +61,8 @@ _RETIRED_TEAM_COLUMNS = (
         "verifier_confirmed_at", "verifier_confirmed_by", "verified_at", "checks_requested_at", "checks_purpose")),
     ("team_goal_iterations", "regressed_json", None),
     ("team_merge_requests", "decided_by", None),
+    # 去掉待定决策（ADR-0041，_fold_goal_decisions）：存量决策转成已知事实
+    *(("team_goal_ledger", c, None) for c in ("options_json", "default_choice", "answer", "answered_by", "answered_at")),
     *(("team_goal_updates", c, None) for c in (
         "achievements", "next_steps", "risks", "decisions_json", "kr_changes_json", "abandoned")),
 )
@@ -513,6 +515,8 @@ class ControlStore:
                 self._settle_goal_states(session, retired_cols.get("team_goals", set()))
             if "team_templates" in tables:
                 self._fold_template_goals(session)
+            if "default_choice" in retired_cols.get("team_goal_ledger", set()):
+                self._fold_goal_decisions(session)
             for table_name, column_name, revision_field in _RETIRED_TEAM_COLUMNS:
                 if column_name in retired_cols.get(table_name, set()):
                     session.execute(text(f"ALTER TABLE {table_name} DROP COLUMN {column_name}"))
@@ -544,8 +548,8 @@ class ControlStore:
             if (plan or "").strip():
                 session.execute(text(
                     "INSERT INTO team_goal_ledger (id, goal_id, space_id, kind, title, detail, status, position, "
-                    "options_json, default_choice, answer, author_type, author_id, created_at, updated_at) VALUES "
-                    "(:id, :g, :s, 'milestone', 'Plan', :d, 'doing', 0, '[]', '', '', 'system', '', :t, :t)"),
+                    "author_type, author_id, created_at, updated_at) VALUES "
+                    "(:id, :g, :s, 'milestone', 'Plan', :d, 'doing', 0, 'system', '', :t, :t)"),
                     {"id": new_id("tgl"), "g": gid, "s": space_id, "d": plan, "t": now})
         if "team_goal_key_results" in tables:
             lines: dict[str, list[str]] = {}
@@ -561,8 +565,8 @@ class ControlStore:
                                                                ("Dropped", abandoned)) if (v or "").strip())
             session.execute(text(
                 "INSERT INTO team_goal_ledger (id, goal_id, space_id, kind, title, detail, status, position, "
-                "options_json, default_choice, answer, author_type, author_id, created_at, updated_at) VALUES "
-                "(:id, :g, :s, 'attempt', :title, :d, 'partial', 0, '[]', '', '', 'system', '', :t, :t)"),
+                "author_type, author_id, created_at, updated_at) VALUES "
+                "(:id, :g, :s, 'attempt', :title, :d, 'partial', 0, 'system', '', :t, :t)"),
                 {"id": new_id("tgl"), "g": gid, "s": space_id, "title": (content or achievements or "Report")[:512],
                  "d": detail, "t": created or now})
         session.execute(text("DELETE FROM team_goal_updates WHERE kind = 'report'"))
@@ -641,6 +645,17 @@ class ControlStore:
         # 等人确认判据 / 验收 / 批合并的通知没有对应的动作了
         session.execute(text("DELETE FROM team_inbox WHERE type IN ('goal_verifier_proposed', 'goal_verified', "
                              "'merge_approval')"))
+
+    def _fold_goal_decisions(self, session: Any) -> None:
+        """待定决策去掉了（ADR-0041）：存量决策转成已知事实，写明当时的默认或人的回答，员工下一轮照样读得到。
+        删决策那几列之前跑；看 ``default_choice`` 还在不在，只跑一次。"""
+        for eid, title, default, answer in session.execute(text(
+                "SELECT id, title, default_choice, answer FROM team_goal_ledger WHERE kind = 'decision'")).all():
+            tail = f"已回答：{answer.strip()}" if (answer or "").strip() else f"按默认：{(default or '').strip()}"
+            session.execute(text("UPDATE team_goal_ledger SET kind = 'fact', status = '', title = :t WHERE id = :id"),
+                            {"t": f"（原待定决策）{title} → {tail}"[:512], "id": eid})
+        # 「有待定决策」的通知只是告知，决策没了就一并清掉
+        session.execute(text("DELETE FROM team_inbox WHERE type = 'goal_decision'"))
 
     def _fold_template_goals(self, session: Any) -> None:
         """模板快照里的目标按目标表的口径摊开：委托单的额度提到目标上、范围和约束成为目标的两段；判据并进达成条件，

@@ -1674,7 +1674,7 @@ class TeamGoalIteration(ControlBase):
 
 
 class TeamGoalLedgerEntry(ControlBase):
-    """工作账本：跨轮记忆。milestone（计划树）/ attempt（试过什么）/ fact（事实与坑）/ decision（不阻塞的待定事项）。"""
+    """工作账本：跨轮记忆。milestone（计划树）/ attempt（试过什么）/ fact（事实与坑，也记员工自己拿的主意和理由）。"""
 
     __tablename__ = "team_goal_ledger"
     __table_args__ = (Index("idx_team_goal_ledger_goal", "goal_id", "kind", "created_at"), {**_TABLE_ARGS})
@@ -1685,17 +1685,11 @@ class TeamGoalLedgerEntry(ControlBase):
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
     title: Mapped[str] = mapped_column(String(512), nullable=False, default="")
     detail: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    #: milestone：todo / doing / done / dropped；attempt：worked / failed / partial / regressed；decision：open / resolved
+    #: milestone：todo / doing / done / dropped；attempt：worked / failed / partial / regressed
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="")
     #: milestone 的上级里程碑
     parent_id: Mapped[str | None] = _id(nullable=True)
     position: Mapped[float] = mapped_column(Double, nullable=False, server_default=text("0"))
-    #: decision：选项 [str]、默认（员工按它接着干）、人的回答
-    options_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
-    default_choice: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    answer: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    answered_by: Mapped[str | None] = _id(nullable=True)
-    answered_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     iteration_id: Mapped[str | None] = _id(nullable=True)
     author_type: Mapped[str] = mapped_column(String(16), nullable=False)
     author_id: Mapped[str] = mapped_column(ID, nullable=False, default="")
