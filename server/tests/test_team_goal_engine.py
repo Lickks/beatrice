@@ -632,3 +632,26 @@ def test_deleting_the_space_removes_goal_tables() -> None:
     with e.h.ctx.session() as s:
         for model in (tm.TeamGoal, tm.TeamGoalIteration, tm.TeamGoalLedgerEntry, tm.TeamGoalUpdate):
             assert s.query(model).filter_by(space_id=e.space).count() == 0, model
+
+
+def test_only_shared_state_counts_and_evaluation_sees_what_was_pushed() -> None:
+    from awb_cp.team.goal_engine import GOAL_WORKFLOW, EVALUATION_WORKFLOW, _work_lines
+
+    assert "Only shared places count" in GOAL_WORKFLOW and "never at anyone's working directory" in GOAL_WORKFLOW
+    assert "default branch of each Git project" in EVALUATION_WORKFLOW and "not delivered" in EVALUATION_WORKFLOW
+    e = Env()
+    gid = e.goal(done_when="temp.py converts")["id"]
+    with e.h.ctx.session() as s:
+        for n, push in ((1, {"ok": True, "sha": "abcdef1234567"}), (2, {"ok": False, "error": "denied"}), (3, None)):
+            s.add(tm.TeamIssue(id=f"tis_{n}", space_id=e.space, number=n, title=f"T{n}", status="in_review",
+                               creator_type="employee", creator_id=e.emp, properties_json={}, goal_id=gid,
+                               last_activity_at=iso(), created_at=iso(), updated_at=iso()))
+            s.add(tm.TeamRun(id=f"trun_{n}", space_id=e.space, employee_id=e.emp2, kind="issue", issue_id=f"tis_{n}",
+                             status="completed", trigger_source="assign", coalesced_comment_ids_json=[],
+                             delivered_comment_ids_json=[], context_json={}, issue_snapshot_json={}, engine="claude",
+                             created_at=iso(), completed_at=iso(), branch_name=f"agent/e2/s-{n}", push_json=push))
+    with e.h.ctx.session() as s:
+        lines = _work_lines(s, s.get(tm.TeamGoal, gid))
+    assert "`agent/e2/s-1` (pushed `abcdef1234`)" in lines
+    assert "`agent/e2/s-2` (NOT pushed: denied)" in lines
+    assert "`agent/e2/s-3` (nothing pushed)" in lines

@@ -643,6 +643,10 @@ GOAL_WORKFLOW = (
     "- **The work happens in issues.** You run in an empty scratch directory: do not change project code here. Create "
     "issues for the work (assign them to yourself or to others; pick the project for each; a goal can span projects). "
     "Every issue under the goal carries the five sections.\n"
+    "- **Only shared places count.** The evaluation looks at the default branch of each Git project, the SSH "
+    "directories and the replies / attachments on issues — never at anyone's working directory, this scratch "
+    "directory included. An issue's branch is pushed when its run ends; it reaches the default branch only through "
+    "a merge request.\n"
     "- **You accept the issues under this goal.** When one is `in_review`, check the delivery against the goal: if it "
     "is good, set it to `done`; if not, comment what is missing and set it back to `in_progress`. Issues a human "
     "created stay for the human.\n"
@@ -673,9 +677,11 @@ EVALUATION_WORKFLOW = (
     "the goal below is achieved.\n\n"
     "- Do not change anything: no edits to project files, no commits, no pushes, no issue changes, no comments. Read "
     "and run read-only commands only. Work in a temporary directory.\n"
-    "- Look at the real state: clone the projects' repositories (or open the SSH directories with the `beatrice_ssh` "
-    "tools), check out the branches named below, read the code, run the commands the done conditions name, and "
-    "compare what you see with each condition.\n"
+    "- Look only at the shared state: the default branch of each Git project named below (clone it), the SSH "
+    "directories (open them with the `beatrice_ssh` tools) and the replies / attachments on the goal's issues "
+    "(`issue_get`, `attachment_download`). Work that sits only on an unmerged branch or in someone's working directory "
+    "is not delivered. Read the code, run the commands the done conditions name, and compare what you see with each "
+    "condition.\n"
     "- Go through every done condition one by one. A condition is met only when your evidence proves it; uncertain, "
     "indirect or missing evidence means not met. Do not use a narrow check to support a broad claim.\n"
     "- Check the scope and the constraints too: changes outside the scope, or anything the constraints forbid (for "
@@ -809,7 +815,10 @@ def _work_lines(session: Session, goal: tm.TeamGoal) -> str:
             projects[project.id] = project
         line = f"- {prefix}-{i.number} `{i.status}` {i.title}" + (f" (project: {project.title})" if project else "")
         if run is not None and run.branch_name:
-            line += f", branch `{run.branch_name}`"
+            push = run.push_json or {}
+            line += f", branch `{run.branch_name}`" + (
+                f" (pushed `{str(push.get('sha') or '')[:10]}`)" if push.get("ok")
+                else f" (NOT pushed: {str(push.get('error') or '')[:200]})" if push else " (nothing pushed)")
         files = list((run.changed_files_json or []) if run is not None else [])
         if files:
             line += f"\n  changed: {', '.join(files[:40])}" + (f" … (+{len(files) - 40})" if len(files) > 40 else "")
