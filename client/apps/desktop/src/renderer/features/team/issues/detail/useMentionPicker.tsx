@@ -1,6 +1,6 @@
 /**
- * 输入框里的 `@` 弹层（评论、任务描述、新建任务的描述共用）：成员 / 数字员工 / 小队 / @all，以及项目和任务
- * （没输入时列最近看过的任务，输入了就搜）。上下选、Enter / Tab 选中、Esc 关，选中后把 `@词` 换成结构化提及。
+ * 输入框里的 `@` 弹层（评论、任务描述、新建任务的描述共用）：成员 / 数字员工 / 小队 / @all（最近 @ 过的排前面），以及项目和任务
+ * （没输入时列最近打开过的任务和项目，输入了就搜）。上下选、Enter / Tab 选中、Esc 关，选中后把 `@词` 换成结构化提及。
  *
  *   const picker = useMentionPicker({ spaceId, issueId });
  *   <CommentEditor ref={picker.editor} onTrigger={picker.onTrigger} onKeyDown={(e) => picker.onKeyDown(e)} />
@@ -16,7 +16,7 @@ import { teamApi } from '../../api';
 import { movePicker, scrollPickerRowIntoView } from '../../components/pickerKeys';
 import type { CommentEditorHandle, ComposerTrigger } from '../../comments/CommentEditor';
 import { ProjectIcon } from '../../projects/pickers';
-import { recentIssues } from '../../search/recent';
+import { recentItems } from '../../search/recent';
 import { useIssueCatalog } from '../catalog';
 import { StatusIcon } from '../icons';
 import { mentionMarkdown, mentionText } from '../mentions';
@@ -24,12 +24,15 @@ import { ActorAvatar } from '../../avatar/ActorAvatar';
 import { squadBlocked } from '../pickers';
 import type { TeamIssue } from '../types';
 import {
+  byMentionRecency,
   isClosedIssue,
   isDemoted,
   isImeComposing,
   matchesMention,
   mentionGroupOf,
   orderMentionOptions,
+  rememberMention,
+  mentionRecency,
   type MentionOption,
 } from './mentionOptions';
 
@@ -44,15 +47,10 @@ export function useMentionPicker({ spaceId, issueId, placement = 'above' }: { sp
   const [hitsFor, setHitsFor] = useState('');
   const mention = trigger?.char === '@' ? trigger : null;
 
-  // @ 弹层里的任务：没输入时列最近看过的，输入了就搜
+  // @ 弹层里的任务：输入了就搜（没输入时列最近打开过的，见下面 options）
   useEffect(() => {
-    if (!mention) {
+    if (!mention?.query) {
       setIssueHits([]);
-      setHitsFor('');
-      return;
-    }
-    if (!mention.query) {
-      setIssueHits(recentIssues(spaceId).map(({ type: _type, ...issue }) => issue) as TeamIssue[]);
       setHitsFor('');
       return;
     }
@@ -75,7 +73,7 @@ export function useMentionPicker({ spaceId, issueId, placement = 'above' }: { sp
   const options = useMemo<MentionOption[]>(() => {
     if (!mention) return [];
     const q = mention.query.toLowerCase();
-    const all: MentionOption[] = [
+    const people: MentionOption[] = [
       ...catalog.members.map((m) => ({ kind: 'member' as const, id: m.user_id, label: m.display_name || m.username })),
       ...catalog.employees
         .filter((e) => !e.archived_at)
@@ -88,27 +86,26 @@ export function useMentionPicker({ spaceId, issueId, placement = 'above' }: { sp
       })),
       { kind: 'all' as const, id: 'all', label: 'all', hint: t('mention.all') },
     ].filter((o) => matchesMention(o.label, q));
-    const issues = issueHits
-      .filter((i) => i.id !== issueId)
-      .map((i) => ({
-        kind: 'issue' as const,
-        id: i.id,
-        label: i.identifier,
-        hint: i.title,
-        status: i.status,
-        category: i.status_category,
-      }));
-    // 项目按名字匹配，输了才列（空 @ 只给人和最近看过的任务）
-    const projects = q
-      ? catalog.projects
-          .filter((p) => matchesMention(p.title, q))
-          .slice(0, 2)
-          .map((p) => ({ kind: 'project' as const, id: p.id, label: p.title, hint: t('mention.kind.project') }))
-      : [];
+    const all = byMentionRecency(people, mentionRecency(spaceId));
+    const projectOption = (p: { id: string; title: string }): MentionOption => ({ kind: 'project', id: p.id, label: p.title, hint: t('mention.kind.project') });
+    // 输了词：项目按名字匹配最多 2 个 + 搜到的任务；空 @：最近打开过的任务和项目按时间混排（项目取最新名字，删掉的不列）
+    const candidates: MentionOption[] = q
+      ? [
+          ...catalog.projects.filter((p) => matchesMention(p.title, q)).slice(0, 2).map(projectOption),
+          ...issueHits.map((i) => ({ kind: 'issue' as const, id: i.id, label: i.identifier, hint: i.title, status: i.status, category: i.status_category })),
+        ]
+      : recentItems(spaceId).flatMap((r): MentionOption[] => {
+          if (r.type === 'issue') return [{ kind: 'issue', id: r.id, label: r.identifier, hint: r.title, category: r.status_category as MentionOption['category'] }];
+          const p = r.type === 'project' && catalog.projects.find((x) => x.id === r.id);
+          return p ? [projectOption(p)] : [];
+        });
     // 人和东西都要露出来：项目 + 任务最多 4 条（已取消的排在活着的后面，不挤掉活着的名额），其余给成员 / 数字员工 / 小队
-    const things = [...projects, ...issues].sort((a, b) => Number(isDemoted(a, q)) - Number(isDemoted(b, q))).slice(0, 4);
+    const things = candidates
+      .filter((o) => !(o.kind === 'issue' && o.id === issueId))
+      .sort((a, b) => Number(isDemoted(a, q)) - Number(isDemoted(b, q)))
+      .slice(0, 4);
     return orderMentionOptions([...all.slice(0, 12 - things.length), ...things], q);
-  }, [mention, catalog, issueHits, issueId, t]);
+  }, [mention, catalog, issueHits, issueId, spaceId, t]);
   const searching = Boolean(mention?.query) && hitsFor !== mention?.query;
   // 候选变少时（搜索回来、成员变动）active 可能越界：用夹过的下标
   const activeIndex = Math.min(active, Math.max(options.length - 1, 0));
@@ -117,6 +114,7 @@ export function useMentionPicker({ spaceId, issueId, placement = 'above' }: { sp
 
   const insert = (o: MentionOption) => {
     if (!mention) return;
+    if (o.kind !== 'issue' && o.kind !== 'project') rememberMention(spaceId, o);
     editor.current?.replace(mention.from, mention.to, `${mentionMarkdown(o.kind, o.id, o.label)} `);
   };
 

@@ -395,6 +395,7 @@
     },
     "group": {
       "users": "Users",
+      "recent": "Recent",
       "issues": "Issues",
       "cancelled": "Cancelled"
     },

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// 评论框 @ 候选：拼音搜索、按「用户 / 任务 / 已取消」分段、搜索中 / 无结果提示、输入法组词时回车不选候选。
+// 评论框 @ 候选：拼音搜索、最近 @ 过的人排前面、空 @ 列最近打开的任务和项目、按「用户 / 最近 / 任务 / 已取消」分段、搜索中 / 无结果提示、输入法组词时回车不选候选。
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -26,7 +26,7 @@ vi.mock('../catalog', async (orig) => ({
     ],
     employees: [],
     squads: [],
-    projects: [],
+    projects: [{ id: 'p1', title: 'Roadmap', icon: '' }],
     loaded: true,
     me: { user_id: 'u1', role: 'admin', username: 'alice', display_name: 'Alice' },
     refresh: () => {},
@@ -89,6 +89,8 @@ describe('mentionOptions', () => {
     expect(isDemoted(c, 'acm-9')).toBe(false);
     expect(isDemoted(c, 'old thing')).toBe(false);
     expect(isDemoted(issue('ACM-8', 'done'), 'x')).toBe(false);
+    // 空 @ 列的是最近看过的，不沉底
+    expect(isDemoted(c, '')).toBe(false);
   });
 
   it('orders users, then issues, then cancelled', () => {
@@ -124,6 +126,44 @@ describe('@ candidate list', () => {
     ]);
     const box = screen.getByRole('listbox', { name: 'mention.label' });
     expect(['mention.group.users', 'mention.group.issues', 'mention.group.cancelled'].every((k) => box.textContent?.includes(k))).toBe(true);
+  });
+
+  it('lists recently opened issues and projects after the users on an empty @, skipping deleted projects', async () => {
+    localStorage.setItem(
+      'team.recent.s1',
+      JSON.stringify([
+        { type: 'project', id: 'p1', title: 'Old name', icon: '' },
+        { type: 'project', id: 'p9', title: 'Deleted', icon: '' },
+        { type: 'employee', id: 'e1', name: 'Bot', avatar: '' },
+        { type: 'issue', id: 'i5', identifier: 'ACM-5', title: 'Seen', status_category: 'closed' },
+      ]),
+    );
+    render(<CommentComposer issue={ISSUE} runs={[]} />);
+    typeInto('@');
+    await screen.findByRole('option', { name: /Roadmap/ });
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual([
+      expect.stringContaining('Alice'),
+      expect.stringContaining('张三'),
+      expect.stringContaining('all'),
+      expect.stringContaining('Roadmap'),
+      expect.stringContaining('ACM-5'),
+    ]);
+    const box = screen.getByRole('listbox', { name: 'mention.label' });
+    expect(box.textContent).toContain('mention.group.recent');
+    expect(box.textContent).not.toContain('mention.group.cancelled');
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it('puts the most recently mentioned person first and remembers each pick', async () => {
+    render(<CommentComposer issue={ISSUE} runs={[]} />);
+    const box = typeInto('@zs');
+    await screen.findByRole('option', { name: /张三/ });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(box.querySelector('[data-mention="member"]')).toBeTruthy());
+    expect(Object.keys(JSON.parse(localStorage.getItem('team.mentionRecency.s1') ?? '{}'))).toEqual(['member:u2']);
+
+    typeInto(' @');
+    await waitFor(() => expect(screen.getAllByRole('option')[0]?.textContent).toContain('张三'));
   });
 
   it('says searching while the issue search is in flight, then no results', async () => {

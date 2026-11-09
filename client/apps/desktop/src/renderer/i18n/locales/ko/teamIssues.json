@@ -390,6 +390,7 @@
     },
     "group": {
       "users": "사용자",
+      "recent": "최근",
       "issues": "이슈",
       "cancelled": "취소됨"
     },

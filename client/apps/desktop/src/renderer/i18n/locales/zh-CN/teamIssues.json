@@ -390,6 +390,7 @@
     },
     "group": {
       "users": "用户",
+      "recent": "最近",
       "issues": "任务",
       "cancelled": "已取消"
     },

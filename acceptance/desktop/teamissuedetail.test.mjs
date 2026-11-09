@@ -1,6 +1,6 @@
 // Team · 任务详情（桌面）：D-272 运行失败上浮（标题下红条只写中文原因、执行日志展开、执行记录只一个错误块、失败运行不算产物）；
 // D-273 执行记录弹窗（状态胶囊、事件数、团队工具人话、只看工具）；D-274 长标题 / 多标签 / 长评论 / 评论框吸底；D-1807 数字员工评论头部的运行日志入口；
-// D-275 @ 紧跟中文标点也弹候选、空 @ 列出最近看过的任务；D-294 标签增删记进动态；D-295 运行报错评论标成「运行报错」可重试；
+// D-275 @ 紧跟中文标点也弹候选、空 @ 列出最近看过的任务；D-2261 最近 @ 过的人排最前；D-2262 空 @ 列出最近打开的项目；D-294 标签增删记进动态；D-295 运行报错评论标成「运行报错」可重试；
 // D-1547 现建标签回车就建、连按只建一个；D-397 同样的运行报错只留一条、标 ×N，原文收在「查看日志」里；D-2050 失败卡片的全新会话重试；
 // D-2120 执行日志和运行记录默认按 token 统计。
 // 团队空间、数字员工、项目、任务、评论经控制面对外接口准备，收尾删掉。
@@ -250,6 +250,47 @@ test(acc.case('D-275', '@ 紧跟中文标点也弹候选；空 @ 列出最近看
   await pick(list.getByRole('option', { name: new RegExp(emp.name) }));
   await composer().locator('[data-mention="employee"]').getByText(`@${emp.name}`).waitFor();
   assert.ok((await composer().innerText()).startsWith('总结差异，@'), '提及没插在中文标点后面');
+});
+
+test(acc.case('D-2261', '空 @：最近 @ 过的数字员工排在第一个'), async () => {
+  const space = await createSpace();
+  const emp = await createEmployee(space);
+  const issue = await createIssue(space, {});
+  await openIssue(space, issue);
+
+  const list = page.getByRole('listbox', { name: '提及' });
+  const first = list.getByRole('option').first();
+  await composer().pressSequentially('@');
+  await first.waitFor();
+  assert.ok(!(await first.innerText()).includes(emp.name), '还没 @ 过，数字员工就排在第一个');
+  await composer().pressSequentially(emp.name.slice(0, 8));
+  await pick(list.getByRole('option', { name: new RegExp(emp.name) }));
+  await composer().locator('[data-mention="employee"]').waitFor();
+
+  await composer().pressSequentially(' @');
+  await first.waitFor();
+  assert.ok((await first.innerText()).includes(emp.name), '刚 @ 过的数字员工没排在第一个');
+});
+
+test(acc.case('D-2262', '空 @：「最近」一组列出最近打开的项目，排在人后面，选中是项目 chip'), async () => {
+  const space = await createSpace();
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  const issue = await createIssue(space, {});
+  await go(page, `#/team/${space.id}/projects/${project.id}`);
+  await page.getByText(project.title).first().waitFor();
+  await openIssue(space, issue);
+
+  await composer().pressSequentially('@');
+  const list = page.getByRole('listbox', { name: '提及' });
+  const option = list.getByRole('option', { name: new RegExp(project.title) });
+  await option.waitFor();
+  assert.ok((await option.innerText()).includes('项目'), '这一项没标「项目」');
+  await list.getByText('最近', { exact: true }).waitFor();
+  const names = await list.getByRole('option').allInnerTexts();
+  const at = names.findIndex((n) => n.includes(project.title));
+  assert.ok(at > 0 && names.slice(0, at).some((n) => n.includes('成员')), `项目没排在人后面：${names.join(' | ')}`);
+  await pick(option);
+  await composer().locator('[data-mention="project"]').getByText(project.title).waitFor();
 });
 
 test(acc.case('D-284', '动态折叠：两条评论之间的一段动态折成「N 条动态」，同一人短时间改同一字段合并成一行 ×N，改回原值的留一行灰字'), async () => {
