@@ -1032,6 +1032,7 @@ export function RunTranscriptDialog({
           </div>
           <RunSkillVersions spaceId={view.space_id} versions={view.skill_versions} />
           <RunPush run={view} />
+          <RunSvn run={view} />
           {items.length > 0 && <TranscriptTimeline items={items} completedMs={time(view.completed_at ?? undefined)} onSeek={seek} />}
           {failed && (
             // 和 Solo 的错误卡片同一个组件：原因人话、处理建议、重试、报错原文
@@ -1109,6 +1110,32 @@ export function RunTranscriptDialog({
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+  );
+}
+
+/** SVN 项目这次运行：提交到 SVN 的版本、工作副本里没提交的文件（警示色，别人看不到）、收集失败的原因。 */
+export function RunSvn({ run }: { run: TeamRun }) {
+  const { t } = useTranslation('teamRuns');
+  const svn = run.svn;
+  if (!svn) return null;
+  if (svn.error !== undefined)
+    return (
+      <p className="text-xs text-[var(--warning-fg)]" data-testid="run-svn" data-svn="failed">
+        {t('svn.failed', { error: svn.error })}
+      </p>
+    );
+  const shown = svn.uncommitted.slice(0, 5).join('、') + (svn.uncommitted.length > 5 ? ' …' : '');
+  return (
+    <div className="flex flex-col gap-0.5" data-testid="run-svn">
+      <p className="text-xs text-[var(--text-secondary)]">
+        {svn.revisions.length ? t('svn.committed', { revisions: svn.revisions.map((r) => `r${r.revision}`).join(', ') }) : t('svn.none')}
+      </p>
+      {svn.uncommitted.length > 0 && (
+        <p className="text-xs text-[var(--warning-fg)]" data-svn="uncommitted">
+          {t('svn.uncommitted', { count: svn.uncommitted.length, files: shown })}
+        </p>
+      )}
+    </div>
   );
 }
 

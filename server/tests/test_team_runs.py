@@ -788,3 +788,52 @@ def test_converted_project_asks_the_node_to_push_the_old_copy() -> None:
     enqueue(h, x)
     spec = poll(h)[0]["run"]["workspace"]
     assert spec["type"] == "git" and spec["legacy_branch"] == "legacy/e3"
+
+
+def test_svn_project_runs_in_each_employees_own_copy_and_records_commits() -> None:
+    """SVN 项目：工位规格带地址和任务编号、锁按员工分；收尾报上来的提交存进运行、进任务的 SVN 提交和下一个人的提示。"""
+    h = TeamHarness()
+    x = setup(h)
+    with h.ctx.session() as s:
+        s.get(tm.TeamEmployee, x.emp).ssh_enabled = True
+        s.add(tm.TeamProject(id="tpj", space_id="tsp", title="USB", description="", icon="", status="planned",
+                             priority="none", created_by=x.alice["id"], created_at=iso(), updated_at=iso()))
+        s.add(tm.TeamProjectResource(id="tpr", project_id="tpj", space_id="tsp", kind="svn", label="", position=0,
+                                     ref_json={"host_id": "etx", "url": "svn://ic/usb/trunk"},
+                                     created_by=x.alice["id"], created_at=iso()))
+        s.get(tm.TeamIssue, "tis").project_id = "tpj"
+        key = f"{s.get(tm.TeamSpace, 'tsp').issue_prefix}-{s.get(tm.TeamIssue, 'tis').number}"
+    first = enqueue(h, x)["run_id"]
+    cmd = poll(h)[0]["run"]
+    spec = cmd["workspace"]
+    assert spec["type"] == "svn" and spec["lock"] == f"svn:{x.emp}:tpr"
+    assert spec["svn"] == {"host_id": "etx", "url": "svn://ic/usb/trunk", "issue_key": key}
+    assert "## SVN Working Copy" in cmd["brief"] and f"message that starts with `{key}`" in cmd["brief"]
+    node(h, f"runs/{first}/start", {"node_session_id": "sess_1", "work_dir": "/w"})
+    node(h, f"runs/{first}/complete", {"output": "committed r12", "svn": {
+        "url": "svn://ic/usb/trunk", "path": "/home/eve/beatrice/tp-x", "extra": "dropped",
+        "revisions": [{"revision": 12, "author": "eve", "date": "2026-11-09T01:00:00Z", "message": f"{key} gate"},
+                      {"revision": "bad"}],
+        "uncommitted": ["rtl/top.v"]}})
+    view = h.client.get("/team/v1/issues/tis/runs", headers=x.alice["headers"]).json()["result"]
+    assert next(r for r in view if r["id"] == first)["svn"] == {"url": "svn://ic/usb/trunk", "path": "/home/eve/beatrice/tp-x", "uncommitted": ["rtl/top.v"],
+                              "revisions": [{"revision": 12, "author": "eve", "date": "2026-11-09T01:00:00Z",
+                                             "message": f"{key} gate"}]}
+    with h.ctx.session() as s:
+        from awb_cp.team.runs import svn_commits
+
+        assert [(c["revision"], c["employee_id"]) for c in svn_commits(s, "tis")] == [(12, x.emp)]
+    # 下一次运行的提示里列出这个任务已有的 SVN 提交（同一员工同一资源串行：一次只派一条）
+    enqueue(h, x, trigger_source="mention", trigger_comment_id=add_comment(h, x.alice["id"]))
+    cmds = poll(h)
+    assert len(cmds) == 1
+    payload = cmds[0]["run"]
+    second = payload["run_id"]
+    assert f"- r12 by Eve: {key} gate" in payload["brief"]
+    # 收集失败只记原因
+    node(h, f"runs/{second}/start", {"node_session_id": "sess_2", "work_dir": "/w"})
+    node(h, f"runs/{second}/fail", {"failure_reason": "process_failure", "error": "x",
+                                     "svn": {"url": "svn://ic/usb/trunk", "error": "svn: E170013: Unable to connect"}})
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamRun, second).context_json["svn"] == {"url": "svn://ic/usb/trunk",
+                                                                 "error": "svn: E170013: Unable to connect"}

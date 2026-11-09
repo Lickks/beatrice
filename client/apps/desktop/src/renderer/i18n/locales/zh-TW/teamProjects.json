@@ -85,7 +85,8 @@
     "choice": {
       "git": "Git 倉庫",
       "new": "在 GitLab 上新建",
-      "ssh": "SSH 專案"
+      "ssh": "SSH 專案",
+      "svn": "SVN 倉庫"
     },
     "gitUrl": "Git 位址",
     "gitRef": "分支、tag 或 commit（選填）",
@@ -99,7 +100,8 @@
       "git": "Git 倉庫",
       "upload": "資料夾",
       "empty": "空目錄",
-      "ssh": "SSH 目錄"
+      "ssh": "SSH 目錄",
+      "svn": "SVN 倉庫"
     },
     "type": "資源類型",
     "removed": "已移除資源",
@@ -120,13 +122,18 @@
       "team_gitlab_repo_exists": "這個群組裡已經有同名儲存庫，換個名稱。"
     },
     "legacy": "還是每名員工各一份的目錄：只能一名數位員工用、不能用在目標上。空間連上 GitLab 並設好「新建儲存庫放在哪個群組」後會自動轉成 GitLab 儲存庫。",
-    "legacyError": "上次轉換失敗：{{error}}"
+    "legacyError": "上次轉換失敗：{{error}}",
+    "svnUrl": "SVN 位址",
+    "svnUrlHint": "倉庫或分支的位址，例如 …/usb_phy/trunk。登入用數位員工在那台主機上自己的帳號（登入快取或 svn+ssh 金鑰），這裡不填密碼。",
+    "svnHostHint": "數位員工在哪台機器上工作：每名員工用自己在這台主機上的帳號，在它的 home 下 checkout 一份。"
   },
   "mode": {
     "worktree": "並行",
     "in_place": "原地",
     "worktreeHint": "每個任務一個 worktree，分支 agent/<數位員工>/<任務>，多個執行可以同時進行。",
-    "in_placeHint": "直接在目錄裡工作，同一時間只跑一次，後到的排隊。"
+    "in_placeHint": "直接在目錄裡工作，同一時間只跑一次，後到的排隊。",
+    "per_employee": "每人一份",
+    "per_employeeHint": "每名數位員工在自己的帳號下一份工作副本，員工之間可以同時工作；提交就進 SVN，平台不替它提交。"
   },
   "create": {
     "titlePlaceholder": "專案名稱",

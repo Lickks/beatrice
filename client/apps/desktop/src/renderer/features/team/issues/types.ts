@@ -324,6 +324,8 @@ export interface TeamRun {
   branch_name?: string | null;
   /** 运行结束推任务分支的结果；null = 没推（不是 Git 项目或没有新提交） */
   push?: { ok: true; sha: string } | { ok: false; error: string } | null;
+  /** SVN 项目这次运行：提交了哪些版本、工作副本里还剩哪些没提交；收集失败只有 error；不是 SVN 项目为 null */
+  svn?: TeamRunSvn | null;
 }
 
 export interface TeamRunUsage {
@@ -385,3 +387,14 @@ export interface ChildrenResult {
   issues: TeamIssue[];
   groups: { stage: number | null; issue_ids: string[]; total: number; closed: number }[];
 }
+
+export interface SvnRevision {
+  revision: number;
+  author: string;
+  date: string;
+  message: string;
+}
+
+export type TeamRunSvn =
+  | { url: string; path: string; revisions: SvnRevision[]; uncommitted: string[]; error?: undefined }
+  | { url: string; error: string };

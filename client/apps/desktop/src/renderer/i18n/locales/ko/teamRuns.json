@@ -274,5 +274,11 @@
   "push": {
     "ok": "브랜치 {{branch}}를 원격에 푸시했습니다({{sha}})",
     "failed": "브랜치 {{branch}}를 푸시하지 못해 이번 변경은 디지털 직원의 작업 공간에만 있습니다: {{error}}"
+  },
+  "svn": {
+    "committed": "SVN에 커밋: {{revisions}}",
+    "none": "이번에는 SVN에 커밋하지 않았습니다",
+    "uncommitted": "커밋하지 않은 파일이 {{count}}개 있으며, 이 디지털 직원 자신의 작업 사본에만 있습니다: {{files}}",
+    "failed": "이번 SVN 커밋을 읽지 못했습니다: {{error}}"
   }
 }

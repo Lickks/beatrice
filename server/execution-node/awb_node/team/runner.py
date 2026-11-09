@@ -942,13 +942,17 @@ class RunExecution(threading.Thread):
                 op, cwd, self.payload, repo=prepared.get("repo"), branch=branch, base_ref=prepared.get("start_ref")))
             # 工位里的东西不算交付：分支推到远端，接手的人和评估才看得到
             push = guarded("push branch", lambda: self.runner.push_branch(op, self.payload, prepared, branch))
+        svn_result = None
+        if prepared.get("svn") and op is not None:
+            # SVN 一提交就进主线，不替它提交；只记下这次提交了哪些版本、还剩哪些没提交
+            svn_result = guarded("svn collect", lambda: self.runner.collect_svn(op, prepared))
         if gc_dir is not None:
             guarded("workspace release", lambda: self.runner.gc.leave(op, self.payload, gc_dir))
         if isinstance(sink, RawEventSink) and sink.delivery_error is not None:
             # 本地记账 / 释放照常；不能把未确认的事件当作成功投递再报 complete/fail。
             return
         body = {"session_id": result.session_id, "work_dir": cwd, "usage": result.usage, "branch_name": branch,
-                "push": push}
+                "push": push, **({"svn": svn_result} if svn_result is not None else {})}
         if isinstance(sink, RawEventSink):
             body.update(generation=sink.generation, chat_temp_dir=sink.chat_temp_dir,
                         file_snapshot_end=self.file_snapshot_end)
@@ -1435,7 +1439,41 @@ class TeamRunner:
         out: dict[str, Any] = {"cwd": str(ws.path), "workspace": ws}
         if kind == "ssh":
             out["ssh"] = spec.get("ssh") or {}
+        if kind == "svn":
+            from awb_node.team import svn
+
+            # 本地只是草稿目录；活在远程机上员工自己那份工作副本里，beatrice_ssh 默认落在那里
+            ref = spec.get("svn") or {}
+            copy = svn.prepare(self.ssh_exec(op), str(ref["host_id"]), str(ref["url"]), name)
+            out["ssh"] = {"host_id": ref["host_id"], "dir": copy["path"]}
+            out["svn"] = {**ref, "path": copy["path"], "start": copy["revision"]}
         return out
+
+    @property
+    def ssh_helper(self) -> Any:
+        """员工自己的 ssh helper（和它会话里的 beatrice_ssh 同一份主机清单）；用到才建。"""
+        helper = getattr(self, "_ssh_helper", None)
+        if helper is None:
+            from awb_node.tools.sshhelper import SshHelperHost
+
+            helper = self._ssh_helper = SshHelperHost(self.settings)
+        return helper
+
+    def ssh_exec(self, op: Any) -> Callable[..., dict[str, Any]]:
+        def run(host: str, command: str, *, timeout: float, max_output_bytes: int) -> dict[str, Any]:
+            return self.ssh_helper.call(op, "exec", {"host": host, "command": command,
+                                                     "maxOutputBytes": max_output_bytes}, timeout=timeout)
+        return run
+
+    def collect_svn(self, op: Any, prepared: dict[str, Any]) -> dict[str, Any]:
+        from awb_node.team import svn
+
+        ref = prepared["svn"]
+        try:
+            return svn.collect(self.ssh_exec(op), str(ref["host_id"]), str(ref["url"]), str(ref["path"]),
+                               start=int(ref["start"]), issue_key=str(ref.get("issue_key") or ""))
+        except Exception as error:  # noqa: BLE001 - 收集失败也要报上去，任务上看得到原因
+            return {"url": ref["url"], "error": str(error)}
 
     def materialize_skills(self, op: Any, skills: list[dict[str, Any]]) -> None:
         """团队空间 Skills 落到数字员工 user scope 的原生目录：~/.agents/skills/team-<slug>（Codex 经

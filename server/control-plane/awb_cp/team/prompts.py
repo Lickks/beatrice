@@ -360,6 +360,8 @@ def _format_resource(r: tm.TeamProjectResource) -> str:
     ref = dict(r.ref_json or {})
     if r.kind == "ssh":
         out = f"**SSH project**: host `{ref.get('host_label') or ref.get('host_id') or ''}`, directory `{ref.get('dir') or ''}`"
+    elif r.kind == "svn":
+        out = f"**SVN repository**: {ref.get('url') or ''} on host `{ref.get('host_label') or ref.get('host_id') or ''}`"
     elif ref.get("source") == "git":
         out = f"**AWB project (Git)**: {ref.get('git_url') or ''}"
         details = []
@@ -373,6 +375,34 @@ def _format_resource(r: tm.TeamProjectResource) -> str:
         out = ("**AWB project (a directory in your own workspace only — not a Git repository yet, so nobody else sees "
                "changes made here)**")
     return out + (f" — {r.label}" if r.label else "")
+
+
+def _svn_rules(f: _Facts, resource: tm.TeamProjectResource) -> str:
+    """SVN 项目：员工自己那份工作副本已经 update 好；提交就进主线，没有合并请求这道关（ADR-0039）。"""
+    key = f.identifier(f.issue) if f.issue is not None else ""
+    out = (
+        "## SVN Working Copy\n\n"
+        f"Your own SVN working copy of {(resource.ref_json or {}).get('url') or ''} was checked out or updated on the "
+        "remote host before this run, under your own account there; the `beatrice_ssh` tools already default to it. "
+        "Run `svn` on the remote host through those tools. Rules:\n"
+        "- Start with `svn status`: changes you left from an earlier issue belong to that issue — do not commit them "
+        "with this one, and do not revert them unless asked.\n"
+        "- `svn commit` goes straight to the shared line, there is no merge request. Commit only the paths this issue "
+        "needs, by listing them on the command line"
+        + (f", with a message that starts with `{key}`" if key else "") + ".\n"
+        "- Do not edit binary design files (layouts, schematics, waveforms) or take `svn lock`s unless the issue asks.\n"
+        "- When you are done, reply with the revision numbers you committed. Anything you leave uncommitted stays "
+        "only in your own working copy: nobody else sees it.\n\n"
+    )
+    if f.issue is not None:
+        from awb_cp.team.runs import svn_commits
+
+        commits = svn_commits(f.session, f.issue.id)
+        if commits:
+            out += ("SVN revisions already committed for this issue (newest first; `svn update` brings them in):\n"
+                    + "".join(f"- r{c['revision']} by {f.actor_name('employee', c['employee_id'])}: "
+                              f"{c['message'].splitlines()[0] if c['message'] else ''}\n" for c in commits[:10]) + "\n")
+    return out
 
 
 def _project_context(f: _Facts) -> str:
@@ -390,13 +420,18 @@ def _project_context(f: _Facts) -> str:
     out += "Project resources:\n\n" + "".join(f"- {_format_resource(r)}\n" for r in resources)
     out += (
         "\nResources are pointers — open them only when relevant to the task. "
-        "The first AWB project (or, without one, the first SSH project) is prepared as your working directory before "
-        "the run starts — a Git project on a dedicated branch for this task — so do not clone it again. "
+        "The first AWB project (or, without one, the first SVN repository, then the first SSH project) is prepared "
+        "as your working directory before the run starts — a Git project on a dedicated branch for this task — so do "
+        "not clone it again. "
         "For a Git project, when the run ends the platform commits anything you left uncommitted and pushes this "
         "branch to the remote: the pushed branch (and a merge request into the default branch) is how your work "
         "reaches teammates and reviewers — files that exist only in your working directory do not. "
         "For SSH projects, work on the remote host with the `beatrice_ssh` MCP tools, in the listed directory.\n\n"
     )
+    from awb_cp.team.projects import primary_resource
+
+    if (primary := primary_resource(resources)) is not None and primary.kind == "svn":
+        out += _svn_rules(f, primary)
     if f.issue is not None:
         from awb_cp.team.runs import pushed_branches
 

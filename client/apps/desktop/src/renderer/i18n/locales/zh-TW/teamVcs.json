@@ -126,5 +126,10 @@
     "empty": "這個合併請求沒有檔案改動。",
     "truncated": "改動太多，這裡沒有全部列出。",
     "openInGitlab": "在 GitLab 中查看"
+  },
+  "svn": {
+    "title": "SVN 提交",
+    "uncommitted": "{{name}} 的工作副本裡還有 {{count}} 個檔案沒提交",
+    "empty": "還沒有提交到 SVN"
   }
 }

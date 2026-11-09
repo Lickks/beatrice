@@ -85,7 +85,8 @@
     "choice": {
       "git": "Git repository",
       "new": "New on GitLab",
-      "ssh": "SSH project"
+      "ssh": "SSH project",
+      "svn": "SVN repository"
     },
     "gitUrl": "Git URL",
     "gitRef": "Branch, tag or commit (optional)",
@@ -99,7 +100,8 @@
       "git": "Git repo",
       "upload": "Folder",
       "empty": "Empty folder",
-      "ssh": "SSH folder"
+      "ssh": "SSH folder",
+      "svn": "SVN repository"
     },
     "type": "Resource type",
     "removed": "Resource removed",
@@ -120,13 +122,18 @@
       "team_gitlab_repo_exists": "A repository with this name already exists in the group. Choose another name."
     },
     "legacy": "Still a separate directory per employee: only one digital employee can use it and goals cannot. It becomes a GitLab repository automatically once the space connects GitLab and sets the group for new repositories.",
-    "legacyError": "Last conversion failed: {{error}}"
+    "legacyError": "Last conversion failed: {{error}}",
+    "svnUrl": "SVN URL",
+    "svnUrlHint": "URL of the repository or branch, e.g. …/usb_phy/trunk. Sign-in uses the digital employee's own account on that host (cached credentials or an svn+ssh key); no password here.",
+    "svnHostHint": "The machine the digital employees work on: each checks out its own copy in its home directory, under its own account on this host."
   },
   "mode": {
     "worktree": "Parallel",
     "in_place": "In place",
     "worktreeHint": "Each issue gets its own worktree on branch agent/<digital employee>/<issue>; runs can go in parallel.",
-    "in_placeHint": "Runs work directly in the folder; only one run at a time, later runs wait."
+    "in_placeHint": "Runs work directly in the folder; only one run at a time, later runs wait.",
+    "per_employee": "One copy each",
+    "per_employeeHint": "Each digital employee has its own working copy under its own account, so several can work at once. A commit goes straight into SVN; the platform never commits for it."
   },
   "create": {
     "titlePlaceholder": "Project name",

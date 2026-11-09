@@ -1326,10 +1326,13 @@ def project_delete(session: Session, ctx: TeamContext, ident: RunIdentity, args:
 
 
 _RESOURCE_PROPS = {
-    "kind": _p("string", "awb (a Git repository, checked out per task on its own branch) or ssh (a directory on a "
-               "remote host)", enum=["awb", "ssh"]),
+    "kind": _p("string", "awb (a Git repository, checked out per task on its own branch), svn (an SVN repository: "
+               "each digital employee checks out its own working copy on a remote host, under its own account there) "
+               "or ssh (a directory on a remote host)", enum=["awb", "svn", "ssh"]),
     "ref": _p("object", "awb: {source: git, git_url, ref?} for an existing repository, or {source: new, name?} to "
-              "create a new private repository on the team space's GitLab (add only); ssh: {host_id, dir}"),
+              "create a new private repository on the team space's GitLab (add only); svn: {host_id, url} where "
+              "host_id is an SSH host the employees registered and url the repository URL (svn://, svn+ssh://, "
+              "http(s)://, file://; no password); ssh: {host_id, dir}"),
     "label": _p("string", "Display label"),
 }
 

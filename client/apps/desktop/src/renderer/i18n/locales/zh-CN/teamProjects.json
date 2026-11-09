@@ -85,7 +85,8 @@
     "choice": {
       "git": "Git 仓库",
       "new": "在 GitLab 上新建",
-      "ssh": "SSH 项目"
+      "ssh": "SSH 项目",
+      "svn": "SVN 仓库"
     },
     "gitUrl": "Git 地址",
     "gitRef": "分支、tag 或 commit（可选）",
@@ -99,7 +100,8 @@
       "git": "Git 仓库",
       "upload": "文件夹",
       "empty": "空目录",
-      "ssh": "SSH 目录"
+      "ssh": "SSH 目录",
+      "svn": "SVN 仓库"
     },
     "type": "资源类型",
     "removed": "已移除资源",
@@ -120,13 +122,18 @@
       "team_gitlab_repo_exists": "这个组里已经有同名仓库，换个仓库名。"
     },
     "legacy": "还是每名员工各一份的目录：只能一名数字员工用、不能用在目标上。空间连上 GitLab 并设好「新建仓库放在哪个组」后会自动转成 GitLab 仓库。",
-    "legacyError": "上次转换失败：{{error}}"
+    "legacyError": "上次转换失败：{{error}}",
+    "svnUrl": "SVN 地址",
+    "svnUrlHint": "仓库或分支的地址，比如 …/usb_phy/trunk。登录用数字员工在那台主机上自己的账号（登录缓存或 svn+ssh 密钥），这里不填密码。",
+    "svnHostHint": "数字员工在哪台机器上干活：每名员工用自己在这台主机上的账号，在它的 home 下 checkout 一份。"
   },
   "mode": {
     "worktree": "并行",
     "in_place": "原地",
     "worktreeHint": "每个任务一个 worktree，分支 agent/<数字员工>/<任务>，多个运行可以同时进行。",
-    "in_placeHint": "直接在目录里干活，同一时间只跑一次，后到的排队。"
+    "in_placeHint": "直接在目录里干活，同一时间只跑一次，后到的排队。",
+    "per_employee": "每人一份",
+    "per_employeeHint": "每名数字员工在自己的账号下一份工作副本，员工之间可以同时干活；提交就进 SVN，平台不替它提交。"
   },
   "create": {
     "titlePlaceholder": "项目名称",

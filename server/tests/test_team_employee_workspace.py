@@ -297,3 +297,36 @@ def test_entering_a_directory_or_opening_a_terminal_is_recorded_with_where() -> 
                 {"action": "dir", "ssh": {"host": "lab-02", "dir": "relative"}},
                 {"action": "dir", "workspace": "x", "ssh": ssh}):
         assert _event(h, emp, alice, **bad).status_code == 400, bad
+
+
+def test_svn_project_lists_the_employees_own_copy_once_it_has_run_there() -> None:
+    """SVN 项目：员工那份工作副本在远程机上它自己的 home 下，跑过一次、报上来路径后才列，进去看的是远程那份。"""
+    from awb_cp.team.projects import resource_workspace
+
+    h = _harness()
+    alice = h.add_user("alice")
+    space = _space(h, alice)
+    emp = _employee(h, alice, space)
+    with h.ctx.session() as s:
+        project = tm.TeamProject(id="tproj_svn", space_id=space, title="USB PHY", created_by=alice["id"],
+                                 created_at=iso(), updated_at=iso())
+        resource = tm.TeamProjectResource(id="tres_svn", project_id=project.id, space_id=space, kind="svn",
+                                          ref_json={"host_id": "lab-02", "url": "svn://ic/usb/trunk"},
+                                          created_by=alice["id"], created_at=iso())
+        s.add_all([project, resource])
+        name = resource_workspace(resource)
+
+    def listed() -> dict[str, Any]:
+        body = h.client.post(f"/team/v1/employees/{emp}/workspace-access", json={},
+                             headers=alice["headers"]).json()["result"]
+        return {w["name"]: w for w in body["workspaces"]}
+
+    assert name not in listed()
+    run = _run(h, space, emp, work_dir=f"{ROOT}/{name}")
+    with h.ctx.session() as s:
+        row = s.get(tm.TeamRun, run)
+        row.lock_key, row.completed_at = f"svn:{emp}:tres_svn", iso()
+        row.context_json = {"svn": {"url": "svn://ic/usb/trunk", "path": "/home/deploy/beatrice/wc"}}
+    got = listed()[name]
+    assert got["kind"] == "project" and got["title"] == "USB PHY" and got["scratch"] is False
+    assert got["ssh"] == {"host": "lab-02", "dir": "/home/deploy/beatrice/wc"}

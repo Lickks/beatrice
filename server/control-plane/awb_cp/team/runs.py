@@ -221,6 +221,44 @@ def pushed_branches(session: Session, issue_id: str, *, exclude: str | None = No
     return list(out.values())
 
 
+SVN_REPORT_LIMIT = 200
+
+
+def svn_report(body: dict[str, Any]) -> dict[str, Any]:
+    """节点报上来的 SVN 收尾结果只留认得的字段、截断长度（存进 context_json，跟着运行视图出去）。"""
+    def text(value: Any, limit: int) -> str:
+        return str(value or "")[:limit]
+
+    out: dict[str, Any] = {"url": text(body.get("url"), 1000)}
+    if body.get("error"):
+        return {**out, "error": text(body["error"], 1000)}
+    out["path"] = text(body.get("path"), 1000)
+    out["revisions"] = [
+        {"revision": int(r["revision"]), "author": text(r.get("author"), 200), "date": text(r.get("date"), 40),
+         "message": text(r.get("message"), 2000)}
+        for r in (body.get("revisions") or [])[:SVN_REPORT_LIMIT]
+        if isinstance(r, dict) and str(r.get("revision") or "").isdigit()]
+    out["uncommitted"] = [text(f, 1000) for f in (body.get("uncommitted") or [])[:SVN_REPORT_LIMIT]]
+    return out
+
+
+def svn_commits(session: Session, issue_id: str) -> list[dict[str, Any]]:
+    """这个任务各次运行提交到 SVN 的版本，新的在前：``[{revision, author, date, message, url, employee_id}]``。"""
+    rows = session.scalars(select(tm.TeamRun).where(tm.TeamRun.issue_id == issue_id,
+                                                    tm.TeamRun.lock_key.like("svn:%"))
+                           .order_by(tm.TeamRun.completed_at.desc()))
+    seen: set[tuple[str, int]] = set()
+    out: list[dict[str, Any]] = []
+    for run in rows:
+        svn = (run.context_json or {}).get("svn") or {}
+        for r in svn.get("revisions") or []:
+            key = (str(svn.get("url") or ""), int(r["revision"]))
+            if key not in seen:
+                seen.add(key)
+                out.append({**r, "url": key[0], "employee_id": run.employee_id})
+    return sorted(out, key=lambda r: r["revision"], reverse=True)
+
+
 def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
     employee = get_kept(session, tm.TeamEmployee, run.employee_id)
     return {
@@ -254,6 +292,9 @@ def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
         "branch_name": run.branch_name,
         #: 运行结束推分支的结果：{ok: true, sha} / {ok: false, error}；null = 没推（不是 Git 项目或没有新提交）
         "push": run.push_json,
+        #: SVN 项目这次运行的结果：{url, path, revisions: [{revision, author, date, message}], uncommitted: [路径]}；
+        #: 收集失败时 {url, error}；null = 不是 SVN 项目
+        "svn": (run.context_json or {}).get("svn"),
         "wait_reason": run.wait_reason,
         "failure_reason": run.failure_reason,
         "error": run.error,
@@ -1008,16 +1049,14 @@ class RunService:
 
     def _ssh_switch_blocks(self, session: Session, employee: tm.TeamEmployee, project_id: str | None) -> bool:
         """SSH 开关关着的员工不接 SSH 项目的任务（派单和聊天都一样）：结果记成 blocked / ssh_disabled，不起运行，
-        也不让它在草稿目录里假装能连远程机。判定与 _workspace_spec 一致：项目有 awb 资源就走 awb，否则看 ssh 资源。"""
+        也不让它在草稿目录里假装能连远程机。SVN 项目同样在远程机上干活。判定与 _workspace_spec 一致（primary_resource）。"""
         if project_id is None or employee.ssh_enabled:
             return False
         projects = self.ctx.services.get("projects")
         if projects is None:
             return False
-        resources = projects.project_resources(session, project_id)
-        primary = next((r for r in resources if r.kind == "awb"), None) or next(
-            (r for r in resources if r.kind == "ssh"), None)
-        return primary is not None and primary.kind == "ssh"
+        primary = projects.primary_resource(projects.project_resources(session, project_id))
+        return primary is not None and primary.kind in ("ssh", "svn")
 
     @staticmethod
     def _legacy_directory_block(session: Session, run: tm.TeamRun, spec: dict[str, Any]) -> str | None:
@@ -1060,10 +1099,7 @@ class RunService:
                     "memory_scope": "ssh:awb:awb://team-scratch"}
         projects = self.ctx.services.get("projects")
         if project_id and projects is not None:
-            resources = projects.project_resources(session, project_id)
-            primary = next((r for r in resources if r.kind == "awb"), None) or next(
-                (r for r in resources if r.kind == "ssh"), None
-            )
+            primary = projects.primary_resource(projects.project_resources(session, project_id))
             if primary is not None:
                 exe = projects.resource_execution(primary, employee_id=run.employee_id)
                 ref = dict(primary.ref_json or {})
@@ -1087,6 +1123,9 @@ class RunService:
                     spec["blob_id"] = ref.get("blob_id")
                 if primary.kind == "ssh":
                     spec["ssh"] = {"host_id": ref.get("host_id"), "dir": ref.get("dir")}
+                if primary.kind == "svn":
+                    # 节点用员工自己的 SSH 账号在远程机上 checkout / update，收尾按任务编号挑出这次的提交
+                    spec["svn"] = {"host_id": ref.get("host_id"), "url": ref.get("url"), "issue_key": identifier or ""}
                 spec["memory_scope"] = f"ssh:awb:awb://{exe['workspace']}"
                 return spec
         if run.issue_id and identifier:
@@ -1205,6 +1244,9 @@ class RunService:
         files = body.get("changed_files")
         if isinstance(files, list):
             run.changed_files_json = [str(f) for f in files[:500]]
+        svn = body.get("svn")
+        if isinstance(svn, dict):
+            run.context_json = {**(run.context_json or {}), "svn": svn_report(svn)}
         push = body.get("push")
         if isinstance(push, dict):
             run.push_json = {"ok": True, "sha": str(push.get("sha") or "")} if push.get("ok") else \

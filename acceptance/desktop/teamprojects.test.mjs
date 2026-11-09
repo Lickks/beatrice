@@ -3,9 +3,10 @@
 // D-302 行菜单与 Solo 同说法、就地重命名；D-303 工作流下拉只有一个 Default（中文界面叫「默认工作流」）；
 // D-304 拉取失败标在资源卡上、失败浮层写具体原因；D-305 属性栏收起给看板让宽度；D-306 没填名称的资源用仓库名当标题；
 // D-325 看板空列默认展开、「显示」里可折叠成竖条；D-326 空项目「待办」列引导新建第一条任务；D-327 详情页头「置顶 + ⋮」菜单与列表行同一份；
-// D-328 编辑资源只有 Git 仓库 / SSH 项目两种、跨 AWB / SSH 换类型；D-329 项目行标「运行失败 N」、编辑资源把出问题的字段标红；
+// D-328 编辑资源只有 Git 仓库 / SVN 仓库 / SSH 项目三种、跨 AWB / SSH 换类型；D-329 项目行标「运行失败 N」、编辑资源把出问题的字段标红；
 // D-338 新建项目时填好的资源不点「完成」也随「创建」提交，Git 地址格式不对时「创建」按不了；
-// D-339 属性栏收起时「属性」上标红点，点「N 条任务运行失败」打开属性栏并定位到出错的资源卡。
+// D-339 属性栏收起时「属性」上标红点，点「N 条任务运行失败」打开属性栏并定位到出错的资源卡；
+// D-2264 挂 SVN 仓库：主机 + 地址，卡片写「SVN 仓库」「主机 · 地址」和「每人一份」，改地址跟着变。
 // 团队空间、数字员工经控制面 /team/v1 对外接口准备，收尾整个删掉（项目、资源、上传的文件随之删除）。
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -150,6 +151,35 @@ test(acc.case('D-213', '挂 SSH 资源：显示「主机:目录」和「原地�
   await resourceCard('acc-host:/data/acc-other').waitFor();
   const [res] = await api('GET', `/team/v1/projects/${project.id}/resources`);
   assert.equal(res.ref.dir, '/data/acc-other');
+});
+
+test(acc.case('D-2264', '挂 SVN 仓库：主机 + 地址，卡片写「SVN 仓库」「主机 · 地址」和「每人一份」，改地址跟着变'), async () => {
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  const url = 'svn://svn.example.com/acc/usb_phy/trunk';
+  await openProject(project);
+  await addResource('SVN 仓库', async (d) => {
+    await d.getByText('每名员工用自己在这台主机上的账号', { exact: false }).waitFor();
+    assert.equal(await d.getByLabel('目录', { exact: true }).count(), 0, 'SVN 仓库不该有「目录」');
+    await d.getByLabel('SSH 主机', { exact: true }).fill('acc-host');
+    await d.getByLabel('SVN 地址', { exact: true }).fill(url);
+    assert.equal((await d.getByTestId('resource-mode').innerText()).trim(), '每人一份');
+  });
+  const card = resourceCard(`acc-host · ${url}`);
+  await card.waitFor();
+  const text = await card.innerText();
+  assert.match(text, /usb_phy/);
+  assert.match(text, /SVN 仓库/);
+  assert.equal((await card.getByTestId('resource-mode').innerText()).trim(), '每人一份');
+
+  await press(card.getByRole('button', { name: '编辑资源' }));
+  const d = dialog('编辑资源');
+  await d.waitFor();
+  const branch = 'svn://svn.example.com/acc/usb_phy/branches/b1';
+  await d.getByLabel('SVN 地址', { exact: true }).fill(branch);
+  await press(d.getByRole('button', { name: '保存', exact: true }));
+  await resourceCard(`acc-host · ${branch}`).waitFor();
+  const [res] = await api('GET', `/team/v1/projects/${project.id}/resources`);
+  assert.deepEqual([res.kind, res.ref.url], ['svn', branch]);
 });
 
 async function until(pred, label, timeoutMs = 15_000) {
@@ -396,7 +426,7 @@ test(acc.case('D-327', '项目详情页头是「置顶」和「⋮」，⋮ 菜�
   await until(async () => (await api('GET', `/team/v1/projects/${project.id}`)).title === title, '改名没存到服务端');
 });
 
-test(acc.case('D-328', '编辑资源只有 Git 仓库 / SSH 项目；SSH 资源换成 Git 仓库保存后，原来的 SSH 资源被替换'), async () => {
+test(acc.case('D-328', '编辑资源只有 Git 仓库 / SVN 仓库 / SSH 项目；SSH 资源换成 Git 仓库保存后，原来的 SSH 资源被替换'), async () => {
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
   await api('POST', `/team/v1/projects/${project.id}/resources`, { body: { kind: 'ssh', ref: { host_id: 'acc-host', dir: '/data/acc-swap' } } });
   await openProject(project);
@@ -404,7 +434,7 @@ test(acc.case('D-328', '编辑资源只有 Git 仓库 / SSH 项目；SSH 资源�
   await press(card.getByRole('button', { name: '编辑资源' }));
   const d = dialog('编辑资源');
   await d.waitFor();
-  assert.deepEqual((await d.getByRole('radio').allInnerTexts()).map((t) => t.trim()), ['Git 仓库', 'SSH 项目']);
+  assert.deepEqual((await d.getByRole('radio').allInnerTexts()).map((t) => t.trim()), ['Git 仓库', 'SVN 仓库', 'SSH 项目']);
   await press(d.getByRole('radio', { name: 'Git 仓库', exact: true }));
   await d.getByText('换成这种类型后，保存会用新资源替换原来的资源。', { exact: true }).waitFor();
   await d.getByLabel('Git 地址', { exact: true }).fill('https://gitlab.example.com/acc/swap.git');

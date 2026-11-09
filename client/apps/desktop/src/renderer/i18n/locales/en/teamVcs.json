@@ -126,5 +126,10 @@
     "empty": "This merge request has no file changes.",
     "truncated": "Too many changes to show them all here.",
     "openInGitlab": "Open in GitLab"
+  },
+  "svn": {
+    "title": "SVN commits",
+    "uncommitted": "{{count}} files still uncommitted in {{name}}'s working copy",
+    "empty": "Nothing committed to SVN yet."
   }
 }

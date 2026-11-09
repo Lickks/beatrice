@@ -678,8 +678,10 @@ EVALUATION_WORKFLOW = (
     "- Do not change anything: no edits to project files, no commits, no pushes, no issue changes, no comments. Read "
     "and run read-only commands only. Work in a temporary directory.\n"
     "- Look only at the shared state: the default branch of each Git project named below (clone it), the SSH "
-    "directories (open them with the `beatrice_ssh` tools) and the replies / attachments on the goal's issues "
-    "(`issue_get`, `attachment_download`). Work that sits only on an unmerged branch or in someone's working directory "
+    "directories (open them with the `beatrice_ssh` tools), the latest revision of each SVN repository named below "
+    "(on its host through the `beatrice_ssh` tools: `svn log` / `svn cat`, or `svn export` into a temporary "
+    "directory) and the replies / attachments on the goal's issues (`issue_get`, `attachment_download`). Work that "
+    "sits only on an unmerged branch or in someone's working directory (including an uncommitted SVN working copy) "
     "is not delivered. Read the code, run the commands the done conditions name, and compare what you see with each "
     "condition.\n"
     "- Go through every done condition one by one. A condition is met only when your evidence proves it; uncertain, "
@@ -819,6 +821,11 @@ def _work_lines(session: Session, goal: tm.TeamGoal) -> str:
             line += f", branch `{run.branch_name}`" + (
                 f" (pushed `{str(push.get('sha') or '')[:10]}`)" if push.get("ok")
                 else f" (NOT pushed: {str(push.get('error') or '')[:200]})" if push else " (nothing pushed)")
+        svn = ((run.context_json or {}).get("svn") or {}) if run is not None else {}
+        if svn.get("revisions"):
+            line += ", SVN " + ", ".join(f"r{r['revision']}" for r in svn["revisions"][:20])
+        if svn.get("uncommitted"):
+            line += f" (left uncommitted in the working copy: {', '.join(svn['uncommitted'][:20])})"
         files = list((run.changed_files_json or []) if run is not None else [])
         if files:
             line += f"\n  changed: {', '.join(files[:40])}" + (f" … (+{len(files) - 40})" if len(files) > 40 else "")

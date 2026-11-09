@@ -47,7 +47,7 @@ import { ProjectDetailPage } from '../pages/ProjectDetailPage';
 import { ProjectsPage } from '../pages/ProjectsPage';
 import { IssueCatalogProvider, SpaceCatalogProvider } from '../issues/catalog';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
-import { gitUrlProblem, resourceFailure, resourceTitle, runErrorDetail, splitGitUrlRef, usePinnedProjects } from '../projects/model';
+import { gitUrlProblem, resourceFailure, resourceMode, resourceTitle, runErrorDetail, splitGitUrlRef, usePinnedProjects } from '../projects/model';
 import { ResourceDialog } from '../projects/ResourceDialog';
 
 const PROJECT = {
@@ -502,8 +502,8 @@ describe('ProjectDetailPage', () => {
     const [git, ssh] = screen.getAllByTestId('project-resource');
     fireEvent.click(within(within(git).getByTestId('resource-failure')).getByText('action.edit'));
     const dialog = await screen.findByRole('dialog');
-    // 编辑只能在已有仓库和 SSH 之间换（新建仓库只在添加时）
-    expect(within(dialog).getAllByRole('radio')).toHaveLength(2);
+    // 编辑只能在已有仓库、SVN 和 SSH 之间换（新建仓库只在添加时）
+    expect(within(dialog).getAllByRole('radio')).toHaveLength(3);
     const url = within(dialog).getByLabelText('resource.gitUrl');
     expect(url.getAttribute('aria-invalid')).toBe('true');
     expect(within(dialog).getByText('resource.lastFailure')).toBeTruthy();
@@ -864,6 +864,34 @@ describe('ResourceDialog', () => {
       }),
     );
   });
+
+  it('builds an SVN resource from a host candidate and the repository URL, shown as one copy per employee', async () => {
+    const onSubmit = open();
+    fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.svn' }));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/employees/e1/ssh-hosts'));
+    expect(screen.getByText('resource.svnHostHint')).toBeTruthy();
+    expect(screen.queryByLabelText('resource.dir')).toBeNull();
+    fireEvent.change(screen.getByLabelText('resource.host'), { target: { value: 'eda1' } });
+    fireEvent.change(screen.getByLabelText('resource.svnUrl'), { target: { value: ' svn://ic/usb_phy/trunk ' } });
+    expect(await screen.findByText('mode.per_employee')).toBeTruthy();
+    fireEvent.click(screen.getByText('action.save'));
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith({
+        kind: 'svn',
+        ref: { host_id: 'eda1', host_label: 'Eve · eve@10.0.0.5', url: 'svn://ic/usb_phy/trunk' },
+      }),
+    );
+  });
+
+  it('editing an SVN resource whose checkout failed marks the URL', async () => {
+    respond();
+    const failure = { id: 'f', error: 'svn on eda1 failed (exit 1): svn: E170013: Unable to connect to a repository at URL svn://ic/x' } as never;
+    render(<ResourceDialog open onOpenChange={() => {}} spaceId="s1" onSubmit={vi.fn()} failure={failure}
+      initial={{ id: 'r9', project_id: 'p1', position: 0, kind: 'svn', ref: { host_id: 'eda1', url: 'svn://ic/x' } }} />);
+    expect((screen.getByRole('radio', { name: 'resource.choice.svn' }) as HTMLInputElement).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByLabelText('resource.svnUrl').getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByLabelText('resource.host').getAttribute('aria-invalid')).toBeNull();
+  });
 });
 
 describe('legacy project directory', () => {
@@ -910,6 +938,9 @@ describe('project resource helpers', () => {
     expect(resourceTitle(git('https://gitlab.x/acc/app.git', '主仓库'))).toBe('主仓库');
     expect(resourceTitle({ kind: 'ssh', ref: { host_id: 'h', dir: '/srv/acc-demo/' } })).toBe('acc-demo');
     expect(resourceTitle({ kind: 'awb', ref: { source: 'empty' } })).toBe('');
+    expect(resourceTitle({ kind: 'svn', ref: { host_id: 'h', url: 'svn://ic/ip/usb_phy/trunk' } })).toBe('usb_phy');
+    expect(resourceTitle({ kind: 'svn', ref: { host_id: 'h', url: 'svn://ic/ip/usb_phy/branches/b1' } })).toBe('b1');
+    expect(resourceMode({ kind: 'svn', ref: { host_id: 'h', url: 'svn://ic/a' } })).toBe('per_employee');
   });
 
   it('turns git errors into a short reason', () => {
@@ -933,6 +964,8 @@ describe('project resource helpers', () => {
     // 别的失败原因（数字员工自己出错）不算到资源头上
     expect(resourceFailure(broken, [run('Could not resolve host: a.invalid', { failure_reason: 'agent_error.unknown' })])).toBeUndefined();
     expect(resourceFailure({ kind: 'ssh', ref: { host_id: 'h', dir: '/srv/x' } }, [run('cd: /srv/x: No such file or directory')])).toBeTruthy();
+    expect(resourceFailure({ kind: 'svn', ref: { host_id: 'h', url: 'svn://ic/x' } }, [run('svn: E170013: Unable to connect to svn://ic/x')])).toBeTruthy();
+    expect(resourceFailure({ kind: 'svn', ref: { host_id: 'h', url: 'svn://ic/y' } }, [run('svn: E170013: Unable to connect to svn://ic/x')])).toBeUndefined();
   });
 });
 

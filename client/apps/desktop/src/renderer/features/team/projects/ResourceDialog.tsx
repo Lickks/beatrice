@@ -4,9 +4,10 @@
  * - 已有 Git 仓库：地址 + 可选 ref
  * - 在 GitLab 上新建：仓库名（空 = 用项目名）+ 可选一个本机文件夹作第一次提交（main 打 zip 传 blob）；
  *   空间设置里没连 GitLab 或没设「新建仓库的组」时不能选，写明去哪设。只在添加时有，编辑时没有
+ * - SVN 仓库：主机 id + 仓库地址；每名员工用自己在这台主机上的账号 checkout 一份（ADR-0039）
  * - SSH 项目：主机 id + 绝对目录；主机是数字员工自己 ~/.ssh 里登记的，候选取自能看到的员工
  *
- * 编辑能在 Git / SSH 之间换（服务端不让改 AWB / SSH，跨这两类时由调用方用新资源替换旧的）；还没转成 Git 的老资源编辑时按 Git 填；
+ * 编辑能在 Git / SVN / SSH 之间换（服务端不让改 AWB / SSH，跨这两类时由调用方用新资源替换旧的）；还没转成 Git 的老资源编辑时按 Git 填；
  * 资源最近一次拉取失败过（failure）时，把出问题的字段标红、下面写原因，改了这个字段就不再标。
  * Git 地址格式不对（或带了令牌）时字段下面写红字，保存按钮不可点。
  * 输入框里按回车 = 点保存；地址框里贴浏览器地址栏的 `…/tree/分支`（GitLab 是 `…/-/tree/分支`）、或敲完离开输入框时，会自动拆成仓库地址和 ref
@@ -28,7 +29,7 @@ import { sshHostCandidatesOptions, vcsConnectionsOptions, type HostCandidate } f
 import { Field, ProjectDialog } from './controls';
 import { type ResourceInput, type TeamProjectResource, gitUrlProblem, resourceMode, runErrorDetail, splitGitUrlRef } from './model';
 
-type Choice = 'git' | 'new' | 'ssh';
+type Choice = 'git' | 'new' | 'svn' | 'ssh';
 
 /** 服务端这几种错误码换成说人话的原因；其余照原文 */
 const ERROR_CODES = ['team_gitlab_repo_not_configured', 'team_gitlab_repo_exists'] as const;
@@ -37,7 +38,7 @@ const NO_HOSTS: HostCandidate[] = [];
 
 function initialChoice(res?: ResourceInput): Choice {
   if (!res) return 'git';
-  return res.kind === 'ssh' ? 'ssh' : 'git';
+  return res.kind === 'awb' ? 'git' : res.kind;
 }
 
 function str(ref: unknown, key: string): string {
@@ -105,8 +106,9 @@ export function ResourceForm({
   const [repoName, setRepoName] = useState('');
   const [hostId, setHostId] = useState(str(ref, 'host_id'));
   const [dir, setDir] = useState(str(ref, 'dir'));
+  const [svnUrl, setSvnUrl] = useState(str(ref, 'url'));
   const [label, setLabel] = useState(initial?.label ?? '');
-  const hosts = useQuery(sshHostCandidatesOptions(spaceId, choice === 'ssh'), teamQueryClient).data ?? NO_HOSTS;
+  const hosts = useQuery(sshHostCandidatesOptions(spaceId, choice === 'ssh' || choice === 'svn'), teamQueryClient).data ?? NO_HOSTS;
   const connections = useQuery({ ...vcsConnectionsOptions(spaceId), enabled: !initial }, teamQueryClient).data;
   const repoGroup = connections?.find((c) => c.repo_namespace);
   const [busy, setBusy] = useState(false);
@@ -143,16 +145,31 @@ export function ResourceForm({
         ? { ...base, kind: 'awb', ref: { source: 'new', ...(repoName.trim() ? { name: repoName.trim() } : {}), ...(blob ? { blob_id: blob.id } : {}) } }
         : null;
     const host = hosts.find((h) => h.id === hostId.trim());
+    const hostRef = { host_id: hostId.trim(), ...(host ? { host_label: host.label } : {}) };
+    if (choice === 'svn') return hostId.trim() && svnUrl.trim() ? { ...base, kind: 'svn', ref: { ...hostRef, url: svnUrl.trim() } } : null;
     return hostId.trim() && dir.trim()
       ? { ...base, kind: 'ssh', ref: { host_id: hostId.trim(), dir: dir.trim(), ...(host ? { host_label: host.label } : {}) } }
       : null;
-  }, [choice, gitUrl, gitRef, urlProblem, repoGroup, repoName, blob, hostId, dir, label, hosts]);
+  }, [choice, gitUrl, gitRef, urlProblem, repoGroup, repoName, blob, hostId, dir, svnUrl, label, hosts]);
   useEffect(() => onDraft?.(input, !!urlProblem), [input, urlProblem]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 拉取失败过：Git 标地址；SSH 解析不了主机标主机，否则标目录。改了那个字段就不再标
-  const problemField = !failure ? null : initial?.kind === 'ssh' ? (/could not resolve host/i.test(failure.error ?? '') ? 'host' : 'dir') : 'gitUrl';
-  const untouched = { gitUrl: gitUrl === str(ref, 'git_url'), host: hostId === str(ref, 'host_id'), dir: dir === str(ref, 'dir') };
-  const problem = (field: 'gitUrl' | 'host' | 'dir') =>
+  // 拉取失败过：Git 标地址；SVN 标地址；SSH 解析不了主机标主机，否则标目录。改了那个字段就不再标
+  const problemField = !failure
+    ? null
+    : initial?.kind === 'ssh'
+      ? /could not resolve host/i.test(failure.error ?? '')
+        ? 'host'
+        : 'dir'
+      : initial?.kind === 'svn'
+        ? 'svnUrl'
+        : 'gitUrl';
+  const untouched = {
+    gitUrl: gitUrl === str(ref, 'git_url'),
+    host: hostId === str(ref, 'host_id'),
+    dir: dir === str(ref, 'dir'),
+    svnUrl: svnUrl === str(ref, 'url'),
+  };
+  const problem = (field: keyof typeof untouched) =>
     problemField === field && untouched[field] && choice === initialChoice(initial)
       ? t('resource.lastFailure', { reason: runErrorDetail(failure?.error, t) })
       : '';
@@ -200,7 +217,7 @@ export function ResourceForm({
     onBlur: () => void splitGitUrl(gitUrl),
   };
 
-  const choices: Choice[] = initial ? ['git', 'ssh'] : ['git', 'new', 'ssh'];
+  const choices: Choice[] = initial ? ['git', 'svn', 'ssh'] : ['git', 'new', 'svn', 'ssh'];
 
   return (
     <>
@@ -261,9 +278,9 @@ export function ResourceForm({
         </>
       )}
 
-      {choice === 'ssh' && (
+      {(choice === 'ssh' || choice === 'svn') && (
         <>
-          <Field label={t('resource.host')} error={problem('host')}>
+          <Field label={t('resource.host')} hint={choice === 'svn' ? t('resource.svnHostHint') : undefined} error={problem('host')}>
             <Input
               value={hostId}
               onChange={setHostId}
@@ -282,9 +299,24 @@ export function ResourceForm({
               ))}
             </datalist>
           </Field>
-          <Field label={t('resource.dir')} hint={t('resource.dirHint')} error={problem('dir')}>
-            <Input value={dir} onChange={setDir} {...enterSubmits} size="md" mono placeholder="/data/project" ariaLabel={t('resource.dir')} error={!!problem('dir')} />
-          </Field>
+          {choice === 'ssh' ? (
+            <Field label={t('resource.dir')} hint={t('resource.dirHint')} error={problem('dir')}>
+              <Input value={dir} onChange={setDir} {...enterSubmits} size="md" mono placeholder="/data/project" ariaLabel={t('resource.dir')} error={!!problem('dir')} />
+            </Field>
+          ) : (
+            <Field label={t('resource.svnUrl')} hint={t('resource.svnUrlHint')} error={problem('svnUrl')}>
+              <Input
+                value={svnUrl}
+                onChange={setSvnUrl}
+                {...enterSubmits}
+                size="md"
+                mono
+                placeholder="svn://svn.example.com/usb_phy/trunk"
+                ariaLabel={t('resource.svnUrl')}
+                error={!!problem('svnUrl')}
+              />
+            </Field>
+          )}
         </>
       )}
 
@@ -306,7 +338,7 @@ export function ResourceForm({
   );
 }
 
-/** 模式徽标：Git = 并行，其余 = 原地。 */
+/** 模式徽标：Git = 并行，SVN = 每人一份，其余 = 原地。 */
 export function ModeBadge({ input, withHint = false }: { input: ResourceInput; withHint?: boolean }) {
   const { t } = useTranslation('teamProjects');
   const mode = resourceMode(input);
@@ -328,9 +360,10 @@ export function ModeBadge({ input, withHint = false }: { input: ResourceInput; w
   );
 }
 
-/** 资源的类型名和完整地址：Git 地址+ref、上传的文件夹名、空目录、SSH 主机:目录。 */
+/** 资源的类型名和完整地址：Git 地址+ref、SVN 主机 · 地址、上传的文件夹名、空目录、SSH 主机:目录。 */
 export function resourceSummary(res: ResourceInput, t: (key: string) => string): { kind: string; detail: string } {
   const ref = res.ref as Record<string, string>;
+  if (res.kind === 'svn') return { kind: t('resource.kind.svn'), detail: `${ref.host_label || ref.host_id} · ${ref.url}` };
   if (res.kind === 'ssh') return { kind: t('resource.kind.ssh'), detail: `${ref.host_label || ref.host_id}:${ref.dir}` };
   if (ref.source === 'git') return { kind: t('resource.kind.git'), detail: ref.ref ? `${ref.git_url} @ ${ref.ref}` : ref.git_url };
   if (ref.source === 'upload') return { kind: t('resource.kind.upload'), detail: res.label || ref.blob_id };

@@ -82,6 +82,7 @@ import { teamPath, useTeamSpaceId } from '../nav';
 import { QuickActionsSection } from '../quick-actions/QuickActionsSection';
 import { rememberRecent } from '../search/recent';
 import { PullRequestsSection } from '../vcs/PullRequestsSection';
+import { SvnCommitsSection } from '../vcs/SvnCommitsSection';
 import { WakeupHeaderChip } from '../wakeups/WakeupHeaderChip';
 import { WAKEUPS_SECTION_ID, WakeupsSection } from '../wakeups/WakeupsSection';
 
@@ -469,6 +470,7 @@ export function IssueDetailBody({
       <ParentSection issue={issue} parent={parent} onChange={changeProps} />
       <DuplicatesSection issue={issue} onChange={change} />
       <PullRequestsSection issueId={issue.id} identifier={issue.identifier} />
+      <SvnCommitsSection issueId={issue.id} />
       <DeliverablesSection issueId={issue.id} />
       <ExecutionLog runs={detail.runs} onChanged={detail.loadRuns} />
       <DetailsSection issue={issue} locale={i18n.language} />

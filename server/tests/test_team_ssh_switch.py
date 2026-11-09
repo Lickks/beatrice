@@ -92,3 +92,15 @@ def test_chat_on_an_ssh_project_is_gated_too() -> None:
     assert result == {"status": "blocked", "run_id": None, "reason": "ssh_disabled"}
     with h.ctx.session() as s:
         assert s.query(tm.TeamRun).filter(tm.TeamRun.chat_id == chat_id).count() == 0
+
+
+def test_svn_project_is_gated_like_an_ssh_project() -> None:
+    """SVN 项目也在远程机上干活（员工自己的 SSH 账号 checkout），SSH 开关关着同样不接。"""
+    h = TeamHarness()
+    sid, owner, project_id = _space_with_project(h, resource_kind="svn")
+    emp = _employee(h, owner, sid, ssh_enabled=False)
+    issue_id = _assign(h, owner, sid, project_id, emp)["result"]["id"]
+    assert _runs_of(h, issue_id) == []
+    with h.ctx.session() as s:
+        result = h.ctx.services["runs"].enqueue(s, employee_id=emp, trigger_source="assign", issue_id=issue_id)
+    assert result == {"status": "blocked", "run_id": None, "reason": "ssh_disabled"}

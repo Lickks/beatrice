@@ -51,10 +51,12 @@ export type ResourceRef =
   /** 还没转成 Git 的老资源：每名员工工位里各一份目录 */
   | { source: 'upload'; blob_id: string }
   | { source: 'empty' }
-  | { host_id: string; host_label?: string; dir: string };
+  | { host_id: string; host_label?: string; dir: string }
+  /** SVN 仓库：每名员工用自己的 SSH 账号在这台主机上 checkout 一份（ADR-0039） */
+  | { host_id: string; host_label?: string; url: string };
 
 export interface ResourceInput {
-  kind: 'awb' | 'ssh';
+  kind: 'awb' | 'svn' | 'ssh';
   ref: ResourceRef;
   label?: string;
 }
@@ -76,12 +78,19 @@ export function legacyError(res: ResourceInput): string {
   return typeof error === 'string' ? error : '';
 }
 
-/** Git（含新建的仓库）= 并行（每个任务一个 worktree），其余 = 原地（同一时间只跑一次）——与服务端 resource_execution 一致。 */
-export function resourceMode(res: ResourceInput): 'worktree' | 'in_place' {
+/**
+ * Git（含新建的仓库）= 并行（每个任务一个 worktree），SVN = 每名员工一份（员工之间并行），其余 = 原地（同一时间只跑一次）
+ * ——与服务端 resource_execution 一致。
+ */
+export function resourceMode(res: ResourceInput): 'worktree' | 'per_employee' | 'in_place' {
+  if (res.kind === 'svn') return 'per_employee';
   return res.kind === 'awb' && 'source' in res.ref && (res.ref.source === 'git' || res.ref.source === 'new')
     ? 'worktree'
     : 'in_place';
 }
+
+/** SVN 资源的地址（不是 SVN 资源返回 null） */
+export const svnRef = (res: ResourceInput) => (res.kind === 'svn' && 'url' in res.ref ? res.ref : null);
 
 export interface Actor {
   /** 小队只用来显示任务负责人的名字，不能当项目负责人 */
@@ -213,11 +222,16 @@ export function splitGitUrlRef(input: string): { url: string; ref?: string } {
   return m && ref ? { url: m[1].replace(/\.git$/i, ''), ref } : { url: input };
 }
 
-/** 没填名称时的卡片标题：Git 取仓库名，SSH 取最后一级目录，上传 / 空目录没有（用类型名）。 */
+/** 没填名称时的卡片标题：Git 取仓库名，SVN 取地址最后一级（trunk 取它上一级），SSH 取最后一级目录，上传 / 空目录没有（用类型名）。 */
 export function resourceTitle(res: ResourceInput): string {
   if (res.label) return res.label;
   const git = gitRef(res);
   if (git) return git.git_url.replace(/\/+$/, '').replace(/\.git$/, '').split(/[/:]/).pop() ?? '';
+  const svn = svnRef(res);
+  if (svn) {
+    const parts = svn.url.replace(/\/+$/, '').split('/');
+    return (parts[parts.length - 1] === 'trunk' && parts.length > 4 ? parts[parts.length - 2] : parts[parts.length - 1]) ?? '';
+  }
   if (res.kind === 'ssh' && 'dir' in res.ref) return res.ref.dir.replace(/\/+$/, '').split('/').pop() ?? '';
   return '';
 }
@@ -225,7 +239,7 @@ export function resourceTitle(res: ResourceInput): string {
 /**
  * 这个资源最近一次「准备工作环境」失败的运行（服务端不按资源记拉取结果，这里近似）：
  * 只看项目里各任务最近一次失败、原因是 environment_prepare_failed 的运行，报错原文里出现这个资源的
- * Git 地址（去掉结尾 .git）、或「Could not resolve host: <这个资源的主机>」、或 SSH 目录，就算它。
+ * Git 地址（去掉结尾 .git）、或「Could not resolve host: <这个资源的主机>」、或 SVN 地址、或 SSH 目录，就算它。
  */
 export function resourceFailure(res: ResourceInput, runs: TeamRun[]): TeamRun | undefined {
   const git = gitRef(res);
@@ -235,6 +249,8 @@ export function resourceFailure(res: ResourceInput, runs: TeamRun[]): TeamRun | 
       const resolve = /could not resolve host(?:name)?[:\s]+([^\s'":]+)/i.exec(error)?.[1];
       return error.includes(git.git_url.replace(/\.git$/, '')) || (!!host && resolve === host);
     }
+    const svn = svnRef(res);
+    if (svn) return !!svn.url && error.includes(svn.url);
     return res.kind === 'ssh' && 'dir' in res.ref && !!res.ref.dir && error.includes(res.ref.dir);
   };
   return runs

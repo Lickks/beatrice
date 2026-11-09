@@ -126,5 +126,10 @@
     "empty": "这个合并请求没有文件改动。",
     "truncated": "改动太多，这里没有全部列出。",
     "openInGitlab": "在 GitLab 中查看"
+  },
+  "svn": {
+    "title": "SVN 提交",
+    "uncommitted": "{{name}} 的工作副本里还有 {{count}} 个文件没提交",
+    "empty": "还没有提交到 SVN"
   }
 }

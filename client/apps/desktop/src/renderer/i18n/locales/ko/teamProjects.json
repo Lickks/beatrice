@@ -85,7 +85,8 @@
     "choice": {
       "git": "Git 저장소",
       "new": "GitLab에 새로 만들기",
-      "ssh": "SSH 프로젝트"
+      "ssh": "SSH 프로젝트",
+      "svn": "SVN 저장소"
     },
     "gitUrl": "Git URL",
     "gitRef": "브랜치, 태그 또는 커밋 (선택)",
@@ -99,7 +100,8 @@
       "git": "Git 저장소",
       "upload": "폴더",
       "empty": "빈 폴더",
-      "ssh": "SSH 디렉터리"
+      "ssh": "SSH 디렉터리",
+      "svn": "SVN 저장소"
     },
     "type": "리소스 유형",
     "removed": "리소스를 제거했습니다",
@@ -120,13 +122,18 @@
       "team_gitlab_repo_exists": "이 그룹에 같은 이름의 저장소가 이미 있습니다. 다른 이름을 쓰세요."
     },
     "legacy": "아직 직원마다 따로인 디렉터리입니다: 디지털 직원 한 명만 쓸 수 있고 목표에는 쓸 수 없습니다. 스페이스가 GitLab을 연결하고 새 저장소 그룹을 지정하면 자동으로 GitLab 저장소로 바뀝니다.",
-    "legacyError": "지난번 변환 실패: {{error}}"
+    "legacyError": "지난번 변환 실패: {{error}}",
+    "svnUrl": "SVN 주소",
+    "svnUrlHint": "저장소 또는 브랜치 주소(예: …/usb_phy/trunk). 로그인은 그 호스트에 있는 디지털 직원 자신의 계정(저장된 로그인 정보 또는 svn+ssh 키)을 씁니다. 여기에 비밀번호는 넣지 않습니다.",
+    "svnHostHint": "디지털 직원이 일할 머신입니다. 직원마다 이 호스트의 자기 계정으로 자기 home 아래에 하나씩 checkout합니다."
   },
   "mode": {
     "worktree": "병렬",
     "in_place": "제자리",
     "worktreeHint": "작업마다 브랜치 agent/<디지털 직원>/<작업>의 worktree를 만들어 여러 실행을 동시에 진행할 수 있습니다.",
-    "in_placeHint": "폴더에서 직접 작업합니다. 한 번에 하나만 실행되고 나중 실행은 대기합니다."
+    "in_placeHint": "폴더에서 직접 작업합니다. 한 번에 하나만 실행되고 나중 실행은 대기합니다.",
+    "per_employee": "한 사람에 하나",
+    "per_employeeHint": "디지털 직원마다 자기 계정에 작업 사본이 하나씩 있어 여러 명이 동시에 일할 수 있습니다. 커밋은 바로 SVN에 들어가며 플랫폼이 대신 커밋하지 않습니다."
   },
   "create": {
     "titlePlaceholder": "프로젝트 이름",

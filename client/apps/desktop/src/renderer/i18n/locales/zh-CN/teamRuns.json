@@ -274,5 +274,11 @@
   "push": {
     "ok": "分支 {{branch}} 已推到远端（{{sha}}）",
     "failed": "分支 {{branch}} 没推上去，这次的改动只在数字员工的工位里：{{error}}"
+  },
+  "svn": {
+    "committed": "提交到 SVN：{{revisions}}",
+    "none": "这次没有提交到 SVN",
+    "uncommitted": "工作副本里还有 {{count}} 个文件没提交，只在这名数字员工自己那份里：{{files}}",
+    "failed": "没能读到这次的 SVN 提交：{{error}}"
   }
 }

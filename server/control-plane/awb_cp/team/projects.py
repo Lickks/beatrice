@@ -4,7 +4,8 @@
   进度 = 已完成或取消的任务数 / 任务总数。成员可建可改，只有 owner / admin 能删，
   删除时任务解除关联后保留
 - 资源替代 Multica 的 GitHub 仓库 / 本地目录：``awb``（一个 Git 仓库，按任务开 worktree；可以填已有仓库地址，
-  也可以 ``{"source": "new"}`` 让平台在空间连的 GitLab 上新建，见 gitlab_repos）与 ``ssh``（远程机器上的目录）。
+  也可以 ``{"source": "new"}`` 让平台在空间连的 GitLab 上新建，见 gitlab_repos）、``svn``（SVN 仓库：每名员工用
+  自己的 SSH 账号在那台远程机器上 checkout 一份，见 ADR-0039）与 ``ssh``（远程机器上的目录）。
   一个项目可挂多个。还没转成 Git 的老资源（source upload / empty）只读不收
 - ``ctx.services["projects"]`` 就是本模块：第 6 项调 :func:`resource_execution` / :func:`issue_branch`
   决定工位、分支和串行锁；第 7 项的 MCP 工具调 :func:`create_project` 等写入函数（与 HTTP 同一套校验、
@@ -50,6 +51,8 @@ from awb_cp.team.statuses import PRIORITIES, is_terminal
 
 PROJECT_STATUSES = ("planned", "in_progress", "paused", "completed", "cancelled")
 AWB_SOURCES = ("git", "new")
+RESOURCE_KINDS = ("awb", "svn", "ssh")
+SVN_SCHEMES = ("svn", "svn+ssh", "http", "https", "file")
 GIT_REF_MAX = 255
 
 
@@ -160,14 +163,28 @@ def resource_execution(resource: tm.TeamProjectResource, *, employee_id: str) ->
     - awb + git → ``worktree``：每个任务一条 ``agent/<员工>/<任务>`` 分支、独立 worktree，可并发
     - 还没转成 Git 的老资源（awb + upload / empty）→ ``in_place``：同一员工在同一资源上同时只一次运行
       （目录在各员工自己的工位里，员工之间互不相干，锁 key 带 employee；只能一名员工用、不进目标，见 runs）
+    - svn → ``per_employee``：每名员工在远程机器上自己的账号下一份工作副本，员工之间并发，
+      同一员工在同一资源上同时只一次运行
     - ssh → ``in_place``：同一 SSH 项目同时只一次运行，不分员工（远程目录是共享的）
     """
     workspace = resource_workspace(resource)
+    if resource.kind == "svn":
+        return {"type": "svn", "mode": "per_employee", "lock": f"svn:{employee_id}:{resource.id}",
+                "workspace": workspace}
     if resource.kind == "ssh":
         return {"type": "ssh", "mode": "in_place", "lock": f"ssh:{resource.id}", "workspace": workspace}
     if (resource.ref_json or {}).get("source") == "git":
         return {"type": "git", "mode": "worktree", "lock": None, "workspace": workspace}
     return {"type": "dir", "mode": "in_place", "lock": f"awb:{employee_id}:{resource.id}", "workspace": workspace}
+
+
+def primary_resource(resources: list[tm.TeamProjectResource]) -> tm.TeamProjectResource | None:
+    """准备成工作目录的那个资源：第一个 AWB，没有就第一个 SVN，再没有就第一个 SSH。"""
+    for kind in RESOURCE_KINDS:
+        hit = next((r for r in resources if r.kind == kind), None)
+        if hit is not None:
+            return hit
+    return None
 
 
 def _branch_segment(value: str, fallback: str) -> str:
@@ -288,8 +305,23 @@ def normalize_resource_ref(session: Session, space_id: str, kind: str, ref: Any)
         if _str(ref, "host_label"):
             out["host_label"] = _str(ref, "host_label")
         return out
+    if kind == "svn":
+        host_id = _str(ref, "host_id")
+        if not host_id:
+            raise TeamError("svn: host_id is required", "team_invalid")
+        url = _str(ref, "url").rstrip("/")
+        parts = urlsplit(url)
+        if parts.scheme not in SVN_SCHEMES or not (parts.netloc or parts.scheme == "file") or not parts.path.strip("/"):
+            raise TeamError(f"svn: url must be a repository URL ({', '.join(SVN_SCHEMES)})", "team_invalid")
+        if parts.password:
+            # 资源表全团队可见；SVN 登录用数字员工那个远程账号自己的（登录缓存或 svn+ssh 密钥）
+            raise TeamError("svn: url must not embed a password", "team_invalid")
+        out = {"host_id": host_id, "url": url}
+        if _str(ref, "host_label"):
+            out["host_label"] = _str(ref, "host_label")
+        return out
     if kind != "awb":
-        raise TeamError(f"unknown kind {kind!r}; valid values: awb, ssh", "team_invalid")
+        raise TeamError(f"unknown kind {kind!r}; valid values: {', '.join(RESOURCE_KINDS)}", "team_invalid")
     if _enum(_str(ref, "source"), "source", AWB_SOURCES) == "new":
         raise TeamError("a new GitLab repository can only be created when adding a resource", "team_invalid")
     git_url = _str(ref, "git_url")
@@ -315,7 +347,7 @@ def normalize_resource_ref(session: Session, space_id: str, kind: str, ref: Any)
 
 
 def _identity(kind: str, ref: dict[str, Any]) -> tuple[Any, ...]:
-    """判重口径：SSH 看主机 + 目录，AWB 看来源参数（显示用的 host_label / default_branch_hint 不算）。"""
+    """判重口径：SSH 看主机 + 目录，SVN 看主机 + 地址，AWB 看来源参数（显示用的 host_label / default_branch_hint 不算）。"""
     skip = ("host_label", "default_branch_hint")
     return (kind, tuple(sorted((k, v) for k, v in ref.items() if k not in skip)))
 

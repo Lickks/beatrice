@@ -274,5 +274,11 @@
   "push": {
     "ok": "Branch {{branch}} pushed to the remote ({{sha}})",
     "failed": "Branch {{branch}} was not pushed, so this run's changes are only in the digital employee's workspace: {{error}}"
+  },
+  "svn": {
+    "committed": "Committed to SVN: {{revisions}}",
+    "none": "Nothing was committed to SVN in this run",
+    "uncommitted": "{{count}} files are still uncommitted, only in this digital employee's own working copy: {{files}}",
+    "failed": "Could not read this run's SVN commits: {{error}}"
   }
 }

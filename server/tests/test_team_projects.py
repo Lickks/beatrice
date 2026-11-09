@@ -129,6 +129,11 @@ def test_resource_validation() -> None:
         {"kind": "awb", "ref": {"source": "local"}},
         {"kind": "ssh", "ref": {"host_id": "h1", "dir": "relative/dir"}},
         {"kind": "ssh", "ref": {"dir": "/abs"}},
+        {"kind": "svn", "ref": {"url": "svn://ic-svn/usb/trunk"}},
+        {"kind": "svn", "ref": {"host_id": "h1", "url": "ic-svn/usb/trunk"}},
+        {"kind": "svn", "ref": {"host_id": "h1", "url": "git://ic-svn/usb"}},
+        {"kind": "svn", "ref": {"host_id": "h1", "url": "svn://ic-svn"}},
+        {"kind": "svn", "ref": {"host_id": "h1", "url": "https://u:secret@ic-svn/usb/trunk"}},
     ]
     for body in bad:
         assert call(x, "POST", path, x.bob, body, status=400)["code"] == "team_invalid", body
@@ -141,8 +146,16 @@ def test_resource_validation() -> None:
     ssh = call(x, "POST", path, x.bob, {"kind": "ssh", "ref": {"host_id": "h1", "host_label": "eda", "dir": "/data/proj/"}})
     assert ssh["ref"] == {"host_id": "h1", "host_label": "eda", "dir": "/data/proj"}
     call(x, "POST", path, x.bob, {"kind": "ssh", "ref": {"host_id": "h1", "dir": "/data/proj"}}, status=409)
-    assert [r["id"] for r in call(x, "GET", path, x.alice)] == [git["id"], ssh["id"]]
-    assert call(x, "GET", f"/projects/{p['id']}", x.alice)["resource_count"] == 2
+    svn = call(x, "POST", path, x.bob, {"kind": "svn", "ref": {"host_id": "h1", "host_label": "etx",
+                                                                "url": "svn+ssh://ic-svn/usb_phy/trunk/"}})
+    assert svn["ref"] == {"host_id": "h1", "host_label": "etx", "url": "svn+ssh://ic-svn/usb_phy/trunk"}
+    call(x, "POST", path, x.bob, {"kind": "svn", "ref": {"host_id": "h1", "url": "svn+ssh://ic-svn/usb_phy/trunk"}},
+         status=409)
+    assert call(x, "POST", path, x.bob, {"kind": "svn", "ref": {"host_id": "h1", "url": "file:///srv/svn/usb"}})
+    assert [r["id"] for r in call(x, "GET", path, x.alice)][:3] == [git["id"], ssh["id"], svn["id"]]
+    assert call(x, "GET", f"/projects/{p['id']}", x.alice)["resource_count"] == 4
+    for r in call(x, "GET", path, x.alice)[2:]:
+        call(x, "DELETE", f"/project-resources/{r['id']}", x.bob)
     # 新建仓库只在添加时；改资源时给 new 是错的
     call(x, "PUT", f"/project-resources/{git['id']}", x.bob, {"ref": {"source": "new"}}, status=400)
 
@@ -154,7 +167,8 @@ def test_resource_validation() -> None:
     call(x, "DELETE", f"/project-resources/{ssh['id']}", x.bob)
     assert len(call(x, "GET", path, x.alice)) == 1
     kinds = [e for e in events(x, x.alice) if e.startswith("project_resource:")]
-    assert kinds == ["project_resource:created"] * 2 + ["project_resource:updated", "project_resource:deleted"]
+    assert kinds == (["project_resource:created"] * 4 + ["project_resource:deleted"] * 2
+                     + ["project_resource:updated", "project_resource:deleted"])
 
 
 def test_create_project_with_resources_is_atomic() -> None:
@@ -173,16 +187,23 @@ def test_resource_execution_rules_and_service() -> None:
     p = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "P", "resources": [
         {"kind": "awb", "ref": {"source": "git", "git_url": "https://gitlab.x/a/b.git"}},
         {"kind": "ssh", "ref": {"host_id": "h", "dir": "/d"}},
+        {"kind": "svn", "ref": {"host_id": "h", "url": "svn://ic/usb/trunk"}},
     ]})
     svc = x.h.ctx.services["projects"]
     with x.h.ctx.session() as s:
         # 还没转成 Git 的老资源：每名员工工位里各一份
         s.add(tm.TeamProjectResource(id="tpr_legacy", project_id=p["id"], space_id="tsp", kind="awb",
-                                     ref_json={"source": "empty"}, label="", position=2, created_by=x.alice["id"],
+                                     ref_json={"source": "empty"}, label="", position=3, created_by=x.alice["id"],
                                      created_at=iso()))
     with x.h.ctx.session() as s:
-        git, ssh, empty = svc.project_resources(s, p["id"])
-        assert svc.project_view(s, s.get(tm.TeamProject, p["id"]))["resource_count"] == 3
+        git, ssh, svn, empty = svc.project_resources(s, p["id"])
+        assert svc.project_view(s, s.get(tm.TeamProject, p["id"]))["resource_count"] == 4
+        # 一人一份工作副本：员工之间不互锁，同一员工在同一资源上串行
+        v1, v2 = resource_execution(svn, employee_id="u_emp"), resource_execution(svn, employee_id="u_other")
+        assert (v1["type"], v1["mode"]) == ("svn", "per_employee") and v1["lock"] == f"svn:u_emp:{svn.id}" != v2["lock"]
+        # 工作目录：先 AWB，再 SVN，再 SSH
+        assert svc.primary_resource([ssh, svn, git]) is git and svc.primary_resource([ssh, svn]) is svn
+        assert svc.primary_resource([ssh]) is ssh and svc.primary_resource([]) is None
         g = resource_execution(git, employee_id="u_emp")
         assert (g["type"], g["mode"], g["lock"]) == ("git", "worktree", None)
         e1, e2 = resource_execution(empty, employee_id="u_emp"), resource_execution(empty, employee_id="u_other")

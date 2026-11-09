@@ -469,13 +469,27 @@ def _entry(name: str, **kw: Any) -> dict[str, Any]:
             "cleanup_at": None, "ssh": None, "scratch": True, **kw}
 
 
+def _svn_copy(session: Session, row: tm.TeamEmployee, resource: tm.TeamProjectResource) -> str:
+    """SVN 资源：员工在远程机上那份工作副本的路径，取最近一次运行报上来的（还没跑过就没有）。"""
+    if resource.kind != "svn":
+        return ""
+    for run in session.scalars(select(tm.TeamRun).where(
+            tm.TeamRun.lock_key == f"svn:{row.user_id}:{resource.id}", tm.TeamRun.completed_at.is_not(None))
+            .order_by(tm.TeamRun.completed_at.desc()).limit(20)):
+        path = str(((run.context_json or {}).get("svn") or {}).get("path") or "")
+        if path.startswith("/"):
+            return path
+    return ""
+
+
 def workspace_entries(session: Session, row: tm.TeamEmployee, node_rows: list[dict[str, Any]],
                       ssh_host_ids: set[str], focus_run_id: str | None
                       ) -> tuple[list[dict[str, Any]], dict[str, str] | None]:
     """员工手里的工作目录 → 人看得懂的清单。
 
     节点上还在的目录：挂项目的叫项目名，其余按最近一次在里面跑的任务 / 对话 / 目标起名；
-    SSH 项目只要员工登记了那台主机就列（远程目录本来就在），Server 侧还没有临时目录的 ``scratch=False``。
+    SSH 项目只要员工登记了那台主机就列（远程目录本来就在），SVN 项目在员工跑过、知道它那份工作副本在哪之后列；
+    Server 侧还没有临时目录的 ``scratch=False``。
     """
     from awb_cp.team.projects import resource_workspace
 
@@ -488,14 +502,15 @@ def workspace_entries(session: Session, row: tm.TeamEmployee, node_rows: list[di
         name = resource_workspace(resource)
         ref = dict(resource.ref_json or {})
         host = str(ref.get("host_id") or "")
+        remote_dir = str(ref.get("dir") or "") if resource.kind == "ssh" else _svn_copy(session, row, resource)
         entry = entries.get(name)
         if entry is None:
-            if resource.kind != "ssh" or host not in ssh_host_ids:
+            if not remote_dir or host not in ssh_host_ids:
                 continue
             entry = entries[name] = _entry(name, scratch=False)
         entry.update(kind="project", title=project.title)
-        if resource.kind == "ssh":
-            entry["ssh"] = {"host": host, "dir": str(ref.get("dir") or "")}
+        if resource.kind == "ssh" or remote_dir:
+            entry["ssh"] = {"host": host, "dir": remote_dir}
     focus = None
     runs = session.scalars(select(tm.TeamRun)
                            .where(tm.TeamRun.employee_id == row.user_id, tm.TeamRun.work_dir.is_not(None))
