@@ -1,7 +1,7 @@
 // Team 原生聊天。公共 HTTP 准备数据，真实界面发送和观察；不读写 renderer store / 产品内部对象。
 import assert from 'node:assert/strict';
 import {
-  acc, accName, admin, after, app, before, CP_URL, detach, ensureFixtureProject, go,
+  acc, accName, admin, after, app, before, CP_URL, deleteGitlabRepo, detach, ensureFixtureProject, gitlabEmployeeEnv, gitlabRepo, go,
   openNewDraftForProject, PASSWORD, press, SSH_BASE, TEAM_MODEL, test, USER, WEEKLY,
 } from './desktop.mjs';
 
@@ -65,18 +65,23 @@ async function fixture(engine, projectKind) {
   const model = models.find((m) => m.id === TEAM_MODEL)?.id ?? models[0].id;
   employee = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
     name: accName('emp'), engine, model, access: 'space',
+    ...(projectKind === 'awb' ? { custom_env: gitlabEmployeeEnv() } : {}),
   });
   let projectId;
   if (projectKind) {
     const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { title: accName('native-project') });
     projectId = project.id;
-    let resource = { kind: 'awb', ref: { source: 'empty' } };
+    let resource;
     if (projectKind === 'ssh') {
       const hostId = accName('sshhost');
       await api('POST', `/team/v1/employees/${employee.id}/ssh-hosts`, {
         id: hostId, host: target.host, port: target.port, user: target.user, auth: 'password', secret: target.password,
       });
       resource = { kind: 'ssh', ref: { host_id: hostId, dir: target.dir } };
+    } else {
+      const gitUrl = await gitlabRepo('native');
+      cleanup.push(() => deleteGitlabRepo(gitUrl));
+      resource = { kind: 'awb', ref: { source: 'git', git_url: gitUrl, ref: 'main' } };
     }
     await api('POST', `/team/v1/projects/${projectId}/resources`, resource);
   }

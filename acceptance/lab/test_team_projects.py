@@ -76,34 +76,30 @@ def _upload(me: Node, space_id: str, name: str) -> str:
 
 
 @pytest.mark.case("W-11")
-def test_awb_resources_three_sources_and_rejections(me: Node, space: str, project: str) -> None:
+def test_awb_resources_are_git_repositories_and_rejections(me: Node, space: str, project: str) -> None:
     path = f"/projects/{project}/resources"
     blob = _upload(me, space, f"{acc_name('zip')}.zip")
-    added = [
-        must(me, "POST", path, {"kind": "awb", "ref": {"source": "git", "git_url": "https://gitlab.example/acc/app.git",
-                                                       "ref": "main"}}),
-        must(me, "POST", path, {"kind": "awb", "ref": {"source": "upload", "blob_id": blob}}),
-        must(me, "POST", path, {"kind": "awb", "ref": {"source": "empty"}}),
-    ]
-    assert [r["ref"]["source"] for r in added] == ["git", "upload", "empty"]
+    added = [must(me, "POST", path, {"kind": "awb", "ref": {"source": "git", "git_url": "https://gitlab.example/acc/app.git",
+                                                              "ref": "main"}})]
+    assert added[0]["ref"]["source"] == "git"
+    # 每名员工各一份的目录不再能新加；没连 GitLab、没设组时不能新建仓库
+    for body, code in (({"kind": "awb", "ref": {"source": "upload", "blob_id": blob}}, "team_invalid"),
+                       ({"kind": "awb", "ref": {"source": "empty"}}, "team_invalid"),
+                       ({"kind": "awb", "ref": {"source": "new", "name": acc_name("repo")}}, "team_gitlab_repo_not_configured")):
+        r = team(me, "POST", path, body)
+        assert (r.status, r.code) == (400, code), f"应被拒: {body} → {r.status} {r.body!r:.200}"
     assert [r["id"] for r in must(me, "GET", path)] == [r["id"] for r in added]
-    assert must(me, "GET", f"/projects/{project}")["resource_count"] == 3
+    assert must(me, "GET", f"/projects/{project}")["resource_count"] == 1
 
-    other = _new_space(me)
-    try:
-        foreign = _upload(me, other, f"{acc_name('zip')}.zip")
-        for body in (
-            {"kind": "awb", "ref": {"source": "git", "git_url": "not a url"}},
-            {"kind": "awb", "ref": {"source": "git", "git_url": "https://u:secret@gitlab.example/acc/app.git"}},
-            {"kind": "awb", "ref": {"source": "upload", "blob_id": foreign}},
-        ):
-            r = team(me, "POST", path, body)
-            assert r.status == 400, f"应被拒: {body} → {r.status} {r.body!r:.200}"
-        dup = team(me, "POST", path, {"kind": "awb", "ref": {"source": "git", "git_url": "https://gitlab.example/acc/app.git",
-                                                             "ref": "main"}})
-        assert dup.status == 409, f"重复挂同一资源应被拒: {dup.status}"
-    finally:
-        _drop_space(me, other)
+    for body in (
+        {"kind": "awb", "ref": {"source": "git", "git_url": "not a url"}},
+        {"kind": "awb", "ref": {"source": "git", "git_url": "https://u:secret@gitlab.example/acc/app.git"}},
+    ):
+        r = team(me, "POST", path, body)
+        assert r.status == 400, f"应被拒: {body} → {r.status} {r.body!r:.200}"
+    dup = team(me, "POST", path, {"kind": "awb", "ref": {"source": "git", "git_url": "https://gitlab.example/acc/app.git",
+                                                         "ref": "main"}})
+    assert dup.status == 409, f"重复挂同一资源应被拒: {dup.status}"
     assert [r["id"] for r in must(me, "GET", path)] == [r["id"] for r in added]
 
 
@@ -129,7 +125,8 @@ def test_progress_and_delete_keeps_issues(me: Node, space: str, project: str, tm
     must(me, "PATCH", f"/issues/{issues[1]}", {"status": "cancelled"})
     got = must(me, "GET", f"/projects/{project}")
     assert (got["done_count"], got["issue_count"]) == (2, 3)
-    must(me, "POST", f"/projects/{project}/resources", {"kind": "awb", "ref": {"source": "empty"}})
+    must(me, "POST", f"/projects/{project}/resources", {"kind": "awb", "ref": {"source": "git",
+                                                                            "git_url": "https://gitlab.example/acc/app.git"}})
 
     acct = tmp_account()
     member = acct.login()

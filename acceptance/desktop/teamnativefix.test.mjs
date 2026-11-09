@@ -4,7 +4,7 @@
 // 验收轮：ACC_WEEKLY=1 ACC_CASE=D-1985 ACC_FILE_TIMEOUT=3000000（四矩阵）；D-1986 可单独过滤运行。
 import assert from 'node:assert/strict';
 import {
-  acc, accName, admin, after, app, before, CP_URL, detach, go, node, press,
+  acc, accName, admin, after, app, before, CP_URL, deleteGitlabRepo, detach, gitlabEmployeeEnv, gitlabRepo, go, node, press,
   SSH_BASE, TEAM_MODEL, test, WEEKLY,
 } from './desktop.mjs';
 
@@ -49,7 +49,7 @@ async function history(chat) {
   assert.fail('原始事件分页超限');
 }
 
-async function fixture(engine, builtin, run) {
+async function fixture(engine, builtin, run, kind) {
   const name = accName(builtin ? 'builtin-starters' : 'imagegen');
   const space = await api('POST', '/spaces', { name, slug: name });
   let employee;
@@ -64,6 +64,7 @@ async function fixture(engine, builtin, run) {
       })
       : await api('POST', `/spaces/${space.id}/employees`, {
         name: accName('imagegen-employee'), engine, access: 'space', model: model.id,
+        ...(kind === 'ssh' ? {} : { custom_env: gitlabEmployeeEnv() }),
       });
     assert.ok(employee.username, '公开员工结果缺少清理所需的 username');
     await run({ space, employee, engine });
@@ -169,6 +170,7 @@ for (const engine of ['claude', 'codex']) for (const kind of ['awb', 'ssh']) {
   test(acc.case('D-1985', `真实生图只一条工具行，live 与冷回放标识相同（${engine} · ${kind}）`), weekly, async () => {
     await fixture(engine, false, async (ctx) => {
       const errors = [];
+      let gitUrl;
       const onConsole = (message) => {
         if (/Encountered two children with the same key/i.test(message.text())) errors.push(message.text());
       };
@@ -177,7 +179,7 @@ for (const engine of ['claude', 'codex']) for (const kind of ['awb', 'ssh']) {
       page.on('pageerror', onError);
       try {
         const project = await api('POST', `/spaces/${ctx.space.id}/projects`, { title: accName('imagegen-project') });
-        let resource = { kind: 'awb', ref: { source: 'empty' } };
+        let resource;
         if (kind === 'ssh') {
           assert.ok(process.env.ACC_SSH_PASSWORD, 'SSH 矩阵需要 ACC_SSH_PASSWORD');
           const host = accName('imagegen-ssh');
@@ -186,6 +188,9 @@ for (const engine of ['claude', 'codex']) for (const kind of ['awb', 'ssh']) {
             user: process.env.ACC_SSH_USER ?? 'sshtest', auth: 'password', secret: process.env.ACC_SSH_PASSWORD,
           });
           resource = { kind: 'ssh', ref: { host_id: host, dir: process.env.ACC_SSH_DIR ?? SSH_BASE } };
+        } else {
+          gitUrl = await gitlabRepo('imagegen');
+          resource = { kind: 'awb', ref: { source: 'git', git_url: gitUrl, ref: 'main' } };
         }
         await api('POST', `/projects/${project.id}/resources`, resource);
         const chat = await api('POST', `/spaces/${ctx.space.id}/chats`, {
@@ -221,8 +226,9 @@ for (const engine of ['claude', 'codex']) for (const kind of ['awb', 'ssh']) {
       } finally {
         page.off('console', onConsole);
         page.off('pageerror', onError);
+        if (gitUrl) await deleteGitlabRepo(gitUrl);
       }
-    });
+    }, kind);
   });
 }
 

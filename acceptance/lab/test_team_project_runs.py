@@ -11,12 +11,10 @@ import secrets
 import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
-from io import BytesIO
-from zipfile import ZipFile
 
 import pytest
 
-from lab import CP_URL, Cp, Node, acc_name, http, target_sh
+from lab import Cp, Node, acc_name, target_sh
 from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER
 from test_team_tools import ENGINES, must, need_docker, new_issue, team, team_space, wait_run
 
@@ -76,34 +74,6 @@ def test_employee_pushes_task_branch_on_git_resource(cp: Cp, me: Node, engine: s
         content = git_sh(f"git --git-dir={bare} show {branch}:{secret}.txt")
         assert content.strip() == secret
         assert git_sh(f"git --git-dir={bare} rev-parse main") == main_before, "main 被改了"
-
-
-@pytest.mark.case("W-1131")
-@pytest.mark.weekly
-@pytest.mark.slow(600)
-@pytest.mark.parametrize("engine", ENGINES)
-def test_uploaded_project_reuses_employee_changes_on_next_run(cp: Cp, me: Node, engine: str) -> None:
-    secret = acc_name("upload-reuse")
-    with team_space(cp, me, engine) as (sid, emp):
-        archive = BytesIO()
-        with ZipFile(archive, "w") as zipped:
-            zipped.writestr("acc-seed.txt", "initial uploaded content")
-        uploaded = http("POST", f"{CP_URL}/team/v1/spaces/{sid}/blobs", data=archive.getvalue(), token=me.token,
-                        headers={"X-Filename": f"{secret}.zip", "Content-Type": "application/zip"})
-        assert uploaded.ok, f"上传项目失败: {uploaded.status} {uploaded.body!r:.300}"
-        project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": secret}), "建项目")["id"]
-        must(team("POST", f"/projects/{project}/resources", me,
-                  {"kind": "awb", "ref": {"source": "upload", "blob_id": uploaded.result["id"]}}), "挂上传资源")
-        first = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
-                          description=f"In your current working directory replace acc-seed.txt with exactly {secret}. Do nothing else.")
-        run = wait_run(me, first["id"])
-        assert run["status"] == "completed", f"首次运行失败: {run.get('failure_reason')}"
-        second = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
-                           description="Read acc-seed.txt from your current working directory. Reply with its exact content. Do not modify it.")
-        reused = wait_run(me, second["id"])
-        assert reused["status"] == "completed", f"复用运行失败: {reused.get('failure_reason')}"
-        detail = must(team("GET", f"/runs/{reused['id']}", me), "取运行结果")
-        assert secret in detail.get("result_output", ""), "后续运行没有读到员工保留的项目内容"
 
 
 @pytest.mark.case("W-83")

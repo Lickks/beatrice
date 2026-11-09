@@ -3,7 +3,7 @@
 W-984 并发改同一条任务 / 评论的乐观锁；W-985 删在用的属性选项；W-986 目标达成条件原样读回、没改不记修改；
 W-987 非法字段一律 400；W-988 员工归档后快捷操作照常改；W-989 附件上传的大小与成员门禁；
 W-990 禁用账号后事件流断开；W-991 工具按名字设属性认没删的；W-992 归档的自动化不收触发器改动；
-W-993 同一员工的两条任务挂同一个上传项目，第二条等目录后自动开跑（[双]，周档）。
+W-993 同一员工的两条任务挂同一个 SSH 项目（原地模式），第二条等目录后自动开跑（[双]，周档）。
 
 W-991 要 docker exec 进节点容器打回环工具入口，只在测试机上跑；W-993 让数字员工真跑，只在周档跑。
 """
@@ -11,11 +11,9 @@ W-991 要 docker exec 进节点容器打回环工具入口，只在测试机上�
 from __future__ import annotations
 
 import http.client
-import io
 import json
 import threading
 import time
-import zipfile
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -24,7 +22,7 @@ import pytest
 from lab import CP_URL, Cp, Node, Resp, acc_name
 from lab import http as lab_http
 from test_team_autopilots import new_autopilot
-from test_team_employees import new_employee, space_with_employees
+from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER, new_employee, space_with_employees
 from test_team_goals import new_goal
 from test_team_quick_actions import new_action
 from test_team_solo import call, solo_token
@@ -299,15 +297,6 @@ def test_archived_autopilot_rejects_trigger_changes(cp: Cp, me: Node) -> None:
         assert triggers() == before, "归档的自动化触发器被改了"
 
 
-def upload_zip(node: Node, sid: str) -> str:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as z:
-        z.writestr("acc.txt", "acc")
-    r = lab_http("POST", f"{CP_URL}/team/v1/spaces/{sid}/blobs", data=buf.getvalue(), token=node.token,
-             headers={"X-Filename": f"{acc_name('zip')}.zip", "Content-Type": "application/zip"})
-    return must(r, "上传 zip")["id"]
-
-
 @pytest.mark.case("W-993")
 @pytest.mark.weekly
 @pytest.mark.slow(600)
@@ -315,9 +304,14 @@ def upload_zip(node: Node, sid: str) -> str:
 def test_second_run_waits_for_directory_then_runs(cp: Cp, me: Node, engine: str) -> None:
     with space_with_employees(cp, me) as (sid, made):
         emp = new_employee(me, sid, made, engine=engine, access="space", max_concurrent=W986_CONCURRENCY)
+        # 原地模式的项目目录只剩 SSH 项目（Git 项目每个任务一个 worktree，不排队）：靶机家目录，只读
+        host_id = acc_name("sshhost")
+        must(team("POST", f"/employees/{emp['id']}/ssh-hosts", me,
+                  {"id": host_id, "host": TARGET_HOST, "port": 22, "user": TARGET_USER, "auth": "password",
+                   "secret": TARGET_PASSWORD}), "登记 SSH 主机")
         project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")["id"]
         must(team("POST", f"/projects/{project}/resources", me,
-                  {"kind": "awb", "ref": {"source": "upload", "blob_id": upload_zip(me, sid)}}), "挂上传资源")
+                  {"kind": "ssh", "ref": {"host_id": host_id, "dir": f"/home/{TARGET_USER}"}}), "挂 SSH 资源")
         task = "Reply with the single word OK. Do nothing else."
         first = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"], description=task)
         second = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],

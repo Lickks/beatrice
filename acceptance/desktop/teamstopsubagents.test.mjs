@@ -1,7 +1,7 @@
 // D-1967：Team Codex 主停止级联到后台及嵌套子代理。只经公开 HTTP 与真实界面驱动。
 import assert from 'node:assert/strict';
 import {
-  acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD,
+  acc, accName, admin, after, app, before, CP_URL, deleteGitlabRepo, detach, gitlabEmployeeEnv, gitlabRepo, go, PASSWORD,
   press, SSH_BASE, TEAM_MODEL, test, USER, WEEKLY,
 } from './desktop.mjs';
 
@@ -65,9 +65,10 @@ async function fixture(kind) {
   assert.ok(models.length, 'Codex 没有可用模型');
   employee = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
     name: accName('emp'), engine: 'codex', model: models.find((m) => m.id === TEAM_MODEL)?.id ?? models[0].id, access: 'space',
+    ...(kind === 'ssh' ? {} : { custom_env: gitlabEmployeeEnv() }),
   });
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { title: accName('project') });
-  let resource = { kind: 'awb', ref: { source: 'empty' } };
+  let resource;
   if (kind === 'ssh') {
     assert.ok(process.env.ACC_SSH_PASSWORD, 'SSH 矩阵必须配置 ACC_SSH_PASSWORD');
     const hostId = accName('sshhost');
@@ -77,6 +78,10 @@ async function fixture(kind) {
       port: Number(process.env.ACC_SSH_PORT ?? 22), user, auth: 'password', secret: process.env.ACC_SSH_PASSWORD,
     });
     resource = { kind: 'ssh', ref: { host_id: hostId, dir: process.env.ACC_SSH_DIR ?? (process.env.ACC_SSH_USER ? `/home/${user}` : SSH_BASE) } };
+  } else {
+    const gitUrl = await gitlabRepo('stop');
+    cleanup.push(() => deleteGitlabRepo(gitUrl));
+    resource = { kind: 'awb', ref: { source: 'git', git_url: gitUrl, ref: 'main' } };
   }
   await api('POST', `/team/v1/projects/${project.id}/resources`, resource);
   const chat = await api('POST', `/team/v1/spaces/${space.id}/chats`, {

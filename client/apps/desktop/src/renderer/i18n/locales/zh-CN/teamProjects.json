@@ -83,7 +83,7 @@
     "remove": "移除资源",
     "none": "还没有资源。",
     "choice": {
-      "git": "已有仓库",
+      "git": "Git 仓库",
       "new": "在 GitLab 上新建",
       "ssh": "SSH 项目"
     },

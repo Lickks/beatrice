@@ -751,3 +751,58 @@ export async function node(username = USER, password = PASSWORD) {
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+// 验收用的真 GitLab（公司 GitLab）：只在组 ACC_GITLAB_GROUP（默认 beatrice-acc）里建 / 删 acc- 仓库。
+// 令牌 ACC_GITLAB_TOKEN 是这个组 Owner 的 api 令牌，放本机环境变量，不进仓库。
+// ---------------------------------------------------------------------------
+
+export const GITLAB_URL = (process.env.ACC_GITLAB_URL ?? 'http://10.0.9.222').replace(/\/$/, '');
+export const GITLAB_GROUP = process.env.ACC_GITLAB_GROUP ?? 'beatrice-acc';
+
+export function gitlabToken() {
+  const token = process.env.ACC_GITLAB_TOKEN;
+  assert.ok(token, '需要 ACC_GITLAB_TOKEN：公司 GitLab 上 beatrice-acc 组 Owner 的 api 令牌，放本机环境变量');
+  return token;
+}
+
+export async function gitlab(method, apiPath, body, { ok404 = false } = {}) {
+  const res = await fetch(`${GITLAB_URL}/api/v4${apiPath}`, {
+    method,
+    headers: { 'PRIVATE-TOKEN': gitlabToken(), 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (ok404 && res.status === 404) return null;
+  const text = await res.text();
+  assert.ok(res.ok, `GitLab ${method} ${apiPath} → ${res.status} ${text.slice(0, 300)}`);
+  return text ? JSON.parse(text) : null;
+}
+
+const repoPath = (gitUrl) => gitUrl.replace(`${GITLAB_URL}/`, '').replace(/\.git$/, '');
+
+/** 在验收组里建一个只有 README 的 acc- 仓库（数字员工 clone 用），返回 http 地址；收尾用 deleteGitlabRepo。 */
+export async function gitlabRepo(kind = 'repo') {
+  const group = await gitlab('GET', `/namespaces/${encodeURIComponent(GITLAB_GROUP)}`);
+  const project = await gitlab('POST', '/projects', {
+    name: accName(kind), namespace_id: group.id, visibility: 'private', initialize_with_readme: true, default_branch: 'main',
+  });
+  return project.http_url_to_repo;
+}
+
+/** 删用例建的 acc- 仓库；已经没了不算错。 */
+export async function deleteGitlabRepo(gitUrl) {
+  const p = repoPath(gitUrl);
+  assert.ok(p.startsWith(`${GITLAB_GROUP}/acc-`), `只删用例建的 acc- 仓库: ${p}`);
+  await gitlab('DELETE', `/projects/${encodeURIComponent(p)}`, undefined, { ok404: true });
+}
+
+/** 读仓库某个分支上的文件；没有返回 null。 */
+export async function gitlabFile(gitUrl, ref, filePath) {
+  const got = await gitlab('GET', `/projects/${encodeURIComponent(repoPath(gitUrl))}/repository/files/${encodeURIComponent(filePath)}?ref=${encodeURIComponent(ref)}`, undefined, { ok404: true });
+  return got ? Buffer.from(got.content, 'base64').toString() : null;
+}
+
+/** 数字员工的环境变量：它用这个令牌 clone / push（令牌只发给这个 GitLab 主机）。 */
+export function gitlabEmployeeEnv() {
+  return { GITLAB_TOKEN: gitlabToken(), GITLAB_URL };
+}

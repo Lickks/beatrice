@@ -11,6 +11,7 @@ import pytest
 
 from lab import Cp, Node, acc_name
 from test_team_employees import lab_model
+from test_team_project_runs import git_daemon
 from test_team_tools import (ENGINES, RUN_TIMEOUT, by_employee, comments, must, need_docker, new_issue, on_node, runs,
                              team, team_space, wait_run)
 
@@ -47,7 +48,7 @@ def test_run_after_engine_switch_starts_a_fresh_session(cp: Cp, me: Node, first:
 @pytest.mark.parametrize("engine", ENGINES)
 def test_run_after_moving_the_issue_into_a_project_continues_without_a_failed_run(cp: Cp, me: Node, engine: str) -> None:
     secret = acc_name("w904")
-    with team_space(cp, me, engine) as (sid, emp):
+    with git_daemon() as (git_url, _bare), team_space(cp, me, engine) as (sid, emp):
         issue = new_issue(me, sid)
         mention = f"[@{emp['name']}](mention://employee/{emp['id']})"
         must(team("POST", f"/issues/{issue['id']}/comments", me, {"content": f"{mention} reply with exactly `OK`."}),
@@ -56,7 +57,8 @@ def test_run_after_moving_the_issue_into_a_project_continues_without_a_failed_ru
         assert run1["status"] == "completed", f"首次运行没成功: {run1!r:.400}"
 
         project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")["id"]
-        must(team("POST", f"/projects/{project}/resources", me, {"kind": "awb", "ref": {"source": "empty"}}), "挂空目录资源")
+        must(team("POST", f"/projects/{project}/resources", me,
+                  {"kind": "awb", "ref": {"source": "git", "git_url": git_url, "ref": "main"}}), "挂 Git 资源")
         must(team("PATCH", f"/issues/{issue['id']}", me, {"project_id": project}), "把任务挪进项目")
         must(team("POST", f"/issues/{issue['id']}/comments", me,
                   {"content": f"{mention} reply to this comment with exactly `{secret}`."}), "发评论")

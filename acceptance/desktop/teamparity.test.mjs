@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {
   acc, accName, admin, after, app, before, chooseEngine, chooseModel, CP_URL,
-  deleteSession, detach, ensureFixtureProject, ensureFixtureSshProject, go, node,
+  deleteGitlabRepo, deleteSession, detach, ensureFixtureProject, ensureFixtureSshProject, gitlabEmployeeEnv, gitlabRepo, go, node,
   openNewDraftForProject, openRightTab, press, sendChatMessage, SSH_BASE,
   TEAM_MODEL, test, waitSessionIdle, WEEKLY,
 } from './desktop.mjs';
@@ -60,9 +60,10 @@ async function teamFixture(engine, kind) {
   assert.ok(models.length, `${engine} 没有模型`);
   employee = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
     name: accName('parity-employee'), engine, model: models.find((m) => m.id === TEAM_MODEL)?.id ?? models[0].id, access: 'space',
+    ...(kind === 'ssh' ? {} : { custom_env: gitlabEmployeeEnv() }),
   });
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { title: accName('parity-project') });
-  let resource = { kind: 'awb', ref: { source: 'empty' } };
+  let resource;
   if (kind === 'ssh') {
     assert.ok(process.env.ACC_SSH_PASSWORD, 'SSH 用例需要环境变量 ACC_SSH_PASSWORD');
     const hostId = accName('parity-ssh');
@@ -72,6 +73,10 @@ async function teamFixture(engine, kind) {
       auth: 'password', secret: process.env.ACC_SSH_PASSWORD,
     });
     resource = { kind: 'ssh', ref: { host_id: hostId, dir: process.env.ACC_SSH_DIR ?? (process.env.ACC_SSH_USER ? `/home/${process.env.ACC_SSH_USER}` : SSH_BASE) } };
+  } else {
+    const gitUrl = await gitlabRepo('parity');
+    cleanup.push(() => deleteGitlabRepo(gitUrl));
+    resource = { kind: 'awb', ref: { source: 'git', git_url: gitUrl, ref: 'main' } };
   }
   await api('POST', `/team/v1/projects/${project.id}/resources`, resource);
   const chat = await api('POST', `/team/v1/spaces/${space.id}/chats`, {

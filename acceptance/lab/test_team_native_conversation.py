@@ -19,6 +19,7 @@ from lab import CP_URL, Cp, Node, acc_name, http
 from test_team_chat import new_chat, send
 from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER, add_member
 from test_team_spaces import listen
+from test_team_project_runs import git_daemon
 from test_team_tools import ENGINES, RUN_TIMEOUT, TERMINAL, must, new_issue, team, team_space, wait_run
 
 
@@ -139,10 +140,10 @@ def tool_outputs(rows: list[dict[str, Any]], engine: str) -> list[str]:
     return out
 
 
-def chat_project(node: Node, sid: str, emp: dict[str, Any], kind: str) -> str:
+def chat_project(node: Node, sid: str, emp: dict[str, Any], kind: str, git_url: str) -> str:
     project = must(team("POST", f"/spaces/{sid}/projects", node, {"title": acc_name("native-project")}), "建项目")
     if kind == "awb":
-        resource = {"kind": "awb", "ref": {"source": "empty"}}
+        resource = {"kind": "awb", "ref": {"source": "git", "git_url": git_url, "ref": "main"}}
     else:
         host_id = acc_name("sshhost")
         must(team("POST", f"/employees/{emp['id']}/ssh-hosts", node,
@@ -162,8 +163,8 @@ def chat_project(node: Node, sid: str, emp: dict[str, Any], kind: str) -> str:
 def test_raw_incremental_sse_full_tool_output_and_cold_seq_replay(cp: Cp, me: Node, engine: str, project_kind: str) -> None:
     start, end = acc_name("raw-start"), acc_name("raw-end")
     expected = start + "X" * 12000 + end
-    with team_space(cp, me, engine) as (sid, emp):
-        project_id = chat_project(me, sid, emp, project_kind)
+    with git_daemon() as (git_url, _bare), team_space(cp, me, engine) as (sid, emp):
+        project_id = chat_project(me, sid, emp, project_kind, git_url)
         cid = new_chat(me, sid, emp, project_id=project_id)["id"]
         assert page(me, cid)["events"] == []
         with listen(me) as tap:

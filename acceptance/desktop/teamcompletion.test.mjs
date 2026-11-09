@@ -1,7 +1,7 @@
 // Team 增量、文本文件和整轮撤销验收；只用真实 UI 与公共 HTTP。
 import assert from 'node:assert/strict';
 import {
-  acc, accName, admin, after, app, before, CP_URL, detach, go, node, press,
+  acc, accName, admin, after, app, before, CP_URL, deleteGitlabRepo, detach, gitlabEmployeeEnv, gitlabRepo, go, node, press,
   SSH_BASE, TEAM_MODEL, test, WEEKLY,
 } from './desktop.mjs';
 
@@ -48,15 +48,17 @@ async function fixture(engine, kind, run) {
   const name = accName('completion');
   const space = await api('POST', '/spaces', { name, slug: name });
   let employee;
+  let gitUrl;
   try {
     const { models } = await api('GET', `/spaces/${space.id}/models?engine=${engine}`);
     assert.ok(models.length);
     employee = await api('POST', `/spaces/${space.id}/employees`, {
       name: accName('completion-employee'), engine, access: 'space',
       model: models.find((model) => model.id === TEAM_MODEL)?.id ?? models[0].id,
+      ...(kind === 'ssh' ? {} : { custom_env: gitlabEmployeeEnv() }),
     });
     const project = await api('POST', `/spaces/${space.id}/projects`, { title: accName('completion-project') });
-    let resource = { kind: 'awb', ref: { source: 'empty' } };
+    let resource;
     if (kind === 'ssh') {
       assert.ok(process.env.ACC_SSH_PASSWORD, '需要 ACC_SSH_PASSWORD');
       const host = accName('completion-ssh');
@@ -65,6 +67,9 @@ async function fixture(engine, kind, run) {
         user: process.env.ACC_SSH_USER ?? 'sshtest', auth: 'password', secret: process.env.ACC_SSH_PASSWORD,
       });
       resource = { kind: 'ssh', ref: { host_id: host, dir: process.env.ACC_SSH_DIR ?? SSH_BASE } };
+    } else {
+      gitUrl = await gitlabRepo('completion');
+      resource = { kind: 'awb', ref: { source: 'git', git_url: gitUrl, ref: 'main' } };
     }
     await api('POST', `/projects/${project.id}/resources`, resource);
     const chat = await api('POST', `/spaces/${space.id}/chats`, {
@@ -83,6 +88,7 @@ async function fixture(engine, kind, run) {
         () => admin('admin_operator_node_data_cleanup', { name: employee.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] }),
         () => admin('admin_operator_delete', { name: employee.username }),
       ] : []),
+      ...(gitUrl ? [() => deleteGitlabRepo(gitUrl)] : []),
     ]) {
       try { await cleanup(); } catch (error) { errors.push(error); }
     }

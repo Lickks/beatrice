@@ -83,7 +83,7 @@
     "remove": "리소스 제거",
     "none": "리소스가 없습니다.",
     "choice": {
-      "git": "기존 저장소",
+      "git": "Git 저장소",
       "new": "GitLab에 새로 만들기",
       "ssh": "SSH 프로젝트"
     },

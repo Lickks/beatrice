@@ -1,6 +1,6 @@
 // 完整共享信息流 D-1958..D-1961、D-2022（计划清单置顶胶囊）、D-2110（两个窗口同看一段聊天）。D-1962依清单用定向原生响应/Renderer测试，不能注入计划伪造E2E。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, node, press, SSH_BASE, TEAM_MODEL, test, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, deleteGitlabRepo, detach, gitlabEmployeeEnv, gitlabRepo, go, node, press, SSH_BASE, TEAM_MODEL, test, WEEKLY } from './desktop.mjs';
 
 let page;
 let browser;
@@ -34,18 +34,20 @@ async function fixture(engine, kind, run) {
   const name = accName('fullstream');
   const space = await api('POST', '/spaces', { name, slug: name });
   let employee;
+  let gitUrl;
   try {
     const { models } = await api('GET', `/spaces/${space.id}/models?engine=${engine}`);
     assert.ok(models.length);
     employee = await api('POST', `/spaces/${space.id}/employees`, {
       name: accName('fullstream-employee'), engine, model: models.find((model) => model.id === TEAM_MODEL)?.id ?? models[0].id, access: 'space',
+      ...(kind === 'ssh' ? {} : { custom_env: gitlabEmployeeEnv() }),
     });
     const issue = await api('POST', `/spaces/${space.id}/issues`, {
       title: accName('fullstream-issue'), status: 'backlog', suppress_run: true,
       assignee_type: 'employee', assignee_id: employee.id,
     });
     const project = await api('POST', `/spaces/${space.id}/projects`, { title: accName('fullstream-project') });
-    let resource = { kind: 'awb', ref: { source: 'empty' } };
+    let resource;
     if (kind === 'ssh') {
       assert.ok(process.env.ACC_SSH_PASSWORD, 'SSH验收需要ACC_SSH_PASSWORD');
       const host = accName('fullstream-ssh');
@@ -54,6 +56,9 @@ async function fixture(engine, kind, run) {
         user: process.env.ACC_SSH_USER ?? 'sshtest', auth: 'password', secret: process.env.ACC_SSH_PASSWORD,
       });
       resource = { kind: 'ssh', ref: { host_id: host, dir: process.env.ACC_SSH_DIR ?? SSH_BASE } };
+    } else {
+      gitUrl = await gitlabRepo('fullstream');
+      resource = { kind: 'awb', ref: { source: 'git', git_url: gitUrl, ref: 'main' } };
     }
     await api('POST', `/projects/${project.id}/resources`, resource);
     // 从真实浮窗发首条消息，建立它的「上次对话」和公开任务引用，供停靠窗继续同一聊天。
@@ -80,7 +85,7 @@ async function fixture(engine, kind, run) {
     for (const cleanup of [() => go(page, '#/cc-agent'), () => api('DELETE', `/spaces/${space.id}`), ...(employee ? [
       () => admin('admin_operator_node_data_cleanup', { name: employee.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] }),
       () => admin('admin_operator_delete', { name: employee.username }),
-    ] : [])]) {
+    ] : []), ...(gitUrl ? [() => deleteGitlabRepo(gitUrl)] : [])]) {
       try { await cleanup(); } catch (error) { errors.push(error); }
     }
     if (errors.length) throw new AggregateError(errors, '共享信息流收尾失败');

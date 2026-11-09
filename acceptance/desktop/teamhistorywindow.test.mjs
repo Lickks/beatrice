@@ -1,6 +1,6 @@
 // D-2211：长 Team 对话的可见原生回复与 CP 用户/附件按同一历史窗口翻页；真实运行，不注入事件或 renderer store。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, node, press, SSH_BASE, TEAM_MODEL, test, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, deleteGitlabRepo, detach, gitlabEmployeeEnv, gitlabRepo, go, node, press, SSH_BASE, TEAM_MODEL, test, WEEKLY } from './desktop.mjs';
 
 let page;
 let token;
@@ -33,19 +33,24 @@ async function fixture(engine, kind, run) {
   const title = accName('history-window');
   const space = await api('POST', '/spaces', { name: title, slug: title });
   let employee;
+  let gitUrl;
   try {
     const { models } = await api('GET', `/spaces/${space.id}/models?engine=${engine}`);
     assert.ok(models.length, `${engine}没有模型`);
     employee = await api('POST', `/spaces/${space.id}/employees`, { name: accName('history-employee'), engine,
-      model: models.find((model) => model.id === TEAM_MODEL)?.id ?? models[0].id, access: 'space' });
+      model: models.find((model) => model.id === TEAM_MODEL)?.id ?? models[0].id, access: 'space',
+      ...(kind === 'ssh' ? {} : { custom_env: gitlabEmployeeEnv() }) });
     const project = await api('POST', `/spaces/${space.id}/projects`, { title: accName('history-project') });
-    let resource = { kind: 'awb', ref: { source: 'empty' } };
+    let resource;
     if (kind === 'ssh') {
       assert.ok(process.env.ACC_SSH_PASSWORD, 'SSH矩阵需要ACC_SSH_PASSWORD');
       const host = accName('history-ssh');
       await api('POST', `/employees/${employee.id}/ssh-hosts`, { id: host, host: process.env.ACC_SSH_HOST ?? 'beatrice-sshd-lab',
         port: Number(process.env.ACC_SSH_PORT ?? 22), user: process.env.ACC_SSH_USER ?? 'sshtest', auth: 'password', secret: process.env.ACC_SSH_PASSWORD });
       resource = { kind: 'ssh', ref: { host_id: host, dir: process.env.ACC_SSH_DIR ?? SSH_BASE } };
+    } else {
+      gitUrl = await gitlabRepo('history');
+      resource = { kind: 'awb', ref: { source: 'git', git_url: gitUrl, ref: 'main' } };
     }
     await api('POST', `/projects/${project.id}/resources`, resource);
     const chat = await api('POST', `/spaces/${space.id}/chats`, { employee_id: employee.id, project_id: project.id, title });
@@ -55,7 +60,7 @@ async function fixture(engine, kind, run) {
     for (const cleanup of [() => go(page, '#/cc-agent'), () => api('DELETE', `/spaces/${space.id}`), ...(employee ? [
       () => admin('admin_operator_node_data_cleanup', { name: employee.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] }),
       () => admin('admin_operator_delete', { name: employee.username }),
-    ] : [])]) {
+    ] : []), ...(gitUrl ? [() => deleteGitlabRepo(gitUrl)] : [])]) {
       try { await cleanup(); } catch (error) { errors.push(error); }
     }
     if (errors.length) throw new AggregateError(errors, '长历史窗口验收收尾失败');

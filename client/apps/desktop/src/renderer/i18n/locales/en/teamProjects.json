@@ -83,7 +83,7 @@
     "remove": "Remove resource",
     "none": "No resources.",
     "choice": {
-      "git": "Existing repository",
+      "git": "Git repository",
       "new": "New on GitLab",
       "ssh": "SSH project"
     },
