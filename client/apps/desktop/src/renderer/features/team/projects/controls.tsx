@@ -2,7 +2,7 @@
  * 项目页面共用的小控件：模态框、带标签的字段、进度条、属性行、长地址按「/」换行（选择器在 ./pickers）。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { Fragment, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { cn } from '@/lib/utils';
@@ -104,21 +104,3 @@ export function PropRow({ label, children }: { label: ReactNode; children: React
   );
 }
 
-/** 长地址 / 路径完整显示：优先在「/」后面换行（不会把仓库名从中间断开），悬停看全文。 */
-export function WrapPath({ text, className }: { text: string; className?: string }) {
-  const parts = text.split('/');
-  return (
-    <span className={cn('block break-words', className)} title={text}>
-      {parts.map((part, i) => (
-        <Fragment key={i}>
-          {part}
-          {i < parts.length - 1 && (
-            <>
-              /<wbr />
-            </>
-          )}
-        </Fragment>
-      ))}
-    </span>
-  );
-}

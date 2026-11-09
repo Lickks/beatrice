@@ -1,11 +1,11 @@
 /**
- * 项目详情右栏的资源区：列出资源（标题 = 名称或仓库名 / 目录名、类型、完整地址、模式徽标），添加、编辑、移除（照 Multica 点了直接移除、不确认，提示「已移除资源」）。
- * 共享文件夹和 Git 仓库的卡片上有「浏览文件」，进项目文件页并选中这个资源。移除共享文件夹会连同里面的文件一起删，先确认。
- * 某个资源导致运行在准备工作环境时失败（近似判断见 resourceFailure），卡片标红并在底部写「最近一次拉取失败：原因」和「编辑」；
- * 编辑对话框里把出问题的字段标红。给了 focus 就把那张卡滚到可视区中间、描一圈边闪 2 秒（从「N 条任务运行失败」跳过来）。
+ * 项目详情右栏的资源区：一个资源一行（见 ResourceRow），添加、编辑、移除（照 Multica 点了直接移除、不确认，提示「已移除资源」）。
+ * 共享文件夹和 Git 仓库点名称或悬停时的「浏览文件」进项目文件页并选中这个资源。移除共享文件夹会连同里面的文件一起删，先确认。
+ * 某个资源导致运行在准备工作环境时失败（近似判断见 resourceFailure），图标变红、下面写「最近一次拉取失败：原因」和「编辑」；
+ * 编辑对话框里把出问题的字段标红。给了 focus 就把那一行滚到可视区中间、描一圈边闪 2 秒（从「N 条任务运行失败」跳过来）。
  */
-import { AlertCircle, FolderOpen, Pencil, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { AlertCircle, Folder, FolderGit2, FolderOpen, GitBranch, GitCommitVertical, Pencil, Plus, Server, Trash2, type LucideIcon } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -21,9 +21,8 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import type { TeamRun } from '../issues/types';
-import { WrapPath } from './controls';
 import { type ResourceInput, type TeamProjectResource, isGit, isShared, resourceFailure, resourceTitle, runErrorDetail } from './model';
-import { ModeBadge, ResourceDialog, resourceSummary } from './ResourceDialog';
+import { ResourceDialog, resourceSummary } from './ResourceDialog';
 
 export function ResourcesSection({
   spaceId,
@@ -123,70 +122,32 @@ export function ResourcesSection({
         }
       />
       {open && resources.length === 0 && <p className="pl-2 text-xs text-[var(--text-secondary)]">{t('resource.none')}</p>}
-      <ul ref={list} className={cn('space-y-2 pl-2', !open && 'hidden')}>
+      <ul ref={list} className={cn('space-y-1 pl-2', !open && 'hidden')}>
         {resources.map((res) => {
-          const { kind, detail } = resourceSummary(res, t);
-          const title = resourceTitle(res) || kind;
           const failure = resourceFailure(res, failedRuns);
+          const browsable = isShared(res) || isGit(res);
+          const browse = () => navigate(teamPath(spaceId, `projects/${projectId}/files?resource=${res.id}`));
           return (
             <li
               key={res.id}
               ref={res.id === focus?.id ? focusRef : undefined}
-              className={cn(
-                'group/res rounded-lg border px-2.5 py-2 transition-shadow',
-                failure ? 'border-[color-mix(in_srgb,var(--error-fg)_45%,transparent)]' : 'border-[var(--border-default)]',
-                flash === res.id && 'ring-2 ring-[color-mix(in_srgb,var(--error-fg)_45%,transparent)]',
-              )}
+              className={cn('group/res -mx-1.5 rounded-md px-1.5 py-1', flash === res.id && 'ring-2 ring-[color-mix(in_srgb,var(--error-fg)_45%,transparent)]')}
               data-testid="project-resource"
             >
-              <div className="flex items-center gap-1.5">
-                <span className="min-w-0 flex-1 truncate text-sm font-medium" title={title}>
-                  {title}
-                </span>
-                {(isShared(res) || isGit(res)) && (
-                  <TeamTip text={t('resource.browse')}>
-                    <button
-                      type="button"
-                      aria-label={t('resource.browse')}
-                      className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-                      onClick={() => navigate(teamPath(spaceId, `projects/${projectId}/files?resource=${res.id}`))}
-                    >
-                      <FolderOpen size={12} />
-                    </button>
-                  </TeamTip>
-                )}
-                <TeamTip text={t('resource.edit')}>
-                  <button
-                    type="button"
-                    aria-label={t('resource.edit')}
-                    className="rounded p-1 text-[var(--text-secondary)] opacity-0 transition-opacity hover:bg-[var(--surface-hover)] focus-visible:opacity-100 group-hover/res:opacity-100"
-                    onClick={() => setEditing(res)}
-                  >
-                    <Pencil size={12} />
-                  </button>
-                </TeamTip>
-                <TeamTip text={t('resource.remove')}>
-                  <button
-                    type="button"
-                    aria-label={t('resource.remove')}
-                    disabled={removing !== null}
-                    className="rounded p-1 text-[var(--text-secondary)] opacity-0 transition-opacity hover:bg-[var(--surface-hover)] focus-visible:opacity-100 group-hover/res:opacity-100"
-                    onClick={() => void remove(res)}
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </TeamTip>
-              </div>
-              {/* 首行只放名称和操作，类型、模式和地址排在第二行（地址太长就接着往下折） */}
-              <div className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">
-                {title !== kind && <span className="mr-1.5">{kind}</span>}
-                <span className="mr-1.5 inline-flex align-middle">
-                  <ModeBadge input={res} />
-                </span>
-                {detail && detail !== title && <WrapPath text={detail} className="inline font-mono" />}
-              </div>
+              <ResourceRow
+                res={res}
+                failed={!!failure}
+                onOpen={browsable ? browse : undefined}
+                actions={
+                  <>
+                    {browsable && <RowAction label={t('resource.browse')} icon={FolderOpen} onClick={browse} />}
+                    <RowAction label={t('resource.edit')} icon={Pencil} onClick={() => setEditing(res)} />
+                    <RowAction label={t('resource.remove')} icon={Trash2} disabled={removing !== null} onClick={() => void remove(res)} />
+                  </>
+                }
+              />
               {failure && (
-                <div className="mt-1.5 flex items-start gap-1 text-xs text-[var(--error-fg)]" data-testid="resource-failure">
+                <div className="mt-0.5 flex items-start gap-1 pl-[22px] text-xs text-[var(--error-fg)]" data-testid="resource-failure">
                   <AlertCircle size={12} className="mt-0.5 shrink-0" />
                   <TeamTip text={failure.error}>
                     <span className="min-w-0 flex-1">{t('resource.lastFailure', { reason: runErrorDetail(failure.error, t) })}</span>
@@ -210,5 +171,66 @@ export function ResourcesSection({
         onSubmit={save}
       />
     </section>
+  );
+}
+
+/** 行尾的悬停操作（照 Multica：平时藏着，指到这一行或用键盘聚焦时出现） */
+function RowAction({ label, icon: Icon, onClick, disabled }: { label: string; icon: LucideIcon; onClick: () => void; disabled?: boolean }) {
+  return (
+    <TeamTip text={label}>
+      <button
+        type="button"
+        aria-label={label}
+        disabled={disabled}
+        className="rounded p-0.5 text-[var(--text-secondary)] opacity-0 transition-opacity hover:bg-[var(--surface-hover)] focus-visible:opacity-100 group-hover/res:opacity-100"
+        onClick={onClick}
+      >
+        <Icon size={12} />
+      </button>
+    </TeamTip>
+  );
+}
+
+const KIND_ICON: Record<'shared' | 'git' | 'svn' | 'ssh', LucideIcon> = { shared: Folder, git: FolderGit2, svn: GitCommitVertical, ssh: Server };
+
+/**
+ * 一个资源一行（照 Multica project-resources-section 的 ResourceRow）：类型图标 + 名称 + 悬停操作；
+ * 第二行缩进到名称下，只写最要紧的一条（Git 的分支、SVN 的主机、SSH 的主机:目录，共享文件夹不写）；
+ * 类型和完整地址在名称的悬停提示里。onOpen 给了名称就能点（进文件页）。项目详情和新建项目对话框共用。
+ */
+export function ResourceRow({ res, failed, onOpen, actions }: { res: ResourceInput; failed?: boolean; onOpen?: () => void; actions?: ReactNode }) {
+  const { t } = useTranslation('teamProjects');
+  const { kind, detail } = resourceSummary(res, t);
+  const title = resourceTitle(res) || kind;
+  const ref = res.ref as Record<string, string>;
+  const Icon = KIND_ICON[res.kind === 'awb' ? (isShared(res) ? 'shared' : 'git') : res.kind];
+  const sub = isGit(res) ? (
+    <>
+      <GitBranch size={12} className="shrink-0" />
+      <span className="truncate">{ref.ref || t('resource.defaultBranch')}</span>
+    </>
+  ) : res.kind === 'svn' ? (
+    <span className="truncate">{ref.host_label || ref.host_id}</span>
+  ) : res.kind === 'ssh' ? (
+    <span className="truncate font-mono">{detail}</span>
+  ) : null;
+  const tip = detail ? `${kind} · ${detail}` : kind;
+  return (
+    <>
+      <div className="flex items-center gap-2 text-sm">
+        <Icon size={14} className={cn('shrink-0', failed ? 'text-[var(--error-fg)]' : 'text-[var(--text-secondary)]')} aria-hidden />
+        {onOpen ? (
+          <button type="button" className="min-w-0 flex-1 truncate text-left hover:underline" title={tip} onClick={onOpen}>
+            {title}
+          </button>
+        ) : (
+          <span className="min-w-0 flex-1 truncate" title={tip}>
+            {title}
+          </span>
+        )}
+        {actions}
+      </div>
+      {sub && <div className="mt-0.5 flex min-w-0 items-center gap-1 pl-[22px] text-xs text-[var(--text-secondary)]">{sub}</div>}
+    </>
   );
 }

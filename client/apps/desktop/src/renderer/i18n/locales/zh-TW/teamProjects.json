@@ -85,7 +85,7 @@
     "choice": {
       "git": "Git 倉庫",
       "new": "在 GitLab 上新建",
-      "ssh": "SSH 專案",
+      "ssh": "SSH 目錄",
       "svn": "SVN 倉庫",
       "shared": "共享資料夾"
     },
@@ -128,17 +128,16 @@
     "removeSharedTitle": "移除共享資料夾？",
     "sharedFolderHint": "選一個本機資料夾，裡面的檔案放進共享資料夾作為初始內容；不選就從空的開始。",
     "removeSharedDesc": "裡面的檔案和歷史版本會一起刪掉，無法復原。要保留就先在「檔案」裡下載。",
+    "defaultBranch": "預設分支",
+    "createOnGitlab": "還沒有倉庫？在 GitLab 上新建",
+    "useExistingRepo": "填已有倉庫的地址",
     "browse": "瀏覽檔案"
   },
   "mode": {
-    "worktree": "並行",
-    "in_place": "原地",
     "worktreeHint": "每個任務一個 worktree，分支 agent/<數位員工>/<任務>，多個執行可以同時進行。",
-    "in_placeHint": "直接在目錄裡工作，同一時間只跑一次，後到的排隊。",
-    "per_employee": "每人一份",
+    "in_placeHint": "數位員工登入這台機器、直接在這個目錄裡工作，同一時間只跑一次，後到的排隊。工作必須在這台機器上做時才用；只是想共享檔案，用共享資料夾。",
     "per_employeeHint": "每名數位員工在自己的帳號下一份工作副本，員工之間可以同時工作；提交就進 SVN，平台不替它提交。",
-    "sharedHint": "所有數位員工共用這一份檔案，可以同時工作；執行結束時變更自動同步給所有人，同一個檔案被同時修改就另存副本。",
-    "shared": "共享"
+    "sharedHint": "所有數位員工共用這一份檔案，可以同時工作；執行結束時變更自動同步給所有人，同一個檔案被同時修改就另存副本。"
   },
   "create": {
     "titlePlaceholder": "專案名稱",

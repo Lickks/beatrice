@@ -85,7 +85,7 @@
     "choice": {
       "git": "Git repository",
       "new": "New on GitLab",
-      "ssh": "SSH project",
+      "ssh": "SSH folder",
       "svn": "SVN repository",
       "shared": "Shared folder"
     },
@@ -128,17 +128,16 @@
     "removeSharedTitle": "Remove the shared folder?",
     "sharedFolderHint": "Pick a local folder to start the shared folder with its files; skip it to start empty.",
     "removeSharedDesc": "Its files and their history are deleted with it and cannot be restored. Download them under Files first if you want to keep them.",
+    "defaultBranch": "Default branch",
+    "createOnGitlab": "No repository yet? Create one on GitLab",
+    "useExistingRepo": "Use an existing repository URL",
     "browse": "Browse files"
   },
   "mode": {
-    "worktree": "Parallel",
-    "in_place": "In place",
     "worktreeHint": "Each issue gets its own worktree on branch agent/<digital employee>/<issue>; runs can go in parallel.",
-    "in_placeHint": "Runs work directly in the folder; only one run at a time, later runs wait.",
-    "per_employee": "One copy each",
+    "in_placeHint": "Agents sign in to that machine and work directly in this folder; only one run at a time, later runs wait. Use it only when the work has to happen on that machine; to share files, use a shared folder.",
     "per_employeeHint": "Each digital employee has its own working copy under its own account, so several can work at once. A commit goes straight into SVN; the platform never commits for it.",
-    "sharedHint": "All digital employees use this one set of files and can work at the same time; changes sync to everyone when a run ends, and a file changed by two runs at once is saved as a copy.",
-    "shared": "Shared"
+    "sharedHint": "All digital employees use this one set of files and can work at the same time; changes sync to everyone when a run ends, and a file changed by two runs at once is saved as a copy."
   },
   "create": {
     "titlePlaceholder": "Project name",

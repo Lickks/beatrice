@@ -1,12 +1,12 @@
-// Team · 项目与资源：D-211 新建项目并挂 Git 资源；D-212 在 GitLab 上新建仓库、本机文件夹作第一次提交；D-213 挂 SSH 资源、显示原地模式；
+// Team · 项目与资源：D-211 新建项目并挂 Git 资源；D-212 在 GitLab 上新建仓库、本机文件夹作第一次提交；D-213 挂 SSH 目录、名称下写主机:目录；
 // D-299 项目详情顶栏面包屑「项目 › 项目名」、任务区是看板、列里新建归本项目；D-300 运行失败在项目层面露出；D-301 移除资源直接移除、弹提示；
 // D-302 行菜单与 Solo 同说法、就地重命名；D-303 工作流下拉只有一个 Default（中文界面叫「默认工作流」）；
-// D-304 拉取失败标在资源卡上、失败浮层写具体原因；D-305 属性栏收起给看板让宽度；D-306 没填名称的资源用仓库名当标题；
+// D-304 拉取失败标在资源卡上、失败浮层写具体原因；D-305 属性栏收起给看板让宽度；D-306 没填名称的资源用仓库名当名称；
 // D-325 看板空列默认展开、「显示」里可折叠成竖条；D-326 空项目「待办」列引导新建第一条任务；D-327 详情页头「置顶 + ⋮」菜单与列表行同一份；
-// D-328 编辑资源只有 Git 仓库 / SVN 仓库 / SSH 项目三种、跨 AWB / SSH 换类型；D-329 项目行标「运行失败 N」、编辑资源把出问题的字段标红；
+// D-328 编辑资源只有 Git 仓库 / SVN 仓库 / SSH 目录三种、跨 AWB / SSH 换类型；D-329 项目行标「运行失败 N」、编辑资源把出问题的字段标红；
 // D-338 新建项目时填好的资源不点「完成」也随「创建」提交，Git 地址格式不对时「创建」按不了；
 // D-339 属性栏收起时「属性」上标红点，点「N 条任务运行失败」打开属性栏并定位到出错的资源卡；
-// D-2264 挂 SVN 仓库：主机 + 地址，卡片写「SVN 仓库」「主机 · 地址」和「每人一份」，改地址跟着变；
+// D-2264 挂 SVN 仓库：主机 + 地址，名称下写主机、悬停看类型和地址，改地址跟着变；
 // D-2265 添加资源默认是共享文件夹，项目「文件」页上传文件夹、进目录、预览、删除后从「最近删除」找回。
 // 团队空间、数字员工经控制面 /team/v1 对外接口准备，收尾整个删掉（项目、资源、上传的文件随之删除）。
 import assert from 'node:assert/strict';
@@ -61,8 +61,13 @@ async function openProject(project) {
   await page.getByRole('heading', { level: 2, name: new RegExp(project.title) }).waitFor();
 }
 
-/** 资源区里一条资源的卡片（按文案找）。 */
-const resourceCard = (text) => page.getByTestId('project-resource').filter({ hasText: text });
+/** 资源区里的一条资源：按看得见的文字（名称、第二行），或名称悬停提示里的类型和完整地址找。 */
+const resourceCard = (text) => {
+  const rows = page.getByTestId('project-resource');
+  return rows.filter({ hasText: text }).or(rows.filter({ has: page.locator(`[title*=${JSON.stringify(text)}]`) }));
+};
+/** 资源名称上的悬停提示（「类型 · 完整地址」） */
+const resourceTip = async (card) => card.locator('[title]').first().getAttribute('title');
 
 async function addResource(choice, fill) {
   await press(page.getByRole('button', { name: '添加资源' }).last());
@@ -74,7 +79,7 @@ async function addResource(choice, fill) {
   await d.waitFor({ state: 'detached' });
 }
 
-test(acc.case('D-211', '新建项目时挂 Git 仓库：进到项目详情，资源显示地址、ref 和「并行」'), async () => {
+test(acc.case('D-211', '新建项目时挂 Git 仓库：进到项目详情，资源一行写仓库名，下面是分支，悬停名称看到「Git 仓库 · 地址 @ 分支」'), async () => {
   const title = accName('proj');
   await go(page, `#/team/${space.id}/projects`);
   await press(page.getByRole('button', { name: '新建项目' }).first());
@@ -90,20 +95,20 @@ test(acc.case('D-211', '新建项目时挂 Git 仓库：进到项目详情，资
   await res.getByLabel('分支、tag 或 commit（可选）', { exact: true }).fill('main');
   await press(res.getByRole('button', { name: '完成', exact: true }));
   await res.waitFor({ state: 'detached' });
-  await seen(create.getByText('https://gitlab.example.com/acc/app.git @ main'), '建项目弹窗里没列出待加的资源');
+  await seen(create.getByTitle('Git 仓库 · https://gitlab.example.com/acc/app.git @ main'), '建项目弹窗里没列出待加的资源');
   await press(create.getByRole('button', { name: '创建', exact: true }));
 
   await page.waitForFunction((t) => /#\/team\/[^/]+\/projects\/tpj_/.test(location.hash) && document.body.innerText.includes(t), title);
   const card = resourceCard('https://gitlab.example.com/acc/app.git @ main');
   await card.waitFor();
-  assert.match(await card.innerText(), /Git 仓库/);
-  assert.equal((await card.getByTestId('resource-mode').innerText()).trim(), '并行');
+  assert.deepEqual((await card.innerText()).split('\n').map((l) => l.trim()).filter(Boolean), ['app', 'main']);
+  assert.equal(await resourceTip(card), 'Git 仓库 · https://gitlab.example.com/acc/app.git @ main');
 
   await go(page, `#/team/${space.id}/projects`);
   await page.getByRole('cell', { name: new RegExp(title) }).waitFor();
 });
 
-test(acc.case('D-212', '在 GitLab 上新建：选本机文件夹作第一次提交，资源是 Git 仓库「并行」，GitLab 的 main 上有原文件'), async () => {
+test(acc.case('D-212', '在 GitLab 上新建（在「Git 仓库」页签里切过去）：选本机文件夹作第一次提交，资源是 Git 仓库，GitLab 的 main 上有原文件'), async () => {
   // 空间连上公司 GitLab、新建仓库放验收组（经对外接口准备），收尾断开连接、删仓库
   const conn = await api('POST', `/team/v1/spaces/${space.id}/vcs/connections`, { body: { instance_url: GITLAB_URL, access_token: gitlabToken() } });
   cleanups.push(() => api('DELETE', `/team/v1/vcs/connections/${conn.id}`));
@@ -115,7 +120,8 @@ test(acc.case('D-212', '在 GitLab 上新建：选本机文件夹作第一次提
   writeFileSync(path.join(local, 'rtl', 'top.v'), 'module top; endmodule\n');
 
   await openProject(project);
-  await addResource('在 GitLab 上新建', async (d) => {
+  await addResource('Git 仓库', async (d) => {
+    await press(d.getByRole('button', { name: '还没有仓库？在 GitLab 上新建', exact: true }));
     presetOpenDialog([local]);
     await press(d.getByRole('button', { name: '选择文件夹…', exact: true }));
     await d.getByText(folderName, { exact: true }).waitFor({ timeout: 60_000 });
@@ -128,22 +134,22 @@ test(acc.case('D-212', '在 GitLab 上新建：选本机文件夹作第一次提
   assert.equal(res.ref.git_url, `${GITLAB_URL}/${GITLAB_GROUP}/${folderName}.git`);
   const card = resourceCard(folderName);
   await card.waitFor();
-  assert.match(await card.innerText(), /Git 仓库/);
-  assert.equal((await card.getByTestId('resource-mode').innerText()).trim(), '并行');
+  assert.match(await resourceTip(card), /^Git 仓库 · /);
   assert.equal(await gitlabFile(res.ref.git_url, 'main', 'rtl/top.v'), 'module top; endmodule\n');
 });
 
-test(acc.case('D-213', '挂 SSH 资源：显示「主机:目录」和「原地」，改目录后跟着变'), async () => {
+test(acc.case('D-213', '挂 SSH 目录：名称下面写「主机:目录」，悬停名称看到「SSH 目录 · 主机:目录」，改目录后跟着变'), async () => {
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
   await openProject(project);
-  await addResource('SSH 项目', async (d) => {
+  await addResource('SSH 目录', async (d) => {
     await d.getByLabel('SSH 主机', { exact: true }).fill('acc-host');
     await d.getByLabel('目录', { exact: true }).fill('/data/acc-proj');
+    await d.getByText('活必须在这台机器上干时才用', { exact: false }).waitFor();
   });
   const card = resourceCard('acc-host:/data/acc-proj');
   await card.waitFor();
-  assert.match(await card.innerText(), /SSH/);
-  assert.equal((await card.getByTestId('resource-mode').innerText()).trim(), '原地');
+  assert.deepEqual((await card.innerText()).split('\n').map((l) => l.trim()).filter(Boolean), ['acc-proj', 'acc-host:/data/acc-proj']);
+  assert.equal(await resourceTip(card), 'SSH 目录 · acc-host:/data/acc-proj');
 
   await press(card.getByRole('button', { name: '编辑资源' }));
   const d = dialog('编辑资源');
@@ -155,7 +161,7 @@ test(acc.case('D-213', '挂 SSH 资源：显示「主机:目录」和「原地�
   assert.equal(res.ref.dir, '/data/acc-other');
 });
 
-test(acc.case('D-2264', '挂 SVN 仓库：主机 + 地址，卡片写「SVN 仓库」「主机 · 地址」和「每人一份」，改地址跟着变'), async () => {
+test(acc.case('D-2264', '挂 SVN 仓库：主机 + 地址，名称下面写主机，悬停名称看到「SVN 仓库 · 主机 · 地址」，对话框说明每人一份工作副本，改地址跟着变'), async () => {
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
   const url = 'svn://svn.example.com/acc/usb_phy/trunk';
   await openProject(project);
@@ -164,14 +170,12 @@ test(acc.case('D-2264', '挂 SVN 仓库：主机 + 地址，卡片写「SVN 仓�
     assert.equal(await d.getByLabel('目录', { exact: true }).count(), 0, 'SVN 仓库不该有「目录」');
     await d.getByLabel('SSH 主机', { exact: true }).fill('acc-host');
     await d.getByLabel('SVN 地址', { exact: true }).fill(url);
-    assert.equal((await d.getByTestId('resource-mode').innerText()).trim(), '每人一份');
+    assert.match(await d.getByTestId('resource-mode-hint').innerText(), /工作副本/);
   });
   const card = resourceCard(`acc-host · ${url}`);
   await card.waitFor();
-  const text = await card.innerText();
-  assert.match(text, /usb_phy/);
-  assert.match(text, /SVN 仓库/);
-  assert.equal((await card.getByTestId('resource-mode').innerText()).trim(), '每人一份');
+  assert.deepEqual((await card.innerText()).split('\n').map((l) => l.trim()).filter(Boolean), ['usb_phy', 'acc-host']);
+  assert.equal(await resourceTip(card), `SVN 仓库 · acc-host · ${url}`);
 
   await press(card.getByRole('button', { name: '编辑资源' }));
   const d = dialog('编辑资源');
@@ -357,17 +361,15 @@ test(acc.case('D-305', '项目详情点「属性」→ 右栏收起、标题下�
   assert.equal(await page.getByTestId('project-summary').count(), 0);
 });
 
-test(acc.case('D-306', '没填名称的 Git 资源：卡片标题是仓库名，类型写「Git 仓库」不带 AWB，下面是完整地址'), async () => {
+test(acc.case('D-306', '没填名称的 Git 资源：名称是仓库名，下面写「默认分支」，悬停名称看到「Git 仓库 · 完整地址」、不带 AWB'), async () => {
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
   const url = 'https://gitlab.example.com/acc-group/very-long-subgroup-name/acc-ux-trial.git';
   await api('POST', `/team/v1/projects/${project.id}/resources`, { body: { kind: 'awb', ref: { source: 'git', git_url: url } } });
   await openProject(project);
   const card = resourceCard('acc-ux-trial');
-  await card.getByTitle('acc-ux-trial', { exact: true }).waitFor();
-  const text = await card.innerText();
-  assert.match(text, /Git 仓库/);
-  assert.doesNotMatch(text, /AWB/);
-  assert.ok(text.replace(/\s+/g, '').includes(url), `卡片上没有完整地址：${text}`);
+  await card.waitFor();
+  assert.deepEqual((await card.innerText()).split('\n').map((l) => l.trim()).filter(Boolean), ['acc-ux-trial', '默认分支']);
+  assert.equal(await resourceTip(card), `Git 仓库 · ${url}`);
 });
 
 test(acc.case('D-325', '项目详情看板的空列默认都展开；「显示」里打开「折叠空列」后空列收成竖条，点竖条展开，重新打开项目还是折叠'), async () => {
@@ -428,7 +430,7 @@ test(acc.case('D-327', '项目详情页头是「置顶」和「⋮」，⋮ 菜�
   await until(async () => (await api('GET', `/team/v1/projects/${project.id}`)).title === title, '改名没存到服务端');
 });
 
-test(acc.case('D-328', '编辑资源只有 Git 仓库 / SVN 仓库 / SSH 项目；SSH 资源换成 Git 仓库保存后，原来的 SSH 资源被替换'), async () => {
+test(acc.case('D-328', '编辑资源只有 Git 仓库 / SVN 仓库 / SSH 目录；SSH 资源换成 Git 仓库保存后，原来的 SSH 资源被替换'), async () => {
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
   await api('POST', `/team/v1/projects/${project.id}/resources`, { body: { kind: 'ssh', ref: { host_id: 'acc-host', dir: '/data/acc-swap' } } });
   await openProject(project);
@@ -436,7 +438,7 @@ test(acc.case('D-328', '编辑资源只有 Git 仓库 / SVN 仓库 / SSH 项目�
   await press(card.getByRole('button', { name: '编辑资源' }));
   const d = dialog('编辑资源');
   await d.waitFor();
-  assert.deepEqual((await d.getByRole('radio').allInnerTexts()).map((t) => t.trim()), ['Git 仓库', 'SVN 仓库', 'SSH 项目']);
+  assert.deepEqual((await d.getByRole('radio').allInnerTexts()).map((t) => t.trim()), ['Git 仓库', 'SVN 仓库', 'SSH 目录']);
   await press(d.getByRole('radio', { name: 'Git 仓库', exact: true }));
   await d.getByText('换成这种类型后，保存会用新资源替换原来的资源。', { exact: true }).waitFor();
   await d.getByLabel('Git 地址', { exact: true }).fill('https://gitlab.example.com/acc/swap.git');
@@ -444,7 +446,6 @@ test(acc.case('D-328', '编辑资源只有 Git 仓库 / SVN 仓库 / SSH 项目�
   await d.waitFor({ state: 'detached' });
   const git = resourceCard('https://gitlab.example.com/acc/swap.git');
   await git.waitFor();
-  assert.equal((await git.getByTestId('resource-mode').innerText()).trim(), '并行');
   await card.waitFor({ state: 'detached' });
   const list = await api('GET', `/team/v1/projects/${project.id}/resources`);
   assert.deepEqual(list.map((r) => r.kind), ['awb']);
@@ -614,7 +615,7 @@ test(acc.case('D-2265', '共享文件夹：添加资源默认就是它、不用�
   await d.waitFor({ state: 'detached' });
   const card = resourceCard('共享文件夹');
   await card.waitFor();
-  assert.equal((await card.getByTestId('resource-mode').innerText()).trim(), '共享');
+  assert.deepEqual((await card.innerText()).split('\n').map((l) => l.trim()).filter(Boolean), ['共享文件夹'], '共享文件夹下面不该有第二行');
 
   await press(card.getByRole('button', { name: '浏览文件' }));
   await page.waitForFunction(() => /\/projects\/[^/]+\/files/.test(location.hash));

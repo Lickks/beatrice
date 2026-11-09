@@ -85,7 +85,7 @@
     "choice": {
       "git": "Git 仓库",
       "new": "在 GitLab 上新建",
-      "ssh": "SSH 项目",
+      "ssh": "SSH 目录",
       "svn": "SVN 仓库",
       "shared": "共享文件夹"
     },
@@ -128,17 +128,16 @@
     "removeSharedTitle": "移除共享文件夹？",
     "sharedFolderHint": "选一个本机文件夹，里面的文件放进共享文件夹作为初始内容；不选就从空的开始。",
     "removeSharedDesc": "里面的文件和历史版本会一起删掉，无法恢复。要保留就先在「文件」里下载。",
+    "defaultBranch": "默认分支",
+    "createOnGitlab": "还没有仓库？在 GitLab 上新建",
+    "useExistingRepo": "填已有仓库的地址",
     "browse": "浏览文件"
   },
   "mode": {
-    "worktree": "并行",
-    "in_place": "原地",
     "worktreeHint": "每个任务一个 worktree，分支 agent/<数字员工>/<任务>，多个运行可以同时进行。",
-    "in_placeHint": "直接在目录里干活，同一时间只跑一次，后到的排队。",
-    "per_employee": "每人一份",
+    "in_placeHint": "数字员工登到这台机器、直接在这个目录里干活，同一时间只跑一次，后到的排队。活必须在这台机器上干时才用；只是想共享文件，用共享文件夹。",
     "per_employeeHint": "每名数字员工在自己的账号下一份工作副本，员工之间可以同时干活；提交就进 SVN，平台不替它提交。",
-    "sharedHint": "所有数字员工共用这一份文件，可以同时干活；运行结束时改动自动同步给所有人，同一个文件被同时改了就另存副本。",
-    "shared": "共享"
+    "sharedHint": "所有数字员工共用这一份文件，可以同时干活；运行结束时改动自动同步给所有人，同一个文件被同时改了就另存副本。"
   },
   "create": {
     "titlePlaceholder": "项目名称",

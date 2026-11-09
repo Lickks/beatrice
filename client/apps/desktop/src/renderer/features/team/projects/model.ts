@@ -234,6 +234,7 @@ export function resourceTitle(res: ResourceInput): string {
     return (parts[parts.length - 1] === 'trunk' && parts.length > 4 ? parts[parts.length - 2] : parts[parts.length - 1]) ?? '';
   }
   if (res.kind === 'ssh' && 'dir' in res.ref) return res.ref.dir.replace(/\/+$/, '').split('/').pop() ?? '';
+  if ('source' in res.ref && res.ref.source === 'new') return res.ref.name ?? '';
   return '';
 }
 

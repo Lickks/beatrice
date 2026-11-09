@@ -17,10 +17,10 @@ import { resolveIssueRef } from '../issues/detail/CommentComposer';
 import { useMentionPicker } from '../issues/detail/useMentionPicker';
 import { DialogHeader } from '../issues/DialogHeader';
 import { DateChip } from '../issues/pickers';
-import { WrapPath } from './controls';
 import { LeadPicker, ProjectIconPicker, ProjectPriorityPicker, ProjectStatusPicker } from './pickers';
-import { type Actor, type ProjectPriority, type ProjectStatus, type ResourceInput, type TeamProject, parseLeadKey, resourceTitle } from './model';
-import { ModeBadge, ResourceForm, resourceSummary } from './ResourceDialog';
+import { type Actor, type ProjectPriority, type ProjectStatus, type ResourceInput, type TeamProject, parseLeadKey } from './model';
+import { ResourceForm } from './ResourceDialog';
+import { ResourceRow } from './ResourcesSection';
 
 const CommentEditor = lazy(() => import('../comments/CommentEditor').then((m) => ({ default: m.CommentEditor })));
 
@@ -154,31 +154,24 @@ export function CreateProjectDialog({
               )}
             </div>
             {resources.length > 0 && (
-              <ul className="space-y-1">
-                {resources.map((res, i) => {
-                  const { kind, detail } = resourceSummary(res, t);
-                  const title = resourceTitle(res);
-                  return (
-                    <li key={i} className="flex items-center gap-2 rounded-lg border border-[var(--border-default)] px-2.5 py-1.5 text-sm">
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-1.5">
-                          {title && <span className="truncate font-medium">{title}</span>}
-                          <span className="shrink-0 text-xs text-[var(--text-secondary)]">{kind}</span>
-                        </span>
-                        {detail && detail !== title && <WrapPath text={detail} className="font-mono text-xs text-[var(--text-secondary)]" />}
-                      </span>
-                      <ModeBadge input={res} />
-                      <button
-                        type="button"
-                        aria-label={t('action.remove')}
-                        className="text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                        onClick={() => setResources((list) => list.filter((_, j) => j !== i))}
-                      >
-                        <X size={14} />
-                      </button>
-                    </li>
-                  );
-                })}
+              <ul className="space-y-1.5 pl-1">
+                {resources.map((res, i) => (
+                  <li key={i}>
+                    <ResourceRow
+                      res={res}
+                      actions={
+                        <button
+                          type="button"
+                          aria-label={t('action.remove')}
+                          className="rounded p-0.5 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                          onClick={() => setResources((list) => list.filter((_, j) => j !== i))}
+                        >
+                          <X size={14} />
+                        </button>
+                      }
+                    />
+                  </li>
+                ))}
               </ul>
             )}
             {addingResource && (

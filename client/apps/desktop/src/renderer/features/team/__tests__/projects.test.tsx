@@ -391,19 +391,15 @@ describe('ProjectDetailPage', () => {
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('page.titleTapeout');
     expect(screen.getByRole('heading', { name: 'Tapeout' }).tagName).toBe('H2');
     await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
-    expect(screen.getAllByTestId('resource-mode').map((n) => n.textContent)).toEqual(['mode.worktree', 'mode.in_place']);
-    expect(screen.getByTitle('https://gitlab.x/chip.git @ main')).toBeTruthy();
-    expect(screen.getByTitle('eda1:/data/chip')).toBeTruthy();
-    // 没填名称：标题取仓库名 / 最后一级目录，类型名不带 AWB
+    // 照 Multica 一个资源一行：名称（没填名称取仓库名 / 最后一级目录），类型和完整地址在名称的悬停提示里；不再有模式徽标
+    expect(screen.queryByTestId('resource-mode')).toBeNull();
     const [git, ssh] = screen.getAllByTestId('project-resource');
-    expect(within(git).getByTitle('chip').textContent).toBe('chip');
-    expect(within(git).getByText('resource.kind.git')).toBeTruthy();
-    // 首行只放名称和操作；类型、模式和地址在第二行
-    const firstRow = within(git).getByTitle('chip').parentElement!;
-    expect(within(firstRow).queryByTestId('resource-mode')).toBeNull();
-    expect(within(firstRow).queryByText('resource.kind.git')).toBeNull();
-    expect(within(git).getByTestId('resource-mode').closest('div')?.textContent).toContain('https://gitlab.x/chip.git');
-    expect(within(ssh).getByTitle('chip').textContent).toBe('chip');
+    expect(within(git).getByTitle('resource.kind.git · https://gitlab.x/chip.git @ main').textContent).toBe('chip');
+    expect(within(ssh).getByTitle('resource.kind.ssh · eda1:/data/chip').textContent).toBe('chip');
+    // 第二行只写最要紧的一条：Git 写分支，SSH 写主机:目录
+    expect(within(git).getByText('main')).toBeTruthy();
+    expect(within(git).queryByText('https://gitlab.x/chip.git @ main')).toBeNull();
+    expect(within(ssh).getByText('eda1:/data/chip')).toBeTruthy();
     // 报错里是这个 Git 仓库的地址：只有它标红，写最近一次拉取失败
     expect(within(git).getByTestId('resource-failure').textContent).toContain('resource.lastFailure');
     expect(within(ssh).queryByTestId('resource-failure')).toBeNull();
@@ -726,7 +722,7 @@ describe('CreateProjectDialog', () => {
     expect(within(form).getByText('resource.discard')).toBeTruthy();
     fireEvent.click(within(form).getByText('resource.done'));
     await waitFor(() => expect(screen.queryByRole('group', { name: 'resource.add' })).toBeNull());
-    expect(screen.getByTitle('https://gitlab.x/chip.git')).toBeTruthy();
+    expect(screen.getByTitle('resource.kind.git · https://gitlab.x/chip.git').textContent).toBe('chip');
     fireEvent.click(screen.getByText('action.create'));
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith(
@@ -777,7 +773,7 @@ describe('ResourceDialog', () => {
   it('defaults to a shared folder: nothing to fill in, optionally seeded from a local folder', async () => {
     const onSubmit = open();
     expect((screen.getByRole('radio', { name: 'resource.choice.shared' }) as HTMLInputElement).getAttribute('aria-checked')).toBe('true');
-    expect(screen.getByTestId('resource-mode').textContent).toBe('mode.shared');
+    expect(screen.getByTestId('resource-mode-hint').textContent).toBe('mode.sharedHint');
     expect(screen.getByText('resource.sharedFolderHint')).toBeTruthy();
     fireEvent.click(screen.getByText('resource.pickFolder'));
     expect(await screen.findByText('chip-proj')).toBeTruthy();
@@ -802,7 +798,7 @@ describe('ResourceDialog', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.git' }));
     fireEvent.change(screen.getByLabelText('resource.gitUrl'), { target: { value: ' https://gitlab.x/a.git ' } });
     fireEvent.change(screen.getByLabelText('resource.gitRef'), { target: { value: 'dev' } });
-    expect(screen.getByTestId('resource-mode').textContent).toBe('mode.worktree');
+    expect(screen.getByTestId('resource-mode-hint').textContent).toBe('mode.worktreeHint');
     fireEvent.click(screen.getByText('action.save'));
     await waitFor(() =>
       expect(onSubmit).toHaveBeenCalledWith({ kind: 'awb', ref: { source: 'git', git_url: 'https://gitlab.x/a.git', ref: 'dev' } }),
@@ -842,11 +838,16 @@ describe('ResourceDialog', () => {
     );
   });
 
-  it('creates a new GitLab repository, optionally seeded from a local folder uploaded through main', async () => {
+  it('four tabs; a new GitLab repository is made from inside the Git tab, optionally seeded from a local folder uploaded through main', async () => {
     const onSubmit = open();
-    fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.new' }));
+    expect(screen.getAllByRole('radio').map((r) => r.getAttribute('aria-label') ?? r.textContent)).toEqual([
+      'resource.choice.shared', 'resource.choice.git', 'resource.choice.svn', 'resource.choice.ssh',
+    ]);
+    fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.git' }));
+    fireEvent.click(screen.getByText('resource.createOnGitlab'));
     expect(await screen.findByLabelText('resource.repoName')).toBeTruthy();
-    expect(screen.getByTestId('resource-mode').textContent).toBe('mode.worktree');
+    expect((screen.getByRole('radio', { name: 'resource.choice.git' }) as HTMLInputElement).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByTestId('resource-mode-hint').textContent).toBe('mode.worktreeHint');
     fireEvent.click(screen.getByText('resource.pickFolder'));
     expect(await screen.findByText('chip-proj')).toBeTruthy();
     const electron = (window as unknown as { electronAPI: { team: { uploadFolder: ReturnType<typeof vi.fn> } } }).electronAPI;
@@ -862,17 +863,21 @@ describe('ResourceDialog', () => {
   it('cannot create a repository until GitLab and its group are set up, and says where to set them', async () => {
     respond('owner', { '/team/v1/spaces/s1/vcs/connections': [{ id: 'c1', provider: 'gitlab', instance_url: 'http://gitlab.x', repo_namespace: '' }] });
     render(<ResourceDialog open onOpenChange={() => {}} spaceId="s1" onSubmit={vi.fn()} />);
-    fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.new' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.git' }));
+    fireEvent.click(screen.getByText('resource.createOnGitlab'));
     expect(await screen.findByTestId('new-repo-not-configured')).toBeTruthy();
     expect(screen.queryByLabelText('resource.repoName')).toBeNull();
     expect((screen.getByText('action.save').closest('button') as HTMLButtonElement).disabled).toBe(true);
+    // 切回填已有仓库
+    fireEvent.click(screen.getByText('resource.useExistingRepo'));
+    expect(screen.getByLabelText('resource.gitUrl')).toBeTruthy();
   });
 
   it('editing offers only an existing repository or SSH (a new repository is made when adding)', async () => {
     respond();
     render(<ResourceDialog open onOpenChange={() => {}} spaceId="s1" onSubmit={vi.fn()}
       initial={{ id: 'r9', project_id: 'p1', position: 0, kind: 'awb', ref: { source: 'git', git_url: 'https://gitlab.x/a.git' } }} />);
-    expect(screen.queryByRole('radio', { name: 'resource.choice.new' })).toBeNull();
+    expect(screen.queryByText('resource.createOnGitlab')).toBeNull();
     expect(screen.queryByRole('radio', { name: 'resource.choice.shared' })).toBeNull();
     expect((screen.getByRole('radio', { name: 'resource.choice.git' }) as HTMLInputElement).getAttribute('aria-checked')).toBe('true');
   });
@@ -901,7 +906,7 @@ describe('ResourceDialog', () => {
     expect(screen.queryByLabelText('resource.dir')).toBeNull();
     fireEvent.change(screen.getByLabelText('resource.host'), { target: { value: 'eda1' } });
     fireEvent.change(screen.getByLabelText('resource.svnUrl'), { target: { value: ' svn://ic/usb_phy/trunk ' } });
-    expect(await screen.findByText('mode.per_employee')).toBeTruthy();
+    expect((await screen.findByTestId('resource-mode-hint')).textContent).toBe('mode.per_employeeHint');
     fireEvent.click(screen.getByText('action.save'));
     await waitFor(() =>
       expect(onSubmit).toHaveBeenCalledWith({
@@ -923,15 +928,17 @@ describe('ResourceDialog', () => {
 });
 
 describe('shared folder resource', () => {
-  it('has 「browse files」 and asks before removing it, because its files go with it', async () => {
+  it('opens the files page from its name; 「browse files」 is among the hover actions', async () => {
     respond('owner', { '/team/v1/projects/p1/resources': [
       { id: 'r9', project_id: 'p1', kind: 'awb', ref: { source: 'shared' }, label: '', position: 0 },
     ] });
     renderAt('/team/s1/projects/p1');
     const card = await screen.findByTestId('project-resource');
-    expect(within(card).getByTestId('resource-mode').textContent).toBe('mode.shared');
-    expect(within(card).getAllByText('resource.kind.shared').length).toBeGreaterThan(0);
-    fireEvent.click(within(card).getByRole('button', { name: 'resource.browse' }));
+    // 没填名称就叫「共享文件夹」，没有第二行
+    const name = within(card).getByRole('button', { name: 'resource.kind.shared' });
+    expect(name.getAttribute('title')).toBe('resource.kind.shared');
+    expect(within(card).getByRole('button', { name: 'resource.browse' })).toBeTruthy();
+    fireEvent.click(name);
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects/p1/files'));
   });
 });
@@ -965,6 +972,7 @@ describe('project resource helpers', () => {
     expect(resourceTitle(git('git@gitlab.x:acc/app.git'))).toBe('app');
     expect(resourceTitle(git('https://gitlab.x/acc/app.git', '主仓库'))).toBe('主仓库');
     expect(resourceTitle({ kind: 'ssh', ref: { host_id: 'h', dir: '/srv/acc-demo/' } })).toBe('acc-demo');
+    expect(resourceTitle({ kind: 'awb', ref: { source: 'new', name: 'chip-proj' } })).toBe('chip-proj');
     expect(resourceTitle({ kind: 'awb', ref: { source: 'empty' } })).toBe('');
     expect(resourceTitle({ kind: 'svn', ref: { host_id: 'h', url: 'svn://ic/ip/usb_phy/trunk' } })).toBe('usb_phy');
     expect(resourceTitle({ kind: 'svn', ref: { host_id: 'h', url: 'svn://ic/ip/usb_phy/branches/b1' } })).toBe('b1');

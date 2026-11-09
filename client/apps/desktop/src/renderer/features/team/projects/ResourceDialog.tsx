@@ -4,10 +4,11 @@
  * - 共享文件夹（默认）：不用填，Beatrice 存一份、所有数字员工共用；可选一个本机文件夹作初始内容。一个项目只能一个，
  *   编辑时只能改名称（服务端不让它和别的资源互换，里面的文件会丢）
  * - 已有 Git 仓库：地址 + 可选 ref
- * - 在 GitLab 上新建：仓库名（空 = 用项目名）+ 可选一个本机文件夹作第一次提交（main 打 zip 传 blob）；
- *   空间设置里没连 GitLab 或没设「新建仓库的组」时不能选，写明去哪设。只在添加时有，编辑时没有
+ * - 在 GitLab 上新建：在「Git 仓库」页签里点「还没有仓库？在 GitLab 上新建」切过去（再点「填已有仓库的地址」切回）。
+ *   仓库名（空 = 用项目名）+ 可选一个本机文件夹作第一次提交（main 打 zip 传 blob）；
+ *   空间设置里没连 GitLab 或没设「新建仓库的组」时写明去哪设。只在添加时有，编辑时没有
  * - SVN 仓库：主机 id + 仓库地址；每名员工用自己在这台主机上的账号 checkout 一份（ADR-0039）
- * - SSH 项目：主机 id + 绝对目录；主机是数字员工自己 ~/.ssh 里登记的，候选取自能看到的员工
+ * - SSH 目录：主机 id + 绝对目录；主机是数字员工自己 ~/.ssh 里登记的，候选取自能看到的员工
  *
  * 编辑能在 Git / SVN / SSH 之间换（服务端不让改 AWB / SSH，跨这两类时由调用方用新资源替换旧的）；
  * 资源最近一次拉取失败过（failure）时，把出问题的字段标红、下面写原因，改了这个字段就不再标。
@@ -235,15 +236,21 @@ export function ResourceForm({
     </div>
   );
 
-  const choices: Choice[] = initial ? (isShared(initial) ? ['shared'] : ['git', 'svn', 'ssh']) : ['shared', 'git', 'new', 'svn', 'ssh'];
+  const tabs: Choice[] = initial && isShared(initial) ? ['shared'] : initial ? ['git', 'svn', 'ssh'] : ['shared', 'git', 'svn', 'ssh'];
+  // 「在 GitLab 上新建」在 Git 仓库页签里切换（只在添加时有）
+  const switchRepo = (to: 'git' | 'new') => (
+    <button type="button" className="mb-3 text-xs text-[var(--text-secondary)] underline-offset-2 hover:underline" onClick={() => setChoice(to)}>
+      {t(to === 'new' ? 'resource.createOnGitlab' : 'resource.useExistingRepo')}
+    </button>
+  );
 
   return (
     <>
       <div className="mb-3">
         <SegmentedControl<Choice>
-          value={choice}
+          value={choice === 'new' ? 'git' : choice}
           onValueChange={setChoice}
-          options={choices.map((c) => ({ value: c, label: t(`resource.choice.${c}`) }))}
+          options={tabs.map((c) => ({ value: c, label: t(`resource.choice.${c}`) }))}
           fullWidth
           aria-label={t('resource.type')}
         />
@@ -268,6 +275,7 @@ export function ResourceForm({
           <Field label={t('resource.gitRef')}>
             <Input value={gitRef} onChange={setGitRef} {...enterSubmits} size="md" placeholder="main" ariaLabel={t('resource.gitRef')} />
           </Field>
+          {!initial && switchRepo('new')}
         </>
       )}
 
@@ -276,6 +284,7 @@ export function ResourceForm({
           {t('resource.newRepoNotConfigured')}
         </p>
       )}
+      {choice === 'new' && !repoGroup && switchRepo('git')}
 
       {choice === 'shared' && !initial && folderPicker('resource.sharedFolderHint')}
 
@@ -285,6 +294,7 @@ export function ResourceForm({
             <Input value={repoName} onChange={setRepoName} {...enterSubmits} size="md" ariaLabel={t('resource.repoName')} />
           </Field>
           {folderPicker('resource.folderHint')}
+          {switchRepo('git')}
         </>
       )}
 
@@ -334,7 +344,7 @@ export function ResourceForm({
         <Input value={label} onChange={setLabel} {...enterSubmits} size="md" ariaLabel={t('resource.label')} />
       </Field>
 
-      {input && <ModeBadge input={input} withHint />}
+      {input && <ModeHint input={input} />}
       {error && <p className="mt-2 text-sm text-[var(--error-fg)]">{error}</p>}
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="secondary" size="sm" onClick={onDone}>
@@ -348,33 +358,22 @@ export function ResourceForm({
   );
 }
 
-/** 模式徽标：Git = 并行，共享文件夹 = 共享，SVN = 每人一份，SSH = 原地。 */
-export function ModeBadge({ input, withHint = false }: { input: ResourceInput; withHint?: boolean }) {
+/** 这种资源数字员工怎么用（模式由类型决定：共享文件夹共用、Git 并行、SVN 每人一份、SSH 原地），对话框底部的一句说明。 */
+function ModeHint({ input }: { input: ResourceInput }) {
   const { t } = useTranslation('teamProjects');
-  const mode = resourceMode(input);
-  const badge = (
-    <span
-      className="inline-flex shrink-0 items-center rounded-full border border-[var(--border-default)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]"
-      title={t(`mode.${mode}Hint`)}
-      data-testid="resource-mode"
-    >
-      {t(`mode.${mode}`)}
-    </span>
-  );
-  if (!withHint) return badge;
   return (
-    <div className="mt-1">
-      {badge}
-      <p className="mt-1 text-xs text-[var(--text-secondary)]">{t(`mode.${mode}Hint`)}</p>
-    </div>
+    <p className="mt-1 text-xs text-[var(--text-secondary)]" data-testid="resource-mode-hint">
+      {t(`mode.${resourceMode(input)}Hint`)}
+    </p>
   );
 }
 
-/** 资源的类型名和完整地址：Git 地址+ref、SVN 主机 · 地址、SSH 主机:目录；共享文件夹没有地址。 */
+/** 资源的类型名和完整地址：Git 地址+ref、SVN 主机 · 地址、SSH 主机:目录；共享文件夹、待新建的 GitLab 仓库没有地址。 */
 export function resourceSummary(res: ResourceInput, t: (key: string) => string): { kind: string; detail: string } {
   const ref = res.ref as Record<string, string>;
   if (res.kind === 'svn') return { kind: t('resource.kind.svn'), detail: `${ref.host_label || ref.host_id} · ${ref.url}` };
   if (res.kind === 'ssh') return { kind: t('resource.kind.ssh'), detail: `${ref.host_label || ref.host_id}:${ref.dir}` };
   if (ref.source === 'git') return { kind: t('resource.kind.git'), detail: ref.ref ? `${ref.git_url} @ ${ref.ref}` : ref.git_url };
+  if (ref.source === 'new') return { kind: t('resource.kind.git'), detail: '' };
   return { kind: t('resource.kind.shared'), detail: '' };
 }
