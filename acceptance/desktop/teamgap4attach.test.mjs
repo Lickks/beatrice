@@ -284,7 +284,7 @@ test(acc.case('D-1445', 'JSON 附件：预览是可折叠的树（对象根展�
 test(acc.case('D-1446', '对话消息里的附件原位铺开：发出的消息带一张图和一个 txt → 图直接显示缩略图、txt 是文件卡片，点图看大图，预览里能翻到 txt'), async () => {
   const { space, chat } = await spaceWithChat();
   const ids = [await uploadBlob(space, 'acc-chat.png', 'image/png', PNG), await uploadBlob(space, 'acc-chat.txt', 'text/plain', Buffer.from('acc-对话文本'))];
-  const sent = await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { content: 'acc 看附件', attachment_ids: ids } });
+  const sent = await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { locale: 'zh-CN', content: 'acc 看附件', attachment_ids: ids } });
   cleanups.unshift(() => api('POST', `/team/v1/runs/${sent.run_id}/cancel`).catch(() => {}));
   await go(page, `#/team/${space.id}/chat?session=${chat.id}`);
 

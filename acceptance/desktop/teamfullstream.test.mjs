@@ -184,7 +184,7 @@ for (const engine of ['claude', 'codex']) for (const kind of ['awb', 'ssh']) {
       assert.ok(top < await scroller().evaluate((element) => element.scrollHeight - element.clientHeight - 40));
       const incoming = accName('incoming');
       // 公共消息入口模拟同一聊天另一视图发出消息，避免当前输入框发送自动跟随到底。
-      await api('POST', `/chats/${ctx.chat.id}/messages`, { content: `不要调用工具，只回复 ${incoming}。` });
+      await api('POST', `/chats/${ctx.chat.id}/messages`, { locale: 'zh-CN', content: `不要调用工具，只回复 ${incoming}。` });
       await idle(ctx.chat);
       const unread = page.getByRole('button', { name: /回到底部，查看 \d+ 条新消息/ });
       await unread.waitFor({ timeout: 300_000 });

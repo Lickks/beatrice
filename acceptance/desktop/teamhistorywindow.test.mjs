@@ -82,7 +82,7 @@ for (const engine of ['claude', 'codex']) for (const kind of ['awb', 'ssh']) {
       // 每条请求创建真实运行；31轮>50条CP消息，回复留足高度避免“内容不足一屏”自动补齐掩盖回归。
       for (let index = 0; index < 31; index++) {
         const marker = `${prefix}-answer-${index}`;
-        await api('POST', `/chats/${chat.id}/messages`, { content: `${prefix}-question-${index}\n不要调用工具。先输出四行“行1”到“行4”，最后单独一行只写 ${marker}。`,
+        await api('POST', `/chats/${chat.id}/messages`, { locale: 'zh-CN', content: `${prefix}-question-${index}\n不要调用工具。先输出四行“行1”到“行4”，最后单独一行只写 ${marker}。`,
           attachment_ids: index === 0 ? [uploaded.result.id] : [] });
         await idle(chat);
         const newest = await api('GET', `/chats/${chat.id}/messages?limit=2`);

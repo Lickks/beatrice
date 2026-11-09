@@ -706,10 +706,10 @@ test(acc.case('D-753', '对话：列表顶部常用员工，「+」添加，点�
 test(acc.case('D-1021', '对话：排队中的消息在别处被取消，输入框收回那句话；切走期间被取消的，再打开这段对话也收回'), async () => {
   const { space, emp } = await spaceWithEmployee();
   const chat = await openChat(space, emp, accName('draft'));
-  const first = await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { content: 'acc 先运行 `sleep 60`，结束后只回复 OK' } });
+  const first = await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { locale: 'zh-CN', content: 'acc 先运行 `sleep 60`，结束后只回复 OK' } });
   cleanups.unshift(() => api('POST', `/team/v1/runs/${first.run_id}/cancel`).catch(() => {}));
   const sendQueued = async (text) => {
-    const sent = await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { content: text } });
+    const sent = await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { locale: 'zh-CN', content: text } });
     assert.equal(sent.queued, true, '第二条没有排在第一条后面');
     return sent;
   };
@@ -735,9 +735,9 @@ test(acc.case('D-1021', '对话：排队中的消息在别处被取消，输入�
 test(acc.case('D-1320', '对话：排队消息的「引导」把它提到队首并停掉当前一轮，它的回复先出来'), weekly, async () => {
   const { space, emp } = await spaceWithEmployee();
   const chat = await openChat(space, emp, accName('steer'));
-  const first = await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { content: 'acc 先运行 `sleep 60`，结束后只回复 OK' } });
+  const first = await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { locale: 'zh-CN', content: 'acc 先运行 `sleep 60`，结束后只回复 OK' } });
   cleanups.unshift(() => api('POST', `/team/v1/runs/${first.run_id}/cancel`).catch(() => {}));
-  const second = await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { content: 'acc 只回复 acc-steer-ok' } });
+  const second = await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { locale: 'zh-CN', content: 'acc 只回复 acc-steer-ok' } });
   assert.equal(second.queued, true, '第二条没有排在第一条后面');
 
   const queue = page.locator('[aria-label="排队中的消息"]');
@@ -809,8 +809,8 @@ test(acc.case('D-1322', '对话：头部第二行「员工名 · 简介」，点
 test(acc.case('D-1323', '对话：消息区滚到最上面自动补更早的消息，位置不跳'), async () => {
   const { space, emp } = await spaceWithEmployee();
   const chat = await api('POST', `/team/v1/spaces/${space.id}/chats`, { body: { employee_id: emp.id, title: accName('older') } });
-  await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { content: 'acc 先运行 `sleep 60`，结束后只回复 OK' } });
-  for (let i = 0; i < 55; i += 1) await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { content: `acc-m${i}` } });
+  await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { locale: 'zh-CN', content: 'acc 先运行 `sleep 60`，结束后只回复 OK' } });
+  for (let i = 0; i < 55; i += 1) await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { locale: 'zh-CN', content: `acc-m${i}` } });
   const all = (await api('GET', `/team/v1/chats/${chat.id}/messages?limit=200`)).messages;
   assert.ok(all.length > 52, `接口只留下 ${all.length} 条消息，凑不出第二页`);
 
@@ -834,7 +834,7 @@ test(acc.case('D-1324', '对话：列表里在跑的对话行内「停止」，�
   const { space, emp } = await spaceWithEmployee();
   const idle = await openChat(space, emp, accName('idle'));
   const chat = await api('POST', `/team/v1/spaces/${space.id}/chats`, { body: { employee_id: emp.id, title: accName('busy') } });
-  const run = await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { content: 'acc 先运行 `sleep 60`，结束后只回复 OK' } });
+  const run = await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { locale: 'zh-CN', content: 'acc 先运行 `sleep 60`，结束后只回复 OK' } });
   cleanups.unshift(() => api('POST', `/team/v1/runs/${run.run_id}/cancel`).catch(() => {}));
   const row = page.locator(`[data-chat-id="${chat.id}"]`);
   await row.waitFor();
@@ -866,7 +866,7 @@ test(acc.case('D-1324', '对话：列表里在跑的对话行内「停止」，�
 test(acc.case('D-1364', '经接口让 acc- 数字员工在一个对话里回复一条，我停在任务页 → 侧栏「对话」行尾有未读数 1；点「对话」行进这个对话 → 未读数消失，服务端这个对话未读数是 0'), weekly, async () => {
   const { space, emp } = await spaceWithEmployee();
   const chat = await api('POST', `/team/v1/spaces/${space.id}/chats`, { body: { employee_id: emp.id } });
-  await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { content: 'acc：请只回复 OK' } });
+  await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { locale: 'zh-CN', content: 'acc：请只回复 OK' } });
   await until(async () => (await api('GET', `/team/v1/chats/${chat.id}/messages?limit=50`)).messages.some((m) => m.role === 'assistant'), '数字员工没有回复', 240_000);
   await go(page, `#/team/${space.id}/issues`);
   const nav = page.getByRole('complementary', { name: '团队导航', exact: true });
@@ -1219,7 +1219,7 @@ test(acc.case('D-2247', '对话回复里裸写的任务编号变成任务卡片�
   const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('ref') } });
   const chat = await openChat(space, emp, accName('引用卡片'));
   await api('POST', `/team/v1/chats/${chat.id}/messages`, {
-    body: { content: `acc 只原样回复下面这一行，不要加任何别的字，也不要加格式：\n见 ${issue.identifier}` },
+    body: { locale: 'zh-CN', content: `acc 只原样回复下面这一行，不要加任何别的字，也不要加格式：\n见 ${issue.identifier}` },
   });
   const chip = page.locator('[data-role="assistant"] [data-mention="issue"]').filter({ hasText: issue.identifier });
   await chip.first().waitFor({ timeout: 300_000 });
@@ -1244,7 +1244,7 @@ test(acc.case('D-2258', '对话里连问 5 个会列任务的问题：回复里�
     `${issues[1].identifier} 是什么任务？`,
   ];
   for (const [i, text] of prompts.entries()) {
-    await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { content: text } });
+    await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { locale: 'zh-CN', content: text } });
     await until(async () => (await replies()) > i, `第 ${i + 1} 个问题数字员工没有回复`, 300_000);
   }
   await until(async () => (await page.locator('[data-role="assistant"]').count()) >= prompts.length, '界面上的回复没有到齐', 30_000);

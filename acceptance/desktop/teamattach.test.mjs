@@ -433,7 +433,7 @@ test(acc.case('D-1969', '对话：一轮还没产出内容就停止 → 那条�
   const chat = await openChat(space, emp, accName('stop-restore'));
   const blob = await uploadBlob(space, 'acc-restore.txt');
   const run = await api('POST', `/team/v1/chats/${chat.id}/messages`, {
-    body: { content: 'acc 先运行 `sleep 60`，结束后只回复 OK', attachment_ids: [blob] },
+    body: { locale: 'zh-CN', content: 'acc 先运行 `sleep 60`，结束后只回复 OK', attachment_ids: [blob] },
   });
   cleanups.unshift(() => api('POST', `/team/v1/runs/${run.run_id}/cancel`).catch(() => {}));
   const composer = page.locator('[data-chat-composer]');
@@ -460,11 +460,11 @@ test(acc.case('D-1969', '对话：一轮还没产出内容就停止 → 那条�
 test(acc.case('D-1970', '对话：编辑排队消息把正文和附件一起放回输入框；「全部清空」只撤掉队列、不把附件塞进输入框'), async () => {
   const { space, emp } = await spaceWithEmployee();
   const chat = await openChat(space, emp, accName('queue-edit'));
-  const first = await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { content: 'acc 先运行 `sleep 60`，结束后只回复 OK' } });
+  const first = await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { locale: 'zh-CN', content: 'acc 先运行 `sleep 60`，结束后只回复 OK' } });
   cleanups.unshift(() => api('POST', `/team/v1/runs/${first.run_id}/cancel`).catch(() => {}));
   const blob = await uploadBlob(space, 'acc-queued.txt');
   const queued = await api('POST', `/team/v1/chats/${chat.id}/messages`, {
-    body: { content: 'acc 排队带附件', attachment_ids: [blob] },
+    body: { locale: 'zh-CN', content: 'acc 排队带附件', attachment_ids: [blob] },
   });
   assert.equal(queued.queued, true, '第二条没有排在第一条后面');
 
@@ -477,7 +477,7 @@ test(acc.case('D-1970', '对话：编辑排队消息把正文和附件一起放�
   await composer.getByRole('button', { name: '移除 acc-queued.txt', exact: true }).waitFor();
 
   // 全部清空：队列空了，输入框不该多出内容
-  const again = await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { content: 'acc 再排一条' } });
+  const again = await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { locale: 'zh-CN', content: 'acc 再排一条' } });
   assert.equal(again.queued, true, '第三条没有排队');
   await queue.getByText('acc 再排一条').waitFor();
   await press(queue.getByRole('button', { name: '全部清空', exact: true }));

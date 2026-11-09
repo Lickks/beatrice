@@ -535,7 +535,7 @@ test(acc.case('D-331', '「运行」页签的任务标题和私聊对话标题�
   });
   cleanups.push(() => must('DELETE', `/team/v1/chats/${chat.id}`, { token: me.token }));
   cleanups.push(() => stopRuns(me.token, space.id, emp.id));
-  await must('POST', `/team/v1/chats/${chat.id}/messages`, { token: me.token, body: { content: '只回复 OK' } });
+  await must('POST', `/team/v1/chats/${chat.id}/messages`, { token: me.token, body: { locale: 'zh-CN', content: '只回复 OK' } });
 
   await openDetail(space, emp);
   await press(page.getByRole('button', { name: /^查看全部/ }));

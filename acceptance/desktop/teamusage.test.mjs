@@ -221,7 +221,7 @@ test(acc.case('D-387', '用量页错误页签：点数字员工列出全部能�
   });
   const chat = async (title) => {
     const c = await api('POST', `/team/v1/spaces/${space.id}/chats`, { body: { employee_id: emp.id, title, project_id: project.id } });
-    const sent = await api('POST', `/team/v1/chats/${c.id}/messages`, { body: { content: '只回复 OK。' } });
+    const sent = await api('POST', `/team/v1/chats/${c.id}/messages`, { body: { locale: 'zh-CN', content: '只回复 OK。' } });
     return { chat: c, runId: sent.run_id };
   };
   const kept = await chat(accName('chat'));

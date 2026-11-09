@@ -170,7 +170,7 @@ test(acc.case('D-412', '额度用完：任务失败卡写「Beatrice 5 小时额
 test(acc.case('D-413', '额度用完：对话里失败的一轮写额度用完、几点恢复，没有「换模型分组」'), weekly, async () => {
   const { space, emp } = await exhaustedEmployee();
   const chat = await api('POST', `/team/v1/spaces/${space.id}/chats`, { body: { employee_id: emp.id, title: accName('chat') } });
-  await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { content: 'acc-额度用完了吗' } });
+  await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { locale: 'zh-CN', content: 'acc-额度用完了吗' } });
   await until(
     async () => (await api('GET', `/team/v1/chats/${chat.id}/messages?limit=50`)).messages.find((m) => m.failure_reason === 'quota.window_exhausted'),
     '这一轮没有以额度用完失败',
