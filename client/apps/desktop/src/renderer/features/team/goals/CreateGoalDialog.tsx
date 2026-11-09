@@ -1,16 +1,17 @@
 /**
- * 新建目标：五段（最终目标、改动范围、约束、达成条件、停止条件）+ 负责人、截止日、额度上限（预填，必填）。
- * 最终目标和达成条件必填；建好立即开工，达成由独立的 AI 评估逐条核对（ADR-0036）。
+ * 新建目标：五段（最终目标、达成条件，边界里的改动范围、约束、停止条件）+ 底部一排属性：负责人、截止日、
+ * 额度上限（预填，必填，行内数字框）。最终目标、达成条件、负责人必填；建好立即开工，达成由独立的 AI 评估逐条核对（ADR-0036）。
  */
+import { Coins } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 
 import { teamApi } from '../api';
+import { TeamTip } from '../components/TeamTip';
 import { DateChip } from '../issues/pickers';
-import { Field, ProjectDialog } from '../projects/controls';
+import { ProjectDialog } from '../projects/controls';
 import { useGoalErrorText } from './GoalActionBits';
 import { OwnerPicker } from './GoalBits';
 import { EMPTY_SECTIONS, GoalSectionsFields } from './GoalSections';
@@ -89,19 +90,27 @@ export function CreateGoalDialog({
     >
       <GoalSectionsFields value={sections} onChange={(patch) => setSections((d) => ({ ...d, ...patch }))} autoFocus />
 
-      <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1">
-        <span className="flex items-center gap-1 text-xs text-muted-foreground">
-          {t('field.owner')}
-          <OwnerPicker value={owner} onChange={setOwner} />
-        </span>
+      <p className="mt-4 text-xs text-[var(--text-tertiary)]">{t('create.achieveHint')}</p>
+      <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-[var(--border-default)] pt-2">
+        <OwnerPicker value={owner} onChange={setOwner} />
         <DateChip label={t('field.dueDate')} value={dueDate} onChange={setDueDate} />
+        {/* 额度照新建任务的「阶段」做成行内数字框：一直看得见，点了就改 */}
+        <TeamTip text={t('create.budgetHint')}>
+          <label className="flex h-7 items-center gap-1.5 rounded-md px-1.5 text-sm hover:bg-[var(--surface-hover)]">
+            <Coins className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]" aria-hidden />
+            <input
+              type="number"
+              min={1}
+              aria-label={t('field.tokenBudget')}
+              placeholder={t('field.tokenBudget')}
+              className="w-24 bg-transparent tabular-nums outline-none"
+              value={budget}
+              onChange={(e) => setBudget(e.target.value)}
+            />
+            <span className="text-[var(--text-tertiary)]">tokens</span>
+          </label>
+        </TeamTip>
       </div>
-
-      <Field label={t('field.tokenBudget')} hint={t('create.budgetHint')}>
-        <Input value={budget} onChange={setBudget} size="sm" type="number" min={1} ariaLabel={t('field.tokenBudget')} />
-      </Field>
-
-      <p className="text-xs text-muted-foreground">{t('create.achieveHint')}</p>
     </ProjectDialog>
   );
 }

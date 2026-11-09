@@ -236,8 +236,8 @@
     "constraintsHint": "What must not be done, one per line.",
     "constraintsPlaceholder": "e.g. no scripts that convert pages in bulk; migrate each page by hand",
     "done_when": "Done when",
-    "done_whenHint": "When it counts as achieved, one per line, each checkable: a command and its result, a number with a threshold, a file that must exist. A vague condition can't be checked and counts as not met.",
-    "done_whenPlaceholder": "e.g. cd web && npm run build exits 0",
+    "done_whenHint": "One per line. Each can be qualitative (something is done) or quantitative (a number reaches a threshold), but must say how to verify it: read the code, run a command, read a report. Anything that cannot be verified is judged not met.",
+    "done_whenPlaceholder": "One per line, e.g. load-test every endpoint: p95 response time under 3 s",
     "stop_if": "Stop if",
     "stop_ifHint": "When to stop and come to you instead of going on, one per line.",
     "stop_ifPlaceholder": "e.g. finishing it needs a database schema change",
@@ -245,7 +245,18 @@
     "edit": "Edit",
     "editTitle": "Edit goal",
     "save": "Save",
-    "lines": "{{n}} lines"
+    "lines": "{{n}} lines",
+    "doneTitle": "What counts as done",
+    "example": {
+      "qualitative": "Qualitative",
+      "qualitativeText": "Every public endpoint reads the cache first and only queries the database on a miss",
+      "quantitative": "Quantitative",
+      "quantitativeText": "Load-test every public endpoint: p95 response time under 3 s",
+      "vague": "✗ Not verifiable",
+      "vagueText": "Endpoints are noticeably faster"
+    },
+    "boundsTitle": "Boundaries (optional)",
+    "boundsSummary": "Scope, constraints, stop conditions; nothing is limited if left empty"
   },
   "evaluation": {
     "title": "Latest evaluation",

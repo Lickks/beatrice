@@ -236,8 +236,8 @@
     "constraintsHint": "하면 안 되는 일, 한 줄에 하나.",
     "constraintsPlaceholder": "예: 페이지를 일괄 변환하는 스크립트 금지, 페이지마다 직접 옮기기",
     "done_when": "달성 조건",
-    "done_whenHint": "어디까지 하면 달성인지, 한 줄에 하나씩 검증할 수 있게: 명령과 결과, 기준값이 있는 수치, 있어야 하는 파일. 모호한 조건은 판단할 수 없어 미달성으로 봅니다.",
-    "done_whenPlaceholder": "예: cd web && npm run build 종료 코드 0",
+    "done_whenHint": "한 줄에 하나. 정성(어떤 일이 되어 있음)이든 정량(어떤 수치가 어디까지 도달)이든 괜찮지만, 각 줄마다 무엇으로 확인할지 적어 주세요: 코드 확인, 명령 실행, 보고서 확인. 확인 방법을 말할 수 없는 조건은 평가에서 미달성으로 판정됩니다.",
+    "done_whenPlaceholder": "한 줄에 하나. 예: 모든 API 부하 테스트에서 p95 응답 시간 3초 미만",
     "stop_if": "중지 조건",
     "stop_ifHint": "여기에 걸리면 더 진행하지 않고 멈춰서 당신에게 묻습니다. 한 줄에 하나.",
     "stop_ifPlaceholder": "예: 끝내려면 데이터베이스 구조를 바꿔야 함",
@@ -245,7 +245,18 @@
     "edit": "수정",
     "editTitle": "목표 수정",
     "save": "저장",
-    "lines": "{{n}}줄"
+    "lines": "{{n}}줄",
+    "doneTitle": "무엇을 달성으로 볼지",
+    "example": {
+      "qualitative": "정성",
+      "qualitativeText": "모든 외부 API가 먼저 캐시를 읽고, 미스일 때만 DB를 조회",
+      "quantitative": "정량",
+      "quantitativeText": "모든 외부 API 부하 테스트에서 p95 응답 시간 3초 미만",
+      "vague": "✗ 판정 불가",
+      "vagueText": "API 성능이 눈에 띄게 좋아짐"
+    },
+    "boundsTitle": "경계(선택)",
+    "boundsSummary": "변경 범위·제약·중지 조건. 비워 두면 제한 없음"
   },
   "evaluation": {
     "title": "최근 평가",

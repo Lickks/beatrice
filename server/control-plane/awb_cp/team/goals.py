@@ -1055,14 +1055,17 @@ def register_tools(ctx: TeamContext) -> None:
         return engine.record_verdict(session, ident, args)
 
     @tool("goal_create", "Create a goal: an outcome a digital employee or squad works toward on its own, through "
-          "issues, until an independent AI evaluation finds every done condition met. It starts right away. Write "
-          "the done conditions so they can be checked (a command and its exit code, a number with a threshold, a "
-          "file that must exist), not vague wishes.", {
+          "issues, until an independent AI evaluation finds every done condition met. It starts right away. Each done "
+          "condition may be qualitative (every endpoint reads the cache first) or quantitative (p95 latency under 3 "
+          "s in a load test), but must be verifiable; vague wishes (\"noticeably faster\") are judged not met.", {
               "title": p("string", "The objective: what should be true at the end"),
               "description": p("string", "More about the objective"),
               "scope": p("string", "Which files / modules / projects may be changed"),
               "constraints": p("string", "What must not be done (one per line)"),
-              "done_when": p("string", "Done conditions, one per line, each checkable"),
+              "done_when": p("string", "Done conditions, one per line. Each may be qualitative (something is done) "
+                                          "or quantitative (a number reaches a threshold), but must say how to verify "
+                                          "it: read the code, run a command, read a report. Vague ones are judged "
+                                          "not met."),
               "stop_if": p("string", "When to stop and ask instead of going on (one per line)"),
               "owner": p("string", "The digital employee or squad that works on it (name or id)"),
               "token_budget": p("integer", "Token budget for all its runs", minimum=1),

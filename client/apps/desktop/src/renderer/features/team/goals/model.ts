@@ -54,9 +54,6 @@ export interface PauseDetail {
   decision_id?: string;
 }
 
-/** 目标的五段：最终目标是标题 + 描述，另外四段是这四列（顺序即界面顺序）。 */
-export const GOAL_SECTIONS = ['scope', 'constraints', 'done_when', 'stop_if'] as const;
-export type GoalSection = (typeof GOAL_SECTIONS)[number];
 
 export type Verdict = 'met' | 'not_met' | 'stop';
 

@@ -7,12 +7,12 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
-import { Input, Textarea } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/input';
 
-import { Field, ProjectDialog } from '../projects/controls';
+import { ProjectDialog } from '../projects/controls';
 import { goalApi } from './goalApi';
 import { useGoalErrorText } from './GoalActionBits';
-import { GOAL_SECTIONS, type GoalEvaluation, type GoalSectionsDraft, sectionsReady, type TeamGoal } from './model';
+import { type GoalEvaluation, type GoalSectionsDraft, sectionsReady, type TeamGoal } from './model';
 
 export const EMPTY_SECTIONS: GoalSectionsDraft = { title: '', description: '', scope: '', constraints: '', done_when: '', stop_if: '' };
 
@@ -25,21 +25,79 @@ export const sectionsOf = (goal: TeamGoal): GoalSectionsDraft => ({
   stop_if: goal.stop_if,
 });
 
-/** 五段的输入：每段一个框，下面一句怎么写。 */
+/** 达成条件单列，其余三段（改动范围、约束、停止条件）在新建时收进「边界」、在详情里收进「目标约定」 */
+const FOLDED_SECTIONS = ['scope', 'constraints', 'stop_if'] as const;
+
+const EXAMPLES = ['qualitative', 'quantitative', 'vague'] as const;
+
+/**
+ * 五段的输入，按轻重排：最终目标是无框的大标题，说明紧跟；达成条件是唯一的卡片（必填，写清定性 / 量化都要能验证，
+ * 下面常驻三行示例）；改动范围、约束、停止条件收在「边界（可选）」里，写过任何一段时打开就是展开的。
+ */
 export function GoalSectionsFields({ value, onChange, autoFocus }: { value: GoalSectionsDraft; onChange: (patch: Partial<GoalSectionsDraft>) => void; autoFocus?: boolean }) {
   const { t } = useTranslation('teamGoals');
+  const [bounds, setBounds] = useState(() => FOLDED_SECTIONS.some((key) => value[key].trim()));
   return (
-    <>
-      <Field label={t('section.objective')}>
-        <Input value={value.title} onChange={(title) => onChange({ title })} size="sm" ariaLabel={t('field.title')} placeholder={t('section.objectivePlaceholder')} autoFocus={autoFocus} />
-        <Textarea value={value.description} onChange={(description) => onChange({ description })} rows={2} className="mt-1.5" aria-label={t('field.description')} placeholder={t('section.descriptionPlaceholder')} />
-      </Field>
-      {GOAL_SECTIONS.map((key) => (
-        <Field key={key} label={t(`section.${key}`)} hint={t(`section.${key}Hint`)}>
-          <Textarea value={value[key]} onChange={(text) => onChange({ [key]: text })} rows={key === 'done_when' ? 3 : 2} aria-label={t(`section.${key}`)} placeholder={t(`section.${key}Placeholder`)} />
-        </Field>
-      ))}
-    </>
+    <div className="space-y-4">
+      <div>
+        <input
+          autoFocus={autoFocus}
+          aria-label={t('field.title')}
+          placeholder={t('section.objectivePlaceholder')}
+          className="w-full bg-transparent py-1 text-lg font-medium outline-none placeholder:text-[var(--chat-input-placeholder-subtle)]"
+          value={value.title}
+          onChange={(e) => onChange({ title: e.target.value })}
+        />
+        <textarea
+          aria-label={t('field.description')}
+          placeholder={t('section.descriptionPlaceholder')}
+          rows={2}
+          className="mt-1 w-full resize-none bg-transparent text-sm outline-none placeholder:text-[var(--chat-input-placeholder-subtle)]"
+          value={value.description}
+          onChange={(e) => onChange({ description: e.target.value })}
+        />
+      </div>
+
+      <section aria-label={t('section.doneTitle')} className="rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] p-3.5">
+        <h3 className="text-sm font-medium">
+          {t('section.doneTitle')}
+          <span className="ml-0.5 text-[var(--error-fg)]" aria-hidden>
+            *
+          </span>
+        </h3>
+        <p className="mb-2 mt-0.5 text-xs text-[var(--text-secondary)]">{t('section.done_whenHint')}</p>
+        <Textarea value={value.done_when} onChange={(done_when) => onChange({ done_when })} rows={3} aria-label={t('section.done_when')} placeholder={t('section.done_whenPlaceholder')} />
+        <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs">
+          {EXAMPLES.map((key) => (
+            <div key={key} className="contents" data-example={key}>
+              <dt className={key === 'vague' ? 'text-[var(--error-fg)]' : 'text-[var(--text-secondary)]'}>{t(`section.example.${key}`)}</dt>
+              <dd className="text-[var(--text-tertiary)]">{t(`section.example.${key}Text`)}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+
+      <section aria-label={t('section.boundsTitle')}>
+        <button type="button" aria-expanded={bounds} onClick={() => setBounds((v) => !v)} className="flex w-full items-center gap-2 text-left">
+          {bounds ? <ChevronDown size={14} className="shrink-0 text-[var(--text-tertiary)]" aria-hidden /> : <ChevronRight size={14} className="shrink-0 text-[var(--text-tertiary)]" aria-hidden />}
+          <span className="shrink-0 text-sm font-medium">{t('section.boundsTitle')}</span>
+          <span className="min-w-0 truncate text-xs text-[var(--text-tertiary)]">{t('section.boundsSummary')}</span>
+        </button>
+        {bounds && (
+          <div className="mt-2 space-y-3 pl-[22px]">
+            {FOLDED_SECTIONS.map((key) => (
+              <label key={key} className="block">
+                <span className="mb-1 block text-xs">
+                  <span className="font-medium">{t(`section.${key}`)}</span>
+                  <span className="ml-2 text-[var(--text-tertiary)]">{t(`section.${key}Hint`)}</span>
+                </span>
+                <Textarea value={value[key]} onChange={(text) => onChange({ [key]: text })} rows={2} aria-label={t(`section.${key}`)} placeholder={t(`section.${key}Placeholder`)} />
+              </label>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
   );
 }
 
@@ -111,8 +169,6 @@ export function Fold({ title, summary, extra, children }: { title: string; summa
   );
 }
 
-/** 达成条件在上面单列，这里折叠的是其余三段 */
-const FOLDED_SECTIONS = ['scope', 'constraints', 'stop_if'] as const;
 
 const lineCount = (text: string) => text.split('\n').filter((l) => l.trim()).length;
 

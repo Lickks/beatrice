@@ -200,9 +200,17 @@ describe('GoalsPage', () => {
     fireEvent.click(await screen.findByRole('option', { name: 'Eve' }));
     const create = screen.getByRole('button', { name: 'action.create' });
     expect((create as HTMLButtonElement).disabled).toBe(true); // 达成条件必填
-    fireEvent.change(screen.getByLabelText('section.done_when'), { target: { value: 'npm run build exits 0' } });
+    // 达成条件是唯一的卡片：写清定性 / 量化都要能验证，下面常驻定性、量化、判不了三行示例
+    const done = screen.getByRole('region', { name: 'section.doneTitle' });
+    expect(within(done).getByText('section.done_whenHint')).toBeTruthy();
+    expect([...done.querySelectorAll('[data-example]')].map((e) => e.getAttribute('data-example'))).toEqual(['qualitative', 'quantitative', 'vague']);
+    fireEvent.change(within(done).getByLabelText('section.done_when'), { target: { value: 'npm run build exits 0' } });
+    // 边界默认折叠，点开才有三段
+    expect(screen.queryByLabelText('section.constraints')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /section\.boundsTitle/ }));
     fireEvent.change(screen.getByLabelText('section.constraints'), { target: { value: ' no bulk scripts ' } });
     fireEvent.change(screen.getByLabelText('section.stop_if'), { target: { value: 'a schema change' } });
+    // 额度在底部属性行，预填、直接改
     expect((screen.getByLabelText('field.tokenBudget') as HTMLInputElement).value).toBe('1000000');
     expect((create as HTMLButtonElement).disabled).toBe(false);
     fireEvent.change(screen.getByLabelText('field.tokenBudget'), { target: { value: '' } });
@@ -210,7 +218,6 @@ describe('GoalsPage', () => {
     fireEvent.change(screen.getByLabelText('field.tokenBudget'), { target: { value: '1000' } });
     expect((create as HTMLButtonElement).disabled).toBe(false);
     expect(screen.getByText('create.achieveHint')).toBeTruthy();
-    expect(screen.getByText('section.done_whenHint')).toBeTruthy();
     fireEvent.click(create);
     await waitFor(() => expect(api.post).toHaveBeenCalled());
     const [url, body] = api.post.mock.calls[0];
@@ -399,6 +406,8 @@ describe('GoalDetailPage', () => {
     renderAt('/team/s1/goals/g1');
     const sections = await screen.findByRole('region', { name: 'section.title' });
     fireEvent.click(within(sections).getByRole('button', { name: 'section.edit' }));
+    // 已经写了改动范围：修改弹窗里的边界默认展开
+    expect((await screen.findByRole('button', { name: /section\.boundsTitle/ })).getAttribute('aria-expanded')).toBe('true');
     fireEvent.change(await screen.findByLabelText('section.stop_if'), { target: { value: 'needs a schema change' } });
     fireEvent.click(screen.getByRole('button', { name: 'section.save' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/goals/g1', { stop_if: 'needs a schema change' }));

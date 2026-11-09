@@ -120,7 +120,7 @@ async function overdueGoalPaused(token, spaceId, emp) {
   assert.fail('2 分半内平台没有把过了截止日期的目标暂停');
 }
 
-test(acc.case('D-1895', '新建目标是五段输入：额度预填、没有判据；最终目标、达成条件、负责人、额度缺一样「创建」就不能点；建好直接推进中'), async () => {
+test(acc.case('D-1895', '新建目标按轻重排：大标题、「怎样算达成」卡片带定性 / 量化 / 判不了示例、边界默认折叠，额度在底部属性行预填、没有判据；最终目标、达成条件、负责人、额度缺一样「创建」就不能点；建好直接推进中'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const title = accName('goal');
@@ -128,11 +128,23 @@ test(acc.case('D-1895', '新建目标是五段输入：额度预填、没有判�
   await go(page, `#/team/${space.id}/goals`);
   await press(page.getByRole('button', { name: '新建目标', exact: true }).first());
   const dialog = page.getByRole('dialog', { name: '新建目标' });
-  for (const label of ['最终目标', '改动范围', '约束', '达成条件', '停止条件']) {
-    await seen(dialog.getByText(label, { exact: true }).first(), `新建目标没有「${label}」这一段`);
-  }
-  for (const label of ['标题', '描述', '改动范围', '约束', '达成条件', '停止条件']) {
+  for (const label of ['标题', '描述', '达成条件']) {
     await seen(dialog.getByLabel(label, { exact: true }), `新建目标没有「${label}」输入框`);
+  }
+  // 达成条件是唯一的卡片：写清定性 / 量化都要能验证，下面三行示例
+  const done = dialog.getByRole('region', { name: '怎样算达成', exact: true });
+  await seen(done.getByText(/^一行一条。可以是定性的.*拿什么验证/), '「怎样算达成」没写定性 / 量化都要能验证');
+  for (const [kind, text] of [['定性', '所有对外接口都先读缓存，没命中才查库'], ['量化', '压测全部对外接口，p95 响应时间低于 3 秒'], ['✗ 判不了', '接口性能明显变好']]) {
+    await seen(done.getByText(kind, { exact: true }), `「怎样算达成」没有「${kind}」示例`);
+    await seen(done.getByText(text, { exact: true }), `「${kind}」示例不是「${text}」`);
+  }
+  // 改动范围、约束、停止条件收在「边界（可选）」里，默认折叠
+  const bounds = dialog.getByRole('button', { name: /^边界（可选）/ });
+  assert.equal(await bounds.getAttribute('aria-expanded'), 'false', '「边界」默认不是折叠的');
+  assert.equal(await dialog.getByLabel('约束', { exact: true }).count(), 0, '边界折叠时就露出了「约束」');
+  await press(bounds);
+  for (const label of ['改动范围', '约束', '停止条件']) {
+    await seen(dialog.getByLabel(label, { exact: true }), `点开边界后没有「${label}」输入框`);
   }
   for (const gone of ['添加检查', '判据', '其余几栏（可不填）', '合并方式', '限定可连的 SSH 主机', '不许改的文件']) {
     assert.equal(await dialog.getByText(gone, { exact: true }).count(), 0, `新建目标还有「${gone}」`);

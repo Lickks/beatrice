@@ -236,8 +236,8 @@
     "constraintsHint": "不许做的事，一行一条。",
     "constraintsPlaceholder": "如：不许写脚本批量转换页面，每个页面手工迁",
     "done_when": "达成条件",
-    "done_whenHint": "做到什么程度算达成，一行一条，要能验证：命令和结果、带阈值的数、必须存在的文件。含糊的条件评估判不了，就算没达成。",
-    "done_whenPlaceholder": "如：cd web && npm run build 退出码为 0",
+    "done_whenHint": "一行一条。可以是定性的（某件事做到了），也可以是量化的（某个数到了多少），但每条都要写清拿什么验证：看代码、跑命令、看报告。说不清怎么验证的，评估一律判没达成。",
+    "done_whenPlaceholder": "一行一条，如：压测全部接口，p95 响应时间低于 3 秒",
     "stop_if": "停止条件",
     "stop_ifHint": "碰到就停下来找你，不再往下做，一行一条。",
     "stop_ifPlaceholder": "如：要改数据库结构才能完成",
@@ -245,7 +245,18 @@
     "edit": "修改",
     "editTitle": "修改目标",
     "save": "保存",
-    "lines": "{{n}} 条"
+    "lines": "{{n}} 条",
+    "doneTitle": "怎样算达成",
+    "example": {
+      "qualitative": "定性",
+      "qualitativeText": "所有对外接口都先读缓存，没命中才查库",
+      "quantitative": "量化",
+      "quantitativeText": "压测全部对外接口，p95 响应时间低于 3 秒",
+      "vague": "✗ 判不了",
+      "vagueText": "接口性能明显变好"
+    },
+    "boundsTitle": "边界（可选）",
+    "boundsSummary": "改动范围、约束、停止条件；没写就不限制"
   },
   "evaluation": {
     "title": "最近一次评估",

@@ -132,6 +132,7 @@ test(acc.case('D-440', '从导航进目标页，按五段填好建目标，详�
   const dialog = page.getByRole('dialog', { name: '新建目标' });
   await dialog.getByLabel('标题', { exact: true }).fill(title);
   await dialog.getByLabel('描述', { exact: true }).fill(HOLD);
+  await press(dialog.getByRole('button', { name: /^边界（可选）/ }));
   await dialog.getByLabel('约束', { exact: true }).fill(constraints);
   await dialog.getByLabel('达成条件', { exact: true }).fill(DONE_WHEN);
   await press(dialog.getByRole('button', { name: '负责人', exact: true }));
