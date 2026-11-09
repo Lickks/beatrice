@@ -279,6 +279,16 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     ].join(' '),
   },
   {
+    key: 'team-project-repos',
+    title: '团队项目的代码仓库(Team 模式)',
+    oneLiner: '项目资源要么挂已有的 Git 仓库, 要么让 Beatrice 在团队空间连的 GitLab 上新建一个; 数字员工每个任务在自己的分支上干活。',
+    detail: [
+      '新建: 项目详情 → 资源 → 添加资源 → 「在 GitLab 上新建」, 仓库名不填就用项目名, 可以选一个本机文件夹作为第一次提交(不选就是只有 README 的仓库)。仓库是私有的, 建在设置 → 代码里给 GitLab 连接设的「新建仓库放在哪个组」下, main 受保护, 只有 Maintainer 能推和合并。没连 GitLab 或没设组时这个选项不能用, 要先让空间 owner / admin 去设。',
+      '数字员工推分支、开合并请求用它自己的 GitLab 账号(员工环境变量 GITLAB_TOKEN), 所以它的账号要在那个组里。',
+      'agent 侧: beatrice_team 的 project_resource_add {kind: awb, ref: {source: new, name?}} 新建仓库(只能在添加时), {source: git, git_url, ref?} 挂已有仓库, kind: ssh 挂远程机器上的目录。',
+    ].join(' '),
+  },
+  {
     key: 'team-issues',
     title: '团队任务筛选与保存的视图(Team 模式)',
     oneLiner: '任务列表可以按"我订阅的"、"已读状态"(未读 / 已读)筛, 保存的视图数字员工也能读; 唤醒条件可以等另一个任务变为阻塞。',

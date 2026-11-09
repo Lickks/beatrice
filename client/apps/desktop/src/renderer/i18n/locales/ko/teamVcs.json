@@ -95,7 +95,13 @@
       "invalidUrl": "https://gitlab.example.com 같은 주소를 입력하세요",
       "detail": "자세히"
     },
-    "notConnected": "GitLab이 연결되지 않았습니다. 연결 후 적용됩니다"
+    "notConnected": "GitLab이 연결되지 않았습니다. 연결 후 적용됩니다",
+    "repoGroup": "새 저장소를 만들 그룹",
+    "repoGroupHint": "GitLab 그룹 경로(예: beatrice-projects). 프로젝트 리소스에서 「GitLab에 새로 만들기」를 고르면 여기에 만듭니다. 비우면 이 연결로 저장소를 만들지 않습니다.",
+    "repoGroupSave": "저장",
+    "repoGroupSaved": "저장됨",
+    "repoGroupNotFound": "GitLab에 이 그룹이 없거나 연결한 계정이 볼 수 없습니다.",
+    "repoGroupNone": "설정 안 됨"
   },
   "diff": {
     "title": "!{{number}} 변경 사항",

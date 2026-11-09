@@ -83,6 +83,7 @@ function respond(role = 'owner', extra: Record<string, unknown> = {}) {
       total: 2,
     },
     '/team/v1/employees/e1/ssh-hosts': [{ id: 'eda1', host: '10.0.0.5', user: 'eve' }],
+    '/team/v1/spaces/s1/vcs/connections': [{ id: 'c1', provider: 'gitlab', instance_url: 'http://gitlab.x', repo_namespace: 'beatrice-projects' }],
     // 接口按创建时间倒序：i1 最新一次失败；i2 先失败后又成功，不算
     '/team/v1/spaces/s1/runs?limit=500': [
       { id: 'run3', issue_id: 'i2', status: 'completed', employee_name: 'Eve', failure_reason: null, error: null },
@@ -501,8 +502,8 @@ describe('ProjectDetailPage', () => {
     const [git, ssh] = screen.getAllByTestId('project-resource');
     fireEvent.click(within(within(git).getByTestId('resource-failure')).getByText('action.edit'));
     const dialog = await screen.findByRole('dialog');
-    // 编辑也有四种类型
-    expect(within(dialog).getAllByRole('radio')).toHaveLength(4);
+    // 编辑只能在已有仓库和 SSH 之间换（新建仓库只在添加时）
+    expect(within(dialog).getAllByRole('radio')).toHaveLength(2);
     const url = within(dialog).getByLabelText('resource.gitUrl');
     expect(url.getAttribute('aria-invalid')).toBe('true');
     expect(within(dialog).getByText('resource.lastFailure')).toBeTruthy();
@@ -814,18 +815,38 @@ describe('ResourceDialog', () => {
     );
   });
 
-  it('uploads a local folder through main and uses the blob', async () => {
+  it('creates a new GitLab repository, optionally seeded from a local folder uploaded through main', async () => {
     const onSubmit = open();
-    fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.upload' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.new' }));
+    expect(await screen.findByLabelText('resource.repoName')).toBeTruthy();
+    expect(screen.getByTestId('resource-mode').textContent).toBe('mode.worktree');
     fireEvent.click(screen.getByText('resource.pickFolder'));
     expect(await screen.findByText('chip-proj')).toBeTruthy();
     const electron = (window as unknown as { electronAPI: { team: { uploadFolder: ReturnType<typeof vi.fn> } } }).electronAPI;
     expect(electron.team.uploadFolder).toHaveBeenCalledWith('s1', 'C:\\work\\chip-proj');
-    expect(screen.getByTestId('resource-mode').textContent).toBe('mode.in_place');
+    // 仓库名默认填文件夹名
+    expect((screen.getByLabelText('resource.repoName') as HTMLInputElement).value).toBe('chip-proj');
     fireEvent.click(screen.getByText('action.save'));
     await waitFor(() =>
-      expect(onSubmit).toHaveBeenCalledWith({ kind: 'awb', label: 'chip-proj', ref: { source: 'upload', blob_id: 'tblob_9' } }),
+      expect(onSubmit).toHaveBeenCalledWith({ kind: 'awb', ref: { source: 'new', name: 'chip-proj', blob_id: 'tblob_9' } }),
     );
+  });
+
+  it('cannot create a repository until GitLab and its group are set up, and says where to set them', async () => {
+    respond('owner', { '/team/v1/spaces/s1/vcs/connections': [{ id: 'c1', provider: 'gitlab', instance_url: 'http://gitlab.x', repo_namespace: '' }] });
+    render(<ResourceDialog open onOpenChange={() => {}} spaceId="s1" onSubmit={vi.fn()} />);
+    fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.new' }));
+    expect(await screen.findByTestId('new-repo-not-configured')).toBeTruthy();
+    expect(screen.queryByLabelText('resource.repoName')).toBeNull();
+    expect((screen.getByText('action.save').closest('button') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('editing offers only an existing repository or SSH (a new repository is made when adding)', async () => {
+    respond();
+    render(<ResourceDialog open onOpenChange={() => {}} spaceId="s1" onSubmit={vi.fn()}
+      initial={{ id: 'r9', project_id: 'p1', position: 0, kind: 'awb', ref: { source: 'empty' } }} />);
+    expect(screen.queryByRole('radio', { name: 'resource.choice.new' })).toBeNull();
+    expect((screen.getByRole('radio', { name: 'resource.choice.git' }) as HTMLInputElement).getAttribute('aria-checked')).toBe('true');
   });
 
   it('builds an SSH resource with host candidates from digital employees', async () => {

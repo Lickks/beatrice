@@ -3,8 +3,9 @@
 - 项目：名称、图标、描述（进执行上下文）、状态、优先级、负责人（成员 / 数字员工）、起止日期；
   进度 = 已完成或取消的任务数 / 任务总数。成员可建可改，只有 owner / admin 能删，
   删除时任务解除关联后保留
-- 资源替代 Multica 的 GitHub 仓库 / 本地目录：``awb``（数字员工工位里的项目目录，
-  来源 git / upload / empty）与 ``ssh``（远程机器上的目录）。一个项目可挂多个
+- 资源替代 Multica 的 GitHub 仓库 / 本地目录：``awb``（一个 Git 仓库，按任务开 worktree；可以填已有仓库地址，
+  也可以 ``{"source": "new"}`` 让平台在空间连的 GitLab 上新建，见 gitlab_repos）与 ``ssh``（远程机器上的目录）。
+  一个项目可挂多个。还没转成 Git 的老资源（source upload / empty）只读不收
 - ``ctx.services["projects"]`` 就是本模块：第 6 项调 :func:`resource_execution` / :func:`issue_branch`
   决定工位、分支和串行锁；第 7 项的 MCP 工具调 :func:`create_project` 等写入函数（与 HTTP 同一套校验、
   事件），调用方负责先校验团队空间成员资格
@@ -48,7 +49,7 @@ from awb_cp.team.core import (
 from awb_cp.team.statuses import PRIORITIES, is_terminal
 
 PROJECT_STATUSES = ("planned", "in_progress", "paused", "completed", "cancelled")
-AWB_SOURCES = ("git", "upload", "empty")
+AWB_SOURCES = ("git", "new")
 GIT_REF_MAX = 255
 
 
@@ -289,17 +290,8 @@ def normalize_resource_ref(session: Session, space_id: str, kind: str, ref: Any)
         return out
     if kind != "awb":
         raise TeamError(f"unknown kind {kind!r}; valid values: awb, ssh", "team_invalid")
-    source = _enum(_str(ref, "source"), "source", AWB_SOURCES)
-    if source == "empty":
-        return {"source": "empty"}
-    if source == "upload":
-        blob_id = _str(ref, "blob_id")
-        blob = session.get(tm.TeamBlob, blob_id) if blob_id else None
-        if blob is None or blob.space_id != space_id:
-            raise TeamError("upload: blob_id must be a file uploaded to this team space", "team_invalid")
-        if not blob.filename.lower().endswith(".zip"):
-            raise TeamError("upload: the uploaded file must be a .zip archive", "team_invalid")
-        return {"source": "upload", "blob_id": blob_id}
+    if _enum(_str(ref, "source"), "source", AWB_SOURCES) == "new":
+        raise TeamError("a new GitLab repository can only be created when adding a resource", "team_invalid")
     git_url = _str(ref, "git_url")
     if not git_url or not valid_git_url(git_url):
         raise TeamError("git: git_url must be a valid http(s) or ssh git URL", "team_invalid")
@@ -412,7 +404,7 @@ def create_project(
     resources = fields.get("resources") or []
     if not isinstance(resources, list):
         raise TeamError("resources must be an array", "team_invalid")
-    added = [_insert_resource(session, row, res, actor_id, i) for i, res in enumerate(resources)]
+    added = [_insert_resource(session, ctx, row, res, actor_id, i) for i, res in enumerate(resources)]
     _publish(session, "project:created", {"project": project_view(session, row)}, space_id, actor_type, actor_id)
     for res in added:
         _publish(session, "project_resource:created", {"project_id": row.id, "resource": resource_view(res)},
@@ -475,13 +467,38 @@ def delete_project(session: Session, ctx: TeamContext, project_id: str, *, actor
     _publish(session, "project:deleted", {"project_id": project_id}, space_id, actor_type, actor_id)
 
 
+def _new_repo(session: Session, ctx: TeamContext, project: tm.TeamProject, ref: dict[str, Any]) -> dict[str, Any]:
+    """``{"source": "new", "name"?, "blob_id"?}`` → 在空间连的 GitLab 上建仓库，存成普通 Git 资源。"""
+    from awb_cp.team import gitlab_repos
+    from awb_cp.team.blobs import read_blob
+
+    name = _str(ref, "name") or project.title
+    path = gitlab_repos.repo_path(name) or f"project-{project.id[-8:]}"
+    files = None
+    blob_id = _str(ref, "blob_id")
+    if blob_id:
+        blob = session.get(tm.TeamBlob, blob_id)
+        if blob is None or blob.space_id != project.space_id:
+            raise TeamError("blob_id must be a file uploaded to this team space", "team_invalid")
+        if not blob.filename.lower().endswith(".zip"):
+            raise TeamError("the uploaded file must be a .zip archive", "team_invalid")
+        files = gitlab_repos.zip_files(read_blob(ctx, blob_id))
+    conn = gitlab_repos.repo_connection(session, project.space_id)
+    created = gitlab_repos.create_repo(conn, name=name[:255], path=path, files=files)
+    return {"source": "git", "git_url": created["git_url"]}
+
+
 def _insert_resource(
-    session: Session, project: tm.TeamProject, fields: Any, actor_id: str, position: int
+    session: Session, ctx: TeamContext, project: tm.TeamProject, fields: Any, actor_id: str, position: int
 ) -> tm.TeamProjectResource:
     if not isinstance(fields, dict):
         raise TeamError("resource must be an object", "team_invalid")
     kind = _str(fields, "kind")
-    ref = normalize_resource_ref(session, project.space_id, kind, fields.get("ref"))
+    raw = fields.get("ref")
+    if kind == "awb" and isinstance(raw, dict) and raw.get("source") == "new":
+        ref = _new_repo(session, ctx, project, raw)
+    else:
+        ref = normalize_resource_ref(session, project.space_id, kind, raw)
     _check_duplicate(session, project.id, kind, ref)
     if fields.get("position") is not None:
         position = parse_int(fields["position"], "position", lo=-INT32_MAX)
@@ -505,7 +522,7 @@ def add_resource(
     session: Session, ctx: TeamContext, project_id: str, *, actor_type: str, actor_id: str, fields: dict[str, Any]
 ) -> tm.TeamProjectResource:
     project = _get_project(session, project_id)
-    row = _insert_resource(session, project, fields, actor_id, len(project_resources(session, project.id)))
+    row = _insert_resource(session, ctx, project, fields, actor_id, len(project_resources(session, project.id)))
     _publish(session, "project_resource:created", {"project_id": project.id, "resource": resource_view(row)},
              project.space_id, actor_type, actor_id)
     return row

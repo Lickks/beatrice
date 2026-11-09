@@ -1256,6 +1256,7 @@ CREATE TABLE IF NOT EXISTS team_vcs_connections (
 	account_login VARCHAR(256) NOT NULL, 
 	access_token TEXT NOT NULL, 
 	webhook_secret_hash VARCHAR(64) NOT NULL, 
+	repo_namespace VARCHAR(512) NOT NULL, 
 	connected_by VARCHAR(64) NOT NULL, 
 	created_at VARCHAR(40) NOT NULL, 
 	updated_at VARCHAR(40) NOT NULL, 

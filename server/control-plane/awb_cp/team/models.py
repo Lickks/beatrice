@@ -178,10 +178,9 @@ class TeamProject(ControlBase):
 class TeamProjectResource(ControlBase):
     """项目资源。kind:
 
-    - ``awb``：数字员工工位里的一个项目目录。ref_json =
-      ``{"source": "git"|"upload"|"empty", "git_url"?, "ref"?, "default_branch_hint"?,
-      "blob_id"?（upload 的 zip 存在控制面）}``；Git 来源按任务开 worktree（可并发），
-      其它来源 in_place（同一项目同时一次运行）
+    - ``awb``：一个 Git 仓库，``{"source": "git", "git_url", "ref"?, "default_branch_hint"?}``，按任务开 worktree
+      （可并发）。「在 GitLab 上新建」建好后也存成这样。还没转换的老资源是 ``{"source": "upload"|"empty",
+      "blob_id"?, "convert_error"?}``：每名员工工位里各一份目录、in_place，空间连上 GitLab 并设好组后由后台转成 Git
     - ``ssh``：``{"host_id", "host_label"?, "dir"}``，in_place
     """
 
@@ -1293,6 +1292,8 @@ class TeamVcsConnection(ControlBase):
     account_login: Mapped[str] = mapped_column(String(256), nullable=False, default="")
     access_token: Mapped[str] = mapped_column(Text, nullable=False, default="")
     webhook_secret_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    #: 「在 GitLab 上新建」的仓库建在哪个组（GitLab 的 full_path）；空 = 这个连接不用来建仓库
+    repo_namespace: Mapped[str] = mapped_column(String(512), nullable=False, default="")
     connected_by: Mapped[str] = _id()
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)

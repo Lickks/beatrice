@@ -209,7 +209,7 @@ describe('CodeSettings', () => {
   it('连接后显示一次 Webhook 地址和密钥', async () => {
     routeGet([]);
     api.post.mockResolvedValue({
-      id: 'c1', provider: 'gitlab', instance_url: 'https://g', account_login: 'bot',
+      id: 'c1', provider: 'gitlab', instance_url: 'https://g', account_login: 'bot', repo_namespace: '',
       webhook_url: 'http://cp/team/hooks/vcs/c1', webhook_secret: 'glwh_secret', created_at: '',
     });
     render(<CodeSettings />);
@@ -223,8 +223,23 @@ describe('CodeSettings', () => {
     });
   });
 
+  it('设新建仓库放在哪个组：存之前由控制面向 GitLab 查实，查不到在输入框下写原因', async () => {
+    routeGet([{ id: 'c1', provider: 'gitlab', instance_url: 'https://g', account_login: 'bot', repo_namespace: '', webhook_url: 'u', created_at: '' }]);
+    api.patch.mockRejectedValueOnce(new TeamApiError('not found', 'team_gitlab_namespace_not_found', 400));
+    render(<CodeSettings />);
+    const input = await screen.findByLabelText('code.repoGroup');
+    fireEvent.change(input, { target: { value: ' nope ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'code.repoGroupSave' }));
+    expect(await screen.findByText('code.repoGroupNotFound')).toBeTruthy();
+    expect(api.patch).toHaveBeenCalledWith('/team/v1/vcs/connections/c1', { repo_namespace: 'nope' });
+    api.patch.mockResolvedValueOnce({});
+    fireEvent.change(input, { target: { value: 'beatrice-projects' } });
+    fireEvent.click(screen.getByRole('button', { name: 'code.repoGroupSave' }));
+    await waitFor(() => expect(api.patch).toHaveBeenLastCalledWith('/team/v1/vcs/connections/c1', { repo_namespace: 'beatrice-projects' }));
+  });
+
   it('合并后状态：选项不含 blocked，改值写空间设置；自动关联开关', async () => {
-    routeGet([{ id: 'c1', provider: 'gitlab', instance_url: 'https://g', account_login: 'bot', webhook_url: 'u', created_at: '' }]);
+    routeGet([{ id: 'c1', provider: 'gitlab', instance_url: 'https://g', account_login: 'bot', repo_namespace: '', webhook_url: 'u', created_at: '' }]);
     api.patch.mockResolvedValue({});
     render(<CodeSettings />);
     await screen.findByText('GitLab · https://g');

@@ -82,7 +82,7 @@ def test_outsiders_see_nothing_and_only_admin_deletes() -> None:
     call(x, "DELETE", f"/projects/{p['id']}", x.bob, status=403)
 
     add_issue(x, 1, "todo", p["id"])
-    r = call(x, "POST", f"/projects/{p['id']}/resources", x.alice, {"kind": "awb", "ref": {"source": "empty"}})
+    r = call(x, "POST", f"/projects/{p['id']}/resources", x.alice, {"kind": "awb", "ref": {"source": "git", "git_url": "https://gitlab.x/a/b.git"}})
     call(x, "DELETE", f"/projects/{p['id']}", x.alice)
     call(x, "GET", f"/projects/{p['id']}", x.alice, status=404)
     with x.h.ctx.session() as s:
@@ -116,16 +116,16 @@ def test_resource_validation() -> None:
     x = setup()
     p = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "P"})
     path = f"/projects/{p['id']}/resources"
-    zip_ok, txt, foreign = _blob(x, x.alice, "tsp", "a.zip"), _blob(x, x.alice, "tsp", "a.txt"), _blob(x, x.carol, "tsp2", "b.zip")
+    zip_ok = _blob(x, x.alice, "tsp", "a.zip")
     bad = [
         {"kind": "github_repo", "ref": {"url": "https://x/y.git"}},
         {"kind": "awb", "ref": {"source": "git", "git_url": "not a url"}},
         {"kind": "awb", "ref": {"source": "git", "git_url": "file:///etc/passwd"}},
         {"kind": "awb", "ref": {"source": "git", "git_url": "https://u:secret@gitlab.x/a/b.git"}},
         {"kind": "awb", "ref": {"source": "git", "git_url": "https://gitlab.x/a/b.git", "ref": "bad..ref"}},
-        {"kind": "awb", "ref": {"source": "upload", "blob_id": foreign}},
-        {"kind": "awb", "ref": {"source": "upload", "blob_id": txt}},
-        {"kind": "awb", "ref": {"source": "upload"}},
+        # 每名员工各一份的目录不再能新加：要么填已有仓库，要么在 GitLab 上新建
+        {"kind": "awb", "ref": {"source": "upload", "blob_id": zip_ok}},
+        {"kind": "awb", "ref": {"source": "empty"}},
         {"kind": "awb", "ref": {"source": "local"}},
         {"kind": "ssh", "ref": {"host_id": "h1", "dir": "relative/dir"}},
         {"kind": "ssh", "ref": {"dir": "/abs"}},
@@ -138,13 +138,13 @@ def test_resource_validation() -> None:
         "extra": "dropped"}})
     assert git["ref"] == {"source": "git", "git_url": "git@gitlab.x:team/app.git", "ref": "release/1.0",
                           "default_branch_hint": "main"}
-    up = call(x, "POST", path, x.bob, {"kind": "awb", "ref": {"source": "upload", "blob_id": zip_ok}})
-    empty = call(x, "POST", path, x.bob, {"kind": "awb", "ref": {"source": "empty", "git_url": "ignored"}})
     ssh = call(x, "POST", path, x.bob, {"kind": "ssh", "ref": {"host_id": "h1", "host_label": "eda", "dir": "/data/proj/"}})
-    assert empty["ref"] == {"source": "empty"} and ssh["ref"] == {"host_id": "h1", "host_label": "eda", "dir": "/data/proj"}
+    assert ssh["ref"] == {"host_id": "h1", "host_label": "eda", "dir": "/data/proj"}
     call(x, "POST", path, x.bob, {"kind": "ssh", "ref": {"host_id": "h1", "dir": "/data/proj"}}, status=409)
-    assert [r["id"] for r in call(x, "GET", path, x.alice)] == [git["id"], up["id"], empty["id"], ssh["id"]]
-    assert call(x, "GET", f"/projects/{p['id']}", x.alice)["resource_count"] == 4
+    assert [r["id"] for r in call(x, "GET", path, x.alice)] == [git["id"], ssh["id"]]
+    assert call(x, "GET", f"/projects/{p['id']}", x.alice)["resource_count"] == 2
+    # 新建仓库只在添加时；改资源时给 new 是错的
+    call(x, "PUT", f"/project-resources/{git['id']}", x.bob, {"ref": {"source": "new"}}, status=400)
 
     moved = call(x, "PUT", f"/project-resources/{ssh['id']}", x.bob, {"ref": {"host_id": "h1", "dir": "/data/other"}, "label": "B"})
     assert moved["ref"]["dir"] == "/data/other" and moved["label"] == "B" and moved["kind"] == "ssh"
@@ -152,14 +152,14 @@ def test_resource_validation() -> None:
     call(x, "PUT", f"/project-resources/{ssh['id']}", x.carol, {"label": "x"}, status=404)
     call(x, "DELETE", f"/project-resources/{ssh['id']}", x.carol, status=404)
     call(x, "DELETE", f"/project-resources/{ssh['id']}", x.bob)
-    assert len(call(x, "GET", path, x.alice)) == 3
+    assert len(call(x, "GET", path, x.alice)) == 1
     kinds = [e for e in events(x, x.alice) if e.startswith("project_resource:")]
-    assert kinds == ["project_resource:created"] * 4 + ["project_resource:updated", "project_resource:deleted"]
+    assert kinds == ["project_resource:created"] * 2 + ["project_resource:updated", "project_resource:deleted"]
 
 
 def test_create_project_with_resources_is_atomic() -> None:
     x = setup()
-    bad = {"title": "P", "resources": [{"kind": "awb", "ref": {"source": "empty"}},
+    bad = {"title": "P", "resources": [{"kind": "awb", "ref": {"source": "git", "git_url": "https://gitlab.x/a/b.git"}},
                                        {"kind": "ssh", "ref": {"host_id": "h", "dir": "x"}}]}
     call(x, "POST", "/spaces/tsp/projects", x.alice, bad, status=400)
     assert call(x, "GET", "/spaces/tsp/projects", x.alice) == []
@@ -172,12 +172,16 @@ def test_resource_execution_rules_and_service() -> None:
     x = setup()
     p = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "P", "resources": [
         {"kind": "awb", "ref": {"source": "git", "git_url": "https://gitlab.x/a/b.git"}},
-        {"kind": "awb", "ref": {"source": "empty"}},
         {"kind": "ssh", "ref": {"host_id": "h", "dir": "/d"}},
     ]})
     svc = x.h.ctx.services["projects"]
     with x.h.ctx.session() as s:
-        git, empty, ssh = svc.project_resources(s, p["id"])
+        # 还没转成 Git 的老资源：每名员工工位里各一份
+        s.add(tm.TeamProjectResource(id="tpr_legacy", project_id=p["id"], space_id="tsp", kind="awb",
+                                     ref_json={"source": "empty"}, label="", position=2, created_by=x.alice["id"],
+                                     created_at=iso()))
+    with x.h.ctx.session() as s:
+        git, ssh, empty = svc.project_resources(s, p["id"])
         assert svc.project_view(s, s.get(tm.TeamProject, p["id"]))["resource_count"] == 3
         g = resource_execution(git, employee_id="u_emp")
         assert (g["type"], g["mode"], g["lock"]) == ("git", "worktree", None)
@@ -217,7 +221,7 @@ def test_service_functions_for_tools_use_employee_owner_role() -> None:
     svc = x.h.ctx.services["projects"]
     with x.h.ctx.session() as s:
         row = svc.create_project(s, x.h.ctx, space_id="tsp", actor_type="employee", actor_id=x.emp,
-                                 fields={"title": "By AI", "resources": [{"kind": "awb", "ref": {"source": "empty"}}]})
+                                 fields={"title": "By AI", "resources": [{"kind": "awb", "ref": {"source": "git", "git_url": "https://gitlab.x/a/b.git"}}]})
         res = svc.add_resource(s, x.h.ctx, row.id, actor_type="employee", actor_id=x.emp,
                                fields={"kind": "ssh", "ref": {"host_id": "h", "dir": "/d"}})
         svc.update_resource(s, x.h.ctx, res.id, actor_type="employee", actor_id=x.emp, fields={"label": "eda"})
@@ -246,7 +250,7 @@ def test_delete_project_publishes_each_issue_and_resource_position_validated() -
     p = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "P"})
     add_issue(x, 1, "todo", p["id"])
     path = f"/projects/{p['id']}/resources"
-    body = {"kind": "awb", "ref": {"source": "empty"}}
+    body = {"kind": "awb", "ref": {"source": "git", "git_url": "https://gitlab.x/a/b.git"}}
     for bad in ("x", [1], 2**40, -(2**40)):
         call(x, "POST", path, x.alice, {**body, "position": bad}, status=400)
     res = call(x, "POST", path, x.alice, {**body, "position": 3})

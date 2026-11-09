@@ -83,14 +83,13 @@
     "remove": "移除資源",
     "none": "還沒有資源。",
     "choice": {
-      "git": "Git 倉庫",
-      "upload": "本機資料夾",
-      "empty": "空目錄",
+      "git": "既有儲存庫",
+      "new": "在 GitLab 上新建",
       "ssh": "SSH 專案"
     },
     "gitUrl": "Git 位址",
     "gitRef": "分支、tag 或 commit（選填）",
-    "folder": "資料夾",
+    "folder": "初始內容（選填）",
     "pickFolder": "選擇資料夾…",
     "host": "SSH 主機",
     "dir": "目錄",
@@ -111,6 +110,14 @@
     "urlProblem": {
       "invalid": "Git 位址格式不對：要以 https://、ssh://、git:// 開頭，或寫成 git@主機:路徑。",
       "token": "位址裡不能帶密碼或權杖，數位員工拉取時用它自己的憑證。"
+    },
+    "repoName": "儲存庫名稱（選填）",
+    "repoNameHint": "建在 GitLab 的 {{group}} 群組下：私有儲存庫，main 受保護，數位員工只推自己的分支。不填就用專案名稱。",
+    "folderHint": "選一個本機資料夾作為儲存庫的第一次提交；不選就是只有 README 的空儲存庫。",
+    "newRepoNotConfigured": "要先在空間設定的「程式碼」裡連接 GitLab，並設好「新建儲存庫放在哪個群組」。",
+    "error": {
+      "team_gitlab_repo_not_configured": "要先在空間設定的「程式碼」裡連接 GitLab，並設好「新建儲存庫放在哪個群組」。",
+      "team_gitlab_repo_exists": "這個群組裡已經有同名儲存庫，換個名稱。"
     }
   },
   "mode": {

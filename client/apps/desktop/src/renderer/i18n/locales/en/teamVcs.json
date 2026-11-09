@@ -95,7 +95,13 @@
       "invalidUrl": "Enter an address like https://gitlab.example.com.",
       "detail": "Details"
     },
-    "notConnected": "GitLab isn't connected; this takes effect once it is"
+    "notConnected": "GitLab isn't connected; this takes effect once it is",
+    "repoGroup": "Group for new repositories",
+    "repoGroupHint": "Path of a GitLab group, such as beatrice-projects. Project resources created with “New on GitLab” go here; leave empty to not create repositories with this connection.",
+    "repoGroupSave": "Save",
+    "repoGroupSaved": "Saved",
+    "repoGroupNotFound": "GitLab has no such group, or the connected account cannot see it.",
+    "repoGroupNone": "Not set"
   },
   "diff": {
     "title": "Changes in !{{number}}",

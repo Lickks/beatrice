@@ -1,6 +1,7 @@
 /**
  * 设置·代码（照 Multica code-tab：code-vcs + pr-merge-status-row），只做 GitLab：
- * - 代码托管：连接表单（实例地址 + 需要 read_api 的令牌）、连接列表、Webhook 地址与只显示一次的密钥、轮换、断开。
+ * - 代码托管：连接表单（实例地址 + 需要 read_api 的令牌）、连接列表、Webhook 地址与只显示一次的密钥、轮换、断开；
+ *   每个连接设「新建仓库放在哪个组」（项目资源「在 GitLab 上新建」建在这里，保存前控制面向 GitLab 查实）。
  *   连不上时在出错的输入框下面写中文原因（域名解析失败 / 连接超时 / 令牌无效等，见 connectErrorText），原始报错收进「详情」
  * - PR 与任务联动：MR 侧栏开关（vcs_pr_sidebar）、自动关联开关（vcs_auto_link）、数字员工提交带触发人的
  *   Co-authored-by 开关（vcs_co_author）、「PR 合并后，任务状态改为」（pr_merge_status）；还没连 GitLab 时
@@ -10,7 +11,7 @@
 import type { TFunction } from 'i18next';
 import { Copy, KeyRound, Trash2 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
@@ -202,6 +203,7 @@ export function CodeSettings() {
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-13 font-medium">GitLab · {conn.instance_url}</div>
                   <div className="mt-0.5 text-12 text-muted-foreground">{t('code.connectedAs', { login: conn.account_login })}</div>
+                  <RepoGroup conn={conn} canManage={canManage} onSaved={load} />
                   <div className="mt-1 flex items-center gap-1 text-12 text-muted-foreground">
                     <span className="min-w-0 truncate font-mono">{conn.webhook_url}</span>
                     <button type="button" aria-label={t('code.copyUrl')} className="shrink-0 hover:text-[var(--text-primary)]"
@@ -342,5 +344,51 @@ function ErrorDetail({ text }: { text?: string }) {
       <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">{t('code.connectError.detail')}</summary>
       <pre className="mt-1 whitespace-pre-wrap break-all rounded-md bg-[var(--surface-chip)] px-2 py-1.5 font-mono">{text}</pre>
     </details>
+  );
+}
+
+/** 连接的「新建仓库放在哪个组」：owner/admin 能改（保存时控制面先向 GitLab 查这个组在不在），成员只看。 */
+function RepoGroup({ conn, canManage, onSaved }: { conn: VcsConnection; canManage: boolean; onSaved: () => void }) {
+  const { t } = useTranslation('teamVcs');
+  const [value, setValue] = useState(conn.repo_namespace);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setValue(conn.repo_namespace), [conn.repo_namespace]);
+
+  if (!canManage) {
+    return (
+      <div className="mt-0.5 text-12 text-muted-foreground" data-testid="vcs-repo-group">
+        {t('code.repoGroup')} · {conn.repo_namespace || t('code.repoGroupNone')}
+      </div>
+    );
+  }
+  const save = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await teamApi.patch(`/team/v1/vcs/connections/${encodeURIComponent(conn.id)}`, { repo_namespace: value.trim() });
+      toast.success(t('code.repoGroupSaved'));
+      onSaved();
+    } catch (e) {
+      const code = e instanceof TeamApiError ? e.code : '';
+      setError(code === 'team_gitlab_namespace_not_found' ? t('code.repoGroupNotFound') : e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="mt-2" data-testid="vcs-repo-group">
+      <FormField label={t('code.repoGroup')} hint={t('code.repoGroupHint')} error={error || undefined}>
+        {(control) => (
+          <div className="flex items-center gap-2">
+            <Input {...control} mono value={value} placeholder="beatrice-projects" onChange={(v) => { setValue(v); setError(''); }} />
+            <Button size="sm" variant="secondary" compact loading={busy} disabled={busy || value.trim() === conn.repo_namespace}
+              onClick={() => void save()}>
+              {t('code.repoGroupSave')}
+            </Button>
+          </div>
+        )}
+      </FormField>
+    </div>
   );
 }

@@ -95,7 +95,13 @@
       "invalidUrl": "位址格式不對，填 https://gitlab.example.com 這樣的位址",
       "detail": "詳情"
     },
-    "notConnected": "未連接 GitLab，連上後生效"
+    "notConnected": "未連接 GitLab，連上後生效",
+    "repoGroup": "新建儲存庫放在哪個群組",
+    "repoGroupHint": "GitLab 群組的路徑，如 beatrice-projects。專案資源選「在 GitLab 上新建」時建在這裡；留空就不用這個連線建儲存庫。",
+    "repoGroupSave": "儲存",
+    "repoGroupSaved": "已儲存",
+    "repoGroupNotFound": "GitLab 上找不到這個群組，或連線的帳號看不到它。",
+    "repoGroupNone": "未設定"
   },
   "diff": {
     "title": "!{{number}} 的改動",

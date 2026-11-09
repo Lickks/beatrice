@@ -83,14 +83,13 @@
     "remove": "Remove resource",
     "none": "No resources.",
     "choice": {
-      "git": "Git repository",
-      "upload": "Local folder",
-      "empty": "Empty folder",
+      "git": "Existing repository",
+      "new": "New on GitLab",
       "ssh": "SSH project"
     },
     "gitUrl": "Git URL",
     "gitRef": "Branch, tag or commit (optional)",
-    "folder": "Folder",
+    "folder": "Initial content (optional)",
     "pickFolder": "Choose folder…",
     "host": "SSH host",
     "dir": "Directory",
@@ -111,6 +110,14 @@
     "urlProblem": {
       "invalid": "Not a valid Git URL: start with https://, ssh:// or git://, or use git@host:path.",
       "token": "Don't put a password or token in the URL; digital employees fetch with their own credentials."
+    },
+    "repoName": "Repository name (optional)",
+    "repoNameHint": "Created in the GitLab group {{group}}: private, main protected, digital employees push only their own branches. Defaults to the project name.",
+    "folderHint": "Pick a local folder to become the repository's first commit; without one the repository only has a README.",
+    "newRepoNotConfigured": "First connect GitLab under Code in the space settings and set the group for new repositories.",
+    "error": {
+      "team_gitlab_repo_not_configured": "First connect GitLab under Code in the space settings and set the group for new repositories.",
+      "team_gitlab_repo_exists": "A repository with this name already exists in the group. Choose another name."
     }
   },
   "mode": {

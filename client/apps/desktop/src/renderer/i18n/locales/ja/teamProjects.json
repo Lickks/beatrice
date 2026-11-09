@@ -83,14 +83,13 @@
     "remove": "リソースを外す",
     "none": "リソースがありません。",
     "choice": {
-      "git": "Git リポジトリ",
-      "upload": "ローカルフォルダ",
-      "empty": "空のフォルダ",
+      "git": "既存のリポジトリ",
+      "new": "GitLab に新規作成",
       "ssh": "SSH プロジェクト"
     },
     "gitUrl": "Git URL",
     "gitRef": "ブランチ・タグ・コミット（任意）",
-    "folder": "フォルダ",
+    "folder": "初期内容（任意）",
     "pickFolder": "フォルダを選択…",
     "host": "SSH ホスト",
     "dir": "ディレクトリ",
@@ -111,6 +110,14 @@
     "urlProblem": {
       "invalid": "Git URL の形式が正しくありません。https://、ssh://、git:// で始めるか、git@ホスト:パス の形式にしてください。",
       "token": "URL にパスワードやトークンを含めないでください。デジタル社員は自分の認証情報で取得します。"
+    },
+    "repoName": "リポジトリ名（任意）",
+    "repoNameHint": "GitLab のグループ {{group}} に作成します：非公開、main は保護され、デジタル社員は自分のブランチだけをプッシュします。空欄ならプロジェクト名を使います。",
+    "folderHint": "ローカルのフォルダを選ぶと最初のコミットになります。選ばなければ README だけの空のリポジトリです。",
+    "newRepoNotConfigured": "先にスペース設定の「コード」で GitLab に接続し、新規リポジトリを作るグループを設定してください。",
+    "error": {
+      "team_gitlab_repo_not_configured": "先にスペース設定の「コード」で GitLab に接続し、新規リポジトリを作るグループを設定してください。",
+      "team_gitlab_repo_exists": "このグループには同じ名前のリポジトリがあります。別の名前にしてください。"
     }
   },
   "mode": {

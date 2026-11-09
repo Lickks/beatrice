@@ -83,14 +83,13 @@
     "remove": "移除资源",
     "none": "还没有资源。",
     "choice": {
-      "git": "Git 仓库",
-      "upload": "本机文件夹",
-      "empty": "空目录",
+      "git": "已有仓库",
+      "new": "在 GitLab 上新建",
       "ssh": "SSH 项目"
     },
     "gitUrl": "Git 地址",
     "gitRef": "分支、tag 或 commit（可选）",
-    "folder": "文件夹",
+    "folder": "初始内容（可选）",
     "pickFolder": "选择文件夹…",
     "host": "SSH 主机",
     "dir": "目录",
@@ -111,6 +110,14 @@
     "urlProblem": {
       "invalid": "Git 地址格式不对：要以 https://、ssh://、git:// 开头，或写成 git@主机:路径。",
       "token": "地址里不能带密码或令牌，数字员工拉取时用它自己的凭据。"
+    },
+    "repoName": "仓库名（可选）",
+    "repoNameHint": "建在 GitLab 的 {{group}} 组下：私有仓库，main 受保护，数字员工只推自己的分支。不填就用项目名。",
+    "folderHint": "选一个本机文件夹作为仓库的第一次提交；不选就是只有 README 的空仓库。",
+    "newRepoNotConfigured": "要先在空间设置的「代码」里连接 GitLab，并设好「新建仓库放在哪个组」。",
+    "error": {
+      "team_gitlab_repo_not_configured": "要先在空间设置的「代码」里连接 GitLab，并设好「新建仓库放在哪个组」。",
+      "team_gitlab_repo_exists": "这个组里已经有同名仓库，换个仓库名。"
     }
   },
   "mode": {

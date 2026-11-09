@@ -7,6 +7,7 @@ handler/pr_auto_complete.go、handler/github.go 的标识识别与 reconcileAuto
 - ``POST   /team/v1/spaces/{id}/vcs/connections`` ``{instance_url, access_token}``
   先用 ``GET <实例>/api/v4/user``（PRIVATE-TOKEN）校验再保存；同一实例再连一次＝换令牌并轮换密钥。
   → 连接视图 + ``webhook_secret``（明文只在这里和轮换时出现一次，库里只存哈希）
+- ``PATCH  /team/v1/vcs/connections/{id}`` ``{repo_namespace}``  「在 GitLab 上新建」的仓库建在哪个组，先向 GitLab 查实
 - ``POST   /team/v1/vcs/connections/{id}/rotate-webhook``   → 同上
 - ``DELETE /team/v1/vcs/connections/{id}``                  连同它镜像的 MR 与任务关联
 
@@ -274,6 +275,7 @@ def connection_view(row: tm.TeamVcsConnection, base_url: str) -> dict[str, Any]:
         "provider": row.provider,
         "instance_url": row.instance_url,
         "account_login": row.account_login,
+        "repo_namespace": row.repo_namespace,
         "connected_by": row.connected_by,
         "webhook_url": webhook_url(base_url, row.id),
         "created_at": row.created_at,
@@ -912,6 +914,26 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             view = rotated(conn, request)
             publish(session, "pull_request:connected", {"connection": connection_view(conn, base(request))},
                     space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok(view)
+
+    @router.patch("/v1/vcs/connections/{connection_id}")
+    def update_connection(connection_id: str, request: Request, body: dict[str, Any] = Body(default_factory=dict),
+                          user: dict = Depends(current_user)):
+        """``{repo_namespace}``：「在 GitLab 上新建」的仓库建在哪个组；空串 = 不用这个连接建仓库。"""
+        from awb_cp.team.gitlab_repos import resolve_namespace
+
+        if not isinstance(body.get("repo_namespace"), str):
+            raise TeamError("repo_namespace is required", "team_invalid")
+        with ctx.session() as session:
+            conn = load_conn(session, connection_id, user["id"])
+            instance, token = conn.instance_url, conn.access_token
+        namespace = resolve_namespace(instance, token, body["repo_namespace"])  # 不占库事务
+        with ctx.session() as session:
+            conn = load_conn(session, connection_id, user["id"])
+            conn.repo_namespace, conn.updated_at = namespace, iso()
+            view = connection_view(conn, base(request))
+            publish(session, "pull_request:connected", {"connection": view},
+                    space_id=conn.space_id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
             return ok(view)
 
     @router.post("/v1/vcs/connections/{connection_id}/rotate-webhook")

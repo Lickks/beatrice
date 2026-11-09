@@ -40,6 +40,8 @@
 --       暂停（done_when_missing），补上才能恢复；等提出人批的合并请求改由评估审；等人确认判据、验收、批合并的通知删掉
 --     team_goals 删掉 parent_id 和索引 idx_team_goals_parent  不再有子目标；存量子目标变成独立目标，没设额度的沿用最近一级上级的额度上限
 --     团队模板快照里的目标由 CP 启动时按同一口径改写（JSON 改写不放在本脚本里）
+--   团队协作 · 项目仓库：
+--     team_vcs_connections 新增 repo_namespace  「在 GitLab 上新建」的项目仓库建在哪个组；存量为空（还没设）
 --   账号 · LDAP / AD 登录：
 --     users 新增 ldap_username 和唯一键 uq_control_users_ldap_username  绑定的域账号；存量为空，照旧用本地密码登录
 --   管理端 · 空间清理：
@@ -380,6 +382,13 @@ SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'evaluation_streak') = 0,
     'ALTER TABLE team_goals ADD COLUMN evaluation_streak INTEGER NOT NULL DEFAULT 0',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_vcs_connections' AND COLUMN_NAME = 'repo_namespace') = 0,
+    'ALTER TABLE team_vcs_connections ADD COLUMN repo_namespace VARCHAR(512) NOT NULL DEFAULT ''''',
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;

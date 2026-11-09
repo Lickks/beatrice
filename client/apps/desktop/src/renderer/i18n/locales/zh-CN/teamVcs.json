@@ -95,7 +95,13 @@
       "invalidUrl": "地址格式不对，填 https://gitlab.example.com 这样的地址",
       "detail": "详情"
     },
-    "notConnected": "未连接 GitLab，连上后生效"
+    "notConnected": "未连接 GitLab，连上后生效",
+    "repoGroup": "新建仓库放在哪个组",
+    "repoGroupHint": "GitLab 组的路径，如 beatrice-projects。项目资源选「在 GitLab 上新建」时建在这里；留空就不用这个连接建仓库。",
+    "repoGroupSave": "保存",
+    "repoGroupSaved": "已保存",
+    "repoGroupNotFound": "GitLab 上找不到这个组，或连接的账号看不到它。",
+    "repoGroupNone": "未设置"
   },
   "diff": {
     "title": "!{{number}} 的改动",

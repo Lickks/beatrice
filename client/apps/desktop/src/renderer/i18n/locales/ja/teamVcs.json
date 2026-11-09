@@ -95,7 +95,13 @@
       "invalidUrl": "https://gitlab.example.com のようなアドレスを入力してください",
       "detail": "詳細"
     },
-    "notConnected": "GitLab 未接続。接続後に有効になります"
+    "notConnected": "GitLab 未接続。接続後に有効になります",
+    "repoGroup": "新規リポジトリを作るグループ",
+    "repoGroupHint": "GitLab グループのパス（例：beatrice-projects）。プロジェクトリソースで「GitLab に新規作成」を選ぶとここに作成されます。空欄ならこの接続ではリポジトリを作りません。",
+    "repoGroupSave": "保存",
+    "repoGroupSaved": "保存しました",
+    "repoGroupNotFound": "GitLab にこのグループがないか、接続したアカウントから見えません。",
+    "repoGroupNone": "未設定"
   },
   "diff": {
     "title": "!{{number}} の変更",

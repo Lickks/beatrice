@@ -1326,9 +1326,10 @@ def project_delete(session: Session, ctx: TeamContext, ident: RunIdentity, args:
 
 
 _RESOURCE_PROPS = {
-    "kind": _p("string", "awb (a directory in your workspace: git / upload / empty source) or ssh",
-               enum=["awb", "ssh"]),
-    "ref": _p("object", "awb: {source: git|empty, git_url?, ref?}; ssh: {host_id, dir}"),
+    "kind": _p("string", "awb (a Git repository, checked out per task on its own branch) or ssh (a directory on a "
+               "remote host)", enum=["awb", "ssh"]),
+    "ref": _p("object", "awb: {source: git, git_url, ref?} for an existing repository, or {source: new, name?} to "
+              "create a new private repository on the team space's GitLab (add only); ssh: {host_id, dir}"),
     "label": _p("string", "Display label"),
 }
 

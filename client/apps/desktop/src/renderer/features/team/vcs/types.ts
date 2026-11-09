@@ -55,6 +55,8 @@ export interface VcsConnection {
   provider: 'gitlab';
   instance_url: string;
   account_login: string;
+  /** 「在 GitLab 上新建」的项目仓库建在哪个组；空 = 这个连接不用来建仓库 */
+  repo_namespace: string;
   webhook_url: string;
   created_at: string;
   /** 只在创建 / 轮换的响应里出现一次 */

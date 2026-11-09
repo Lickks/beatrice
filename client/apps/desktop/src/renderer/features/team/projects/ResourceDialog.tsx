@@ -1,10 +1,12 @@
 /**
  * 添加 / 编辑项目资源（Multica project-resources-section + github-ref-dialog 的 Beatrice 版）：
  *
- * - AWB 项目：从 Git 仓库（地址 + 可选 ref）/ 从本机文件夹上传（main 打 zip 传 blob）/ 空目录
+ * - 已有 Git 仓库：地址 + 可选 ref
+ * - 在 GitLab 上新建：仓库名（空 = 用项目名）+ 可选一个本机文件夹作第一次提交（main 打 zip 传 blob）；
+ *   空间设置里没连 GitLab 或没设「新建仓库的组」时不能选，写明去哪设。只在添加时有，编辑时没有
  * - SSH 项目：主机 id + 绝对目录；主机是数字员工自己 ~/.ssh 里登记的，候选取自能看到的员工
  *
- * 编辑也能换成四种里的任意一种（服务端不让改 AWB / SSH，跨这两类时由调用方用新资源替换旧的）；
+ * 编辑能在 Git / SSH 之间换（服务端不让改 AWB / SSH，跨这两类时由调用方用新资源替换旧的）；还没转成 Git 的老资源编辑时按 Git 填；
  * 资源最近一次拉取失败过（failure）时，把出问题的字段标红、下面写原因，改了这个字段就不再标。
  * Git 地址格式不对（或带了令牌）时字段下面写红字，保存按钮不可点。
  * 输入框里按回车 = 点保存；地址框里贴浏览器地址栏的 `…/tree/分支`（GitLab 是 `…/-/tree/分支`）、或敲完离开输入框时，会自动拆成仓库地址和 ref
@@ -20,19 +22,22 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { notifySkippedDirs } from '@/lib/folderSkippedDirsNotice';
 
 import type { TeamRun } from '../issues/types';
+import { TeamApiError } from '../api';
 import { teamQueryClient } from '../query/client';
-import { sshHostCandidatesOptions, type HostCandidate } from '../query/pageQueries';
+import { sshHostCandidatesOptions, vcsConnectionsOptions, type HostCandidate } from '../query/pageQueries';
 import { Field, ProjectDialog } from './controls';
 import { type ResourceInput, type TeamProjectResource, gitUrlProblem, resourceMode, runErrorDetail, splitGitUrlRef } from './model';
 
-type Choice = 'git' | 'upload' | 'empty' | 'ssh';
+type Choice = 'git' | 'new' | 'ssh';
+
+/** 服务端这几种错误码换成说人话的原因；其余照原文 */
+const ERROR_CODES = ['team_gitlab_repo_not_configured', 'team_gitlab_repo_exists'] as const;
 
 const NO_HOSTS: HostCandidate[] = [];
 
 function initialChoice(res?: ResourceInput): Choice {
   if (!res) return 'git';
-  if (res.kind === 'ssh') return 'ssh';
-  return 'source' in res.ref ? res.ref.source : 'git';
+  return res.kind === 'ssh' ? 'ssh' : 'git';
 }
 
 function str(ref: unknown, key: string): string {
@@ -96,13 +101,14 @@ export function ResourceForm({
   const [choice, setChoice] = useState<Choice>(initialChoice(initial));
   const [gitUrl, setGitUrl] = useState(str(ref, 'git_url'));
   const [gitRef, setGitRef] = useState(str(ref, 'ref'));
-  const [blob, setBlob] = useState<{ id: string; name: string } | null>(
-    str(ref, 'blob_id') ? { id: str(ref, 'blob_id'), name: initial?.label ?? '' } : null,
-  );
+  const [blob, setBlob] = useState<{ id: string; name: string } | null>(null);
+  const [repoName, setRepoName] = useState('');
   const [hostId, setHostId] = useState(str(ref, 'host_id'));
   const [dir, setDir] = useState(str(ref, 'dir'));
   const [label, setLabel] = useState(initial?.label ?? '');
   const hosts = useQuery(sshHostCandidatesOptions(spaceId, choice === 'ssh'), teamQueryClient).data ?? NO_HOSTS;
+  const connections = useQuery({ ...vcsConnectionsOptions(spaceId), enabled: !initial }, teamQueryClient).data;
+  const repoGroup = connections?.find((c) => c.repo_namespace);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -117,7 +123,7 @@ export function ResourceForm({
       const uploaded = blob as { id: string; filename: string };
       const name = picked.path.split(/[\\/]/).filter(Boolean).pop() ?? uploaded.filename;
       setBlob({ id: uploaded.id, name });
-      if (!label) setLabel(name);
+      if (!repoName) setRepoName(name);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -132,13 +138,15 @@ export function ResourceForm({
       return gitUrl.trim() && !urlProblem
         ? { ...base, kind: 'awb', ref: { source: 'git', git_url: gitUrl.trim(), ...(gitRef.trim() ? { ref: gitRef.trim() } : {}) } }
         : null;
-    if (choice === 'upload') return blob ? { ...base, kind: 'awb', ref: { source: 'upload', blob_id: blob.id } } : null;
-    if (choice === 'empty') return { ...base, kind: 'awb', ref: { source: 'empty' } };
+    if (choice === 'new')
+      return repoGroup
+        ? { ...base, kind: 'awb', ref: { source: 'new', ...(repoName.trim() ? { name: repoName.trim() } : {}), ...(blob ? { blob_id: blob.id } : {}) } }
+        : null;
     const host = hosts.find((h) => h.id === hostId.trim());
     return hostId.trim() && dir.trim()
       ? { ...base, kind: 'ssh', ref: { host_id: hostId.trim(), dir: dir.trim(), ...(host ? { host_label: host.label } : {}) } }
       : null;
-  }, [choice, gitUrl, gitRef, urlProblem, blob, hostId, dir, label, hosts]);
+  }, [choice, gitUrl, gitRef, urlProblem, repoGroup, repoName, blob, hostId, dir, label, hosts]);
   useEffect(() => onDraft?.(input, !!urlProblem), [input, urlProblem]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 拉取失败过：Git 标地址；SSH 解析不了主机标主机，否则标目录。改了那个字段就不再标
@@ -157,7 +165,8 @@ export function ResourceForm({
       await onSubmit(input);
       onDone();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const code = e instanceof TeamApiError ? e.code : '';
+      setError((ERROR_CODES as readonly string[]).includes(code) ? t(`resource.error.${code}`) : e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -191,7 +200,7 @@ export function ResourceForm({
     onBlur: () => void splitGitUrl(gitUrl),
   };
 
-  const choices: Choice[] = ['git', 'upload', 'empty', 'ssh'];
+  const choices: Choice[] = initial ? ['git', 'ssh'] : ['git', 'new', 'ssh'];
 
   return (
     <>
@@ -227,17 +236,29 @@ export function ResourceForm({
         </>
       )}
 
-      {choice === 'upload' && (
-        // 不用 Field：<label> 包住按钮会把整段说明变成按钮的名字，点说明文字也会弹选择框
-        <div role="group" aria-label={t('resource.folder')} className="mb-3">
-          <span className="mb-1 block text-xs text-muted-foreground">{t('resource.folder')}</span>
-          <div className="flex items-center gap-2">
-            <Button variant="secondary" size="sm" loading={busy} onClick={() => void pickFolder()}>
-              {t('resource.pickFolder')}
-            </Button>
-            {blob && <span className="truncate text-sm">{blob.name || blob.id}</span>}
+      {choice === 'new' && !repoGroup && connections && (
+        <p className="mb-3 text-sm text-[var(--text-secondary)]" data-testid="new-repo-not-configured">
+          {t('resource.newRepoNotConfigured')}
+        </p>
+      )}
+
+      {choice === 'new' && repoGroup && (
+        <>
+          <Field label={t('resource.repoName')} hint={t('resource.repoNameHint', { group: repoGroup.repo_namespace })}>
+            <Input value={repoName} onChange={setRepoName} {...enterSubmits} size="md" ariaLabel={t('resource.repoName')} />
+          </Field>
+          {/* 不用 Field：<label> 包住按钮会把整段说明变成按钮的名字，点说明文字也会弹选择框 */}
+          <div role="group" aria-label={t('resource.folder')} className="mb-3">
+            <span className="mb-1 block text-xs text-muted-foreground">{t('resource.folder')}</span>
+            <div className="flex items-center gap-2">
+              <Button variant="secondary" size="sm" loading={busy} onClick={() => void pickFolder()}>
+                {t('resource.pickFolder')}
+              </Button>
+              {blob && <span className="truncate text-sm">{blob.name || blob.id}</span>}
+            </div>
+            <p className="mt-1 text-xs text-[var(--text-secondary)]">{t('resource.folderHint')}</p>
           </div>
-        </div>
+        </>
       )}
 
       {choice === 'ssh' && (
