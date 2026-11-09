@@ -399,6 +399,38 @@ def ensure_issue_worktree(
     return str(path)
 
 
+def branch_start(settings: Settings, operator: Operator, repo_path: str | Path, start_from: str | None) -> str | None:
+    """接手别人的任务：新分支从前一个人推上去的分支（``origin/<start_from>``）开；远端没有这条分支返回 None。"""
+    if not start_from:
+        return None
+    try:
+        return resolve_base_ref(settings, operator, _repo(operator, repo_path), start_from)
+    except RepoError:
+        return None
+
+
+def push_issue_branch(
+    settings: Settings, operator: Operator, repo_path: str | Path, branch: str, *, start_ref: str | None,
+    auth: list[tuple[str, str]],
+) -> dict[str, Any] | None:
+    """运行结束把任务分支推到远端（同名分支）。分支不在了（没改动被删了）或相对起点没有新提交时不推，返回 None；
+    推成功 ``{"ok": True, "sha"}``，推不上去 ``{"ok": False, "error"}``（git 原文最后几行）。"""
+    repo = _repo(operator, repo_path)
+    ref = f"refs/heads/{branch}"
+    code, sha = _git(settings, operator, repo, "rev-parse", "--verify", "--quiet", ref, check=False)
+    if code != 0:
+        return None
+    if start_ref:
+        code, count = _git(settings, operator, repo, "rev-list", "--count", f"{start_ref}..{ref}", check=False)
+        if code == 0 and count.strip() == "0":
+            return None
+    try:
+        _git(settings, operator, repo, "push", "origin", f"{ref}:{ref}", config=auth, timeout=CLONE_TIMEOUT)
+    except RepoError as e:
+        return {"ok": False, "error": "\n".join(e.message.strip().splitlines()[-5:])[:1000]}
+    return {"ok": True, "sha": sha.strip()}
+
+
 def drop_empty_issue_branch(
     settings: Settings, operator: Operator, repo_path: str | Path, branch: str, *, base_ref: str | None = None
 ) -> bool:

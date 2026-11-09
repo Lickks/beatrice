@@ -689,3 +689,48 @@ def test_batch_run_details_only_returns_terminal_runs_in_requested_order() -> No
 
     too_many = ",".join(f"r{i}" for i in range(101))
     assert h.client.get(f"/team/v1/runs?ids={too_many}", headers=x.alice["headers"]).status_code == 400
+
+
+def test_push_result_is_recorded_and_the_next_employee_starts_from_the_pushed_branch() -> None:
+    """A 跑完推了分支；同一任务换 B 接手，B 的工位规格带 start_from = A 的分支，提示里列出已推的分支。"""
+    h = TeamHarness()
+    x = setup(h)
+    emp_b = h.store.create_user(username="emp-b", password="x", kind="ai")
+    h.store.assign_user(emp_b["id"], h.default_node["id"])
+    with h.ctx.session() as s:
+        s.add(tm.TeamEmployee(user_id=emp_b["id"], space_id="tsp", owner_id=x.alice["id"], name="Bo", engine="claude",
+                              model="m", access="space", starters_json=[], access_members_json=[], custom_env_json={},
+                              mcp_config_json={}, created_at=iso(), updated_at=iso(), number=2))
+        s.get(tm.TeamEmployee, x.emp).number = 1
+        s.add(tm.TeamProject(id="tpj", space_id="tsp", title="P", description="", icon="", status="planned",
+                             priority="none", created_by=x.alice["id"], created_at=iso(), updated_at=iso()))
+        s.add(tm.TeamProjectResource(id="tpr", project_id="tpj", space_id="tsp", kind="awb", label="", position=0,
+                                     ref_json={"source": "git", "git_url": "http://gitlab.x/g/app.git"},
+                                     created_by=x.alice["id"], created_at=iso()))
+        s.get(tm.TeamIssue, "tis").project_id = "tpj"
+    first = enqueue(h, x)["run_id"]
+    spec = poll(h)[0]["run"]["workspace"]
+    assert spec["type"] == "git" and "start_from" not in spec
+    node(h, f"runs/{first}/start", {"node_session_id": "sess_1", "work_dir": "/w"})
+    node(h, f"runs/{first}/complete", {"output": "did it", "branch_name": spec["branch"],
+                                       "push": {"ok": True, "sha": "abc123"}})
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamRun, first).push_json == {"ok": True, "sha": "abc123"}
+        s.get(tm.TeamIssue, "tis").assignee_id = emp_b["id"]
+    with h.ctx.session() as s:
+        second = x.runs.enqueue(s, employee_id=emp_b["id"], trigger_source="assign", issue_id="tis")["run_id"]
+    # Eve 跑完后可能还有一次「下一步谁推」的纠偏运行，只看 B 的
+    payload = next(c["run"] for c in poll(h) if c["run"]["run_id"] == second)
+    assert payload["workspace"]["start_from"] == spec["branch"] != payload["workspace"]["branch"]
+    assert f"`{spec['branch']}` by Eve (`abc123`)" in payload["brief"]
+    # 推不上去记下原因；B 自己的运行不算作 B 的起点
+    node(h, f"runs/{second}/start", {"node_session_id": "sess_2", "work_dir": "/w2"})
+    node(h, f"runs/{second}/fail", {"failure_reason": "process_failure", "error": "x",
+                                     "branch_name": payload["workspace"]["branch"],
+                                     "push": {"ok": False, "error": "remote: You are not allowed to push"}})
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamRun, second).push_json == {"ok": False, "error": "remote: You are not allowed to push"}
+        from awb_cp.team.runs import pushed_branches
+
+        assert [b["branch"] for b in pushed_branches(s, "tis")] == [spec["branch"]]
+        assert pushed_branches(s, "tis", exclude=x.emp) == []

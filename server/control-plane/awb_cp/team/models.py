@@ -618,6 +618,8 @@ class TeamRun(ControlBase):
     branch_name: Mapped[str | None] = mapped_column(String(256), nullable=True)
     #: 节点上报的任务分支相对基点改了哪些文件（核对目标的不许改的文件）
     changed_files_json: Mapped[Any] = mapped_column(JSON, nullable=True)
+    #: 运行结束节点推任务分支的结果 ``{"ok": true, "sha"}`` / ``{"ok": false, "error"}``；空 = 没推
+    push_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     #: in_place 资源的串行锁 key（同 key 同时只有一个 dispatched/running）
     lock_key: Mapped[str | None] = mapped_column(String(256), nullable=True)
     wait_reason: Mapped[str | None] = mapped_column(String(256), nullable=True)

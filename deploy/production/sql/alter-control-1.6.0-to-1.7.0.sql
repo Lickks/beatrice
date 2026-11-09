@@ -42,6 +42,7 @@
 --     团队模板快照里的目标由 CP 启动时按同一口径改写（JSON 改写不放在本脚本里）
 --   团队协作 · 项目仓库：
 --     team_vcs_connections 新增 repo_namespace  「在 GitLab 上新建」的项目仓库建在哪个组；存量为空（还没设）
+--     team_runs 新增 push_json                    运行结束推任务分支的结果；存量为空（没推过）
 --   账号 · LDAP / AD 登录：
 --     users 新增 ldap_username 和唯一键 uq_control_users_ldap_username  绑定的域账号；存量为空，照旧用本地密码登录
 --   管理端 · 空间清理：
@@ -389,6 +390,13 @@ SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_vcs_connections' AND COLUMN_NAME = 'repo_namespace') = 0,
     'ALTER TABLE team_vcs_connections ADD COLUMN repo_namespace VARCHAR(512) NOT NULL DEFAULT ''''',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_runs' AND COLUMN_NAME = 'push_json') = 0,
+    'ALTER TABLE team_runs ADD COLUMN push_json JSON NULL',
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;

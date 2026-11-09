@@ -929,15 +929,19 @@ class RunExecution(threading.Thread):
             guarded("reap processes", lambda: reaper.reap(self.runner.operator_uid(op), self.run_id))
         if op is not None and node_session_id:
             guarded("usage record", lambda: self.runner.record_usage(op, node_session_id, self.payload, result))
+        push = None
         if branch and cwd and op is not None:
             guarded("commit leftovers", lambda: self.runner.commit_leftovers(
-                op, cwd, self.payload, repo=prepared.get("repo"), branch=branch, base_ref=prepared.get("base_ref")))
+                op, cwd, self.payload, repo=prepared.get("repo"), branch=branch, base_ref=prepared.get("start_ref")))
+            # 工位里的东西不算交付：分支推到远端，接手的人和评估才看得到
+            push = guarded("push branch", lambda: self.runner.push_branch(op, self.payload, prepared, branch))
         if gc_dir is not None:
             guarded("workspace release", lambda: self.runner.gc.leave(op, self.payload, gc_dir))
         if isinstance(sink, RawEventSink) and sink.delivery_error is not None:
             # 本地记账 / 释放照常；不能把未确认的事件当作成功投递再报 complete/fail。
             return
-        body = {"session_id": result.session_id, "work_dir": cwd, "usage": result.usage, "branch_name": branch}
+        body = {"session_id": result.session_id, "work_dir": cwd, "usage": result.usage, "branch_name": branch,
+                "push": push}
         if isinstance(sink, RawEventSink):
             body.update(generation=sink.generation, chat_temp_dir=sink.chat_temp_dir,
                         file_snapshot_end=self.file_snapshot_end)
@@ -1385,11 +1389,13 @@ class TeamRunner:
             )
             branch = spec.get("branch")
             cwd = str(info["path"])
+            # 新分支从哪开：接手别人的任务从前一个人推上去的分支开，否则从基线
+            start_ref = repos.branch_start(self.settings, op, info["path"], spec.get("start_from")) or info.get("base_ref")
             if branch and info.get("is_git"):
-                cwd = str(repos.ensure_issue_worktree(self.settings, op, info["path"], branch,
-                                                      base_ref=info.get("base_ref")))
+                cwd = str(repos.ensure_issue_worktree(self.settings, op, info["path"], branch, base_ref=start_ref))
             return {"cwd": cwd, "workspace": self._workspace(op, name), "branch": branch,
-                    "repo": str(info["path"]), "base_ref": info.get("base_ref")}
+                    "repo": str(info["path"]), "base_ref": info.get("base_ref"), "start_ref": start_ref,
+                    "git_url": spec.get("git_url")}
         if kind == "dir":
             from awb_node.team import repos
 
@@ -1790,6 +1796,16 @@ class TeamRunner:
                 repos.drop_empty_issue_branch(self.settings, op, repo, branch, base_ref=base_ref)
         except Exception:  # noqa: BLE001 - 提交不了就保留 worktree，下一轮还能看到
             log.exception("team run %s: commit leftovers failed", payload.get("run_id"))
+
+    def push_branch(self, op: Any, payload: dict[str, Any], prepared: dict[str, Any], branch: str
+                    ) -> dict[str, Any] | None:
+        from awb_node.team import repos
+
+        repo, git_url = prepared.get("repo"), prepared.get("git_url")
+        if not repo or not git_url:
+            return None
+        auth = repos.auth_config(git_url, filter_custom_env(payload.get("env") or {}), payload["gitlab_hosts"])
+        return repos.push_issue_branch(self.settings, op, repo, branch, start_ref=prepared.get("start_ref"), auth=auth)
 
     # -- 回环工具代理（MCP → 节点 → CP） --
 

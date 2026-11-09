@@ -1034,6 +1034,7 @@ CREATE TABLE IF NOT EXISTS team_runs (
 	work_dir VARCHAR(1024), 
 	branch_name VARCHAR(256), 
 	changed_files_json JSON, 
+	push_json JSON, 
 	lock_key VARCHAR(256), 
 	wait_reason VARCHAR(256), 
 	workflow_step VARCHAR(32), 

@@ -267,5 +267,9 @@
     "empty": "暂无执行记录。",
     "showEarlier": "显示更早的 {{count}} 步",
     "fullLog": "打开完整日志"
+  },
+  "push": {
+    "ok": "分支 {{branch}} 已推到远端（{{sha}}）",
+    "failed": "分支 {{branch}} 没推上去，这次的改动只在数字员工的工位里：{{error}}"
   }
 }

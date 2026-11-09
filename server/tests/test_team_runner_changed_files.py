@@ -102,6 +102,7 @@ def _execution(work: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, result: A
         create_session=lambda *a: "nsid", ensure_quota=lambda op: None,
         build_turn_request=lambda *a, **k: SimpleNamespace(env={}), mark_quota_stop=lambda *a: False,
         record_usage=lambda *a: None, commit_leftovers=lambda *a, **k: None,
+        push_branch=lambda op, payload, prepared, br: {"ok": True, "sha": "abc"},
         changed_files=lambda *a, **k: real(SimpleNamespace(settings=None), *a, **k),
         store=SimpleNamespace(bind_usage_session=lambda *a: None),
     )
@@ -127,13 +128,16 @@ def test_complete_and_fail_reports_carry_changed_files(work: SimpleNamespace, mo
 
     path, body = _execution(work, monkeypatch, TurnResult(output="done"), branch="agent/e/t1")[-1]
     assert path == "/node/v1/runs/r1/complete" and body["changed_files"] == ["x.txt"]
+    assert body["push"] == {"ok": True, "sha": "abc"}
 
+    # 失败的运行也推分支：做了一半的东西不留在工位里
     path, body = _execution(work, monkeypatch, EngineError("boom"), branch="agent/e/t1")[-1]
     assert path == "/node/v1/runs/r1/fail" and body["changed_files"] == ["x.txt"]
+    assert body["push"] == {"ok": True, "sha": "abc"}
 
-    # 不是 git 工位（没有任务分支）不带字段
+    # 不是 git 工位（没有任务分支）不带改动文件、不推
     _, body = _execution(work, monkeypatch, TurnResult(output="done"), branch=None)[-1]
-    assert "changed_files" not in body
+    assert "changed_files" not in body and body["push"] is None
 
 
 def _runner_with_home(tmp_path: Path) -> tuple[TeamRunner, Operator]:

@@ -393,8 +393,22 @@ def _project_context(f: _Facts) -> str:
         "\nResources are pointers — open them only when relevant to the task. "
         "The first AWB project (or, without one, the first SSH project) is prepared as your working directory before "
         "the run starts — a Git project on a dedicated branch for this task — so do not clone it again. "
+        "For a Git project, when the run ends the platform commits anything you left uncommitted and pushes this "
+        "branch to the remote: the pushed branch (and a merge request into the default branch) is how your work "
+        "reaches teammates and reviewers — files that exist only in your working directory do not. "
         "For SSH projects, work on the remote host with the `beatrice_ssh` MCP tools, in the listed directory.\n\n"
     )
+    if f.issue is not None:
+        from awb_cp.team.runs import pushed_branches
+
+        pushed = pushed_branches(f.session, f.issue.id)
+        if pushed:
+            out += ("Branches already pushed for this issue (newest first):\n" + "".join(
+                f"- `{b['branch']}` by {f.actor_name('employee', b['employee_id'])}"
+                + (f" (`{(b['sha'] or '')[:10]}`)" if b.get("sha") else "") + "\n" for b in pushed[:10])
+                + "If you had no branch of your own on this issue, yours starts from the newest one pushed by someone "
+                "else. If you already had one and someone else pushed after you, merge their branch "
+                "(`git fetch origin` then `git merge origin/<branch>`) before you continue.\n\n")
     return out
 
 

@@ -205,6 +205,22 @@ def is_trivial_done(text: str) -> bool:
     return text.strip().lower().strip(".!！。… ") in TRIVIAL_DONE
 
 
+def pushed_branches(session: Session, issue_id: str, *, exclude: str | None = None) -> list[dict[str, Any]]:
+    """这个任务推到远端的分支，每条取最近一次推送，新的在前：``[{branch, employee_id, sha, at}]``。"""
+    rows = session.scalars(select(tm.TeamRun).where(tm.TeamRun.issue_id == issue_id,
+                                                    tm.TeamRun.branch_name.is_not(None),
+                                                    tm.TeamRun.push_json.is_not(None))
+                           .order_by(tm.TeamRun.completed_at.desc()))
+    out: dict[str, dict[str, Any]] = {}
+    for run in rows:
+        push = run.push_json or {}
+        if not push.get("ok") or run.branch_name in out or (exclude and run.employee_id == exclude):
+            continue
+        out[run.branch_name] = {"branch": run.branch_name, "employee_id": run.employee_id, "sha": push.get("sha"),
+                                "at": run.completed_at}
+    return list(out.values())
+
+
 def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
     employee = get_kept(session, tm.TeamEmployee, run.employee_id)
     return {
@@ -236,6 +252,8 @@ def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
         "engine": run.engine,
         "model": run.model,
         "branch_name": run.branch_name,
+        #: 运行结束推分支的结果：{ok: true, sha} / {ok: false, error}；null = 没推（不是 Git 项目或没有新提交）
+        "push": run.push_json,
         "wait_reason": run.wait_reason,
         "failure_reason": run.failure_reason,
         "error": run.error,
@@ -1036,6 +1054,9 @@ class RunService:
                     spec.update(git_url=ref.get("git_url"), ref=ref.get("ref") or "")
                     tail = identifier or (f"chat-{run.chat_id[-8:]}" if run.chat_id else run.id[-8:])
                     spec["branch"] = projects.issue_branch(session, run.employee_id, tail)
+                    if run.issue_id and (start := pushed_branches(session, run.issue_id, exclude=run.employee_id)):
+                        # 接手别人做过的任务：新分支从前一个人最近推上去的分支开（自己已有分支时节点接着用自己的）
+                        spec["start_from"] = start[0]["branch"]
                 elif primary.kind == "awb":
                     spec["source"] = ref.get("source")
                     spec["blob_id"] = ref.get("blob_id")
@@ -1159,6 +1180,10 @@ class RunService:
         files = body.get("changed_files")
         if isinstance(files, list):
             run.changed_files_json = [str(f) for f in files[:500]]
+        push = body.get("push")
+        if isinstance(push, dict):
+            run.push_json = {"ok": True, "sha": str(push.get("sha") or "")} if push.get("ok") else \
+                {"ok": False, "error": str(push.get("error") or "")[:1000]}
 
     @staticmethod
     def _apply_usage(run: tm.TeamRun, usage: dict[str, Any] | None) -> None:

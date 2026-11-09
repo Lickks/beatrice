@@ -1030,6 +1030,7 @@ export function RunTranscriptDialog({
             )}
           </div>
           <RunSkillVersions spaceId={view.space_id} versions={view.skill_versions} />
+          <RunPush run={view} />
           {items.length > 0 && <TranscriptTimeline items={items} completedMs={time(view.completed_at ?? undefined)} onSeek={seek} />}
           {failed && (
             // 和 Solo 的错误卡片同一个组件：原因人话、处理建议、重试、报错原文
@@ -1107,5 +1108,21 @@ export function RunTranscriptDialog({
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+  );
+}
+
+/** 运行结束推分支的结果：推上去了写分支和提交；没推上去用警示色写原因（工位里的改动别人看不到）。 */
+export function RunPush({ run }: { run: TeamRun }) {
+  const { t } = useTranslation('teamRuns');
+  const push = run.push;
+  if (!push || !run.branch_name) return null;
+  return push.ok ? (
+    <p className="text-xs text-[var(--text-secondary)]" data-testid="run-push">
+      {t('push.ok', { branch: run.branch_name, sha: push.sha.slice(0, 8) })}
+    </p>
+  ) : (
+    <p className="text-xs text-[var(--warning-fg)]" data-testid="run-push" data-push="failed">
+      {t('push.failed', { branch: run.branch_name, error: push.error })}
+    </p>
   );
 }

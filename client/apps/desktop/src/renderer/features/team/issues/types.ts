@@ -320,6 +320,10 @@ export interface TeamRun {
   result_output?: string | null;
   /** 领取时挂载的 Skill 各用了第几版 {skill_id: version}（第 29 项） */
   skill_versions?: Record<string, number>;
+  /** Git 项目上的任务分支 */
+  branch_name?: string | null;
+  /** 运行结束推任务分支的结果；null = 没推（不是 Git 项目或没有新提交） */
+  push?: { ok: true; sha: string } | { ok: false; error: string } | null;
 }
 
 export interface TeamRunUsage {

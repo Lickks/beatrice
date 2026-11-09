@@ -262,6 +262,41 @@ def test_issue_worktree_lifecycle(env: SimpleNamespace) -> None:
     assert code(lambda: repos.ensure_issue_worktree(None, env.op, repo, "agent/a/../../x")) == "bad_params"
 
 
+def test_branch_is_pushed_only_with_new_commits_and_handoff_starts_from_it(env: SimpleNamespace) -> None:
+    """A 推上去的分支，B 接手时从它开；没新提交的分支不推；推不上去报 git 原文。"""
+    repo = prepare(env, workspace="tp-a", source="git", git_url=str(env.bare))["path"]
+    base = "origin/HEAD"
+    wt = Path(repos.ensure_issue_worktree(env.settings, env.op, repo, "agent/e1/s-1", base_ref=base))
+    # 还没有新提交：不推
+    assert repos.push_issue_branch(env.settings, env.op, repo, "agent/e1/s-1", start_ref=base, auth=[]) is None
+    (wt / "temp.py").write_text("print('hi')\n")
+    sh(wt, "add", "-A")
+    sh(wt, "commit", "-q", "-m", "work")
+    pushed = repos.push_issue_branch(env.settings, env.op, repo, "agent/e1/s-1", start_ref=base, auth=[])
+    assert pushed == {"ok": True, "sha": sh(wt, "rev-parse", "HEAD")}
+    assert sh(env.bare, "rev-parse", "agent/e1/s-1") == pushed["sha"]
+    # 分支不存在（没改动被删了）：不推
+    assert repos.push_issue_branch(env.settings, env.op, repo, "agent/e9/none", start_ref=base, auth=[]) is None
+
+    # B 的工位：拉下来后新分支从 A 的分支开，看得到 A 的文件；起点之后没新提交就不推
+    repo_b = prepare(env, workspace="tp-b", source="git", git_url=str(env.bare))["path"]
+    start = repos.branch_start(env.settings, env.op, repo_b, "agent/e1/s-1")
+    assert start == "origin/agent/e1/s-1"
+    wt_b = Path(repos.ensure_issue_worktree(env.settings, env.op, repo_b, "agent/e2/s-1", base_ref=start))
+    assert (wt_b / "temp.py").read_text() == "print('hi')\n"
+    assert repos.push_issue_branch(env.settings, env.op, repo_b, "agent/e2/s-1", start_ref=start, auth=[]) is None
+    assert repos.branch_start(env.settings, env.op, repo_b, "agent/e7/missing") is None
+    assert repos.branch_start(env.settings, env.op, repo_b, None) is None
+
+    # 远端拒收：报 git 的原文
+    (wt_b / "b.txt").write_text("b\n")
+    sh(wt_b, "add", "-A")
+    sh(wt_b, "commit", "-q", "-m", "b")
+    sh(Path(repo_b), "remote", "set-url", "origin", str(env.tmp / "gone.git"))
+    failed = repos.push_issue_branch(env.settings, env.op, repo_b, "agent/e2/s-1", start_ref=start, auth=[])
+    assert failed["ok"] is False and "gone.git" in failed["error"]
+
+
 def test_coauthor_hook_follows_env_and_spares_foreign_hooks(env: SimpleNamespace) -> None:
     repo = Path(prepare(env, workspace="tp-co", source="git", git_url=str(env.bare))["path"])
     hook = repo / ".git" / "hooks" / "prepare-commit-msg"

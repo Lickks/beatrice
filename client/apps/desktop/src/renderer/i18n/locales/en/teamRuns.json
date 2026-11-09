@@ -267,5 +267,9 @@
     "empty": "No activity yet.",
     "showEarlier": "Show {{count}} earlier steps",
     "fullLog": "Open full log"
+  },
+  "push": {
+    "ok": "Branch {{branch}} pushed to the remote ({{sha}})",
+    "failed": "Branch {{branch}} was not pushed, so this run's changes are only in the digital employee's workspace: {{error}}"
   }
 }
