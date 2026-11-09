@@ -160,6 +160,11 @@
     "title": "文件",
     "resource": "资源",
     "path": "路径",
+    "error": {
+      "team_project_file_too_large": "单个文件不能超过 512 MB",
+      "team_project_files_quota": "共享文件夹最多放 2 GB，已经放不下了，先删掉一些不用的文件"
+    },
+    "upload": "上传",
     "uploadFiles": "上传文件",
     "uploadFolder": "上传文件夹",
     "newFolder": "新建文件夹",

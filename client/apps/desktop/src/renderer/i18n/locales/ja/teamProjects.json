@@ -160,6 +160,11 @@
     "title": "ファイル",
     "resource": "リソース",
     "path": "パス",
+    "error": {
+      "team_project_file_too_large": "1 ファイルは 512 MB までです",
+      "team_project_files_quota": "共有フォルダーは 2 GB までで、空きがありません。不要なファイルを先に削除してください"
+    },
+    "upload": "アップロード",
     "uploadFiles": "ファイルをアップロード",
     "uploadFolder": "フォルダーをアップロード",
     "newFolder": "新しいフォルダー",

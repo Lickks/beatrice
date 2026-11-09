@@ -126,9 +126,18 @@ describe('ProjectFilesPage', () => {
     respond({ '/team/v1/project-resources/rs/files?path=': TOP });
     renderAt('/team/s1/projects/p1/files');
     const list = await screen.findByTestId('project-files');
-    fireEvent.click(screen.getByText('files.uploadFiles'));
+    // 文件、文件夹同一个「上传」入口，下拉里选
+    const openUpload = async () => {
+      const button = screen.getByRole('button', { name: /files.upload$/ });
+      fireEvent.pointerDown(button, { button: 0, pointerType: 'mouse' });
+      if (button.getAttribute('aria-expanded') !== 'true') fireEvent.keyDown(button, { key: 'Enter' });
+    };
+    expect(screen.queryByText('files.uploadFiles')).toBeNull();
+    await openUpload();
+    fireEvent.click(await screen.findByRole('menuitem', { name: /files.uploadFiles/ }));
     await waitFor(() => expect(api.uploadToSharedFolder).toHaveBeenCalledWith('rs', '', ['C:\\x.txt', 'C:\\y.txt']));
-    fireEvent.click(screen.getByText('files.uploadFolder'));
+    await openUpload();
+    fireEvent.click(await screen.findByRole('menuitem', { name: /files.uploadFolder/ }));
     await waitFor(() => expect(api.uploadToSharedFolder).toHaveBeenCalledWith('rs', '', ['C:\\work\\docs']));
     const file = new File(['x'], 'dropped.txt');
     fireEvent.drop(list, { dataTransfer: { files: [file] } });
@@ -157,7 +166,7 @@ describe('ProjectFilesPage', () => {
     respond({ '/team/v1/project-resources/rg/git/tree?path=': { entries: [{ path: 'README.md', name: 'README.md', kind: 'file' }] } });
     renderAt('/team/s1/projects/p1/files?resource=rg');
     expect(await screen.findByText('README.md')).toBeTruthy();
-    expect(screen.queryByText('files.uploadFiles')).toBeNull();
+    expect(screen.queryByRole('button', { name: /files.upload$/ })).toBeNull();
     fireEvent.click(screen.getByText('README.md'));
     expect(previewed.current?.file).toMatchObject({ url: '/team/v1/project-resources/rg/git/content?path=README.md' });
     cleanup();

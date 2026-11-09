@@ -162,6 +162,11 @@
     "title": "Files",
     "resource": "Resource",
     "path": "Path",
+    "error": {
+      "team_project_file_too_large": "A single file can be at most 512 MB",
+      "team_project_files_quota": "The shared folder holds up to 2 GB and is full; delete some files you no longer need first"
+    },
+    "upload": "Upload",
     "uploadFiles": "Upload files",
     "uploadFolder": "Upload folder",
     "newFolder": "New folder",

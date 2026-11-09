@@ -620,7 +620,8 @@ test(acc.case('D-2265', '共享文件夹：添加资源默认就是它、不用�
   await page.waitForFunction(() => /\/projects\/[^/]+\/files/.test(location.hash));
   await page.getByText('还没有文件。', { exact: false }).waitFor();
   presetOpenDialog([local]);
-  await press(page.getByRole('button', { name: '上传文件夹', exact: true }));
+  await press(page.getByRole('button', { name: '上传', exact: true }));
+  await press(page.getByRole('menuitem', { name: '上传文件夹' }));
   const list = page.getByTestId('project-files');
   await list.getByRole('button', { name: folderName, exact: true }).waitFor({ timeout: 60_000 });
   await press(list.getByRole('button', { name: folderName, exact: true }));

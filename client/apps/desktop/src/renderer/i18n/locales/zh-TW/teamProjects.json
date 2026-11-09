@@ -160,6 +160,11 @@
     "title": "檔案",
     "resource": "資源",
     "path": "路徑",
+    "error": {
+      "team_project_file_too_large": "單一檔案不能超過 512 MB",
+      "team_project_files_quota": "共享資料夾最多放 2 GB，已經放不下了，先刪掉一些不用的檔案"
+    },
+    "upload": "上傳",
     "uploadFiles": "上傳檔案",
     "uploadFolder": "上傳資料夾",
     "newFolder": "新增資料夾",

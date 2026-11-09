@@ -1,7 +1,7 @@
 /**
  * 项目文件：一个地方看项目的所有资源（接口见 server/control-plane/awb_cp/team/project_files.py）。网盘式列表，不照搬 Solo 的文件浏览：
  *
- * - 顶部：资源切换、路径导航；共享文件夹另有「上传文件」「上传文件夹」「新建文件夹」「最近删除」
+ * - 顶部：资源切换、路径导航；共享文件夹另有「上传」（下拉选文件或文件夹）「新建文件夹」「最近删除」
  * - 列表：文件夹在前；每行名称、大小、最近谁改的、在哪个任务里改的、时间。点文件夹进去，点文件弹出团队附件那个预览
  *   （同一目录左右翻），Office 这类在预览里「用系统程序打开」。冲突时另存的副本带「副本」标记
  * - 共享文件夹：整个列表区能拖入本机文件 / 文件夹上传；每行「…」里下载、改名、看历史（可下载旧版、恢复）、删除
@@ -9,7 +9,7 @@
  * - 别人（含数字员工运行结束同步）改了共享文件夹：实时事件 project_files:changed 到了就刷新
  */
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Download, File, Folder, FolderPlus, History, MoreHorizontal, Pencil, Trash2, Undo2, Upload } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Download, File, Folder, FolderPlus, History, MoreHorizontal, Pencil, Trash2, Undo2, Upload } from 'lucide-react';
 import { useMemo, useState, type DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -126,7 +126,11 @@ export function ProjectFilesPage() {
     setParams(p, { replace: true });
   };
 
-  const fail = (e: unknown) => toast.error(decodeTeamError(e).message);
+  const fail = (e: unknown) => {
+    const err = decodeTeamError(e);
+    const known = err.code === 'team_project_file_too_large' || err.code === 'team_project_files_quota';
+    toast.error(known ? t(`files.error.${err.code}`) : err.message);
+  };
   const upload = async (paths: string[]) => {
     if (!resource || !paths.length) return;
     setBusy(true);
@@ -206,12 +210,21 @@ export function ProjectFilesPage() {
       actions={
         shared ? (
           <>
-            <Button variant="secondary" size="sm" compact loading={busy} onClick={() => void pickFiles()}>
-              <Upload size={14} /> {t('files.uploadFiles')}
-            </Button>
-            <Button variant="secondary" size="sm" compact disabled={busy} onClick={() => void pickFolder()}>
-              <Upload size={14} /> {t('files.uploadFolder')}
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="secondary" size="sm" compact loading={busy}>
+                  <Upload size={14} /> {t('files.upload')} <ChevronDown size={12} />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => void pickFiles()}>
+                  <File size={14} /> {t('files.uploadFiles')}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void pickFolder()}>
+                  <Folder size={14} /> {t('files.uploadFolder')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <Button variant="secondary" size="sm" compact onClick={() => setDialog({ kind: 'folder' })}>
               <FolderPlus size={14} /> {t('files.newFolder')}
             </Button>
