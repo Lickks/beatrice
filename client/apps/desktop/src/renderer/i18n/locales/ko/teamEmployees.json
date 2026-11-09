@@ -40,7 +40,7 @@
     "working": "작업 중 {{n}}",
     "queued": "대기 중 {{n}}",
     "idle": "유휴",
-    "runningOf": "실행 중 {{n}} / {{max}}"
+    "runningOf": "작업 중 {{n}} / {{max}}"
   },
   "profileCard": {
     "label": "디지털 직원 카드",

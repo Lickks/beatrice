@@ -536,7 +536,6 @@ const CommentCard = memo(function CommentCard({
   issue,
   runs,
   supplement,
-  working,
   repeat,
   fold,
   onChanged,
@@ -548,8 +547,6 @@ const CommentCard = memo(function CommentCard({
   supplement?: TeamSupplement;
   /** 同样的运行报错一共几次（合并后只显示这一条） */
   repeat?: number;
-  /** 作者是数字员工、且正在这个任务上运行（头像加绿点） */
-  working?: boolean;
   /** 只有讨论首条带：整串收起 */
   fold?: ThreadFold;
   onChanged: () => void;
@@ -735,7 +732,7 @@ const CommentCard = memo(function CommentCard({
         )}
         data-comment-header
       >
-        <ActorAvatar type={comment.author_type} id={comment.author_id} name={name} working={working} hoverCard size="md" />
+        <ActorAvatar type={comment.author_type} id={comment.author_id} name={name} hoverCard size="md" />
         <span className="min-w-0 truncate text-14 font-medium text-[var(--text-primary)]">{name}</span>
         {kind === 'progress_update' && (
           <span className="shrink-0 rounded bg-[var(--surface-chip)] px-1 text-[var(--text-secondary)]">{t('comment.progress')}</span>
@@ -942,7 +939,6 @@ const Thread = memo(function Thread({
   replies,
   issue,
   runs,
-  working,
   supplements,
   repeat,
   liveRuns,
@@ -954,8 +950,6 @@ const Thread = memo(function Thread({
   runs: TeamRun[];
   /** 由这一串里某条评论叫起来、该在回复框上方画运行块的运行 */
   liveRuns: TeamRun[];
-  /** 正在这个任务上运行的数字员工 id */
-  working: Set<string>;
   supplements: Record<string, TeamSupplement>;
   /** 首条是合并过的运行报错时，它一共出现了几次 */
   repeat?: number;
@@ -1012,7 +1006,6 @@ const Thread = memo(function Thread({
         issue={issue}
         runs={runs}
         supplement={supplements[c.id]}
-        working={c.author_type === 'employee' && working.has(c.author_id)}
         repeat={c.id === root.id ? repeat : undefined}
         fold={c.id === root.id ? rootFold : undefined}
         onChanged={onChanged}
@@ -1228,12 +1221,6 @@ export const Timeline = memo(function Timeline({
     return () => setThreadRoots(issue.id, []);
   }, [issue.id, blocks]);
   useEffect(() => () => forgetResolvedExpanded(issue.id), [issue.id]);
-  const workingCache = useRef(new Set<string>());
-  const working = useMemo(() => {
-    const next = new Set(runs.filter((r) => r.status === 'running').map((r) => r.employee_id));
-    const prev = workingCache.current;
-    return (workingCache.current = next.size === prev.size && [...next].every((id) => prev.has(id)) ? prev : next);
-  }, [runs]);
   const byThreadCache = useRef(new Map<string, TeamRun[]>());
   // 运行块按触发它的评论落到那一串；没有触发评论（指派、唤醒、定时）或那条评论不在时间线里的，放在时间线末尾
   const { byThread, loose } = useMemo(() => {
@@ -1292,7 +1279,6 @@ export const Timeline = memo(function Timeline({
             replies={replies.get(b.root.id) ?? NO_COMMENTS}
             issue={issue}
             runs={runs}
-            working={working}
             supplements={supplements}
             repeat={merged.repeats.get(b.root.id)}
             liveRuns={byThread.get(b.root.id) ?? NO_RUNS}
@@ -1301,7 +1287,7 @@ export const Timeline = memo(function Timeline({
         </div>
       );
     },
-    [toggled, lastActivities, toggleActivity, loose, onChanged, replies, issue, runs, working, supplements, merged, byThread],
+    [toggled, lastActivities, toggleActivity, loose, onChanged, replies, issue, runs, supplements, merged, byThread],
   );
   const virtuoso = useRef<VirtuosoHandle>(null);
   const virtual = Boolean(scroller) && !flat;

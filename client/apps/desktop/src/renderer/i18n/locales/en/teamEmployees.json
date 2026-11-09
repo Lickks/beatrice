@@ -40,7 +40,7 @@
     "working": "Working {{n}}",
     "queued": "Queued {{n}}",
     "idle": "Idle",
-    "runningOf": "Running {{n}} / {{max}}"
+    "runningOf": "Working {{n}} / {{max}}"
   },
   "profileCard": {
     "label": "Employee card",

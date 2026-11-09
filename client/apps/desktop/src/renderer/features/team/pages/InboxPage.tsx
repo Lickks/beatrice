@@ -362,7 +362,7 @@ function InboxRow({
             {activity && (
               <span data-testid="inbox-activity-badge" data-activity={activity}>
                 {activity === 'running' ? (
-                  <ShimmerText className="text-[var(--text-secondary)]">{t('list.activity_running')}</ShimmerText>
+                  <ShimmerText className="text-[var(--warning-accent)]">{t('list.activity_running')}</ShimmerText>
                 ) : (
                   t('list.activity_queued')
                 )}

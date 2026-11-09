@@ -7,7 +7,7 @@
  * - 兜底：数字员工按名字取头像库里的一张；人取名字首字，没有名字（未登录）是人形图标；
  *   小队、团队空间显示存的表情 / 文字，没有时小队是人群图标、空间是名称首字；系统是齿轮。图片加载失败也落到兜底。
  * - 头像不画描边、不垫底色（只有首字 / 图标兜底时有底色）：用户的图背景什么颜色都有，任何写死颜色的边或底
- *   换个底色（悬停行、选中行、弹层）就成了一圈框。要和别的东西分开时挖透明缝（工作中绿点、`AvatarStack`）。
+ *   换个底色（悬停行、选中行、弹层）就成了一圈框。要和别的东西分开时挖透明缝（`AvatarStack`）。
  * - 盒子和头像一样大：头像按 align-middle 排，不在文字基线下面多留几像素；包着头像的按钮用 inline-flex，
  *   不然按钮比头像高一截，悬停遮罩、焦点框会多出一条。
  */
@@ -46,7 +46,6 @@ export function AvatarFace({
   avatar,
   px,
   round,
-  working,
   className,
 }: {
   kind: AvatarKind;
@@ -55,8 +54,6 @@ export function AvatarFace({
   px: number;
   /** 画成圆形（只有左下角账号卡用） */
   round?: boolean;
-  /** 右下角绿点（正在运行） */
-  working?: boolean;
   className?: string;
 }) {
   const [broken, setBroken] = useState(false);
@@ -82,11 +79,9 @@ export function AvatarFace({
           'flex size-full items-center justify-center overflow-hidden font-medium text-[var(--text-secondary)]',
           !shown && 'bg-[var(--surface-chip)]',
         )}
-        // 绿点外挖一圈 1.5px 的透明缝，露出后面真实的底色
         style={{
           borderRadius: radius,
           fontSize: Math.max(10, Math.round(px * (text ? 0.55 : 0.45))),
-          maskImage: working ? 'radial-gradient(circle at calc(100% - 2px) calc(100% - 2px), transparent 5.5px, #000 6px)' : undefined,
         }}
       >
         {shown ? (
@@ -103,7 +98,6 @@ export function AvatarFace({
           <User size={icon} strokeWidth={1.75} />
         )}
       </span>
-      {working && <span className="absolute -bottom-0.5 -right-0.5 size-2 rounded-full bg-[var(--diff-add-fg)]" data-working />}
     </span>
   );
 }
@@ -114,7 +108,6 @@ export function Avatar({
   avatar,
   size = 'sm',
   round,
-  working,
   className,
 }: {
   kind: AvatarKind;
@@ -123,9 +116,7 @@ export function Avatar({
   size?: AvatarSize;
   /** 画成圆形（只有左下角账号卡用） */
   round?: boolean;
-  /** 右下角绿点（正在运行） */
-  working?: boolean;
   className?: string;
 }) {
-  return <AvatarFace kind={kind} name={name} avatar={avatar} px={AVATAR_SIZE_PX[size]} round={round} working={working} className={className} />;
+  return <AvatarFace kind={kind} name={name} avatar={avatar} px={AVATAR_SIZE_PX[size]} round={round} className={className} />;
 }

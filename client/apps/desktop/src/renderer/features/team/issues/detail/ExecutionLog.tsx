@@ -209,7 +209,7 @@ function RunRow({
       title={compact ? detail.join(' · ') : undefined}
     >
       <div className="flex items-center gap-2 text-xs">
-        <ActorAvatar name={run.employee_name} type="employee" id={run.employee_id} working={run.status === 'running'} hoverCard />
+        <ActorAvatar name={run.employee_name} type="employee" id={run.employee_id} hoverCard />
         <span className="min-w-0 flex-1 truncate">
           <span className="font-medium">{run.employee_name}</span>
           <span className="text-[var(--text-secondary)]"> · {t(`trigger.${run.trigger_source}`, { defaultValue: run.trigger_source })}</span>
@@ -967,7 +967,7 @@ export function RunTranscriptDialog({
             <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-xs font-medium', statusTone)} data-status={view.status}>
               {t(`status.${view.status}`, { defaultValue: view.status })}
             </span>
-            <ActorAvatar name={view.employee_name} type="employee" id={view.employee_id} working={view.status === 'running'} hoverCard size="sm" />
+            <ActorAvatar name={view.employee_name} type="employee" id={view.employee_id} hoverCard size="sm" />
             <Dialog.Title aria-label={t('transcriptTitle', { name: view.employee_name })} className="min-w-0 truncate text-sm font-medium">
               {view.employee_name}
               {view.trigger_source && (

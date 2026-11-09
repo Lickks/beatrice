@@ -34,6 +34,7 @@ describe('头部「N 个数字员工工作中」', () => {
   it('一个人写「名字 在工作」，多个人写数量，同一个人的多次运行只算一个', () => {
     render(<AgentActivityChip issueId="i1" runs={[makeRun({ id: 'a' }), makeRun({ id: 'b', status: 'queued' })]} />);
     expect(screen.getByTestId('agent-activity-chip').getAttribute('aria-label')).toContain('agentActivity.workingOne|Eve');
+    expect(screen.getByTestId('agent-activity-chip').className).toContain('warning-accent'); // 和卡片上的「工作中」同一种浅橙底胶囊
     cleanup();
     render(<AgentActivityChip issueId="i1" runs={[makeRun({ id: 'a' }), makeRun({ id: 'b', employee_id: 'e2', employee_name: 'Bob' })]} />);
     expect(screen.getByTestId('agent-activity-chip').getAttribute('aria-label')).toContain('agentActivity.workingMany|2');
@@ -43,6 +44,7 @@ describe('头部「N 个数字员工工作中」', () => {
     render(<AgentActivityChip issueId="i1" runs={[makeRun({ id: 'a', status: 'queued' }), makeRun({ id: 'b', employee_id: 'e2', employee_name: 'Bob', status: 'dispatched' })]} />);
     expect(screen.getByTestId('agent-activity-chip').getAttribute('aria-label')).toContain('agentActivity.queuedMany|2');
     expect(screen.getByTestId('agent-activity-chip').getAttribute('data-working')).toBeNull();
+    expect(screen.getByTestId('agent-activity-chip').className).not.toContain('warning-accent');
     const people = activeEmployees([
       makeRun({ id: 'a', status: 'queued' }),
       makeRun({ id: 'b', employee_id: 'e2', employee_name: 'Bob', status: 'running' }),

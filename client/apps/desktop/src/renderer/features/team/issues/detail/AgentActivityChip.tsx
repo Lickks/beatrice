@@ -1,5 +1,5 @@
 /**
- * 任务头部「N 个数字员工工作中」（照 Multica issue-agent-header-chip）：头像叠在一起 + 一句话；
+ * 任务头部「N 个数字员工工作中」（照 Multica issue-agent-header-chip）：和卡片上的「工作中」同一种浅橙底胶囊，头像叠在一起 + 一句话，排队的人头像半透明；
  * 一个人写「<名字> 在工作」，多个人写「N 个数字员工工作中」，只有排队没有人在跑时写「排队中」。悬停看每个人的状态和已经干了多久，
  * 点悬停卡里的某个人跳到时间线里他这次运行的块，点胶囊本身跳到第一个人的（照 Multica #9451 jumpToRun）；时间线里找不到块时滚到右栏执行日志。
  * 没有进行中的运行时不出。
@@ -58,9 +58,9 @@ function ActivityRows({ issueId, people, now }: { issueId: string; people: Activ
             <button type="button" data-activity-row={p.id} aria-label={t('agentActivity.jump', { name: p.name })}
               className="-mx-1 flex w-[calc(100%+0.5rem)] items-center gap-2 rounded-md px-1 py-0.5 text-left hover:bg-[var(--surface-hover)]"
               onClick={() => openRun(issueId, p.run)}>
-            <ActorAvatar name={p.name} type="employee" id={p.id} working={p.working} />
+            <ActorAvatar name={p.name} type="employee" id={p.id} />
             <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
-            <span className={cn('shrink-0', p.working ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>
+            <span className={cn('shrink-0', p.working ? 'text-[var(--warning-accent)]' : 'text-[var(--text-secondary)]')}>
               {t(p.working ? 'agentActivity.running' : 'agentActivity.queued')}
             </span>
             {took != null && <span className="w-14 shrink-0 text-right tabular-nums text-[var(--text-tertiary)]">{formatSessionDuration(took, tc)}</span>}
@@ -98,12 +98,17 @@ export function AgentActivityChip({ issueId, runs }: { issueId: string; runs: re
         data-testid="agent-activity-chip"
         data-working={working || undefined}
         aria-label={`${label} · ${t('agentActivity.open')}`}
-        className="inline-flex h-7 min-w-0 max-w-72 items-center gap-1.5 rounded-full border border-[var(--border-default)] px-2.5 text-xs text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+        className={cn(
+          'inline-flex h-7 min-w-0 max-w-72 items-center gap-1.5 rounded-full pl-1 pr-2.5 text-xs font-medium',
+          working
+            ? 'bg-[color-mix(in_srgb,var(--warning-accent)_14%,transparent)] text-[var(--warning-accent)] hover:bg-[color-mix(in_srgb,var(--warning-accent)_22%,transparent)]'
+            : 'bg-[var(--surface-hover-soft)] text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]',
+        )}
         onClick={() => openRun(issueId, people[0]!.run)}
       >
         <AvatarStack size="xs">
           {people.slice(0, 3).map((p) => (
-            <ActorAvatar key={p.id} name={p.name} type="employee" id={p.id} working={p.working} />
+            <ActorAvatar key={p.id} name={p.name} type="employee" id={p.id} className={p.working ? undefined : 'opacity-50'} />
           ))}
         </AvatarStack>
         <ShimmerText active={working} className="min-w-0 truncate">{label}</ShimmerText>

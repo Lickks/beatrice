@@ -27,7 +27,7 @@ import { AddSquadMemberDialog } from './AddSquadMemberDialog';
 import type { Squad, SquadMember, SquadMemberStatus, SquadMemberType, TeamEmployeeLite } from './squadData';
 
 const STATUS_DOT: Record<string, string> = {
-  working: 'bg-[var(--diff-add-fg)]',
+  working: 'bg-[var(--warning-accent)]',
   idle: 'bg-[var(--text-tertiary)]',
   archived: 'bg-[var(--warning-fg)]',
 };
@@ -153,7 +153,7 @@ export function SquadMembersTab({
                 ctx.onContextMenu(e);
               } : undefined}
               className="group flex items-start gap-3 rounded-lg border border-[var(--settings-theme-card-border)] p-3">
-              <ActorAvatar name={m.name} type={m.member_type} id={m.member_id} hoverCard working={st?.status === 'working'}
+              <ActorAvatar name={m.name} type={m.member_type} id={m.member_id} hoverCard
                 size="lg" />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">

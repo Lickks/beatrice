@@ -86,7 +86,6 @@ function RunSignals({ signal }: { signal?: ProjectRunSignal }) {
           title={t('page.workingHint', { names: signal.working.join('、') })}
           data-testid="project-row-working"
         >
-          <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />
           {t('page.working', { count: signal.working.length })}
         </span>
       )}

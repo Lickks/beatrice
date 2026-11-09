@@ -162,7 +162,7 @@ function Elapsed({ since }: { since?: string | null }) {
 /**
  * 「工作中」标记（照 Multica issue-agent-activity-indicator）：有数字员工正在跑这条任务时显示执行者头像 + 「工作中」，
  * 只有排队的运行时显示灰色的「排队中」。悬停 0.9 秒弹出卡片：每次运行一行（员工、正在工作 / 排队中、已跑多久）。
- * 做成和列头同一字号的浅橙底胶囊（Solo 侧栏「运行中」的 --warning-accent + 呼吸点），扫一眼就能认出来。
+ * 做成和列头同一字号的浅橙底胶囊（Solo 侧栏「运行中」同一个 --warning-accent），动的只有扫光文字。
  */
 export function WorkingBadge({ employees, runs }: { employees?: WorkingEmployee[]; runs?: RunningRun[] }) {
   const { t } = useTranslation('teamIssueViews');
@@ -223,7 +223,6 @@ export function WorkingBadge({ employees, runs }: { employees?: WorkingEmployee[
             ))}
           </AvatarStack>
         </span>
-        {working && <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />}
         <ShimmerText active={working}>{label}</ShimmerText>
       </span>
     </HoverCard>

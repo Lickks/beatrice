@@ -24,19 +24,19 @@ import { formatBytes } from '../skills/skills';
 import { employeeApi, type Access, type TeamEmployee, type Workload } from './types';
 
 export const WORKLOAD_DOT: Record<Workload, string> = {
-  working: 'bg-[var(--remote-status-ready)]',
-  queued: 'bg-[var(--remote-status-progress)]',
+  working: 'bg-[var(--warning-accent)]',
+  queued: 'bg-[var(--text-tertiary)]',
   idle: 'bg-[var(--remote-status-disconnected)]',
 };
 
-/** 详情标题旁：点和字同色，空闲用次级文字色（比三级灰深，白底上看得清），运行中蓝、排队橙 */
+/** 详情标题旁：点和字同色，工作中是和任务上「工作中」同一个橙，排队用三级灰，空闲用次级文字色（比三级灰深，白底上看得清） */
 const WORKLOAD_TONE: Record<Workload, { dot: string; text: string }> = {
-  working: { dot: 'bg-[var(--msg-link)]', text: 'text-[var(--msg-link)]' },
-  queued: { dot: 'bg-[var(--remote-status-progress)]', text: 'text-[var(--remote-status-progress)]' },
+  working: { dot: 'bg-[var(--warning-accent)]', text: 'text-[var(--warning-accent)]' },
+  queued: { dot: 'bg-[var(--text-tertiary)]', text: 'text-[var(--text-tertiary)]' },
   idle: { dot: 'bg-[var(--text-secondary)]', text: 'text-[var(--text-secondary)]' },
 };
 
-/** 工作负载。列表里是圆点 + 小字；详情标题旁传 `limit` 是大一号的「● 空闲」/「● 运行中 n / 并发上限」（照 Multica「● Online · Idle」）。 */
+/** 工作负载。列表里是圆点 + 小字；详情标题旁传 `limit` 是大一号的「● 空闲」/「● 工作中 n / 并发上限」（照 Multica「● Online · Idle」）。 */
 export function WorkloadBadge({ state, running, queued, limit }: { state: Workload; running: number; queued: number; limit?: number }) {
   const { t } = useTranslation('teamEmployees');
   const text =

@@ -138,7 +138,6 @@ function WorkingChip({ employees }: { employees: { id: string; name: string }[] 
           ))}
         </AvatarStack>
       </span>
-      <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />
       <ShimmerText>{t('filter.workingCount', { count: employees.length })}</ShimmerText>
     </span>
   );

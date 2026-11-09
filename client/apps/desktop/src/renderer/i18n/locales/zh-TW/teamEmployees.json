@@ -40,7 +40,7 @@
     "working": "工作中 {{n}}",
     "queued": "排隊中 {{n}}",
     "idle": "空閒",
-    "runningOf": "執行中 {{n}} / {{max}}"
+    "runningOf": "工作中 {{n}} / {{max}}"
   },
   "profileCard": {
     "label": "數位員工資料卡",

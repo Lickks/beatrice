@@ -313,10 +313,6 @@ export function IssueDetailBody({
   /** 正在填「等谁 / 做什么」：改成受阻的那次改动（只改等谁时是空改动） */
   const [blocking, setBlocking] = useState<{ patch: Record<string, unknown>; handoff?: HandoffChoice } | null>(null);
   const widths = useWidths();
-  const workingIds = useMemo(
-    () => new Set(detail.runs.filter((r) => r.status === 'running').map((r) => r.employee_id)),
-    [detail.runs],
-  );
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const [findRoot, setFindRoot] = useState<HTMLDivElement | null>(null);
   const find = useIssueFind(findRoot, scroller);
@@ -461,7 +457,6 @@ export function IssueDetailBody({
       <IssueProperties
         issue={issue}
         runFailed={Boolean(latestFailedRun(detail.runs))}
-        working={workingIds}
         onChange={changeProps}
         onEditUnblock={() => setBlocking({ patch: {} })}
       />
@@ -536,7 +531,7 @@ export function IssueDetailBody({
             issueId={issue.id}
             onOpen={() => document.getElementById(WAKEUPS_SECTION_ID)?.scrollIntoView({ block: 'nearest' })}
           />
-          <SubscribeButton issueId={issue.id} working={workingIds} compact={tight} />
+          <SubscribeButton issueId={issue.id} compact={tight} />
           {!tight && (
             <>
               <TeamTip text={pinned ? t('detail.unpin') : t('detail.pin')}>

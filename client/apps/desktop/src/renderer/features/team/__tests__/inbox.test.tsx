@@ -409,7 +409,7 @@ describe('InboxPage activity badge & detail done', () => {
       </TeamQueryProvider>,
     );
 
-  it('shows 正在工作 / 排队中 beside the time, and run messages do not refetch the active runs', async () => {
+  it('shows 工作中 (orange) / 排队中 beside the time, and run messages do not refetch the active runs', async () => {
     api.get.mockImplementation(async (path: string) => {
       if (path.includes('/runs?status=active'))
         return [{ issue_id: 'i1', status: 'queued' }, { issue_id: 'i1', status: 'running' }, { issue_id: 'i2', status: 'dispatched' }];
@@ -420,6 +420,7 @@ describe('InboxPage activity badge & detail done', () => {
     const badge = (title: string) => within(screen.getByText(title).closest('[data-testid="inbox-row"]') as HTMLElement).queryByTestId('inbox-activity-badge');
     // 在跑是扫光文字（ShimmerText 把字复制一份做高光，textContent 是两遍），排队是静态字
     await waitFor(() => expect(badge('Busy')?.querySelector('.shimmer-text')?.firstChild?.textContent).toBe('list.activity_running'));
+    expect(badge('Busy')?.querySelector('.shimmer-text')?.className).toContain('warning-accent');
     expect(badge('Waiting')?.textContent).toBe('list.activity_queued');
     expect(badge('Waiting')?.querySelector('.shimmer-text')).toBeNull();
     expect(badge('Quiet')).toBeNull();

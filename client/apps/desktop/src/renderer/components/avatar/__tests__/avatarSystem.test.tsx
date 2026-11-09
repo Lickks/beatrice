@@ -96,11 +96,6 @@ describe('头像不画框', () => {
     expect(inner(letter.container).className).toContain('surface-chip');
   });
 
-  it('工作中绿点不带描边（透明缝靠头像上的 radial-gradient 遮罩挖，jsdom 解析不了，不在这里断言）', () => {
-    const { container } = render(<Avatar kind="employee" name="x" working />);
-    expect(container.querySelector<HTMLElement>('[data-working]')!.className).not.toMatch(/(^|\s)(border|ring)(-|\s|$)/);
-  });
-
   it('叠放：被压住的头像挖掉后一个外扩 2px 的形状，最上面那个不挖；人数多时末尾跟「+N」', () => {
     const { container } = render(
       <AvatarStack size="md" more={2}>

@@ -46,7 +46,7 @@
     "load_more": "載入更多",
     "loading_more": "載入中…",
     "retry": "重試",
-    "activity_running": "正在工作",
+    "activity_running": "工作中",
     "activity_queued": "排隊中"
   },
   "detail": {

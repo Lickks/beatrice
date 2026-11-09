@@ -176,6 +176,7 @@ describe('ProjectsPage', () => {
     // i1 最近一次运行失败，i2 有 Eve 在跑
     expect((await screen.findByTestId('project-row-failed')).textContent).toBe('page.failed');
     expect((await screen.findByTestId('project-row-working')).getAttribute('title')).toBe('page.workingHint');
+    expect(screen.getByTestId('project-row-working').querySelector('.session-status-breathing')).toBeNull();
     // 徽标跟在状态后面，名称列只放名字
     expect(screen.getByTestId('project-row-failed').closest('td')?.textContent).toContain('status.');
     expect(screen.getByText('Tapeout').closest('td')?.querySelector('[data-testid^="project-row-"]')).toBeNull();

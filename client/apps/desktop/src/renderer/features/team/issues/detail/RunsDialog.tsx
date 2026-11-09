@@ -247,7 +247,7 @@ export function RunsDialog({
                 <ul>
                   {g.rows.map((r) => (
                     <li key={r.run.id} className="group flex items-center gap-2 py-1 text-xs" data-timeline-run={r.run.id}>
-                      <ActorAvatar name={r.run.employee_name} type="employee" id={r.run.employee_id} working={r.run.status === 'running'} hoverCard />
+                      <ActorAvatar name={r.run.employee_name} type="employee" id={r.run.employee_id} hoverCard />
                       <span className="min-w-0 flex-1 truncate">
                         <span className="font-medium">{r.run.employee_name}</span>
                         <span className="text-[var(--text-secondary)]">

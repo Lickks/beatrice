@@ -40,7 +40,7 @@
     "working": "稼働中 {{n}}",
     "queued": "待機中 {{n}}",
     "idle": "アイドル",
-    "runningOf": "実行中 {{n}} / {{max}}"
+    "runningOf": "稼働中 {{n}} / {{max}}"
   },
   "profileCard": {
     "label": "デジタル社員カード",

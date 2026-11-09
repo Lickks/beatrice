@@ -622,8 +622,9 @@ describe('EmployeeDetailPage · runs and actions', () => {
     expect(within(now).getByText('演示 sleep')).toBeTruthy();
     // 编号和标题随运行列表一起来，不逐个取任务
     expect(api.get.mock.calls.some(([p]) => String(p).startsWith('/team/v1/issues/'))).toBe(false);
-    // 标题旁是带底色的「运行中 n / 并发上限」
+    // 标题旁是「工作中 n / 并发上限」，和任务上的「工作中」同一个橙
     expect(screen.getByText('workload.runningOf').getAttribute('data-workload')).toBe('working');
+    expect(screen.getByText('workload.runningOf').className).toContain('warning-accent');
     const recent = screen.getByRole('region', { name: 'runs.recent' });
     // 失败的那条没有任务：标题是触发摘要，提及换成名字，不露出 mention:// 链接
     expect(within(recent).getByText('@Reviewer 看一下 登录页')).toBeTruthy();

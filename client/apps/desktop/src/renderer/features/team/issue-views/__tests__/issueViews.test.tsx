@@ -535,7 +535,7 @@ describe('IssueListView meta columns', () => {
 });
 
 describe('WorkingToggle', () => {
-  it('greys out with a 0 when nobody works, stays clickable; turns the running orange with a breathing dot when someone does', () => {
+  it('greys out with a 0 when nobody works, stays clickable; turns the running orange when someone does, without a breathing dot', () => {
     const onChange = vi.fn();
     const { rerender } = render(<WorkingToggle on={false} onChange={onChange} />);
     const button = screen.getByRole('button');
@@ -546,7 +546,7 @@ describe('WorkingToggle', () => {
     expect(onChange).toHaveBeenCalledWith(true);
     rerender(<WorkingToggle on={false} onChange={onChange} employees={[{ id: 'e1', name: 'Bot' }]} />);
     expect(button.textContent).toBe('filter.workingCount');
-    expect(button.querySelector('.session-status-breathing')).not.toBeNull();
+    expect(button.querySelector('.session-status-breathing')).toBeNull();
     expect(button.innerHTML).toContain('text-[var(--warning-accent)]');
   });
 });
@@ -640,7 +640,7 @@ describe('IssueBoardView cards', () => {
     expect(badge.textContent).toContain('working.badge'); // 扫光文字多一份 aria-hidden 的高光副本
     expect(badge.querySelector('[data-avatar="employee"] img')).not.toBeNull(); // 数字员工显示自己的头像（没设时按名字取头像库里的一张），不是首字母
     expect(badge.className).toContain('warning-accent');
-    expect(badge.querySelector('.session-status-breathing')).not.toBeNull();
+    expect(badge.querySelector('.session-status-breathing')).toBeNull(); // 胶囊里只有头像和扫光字，不再有呼吸点
     expect(card.textContent).toContain('Alice');
     expect(card.textContent).not.toContain('Apollo');
     rerender(

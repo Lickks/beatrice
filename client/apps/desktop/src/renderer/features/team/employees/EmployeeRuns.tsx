@@ -85,12 +85,15 @@ function useRunFormat(live: boolean) {
   };
 }
 
+const ACTIVE = 'text-[var(--warning-accent)] bg-[color-mix(in_srgb,var(--warning-accent)_14%,transparent)]';
+const WAITING = 'text-[var(--text-tertiary)] bg-[var(--surface-hover-soft)]';
+/** 在跑的和任务上的「工作中」同一个橙，还没轮到的灰（和「排队中」一样） */
 const STATUS_TONE: Record<string, string> = {
-  running: 'text-[var(--remote-status-ready)] bg-[color-mix(in_srgb,var(--remote-status-ready)_14%,transparent)]',
-  dispatched: 'text-[var(--remote-status-ready)] bg-[color-mix(in_srgb,var(--remote-status-ready)_14%,transparent)]',
-  waiting_local_directory: 'text-[var(--remote-status-progress)] bg-[color-mix(in_srgb,var(--remote-status-progress)_14%,transparent)]',
-  queued: 'text-[var(--remote-status-progress)] bg-[color-mix(in_srgb,var(--remote-status-progress)_14%,transparent)]',
-  deferred: 'text-[var(--remote-status-progress)] bg-[color-mix(in_srgb,var(--remote-status-progress)_14%,transparent)]',
+  running: ACTIVE,
+  dispatched: ACTIVE,
+  waiting_local_directory: WAITING,
+  queued: WAITING,
+  deferred: WAITING,
   failed: 'text-[var(--error-fg)] bg-[color-mix(in_srgb,var(--error-fg)_12%,transparent)]',
 };
 

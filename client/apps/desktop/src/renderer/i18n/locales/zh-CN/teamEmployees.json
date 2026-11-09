@@ -40,7 +40,7 @@
     "working": "工作中 {{n}}",
     "queued": "排队中 {{n}}",
     "idle": "空闲",
-    "runningOf": "运行中 {{n}} / {{max}}"
+    "runningOf": "工作中 {{n}} / {{max}}"
   },
   "profileCard": {
     "label": "数字员工资料卡",

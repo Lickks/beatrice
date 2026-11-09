@@ -6,7 +6,7 @@
  * 团队页面里画成员 / 数字员工 / 小队一律走这里（{@link ActorFace} 只画不带链接），不直接用 `<Avatar>`，
  * 契约测试 `actorAvatarContract.test.ts` 会拦。
  *
- * `working` 时右下角加绿点（正在这个任务上运行）；{@link ActorAvatar} 照 Multica 点头像进详情（在按钮、菜单项里时让给
+ * {@link ActorAvatar} 照 Multica 点头像进详情（在按钮、菜单项里时让给
  * 外层控件），`hoverCard` 再加悬停资料卡。
  */
 import { useIssueCatalog } from '../issues/catalog';
@@ -22,7 +22,6 @@ export interface ActorFaceProps {
   name?: string | null;
   /** 字典里查不到时兜底的头像 */
   avatar?: string | null;
-  working?: boolean;
   size?: AvatarSize;
   className?: string;
 }
@@ -44,9 +43,9 @@ export function useActorFace(type: string | null | undefined, id: string | null 
 }
 
 /** 只画头像，不带链接、不带资料卡（菜单选项、输入框里的员工 pill、外层自己包了链接的地方） */
-export function ActorFace({ type, id, name, avatar, working, size = 'xs', className }: ActorFaceProps) {
+export function ActorFace({ type, id, name, avatar, size = 'xs', className }: ActorFaceProps) {
   const face = useActorFace(type, id, name, avatar);
-  return <Avatar kind={face.kind} name={face.name} avatar={face.avatar} size={size} working={working} className={className} />;
+  return <Avatar kind={face.kind} name={face.name} avatar={face.avatar} size={size} className={className} />;
 }
 
 export function ActorAvatar({ hoverCard, ...props }: ActorFaceProps & {

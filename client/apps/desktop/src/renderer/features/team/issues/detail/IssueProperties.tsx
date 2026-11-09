@@ -85,15 +85,13 @@ function Row({ label, children, top }: { label: string; children: ReactNode; top
   );
 }
 
-/** 负责人：头像（数字员工在这个任务上运行时带绿点）+ 名字 */
+/** 负责人：头像 + 名字 */
 function AssigneeField({
   issue,
-  working,
   onChange,
   className,
 }: {
   issue: TeamIssue;
-  working?: Set<string>;
   onChange: (patch: Record<string, unknown>) => void;
   className?: string;
 }) {
@@ -114,7 +112,6 @@ function AssigneeField({
                 name={catalog.actorName(type, id)}
                 type={type}
                 id={id}
-                working={Boolean(id && working?.has(id))}
                 hoverCard
               />
             ) : undefined
@@ -225,7 +222,6 @@ export function PropertyStrip({
   full?: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
-  const working = new Set(runs.filter((r) => r.status === 'running').map((r) => r.employee_id));
   return (
     <div
       className="mt-2 flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1"
@@ -240,7 +236,7 @@ export function PropertyStrip({
         isDuplicate={Boolean(issue.duplicate_of)}
       />
       <PriorityPicker value={issue.priority} onChange={(priority) => onChange({ priority })} />
-      <AssigneeField issue={issue} working={working} onChange={onChange} className="max-w-[12em]" />
+      <AssigneeField issue={issue} onChange={onChange} className="max-w-[12em]" />
       {full && (
         <>
           <ProjectPicker
@@ -276,15 +272,12 @@ export function PropertyStrip({
 export function IssueProperties({
   issue,
   runFailed,
-  working,
   onChange,
   onEditUnblock,
 }: {
   issue: TeamIssue;
   /** 受阻时点「在等」一行：改等谁 / 做什么 */
   onEditUnblock?: () => void;
-  /** 正在这个任务上运行的数字员工 id（负责人头像加绿点） */
-  working?: Set<string>;
   /** 最近一次运行失败（状态旁加红色「运行失败」小标） */
   runFailed?: boolean;
   /** 改某几个字段（由页面负责确认窗、乐观更新和冲突处理）；改状态经过了工作流交接确认时带 handoff */
@@ -364,7 +357,7 @@ export function IssueProperties({
             </Row>
           )}
           <Row label={t('field.assignee')}>
-            <AssigneeField issue={issue} working={working} onChange={onChange} />
+            <AssigneeField issue={issue} onChange={onChange} />
           </Row>
           <Row label={t('field.project')}>
             <ProjectPicker

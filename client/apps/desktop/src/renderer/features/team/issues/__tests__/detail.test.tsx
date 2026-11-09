@@ -773,7 +773,6 @@ describe('label activity, run chip and system comments', () => {
     );
     const strip = document.querySelector('[data-property-strip]') as HTMLElement;
     expect(strip.textContent).toContain('Eve');
-    expect(strip.querySelector('[data-avatar="employee"] [data-working]')).toBeTruthy();
     expect(strip.querySelector('[data-latest-run="running"]')).toBeTruthy();
   });
 

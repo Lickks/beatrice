@@ -2,9 +2,9 @@
  * 任务详情头部的订阅控件（照 Multica issue-detail 订阅区）：订阅 / 取消订阅（有子任务时可选「连同子任务」），
  * 订阅者头像组，点开可勾选成员与数字员工的订阅。订阅者列表没取到之前不显示按钮，免得点出反效果。
  *
- * 头像和任务详情其他地方同一个 ActorAvatar（数字员工用员工头像，`working` 里的加绿点）。
+ * 头像和任务详情其他地方同一个 ActorAvatar（数字员工用员工头像）。
  *
- *   <SubscribeButton issueId={issue.id} working={runningEmployeeIds} />
+ *   <SubscribeButton issueId={issue.id} />
  */
 import { Bell, BellOff, Check, Users } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
@@ -59,11 +59,9 @@ function ActionLabel({ text, subscribed, compact }: { text: string; subscribed: 
 
 export function SubscribeButton({
   issueId,
-  working,
   compact = false,
 }: {
   issueId: string;
-  working?: Set<string>;
   /** 头部放不下时只留铃铛图标 */
   compact?: boolean;
 }) {
@@ -146,7 +144,7 @@ export function SubscribeButton({
         >
           {on && <Check size={11} strokeWidth={3} />}
         </span>
-        <ActorAvatar type={type} id={id} name={name} working={working?.has(id)} size="sm" />
+        <ActorAvatar type={type} id={id} name={name} size="sm" />
         <span className="min-w-0 flex-1 truncate">{name}</span>
       </button>
     );
@@ -207,7 +205,6 @@ export function SubscribeButton({
                     type={s.user_type}
                     id={s.user_id}
                     name={s.name}
-                    working={working?.has(s.user_id)}
                     size="md"
                   />
                 ))}

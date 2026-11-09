@@ -390,7 +390,7 @@ export function WorkingToggle({
         aria-label={`${text}，${t('filter.workingHint')}`}
         onClick={() => onChange(!on)}
       >
-        {/* 有人在跑：Solo「运行中」的橙色和呼吸点；没人时置灰，仍可点来筛 */}
+        {/* 有人在跑：Solo「运行中」的橙色；没人时置灰，仍可点来筛 */}
         <span
           className={cn(
             chipClass(on),
@@ -402,7 +402,6 @@ export function WorkingToggle({
         >
           {busy ? (
             <>
-              <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />
               <span className="flex" aria-hidden>
                 <AvatarStack size="xs">
                   {employees.slice(0, 3).map((e) => (
@@ -491,7 +490,6 @@ export function RunsChip({
       >
         {employees.length > 0 && (
           <span className="inline-flex items-center gap-1 text-[var(--warning-accent)]">
-            <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />
             {!compact && (
               <span className="flex items-center" aria-hidden data-testid="runs-avatars">
                 <AvatarStack size="xs" more={employees.length - 3}>
