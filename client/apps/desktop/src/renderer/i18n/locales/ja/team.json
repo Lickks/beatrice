@@ -75,7 +75,8 @@
     },
     "run": {
       "title": "実行"
-    }
+    },
+    "channels": "メッセージチャネル"
   },
   "search": {
     "trigger": "検索",

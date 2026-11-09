@@ -40,6 +40,7 @@ import en_teamWakeups from './locales/en/teamWakeups.json';
 import en_teamInbox from './locales/en/teamInbox.json';
 import en_teamUsage from './locales/en/teamUsage.json';
 import en_teamVcs from './locales/en/teamVcs.json';
+import en_teamChannels from './locales/en/teamChannels.json';
 import en_teamTemplates from './locales/en/teamTemplates.json';
 import en_teamGoals from './locales/en/teamGoals.json';
 import zhCN_team from './locales/zh-CN/team.json';
@@ -59,6 +60,7 @@ import zhCN_teamWakeups from './locales/zh-CN/teamWakeups.json';
 import zhCN_teamInbox from './locales/zh-CN/teamInbox.json';
 import zhCN_teamUsage from './locales/zh-CN/teamUsage.json';
 import zhCN_teamVcs from './locales/zh-CN/teamVcs.json';
+import zhCN_teamChannels from './locales/zh-CN/teamChannels.json';
 import zhCN_teamTemplates from './locales/zh-CN/teamTemplates.json';
 import zhCN_teamGoals from './locales/zh-CN/teamGoals.json';
 import zhTW_team from './locales/zh-TW/team.json';
@@ -78,6 +80,7 @@ import zhTW_teamWakeups from './locales/zh-TW/teamWakeups.json';
 import zhTW_teamInbox from './locales/zh-TW/teamInbox.json';
 import zhTW_teamUsage from './locales/zh-TW/teamUsage.json';
 import zhTW_teamVcs from './locales/zh-TW/teamVcs.json';
+import zhTW_teamChannels from './locales/zh-TW/teamChannels.json';
 import zhTW_teamTemplates from './locales/zh-TW/teamTemplates.json';
 import zhTW_teamGoals from './locales/zh-TW/teamGoals.json';
 import ja_team from './locales/ja/team.json';
@@ -97,6 +100,7 @@ import ja_teamWakeups from './locales/ja/teamWakeups.json';
 import ja_teamInbox from './locales/ja/teamInbox.json';
 import ja_teamUsage from './locales/ja/teamUsage.json';
 import ja_teamVcs from './locales/ja/teamVcs.json';
+import ja_teamChannels from './locales/ja/teamChannels.json';
 import ja_teamTemplates from './locales/ja/teamTemplates.json';
 import ja_teamGoals from './locales/ja/teamGoals.json';
 import ko_team from './locales/ko/team.json';
@@ -116,6 +120,7 @@ import ko_teamWakeups from './locales/ko/teamWakeups.json';
 import ko_teamInbox from './locales/ko/teamInbox.json';
 import ko_teamUsage from './locales/ko/teamUsage.json';
 import ko_teamVcs from './locales/ko/teamVcs.json';
+import ko_teamChannels from './locales/ko/teamChannels.json';
 import ko_teamTemplates from './locales/ko/teamTemplates.json';
 import ko_teamGoals from './locales/ko/teamGoals.json';
 import { DEFAULT_LOCALE } from '../../shared/locale';
@@ -129,14 +134,14 @@ export {
 export type { LocalePreference, SupportedLocale } from '../../shared/locale';
 
 /** Team 模式每个领域一个 namespace（各建设项各写各的文件，互不冲突）。 */
-export const TEAM_NAMESPACES = ['team', 'teamSpaces', 'teamEmployees', 'teamProjects', 'teamIssues', 'teamIssueViews', 'teamRuns', 'teamSkills', 'teamSquads', 'teamWorkflows', 'teamQuickActions', 'teamChat', 'teamAutopilots', 'teamWakeups', 'teamInbox', 'teamUsage', 'teamVcs', 'teamTemplates', 'teamGoals'] as const;
+export const TEAM_NAMESPACES = ['team', 'teamSpaces', 'teamEmployees', 'teamProjects', 'teamIssues', 'teamIssueViews', 'teamRuns', 'teamSkills', 'teamSquads', 'teamWorkflows', 'teamQuickActions', 'teamChat', 'teamAutopilots', 'teamWakeups', 'teamInbox', 'teamUsage', 'teamVcs', 'teamTemplates', 'teamGoals', 'teamChannels'] as const;
 
 const resources = {
-  en: { common: enCommon, aiRename: enAiRename, team: en_team, teamSpaces: en_teamSpaces, teamEmployees: en_teamEmployees, teamProjects: en_teamProjects, teamIssues: en_teamIssues, teamIssueViews: en_teamIssueViews, teamRuns: en_teamRuns, teamSkills: en_teamSkills, teamSquads: en_teamSquads, teamWorkflows: en_teamWorkflows, teamQuickActions: en_teamQuickActions, teamChat: en_teamChat, teamAutopilots: en_teamAutopilots, teamWakeups: en_teamWakeups, teamInbox: en_teamInbox, teamUsage: en_teamUsage, teamVcs: en_teamVcs, teamTemplates: en_teamTemplates, teamGoals: en_teamGoals },
-  'zh-CN': { common: zhCNCommon, aiRename: zhCNAiRename, team: zhCN_team, teamSpaces: zhCN_teamSpaces, teamEmployees: zhCN_teamEmployees, teamProjects: zhCN_teamProjects, teamIssues: zhCN_teamIssues, teamIssueViews: zhCN_teamIssueViews, teamRuns: zhCN_teamRuns, teamSkills: zhCN_teamSkills, teamSquads: zhCN_teamSquads, teamWorkflows: zhCN_teamWorkflows, teamQuickActions: zhCN_teamQuickActions, teamChat: zhCN_teamChat, teamAutopilots: zhCN_teamAutopilots, teamWakeups: zhCN_teamWakeups, teamInbox: zhCN_teamInbox, teamUsage: zhCN_teamUsage, teamVcs: zhCN_teamVcs, teamTemplates: zhCN_teamTemplates, teamGoals: zhCN_teamGoals },
-  'zh-TW': { common: zhTWCommon, aiRename: zhTWAIName, team: zhTW_team, teamSpaces: zhTW_teamSpaces, teamEmployees: zhTW_teamEmployees, teamProjects: zhTW_teamProjects, teamIssues: zhTW_teamIssues, teamIssueViews: zhTW_teamIssueViews, teamRuns: zhTW_teamRuns, teamSkills: zhTW_teamSkills, teamSquads: zhTW_teamSquads, teamWorkflows: zhTW_teamWorkflows, teamQuickActions: zhTW_teamQuickActions, teamChat: zhTW_teamChat, teamAutopilots: zhTW_teamAutopilots, teamWakeups: zhTW_teamWakeups, teamInbox: zhTW_teamInbox, teamUsage: zhTW_teamUsage, teamVcs: zhTW_teamVcs, teamTemplates: zhTW_teamTemplates, teamGoals: zhTW_teamGoals },
-  ja: { common: jaCommon, aiRename: jaAiRename, team: ja_team, teamSpaces: ja_teamSpaces, teamEmployees: ja_teamEmployees, teamProjects: ja_teamProjects, teamIssues: ja_teamIssues, teamIssueViews: ja_teamIssueViews, teamRuns: ja_teamRuns, teamSkills: ja_teamSkills, teamSquads: ja_teamSquads, teamWorkflows: ja_teamWorkflows, teamQuickActions: ja_teamQuickActions, teamChat: ja_teamChat, teamAutopilots: ja_teamAutopilots, teamWakeups: ja_teamWakeups, teamInbox: ja_teamInbox, teamUsage: ja_teamUsage, teamVcs: ja_teamVcs, teamTemplates: ja_teamTemplates, teamGoals: ja_teamGoals },
-  ko: { common: koCommon, aiRename: koAiRename, team: ko_team, teamSpaces: ko_teamSpaces, teamEmployees: ko_teamEmployees, teamProjects: ko_teamProjects, teamIssues: ko_teamIssues, teamIssueViews: ko_teamIssueViews, teamRuns: ko_teamRuns, teamSkills: ko_teamSkills, teamSquads: ko_teamSquads, teamWorkflows: ko_teamWorkflows, teamQuickActions: ko_teamQuickActions, teamChat: ko_teamChat, teamAutopilots: ko_teamAutopilots, teamWakeups: ko_teamWakeups, teamInbox: ko_teamInbox, teamUsage: ko_teamUsage, teamVcs: ko_teamVcs, teamTemplates: ko_teamTemplates, teamGoals: ko_teamGoals },
+  en: { common: enCommon, aiRename: enAiRename, team: en_team, teamSpaces: en_teamSpaces, teamEmployees: en_teamEmployees, teamProjects: en_teamProjects, teamIssues: en_teamIssues, teamIssueViews: en_teamIssueViews, teamRuns: en_teamRuns, teamSkills: en_teamSkills, teamSquads: en_teamSquads, teamWorkflows: en_teamWorkflows, teamQuickActions: en_teamQuickActions, teamChat: en_teamChat, teamAutopilots: en_teamAutopilots, teamWakeups: en_teamWakeups, teamInbox: en_teamInbox, teamUsage: en_teamUsage, teamVcs: en_teamVcs, teamChannels: en_teamChannels, teamTemplates: en_teamTemplates, teamGoals: en_teamGoals },
+  'zh-CN': { common: zhCNCommon, aiRename: zhCNAiRename, team: zhCN_team, teamSpaces: zhCN_teamSpaces, teamEmployees: zhCN_teamEmployees, teamProjects: zhCN_teamProjects, teamIssues: zhCN_teamIssues, teamIssueViews: zhCN_teamIssueViews, teamRuns: zhCN_teamRuns, teamSkills: zhCN_teamSkills, teamSquads: zhCN_teamSquads, teamWorkflows: zhCN_teamWorkflows, teamQuickActions: zhCN_teamQuickActions, teamChat: zhCN_teamChat, teamAutopilots: zhCN_teamAutopilots, teamWakeups: zhCN_teamWakeups, teamInbox: zhCN_teamInbox, teamUsage: zhCN_teamUsage, teamVcs: zhCN_teamVcs, teamChannels: zhCN_teamChannels, teamTemplates: zhCN_teamTemplates, teamGoals: zhCN_teamGoals },
+  'zh-TW': { common: zhTWCommon, aiRename: zhTWAIName, team: zhTW_team, teamSpaces: zhTW_teamSpaces, teamEmployees: zhTW_teamEmployees, teamProjects: zhTW_teamProjects, teamIssues: zhTW_teamIssues, teamIssueViews: zhTW_teamIssueViews, teamRuns: zhTW_teamRuns, teamSkills: zhTW_teamSkills, teamSquads: zhTW_teamSquads, teamWorkflows: zhTW_teamWorkflows, teamQuickActions: zhTW_teamQuickActions, teamChat: zhTW_teamChat, teamAutopilots: zhTW_teamAutopilots, teamWakeups: zhTW_teamWakeups, teamInbox: zhTW_teamInbox, teamUsage: zhTW_teamUsage, teamVcs: zhTW_teamVcs, teamChannels: zhTW_teamChannels, teamTemplates: zhTW_teamTemplates, teamGoals: zhTW_teamGoals },
+  ja: { common: jaCommon, aiRename: jaAiRename, team: ja_team, teamSpaces: ja_teamSpaces, teamEmployees: ja_teamEmployees, teamProjects: ja_teamProjects, teamIssues: ja_teamIssues, teamIssueViews: ja_teamIssueViews, teamRuns: ja_teamRuns, teamSkills: ja_teamSkills, teamSquads: ja_teamSquads, teamWorkflows: ja_teamWorkflows, teamQuickActions: ja_teamQuickActions, teamChat: ja_teamChat, teamAutopilots: ja_teamAutopilots, teamWakeups: ja_teamWakeups, teamInbox: ja_teamInbox, teamUsage: ja_teamUsage, teamVcs: ja_teamVcs, teamChannels: ja_teamChannels, teamTemplates: ja_teamTemplates, teamGoals: ja_teamGoals },
+  ko: { common: koCommon, aiRename: koAiRename, team: ko_team, teamSpaces: ko_teamSpaces, teamEmployees: ko_teamEmployees, teamProjects: ko_teamProjects, teamIssues: ko_teamIssues, teamIssueViews: ko_teamIssueViews, teamRuns: ko_teamRuns, teamSkills: ko_teamSkills, teamSquads: ko_teamSquads, teamWorkflows: ko_teamWorkflows, teamQuickActions: ko_teamQuickActions, teamChat: ko_teamChat, teamAutopilots: ko_teamAutopilots, teamWakeups: ko_teamWakeups, teamInbox: ko_teamInbox, teamUsage: ko_teamUsage, teamVcs: ko_teamVcs, teamChannels: ko_teamChannels, teamTemplates: ko_teamTemplates, teamGoals: ko_teamGoals },
 } as const;
 
 // 同步 init —— 没有 backend / detector / suspense，i18n.init 立即返回。

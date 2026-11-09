@@ -1,0 +1,42 @@
+{
+  "platform": {
+    "dingtalk": "DingTalk",
+    "weaver": "Weaver E10"
+  },
+  "state": {
+    "connected": "Connected",
+    "connecting": "Connecting",
+    "error": "Error",
+    "disconnected": "Disconnected",
+    "unsupported": "Not available yet"
+  },
+  "field": {
+    "app_key": "AppKey (Client ID)",
+    "app_secret": "AppSecret (Client Secret)",
+    "robot_token": "Robot token",
+    "callback_secret": "Callback secret"
+  },
+  "connectHint": {
+    "dingtalk": "Create an internal app with a Stream-mode robot on the DingTalk Open Platform, then paste its credentials.",
+    "weaver": "Create an organization robot under Robot settings in E10 admin, then paste its token and custom callback secret."
+  },
+  "connectTitle": "Connect {{platform}}",
+  "connect": "Connect",
+  "cancel": "Cancel",
+  "disconnect": "Disconnect",
+  "disconnectTitle": "Disconnect the {{platform}} robot?",
+  "disconnectDesc": "The robot stops receiving messages. Existing chats and issues are kept.",
+  "disconnectFailed": "Couldn't disconnect",
+  "connectFailed": "Couldn't connect",
+  "fieldRequired": "Fill in this field",
+  "appInUse": "Another digital employee already uses this credential",
+  "alreadyConnected": "This digital employee is already connected to this platform. Disconnect it first.",
+  "minLength": "At least {{count}} characters",
+  "notConnected": "Not connected",
+  "adapterPending": "Messaging for this platform is still being built. You can save the connection now.",
+  "connectedAt": "Connected {{date}}",
+  "employeeIntro": "Bring this digital employee into your chat tools: members can message it directly, @ it in groups, or create issues with /issue. One robot per platform.",
+  "settingsIntro": "Digital employees in this team space that are connected to chat tools. To connect a new robot, open the employee's Capabilities → Integrations.",
+  "connectedEmployees": "Connected digital employees",
+  "noneConnected": "No digital employee is connected to {{platform}} yet"
+}

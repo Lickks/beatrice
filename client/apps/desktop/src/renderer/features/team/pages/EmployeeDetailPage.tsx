@@ -34,6 +34,8 @@ import { useEmployeeStats, windowSummary } from '../employees/activity';
 import { AccessBadge, EmployeeMenu, WorkloadBadge, useEmployeeActions } from '../employees/EmployeeBits';
 import { RevisionsTab } from '../employees/EmployeeRevisions';
 import { RunsOverview, RunsTab } from '../employees/EmployeeRuns';
+import { useChannelsConfig } from '../channels/ChannelParts';
+import { EmployeeChannelsTab } from '../channels/EmployeeChannelsTab';
 import { EnvTab, InstructionsTab, SettingsTab, SshTab, StartersCard, TAB_BODY, type DetailTab } from '../employees/EmployeeTabs';
 import { ENGINE_LABEL, employeeApi, workloadOf, type EmployeeRun, type SpaceMember, type TeamEmployee } from '../employees/types';
 import { useSpaceMembers } from '../employees/useEmployees';
@@ -101,15 +103,16 @@ const NO_RUNS: EmployeeRun[] = [];
 
 type Section = 'overview' | 'work' | 'capabilities' | 'workspace' | 'settings';
 
-/** 顶部页签下的各页；只有一页的页签没有左侧小导航。工位、环境变量、SSH 主机只给能管它的人 */
-function sectionViews(section: Section, manage: boolean): DetailTab[] {
-  if (section === 'capabilities') return ['instructions', 'skills', 'mcp', 'tools'];
+/** 顶部页签下的各页；只有一页的页签没有左侧小导航。工位、环境变量、SSH 主机只给能管它的人；
+ * 「集成」（聊天工具渠道）只在控制面开放了渠道时出现 */
+function sectionViews(section: Section, manage: boolean, channels: boolean): DetailTab[] {
+  if (section === 'capabilities') return ['instructions', 'skills', 'mcp', 'tools', ...(channels ? (['integrations'] as DetailTab[]) : [])];
   if (section === 'settings') return manage ? ['general', 'access', 'env', 'ssh', 'history'] : ['general', 'access', 'history'];
   return [section];
 }
 
 const sectionOf = (view: DetailTab): Section =>
-  view === 'instructions' || view === 'skills' || view === 'mcp' || view === 'tools' ? 'capabilities'
+  view === 'instructions' || view === 'skills' || view === 'mcp' || view === 'tools' || view === 'integrations' ? 'capabilities'
     : view === 'general' || view === 'access' || view === 'env' || view === 'ssh' || view === 'history' ? 'settings'
       : view;
 
@@ -157,6 +160,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   }, [employeeId, spaceId]);
   useEffect(() => setTab(landingTab), [employeeId, landingTab]);
   const actions = useEmployeeActions(spaceId, load);
+  const channels = useChannelsConfig().enabled;
   const back = () => navigate(teamPath(spaceId, 'employees'));
   const crumb = (leaf?: ReactNode) => <TeamBreadcrumb segments={[{ label: t('title'), to: teamPath(spaceId, 'employees') }]} leaf={leaf} />;
   const switchTab = (next: DetailTab) => {
@@ -205,10 +209,10 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   const invocable = Boolean(employee.can_invoke) && !archived;
   const sections: Section[] = ['overview', 'work', 'capabilities', ...(manage ? (['workspace'] as Section[]) : []), 'settings'];
   // 地址里的 ?tab= 不在可见页里（非管理员的 workspace）时显示概览
-  const visible = sections.flatMap((s) => sectionViews(s, manage));
+  const visible = sections.flatMap((s) => sectionViews(s, manage, channels));
   const current: DetailTab = visible.includes(tab) ? tab : 'overview';
   const section = sectionOf(current);
-  const subViews = sectionViews(section, manage);
+  const subViews = sectionViews(section, manage, channels);
 
   return (
     <TeamPage
@@ -294,7 +298,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
             type="button"
             role="tab"
             aria-selected={section === id}
-            onClick={() => switchTab(sectionViews(id, manage)[0])}
+            onClick={() => switchTab(sectionViews(id, manage, channels)[0])}
             className={cn(
               '-mb-px shrink-0 border-b-2 px-2.5 py-2 text-sm text-[var(--text-secondary)]',
               section === id ? 'border-[var(--text-primary)] font-medium text-[var(--text-primary)]' : 'border-transparent hover:text-[var(--text-primary)]',
@@ -348,6 +352,9 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
           {current === 'instructions' && <InstructionsTab employee={employee} onSaved={setEmployee} onDirtyChange={setDirty} />}
           {current === 'skills' && <EmployeeSkillsTab spaceId={spaceId} employeeId={employee.id} employeeName={employee.name} canManage={manage} />}
           {current === 'mcp' && <EmployeeMcpTab employee={employee} onSaved={setEmployee} />}
+          {current === 'integrations' && (
+            <EmployeeChannelsTab spaceId={spaceId} employeeId={employee.id} canManage={manage} archived={archived} />
+          )}
           {current === 'workspace' && manage && (
             <Suspense fallback={null}>
               <EmployeeWorkspaceTab employee={employee} runId={focusRun} />

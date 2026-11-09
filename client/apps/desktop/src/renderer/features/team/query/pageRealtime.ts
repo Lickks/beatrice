@@ -7,7 +7,7 @@ import type { QueryKey } from '@tanstack/react-query';
 
 import type { Rule } from './realtime';
 import { projectKeys } from './queries';
-import { autopilotKeys, employeeKeys, goalKeys, quickActionKeys, savedViewKeys, squadKeys, skillKeys, templateKeys, usageKeys, vcsKeys, wakeupKeys } from './pageQueries';
+import { autopilotKeys, channelKeys, employeeKeys, goalKeys, quickActionKeys, savedViewKeys, squadKeys, skillKeys, templateKeys, usageKeys, vcsKeys, wakeupKeys } from './pageQueries';
 
 const payloadOf = (event: { payload?: unknown }) => (event.payload ?? {}) as Record<string, unknown>;
 
@@ -25,6 +25,8 @@ export const PAGE_RULES: Rule[] = [
   { prefix: 'template:', keys: () => [templateKeys.all()] },
   { prefix: 'quick_action:', keys: (s) => inSpace(s, quickActionKeys.all) },
   { prefix: 'pull_request:', keys: (s) => inSpace(s, vcsKeys.connections) },
+  // 机器人连上 / 断开；员工归档、改名由 employee: / display:changed 覆盖
+  { prefix: 'channel:', keys: (s) => inSpace(s, channelKeys.all) },
   { prefix: 'autopilot:', keys: (s) => inSpace(s, autopilotKeys.all) },
   // 小队成员忙不忙：运行和员工状态变了就重取（run:message 在总入口已忽略）
   { prefix: 'run:', state: true, keys: (s) => inSpace(s, squadKeys.statusAll) },

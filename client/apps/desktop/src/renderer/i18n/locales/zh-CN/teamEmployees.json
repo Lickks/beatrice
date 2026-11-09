@@ -182,7 +182,8 @@
     "ssh": "SSH 主机",
     "history": "改动记录",
     "access": "谁能用",
-    "tools": "工具"
+    "tools": "工具",
+    "integrations": "集成"
   },
   "detail": {
     "notFound": "这名数字员工不存在，或你看不到它。",

@@ -182,7 +182,8 @@
     "ssh": "SSH hosts",
     "history": "Change history",
     "access": "Access",
-    "tools": "Tools"
+    "tools": "Tools",
+    "integrations": "Integrations"
   },
   "detail": {
     "notFound": "This digital employee doesn't exist or you can't see it.",

@@ -1,0 +1,42 @@
+{
+  "platform": {
+    "dingtalk": "釘釘",
+    "weaver": "泛微 E10"
+  },
+  "state": {
+    "connected": "已連線",
+    "connecting": "連線中",
+    "error": "連線出錯",
+    "disconnected": "已中斷",
+    "unsupported": "尚未接通"
+  },
+  "field": {
+    "app_key": "AppKey（Client ID）",
+    "app_secret": "AppSecret（Client Secret）",
+    "robot_token": "機器人 Token",
+    "callback_secret": "回呼密鑰"
+  },
+  "connectHint": {
+    "dingtalk": "在釘釘開放平台建立企業內部應用、開啟 Stream 模式機器人，把憑證填進來。",
+    "weaver": "在 E10 後台「機器人設定」建立組織級機器人，填入它的 Token 和自訂回呼裡的密鑰。"
+  },
+  "connectTitle": "連線{{platform}}",
+  "connect": "連線",
+  "cancel": "取消",
+  "disconnect": "中斷",
+  "disconnectTitle": "中斷{{platform}}機器人？",
+  "disconnectDesc": "中斷後機器人不再接收訊息，既有的對話和任務都會保留。",
+  "disconnectFailed": "中斷失敗",
+  "connectFailed": "連線失敗",
+  "fieldRequired": "請填寫完整",
+  "appInUse": "這個憑證已被另一名數字員工使用",
+  "alreadyConnected": "這名數字員工已連了這個平台，請先中斷再連",
+  "minLength": "至少 {{count}} 個字元",
+  "notConnected": "未連線",
+  "adapterPending": "平台收發仍在接入中，可先儲存連線設定",
+  "connectedAt": "{{date}} 連線",
+  "employeeIntro": "把這名數字員工接進聊天工具：成員可以私訊它、在群組裡 @ 它，或用 /issue 建立任務。每個平台連一個機器人。",
+  "settingsIntro": "這個團隊空間裡連了聊天工具的數字員工。要連線新的機器人，請到數字員工詳情的「能力 → 整合」操作。",
+  "connectedEmployees": "已連線的數字員工",
+  "noneConnected": "還沒有數字員工連線{{platform}}"
+}

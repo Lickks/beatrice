@@ -16,6 +16,7 @@ import {
   ListPlus,
   Lock,
   MessageSquare,
+  MessagesSquare,
   MousePointerClick,
   Server,
   Settings2,
@@ -39,9 +40,11 @@ import { TeamSpaceIdContext } from '../../nav';
 import { teamQueryClient } from '../../query/client';
 import { spaceListOptions } from '../../query/queries';
 import { TeamQueryProvider } from '../../query/TeamQueryProvider';
+import { useChannelsConfig } from '../../channels/ChannelParts';
 import { useSpace } from '../../spaces/useSpace';
 import { canManageSpace } from '../../templates/model';
 import type { TeamSpace } from '../../useTeamSpaces';
+import { ChannelsSettings } from './ChannelsSettings';
 import { CodeSettings } from './CodeSettings';
 import { CommentsSettings } from './CommentsSettings';
 import { GeneralSettings } from './GeneralSettings';
@@ -97,6 +100,7 @@ export const TEAM_SETTINGS_GROUPS: { id: string; tabs: TeamSettingsTab[] }[] = [
     tabs: [
       { id: 'code', icon: FolderGit2, Component: CodeSettings },
       { id: 'mcp', icon: Server, Component: McpSettings },
+      { id: 'channels', icon: MessagesSquare, Component: ChannelsSettings },
     ],
   },
 ];
@@ -111,6 +115,13 @@ export function resolveTeamSettingsTab(raw: string | null): string {
 
 /** 只有所有者 / 管理员能改的分区：普通成员左栏打锁、页内顶部给「只读」提示卡 */
 const ADMIN_ONLY_TABS = new Set(['general', 'members', 'templates', 'properties', 'code', 'mcp']);
+
+/** 控制面没开放聊天工具渠道（ADR-0043）时不出现的分区 */
+const CHANNEL_TABS = new Set(['channels']);
+function useVisibleTab() {
+  const { enabled } = useChannelsConfig();
+  return (id: string) => enabled || !CHANNEL_TABS.has(id);
+}
 
 /** 每个分区的设置存在哪：这台电脑 / 当前团队空间（页头徽标） */
 const TAB_SCOPE: Record<string, SettingsScope> = { preferences: 'device', comments: 'device' };
@@ -141,7 +152,10 @@ export function TeamSettingsScope({ spaceId, children }: { spaceId: string; chil
 /** 团队空间各分区和设置行的搜索条目（应用设置的搜索框一起搜） */
 export function useTeamSettingsSearchDocs(): SettingsSearchDoc[] {
   const { t } = useTranslation(['team', 'teamSpaces']);
-  return useMemo(() => buildSettingsDocs((k) => t(k), TEAM_SETTINGS_TAB_IDS), [t]);
+  const visible = useVisibleTab();
+  const ids = TEAM_SETTINGS_TAB_IDS.filter(visible);
+  const key = ids.join(',');
+  return useMemo(() => buildSettingsDocs((k) => t(k), ids), [t, key]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 export function TeamSettingsNav({
@@ -158,6 +172,7 @@ export function TeamSettingsNav({
   const { space } = useSpace(spaceId);
   // 角色没取到之前不打锁，免得管理员也闪一下
   const readOnly = !!space && !canManageSpace(space.role);
+  const visible = useVisibleTab();
   const navRef = useRef<HTMLDivElement>(null);
   // 从链接直接打开团队空间的分区时，这一块在导航下面，滚进视野
   useEffect(() => {
@@ -179,7 +194,7 @@ export function TeamSettingsNav({
           {group.id !== 'workspace' && (
             <div className="px-3 pb-1 pt-2.5 text-12 font-medium text-[var(--text-tertiary)]">{t(`settings.groups.${group.id}`)}</div>
           )}
-          {group.tabs.map((tab) => {
+          {group.tabs.filter((tab) => visible(tab.id)).map((tab) => {
             const selected = tab.id === active;
             const locked = readOnly && ADMIN_ONLY_TABS.has(tab.id);
             return (

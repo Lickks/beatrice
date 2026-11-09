@@ -182,7 +182,8 @@
     "ssh": "SSH ホスト",
     "history": "変更履歴",
     "access": "利用できる人",
-    "tools": "ツール"
+    "tools": "ツール",
+    "integrations": "連携"
   },
   "detail": {
     "notFound": "このデジタル社員は存在しないか、閲覧権限がありません。",

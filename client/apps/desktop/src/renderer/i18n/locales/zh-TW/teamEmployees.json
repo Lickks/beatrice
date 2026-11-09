@@ -182,7 +182,8 @@
     "ssh": "SSH 主機",
     "history": "改動記錄",
     "access": "誰能用",
-    "tools": "工具"
+    "tools": "工具",
+    "integrations": "整合"
   },
   "detail": {
     "notFound": "這名數字員工不存在，或你看不到它。",

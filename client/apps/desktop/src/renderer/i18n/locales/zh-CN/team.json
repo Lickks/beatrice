@@ -75,7 +75,8 @@
     },
     "run": {
       "title": "运行"
-    }
+    },
+    "channels": "消息渠道"
   },
   "search": {
     "trigger": "搜索",

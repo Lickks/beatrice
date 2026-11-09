@@ -46,7 +46,8 @@ import { sameName, useNameTaken } from './useEmployees';
 
 /** 详情页的一页：顶部页签「能力」「设置」下面再按左侧小导航分页 */
 export type DetailTab =
-  | 'overview' | 'work' | 'instructions' | 'skills' | 'mcp' | 'tools' | 'workspace' | 'general' | 'access' | 'env' | 'ssh' | 'history';
+  | 'overview' | 'work' | 'instructions' | 'skills' | 'mcp' | 'tools' | 'integrations' | 'workspace' | 'general' | 'access' | 'env' | 'ssh'
+  | 'history';
 
 /** 页签正文：撑满详情页宽度，各页签同宽同卡片 */
 export const TAB_BODY = 'flex w-full flex-col gap-5';

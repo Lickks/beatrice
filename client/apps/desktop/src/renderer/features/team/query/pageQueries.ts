@@ -27,6 +27,7 @@ import type { EmployeeSkill, LocalSkill, SkillVersion, SkillVersionDetail, TeamS
 import type { QuickAction } from '../quick-actions/model';
 import type { InstallRecord, TeamTemplate } from '../templates/model';
 import type { VcsConnection } from '../vcs/types';
+import type { ChannelInstallation, ChannelsConfig } from '../channels/model';
 import type { TeamProperty } from '../issues/types';
 
 const base = (spaceId: string) => `/team/v1/spaces/${encodeURIComponent(spaceId)}`;
@@ -215,6 +216,32 @@ export const vcsConnectionsOptions = (spaceId: string) =>
     queryKey: vcsKeys.connections(spaceId),
     queryFn: async () => array(await teamApi.get<VcsConnection[]>(`${base(spaceId)}/vcs/connections`)),
     enabled: !!spaceId,
+  });
+export const channelKeys = {
+  /** 账号级：控制面开没开放渠道，不分团队空间 */
+  config: () => ['team', 'channels', 'config'] as const,
+  all: (spaceId: string) => ['workspaces', spaceId, 'channels'] as const,
+  space: (spaceId: string) => ['workspaces', spaceId, 'channels', 'space'] as const,
+  employee: (spaceId: string, employeeId: string) => ['workspaces', spaceId, 'channels', 'employee', employeeId] as const,
+};
+export const channelConfigOptions = () =>
+  queryOptions({
+    queryKey: channelKeys.config(),
+    queryFn: () => teamApi.get<ChannelsConfig>('/team/v1/channels/config'),
+    staleTime: 5 * 60_000,
+  });
+export const spaceChannelsOptions = (spaceId: string, enabled = true) =>
+  queryOptions({
+    queryKey: channelKeys.space(spaceId),
+    queryFn: async () => array(await teamApi.get<ChannelInstallation[]>(`${base(spaceId)}/channels`)),
+    enabled: !!spaceId && enabled,
+  });
+export const employeeChannelsOptions = (spaceId: string, employeeId: string, enabled = true) =>
+  queryOptions({
+    queryKey: channelKeys.employee(spaceId, employeeId),
+    queryFn: async () =>
+      array(await teamApi.get<ChannelInstallation[]>(`/team/v1/employees/${encodeURIComponent(employeeId)}/channels`)),
+    enabled: !!spaceId && !!employeeId && enabled,
   });
 export const quickActionKeys = {
   all: (spaceId: string) => ['workspaces', spaceId, 'quick-actions'] as const,

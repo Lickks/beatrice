@@ -1,0 +1,85 @@
+/**
+ * 设置·消息渠道（照 Multica 设置 → 消息渠道 → 钉钉 / 泛微）：上面选平台，下面列这个团队空间里连了它的数字员工
+ * （只列我看得到的员工）。员工所有者和团队空间 owner / admin 可以直接断开；连接在员工详情「能力 → 集成」里做。
+ * 控制面没开放渠道时整个分区不出现（TeamSettingsSection 按 useChannelsConfig 过滤）。
+ */
+import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+
+import { ActorAvatar, useActorFace } from '../../avatar/ActorAvatar';
+import { ChannelMark, ConnectionChip, connectionSummary, useChannelsConfig, useDisconnectChannel } from '../../channels/ChannelParts';
+import { CHANNEL_TYPES, type ChannelInstallation, type ChannelType } from '../../channels/model';
+import { useTeamSpaceId } from '../../nav';
+import { teamQueryClient } from '../../query/client';
+import { spaceChannelsOptions } from '../../query/pageQueries';
+import { SettingsSection, SettingsTab } from './SettingsLayout';
+
+const NONE: ChannelInstallation[] = [];
+
+export function ChannelsSettings() {
+  const { t } = useTranslation('teamChannels');
+  const spaceId = useTeamSpaceId();
+  const { enabled } = useChannelsConfig();
+  const installs = useQuery(spaceChannelsOptions(spaceId, enabled), teamQueryClient).data ?? NONE;
+  const [type, setType] = useState<ChannelType>('dingtalk');
+  const disconnect = useDisconnectChannel(spaceId);
+  const rows = installs.filter((i) => i.channel_type === type);
+
+  return (
+    <SettingsTab description={t('settingsIntro')}>
+      <div role="tablist" className="flex gap-1">
+        {CHANNEL_TYPES.map((id) => (
+          <button key={id} type="button" role="tab" aria-selected={type === id} onClick={() => setType(id)}
+            className={cn(
+              'flex h-8 items-center gap-2 rounded-md px-3 text-13',
+              type === id
+                ? 'bg-[var(--settings-menu-bg-selected)] font-medium text-[var(--text-primary)]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--settings-menu-bg-hover)] hover:text-[var(--text-primary)]',
+            )}>
+            {t(`platform.${id}`)}
+            <span className="text-12 text-[var(--text-tertiary)]">{installs.filter((i) => i.channel_type === id).length}</span>
+          </button>
+        ))}
+      </div>
+      <SettingsSection title={t('connectedEmployees')}>
+        {rows.length === 0 ? (
+          <div className={cn(SETTINGS_CARD_CLASS, 'px-4 py-6 text-center text-13 text-[var(--text-secondary)]')}>
+            {t('noneConnected', { platform: t(`platform.${type}`) })}
+          </div>
+        ) : (
+          <ul className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
+            {rows.map((inst) => (
+              <InstallationRow key={inst.id} inst={inst} onDisconnect={() => void disconnect(inst)} />
+            ))}
+          </ul>
+        )}
+      </SettingsSection>
+    </SettingsTab>
+  );
+}
+
+function InstallationRow({ inst, onDisconnect }: { inst: ChannelInstallation; onDisconnect: () => void }) {
+  const { t } = useTranslation('teamChannels');
+  const face = useActorFace('employee', inst.employee_id);
+  return (
+    <li className="flex items-center gap-3 px-4 py-3" data-testid="channel-installation">
+      <ChannelMark type={inst.channel_type} />
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 items-center gap-2">
+          <ActorAvatar type="employee" id={inst.employee_id} />
+          <span className="truncate text-13 font-medium">{face.name}</span>
+          <ConnectionChip connection={inst.connection} />
+        </div>
+        <div className="mt-0.5 truncate text-12 text-muted-foreground">{connectionSummary(t, inst)}</div>
+      </div>
+      {inst.can_manage && (
+        <Button size="sm" variant="secondary" compact onClick={onDisconnect}>{t('disconnect')}</Button>
+      )}
+    </li>
+  );
+}

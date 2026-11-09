@@ -75,7 +75,8 @@
     },
     "run": {
       "title": "執行"
-    }
+    },
+    "channels": "訊息管道"
   },
   "search": {
     "trigger": "搜尋",
