@@ -7,6 +7,9 @@
     "empty": "還沒有目標",
     "emptyDescription": "目標是這一段時間要達到的結果，底下掛著為它拆出的任務和進展。"
   },
+  "group": {
+    "waiting": "等你處理"
+  },
   "status": {
     "running": "推進中",
     "achieved": "已達成",
@@ -36,7 +39,7 @@
     "create": "建立",
     "reopen": "重開",
     "reopenNote": "還差什麼（可選）",
-    "achieve": "標記達成",
+    "pause": "暫停",
     "cancelGoal": "取消目標",
     "cancelTitle": "取消「{{name}}」？",
     "cancelHint": "負責人不再推進它，已有任務保持原樣。",
@@ -124,7 +127,8 @@
       "stop_condition": "碰到停止條件，目標已停下",
       "evaluation_capped": "連續 3 次評估都沒通過，目標已暫停",
       "done_when_missing": "還沒有達成條件，目標已暫停",
-      "installed": "從範本裝好，等你看過再開工"
+      "installed": "從範本裝好，等你看過再開工",
+      "manual": "目標已手動暫停，點「繼續」接著推進"
     },
     "budgetDetail": "已用 {{used}} / 上限 {{limit}} tokens。在右欄調高額度上限或清空成不限，目標就自動接著跑。",
     "deadlineDetail": "截止日期 {{date}} 已過。",

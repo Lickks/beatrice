@@ -403,7 +403,7 @@ USER_TOOLS = frozenset({
     "view_list", "view_get", "view_issues",
     "issue_wakeup_create", "issue_wakeup_update", "issue_wakeup_list", "issue_wakeup_get", "issue_wakeup_disable",
     "issue_wakeup_trigger", "issue_wakeup_delete", "issue_wakeup_runs", "issue_wakeup_events",
-    "goal_list", "goal_get", "goal_runs", "goal_create", "goal_achieve", "goal_reopen", "goal_cancel",
+    "goal_list", "goal_get", "goal_runs", "goal_create", "goal_pause", "goal_reopen", "goal_cancel",
     "goal_resume", "goal_comment",
     "issue_rerun_task",
     "space_list", "space_get", "space_member_list", "space_create", "space_update", "space_member_invite",

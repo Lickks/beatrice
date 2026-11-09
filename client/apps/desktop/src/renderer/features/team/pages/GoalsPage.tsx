@@ -1,8 +1,8 @@
 /**
- * 目标列表：页头照项目列表（图标、大标题、个数、右侧「新建目标」），按状态分组（推进中 / 已达成 / 已取消），
- * 每行：状态圈、标题、暂停标（橙，排在组内最前）、负责人、最近一次评估满足的条数、截止日期。点行进详情。
+ * 目标列表：页头照项目列表（图标、大标题、个数、右侧「新建目标」），暂停的单独一组「等你处理」排最前，其余按状态分组
+ * （推进中 / 已达成 / 已取消）。每行：状态圈、标题、暂停标、负责人、最近一次评估满足的条数、截止日期。点行进详情。
  */
-import { Plus, Target } from 'lucide-react';
+import { PauseCircle, Plus, Target } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -52,11 +52,11 @@ function Goals({ spaceId }: { spaceId: string }) {
         {error && <p className="text-sm text-[var(--error-fg)]">{error}</p>}
         {!loaded && <SkeletonRows rows={6} className="p-0" />}
         {empty && <EmptyState icon={Target} title={t('page.empty')} hint={t('page.emptyDescription')} action={newButton('sm')} />}
-        {groups.map(({ status, goals: rows }) => (
-          <section key={status} aria-label={t(`status.${status}`)}>
+        {groups.map(({ group, goals: rows }) => (
+          <section key={group} aria-label={group === 'waiting' ? t('group.waiting') : t(`status.${group}`)}>
             <h2 className="mb-1.5 flex items-center gap-2 px-1 text-sm font-medium">
-              <GoalStatusIcon status={status} />
-              {t(`status.${status}`)}
+              {group === 'waiting' ? <PauseCircle className="h-3.5 w-3.5 text-[var(--warning-fg)]" aria-hidden /> : <GoalStatusIcon status={group} />}
+              {group === 'waiting' ? t('group.waiting') : t(`status.${group}`)}
               <span className="tabular-nums text-[var(--text-tertiary)]">{rows.length}</span>
             </h2>
             <ul className="overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">

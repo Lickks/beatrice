@@ -166,21 +166,29 @@ def test_create_validation() -> None:
         assert e.req("POST", path).status_code in (404, 405), path
 
 
-def test_achieve_reopen_cancel_and_permissions() -> None:
+def test_pause_resume_reopen_cancel_and_permissions() -> None:
     e = Env()
     g = e.goal()
     gid = g["id"]
     assert e.req("POST", f"/goals/{gid}/reopen").status_code == 409  # 只有已达成的能重开
-    assert e.req("POST", f"/goals/{gid}/achieve", user=e.bob).status_code == 403
-    assert e.post(f"/goals/{gid}/achieve", user=e.carol)["status"] == "achieved"
-    e.set_goal(gid, evaluation_streak=2, ladder_level=1)
+    assert e.req("POST", f"/goals/{gid}/achieve").status_code == 404  # 达成只由评估判（ADR-0042）
+    assert e.req("POST", f"/goals/{gid}/pause", user=e.bob).status_code == 403
+    paused = e.post(f"/goals/{gid}/pause", user=e.carol)
+    assert (paused["paused"], paused["pause_reason"]) == (True, "manual")
+    assert e.req("POST", f"/goals/{gid}/pause").json()["code"] == "team_goal_already_paused"
+    assert ("goal_paused", "action_required") in e.inbox(e.alice)  # 提出人收到，暂停的 carol 自己不收
+    assert not any(t == "goal_paused" for t, _ in e.inbox(e.carol))
+    assert e.post(f"/goals/{gid}/resume")["paused"] is False
+    # 评估判达成后人可以重开
+    e.set_goal(gid, status="achieved", achieved_at="2026-11-09T00:00:00Z", evaluation_streak=2, ladder_level=1)
     back = e.post(f"/goals/{gid}/reopen", {"content": "not yet: the demo crashes"})
     assert back["status"] == "running" and back["achieved_at"] is None and back["evaluation_streak"] == 0
     assert "reopened" in e.get(gid).pending_reasons_json and e.get(gid).ladder_level == 0
     assert e.post(f"/goals/{gid}/cancel")["status"] == "cancelled"
     assert e.req("POST", f"/goals/{gid}/cancel").status_code == 409
+    assert e.req("POST", f"/goals/{gid}/pause").json()["code"] == "team_goal_status_invalid"
     events = [u["event"] or u["kind"] for u in e.detail(gid)["updates"]]
-    assert events == ["achieved", "reopened", "comment", "cancelled"]
+    assert events == ["paused", "resumed", "reopened", "comment", "cancelled"]
 
 
 def test_changes_are_noted_on_the_timeline() -> None:

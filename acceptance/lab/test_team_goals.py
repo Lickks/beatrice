@@ -70,9 +70,9 @@ def test_goal_status_flow_and_permissions(cp: Cp, me: Node, tmp_account) -> None
         add_member(me, sid, acct.user_id)
         emp = new_employee(me, sid, made, access="space")
         gid = new_goal(me, sid, emp["id"])["id"]
-        # 非提出人（普通成员）：改、标达成、取消、继续都 403
+        # 非提出人（普通成员）：改、暂停、取消、继续都 403
         assert team("PATCH", f"/goals/{gid}", member, {"title": "acc-hack"}).status == 403
-        for action in ("achieve", "cancel", "resume"):
+        for action in ("pause", "cancel", "resume"):
             r = team("POST", f"/goals/{gid}/{action}", member)
             assert (r.status, r.code) == (403, "team_goal_forbidden"), (action, r.body)
         # 没暂停不能继续；推进中不能重开
@@ -81,16 +81,20 @@ def test_goal_status_flow_and_permissions(cp: Cp, me: Node, tmp_account) -> None
         assert team("POST", f"/goals/{gid}/reopen", me).status == 409
         # 成员可以留言
         must(team("POST", f"/goals/{gid}/comments", member, {"content": "acc-note"}), "留言")
-        # 人可以不等评估直接标达成；达成后能重开，再取消
-        assert must(team("POST", f"/goals/{gid}/achieve", me), "标达成")["status"] == "achieved"
-        assert team("POST", f"/goals/{gid}/achieve", me).status == 409
-        assert team("POST", f"/goals/{gid}/cancel", me).status == 409
-        assert must(team("POST", f"/goals/{gid}/reopen", me), "重开")["status"] == "running"
+        # 达成只由评估判（ADR-0042）：没有手动标达成的接口
+        assert team("POST", f"/goals/{gid}/achieve", me).status == 404
+        # 人可以暂停、继续，再取消
+        paused = must(team("POST", f"/goals/{gid}/pause", me), "暂停")
+        assert (paused["paused"], paused["pause_reason"]) == (True, "manual"), paused
+        r = team("POST", f"/goals/{gid}/pause", me)
+        assert (r.status, r.code) == (409, "team_goal_already_paused"), r.body
+        assert must(team("POST", f"/goals/{gid}/resume", me), "继续")["paused"] is False
         assert must(team("POST", f"/goals/{gid}/cancel", me), "取消")["status"] == "cancelled"
+        assert team("POST", f"/goals/{gid}/pause", me).status == 409
         assert team("POST", f"/goals/{gid}/reopen", me).status == 409
         events = [(u["kind"], u["event"]) for u in must(team("GET", f"/goals/{gid}", me), "读目标")["updates"]
                   if u["event"] != "goal_changed"]
-        assert events == [("comment", ""), ("system", "achieved"), ("system", "reopened"),
+        assert events == [("comment", ""), ("system", "paused"), ("system", "resumed"),
                           ("system", "cancelled")], events
 
 

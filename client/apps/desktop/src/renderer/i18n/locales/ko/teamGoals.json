@@ -7,6 +7,9 @@
     "empty": "아직 목표가 없습니다",
     "emptyDescription": "목표는 달성하려는 결과입니다. 목표에 딸린 작업과 진행 상황이 여기에 표시됩니다."
   },
+  "group": {
+    "waiting": "처리 필요"
+  },
   "status": {
     "running": "진행 중",
     "achieved": "달성됨",
@@ -36,7 +39,7 @@
     "create": "만들기",
     "reopen": "다시 열기",
     "reopenNote": "아직 부족한 점 (선택)",
-    "achieve": "달성으로 표시",
+    "pause": "일시정지",
     "cancelGoal": "목표 취소",
     "cancelTitle": "\"{{name}}\"을(를) 취소할까요?",
     "cancelHint": "담당자가 더 이상 추진하지 않습니다. 기존 작업은 그대로 남습니다.",
@@ -124,7 +127,8 @@
       "stop_condition": "중지 조건에 걸려 목표를 멈췄습니다",
       "evaluation_capped": "평가가 3번 연속 통과하지 못해 목표를 일시 중지했습니다",
       "done_when_missing": "달성 조건이 없어 목표를 일시 중지했습니다",
-      "installed": "템플릿에서 설치했습니다. 확인한 뒤 시작합니다"
+      "installed": "템플릿에서 설치했습니다. 확인한 뒤 시작합니다",
+      "manual": "목표가 수동으로 일시정지되었습니다. 「계속」을 누르면 다시 진행합니다"
     },
     "budgetDetail": "사용 {{used}} / 한도 {{limit}} tokens. 오른쪽에서 토큰 한도를 올리거나 비워서 한도 없음으로 바꾸면 목표가 자동으로 다시 진행됩니다.",
     "deadlineDetail": "마감일 {{date}}이(가) 지났습니다.",

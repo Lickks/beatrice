@@ -106,8 +106,8 @@ def test_employee_only_tools_are_hidden_and_unknown() -> None:
             "repo_list", "repo_add", "repo_remove", "repo_checkout"} <= names
     # 界面上人也能做的：工作流、唤醒、视图、目标的建 / 放行 / 收尾、按次重跑
     assert {"workflow_create", "project_workflow_set", "issue_wakeup_create", "view_list", "goal_create",
-            "goal_achieve", "issue_rerun_task"} <= names
-    for hidden in ("issue_wakeup_checkin", "goal_submit", "goal_escalate", "goal_question_ask", "chat_history",
+            "goal_pause", "issue_rerun_task"} <= names
+    for hidden in ("issue_wakeup_checkin", "goal_achieve", "goal_submit", "goal_escalate", "goal_question_ask", "chat_history",
                    "squad_activity", "space_delete", "space_member_add", "space_member_set_role"):
         assert hidden not in names
         r = e.call(token, hidden)

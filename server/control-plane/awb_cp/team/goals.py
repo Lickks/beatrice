@@ -10,7 +10,8 @@
 - ``POST   /team/v1/spaces/{id}/goals``      新建（running，负责人立即开工）
 - ``GET    /team/v1/goals/{id}``              详情：五段、迭代（含评估结论）、账本、``wait``、用量、任务树、时间线
 - ``PATCH  /team/v1/goals/{id}``              管理者：五段、负责人、截止日期、额度
-- ``POST   /team/v1/goals/{id}/achieve|reopen|cancel|resume``、``DELETE /team/v1/goals/{id}`` 管理者
+- ``POST   /team/v1/goals/{id}/pause|resume|reopen|cancel``、``DELETE /team/v1/goals/{id}`` 管理者；达成只由评估判，
+  人能暂停（原因 ``manual``）、继续、把已达成的重开、取消（ADR-0042）
 - ``POST   /team/v1/goals/{id}/comments``     任何成员：留言；员工提问暂停时这条留言就是回答
 
 管理者 = 提出人 / 团队空间 owner / admin。
@@ -61,7 +62,7 @@ MAX_STALL_THRESHOLD = 50
 #: 连续这么多次评估没通过就暂停找人
 EVALUATION_CAP = 3
 PAUSE_REASONS = ("budget", "deadline", "question", "escalated", "stop_condition", "evaluation_capped",
-                 "done_when_missing", "installed")
+                 "done_when_missing", "installed", "manual")
 VERDICTS = ("met", "not_met", "stop")
 #: 评估运行的两种：目标评估、合并审查
 EVALUATION_ROLES = ("evaluate", "review_merge")
@@ -411,6 +412,8 @@ def pause_text(reason: str, detail: dict[str, Any]) -> str:
         return f"The owner stopped to ask: {detail.get('question') or ''}"
     if reason == "escalated":
         return f"The owner tried every way it could and needs a decision: {detail.get('summary') or ''}"
+    if reason == "manual":
+        return "Paused by a person. Resume it to go on."
     return f"Paused: {reason}."
 
 
@@ -445,7 +448,8 @@ def pause_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, reason: st
                  "escalated": f"Goal \"{goal.title}\" needs your decision",
                  "stop_condition": f"Goal \"{goal.title}\" stopped on a stop condition"}.get(
             reason, f"Goal \"{goal.title}\" was paused")
-        for user_id in dict.fromkeys(r for r in recipients if r):
+        # 人自己暂停的不通知他自己
+        for user_id in dict.fromkeys(r for r in recipients if r and r != actor_id):
             inbox.notify(session, space_id=goal.space_id, recipient_id=user_id, type="goal_paused",
                          severity="action_required", title=title, body=text, actor_type=actor_type,
                          actor_id=actor_id or None, details={"goal_id": goal.id, "reason": reason, "detail": detail})
@@ -464,14 +468,17 @@ def _unpause(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_id:
         event(session, ctx, goal, "resumed")
 
 
-def achieve_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, user_id: str) -> None:
-    transition(session, ctx, goal, "achieved", allowed=("running",), event="achieved",
-               actor_type=ACTOR_MEMBER, actor_id=user_id, achieved_at=iso(), achieved_by=user_id)
+def manual_pause(session: Session, ctx: TeamContext, goal: tm.TeamGoal, user_id: str) -> None:
+    if goal.status != "running":
+        raise TeamConflict(f"goal is {goal.status}", "team_goal_status_invalid", data={"status": goal.status})
+    if goal.paused_at:
+        raise TeamConflict("goal is already paused", "team_goal_already_paused")
+    pause_goal(session, ctx, goal, "manual", {}, actor_type=ACTOR_MEMBER, actor_id=user_id)
 
 
 def reopen_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, user_id: str, note: str) -> None:
     transition(session, ctx, goal, "running", allowed=("achieved",), event="reopened", content=note,
-               actor_type=ACTOR_MEMBER, actor_id=user_id, achieved_at=None, achieved_by=None, evaluation_streak=0,
+               actor_type=ACTOR_MEMBER, actor_id=user_id, achieved_at=None, evaluation_streak=0,
                ladder_level=0, no_progress=0)
     if note:
         add_timeline(session, goal, kind="comment", author_type=ACTOR_MEMBER, author_id=user_id, content=note)
@@ -1067,11 +1074,12 @@ def register_tools(ctx: TeamContext) -> None:
                            proposer_id=ident.employee_id, body=body)
         return goal_detail(session, goal)
 
-    @tool("goal_achieve", "Mark a running goal achieved yourself, without waiting for the evaluation. Proposer or "
-          "team-space owner / admin.", {"goal_id": goal_ref}, ("goal_id",), visible=person_only)
-    def goal_achieve(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    @tool("goal_pause", "Pause a running goal; its owner stops until someone resumes it. Only the evaluation can "
+          "mark a goal achieved. Proposer or team-space owner / admin.", {"goal_id": goal_ref}, ("goal_id",),
+          visible=person_only)
+    def goal_pause(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         goal = manager(session, ident, args["goal_id"])
-        achieve_goal(session, ctx_, goal, ident.employee_id)
+        manual_pause(session, ctx_, goal, ident.employee_id)
         return goal_view(session, goal)
 
     @tool("goal_reopen", "Send an achieved goal back to work, with what is still missing. Proposer or team-space "
@@ -1179,11 +1187,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     # ---- 状态 ----
 
-    @router.post("/v1/goals/{goal_id}/achieve")
-    def achieve_route(goal_id: str, user: dict = Depends(current_user)):
+    @router.post("/v1/goals/{goal_id}/pause")
+    def pause_route(goal_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             goal = managed(session, goal_id, user)
-            achieve_goal(session, ctx, goal, user["id"])
+            manual_pause(session, ctx, goal, user["id"])
             return ok(goal_view(session, goal))
 
     @router.post("/v1/goals/{goal_id}/reopen")

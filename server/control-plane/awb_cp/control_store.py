@@ -59,6 +59,8 @@ _RETIRED_TEAM_COLUMNS = (
     # 目标改由 AI 评估判达成（ADR-0036，_fold_goal_checks）：判据并进达成条件，没有确认判据、待验收这两步
     *(("team_goals", c, None) for c in (
         "verifier_confirmed_at", "verifier_confirmed_by", "verified_at", "checks_requested_at", "checks_purpose")),
+    # 达成只由评估判（ADR-0042）：没有人手动标达成了，「谁标的」不再有
+    ("team_goals", "achieved_by", None),
     ("team_goal_iterations", "regressed_json", None),
     ("team_merge_requests", "decided_by", None),
     # 去掉待定决策（ADR-0041，_fold_goal_decisions）：存量决策转成已知事实

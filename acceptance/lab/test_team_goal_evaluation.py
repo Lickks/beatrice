@@ -261,6 +261,12 @@ def test_evaluation_reads_git_project_and_achieves_goal(cp: Cp, me: Node, engine
         assert_achieved_by_evaluation(me, sid, g)
         assert_evaluation_reported(g["evaluation"])
         assert git_sh(f"git --git-dir={bare} log --format=%s main").splitlines()[0] == "acc", "评估或负责人往 main 推了东西"
+        # 评估判达成后人可以重开，说明进时间线；重开完立刻取消，不让它再跑一轮
+        note = "acc still missing a page"
+        back = must(team("POST", f"/goals/{gid}/reopen", me, {"content": note}), "重开")
+        assert back["status"] == "running", back
+        assert any(u["kind"] == "comment" and u["content"] == note for u in goal(me, gid)["updates"]), "重开的说明没进时间线"
+        must(team("POST", f"/goals/{gid}/cancel", me), "取消")
 
 
 @pytest.mark.case("W-971")

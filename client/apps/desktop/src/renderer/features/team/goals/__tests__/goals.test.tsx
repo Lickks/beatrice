@@ -46,7 +46,7 @@ const goal = (over: Partial<TeamGoal>): TeamGoal => ({
   created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z', ...over,
 });
 
-const NO_ACTIONS = { achieve: false, reopen: false, cancel: false, manage: false, resume: false };
+const NO_ACTIONS = { pause: false, reopen: false, cancel: false, manage: false, resume: false };
 
 const iteration = (over: Partial<GoalIteration>): GoalIteration => ({
   id: 'it1', seq: 1, role: 'work', run_id: null, reasons: [], phase: 'done', submission: '', evaluation_run_id: null,
@@ -83,15 +83,16 @@ describe('goal model', () => {
     expect(changedFields('')).toEqual([]);
   });
 
-  it('groups by status in lifecycle order, paused first, empty groups dropped', () => {
+  it('puts paused goals in their own waiting group first, then status groups; empty groups dropped', () => {
     const groups = groupGoals([
       goal({ id: 'a', status: 'achieved' }),
       goal({ id: 'b', status: 'running', updated_at: '2026-10-03' }),
       goal({ id: 'c', status: 'running', paused: true, updated_at: '2026-10-01' }),
       goal({ id: 'd', status: 'cancelled' }),
     ]);
-    expect(groups.map((g) => [g.status, g.goals.map((x) => x.id)])).toEqual([
-      ['running', ['c', 'b']],
+    expect(groups.map((g) => [g.group, g.goals.map((x) => x.id)])).toEqual([
+      ['waiting', ['c']],
+      ['running', ['b']],
       ['achieved', ['a']],
       ['cancelled', ['d']],
     ]);
@@ -99,12 +100,12 @@ describe('goal model', () => {
 
   it('action buttons follow status and who is looking', () => {
     expect(goalActions(goal({ status: 'running' }), 'u1', 'member')).toEqual({
-      achieve: true, reopen: false, cancel: true, manage: true, resume: false,
+      pause: true, reopen: false, cancel: true, manage: true, resume: false,
     });
     // 普通成员什么都不能动（回复员工的问题走留言）
     expect(goalActions(goal({ status: 'running' }), 'u9', 'member')).toEqual(NO_ACTIONS);
     // 暂停的目标管理者能继续
-    expect(goalActions(goal({ status: 'running', paused: true }), 'u9', 'admin')).toMatchObject({ resume: true });
+    expect(goalActions(goal({ status: 'running', paused: true }), 'u9', 'admin')).toMatchObject({ resume: true, pause: false });
     // 达成之后只能重开
     expect(goalActions(goal({ status: 'achieved' }), 'u1', 'owner')).toEqual({ ...NO_ACTIONS, reopen: true });
     expect(goalActions(goal({ status: 'cancelled' }), 'u1', 'owner')).toEqual(NO_ACTIONS);
@@ -175,7 +176,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('GoalsPage', () => {
-  it('lists goals grouped by status with owner, latest evaluation, paused tag and due date; row opens detail', async () => {
+  it('lists paused goals under waiting, the rest by status, with owner, latest evaluation and due date; row opens detail', async () => {
     respond({
       '/team/v1/spaces/s1/goals': [
         goal({ id: 'g1', title: 'Coverage', status: 'running', paused: true, evaluated: { met: 1, total: 2 }, due_date: '2026-12-01' }),
@@ -183,7 +184,8 @@ describe('GoalsPage', () => {
       ],
     });
     renderAt('/team/s1/goals');
-    const active = await screen.findByRole('region', { name: 'status.running' });
+    const active = await screen.findByRole('region', { name: 'group.waiting' });
+    expect(screen.queryByRole('region', { name: 'status.running' })).toBeNull();
     expect(within(active).getByText('Coverage')).toBeTruthy();
     expect(within(active).getByTestId('goal-paused-tag')).toBeTruthy();
     expect(within(active).getByText('1/2')).toBeTruthy();
@@ -484,6 +486,24 @@ describe('GoalDetailPage', () => {
     renderAt('/team/s1/goals/g1');
     await screen.findByRole('region', { name: 'section.title' });
     expect(screen.queryByRole('button', { name: 'action.edit' })).toBeNull();
+  });
+
+  it('header pauses a running goal and has no manual achieve; a manual pause shows Continue in the banner', async () => {
+    api.post.mockResolvedValue({});
+    respond({ '/team/v1/goals/g1': detail() });
+    renderAt('/team/s1/goals/g1');
+    fireEvent.click(await screen.findByRole('button', { name: 'action.pause' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/goals/g1/pause', undefined));
+    expect(screen.queryByRole('button', { name: 'action.achieve' })).toBeNull();
+
+    cleanup();
+    teamQueryClient.clear();
+    respond({ '/team/v1/goals/g1': detail({ paused: true, pause_reason: 'manual', wait: { kind: 'paused', reason: 'manual' } }) });
+    renderAt('/team/s1/goals/g1');
+    const banner = await screen.findByTestId('goal-paused-banner');
+    expect(banner.textContent).toContain('pause.reason.manual');
+    expect(within(banner).getByRole('button', { name: 'pause.resume' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'action.pause' })).toBeNull();
   });
 
   it('renders an escalated pause packet with every option and replies with a comment', async () => {

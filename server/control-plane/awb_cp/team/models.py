@@ -1528,7 +1528,7 @@ class TeamTemplateInstall(ControlBase):
 
 
 class TeamGoal(ControlBase):
-    """running → achieved；任何时候可 cancelled。五段（最终目标、改动范围、约束、达成条件、停止条件）只给 AI 读，
+    """running → achieved 只由评估判（ADR-0042），人可以重开回 running；running 时人可以暂停、取消。五段（最终目标、改动范围、约束、达成条件、停止条件）只给 AI 读，
     达成由独立评估判（ADR-0036）。
 
     平台驱动的闭环（goal_engine.py）：一轮 = 负责人一次运行 + 等它派出的运行跑完 + 它交了就开评估。"""
@@ -1583,14 +1583,13 @@ class TeamGoal(ControlBase):
     last_digest_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     budget_warned_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     achieved_at: Mapped[str | None] = mapped_column(TS, nullable=True)
-    achieved_by: Mapped[str | None] = _id(nullable=True)
     cancelled_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     cancelled_by: Mapped[str | None] = _id(nullable=True)
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("1"))
-    #: 平台强制：目标累计 token 上限（必填；只有很早的存量行可能为空）
+    #: 平台强制：目标累计 token 上限；空 = 不限（ADR-0040）
     token_budget: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    #: 平台叫停：budget / deadline / question / escalated / stop_condition / evaluation_capped / done_when_missing /
-    #: installed（模板装的，等人看过再恢复）
+    #: 暂停原因：budget / deadline / question / escalated / stop_condition / evaluation_capped / done_when_missing /
+    #: installed（模板装的，等人看过再恢复）/ manual（人手动暂停）
     paused_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     pause_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
     pause_detail_json: Mapped[Any] = mapped_column(JSON, nullable=True)

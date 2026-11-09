@@ -1,5 +1,5 @@
 /**
- * 目标详情：顶栏「目标」（点回列表）+ 按状态和身份出现的操作（编辑 / 标记达成 / 重开 / 取消）+「属性」开关。
+ * 目标详情：顶栏「目标」（点回列表）+ 按状态和身份出现的操作（编辑 / 暂停 / 重开 / 取消）+「属性」开关。
  * 主栏按人来看时问的顺序排：最终目标（标题、一行状态：在干什么 / 第几轮 / 换路阶梯、说明）→ 需要你（暂停横幅，
  * 只有这一处会问人）→ 达成条件（合着最近一次评估）→ 任务树和合并请求 →「进展」（时间线和每一轮按时间合成一列，
  * 长内容点开才看）和留言框 → 折叠的「目标约定」（其余三段）和「工作记录」（账本：里程碑、尝试、已知事实）。
@@ -444,9 +444,9 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
           {t('action.edit')}
         </Button>
       )}
-      {can.achieve && (
-        <Button variant="secondary" size="sm" compact disabled={busy} onClick={() => void act('achieve')}>
-          {t('action.achieve')}
+      {can.pause && (
+        <Button variant="secondary" tone="quiet" size="sm" compact disabled={busy} onClick={() => void act('pause')}>
+          {t('action.pause')}
         </Button>
       )}
       {can.cancel && (

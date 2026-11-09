@@ -619,7 +619,6 @@ CREATE TABLE IF NOT EXISTS team_goals (
 	last_digest_at VARCHAR(40), 
 	budget_warned_at VARCHAR(40), 
 	achieved_at VARCHAR(40), 
-	achieved_by VARCHAR(64), 
 	cancelled_at VARCHAR(40), 
 	cancelled_by VARCHAR(64), 
 	revision BIGINT NOT NULL DEFAULT 1, 

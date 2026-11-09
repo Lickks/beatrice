@@ -30,7 +30,7 @@
 --   团队协作 · 目标（ADR-0032、ADR-0036）：目标写成五段，由独立的 AI 评估判达成
 --     team_goals 新增 done_when / stop_if（达成条件、停止条件）/ evaluation_streak / ladder_level / no_progress /
 --       best_passed / next_iteration_at / idle_level / pending_reasons_json / last_digest_at / budget_warned_at；
---       scope / constraints 留作改动范围、约束；删掉复盘、停滞、计划确认、连续失败、合并审批、委托单、判据请求等 27 列
+--       scope / constraints 留作改动范围、约束；删掉复盘、停滞、计划确认、连续失败、合并审批、委托单、判据请求、手动达成人等 28 列
 --     新表 team_goal_iterations / team_goal_ledger；删表 team_goal_checks / team_goal_key_results / team_goal_kr_changes /
 --       team_goal_contract_versions
 --     team_goal_updates 删掉进展汇报的 6 列；team_merge_requests 新增 review_run_id、删掉 decided_by
@@ -686,6 +686,13 @@ SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'submitted_at') = 1,
     'ALTER TABLE team_goals DROP COLUMN submitted_at',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'achieved_by') = 1,
+    'ALTER TABLE team_goals DROP COLUMN achieved_by',
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;

@@ -31,7 +31,8 @@ export type PauseReason =
   | 'stop_condition'
   | 'evaluation_capped'
   | 'done_when_missing'
-  | 'installed';
+  | 'installed'
+  | 'manual';
 
 /** 暂停时服务端附的现场；字段按 pause_reason 分，其余为空 */
 export interface PauseDetail {
@@ -278,13 +279,13 @@ export function issueProgress(issues: GoalIssue[]): { done: number; total: numbe
   return { done: open.filter((i) => i.status_category === 'done').length, total: open.length };
 }
 
-/** 按状态分组（推进中 → 已达成 → 已取消），空组不出；组内暂停的排前面，其余按更新时间倒序。 */
-export function groupGoals(goals: TeamGoal[]): { status: GoalStatus; goals: TeamGoal[] }[] {
-  return GOAL_STATUSES.map((status) => ({
-    status,
-    goals: goals
-      .filter((g) => g.status === status)
-      .sort((a, b) => Number(b.paused) - Number(a.paused) || (b.updated_at ?? '').localeCompare(a.updated_at ?? '')),
+/** 列表分组：暂停的单独一组「等你处理」排最前（ADR-0042），其余按状态（推进中 → 已达成 → 已取消）；空组不出，组内按更新时间倒序。 */
+export type GoalGroup = 'waiting' | GoalStatus;
+export function groupGoals(goals: TeamGoal[]): { group: GoalGroup; goals: TeamGoal[] }[] {
+  const groupOf = (g: TeamGoal): GoalGroup => (g.paused && g.status === 'running' ? 'waiting' : g.status);
+  return (['waiting', ...GOAL_STATUSES] as const).map((group) => ({
+    group,
+    goals: goals.filter((g) => groupOf(g) === group).sort((a, b) => (b.updated_at ?? '').localeCompare(a.updated_at ?? '')),
   })).filter((g) => g.goals.length > 0);
 }
 
@@ -292,7 +293,7 @@ export function groupGoals(goals: TeamGoal[]): { status: GoalStatus; goals: Team
 export const changedFields = (content: string): string[] => content.split(',').map((f) => f.trim()).filter(Boolean);
 
 export interface GoalActions {
-  achieve: boolean;
+  pause: boolean;
   reopen: boolean;
   cancel: boolean;
   /** 改五段、额度、截止日期、负责人 */
@@ -301,7 +302,8 @@ export interface GoalActions {
 }
 
 /**
- * 详情页头的操作按钮（和服务端权限同口径）：手动达成 / 重开 / 取消 / 继续 / 改目标给提出人和团队空间 owner / admin。
+ * 详情页头的操作按钮（和服务端权限同口径）：暂停 / 继续 / 重开 / 取消 / 改目标给提出人和团队空间 owner / admin。
+ * 达成只由评估判，没有手动达成（ADR-0042）。
  * 达成之后只能重开，取消之后什么都没有。
  */
 export function goalActions(
@@ -313,7 +315,7 @@ export function goalActions(
   const manager = proposer || role === 'owner' || role === 'admin';
   const running = goal.status === 'running';
   return {
-    achieve: manager && running,
+    pause: manager && running && !goal.paused,
     reopen: manager && goal.status === 'achieved',
     cancel: manager && running,
     manage: manager && running,

@@ -460,9 +460,11 @@ def test_solo_creates_achieves_and_closes_goals(cp: Cp, me: Node) -> None:
             assert ok(node_id, token, "goal_get", space=sid, goal_id=goal["id"])["id"] == goal["id"]
             note = ok(node_id, token, "goal_comment", space=sid, goal_id=goal["id"], content="acc go")
             assert (note["author_type"], note["author_id"]) == ("member", me.login["user"]["id"])
-            assert ok(node_id, token, "goal_achieve", space=sid, goal_id=goal["id"])["status"] == "achieved"
-            assert ok(node_id, token, "goal_reopen", space=sid, goal_id=goal["id"],
-                      content="acc still missing")["status"] == "running"
+            paused = ok(node_id, token, "goal_pause", space=sid, goal_id=goal["id"])
+            assert (paused["paused"], paused["pause_reason"]) == (True, "manual"), paused
+            assert ok(node_id, token, "goal_resume", space=sid, goal_id=goal["id"])["paused"] is False
+            # 达成只由评估判（ADR-0042）
+            refused(node_id, token, "goal_achieve", 404, "UNKNOWN_TOOL", space=sid, goal_id=goal["id"])
             assert ok(node_id, token, "goal_cancel", space=sid, goal_id=goal["id"])["status"] == "cancelled"
             status, body = call(node_id, token, "goal_reopen", space=sid, goal_id=goal["id"])
             assert status == 409, f"{status} {body!r:.300}"

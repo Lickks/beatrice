@@ -175,8 +175,9 @@ def test_solo_manages_goals_and_employees_cannot() -> None:
     assert code(e.call(token, "goal_confirm_verifier", {"goal_id": goal["id"]})) == (404, "UNKNOWN_TOOL")
     note = e.ok(token, "goal_comment", {"goal_id": goal["id"], "content": "go"})
     assert (note["author_type"], note["author_id"]) == ("member", e.alice["id"])
-    assert e.ok(token, "goal_achieve", {"goal_id": goal["id"]})["status"] == "achieved"
-    assert e.ok(token, "goal_reopen", {"goal_id": goal["id"], "content": "the tag is wrong"})["status"] == "running"
+    assert e.ok(token, "goal_pause", {"goal_id": goal["id"]})["pause_reason"] == "manual"
+    assert e.ok(token, "goal_resume", {"goal_id": goal["id"]})["paused"] is False
+    assert code(e.call(token, "goal_achieve", {"goal_id": goal["id"]})) == (404, "UNKNOWN_TOOL")
     other = e.ok(token, "goal_create", {"title": "Other", "owner": "Eve", "done_when": "x"})
     assert other["token_budget"] is None  # 不给额度就是不限
     assert e.ok(token, "goal_cancel", {"goal_id": other["id"]})["status"] == "cancelled"
@@ -186,8 +187,8 @@ def test_solo_manages_goals_and_employees_cannot() -> None:
     # 数字员工：建目标和放行类工具、评估交结论都看不见（评估只在评估运行里出现）
     run_token, _ = e.token()
     names = {t["name"] for t in e.list_tools(run_token, "goal")["tools"]}
-    assert not names & {"goal_create", "goal_achieve", "goal_cancel", "goal_comment",
+    assert not names & {"goal_create", "goal_pause", "goal_cancel", "goal_comment",
                         "goal_evaluation_report"}
     assert {"goal_get", "goal_submit", "goal_stop"} <= names
-    for hidden in ("goal_create", "goal_achieve"):
+    for hidden in ("goal_create", "goal_pause"):
         assert code(e.call(run_token, hidden, {"goal_id": goal["id"]})) == (404, "UNKNOWN_TOOL")
