@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import io
+import os
 import zipfile
 from urllib.parse import quote
 
@@ -71,6 +72,9 @@ def test_members_manage_the_shared_folder(cp: Cp, me: Node) -> None:
         assert [g["path"] for g in gone] == ["readme.md"], gone
         must(team("POST", f"/project-resources/{rid}/files/restore", me, {"version_id": gone[0]["id"]}), "恢复")
         assert get(me, rid, "/content?path=readme.md") == b"# acc readme\n"
+        big = os.urandom(9 * 1024 * 1024)  # 比控制面 JSON 请求体上限（8 MiB）大
+        put(me, rid, "大附件.pptx", big)
+        assert get(me, rid, f"/content?path={quote('大附件.pptx')}") == big
 
 
 @pytest.mark.case("W-1148")

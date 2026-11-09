@@ -195,6 +195,10 @@ MAX_JSON_BODY_BYTES = 8 * 1024 * 1024
 #: 走原始字节流、自己限量的上传端点：不受上面的 JSON 上限约束。
 _STREAMING_UPLOAD_PREFIXES = ("/admin/node-images/",)
 _STREAMING_UPLOAD_PATHS = frozenset({"/admin/client-releases/assets"})
+#: 团队附件、共享文件夹的文件上传（桌面和节点各一条）：先鉴权、再按块读并按各自的上限截断。
+_STREAMING_UPLOAD_PATTERN = re.compile(
+    r"/team/(v1/spaces/[^/]+/blobs|(node/)?v1/project-resources/[^/]+/files/content)"
+)
 
 
 class _BodySizeLimit:
@@ -213,7 +217,8 @@ class _BodySizeLimit:
             await self.app(scope, receive, send)
             return
         path = scope.get("path") or ""
-        if path in _STREAMING_UPLOAD_PATHS or path.startswith(_STREAMING_UPLOAD_PREFIXES):
+        if (path in _STREAMING_UPLOAD_PATHS or path.startswith(_STREAMING_UPLOAD_PREFIXES)
+                or _STREAMING_UPLOAD_PATTERN.fullmatch(path)):
             await self.app(scope, receive, send)
             return
         limit = MAX_LOGIN_BODY_BYTES if path == "/auth/login" else MAX_JSON_BODY_BYTES
