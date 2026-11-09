@@ -440,7 +440,7 @@ def test_solo_imports_skill_from_local_archive(cp: Cp, me: Node) -> None:
 
 @pytest.mark.case("W-1109")
 @pytest.mark.weekly
-def test_solo_creates_achieves_and_closes_goals(cp: Cp, me: Node) -> None:
+def test_solo_creates_pauses_and_closes_goals(cp: Cp, me: Node) -> None:
     need_docker()
     node_id = str(me.login["node"]["id"])
     hold = "Acceptance test fixture: do nothing in any iteration, never call goal_submit or goal_stop, end the run."
