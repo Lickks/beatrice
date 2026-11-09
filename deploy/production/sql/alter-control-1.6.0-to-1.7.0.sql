@@ -49,6 +49,9 @@
 --     老的空目录 / 上传项目资源由 CP 后台转成共享文件夹（上传的用原压缩包填满；JSON 改写不放在本脚本里）
 --   账号 · LDAP / AD 登录：
 --     users 新增 ldap_username 和唯一键 uq_control_users_ldap_username  绑定的域账号；存量为空，照旧用本地密码登录
+--   团队协作 · 聊天工具渠道（ADR-0043）：数字员工接钉钉、泛微 E10 这类聊天工具；配了 AWB_CHANNEL_SECRET_KEY 才开放
+--     新表 team_channel_installations / team_channel_user_bindings / team_channel_binding_tokens /
+--       team_channel_chat_bindings / team_channel_inbound_dedup / team_channel_inbound_audit / team_channel_run_deliveries；存量为空
 --   管理端 · 空间清理：
 --     新表 space_cleanup_orders                       清理单与每个目标（账号或节点数据目录）的结果；存量为空。清理规则存在 platform_settings
 --       （space.cleanup.rules / space.cleanup.rule_state），没存过时用内置的默认规则
@@ -87,6 +90,8 @@
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'ldap_username'; -- 应为 1
 --   SELECT COUNT(*) FROM information_schema.TABLES
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'space_cleanup_orders'; -- 应为 1
+--   SELECT COUNT(*) FROM information_schema.TABLES
+--    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'team\\_channel\\_%'; -- 应为 7
 
 SET @db := DATABASE();
 
@@ -893,3 +898,93 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+CREATE TABLE IF NOT EXISTS team_channel_binding_tokens (
+	token_hash VARCHAR(64) NOT NULL, 
+	installation_id VARCHAR(64) NOT NULL, 
+	external_user_id VARCHAR(128) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	expires_at VARCHAR(40) NOT NULL, 
+	used_at VARCHAR(40), 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (token_hash)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_channel_chat_bindings (
+	id VARCHAR(64) NOT NULL, 
+	installation_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	external_chat_id VARCHAR(128) NOT NULL, 
+	thread_id VARCHAR(128) NOT NULL, 
+	chat_type VARCHAR(8) NOT NULL, 
+	chat_id VARCHAR(64) NOT NULL, 
+	pending_fresh BOOL NOT NULL DEFAULT 0, 
+	created_at VARCHAR(40) NOT NULL, 
+	updated_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_team_channel_chat_binding UNIQUE (installation_id, external_chat_id, thread_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_channel_inbound_audit (
+	id VARCHAR(64) NOT NULL, 
+	installation_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	message_id VARCHAR(128) NOT NULL, 
+	external_user_id VARCHAR(128) NOT NULL, 
+	reason VARCHAR(32) NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	KEY idx_team_channel_audit_inst (installation_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_channel_inbound_dedup (
+	installation_id VARCHAR(64) NOT NULL, 
+	message_id VARCHAR(128) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	status VARCHAR(16) NOT NULL, 
+	claim_token VARCHAR(64) NOT NULL, 
+	claimed_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (installation_id, message_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_channel_installations (
+	id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	employee_id VARCHAR(64) NOT NULL, 
+	channel_type VARCHAR(16) NOT NULL, 
+	app_id VARCHAR(128) NOT NULL, 
+	config_json JSON NOT NULL, 
+	secrets_enc TEXT NOT NULL, 
+	bot_name VARCHAR(256) NOT NULL, 
+	installer_id VARCHAR(64) NOT NULL, 
+	status VARCHAR(16) NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	updated_at VARCHAR(40) NOT NULL, 
+	revoked_at VARCHAR(40), 
+	PRIMARY KEY (id), 
+	KEY idx_team_channel_inst_app (channel_type, app_id), 
+	KEY idx_team_channel_inst_employee (employee_id, channel_type)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_channel_run_deliveries (
+	run_id VARCHAR(64) NOT NULL, 
+	installation_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	external_chat_id VARCHAR(128) NOT NULL, 
+	thread_id VARCHAR(128) NOT NULL, 
+	reply_to VARCHAR(128) NOT NULL, 
+	status VARCHAR(16) NOT NULL, 
+	error TEXT, 
+	created_at VARCHAR(40) NOT NULL, 
+	sent_at VARCHAR(40), 
+	PRIMARY KEY (run_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_channel_user_bindings (
+	installation_id VARCHAR(64) NOT NULL, 
+	external_user_id VARCHAR(128) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	user_id VARCHAR(64) NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (installation_id, external_user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

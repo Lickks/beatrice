@@ -36,6 +36,7 @@ Multica 怎么做的，照着做；有充分理由偏离时，把理由记进 AD
 | 收件箱与订阅 | `inbox` | `server/cmd/server/notification_listeners.go` |
 | Skills | `skills` | `server/migrations/008_structured_skills.up.sql` |
 | Git 代码托管集成 | `vcs-integration`、`github-integration` | — |
+| 聊天工具集成（钉钉、泛微 E10） | `channels`、`dingtalk-bot-integration` | `server/internal/integrations/channel/engine/router.go`；泛微见 `workspaces/multica` 的 `task/weaver` 分支（ADR-0043） |
 
 **只借鉴设计，不引入代码**，理由见 [ADR-0023](docs/adr/0023-数字员工协作照Multica自建.md)。
 

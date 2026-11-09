@@ -1,0 +1,356 @@
+"""聊天工具渠道引擎（ADR-0043）：连接管理、账号绑定、入站流水线、结果发回。经 lab 测试渠道驱动。"""
+
+from __future__ import annotations
+
+import base64
+import functools
+import re
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import select
+
+from awb_cp.team import channel_engine as ce
+from awb_cp.team import channels
+from awb_cp.team import models as tm
+from awb_cp.team.core import iso, iso_after
+import team_harness
+from team_harness import TeamHarness
+
+KEY = base64.b64encode(b"k" * 32).decode()
+SECRET = "test-secret-1"
+
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AWB_CHANNEL_SECRET_KEY", KEY)
+    monkeypatch.setattr(team_harness, "Settings", functools.partial(team_harness.Settings,
+                                                                     public_base_url="http://cp.test/"))
+    monkeypatch.setenv("AWB_CHANNEL_TEST", "1")
+    channels.TEST_OUTBOX.clear()
+
+
+def setup(access: str = "space") -> SimpleNamespace:
+    h = TeamHarness()
+    h.ctx.services["channels"].spawn = lambda fn: fn()
+    alice, bob, carol, zed = (h.add_user(n) for n in ("alice", "bob", "carol", "zed"))
+    emp = h.store.create_user(username="emp-a", password="x", kind="ai")
+    h.store.assign_user(emp["id"], h.default_node["id"])
+    with h.ctx.session() as s:
+        s.add(tm.TeamSpace(id="tsp", name="S", slug="s", issue_prefix="S", settings_json={}, created_by=alice["id"],
+                           created_at=iso(), updated_at=iso()))
+        for u, role in ((alice, "owner"), (bob, "member"), (carol, "admin")):
+            s.add(tm.TeamMember(space_id="tsp", user_id=u["id"], role=role, created_at=iso()))
+        s.add(tm.TeamEmployee(user_id=emp["id"], space_id="tsp", owner_id=alice["id"], name="Eve", engine="claude",
+                              model="m", access=access, starters_json=[], access_members_json=[], custom_env_json={},
+                              mcp_config_json={}, created_at=iso(), updated_at=iso()))
+    x = SimpleNamespace(h=h, alice=alice, bob=bob, carol=carol, zed=zed, emp=emp["id"])
+    x.inst = api(x, "POST", f"/v1/employees/{x.emp}/channels", alice,
+                 {"channel_type": "test", "config": {"secret": SECRET}})["id"]
+    return x
+
+
+def api(x, method, path, user, body=None, status=200):
+    r = x.h.client.request(method, f"/team{path}", json=body, headers=user["headers"])
+    assert r.status_code == status, r.text
+    return r.json().get("result") if status == 200 else r.json()
+
+
+def inbound(x, text, *, sender="u-alice", chat="c-1", chat_type="p2p", mid=None, addressed=False, media=None,
+            status=200):
+    inbound.n = getattr(inbound, "n", 0) + 1
+    r = x.h.client.post(f"/team/hooks/channel-test/{x.inst}/inbound", headers={"X-Channel-Test-Secret": SECRET}, json={
+        "message_id": mid or f"m-{inbound.n}", "chat_id": chat, "chat_type": chat_type, "sender_id": sender,
+        "text": text, "addressed_to_bot": addressed, "media": media or []})
+    assert r.status_code == status, r.text
+    return r.json().get("result")
+
+
+def outbox(x):
+    r = x.h.client.get(f"/team/hooks/channel-test/{x.inst}/outbox", headers={"X-Channel-Test-Secret": SECRET})
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def bind(x, sender, user):
+    res = inbound(x, "hello", sender=sender)
+    assert res["outcome"] == "needs_binding"
+    token = re.search(r"token=([\w-]+)", outbox(x)[-1]["text"]).group(1)
+    r = x.h.client.post("/team/channel-bind", json={"token": token, "username": user["username"],
+                                                   "password": "pw-" + user["username"]})
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def finish(x, run_id, output="done", status="complete"):
+    r = x.h.client.post("/team/node/v1/poll", json={"resources": None, "runs": []}, headers=x.h.default_node["headers"])
+    dispatch = next(c["run"] for c in r.json()["result"]["commands"] if c.get("type") == "run" and c["run"]["run_id"] == run_id)
+    for path, body in ((f"runs/{run_id}/start", {"work_dir": "/w"}),
+                       (f"runs/{run_id}/{status}", {"output": output, "error": output, "session_id": "s1", "work_dir": "/w"})):
+        r = x.h.client.post(f"/team/node/v1/{path}", json={"generation": dispatch["generation"], **body},
+                            headers=x.h.default_node["headers"])
+        assert r.status_code == 200, r.text
+    return dispatch
+
+
+# ---------------------------------------------------------------------------
+# 开关与连接管理
+# ---------------------------------------------------------------------------
+
+
+def test_disabled_without_secret_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("AWB_CHANNEL_SECRET_KEY")
+    h = TeamHarness()
+    alice = h.add_user("alice")
+    r = h.client.get("/team/v1/channels/config", headers=alice["headers"])
+    assert r.json()["result"] == {"enabled": False, "types": []}
+    assert h.client.get("/team/v1/spaces/tsp/channels", headers=alice["headers"]).status_code == 404
+    assert "channels" not in h.ctx.services
+
+
+def test_secret_key_requires_public_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(team_harness, "Settings", functools.partial(team_harness.Settings, public_base_url=None))
+    with pytest.raises(RuntimeError, match="AWB_PUBLIC_BASE_URL"):
+        TeamHarness()
+
+
+def test_config_lists_ui_platforms_without_test() -> None:
+    x = setup()
+    cfg = api(x, "GET", "/v1/channels/config", x.bob)
+    assert cfg["enabled"] is True and [t["type"] for t in cfg["types"]] == ["dingtalk", "weaver"]
+    assert all(t["adapter_ready"] is False for t in cfg["types"])
+    weaver = cfg["types"][1]["fields"]
+    assert {"key": "callback_secret", "secret": True, "min_len": 8} in weaver
+
+
+def test_connect_validates_fields_permissions_and_uniqueness() -> None:
+    x = setup()
+    path = f"/v1/employees/{x.emp}/channels"
+    ding = {"channel_type": "dingtalk", "config": {"app_key": "ak-1", "app_secret": "sk-1"}}
+    # 普通成员不是所有者，不能连；管理员可以
+    assert api(x, "POST", path, x.bob, ding, status=403)["code"] == "team_channel_manage_forbidden"
+    api(x, "POST", path, x.alice, {"channel_type": "dingtalk", "config": {"app_key": "ak-1"}}, status=400)
+    api(x, "POST", path, x.alice, {"channel_type": "weaver", "config": {"robot_token": "t", "callback_secret": "short"}},
+        status=400)
+    api(x, "POST", path, x.alice, {"channel_type": "slack", "config": {}}, status=400)
+    view = api(x, "POST", path, x.carol, ding)
+    assert view["config"] == {"app_key": "ak-1"} and view["connection"]["state"] == "unsupported"
+    assert view["installer_id"] == x.carol["id"]
+    # 同一员工同一平台只能一个；别的员工也不能用同一个 AppKey
+    assert api(x, "POST", path, x.alice, ding, status=409)["code"] == "team_channel_already_connected"
+    other = x.h.store.create_user(username="emp-b", password="x", kind="ai")
+    with x.h.ctx.session() as s:
+        s.add(tm.TeamEmployee(user_id=other["id"], space_id="tsp", owner_id=x.alice["id"], name="Bo", engine="codex",
+                              model="m", access="space", starters_json=[], access_members_json=[], custom_env_json={},
+                              mcp_config_json={}, created_at=iso(), updated_at=iso()))
+    assert api(x, "POST", f"/v1/employees/{other['id']}/channels", x.alice, ding, status=409)["code"] == \
+        "team_channel_app_in_use"
+    # 密钥加密入库，接口不回
+    with x.h.ctx.session() as s:
+        row = s.get(tm.TeamChannelInstallation, view["id"])
+        assert "sk-1" not in row.secrets_enc and "app_secret" not in view["config"]
+    assert [c["channel_type"] for c in api(x, "GET", path, x.bob)] == ["test", "dingtalk"]
+    listed = api(x, "GET", "/v1/spaces/tsp/channels?channel_type=dingtalk", x.bob)
+    assert [c["id"] for c in listed] == [view["id"]] and listed[0]["can_manage"] is False
+    # 断开：成员不行，所有者可以；断开后能重新连
+    api(x, "DELETE", f"/v1/channels/{view['id']}", x.bob, status=403)
+    api(x, "DELETE", f"/v1/channels/{view['id']}", x.alice)
+    assert api(x, "GET", "/v1/spaces/tsp/channels?channel_type=dingtalk", x.alice) == []
+    api(x, "POST", path, x.alice, ding)
+    api(x, "GET", "/v1/spaces/tsp/channels", x.zed, status=404)
+
+
+def test_private_employee_channels_hidden_from_others() -> None:
+    x = setup(access="private")
+    api(x, "GET", f"/v1/employees/{x.emp}/channels", x.bob, status=403)
+    assert api(x, "GET", "/v1/spaces/tsp/channels", x.bob) == []
+    assert len(api(x, "GET", "/v1/spaces/tsp/channels", x.carol)) == 1
+
+
+def test_supervisor_connects_test_channel() -> None:
+    x = setup()
+    x.h.ctx.services["channels"].supervisor.reconcile()
+    state = api(x, "GET", f"/v1/employees/{x.emp}/channels", x.alice)[0]["connection"]
+    assert state == {"state": "connected", "error": ""}
+    x.h.ctx.services["channels"].supervisor.stop_all()
+
+
+# ---------------------------------------------------------------------------
+# 入站流水线
+# ---------------------------------------------------------------------------
+
+
+def test_binding_then_message_runs_and_reply_goes_back() -> None:
+    x = setup()
+    res = inbound(x, "hello", mid="m-a")
+    assert res["outcome"] == "needs_binding" and res["binding_url"].startswith("http://cp.test/team/channel-bind?token=")
+    assert inbound(x, "hello", mid="m-a")["drop_reason"] == "duplicate"  # 重投不再发绑定链接
+    assert len(outbox(x)) == 1
+    page = x.h.client.get("/team/channel-bind?token=abc</script>")
+    assert page.status_code == 200 and "abc\\u003c/script>" in page.text
+    token = re.search(r"token=([\w-]+)", outbox(x)[0]["text"]).group(1)
+    bad = x.h.client.post("/team/channel-bind", json={"token": token, "username": "alice", "password": "nope"})
+    assert bad.status_code == 401
+    good = x.h.client.post("/team/channel-bind", json={"token": token, "username": "alice", "password": "pw-alice"})
+    assert good.status_code == 200 and "Alice" in good.json()["result"]["message"]
+    again = x.h.client.post("/team/channel-bind", json={"token": token, "username": "alice", "password": "pw-alice"})
+    assert again.json()["code"] == "team_channel_binding_expired"
+
+    res = inbound(x, "帮我看看", mid="m-b")
+    assert res["outcome"] == "ingested"
+    with x.h.ctx.session() as s:
+        chat = s.get(tm.TeamChat, res["chat_id"])
+        assert (chat.user_id, chat.employee_id) == (x.alice["id"], x.emp)
+        msgs = list(s.scalars(select(tm.TeamChatMessage).where(tm.TeamChatMessage.chat_id == chat.id)))
+        assert [(m.role, m.content) for m in msgs] == [("user", "帮我看看")]
+    # 同一会话接着发进同一段对话
+    assert inbound(x, "还有", mid="m-c")["chat_id"] == res["chat_id"]
+    finish(x, res["run_id"], "**结果**")
+    sent = outbox(x)[-1]
+    assert (sent["text"], sent["chat_id"], sent["reply_to"]) == ("**结果**", "c-1", "m-b")
+    with x.h.ctx.session() as s:
+        assert s.get(tm.TeamChannelRunDelivery, res["run_id"]).status == "sent"
+
+
+def test_failed_run_reports_failure() -> None:
+    x = setup()
+    bind(x, "u-alice", x.alice)
+    res = inbound(x, "q")
+    with x.h.ctx.session() as s:
+        s.get(tm.TeamRun, res["run_id"]).max_attempts = 1
+    finish(x, res["run_id"], "boom", status="fail")
+    assert outbox(x)[-1]["text"].startswith("⚠️ 这次没能完成")
+
+
+def test_expired_binding_token_rejected() -> None:
+    x = setup()
+    inbound(x, "hello")
+    token = re.search(r"token=([\w-]+)", outbox(x)[0]["text"]).group(1)
+    with x.h.ctx.session() as s:
+        for row in s.scalars(select(tm.TeamChannelBindingToken)):
+            row.expires_at = iso_after(-1)
+    r = x.h.client.post("/team/channel-bind", json={"token": token, "username": "alice", "password": "pw-alice"})
+    assert r.json()["code"] == "team_channel_binding_expired"
+
+
+def test_group_needs_mention_and_belongs_to_installer() -> None:
+    x = setup()
+    bind(x, "u-bob", x.bob)
+    assert inbound(x, "闲聊", sender="u-bob", chat="g-1", chat_type="group")["drop_reason"] == "not_addressed"
+    res = inbound(x, "总结一下", sender="u-bob", chat="g-1", chat_type="group", addressed=True)
+    assert res["outcome"] == "ingested"
+    with x.h.ctx.session() as s:
+        chat = s.get(tm.TeamChat, res["chat_id"])
+        assert chat.user_id == x.alice["id"]  # 群会话归连接机器人的人
+        msg = s.scalar(select(tm.TeamChatMessage).where(tm.TeamChatMessage.chat_id == chat.id))
+        assert msg.content == "Bob：总结一下"
+        assert s.get(tm.TeamRun, res["run_id"]).originator_user_id == x.bob["id"]
+    # 没绑定的人在群里 @：绑定链接私聊发给他本人
+    assert inbound(x, "hi", sender="u-new", chat="g-1", chat_type="group", addressed=True)["outcome"] == "needs_binding"
+    assert outbox(x)[-1]["direct_user_id"] == "u-new"
+
+
+def test_new_and_clear_commands() -> None:
+    x = setup()
+    bind(x, "u-alice", x.alice)
+    first = inbound(x, "q1")
+    started = inbound(x, "/new")
+    assert started["outcome"] == "chat_started" and started["chat_id"] != first["chat_id"]
+    assert outbox(x)[-1]["text"] == ce.CHAT_STARTED_TEXT
+    nxt = inbound(x, "q2")
+    assert nxt["chat_id"] == started["chat_id"]
+    with_body = inbound(x, "/new 换个话题")
+    assert with_body["outcome"] == "ingested" and with_body["chat_id"] not in (first["chat_id"], started["chat_id"])
+
+    assert inbound(x, "/clear")["outcome"] == "fresh_pending"
+    fresh = inbound(x, "从头来")
+    plain = inbound(x, "接着")
+    inline = inbound(x, "/clear 直接开新会话")
+    with x.h.ctx.session() as s:
+        assert s.get(tm.TeamRun, fresh["run_id"]).force_fresh_session is True
+        assert s.get(tm.TeamRun, plain["run_id"]).force_fresh_session is False
+        run = s.get(tm.TeamRun, inline["run_id"])
+        assert run.force_fresh_session is True
+        msg = s.scalar(select(tm.TeamChatMessage).where(tm.TeamChatMessage.run_id == run.id))
+        assert msg.content == "直接开新会话"
+
+
+def test_issue_command_creates_assigned_issue_outside_chat() -> None:
+    x = setup()
+    bind(x, "u-alice", x.alice)
+    assert inbound(x, "/issue")["outcome"] == "issue_usage"
+    assert outbox(x)[-1]["text"] == ce.ISSUE_USAGE_TEXT
+    res = inbound(x, "/issue 修登录\n登录页白屏")
+    assert res["issue_identifier"] == "S-1"
+    assert outbox(x)[-1]["text"] == "✅ 已创建任务 S-1：修登录"
+    with x.h.ctx.session() as s:
+        issue = s.scalar(select(tm.TeamIssue))
+        assert (issue.title, issue.description, issue.assignee_type, issue.assignee_id, issue.origin_type,
+                issue.origin_id) == ("修登录", "登录页白屏", "employee", x.emp, "channel", x.inst)
+        assert s.scalar(select(tm.TeamChatMessage)) is None  # 不进对话
+    dup = inbound(x, "/issue 修登录")
+    assert dup["issue_duplicate"] is True and outbox(x)[-1]["text"].startswith("已经有一条没结束的同名任务 S-1")
+
+
+def test_permission_and_membership_outcomes() -> None:
+    x = setup(access="private")
+    bind(x, "u-bob", x.bob)
+    assert inbound(x, "hi", sender="u-bob")["outcome"] == "invoke_denied"
+    assert "没有权限" in outbox(x)[-1]["text"]
+    # 绑到不在空间里的人
+    bind(x, "u-zed", x.zed)
+    assert inbound(x, "hi", sender="u-zed")["drop_reason"] == "non_member"
+    assert outbox(x)[-1]["text"] == ce.NOT_MEMBER_TEXT
+    with x.h.ctx.session() as s:
+        reasons = [r.reason for r in s.scalars(select(tm.TeamChannelInboundAudit))]
+    assert "invoke_denied" in reasons and "non_member" in reasons
+
+
+def test_archived_employee_and_revoked_installation() -> None:
+    x = setup()
+    bind(x, "u-alice", x.alice)
+    api(x, "POST", f"/v1/employees/{x.emp}/archive", x.alice)
+    assert inbound(x, "hi")["outcome"] == "agent_archived"
+    assert outbox(x)[-1]["text"] == ce.ARCHIVED_TEXT
+    api(x, "DELETE", f"/v1/channels/{x.inst}", x.alice)
+    assert inbound(x, "hi")["drop_reason"] == "revoked_installation"
+
+
+def test_media_becomes_chat_attachment() -> None:
+    x = setup()
+    bind(x, "u-alice", x.alice)
+    data = base64.b64encode(b"\x89PNG fake").decode()
+    res = inbound(x, "看图", media=[{"filename": "a.png", "content_type": "image/png", "data_b64": data}])
+    with x.h.ctx.session() as s:
+        msg = s.scalar(select(tm.TeamChatMessage).where(tm.TeamChatMessage.run_id == res["run_id"]))
+        att = s.scalar(select(tm.TeamAttachment).where(tm.TeamAttachment.chat_message_id == msg.id))
+        assert (att.filename, att.content_type, att.uploader_id) == ("a.png", "image/png", x.alice["id"])
+
+
+def test_wrong_test_secret_is_not_found() -> None:
+    x = setup()
+    r = x.h.client.post(f"/team/hooks/channel-test/{x.inst}/inbound", headers={"X-Channel-Test-Secret": "nope"},
+                        json={"chat_id": "c", "sender_id": "s", "text": "t"})
+    assert r.status_code == 404
+
+
+def test_space_delete_cleans_channel_rows() -> None:
+    x = setup()
+    bind(x, "u-alice", x.alice)
+    inbound(x, "q")
+    api(x, "DELETE", "/v1/spaces/tsp", x.alice)
+    with x.h.ctx.session() as s:
+        for model in (tm.TeamChannelInstallation, tm.TeamChannelUserBinding, tm.TeamChannelBindingToken,
+                      tm.TeamChannelChatBinding, tm.TeamChannelInboundDedup, tm.TeamChannelInboundAudit,
+                      tm.TeamChannelRunDelivery):
+            assert s.scalar(select(model)) is None, model.__tablename__
+
+
+def test_command_parsers_match_multica() -> None:
+    assert ce.parse_control_command("/new") == ("new", "")
+    assert ce.parse_control_command("\n  /clear  hi\nthere\n") == ("clear", "hi\nthere")
+    assert ce.parse_control_command("/newer") is None
+    assert ce.parse_control_command("say /new") is None
+    assert ce.parse_issue_command("/issue  标题 \n描述\n\n") == ("标题", "描述")
+    assert ce.parse_issue_command("/issues x") is None
+    assert ce.parse_issue_command("/issue") == ("", "")

@@ -539,7 +539,7 @@ class ChatService:
         self._qa_chats: set[str] = set()
 
     def send(self, session: Session, chat: tm.TeamChat, user_id: str, content: str,
-             attachment_ids: Any = None) -> dict[str, Any]:
+             attachment_ids: Any = None, *, force_fresh: bool = False) -> dict[str, Any]:
         """Multica SendDirectChatMessage：同一事务里复核、判断是否排在前一轮后面、入队、写用户消息。"""
         if chat.status != "active":
             raise TeamConflict("chat is archived", "team_chat_archived")
@@ -560,7 +560,7 @@ class ChatService:
         _bind_attachments(session, chat, message, attachment_ids, uploader_type=ACTOR_MEMBER, uploader_id=user_id)
         session.flush()
         result = runs.enqueue(session, employee_id=chat.employee_id, kind="chat", chat_id=chat.id,
-                              trigger_source="chat", originator_user_id=user_id)
+                              trigger_source="chat", originator_user_id=user_id, force_fresh_session=force_fresh)
         if not result.get("run_id"):
             raise TeamConflict("this digital employee cannot take the message right now",
                                result.get("reason") or "team_chat_blocked")

@@ -1715,3 +1715,134 @@ class TeamGoalUpdate(ControlBase):
     #: question / escalated / ladder / merge_requested / merge_review_failed / merged / merge_failed
     event: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+# ---------------------------------------------------------------------------
+# 24. 聊天工具渠道（照 Multica channel_*；ADR-0043）
+# ---------------------------------------------------------------------------
+
+
+class TeamChannelInstallation(ControlBase):
+    """一个数字员工连上的一个聊天工具机器人（Multica channel_installation）。断开只改 status，行留着审计。"""
+
+    __tablename__ = "team_channel_installations"
+    __table_args__ = (Index("idx_team_channel_inst_employee", "employee_id", "channel_type"),
+                      Index("idx_team_channel_inst_app", "channel_type", "app_id"), {**_TABLE_ARGS})
+
+    id: Mapped[str] = _id(primary=True)
+    space_id: Mapped[str] = _id()
+    employee_id: Mapped[str] = _id()
+    #: dingtalk / weaver / test
+    channel_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    #: 平台上认这个机器人的键（钉钉 AppKey；泛微是回调密钥的 sha256），同类型启用中的不能重复
+    app_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    #: 不保密的配置（如钉钉 AppKey）
+    config_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    #: 保密的配置，JSON 用 AWB_CHANNEL_SECRET_KEY 加密后的密文
+    secrets_enc: Mapped[str] = mapped_column(Text, nullable=False)
+    bot_name: Mapped[str] = mapped_column(String(256), nullable=False, default="")
+    installer_id: Mapped[str] = _id()
+    #: active / revoked
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+    updated_at: Mapped[str] = mapped_column(TS, nullable=False)
+    revoked_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+
+
+class TeamChannelUserBinding(ControlBase):
+    """平台账号 → Beatrice 账号（Multica channel_user_binding）。平台用户 id 只在同一个机器人里稳定。"""
+
+    __tablename__ = "team_channel_user_bindings"
+    __table_args__ = {**_TABLE_ARGS}
+
+    installation_id: Mapped[str] = _id(primary=True)
+    external_user_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    space_id: Mapped[str] = _id()
+    user_id: Mapped[str] = _id()
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamChannelBindingToken(ControlBase):
+    """绑定链接里的一次性 token（只存哈希；Multica channel_binding_token）。"""
+
+    __tablename__ = "team_channel_binding_tokens"
+    __table_args__ = {**_TABLE_ARGS}
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    installation_id: Mapped[str] = _id()
+    external_user_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    space_id: Mapped[str] = _id()
+    expires_at: Mapped[str] = mapped_column(TS, nullable=False)
+    used_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamChannelChatBinding(ControlBase):
+    """平台上的一个会话（单聊 / 群 / 话题）→ 当前接着的 Team 对话（Multica channel_chat_session_binding）。"""
+
+    __tablename__ = "team_channel_chat_bindings"
+    __table_args__ = (UniqueConstraint("installation_id", "external_chat_id", "thread_id",
+                                       name="uq_team_channel_chat_binding"), {**_TABLE_ARGS})
+
+    id: Mapped[str] = _id(primary=True)
+    installation_id: Mapped[str] = _id()
+    space_id: Mapped[str] = _id()
+    external_chat_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    thread_id: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    #: p2p / group
+    chat_type: Mapped[str] = mapped_column(String(8), nullable=False)
+    chat_id: Mapped[str] = _id()
+    #: 发过不带正文的 /clear：下一条消息从新会话开始
+    pending_fresh: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("0"))
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+    updated_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamChannelInboundDedup(ControlBase):
+    """入站消息两段式去重（Multica channel_inbound_message_dedup）：先占位（claimed），处理落库时标 done。"""
+
+    __tablename__ = "team_channel_inbound_dedup"
+    __table_args__ = {**_TABLE_ARGS}
+
+    installation_id: Mapped[str] = _id(primary=True)
+    message_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    space_id: Mapped[str] = _id()
+    #: claimed / done
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    claim_token: Mapped[str] = mapped_column(String(64), nullable=False)
+    claimed_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamChannelInboundAudit(ControlBase):
+    """没处理的入站消息为什么被丢（Multica channel_inbound_audit）。"""
+
+    __tablename__ = "team_channel_inbound_audit"
+    __table_args__ = (Index("idx_team_channel_audit_inst", "installation_id", "created_at"), {**_TABLE_ARGS})
+
+    id: Mapped[str] = _id(primary=True)
+    installation_id: Mapped[str] = _id()
+    space_id: Mapped[str] = _id()
+    message_id: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    external_user_id: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    reason: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamChannelRunDelivery(ControlBase):
+    """这一轮对话运行的结果要发回哪个平台会话（Multica channel_reply_delivery）。"""
+
+    __tablename__ = "team_channel_run_deliveries"
+    __table_args__ = {**_TABLE_ARGS}
+
+    run_id: Mapped[str] = _id(primary=True)
+    installation_id: Mapped[str] = _id()
+    space_id: Mapped[str] = _id()
+    external_chat_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    thread_id: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    #: 引用回复的平台消息 id
+    reply_to: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    #: pending / sent / failed / skipped
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+    sent_at: Mapped[str | None] = mapped_column(TS, nullable=True)

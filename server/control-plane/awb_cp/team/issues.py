@@ -577,7 +577,7 @@ def _apply_fields(
     if "properties" in f:
         new["properties_json"] = _merge_properties(session, issue, f["properties"])
     if "origin_type" in f:
-        if f["origin_type"] not in (None, "autopilot", "quick_create"):
+        if f["origin_type"] not in (None, "autopilot", "quick_create", "channel"):
             raise _bad("unsupported origin_type")
         new["origin_type"], new["origin_id"] = f["origin_type"], f.get("origin_id")
 

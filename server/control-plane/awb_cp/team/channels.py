@@ -1,0 +1,350 @@
+"""聊天工具渠道的对外接口（ADR-0043）：连接 / 断开机器人、账号绑定页、lab 测试渠道。引擎见 channel_engine。
+
+没配 ``AWB_CHANNEL_SECRET_KEY`` 时只有 ``GET /v1/channels/config`` 返回 ``enabled: false``，桌面据此藏起入口。
+权限照 Multica 钉钉：员工所有者或团队空间 owner / admin 能连接、断开；能看到这名员工的人能看连接。
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+import threading
+from typing import Any
+
+from fastapi import APIRouter, Body, Depends, Header, Query
+from fastapi.responses import HTMLResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from awb_cp.service import AccountNotProvisionedError, ControlPlaneError, LdapUnavailableError, LoginError
+from awb_cp.team import channel_engine as ce
+from awb_cp.team import models as tm
+from awb_cp.team.core import (
+    ACTOR_MEMBER,
+    TeamConflict,
+    TeamContext,
+    TeamError,
+    TeamForbidden,
+    TeamNotFound,
+    can_manage_employee,
+    can_view_employee,
+    iso,
+    member_role,
+    new_id,
+    ok,
+    parse_iso,
+    publish,
+    require_member,
+    sha256_hex,
+    user_dependency,
+)
+
+#: 界面上能连的平台（test 只在 lab 开、不进界面）
+UI_TYPES = ("dingtalk", "weaver")
+
+
+def _employee(session: Session, employee_id: str, user_id: str) -> tm.TeamEmployee:
+    employee = session.get(tm.TeamEmployee, employee_id)
+    if employee is None or employee.deleted_at or member_role(session, employee.space_id, user_id) is None:
+        raise TeamNotFound("digital employee not found", "team_employee_not_found")
+    if not can_view_employee(session, employee, user_id):
+        raise TeamForbidden("you do not have access to this digital employee", "team_employee_access_forbidden")
+    return employee
+
+
+def _view(session: Session, inst: tm.TeamChannelInstallation, user_id: str, supervisor: ce.Supervisor) -> dict[str, Any]:
+    employee = session.get(tm.TeamEmployee, inst.employee_id)
+    return {
+        "id": inst.id, "space_id": inst.space_id, "employee_id": inst.employee_id, "channel_type": inst.channel_type,
+        "config": dict(inst.config_json or {}), "bot_name": inst.bot_name, "installer_id": inst.installer_id,
+        "created_at": inst.created_at, "connection": supervisor.state(inst),
+        "can_manage": employee is not None and can_manage_employee(session, employee, user_id),
+    }
+
+
+def _publish_changed(session: Session, inst: tm.TeamChannelInstallation, actor_id: str) -> None:
+    publish(session, "channel:changed", {"installation_id": inst.id, "employee_id": inst.employee_id,
+                                         "channel_type": inst.channel_type},
+            space_id=inst.space_id, actor_type=ACTOR_MEMBER, actor_id=actor_id)
+
+
+def connect(session: Session, config: ce.ChannelConfig, employee: tm.TeamEmployee, user_id: str,
+            channel_type: str, values: Any) -> tm.TeamChannelInstallation:
+    spec = ce.SPECS.get(channel_type)
+    if spec is None or (channel_type == "test" and not config.test_enabled):
+        raise TeamError(f"unsupported channel type {channel_type!r}", "team_channel_type_invalid")
+    if not can_manage_employee(session, employee, user_id):
+        raise TeamForbidden("only the employee owner or a team space owner / admin can connect it",
+                            "team_channel_manage_forbidden")
+    if employee.archived_at:
+        raise TeamConflict("this digital employee is archived", "team_employee_archived")
+    if not isinstance(values, dict):
+        raise TeamError("config must be an object", "team_invalid")
+    public, secrets = {}, {}
+    for f in spec.fields:
+        value = str(values.get(f.key) or "").strip()
+        if len(value) < f.min_len:
+            raise TeamError(f"{f.key} is required (at least {f.min_len} characters)", "team_channel_field_invalid",
+                            data={"field": f.key})
+        (secrets if f.secret else public)[f.key] = value[:1024]
+    route = str(values[spec.route_field]).strip()
+    app_id = sha256_hex(route) if spec.route_hashed else route[:128]
+    active = select(tm.TeamChannelInstallation).where(tm.TeamChannelInstallation.status == "active",
+                                                      tm.TeamChannelInstallation.channel_type == channel_type)
+    if session.scalar(active.where(tm.TeamChannelInstallation.employee_id == employee.user_id)) is not None:
+        raise TeamConflict("this digital employee is already connected; disconnect it first",
+                           "team_channel_already_connected")
+    if session.scalar(active.where(tm.TeamChannelInstallation.app_id == app_id)) is not None:
+        raise TeamConflict(f"another digital employee already uses this {spec.route_field}",
+                           "team_channel_app_in_use", data={"field": spec.route_field})
+    now = iso()
+    inst = tm.TeamChannelInstallation(
+        id=new_id("tchi"), space_id=employee.space_id, employee_id=employee.user_id, channel_type=channel_type,
+        app_id=app_id, config_json=public, secrets_enc=config.seal(secrets), bot_name="", installer_id=user_id,
+        status="active", created_at=now, updated_at=now)
+    session.add(inst)
+    session.flush()
+    _publish_changed(session, inst, user_id)
+    return inst
+
+
+# ---------------------------------------------------------------------------
+# 绑定页
+# ---------------------------------------------------------------------------
+
+_BIND_PAGE = """<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>关联 Beatrice 账号</title>
+<style>
+body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;padding:48px 20px;color:#222;background:#f6f6f7}
+main{max-width:360px;margin:0 auto;background:#fff;border-radius:12px;padding:28px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+h1{font-size:20px;margin:0 0 8px}p{color:#666;font-size:14px;line-height:1.6;margin:0 0 20px}
+label{display:block;font-size:13px;margin:12px 0 6px}input{width:100%;box-sizing:border-box;padding:9px 10px;
+border:1px solid #ccc;border-radius:8px;font-size:15px}button{margin-top:20px;width:100%;padding:10px;border:0;
+border-radius:8px;background:#222;color:#fff;font-size:15px;cursor:pointer}button:disabled{opacity:.5}
+#msg{margin-top:16px;font-size:14px}#msg.err{color:#c62828}#msg.ok{color:#2e7d32}
+</style></head><body><main>
+<h1>关联 Beatrice 账号</h1>
+<p>用你的 Beatrice 账号登录，把聊天工具里的账号和它关联起来。关联后回到聊天里直接发消息即可。</p>
+<form id="f"><label for="u">账号</label><input id="u" autocomplete="username" required>
+<label for="p">密码</label><input id="p" type="password" autocomplete="current-password" required>
+<button id="b">登录并关联</button></form><div id="msg"></div></main>
+<script>
+const token = __TOKEN__;
+document.getElementById("f").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const b = document.getElementById("b"), m = document.getElementById("msg");
+  b.disabled = true; m.textContent = ""; m.className = "";
+  try {
+    const r = await fetch("channel-bind", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({token, username: document.getElementById("u").value,
+                            password: document.getElementById("p").value})});
+    const j = await r.json();
+    if (r.ok) { m.className = "ok"; m.textContent = j.result.message; document.getElementById("f").remove(); }
+    else { m.className = "err"; m.textContent = j.message || "关联失败"; b.disabled = false; }
+  } catch (err) { m.className = "err"; m.textContent = "网络错误，请重试"; b.disabled = false; }
+});
+</script></body></html>"""
+
+
+def redeem_binding(ctx: TeamContext, token: str, username: str, password: str) -> dict[str, Any]:
+    """用 Beatrice 账号密码兑现绑定链接（Multica binding token redeem）。"""
+    with ctx.session() as session:
+        row = session.get(tm.TeamChannelBindingToken, sha256_hex(token)) if token else None
+        expires = parse_iso(row.expires_at) if row else None
+        if row is None or row.used_at or expires is None or expires < parse_iso(iso()):
+            raise TeamError("这个链接已失效，请回到聊天里再发一条消息获取新链接。", "team_channel_binding_expired")
+        inst = session.get(tm.TeamChannelInstallation, row.installation_id)
+        if inst is None or inst.status != "active":
+            raise TeamError("这个机器人已经断开连接。", "team_channel_binding_expired")
+    try:
+        user = ctx.service.password_login(username=username, password=password)["user"]
+    except AccountNotProvisionedError as error:
+        raise TeamError("域账号还没在 Beatrice 开号，请找管理员开通。", "team_channel_login_failed", status=401) from error
+    except LoginError as error:
+        raise TeamError("账号或密码不对。", "team_channel_login_failed", status=401) from error
+    except LdapUnavailableError as error:
+        raise TeamError("域账号服务暂时连不上，请稍后再试。", "team_channel_login_failed", status=503) from error
+    except ControlPlaneError as error:
+        raise TeamError(str(error), "team_channel_login_failed", status=401) from error
+    with ctx.session() as session:
+        row = session.get(tm.TeamChannelBindingToken, sha256_hex(token))
+        if row is None or row.used_at:
+            raise TeamError("这个链接已失效，请回到聊天里再发一条消息获取新链接。", "team_channel_binding_expired")
+        row.used_at = iso()
+        binding = session.get(tm.TeamChannelUserBinding, (row.installation_id, row.external_user_id))
+        if binding is None:
+            session.add(tm.TeamChannelUserBinding(installation_id=row.installation_id,
+                                                  external_user_id=row.external_user_id, space_id=row.space_id,
+                                                  user_id=user["id"], created_at=iso()))
+        else:
+            binding.user_id = user["id"]
+        name = user.get("display_name") or user.get("username")
+        joined = member_role(session, row.space_id, user["id"]) is not None
+    message = f"已关联为 {name}，回到聊天里直接发消息即可。"
+    if not joined:
+        message = f"已关联为 {name}。不过你还不是这个团队空间的成员，请先请管理员把你加进去。"
+    return {"user_id": user["id"], "message": message}
+
+
+# ---------------------------------------------------------------------------
+# lab 测试渠道：用 HTTP 塞入站消息、读发出去的消息，验收用例驱动整条链路
+# ---------------------------------------------------------------------------
+
+#: installation_id -> 发出去的消息（进程内存，只给 lab 用）
+TEST_OUTBOX: dict[str, list[dict[str, Any]]] = {}
+_OUTBOX_LOCK = threading.Lock()
+
+
+class TestChannel:
+    __test__ = False  # 不是 pytest 用例类
+
+    def __init__(self, info: ce.InstallationInfo, _handler: Any) -> None:
+        self.info = info
+
+    def connect(self, stop: threading.Event) -> None:
+        stop.wait()
+
+    def send(self, out: ce.OutboundMessage) -> str:
+        message_id = new_id("tmsg")
+        with _OUTBOX_LOCK:
+            TEST_OUTBOX.setdefault(self.info.id, []).append({"id": message_id, **out.__dict__})
+        return message_id
+
+
+def _test_installation(ctx: TeamContext, config: ce.ChannelConfig, inst_id: str, secret: str | None) -> None:
+    with ctx.session() as session:
+        inst = session.get(tm.TeamChannelInstallation, inst_id)
+        if inst is None or inst.channel_type != "test" or config.open(inst.secrets_enc).get("secret") != secret:
+            raise TeamNotFound("test channel not found", "team_channel_not_found")
+
+
+def _media(items: Any) -> list[ce.Media]:
+    out = []
+    for item in items or []:
+        try:
+            data = base64.b64decode(str(item.get("data_b64") or ""), validate=True)
+        except (binascii.Error, ValueError) as error:
+            raise TeamError("media data_b64 is not base64", "team_invalid") from error
+        out.append(ce.Media(filename=str(item.get("filename") or "file"),
+                            content_type=str(item.get("content_type") or "application/octet-stream"), data=data))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 路由
+# ---------------------------------------------------------------------------
+
+
+def register(router: APIRouter, ctx: TeamContext) -> None:
+    config = ce.load_config(ctx.settings)
+    current_user = user_dependency(ctx)
+
+    @router.get("/v1/channels/config")
+    def channel_config(user: dict = Depends(current_user)) -> Any:
+        if config is None:
+            return ok({"enabled": False, "types": []})
+        return ok({"enabled": True, "types": [
+            {"type": t, "fields": [{"key": f.key, "secret": f.secret, "min_len": f.min_len} for f in ce.SPECS[t].fields],
+             "adapter_ready": t in ce.FACTORIES} for t in UI_TYPES]})
+
+    if config is None:
+        return
+
+    supervisor = ce.Supervisor(ctx, config)
+    engine = ce.Router(ctx, config, supervisor)
+    supervisor.handler = engine.handle
+    ctx.services["channels"] = engine
+    ctx.bus.on("run.status_changed", engine.on_run_status_changed)
+    ctx.jobs.add("channel-supervisor", 5.0, supervisor.reconcile)
+    if config.test_enabled:
+        ce.FACTORIES["test"] = TestChannel
+    else:
+        ce.FACTORIES.pop("test", None)
+
+    @router.get("/v1/employees/{employee_id}/channels")
+    def employee_channels(employee_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            employee = _employee(session, employee_id, user["id"])
+            rows = session.scalars(select(tm.TeamChannelInstallation).where(
+                tm.TeamChannelInstallation.employee_id == employee.user_id,
+                tm.TeamChannelInstallation.status == "active").order_by(tm.TeamChannelInstallation.created_at))
+            return ok([_view(session, row, user["id"], supervisor) for row in rows])
+
+    @router.post("/v1/employees/{employee_id}/channels")
+    def connect_channel(employee_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                        user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            employee = _employee(session, employee_id, user["id"])
+            inst = connect(session, config, employee, user["id"], str(body.get("channel_type") or ""),
+                           body.get("config"))
+            view = _view(session, inst, user["id"], supervisor)
+        supervisor.reconcile()
+        return ok(view)
+
+    @router.get("/v1/spaces/{space_id}/channels")
+    def space_channels(space_id: str, channel_type: str = Query(default=""), user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            query = select(tm.TeamChannelInstallation).where(tm.TeamChannelInstallation.space_id == space_id,
+                                                             tm.TeamChannelInstallation.status == "active")
+            if channel_type:
+                query = query.where(tm.TeamChannelInstallation.channel_type == channel_type)
+            out = []
+            for row in session.scalars(query.order_by(tm.TeamChannelInstallation.created_at)):
+                employee = session.get(tm.TeamEmployee, row.employee_id)
+                if employee is not None and can_view_employee(session, employee, user["id"]):
+                    out.append(_view(session, row, user["id"], supervisor))
+            return ok(out)
+
+    @router.delete("/v1/channels/{installation_id}")
+    def disconnect_channel(installation_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            inst = session.get(tm.TeamChannelInstallation, installation_id)
+            if inst is None or inst.status != "active" or member_role(session, inst.space_id, user["id"]) is None:
+                raise TeamNotFound("channel connection not found", "team_channel_not_found")
+            employee = session.get(tm.TeamEmployee, inst.employee_id)
+            if employee is None or not can_manage_employee(session, employee, user["id"]):
+                raise TeamForbidden("only the employee owner or a team space owner / admin can disconnect it",
+                                    "team_channel_manage_forbidden")
+            inst.status, inst.revoked_at, inst.updated_at = "revoked", iso(), iso()
+            _publish_changed(session, inst, user["id"])
+        supervisor.reconcile()
+        return ok({"disconnected": installation_id})
+
+    # ---------------- 绑定页（成员从聊天里点开，不带 Beatrice 登录态） ----------------
+
+    @router.get("/channel-bind", response_class=HTMLResponse)
+    def bind_page(token: str = Query(default="")) -> Any:
+        return HTMLResponse(_BIND_PAGE.replace("__TOKEN__", json.dumps(token).replace("<", "\\u003c")))
+
+    @router.post("/channel-bind")
+    def bind(body: dict[str, Any] = Body(default_factory=dict)) -> Any:
+        return ok(redeem_binding(ctx, str(body.get("token") or ""), str(body.get("username") or ""),
+                                 str(body.get("password") or "")))
+
+    # ---------------- lab 测试渠道 ----------------
+
+    if not config.test_enabled:
+        return
+
+    @router.post("/hooks/channel-test/{installation_id}/inbound")
+    def test_inbound(installation_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                     x_channel_test_secret: str | None = Header(default=None)) -> Any:
+        _test_installation(ctx, config, installation_id, x_channel_test_secret)
+        msg = ce.InboundMessage(
+            installation_id=installation_id, message_id=str(body.get("message_id") or ""),
+            chat_id=str(body.get("chat_id") or ""), chat_type=str(body.get("chat_type") or ce.P2P),
+            sender_id=str(body.get("sender_id") or ""), text=str(body.get("text") or ""),
+            sender_name=str(body.get("sender_name") or ""), thread_id=str(body.get("thread_id") or ""),
+            addressed_to_bot=bool(body.get("addressed_to_bot")), media=_media(body.get("media")))
+        if not msg.chat_id or not msg.sender_id or msg.chat_type not in (ce.P2P, ce.GROUP):
+            raise TeamError("chat_id, sender_id and chat_type (p2p / group) are required", "team_invalid")
+        return ok(engine.handle(msg).view())
+
+    @router.get("/hooks/channel-test/{installation_id}/outbox")
+    def test_outbox(installation_id: str, x_channel_test_secret: str | None = Header(default=None)) -> Any:
+        _test_installation(ctx, config, installation_id, x_channel_test_secret)
+        with _OUTBOX_LOCK:
+            return ok(list(TEST_OUTBOX.get(installation_id, [])))

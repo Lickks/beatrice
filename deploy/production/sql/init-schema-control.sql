@@ -309,6 +309,96 @@ CREATE TABLE IF NOT EXISTS team_blobs (
 	KEY idx_team_blobs_space (space_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_channel_binding_tokens (
+	token_hash VARCHAR(64) NOT NULL, 
+	installation_id VARCHAR(64) NOT NULL, 
+	external_user_id VARCHAR(128) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	expires_at VARCHAR(40) NOT NULL, 
+	used_at VARCHAR(40), 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (token_hash)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_channel_chat_bindings (
+	id VARCHAR(64) NOT NULL, 
+	installation_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	external_chat_id VARCHAR(128) NOT NULL, 
+	thread_id VARCHAR(128) NOT NULL, 
+	chat_type VARCHAR(8) NOT NULL, 
+	chat_id VARCHAR(64) NOT NULL, 
+	pending_fresh BOOL NOT NULL DEFAULT 0, 
+	created_at VARCHAR(40) NOT NULL, 
+	updated_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_team_channel_chat_binding UNIQUE (installation_id, external_chat_id, thread_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_channel_inbound_audit (
+	id VARCHAR(64) NOT NULL, 
+	installation_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	message_id VARCHAR(128) NOT NULL, 
+	external_user_id VARCHAR(128) NOT NULL, 
+	reason VARCHAR(32) NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	KEY idx_team_channel_audit_inst (installation_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_channel_inbound_dedup (
+	installation_id VARCHAR(64) NOT NULL, 
+	message_id VARCHAR(128) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	status VARCHAR(16) NOT NULL, 
+	claim_token VARCHAR(64) NOT NULL, 
+	claimed_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (installation_id, message_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_channel_installations (
+	id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	employee_id VARCHAR(64) NOT NULL, 
+	channel_type VARCHAR(16) NOT NULL, 
+	app_id VARCHAR(128) NOT NULL, 
+	config_json JSON NOT NULL, 
+	secrets_enc TEXT NOT NULL, 
+	bot_name VARCHAR(256) NOT NULL, 
+	installer_id VARCHAR(64) NOT NULL, 
+	status VARCHAR(16) NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	updated_at VARCHAR(40) NOT NULL, 
+	revoked_at VARCHAR(40), 
+	PRIMARY KEY (id), 
+	KEY idx_team_channel_inst_app (channel_type, app_id), 
+	KEY idx_team_channel_inst_employee (employee_id, channel_type)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_channel_run_deliveries (
+	run_id VARCHAR(64) NOT NULL, 
+	installation_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	external_chat_id VARCHAR(128) NOT NULL, 
+	thread_id VARCHAR(128) NOT NULL, 
+	reply_to VARCHAR(128) NOT NULL, 
+	status VARCHAR(16) NOT NULL, 
+	error TEXT, 
+	created_at VARCHAR(40) NOT NULL, 
+	sent_at VARCHAR(40), 
+	PRIMARY KEY (run_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_channel_user_bindings (
+	installation_id VARCHAR(64) NOT NULL, 
+	external_user_id VARCHAR(128) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	user_id VARCHAR(64) NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (installation_id, external_user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_chat_commands (
 	id VARCHAR(64) NOT NULL,
 	chat_id VARCHAR(64) NOT NULL,

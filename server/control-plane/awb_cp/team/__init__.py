@@ -57,6 +57,8 @@ MODULES = (
     "merge_requests",
     "templates",
     "quota",
+    # 聊天工具渠道（ADR-0043）
+    "channels",
 )
 
 
