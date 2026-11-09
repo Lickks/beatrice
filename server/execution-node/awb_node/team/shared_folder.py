@@ -46,7 +46,9 @@ class SyncError(Exception):
 def _worker(op: Any, command: str, ws: Path, stdin: bytes) -> bytes:
     from awb_node.git.git_probe import drop_privileges_preexec
 
-    done = subprocess.run([sys.executable, "-I", str(WORKER), command, str(ws)], input=stdin, capture_output=True,
+    # 脚本内容经 -c 交给子进程：节点代码目录是 awb:awb 0750，operator 读不到包里的文件
+    done = subprocess.run([sys.executable, "-I", "-c", WORKER.read_text(encoding="utf-8"), command, str(ws)],
+                          input=stdin, capture_output=True,
                           cwd="/", timeout=WORKER_TIMEOUT, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                                                                 "LANG": "C.UTF-8"},
                           preexec_fn=drop_privileges_preexec(op.unix_uid, op.unix_gid), check=False)
