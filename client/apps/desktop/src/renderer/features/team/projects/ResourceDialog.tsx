@@ -1,13 +1,15 @@
 /**
  * 添加 / 编辑项目资源（Multica project-resources-section + github-ref-dialog 的 Beatrice 版）：
  *
+ * - 共享文件夹（默认）：不用填，Beatrice 存一份、所有数字员工共用；可选一个本机文件夹作初始内容。一个项目只能一个，
+ *   编辑时只能改名称（服务端不让它和别的资源互换，里面的文件会丢）
  * - 已有 Git 仓库：地址 + 可选 ref
  * - 在 GitLab 上新建：仓库名（空 = 用项目名）+ 可选一个本机文件夹作第一次提交（main 打 zip 传 blob）；
  *   空间设置里没连 GitLab 或没设「新建仓库的组」时不能选，写明去哪设。只在添加时有，编辑时没有
  * - SVN 仓库：主机 id + 仓库地址；每名员工用自己在这台主机上的账号 checkout 一份（ADR-0039）
  * - SSH 项目：主机 id + 绝对目录；主机是数字员工自己 ~/.ssh 里登记的，候选取自能看到的员工
  *
- * 编辑能在 Git / SVN / SSH 之间换（服务端不让改 AWB / SSH，跨这两类时由调用方用新资源替换旧的）；还没转成 Git 的老资源编辑时按 Git 填；
+ * 编辑能在 Git / SVN / SSH 之间换（服务端不让改 AWB / SSH，跨这两类时由调用方用新资源替换旧的）；
  * 资源最近一次拉取失败过（failure）时，把出问题的字段标红、下面写原因，改了这个字段就不再标。
  * Git 地址格式不对（或带了令牌）时字段下面写红字，保存按钮不可点。
  * 输入框里按回车 = 点保存；地址框里贴浏览器地址栏的 `…/tree/分支`（GitLab 是 `…/-/tree/分支`）、或敲完离开输入框时，会自动拆成仓库地址和 ref
@@ -27,18 +29,19 @@ import { TeamApiError } from '../api';
 import { teamQueryClient } from '../query/client';
 import { sshHostCandidatesOptions, vcsConnectionsOptions, type HostCandidate } from '../query/pageQueries';
 import { Field, ProjectDialog } from './controls';
-import { type ResourceInput, type TeamProjectResource, gitUrlProblem, resourceMode, runErrorDetail, splitGitUrlRef } from './model';
+import { type ResourceInput, type TeamProjectResource, gitUrlProblem, isShared, resourceMode, runErrorDetail, splitGitUrlRef } from './model';
 
-type Choice = 'git' | 'new' | 'svn' | 'ssh';
+type Choice = 'shared' | 'git' | 'new' | 'svn' | 'ssh';
 
 /** 服务端这几种错误码换成说人话的原因；其余照原文 */
-const ERROR_CODES = ['team_gitlab_repo_not_configured', 'team_gitlab_repo_exists'] as const;
+const ERROR_CODES = ['team_gitlab_repo_not_configured', 'team_gitlab_repo_exists', 'team_resource_duplicate'] as const;
 
 const NO_HOSTS: HostCandidate[] = [];
 
 function initialChoice(res?: ResourceInput): Choice {
-  if (!res) return 'git';
-  return res.kind === 'awb' ? 'git' : res.kind;
+  if (!res) return 'shared';
+  if (res.kind !== 'awb') return res.kind;
+  return isShared(res) ? 'shared' : 'git';
 }
 
 function str(ref: unknown, key: string): string {
@@ -136,6 +139,7 @@ export function ResourceForm({
   const urlProblem = choice === 'git' ? gitUrlProblem(gitUrl) : '';
   const input = useMemo((): ResourceInput | null => {
     const base = { label: label.trim() || undefined };
+    if (choice === 'shared') return { ...base, kind: 'awb', ref: { source: 'shared', ...(blob && !initial ? { blob_id: blob.id } : {}) } };
     if (choice === 'git')
       return gitUrl.trim() && !urlProblem
         ? { ...base, kind: 'awb', ref: { source: 'git', git_url: gitUrl.trim(), ...(gitRef.trim() ? { ref: gitRef.trim() } : {}) } }
@@ -150,7 +154,7 @@ export function ResourceForm({
     return hostId.trim() && dir.trim()
       ? { ...base, kind: 'ssh', ref: { host_id: hostId.trim(), dir: dir.trim(), ...(host ? { host_label: host.label } : {}) } }
       : null;
-  }, [choice, gitUrl, gitRef, urlProblem, repoGroup, repoName, blob, hostId, dir, svnUrl, label, hosts]);
+  }, [choice, gitUrl, gitRef, urlProblem, repoGroup, repoName, blob, hostId, dir, svnUrl, label, hosts, initial]);
   useEffect(() => onDraft?.(input, !!urlProblem), [input, urlProblem]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 拉取失败过：Git 标地址；SVN 标地址；SSH 解析不了主机标主机，否则标目录。改了那个字段就不再标
@@ -217,7 +221,21 @@ export function ResourceForm({
     onBlur: () => void splitGitUrl(gitUrl),
   };
 
-  const choices: Choice[] = initial ? ['git', 'svn', 'ssh'] : ['git', 'new', 'svn', 'ssh'];
+  // 不用 Field：<label> 包住按钮会把整段说明变成按钮的名字，点说明文字也会弹选择框
+  const folderPicker = (hint: string) => (
+    <div role="group" aria-label={t('resource.folder')} className="mb-3">
+      <span className="mb-1 block text-xs text-muted-foreground">{t('resource.folder')}</span>
+      <div className="flex items-center gap-2">
+        <Button variant="secondary" size="sm" loading={busy} onClick={() => void pickFolder()}>
+          {t('resource.pickFolder')}
+        </Button>
+        {blob && <span className="truncate text-sm">{blob.name || blob.id}</span>}
+      </div>
+      <p className="mt-1 text-xs text-[var(--text-secondary)]">{t(hint)}</p>
+    </div>
+  );
+
+  const choices: Choice[] = initial ? (isShared(initial) ? ['shared'] : ['git', 'svn', 'ssh']) : ['shared', 'git', 'new', 'svn', 'ssh'];
 
   return (
     <>
@@ -259,22 +277,14 @@ export function ResourceForm({
         </p>
       )}
 
+      {choice === 'shared' && !initial && folderPicker('resource.sharedFolderHint')}
+
       {choice === 'new' && repoGroup && (
         <>
           <Field label={t('resource.repoName')} hint={t('resource.repoNameHint', { group: repoGroup.repo_namespace })}>
             <Input value={repoName} onChange={setRepoName} {...enterSubmits} size="md" ariaLabel={t('resource.repoName')} />
           </Field>
-          {/* 不用 Field：<label> 包住按钮会把整段说明变成按钮的名字，点说明文字也会弹选择框 */}
-          <div role="group" aria-label={t('resource.folder')} className="mb-3">
-            <span className="mb-1 block text-xs text-muted-foreground">{t('resource.folder')}</span>
-            <div className="flex items-center gap-2">
-              <Button variant="secondary" size="sm" loading={busy} onClick={() => void pickFolder()}>
-                {t('resource.pickFolder')}
-              </Button>
-              {blob && <span className="truncate text-sm">{blob.name || blob.id}</span>}
-            </div>
-            <p className="mt-1 text-xs text-[var(--text-secondary)]">{t('resource.folderHint')}</p>
-          </div>
+          {folderPicker('resource.folderHint')}
         </>
       )}
 
@@ -338,7 +348,7 @@ export function ResourceForm({
   );
 }
 
-/** 模式徽标：Git = 并行，SVN = 每人一份，其余 = 原地。 */
+/** 模式徽标：Git = 并行，共享文件夹 = 共享，SVN = 每人一份，SSH = 原地。 */
 export function ModeBadge({ input, withHint = false }: { input: ResourceInput; withHint?: boolean }) {
   const { t } = useTranslation('teamProjects');
   const mode = resourceMode(input);
@@ -360,12 +370,11 @@ export function ModeBadge({ input, withHint = false }: { input: ResourceInput; w
   );
 }
 
-/** 资源的类型名和完整地址：Git 地址+ref、SVN 主机 · 地址、上传的文件夹名、空目录、SSH 主机:目录。 */
+/** 资源的类型名和完整地址：Git 地址+ref、SVN 主机 · 地址、SSH 主机:目录；共享文件夹没有地址。 */
 export function resourceSummary(res: ResourceInput, t: (key: string) => string): { kind: string; detail: string } {
   const ref = res.ref as Record<string, string>;
   if (res.kind === 'svn') return { kind: t('resource.kind.svn'), detail: `${ref.host_label || ref.host_id} · ${ref.url}` };
   if (res.kind === 'ssh') return { kind: t('resource.kind.ssh'), detail: `${ref.host_label || ref.host_id}:${ref.dir}` };
   if (ref.source === 'git') return { kind: t('resource.kind.git'), detail: ref.ref ? `${ref.git_url} @ ${ref.ref}` : ref.git_url };
-  if (ref.source === 'upload') return { kind: t('resource.kind.upload'), detail: res.label || ref.blob_id };
-  return { kind: t('resource.kind.empty'), detail: res.label || '' };
+  return { kind: t('resource.kind.shared'), detail: '' };
 }

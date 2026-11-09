@@ -439,7 +439,7 @@ def create_project(
     resources = fields.get("resources") or []
     if not isinstance(resources, list):
         raise TeamError("resources must be an array", "team_invalid")
-    added = [_insert_resource(session, ctx, row, res, actor_id, i) for i, res in enumerate(resources)]
+    added = [_insert_resource(session, ctx, row, res, actor_type, actor_id, i) for i, res in enumerate(resources)]
     _publish(session, "project:created", {"project": project_view(session, row)}, space_id, actor_type, actor_id)
     for res in added:
         _publish(session, "project_resource:created", {"project_id": row.id, "resource": resource_view(res)},
@@ -529,7 +529,8 @@ def _new_repo(session: Session, ctx: TeamContext, project: tm.TeamProject, ref: 
 
 
 def _insert_resource(
-    session: Session, ctx: TeamContext, project: tm.TeamProject, fields: Any, actor_id: str, position: int
+    session: Session, ctx: TeamContext, project: tm.TeamProject, fields: Any, actor_type: str, actor_id: str,
+    position: int,
 ) -> tm.TeamProjectResource:
     if not isinstance(fields, dict):
         raise TeamError("resource must be an object", "team_invalid")
@@ -555,14 +556,28 @@ def _insert_resource(
     )
     session.add(row)
     session.flush()
+    if ref.get("source") == "shared" and isinstance(raw, dict) and _str(raw, "blob_id"):
+        _seed_shared(session, ctx, project, row, _str(raw, "blob_id"), actor_type=actor_type, actor_id=actor_id)
     return row
+
+
+def _seed_shared(session: Session, ctx: TeamContext, project: tm.TeamProject, row: tm.TeamProjectResource,
+                 blob_id: str, *, actor_type: str, actor_id: str) -> None:
+    """新加的共享文件夹带了本机文件夹（zip）：解开作初始内容。"""
+    from awb_cp.team.blobs import read_blob
+    from awb_cp.team.project_files import import_zip
+
+    blob = session.get(tm.TeamBlob, blob_id)
+    if blob is None or blob.space_id != project.space_id or not blob.filename.lower().endswith(".zip"):
+        raise TeamError("blob_id must be a .zip uploaded to this team space", "team_invalid")
+    import_zip(session, ctx, row, read_blob(ctx, blob_id), actor_type=actor_type, actor_id=actor_id)
 
 
 def add_resource(
     session: Session, ctx: TeamContext, project_id: str, *, actor_type: str, actor_id: str, fields: dict[str, Any]
 ) -> tm.TeamProjectResource:
     project = _get_project(session, project_id)
-    row = _insert_resource(session, ctx, project, fields, actor_id, len(project_resources(session, project.id)))
+    row = _insert_resource(session, ctx, project, fields, actor_type, actor_id, len(project_resources(session, project.id)))
     _publish(session, "project_resource:created", {"project_id": project.id, "resource": resource_view(row)},
              project.space_id, actor_type, actor_id)
     return row

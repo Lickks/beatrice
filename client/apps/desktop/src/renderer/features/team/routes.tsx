@@ -26,6 +26,7 @@ import { IssuesPage } from './pages/IssuesPage';
 import { MemberDetailPage } from './pages/MemberDetailPage';
 import { MyIssuesPage } from './pages/MyIssuesPage';
 import { ProjectDetailPage } from './pages/ProjectDetailPage';
+import { ProjectFilesPage } from './pages/ProjectFilesPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { SkillDetailPage } from './pages/SkillDetailPage';
 import { SkillsPage } from './pages/SkillsPage';
@@ -67,6 +68,7 @@ export const teamRoute: RouteObject = {
         { path: 'issues/:issueId', element: <IssueDetailPage /> },
         { path: 'projects', element: <ProjectsPage /> },
         { path: 'projects/:projectId', element: <ProjectDetailPage /> },
+        { path: 'projects/:projectId/files', element: <ProjectFilesPage /> },
         { path: 'autopilots', element: <AutopilotsPage /> },
         { path: 'autopilots/:autopilotId', element: <AutopilotDetailPage /> },
         { path: 'employees', element: <EmployeesPage /> },

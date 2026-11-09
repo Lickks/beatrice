@@ -45,12 +45,11 @@ export interface TeamProject {
 }
 
 export type ResourceRef =
+  /** 共享文件夹：Beatrice 存一份，所有数字员工共用（blob_id 只在添加时：本机文件夹打的 zip 作初始内容） */
+  | { source: 'shared'; converted_from?: string; blob_id?: string }
   | { source: 'git'; git_url: string; ref?: string; default_branch_hint?: string }
   /** 只在添加时：让控制面在空间连的 GitLab 上新建仓库（可带上传的文件夹作第一次提交），存下来就是 git */
   | { source: 'new'; name?: string; blob_id?: string }
-  /** 还没转成 Git 的老资源：每名员工工位里各一份目录 */
-  | { source: 'upload'; blob_id: string }
-  | { source: 'empty' }
   | { host_id: string; host_label?: string; dir: string }
   /** SVN 仓库：每名员工用自己的 SSH 账号在这台主机上 checkout 一份（ADR-0039） */
   | { host_id: string; host_label?: string; url: string };
@@ -67,26 +66,28 @@ export interface TeamProjectResource extends ResourceInput {
   position: number;
 }
 
-/** 还没转成 Git 的老资源（每名员工工位里各一份的空目录 / 上传目录）。 */
-export function isLegacyDir(res: ResourceInput): boolean {
-  return res.kind === 'awb' && 'source' in res.ref && (res.ref.source === 'empty' || res.ref.source === 'upload');
+export function isShared(res: ResourceInput): boolean {
+  return res.kind === 'awb' && 'source' in res.ref && res.ref.source === 'shared';
 }
 
-/** 后台转成 GitLab 仓库失败的原因（ref.convert_error）。 */
-export function legacyError(res: ResourceInput): string {
-  const error = (res.ref as { convert_error?: unknown }).convert_error;
-  return typeof error === 'string' ? error : '';
+export function isGit(res: ResourceInput): boolean {
+  return res.kind === 'awb' && 'source' in res.ref && res.ref.source === 'git';
 }
 
 /**
- * Git（含新建的仓库）= 并行（每个任务一个 worktree），SVN = 每名员工一份（员工之间并行），其余 = 原地（同一时间只跑一次）
- * ——与服务端 resource_execution 一致。
+ * 执行模式，与服务端 resource_execution 一致：Git（含新建的仓库）= 并行（每个任务一个 worktree）；
+ * 共享文件夹 = 共享（员工同时干活，结束时同步）；SVN = 每名员工一份（员工之间并行）；SSH = 原地（同一时间只跑一次）。
  */
-export function resourceMode(res: ResourceInput): 'worktree' | 'per_employee' | 'in_place' {
+export function resourceMode(res: ResourceInput): 'worktree' | 'shared' | 'per_employee' | 'in_place' {
   if (res.kind === 'svn') return 'per_employee';
-  return res.kind === 'awb' && 'source' in res.ref && (res.ref.source === 'git' || res.ref.source === 'new')
-    ? 'worktree'
-    : 'in_place';
+  if (res.kind !== 'awb' || !('source' in res.ref)) return 'in_place';
+  return res.ref.source === 'shared' ? 'shared' : 'worktree';
+}
+
+/** 项目文件的下载地址（主进程只放行这几种，见 main/team/ipc.ts projectFileUrl）。 */
+export function projectFileUrl(resourceId: string, kind: 'shared' | 'git', path: string, versionId?: string): string {
+  const query = versionId ? `version_id=${encodeURIComponent(versionId)}` : `path=${encodeURIComponent(path)}`;
+  return `/team/v1/project-resources/${resourceId}/${kind === 'shared' ? 'files' : 'git'}/content?${query}`;
 }
 
 /** SVN 资源的地址（不是 SVN 资源返回 null） */
@@ -222,7 +223,7 @@ export function splitGitUrlRef(input: string): { url: string; ref?: string } {
   return m && ref ? { url: m[1].replace(/\.git$/i, ''), ref } : { url: input };
 }
 
-/** 没填名称时的卡片标题：Git 取仓库名，SVN 取地址最后一级（trunk 取它上一级），SSH 取最后一级目录，上传 / 空目录没有（用类型名）。 */
+/** 没填名称时的卡片标题：Git 取仓库名，SVN 取地址最后一级（trunk 取它上一级），SSH 取最后一级目录，共享文件夹没有（用类型名）。 */
 export function resourceTitle(res: ResourceInput): string {
   if (res.label) return res.label;
   const git = gitRef(res);

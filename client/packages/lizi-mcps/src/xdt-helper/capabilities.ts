@@ -279,14 +279,26 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     ].join(' '),
   },
   {
+    key: 'team-project-files',
+    title: '团队项目的共享文件夹与文件页(Team 模式)',
+    oneLiner: '项目资源默认是 Beatrice 自己存的共享文件夹: 所有数字员工共用一份文件, 不需要 GitLab; 项目详情的「文件」里能浏览、上传、下载、看历史和恢复。',
+    detail: [
+      '添加: 项目详情 → 资源 → 添加资源 → 「共享文件夹」(默认选中), 不用填任何东西, 可选一个本机文件夹作为初始内容。一个项目只能一个, 移除会连同里面的文件一起删。',
+      '数字员工运行开始时共享文件夹被拉进它的工作目录, 运行结束时改动自动传回; 两个员工同时改了同一个文件: 文本改的不是同一处就自动合并, 否则后传回的另存为「名字(员工名 的版本).扩展名」, 执行日志里会写。node_modules / .git / Office 锁文件 / 超过 512 MB 的文件不同步。单个项目上限 2 GB, 每个文件留最近 20 版、90 天。',
+      '文件页: 项目详情头部「文件」或资源卡片上的「浏览文件」。网盘式列表, 点文件弹出预览(图片、PDF、Markdown、文本、表格; Excel / Word / PPT 用「用系统程序打开」, 打开的是副本, 改完要重新上传), 能拖文件或文件夹进来上传, 「…」里下载、改名、历史版本、删除, 右上角「最近删除」能找回删掉的文件。Git 仓库在同一个页面只读浏览默认分支(要在空间连的 GitLab 上), SSH 项目只显示地址。',
+      '老的「每名员工各一份」的空目录 / 上传资源已经自动转成共享文件夹。',
+      'agent 侧: beatrice_team 的 project_resource_add {kind: awb, ref: {source: shared}} 加共享文件夹; project_file_list / project_file_download / project_file_upload / project_file_delete 读写任何项目的共享文件夹。',
+    ].join(' '),
+  },
+  {
     key: 'team-project-repos',
     title: '团队项目的代码仓库(Team 模式)',
-    oneLiner: '项目资源要么挂已有的 Git 仓库, 要么让 Beatrice 在团队空间连的 GitLab 上新建一个, 也可以挂 SVN 仓库; Git 项目里数字员工每个任务在自己的分支上干活, SVN 项目里每名员工在远程机上自己的工作副本里干活。',
+    oneLiner: '研发项目的资源可以挂已有的 Git 仓库, 或让 Beatrice 在团队空间连的 GitLab 上新建一个, 也可以挂 SVN 仓库; Git 项目里数字员工每个任务在自己的分支上干活, SVN 项目里每名员工在远程机上自己的工作副本里干活。',
     detail: [
       '新建: 项目详情 → 资源 → 添加资源 → 「在 GitLab 上新建」, 仓库名不填就用项目名, 可以选一个本机文件夹作为第一次提交(不选就是只有 README 的仓库)。仓库是私有的, 建在设置 → 代码里给 GitLab 连接设的「新建仓库放在哪个组」下, main 受保护, 只有 Maintainer 能推和合并。没连 GitLab 或没设组时这个选项不能用, 要先让空间 owner / admin 去设。',
       '数字员工推分支、开合并请求用它自己的 GitLab 账号(员工环境变量 GITLAB_TOKEN), 所以它的账号要在那个组里。',
       'SVN 仓库: 添加资源 → 「SVN 仓库」, 选一台数字员工登记过的 SSH 主机、填 SVN 地址。每名员工用自己在那台主机上的账号, 在 ~/beatrice/ 下 checkout 一份, 每次开工先 svn update, 员工之间可以同时干活; SVN 登录用那个账号自己的(登录缓存或 svn+ssh 密钥), Beatrice 不存 SVN 密码。svn commit 直接进主线、没有合并请求, 平台不替它提交; 提交说明带任务编号的版本会记到任务侧栏「SVN 提交」里, 没提交的文件也会列出来(只在那名员工自己那份里)。员工的 SSH 工具开关要开着。',
-      'agent 侧: beatrice_team 的 project_resource_add {kind: awb, ref: {source: new, name?}} 新建仓库(只能在添加时), {source: git, git_url, ref?} 挂已有仓库, kind: svn {host_id, url} 挂 SVN 仓库, kind: ssh 挂远程机器上的目录。',
+      'agent 侧: beatrice_team 的 project_resource_add {kind: awb, ref: {source: new, name?}} 新建仓库(只能在添加时), {source: git, git_url, ref?} 挂已有仓库, {source: shared} 加共享文件夹, kind: svn {host_id, url} 挂 SVN 仓库, kind: ssh 挂远程机器上的目录。',
     ].join(' '),
   },
   {

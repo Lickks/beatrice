@@ -75,8 +75,7 @@
       "window_exhausted": "Beatrice 5-hour quota used up, resets at {{time}}",
       "window_exhausted_soon": "Beatrice 5-hour quota used up, resets soon"
     },
-    "api_invalid_request": "Conversation history broken, retrying from scratch",
-    "project_needs_gitlab": "Project is not a GitLab repository yet"
+    "api_invalid_request": "Conversation history broken, retrying from scratch"
   },
   "waiting": "Waiting for the digital employee to start…",
   "copyAll": "Copy all",
@@ -131,8 +130,7 @@
     "provider_rejected": "The model provider rejected the request; retry later.",
     "quota": {
       "window_exhausted": "This run restarts automatically once the quota resets; no need to retry."
-    },
-    "project_needs_gitlab": "This project is still a separate directory per employee, so reviewers and other employees cannot see changes made here. Ask a space owner or admin to connect GitLab under Settings → Code and set the group for new repositories; the project is then converted to a GitLab repository automatically. Retry after that."
+    }
   },
   "teamServer": "team",
   "teamTool": {
@@ -280,5 +278,17 @@
     "none": "Nothing was committed to SVN in this run",
     "uncommitted": "{{count}} files are still uncommitted, only in this digital employee's own working copy: {{files}}",
     "failed": "Could not read this run's SVN commits: {{error}}"
+  },
+  "sync": {
+    "ok": "Synced to the shared folder: {{count}} file(s)",
+    "failed": "Not synced to the shared folder; the changes are still in the digital employee's workspace and are sent again when its next run starts: {{error}}",
+    "merged": "{{count}} of them were merged with someone else's changes.",
+    "copy": "\"{{path}}\" was changed by someone else at the same time; this run's version was saved as \"{{copy}}\"",
+    "skipped": "Not synced: {{files}}",
+    "reason": {
+      "too_large": "over 512 MB",
+      "changed_by_others": "changed by someone else, not deleted",
+      "bad_name": "unusable file name"
+    }
   }
 }

@@ -1,24 +1,28 @@
 /**
  * 项目详情右栏的资源区：列出资源（标题 = 名称或仓库名 / 目录名、类型、完整地址、模式徽标），添加、编辑、移除（照 Multica 点了直接移除、不确认，提示「已移除资源」）。
+ * 共享文件夹和 Git 仓库的卡片上有「浏览文件」，进项目文件页并选中这个资源。移除共享文件夹会连同里面的文件一起删，先确认。
  * 某个资源导致运行在准备工作环境时失败（近似判断见 resourceFailure），卡片标红并在底部写「最近一次拉取失败：原因」和「编辑」；
  * 编辑对话框里把出问题的字段标红。给了 focus 就把那张卡滚到可视区中间、描一圈边闪 2 秒（从「N 条任务运行失败」跳过来）。
  */
-import { AlertCircle, Pencil, Plus, Trash2 } from 'lucide-react';
+import { AlertCircle, FolderOpen, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
+import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 
 import { TeamTip } from '../components/TeamTip';
 import { teamApi } from '../api';
 import { revealBottom } from '../components/scrollFollow';
+import { teamPath } from '../nav';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import type { TeamRun } from '../issues/types';
 import { WrapPath } from './controls';
-import { type ResourceInput, type TeamProjectResource, isLegacyDir, legacyError, resourceFailure, resourceTitle, runErrorDetail } from './model';
+import { type ResourceInput, type TeamProjectResource, isGit, isShared, resourceFailure, resourceTitle, runErrorDetail } from './model';
 import { ModeBadge, ResourceDialog, resourceSummary } from './ResourceDialog';
 
 export function ResourcesSection({
@@ -41,6 +45,8 @@ export function ResourcesSection({
   onError: (message: string) => void;
 }) {
   const { t } = useTranslation('teamProjects');
+  const navigate = useNavigate();
+  const confirm = useOptionalConfirmDialog();
   const [editing, setEditing] = useState<TeamProjectResource | null>(null);
   const [adding, setAdding] = useState(false);
   const focusRef = useRef<HTMLLIElement>(null);
@@ -84,6 +90,15 @@ export function ResourcesSection({
   const [removing, setRemoving] = useState<string | null>(null);
   const remove = async (res: TeamProjectResource) => {
     if (removing) return;
+    if (isShared(res) && confirm) {
+      const ok = await confirm.confirm({
+        title: t('resource.removeSharedTitle'),
+        description: t('resource.removeSharedDesc'),
+        confirmText: t('resource.remove'),
+        confirmVariant: 'destructive',
+      });
+      if (!ok) return;
+    }
     setRemoving(res.id);
     await teamApi
       .del(`/team/v1/project-resources/${res.id}`)
@@ -128,6 +143,18 @@ export function ResourcesSection({
                 <span className="min-w-0 flex-1 truncate text-sm font-medium" title={title}>
                   {title}
                 </span>
+                {(isShared(res) || isGit(res)) && (
+                  <TeamTip text={t('resource.browse')}>
+                    <button
+                      type="button"
+                      aria-label={t('resource.browse')}
+                      className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+                      onClick={() => navigate(teamPath(spaceId, `projects/${projectId}/files?resource=${res.id}`))}
+                    >
+                      <FolderOpen size={12} />
+                    </button>
+                  </TeamTip>
+                )}
                 <TeamTip text={t('resource.edit')}>
                   <button
                     type="button"
@@ -158,13 +185,6 @@ export function ResourcesSection({
                 </span>
                 {detail && detail !== title && <WrapPath text={detail} className="inline font-mono" />}
               </div>
-              {isLegacyDir(res) && (
-                // 还没转成 GitLab 仓库：每名员工各一份目录，只能一名员工用、不能进目标
-                <p className="mt-1.5 text-xs text-[var(--warning-fg)]" data-testid="resource-legacy">
-                  {t('resource.legacy')}
-                  {legacyError(res) && <> {t('resource.legacyError', { error: legacyError(res) })}</>}
-                </p>
-              )}
               {failure && (
                 <div className="mt-1.5 flex items-start gap-1 text-xs text-[var(--error-fg)]" data-testid="resource-failure">
                   <AlertCircle size={12} className="mt-0.5 shrink-0" />

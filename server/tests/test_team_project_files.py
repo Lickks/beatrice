@@ -236,3 +236,18 @@ def test_git_resource_is_browsable_read_only_through_the_connected_gitlab(monkey
 @pytest.mark.parametrize("raw", ["a", "a/b.txt", "中文/文件 名.md"])
 def test_norm_path_accepts_plain_paths(raw: str) -> None:
     assert project_files.norm_path(raw) == raw and project_files.norm_path("/" + raw + "/") == raw
+
+
+def test_a_new_shared_folder_can_start_from_a_local_folder() -> None:
+    x = setup()
+    p = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "Seed"})
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("docs/plan.md", "# plan")
+    blob = x.h.client.post("/team/v1/spaces/tsp/blobs", content=buf.getvalue(),
+                           headers={**x.bob["headers"], "X-Filename": "seed.zip"}).json()["result"]["id"]
+    r = call(x, "POST", f"/projects/{p['id']}/resources", x.bob, {"kind": "awb", "ref": {"source": "shared", "blob_id": blob}})
+    assert r["ref"] == {"source": "shared"}
+    f = SimpleNamespace(id=r["id"], base=f"/team/v1/project-resources/{r['id']}/files")
+    assert content(x, f, x.bob, "docs/plan.md") == b"# plan"
+    assert ls(x, f, x.bob, "docs")[0]["updated_by_id"] == x.bob["id"]

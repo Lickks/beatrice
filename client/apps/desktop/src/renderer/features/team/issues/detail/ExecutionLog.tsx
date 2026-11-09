@@ -1033,6 +1033,7 @@ export function RunTranscriptDialog({
           <RunSkillVersions spaceId={view.space_id} versions={view.skill_versions} />
           <RunPush run={view} />
           <RunSvn run={view} />
+          <RunSync run={view} />
           {items.length > 0 && <TranscriptTimeline items={items} completedMs={time(view.completed_at ?? undefined)} onSeek={seek} />}
           {failed && (
             // 和 Solo 的错误卡片同一个组件：原因人话、处理建议、重试、报错原文
@@ -1152,5 +1153,29 @@ export function RunPush({ run }: { run: TeamRun }) {
     <p className="text-xs text-[var(--warning-fg)]" data-testid="run-push" data-push="failed">
       {t('push.failed', { branch: run.branch_name, error: push.error })}
     </p>
+  );
+}
+
+/** 运行结束共享文件夹的同步结果：传回了几个、合并了几个、另存的副本；没传上去的用警示色写原因（下次运行开始会再传）。 */
+export function RunSync({ run }: { run: TeamRun }) {
+  const { t } = useTranslation('teamRuns');
+  const sync = run.sync;
+  if (!sync) return null;
+  const skipped = sync.skipped.filter((s) => s.reason !== 'error');
+  return (
+    <div className="space-y-0.5 text-xs" data-testid="run-sync" data-sync={sync.ok ? 'ok' : 'failed'}>
+      <p className={sync.ok ? 'text-[var(--text-secondary)]' : 'text-[var(--warning-fg)]'}>
+        {sync.ok ? t('sync.ok', { count: sync.applied + sync.merged }) : t('sync.failed', { error: sync.error ?? '' })}
+        {sync.merged > 0 && <> {t('sync.merged', { count: sync.merged })}</>}
+      </p>
+      {sync.copies.map((c) => (
+        <p key={c.copy} className="text-[var(--warning-fg)]">{t('sync.copy', { path: c.path, copy: c.copy })}</p>
+      ))}
+      {skipped.length > 0 && (
+        <p className="text-[var(--text-secondary)]">
+          {t('sync.skipped', { files: skipped.slice(0, 5).map((s) => `${s.path}（${t(`sync.reason.${s.reason}`)}）`).join('、') })}
+        </p>
+      )}
+    </div>
   );
 }

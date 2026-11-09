@@ -86,7 +86,8 @@
       "git": "Git 仓库",
       "new": "在 GitLab 上新建",
       "ssh": "SSH 项目",
-      "svn": "SVN 仓库"
+      "svn": "SVN 仓库",
+      "shared": "共享文件夹"
     },
     "gitUrl": "Git 地址",
     "gitRef": "分支、tag 或 commit（可选）",
@@ -98,10 +99,9 @@
     "label": "名称（可选）",
     "kind": {
       "git": "Git 仓库",
-      "upload": "文件夹",
-      "empty": "空目录",
       "ssh": "SSH 目录",
-      "svn": "SVN 仓库"
+      "svn": "SVN 仓库",
+      "shared": "共享文件夹"
     },
     "type": "资源类型",
     "removed": "已移除资源",
@@ -119,13 +119,16 @@
     "newRepoNotConfigured": "要先在空间设置的「代码」里连接 GitLab，并设好「新建仓库放在哪个组」。",
     "error": {
       "team_gitlab_repo_not_configured": "要先在空间设置的「代码」里连接 GitLab，并设好「新建仓库放在哪个组」。",
-      "team_gitlab_repo_exists": "这个组里已经有同名仓库，换个仓库名。"
+      "team_gitlab_repo_exists": "这个组里已经有同名仓库，换个仓库名。",
+      "team_resource_duplicate": "这个项目已经有共享文件夹了，一个项目只能有一个。"
     },
-    "legacy": "还是每名员工各一份的目录：只能一名数字员工用、不能用在目标上。空间连上 GitLab 并设好「新建仓库放在哪个组」后会自动转成 GitLab 仓库。",
-    "legacyError": "上次转换失败：{{error}}",
     "svnUrl": "SVN 地址",
     "svnUrlHint": "仓库或分支的地址，比如 …/usb_phy/trunk。登录用数字员工在那台主机上自己的账号（登录缓存或 svn+ssh 密钥），这里不填密码。",
-    "svnHostHint": "数字员工在哪台机器上干活：每名员工用自己在这台主机上的账号，在它的 home 下 checkout 一份。"
+    "svnHostHint": "数字员工在哪台机器上干活：每名员工用自己在这台主机上的账号，在它的 home 下 checkout 一份。",
+    "removeSharedTitle": "移除共享文件夹？",
+    "sharedFolderHint": "选一个本机文件夹，里面的文件放进共享文件夹作为初始内容；不选就从空的开始。",
+    "removeSharedDesc": "里面的文件和历史版本会一起删掉，无法恢复。要保留就先在「文件」里下载。",
+    "browse": "浏览文件"
   },
   "mode": {
     "worktree": "并行",
@@ -133,7 +136,9 @@
     "worktreeHint": "每个任务一个 worktree，分支 agent/<数字员工>/<任务>，多个运行可以同时进行。",
     "in_placeHint": "直接在目录里干活，同一时间只跑一次，后到的排队。",
     "per_employee": "每人一份",
-    "per_employeeHint": "每名数字员工在自己的账号下一份工作副本，员工之间可以同时干活；提交就进 SVN，平台不替它提交。"
+    "per_employeeHint": "每名数字员工在自己的账号下一份工作副本，员工之间可以同时干活；提交就进 SVN，平台不替它提交。",
+    "sharedHint": "所有数字员工共用这一份文件，可以同时干活；运行结束时改动自动同步给所有人，同一个文件被同时改了就另存副本。",
+    "shared": "共享"
   },
   "create": {
     "titlePlaceholder": "项目名称",
@@ -150,5 +155,52 @@
     "deleteTitle_other": "删除 {{count}} 个项目？",
     "deleted_other": "已删除 {{count}} 个项目",
     "deletePartial": "已删除 {{count}} 个，{{failed}} 个失败"
+  },
+  "files": {
+    "title": "文件",
+    "resource": "资源",
+    "path": "路径",
+    "uploadFiles": "上传文件",
+    "uploadFolder": "上传文件夹",
+    "newFolder": "新建文件夹",
+    "recentlyDeleted": "最近删除",
+    "uploaded": "已上传 {{count}} 个文件",
+    "skippedDirs": "跳过了 {{dirs}} 等目录",
+    "downloaded": "已下载",
+    "deleteTitle": "删除「{{name}}」？",
+    "deleteDesc": "删掉后可以在「最近删除」里恢复。",
+    "delete": "删除",
+    "download": "下载",
+    "downloadZip": "下载（zip）",
+    "rename": "改名",
+    "history": "历史版本",
+    "historyOf": "「{{name}}」的历史版本",
+    "restore": "恢复",
+    "restored": "已恢复 {{name}}",
+    "noVersions": "没有可以恢复的版本。",
+    "system": "系统",
+    "inIssue": "查看任务",
+    "actions": "{{name}} 的操作",
+    "name": "名称",
+    "size": "大小",
+    "updatedBy": "最近修改",
+    "updatedAt": "时间",
+    "up": "上一级",
+    "empty": "这里没有文件。",
+    "emptyShared": "还没有文件。把文件或文件夹拖到这里，或点右上角「上传文件」。",
+    "dropHint": "把本机文件或文件夹拖进来就能上传；同名文件会被替换，旧版本留在历史里。",
+    "items": "{{count}} 个文件",
+    "conflictCopy": "副本",
+    "conflictCopyHint": "{{who}} 改「{{of}}」时，别人也同时改了它，所以另存了这一份",
+    "noResources": "这个项目还没有资源，先在项目详情里添加一个共享文件夹。",
+    "notBrowsable": "这个资源不能在这里浏览：{{detail}}",
+    "gitUnbrowsable": "这个仓库不在空间连接的 GitLab 上，没法在这里浏览，到浏览器里打开：{{detail}}",
+    "badName": "名称里不能有 / 或 \\\\",
+    "action": {
+      "create": "创建",
+      "update": "修改",
+      "move": "移到这里",
+      "restore": "恢复"
+    }
   }
 }

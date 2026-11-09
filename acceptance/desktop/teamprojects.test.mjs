@@ -6,7 +6,8 @@
 // D-328 编辑资源只有 Git 仓库 / SVN 仓库 / SSH 项目三种、跨 AWB / SSH 换类型；D-329 项目行标「运行失败 N」、编辑资源把出问题的字段标红；
 // D-338 新建项目时填好的资源不点「完成」也随「创建」提交，Git 地址格式不对时「创建」按不了；
 // D-339 属性栏收起时「属性」上标红点，点「N 条任务运行失败」打开属性栏并定位到出错的资源卡；
-// D-2264 挂 SVN 仓库：主机 + 地址，卡片写「SVN 仓库」「主机 · 地址」和「每人一份」，改地址跟着变。
+// D-2264 挂 SVN 仓库：主机 + 地址，卡片写「SVN 仓库」「主机 · 地址」和「每人一份」，改地址跟着变；
+// D-2265 添加资源默认是共享文件夹，项目「文件」页上传文件夹、进目录、预览、删除后从「最近删除」找回。
 // 团队空间、数字员工经控制面 /team/v1 对外接口准备，收尾整个删掉（项目、资源、上传的文件随之删除）。
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -84,6 +85,7 @@ test(acc.case('D-211', '新建项目时挂 Git 仓库：进到项目详情，资
   await press(create.getByRole('button', { name: '添加资源' }));
   const res = create.getByRole('group', { name: '添加资源' });
   await res.waitFor();
+  await press(res.getByRole('radio', { name: 'Git 仓库', exact: true }));
   await res.getByLabel('Git 地址', { exact: true }).fill('https://gitlab.example.com/acc/app.git');
   await res.getByLabel('分支、tag 或 commit（可选）', { exact: true }).fill('main');
   await press(res.getByRole('button', { name: '完成', exact: true }));
@@ -502,6 +504,7 @@ test(acc.case('D-338', '新建项目：Git 地址格式不对时标红、「创�
   await create.getByLabel('名称', { exact: true }).fill(title);
   await press(create.getByRole('button', { name: '添加资源' }));
   const res = create.getByRole('group', { name: '添加资源' });
+  await press(res.getByRole('radio', { name: 'Git 仓库', exact: true }));
   const field = res.getByLabel('Git 地址', { exact: true });
   const createButton = create.getByRole('button', { name: '创建', exact: true });
 
@@ -565,6 +568,7 @@ test(acc.case('D-1546', '添加资源：地址框里按回车就保存；浏览�
   await press(page.getByRole('button', { name: '添加资源' }).last());
   const d = dialog('添加资源');
   await d.waitFor();
+  await press(d.getByRole('radio', { name: 'Git 仓库', exact: true }));
   const url = d.getByLabel('Git 地址', { exact: true });
   const ref = d.getByLabel('分支、tag 或 commit（可选）', { exact: true });
 
@@ -586,8 +590,58 @@ test(acc.case('D-1546', '添加资源：地址框里按回车就保存；浏览�
   await press(page.getByRole('button', { name: '添加资源' }).last());
   const again = dialog('添加资源');
   await again.waitFor();
+  await press(again.getByRole('radio', { name: 'Git 仓库', exact: true }));
   await again.getByLabel('Git 地址', { exact: true }).press('Enter');
   await again.waitFor();
   assert.equal((await api('GET', `/team/v1/projects/${project.id}/resources`)).length, 1);
   await page.keyboard.press('Escape');
 });
+
+test(acc.case('D-2265', '共享文件夹：添加资源默认就是它、不用填直接保存；项目「文件」页上传文件夹、进目录、点文件预览，删除后从「最近删除」找回'), async () => {
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  const folderName = accName('folder');
+  const local = path.join(mkdtempSync(path.join(tmpdir(), 'acc-')), folderName);
+  mkdirSync(path.join(local, 'docs'), { recursive: true });
+  writeFileSync(path.join(local, 'docs', 'plan.md'), '# acc 计划\n\n第一步\n');
+  writeFileSync(path.join(local, 'notes.txt'), 'acc notes\n');
+
+  await openProject(project);
+  await press(page.getByRole('button', { name: '添加资源' }).last());
+  const d = dialog('添加资源');
+  await d.waitFor();
+  assert.equal(await d.getByRole('radio', { name: '共享文件夹', exact: true }).getAttribute('aria-checked'), 'true', '添加资源没默认停在共享文件夹');
+  await press(d.getByRole('button', { name: '保存', exact: true }));
+  await d.waitFor({ state: 'detached' });
+  const card = resourceCard('共享文件夹');
+  await card.waitFor();
+  assert.equal((await card.getByTestId('resource-mode').innerText()).trim(), '共享');
+
+  await press(card.getByRole('button', { name: '浏览文件' }));
+  await page.waitForFunction(() => /\/projects\/[^/]+\/files/.test(location.hash));
+  await page.getByText('还没有文件。', { exact: false }).waitFor();
+  presetOpenDialog([local]);
+  await press(page.getByRole('button', { name: '上传文件夹', exact: true }));
+  const list = page.getByTestId('project-files');
+  await list.getByRole('button', { name: folderName, exact: true }).waitFor({ timeout: 60_000 });
+  await press(list.getByRole('button', { name: folderName, exact: true }));
+  await list.getByRole('button', { name: 'docs', exact: true }).waitFor();
+  await press(list.getByRole('button', { name: 'docs', exact: true }));
+  await press(list.getByRole('button', { name: 'plan.md', exact: true }));
+  await seen(page.getByText('第一步'), '点 plan.md 没预览出内容');
+  await page.keyboard.press('Escape');
+
+  const [res] = await api('GET', `/team/v1/projects/${project.id}/resources`);
+  const row = list.getByTestId('project-file').filter({ hasText: 'plan.md' });
+  await press(row.getByRole('button', { name: 'plan.md 的操作' }));
+  await press(page.getByRole('menuitem', { name: '删除', exact: true }));
+  await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
+  await row.waitFor({ state: 'detached' });
+  await press(page.getByRole('button', { name: '最近删除', exact: true }));
+  const versions = page.getByTestId('file-versions');
+  await versions.getByText(`${folderName}/docs/plan.md`, { exact: true }).waitFor();
+  await press(versions.getByRole('button', { name: '恢复', exact: true }));
+  await list.getByRole('button', { name: 'plan.md', exact: true }).waitFor();
+  const back = await api('GET', `/team/v1/project-resources/${res.id}/files?path=${encodeURIComponent(`${folderName}/docs`)}`);
+  assert.deepEqual(back.entries.map((e) => e.name), ['plan.md']);
+});
+

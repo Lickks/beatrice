@@ -464,14 +464,15 @@ def drop_resource_files(session: Session, ctx: TeamContext, resource_id: str) ->
 # ---------------------------------------------------------------------------
 
 
-def import_zip(session: Session, ctx: TeamContext, resource: tm.TeamProjectResource, data: bytes) -> int:
-    """把 zip 里的文件放进共享文件夹（老的上传资源用）。返回放进去的文件数。"""
+def import_zip(session: Session, ctx: TeamContext, resource: tm.TeamProjectResource, data: bytes, *,
+               actor_type: str, actor_id: str) -> int:
+    """把 zip 里的文件放进共享文件夹（新加时带的本机文件夹、老的上传资源）。返回放进去的文件数。"""
     from awb_cp.team.gitlab_repos import zip_files
 
     count = 0
     for rel, content in zip_files(data):
         path = norm_path(rel)
-        if save_bytes(session, ctx, resource, path, content, base=None, actor_type=ACTOR_SYSTEM, actor_id=""):
+        if save_bytes(session, ctx, resource, path, content, base=None, actor_type=actor_type, actor_id=actor_id):
             count += 1
     return count
 
@@ -494,7 +495,7 @@ def convert_legacy_resources(ctx: TeamContext) -> int:
                 continue
             if ref["source"] == "upload" and ref.get("blob_id"):
                 try:
-                    import_zip(session, ctx, row, read_blob(ctx, ref["blob_id"]))
+                    import_zip(session, ctx, row, read_blob(ctx, ref["blob_id"]), actor_type=ACTOR_SYSTEM, actor_id="")
                 except TeamError:
                     pass  # zip 读不到 / 坏了：照样转，员工工位里的那份会被传上来
             row.ref_json = {"source": SHARED, "converted_from": ref["source"]}

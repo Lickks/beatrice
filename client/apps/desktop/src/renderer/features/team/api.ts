@@ -84,6 +84,35 @@ export const teamApi = {
       throw decodeTeamError(error);
     }
   },
+  /** 项目文件（共享文件夹 / Git 只读浏览）：用系统程序打开、另存为、读字节预览、从本机上传 */
+  openProjectFile: async (url: string, filename: string): Promise<void> => {
+    try {
+      await window.electronAPI.team.openProjectFile(url, filename);
+    } catch (error) {
+      throw decodeTeamError(error);
+    }
+  },
+  saveProjectFile: async (url: string, filename: string): Promise<boolean> => {
+    try {
+      return !(await window.electronAPI.team.saveProjectFile(url, filename)).canceled;
+    } catch (error) {
+      throw decodeTeamError(error);
+    }
+  },
+  readProjectFile: async (url: string): Promise<Uint8Array> => {
+    try {
+      return await window.electronAPI.team.readProjectFile(url);
+    } catch (error) {
+      throw decodeTeamError(error);
+    }
+  },
+  uploadToSharedFolder: async (resourceId: string, destDir: string, paths: string[]) => {
+    try {
+      return await window.electronAPI.team.uploadToSharedFolder(resourceId, destDir, paths);
+    } catch (error) {
+      throw decodeTeamError(error);
+    }
+  },
   /** HTML 交给隔离页托管（见 main/team/ipc.ts），返回 iframe 地址；用完 unmountHtml */
   mountHtml: (html: string): Promise<string> => window.electronAPI.team.mountHtmlPreview(html),
   unmountHtml: (url: string): Promise<boolean> => window.electronAPI.team.unmountHtmlPreview(url),

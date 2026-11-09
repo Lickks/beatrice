@@ -326,6 +326,15 @@ export interface TeamRun {
   push?: { ok: true; sha: string } | { ok: false; error: string } | null;
   /** SVN 项目这次运行：提交了哪些版本、工作副本里还剩哪些没提交；收集失败只有 error；不是 SVN 项目为 null */
   svn?: TeamRunSvn | null;
+  /** 运行结束共享文件夹的同步结果；null = 这次运行不在共享文件夹上 */
+  sync?: {
+    ok: boolean;
+    applied: number;
+    merged: number;
+    copies: { path: string; copy: string }[];
+    skipped: { path: string; reason: string }[];
+    error?: string;
+  } | null;
 }
 
 export interface TeamRunUsage {

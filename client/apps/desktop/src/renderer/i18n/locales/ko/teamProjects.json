@@ -86,7 +86,8 @@
       "git": "Git 저장소",
       "new": "GitLab에 새로 만들기",
       "ssh": "SSH 프로젝트",
-      "svn": "SVN 저장소"
+      "svn": "SVN 저장소",
+      "shared": "공유 폴더"
     },
     "gitUrl": "Git URL",
     "gitRef": "브랜치, 태그 또는 커밋 (선택)",
@@ -98,10 +99,9 @@
     "label": "이름 (선택)",
     "kind": {
       "git": "Git 저장소",
-      "upload": "폴더",
-      "empty": "빈 폴더",
       "ssh": "SSH 디렉터리",
-      "svn": "SVN 저장소"
+      "svn": "SVN 저장소",
+      "shared": "공유 폴더"
     },
     "type": "리소스 유형",
     "removed": "리소스를 제거했습니다",
@@ -119,13 +119,16 @@
     "newRepoNotConfigured": "먼저 스페이스 설정의 「코드」에서 GitLab을 연결하고 새 저장소를 만들 그룹을 지정하세요.",
     "error": {
       "team_gitlab_repo_not_configured": "먼저 스페이스 설정의 「코드」에서 GitLab을 연결하고 새 저장소를 만들 그룹을 지정하세요.",
-      "team_gitlab_repo_exists": "이 그룹에 같은 이름의 저장소가 이미 있습니다. 다른 이름을 쓰세요."
+      "team_gitlab_repo_exists": "이 그룹에 같은 이름의 저장소가 이미 있습니다. 다른 이름을 쓰세요.",
+      "team_resource_duplicate": "이 프로젝트에는 이미 공유 폴더가 있습니다. 프로젝트마다 하나만 둘 수 있습니다."
     },
-    "legacy": "아직 직원마다 따로인 디렉터리입니다: 디지털 직원 한 명만 쓸 수 있고 목표에는 쓸 수 없습니다. 스페이스가 GitLab을 연결하고 새 저장소 그룹을 지정하면 자동으로 GitLab 저장소로 바뀝니다.",
-    "legacyError": "지난번 변환 실패: {{error}}",
     "svnUrl": "SVN 주소",
     "svnUrlHint": "저장소 또는 브랜치 주소(예: …/usb_phy/trunk). 로그인은 그 호스트에 있는 디지털 직원 자신의 계정(저장된 로그인 정보 또는 svn+ssh 키)을 씁니다. 여기에 비밀번호는 넣지 않습니다.",
-    "svnHostHint": "디지털 직원이 일할 머신입니다. 직원마다 이 호스트의 자기 계정으로 자기 home 아래에 하나씩 checkout합니다."
+    "svnHostHint": "디지털 직원이 일할 머신입니다. 직원마다 이 호스트의 자기 계정으로 자기 home 아래에 하나씩 checkout합니다.",
+    "removeSharedTitle": "공유 폴더를 제거할까요?",
+    "sharedFolderHint": "로컬 폴더를 고르면 그 안의 파일을 공유 폴더의 초기 내용으로 넣습니다. 고르지 않으면 빈 폴더로 시작합니다.",
+    "removeSharedDesc": "안의 파일과 기록도 함께 삭제되며 되돌릴 수 없습니다. 남기려면 먼저 「파일」에서 다운로드하세요.",
+    "browse": "파일 보기"
   },
   "mode": {
     "worktree": "병렬",
@@ -133,7 +136,9 @@
     "worktreeHint": "작업마다 브랜치 agent/<디지털 직원>/<작업>의 worktree를 만들어 여러 실행을 동시에 진행할 수 있습니다.",
     "in_placeHint": "폴더에서 직접 작업합니다. 한 번에 하나만 실행되고 나중 실행은 대기합니다.",
     "per_employee": "한 사람에 하나",
-    "per_employeeHint": "디지털 직원마다 자기 계정에 작업 사본이 하나씩 있어 여러 명이 동시에 일할 수 있습니다. 커밋은 바로 SVN에 들어가며 플랫폼이 대신 커밋하지 않습니다."
+    "per_employeeHint": "디지털 직원마다 자기 계정에 작업 사본이 하나씩 있어 여러 명이 동시에 일할 수 있습니다. 커밋은 바로 SVN에 들어가며 플랫폼이 대신 커밋하지 않습니다.",
+    "sharedHint": "모든 디지털 직원이 이 파일들을 함께 쓰며 동시에 작업할 수 있습니다. 실행이 끝나면 변경이 모두에게 동기화되고, 같은 파일이 동시에 바뀌면 사본으로 저장됩니다.",
+    "shared": "공유"
   },
   "create": {
     "titlePlaceholder": "프로젝트 이름",
@@ -150,5 +155,52 @@
     "deleteTitle_other": "프로젝트 {{count}}개를 삭제할까요?",
     "deleted_other": "프로젝트 {{count}}개를 삭제했습니다",
     "deletePartial": "{{count}}개 삭제, {{failed}}개 실패"
+  },
+  "files": {
+    "title": "파일",
+    "resource": "리소스",
+    "path": "경로",
+    "uploadFiles": "파일 업로드",
+    "uploadFolder": "폴더 업로드",
+    "newFolder": "새 폴더",
+    "recentlyDeleted": "최근 삭제",
+    "uploaded": "파일 {{count}}개를 업로드했습니다",
+    "skippedDirs": "{{dirs}} 등의 폴더는 건너뛰었습니다",
+    "downloaded": "다운로드했습니다",
+    "deleteTitle": "「{{name}}」을(를) 삭제할까요?",
+    "deleteDesc": "「최근 삭제」에서 복원할 수 있습니다.",
+    "delete": "삭제",
+    "download": "다운로드",
+    "downloadZip": "다운로드 (zip)",
+    "rename": "이름 바꾸기",
+    "history": "기록",
+    "historyOf": "「{{name}}」의 기록",
+    "restore": "복원",
+    "restored": "{{name}}을(를) 복원했습니다",
+    "noVersions": "복원할 버전이 없습니다.",
+    "system": "시스템",
+    "inIssue": "이슈 보기",
+    "actions": "{{name}} 작업",
+    "name": "이름",
+    "size": "크기",
+    "updatedBy": "마지막 수정",
+    "updatedAt": "시간",
+    "up": "상위 폴더",
+    "empty": "파일이 없습니다.",
+    "emptyShared": "아직 파일이 없습니다. 파일이나 폴더를 여기로 끌어 놓거나 「파일 업로드」를 사용하세요.",
+    "dropHint": "로컬 파일이나 폴더를 끌어 놓으면 업로드됩니다. 같은 이름의 파일은 바뀌고 이전 버전은 기록에 남습니다.",
+    "items": "파일 {{count}}개",
+    "conflictCopy": "사본",
+    "conflictCopyHint": "{{who}}이(가) 「{{of}}」을(를) 바꿀 때 다른 사람도 동시에 바꿔서 이 버전을 따로 저장했습니다",
+    "noResources": "이 프로젝트에는 아직 리소스가 없습니다. 먼저 프로젝트 상세에서 공유 폴더를 추가하세요.",
+    "notBrowsable": "이 리소스는 여기서 볼 수 없습니다: {{detail}}",
+    "gitUnbrowsable": "이 저장소는 스페이스에 연결된 GitLab에 없어서 여기서 볼 수 없습니다. 브라우저에서 여세요: {{detail}}",
+    "badName": "이름에 / 또는 \\\\ 를 쓸 수 없습니다",
+    "action": {
+      "create": "생성",
+      "update": "수정",
+      "move": "여기로 이동",
+      "restore": "복원"
+    }
   }
 }

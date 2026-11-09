@@ -9,7 +9,7 @@
  * 项目数据没回来前画标题 + 正文 + 属性栏骨架；请求失败（不是 404）是红字 + 「重试」，404 才写「未找到该项目」。
  */
 import { useQuery } from '@tanstack/react-query';
-import { AlertCircle, ListTodo, Pin, Plus } from 'lucide-react';
+import { AlertCircle, FolderOpen, ListTodo, Pin, Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -412,6 +412,9 @@ export function ProjectDetailPage() {
         title={breadcrumb}
         actions={
           <>
+            <Button variant="secondary" size="sm" compact onClick={() => navigate(teamPath(spaceId, `projects/${project.id}/files`))}>
+              <FolderOpen size={14} /> {t('files.title')}
+            </Button>
             <TeamTip text={isPinned ? t('action.unpin') : t('action.pin')}>
               <Button
                 variant="secondary"

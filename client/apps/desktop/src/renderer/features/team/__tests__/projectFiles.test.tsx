@@ -1,0 +1,168 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { teamQueryClient } from '../query/client';
+
+const api = vi.hoisted(() => ({
+  get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn(),
+  saveProjectFile: vi.fn(async () => true), uploadToSharedFolder: vi.fn(async () => ({ uploaded: 2, skippedDirs: [] })),
+}));
+vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => {} },
+  useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (o ? `${k}:${JSON.stringify(o)}` : k), i18n: { language: 'zh-CN' } }),
+}));
+vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
+type Handler = (e: { type: string; payload?: unknown }) => void;
+const teamEvents = vi.hoisted(() => new Set<Handler>());
+vi.mock('../events', () => ({ useTeamEvents: (h: Handler) => { teamEvents.add(h); } }));
+vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() } }));
+const confirmFn = vi.hoisted(() => vi.fn(async () => true));
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => ({ confirm: confirmFn }) }));
+const previewed = vi.hoisted(() => ({ current: null as null | Record<string, unknown> }));
+vi.mock('../issues/attachments', () => ({
+  AttachmentPreviewLayer: (props: Record<string, unknown>) => {
+    previewed.current = props;
+    return <div data-testid="preview">{(props.file as { filename: string }).filename}</div>;
+  },
+}));
+
+import { ProjectFilesPage } from '../pages/ProjectFilesPage';
+
+const SHARED = { id: 'rs', project_id: 'p1', kind: 'awb', ref: { source: 'shared' }, label: '', position: 0 };
+const GIT = { id: 'rg', project_id: 'p1', kind: 'awb', ref: { source: 'git', git_url: 'http://gitlab.x/grp/app.git' }, label: '', position: 1 };
+const SSH = { id: 'rh', project_id: 'p1', kind: 'ssh', ref: { host_id: 'eda1', dir: '/data/chip' }, label: '', position: 2 };
+
+function Where() {
+  const { pathname, search } = useLocation();
+  return <div data-testid="where">{pathname + search}</div>;
+}
+
+function respond(listings: Record<string, unknown>, resources: unknown[] = [SHARED, GIT, SSH]) {
+  const routes: Record<string, unknown> = {
+    '/team/v1/spaces/s1': { id: 's1', role: 'member' },
+    '/team/v1/spaces/s1/members': [{ user_id: 'u1', display_name: 'Alice', kind: 'human' }],
+    '/team/v1/spaces/s1/employees': [{ id: 'e1', name: 'Eve' }],
+    '/team/v1/spaces/s1/employees?include_archived=true': [{ id: 'e1', name: 'Eve' }],
+    '/team/v1/spaces/s1/squads': [],
+    '/team/v1/projects/p1': { id: 'p1', title: 'Tapeout' },
+    '/team/v1/projects/p1/resources': resources,
+    ...listings,
+  };
+  api.get.mockImplementation(async (path: string) => {
+    if (path in routes) return routes[path];
+    throw new Error(`unexpected ${path}`);
+  });
+}
+
+function renderAt(path: string) {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/team/:spaceId/projects/:projectId/files" element={<ProjectFilesPage />} />
+        <Route path="*" element={null} />
+      </Routes>
+      <Where />
+    </MemoryRouter>,
+  );
+}
+
+const TOP = {
+  entries: [
+    { path: '报价', name: '报价', kind: 'dir', size_bytes: 10, item_count: 2, updated_at: '' },
+    { path: 'a.md', name: 'a.md', kind: 'file', size_bytes: 12, updated_by_type: 'employee', updated_by_id: 'e1', issue_id: 'i1', updated_at: '2026-11-01T00:00:00Z' },
+    { path: 'b（Eve 的版本）.md', name: 'b（Eve 的版本）.md', kind: 'file', size_bytes: 3, conflict_of: 'b.md', updated_by_type: 'employee', updated_by_id: 'e1', updated_at: '' },
+  ],
+};
+
+beforeEach(() => {
+  teamQueryClient.clear();
+  teamEvents.clear();
+  previewed.current = null;
+  for (const fn of Object.values(api)) fn.mockClear();
+  Object.assign(window, {
+    electronAPI: {
+      getFilePath: (f: File) => `C:\\in\\${f.name}`,
+      showOpenDirectoryDialog: vi.fn(async () => ({ canceled: false, path: 'C:\\work\\docs' })),
+      dialog: { showOpenFile: vi.fn(async () => ({ success: true, path: 'C:\\x.txt', paths: ['C:\\x.txt', 'C:\\y.txt'] })) },
+    },
+  });
+});
+afterEach(cleanup);
+
+describe('ProjectFilesPage', () => {
+  it('lists the shared folder: folders first, who changed it, conflict copies, then walks into a folder', async () => {
+    respond({
+      '/team/v1/project-resources/rs/files?path=': TOP,
+      '/team/v1/project-resources/rs/files?path=%E6%8A%A5%E4%BB%B7': { entries: [{ path: '报价/q1.xlsx', name: 'q1.xlsx', kind: 'file', size_bytes: 5 }] },
+    });
+    renderAt('/team/s1/projects/p1/files');
+    const rows = await screen.findAllByTestId('project-file');
+    expect(rows.map((r) => within(r).getAllByRole('button')[0].textContent)).toEqual(['报价', 'a.md', 'b（Eve 的版本）.mdfiles.conflictCopy']);
+    expect(within(rows[0]).getByText('files.items:{"count":2}')).toBeTruthy();
+    expect(within(rows[1]).getByText(/Eve/)).toBeTruthy();
+    expect(within(rows[1]).getByText('files.inIssue')).toBeTruthy();
+    expect(within(rows[2]).getByText('files.conflictCopy')).toBeTruthy();
+    fireEvent.click(within(rows[0]).getByText('报价'));
+    expect(await screen.findByText('q1.xlsx')).toBeTruthy();
+    expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects/p1/files?path=%E6%8A%A5%E4%BB%B7');
+    // 实时事件：别人改了这个共享文件夹就重取
+    const calls = api.get.mock.calls.length;
+    for (const h of teamEvents) h({ type: 'project_files:changed', payload: { resource_id: 'rs' } });
+    await waitFor(() => expect(api.get.mock.calls.length).toBeGreaterThan(calls));
+  });
+
+  it('opens a file in the attachment preview with the files of the folder as a sequence', async () => {
+    respond({ '/team/v1/project-resources/rs/files?path=': TOP });
+    renderAt('/team/s1/projects/p1/files');
+    fireEvent.click(await screen.findByText('a.md'));
+    expect((await screen.findByTestId('preview')).textContent).toBe('a.md');
+    expect(previewed.current?.file).toMatchObject({ url: '/team/v1/project-resources/rs/files/content?path=a.md', filename: 'a.md' });
+    expect(previewed.current?.sequence).toMatchObject({ index: 0, total: 2 });
+  });
+
+  it('uploads files, folders and drops into the current folder', async () => {
+    respond({ '/team/v1/project-resources/rs/files?path=': TOP });
+    renderAt('/team/s1/projects/p1/files');
+    const list = await screen.findByTestId('project-files');
+    fireEvent.click(screen.getByText('files.uploadFiles'));
+    await waitFor(() => expect(api.uploadToSharedFolder).toHaveBeenCalledWith('rs', '', ['C:\\x.txt', 'C:\\y.txt']));
+    fireEvent.click(screen.getByText('files.uploadFolder'));
+    await waitFor(() => expect(api.uploadToSharedFolder).toHaveBeenCalledWith('rs', '', ['C:\\work\\docs']));
+    const file = new File(['x'], 'dropped.txt');
+    fireEvent.drop(list, { dataTransfer: { files: [file] } });
+    await waitFor(() => expect(api.uploadToSharedFolder).toHaveBeenCalledWith('rs', '', ['C:\\in\\dropped.txt']));
+  });
+
+  it('row menu: download a folder as zip, delete after confirming', async () => {
+    respond({ '/team/v1/project-resources/rs/files?path=': TOP });
+    api.del.mockResolvedValue({});
+    renderAt('/team/s1/projects/p1/files');
+    const rows = await screen.findAllByTestId('project-file');
+    const menu = within(rows[0]).getByRole('button', { name: /files.actions/ });
+    fireEvent.pointerDown(menu, { button: 0, pointerType: 'mouse' });
+    if (menu.getAttribute('aria-expanded') !== 'true') fireEvent.keyDown(menu, { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /files.downloadZip/ }));
+    await waitFor(() => expect(api.saveProjectFile).toHaveBeenCalledWith('/team/v1/project-resources/rs/files/archive?path=%E6%8A%A5%E4%BB%B7', '报价.zip'));
+    const menu2 = within(rows[1]).getByRole('button', { name: /files.actions/ });
+    fireEvent.pointerDown(menu2, { button: 0, pointerType: 'mouse' });
+    if (menu2.getAttribute('aria-expanded') !== 'true') fireEvent.keyDown(menu2, { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /files.delete/ }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/project-resources/rs/files?path=a.md'));
+    expect(confirmFn).toHaveBeenCalled();
+  });
+
+  it('git is read-only through GitLab; an SSH project only shows where it is', async () => {
+    respond({ '/team/v1/project-resources/rg/git/tree?path=': { entries: [{ path: 'README.md', name: 'README.md', kind: 'file' }] } });
+    renderAt('/team/s1/projects/p1/files?resource=rg');
+    expect(await screen.findByText('README.md')).toBeTruthy();
+    expect(screen.queryByText('files.uploadFiles')).toBeNull();
+    fireEvent.click(screen.getByText('README.md'));
+    expect(previewed.current?.file).toMatchObject({ url: '/team/v1/project-resources/rg/git/content?path=README.md' });
+    cleanup();
+    respond({});
+    renderAt('/team/s1/projects/p1/files?resource=rh');
+    expect((await screen.findByTestId('files-unbrowsable')).textContent).toContain('eda1:/data/chip');
+  });
+});

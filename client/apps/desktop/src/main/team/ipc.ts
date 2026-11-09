@@ -45,6 +45,9 @@ import {
   assertTeamPath,
   teamDownloadBlobLimited,
   teamDownloadBlobToFile,
+  teamDownloadLimited,
+  teamDownloadToFile,
+  teamPutFile,
   teamRequest,
   teamUploadBlob,
   teamUploadBlobFromFile,
@@ -129,6 +132,53 @@ export async function uploadFolderAsBlob(
   } finally {
     await cleanupPackedFolderArchive(packed.archivePath);
   }
+}
+
+/** 项目文件（共享文件夹 / Git 只读浏览）能下载的地址：只认这几种，渲染进程给的地址不可信 */
+const PROJECT_FILE_URL = /^\/team\/v1\/project-resources\/[A-Za-z0-9_-]+\/(files\/content|files\/archive|git\/content)\?[^#\s]*$/;
+
+export function projectFileUrl(raw: unknown): string {
+  if (typeof raw !== 'string' || !PROJECT_FILE_URL.test(raw)) throw new TeamHttpError('invalid project file url', 'invalid_params', 400);
+  return raw;
+}
+
+/**
+ * 把本机的文件 / 文件夹放进共享文件夹的 `destDir` 下（文件夹保留结构；跳过 node_modules 这类目录，同「上传文件夹」）。
+ * 一个文件一次 PUT，逐个传；返回传了几个、跳过了哪些目录。
+ */
+export async function uploadToSharedFolder(
+  resourceId: string,
+  destDir: string,
+  localPaths: string[],
+): Promise<{ uploaded: number; skippedDirs: string[] }> {
+  if (!/^[A-Za-z0-9_-]+$/.test(resourceId)) throw new TeamHttpError('resourceId required', 'invalid_params', 400);
+  const base = destDir.replace(/^\/+|\/+$/g, '');
+  let uploaded = 0;
+  const skippedDirs: string[] = [];
+  const put = async (file: string, rel: string) => {
+    const target = base ? `${base}/${rel}` : rel;
+    await teamPutFile(`/team/v1/project-resources/${resourceId}/files/content?path=${encodeURIComponent(target)}`, file);
+    uploaded += 1;
+  };
+  const walk = async (dir: string, rel: string): Promise<void> => {
+    for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      const childRel = `${rel}/${entry.name}`;
+      if (entry.isDirectory()) {
+        if (FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES.has(entry.name)) skippedDirs.push(childRel);
+        else await walk(full, childRel);
+      } else if (entry.isFile()) {
+        await put(full, childRel);
+      }
+    }
+  };
+  for (const local of localPaths) {
+    const st = await fs.stat(local).catch(() => null);
+    if (!st) continue;
+    if (st.isDirectory()) await walk(local, path.basename(local));
+    else if (st.isFile()) await put(local, path.basename(local));
+  }
+  return { uploaded, skippedDirs };
 }
 
 const TEAM_NOTIFY_KINDS = new Set(['done', 'error', 'needs-reply']);
@@ -311,6 +361,60 @@ export function registerTeamIpc(): void {
     try {
       const data = await teamDownloadBlobLimited(typeof blobIdRaw === 'string' ? blobIdRaw : '', TEAM_PREVIEW_MAX_BYTES);
       return new Uint8Array(data);
+    } catch (error) {
+      rethrow(error);
+    }
+  });
+
+  ipcMain.handle('team:projectFile:open', async (event, urlRaw: unknown, filenameRaw: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    try {
+      const url = projectFileUrl(urlRaw);
+      const filename = path.basename(typeof filenameRaw === 'string' && filenameRaw ? filenameRaw : 'file');
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'beatrice-team-'));
+      const target = path.join(dir, filename);
+      await teamDownloadToFile(url, target);
+      await shell.openPath(target);
+      return { path: target };
+    } catch (error) {
+      rethrow(error);
+    }
+  });
+
+  ipcMain.handle('team:projectFile:save', async (event, urlRaw: unknown, filenameRaw: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    try {
+      const url = projectFileUrl(urlRaw);
+      const filename = path.basename(typeof filenameRaw === 'string' && filenameRaw ? filenameRaw : 'file');
+      const win = BrowserWindow.fromWebContents(event.sender);
+      const options = { defaultPath: filename };
+      const picked = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
+      if (picked.canceled || !picked.filePath) return { canceled: true };
+      await teamDownloadToFile(url, picked.filePath, { maxBytes: 4 * 1024 * 1024 * 1024 });
+      return { canceled: false, path: picked.filePath };
+    } catch (error) {
+      rethrow(error);
+    }
+  });
+
+  ipcMain.handle('team:projectFile:read', async (event, urlRaw: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    try {
+      return new Uint8Array(await teamDownloadLimited(projectFileUrl(urlRaw), TEAM_PREVIEW_MAX_BYTES));
+    } catch (error) {
+      rethrow(error);
+    }
+  });
+
+  ipcMain.handle('team:projectFile:upload', async (event, resourceRaw: unknown, destRaw: unknown, pathsRaw: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    try {
+      const paths = Array.isArray(pathsRaw) ? pathsRaw.filter((p): p is string => typeof p === 'string' && !!p) : [];
+      return await uploadToSharedFolder(
+        typeof resourceRaw === 'string' ? resourceRaw : '',
+        typeof destRaw === 'string' ? destRaw : '',
+        paths,
+      );
     } catch (error) {
       rethrow(error);
     }

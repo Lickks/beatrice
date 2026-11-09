@@ -292,8 +292,16 @@ export function teamDownloadBlobToFile(
   destPath: string,
   options: { maxBytes?: number } = {},
 ): Promise<number> {
+  return teamDownloadToFile(`/team/v1/blobs/${encodeURIComponent(blobId)}`, destPath, options);
+}
+
+/** 把团队接口 `urlPath`（附件、项目文件）的响应体流式写进 `destPath`。返回字节数。 */
+export function teamDownloadToFile(
+  urlPath: string,
+  destPath: string,
+  options: { maxBytes?: number } = {},
+): Promise<number> {
   const maxBytes = options.maxBytes ?? TEAM_BLOB_MAX_BYTES;
-  const urlPath = `/team/v1/blobs/${encodeURIComponent(blobId)}`;
   return withRefresh(async ({ baseUrl, token }) => {
     const res = await openRaw(baseUrl + urlPath, {
       method: 'GET',
@@ -328,7 +336,11 @@ export function teamDownloadBlobToFile(
 
 /** 读附件字节（应用内预览）：先看 Content-Length，超过上限直接拒绝，不把整份下下来。 */
 export function teamDownloadBlobLimited(blobId: string, maxBytes: number): Promise<Buffer> {
-  const urlPath = `/team/v1/blobs/${encodeURIComponent(blobId)}`;
+  return teamDownloadLimited(`/team/v1/blobs/${encodeURIComponent(blobId)}`, maxBytes);
+}
+
+/** 读团队接口 `urlPath` 的响应体（应用内预览），超过上限报 413 team_preview_too_large。 */
+export function teamDownloadLimited(urlPath: string, maxBytes: number): Promise<Buffer> {
   return withRefresh(async ({ baseUrl, token }) => {
     const res = await openRaw(baseUrl + urlPath, { method: 'GET', headers: { Authorization: `Bearer ${token}` } });
     if (res.status < 200 || res.status >= 300) {
@@ -347,5 +359,23 @@ export function teamDownloadBlobLimited(blobId: string, maxBytes: number): Promi
       }
       throw error;
     }
+  });
+}
+
+/** 把本机文件流式 PUT 到团队接口 `urlPath`（共享文件夹上传）。 */
+export function teamPutFile<T = unknown>(urlPath: string, filePath: string): Promise<T> {
+  return withRefresh(async ({ baseUrl, token }) => {
+    const stat = await fs.stat(filePath);
+    if (!stat.isFile()) throw new TeamHttpError('file not found', 'invalid_params', 400);
+    if (stat.size > TEAM_BLOB_MAX_BYTES) throw new TeamHttpError('file too large', 'team_project_file_too_large', 413);
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/octet-stream',
+      'Content-Length': String(stat.size),
+    };
+    if (stat.size === 0) {
+      return parseEnvelope<T>(await requestRaw(baseUrl + urlPath, { method: 'PUT', headers, body: Buffer.alloc(0), timeoutMs: 600_000 }));
+    }
+    return parseEnvelope<T>(await requestStreaming(baseUrl + urlPath, { method: 'PUT', headers, bodyPath: filePath, timeoutMs: 600_000 }));
   });
 }

@@ -720,6 +720,7 @@ describe('CreateProjectDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: /resource\.add/ }));
     const form = screen.getByRole('group', { name: 'resource.add' });
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    fireEvent.click(within(form).getByRole('radio', { name: 'resource.choice.git' }));
     fireEvent.change(within(form).getByLabelText('resource.gitUrl'), { target: { value: 'https://gitlab.x/chip.git' } });
     // 内嵌表单的按钮和对话框底部的「取消 / 创建」分开叫
     expect(within(form).getByText('resource.discard')).toBeTruthy();
@@ -746,6 +747,7 @@ describe('CreateProjectDialog', () => {
     );
     fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Chip' } });
     fireEvent.click(screen.getByRole('button', { name: /resource\.add/ }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'resource.add' })).getByRole('radio', { name: 'resource.choice.git' }));
     const url = within(screen.getByRole('group', { name: 'resource.add' })).getByLabelText('resource.gitUrl');
     const create = screen.getByRole('button', { name: 'action.create' }) as HTMLButtonElement;
 
@@ -772,8 +774,32 @@ describe('ResourceDialog', () => {
     return onSubmit;
   }
 
+  it('defaults to a shared folder: nothing to fill in, optionally seeded from a local folder', async () => {
+    const onSubmit = open();
+    expect((screen.getByRole('radio', { name: 'resource.choice.shared' }) as HTMLInputElement).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByTestId('resource-mode').textContent).toBe('mode.shared');
+    expect(screen.getByText('resource.sharedFolderHint')).toBeTruthy();
+    fireEvent.click(screen.getByText('resource.pickFolder'));
+    expect(await screen.findByText('chip-proj')).toBeTruthy();
+    fireEvent.click(screen.getByText('action.save'));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ kind: 'awb', ref: { source: 'shared', blob_id: 'tblob_9' } }));
+  });
+
+  it('editing a shared folder only changes its name', async () => {
+    respond();
+    const onSubmit = vi.fn(async () => {});
+    render(<ResourceDialog open onOpenChange={() => {}} spaceId="s1" onSubmit={onSubmit}
+      initial={{ id: 'r9', project_id: 'p1', position: 0, kind: 'awb', ref: { source: 'shared' } }} />);
+    expect(screen.getAllByRole('radio').map((r) => r.getAttribute('aria-label') ?? r.textContent)).toEqual(['resource.choice.shared']);
+    expect(screen.queryByText('resource.pickFolder')).toBeNull();
+    fireEvent.change(screen.getByLabelText('resource.label'), { target: { value: '资料' } });
+    fireEvent.click(screen.getByText('action.save'));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ kind: 'awb', label: '资料', ref: { source: 'shared' } }));
+  });
+
   it('builds a git resource', async () => {
     const onSubmit = open();
+    fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.git' }));
     fireEvent.change(screen.getByLabelText('resource.gitUrl'), { target: { value: ' https://gitlab.x/a.git ' } });
     fireEvent.change(screen.getByLabelText('resource.gitRef'), { target: { value: 'dev' } });
     expect(screen.getByTestId('resource-mode').textContent).toBe('mode.worktree');
@@ -785,6 +811,7 @@ describe('ResourceDialog', () => {
 
   it('回车就提交；贴 /tree/分支 链接自动拆出 ref；输入法选字的回车和没填完的回车不提交', async () => {
     const onSubmit = open();
+    fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.git' }));
     const url = screen.getByLabelText('resource.gitUrl');
     fireEvent.keyDown(url, { key: 'Enter' });
     expect(onSubmit).not.toHaveBeenCalled();
@@ -844,8 +871,9 @@ describe('ResourceDialog', () => {
   it('editing offers only an existing repository or SSH (a new repository is made when adding)', async () => {
     respond();
     render(<ResourceDialog open onOpenChange={() => {}} spaceId="s1" onSubmit={vi.fn()}
-      initial={{ id: 'r9', project_id: 'p1', position: 0, kind: 'awb', ref: { source: 'empty' } }} />);
+      initial={{ id: 'r9', project_id: 'p1', position: 0, kind: 'awb', ref: { source: 'git', git_url: 'https://gitlab.x/a.git' } }} />);
     expect(screen.queryByRole('radio', { name: 'resource.choice.new' })).toBeNull();
+    expect(screen.queryByRole('radio', { name: 'resource.choice.shared' })).toBeNull();
     expect((screen.getByRole('radio', { name: 'resource.choice.git' }) as HTMLInputElement).getAttribute('aria-checked')).toBe('true');
   });
 
@@ -894,17 +922,17 @@ describe('ResourceDialog', () => {
   });
 });
 
-describe('legacy project directory', () => {
-  it('a directory not yet converted to GitLab says it is per employee, and why the last conversion failed', async () => {
+describe('shared folder resource', () => {
+  it('has 「browse files」 and asks before removing it, because its files go with it', async () => {
     respond('owner', { '/team/v1/projects/p1/resources': [
-      { id: 'r9', project_id: 'p1', kind: 'awb', ref: { source: 'empty', convert_error: 'GitLab said no' }, label: 'old', position: 0 },
-      RESOURCES[0],
+      { id: 'r9', project_id: 'p1', kind: 'awb', ref: { source: 'shared' }, label: '', position: 0 },
     ] });
     renderAt('/team/s1/projects/p1');
-    const legacy = await screen.findByTestId('resource-legacy');
-    expect(legacy.textContent).toContain('resource.legacy');
-    expect(legacy.textContent).toContain('resource.legacyError');
-    expect(screen.getAllByTestId('resource-legacy')).toHaveLength(1);
+    const card = await screen.findByTestId('project-resource');
+    expect(within(card).getByTestId('resource-mode').textContent).toBe('mode.shared');
+    expect(within(card).getAllByText('resource.kind.shared').length).toBeGreaterThan(0);
+    fireEvent.click(within(card).getByRole('button', { name: 'resource.browse' }));
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects/p1/files'));
   });
 });
 

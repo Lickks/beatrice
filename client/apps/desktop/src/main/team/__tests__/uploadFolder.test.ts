@@ -9,6 +9,10 @@ const { upload, uploadStream } = vi.hoisted(() => ({ upload: vi.fn(), uploadStre
 vi.mock('electron', () => ({ ipcMain: { handle: vi.fn() }, shell: {} }));
 vi.mock('../../security/trustedAppRenderer.js', () => ({ assertTrustedAppRendererEvent: vi.fn() }));
 vi.mock('../teamEvents.js', () => ({ teamEventStream: { start: vi.fn() } }));
+vi.mock('../../secondary-windows.js', () => ({ openTeamIssueInNewWindow: vi.fn() }));
+vi.mock('../../notificationService.js', () => ({ showTeamInboxToast: vi.fn() }));
+vi.mock('../employeeWorkspace.js', () => ({ employeeSshHome: vi.fn(), openEmployeeWorkspace: vi.fn() }));
+vi.mock('../teamConversationRuntime.js', () => ({ teamConversationReplay: vi.fn() }));
 vi.mock('../../awb/fsBridge.js', () => ({ getAwbUploadMaxBytes: async () => 1024 * 1024 * 1024 }));
 vi.mock('../../awb/importLocalFolder.js', () => ({ describeTooLarge: () => 'too large' }));
 vi.mock('../../logger.js', () => ({
@@ -30,6 +34,9 @@ vi.mock('../teamHttp.js', () => {
     assertTeamPath: (p: string) => p,
     teamDownloadBlobLimited: vi.fn(),
     teamDownloadBlobToFile: vi.fn(),
+    teamDownloadLimited: vi.fn(),
+    teamDownloadToFile: vi.fn(),
+    teamPutFile: vi.fn(),
     teamRequest: vi.fn(),
     teamUploadBlob: upload,
     teamUploadBlobFromFile: uploadStream,

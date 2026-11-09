@@ -82,7 +82,7 @@ def test_awb_resources_are_git_repositories_and_rejections(me: Node, space: str,
     added = [must(me, "POST", path, {"kind": "awb", "ref": {"source": "git", "git_url": "https://gitlab.example/acc/app.git",
                                                               "ref": "main"}})]
     assert added[0]["ref"]["source"] == "git"
-    # 每名员工各一份的目录不再能新加；没连 GitLab、没设组时不能新建仓库
+    # 每名员工各一份的目录不再能新加（用共享文件夹）；没连 GitLab、没设组时不能新建仓库
     for body, code in (({"kind": "awb", "ref": {"source": "upload", "blob_id": blob}}, "team_invalid"),
                        ({"kind": "awb", "ref": {"source": "empty"}}, "team_invalid"),
                        ({"kind": "awb", "ref": {"source": "new", "name": acc_name("repo")}}, "team_gitlab_repo_not_configured")):

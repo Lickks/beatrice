@@ -86,7 +86,8 @@
       "git": "Git repository",
       "new": "New on GitLab",
       "ssh": "SSH project",
-      "svn": "SVN repository"
+      "svn": "SVN repository",
+      "shared": "Shared folder"
     },
     "gitUrl": "Git URL",
     "gitRef": "Branch, tag or commit (optional)",
@@ -98,10 +99,9 @@
     "label": "Label (optional)",
     "kind": {
       "git": "Git repo",
-      "upload": "Folder",
-      "empty": "Empty folder",
       "ssh": "SSH folder",
-      "svn": "SVN repository"
+      "svn": "SVN repository",
+      "shared": "Shared folder"
     },
     "type": "Resource type",
     "removed": "Resource removed",
@@ -119,13 +119,16 @@
     "newRepoNotConfigured": "First connect GitLab under Code in the space settings and set the group for new repositories.",
     "error": {
       "team_gitlab_repo_not_configured": "First connect GitLab under Code in the space settings and set the group for new repositories.",
-      "team_gitlab_repo_exists": "A repository with this name already exists in the group. Choose another name."
+      "team_gitlab_repo_exists": "A repository with this name already exists in the group. Choose another name.",
+      "team_resource_duplicate": "This project already has a shared folder; a project can have only one."
     },
-    "legacy": "Still a separate directory per employee: only one digital employee can use it and goals cannot. It becomes a GitLab repository automatically once the space connects GitLab and sets the group for new repositories.",
-    "legacyError": "Last conversion failed: {{error}}",
     "svnUrl": "SVN URL",
     "svnUrlHint": "URL of the repository or branch, e.g. …/usb_phy/trunk. Sign-in uses the digital employee's own account on that host (cached credentials or an svn+ssh key); no password here.",
-    "svnHostHint": "The machine the digital employees work on: each checks out its own copy in its home directory, under its own account on this host."
+    "svnHostHint": "The machine the digital employees work on: each checks out its own copy in its home directory, under its own account on this host.",
+    "removeSharedTitle": "Remove the shared folder?",
+    "sharedFolderHint": "Pick a local folder to start the shared folder with its files; skip it to start empty.",
+    "removeSharedDesc": "Its files and their history are deleted with it and cannot be restored. Download them under Files first if you want to keep them.",
+    "browse": "Browse files"
   },
   "mode": {
     "worktree": "Parallel",
@@ -133,7 +136,9 @@
     "worktreeHint": "Each issue gets its own worktree on branch agent/<digital employee>/<issue>; runs can go in parallel.",
     "in_placeHint": "Runs work directly in the folder; only one run at a time, later runs wait.",
     "per_employee": "One copy each",
-    "per_employeeHint": "Each digital employee has its own working copy under its own account, so several can work at once. A commit goes straight into SVN; the platform never commits for it."
+    "per_employeeHint": "Each digital employee has its own working copy under its own account, so several can work at once. A commit goes straight into SVN; the platform never commits for it.",
+    "sharedHint": "All digital employees use this one set of files and can work at the same time; changes sync to everyone when a run ends, and a file changed by two runs at once is saved as a copy.",
+    "shared": "Shared"
   },
   "create": {
     "titlePlaceholder": "Project name",
@@ -152,5 +157,52 @@
     "deleted_one": "Deleted {{count}} project",
     "deleted_other": "Deleted {{count}} projects",
     "deletePartial": "Deleted {{count}}, {{failed}} failed"
+  },
+  "files": {
+    "title": "Files",
+    "resource": "Resource",
+    "path": "Path",
+    "uploadFiles": "Upload files",
+    "uploadFolder": "Upload folder",
+    "newFolder": "New folder",
+    "recentlyDeleted": "Recently deleted",
+    "uploaded": "Uploaded {{count}} file(s)",
+    "skippedDirs": "Skipped folders such as {{dirs}}",
+    "downloaded": "Downloaded",
+    "deleteTitle": "Delete \"{{name}}\"?",
+    "deleteDesc": "You can restore it from Recently deleted.",
+    "delete": "Delete",
+    "download": "Download",
+    "downloadZip": "Download (zip)",
+    "rename": "Rename",
+    "history": "History",
+    "historyOf": "History of \"{{name}}\"",
+    "restore": "Restore",
+    "restored": "Restored {{name}}",
+    "noVersions": "No versions to restore.",
+    "system": "System",
+    "inIssue": "View issue",
+    "actions": "Actions for {{name}}",
+    "name": "Name",
+    "size": "Size",
+    "updatedBy": "Last changed by",
+    "updatedAt": "Time",
+    "up": "Up one level",
+    "empty": "No files here.",
+    "emptyShared": "No files yet. Drop files or folders here, or use Upload files.",
+    "dropHint": "Drop local files or folders here to upload; a file with the same name is replaced and the old version stays in its history.",
+    "items": "{{count}} file(s)",
+    "conflictCopy": "Copy",
+    "conflictCopyHint": "{{who}} changed \"{{of}}\" while someone else changed it too, so this version was saved separately",
+    "noResources": "This project has no resources yet. Add a shared folder in the project details first.",
+    "notBrowsable": "This resource cannot be browsed here: {{detail}}",
+    "gitUnbrowsable": "This repository is not on a GitLab connected to the team space, so it cannot be browsed here. Open it in the browser: {{detail}}",
+    "badName": "Names cannot contain / or \\\\",
+    "action": {
+      "create": "Created",
+      "update": "Changed",
+      "move": "Moved here",
+      "restore": "Restored"
+    }
   }
 }

@@ -1,5 +1,5 @@
 /**
- * 附件应用内预览（照 Multica attachment-preview-modal + utils/preview）：点附件卡片 / 产物打开。
+ * 附件应用内预览（照 Multica attachment-preview-modal + utils/preview）：点附件卡片 / 产物打开；项目文件页也用它（file.url）。
  *
  * - 图片：Solo 同一个看图层（ImageLightbox，可缩放）
  * - PDF：pdf.js（Solo 文件预览的 PdfPreview）。Multica 用 Chromium 自带的 PDF 查看器（iframe 指向文件地址），
@@ -108,6 +108,8 @@ function useSequenceKeys(sequence: PreviewSequence | undefined) {
   }, [on, prev, next]);
 }
 
+const readFile = (file: PreviewFile) => (file.url ? teamApi.readProjectFile(file.url) : teamApi.readBlob(file.blob_id));
+
 type Loaded = { state: 'loading' } | { state: 'ready'; bytes: Uint8Array } | { state: 'error'; reason: 'tooLarge' | 'failed' };
 
 export function AttachmentPreview({ file, onClose, sequence }: { file: PreviewFile; onClose: () => void; sequence?: PreviewSequence }) {
@@ -128,14 +130,14 @@ export function AttachmentPreview({ file, onClose, sequence }: { file: PreviewFi
     if (!fetchHere) return;
     let gone = false;
     setLoaded({ state: 'loading' });
-    teamApi.readBlob(file.blob_id).then(
+    readFile(file).then(
       (bytes) => !gone && setLoaded({ state: 'ready', bytes }),
       (e) => !gone && setLoaded({ state: 'error', reason: decodeTeamError(e).status === 413 ? 'tooLarge' : 'failed' }),
     );
     return () => {
       gone = true;
     };
-  }, [file.blob_id, fetchHere]);
+  }, [file.blob_id, file.url, fetchHere]);
 
   const bytes = loaded.state === 'ready' ? loaded.bytes : null;
   const text = useMemo(() => (bytes && kind && TEXT_KINDS.has(kind) ? new TextDecoder().decode(bytes) : null), [bytes, kind]);
@@ -148,7 +150,7 @@ export function AttachmentPreview({ file, onClose, sequence }: { file: PreviewFi
   }, [mediaUrl]);
 
   const openExternal = () =>
-    void teamApi.openBlob(file.blob_id, file.filename).catch((e) => toast.error(decodeTeamError(e).message));
+    void (file.url ? teamApi.openProjectFile(file.url, file.filename) : teamApi.openBlob(file.blob_id, file.filename)).catch((e) => toast.error(decodeTeamError(e).message));
   const external = (
     <button type="button" className={BUTTON} onClick={openExternal}>
       <ExternalLink className="h-3.5 w-3.5" />
@@ -161,7 +163,7 @@ export function AttachmentPreview({ file, onClose, sequence }: { file: PreviewFi
       type="button"
       className={BUTTON}
       onClick={() =>
-        void teamApi.saveBlob(file.blob_id, file.filename).then(
+        void (file.url ? teamApi.saveProjectFile(file.url, file.filename) : teamApi.saveBlob(file.blob_id, file.filename)).then(
           (saved) => saved && toast.success(t('attachment.downloaded')),
           (e) => toast.error(decodeTeamError(e).message),
         )
@@ -197,10 +199,10 @@ export function AttachmentPreview({ file, onClose, sequence }: { file: PreviewFi
       <Suspense fallback={null}>
         <PdfPreview
           workdir=""
-          relPath={file.blob_id}
+          relPath={file.url ?? file.blob_id}
           size={file.size_bytes}
           mtimeMs={0}
-          readBytes={() => teamApi.readBlob(file.blob_id)}
+          readBytes={() => readFile(file)}
           fallback={notice(t('attachment.previewFailed'))}
         />
       </Suspense>
