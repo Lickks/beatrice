@@ -235,6 +235,7 @@
   "legendCumulative": "累計 token",
   "chartAria": "任務累計 token 隨時間的變化",
   "tooltipTotal": "累計 {{tokens}}",
+  "budgetLimit": "上限 {{tokens}}",
   "peak": "用得最多的一次：{{name}} {{tokens}}（佔 {{percent}}%）",
   "noUsage": "這個任務的執行還沒有用量記錄",
   "countFailed": "{{count}} 次失敗",

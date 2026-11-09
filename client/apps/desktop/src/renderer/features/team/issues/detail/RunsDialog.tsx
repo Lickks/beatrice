@@ -5,11 +5,13 @@
  * 再下面按员工 / 模型的 token 占比，最后是按日分组的每次运行（状态、触发、时间、用时、费用、模型、tokens、查看记录）。
  * 费用是 Server 按模型价目表估算的；没配单价的模型按 0 计，在底部说明。
  *
- *   <RunsDialog open={open} runs={runs} onClose={close} onTranscript={setTranscript} />
+ * 任务执行日志和目标右栏都用它；目标传 `budget`，「累计」多一条额度上限虚线。
+ *
+ *   <RunsDialog open={open} runs={runs} unpriced={models} onClose={close} onTranscript={setTranscript} />
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { AlertCircle, Ban, Check, Clock, Loader2, ScrollText, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -17,10 +19,9 @@ import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
 import { STATE } from '../../stateColors';
-import { teamApi } from '../../api';
 import { ActorAvatar } from '../../avatar/ActorAvatar';
 import { TeamTip } from '../../components/TeamTip';
-import { fmtCost, fmtTokens, viewerTz, type IssueUsage } from '../../usage/model';
+import { fmtCost, fmtTokens, viewerTz } from '../../usage/model';
 import { isActiveRun, type TeamRun } from '../types';
 import { barSummary } from './RunCostBars';
 import { barRatio, buildRunTimeline, type RunTimeline, type TimelineRun, type TokenShare } from './runTimeline';
@@ -73,27 +74,39 @@ const W = 600;
 const H = 140;
 const PAD = 6;
 
-function CumulativeChart({ timeline }: { timeline: RunTimeline }) {
+function CumulativeChart({ timeline, budget }: { timeline: RunTimeline; budget?: number | null }) {
   const { t, i18n } = useTranslation('teamRuns');
   const pts = timeline.cumulative;
   if (pts.length === 0) return <p className="py-6 text-center text-xs text-[var(--text-tertiary)]" data-view-panel="cumulative">{t('noUsage')}</p>;
   const t0 = timeline.runs[0].startMs;
   const t1 = Math.max(t0 + 1, pts[pts.length - 1].t);
   const x = (ms: number) => PAD + ((ms - t0) / (t1 - t0)) * (W - PAD * 2);
-  const y = (c: number) => H - PAD - (c / (timeline.tokens.total || 1)) * (H - PAD * 2);
+  // 有额度上限时纵轴顶到上限再留一点，虚线不贴边
+  const top = budget ? Math.max(timeline.tokens.total, budget) * 1.05 : timeline.tokens.total || 1;
+  const y = (c: number) => H - PAD - (c / top) * (H - PAD * 2);
   // 阶梯线：每次运行结束时 token 跳一格
   const d = pts.reduce((acc, p, i) => `${acc}${i === 0 ? `M${x(t0)},${y(0)}` : ''}L${x(p.t)},${y(pts[i - 1]?.tokens ?? 0)}L${x(p.t)},${y(p.tokens)}`, '');
   const when = (ms: number) => new Date(ms).toLocaleString(i18n.language, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   return (
     <div data-view-panel="cumulative">
-      <svg viewBox={`0 0 ${W} ${H}`} className="h-36 w-full" role="img" aria-label={t('chartAria')} preserveAspectRatio="none">
-        <path d={d} fill="none" stroke="var(--usage-model-1)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
-        {pts.map((p) => (
-          <circle key={p.t + ':' + p.tokens} cx={x(p.t)} cy={y(p.tokens)} r={3} fill="var(--usage-model-1)">
-            <title>{`${when(p.t)} · ${t('tooltipTotal', { tokens: fmtTokens(p.tokens) })}`}</title>
-          </circle>
-        ))}
-      </svg>
+      <div className="relative">
+        <svg viewBox={`0 0 ${W} ${H}`} className="h-36 w-full" role="img" aria-label={t('chartAria')} preserveAspectRatio="none">
+          {budget ? (
+            <line x1={PAD} x2={W - PAD} y1={y(budget)} y2={y(budget)} stroke="var(--quota-bar-warn)" strokeWidth={1.5} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" data-budget-line />
+          ) : null}
+          <path d={d} fill="none" stroke="var(--usage-model-1)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+          {pts.map((p) => (
+            <circle key={p.t + ':' + p.tokens} cx={x(p.t)} cy={y(p.tokens)} r={3} fill="var(--usage-model-1)">
+              <title>{`${when(p.t)} · ${t('tooltipTotal', { tokens: fmtTokens(p.tokens) })}`}</title>
+            </circle>
+          ))}
+        </svg>
+        {budget ? (
+          <span className="absolute right-1 text-[11px] text-[var(--quota-bar-warn)]" style={{ top: `calc(${(y(budget) / H) * 100}% - 16px)` }}>
+            {t('budgetLimit', { tokens: fmtTokens(budget) })}
+          </span>
+        ) : null}
+      </div>
       <p className="mt-1 flex justify-between text-[11px] text-[var(--text-tertiary)]">
         <span>{when(t0)}</span>
         <span>{t('legendCumulative')}</span>
@@ -137,32 +150,25 @@ function Shares({ title, rows, total, format = (k) => k }: { title: string; rows
 export function RunsDialog({
   open,
   runs,
+  unpriced,
+  budget,
   onClose,
   onTranscript,
 }: {
   open: boolean;
   runs: TeamRun[];
+  /** 没配单价的模型（按 0 计费），底部说明 */
+  unpriced: string[];
+  /** 目标的额度上限：「累计」里画一条虚线，Token 合计下写上限 */
+  budget?: number | null;
   onClose: () => void;
   onTranscript: (run: TeamRun) => void;
 }) {
   const { t, i18n } = useTranslation('teamRuns');
   const { t: tc } = useTranslation();
   const [view, setView] = useState<View>('runs');
-  const [unpriced, setUnpriced] = useState<string[]>([]);
   const now = useNow(open && runs.some(isActiveRun));
   const timeline = useMemo(() => buildRunTimeline(runs, now), [runs, now]);
-  const issueId = runs[0]?.issue_id;
-  useEffect(() => {
-    if (!open || !issueId) return;
-    let alive = true;
-    teamApi
-      .get<IssueUsage>(`/team/v1/issues/${encodeURIComponent(issueId)}/usage`)
-      .then((u) => alive && setUnpriced(u.unpriced_models ?? []))
-      .catch(() => alive && setUnpriced([]));
-    return () => {
-      alive = false;
-    };
-  }, [open, issueId, runs.length]);
 
   const today = dayKey(now);
   const yesterday = dayKey(now - 86_400_000);
@@ -190,7 +196,7 @@ export function RunsDialog({
       id: 'tokens',
       label: t('statTokens'),
       value: tok.total > 0 ? fmtTokens(tok.total) : '—',
-      hint: tok.total > 0 ? t('tokensBreakdown', { input: fmtTokens(tok.input), output: fmtTokens(tok.output), cached: fmtTokens(tok.cacheRead + tok.cacheWrite) }) : undefined,
+      hint: budget ? t('budgetLimit', { tokens: fmtTokens(budget) }) : tok.total > 0 ? t('tokensBreakdown', { input: fmtTokens(tok.input), output: fmtTokens(tok.output), cached: fmtTokens(tok.cacheRead + tok.cacheWrite) }) : undefined,
     },
     { id: 'spent', label: t('statSpent'), value: timeline.pricedCount > 0 ? fmtCost(timeline.totalCost) : '—' },
     { id: 'agent', label: t('statAgentTime'), value: timeline.agentMs > 0 ? formatSessionDuration(timeline.agentMs, tc) : '—' },
@@ -234,7 +240,7 @@ export function RunsDialog({
                   {t('viewCumulative')}
                 </button>
               </div>
-              {view === 'runs' ? <PerRunChart timeline={timeline} onPick={onTranscript} /> : <CumulativeChart timeline={timeline} />}
+              {view === 'runs' ? <PerRunChart timeline={timeline} onPick={onTranscript} /> : <CumulativeChart timeline={timeline} budget={budget} />}
               <div className="flex gap-6">
                 <Shares title={t('byEmployee')} rows={timeline.tokensByEmployee} total={timeline.tokens.total} />
                 <Shares title={t('byModel')} rows={timeline.tokensByModel} total={timeline.tokens.total} format={shortModel} />

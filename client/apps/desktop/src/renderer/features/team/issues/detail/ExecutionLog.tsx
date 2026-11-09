@@ -48,7 +48,7 @@ import { teamQueryClient } from '../../query/client';
 import { runDetailOptions } from '../../query/issueDetail';
 import { isActiveRun, latestFailedRun, type TeamRun, type TeamRunMessage } from '../types';
 import { RunSkillVersions } from '../../skills/RunSkillVersions';
-import { fmtCost, fmtTokens } from '../../usage/model';
+import { fmtCost, fmtTokens, type IssueUsage } from '../../usage/model';
 import { RunFailureNotice, useFailure } from './RunFailureNotice';
 import { RunCostBars } from './RunCostBars';
 import { SidebarSectionHeader } from './SidebarSectionHeader';
@@ -344,6 +344,16 @@ export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: 
   const ended = runs.filter((r) => !isActiveRun(r)).sort(newestFirstOrder);
   // 日志里用到的合计、迷你柱都不随时间变（进行中的运行用量结束前是 0），不跟每秒的计时走
   const timeline = useMemo(() => buildRunTimeline(runs, Date.now()), [runs]);
+  // 弹窗底部「没配单价的模型」：打开时才取
+  const issueId = runs[0]?.issue_id;
+  const usage = useQuery(
+    {
+      queryKey: ['team-issue-usage', issueId, runs.length],
+      queryFn: () => teamApi.get<IssueUsage>(`/team/v1/issues/${encodeURIComponent(issueId ?? '')}/usage`),
+      enabled: runsOpen && !!issueId,
+    },
+    teamQueryClient,
+  );
   const latest = ended.slice(0, LATEST_PAST_RUNS);
   const more = ended.length - latest.length;
   const summary = [t('summaryRuns', { count: runs.length }), timeline.tokens.total > 0 && fmtTokens(timeline.tokens.total)].filter(Boolean).join(' · ');
@@ -412,7 +422,7 @@ export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: 
           )}
         </div>
       )}
-      <RunsDialog open={runsOpen} runs={runs} onClose={() => setRunsOpen(false)} onTranscript={setTranscript} />
+      <RunsDialog open={runsOpen} runs={runs} unpriced={usage.data?.unpriced_models ?? []} onClose={() => setRunsOpen(false)} onTranscript={setTranscript} />
       <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} onChanged={onChanged} />
     </section>
   );

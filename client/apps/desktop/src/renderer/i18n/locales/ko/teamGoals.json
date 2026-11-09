@@ -57,7 +57,6 @@
     "budgetUsage": "한도와 사용량",
     "budget": "토큰 한도",
     "used": "사용",
-    "runs": "실행",
     "burn": "최근 24시간",
     "exhaust": "소진 예상",
     "conditionCount_other": "{{count}}개",

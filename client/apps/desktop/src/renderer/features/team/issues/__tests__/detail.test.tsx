@@ -912,7 +912,7 @@ describe('run log layout', () => {
     expect(screen.getByRole('dialog').textContent).toContain('timelineTitle');
     expect(document.querySelector('[data-stat="spent"]')?.textContent).toContain('$2.00');
     expect(document.querySelector('[data-timeline-run="a"]')?.textContent).toContain('foo-model');
-    expect(document.body.textContent).toContain('noteUnmapped|foo-model');
+    await waitFor(() => expect(document.body.textContent).toContain('noteUnmapped|foo-model'));
     fireEvent.click(screen.getByText('viewCumulative'));
     expect(document.querySelector('[data-view-panel="cumulative"] svg')).toBeTruthy();
   });

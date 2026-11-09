@@ -235,6 +235,7 @@
   "legendCumulative": "Cumulative tokens",
   "chartAria": "Cumulative tokens of this task over time",
   "tooltipTotal": "Total {{tokens}}",
+  "budgetLimit": "Limit {{tokens}}",
   "peak": "Biggest run: {{name}} {{tokens}} ({{percent}}%)",
   "noUsage": "No usage recorded for this task's runs yet",
   "countFailed": "{{count}} failed",

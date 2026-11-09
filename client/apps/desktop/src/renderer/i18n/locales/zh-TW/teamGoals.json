@@ -57,7 +57,6 @@
     "budgetUsage": "額度與用量",
     "budget": "額度上限",
     "used": "已用",
-    "runs": "執行",
     "burn": "近 24 小時",
     "exhaust": "預計用完",
     "conditionCount_other": "{{count}} 條",

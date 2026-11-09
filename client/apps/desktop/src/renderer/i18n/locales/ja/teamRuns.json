@@ -235,6 +235,7 @@
   "legendCumulative": "累計トークン",
   "chartAria": "タスクの累計トークンの推移",
   "tooltipTotal": "累計 {{tokens}}",
+  "budgetLimit": "上限 {{tokens}}",
   "peak": "最大の実行: {{name}} {{tokens}}（{{percent}}%）",
   "noUsage": "このタスクの実行にはまだ使用量の記録がありません",
   "countFailed": "{{count}} 回失敗",

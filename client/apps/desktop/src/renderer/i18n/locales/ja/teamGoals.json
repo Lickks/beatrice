@@ -57,7 +57,6 @@
     "budgetUsage": "上限と使用量",
     "budget": "トークン上限",
     "used": "使用済み",
-    "runs": "実行",
     "burn": "直近 24 時間",
     "exhaust": "使い切る見込み",
     "conditionCount_other": "{{count}} 件",

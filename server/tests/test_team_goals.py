@@ -449,3 +449,25 @@ def test_startup_backfills_null_goal_sections() -> None:
     store._add_missing_team_columns()
     with store.engine.connect() as conn:
         assert tuple(conn.execute(text(sections)).one()) == ("", "", "")
+
+
+def test_goal_runs_match_the_usage_scope() -> None:
+    e = Env()
+    g = e.goal(token_budget=None)
+    own = finished_run(e, g["id"], tokens=10)
+    issue = e.post(f"/spaces/{e.space}/issues", {"title": "child", "goal_id": g["id"]})
+    other = e.post(f"/spaces/{e.space}/issues", {"title": "unrelated"})
+    _, on_issue = e.token(issue_id=issue["id"])
+    e.token(issue_id=other["id"])
+    r = e.req("GET", f"/goals/{g['id']}/runs")
+    assert r.status_code == 200, r.text
+    runs = r.json()["result"]
+    assert {x["id"] for x in runs} == {own, on_issue}
+    assert len(runs) == e.detail(g["id"])["usage"]["run_count"]
+    assert runs[0]["employee_name"] == "Eve"
+    # 外人和不存在的目标同样 404
+    outsider = e.h.add_user("dave")
+    assert e.req("GET", f"/goals/{g['id']}/runs", user=outsider).status_code == 404
+    # 工具同口径，带 limit
+    token, _ = e.token(goal_id=g["id"], kind="goal")
+    assert len(e.tool(token, "goal_runs", {"limit": 1})["runs"]) == 1

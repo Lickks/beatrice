@@ -48,6 +48,7 @@ from awb_cp.team.core import (
     new_id,
     now_dt,
     ok,
+    preload_kept,
     publish,
     require_member,
     user_dependency,
@@ -244,6 +245,16 @@ def goal_usage(session: Session, goal: tm.TeamGoal) -> dict[str, Any]:
         left = max(0, budget["limit"] - budget["used"])
         out["projected_exhaust_at"] = iso_after(left / burn * 86400)
     return out
+
+
+def goal_runs(session: Session, goal: tm.TeamGoal, limit: int | None = None) -> list[dict[str, Any]]:
+    """目标下的运行（和 goal_usage 同一口径：目标自己的加挂在它任务上的），新的在前。"""
+    from awb_cp.team.runs import run_view
+
+    q = select(tm.TeamRun).where(*_goal_run_conds(goal)).order_by(tm.TeamRun.created_at.desc())
+    rows = session.scalars(q.limit(limit) if limit else q).all()
+    preload_kept(session, tm.TeamEmployee, (r.employee_id for r in rows))
+    return [run_view(session, r) for r in rows]
 
 
 def tokens_used(session: Session, goal: tm.TeamGoal) -> int:
@@ -941,6 +952,13 @@ def register_tools(ctx: TeamContext) -> None:
     def goal_get(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         return goal_detail(session, _tool_goal(session, ident, args.get("goal_id"), owner_only=False))
 
+    @tool("goal_runs", "Runs (executions) that count toward the goal's usage: the goal's own runs plus runs on its "
+          "issues, newest first, each with status, employee, model and tokens.",
+          {"goal_id": goal_ref, "limit": p("integer", "Max runs (default 50)", minimum=1)})
+    def goal_runs_tool(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=False)
+        return {"runs": goal_runs(session, goal, args.get("limit") or 50)}
+
     @tool("goal_ledger_update", "Update the goal's work ledger, your memory across iterations. Call it once every "
           "iteration: mark milestones, record what you tried and how it went, add facts you learned, and record "
           "decisions you would like a human to make — always with the default you follow until they answer.", {
@@ -1206,6 +1224,13 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             goal, _ = load_goal_for_user(session, goal_id, user["id"])
             return ok(goal_detail(session, goal))
+
+    @router.get("/v1/goals/{goal_id}/runs")
+    def goal_runs_route(goal_id: str, user: dict = Depends(current_user)):
+        """目标详情右栏的迷你柱和「运行记录」弹窗：目标用量算进去的全部运行。"""
+        with ctx.session() as session:
+            goal, _ = load_goal_for_user(session, goal_id, user["id"])
+            return ok(goal_runs(session, goal))
 
     @router.patch("/v1/goals/{goal_id}")
     def update_goal_route(goal_id: str, body: dict[str, Any] = Body(default_factory=dict),

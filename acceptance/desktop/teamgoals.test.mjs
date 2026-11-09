@@ -424,3 +424,39 @@ test(acc.case('D-2266', '目标详情按人要看的排：标题下一行写状�
     return box && box.y >= 0 && box.y < (await page.evaluate(() => innerHeight));
   }, '点「进度」里的任务没滚到正文的任务');
 });
+
+test(acc.case('D-2268', '目标右栏「额度与用量」有每次运行的迷你 token 柱和一行合计，点柱打开运行记录，「累计」里画额度上限虚线'), { timeout: 420_000 }, async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+  const goal = await newGoal(me.token, space.id, emp);
+  // 负责人真跑完一轮、记下用量后取消目标：不再起新运行，界面上的数和接口对得上
+  const tokensOf = (r) => ['input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_creation_tokens'].reduce((n, k) => n + (r.usage?.[k] ?? 0), 0);
+  const deadline = Date.now() + 300_000;
+  while (!(await api('GET', `/team/v1/goals/${goal.id}/runs`, { token: me.token })).some((r) => r.status === 'completed' && tokensOf(r) > 0)) {
+    assert.ok(Date.now() < deadline, '负责人 5 分钟内没跑完一轮');
+    await new Promise((r) => setTimeout(r, 3_000));
+  }
+  await api('POST', `/team/v1/goals/${goal.id}/cancel`, { token: me.token });
+  await quiet(me.token, space.id);
+  const runs = await api('GET', `/team/v1/goals/${goal.id}/runs`, { token: me.token });
+  const detail = await api('GET', `/team/v1/goals/${goal.id}`, { token: me.token });
+  assert.equal(runs.length, detail.usage.run_count, '目标运行列表和用量的运行次数对不上');
+
+  await go(page, `#/team/${space.id}/goals/${goal.id}`);
+  const usage = page.getByRole('region', { name: '额度与用量', exact: true });
+  const bars = usage.locator('[data-run-cost-bars]');
+  await seen(bars.locator('[data-bar-status="completed"]').first(), '「额度与用量」没有已完成运行的柱子');
+  assert.equal(await bars.locator('[data-bar-status]').count(), runs.length, '柱子数和运行次数不一样');
+  await seen(usage.locator('[data-goal-usage-summary]').getByText(new RegExp(`^${runs.length} 次运行 · \\$`)), '柱子下面没写「N 次运行 · 费用」');
+
+  await press(bars);
+  const dialog = page.getByRole('dialog', { name: '运行记录' });
+  await seen(dialog, '点柱子没打开「运行记录」');
+  assert.equal((await dialog.locator('[data-stat="runs"] dd').textContent()).trim(), String(runs.length), '弹窗的运行次数和右栏不一样');
+  await seen(dialog.locator('[data-stat="tokens"]').getByText(/^上限 /), 'Token 合计下面没写额度上限');
+  await press(dialog.getByRole('button', { name: '累计', exact: true }));
+  const chart = dialog.locator('[data-view-panel="cumulative"]');
+  await seen(chart.getByText(/^上限 /), '「累计」里没标额度上限');
+  assert.equal(await chart.locator('[data-budget-line]').count(), 1, '「累计」里没有额度上限虚线');
+  await page.keyboard.press('Escape');
+});

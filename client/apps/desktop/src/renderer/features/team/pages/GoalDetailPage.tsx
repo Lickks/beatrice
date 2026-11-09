@@ -8,7 +8,7 @@
  */
 import { ChevronDown, ChevronRight, Target } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 
@@ -18,7 +18,6 @@ import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provide
 import { Input, Textarea } from '@/components/ui/input';
 import { QuotaBar } from '@/components/status/QuotaBar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
 import { LoadFailed } from '../components/LoadStates';
@@ -53,18 +52,21 @@ import {
   validBudget,
 } from '../goals/model';
 import { useIssueCatalog } from '../issues/catalog';
+import { RunCostBars } from '../issues/detail/RunCostBars';
+import { RunsDialog } from '../issues/detail/RunsDialog';
+import { buildRunTimeline } from '../issues/detail/runTimeline';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
+import type { TeamRun } from '../issues/types';
 import { StatusIcon } from '../issues/icons';
 import { DateChip } from '../issues/pickers';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { useStatusLabel } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
-import { goalDetailOptions, goalKeys } from '../query/pageQueries';
+import { goalDetailOptions, goalKeys, goalRunsOptions } from '../query/pageQueries';
 import { fmtCost, fmtTokens } from '../usage/model';
 import { useTeamMe } from '../useTeamMe';
 
-/** 和项目详情右栏同款的不透明卡片 */
 /** 额度上限：已用 / 上限和进度条（和 Solo 额度同一根 QuotaBar），没设是「不限」；管理者点开就地改，清空就是不限 */
 function BudgetProp({ goal, used, canManage, busy, run }: {
   goal: TeamGoal;
@@ -118,14 +120,20 @@ function BudgetProp({ goal, used, canManage, busy, run }: {
   );
 }
 
+const NO_RUNS: TeamRun[] = [];
+/** 执行记录弹窗带着整套消息渲染，点了才加载 */
+const RunTranscriptDialog = lazy(() => import('../issues/detail/ExecutionLog').then((m) => ({ default: m.RunTranscriptDialog })));
+
 /** 正文里「达成条件」「任务」两节的锚点，右栏「进度」点了滚过去 */
 const GOAL_ISSUES_ID = 'goal-issues';
 
 /**
  * 右栏（和任务、数字员工、Skill 的右栏同一套分区 + 属性行）：属性（负责人、提出人、截止日期和还剩几天）、
- * 进度（达成条件满足几条、任务完成几个，点了滚到正文那一节）、额度与用量（额度上限可改、已用、运行、近 24 小时、预计用完）。
+ * 进度（达成条件满足几条、任务完成几个，点了滚到正文那一节）、额度与用量（额度上限可改、已用、预计用完；下面是和任务执行日志
+ * 同款的每次运行迷你 token 柱，点开「运行记录」弹窗，「累计」里画额度上限虚线；最后一行运行次数 · 费用 · 近 24 小时）。
  */
-function GoalAside({ goal, canManage, busy, run }: {
+function GoalAside({ spaceId, goal, canManage, busy, run }: {
+  spaceId: string;
   goal: GoalDetail;
   canManage: boolean;
   busy: boolean;
@@ -144,6 +152,10 @@ function GoalAside({ goal, canManage, busy, run }: {
   const usage = goal.usage;
   const tokens = usageTokens(usage);
   const ran = (usage?.run_count ?? 0) > 0;
+  const runs = useQuery(goalRunsOptions(spaceId, goal.id), teamQueryClient).data ?? NO_RUNS;
+  const timeline = useMemo(() => buildRunTimeline(runs, Date.now()), [runs]);
+  const [runsOpen, setRunsOpen] = useState(false);
+  const [transcript, setTranscript] = useState<TeamRun | null>(null);
 
   return (
     <div className="flex flex-col gap-3 py-3 pl-3">
@@ -206,38 +218,56 @@ function GoalAside({ goal, canManage, busy, run }: {
       <section aria-label={t('detail.budgetUsage')}>
         <SidebarSectionHeader title={t('detail.budgetUsage')} open={open.usage} onToggle={() => toggle('usage')} />
         {open.usage && (
-          <PropertyGrid aligned>
-            <PropertyRow label={t('detail.budget')}>
-              <BudgetProp goal={goal} used={usage?.budget?.used ?? tokens} canManage={canManage} busy={busy} run={run} />
-            </PropertyRow>
-            {!ran ? (
-              <PropertyRow label={t('detail.usage')}>{dim(t('detail.noUsage'))}</PropertyRow>
-            ) : (
-              <>
-                {/* 设了上限时上一行已经写了已用多少 */}
-                {goal.token_budget == null && (
+          <>
+            <PropertyGrid aligned>
+              <PropertyRow label={t('detail.budget')}>
+                <BudgetProp goal={goal} used={usage?.budget?.used ?? tokens} canManage={canManage} busy={busy} run={run} />
+              </PropertyRow>
+              {!ran ? (
+                <PropertyRow label={t('detail.usage')}>{dim(t('detail.noUsage'))}</PropertyRow>
+              ) : (
+                // 设了上限时上一行已经写了已用多少
+                goal.token_budget == null && (
                   <PropertyRow label={t('detail.used')}>
                     <span className="tabular-nums">{t('detail.usageTokens', { tokens: fmtTokens(tokens) })}</span>
                   </PropertyRow>
-                )}
-                <PropertyRow label={t('detail.runs')}>
-                  <span className="tabular-nums">{t('detail.usageSummary', { runs: usage?.run_count ?? 0, cost: fmtCost(usage?.cost_usd ?? 0) })}</span>
+                )
+              )}
+              {usage?.projected_exhaust_at && (
+                <PropertyRow label={t('detail.exhaust')}>
+                  <span className="truncate">{fmtTime(usage.projected_exhaust_at)}</span>
                 </PropertyRow>
-                {(usage?.burn_per_day ?? 0) > 0 && (
-                  <PropertyRow label={t('detail.burn')}>
-                    <span className="tabular-nums">{t('detail.usageTokens', { tokens: fmtTokens(usage?.burn_per_day ?? 0) })}</span>
-                  </PropertyRow>
-                )}
-                {usage?.projected_exhaust_at && (
-                  <PropertyRow label={t('detail.exhaust')}>
-                    <span className="truncate">{fmtTime(usage.projected_exhaust_at)}</span>
-                  </PropertyRow>
-                )}
-              </>
+              )}
+            </PropertyGrid>
+            <div className="-ml-1 pl-2">
+              <RunCostBars timeline={timeline} onOpen={() => setRunsOpen(true)} />
+            </div>
+            {ran && (
+              <p className="mt-0.5 pl-2 text-xs tabular-nums text-[var(--text-secondary)]" data-goal-usage-summary>
+                {[
+                  t('detail.usageSummary', { runs: usage?.run_count ?? 0, cost: fmtCost(usage?.cost_usd ?? 0) }),
+                  (usage?.burn_per_day ?? 0) > 0 && `${t('detail.burn')} ${fmtTokens(usage?.burn_per_day ?? 0)}`,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
             )}
-          </PropertyGrid>
+          </>
         )}
       </section>
+      <RunsDialog
+        open={runsOpen}
+        runs={runs}
+        unpriced={usage?.unpriced_models ?? []}
+        budget={goal.token_budget}
+        onClose={() => setRunsOpen(false)}
+        onTranscript={setTranscript}
+      />
+      {transcript && (
+        <Suspense fallback={null}>
+          <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} />
+        </Suspense>
+      )}
     </div>
   );
 }
@@ -421,7 +451,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
     </>
   );
 
-  const aside = <GoalAside goal={goal} canManage={can.manage} busy={busy} run={run} />;
+  const aside = <GoalAside spaceId={spaceId} goal={goal} canManage={can.manage} busy={busy} run={run} />;
   // 交人拍板的那条决策就是暂停横幅里的决策包，不再列一遍
   const openDecisions = goal.ledger.decisions.filter((d) => d.status === 'open' && !d.answered_at && d.id !== goal.pause_detail?.decision_id);
 

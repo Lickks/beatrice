@@ -150,7 +150,7 @@ function respond(routes: Record<string, unknown>) {
     if (path === '/team/v1/me') return { id: 'u1', username: 'alice', display_name: 'Alice' };
     if (path === '/team/v1/spaces/s1/members') return [{ user_id: 'u1', role: 'member', username: 'alice', display_name: 'Alice' }];
     if (path === '/team/v1/spaces/s1/employees?include_archived=true') return [{ id: 'e1', name: 'Eve', avatar: '', owner_id: 'u1', archived_at: null }];
-    if (path.startsWith('/team/v1/spaces/s1/')) return [];
+    if (path.startsWith('/team/v1/spaces/s1/') || path.endsWith('/runs')) return [];
     throw new Error(`unexpected ${path}`);
   });
 }
@@ -296,17 +296,29 @@ describe('GoalDetailPage', () => {
     ...over,
   });
 
-  it('aside: properties, progress jumping to its section, budget & usage one item per row', async () => {
+  const goalRun = (id: string, status: string, at: string, tokens: number) => ({
+    id, space_id: 's1', employee_id: 'e1', employee_name: 'Eve', kind: 'issue', issue_id: 'i1', status, trigger_source: 'assign',
+    trigger_comment_id: null, trigger_summary: null, attempt: 1, failure_reason: null, error: null, cancelled_by_type: null,
+    cancelled_by_id: null, cancelled_by_name: '', created_at: at, started_at: at, completed_at: at,
+    usage: { input_tokens: tokens, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 0.1 },
+  });
+
+  it('aside: properties, progress jumping to its section, budget & usage with per-run bars opening the run history', async () => {
     const scrolled: string[] = [];
     const spy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) { scrolled.push(this.id); });
     respond({ '/team/v1/goals/g1': detail({
       due_date: '2099-01-01',
+      token_budget: 10000,
       issues: [
         { id: 'i1', identifier: 'S-1', title: 'A', status: 'done', status_category: 'done', parent_id: null, creator_type: 'member', creator_id: 'u1', assignee_type: null, assignee_id: null },
         { id: 'i2', identifier: 'S-2', title: 'B', status: 'todo', status_category: 'unstarted', parent_id: null, creator_type: 'member', creator_id: 'u1', assignee_type: null, assignee_id: null },
         { id: 'i3', identifier: 'S-3', title: 'C', status: 'cancelled', status_category: 'closed', parent_id: null, creator_type: 'member', creator_id: 'u1', assignee_type: null, assignee_id: null },
       ],
-    }) });
+    }),
+    '/team/v1/goals/g1/runs': [
+      goalRun('r2', 'failed', '2026-10-02T00:00:00Z', 500),
+      goalRun('r1', 'completed', '2026-10-01T00:00:00Z', 2500),
+    ] });
     renderAt('/team/s1/goals/g1');
     const props = await screen.findByRole('region', { name: 'detail.properties' });
     expect(within(props).getByText('detail.dueIn')).toBeTruthy();
@@ -315,9 +327,24 @@ describe('GoalDetailPage', () => {
     fireEvent.click(within(progress).getByRole('button', { name: 'detail.issueProgress' }));
     expect(scrolled).toEqual(['goal-done-when', 'goal-issues']);
     const usage = screen.getByRole('region', { name: 'detail.budgetUsage' });
-    for (const label of ['detail.budget', 'detail.used', 'detail.runs', 'detail.burn', 'detail.exhaust']) {
+    for (const label of ['detail.budget', 'detail.exhaust']) {
       expect(within(usage).getByText(label)).toBeTruthy();
     }
+    // 设了上限：已用写在上限那行，不再单列；运行次数 · 费用 · 近 24 小时合成一行
+    expect(within(usage).queryByText('detail.used')).toBeNull();
+    expect(usage.querySelector('[data-goal-usage-summary]')?.textContent).toBe('detail.usageSummary · detail.burn 2.0k');
+    // 每次运行一根柱（旧的在左），失败的标出来；点开「运行记录」，「累计」里有额度上限虚线
+    const bars = await waitFor(() => {
+      const found = [...usage.querySelectorAll('[data-run-cost-bars] [data-bar-status]')];
+      expect(found).toHaveLength(2);
+      return found;
+    });
+    expect(bars.map((b) => b.getAttribute('data-bar-status'))).toEqual(['completed', 'failed']);
+    fireEvent.click(usage.querySelector('[data-run-cost-bars]')!);
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.querySelector('[data-stat="tokens"]')?.textContent).toContain('budgetLimit');
+    fireEvent.click(within(dialog).getByText('viewCumulative'));
+    expect(dialog.querySelector('[data-budget-line]')).toBeTruthy();
     // 标签不再带「（tokens）」折成两行
     expect(within(usage).queryByText('field.tokenBudget')).toBeNull();
     spy.mockRestore();

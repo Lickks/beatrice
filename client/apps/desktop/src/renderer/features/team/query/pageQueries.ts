@@ -14,7 +14,7 @@ import type { SavedView } from '../issue-views/SavedViews';
 import type { WakeupSummary } from '../wakeups/WakeupCardCue';
 import { childDonePath, wakeupPath, wakeupsPath, type Inventory, type SystemChildDone, type Wakeup, type WakeupRunRow, type WakeupScope } from '../wakeups/model';
 import type { TeamProject, TeamProjectResource } from '../projects/model';
-import type { TeamIssue } from '../issues/types';
+import type { TeamIssue, TeamRun } from '../issues/types';
 import type { ActivityRow } from '../employees/activity';
 import type { EmployeeQuota } from '../employees/EmployeeQuota';
 import { revisionApi } from '../employees/revisions';
@@ -335,6 +335,8 @@ export const goalKeys = {
   list: (spaceId: string, query: string) => ['workspaces', spaceId, 'goals', 'list', query] as const,
   detail: (spaceId: string, id: string) => ['workspaces', spaceId, 'goals', 'detail', id] as const,
   detailAll: (spaceId: string) => ['workspaces', spaceId, 'goals', 'detail'] as const,
+  /** 挂在详情下：详情失效时一起重取 */
+  runs: (spaceId: string, id: string) => ['workspaces', spaceId, 'goals', 'detail', id, 'runs'] as const,
   /** 现查 GitLab，慢：不挂在 goalKeys.all 下，目标事件不会触发重查 */
   mergeProtection: (spaceId: string, id: string) => ['workspaces', spaceId, 'goal-merge-protection', id] as const,
 };
@@ -357,6 +359,13 @@ export const goalDetailOptions = (spaceId: string, id: string) =>
     queryFn: () => teamApi.get<GoalDetail>(`/team/v1/goals/${encodeURIComponent(id)}`),
     enabled: !!spaceId && !!id,
     retry: retryUnlessGone,
+  });
+/** 目标用量算进去的全部运行（右栏迷你柱和「运行记录」弹窗） */
+export const goalRunsOptions = (spaceId: string, id: string) =>
+  queryOptions({
+    queryKey: goalKeys.runs(spaceId, id),
+    queryFn: async () => array(await teamApi.get<TeamRun[]>(`/team/v1/goals/${encodeURIComponent(id)}/runs`)),
+    enabled: !!spaceId && !!id,
   });
 
 // ---------------------------------------------------------------------------
