@@ -18,7 +18,7 @@ vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn(), info:
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()), useTeamSpaceId: () => 's1' }));
 vi.mock('../spaces/useSpace', () => ({
-  useSpace: () => ({ space: { id: 's1', role: space.role, settings: space.settings }, members: [], refresh: space.refresh }),
+  useSpace: () => ({ space: { id: 's1', issue_prefix: 'ACM', role: space.role, settings: space.settings }, members: [], refresh: space.refresh }),
 }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 
@@ -213,29 +213,58 @@ describe('CodeSettings', () => {
       webhook_url: 'http://cp/team/hooks/vcs/c1', webhook_secret: 'glwh_secret', created_at: '',
     });
     render(<CodeSettings />);
-    fireEvent.change(await screen.findByLabelText('code.instanceUrl'), { target: { value: 'https://g' } });
-    fireEvent.change(screen.getByLabelText('code.token'), { target: { value: 'glpat-x' } });
-    fireEvent.click(screen.getByRole('button', { name: 'code.connect' }));
-    expect((await screen.findByTestId('vcs-webhookSecret')).textContent).toBe('glwh_secret');
-    expect(screen.getByTestId('vcs-webhookUrl').textContent).toBe('http://cp/team/hooks/vcs/c1');
+    fireEvent.click(await screen.findByRole('button', { name: 'code.connect' }));
+    const dialog = await screen.findByRole('dialog', { name: 'code.connectTitle' });
+    fireEvent.change(within(dialog).getByLabelText('code.instanceUrl'), { target: { value: 'https://g' } });
+    fireEvent.change(within(dialog).getByLabelText('code.token'), { target: { value: 'glpat-x' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'code.connect' }));
+    const reveal = await screen.findByRole('dialog', { name: 'code.setupTitle' });
+    expect(screen.queryByRole('dialog', { name: 'code.connectTitle' })).toBeNull();
+    expect(within(reveal).getByTestId('vcs-webhookSecret').textContent).toBe('glwh_secret');
+    expect(within(reveal).getByTestId('vcs-webhookUrl').textContent).toBe('http://cp/team/hooks/vcs/c1');
     expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/vcs/connections', {
       instance_url: 'https://g', access_token: 'glpat-x',
     });
+    fireEvent.click(within(reveal).getByRole('button', { name: 'code.webhookDone' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'code.setupTitle' })).toBeNull());
+  });
+
+  it('连接行的「…」：重新生成 Webhook 后弹窗显示新密钥；断开走 DELETE', async () => {
+    const conn = { id: 'c1', provider: 'gitlab', instance_url: 'https://g', account_login: 'bot', repo_namespace: 'grp', webhook_url: 'u', created_at: '' };
+    routeGet([conn]);
+    api.post.mockResolvedValue({ ...conn, webhook_secret: 'glwh_new' });
+    api.del.mockResolvedValue({});
+    render(<CodeSettings />);
+    expect((await screen.findByTestId('vcs-repo-group')).textContent).toContain('grp');
+    openMenu(screen.getByRole('button', { name: 'code.actions:{"url":"https://g"}' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'code.rotate' }));
+    const reveal = await screen.findByRole('dialog', { name: 'code.setupTitle' });
+    expect(within(reveal).getByTestId('vcs-webhookSecret').textContent).toBe('glwh_new');
+    expect(api.post).toHaveBeenCalledWith('/team/v1/vcs/connections/c1/rotate-webhook');
+    fireEvent.click(within(reveal).getByRole('button', { name: 'code.webhookDone' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    openMenu(screen.getByRole('button', { name: 'code.actions:{"url":"https://g"}' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'code.disconnect' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/vcs/connections/c1'));
   });
 
   it('设新建仓库放在哪个组：存之前由控制面向 GitLab 查实，查不到在输入框下写原因', async () => {
     routeGet([{ id: 'c1', provider: 'gitlab', instance_url: 'https://g', account_login: 'bot', repo_namespace: '', webhook_url: 'u', created_at: '' }]);
     api.patch.mockRejectedValueOnce(new TeamApiError('not found', 'team_gitlab_namespace_not_found', 400));
     render(<CodeSettings />);
-    const input = await screen.findByLabelText('code.repoGroup');
+    expect((await screen.findByTestId('vcs-repo-group')).textContent).toContain('code.repoGroupUnset');
+    fireEvent.click(screen.getByRole('button', { name: 'code.repoGroupSet' }));
+    const dialog = await screen.findByRole('dialog', { name: 'code.repoGroup' });
+    const input = within(dialog).getByLabelText('code.repoGroupPath');
     fireEvent.change(input, { target: { value: ' nope ' } });
-    fireEvent.click(screen.getByRole('button', { name: 'code.repoGroupSave' }));
-    expect(await screen.findByText('code.repoGroupNotFound')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'code.repoGroupSave' }));
+    expect(await within(dialog).findByText('code.repoGroupNotFound')).toBeTruthy();
     expect(api.patch).toHaveBeenCalledWith('/team/v1/vcs/connections/c1', { repo_namespace: 'nope' });
     api.patch.mockResolvedValueOnce({});
     fireEvent.change(input, { target: { value: 'beatrice-projects' } });
-    fireEvent.click(screen.getByRole('button', { name: 'code.repoGroupSave' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'code.repoGroupSave' }));
     await waitFor(() => expect(api.patch).toHaveBeenLastCalledWith('/team/v1/vcs/connections/c1', { repo_namespace: 'beatrice-projects' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('合并后状态：选项不含 blocked，改值写空间设置；自动关联开关', async () => {
@@ -272,10 +301,12 @@ describe('CodeSettings', () => {
       'cannot reach GitLab at https://acc-ux.invalid: [Errno -2] Name or service not known', 'team_vcs_unreachable', 502));
     render(<CodeSettings />);
     expect(await screen.findByText('code.notConnected')).toBeTruthy();
-    const url = await screen.findByLabelText('code.instanceUrl');
+    fireEvent.click(screen.getByRole('button', { name: 'code.connect' }));
+    const dialog = await screen.findByRole('dialog', { name: 'code.connectTitle' });
+    const url = within(dialog).getByLabelText('code.instanceUrl');
     fireEvent.change(url, { target: { value: 'https://acc-ux.invalid' } });
-    fireEvent.change(screen.getByLabelText('code.token'), { target: { value: 'glpat-x' } });
-    const connect = screen.getByRole('button', { name: 'code.connect' });
+    fireEvent.change(within(dialog).getByLabelText('code.token'), { target: { value: 'glpat-x' } });
+    const connect = within(dialog).getByRole('button', { name: 'code.connect' });
     expect(connect.className).toContain('accent-cta');
     fireEvent.click(connect);
     const message = await screen.findByText('code.connectError.dns:{"url":"https://acc-ux.invalid"}');
@@ -304,7 +335,27 @@ describe('CodeSettings', () => {
     routeGet([]);
     render(<CodeSettings />);
     await screen.findByText('code.hostingTitle');
+    expect(screen.getByText('code.contactAdmin')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'code.connect' })).toBeNull();
+  });
+
+  it('成员看已有连接：看得到新建仓库放在哪，没有「…」和「设置」', async () => {
+    space.role = 'member';
+    routeGet([{ id: 'c1', provider: 'gitlab', instance_url: 'https://g', account_login: 'bot', repo_namespace: 'grp', webhook_url: 'u', created_at: '' }]);
+    render(<CodeSettings />);
+    expect((await screen.findByTestId('vcs-repo-group')).textContent).toContain('grp');
+    expect(screen.queryByRole('button', { name: /code.actions/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'code.repoGroupEdit' })).toBeNull();
+    expect(screen.queryByText('code.selfHosted')).toBeNull();
+  });
+
+  it('联动区每项都有说明，自动关联的例子用空间自己的任务前缀', async () => {
+    routeGet([]);
+    render(<CodeSettings />);
+    expect(await screen.findByText('code.prSidebarDesc')).toBeTruthy();
+    expect(screen.getByText('code.autoLinkDesc:{"example":"ACM-123"}')).toBeTruthy();
+    expect(screen.getByText('code.coAuthorTrailer')).toBeTruthy();
+    expect(screen.getByText('code.mergeStatusDesc')).toBeTruthy();
   });
 
   it('mergeStatusValue 缺省 done，读不懂当 none', () => {

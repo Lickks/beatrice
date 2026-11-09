@@ -1,21 +1,32 @@
 /**
  * 设置·代码（照 Multica code-tab：code-vcs + pr-merge-status-row），只做 GitLab：
- * - 代码托管：连接表单（实例地址 + 需要 read_api 的令牌）、连接列表、Webhook 地址与只显示一次的密钥、轮换、断开；
- *   每个连接设「新建仓库放在哪个组」（项目资源「在 GitLab 上新建」建在这里，保存前控制面向 GitLab 查实）。
- *   连不上时在出错的输入框下面写中文原因（域名解析失败 / 连接超时 / 令牌无效等，见 connectErrorText），原始报错收进「详情」
- * - PR 与任务联动：MR 侧栏开关（vcs_pr_sidebar）、自动关联开关（vcs_auto_link）、数字员工提交带触发人的
- *   Co-authored-by 开关（vcs_co_author）、「PR 合并后，任务状态改为」（pr_merge_status）；还没连 GitLab 时
- *   自动关联开关旁写「未连接 GitLab，连上后生效」。三个开关缺省都开
+ * - 代码托管：一张卡片。每个 GitLab 连接一行（地址、已连接、连接账号、「新建仓库放在：」），右侧「…」里是
+ *   设置新建仓库的组 / 复制 Webhook 地址 / 重新生成 Webhook / 断开；最后一行「自托管 GitLab」+「连接 / 再连接一个」，
+ *   点了弹窗填实例地址和令牌，连上或重新生成后弹窗显示一次 Webhook 地址和密钥。
+ *   「新建仓库放在哪个组」：项目资源「在 GitLab 上新建」建在这里，保存前控制面向 GitLab 查实；没设时行里黄字提醒。
+ *   连不上时在出错的输入框下面写中文原因（connectErrorText），原始报错收进「详情」
+ * - MR 与任务联动：MR 侧栏（vcs_pr_sidebar）、自动关联（vcs_auto_link）、数字员工提交带派活人的
+ *   Co-authored-by（vcs_co_author）、「MR 合并后，任务状态改为」（pr_merge_status），每项一行说明；还没连 GitLab 时
+ *   自动关联旁写「未连接 GitLab，连上后生效」。三个开关缺省都开
  * owner/admin 可改，成员只读。数字员工推分支、开 MR 用它自己的 GitLab 账号（员工环境变量 GITLAB_TOKEN；令牌只发给这里连过的 GitLab）。
  */
 import type { TFunction } from 'i18next';
-import { Copy, KeyRound, Trash2 } from 'lucide-react';
+import * as Dialog from '@radix-ui/react-dialog';
+import { Copy, FolderGit2, FolderPlus, GitBranch, MoreHorizontal, RefreshCw, Unplug } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
@@ -24,12 +35,14 @@ import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { cn } from '@/lib/utils';
 
 import { TeamApiError, teamApi } from '../../api';
+import { DialogHeader } from '../../issues/DialogHeader';
 import { useStatusLabel } from '../../issues/pickers';
 import { useTeamSpaceId } from '../../nav';
 import { teamQueryClient } from '../../query/client';
 import { vcsConnectionsOptions, vcsKeys } from '../../query/pageQueries';
 import { statusListOptions } from '../../query/queries';
 import { useSpace } from '../../spaces/useSpace';
+import { STATE } from '../../stateColors';
 import type { VcsConnection } from '../../vcs/types';
 import { SettingsSection, SettingsTab } from './SettingsLayout';
 import { SelectField } from '@/components/ui/select';
@@ -104,9 +117,9 @@ export function CodeSettings() {
   const connections = useQuery(vcsConnectionsOptions(spaceId), teamQueryClient).data ?? NO_CONNECTIONS;
   const statuses = useQuery(statusListOptions(spaceId), teamQueryClient).data ?? NO_STATUSES;
   const [revealed, setRevealed] = useState<VcsConnection | null>(null);
-  const [form, setForm] = useState({ instance_url: '', access_token: '' });
-  const [connectError, setConnectError] = useState<ConnectError | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [connectOpen, setConnectOpen] = useState(false);
+  const [groupOf, setGroupOf] = useState<VcsConnection | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const load = () => void teamQueryClient.invalidateQueries({ queryKey: vcsKeys.all(spaceId) });
 
@@ -115,38 +128,14 @@ export function CodeSettings() {
   const settings = space.settings ?? {};
 
   const saveSettings = async (patch: Record<string, unknown>) => {
-    setBusy('settings');
+    setSaving(true);
     try {
       await teamApi.patch(base, { settings: patch });
       refresh();
     } catch (error) {
       toast.error(error instanceof TeamApiError ? error.message : t('code.saveFailed'));
     } finally {
-      setBusy(null);
-    }
-  };
-
-  const edit = (patch: Partial<typeof form>) => {
-    setForm({ ...form, ...patch });
-    setConnectError(null);
-  };
-
-  const connect = async () => {
-    setBusy('connect');
-    setConnectError(null);
-    try {
-      const created = await teamApi.post<VcsConnection>(`${base}/vcs/connections`, {
-        instance_url: form.instance_url.trim(),
-        access_token: form.access_token.trim(),
-      });
-      setRevealed(created);
-      setForm({ instance_url: '', access_token: '' });
-      load();
-    } catch (error) {
-      // 不弹英文 toast：在出错的输入框下面写中文原因
-      setConnectError(connectErrorText(t, error, form.instance_url.trim()));
-    } finally {
-      setBusy(null);
+      setSaving(false);
     }
   };
 
@@ -192,146 +181,344 @@ export function CodeSettings() {
   const stored = mergeStatusValue(settings);
   const offered = groups.some((g) => g.options.some((o) => o.key === stored));
   const mergeValue = offered || statuses.length === 0 ? stored : 'none';
+  const example = `${space.issue_prefix}-123`;
 
   return (
     <SettingsTab>
       <SettingsSection title={t('code.hostingTitle')}>
-        {connections.length > 0 && (
-          <ul className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
-            {connections.map((conn) => (
-              <li key={conn.id} className="flex items-center gap-3 px-4 py-3" data-testid="vcs-connection">
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-13 font-medium">GitLab · {conn.instance_url}</div>
-                  <div className="mt-0.5 text-12 text-muted-foreground">{t('code.connectedAs', { login: conn.account_login })}</div>
-                  <RepoGroup conn={conn} canManage={canManage} onSaved={load} />
-                  <div className="mt-1 flex items-center gap-1 text-12 text-muted-foreground">
-                    <span className="min-w-0 truncate font-mono">{conn.webhook_url}</span>
-                    <button type="button" aria-label={t('code.copyUrl')} className="shrink-0 hover:text-[var(--text-primary)]"
-                      onClick={() => void copy(conn.webhook_url, t('code.copied'), t('code.copyFailed'))}>
-                      <Copy className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+        <ul className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
+          {connections.map((conn) => (
+            <li key={conn.id} className={ROW_CLASS} data-testid="vcs-connection">
+              <HostMark><GitBranch size={16} /></HostMark>
+              <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="truncate text-13 font-medium">GitLab · {conn.instance_url}</span>
+                  <Chip className={STATE.green.tint}>{t('code.connected')}</Chip>
                 </div>
-                {canManage && (
-                  <>
-                    <Button size="sm" variant="secondary" compact onClick={() => void rotate(conn)}>
-                      <KeyRound className="mr-1 h-3.5 w-3.5" />
-                      {t('code.rotate')}
-                    </Button>
-                    <Button size="sm" variant="secondary" tone="danger" compact aria-label={t('code.disconnect')} onClick={() => void disconnect(conn)}>
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-        {revealed?.webhook_secret && (
-          <div className="flex flex-col gap-2 rounded-xl border border-[var(--warning-fg)] bg-[var(--warning-bg-soft)] p-4" data-testid="vcs-reveal">
-            <div className="text-13 font-medium">{t('code.setupTitle')}</div>
-            <p className="text-12 text-[var(--text-secondary)]">{t('code.setupDesc')}</p>
-            {([['webhookUrl', revealed.webhook_url], ['webhookSecret', revealed.webhook_secret]] as const).map(([key, value]) => (
-              <div key={key} className="flex items-center gap-2">
-                <span className="w-28 shrink-0 text-12 text-muted-foreground">{t(`code.${key}`)}</span>
-                <code className="min-w-0 flex-1 truncate rounded bg-[var(--surface-elevated)] px-2 py-1 font-mono text-12" data-testid={`vcs-${key}`}>
-                  {value}
-                </code>
-                <Button size="sm" variant="secondary" compact onClick={() => void copy(value, t('code.copied'), t('code.copyFailed'))}>
-                  {t('code.copy')}
-                </Button>
+                <div className={DESC_CLASS}>{t('code.connectedAs', { login: conn.account_login })}</div>
+                <div className={DESC_CLASS} data-testid="vcs-repo-group">
+                  {t('code.repoGroupLine')}
+                  {conn.repo_namespace
+                    ? <span className="font-mono text-[var(--text-primary)]">{conn.repo_namespace}</span>
+                    : <span className="text-[var(--warning-fg)]">{t('code.repoGroupUnset')}</span>}
+                  {canManage && (
+                    <button type="button" onClick={() => setGroupOf(conn)}
+                      className="ml-2 text-[var(--text-primary)] underline underline-offset-2 hover:text-[var(--text-secondary)]">
+                      {conn.repo_namespace ? t('code.repoGroupEdit') : t('code.repoGroupSet')}
+                    </button>
+                  )}
+                </div>
               </div>
-            ))}
-            <p className="text-12 font-medium text-[var(--warning-fg)]">{t('code.secretWarning')}</p>
-          </div>
-        )}
-        {canManage && (
-          <div className={cn(SETTINGS_CARD_CLASS, 'flex flex-col gap-3 p-4')}>
-            <div className="text-13 font-medium">{connections.length ? t('code.connectAnother') : t('code.connectTitle')}</div>
-            <FormField label={t('code.instanceUrl')} error={connectError?.field === 'url' ? connectError.message : undefined}>
-              {(control) => (
-                <Input {...control} value={form.instance_url} placeholder="https://gitlab.example.com"
-                  onChange={(instance_url) => edit({ instance_url })} />
+              {canManage && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('code.actions', { url: conn.instance_url })}>
+                      <MoreHorizontal size={14} />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onSelect={() => setGroupOf(conn)}>
+                      <FolderPlus size={14} />
+                      {t('code.repoGroupMenu')}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => void copy(conn.webhook_url, t('code.copied'), t('code.copyFailed'))}>
+                      <Copy size={14} />
+                      {t('code.copyUrl')}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => void rotate(conn)}>
+                      <RefreshCw size={14} />
+                      {t('code.rotate')}
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem variant="danger" onSelect={() => void disconnect(conn)}>
+                      <Unplug size={14} />
+                      {t('code.disconnect')}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               )}
-            </FormField>
-            {connectError?.field === 'url' && <ErrorDetail text={connectError.detail} />}
-            <FormField label={t('code.token')} hint={t('code.tokenHint')}
-              error={connectError?.field === 'token' ? connectError.message : undefined}>
-              {(control) => (
-                <Input {...control} secret mono value={form.access_token}
-                  onChange={(access_token) => edit({ access_token })} />
+            </li>
+          ))}
+          {(canManage || connections.length === 0) && (
+            <li className={ROW_CLASS}>
+              <HostMark><FolderGit2 size={16} /></HostMark>
+              <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="text-13 font-medium">{t('code.selfHosted')}</span>
+                  {connections.length === 0 && <Chip className={STATE.gray.tint}>{t('code.notConnectedChip')}</Chip>}
+                </div>
+                {!canManage && <div className={DESC_CLASS}>{t('code.contactAdmin')}</div>}
+              </div>
+              {canManage && (
+                <Button size="sm" variant="secondary" compact onClick={() => setConnectOpen(true)}>
+                  {connections.length ? t('code.connectAnother') : t('code.connect')}
+                </Button>
               )}
-            </FormField>
-            {connectError?.field === 'token' && <ErrorDetail text={connectError.detail} />}
-            <div className="flex justify-end">
-              <Button size="sm" variant="cta" loading={busy === 'connect'}
-                disabled={!form.instance_url.trim() || !form.access_token.trim() || busy !== null}
-                onClick={() => void connect()}>
-                {t('code.connect')}
-              </Button>
-            </div>
-          </div>
-        )}
+            </li>
+          )}
+        </ul>
       </SettingsSection>
 
       <SettingsSection title={t('code.linkingTitle')}>
         <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
-          <div className="flex items-center gap-4 px-4 py-3">
-            <div className="min-w-0 flex-1 text-13 font-medium">{t('code.prSidebar')}</div>
+          <SettingRow label={t('code.prSidebar')} desc={t('code.prSidebarDesc')}>
             <Switch
               checked={settings.vcs_pr_sidebar !== false}
-              disabled={!canManage || busy !== null}
+              disabled={!canManage || saving}
               aria-label={t('code.prSidebar')}
               onCheckedChange={(checked) => void saveSettings({ vcs_pr_sidebar: checked })}
             />
-          </div>
-          <div className="flex items-center gap-4 px-4 py-3">
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <span className="text-13 font-medium">{t('code.autoLink')}</span>
-                {connections.length === 0 && (
-                  <span className="rounded-full bg-[var(--surface-chip)] px-2 py-0.5 text-12 text-[var(--text-secondary)]">
-                    {t('code.notConnected')}
-                  </span>
-                )}
-              </div>
-            </div>
+          </SettingRow>
+          <SettingRow
+            label={t('code.autoLink')}
+            badge={connections.length === 0 ? <Chip className={STATE.gray.tint}>{t('code.notConnected')}</Chip> : null}
+            desc={t('code.autoLinkDesc', { example })}
+          >
             <Switch
               checked={settings.vcs_auto_link !== false}
-              disabled={!canManage || busy !== null}
+              disabled={!canManage || saving}
               aria-label={t('code.autoLink')}
               onCheckedChange={(checked) => void saveSettings({ vcs_auto_link: checked })}
             />
-          </div>
-          <div className="flex items-center gap-4 px-4 py-3">
-            <div className="min-w-0 flex-1">
-              <div className="text-13 font-medium">{t('code.coAuthor')}</div>
-              <div className="mt-0.5 text-12 text-muted-foreground">{t('code.coAuthorDesc')}</div>
-            </div>
+          </SettingRow>
+          <SettingRow
+            label={t('code.coAuthor')}
+            desc={<>{t('code.coAuthorDesc')} <code className="rounded bg-[var(--surface-chip)] px-1 py-0.5 font-mono">{t('code.coAuthorTrailer')}</code></>}
+          >
             <Switch
               checked={settings.vcs_co_author !== false}
-              disabled={!canManage || busy !== null}
+              disabled={!canManage || saving}
               aria-label={t('code.coAuthor')}
               onCheckedChange={(checked) => void saveSettings({ vcs_co_author: checked })}
             />
-          </div>
-          <div className="flex items-center gap-4 px-4 py-3">
-            <div className="min-w-0 flex-1 text-13 font-medium">{t('code.mergeStatus')}</div>
+          </SettingRow>
+          <SettingRow label={t('code.mergeStatus')} desc={t('code.mergeStatusDesc')}>
             <SelectField
               className="w-44"
               ariaLabel={t('code.mergeStatus')}
               value={mergeValue}
-              disabled={!canManage || busy !== null}
+              disabled={!canManage || saving}
               onValueChange={(v) => v !== mergeValue && void saveSettings({ pr_merge_status: v })}
               options={[
                 { value: 'none', label: t('code.mergeNone') },
                 ...groups.flatMap((g) => g.options.map((o) => ({ value: o.key, label: o.name, group: t(`code.category.${g.category}`) }))),
               ]}
             />
-          </div>
+          </SettingRow>
         </div>
       </SettingsSection>
+
+      <ConnectDialog
+        open={connectOpen}
+        base={base}
+        onOpenChange={setConnectOpen}
+        onConnected={(created) => {
+          setConnectOpen(false);
+          setRevealed(created);
+          load();
+        }}
+      />
+      <WebhookDialog conn={revealed} onClose={() => setRevealed(null)} />
+      <RepoGroupDialog conn={groupOf} onClose={() => setGroupOf(null)} onSaved={load} />
     </SettingsTab>
+  );
+}
+
+const ROW_CLASS = 'flex items-center gap-3 px-4 py-3';
+const DESC_CLASS = 'mt-0.5 text-12 text-muted-foreground';
+
+/** 托管平台图标的方框（照 Multica HostMark） */
+function HostMark({ children }: { children: ReactNode }) {
+  return (
+    <span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--settings-theme-card-border)] bg-[var(--surface-chip)]">
+      {children}
+    </span>
+  );
+}
+
+function Chip({ className, children }: { className: string; children: ReactNode }) {
+  return <span className={cn('rounded-full px-2 py-0.5 text-12', className)}>{children}</span>;
+}
+
+/** 联动区的一行：标题（可带徽标）+ 一行说明，右边放控件 */
+function SettingRow({ label, badge, desc, children }: { label: string; badge?: ReactNode; desc: ReactNode; children: ReactNode }) {
+  return (
+    <div className="flex items-center gap-4 px-4 py-3">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="text-13 font-medium">{label}</span>
+          {badge}
+        </div>
+        <div className={DESC_CLASS}>{desc}</div>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function DialogShell({ open, onOpenChange, title, subtitle, children }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  subtitle: string;
+  children: ReactNode;
+}) {
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
+        <Dialog.Content
+          className="modal-panel fixed inset-0 z-[10000] m-auto flex h-fit max-h-[88vh] w-[520px] max-w-[calc(100vw-32px)] flex-col"
+          style={WINDOW_NO_DRAG_STYLE}
+          aria-describedby={undefined}
+        >
+          <DialogHeader title={title} subtitle={subtitle} />
+          {children}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+/** 「连接 / 再连接一个」：填实例地址和令牌；连不上时在出错的输入框下面写中文原因，不弹 toast。 */
+function ConnectDialog({ open, base, onOpenChange, onConnected }: {
+  open: boolean;
+  base: string;
+  onOpenChange: (open: boolean) => void;
+  onConnected: (created: VcsConnection) => void;
+}) {
+  const { t } = useTranslation('teamVcs');
+  const [form, setForm] = useState({ instance_url: '', access_token: '' });
+  const [error, setError] = useState<ConnectError | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    setForm({ instance_url: '', access_token: '' });
+    setError(null);
+  }, [open]);
+
+  const edit = (patch: Partial<typeof form>) => {
+    setForm({ ...form, ...patch });
+    setError(null);
+  };
+  const url = form.instance_url.trim();
+  const token = form.access_token.trim();
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!url || !token || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onConnected(await teamApi.post<VcsConnection>(`${base}/vcs/connections`, { instance_url: url, access_token: token }));
+    } catch (e) {
+      setError(connectErrorText(t, e, url));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <DialogShell open={open} onOpenChange={(next) => !busy && onOpenChange(next)} title={t('code.connectTitle')} subtitle={t('code.connectDesc')}>
+      <form className="flex min-h-0 flex-col gap-4 overflow-y-auto px-6 pb-5 pt-2" noValidate onSubmit={(e) => void submit(e)}>
+        <FormField label={t('code.instanceUrl')} error={error?.field === 'url' ? error.message : undefined}>
+          {(control) => (
+            <Input {...control} autoFocus value={form.instance_url} placeholder="https://gitlab.example.com"
+              onChange={(instance_url) => edit({ instance_url })} />
+          )}
+        </FormField>
+        {error?.field === 'url' && <ErrorDetail text={error.detail} />}
+        <FormField label={t('code.token')} hint={t('code.tokenHint')} error={error?.field === 'token' ? error.message : undefined}>
+          {(control) => (
+            <Input {...control} secret mono value={form.access_token} onChange={(access_token) => edit({ access_token })} />
+          )}
+        </FormField>
+        {error?.field === 'token' && <ErrorDetail text={error.detail} />}
+        <div className="mt-1 flex justify-end gap-2">
+          <Dialog.Close asChild>
+            <Button variant="secondary" disabled={busy}>{t('code.cancel')}</Button>
+          </Dialog.Close>
+          <Button type="submit" variant="cta" loading={busy} disabled={!url || !token || busy}>{t('code.connect')}</Button>
+        </div>
+      </form>
+    </DialogShell>
+  );
+}
+
+/** 连上或重新生成后显示一次 Webhook 地址和密钥。 */
+function WebhookDialog({ conn, onClose }: { conn: VcsConnection | null; onClose: () => void }) {
+  const { t } = useTranslation('teamVcs');
+  const secret = conn?.webhook_secret ?? '';
+  return (
+    <DialogShell open={!!secret} onOpenChange={(next) => !next && onClose()} title={t('code.setupTitle')} subtitle={t('code.setupDesc')}>
+      <div className="flex flex-col gap-3 px-6 pb-5 pt-2">
+        {([['webhookUrl', conn?.webhook_url ?? ''], ['webhookSecret', secret]] as const).map(([key, value]) => (
+          <div key={key} className="flex items-center gap-2">
+            <span className="w-28 shrink-0 text-12 text-muted-foreground">{t(`code.${key}`)}</span>
+            <code className="min-w-0 flex-1 truncate rounded bg-[var(--surface-chip)] px-2 py-1 font-mono text-12" data-testid={`vcs-${key}`}>
+              {value}
+            </code>
+            <Button size="sm" variant="secondary" compact onClick={() => void copy(value, t('code.copied'), t('code.copyFailed'))}>
+              {t('code.copy')}
+            </Button>
+          </div>
+        ))}
+        <p className="text-12 font-medium text-[var(--warning-fg)]">{t('code.secretWarning')}</p>
+        <div className="mt-1 flex justify-end">
+          <Button variant="cta" onClick={onClose}>{t('code.webhookDone')}</Button>
+        </div>
+      </div>
+    </DialogShell>
+  );
+}
+
+/** 「新建仓库放在哪个组」：保存时控制面先向 GitLab 查这个组在不在；留空 = 不用这个连接建仓库。 */
+function RepoGroupDialog({ conn, onClose, onSaved }: { conn: VcsConnection | null; onClose: () => void; onSaved: () => void }) {
+  const { t } = useTranslation('teamVcs');
+  const [value, setValue] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!conn) return;
+    setValue(conn.repo_namespace);
+    setError('');
+  }, [conn]);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!conn || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await teamApi.patch(`/team/v1/vcs/connections/${encodeURIComponent(conn.id)}`, { repo_namespace: value.trim() });
+      toast.success(t('code.repoGroupSaved'));
+      onSaved();
+      onClose();
+    } catch (e) {
+      const code = e instanceof TeamApiError ? e.code : '';
+      setError(code === 'team_gitlab_namespace_not_found' ? t('code.repoGroupNotFound') : e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <DialogShell open={!!conn} onOpenChange={(next) => !next && !busy && onClose()} title={t('code.repoGroup')} subtitle={conn ? `GitLab · ${conn.instance_url}` : ''}>
+      <form className="flex flex-col gap-4 px-6 pb-5 pt-2" noValidate onSubmit={(e) => void submit(e)}>
+        <FormField label={t('code.repoGroupPath')} hint={t('code.repoGroupHint')} error={error || undefined}>
+          {(control) => (
+            <Input {...control} autoFocus mono value={value} placeholder="beatrice-projects" onChange={(v) => { setValue(v); setError(''); }} />
+          )}
+        </FormField>
+        <div className="mt-1 flex justify-end gap-2">
+          <Dialog.Close asChild>
+            <Button variant="secondary" disabled={busy}>{t('code.cancel')}</Button>
+          </Dialog.Close>
+          <Button type="submit" variant="cta" loading={busy} disabled={busy || value.trim() === conn?.repo_namespace}>
+            {t('code.repoGroupSave')}
+          </Button>
+        </div>
+      </form>
+    </DialogShell>
   );
 }
 
@@ -344,51 +531,5 @@ function ErrorDetail({ text }: { text?: string }) {
       <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">{t('code.connectError.detail')}</summary>
       <pre className="mt-1 whitespace-pre-wrap break-all rounded-md bg-[var(--surface-chip)] px-2 py-1.5 font-mono">{text}</pre>
     </details>
-  );
-}
-
-/** 连接的「新建仓库放在哪个组」：owner/admin 能改（保存时控制面先向 GitLab 查这个组在不在），成员只看。 */
-function RepoGroup({ conn, canManage, onSaved }: { conn: VcsConnection; canManage: boolean; onSaved: () => void }) {
-  const { t } = useTranslation('teamVcs');
-  const [value, setValue] = useState(conn.repo_namespace);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  useEffect(() => setValue(conn.repo_namespace), [conn.repo_namespace]);
-
-  if (!canManage) {
-    return (
-      <div className="mt-0.5 text-12 text-muted-foreground" data-testid="vcs-repo-group">
-        {t('code.repoGroup')} · {conn.repo_namespace || t('code.repoGroupNone')}
-      </div>
-    );
-  }
-  const save = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      await teamApi.patch(`/team/v1/vcs/connections/${encodeURIComponent(conn.id)}`, { repo_namespace: value.trim() });
-      toast.success(t('code.repoGroupSaved'));
-      onSaved();
-    } catch (e) {
-      const code = e instanceof TeamApiError ? e.code : '';
-      setError(code === 'team_gitlab_namespace_not_found' ? t('code.repoGroupNotFound') : e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="mt-2" data-testid="vcs-repo-group">
-      <FormField label={t('code.repoGroup')} hint={t('code.repoGroupHint')} error={error || undefined}>
-        {(control) => (
-          <div className="flex items-center gap-2">
-            <Input {...control} mono value={value} placeholder="beatrice-projects" onChange={(v) => { setValue(v); setError(''); }} />
-            <Button size="sm" variant="secondary" compact loading={busy} disabled={busy || value.trim() === conn.repo_namespace}
-              onClick={() => void save()}>
-              {t('code.repoGroupSave')}
-            </Button>
-          </div>
-        )}
-      </FormField>
-    </div>
   );
 }
