@@ -262,6 +262,8 @@ export function OptionsPicker({
         align={align}
         side={side}
         collisionPadding={8}
+        // 触发器滚出裁剪它的祖先（预览面板、看板列）时收起浮层，滚回来再显示，不让它悬在面板外
+        hideWhenDetached
         className={cn('z-[10001] p-1', width)}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={onKeyDown}
