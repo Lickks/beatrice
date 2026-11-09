@@ -56,7 +56,8 @@ if SOLO:
     CALL_TOOL_DESC += (
         " When your reply to the user names a team issue, project or goal, write it as a link so it shows as a clickable "
         "card: [DEMO-5](mention://issue/<issue id>), [Project name](mention://project/<project id>) or "
-        "[Goal title](mention://goal/<goal id>), using the id from tool results. These links notify nobody."
+        "[Goal title](mention://goal/<goal id>), using the id from tool results. The card already shows the identifier "
+        "and title, so do not write the title again next to the link. These links notify nobody."
     )
 
 TOOLS = [

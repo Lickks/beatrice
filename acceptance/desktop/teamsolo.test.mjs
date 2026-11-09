@@ -1,6 +1,7 @@
 // Team · Solo 会话以用户本人身份操作团队空间（桌面）。
 // D-1800 设置 → 工具 → 内置工具里的「团队空间」开关能切换并持久（服务端 /team/v1/me 的 solo_team_tools）。
 // D-1801 Solo 会话里让 AI 建任务，Team 里出现这条任务、创建人是登录账号本人 [双][A/S]。
+// D-2259 Solo 里连问 5 个列任务的问题，卡片旁不再重复任务标题。
 // D-2248 Solo 回复里提到刚建的任务 → 显示成任务卡片，点了进 Team 的任务详情 [双][A/S]；D-2249 不用工具时裸写的编号按前缀变卡片。
 // 团队空间、任务经控制面对外接口准备，收尾经接口删空间、删会话。
 import assert from 'node:assert/strict';
@@ -8,7 +9,7 @@ import { randomBytes } from 'node:crypto';
 import {
   CP_URL, PASSWORD, TEAM_MODEL, USER, WEEKLY, acc, accName, after, app, before, chooseCodexGpt6Model, chooseEngine, chooseModel,
   choosePermission, closeMenus, currentEngine, deleteSession, detach, ensureFixtureProject, ensureFixtureSshProject, go,
-  openNewDraftForProject, press, sendChatMessage, test, waitSessionIdle,
+  openNewDraftForProject, press, sendChatMessage, teamRefEchoes, test, waitSessionIdle,
 } from './desktop.mjs';
 
 const weekly = { skip: !WEEKLY && '每周档' };
@@ -169,4 +170,38 @@ test(acc.case('D-2249', 'Solo 回复里裸写的任务编号：前缀只属于�
   await chip.first().waitFor({ timeout: 30_000 });
   assert.equal(await replyChips().count(), 1, '只该有一个任务卡片（不存在的编号不变）');
   assert.ok((await page.locator('[data-role="assistant"]').last().innerText()).includes(missing), '不存在的编号该原样留着');
+});
+
+test(acc.case('D-2259', 'Solo 里连问 5 个会列团队任务的问题：回复里有任务卡片，卡片旁不再重复任务标题'), { ...weekly, timeout: 1_800_000 }, async () => {
+  const { space } = await uniquePrefixSpace();
+  const issues = [];
+  for (const [title, priority] of [['移动端价格页按钮被遮挡', 'urgent'], ['官网首页改版', 'high'], ['支付回调偶发超时', 'medium']]) {
+    issues.push(await api('POST', `/team/v1/spaces/${space.id}/issues`, { token: me.token, body: { title, priority, status: 'in_progress' } }));
+  }
+  const prompts = [
+    `用 beatrice_team 看看团队空间「${space.name}」现在有哪些进行中的任务？`,
+    '用表格列出这些任务，带上优先级。',
+    '哪个任务最紧急？说说为什么。',
+    '把它们按优先级从高到低排一下。',
+    `${issues[1].identifier} 是什么任务？`,
+  ];
+  await soloAsk(WS, {}, 'Claude', prompts[0]);
+  const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+  for (const text of prompts.slice(1)) {
+    await sendChatMessage(page, text);
+    await page.waitForTimeout(2000);
+    await waitSessionIdle(page, id, 300_000);
+  }
+  const refs = issues.map((x) => ({ identifier: x.identifier, title: x.title }));
+  let last;
+  const deadline = Date.now() + 20_000;
+  do {
+    last = await teamRefEchoes(page, refs);
+    if (last.chips >= prompts.length && !last.echoes.length) break;
+    await page.waitForTimeout(500);
+  } while (Date.now() < deadline);
+  console.log(`D-2259 卡片 ${last.chips} 张，重复 ${last.echoes.length} 处，溢出 ${last.overflow} 张`);
+  assert.ok(last.chips >= prompts.length, `5 条回复里一共只有 ${last.chips} 张任务卡片`);
+  assert.deepEqual(last.echoes, [], '卡片旁又写了一遍任务标题');
+  assert.equal(last.overflow, 0, '有任务卡片超出了回复区');
 });

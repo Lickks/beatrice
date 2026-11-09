@@ -48,7 +48,7 @@ beforeEach(() => {
   teamQueryClient.clear();
   get.mockImplementation(async (path: string) => {
     if (path === '/team/v1/spaces') return SPACES;
-    if (path.startsWith('/team/v1/spaces/s1/issues?q=')) return { issues: [{ id: 'u1', identifier: 'ABC-12' }] };
+    if (path.startsWith('/team/v1/spaces/s1/issues?q=')) return { issues: [{ id: 'u1', identifier: 'ABC-12', title: '修按钮' }] };
     if (/\/spaces\/s[23]\/issues\?q=/.test(path)) throw new Error('looked up an ambiguous prefix');
     if (path === '/team/v1/issues/u1') return { id: 'u1', space_id: 's1', identifier: 'ABC-12', title: '修按钮', status: 'todo' };
     if (path === '/team/v1/projects/p1') return { id: 'p1', space_id: 's1', title: '官网改版', icon: '' };
@@ -79,6 +79,13 @@ describe('Solo answers: team references', () => {
     await waitFor(() => expect(container.querySelector('[data-mention="project"]')?.textContent).toContain('官网改版'));
     await waitFor(() => expect(container.querySelector('[data-mention="issue"]')?.textContent).toContain('修按钮'));
     expect(container.querySelector('[data-team-ref="issue"]')?.textContent).toBe('X-1');
+  });
+
+  it('shows the title once when the answer repeats it next to the reference', async () => {
+    const { container } = view('| 任务 | 优先级 |\n| --- | --- |\n| ABC-12：修按钮 | 紧急 |\n\n另见 [ABC-12](mention://issue/u1) 修按钮。');
+    await waitFor(() => expect(container.querySelectorAll('[data-mention="issue"]').length).toBe(2));
+    await waitFor(() => expect(container.textContent!.split('修按钮').length - 1).toBe(2));
+    container.querySelectorAll('[data-mention="issue"]').forEach((chip) => expect(chip.textContent).toContain('修按钮'));
   });
 
   it('does not touch identifiers outside assistant answers', async () => {

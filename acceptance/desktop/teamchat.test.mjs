@@ -18,10 +18,10 @@
 // D-2013 命令面板的键帽、底栏、「新建」组、混排的「最近」、@ / # 前缀和「和数字员工对话」。
 // D-2044 命令面板「问数字员工」在任务页出现，进对话页后新对话输入框先写着编号和标题；D-2045 只在任务页出现。
 // D-2084 对话头部「数字员工设置」按钮直达员工的设置页签（「…」菜单不变）。
-// D-2247 回复里裸写的任务编号变成任务卡片。
+// D-2247 回复里裸写的任务编号变成任务卡片；D-2258 连问 5 个列任务的问题，回复里卡片旁不再重复任务标题。
 // 团队空间、数字员工、项目经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, teamRefEchoes, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 let me;
@@ -1226,4 +1226,37 @@ test(acc.case('D-2247', '对话回复里裸写的任务编号变成任务卡片�
   assert.ok((await chip.first().innerText()).includes(issue.title), '任务卡片里没有任务标题');
   await press(chip.first());
   await until(async () => (await page.evaluate(() => location.hash)).includes(`/issues/${issue.id}`), '点任务卡片没进那条任务');
+});
+
+test(acc.case('D-2258', '对话里连问 5 个会列任务的问题：回复里有任务卡片，卡片旁不再重复任务标题，卡片不超出回复区'), { ...weekly, timeout: 1_800_000 }, async () => {
+  const { space, emp } = await spaceWithEmployee();
+  const issues = [];
+  for (const [title, priority] of [['移动端价格页按钮被遮挡', 'urgent'], ['官网首页改版', 'high'], ['支付回调偶发超时', 'medium']]) {
+    issues.push(await api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title, priority, status: 'in_progress' } }));
+  }
+  const chat = await openChat(space, emp, accName('echo'));
+  const replies = async () => (await api('GET', `/team/v1/chats/${chat.id}/messages?limit=50`)).messages.filter((m) => m.role === 'assistant').length;
+  const prompts = [
+    '这个团队空间现在有哪些进行中的任务？',
+    '用表格列出进行中的任务，带上优先级。',
+    '哪个任务最紧急？说说为什么。',
+    '把进行中的任务按优先级从高到低排一下。',
+    `${issues[1].identifier} 是什么任务？`,
+  ];
+  for (const [i, text] of prompts.entries()) {
+    await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { content: text } });
+    await until(async () => (await replies()) > i, `第 ${i + 1} 个问题数字员工没有回复`, 300_000);
+  }
+  await until(async () => (await page.locator('[data-role="assistant"]').count()) >= prompts.length, '界面上的回复没有到齐', 30_000);
+  const refs = issues.map((x) => ({ identifier: x.identifier, title: x.title }));
+  // 去重要等卡片的标题取回来；等到没有重复为止，超时再拿最后一次的结果报
+  let last;
+  await until(async () => {
+    last = await teamRefEchoes(page, refs);
+    return last.chips >= prompts.length && !last.echoes.length;
+  }, '等去重', 20_000).catch(() => {});
+  console.log(`D-2258 卡片 ${last.chips} 张，重复 ${last.echoes.length} 处，溢出 ${last.overflow} 张`);
+  assert.ok(last.chips >= prompts.length, `5 条回复里一共只有 ${last.chips} 张任务卡片`);
+  assert.deepEqual(last.echoes, [], '卡片旁又写了一遍任务标题');
+  assert.equal(last.overflow, 0, '有任务卡片超出了回复区');
 });

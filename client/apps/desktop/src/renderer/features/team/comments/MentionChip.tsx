@@ -47,7 +47,7 @@ function IssueChipContent({ id, label }: { id: string; label: string }) {
   const issue = useQuery(issueDetailOptions(id), teamQueryClient).data;
   if (!issue?.id) return <>{label}</>;
   return (
-    <span className="inline-flex max-w-[24rem] items-center gap-1 align-bottom">
+    <span className="inline-flex max-w-[min(18rem,100%)] items-center gap-1 align-bottom">
       <StatusIcon status={catalog.status(issue.status)} category={issue.status_category} />
       <span className="shrink-0">{issue.identifier}</span>
       <span className="min-w-0 truncate font-normal">{issue.title}</span>
@@ -58,7 +58,7 @@ function IssueChipContent({ id, label }: { id: string; label: string }) {
 function ProjectChipContent({ id, label }: { id: string; label: string }) {
   const project = useIssueCatalog().projects.find((p) => p.id === id);
   return (
-    <span className="inline-flex max-w-[18rem] items-center gap-1 align-bottom">
+    <span className="inline-flex max-w-[min(18rem,100%)] items-center gap-1 align-bottom">
       <ProjectIcon value={project?.icon ?? ''} size={13} />
       <span className="min-w-0 truncate">{project?.title || label}</span>
     </span>
@@ -69,7 +69,7 @@ function GoalChipContent({ id, label }: { id: string; label: string }) {
   const goal = useQuery(goalDetailOptions(useIssueCatalog().spaceId, id), teamQueryClient).data;
   if (!goal?.id) return <>{label}</>;
   return (
-    <span className="inline-flex max-w-[24rem] items-center gap-1 align-bottom">
+    <span className="inline-flex max-w-[min(18rem,100%)] items-center gap-1 align-bottom">
       <GoalStatusIcon status={goal.status} />
       <span className="min-w-0 truncate">{goal.title}</span>
     </span>

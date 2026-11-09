@@ -51,7 +51,7 @@ import { MentionChip } from '../comments/MentionChip';
 import { LoadFailed, Skeleton } from '../components/LoadStates';
 import type { TeamEmployee } from '../employees/types';
 import { AttachmentCards, PreviewSequenceProvider, type UploadedBlob } from '../issues/attachments';
-import { linkKnownIssueIdentifiers, useIssueRefRevision } from '../issues/issueRefs';
+import { linkTeamRefs, useIssueRefRevision } from '../issues/issueRefs';
 import { attachmentLinks, chipMentions, renderMentionLink, renderAttachmentImage } from '../issues/mentions';
 import { isThumbnailable } from '../issues/previewKind';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
@@ -572,8 +572,8 @@ export function ChatWindow({
   const conversation = useMemo<ConversationStreamContract>(() => ({
     shareScope,
     actions,
-    // 回复里的裸任务编号照 Multica 换成任务提及（查回来 issueRefRevision 变，重算这份契约）
-    transformMarkdown: (content) => attachmentLinks(chipMentions(linkKnownIssueIdentifiers(content, () => spaceId))),
+    // 回复里的裸任务编号照 Multica 换成任务提及、去掉卡片旁重复的标题（查回来 issueRefRevision 变，重算这份契约）
+    transformMarkdown: (content) => attachmentLinks(chipMentions(linkTeamRefs(content, () => spaceId))),
     renderLink: renderMentionLink,
     renderImage: renderAttachmentImage,
     // 照 Solo appendQuoteToDraft：引用块接在正文末尾，光标放到它后面

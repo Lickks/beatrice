@@ -18,6 +18,7 @@ vi.mock('../../api', async (importOriginal) => ({
 
 import { SpaceCatalogProvider } from '../catalog';
 import {
+  dropEchoedTitles,
   findIssueIdentifiers,
   linkIssueIdentifiers,
   linkKnownIssueIdentifiers,
@@ -116,5 +117,37 @@ describe('linkKnownIssueIdentifiers in render (team chat replies)', () => {
   it('leaves identifiers alone when no space is known for them', () => {
     expect(linkKnownIssueIdentifiers('见 ABC-12', () => undefined)).toBe('见 ABC-12');
     expect(get).not.toHaveBeenCalled();
+  });
+});
+
+describe('dropEchoedTitles', () => {
+  const L = '[DEMO-5](mention://issue/u1)';
+  const G = '[目标](mention://goal/g1)';
+  const titles: Record<string, string> = { 'issue:u1': '修按钮', 'goal:g1': '11 月底上线' };
+  const drop = (text: string) => dropEchoedTitles(text, (kind, id) => titles[`${kind}:${id}`]);
+
+  it.each([
+    [`${L}：修按钮`, L],
+    [`| ${L} 修按钮 | 紧急 |`, `| ${L} | 紧急 |`],
+    [`${L} - 修按钮。`, `${L}。`],
+    [`${L} — 「修按钮」`, L],
+    [`${L}（修按钮）`, L],
+    [`${L} **修按钮**`, L],
+    [`修按钮（${L}）还没修`, `${L}还没修`],
+    [`- 修按钮：${L}`, `- ${L}`],
+    [`关联 ${G}「11 月底上线」目标`, `关联 ${G}目标`],
+  ])('removes the echoed title: %s', (input, expected) => {
+    expect(drop(input)).toBe(expected);
+  });
+
+  it.each([
+    `${L} 修按钮的方案`,
+    `${L}：修复按钮`,
+    `| 修按钮 | ${L} |`,
+    `先修按钮（${L}）`,
+    `[X](mention://issue/unknown)：修按钮`,
+    '修按钮，没有引用',
+  ])('leaves other wording alone: %s', (input) => {
+    expect(drop(input)).toBe(input);
   });
 });

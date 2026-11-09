@@ -806,3 +806,32 @@ export async function gitlabFile(gitUrl, ref, filePath) {
 export function gitlabEmployeeEnv() {
   return { GITLAB_TOKEN: gitlabToken(), GITLAB_URL };
 }
+
+/**
+ * 助手回复里的任务卡片和标题重复（卡片已显示「编号 + 标题」）：`echoes` 是标题紧挨着又出现一次的地方
+ * （「标题 + 分隔 / 括号 + 同一标题」或「标题（编号 标题）」），`chips` 是任务卡片总数，`overflow` 是右边超出回复区的卡片数。
+ */
+export async function teamRefEchoes(page, issues) {
+  return page.evaluate((list) => {
+    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const echoes = [];
+    let chips = 0;
+    let overflow = 0;
+    for (const msg of document.querySelectorAll('[data-role="assistant"]')) {
+      const text = msg.innerText;
+      const right = msg.getBoundingClientRect().right;
+      for (const chip of msg.querySelectorAll('[data-mention="issue"]')) {
+        chips += 1;
+        if (chip.getBoundingClientRect().right > right + 1) overflow += 1;
+      }
+      for (const { identifier, title } of list) {
+        const t = esc(title);
+        for (const re of [new RegExp(`${t}[\\s：:\\-–—"“”「」『』《》（）()*]*${t}`), new RegExp(`${t}[\\s：:\\-–—（(]*${esc(identifier)}\\s*${t}`)]) {
+          const m = re.exec(text);
+          if (m) echoes.push(`${identifier}: …${text.slice(Math.max(0, m.index - 15), m.index + m[0].length + 15)}…`);
+        }
+      }
+    }
+    return { echoes, chips, overflow };
+  }, issues);
+}
