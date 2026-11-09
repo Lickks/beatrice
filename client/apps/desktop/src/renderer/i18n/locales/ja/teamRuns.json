@@ -74,7 +74,8 @@
       "window_exhausted": "Beatrice の 5 時間クォータを使い切りました。{{time}} にリセットされます",
       "window_exhausted_soon": "Beatrice の 5 時間クォータを使い切りました。まもなくリセットされます"
     },
-    "api_invalid_request": "会話履歴が壊れたため最初からやり直し"
+    "api_invalid_request": "会話履歴が壊れたため最初からやり直し",
+    "project_needs_gitlab": "プロジェクトがまだ GitLab リポジトリではありません"
   },
   "waiting": "デジタル社員の起動を待っています…",
   "copyAll": "すべてコピー",
@@ -129,7 +130,8 @@
     "provider_rejected": "モデルプロバイダーがリクエストを拒否しました。後で再試行してください。",
     "quota": {
       "window_exhausted": "クォータのリセット後にこの実行は自動で再開します。手動で再試行する必要はありません。"
-    }
+    },
+    "project_needs_gitlab": "このプロジェクトはまだ社員ごとに別々のディレクトリなので、評価や他の社員からは変更が見えません。スペースの owner / admin に設定 → コードで GitLab に接続し、新規リポジトリを作るグループを設定してもらってください。プロジェクトは自動で GitLab リポジトリに変換されます。その後に再試行してください。"
   },
   "teamServer": "チーム",
   "teamTool": {

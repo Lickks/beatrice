@@ -74,7 +74,8 @@
       "window_exhausted": "Beatrice 5 小時額度已用完，{{time}} 恢復",
       "window_exhausted_soon": "Beatrice 5 小時額度已用完，稍後恢復"
     },
-    "api_invalid_request": "對話記錄壞了，從頭重試"
+    "api_invalid_request": "對話記錄壞了，從頭重試",
+    "project_needs_gitlab": "專案還不是 GitLab 儲存庫"
   },
   "waiting": "等待數位員工開始…",
   "copyAll": "複製全部",
@@ -129,7 +130,8 @@
     "provider_rejected": "模型服務拒絕了請求，稍後重試。",
     "quota": {
       "window_exhausted": "額度恢復後這次運行自動重跑，不用手動重試。"
-    }
+    },
+    "project_needs_gitlab": "這個專案還是每名員工各一份的目錄，評估和其他員工都看不到這裡的改動。請空間 owner / admin 在設定 → 程式碼裡連接 GitLab 並設好「新建儲存庫放在哪個群組」，專案會自動轉成 GitLab 儲存庫，之後再重試。"
   },
   "teamServer": "團隊",
   "teamTool": {

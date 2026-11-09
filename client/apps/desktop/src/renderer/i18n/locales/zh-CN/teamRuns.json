@@ -74,7 +74,8 @@
       "window_exhausted": "Beatrice 5 小时额度已用完，{{time}} 恢复",
       "window_exhausted_soon": "Beatrice 5 小时额度已用完，稍后恢复"
     },
-    "api_invalid_request": "对话记录坏了，从头重试"
+    "api_invalid_request": "对话记录坏了，从头重试",
+    "project_needs_gitlab": "项目还不是 GitLab 仓库"
   },
   "waiting": "等待数字员工开始…",
   "copyAll": "复制全部",
@@ -129,7 +130,8 @@
     "provider_rejected": "模型服务拒绝了请求，稍后重试。",
     "quota": {
       "window_exhausted": "额度恢复后这次运行自动重跑，不用手动重试。"
-    }
+    },
+    "project_needs_gitlab": "这个项目还是每名员工各一份的目录，评估和别的员工都看不到这里的改动。请空间 owner / admin 在设置 → 代码里连接 GitLab 并设好「新建仓库放在哪个组」，项目会自动转成 GitLab 仓库，之后再重试。"
   },
   "teamServer": "团队",
   "teamTool": {

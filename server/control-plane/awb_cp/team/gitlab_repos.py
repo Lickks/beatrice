@@ -3,6 +3,10 @@
 
 上传的文件夹（zip）作为第一次提交，用 GitLab 提交接口分批写入；没上传就建一个带 README 的仓库（worktree 要有提交才能开分支）。
 建好后资源存成普通 Git 资源 ``{"source": "git", "git_url"}``。中途失败把建了一半的仓库删掉。
+
+还没转换的老资源（每名员工工位里各一份的空目录 / 上传目录）由后台 :func:`convert_legacy_resources` 在空间设好
+「新建仓库的组」后转成 Git：上传的以原压缩包作第一次提交；转换失败把原因记在 ``ref_json.convert_error``，一小时后再试。
+员工工位里的老副本由节点在该员工下次跑这个项目时推成 ``legacy/e<工号>`` 分支（``ref_json.converted_from``）。
 """
 
 from __future__ import annotations
@@ -11,6 +15,8 @@ import base64
 import io
 import re
 import zipfile
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote
 
@@ -19,11 +25,14 @@ from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
 from awb_cp.team import vcs
-from awb_cp.team.core import TeamConflict, TeamError
+from awb_cp.team.core import ACTOR_SYSTEM, TeamConflict, TeamContext, TeamError, iso, publish
 
 #: 一次提交请求最多带多少字节的文件内容（base64 前），GitLab 默认请求体上限远大于这个
 BATCH_BYTES = 20 * 1024 * 1024
 BATCH_FILES = 500
+LEGACY_SOURCES = ("empty", "upload")
+#: 转换失败后多久再试
+CONVERT_RETRY = timedelta(hours=1)
 
 
 def repo_connection(session: Session, space_id: str) -> tm.TeamVcsConnection:
@@ -124,3 +133,63 @@ def create_repo(conn: tm.TeamVcsConnection, *, name: str, path: str,
             pass
         raise
     return {"git_url": str(project.get("http_url_to_repo") or ""), "web_url": str(project.get("web_url") or "")}
+
+
+def _attempted_recently(ref: dict[str, Any]) -> bool:
+    at = str(ref.get("convert_attempt_at") or "")
+    try:
+        when = datetime.fromisoformat(at.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return datetime.now(timezone.utc) - when < CONVERT_RETRY
+
+
+def convert_legacy_resources(ctx: TeamContext) -> int:
+    """老的空目录 / 上传资源 → 在空间设好的组下建 GitLab 仓库，资源改成 Git。返回转好的个数。
+
+    先在库里记下 ``convert_attempt_at`` 认领，再出库调 GitLab（不占事务），最后回库写结果。
+    ponytail: 认领只防同一实例重入；控制面多实例同时跑可能各建一个仓库，真上多实例再加行锁。
+    """
+    from awb_cp.team.blobs import read_blob
+
+    todo: list[tuple[str, str, str, dict[str, Any], SimpleNamespace]] = []
+    with ctx.session() as session:
+        rows = session.scalars(select(tm.TeamProjectResource).where(tm.TeamProjectResource.kind == "awb"))
+        conns: dict[str, tm.TeamVcsConnection | None] = {}
+        for row in rows:
+            ref = dict(row.ref_json or {})
+            if ref.get("source") not in LEGACY_SOURCES or _attempted_recently(ref):
+                continue
+            if row.space_id not in conns:
+                try:
+                    conns[row.space_id] = repo_connection(session, row.space_id)
+                except TeamError:
+                    conns[row.space_id] = None
+            conn = conns[row.space_id]
+            project = session.get(tm.TeamProject, row.project_id)
+            if conn is None or project is None:
+                continue
+            ref["convert_attempt_at"] = iso()
+            row.ref_json = ref
+            todo.append((row.id, row.project_id, project.title, ref, SimpleNamespace(
+                instance_url=conn.instance_url, access_token=conn.access_token, repo_namespace=conn.repo_namespace)))
+    done = 0
+    for resource_id, project_id, title, ref, conn in todo:
+        try:
+            files = zip_files(read_blob(ctx, ref["blob_id"])) if ref["source"] == "upload" else None
+            base = repo_path(title) or "project"
+            created = create_repo(conn, name=title[:240] or base, path=f"{base}-{resource_id[-6:]}", files=files)
+            result: dict[str, Any] = {"source": "git", "git_url": created["git_url"], "converted_from": ref["source"]}
+        except Exception as error:  # noqa: BLE001 - 一个资源转不了不挡别的，原因记在资源上
+            result = {**ref, "convert_error": str(getattr(error, "message", error))[:500]}
+        with ctx.session() as session:
+            row = session.get(tm.TeamProjectResource, resource_id)
+            if row is None or (row.ref_json or {}).get("source") not in LEGACY_SOURCES:
+                continue  # 转换期间被删了 / 改成别的了
+            row.ref_json = result
+            done += result["source"] == "git"
+            from awb_cp.team.projects import resource_view
+
+            publish(session, "project_resource:updated", {"project_id": project_id, "resource": resource_view(row)},
+                    space_id=row.space_id, actor_type=ACTOR_SYSTEM, actor_id="")
+    return done

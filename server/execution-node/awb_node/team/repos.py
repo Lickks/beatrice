@@ -431,6 +431,46 @@ def push_issue_branch(
     return {"ok": True, "sha": sha.strip()}
 
 
+#: 主检出里记「老副本已推过」的 git 配置项（写在仓库里，节点不用以 root 往 operator 目录写标记文件）
+LEGACY_PUSHED_KEY = "beatrice.legacyPushed"
+
+
+def push_legacy_copy(
+    settings: Settings, operator: Operator, repo_path: str | Path, branch: str, *, auth: list[tuple[str, str]],
+    identity: list[tuple[str, str]],
+) -> dict[str, Any] | None:
+    """项目从「每名员工一份的目录」转成 Git 后：这名员工工位里的老文件（和 ``repo/`` 并排放着）整份提交成
+    ``branch``（基于远端默认分支）推上去，只推一次，原文件不动。没有老文件、已推过返回 None。
+
+    用主检出的索引临时装老文件（``--work-tree=<工位>``，排除 repo/ worktrees/），commit-tree 出提交后把索引还原成 HEAD，
+    全程以 operator 身份跑 git，不复制文件。"""
+    repo = _repo(operator, repo_path)
+    ws = repo.parent
+    if _git(settings, operator, repo, "config", "--get", LEGACY_PUSHED_KEY, check=False)[0] == 0:
+        return None
+    skip = {REPO_DIR, WORKTREES_DIR, fsmod.AWB_UPLOAD_TMP_DIR_NAME}
+    if not any(p.name not in skip for p in ws.iterdir()):
+        _git(settings, operator, repo, "config", LEGACY_PUSHED_KEY, "true")
+        return None
+    base = resolve_base_ref(settings, operator, repo)
+    excludes = [f":(exclude){name}" for name in sorted(skip)]
+    try:
+        _git(settings, operator, repo, "read-tree", *([base] if base else ["--empty"]))
+        _git(settings, operator, ws, f"--git-dir={repo / '.git'}", f"--work-tree={ws}", "add", "-A", "--", ".", *excludes)
+        _, tree = _git(settings, operator, repo, "write-tree")
+        _, commit = _git(settings, operator, repo, "commit-tree", tree.strip(), *(["-p", base] if base else []),
+                         "-m", "Files from this employee's workspace before the project moved to Git", config=identity)
+    finally:
+        _git(settings, operator, repo, "read-tree", "HEAD", check=False)
+    ref = f"refs/heads/{branch}"
+    try:
+        _git(settings, operator, repo, "push", "origin", f"{commit.strip()}:{ref}", config=auth, timeout=CLONE_TIMEOUT)
+    except RepoError as e:
+        return {"ok": False, "error": "\n".join(e.message.strip().splitlines()[-5:])[:1000]}
+    _git(settings, operator, repo, "config", LEGACY_PUSHED_KEY, "true")
+    return {"ok": True, "sha": commit.strip()}
+
+
 def drop_empty_issue_branch(
     settings: Settings, operator: Operator, repo_path: str | Path, branch: str, *, base_ref: str | None = None
 ) -> bool:

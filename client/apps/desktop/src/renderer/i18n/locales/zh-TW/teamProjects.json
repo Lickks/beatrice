@@ -118,7 +118,9 @@
     "error": {
       "team_gitlab_repo_not_configured": "要先在空間設定的「程式碼」裡連接 GitLab，並設好「新建儲存庫放在哪個群組」。",
       "team_gitlab_repo_exists": "這個群組裡已經有同名儲存庫，換個名稱。"
-    }
+    },
+    "legacy": "還是每名員工各一份的目錄：只能一名數位員工用、不能用在目標上。空間連上 GitLab 並設好「新建儲存庫放在哪個群組」後會自動轉成 GitLab 儲存庫。",
+    "legacyError": "上次轉換失敗：{{error}}"
   },
   "mode": {
     "worktree": "並行",

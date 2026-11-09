@@ -74,7 +74,8 @@
       "window_exhausted": "Beatrice 5시간 할당량이 소진되었습니다. {{time}}에 재설정됩니다",
       "window_exhausted_soon": "Beatrice 5시간 할당량이 소진되었습니다. 곧 재설정됩니다"
     },
-    "api_invalid_request": "대화 기록 손상, 처음부터 재시도"
+    "api_invalid_request": "대화 기록 손상, 처음부터 재시도",
+    "project_needs_gitlab": "프로젝트가 아직 GitLab 저장소가 아닙니다"
   },
   "waiting": "디지털 직원이 시작되기를 기다리는 중…",
   "copyAll": "모두 복사",
@@ -129,7 +130,8 @@
     "provider_rejected": "모델 제공자가 요청을 거부했습니다. 나중에 다시 시도하세요.",
     "quota": {
       "window_exhausted": "할당량이 재설정되면 이 실행이 자동으로 다시 시작됩니다. 수동으로 재시도할 필요가 없습니다."
-    }
+    },
+    "project_needs_gitlab": "이 프로젝트는 아직 직원마다 따로인 디렉터리라 평가나 다른 직원이 변경을 볼 수 없습니다. 스페이스 owner / admin에게 설정 → 코드에서 GitLab을 연결하고 새 저장소를 만들 그룹을 지정해 달라고 하세요. 프로젝트가 자동으로 GitLab 저장소로 바뀐 뒤 다시 시도하세요."
   },
   "teamServer": "팀",
   "teamTool": {

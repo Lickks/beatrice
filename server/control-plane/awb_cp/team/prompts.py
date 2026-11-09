@@ -369,10 +369,9 @@ def _format_resource(r: tm.TeamProjectResource) -> str:
             details.append(f"default branch hint: `{ref['default_branch_hint']}`")
         if details:
             out += " (" + ", ".join(details) + ")"
-    elif ref.get("source") == "upload":
-        out = "**AWB project (uploaded folder)**"
     else:
-        out = "**AWB project (empty directory)**"
+        out = ("**AWB project (a directory in your own workspace only — not a Git repository yet, so nobody else sees "
+               "changes made here)**")
     return out + (f" — {r.label}" if r.label else "")
 
 

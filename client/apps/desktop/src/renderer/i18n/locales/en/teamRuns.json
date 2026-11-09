@@ -74,7 +74,8 @@
       "window_exhausted": "Beatrice 5-hour quota used up, resets at {{time}}",
       "window_exhausted_soon": "Beatrice 5-hour quota used up, resets soon"
     },
-    "api_invalid_request": "Conversation history broken, retrying from scratch"
+    "api_invalid_request": "Conversation history broken, retrying from scratch",
+    "project_needs_gitlab": "Project is not a GitLab repository yet"
   },
   "waiting": "Waiting for the digital employee to start…",
   "copyAll": "Copy all",
@@ -129,7 +130,8 @@
     "provider_rejected": "The model provider rejected the request; retry later.",
     "quota": {
       "window_exhausted": "This run restarts automatically once the quota resets; no need to retry."
-    }
+    },
+    "project_needs_gitlab": "This project is still a separate directory per employee, so reviewers and other employees cannot see changes made here. Ask a space owner or admin to connect GitLab under Settings → Code and set the group for new repositories; the project is then converted to a GitLab repository automatically. Retry after that."
   },
   "teamServer": "team",
   "teamTool": {

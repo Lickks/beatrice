@@ -118,7 +118,9 @@
     "error": {
       "team_gitlab_repo_not_configured": "먼저 스페이스 설정의 「코드」에서 GitLab을 연결하고 새 저장소를 만들 그룹을 지정하세요.",
       "team_gitlab_repo_exists": "이 그룹에 같은 이름의 저장소가 이미 있습니다. 다른 이름을 쓰세요."
-    }
+    },
+    "legacy": "아직 직원마다 따로인 디렉터리입니다: 디지털 직원 한 명만 쓸 수 있고 목표에는 쓸 수 없습니다. 스페이스가 GitLab을 연결하고 새 저장소 그룹을 지정하면 자동으로 GitLab 저장소로 바뀝니다.",
+    "legacyError": "지난번 변환 실패: {{error}}"
   },
   "mode": {
     "worktree": "병렬",

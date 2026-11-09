@@ -118,7 +118,9 @@
     "error": {
       "team_gitlab_repo_not_configured": "First connect GitLab under Code in the space settings and set the group for new repositories.",
       "team_gitlab_repo_exists": "A repository with this name already exists in the group. Choose another name."
-    }
+    },
+    "legacy": "Still a separate directory per employee: only one digital employee can use it and goals cannot. It becomes a GitLab repository automatically once the space connects GitLab and sets the group for new repositories.",
+    "legacyError": "Last conversion failed: {{error}}"
   },
   "mode": {
     "worktree": "Parallel",

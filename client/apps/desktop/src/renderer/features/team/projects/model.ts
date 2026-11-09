@@ -65,6 +65,17 @@ export interface TeamProjectResource extends ResourceInput {
   position: number;
 }
 
+/** 还没转成 Git 的老资源（每名员工工位里各一份的空目录 / 上传目录）。 */
+export function isLegacyDir(res: ResourceInput): boolean {
+  return res.kind === 'awb' && 'source' in res.ref && (res.ref.source === 'empty' || res.ref.source === 'upload');
+}
+
+/** 后台转成 GitLab 仓库失败的原因（ref.convert_error）。 */
+export function legacyError(res: ResourceInput): string {
+  const error = (res.ref as { convert_error?: unknown }).convert_error;
+  return typeof error === 'string' ? error : '';
+}
+
 /** Git（含新建的仓库）= 并行（每个任务一个 worktree），其余 = 原地（同一时间只跑一次）——与服务端 resource_execution 一致。 */
 export function resourceMode(res: ResourceInput): 'worktree' | 'in_place' {
   return res.kind === 'awb' && 'source' in res.ref && (res.ref.source === 'git' || res.ref.source === 'new')

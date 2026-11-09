@@ -866,6 +866,20 @@ describe('ResourceDialog', () => {
   });
 });
 
+describe('legacy project directory', () => {
+  it('a directory not yet converted to GitLab says it is per employee, and why the last conversion failed', async () => {
+    respond('owner', { '/team/v1/projects/p1/resources': [
+      { id: 'r9', project_id: 'p1', kind: 'awb', ref: { source: 'empty', convert_error: 'GitLab said no' }, label: 'old', position: 0 },
+      RESOURCES[0],
+    ] });
+    renderAt('/team/s1/projects/p1');
+    const legacy = await screen.findByTestId('resource-legacy');
+    expect(legacy.textContent).toContain('resource.legacy');
+    expect(legacy.textContent).toContain('resource.legacyError');
+    expect(screen.getAllByTestId('resource-legacy')).toHaveLength(1);
+  });
+});
+
 describe('project resource helpers', () => {
   const t = (k: string, o?: Record<string, unknown>) => (o ? `${k}:${JSON.stringify(o)}` : k);
   const git = (git_url: string, label = '') => ({ kind: 'awb' as const, ref: { source: 'git' as const, git_url }, label });

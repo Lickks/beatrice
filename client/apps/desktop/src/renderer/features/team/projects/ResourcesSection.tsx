@@ -18,7 +18,7 @@ import { cn } from '@/lib/utils';
 
 import type { TeamRun } from '../issues/types';
 import { WrapPath } from './controls';
-import { type ResourceInput, type TeamProjectResource, resourceFailure, resourceTitle, runErrorDetail } from './model';
+import { type ResourceInput, type TeamProjectResource, isLegacyDir, legacyError, resourceFailure, resourceTitle, runErrorDetail } from './model';
 import { ModeBadge, ResourceDialog, resourceSummary } from './ResourceDialog';
 
 export function ResourcesSection({
@@ -158,6 +158,13 @@ export function ResourcesSection({
                 </span>
                 {detail && detail !== title && <WrapPath text={detail} className="inline font-mono" />}
               </div>
+              {isLegacyDir(res) && (
+                // 还没转成 GitLab 仓库：每名员工各一份目录，只能一名员工用、不能进目标
+                <p className="mt-1.5 text-xs text-[var(--warning-fg)]" data-testid="resource-legacy">
+                  {t('resource.legacy')}
+                  {legacyError(res) && <> {t('resource.legacyError', { error: legacyError(res) })}</>}
+                </p>
+              )}
               {failure && (
                 <div className="mt-1.5 flex items-start gap-1 text-xs text-[var(--error-fg)]" data-testid="resource-failure">
                   <AlertCircle size={12} className="mt-0.5 shrink-0" />

@@ -158,8 +158,8 @@ def resource_execution(resource: tm.TeamProjectResource, *, employee_id: str) ->
     """照 Multica 两种执行模式：
 
     - awb + git → ``worktree``：每个任务一条 ``agent/<员工>/<任务>`` 分支、独立 worktree，可并发
-    - awb + upload / empty → ``in_place``：同一员工在同一资源上同时只一次运行
-      （目录在各员工自己的工位里，员工之间互不相干，锁 key 带 employee）
+    - 还没转成 Git 的老资源（awb + upload / empty）→ ``in_place``：同一员工在同一资源上同时只一次运行
+      （目录在各员工自己的工位里，员工之间互不相干，锁 key 带 employee；只能一名员工用、不进目标，见 runs）
     - ssh → ``in_place``：同一 SSH 项目同时只一次运行，不分员工（远程目录是共享的）
     """
     workspace = resource_workspace(resource)
@@ -565,6 +565,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     ctx.services["projects"] = sys.modules[__name__]
     current_user = user_dependency(ctx)
+    from awb_cp.team.gitlab_repos import convert_legacy_resources
+
+    ctx.jobs.add("team-legacy-project-dirs", 300.0, lambda: convert_legacy_resources(ctx), threaded=True)
 
     def as_member(user: dict[str, Any]) -> dict[str, str]:
         return {"actor_type": ACTOR_MEMBER, "actor_id": user["id"]}

@@ -297,6 +297,27 @@ def test_branch_is_pushed_only_with_new_commits_and_handoff_starts_from_it(env: 
     assert failed["ok"] is False and "gone.git" in failed["error"]
 
 
+def test_old_per_employee_copy_is_pushed_once_as_a_legacy_branch(env: SimpleNamespace) -> None:
+    """项目从每名员工一份的目录转成 Git：工位里的老文件（和 repo/ 并排）推成 legacy 分支，原文件不动，只推一次。"""
+    repo = prepare(env, workspace="tp-old", source="git", git_url=str(env.bare))["path"]
+    ws = Path(repo).parent
+    (ws / "src").mkdir()
+    (ws / "src" / "temp.py").write_text("print('old')\n")
+    identity = [("user.name", "Eve"), ("user.email", "eve@beatrice.invalid")]
+    pushed = repos.push_legacy_copy(env.settings, env.op, repo, "legacy/e3", auth=[], identity=identity)
+    assert pushed and pushed["ok"]
+    files = sh(env.bare, "ls-tree", "-r", "--name-only", "legacy/e3").splitlines()
+    # 分支就是这份老副本本身（基于主线，主线有而老副本没有的文件算删掉），不带 repo/ worktrees/
+    assert files == ["src/temp.py"]
+    assert (ws / "src" / "temp.py").exists() and sh(Path(repo), "status", "--porcelain") == ""
+    assert repos.push_legacy_copy(env.settings, env.op, repo, "legacy/e3", auth=[], identity=identity) is None
+
+    # 工位里只有仓库本身：不推
+    repo2 = prepare(env, workspace="tp-clean", source="git", git_url=str(env.bare))["path"]
+    assert repos.push_legacy_copy(env.settings, env.op, repo2, "legacy/e4", auth=[], identity=identity) is None
+    assert sh(env.bare, "branch", "--list", "legacy/e4") == ""
+
+
 def test_coauthor_hook_follows_env_and_spares_foreign_hooks(env: SimpleNamespace) -> None:
     repo = Path(prepare(env, workspace="tp-co", source="git", git_url=str(env.bare))["path"])
     hook = repo / ".git" / "hooks" / "prepare-commit-msg"

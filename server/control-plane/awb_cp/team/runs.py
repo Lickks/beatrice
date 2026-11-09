@@ -831,6 +831,9 @@ class RunService:
                 if not run.model:
                     self.fail(session, run, "model_missing", "digital employee has no model; pick one in its settings")
                     continue
+                if (legacy := self._legacy_directory_block(session, run, spec)):
+                    self.fail(session, run, "project_needs_gitlab", legacy)
+                    continue
                 if budget is not None and len(claimed) >= budget:
                     _mark_waiting(session, run, WAIT_NODE_BUSY)
                     continue
@@ -1016,6 +1019,24 @@ class RunService:
             (r for r in resources if r.kind == "ssh"), None)
         return primary is not None and primary.kind == "ssh"
 
+    @staticmethod
+    def _legacy_directory_block(session: Session, run: tm.TeamRun, spec: dict[str, Any]) -> str | None:
+        """还没转成 Git 的老目录资源（每名员工工位里各一份）只给一名员工用、不进目标：别人和评估看不到这里的改动。"""
+        if spec.get("type") != "dir" or not spec.get("resource_id"):
+            return None
+        how = ("connect GitLab under Settings → Code and set the group for new repositories; the project is then "
+               "converted to a GitLab repository automatically")
+        if run.goal_id:
+            return ("this project is still a separate directory per digital employee, so the goal's evaluation cannot "
+                    f"see work done here; {how}")
+        other = session.scalar(select(tm.TeamRun.id).where(
+            tm.TeamRun.lock_key.like(f"awb:%:{spec['resource_id']}"), tm.TeamRun.employee_id != run.employee_id,
+            tm.TeamRun.status.in_(("completed", "failed", "running", "dispatched"))).limit(1))
+        if other:
+            return ("another digital employee already works in its own copy of this project directory and the two "
+                    f"copies never meet; {how}")
+        return None
+
     def _workspace_spec(self, session: Session, run: tm.TeamRun) -> dict[str, Any]:
         """决定工位：挂项目的走项目资源（第 3 项规则），否则一任务 / 一对话一个工作区。"""
         project_id = None
@@ -1052,6 +1073,10 @@ class RunService:
                 }
                 if exe["type"] == "git":
                     spec.update(git_url=ref.get("git_url"), ref=ref.get("ref") or "")
+                    if ref.get("converted_from"):
+                        # 刚从每名员工一份的目录转成 Git：节点把这名员工工位里的老文件推成这条分支（只推一次）
+                        employee = session.get(tm.TeamEmployee, run.employee_id)
+                        spec["legacy_branch"] = f"legacy/e{employee.number if employee else 0}"
                     tail = identifier or (f"chat-{run.chat_id[-8:]}" if run.chat_id else run.id[-8:])
                     spec["branch"] = projects.issue_branch(session, run.employee_id, tail)
                     if run.issue_id and (start := pushed_branches(session, run.issue_id, exclude=run.employee_id)):

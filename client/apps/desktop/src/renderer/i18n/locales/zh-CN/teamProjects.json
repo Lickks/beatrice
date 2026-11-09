@@ -118,7 +118,9 @@
     "error": {
       "team_gitlab_repo_not_configured": "要先在空间设置的「代码」里连接 GitLab，并设好「新建仓库放在哪个组」。",
       "team_gitlab_repo_exists": "这个组里已经有同名仓库，换个仓库名。"
-    }
+    },
+    "legacy": "还是每名员工各一份的目录：只能一名数字员工用、不能用在目标上。空间连上 GitLab 并设好「新建仓库放在哪个组」后会自动转成 GitLab 仓库。",
+    "legacyError": "上次转换失败：{{error}}"
   },
   "mode": {
     "worktree": "并行",

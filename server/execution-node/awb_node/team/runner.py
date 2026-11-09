@@ -61,6 +61,13 @@ def _memory_rules() -> str:
         return ""
 
 
+def git_identity(payload: dict[str, Any]) -> list[tuple[str, str]]:
+    """节点替数字员工提交时用的作者：员工名 + <登录名>@beatrice.invalid。"""
+    name = str((payload.get("employee") or {}).get("name") or "Beatrice")
+    username = str((payload.get("employee") or {}).get("username") or "employee")
+    return [("user.name", name), ("user.email", f"{username}@beatrice.invalid")]
+
+
 def filter_custom_env(env: dict[str, Any]) -> dict[str, str]:
     out: dict[str, str] = {}
     for key, value in (env or {}).items():
@@ -1387,6 +1394,14 @@ class TeamRunner:
                 git_url=spec.get("git_url"), ref=spec.get("ref") or None,
                 env=filter_custom_env(payload.get("env") or {}), gitlab_hosts=payload["gitlab_hosts"],
             )
+            if spec.get("legacy_branch") and info.get("is_git"):
+                # 项目刚从「每名员工一份的目录」转成 Git：这名员工工位里的老文件推成一条分支，只推一次
+                legacy = repos.push_legacy_copy(
+                    self.settings, op, info["path"], spec["legacy_branch"], identity=git_identity(payload),
+                    auth=repos.auth_config(spec.get("git_url") or "", filter_custom_env(payload.get("env") or {}),
+                                           payload["gitlab_hosts"]))
+                if legacy and not legacy["ok"]:
+                    log.warning("team run %s: legacy copy not pushed: %s", payload.get("run_id"), legacy["error"])
             branch = spec.get("branch")
             cwd = str(info["path"])
             # 新分支从哪开：接手别人的任务从前一个人推上去的分支开，否则从基线
@@ -1782,9 +1797,7 @@ class TeamRunner:
         try:
             from awb_node.team import repos
 
-            name = str((payload.get("employee") or {}).get("name") or "Beatrice")
-            username = str((payload.get("employee") or {}).get("username") or "employee")
-            identity = [("user.name", name), ("user.email", f"{username}@beatrice.invalid")]
+            identity = git_identity(payload)
             _, status = repos._git(self.settings, op, Path(cwd), "status", "--porcelain", check=False)  # noqa: SLF001
             if status.strip():
                 repos._git(self.settings, op, Path(cwd), "add", "-A")  # noqa: SLF001
