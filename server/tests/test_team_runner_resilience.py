@@ -6,7 +6,6 @@ from __future__ import annotations
 import os
 import time
 import urllib.error
-import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -14,10 +13,8 @@ from typing import Any
 import pytest
 
 import awb_node.team.runner as runner_mod
-from awb_node.team import repos
 from awb_node.team.engines import ClaudeTurn, TurnRequest, TurnResult
 from awb_node.team.runner import CPClient, CPError, RunExecution, TeamRunner
-from awb_node.workspace import fs as fsmod
 
 
 class RecordingCP:
@@ -92,40 +89,6 @@ def test_steer_before_turn_waits_until_turn_accepts(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(runner_mod.time, "sleep", lambda _s: None)
     ex._steer_when_ready("sup_1", "补充一句")
     assert cp.posts == [("/node/v1/supplements/sup_1/ack", {"delivered": True, "error": None})]
-
-
-def _zip(path: Path) -> Path:
-    with zipfile.ZipFile(path, "w") as zf:
-        zf.writestr("src/main.py", "print(1)\n")
-    return path
-
-
-def _upload_op(tmp_path: Path) -> SimpleNamespace:
-    return SimpleNamespace(unix_uid=os.getuid(), unix_gid=os.getgid(), personal_root=str(tmp_path))
-
-
-def test_extract_upload_recovers_from_interrupted_previous_attempt(tmp_path: Path) -> None:
-    """上次解压被打断留下了临时目录：它不算工作区内容，这次照样解压，残留被清掉。"""
-    ws = tmp_path / "workspaces" / "w1"
-    (ws / fsmod.AWB_UPLOAD_TMP_DIR_NAME).mkdir(parents=True)
-    (ws / fsmod.AWB_UPLOAD_TMP_DIR_NAME / "team-project.zip").write_bytes(b"partial")
-    blob = _zip(tmp_path / "blob.zip")
-    assert not any(p.name != fsmod.AWB_UPLOAD_TMP_DIR_NAME for p in ws.iterdir())
-    repos._extract_upload(_upload_op(tmp_path), ws, blob)  # type: ignore[arg-type]
-    assert (ws / "src" / "main.py").read_text() == "print(1)\n"
-    assert not (ws / fsmod.AWB_UPLOAD_TMP_DIR_NAME).exists()
-
-
-def test_extract_upload_does_not_follow_symlinked_tmp_dir(tmp_path: Path) -> None:
-    """operator 把临时目录换成指向别处的软链：只删链接本身，zip 不会写到链接指向的地方。"""
-    ws = tmp_path / "workspaces" / "w1"
-    ws.mkdir(parents=True)
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (ws / fsmod.AWB_UPLOAD_TMP_DIR_NAME).symlink_to(outside)
-    repos._extract_upload(_upload_op(tmp_path), ws, _zip(tmp_path / "blob.zip"))  # type: ignore[arg-type]
-    assert list(outside.iterdir()) == []
-    assert (ws / "src" / "main.py").exists()
 
 
 def test_poll_reports_latest_memory_sample():

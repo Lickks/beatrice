@@ -1326,13 +1326,14 @@ def project_delete(session: Session, ctx: TeamContext, ident: RunIdentity, args:
 
 
 _RESOURCE_PROPS = {
-    "kind": _p("string", "awb (a Git repository, checked out per task on its own branch), svn (an SVN repository: "
-               "each digital employee checks out its own working copy on a remote host, under its own account there) "
-               "or ssh (a directory on a remote host)", enum=["awb", "svn", "ssh"]),
-    "ref": _p("object", "awb: {source: git, git_url, ref?} for an existing repository, or {source: new, name?} to "
-              "create a new private repository on the team space's GitLab (add only); svn: {host_id, url} where "
-              "host_id is an SSH host the employees registered and url the repository URL (svn://, svn+ssh://, "
-              "http(s)://, file://; no password); ssh: {host_id, dir}"),
+    "kind": _p("string", "awb (a shared folder kept by Beatrice, or a Git repository checked out per task on its own "
+               "branch), svn (an SVN repository: each digital employee checks out its own working copy on a remote "
+               "host, under its own account there) or ssh (a directory on a remote host)", enum=["awb", "svn", "ssh"]),
+    "ref": _p("object", "awb: {source: shared} for the project's shared folder (one per project; files are managed "
+              "with the project_file_* tools), {source: git, git_url, ref?} for an existing repository, or {source: "
+              "new, name?} to create a new private repository on the team space's GitLab (add only); svn: {host_id, "
+              "url} where host_id is an SSH host the employees registered and url the repository URL (svn://, "
+              "svn+ssh://, http(s)://, file://; no password); ssh: {host_id, dir}"),
     "label": _p("string", "Display label"),
 }
 
@@ -1365,6 +1366,101 @@ def project_resource_remove(session: Session, ctx: TeamContext, ident: RunIdenti
     res = _in_space(session, tm.TeamProjectResource, ident, args["resource_id"], "project resource")
     _svc(ctx, "projects", "remove_resource")(session, ctx, res.id, **_actor(ident))
     return {"deleted": True}
+
+
+_SHARED_ID = _p("string", "Project resource id of a shared folder (see project_get)")
+_SHARED_PATH = _p("string", "Path inside the shared folder, e.g. `reports/2026/q1.xlsx`")
+
+
+def _shared(session: Session, ident: RunIdentity, resource_id: Any) -> tm.TeamProjectResource:
+    from awb_cp.team import project_files
+
+    res = _in_space(session, tm.TeamProjectResource, ident, resource_id, "project resource")
+    if not project_files.is_shared(res):
+        raise TeamError("this resource is not a shared folder", "team_invalid")
+    return res
+
+
+@_tool("project_file_list", "project", "List one folder of a project's shared folder: sub-folders and files with "
+       "size, who changed them last and in which issue.", {
+           "resource_id": _SHARED_ID, "path": _p("string", "Folder inside the shared folder; empty for the top")},
+       required=("resource_id",))
+def project_file_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team import project_files
+
+    res = _shared(session, ident, args["resource_id"])
+    where = project_files.norm_path(args.get("path"), allow_root=True)
+    return {"path": where, "entries": project_files.list_dir(session, res, where)}
+
+
+@_tool("project_file_download", "project", "Download a file from a project's shared folder into output_dir (default: "
+       "your working directory); a folder path downloads the folder as a .zip. Returns the saved path.", {
+           "resource_id": _SHARED_ID, "path": _SHARED_PATH,
+           "output_dir": _p("string", "Directory to save into, relative to your working directory")},
+       required=("resource_id", "path"))
+def project_file_download(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    import io
+    import posixpath
+    import zipfile
+
+    from awb_cp.team import project_files
+
+    res = _shared(session, ident, args["resource_id"])
+    where = project_files.norm_path(args["path"])
+    rows = [r for r in project_files._subtree(session, res.id, where) if r.kind == "file"]  # noqa: SLF001
+    if not rows:
+        raise TeamNotFound(f"{where!r} not found", "team_project_file_not_found")
+    if sum(int(r.size_bytes) for r in rows) > MAX_TOOL_BYTES:
+        raise TeamError(f"more than {MAX_TOOL_BYTES // (1024 * 1024)} MiB; download single files", "TOO_LARGE")
+    if len(rows) == 1 and rows[0].path == where:
+        data, name = ctx.objects.get_bytes(rows[0].object_key), posixpath.basename(where)
+    else:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
+            for r in rows:
+                archive.writestr(r.path[len(where) + 1:], ctx.objects.get_bytes(r.object_key))
+        data, name = buf.getvalue(), posixpath.basename(where) + ".zip"
+    return {"filename": name, "size_bytes": len(data), "content_base64": base64.b64encode(data).decode("ascii")}
+
+
+@_tool("project_file_upload", "project", "Write a file into a project's shared folder (creates it, or replaces it; "
+       "the old version stays in its history). Give local_path (a file in your working directory, read by the tool "
+       "bridge) or content / content_base64.", {
+           "resource_id": _SHARED_ID, "path": _SHARED_PATH,
+           "local_path": _p("string", "Local file to upload, relative to your working directory"),
+           "content": _p("string", "Text file content"), "content_base64": _p("string", "File content, base64")},
+       required=("resource_id", "path"))
+def project_file_upload(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team import project_files
+
+    res = _shared(session, ident, args["resource_id"])
+    where = project_files.norm_path(args["path"])
+    if args.get("content_base64") is not None:
+        data = base64.b64decode(str(args["content_base64"]))
+    elif args.get("content") is not None:
+        data = str(args["content"]).encode("utf-8")
+    else:
+        raise TeamError("give local_path, content or content_base64", "INVALID_ARGS")
+    if len(data) > MAX_TOOL_BYTES:
+        raise TeamError(f"file is larger than {MAX_TOOL_BYTES // (1024 * 1024)} MiB", "TOO_LARGE")
+    project_files.save_bytes(session, ctx, res, where, data, base=None, run_id=ident.run_id, issue_id=ident.issue_id,
+                             **_actor(ident))
+    project_files.notify(session, res, [where], **_actor(ident))
+    return project_files.file_view(project_files._row(session, res.id, where))  # noqa: SLF001
+
+
+@_tool("project_file_delete", "project", "Delete a file or folder from a project's shared folder (it can be restored "
+       "from its history in the app).", {"resource_id": _SHARED_ID, "path": _SHARED_PATH},
+       required=("resource_id", "path"))
+def project_file_delete(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team import project_files
+
+    res = _shared(session, ident, args["resource_id"])
+    where = project_files.norm_path(args["path"])
+    removed = project_files.delete_path(session, res, where, base=None, run_id=ident.run_id, issue_id=ident.issue_id,
+                                        **_actor(ident))
+    project_files.notify(session, res, removed or [where], **_actor(ident))
+    return {"deleted": removed}
 
 
 # ---------------------------------------------------------------------------

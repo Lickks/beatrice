@@ -3,10 +3,10 @@
 - 项目：名称、图标、描述（进执行上下文）、状态、优先级、负责人（成员 / 数字员工）、起止日期；
   进度 = 已完成或取消的任务数 / 任务总数。成员可建可改，只有 owner / admin 能删，
   删除时任务解除关联后保留
-- 资源替代 Multica 的 GitHub 仓库 / 本地目录：``awb``（一个 Git 仓库，按任务开 worktree；可以填已有仓库地址，
-  也可以 ``{"source": "new"}`` 让平台在空间连的 GitLab 上新建，见 gitlab_repos）、``svn``（SVN 仓库：每名员工用
-  自己的 SSH 账号在那台远程机器上 checkout 一份，见 ADR-0039）与 ``ssh``（远程机器上的目录）。
-  一个项目可挂多个。还没转成 Git 的老资源（source upload / empty）只读不收
+- 资源替代 Multica 的 GitHub 仓库 / 本地目录，项目的共享状态（ADR-0038）：``awb`` + ``{"source": "shared"}``
+  共享文件夹（Beatrice 自己存，见 project_files；一个项目最多一个）、``awb`` + Git 仓库（按任务开 worktree；可以填已有
+  仓库地址，也可以 ``{"source": "new"}`` 让平台在空间连的 GitLab 上新建，见 gitlab_repos）、``svn``（SVN 仓库：每名员工用
+  自己的 SSH 账号在那台远程机器上 checkout 一份，见 ADR-0039）与 ``ssh``（远程机器上的目录）。一个项目可挂多个
 - ``ctx.services["projects"]`` 就是本模块：第 6 项调 :func:`resource_execution` / :func:`issue_branch`
   决定工位、分支和串行锁；第 7 项的 MCP 工具调 :func:`create_project` 等写入函数（与 HTTP 同一套校验、
   事件），调用方负责先校验团队空间成员资格
@@ -50,7 +50,7 @@ from awb_cp.team.core import (
 from awb_cp.team.statuses import PRIORITIES, is_terminal
 
 PROJECT_STATUSES = ("planned", "in_progress", "paused", "completed", "cancelled")
-AWB_SOURCES = ("git", "new")
+AWB_SOURCES = ("shared", "git", "new")
 RESOURCE_KINDS = ("awb", "svn", "ssh")
 SVN_SCHEMES = ("svn", "svn+ssh", "http", "https", "file")
 GIT_REF_MAX = 255
@@ -161,8 +161,8 @@ def resource_execution(resource: tm.TeamProjectResource, *, employee_id: str) ->
     """照 Multica 两种执行模式：
 
     - awb + git → ``worktree``：每个任务一条 ``agent/<员工>/<任务>`` 分支、独立 worktree，可并发
-    - 还没转成 Git 的老资源（awb + upload / empty）→ ``in_place``：同一员工在同一资源上同时只一次运行
-      （目录在各员工自己的工位里，员工之间互不相干，锁 key 带 employee；只能一名员工用、不进目标，见 runs）
+    - awb + shared → ``parallel``：不同员工同时跑（各自工位里一份，运行结束传回，撞上由节点合并或另存副本）；
+      同一员工在同一资源上同时只一次运行（工位目录是同一个），锁 key 带 employee
     - svn → ``per_employee``：每名员工在远程机器上自己的账号下一份工作副本，员工之间并发，
       同一员工在同一资源上同时只一次运行
     - ssh → ``in_place``：同一 SSH 项目同时只一次运行，不分员工（远程目录是共享的）
@@ -175,7 +175,7 @@ def resource_execution(resource: tm.TeamProjectResource, *, employee_id: str) ->
         return {"type": "ssh", "mode": "in_place", "lock": f"ssh:{resource.id}", "workspace": workspace}
     if (resource.ref_json or {}).get("source") == "git":
         return {"type": "git", "mode": "worktree", "lock": None, "workspace": workspace}
-    return {"type": "dir", "mode": "in_place", "lock": f"awb:{employee_id}:{resource.id}", "workspace": workspace}
+    return {"type": "shared", "mode": "parallel", "lock": f"shared:{employee_id}:{resource.id}", "workspace": workspace}
 
 
 def primary_resource(resources: list[tm.TeamProjectResource]) -> tm.TeamProjectResource | None:
@@ -322,8 +322,11 @@ def normalize_resource_ref(session: Session, space_id: str, kind: str, ref: Any)
         return out
     if kind != "awb":
         raise TeamError(f"unknown kind {kind!r}; valid values: {', '.join(RESOURCE_KINDS)}", "team_invalid")
-    if _enum(_str(ref, "source"), "source", AWB_SOURCES) == "new":
+    source = _enum(_str(ref, "source"), "source", AWB_SOURCES)
+    if source == "new":
         raise TeamError("a new GitLab repository can only be created when adding a resource", "team_invalid")
+    if source == "shared":
+        return {"source": "shared"}
     git_url = _str(ref, "git_url")
     if not git_url or not valid_git_url(git_url):
         raise TeamError("git: git_url must be a valid http(s) or ssh git URL", "team_invalid")
@@ -348,7 +351,7 @@ def normalize_resource_ref(session: Session, space_id: str, kind: str, ref: Any)
 
 def _identity(kind: str, ref: dict[str, Any]) -> tuple[Any, ...]:
     """判重口径：SSH 看主机 + 目录，SVN 看主机 + 地址，AWB 看来源参数（显示用的 host_label / default_branch_hint 不算）。"""
-    skip = ("host_label", "default_branch_hint")
+    skip = ("host_label", "default_branch_hint", "converted_from")
     return (kind, tuple(sorted((k, v) for k, v in ref.items() if k not in skip)))
 
 
@@ -492,6 +495,11 @@ def delete_project(session: Session, ctx: TeamContext, project_id: str, *, actor
                                             "changes": ["project_id"]}, issue.space_id, actor_type, actor_id)
     for model in (tm.TeamChat, tm.TeamAutopilot):
         session.execute(update(model).where(model.project_id == row.id).values(project_id=None))
+    from awb_cp.team.project_files import drop_resource_files
+
+    for res in project_resources(session, row.id):
+        if (res.ref_json or {}).get("source") == "shared":
+            drop_resource_files(session, ctx, res.id)
     session.execute(delete(tm.TeamProjectResource).where(tm.TeamProjectResource.project_id == row.id))
     session.execute(delete(tm.TeamPin).where(tm.TeamPin.item_type == "project", tm.TeamPin.item_id == row.id))
     space_id = row.space_id
@@ -567,6 +575,10 @@ def update_resource(
     row = _get_resource(session, resource_id)
     if "ref" in fields:
         ref = normalize_resource_ref(session, row.space_id, row.kind, fields["ref"])
+        if (ref.get("source") == "shared") != ((row.ref_json or {}).get("source") == "shared"):
+            # 共享文件夹里有文件：换成别的就丢了；要换就加一个新资源、删掉旧的
+            raise TeamError("a shared folder cannot be turned into another kind of resource or back; add a new "
+                            "resource instead", "team_invalid")
         _check_duplicate(session, row.project_id, row.kind, ref, exclude_id=row.id)
         row.ref_json = ref
     if "label" in fields:
@@ -582,6 +594,10 @@ def update_resource(
 def remove_resource(session: Session, ctx: TeamContext, resource_id: str, *, actor_type: str, actor_id: str) -> None:
     row = _get_resource(session, resource_id)
     project_id, space_id = row.project_id, row.space_id
+    if (row.ref_json or {}).get("source") == "shared":
+        from awb_cp.team.project_files import drop_resource_files
+
+        drop_resource_files(session, ctx, row.id)
     session.delete(row)
     _publish(session, "project_resource:deleted", {"project_id": project_id, "resource_id": resource_id},
              space_id, actor_type, actor_id)
@@ -597,9 +613,6 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     ctx.services["projects"] = sys.modules[__name__]
     current_user = user_dependency(ctx)
-    from awb_cp.team.gitlab_repos import convert_legacy_resources
-
-    ctx.jobs.add("team-legacy-project-dirs", 300.0, lambda: convert_legacy_resources(ctx), threaded=True)
 
     def as_member(user: dict[str, Any]) -> dict[str, str]:
         return {"actor_type": ACTOR_MEMBER, "actor_id": user["id"]}

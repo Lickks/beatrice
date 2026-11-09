@@ -164,7 +164,7 @@ class SnapshotExportTests(unittest.TestCase):
         index = (self.source / ".git" / "index").read_bytes()
         secret_oid = git(self.source, "hash-object", ".env").decode().strip()
         for engine in ("claude-code", "codex"):
-            for resource in ("git", "dir", "ssh", "scratch"):
+            for resource in ("git", "shared", "ssh", "scratch"):
                 with self.subTest(engine=engine, resource=resource):
                     target = self.source.parent / f"history-{engine}-{resource}"
                     target.mkdir()
@@ -223,7 +223,7 @@ class TreeSafetyTests(unittest.TestCase):
         self.assertEqual(fork._snapshot_entries(raw), [(("ok.txt",), oid, 0o644)])
 
     def test_all_resources_require_operator_identity_before_preparing_target(self):
-        for kind in ("scratch", "git", "dir", "ssh"):
+        for kind in ("scratch", "git", "shared", "ssh"):
             with self.subTest(kind=kind), \
                     patch.object(fork, "_identity", side_effect=fork.ForkWorkspaceError("identity required")):
                 with self.assertRaisesRegex(fork.ForkWorkspaceError, "identity required"):
@@ -377,7 +377,7 @@ class PosixForkTests(unittest.TestCase):
 
     def test_resource_and_engine_matrix_exports_independent_current_or_exact_snapshot(self):
         for engine in ("claude-code", "codex"):
-            for kind in ("scratch", "git", "dir", "ssh"):
+            for kind in ("scratch", "git", "shared", "ssh"):
                 for is_git in (False, True):
                     with self.subTest(engine=engine, kind=kind, is_git=is_git):
                         label = f"{engine}-{kind}-{int(is_git)}"

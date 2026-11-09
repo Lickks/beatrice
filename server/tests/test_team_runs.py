@@ -745,15 +745,15 @@ def _project_with(h: TeamHarness, x, ref: dict) -> None:
         s.get(tm.TeamIssue, "tis").project_id = "tpj"
 
 
-def test_legacy_directory_serves_one_employee_and_no_goal() -> None:
-    """还没转成 Git 的老目录：第一名员工照旧能用；第二名员工、目标下的任务直接失败并说明怎么办。"""
+def test_shared_folder_runs_in_parallel_for_different_employees_and_reports_sync() -> None:
+    """共享文件夹：两名员工同时跑（各自工位里一份，锁只按员工分）；结束上报的同步结果记在运行上、进运行视图。"""
     h = TeamHarness()
     x = setup(h)
-    _project_with(h, x, {"source": "empty"})
+    _project_with(h, x, {"source": "shared"})
     first = enqueue(h, x)["run_id"]
-    assert poll(h)[0]["run"]["workspace"]["type"] == "dir"
-    node(h, f"runs/{first}/start", {"node_session_id": "sess_1", "work_dir": "/w"})
-    node(h, f"runs/{first}/complete", {"output": "ok"})
+    spec = poll(h)[0]["run"]["workspace"]
+    assert (spec["type"], spec["mode"], spec["resource_id"]) == ("shared", "parallel", "tpr")
+    assert spec["lock"] == f"shared:{x.emp}:tpr" and "legacy_branch" not in spec and "source" not in spec
 
     emp_b = h.store.create_user(username="emp-b", password="x", kind="ai")
     h.store.assign_user(emp_b["id"], h.default_node["id"])
@@ -764,30 +764,19 @@ def test_legacy_directory_serves_one_employee_and_no_goal() -> None:
         second = x.runs.enqueue(s, employee_id=emp_b["id"], trigger_source="assign", issue_id="tis")["run_id"]
     poll(h)
     with h.ctx.session() as s:
-        run = s.get(tm.TeamRun, second)
-        assert (run.status, run.failure_reason) == ("failed", "project_needs_gitlab")
-        assert "another digital employee" in run.error and "Settings → Code" in run.error
-        s.add(tm.TeamGoal(id="tgoal_1", space_id="tsp", title="G", description="", status="running",
-                          owner_type="employee", owner_id=x.emp, proposer_id=x.alice["id"], created_by_type="member",
-                          created_by_id=x.alice["id"], created_at=iso(), updated_at=iso(), done_when="x"))
-        s.get(tm.TeamIssue, "tis").goal_id = "tgoal_1"
-    # 目标下的任务（Eve 前面可能还有一次「下一步谁推」的纠偏运行在跑，直接看派发前的判定）
+        assert s.get(tm.TeamRun, second).status in ("dispatched", "running")
+
+    node(h, f"runs/{first}/start", {"node_session_id": "sess_1", "work_dir": "/w"})
+    node(h, f"runs/{first}/complete", {"output": "ok", "sync": {
+        "ok": True, "applied": 2, "merged": 1, "copies": [{"path": "a.md", "copy": "a（Eve 的版本）.md", "x": 1}],
+        "skipped": [{"path": "big.bin", "reason": "too_large"}], "extra": "dropped"}})
     with h.ctx.session() as s:
         run = s.get(tm.TeamRun, first)
-        run.goal_id = "tgoal_1"
-        why = x.runs._legacy_directory_block(s, run, x.runs._workspace_spec(s, run))
-        assert why and "goal" in why
-
-
-def test_converted_project_asks_the_node_to_push_the_old_copy() -> None:
-    h = TeamHarness()
-    x = setup(h)
-    with h.ctx.session() as s:
-        s.get(tm.TeamEmployee, x.emp).number = 3
-    _project_with(h, x, {"source": "git", "git_url": "http://gitlab.x/g/p.git", "converted_from": "upload"})
-    enqueue(h, x)
-    spec = poll(h)[0]["run"]["workspace"]
-    assert spec["type"] == "git" and spec["legacy_branch"] == "legacy/e3"
+        assert run.sync_json == {"ok": True, "applied": 2, "merged": 1,
+                                 "copies": [{"path": "a.md", "copy": "a（Eve 的版本）.md"}],
+                                 "skipped": [{"path": "big.bin", "reason": "too_large"}]}
+        from awb_cp.team.runs import run_view
+        assert run_view(s, run)["sync"] == run.sync_json
 
 
 def test_svn_project_runs_in_each_employees_own_copy_and_records_commits() -> None:

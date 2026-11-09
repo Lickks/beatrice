@@ -259,6 +259,23 @@ def svn_commits(session: Session, issue_id: str) -> list[dict[str, Any]]:
     return sorted(out, key=lambda r: r["revision"], reverse=True)
 
 
+def sync_record(raw: dict[str, Any]) -> dict[str, Any]:
+    """节点上报的共享文件夹同步结果 → 存库的样子：传回了几个、合并了几个、另存的副本、没传的文件。"""
+    def paths(key: str) -> list[Any]:
+        items = raw.get(key)
+        return list(items[:100]) if isinstance(items, list) else []
+
+    out: dict[str, Any] = {"ok": bool(raw.get("ok")), "applied": int(raw.get("applied") or 0),
+                           "merged": int(raw.get("merged") or 0),
+                           "copies": [{"path": str(c.get("path") or ""), "copy": str(c.get("copy") or "")}
+                                      for c in paths("copies") if isinstance(c, dict)],
+                           "skipped": [{"path": str(c.get("path") or ""), "reason": str(c.get("reason") or "")}
+                                       for c in paths("skipped") if isinstance(c, dict)]}
+    if raw.get("error"):
+        out["error"] = str(raw["error"])[:1000]
+    return out
+
+
 def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
     employee = get_kept(session, tm.TeamEmployee, run.employee_id)
     return {
@@ -295,6 +312,8 @@ def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
         #: SVN 项目这次运行的结果：{url, path, revisions: [{revision, author, date, message}], uncommitted: [路径]}；
         #: 收集失败时 {url, error}；null = 不是 SVN 项目
         "svn": (run.context_json or {}).get("svn"),
+        #: 运行结束共享文件夹的同步结果（见 sync_record）；null = 这次运行不在共享文件夹上
+        "sync": run.sync_json,
         "wait_reason": run.wait_reason,
         "failure_reason": run.failure_reason,
         "error": run.error,
@@ -872,9 +891,6 @@ class RunService:
                 if not run.model:
                     self.fail(session, run, "model_missing", "digital employee has no model; pick one in its settings")
                     continue
-                if (legacy := self._legacy_directory_block(session, run, spec)):
-                    self.fail(session, run, "project_needs_gitlab", legacy)
-                    continue
                 if budget is not None and len(claimed) >= budget:
                     _mark_waiting(session, run, WAIT_NODE_BUSY)
                     continue
@@ -1058,24 +1074,6 @@ class RunService:
         primary = projects.primary_resource(projects.project_resources(session, project_id))
         return primary is not None and primary.kind in ("ssh", "svn")
 
-    @staticmethod
-    def _legacy_directory_block(session: Session, run: tm.TeamRun, spec: dict[str, Any]) -> str | None:
-        """还没转成 Git 的老目录资源（每名员工工位里各一份）只给一名员工用、不进目标：别人和评估看不到这里的改动。"""
-        if spec.get("type") != "dir" or not spec.get("resource_id"):
-            return None
-        how = ("connect GitLab under Settings → Code and set the group for new repositories; the project is then "
-               "converted to a GitLab repository automatically")
-        if run.goal_id:
-            return ("this project is still a separate directory per digital employee, so the goal's evaluation cannot "
-                    f"see work done here; {how}")
-        other = session.scalar(select(tm.TeamRun.id).where(
-            tm.TeamRun.lock_key.like(f"awb:%:{spec['resource_id']}"), tm.TeamRun.employee_id != run.employee_id,
-            tm.TeamRun.status.in_(("completed", "failed", "running", "dispatched"))).limit(1))
-        if other:
-            return ("another digital employee already works in its own copy of this project directory and the two "
-                    f"copies never meet; {how}")
-        return None
-
     def _workspace_spec(self, session: Session, run: tm.TeamRun) -> dict[str, Any]:
         """决定工位：挂项目的走项目资源（第 3 项规则），否则一任务 / 一对话一个工作区。"""
         project_id = None
@@ -1109,18 +1107,11 @@ class RunService:
                 }
                 if exe["type"] == "git":
                     spec.update(git_url=ref.get("git_url"), ref=ref.get("ref") or "")
-                    if ref.get("converted_from"):
-                        # 刚从每名员工一份的目录转成 Git：节点把这名员工工位里的老文件推成这条分支（只推一次）
-                        employee = session.get(tm.TeamEmployee, run.employee_id)
-                        spec["legacy_branch"] = f"legacy/e{employee.number if employee else 0}"
                     tail = identifier or (f"chat-{run.chat_id[-8:]}" if run.chat_id else run.id[-8:])
                     spec["branch"] = projects.issue_branch(session, run.employee_id, tail)
                     if run.issue_id and (start := pushed_branches(session, run.issue_id, exclude=run.employee_id)):
                         # 接手别人做过的任务：新分支从前一个人最近推上去的分支开（自己已有分支时节点接着用自己的）
                         spec["start_from"] = start[0]["branch"]
-                elif primary.kind == "awb":
-                    spec["source"] = ref.get("source")
-                    spec["blob_id"] = ref.get("blob_id")
                 if primary.kind == "ssh":
                     spec["ssh"] = {"host_id": ref.get("host_id"), "dir": ref.get("dir")}
                 if primary.kind == "svn":
@@ -1251,6 +1242,9 @@ class RunService:
         if isinstance(push, dict):
             run.push_json = {"ok": True, "sha": str(push.get("sha") or "")} if push.get("ok") else \
                 {"ok": False, "error": str(push.get("error") or "")[:1000]}
+        sync = body.get("sync")
+        if isinstance(sync, dict):
+            run.sync_json = sync_record(sync)
 
     @staticmethod
     def _apply_usage(run: tm.TeamRun, usage: dict[str, Any] | None) -> None:

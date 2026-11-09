@@ -12,14 +12,12 @@ import logging
 import os
 import re
 import shutil
-import tempfile
 import threading
 import time
 import urllib.error
 import urllib.request
 import uuid
 from collections import deque
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable
 
@@ -94,13 +92,32 @@ class CPClient:
                 "Content-Type": "application/json"}
 
     def post(self, path: str, body: dict[str, Any], *, timeout: float = 30.0) -> Any:
-        request = urllib.request.Request(
-            f"{self.base}/team{path}", data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
-            headers=self._headers(), method="POST",
-        )
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        return self._json(self._call("POST", path, data, self._headers(), timeout))
+
+    def get_json(self, path: str, *, timeout: float = 60.0) -> Any:
+        return self._json(self._call("GET", path, None, self._headers(), timeout))
+
+    def get_bytes(self, path: str, *, timeout: float = 300.0) -> bytes:
+        return self._call("GET", path, None, self._headers(), timeout)
+
+    def put_bytes(self, path: str, data: bytes, *, timeout: float = 300.0) -> Any:
+        headers = {**self._headers(), "Content-Type": "application/octet-stream"}
+        return self._json(self._call("PUT", path, data, headers, timeout))
+
+    def delete(self, path: str, *, timeout: float = 60.0) -> Any:
+        return self._json(self._call("DELETE", path, None, self._headers(), timeout))
+
+    @staticmethod
+    def _json(raw: bytes) -> Any:
+        payload = json.loads(raw or b"{}")
+        return payload.get("result") if isinstance(payload, dict) else payload
+
+    def _call(self, method: str, path: str, data: bytes | None, headers: dict[str, str], timeout: float) -> bytes:
+        request = urllib.request.Request(f"{self.base}/team{path}", data=data, headers=headers, method=method)
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
-                payload = json.loads(response.read() or b"{}")
+                return response.read()
         except urllib.error.HTTPError as error:
             try:
                 payload = json.loads(error.read() or b"{}")
@@ -110,7 +127,6 @@ class CPClient:
                           error.code, payload.get("data")) from error
         except (urllib.error.URLError, OSError) as error:  # 连不上 / 超时：和 HTTP 错误一样按控制面问题（可重试）报
             raise CPError(f"control plane unreachable: {error}", "cp_unreachable") from error
-        return payload.get("result") if isinstance(payload, dict) else payload
 
     def download(self, path: str, target: Path, *, timeout: float = 300.0) -> None:
         request = urllib.request.Request(f"{self.base}/team{path}", headers=self._headers(), method="GET")
@@ -946,13 +962,17 @@ class RunExecution(threading.Thread):
         if prepared.get("svn") and op is not None:
             # SVN 一提交就进主线，不替它提交；只记下这次提交了哪些版本、还剩哪些没提交
             svn_result = guarded("svn collect", lambda: self.runner.collect_svn(op, prepared))
+        sync = None
+        if prepared.get("shared") and cwd and op is not None:
+            # 工位里的改动不算交付：传回共享文件夹，接手的人和评估才看得到
+            sync = guarded("shared folder sync", lambda: self.runner.push_shared(op, self.payload, prepared, cwd))
         if gc_dir is not None:
             guarded("workspace release", lambda: self.runner.gc.leave(op, self.payload, gc_dir))
         if isinstance(sink, RawEventSink) and sink.delivery_error is not None:
             # 本地记账 / 释放照常；不能把未确认的事件当作成功投递再报 complete/fail。
             return
         body = {"session_id": result.session_id, "work_dir": cwd, "usage": result.usage, "branch_name": branch,
-                "push": push, **({"svn": svn_result} if svn_result is not None else {})}
+                "push": push, "sync": sync, **({"svn": svn_result} if svn_result is not None else {})}
         if isinstance(sink, RawEventSink):
             body.update(generation=sink.generation, chat_temp_dir=sink.chat_temp_dir,
                         file_snapshot_end=self.file_snapshot_end)
@@ -1196,7 +1216,7 @@ class TeamRunner:
                 from awb_node.team.turn_patches import workspace_lock
                 workspace_guard = workspace_lock(str(gc.task_dir(op, payload)))
                 workspace_guard.__enter__()
-                prepared = self.prepare_workspace(op, payload)
+                prepared = self.prepare_workspace(op, payload, sync=False)
                 result = self.patch_store.apply(op, prepared["cwd"], payload, command["record"],
                     command["action"], command["expected_state"], command_id)
             else:
@@ -1222,13 +1242,13 @@ class TeamRunner:
                 from awb_node.team.turn_patches import workspace_lock
                 workspace_guard = workspace_lock(str(gc.task_dir(op, payload)))
                 workspace_guard.__enter__()
-                prepared = self.prepare_workspace(op, payload)
+                prepared = self.prepare_workspace(op, payload, sync=False)
                 if command["type"] == "fork":
                     from awb_node.team.fork_workspace import prepare_fork_workspace, inherit_snapshots
 
                     source_cwd = prepared["cwd"]
                     prepared = prepare_fork_workspace(op=op, payload=payload, command=command,
-                        source_prepared=prepared, prepare_workspace=self.prepare_workspace)
+                        source_prepared=prepared, prepare_workspace=lambda o, p: self.prepare_workspace(o, p, sync=False))
                     prepared["snapshot_map"] = inherit_snapshots(Path(source_cwd), Path(prepared["cwd"]),
                                                                   op, payload, command)
                     prepared["patch_map"] = self.patch_store.inherit(op, source_cwd, prepared["cwd"], payload,
@@ -1380,7 +1400,8 @@ class TeamRunner:
             chown_path_to_operator(path, uid=op.unix_uid, gid=op.unix_gid, mode=0o755)
         return ws
 
-    def prepare_workspace(self, op: Any, payload: dict[str, Any]) -> dict[str, Any]:
+    def prepare_workspace(self, op: Any, payload: dict[str, Any], *, sync: bool = True) -> dict[str, Any]:
+        """``sync=False``：对话的回滚 / 改写 / 分叉这类控制命令只要工位路径，不拉共享文件夹（拉了会改掉它们要对的文件）。"""
         spec = payload.get("workspace") or {}
         inherited = (((payload.get("resume") or {}).get("resume_anchor") or {}).get("workspace_spec"))
         if inherited:
@@ -1394,18 +1415,10 @@ class TeamRunner:
             from awb_node.team import repos
 
             info = repos.prepare_project_workspace(
-                self.settings, self.store, op, workspace=name, source="git",
+                self.settings, self.store, op, workspace=name,
                 git_url=spec.get("git_url"), ref=spec.get("ref") or None,
                 env=filter_custom_env(payload.get("env") or {}), gitlab_hosts=payload["gitlab_hosts"],
             )
-            if spec.get("legacy_branch") and info.get("is_git"):
-                # 项目刚从「每名员工一份的目录」转成 Git：这名员工工位里的老文件推成一条分支，只推一次
-                legacy = repos.push_legacy_copy(
-                    self.settings, op, info["path"], spec["legacy_branch"], identity=git_identity(payload),
-                    auth=repos.auth_config(spec.get("git_url") or "", filter_custom_env(payload.get("env") or {}),
-                                           payload["gitlab_hosts"]))
-                if legacy and not legacy["ok"]:
-                    log.warning("team run %s: legacy copy not pushed: %s", payload.get("run_id"), legacy["error"])
             branch = spec.get("branch")
             cwd = str(info["path"])
             # 新分支从哪开：接手别人的任务从前一个人推上去的分支开，否则从基线
@@ -1415,26 +1428,14 @@ class TeamRunner:
             return {"cwd": cwd, "workspace": self._workspace(op, name), "branch": branch,
                     "repo": str(info["path"]), "base_ref": info.get("base_ref"), "start_ref": start_ref,
                     "git_url": spec.get("git_url")}
-        if kind == "dir":
-            from awb_node.team import repos
+        if kind == "shared":
+            from awb_node.team import shared_folder
 
-            source = spec.get("source") or "empty"
-            @contextmanager
-            def archive():
-                # Keep the private download outside the operator-writable tree.
-                fd, temporary = tempfile.mkstemp(prefix=f"team-{payload['run_id'][-12:]}-", suffix=".zip")
-                os.close(fd)
-                target = Path(temporary)
-                try:
-                    self.cp.download(f"/node/v1/blobs/{spec['blob_id']}", target)
-                    yield target
-                finally:
-                    target.unlink(missing_ok=True)
-            info = repos.prepare_project_workspace(
-                self.settings, self.store, op, workspace=name, source=source,
-                load_blob=archive if source == "upload" and spec.get("blob_id") else None,
-            )
-            return {"cwd": str(info["path"]), "workspace": self._workspace(op, name)}
+            ws = self._workspace(op, name)
+            if not sync:
+                return {"cwd": str(ws.path), "workspace": ws}
+            shared = shared_folder.pull(self.settings, self.cp, op, payload, Path(ws.path))
+            return {"cwd": str(ws.path), "workspace": ws, "shared": shared}
         ws = self._workspace(op, name)
         out: dict[str, Any] = {"cwd": str(ws.path), "workspace": ws}
         if kind == "ssh":
@@ -1857,6 +1858,11 @@ class TeamRunner:
             return None
         auth = repos.auth_config(git_url, filter_custom_env(payload.get("env") or {}), payload["gitlab_hosts"])
         return repos.push_issue_branch(self.settings, op, repo, branch, start_ref=prepared.get("start_ref"), auth=auth)
+
+    def push_shared(self, op: Any, payload: dict[str, Any], prepared: dict[str, Any], cwd: str) -> dict[str, Any]:
+        from awb_node.team import shared_folder
+
+        return shared_folder.push(self.settings, self.cp, op, payload, Path(cwd), prepared["shared"])
 
     # -- 回环工具代理（MCP → 节点 → CP） --
 

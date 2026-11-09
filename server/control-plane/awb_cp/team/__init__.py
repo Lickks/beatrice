@@ -22,6 +22,7 @@ MODULES = (
     "spaces",
     "employees",
     "projects",
+    "project_files",
     "issues",
     "issue_views",
     "comments",

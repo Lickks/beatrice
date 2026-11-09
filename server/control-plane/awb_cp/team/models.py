@@ -178,9 +178,10 @@ class TeamProject(ControlBase):
 class TeamProjectResource(ControlBase):
     """项目资源。kind:
 
-    - ``awb``：一个 Git 仓库，``{"source": "git", "git_url", "ref"?, "default_branch_hint"?}``，按任务开 worktree
-      （可并发）。「在 GitLab 上新建」建好后也存成这样。还没转换的老资源是 ``{"source": "upload"|"empty",
-      "blob_id"?, "convert_error"?}``：每名员工工位里各一份目录、in_place，空间连上 GitLab 并设好组后由后台转成 Git
+    - ``awb`` + ``{"source": "shared", "converted_from"?}``：共享文件夹，内容在 :class:`TeamProjectFile`（见 project_files）。
+      老的 ``upload`` / ``empty`` 资源由后台转成它，``converted_from`` 记原来的来源
+    - ``awb`` + ``{"source": "git", "git_url", "ref"?, "default_branch_hint"?}``：一个 Git 仓库，按任务开 worktree
+      （可并发）。「在 GitLab 上新建」建好后也存成这样
     - ``ssh``：``{"host_id", "host_label"?, "dir"}``，in_place
     """
 
@@ -195,6 +196,60 @@ class TeamProjectResource(ControlBase):
     label: Mapped[str] = mapped_column(String(256), nullable=False, default="")
     position: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     created_by: Mapped[str] = _id()
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamProjectFile(ControlBase):
+    """共享文件夹里的一个文件或空文件夹（``kind`` = file / dir）。内容在对象存储 ``object_key``，
+    每次改动在 :class:`TeamProjectFileVersion` 记一版，当前内容和最新一版共用同一个对象。"""
+
+    __tablename__ = "team_project_files"
+    __table_args__ = (
+        UniqueConstraint("resource_id", "path", name="uq_team_project_files_path"),
+        Index("idx_team_project_files_space", "space_id"),
+        {**_TABLE_ARGS},
+    )
+
+    id: Mapped[str] = _id(primary=True)
+    resource_id: Mapped[str] = _id()
+    space_id: Mapped[str] = _id()
+    path: Mapped[str] = mapped_column(String(512), nullable=False)
+    kind: Mapped[str] = mapped_column(String(8), nullable=False, default="file")
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    object_key: Mapped[str] = mapped_column(String(256), nullable=False, default="")
+    #: 冲突时另存的副本：原文件的路径；不是副本为空
+    conflict_of: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    updated_by_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    updated_by_id: Mapped[str] = _id()
+    run_id: Mapped[str | None] = _id(nullable=True)
+    issue_id: Mapped[str | None] = _id(nullable=True)
+    updated_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamProjectFileVersion(ControlBase):
+    """共享文件夹的一次改动（action：create / update / delete / restore；改名在旧路径记 moved、新路径记 move）。
+    删掉的文件靠它找回。"""
+
+    __tablename__ = "team_project_file_versions"
+    __table_args__ = (
+        Index("idx_team_project_file_versions_path", "resource_id", "path"),
+        Index("idx_team_project_file_versions_created", "created_at"),
+        {**_TABLE_ARGS},
+    )
+
+    id: Mapped[str] = _id(primary=True)
+    resource_id: Mapped[str] = _id()
+    space_id: Mapped[str] = _id()
+    path: Mapped[str] = mapped_column(String(512), nullable=False)
+    action: Mapped[str] = mapped_column(String(16), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    object_key: Mapped[str] = mapped_column(String(256), nullable=False, default="")
+    actor_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    actor_id: Mapped[str] = _id()
+    run_id: Mapped[str | None] = _id(nullable=True)
+    issue_id: Mapped[str | None] = _id(nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
@@ -620,6 +675,9 @@ class TeamRun(ControlBase):
     changed_files_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     #: 运行结束节点推任务分支的结果 ``{"ok": true, "sha"}`` / ``{"ok": false, "error"}``；空 = 没推
     push_json: Mapped[Any] = mapped_column(JSON, nullable=True)
+    #: 运行结束节点把共享文件夹改动传回的结果（见 project_files）：``{"ok", "applied", "merged", "copies", "skipped",
+    #: "error"?}``；空 = 这次运行不在共享文件夹上
+    sync_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     #: in_place 资源的串行锁 key（同 key 同时只有一个 dispatched/running）
     lock_key: Mapped[str | None] = mapped_column(String(256), nullable=True)
     wait_reason: Mapped[str | None] = mapped_column(String(256), nullable=True)

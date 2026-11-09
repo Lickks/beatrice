@@ -43,6 +43,10 @@
 --   团队协作 · 项目仓库：
 --     team_vcs_connections 新增 repo_namespace  「在 GitLab 上新建」的项目仓库建在哪个组；存量为空（还没设）
 --     team_runs 新增 push_json                    运行结束推任务分支的结果；存量为空（没推过）
+--   团队协作 · 项目共享文件夹（ADR-0038）：
+--     新表 team_project_files / team_project_file_versions  共享文件夹的文件目录与改动历史（内容在对象存储）；存量为空
+--     team_runs 新增 sync_json                    运行结束共享文件夹的同步结果；存量为空
+--     老的空目录 / 上传项目资源由 CP 后台转成共享文件夹（上传的用原压缩包填满；JSON 改写不放在本脚本里）
 --   账号 · LDAP / AD 登录：
 --     users 新增 ldap_username 和唯一键 uq_control_users_ldap_username  绑定的域账号；存量为空，照旧用本地密码登录
 --   管理端 · 空间清理：
@@ -828,6 +832,53 @@ DROP TABLE IF EXISTS team_goal_key_results;
 DROP TABLE IF EXISTS team_goal_contract_versions;
 DROP TABLE IF EXISTS team_goal_check_results;
 DROP TABLE IF EXISTS team_goal_checks;
+
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_runs' AND COLUMN_NAME = 'sync_json') = 0,
+    'ALTER TABLE team_runs ADD COLUMN sync_json JSON NULL',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+CREATE TABLE IF NOT EXISTS team_project_file_versions (
+	id VARCHAR(64) NOT NULL, 
+	resource_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	path VARCHAR(512) NOT NULL, 
+	action VARCHAR(16) NOT NULL, 
+	sha256 VARCHAR(64) NOT NULL, 
+	size_bytes BIGINT NOT NULL DEFAULT 0, 
+	object_key VARCHAR(256) NOT NULL, 
+	actor_type VARCHAR(16) NOT NULL, 
+	actor_id VARCHAR(64) NOT NULL, 
+	run_id VARCHAR(64), 
+	issue_id VARCHAR(64), 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	KEY idx_team_project_file_versions_created (created_at), 
+	KEY idx_team_project_file_versions_path (resource_id, path)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_project_files (
+	id VARCHAR(64) NOT NULL, 
+	resource_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	path VARCHAR(512) NOT NULL, 
+	kind VARCHAR(8) NOT NULL, 
+	sha256 VARCHAR(64) NOT NULL, 
+	size_bytes BIGINT NOT NULL DEFAULT 0, 
+	object_key VARCHAR(256) NOT NULL, 
+	conflict_of VARCHAR(512) NOT NULL, 
+	updated_by_type VARCHAR(16) NOT NULL, 
+	updated_by_id VARCHAR(64) NOT NULL, 
+	run_id VARCHAR(64), 
+	issue_id VARCHAR(64), 
+	updated_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_team_project_files_path UNIQUE (resource_id, path), 
+	KEY idx_team_project_files_space (space_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 INSERT INTO schema_meta(component, version, updated_at)
 VALUES ('control-plane', 14, UTC_TIMESTAMP())

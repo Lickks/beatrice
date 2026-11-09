@@ -841,6 +841,45 @@ CREATE TABLE IF NOT EXISTS team_pins (
 	CONSTRAINT uq_team_pins UNIQUE (space_id, user_id, item_type, item_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_project_file_versions (
+	id VARCHAR(64) NOT NULL, 
+	resource_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	path VARCHAR(512) NOT NULL, 
+	action VARCHAR(16) NOT NULL, 
+	sha256 VARCHAR(64) NOT NULL, 
+	size_bytes BIGINT NOT NULL DEFAULT 0, 
+	object_key VARCHAR(256) NOT NULL, 
+	actor_type VARCHAR(16) NOT NULL, 
+	actor_id VARCHAR(64) NOT NULL, 
+	run_id VARCHAR(64), 
+	issue_id VARCHAR(64), 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	KEY idx_team_project_file_versions_created (created_at), 
+	KEY idx_team_project_file_versions_path (resource_id, path)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_project_files (
+	id VARCHAR(64) NOT NULL, 
+	resource_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	path VARCHAR(512) NOT NULL, 
+	kind VARCHAR(8) NOT NULL, 
+	sha256 VARCHAR(64) NOT NULL, 
+	size_bytes BIGINT NOT NULL DEFAULT 0, 
+	object_key VARCHAR(256) NOT NULL, 
+	conflict_of VARCHAR(512) NOT NULL, 
+	updated_by_type VARCHAR(16) NOT NULL, 
+	updated_by_id VARCHAR(64) NOT NULL, 
+	run_id VARCHAR(64), 
+	issue_id VARCHAR(64), 
+	updated_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_team_project_files_path UNIQUE (resource_id, path), 
+	KEY idx_team_project_files_space (space_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_project_resources (
 	id VARCHAR(64) NOT NULL, 
 	project_id VARCHAR(64) NOT NULL, 
@@ -1035,6 +1074,7 @@ CREATE TABLE IF NOT EXISTS team_runs (
 	branch_name VARCHAR(256), 
 	changed_files_json JSON, 
 	push_json JSON, 
+	sync_json JSON, 
 	lock_key VARCHAR(256), 
 	wait_reason VARCHAR(256), 
 	workflow_step VARCHAR(32), 

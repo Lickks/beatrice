@@ -334,7 +334,7 @@ def test_meta_lives_outside_workspace_and_only_for_managed_dirs(env: SimpleNames
     assert sorted(p.name for p in d.iterdir()) == [], "元数据不该写进工位"
     metas = g._load_metas("op1")  # noqa: SLF001
     assert metas["team-s-14"]["kind"] == "issue" and metas["team-s-14"]["completed_at"]
-    run_task(g, env.op, payload("tp-up", type="dir", run_id="run_000000000005"))
+    run_task(g, env.op, payload("tp-up", type="shared", run_id="run_000000000005"))
     run_task(g, env.op, payload("tp-ssh", type="ssh", run_id="run_000000000006"))
     assert set(g._load_metas("op1")) == {"team-s-14"}  # noqa: SLF001
 
@@ -372,7 +372,7 @@ def test_done_issue_worktree_removed_and_stale_branch_deleted(env: SimpleNamespa
     store = SimpleNamespace(get_workspace=lambda op, name: None,
                             create_workspace=lambda op, name: (env.root / name).mkdir() or SimpleNamespace(path=str(env.root / name)),
                             get_operator=env.store.get_operator)
-    info = repos.prepare_project_workspace(None, store, env.op, workspace="tp-a-b", source="git", git_url=str(src))
+    info = repos.prepare_project_workspace(None, store, env.op, workspace="tp-a-b", git_url=str(src))
     repo = Path(info["path"])
     g = env.make()
     paths = {}
@@ -411,7 +411,7 @@ def test_branch_of_starting_run_is_not_deleted(env: SimpleNamespace) -> None:
     sh(src, "commit", "-q", "-m", "init")
     store = SimpleNamespace(get_workspace=lambda op, name: None,
                             create_workspace=lambda op, name: (env.root / name).mkdir() or SimpleNamespace(path=str(env.root / name)))
-    repo = Path(repos.prepare_project_workspace(None, store, env.op, workspace="tp-c-d", source="git",
+    repo = Path(repos.prepare_project_workspace(None, store, env.op, workspace="tp-c-d", 
                                                 git_url=str(src))["path"])
     sh(repo, "branch", "agent/eve/s-5")  # 上一轮的成果，worktree 已被回收
     g = env.make()

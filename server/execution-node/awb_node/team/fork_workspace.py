@@ -312,7 +312,7 @@ def prepare_fork_workspace(*, op: Any, payload: dict[str, Any], command: dict[st
     """
     spec = payload.get("workspace") or {}
     kind = spec.get("type") or "scratch"
-    if kind not in ("scratch", "git", "dir", "ssh"):
+    if kind not in ("scratch", "git", "shared", "ssh"):
         raise ForkWorkspaceError("unsupported fork resource")
     target_id = command.get("target_chat_id")
     if (not isinstance(target_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", target_id) or

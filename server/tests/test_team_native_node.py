@@ -695,7 +695,7 @@ def test_controls_stop_all_chat_runs_but_fork_keeps_source(monkeypatch, tmp_path
 
     runner.executions = {'run-1': Execution('run-1'), 'run-2': Execution('run-2')}
     runner.operator_for = lambda _: SimpleNamespace(personal_root='/op')
-    runner.prepare_workspace = lambda *a: {'cwd': '/w'}
+    runner.prepare_workspace = lambda *a, **k: {'cwd': '/w'}
     runner.build_turn_request = lambda *a, **kw: TurnRequest(session_key='original', cwd='/w', model='m',
         prompt='no resend', brief='', env={}, mcp_servers={})
     monkeypatch.setattr(mod, 'make_turn', lambda *a, **kw: SimpleNamespace(
@@ -756,7 +756,7 @@ def test_after_rollback_restores_end_snapshot_for_both_engines(monkeypatch, tmp_
 
     runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(data_dir=tmp_path), store=None, ccmgr=None, codex=None, credential='')
     runner.operator_for = lambda _: SimpleNamespace(personal_root='/op')
-    runner.prepare_workspace = lambda *a: {'cwd': '/w'}
+    runner.prepare_workspace = lambda *a, **k: {'cwd': '/w'}
     runner.build_turn_request = lambda *a, **kw: TurnRequest(session_key='run', cwd='/w', model='m',
         prompt='', brief='', env={}, mcp_servers={})
     snapshot = {'session_id': 'team-chat-chat-1', 'commit': 'end', 'run_id': 'run-1'}
@@ -790,7 +790,7 @@ def test_control_uses_current_cp_generation_for_retained_ancestor_run(monkeypatc
     ancestor = SimpleNamespace(payload=payload(), sink=None, is_alive=lambda: False)
     runner.executions['run-1'] = ancestor
     runner.operator_for = lambda _: SimpleNamespace(personal_root='/op')
-    runner.prepare_workspace = lambda *a: {'cwd': '/w'}
+    runner.prepare_workspace = lambda *a, **k: {'cwd': '/w'}
     runner.build_turn_request = lambda *a, **kw: TurnRequest(session_key='run', cwd='/w', model='m',
         prompt='', brief='', env={}, mcp_servers={})
     monkeypatch.setattr(mod, 'make_turn', lambda *a, **kw: SimpleNamespace(control=lambda c: {'session_id': 'actual'}))

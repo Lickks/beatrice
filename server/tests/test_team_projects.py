@@ -123,7 +123,7 @@ def test_resource_validation() -> None:
         {"kind": "awb", "ref": {"source": "git", "git_url": "file:///etc/passwd"}},
         {"kind": "awb", "ref": {"source": "git", "git_url": "https://u:secret@gitlab.x/a/b.git"}},
         {"kind": "awb", "ref": {"source": "git", "git_url": "https://gitlab.x/a/b.git", "ref": "bad..ref"}},
-        # 每名员工各一份的目录不再能新加：要么填已有仓库，要么在 GitLab 上新建
+        # 每名员工各一份的目录不再能新加：用共享文件夹
         {"kind": "awb", "ref": {"source": "upload", "blob_id": zip_ok}},
         {"kind": "awb", "ref": {"source": "empty"}},
         {"kind": "awb", "ref": {"source": "local"}},
@@ -158,6 +158,15 @@ def test_resource_validation() -> None:
         call(x, "DELETE", f"/project-resources/{r['id']}", x.bob)
     # 新建仓库只在添加时；改资源时给 new 是错的
     call(x, "PUT", f"/project-resources/{git['id']}", x.bob, {"ref": {"source": "new"}}, status=400)
+    # 共享文件夹不用填任何东西，一个项目只能一个；不能和别的资源互相换（里面的文件会丢）
+    shared = call(x, "POST", path, x.bob, {"kind": "awb", "ref": {"source": "shared", "git_url": "dropped"}})
+    assert shared["ref"] == {"source": "shared"}
+    assert call(x, "POST", path, x.bob, {"kind": "awb", "ref": {"source": "shared"}}, status=409)["code"] == \
+        "team_resource_duplicate"
+    call(x, "PUT", f"/project-resources/{git['id']}", x.bob, {"ref": {"source": "shared"}}, status=400)
+    call(x, "PUT", f"/project-resources/{shared['id']}", x.bob,
+         {"ref": {"source": "git", "git_url": "https://gitlab.x/a/c.git"}}, status=400)
+    call(x, "DELETE", f"/project-resources/{shared['id']}", x.bob)
 
     moved = call(x, "PUT", f"/project-resources/{ssh['id']}", x.bob, {"ref": {"host_id": "h1", "dir": "/data/other"}, "label": "B"})
     assert moved["ref"]["dir"] == "/data/other" and moved["label"] == "B" and moved["kind"] == "ssh"
@@ -168,7 +177,8 @@ def test_resource_validation() -> None:
     assert len(call(x, "GET", path, x.alice)) == 1
     kinds = [e for e in events(x, x.alice) if e.startswith("project_resource:")]
     assert kinds == (["project_resource:created"] * 4 + ["project_resource:deleted"] * 2
-                     + ["project_resource:updated", "project_resource:deleted"])
+                     + ["project_resource:created", "project_resource:deleted", "project_resource:updated",
+                        "project_resource:deleted"])
 
 
 def test_create_project_with_resources_is_atomic() -> None:
@@ -191,9 +201,8 @@ def test_resource_execution_rules_and_service() -> None:
     ]})
     svc = x.h.ctx.services["projects"]
     with x.h.ctx.session() as s:
-        # 还没转成 Git 的老资源：每名员工工位里各一份
-        s.add(tm.TeamProjectResource(id="tpr_legacy", project_id=p["id"], space_id="tsp", kind="awb",
-                                     ref_json={"source": "empty"}, label="", position=3, created_by=x.alice["id"],
+        s.add(tm.TeamProjectResource(id="tpr_shared", project_id=p["id"], space_id="tsp", kind="awb",
+                                     ref_json={"source": "shared"}, label="", position=3, created_by=x.alice["id"],
                                      created_at=iso()))
     with x.h.ctx.session() as s:
         git, ssh, svn, empty = svc.project_resources(s, p["id"])
@@ -206,8 +215,9 @@ def test_resource_execution_rules_and_service() -> None:
         assert svc.primary_resource([ssh]) is ssh and svc.primary_resource([]) is None
         g = resource_execution(git, employee_id="u_emp")
         assert (g["type"], g["mode"], g["lock"]) == ("git", "worktree", None)
+        # 共享文件夹：不同员工并行，同一员工串行（工位目录是同一个）
         e1, e2 = resource_execution(empty, employee_id="u_emp"), resource_execution(empty, employee_id="u_other")
-        assert (e1["type"], e1["mode"]) == ("dir", "in_place") and e1["lock"] == f"awb:u_emp:{empty.id}" != e2["lock"]
+        assert (e1["type"], e1["mode"]) == ("shared", "parallel") and e1["lock"] == f"shared:u_emp:{empty.id}" != e2["lock"]
         sh = resource_execution(ssh, employee_id="u_emp")
         assert (sh["type"], sh["mode"], sh["lock"]) == ("ssh", "in_place", f"ssh:{ssh.id}")
         assert sh["lock"] == resource_execution(ssh, employee_id="u_other")["lock"]

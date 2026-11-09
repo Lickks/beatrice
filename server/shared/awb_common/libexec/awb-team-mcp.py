@@ -14,7 +14,8 @@ Solo 会话（用户本人的 AI）用 ``--session <会话 id>`` 起：地址和
 ``<operator 根>/state/team/solo/<会话 id>.json``（``{url, token}``）读，令牌轮换、吊销都不用重起引擎；
 可用的工具由控制面按令牌身份决定，工具多带一个 ``space`` 参数。
 
-``attachment_upload`` / ``employee_avatar`` / ``skill_import`` 的 ``path`` 与 ``attachment_download`` 的落盘在这里做（相对工作目录），
+``attachment_upload`` / ``employee_avatar`` / ``skill_import`` 的 ``path``、``project_file_upload`` 的 ``local_path`` 与
+``attachment_download`` / ``project_file_download`` 的落盘在这里做（相对工作目录），
 免得文件内容经模型上下文来回搬。Solo 会话的 ``repo_checkout`` 也在这里做：控制面只认出已登记的仓库并回 ``checkout``，
 ``git clone`` 在会话工作目录里跑（awb:// 与 ssh:// 项目的 agent 都在节点工作区里，凭据用引擎进程自己的环境）。
 """
@@ -284,6 +285,9 @@ def call_tool(arguments: dict):
         args = {}
     if not isinstance(args, dict):
         raise ToolError("args must be a JSON object", "INVALID_ARGS")
+    if name == "project_file_upload" and args.get("local_path"):
+        local = prepare_upload({"path": args["local_path"]})
+        args = {**{k: v for k, v in args.items() if k != "local_path"}, "content_base64": local["content_base64"]}
     if name in ("attachment_upload", "employee_avatar", "skill_import"):
         args = prepare_upload(args)
         if name == "employee_avatar":
@@ -292,7 +296,7 @@ def call_tool(arguments: dict):
     if body_field and isinstance(args.get(body_field), str):
         args = {**args, body_field: inline_local_images(args[body_field])}
     result = post("tool", {"name": name, "args": args})
-    if name == "attachment_download":
+    if name in ("attachment_download", "project_file_download"):
         result = save_download(args, result)
     elif name == "repo_checkout":
         result = run_checkout(args, result)

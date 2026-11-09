@@ -372,8 +372,7 @@ def _format_resource(r: tm.TeamProjectResource) -> str:
         if details:
             out += " (" + ", ".join(details) + ")"
     else:
-        out = ("**AWB project (a directory in your own workspace only — not a Git repository yet, so nobody else sees "
-               "changes made here)**")
+        out = f"**Shared folder** (resource id `{r.id}`)"
     return out + (f" — {r.label}" if r.label else "")
 
 
@@ -426,6 +425,11 @@ def _project_context(f: _Facts) -> str:
         "For a Git project, when the run ends the platform commits anything you left uncommitted and pushes this "
         "branch to the remote: the pushed branch (and a merge request into the default branch) is how your work "
         "reaches teammates and reviewers — files that exist only in your working directory do not. "
+        "For a shared folder, your working directory is a copy of it: when the run ends the platform uploads every "
+        "file you added, changed or deleted, so teammates, later runs and reviewers see them. If someone else changed "
+        "the same file meanwhile, text files are merged when the changes do not overlap; otherwise your version is "
+        "saved next to theirs as a copy named after you. Shared folders of other projects (or this one, from a "
+        "different working directory) are reachable with the `project_file_*` tools. "
         "For SSH projects, work on the remote host with the `beatrice_ssh` MCP tools, in the listed directory.\n\n"
     )
     from awb_cp.team.projects import primary_resource

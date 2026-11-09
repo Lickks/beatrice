@@ -643,10 +643,10 @@ GOAL_WORKFLOW = (
     "- **The work happens in issues.** You run in an empty scratch directory: do not change project code here. Create "
     "issues for the work (assign them to yourself or to others; pick the project for each; a goal can span projects). "
     "Every issue under the goal carries the five sections.\n"
-    "- **Only shared places count.** The evaluation looks at the default branch of each Git project, the SSH "
-    "directories and the replies / attachments on issues — never at anyone's working directory, this scratch "
-    "directory included. An issue's branch is pushed when its run ends; it reaches the default branch only through "
-    "a merge request.\n"
+    "- **Only shared places count.** The evaluation looks at the shared folder of each project, the default branch "
+    "of each Git project, the SSH directories and the replies / attachments on issues — never at anyone's working "
+    "directory, this scratch directory included. A run's changes reach the shared folder when the run ends; an "
+    "issue's branch is pushed when its run ends and reaches the default branch only through a merge request.\n"
     "- **You accept the issues under this goal.** When one is `in_review`, check the delivery against the goal: if it "
     "is good, set it to `done`; if not, comment what is missing and set it back to `in_progress`. Issues a human "
     "created stay for the human.\n"
@@ -677,7 +677,8 @@ EVALUATION_WORKFLOW = (
     "the goal below is achieved.\n\n"
     "- Do not change anything: no edits to project files, no commits, no pushes, no issue changes, no comments. Read "
     "and run read-only commands only. Work in a temporary directory.\n"
-    "- Look only at the shared state: the default branch of each Git project named below (clone it), the SSH "
+    "- Look only at the shared state: the shared folder of each project named below (`project_file_list`, "
+    "`project_file_download`), the default branch of each Git project (clone it), the SSH "
     "directories (open them with the `beatrice_ssh` tools), the latest revision of each SVN repository named below "
     "(on its host through the `beatrice_ssh` tools: `svn log` / `svn cat`, or `svn export` into a temporary "
     "directory) and the replies / attachments on the goal's issues (`issue_get`, `attachment_download`). Work that "
@@ -826,6 +827,12 @@ def _work_lines(session: Session, goal: tm.TeamGoal) -> str:
             line += ", SVN " + ", ".join(f"r{r['revision']}" for r in svn["revisions"][:20])
         if svn.get("uncommitted"):
             line += f" (left uncommitted in the working copy: {', '.join(svn['uncommitted'][:20])})"
+        sync = (run.sync_json if run is not None else None) or {}
+        if sync:
+            copies = [c["copy"] for c in sync.get("copies") or []]
+            line += (f", shared folder: {sync.get('applied', 0)} file(s) synced"
+                     + (f", saved as copies because someone else changed them: {', '.join(copies[:10])}" if copies else "")
+                     if sync.get("ok") else f", shared folder NOT synced: {str(sync.get('error') or '')[:200]}")
         files = list((run.changed_files_json or []) if run is not None else [])
         if files:
             line += f"\n  changed: {', '.join(files[:40])}" + (f" … (+{len(files) - 40})" if len(files) > 40 else "")

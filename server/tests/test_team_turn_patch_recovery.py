@@ -108,7 +108,7 @@ class TurnPatchRecoveryTests(unittest.TestCase):
                             store=None, ccmgr=None, codex=None, credential="")
         runner.operator_for = lambda payload: self.op
         prepared = []
-        def prepare(op, payload):
+        def prepare(op, payload, **_):
             prepared.append(payload["workspace"]["workspace"])
             return {"cwd": str(self.cwd), "workspace": "chat"}
         runner.prepare_workspace = prepare

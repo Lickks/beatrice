@@ -934,10 +934,6 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             view = connection_view(conn, base(request))
             publish(session, "pull_request:connected", {"connection": view},
                     space_id=conn.space_id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
-        if namespace:  # 设好组后马上转老的空目录 / 上传项目，不等后台下一轮
-            from awb_cp.team.gitlab_repos import convert_legacy_resources
-
-            run_in_background(convert_legacy_resources, ctx)
         return ok(view)
 
     @router.post("/v1/vcs/connections/{connection_id}/rotate-webhook")
