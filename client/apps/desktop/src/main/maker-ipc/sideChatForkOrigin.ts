@@ -19,7 +19,6 @@
  * 节点上没有这条 rollout,整条会话卡在 `no rollout found`(2026-11-02 实报)。
  */
 
-import { claudeResumeSessionId } from '../../shared/awbProfile.js';
 import { normalizeDbAgentKind } from '../../shared/agentKindConversion.js';
 
 /**
@@ -30,16 +29,20 @@ function normalizeEngine(kind: string | null | undefined): 'cc' | 'codex' | 'pi'
   return normalizeDbAgentKind(kind);
 }
 
-/** createOpts 里本模块唯一会碰的字段。结构型别,不绑具体 CreateOpts 定义。 */
+/** createOpts 里本模块会碰的字段。结构型别,不绑具体 CreateOpts 定义。 */
 export interface SideChatForkTarget {
   vendorOptions?: Record<string, unknown> | undefined;
+  /**
+   * 本会话**自己的**转录 id,调用方已按 DB 行校正好:本机会话取本地 sdk_session_id,
+   * AWB / SSH 项目会话回 Server 取 resume_id。有值 = 分叉早已完成。
+   */
+  resumeSessionId?: string | undefined;
 }
 
 /** reconcile 时读到的会话行(只取本决策要用的列)。 */
 export interface SideChatForkRow {
   source?: string | null;
   parentSessionId?: string | null;
-  sdkSessionId?: string | null;
   /**
    * 本会话自己的引擎。'codex' 走 tail-turn 分叉,其余(含缺省)走 Claude 的 uuid
    * 锚点分叉。缺省成 Claude 是为了向后兼容既有调用点与测试(历史上只有 Claude 走
@@ -91,24 +94,22 @@ export function resolveForkAnchorUuid(
  *     建出的新任务;不带分叉点的普通任务不该继承别人的上下文)
  *   - 挂在某条宿主任务上
  *   - **自己还没有转录**。有了就说明首轮已经跑过、分叉早已完成,再分叉一次会把
- *     自己聊出来的内容整段丢掉。
+ *     自己聊出来的内容整段丢掉,带着宿主锚点续接自己的转录则直接报
+ *     `No message found with message.uuid`。
  *
- * 「还没有转录」不能用裸 `!sdkSessionId` 判:AWB 会话在打开/attach 时会把本地
- * `sessions.sdk_session_id` 写成**绑定串** `awb:<serverSessionId>`(不是真转录),
- * 裸判会把每个 AWB 辅助对话都当成「已经分叉过」,分叉永不发生 —— 实测表现为
- * 辅助对话拿不到宿主上下文(2026-09-15 实报,Codex 侧;Claude 侧同样中招,只是
- * 之前没人注意到这条判据把两种形态混为一谈)。
- *
- * 正确判据是「这个值像不像一个真的 resume id」,`claudeResumeSessionId` 正是这个
- * 过滤器(尽管名字带 claude,chatTransport 读 Server resume_id 时两个引擎共用同一套
- * 约定):空 / 占位符 / `awb:` `resume_` `usage:` `sess_` 前缀一律视为「没有真转录」。
+ * 「自己有没有转录」只认调用方解析好的 `ownResumeId`,不看本地 sdk_session_id:
+ * AWB / SSH 项目会话本地那一列恒为绑定串 `awb:<serverSessionId>`,真转录 id 只在
+ * Server 上。拿本地列判,进程每被 Server 空闲回收一次,重启时就会再分叉一次。
  */
-export function shouldForkFromHostSession(row: SideChatForkRow): boolean {
+export function shouldForkFromHostSession(
+  row: SideChatForkRow,
+  ownResumeId: string | undefined,
+): boolean {
   return (
     (row.source === 'side-chat' || !!row.forkedAtMessageId) &&
     typeof row.parentSessionId === 'string' &&
     row.parentSessionId.length > 0 &&
-    !claudeResumeSessionId(row.sdkSessionId)
+    !ownResumeId
   );
 }
 
@@ -157,7 +158,7 @@ export async function applySideChatForkOrigin(
     ) => Promise<number | undefined>;
   },
 ): Promise<SideChatForkOutcome> {
-  if (!shouldForkFromHostSession(row)) return { skipped: 'not-applicable' };
+  if (!shouldForkFromHostSession(row, co.resumeSessionId)) return { skipped: 'not-applicable' };
   const hostSessionId = row.parentSessionId as string;
   const host = await deps.resolveHostResumeId(hostSessionId);
   if (!host?.resumeId) return { skipped: 'host-transcript-missing' };

@@ -1,12 +1,14 @@
 // 辅助对话保存到左侧栏：D-1999 辅助对话发过一条后点「保存到左侧栏」→ 关掉页签，
 // 左侧栏仍有这条任务，点开历史还在。D-2003 一条都没发时没有保存按钮，首条消息仍
-// 承接主任务上下文，发过之后按钮才出现、保存成功。
+// 承接主任务上下文，发过之后按钮才出现、保存成功。D-2267 辅助对话聊过之后进程重起，
+// 仍接着自己的上下文，不再从主任务重新分叉。
 //
 // 起因（2026-11-04 用户提）：辅助对话默认不进左侧栏，页签一关就再也找不到了。
 // 空着保存曾会让它变成普通任务，首条消息不再从主任务分叉，上下文丢失。
 import assert from 'node:assert/strict';
 import {
-  acc, after, app, before, chooseModel, deleteSession, detach, ensureFixtureProject,
+  acc, after, app, before, chooseEngine, chooseModel, closeMenus, currentEngine, deleteSession,
+  detach, ensureFixtureProject,
   expandRightPanel, openNewDraftForProject, press, sendChatMessage, sessionRow, test,
   waitSessionIdle,
 } from './desktop.mjs';
@@ -14,12 +16,15 @@ import {
 const FAST_MODEL = 'glm-5.3-flash';
 let page;
 let WS;
+let originalEngine;
 const created = [];
 const sideChatIds = [];
 
 before(async () => {
   ({ page } = await app());
   WS = await ensureFixtureProject(page);
+  await openNewDraftForProject(page, WS);
+  originalEngine = await currentEngine(page);
 });
 
 after(async () => {
@@ -33,6 +38,7 @@ after(async () => {
       );
     }
     await openNewDraftForProject(page, WS);
+    if (originalEngine) await chooseEngine(page, originalEngine);
   } finally {
     await detach();
   }
@@ -152,3 +158,50 @@ test(acc.case('D-2003', '辅助对话一条没发时没有保存按钮；首条�
   await sessionRow(page, sideId).waitFor({ timeout: 15_000 });
   created.push(sideId);
 });
+
+/** 辅助对话自己的模型选择器里换成同引擎的另一个模型：下一次发送会软关进程、按新模型重起。 */
+async function switchSideChatModelAwayFrom(model) {
+  await closeMenus(page);
+  await press(rail().getByRole('button', { name: /^选择模型/ }).first());
+  const list = page.getByRole('listbox', { name: '模型列表' });
+  await list.waitFor();
+  const other = list.getByRole('option').filter({ hasNotText: model }).first();
+  assert.ok(await other.count(), `模型列表里除了 ${model} 没有别的模型可换`);
+  await press(other);
+  await list.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {});
+}
+
+// 起因（2026-11-09 实报，1.6.0）：分叉出来的任务 / 辅助对话首轮跑过之后，Server 上的进程
+// 一旦重起（空闲回收、换模型），桌面又把它当首启、再从宿主分叉一次。带分叉点的报
+// `No message found with message.uuid`，从最新处分叉的静默换成宿主的上下文、自己聊过的全丢。
+// 换模型是界面上能稳定触发进程重起的入口，与空闲回收后重起走同一条懒建路径。
+for (const engine of ['Claude', 'Codex']) {
+  test(acc.case('D-2267', `${engine}：辅助对话聊过之后换模型（进程重起）→ 仍记得辅助对话里说过的，不回到宿主的上下文`), async () => {
+    const hostSecret = `HOST${1000 + Math.floor(Math.random() * 8000)}`;
+    const sideSecret = `SIDE${1000 + Math.floor(Math.random() * 8000)}`;
+    await openNewDraftForProject(page, WS);
+    await chooseEngine(page, engine);
+    await chooseModel(page, FAST_MODEL);
+    await sendChatMessage(page, `请记住暗号 ${hostSecret}。这一轮只回复 OK，不要任何其他内容，也不要调用工具。`);
+    await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
+    const hostId = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+    created.push(hostId);
+    await waitSessionIdle(page, hostId);
+
+    await openSideChatPanel();
+    const sideId = await waitSideChatSessionId(hostId);
+    sideChatIds.push(sideId);
+    await rail().getByText(/^承接自/).first().waitFor({ timeout: 30_000 });
+
+    // 辅助对话自己的上下文：只存在于它自己的转录里，宿主不知道。
+    await sendInSideChat(`再记住第二个暗号 ${sideSecret}。这一轮只回复 OK2，不要任何其他内容，也不要调用工具。`);
+    await rail().getByText('OK2', { exact: true }).first().waitFor({ timeout: 120_000 });
+    await waitSessionIdle(page, sideId);
+
+    await switchSideChatModelAwayFrom(FAST_MODEL);
+    await sendInSideChat('我在这段辅助对话里让你记住的第二个暗号是什么？只回复暗号本身，不要任何其他内容，也不要调用工具。');
+    await rail().getByText(sideSecret, { exact: true }).first().waitFor({ timeout: 180_000 });
+    assert.equal(await rail().getByText(/No message found with message\.uuid|LAZY_CREATE_FAILED/).count(), 0,
+      '进程重起后不应报找不到分叉锚点');
+  });
+}

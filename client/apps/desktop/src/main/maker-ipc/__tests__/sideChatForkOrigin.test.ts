@@ -9,88 +9,35 @@ import {
 
 describe('shouldForkFromHostSession', () => {
   it('辅助对话首启：认', () => {
-    expect(
-      shouldForkFromHostSession({ source: 'side-chat', parentSessionId: 'host-1', sdkSessionId: null }),
-    ).toBe(true);
+    expect(shouldForkFromHostSession({ source: 'side-chat', parentSessionId: 'host-1' }, undefined)).toBe(true);
   });
 
   it('已经有自己的转录：不再分叉', () => {
     // 这条是关键：首轮之后再分叉一次，等于把辅助对话自己聊出来的内容整段丢掉。
     expect(
-      shouldForkFromHostSession({
-        source: 'side-chat',
-        parentSessionId: 'host-1',
-        sdkSessionId: 'sdk-of-its-own',
-      }),
+      shouldForkFromHostSession({ source: 'side-chat', parentSessionId: 'host-1' }, 'sdk-of-its-own'),
     ).toBe(false);
-  });
-
-  it('AWB 绑定串 awb:<id> 不算「已有转录」，仍要分叉', () => {
-    // AWB 会话打开/attach 时会把 sdk_session_id 写成绑定串 awb:<serverSessionId>,
-    // 它不是真转录。用裸 !sdkSessionId 判会把每个 AWB 辅助对话当成「已分叉过」,
-    // 分叉永不发生 —— 实测表现就是辅助对话拿不到宿主上下文(2026-09-15 实报)。
-    expect(
-      shouldForkFromHostSession({
-        source: 'side-chat',
-        parentSessionId: 'host-1',
-        sdkSessionId: 'awb:sess_5e438bf911d5465d',
-      }),
-    ).toBe(true);
-  });
-
-  it('其它占位串也不当转录（resume_/usage:/sess:/pending/new）', () => {
-    for (const placeholder of [
-      'resume_pending',
-      'usage:tokens',
-      'sess_deadbeef',
-      '<pending>',
-      'pending',
-      'new',
-    ]) {
-      expect(
-        shouldForkFromHostSession({
-          source: 'side-chat',
-          parentSessionId: 'host-1',
-          sdkSessionId: placeholder,
-        }),
-        `placeholder ${placeholder} must not count as a real transcript`,
-      ).toBe(true);
-    }
   });
 
   it('普通任务不继承别人的上下文', () => {
-    expect(
-      shouldForkFromHostSession({ source: 'desktop', parentSessionId: 'host-1', sdkSessionId: null }),
-    ).toBe(false);
+    expect(shouldForkFromHostSession({ source: 'desktop', parentSessionId: 'host-1' }, undefined)).toBe(false);
   });
 
   it('普通任务显式带分叉点（消息旁分叉按钮建出的新任务）：认', () => {
     expect(
-      shouldForkFromHostSession({
-        parentSessionId: 'host-1',
-        sdkSessionId: null,
-        forkedAtMessageId: 'm3',
-      }),
+      shouldForkFromHostSession({ parentSessionId: 'host-1', forkedAtMessageId: 'm3' }, undefined),
     ).toBe(true);
   });
 
   it('带分叉点的普通任务已有自己的转录：不再分叉', () => {
     expect(
-      shouldForkFromHostSession({
-        parentSessionId: 'host-1',
-        sdkSessionId: 'sdk-of-its-own',
-        forkedAtMessageId: 'm3',
-      }),
+      shouldForkFromHostSession({ parentSessionId: 'host-1', forkedAtMessageId: 'm3' }, 'sdk-of-its-own'),
     ).toBe(false);
   });
 
   it('没有宿主可挂：不分叉', () => {
-    expect(
-      shouldForkFromHostSession({ source: 'side-chat', parentSessionId: null, sdkSessionId: null }),
-    ).toBe(false);
-    expect(
-      shouldForkFromHostSession({ source: 'side-chat', parentSessionId: '', sdkSessionId: null }),
-    ).toBe(false);
+    expect(shouldForkFromHostSession({ source: 'side-chat', parentSessionId: null }, undefined)).toBe(false);
+    expect(shouldForkFromHostSession({ source: 'side-chat', parentSessionId: '' }, undefined)).toBe(false);
   });
 });
 
@@ -104,12 +51,12 @@ describe('withSideChatForkOrigin', () => {
 });
 
 describe('applySideChatForkOrigin', () => {
-  const row = { source: 'side-chat', parentSessionId: 'host-1', sdkSessionId: null };
+  const row = { source: 'side-chat', parentSessionId: 'host-1' };
 
   it('普通分叉任务（无 source、带分叉点）：同样写进 createOpts', async () => {
     const co: { vendorOptions?: Record<string, unknown> } = {};
     await applySideChatForkOrigin(
-      { parentSessionId: 'host-1', sdkSessionId: null, forkedAtMessageId: 'm3' },
+      { parentSessionId: 'host-1', forkedAtMessageId: 'm3' },
       co,
       {
         resolveHostResumeId: async () => ({ resumeId: 'host-sdk-id', agentKind: 'cc' }),
@@ -144,13 +91,40 @@ describe('applySideChatForkOrigin', () => {
 
   it('不该分叉时连宿主都不去查', async () => {
     const resolveHostResumeId = vi.fn(async () => ({ resumeId: 'host-sdk-id', agentKind: 'cc' }));
-    const co: { vendorOptions?: Record<string, unknown> } = {};
-    await applySideChatForkOrigin({ ...row, sdkSessionId: 'own-sdk' }, co, {
+    const co: { vendorOptions?: Record<string, unknown>; resumeSessionId?: string } = {
+      resumeSessionId: 'own-sdk',
+    };
+    await applySideChatForkOrigin(row, co, {
       resolveHostResumeId,
     });
 
     expect(resolveHostResumeId).not.toHaveBeenCalled();
     expect(co.vendorOptions).toBeUndefined();
+  });
+
+  it('分叉出的会话首轮跑过后进程被回收，重启只续接自己、不再带宿主锚点', async () => {
+    // AWB / SSH 项目会话本地 sdk_session_id 恒为 awb:<id> 绑定串，自己的转录 id 由调用方
+    // 回 Server 取好放进 co.resumeSessionId。旧判据看本地列，每次重启都再分叉一次，
+    // 带着宿主锚点续接自己的转录，报 No message found with message.uuid(2026-11-09 实报)。
+    const loadHostMessages = vi.fn(async () => [{ clientId: 'm3', role: 'assistant', uuid: 'host-anchor' }]);
+    for (const agentKind of ['cc', 'codex']) {
+      const co: { vendorOptions?: Record<string, unknown>; resumeSessionId?: string } = {
+        resumeSessionId: 'own-transcript-from-server',
+      };
+      const outcome = await applySideChatForkOrigin(
+        { source: 'desktop', parentSessionId: 'host-1', forkedAtMessageId: 'm3', agentKind },
+        co,
+        {
+          resolveHostResumeId: async () => ({ resumeId: 'host-sdk-id', agentKind }),
+          loadHostMessages,
+          resolveCodexForkTailTurns: async () => 1,
+        },
+      );
+
+      expect(outcome).toEqual({ skipped: 'not-applicable' });
+      expect(co.vendorOptions).toBeUndefined();
+    }
+    expect(loadHostMessages).not.toHaveBeenCalled();
   });
 
   it('指定了分叉点：连锚点一起写进去', async () => {
