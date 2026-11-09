@@ -302,8 +302,12 @@ function IssuePeekPanel({ issueId, presence, peek, host }: { issueId: string; pr
     el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     const scroller = el?.closest<HTMLElement>('[data-board-scroller]');
     const panel = panelRef.current;
-    if (!el || !scroller || !panel) return;
-    const covered = el.getBoundingClientRect().right - (panel.getBoundingClientRect().left - 16);
+    const hostEl = host.current;
+    if (!el || !scroller || !panel || !hostEl) return;
+    // 面板此刻还在滑入动画里（从右 16px 进来），量 getBoundingClientRect 会偏右、少滚一截让卡片贴着面板；
+    // 照 Multica 用 offsetLeft 取它落定后的位置
+    const panelLeft = hostEl.getBoundingClientRect().left + panel.offsetLeft;
+    const covered = el.getBoundingClientRect().right - (panelLeft - 16);
     if (covered > 0) scroller.scrollBy?.({ left: covered, behavior: 'smooth' });
   }, [host, issueId]);
 

@@ -224,6 +224,56 @@ describe('IssuePeekHost reserves room for the panel', () => {
   });
 });
 
+describe('IssuePeekHost scrolls a covered board card clear of the panel', () => {
+  function Board() {
+    const peek = useIssuePeek();
+    const peekClick = useIssuePeekClick(peek);
+    return (
+      <IssuePeekHost peek={peek}>
+        <div data-board-scroller>
+          <div data-peek-column>
+            <div data-issue-id="a">
+              <button type="button" onClick={(e) => peekClick('a', e)}>
+                open a
+              </button>
+            </div>
+          </div>
+        </div>
+      </IssuePeekHost>
+    );
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it('measures the panel by its settled offsetLeft, not its rect mid slide-in, and leaves 16px', async () => {
+    // 面板落定在 x=1000，滑入动画此刻把它往右推了 16px（rect 是 1016）；卡片右边缘在 1000，正被面板盖住
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const left = this.matches('[data-issue-peek]') ? 1016 : 0;
+      const right = this.matches('[data-issue-id]') ? 1000 : 0;
+      return { left, right, top: 0, bottom: 0, width: 0, height: 0, x: left, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+    vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.matches('[data-issue-peek]') ? 1000 : 0;
+    });
+    const scrollBy = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollBy', { configurable: true, value: scrollBy });
+    try {
+      render(
+        <MemoryRouter initialEntries={['/team/s1/issues']}>
+          <Routes>
+            <Route path="/team/:spaceId/*" element={<Board />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      fireEvent.click(screen.getByText('open a'), { shiftKey: true });
+      await peeked('a');
+      await waitFor(() => expect(scrollBy).toHaveBeenCalledWith({ left: 16, behavior: 'smooth' }));
+    } finally {
+      delete (HTMLElement.prototype as { scrollBy?: unknown }).scrollBy;
+    }
+  });
+});
+
 describe('IssuePeekHost 进退场', () => {
   // jsdom 没有 CSS：挂一条退场动画，让面板像真环境一样先进入 closed 态
   const style = document.createElement('style');

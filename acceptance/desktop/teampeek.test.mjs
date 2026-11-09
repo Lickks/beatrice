@@ -163,7 +163,7 @@ test(acc.case('D-992', '偏好设置选「悬浮预览」后普通点击是预�
   await until(async () => (await hash()) === `#/team/${space.id}/issues/${a.id}`, '选回详情页后普通点击没进详情页');
 });
 
-test(acc.case('D-997', '预览打开时看板、列表、表格都能露出被预览盖住的内容：卡片滚到预览左边，行右端和最后一列不被盖'), async () => {
+test(acc.case('D-997', '预览打开时看板、列表、表格都能露出被预览盖住的内容：卡片滚到预览左边并留 16px，行右端和最后一列不被盖'), async () => {
   const space = await createSpace();
   const todo = await createIssue(space);
   const done = await createIssue(space, { status: 'done' });
@@ -183,8 +183,8 @@ test(acc.case('D-997', '预览打开时看板、列表、表格都能露出被�
   try {
     await card(done).click({ modifiers: ['Shift'] });
     await previewing(done, 'Shift+点击「已完成」列的卡没有浮出预览');
-    // 看板是平滑滚动，等它停下来
-    await until(async () => (await right(card(done))) <= (await panelLeft()) + 1, '看板没有把「已完成」列的卡滚到预览左边');
+    // 看板是平滑滚动，等它停下来；卡片和预览之间要留出 16px（照 Multica），不能贴着
+    await until(async () => (await right(card(done))) <= (await panelLeft()) - 16 + 1, '看板没有把「已完成」列的卡滚到预览左边、留出 16px');
     await blur();
     await page.keyboard.press('Escape');
     await until(async () => (await preview().count()) === 0, '按 Esc 预览没关');
