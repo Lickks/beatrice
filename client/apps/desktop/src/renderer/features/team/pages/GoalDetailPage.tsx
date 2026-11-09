@@ -3,7 +3,7 @@
  * 主栏按人来看时问的顺序排：最终目标（标题、一行状态：在干什么 / 第几轮 / 换路阶梯、说明）→ 需要你（暂停横幅、
  * 没回答的待定决策）→ 达成条件（合着最近一次评估）→ 任务树和合并请求 → 时间线和留言框 →
  * 折叠的「目标约定」（其余三段，管理者可改）和「工作记录」（账本、迭代）。
- * 右栏：属性（负责人、提出人、截止日期、额度上限和进度，后两项管理者可改；用量）。
+ * 右栏见 GoalAside。
  * 收到 `goal:*`、`goal_update:created`、`goal_ledger:*`、`goal_iteration:*`、`issue:*` 或 reset 重取；本目标被删回列表。
  */
 import { ChevronDown, ChevronRight, Target } from 'lucide-react';
@@ -25,16 +25,19 @@ import { LoadFailed } from '../components/LoadStates';
 import { useBackLink, type BackLink } from '../components/backLink';
 import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { revealBottom } from '../components/scrollFollow';
+import { PropertyGrid, PropertyLinkRow, PropertyRow } from '../components/PropertyRow';
 import { TeamPage } from '../components/TeamPage';
 import { goalApi } from '../goals/goalApi';
 import { GoalPausedTag, GoalStatusIcon } from '../goals/GoalBits';
 import { useGoalErrorText, useGoalRunner } from '../goals/GoalActionBits';
 import { MergeProtectionLines, MergeRequests } from '../goals/MergeRequests';
-import { DoneConditions, EditGoalSectionsDialog, Fold, GoalSectionsView } from '../goals/GoalSections';
+import { DoneConditions, EditGoalSectionsDialog, Fold, GOAL_DONE_WHEN_ID, GoalSectionsView } from '../goals/GoalSections';
 import { PauseBanner } from '../goals/PauseBanner';
 import {
   buildIssueTree,
   changedFields,
+  daysUntil,
+  issueProgress,
   type GoalDetail,
   type GoalIssue,
   type GoalIteration,
@@ -50,6 +53,7 @@ import {
   validBudget,
 } from '../goals/model';
 import { useIssueCatalog } from '../issues/catalog';
+import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { StatusIcon } from '../issues/icons';
 import { DateChip } from '../issues/pickers';
 import { ActorAvatar } from '../avatar/ActorAvatar';
@@ -57,23 +61,10 @@ import { useStatusLabel } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { goalDetailOptions, goalKeys } from '../query/pageQueries';
-import { PropRow } from '../projects/controls';
 import { fmtCost, fmtTokens } from '../usage/model';
 import { useTeamMe } from '../useTeamMe';
 
 /** 和项目详情右栏同款的不透明卡片 */
-function Card({ title, children, className }: { title?: ReactNode; children: ReactNode; className?: string }) {
-  return (
-    <section
-      aria-label={typeof title === 'string' ? title : undefined}
-      className={cn('rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] p-3.5', className)}
-    >
-      {title && <h3 className="mb-2 text-xs font-medium text-[var(--text-secondary)]">{title}</h3>}
-      {children}
-    </section>
-  );
-}
-
 /** 额度上限：已用 / 上限和进度条（和 Solo 额度同一根 QuotaBar），没设是「不限」；管理者点开就地改，清空就是不限 */
 function BudgetProp({ goal, used, canManage, busy, run }: {
   goal: TeamGoal;
@@ -127,9 +118,133 @@ function BudgetProp({ goal, used, canManage, busy, run }: {
   );
 }
 
-function Section({ title, extra, children }: { title: string; extra?: ReactNode; children: ReactNode }) {
+/** 正文里「达成条件」「任务」两节的锚点，右栏「进度」点了滚过去 */
+const GOAL_ISSUES_ID = 'goal-issues';
+
+/**
+ * 右栏（和任务、数字员工、Skill 的右栏同一套分区 + 属性行）：属性（负责人、提出人、截止日期和还剩几天）、
+ * 进度（达成条件满足几条、任务完成几个，点了滚到正文那一节）、额度与用量（额度上限可改、已用、运行、近 24 小时、预计用完）。
+ */
+function GoalAside({ goal, canManage, busy, run }: {
+  goal: GoalDetail;
+  canManage: boolean;
+  busy: boolean;
+  run: (fn: () => Promise<unknown>) => Promise<boolean>;
+}) {
+  const { t } = useTranslation('teamGoals');
+  const [open, setOpen] = useState({ props: true, progress: true, usage: true });
+  const toggle = (k: keyof typeof open) => setOpen((o) => ({ ...o, [k]: !o[k] }));
+  const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  const dim = (text: ReactNode) => <span className="text-[var(--text-secondary)]">{text}</span>;
+
+  const days = goal.due_date && goal.status === 'running' ? daysUntil(goal.due_date) : null;
+  const items = goal.evaluation?.items ?? [];
+  const lines = goal.done_when.split('\n').filter((l) => l.trim()).length;
+  const issues = issueProgress(goal.issues);
+  const usage = goal.usage;
+  const tokens = usageTokens(usage);
+  const ran = (usage?.run_count ?? 0) > 0;
+
   return (
-    <section aria-label={title} className="mt-6">
+    <div className="flex flex-col gap-3 py-3 pl-3">
+      <section aria-label={t('detail.properties')}>
+        <SidebarSectionHeader title={t('detail.properties')} open={open.props} onToggle={() => toggle('props')} />
+        {open.props && (
+          <PropertyGrid aligned>
+            <PropertyRow label={t('field.owner')}>
+              <span className="flex min-w-0 items-center gap-1.5">
+                <ActorAvatar name={goal.owner_name} type={goal.owner_type} id={goal.owner_id} hoverCard />
+                <span className="truncate">{goal.owner_name}</span>
+              </span>
+            </PropertyRow>
+            <PropertyRow label={t('field.proposer')}>
+              <span className="flex min-w-0 items-center gap-1.5">
+                <ActorAvatar name={goal.proposer_name} type="member" id={goal.proposer_id} />
+                <span className="truncate">{goal.proposer_name}</span>
+              </span>
+            </PropertyRow>
+            <PropertyRow label={t('field.dueDate')}>
+              <span className="flex min-w-0 items-center gap-1.5">
+                {canManage ? (
+                  <DateChip label={t('field.dueDate')} value={goal.due_date} onChange={(due_date) => void run(() => goalApi.patch(goal.id, { due_date }))} />
+                ) : (
+                  goal.due_date ?? dim('—')
+                )}
+                {days !== null &&
+                  (days < 0 ? (
+                    <span className="whitespace-nowrap text-[var(--error-fg)]">{t('detail.overdue', { count: -days })}</span>
+                  ) : (
+                    dim(<span className="whitespace-nowrap">{days === 0 ? t('detail.dueToday') : t('detail.dueIn', { count: days })}</span>)
+                  ))}
+              </span>
+            </PropertyRow>
+          </PropertyGrid>
+        )}
+      </section>
+
+      <section aria-label={t('detail.progress')}>
+        <SidebarSectionHeader title={t('detail.progress')} open={open.progress} onToggle={() => toggle('progress')} />
+        {open.progress && (
+          <PropertyGrid aligned>
+            <PropertyLinkRow label={t('section.done_when')} onClick={() => scrollTo(GOAL_DONE_WHEN_ID)}>
+              {items.length
+                ? t('evaluation.progress', { met: items.filter((i) => i.met).length, total: items.length })
+                : (
+                    <>
+                      {t('detail.conditionCount', { count: lines })}
+                      {dim(`· ${t('evaluation.notEvaluated')}`)}
+                    </>
+                  )}
+            </PropertyLinkRow>
+            <PropertyLinkRow label={t('detail.issues')} onClick={() => scrollTo(GOAL_ISSUES_ID)}>
+              {issues.total ? <span className="tabular-nums">{t('detail.issueProgress', issues)}</span> : dim(t('detail.none'))}
+            </PropertyLinkRow>
+          </PropertyGrid>
+        )}
+      </section>
+
+      <section aria-label={t('detail.budgetUsage')}>
+        <SidebarSectionHeader title={t('detail.budgetUsage')} open={open.usage} onToggle={() => toggle('usage')} />
+        {open.usage && (
+          <PropertyGrid aligned>
+            <PropertyRow label={t('detail.budget')}>
+              <BudgetProp goal={goal} used={usage?.budget?.used ?? tokens} canManage={canManage} busy={busy} run={run} />
+            </PropertyRow>
+            {!ran ? (
+              <PropertyRow label={t('detail.usage')}>{dim(t('detail.noUsage'))}</PropertyRow>
+            ) : (
+              <>
+                {/* 设了上限时上一行已经写了已用多少 */}
+                {goal.token_budget == null && (
+                  <PropertyRow label={t('detail.used')}>
+                    <span className="tabular-nums">{t('detail.usageTokens', { tokens: fmtTokens(tokens) })}</span>
+                  </PropertyRow>
+                )}
+                <PropertyRow label={t('detail.runs')}>
+                  <span className="tabular-nums">{t('detail.usageSummary', { runs: usage?.run_count ?? 0, cost: fmtCost(usage?.cost_usd ?? 0) })}</span>
+                </PropertyRow>
+                {(usage?.burn_per_day ?? 0) > 0 && (
+                  <PropertyRow label={t('detail.burn')}>
+                    <span className="tabular-nums">{t('detail.usageTokens', { tokens: fmtTokens(usage?.burn_per_day ?? 0) })}</span>
+                  </PropertyRow>
+                )}
+                {usage?.projected_exhaust_at && (
+                  <PropertyRow label={t('detail.exhaust')}>
+                    <span className="truncate">{fmtTime(usage.projected_exhaust_at)}</span>
+                  </PropertyRow>
+                )}
+              </>
+            )}
+          </PropertyGrid>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function Section({ id, title, extra, children }: { id?: string; title: string; extra?: ReactNode; children: ReactNode }) {
+  return (
+    <section id={id} aria-label={title} className="mt-6 scroll-mt-4">
       <header className="mb-2 flex items-center gap-2">
         <h2 className="text-sm font-medium">{title}</h2>
         {extra}
@@ -306,48 +421,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
     </>
   );
 
-  const usage = goal.usage;
-  const tokens = usageTokens(usage);
-  const aside = (
-    <div className="space-y-3 py-3 pl-3">
-      <Card title={t('detail.properties')}>
-        <PropRow label={t('field.owner')}>
-          <span className="flex min-w-0 items-center gap-1.5">
-            <ActorAvatar name={goal.owner_name} type={goal.owner_type} id={goal.owner_id} hoverCard />
-            <span className="truncate">{goal.owner_name}</span>
-          </span>
-        </PropRow>
-        <PropRow label={t('field.proposer')}>
-          <span className="flex min-w-0 items-center gap-1.5">
-            <ActorAvatar name={goal.proposer_name} type="member" id={goal.proposer_id} />
-            <span className="truncate">{goal.proposer_name}</span>
-          </span>
-        </PropRow>
-        <PropRow label={t('field.dueDate')}>
-          {can.manage ? (
-            <DateChip label={t('field.dueDate')} value={goal.due_date} onChange={(due_date) => void run(() => goalApi.patch(goal.id, { due_date }))} />
-          ) : (
-            goal.due_date ?? <span className="text-[var(--text-tertiary)]">—</span>
-          )}
-        </PropRow>
-        <PropRow label={t('field.tokenBudget')}>
-          <BudgetProp goal={goal} used={usage?.budget?.used ?? tokens} canManage={can.manage} busy={busy} run={run} />
-        </PropRow>
-        <PropRow label={t('detail.usage')}>
-          {usage && (usage.run_count ?? 0) > 0 ? (
-            <span className="min-w-0 py-1.5">
-              <span className="block tabular-nums">{t('detail.usageTokens', { tokens: fmtTokens(tokens) })}</span>
-              <span className="block text-xs text-[var(--text-tertiary)]">{t('detail.usageSummary', { runs: usage.run_count ?? 0, cost: fmtCost(usage.cost_usd ?? 0) })}</span>
-              {(usage.burn_per_day ?? 0) > 0 && <span className="block text-xs text-[var(--text-tertiary)]">{t('usage.burn', { tokens: fmtTokens(usage.burn_per_day ?? 0) })}</span>}
-              {usage.projected_exhaust_at && <span className="block text-xs text-[var(--text-tertiary)]">{t('usage.exhaust', { time: fmtTime(usage.projected_exhaust_at) })}</span>}
-            </span>
-          ) : (
-            <span className="text-[var(--text-secondary)]">{t('detail.noUsage')}</span>
-          )}
-        </PropRow>
-      </Card>
-    </div>
-  );
+  const aside = <GoalAside goal={goal} canManage={can.manage} busy={busy} run={run} />;
   // 交人拍板的那条决策就是暂停横幅里的决策包，不再列一遍
   const openDecisions = goal.ledger.decisions.filter((d) => d.status === 'open' && !d.answered_at && d.id !== goal.pause_detail?.decision_id);
 
@@ -372,7 +446,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
 
         <DoneConditions goal={goal} evaluation={goal.evaluation} />
 
-        <Section title={t('detail.issues')} extra={<span className="text-xs text-[var(--text-tertiary)]">{goal.issues.length}</span>}>
+        <Section id={GOAL_ISSUES_ID} title={t('detail.issues')} extra={<span className="text-xs text-[var(--text-tertiary)]">{goal.issues.length}</span>}>
           {goal.issues.length ? (
             <ul className="overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]" aria-label={t('detail.issues')}>
               {buildIssueTree(goal.issues).map((node) => (

@@ -563,7 +563,7 @@ describe('SkillDetailPage', () => {
     expect(api.put).toHaveBeenCalledTimes(2);
   });
 
-  it('attaches from the header, deletes with the icon button, and jumps to the employee list from the meta line', async () => {
+  it('properties panel: version opens history, files counted, attach from the employee list, detach hides until hover', async () => {
     api.get.mockImplementation(async (path: string) => {
       if (path === '/team/v1/skills/sk1') return DETAIL;
       if (path === '/team/v1/spaces/s1/employees?include_archived=true') return [
@@ -575,18 +575,23 @@ describe('SkillDetailPage', () => {
     api.post.mockResolvedValue({});
     api.del.mockResolvedValue({});
     renderDetail();
-    // 页头和属性栏两个入口，同一份可挂的员工（已挂的 Eve 不在里面）
-    fireEvent.click(await screen.findByRole('button', { name: 'detail.attachTo' }));
+    const props = await screen.findByRole('region', { name: 'detail.properties' });
+    // 标题区不再有元信息和「挂到数字员工」，挂载只在员工列表上
+    expect(screen.queryByRole('button', { name: 'detail.attachTo' })).toBeNull();
+    expect(within(props).getByText('detail.fileCount')).toBeTruthy();
+    fireEvent.click(within(props).getByRole('button', { name: /history\.version/ }));
+    expect(await screen.findByRole('list', { name: 'history.list' })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+
+    const list = screen.getByRole('region', { name: 'detail.employees' });
+    fireEvent.click(within(list).getByRole('button', { name: 'detail.attach' }));
     expect(screen.queryByRole('option', { name: 'Eve' })).toBeNull();
     fireEvent.click(screen.getByRole('option', { name: 'Max' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/employees/e2/skills/add', { skill_ids: ['sk1'] }));
-    expect(screen.getByRole('button', { name: 'detail.attach' })).toBeTruthy();
-
-    const list = screen.getByRole('region', { name: 'detail.employees' });
-    fireEvent.click(screen.getByRole('button', { name: 'detail.employeeCount' }));
-    await waitFor(() => expect(document.activeElement).toBe(list));
-
-    expect(screen.getByText('detail.enabled')).toBeTruthy();  // 开关旁有字
+    // 开关旁不再写「启用」；卸载按钮平时透明，悬停这一行才出现
+    expect(within(list).queryByText('detail.enabled')).toBeNull();
+    const detach = within(list).getByRole('button', { name: 'detail.detach' });
+    expect(detach.closest('span.opacity-0')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'detail.delete' }));
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/skills/sk1'));

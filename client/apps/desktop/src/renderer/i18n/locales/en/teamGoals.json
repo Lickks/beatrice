@@ -52,7 +52,23 @@
     "usageTokens": "{{tokens}} tokens",
     "noUsage": "Nothing spent yet",
     "issues": "Issues",
-    "noIssues": "No issues under this goal yet."
+    "noIssues": "No issues under this goal yet.",
+    "progress": "Progress",
+    "budgetUsage": "Budget & usage",
+    "budget": "Token budget",
+    "used": "Used",
+    "runs": "Runs",
+    "burn": "Last 24 hours",
+    "exhaust": "Runs out",
+    "conditionCount_one": "{{count}} condition",
+    "conditionCount_other": "{{count}} conditions",
+    "issueProgress": "{{done}} / {{total}} done",
+    "dueIn_one": "{{count}} day left",
+    "dueIn_other": "{{count}} days left",
+    "dueToday": "Due today",
+    "overdue_one": "{{count}} day overdue",
+    "overdue_other": "{{count}} days overdue",
+    "none": "None"
   },
   "tree": {
     "createdBy": "Created by {{name}}",
@@ -193,8 +209,6 @@
     "submitted": "Audit submitted"
   },
   "usage": {
-    "burn": "{{tokens}} tokens in the last 24 hours",
-    "exhaust": "At this rate, used up {{time}}",
     "budget": "Used {{used}} / limit {{limit}} · {{pct}}%"
   },
   "changedField": {

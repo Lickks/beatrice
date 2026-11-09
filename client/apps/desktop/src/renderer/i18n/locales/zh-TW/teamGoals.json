@@ -52,7 +52,20 @@
     "usageTokens": "{{tokens}} tokens",
     "noUsage": "還沒有花費",
     "issues": "任務",
-    "noIssues": "還沒有任務。"
+    "noIssues": "還沒有任務。",
+    "progress": "進度",
+    "budgetUsage": "額度與用量",
+    "budget": "額度上限",
+    "used": "已用",
+    "runs": "執行",
+    "burn": "近 24 小時",
+    "exhaust": "預計用完",
+    "conditionCount_other": "{{count}} 條",
+    "issueProgress": "{{done}} / {{total}} 完成",
+    "dueIn_other": "還剩 {{count}} 天",
+    "dueToday": "今天到期",
+    "overdue_other": "已逾期 {{count}} 天",
+    "none": "無"
   },
   "tree": {
     "createdBy": "{{name}} 建",
@@ -193,8 +206,6 @@
     "submitted": "已交審計"
   },
   "usage": {
-    "burn": "近 24 小時 {{tokens}} tokens",
-    "exhaust": "按這個速度 {{time}} 用完",
     "budget": "已用 {{used}} / 上限 {{limit}} · {{pct}}%"
   },
   "changedField": {

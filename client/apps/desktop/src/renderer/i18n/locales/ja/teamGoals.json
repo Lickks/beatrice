@@ -52,7 +52,20 @@
     "usageTokens": "{{tokens}} tokens",
     "noUsage": "まだ使用していません",
     "issues": "タスク",
-    "noIssues": "まだタスクはありません。"
+    "noIssues": "まだタスクはありません。",
+    "progress": "進捗",
+    "budgetUsage": "上限と使用量",
+    "budget": "トークン上限",
+    "used": "使用済み",
+    "runs": "実行",
+    "burn": "直近 24 時間",
+    "exhaust": "使い切る見込み",
+    "conditionCount_other": "{{count}} 件",
+    "issueProgress": "{{done}} / {{total}} 完了",
+    "dueIn_other": "残り {{count}} 日",
+    "dueToday": "今日が期限",
+    "overdue_other": "{{count}} 日超過",
+    "none": "なし"
   },
   "tree": {
     "createdBy": "{{name}} が作成",
@@ -193,8 +206,6 @@
     "submitted": "監査を提出済み"
   },
   "usage": {
-    "burn": "直近 24 時間 {{tokens}} tokens",
-    "exhaust": "このペースだと {{time}} に使い切ります",
     "budget": "使用済み {{used}} / 上限 {{limit}} · {{pct}}%"
   },
   "changedField": {

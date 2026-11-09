@@ -52,7 +52,20 @@
     "usageTokens": "{{tokens}} tokens",
     "noUsage": "아직 사용량이 없습니다",
     "issues": "작업",
-    "noIssues": "아직 작업이 없습니다."
+    "noIssues": "아직 작업이 없습니다.",
+    "progress": "진행",
+    "budgetUsage": "한도와 사용량",
+    "budget": "토큰 한도",
+    "used": "사용",
+    "runs": "실행",
+    "burn": "최근 24시간",
+    "exhaust": "소진 예상",
+    "conditionCount_other": "{{count}}개",
+    "issueProgress": "{{done}} / {{total}} 완료",
+    "dueIn_other": "{{count}}일 남음",
+    "dueToday": "오늘 마감",
+    "overdue_other": "{{count}}일 지남",
+    "none": "없음"
   },
   "tree": {
     "createdBy": "{{name}} 생성",
@@ -193,8 +206,6 @@
     "submitted": "점검 제출함"
   },
   "usage": {
-    "burn": "최근 24시간 {{tokens}} tokens",
-    "exhaust": "이 속도면 {{time}}에 소진",
     "budget": "사용 {{used}} / 한도 {{limit}} · {{pct}}%"
   },
   "changedField": {

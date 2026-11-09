@@ -1,6 +1,6 @@
 // Team · Skills：D-222 手动新建 skill、加支持文件、回列表；D-223 在 skill 详情里挂载 / 停用 / 卸载数字员工、删除 skill；
 // D-348 详情默认预览、「原文」里改、未保存提示与 Ctrl+S；D-349 列表写挂载员工名字、新建弹窗预填模板；D-350 挂载弹层搜索、点员工名字进员工详情；
-// D-352 详情页头就地改名称 / 描述、「挂到数字员工」、元信息定位员工列表、删除图标；D-353「保存并离开」、保存只在原文有改动时出现、预览里相对链接打开支持文件；
+// D-352 详情页头就地改名称 / 描述、属性栏挂载 / 卸载 / 版本、删除图标；D-353「保存并离开」、保存只在原文有改动时出现、预览里相对链接打开支持文件；
 // D-354 新建弹窗撞名报在名称框下、SKILL.md 清空写明原因；D-460 从本机复制：全选、多选、同名全部覆盖。 D-2098 员工详情挂 Skill 弹窗就地新建。
 // 团队空间、数字员工、skill 经控制面对外接口准备，收尾经接口删团队空间（skill 随空间删）和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
@@ -236,7 +236,7 @@ test(acc.case('D-350', 'skill 详情「挂载」弹层能搜数字员工；挂�
   await until(async () => (await page.evaluate(() => location.hash)).endsWith(`/employees/${emp.id}`), '点员工名字没有进员工详情');
 });
 
-test(acc.case('D-352', 'skill 详情页头：点名称、描述就地改，「挂到数字员工」挂上，点「N 名数字员工」定位到员工列表，删除图标删掉'), async () => {
+test(acc.case('D-352', 'skill 详情：页头点名称、描述就地改；属性栏「挂载」挂上、开关旁不写字、卸载悬停才出现；「版本」打开历史；删除图标删掉'), async () => {
   const me = await login();
   const space = await createSpace(me.token);
   const emp = await createEmployee(me.token, space.id);
@@ -263,16 +263,27 @@ test(acc.case('D-352', 'skill 详情页头：点名称、描述就地改，「�
     '改的描述没存到服务端');
   await seen(page.getByRole('button', { name: 'acc 页头描述', exact: true }), '页头没显示新描述');
 
-  await press(page.getByRole('button', { name: '挂到数字员工', exact: true }));
+  assert.equal(await page.getByRole('button', { name: '挂到数字员工', exact: true }).count(), 0, '页头还有「挂到数字员工」');
+  assert.equal(await page.getByText(/^1 名数字员工$/).count(), 0, '页头还有「N 名数字员工」元信息');
+  const employees = page.getByRole('region', { name: '数字员工（0）', exact: true });
+  await press(employees.getByRole('button', { name: '挂载', exact: true }));
   await press(page.getByRole('option', { name: emp.name, exact: true }));
   const toggle = page.getByRole('switch', { name: `为 ${emp.name} 启用` });
   await toggle.waitFor();
-  assert.equal(await toggle.getAttribute('data-state'), 'checked', '从页头挂上的应是启用');
-  await seen(page.getByText('启用', { exact: true }), '开关旁没有「启用」');
+  assert.equal(await toggle.getAttribute('data-state'), 'checked', '从属性栏挂上的应是启用');
+  const list = page.getByRole('region', { name: '数字员工（1）', exact: true });
+  assert.equal(await list.getByText('启用', { exact: true }).count(), 0, '开关旁还写着「启用」');
+  const detach = list.getByRole('button', { name: `从 ${emp.name} 卸载`, exact: true });
+  assert.equal(await detach.evaluate((el) => getComputedStyle(el.parentElement.parentElement).opacity), '0', '卸载按钮没悬停就露出来了');
+  await list.getByText(emp.name, { exact: true }).hover();
+  await until(async () => (await detach.evaluate((el) => getComputedStyle(el.parentElement.parentElement).opacity)) === '1', '悬停这一行卸载按钮没出现');
 
-  await press(page.getByRole('button', { name: '1 名数字员工', exact: true }));
-  await until(async () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') === '数字员工（1）'),
-    '点「1 名数字员工」没有定位到属性栏的员工列表');
+  const props = page.getByRole('region', { name: '属性', exact: true });
+  await seen(props.getByText('1 个文件', { exact: true }), '属性栏「文件」不是「1 个文件」');
+  await press(props.getByRole('button', { name: /^第 \d+ 版/ }));
+  await seen(page.getByRole('dialog').getByText(`历史版本 · ${renamed}`, { exact: true }), '点属性栏「版本」没打开历史版本');
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
 
   await press(page.getByRole('button', { name: '删除', exact: true }));
   await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));

@@ -25,7 +25,7 @@ import { cn } from '@/lib/utils';
 import { decodeTeamError } from '../api';
 import { ActorField, actorOption } from '../components/ActorField';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
-import { PropertyGrid, PropertyRow } from '../components/PropertyRow';
+import { PropertyGrid, PropertyLinkRow, PropertyRow } from '../components/PropertyRow';
 import { TeamPage } from '../components/TeamPage';
 import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { ZoomableAvatar } from '@/components/avatar/ZoomableAvatar';
@@ -470,7 +470,7 @@ function Properties({
         <SidebarSectionHeader title={t('detail.properties')} open={propsOpen} onToggle={() => setPropsOpen((v) => !v)} />
         {propsOpen && (
           <>
-            <PropertyGrid className={ASIDE_GRID}>
+            <PropertyGrid aligned>
               <PropertyRow label={t('detail.status')}>
                 {employee.archived_at ? (
                   t('archived')
@@ -487,17 +487,17 @@ function Properties({
                   <span className="truncate">{employee.owner_name}</span>
                 </span>
               </PropertyRow>
-              <JumpRow label={t('form.model')} onClick={() => onOpen('general')}>
+              <PropertyLinkRow label={t('form.model')} onClick={() => onOpen('general')}>
                 <span className="truncate" title={employee.model}>
                   {ENGINE_LABEL[employee.engine]} · {employee.model}
                 </span>
-              </JumpRow>
-              <JumpRow label={t('form.effort')} onClick={() => onOpen('general')}>
+              </PropertyLinkRow>
+              <PropertyLinkRow label={t('form.effort')} onClick={() => onOpen('general')}>
                 {employee.effort ? tc(`effortLevels.${employee.effort}`, { defaultValue: employee.effort }) : '—'}
-              </JumpRow>
-              <JumpRow label={t('tabs.access')} onClick={() => onOpen('access')}>
+              </PropertyLinkRow>
+              <PropertyLinkRow label={t('tabs.access')} onClick={() => onOpen('access')}>
                 <AccessBadge access={employee.access} />
-              </JumpRow>
+              </PropertyLinkRow>
               <PropertyRow label={t('detail.week')}>
                 <span className="flex min-w-0 items-center gap-1.5 tabular-nums">
                   {t('detail.runCount', { count: week.runs })}
@@ -528,13 +528,13 @@ function Properties({
       <section aria-label={t('tabs.capabilities')}>
         <SidebarSectionHeader title={t('tabs.capabilities')} open={capsOpen} onToggle={() => setCapsOpen((v) => !v)} />
         {capsOpen && (
-          <PropertyGrid className={ASIDE_GRID}>
-            <JumpRow label={t('form.skills')} onClick={() => onOpen('skills')}>
+          <PropertyGrid aligned>
+            <PropertyLinkRow label={t('form.skills')} onClick={() => onOpen('skills')}>
               {skills ? t('detail.skillCount', { count: skills }) : dim(t('detail.noSkills'))}
-            </JumpRow>
-            <JumpRow label={t('tabs.tools')} onClick={() => onOpen('tools')}>
+            </PropertyLinkRow>
+            <PropertyLinkRow label={t('tabs.tools')} onClick={() => onOpen('tools')}>
               <span className="truncate">{tools.length ? tools.join(' · ') : dim(t('detail.noTools'))}</span>
-            </JumpRow>
+            </PropertyLinkRow>
           </PropertyGrid>
         )}
       </section>
@@ -542,20 +542,6 @@ function Properties({
   );
 }
 
-/** 两块的标签列同宽，值上下对齐 */
-const ASIDE_GRID = 'grid-cols-[5.5rem_1fr]';
-
-/** 点了去别的页签的一行：整格是按钮，行尾 › */
-function JumpRow({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
-  return (
-    <PropertyRow label={label}>
-      <button type="button" onClick={onClick} className="flex h-8 w-full min-w-0 items-center gap-1.5 text-left text-[var(--text-primary)]">
-        <span className="flex min-w-0 flex-1 items-center gap-1.5">{children}</span>
-        <ChevronRight size={12} className="shrink-0 text-[var(--text-tertiary)]" aria-hidden />
-      </button>
-    </PropertyRow>
-  );
-}
 
 /** 转交所有者（ADR-0006）：选团队空间里另一位真人成员；只改所有者，工位、记忆、额度、凭证都不动。 */
 export function TransferDialog({

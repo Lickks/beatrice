@@ -21,12 +21,15 @@ import { GoalsPage } from '../../pages/GoalsPage';
 import {
   buildIssueTree,
   changedFields,
+  daysUntil,
   goalActions,
   groupGoals,
+  issueProgress,
   milestoneTree,
   sectionsReady,
   validBudget,
   type GoalDetail,
+  type GoalIssue,
   type GoalIteration,
   type LedgerEntry,
   type TeamGoal,
@@ -62,6 +65,20 @@ const milestone = (id: string, parent_id: string | null): LedgerEntry =>
   ledgerEntry({ id, kind: 'milestone', title: id, status: 'todo', parent_id });
 
 describe('goal model', () => {
+  it('counts days to the due date by calendar day, negative once overdue', () => {
+    const now = new Date(2026, 10, 9, 23, 30);
+    expect(daysUntil('2026-11-09', now)).toBe(0);
+    expect(daysUntil('2026-12-31', now)).toBe(52);
+    expect(daysUntil('2026-11-07', now)).toBe(-2);
+  });
+
+  it('issue progress leaves cancelled issues out', () => {
+    const issue = (status_category: 'unstarted' | 'started' | 'done' | 'closed') =>
+      ({ id: status_category, identifier: '', title: '', status: '', status_category, parent_id: null, creator_type: 'member', creator_id: '', assignee_type: null, assignee_id: null }) as GoalIssue;
+    expect(issueProgress([issue('done'), issue('started'), issue('closed'), issue('unstarted')])).toEqual({ done: 1, total: 3 });
+    expect(issueProgress([])).toEqual({ done: 0, total: 0 });
+  });
+
   it('reads which fields a goal-changed timeline entry is about', () => {
     expect(changedFields('checks, token_budget')).toEqual(['checks', 'token_budget']);
     expect(changedFields('')).toEqual([]);
@@ -279,6 +296,33 @@ describe('GoalDetailPage', () => {
     ...over,
   });
 
+  it('aside: properties, progress jumping to its section, budget & usage one item per row', async () => {
+    const scrolled: string[] = [];
+    const spy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) { scrolled.push(this.id); });
+    respond({ '/team/v1/goals/g1': detail({
+      due_date: '2099-01-01',
+      issues: [
+        { id: 'i1', identifier: 'S-1', title: 'A', status: 'done', status_category: 'done', parent_id: null, creator_type: 'member', creator_id: 'u1', assignee_type: null, assignee_id: null },
+        { id: 'i2', identifier: 'S-2', title: 'B', status: 'todo', status_category: 'unstarted', parent_id: null, creator_type: 'member', creator_id: 'u1', assignee_type: null, assignee_id: null },
+        { id: 'i3', identifier: 'S-3', title: 'C', status: 'cancelled', status_category: 'closed', parent_id: null, creator_type: 'member', creator_id: 'u1', assignee_type: null, assignee_id: null },
+      ],
+    }) });
+    renderAt('/team/s1/goals/g1');
+    const props = await screen.findByRole('region', { name: 'detail.properties' });
+    expect(within(props).getByText('detail.dueIn')).toBeTruthy();
+    const progress = screen.getByRole('region', { name: 'detail.progress' });
+    fireEvent.click(within(progress).getByRole('button', { name: 'evaluation.progress' }));
+    fireEvent.click(within(progress).getByRole('button', { name: 'detail.issueProgress' }));
+    expect(scrolled).toEqual(['goal-done-when', 'goal-issues']);
+    const usage = screen.getByRole('region', { name: 'detail.budgetUsage' });
+    for (const label of ['detail.budget', 'detail.used', 'detail.runs', 'detail.burn', 'detail.exhaust']) {
+      expect(within(usage).getByText(label)).toBeTruthy();
+    }
+    // 标签不再带「（tokens）」折成两行
+    expect(within(usage).queryByText('field.tokenBudget')).toBeNull();
+    spy.mockRestore();
+  });
+
   it('orders the page by what a person needs: status line, open decisions, done conditions, issues, timeline, then folds', async () => {
     respond({ '/team/v1/goals/g1': detail() });
     renderAt('/team/s1/goals/g1');
@@ -300,7 +344,7 @@ describe('GoalDetailPage', () => {
     expect(status.textContent).toContain('wait.work:2');
     expect(screen.queryByText('field.status')).toBeNull();
     expect(screen.queryByText('field.ladder')).toBeNull();
-    expect(screen.getByText('detail.usageTokens')).toBeTruthy();
+    expect(screen.getAllByText('detail.usageTokens').length).toBeGreaterThan(0);
 
     // 没回答的决策在上面，详情和选项点开看
     expect(within(decisions).getByText('need.decisions:1')).toBeTruthy();

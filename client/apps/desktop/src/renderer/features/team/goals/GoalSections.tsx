@@ -235,12 +235,15 @@ function EvaluationItemRow({ item }: { item: GoalEvaluation['items'][number] }) 
  * 达成条件：最近一次评估逐条的结论（证据点开看）；还没评估过就按达成条件一行一条列出，都写「未评估」。
  * 标题旁写满足几条和评估是哪一轮。
  */
+/** 正文「达成条件」一节的锚点，目标右栏「进度」点了滚过来 */
+export const GOAL_DONE_WHEN_ID = 'goal-done-when';
+
 export function DoneConditions({ goal, evaluation }: { goal: TeamGoal; evaluation: GoalEvaluation | null }) {
   const { t } = useTranslation('teamGoals');
   const items = evaluation?.items ?? [];
   const lines = goal.done_when.split('\n').map((l) => l.trim()).filter(Boolean);
   return (
-    <section aria-label={t('section.done_when')} className="mt-6" data-testid="goal-evaluation">
+    <section id={GOAL_DONE_WHEN_ID} aria-label={t('section.done_when')} className="mt-6 scroll-mt-4" data-testid="goal-evaluation">
       <header className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-0.5">
         <h2 className="text-sm font-medium">{t('section.done_when')}</h2>
         {items.length > 0 && <span className="text-xs tabular-nums text-[var(--text-secondary)]">{t('evaluation.progress', { met: items.filter((i) => i.met).length, total: items.length })}</span>}

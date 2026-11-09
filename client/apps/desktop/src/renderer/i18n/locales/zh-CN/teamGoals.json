@@ -52,7 +52,20 @@
     "usageTokens": "{{tokens}} tokens",
     "noUsage": "还没有花费",
     "issues": "任务",
-    "noIssues": "还没有任务。"
+    "noIssues": "还没有任务。",
+    "progress": "进度",
+    "budgetUsage": "额度与用量",
+    "budget": "额度上限",
+    "used": "已用",
+    "runs": "运行",
+    "burn": "近 24 小时",
+    "exhaust": "预计用完",
+    "conditionCount_other": "{{count}} 条",
+    "issueProgress": "{{done}} / {{total}} 完成",
+    "dueIn_other": "还剩 {{count}} 天",
+    "dueToday": "今天到期",
+    "overdue_other": "已过期 {{count}} 天",
+    "none": "无"
   },
   "tree": {
     "createdBy": "{{name}} 建",
@@ -193,8 +206,6 @@
     "submitted": "已交审计"
   },
   "usage": {
-    "burn": "近 24 小时 {{tokens}} tokens",
-    "exhaust": "按这个速度 {{time}} 用完",
     "budget": "已用 {{used}} / 上限 {{limit}} · {{pct}}%"
   },
   "changedField": {

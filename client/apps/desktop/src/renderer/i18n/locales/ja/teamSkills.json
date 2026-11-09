@@ -133,14 +133,10 @@
     "supportFiles_other": "サポートファイル {{count}}",
     "fileCount_one": "{{count}} ファイル",
     "fileCount_other": "{{count}} ファイル",
-    "employeeCount_one": "{{count}} 名のデジタル社員",
-    "employeeCount_other": "{{count}} 名のデジタル社員",
-    "updatedAt": "{{when}} に更新",
     "unsaved": "未保存の変更があります",
     "emptyPreview": "まだ内容がありません。「プレーンテキスト」に切り替えて書き始めてください。",
     "attachTo": "デジタル社員に割り当て",
     "addDescription": "説明を追加",
-    "enabled": "オン",
     "placeholder": {
       "skill": "この Skill を使う場面、開始前の確認、手順、成果物、停止して確認する場面…",
       "doc": "この参考資料の内容…",
@@ -149,7 +145,9 @@
     },
     "properties": "プロパティ",
     "creator": "作成者",
-    "createdOn": "作成日"
+    "createdOn": "作成日",
+    "version": "バージョン",
+    "updatedShort": "{{when}} 更新"
   },
   "employeeTab": {
     "add": "Skill を追加",

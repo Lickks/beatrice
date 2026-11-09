@@ -1,17 +1,18 @@
 /**
- * Skill 详情（照 Multica skill-detail-page）：标题行「Skills › 名称」；正文页头是名称（点一下就地改）、描述（点一下改，空着写「添加描述」）
- * 和元信息（N 个文件 · N 名数字员工 · 更新于…，点「N 名数字员工」定位到属性栏的员工列表），右边「从来源更新」「挂到数字员工」和删除图标。
+ * Skill 详情（照 Multica skill-detail-page）：标题行「Skills › 名称」；正文页头是名称（点一下就地改）、描述（点一下改，空着写「添加描述」），
+ * 右边「历史版本」「从来源更新」和删除图标。
  * 左边文件分「主文件 / 支持文件」，支持文件按目录折叠；每个文件悬停出「⋯」（右键同一份菜单）：编辑 / 重命名 / 删除，SKILL.md 只有编辑；中间默认看渲染好的 Markdown，右上「预览 / 原文」切到原文才能改
  * （非 .md 文件、空文件直接是原文），预览里指向本 Skill 文件的相对链接点了就打开那个文件。有没保存的修改时文件名后标「●」，
  * 原文里出现「保存」，Ctrl+S 也能存；切文件或离开页面先问「保存并离开 / 放弃修改 / 继续编辑」；存好后亮一下「✓ 已保存」。
- * 右侧栏是来源、标签、挂载它的数字员工（挂载 / 卸载 / 启用开关）。
+ * 右侧栏（照 Multica skill-properties-panel）：属性（来源、创建者、版本（点了看历史）、文件数、创建于、标签），
+ * 下面是挂载它的数字员工（挂载、启用开关，卸载的 × 悬停才出现）。
  * 只有创建者和团队空间 owner/admin 能改内容；挂载看的是能不能管那个数字员工。
- * 每次保存是一个新版本（元信息里「第 N 版」、页头「历史版本」看历史和恢复）。保存带开始编辑时的版本号，别人在这之间存过就不覆盖，
+ * 每次保存是一个新版本（属性栏「版本」、页头「历史版本」看历史和恢复）。保存带开始编辑时的版本号，别人在这之间存过就不覆盖，
  * 编辑区上方提示「别人刚改过，已是第 N 版」，可以重新载入。
  */
-import { BookOpenText, Check, ChevronDown, ChevronRight, FilePlus, FileText, Folder, FolderOpen, History, MoreHorizontal, Pencil, RefreshCw, TextCursorInput, Trash2, UserPlus, X } from 'lucide-react';
+import { BookOpenText, Check, ChevronDown, ChevronRight, FilePlus, FileText, Folder, FolderOpen, History, MoreHorizontal, Pencil, RefreshCw, TextCursorInput, Trash2, X } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
+import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useBlocker, useNavigate, useParams } from 'react-router-dom';
 
@@ -29,7 +30,7 @@ import { cn } from '@/lib/utils';
 import { TeamTip } from '../components/TeamTip';
 import { teamApi } from '../api';
 import { useContextMenu } from '../components/contextMenu';
-import { DashedEmpty, PropertyGrid, PropertyRow } from '../components/PropertyRow';
+import { DashedEmpty, PropertyGrid, PropertyLinkRow, PropertyRow } from '../components/PropertyRow';
 import { TeamPage } from '../components/TeamPage';
 import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import type { Engine } from '../employees/types';
@@ -42,7 +43,7 @@ import { teamQueryClient } from '../query/client';
 import { skillDetailOptions } from '../query/pageQueries';
 import { employeeListOptions } from '../query/queries';
 import { useTeamQuery } from '../query/useTeamQuery';
-import { ExternalLink, OriginLabel } from '../skills/OriginLabel';
+import { OriginLabel } from '../skills/OriginLabel';
 import {
   REFRESHABLE,
   SKILL_MD,
@@ -373,22 +374,11 @@ function SkillDetail({ skill, path, refresh, setData }: {
     }
   };
 
-  // 点元信息里的「N 名数字员工」：属性栏收起时先打开，再滚到员工列表
-  const [asideRequest, setAsideRequest] = useState(0);
-  const employeesRef = useRef<HTMLElement>(null);
-  const showEmployees = () => {
-    setAsideRequest((n) => n + 1);
-    requestAnimationFrame(() => {
-      employeesRef.current?.scrollIntoView?.({ block: 'nearest' });
-      employeesRef.current?.focus({ preventScroll: true });
-    });
-  };
-
   const canRefresh = skill.can_manage && !!skill.origin && REFRESHABLE.includes(skill.origin.type);
   const updated = new Date(skill.updated_at);
-  const updatedText = !Number.isNaN(updated.getTime()) && t('detail.updatedAt', {
-    when: updated.toLocaleString(i18n.language, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
-  });
+  const updatedText = Number.isNaN(updated.getTime())
+    ? ''
+    : updated.toLocaleString(i18n.language, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const md = isMarkdown(current.path);
   const showPreview = md && mode === 'preview';
   const paths = files.map((f) => f.path);
@@ -405,10 +395,9 @@ function SkillDetail({ skill, path, refresh, setData }: {
   return (
     <TeamPage
       title={<TeamBreadcrumb segments={[{ label: t('title'), to: teamPath(spaceId, 'skills') }]} leaf={<span className="truncate">{skill.name}</span>} />}
-      asideOpenRequest={asideRequest}
       aside={(
         <SkillAside skill={skill} spaceId={spaceId} attachable={attachable} onAttach={(id) => void attach(id)}
-          onChanged={refresh} employeesRef={employeesRef} openRequest={asideRequest} />
+          onChanged={refresh} fileCount={files.length} updated={updatedText} onOpenHistory={() => setHistoryOpen(true)} />
       )}
     >
       <div className="flex h-full min-h-0 flex-col">
@@ -420,25 +409,6 @@ function SkillDetail({ skill, path, refresh, setData }: {
             <SkillName name={skill.name} canEdit={skill.can_manage} onSave={(name) => void saveMeta({ name })} />
             <SkillDescription description={skill.description} canEdit={skill.can_manage}
               onSave={(description) => void saveMeta({ description })} />
-            <p className="flex min-w-0 flex-wrap items-center gap-x-1 text-12 text-[var(--text-secondary)]">
-              <button type="button" onClick={() => setHistoryOpen(true)}
-                className="rounded hover:text-[var(--text-primary)] hover:underline">
-                {t('history.version', { version: skill.version })}
-              </button>
-              <span aria-hidden>·</span>
-              <span>{t('detail.fileCount', { count: files.length })}</span>
-              <span aria-hidden>·</span>
-              <button type="button" onClick={showEmployees}
-                className="rounded hover:text-[var(--text-primary)] hover:underline">
-                {t('detail.employeeCount', { count: skill.employees.length })}
-              </button>
-              {updatedText && (
-                <>
-                  <span aria-hidden>·</span>
-                  <span>{updatedText}</span>
-                </>
-              )}
-            </p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             <Button size="sm" variant="secondary" onClick={() => setHistoryOpen(true)}>
@@ -450,15 +420,6 @@ function SkillDetail({ skill, path, refresh, setData }: {
                 <RefreshCw size={14} />
                 {t('detail.refresh')}
               </Button>
-            )}
-            {attachable.length > 0 && (
-              <AttachPicker employees={attachable} label={t('detail.attachTo')} onAttach={(id) => void attach(id)}
-                trigger={(
-                  <Button size="sm" variant="secondary">
-                    <UserPlus size={14} />
-                    {t('detail.attachTo')}
-                  </Button>
-                )} />
             )}
             {skill.can_manage && (
               <TeamTip text={t('detail.delete')}>
@@ -852,24 +813,22 @@ function AttachPicker({ employees, label, trigger, onAttach }: {
   );
 }
 
-function SkillAside({ skill, spaceId, attachable, onAttach, onChanged, employeesRef, openRequest }: {
+function SkillAside({ skill, spaceId, attachable, onAttach, onChanged, fileCount, updated, onOpenHistory }: {
   skill: TeamSkillDetail;
   spaceId: string;
   attachable: EmployeeLite[];
   onAttach: (id: string) => void;
   onChanged: () => void;
-  employeesRef: RefObject<HTMLElement | null>;
-  /** 每变一次就把「数字员工」分区展开（元信息里点「N 名数字员工」） */
-  openRequest: number;
+  fileCount: number;
+  /** 更新时间，已按界面语言排好；取不到是空串 */
+  updated: string;
+  onOpenHistory: () => void;
 }) {
   const { t, i18n } = useTranslation('teamSkills');
   const navigate = useNavigate();
   const catalog = useIssueCatalog();
   const [propsOpen, setPropsOpen] = useState(true);
   const [employeesOpen, setEmployeesOpen] = useState(true);
-  useEffect(() => {
-    if (openRequest) setEmployeesOpen(true);
-  }, [openRequest]);
   const call = async (fn: () => Promise<unknown>) => {
     try {
       await fn();
@@ -880,6 +839,8 @@ function SkillAside({ skill, spaceId, attachable, onAttach, onChanged, employees
   };
   const emp = (id: string) => `/team/v1/employees/${encodeURIComponent(id)}/skills`;
   const origin = skill.origin;
+  // 链接不合格（不是 http(s)）或带仓库内路径时，跟在来源名后面，悬停看全
+  const sourceNote = [originSourceUrl(origin) ? '' : origin?.source_url, origin?.source_path].filter(Boolean).join(' · ');
   // 创建者可能是数字员工（它自己建的 Skill），按字典认出来才能给对的头像
   const creatorType = catalog.employees.some((e) => e.id === skill.created_by) ? 'employee' : 'member';
 
@@ -888,20 +849,14 @@ function SkillAside({ skill, spaceId, attachable, onAttach, onChanged, employees
       <section aria-label={t('detail.properties')}>
         <SidebarSectionHeader title={t('detail.properties')} open={propsOpen} onToggle={() => setPropsOpen((v) => !v)} />
         {propsOpen && (
-          <PropertyGrid>
-            <PropertyRow label={t('detail.source')} top>
-              <div className="flex min-w-0 flex-1 flex-col gap-0.5 py-2">
+          <PropertyGrid aligned>
+            <PropertyRow label={t('detail.source')}>
+              <span className="flex min-w-0 items-center gap-1.5">
                 <OriginLabel origin={origin} />
-                {origin?.source_url &&
-                  (originSourceUrl(origin) ? (
-                    <ExternalLink url={origin.source_url} className="break-all font-mono text-[var(--text-secondary)] hover:underline">
-                      {origin.source_url}
-                    </ExternalLink>
-                  ) : (
-                    <div className="break-all font-mono text-[var(--text-secondary)]">{origin.source_url}</div>
-                  ))}
-                {origin?.source_path && <div className="break-all font-mono text-[var(--text-secondary)]">{origin.source_path}</div>}
-              </div>
+                {sourceNote && (
+                  <span className="min-w-0 truncate font-mono text-[var(--text-secondary)]" title={sourceNote}>{sourceNote}</span>
+                )}
+              </span>
             </PropertyRow>
             <PropertyRow label={t('detail.creator')}>
               <span className="flex min-w-0 items-center gap-1.5">
@@ -909,6 +864,13 @@ function SkillAside({ skill, spaceId, attachable, onAttach, onChanged, employees
                 <span className="truncate">{skill.created_by_name}</span>
               </span>
             </PropertyRow>
+            <PropertyLinkRow label={t('detail.version')} onClick={onOpenHistory}>
+              <span className="truncate">
+                {t('history.version', { version: skill.version })}
+                {updated && <span className="text-[var(--text-secondary)]"> · {t('detail.updatedShort', { when: updated })}</span>}
+              </span>
+            </PropertyLinkRow>
+            <PropertyRow label={t('detail.files')}>{t('detail.fileCount', { count: fileCount })}</PropertyRow>
             <PropertyRow label={t('detail.createdOn')}>
               <span className="text-[var(--text-primary)]">{new Date(skill.created_at).toLocaleDateString(i18n.language)}</span>
             </PropertyRow>
@@ -918,8 +880,7 @@ function SkillAside({ skill, spaceId, attachable, onAttach, onChanged, employees
         )}
       </section>
 
-      <section ref={employeesRef} tabIndex={-1} aria-label={t('detail.employees', { count: skill.employees.length })}
-        className="flex flex-col rounded-md outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
+      <section aria-label={t('detail.employees', { count: skill.employees.length })} className="flex flex-col">
         <SidebarSectionHeader
           title={t('detail.employees', { count: skill.employees.length })}
           open={employeesOpen}
@@ -936,7 +897,7 @@ function SkillAside({ skill, spaceId, attachable, onAttach, onChanged, employees
               {skill.employees.map((e) => {
                 const description = catalog.employees.find((x) => x.id === e.id)?.description;
                 return (
-                  <li key={e.id} className="-mx-2 flex items-center gap-2 rounded-md px-2 py-1 text-xs transition-colors hover:bg-[var(--surface-hover)]">
+                  <li key={e.id} className="group -mx-2 flex items-center gap-2 rounded-md px-2 py-1 text-xs transition-colors hover:bg-[var(--surface-hover)]">
                     <button type="button" title={e.name}
                       className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left"
                       onClick={() => navigate(teamPath(spaceId, `employees/${encodeURIComponent(e.id)}`))}>
@@ -946,20 +907,19 @@ function SkillAside({ skill, spaceId, attachable, onAttach, onChanged, employees
                         {description && <span className="block truncate text-[var(--text-secondary)]">{description}</span>}
                       </span>
                     </button>
-                    {/* 开关带字，和右边的「×」（卸载）拉开，免得当成同一个东西 */}
-                    <span className="flex shrink-0 items-center gap-1.5">
-                      <span aria-hidden className="text-[var(--text-secondary)]">{t('detail.enabled')}</span>
-                      <Switch checked={e.enabled} disabled={!e.can_manage} aria-label={t('detail.enabledFor', { name: e.name })}
-                        onCheckedChange={(enabled) => void call(() =>
-                          teamApi.put(`${emp(e.id)}/${encodeURIComponent(skill.id)}/enabled`, { enabled }))} />
-                    </span>
+                    <Switch checked={e.enabled} disabled={!e.can_manage} aria-label={t('detail.enabledFor', { name: e.name })}
+                      onCheckedChange={(enabled) => void call(() =>
+                        teamApi.put(`${emp(e.id)}/${encodeURIComponent(skill.id)}/enabled`, { enabled }))} />
+                    {/* 卸载平时藏着，悬停或键盘移到这一行才出现，免得和开关挤在一起 */}
                     {e.can_manage && (
-                      <TeamTip text={t('detail.detach', { name: e.name })}>
-                        <Button size="xxs" variant="secondary" tone="quiet" compact aria-label={t('detail.detach', { name: e.name })}
-                          onClick={() => void call(() => teamApi.del(`${emp(e.id)}/${encodeURIComponent(skill.id)}`))}>
-                          <X size={13} />
-                        </Button>
-                      </TeamTip>
+                      <span className="opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                        <TeamTip text={t('detail.detach', { name: e.name })}>
+                          <Button size="xxs" variant="secondary" tone="quiet" compact aria-label={t('detail.detach', { name: e.name })}
+                            onClick={() => void call(() => teamApi.del(`${emp(e.id)}/${encodeURIComponent(skill.id)}`))}>
+                            <X size={13} />
+                          </Button>
+                        </TeamTip>
+                      </span>
                     )}
                   </li>
                 );

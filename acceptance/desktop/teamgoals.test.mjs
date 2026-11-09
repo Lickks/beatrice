@@ -363,7 +363,7 @@ test(acc.case('D-2250', '评论里的目标链接显示成目标卡片（状态�
   await until(async () => (await hash()).includes(`/team/${space.id}/goals/${goal.id}`), '点目标卡片没进目标详情');
 });
 
-test(acc.case('D-2266', '目标详情按人要看的排：标题下一行写状态和已暂停，暂停横幅在下面，再是达成条件、任务、动态，目标约定折叠在最后；右栏不重复状态和换路阶梯'), { timeout: 300_000 }, async () => {
+test(acc.case('D-2266', '目标详情按人要看的排：标题下一行写状态和已暂停，暂停横幅在下面，再是达成条件、任务、动态，目标约定折叠在最后；右栏分属性 / 进度 / 额度与用量、不重复状态和换路阶梯'), { timeout: 300_000 }, async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const scope = 'acc 只改 web/**';
@@ -405,11 +405,22 @@ test(acc.case('D-2266', '目标详情按人要看的排：标题下一行写状�
   // 没有账本、没有迭代：不出「工作记录」
   assert.equal(await page.getByRole('region', { name: '工作记录', exact: true }).count(), 0, '空的「工作记录」也出来了');
 
-  // 右栏：属性里有负责人、额度、用量，没有和页头重复的状态、换路阶梯
+  // 右栏：属性 / 进度 / 额度与用量三块，没有和页头重复的状态、换路阶梯
   const props = page.getByRole('region', { name: '属性', exact: true });
   await seen(props.getByText('负责人', { exact: true }), '右栏属性没有负责人');
-  await seen(props.getByText('用量', { exact: true }), '右栏属性没有用量');
+  // 截止日期按 UTC 往前推两天，换成本地日历日可能是 2 或 3 天
+  await seen(props.getByText(/^已过期 [23] 天$/), '截止日期后面没写「已过期 N 天」');
   for (const label of ['状态', '换路阶梯']) {
     assert.equal(await props.getByText(label, { exact: true }).count(), 0, `右栏属性还有「${label}」`);
   }
+  const usage = page.getByRole('region', { name: '额度与用量', exact: true });
+  await seen(usage.getByText('额度上限', { exact: true }), '「额度与用量」没有额度上限');
+  await seen(usage.getByText('还没有花费', { exact: true }), '「额度与用量」没写「还没有花费」');
+  const progress = page.getByRole('region', { name: '进度', exact: true });
+  await seen(progress.getByRole('button', { name: /^1 条 · 未评估/ }), '「进度」里达成条件不是「1 条 · 未评估」');
+  await press(progress.getByRole('button', { name: /^0 \/ 1 完成/ }));
+  await until(async () => {
+    const box = await page.getByRole('region', { name: '任务', exact: true }).boundingBox();
+    return box && box.y >= 0 && box.y < (await page.evaluate(() => innerHeight));
+  }, '点「进度」里的任务没滚到正文的任务');
 });

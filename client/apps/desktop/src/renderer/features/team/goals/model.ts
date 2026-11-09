@@ -275,6 +275,18 @@ export interface GoalDetail extends TeamGoal {
 export const usageTokens = (usage: GoalUsage | null | undefined): number =>
   usage ? (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0) + (usage.cache_read_tokens ?? 0) + (usage.cache_creation_tokens ?? 0) : 0;
 
+/** 截止日期（YYYY-MM-DD）离今天还有几个自然日：0 = 今天到期，负数 = 已过期几天 */
+export function daysUntil(due: string, now = new Date()): number {
+  const [y, m, d] = due.split('-').map(Number);
+  return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 86_400_000);
+}
+
+/** 目标下的任务完成了几个：已关闭（取消）的不算在内 */
+export function issueProgress(issues: GoalIssue[]): { done: number; total: number } {
+  const open = issues.filter((i) => i.status_category !== 'closed');
+  return { done: open.filter((i) => i.status_category === 'done').length, total: open.length };
+}
+
 /** 按状态分组（推进中 → 已达成 → 已取消），空组不出；组内暂停的排前面，其余按更新时间倒序。 */
 export function groupGoals(goals: TeamGoal[]): { status: GoalStatus; goals: TeamGoal[] }[] {
   return GOAL_STATUSES.map((status) => ({
