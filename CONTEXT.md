@@ -185,7 +185,7 @@ Multica 没有，这里的形态是 Beatrice 自己定的（ADR-0032、ADR-0036�
 照 Multica：项目把相关任务和它们共用的仓库、工作流组织在一起，描述会进入执行上下文。
 一个目标可以跨多个项目。
 
-项目资源和 Beatrice 的两种项目一致，替代 Multica 的「GitHub 仓库 / 本地目录」（ADR-0037）：
+项目资源和 Beatrice 的两种项目一致，替代 Multica 的「GitHub 仓库 / 本地目录」（ADR-0038）：
 
 - **AWB 项目**（`awb://`）—— 一个 Git 仓库：填已有仓库地址，或让平台在团队空间连的 GitLab 上新建
   （可选本机文件夹作第一次提交）。照 Multica 的 worktree 模式：每个任务一条

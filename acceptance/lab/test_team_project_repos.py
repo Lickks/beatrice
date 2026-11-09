@@ -1,10 +1,10 @@
-"""Team · 项目统一走 Git 仓库（ADR-0037）：
-快档 W-1139（在 GitLab 上新建仓库，带上传的文件夹作第一次提交，main 受保护）；
+"""Team · 项目统一走 Git 仓库（ADR-0038）：
+快档 W-1142（在 GitLab 上新建仓库，带上传的文件夹作第一次提交，main 受保护）；
 周档 [双]（Claude、Codex 各跑）W-1131（运行结束平台把任务分支推到远端，含员工没提交的改动）、
 W-1140（同一任务换人接手，新分支从前一个人推上去的分支开）、W-975（目标在 GitLab 新建的项目上走完：派任务 → 开合并请求 →
 评估审过合进 main → 评估在 main 上判达成）。
 
-只经控制面 /team/v1 对外接口。W-1139、W-975 用公司 GitLab 的验收组（见 gitlab_acc，要 ACC_GITLAB_TOKEN），建的仓库
+只经控制面 /team/v1 对外接口。W-1142、W-975 用公司 GitLab 的验收组（见 gitlab_acc，要 ACC_GITLAB_TOKEN），建的仓库
 收尾删掉；W-1131、W-1140 用节点容器里临时起的 git daemon（要 docker exec，只在测试机上跑）。
 """
 
@@ -48,7 +48,7 @@ def delete_repos(created: list[str]) -> None:
         gitlab_acc.delete_repo(url)
 
 
-@pytest.mark.case("W-1139")
+@pytest.mark.case("W-1142")
 def test_new_gitlab_repository_with_uploaded_folder(cp: Cp, me: Node) -> None:
     name = acc_name("repo")
     created: list[str] = []
