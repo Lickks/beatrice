@@ -339,3 +339,25 @@ def test_root_written_upload_is_owned_and_writable_by_operator(env: SimpleNamesp
     probe = "cat dir/f.txt && echo y >> dir/f.txt && touch dir/new"
     r = subprocess.run(["sh", "-c", probe], cwd=ws, preexec_fn=as_operator, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+def test_real_spawn_git_runs_through_git_exec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``repos._spawn_git`` 接的是 git_exec 的真 ``_spawn_operator``，只把要 root + bwrap 的那层换成直接起进程。
+
+    其余用例都替换了 ``run_git``，``_spawn_operator`` 改签名时它们照样绿，节点上 Git 项目的工位却全挂。
+    """
+    import awb_node.git.git_exec as git_exec_mod
+
+    def spawn(settings, operator, cmd, *, cwd, env, include_agent_tools, hide_paths, new_session, **kw):  # noqa: ANN001
+        return subprocess.Popen(cmd, cwd=cwd, env={**env, "PATH": os.environ["PATH"]}, **kw)
+
+    monkeypatch.setattr(git_exec_mod, "spawn_as_operator", spawn)
+    monkeypatch.setattr(git_exec_mod, "build_git_env", lambda *_a: {"HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1"})
+    monkeypatch.setattr(git_exec_mod, "discover_term_hide_paths", lambda _op: [])
+    sh(tmp_path, "init", "-q", "-b", "main")
+    sh(tmp_path, "commit", "-q", "--allow-empty", "-m", "init")
+    op = Operator(id="op1", name="op1", display_name="Emp", personal_root=str(tmp_path), created_at="t")
+
+    code, out, err = repos._spawn_git(None, op, ["rev-parse", "--abbrev-ref", "HEAD"], cwd=tmp_path,  # noqa: SLF001
+                                      config=[], timeout=10)
+    assert (code, out.strip(), err) == (0, "main", "")

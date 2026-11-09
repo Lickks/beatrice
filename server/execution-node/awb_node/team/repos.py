@@ -76,12 +76,14 @@ def with_git_config(env: dict[str, str], pairs: Iterable[tuple[str, str]]) -> di
 def _spawn_git(
     settings: Settings, operator: Operator, args: list[str], *, cwd: Path, config: list[tuple[str, str]], timeout: float
 ) -> tuple[int, str, str]:
-    from awb_node.git.git_exec import GitExecError, _spawn_operator, build_git_env
+    from awb_node.git.git_exec import MAX_STDOUT_BYTES_HARD, GitExecError, _spawn_operator, build_git_env
 
     env = with_git_config(build_git_env(settings, operator), config)
     try:
-        out, err, code, timed_out = _spawn_operator(
-            settings, operator, ["git", *args], cwd=cwd, env=env, stdin_bytes=b"", timeout=timeout
+        # 工位用到的 git 命令输出都很小（rev-parse / status / ls-files），上限只防失控
+        out, err, code, timed_out, _ = _spawn_operator(
+            settings, operator, ["git", *args], cwd=cwd, env=env, stdin_bytes=b"", timeout=timeout,
+            stdout_cap=MAX_STDOUT_BYTES_HARD,
         )
     except GitExecError as e:
         raise RepoError(e.message, e.code) from e
