@@ -973,8 +973,9 @@ const STRIP_WIDTH = 44;
 /**
  * 列宽：非空列按可用宽度均分（220～300，任务页和项目详情一样），均分后不到 220 才横向滚动。
  * 滚动条常显（滑块实色，不跟全局的自动隐藏）。
+ * contain:inline-size：列宽只由 220～300 和均分决定，卡片里的长单词 / 网址不把外层（min-w-min）撑宽。
  */
-const COLUMN_CLASS = 'min-w-[220px] max-w-[300px] flex-1 basis-0';
+const COLUMN_CLASS = 'min-w-[220px] max-w-[300px] flex-1 basis-0 [contain:inline-size]';
 const SCROLLBAR_CLASS = '[&::-webkit-scrollbar]:h-3 [&::-webkit-scrollbar-thumb]:bg-[var(--msg-scrollbar-hover)]';
 
 /** 按钮占的那条边（32px 圆形按钮 + 离边 8px）：这一条里内容完全隐去，按钮不压在卡片上 */
@@ -1213,7 +1214,7 @@ export function IssueBoardView({
   );
   const expand = (key: string) => setExpanded((s) => new Set(s).add(key));
   const boardRef = useRef<HTMLDivElement>(null);
-  const edges = useScrollEdges(boardRef, columns.map((c) => c.name), ':scope > *');
+  const edges = useScrollEdges(boardRef, columns.map((c) => c.name), ':scope > [data-board-columns] > *');
   const pan = useBoardDragPan(boardRef);
   const groups: DndGroup[] = useMemo(
     () =>
@@ -1256,6 +1257,8 @@ export function IssueBoardView({
         style={edges.style}
         aria-label={t('view.board')}
       >
+        {/* 各列在这一层里按看板可见宽度均分；预览的让位空位在这一层外面，只加长横向滚动，不把列挤窄 */}
+        <div data-board-columns="" className="flex w-full min-w-min shrink-0 gap-3">
         {groups.map((g) => {
           const { col } = g;
           const column = g.items;
@@ -1400,6 +1403,7 @@ export function IssueBoardView({
             </DropZone>
           );
         })}
+        </div>
       </div>
       {edges.overlay}
     </div>

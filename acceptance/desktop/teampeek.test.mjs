@@ -1,5 +1,5 @@
 // Team · 任务侧边预览（补齐 Multica）：D-990 Shift+点击浮出预览、上下切换、在预览里改属性和评论；
-// D-991 空格预览、看板左右换列、打开完整页面；D-997 预览打开时视图让到预览左边、不被盖住；D-992 偏好设置改成悬浮预览。
+// D-991 空格预览、看板左右换列、打开完整页面；D-997 预览打开时视图让到预览左边、不被盖住；D-2254 预览打开时看板列宽不变；D-992 偏好设置改成悬浮预览。
 // 团队空间、任务经控制面 /team/v1 对外接口准备，收尾删掉；改过的偏好放回原值。
 import assert from 'node:assert/strict';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -211,4 +211,28 @@ test(acc.case('D-997', '预览打开时看板、列表、表格都能露出被�
   } finally {
     await chooseMode('看板');
   }
+});
+
+test(acc.case('D-2254', '预览打开时看板各列宽度不变：给预览让位只加长横向滚动，不把列挤窄'), async () => {
+  const space = await createSpace();
+  await createIssue(space);
+  const done = await createIssue(space, { status: 'done' });
+  await openBoard(space, 2);
+  const widths = () => page.locator('[data-board-scroller] [data-peek-column]').evaluateAll((els) => els.map((el) => Math.round(el.parentElement.getBoundingClientRect().width)));
+  const same = (a, b) => a.length === b.length && a.every((w, i) => Math.abs(w - b[i]) <= 1);
+  const before = await widths();
+  assert.ok(before.length >= 2, `看板列没出来：${before}`);
+
+  await card(done).click({ modifiers: ['Shift'] });
+  await previewing(done, 'Shift+点击「已完成」列的卡没有浮出预览');
+  const panelLeft = () => preview().evaluate((el) => el.getBoundingClientRect().left);
+  await until(async () => (await card(done).evaluate((el) => el.getBoundingClientRect().right)) <= (await panelLeft()) - 16 + 1, '看板没有把「已完成」列的卡滚到预览左边');
+  const opened = await widths();
+  assert.ok(same(before, opened), `打开预览后列宽变了：打开前 ${before}，打开后 ${opened}`);
+
+  await blur();
+  await page.keyboard.press('Escape');
+  await until(async () => (await preview().count()) === 0, '按 Esc 预览没关');
+  const closed = await widths();
+  assert.ok(same(before, closed), `关掉预览后列宽变了：打开前 ${before}，关掉后 ${closed}`);
 });
