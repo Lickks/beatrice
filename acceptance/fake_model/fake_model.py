@@ -353,6 +353,7 @@ class Handler(BaseHTTPRequestHandler):
                 if self._fake_responses(body):
                     return
         except ValueError as e:  # 指令写错：让这一轮失败并带上原因，用例日志里看得到
+            self.log_message("ACC-FAKE 400：%s", str(e)[:1500])
             self._send(400, "application/json", json.dumps(
                 {"type": "error", "error": {"type": "invalid_request_error", "message": str(e)}}, ensure_ascii=False).encode())
             return

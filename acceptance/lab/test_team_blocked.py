@@ -55,7 +55,7 @@ def test_employee_blocks_and_names_who_must_act(cp: Cp, me: Node, engine: str) -
                                                "unblock_owner_id": "marcus", "unblock_ask": "provide the deployment token"}},
             {"text": "blocked, waiting on marcus"}))
         run = wait_run(me, issue["id"])
-        assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
+        assert run["status"] == "completed", f"运行没成功: {run.get('failure_reason')} {run.get('error')!r:.800}"
         got = issue_get(me, issue["id"])
         assert got["status"] == "blocked", f"任务没标成 blocked: {got['status']}"
         u = got["unblock"]
