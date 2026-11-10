@@ -79,6 +79,8 @@ def test_solo_manages_mcp_library_and_assignments(cp: Cp, me: Node) -> None:
 
 
 @pytest.mark.case("W-953")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_employee_space_writes_follow_owner_role_and_mcp_library_is_read_only(cp: Cp, me: Node, tmp_account, engine: str) -> None:
     need_docker()
@@ -87,9 +89,10 @@ def test_employee_space_writes_follow_owner_role_and_mcp_library_is_read_only(cp
     bob = bob_acct.login()
     with space_with_employees(cp, me) as (sid, made):
         add_member(me, sid, bob_acct.user_id)
-        sleep = fake({"bash": "sleep 120"})
-        mine = new_employee(me, sid, made, engine=engine, access="space", instructions=TEAM_FAKE_PRELUDE)
-        theirs = new_employee(bob, sid, made, engine=engine, access="space", instructions=TEAM_FAKE_PRELUDE)
+        sleep = ("First call the beatrice_team list_tools tool once. Then run the shell command `sleep 120` and wait "
+                 "for it to finish. Then stop; do nothing else.")
+        mine = new_employee(me, sid, made, engine=engine, access="space")
+        theirs = new_employee(bob, sid, made, engine=engine, access="space")
         mine_issue = new_issue(me, sid, assignee_type="employee", assignee_id=mine["id"], description=sleep)
         theirs_issue = new_issue(me, sid, assignee_type="employee", assignee_id=theirs["id"], description=sleep)
         owner_token = run_token(node_id, mine["username"])

@@ -13,6 +13,7 @@ from test_agent_dialog import CLAUDE_BIN, _cwd_for
 
 
 @pytest.mark.case("P-01")
+@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_p01_approve_lets_tool_run(me: Node, workspace: str, engine: str) -> None:
     cwd = _cwd_for(me, workspace)
@@ -40,10 +41,10 @@ def test_p01_approve_lets_tool_run(me: Node, workspace: str, engine: str) -> Non
                     host_permission_mode="ask",
                     extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
                 )
-                b.send_text(fake(
-                    {"tool": "Write", "input": {"file_path": f"{cwd}/{fname}", "content": f"{sentinel}\n"}},
-                    {"text": sentinel},
-                ))
+                b.send_text(
+                    f"Use the Write tool to create a file named {fname} with the "
+                    f"single line {sentinel}. Then reply with exactly {sentinel}."
+                )
                 turn = b.drain_turn(timeout=90.0)
                 b.close_query()
                 return turn
@@ -67,10 +68,11 @@ def test_p01_approve_lets_tool_run(me: Node, workspace: str, engine: str) -> Non
                 b.initialize()
                 b.set_approval_handler(approve)
                 b.thread_start(cwd=cwd, model=model, approval_policy="untrusted", sandbox="read-only")
-                b.turn_start(fake(
-                    {"bash": f"printf '%s\\n' {sentinel} > {fname}"},
-                    {"text": sentinel},
-                ))
+                b.turn_start(
+                    f"Write the text {sentinel} into a new file named {fname} in the "
+                    f"current directory. You will need to escalate permissions to do "
+                    f"this. Then reply with exactly {sentinel}."
+                )
                 return b.drain_turn(timeout=90.0)
             finally:
                 b.close()

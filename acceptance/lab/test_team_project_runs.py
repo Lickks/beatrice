@@ -79,6 +79,8 @@ def test_employee_pushes_task_branch_on_git_resource(cp: Cp, me: Node, engine: s
 
 
 @pytest.mark.case("W-83")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_employee_writes_file_on_ssh_resource(cp: Cp, me: Node, engine: str) -> None:
     need_docker()
@@ -93,9 +95,9 @@ def test_employee_writes_file_on_ssh_resource(cp: Cp, me: Node, engine: str) -> 
                       {"kind": "ssh", "ref": {"host": TARGET_HOST, "port": 22, "user": TARGET_USER, "auth": "password",
                                               "dir": remote_dir}, "secret": TARGET_PASSWORD}), "挂 SSH 机器")
             issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
-                              description=fake({"tool": "ssh_exec", "input": {
-                                  "host": host_id, "command": f"printf '%s' {secret} > {remote_dir}/{secret}.txt"}},
-                                  {"text": "done"}))
+                              description=(f"Using your SSH tools, on host `{host_id}` write a file "
+                                           f"`{remote_dir}/{secret}.txt` whose only content is `{secret}`. "
+                                           "Do nothing else."))
             run = wait_run(me, issue["id"])
             assert run["status"] == "completed", f"运行没成功: {run.get('failure_reason')} {run.get('error')!r:.600}"
             rc, out = target_sh(f"cat {remote_dir}/{secret}.txt")

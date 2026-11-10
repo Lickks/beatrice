@@ -123,6 +123,7 @@ def test_k04_disabled_plugin_has_no_effect_in_new_session(me: Node, workspace: s
 
 
 @pytest.mark.case("K-06")
+@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_k06_new_mcp_server_usable_in_new_session(me: Node, workspace: str, engine: str) -> None:
     """新增 MCP 服务器 → 新会话里 agent 能调用它的工具。
@@ -148,10 +149,11 @@ def test_k06_new_mcp_server_usable_in_new_session(me: Node, workspace: str, engi
                     mcp_servers={"acc_test": {"type": "stdio", "command": "python3", "args": ["-c", _FAKE_MCP_SERVER_PY]}},
                     extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
                 )
-                b.send_text(fake(
-                    {"tool": "acc_echo", "input": {"text": sentinel}},
-                    {"recall": "ACC_ECHO:[A-Z0-9-]+"},
-                ))
+                b.send_text(
+                    f"You have an MCP tool named mcp__acc_test__acc_echo(text). Call it "
+                    f"with text='{sentinel}' and then reply with exactly the tool's "
+                    f"returned text and nothing else."
+                )
                 turn = b.drain_turn(timeout=90.0)
                 b.close_query()
                 return turn
@@ -177,10 +179,11 @@ def test_k06_new_mcp_server_usable_in_new_session(me: Node, workspace: str, engi
                         "mcp_servers.acc_test.args": ["-c", _FAKE_MCP_SERVER_PY],
                     },
                 )
-                b.turn_start(fake(
-                    {"tool": "acc_echo", "input": {"text": sentinel}},
-                    {"recall": "ACC_ECHO:[A-Z0-9-]+"},
-                ))
+                b.turn_start(
+                    f"You have an MCP tool group named acc_test with a tool acc_echo(text). "
+                    f"Call acc_test's acc_echo tool with text='{sentinel}' and then reply "
+                    f"with exactly the tool's returned text and nothing else."
+                )
                 return b.drain_turn(timeout=90.0)
             finally:
                 b.close()

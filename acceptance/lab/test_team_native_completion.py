@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 
 import pytest
 
-from lab import Cp, Node, acc_name, fake
+from lab import Cp, Node, acc_name
 from test_team_chat import new_chat, send
 from test_team_native_conversation import (anchor_from, assistant_text, chat_project, eventually, page, replay,
                                           wait_finished)
@@ -246,11 +246,13 @@ def test_turn_change_ack_bytes_state_conflicts_and_fork_isolation(cp: Cp, me: No
 
 
 @pytest.mark.case("W-1134")
+@pytest.mark.weekly
+@pytest.mark.slow(1200)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_history_stays_identical_after_background_merge_and_rollback_still_works(cp: Cp, me: Node, engine: str) -> None:
     with team_space(cp, me, engine) as (sid, emp):
         cid = new_chat(me, sid, emp)["id"]
-        for text in (fake({"text": "三段话的自我介绍（脚本回一句即可）"}), fake({"text": "acc-merge-second"})):
+        for text in ("用三段话介绍一下你自己，不要调用工具。", "只回复 acc-merge-second，不要调用工具。"):
             wait_finished(me, cid, send(me, cid, text)["run_id"])
         rows, before = replay(me, cid, limit=200)
         # 控制面每分钟合并一批已结束轮次的事件批次；外部看不到合并本身，等过两轮后核对历史逐条不变
@@ -260,7 +262,7 @@ def test_history_stays_identical_after_background_merge_and_rollback_still_works
         assert [r["seq"] for r in page(me, cid, after=5, limit=7)["events"]] == [r["seq"] for r in rows[5:12]]
         command(me, cid, {"request_id": acc_name("rollback"), "type": "rollback",
                           "expected_revision": after["revision"], "anchor": anchor_from(rows, engine, "assistant")})
-        follow = send(me, cid, fake({"text": "acc-merge-continued"}))["run_id"]
+        follow = send(me, cid, "只回复 acc-merge-continued，不要调用工具。")["run_id"]
         wait_finished(me, cid, follow)
         continued, _ = replay(me, cid, limit=200)
         assert "acc-merge-continued" in assistant_text(continued, follow, engine)

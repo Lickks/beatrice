@@ -93,9 +93,11 @@ def test_quota_endpoint_reports_state_and_pct(cp: Cp, me: Node, tmp_account) -> 
 
 
 @pytest.mark.case("W-116")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_window_exhausted_fails_and_reruns_at_reset_and_tells_owner_once(cp: Cp, me: Node, engine: str) -> None:
-    with finished_run(cp, me, engine, script=({"text": "OK"},)) as (sid, emp, _issue_id, _run):
+    with finished_run(cp, me, engine) as (sid, emp, _issue_id, _run):
         set_limit(cp, emp["id"], 1)
         issue: dict[str, Any] | None = None
         again: dict[str, Any] | None = None
@@ -160,9 +162,11 @@ def test_run_stopped_mid_way_when_quota_runs_out_and_reruns_at_reset(cp: Cp, me:
 
 
 @pytest.mark.case("W-117")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_warning_at_80_percent_once_per_window(cp: Cp, me: Node, engine: str) -> None:
-    with finished_run(cp, me, engine, script=({"text": "OK"},)) as (sid, emp, _issue_id, _run):
+    with finished_run(cp, me, engine) as (sid, emp, _issue_id, _run):
         used = used_tokens(me, emp["id"])
         assert used > 0, "真跑完的运行没有记下用量"
         set_limit(cp, emp["id"], int(used / 0.85) + 1)  # 约 85%

@@ -15,7 +15,7 @@ import secrets
 import pytest
 
 from bridge import ClaudeBridge, CodexBridge, pick_cheap_model, retry_on_disconnect
-from lab import Node, acc_name, fake
+from lab import Node, acc_name
 from test_agent_dialog import CLAUDE_BIN, _cwd_for
 
 MEMORY_BUNDLE = "/opt/awb/cc-mgr/beatrice-memory.cjs"
@@ -81,6 +81,7 @@ def _memory_mcp_args(scope: str) -> list[str]:
 
 
 @pytest.mark.case("R-02")
+@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_r02_agent_writes_memory_without_desktop(tmp_account, engine: str) -> None:
     node = tmp_account().login()
@@ -90,12 +91,12 @@ def test_r02_agent_writes_memory_without_desktop(tmp_account, engine: str) -> No
     scope = f"ssh:awb:awb://{workspace}"
     sentinel = "ACC-R02-" + secrets.token_hex(4).upper()
     slug = f"acc-r02-{secrets.token_hex(3)}"
-    prompt = fake(
-        {"tool": "memory_write", "input": {
-            "type": "feedback", "name": slug, "title": sentinel,
-            "description": f"{sentinel} code word", "body": f"The code word is {sentinel}.",
-        }},
-        {"text": "DONE"},
+    prompt = (
+        "You have an MCP server named beatrice_memory. "
+        "Call its memory_write tool once with these arguments: "
+        f'{{"type": "feedback", "name": "{slug}", "title": "{sentinel}", '
+        f'"description": "{sentinel} code word", "body": "The code word is {sentinel}."}}. '
+        "Then reply with exactly DONE and nothing else."
     )
 
     if engine == "claude":

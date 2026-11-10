@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from lab import ASSIGNED_ISSUE, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake
+from lab import Cp, Node, acc_name
 from test_team_employees import add_member, must, new_employee, space_with_employees, team
 
 UNFINISHED = ("deferred", "queued", "dispatched", "running", "waiting_local_directory")
@@ -89,25 +89,20 @@ def test_assign_runs_leader_and_archive_hands_back(cp: Cp, me: Node) -> None:
 
 
 @pytest.mark.case("W-52")
+@pytest.mark.weekly
+@pytest.mark.slow(1200)
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_leader_delegates_and_is_woken_by_member(cp: Cp, me: Node, engine: str) -> None:
     secret = acc_name("w52")
     with space_with_employees(cp, me) as (sid, made):
-        # leader 要先读任务（挂开场脚本）；成员由 @ 它的评论触发，评论原文进提示词，不挂（否则会读到 leader 的脚本）
-        # 成员的脚本放在它的指令里（每次运行都带）；leader 的脚本是 @ 成员的评论（脚本不嵌套，嵌套会被解成内层那段）
-        worker_script = fake({"tool": "issue_comment_add", "input": {"issue_id": ASSIGNED_ISSUE, "content": secret}},
-                             {"text": "delivered"})
-        lead = new_employee(me, sid, made, access="space", engine=engine, instructions=TEAM_FAKE_PRELUDE)
-        worker = new_employee(me, sid, made, access="space", engine=engine, instructions=worker_script)
+        lead = new_employee(me, sid, made, access="space", engine=engine)
+        worker = new_employee(me, sid, made, access="space", engine=engine)
         sq = new_squad(me, sid, lead["id"], instructions=f"Delegate every issue to {worker['name']}.")
         must(team("POST", f"/squads/{sq['id']}/members", me, {"member_type": "employee", "member_id": worker["id"],
                                                              "role": "does all the work"}), "加成员")
         issue = must(team("POST", f"/spaces/{sid}/issues", me, {
             "title": acc_name("issue"), "assignee_type": "squad", "assignee_id": sq["id"],
-            "description": fake({"tool": "issue_comment_add", "input": {
-                "issue_id": ASSIGNED_ISSUE,
-                "content": f"[@{worker['name']}](mention://employee/{worker['id']}) Please deliver."}},
-                {"text": "delegated"})}), "建任务")
+            "description": f"Post a comment on this issue containing `{secret}`."}), "建任务")
         iid = issue["id"]
         try:
             deadline = time.time() + RUN_TIMEOUT

@@ -11,28 +11,30 @@ from typing import Any
 
 import pytest
 
-from lab import TEAM_FAKE_PRELUDE, Cp, Node, fake
+from lab import Cp, Node
 from test_team_employees import new_employee, space_with_employees
 from test_team_tools import ENGINES, RUN_TIMEOUT, TERMINAL, new_issue, runs
 
+SHORT = "Reply with the single word OK. Do nothing else."
+LONG = "Run the shell command `sleep 90` in the terminal and wait for it to finish, then reply with the single word DONE."
+
 @pytest.mark.case("W-1062")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_first_run_ending_does_not_kill_the_other_run(cp: Cp, me: Node, engine: str) -> None:
     with space_with_employees(cp, me) as (sid, made):
-        emp = new_employee(me, sid, made, engine=engine, access="space", max_concurrent=2,
-                           instructions=TEAM_FAKE_PRELUDE)
+        emp = new_employee(me, sid, made, engine=engine, access="space", max_concurrent=2)
 
         def head(issue: str) -> dict[str, Any]:
             return (runs(me, issue) or [{}])[0]
 
-        first = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"],
-                          description=fake({"sleep": 10, "text": "OK"}))["id"]
+        first = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=SHORT)["id"]
         deadline = time.time() + RUN_TIMEOUT
         while head(first).get("status") not in ("running", *TERMINAL) and time.time() < deadline:
             time.sleep(1)
         assert head(first).get("status") == "running", f"第一条没开跑: {head(first)!r:.300}"
-        second = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"],
-                           description=fake({"bash": "sleep 90"}, {"text": "DONE"}))["id"]
+        second = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=LONG)["id"]
 
         overlapped = False
         while time.time() < deadline:

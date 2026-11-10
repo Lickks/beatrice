@@ -110,9 +110,11 @@ def finished_run(cp: Cp, me: Node, engine: str, script: tuple[dict, ...] | None 
 
 
 @pytest.mark.case("W-72")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_finished_run_shows_up_consistently(cp: Cp, me: Node, engine: str) -> None:
-    with finished_run(cp, me, engine, script=({"text": "OK"},)) as (sid, emp, issue_id, run):
+    with finished_run(cp, me, engine) as (sid, emp, issue_id, run):
         got = usage(me, f"/issues/{issue_id}/usage")
         row = next(r for r in got["runs"] if r["id"] == run["id"])
         tokens = row["input_tokens"] + row["output_tokens"] + row["cache_read_tokens"] + row["cache_creation_tokens"]

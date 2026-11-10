@@ -67,15 +67,17 @@ def test_saves_are_versions_and_restore_makes_a_new_one(cp: Cp, me: Node) -> Non
 
 
 @pytest.mark.case("W-136")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_employee_tool_must_pass_expected_version(cp: Cp, me: Node, engine: str) -> None:
     need_docker()
     node_id = str(me.login["node"]["id"])
-    with team_space(cp, me, engine, fake=True) as (sid, emp):
+    with team_space(cp, me, engine) as (sid, emp):
         skill = new_skill(me, sid, content="# acc")
-        # 回话前拖 60 秒占住运行，测试期间从节点回环调 skill_update
-        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"],
-                          description=fake({"sleep": 60, "text": "stopped"}))
+        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
+            "First call the beatrice_team list_tools tool once. Then run the shell command `sleep 60` and wait "
+            "for it to finish. Then stop; do nothing else."))
         token = run_token(node_id, emp["username"])
         status, body = tool_via_node(node_id, token, "skill_update", {"skill_id": skill["id"], "content": "# acc x"})
         assert status == 400 and "expected_version" in str(body), f"不带 expected_version 没被拒: {status} {body!r:.300}"

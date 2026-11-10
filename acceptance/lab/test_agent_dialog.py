@@ -412,6 +412,7 @@ SSH_REMOTE_DIR = "/home/sshtest"
 
 
 @pytest.mark.case("T-09")
+@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_t09_ssh_project_agent_writes_remote_file(me: Node, workspace: str, engine: str) -> None:
     from lab import target_sh
@@ -424,9 +425,12 @@ def test_t09_ssh_project_agent_writes_remote_file(me: Node, workspace: str, engi
 
     me.must("ssh_target_set", {"session_id": ssh_session_key, "host": SSH_HOST_ID, "cwd": SSH_REMOTE_DIR})
     try:
-        prompt = fake(
-            {"tool": "ssh_write", "input": {"host": SSH_HOST_ID, "path": remote_path, "content": sentinel}},
-            {"text": sentinel},
+        prompt = (
+            f"You have an MCP tool group named beatrice_ssh with tools like ssh_write / "
+            f"ssh_exec that operate on a pre-registered remote host named "
+            f"'{SSH_HOST_ID}'. Use the beatrice_ssh ssh_write tool to write the exact "
+            f"content {sentinel} into the remote file {remote_path} on host "
+            f"'{SSH_HOST_ID}'. Then reply with exactly {sentinel} and nothing else."
         )
         mcp_servers = {
             "beatrice_ssh": {

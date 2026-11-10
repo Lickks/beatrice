@@ -97,19 +97,21 @@ def test_run_end_pushes_the_task_branch_with_uncommitted_changes(cp: Cp, me: Nod
 
 
 @pytest.mark.case("W-1140")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_handoff_starts_from_the_previous_employees_pushed_branch(cp: Cp, me: Node, engine: str) -> None:
     need_docker()
     secret = acc_name("w1141")
     with git_daemon() as (url, bare), space_with_employees(cp, me) as (sid, made):
-        first = new_employee(me, sid, made, engine=engine, access="space", instructions=TEAM_FAKE_PRELUDE)
-        # 第二个员工由评论触发，评论原文进提示词，不需要开场脚本（读任务会读到第一条的脚本）
+        first = new_employee(me, sid, made, engine=engine, access="space")
         second = new_employee(me, sid, made, engine=engine, access="space")
         project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")["id"]
         must(team("POST", f"/projects/{project}/resources", me,
                   {"kind": "awb", "ref": {"source": "git", "git_url": url, "ref": "main"}}), "挂 Git 资源")
         issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=first["id"],
-                          description=fake({"bash": f"printf '%s\\n' {secret} > handoff.txt"}, {"text": "done"}))
+                          description=(f"In your working directory create a file `handoff.txt` whose only content is "
+                                       f"`{secret}`. Do nothing else."))
         run1 = wait_run(me, issue["id"])
         assert run1["status"] == "completed", f"第一个员工没跑完: {run1.get('failure_reason')}"
         # 第二个员工的分支要从第一个员工推上去的分支开：它的工位里看得到 handoff.txt
@@ -117,11 +119,8 @@ def test_handoff_starts_from_the_previous_employees_pushed_branch(cp: Cp, me: No
         assert git_sh(f"git --git-dir={bare} show {first_branch}:handoff.txt").strip() == secret
         mention = f"[@{second['name']}](mention://employee/{second['id']})"
         must(team("POST", f"/issues/{issue['id']}/comments", me, {
-            "content": f"{mention} " + fake(
-                {"bash": "cat handoff.txt"},
-                {"tool": "issue_comment_add", "input": {"issue_id": issue["id"],
-                                                       "content": "{{recall:(acc-w1141-[0-9a-f]+)}}"}},
-                {"text": "done"})}), "交给第二个员工")
+            "content": f"{mention} Read `handoff.txt` in your working directory (do not fetch or check out anything) "
+                       "and reply with its exact content. Change nothing."}), "交给第二个员工")
         run2 = wait_for("第二个员工跑完", lambda: next((r for r in runs(me, issue["id"]) if r["employee_id"] == second["id"]
                                                 and r["status"] in ("completed", "failed", "cancelled")), None), timeout=900)
         assert run2["status"] == "completed", f"第二个员工没跑完: {run2.get('failure_reason')}"

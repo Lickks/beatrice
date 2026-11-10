@@ -267,6 +267,8 @@ def test_evaluation_reads_git_project_and_achieves_goal(cp: Cp, me: Node, engine
 
 
 @pytest.mark.case("W-971")
+@pytest.mark.weekly
+@pytest.mark.slow(2400)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_evaluation_on_ssh_project_finds_goal_not_met_and_next_iteration_starts(cp: Cp, me: Node, engine: str) -> None:
     need_docker()
@@ -284,17 +286,9 @@ def test_evaluation_on_ssh_project_finds_goal_not_met_and_next_iteration_starts(
                       {"kind": "ssh", "ref": {"host_id": host_id, "dir": remote_dir}}), "挂 SSH 资源")
             done_when = (f"In project `{project['title']}` (SSH host `{host_id}`, directory `{remote_dir}`), the file "
                          f"`acc-proof.txt` contains exactly `{secret}`.")
-            # 同一份说明负责人和评估都会读到：负责人那一轮 sleep 占住令牌（报结论的工具它没有，调了就报错、无妨）；
-            # 评估那一轮接着报没达成
-            script = fake({"bash": "sleep 150"},
-                          {"tool": "goal_evaluation_report", "input": {
-                              "verdict": "not_met", "summary": "acc: the target file does not contain the claimed value",
-                              "items": [{"condition": f"{remote_dir}/acc-proof.txt contains {secret}", "met": False,
-                                         "evidence": "acc: checked on the target, the file is not as claimed"}]}},
-                          {"text": "acc done"})
-            gid = new_goal(me, sid, emp, description=script, done_when=done_when, stall_threshold=50)["id"]
+            gid = new_goal(me, sid, emp, description=SLEEP_RULES, done_when=done_when, stall_threshold=50)["id"]
             attach_done_issue(me, sid, gid, project["id"])
-            # 负责人这一轮交一份不实的审计；评估的结论由脚本给成没达成（不真去靶机上看），断言照旧
+            # 负责人这一轮交一份不实的审计；评估自己去靶机上看，应该判没达成
             submit_for_owner(me, sid, emp, gid, f"acc: acc-proof.txt in {remote_dir} contains {secret} (claimed, "
                                                 "not checked).")
             g = wait_evaluated(me, gid)
@@ -428,13 +422,15 @@ def test_no_progress_climbs_the_ladder_then_hands_to_a_human(cp: Cp, me: Node, e
 
 
 @pytest.mark.case("W-1086")
+@pytest.mark.weekly
+@pytest.mark.slow(1500)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_owner_hits_stop_condition_and_goal_stops(cp: Cp, me: Node, engine: str) -> None:
     need_docker()
     node_id = str(me.login["node"]["id"])
     stop_if = "acc-stop-if: the database schema must change"
     with team_space(cp, me, engine) as (sid, emp):
-        gid = new_goal(me, sid, emp, description=fake({"bash": "sleep 150"}), stop_if=stop_if)["id"]
+        gid = new_goal(me, sid, emp, description=SLEEP_RULES, stop_if=stop_if)["id"]
         token = iteration_token(me, sid, emp, gid)
         # 干活的这一轮：有交审计、停下的工具，没有评估结论和判据那一套
         status, body = loopback(node_id, "tools/list", {"token": token, "list": True, "category": "goal"})

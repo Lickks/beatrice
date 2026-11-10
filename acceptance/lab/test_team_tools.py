@@ -109,6 +109,8 @@ def test_employee_comments_and_moves_status_with_tools(cp: Cp, me: Node, engine:
 
 
 @pytest.mark.case("W-31")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_comment_triggered_reply_stays_in_thread(cp: Cp, me: Node, engine: str) -> None:
     secret = acc_name("w31")
@@ -116,7 +118,7 @@ def test_comment_triggered_reply_stays_in_thread(cp: Cp, me: Node, engine: str) 
         issue = new_issue(me, sid)
         mention = f"[@{emp['name']}](mention://employee/{emp['id']})"
         trigger = must(team("POST", f"/issues/{issue['id']}/comments", me,
-                            {"content": f"{mention} " + fake({"text": secret})}), "发评论")
+                            {"content": f"{mention} reply to this comment with exactly `{secret}`."}), "发评论")
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed" and run["trigger_comment_id"] == trigger["id"], f"{run!r:.400}"
         replies = [c for c in by_employee(me, issue["id"], emp) if secret in c["content"]]
@@ -243,13 +245,13 @@ def quick_create_outcome(node: Node, sid: str, emp: dict[str, Any], timeout: flo
 
 
 @pytest.mark.case("W-99")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_quick_create_employee_files_the_issue(cp: Cp, me: Node, engine: str) -> None:
     secret = acc_name("w99")
     with team_space(cp, me, engine) as (sid, emp):
-        prompt = fake({"tool": "issue_create", "input": {"title": f"checklist {secret}",
-                                                         "description": f"write a short checklist for {secret}",
-                                                         "priority": "high"}}, {"text": "done"})
+        prompt = f"Track a follow-up: write a short checklist for {secret}. Priority high."
         r = team("POST", f"/spaces/{sid}/issues/quick-create", me, {"employee_id": emp["id"], "prompt": prompt})
         assert r.status == 202, f"{r.status} {r.body!r:.400}"
         run_id = r.result["run_id"]
@@ -378,7 +380,7 @@ def test_employee_reads_saved_views_and_subscribed_filter(cp: Cp, me: Node, engi
     隐藏的状态列不出现；issue_list 的 subscribed 按所有者（我）的订阅算。"""
     with team_space(cp, me, engine) as (sid, emp):
         open_name = acc_name("open-view")
-        must(team("POST", f"/spaces/{sid}/issue-views", me, {"name": open_name, "config": {
+        open_view = must(team("POST", f"/spaces/{sid}/issue-views", me, {"name": open_name, "config": {
             "scope": "issues", "tab": "all", "mode": "list", "sort": "created_at", "direction": "asc",
             "show_sub_issues": False, "hidden_statuses": ["cancelled"],
             "filters": {"status": ["todo", "in_progress", "cancelled"]}}}), "建视图")
@@ -391,13 +393,11 @@ def test_employee_reads_saved_views_and_subscribed_filter(cp: Cp, me: Node, engi
             "scope": "issues", "filters": {}}}), "别人建个人视图")
         must(team("POST", f"/issues/{visible['id']}/subscribe", me, {}), "订阅可见的那条")
         must(team("POST", f"/issues/{hidden['id']}/unsubscribe", me, {}), "退订隐藏的那条")
-        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=fake(
-            {"tool": "view_list", "input": {}},
-            {"tool": "view_issues", "input": {"view": open_name}},
-            {"tool": "issue_list", "input": {"subscribed": True}},
-            {"tool": "issue_comment_add", "input": {"issue_id": ASSIGNED_ISSUE, "content": "\n".join(
-                [IDENT_RECALL, IDENT_RECALL, NAME_RECALL])}},
-            {"text": "done"}))
+        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
+            f"Use the beatrice_team tools: call view_list, then call view_issues with view `{open_name}`, and call "
+            f"issue_list with subscribed set to true. Then add one comment on this issue whose text is exactly these "
+            f"lines: the identifiers from view_issues on the first line, the identifiers from issue_list on the second "
+            f"line, and the view_list names on the third line. Do nothing else."))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
         body = "\n".join(c["content"] for c in must(team("GET", f"/issues/{issue['id']}/comments", me), "读评论")
@@ -417,12 +417,10 @@ def test_employee_pages_through_a_saved_view(cp: Cp, me: Node, engine: str) -> N
             "scope": "issues", "tab": "all", "mode": "list", "sort": "created_at", "direction": "asc",
             "filters": {"status": ["todo"]}}}), "建视图")
         listed = [new_issue(me, sid, title=acc_name(f"paged-{n}"), status="todo") for n in range(3)]
-        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], status="in_progress", description=fake(
-            {"tool": "view_issues", "input": {"view": view_name, "limit": 1, "offset": 0}},
-            {"tool": "view_issues", "input": {"view": view_name, "limit": 1, "offset": NEXT_OFFSET}},
-            {"tool": "view_issues", "input": {"view": view_name, "limit": 1, "offset": NEXT_OFFSET}},
-            {"tool": "issue_comment_add", "input": {"issue_id": ASSIGNED_ISSUE, "content": IDENT_RECALL}},
-            {"text": "done"}))
+        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], status="in_progress", description=(
+            f"Use the beatrice_team tool view_issues with view `{view_name}` and limit 1. Keep calling it with "
+            f"offset set to the returned next_offset until next_offset is null. Then add one comment on this issue "
+            f"whose text is the identifiers of every issue you got, one per line. Do nothing else."))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
         body = "\n".join(c["content"] for c in must(team("GET", f"/issues/{issue['id']}/comments", me), "读评论")
