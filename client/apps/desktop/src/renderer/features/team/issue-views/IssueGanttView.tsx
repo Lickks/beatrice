@@ -150,11 +150,11 @@ export function IssueGanttView({
           </button>
         ))}
       </div>
-      <div ref={scrollerRef} className="min-h-0 flex-1 overflow-auto">
+      <div ref={scrollerRef} className="wallpaper-scroll-state min-h-0 flex-1 overflow-auto">
         {bars.length > 0 && (
           <div className="relative" style={{ width: `calc(${width + 260}px + var(--issue-peek-reserve, 0px))` }}>
-            <div className="sticky top-0 z-[2] flex h-7 border-b border-[var(--border-default)] bg-[var(--surface)] text-xs text-[var(--text-tertiary)]">
-              <div className="sticky left-0 z-[3] w-[260px] shrink-0 bg-[var(--surface)] px-4 leading-7">
+            <div className="wallpaper-sticky-top sticky top-0 z-[2] flex h-7 border-b border-[var(--border-default)] bg-[var(--surface)] text-xs text-[var(--text-tertiary)]">
+              <div className="wallpaper-sticky-left sticky left-0 z-[3] w-[260px] shrink-0 bg-[var(--surface)] px-4 leading-7">
                 {t('gantt.issue')}
               </div>
               <div className="relative" style={{ width }}>
@@ -186,7 +186,7 @@ export function IssueGanttView({
               >
                 <button
                   type="button"
-                  className="sticky left-0 z-[1] flex h-full w-[260px] shrink-0 items-center gap-2 bg-[var(--surface)] px-4 text-left text-sm"
+                  className="wallpaper-sticky-left sticky left-0 z-[1] flex h-full w-[260px] shrink-0 items-center gap-2 bg-[var(--surface)] px-4 text-left text-sm"
                   data-issue-open
                   onClick={(e) => onOpen(issue, e)}
                 >

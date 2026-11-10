@@ -274,7 +274,7 @@ const GROUP_ROW_HEIGHT = 32;
 
 type TableEntry = { kind: 'group'; group: TableGroup } | { kind: 'row'; row: TableRow };
 
-const STICKY_CELL = 'sticky z-[1] bg-[var(--surface)] [box-shadow:inset_0_0_0_9999px_var(--row-bg)]';
+const STICKY_CELL = 'wallpaper-sticky-left sticky z-[1] bg-[var(--surface)] [box-shadow:inset_0_0_0_9999px_var(--row-bg)]';
 
 
 export function IssueTableView({
@@ -592,7 +592,7 @@ export function IssueTableView({
 
   return (
     <div className="relative h-full">
-      <div ref={scrollRef} className="h-full overflow-auto" style={edges.style}>
+      <div ref={scrollRef} className="wallpaper-scroll-state h-full overflow-auto" style={edges.style}>
         <table
           className="min-w-full table-fixed border-collapse text-sm"
           style={{ width: `calc(${32 + columns.reduce((sum, c) => sum + widthOf(c), 0)}px + var(--issue-peek-reserve, 0px))` }}
@@ -606,7 +606,7 @@ export function IssueTableView({
             {/* 末尾的空列吃掉多出来的宽度：表格铺满，各列仍是设定的宽度 */}
             <col />
           </colgroup>
-          <thead className="sticky top-0 z-[2] bg-[var(--surface)]">
+          <thead className="wallpaper-sticky-top sticky top-0 z-[2] bg-[var(--surface)]">
             <tr className="border-b border-[var(--border-default)] text-left text-xs text-[var(--text-secondary)] [--row-bg:transparent]">
               <th className={cn('left-0 w-8 px-2', STICKY_CELL)}>
                 <input

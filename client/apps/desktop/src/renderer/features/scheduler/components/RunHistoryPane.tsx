@@ -378,7 +378,7 @@ export function RunHistoryPane({
                         aria-expanded={isExpanded || (isCurrentSession && hiddenCount === 0)}
                         className={cn(
                           'flex w-full items-center justify-between gap-3 rounded-xl border border-[var(--cmd-palette-border)]',
-                          'bg-[hsl(var(--content-area))] px-4 py-2.5 text-left',
+                          'app-wallpaper-surface bg-[hsl(var(--content-area))] px-4 py-2.5 text-left',
                           'text-xs text-[var(--cmd-palette-item-meta)]',
                           'enabled:hover:text-[var(--msg-assistant-text)]',
                           'disabled:cursor-default',

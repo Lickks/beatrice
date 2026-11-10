@@ -160,7 +160,7 @@ export function MarketCard({
       onClick={onClick ? () => onClick(skill) : undefined}
       className={cn(
         'select-text flex w-full flex-col rounded-xl border p-3',
-        'bg-[var(--cmd-palette-bg)]',
+        'bg-[var(--surface-elevated)]',
         // 选中只改颜色,border 厚度始终 1.5px。否则 1px↔1.5px 切换会让
         // 内容区高度抖动 1px,子元素重排,产生视觉跳变。
         selected

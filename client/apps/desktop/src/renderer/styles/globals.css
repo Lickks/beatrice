@@ -2364,6 +2364,27 @@ html[data-wallpaper-active='true'] .sticky[class~='bg-[var(--surface)]'] {
   backdrop-filter: blur(20px) saturate(1.2);
   -webkit-backdrop-filter: blur(20px) saturate(1.2);
 }
+/* 表头、组标题条、横向固定列只在内容真的滚到它下面时才上磨砂，平时透出壁纸：滚动容器标
+   .wallpaper-scroll-state；.wallpaper-sticky-top 等容器往下滚过才盖，.wallpaper-sticky-left 等容器往右滚过才盖。
+   固定列透明时去掉叠行悬停 / 选中色的内阴影，否则和行本身的底色叠成两层。 */
+.wallpaper-scroll-state {
+  container-type: scroll-state;
+}
+@container not scroll-state(scrollable: top) {
+  html[data-wallpaper-active='true'] .wallpaper-scroll-state .sticky.wallpaper-sticky-top {
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+@container not scroll-state(scrollable: left) {
+  html[data-wallpaper-active='true'] .wallpaper-scroll-state .sticky.wallpaper-sticky-left {
+    background: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
 /* Team 任务详情的评论框底座：开壁纸时不盖底色，只在背后做一层顶部渐隐的模糊，评论框周围不出现色块。 */
 .team-comment-dock {
   background: var(--surface);

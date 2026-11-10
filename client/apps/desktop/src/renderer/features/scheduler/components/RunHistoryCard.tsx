@@ -9,7 +9,7 @@
  *          重新 fire 一次；带 sessionId 的 interrupted run 仍走 Open session。
  *   Row 3: failed/aborted 且有 errorMsg → mono 错误摘要
  *
- * Card bg 走 --cmd-palette-bg 主题 token，与 dialog Card 层保持一致。
+ * Card bg 走页面内卡片的 --surface-elevated，开壁纸时和别的卡片一样半透；卡内的摘要块用页面底色，开壁纸时透明。
  * 状态 chip：success/running 实色 grayscale；failed/aborted 描边。
  */
 
@@ -83,7 +83,7 @@ function PreRunHookResultDetails({ result }: { result: NonNullable<ScheduleRun['
   return (
     <details
       open={defaultOpen}
-      className="group/precheck rounded-[8px] bg-[hsl(var(--content-area))] text-[var(--settings-section-desc)]"
+      className="group/precheck app-wallpaper-surface rounded-[8px] bg-[hsl(var(--content-area))] text-[var(--settings-section-desc)]"
     >
       <summary
         className={cn(
@@ -258,7 +258,7 @@ export function RunHistoryCard({
       title={canMarkRead ? t('scheduler.runs.markReadTitle') : undefined}
       className={cn(
         'group flex flex-col gap-2 rounded-xl border p-[14px_16px]',
-        'border-[var(--cmd-palette-border)] bg-[var(--cmd-palette-bg)]',
+        'border-[var(--cmd-palette-border)] bg-[var(--surface-elevated)]',
         canMarkRead && 'cursor-pointer',
       )}
     >
@@ -380,7 +380,7 @@ export function RunHistoryCard({
         <p
           className={cn(
             'rounded-[8px] border px-2 py-1.5 font-mono text-11 break-words',
-            'border-[var(--cmd-palette-border)] bg-[hsl(var(--content-area))] text-[var(--settings-section-desc)]',
+            'app-wallpaper-surface border-[var(--cmd-palette-border)] bg-[hsl(var(--content-area))] text-[var(--settings-section-desc)]',
           )}
         >
           {run.errorMsg}
@@ -395,7 +395,7 @@ export function RunHistoryCard({
         <p
           className={cn(
             'rounded-[8px] px-2 py-1.5 font-mono text-11 break-words',
-            'bg-[hsl(var(--content-area))] text-[var(--cmd-palette-item-meta)]',
+            'app-wallpaper-surface bg-[hsl(var(--content-area))] text-[var(--cmd-palette-item-meta)]',
           )}
         >
           {run.resultText}
