@@ -1738,8 +1738,8 @@ class TeamChannelInstallation(ControlBase):
     app_id: Mapped[str] = mapped_column(String(128), nullable=False)
     #: 不保密的配置（如钉钉 AppKey）
     config_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
-    #: 保密的配置，JSON 用 AWB_CHANNEL_SECRET_KEY 加密后的密文
-    secrets_enc: Mapped[str] = mapped_column(Text, nullable=False)
+    #: 保密的配置（钉钉 AppSecret、泛微机器人 Token / 回调密钥）：照 GitLab 令牌的口径存库，接口不回原文
+    secrets_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
     bot_name: Mapped[str] = mapped_column(String(256), nullable=False, default="")
     installer_id: Mapped[str] = _id()
     #: active / revoked

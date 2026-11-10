@@ -1,7 +1,7 @@
-"""Team · 聊天工具渠道（ADR-0043）：W-1152 ~ W-1154。
+"""Team · 聊天工具渠道（ADR-0043）：W-1152 ~ W-1155。
 
-lab 的控制面配了 AWB_CHANNEL_SECRET_KEY 和 AWB_CHANNEL_TEST=1：钉钉、泛微只能存连接配置（还没接通），
-另有一个测试渠道，用公开入口 ``/team/hooks/channel-test/{连接}`` 塞入站消息、读机器人发出去的消息，
+钉钉、泛微由管理端「聊天工具渠道」开关打开（用例经管理端接口打开，收尾还原），目前只能存连接配置（还没接通）；
+lab 的控制面配了 AWB_CHANNEL_TEST=1，另有一个测试渠道，用公开入口 ``/team/hooks/channel-test/{连接}`` 塞入站消息、读机器人发出去的消息，
 走完绑定 → 消息进对话 → 数字员工跑完 → 结果发回的整条链路。只经控制面对外接口。
 """
 
@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import re
 import time
-from typing import Any
+from contextlib import contextmanager
+from typing import Any, Iterator
 
 import pytest
 
@@ -18,6 +19,17 @@ from test_team_employees import must, new_employee, space_with_employees, team
 from test_team_tools import ENGINES, RUN_TIMEOUT, team_space
 
 SECRET = "acc-test-channel-secret"
+
+
+@contextmanager
+def platforms(cp: Cp, **switches: bool) -> Iterator[None]:
+    """临时改管理端的平台开关，收尾还原成原来的样子。"""
+    before = cp.must("admin_channel_settings_get")
+    try:
+        cp.must("admin_channel_settings_set", switches)
+        yield
+    finally:
+        cp.must("admin_channel_settings_set", {"dingtalk": before["dingtalk"], "weaver": before["weaver"]})
 
 
 def connect_test(node: Node, emp: dict[str, Any]) -> str:
@@ -54,9 +66,9 @@ def bind_marcus(inst: str, sender: str = "acc-u1") -> None:
 
 @pytest.mark.case("W-1152")
 def test_connection_management(cp: Cp, me: Node) -> None:
-    cfg = must(team("GET", "/channels/config", me), "读渠道开关")
-    assert cfg["enabled"] is True and [t["type"] for t in cfg["types"]] == ["dingtalk", "weaver"], cfg
-    with space_with_employees(cp, me) as (sid, made):
+    with platforms(cp, dingtalk=True, weaver=True), space_with_employees(cp, me) as (sid, made):
+        cfg = must(team("GET", "/channels/config", me), "读渠道开关")
+        assert cfg["enabled"] is True and [t["type"] for t in cfg["types"]] == ["dingtalk", "weaver"], cfg
         emp, other = new_employee(me, sid, made), new_employee(me, sid, made)
         path = f"/employees/{emp['id']}/channels"
         r = team("POST", path, me, {"channel_type": "weaver", "config": {"robot_token": "t", "callback_secret": "short"}})
@@ -137,3 +149,25 @@ def test_run_result_goes_back_to_platform(cp: Cp, me: Node, engine: str) -> None
         replies = [m for m in must(team("GET", f"/chats/{res['chat_id']}/messages?limit=50", me), "读对话")["messages"]
                    if m["role"] == "assistant"]
         assert replies and "acc-pong" in replies[0]["content"], replies
+
+
+@pytest.mark.case("W-1155")
+def test_admin_platform_switch(cp: Cp, me: Node) -> None:
+    with platforms(cp, dingtalk=False, weaver=False), space_with_employees(cp, me) as (sid, made):
+        view = cp.must("admin_channel_settings_get")
+        assert (view["dingtalk"], view["weaver"], view["public_base_url_configured"]) == (False, False, True), view
+        assert must(team("GET", "/channels/config", me), "读渠道开关") == {"enabled": False, "types": []}
+        emp = new_employee(me, sid, made)
+        ding = {"channel_type": "dingtalk", "config": {"app_key": acc_name("ak"), "app_secret": "acc-sk"}}
+        r = team("POST", f"/employees/{emp['id']}/channels", me, ding)
+        assert (r.status, r.body.get("code")) == (400, "team_channel_type_disabled"), r.body
+        r = cp.admin("admin_channel_settings_set", {"dingtalk": "yes"})
+        assert not r.ok, f"开关值不是布尔也存进去了: {r.body!r:.300}"
+
+        assert cp.must("admin_channel_settings_set", {"dingtalk": True})["dingtalk"] is True
+        assert [t["type"] for t in must(team("GET", "/channels/config", me), "读渠道开关")["types"]] == ["dingtalk"]
+        inst = must(team("POST", f"/employees/{emp['id']}/channels", me, ding), "连钉钉")["id"]
+        cp.must("admin_channel_settings_set", {"dingtalk": False})
+        assert inst not in [c["id"] for c in must(team("GET", f"/spaces/{sid}/channels", me), "列空间连接")]
+        cp.must("admin_channel_settings_set", {"dingtalk": True})
+        assert inst in [c["id"] for c in must(team("GET", f"/spaces/{sid}/channels", me), "列空间连接")], "重新打开后连接没回来"

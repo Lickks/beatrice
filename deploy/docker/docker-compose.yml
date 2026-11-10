@@ -116,8 +116,7 @@ services:
       AWB_PUBLIC_BASE_URL: http://${AWB_LAB_HOST:-127.0.0.1}:8787
       AWB_TOKEN_SIGNING_PRIVATE_KEY: /data/signing/node-token.key
       AWB_TOKEN_SIGNING_PUBLIC_KEY: /data/signing/node-token.pub
-      # 聊天工具渠道（ADR-0043）：lab 固定一把加密密钥，并打开验收用的测试渠道
-      AWB_CHANNEL_SECRET_KEY: ${AWB_CHANNEL_SECRET_KEY:-YmVhdHJpY2UtbGFiLWNoYW5uZWwta2V5LTMyYnl0ZXM=}
+      # 聊天工具渠道（ADR-0043）：打开验收用的测试渠道（钉钉、泛微在管理端按平台打开）
       AWB_CHANNEL_TEST: "1"
       # 节点升级：lab 用自己的一对测试签名密钥（私钥在 acceptance/lab/，只给验收用例签假镜像）。
       AWB_UPGRADER_TOKEN: ${AWB_UPGRADER_TOKEN:-upgrader-lab-token}

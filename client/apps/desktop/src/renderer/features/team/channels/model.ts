@@ -1,6 +1,6 @@
 /**
- * 聊天工具渠道（ADR-0043）：数字员工连钉钉、泛微 E10 的机器人。控制面配了 AWB_CHANNEL_SECRET_KEY 才开放，
- * 没开放时 `GET /team/v1/channels/config` 返回 `enabled: false`，「集成」页签和「消息渠道」设置页都不出现。
+ * 聊天工具渠道（ADR-0043）：数字员工连钉钉、泛微 E10 的机器人。管理端「聊天工具渠道」按平台打开，
+ * `GET /team/v1/channels/config` 只列打开了的平台；一个都没开时 `enabled: false`，「集成」页签和「消息渠道」设置页都不出现。
  */
 import { teamApi } from '../api';
 

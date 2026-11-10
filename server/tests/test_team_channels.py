@@ -17,13 +17,12 @@ from awb_cp.team.core import iso, iso_after
 import team_harness
 from team_harness import TeamHarness
 
-KEY = base64.b64encode(b"k" * 32).decode()
 SECRET = "test-secret-1"
+BOTH = {"dingtalk": True, "weaver": True}
 
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("AWB_CHANNEL_SECRET_KEY", KEY)
     monkeypatch.setattr(team_harness, "Settings", functools.partial(team_harness.Settings,
                                                                      public_base_url="http://cp.test/"))
     monkeypatch.setenv("AWB_CHANNEL_TEST", "1")
@@ -32,6 +31,7 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def setup(access: str = "space") -> SimpleNamespace:
     h = TeamHarness()
+    h.service.set_channel_settings(BOTH)
     h.ctx.services["channels"].spawn = lambda fn: fn()
     alice, bob, carol, zed = (h.add_user(n) for n in ("alice", "bob", "carol", "zed"))
     emp = h.store.create_user(username="emp-a", password="x", kind="ai")
@@ -98,20 +98,70 @@ def finish(x, run_id, output="done", status="complete"):
 # ---------------------------------------------------------------------------
 
 
-def test_disabled_without_secret_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("AWB_CHANNEL_SECRET_KEY")
-    h = TeamHarness()
-    alice = h.add_user("alice")
-    r = h.client.get("/team/v1/channels/config", headers=alice["headers"])
-    assert r.json()["result"] == {"enabled": False, "types": []}
-    assert h.client.get("/team/v1/spaces/tsp/channels", headers=alice["headers"]).status_code == 404
-    assert "channels" not in h.ctx.services
+def test_platforms_off_until_admin_enables_them() -> None:
+    x = setup()
+    x.h.service.set_channel_settings({"dingtalk": False, "weaver": False})
+    assert api(x, "GET", "/v1/channels/config", x.bob) == {"enabled": False, "types": []}
+    ding = {"channel_type": "dingtalk", "config": {"app_key": "ak-1", "app_secret": "sk-1"}}
+    r = api(x, "POST", f"/v1/employees/{x.emp}/channels", x.alice, ding, status=400)
+    assert r["code"] == "team_channel_type_disabled"
+    # 只开钉钉：界面只列钉钉
+    assert x.h.service.set_channel_settings({"dingtalk": True}) == {
+        "dingtalk": True, "weaver": False, "public_base_url_configured": True}
+    assert [t["type"] for t in api(x, "GET", "/v1/channels/config", x.bob)["types"]] == ["dingtalk"]
+    view = api(x, "POST", f"/v1/employees/{x.emp}/channels", x.alice, ding)
+    # 关掉后：连接不列出、消息不处理；重新打开照旧
+    x.h.service.set_channel_settings({"dingtalk": False})
+    assert [c["channel_type"] for c in api(x, "GET", "/v1/spaces/tsp/channels", x.alice)] == ["test"]
+    with x.h.ctx.session() as s:
+        assert s.get(tm.TeamChannelInstallation, view["id"]).status == "active"
+    x.h.service.set_channel_settings({"dingtalk": True})
+    assert view["id"] in [c["id"] for c in api(x, "GET", "/v1/spaces/tsp/channels", x.alice)]
 
 
-def test_secret_key_requires_public_url(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_platform_switch_drops_messages_while_off() -> None:
+    x = setup()
+    bind(x, "u-alice", x.alice)
+    with x.h.ctx.session() as s:
+        s.get(tm.TeamChannelInstallation, x.inst).channel_type = "dingtalk"  # 借测试连接验关掉的平台
+    x.h.service.set_channel_settings({"dingtalk": False})
+    assert x.h.ctx.services["channels"].handle(ce.InboundMessage(
+        installation_id=x.inst, message_id="m-off", chat_id="c-1", chat_type="p2p", sender_id="u-alice",
+        text="hi")).drop_reason == "platform_disabled"
+
+
+def test_admin_switch_needs_public_url_and_bools(monkeypatch: pytest.MonkeyPatch) -> None:
+    from awb_cp.service import ControlPlaneError
+
     monkeypatch.setattr(team_harness, "Settings", functools.partial(team_harness.Settings, public_base_url=None))
-    with pytest.raises(RuntimeError, match="AWB_PUBLIC_BASE_URL"):
-        TeamHarness()
+    h = TeamHarness()
+    with pytest.raises(ControlPlaneError, match="public base URL"):
+        h.service.set_channel_settings({"weaver": True})
+    assert h.service.channel_settings_view() == {"dingtalk": False, "weaver": False, "public_base_url_configured": False}
+    h.service.apply_platform_settings({"public_base_url": "http://cp.example/"})
+    with pytest.raises(ControlPlaneError, match="true or false"):
+        h.service.set_channel_settings({"weaver": "yes"})
+    assert h.service.set_channel_settings({"weaver": True})["weaver"] is True
+
+
+def test_startup_retires_encrypted_secrets_column() -> None:
+    """1.7.0 开发期的库：凭证列叫 secrets_enc（加密）。启动时删掉它，那些连接改成已断开，要人重新连。"""
+    from sqlalchemy import create_engine, inspect, text
+    from awb_cp.control_store import ControlStore
+
+    engine = create_engine("sqlite://", future=True)
+    ControlStore(engine=engine)
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE team_channel_installations DROP COLUMN secrets_json"))
+        conn.execute(text("ALTER TABLE team_channel_installations ADD COLUMN secrets_enc TEXT NOT NULL DEFAULT ''"))
+        conn.execute(text("INSERT INTO team_channel_installations (id, space_id, employee_id, channel_type, app_id, "
+                          "config_json, secrets_enc, bot_name, installer_id, status, created_at, updated_at) VALUES "
+                          "('i1', 's', 'e', 'dingtalk', 'ak', '{}', 'gAAAA', '', 'u', 'active', 't', 't')"))
+    ControlStore(engine=engine)
+    assert "secrets_enc" not in {c["name"] for c in inspect(engine).get_columns("team_channel_installations")}
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT status, secrets_json FROM team_channel_installations")).one() == ("revoked", "{}")
+    ControlStore(engine=engine)  # 可重入
 
 
 def test_config_lists_ui_platforms_without_test() -> None:
@@ -145,10 +195,10 @@ def test_connect_validates_fields_permissions_and_uniqueness() -> None:
                               mcp_config_json={}, created_at=iso(), updated_at=iso()))
     assert api(x, "POST", f"/v1/employees/{other['id']}/channels", x.alice, ding, status=409)["code"] == \
         "team_channel_app_in_use"
-    # 密钥加密入库，接口不回
+    # 密钥照 GitLab 令牌的口径存库，接口不回
     with x.h.ctx.session() as s:
-        row = s.get(tm.TeamChannelInstallation, view["id"])
-        assert "sk-1" not in row.secrets_enc and "app_secret" not in view["config"]
+        assert s.get(tm.TeamChannelInstallation, view["id"]).secrets_json == {"app_secret": "sk-1"}
+    assert "sk-1" not in str(view) and "sk-1" not in str(api(x, "GET", "/v1/spaces/tsp/channels", x.alice))
     assert [c["channel_type"] for c in api(x, "GET", path, x.bob)] == ["test", "dingtalk"]
     listed = api(x, "GET", "/v1/spaces/tsp/channels?channel_type=dingtalk", x.bob)
     assert [c["id"] for c in listed] == [view["id"]] and listed[0]["can_manage"] is False

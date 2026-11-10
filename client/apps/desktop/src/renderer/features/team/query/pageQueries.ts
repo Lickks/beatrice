@@ -218,7 +218,7 @@ export const vcsConnectionsOptions = (spaceId: string) =>
     enabled: !!spaceId,
   });
 export const channelKeys = {
-  /** 账号级：控制面开没开放渠道，不分团队空间 */
+  /** 账号级：管理端开了哪些平台，不分团队空间；每次挂载都重取，管理员刚打开、关掉就能跟上 */
   config: () => ['team', 'channels', 'config'] as const,
   all: (spaceId: string) => ['workspaces', spaceId, 'channels'] as const,
   space: (spaceId: string) => ['workspaces', spaceId, 'channels', 'space'] as const,
@@ -228,7 +228,7 @@ export const channelConfigOptions = () =>
   queryOptions({
     queryKey: channelKeys.config(),
     queryFn: () => teamApi.get<ChannelsConfig>('/team/v1/channels/config'),
-    staleTime: 5 * 60_000,
+    staleTime: 0,
   });
 export const spaceChannelsOptions = (spaceId: string, enabled = true) =>
   queryOptions({

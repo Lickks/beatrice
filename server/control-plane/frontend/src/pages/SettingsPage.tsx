@@ -1,15 +1,19 @@
-// 平台设置：概况 / 对外访问 / 认证方式 / LDAP 登录 / GitLab 反馈 / 会话与工作区。
+// 平台设置：概况 / 对外访问 / 认证方式 / LDAP 登录 / 聊天工具渠道 / GitLab 反馈 / 会话与工作区。
 // 模型目录在 /models，分组在 /model-groups，额度在 /quotas。客户端设置页同款布局，当前分区写在 ?section=。
 // 所有分区共用一份表单：改了哪儿左边导航就亮个点，底部浮条统一「放弃 / 保存」，只提交改过的字段。
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
+  getChannelSettings,
   getLdapSettings,
   listClientReleases,
   MODEL_ENGINE_LABELS,
   MODEL_ENGINES,
+  setChannelSettings,
   setLdapSettings,
   testLdapSettings,
+  type ChannelSettings,
+  type ChannelSwitches,
   type ClientRelease,
   type ControlSettings,
   type ControlSettingsPatch,
@@ -41,6 +45,7 @@ const ITEMS = [
   { id: "access", label: "对外访问" },
   { id: "auth", label: "认证方式" },
   { id: "ldap", label: "LDAP 登录" },
+  { id: "channels", label: "聊天工具渠道" },
   { id: "gitlab", label: "GitLab 反馈" },
   { id: "session", label: "会话与工作区" },
 ] as const;
@@ -66,6 +71,8 @@ type FormState = {
   clearGitlabToken: boolean;
   /** LDAP 走自己的接口存，绑定密码留空 = 沿用已存的 */
   ldap: LdapSettingsPatch;
+  /** 聊天工具渠道也走自己的接口存 */
+  channels: ChannelSwitches;
 };
 
 const LDAP_DEFAULT: LdapSettingsPatch = {
@@ -79,7 +86,7 @@ function toLdapForm(ldap: LdapSettings | null): LdapSettingsPatch {
   return { ...LDAP_DEFAULT, ...rest, bind_password: "" };
 }
 
-function toForm(settings: ControlSettings | null, ldap: LdapSettings | null = null): FormState {
+function toForm(settings: ControlSettings | null, ldap: LdapSettings | null = null, channels: ChannelSettings | null = null): FormState {
   const modes = savedAuthModes(settings);
   return {
     publicUrl: settings?.public_base_url || "",
@@ -98,6 +105,7 @@ function toForm(settings: ControlSettings | null, ldap: LdapSettings | null = nu
     gitlabToken: "",
     clearGitlabToken: false,
     ldap: toLdapForm(ldap),
+    channels: { dingtalk: channels?.dingtalk === true, weaver: channels?.weaver === true },
   };
 }
 
@@ -105,6 +113,7 @@ const SECTION_KEYS: Record<Exclude<SectionId, "overview">, (keyof FormState)[]> 
   access: ["publicUrl", "gatewayUrl", "gatewayKey", "clearGatewayKey"],
   auth: ["authMode", "codexAuthMode"],
   ldap: ["ldap"],
+  channels: ["channels"],
   gitlab: ["gitlabUrl", "gitlabProject", "gitlabToken", "clearGitlabToken"],
   session: ["sessionIdleMinutes", "uploadMaxMb", "uploadSshEnabled", "workspaceQuotaEnabled", "workspaceQuotaMb"],
 };
@@ -205,6 +214,21 @@ export default function SettingsPage() {
   const [ldapError, setLdapError] = useState("");
   const [ldapTest, setLdapTest] = useState<{ busy: boolean; result?: string; tone?: "ok" | "err" }>({ busy: false });
 
+  const [channels, setChannels] = useState<ChannelSettings | null>(null);
+  const [channelsError, setChannelsError] = useState("");
+  const loadChannels = useCallback(async () => {
+    if (!token) return;
+    try {
+      setChannels(await getChannelSettings(token));
+      setChannelsError("");
+    } catch (error) {
+      setChannelsError(`聊天工具渠道读取失败：admin_channel_settings_get · ${errorMessage(error)}`);
+    }
+  }, [token]);
+  useEffect(() => {
+    void loadChannels();
+  }, [loadChannels]);
+
   const loadLdap = useCallback(async () => {
     if (!token) return;
     try {
@@ -220,8 +244,8 @@ export default function SettingsPage() {
 
   // 设置重新读到 / 保存成功后，表单回到服务端的值。
   useEffect(() => {
-    setForm(toForm(settings, ldap));
-  }, [settings, ldap]);
+    setForm(toForm(settings, ldap, channels));
+  }, [settings, ldap, channels]);
 
   const loadRelease = useCallback(async () => {
     if (!token) return;
@@ -237,7 +261,7 @@ export default function SettingsPage() {
     void loadRelease();
   }, [loadRelease]);
 
-  const saved = useMemo(() => toForm(settings, ldap), [settings, ldap]);
+  const saved = useMemo(() => toForm(settings, ldap, channels), [settings, ldap, channels]);
   const setField = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((current) => ({ ...current, [key]: value }));
 
   // 密钥字段：只有真输入了新值才算改动，留空不覆盖
@@ -245,10 +269,11 @@ export default function SettingsPage() {
     if (key === "gatewayKey") return form.gatewayKey.trim() !== "";
     if (key === "gitlabToken") return form.gitlabToken.trim() !== "";
     if (key === "ldap") return JSON.stringify(form.ldap) !== JSON.stringify(saved.ldap);
+    if (key === "channels") return JSON.stringify(form.channels) !== JSON.stringify(saved.channels);
     return form[key] !== saved[key];
   };
   const sectionDirty = (id: keyof typeof SECTION_KEYS) => SECTION_KEYS[id].some(keyChanged);
-  const dirtyMap = { access: sectionDirty("access"), auth: sectionDirty("auth"), ldap: sectionDirty("ldap"), gitlab: sectionDirty("gitlab"), session: sectionDirty("session") };
+  const dirtyMap = { access: sectionDirty("access"), auth: sectionDirty("auth"), ldap: sectionDirty("ldap"), channels: sectionDirty("channels"), gitlab: sectionDirty("gitlab"), session: sectionDirty("session") };
   const setLdapField = <K extends keyof LdapSettingsPatch>(key: K, value: LdapSettingsPatch[K]) =>
     setForm((current) => ({ ...current, ldap: { ...current.ldap, [key]: value } }));
   const dirty = Object.values(dirtyMap).some(Boolean);
@@ -301,9 +326,22 @@ export default function SettingsPage() {
         return;
       }
     }
+    // 对外访问地址和渠道开关一起改时，先存地址：打开渠道要求地址已填
     if (Object.keys(built.patch).length > 0) {
       const result = await saveSettings(token, built.patch, built.success);
-      if (result) setSettings(result);
+      if (!result) {
+        setBusy(false);
+        return;
+      }
+      setSettings(result);
+    }
+    if (dirtyMap.channels) {
+      try {
+        setChannels(await setChannelSettings(token, form.channels));
+        if (Object.keys(built.patch).length === 0 && !dirtyMap.ldap) notifyOk("聊天工具渠道已保存");
+      } catch (error) {
+        notifyErr(`聊天工具渠道没保存：${errorMessage(error)}`);
+      }
     }
     setBusy(false);
   };
@@ -319,7 +357,7 @@ export default function SettingsPage() {
     }
   };
 
-  const discard = () => setForm(toForm(settings, ldap));
+  const discard = () => setForm(toForm(settings, ldap, channels));
 
   const modes = savedAuthModes(settings);
   const authModes = settings?.auth?.modes?.length ? settings.auth.modes : ["gateway", "claude_subscription"];
@@ -499,6 +537,23 @@ export default function SettingsPage() {
               {ldapTest.result && <StatusDot tone={ldapTest.tone === "ok" ? "ok" : "bad"}>{ldapTest.result}</StatusDot>}
             </div>
           </SettingsRow>
+        </Section>
+      )}
+
+      {section === "channels" && (
+        <Section title="聊天工具渠道" flush>
+          {channelsError && <ErrorBar onRetry={() => void loadChannels()}>{channelsError}</ErrorBar>}
+          <SettingsRow label="钉钉" desc="打开后，团队空间里的数字员工可以连钉钉机器人，成员在钉钉私聊或在群里 @ 它干活。">
+            <Switch label="钉钉" checked={form.channels.dingtalk} onChange={(value) => setForm((current) => ({ ...current, channels: { ...current.channels, dingtalk: value } }))} />
+          </SettingsRow>
+          <SettingsRow label="泛微 E10" desc="打开后，数字员工可以连泛微 E10 工作消息里的机器人；还要在 E10 二开服务里部署桥接插件。">
+            <Switch label="泛微 E10" checked={form.channels.weaver} onChange={(value) => setForm((current) => ({ ...current, channels: { ...current.channels, weaver: value } }))} />
+          </SettingsRow>
+          {channels && !channels.public_base_url_configured && !saved.publicUrl ? (
+            <Note tone="warn">打开前先在「对外访问」里填对外访问地址：成员第一次在聊天工具里找数字员工时，要打开这个地址关联 Beatrice 账号。</Note>
+          ) : (
+            <Note>关掉某个平台后，已连接的机器人不再处理消息，重新打开后照常。连接、断开机器人在客户端数字员工详情的「能力 → 集成」里。</Note>
+          )}
         </Section>
       )}
 

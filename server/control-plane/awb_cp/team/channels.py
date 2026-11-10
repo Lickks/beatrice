@@ -1,6 +1,7 @@
 """聊天工具渠道的对外接口（ADR-0043）：连接 / 断开机器人、账号绑定页、lab 测试渠道。引擎见 channel_engine。
 
-没配 ``AWB_CHANNEL_SECRET_KEY`` 时只有 ``GET /v1/channels/config`` 返回 ``enabled: false``，桌面据此藏起入口。
+管理端「聊天工具渠道」按平台打开；``GET /v1/channels/config`` 只列打开了的平台，一个都没开时 ``enabled: false``，
+桌面据此藏起入口。没打开的平台不能新连，已有连接不列出、消息不处理，重新打开后照旧。
 权限照 Multica 钉钉：员工所有者或团队空间 owner / admin 能连接、断开；能看到这名员工的人能看连接。
 """
 
@@ -17,7 +18,13 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from awb_cp.service import AccountNotProvisionedError, ControlPlaneError, LdapUnavailableError, LoginError
+from awb_cp.service import (
+    CHANNEL_PLATFORMS,
+    AccountNotProvisionedError,
+    ControlPlaneError,
+    LdapUnavailableError,
+    LoginError,
+)
 from awb_cp.team import channel_engine as ce
 from awb_cp.team import models as tm
 from awb_cp.team.core import (
@@ -40,8 +47,6 @@ from awb_cp.team.core import (
     user_dependency,
 )
 
-#: 界面上能连的平台（test 只在 lab 开、不进界面）
-UI_TYPES = ("dingtalk", "weaver")
 
 
 def _employee(session: Session, employee_id: str, user_id: str) -> tm.TeamEmployee:
@@ -69,11 +74,13 @@ def _publish_changed(session: Session, inst: tm.TeamChannelInstallation, actor_i
             space_id=inst.space_id, actor_type=ACTOR_MEMBER, actor_id=actor_id)
 
 
-def connect(session: Session, config: ce.ChannelConfig, employee: tm.TeamEmployee, user_id: str,
+def connect(session: Session, ctx: TeamContext, employee: tm.TeamEmployee, user_id: str,
             channel_type: str, values: Any) -> tm.TeamChannelInstallation:
     spec = ce.SPECS.get(channel_type)
-    if spec is None or (channel_type == "test" and not config.test_enabled):
+    if spec is None:
         raise TeamError(f"unsupported channel type {channel_type!r}", "team_channel_type_invalid")
+    if channel_type not in ce.active_types(ctx):
+        raise TeamError(f"{channel_type} is not enabled by the administrator", "team_channel_type_disabled")
     if not can_manage_employee(session, employee, user_id):
         raise TeamForbidden("only the employee owner or a team space owner / admin can connect it",
                             "team_channel_manage_forbidden")
@@ -101,7 +108,7 @@ def connect(session: Session, config: ce.ChannelConfig, employee: tm.TeamEmploye
     now = iso()
     inst = tm.TeamChannelInstallation(
         id=new_id("tchi"), space_id=employee.space_id, employee_id=employee.user_id, channel_type=channel_type,
-        app_id=app_id, config_json=public, secrets_enc=config.seal(secrets), bot_name="", installer_id=user_id,
+        app_id=app_id, config_json=public, secrets_json=secrets, bot_name="", installer_id=user_id,
         status="active", created_at=now, updated_at=now)
     session.add(inst)
     session.flush()
@@ -213,10 +220,10 @@ class TestChannel:
         return message_id
 
 
-def _test_installation(ctx: TeamContext, config: ce.ChannelConfig, inst_id: str, secret: str | None) -> None:
+def _test_installation(ctx: TeamContext, inst_id: str, secret: str | None) -> None:
     with ctx.session() as session:
         inst = session.get(tm.TeamChannelInstallation, inst_id)
-        if inst is None or inst.channel_type != "test" or config.open(inst.secrets_enc).get("secret") != secret:
+        if inst is None or inst.channel_type != "test" or (inst.secrets_json or {}).get("secret") != secret:
             raise TeamNotFound("test channel not found", "team_channel_not_found")
 
 
@@ -238,27 +245,24 @@ def _media(items: Any) -> list[ce.Media]:
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
-    config = ce.load_config(ctx.settings)
     current_user = user_dependency(ctx)
+    test_enabled = ce.test_channel_enabled()
 
     @router.get("/v1/channels/config")
     def channel_config(user: dict = Depends(current_user)) -> Any:
-        if config is None:
-            return ok({"enabled": False, "types": []})
-        return ok({"enabled": True, "types": [
+        enabled = ctx.service.channel_enabled_types()
+        types = [t for t in CHANNEL_PLATFORMS if t in enabled]  # test 渠道不进界面
+        return ok({"enabled": bool(types), "types": [
             {"type": t, "fields": [{"key": f.key, "secret": f.secret, "min_len": f.min_len} for f in ce.SPECS[t].fields],
-             "adapter_ready": t in ce.FACTORIES} for t in UI_TYPES]})
+             "adapter_ready": t in ce.FACTORIES} for t in types]})
 
-    if config is None:
-        return
-
-    supervisor = ce.Supervisor(ctx, config)
-    engine = ce.Router(ctx, config, supervisor)
+    supervisor = ce.Supervisor(ctx)
+    engine = ce.Router(ctx, supervisor)
     supervisor.handler = engine.handle
     ctx.services["channels"] = engine
     ctx.bus.on("run.status_changed", engine.on_run_status_changed)
     ctx.jobs.add("channel-supervisor", 5.0, supervisor.reconcile)
-    if config.test_enabled:
+    if test_enabled:
         ce.FACTORIES["test"] = TestChannel
     else:
         ce.FACTORIES.pop("test", None)
@@ -269,6 +273,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             employee = _employee(session, employee_id, user["id"])
             rows = session.scalars(select(tm.TeamChannelInstallation).where(
                 tm.TeamChannelInstallation.employee_id == employee.user_id,
+                tm.TeamChannelInstallation.channel_type.in_(list(ce.active_types(ctx))),
                 tm.TeamChannelInstallation.status == "active").order_by(tm.TeamChannelInstallation.created_at))
             return ok([_view(session, row, user["id"], supervisor) for row in rows])
 
@@ -277,7 +282,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                         user: dict = Depends(current_user)) -> Any:
         with ctx.session() as session:
             employee = _employee(session, employee_id, user["id"])
-            inst = connect(session, config, employee, user["id"], str(body.get("channel_type") or ""),
+            inst = connect(session, ctx, employee, user["id"], str(body.get("channel_type") or ""),
                            body.get("config"))
             view = _view(session, inst, user["id"], supervisor)
         supervisor.reconcile()
@@ -287,8 +292,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def space_channels(space_id: str, channel_type: str = Query(default=""), user: dict = Depends(current_user)) -> Any:
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            query = select(tm.TeamChannelInstallation).where(tm.TeamChannelInstallation.space_id == space_id,
-                                                             tm.TeamChannelInstallation.status == "active")
+            query = select(tm.TeamChannelInstallation).where(
+                tm.TeamChannelInstallation.space_id == space_id, tm.TeamChannelInstallation.status == "active",
+                tm.TeamChannelInstallation.channel_type.in_(list(ce.active_types(ctx))))
             if channel_type:
                 query = query.where(tm.TeamChannelInstallation.channel_type == channel_type)
             out = []
@@ -326,13 +332,13 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     # ---------------- lab 测试渠道 ----------------
 
-    if not config.test_enabled:
+    if not test_enabled:
         return
 
     @router.post("/hooks/channel-test/{installation_id}/inbound")
     def test_inbound(installation_id: str, body: dict[str, Any] = Body(default_factory=dict),
                      x_channel_test_secret: str | None = Header(default=None)) -> Any:
-        _test_installation(ctx, config, installation_id, x_channel_test_secret)
+        _test_installation(ctx, installation_id, x_channel_test_secret)
         msg = ce.InboundMessage(
             installation_id=installation_id, message_id=str(body.get("message_id") or ""),
             chat_id=str(body.get("chat_id") or ""), chat_type=str(body.get("chat_type") or ce.P2P),
@@ -345,6 +351,6 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     @router.get("/hooks/channel-test/{installation_id}/outbox")
     def test_outbox(installation_id: str, x_channel_test_secret: str | None = Header(default=None)) -> Any:
-        _test_installation(ctx, config, installation_id, x_channel_test_secret)
+        _test_installation(ctx, installation_id, x_channel_test_secret)
         with _OUTBOX_LOCK:
             return ok(list(TEST_OUTBOX.get(installation_id, [])))

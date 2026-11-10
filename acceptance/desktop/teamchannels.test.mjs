@@ -1,11 +1,12 @@
 // Team · 聊天工具渠道（ADR-0043）：D-2271 员工详情「能力 → 集成」连接 / 断开泛微、钉钉；
 // D-2272 设置「消息渠道」按平台列出连了机器人的数字员工，能直接断开。
-// lab 控制面配了 AWB_CHANNEL_SECRET_KEY；钉钉、泛微的收发适配器还没写，连上后状态是「尚未接通」。
+// 开头经管理端接口打开钉钉、泛微，收尾还原；收发适配器还没写，连上后状态是「尚未接通」。
 // 团队空间、数字员工经控制面对外接口准备；收尾删空间，再删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
+let switches;
 const cleanups = [];
 const aiUsers = [];
 
@@ -35,6 +36,8 @@ async function prepare() {
 }
 
 before(async () => {
+  switches = await admin('admin_channel_settings_get');
+  await admin('admin_channel_settings_set', { dingtalk: true, weaver: true });
   ({ page } = await app());
 });
 after(async () => {
@@ -46,6 +49,11 @@ after(async () => {
     try {
       await admin('admin_operator_node_data_cleanup', { name: username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
       await admin('admin_operator_delete', { name: username });
+    } catch (error) { errors.push(error); }
+  }
+  if (switches) {
+    try {
+      await admin('admin_channel_settings_set', { dingtalk: switches.dingtalk, weaver: switches.weaver });
     } catch (error) { errors.push(error); }
   }
   try {

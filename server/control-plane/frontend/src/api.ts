@@ -489,6 +489,18 @@ export function testLdapSettings(token: string, settings: LdapSettingsPatch) {
   return rpc<{ ok: boolean; user_count: number }>(token, "admin_ldap_settings_test", settings);
 }
 
+/** 聊天工具渠道（数字员工接钉钉、泛微）按平台的开关；打开前要先有对外访问地址 */
+export type ChannelSettings = { dingtalk: boolean; weaver: boolean; public_base_url_configured: boolean };
+export type ChannelSwitches = Pick<ChannelSettings, "dingtalk" | "weaver">;
+
+export function getChannelSettings(token: string) {
+  return rpc<ChannelSettings>(token, "admin_channel_settings_get");
+}
+
+export function setChannelSettings(token: string, switches: ChannelSwitches) {
+  return rpc<ChannelSettings>(token, "admin_channel_settings_set", switches);
+}
+
 export type LdapUserBrief = { id: string; username: string; display_name?: string | null; ldap_username?: string | null; lifecycle?: string };
 
 export type LdapDirectoryEntry = {

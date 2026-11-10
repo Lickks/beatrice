@@ -154,6 +154,11 @@ def operator_identifier(params: dict[str, Any]) -> str:
     return str(params.get("user_id") or params.get("id") or params.get("name") or "")
 
 
+#: 管理端能开关的聊天平台（ADR-0043）和开关存在 platform_settings 里的键
+CHANNEL_PLATFORMS = ("dingtalk", "weaver")
+CHANNEL_SETTINGS_KEY = "team.channels"
+
+
 class ControlPlaneError(RuntimeError):
     code = "control_plane_error"
 
@@ -598,6 +603,37 @@ class ControlPlaneService:
             return fn(*args)
         except ldap_auth.LdapUnavailable as exc:
             raise LdapUnavailableError(str(exc)) from exc
+
+    # ---- 聊天工具渠道（ADR-0043）------------------------------------------
+
+    def channel_enabled_types(self) -> set[str]:
+        """管理端打开了的聊天平台。没存过 = 全关。"""
+        saved = self.store.get_platform_setting(CHANNEL_SETTINGS_KEY)
+        saved = saved if isinstance(saved, dict) else {}
+        return {t for t in CHANNEL_PLATFORMS if saved.get(t) is True}
+
+    def channel_settings_view(self) -> dict[str, Any]:
+        enabled = self.channel_enabled_types()
+        return {**{t: t in enabled for t in CHANNEL_PLATFORMS}, "public_base_url_configured": bool(self.public_base_url())}
+
+    def public_base_url(self) -> str:
+        """管理端「对外访问地址」（首次启动取 AWB_PUBLIC_BASE_URL）。"""
+        return str(self.runtime_settings()["settings"].get("public_base_url") or "").rstrip("/")
+
+    def set_channel_settings(self, params: dict[str, Any]) -> dict[str, Any]:
+        """``{dingtalk: bool, weaver: bool}``，没给的平台沿用原来的。成员关联账号的链接用对外访问地址，没填不能打开。"""
+        enabled = self.channel_enabled_types()
+        for t in CHANNEL_PLATFORMS:
+            if t not in params:
+                continue
+            if not isinstance(params[t], bool):
+                raise ControlPlaneError(f"{t} must be true or false")
+            (enabled.add if params[t] else enabled.discard)(t)
+        if enabled and not self.public_base_url():
+            raise ControlPlaneError("fill in the public base URL first: members open it to link their chat accounts")
+        self.store.set_platform_setting(CHANNEL_SETTINGS_KEY, {t: t in enabled for t in CHANNEL_PLATFORMS},
+                                        updated_by="admin")
+        return self.channel_settings_view()
 
     def ldap_settings_view(self) -> dict[str, Any]:
         cfg = self.ldap_config()

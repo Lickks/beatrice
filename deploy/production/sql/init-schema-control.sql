@@ -364,7 +364,7 @@ CREATE TABLE IF NOT EXISTS team_channel_installations (
 	channel_type VARCHAR(16) NOT NULL, 
 	app_id VARCHAR(128) NOT NULL, 
 	config_json JSON NOT NULL, 
-	secrets_enc TEXT NOT NULL, 
+	secrets_json JSON NOT NULL, 
 	bot_name VARCHAR(256) NOT NULL, 
 	installer_id VARCHAR(64) NOT NULL, 
 	status VARCHAR(16) NOT NULL, 

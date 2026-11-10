@@ -7,13 +7,12 @@
 - :class:`Supervisor` 给每个启用中的连接起一条连接线程，断了按指数退避重连，配置改了就重连。
 
 和 Multica 的差别：控制面是单进程，不要 Multica 跨副本的连接租约和 Redis 中继；入站附件由适配器同步取回
-（``InboundMessage.media``），不走 Multica 的延迟下载与对账。
+（``InboundMessage.media``），不走 Multica 的延迟下载与对账；机器人凭证照 GitLab 令牌的口径直接存库、接口不回原文，
+开关在管理端，不用 Multica 的 ``MULTICA_<平台>_SECRET_KEY``。
 """
 
 from __future__ import annotations
 
-import base64
-import json
 import logging
 import os
 import random
@@ -21,7 +20,6 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
 
-from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import delete, event, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -36,7 +34,6 @@ from awb_cp.team.core import (
     ACTOR_MEMBER,
     TeamConflict,
     TeamContext,
-    TeamError,
     TeamForbidden,
     can_invoke_employee,
     display_name,
@@ -62,42 +59,17 @@ RECONNECT_MAX_SEC = 60.0
 
 
 # ---------------------------------------------------------------------------
-# 配置：配了 AWB_CHANNEL_SECRET_KEY 才开放渠道（照 Multica MULTICA_<平台>_SECRET_KEY）
+# 开关：钉钉、泛微由管理端「聊天工具渠道」打开（service.channel_enabled_types）；lab 的测试渠道看 AWB_CHANNEL_TEST
 # ---------------------------------------------------------------------------
 
 
-@dataclass
-class ChannelConfig:
-    fernet: Fernet
-    #: lab 用的测试渠道（AWB_CHANNEL_TEST=1）
-    test_enabled: bool
-
-    def seal(self, secrets: dict[str, str]) -> str:
-        return self.fernet.encrypt(json.dumps(secrets, sort_keys=True).encode()).decode()
-
-    def open(self, sealed: str) -> dict[str, str]:
-        try:
-            return json.loads(self.fernet.decrypt(sealed.encode()))
-        except InvalidToken as error:
-            raise TeamError("channel credentials cannot be decrypted; AWB_CHANNEL_SECRET_KEY changed?",
-                            "team_channel_secret_unreadable", status=500) from error
+def test_channel_enabled() -> bool:
+    return os.environ.get("AWB_CHANNEL_TEST", "") == "1"
 
 
-def load_config(settings: Any) -> ChannelConfig | None:
-    """没配密钥返回 None（渠道整体不开放）。配了密钥就必须有控制面对外地址（绑定链接用），否则启动时报错。"""
-    key = os.environ.get("AWB_CHANNEL_SECRET_KEY", "").strip()
-    if not key:
-        return None
-    try:
-        raw = base64.b64decode(key, validate=True)
-    except ValueError as error:
-        raise RuntimeError("AWB_CHANNEL_SECRET_KEY must be base64 of 32 random bytes (openssl rand -base64 32)") from error
-    if len(raw) != 32:
-        raise RuntimeError("AWB_CHANNEL_SECRET_KEY must be base64 of 32 random bytes (openssl rand -base64 32)")
-    if not getattr(settings, "public_base_url", None):
-        raise RuntimeError("AWB_PUBLIC_BASE_URL is required when AWB_CHANNEL_SECRET_KEY is set")
-    return ChannelConfig(fernet=Fernet(base64.urlsafe_b64encode(raw)),
-                         test_enabled=os.environ.get("AWB_CHANNEL_TEST", "") == "1")
+def active_types(ctx: TeamContext) -> set[str]:
+    """现在收发、能连接、界面上看得到的平台。"""
+    return ctx.service.channel_enabled_types() | ({"test"} if test_channel_enabled() else set())
 
 
 # ---------------------------------------------------------------------------
@@ -265,11 +237,14 @@ ISSUE_USAGE_TEXT = "请带上任务标题：\n\n/issue <标题>\n[描述]（可�
 FRESH_PENDING_TEXT = "✅ 已清空上下文，下一条消息会从头开始。"
 CHAT_STARTED_TEXT = "✅ 已新开一段对话，下一条消息会进入新对话。"
 ARCHIVED_TEXT = "⚠️ 这名数字员工已归档，不能再回复。请联系团队空间管理员。"
+NO_PUBLIC_URL_TEXT = "Beatrice 管理员还没填对外访问地址，暂时没法关联账号，请联系管理员。"
 NOT_MEMBER_TEXT = "你不是这个团队空间的成员，所以不能使用这名数字员工。请先请管理员把你加进团队空间。"
 
 
 def reply_text(res: Result, employee_name: str) -> str:
     """引擎对这条消息的处理结论要不要先回一句（运行结果另由 :func:`deliver_run` 发）。"""
+    if res.outcome == NEEDS_BINDING and not res.binding_url:
+        return NO_PUBLIC_URL_TEXT
     if res.outcome == NEEDS_BINDING:
         return (f"第一次使用「{employee_name}」需要先关联 Beatrice 账号，请在 15 分钟内打开下面的链接登录：\n"
                 f"{res.binding_url}")
@@ -300,9 +275,8 @@ def reply_text(res: Result, employee_name: str) -> str:
 
 
 class Router:
-    def __init__(self, ctx: TeamContext, config: ChannelConfig, supervisor: "Supervisor") -> None:
+    def __init__(self, ctx: TeamContext, supervisor: "Supervisor") -> None:
         self.ctx = ctx
-        self.config = config
         self.supervisor = supervisor
         #: 后台活怎么起（测试里换成同步执行）
         self.spawn: Callable[[Callable[[], None]], None] = \
@@ -333,11 +307,14 @@ class Router:
             if inst is None:
                 log.warning("channel message for unknown installation %s dropped", msg.installation_id)
                 return Result(DROPPED, "invalid_event")
-            space_id, employee_id, active = inst.space_id, inst.employee_id, inst.status == "active"
-            if not active:
-                _audit(session, inst, msg, "revoked_installation")
-        if not active:
-            return Result(DROPPED, "revoked_installation")
+            space_id, employee_id = inst.space_id, inst.employee_id
+            # 管理端关掉了这个平台：消息不处理，连接留着，重新打开后照常
+            reason = ("revoked_installation" if inst.status != "active"
+                      else "" if inst.channel_type in active_types(self.ctx) else "platform_disabled")
+            if reason:
+                _audit(session, inst, msg, reason)
+        if reason:
+            return Result(DROPPED, reason)
 
         token = self._claim(space_id, msg) if msg.message_id else ""
         if token is None:
@@ -517,12 +494,15 @@ class Router:
                          created_by_id=user_id).id
 
     def _binding_url(self, session: Session, inst: tm.TeamChannelInstallation, msg: InboundMessage) -> str:
+        base = self.ctx.service.public_base_url()  # 管理端「对外访问地址」，每次现取
+        if not base:
+            log.warning("channel binding link not sent: the public base URL is empty")
+            return ""
         token = new_token("tchbind")
         session.add(tm.TeamChannelBindingToken(
             token_hash=sha256_hex(token), installation_id=inst.id, external_user_id=msg.sender_id,
             space_id=inst.space_id, expires_at=iso_after(BINDING_TOKEN_TTL_SEC), created_at=iso()))
-        # 管理端设置页能改对外地址，每次现取
-        return f"{str(self.ctx.settings.public_base_url or '').rstrip('/')}/team/channel-bind?token={token}"
+        return f"{base}/team/channel-bind?token={token}"
 
     # ---------------- 回复 ----------------
 
@@ -607,22 +587,21 @@ class _Link:
 class Supervisor:
     """每个启用中、平台已有适配器的连接起一条线程：connect 阻塞期间算已连接，抛错就退避重连。"""
 
-    def __init__(self, ctx: TeamContext, config: ChannelConfig) -> None:
+    def __init__(self, ctx: TeamContext) -> None:
         self.ctx = ctx
-        self.config = config
         self.handler: Callable[[InboundMessage], Result] | None = None
         self._links: dict[str, _Link] = {}
         self._lock = threading.Lock()
 
     def info(self, inst: tm.TeamChannelInstallation) -> InstallationInfo:
         return InstallationInfo(id=inst.id, channel_type=inst.channel_type, config=dict(inst.config_json or {}),
-                                secrets=self.config.open(inst.secrets_enc), updated_at=inst.updated_at)
+                                secrets=dict(inst.secrets_json or {}), updated_at=inst.updated_at)
 
     def reconcile(self) -> None:
         with self.ctx.session() as session:
             rows = list(session.scalars(select(tm.TeamChannelInstallation).where(
                 tm.TeamChannelInstallation.status == "active",
-                tm.TeamChannelInstallation.channel_type.in_(list(FACTORIES)))))
+                tm.TeamChannelInstallation.channel_type.in_(list(set(FACTORIES) & active_types(self.ctx))))))
             wanted = {row.id: self.info(row) for row in rows}
         with self._lock:
             for inst_id, link in list(self._links.items()):
@@ -665,7 +644,7 @@ class Supervisor:
         """界面上的连接状态：connected / connecting / error / disconnected / unsupported（平台还没有适配器）。"""
         if inst.status != "active":
             return {"state": "disconnected", "error": ""}
-        if inst.channel_type not in FACTORIES:
+        if inst.channel_type not in FACTORIES or inst.channel_type not in active_types(self.ctx):
             return {"state": "unsupported", "error": ""}
         link = self._links.get(inst.id)
         if link is None:

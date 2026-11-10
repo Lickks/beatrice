@@ -67,6 +67,8 @@ _RETIRED_TEAM_COLUMNS = (
     *(("team_goal_ledger", c, None) for c in ("options_json", "default_choice", "answer", "answered_by", "answered_at")),
     *(("team_goal_updates", c, None) for c in (
         "achievements", "next_steps", "risks", "decisions_json", "kr_changes_json", "abandoned")),
+    # 渠道凭证不再加密（ADR-0043）：1.7.0 开发期按旧加密存的连接解不开了，断开后由人重新连
+    ("team_channel_installations", "secrets_enc", None),
 )
 #: 已从 team_* ORM 删掉、启动时从旧库上删掉的整张表（实时事件改为只在内存里推送；关键结果、判据并进达成条件；
 #: 委托单没有版本了）
@@ -519,6 +521,9 @@ class ControlStore:
                 self._fold_template_goals(session)
             if "default_choice" in retired_cols.get("team_goal_ledger", set()):
                 self._fold_goal_decisions(session)
+            if "secrets_enc" in retired_cols.get("team_channel_installations", set()):
+                session.execute(text("UPDATE team_channel_installations SET status = 'revoked', secrets_json = '{}' "
+                                     "WHERE secrets_json IS NULL"))
             for table_name, column_name, revision_field in _RETIRED_TEAM_COLUMNS:
                 if column_name in retired_cols.get(table_name, set()):
                     session.execute(text(f"ALTER TABLE {table_name} DROP COLUMN {column_name}"))
