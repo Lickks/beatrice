@@ -191,7 +191,7 @@ def test_copy_skill_from_employee_workspace(cp: Cp, me: Node, tmp_account) -> No
         assert copied["origin"]["type"] == "runtime_local" and copied["origin"]["employee_id"] == emp["id"]
 
 
-@pytest.mark.case("W-1152")
+@pytest.mark.case("W-1166")
 def test_copy_skill_from_my_solo(cp: Cp, me: Node, tmp_account) -> None:
     need_docker()
     acct = tmp_account()
