@@ -2183,17 +2183,6 @@ def employee_cancel_runs(session: Session, ctx: TeamContext, ident: RunIdentity,
                                                          trail=True)}
 
 
-@_tool("employee_quota", "employee", "A digital employee's 5-hour token quota window: used, limit, used_pct, state "
-       "(ok / warning / exhausted, or unknown when its node cannot tell), unlimited and resets_at.",
-       {"employee_id": _EMPLOYEE_REF}, required=("employee_id",))
-def employee_quota(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    from awb_cp.team.quota import fetch_quota
-
-    user_id = _employee(session, ident, args["employee_id"]).user_id
-    session.commit()  # 额度在归属节点上，不占着事务
-    return fetch_quota(ctx, user_id)
-
-
 @_tool("employee_usage", "employee", "Token usage and cost of a digital employee's finished runs: totals and per "
        "day (multica agent usage).", {
            "employee_id": _EMPLOYEE_REF,

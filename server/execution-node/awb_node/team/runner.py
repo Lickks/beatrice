@@ -38,6 +38,8 @@ CLOSE_FLUSH_RETRY_SEC = (0, 1, 3)
 PENDING_STEER_WAIT_SEC = 150
 MCP_TEAM_SCRIPT = "/opt/awb/libexec/awb-team-mcp.py"
 MCP_SSH_BUNDLE = "/opt/awb/cc-mgr/beatrice-ssh.cjs"
+#: 运行结束后还接着把它会话上扫到的用量转给叫它干活的人多久（记账每 10 秒左右扫一轮，留足余量）
+PAYER_TAIL_SEC = 600
 #: 上报给控制面的改动文件条数上限
 CHANGED_FILES_LIMIT = 500
 #: 命令回执最多留 24 小时：控制面一直没确认的（节点换过、对话删了）不再每轮重发。
@@ -729,6 +731,8 @@ class RunExecution(threading.Thread):
         self.sink: Any = None
         self.file_snapshot_end: dict[str, Any] | None = None
         self.cancelled = threading.Event()
+        #: 叫它干活的人额度用完、被控制面叫停时的报错（带 payer 的 ``quota.window_exhausted`` 尾巴）
+        self.payer_stop: str | None = None
         #: 后台补发线程：已结束但还有未确认数据的 run，_active() 每轮 poll 只补一次。
         self._flush_lock = threading.Lock()
         self._flush_thread: threading.Thread | None = None
@@ -740,6 +744,13 @@ class RunExecution(threading.Thread):
 
     def cancel(self) -> None:
         self.cancelled.set()
+        if self.turn is not None:
+            self.turn.interrupt()
+
+    def stop_for_payer(self, error: str) -> None:
+        """叫它干活的人额度用完了：只停这一次运行（同一个员工可能同时在给别人干活），收尾时按额度用完上报。"""
+        if self.payer_stop is None:
+            self.payer_stop = error
         if self.turn is not None:
             self.turn.interrupt()
 
@@ -869,7 +880,7 @@ class RunExecution(threading.Thread):
             node_session_id = self.runner.create_session(op, prepared["workspace"], self.payload)
             sink.on_session = lambda sid, op=op, nsid=node_session_id: self.runner.store.bind_usage_session(
                 op, nsid, sid)
-            self.runner.ensure_quota(op)
+            self.runner.admit_payer(self.run_id, node_session_id)
             if self.cancelled.is_set():
                 raise EngineError("stopped", "cancelled")
             file_snapshot = None
@@ -895,6 +906,8 @@ class RunExecution(threading.Thread):
                 pending, self._pending_steers = self._pending_steers, []
             if self.cancelled.is_set():  # cancel() 在 turn 建好前到达时只置了标志
                 raise EngineError("stopped", "cancelled")
+            if self.payer_stop:  # stop_for_payer() 同理
+                raise EngineError(self.payer_stop, QUOTA_WINDOW_EXHAUSTED)
             for sup_id, text in pending:
                 threading.Thread(target=self._steer_when_ready, args=(sup_id, text), daemon=True,
                                  name=f"team-steer-{self.run_id[-8:]}").start()
@@ -942,11 +955,11 @@ class RunExecution(threading.Thread):
 
         if result.session_id is None:
             result.session_id = sink.session_id
-        if op is not None and not self.cancelled.is_set() and (
-            result.failure_reason == QUOTA_WINDOW_EXHAUSTED or result.interrupted
-        ):
-            # 节点因额度叫停：Claude 的结果带着标记，Codex 只看得到这一轮被打断（runner 自己没停它）。
-            guarded("quota stop check", lambda: self.runner.mark_quota_stop(op, result))
+        if not self.cancelled.is_set() and self.payer_stop and (result.interrupted or result.failure_reason):
+            # 叫它干活的人额度用完、被控制面叫停（正好跑完的不算）：控制面据此排到他的额度恢复时刻重跑
+            result.failure_reason = QUOTA_WINDOW_EXHAUSTED
+            result.error = self.payer_stop
+            result.interrupted = False
         if op is not None and not self.payload.get("chat_id"):
             # 任务运行结束就收掉它起的 dev server / watcher；对话里一轮接一轮，后台进程留给下一轮用
             guarded("reap processes", lambda: reaper.reap(self.runner.operator_uid(op), self.run_id))
@@ -1050,6 +1063,12 @@ class TeamRunner:
         self.codex = codex
         self.cp = CPClient(settings, credential)
         self.executions: dict[str, RunExecution] = {}
+        #: 节点会话 → [运行 id, 运行离开 executions 的时刻]：记账扫到这些会话的用量就转给叫它干活的人。
+        #: 运行结束后还留 :data:`PAYER_TAIL_SEC`，最后几轮的用量往往在运行结束后才被扫到
+        self._payer_sessions: dict[str, list[Any]] = {}
+        #: 运行 id → 还没转出去的 token（控制面暂时连不上时攒着，下一轮再转）
+        self._payer_pending: dict[str, int] = {}
+        self._payer_lock = threading.Lock()
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -1599,36 +1618,61 @@ class TeamRunner:
         row = self.store.create_session(op, workspace, title=title[:200], engine=payload["engine"])
         return str(row["id"])
 
-    def ensure_quota(self, op: Any) -> None:
-        """Beatrice 自己的 5 小时额度闸（和 Solo 同一个桶，两个引擎共用）。用尽是 ``quota.window_exhausted``，
-        和供应商余额不足（``agent_error.provider_quota_limit``）分开；报错尾巴带 ``resets_at=<ISO>``，桌面据此显示几点恢复。"""
-        from awb_common.quota.token import TokenQuotaError, ensure_can_send
+    def admit_payer(self, run_id: str, node_session_id: str) -> None:
+        """开跑前问控制面：叫它干活的人（发起人，没有就是所有者）额度还够不够。数字员工自己没有额度，
+        用量都记在这个人头上。用完了按 ``quota.window_exhausted`` 失败，尾巴带 ``payer``；放行后登记这个会话，
+        之后的用量转给他（:meth:`relay_payer_usage`）。"""
+        hit = self.cp.post(f"/node/v1/runs/{run_id}/payer-quota", {"tokens": 0}, timeout=15)
+        if (hit or {}).get("exhausted"):
+            raise EngineError(window_exhausted_error(hit["message"], hit.get("resets_at"), payer=hit["payer"]),
+                              QUOTA_WINDOW_EXHAUSTED)
+        with self._payer_lock:
+            self._payer_sessions[node_session_id] = [run_id, None]
 
-        try:
-            ensure_can_send(op, self.store)
-        except TokenQuotaError as error:
-            raise EngineError(window_exhausted_error(str(error), error.resets_at), QUOTA_WINDOW_EXHAUSTED) from error
-
-    def mark_quota_stop(self, op: Any, result: TurnResult) -> bool:
-        """节点因额度叫停了这次运行：把结果改成 ``quota.window_exhausted``（报错尾巴带恢复时间），
-        控制面据此排到恢复时刻重跑。返回改没改。
-
-        额度没用完就原样不动：Codex 被打断但不是额度的原因，照旧按完成处理。
-        """
-        from awb_node.quota_stop import exceeded
-
-        try:
-            hit = exceeded(op, self.store)
-        except Exception:  # noqa: BLE001 - 判定失败就按原结果报
-            log.warning("team quota check failed", exc_info=True)
-            hit = None
-        if hit is None:
-            return False
-        message, reset_at_ms = hit
-        result.failure_reason = QUOTA_WINDOW_EXHAUSTED
-        result.error = window_exhausted_error(message, reset_at_ms // 1000 if reset_at_ms else None)
-        result.interrupted = False
-        return True
+    def relay_payer_usage(self, by_session: dict[str, int]) -> None:
+        """节点记账后调（``usage_meter`` 那个线程）：把数字员工运行的新用量转给控制面，记到叫它干活的人头上。
+        控制面回答那个人额度用完了，就只停这一次运行。转不出去的攒着下一轮再转。"""
+        now = time.monotonic()
+        with self._payer_lock:
+            for sid, tokens in by_session.items():
+                entry = self._payer_sessions.get(sid)
+                if entry is not None and tokens > 0:
+                    self._payer_pending[entry[0]] = self._payer_pending.get(entry[0], 0) + int(tokens)
+            with self._lock:
+                live = set(self.executions)
+            for sid, entry in list(self._payer_sessions.items()):
+                if entry[0] in live:
+                    continue
+                if entry[1] is None:
+                    entry[1] = now
+                elif now - entry[1] > PAYER_TAIL_SEC and not self._payer_pending.get(entry[0]):
+                    del self._payer_sessions[sid]
+            pending = {run_id: n for run_id, n in self._payer_pending.items() if n > 0}
+        for run_id, tokens in pending.items():
+            try:
+                hit = self.cp.post(f"/node/v1/runs/{run_id}/payer-quota", {"tokens": tokens}, timeout=15) or {}
+            except CPError as error:
+                if not retryable_cp_error(error):  # 运行已删除之类：这笔转不出去了
+                    log.info("team run %s: payer usage dropped (%s)", run_id, error)
+                    with self._payer_lock:
+                        self._payer_pending.pop(run_id, None)
+                continue
+            except Exception:  # noqa: BLE001 - 控制面连不上：攒着下一轮再转
+                log.debug("team run %s: payer usage relay failed", run_id, exc_info=True)
+                continue
+            with self._payer_lock:
+                left = self._payer_pending.get(run_id, 0) - tokens
+                if left > 0:
+                    self._payer_pending[run_id] = left
+                else:
+                    self._payer_pending.pop(run_id, None)
+            if hit.get("exhausted"):
+                with self._lock:
+                    execution = self.executions.get(run_id)
+                if execution is not None and execution.status != "finished":
+                    log.info("team run %s: payer %s quota exhausted, stopping", run_id, hit.get("payer"))
+                    execution.stop_for_payer(window_exhausted_error(hit["message"], hit.get("resets_at"),
+                                                                    payer=hit["payer"]))
 
     def build_turn_request(self, op: Any, payload: dict[str, Any], *, cwd: str, node_session_id: str,
                            ssh: dict[str, Any] | None) -> TurnRequest:

@@ -669,7 +669,6 @@ class AdminService:
         return {
             "operators": rows,
             "default_limit": platset.token_quota_5h(),
-            "employee_default_limit": platset.employee_token_quota_5h(),
         }
 
     def get_operator(self, name_or_id: str) -> dict[str, Any] | None:

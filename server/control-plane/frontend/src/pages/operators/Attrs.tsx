@@ -200,7 +200,11 @@ export default function Attrs({ ctx }: { ctx: DetailCtx }) {
           />
         </Prop>
 
-        <Prop label="5 小时额度"><QuotaCell ctx={ctx} kind="token" /></Prop>
+        {ai ? (
+          <Prop label="5 小时额度"><span className="muted">没有自己的额度，用量记在叫它干活的人头上</span></Prop>
+        ) : (
+          <Prop label="5 小时额度"><QuotaCell ctx={ctx} kind="token" /></Prop>
+        )}
         <Prop label="磁盘配额"><QuotaCell ctx={ctx} kind="workspace" /></Prop>
       </PropGroup>
 

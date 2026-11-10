@@ -16,7 +16,6 @@ import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
 import { successRate } from '../employees/activity';
-import { EmployeeQuotaText } from '../employees/EmployeeQuota';
 import { useTeamSpaceId } from '../nav';
 import { employeeUsageOptions } from '../query/pageQueries';
 import { teamQueryClient } from '../query/client';
@@ -46,11 +45,6 @@ export function EmployeeUsageCard({ employeeId }: { employeeId: string }) {
         <h2 className="flex-1 text-14 font-medium text-[var(--settings-section-title)]">{t('employee.title')}</h2>
         <SegmentedControl aria-label={t('page.range')} value={days} onValueChange={setDays} height={26} optionHeight={22}
           options={RANGES.map((d) => ({ value: d, label: t('range.days', { count: Number(d) }) }))} />
-      </div>
-      {/* Beatrice 5 小时额度（第 25 项）：取不到写「未知」，≥80% 黄色 */}
-      <div className="mb-3 flex flex-wrap items-baseline gap-x-2 text-13" data-testid="employee-quota">
-        <span className="text-12 text-[var(--text-secondary)]">{t('employee.quota')}</span>
-        <EmployeeQuotaText employeeId={employeeId} />
       </div>
       {totals && (
         <div className="grid grid-cols-2 gap-3 text-13 sm:grid-cols-3">

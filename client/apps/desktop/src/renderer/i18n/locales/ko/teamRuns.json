@@ -73,7 +73,11 @@
     "environment_prepare_failed": "워크스페이스 준비 실패",
     "quota": {
       "window_exhausted": "Beatrice 5시간 할당량이 소진되었습니다. {{time}}에 재설정됩니다",
-      "window_exhausted_soon": "Beatrice 5시간 할당량이 소진되었습니다. 곧 재설정됩니다"
+      "window_exhausted_soon": "Beatrice 5시간 할당량이 소진되었습니다. 곧 재설정됩니다",
+      "payer_self_exhausted": "내 Beatrice 5시간 할당량이 소진되었습니다. {{time}}에 재설정됩니다",
+      "payer_self_exhausted_soon": "내 Beatrice 5시간 할당량이 소진되었습니다. 곧 재설정됩니다",
+      "payer_exhausted": "요청자의 Beatrice 5시간 할당량이 소진되었습니다. {{time}}에 재설정됩니다",
+      "payer_exhausted_soon": "요청자의 Beatrice 5시간 할당량이 소진되었습니다. 곧 재설정됩니다"
     },
     "api_invalid_request": "대화 기록 손상, 처음부터 재시도"
   },

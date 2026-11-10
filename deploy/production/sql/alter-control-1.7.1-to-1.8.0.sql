@@ -12,6 +12,8 @@
 --     team_goal_ledger 删掉 options_json / default_choice / answer / answered_by / answered_at
 --       存量决策先转成已知事实，标题写明当时的回答（没回答的写默认选项），员工下一轮照样读得到；「有待定决策」的通知一并删掉
 --     team_goals 删掉 achieved_by                   不再有「手动标记达成」，达成只由评估判
+--   团队协作 · 额度：数字员工不再有自己的额度，用量记在叫它干活的人头上
+--     team_employees 删掉 quota_alert_window       「员工额度用到 80% / 用完」两种通知不再有
 --   团队协作 · 项目仓库：
 --     team_vcs_connections 新增 repo_namespace  「在 GitLab 上新建」的项目仓库建在哪个组；存量为空（还没设）
 --     team_runs 新增 push_json                    运行结束推任务分支的结果；存量为空（没推过）
@@ -31,7 +33,7 @@
 --
 -- 说明
 --   先查 information_schema，列已存在（或已删）就跳过，重复跑不会报错。CP 启动时也会自动补齐。
---   执行前请备份；回滚 = 删掉本文件新增的列和表；删掉的决策列和 achieved_by 按 1.7.0 的 init-schema-control.sql 加回，
+--   执行前请备份；回滚 = 删掉本文件新增的列和表；删掉的决策列、achieved_by 和 quota_alert_window 按 1.7.0 的 init-schema-control.sql 加回，
 --   转成事实的决策不会变回决策。
 --
 -- 校验
@@ -41,6 +43,8 @@
 --   SELECT COUNT(*) FROM team_goal_ledger WHERE kind = 'decision';           -- 应为 0
 --   SELECT COUNT(*) FROM information_schema.COLUMNS
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'achieved_by'; -- 应为 0
+--   SELECT COUNT(*) FROM information_schema.COLUMNS
+--    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_employees' AND COLUMN_NAME = 'quota_alert_window'; -- 应为 0
 --   SELECT COUNT(*) FROM information_schema.COLUMNS
 --    WHERE TABLE_SCHEMA = DATABASE() AND (TABLE_NAME, COLUMN_NAME) IN (('team_vcs_connections', 'repo_namespace'),
 --      ('team_runs', 'push_json'), ('team_runs', 'sync_json'), ('team_project_resources', 'secret')); -- 应为 4
@@ -106,6 +110,13 @@ SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'achieved_by') = 1,
     'ALTER TABLE team_goals DROP COLUMN achieved_by',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_employees' AND COLUMN_NAME = 'quota_alert_window') = 1,
+    'ALTER TABLE team_employees DROP COLUMN quota_alert_window',
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;

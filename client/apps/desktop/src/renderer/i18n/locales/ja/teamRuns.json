@@ -73,7 +73,11 @@
     "environment_prepare_failed": "ワークスペースの準備に失敗",
     "quota": {
       "window_exhausted": "Beatrice の 5 時間クォータを使い切りました。{{time}} にリセットされます",
-      "window_exhausted_soon": "Beatrice の 5 時間クォータを使い切りました。まもなくリセットされます"
+      "window_exhausted_soon": "Beatrice の 5 時間クォータを使い切りました。まもなくリセットされます",
+      "payer_self_exhausted": "あなたの Beatrice 5 時間クォータを使い切りました。{{time}} にリセットされます",
+      "payer_self_exhausted_soon": "あなたの Beatrice 5 時間クォータを使い切りました。まもなくリセットされます",
+      "payer_exhausted": "依頼者の Beatrice 5 時間クォータを使い切りました。{{time}} にリセットされます",
+      "payer_exhausted_soon": "依頼者の Beatrice 5 時間クォータを使い切りました。まもなくリセットされます"
     },
     "api_invalid_request": "会話履歴が壊れたため最初からやり直し"
   },

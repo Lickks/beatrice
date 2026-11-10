@@ -51,7 +51,7 @@ import { Skeleton } from '../components/LoadStates';
 import { ShimmerText, useReportNavigating } from '../components/motion';
 import { useScrollRestore } from '../components/scrollRestore';
 import { TeamTip } from '../components/TeamTip';
-import { formatResetsAt, parseQuotaResetsAt } from '../employees/EmployeeQuota';
+import { formatResetsAt, parseQuotaResetsAt } from '../employees/quotaError';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { EmptyState } from '../inbox/EmptyState';
 import {

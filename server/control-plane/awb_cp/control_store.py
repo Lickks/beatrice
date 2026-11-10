@@ -40,6 +40,8 @@ _NO_SYNC = {"synchronize_session": False}
 #: 已从 team_* ORM 删掉、启动时从旧库上删掉的列（表名, 列名, 一并删掉的改动记录字段；不是员工的列为 None）
 _RETIRED_TEAM_COLUMNS = (
     ("team_employees", "custom_args_json", "custom_args"),
+    # 数字员工不再有自己的额度（用量记在叫它干活的人头上），「员工额度用到 80% / 用完」的通知去重记录不要了
+    ("team_employees", "quota_alert_window", None),
     # 模板安装改成每名数字员工各选引擎、模型，安装记录上的一套不再有意义
     ("team_template_installs", "engine", None),
     ("team_template_installs", "model", None),

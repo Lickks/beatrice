@@ -749,6 +749,10 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             window_refresher.tick(usage_meter.charged)
             if usage_meter.charged:
                 quota_enforcer.enforce(usage_meter.charged)
+            runner = getattr(app.state, "team_runner", None)
+            if runner is not None and usage_meter.charged_sessions:
+                # 数字员工的用量另外记到叫它干活的人头上（经控制面转到那个人的节点）
+                runner.relay_payer_usage(usage_meter.charged_sessions)
 
         async def usage_meter_loop() -> None:
             """节点自己记账：把两个引擎的调用记录导进 turns（见 ``usage_meter.py``），

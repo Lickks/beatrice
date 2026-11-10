@@ -1847,6 +1847,14 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def node_start(run_id: str, request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:
         return ok(service.report_start(_node(request, authorization), run_id, body or {}))
 
+    @router.post("/node/v1/runs/{run_id}/payer-quota")
+    def node_payer_quota(run_id: str, request: Request, body: dict,
+                         authorization: str | None = Header(default=None)) -> Any:
+        """数字员工的用量记到叫它干活的人头上（``tokens=0`` 是开跑前的放行检查），见 ``quota.charge_payer``。"""
+        from awb_cp.team.quota import charge_payer
+
+        return ok(charge_payer(ctx, _node(request, authorization), run_id, (body or {}).get("tokens")))
+
     @router.post("/node/v1/runs/{run_id}/messages")
     def node_messages(run_id: str, request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:
         return ok(service.report_messages(_node(request, authorization), run_id, list((body or {}).get("messages") or [])))

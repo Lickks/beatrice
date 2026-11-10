@@ -1,4 +1,9 @@
-"""第 25 项（节点侧）：Beatrice 5 小时额度用尽和供应商余额不足分开报；额度只读接口 ``team_quota``。"""
+"""节点侧：数字员工没有自己的额度，用量经控制面记到叫它干活的人（payer）头上。
+
+- 开跑前问控制面 payer 额度够不够（``admit_payer``），用完了按 ``quota.window_exhausted`` 失败、尾巴带 payer
+- 每轮记账后把各会话新入账的 token 转给控制面（``relay_payer_usage``），payer 用完了只停这一次运行
+- 控制面调过来的 ``team_quota_charge``：放行检查 / 记账，和 Solo 同一个桶
+"""
 
 from __future__ import annotations
 
@@ -11,46 +16,91 @@ import pytest
 from awb_common.quota import token as token_quota
 from awb_node.team import employee_ops
 from awb_node.team.engines import EngineError, classify_error
-from awb_node.team.runner import TeamRunner
+from awb_node.team.runner import CPError, TeamRunner
 
 RESETS_AT = 1_790_000_000  # epoch 秒
+USED_UP = {"exhausted": True, "message": "marcus 的本档 token 额度已用完（120 / 100），15:00 重置",
+           "resets_at": RESETS_AT, "payer": "u_marcus"}
+PASSED = {"exhausted": False, "message": "", "resets_at": None, "payer": "u_marcus"}
 
 
-def _runner() -> TeamRunner:
-    return TeamRunner(resources=lambda: None, settings=SimpleNamespace(), store=object(), ccmgr=None, codex=None, credential="")
+class FakeCP:
+    def __init__(self, *answers):  # noqa: ANN002
+        self.answers = list(answers)
+        self.calls: list[tuple[str, dict]] = []
+
+    def post(self, path, body, *, timeout=30.0):  # noqa: ANN001
+        self.calls.append((path, dict(body)))
+        answer = self.answers.pop(0) if self.answers else PASSED
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
 
-def test_window_exhausted_is_its_own_reason_with_resets_at(monkeypatch) -> None:
-    def deny(op, store):  # noqa: ANN001
-        raise token_quota.TokenQuotaError(
-            "本档 token 额度已用完（120 / 100），15:00 重置，请等待额度重置或联系管理员调整上限",
-            resets_at=RESETS_AT,
-        )
+def _runner(cp: FakeCP) -> TeamRunner:
+    runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(), store=object(), ccmgr=None, codex=None,
+                        credential="")
+    runner.cp = cp  # type: ignore[assignment]
+    return runner
 
-    monkeypatch.setattr(token_quota, "ensure_can_send", deny)
+
+class FakeExecution:
+    status = "running"
+
+    def __init__(self) -> None:
+        self.stopped: list[str] = []
+
+    def stop_for_payer(self, error: str) -> None:
+        self.stopped.append(error)
+
+
+def test_admit_payer_used_up_fails_with_payer_and_resets_at() -> None:
+    cp = FakeCP(USED_UP)
     with pytest.raises(EngineError) as info:
-        _runner().ensure_quota(SimpleNamespace(id="op_1"))
+        _runner(cp).admit_payer("trn_1", "sess_1")
+    assert cp.calls == [("/node/v1/runs/trn_1/payer-quota", {"tokens": 0})]
     assert info.value.reason == "quota.window_exhausted"
-    m = re.search(r"\[quota\.window_exhausted resets_at=(\S+)\]$", str(info.value))
+    m = re.search(r"\[quota\.window_exhausted resets_at=(\S+) payer=u_marcus\]$", str(info.value))
     assert m, str(info.value)
     assert datetime.fromisoformat(m.group(1)).timestamp() == RESETS_AT
-    # 报错原文里虽有「额度」，但它不是供应商余额不足
-    assert "provider_quota_limit" not in str(info.value)
+    assert str(info.value).startswith("marcus 的本档 token 额度已用完")
 
 
-def test_exhausted_without_reset_time_has_no_tail(monkeypatch) -> None:
-    """报错自己没带重置时刻时尾巴不带 resets_at（额度已用完但窗口边界不明）。"""
-    monkeypatch.setattr(token_quota, "ensure_can_send",
-                        lambda op, store: (_ for _ in ()).throw(token_quota.TokenQuotaError("used up")))
-    with pytest.raises(EngineError) as info:
-        _runner().ensure_quota(SimpleNamespace(id="op_1"))
-    assert info.value.reason == "quota.window_exhausted"
-    assert str(info.value) == "used up [quota.window_exhausted]"
+def test_relay_charges_payer_per_run_and_stops_only_that_run() -> None:
+    cp = FakeCP(PASSED, PASSED, USED_UP)
+    runner = _runner(cp)
+    runner.admit_payer("trn_1", "sess_1")
+    mine, other = FakeExecution(), FakeExecution()
+    runner.executions.update({"trn_1": mine, "trn_2": other})  # type: ignore[dict-item]
+    # 不是数字员工运行的会话（Solo）不转
+    runner.relay_payer_usage({"sess_1": 300, "sess_solo": 999})
+    assert cp.calls[-1] == ("/node/v1/runs/trn_1/payer-quota", {"tokens": 300})
+    runner.relay_payer_usage({"sess_1": 50})
+    assert cp.calls[-1] == ("/node/v1/runs/trn_1/payer-quota", {"tokens": 50})
+    assert len(mine.stopped) == 1 and "payer=u_marcus" in mine.stopped[0]
+    assert other.stopped == []
 
 
-def test_quota_ok_is_noop(monkeypatch) -> None:
-    monkeypatch.setattr(token_quota, "ensure_can_send", lambda op, store: None)
-    _runner().ensure_quota(SimpleNamespace(id="op_1"))
+def test_relay_keeps_tokens_when_control_plane_is_down() -> None:
+    cp = FakeCP(PASSED, CPError("down", status=503), PASSED)
+    runner = _runner(cp)
+    runner.admit_payer("trn_1", "sess_1")
+    runner.executions["trn_1"] = FakeExecution()  # type: ignore[assignment]
+    runner.relay_payer_usage({"sess_1": 300})
+    runner.relay_payer_usage({"sess_1": 20})
+    # 上一轮没转出去的 300 和这一轮的 20 一起转
+    assert cp.calls[-1] == ("/node/v1/runs/trn_1/payer-quota", {"tokens": 320})
+    runner.relay_payer_usage({})
+    assert len(cp.calls) == 3
+
+
+def test_relay_keeps_charging_after_the_run_ends() -> None:
+    """最后几轮的用量往往在运行结束后才被扫到，照样记给 payer。"""
+    cp = FakeCP(PASSED, PASSED)
+    runner = _runner(cp)
+    runner.admit_payer("trn_1", "sess_1")
+    runner.relay_payer_usage({"sess_1": 40})
+    assert cp.calls[-1] == ("/node/v1/runs/trn_1/payer-quota", {"tokens": 40})
 
 
 def test_provider_balance_stays_provider_quota_limit() -> None:
@@ -58,36 +108,36 @@ def test_provider_balance_stays_provider_quota_limit() -> None:
     assert classify_error("402 Payment Required") == "agent_error.provider_quota_limit"
 
 
-def _node_ops(op):  # noqa: ANN001
-    def resolve(params):  # noqa: ANN001
-        assert params["user_id"] == "user_emp"
-        return op
-
-    return SimpleNamespace(store="store", ccmgr=None, codex=None, settings=None, _operator=resolve, extra_handlers={})
+def _charge(monkeypatch, op, **params):  # noqa: ANN001, ANN003
+    ops = SimpleNamespace(store="store", ccmgr=None, codex=None, settings=None, extra_handlers={},
+                          _operator=lambda p: op)
+    return employee_ops.admin_handlers(ops)["team_quota_charge"]({"user_id": "u_marcus", **params})
 
 
-def test_team_quota_reads_same_status_as_solo(monkeypatch) -> None:
-    op = SimpleNamespace(id="op_1")
-    seen = []
+def test_charge_zero_is_the_send_gate(monkeypatch) -> None:
+    op = SimpleNamespace(id="op_marcus")
+    monkeypatch.setattr(token_quota, "ensure_can_send", lambda o, store: None)
+    assert _charge(monkeypatch, op, tokens=0) == {"exhausted": False, "message": "", "resets_at": None}
 
-    def status(o, store):  # noqa: ANN001
-        seen.append((o, store))
-        return {"limit": 1000, "used": 850, "windowStart": "2026-10-26T10:00:00+08:00", "resetsAt": RESETS_AT,
-                "utilization": 85.0, "exceeded": False}
+    def deny(o, store):  # noqa: ANN001
+        raise token_quota.TokenQuotaError("used up", resets_at=RESETS_AT)
 
-    monkeypatch.setattr(token_quota, "status", status)
-    h = employee_ops.admin_handlers(_node_ops(op))
-    got = h["team_quota"]({"user_id": "user_emp"})
-    assert seen == [(op, "store")]
-    assert got["limit"] == 1000 and got["used"] == 850 and got["utilization"] == 85.0
-    assert got["window_start"] == "2026-10-26T10:00:00+08:00"
-    assert datetime.fromisoformat(got["resets_at"]).timestamp() == RESETS_AT
+    monkeypatch.setattr(token_quota, "ensure_can_send", deny)
+    assert _charge(monkeypatch, op, tokens=0) == {"exhausted": True, "message": "used up", "resets_at": RESETS_AT}
 
 
-def test_team_quota_unlimited_and_rolling(monkeypatch) -> None:
-    monkeypatch.setattr(token_quota, "status", lambda o, store: {
-        "limit": None, "used": 0, "windowStart": "2026-10-26T10:00:00+08:00", "resetsAt": None,
-        "utilization": None, "exceeded": False})
-    got = employee_ops.admin_handlers(_node_ops(SimpleNamespace(id="op_1")))["team_quota"]({"user_id": "user_emp"})
-    assert got == {"limit": None, "used": 0, "utilization": None, "window_start": "2026-10-26T10:00:00+08:00",
-                   "resets_at": None}
+def test_charge_records_into_payer_bucket_then_checks(monkeypatch) -> None:
+    op = SimpleNamespace(id="op_marcus")
+    recorded = []
+    monkeypatch.setattr(token_quota, "record", lambda o, *, tokens: recorded.append((o, tokens)))
+    monkeypatch.setattr(token_quota, "check_exceeded", lambda o, store: ("used up", RESETS_AT))
+    assert _charge(monkeypatch, op, tokens=120) == {"exhausted": True, "message": "used up", "resets_at": RESETS_AT}
+    assert recorded == [(op, 120)]
+
+
+@pytest.mark.parametrize("tokens", [-1, "5", True, None])
+def test_charge_rejects_bad_tokens(monkeypatch, tokens) -> None:  # noqa: ANN001
+    from awb_common.node_ops import NodeOpsError
+
+    with pytest.raises(NodeOpsError):
+        _charge(monkeypatch, SimpleNamespace(id="op_marcus"), tokens=tokens)

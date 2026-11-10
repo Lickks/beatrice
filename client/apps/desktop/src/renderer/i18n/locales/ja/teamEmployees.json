@@ -374,17 +374,6 @@
     "workspaceDir": "{{target}} を開きました",
     "workspaceTerminal": "{{target}} でターミナルを開きました"
   },
-  "quota": {
-    "unknown": "不明",
-    "unknownHint": "現在、実行ノードからクォータを取得できません",
-    "unlimited": "無制限",
-    "remaining": "残り {{remaining}} / {{limit}}",
-    "used": "{{pct}}% 使用",
-    "resets": "{{time}} にリセット",
-    "warningHint": "80% 以上使用しています。使い切ると、クォータがリセットされるまで新しい実行は待機します。",
-    "exhausted": "使い切りました。{{time}} にリセットされます",
-    "exhaustedSoon": "使い切りました。まもなくリセットされます"
-  },
   "work": {
     "assigned": "担当",
     "assignedHint": "このデジタル社員に割り当てられたイシュー",
