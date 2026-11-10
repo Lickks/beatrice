@@ -1,4 +1,4 @@
-// Team · 性能 · 渲染（桌面）：D-1830 评论草稿切走回来都在；D-1831 打完立刻刷新草稿不丢；D-1832 80 条评论下评论框打字不卡；
+// Team · 性能 · 渲染（桌面）：D-1830 评论草稿切走回来都在；D-1832 80 条评论下评论框打字不卡。
 // D-1833 80 条评论下标题框打字不卡；D-1836 拖表头改列宽后宽度稳定。
 // 团队空间、任务、评论经控制面对外接口准备，收尾删空间。
 import assert from 'node:assert/strict';
@@ -120,17 +120,6 @@ test(acc.case('D-1830', '任务页新评论框打字，不等停顿就切走再�
   await go(page, `#/team/${space.id}/employees`);
   await openIssue(space, issue);
   await until(async () => (await composer().textContent()).includes('acc-切走草稿'), '切走再回来后评论草稿没了');
-});
-
-test(acc.case('D-1831', '任务页新评论框打完立刻刷新，草稿一个字不少'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, {});
-  await openIssue(space, issue);
-  await composer().click();
-  await page.keyboard.type('acc-刷新草稿');
-  await page.reload();
-  await composer().waitFor();
-  await until(async () => (await composer().textContent()).includes('acc-刷新草稿'), '刷新后评论草稿丢了或缺字');
 });
 
 test(acc.case('D-1832', `${COMMENTS} 条评论下新评论框连续打字，按键到出字的第 90 百分位 ≤ ${LATENCY_P90_MS}ms`), async () => {

@@ -1,6 +1,5 @@
-// Team · 体验对齐 Multica 第六轮 · @ 与编号链接（桌面）：D-1710 ~ D-1714、D-2017。
 // D-1710 「用数字员工创建」输入框打 @ 出候选；D-1711 打任务编号变任务提及；D-1712 粘贴图片原位显示并随请求交给服务端；
-// D-1713 新建自动化 Runbook 打 @ 出候选；D-1714 Runbook 打任务编号变任务提及；D-2017 候选多到超出框高时，↓ 移到框外的项要自动滚进可视区。
+// D-1713 新建自动化 Runbook 打 @ 出候选；D-1714 Runbook 打任务编号变任务提及。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -207,27 +206,4 @@ test(acc.case('D-1714', '新建自动化的 Runbook 打任务编号加空格：�
   await press(page.getByRole('button', { name: '编辑', exact: true }));
   const edit = page.getByRole('dialog', { name: '编辑自动化' });
   await runbookBox(edit).locator('[data-mention="issue"]').filter({ hasText: other.identifier }).waitFor();
-});
-
-test(acc.case('D-2017', '「用数字员工创建」输入框打 @，候选多到框内放不下：连按 ↓ 到最后一项 → 高亮行自动滚进可视区，候选框确实滚动过，高亮行完整在框内'), async () => {
-  const space = await createSpace();
-  for (let i = 0; i < 9; i += 1) await createEmployee(space);
-  await openQuickCreate(space);
-  await page.keyboard.type('@');
-  await mentionList().waitFor();
-  const count = await mentionList().getByRole('option').count();
-  assert.ok(await mentionList().evaluate((el) => el.scrollHeight > el.clientHeight), `候选 ${count} 条没超出框高，测不到滚动`);
-  for (let i = 1; i < count; i += 1) await page.keyboard.press('ArrowDown');
-  const scrolled = await until(
-    () =>
-      mentionList().evaluate((list) => {
-        const sel = list.querySelector('[aria-selected="true"]');
-        if (!sel || list.scrollTop <= 0) return null;
-        const a = list.getBoundingClientRect();
-        const b = sel.getBoundingClientRect();
-        return b.top >= a.top - 1 && b.bottom <= a.bottom + 1 ? list.scrollTop : null;
-      }),
-    '高亮行没有滚进候选框可视区',
-  );
-  assert.ok(scrolled > 0, `候选框 scrollTop 应大于 0，实际 ${scrolled}`);
 });

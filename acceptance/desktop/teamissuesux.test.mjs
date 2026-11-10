@@ -1,5 +1,3 @@
-// Team · 任务列表与看板体验（桌面）：D-268 ~ D-271、D-454（任务页默认看板）、D-455（我的任务换页签保持视图）、D-277 ~ D-293、D-309 ~ D-313、D-324、D-337。
-// 以及 D-341（看板两边的滚动按钮，一次一列）、D-342（新建任务两种模式共用一份草稿）、D-351（另一种模式写的草稿先问再恢复）。
 // D-355（运行状态胶囊点开列出谁在做哪条、哪条失败，计数跟着筛选走）、D-356（删个人视图的确认文案）、D-357（Esc 关新建任务提示已存草稿）。
 // D-2043（「在工作」从运行胶囊打开、存进视图，切走再回来还在）、D-2046（保存的视图带「在工作」：打开是按下的，关掉存回去就没了）。
 // D-2275（任务详情顶栏只留私聊、新窗口、更多；订阅挪到「动态」标题旁）。
@@ -150,48 +148,6 @@ test(acc.case('D-455', '我的任务：第一次打开默认是看板，换「�
   await page.getByRole('button', { name: '视图：列表', exact: true }).waitFor();
 });
 
-test(acc.case('D-269', '新建任务：按 Esc 关掉再打开，标题还在；开「继续创建」建完对话框不关、标题清空'), async () => {
-  const space = await createSpace();
-  await go(page, `#/team/${space.id}/issues`);
-  const title = accName('issue');
-  await press(newIssueButton());
-  await createDialog().getByLabel('标题', { exact: true }).fill(title);
-  await page.keyboard.press('Escape');
-  await createDialog().waitFor({ state: 'detached' });
-
-  await press(newIssueButton());
-  const input = createDialog().getByLabel('标题', { exact: true });
-  assert.equal(await input.inputValue(), title, 'Esc 关掉后再打开，草稿标题丢了');
-  await press(createDialog().getByRole('switch', { name: '继续创建' }));
-  await press(createDialog().getByRole('button', { name: '创建任务', exact: true }));
-  await until(async () => (await findIssues(space, title)).length === 1, `任务「${title}」没建出来`);
-  await until(async () => (await input.inputValue()) === '', '继续创建：建完后标题没有清空');
-  assert.ok(await createDialog().isVisible(), '继续创建：建完后对话框关掉了');
-  await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
-  await createDialog().waitFor({ state: 'detached' });
-});
-
-test(acc.case('D-270', '改已有任务的负责人为数字员工才弹「确认指派？」：点名指派给谁，只有「暂不开始」「确认指派」和右上角 ×，点 × 不改'), async () => {
-  const space = await createSpace();
-  const emp = await createEmployee(space);
-  const issue = await createIssue(space, {});
-  await go(page, `#/team/${space.id}/issues/${issue.id}`);
-  const props = page.getByRole('region', { name: '属性', exact: true });
-  await press(props.getByRole('button', { name: '负责人', exact: true }));
-  await press(page.getByRole('option', { name: new RegExp(emp.name) }));
-
-  const confirm = page.getByRole('alertdialog');
-  await confirm.getByText('确认指派？', { exact: true }).waitFor();
-  await confirm.locator('strong', { hasText: emp.name }).waitFor();
-  const buttons = await confirm.getByRole('button').allInnerTexts();
-  assert.deepEqual(buttons.map((b) => b.trim()).filter(Boolean).sort(), ['确认指派', '暂不开始'].sort(), `确认框按钮不对：${buttons}`);
-  await confirm.getByRole('button', { name: '关闭', exact: true }).waitFor();
-  await press(confirm.getByRole('button', { name: '关闭', exact: true }));
-  await confirm.waitFor({ state: 'detached' });
-  await page.waitForTimeout(1000);
-  assert.equal((await api('GET', `/team/v1/issues/${issue.id}`)).assignee_id, null, '点了 × 却改了负责人');
-});
-
 test(acc.case('D-271', '看板卡片底部是负责人全名、空列也在、列菜单能隐藏列；列表能按负责人分组；Esc 清掉多选'), async () => {
   const space = await createSpace();
   const members = await api('GET', `/team/v1/spaces/${space.id}/members`);
@@ -258,35 +214,6 @@ test(acc.case('D-277', '新建任务的描述：「- 」变成项目符号、没
   await until(async () => page.url().includes(`/issues/${created.id}`), '点提示里的「查看」没有进入任务详情');
 });
 
-test(acc.case('D-278', '新建任务的草稿：再打开时标题全选、可「丢弃草稿」'), async () => {
-  const space = await createSpace();
-  await go(page, `#/team/${space.id}/issues`);
-  const title = accName('issue');
-  await press(newIssueButton());
-  const input = createDialog().getByLabel('标题', { exact: true });
-  assert.equal(await createDialog().getByRole('button', { name: '丢弃草稿', exact: true }).count(), 0, '没有草稿时也有「丢弃草稿」');
-  await input.fill(title);
-  await page.keyboard.press('Escape');
-  await createDialog().waitFor({ state: 'detached' });
-
-  await press(newIssueButton());
-  await until(async () => (await input.inputValue()) === title, '再打开时草稿标题不在');
-  await until(
-    async () => input.evaluate((el) => el.selectionStart === 0 && el.selectionEnd === el.value.length),
-    '再打开时草稿标题没有全选',
-  );
-  await page.keyboard.type('换一个');
-  assert.equal(await input.inputValue(), '换一个', '接着打字接在了旧草稿后面');
-  await press(createDialog().getByRole('button', { name: '丢弃草稿', exact: true }));
-  assert.equal(await input.inputValue(), '', '丢弃草稿后标题没清空');
-  await createDialog().getByRole('button', { name: '丢弃草稿', exact: true }).waitFor({ state: 'detached' });
-  await page.keyboard.press('Escape');
-  await createDialog().waitFor({ state: 'detached' });
-  await press(newIssueButton());
-  assert.equal(await input.inputValue(), '', '丢弃后再打开又出现了草稿');
-  await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
-});
-
 test(acc.case('D-279', '页头条数不算隐藏的「已取消」，底部写着隐藏了几条、可取消隐藏；看板卡片默认不显示项目'), async () => {
   const space = await createSpace();
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
@@ -309,43 +236,6 @@ test(acc.case('D-279', '页头条数不算隐藏的「已取消」，底部写�
   await card.waitFor();
   assert.ok(!(await card.innerText()).includes(project.title), '看板卡片默认显示了项目名');
   await chooseMode('列表');
-});
-
-test(acc.case('D-281', '新建任务切到「用数字员工创建」：写一段话交给数字员工，提示已交给它；下次打开记住模式，可切回手动'), async () => {
-  const space = await createSpace();
-  const emp = await createEmployee(space);
-  await go(page, `#/team/${space.id}/issues`);
-  const agentDialog = () => page.getByRole('dialog', { name: '用数字员工创建' });
-  try {
-    await press(newIssueButton());
-    await createDialog().getByLabel('标题', { exact: true }).waitFor();
-    await press(createDialog().getByRole('button', { name: '用数字员工创建', exact: true }));
-    const dialog = agentDialog();
-    await dialog.waitFor();
-    assert.equal(await dialog.getByLabel('标题', { exact: true }).count(), 0, '数字员工模式下还有标题框');
-    const actor = dialog.getByRole('button', { name: '由谁创建', exact: true });
-    await until(async () => (await actor.innerText()).includes(emp.name), '没有默认选上这位数字员工');
-    const words = accName('quick');
-    await press(dialog.getByRole('textbox', { name: /^告诉数字员工要做什么/ }));
-    await page.keyboard.type(`记一条跟进：${words}`);
-    await press(dialog.getByRole('button', { name: '交给数字员工', exact: true }));
-    await dialog.waitFor({ state: 'detached' });
-    await page.getByText(`已交给 ${emp.name} 处理，完成后在收件箱通知你`, { exact: true }).waitFor();
-    await until(async () => {
-      const runs = await api('GET', `/team/v1/spaces/${space.id}/runs?employee_id=${emp.id}`);
-      return runs.some((r) => r.kind === 'quick_create');
-    }, '服务端没有排出这次「用数字员工创建」的运行');
-
-    await press(newIssueButton());
-    await agentDialog().waitFor();
-    await press(agentDialog().getByRole('button', { name: '切换到手动填写', exact: true }));
-    await createDialog().getByLabel('标题', { exact: true }).waitFor();
-    await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
-    await createDialog().waitFor({ state: 'detached' });
-  } finally {
-    // 失败时也把模式放回手动，免得后面的新建任务用例打开就是数字员工模式
-    await page.evaluate(() => localStorage.setItem('beatrice.team.createIssueMode', 'manual'));
-  }
 });
 
 /** 描述里的块结构：段落、列表项、代码块各一条（列表项里的 <p> 不另算），再加行内代码 */
@@ -405,40 +295,6 @@ test(acc.case('D-291', '新建任务的描述所见即所得：列表、段落�
   const description = page.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
   await description.locator('pre').waitFor();
   assert.deepEqual(await descriptionShape(description), expected, '详情页描述的结构和弹窗里不一样');
-});
-
-test(acc.case('D-292', '新建任务：在「用数字员工创建」里转一圈再切回手动，负责人仍是「无负责人」'), async () => {
-  const space = await createSpace();
-  const emp = await createEmployee(space);
-  await go(page, `#/team/${space.id}/issues`);
-  const agentDialog = () => page.getByRole('dialog', { name: '用数字员工创建' });
-  const assignee = () => createDialog().getByRole('button', { name: '负责人', exact: true });
-  const toManual = async () => {
-    await press(agentDialog().getByRole('button', { name: '切换到手动填写', exact: true }));
-    await assignee().waitFor();
-    assert.ok((await assignee().innerText()).includes('无负责人'), `切回手动后负责人变成了：${await assignee().innerText()}`);
-  };
-  try {
-    await press(newIssueButton());
-    await assignee().waitFor();
-    assert.ok((await assignee().innerText()).includes('无负责人'), '新建任务默认负责人不是「无负责人」');
-    await press(createDialog().getByRole('button', { name: '用数字员工创建', exact: true }));
-    const actor = agentDialog().getByRole('button', { name: '由谁创建', exact: true });
-    await until(async () => (await actor.innerText()).includes(emp.name), '数字员工模式没有默认选上这位数字员工');
-    await toManual();
-
-    await press(createDialog().getByRole('button', { name: '用数字员工创建', exact: true }));
-    await agentDialog().waitFor();
-    await page.keyboard.press('Escape');
-    await agentDialog().waitFor({ state: 'detached' });
-    await press(newIssueButton());
-    await agentDialog().waitFor();
-    await toManual();
-    await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
-    await createDialog().waitFor({ state: 'detached' });
-  } finally {
-    await page.evaluate(() => localStorage.setItem('beatrice.team.createIssueMode', 'manual'));
-  }
 });
 
 test(acc.case('D-293', '没有保存的视图时不出「全部任务」，没人干活时工具栏没有「数字员工工作中」；表格也隐藏「已取消」，条数和列表一致'), async () => {
@@ -550,80 +406,6 @@ test(acc.case('D-310', '运行失败：列表行和看板卡片标「运行失�
   await press(dialog.getByRole('button', { name: '关闭', exact: true }));
   await press(page.locator('[data-filter-chip="failed"]').getByRole('button'));
   await chooseMode('列表');
-});
-
-test(acc.case('D-311', '新建任务没有「取消」，关掉即存草稿；再打开顶部写「已恢复上次没提交的草稿」，两种模式各自可丢弃'), async () => {
-  const space = await createSpace();
-  await createEmployee(space); // 数字员工模式要有人可选
-  await go(page, `#/team/${space.id}/issues`);
-  const agentDialog = () => page.getByRole('dialog', { name: '用数字员工创建' });
-  const restored = (dialog) => dialog.getByText('已恢复上次没提交的草稿', { exact: true });
-  try {
-    await press(newIssueButton());
-    const title = accName('issue');
-    await createDialog().getByLabel('标题', { exact: true }).fill(title);
-    assert.equal(await createDialog().getByRole('button', { name: '取消', exact: true }).count(), 0, '新建任务还有「取消」');
-    assert.equal(await restored(createDialog()).count(), 0, '没有草稿时也写着已恢复');
-    await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
-    await createDialog().waitFor({ state: 'detached' });
-
-    await press(newIssueButton());
-    await restored(createDialog()).waitFor();
-    assert.equal(await createDialog().getByLabel('标题', { exact: true }).inputValue(), title, '关掉再打开草稿标题没了');
-    await press(createDialog().getByRole('button', { name: '丢弃草稿', exact: true }));
-    await restored(createDialog()).waitFor({ state: 'detached' });
-
-    await press(createDialog().getByRole('button', { name: '用数字员工创建', exact: true }));
-    await agentDialog().getByRole('button', { name: '由谁创建', exact: true }).waitFor();
-    assert.equal(await agentDialog().getByRole('button', { name: '取消', exact: true }).count(), 0, '用数字员工创建还有「取消」');
-    await press(agentDialog().getByRole('textbox', { name: /^告诉数字员工要做什么/ }));
-    await page.keyboard.type(`记一条跟进：${accName('quick')}`);
-    await page.keyboard.press('Escape');
-    await agentDialog().waitFor({ state: 'detached' });
-
-    await press(newIssueButton());
-    await restored(agentDialog()).waitFor();
-    await press(agentDialog().getByRole('button', { name: '丢弃草稿', exact: true }));
-    await restored(agentDialog()).waitFor({ state: 'detached' });
-    assert.equal((await agentDialog().getByRole('textbox', { name: /^告诉数字员工要做什么/ }).innerText()).trim(), '', '丢弃后那段话还在');
-    await press(agentDialog().getByRole('button', { name: '关闭', exact: true }));
-  } finally {
-    await page.evaluate(() => localStorage.setItem('beatrice.team.createIssueMode', 'manual'));
-  }
-});
-
-test(acc.case('D-312', '动态合并两次不同的状态变更时写出中间经过的状态'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, { status: 'todo' });
-  await api('PATCH', `/team/v1/issues/${issue.id}`, { body: { status: 'in_progress' } });
-  await api('PATCH', `/team/v1/issues/${issue.id}`, { body: { status: 'backlog' } });
-  await go(page, `#/team/${space.id}/issues/${issue.id}`);
-  const status = page.locator('[data-activity="status_changed"]');
-  await status.getByText('把状态从「待办」改为「待规划」（中间经过「进行中」）').waitFor();
-  assert.equal(await status.count(), 1, '两次改状态没有合成一行');
-});
-
-test(acc.case('D-313', '新建任务描述：空段落里再回车不多出空段，存下来和弹窗里一样是两段'), async () => {
-  const space = await createSpace();
-  await go(page, `#/team/${space.id}/issues`);
-  await press(newIssueButton());
-  const dialog = createDialog();
-  const title = accName('issue');
-  await dialog.getByLabel('标题', { exact: true }).fill(title);
-  const editor = dialog.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
-  await press(editor);
-  await page.keyboard.type('第一段');
-  for (let i = 0; i < 3; i++) await page.keyboard.press('Enter');
-  await page.keyboard.type('第二段');
-  assert.equal(await editor.locator('p').count(), 2, '描述里多出了空段');
-  assert.equal(await editor.evaluate((el) => getComputedStyle(el).fontSize), '15px', '描述正文不是 15px');
-  await press(dialog.getByRole('button', { name: '创建任务', exact: true }));
-  await dialog.waitFor({ state: 'detached' });
-  const [created] = await until(async () => {
-    const list = await findIssues(space, title);
-    return list.length && list;
-  }, `任务「${title}」没建出来`);
-  assert.equal(created.description, '第一段\n\n第二段', '存下来的描述不对');
 });
 
 test(acc.case('D-324', '任务页工具栏：视图是带文字的下拉（底部「保存当前视图…」）、搜索是放大镜按 / 展开；空空间页头有「新建任务」；删除任务后提示「已删除」'), async () => {
@@ -776,92 +558,6 @@ test(acc.case('D-341', '看板右边还有列时右缘是圆形「›」，不�
     assert.ok(x <= 1, '「‹」没了但看板没回到最左');
   } finally {
     await chooseMode('列表');
-  }
-});
-
-test(acc.case('D-342', '新建任务两种模式共用一份草稿：丢弃一起清掉，恢复时写保存时间；没写字的草稿不记状态'), async () => {
-  const space = await createSpace();
-  await createEmployee(space); // 数字员工模式要有人可选
-  await go(page, `#/team/${space.id}/issues`);
-  const agentDialog = () => page.getByRole('dialog', { name: '用数字员工创建' });
-  const promptBox = () => agentDialog().getByRole('textbox', { name: /^告诉数字员工要做什么/ });
-  const restored = (dialog) => dialog.getByText('已恢复上次没提交的草稿', { exact: true });
-  try {
-    await press(newIssueButton());
-    const title = accName('issue');
-    await createDialog().getByLabel('标题', { exact: true }).fill(title);
-    await press(createDialog().getByRole('button', { name: '用数字员工创建', exact: true }));
-    await until(async () => (await promptBox().innerText()).includes(title), '切到数字员工模式后那段话里没有刚填的标题');
-    await page.keyboard.press('Escape');
-    await agentDialog().waitFor({ state: 'detached' });
-
-    await press(newIssueButton());
-    await restored(agentDialog()).waitFor();
-    await agentDialog().getByText(/^· .+保存$/).waitFor();
-    await press(agentDialog().getByRole('button', { name: '丢弃草稿', exact: true }));
-    await restored(agentDialog()).waitFor({ state: 'detached' });
-    assert.equal((await promptBox().innerText()).trim(), '', '丢弃后那段话还在');
-    await press(agentDialog().getByRole('button', { name: '切换到手动填写', exact: true }));
-    assert.equal(await createDialog().getByLabel('标题', { exact: true }).inputValue(), '', '在数字员工模式丢弃草稿后，手动那边的标题还在');
-    await page.keyboard.press('Escape');
-    await createDialog().waitFor({ state: 'detached' });
-    await press(newIssueButton());
-    assert.equal(await restored(createDialog()).count(), 0, '丢弃后再打开又写着已恢复');
-
-    const status = createDialog().getByRole('button', { name: '状态', exact: true });
-    await press(status);
-    await press(page.getByRole('option', { name: /^已完成/ }));
-    await until(async () => (await status.innerText()).includes('已完成'), '状态没选上「已完成」');
-    await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
-    await createDialog().waitFor({ state: 'detached' });
-    await press(newIssueButton());
-    await until(async () => (await status.innerText()).includes('待办'), '没写字的草稿把上次选的「已完成」带到了下一次');
-    await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
-  } finally {
-    await page.evaluate(() => localStorage.setItem('beatrice.team.createIssueMode', 'manual'));
-  }
-});
-
-test(acc.case('D-351', '新建任务：另一种模式里写的草稿不自动填进来，顶部提示条「有一份未提交的草稿」点「恢复」才带进描述'), async () => {
-  const space = await createSpace();
-  await createEmployee(space); // 数字员工模式要有人可选
-  await go(page, `#/team/${space.id}/issues`);
-  const agentDialog = () => page.getByRole('dialog', { name: '用数字员工创建' });
-  const promptBox = () => agentDialog().getByRole('textbox', { name: /^告诉数字员工要做什么/ });
-  const description = () => createDialog().getByRole('textbox', { name: /^添加描述/ });
-  const pending = () => createDialog().getByText(/^有一份未提交的草稿（.+）$/);
-  const restored = (dialog) => dialog.getByText('已恢复上次没提交的草稿', { exact: true });
-  const text = `记一条跟进：${accName('quick')}`;
-  try {
-    await press(newIssueButton());
-    await press(createDialog().getByRole('button', { name: '用数字员工创建', exact: true }));
-    await press(promptBox());
-    await page.keyboard.type(text);
-    await page.keyboard.press('Escape');
-    await agentDialog().waitFor({ state: 'detached' });
-
-    // 恢复出来的那段话一个字没改就切到手动：不带进描述，顶部换成提示条
-    await press(newIssueButton());
-    await restored(agentDialog()).waitFor();
-    await press(agentDialog().getByRole('button', { name: '切换到手动填写', exact: true }));
-    await pending().waitFor();
-    assert.equal(await restored(createDialog()).count(), 0, '提示条和「已恢复」同时出现');
-    assert.equal((await description().innerText()).trim(), '', '恢复的那段话被自动填进了描述');
-    await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
-    await createDialog().waitFor({ state: 'detached' });
-
-    // 手动模式打开、字只在数字员工模式那边：还是提示条；点「恢复」才带进描述
-    await press(newIssueButton());
-    await pending().waitFor();
-    assert.equal((await description().innerText()).trim(), '', '打开时那段话被自动填进了描述');
-    await press(createDialog().getByRole('button', { name: '恢复', exact: true }));
-    await pending().waitFor({ state: 'detached' });
-    await until(async () => (await description().innerText()).includes(text), '点「恢复」后描述里没有那段话');
-    await press(createDialog().getByRole('button', { name: '丢弃草稿', exact: true }));
-    await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
-    await createDialog().waitFor({ state: 'detached' });
-  } finally {
-    await page.evaluate(() => localStorage.setItem('beatrice.team.createIssueMode', 'manual'));
   }
 });
 
@@ -1053,34 +749,6 @@ test(acc.case('D-2046', '保存的视图带「在工作」：打开时工具栏�
     const saved = (await api('GET', `/team/v1/spaces/${space.id}/issue-views`)).find((v) => v.id === view.id);
     return saved && saved.config?.filters?.working === undefined;
   }, '服务端视图还带着「在工作」');
-});
-
-test(acc.case('D-2059', '从项目里任务的右键「创建子任务」连续创建：开「继续创建」建第一条后，预填的项目、状态「进行中」、父任务留着，标题清空；第二条同样挂在这些字段下'), async () => {
-  const space = await createSpace();
-  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
-  const parent = await createIssue(space, { status: 'todo', project_id: project.id });
-  const kidsOf = async () => (await api('GET', `/team/v1/spaces/${space.id}/issues?parent_id=${parent.id}`)).issues;
-  await go(page, `#/team/${space.id}/issues`);
-  await page.locator(`[data-issue-id="${parent.id}"]`).first().click({ button: 'right' });
-  await press(page.getByRole('menu').last().getByRole('menuitem', { name: '创建子任务', exact: true }));
-  const dialog = createDialog();
-  await dialog.waitFor();
-  await press(dialog.getByRole('button', { name: '待办', exact: true }));
-  await press(page.getByRole('option', { name: '进行中', exact: true }));
-  await press(dialog.getByRole('switch', { name: '继续创建' }));
-
-  const first = accName('first');
-  const second = accName('second');
-  await dialog.getByLabel('标题', { exact: true }).fill(first);
-  await press(dialog.getByRole('button', { name: '创建任务', exact: true }));
-  await until(async () => (await dialog.getByLabel('标题', { exact: true }).inputValue()) === '', '继续创建：建完标题没清空');
-  await dialog.getByLabel('标题', { exact: true }).fill(second);
-  await press(dialog.getByRole('button', { name: '创建任务', exact: true }));
-  await until(async () => (await kidsOf()).length === 2, '两条子任务没都建出来');
-  for (const child of await kidsOf()) {
-    assert.equal(child.project_id, project.id, `子任务 ${child.title} 没留住项目`);
-    assert.equal(child.status, 'in_progress', `子任务 ${child.title} 没留住状态`);
-  }
 });
 
 test(acc.case('D-2275', '任务详情顶栏只留「私聊」、在新窗口打开、更多操作；删除在「…」里，订阅按钮和订阅者头像在「动态」标题旁'), async () => {

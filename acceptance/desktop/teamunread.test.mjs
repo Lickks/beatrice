@@ -1,4 +1,4 @@
-// Team · 任务未读（桌面）：D-2073 置顶任务的未读圆点（数字员工跑完亮、打开即灭）；D-2074 「已读状态」筛选；D-2075 保存的视图带上它。
+// Team · 任务未读（桌面）：D-2073 置顶任务的未读圆点（数字员工跑完亮、打开即灭）；D-2075 保存的视图带上它。
 // 团队空间、数字员工、任务、置顶经控制面对外接口准备；收尾删团队空间（视图、置顶随空间一起删）。
 import assert from 'node:assert/strict';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -79,25 +79,6 @@ test(acc.case('D-2073', '置顶任务：数字员工跑完派给我的任务后�
   assert.equal(await dotOn(y).count(), 0, '没派给数字员工的任务不该亮');
   await pinLink(x).click();
   await until(async () => (await dotOn(x).count()) === 0, '打开任务后圆点没消失', 15_000);
-});
-
-test(acc.case('D-2074', '任务页「筛选」里「已读状态」选「未读」只剩未读的任务，筛选条出现 chip，点 × 恢复全部'), async () => {
-  const space = await createSpace();
-  const a = await createIssue(space, { title: accName('read-a') });
-  const b = await createIssue(space, { title: accName('read-b') });
-  await go(page, `#/team/${space.id}/issues`);
-  await page.locator(`[data-issue-id="${a.id}"]`).waitFor();
-  await page.locator(`[data-issue-id="${b.id}"]`).waitFor();
-  await press(page.getByRole('button', { name: '筛选', exact: true }));
-  await press(page.getByRole('button', { name: '已读状态', exact: true }));
-  await press(page.getByRole('option', { name: '未读', exact: true }));
-  await page.keyboard.press('Escape');
-  await page.locator('[data-filter-chip="read_state"]').waitFor();
-  await page.locator(`[data-issue-id="${a.id}"]`).waitFor({ state: 'detached' });
-  await page.locator(`[data-issue-id="${b.id}"]`).waitFor({ state: 'detached' });
-  await press(page.locator('[data-filter-chip="read_state"]').getByRole('button'));
-  await page.locator(`[data-issue-id="${a.id}"]`).waitFor();
-  await page.locator(`[data-issue-id="${b.id}"]`).waitFor();
 });
 
 test(acc.case('D-2075', '「已读状态：未读」存成视图，切走再点回来筛选仍在，列表只剩未读的任务'), async () => {

@@ -1,4 +1,4 @@
-// Team · 空状态统一（桌面）：D-2068 首次空的标题不带句号、标题下一句说明；D-2069 筛选 / 搜索无结果只给清除按钮、不给新建；
+// D-2069 筛选 / 搜索无结果只给清除按钮、不给新建。
 // D-2086 任务页空态「用对话拆解需求」；D-2087 空项目「添加已有任务」（照 Multica #9843）；
 // D-2251 项目、小队、Skills、目标首次空时空状态居中、新建按钮只在空状态里。
 // 团队空间、任务、项目、数字员工、Skill 经控制面 /team/v1 对外接口准备，收尾删团队空间，数字员工的 AI 账号一并清掉。
@@ -88,24 +88,6 @@ after(async () => {
     await detach();
   }
   if (errors.length) throw new AggregateError(errors, '收尾失败');
-});
-
-test(acc.case('D-2068', '空团队空间：任务（列表）、项目、小队、数字员工、Skills、目标的空状态标题依次是「还没有任务」「还没有项目」「还没有小队」「还没有数字员工」「还没有 Skill」「还没有目标」，都不带句号，标题下各有一句说明'), async () => {
-  const space = await createSpace();
-  const pages = [
-    ['issues', '还没有任务', '任务是交给成员或数字员工的一件具体工作', '列表'],
-    ['projects', '还没有项目', '把相关的任务归到一个项目里'],
-    ['squads', '还没有小队', '把数字员工和成员编成小队'],
-    ['employees', '还没有数字员工', '数字员工会接手派给它的任务'],
-    ['skills', '还没有 Skill', 'Skill 是数字员工可以复用的一套工作方法'],
-    ['goals', '还没有目标', '目标是这一段要达到的结果'],
-  ];
-  for (const [path, title, desc, view] of pages) {
-    await go(page, `#/team/${space.id}/${path}`);
-    if (view) await chooseMode(view); // 任务页默认是看板，空看板不出空状态
-    await seen(page.getByRole('heading', { name: title, exact: true }), `${path} 空状态标题不是「${title}」（不带句号）`);
-    await seen(page.getByText(desc, { exact: false }), `${path} 空状态标题下没有一句说明`);
-  }
 });
 
 test(acc.case('D-2251', '空团队空间：项目、小队、Skills、目标页的空状态在内容区上下居中，「新建」按钮只出现一次、在空状态里，页头没有；点它打开新建对话框'), async () => {

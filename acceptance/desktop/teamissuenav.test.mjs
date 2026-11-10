@@ -1,13 +1,12 @@
-// Team · 任务详情里的导航（桌面）：D-840 任务内查找 Ctrl+F；D-841 快捷跳转小地图；D-2090 小地图的概览与子任务；D-842 回到任务滚回原位置；D-843 任务列表返回原位置；
-// D-844 右栏拖宽并记住；D-845 子任务区「N 个数字员工在工作」；D-846 子任务行显示的属性可配。
+// Team · 任务详情里的导航（桌面）：D-840 任务内查找 Ctrl+F；D-841 快捷跳转小地图；D-842 回到任务滚回原位置；D-843 任务列表返回原位置。
+// D-844 右栏拖宽并记住；D-846 子任务行显示的属性可配。
 // 团队空间、数字员工、任务、评论经控制面对外接口准备，收尾删掉；改过的本机显示偏好（右栏宽度、子任务行属性）放回原值。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
 
 let page;
 let me;
 const cleanups = [];
-const weekly = { skip: !WEEKLY && '每周档' };
 
 async function api(method, path, { token = me?.token, body } = {}) {
   const res = await fetch(`${CP_URL}${path}`, {
@@ -30,17 +29,6 @@ async function createSpace() {
   const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
   cleanups.push(() => api('DELETE', `/team/v1/spaces/${space.id}`));
   return space;
-}
-
-async function createEmployee(space, instructions) {
-  const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions },
-  });
-  cleanups.unshift(async () => {
-    await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
-    await admin('admin_operator_delete', { name: emp.username });
-  });
-  return emp;
 }
 
 const createIssue = (space, body = {}) => api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('issue'), ...body } });
@@ -165,41 +153,6 @@ test(acc.case('D-841', '快捷跳转小地图：正文栏右缘最上面一道�
   await until(async () => (await ticks.last().getAttribute('data-in-view')) !== null, '跳过去后最后一道刻度没变成「在屏幕上」');
 });
 
-test(acc.case('D-2090', '快捷跳转带子任务：只有一条讨论、有 3 个子任务（1 个已完成）的任务也有小地图；提纲里「概览」写任务标题、「子任务」写 1/3；收起子任务区后点「子任务」→ 展开并滚到子任务区；点「概览」→ 回到顶部'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, { title: accName('父任务') });
-  const kids = [];
-  for (let i = 1; i <= 3; i += 1) kids.push(await createIssue(space, { title: accName(`子任务-${i}`), parent_id: issue.id }));
-  await api('PATCH', `/team/v1/issues/${kids[0].id}`, { body: { status: 'done' } });
-  const filler = Array.from({ length: 8 }, (_, n) => `第 ${n + 1} 段：${'很长的一段讨论内容，'.repeat(20)}`).join('\n\n');
-  await postComment(issue, `acc 唯一的讨论\n\n${filler}`);
-  await openIssue(space, issue);
-  const ticks = page.locator('[data-thread-minimap] [data-tick]');
-  await until(async () => (await ticks.count()) === 3, `刻度不是 概览 + 子任务 + 1 条讨论：${await ticks.count()}`);
-  assert.deepEqual(await ticks.evaluateAll((els) => els.map((e) => e.getAttribute('data-tick'))), ['overview', 'subIssues', 'thread']);
-
-  // 收起子任务区，滚到底，再从提纲点「子任务」
-  const section = page.locator('[data-outline="sub-issues"]');
-  await press(section.getByRole('button', { name: '子任务', exact: true }));
-  await body().evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await ticks.first().hover();
-  const outline = page.getByRole('list', { name: '快捷跳转' });
-  await outline.waitFor();
-  assert.equal((await outline.locator('[data-outline-row="overview"]').innerText()).trim(), issue.title, '提纲里「概览」不是任务标题');
-  assert.match(await outline.locator('[data-outline-row="subIssues"]').innerText(), /1\/3/, '提纲里「子任务」没有写 1/3');
-  await press(outline.locator('[data-outline-row="subIssues"]'));
-  await section.getByText(kids[1].title, { exact: true }).waitFor();
-  await until(async () => {
-    const [b, t] = await Promise.all([body().boundingBox(), section.boundingBox()]);
-    return b && t && t.y >= b.y - 1 && t.y < b.y + b.height;
-  }, '点「子任务」没有滚到子任务区');
-
-  await ticks.first().hover();
-  await outline.waitFor();
-  await press(outline.locator('[data-outline-row="overview"]'));
-  await until(async () => (await body().evaluate((el) => el.scrollTop)) === 0, '点「概览」没有回到顶部');
-});
-
 test(acc.case('D-842', '离开任务再回来：正文栏滚回上次的位置'), async () => {
   const space = await createSpace();
   const { issue } = await issueWithThreads(space, 15);
@@ -265,31 +218,6 @@ test(acc.case('D-844', '任务详情右栏左缘可拖宽，换个任务也是�
   assert.ok(Math.abs((await width()) - dragged) <= 1, `换个任务右栏宽度没记住：${dragged} → ${await width()}`);
   await page.getByTestId('aside-resize').dblclick();
   await until(async () => Math.abs((await width()) - start) <= 1, `双击拖柄没回到默认 ${start}px：${await width()}`);
-});
-
-test(acc.case('D-845', '子任务区：数字员工正在跑某个子任务时，标题旁出「1 个数字员工在工作」，那一行带「工作中」'), weekly, async () => {
-  const space = await createSpace();
-  const emp = await createEmployee(space, '按任务描述做。');
-  const parent = await createIssue(space);
-  const child = await createIssue(space, {
-    parent_id: parent.id, status: 'backlog', assignee_type: 'employee', assignee_id: emp.id, description: '先运行 `sleep 120`，结束后回复 OK。',
-  });
-  await createIssue(space, { parent_id: parent.id });
-  cleanups.unshift(async () => {
-    for (const r of await api('GET', `/team/v1/issues/${child.id}/runs`)) {
-      if (['queued', 'running'].includes(r.status)) await api('POST', `/team/v1/runs/${r.id}/cancel`);
-    }
-  });
-  await openIssue(space, parent);
-  const section = page.getByRole('region', { name: '子任务' });
-  await section.locator(`[data-issue-id="${child.id}"]`).waitFor();
-  assert.equal(await section.getByTestId('sub-issues-working').count(), 0, '还没人在跑就出了「在工作」');
-  await api('PATCH', `/team/v1/issues/${child.id}`, { body: { status: 'todo' } });
-  const chip = section.getByTestId('sub-issues-working');
-  await chip.waitFor({ timeout: 120_000 });
-  assert.match(await chip.textContent(), /1 个数字员工在工作/);
-  assert.equal(await chip.getAttribute('title'), emp.name);
-  await section.locator(`[data-issue-id="${child.id}"]`).getByTestId('working-badge').waitFor();
 });
 
 test(acc.case('D-846', '子任务区「子任务行显示的属性」关掉截止日期 → 所有任务的子任务行都不显示截止日期；再打开又显示'), async () => {

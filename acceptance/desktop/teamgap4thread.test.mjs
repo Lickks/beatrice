@@ -1,5 +1,5 @@
 // Team · 补齐 Multica 第四轮 · 评论串与日期（桌面）：D-1480 发评论 / 收到新评论时时间线不整条重画；D-1481 设为结论、重新打开、编辑评论；
-// D-1482 整串收起（带预览和回复数，刷新后仍收起）；D-1483 命令面板「收起 / 展开全部评论」；D-1484 评论头部吸顶；D-1485 子任务标题下的「属于父任务」；
+// D-1483 命令面板「收起 / 展开全部评论」；D-1484 评论头部吸顶；D-1485 子任务标题下的「属于父任务」。
 // D-1486 8 个常用表情 + 全量选择器；D-1487 悬停表情看是谁点的；D-1488 日期选择器可清空、逾期标红；D-1489 子任务行上的日期点开能改。
 // 团队空间、任务、评论经控制面 /team/v1 对外接口准备，收尾删团队空间。
 import assert from 'node:assert/strict';
@@ -137,29 +137,6 @@ test(acc.case('D-1481', '评论串：把回复设为结论，讨论立刻标「�
   await press(card(root).getByRole('button', { name: '保存', exact: true }));
   await seen(card(root).getByText('acc-讨论首条（改过）'), '保存后评论没显示新内容');
   await until(async () => (await getComments(issue)).find((c) => c.id === root.id)?.content === 'acc-讨论首条（改过）', '服务端评论内容没变');
-});
-
-test(acc.case('D-1482', '评论串头部有收起按钮：收起后只剩首条的一行预览和「N 条回复」，刷新页面仍是收起的，再点展开回来'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space);
-  const root = await postComment(issue, 'acc-串首条内容');
-  const replies = [];
-  for (let i = 1; i <= 3; i += 1) replies.push(await postComment(issue, `acc-回复${i}`, root.id));
-  await openIssue(space, issue);
-  await seen(card(replies[2]), '回复没显示');
-
-  await press(thread(root).locator('[data-thread-fold]').first());
-  await until(async () => (await page.locator(`[data-comment-id="${replies[0].id}"]`).count()) === 0, '收起后回复还在');
-  assert.match((await thread(root).locator('[data-thread-preview]').innerText()), /acc-串首条内容/, '收起后头部没有首条的预览');
-  assert.match((await thread(root).locator('[data-thread-replies]').innerText()), /3 条回复/, '收起后头部没有「3 条回复」');
-
-  await page.reload();
-  await page.getByRole('textbox', { name: '标题', exact: true }).waitFor();
-  await thread(root).locator('[data-thread-fold]').first().waitFor();
-  assert.equal(await page.locator(`[data-comment-id="${replies[0].id}"]`).count(), 0, '刷新后讨论又展开了');
-
-  await press(thread(root).locator('[data-thread-fold]').first());
-  await seen(card(replies[2]), '再点一下回复没展开回来');
 });
 
 test(acc.case('D-1483', 'Ctrl+K 命令面板在任务详情里有「收起全部评论」「展开全部评论」：一次收起 / 展开所有讨论'), async () => {

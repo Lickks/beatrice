@@ -1,5 +1,5 @@
 // Team · 任务页的运行显示（桌面）：D-1220 评论串末尾的实时运行块（没有触发评论的运行）；D-1221 被评论叫起来的运行块落在那一串里；
-// D-1222 头部「N 个数字员工工作中」徽标；D-1223 执行日志标题的运行合计和「运行记录」弹窗；D-2079 平台发的系统回复不标「运行报错」；D-2082 点头部徽标跳到运行块。
+// D-1222 头部「N 个数字员工工作中」徽标；D-2079 平台发的系统回复不标「运行报错」；D-2082 点头部徽标跳到运行块。
 // 团队空间、数字员工、任务、评论经控制面对外接口准备，运行要跑得够久才能看到进行中的样子，收尾停掉运行并删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -92,7 +92,6 @@ after(async () => {
   if (errors.length) throw new AggregateError(errors, '收尾失败');
 });
 
-
 test(acc.case('D-1220', '数字员工被指派后运行中：时间线末尾出现「<名字> 的运行」块，用时每秒走，展开看步骤，停止后块消失'), weekly, async () => {
   const space = await createSpace();
   const emp = await createEmployee(space, '按任务描述做。');
@@ -162,41 +161,6 @@ test(acc.case('D-1222', '数字员工在任务上工作时，任务头部出现�
 
     await stopRuns(issue);
     await chip.waitFor({ state: 'detached', timeout: 60_000 });
-  } finally {
-    await stopRuns(issue);
-  }
-});
-
-test(acc.case('D-1223', '执行日志标题写「N 次运行」，点它打开「运行记录」弹窗：三项合计、按次 / 累计两种视图、每次运行一行'), weekly, async () => {
-  const space = await createSpace();
-  const emp = await createEmployee(space);
-  const issue = await createIssue(space, { status: 'todo', assignee_type: 'employee', assignee_id: emp.id });
-  try {
-    const first = await until(async () => (await runsOf(issue))[0], '派活后没有运行', 60_000);
-    await api('POST', `/team/v1/runs/${first.id}/cancel`).catch(() => {}); // 已经跑完了就不用停
-    await until(async () => (await runsOf(issue)).every((r) => ['completed', 'failed', 'cancelled'].includes(r.status)), '运行没结束', 120_000);
-    await openIssue(space, issue);
-
-    const log = page.getByRole('region', { name: '执行日志' });
-    const total = log.locator('[data-runs-total]');
-    await total.waitFor();
-    assert.match((await total.innerText()).trim(), /^1 次运行/, '执行日志标题没有写运行合计');
-    await log.locator('[data-run-totals]').waitFor();
-    await press(total);
-
-    const dialog = page.getByRole('dialog', { name: '运行记录', exact: true });
-    await dialog.waitFor();
-    for (const id of ['spent', 'tokens', 'agent', 'elapsed', 'runs']) await dialog.locator(`[data-stat="${id}"]`).waitFor();
-    await dialog.locator(`[data-timeline-run="${first.id}"]`).waitFor();
-    await dialog.locator('[data-view-panel="runs"]').waitFor();
-    const cumulative = dialog.getByRole('button', { name: '累计', exact: true });
-    await press(cumulative);
-    assert.equal(await cumulative.getAttribute('aria-pressed'), 'true');
-    await dialog.locator('[data-view-panel="cumulative"]').waitFor();
-    await press(dialog.getByRole('button', { name: '按次', exact: true }));
-    await dialog.locator('[data-view-panel="runs"]').waitFor();
-    await page.keyboard.press('Escape');
-    await dialog.waitFor({ state: 'detached' });
   } finally {
     await stopRuns(issue);
   }

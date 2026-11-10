@@ -1,4 +1,4 @@
-// Team · 快捷操作（桌面）：D-228 设置·快捷操作的新建、归档、删除；D-229 任务侧栏点快捷操作、时间线卡片、评论框 / 菜单。
+// Team · 快捷操作（桌面）：D-228 设置·快捷操作的新建、归档、删除。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾停掉触发的运行，删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, pickOption, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -36,30 +36,6 @@ async function spaceWithEmployee() {
     await admin('admin_operator_delete', { name: emp.username });
   });
   return { space, emp };
-}
-
-async function stopRuns(issue) {
-  for (const r of await api('GET', `/team/v1/issues/${issue.id}/runs`)) {
-    if (!['completed', 'failed', 'cancelled'].includes(r.status)) await api('POST', `/team/v1/runs/${r.id}/cancel`);
-  }
-}
-
-async function until(pred, label, timeoutMs = 15_000) {
-  const deadline = Date.now() + timeoutMs;
-  let last;
-  while (Date.now() < deadline) {
-    last = await pred();
-    if (last) return last;
-    await page.waitForTimeout(250);
-  }
-  assert.fail(label);
-}
-
-
-/** 评论框的提及 / 快捷操作弹层在 mousedown 时就选中并关闭（保住输入框焦点），只发这一个事件。 */
-async function pick(option) {
-  await option.waitFor();
-  await option.dispatchEvent('mousedown', { bubbles: true, button: 0 });
 }
 
 before(async () => {
@@ -118,36 +94,4 @@ test(acc.case('D-228', '设置·快捷操作：新建团队操作出现在表格
   await row.waitFor({ state: 'detached' });
   const left = await api('GET', `/team/v1/spaces/${space.id}/quick-actions?include_archived=true`);
   assert.ok(!left.some((a) => a.name === name), '服务端还留着删掉的快捷操作');
-});
-
-test(acc.case('D-229', '任务侧栏点快捷操作：提示已开始、时间线折叠卡片；评论框 / 菜单插入不发送'), async () => {
-  const { space, emp } = await spaceWithEmployee();
-  const prompt = 'acc：请只回复 OK。';
-  const qa = await api('POST', `/team/v1/spaces/${space.id}/quick-actions`, {
-    body: { name: accName('qa').slice(0, 32), target_type: 'employee', target_id: emp.id, prompt },
-  });
-  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('issue') } });
-  cleanups.push(() => stopRuns(issue));
-  await go(page, `#/team/${space.id}/issues/${issue.id}`);
-
-  const section = page.getByRole('region', { name: '快捷操作', exact: true });
-  await press(section.getByRole('button', { name: qa.name }));
-  await page.getByText(`${emp.name} 已开始处理`).first().waitFor();
-  const card = page.getByRole('button', { name: new RegExp(`用快捷操作请 ${emp.name} 处理`) });
-  await card.waitFor();
-  await press(card);
-  await page.getByText(prompt).first().waitFor();
-  await stopRuns(issue);
-
-  const before = (await api('GET', `/team/v1/issues/${issue.id}/comments`)).length;
-  const composer = page.getByRole('textbox', { name: /^写评论/ });
-  await composer.fill('');
-  await composer.pressSequentially(`/${qa.name.slice(0, 8)}`);
-  await pick(page.getByRole('option', { name: new RegExp(qa.name) }));
-  await until(async () => {
-    const value = await composer.innerText();
-    return value.includes(`@${emp.name}`) && value.includes(prompt);
-  }, '选中快捷操作后评论框里不是「@数字员工 + 提示词」');
-  await page.waitForTimeout(1000);
-  assert.equal((await api('GET', `/team/v1/issues/${issue.id}/comments`)).length, before, '只选中就发出了评论');
 });

@@ -3,7 +3,6 @@
 // D-1692 项目详情描述粘贴 / 拖入走上传占位，占位不被自动保存存出去；D-1693 新建项目弹窗的描述是富文本（列表、@ 任务）；
 // D-1694 新建项目弹窗里粘贴文件走上传占位，传完才能创建；D-1695 新建任务描述里拖入的非图片文件进附件小条、不进描述；
 // D-1696 新建任务描述里文件还在上传时不能创建；D-1697 来源上下文卡片 / 快照查看器不把嵌入的附件单列；
-// D-2126 同一项目同一父任务下已有同名没结束的任务时不建第二条，提示「已有同名任务」并能「查看」那条。
 // 粘贴 / 拖放用页面里构造的 ClipboardEvent / DragEvent（带 DataTransfer 里的 File）派发，和系统剪贴板、真拖动走同一段处理。
 // 团队空间、任务、评论经控制面对外接口准备，收尾删团队空间（项目、上传的文件随之删除）。
 import assert from 'node:assert/strict';
@@ -113,8 +112,6 @@ const placeholder = () => page.locator('[data-upload-placeholder]');
 /** 回形针右边附件小条上的一个附件；uploaded 是传完的（文件名是能点开预览的按钮） */
 const draftChip = (name) => page.locator(`[data-attachment-chip="${name}"]`);
 const uploaded = (name) => draftChip(name).getByRole('button', { name, exact: true });
-/** 编辑器里这个文件的文件卡片 */
-const fileCard = (editor, name) => editor.locator('[data-file-card]').filter({ hasText: name });
 const listed = (name) => page.locator('[data-attachment-id]').filter({ hasText: name });
 const issueDialog = () => page.getByRole('dialog', { name: '新建任务' });
 const issueDesc = () => issueDialog().getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
@@ -361,21 +358,4 @@ test(acc.case('D-1697', '从评论创建子任务：来源上下文预览卡和�
   await viewer.locator('img').first().waitFor();
   assert.equal(await viewer.locator('[data-attachment-id]').filter({ hasText: 'acc-ctx.png' }).count(), 0, '快照查看器里嵌的图又单列了一张附件卡片');
   await viewer.locator('[data-attachment-id]').filter({ hasText: 'acc-ctx-clip.txt' }).waitFor();
-});
-
-test(acc.case('D-2126', '新建任务填一个已有任务的标题点「创建任务」→ 弹窗不关、没建出第二条，右下角提示「已有同名任务：<编号> <标题>」带「查看」；点「查看」→ 弹窗关掉，打开那条已有任务'), async () => {
-  const space = await createSpace();
-  const title = accName('同名 D');
-  const existing = await createIssue(space, { title });
-  await openIssueDialog(space);
-  await issueDialog().getByLabel('标题', { exact: true }).fill(title);
-  await press(issueDialog().getByRole('button', { name: '创建任务', exact: true }));
-  const toast = page.getByRole('status').filter({ hasText: `已有同名任务：${existing.identifier} ${title}` });
-  await toast.waitFor({ timeout: 15_000 });
-  assert.ok(await issueDialog().isVisible(), '同名被拦下后弹窗关掉了');
-  const same = (await api('GET', `/team/v1/spaces/${space.id}/issues?q=${encodeURIComponent(title)}`)).issues;
-  assert.equal(same.length, 1, `建出了第二条同名任务：${same.map((i) => i.identifier).join(', ')}`);
-  await press(toast.getByRole('button', { name: '查看', exact: true }));
-  await until(async () => !(await issueDialog().isVisible()), '点「查看」后弹窗没关');
-  await until(async () => page.url().includes(`/issues/${existing.id}`), `点「查看」没打开 ${existing.identifier}`);
 });

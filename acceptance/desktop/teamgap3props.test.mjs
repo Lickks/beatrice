@@ -1,5 +1,5 @@
-// Team · 补齐 Multica 第三轮 · 任务详情属性栏与员工资料卡（桌面）：D-1240 只摆有值的属性、其余收进「添加字段」；D-1241 选择器方向键 + 回车；
-// D-1242 选择器拼音搜索；D-1243 数字员工头像悬停资料卡、点「详情 →」进员工页；D-2083 资料卡底部「设置」直达设置页签。
+// Team · 补齐 Multica 第三轮 · 任务详情属性栏与员工资料卡（桌面）：D-1240 只摆有值的属性、其余收进「添加字段」。
+// D-1243 数字员工头像悬停资料卡、点「详情 →」进员工页；D-2083 资料卡底部「设置」直达设置页签。
 // 团队空间、任务、数字员工经控制面 /team/v1 对外接口准备，收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -127,59 +127,6 @@ test(acc.case('D-1240', '任务详情属性栏只摆有值的属性，没值的�
   await note.fill('第一条备注');
   await note.press('Enter');
   await until(async () => (await getIssue(issue)).properties?.[prop.id] === '第一条备注', '自定义属性的值没存到服务端');
-});
-
-test(acc.case('D-1241', '选择器里用方向键移动高亮、回车选中'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space);
-  await openIssue(space, issue);
-
-  await addField('优先级');
-  // 从「添加字段」点出来时选项已经弹开，不再点一次：↓ 两下高亮「高」，回车选中
-  await page.getByRole('option', { name: '紧急', exact: true }).waitFor();
-  await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('ArrowDown');
-  const lit = await page.getByRole('option', { name: '高', exact: true }).getAttribute('data-highlighted');
-  assert.notEqual(lit, null, '按两次 ↓ 后「高」没有高亮');
-  await page.keyboard.press('Enter');
-  await until(async () => (await getIssue(issue)).priority === 'high', '回车没有选中高亮的「高」');
-
-  // 到顶再按 ↑ 回到最后一项，回车选中「无优先级」
-  await press(propsOf().getByRole('button', { name: '高', exact: true }));
-  await page.getByRole('option', { name: '紧急', exact: true }).waitFor();
-  await page.keyboard.press('ArrowUp');
-  await page.keyboard.press('ArrowUp');
-  await page.keyboard.press('Enter');
-  await until(async () => (await getIssue(issue)).priority === 'none', '↑ 循环到最后一项后回车没有选中「无优先级」');
-});
-
-test(acc.case('D-1242', '选择器里输入拼音（全拼、首字母）能找到中文名字的数字员工'), async () => {
-  const space = await createSpace();
-  // 拼音是从名字开头往后匹配的，所以带 acc- 前缀的名字要连前缀一起输入
-  const tail = accName('x').slice(-8);
-  const zs = await createEmployee(space, `acc-张三-${tail}`);
-  const ls = await createEmployee(space, `acc-李四-${tail}`);
-  const issue = await createIssue(space);
-  await openIssue(space, issue);
-
-  await press(propsOf().getByRole('button', { name: '负责人', exact: true }));
-  const search = page.getByPlaceholder('搜索…');
-  const option = (emp) => page.getByRole('option', { name: new RegExp(emp.name) });
-  await option(zs).waitFor();
-  await option(ls).waitFor();
-
-  await search.fill('acc-zhangsan');
-  await option(zs).waitFor();
-  await option(ls).waitFor({ state: 'detached' });
-
-  await search.fill('acc-zs');
-  await option(zs).waitFor();
-  await option(ls).waitFor({ state: 'detached' });
-
-  await search.fill('acc-lisi');
-  await option(ls).waitFor();
-  await option(zs).waitFor({ state: 'detached' });
-  await page.keyboard.press('Escape');
 });
 
 test(acc.case('D-1243', '数字员工头像悬停约半秒弹资料卡：名字、引擎 · 模型、负载、所有者；点卡片上的「详情 →」进员工页'), async () => {

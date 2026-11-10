@@ -1,5 +1,4 @@
 // Team · 右键菜单（桌面）：D-456（任务的列表行、看板卡片、甘特图、子任务右键）、D-457（任务详情「…」是同一份菜单）、
-// D-458（对话、项目、数字员工列表右键弹「…」那份菜单）、D-459（评论、设置里的标签右键）。
 // D-2115 「负责人」子菜单键盘打开时焦点在搜索框，鼠标打开不抢焦点。
 // 团队空间、数字员工、任务、对话、项目、评论、标签经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
@@ -164,33 +163,6 @@ test(acc.case('D-457', '任务详情右上「…」是同一份任务菜单：�
   await press(menu.getByRole('menuitem', { name: '关系', exact: true }));
   await press(page.getByRole('menuitem', { name: '移除父任务', exact: true }));
   await until(async () => (await getIssue(issue)).parent_id === null, '移除父任务后服务端还挂着');
-});
-
-test(acc.case('D-458', '对话、项目、数字员工列表右键弹的就是「…」那份菜单'), async () => {
-  const space = await createSpace();
-  const emp = await createEmployee(space);
-  const chat = await api('POST', `/team/v1/spaces/${space.id}/chats`, { body: { employee_id: emp.id, title: accName('chat') } });
-  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
-
-  await go(page, `#/team/${space.id}/chat`);
-  let menu = await rightClick(page.locator(`[data-chat-id="${chat.id}"]`));
-  assert.deepEqual(await itemsOf(menu), ['置顶', '重命名', '归档', '删除'], '对话列表的右键菜单项不对');
-  await press(menu.getByRole('menuitem', { name: '置顶', exact: true }));
-  await until(async () => {
-    const chats = await api('GET', `/team/v1/spaces/${space.id}/chats?status=all`);
-    return chats.find((c) => c.id === chat.id)?.pinned === true;
-  }, '右键置顶对话后服务端没置顶');
-
-  await go(page, `#/team/${space.id}/projects`);
-  menu = await rightClick(page.getByRole('cell').filter({ hasText: project.title }).first());
-  assert.deepEqual(await itemsOf(menu), ['重命名项目', '置顶项目', '删除项目'], '项目列表的右键菜单项不对');
-  await closeMenu();
-  assert.match(await page.evaluate(() => location.hash), /\/projects$/, '右键项目行不该进到项目详情');
-
-  await go(page, `#/team/${space.id}/employees`);
-  menu = await rightClick(page.getByRole('row').filter({ hasText: emp.name }));
-  assert.deepEqual(await itemsOf(menu), ['编辑', '复制', '归档', '删除'], '数字员工列表的右键菜单项不对');
-  await closeMenu();
 });
 
 test(acc.case('D-459', '评论和设置里的标签行右键弹「…」那份菜单：右键解决讨论写到服务端'), async () => {

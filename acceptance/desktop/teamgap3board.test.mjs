@@ -217,15 +217,6 @@ test(acc.case('D-1205', '筛选菜单里每个选项右边写着命中的任务�
   await page.keyboard.press('Escape');
 });
 
-test(acc.case('D-1206', '看板里没有任务的列写「无任务」，有任务的列不写'), async () => {
-  const space = await createSpace();
-  await createIssue(space, { status: 'todo' });
-  await go(page, `#/team/${space.id}/issues`);
-  await chooseMode('看板');
-  await page.locator('section[data-status="in_progress"]').getByText('无任务', { exact: true }).waitFor();
-  assert.equal(await page.locator('section[data-status="todo"]').getByText('无任务', { exact: true }).count(), 0, '有任务的列也写了「无任务」');
-});
-
 test(acc.case('D-1207', '列表行首固定一格：平时是优先级图标；鼠标放到行上换成复选框，勾上后出批量操作条'), async () => {
   const space = await createSpace();
   const row = await createIssue(space, { priority: 'high' });

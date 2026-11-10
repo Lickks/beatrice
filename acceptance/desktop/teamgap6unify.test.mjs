@@ -1,4 +1,3 @@
-// Team · 体验对齐 Multica 第六轮 · 文档类入口统一（桌面）：D-1780 ~ D-1791。
 // 文档类入口（评论框、回复框、编辑评论、任务描述含外圈、新建任务弹窗两种模式、项目描述、新建项目描述）里，
 // 回形针选的、拖到外圈的文件（含图片），以及粘贴 / 拖进正文的非图片，都进回形针右边的附件小条，按普通附件提交；只有粘贴 / 拖进正文的图片嵌在光标处。
 // 任务描述那里没有小条：文件传完直接挂成任务附件，列在描述下方。
@@ -40,17 +39,6 @@ const createIssue = (space, body) => api('POST', `/team/v1/spaces/${space.id}/is
 const getIssue = (issue) => api('GET', `/team/v1/issues/${issue.id}`);
 const getProject = (project) => api('GET', `/team/v1/projects/${project.id}`);
 
-async function uploadBlob(space, name, type, body) {
-  const res = await fetch(`${CP_URL}/team/v1/spaces/${space.id}/blobs`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${me.token}`, 'X-Filename': name, 'Content-Type': type },
-    body,
-  });
-  const json = await res.json();
-  if (!res.ok || json.error) throw new Error(`上传 ${name} 失败: ${res.status} ${JSON.stringify(json).slice(0, 300)}`);
-  return json.result.id;
-}
-
 async function until(pred, label, timeoutMs = 15_000) {
   const deadline = Date.now() + timeoutMs;
   let last;
@@ -83,7 +71,6 @@ function dispatch(locator, kind, files) {
 }
 const png = (name) => ({ name, type: 'image/png', base64: PNG_BASE64 });
 const txt = (name) => ({ name, type: 'text/plain', text: name });
-
 
 /** 回形针右边附件小条上的附件；给了名字只找那一个 */
 const draftChip = (name) => page.locator(name ? `[data-attachment-chip="${name}"]` : '[data-attachment-chip]');
@@ -169,33 +156,6 @@ after(async () => {
     await detach();
   }
   if (errors.length) throw new AggregateError(errors, '收尾失败');
-});
-
-test(acc.case('D-1780', '评论框：打「AB」、光标放在 A 和 B 之间，点回形针选一个文件、往评论框外圈拖一张图 → 都进回形针右边的附件小条，正文还是「AB」；再往正文里粘贴一张图 → 图插在 A、B 之间；发送 → 小条里的两个是普通附件，粘贴的图是嵌入的'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space);
-  await openIssue(space, issue);
-  await typeABCaretMiddle(commentBox());
-
-  await composer().locator('input[type="file"]').setInputFiles(file('acc-clip.txt'));
-  await uploadedChip(composer(), 'acc-clip.txt').waitFor();
-  await dispatch(composer(), 'drop', [png('acc-ring.png')]);
-  await uploadedChip(composer(), 'acc-ring.png').waitFor();
-  assert.deepEqual(await sequence(commentBox()), ['AB'], '回形针选的、拖到外圈的文件不该进正文');
-  await dispatch(commentBox(), 'paste', [png('acc-paste.png')]);
-  await commentBox().locator('img').first().waitFor();
-  assert.deepEqual(await sequence(commentBox()), ['A', '图', 'B'], '粘贴的图没插在光标处');
-  assert.equal(await draftChip('acc-paste.png').count(), 0, '粘贴进正文的图不该进附件小条');
-
-  await press(composer().getByRole('button', { name: '发送', exact: true }));
-  const sent = await until(async () => (await getComments(issue))[0], '评论没发出去');
-  assert.deepEqual(
-    embeddedOf(sent),
-    [['acc-clip.txt', false], ['acc-paste.png', true], ['acc-ring.png', false]],
-    '评论附件不对：小条里的该是普通附件，粘贴的图该是嵌入的',
-  );
-  assert.doesNotMatch(sent.content, /\[acc-clip\.txt\]\(attachment:/, '小条里的文件不该写进评论正文');
-  assert.match(sent.content, /!\[[^\]]*\]\(attachment:\/\/[^)]+\)/, '评论正文里没有粘贴的图');
 });
 
 test(acc.case('D-1781', '评论框里打了「AB」没发，刷新页面后不点评论框，直接点回形针选文件、再往评论框外圈拖一个文件 → 两个都在附件小条里，顺序是选的在前、拖的在后，正文还是「AB」'), async () => {

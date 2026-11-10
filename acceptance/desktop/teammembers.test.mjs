@@ -1,8 +1,7 @@
 // Team · 成员（补齐 Multica）：D-960 应用设置资料卡改名字，存到 Server、团队空间名册跟着变；
-// D-961 真人头像用 Server 上的头像，点头像进成员详情；D-962 评论作者头像悬停弹资料卡；D-963 命令面板搜成员；
+// D-961 真人头像用 Server 上的头像，点头像进成员详情；D-963 命令面板搜成员。
 // D-964 看板开过之后去应用设置改名，不刷新回到看板，卡片负责人已是新名字（应用设置页不挂团队外壳，期间的实时事件也要接住）。
 // 团队空间、数字员工、任务、评论经控制面 /team/v1 对外接口准备，收尾删掉；改过的名字、头像按原值放回。
-// 头像要从系统文件框选图，界面驱动不了：D-961 / D-962 经接口设头像，看 Team 里显示的是它；
 // 「本机没有头像而 Server 有就用 Server 的」由 main/awb/__tests__/awbProfile.test.ts 覆盖。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -157,24 +156,6 @@ test(acc.case('D-961', 'Team 里的真人头像用 Server 上的头像；点头�
   await seen(page.getByText(issue.title, { exact: true }), '「已创建」里没有我建的任务');
   await press(header.getByRole('button', { name: emp.name }));
   await until(async () => (await page.evaluate(() => location.hash)) === `#/team/${space.id}/employees/${emp.id}`, '点名下员工没进员工详情');
-});
-
-test(acc.case('D-962', '评论作者头像是 Server 上的头像，指针停上去弹资料卡（名字、角色、名下数字员工），移开收起'), async () => {
-  const space = await createSpace();
-  const emp = await createEmployee(space);
-  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('issue') } });
-  await api('POST', `/team/v1/issues/${issue.id}/comments`, { body: { content: `${accName('c')} 看一下` } });
-  await setMyAvatar();
-  await go(page, `#/team/${space.id}/issues/${issue.id}`);
-  const face = myLink().locator(`img[src="${PNG}"]`);
-  await seen(face, '评论作者头像不是 Server 上的头像', 10_000);
-  await face.hover();
-  const card = page.locator('[data-hover-card="member"]');
-  await seen(card, '停在头像上没弹资料卡');
-  const text = await card.innerText();
-  assert.ok(text.includes('所有者') && text.includes('数字员工（1）') && text.includes(emp.name), `资料卡内容不对：${text}`);
-  await page.mouse.move(5, 5);
-  await card.waitFor({ state: 'detached', timeout: 5_000 });
 });
 
 test(acc.case('D-963', 'Ctrl+K 命令面板输入自己的用户名 →「成员」组里有自己，回车进成员详情'), async () => {

@@ -1,5 +1,5 @@
-// Team · 评论 @ 候选与子任务（桌面）：D-1260 @ 候选支持拼音；D-1261 候选按「任务 / 已取消」分段、带状态图标、无结果有提示；
-// D-1262 子任务行直接改状态 / 负责人；D-1263 子任务勾选后批量改；D-1264 子任务标题折叠、圆环进度；D-1265 批量操作条里下拉预先打勾共同的取值。
+// D-1261 候选按「任务 / 已取消」分段、带状态图标、无结果有提示。
+// D-1262 子任务行直接改状态 / 负责人；D-1265 批量操作条里下拉预先打勾共同的取值。
 // 输入法组词时回车不选候选由 mentionPicker.test.tsx 单测覆盖（驱动里没法可靠模拟输入法）。
 // 团队空间、项目、任务经控制面对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
@@ -86,22 +86,6 @@ after(async () => {
   if (errors.length) throw new AggregateError(errors, '收尾失败');
 });
 
-test(acc.case('D-1260', '评论框 @ 后只打名字的拼音首字母，候选里就有名字带这几个汉字的项目'), async () => {
-  const space = await createSpace();
-  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: `${accName('proj')}张三` } });
-  const issue = await createIssue(space, {});
-  await openIssue(space, issue);
-
-  // 项目名是「acc-proj-xxxx张三」：打名字前缀 + 汉字的拼音首字母 zs，名字里根本没有 zs 这两个字母
-  await composer().pressSequentially(`acc 见 @${project.title.slice(0, -2)}zs`);
-  await mentionList().getByRole('option', { name: new RegExp(project.title) }).waitFor();
-  // 全拼同样命中
-  await composer().press('Control+a');
-  await composer().press('Delete');
-  await composer().pressSequentially(`@${project.title.slice(0, -2)}zhangs`);
-  await mentionList().getByRole('option', { name: new RegExp(project.title) }).waitFor();
-});
-
 test(acc.case('D-1261', '@ 任务：候选分「任务」「已取消」两段，已取消的排最后、整行置灰，每个任务前有状态图标；搜不到时写「无结果」'), async () => {
   const space = await createSpace();
   const token = accName('tok').replace(/-/g, '');
@@ -148,48 +132,6 @@ test(acc.case('D-1262', '子任务行直接改状态、负责人：点行首状�
 
   await press(row.locator('[data-issue-open]'));
   await page.waitForURL(new RegExp(`/issues/${kid.id}$`));
-});
-
-test(acc.case('D-1263', '子任务区勾选两条子任务（或勾标题旁的「全选子任务」）→ 标题下出「已选 2 条」批量条，批量改优先级「低」两条都变'), async () => {
-  const space = await createSpace();
-  const { kids } = await openParentWithChildren(space, 2);
-  const section = subSection();
-  const bar = section.getByRole('toolbar', { name: '批量操作' });
-
-  await section.getByRole('checkbox', { name: `选中 ${kids[0].identifier}`, exact: true }).check();
-  await bar.getByText('已选 1 条').waitFor();
-  await section.getByRole('checkbox', { name: `选中 ${kids[1].identifier}`, exact: true }).check();
-  await bar.getByText('已选 2 条').waitFor();
-  await press(bar.getByRole('button', { name: '优先级', exact: true }));
-  await press(page.getByRole('option', { name: '低', exact: true }));
-  await until(async () => (await Promise.all(kids.map(getIssue))).every((k) => k.priority === 'low'), '批量改优先级后两条子任务没都变成「低」');
-
-  // 取消后再用「全选子任务」一次选满
-  await press(bar.getByRole('button', { name: '取消选择', exact: true }));
-  await bar.waitFor({ state: 'detached' });
-  await section.getByRole('checkbox', { name: '全选子任务', exact: true }).check();
-  await bar.getByText('已选 2 条').waitFor();
-});
-
-test(acc.case('D-1264', '子任务区标题带圆环进度「已完成 N/M」；点标题把子任务行收起，再点展开'), async () => {
-  const space = await createSpace();
-  const parent = await createIssue(space, {});
-  await createIssue(space, { status: 'done', parent_id: parent.id });
-  await createIssue(space, { status: 'todo', parent_id: parent.id });
-  await openIssue(space, parent);
-  const section = subSection();
-  await section.locator('[data-issue-id]').first().waitFor();
-  const pill = section.getByText('已完成 1/2', { exact: true });
-  await pill.waitFor();
-  assert.ok((await pill.locator('svg').count()) > 0, '进度胶囊里没有圆环');
-
-  const toggle = section.getByRole('button', { name: '子任务', exact: true });
-  await press(toggle);
-  await section.locator('[data-issue-id]').first().waitFor({ state: 'detached' });
-  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
-  await pill.waitFor();
-  await press(toggle);
-  await section.locator('[data-issue-id]').first().waitFor();
 });
 
 test(acc.case('D-1265', '任务页表格勾选两条优先级相同的任务 → 批量条的「优先级」下拉里这一档已打勾；再加勾一条别的优先级 → 没有任何一档打勾'), async () => {

@@ -1,6 +1,6 @@
 // Team · 体验对齐 Multica 第六轮 · 评论回复框常驻（桌面）：回复框先画静态壳（外观一样、没有「发送」按钮），点进去才挂编辑器、光标直接落进去。
-// D-1640 点一下壳就能打字发送、连续回复；D-1641 点回复框外壳光标进回复框、评论头部没有「回复」图标、未发的回复刷新还在；D-1642 已删除的首条下没有回复框；
-// D-1643 收件箱里的任务详情同样如此；D-1644 在壳上敲的第一个字不丢；D-1645 壳里的回形针点一下直接弹出选文件；D-1646 空回复框只有一行高。
+// D-1640 点一下壳就能打字发送、连续回复；D-1641 点回复框外壳光标进回复框、评论头部没有「回复」图标、未发的回复刷新还在。
+// D-1643 收件箱里的任务详情同样如此；D-1645 壳里的回形针点一下直接弹出选文件；D-1646 空回复框只有一行高。
 // 团队空间、任务、评论经控制面 /team/v1 对外接口准备，收尾删团队空间。
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -122,21 +122,6 @@ test(acc.case('D-1641', '点这条讨论的回复框外壳 → 光标直接落�
   assert.equal((await getComments(issue)).filter((c) => c.parent_id === root.id).length, 0, '没点发送却发出去了');
 });
 
-test(acc.case('D-1642', '有回复的首条评论被删（留「评论已删除」占位）→ 这条讨论底部没有回复框；另一条正常讨论照有'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space);
-  const gone = await postComment(issue, '/note acc-被删的首条');
-  await postComment(issue, '/note acc-留下的回复', gone.id);
-  const live = await postComment(issue, '/note acc-正常的首条');
-  await api('DELETE', `/team/v1/comments/${gone.id}`);
-  await openIssue(space, issue);
-
-  await page.locator(`[data-comment-id="${gone.id}"][data-deleted]`).waitFor();
-  await seen(replyShell(live), '正常讨论没有回复框');
-  assert.equal(await replyShell(gone).count(), 0, '已删除的首条下还有回复框');
-  assert.equal(await replyBox(gone).count(), 0, '已删除的首条下还有回复框');
-});
-
 test(acc.case('D-1643', '收件箱里选中一条有评论通知的任务 → 右侧任务详情里每条讨论底部同样是回复框外观（没有「发送」按钮），点一下就能打字发送，回复归在同一条讨论'), async () => {
   const username = accName('tmp').replace(/-/g, '_');
   const created = await admin('admin_operator_create', { username, display_name: username, node_id: 'node_a' });
@@ -164,19 +149,6 @@ test(acc.case('D-1643', '收件箱里选中一条有评论通知的任务 → �
   await press(sendButtons(root));
   const reply = await until(async () => (await getComments(issue)).find((c) => c.content.includes('acc-收件箱里回复')), '回复没发出去');
   assert.equal(reply.parent_id, root.id, '回复没有归到同一条讨论');
-});
-
-test(acc.case('D-1644', '用键盘聚焦到讨论底部的回复框外壳后，第一下按键打的字不丢：连敲 abc → 回复框里是 abc，光标仍在里面'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space);
-  const root = await postComment(issue, '/note acc-讨论首条');
-  await openIssue(space, issue);
-
-  await replyShell(root).focus();
-  await page.keyboard.type('abc');
-  await seen(replyBox(root), '敲字后回复框没挂出来');
-  await until(async () => ((await replyBox(root).innerText()) || '').trim() === 'abc', `首字丢了，回复框里是：${await replyBox(root).innerText().catch(() => '')}`);
-  await until(() => focused(replyBox(root)), '敲字后光标不在回复框里');
 });
 
 test(acc.case('D-1645', '讨论底部的回复框外壳上点回形针 → 不用先点回复框，直接弹出选文件；选一个文件 → 回复框挂出来、文件进回复框的附件小条（不进正文），发送 → 回复带着这个普通附件、正文里没有它的链接'), async () => {

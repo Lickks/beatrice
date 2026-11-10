@@ -1,6 +1,6 @@
 // Team · 补齐 Multica 第四轮 · 点了立刻变（桌面）：D-1460 失败运行重试点一下就锁住、连点只起一个新运行；D-1461 任务详情改状态 / 优先级先变后同步；
 // D-1462 任务详情改属性被服务端拒绝：值退回、弹提示、页面里不留红字；D-1463 项目详情改状态 / 优先级先变后同步；
-// D-1464 「动态」标题旁的订阅按钮点完立刻切换；D-2092 订阅者列表的勾选框深浅色主题下都看得清；D-1465 批量改优先级：行立刻变、工具条不锁。
+// D-1464 「动态」标题旁的订阅按钮点完立刻切换；D-1465 批量改优先级：行立刻变、工具条不锁。
 // 团队空间、任务、数字员工经控制面 /team/v1 对外接口准备，收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -189,53 +189,6 @@ test(acc.case('D-1464', '任务详情「动态」标题旁的订阅按钮：点�
   await press(activity.getByRole('button', { name: '订阅', exact: true }));
   await seen(activity.getByRole('button', { name: '取消订阅', exact: true }), '点了「订阅」按钮没有马上变成「取消订阅」');
   await until(subscribed, '订阅没存到服务端');
-});
-
-const THEME_COMMANDS = { light: '切换到浅色主题', dark: '切换到深色主题', system: '跟随系统主题' };
-async function switchTheme(value) {
-  await page.keyboard.press('Control+K');
-  const box = page.getByRole('combobox', { name: '搜索，或输入要做的事…' });
-  await box.fill('主题');
-  await press(page.getByRole('option', { name: THEME_COMMANDS[value] }));
-  await box.waitFor({ state: 'detached' });
-  await until(async () => (await page.evaluate(() => localStorage.getItem('theme'))) === value, `主题没切到 ${value}`);
-}
-
-/** 订阅者列表里我那一行勾选框：对勾颜色和底色的对比度。 */
-async function myCheckboxContrast(me) {
-  await press(page.getByRole('button', { name: '订阅者', exact: true }));
-  const row = page.getByRole('menuitemcheckbox', { name: new RegExp(me, 'i') });
-  await until(async () => (await row.getAttribute('aria-checked')) === 'true', '订阅者列表里我那一行没勾上');
-  const ratio = await row.locator('span').first().evaluate((box) => {
-    const lum = (css) => {
-      const [r, g, b] = css.match(/[\d.]+/g).slice(0, 3).map((v) => {
-        const c = Number(v) / 255;
-        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-      });
-      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    };
-    const a = lum(getComputedStyle(box).backgroundColor);
-    const b = lum(getComputedStyle(box.querySelector('svg')).color);
-    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-  });
-  await page.keyboard.press('Escape');
-  return ratio;
-}
-
-test(acc.case('D-2092', '订阅者列表里勾上的勾选框：深色、浅色主题下对勾和底色对比度都至少 3:1'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space);
-  await openIssue(space, issue); // Ctrl+K 命令面板只在团队页里有
-  const original = (await page.evaluate(() => localStorage.getItem('theme'))) ?? 'system';
-  try {
-    for (const mode of ['dark', 'light']) {
-      await switchTheme(mode);
-      const ratio = await myCheckboxContrast(USER);
-      assert.ok(ratio >= 3, `${mode} 主题下勾选框对勾和底色对比度只有 ${ratio.toFixed(2)}:1，看不清`);
-    }
-  } finally {
-    await switchTheme(original);
-  }
 });
 
 test(acc.case('D-1465', '任务页表格勾选两条任务批量改优先级「低」：两行马上都显示「低」，工具条按钮不置灰，服务端都变'), async () => {

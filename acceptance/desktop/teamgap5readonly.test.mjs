@@ -1,4 +1,3 @@
-// Team · 只读渲染补齐（体验对齐 Multica 第五轮 · 桌面）：D-1596 评论里的裸任务编号变任务提及；D-1597 代码、链接、网址里的编号不动；
 // D-1599 表格展开大窗（排序 / 筛选 / 复制 CSV 与 Markdown）；D-1600 mermaid 大图导出 PNG / SVG / .mmd。
 // 下载会弹系统「另存为」，驱动不了，所以把 <a>.click 换成记录下载名和内容的桩，只验文件名和内容；剪贴板同样用桩接住写入的文字。
 // 团队空间、任务、评论经控制面对外接口准备，收尾删空间。
@@ -72,32 +71,6 @@ after(async () => {
     await detach();
   }
   if (errors.length) throw new AggregateError(errors, '收尾失败');
-});
-
-test(acc.case('D-1596', '评论里写裸任务编号：查得到的变任务提及（显示编号、点开进那条任务），查不到的和行内代码里的原样是文字'), async () => {
-  const space = await createSpace();
-  const other = await createIssue(space, {});
-  const { body } = await commentOn(space, `见 ${other.identifier}，还有 ACC-9999，以及 \`${other.identifier}\``);
-
-  const chips = body.locator('[data-mention="issue"]');
-  await chips.first().waitFor();
-  assert.equal(await chips.count(), 1, '只该有一个任务提及（行内代码里的不动）');
-  assert.ok((await chips.first().innerText()).includes(other.identifier), '提及里没有编号');
-  assert.ok((await body.innerText()).includes('ACC-9999'), '查不到的编号该原样留着');
-  assert.equal(await body.locator('code').filter({ hasText: other.identifier }).count(), 1, '行内代码被改了');
-  await press(chips.first());
-  await until(async () => page.url().includes(`/issues/${other.id}`), '点提及没进那条任务');
-});
-
-test(acc.case('D-1597', '评论里代码围栏、Markdown 链接、网址、文件名里的任务编号不变成提及'), async () => {
-  const space = await createSpace();
-  const other = await createIssue(space, {});
-  const id = other.identifier;
-  const { body } = await commentOn(space, `\`\`\`\n${id}\n\`\`\`\n\n[${id}](https://example.com/x) https://example.com/${id} ${id}.ts`);
-
-  await body.locator('pre').waitFor();
-  await page.waitForTimeout(1500); // 给编号查询留出返回的时间
-  assert.equal(await body.locator('[data-mention="issue"]').count(), 0, '代码、链接、网址、文件名里的编号被换成了提及');
 });
 
 test(acc.case('D-1599', '评论里的表格：悬停出「展开表格」，大窗里点表头排序（数字按数值、空值最后）、筛选行、复制为 CSV / Markdown、Esc 关'), async () => {

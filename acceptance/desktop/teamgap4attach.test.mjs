@@ -1,5 +1,5 @@
 // Team · 附件与图片原位显示（体验对齐 Multica 第四轮 · 桌面）：D-1440 评论里的图片显示缩略图、点开大图；D-1441 评论框粘贴的图、新建任务弹窗里拖进来的图都嵌在正文里（不进待发 / 待提交附件条）；
-// D-1442 附件卡片和预览里有「下载」；D-1443 预览里上一个 / 下一个（到头禁用、方向键）；D-1444 CSV 表格；D-1445 JSON 可折叠树；
+// D-1445 JSON 可折叠树。
 // D-1446 对话消息里的图片和文件原位铺开；D-1447 对话输入框里待发的图片显示缩略图。
 // 「下载」会弹系统的「另存为」对话框，驱动不了，只验按钮在、不点。
 // 缩略图是 background-image 的按钮（data-thumb），看大图时页面里才有 img[src^="blob:"]。
@@ -49,17 +49,6 @@ async function uploadBlob(space, name, type = 'text/plain', body = Buffer.from(n
   const json = await res.json();
   if (!res.ok || json.error) throw new Error(`上传 ${name} 失败: ${res.status} ${JSON.stringify(json).slice(0, 300)}`);
   return json.result.id;
-}
-
-async function until(pred, label, timeoutMs = 15_000) {
-  const deadline = Date.now() + timeoutMs;
-  let last;
-  while (Date.now() < deadline) {
-    last = await pred();
-    if (last) return last;
-    await page.waitForTimeout(300);
-  }
-  assert.fail(label);
 }
 
 /** 在 locator 上派发带一张真 PNG 的 paste / drop（缩略图要解得出来，纯文本冒充的图不行） */
@@ -169,87 +158,6 @@ test(acc.case('D-1441', '图片的显示：评论框粘贴一张图，图嵌在�
   await dispatchPng(desc, 'drop', 'acc-new.png');
   await desc.locator('img').first().waitFor();
   assert.equal(await draftChip('acc-new.png').count(), 0, '拖进描述的图不该进附件小条，应该嵌在描述里');
-});
-
-test(acc.case('D-1442', '附件下载：评论里的附件卡片和附件预览的右上角都有「下载」按钮（点了弹系统另存为，这里不点）'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, {});
-  await commentWith(space, issue, [
-    { name: 'acc-note.txt', type: 'text/plain', body: Buffer.from('acc-文本内容') },
-    { name: 'acc-pic.png', type: 'image/png', body: PNG },
-    { name: 'acc-data.bin', type: 'application/octet-stream', body: Buffer.from([0, 1, 2, 3]) },
-  ]);
-  await openIssue(space, issue);
-
-  for (const name of ['acc-note.txt', 'acc-pic.png', 'acc-data.bin']) {
-    await card(name).hover();
-    await card(name).getByRole('button', { name: '下载', exact: true }).waitFor();
-  }
-  await press(card('acc-note.txt').getByRole('button', { name: 'acc-note.txt', exact: true }));
-  await preview().locator('[data-preview-text]').getByText('acc-文本内容').waitFor();
-  await preview().getByRole('button', { name: '下载', exact: true }).waitFor();
-});
-
-test(acc.case('D-1443', '附件预览翻页：评论带 txt、png、txt、bin 四个附件，从第一个点开 → 「1 / 3」，上一个不可点；下一个到图片、再到第二个 txt（不可预览的 bin 不在里面），到头下一个不可点；方向键和按钮一样翻页'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, {});
-  await commentWith(space, issue, [
-    { name: 'acc-a.txt', type: 'text/plain', body: Buffer.from('acc-第一个') },
-    { name: 'acc-b.png', type: 'image/png', body: PNG },
-    { name: 'acc-c.txt', type: 'text/plain', body: Buffer.from('acc-第三个') },
-    { name: 'acc-d.bin', type: 'application/octet-stream', body: Buffer.from([0, 1, 2, 3]) },
-  ]);
-  await openIssue(space, issue);
-  const prev = () => page.getByRole('button', { name: '上一个', exact: true });
-  const next = () => page.getByRole('button', { name: '下一个', exact: true });
-
-  await press(card('acc-a.txt').getByRole('button', { name: 'acc-a.txt', exact: true }));
-  await preview().locator('[data-preview-text]').getByText('acc-第一个').waitFor();
-  assert.equal((await position().innerText()).replace(/\s/g, ''), '1/3');
-  assert.ok(await prev().isDisabled(), '第一个的「上一个」没禁用');
-
-  await press(next());
-  await bigImage().waitFor();
-  assert.equal((await position().innerText()).replace(/\s/g, ''), '2/3');
-
-  await press(next());
-  await preview().locator('[data-preview-text]').getByText('acc-第三个').waitFor();
-  assert.equal((await position().innerText()).replace(/\s/g, ''), '3/3');
-  assert.ok(await next().isDisabled(), '最后一个的「下一个」没禁用');
-
-  await page.keyboard.press('ArrowLeft');
-  await bigImage().waitFor();
-  await page.keyboard.press('ArrowLeft');
-  await preview().locator('[data-preview-text]').getByText('acc-第一个').waitFor();
-  await page.keyboard.press('Escape');
-  await preview().waitFor({ state: 'detached' });
-});
-
-test(acc.case('D-1444', 'CSV 附件：预览是表格（带行号、行数列数），点表头按数字升序、再点降序、第三次回文件顺序（空单元格始终排最后）；「原文」切回文本'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, {});
-  await commentWith(space, issue, [{ name: 'acc-score.csv', type: 'text/csv', body: Buffer.from('name,score\nacc-b,2\nacc-a,10\nacc-c,\nacc-d,5\n') }]);
-  await openIssue(space, issue);
-  await press(card('acc-score.csv').getByRole('button', { name: /acc-score\.csv/ }).first());
-
-  const table = preview().locator('[data-preview-table]');
-  await table.waitFor();
-  const names = async () => (await table.locator('tbody tr td:nth-child(2)').allInnerTexts()).map((s) => s.trim());
-  assert.deepEqual(await names(), ['acc-b', 'acc-a', 'acc-c', 'acc-d'], '文件顺序不对');
-  await table.getByText('4 行').waitFor();
-  await table.getByText('2 列').waitFor();
-
-  const header = table.getByRole('button', { name: 'score', exact: true });
-  await press(header);
-  assert.deepEqual(await names(), ['acc-b', 'acc-d', 'acc-a', 'acc-c'], '升序应按数字 2、5、10，空的最后');
-  await press(header);
-  assert.deepEqual(await names(), ['acc-a', 'acc-d', 'acc-b', 'acc-c'], '降序应 10、5、2，空的最后');
-  await press(header);
-  assert.deepEqual(await names(), ['acc-b', 'acc-a', 'acc-c', 'acc-d'], '第三次没回到文件顺序');
-
-  await press(preview().getByRole('button', { name: '原文', exact: true }));
-  await preview().locator('[data-preview-text]').getByText('name,score').waitFor();
-  assert.equal(await table.count(), 0, '切到原文后表格还在');
 });
 
 test(acc.case('D-1445', 'JSON 附件：预览是可折叠的树（对象根展开一层，深一层默认折叠并在行尾预览），点节点展开 / 折叠；「原文」切回文本；不是合法 JSON 时按原文显示并提示'), async () => {

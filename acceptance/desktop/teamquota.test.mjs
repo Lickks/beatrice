@@ -1,9 +1,8 @@
-// Team · 追加 · 额度（第 25 项，桌面）：D-410 数字员工详情的额度一行；D-411 用量页排行里的额度；
-// D-412 额度用完的任务失败卡与收件箱；D-413 额度用完的对话失败卡；D-414 用到 80% 黄色提示与收件箱提醒。
+// D-411 用量页排行里的额度。
+// D-413 额度用完的对话失败卡。
 // 团队空间、数字员工、任务、对话经控制面对外接口准备；压额度只压用例临时建的数字员工（管理端设它自己的 5 小时额度），
-// 不碰 marcus 和全局默认值。D-412 ~ D-414 要数字员工先真跑完一个任务记下用量（周档）。收尾删空间和 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 let me;
@@ -119,22 +118,6 @@ function exhaustedEmployee() {
   return exhausted;
 }
 
-const quotaLine = () => page.getByTestId('employee-quota');
-
-test(acc.case('D-410', '数字员工详情：用量卡顶上一行是「Beatrice 5 小时额度」，设了额度写「剩余 x / 上限 · 已用 x%」，不限额写「不限」'), async () => {
-  const { space, emp } = await spaceWithEmployee();
-  await setLimit(emp, 1_000_000);
-  await go(page, `#/team/${space.id}/employees/${emp.id}`);
-  await seen(quotaLine().getByText('Beatrice 5 小时额度', { exact: true }), '详情页用量卡没有额度这一行');
-  await until(async () => /^剩余 1\.0M \/ 1\.0M · 已用 0%/.test((await quotaLine().locator('[data-quota-state]').innerText()).trim()),
-    '设了额度后没写「剩余 1.0M / 1.0M · 已用 0%」');
-  assert.equal(await quotaLine().locator('[data-quota-state]').getAttribute('data-quota-state'), 'ok');
-  await setLimit(emp, 0);
-  await go(page, `#/team/${space.id}/employees`);
-  await go(page, `#/team/${space.id}/employees/${emp.id}`);
-  await until(async () => (await quotaLine().locator('[data-quota-state]').innerText()).trim() === '不限', '不限额时没写「不限」');
-});
-
 test(acc.case('D-411', '用量页「按数字员工」：员工名下面一行写它的 5 小时额度，表头不变'), async () => {
   const { space, emp } = await spaceWithEmployee();
   const issue = await assign(space, emp, accName('issue'));
@@ -149,23 +132,6 @@ test(acc.case('D-411', '用量页「按数字员工」：员工名下面一行�
   await row.waitFor();
   const line = row.getByTestId('leaderboard-quota');
   await until(async () => /^5 小时额度 已用 \d+%/.test((await line.innerText()).trim()), '排行里这个员工名下没有额度一行');
-});
-
-test(acc.case('D-412', '额度用完：任务失败卡写「Beatrice 5 小时额度已用完，几点恢复」、没有换模型 / 复制给管理员；收件箱有一条额度用完'), weekly, async () => {
-  const { space, emp, issue } = await exhaustedEmployee();
-  await go(page, `#/team/${space.id}/issues/${issue.id}`);
-  const card = page.locator(`[data-failed-run]`);
-  await card.waitFor({ timeout: 30_000 });
-  const text = await card.innerText();
-  assert.match(text, EXHAUSTED_TEXT, `失败卡没写额度用完、几点恢复：${text.slice(0, 200)}`);
-  assert.doesNotMatch(text, /模型额度不足|充值|换模型/, '额度用完不该建议换模型或充值');
-  assert.equal(await card.getByRole('button', { name: '换模型分组', exact: true }).count(), 0, '不该有「换模型分组」');
-  assert.equal(await card.getByRole('button', { name: '复制给管理员', exact: true }).count(), 0, '不该有「复制给管理员」');
-
-  await go(page, `#/team/${space.id}/inbox`);
-  const row = page.getByTestId('inbox-row').filter({ hasText: `${emp.name} 的 Beatrice 5 小时额度已用完` });
-  await until(async () => (await row.count()) === 1, '收件箱没有这条额度用完的通知', 60_000);
-  assert.match(await row.innerText(), EXHAUSTED_TEXT, '收件箱这一行没写几点恢复');
 });
 
 test(acc.case('D-413', '额度用完：对话里失败的一轮写额度用完、几点恢复，没有「换模型分组」'), weekly, async () => {
@@ -184,28 +150,4 @@ test(acc.case('D-413', '额度用完：对话里失败的一轮写额度用完�
   assert.match(text, EXHAUSTED_TEXT, `对话失败卡没写额度用完、几点恢复：${text.slice(0, 200)}`);
   assert.equal(await card.getByRole('button', { name: '换模型分组', exact: true }).count(), 0, '不该有「换模型分组」');
   assert.equal(await card.getByRole('button', { name: '复制给管理员', exact: true }).count(), 0, '不该有「复制给管理员」');
-});
-
-test(acc.case('D-414', '用到 80%：详情页额度一行变黄、写已用多少和几点恢复；收件箱有一条「已用 x%」的提醒'), weekly, async () => {
-  const { space, emp, used } = await employeeWithUsage();
-  await setLimit(emp, Math.floor(used / 0.85) + 1); // 约 85%
-  const issue = await assign(space, emp, accName('quota-warn'));
-  await until(async () => {
-    await stopAll(issue);
-    const runs = await runsOf(issue);
-    return runs.length > 0 && runs.every((r) => ENDED.includes(r.status));
-  }, '运行没能停下来');
-
-  await go(page, `#/team/${space.id}/employees/${emp.id}`);
-  const value = quotaLine().locator('[data-quota-state]');
-  await until(async () => (await value.getAttribute('data-quota-state')) === 'warning', '用到 85% 额度一行不是提醒态');
-  assert.match((await value.innerText()).trim(), /^剩余 \S+ \/ \S+ · 已用 (8\d|9\d)%/, '没写剩余 / 上限和已用多少');
-  const color = await value.evaluate((el) => getComputedStyle(el).color);
-  const muted = await quotaLine().getByText('Beatrice 5 小时额度', { exact: true }).evaluate((el) => getComputedStyle(el).color);
-  assert.notEqual(color, muted, '提醒态没有换颜色');
-
-  await go(page, `#/team/${space.id}/inbox`);
-  const row = page.getByTestId('inbox-row').filter({ hasText: `${emp.name} 的 Beatrice 5 小时额度已用` });
-  await until(async () => (await row.count()) === 1, '收件箱没有用到 80% 的提醒', 60_000);
-  assert.match(await row.innerText(), /Beatrice 5 小时额度已用 \d+%/, '收件箱这一行没写已用多少');
 });

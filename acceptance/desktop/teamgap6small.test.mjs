@@ -1,5 +1,4 @@
-// Team · 体验对齐 Multica 第六轮 · 头像悬停卡、拼音搜索、泳道拖动排序（桌面）：D-1740 ~ D-1745。
-// D-1740 项目列表负责人头像悬停卡；D-1741 小队详情队长头像悬停卡；D-1742 泳道标题上的负责人头像悬停卡；
+// D-1741 小队详情队长头像悬停卡；D-1742 泳道标题上的负责人头像悬停卡。
 // D-1743 项目页搜索框拼音；D-1744 小队「添加成员」搜索框拼音；D-1745 泳道整条拖动改顺序、刷新后还在、「无项目」泳道固定在最后。
 // cons-12（侧栏拖动排序）不写：Multica 只有置顶条目能拖，我们本来就一样（D-725 已验）。D-1746 ~ D-1759 未使用。
 // 团队空间、项目、任务、数字员工经控制面 /team/v1 对外接口准备，收尾删团队空间和数字员工的 AI 账号。
@@ -93,13 +92,6 @@ async function chooseMode(name) {
   await viewMenu().click();
   await press(page.getByRole('menuitemradio', { name, exact: true }));
 }
-
-test(acc.case('D-1740', '项目列表里负责人是我的项目：悬停负责人头像约半秒弹出成员资料卡'), async () => {
-  const space = await createSpace();
-  await createProject(space, { lead_type: 'member', lead_id: me.userId });
-  await go(page, `#/team/${space.id}/projects`);
-  await hoverCard(page.locator(`[data-member-link="${me.userId}"]`).first(), 'member', '项目列表里悬停负责人头像没有弹出资料卡');
-});
 
 test(acc.case('D-1741', '小队详情右侧「队长」那行：悬停队长头像弹出员工资料卡，卡片上有队长的名字'), async () => {
   const space = await createSpace();

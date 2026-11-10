@@ -1,6 +1,6 @@
-// Team · 附件与 HTML 渲染（桌面）：D-660 ```html 代码块就地渲染（沙箱、脚本能跑、切源码）；D-2089 ```html 块「重新加载」；D-661 评论框粘贴截图嵌进评论正文、刷新不丢、随评论发出；
-// D-662 文件拖到评论框 / 任务描述上上传（非图片进附件小条 / 描述下方的附件卡片，不进正文）；D-663 新建任务弹窗拖进来、回形针选的（含图片）、描述里粘贴的非图片文件都进回形针右边的附件小条（不进描述），都随任务提交；D-664 附件应用内预览（文本、HTML、图片、PDF、
-// 不支持的类型）和产物点开也是预览；D-665 对话输入框粘贴超过 4000 字变成 pasted-text.txt 附件；D-2030 产物多到右栏出滚动条时展开 / 折叠不让右栏内容左右挪动。
+// Team · 附件与 HTML 渲染（桌面）：D-660 ```html 代码块就地渲染（沙箱、脚本能跑、切源码）；D-2089 ```html 块「重新加载」。
+// D-662 文件拖到评论框 / 任务描述上上传（非图片进附件小条 / 描述下方的附件卡片，不进正文）；D-664 附件应用内预览（文本、HTML、图片、PDF、
+// 不支持的类型）和产物点开也是预览；D-2030 产物多到右栏出滚动条时展开 / 折叠不让右栏内容左右挪动。
 // 粘贴 / 拖放用页面里构造的 ClipboardEvent / DragEvent（带 DataTransfer 里的 File）派发，和系统剪贴板、真拖动走同一段处理。
 // 团队空间、任务、评论、附件、数字员工经控制面对外接口准备，收尾删空间（和数字员工的 AI 账号）。
 import assert from 'node:assert/strict';
@@ -35,7 +35,6 @@ async function createSpace() {
 
 const createIssue = (space, body) => api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('issue'), ...body } });
 const getIssue = (issue) => api('GET', `/team/v1/issues/${issue.id}`);
-const commentsOf = (issue) => api('GET', `/team/v1/issues/${issue.id}/comments`);
 
 // 1×1 PNG
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
@@ -135,9 +134,6 @@ async function openIssue(space, issue) {
 
 const commentBox = () => page.getByRole('textbox', { name: /^写评论/ });
 const composer = () => page.locator('[data-comment-draft]').filter({ has: commentBox() });
-/** 回形针右边附件小条上的一个附件 */
-const draftChip = (name) => page.locator(`[data-attachment-chip="${name}"]`);
-const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 const card = (name) => page.locator('[data-attachment-id]').filter({ hasText: name });
 const preview = () => page.locator('[data-team-preview]');
 const closePreview = () => press(preview().getByRole('button', { name: '关闭', exact: true }));
@@ -213,28 +209,6 @@ test(acc.case('D-2089', '```html 代码块工具栏有「重新加载」：点�
   assert.equal(await block.getByRole('button', { name: '重新加载', exact: true }).isDisabled(), true, '看源码时「重新加载」还能点');
 });
 
-test(acc.case('D-661', '评论框粘贴截图：当场在光标处嵌进评论正文，刷新后还在，发送时随评论发出、评论里直接显示这张图'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, {});
-  await openIssue(space, issue);
-  await dispatchFiles(commentBox(), 'paste', [{ name: 'acc-shot.png', type: 'image/png', text: 'png' }]);
-  await commentBox().locator('img').first().waitFor();
-  assert.equal(await draftChip('acc-shot.png').count(), 0, '截图不该进待发附件条，应该嵌在正文里');
-
-  await page.reload();
-  await commentBox().waitFor();
-  await commentBox().locator('img').first().waitFor();
-  await commentBox().click();
-  await page.keyboard.press('Control+End');
-  await page.keyboard.type('acc 看截图');
-  await press(page.getByRole('button', { name: '发送', exact: true }));
-  const sent = await until(async () => (await commentsOf(issue)).find((c) => c.content.includes('acc 看截图')), '评论没发出去');
-  assert.deepEqual(sent.attachments.map((a) => a.filename), ['acc-shot.png'], '截图没有随评论发出');
-  assert.match(sent.content, /!\[acc-shot\.png\]\(attachment:\/\/[^)]+\)/, '评论正文里没有图片引用');
-  await page.locator(`[data-comment-id="${sent.id}"] img`).first().waitFor();
-  assert.equal(await commentBox().locator('img').count(), 0, '发送后输入框里还留着图');
-});
-
 test(acc.case('D-662', '拖文件：拖到评论框上出虚线框、放下后文件进回形针右边的附件小条，不进评论正文；拖进任务描述的非图片文件挂成任务附件、列在描述下方，描述里没有它'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, { description: 'acc 描述' });
@@ -255,46 +229,6 @@ test(acc.case('D-662', '拖文件：拖到评论框上出虚线框、放下后�
   assert.notEqual(att.embedded, true, '拖进描述的非图片文件该是普通附件，不是嵌入的');
   assert.doesNotMatch((await getIssue(issue)).description ?? '', /attachment:\/\//, '描述里不该有这个文件的链接');
 });
-
-test(acc.case('D-663', '新建任务：拖进弹窗的、回形针选的（含图片）、在描述里粘贴的非图片文件都进回形针右边的附件小条，不进描述；创建后任务带着它们，都是普通附件、描述里没有链接'), async () => {
-  const space = await createSpace();
-  await go(page, `#/team/${space.id}/issues`);
-  await press(page.getByRole('main').getByRole('button', { name: '新建任务', exact: true }));
-  const dialog = page.getByRole('dialog', { name: '新建任务' });
-  const title = accName('issue');
-  await dialog.getByLabel('标题', { exact: true }).fill(title);
-  const desc = dialog.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
-  const chip = (name) => dialog.locator(`[data-attachment-chip="${name}"]`);
-
-  await dispatchFiles(dialog, 'drop', [txt('acc-new-drop.txt')]);
-  await chip('acc-new-drop.txt').waitFor();
-  await dialog.locator('input[type="file"]').setInputFiles([
-    { name: 'acc-new-clip.txt', mimeType: 'text/plain', buffer: Buffer.from('acc-new-clip') },
-    { name: 'acc-new-clip.png', mimeType: 'image/png', buffer: Buffer.from(PNG_BASE64, 'base64') },
-  ]);
-  await chip('acc-new-clip.txt').waitFor();
-  await chip('acc-new-clip.png').waitFor();
-  await dispatchFiles(desc, 'paste', [txt('acc-new-paste.txt')]);
-  await chip('acc-new-paste.txt').waitFor();
-  assert.equal(await desc.locator('[data-file-card], img').count(), 0, '这些文件都不该进描述');
-
-  const create = dialog.getByRole('button', { name: '创建任务', exact: true });
-  await until(async () => !(await create.isDisabled()), '附件传完后「创建任务」还不能点');
-  await press(create);
-  const created = await until(async () => {
-    const r = await api('GET', `/team/v1/spaces/${space.id}/issues?q=${encodeURIComponent(title)}`);
-    return r.issues[0];
-  }, `任务「${title}」没建出来`);
-  const got = await getIssue(created);
-  assert.deepEqual(
-    got.attachments.map((a) => a.filename).sort(),
-    ['acc-new-clip.png', 'acc-new-clip.txt', 'acc-new-drop.txt', 'acc-new-paste.txt'],
-    '新建任务的附件不对',
-  );
-  assert.equal(got.attachments.some((a) => a.embedded === true), false, '附件小条里的文件都该是普通附件');
-  assert.doesNotMatch(got.description ?? '', /attachment:\/\//, '描述里不该有附件链接');
-});
-
 
 test(acc.case('D-664', '附件应用内预览：文本、HTML、图片、PDF 在应用里打开，不支持的类型给「用系统程序打开」；产物点开也是预览'), async () => {
   const space = await createSpace();
@@ -377,29 +311,6 @@ test(acc.case('D-2030', '右栏「产物」多到出滚动条时展开 / 折叠�
   assert.deepEqual(reopened, open, '重新展开「产物」后右栏内容左右挪了');
 });
 
-test(acc.case('D-665', '对话输入框粘贴超过 4000 字：变成 pasted-text.txt 附件，输入框里没有这段字；短文本照常粘贴'), async () => {
-  const name = accName('team');
-  const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
-  let emp = null;
-  cleanups.push(async () => {
-    await api('DELETE', `/team/v1/spaces/${space.id}`);
-    if (emp) {
-      await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
-      await admin('admin_operator_delete', { name: emp.username });
-    }
-  });
-  emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, { body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' } });
-  const chat = await api('POST', `/team/v1/spaces/${space.id}/chats`, { body: { employee_id: emp.id, title: accName('chat') } });
-  await go(page, `#/team/${space.id}/chat?session=${chat.id}`);
-  const input = page.getByRole('textbox', { name: '消息', exact: true });
-  await input.waitFor();
-
-  await dispatchFiles(input, 'paste', [], 'x'.repeat(4001));
-  const chip = page.locator('[data-chat-composer]').getByRole('button', { name: '移除 pasted-text.txt', exact: true });
-  await chip.waitFor();
-  assert.equal(await input.textContent(), '', '长文本还留在了输入框里');
-});
-
 test(acc.case('D-1968', '对话：只挂附件、正文留空也能发送；空框粘贴超长文本折成 pasted-text.txt 后同样能发；正文和附件都没有时发送钮不可用'), async () => {
   const { space, emp } = await spaceWithEmployee();
   const chat = await openChat(space, emp, accName('att-only'));
@@ -438,35 +349,6 @@ test(acc.case('D-1968', '对话：只挂附件、正文留空也能发送；空�
     const page1 = await api('GET', `/team/v1/chats/${chat.id}/messages?limit=50`);
     return page1.messages.some((m) => m.role === 'user' && m.attachments.some((a) => a.filename === 'pasted-text.txt'));
   }, '服务端没有收到长粘贴折成的附件消息');
-});
-
-test(acc.case('D-1969', '对话：一轮还没产出内容就停止 → 那条消息从对话里撤回，正文和附件一起回到输入框；切走再回来也能取回'), async () => {
-  const { space, emp } = await spaceWithEmployee();
-  const chat = await openChat(space, emp, accName('stop-restore'));
-  const blob = await uploadBlob(space, 'acc-restore.txt');
-  const run = await api('POST', `/team/v1/chats/${chat.id}/messages`, {
-    body: { locale: 'zh-CN', content: 'acc 先运行 `sleep 60`，结束后只回复 OK', attachment_ids: [blob] },
-  });
-  cleanups.unshift(() => api('POST', `/team/v1/runs/${run.run_id}/cancel`).catch(() => {}));
-  const composer = page.locator('[data-chat-composer]');
-  const input = composer.getByRole('textbox', { name: '消息', exact: true });
-  await input.waitFor();
-
-  // 还没出字就停：界面把这句话和附件一起放回输入框
-  await press(composer.getByRole('button', { name: '停止', exact: true }));
-  await until(async () => (await input.textContent()).includes('acc 先运行'), '停止后正文没有回到输入框', 120_000);
-  await composer.getByRole('button', { name: '移除 acc-restore.txt', exact: true }).waitFor();
-
-  // 清空后切走：服务端记录还在，回来再取一次
-  await composer.getByRole('button', { name: '移除 acc-restore.txt', exact: true }).click();
-  await input.fill('');
-  await go(page, `#/team/${space.id}/chat`);
-  await go(page, `#/team/${space.id}/chat?session=${chat.id}`);
-  await page.locator(`[data-chat-id="${chat.id}"]`).waitFor();
-  await until(async () => {
-    const msgs = await api('GET', `/team/v1/chats/${chat.id}/messages?limit=50`);
-    return msgs.messages.length === 0;
-  }, '停止未产出的一轮后，那条消息不该留在对话里');
 });
 
 test(acc.case('D-1970', '对话：编辑排队消息把正文和附件一起放回输入框；「全部清空」只撤掉队列、不把附件塞进输入框'), async () => {

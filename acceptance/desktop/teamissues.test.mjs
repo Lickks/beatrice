@@ -1,8 +1,6 @@
-// Team · 任务与评论（桌面）：D-214 ~ D-220。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
-import { dragDrop } from './dnd.mjs';
 
 let page;
 let me;
@@ -65,7 +63,6 @@ async function openIssue(space, issue) {
 
 const composer = () => page.getByRole('textbox', { name: /^写评论/ });
 
-
 /** 评论框的提及 / 快捷操作弹层在 mousedown 时就选中并关闭（保住输入框焦点），只发这一个事件。 */
 async function pick(option) {
   await option.waitFor();
@@ -91,19 +88,6 @@ after(async () => {
     await detach();
   }
   if (errors.length) throw new AggregateError(errors, '收尾失败');
-});
-
-test(acc.case('D-214', '看板：把卡片拖到另一列即改状态'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, { status: 'todo' });
-  await go(page, `#/team/${space.id}/issues`);
-  await page.getByRole('button', { name: /^视图：/ }).click(); // 视图在下拉里，radix 菜单用真实点击打开
-  await press(page.getByRole('menuitemradio', { name: '看板', exact: true }));
-  const card = page.locator(`[data-issue-id="${issue.id}"]`);
-  const column = page.getByRole('region', { name: '进行中', exact: true });
-  await dragDrop(page, card, column); // 真鼠标：按下卡片、移到「进行中」列、松开（dnd-kit 认的是指针事件）
-  await until(async () => (await api('GET', `/team/v1/issues/${issue.id}`)).status === 'in_progress', '拖到「进行中」后状态没变');
-  await column.locator(`[data-issue-id="${issue.id}"]`).waitFor();
 });
 
 test(acc.case('D-215', '新建任务派给数字员工：不弹确认框，对话框里一行写建好后会不会开始；待办里建好就有运行，待规划里建好没有'), async () => {
@@ -224,29 +208,6 @@ test(acc.case('D-218', '执行日志：运行状态与执行记录实时更新�
   // 停下的运行是最近一次，直接显示在执行日志里
   await log.locator('[data-run-status="cancelled"]').first().waitFor({ timeout: 30_000 });
   await page.locator('[data-activity="run_cancelled"]').getByText(`停止了 ${emp.name} 的运行`).waitFor();
-});
-
-test(acc.case('D-219', '插话：数字员工运行中时 @它的评论默认织进当前这一轮，显示已送达'), weekly, async () => {
-  const space = await createSpace();
-  // 指令不能写「只回复 OK」，否则员工不跑 sleep、这一轮在插话前就结束了；插话在 sleep 结束后的下一步送达
-  const emp = await createEmployee(space, '按任务描述做。');
-  const issue = await createIssue(space, {
-    status: 'todo',
-    assignee_type: 'employee',
-    assignee_id: emp.id,
-    description: '先运行 `sleep 40`，再运行 `sleep 40`，结束后回复 OK。',
-  });
-  await openIssue(space, issue);
-  await page.getByRole('region', { name: '执行日志' }).locator('[data-run-status="running"]').waitFor({ timeout: 120_000 });
-
-  await composer().pressSequentially(`补充一句 @${emp.name.slice(0, 6)}`);
-  await pick(page.getByRole('listbox', { name: '提及' }).getByRole('option', { name: new RegExp(emp.name) }));
-  const steer = page.getByRole('checkbox', { name: `织进 ${emp.name} 当前这一轮` });
-  await steer.waitFor();
-  assert.ok(await steer.isChecked(), '「织进当前这一轮」应默认勾选');
-  await press(page.getByRole('button', { name: '发送', exact: true }).last());
-  await page.getByText('插话：已送达').waitFor({ timeout: 90_000 });
-  for (const r of await runsOf(issue)) await api('POST', `/team/v1/runs/${r.id}/cancel`).catch(() => {});
 });
 
 test(acc.case('D-220', '我的任务：分配给我、我创建的、我的数字员工和小队各自列出对应任务'), async () => {

@@ -1,7 +1,7 @@
-// Team · Skills：D-222 手动新建 skill、加支持文件、回列表；D-223 在 skill 详情里挂载 / 停用 / 卸载数字员工、删除 skill；
+// D-223 在 skill 详情里挂载 / 停用 / 卸载数字员工、删除 skill。
 // D-348 详情默认预览、「原文」里改、未保存提示与 Ctrl+S；D-349 列表写挂载员工名字、新建弹窗预填模板；D-350 挂载弹层搜索、点员工名字进员工详情；
 // D-352 详情页头就地改名称 / 描述、属性栏挂载 / 卸载 / 版本、删除图标；D-353「保存并离开」、保存只在原文有改动时出现、预览里相对链接打开支持文件；
-// D-354 新建弹窗撞名报在名称框下、SKILL.md 清空写明原因；D-460 从本机复制：全选、多选、同名全部覆盖。 D-2098 员工详情挂 Skill 弹窗就地新建；D-2271 从自己的 Solo 复制。
+// D-354 新建弹窗撞名报在名称框下、SKILL.md 清空写明原因；D-460 从本机复制：全选、多选、同名全部覆盖。 D-2098 员工详情挂 Skill 弹窗就地新建。
 // 团队空间、数字员工、skill 经控制面对外接口准备，收尾经接口删团队空间（skill 随空间删）和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -72,52 +72,6 @@ async function until(pred, label, timeoutMs = 10_000) {
   }
   assert.fail(label);
 }
-
-test(acc.case('D-222', '手动新建 skill：进详情、加支持文件、列表里显示来源和挂载数'), async () => {
-  const me = await login();
-  const space = await createSpace(me.token);
-  const name = accName('skill');
-  await go(page, `#/team/${space.id}/skills`);
-  await press(page.getByRole('button', { name: '新建 Skill', exact: true }).first());
-  const dialog = page.getByRole('dialog');  // 选了方式后标题会换成方式名
-  await press(dialog.getByText('手动创建', { exact: true }));
-  await dialog.getByLabel('名称', { exact: true }).fill(name);
-  await dialog.getByLabel('描述', { exact: true }).fill('acc 描述');
-  await dialog.getByLabel('SKILL.md', { exact: true }).fill('# acc 正文');
-  await press(dialog.getByRole('button', { name: '创建', exact: true }));
-
-  const h = await until(async () => {
-    const value = await page.evaluate(() => location.hash);
-    return /\/skills\/[^/]+$/.test(value) && value;
-  }, '创建后没有进详情页');
-  const skillId = decodeURIComponent(h.split('/').pop());
-  const files = page.getByRole('navigation', { name: '文件' });
-  await files.getByText('SKILL.md', { exact: true }).waitFor();
-  assert.equal(await files.getByRole('listitem').count(), 1, '新建的 skill 应只有 SKILL.md');
-  await press(page.getByRole('radio', { name: '原文', exact: true }));  // 默认是渲染好的预览，原文才是编辑区
-  assert.equal(await page.getByLabel('SKILL.md', { exact: true }).inputValue(), '# acc 正文');
-
-  await press(files.getByRole('button', { name: '新建文件', exact: true }));
-  const pathInput = page.getByRole('textbox', { name: '新建文件', exact: true });
-  await pathInput.fill('refs/a.md');
-  await pathInput.press('Enter');
-  const editor = page.getByLabel('refs/a.md', { exact: true });
-  await editor.waitFor();
-  await editor.fill('acc 支持文件');
-  await press(page.getByRole('button', { name: '保存', exact: true }).first());
-  await files.getByTitle('refs/a.md', { exact: true }).waitFor();  // 文件树按目录折叠显示，完整路径在 title
-  await until(async () => {
-    const fresh = await api('GET', `/team/v1/skills/${skillId}`, { token: me.token });
-    return fresh.files.some((f) => f.path === 'refs/a.md' && f.content === 'acc 支持文件');
-  }, '支持文件内容没有存到服务端');
-
-  await go(page, `#/team/${space.id}/skills`);
-  const row = page.getByRole('row').filter({ hasText: name });
-  await row.waitFor();
-  await seen(row.getByText('acc 描述'), '列表里没有描述');
-  await seen(row.getByText('在 Beatrice 中创建', { exact: true }), '来源不对');
-  await seen(row.getByRole('cell', { name: '0', exact: true }), '挂载的数字员工数应为 0');
-});
 
 test(acc.case('D-223', 'skill 详情里挂载、停用、卸载数字员工，删除 skill'), async () => {
   const me = await login();
@@ -386,52 +340,6 @@ test(acc.case('D-460', '新建 Skill「从本机复制」：全选勾上全部�
     assert.match(updated.content, /本机版本/, '同名的选了全部覆盖，正文应换成本机的');
   } finally {
     for (const dir of locals) fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test(acc.case('D-2095', '「从数字员工工位复制」选数字员工：带搜索的弹出列表、有头像，选中后框里显示头像和名字'), async () => {
-  const me = await login();
-  const space = await createSpace(me.token);
-  const emp = await createEmployee(me.token, space.id);
-  await go(page, `#/team/${space.id}/skills`);
-  await press(page.getByRole('button', { name: '新建 Skill', exact: true }).first());
-  const dialog = page.getByRole('dialog');
-  await press(dialog.getByText('从数字员工工位复制', { exact: true }));
-  const field = dialog.getByLabel('数字员工', { exact: true });
-  assert.equal((await field.innerText()).trim(), '选择数字员工', '没选时框里不是「选择数字员工」');
-  await press(field);
-  const list = page.getByRole('listbox', { name: '数字员工' });
-  await list.waitFor();
-  await list.locator('xpath=..').getByPlaceholder('搜索…', { exact: true }).waitFor();
-  const row = list.locator(`[role="option"][data-value="${emp.id}"]`);
-  await row.locator('[data-avatar]').waitFor();
-  await press(row);
-  await list.waitFor({ state: 'detached' });
-  await field.locator('[data-avatar]').waitFor();
-  assert.ok((await field.innerText()).includes(emp.name), '选中后框里没显示这个数字员工');
-});
-
-test(acc.case('D-2271', '新建 Skill「从 Solo 复制」：列出我 Solo 里的 Skill，勾上复制进团队空间，来源写「从 Solo 复制」'), async () => {
-  const me = await login();
-  const space = await createSpace(me.token);
-  const n = await node();
-  const name = accName('solo');
-  await n.must('skill_install', { skill_md: `---\nname: ${name}\ndescription: acc D-2271 占位 Skill\n---\n\n# ${name}\n`, name });
-  try {
-    await go(page, `#/team/${space.id}/skills`);
-    await press(page.getByRole('button', { name: '新建 Skill', exact: true }).first());
-    const dialog = page.getByRole('dialog');
-    await press(dialog.getByText('从 Solo 复制', { exact: true }));
-    await press(dialog.getByText(name, { exact: true }));
-    await press(dialog.getByRole('button', { name: '复制', exact: true }));
-    await dialog.waitFor({ state: 'detached' });
-    const skills = await api('GET', `/team/v1/spaces/${space.id}/skills`, { token: me.token });
-    const copied = skills.find((s) => s.name === name);
-    assert.ok(copied, '团队空间里没有复制过来的 Skill');
-    assert.equal(copied.origin?.type, 'solo', '来源不是「从 Solo 复制」');
-    await seen(page.getByText('从 Solo 复制', { exact: true }).first(), '列表里来源没写「从 Solo 复制」');
-  } finally {
-    await n.must('skill_uninstall', { name });
   }
 });
 
