@@ -1,6 +1,6 @@
 // Team · 体验对齐 Multica 第四轮 · 描述与评论编辑器（桌面）：D-1400 ~ D-1411。
 // D-1400 描述常驻编辑器（没有「编辑描述」「完成」，点哪里光标就在哪里）；D-1401 选中文字出浮动工具栏；D-1402 Ctrl+B / Ctrl+I；
-// D-1403 输入规则（标题、列表、引用、代码块）；D-1404 粘贴图片就地显示并随描述存下；D-1405 文件卡片点开预览；D-1406 勾描述里的待办；
+// D-1403 输入规则（标题、列表、引用、代码块）；D-1404 粘贴图片就地显示并随描述存下；D-1405 拖进描述的非图片文件列在下方、点开预览；D-1406 勾描述里的待办；
 // D-1407 评论框也是所见即所得；D-1408 描述里 @ 选任务；D-1409 描述里打任务编号变提及；D-1410 新建任务弹窗里粘贴图片；
 // D-1411 项目描述常驻编辑器、停笔自动保存。D-1412 不写（见用例清单）。
 // 粘贴 / 拖放用页面里构造的 ClipboardEvent / DragEvent（带 DataTransfer 里的 File）派发，和系统剪贴板、真拖动走同一段处理。
@@ -203,7 +203,7 @@ test(acc.case('D-1404', '描述里粘贴图片：当场显示在光标处，存�
   await descEditor().locator('img').first().waitFor();
 });
 
-test(acc.case('D-1405', '描述里拖进非图片文件成文件卡片：卡片在正文里，点开是应用内预览'), async () => {
+test(acc.case('D-1405', '描述里拖进非图片文件：挂成任务附件、列在描述下方，不进正文；点开是应用内预览'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, { description: '看文件' });
   await openIssue(space, issue);
@@ -213,10 +213,12 @@ test(acc.case('D-1405', '描述里拖进非图片文件成文件卡片：卡片�
     dt.items.add(new File(['acc 文件内容'], 'acc-note.txt', { type: 'text/plain' }));
     el.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
   });
-  const card = descEditor().locator('[data-file-card]').filter({ hasText: 'acc-note.txt' });
+  const card = page.locator('[data-attachment-id]').filter({ hasText: 'acc-note.txt' });
   await card.waitFor();
-  await until(async () => /\n\n\[acc-note\.txt\]\(attachment:\/\/[^)]+\)/.test((await getIssue(issue)).description), '服务端描述里没有文件链接一段', 8_000);
-  await press(card);
+  assert.equal(await descEditor().locator('[data-file-card]').count(), 0, '拖进描述的非图片文件不该嵌进正文');
+  await until(async () => (await getIssue(issue)).attachments.some((a) => a.filename === 'acc-note.txt' && !a.embedded), '服务端任务上没有这个普通附件', 8_000);
+  assert.doesNotMatch((await getIssue(issue)).description, /attachment:\/\//, '描述里不该有文件链接');
+  await press(card.getByText('acc-note.txt').first());
   await page.getByText('acc 文件内容').first().waitFor();
 });
 

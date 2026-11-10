@@ -1,7 +1,7 @@
 // Team · 体验对齐 Multica 第六轮 · 新建入口（桌面）：D-1690 ~ D-1697。
-// D-1690 新建任务草稿恢复后，描述里粘贴的图照样绑到新任务；D-1691 拖进弹窗、回形针选的文件嵌在描述里，也跟着草稿恢复；
+// D-1690 新建任务草稿恢复后，描述里粘贴的图照样绑到新任务；D-1691 拖进弹窗、回形针选的文件进附件小条，也跟着草稿恢复；
 // D-1692 项目详情描述粘贴 / 拖入走上传占位，占位不被自动保存存出去；D-1693 新建项目弹窗的描述是富文本（列表、@ 任务）；
-// D-1694 新建项目弹窗里粘贴文件走上传占位，传完才能创建；D-1695 新建任务描述里拖入的文件成文件卡片、不进待提交附件条；
+// D-1694 新建项目弹窗里粘贴文件走上传占位，传完才能创建；D-1695 新建任务描述里拖入的非图片文件进附件小条、不进描述；
 // D-1696 新建任务描述里文件还在上传时不能创建；D-1697 来源上下文卡片 / 快照查看器不把嵌入的附件单列；
 // D-2126 同一项目同一父任务下已有同名没结束的任务时不建第二条，提示「已有同名任务」并能「查看」那条。
 // 粘贴 / 拖放用页面里构造的 ClipboardEvent / DragEvent（带 DataTransfer 里的 File）派发，和系统剪贴板、真拖动走同一段处理。
@@ -110,7 +110,9 @@ function watchPlaceholders() {
 const seenPlaceholders = () => page.evaluate(() => [...window.__accSeen]);
 
 const placeholder = () => page.locator('[data-upload-placeholder]');
-const draftChip = (name) => page.locator(`[data-draft-attachment="${name}"]`);
+/** 回形针右边附件小条上的一个附件；uploaded 是传完的（文件名是能点开预览的按钮） */
+const draftChip = (name) => page.locator(`[data-attachment-chip="${name}"]`);
+const uploaded = (name) => draftChip(name).getByRole('button', { name, exact: true });
 /** 编辑器里这个文件的文件卡片 */
 const fileCard = (editor, name) => editor.locator('[data-file-card]').filter({ hasText: name });
 const listed = (name) => page.locator('[data-attachment-id]').filter({ hasText: name });
@@ -179,15 +181,15 @@ test(acc.case('D-1690', '新建任务：描述里粘贴一张图，关掉弹窗�
   assert.equal(await listed('acc-draft.png').count(), 0, '描述里有图，下面的附件列表又列了一遍');
 });
 
-test(acc.case('D-1691', '新建任务：拖进弹窗、回形针选的文件和描述里粘贴的图，都嵌在描述里；关掉再打开（草稿恢复）→ 两个文件卡片和图还在、没有待提交附件条；点「创建任务」→ 任务带着三个附件、都是嵌入的'), async () => {
+test(acc.case('D-1691', '新建任务：拖进弹窗、回形针选的文件进附件小条，描述里粘贴的图嵌在描述里；关掉再打开（草稿恢复）→ 小条里两个文件和描述里的图都还在；点「创建任务」→ 任务带着三个附件，两个文件是普通附件、图是嵌入的'), async () => {
   const space = await createSpace();
   await openIssueDialog(space);
   const title = accName('issue');
   await issueDialog().getByLabel('标题', { exact: true }).fill(title);
   await dispatch(issueDialog(), 'drop', [txt('acc-keep-drop.txt')]);
-  await fileCard(issueDesc(), 'acc-keep-drop.txt').waitFor();
+  await uploaded('acc-keep-drop.txt').waitFor();
   await issueDialog().locator('input[type="file"]').setInputFiles({ name: 'acc-keep-clip.txt', mimeType: 'text/plain', buffer: Buffer.from('acc-keep-clip') });
-  await fileCard(issueDesc(), 'acc-keep-clip.txt').waitFor();
+  await uploaded('acc-keep-clip.txt').waitFor();
   await issueDesc().click();
   await dispatch(issueDesc(), 'paste', [png('acc-keep.png')]);
   await issueDesc().locator('img').first().waitFor();
@@ -196,17 +198,17 @@ test(acc.case('D-1691', '新建任务：拖进弹窗、回形针选的文件和�
   await issueDialog().waitFor({ state: 'detached' });
   await press(page.getByRole('main').getByRole('button', { name: '新建任务', exact: true }));
   await issueDialog().getByText('已恢复上次没提交的草稿', { exact: true }).waitFor();
-  await fileCard(issueDesc(), 'acc-keep-drop.txt').waitFor();
-  await fileCard(issueDesc(), 'acc-keep-clip.txt').waitFor();
+  await uploaded('acc-keep-drop.txt').waitFor();
+  await uploaded('acc-keep-clip.txt').waitFor();
   await issueDesc().locator('img').first().waitFor();
-  assert.equal(await issueDialog().locator('[data-draft-attachment]').count(), 0, '文件都嵌在描述里，不该有待提交附件条');
+  assert.equal(await issueDesc().locator('[data-file-card]').count(), 0, '小条里的文件不该进描述');
 
   await press(issueDialog().getByRole('button', { name: '创建任务', exact: true }));
   const created = await createdIssue(space, title);
   const got = await getIssue(created);
   assert.deepEqual(
-    got.attachments.map((a) => [a.filename, a.embedded]).sort(),
-    [['acc-keep-clip.txt', true], ['acc-keep-drop.txt', true], ['acc-keep.png', true]],
+    got.attachments.map((a) => [a.filename, Boolean(a.embedded)]).sort(),
+    [['acc-keep-clip.txt', false], ['acc-keep-drop.txt', false], ['acc-keep.png', true]],
     '恢复草稿后创建，任务的附件不对',
   );
 });
@@ -284,7 +286,7 @@ test(acc.case('D-1694', '新建项目弹窗的描述里粘贴文件：光标处�
   assert.match(got.description ?? '', /\[acc-proj-big\.bin\]\(attachment:\/\/[^)]+\)/, '服务端项目描述里没有这个文件的链接');
 });
 
-test(acc.case('D-1695', '新建任务：往描述里拖入一个文件 → 描述里出现文件卡片，不进待提交附件条；创建后任务附件是嵌入的，任务详情里卡片在描述里、下面的附件列表不再列一遍'), async () => {
+test(acc.case('D-1695', '新建任务：往描述里拖入一个非图片文件 → 进回形针右边的附件小条，不进描述；创建后任务附件是普通附件，任务详情里列在描述下面、描述里没有它'), async () => {
   const space = await createSpace();
   await openIssueDialog(space);
   const title = accName('issue');
@@ -292,33 +294,32 @@ test(acc.case('D-1695', '新建任务：往描述里拖入一个文件 → 描�
   await issueDesc().click();
   await page.keyboard.type('acc 拖入文件');
   await dispatch(issueDesc(), 'drop', [txt('acc-drag.txt')]);
-  await issueDesc().locator('[data-file-card]').filter({ hasText: 'acc-drag.txt' }).waitFor();
-  assert.equal(await draftChip('acc-drag.txt').count(), 0, '描述里拖入的文件不该进待提交附件条');
+  await uploaded('acc-drag.txt').waitFor();
+  assert.equal(await issueDesc().locator('[data-file-card]').count(), 0, '拖进描述的非图片文件不该嵌进描述');
 
   await press(issueDialog().getByRole('button', { name: '创建任务', exact: true }));
   const created = await createdIssue(space, title);
   const got = await getIssue(created);
-  assert.deepEqual(got.attachments.map((a) => [a.filename, a.embedded]), [['acc-drag.txt', true]], '拖入的文件没有作为嵌入附件绑到新任务');
-  assert.match(got.description, /\[acc-drag\.txt\]\(attachment:\/\/[^)]+\)/, '描述里没有文件链接');
+  assert.deepEqual(got.attachments.map((a) => [a.filename, Boolean(a.embedded)]), [['acc-drag.txt', false]], '拖入的文件没有作为普通附件绑到新任务');
+  assert.doesNotMatch(got.description, /attachment:\/\//, '描述里不该有文件链接');
   await go(page, `#/team/${space.id}/issues/${created.id}`);
-  await page.locator('[data-file-card]').filter({ hasText: 'acc-drag.txt' }).first().waitFor();
-  assert.equal(await listed('acc-drag.txt').count(), 0, '描述里有文件卡片，下面的附件列表又列了一遍');
+  await listed('acc-drag.txt').waitFor();
+  assert.equal(await page.locator('[data-file-card]').filter({ hasText: 'acc-drag.txt' }).count(), 0, '描述里不该有这个文件的卡片');
 });
 
-test(acc.case('D-1696', '新建任务描述里粘贴大文件：传的时候「创建任务」按不了、旁边写「有文件还没传完…」；传完变文件卡片，才能创建'), weekly, async () => {
+test(acc.case('D-1696', '新建任务描述里粘贴大文件：进附件小条转圈，传的时候「创建任务」按不了、旁边写「有文件还没传完…」；传完小条上是文件名，才能创建'), weekly, async () => {
   const space = await createSpace();
   await openIssueDialog(space);
   await issueDialog().getByLabel('标题', { exact: true }).fill(accName('issue'));
   await issueDesc().click();
   await dispatch(issueDesc(), 'paste', [big('acc-new-big.bin')]);
-  await placeholder().first().waitFor({ timeout: 5_000 });
+  await draftChip('acc-new-big.bin').first().waitFor({ timeout: 5_000 });
   const submit = issueDialog().getByRole('button', { name: '创建任务', exact: true });
   assert.equal(await submit.isDisabled(), true, '上传中「创建任务」还能点');
   await issueDialog().getByText('有文件还没传完', { exact: false }).first().waitFor();
-  assert.equal(await draftChip('acc-new-big.bin').count(), 0, '描述里粘贴的文件不该进待提交附件条');
 
-  await placeholder().first().waitFor({ state: 'detached', timeout: 120_000 });
-  await issueDesc().locator('[data-file-card]').filter({ hasText: 'acc-new-big.bin' }).waitFor();
+  await uploaded('acc-new-big.bin').waitFor({ timeout: 120_000 });
+  assert.equal(await issueDesc().locator('[data-file-card]').count(), 0, '粘贴的非图片文件不该嵌进描述');
   await until(async () => !(await submit.isDisabled()), '传完后「创建任务」仍不可点');
 });
 

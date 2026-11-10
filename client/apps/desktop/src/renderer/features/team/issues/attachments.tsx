@@ -4,9 +4,10 @@
  * 任务描述和评论上的附件卡片带删除（照 Multica DeleteAttachment：上传者本人或 owner / admin），只摘掉附件、不删文件本身。
  * 图片附件原位显示成缩略图（点开是看图层），其余是文件卡片；两种都带「下载」（弹另存为）。
  * 任务页 / 对话用 PreviewSequenceProvider 把一页里的附件排成一串，打开任意一个都能翻上一个 / 下一个（照 Multica PreviewSequenceProvider）。
- * 评论、描述、新建任务弹窗里选的 / 拖的 / 粘贴的文件一律嵌在编辑器光标处（FileUploadButton → 编辑器 uploadFiles），没有待发条。
+ * 评论、描述、新建任务弹窗：粘贴 / 拖进正文的图片嵌在光标处；回形针选的、拖到正文外的文件，以及粘贴 / 拖进正文的非图片，
+ * 进回形针右边的附件小条（AttachmentTray），按非嵌入附件（attachment_ids）提交。
  */
-import { Download, Paperclip, X } from 'lucide-react';
+import { Download, Loader2, Paperclip, X } from 'lucide-react';
 import {
   createContext,
   lazy,
@@ -24,6 +25,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
 import { TeamTip } from '../components/TeamTip';
@@ -149,7 +151,7 @@ function formatSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-/** 回形针：点一下选文件（照 Multica FileUploadButton），选好的交给 `onSelect`；调用方把它们交给编辑器 `uploadFiles`，嵌在光标处 */
+/** 回形针：点一下选文件（照 Multica FileUploadButton），选好的交给 `onSelect`（进附件小条） */
 export function FileUploadButton({ onSelect, className, iconClass }: { onSelect: (files: File[]) => void; className?: string; iconClass?: string }) {
   const { t } = useTranslation('teamIssues');
   const input = useRef<HTMLInputElement>(null);
@@ -178,6 +180,104 @@ export function FileUploadButton({ onSelect, className, iconClass }: { onSelect:
         </button>
       </TeamTip>
     </>
+  );
+}
+
+/** 能嵌进正文的：图片（粘贴 / 拖进正文时原位显示）；其余文件进附件小条 */
+export function isImageFile(file: File): boolean {
+  return file.type.startsWith('image/');
+}
+
+/**
+ * 附件小条的上传：每个文件传的期间是一个转圈的胶囊，传完交给这次 `add` 的 `onUploaded`（调用方并进自己的附件列表 / 挂到任务上；
+ * 回调在开始传时就定下，传的期间草稿被发出去了，调用方能据此不再落进来），失败弹一条提示、胶囊消失。`uploading` 时调用方挡住提交。
+ */
+export function useTrayUploads(spaceId: string) {
+  const { t } = useTranslation('teamIssues');
+  const [pending, setPending] = useState<{ key: string; filename: string }[]>([]);
+  const add = useCallback(
+    (files: File[], onUploaded: (blobs: UploadedBlob[]) => void | Promise<void>) => {
+      for (const file of files) {
+        const key = `${Date.now()}-${Math.random()}`;
+        setPending((cur) => [...cur, { key, filename: file.name }]);
+        uploadFiles(spaceId, [file])
+          .then((blobs) => onUploaded(blobs))
+          .catch((e) => toast.error(t('upload.failed', { filename: file.name, reason: decodeTeamError(e).message })))
+          .finally(() => setPending((cur) => cur.filter((p) => p.key !== key)));
+      }
+    },
+    [spaceId, t],
+  );
+  return { pending, add, uploading: pending.length > 0 };
+}
+
+/** 附件小条上的一个附件：文件名胶囊，图片前面带小缩略图；点开预览，× 移除。没有 blob 的是还在传的 */
+function TrayChip({ filename, blob, onRemove }: { filename: string; blob?: UploadedBlob; onRemove?: () => void }) {
+  const { t } = useTranslation('teamIssues');
+  const file: PreviewFile | null = blob ? { blob_id: blob.id, filename: blob.filename, content_type: blob.content_type, size_bytes: blob.size_bytes } : null;
+  const image = Boolean(file && isThumbnailable(file));
+  const { ref, thumb } = useImageThumb(blob?.id ?? '', blob?.content_type ?? '', image);
+  const [open, setOpen] = useState(false);
+  return (
+    <span
+      data-attachment-chip={filename}
+      className="inline-flex h-6 max-w-[240px] items-center gap-1 rounded-full border border-[var(--chat-input-chip-border)] bg-[var(--chat-input-chip-bg)] pl-2 pr-1 text-12 text-[var(--chat-input-chip-text)]"
+    >
+      {!file ? (
+        <Loader2 size={12} className="shrink-0 animate-spin" aria-label={t('upload.uploadingLabel', { filename })} />
+      ) : image && thumb.state !== 'failed' ? (
+        <span
+          ref={ref}
+          className={cn('-ml-1 h-4 w-4 shrink-0 rounded-[3px] bg-[var(--surface-chip)] bg-cover bg-center', thumb.state !== 'ready' && 'animate-pulse')}
+          style={{ backgroundImage: thumb.state === 'ready' ? `url("${thumb.url}")` : undefined }}
+        />
+      ) : (
+        <Paperclip size={12} className="shrink-0 text-[var(--chat-input-chip-icon)]" />
+      )}
+      {file ? (
+        <button type="button" className="min-w-0 truncate hover:underline" title={filename} onClick={() => setOpen(true)}>
+          {filename}
+        </button>
+      ) : (
+        <span className="min-w-0 truncate text-[var(--text-tertiary)]" title={filename}>
+          {filename}
+        </span>
+      )}
+      {onRemove && (
+        <button
+          type="button"
+          aria-label={`${t('upload.remove')} ${filename}`}
+          className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full hover:bg-[var(--surface-hover)]"
+          onClick={onRemove}
+        >
+          <X size={11} />
+        </button>
+      )}
+      {open && file && <AttachmentPreviewLayer file={file} onClose={() => setOpen(false)} />}
+    </span>
+  );
+}
+
+/** 回形针右边的附件小条：传好的（能移除）+ 正在传的；放不下就换行。都没有时不占位 */
+export function AttachmentTray({
+  files,
+  pending,
+  onRemove,
+}: {
+  files: UploadedBlob[];
+  pending: { key: string; filename: string }[];
+  onRemove?: (id: string) => void;
+}) {
+  if (!files.length && !pending.length) return null;
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5" data-attachment-tray>
+      {files.map((b) => (
+        <TrayChip key={b.id} filename={b.filename} blob={b} onRemove={onRemove && (() => onRemove(b.id))} />
+      ))}
+      {pending.map((p) => (
+        <TrayChip key={p.key} filename={p.filename} />
+      ))}
+    </div>
   );
 }
 

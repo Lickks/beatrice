@@ -37,6 +37,7 @@ const drop = (target: Element, files: File[]) => {
 function setup(upload: (f: File) => Promise<UploadedFile | null>) {
   const onChange = vi.fn();
   const onUploadingChange = vi.fn();
+  const onFiles = vi.fn();
   const ref = { current: null as CommentEditorHandle | null };
   render(
     <CommentEditor
@@ -49,11 +50,12 @@ function setup(upload: (f: File) => Promise<UploadedFile | null>) {
       onChange={onChange}
       onTrigger={() => {}}
       onKeyDown={() => false}
+      onFiles={onFiles}
       onUploadFile={upload}
       onUploadingChange={onUploadingChange}
     />,
   );
-  return { onChange, onUploadingChange, ref };
+  return { onChange, onUploadingChange, onFiles, ref };
 }
 const png = (name = 'a.png') => new File(['x'], name, { type: 'image/png' });
 
@@ -90,13 +92,16 @@ describe('upload placeholder', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it('a non-image becomes a file card; null from the host just removes the placeholder', async () => {
-    const results: (UploadedFile | null)[] = [{ id: 'b2', filename: 'spec.pdf', content_type: 'application/pdf' }, null];
-    const { onChange, ref } = setup(async () => results.shift() ?? null);
+  it('a non-image gets no placeholder and goes to onFiles (the tray); null from the host just removes the placeholder', async () => {
+    const results: (UploadedFile | null)[] = [null];
+    const { onChange, onFiles, ref } = setup(async () => results.shift() ?? null);
     const ed = (await screen.findByLabelText('box')) as Ed;
-    paste(ed, [new File(['x'], 'spec.pdf', { type: 'application/pdf' })]);
-    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith('[spec.pdf](attachment://b2)'));
-    paste(ed, [new File(['x'], 'other.zip')]);
+    const pdf = new File(['x'], 'spec.pdf', { type: 'application/pdf' });
+    paste(ed, [pdf]);
+    expect(onFiles).toHaveBeenCalledWith([pdf]);
+    expect(document.querySelector('[data-upload-placeholder]')).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+    paste(ed, [png('gone.png')]);
     await waitFor(() => expect(results).toHaveLength(0));
     await waitFor(() => expect(ref.current?.hasActiveUploads()).toBe(false));
     expect(document.querySelector('[data-upload-placeholder]')).toBeNull();

@@ -179,7 +179,7 @@ test(acc.case('D-1644', '用键盘聚焦到讨论底部的回复框外壳后，�
   await until(() => focused(replyBox(root)), '敲字后光标不在回复框里');
 });
 
-test(acc.case('D-1645', '讨论底部的回复框外壳上点回形针 → 不用先点回复框，直接弹出选文件；选一个文件 → 回复框挂出来、文件嵌成回复框里的文件卡片（不进待发附件条），发送 → 回复正文里有这个文件、回复带着这个附件'), async () => {
+test(acc.case('D-1645', '讨论底部的回复框外壳上点回形针 → 不用先点回复框，直接弹出选文件；选一个文件 → 回复框挂出来、文件进回复框的附件小条（不进正文），发送 → 回复带着这个普通附件、正文里没有它的链接'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space);
   const root = await postComment(issue, '/note acc-讨论首条');
@@ -195,8 +195,8 @@ test(acc.case('D-1645', '讨论底部的回复框外壳上点回形针 → 不�
   assert.equal(await replyBox(root).count(), 0, '选文件之前就把回复框挂出来了');
   await chooser.setFiles(file);
   await seen(replyBox(root), '选完文件回复框没挂出来');
-  await seen(replyBox(root).locator('[data-file-card]').filter({ hasText: 'acc-reply.txt' }), '选的文件没嵌成回复框里的文件卡片');
-  assert.equal(await thread(root).locator('[data-draft-attachment]').count(), 0, '选的文件不该进待发附件条');
+  await seen(thread(root).locator('[data-attachment-chip="acc-reply.txt"]').getByRole('button', { name: 'acc-reply.txt', exact: true }), '选的文件没进回复框的附件小条');
+  assert.equal(await replyBox(root).locator('[data-file-card]').count(), 0, '选的文件不该嵌进回复正文');
   await replyBox(root).click();
   await page.keyboard.press('Control+End');
   await page.keyboard.type('acc-带附件的回复');
@@ -204,8 +204,8 @@ test(acc.case('D-1645', '讨论底部的回复框外壳上点回形针 → 不�
   const reply = await until(async () => (await getComments(issue)).find((c) => c.parent_id === root.id), '回复没发出去');
   assert.equal(reply.attachments?.length, 1, `回复没带上附件：${JSON.stringify(reply.attachments)}`);
   assert.equal(reply.attachments[0].filename, 'acc-reply.txt');
-  assert.equal(reply.attachments[0].embedded, true, '回复里的文件没有标成嵌入');
-  assert.match(reply.content, /\[acc-reply\.txt\]\(attachment:\/\/[^)]+\)/, '回复正文里没有文件链接');
+  assert.notEqual(reply.attachments[0].embedded, true, '回形针选的文件该是普通附件');
+  assert.doesNotMatch(reply.content, /attachment:\/\//, '回复正文里不该有文件链接');
 });
 
 test(acc.case('D-1646', '讨论底部的回复框空着时只有一行高（不超过 48px），占位「回复…」、回形针在同一行；点进去挂上编辑器后，空框高度和点之前一样（差不超过 4px）；按 Shift+Enter 打出三行字 → 框随内容长高'), async () => {

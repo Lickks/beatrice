@@ -4,9 +4,9 @@
  * 退格整块删；其余是纯文字，Enter 换行、Shift+Enter 软换行。进出都是 Markdown：一段一行，提及是
  * `[@名字](mention://…)`，粘贴 / 插入带结构化提及的 Markdown 时变成 chip。
  *
- * `onFiles` 给了时：粘贴 / 拖进来的文件交给它上传（照 Multica extensions/file-upload 的 handlePaste / handleDrop）。
- * `lists` 时再给 `onUploadFile`：粘贴 / 拖进来的文件当场在原位放占位（文件名 + 转圈），传完原位换成图片 / 文件卡片，失败占位变红可移除
- * （见 uploadPlaceholder）；有占位时 `hasActiveUploads()` 为真，宿主据此挡住发送 / 创建（照 Multica use-upload-gate）。
+ * `onFiles` 给了时：粘贴 / 拖进来的文件交给它（宿主的附件小条，照 Multica extensions/file-upload 的 handlePaste / handleDrop）。
+ * `lists` 时再给 `onUploadFile`：粘贴 / 拖进来的图片当场在原位放占位（文件名 + 转圈），传完原位换成图片，失败占位变红可移除
+ * （见 uploadPlaceholder），其余文件仍交给 `onFiles`；有占位时 `hasActiveUploads()` 为真，宿主据此挡住发送 / 创建（照 Multica use-upload-gate）。
  *
  * 粘贴（`lists`）先分类（见 richPaste，照 Multica markdown-paste）：带语义的网页 / Word HTML 按文档结构解析，代码块里 / JSON / 超长文本原样插入，
  * 其余（含 VS Code、终端复制来的）按 Markdown。
@@ -48,7 +48,7 @@ import {
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
-import { dedupFiles } from '../issues/attachments';
+import { dedupFiles, isImageFile } from '../issues/attachments';
 import { MENTION_RE, mentionMarkdown, mentionText, type MentionKind } from '../issues/mentions';
 import { detectSlash } from '../quick-actions/useQuickActionSlash';
 import { issueAutolink, type IssueRefResolver } from './issueAutolink';
@@ -96,8 +96,6 @@ export interface CommentEditorHandle {
   blur(): void;
   /** 在光标处放上传好的文件：图片嵌进正文原位，其余文件是光标所在段落后面的一张文件卡片（见 richNodes） */
   insertAttachment(blob: { id: string; filename: string; content_type: string }): void;
-  /** 点回形针 / 拖到输入框外圈的文件：和粘贴、拖进正文一个效果，在光标处放上传占位并上传；编辑器没聚焦过就接在末尾（需要 `lists` + `onUploadFile`） */
-  uploadFiles(files: File[]): void;
   /** 光标在列表项、代码块、引用、表格里：回车是编辑器自己的换行 / 续项，发送框不要把它当发送键 */
   inBlock(): boolean;
   /** 马上把还没回调的变更发出去（发送 / 保存前调，宿主读到的永远是最新内容） */
@@ -301,10 +299,10 @@ export const CommentEditor = forwardRef<
     lists?: boolean;
     /** 换掉默认的高度和内边距（默认是评论框的样子） */
     className?: string;
-    /** 粘贴 / 拖进来的文件（见文件头）；不给时文件粘贴、拖放走浏览器默认 */
+    /** 粘贴 / 拖进来的文件（有 `onUploadFile` 时是图片以外的；见文件头）；不给时文件粘贴、拖放走浏览器默认 */
     onFiles?: (files: File[]) => void;
     /**
-     * `lists` 时粘贴 / 拖进来的文件在原位放占位并交给它上传（见文件头）：返回传好的文件，原位换成图片 / 文件卡片；
+     * `lists` 时粘贴 / 拖进来的图片在原位放占位并交给它上传（见文件头）：返回传好的文件，原位换成图片；
      * 返回 null 表示这个文件不放进正文（占位去掉）；抛错是上传失败（占位变红，错误信息进提示）
      */
     onUploadFile?: (file: File) => Promise<UploadedFile | null>;
@@ -379,6 +377,22 @@ export const CommentEditor = forwardRef<
     }
   };
 
+  /** 粘贴 / 拖进来的文件：能原位嵌的（有 onUploadFile 时的图片）放占位上传，其余交给 onFiles；返回是否接管 */
+  const routeFiles = (view: EditorView, list: FileList | undefined, at?: { left: number; top: number }) => {
+    const files = list?.length ? dedupFiles(list) : [];
+    const inline = lists && handlers.current.onUploadFile ? files.filter(isImageFile) : [];
+    const rest = files.filter((f) => !inline.includes(f));
+    if (!files.length || (rest.length && !handlers.current.onFiles)) return false;
+    if (inline.length) {
+      // 拖进来的图片落在鼠标放开的位置
+      const pos = at && view.posAtCoords(at);
+      if (pos) view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(pos.pos))));
+      startUploads(view, inline);
+    }
+    if (rest.length) handlers.current.onFiles?.(rest);
+    return true;
+  };
+
   const editor = useEditor({
     autofocus: autoFocus ? 'end' : false,
     extensions: [
@@ -428,15 +442,7 @@ export const CommentEditor = forwardRef<
       },
       clipboardTextSerializer: (slice) => (lists ? richToMarkdown(slice.content) : fragmentToMarkdown(slice.content)),
       handlePaste: (view, event, slice) => {
-        const files = event.clipboardData?.files;
-        if (files?.length && lists && handlers.current.onUploadFile) {
-          startUploads(view, dedupFiles(files));
-          return true;
-        }
-        if (files?.length && handlers.current.onFiles) {
-          handlers.current.onFiles(dedupFiles(files));
-          return true;
-        }
+        if (routeFiles(view, event.clipboardData?.files)) return true;
         const text = event.clipboardData?.getData('text/plain') ?? '';
         if (text && handlers.current.onPasteText?.(text)) return true;
         if (lists) {
@@ -469,16 +475,10 @@ export const CommentEditor = forwardRef<
         return true;
       },
       handleDrop: (view, event) => {
-        const files = (event as DragEvent).dataTransfer?.files;
-        const inline = lists && Boolean(handlers.current.onUploadFile);
-        if (!files?.length || !(inline || handlers.current.onFiles)) return false;
-        // 图片落在鼠标放开的位置
-        const at = lists ? view.posAtCoords({ left: (event as DragEvent).clientX, top: (event as DragEvent).clientY }) : null;
-        if (at) view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(at.pos))));
+        const drag = event as DragEvent;
+        if (!routeFiles(view, drag.dataTransfer?.files, { left: drag.clientX, top: drag.clientY })) return false;
         // 标记已处理，外层输入框的投放区（useFileDropZone）不再传一遍
         event.preventDefault();
-        if (inline) startUploads(view, dedupFiles(files));
-        else handlers.current.onFiles?.(dedupFiles(files));
         return true;
       },
     },
@@ -563,11 +563,6 @@ export const CommentEditor = forwardRef<
           insertMarkdown(editor.view, from, to, md, lists);
         }
         editor.view.focus();
-      },
-      uploadFiles(files) {
-        if (!editor || !files.length) return;
-        if (!touched.current) selectEnd(editor.view);
-        startUploads(editor.view, files);
       },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps

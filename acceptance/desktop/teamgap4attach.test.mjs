@@ -81,7 +81,8 @@ async function openIssue(space, issue) {
 }
 
 const commentBox = () => page.getByRole('textbox', { name: /^写评论/ });
-const draftChip = (name) => page.locator(`[data-draft-attachment="${name}"]`);
+/** 回形针右边附件小条上的一个附件 */
+const draftChip = (name) => page.locator(`[data-attachment-chip="${name}"]`);
 const card = (name) => page.locator('[data-attachment-id]').filter({ hasText: name });
 const preview = () => page.locator('[data-team-preview]');
 const bigImage = () => page.locator('img[src^="blob:"]');
@@ -151,22 +152,23 @@ test(acc.case('D-1440', '评论里的图片附件：直接显示缩略图（不�
   await bigImage().waitFor({ state: 'detached' });
 });
 
-test(acc.case('D-1441', '图片的显示：评论框粘贴一张图，图嵌在评论正文里（不进待发条）；新建任务弹窗拖进一张图，图嵌在描述里、不进待提交附件条'), async () => {
+test(acc.case('D-1441', '图片的显示：评论框粘贴一张图，图嵌在评论正文里（不进附件小条）；新建任务弹窗里把一张图拖进描述，图嵌在描述里、不进附件小条'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, {});
   await openIssue(space, issue);
 
   await dispatchPng(commentBox(), 'paste', 'acc-draft.png');
   await commentBox().locator('img').first().waitFor();
-  assert.equal(await draftChip('acc-draft.png').count(), 0, '粘贴的图不该进待发附件条');
+  assert.equal(await draftChip('acc-draft.png').count(), 0, '粘贴的图不该进附件小条');
 
   await go(page, `#/team/${space.id}/issues`);
   await press(page.getByRole('main').getByRole('button', { name: '新建任务', exact: true }));
   const dialog = page.getByRole('dialog', { name: '新建任务' });
   await dialog.getByLabel('标题', { exact: true }).fill(accName('issue'));
-  await dispatchPng(dialog, 'drop', 'acc-new.png');
-  await dialog.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true }).locator('img').first().waitFor();
-  assert.equal(await draftChip('acc-new.png').count(), 0, '拖进弹窗的图不该进待提交附件条，应该嵌在描述里');
+  const desc = dialog.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
+  await dispatchPng(desc, 'drop', 'acc-new.png');
+  await desc.locator('img').first().waitFor();
+  assert.equal(await draftChip('acc-new.png').count(), 0, '拖进描述的图不该进附件小条，应该嵌在描述里');
 });
 
 test(acc.case('D-1442', '附件下载：评论里的附件卡片和附件预览的右上角都有「下载」按钮（点了弹系统另存为，这里不点）'), async () => {

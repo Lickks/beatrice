@@ -1,6 +1,7 @@
 // Team · 体验对齐 Multica 第六轮 · 文档类入口统一（桌面）：D-1780 ~ D-1791。
 // 文档类入口（评论框、回复框、编辑评论、任务描述含外圈、新建任务弹窗两种模式、项目描述、新建项目描述）里，
-// 粘贴 / 拖入（含拖到外圈）/ 点回形针效果一样：嵌在光标处（没聚焦过就接在末尾），图片是图、其他文件是文件卡片，都挂成嵌入附件，没有待发 / 待提交附件条。
+// 回形针选的、拖到外圈的文件（含图片），以及粘贴 / 拖进正文的非图片，都进回形针右边的附件小条，按普通附件提交；只有粘贴 / 拖进正文的图片嵌在光标处。
+// 任务描述那里没有小条：文件传完直接挂成任务附件，列在描述下方。
 // 粘贴 / 拖放用页面里构造的 ClipboardEvent / DragEvent（带 DataTransfer 里的 File）派发，回形针用选文件框，和真操作走同一段处理。
 // 团队空间、任务、评论、项目经控制面对外接口准备，收尾删团队空间（项目、上传的文件随之删除）。
 import assert from 'node:assert/strict';
@@ -84,8 +85,10 @@ const png = (name) => ({ name, type: 'image/png', base64: PNG_BASE64 });
 const txt = (name) => ({ name, type: 'text/plain', text: name });
 
 
-const placeholder = () => page.locator('[data-upload-placeholder]');
-const draftChip = () => page.locator('[data-draft-attachment]');
+/** 回形针右边附件小条上的附件；给了名字只找那一个 */
+const draftChip = (name) => page.locator(name ? `[data-attachment-chip="${name}"]` : '[data-attachment-chip]');
+/** 传完的附件：小条上的文件名是能点开预览的按钮 */
+const uploadedChip = (root, name) => root.locator(`[data-attachment-chip="${name}"]`).getByRole('button', { name, exact: true });
 const fileCard = (editor, name) => editor.locator('[data-file-card]').filter({ hasText: name });
 const listed = (name) => page.locator('[data-attachment-id]').filter({ hasText: name });
 const file = (name) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(name) });
@@ -168,27 +171,34 @@ after(async () => {
   if (errors.length) throw new AggregateError(errors, '收尾失败');
 });
 
-test(acc.case('D-1780', '评论框：打「AB」、光标放在 A 和 B 之间，点回形针选一个文件 → 文件卡片插在 A、B 之间；拖到评论框外圈再放一个图 → 也插在光标处；都没有待发附件条；发送 → 评论带着这两个附件，都是嵌入的'), async () => {
+test(acc.case('D-1780', '评论框：打「AB」、光标放在 A 和 B 之间，点回形针选一个文件、往评论框外圈拖一张图 → 都进回形针右边的附件小条，正文还是「AB」；再往正文里粘贴一张图 → 图插在 A、B 之间；发送 → 小条里的两个是普通附件，粘贴的图是嵌入的'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space);
   await openIssue(space, issue);
   await typeABCaretMiddle(commentBox());
 
   await composer().locator('input[type="file"]').setInputFiles(file('acc-clip.txt'));
-  await fileCard(commentBox(), 'acc-clip.txt').waitFor();
-  assert.deepEqual(await sequence(commentBox()), ['A', '卡片', 'B'], '回形针选的文件没插在光标处');
+  await uploadedChip(composer(), 'acc-clip.txt').waitFor();
   await dispatch(composer(), 'drop', [png('acc-ring.png')]);
+  await uploadedChip(composer(), 'acc-ring.png').waitFor();
+  assert.deepEqual(await sequence(commentBox()), ['AB'], '回形针选的、拖到外圈的文件不该进正文');
+  await dispatch(commentBox(), 'paste', [png('acc-paste.png')]);
   await commentBox().locator('img').first().waitFor();
-  assert.equal(await draftChip().count(), 0, '文件都嵌在正文里，不该有待发附件条');
+  assert.deepEqual(await sequence(commentBox()), ['A', '图', 'B'], '粘贴的图没插在光标处');
+  assert.equal(await draftChip('acc-paste.png').count(), 0, '粘贴进正文的图不该进附件小条');
 
   await press(composer().getByRole('button', { name: '发送', exact: true }));
   const sent = await until(async () => (await getComments(issue))[0], '评论没发出去');
-  assert.deepEqual(embeddedOf(sent), [['acc-clip.txt', true], ['acc-ring.png', true]], '评论附件不是两个嵌入的');
-  assert.match(sent.content, /\[acc-clip\.txt\]\(attachment:\/\/[^)]+\)/, '评论正文里没有文件链接');
-  assert.match(sent.content, /!\[[^\]]*\]\(attachment:\/\/[^)]+\)/, '评论正文里没有图片引用');
+  assert.deepEqual(
+    embeddedOf(sent),
+    [['acc-clip.txt', false], ['acc-paste.png', true], ['acc-ring.png', false]],
+    '评论附件不对：小条里的该是普通附件，粘贴的图该是嵌入的',
+  );
+  assert.doesNotMatch(sent.content, /\[acc-clip\.txt\]\(attachment:/, '小条里的文件不该写进评论正文');
+  assert.match(sent.content, /!\[[^\]]*\]\(attachment:\/\/[^)]+\)/, '评论正文里没有粘贴的图');
 });
 
-test(acc.case('D-1781', '评论框里打了「AB」没发，刷新页面后不点评论框，直接点回形针选文件、再往评论框外圈拖一个文件 → 两个文件卡片都接在「AB」后面，顺序是选的在前、拖的在后'), async () => {
+test(acc.case('D-1781', '评论框里打了「AB」没发，刷新页面后不点评论框，直接点回形针选文件、再往评论框外圈拖一个文件 → 两个都在附件小条里，顺序是选的在前、拖的在后，正文还是「AB」'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space);
   await openIssue(space, issue);
@@ -200,16 +210,15 @@ test(acc.case('D-1781', '评论框里打了「AB」没发，刷新页面后不�
   await until(async () => ((await commentBox().innerText().catch(() => '')) || '').includes('AB'), '刷新后草稿没了');
 
   await composer().locator('input[type="file"]').setInputFiles(file('acc-first.txt'));
-  await fileCard(commentBox(), 'acc-first.txt').waitFor();
+  await uploadedChip(composer(), 'acc-first.txt').waitFor();
   await dispatch(composer(), 'drop', [txt('acc-second.txt')]);
-  await fileCard(commentBox(), 'acc-second.txt').waitFor();
-  const seq = await sequence(commentBox());
-  assert.deepEqual(seq, ['AB', '卡片', '卡片'], `没聚焦过时文件该接在末尾：${seq}`);
-  const names = await commentBox().locator('[data-file-card]').allInnerTexts();
-  assert.ok(names[0].includes('acc-first.txt') && names[1].includes('acc-second.txt'), `两个文件的顺序不对：${names}`);
+  await uploadedChip(composer(), 'acc-second.txt').waitFor();
+  assert.deepEqual(await sequence(commentBox()), ['AB'], '文件不该进正文');
+  const names = await composer().locator('[data-attachment-chip]').evaluateAll((els) => els.map((el) => el.getAttribute('data-attachment-chip')));
+  assert.deepEqual(names, ['acc-first.txt', 'acc-second.txt'], `两个文件的顺序不对：${names}`);
 });
 
-test(acc.case('D-1782', '讨论底部的回复框：点开、打「AB」、光标放中间，往这条讨论的回复框外圈拖入文件 → 卡片插在 A、B 之间，没有待发附件条；发送 → 回复带着这个嵌入附件'), async () => {
+test(acc.case('D-1782', '讨论底部的回复框：点开、打「AB」，往这条讨论的回复框外圈拖入文件 → 进回复框的附件小条，正文还是「AB」；发送 → 回复带着这个普通附件'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space);
   const root = await postComment(issue, '/note acc-讨论首条');
@@ -219,18 +228,17 @@ test(acc.case('D-1782', '讨论底部的回复框：点开、打「AB」、光�
   await replyBox(root).waitFor();
   await until(() => replyBox(root).evaluate((el) => el === document.activeElement), '点进去后光标没落进回复框');
   await page.keyboard.type('AB');
-  await page.keyboard.press('ArrowLeft');
-  await dispatch(thread(root).locator('[data-comment-draft]'), 'drop', [txt('acc-reply-ring.txt')]);
-  await fileCard(replyBox(root), 'acc-reply-ring.txt').waitFor();
-  assert.deepEqual(await sequence(replyBox(root)), ['A', '卡片', 'B'], '拖入的文件没插在光标处');
-  assert.equal(await draftChip().count(), 0, '不该有待发附件条');
+  const draft = thread(root).locator('[data-comment-draft]');
+  await dispatch(draft, 'drop', [txt('acc-reply-ring.txt')]);
+  await uploadedChip(draft, 'acc-reply-ring.txt').waitFor();
+  assert.deepEqual(await sequence(replyBox(root)), ['AB'], '拖入的文件不该进回复正文');
 
   await press(thread(root).getByRole('button', { name: '发送', exact: true }));
   const reply = await until(async () => (await getComments(issue)).find((c) => c.parent_id === root.id), '回复没发出去');
-  assert.deepEqual(embeddedOf(reply), [['acc-reply-ring.txt', true]], '回复附件不是嵌入的');
+  assert.deepEqual(embeddedOf(reply), [['acc-reply-ring.txt', false]], '回复附件该是普通附件');
 });
 
-test(acc.case('D-1783', '编辑已有评论：编辑框里往外圈拖入一个文件、再点回形针选一个 → 都成编辑框里的文件卡片、没有待发附件条；保存 → 评论正文有两个链接，两个附件都是嵌入的，评论卡片下面不单列附件'), async () => {
+test(acc.case('D-1783', '编辑已有评论：编辑框外圈拖入一个文件、再点回形针选一个 → 都进编辑框的附件小条，不进正文；保存 → 两个附件都是普通附件，评论正文没有链接，评论卡片下面列出这两个附件'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space);
   const original = await postComment(issue, '/note acc 原文');
@@ -240,63 +248,62 @@ test(acc.case('D-1783', '编辑已有评论：编辑框里往外圈拖入一个�
   await press(page.getByRole('menuitem', { name: '编辑', exact: true }));
   const box = card.getByRole('textbox', { name: '编辑', exact: true });
   await box.waitFor();
+  const draft = card.locator('[data-comment-draft]');
 
-  await dispatch(card.locator('[data-comment-draft]'), 'drop', [txt('acc-edit-drop.txt')]);
-  await fileCard(box, 'acc-edit-drop.txt').waitFor();
-  await card.locator('[data-comment-draft] input[type="file"]').setInputFiles(file('acc-edit-clip.txt'));
-  await fileCard(box, 'acc-edit-clip.txt').waitFor();
-  assert.equal(await draftChip().count(), 0, '编辑框里不该有待发附件条');
+  await dispatch(draft, 'drop', [txt('acc-edit-drop.txt')]);
+  await uploadedChip(draft, 'acc-edit-drop.txt').waitFor();
+  await draft.locator('input[type="file"]').setInputFiles(file('acc-edit-clip.txt'));
+  await uploadedChip(draft, 'acc-edit-clip.txt').waitFor();
+  assert.equal(await box.locator('[data-file-card]').count(), 0, '文件不该嵌进编辑框正文');
 
   await press(card.getByRole('button', { name: '保存', exact: true }));
   const saved = await until(async () => {
     const c = (await getComments(issue)).find((x) => x.id === original.id);
     return c && c.attachments?.length === 2 ? c : null;
   }, '保存后评论没带上两个附件');
-  assert.deepEqual(embeddedOf(saved), [['acc-edit-clip.txt', true], ['acc-edit-drop.txt', true]], '编辑评论加的文件不是嵌入的');
-  assert.match(saved.content, /\[acc-edit-drop\.txt\]\(attachment:\/\/[^)]+\)/);
-  assert.match(saved.content, /\[acc-edit-clip\.txt\]\(attachment:\/\/[^)]+\)/);
-  assert.equal(await card.locator('[data-attachment-id]').count(), 0, '嵌入的附件不该在评论卡片下面再列一遍');
+  assert.deepEqual(embeddedOf(saved), [['acc-edit-clip.txt', false], ['acc-edit-drop.txt', false]], '编辑评论加的文件该是普通附件');
+  assert.doesNotMatch(saved.content, /attachment:\/\//, '评论正文里不该有附件链接');
+  await until(async () => (await card.locator('[data-attachment-id]').count()) === 2, '评论卡片下面没列出这两个附件');
 });
 
-test(acc.case('D-1784', '任务描述：光标放在「AB」之间，点描述下面一行的回形针选文件 → 卡片插在 A、B 之间；往描述区外圈（含那一行）拖入图 → 同样插在光标处；保存后服务端描述里链接在 A 和 B 之间，两个附件都是嵌入的，下面附件列表不列'), async () => {
+test(acc.case('D-1784', '任务描述：光标放在「AB」之间，点描述下面一行的回形针选文件、往描述区外圈（含那一行）拖入图 → 都直接挂成任务附件、列在描述下方，描述还是「AB」；两个附件都是普通附件'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, { description: '' });
   await openIssue(space, issue);
   await typeABCaretMiddle(descEditor());
 
   await issueBar().locator('input[type="file"]').setInputFiles(file('acc-desc-clip.txt'));
-  await fileCard(descEditor(), 'acc-desc-clip.txt').waitFor();
-  assert.deepEqual(await sequence(descEditor()), ['A', '卡片', 'B'], '回形针选的文件没插在光标处');
+  await listed('acc-desc-clip.txt').waitFor();
   await dispatch(issueBar(), 'drop', [png('acc-desc-ring.png')]);
-  await descEditor().locator('img').first().waitFor();
+  await listed('acc-desc-ring.png').waitFor();
+  assert.deepEqual(await sequence(descEditor()), ['AB'], '回形针选的、拖到外圈的文件不该进描述');
 
   const got = await until(async () => {
     const g = await getIssue(issue);
-    return /acc-desc-clip/.test(g.description) && g.attachments.length === 2 ? g : null;
-  }, '服务端任务描述没存下两个附件', 20_000);
-  assert.match(got.description, /A[\s\S]*\[acc-desc-clip\.txt\]\(attachment:\/\/[^)]+\)[\s\S]*B/, `链接不在 A、B 之间：${got.description}`);
-  assert.deepEqual(embeddedOf(got), [['acc-desc-clip.txt', true], ['acc-desc-ring.png', true]], '描述里加的附件不是嵌入的');
-  assert.equal(await listed('acc-desc-clip.txt').count(), 0, '嵌入的附件不该在描述下面的附件列表里再列一遍');
+    return g.attachments.length === 2 && g.description.includes('AB') ? g : null;
+  }, '服务端任务没挂上两个附件', 20_000);
+  assert.deepEqual(embeddedOf(got), [['acc-desc-clip.txt', false], ['acc-desc-ring.png', false]], '描述下方加的附件该是普通附件');
+  assert.doesNotMatch(got.description, /attachment:\/\//, `描述里不该有附件链接：${got.description}`);
 });
 
-test(acc.case('D-1785', '任务描述里已经有「AB」，打开任务后不点描述，直接点描述下面的回形针选文件 → 文件卡片接在「AB」后面；保存后附件是嵌入的'), async () => {
+test(acc.case('D-1785', '任务描述里已经有「AB」，打开任务后不点描述，直接点描述下面的回形针选文件 → 列在描述下方，描述不变；附件是普通附件'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, { description: 'AB' });
   await openIssue(space, issue);
   await descEditor().waitFor();
 
   await issueBar().locator('input[type="file"]').setInputFiles(file('acc-desc-tail.txt'));
-  await fileCard(descEditor(), 'acc-desc-tail.txt').waitFor();
-  assert.deepEqual(await sequence(descEditor()), ['AB', '卡片'], '没聚焦过时文件该接在描述末尾');
+  await listed('acc-desc-tail.txt').waitFor();
+  assert.deepEqual(await sequence(descEditor()), ['AB'], '回形针选的文件不该进描述');
   const got = await until(async () => {
     const g = await getIssue(issue);
     return g.attachments.length === 1 ? g : null;
   }, '服务端任务没有这个附件', 20_000);
-  assert.deepEqual(embeddedOf(got), [['acc-desc-tail.txt', true]], '附件不是嵌入的');
-  assert.match(got.description, /^AB[\s\S]*\[acc-desc-tail\.txt\]\(attachment:\/\/[^)]+\)/, `描述不对：${got.description}`);
+  assert.deepEqual(embeddedOf(got), [['acc-desc-tail.txt', false]], '附件该是普通附件');
+  assert.equal(got.description, 'AB', `描述不该变：${got.description}`);
 });
 
-test(acc.case('D-1786', '新建任务弹窗（手动）：描述里打「AB」、光标放中间，点回形针选文件 → 卡片插在 A、B 之间；往弹窗边缘拖入一个图 → 也插在光标处；没有待提交附件条；创建 → 两个附件都是嵌入的、描述里有各自的引用'), async () => {
+test(acc.case('D-1786', '新建任务弹窗（手动）：描述里打「AB」，点回形针选文件、往弹窗边缘拖入一张图 → 都进回形针右边的附件小条，描述还是「AB」；创建 → 两个附件都是普通附件，描述里没有链接'), async () => {
   const space = await createSpace();
   await openIssueDialog(space);
   const title = accName('issue');
@@ -304,19 +311,18 @@ test(acc.case('D-1786', '新建任务弹窗（手动）：描述里打「AB」�
   await typeABCaretMiddle(issueDesc());
 
   await issueDialog().locator('input[type="file"]').setInputFiles(file('acc-dlg-clip.txt'));
-  await fileCard(issueDesc(), 'acc-dlg-clip.txt').waitFor();
-  assert.deepEqual(await sequence(issueDesc()), ['A', '卡片', 'B'], '回形针选的文件没插在光标处');
+  await uploadedChip(issueDialog(), 'acc-dlg-clip.txt').waitFor();
   await dispatch(issueDialog(), 'drop', [png('acc-dlg-ring.png')]);
-  await issueDesc().locator('img').first().waitFor();
-  assert.equal(await draftChip().count(), 0, '不该有待提交附件条');
+  await uploadedChip(issueDialog(), 'acc-dlg-ring.png').waitFor();
+  assert.deepEqual(await sequence(issueDesc()), ['AB'], '回形针选的、拖到弹窗边缘的文件不该进描述');
 
   await press(issueDialog().getByRole('button', { name: '创建任务', exact: true }));
   const got = await getIssue(await createdIssue(space, title));
-  assert.deepEqual(embeddedOf(got), [['acc-dlg-clip.txt', true], ['acc-dlg-ring.png', true]], '新任务的附件不是嵌入的');
-  assert.match(got.description, /A[\s\S]*\[acc-dlg-clip\.txt\]\(attachment:\/\/[^)]+\)[\s\S]*B/, `链接不在 A、B 之间：${got.description}`);
+  assert.deepEqual(embeddedOf(got), [['acc-dlg-clip.txt', false], ['acc-dlg-ring.png', false]], '新任务的附件该是普通附件');
+  assert.doesNotMatch(got.description ?? '', /attachment:\/\//, `描述里不该有附件链接：${got.description}`);
 });
 
-test(acc.case('D-1787', '新建任务弹窗切到「用数字员工创建」：输入框里打「AB」、光标放中间，点回形针选文件、往弹窗拖入一个文件 → 都变成输入框里的文件卡片，没有待提交附件条；收尾关掉不提交'), async () => {
+test(acc.case('D-1787', '新建任务弹窗切到「用数字员工创建」：输入框里打「AB」，点回形针选文件、往弹窗拖入一个文件 → 都进回形针右边的附件小条，输入框还是「AB」；收尾关掉不提交'), async () => {
   const space = await createSpace();
   cleanups.push(() => page.evaluate(() => localStorage.setItem('beatrice.team.createIssueMode', 'manual')).catch(() => {}));
   await openIssueDialog(space);
@@ -327,11 +333,10 @@ test(acc.case('D-1787', '新建任务弹窗切到「用数字员工创建」：�
   await typeABCaretMiddle(box);
 
   await dialog.locator('input[type="file"]').setInputFiles(file('acc-quick-clip.txt'));
-  await fileCard(box, 'acc-quick-clip.txt').waitFor();
-  assert.deepEqual(await sequence(box), ['A', '卡片', 'B'], '回形针选的文件没插在光标处');
+  await uploadedChip(dialog, 'acc-quick-clip.txt').waitFor();
   await dispatch(dialog, 'drop', [txt('acc-quick-drop.txt')]);
-  await fileCard(box, 'acc-quick-drop.txt').waitFor();
-  assert.equal(await dialog.locator('[data-draft-attachment]').count(), 0, '不该有待提交附件条');
+  await uploadedChip(dialog, 'acc-quick-drop.txt').waitFor();
+  assert.deepEqual(await sequence(box), ['AB'], '文件不该进输入框正文');
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
 });
@@ -380,20 +385,19 @@ test(acc.case('D-1789', '新建项目弹窗：描述里打「AB」、光标放�
   assert.match(got.description ?? '', /\[acc-np-drop\.txt\]\(attachment:\/\/[^)]+\)/, '拖入的文件链接不在项目描述里');
 });
 
-test(acc.case('D-1791', '评论框里点回形针选大文件：光标处出现上传占位，传的时候「发送」按不了、旁边写「有文件还没传完…」；传完变文件卡片，才能发送'), weekly, async () => {
+test(acc.case('D-1791', '评论框里点回形针选大文件：附件小条上转圈，传的时候「发送」按不了、旁边写「有文件还没传完…」；传完小条上是文件名，才能发送'), weekly, async () => {
   const space = await createSpace();
   const issue = await createIssue(space);
   await openIssue(space, issue);
   await commentBox().click();
   await page.keyboard.type('acc 大文件');
   await composer().locator('input[type="file"]').setInputFiles({ name: 'acc-clip-big.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(48 * 1024 * 1024) });
-  await placeholder().first().waitFor({ timeout: 5_000 });
+  await draftChip('acc-clip-big.bin').first().waitFor({ timeout: 5_000 });
   const send = composer().getByRole('button', { name: '发送', exact: true });
   assert.equal(await send.isDisabled(), true, '上传中「发送」还能点');
   await composer().getByText('有文件还没传完', { exact: false }).first().waitFor();
-  assert.equal(await draftChip().count(), 0, '不该有待发附件条');
 
-  await placeholder().first().waitFor({ state: 'detached', timeout: 120_000 });
-  await fileCard(commentBox(), 'acc-clip-big.bin').waitFor();
+  await uploadedChip(composer(), 'acc-clip-big.bin').waitFor({ timeout: 120_000 });
+  assert.equal(await commentBox().locator('[data-file-card]').count(), 0, '文件不该嵌进正文');
   await until(async () => !(await send.isDisabled()), '传完后「发送」仍不可点');
 });

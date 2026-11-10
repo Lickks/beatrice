@@ -1,5 +1,5 @@
 // Team · 附件与 HTML 渲染（桌面）：D-660 ```html 代码块就地渲染（沙箱、脚本能跑、切源码）；D-2089 ```html 块「重新加载」；D-661 评论框粘贴截图嵌进评论正文、刷新不丢、随评论发出；
-// D-662 文件拖到评论框 / 任务描述上上传（评论框和描述里图片就地显示、其余是文件卡片）；D-663 新建任务弹窗拖进来、回形针选的、描述里粘贴的文件都成描述里的文件卡片（不进待提交附件条），都随任务提交；D-664 附件应用内预览（文本、HTML、图片、PDF、
+// D-662 文件拖到评论框 / 任务描述上上传（非图片进附件小条 / 描述下方的附件卡片，不进正文）；D-663 新建任务弹窗拖进来、回形针选的（含图片）、描述里粘贴的非图片文件都进回形针右边的附件小条（不进描述），都随任务提交；D-664 附件应用内预览（文本、HTML、图片、PDF、
 // 不支持的类型）和产物点开也是预览；D-665 对话输入框粘贴超过 4000 字变成 pasted-text.txt 附件；D-2030 产物多到右栏出滚动条时展开 / 折叠不让右栏内容左右挪动。
 // 粘贴 / 拖放用页面里构造的 ClipboardEvent / DragEvent（带 DataTransfer 里的 File）派发，和系统剪贴板、真拖动走同一段处理。
 // 团队空间、任务、评论、附件、数字员工经控制面对外接口准备，收尾删空间（和数字员工的 AI 账号）。
@@ -135,7 +135,9 @@ async function openIssue(space, issue) {
 
 const commentBox = () => page.getByRole('textbox', { name: /^写评论/ });
 const composer = () => page.locator('[data-comment-draft]').filter({ has: commentBox() });
-const draftChip = (name) => page.locator(`[data-draft-attachment="${name}"]`);
+/** 回形针右边附件小条上的一个附件 */
+const draftChip = (name) => page.locator(`[data-attachment-chip="${name}"]`);
+const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 const card = (name) => page.locator('[data-attachment-id]').filter({ hasText: name });
 const preview = () => page.locator('[data-team-preview]');
 const closePreview = () => press(preview().getByRole('button', { name: '关闭', exact: true }));
@@ -233,7 +235,7 @@ test(acc.case('D-661', '评论框粘贴截图：当场在光标处嵌进评论�
   assert.equal(await commentBox().locator('img').count(), 0, '发送后输入框里还留着图');
 });
 
-test(acc.case('D-662', '拖文件：拖到评论框上出虚线框、放下后文件卡片嵌在评论正文里（不进待发附件条）；拖到任务描述里，文件卡片就地出现在正文、同时挂成任务附件'), async () => {
+test(acc.case('D-662', '拖文件：拖到评论框上出虚线框、放下后文件进回形针右边的附件小条，不进评论正文；拖进任务描述的非图片文件挂成任务附件、列在描述下方，描述里没有它'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, { description: 'acc 描述' });
   await openIssue(space, issue);
@@ -242,47 +244,57 @@ test(acc.case('D-662', '拖文件：拖到评论框上出虚线框、放下后�
   await composer().locator('[data-file-drop-overlay]').waitFor();
   await dispatchFiles(composer(), 'drop', [txt('acc-drop.txt')]);
   await composer().locator('[data-file-drop-overlay]').waitFor({ state: 'detached' });
-  await commentBox().locator('[data-file-card]').filter({ hasText: 'acc-drop.txt' }).waitFor();
-  assert.equal(await draftChip('acc-drop.txt').count(), 0, '拖进评论框的文件不该进待发附件条，应该嵌在正文里');
+  await composer().locator('[data-attachment-chip="acc-drop.txt"]').waitFor();
+  assert.equal(await commentBox().locator('[data-file-card]').count(), 0, '拖进评论框的文件该进附件小条，不该嵌进评论正文');
 
   const desc = page.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
   await dispatchFiles(desc, 'drop', [txt('acc-desc.txt')]);
-  await desc.locator('[data-file-card]').filter({ hasText: 'acc-desc.txt' }).waitFor();
-  await until(async () => (await getIssue(issue)).attachments.some((a) => a.filename === 'acc-desc.txt'), '服务端任务上没有拖进来的附件');
-  await until(async () => /\[acc-desc\.txt\]\(attachment:\/\/[^)]+\)/.test((await getIssue(issue)).description), '描述里没有这个文件的链接');
+  await card('acc-desc.txt').waitFor();
+  assert.equal(await desc.locator('[data-file-card]').count(), 0, '拖进描述的非图片文件不该嵌进描述');
+  const att = await until(async () => (await getIssue(issue)).attachments.find((a) => a.filename === 'acc-desc.txt'), '服务端任务上没有拖进来的附件');
+  assert.notEqual(att.embedded, true, '拖进描述的非图片文件该是普通附件，不是嵌入的');
+  assert.doesNotMatch((await getIssue(issue)).description ?? '', /attachment:\/\//, '描述里不该有这个文件的链接');
 });
 
-test(acc.case('D-663', '新建任务：拖进弹窗、回形针选的、在描述里粘贴的文件都是描述里的文件卡片，不进待提交附件条；创建后任务带着它们，三个都是嵌入的、描述里有各自的链接'), async () => {
+test(acc.case('D-663', '新建任务：拖进弹窗的、回形针选的（含图片）、在描述里粘贴的非图片文件都进回形针右边的附件小条，不进描述；创建后任务带着它们，都是普通附件、描述里没有链接'), async () => {
   const space = await createSpace();
   await go(page, `#/team/${space.id}/issues`);
   await press(page.getByRole('main').getByRole('button', { name: '新建任务', exact: true }));
   const dialog = page.getByRole('dialog', { name: '新建任务' });
   const title = accName('issue');
   await dialog.getByLabel('标题', { exact: true }).fill(title);
+  const desc = dialog.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
+  const chip = (name) => dialog.locator(`[data-attachment-chip="${name}"]`);
 
   await dispatchFiles(dialog, 'drop', [txt('acc-new-drop.txt')]);
-  const desc = dialog.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
-  await desc.locator('[data-file-card]').filter({ hasText: 'acc-new-drop.txt' }).waitFor();
-  assert.equal(await draftChip('acc-new-drop.txt').count(), 0, '拖进弹窗的文件不该进待提交附件条');
-  await dialog.locator('input[type="file"]').setInputFiles({ name: 'acc-new-clip.txt', mimeType: 'text/plain', buffer: Buffer.from('acc-new-clip') });
-  await desc.locator('[data-file-card]').filter({ hasText: 'acc-new-clip.txt' }).waitFor();
-  assert.equal(await draftChip('acc-new-clip.txt').count(), 0, '回形针选的文件不该进待提交附件条');
+  await chip('acc-new-drop.txt').waitFor();
+  await dialog.locator('input[type="file"]').setInputFiles([
+    { name: 'acc-new-clip.txt', mimeType: 'text/plain', buffer: Buffer.from('acc-new-clip') },
+    { name: 'acc-new-clip.png', mimeType: 'image/png', buffer: Buffer.from(PNG_BASE64, 'base64') },
+  ]);
+  await chip('acc-new-clip.txt').waitFor();
+  await chip('acc-new-clip.png').waitFor();
   await dispatchFiles(desc, 'paste', [txt('acc-new-paste.txt')]);
-  await desc.locator('[data-file-card]').filter({ hasText: 'acc-new-paste.txt' }).waitFor();
-  assert.equal(await draftChip('acc-new-paste.txt').count(), 0, '描述里粘贴的文件不该进待提交附件条');
+  await chip('acc-new-paste.txt').waitFor();
+  assert.equal(await desc.locator('[data-file-card], img').count(), 0, '这些文件都不该进描述');
 
-  await press(dialog.getByRole('button', { name: '创建任务', exact: true }));
+  const create = dialog.getByRole('button', { name: '创建任务', exact: true });
+  await until(async () => !(await create.isDisabled()), '附件传完后「创建任务」还不能点');
+  await press(create);
   const created = await until(async () => {
     const r = await api('GET', `/team/v1/spaces/${space.id}/issues?q=${encodeURIComponent(title)}`);
     return r.issues[0];
   }, `任务「${title}」没建出来`);
   const got = await getIssue(created);
-  assert.deepEqual(got.attachments.map((a) => a.filename).sort(), ['acc-new-clip.txt', 'acc-new-drop.txt', 'acc-new-paste.txt'], '新建任务的附件不对');
-  assert.equal(got.attachments.every((a) => a.embedded === true), true, '三个文件都该是嵌入的');
-  for (const name of ['acc-new-drop', 'acc-new-clip', 'acc-new-paste']) {
-    assert.match(got.description, new RegExp(`\\[${name}\\.txt\\]\\(attachment://[^)]+\\)`), `描述里没有 ${name}.txt 的链接`);
-  }
+  assert.deepEqual(
+    got.attachments.map((a) => a.filename).sort(),
+    ['acc-new-clip.png', 'acc-new-clip.txt', 'acc-new-drop.txt', 'acc-new-paste.txt'],
+    '新建任务的附件不对',
+  );
+  assert.equal(got.attachments.some((a) => a.embedded === true), false, '附件小条里的文件都该是普通附件');
+  assert.doesNotMatch(got.description ?? '', /attachment:\/\//, '描述里不该有附件链接');
 });
+
 
 test(acc.case('D-664', '附件应用内预览：文本、HTML、图片、PDF 在应用里打开，不支持的类型给「用系统程序打开」；产物点开也是预览'), async () => {
   const space = await createSpace();

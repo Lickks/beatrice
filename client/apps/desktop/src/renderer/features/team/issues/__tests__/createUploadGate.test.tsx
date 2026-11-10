@@ -94,8 +94,8 @@ describe('new issue dialog: pasted files in the description', () => {
     expect(screen.getByText('upload.blocked')).toBeTruthy();
     await act(async () => finish({ id: 'b1', filename: 'shot.png', size_bytes: 1, content_type: 'image/png' }));
     await waitFor(() => expect(submit().disabled).toBe(false));
-    // 图在描述里，不进附件小条
-    expect(document.querySelector('[data-draft-attachment="shot.png"]')).toBeNull();
+    // 粘贴的图在描述里，不进附件小条
+    expect(document.querySelector('[data-attachment-chip="shot.png"]')).toBeNull();
     fireEvent.click(submit());
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
@@ -105,7 +105,7 @@ describe('new issue dialog: pasted files in the description', () => {
     );
   });
 
-  it('an image deleted from the description is neither listed below nor attached; a pasted non-image becomes a file card in the description', async () => {
+  it('an image deleted from the description is neither listed below nor attached; a pasted non-image goes to the tray next to the paperclip', async () => {
     upload.mockResolvedValueOnce({ id: 'b1', filename: 'shot.png', size_bytes: 1, content_type: 'image/png' });
     upload.mockResolvedValueOnce({ id: 'b2', filename: 'a.zip', size_bytes: 1, content_type: 'application/zip' });
     render(<CreateIssueDialog spaceId="s1" open onOpenChange={() => {}} />);
@@ -115,43 +115,60 @@ describe('new issue dialog: pasted files in the description', () => {
     await waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(JSON.stringify((ed as unknown as { editor: { getJSON: () => unknown } }).editor.getJSON())).toContain('attachment://b1'));
     act(() => ed.editor.commands.clearContent());
-    expect(document.querySelector('[data-draft-attachment="shot.png"]')).toBeNull();
+    expect(document.querySelector('[data-attachment-chip="shot.png"]')).toBeNull();
     paste(ed, [new File(['x'], 'a.zip', { type: 'application/zip' })]);
     await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(JSON.stringify((ed as unknown as { editor: { getJSON: () => unknown } }).editor.getJSON())).toContain('"id":"b2"'));
-    // 文件卡片在描述里，不进附件小条
-    expect(document.querySelector('[data-draft-attachment="a.zip"]')).toBeNull();
+    // 非图片进回形针右边的附件小条，不进描述
+    await waitFor(() => expect(document.querySelector('[data-attachment-chip="a.zip"]')).toBeTruthy());
+    await waitFor(() => expect(submit().disabled).toBe(false));
+    expect(JSON.stringify((ed as unknown as { editor: { getJSON: () => unknown } }).editor.getJSON())).not.toContain('b2');
     expect(document.querySelector('[data-upload-placeholder]')).toBeNull();
     fireEvent.click(submit());
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
         '/team/v1/spaces/s1/issues',
-        expect.objectContaining({ description: '[a.zip](attachment://b2)', inline_attachment_ids: ['b2'] }),
+        expect.objectContaining({ description: '', attachment_ids: ['b2'], inline_attachment_ids: [] }),
       ),
     );
   });
 
 });
 
-describe('new issue dialog: paperclip and outer-ring drop embed like paste', () => {
+describe('new issue dialog: the paperclip and drops outside the editor go to the tray, images included', () => {
   const json = (el: Element) => JSON.stringify((el as unknown as { editor: { getJSON: () => unknown } }).editor.getJSON());
   const pickFile = (file: File) => fireEvent.change(screen.getByLabelText('attachment.add', { selector: 'input' }), { target: { files: [file] } });
 
-  it('manual description: the paperclip puts the file card in the description and creates it as an inline attachment', async () => {
-    upload.mockResolvedValue({ id: 'c1', filename: 'a.zip', size_bytes: 1, content_type: 'application/zip' });
+  it('manual description: a zip and a png picked with the paperclip are chips in the tray, the description stays empty, both are plain attachments', async () => {
+    upload.mockResolvedValueOnce({ id: 'c1', filename: 'a.zip', size_bytes: 1, content_type: 'application/zip' });
+    upload.mockResolvedValueOnce({ id: 'c2', filename: 'b.png', size_bytes: 1, content_type: 'image/png' });
     render(<CreateIssueDialog spaceId="s1" open onOpenChange={() => {}} />);
     fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'T' } });
     const ed = await screen.findByLabelText('create.descriptionPlaceholder');
     pickFile(new File(['x'], 'a.zip', { type: 'application/zip' }));
-    await waitFor(() => expect(json(ed)).toContain('"id":"c1"'));
-    expect(document.querySelector('[data-draft-attachment]')).toBeNull();
+    pickFile(new File(['x'], 'b.png', { type: 'image/png' }));
+    await waitFor(() => expect(document.querySelectorAll('[data-attachment-chip]')).toHaveLength(2));
+    await waitFor(() => expect(submit().disabled).toBe(false));
+    expect(json(ed)).not.toContain('attachment://');
     fireEvent.click(submit());
-    await waitFor(() =>
-      expect(post).toHaveBeenCalledWith('/team/v1/spaces/s1/issues', expect.objectContaining({ inline_attachment_ids: ['c1'] })),
-    );
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    const [, body] = post.mock.calls[0];
+    expect(body.attachment_ids.sort()).toEqual(['c1', 'c2']);
+    expect(body.inline_attachment_ids).toEqual([]);
+    expect(body.description).toBe('');
   });
 
-  it('agent prompt: a file dropped on the dialog (outside the editor) and the paperclip both land in the prompt', async () => {
+  it('removing a chip from the tray drops that attachment', async () => {
+    upload.mockResolvedValue({ id: 'c1', filename: 'a.zip', size_bytes: 1, content_type: 'application/zip' });
+    render(<CreateIssueDialog spaceId="s1" open onOpenChange={() => {}} />);
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'T' } });
+    pickFile(new File(['x'], 'a.zip', { type: 'application/zip' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'upload.remove a.zip' }));
+    await waitFor(() => expect(document.querySelector('[data-attachment-chip]')).toBeNull());
+    fireEvent.click(submit());
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/team/v1/spaces/s1/issues', expect.objectContaining({ attachment_ids: [] })));
+  });
+
+  it('agent prompt: a file dropped on the dialog (outside the editor) and one from the paperclip both go to the tray', async () => {
     upload.mockResolvedValueOnce({ id: 'd1', filename: 'drop.png', size_bytes: 1, content_type: 'image/png' });
     upload.mockResolvedValueOnce({ id: 'd2', filename: 'clip.png', size_bytes: 1, content_type: 'image/png' });
     post.mockResolvedValue({ run_id: 'r1' });
@@ -164,13 +181,16 @@ describe('new issue dialog: paperclip and outer-ring drop embed like paste', () 
     fireEvent.dragEnter(zone, { dataTransfer });
     expect(zone.querySelector('[data-file-drop-overlay]')).toBeTruthy();
     fireEvent.drop(zone, { dataTransfer });
-    await waitFor(() => expect(json(ed)).toContain('attachment://d1'));
+    await waitFor(() => expect(document.querySelector('[data-attachment-chip="drop.png"]')).toBeTruthy());
     pickFile(new File(['x'], 'clip.png', { type: 'image/png' }));
-    await waitFor(() => expect(json(ed)).toContain('attachment://d2'));
-    expect(document.querySelector('[data-draft-attachment]')).toBeNull();
-    fireEvent.click(await screen.findByRole('button', { name: 'quick.submit' }));
+    await waitFor(() => expect(document.querySelector('[data-attachment-chip="clip.png"]')).toBeTruthy());
+    expect(json(ed)).not.toContain('attachment://');
+    const send = () => screen.getByRole('button', { name: 'quick.submit' }) as HTMLButtonElement;
+    await waitFor(() => expect(send().disabled).toBe(false));
+    fireEvent.click(send());
     await waitFor(() => expect(post).toHaveBeenCalled());
-    expect(post.mock.calls[0][1].inline_attachment_ids.sort()).toEqual(['d1', 'd2']);
+    expect(post.mock.calls[0][1].attachment_ids.sort()).toEqual(['d1', 'd2']);
+    expect(post.mock.calls[0][1].inline_attachment_ids).toBeUndefined();
   });
 });
 
@@ -189,8 +209,8 @@ describe('create with a digital employee: the prompt box is the same rich editor
     expect(send().disabled).toBe(true);
     await act(async () => finish({ id: 'b1', filename: 'shot.png', size_bytes: 1, content_type: 'image/png' }));
     await waitFor(() => expect(send().disabled).toBe(false));
-    // 图在那段话里，不进待提交附件小条
-    expect(document.querySelector('[data-draft-attachment="shot.png"]')).toBeNull();
+    // 粘贴的图在那段话里，不进附件小条
+    expect(document.querySelector('[data-attachment-chip="shot.png"]')).toBeNull();
     fireEvent.click(send());
     await waitFor(() => expect(post).toHaveBeenCalled());
     const [path, body] = post.mock.calls[0];

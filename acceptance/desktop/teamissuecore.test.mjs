@@ -1,4 +1,4 @@
-// Team · 任务详情的描述块（桌面）：D-630 描述附件（非嵌入的显示在下方、能删；回形针加的文件嵌成描述里的文件卡片，描述里有光标时也一样）；D-631 评论附件删除；D-632 任务本身的表情；
+// Team · 任务详情的描述块（桌面）：D-630 描述附件（非嵌入的显示在下方、能删；回形针加的文件也挂成下方的附件卡片、不进正文，描述里有光标时也一样）；D-631 评论附件删除；D-632 任务本身的表情；
 // D-633 描述停笔自动保存、离开页面前补存；D-634 描述冲突对比、保留我的版本；D-635 标题冲突对比、使用最新版本。
 // 团队空间、任务、评论、附件经控制面对外接口准备，收尾删掉团队空间。
 import assert from 'node:assert/strict';
@@ -95,18 +95,19 @@ after(async () => {
   if (errors.length) throw new AggregateError(errors, '收尾失败');
 });
 
-test(acc.case('D-630', '描述附件：建任务时带的（非嵌入）附件显示在描述下方，能删；用「添加附件」再加的文件嵌成描述里的文件卡片（光标在描述里时也一样）'), async () => {
+test(acc.case('D-630', '描述附件：建任务时带的（非嵌入）附件显示在描述下方，能删；用「添加附件」再加的文件也列在下方、不嵌进描述（光标在描述里时也一样）'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, { description: 'acc 描述', attachment_ids: [await uploadBlob(space, 'acc-a.txt')] });
   await openIssue(space, issue);
   await card('acc-a.txt').waitFor();
 
   await addFile('acc-b.txt');
-  await descEditor().locator('[data-file-card]').filter({ hasText: 'acc-b.txt' }).waitFor();
-  assert.equal(await card('acc-b.txt').count(), 0, '回形针加的文件该嵌在描述里，不该又在下方附件列表里列一遍');
+  await card('acc-b.txt').waitFor();
+  assert.equal(await descEditor().locator('[data-file-card]').count(), 0, '回形针加的文件该列在下方附件卡片里，不该嵌进描述');
   await editDescription();
   await addFile('acc-c.txt');
-  await descEditor().locator('[data-file-card]').filter({ hasText: 'acc-c.txt' }).waitFor();
+  await card('acc-c.txt').waitFor();
+  assert.equal(await descEditor().locator('[data-file-card]').count(), 0, '光标在描述里时回形针加的文件也不该嵌进描述');
   assert.ok(await descEditor().isVisible(), '加附件把描述编辑器弄没了');
   const names = async () => (await getIssue(issue)).attachments.map((a) => a.filename).sort();
   assert.deepEqual(await names(), ['acc-a.txt', 'acc-b.txt', 'acc-c.txt'], '服务端描述附件不对');

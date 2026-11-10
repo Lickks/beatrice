@@ -1,6 +1,6 @@
 // Team · 体验对齐 Multica 第五轮 · 粘贴与上传（桌面）：D-1560 ~ D-1566。
-// D-1560 粘贴 VS Code / 终端复制的内容按 Markdown 解析；D-1561 光标在代码块里、整段是 JSON 时原样粘贴；D-1562 粘贴 / 拖进的文件先在光标处放上传占位、传完原位换成图片 / 文件卡片；
-// D-1563 有文件还在上传时评论发不出去；D-1564 评论框里粘贴的文件嵌进评论正文；D-1565 描述里粘贴的图从正文删掉后不会冒到附件列表里；D-1566 评论里嵌的图同理。D-1567 不写（见用例清单）。
+// D-1560 粘贴 VS Code / 终端复制的内容按 Markdown 解析；D-1561 光标在代码块里、整段是 JSON 时原样粘贴；D-1562 粘贴 / 拖进的图片先在光标处放上传占位、传完原位换成图片；
+// D-1563 有文件还在上传时评论发不出去；D-1564 评论框里粘贴的非图片文件进附件小条；D-1565 描述里粘贴的图从正文删掉后不会冒到附件列表里；D-1566 评论里嵌的图同理。D-1567 不写（见用例清单）。
 // 粘贴 / 拖放用页面里构造的 ClipboardEvent / DragEvent（带 DataTransfer 里的 File / 文本）派发，和系统剪贴板、真拖动走同一段处理。
 // 团队空间、任务、评论经控制面对外接口准备，收尾删团队空间。
 import assert from 'node:assert/strict';
@@ -55,7 +55,8 @@ async function openIssue(space, issue) {
 
 const descEditor = () => page.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
 const commentBox = () => page.getByRole('textbox', { name: /^写评论/ });
-const draftChip = (name) => page.locator(`[data-draft-attachment="${name}"]`);
+/** 回形针右边附件小条上的一个附件 */
+const draftChip = (name) => page.locator(`[data-attachment-chip="${name}"]`);
 /** 下方附件卡片行里这个文件的卡片（正文里的图片、文件卡片不带 data-attachment-id） */
 const listed = (name) => page.locator('[data-attachment-id]').filter({ hasText: name });
 const sendButton = () => page.getByRole('button', { name: '发送', exact: true });
@@ -198,7 +199,7 @@ test(acc.case('D-1561', '光标在代码块里粘贴、或整段是 JSON：原�
   assert.equal(await descEditor().locator('strong').count(), 0, 'JSON 里的 ** 被解析成了加粗');
 });
 
-test(acc.case('D-1562', '粘贴图片、拖进文件：先在光标处出现「正在上传 …」占位，传完原位换成图片 / 文件卡片，占位消失'), async () => {
+test(acc.case('D-1562', '粘贴、拖进图片：先在光标处出现「正在上传 …」占位，传完原位换成图片，占位消失'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, { description: '前文' });
   await openIssue(space, issue);
@@ -209,57 +210,59 @@ test(acc.case('D-1562', '粘贴图片、拖进文件：先在光标处出现「�
   assert.equal(await placeholder().count(), 0, '传完了占位还在');
   assert.ok((await seenPlaceholders(page)).some((t) => t.includes('acc-ph.png')), '粘贴后没有出现过「正在上传 acc-ph.png」占位');
 
-  await dispatch(descEditor(), 'drop', { files: [txt('acc-ph.txt')] });
-  await descEditor().locator('[data-file-card]').filter({ hasText: 'acc-ph.txt' }).waitFor();
+  await dispatch(descEditor(), 'drop', { files: [png('acc-ph-drop.png')] });
+  await until(async () => (await descEditor().locator('img').count()) === 2, '拖进来的图没出现在描述里');
   assert.equal(await placeholder().count(), 0, '传完了占位还在');
-  assert.ok((await seenPlaceholders(page)).some((t) => t.includes('acc-ph.txt')), '拖入后没有出现过「正在上传 acc-ph.txt」占位');
+  assert.ok((await seenPlaceholders(page)).some((t) => t.includes('acc-ph-drop.png')), '拖入后没有出现过「正在上传 acc-ph-drop.png」占位');
   // 占位不会被写进描述
   const saved = (await until(async () => {
     const d = (await getIssue(issue)).description;
-    return d.includes('acc-ph.txt') && d;
+    return d.includes('acc-ph-drop.png') && d;
   }, '服务端描述没存下', 8_000));
   assert.ok(!saved.includes('正在上传'), `占位被存进了描述：${saved}`);
 });
 
-test(acc.case('D-1563', '评论框里有文件还在上传：发送被挡住并写明原因，传完才能发送，评论带着这个文件'), async () => {
+test(acc.case('D-1563', '评论框附件小条里有文件还在上传：发送被挡住并写明原因，传完才能发送，评论带着这个文件'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, {});
   await openIssue(space, issue);
   await commentBox().click();
   await page.keyboard.type('acc 带大文件');
-  // 48 MB 的文件，上传要几秒，足够看到占位期间的发送状态
+  // 48 MB 的文件，上传要几秒，足够看到附件小条上转圈期间的发送状态
   await dispatch(commentBox(), 'paste', { files: [{ name: 'acc-big.bin', type: 'application/octet-stream', size: 48 * 1024 * 1024 }] });
-  await placeholder().first().waitFor({ timeout: 5_000 });
+  await draftChip('acc-big.bin').first().waitFor({ timeout: 5_000 });
   assert.equal(await sendButton().isDisabled(), true, '上传中发送按钮还能点');
   await page.getByText('有文件还没传完，传完（或移除传失败的）才能发送', { exact: false }).first().waitFor();
 
-  await placeholder().first().waitFor({ state: 'detached', timeout: 120_000 });
-  await commentBox().locator('[data-file-card]').filter({ hasText: 'acc-big.bin' }).waitFor();
+  // 传完：小条上的文件名变成能点开预览的按钮
+  await draftChip('acc-big.bin').getByRole('button', { name: 'acc-big.bin', exact: true }).waitFor({ timeout: 120_000 });
+  assert.equal(await commentBox().locator('[data-file-card]').count(), 0, '文件不该嵌进评论正文');
   await until(async () => !(await sendButton().isDisabled()), '传完后发送按钮仍不可点');
   await press(sendButton());
   const sent = await until(async () => (await commentsOf(issue)).find((c) => c.content.includes('acc 带大文件')), '评论没发出去', 20_000);
   assert.deepEqual(sent.attachments.map((a) => a.filename), ['acc-big.bin'], '评论没带上这个文件');
 });
 
-test(acc.case('D-1564', '评论框里粘贴文件：非图片在光标处成文件卡片，不进待发附件条；发送后评论正文里是这个文件的链接，评论下只显示一份'), async () => {
+test(acc.case('D-1564', '评论框里粘贴文件：非图片进回形针右边的附件小条，不进评论正文；发送后评论带着这个附件，正文里没有它的链接，评论下面的附件区显示一份'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, {});
   await openIssue(space, issue);
   await commentBox().click();
   await page.keyboard.type('acc 看文件');
   await dispatch(commentBox(), 'paste', { files: [txt('acc-paste.txt')] });
-  await commentBox().locator('[data-file-card]').filter({ hasText: 'acc-paste.txt' }).waitFor();
-  assert.equal(await draftChip('acc-paste.txt').count(), 0, '文件不该进待发附件条');
+  await draftChip('acc-paste.txt').waitFor();
+  assert.equal(await commentBox().locator('[data-file-card]').count(), 0, '粘贴的非图片文件不该嵌进评论正文');
+  await until(async () => !(await sendButton().isDisabled()), '附件传完后发送按钮还不能点');
   await press(sendButton());
   const sent = await until(async () => (await commentsOf(issue)).find((c) => c.content.includes('acc 看文件')), '评论没发出去');
-  assert.match(sent.content, /\[acc-paste\.txt\]\(attachment:\/\/[^)]+\)/, '评论正文里没有文件链接');
+  assert.doesNotMatch(sent.content, /attachment:\/\//, '评论正文里不该有附件链接');
   assert.deepEqual(sent.attachments.map((a) => a.filename), ['acc-paste.txt']);
   const entry = page.locator(`[data-comment-id="${sent.id}"]`);
-  await entry.getByText('acc-paste.txt').first().waitFor();
-  assert.equal(await entry.locator('[data-attachment-id]').count(), 0, '嵌在正文里的文件又在评论下面的附件区重复列了一遍');
+  await entry.locator('[data-attachment-id]').filter({ hasText: 'acc-paste.txt' }).waitFor();
+  assert.equal(await entry.locator('[data-attachment-id]').count(), 1, '评论下面的附件区该正好显示一份');
 });
 
-test(acc.case('D-1565', '描述里粘贴图片后把图从正文删掉：下面的附件列表里不会冒出它；撤销图回来，列表仍没有；回形针选的文件嵌成描述里的文件卡片、不进列表；非嵌入的附件（建任务时直接挂的）照常列出；附件记录和文件没有被真删'), async () => {
+test(acc.case('D-1565', '描述里粘贴图片后把图从正文删掉：下面的附件列表里不会冒出它；撤销图回来，列表仍没有；回形针选的文件挂成下面列表里的附件、不进正文；非嵌入的附件（建任务时直接挂的）照常列出；附件记录和文件没有被真删'), async () => {
   const space = await createSpace();
   // 非嵌入的附件（员工用工具传的 / 旧数据）：建任务时直接挂上
   const up = await fetch(`${CP_URL}/team/v1/spaces/${space.id}/blobs`, {
@@ -283,10 +286,10 @@ test(acc.case('D-1565', '描述里粘贴图片后把图从正文删掉：下面�
   assert.equal(att.embedded, true, '正文里粘贴的图没有标成嵌入');
   assert.equal(await listed('acc-gone.png').count(), 0, '正文里有图，下面的附件列表里又列了一遍');
 
-  // 用回形针再加一个文件：和粘贴一样嵌成描述里的文件卡片，下面的列表不列它
+  // 用回形针再加一个文件：直接挂成任务附件，列在下面，不进正文
   await page.locator('[data-issue-reactions] input[type="file"]').setInputFiles({ name: 'acc-clip.txt', mimeType: 'text/plain', buffer: Buffer.from('acc-clip') });
-  await descEditor().locator('[data-file-card]').filter({ hasText: 'acc-clip.txt' }).waitFor();
-  assert.equal(await listed('acc-clip.txt').count(), 0, '回形针选的文件该嵌在正文里，不该又在附件列表里列一遍');
+  await listed('acc-clip.txt').waitFor();
+  assert.equal(await descEditor().locator('[data-file-card]').count(), 0, '回形针选的文件该列在下面的附件列表里，不该嵌进正文');
 
   // 删掉正文里的图：附件列表里不出现它
   await descEditor().locator('img').first().click();

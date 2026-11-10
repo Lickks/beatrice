@@ -194,7 +194,7 @@ describe('IssueDescription', () => {
     expect(p.onReload).toHaveBeenCalled();
   });
 
-  it('lists leftover attachments, the paperclip embeds the picked file in the body, and one can be deleted', async () => {
+  it('lists leftover attachments, the paperclip attaches the picked file to the issue (not the body), and one can be deleted', async () => {
     api.upload.mockResolvedValue({ id: 'b2', filename: 'b.txt', size_bytes: 1, content_type: 'text/plain' });
     api.patch.mockResolvedValue({ ...ISSUE, revision: 4 });
     api.del.mockResolvedValue({ deleted: true });
@@ -204,16 +204,17 @@ describe('IssueDescription', () => {
     expect(screen.getByText('spec.pdf')).toBeTruthy();
     const input = screen.getByLabelText('attachment.add', { selector: 'input' });
     fireEvent.change(input, { target: { files: [new File(['x'], 'b.txt', { type: 'text/plain' })] } });
-    // 回形针选的文件和粘贴一样：占位 → 文件卡片嵌在正文里，挂成 embedded 附件，不进非嵌入列表
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/i1', { inline_attachment_ids: ['b2'] }));
-    expect(api.patch).not.toHaveBeenCalledWith('/team/v1/issues/i1', { attachment_ids: ['b2'] });
-    await waitFor(() => expect(JSON.stringify(editor.editor.getJSON())).toContain('"fileCard"'));
+    // 回形针选的文件直接挂成任务附件（非嵌入），列在描述下面的附件卡片里，正文不动
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/i1', { attachment_ids: ['b2'] }));
+    await waitFor(() => expect(p.onIssue).toHaveBeenCalledWith({ ...ISSUE, revision: 4 }));
+    expect(api.patch).not.toHaveBeenCalledWith('/team/v1/issues/i1', { inline_attachment_ids: ['b2'] });
+    expect(JSON.stringify(editor.editor.getJSON())).not.toContain('"fileCard"');
     fireEvent.click(screen.getByRole('button', { name: 'attachment.delete' }));
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/attachments/a1'));
     expect(p.onReload).toHaveBeenCalled();
   });
 
-  it('a file dropped on the description or pasted into the editor is embedded in the body and not listed twice', async () => {
+  it('a file dropped around the description is attached as a plain attachment; an image pasted into the editor is embedded and not listed twice', async () => {
     api.upload.mockResolvedValueOnce({ id: 'b3', filename: 'drop.png', size_bytes: 1, content_type: 'image/png' });
     api.upload.mockResolvedValueOnce({ id: 'b4', filename: 'paste.png', size_bytes: 1, content_type: 'image/png' });
     api.patch.mockImplementation(async (_url: string, body: Record<string, unknown>) =>
@@ -230,8 +231,8 @@ describe('IssueDescription', () => {
     fireEvent.dragEnter(zone, { dataTransfer });
     expect(zone.querySelector('[data-file-drop-overlay]')).toBeTruthy();
     fireEvent.drop(zone, { dataTransfer });
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/i1', { inline_attachment_ids: ['b3'] }));
-    await waitFor(() => expect(JSON.stringify(editor.editor.getJSON())).toContain('attachment://b3'));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/i1', { attachment_ids: ['b3'] }));
+    expect(JSON.stringify(editor.editor.getJSON())).not.toContain('attachment://b3');
 
     const paste = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData: unknown };
     paste.clipboardData = { files: [new File(['y'], 'paste.png', { type: 'image/png' })], types: ['Files'], getData: () => '' };

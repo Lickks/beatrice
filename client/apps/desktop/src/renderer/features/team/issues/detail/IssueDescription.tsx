@@ -5,11 +5,11 @@
  * - 你改的期间别人也改了描述：不覆盖、不丢你的版本，出「服务端版本 / 我的版本」对比二选一（RevisionConflict）；
  *   没改过时别人（员工、别的成员）改了描述，编辑器直接换成新内容
  * - 打 `@` 选成员 / 数字员工 / 小队 / 项目 / 任务，打完任务编号（如 ABC-12）再敲空格自动变任务提及（和评论一样）
- * - 粘贴 / 拖进编辑器的文件当场在光标处放一个上传占位，传完原位换成图片（`![名字](attachment://<blob_id>)`）或文件卡片，同时挂成任务附件并标成「从正文嵌入」；
+ * - 粘贴 / 拖进编辑器的图片当场在光标处放一个上传占位，传完原位换成图片（`![名字](attachment://<blob_id>)`），同时挂成任务附件并标成「从正文嵌入」；
  *   嵌入的附件不进下面的附件卡片行（正文里把图删了也不冒出来，记录留着，撤销能恢复）
- * - 下方一行：任务本身的表情回应、加表情、加附件（Multica ReactionBar + FileUploadButton）；点回形针、文件拖到描述区外圈，和粘贴 / 拖进编辑器一样：
- *   嵌在光标处（没聚焦过就接在末尾）并挂成嵌入附件（编辑器的 uploadFiles）；
- *   再下面是描述附件卡片（员工用工具传的、非嵌入的才列在这里），上传者或 owner / admin 可删，点开应用内预览
+ * - 描述附件卡片：非嵌入的附件（回形针选的、拖到描述区外圈的、粘贴 / 拖进编辑器的非图片文件，员工用工具传的），上传者或 owner / admin 可删，点开应用内预览
+ * - 下方一行：任务本身的表情回应、加表情、加附件（Multica ReactionBar + FileUploadButton）；回形针选的文件传的期间在它右边转圈，
+ *   传完直接挂成任务附件（非嵌入），出现在上面的附件卡片里
  */
 import { SmilePlus } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
@@ -18,7 +18,7 @@ import { useTranslation } from 'react-i18next';
 import { decodeTeamError, teamApi } from '../../api';
 import { TeamTip } from '../../components/TeamTip';
 import { AnnotatableDescription } from '../../comments/AnnotatableDescription';
-import { AttachmentCards, FileDropOverlay, FileUploadButton, uploadFiles, useAttachmentRemoval, useFileDropZone } from '../attachments';
+import { AttachmentCards, AttachmentTray, FileDropOverlay, FileUploadButton, uploadFiles, useAttachmentRemoval, useFileDropZone, useTrayUploads } from '../attachments';
 import { useIssueCatalog } from '../catalog';
 import type { TeamIssue } from '../types';
 import { EmojiPicker, Reactions } from './Reactions';
@@ -162,10 +162,16 @@ export function IssueDescription({
       onError(decodeTeamError(e).message);
     }
   };
-  /** 回形针选的、拖到描述外圈的文件：和粘贴一样嵌在光标处（见 CommentEditor.uploadFiles） */
-  const attach = (files: File[]) => editor.current?.uploadFiles(files);
+  const tray = useTrayUploads(issue.space_id);
+  /** 回形针选的、拖到描述外圈的、粘贴 / 拖进编辑器的非图片文件：传上去直接挂成任务附件（非嵌入），列在附件卡片里 */
+  const attach = (files: File[]) =>
+    tray.add(files, async (blobs) => {
+      // 不带 expected_revision，正在改的描述按内容判冲突，不受它影响
+      onIssue(await teamApi.patch<TeamIssue>(`/team/v1/issues/${issue.id}`, { attachment_ids: blobs.map((b) => b.id) }));
+      onError(null);
+    });
   /**
-   * 粘贴 / 拖进编辑器的单个文件：传上去、挂成任务附件并标成「从正文嵌入」（inline_attachment_ids），编辑器把占位原位换成图片 / 文件卡片。
+   * 粘贴 / 拖进编辑器的单张图片：传上去、挂成任务附件并标成「从正文嵌入」（inline_attachment_ids），编辑器把占位原位换成图片。
    * 嵌入的附件永远不进下面的附件列表；正文里把图删了附件记录也留着，撤销能把图恢复出来。
    */
   const embedFile = async (file: File) => {
@@ -204,6 +210,7 @@ export function IssueDescription({
                 className="min-h-[72px] p-1"
                 debounceMs={DESCRIPTION_AUTOSAVE_MS}
                 onChange={onChange}
+                onFiles={attach}
                 onUploadFile={embedFile}
                 onTrigger={picker.onTrigger}
                 resolveIssueRef={(ref) => (ref.startsWith(`${prefix}-`) ? resolveIssueRef(issue.space_id, ref) : Promise.resolve(null))}
@@ -253,6 +260,7 @@ export function IssueDescription({
           iconClass="h-4 w-4"
           className="flex items-center gap-1 rounded-md p-1 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
         />
+        <AttachmentTray files={[]} pending={tray.pending} />
       </div>
     </div>
   );
