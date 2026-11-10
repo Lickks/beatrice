@@ -8,7 +8,6 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { z } from 'zod';
 
-import { readHosts } from '../hoststore.js';
 import { resolveHostOrTarget } from './resolve.js';
 import { errorPayload, mapSshError, okPayload, type ToolContext } from './_shared.js';
 import type { ToolRegistry } from './registry.js';
@@ -41,7 +40,7 @@ export function registerDownloadTool(registry: ToolRegistry, ctx: ToolContext): 
       overwrite: z.boolean().optional().describe('Server 上目标已存在时是否覆盖，默认 false'),
     },
     handler: async ({ host, remotePath, serverPath, overwrite }) => {
-      const hosts = readHosts(home);
+      const hosts = ctx.hosts();
       const resolved = resolveHostOrTarget(hosts, host as string | undefined, ctx.target());
       if (!resolved.ok) return resolved.result;
       const entry = resolved.entry;

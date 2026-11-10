@@ -297,7 +297,7 @@
     "parent": "{{who}}が親イシューを変更しました",
     "parentRemoved": "{{who}}が親イシューを外しました",
     "runCancelled": "{{who}}が{{employee}}の実行を停止しました",
-    "runBlockedSshDisabled": "{{employee}}はSSHツールがオフのため、このSSHプロジェクトでは実行できません",
+    "runBlockedSshDisabled": "{{employee}}はSSHツールがオフのため、このSVNプロジェクトでは実行できません",
     "workflowHandoff": "{{who}}がステータスを「{{status}}」にし、{{to}}に引き継ぎました",
     "workflowStatus": "{{who}}がステータスを「{{status}}」に変更しました",
     "prAutoCompleted": "{{prs}}がマージされ、ステータスが自動で「{{to}}」に変わりました",

@@ -104,15 +104,35 @@ def test_awb_resources_are_git_repositories_and_rejections(me: Node, space: str,
 
 
 @pytest.mark.case("W-12")
-def test_ssh_resource_lifecycle(me: Node, project: str) -> None:
+def test_ssh_machine_lifecycle(me: Node, space: str, project: str, tmp_account) -> None:
+    from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER
+
     path = f"/projects/{project}/resources"
-    bad = team(me, "POST", path, {"kind": "ssh", "ref": {"host_id": "acc-host", "dir": "relative/dir"}})
-    assert bad.status == 400
-    res = must(me, "POST", path, {"kind": "ssh", "ref": {"host_id": "acc-host", "dir": "/data/acc-proj"}})
-    assert [r["id"] for r in must(me, "GET", path)] == [res["id"]]
-    moved = must(me, "PATCH", f"/project-resources/{res['id']}", {"ref": {"host_id": "acc-host", "dir": "/data/acc-other"}})
-    assert moved["ref"]["dir"] == "/data/acc-other"
-    assert must(me, "GET", path)[0]["ref"]["dir"] == "/data/acc-other"
+    machine = {"kind": "ssh", "ref": {"host": TARGET_HOST, "port": 22, "user": TARGET_USER, "auth": "password",
+                                      "dir": "/tmp/acc-proj"}, "secret": TARGET_PASSWORD}
+    wrong = team(me, "POST", path, {**machine, "secret": "definitely-wrong-password"})
+    assert wrong.status == 400 and wrong.body.get("code") == "team_ssh_login_failed", wrong.body
+    assert must(me, "GET", path) == []
+    bad = team(me, "POST", path, {**machine, "ref": {**machine["ref"], "dir": "relative/dir"}})
+    assert bad.status == 400, bad.body
+
+    res = must(me, "POST", path, machine)
+    assert res["ref"]["host_id"] == f"{TARGET_USER}@{TARGET_HOST}" and res["has_secret"] is True
+    listed = must(me, "GET", path)
+    assert [r["id"] for r in listed] == [res["id"]]
+    assert TARGET_PASSWORD not in str(listed), "列表里带出了密码"
+    dup = team(me, "POST", path, {**machine, "ref": {**machine["ref"], "dir": "/tmp/acc-other"}})
+    assert dup.status == 409, dup.body
+
+    acct = tmp_account()
+    member = acct.login()
+    must(me, "POST", f"/spaces/{space}/members", {"user_id": acct.user_id, "role": "member"})
+    refused = team(member, "POST", path, {**machine, "ref": {**machine["ref"], "user": "acc-nobody"}})
+    assert refused.status == 403 and refused.body.get("code") == "team_ssh_machine_forbidden", refused.body
+
+    moved = must(me, "PATCH", f"/project-resources/{res['id']}", {"ref": {**machine["ref"], "dir": "/tmp/acc-other"}})
+    assert moved["ref"]["dir"] == "/tmp/acc-other" and moved["has_secret"] is True
+    assert must(me, "GET", path)[0]["ref"]["dir"] == "/tmp/acc-other"
     must(me, "DELETE", f"/project-resources/{res['id']}")
     assert must(me, "GET", path) == []
 

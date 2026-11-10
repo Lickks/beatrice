@@ -297,7 +297,7 @@
     "parent": "{{who}} 修改了父任務",
     "parentRemoved": "{{who}} 移除了父任務",
     "runCancelled": "{{who}} 停止了 {{employee}} 的運行",
-    "runBlockedSshDisabled": "{{employee}} 的 SSH 工具已關閉，不能在這個 SSH 項目上運行",
+    "runBlockedSshDisabled": "{{employee}} 的 SSH 工具已關閉，不能在這個 SVN 項目上運行",
     "workflowHandoff": "{{who}} 把狀態改為「{{status}}」，交給 {{to}}",
     "workflowStatus": "{{who}} 把狀態改為「{{status}}」",
     "prAutoCompleted": "{{prs}} 合併後自動改為「{{to}}」",

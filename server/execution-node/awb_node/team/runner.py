@@ -952,6 +952,7 @@ class RunExecution(threading.Thread):
             guarded("reap processes", lambda: reaper.reap(self.runner.operator_uid(op), self.run_id))
         if op is not None and node_session_id:
             guarded("usage record", lambda: self.runner.record_usage(op, node_session_id, self.payload, result))
+            guarded("drop ssh target", lambda: self.runner.drop_ssh_target(op, node_session_id))
         push = None
         if branch and cwd and op is not None:
             guarded("commit leftovers", lambda: self.runner.commit_leftovers(
@@ -1698,14 +1699,26 @@ class TeamRunner:
                 kind = str(cfg.get("type") or "").strip().lower()
                 mcp[str(name)] = {"type": "sse" if kind == "sse" else "http", "url": str(cfg["url"]),
                                   "headers": {str(k): str(v) for k, v in headers.items()} if isinstance(headers, dict) else {}}
+        machines = list(payload.get("ssh_machines") or []) if builtin["ssh"] else []
         if ssh and ssh.get("host_id") and builtin["ssh"]:
-            self._bind_ssh_target(op, node_session_id, str(ssh["host_id"]), str(ssh.get("dir") or ""))
+            self._bind_ssh_target(op, node_session_id, str(ssh["host_id"]), str(ssh.get("dir") or ""), machines)
             brief_parts.append(
                 "## SSH Project\n\n"
                 f"This project lives on the remote machine `{ssh['host_id']}` in `{ssh.get('dir') or '~'}`. "
                 "Your local working directory is only a scratch area: read, edit and run things on the remote "
                 "machine through the `beatrice_ssh` MCP tools (its default target is already set to this host and "
                 "directory)."
+            )
+        elif machines:
+            first = machines[0]
+            self._bind_ssh_target(op, node_session_id, str(first["host_id"]), str(first.get("dir") or ""), machines)
+        if machines:
+            brief_parts.append(
+                "## Project Machines\n\n"
+                "These remote machines belong to this project. Reach them with the `beatrice_ssh` MCP tools, passing "
+                "the id as `host`" + ("" if ssh and ssh.get("host_id") else " (the first one is the default)") + ":\n"
+                + "".join(f"- `{m['host_id']}`" + (f" ({m['label']})" if m.get("label") else "")
+                          + (f", usual directory `{m['dir']}`" if m.get("dir") else "") + "\n" for m in machines)
             )
         resume = payload.get("resume") or {}
         anchor = resume.get("resume_anchor") or payload.get("resume_anchor") or {}
@@ -1782,7 +1795,10 @@ class TeamRunner:
             return str(result.get("index") or result.get("content") or "")
         return str(result or "")
 
-    def _bind_ssh_target(self, op: Any, session_id: str, host: str, cwd: str) -> None:
+    def _bind_ssh_target(self, op: Any, session_id: str, host: str, cwd: str,
+                         machines: list[dict[str, Any]]) -> None:
+        """这次会话的 beatrice_ssh 默认目标；项目机器里存了凭证的一并写进 ``hosts``，只在这个会话里能连
+        （不进员工自己的 ``~/.ssh``），运行结束 :meth:`drop_ssh_target` 删掉。"""
         from awb_common.ownership import chown_fd_to_operator, open_operator_dir, write_operator_file
 
         # state/ 归 operator：逐级不跟软链打开，target 目录 0700、文件 0600，MCP 以 operator 身份读
@@ -1791,9 +1807,28 @@ class TeamRunner:
         try:
             os.fchmod(dir_fd, 0o700)
             chown_fd_to_operator(dir_fd, uid=op.unix_uid, gid=op.unix_gid)
-            data = {"host": host, **({"cwd": cwd} if cwd.startswith("/") else {})}
+            hosts = [{"id": str(m["host_id"]), "host": str(m["host"]), "port": int(m.get("port") or 22),
+                      "user": str(m["user"]), "auth": str(m["auth"]), "secret": str(m["secret"])}
+                     for m in machines if m.get("secret")]
+            data = {"host": host, **({"cwd": cwd} if cwd.startswith("/") else {}), **({"hosts": hosts} if hosts else {})}
             write_operator_file(dir_fd, f"{session_id}.json", json.dumps(data).encode("utf-8"),
                                 uid=op.unix_uid, gid=op.unix_gid, mode=0o600)
+        finally:
+            os.close(dir_fd)
+
+    def drop_ssh_target(self, op: Any, session_id: str) -> None:
+        """运行结束：删掉这次会话的 SSH 目标（里面可能有项目机器的凭证）。下一次运行按那时的项目资源重写。"""
+        from awb_common.ownership import open_operator_dir
+
+        try:
+            dir_fd = open_operator_dir(Path(op.home_dir).parent, ("state", "ssh", "targets"),
+                                       uid=op.unix_uid, gid=op.unix_gid, mode=0o700, create=False)
+        except FileNotFoundError:
+            return
+        try:
+            os.unlink(f"{session_id}.json", dir_fd=dir_fd)
+        except FileNotFoundError:
+            pass
         finally:
             os.close(dir_fd)
 

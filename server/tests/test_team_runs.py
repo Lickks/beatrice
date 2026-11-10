@@ -826,3 +826,43 @@ def test_svn_project_runs_in_each_employees_own_copy_and_records_commits() -> No
     with h.ctx.session() as s:
         assert s.get(tm.TeamRun, second).context_json["svn"] == {"url": "svn://ic/usb/trunk",
                                                                  "error": "svn: E170013: Unable to connect"}
+
+
+def test_project_ssh_machines_go_with_every_run_and_are_no_working_directory() -> None:
+    """项目里的 SSH 机器（ADR-0045）：每次运行都带上，存了凭证的连同凭证；不当工作目录、不排队，
+    记忆照旧按第一台机器分区；SSH 开关关着的员工照样派，只是不给机器。"""
+    from awb_cp.team.projects import resource_workspace
+
+    h = TeamHarness()
+    x = setup(h)
+    with h.ctx.session() as s:
+        s.get(tm.TeamEmployee, x.emp).ssh_enabled = True
+        s.add(tm.TeamProject(id="tpj", space_id="tsp", title="Ops", description="", icon="", status="planned",
+                             priority="none", created_by=x.alice["id"], created_at=iso(), updated_at=iso()))
+        s.add(tm.TeamProjectResource(id="tpr_new", project_id="tpj", space_id="tsp", kind="ssh", label="测试机",
+                                     position=0, secret="pw", created_by=x.alice["id"], created_at=iso(),
+                                     ref_json={"host_id": "deploy@10.0.9.50", "host": "10.0.9.50", "port": 22,
+                                               "user": "deploy", "auth": "password", "dir": "/srv/app"}))
+        # 老资源：没存凭证，员工按自己登记的同 id 主机连
+        s.add(tm.TeamProjectResource(id="tpr_old", project_id="tpj", space_id="tsp", kind="ssh", label="",
+                                     position=1, created_by=x.alice["id"], created_at=iso(),
+                                     ref_json={"host_id": "lab-02", "host_label": "Lab", "dir": "/srv/board"}))
+        s.get(tm.TeamIssue, "tis").project_id = "tpj"
+        memory = resource_workspace(s.get(tm.TeamProjectResource, "tpr_new"))
+    enqueue(h, x)
+    cmd = poll(h)[0]["run"]
+    spec = cmd["workspace"]
+    assert (spec["type"], spec["lock"]) == ("scratch", None) and "ssh" not in spec
+    assert spec["memory_scope"] == f"ssh:awb:awb://{memory}"
+    assert cmd["ssh_machines"] == [
+        {"host_id": "deploy@10.0.9.50", "host": "10.0.9.50", "port": 22, "user": "deploy", "auth": "password",
+         "dir": "/srv/app", "secret": "pw", "label": "测试机"},
+        {"host_id": "lab-02", "dir": "/srv/board", "label": "Lab"},
+    ]
+    assert "**SSH machine** `deploy@10.0.9.50`, usual directory `/srv/app` — 测试机" in cmd["brief"]
+
+    node(h, f"runs/{cmd['run_id']}/complete", {"output": "ok"})
+    with h.ctx.session() as s:
+        s.get(tm.TeamEmployee, x.emp).ssh_enabled = False
+    assert enqueue(h, x, trigger_source="mention")["status"] != "blocked"
+    assert poll(h)[0]["run"]["ssh_machines"] == []

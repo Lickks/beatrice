@@ -47,6 +47,9 @@
 --     新表 team_project_files / team_project_file_versions  共享文件夹的文件目录与改动历史（内容在对象存储）；存量为空
 --     team_runs 新增 sync_json                    运行结束共享文件夹的同步结果；存量为空
 --     老的空目录 / 上传项目资源由 CP 后台转成共享文件夹（上传的用原压缩包填满；JSON 改写不放在本脚本里）
+--   团队协作 · 项目里的 SSH 机器（ADR-0045）：
+--     team_project_resources 新增 secret            SSH 机器的登录凭证（密码或私钥，不回给接口）；存量为空，
+--       老 SSH 资源照旧按员工各自登记的同名主机连，编辑时补上凭证
 --   账号 · LDAP / AD 登录：
 --     users 新增 ldap_username 和唯一键 uq_control_users_ldap_username  绑定的域账号；存量为空，照旧用本地密码登录
 --   团队协作 · 聊天工具渠道（ADR-0043）：数字员工接钉钉、泛微 E10 这类聊天工具；管理端「聊天工具渠道」按平台打开（开关存在 platform_settings）
@@ -74,6 +77,8 @@
 --   SELECT COUNT(*) FROM information_schema.COLUMNS
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_employees'
 --      AND COLUMN_NAME IN ('ssh_enabled', 'docs_enabled');                    -- 应为 2
+--   SELECT COUNT(*) FROM information_schema.COLUMNS
+--    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_project_resources' AND COLUMN_NAME = 'secret'; -- 应为 1
 --   SELECT COUNT(*) FROM team_employees WHERE number = 0;                    -- 应为 0
 --   SELECT COUNT(*) FROM information_schema.COLUMNS
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_issues' AND COLUMN_NAME = 'archived_at'; -- 应为 1
@@ -211,6 +216,14 @@ SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_employees' AND COLUMN_NAME = 'docs_enabled') = 0,
     'ALTER TABLE team_employees ADD COLUMN docs_enabled BOOL NOT NULL DEFAULT 1 AFTER ssh_enabled',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_project_resources' AND COLUMN_NAME = 'secret') = 0,
+    'ALTER TABLE team_project_resources ADD COLUMN secret TEXT NULL AFTER ref_json',
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;

@@ -5,7 +5,6 @@
 
 import { z } from 'zod';
 
-import { readHosts } from '../hoststore.js';
 import { resolveHostOrTarget } from './resolve.js';
 import { mapSshError, okPayload, type ToolContext } from './_shared.js';
 import type { ToolRegistry } from './registry.js';
@@ -26,7 +25,7 @@ export function registerHostStatusTool(registry: ToolRegistry, ctx: ToolContext)
         .describe('主机 id 或 hostname/IP（须已配置）。省略则用本会话绑定的 SSH 目标。'),
     },
     handler: async ({ host }) => {
-      const hosts = readHosts(home);
+      const hosts = ctx.hosts();
       const resolved = resolveHostOrTarget(hosts, host as string | undefined, ctx.target());
       if (!resolved.ok) return resolved.result;
       const entry = resolved.entry;

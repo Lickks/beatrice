@@ -107,7 +107,7 @@ def test_issue_brief_sections_in_multica_order_and_status_rules() -> None:
     assert "## Workspace Context\n\nWe ship RTL." in brief
     assert "The active project for this task is **Chip**." in brief and "Tapeout in Q4." in brief
     assert "**AWB project (Git)**: https://git.example/chip.git (checkout ref: `dev`)" in brief
-    assert "**SSH project**: host `eda01`, directory `/proj/chip` — EDA" in brief
+    assert "**SSH machine** `eda01`, usual directory `/proj/chip` — EDA" in brief
     assert "- **verilog-lint**" in brief
     # 状态规则逐条照抄
     assert "set `in_progress` FIRST" in brief

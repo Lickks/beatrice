@@ -73,7 +73,11 @@ export function ResourcesSection({
 
   const save = async (input: ResourceInput) => {
     if (editing && editing.kind === input.kind) {
-      await teamApi.patch(`/team/v1/project-resources/${editing.id}`, { ref: input.ref, label: input.label ?? '' });
+      await teamApi.patch(`/team/v1/project-resources/${editing.id}`, {
+        ref: input.ref,
+        label: input.label ?? '',
+        ...(input.secret ? { secret: input.secret } : {}),
+      });
     } else {
       // 服务端不让改 AWB / SSH：编辑时跨类就先加新的、再删旧的（加失败旧的还在）
       await teamApi.post(`/team/v1/projects/${projectId}/resources`, input);

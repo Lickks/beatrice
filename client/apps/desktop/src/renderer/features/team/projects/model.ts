@@ -50,20 +50,30 @@ export type ResourceRef =
   | { source: 'git'; git_url: string; ref?: string; default_branch_hint?: string }
   /** 只在添加时：让控制面在空间连的 GitLab 上新建仓库（可带上传的文件夹作第一次提交），存下来就是 git */
   | { source: 'new'; name?: string; blob_id?: string }
-  | { host_id: string; host_label?: string; dir: string }
+  /**
+   * SSH 机器（ADR-0045）：项目里的数字员工跑任务时都能连，凭证存在服务端、不回（has_secret 表示存了）。
+   * host_id 由服务端按 user@host[:port] 生成；老资源只有 host_id（+ dir），员工各自登记同 id 的主机去连
+   */
+  | { host_id?: string; host_label?: string; host?: string; port?: number; user?: string; auth?: SshAuth; dir?: string }
   /** SVN 仓库：每名员工用自己的 SSH 账号在这台主机上 checkout 一份（ADR-0039） */
   | { host_id: string; host_label?: string; url: string };
+
+export type SshAuth = 'password' | 'key';
 
 export interface ResourceInput {
   kind: 'awb' | 'svn' | 'ssh';
   ref: ResourceRef;
   label?: string;
+  /** 只在添加 / 修改 SSH 机器时：密码或私钥（改的时候不填 = 沿用已存的） */
+  secret?: string;
 }
 
 export interface TeamProjectResource extends ResourceInput {
   id: string;
   project_id: string;
   position: number;
+  /** SSH 机器存了登录凭证 */
+  has_secret?: boolean;
 }
 
 export function isShared(res: ResourceInput): boolean {
@@ -76,11 +86,11 @@ export function isGit(res: ResourceInput): boolean {
 
 /**
  * 执行模式，与服务端 resource_execution 一致：Git（含新建的仓库）= 并行（每个任务一个 worktree）；
- * 共享文件夹 = 共享（员工同时干活，结束时同步）；SVN = 每名员工一份（员工之间并行）；SSH = 原地（同一时间只跑一次）。
+ * 共享文件夹 = 共享（员工同时干活，结束时同步）；SVN = 每名员工一份（员工之间并行）；SSH = 一台机器（不当工作目录，员工都能连）。
  */
-export function resourceMode(res: ResourceInput): 'worktree' | 'shared' | 'per_employee' | 'in_place' {
+export function resourceMode(res: ResourceInput): 'worktree' | 'shared' | 'per_employee' | 'machine' {
   if (res.kind === 'svn') return 'per_employee';
-  if (res.kind !== 'awb' || !('source' in res.ref)) return 'in_place';
+  if (res.kind !== 'awb' || !('source' in res.ref)) return 'machine';
   return res.ref.source === 'shared' ? 'shared' : 'worktree';
 }
 
@@ -223,7 +233,7 @@ export function splitGitUrlRef(input: string): { url: string; ref?: string } {
   return m && ref ? { url: m[1].replace(/\.git$/i, ''), ref } : { url: input };
 }
 
-/** 没填名称时的卡片标题：Git 取仓库名，SVN 取地址最后一级（trunk 取它上一级），SSH 取最后一级目录，共享文件夹没有（用类型名）。 */
+/** 没填名称时的卡片标题：Git 取仓库名，SVN 取地址最后一级（trunk 取它上一级），SSH 取机器 id（user@host），共享文件夹没有（用类型名）。 */
 export function resourceTitle(res: ResourceInput): string {
   if (res.label) return res.label;
   const git = gitRef(res);
@@ -233,7 +243,10 @@ export function resourceTitle(res: ResourceInput): string {
     const parts = svn.url.replace(/\/+$/, '').split('/');
     return (parts[parts.length - 1] === 'trunk' && parts.length > 4 ? parts[parts.length - 2] : parts[parts.length - 1]) ?? '';
   }
-  if (res.kind === 'ssh' && 'dir' in res.ref) return res.ref.dir.replace(/\/+$/, '').split('/').pop() ?? '';
+  if (res.kind === 'ssh') {
+    const ref = res.ref as { host_id?: string; host_label?: string };
+    return ref.host_label || ref.host_id || '';
+  }
   if ('source' in res.ref && res.ref.source === 'new') return res.ref.name ?? '';
   return '';
 }
@@ -241,7 +254,7 @@ export function resourceTitle(res: ResourceInput): string {
 /**
  * 这个资源最近一次「准备工作环境」失败的运行（服务端不按资源记拉取结果，这里近似）：
  * 只看项目里各任务最近一次失败、原因是 environment_prepare_failed 的运行，报错原文里出现这个资源的
- * Git 地址（去掉结尾 .git）、或「Could not resolve host: <这个资源的主机>」、或 SVN 地址、或 SSH 目录，就算它。
+ * Git 地址（去掉结尾 .git）、或「Could not resolve host: <这个资源的主机>」、或 SVN 地址，就算它（SSH 机器不当工作目录，不算）。
  */
 export function resourceFailure(res: ResourceInput, runs: TeamRun[]): TeamRun | undefined {
   const git = gitRef(res);
@@ -252,8 +265,8 @@ export function resourceFailure(res: ResourceInput, runs: TeamRun[]): TeamRun | 
       return error.includes(git.git_url.replace(/\.git$/, '')) || (!!host && resolve === host);
     }
     const svn = svnRef(res);
-    if (svn) return !!svn.url && error.includes(svn.url);
-    return res.kind === 'ssh' && 'dir' in res.ref && !!res.ref.dir && error.includes(res.ref.dir);
+    // SSH 机器不当工作目录，准备工位时不碰它
+    return !!svn && !!svn.url && error.includes(svn.url);
   };
   return runs
     .filter((r) => r.failure_reason === 'environment_prepare_failed' && r.error && matches(r.error))

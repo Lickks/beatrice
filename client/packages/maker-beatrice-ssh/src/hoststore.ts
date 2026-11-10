@@ -37,6 +37,12 @@ export interface HostEntry {
    * falling back to a live probe. Re-running "test connection" refreshes it.
    */
   loginShell?: string;
+  /**
+   * Secret carried inline instead of in keys/: only on hosts handed to one
+   * session through its target file (a Team project's SSH machine), never
+   * written to hosts.json.
+   */
+  secret?: string;
 }
 
 export function sshBaseDir(home?: string): string {
@@ -64,8 +70,19 @@ function secretFilename(hostId: string): string {
   return `id-${createHash('sha1').update(hostId, 'utf8').digest('hex').slice(0, 16)}`;
 }
 
+/**
+ * The hosts a session can reach: the ones its target file hands it (a Team
+ * project's SSH machines, first on an id clash), then the operator's own.
+ */
+export function sessionHosts(own: HostEntry[], fromTarget: HostEntry[] | undefined): HostEntry[] {
+  const extra = fromTarget ?? [];
+  const taken = new Set(extra.map((h) => h.id));
+  return [...extra, ...own.filter((h) => !taken.has(h.id))];
+}
+
 /** Read the secret (private key or password) for a host entry. */
 export function readSecret(entry: HostEntry, home?: string): string | null {
+  if (entry.secret) return entry.secret;
   const base = sshBaseDir(home);
   const hashed = path.join(base, 'keys', secretFilename(entry.id));
   const legacy = path.join(base, 'keys', entry.id);

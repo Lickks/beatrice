@@ -5,6 +5,7 @@ import os from 'node:os';
 
 import { registerDownloadTool, registerUploadTool } from '../src/index.js';
 import { ToolRegistry } from '../src/tools/registry.js';
+import { readHosts } from '../src/hoststore.js';
 import { readSessionTarget } from '../src/target.js';
 import type { ToolContext } from '../src/tools/_shared.js';
 import { SshPool } from '../src/ssh2/pool.js';
@@ -71,7 +72,7 @@ function ctxWith(home: string, sftp?: import('ssh2').SFTPWrapper): ToolContext {
   const pool = sftp
     ? ({ withSftp: (_e: unknown, fn: (s: typeof sftp) => unknown) => fn(sftp) } as unknown as SshPool)
     : new SshPool({ home });
-  return { home, sessionId: null, target: () => readSessionTarget(home, null), pool };
+  return { home, sessionId: null, target: () => readSessionTarget(home, null), hosts: () => readHosts(home), pool };
 }
 
 const text = (res: { content: unknown[] }) => (res.content[0] as { text: string }).text;

@@ -974,6 +974,7 @@ CREATE TABLE IF NOT EXISTS team_project_resources (
 	space_id VARCHAR(64) NOT NULL, 
 	kind VARCHAR(16) NOT NULL, 
 	ref_json JSON NOT NULL, 
+	secret TEXT, 
 	label VARCHAR(256) NOT NULL, 
 	position INTEGER NOT NULL DEFAULT 0, 
 	created_by VARCHAR(64) NOT NULL, 

@@ -85,7 +85,7 @@
     "choice": {
       "git": "Git repository",
       "new": "New on GitLab",
-      "ssh": "SSH folder",
+      "ssh": "SSH machine",
       "svn": "SVN repository",
       "shared": "Shared folder"
     },
@@ -94,12 +94,21 @@
     "folder": "Initial content (optional)",
     "pickFolder": "Choose folder…",
     "host": "SSH host",
-    "dir": "Directory",
-    "dirHint": "Absolute path on the remote machine.",
+    "sshHost": "Address",
+    "port": "Port",
+    "sshUser": "User",
+    "auth": {
+      "label": "Sign-in method",
+      "password": "Password",
+      "key": "Private key"
+    },
+    "secretKeepHint": "Leave empty to keep the saved one; re-enter it if you change the address, port, user or sign-in method.",
+    "sshDir": "Usual directory (optional)",
+    "dirHint": "Where agents start when they connect. Absolute path on the remote machine.",
     "label": "Label (optional)",
     "kind": {
       "git": "Git repo",
-      "ssh": "SSH folder",
+      "ssh": "SSH machine",
       "svn": "SVN repository",
       "shared": "Shared folder"
     },
@@ -120,7 +129,9 @@
     "error": {
       "team_gitlab_repo_not_configured": "First connect GitLab under Code in the space settings and set the group for new repositories.",
       "team_gitlab_repo_exists": "A repository with this name already exists in the group. Choose another name.",
-      "team_resource_duplicate": "This project already has a shared folder; a project can have only one."
+      "team_resource_duplicate": "This project already has a shared folder; a project can have only one.",
+      "team_ssh_machine_forbidden": "Only team-space owners / admins and the project lead can add or change an SSH machine.",
+      "team_ssh_login_failed": "Couldn't sign in to this machine. Check the address, port, user and password: {{reason}}"
     },
     "svnUrl": "SVN URL",
     "svnUrlHint": "URL of the repository or branch, e.g. …/usb_phy/trunk. Sign-in uses the digital employee's own account on that host (cached credentials or an svn+ssh key); no password here.",
@@ -135,7 +146,7 @@
   },
   "mode": {
     "worktreeHint": "Each issue gets its own worktree on branch agent/<digital employee>/<issue>; runs can go in parallel.",
-    "in_placeHint": "Agents sign in to that machine and work directly in this folder; only one run at a time, later runs wait. Use it only when the work has to happen on that machine; to share files, use a shared folder.",
+    "machineHint": "Every agent working in this project can reach this machine with its SSH tools during a run, several at once, without queueing; it is not a working directory. Saving signs in once with these details; the password or key is never shown again.",
     "per_employeeHint": "Each digital employee has its own working copy under its own account, so several can work at once. A commit goes straight into SVN; the platform never commits for it.",
     "sharedHint": "All digital employees use this one set of files and can work at the same time; changes sync to everyone when a run ends, and a file changed by two runs at once is saved as a copy."
   },

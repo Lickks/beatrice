@@ -85,7 +85,7 @@
     "choice": {
       "git": "Git 仓库",
       "new": "在 GitLab 上新建",
-      "ssh": "SSH 目录",
+      "ssh": "SSH 机器",
       "svn": "SVN 仓库",
       "shared": "共享文件夹"
     },
@@ -94,12 +94,21 @@
     "folder": "初始内容（可选）",
     "pickFolder": "选择文件夹…",
     "host": "SSH 主机",
-    "dir": "目录",
-    "dirHint": "远程机器上的绝对路径。",
+    "sshHost": "地址",
+    "port": "端口",
+    "sshUser": "账号",
+    "auth": {
+      "label": "登录方式",
+      "password": "密码",
+      "key": "私钥"
+    },
+    "secretKeepHint": "不改就留空，沿用已存的那份；换了地址、端口、账号或登录方式要重填。",
+    "sshDir": "常用目录（可选）",
+    "dirHint": "员工连上去默认在这个目录，填远程机器上的绝对路径。",
     "label": "名称（可选）",
     "kind": {
       "git": "Git 仓库",
-      "ssh": "SSH 目录",
+      "ssh": "SSH 机器",
       "svn": "SVN 仓库",
       "shared": "共享文件夹"
     },
@@ -120,7 +129,9 @@
     "error": {
       "team_gitlab_repo_not_configured": "要先在空间设置的「代码」里连接 GitLab，并设好「新建仓库放在哪个组」。",
       "team_gitlab_repo_exists": "这个组里已经有同名仓库，换个仓库名。",
-      "team_resource_duplicate": "这个项目已经有共享文件夹了，一个项目只能有一个。"
+      "team_resource_duplicate": "这个项目已经有共享文件夹了，一个项目只能有一个。",
+      "team_ssh_machine_forbidden": "只有空间 owner / admin 和项目负责人能添加或修改 SSH 机器。",
+      "team_ssh_login_failed": "登录不上这台机器，检查地址、端口、账号和密码：{{reason}}"
     },
     "svnUrl": "SVN 地址",
     "svnUrlHint": "仓库或分支的地址，比如 …/usb_phy/trunk。登录用数字员工在那台主机上自己的账号（登录缓存或 svn+ssh 密钥），这里不填密码。",
@@ -135,7 +146,7 @@
   },
   "mode": {
     "worktreeHint": "每个任务一个 worktree，分支 agent/<数字员工>/<任务>，多个运行可以同时进行。",
-    "in_placeHint": "数字员工登到这台机器、直接在这个目录里干活，同一时间只跑一次，后到的排队。活必须在这台机器上干时才用；只是想共享文件，用共享文件夹。",
+    "machineHint": "项目里的数字员工跑任务时都能用 SSH 工具连这台机器，可以同时连、不排队；它不是工作目录。保存时会用你填的信息登录一次，密码和私钥存下后谁都看不到原文。",
     "per_employeeHint": "每名数字员工在自己的账号下一份工作副本，员工之间可以同时干活；提交就进 SVN，平台不替它提交。",
     "sharedHint": "所有数字员工共用这一份文件，可以同时干活；运行结束时改动自动同步给所有人，同一个文件被同时改了就另存副本。"
   },

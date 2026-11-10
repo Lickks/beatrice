@@ -8,7 +8,9 @@
  *   仓库名（空 = 用项目名）+ 可选一个本机文件夹作第一次提交（main 打 zip 传 blob）；
  *   空间设置里没连 GitLab 或没设「新建仓库的组」时写明去哪设。只在添加时有，编辑时没有
  * - SVN 仓库：主机 id + 仓库地址；每名员工用自己在这台主机上的账号 checkout 一份（ADR-0039）
- * - SSH 目录：主机 id + 绝对目录；主机是数字员工自己 ~/.ssh 里登记的，候选取自能看到的员工
+ * - SSH 机器（ADR-0045）：地址、端口、账号、登录方式 + 密码 / 私钥，可选常用目录；凭证存在项目上，项目里的数字员工
+ *   跑任务时都能连。服务端登录一次才存、凭证不回；编辑时密码留空 = 沿用（只在地址、端口、账号、登录方式都没改时）。
+ *   只有空间 owner / admin 和项目负责人能填，别人保存会被拒（错误码换成说人话的原因）
  *
  * 编辑能在 Git / SVN / SSH 之间换（服务端不让改 AWB / SSH，跨这两类时由调用方用新资源替换旧的）；
  * 资源最近一次拉取失败过（failure）时，把出问题的字段标红、下面写原因，改了这个字段就不再标。
@@ -21,7 +23,7 @@ import { useEffect, useMemo, useState, type ClipboardEvent, type KeyboardEvent }
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { Input, Textarea } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { notifySkippedDirs } from '@/lib/folderSkippedDirsNotice';
 
@@ -30,12 +32,12 @@ import { TeamApiError } from '../api';
 import { teamQueryClient } from '../query/client';
 import { sshHostCandidatesOptions, vcsConnectionsOptions, type HostCandidate } from '../query/pageQueries';
 import { Field, ProjectDialog } from './controls';
-import { type ResourceInput, type TeamProjectResource, gitUrlProblem, isShared, resourceMode, runErrorDetail, splitGitUrlRef } from './model';
+import { type ResourceInput, type SshAuth, type TeamProjectResource, gitUrlProblem, isShared, resourceMode, runErrorDetail, splitGitUrlRef } from './model';
 
 type Choice = 'shared' | 'git' | 'new' | 'svn' | 'ssh';
 
 /** 服务端这几种错误码换成说人话的原因；其余照原文 */
-const ERROR_CODES = ['team_gitlab_repo_not_configured', 'team_gitlab_repo_exists', 'team_resource_duplicate'] as const;
+const ERROR_CODES = ['team_gitlab_repo_not_configured', 'team_gitlab_repo_exists', 'team_resource_duplicate', 'team_ssh_machine_forbidden'] as const;
 
 const NO_HOSTS: HostCandidate[] = [];
 
@@ -111,6 +113,12 @@ export function ResourceForm({
   const [hostId, setHostId] = useState(str(ref, 'host_id'));
   const [dir, setDir] = useState(str(ref, 'dir'));
   const [svnUrl, setSvnUrl] = useState(str(ref, 'url'));
+  const [sshHost, setSshHost] = useState(str(ref, 'host'));
+  const initialPort = initial?.kind === 'ssh' && typeof (ref as { port?: number } | undefined)?.port === 'number' ? String((ref as { port: number }).port) : '22';
+  const [port, setPort] = useState(initialPort);
+  const [sshUser, setSshUser] = useState(str(ref, 'user'));
+  const [auth, setAuth] = useState<SshAuth>(str(ref, 'auth') === 'key' ? 'key' : 'password');
+  const [secret, setSecret] = useState('');
   const [label, setLabel] = useState(initial?.label ?? '');
   const hosts = useQuery(sshHostCandidatesOptions(spaceId, choice === 'ssh' || choice === 'svn'), teamQueryClient).data ?? NO_HOSTS;
   const connections = useQuery({ ...vcsConnectionsOptions(spaceId), enabled: !initial }, teamQueryClient).data;
@@ -152,26 +160,26 @@ export function ResourceForm({
     const host = hosts.find((h) => h.id === hostId.trim());
     const hostRef = { host_id: hostId.trim(), ...(host ? { host_label: host.label } : {}) };
     if (choice === 'svn') return hostId.trim() && svnUrl.trim() ? { ...base, kind: 'svn', ref: { ...hostRef, url: svnUrl.trim() } } : null;
-    return hostId.trim() && dir.trim()
-      ? { ...base, kind: 'ssh', ref: { host_id: hostId.trim(), dir: dir.trim(), ...(host ? { host_label: host.label } : {}) } }
-      : null;
-  }, [choice, gitUrl, gitRef, urlProblem, repoGroup, repoName, blob, hostId, dir, svnUrl, label, hosts, initial]);
+    const portNum = Number(port.trim() || '22');
+    if (!sshHost.trim() || !sshUser.trim() || !Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return null;
+    // 编辑时登录方式没变、已存过凭证，密码可以留空沿用
+    const keepSecret = initial?.kind === 'ssh' && !!initial.has_secret && sshHost.trim() === str(ref, 'host')
+      && sshUser.trim() === str(ref, 'user') && String(portNum) === initialPort && auth === str(ref, 'auth');
+    if (!secret.trim() && !keepSecret) return null;
+    return {
+      ...base,
+      kind: 'ssh',
+      ref: { host: sshHost.trim(), port: portNum, user: sshUser.trim(), auth, ...(dir.trim() ? { dir: dir.trim() } : {}) },
+      ...(secret.trim() ? { secret } : {}),
+    };
+  }, [choice, gitUrl, gitRef, urlProblem, repoGroup, repoName, blob, hostId, dir, svnUrl, label, hosts, initial, sshHost, port, sshUser, auth, secret, ref, initialPort]);
   useEffect(() => onDraft?.(input, !!urlProblem), [input, urlProblem]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 拉取失败过：Git 标地址；SVN 标地址；SSH 解析不了主机标主机，否则标目录。改了那个字段就不再标
-  const problemField = !failure
-    ? null
-    : initial?.kind === 'ssh'
-      ? /could not resolve host/i.test(failure.error ?? '')
-        ? 'host'
-        : 'dir'
-      : initial?.kind === 'svn'
-        ? 'svnUrl'
-        : 'gitUrl';
+  // 拉取失败过：Git 标地址；SVN 标地址。SSH 机器不当工作目录，不会拉取失败。改了那个字段就不再标
+  const problemField = !failure || initial?.kind === 'ssh' ? null : initial?.kind === 'svn' ? 'svnUrl' : 'gitUrl';
   const untouched = {
     gitUrl: gitUrl === str(ref, 'git_url'),
     host: hostId === str(ref, 'host_id'),
-    dir: dir === str(ref, 'dir'),
     svnUrl: svnUrl === str(ref, 'url'),
   };
   const problem = (field: keyof typeof untouched) =>
@@ -188,7 +196,14 @@ export function ResourceForm({
       onDone();
     } catch (e) {
       const code = e instanceof TeamApiError ? e.code : '';
-      setError((ERROR_CODES as readonly string[]).includes(code) ? t(`resource.error.${code}`) : e instanceof Error ? e.message : String(e));
+      const message = e instanceof Error ? e.message : String(e);
+      setError(
+        (ERROR_CODES as readonly string[]).includes(code)
+          ? t(`resource.error.${code}`)
+          : code === 'team_ssh_login_failed'
+            ? t('resource.error.team_ssh_login_failed', { reason: message })
+            : message,
+      );
     } finally {
       setBusy(false);
     }
@@ -298,9 +313,62 @@ export function ResourceForm({
         </>
       )}
 
-      {(choice === 'ssh' || choice === 'svn') && (
+      {choice === 'ssh' && (
         <>
-          <Field label={t('resource.host')} hint={choice === 'svn' ? t('resource.svnHostHint') : undefined} error={problem('host')}>
+          <div className="flex gap-2">
+            <div className="min-w-0 flex-1">
+              <Field label={t('resource.sshHost')}>
+                <Input value={sshHost} onChange={setSshHost} {...enterSubmits} size="md" mono placeholder="10.0.9.50" ariaLabel={t('resource.sshHost')} />
+              </Field>
+            </div>
+            <div className="w-24 shrink-0">
+              <Field label={t('resource.port')}>
+                <Input value={port} onChange={setPort} {...enterSubmits} size="md" mono placeholder="22" ariaLabel={t('resource.port')} />
+              </Field>
+            </div>
+          </div>
+          <Field label={t('resource.sshUser')}>
+            <Input value={sshUser} onChange={setSshUser} {...enterSubmits} size="md" mono placeholder="deploy" ariaLabel={t('resource.sshUser')} />
+          </Field>
+          <div className="mb-3">
+            <SegmentedControl<SshAuth>
+              value={auth}
+              onValueChange={setAuth}
+              options={[
+                { value: 'password', label: t('resource.auth.password') },
+                { value: 'key', label: t('resource.auth.key') },
+              ]}
+              fullWidth
+              aria-label={t('resource.auth.label')}
+            />
+          </div>
+          <Field
+            label={t(auth === 'key' ? 'resource.auth.key' : 'resource.auth.password')}
+            hint={initial?.kind === 'ssh' && initial.has_secret ? t('resource.secretKeepHint') : undefined}
+          >
+            {auth === 'key' ? (
+              <Textarea
+                value={secret}
+                onChange={setSecret}
+                rows={4}
+                spellCheck={false}
+                placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+                aria-label={t('resource.auth.key')}
+                className="font-mono text-xs"
+              />
+            ) : (
+              <Input value={secret} onChange={setSecret} {...enterSubmits} size="md" secret secretTipContentClassName="z-[10001]" ariaLabel={t('resource.auth.password')} />
+            )}
+          </Field>
+          <Field label={t('resource.sshDir')} hint={t('resource.dirHint')}>
+            <Input value={dir} onChange={setDir} {...enterSubmits} size="md" mono placeholder="/srv/app" ariaLabel={t('resource.sshDir')} />
+          </Field>
+        </>
+      )}
+
+      {choice === 'svn' && (
+        <>
+          <Field label={t('resource.host')} hint={t('resource.svnHostHint')} error={problem('host')}>
             <Input
               value={hostId}
               onChange={setHostId}
@@ -319,12 +387,7 @@ export function ResourceForm({
               ))}
             </datalist>
           </Field>
-          {choice === 'ssh' ? (
-            <Field label={t('resource.dir')} hint={t('resource.dirHint')} error={problem('dir')}>
-              <Input value={dir} onChange={setDir} {...enterSubmits} size="md" mono placeholder="/data/project" ariaLabel={t('resource.dir')} error={!!problem('dir')} />
-            </Field>
-          ) : (
-            <Field label={t('resource.svnUrl')} hint={t('resource.svnUrlHint')} error={problem('svnUrl')}>
+          <Field label={t('resource.svnUrl')} hint={t('resource.svnUrlHint')} error={problem('svnUrl')}>
               <Input
                 value={svnUrl}
                 onChange={setSvnUrl}
@@ -336,7 +399,6 @@ export function ResourceForm({
                 error={!!problem('svnUrl')}
               />
             </Field>
-          )}
         </>
       )}
 
@@ -344,7 +406,8 @@ export function ResourceForm({
         <Input value={label} onChange={setLabel} {...enterSubmits} size="md" ariaLabel={t('resource.label')} />
       </Field>
 
-      {input && <ModeHint input={input} />}
+      {/* SSH 机器没填完也先说清它怎么用、谁能填 */}
+      {(input || choice === 'ssh') && <ModeHint input={input ?? { kind: 'ssh', ref: {} }} />}
       {error && <p className="mt-2 text-sm text-[var(--error-fg)]">{error}</p>}
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="secondary" size="sm" onClick={onDone}>
@@ -358,7 +421,7 @@ export function ResourceForm({
   );
 }
 
-/** 这种资源数字员工怎么用（模式由类型决定：共享文件夹共用、Git 并行、SVN 每人一份、SSH 原地），对话框底部的一句说明。 */
+/** 这种资源数字员工怎么用（模式由类型决定：共享文件夹共用、Git 并行、SVN 每人一份、SSH 机器大家都能连），对话框底部的一句说明。 */
 function ModeHint({ input }: { input: ResourceInput }) {
   const { t } = useTranslation('teamProjects');
   return (
@@ -368,11 +431,14 @@ function ModeHint({ input }: { input: ResourceInput }) {
   );
 }
 
-/** 资源的类型名和完整地址：Git 地址+ref、SVN 主机 · 地址、SSH 主机:目录；共享文件夹、待新建的 GitLab 仓库没有地址。 */
+/** 资源的类型名和完整地址：Git 地址+ref、SVN 主机 · 地址、SSH 机器 id（user@host）:常用目录；共享文件夹、待新建的 GitLab 仓库没有地址。 */
 export function resourceSummary(res: ResourceInput, t: (key: string) => string): { kind: string; detail: string } {
   const ref = res.ref as Record<string, string>;
   if (res.kind === 'svn') return { kind: t('resource.kind.svn'), detail: `${ref.host_label || ref.host_id} · ${ref.url}` };
-  if (res.kind === 'ssh') return { kind: t('resource.kind.ssh'), detail: `${ref.host_label || ref.host_id}:${ref.dir}` };
+  if (res.kind === 'ssh') {
+    const id = ref.host_id || (ref.user && ref.host ? `${ref.user}@${ref.host}` : ref.host_label || '');
+    return { kind: t('resource.kind.ssh'), detail: ref.dir ? `${id}:${ref.dir}` : id };
+  }
   if (ref.source === 'git') return { kind: t('resource.kind.git'), detail: ref.ref ? `${ref.git_url} @ ${ref.ref}` : ref.git_url };
   if (ref.source === 'new') return { kind: t('resource.kind.git'), detail: '' };
   return { kind: t('resource.kind.shared'), detail: '' };

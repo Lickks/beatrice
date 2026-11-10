@@ -1,7 +1,7 @@
-"""Team · 数字员工在项目资源上真跑：W-82（Git 资源）、W-83（SSH 资源）、W-620/W-621（提交带不带触发人的 Co-authored-by）（[双]：Claude、Codex 各跑）。
+"""Team · 数字员工在项目资源上真跑：W-82（Git 资源）、W-83（项目里的 SSH 机器）、W-620/W-621（提交带不带触发人的 Co-authored-by）（[双]：Claude、Codex 各跑）。
 
 只经控制面 /team/v1 建项目、挂资源、派任务；Git 源是节点容器里临时起的 ``git daemon`` bare 仓库，
-SSH 资源指向 lab 靶机。要 docker exec 起 git daemon、核对靶机文件，只在测试机上跑。
+SSH 机器是 lab 靶机，凭证填在项目上、员工自己不登记。要 docker exec 起 git daemon、核对靶机文件，只在测试机上跑。
 """
 
 from __future__ import annotations
@@ -83,17 +83,15 @@ def test_employee_pushes_task_branch_on_git_resource(cp: Cp, me: Node, engine: s
 def test_employee_writes_file_on_ssh_resource(cp: Cp, me: Node, engine: str) -> None:
     need_docker()
     secret = acc_name("w83")
-    host_id = acc_name("sshhost")
+    host_id = f"{TARGET_USER}@{TARGET_HOST}"
     remote_dir = f"/home/{TARGET_USER}/{secret}"
     assert target_sh(f"mkdir -p {remote_dir}")[0] == 0
     try:
         with team_space(cp, me, engine) as (sid, emp):
-            must(team("POST", f"/employees/{emp['id']}/ssh-hosts", me,
-                      {"id": host_id, "host": TARGET_HOST, "port": 22, "user": TARGET_USER, "auth": "password",
-                       "secret": TARGET_PASSWORD}), "登记 SSH 主机")
             project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")["id"]
             must(team("POST", f"/projects/{project}/resources", me,
-                      {"kind": "ssh", "ref": {"host_id": host_id, "dir": remote_dir}}), "挂 SSH 资源")
+                      {"kind": "ssh", "ref": {"host": TARGET_HOST, "port": 22, "user": TARGET_USER, "auth": "password",
+                                              "dir": remote_dir}, "secret": TARGET_PASSWORD}), "挂 SSH 机器")
             issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
                               description=(f"Using your SSH tools, on host `{host_id}` write a file "
                                            f"`{remote_dir}/{secret}.txt` whose only content is `{secret}`. "
@@ -102,6 +100,8 @@ def test_employee_writes_file_on_ssh_resource(cp: Cp, me: Node, engine: str) -> 
             assert run["status"] == "completed", f"运行没成功: {run.get('failure_reason')} {run.get('error')!r:.600}"
             rc, out = target_sh(f"cat {remote_dir}/{secret}.txt")
             assert rc == 0 and out.strip() == secret, f"靶机上没有写着暗号的文件: {rc} {out!r:.200}"
+            hosts = must(team("GET", f"/employees/{emp['id']}/ssh-hosts", me), "读员工的 SSH 主机")["hosts"]
+            assert hosts == [], f"项目的机器不该进员工自己的主机清单: {hosts!r:.300}"
     finally:
         rc, out = target_sh(f"rm -rf {remote_dir}")
         assert rc == 0, f"清理靶机目录失败: {out}"

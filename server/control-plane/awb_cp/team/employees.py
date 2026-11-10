@@ -494,7 +494,7 @@ def workspace_entries(session: Session, row: tm.TeamEmployee, node_rows: list[di
     """员工手里的工作目录 → 人看得懂的清单。
 
     节点上还在的目录：挂项目的叫项目名，其余按最近一次在里面跑的任务 / 对话 / 目标起名；
-    SSH 项目只要员工登记了那台主机就列（远程目录本来就在），SVN 项目在员工跑过、知道它那份工作副本在哪之后列；
+    老的 SSH 资源只要员工登记了那台主机就列（远程目录本来就在），SVN 项目在员工跑过、知道它那份工作副本在哪之后列；
     Server 侧还没有临时目录的 ``scratch=False``。
     """
     from awb_cp.team.projects import resource_workspace
@@ -508,6 +508,8 @@ def workspace_entries(session: Session, row: tm.TeamEmployee, node_rows: list[di
         name = resource_workspace(resource)
         ref = dict(resource.ref_json or {})
         host = str(ref.get("host_id") or "")
+        if resource.kind == "ssh" and host not in ssh_host_ids:
+            continue  # 项目上存凭证的 SSH 机器只在运行里给（ADR-0045），工位里够不着
         remote_dir = str(ref.get("dir") or "") if resource.kind == "ssh" else _svn_copy(session, row, resource)
         entry = entries.get(name)
         if entry is None:

@@ -12,7 +12,6 @@
 import path from 'node:path';
 import { z } from 'zod';
 
-import { readHosts } from '../hoststore.js';
 import * as remotefs from '../ssh2/remotefs.js';
 import { resolveHostOrTarget } from './resolve.js';
 import { mapSshError, okPayload, errorPayload, type ToolContext } from './_shared.js';
@@ -87,7 +86,7 @@ interface Resolved {
  */
 function resolveCall(ctx: ToolContext, host: unknown): Resolved | ToolResult {
   const target = ctx.target();
-  const resolved = resolveHostOrTarget(readHosts(ctx.home), host as string | undefined, target);
+  const resolved = resolveHostOrTarget(ctx.hosts(), host as string | undefined, target);
   if (!resolved.ok) return resolved.result;
   const explicitHost = String(host ?? '').trim();
   // Another machine's directory is meaningless, so only inherit the session

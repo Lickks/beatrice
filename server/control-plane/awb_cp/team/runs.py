@@ -965,6 +965,8 @@ class RunService:
             "memory": {"enabled": bool(employee.memory_enabled), "scope_key": spec.get("memory_scope", "")},
             # 员工设置里的工具开关：节点只挂开着的 beatrice_ssh / beatrice_docs
             "builtin_tools": {"ssh": bool(employee.ssh_enabled), "docs": bool(employee.docs_enabled)},
+            # 项目里的 SSH 机器（带凭证，同上面的 env 一样只给这次运行）：节点写进这次会话的 SSH 目标，运行结束删
+            "ssh_machines": self._project_machines(session, run, employee),
             # 分配且启用的空间库条目 + 它自己的配置（同名以自己的为准）
             "mcp_servers": employee_mcp_servers(session, employee),
         }
@@ -1064,15 +1066,16 @@ class RunService:
         return None
 
     def _ssh_switch_blocks(self, session: Session, employee: tm.TeamEmployee, project_id: str | None) -> bool:
-        """SSH 开关关着的员工不接 SSH 项目的任务（派单和聊天都一样）：结果记成 blocked / ssh_disabled，不起运行，
-        也不让它在草稿目录里假装能连远程机。SVN 项目同样在远程机上干活。判定与 _workspace_spec 一致（primary_resource）。"""
+        """SSH 开关关着的员工不接 SVN 项目的任务（派单和聊天都一样）：结果记成 blocked / ssh_disabled，不起运行——
+        它的工作副本在远程机上，没有 SSH 准备不了工位。判定与 _workspace_spec 一致（primary_resource）。
+        项目里的 SSH 机器只是可以连的资源，开关关着照样派，只是这次运行不给它机器（_project_machines）。"""
         if project_id is None or employee.ssh_enabled:
             return False
         projects = self.ctx.services.get("projects")
         if projects is None:
             return False
         primary = projects.primary_resource(projects.project_resources(session, project_id))
-        return primary is not None and primary.kind in ("ssh", "svn")
+        return primary is not None and primary.kind == "svn"
 
     def _workspace_spec(self, session: Session, run: tm.TeamRun) -> dict[str, Any]:
         """决定工位：挂项目的走项目资源（第 3 项规则），否则一任务 / 一对话一个工作区。"""
@@ -1112,8 +1115,6 @@ class RunService:
                     if run.issue_id and (start := pushed_branches(session, run.issue_id, exclude=run.employee_id)):
                         # 接手别人做过的任务：新分支从前一个人最近推上去的分支开（自己已有分支时节点接着用自己的）
                         spec["start_from"] = start[0]["branch"]
-                if primary.kind == "ssh":
-                    spec["ssh"] = {"host_id": ref.get("host_id"), "dir": ref.get("dir")}
                 if primary.kind == "svn":
                     # 节点用员工自己的 SSH 账号在远程机上 checkout / update，收尾按任务编号挑出这次的提交
                     spec["svn"] = {"host_id": ref.get("host_id"), "url": ref.get("url"), "issue_key": identifier or ""}
@@ -1125,9 +1126,40 @@ class RunService:
             ws = f"team-chat-{run.chat_id[-12:]}"
         else:
             ws = f"team-run-{run.id[-12:]}"
-        # 不挂项目的进数字员工自己的一个记忆分区（ADR-0008）
+        # 不挂项目的进数字员工自己的一个记忆分区（ADR-0008）；项目只挂了 SSH 机器的，记忆照旧按第一台机器分区
+        # （SSH 资源以前当工作目录时就是这个分区，存量记忆接着用）
+        memory = "team-scratch"
+        if project_id and projects is not None:
+            machine = next((r for r in projects.project_resources(session, project_id) if r.kind == "ssh"), None)
+            if machine is not None:
+                memory = projects.resource_workspace(machine)
         return {"type": "scratch", "mode": "in_place", "lock": None, "workspace": ws,
-                "memory_scope": "ssh:awb:awb://team-scratch"}
+                "memory_scope": f"ssh:awb:awb://{memory}"}
+
+    def _project_machines(self, session: Session, run: tm.TeamRun, employee: tm.TeamEmployee) -> list[dict[str, Any]]:
+        """这次运行能连的项目机器（ADR-0045）：任务（没有任务就对话）所在项目的 SSH 资源。存了凭证的连同凭证下发，
+        节点只在这次运行的会话里给 beatrice_ssh 用；没存凭证的老资源不带凭证，员工按自己登记的同 id 主机连。
+        SSH 开关关着的员工不给。"""
+        if not employee.ssh_enabled:
+            return []
+        project_id = None
+        if run.issue_id and (issue := session.get(tm.TeamIssue, run.issue_id)) is not None:
+            project_id = issue.project_id
+        elif run.chat_id and (chat := session.get(tm.TeamChat, run.chat_id)) is not None:
+            project_id = chat.project_id
+        projects = self.ctx.services.get("projects")
+        if not project_id or projects is None:
+            return []
+        out = []
+        for r in projects.project_resources(session, project_id):
+            if r.kind != "ssh":
+                continue
+            ref = dict(r.ref_json or {})
+            item = {k: ref[k] for k in ("host_id", "host", "port", "user", "auth", "dir") if ref.get(k)}
+            if r.secret:
+                item["secret"] = r.secret
+            out.append({**item, "label": r.label or ref.get("host_label") or ""})
+        return out
 
     def _default_prompt(self, session: Session, run: tm.TeamRun) -> dict[str, str]:
         employee = session.get(tm.TeamEmployee, run.employee_id)

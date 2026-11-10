@@ -359,7 +359,7 @@ def _comment_formatting() -> str:
 def _format_resource(r: tm.TeamProjectResource) -> str:
     ref = dict(r.ref_json or {})
     if r.kind == "ssh":
-        out = f"**SSH project**: host `{ref.get('host_label') or ref.get('host_id') or ''}`, directory `{ref.get('dir') or ''}`"
+        out = f"**SSH machine** `{ref.get('host_id') or ''}`" + (f", usual directory `{ref['dir']}`" if ref.get("dir") else "")
     elif r.kind == "svn":
         out = f"**SVN repository**: {ref.get('url') or ''} on host `{ref.get('host_label') or ref.get('host_id') or ''}`"
     elif ref.get("source") == "git":
@@ -419,7 +419,7 @@ def _project_context(f: _Facts) -> str:
     out += "Project resources:\n\n" + "".join(f"- {_format_resource(r)}\n" for r in resources)
     out += (
         "\nResources are pointers — open them only when relevant to the task. "
-        "The first AWB project (or, without one, the first SVN repository, then the first SSH project) is prepared "
+        "The first AWB project (or, without one, the first SVN repository) is prepared "
         "as your working directory before the run starts — a Git project on a dedicated branch for this task — so do "
         "not clone it again. "
         "For a Git project, when the run ends the platform commits anything you left uncommitted and pushes this "
@@ -430,7 +430,8 @@ def _project_context(f: _Facts) -> str:
         "the same file meanwhile, text files are merged when the changes do not overlap; otherwise your version is "
         "saved next to theirs as a copy named after you. Shared folders of other projects (or this one, from a "
         "different working directory) are reachable with the `project_file_*` tools. "
-        "For SSH projects, work on the remote host with the `beatrice_ssh` MCP tools, in the listed directory.\n\n"
+        "SSH machines are not working directories: reach them with the `beatrice_ssh` MCP tools, passing the "
+        "machine's id as `host` (the first one is the default).\n\n"
     )
     from awb_cp.team.projects import primary_resource
 

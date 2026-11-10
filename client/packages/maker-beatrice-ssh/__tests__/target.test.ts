@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { readSessionTarget, targetFilePath, withWorkingDir } from '../src/target.js';
 import { resolveHostOrTarget } from '../src/tools/resolve.js';
-import type { HostEntry } from '../src/hoststore.js';
+import { readHosts, readSecret, sessionHosts, type HostEntry } from '../src/hoststore.js';
 
 const HOSTS: HostEntry[] = [
   { id: 'web-1', host: '10.0.0.1', port: 22, user: 'deploy', auth: 'key' },
@@ -128,6 +128,7 @@ describe('ssh_exec working directory', () => {
       home,
       sessionId: 's1',
       target: () => ({ host: 'web-1', cwd: '/srv/app' }),
+      hosts: () => readHosts(home),
       pool,
     });
 
@@ -137,5 +138,51 @@ describe('ssh_exec working directory', () => {
     // Explicitly targeting another host must not carry web-1's directory over.
     await registry.call('ssh_exec', { host: 'db-2', command: 'ls' });
     expect(calls[1]).toEqual({ host: 'db-2', command: 'ls', cwd: undefined });
+  });
+});
+
+describe('project machines handed over in the target file', () => {
+  const MACHINE = { id: 'deploy@10.0.9.50', host: '10.0.9.50', port: 22, user: 'deploy', auth: 'password', secret: 'pw' };
+
+  it('reads them with their inline secret and drops entries without one', () => {
+    const root = makeOperatorRoot();
+    const home = writeTarget(root, 's1', {
+      host: MACHINE.id,
+      cwd: '/srv/app',
+      hosts: [MACHINE, { id: 'no-secret', host: '10.0.9.51', port: 22, user: 'x', auth: 'key' }],
+    });
+    const target = readSessionTarget(home, 's1');
+    expect(target?.hosts).toEqual([MACHINE]);
+    expect(readSecret(target!.hosts![0], home)).toBe('pw');
+  });
+
+  it('puts them before the own inventory, which keeps every host whose id does not clash', () => {
+    const merged = sessionHosts(HOSTS, [{ ...MACHINE, id: 'web-1' } as HostEntry]);
+    expect(merged.map((h) => [h.id, h.host])).toEqual([['web-1', '10.0.9.50'], ['db-2', '10.0.0.2']]);
+    expect(sessionHosts(HOSTS, undefined)).toEqual(HOSTS);
+  });
+
+  it('lets ssh_exec reach a machine that is only in the target file', async () => {
+    const root = makeOperatorRoot();
+    const home = writeTarget(root, 's1', { host: MACHINE.id, cwd: '/srv/app', hosts: [MACHINE] });
+    const { ToolRegistry } = await import('../src/tools/registry.js');
+    const { registerExecTool } = await import('../src/tools/exec.js');
+    const { SshPool } = await import('../src/ssh2/pool.js');
+    const pool = new SshPool({ home });
+    const seen: HostEntry[] = [];
+    vi.spyOn(pool, 'run').mockImplementation(async (host: HostEntry) => {
+      seen.push(host);
+      return { stdout: '', stderr: '', exitCode: 0, truncated: false, shellReset: false };
+    });
+    const registry = new ToolRegistry();
+    registerExecTool(registry, {
+      home,
+      sessionId: 's1',
+      target: () => readSessionTarget(home, 's1'),
+      hosts: () => sessionHosts(readHosts(home), readSessionTarget(home, 's1')?.hosts),
+      pool,
+    });
+    await registry.call('ssh_exec', { command: 'ls' });
+    expect(seen.map((h) => [h.id, h.secret])).toEqual([[MACHINE.id, 'pw']]);
   });
 });

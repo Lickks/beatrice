@@ -5,7 +5,6 @@
 
 import { z } from 'zod';
 
-import { readHosts } from '../hoststore.js';
 import { resolveHostOrTarget } from './resolve.js';
 import { mapSshError, okPayload, truncateOutput, type ToolContext } from './_shared.js';
 import type { ToolRegistry } from './registry.js';
@@ -64,7 +63,7 @@ export function registerExecTool(registry: ToolRegistry, ctx: ToolContext): void
       input: z.string().optional().describe('写入远端命令 stdin 的内容（可选）'),
     },
     handler: async ({ host, command, cwd, timeoutMs, input }) => {
-      const hosts = readHosts(home);
+      const hosts = ctx.hosts();
       const target = ctx.target();
       const resolved = resolveHostOrTarget(hosts, host as string | undefined, target);
       if (!resolved.ok) return resolved.result;

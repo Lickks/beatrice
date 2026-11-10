@@ -57,7 +57,7 @@ const PROJECT = {
 };
 const RESOURCES = [
   { id: 'r1', project_id: 'p1', kind: 'awb', ref: { source: 'git', git_url: 'https://gitlab.x/chip.git', ref: 'main' }, label: '', position: 0 },
-  { id: 'r2', project_id: 'p1', kind: 'ssh', ref: { host_id: 'eda1', dir: '/data/chip' }, label: '', position: 1 },
+  { id: 'r2', project_id: 'p1', kind: 'ssh', ref: { host_id: 'deploy@10.0.0.5', host: '10.0.0.5', port: 22, user: 'deploy', auth: 'password', dir: '/data/chip' }, has_secret: true, label: '', position: 1 },
 ];
 
 function Where() {
@@ -395,11 +395,11 @@ describe('ProjectDetailPage', () => {
     expect(screen.queryByTestId('resource-mode')).toBeNull();
     const [git, ssh] = screen.getAllByTestId('project-resource');
     expect(within(git).getByTitle('resource.kind.git · https://gitlab.x/chip.git @ main').textContent).toBe('chip');
-    expect(within(ssh).getByTitle('resource.kind.ssh · eda1:/data/chip').textContent).toBe('chip');
-    // 第二行只写最要紧的一条：Git 写分支，SSH 写主机:目录
+    expect(within(ssh).getByTitle('resource.kind.ssh · deploy@10.0.0.5:/data/chip').textContent).toBe('deploy@10.0.0.5');
+    // 第二行只写最要紧的一条：Git 写分支，SSH 机器写 id:常用目录
     expect(within(git).getByText('main')).toBeTruthy();
     expect(within(git).queryByText('https://gitlab.x/chip.git @ main')).toBeNull();
-    expect(within(ssh).getByText('eda1:/data/chip')).toBeTruthy();
+    expect(within(ssh).getByText('deploy@10.0.0.5:/data/chip')).toBeTruthy();
     // 报错里是这个 Git 仓库的地址：只有它标红，写最近一次拉取失败
     expect(within(git).getByTestId('resource-failure').textContent).toContain('resource.lastFailure');
     expect(within(ssh).queryByTestId('resource-failure')).toBeNull();
@@ -512,7 +512,8 @@ describe('ProjectDetailPage', () => {
     // 没出问题的 SSH 资源：不标红；换成 Git 仓库保存 = 加新的、删旧的
     fireEvent.click(within(ssh).getByLabelText('resource.edit'));
     const d2 = await screen.findByRole('dialog');
-    expect(within(d2).getByLabelText('resource.dir').getAttribute('aria-invalid')).toBeNull();
+    expect((within(d2).getByLabelText('resource.sshDir') as HTMLInputElement).value).toBe('/data/chip');
+    expect(within(d2).getByText('resource.secretKeepHint')).toBeTruthy();
     fireEvent.click(within(d2).getByRole('radio', { name: 'resource.choice.git' }));
     fireEvent.change(within(d2).getByLabelText('resource.gitUrl'), { target: { value: 'https://gitlab.x/new.git' } });
     fireEvent.click(within(d2).getByText('action.save'));
@@ -882,20 +883,70 @@ describe('ResourceDialog', () => {
     expect((screen.getByRole('radio', { name: 'resource.choice.git' }) as HTMLInputElement).getAttribute('aria-checked')).toBe('true');
   });
 
-  it('builds an SSH resource with host candidates from digital employees', async () => {
+  it('builds an SSH machine from its address, login and password (the password goes beside ref, not in it)', async () => {
     const onSubmit = open();
     fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.ssh' }));
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/employees/e1/ssh-hosts'));
-    expect(await screen.findByText('Eve · eve@10.0.0.5')).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('resource.host'), { target: { value: 'eda1' } });
-    fireEvent.change(screen.getByLabelText('resource.dir'), { target: { value: '/data/chip' } });
-    fireEvent.click(screen.getByText('action.save'));
+    expect(screen.getByTestId('resource-mode-hint').textContent).toBe('mode.machineHint');
+    const save = () => screen.getByText('action.save').closest('button') as HTMLButtonElement;
+    fireEvent.change(screen.getByLabelText('resource.sshHost'), { target: { value: ' 10.0.9.50 ' } });
+    fireEvent.change(screen.getByLabelText('resource.sshUser'), { target: { value: 'deploy' } });
+    // 没填密码不能保存；常用目录可以不填
+    expect(save().disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('resource.auth.password'), { target: { value: 'pw' } });
+    expect(save().disabled).toBe(false);
+    fireEvent.change(screen.getByLabelText('resource.port'), { target: { value: '70000' } });
+    expect(save().disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('resource.port'), { target: { value: '2222' } });
+    fireEvent.change(screen.getByLabelText('resource.sshDir'), { target: { value: '/srv/app' } });
+    fireEvent.click(save());
     await waitFor(() =>
       expect(onSubmit).toHaveBeenCalledWith({
         kind: 'ssh',
-        ref: { host_id: 'eda1', dir: '/data/chip', host_label: 'Eve · eve@10.0.0.5' },
+        ref: { host: '10.0.9.50', port: 2222, user: 'deploy', auth: 'password', dir: '/srv/app' },
+        secret: 'pw',
       }),
     );
+  });
+
+  it('a private key is pasted into a multi-line box', async () => {
+    const onSubmit = open();
+    fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.ssh' }));
+    fireEvent.change(screen.getByLabelText('resource.sshHost'), { target: { value: 'h' } });
+    fireEvent.change(screen.getByLabelText('resource.sshUser'), { target: { value: 'u' } });
+    fireEvent.click(screen.getByRole('radio', { name: 'resource.auth.key' }));
+    const key = screen.getByLabelText('resource.auth.key');
+    expect(key.tagName).toBe('TEXTAREA');
+    fireEvent.change(key, { target: { value: '-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n' } });
+    fireEvent.click(screen.getByText('action.save'));
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith({
+        kind: 'ssh', ref: { host: 'h', port: 22, user: 'u', auth: 'key' }, secret: '-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n',
+      }),
+    );
+  });
+
+  it('editing an SSH machine keeps the saved password unless the login changes; an old one without it needs one', async () => {
+    respond();
+    const onSubmit = vi.fn(async () => {});
+    const machine = { id: 'r2', project_id: 'p1', position: 0, kind: 'ssh' as const, has_secret: true,
+      ref: { host_id: 'deploy@10.0.0.5', host: '10.0.0.5', port: 22, user: 'deploy', auth: 'password' as const } };
+    const { unmount } = render(<ResourceDialog open onOpenChange={() => {}} spaceId="s1" onSubmit={onSubmit} initial={machine} />);
+    const save = () => screen.getByText('action.save').closest('button') as HTMLButtonElement;
+    fireEvent.change(screen.getByLabelText('resource.sshDir'), { target: { value: '/srv/new' } });
+    fireEvent.click(save());
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({
+      kind: 'ssh', ref: { host: '10.0.0.5', port: 22, user: 'deploy', auth: 'password', dir: '/srv/new' } }));
+    fireEvent.change(screen.getByLabelText('resource.sshUser'), { target: { value: 'ops' } });
+    expect(save().disabled).toBe(true);
+    unmount();
+
+    // 老资源：只有 host_id（员工各自登记的主机），编辑时要补上登录信息
+    render(<ResourceDialog open onOpenChange={() => {}} spaceId="s1" onSubmit={vi.fn()}
+      initial={{ id: 'r3', project_id: 'p1', position: 0, kind: 'ssh', ref: { host_id: 'eda1', dir: '/data/chip' } }} />);
+    expect(screen.queryByText('resource.secretKeepHint')).toBeNull();
+    fireEvent.change(screen.getByLabelText('resource.sshHost'), { target: { value: '10.0.0.5' } });
+    fireEvent.change(screen.getByLabelText('resource.sshUser'), { target: { value: 'deploy' } });
+    expect(save().disabled).toBe(true);
   });
 
   it('builds an SVN resource from a host candidate and the repository URL, shown as one copy per employee', async () => {
@@ -903,7 +954,7 @@ describe('ResourceDialog', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.svn' }));
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/employees/e1/ssh-hosts'));
     expect(screen.getByText('resource.svnHostHint')).toBeTruthy();
-    expect(screen.queryByLabelText('resource.dir')).toBeNull();
+    expect(screen.queryByLabelText('resource.sshDir')).toBeNull();
     fireEvent.change(screen.getByLabelText('resource.host'), { target: { value: 'eda1' } });
     fireEvent.change(screen.getByLabelText('resource.svnUrl'), { target: { value: ' svn://ic/usb_phy/trunk ' } });
     expect((await screen.findByTestId('resource-mode-hint')).textContent).toBe('mode.per_employeeHint');
@@ -971,9 +1022,10 @@ describe('project resource helpers', () => {
     expect(resourceTitle(git('https://gitlab.x/acc/acc-ux-trial.git'))).toBe('acc-ux-trial');
     expect(resourceTitle(git('git@gitlab.x:acc/app.git'))).toBe('app');
     expect(resourceTitle(git('https://gitlab.x/acc/app.git', '主仓库'))).toBe('主仓库');
-    expect(resourceTitle({ kind: 'ssh', ref: { host_id: 'h', dir: '/srv/acc-demo/' } })).toBe('acc-demo');
+    expect(resourceTitle({ kind: 'ssh', ref: { host_id: 'deploy@h', host: 'h', user: 'deploy', dir: '/srv/acc-demo/' } })).toBe('deploy@h');
+    expect(resourceMode({ kind: 'ssh', ref: { host_id: 'deploy@h' } })).toBe('machine');
     expect(resourceTitle({ kind: 'awb', ref: { source: 'new', name: 'chip-proj' } })).toBe('chip-proj');
-    expect(resourceTitle({ kind: 'awb', ref: { source: 'empty' } })).toBe('');
+    expect(resourceTitle({ kind: 'awb', ref: { source: 'empty' } as never })).toBe('');
     expect(resourceTitle({ kind: 'svn', ref: { host_id: 'h', url: 'svn://ic/ip/usb_phy/trunk' } })).toBe('usb_phy');
     expect(resourceTitle({ kind: 'svn', ref: { host_id: 'h', url: 'svn://ic/ip/usb_phy/branches/b1' } })).toBe('b1');
     expect(resourceMode({ kind: 'svn', ref: { host_id: 'h', url: 'svn://ic/a' } })).toBe('per_employee');
@@ -999,7 +1051,8 @@ describe('project resource helpers', () => {
     expect(resourceFailure(ok, [notFound])).toBe(notFound);
     // 别的失败原因（数字员工自己出错）不算到资源头上
     expect(resourceFailure(broken, [run('Could not resolve host: a.invalid', { failure_reason: 'agent_error.unknown' })])).toBeUndefined();
-    expect(resourceFailure({ kind: 'ssh', ref: { host_id: 'h', dir: '/srv/x' } }, [run('cd: /srv/x: No such file or directory')])).toBeTruthy();
+    // SSH 机器不当工作目录，准备工位的失败算不到它头上
+    expect(resourceFailure({ kind: 'ssh', ref: { host_id: 'h', dir: '/srv/x' } }, [run('cd: /srv/x: No such file or directory')])).toBeUndefined();
     expect(resourceFailure({ kind: 'svn', ref: { host_id: 'h', url: 'svn://ic/x' } }, [run('svn: E170013: Unable to connect to svn://ic/x')])).toBeTruthy();
     expect(resourceFailure({ kind: 'svn', ref: { host_id: 'h', url: 'svn://ic/y' } }, [run('svn: E170013: Unable to connect to svn://ic/x')])).toBeUndefined();
   });

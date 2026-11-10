@@ -14,6 +14,7 @@ def setup() -> SimpleNamespace:
     h = TeamHarness()
     alice, bob, carol = h.add_user("alice"), h.add_user("bob"), h.add_user("carol")
     emp = h.store.create_user(username="emp-a", password="x", kind="ai")
+    h.store.assign_user(emp["id"], h.default_node["id"])
     with h.ctx.session() as s:
         for sid in ("tsp", "tsp2"):
             s.add(tm.TeamSpace(id=sid, name=sid, slug=sid, issue_prefix="S", settings_json={}, created_by=alice["id"],
@@ -112,6 +113,14 @@ def _blob(x, user, space: str, name: str) -> str:
     return r.json()["result"]["id"]
 
 
+#: 项目里的一台 SSH 机器（ADR-0045）：地址、账号、登录方式进 ref，密码单独传、不回
+MACHINE = {"host": "10.0.9.50", "user": "deploy", "auth": "password", "dir": "/data/proj/"}
+
+
+def probes(x) -> list[dict]:
+    return [params for _node, method, params in x.h.node_calls if method == "team_ssh_host_test"]
+
+
 def test_resource_validation() -> None:
     x = setup()
     p = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "P"})
@@ -127,8 +136,11 @@ def test_resource_validation() -> None:
         {"kind": "awb", "ref": {"source": "upload", "blob_id": zip_ok}},
         {"kind": "awb", "ref": {"source": "empty"}},
         {"kind": "awb", "ref": {"source": "local"}},
-        {"kind": "ssh", "ref": {"host_id": "h1", "dir": "relative/dir"}},
-        {"kind": "ssh", "ref": {"dir": "/abs"}},
+        {"kind": "ssh", "ref": {**MACHINE, "dir": "relative/dir"}, "secret": "pw"},
+        {"kind": "ssh", "ref": {"host": "10.0.9.50", "auth": "password"}, "secret": "pw"},
+        {"kind": "ssh", "ref": {**MACHINE, "auth": "token"}, "secret": "pw"},
+        {"kind": "ssh", "ref": {**MACHINE, "port": 0}, "secret": "pw"},
+        {"kind": "ssh", "ref": {**MACHINE, "host": "a b"}, "secret": "pw"},
         {"kind": "svn", "ref": {"url": "svn://ic-svn/usb/trunk"}},
         {"kind": "svn", "ref": {"host_id": "h1", "url": "ic-svn/usb/trunk"}},
         {"kind": "svn", "ref": {"host_id": "h1", "url": "git://ic-svn/usb"}},
@@ -143,9 +155,23 @@ def test_resource_validation() -> None:
         "extra": "dropped"}})
     assert git["ref"] == {"source": "git", "git_url": "git@gitlab.x:team/app.git", "ref": "release/1.0",
                           "default_branch_hint": "main"}
-    ssh = call(x, "POST", path, x.bob, {"kind": "ssh", "ref": {"host_id": "h1", "host_label": "eda", "dir": "/data/proj/"}})
-    assert ssh["ref"] == {"host_id": "h1", "host_label": "eda", "dir": "/data/proj"}
-    call(x, "POST", path, x.bob, {"kind": "ssh", "ref": {"host_id": "h1", "dir": "/data/proj"}}, status=409)
+    # SSH 机器的凭证给项目里所有员工用：普通成员填不了；owner 填要带密码，登录一次才存，凭证不回
+    machine = {"kind": "ssh", "label": "eda", "ref": MACHINE, "secret": "pw"}
+    assert call(x, "POST", path, x.bob, machine, status=403)["code"] == "team_ssh_machine_forbidden"
+    assert call(x, "POST", path, x.alice, {**machine, "secret": ""}, status=400)["code"] == "team_invalid"
+    x.h.node_handler = lambda node_id, method, params: (_ for _ in ()).throw(RuntimeError("Authentication failed"))
+    failed = call(x, "POST", path, x.alice, machine, status=400)
+    assert failed["code"] == "team_ssh_login_failed" and "Authentication failed" in failed["error"]
+    x.h.node_handler = lambda node_id, method, params: {"ok": True}
+    ssh = call(x, "POST", path, x.alice, machine)
+    assert ssh["ref"] == {"host_id": "deploy@10.0.9.50", "host": "10.0.9.50", "port": 22, "user": "deploy",
+                          "auth": "password", "dir": "/data/proj"}
+    assert ssh["has_secret"] is True and "pw" not in str(ssh)
+    assert probes(x)[-1] == {"host": "10.0.9.50", "port": 22, "user": "deploy", "auth": "password", "secret": "pw",
+                             "user_id": x.alice["id"]}
+    assert "pw" not in str(call(x, "GET", path, x.bob))
+    # 同一个账号连同一台机器算一个（beatrice_ssh 里按 id 区分），换个常用目录也不行
+    call(x, "POST", path, x.alice, {**machine, "ref": {**MACHINE, "dir": "/other"}}, status=409)
     svn = call(x, "POST", path, x.bob, {"kind": "svn", "ref": {"host_id": "h1", "host_label": "etx",
                                                                 "url": "svn+ssh://ic-svn/usb_phy/trunk/"}})
     assert svn["ref"] == {"host_id": "h1", "host_label": "etx", "url": "svn+ssh://ic-svn/usb_phy/trunk"}
@@ -168,9 +194,15 @@ def test_resource_validation() -> None:
          {"ref": {"source": "git", "git_url": "https://gitlab.x/a/c.git"}}, status=400)
     call(x, "DELETE", f"/project-resources/{shared['id']}", x.bob)
 
-    moved = call(x, "PUT", f"/project-resources/{ssh['id']}", x.bob, {"ref": {"host_id": "h1", "dir": "/data/other"}, "label": "B"})
-    assert moved["ref"]["dir"] == "/data/other" and moved["label"] == "B" and moved["kind"] == "ssh"
-    call(x, "PUT", f"/project-resources/{ssh['id']}", x.bob, {"ref": {"host_id": "h1", "dir": "rel"}}, status=400)
+    # 只改常用目录不用重填密码、也不再登录；换了机器或账号就得重填
+    tried = len(probes(x))
+    moved = call(x, "PUT", f"/project-resources/{ssh['id']}", x.alice, {"ref": {**MACHINE, "dir": "/data/other"}, "label": "B"})
+    assert moved["ref"]["dir"] == "/data/other" and moved["label"] == "B" and moved["has_secret"] and len(probes(x)) == tried
+    call(x, "PUT", f"/project-resources/{ssh['id']}", x.alice, {"ref": {**MACHINE, "user": "ops"}}, status=400)
+    call(x, "PUT", f"/project-resources/{ssh['id']}", x.bob, {"ref": {**MACHINE, "dir": "/x"}}, status=403)
+    call(x, "PUT", f"/project-resources/{ssh['id']}", x.alice, {"ref": {**MACHINE, "dir": "rel"}}, status=400)
+    with x.h.ctx.session() as s:
+        assert s.get(tm.TeamProjectResource, ssh["id"]).secret == "pw"
     call(x, "PUT", f"/project-resources/{ssh['id']}", x.carol, {"label": "x"}, status=404)
     call(x, "DELETE", f"/project-resources/{ssh['id']}", x.carol, status=404)
     call(x, "DELETE", f"/project-resources/{ssh['id']}", x.bob)
@@ -196,7 +228,7 @@ def test_resource_execution_rules_and_service() -> None:
     x = setup()
     p = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "P", "resources": [
         {"kind": "awb", "ref": {"source": "git", "git_url": "https://gitlab.x/a/b.git"}},
-        {"kind": "ssh", "ref": {"host_id": "h", "dir": "/d"}},
+        {"kind": "ssh", "ref": MACHINE, "secret": "pw"},
         {"kind": "svn", "ref": {"host_id": "h", "url": "svn://ic/usb/trunk"}},
     ]})
     svc = x.h.ctx.services["projects"]
@@ -210,18 +242,15 @@ def test_resource_execution_rules_and_service() -> None:
         # 一人一份工作副本：员工之间不互锁，同一员工在同一资源上串行
         v1, v2 = resource_execution(svn, employee_id="u_emp"), resource_execution(svn, employee_id="u_other")
         assert (v1["type"], v1["mode"]) == ("svn", "per_employee") and v1["lock"] == f"svn:u_emp:{svn.id}" != v2["lock"]
-        # 工作目录：先 AWB，再 SVN，再 SSH
+        # 工作目录：先 AWB，再 SVN；SSH 机器不当工作目录
         assert svc.primary_resource([ssh, svn, git]) is git and svc.primary_resource([ssh, svn]) is svn
-        assert svc.primary_resource([ssh]) is ssh and svc.primary_resource([]) is None
+        assert svc.primary_resource([ssh]) is None and svc.primary_resource([]) is None
         g = resource_execution(git, employee_id="u_emp")
         assert (g["type"], g["mode"], g["lock"]) == ("git", "worktree", None)
         # 共享文件夹：不同员工并行，同一员工串行（工位目录是同一个）
         e1, e2 = resource_execution(empty, employee_id="u_emp"), resource_execution(empty, employee_id="u_other")
         assert (e1["type"], e1["mode"]) == ("shared", "parallel") and e1["lock"] == f"shared:u_emp:{empty.id}" != e2["lock"]
-        sh = resource_execution(ssh, employee_id="u_emp")
-        assert (sh["type"], sh["mode"], sh["lock"]) == ("ssh", "in_place", f"ssh:{ssh.id}")
-        assert sh["lock"] == resource_execution(ssh, employee_id="u_other")["lock"]
-        names = {resource_execution(r, employee_id="u")["workspace"] for r in (git, empty, ssh)}
+        names = {resource_execution(r, employee_id="u")["workspace"] for r in (git, empty, svn)}
         assert len(names) == 3 and all(n.startswith("tp-") and n.replace("-", "").isalnum() for n in names)
         assert resource_execution(git, employee_id="u")["workspace"] == g["workspace"]
 
@@ -254,7 +283,7 @@ def test_service_functions_for_tools_use_employee_owner_role() -> None:
         row = svc.create_project(s, x.h.ctx, space_id="tsp", actor_type="employee", actor_id=x.emp,
                                  fields={"title": "By AI", "resources": [{"kind": "awb", "ref": {"source": "git", "git_url": "https://gitlab.x/a/b.git"}}]})
         res = svc.add_resource(s, x.h.ctx, row.id, actor_type="employee", actor_id=x.emp,
-                               fields={"kind": "ssh", "ref": {"host_id": "h", "dir": "/d"}})
+                               fields={"kind": "ssh", "ref": MACHINE, "secret": "pw"})
         svc.update_resource(s, x.h.ctx, res.id, actor_type="employee", actor_id=x.emp, fields={"label": "eda"})
         svc.update_project(s, x.h.ctx, row.id, actor_type="employee", actor_id=x.emp, fields={"status": "paused"})
         svc.remove_resource(s, x.h.ctx, res.id, actor_type="employee", actor_id=x.emp)

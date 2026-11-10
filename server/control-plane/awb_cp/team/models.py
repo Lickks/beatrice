@@ -182,7 +182,9 @@ class TeamProjectResource(ControlBase):
       老的 ``upload`` / ``empty`` 资源由后台转成它，``converted_from`` 记原来的来源
     - ``awb`` + ``{"source": "git", "git_url", "ref"?, "default_branch_hint"?}``：一个 Git 仓库，按任务开 worktree
       （可并发）。「在 GitLab 上新建」建好后也存成这样
-    - ``ssh``：``{"host_id", "host_label"?, "dir"}``，in_place
+    - ``ssh``：一台远程机器 ``{"host_id", "host", "port", "user", "auth", "dir"?}``，登录凭证在 ``secret``（不回给接口），
+      项目里的数字员工跑任务时都能用 beatrice_ssh 连，不当工作目录（ADR-0045）。``host_id`` 是 ``user@host[:port]``；
+      没有 ``secret`` 的老资源只有 ``{"host_id", "host_label"?, "dir"}``，员工各自登记同 id 的主机去连
     """
 
     __tablename__ = "team_project_resources"
@@ -193,6 +195,7 @@ class TeamProjectResource(ControlBase):
     space_id: Mapped[str] = _id()
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
     ref_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    secret: Mapped[str | None] = mapped_column(Text, nullable=True)
     label: Mapped[str] = mapped_column(String(256), nullable=False, default="")
     position: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     created_by: Mapped[str] = _id()

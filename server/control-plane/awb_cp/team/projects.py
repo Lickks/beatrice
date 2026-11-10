@@ -6,7 +6,8 @@
 - 资源替代 Multica 的 GitHub 仓库 / 本地目录，项目的共享状态（ADR-0038）：``awb`` + ``{"source": "shared"}``
   共享文件夹（Beatrice 自己存，见 project_files；一个项目最多一个）、``awb`` + Git 仓库（按任务开 worktree；可以填已有
   仓库地址，也可以 ``{"source": "new"}`` 让平台在空间连的 GitLab 上新建，见 gitlab_repos）、``svn``（SVN 仓库：每名员工用
-  自己的 SSH 账号在那台远程机器上 checkout 一份，见 ADR-0039）与 ``ssh``（远程机器上的目录）。一个项目可挂多个
+  自己的 SSH 账号在那台远程机器上 checkout 一份，见 ADR-0039）与 ``ssh``（一台远程机器：项目里存一份登录凭证，
+  项目里的数字员工跑任务时都能用 ``beatrice_ssh`` 连它，不当工作目录、不排队，见 ADR-0045）。一个项目可挂多个
 - ``ctx.services["projects"]`` 就是本模块：第 6 项调 :func:`resource_execution` / :func:`issue_branch`
   决定工位、分支和串行锁；第 7 项的 MCP 工具调 :func:`create_project` 等写入函数（与 HTTP 同一套校验、
   事件），调用方负责先校验团队空间成员资格
@@ -52,6 +53,9 @@ from awb_cp.team.statuses import PRIORITIES, is_terminal
 PROJECT_STATUSES = ("planned", "in_progress", "paused", "completed", "cancelled")
 AWB_SOURCES = ("shared", "git", "new")
 RESOURCE_KINDS = ("awb", "svn", "ssh")
+#: 能当工作目录的资源，按这个顺序取第一个；``ssh`` 只是一台机器，不在里面
+WORKDIR_KINDS = ("awb", "svn")
+SSH_AUTHS = ("password", "key")
 SVN_SCHEMES = ("svn", "svn+ssh", "http", "https", "file")
 GIT_REF_MAX = 255
 
@@ -126,6 +130,8 @@ def resource_view(row: tm.TeamProjectResource) -> dict[str, Any]:
         "space_id": row.space_id,
         "kind": row.kind,
         "ref": row.ref_json or {},
+        # SSH 机器的密码 / 私钥只存不回；老资源没存凭证，员工各自登记同 host_id 的主机去连
+        **({"has_secret": bool(row.secret)} if row.kind == "ssh" else {}),
         "label": row.label,
         "position": int(row.position),
         "created_by": row.created_by,
@@ -165,22 +171,19 @@ def resource_execution(resource: tm.TeamProjectResource, *, employee_id: str) ->
       同一员工在同一资源上同时只一次运行（工位目录是同一个），锁 key 带 employee
     - svn → ``per_employee``：每名员工在远程机器上自己的账号下一份工作副本，员工之间并发，
       同一员工在同一资源上同时只一次运行
-    - ssh → ``in_place``：同一 SSH 项目同时只一次运行，不分员工（远程目录是共享的）
     """
     workspace = resource_workspace(resource)
     if resource.kind == "svn":
         return {"type": "svn", "mode": "per_employee", "lock": f"svn:{employee_id}:{resource.id}",
                 "workspace": workspace}
-    if resource.kind == "ssh":
-        return {"type": "ssh", "mode": "in_place", "lock": f"ssh:{resource.id}", "workspace": workspace}
     if (resource.ref_json or {}).get("source") == "git":
         return {"type": "git", "mode": "worktree", "lock": None, "workspace": workspace}
     return {"type": "shared", "mode": "parallel", "lock": f"shared:{employee_id}:{resource.id}", "workspace": workspace}
 
 
 def primary_resource(resources: list[tm.TeamProjectResource]) -> tm.TeamProjectResource | None:
-    """准备成工作目录的那个资源：第一个 AWB，没有就第一个 SVN，再没有就第一个 SSH。"""
-    for kind in RESOURCE_KINDS:
+    """准备成工作目录的那个资源：第一个 AWB，没有就第一个 SVN；SSH 机器不当工作目录。"""
+    for kind in WORKDIR_KINDS:
         hit = next((r for r in resources if r.kind == kind), None)
         if hit is not None:
             return hit
@@ -294,16 +297,22 @@ def normalize_resource_ref(session: Session, space_id: str, kind: str, ref: Any)
     if not isinstance(ref, dict):
         raise TeamError("ref must be an object", "team_invalid")
     if kind == "ssh":
-        host_id = _str(ref, "host_id")
-        if not host_id:
-            raise TeamError("ssh: host_id is required", "team_invalid")
-        # 与节点 add_ssh_project 同口径：去尾部 /，必须是绝对路径
-        directory = _str(ref, "dir").rstrip("/") or "/"
-        if not directory.startswith("/"):
-            raise TeamError("ssh: dir must be an absolute path", "team_invalid")
-        out: dict[str, Any] = {"host_id": host_id, "dir": posixpath.normpath(directory)}
-        if _str(ref, "host_label"):
-            out["host_label"] = _str(ref, "host_label")
+        host, user = _str(ref, "host"), _str(ref, "user")
+        if not host or not user:
+            raise TeamError("ssh: host and user are required", "team_invalid")
+        if re.search(r"[\s/@]", host) or re.search(r"[\s@:]", user):
+            raise TeamError("ssh: host or user has invalid characters", "team_invalid")
+        port = parse_int(ref.get("port", 22), "ssh: port", lo=1, hi=65535)
+        auth = _enum(_str(ref, "auth"), "ssh: auth", SSH_AUTHS)
+        # beatrice_ssh 里这台机器的 id：一个账号一台机器一个，员工按它指定连哪台
+        out: dict[str, Any] = {"host_id": f"{user}@{host}" + (f":{port}" if port != 22 else ""),
+                               "host": host, "port": port, "user": user, "auth": auth}
+        directory = _str(ref, "dir").rstrip("/")
+        if directory:
+            # 常用目录：员工连上去默认在这里。与节点 add_ssh_project 同口径：去尾部 /，必须是绝对路径
+            if not directory.startswith("/"):
+                raise TeamError("ssh: dir must be an absolute path", "team_invalid")
+            out["dir"] = posixpath.normpath(directory)
         return out
     if kind == "svn":
         host_id = _str(ref, "host_id")
@@ -350,7 +359,10 @@ def normalize_resource_ref(session: Session, space_id: str, kind: str, ref: Any)
 
 
 def _identity(kind: str, ref: dict[str, Any]) -> tuple[Any, ...]:
-    """判重口径：SSH 看主机 + 目录，SVN 看主机 + 地址，AWB 看来源参数（显示用的 host_label / default_branch_hint 不算）。"""
+    """判重口径：SSH 看机器（同一个账号连同一台算一个，beatrice_ssh 里的 id 不能撞），SVN 看主机 + 地址，
+    AWB 看来源参数（显示用的 host_label / default_branch_hint 不算）。"""
+    if kind == "ssh":
+        return (kind, ref.get("host_id"))
     skip = ("host_label", "default_branch_hint", "converted_from")
     return (kind, tuple(sorted((k, v) for k, v in ref.items() if k not in skip)))
 
@@ -403,6 +415,56 @@ def _require_delete_role(session: Session, space_id: str, actor_type: str, actor
         user_id = emp.owner_id if emp else ""
     if member_role(session, space_id, user_id) not in (ROLE_OWNER, ROLE_ADMIN):
         raise TeamForbidden("owner or admin required", "team_admin_required")
+
+
+def _require_machine_role(session: Session, project: tm.TeamProject, actor_type: str, actor_id: str) -> None:
+    """SSH 机器的凭证给项目里所有数字员工用：只有 owner / admin 和项目负责人能填、能改。数字员工按它的所有者判，
+    它自己是项目负责人也算。"""
+    user_id = actor_id
+    if actor_type == ACTOR_EMPLOYEE:
+        if project.lead_type == "employee" and project.lead_id == actor_id:
+            return
+        emp = session.get(tm.TeamEmployee, actor_id)
+        user_id = emp.owner_id if emp else ""
+    if project.lead_type == "member" and project.lead_id == user_id:
+        return
+    if member_role(session, project.space_id, user_id) not in (ROLE_OWNER, ROLE_ADMIN):
+        raise TeamForbidden("only team-space owners or admins, or the project lead, can set up an SSH machine",
+                            "team_ssh_machine_forbidden")
+
+
+def _ssh_secret(fields: dict[str, Any]) -> str:
+    value = fields.get("secret")
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise TeamError("secret must be a string", "team_invalid")
+    return value if value.strip() else ""
+
+
+def _login_once(ctx: TeamContext, actor_id: str, ref: dict[str, Any], secret: str) -> None:
+    """以操作人自己的身份实际登录一次，登不上就不保存（同员工登记 SSH 主机）。最长几十秒，调用方先结束事务。"""
+    from awb_cp.team.employees import ssh_host_call
+
+    try:
+        ssh_host_call(ctx, actor_id, "team_ssh_host_test",
+                      {"host": ref["host"], "port": ref["port"], "user": ref["user"], "auth": ref["auth"],
+                       "secret": secret})
+    except TeamError as error:
+        raise TeamError(f"SSH login to {ref['host_id']} failed: {error}", "team_ssh_login_failed") from error
+
+
+def _prepare_machine(session: Session, ctx: TeamContext, project: tm.TeamProject, ref: dict[str, Any],
+                     secret: str, actor_type: str, actor_id: str, *, keep: str = "") -> str:
+    """SSH 机器落库前：判权限、补凭证（改的时候不填 = 沿用 ``keep``，只在登录方式没变时）、登录一次。回存的凭证。"""
+    _require_machine_role(session, project, actor_type, actor_id)
+    if not secret:
+        if not keep:
+            raise TeamError("ssh: secret (password or private key) is required", "team_invalid")
+        return keep
+    session.commit()  # 登录最长几十秒，不占着事务（同 employee_ssh_host_add）
+    _login_once(ctx, actor_id, ref, secret)
+    return secret
 
 
 # ---------------------------------------------------------------------------
@@ -543,12 +605,15 @@ def _insert_resource(
     _check_duplicate(session, project.id, kind, ref)
     if fields.get("position") is not None:
         position = parse_int(fields["position"], "position", lo=-INT32_MAX)
+    secret = (_prepare_machine(session, ctx, project, ref, _ssh_secret(fields), actor_type, actor_id)
+              if kind == "ssh" else None)
     row = tm.TeamProjectResource(
         id=new_id("tpr"),
         project_id=project.id,
         space_id=project.space_id,
         kind=kind,
         ref_json=ref,
+        secret=secret,
         label=_str(fields, "label")[:256],
         position=position,
         created_by=actor_id,
@@ -595,6 +660,12 @@ def update_resource(
             raise TeamError("a shared folder cannot be turned into another kind of resource or back; add a new "
                             "resource instead", "team_invalid")
         _check_duplicate(session, row.project_id, row.kind, ref, exclude_id=row.id)
+        if row.kind == "ssh":
+            old = dict(row.ref_json or {})
+            same_login = all(old.get(k) == ref[k] for k in ("host", "port", "user", "auth"))
+            secret = _prepare_machine(session, ctx, _get_project(session, row.project_id), ref, _ssh_secret(fields),
+                                      actor_type, actor_id, keep=(row.secret or "") if same_login else "")
+            row.secret = secret
         row.ref_json = ref
     if "label" in fields:
         row.label = _str(fields, "label")[:256]
