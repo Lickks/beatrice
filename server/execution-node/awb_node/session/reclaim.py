@@ -8,6 +8,10 @@ cc-mgr、Codex 在 codex app-server——只有节点能同时看到两边,也�
 ``sessions_idle_ms`` 的会话收掉;被收掉的会话下次发消息时靠 ``resume`` 接上。不设
 活跃条数上限:用户手头几条会话怎么切都不会互相挤掉。
 
+**内存紧时收得更早。** 可用内存低于总量的 :data:`PRESSURE_AVAILABLE_RATIO` 时，本轮的空闲
+时长临时压到 :data:`PRESSURE_IDLE_MS`（管理员设得更短就按设置）。闲着的会话占着引擎内存却
+没人在用，收掉只是下次发消息多一次 resume；采样来自内存守卫（``memory_guard.latest``）。
+
 活动时间只记在两个 daemon 里(Claude 的 ``lastActivityAtMs``、Codex thread 的
 ``updatedAt``),所以这里是定时去读,而不是在节点另记一份 TTL。
 
@@ -35,7 +39,7 @@ import logging
 import re
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
 from awb_common.admin import platform_settings as platset
 
@@ -49,6 +53,10 @@ log = logging.getLogger("awb.session_reclaim")
 #: 管理员改了阈值最多一分钟后生效。
 SCAN_INTERVAL_MAX_S = 60.0
 
+#: 可用内存低于总量这个比例时算「内存紧」，空闲会话提前回收。
+PRESSURE_AVAILABLE_RATIO = 0.25
+#: 内存紧时的空闲时长。不再往下压：刚 resume 回来的会话不能转眼又被收掉。
+PRESSURE_IDLE_MS = 5 * 60 * 1000
 #: 后台还有活的会话多久没动静才回收（与空闲时长设置的上限同值，24 小时）。
 BACKGROUND_IDLE_CAP_MS = platset.SESSIONS_IDLE_MS_MAX
 
@@ -96,6 +104,13 @@ def rollout_has_pending_yield(path: Path) -> bool:
     return pending
 
 
+def memory_tight(sample: dict[str, Any] | None) -> bool:
+    """守卫最近一次采样里可用内存低于总量的 :data:`PRESSURE_AVAILABLE_RATIO`；没有采样不算。"""
+    if not sample or not sample.get("mem_total"):
+        return False
+    return sample["mem_available"] < sample["mem_total"] * PRESSURE_AVAILABLE_RATIO
+
+
 def scan_interval_s(idle_ms: int) -> float:
     return min(SCAN_INTERVAL_MAX_S, idle_ms / 3000.0)
 
@@ -118,9 +133,16 @@ class SessionReclaimer:
     循环定时调 :meth:`scan_once`。阻塞(要走 socket/WS 往返),调用方必须放进线程。
     """
 
-    def __init__(self, ccmgr: "CcMgrHost", codex: "CodexHost") -> None:
+    def __init__(
+        self,
+        ccmgr: "CcMgrHost",
+        codex: "CodexHost",
+        *,
+        resources: Callable[[], dict[str, Any] | None] = lambda: None,
+    ) -> None:
         self._ccmgr = ccmgr
         self._codex = codex
+        self._resources = resources
 
     # ------------------------------------------------------------------ #
     # 候选收集
@@ -255,6 +277,8 @@ class SessionReclaimer:
             log.warning("session reclaim: policy read failed", exc_info=True)
             return {"evicted": 0}
 
+        if memory_tight(self._resources()):
+            idle_ms = min(idle_ms, PRESSURE_IDLE_MS)
         now = now_ms if now_ms is not None else int(time.time() * 1000)
         evicted = 0
         for operator_id in self._live_operator_ids():

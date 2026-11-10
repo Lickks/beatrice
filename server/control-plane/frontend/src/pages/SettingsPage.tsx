@@ -601,7 +601,7 @@ export default function SettingsPage() {
 
       {section === "session" && (
         <Section title="会话与工作区" flush>
-          <SettingsRow label="会话空闲回收" desc="闲置多久后回收（分钟）。Claude 与 Codex 会话共用；正在跑一轮的会话不会被回收，被回收的会话下次发消息时自动接上。">
+          <SettingsRow label="会话空闲回收" desc="闲置多久后回收（分钟）。Claude 与 Codex 会话共用；正在跑一轮的会话不会被回收，被回收的会话下次发消息时自动接上。节点可用内存低于 25% 时临时按 5 分钟回收。">
             <input type="number" min="1" max="1440" aria-label="会话闲置多久后回收（分钟）" value={form.sessionIdleMinutes} onChange={(event) => setField("sessionIdleMinutes", event.target.value)} />
           </SettingsRow>
           <SettingsRow label="上传上限" desc="单个文件，单位 MB。">

@@ -498,7 +498,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     codex_host = CodexHost(settings)
     ccmgr.update_gate = lambda: engine_updates.gate(ENGINE_CLAUDE) is not None
     codex_host.update_gate = lambda: engine_updates.gate(ENGINE_CODEX) is not None
-    reclaimer = SessionReclaimer(ccmgr, codex_host)
     memory_guard = MemoryGuard(
         Path(settings.data_dir),
         enabled=settings.node_memory_guard,
@@ -507,6 +506,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         cgroup_dir=cgroup_v2_dir(Path("/proc"), Path("/sys/fs/cgroup")),
         engine_paths=(*ENGINE_PATHS, *filter(None, (os.environ.get("AWB_CLAUDE_BIN"), os.environ.get("AWB_CODEX_BIN")))),
     )
+    reclaimer = SessionReclaimer(ccmgr, codex_host, resources=memory_guard.latest)
     term_host = TermHost(settings, store)
     platset.apply_live(settings=settings)
     watch_host = WorkspaceWatchHost()

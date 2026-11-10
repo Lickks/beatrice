@@ -294,3 +294,42 @@ def test_codex_thread_with_pending_yield_is_kept(monkeypatch, tmp_path) -> None:
     )
     assert _scan(FakeCcMgr({}), codex) == {"evicted": 1}
     assert codex.requests == [("alice", "thread/archive", {"threadId": "x-done"})]
+
+
+GIB = 1024**3
+
+
+def _sample(available_gib: float, total_gib: float = 16) -> dict:
+    return {"mem_total": int(total_gib * GIB), "mem_available": int(available_gib * GIB)}
+
+
+def _scan_with_memory(monkeypatch, sample, *, idle_ms: int, idle_for_ms: int) -> int:
+    monkeypatch.setattr(reclaim_mod.platset, "sessions_idle_ms", lambda: idle_ms)
+    ccmgr = FakeCcMgr({"alice": [_claude("c1", last_ms=NOW - idle_for_ms)]})
+    codex = FakeCodex({"alice": [_codex("x1", last_ms=NOW - idle_for_ms)]})
+    return SessionReclaimer(ccmgr, codex, resources=lambda: sample).scan_once(now_ms=NOW)["evicted"]
+
+
+def test_tight_memory_reclaims_idle_sessions_after_five_minutes(monkeypatch) -> None:
+    thirty_min, five_min = 30 * 60_000, reclaim_mod.PRESSURE_IDLE_MS
+    # 可用 3G / 16G（不到 25%）：闲了 5 分钟的两个引擎会话都收。
+    assert _scan_with_memory(monkeypatch, _sample(3), idle_ms=thirty_min, idle_for_ms=five_min) == 2
+    # 差一点不到 5 分钟：不收，免得刚 resume 回来又被收掉。
+    assert _scan_with_memory(monkeypatch, _sample(3), idle_ms=thirty_min, idle_for_ms=five_min - 1) == 0
+    # 内存够（5G / 16G）或没有采样：照管理端的 30 分钟。
+    assert _scan_with_memory(monkeypatch, _sample(5), idle_ms=thirty_min, idle_for_ms=five_min) == 0
+    assert _scan_with_memory(monkeypatch, None, idle_ms=thirty_min, idle_for_ms=five_min) == 0
+
+
+def test_tight_memory_never_lengthens_a_shorter_setting(monkeypatch) -> None:
+    assert _scan_with_memory(monkeypatch, _sample(1), idle_ms=60_000, idle_for_ms=60_000) == 2
+
+
+def test_tight_memory_still_spares_running_and_background_sessions(monkeypatch) -> None:
+    monkeypatch.setattr(reclaim_mod.platset, "sessions_idle_ms", lambda: 30 * 60_000)
+    old = NOW - reclaim_mod.PRESSURE_IDLE_MS
+    background = {**_claude("c-bg", last_ms=old), "backgroundTasks": 1}
+    ccmgr = FakeCcMgr({"alice": [_claude("c-busy", last_ms=old, turn_active=True), background]})
+    codex = FakeCodex({"alice": [_codex("x-busy", last_ms=old, turn_active=True)]})
+    out = SessionReclaimer(ccmgr, codex, resources=lambda: _sample(1)).scan_once(now_ms=NOW)
+    assert out == {"evicted": 0}
