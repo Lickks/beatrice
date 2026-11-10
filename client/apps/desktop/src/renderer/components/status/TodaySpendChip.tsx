@@ -233,10 +233,13 @@ function clampPercent(value: number): number {
   return Math.min(100, Math.max(0, value));
 }
 
+/** 额度条只显示整数;没满不进位成 100%,没空不舍成 0%,免得读成「满了 / 用光了」。 */
 function formatPercent(value: number): string {
   const clamped = clampPercent(value);
-  if (Math.abs(clamped - Math.round(clamped)) < 0.05) return `${Math.round(clamped)}%`;
-  return `${clamped.toFixed(1).replace(/\.0$/, '')}%`;
+  const rounded = Math.round(clamped);
+  if (rounded === 100 && clamped < 100) return '99%';
+  if (rounded === 0 && clamped > 0) return '1%';
+  return `${rounded}%`;
 }
 
 /**

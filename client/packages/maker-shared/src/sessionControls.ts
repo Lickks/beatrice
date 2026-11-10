@@ -295,7 +295,7 @@ function rateLimitWindowLabel(
   return `${Math.round(minutes)}m`;
 }
 
-/** 限额百分比:接近整数(±0.05)取整,否则保留 1 位小数 —— 与桌面 TodaySpendChip 同口径;99.5% 不得进位成 100%(会被误读为已打满)。 */
+/** 限额百分比:接近整数(±0.05)取整,否则保留 1 位小数 —— 99.5% 不得进位成 100%(会被误读为已打满)。 */
 function formatRateLimitPercent(value: number): string {
   if (Math.abs(value - Math.round(value)) < 0.05) return `${Math.round(value)}%`;
   return `${value.toFixed(1).replace(/\.0$/, '')}%`;

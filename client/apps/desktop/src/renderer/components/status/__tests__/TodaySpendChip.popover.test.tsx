@@ -411,6 +411,31 @@ describe('TodaySpendChip Claude subscription popover', () => {
     expect(trigger.textContent).toContain('Opus 周限 剩余 66%');
   });
 
+  it('额度条剩余百分比只显示整数，没满不显示 100%、没用光不显示 0%', () => {
+    mocks.claudeSnapshot = {
+      source: 'oauth-endpoint',
+      fiveHour: { utilization: 12.4 },
+      sevenDay: { utilization: 25 },
+      scoped: [{ modelDisplayName: 'Opus', utilization: 0.3 }],
+    };
+
+    const view = renderClaudeSubscriptionChip();
+    let trigger = screen.getByRole('button', { name: '打开 Claude 用量页面' });
+    expect(trigger.textContent).toContain('5h 剩余 88%');
+    expect(trigger.textContent).toContain('Opus 周限 剩余 99%');
+
+    mocks.claudeSnapshot = {
+      source: 'oauth-endpoint',
+      fiveHour: { utilization: 99.8 },
+      sevenDay: { utilization: 25 },
+      scoped: [{ modelDisplayName: 'Opus', utilization: 34 }],
+    };
+    view.rerender(<TodaySpendChip vendorKey="cc" providerId="anthropic" modelId="claude-opus-5[1m]" sessionId="session-1" />);
+    trigger = screen.getByRole('button', { name: '打开 Claude 用量页面' });
+    expect(trigger.textContent).toContain('5h 剩余 1%');
+    expect(trigger.textContent).not.toMatch(/\d\.\d%/);
+  });
+
   it('告警时只把达到条件的剩余百分比染红，其余段与任务价值保持常色', () => {
     const estimatedValueMoney = usdMoney(7.82, 'value-estimate');
     mocks.sessionUsage = {
