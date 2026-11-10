@@ -25,6 +25,12 @@ const HOOK_TIMEOUT = 120_000;
 const require = createRequire(path.join(APP_CHECKOUT, 'client', 'package.json'));
 const { chromium } = require('playwright-core');
 
+/**
+ * 放进发给 agent 的话（或团队任务描述）里，lab 的假模型就按这些步骤回话，不用真模型。
+ * 每步一次回话：{ bash } / { tool, input } / { text } / { error }，可带 sleep（秒）。详见 acceptance/fake_model/fake_model.py。
+ */
+export const fake = (...steps) => `ACC-FAKE ${JSON.stringify(steps)}`;
+
 /** 用例编号标注：test(acc.case('D-01', '标题'), fn)。 */
 export const acc = {
   case: (id, title) => `${id} ${title}`,

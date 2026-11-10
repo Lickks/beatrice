@@ -1,0 +1,121 @@
+"""假模型自检：python -m pytest -q acceptance/fake_model"""
+
+from __future__ import annotations
+
+import json
+import threading
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from fake_model import DONE_TEXT, USAGE_IN, USAGE_OUT, serve
+
+
+class Upstream(BaseHTTPRequestHandler):
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        body = json.dumps({"from": "upstream", "path": self.path}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_: object) -> None:
+        pass
+
+
+@pytest.fixture(scope="module")
+def url():
+    up = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+    fake = serve(0, f"http://127.0.0.1:{up.server_address[1]}")
+    for s in (up, fake):
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{fake.server_address[1]}"
+    fake.shutdown()
+    up.shutdown()
+
+
+def post(url: str, path: str, body: dict) -> tuple[int, str]:
+    req = urllib.request.Request(url + path, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, r.read().decode()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode()
+
+
+def sse(text: str) -> list[dict]:
+    return [json.loads(line[6:]) for line in text.splitlines() if line.startswith("data: ")]
+
+
+SCRIPT = 'ACC-FAKE [{"tool": "issue_get", "input": {"id": "S-1"}}, {"text": "all good"}]'
+CLAUDE_TOOLS = [{"name": "Bash"}, {"name": "mcp__beatrice_team__issue_get"}, {"name": "mcp__beatrice_team__issue_get_many"}]
+
+
+def test_claude_follows_script_step_by_step(url):
+    first = [{"role": "user", "content": [{"type": "text", "text": "do it " + SCRIPT}]}]
+    status, text = post(url, "/v1/messages?beta=true", {"model": "m", "stream": True, "tools": CLAUDE_TOOLS, "messages": first})
+    events = sse(text)
+    assert status == 200
+    assert events[1]["content_block"]["name"] == "mcp__beatrice_team__issue_get"
+    assert json.loads(events[2]["delta"]["partial_json"]) == {"id": "S-1"}
+    assert events[-2]["delta"]["stop_reason"] == "tool_use"
+    assert events[0]["message"]["usage"]["input_tokens"] == USAGE_IN and events[-2]["usage"]["output_tokens"] == USAGE_OUT
+
+    tool_id = events[1]["content_block"]["id"]
+    second = first + [
+        {"role": "assistant", "content": [{"type": "tool_use", "id": tool_id, "name": "x", "input": {}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tool_id, "content": "ok"}]},
+    ]
+    _, text = post(url, "/v1/messages", {"model": "m", "stream": True, "tools": CLAUDE_TOOLS, "messages": second})
+    assert sse(text)[2]["delta"]["text"] == "all good"
+
+    third = second + [{"role": "assistant", "content": [{"type": "text", "text": "all good"}]},
+                      {"role": "user", "content": [{"type": "text", "text": "again"}]}]
+    # 新的一次用户发言没带指令：还按上一条指令往后数，脚本已用完
+    _, text = post(url, "/v1/messages", {"model": "m", "stream": False, "tools": CLAUDE_TOOLS, "messages": third})
+    assert json.loads(text)["content"][0]["text"] == DONE_TEXT
+
+
+def test_codex_bash_and_function_call_progress(url):
+    script = 'ACC-FAKE [{"bash": "echo hi"}, {"text": "done here"}]'
+    tools = [{"type": "function", "name": "exec_command"}, {"type": "function", "name": "mcp__beatrice_team__issue_get"}]
+    first = [{"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "rules"}]},
+             {"type": "message", "role": "user", "content": [{"type": "input_text", "text": script}]}]
+    status, text = post(url, "/v1/responses", {"model": "m", "stream": True, "tools": tools, "input": first})
+    done = [e for e in sse(text) if e["type"] == "response.output_item.done"][0]["item"]
+    assert status == 200 and done["name"] == "exec_command" and json.loads(done["arguments"]) == {"cmd": "echo hi"}
+
+    second = first + [
+        {"type": "reasoning", "summary": []},
+        {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "running"}]},
+        done,
+        {"type": "function_call_output", "call_id": done["call_id"], "output": "hi"},
+    ]
+    _, text = post(url, "/v1/responses", {"model": "m", "stream": True, "tools": tools, "input": second})
+    completed = sse(text)[-1]
+    assert completed["type"] == "response.completed"
+    assert completed["response"]["output"][0]["content"][0]["text"] == "done here"
+    assert completed["response"]["usage"]["total_tokens"] == USAGE_IN + USAGE_OUT
+
+
+def test_without_directive_goes_to_upstream(url):
+    _, text = post(url, "/v1/messages", {"model": "m", "messages": [{"role": "user", "content": "hello"}]})
+    assert json.loads(text) == {"from": "upstream", "path": "/v1/messages"}
+
+
+def test_aux_request_without_tools_gets_plain_text(url):
+    _, text = post(url, "/v1/messages", {"model": "m", "messages": [{"role": "user", "content": "title for: " + SCRIPT}]})
+    assert json.loads(text)["content"][0]["text"] == "acc fake"
+
+
+def test_error_step_and_bad_tool_fail_the_turn(url):
+    msgs = [{"role": "user", "content": 'ACC-FAKE [{"error": "boom"}]'}]
+    status, text = post(url, "/v1/messages", {"model": "m", "tools": CLAUDE_TOOLS, "messages": msgs})
+    assert status == 400 and "boom" in text
+    msgs = [{"role": "user", "content": 'ACC-FAKE [{"tool": "nope"}]'}]
+    status, text = post(url, "/v1/messages", {"model": "m", "tools": CLAUDE_TOOLS, "messages": msgs})
+    assert status == 400 and "nope" in text

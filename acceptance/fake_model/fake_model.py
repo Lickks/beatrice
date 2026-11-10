@@ -1,0 +1,389 @@
+"""lab 的假模型：站在真网关前面，带 ACC-FAKE 指令的请求按脚本回话，其余原样转给真网关。
+
+引擎 CLI（Claude Code、Codex）、MCP、沙箱、计量都是真的，只有模型是假的，所以用例跑得快、结果固定。
+
+指令写在用户消息里（发给 agent 的话、团队任务描述、评论都行）：
+
+    ACC-FAKE [{"tool": "issue_get", "input": {"id": "S-1"}}, {"bash": "echo hi > a.txt"}, {"text": "done"}]
+
+列表里每一项是 agent 的一次回话，按顺序用掉：
+- ``{"text": "..."}``：回一段文字，这一轮结束
+- ``{"tool": "<工具名或后缀>", "input": {...}}``：调一个工具。工具名按后缀去请求里引擎给的工具列表里找，
+  所以写 ``issue_get`` 就能匹配 Claude 的 ``mcp__beatrice_team__issue_get`` 和 Codex 的同名工具
+- ``{"bash": "<命令>"}``：跑一条 shell 命令（Claude 的 Bash、Codex 的 shell / exec_command）
+- 任一项可带 ``"sleep": 秒数``：先等这么久再回（测打断、超时用）
+- ``{"error": "..."}``：返回 400，这一轮以失败结束（4xx 引擎不重试）
+脚本用完了还在调，就回 ``ACC-FAKE done`` 结束这一轮。每次回话的用量固定：输入 USAGE_IN、输出 USAGE_OUT。
+
+一条会话里每次用户发言各管各的：只看最后一条带指令的用户消息之后，agent 已经回过几次。
+请求里没有工具（起标题、摘要这类碎活）时只回一句文字，不按脚本走。
+
+    FAKE_MODEL_UPSTREAM=http://10.0.9.221:3000 python3 fake_model.py   # 默认听 0.0.0.0:3000
+"""
+
+from __future__ import annotations
+
+import gzip
+import http.client
+import json
+import os
+import re
+import secrets
+import sys
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+
+MARK = "ACC-FAKE"
+USAGE_IN = 100
+USAGE_OUT = 20
+DONE_TEXT = "ACC-FAKE done"
+AUX_TEXT = "acc fake"
+
+
+# ---------- 脚本 ----------
+
+
+def _texts(content: Any) -> list[str]:
+    """消息内容里的纯文本（两种 API 的 text / input_text 块都算）；工具结果不算。"""
+    if isinstance(content, str):
+        return [content]
+    out = []
+    for block in content or []:
+        if isinstance(block, dict) and block.get("type") in {"text", "input_text"}:
+            out.append(str(block.get("text", "")))
+    return out
+
+
+def parse_script(text: str) -> list[dict] | None:
+    """一段文字里最后一条 ACC-FAKE 指令；没有返回 None。"""
+    at = text.rfind(MARK)
+    if at < 0:
+        return None
+    rest = text[at + len(MARK):].lstrip()
+    try:
+        steps, _ = json.JSONDecoder().raw_decode(rest)
+    except ValueError as e:
+        raise ValueError(f"ACC-FAKE 指令不是合法 JSON：{rest[:200]!r}") from e
+    if not isinstance(steps, list) or not all(isinstance(s, dict) for s in steps):
+        raise ValueError("ACC-FAKE 后面要跟一个对象列表")
+    return steps
+
+
+def find_script(turns: list[tuple[str, list[str], bool]]) -> tuple[list[dict], int] | None:
+    """turns 是按顺序的 (角色, 文本, 这条是不是 agent 的一次回话)。
+
+    返回 (脚本, 这条指令之后 agent 已经回了几次)；整段对话里没有指令返回 None。
+    """
+    for i in range(len(turns) - 1, -1, -1):
+        role, texts, _ = turns[i]
+        if role != "user":
+            continue
+        script = None
+        for t in texts:
+            script = parse_script(t) or script
+        if script is not None:
+            done = sum(1 for _, _, is_reply in turns[i + 1:] if is_reply)
+            return script, done
+    return None
+
+
+def pick_tool(name: str, tools: list[str]) -> str:
+    if name in tools:
+        return name
+    hits = [t for t in tools if t.endswith(name) and re.match(r"[^A-Za-z0-9]", t[-len(name) - 1:] or "_")]
+    if len(hits) == 1:
+        return hits[0]
+    raise ValueError(f"工具 {name!r} 在引擎给的工具列表里{'有多个匹配 ' + str(hits) if hits else '找不到'}；可用：{tools}")
+
+
+# ---------- Anthropic Messages（Claude Code） ----------
+
+
+def anthropic_turns(body: dict) -> list[tuple[str, list[str], bool]]:
+    return [(m.get("role", ""), _texts(m.get("content")), m.get("role") == "assistant") for m in body.get("messages", [])]
+
+
+def anthropic_tool_names(body: dict) -> list[str]:
+    return [t.get("name", "") for t in body.get("tools") or [] if isinstance(t, dict)]
+
+
+def anthropic_reply(step: dict | None, body: dict) -> tuple[list[dict], str]:
+    """(content 块, stop_reason)"""
+    if step is None:
+        return [{"type": "text", "text": DONE_TEXT}], "end_turn"
+    tools = anthropic_tool_names(body)
+    if "bash" in step:
+        return [_tool_use(pick_tool("Bash", tools), {"command": step["bash"]})], "tool_use"
+    if "tool" in step:
+        return [_tool_use(pick_tool(step["tool"], tools), step.get("input") or {})], "tool_use"
+    return [{"type": "text", "text": str(step.get("text", DONE_TEXT))}], "end_turn"
+
+
+def _tool_use(name: str, args: dict) -> dict:
+    return {"type": "tool_use", "id": f"toolu_acc{secrets.token_hex(8)}", "name": name, "input": args}
+
+
+def anthropic_sse(model: str, content: list[dict], stop: str) -> bytes:
+    def ev(kind: str, data: dict) -> str:
+        return f"event: {kind}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+    msg = {
+        "id": f"msg_acc{secrets.token_hex(8)}", "type": "message", "role": "assistant", "model": model,
+        "content": [], "stop_reason": None, "stop_sequence": None,
+        "usage": {"input_tokens": USAGE_IN, "output_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0},
+    }
+    out = [ev("message_start", {"type": "message_start", "message": msg})]
+    for i, block in enumerate(content):
+        if block["type"] == "text":
+            out.append(ev("content_block_start", {"type": "content_block_start", "index": i, "content_block": {"type": "text", "text": ""}}))
+            out.append(ev("content_block_delta", {"type": "content_block_delta", "index": i, "delta": {"type": "text_delta", "text": block["text"]}}))
+        else:
+            start = dict(block, input={})
+            out.append(ev("content_block_start", {"type": "content_block_start", "index": i, "content_block": start}))
+            out.append(ev("content_block_delta", {"type": "content_block_delta", "index": i,
+                                                  "delta": {"type": "input_json_delta", "partial_json": json.dumps(block["input"], ensure_ascii=False)}}))
+        out.append(ev("content_block_stop", {"type": "content_block_stop", "index": i}))
+    out.append(ev("message_delta", {"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None},
+                                    "usage": {"output_tokens": USAGE_OUT}}))
+    out.append(ev("message_stop", {"type": "message_stop"}))
+    return "".join(out).encode()
+
+
+def anthropic_json(model: str, content: list[dict], stop: str) -> bytes:
+    return json.dumps({
+        "id": f"msg_acc{secrets.token_hex(8)}", "type": "message", "role": "assistant", "model": model,
+        "content": content, "stop_reason": stop, "stop_sequence": None,
+        "usage": {"input_tokens": USAGE_IN, "output_tokens": USAGE_OUT, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0},
+    }, ensure_ascii=False).encode()
+
+
+# ---------- OpenAI Responses（Codex） ----------
+
+_CALL_TYPES = {"function_call", "local_shell_call", "custom_tool_call"}
+
+
+def responses_turns(body: dict) -> list[tuple[str, list[str], bool]]:
+    items = body.get("input")
+    if isinstance(items, str):
+        items = [{"type": "message", "role": "user", "content": items}]
+    turns = []
+    for it in items or []:
+        kind = it.get("type", "message")
+        if kind == "message":
+            role = it.get("role", "")
+            turns.append((role, _texts(it.get("content")), role == "assistant"))
+        else:
+            turns.append(("", [], kind in _CALL_TYPES))
+    return _merge_replies(turns)
+
+
+def _merge_replies(turns: list[tuple[str, list[str], bool]]) -> list[tuple[str, list[str], bool]]:
+    """Responses 一次回话可能产出好几个 item（说明文字 + 工具调用），连着的 agent item 只算一次回话。"""
+    out: list[tuple[str, list[str], bool]] = []
+    for t in turns:
+        if t[2] and out and out[-1][2]:
+            continue
+        out.append(t)
+    return out
+
+
+def responses_tools(body: dict) -> list[dict]:
+    return [t for t in body.get("tools") or [] if isinstance(t, dict)]
+
+
+def _tool_name(t: dict) -> str:
+    return t.get("name") or (t.get("function") or {}).get("name") or t.get("type", "")
+
+
+def responses_reply(step: dict | None, body: dict) -> dict:
+    """一个 output item。"""
+    if step is None:
+        return _message_item(DONE_TEXT)
+    tools = responses_tools(body)
+    names = [_tool_name(t) for t in tools]
+    call_id = f"call_acc{secrets.token_hex(8)}"
+    if "bash" in step:
+        cmd = step["bash"]
+        if "exec_command" in names:
+            return _function_call("exec_command", {"cmd": cmd}, call_id)
+        if "shell" in names:
+            return _function_call("shell", {"command": ["bash", "-lc", cmd]}, call_id)
+        if "local_shell" in names:
+            return {"type": "local_shell_call", "id": f"lsc_acc{secrets.token_hex(8)}", "call_id": call_id, "status": "completed",
+                    "action": {"type": "exec", "command": ["bash", "-lc", cmd]}}
+        raise ValueError(f"Codex 的工具列表里没有 shell 类工具：{names}")
+    if "tool" in step:
+        return _function_call(pick_tool(step["tool"], names), step.get("input") or {}, call_id)
+    return _message_item(str(step.get("text", DONE_TEXT)))
+
+
+def _function_call(name: str, args: dict, call_id: str) -> dict:
+    return {"type": "function_call", "id": f"fc_acc{secrets.token_hex(8)}", "call_id": call_id, "name": name,
+            "arguments": json.dumps(args, ensure_ascii=False), "status": "completed"}
+
+
+def _message_item(text: str) -> dict:
+    return {"type": "message", "id": f"msg_acc{secrets.token_hex(8)}", "role": "assistant", "status": "completed",
+            "content": [{"type": "output_text", "text": text, "annotations": []}]}
+
+
+def _response(model: str, output: list[dict], status: str) -> dict:
+    return {
+        "id": f"resp_acc{secrets.token_hex(8)}", "object": "response", "created_at": int(time.time()), "model": model,
+        "status": status, "output": output,
+        "usage": {"input_tokens": USAGE_IN, "input_tokens_details": {"cached_tokens": 0},
+                  "output_tokens": USAGE_OUT, "output_tokens_details": {"reasoning_tokens": 0},
+                  "total_tokens": USAGE_IN + USAGE_OUT},
+    }
+
+
+def responses_sse(model: str, item: dict) -> bytes:
+    def ev(data: dict) -> str:
+        return f"event: {data['type']}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+    resp = _response(model, [], "in_progress")
+    out = [ev({"type": "response.created", "response": resp})]
+    added = dict(item, status="in_progress")
+    if item["type"] == "message":
+        added["content"] = []
+    out.append(ev({"type": "response.output_item.added", "output_index": 0, "item": added}))
+    if item["type"] == "message":
+        text = item["content"][0]["text"]
+        out.append(ev({"type": "response.output_text.delta", "item_id": item["id"], "output_index": 0, "content_index": 0, "delta": text}))
+        out.append(ev({"type": "response.output_text.done", "item_id": item["id"], "output_index": 0, "content_index": 0, "text": text}))
+    out.append(ev({"type": "response.output_item.done", "output_index": 0, "item": item}))
+    done = _response(model, [item], "completed")
+    done["id"] = resp["id"]
+    out.append(ev({"type": "response.completed", "response": done}))
+    return "".join(out).encode()
+
+
+# ---------- HTTP ----------
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    upstream: urllib.parse.SplitResult
+
+    def log_message(self, fmt: str, *args: Any) -> None:  # 一行一请求，看 docker logs 排查
+        sys.stderr.write(f"{time.strftime('%H:%M:%S')} {fmt % args}\n")
+
+    def do_GET(self) -> None:
+        self._forward(b"")
+
+    def do_POST(self) -> None:
+        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        path = urllib.parse.urlsplit(self.path).path
+        try:
+            body = json.loads(gzip.decompress(raw) if self.headers.get("Content-Encoding") == "gzip" else raw or b"{}")
+        except ValueError:
+            body = None
+        try:
+            if isinstance(body, dict) and path.startswith("/v1/messages"):
+                if self._fake_anthropic(path, body):
+                    return
+            elif isinstance(body, dict) and path.endswith("/responses"):
+                if self._fake_responses(body):
+                    return
+        except ValueError as e:  # 指令写错：让这一轮失败并带上原因，用例日志里看得到
+            self._send(400, "application/json", json.dumps(
+                {"type": "error", "error": {"type": "invalid_request_error", "message": str(e)}}, ensure_ascii=False).encode())
+            return
+        self._forward(raw)
+
+    def _scripted(self, found: tuple[list[dict], int], has_tools: bool) -> dict | None | bool:
+        """返回这一次要回的步骤（None = 脚本用完）；返回 False 表示已经回了错误。"""
+        if not has_tools:
+            return {"text": AUX_TEXT}
+        script, done = found
+        step = script[done] if done < len(script) else None
+        if step and step.get("sleep"):
+            time.sleep(float(step["sleep"]))
+        if step and "error" in step:
+            self._send(400, "application/json", json.dumps(
+                {"type": "error", "error": {"type": "invalid_request_error", "message": str(step["error"])}}, ensure_ascii=False).encode())
+            return False
+        self.log_message("ACC-FAKE 第 %d 步：%s", done + 1, json.dumps(step, ensure_ascii=False)[:200])
+        return step
+
+    def _fake_anthropic(self, path: str, body: dict) -> bool:
+        found = find_script(anthropic_turns(body))
+        if found is None:
+            return False
+        if path.endswith("/count_tokens"):
+            self._send(200, "application/json", json.dumps({"input_tokens": USAGE_IN}).encode())
+            return True
+        step = self._scripted(found, bool(body.get("tools")))
+        if step is False:
+            return True
+        content, stop = anthropic_reply(step, body)
+        model = str(body.get("model", "acc-fake"))
+        if body.get("stream"):
+            self._send(200, "text/event-stream", anthropic_sse(model, content, stop))
+        else:
+            self._send(200, "application/json", anthropic_json(model, content, stop))
+        return True
+
+    def _fake_responses(self, body: dict) -> bool:
+        found = find_script(responses_turns(body))
+        if found is None:
+            return False
+        step = self._scripted(found, bool(body.get("tools")))
+        if step is False:
+            return True
+        item = responses_reply(step, body)
+        model = str(body.get("model", "acc-fake"))
+        if body.get("stream", True):
+            self._send(200, "text/event-stream", responses_sse(model, item))
+        else:
+            self._send(200, "application/json", json.dumps(_response(model, [item], "completed"), ensure_ascii=False).encode())
+        return True
+
+    def _send(self, status: int, ctype: str, data: bytes) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _forward(self, raw: bytes) -> None:
+        up = self.upstream
+        conn_cls = http.client.HTTPSConnection if up.scheme == "https" else http.client.HTTPConnection
+        conn = conn_cls(up.netloc, timeout=600)
+        headers = {k: v for k, v in self.headers.items() if k.lower() not in {"host", "content-length", "connection"}}
+        headers["Host"] = up.netloc
+        if raw:
+            headers["Content-Length"] = str(len(raw))
+        try:
+            conn.request(self.command, up.path.rstrip("/") + self.path, body=raw or None, headers=headers)
+            resp = conn.getresponse()
+        except OSError as e:
+            self._send(502, "text/plain", f"fake_model 连不上真网关 {up.netloc}: {e}".encode())
+            return
+        self.send_response(resp.status)
+        for k, v in resp.getheaders():
+            if k.lower() not in {"transfer-encoding", "content-length", "connection"}:
+                self.send_header(k, v)
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        while chunk := resp.read1(65536):  # SSE 要边收边发
+            self.wfile.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
+            self.wfile.flush()
+        self.wfile.write(b"0\r\n\r\n")
+        conn.close()
+
+
+def serve(port: int, upstream: str) -> ThreadingHTTPServer:
+    handler = type("H", (Handler,), {"upstream": urllib.parse.urlsplit(upstream)})
+    return ThreadingHTTPServer(("0.0.0.0", port), handler)
+
+
+if __name__ == "__main__":
+    up = os.environ.get("FAKE_MODEL_UPSTREAM")
+    if not up:
+        sys.exit("要设 FAKE_MODEL_UPSTREAM（真网关地址）")
+    srv = serve(int(os.environ.get("FAKE_MODEL_PORT", "3000")), up)
+    print(f"fake_model 听 :{srv.server_address[1]}，其余转发到 {up}", flush=True)
+    srv.serve_forever()

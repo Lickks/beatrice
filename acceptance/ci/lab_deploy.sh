@@ -3,6 +3,7 @@
 #   lab_deploy.sh                       只重建
 #   lab_deploy.sh <pytest 参数…>         重建后在同一份检出里跑 acceptance/lab 的这些用例（会话收尾、每晚定时都走这里）
 # 例：ACC_LOCK_OWNER="<会话标题>" sh ~/beatrice-lab/repo/acceptance/ci/lab_deploy.sh test_fs.py test_admin.py::test_x
+# ACC_DEPLOY_REF=<分支>：部署这个远端分支（默认 Beatrice）；验完再不带它跑一次切回 Beatrice。
 # ACC_SUITE=<档名>（每晚 / 每周定时用）：这个提交在本档已经测绿就直接通过；测红时列出上次测绿之后进来的提交。
 #   ACC_SUITE=round lab_deploy.sh --changed   只跑上一轮验过之后新增 / 改动的 lab 用例文件（验收轮用）。
 #   用例跑完了（有红也算）就记下这一轮验到的提交，下一轮从这里往后算，红的用例由汇报交给用户、由每晚快档继续盯着。
@@ -38,7 +39,7 @@ if ! git diff --quiet HEAD; then
 fi
 # 测试机连 GitLab 偶尔认证失败（HTTP Basic: Access denied），隔几秒重试就好。
 n=0
-until git fetch -q origin Beatrice; do
+until git fetch -q origin "${ACC_DEPLOY_REF:-Beatrice}"; do
   n=$((n + 1))
   [ "$n" -ge 3 ] && { echo "连续 3 次 git fetch 失败，没部署" >&2; exit 1; }
   sleep 10
@@ -56,7 +57,9 @@ want=$(grep -m1 '^SCHEMA_VERSION' server/control-plane/awb_cp/control_store.py |
 docker exec beatrice-mysql sh -c "mysql -uroot -p\"\$MYSQL_ROOT_PASSWORD\" beatrice_control -e \"UPDATE schema_meta SET version=$want WHERE component='control-plane' AND version>$want\"" 2>/dev/null || true
 
 docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab \
-  up --build -d control-plane execution-node-a execution-node-b node-upgrade-target node-upgrader
+  up --build -d fake-model control-plane execution-node-a execution-node-b node-upgrade-target node-upgrader
+# 假模型的脚本是挂进去的，容器配置没变时 up 不会重启它；每次部署都重启一下，拿到这个提交的脚本。
+docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab restart fake-model
 
 for port in 8787 8789 8790; do
   i=0

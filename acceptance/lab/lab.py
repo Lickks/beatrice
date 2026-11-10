@@ -19,6 +19,15 @@ PASSWORD = os.environ.get("ACC_PASSWORD", "123456Aa")
 SSHD_CONTAINER = os.environ.get("ACC_SSHD_CONTAINER", "beatrice-sshd-lab")
 
 
+def fake(*steps: dict[str, Any]) -> str:
+    """放进发给 agent 的话（或团队任务描述）里，lab 的假模型就按这些步骤回话，不用真模型。
+
+    每步一次回话：{"bash": 命令} / {"tool": 工具名或后缀, "input": {...}} / {"text": 文字} / {"error": 原因}，
+    可带 "sleep": 秒数。详见 acceptance/fake_model/fake_model.py。
+    """
+    return "ACC-FAKE " + json.dumps(list(steps), ensure_ascii=False)
+
+
 def acc_name(kind: str) -> str:
     """用例创建的一切（会话、项目、文件、临时账号）都用这个前缀，便于识别和清理。"""
     return f"acc-{kind}-{secrets.token_hex(4)}"

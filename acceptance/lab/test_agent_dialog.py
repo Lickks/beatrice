@@ -18,7 +18,7 @@ from bridge import (
     pick_cheap_model,
     retry_on_disconnect,
 )
-from lab import Node, acc_name
+from lab import Node, acc_name, fake
 
 CLAUDE_BIN = "/usr/local/bin/claude"
 
@@ -26,6 +26,11 @@ CLAUDE_BIN = "/usr/local/bin/claude"
 def _cwd_for(me: Node, workspace_name: str) -> str:
     personal_root = me.must("whoami")["personal_root"]
     return f"{personal_root}/workspaces/{workspace_name}"
+
+
+def _write_script(sentinel: str, fname: str) -> str:
+    """假模型脚本：agent 用 shell 工具写文件，再回哨兵。引擎、沙箱、工具执行都是真的。"""
+    return fake({"bash": f"printf '%s\\n' {sentinel} > {fname}"}, {"text": sentinel})
 
 
 def _write_probe_claude(me: Node, cwd: str, model: str, sentinel: str, fname: str, *, timeout: float = 90.0) -> dict:
@@ -40,11 +45,7 @@ def _write_probe_claude(me: Node, cwd: str, model: str, sentinel: str, fname: st
                 permission_mode="bypassPermissions",
                 extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
             )
-            b.send_text(
-                f"Use the Write tool to create a file named {fname} in the current "
-                f"directory whose only content is the single line {sentinel}. Then "
-                f"reply with exactly {sentinel} and nothing else."
-            )
+            b.send_text(_write_script(sentinel, fname))
             turn = b.drain_turn(timeout=timeout)
             b.close_query()
             return turn
@@ -60,11 +61,7 @@ def _write_probe_codex(me: Node, cwd: str, model: str, sentinel: str, fname: str
         try:
             b.initialize()
             b.thread_start(cwd=cwd, model=model, approval_policy="never", sandbox="danger-full-access")
-            b.turn_start(
-                f"Create a file named {fname} in the current directory whose only "
-                f"content is the line {sentinel}. Then reply with exactly {sentinel} "
-                f"and nothing else."
-            )
+            b.turn_start(_write_script(sentinel, fname))
             turn = b.drain_turn(timeout=timeout)
             return turn
         finally:
@@ -74,7 +71,7 @@ def _write_probe_codex(me: Node, cwd: str, model: str, sentinel: str, fname: str
 
 
 # =============================================================================
-# T-01 [双][快] —— agent 写带哨兵内容的文件，从 Server 读回核对内容。
+# T-01 [双][快] —— agent 写带哨兵内容的文件，从 Server 读回核对内容。假模型按脚本驱动，引擎和沙箱是真的。
 # =============================================================================
 
 
