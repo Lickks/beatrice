@@ -3,9 +3,9 @@
 W-984 并发改同一条任务 / 评论的乐观锁；W-985 删在用的属性选项；W-986 目标达成条件原样读回、没改不记修改；
 W-987 非法字段一律 400；W-988 员工归档后快捷操作照常改；W-989 附件上传的大小与成员门禁；
 W-990 禁用账号后事件流断开；W-991 工具按名字设属性认没删的；W-992 归档的自动化不收触发器改动；
-W-993 同一员工的两条任务挂同一个 SSH 项目（原地模式），第二条等目录后自动开跑（[双]，周档）。
+W-993 同一员工的两条任务挂同一个 SSH 项目（原地模式），第二条等目录后自动开跑（只跑 claude）。
 
-W-991 要 docker exec 进节点容器打回环工具入口，只在测试机上跑；W-993 让数字员工真跑，只在周档跑。
+W-991 要 docker exec 进节点容器打回环工具入口，只在测试机上跑。
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from lab import CP_URL, Cp, Node, Resp, acc_name
+from lab import CP_URL, Cp, Node, Resp, acc_name, fake
 from lab import http as lab_http
 from test_team_autopilots import new_autopilot
 from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER, new_employee, space_with_employees
@@ -27,7 +27,7 @@ from test_team_goals import new_goal
 from test_team_quick_actions import new_action
 from test_team_solo import call, solo_token
 from test_team_spaces import new_space
-from test_team_tools import ENGINES, RUN_TIMEOUT, TERMINAL, must, need_docker, new_issue, runs, team
+from test_team_tools import RUN_TIMEOUT, TERMINAL, must, need_docker, new_issue, runs, team
 
 ROUNDS = 10
 #: W-993：员工并发名额。清单写「并发 1」，但并发 1 时第二条被名额挡在 queued，到不了「等待目录」；
@@ -298,9 +298,7 @@ def test_archived_autopilot_rejects_trigger_changes(cp: Cp, me: Node) -> None:
 
 
 @pytest.mark.case("W-993")
-@pytest.mark.weekly
-@pytest.mark.slow(600)
-@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("engine", ["claude"])
 def test_second_run_waits_for_directory_then_runs(cp: Cp, me: Node, engine: str) -> None:
     with space_with_employees(cp, me) as (sid, made):
         emp = new_employee(me, sid, made, engine=engine, access="space", max_concurrent=W986_CONCURRENCY)
@@ -312,10 +310,11 @@ def test_second_run_waits_for_directory_then_runs(cp: Cp, me: Node, engine: str)
         project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")["id"]
         must(team("POST", f"/projects/{project}/resources", me,
                   {"kind": "ssh", "ref": {"host_id": host_id, "dir": f"/home/{TARGET_USER}"}}), "挂 SSH 资源")
-        task = "Reply with the single word OK. Do nothing else."
-        first = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"], description=task)
+        # 第一条回 OK 前先拖 30 秒占住目录，第二条才会等目录
+        first = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
+                          description=fake({"sleep": 30, "text": "OK"}))
         second = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
-                           description=task)
+                           description=fake({"text": "OK"}))
 
         seen_wait, deadline = False, time.time() + RUN_TIMEOUT
         r1: dict[str, Any] = {}

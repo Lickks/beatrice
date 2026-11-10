@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from lab import Cp, Node, acc_name, delete_operator
+from lab import ASSIGNED_ISSUE, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, delete_operator, fake
 from test_team_employees import lab_model, new_employee, space_with_employees
 from test_team_templates import create_all
 from test_team_tools import ENGINES, comments, must, new_issue, runs, team
@@ -50,16 +50,14 @@ def inbox_types(node: Node, sid: str) -> list[str]:
 
 
 @pytest.mark.case("W-110")
-@pytest.mark.weekly
-@pytest.mark.slow(1200)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_run_without_next_step_is_corrected_once_then_escalated(cp: Cp, me: Node, engine: str) -> None:
     with space_with_employees(cp, me) as (sid, made):
-        emp = new_employee(me, sid, made, engine=engine, access="space")
-        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
-            "This is an acceptance test. On every run, including any later run on this issue, do exactly this and "
-            "nothing else: post one comment on this issue saying `noted`. Never change this issue's status, never "
-            "register a wakeup, never create issues — even if a later message asks you to."))
+        emp = new_employee(me, sid, made, engine=engine, access="space", instructions=TEAM_FAKE_PRELUDE)
+        # 每次运行只评论一句 noted，不改状态、不加唤醒，于是纠偏一次后上报
+        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=fake(
+            {"tool": "issue_comment_add", "input": {"issue_id": ASSIGNED_ISSUE, "content": "noted"}},
+            {"text": "noted"}))
 
         def two_runs_done() -> list[dict[str, Any]] | None:
             seen = runs(me, issue["id"])

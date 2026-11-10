@@ -1,6 +1,6 @@
 """Team · 追加（ADR-0026）· 配置改动记录：W-120 ~ W-124。
 
-只经控制面 /team/v1 改配置、读改动记录；W-122 要数字员工在节点上真跑一次 employee_update（[双]）。
+只经控制面 /team/v1 改配置、读改动记录；W-122 让数字员工在节点上真跑一次 employee_update（[双]，模型回话是假的）。
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from lab import Cp, Node, acc_name
+from lab import TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake
 from test_team_employees import add_member, must, new_employee, space_with_employees, team, view
 from test_team_spaces import listen
 from test_team_tools import ENGINES, new_issue, wait_run
@@ -70,17 +70,15 @@ def test_env_and_mcp_changes_keep_only_names_and_reads_are_recorded(cp: Cp, me: 
 
 
 @pytest.mark.case("W-122")
-@pytest.mark.weekly
-@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_employee_update_tool_is_recorded_as_employee_with_run(cp: Cp, me: Node, engine: str) -> None:
     secret = acc_name("w122")
     with space_with_employees(cp, me) as (sid, made):
-        worker = new_employee(me, sid, made, engine=engine, access="space")
+        worker = new_employee(me, sid, made, engine=engine, access="space", instructions=TEAM_FAKE_PRELUDE)
         target = new_employee(me, sid, made, instructions="acc-before")
-        issue = new_issue(me, sid, assignee_type="employee", assignee_id=worker["id"], description=(
-            f"Use the beatrice_team tools: call employee_update on the digital employee `{target['name']}` "
-            f"(id {target['id']}) and set its instructions to exactly `{secret}`. Do nothing else."))
+        issue = new_issue(me, sid, assignee_type="employee", assignee_id=worker["id"], description=fake(
+            {"tool": "employee_update", "input": {"employee_id": target["id"], "instructions": secret}},
+            {"text": "updated"}))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
         rows = [r for r in revisions(me, target) if r["field"] == "instructions"]

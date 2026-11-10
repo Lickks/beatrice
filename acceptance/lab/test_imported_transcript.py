@@ -21,7 +21,7 @@ from urllib.parse import quote
 import pytest
 
 from bridge import ClaudeBridge, CodexBridge, pick_cheap_model, retry_on_disconnect
-from lab import Node, acc_name, http
+from lab import Node, acc_name, fake, http
 
 CLAUDE_BIN = "/usr/local/bin/claude"
 
@@ -62,7 +62,6 @@ def _as_foreign(text: str, rewrite: Callable[[dict], None]) -> bytes:
 
 
 @pytest.mark.case("T-12")
-@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_t12_foreign_native_transcript_resumes_by_id(me: Node, workspace: str, engine: str) -> None:
     cwd = _cwd_for(me, workspace)
@@ -71,14 +70,8 @@ def test_t12_foreign_native_transcript_resumes_by_id(me: Node, workspace: str, e
     )
     sentinel = acc_name("t12").upper()
     foreign_id = str(uuid.uuid4())
-    remember = (
-        f"Remember this reference code for later: {sentinel}. Reply with exactly OK and "
-        "nothing else. Do not run any commands."
-    )
-    ask = (
-        "What was the reference code I told you earlier? Reply with exactly that code and "
-        "nothing else. Do not run any commands."
-    )
+    remember = f"Remember this reference code for later: {sentinel}. " + fake({"text": "OK"})
+    ask = fake({"recall": sentinel})
 
     if engine == "claude":
         model = pick_cheap_model(me, "claude-code")

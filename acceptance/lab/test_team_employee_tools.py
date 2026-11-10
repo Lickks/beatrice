@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from lab import Cp, Node, acc_name
+from lab import ASSIGNED_ISSUE, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake
 from test_team_employees import add_member, lab_model, new_employee, space_with_employees
 from test_team_tools import (
     ENGINES,
@@ -76,18 +76,16 @@ def test_manage_employees_switch_is_admin_only(cp: Cp, me: Node, tmp_account) ->
 
 
 @pytest.mark.case("W-651")
-@pytest.mark.weekly
-@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_tools_follow_switch_and_manage_permission(cp: Cp, me: Node, engine: str) -> None:
     need_docker()
     node_id = str(me.login["node"]["id"])
     with space_with_employees(cp, me) as (sid, made):
-        emp = new_employee(me, sid, made, engine=engine, access="space")
+        emp = new_employee(me, sid, made, engine=engine, access="space", instructions=TEAM_FAKE_PRELUDE)
         target = new_employee(me, sid, made, access="space")
-        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
-            "First call the beatrice_team list_tools tool once. Then run the shell command `sleep 90` and wait "
-            "for it to finish. Then stop; do nothing else."))
+        # 回话前先拖 150 秒占住运行，测试在这段时间里从节点回环调工具
+        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"],
+                          description=fake({"sleep": 150, "text": "stopped"}))
         token = run_token(node_id, emp["username"])
         # 开关关着：新建、复制不在工具里，直接调也是 unknown tool
         for name, args in (("employee_create", {"name": acc_name("t"), "engine": "claude", "model": lab_model(me, sid, "claude")}),
@@ -128,18 +126,18 @@ def test_tools_follow_switch_and_manage_permission(cp: Cp, me: Node, engine: str
 
 
 @pytest.mark.case("W-652")
-@pytest.mark.weekly
-@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_employee_creates_and_archives_employee_in_run(cp: Cp, me: Node, engine: str) -> None:
     secret, name = acc_name("w652"), acc_name("born")
     with space_with_employees(cp, me) as (sid, made):
-        emp = new_employee(me, sid, made, engine=engine, access="space")
+        emp = new_employee(me, sid, made, engine=engine, access="space", instructions=TEAM_FAKE_PRELUDE)
         must(team("PATCH", f"/employees/{emp['id']}", me, {SWITCH: True}), "打开开关")
-        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
-            "Use the beatrice_team tools, in this order: 1) create a digital employee named "
-            f"`{name}` with engine claude; 2) archive that new employee using its id; "
-            f"3) post a comment on this issue whose text is exactly `{secret}`. Do nothing else."))
+        # 归档按名字找（employee_id 接受 id 或名字），不用上一步返回的 id
+        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=fake(
+            {"tool": "employee_create", "input": {"name": name, "engine": "claude"}},
+            {"tool": "employee_archive", "input": {"employee_id": name}},
+            {"tool": "issue_comment_add", "input": {"issue_id": ASSIGNED_ISSUE, "content": secret}},
+            {"text": "done"}))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
         adopt(me, sid, made)

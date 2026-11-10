@@ -1,7 +1,8 @@
 """Team · Git 项目仓库（ADR-0038）：
 快档 W-1142（在 GitLab 上新建仓库，带上传的文件夹作第一次提交，main 受保护）；
-周档 [双]（Claude、Codex 各跑）W-1131（运行结束平台把任务分支推到远端，含员工没提交的改动）、
-W-1140（同一任务换人接手，新分支从前一个人推上去的分支开）、W-975（目标在 GitLab 新建的项目上走完：派任务 → 开合并请求 →
+[双]（Claude、Codex 各跑）W-1131（运行结束平台把任务分支推到远端，含员工没提交的改动）、
+W-1140（同一任务换人接手，新分支从前一个人推上去的分支开）；
+周档 W-975（目标在 GitLab 新建的项目上走完：派任务 → 开合并请求 →
 评估审过合进 main → 评估在 main 上判达成）。
 
 只经控制面 /team/v1 对外接口。W-1142、W-975 用公司 GitLab 的验收组（见 gitlab_acc，要 ACC_GITLAB_TOKEN），建的仓库
@@ -17,7 +18,7 @@ from typing import Any
 import pytest
 
 import gitlab_acc
-from lab import CP_URL, Cp, Node, acc_name, http
+from lab import CP_URL, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake, http
 from test_team_employees import new_employee, space_with_employees
 from test_team_goal_evaluation import new_goal
 from test_team_goal_flow import assert_achieved_by_evaluation, goal, wait_for, when
@@ -74,20 +75,18 @@ def test_new_gitlab_repository_with_uploaded_folder(cp: Cp, me: Node) -> None:
 
 
 @pytest.mark.case("W-1131")
-@pytest.mark.weekly
-@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_run_end_pushes_the_task_branch_with_uncommitted_changes(cp: Cp, me: Node, engine: str) -> None:
     need_docker()
     secret = acc_name("w1131")
     with git_daemon() as (url, bare), space_with_employees(cp, me) as (sid, made):
-        emp = new_employee(me, sid, made, engine=engine, access="space")
+        emp = new_employee(me, sid, made, engine=engine, access="space", instructions=TEAM_FAKE_PRELUDE)
         project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")["id"]
         must(team("POST", f"/projects/{project}/resources", me,
                   {"kind": "awb", "ref": {"source": "git", "git_url": url, "ref": "main"}}), "挂 Git 资源")
+        # 只在工作目录写文件、不提交：运行结束平台照样推上去
         issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
-                          description=(f"In your working directory create a file `{secret}.txt` whose only content is "
-                                       f"`{secret}`. Do NOT run git add, git commit or git push. Do nothing else."))
+                          description=fake({"bash": f"printf '%s\\n' {secret} > {secret}.txt"}, {"text": "done"}))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run.get('failure_reason')} {run.get('error')!r:.400}"
         branch = f"agent/e{emp['number']}/{seg(issue['identifier'])}"
@@ -98,21 +97,19 @@ def test_run_end_pushes_the_task_branch_with_uncommitted_changes(cp: Cp, me: Nod
 
 
 @pytest.mark.case("W-1140")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_handoff_starts_from_the_previous_employees_pushed_branch(cp: Cp, me: Node, engine: str) -> None:
     need_docker()
     secret = acc_name("w1141")
     with git_daemon() as (url, bare), space_with_employees(cp, me) as (sid, made):
-        first = new_employee(me, sid, made, engine=engine, access="space")
+        first = new_employee(me, sid, made, engine=engine, access="space", instructions=TEAM_FAKE_PRELUDE)
+        # 第二个员工由评论触发，评论原文进提示词，不需要开场脚本（读任务会读到第一条的脚本）
         second = new_employee(me, sid, made, engine=engine, access="space")
         project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")["id"]
         must(team("POST", f"/projects/{project}/resources", me,
                   {"kind": "awb", "ref": {"source": "git", "git_url": url, "ref": "main"}}), "挂 Git 资源")
         issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=first["id"],
-                          description=(f"In your working directory create a file `handoff.txt` whose only content is "
-                                       f"`{secret}`. Do nothing else."))
+                          description=fake({"bash": f"printf '%s\\n' {secret} > handoff.txt"}, {"text": "done"}))
         run1 = wait_run(me, issue["id"])
         assert run1["status"] == "completed", f"第一个员工没跑完: {run1.get('failure_reason')}"
         # 第二个员工的分支要从第一个员工推上去的分支开：它的工位里看得到 handoff.txt
@@ -120,8 +117,11 @@ def test_handoff_starts_from_the_previous_employees_pushed_branch(cp: Cp, me: No
         assert git_sh(f"git --git-dir={bare} show {first_branch}:handoff.txt").strip() == secret
         mention = f"[@{second['name']}](mention://employee/{second['id']})"
         must(team("POST", f"/issues/{issue['id']}/comments", me, {
-            "content": f"{mention} Read `handoff.txt` in your working directory (do not fetch or check out anything) "
-                       "and reply with its exact content. Change nothing."}), "交给第二个员工")
+            "content": f"{mention} " + fake(
+                {"bash": "cat handoff.txt"},
+                {"tool": "issue_comment_add", "input": {"issue_id": issue["id"],
+                                                       "content": "{{recall:(acc-w1141-[0-9a-f]+)}}"}},
+                {"text": "done"})}), "交给第二个员工")
         run2 = wait_for("第二个员工跑完", lambda: next((r for r in runs(me, issue["id"]) if r["employee_id"] == second["id"]
                                                 and r["status"] in ("completed", "failed", "cancelled")), None), timeout=900)
         assert run2["status"] == "completed", f"第二个员工没跑完: {run2.get('failure_reason')}"

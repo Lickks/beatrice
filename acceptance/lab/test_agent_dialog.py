@@ -175,7 +175,7 @@ def test_t20_claude_resume_uses_bound_engine_session(me: Node, workspace: str) -
             b.hello()
             b.start(session_id=sid, cwd=cwd, model=model, permission_mode="bypassPermissions",
                     extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN})
-            b.send_text(f"Remember this reference code for later: {sentinel}. Reply with exactly OK and nothing else.")
+            b.send_text(f"Remember this reference code for later: {sentinel}. " + fake({"text": "OK"}))
             resume_id = _wait_resume_id(me, sid, _claude_engine_session_id(b))
             b.drain_turn(timeout=60.0)
             b.close_query()
@@ -191,7 +191,7 @@ def test_t20_claude_resume_uses_bound_engine_session(me: Node, workspace: str) -
             b.hello()
             b.start(session_id=acc_name("sess"), cwd=cwd, model=model, permission_mode="bypassPermissions",
                     resume_sdk_session_id=resume_id, extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN})
-            b.send_text("What was the reference code I told you earlier? Reply with exactly that code and nothing else.")
+            b.send_text(fake({"recall": sentinel}))
             turn = b.drain_turn(timeout=60.0)
             b.close_query()
             return turn
@@ -215,10 +215,7 @@ def test_t20_codex_resume_uses_bound_engine_session(me: Node, workspace: str) ->
             b.initialize()
             b.thread_start(awb_session_id=sid, cwd=cwd, model=model, approval_policy="never", sandbox="danger-full-access")
             resume_id = _wait_resume_id(me, sid, b.thread_id)
-            b.turn_start(
-                f"Remember this reference code for later: {sentinel}. Reply with exactly OK and nothing else. "
-                "Do not run any commands."
-            )
+            b.turn_start(f"Remember this reference code for later: {sentinel}. " + fake({"text": "OK"}))
             turn = b.drain_turn(timeout=90.0)
             assert turn["status"] == "completed", f"第一轮未正常结束：{turn['raw_turn']!r:.300}"
             return resume_id
@@ -232,10 +229,7 @@ def test_t20_codex_resume_uses_bound_engine_session(me: Node, workspace: str) ->
         try:
             b.initialize()
             b.thread_resume(resume_id, cwd=cwd, approval_policy="never", sandbox="danger-full-access")
-            b.turn_start(
-                "What was the reference code I told you earlier? Reply with exactly that code and nothing else. "
-                "Do not run any commands."
-            )
+            b.turn_start(fake({"recall": sentinel}))
             return b.drain_turn(timeout=90.0)
         finally:
             b.close()
@@ -250,7 +244,6 @@ def test_t20_codex_resume_uses_bound_engine_session(me: Node, workspace: str) ->
 
 
 @pytest.mark.case("T-04")
-@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_t04_interrupt_mid_turn_then_session_still_usable(me: Node, workspace: str, engine: str) -> None:
     cwd = _cwd_for(me, workspace)
@@ -269,14 +262,14 @@ def test_t04_interrupt_mid_turn_then_session_still_usable(me: Node, workspace: s
                     permission_mode="bypassPermissions",
                     extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
                 )
-                b.send_text("Write a very long, detailed 2000-word essay about the history of tea.")
+                b.send_text("Write a very long essay about the history of tea. " + fake({"sleep": 30, "text": "TEA-LONG"}))
                 # 给 SDK 一点时间真的开始生成，再打断。
                 time.sleep(3.0)
                 b.interrupt(timeout=30.0)
                 turn = b.drain_turn(timeout=30.0)
                 assert turn is not None
                 # 会话还能继续发一条新消息，且能正常收到回复。
-                b.send_text("Reply with exactly PONG and nothing else.")
+                b.send_text(fake({"text": "PONG"}))
                 turn2 = b.drain_turn(timeout=60.0)
                 assert "PONG" in turn2["text"], f"打断后会话发不出新一轮：{turn2['text']!r:.300}"
                 b.close_query()
@@ -292,7 +285,7 @@ def test_t04_interrupt_mid_turn_then_session_still_usable(me: Node, workspace: s
             try:
                 b.initialize()
                 b.thread_start(cwd=cwd, model=model, approval_policy="never", sandbox="danger-full-access")
-                b.turn_start("Write a very long, detailed 2000-word essay about the history of tea.")
+                b.turn_start("Write a very long essay about the history of tea. " + fake({"sleep": 30, "text": "TEA-LONG"}))
                 time.sleep(3.0)
                 b.turn_interrupt(timeout=30.0)
                 # 中断后仍应该收到 turn/completed（大多以 interrupted/aborted 收口）。
@@ -300,7 +293,7 @@ def test_t04_interrupt_mid_turn_then_session_still_usable(me: Node, workspace: s
                     turn = b.drain_turn(timeout=30.0)
                 except BridgeTimeout:
                     turn = None
-                b.turn_start("Reply with exactly PONG and nothing else.")
+                b.turn_start(fake({"text": "PONG"}))
                 turn2 = b.drain_turn(timeout=60.0)
                 assert turn2["status"] == "completed", f"打断后新一轮未正常结束：{turn2['raw_turn']!r:.300}"
                 assert "PONG" in turn2["text"], f"打断后会话发不出新一轮：{turn2['text']!r:.300}"
@@ -316,7 +309,6 @@ def test_t04_interrupt_mid_turn_then_session_still_usable(me: Node, workspace: s
 
 
 @pytest.mark.case("T-05")
-@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_t05_transcript_matches_actual_conversation(me: Node, workspace: str, engine: str) -> None:
     cwd = _cwd_for(me, workspace)
@@ -420,7 +412,6 @@ SSH_REMOTE_DIR = "/home/sshtest"
 
 
 @pytest.mark.case("T-09")
-@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_t09_ssh_project_agent_writes_remote_file(me: Node, workspace: str, engine: str) -> None:
     from lab import target_sh
@@ -433,12 +424,9 @@ def test_t09_ssh_project_agent_writes_remote_file(me: Node, workspace: str, engi
 
     me.must("ssh_target_set", {"session_id": ssh_session_key, "host": SSH_HOST_ID, "cwd": SSH_REMOTE_DIR})
     try:
-        prompt = (
-            f"You have an MCP tool group named beatrice_ssh with tools like ssh_write / "
-            f"ssh_exec that operate on a pre-registered remote host named "
-            f"'{SSH_HOST_ID}'. Use the beatrice_ssh ssh_write tool to write the exact "
-            f"content {sentinel} into the remote file {remote_path} on host "
-            f"'{SSH_HOST_ID}'. Then reply with exactly {sentinel} and nothing else."
+        prompt = fake(
+            {"tool": "ssh_write", "input": {"host": SSH_HOST_ID, "path": remote_path, "content": sentinel}},
+            {"text": sentinel},
         )
         mcp_servers = {
             "beatrice_ssh": {

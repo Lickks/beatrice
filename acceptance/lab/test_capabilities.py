@@ -5,12 +5,13 @@ K-04 / K-06 改的是 marcus 自己的插件/技能配置，用完在 finally �
 
 from __future__ import annotations
 
+import re
 import secrets
 
 import pytest
 
 from bridge import ClaudeBridge, CodexBridge, pick_cheap_model, retry_on_disconnect
-from lab import Node, acc_name
+from lab import Node, acc_name, fake
 from test_agent_dialog import CLAUDE_BIN, _cwd_for
 
 #: 一个最小的、能通过 stdin/stdout 说 MCP 协议的假 server：initialize / tools/list /
@@ -49,7 +50,6 @@ for line in sys.stdin:
 
 
 @pytest.mark.case("K-04")
-@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_k04_disabled_plugin_has_no_effect_in_new_session(me: Node, workspace: str, engine: str) -> None:
     """禁用插件 → 新会话里不生效。用户名下现成的 ``ponytail`` 插件当靶子。"""
@@ -76,7 +76,7 @@ def test_k04_disabled_plugin_has_no_effect_in_new_session(me: Node, workspace: s
                         permission_mode="bypassPermissions",
                         extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
                     )
-                    b.send_text("Reply with exactly OK and nothing else.")
+                    b.send_text(fake({"text": "OK"}))
                     turn = b.drain_turn(timeout=60.0)
                     b.close_query()
                     return turn
@@ -123,7 +123,6 @@ def test_k04_disabled_plugin_has_no_effect_in_new_session(me: Node, workspace: s
 
 
 @pytest.mark.case("K-06")
-@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_k06_new_mcp_server_usable_in_new_session(me: Node, workspace: str, engine: str) -> None:
     """新增 MCP 服务器 → 新会话里 agent 能调用它的工具。
@@ -149,11 +148,10 @@ def test_k06_new_mcp_server_usable_in_new_session(me: Node, workspace: str, engi
                     mcp_servers={"acc_test": {"type": "stdio", "command": "python3", "args": ["-c", _FAKE_MCP_SERVER_PY]}},
                     extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
                 )
-                b.send_text(
-                    f"You have an MCP tool named mcp__acc_test__acc_echo(text). Call it "
-                    f"with text='{sentinel}' and then reply with exactly the tool's "
-                    f"returned text and nothing else."
-                )
+                b.send_text(fake(
+                    {"tool": "acc_echo", "input": {"text": sentinel}},
+                    {"recall": "ACC_ECHO:[A-Z0-9-]+"},
+                ))
                 turn = b.drain_turn(timeout=90.0)
                 b.close_query()
                 return turn
@@ -179,11 +177,10 @@ def test_k06_new_mcp_server_usable_in_new_session(me: Node, workspace: str, engi
                         "mcp_servers.acc_test.args": ["-c", _FAKE_MCP_SERVER_PY],
                     },
                 )
-                b.turn_start(
-                    f"You have an MCP tool group named acc_test with a tool acc_echo(text). "
-                    f"Call acc_test's acc_echo tool with text='{sentinel}' and then reply "
-                    f"with exactly the tool's returned text and nothing else."
-                )
+                b.turn_start(fake(
+                    {"tool": "acc_echo", "input": {"text": sentinel}},
+                    {"recall": "ACC_ECHO:[A-Z0-9-]+"},
+                ))
                 return b.drain_turn(timeout=90.0)
             finally:
                 b.close()
@@ -194,7 +191,6 @@ def test_k06_new_mcp_server_usable_in_new_session(me: Node, workspace: str, engi
 
 
 @pytest.mark.case("K-07")
-@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_k07_installed_skill_usable_in_new_session(me: Node, workspace: str, engine: str) -> None:
     """安装技能包后开新会话 → agent 能用到这个技能。
@@ -216,11 +212,10 @@ def test_k07_installed_skill_usable_in_new_session(me: Node, workspace: str, eng
         names = {s.get("name") for s in listed.get("skills") or listed.get("commands") or []}
         assert skill_name in names, f"新装的技能没有出现在 {agent_key} 的 skill_list 里：{names!r:.500}"
 
-        prompt = (
-            f"You have a skill named {skill_name} available (use the Skill tool / slash "
-            f"command to invoke it). Invoke the {skill_name} skill now and reply with "
-            f"exactly whatever it says, nothing else."
-        )
+        # Claude：脚本调 Skill 工具，再从工具结果里把技能正文里的暗号取出来——证明技能真被加载执行。
+        # Codex：用不用技能是它的模型自己读 SKILL.md 决定的；接线这一侧要证明的是技能列进了发给模型的请求。
+        prompt = (fake({"tool": "Skill", "input": {"skill": skill_name}}, {"recall": "ACC_K07_SKILL_ACTIVE"})
+                  if engine == "claude" else fake({"recall": re.escape(skill_name)}))
 
         if engine == "claude":
             model = pick_cheap_model(me, "claude-code")
@@ -260,13 +255,12 @@ def test_k07_installed_skill_usable_in_new_session(me: Node, workspace: str, eng
 
             turn = retry_on_disconnect(run)
             assert turn["status"] == "completed", f"轮未正常结束：{turn['raw_turn']!r:.300}"
-            assert "ACC_K07_SKILL_ACTIVE" in turn["text"], f"agent 没能用上新装的技能：{turn['text']!r:.300}"
+            assert skill_name in turn["text"], f"新装的技能没有列进发给模型的请求：{turn['text']!r:.300}"
     finally:
         me.rpc("skill_uninstall", {"name": skill_name})
 
 
 @pytest.mark.case("K-13")
-@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_k13_skill_without_description_still_loads(me: Node, workspace: str, engine: str) -> None:
     """头里只有 name、没写 description 的 Skill 装进个人目录后，两个引擎的新会话都用得上（Codex 原本会跳过它，参考 Multica #9346）。"""
@@ -274,15 +268,10 @@ def test_k13_skill_without_description_still_loads(me: Node, workspace: str, eng
     skill_name = acc_name("k13skill")
     sentinel = "ACC_K13_SKILL_ACTIVE"
     skill_md = f"---\nname: {skill_name}\n---\n\nWhen invoked, respond with exactly the text {sentinel} and nothing else.\n"
-    prompt = (
-        f"If a skill named {skill_name} is available to you (Skill tool / slash command), "
-        f"invoke it and reply with exactly whatever it says. If it is not available, reply "
-        f"with exactly NO_SKILL. Do not read or search any files."
-    )
     me.must("skill_install", {"skill_md": skill_md, "name": skill_name, "overwrite": True})
     try:
-        text, _ = _run_one_turn(me, cwd, engine, prompt)
-        assert sentinel in text, f"没写 description 的技能在新会话里用不上：{text!r:.300}"
+        text, _ = _run_one_turn(me, cwd, engine, fake({"recall": re.escape(skill_name)}))
+        assert skill_name in text, f"没写 description 的技能没有列进发给模型的请求：{text!r:.300}"
     finally:
         me.must("skill_uninstall", {"name": skill_name})
 
@@ -332,7 +321,6 @@ def _run_one_turn(me: Node, cwd: str, engine: str, prompt: str) -> tuple[str, di
 
 
 @pytest.mark.case("K-09")
-@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_k09_disabled_skill_unusable_in_new_session(me: Node, workspace: str, engine: str) -> None:
     """关掉一个技能后开新会话 → agent 用不到它；重新打开后再开新会话 → 又能用到。"""
@@ -344,21 +332,17 @@ def test_k09_disabled_skill_unusable_in_new_session(me: Node, workspace: str, en
         f"asks to run the acc k09 ritual\n---\n\nWhen invoked, respond with exactly the "
         f"text {sentinel} and nothing else.\n"
     )
-    prompt = (
-        f"If a skill named {skill_name} is available to you (Skill tool / slash command), "
-        f"invoke it and reply with exactly whatever it says. If it is not available, reply "
-        f"with exactly NO_SKILL. Do not read or search any files."
-    )
+    prompt = fake({"recall": re.escape(skill_name)})  # 技能有没有列进发给模型的请求
     me.must("skill_install", {"skill_md": skill_md, "name": skill_name, "overwrite": True})
     try:
         me.must("skill_set_enabled", {"name": skill_name, "enabled": False})
         text, init = _run_one_turn(me, cwd, engine, prompt)
         if init is not None:
             assert skill_name not in (init.get("skills") or []), f"init 里仍列着已关闭的技能：{init.get('skills')!r}"
-        assert sentinel not in text, f"关掉的技能在新会话里仍然生效：{text!r:.300}"
+        assert "RECALL-NONE" in text, f"关掉的技能仍列在发给模型的请求里：{text!r:.300}"
 
         me.must("skill_set_enabled", {"name": skill_name, "enabled": True})
         text, _ = _run_one_turn(me, cwd, engine, prompt)
-        assert sentinel in text, f"重新打开后新会话用不到这个技能：{text!r:.300}"
+        assert skill_name in text, f"重新打开后技能没有列进发给模型的请求：{text!r:.300}"
     finally:
         me.must("skill_uninstall", {"name": skill_name})

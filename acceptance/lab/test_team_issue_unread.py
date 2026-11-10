@@ -1,15 +1,19 @@
 """Team · 任务未读（#9759 置顶圆点 / #9842 已读状态筛选）：W-1073 ~ W-1075。
 
-只经控制面 /team/v1 对外接口：数字员工在节点上真跑完任务（周档），再读置顶、筛选和保存的视图。
+只经控制面 /team/v1 对外接口：数字员工在节点上真跑完任务（假模型脚本回一句），再读置顶、筛选和保存的视图。
 """
 
 from __future__ import annotations
 
 import pytest
 
-from lab import Cp, Node, acc_name
+from lab import Cp, Node, acc_name, fake
 from test_team_employees import add_member
 from test_team_tools import must, new_issue, team, team_space, wait_run
+
+
+#: 任务描述里的假模型脚本：数字员工开场读任务（team_space 的 fake=True），然后回一句就结束。
+RUN_OK = fake({"text": "OK"})
 
 
 def pins(node: Node, sid: str) -> list[dict]:
@@ -33,15 +37,13 @@ def list_ids(node: Node, sid: str, query: str) -> set[str]:
 
 
 @pytest.mark.case("W-1073")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
 def test_finished_run_marks_subscribed_member_unread(cp: Cp, me: Node, tmp_account) -> None:
     acct = tmp_account()
     b = acct.login()
-    with team_space(cp, me, "claude") as (sid, emp):
+    with team_space(cp, me, "claude", fake=True) as (sid, emp):
         add_member(me, sid, acct.user_id)
-        x = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"])
-        y = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"])
+        x = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=RUN_OK)
+        y = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=RUN_OK)
         subscribe(me, x["id"], acct.user_id)
         pin_issue(b, sid, x["id"])
         pin_issue(b, sid, y["id"])
@@ -53,15 +55,13 @@ def test_finished_run_marks_subscribed_member_unread(cp: Cp, me: Node, tmp_accou
 
 
 @pytest.mark.case("W-1074")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
 def test_opening_clears_unread_and_next_run_marks_again(cp: Cp, me: Node, tmp_account) -> None:
     acct = tmp_account()
     b = acct.login()
     outsider = tmp_account().login()
-    with team_space(cp, me, "claude") as (sid, emp):
+    with team_space(cp, me, "claude", fake=True) as (sid, emp):
         add_member(me, sid, acct.user_id)
-        x = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"])
+        x = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=RUN_OK)
         subscribe(me, x["id"], acct.user_id)
         pin_issue(b, sid, x["id"])
         wait_run(me, x["id"])
@@ -76,17 +76,15 @@ def test_opening_clears_unread_and_next_run_marks_again(cp: Cp, me: Node, tmp_ac
 
 
 @pytest.mark.case("W-1075")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
 def test_read_state_filter_and_saved_view(cp: Cp, me: Node, tmp_account) -> None:
     acct = tmp_account()
     b = acct.login()
     other = tmp_account()
     c = other.login()
-    with team_space(cp, me, "claude") as (sid, emp):
+    with team_space(cp, me, "claude", fake=True) as (sid, emp):
         add_member(me, sid, acct.user_id)
         add_member(me, sid, other.user_id)
-        x = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"])
+        x = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=RUN_OK)
         y = new_issue(me, sid)
         subscribe(me, x["id"], acct.user_id)
         subscribe(me, y["id"], acct.user_id)

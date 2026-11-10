@@ -1,4 +1,4 @@
-"""会话管理：O-01 ~ O-03（每周档）。"""
+"""会话管理：O-01 ~ O-03。O-03 含 100 秒的轮内等待，周档；其余快档。"""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import time
 import pytest
 
 from bridge import BridgeError, ClaudeBridge, CodexBridge, pick_cheap_model, retry_on_disconnect
-from lab import Node, TmpAccount, acc_name
+from lab import Node, TmpAccount, acc_name, fake
 from test_agent_dialog import CLAUDE_BIN, _cwd_for, _write_probe_claude, _write_probe_codex
 
 
@@ -43,7 +43,7 @@ def test_o01_admin_lists_and_force_stops_running_session(me: Node, cp, workspace
                 permission_mode="bypassPermissions",
                 extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
             )
-            b.send_text("Reply with exactly OK and nothing else.")
+            b.send_text(fake({"text": "OK"}))
             turn = b.drain_turn(timeout=60.0)
 
             # 桌面在真实流程里看到 init 事件后会把 SDK session_id 绑回这一行
@@ -80,7 +80,6 @@ def test_o01_admin_lists_and_force_stops_running_session(me: Node, cp, workspace
 
 
 @pytest.mark.case("O-02")
-@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_o02_daemon_crash_self_heals_for_new_session(cp, tmp_account, engine: str) -> None:
     """引擎守护进程意外退出 → 下一条新会话自动恢复，照常能用。
@@ -120,11 +119,11 @@ def test_o02_daemon_crash_self_heals_for_new_session(cp, tmp_account, engine: st
                 permission_mode="bypassPermissions",
                 extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
             )
-            b.send_text("Reply with exactly ACC_O02_B and nothing else.")
+            b.send_text(fake({"text": "ACC_O02_B"}))
         else:
             b.initialize()
             b.thread_start(cwd=cwd, model=model, approval_policy="never", sandbox="danger-full-access")
-            b.turn_start("Reply with exactly ACC_O02_B and nothing else.")
+            b.turn_start(fake({"text": "ACC_O02_B"}))
         turn = b.drain_turn(timeout=120.0)
     finally:
         b.close()
@@ -178,17 +177,17 @@ def test_o03_idle_sessions_are_reclaimed(cp, tmp_account) -> None:
         # 空闲会话：跑完一轮停着。设置下发到节点（心跳 15s）+ 节点按旧间隔睡完一轮（≤60s）
         # + 闲置 60s + 新间隔一轮（20s），留足余量。
         idle = open_session()
-        idle.send_text("Reply with exactly OK and nothing else.")
+        idle.send_text(fake({"text": "OK"}))
         idle.drain_turn(timeout=90.0)
         assert closed_within(idle, 240.0), "空闲回收调成 1 分钟后，停着的会话应被回收"
 
         # 正在跑的会话：一条命令跑 100 秒，期间没有新事件、闲置早超过 1 分钟，
         # 但它在轮内，不能被收。
         busy = open_session()
-        busy.send_text(
-            "Use the Bash tool to run exactly this command: sleep 100 && echo ACC_O03_DONE . "
-            "After it finishes, reply with exactly ACC_O03_DONE and nothing else."
-        )
+        busy.send_text(fake(
+            {"bash": "sleep 100 && echo ACC_O03_DONE"},
+            {"text": "ACC_O03_DONE"},
+        ))
         turn = busy.drain_turn(timeout=300.0)
         assert turn["result"] is not None and turn["result"].get("subtype") == "success", (
             f"跑得比空闲时长还久的一轮不应被打断：{turn['result']!r:.300}"

@@ -1,6 +1,6 @@
 """Team · 触发与路由：W-37 ~ W-42。只经控制面 /team/v1 对外接口。
 
-触发出来的运行会被 lab 节点领走真跑；快档用例断言完立刻停掉，只有 W-42 要真跑引擎。
+触发出来的运行会被 lab 节点领走真跑（模型回话是假的）；快档用例断言完立刻停掉，W-42、W-1039 要让运行一直跑着。
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from lab import Cp, Node
+from lab import ASSIGNED_ISSUE, TEAM_FAKE_PRELUDE, Cp, Node, fake
 from test_team_employees import add_member, must, new_employee, space_with_employees, team
 
 UNFINISHED = ("deferred", "queued", "dispatched", "running", "waiting_local_directory")
@@ -218,14 +218,13 @@ def test_child_done_wakes_parent_once_per_stage(cp: Cp, me: Node) -> None:
 
 
 @pytest.mark.case("W-42")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_steer_comment_into_running_turn(cp: Cp, me: Node, engine: str) -> None:
     with space_with_employees(cp, me) as (sid, made):
-        emp = new_employee(me, sid, made, access="space", engine=engine)["id"]
+        emp = new_employee(me, sid, made, access="space", engine=engine, instructions=TEAM_FAKE_PRELUDE)["id"]
+        # 真的 sleep 120 占住这一轮，期间插入的评论引导进这一轮
         issue = new_issue(me, sid, title="acc-steer",
-                          description="Run the shell command `sleep 120`, then post a short comment saying done.",
+                          description=fake({"bash": "sleep 120"}, {"text": "done"}),
                           assignee_type="employee", assignee_id=emp)
         iid = issue["id"]
         try:
@@ -295,15 +294,13 @@ def test_mentions_in_code_do_not_trigger_employees(cp: Cp, me: Node) -> None:
 
 
 @pytest.mark.case("W-1039")
-@pytest.mark.weekly
-@pytest.mark.slow(1500)
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_employee_mention_steers_running_turn_of_the_mentioned_employee(cp: Cp, me: Node, engine: str) -> None:
     with space_with_employees(cp, me) as (sid, made):
-        a = new_employee(me, sid, made, access="space", engine=engine)["id"]
+        a = new_employee(me, sid, made, access="space", engine=engine, instructions=TEAM_FAKE_PRELUDE)["id"]
         b = new_employee(me, sid, made, access="space", engine=engine)["id"]
         issue = new_issue(me, sid, title="acc-steer-by-employee",
-                          description="Run the shell command `sleep 900`, then post a short comment saying done.",
+                          description=fake({"bash": "sleep 900"}, {"text": "done"}),
                           assignee_type="employee", assignee_id=a)
         iid = issue["id"]
         try:
@@ -313,8 +310,9 @@ def test_employee_mention_steers_running_turn_of_the_mentioned_employee(cp: Cp, 
                 assert time.time() < deadline, "10 分钟内 A 的运行没进入 running"
                 time.sleep(3)
             # B 被成员叫起来，在评论里 @ 正在跑的 A
-            comment(me, iid, f"{m('employee', b)} Post exactly one comment on this issue, as a reply to this message, "
-                             f"that starts with {m('employee', a)} and says: acc steer from B. Do nothing else.")
+            # B 的脚本在这条评论里：发一条以 @A 开头的评论
+            comment(me, iid, f"{m('employee', b)} " + fake({"tool": "issue_comment_add", "input": {
+                "issue_id": ASSIGNED_ISSUE, "content": f"{m('employee', a)} acc steer from B"}}, {"text": "done"}))
             deadline = time.time() + 900
             from_b: list[dict[str, Any]] = []
             while not from_b and time.time() < deadline:

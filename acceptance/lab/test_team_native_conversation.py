@@ -1,6 +1,6 @@
 """Team 原生聊天验收。仅公共 HTTP/SSE；不导入产品模块，不伪造节点上报。
 
-模型驱动的用例走每周档。分页冷读是关闭 SSE 后重新 HTTP 读取；不冒充 CP 重启。
+模型驱动的用例：能由假模型脚本驱动的走快档；W-1002、W-1080 仍要真模型，走每周档。分页冷读是关闭 SSE 后重新 HTTP 读取；不冒充 CP 重启。
 任务执行记录保持 run_messages，不能用它作为聊天正文的验证来源。
 """
 from __future__ import annotations
@@ -15,7 +15,7 @@ from urllib.parse import urlencode
 
 import pytest
 
-from lab import CP_URL, Cp, Node, acc_name, http
+from lab import ASSIGNED_ISSUE, CP_URL, Cp, Node, acc_name, fake, http
 from test_team_chat import new_chat, send
 from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER, add_member
 from test_team_spaces import listen
@@ -275,8 +275,6 @@ def test_reading_history_does_not_stall_live_stream(cp: Cp, me: Node, engine: st
 
 
 @pytest.mark.case("W-1001")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_private_raw_interactions_commands_and_files_deny_space_admin(cp: Cp, me: Node, tmp_account, engine: str) -> None:
     account = tmp_account()
@@ -285,7 +283,7 @@ def test_private_raw_interactions_commands_and_files_deny_space_admin(cp: Cp, me
         add_member(me, sid, account.user_id, role="admin")
         cid = new_chat(me, sid, emp)["id"]
         with listen(other) as outsider:
-            rid = send(me, cid, "只回复 acc-private-native。")["run_id"]
+            rid = send(me, cid, fake({"text": "acc-private-native"}))["run_id"]
             wait_finished(me, cid, rid)
             before = page(me, cid)
             for method, path, body in (
@@ -500,20 +498,21 @@ def test_native_control_waits_for_node_ack_and_can_continue(cp: Cp, me: Node, en
 
 
 @pytest.mark.case("W-1004")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_chat_file_ticket_is_local_to_its_temp_directory(cp: Cp, me: Node, engine: str) -> None:
     name, marker = acc_name("file") + ".txt", acc_name("file-body")
     with team_space(cp, me, engine) as (sid, emp):
         cid, other = new_chat(me, sid, emp)["id"], new_chat(me, sid, emp)["id"]
-        first = send(me, cid, "不要调用工具，只回复 acc-file-root-ready。")["run_id"]
+        first = send(me, cid, fake({"text": "acc-file-root-ready"}))["run_id"]
         wait_finished(me, cid, first)
         destination = must(team("POST", f"/chats/{cid}/file-access", me, {"path": name}), "取得聊天临时目录写入目标")
         assert destination["root"].endswith(f"/tmp/chats/{cid}")
         assert destination["path"] == destination["root"] + "/" + name
-        rid = send(me, cid, f"在 Server 创建文件 {destination['path']}，内容严格是 {marker}。"
-                   f"然后必须使用 {'Read' if engine == 'claude' else '命令行读取'} 读取该绝对路径，确认内容后只回复 acc-file-ready。")["run_id"]
+        # 脚本用 Bash 写进聊天临时目录，再用 Bash 读回来
+        rid = send(me, cid, fake(
+            {"bash": f"printf '%s' {marker} > {destination['path']}"},
+            {"bash": f"cat {destination['path']}"},
+            {"text": "acc-file-ready"}))["run_id"]
         wait_finished(me, cid, rid)
         access = must(team("POST", f"/chats/{cid}/file-access", me, {"path": name}), "申请只读文件票")
         assert access["root"].endswith(f"/tmp/chats/{cid}")
@@ -544,14 +543,14 @@ def test_chat_file_ticket_is_local_to_its_temp_directory(cp: Cp, me: Node, engin
 
 
 @pytest.mark.case("W-1005")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_issue_execution_keeps_public_run_messages(cp: Cp, me: Node, engine: str) -> None:
     marker = acc_name("task-log")
-    with team_space(cp, me, engine) as (sid, emp):
-        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"],
-                          description=f"先用命令行执行 echo {marker}，然后通过团队工具发评论 acc-task-done。")
+    with team_space(cp, me, engine, fake=True) as (sid, emp):
+        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=fake(
+            {"bash": f"echo {marker}"},
+            {"tool": "issue_comment_add", "input": {"issue_id": ASSIGNED_ISSUE, "content": "acc-task-done"}},
+            {"text": "acc-task-done"}))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", run
         records = must(team("GET", f"/runs/{run['id']}/messages", me), "读任务执行记录")

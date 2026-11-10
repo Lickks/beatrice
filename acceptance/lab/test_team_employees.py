@@ -6,6 +6,7 @@ W-05、W-08、W-161 要 docker exec，只在测试机上跑。
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -16,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from lab import CP_URL, Cp, Node, Resp, acc_name, http
+from lab import CP_URL, Cp, Node, Resp, acc_name, fake, http
 from test_team_spaces import listen
 
 
@@ -272,7 +273,7 @@ def test_cancel_all_runs_of_an_employee(cp: Cp, me: Node, tmp_account) -> None:
     with space_with_employees(cp, me) as (sid, made):
         add_member(me, sid, acct.user_id)
         emp = new_employee(me, sid, made, access="space", max_concurrent=1,
-                           instructions="Run the shell command `sleep 600` first, then reply OK.")
+                           instructions=fake({"bash": "sleep 600"}, {"text": "OK"}))
         issues = [must(team("POST", f"/spaces/{sid}/issues", me, {
             "title": acc_name("issue"), "assignee_type": "employee", "assignee_id": emp["id"]}), "建任务派给它")
             for _ in range(2)]
@@ -295,7 +296,7 @@ def test_cancel_all_runs_of_an_employee(cp: Cp, me: Node, tmp_account) -> None:
 def test_space_runs_carry_issue_identifier_and_title(cp: Cp, me: Node) -> None:
     with space_with_employees(cp, me) as (sid, made):
         emp = new_employee(me, sid, made, access="space", max_concurrent=1,
-                           instructions="Run the shell command `sleep 600` first, then reply OK.")
+                           instructions=fake({"bash": "sleep 600"}, {"text": "OK"}))
         issues = [must(team("POST", f"/spaces/{sid}/issues", me, {
             "title": acc_name("issue"), "assignee_type": "employee", "assignee_id": emp["id"]}), "建任务派给它")
             for _ in range(2)]
@@ -375,13 +376,19 @@ def test_draft_chat_keeps_hand_edits_and_changes_what_was_asked(cp: Cp, me: Node
         assert saved["draft"]["instructions"] == second["patch"]["instructions"]
 
 
+#: 起草的假模型脚本：照 Server 约定（employees.py 的 _parse_draft）回一段 JSON——reply 加这次要改的字段
+DRAFT_STANDUP = fake({"text": json.dumps({
+    "reply": "起草好了：每周整理站会纪要，发到任务评论里。", "name": "acc-standup", "description": "整理每周站会纪要",
+    "instructions": "每周一整理上周站会纪要，按人分条，发到对应任务的评论里。"}, ensure_ascii=False)})
+
+
 @pytest.mark.case("W-641")
 def test_unfinished_draft_resumes_and_stays_private(cp: Cp, me: Node, tmp_account) -> None:
     acct = tmp_account()
     other = acct.login()
     with space_with_employees(cp, me) as (sid, _made):
         add_member(me, sid, acct.user_id)
-        turn = draft_turn(me, sid, "claude", "整理每周站会纪要并发到任务评论里")
+        turn = draft_turn(me, sid, "claude", DRAFT_STANDUP)
         did = turn["session_id"]
         assert [d["id"] for d in must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "列未完成草稿")] == [did]
 
@@ -418,13 +425,13 @@ def test_cancelled_draft_turn_is_dropped(cp: Cp, me: Node, tmp_account, engine: 
 
         must(team("POST", f"/spaces/{sid}/employees/draft/cancel", me, {"turn_id": "acc-turn-1"}), "标取消")
         catalog = draft_models(me, sid, engine)
-        r = team("POST", f"/spaces/{sid}/employees/draft", me, {"message": "整理每周站会纪要", "engine": engine,
+        r = team("POST", f"/spaces/{sid}/employees/draft", me, {"message": DRAFT_STANDUP, "engine": engine,
                                                               "model": catalog["models"][0]["id"], "turn_id": "acc-turn-1"})
         assert (r.status, r.code) == (409, "team_employee_draft_cancelled"), f"{r.status} {r.body!r:.300}"
         assert must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "被放弃的那一轮不该留下草稿") == []
 
         # 取消只管那一个 turn_id：换一个照常起草并留下草稿
-        ok = draft_turn(me, sid, engine, "整理每周站会纪要", turn_id="acc-turn-2")
+        ok = draft_turn(me, sid, engine, DRAFT_STANDUP, turn_id="acc-turn-2")
         assert ok["session_id"] and ok["reply"].strip(), ok
         assert [d["id"] for d in must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "列草稿")] == [ok["session_id"]]
 

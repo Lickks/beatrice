@@ -10,9 +10,9 @@ import re
 
 import pytest
 
-from lab import Cp, Node, acc_name
+from lab import ASSIGNED_ISSUE, Cp, Node, acc_name, fake
 from test_team_chat import new_chat, send, wait_reply
-from test_team_tools import ENGINES, by_employee, comments, new_issue, team, team_space, wait_run
+from test_team_tools import ENGINES, by_employee, comments, must, new_issue, team, team_space, wait_run
 
 IMAGE_REF = re.compile(r"!\[猫\]\(attachment://([0-9A-Za-z_-]+)\)")
 
@@ -25,15 +25,13 @@ def blob_size(node: Node, blob_id: str) -> int:
 
 
 @pytest.mark.case("W-1012")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_chat_reply_local_image_becomes_attachment(cp: Cp, me: Node, engine: str) -> None:
     code = acc_name("w1010")
     with team_space(cp, me, engine) as (sid, emp):
         cid = new_chat(me, sid, emp)["id"]
-        send(me, cid, f"在工作区建一个 out 目录，把文件 out/cat.png 写成只有这一行文字（不加换行）：{code}。"
-                      "写完后只回复一行：![猫](out/cat.png)")
+        send(me, cid, fake({"bash": f"mkdir -p out && printf '%s' {code} > out/cat.png"},
+                           {"text": "![猫](out/cat.png)"}))
         reply = wait_reply(me, cid, 1)
         assert not reply["failure_reason"], reply
         match = IMAGE_REF.search(reply["content"])
@@ -42,18 +40,15 @@ def test_chat_reply_local_image_becomes_attachment(cp: Cp, me: Node, engine: str
 
 
 @pytest.mark.case("W-1013")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_comment_local_image_becomes_attachment_and_missing_path_stays(cp: Cp, me: Node, engine: str) -> None:
     code = acc_name("w1011")
     with team_space(cp, me, engine) as (sid, emp):
-        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
-            f"Use the shell to create out/cat.png whose whole content is `{code}` (no trailing newline). "
-            "Then use the beatrice_team tools to post ONE comment on this issue whose content is exactly these two lines:\n"
-            "![猫](out/cat.png)\n"
-            "![缺](out/none.png)\n"
-            "Do nothing else."))
+        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=fake(
+            {"bash": f"mkdir -p out && printf '%s' {code} > out/cat.png"},
+            {"tool": "issue_comment_add", "input": {"issue_id": ASSIGNED_ISSUE,
+                                                    "content": "![猫](out/cat.png)\n![缺](out/none.png)"}},
+            {"text": "done"}))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
         mine = [c for c in by_employee(me, issue["id"], emp) if "![猫]" in c["content"]]
@@ -66,16 +61,14 @@ def test_comment_local_image_becomes_attachment_and_missing_path_stays(cp: Cp, m
 
 
 @pytest.mark.case("W-1014")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_inline_reply_image_is_not_repeated_as_card(cp: Cp, me: Node, engine: str) -> None:
     code = acc_name("w1014")
     with team_space(cp, me, engine) as (sid, emp):
         cid = new_chat(me, sid, emp)["id"]
-        send(me, cid, f"在工作区建一个 out 目录，把 out/cat.png 写成只有这一行文字（不加换行）：{code}。"
-                      "再把 notes.txt 写成 hi，用 attachment_upload 上传 notes.txt。"
-                      "写完后只回复一行：![猫](out/cat.png)")
+        send(me, cid, fake({"bash": f"mkdir -p out && printf '%s' {code} > out/cat.png && printf hi > notes.txt"},
+                           {"tool": "attachment_upload", "input": {"path": "notes.txt"}},
+                           {"text": "![猫](out/cat.png)"}))
         reply = wait_reply(me, cid, 1)
         assert not reply["failure_reason"], reply
         match = IMAGE_REF.search(reply["content"])
@@ -85,16 +78,15 @@ def test_inline_reply_image_is_not_repeated_as_card(cp: Cp, me: Node, engine: st
 
 
 @pytest.mark.case("W-1015")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_task_description_local_image_becomes_attachment(cp: Cp, me: Node, engine: str) -> None:
     code = acc_name("w1015")
     with team_space(cp, me, engine) as (sid, emp):
-        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
-            f"Use the shell to create out/cat.png whose whole content is `{code}` (no trailing newline). "
-            "Then use the beatrice_team tools to create ONE sub-issue of this issue titled `acc-child`, "
-            "status backlog, whose description is exactly `![猫](out/cat.png)`. Do nothing else."))
+        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=fake(
+            {"bash": f"mkdir -p out && printf '%s' {code} > out/cat.png"},
+            {"tool": "issue_create", "input": {"title": "acc-child", "status": "backlog", "parent": ASSIGNED_ISSUE,
+                                               "description": "![猫](out/cat.png)"}},
+            {"text": "done"}))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
         kids = must(team("GET", f"/issues/{issue['id']}/children", me), "列子任务")["issues"]

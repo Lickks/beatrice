@@ -1,6 +1,6 @@
 """Team · 项目共享文件夹（ADR-0038）：
 快档 W-1147（成员经接口管理共享文件夹：上传、列表、改名、删除后从最近删除找回、历史版本、整个文件夹打 zip；一个项目只能一个）；
-周档 [双]（Claude、Codex 各跑）W-1148（两名数字员工先后在同一个共享文件夹上干活：前一个写的文件后一个读得到、改了，
+[双]（Claude、Codex 各跑）W-1148（两名数字员工先后在同一个共享文件夹上干活：前一个写的文件后一个读得到、改了，
 共享文件夹里留下后一个的版本和它的署名；运行记录写着同步结果）。
 
 只经控制面 /team/v1 对外接口。老的空目录 / 上传资源转成共享文件夹（W-1149）造不出来（接口已不收这两种来源），见清单。
@@ -15,7 +15,7 @@ from urllib.parse import quote
 
 import pytest
 
-from lab import CP_URL, Cp, Node, acc_name, http
+from lab import CP_URL, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake, http
 from test_team_employees import new_employee, space_with_employees
 from test_team_tools import ENGINES, must, new_issue, team, wait_run
 
@@ -78,19 +78,18 @@ def test_members_manage_the_shared_folder(cp: Cp, me: Node) -> None:
 
 
 @pytest.mark.case("W-1148")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_two_employees_share_the_files_of_a_project(cp: Cp, me: Node, engine: str) -> None:
     secret = acc_name("w1148")
     with space_with_employees(cp, me) as (sid, made):
-        first = new_employee(me, sid, made, engine=engine, access="space")
-        second = new_employee(me, sid, made, engine=engine, access="space")
+        first = new_employee(me, sid, made, engine=engine, access="space", instructions=TEAM_FAKE_PRELUDE)
+        second = new_employee(me, sid, made, engine=engine, access="space", instructions=TEAM_FAKE_PRELUDE)
         project, rid = shared_project(me, sid)
         put(me, rid, "brief.txt", f"code word: {secret}\n".encode())
+        # 第一个员工直接写暗号（不靠模型读 brief），第二个员工在同一文件后面追加一行
         one = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=first["id"],
-                        description=("Read `brief.txt` in your working directory. Create `notes/answer.txt` whose only "
-                                     "line is the code word from brief.txt. Do nothing else."))
+                        description=fake({"bash": f"mkdir -p notes && printf '%s\\n' {secret} > notes/answer.txt"},
+                                         {"text": "done"}))
         run1 = wait_run(me, one["id"])
         assert run1["status"] == "completed", f"第一个员工没跑完: {run1.get('failure_reason')} {run1.get('error')!r:.300}"
         detail = must(team("GET", f"/runs/{run1['id']}", me), "取运行")
@@ -101,8 +100,7 @@ def test_two_employees_share_the_files_of_a_project(cp: Cp, me: Node, engine: st
         assert (row["updated_by_type"], row["updated_by_id"], row["issue_id"]) == ("employee", first["id"], one["id"]), row
 
         two = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=second["id"],
-                        description=("In your working directory, append a second line `checked` to `notes/answer.txt` "
-                                     "(keep the first line). Do nothing else."))
+                        description=fake({"bash": "echo checked >> notes/answer.txt"}, {"text": "done"}))
         run2 = wait_run(me, two["id"])
         assert run2["status"] == "completed", f"第二个员工没跑完: {run2.get('failure_reason')} {run2.get('error')!r:.300}"
         lines = get(me, rid, f"/content?path={quote('notes/answer.txt')}").decode().strip().splitlines()

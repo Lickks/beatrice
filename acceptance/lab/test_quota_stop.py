@@ -1,7 +1,7 @@
 """账号额度用完时 Server 叫停正在跑的 agent：T-19 [双][临时号]。
 
-临时号的 5 小时额度设成 1000 tokens，执行入口确认会话归属，节点按调用记账，
-开一轮要跑好几分钟的活。第一次模型调用就会超额：
+临时号的 5 小时额度设成 100 tokens，执行入口确认会话归属，节点按调用记账，
+开一轮要跑好几分钟的活（假模型每次回话固定 120 tokens，第一次模型调用就会超额）：
 节点入账（10 秒一轮，Claude daemon 20 秒落一次账）后叫停这一轮，并在流里留一条带
 重置时刻的额度错误——桌面据此显示提示、额度恢复后自动续跑。
 """
@@ -13,17 +13,14 @@ import time
 import pytest
 
 from bridge import ClaudeBridge, CodexBridge, pick_cheap_model
-from lab import Node, acc_name
+from lab import Node, acc_name, fake
 from metering import _claude_engine_session_id
 
 CLAUDE_BIN = "/usr/local/bin/claude"
-LIMIT = 1_000
+LIMIT = 100
 #: 入账 + 叫停最多等这么久（daemon 落账 20 秒 + 节点扫描 10 秒，再留余量）。
 STOP_WAIT = 150.0
-LONG_TASK = (
-    "Run the shell command `sleep 20` six times, each as a separate command, one after another. "
-    "Then reply with exactly DONE."
-)
+LONG_TASK = fake(*([{"bash": "sleep 20"}] * 6), {"text": "DONE"})
 
 
 def _setup(cp, tmp_account) -> tuple[Node, str, str]:

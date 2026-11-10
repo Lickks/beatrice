@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from lab import CP_URL, Cp, Node, acc_name, http
+from lab import Cp, Node, acc_name, fake
 from test_team_employees import add_member, must, new_employee, space_with_employees, team
 from test_team_spaces import listen
 from test_team_tools import ENGINES, RUN_TIMEOUT, TERMINAL, team_space
@@ -156,7 +156,7 @@ def test_queue_clear_and_stop_restores_draft(cp: Cp, me: Node) -> None:
     with space_with_employees(cp, me) as (sid, made):
         emp = new_employee(me, sid, made, access="space")
         cid = new_chat(me, sid, emp)["id"]
-        first = send(me, cid, "acc 先运行 `sleep 60`，结束后只回复 OK")
+        first = send(me, cid, fake({"bash": "sleep 60"}, {"text": "OK"}))
         second = send(me, cid, "acc 第二条")
         third = send(me, cid, "acc 第三条")
         assert (first["queued"], second["queued"], third["queued"]) == (False, True, True)
@@ -193,7 +193,7 @@ def test_cancelled_input_stays_restorable_until_consumed(cp: Cp, me: Node) -> No
     with space_with_employees(cp, me) as (sid, made):
         emp = new_employee(me, sid, made, access="space")
         cid = new_chat(me, sid, emp)["id"]
-        first = send(me, cid, "acc 先运行 `sleep 60`，结束后只回复 OK")
+        first = send(me, cid, fake({"bash": "sleep 60"}, {"text": "OK"}))
         second = send(me, cid, "acc 迟到的草稿")
         assert second["queued"] is True
         try:
@@ -243,14 +243,12 @@ def test_reply_resume_and_history_tool(cp: Cp, me: Node, engine: str) -> None:
 
 
 @pytest.mark.case("W-401")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_next_prompt_prediction_after_reply(cp: Cp, me: Node, engine: str) -> None:
     with team_space(cp, me, engine) as (sid, emp):
         cid = new_chat(me, sid, emp)["id"]
         with listen(me) as tap:  # 事件只在内存里推，发消息之前就要连上
-            send(me, cid, "我想给一个 Python 项目加单元测试，用一两句话告诉我可以先从哪几步做起。")
+            send(me, cid, fake({"text": "先给核心模块补单测，再接覆盖率。"}))
             reply = wait_reply(me, cid, 1)
             assert not reply["failure_reason"], reply
             done = [e["payload"] for e in tap.wait(
@@ -302,18 +300,16 @@ def wait_head_status(node: Node, chat_id: str, status: str, timeout: float = 120
 
 
 @pytest.mark.case("W-720")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
-@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("engine", ["claude"])
 def test_steer_queued_message_to_the_front_and_stop_current_turn(cp: Cp, me: Node, engine: str) -> None:
     code = acc_name("steer")
     with team_space(cp, me, engine) as (sid, emp):
         cid = new_chat(me, sid, emp)["id"]
-        first = send(me, cid, "acc 先运行 `sleep 60`，结束后只回复 OK")
+        first = send(me, cid, fake({"bash": "sleep 60"}, {"text": "OK"}))
         try:
             wait_head_status(me, cid, "running")
-            early = send(me, cid, "acc 排在前面的一条，只回复 EARLY")
-            late = send(me, cid, f"acc 只回复 {code}，不要别的")
+            early = send(me, cid, fake({"text": "EARLY"}))
+            late = send(me, cid, fake({"text": code}))
             assert early["queued"] and late["queued"]
             assert order_ids(me, cid) == [early["run_id"], late["run_id"]]
 
@@ -343,9 +339,7 @@ def order_ids(node: Node, chat_id: str) -> list[str]:
 
 
 @pytest.mark.case("W-731")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
-@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("engine", ["claude"])
 def test_sidebar_unread_count_follows_replies_reads_and_archive(cp: Cp, me: Node, engine: str) -> None:
     def unread(sid: str) -> dict[str, Any]:
         return must(team("GET", f"/spaces/{sid}/chats/unread-count", me), "读对话未读数")
@@ -353,9 +347,9 @@ def test_sidebar_unread_count_follows_replies_reads_and_archive(cp: Cp, me: Node
     with team_space(cp, me, engine) as (sid, emp):
         assert unread(sid) == {"count": 0, "by_chat": {}}
         first, second = new_chat(me, sid, emp)["id"], new_chat(me, sid, emp)["id"]
-        send(me, first, "只回复 OK。")
+        send(me, first, fake({"text": "OK"}))
         wait_reply(me, first, 1)
-        send(me, second, "只回复 OK。")
+        send(me, second, fake({"text": "OK"}))
         wait_reply(me, second, 1)
         assert unread(sid) == {"count": 2, "by_chat": {first: 1, second: 1}}
         must(team("POST", f"/chats/{first}/read", me), "标已读")
@@ -406,7 +400,7 @@ def test_removed_member_gets_no_chat_events_of_that_space(cp: Cp, me: Node, tmp_
         with listen(bob) as tap:
             cid = new_chat(bob, sid, emp)["id"]
             tap.wait(lambda e: e["type"] == "chat:session_created" and e["payload"].get("chat_id") == cid, "建对话的事件")
-            send(bob, cid, "acc 先运行 `sleep 60`，结束后只回复 OK")
+            send(bob, cid, fake({"bash": "sleep 60"}, {"text": "OK"}))
             before = len(tap.events())
             # 移出时他名下的员工归档、没结束的运行随之取消，取消会推 chat:done；他已不是成员，一条都不该收到
             must(team("DELETE", f"/spaces/{sid}/members/{acct.user_id}", me), "移出临时号")

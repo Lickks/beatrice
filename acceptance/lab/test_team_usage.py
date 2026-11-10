@@ -1,6 +1,6 @@
 """Team · 用量：W-71、W-72、W-98、W-360。只经控制面 /team/v1 对外接口。
 
-W-71、W-360 用一次马上停掉的运行（已结束、不花钱）看接口口径与可见性；W-72、W-98 要数字员工在节点上真跑完（[双]）。
+W-71、W-360 用一次马上停掉的运行（已结束、不花钱）看接口口径与可见性；W-72、W-98 让数字员工在节点上跑完一次（[双]，模型回话是假的）。
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from typing import Any, Iterator
 
 import pytest
 
-from lab import Cp, Node, acc_name
+from lab import TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake
 from test_team_employees import add_member, must, new_employee, space_with_employees, team
 from test_team_squads import runs, stop_all
 
@@ -89,13 +89,18 @@ def test_employee_activity_and_run_counts_hide_unseen_employees(cp: Cp, me: Node
 
 
 @contextmanager
-def finished_run(cp: Cp, me: Node, engine: str) -> Iterator[tuple[str, dict[str, Any], str, dict[str, Any]]]:
-    """数字员工真跑完一个任务：(空间 id, 数字员工, 任务 id, 这次运行)。"""
+def finished_run(cp: Cp, me: Node, engine: str, script: tuple[dict, ...] | None = None,
+                 ) -> Iterator[tuple[str, dict[str, Any], str, dict[str, Any]]]:
+    """数字员工真跑完一个任务：(空间 id, 数字员工, 任务 id, 这次运行)。
+    给了 script 就用假模型按这些步骤回话（员工指令挂开场脚本），不给则真模型照原话跑。"""
     with space_with_employees(cp, me) as (sid, made):
-        emp = new_employee(me, sid, made, access="space", engine=engine)
+        emp = new_employee(me, sid, made, access="space", engine=engine,
+                           **({"instructions": TEAM_FAKE_PRELUDE} if script else {}))
+        description = (fake(*script) if script else
+                       "Reply with a one-line comment saying OK on this issue, then stop.")
         issue = must(team("POST", f"/spaces/{sid}/issues", me, {
             "title": acc_name("usage"), "assignee_type": "employee", "assignee_id": emp["id"],
-            "description": "Reply with a one-line comment saying OK on this issue, then stop."}), "建任务")
+            "description": description}), "建任务")
         try:
             run = wait_ended(me, issue["id"])
         finally:
@@ -105,11 +110,9 @@ def finished_run(cp: Cp, me: Node, engine: str) -> Iterator[tuple[str, dict[str,
 
 
 @pytest.mark.case("W-72")
-@pytest.mark.weekly
-@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_finished_run_shows_up_consistently(cp: Cp, me: Node, engine: str) -> None:
-    with finished_run(cp, me, engine) as (sid, emp, issue_id, run):
+    with finished_run(cp, me, engine, script=({"text": "OK"},)) as (sid, emp, issue_id, run):
         got = usage(me, f"/issues/{issue_id}/usage")
         row = next(r for r in got["runs"] if r["id"] == run["id"])
         tokens = row["input_tokens"] + row["output_tokens"] + row["cache_read_tokens"] + row["cache_creation_tokens"]
@@ -126,12 +129,10 @@ def test_finished_run_shows_up_consistently(cp: Cp, me: Node, engine: str) -> No
 
 
 @pytest.mark.case("W-98")
-@pytest.mark.weekly
-@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_cost_is_priced_by_model_or_flagged_unpriced(cp: Cp, me: Node, engine: str) -> None:
     """费用照 Multica 按模型价目表估算：价目表里有的模型费用 > 0；没有的费用 0、tokens 照计，任务用量列出它。"""
-    with finished_run(cp, me, engine) as (_sid, _emp, issue_id, run):
+    with finished_run(cp, me, engine, script=({"text": "OK"},)) as (_sid, _emp, issue_id, run):
         got = usage(me, f"/issues/{issue_id}/usage")
         row = next(r for r in got["runs"] if r["id"] == run["id"])
         assert row["model"] and row["input_tokens"] + row["output_tokens"] > 0, row

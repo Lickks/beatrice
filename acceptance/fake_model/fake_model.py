@@ -25,7 +25,7 @@
 按请求里最靠后的那条指令走，从它第一次出现的地方数 agent 已经回过几次（被工具结果原样带回来不算新指令）；
 agent 自己说的话（含调工具的参数）不算指令来源。
 团队任务的提示词不带描述：员工指令里放一段「先 issue_get 读任务」的开场脚本，读回来的描述里那条更靠后，接着就由它管。
-请求里没有工具（起标题、摘要这类碎活）时只回一句文字，不按脚本走。
+请求里没有工具（起标题、摘要、起草这类）时：脚本这一步是文字就照回，否则只回一句敷衍话。
 
     FAKE_MODEL_UPSTREAM=http://10.0.9.221:3000 python3 fake_model.py   # 默认听 0.0.0.0:3000
 """
@@ -321,7 +321,7 @@ def responses_reply(step: dict | None, body: dict) -> dict:
         if "bash" in step:
             target, args = "exec_command", {"cmd": step["bash"]}
         elif "tool" in step:
-            target, args = f"mcp__{TEAM_CALL}", {"name": step["tool"], "args": step.get("input") or {}}
+            target, args = _code_mode_target(step["tool"], step.get("input") or {}, body)
         else:
             return _message_item(str(step.get("text", DONE_TEXT)))
         js = f"const r = await tools.{target}({json.dumps(args, ensure_ascii=False)});\ntext(JSON.stringify(r));"
@@ -341,6 +341,17 @@ def responses_reply(step: dict | None, body: dict) -> dict:
         name, args = route_tool(step["tool"], step.get("input") or {}, names, body)
         return _function_call(name, args, call_id)
     return _message_item(str(step.get("text", DONE_TEXT)))
+
+
+def _code_mode_target(name: str, args: dict, body: Any) -> tuple[str, dict]:
+    """code mode 下 tools.<名字> 用哪个：写了完整的 mcp__服务__工具 就用它；请求里提到过 mcp__*__<名字> 就用那个；
+    都没有就当团队工具，走 beatrice_team 的 call_tool。"""
+    if name.startswith("mcp__"):
+        return name, args
+    hit = re.search(rf"\bmcp__\w+?__{re.escape(name)}\b", "\n".join(strings(body)))
+    if hit:
+        return hit.group(0), args
+    return f"mcp__{TEAM_CALL}", {"name": name, "args": args}
 
 
 def _function_call(name: str, args: dict, call_id: str) -> dict:
@@ -433,10 +444,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _scripted(self, found: tuple[list[dict], int], has_tools: bool) -> dict | None | bool:
         """返回这一次要回的步骤（None = 脚本用完）；返回 False 表示已经回了错误。"""
-        if not has_tools:
-            return {"text": AUX_TEXT}
         script, done = found
         step = script[done] if done < len(script) else None
+        if not has_tools:  # 起标题、摘要、起草这类不给工具的请求：脚本这一步是文字就照回，否则回一句敷衍话
+            return {"text": step["text"]} if step and "text" in step else {"text": AUX_TEXT}
         if step and step.get("sleep"):
             time.sleep(float(step["sleep"]))
         if step and "error" in step:

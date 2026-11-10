@@ -14,7 +14,7 @@ from contextlib import contextmanager
 
 import pytest
 
-from lab import Cp, Node, acc_name, target_sh
+from lab import Cp, Node, acc_name, fake, target_sh
 from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER
 from test_team_tools import ENGINES, must, need_docker, new_issue, team, team_space, wait_run
 
@@ -26,6 +26,12 @@ def git_sh(script: str) -> str:
                        timeout=60)
     assert p.returncode == 0, f"{script!r} 失败: {p.stdout}{p.stderr}"
     return p.stdout.strip()
+
+
+def push_script(secret: str) -> str:
+    """假模型脚本：在工作目录（项目的 Git 检出）建一个文件、提交、推当前分支到 origin。"""
+    return fake({"bash": f"printf '%s' {secret} > {secret}.txt && git add {secret}.txt && "
+                         f"git commit -q -m {secret} && git push -q origin HEAD"}, {"text": "pushed"})
 
 
 def seg(value: str) -> str:
@@ -51,8 +57,6 @@ def git_daemon() -> Iterator[tuple[str, str]]:
 
 
 @pytest.mark.case("W-82")
-@pytest.mark.weekly
-@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_employee_pushes_task_branch_on_git_resource(cp: Cp, me: Node, engine: str) -> None:
     need_docker()
@@ -63,9 +67,7 @@ def test_employee_pushes_task_branch_on_git_resource(cp: Cp, me: Node, engine: s
         must(team("POST", f"/projects/{project}/resources", me,
                   {"kind": "awb", "ref": {"source": "git", "git_url": url, "ref": "main"}}), "挂 Git 资源")
         issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
-                          description=(f"In your working directory (the project's Git checkout), create a file named "
-                                       f"`{secret}.txt` whose only content is `{secret}`, commit it, and push the "
-                                       "current branch to origin. Do nothing else."))
+                          description=push_script(secret))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run.get('failure_reason')} {run.get('error')!r:.600}"
         branch = f"agent/e{emp['number']}/{seg(issue['identifier'])}"
@@ -77,8 +79,6 @@ def test_employee_pushes_task_branch_on_git_resource(cp: Cp, me: Node, engine: s
 
 
 @pytest.mark.case("W-83")
-@pytest.mark.weekly
-@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_employee_writes_file_on_ssh_resource(cp: Cp, me: Node, engine: str) -> None:
     need_docker()
@@ -93,9 +93,9 @@ def test_employee_writes_file_on_ssh_resource(cp: Cp, me: Node, engine: str) -> 
                       {"kind": "ssh", "ref": {"host": TARGET_HOST, "port": 22, "user": TARGET_USER, "auth": "password",
                                               "dir": remote_dir}, "secret": TARGET_PASSWORD}), "挂 SSH 机器")
             issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
-                              description=(f"Using your SSH tools, on host `{host_id}` write a file "
-                                           f"`{remote_dir}/{secret}.txt` whose only content is `{secret}`. "
-                                           "Do nothing else."))
+                              description=fake({"tool": "ssh_exec", "input": {
+                                  "host": host_id, "command": f"printf '%s' {secret} > {remote_dir}/{secret}.txt"}},
+                                  {"text": "done"}))
             run = wait_run(me, issue["id"])
             assert run["status"] == "completed", f"运行没成功: {run.get('failure_reason')} {run.get('error')!r:.600}"
             rc, out = target_sh(f"cat {remote_dir}/{secret}.txt")
@@ -117,17 +117,13 @@ def push_task(me: Node, sid: str, emp: dict, url: str, secret: str) -> str:
     must(team("POST", f"/projects/{project}/resources", me,
               {"kind": "awb", "ref": {"source": "git", "git_url": url, "ref": "main"}}), "挂 Git 资源")
     issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
-                      description=(f"In your working directory (the project's Git checkout), create a file named "
-                                   f"`{secret}.txt` whose only content is `{secret}`, commit it with `git commit` "
-                                   "(any message), and push the current branch to origin. Do nothing else."))
+                      description=push_script(secret))
     run = wait_run(me, issue["id"])
     assert run["status"] == "completed", f"运行没成功: {run.get('failure_reason')} {run.get('error')!r:.600}"
     return f"agent/e{emp['number']}/{seg(issue['identifier'])}"
 
 
 @pytest.mark.case("W-620")
-@pytest.mark.weekly
-@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_employee_commit_carries_trigger_co_author(cp: Cp, me: Node, engine: str) -> None:
     need_docker()
@@ -140,8 +136,6 @@ def test_employee_commit_carries_trigger_co_author(cp: Cp, me: Node, engine: str
 
 
 @pytest.mark.case("W-621")
-@pytest.mark.weekly
-@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_employee_commit_has_no_co_author_when_setting_off(cp: Cp, me: Node, engine: str) -> None:
     need_docker()

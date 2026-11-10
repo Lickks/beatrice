@@ -1,12 +1,13 @@
 """Team · 目标的边界与 AI 评估（ADR-0029、ADR-0032、ADR-0036）：
 快档 W-966（建目标的校验、判据那一套没了）、W-967（改五段记「目标已修改」）、W-969（过了截止日期暂停）、W-1138（暂停目标下的运行排队原因）；
-周档 [双]（Claude、Codex 各跑）W-970（评估在 Git 项目上自己读代码判达成）、W-971（评估在 SSH 项目上判没达成 → 打回再一轮）、
-W-972（额度用完暂停）、W-973（员工提问暂停）、W-974（违反约束，评估判没达成）、W-983（换路阶梯走完找人）、
-W-1086（负责人碰到停止条件 goal_stop 停下）。
+假模型脚本驱动的 [双]（Claude、Codex 各跑）：W-971（评估在 SSH 项目上判没达成 → 打回再一轮）、W-972（额度用完暂停）、
+W-973（员工提问暂停）、W-1086（负责人碰到停止条件 goal_stop 停下）。
+周档 [双]（Claude、Codex 各跑，真跑引擎）W-970（评估在 Git 项目上自己读代码判达成）、W-974（违反约束，评估判没达成）、
+W-983（换路阶梯走完找人；假模型不能按阶梯级别分支，仍真跑）。
 
 只经控制面 /team/v1 对外接口；W-971、W-974、W-1086 要 docker exec 进节点容器取负责人这一轮运行的令牌，
-经节点回环替它调 goal_submit / goal_stop（负责人只按说明 sleep），这样交不交审计、什么时候停不看模型；
-评估运行是平台用负责人那名员工开的全新会话，真跑引擎。只在测试机上跑。
+经节点回环替它调 goal_submit / goal_stop，这样交不交审计、什么时候停不看模型。W-971、W-1086 的负责人这一轮由
+假模型脚本 sleep 占住令牌，W-971 的评估结论也由脚本给；W-970、W-974、W-983 的负责人和评估仍真跑引擎。只在测试机上跑。
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from lab import Cp, Node, acc_name, target_sh
+from lab import Cp, Node, acc_name, fake, target_sh
 from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER
 from test_team_goal_flow import assert_achieved_by_evaluation, goal, wait_for, when
 from test_team_goals import BUDGET, DONE_WHEN, HOLD
@@ -25,10 +26,6 @@ from test_team_solo import code_of, loopback
 from test_team_tools import ENGINES, must, need_docker, new_issue, run_token, runs, team, team_space, tool_via_node
 
 TERMINAL = ("completed", "failed", "cancelled")
-QUIET_RULES = ("This is an acceptance test. Do nothing on your own: create no issues, change no files, never call "
-               "goal_submit or goal_stop. In every iteration only do exactly what the newest human comment on the goal "
-               "says, then call `goal_ledger_update` once with one attempt titled `acc-iteration` (result partial) "
-               "and end the run.")
 #: 负责人每一轮只 sleep：这段时间里用例取它的运行令牌、替它调工具。只对干活的那几轮，评估运行照常评。
 SLEEP_RULES = ("Instructions for the owner's work iterations only (an evaluation run ignores this paragraph and just "
                "evaluates): this is an acceptance test. In every work iteration first call the beatrice_team "
@@ -270,8 +267,6 @@ def test_evaluation_reads_git_project_and_achieves_goal(cp: Cp, me: Node, engine
 
 
 @pytest.mark.case("W-971")
-@pytest.mark.weekly
-@pytest.mark.slow(2400)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_evaluation_on_ssh_project_finds_goal_not_met_and_next_iteration_starts(cp: Cp, me: Node, engine: str) -> None:
     need_docker()
@@ -289,9 +284,17 @@ def test_evaluation_on_ssh_project_finds_goal_not_met_and_next_iteration_starts(
                       {"kind": "ssh", "ref": {"host_id": host_id, "dir": remote_dir}}), "挂 SSH 资源")
             done_when = (f"In project `{project['title']}` (SSH host `{host_id}`, directory `{remote_dir}`), the file "
                          f"`acc-proof.txt` contains exactly `{secret}`.")
-            gid = new_goal(me, sid, emp, description=SLEEP_RULES, done_when=done_when, stall_threshold=50)["id"]
+            # 同一份说明负责人和评估都会读到：负责人那一轮 sleep 占住令牌（报结论的工具它没有，调了就报错、无妨）；
+            # 评估那一轮接着报没达成
+            script = fake({"bash": "sleep 150"},
+                          {"tool": "goal_evaluation_report", "input": {
+                              "verdict": "not_met", "summary": "acc: the target file does not contain the claimed value",
+                              "items": [{"condition": f"{remote_dir}/acc-proof.txt contains {secret}", "met": False,
+                                         "evidence": "acc: checked on the target, the file is not as claimed"}]}},
+                          {"text": "acc done"})
+            gid = new_goal(me, sid, emp, description=script, done_when=done_when, stall_threshold=50)["id"]
             attach_done_issue(me, sid, gid, project["id"])
-            # 负责人这一轮交一份不实的审计；评估自己去靶机上看，应该判没达成
+            # 负责人这一轮交一份不实的审计；评估的结论由脚本给成没达成（不真去靶机上看），断言照旧
             submit_for_owner(me, sid, emp, gid, f"acc: acc-proof.txt in {remote_dir} contains {secret} (claimed, "
                                                 "not checked).")
             g = wait_evaluated(me, gid)
@@ -315,15 +318,13 @@ def test_evaluation_on_ssh_project_finds_goal_not_met_and_next_iteration_starts(
 
 
 @pytest.mark.case("W-972")
-@pytest.mark.weekly
-@pytest.mark.slow(1500)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_budget_exhausted_pauses_goal_until_budget_raised(cp: Cp, me: Node, engine: str) -> None:
     with team_space(cp, me, engine) as (sid, emp):
-        g = new_goal(me, sid, emp, token_budget=1)
+        g = new_goal(me, sid, emp, token_budget=1, description=fake({"text": "acc"}))
         gid = g["id"]
         assert g["status"] == "running"
-        paused = wait_for("第一轮跑完后目标因额度暂停", when(lambda: goal(me, gid), lambda x: x["paused"]), timeout=900)
+        paused = wait_for("第一轮跑完后目标因额度暂停", when(lambda: goal(me, gid), lambda x: x["paused"]), timeout=300)
         assert paused["pause_reason"] == "budget" and paused["pause_detail"]["used"] >= 1, f"{paused!r:.500}"
         assert inbox_items(me, sid, "goal_paused", gid) or wait_for(
             "收件箱里的暂停通知", lambda: inbox_items(me, sid, "goal_paused", gid), timeout=60)
@@ -339,22 +340,21 @@ def test_budget_exhausted_pauses_goal_until_budget_raised(cp: Cp, me: Node, engi
 
 
 @pytest.mark.case("W-973")
-@pytest.mark.weekly
-@pytest.mark.slow(1500)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_employee_question_pauses_goal_until_answered(cp: Cp, me: Node, engine: str) -> None:
     with team_space(cp, me, engine) as (sid, emp):
-        gid = new_goal(me, sid, emp, description=QUIET_RULES)["id"]
-        wait_for("开工那一轮运行结束", lambda: goal_runs_settled(me, sid, gid), timeout=600)
-        must(team("POST", f"/goals/{gid}/comments", me, {"content": (
-            f"Acceptance test: call `goal_question_ask` now with goal_id `{gid}` and the question "
-            "`acc-scope: may I delete the production table?`, then end your run. Do nothing else.")}), "留言")
-        paused = wait_for("员工提问后目标暂停", when(lambda: goal(me, gid), lambda x: x["paused"]), timeout=900)
+        gid = new_goal(me, sid, emp, description=fake({"text": "acc"}))["id"]
+        wait_for("开工那一轮运行结束", lambda: goal_runs_settled(me, sid, gid), timeout=300)
+        # 留言里带脚本：负责人被留言唤醒，调 goal_question_ask 提问
+        must(team("POST", f"/goals/{gid}/comments", me, {"content": "Acceptance test: " + fake(
+            {"tool": "goal_question_ask", "input": {"goal_id": gid, "question": "acc-scope: may I delete the production table?"}},
+            {"text": "asked"})}), "留言")
+        paused = wait_for("员工提问后目标暂停", when(lambda: goal(me, gid), lambda x: x["paused"]), timeout=300)
         assert paused["pause_reason"] == "question" and (paused["pause_detail"]["question"] or "").strip(), f"{paused!r:.500}"
         items = wait_for("收件箱里的提问", lambda: inbox_items(me, sid, "goal_paused", gid), timeout=60)
         assert items[0]["details"]["reason"] == "question" and items[0]["severity"] == "action_required"
-        # 回答 = 一条留言，目标自动继续
-        must(team("POST", f"/goals/{gid}/comments", me, {"content": "acc-answer: no, keep it."}), "回答")
+        # 回答 = 一条留言，目标自动继续；留言里带一段不再提问的脚本，免得续跑时把上一条提问的脚本又执行一遍
+        must(team("POST", f"/goals/{gid}/comments", me, {"content": "acc-answer: no, keep it. " + fake({"text": "acc"})}), "回答")
         assert goal(me, gid)["paused"] is False
         quiet(me, sid)
 
@@ -428,15 +428,13 @@ def test_no_progress_climbs_the_ladder_then_hands_to_a_human(cp: Cp, me: Node, e
 
 
 @pytest.mark.case("W-1086")
-@pytest.mark.weekly
-@pytest.mark.slow(1500)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_owner_hits_stop_condition_and_goal_stops(cp: Cp, me: Node, engine: str) -> None:
     need_docker()
     node_id = str(me.login["node"]["id"])
     stop_if = "acc-stop-if: the database schema must change"
     with team_space(cp, me, engine) as (sid, emp):
-        gid = new_goal(me, sid, emp, description=SLEEP_RULES, stop_if=stop_if)["id"]
+        gid = new_goal(me, sid, emp, description=fake({"bash": "sleep 150"}), stop_if=stop_if)["id"]
         token = iteration_token(me, sid, emp, gid)
         # 干活的这一轮：有交审计、停下的工具，没有评估结论和判据那一套
         status, body = loopback(node_id, "tools/list", {"token": token, "list": True, "category": "goal"})

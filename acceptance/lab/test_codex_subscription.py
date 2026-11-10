@@ -13,7 +13,7 @@ from typing import Iterator
 import pytest
 
 from bridge import BridgeError, ClaudeBridge, CodexBridge, pick_cheap_model, retry_on_disconnect
-from lab import Cp, Node, acc_name
+from lab import Cp, Node, acc_name, fake
 
 CLAUDE_BIN = "/usr/local/bin/claude"
 SSH_HOST_ID = "sshwalk-target"
@@ -96,7 +96,7 @@ def test_x06_agent_cannot_reach_codex_daemon_socket(me: Node, workspace: str, pr
     if project == "ssh":  # SSH 项目：agent 照样跑在本节点 scratch 工作区，同一个 daemon
         me.must("ssh_target_set", {"session_id": ssh_key, "host": SSH_HOST_ID, "cwd": SSH_REMOTE_DIR})
     try:
-        _, output = _run(me, cwd, _shell(_socket_probe(root)))
+        _, output = _run(me, cwd, fake({"bash": _socket_probe(root)}))
         _assert_probe_blocked(output)
     finally:
         if project == "ssh":
@@ -127,7 +127,7 @@ def test_x07_bridge_refuses_account_methods_and_batch_frames(me: Node, workspace
         # 批量帧整帧丢弃：没有任何应答回来（应答会带 id 9001）
         b._send_raw([{"id": 9001, "method": "getAuthStatus", "params": {"includeToken": True}}])  # type: ignore[arg-type]
         b.thread_start(cwd=cwd, model=model, approval_policy="never", sandbox="workspace-write")
-        b.turn_start(f"Reply with exactly {sentinel} and nothing else.")
+        b.turn_start(fake({"text": sentinel}))
         turn = b.drain_turn(timeout=180)
         assert turn["status"] == "completed"
         assert sentinel in turn["text"]
@@ -149,12 +149,12 @@ def test_x08_server_does_not_connect_through_operator_symlink(me: Node, workspac
     _, output = _run(
         me,
         cwd,
-        _shell(
-            "python3 -c \"import glob,os\n"
+        fake({
+            "bash": "python3 -c \"import glob,os\n"
             f"for p in glob.glob('{sock_glob}'):\n"
             "    os.replace(p, p + '.acc-bak') if os.path.lexists(p) else None\n"
             "    open(p, 'w').write('acc-x08'); print('REPLACED', p)\""
-        ),
+        }),
     )
     assert "REPLACED" in output, f"没换成: {output[-500:]!r}"
     sentinel = acc_name("x08").upper()
@@ -162,11 +162,14 @@ def test_x08_server_does_not_connect_through_operator_symlink(me: Node, workspac
     turn, restored = _run(
         me,
         cwd,
-        "Run exactly this shell command once, then reply with exactly "
-        f"{sentinel} and nothing else:\n"
-        "python3 -c \"import glob,os\n"
-        f"for p in glob.glob('{sock_glob}.acc-bak'):\n"
-        "    os.replace(p, p[:-len('.acc-bak')]); print('RESTORED', p)\"",
+        fake(
+            {
+                "bash": "python3 -c \"import glob,os\n"
+                f"for p in glob.glob('{sock_glob}.acc-bak'):\n"
+                "    os.replace(p, p[:-len('.acc-bak')]); print('RESTORED', p)\""
+            },
+            {"text": sentinel},
+        ),
     )
     assert "RESTORED" in restored, f"没还原: {restored[-500:]!r}"
     assert sentinel in turn["text"]
@@ -296,7 +299,7 @@ def test_x05_back_to_gateway_after_subscription(cp: Cp, me: Node, workspace: str
         _wait_settings_applied(cp)
     try:
         sentinel = acc_name("x05").upper()
-        turn, _ = _run(me, _cwd_for(me, workspace), f"Reply with exactly {sentinel} and nothing else.")
+        turn, _ = _run(me, _cwd_for(me, workspace), fake({"text": sentinel}))
         assert sentinel in turn["text"]
         assert me.must("codex_subscription_usage")["reason"] == "gateway_mode_no_subscription"
     finally:
@@ -443,7 +446,7 @@ def test_x14_callback_bridge_ignores_missing_claude_credential(cp: Cp, tmp_accou
                 permission_mode="bypassPermissions",
                 extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
             )
-            claude.send_text("Reply with exactly: ok")
+            claude.send_text(fake({"text": "ok"}))
             assert claude.drain_turn(timeout=120)["text"].strip()
         finally:
             claude.close()

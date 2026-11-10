@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from lab import CP_URL, Cp, Node, Resp, acc_name, delete_operator, http
+from lab import ASSIGNED_ISSUE, CP_URL, TEAM_FAKE_PRELUDE, Cp, Node, Resp, acc_name, delete_operator, fake, http
 from test_team_employees import lab_model
 
 ENGINES = ["claude", "codex"]
@@ -239,15 +239,17 @@ def wait_run(node: Node, issue_id: str, timeout: float = RUN_TIMEOUT) -> dict[st
 
 
 @pytest.mark.case("W-49")
-@pytest.mark.weekly
-@pytest.mark.slow(1200)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_attached_skills_land_in_the_workspace(cp: Cp, me: Node, engine: str) -> None:
     need_docker()
     secret = acc_name("w49")
     on_name, off_name = acc_name("on"), acc_name("off")
     with space(cp, me) as (sid, made):
-        emp = new_employee(me, sid, made, engine)
+        # 员工自己建（new_employee 不收指令），挂开场脚本让它先读任务
+        emp = must(team("POST", f"/spaces/{sid}/employees", me, {
+            "name": acc_name("emp"), "engine": engine, "access": "space", "model": lab_model(me, sid, engine),
+            "instructions": TEAM_FAKE_PRELUDE}), "建数字员工")
+        made.append(emp)
         node_id = employee_node(cp, emp)
         on = must(team("POST", f"/spaces/{sid}/skills", me, {
             "name": on_name, "description": "acc codeword holder",
@@ -256,9 +258,12 @@ def test_attached_skills_land_in_the_workspace(cp: Cp, me: Node, engine: str) ->
         base = f"/employees/{emp['id']}/skills"
         must(team("POST", f"{base}/add", me, {"skill_ids": [on["id"], off["id"]]}), "挂载")
         must(team("PUT", f"{base}/{off['id']}/enabled", me, {"enabled": False}), "停用")
-        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
-            f"Read the file ~/.agents/skills/team-{on_name}/SKILL.md and post a comment on this issue that "
-            "contains the codeword written in it. Do nothing else."))
+        # 读挂上的 skill 文件，把里面的暗号（recall 取自 cat 的输出）发成评论
+        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=fake(
+            {"bash": f"cat ~/.agents/skills/team-{on_name}/SKILL.md"},
+            {"tool": "issue_comment_add", "input": {"issue_id": ASSIGNED_ISSUE,
+                                                   "content": "{{recall:(acc-w49-[0-9a-f]+)}}"}},
+            {"text": "done"}))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
         said = [c for c in must(team("GET", f"/issues/{issue['id']}/comments", me), "列评论")

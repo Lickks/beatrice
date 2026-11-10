@@ -11,7 +11,7 @@ import time
 import pytest
 
 from bridge import retry_on_disconnect
-from lab import Node, acc_name
+from lab import Node, acc_name, fake
 from test_agent_dialog import _cwd_for
 
 from metering import METER_WAIT, _session_tokens, _wait_tokens, _new_session, _start, _start_claude
@@ -29,7 +29,7 @@ def test_t14_turn_finished_after_disconnect_is_metered(me: Node, workspace: str,
     cwd = _cwd_for(me, workspace)
 
     def run() -> None:
-        b, _ = _start(me, engine, sid, cwd, "Reply with exactly OK and nothing else. Do not run any commands.")
+        b, _ = _start(me, engine, sid, cwd, fake({"text": "OK"}))
         b.close()  # 不等这一轮结束
 
     retry_on_disconnect(run)
@@ -48,10 +48,7 @@ def test_t14_turn_finished_after_disconnect_is_metered(me: Node, workspace: str,
 def test_t15_long_turn_is_metered_before_it_ends(me: Node, workspace: str, engine: str) -> None:
     sid = _new_session(me, workspace, engine, "acc-t15")
     cwd = _cwd_for(me, workspace)
-    prompt = (
-        "Run the shell command `sleep 40`. After it finishes, run `sleep 40` again as a separate command. "
-        "Then reply with exactly DONE."
-    )
+    prompt = fake({"bash": "sleep 40"}, {"bash": "sleep 40"}, {"text": "DONE"})
     b, _ = _start(me, engine, sid, cwd, prompt)
     try:
         started = time.monotonic()
@@ -81,7 +78,7 @@ def test_t15_long_turn_is_metered_before_it_ends(me: Node, workspace: str, engin
 def test_t17_manual_compact_usage_is_metered(me: Node, workspace: str) -> None:
     sid = _new_session(me, workspace, "claude", "acc-t17")
     cwd = _cwd_for(me, workspace)
-    b, _ = _start_claude(me, sid, cwd, f"Remember the code word {acc_name('w')}. Reply with exactly OK.")
+    b, _ = _start_claude(me, sid, cwd, f"Remember the code word {acc_name('w')}. " + fake({"text": "OK"}))
     try:
         b.drain_turn(timeout=120.0)
         before = _wait_tokens(me, sid)

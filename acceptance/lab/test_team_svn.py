@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from lab import Cp, Node, acc_name, delete_operator, target_sh
+from lab import TEAM_FAKE_PRELUDE, Cp, Node, acc_name, delete_operator, fake, target_sh
 from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER, lab_model
 from test_team_tools import ENGINES, must, need_docker, new_issue, team, team_space, wait_run
 
@@ -107,16 +107,14 @@ def test_unreachable_svn_url_fails_with_svns_own_message(cp: Cp, me: Node) -> No
 
 
 @pytest.mark.case("W-1145")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_two_employees_commit_from_their_own_working_copies(cp: Cp, me: Node, engine: str) -> None:
     need_docker()
     host_id = acc_name("svnhost")
-    with svn_repo() as url, remote_account() as (user_b, pass_b), team_space(cp, me, engine) as (sid, emp_a):
+    with svn_repo() as url, remote_account() as (user_b, pass_b), team_space(cp, me, engine, fake=True) as (sid, emp_a):
         emp_b = must(team("POST", f"/spaces/{sid}/employees", me,
                           {"name": acc_name("emp"), "engine": engine, "access": "space",
-                           "model": lab_model(me, sid, engine)}), "建第二名数字员工")
+                           "model": lab_model(me, sid, engine), "instructions": TEAM_FAKE_PRELUDE}), "建第二名数字员工")
         try:
             register_host(me, emp_a, host_id, TARGET_USER, TARGET_PASSWORD)
             register_host(me, emp_b, host_id, user_b, pass_b)
@@ -124,10 +122,13 @@ def test_two_employees_commit_from_their_own_working_copies(cp: Cp, me: Node, en
             jobs = []
             for emp in (emp_a, emp_b):
                 secret = acc_name("w1145")
-                issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
-                                  description=(f"In your SVN working copy, create a file `{secret}.txt` whose only "
-                                               f"content is `{secret}`, `svn add` it and `svn commit` it with a "
-                                               "message that starts with this issue's identifier. Do nothing else."))
+                # 脚本要写进提交说明的是本任务的编号，先建无人任务拿到编号，再写描述、派给员工（派单即起运行）
+                issue = new_issue(me, sid, project_id=project)
+                script = fake({"bash": f"printf '%s' {secret} > {secret}.txt && svn add {secret}.txt && "
+                                       f"svn commit -q -m '{issue['identifier']} {secret}' {secret}.txt"},
+                              {"text": "acc done"})
+                must(team("PATCH", f"/issues/{issue['id']}", me, {"description": script, "assignee_type": "employee",
+                                                                  "assignee_id": emp["id"]}), "派给员工")
                 jobs.append((emp, issue, secret))
             for emp, issue, secret in jobs:
                 run = wait_run(me, issue["id"], timeout=900)
@@ -144,19 +145,17 @@ def test_two_employees_commit_from_their_own_working_copies(cp: Cp, me: Node, en
 
 
 @pytest.mark.case("W-1146")
-@pytest.mark.weekly
-@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_uncommitted_changes_are_listed_and_not_committed(cp: Cp, me: Node, engine: str) -> None:
     need_docker()
     host_id = acc_name("svnhost")
     secret = acc_name("w1146")
-    with svn_repo() as url, team_space(cp, me, engine) as (sid, emp):
+    with svn_repo() as url, team_space(cp, me, engine, fake=True) as (sid, emp):
         register_host(me, emp, host_id, TARGET_USER, TARGET_PASSWORD)
         project = svn_project(me, sid, host_id, url)
+        # 只写文件，不 svn add、不提交
         issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
-                          description=(f"In your SVN working copy, create a file `{secret}.txt` whose only content is "
-                                       f"`{secret}`. Do NOT svn add or commit it. Do nothing else."))
+                          description=fake({"bash": f"printf '%s' {secret} > {secret}.txt"}, {"text": "acc done"}))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run.get('failure_reason')} {run.get('error')!r:.600}"
         svn = run["svn"] or {}
@@ -167,17 +166,15 @@ def test_uncommitted_changes_are_listed_and_not_committed(cp: Cp, me: Node, engi
 
 
 @pytest.mark.case("W-1151")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
 def test_employees_sharing_one_remote_account_get_their_own_copies(cp: Cp, me: Node) -> None:
     need_docker()
     host_id = acc_name("svnhost")
     home = f"/home/{TARGET_USER}/beatrice/"
     paths: list[str] = []
-    with svn_repo() as url, team_space(cp, me, "claude") as (sid, emp_a):
+    with svn_repo() as url, team_space(cp, me, "claude", fake=True) as (sid, emp_a):
         emp_b = must(team("POST", f"/spaces/{sid}/employees", me,
                           {"name": acc_name("emp"), "engine": "claude", "access": "space",
-                           "model": lab_model(me, sid, "claude")}), "建第二名数字员工")
+                           "model": lab_model(me, sid, "claude"), "instructions": TEAM_FAKE_PRELUDE}), "建第二名数字员工")
         try:
             for emp in (emp_a, emp_b):
                 register_host(me, emp, host_id, TARGET_USER, TARGET_PASSWORD)
@@ -186,8 +183,7 @@ def test_employees_sharing_one_remote_account_get_their_own_copies(cp: Cp, me: N
             for emp in (emp_a, emp_b):
                 secret = acc_name("w1151")
                 issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
-                                  description=(f"In your SVN working copy, create a file `{secret}.txt` whose only "
-                                               f"content is `{secret}`. Do NOT svn add or commit it. Do nothing else."))
+                                  description=fake({"bash": f"printf '%s' {secret} > {secret}.txt"}, {"text": "acc done"}))
                 jobs.append((issue, secret))
             for issue, secret in jobs:
                 run = wait_run(me, issue["id"], timeout=900)

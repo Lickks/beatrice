@@ -16,13 +16,12 @@ from urllib.parse import quote
 import pytest
 
 from bridge import ClaudeBridge, pick_cheap_model, retry_on_disconnect
-from lab import Node, acc_name, http
+from lab import Node, acc_name, fake, http
 
 CLAUDE_BIN = "/usr/local/bin/claude"
 
 
 @pytest.mark.case("T-13")
-@pytest.mark.weekly
 def test_t13_fork_from_message_before_compaction(me: Node, workspace: str) -> None:
     personal_root = me.must("whoami")["personal_root"]
     cwd = f"{personal_root}/workspaces/{workspace}"
@@ -30,7 +29,8 @@ def test_t13_fork_from_message_before_compaction(me: Node, workspace: str) -> No
     code_a = acc_name("t13a").upper()
     code_b = acc_name("t13b").upper()
     ask_marker = acc_name("t13q")
-    quiet = "Reply with exactly OK and nothing else. Do not run any commands."
+    ack_a = fake({"text": "ACK-A"})
+    ack_b = fake({"text": "ACK-B"})
 
     def host() -> tuple[str, str]:
         b = ClaudeBridge(me.url, me.token)
@@ -43,7 +43,7 @@ def test_t13_fork_from_message_before_compaction(me: Node, workspace: str) -> No
                 permission_mode="bypassPermissions",
                 extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
             )
-            b.send_text(f"Remember this reference code: {code_a}. {quiet}")
+            b.send_text(f"Remember this reference code: {code_a}. {ack_a}")
             first = b.drain_turn(timeout=90.0)
             sdk_id = next(
                 (m.get("session_id") for m in first["messages"]
@@ -63,7 +63,7 @@ def test_t13_fork_from_message_before_compaction(me: Node, workspace: str) -> No
                 for m in compacted["messages"]
             ), f"/compact 没有产生压缩断点：{compacted['messages']!r:.300}"
 
-            b.send_text(f"The reference code has changed to {code_b}. {quiet}")
+            b.send_text(f"The reference code has changed to {code_b}. {ack_b}")
             b.drain_turn(timeout=90.0)
             b.close_query()
             return sdk_id, anchor
@@ -88,10 +88,7 @@ def test_t13_fork_from_message_before_compaction(me: Node, workspace: str) -> No
                     "forkSession": True,
                 },
             )
-            b.send_text(
-                f"[{ask_marker}] What is the reference code? Reply with exactly that code and "
-                "nothing else. Do not run any commands."
-            )
+            b.send_text(f"[{ask_marker}] " + fake({"recall": code_a}))
             turn = b.drain_turn(timeout=90.0)
             b.close_query()
             return turn

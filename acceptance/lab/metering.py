@@ -1,10 +1,11 @@
 """通过引擎桥产生真实调用，并等待节点采集用量。"""
 from __future__ import annotations
 
+import secrets
 import time
 
 from bridge import ClaudeBridge, CodexBridge, pick_cheap_model, retry_on_disconnect
-from lab import Node
+from lab import Node, fake
 
 #: 节点扫描间隔 10 秒（改名后下一轮才读）+ daemon 落账间隔 20 秒，再留余量。
 METER_WAIT = 120.0
@@ -71,7 +72,8 @@ def metered_turn(me: Node, engine: str, session_id: str, cwd: str) -> int:
     before = _session_tokens(me, session_id)
 
     def run() -> None:
-        b, _ = _start(me, engine, session_id, cwd, "Reply with exactly OK. Do not run any commands.")
+        # 每次带个不同的暗号：同一会话里连发两次一模一样的脚本，假模型会当成同一条指令，第二次直接回「脚本用完」
+        b, _ = _start(me, engine, session_id, cwd, fake({"text": f"OK {secrets.token_hex(3)}"}))
         try:
             b.drain_turn(timeout=120.0)
         finally:

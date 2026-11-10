@@ -8,12 +8,11 @@ import time
 import pytest
 
 from bridge import BridgeTimeout, ClaudeBridge, CodexBridge, pick_cheap_model, retry_on_disconnect
-from lab import Node, acc_name
+from lab import Node, acc_name, fake
 from test_agent_dialog import CLAUDE_BIN, _cwd_for
 
 
 @pytest.mark.case("P-01")
-@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_p01_approve_lets_tool_run(me: Node, workspace: str, engine: str) -> None:
     cwd = _cwd_for(me, workspace)
@@ -41,10 +40,10 @@ def test_p01_approve_lets_tool_run(me: Node, workspace: str, engine: str) -> Non
                     host_permission_mode="ask",
                     extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
                 )
-                b.send_text(
-                    f"Use the Write tool to create a file named {fname} with the "
-                    f"single line {sentinel}. Then reply with exactly {sentinel}."
-                )
+                b.send_text(fake(
+                    {"tool": "Write", "input": {"file_path": f"{cwd}/{fname}", "content": f"{sentinel}\n"}},
+                    {"text": sentinel},
+                ))
                 turn = b.drain_turn(timeout=90.0)
                 b.close_query()
                 return turn
@@ -68,11 +67,10 @@ def test_p01_approve_lets_tool_run(me: Node, workspace: str, engine: str) -> Non
                 b.initialize()
                 b.set_approval_handler(approve)
                 b.thread_start(cwd=cwd, model=model, approval_policy="untrusted", sandbox="read-only")
-                b.turn_start(
-                    f"Write the text {sentinel} into a new file named {fname} in the "
-                    f"current directory. You will need to escalate permissions to do "
-                    f"this. Then reply with exactly {sentinel}."
-                )
+                b.turn_start(fake(
+                    {"bash": f"printf '%s\\n' {sentinel} > {fname}"},
+                    {"text": sentinel},
+                ))
                 return b.drain_turn(timeout=90.0)
             finally:
                 b.close()
@@ -87,7 +85,6 @@ def test_p01_approve_lets_tool_run(me: Node, workspace: str, engine: str) -> Non
 
 
 @pytest.mark.case("P-02")
-@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_p02_deny_blocks_tool_and_session_still_usable(me: Node, workspace: str, engine: str) -> None:
     cwd = _cwd_for(me, workspace)
@@ -113,10 +110,13 @@ def test_p02_deny_blocks_tool_and_session_still_usable(me: Node, workspace: str,
                     host_permission_mode="ask",
                     extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
                 )
-                b.send_text(f"Use the Write tool to create a file named {fname} with the single line {sentinel}.")
+                b.send_text(fake(
+                    {"tool": "Write", "input": {"file_path": f"{cwd}/{fname}", "content": f"{sentinel}\n"}},
+                    {"text": "DENIED"},
+                ))
                 turn1 = b.drain_turn(timeout=90.0)
                 # 会话还能继续发。
-                b.send_text("Reply with exactly PONG and nothing else.")
+                b.send_text(fake({"text": "PONG"}))
                 turn2 = b.drain_turn(timeout=60.0)
                 b.close_query()
                 return turn1, turn2
@@ -137,13 +137,12 @@ def test_p02_deny_blocks_tool_and_session_still_usable(me: Node, workspace: str,
                 b.initialize()
                 b.set_approval_handler(deny)
                 b.thread_start(cwd=cwd, model=model, approval_policy="untrusted", sandbox="read-only")
-                b.turn_start(
-                    f"Write the text {sentinel} into a new file named {fname} in the "
-                    f"current directory. You will need to escalate permissions to do "
-                    f"this. Then reply with the single word DONE regardless of outcome."
-                )
+                b.turn_start(fake(
+                    {"bash": f"printf '%s\\n' {sentinel} > {fname}"},
+                    {"text": "DONE"},
+                ))
                 turn1 = b.drain_turn(timeout=150.0)
-                b.turn_start("Reply with exactly PONG and nothing else. Do not run any commands.")
+                b.turn_start(fake({"text": "PONG"}))
                 turn2 = b.drain_turn(timeout=60.0)
                 return turn1, turn2
             finally:
@@ -158,7 +157,6 @@ def test_p02_deny_blocks_tool_and_session_still_usable(me: Node, workspace: str,
 
 
 @pytest.mark.case("P-03")
-@pytest.mark.weekly
 def test_p03_switch_to_ask_mode_mid_run_pops_approval_on_next_tool_call(me: Node, workspace: str) -> None:
     """只验 Claude；Codex 切档由 D-14 覆盖。"""
     cwd = _cwd_for(me, workspace)
@@ -181,13 +179,16 @@ def test_p03_switch_to_ask_mode_mid_run_pops_approval_on_next_tool_call(me: Node
                 permission_mode="bypassPermissions",
                 extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
             )
-            b.send_text("Reply with exactly OK and nothing else.")
+            b.send_text(fake({"text": "OK"}))
             b.drain_turn(timeout=60.0)
             assert not approvals_seen, "bypassPermissions 档下不该弹审批"
 
             # 运行中切到「需审批」。
             b.set_permission_mode("default", "ask")
-            b.send_text("Use the Write tool to create a file named acc-p03.txt with the content hi.")
+            b.send_text(fake(
+                {"tool": "Write", "input": {"file_path": f"{cwd}/acc-p03.txt", "content": "hi\n"}},
+                {"text": "DONE"},
+            ))
             b.drain_turn(timeout=60.0)
             b.close_query()
         finally:
@@ -234,10 +235,10 @@ def test_p04_unanswered_approval_denied_after_timeout_then_session_usable(me: No
                     host_permission_mode="ask",
                     extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
                 )
-                b.send_text(
-                    "Use the Write tool to create a file named acc-p04.txt with the content hi. "
-                    "If that is not allowed, do not try any other tool; just reply DENIED."
-                )
+                b.send_text(fake(
+                    {"tool": "Write", "input": {"file_path": f"{cwd}/acc-p04.txt", "content": "hi\n"}},
+                    {"text": "DENIED"},
+                ))
 
                 seen_at = None
                 deadline = time.monotonic() + wait_sec + (90.0 if is_real_run else 60.0)
@@ -269,7 +270,7 @@ def test_p04_unanswered_approval_denied_after_timeout_then_session_usable(me: No
                 assert elapsed >= wait_sec, f"审批在 {elapsed:.0f}s 就被收口了，没有撑到 {wait_sec:.0f}s"
 
                 # 会话还能继续发。
-                b.send_text("Reply with exactly PONG and nothing else.")
+                b.send_text(fake({"text": "PONG"}))
                 turn2 = b.drain_turn(timeout=60.0)
                 assert "PONG" in turn2["text"], f"超时收口后会话发不出新一轮：{turn2['text']!r:.300}"
                 b.close_query()
@@ -286,11 +287,10 @@ def test_p04_unanswered_approval_denied_after_timeout_then_session_usable(me: No
                 b.initialize()
                 # 不装 approval handler。
                 b.thread_start(cwd=cwd, model=model, approval_policy="untrusted", sandbox="read-only")
-                b.turn_start(
-                    "Write the text hi into a new file named acc-p04.txt in the current "
-                    "directory. You will need to escalate permissions to do this. If the "
-                    "escalation is declined, do not try anything else; just reply DENIED."
-                )
+                b.turn_start(fake(
+                    {"bash": "printf '%s\\n' hi > acc-p04.txt"},
+                    {"text": "DENIED"},
+                ))
 
                 seen_at = None
                 deadline = time.monotonic() + wait_sec + (90.0 if is_real_run else 60.0)
@@ -319,7 +319,7 @@ def test_p04_unanswered_approval_denied_after_timeout_then_session_usable(me: No
                 elapsed = completed_at - seen_at
                 assert elapsed >= wait_sec, f"审批在 {elapsed:.0f}s 就被收口了，没有撑到 {wait_sec:.0f}s"
 
-                b.turn_start("Reply with exactly PONG and nothing else. Do not run any commands.")
+                b.turn_start(fake({"text": "PONG"}))
                 turn2 = b.drain_turn(timeout=60.0)
                 assert turn2["status"] == "completed"
                 assert "PONG" in turn2["text"], f"超时收口后会话发不出新一轮：{turn2['text']!r:.300}"

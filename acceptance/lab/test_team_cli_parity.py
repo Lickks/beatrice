@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from lab import Cp, Node, acc_name
+from lab import TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake
 from test_team_employees import add_member, new_employee, space_with_employees
 from test_team_solo import call, code_of, issue_token, listing, loopback, solo_token
 from test_team_tools import ENGINES, must, need_docker, new_issue, run_token, team, tool_via_node, wait_run
@@ -79,8 +79,6 @@ def test_solo_manages_mcp_library_and_assignments(cp: Cp, me: Node) -> None:
 
 
 @pytest.mark.case("W-953")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_employee_space_writes_follow_owner_role_and_mcp_library_is_read_only(cp: Cp, me: Node, tmp_account, engine: str) -> None:
     need_docker()
@@ -89,10 +87,9 @@ def test_employee_space_writes_follow_owner_role_and_mcp_library_is_read_only(cp
     bob = bob_acct.login()
     with space_with_employees(cp, me) as (sid, made):
         add_member(me, sid, bob_acct.user_id)
-        sleep = ("First call the beatrice_team list_tools tool once. Then run the shell command `sleep 120` and wait "
-                 "for it to finish. Then stop; do nothing else.")
-        mine = new_employee(me, sid, made, engine=engine, access="space")
-        theirs = new_employee(bob, sid, made, engine=engine, access="space")
+        sleep = fake({"bash": "sleep 120"})
+        mine = new_employee(me, sid, made, engine=engine, access="space", instructions=TEAM_FAKE_PRELUDE)
+        theirs = new_employee(bob, sid, made, engine=engine, access="space", instructions=TEAM_FAKE_PRELUDE)
         mine_issue = new_issue(me, sid, assignee_type="employee", assignee_id=mine["id"], description=sleep)
         theirs_issue = new_issue(me, sid, assignee_type="employee", assignee_id=theirs["id"], description=sleep)
         owner_token = run_token(node_id, mine["username"])
@@ -234,16 +231,13 @@ def test_solo_creates_pauses_and_closes_goals(cp: Cp, me: Node) -> None:
 
 
 @pytest.mark.case("W-1110")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_employee_cannot_create_or_close_goals(cp: Cp, me: Node, engine: str) -> None:
     need_docker()
     node_id = str(me.login["node"]["id"])
     with space_with_employees(cp, me) as (sid, made), solo_token(me) as solo:
-        sleep = ("First call the beatrice_team list_tools tool once. Then run the shell command `sleep 120` and wait "
-                 "for it to finish. Then stop; do nothing else.")
-        emp = new_employee(me, sid, made, engine=engine, access="space")
+        sleep = fake({"bash": "sleep 120"})
+        emp = new_employee(me, sid, made, engine=engine, access="space", instructions=TEAM_FAKE_PRELUDE)
         issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=sleep)
         token = run_token(node_id, emp["username"])
         goal = ok(node_id, solo, "goal_create", space=sid, title=acc_name("goal"), owner=emp["id"], token_budget=10,

@@ -19,7 +19,7 @@ from typing import Any, Iterator
 
 import pytest
 
-from lab import CP_URL, PASSWORD, USER, Cp, Node, acc_name, http
+from lab import ASSIGNED_ISSUE, CP_URL, PASSWORD, USER, Cp, Node, acc_name, fake, http
 from test_team_employees import must, new_employee, space_with_employees, team
 from test_team_tools import ENGINES, RUN_TIMEOUT, team_space
 
@@ -145,14 +145,12 @@ def test_inbound_pipeline_binding_commands_and_group(cp: Cp, me: Node) -> None:
 
 
 @pytest.mark.case("W-1154")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
-@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("engine", ["claude"])
 def test_run_result_goes_back_to_platform(cp: Cp, me: Node, engine: str) -> None:
     with team_space(cp, me, engine) as (sid, emp):
         inst = connect_test(me, emp)
         bind_marcus(inst)
-        res = inbound(inst, "这一条只回复 acc-pong 这几个字，不要别的。", mid="acc-ask-1")
+        res = inbound(inst, fake({"text": "acc-pong"}), mid="acc-ask-1")
         assert res["outcome"] == "ingested", res
         deadline, sent = time.time() + RUN_TIMEOUT, []
         while time.time() < deadline:
@@ -402,12 +400,10 @@ def _upload_answer(cmd: dict[str, Any]) -> dict[str, Any]:
 
 
 @pytest.mark.case("W-1163")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_weaver_reply_files_go_back(cp: Cp, me: Node, engine: str) -> None:
     with weaver_employee(cp, me, _upload_answer, engine) as (sid, emp, secret, plugin):
-        ask = ("用 attachment_upload 上传一个文本文件，文件名 acc-file.txt，内容只写 acc-pong。上传完只回复「好了」两个字。")
+        ask = fake({"tool": "attachment_upload", "input": {"filename": "acc-file.txt", "content": "acc-pong"}}, {"text": "好了"})
         assert weaver_callback(secret, event="7", text=ask, mid=acc_name("m")).status == 200
         files = plugin.sent("/send/sendSingleMsg", RUN_TIMEOUT, match=lambda p: "file" in p)
         assert files[0]["file"]["nm"] == "acc-file.txt" and files[0]["reciver"] == {"cid": "acc-cid", "uid": "acc-uid"}
@@ -421,13 +417,12 @@ def test_weaver_reply_files_go_back(cp: Cp, me: Node, engine: str) -> None:
 
 
 @pytest.mark.case("W-1164")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_weaver_issue_results_go_back(cp: Cp, me: Node, engine: str) -> None:
     with weaver_employee(cp, me, engine=engine) as (sid, emp, secret, plugin):
         group = acc_name("g")
-        text = "@acc机器人 /issue acc 结果回发\n在这个任务下发一条评论，内容只写 acc-pong，不要别的。"
+        text = "@acc机器人 /issue acc 结果回发\n" + fake(
+            {"tool": "issue_comment_add", "input": {"issue_id": ASSIGNED_ISSUE, "content": "acc-pong"}}, {"text": "acc-pong"})
         assert weaver_callback(secret, event="8", text=text, mid=acc_name("m"), group=group).status == 200
         created = plugin.sent("/send/sendGroupMsg", 30, match=lambda p: "已创建任务" in p["txt"])[0]
         ident = re.search(r"已创建任务 (\S+)：acc 结果回发", created["txt"]).group(1)

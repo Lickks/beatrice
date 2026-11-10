@@ -10,9 +10,9 @@ import time
 
 import pytest
 
-from lab import Cp, Node, acc_name
+from lab import Cp, Node, acc_name, fake
 from test_team_issue_core import upload
-from test_team_tools import ENGINES, RUN_TIMEOUT, TERMINAL, must, quick_create_outcome, team, team_space
+from test_team_tools import ENGINES, TERMINAL, must, quick_create_outcome, team, team_space
 
 
 def quick(me: Node, sid: str, emp: dict, **body):
@@ -49,14 +49,12 @@ def test_quick_create_validates_inline_and_tray_attachments(cp: Cp, me: Node, en
 
 
 @pytest.mark.case("W-881")
-@pytest.mark.weekly
-@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_quick_create_binds_pasted_image_and_tray_file_to_the_new_issue(cp: Cp, me: Node, engine: str) -> None:
     with team_space(cp, me, engine) as (sid, emp):
         pasted, clip = upload(me, sid, "acc-pasted.png"), upload(me, sid, "acc-clip.txt")
-        prompt = (f"Create an issue titled {acc_name('w881')}. Put this exact line in the description, unchanged: "
-                  f"![acc-pasted.png](attachment://{pasted})")
+        prompt = fake({"tool": "issue_create", "input": {
+            "title": acc_name("w881"), "description": f"![acc-pasted.png](attachment://{pasted})"}})
         r = quick(me, sid, emp, prompt=prompt, inline_attachment_ids=[pasted], attachment_ids=[clip])
         assert r.status == 202, f"{r.status} {r.body!r:.400}"
         item = quick_create_outcome(me, sid, emp)
@@ -70,13 +68,13 @@ def test_quick_create_binds_pasted_image_and_tray_file_to_the_new_issue(cp: Cp, 
 
 
 @pytest.mark.case("W-882")
-@pytest.mark.weekly
-@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_quick_create_failed_inbox_title_shows_the_mention_name_only(cp: Cp, me: Node, engine: str) -> None:
     with team_space(cp, me, engine) as (sid, emp):
-        prompt = (f"[@{emp['name']}](mention://employee/{emp['id']}) Create an issue titled {acc_name('w882')} "
-                  "with due_date set to exactly `not-a-date` (pass that literal string, do not fix it).")
+        # 脚本带非法日期建任务，服务端拒绝后回文字收尾，任务没建出来 → quick_create_failed
+        prompt = (f"[@{emp['name']}](mention://employee/{emp['id']})\n" + fake(
+            {"tool": "issue_create", "input": {"title": acc_name("w882"), "due_date": "not-a-date"}},
+            {"text": "could not create"}))
         r = quick(me, sid, emp, prompt=prompt)
         assert r.status == 202, f"{r.status} {r.body!r:.400}"
         item = quick_create_outcome(me, sid, emp)

@@ -107,9 +107,12 @@ def test_without_directive_goes_to_upstream(url):
     assert json.loads(text) == {"from": "upstream", "path": "/v1/messages"}
 
 
-def test_aux_request_without_tools_gets_plain_text(url):
+def test_request_without_tools_only_follows_text_steps(url):
     _, text = post(url, "/v1/messages", {"model": "m", "messages": [{"role": "user", "content": "title for: " + SCRIPT}]})
-    assert json.loads(text)["content"][0]["text"] == "acc fake"
+    assert json.loads(text)["content"][0]["text"] == "acc fake"  # 这一步是调工具，没工具可调：敷衍一句
+    draft = 'ACC-FAKE [{"text": "{\\"name\\": \\"acc-x\\"}"}]'
+    _, text = post(url, "/v1/messages", {"model": "m", "messages": [{"role": "user", "content": "draft: " + draft}]})
+    assert json.loads(json.loads(text)["content"][0]["text"]) == {"name": "acc-x"}
 
 
 def test_error_step_and_bad_tool_fail_the_turn(url):
@@ -223,3 +226,11 @@ def test_codex_code_mode_calls_tools_through_exec(url):
     _, text = post(url, "/v1/responses", body)
     call2 = json.loads(text)["output"][0]
     assert 'tools.exec_command({"cmd": "echo hi"})' in call2["input"]
+
+
+def test_codex_code_mode_uses_full_mcp_name_when_known(url):
+    ns = {"type": "additional_tools", "role": "developer", "tools": [{"type": "namespace", "name": "functions", "tools": [{"type": "custom", "name": "exec"}]}]}
+    msgs = [ns, {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "servers: mcp__beatrice_ssh__ssh_exec"}]},
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": 'ACC-FAKE [{"tool": "ssh_exec", "input": {"host": "h"}}]'}]}]
+    _, text = post(url, "/v1/responses", {"model": "m", "stream": False, "input": msgs})
+    assert 'tools.mcp__beatrice_ssh__ssh_exec({"host": "h"})' in json.loads(text)["output"][0]["input"]

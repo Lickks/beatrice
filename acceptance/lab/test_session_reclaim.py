@@ -11,7 +11,7 @@ import time
 import pytest
 
 from bridge import ClaudeBridge, pick_cheap_model
-from lab import Cp, Node, acc_name
+from lab import Cp, Node, acc_name, fake
 from test_admin import _wait_settings_applied
 from test_agent_dialog import CLAUDE_BIN, _cwd_for
 
@@ -62,11 +62,12 @@ def test_t18_session_with_background_task_survives_reclaim_and_wakes(cp: Cp, me:
                 permission_mode="bypassPermissions",
                 extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
             )
-            b.send_text(
-                "Use the Bash tool with run_in_background set to true to run `sleep 150 && echo acc-bg-done`. "
-                "Right after starting it, reply with exactly STARTED and nothing else. "
-                f"Later, when you are notified that the background command finished, reply with exactly {woke}."
-            )
+            # 第三步是后台命令结束、CLI 自己叫起 agent 的那一轮（脚本接着往下走）。
+            b.send_text(fake(
+                {"tool": "Bash", "input": {"command": "sleep 150 && echo acc-bg-done", "run_in_background": True}},
+                {"text": "STARTED"},
+                {"text": woke},
+            ))
             first = b.drain_turn(timeout=120.0)
             assert "STARTED" in first["text"], f"agent 没按要求先收尾：{first['text']!r:.300}"
         finally:

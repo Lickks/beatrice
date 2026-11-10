@@ -1,6 +1,6 @@
 """Team · 性能（服务端）：W-960、W-962、W-963。只经控制面 /team/v1 对外接口。
 
-W-960 要数字员工在节点上真跑完（[双]）；W-962、W-963 用临时号 / acc- 空间，不起运行。
+W-960 让数字员工在节点上跑完一次（[双]，模型回话是假的）；W-962、W-963 用临时号 / acc- 空间，不起运行。
 """
 
 from __future__ import annotations
@@ -15,11 +15,10 @@ from test_team_usage import finished_run
 
 
 @pytest.mark.case("W-960")
-@pytest.mark.weekly
-@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_run_messages_arrive_one_event_per_message(cp: Cp, me: Node, engine: str) -> None:
-    with listen(me) as tap, finished_run(cp, me, engine) as (sid, _emp, issue_id, run):
+    # 一条工具调用加一句文字，消息不止一条，才测得出「每条一个事件」
+    with listen(me) as tap, finished_run(cp, me, engine, script=({"bash": "echo acc-w960"}, {"text": "OK"})) as (sid, _emp, issue_id, run):
         got = must(team("GET", f"/runs/{run['id']}/messages", me), "读运行消息")
         assert got, "跑完的运行没有消息"
         tap.wait(lambda e: e["type"] == "run:message" and e["payload"].get("run_id") == run["id"], "run:message")

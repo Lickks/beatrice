@@ -2,7 +2,7 @@
 
 压额度只压用例临时建的数字员工（它自己的 AI 账号），不碰 marcus 和全局默认值：改账号级额度会挡住同时在跑的别的用例。
 W-995 要改「数字员工默认额度」这个全局值，只设成远大于任何用例用量的数，收尾恢复原值。
-W-116、W-117 要数字员工先真跑完一个任务、记下用量；W-732 让数字员工跑到一半额度用完（[双]，周档）。
+W-116、W-117 要数字员工先跑完一个任务、记下用量（假模型回一句，用量按回合计）；W-732 让数字员工跑到一半额度用完（[双]，假模型脚本）。
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from typing import Any, Callable
 
 import pytest
 
-from lab import Cp, Node
+from lab import TEAM_FAKE_PRELUDE, Cp, Node, fake
 from test_team_employees import add_member, must, new_employee, space_with_employees, team
 from test_team_squads import runs, stop_all
 from test_team_usage import finished_run, wait_ended
@@ -93,11 +93,9 @@ def test_quota_endpoint_reports_state_and_pct(cp: Cp, me: Node, tmp_account) -> 
 
 
 @pytest.mark.case("W-116")
-@pytest.mark.weekly
-@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_window_exhausted_fails_and_reruns_at_reset_and_tells_owner_once(cp: Cp, me: Node, engine: str) -> None:
-    with finished_run(cp, me, engine) as (sid, emp, _issue_id, _run):
+    with finished_run(cp, me, engine, script=({"text": "OK"},)) as (sid, emp, _issue_id, _run):
         set_limit(cp, emp["id"], 1)
         issue: dict[str, Any] | None = None
         again: dict[str, Any] | None = None
@@ -139,19 +137,16 @@ def test_window_exhausted_fails_and_reruns_at_reset_and_tells_owner_once(cp: Cp,
 
 
 @pytest.mark.case("W-732")
-@pytest.mark.weekly
-@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_run_stopped_mid_way_when_quota_runs_out_and_reruns_at_reset(cp: Cp, me: Node, engine: str) -> None:
     with space_with_employees(cp, me) as (sid, made):
-        emp = new_employee(me, sid, made, access="space", engine=engine)
-        set_limit(cp, emp["id"], 1_000)  # 开跑时没超，第一次模型调用就超
+        emp = new_employee(me, sid, made, access="space", engine=engine, instructions=TEAM_FAKE_PRELUDE)
+        set_limit(cp, emp["id"], 100)  # 开跑时没超，第一次模型调用（假模型每回话计 120 token）就超
         issue: dict[str, Any] | None = None
         try:
             issue = must(team("POST", f"/spaces/{sid}/issues", me, {
                 "title": "acc-quota-mid-run", "assignee_type": "employee", "assignee_id": emp["id"],
-                "description": "Run the shell command `sleep 20` six times, each as a separate command, one after "
-                               "another. Then comment DONE on this issue."}), "建任务")
+                "description": fake(*[{"bash": "sleep 20"}] * 6, {"text": "DONE"})}), "建任务")
             run = first_ended(me, issue["id"], timeout=300)
             assert run["status"] == "failed" and run["failure_reason"] == "quota.window_exhausted", f"{run!r:.400}"
             assert RESETS_RE.search(run["error"] or ""), f"报错里没有 [quota.window_exhausted …]：{run['error']!r:.300}"
@@ -165,11 +160,9 @@ def test_run_stopped_mid_way_when_quota_runs_out_and_reruns_at_reset(cp: Cp, me:
 
 
 @pytest.mark.case("W-117")
-@pytest.mark.weekly
-@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_warning_at_80_percent_once_per_window(cp: Cp, me: Node, engine: str) -> None:
-    with finished_run(cp, me, engine) as (sid, emp, _issue_id, _run):
+    with finished_run(cp, me, engine, script=({"text": "OK"},)) as (sid, emp, _issue_id, _run):
         used = used_tokens(me, emp["id"])
         assert used > 0, "真跑完的运行没有记下用量"
         set_limit(cp, emp["id"], int(used / 0.85) + 1)  # 约 85%

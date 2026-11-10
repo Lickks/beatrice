@@ -1,6 +1,6 @@
 """Team · Skill 版本史（ADR-0026 第 29 项）：W-135 ~ W-137。只经控制面 /team/v1。
 
-W-136 要 docker exec 进节点容器取运行令牌、从节点回环调工具，只在测试机上跑；W-136、W-137 真跑运行，[双]。
+W-136 要 docker exec 进节点容器取运行令牌、从节点回环调工具，只在测试机上跑；W-136、W-137 让员工真跑运行（模型回话是假的），[双]。
 """
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from lab import Cp, Node, acc_name
+from lab import Cp, Node, acc_name, fake
 from test_team_tools import (
     ENGINES,
     must,
@@ -67,17 +67,15 @@ def test_saves_are_versions_and_restore_makes_a_new_one(cp: Cp, me: Node) -> Non
 
 
 @pytest.mark.case("W-136")
-@pytest.mark.weekly
-@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_employee_tool_must_pass_expected_version(cp: Cp, me: Node, engine: str) -> None:
     need_docker()
     node_id = str(me.login["node"]["id"])
-    with team_space(cp, me, engine) as (sid, emp):
+    with team_space(cp, me, engine, fake=True) as (sid, emp):
         skill = new_skill(me, sid, content="# acc")
-        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
-            "First call the beatrice_team list_tools tool once. Then run the shell command `sleep 60` and wait "
-            "for it to finish. Then stop; do nothing else."))
+        # 回话前拖 60 秒占住运行，测试期间从节点回环调 skill_update
+        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"],
+                          description=fake({"sleep": 60, "text": "stopped"}))
         token = run_token(node_id, emp["username"])
         status, body = tool_via_node(node_id, token, "skill_update", {"skill_id": skill["id"], "content": "# acc x"})
         assert status == 400 and "expected_version" in str(body), f"不带 expected_version 没被拒: {status} {body!r:.300}"
@@ -97,15 +95,13 @@ def test_employee_tool_must_pass_expected_version(cp: Cp, me: Node, engine: str)
 
 
 @pytest.mark.case("W-137")
-@pytest.mark.weekly
-@pytest.mark.slow(1200)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_run_records_skill_versions_used(cp: Cp, me: Node, engine: str) -> None:
-    with team_space(cp, me, engine) as (sid, emp):
+    with team_space(cp, me, engine, fake=True) as (sid, emp):
         skill = new_skill(me, sid, content="# acc v1")
         must(team("PUT", f"/skills/{skill['id']}", me, {"content": "# acc v2"}), "改 skill")
         must(team("POST", f"/employees/{emp['id']}/skills/add", me, {"skill_ids": [skill["id"]]}), "挂 skill")
-        task = "Reply to this issue with a comment that says OK. Do nothing else."
+        task = fake({"text": "OK"})
         first = wait_run(me, new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"],
                                        description=task)["id"])
         assert first["status"] == "completed", f"运行没成功: {first!r:.400}"
