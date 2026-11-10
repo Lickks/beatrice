@@ -1,0 +1,308 @@
+-- Control Plane 表结构升级：1.7.x → 1.8.0。schema 版本不变（仍为 14）。
+--
+-- 对哪个库执行
+--   beatrice_control（或现场给 CP 起的独立库名）。**不要对 Node 库执行。**
+--
+-- 何时执行
+--   已有 1.7.0 / 1.7.1 环境升级到 1.8.0 应用镜像之前执行一次（1.7.1 只换了 Node 镜像，CP 表结构和 1.7.0 相同）。
+--   新环境不用执行：init-schema-control.sql 已经是本版。
+--
+-- 改了什么
+--   团队协作（Team 模式）· 目标（ADR-0041）：去掉待定决策
+--     team_goal_ledger 删掉 options_json / default_choice / answer / answered_by / answered_at
+--       存量决策先转成已知事实，标题写明当时的回答（没回答的写默认选项），员工下一轮照样读得到；「有待定决策」的通知一并删掉
+--     team_goals 删掉 achieved_by                   不再有「手动标记达成」，达成只由评估判
+--   团队协作 · 项目仓库：
+--     team_vcs_connections 新增 repo_namespace  「在 GitLab 上新建」的项目仓库建在哪个组；存量为空（还没设）
+--     team_runs 新增 push_json                    运行结束推任务分支的结果；存量为空（没推过）
+--   团队协作 · 项目共享文件夹（ADR-0038）：
+--     新表 team_project_files / team_project_file_versions  共享文件夹的文件目录与改动历史（内容在对象存储）；存量为空
+--     team_runs 新增 sync_json                    运行结束共享文件夹的同步结果；存量为空
+--     老的空目录 / 上传项目资源由 CP 后台转成共享文件夹（上传的用原压缩包填满；JSON 改写不放在本脚本里）
+--   团队协作 · 项目里的 SSH 机器（ADR-0045）：
+--     team_project_resources 新增 secret            SSH 机器的登录凭证（密码或私钥，不回给接口）；存量为空，
+--       老 SSH 资源照旧按员工各自登记的同名主机连，编辑时补上凭证
+--   团队协作 · 聊天工具渠道（ADR-0043）：数字员工接钉钉、泛微 E10 这类聊天工具；管理端「聊天工具渠道」按平台打开（开关存在 platform_settings）
+--     新表 team_channel_installations / team_channel_user_bindings / team_channel_binding_tokens /
+--       team_channel_chat_bindings / team_channel_inbound_dedup / team_channel_inbound_audit / team_channel_run_deliveries /
+--       team_channel_group_presence（钉钉机器人所在的群）/ team_channel_issue_origins（渠道里 /issue 建的任务来自哪个会话）；
+--       存量为空
+--   其余加列可空或带默认值，不改存量数据。
+--
+-- 说明
+--   先查 information_schema，列已存在（或已删）就跳过，重复跑不会报错。CP 启动时也会自动补齐。
+--   执行前请备份；回滚 = 删掉本文件新增的列和表；删掉的决策列和 achieved_by 按 1.7.0 的 init-schema-control.sql 加回，
+--   转成事实的决策不会变回决策。
+--
+-- 校验
+--   SELECT COUNT(*) FROM information_schema.COLUMNS
+--    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_goal_ledger'
+--      AND COLUMN_NAME IN ('options_json', 'default_choice', 'answer', 'answered_by', 'answered_at'); -- 应为 0
+--   SELECT COUNT(*) FROM team_goal_ledger WHERE kind = 'decision';           -- 应为 0
+--   SELECT COUNT(*) FROM information_schema.COLUMNS
+--    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'achieved_by'; -- 应为 0
+--   SELECT COUNT(*) FROM information_schema.COLUMNS
+--    WHERE TABLE_SCHEMA = DATABASE() AND (TABLE_NAME, COLUMN_NAME) IN (('team_vcs_connections', 'repo_namespace'),
+--      ('team_runs', 'push_json'), ('team_runs', 'sync_json'), ('team_project_resources', 'secret')); -- 应为 4
+--   SELECT COUNT(*) FROM information_schema.TABLES
+--    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('team_project_files', 'team_project_file_versions'); -- 应为 2
+--   SELECT COUNT(*) FROM information_schema.TABLES
+--    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'team\\_channel\\_%'; -- 应为 9
+
+SET @db := DATABASE();
+
+-- ---- 目标：待定决策转成已知事实，再删决策那几列（和 CP 启动迁移 _fold_goal_decisions 同一口径；
+--      中文字面量写成 UTF-8 十六进制，不受客户端字符集影响）
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_ledger' AND COLUMN_NAME = 'default_choice') = 1,
+    'UPDATE team_goal_ledger SET kind = ''fact'', status = '''', title = LEFT(CONCAT(CONVERT(X''EFBC88E58E9FE5BE85E5AE9AE586B3E7AD96EFBC89'' USING utf8mb4), title, CONVERT(X''20E2869220'' USING utf8mb4), IF(TRIM(COALESCE(answer, '''')) <> '''', CONCAT(CONVERT(X''E5B7B2E59B9EE7AD94EFBC9A'' USING utf8mb4), TRIM(answer)), CONCAT(CONVERT(X''E68C89E9BB98E8AEA4EFBC9A'' USING utf8mb4), TRIM(COALESCE(default_choice, ''''))))), 512) WHERE kind = ''decision''',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_ledger' AND COLUMN_NAME = 'default_choice') = 1,
+    'DELETE FROM team_inbox WHERE type = ''goal_decision''',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_ledger' AND COLUMN_NAME = 'options_json') = 1,
+    'ALTER TABLE team_goal_ledger DROP COLUMN options_json',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_ledger' AND COLUMN_NAME = 'default_choice') = 1,
+    'ALTER TABLE team_goal_ledger DROP COLUMN default_choice',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_ledger' AND COLUMN_NAME = 'answer') = 1,
+    'ALTER TABLE team_goal_ledger DROP COLUMN answer',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_ledger' AND COLUMN_NAME = 'answered_by') = 1,
+    'ALTER TABLE team_goal_ledger DROP COLUMN answered_by',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_ledger' AND COLUMN_NAME = 'answered_at') = 1,
+    'ALTER TABLE team_goal_ledger DROP COLUMN answered_at',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'achieved_by') = 1,
+    'ALTER TABLE team_goals DROP COLUMN achieved_by',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+-- ---- 项目仓库、共享文件夹、SSH 机器
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_vcs_connections' AND COLUMN_NAME = 'repo_namespace') = 0,
+    'ALTER TABLE team_vcs_connections ADD COLUMN repo_namespace VARCHAR(512) NOT NULL DEFAULT ''''',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_runs' AND COLUMN_NAME = 'push_json') = 0,
+    'ALTER TABLE team_runs ADD COLUMN push_json JSON NULL',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_runs' AND COLUMN_NAME = 'sync_json') = 0,
+    'ALTER TABLE team_runs ADD COLUMN sync_json JSON NULL',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_project_resources' AND COLUMN_NAME = 'secret') = 0,
+    'ALTER TABLE team_project_resources ADD COLUMN secret TEXT NULL AFTER ref_json',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+CREATE TABLE IF NOT EXISTS team_project_files (
+	id VARCHAR(64) NOT NULL, 
+	resource_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	path VARCHAR(512) NOT NULL, 
+	kind VARCHAR(8) NOT NULL, 
+	sha256 VARCHAR(64) NOT NULL, 
+	size_bytes BIGINT NOT NULL DEFAULT 0, 
+	object_key VARCHAR(256) NOT NULL, 
+	conflict_of VARCHAR(512) NOT NULL, 
+	updated_by_type VARCHAR(16) NOT NULL, 
+	updated_by_id VARCHAR(64) NOT NULL, 
+	run_id VARCHAR(64), 
+	issue_id VARCHAR(64), 
+	updated_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_team_project_files_path UNIQUE (resource_id, path), 
+	KEY idx_team_project_files_space (space_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_project_file_versions (
+	id VARCHAR(64) NOT NULL, 
+	resource_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	path VARCHAR(512) NOT NULL, 
+	action VARCHAR(16) NOT NULL, 
+	sha256 VARCHAR(64) NOT NULL, 
+	size_bytes BIGINT NOT NULL DEFAULT 0, 
+	object_key VARCHAR(256) NOT NULL, 
+	actor_type VARCHAR(16) NOT NULL, 
+	actor_id VARCHAR(64) NOT NULL, 
+	run_id VARCHAR(64), 
+	issue_id VARCHAR(64), 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	KEY idx_team_project_file_versions_created (created_at), 
+	KEY idx_team_project_file_versions_path (resource_id, path)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ---- 聊天工具渠道
+CREATE TABLE IF NOT EXISTS team_channel_installations (
+	id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	employee_id VARCHAR(64) NOT NULL, 
+	channel_type VARCHAR(16) NOT NULL, 
+	app_id VARCHAR(128) NOT NULL, 
+	config_json JSON NOT NULL, 
+	secrets_json JSON NOT NULL, 
+	bot_name VARCHAR(256) NOT NULL, 
+	bot_identity_issue VARCHAR(64) NOT NULL, 
+	installer_id VARCHAR(64) NOT NULL, 
+	status VARCHAR(16) NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	updated_at VARCHAR(40) NOT NULL, 
+	revoked_at VARCHAR(40), 
+	PRIMARY KEY (id), 
+	KEY idx_team_channel_inst_app (channel_type, app_id), 
+	KEY idx_team_channel_inst_employee (employee_id, channel_type)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_channel_user_bindings (
+	installation_id VARCHAR(64) NOT NULL, 
+	external_user_id VARCHAR(128) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	user_id VARCHAR(64) NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (installation_id, external_user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_channel_binding_tokens (
+	token_hash VARCHAR(64) NOT NULL, 
+	installation_id VARCHAR(64) NOT NULL, 
+	external_user_id VARCHAR(128) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	expires_at VARCHAR(40) NOT NULL, 
+	used_at VARCHAR(40), 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (token_hash)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_channel_chat_bindings (
+	id VARCHAR(64) NOT NULL, 
+	installation_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	external_chat_id VARCHAR(128) NOT NULL, 
+	thread_id VARCHAR(128) NOT NULL, 
+	chat_type VARCHAR(8) NOT NULL, 
+	chat_id VARCHAR(64) NOT NULL, 
+	pending_fresh BOOL NOT NULL DEFAULT 0, 
+	context_since VARCHAR(40), 
+	context_start_message_id VARCHAR(128) NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	updated_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_team_channel_chat_binding UNIQUE (installation_id, external_chat_id, thread_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_channel_inbound_dedup (
+	installation_id VARCHAR(64) NOT NULL, 
+	message_id VARCHAR(128) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	status VARCHAR(16) NOT NULL, 
+	claim_token VARCHAR(64) NOT NULL, 
+	claimed_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (installation_id, message_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_channel_inbound_audit (
+	id VARCHAR(64) NOT NULL, 
+	installation_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	message_id VARCHAR(128) NOT NULL, 
+	external_user_id VARCHAR(128) NOT NULL, 
+	reason VARCHAR(32) NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	KEY idx_team_channel_audit_inst (installation_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_channel_run_deliveries (
+	run_id VARCHAR(64) NOT NULL, 
+	installation_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	external_chat_id VARCHAR(128) NOT NULL, 
+	thread_id VARCHAR(128) NOT NULL, 
+	reply_to VARCHAR(128) NOT NULL, 
+	chat_type VARCHAR(16) NOT NULL, 
+	sender_id VARCHAR(128) NOT NULL, 
+	sender_name VARCHAR(128) NOT NULL, 
+	quote VARCHAR(256) NOT NULL, 
+	status VARCHAR(16) NOT NULL, 
+	error TEXT, 
+	created_at VARCHAR(40) NOT NULL, 
+	sent_at VARCHAR(40), 
+	PRIMARY KEY (run_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_channel_group_presence (
+	installation_id VARCHAR(64) NOT NULL, 
+	conversation_id VARCHAR(128) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	title VARCHAR(256) NOT NULL, 
+	last_active_at VARCHAR(40), 
+	mention_count INTEGER NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	updated_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (installation_id, conversation_id), 
+	KEY idx_team_channel_group_activity (installation_id, last_active_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_channel_issue_origins (
+	issue_id VARCHAR(64) NOT NULL, 
+	installation_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	external_chat_id VARCHAR(128) NOT NULL, 
+	thread_id VARCHAR(128) NOT NULL, 
+	chat_type VARCHAR(16) NOT NULL, 
+	sender_id VARCHAR(128) NOT NULL, 
+	sender_name VARCHAR(128) NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (issue_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT INTO schema_meta(component, version, updated_at)
+VALUES ('control-plane', 14, UTC_TIMESTAMP())
+ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);
