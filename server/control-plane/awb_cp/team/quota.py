@@ -46,11 +46,14 @@ def parse_resets_at(error: str | None) -> str | None:
 
 
 def quota_view(raw: Any) -> dict[str, Any]:
-    """节点 ``team_quota`` 的结果 → 接口形状。``raw=None`` 是取不到。不限额时 ``used_pct=None``、``unlimited=True``。"""
+    """节点 ``team_quota`` 的结果 → 接口形状。``raw=None`` 是取不到。
+    ``used`` / ``limit`` 是本窗口已用和上限的 token 数，只在算得出 ``used_pct`` 时给，其余为 None。
+    不限额时 ``used_pct=None``、``unlimited=True``。"""
     if not isinstance(raw, dict):
-        return {"used_pct": None, "window_start": None, "resets_at": None, "state": "unknown", "unlimited": False}
-    view = {"used_pct": None, "window_start": raw.get("window_start"), "resets_at": raw.get("resets_at"),
-            "state": "ok", "unlimited": not raw.get("limit")}
+        return {"used_pct": None, "used": None, "limit": None, "window_start": None, "resets_at": None,
+                "state": "unknown", "unlimited": False}
+    view = {"used_pct": None, "used": None, "limit": None, "window_start": raw.get("window_start"),
+            "resets_at": raw.get("resets_at"), "state": "ok", "unlimited": not raw.get("limit")}
     if view["unlimited"]:
         return view
     try:
@@ -58,7 +61,7 @@ def quota_view(raw: Any) -> dict[str, Any]:
     except (TypeError, ValueError):
         return {**view, "state": "unknown", "unlimited": False}
     pct = round(used * 100.0 / limit, 1)
-    view["used_pct"] = pct
+    view.update(used_pct=pct, used=used, limit=limit)
     view["state"] = "exhausted" if used >= limit else "warning" if pct >= WARN_PCT else "ok"
     return view
 

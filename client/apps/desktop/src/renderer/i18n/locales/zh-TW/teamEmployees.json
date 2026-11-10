@@ -378,6 +378,7 @@
     "unknown": "未知",
     "unknownHint": "暫時從執行節點取不到它的額度",
     "unlimited": "不限",
+    "remaining": "剩餘 {{remaining}} / {{limit}}",
     "used": "已用 {{pct}}%",
     "resets": "{{time}} 恢復",
     "warningHint": "已用超過 80%。用完後，新的執行要等額度恢復才能開始。",

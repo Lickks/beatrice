@@ -78,12 +78,14 @@ def test_quota_endpoint_reports_state_and_pct(cp: Cp, me: Node, tmp_account) -> 
             set_limit(cp, emp["id"], 1_000_000)
             q = quota(me, emp["id"])
             assert q["state"] == "ok" and q["used_pct"] == 0.0 and q["unlimited"] is False, q
+            assert (q["used"], q["limit"]) == (0, 1_000_000), f"额度接口没带已用和上限：{q}"
             assert datetime.fromisoformat(q["window_start"]), q
             if q["resets_at"]:
                 assert datetime.fromisoformat(q["resets_at"]) > datetime.fromisoformat(q["window_start"]), q
             set_limit(cp, emp["id"], 0)  # 0 = 不限
             q = quota(me, emp["id"])
             assert q["state"] == "ok" and q["used_pct"] is None and q["unlimited"] is True, q
+            assert q["used"] is None and q["limit"] is None, q
             r = team("GET", f"/employees/{emp['id']}/quota", member)  # 看不见这个员工就看不见额度
             assert (r.status, r.code) == (403, "team_employee_access_forbidden"), r.body
         finally:
@@ -101,7 +103,7 @@ def test_window_exhausted_fails_and_reruns_at_reset_and_tells_owner_once(cp: Cp,
         again: dict[str, Any] | None = None
         try:
             q = until(lambda: (x := quota(me, emp["id"]))["state"] == "exhausted" and x, "压到 1 之后额度接口不是 exhausted")
-            assert q["used_pct"] >= 100, q
+            assert q["used_pct"] >= 100 and q["limit"] == 1 and q["used"] >= 1, q
             issue = assign(me, sid, emp["id"], "acc-quota-exhausted")
             run = first_ended(me, issue["id"])
             assert run["status"] == "failed" and run["failure_reason"] == "quota.window_exhausted", f"{run!r:.400}"

@@ -2,13 +2,14 @@
  * 数字员工的 Beatrice 5 小时额度（第 25 项，接口 `GET /team/v1/employees/{id}/quota`，节点上和 Solo 额度卡片同一个口径）。
  * 取不到显示「未知」，绝不显示 0；≥80% 黄色，用完红色并写几点恢复。
  *
- *   <EmployeeQuotaText employeeId={id} />            // 「已用 85% · 15:00 恢复」
+ *   <EmployeeQuotaText employeeId={id} />            // 「剩余 150K / 1M · 已用 85% · 15:00 恢复」
  *   parseQuotaResetsAt(run.error)                     // 额度用尽报错里的恢复时间（ISO）
  */
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
 import { formatQuotaResetAt } from '@/components/status/usageCardModel';
+import { formatCompactTokens } from '@/lib/usageFormat';
 import { cn } from '@/lib/utils';
 
 import { useTeamSpaceId } from '../nav';
@@ -19,6 +20,9 @@ export const WINDOW_EXHAUSTED = 'quota.window_exhausted';
 
 export interface EmployeeQuota {
   used_pct: number | null;
+  /** 本窗口已用 / 上限的 token 数；不限额或取不到时为 null */
+  used: number | null;
+  limit: number | null;
   window_start: string | null;
   resets_at: string | null;
   state: 'ok' | 'warning' | 'exhausted' | 'unknown';
@@ -72,6 +76,11 @@ export function EmployeeQuotaText({ employeeId, className }: { employeeId: strin
       tone = 'font-medium text-[var(--warning-fg)]';
       title = t('quota.warningHint');
     }
+  }
+  // 剩余 / 上限写在最前面，和 Solo 额度卡片「剩余 X / Y」同一个口径
+  if (!unknown && q.limit != null && q.used != null) {
+    const remaining = formatCompactTokens(Math.max(0, q.limit - q.used));
+    text = `${t('quota.remaining', { remaining, limit: formatCompactTokens(q.limit) })} · ${text}`;
   }
   return (
     <span data-quota-state={unknown ? 'unknown' : q.state} className={cn('tabular-nums', tone, className)} title={title}>

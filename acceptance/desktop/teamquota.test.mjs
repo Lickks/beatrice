@@ -121,12 +121,13 @@ function exhaustedEmployee() {
 
 const quotaLine = () => page.getByTestId('employee-quota');
 
-test(acc.case('D-410', '数字员工详情：用量卡顶上一行是「Beatrice 5 小时额度」，设了额度写「已用 x%」，不限额写「不限」'), async () => {
+test(acc.case('D-410', '数字员工详情：用量卡顶上一行是「Beatrice 5 小时额度」，设了额度写「剩余 x / 上限 · 已用 x%」，不限额写「不限」'), async () => {
   const { space, emp } = await spaceWithEmployee();
   await setLimit(emp, 1_000_000);
   await go(page, `#/team/${space.id}/employees/${emp.id}`);
   await seen(quotaLine().getByText('Beatrice 5 小时额度', { exact: true }), '详情页用量卡没有额度这一行');
-  await until(async () => /^已用 0%/.test((await quotaLine().locator('[data-quota-state]').innerText()).trim()), '设了额度后没写「已用 0%」');
+  await until(async () => /^剩余 1\.0M \/ 1\.0M · 已用 0%/.test((await quotaLine().locator('[data-quota-state]').innerText()).trim()),
+    '设了额度后没写「剩余 1.0M / 1.0M · 已用 0%」');
   assert.equal(await quotaLine().locator('[data-quota-state]').getAttribute('data-quota-state'), 'ok');
   await setLimit(emp, 0);
   await go(page, `#/team/${space.id}/employees`);
@@ -198,7 +199,7 @@ test(acc.case('D-414', '用到 80%：详情页额度一行变黄、写已用多�
   await go(page, `#/team/${space.id}/employees/${emp.id}`);
   const value = quotaLine().locator('[data-quota-state]');
   await until(async () => (await value.getAttribute('data-quota-state')) === 'warning', '用到 85% 额度一行不是提醒态');
-  assert.match((await value.innerText()).trim(), /^已用 (8\d|9\d)%/, '没写已用多少');
+  assert.match((await value.innerText()).trim(), /^剩余 \S+ \/ \S+ · 已用 (8\d|9\d)%/, '没写剩余 / 上限和已用多少');
   const color = await value.evaluate((el) => getComputedStyle(el).color);
   const muted = await quotaLine().getByText('Beatrice 5 小时额度', { exact: true }).evaluate((el) => getComputedStyle(el).color);
   assert.notEqual(color, muted, '提醒态没有换颜色');

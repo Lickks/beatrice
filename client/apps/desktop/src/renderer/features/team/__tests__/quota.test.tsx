@@ -91,15 +91,16 @@ describe('employee quota', () => {
   });
 
   it('at 80% or more it is highlighted and says when it resets', async () => {
-    const el = await show({ used_pct: 85.6, window_start: '2026-10-26T10:00:00+08:00', resets_at: ISO, state: 'warning' });
+    const el = await show({ used_pct: 85.6, used: 856_000, limit: 1_000_000, window_start: '2026-10-26T10:00:00+08:00',
+      resets_at: ISO, state: 'warning' });
     expect(el.dataset.quotaState).toBe('warning');
     expect(el.className).toContain('--warning-fg');
-    expect(el.textContent).toBe(`quota.used|85 · quota.resets|${formatResetsAt(ISO, 'en')}`);
+    expect(el.textContent).toBe(`quota.remaining|144.0k|1.0M · quota.used|85 · quota.resets|${formatResetsAt(ISO, 'en')}`);
   });
 
   it('used up shows when it resets', async () => {
-    const el = await show({ used_pct: 100, window_start: null, resets_at: ISO, state: 'exhausted' });
-    expect(el.textContent).toBe(`quota.exhausted|${formatResetsAt(ISO, 'en')}`);
+    const el = await show({ used_pct: 100, used: 1200, limit: 1000, window_start: null, resets_at: ISO, state: 'exhausted' });
+    expect(el.textContent).toBe(`quota.remaining|0|1.0k · quota.exhausted|${formatResetsAt(ISO, 'en')}`);
   });
 
   it('unlimited accounts show 不限', async () => {

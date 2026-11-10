@@ -62,15 +62,15 @@ def test_quota_states() -> None:
     quota: dict[str, Any] = q(100)
     h, x = harness(quota)
     body = get(h, x).json()["result"]
-    assert body == {"used_pct": 10.0, "window_start": W1, "resets_at": R1, "state": "ok", "unlimited": False}
+    assert body == {"used_pct": 10.0, "used": 100, "limit": 1000, "window_start": W1, "resets_at": R1, "state": "ok", "unlimited": False}
     quota.update(q(850))
     assert get(h, x).json()["result"]["state"] == "warning"
     quota.update(q(1000))
-    assert get(h, x).json()["result"] == {"used_pct": 100.0, "window_start": W1, "resets_at": R1,
+    assert get(h, x).json()["result"] == {"used_pct": 100.0, "used": 1000, "limit": 1000, "window_start": W1, "resets_at": R1,
                                                "state": "exhausted", "unlimited": False}
     quota["raise"] = True
-    assert get(h, x).json()["result"] == {"used_pct": None, "window_start": None, "resets_at": None,
-                                          "state": "unknown", "unlimited": False}
+    assert get(h, x).json()["result"] == {"used_pct": None, "used": None, "limit": None, "window_start": None,
+                                          "resets_at": None, "state": "unknown", "unlimited": False}
 
 
 def test_quota_unknown_on_garbage_or_no_home_node_never_zero() -> None:
@@ -87,6 +87,7 @@ def test_quota_unlimited_is_ok_without_pct() -> None:
     h, x = harness(q(0, limit=None))
     body = get(h, x).json()["result"]
     assert body["state"] == "ok" and body["used_pct"] is None and body["unlimited"] is True
+    assert body["used"] is None and body["limit"] is None
 
 
 def test_quota_hidden_from_members_who_cannot_see_employee() -> None:
