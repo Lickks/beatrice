@@ -8,8 +8,9 @@
 
 列表里每一项是 agent 的一次回话，按顺序用掉：
 - ``{"text": "..."}``：回一段文字，这一轮结束
-- ``{"tool": "<工具名或后缀>", "input": {...}}``：调一个工具。工具名按后缀去请求里引擎给的工具列表里找，
-  所以写 ``issue_get`` 就能匹配 Claude 的 ``mcp__beatrice_team__issue_get`` 和 Codex 的同名工具
+- ``{"tool": "<工具名或后缀>", "input": {...}}``：调一个工具。工具名按后缀去请求里引擎给的工具列表里找；
+  团队工具（``issue_get`` 这类）列表里没有，就包成 ``beatrice_team`` 的 ``call_tool({name, args})``。
+  Claude 把 MCP 工具延迟加载时，先替它调一次 ``ToolSearch`` 载进来（这一步不算脚本里的一次回话）
 - ``{"bash": "<命令>"}``：跑一条 shell 命令（Claude 的 Bash、Codex 的 shell / exec_command）
 - 任一项可带 ``"sleep": 秒数``：先等这么久再回（测打断、超时用）
 - ``{"error": "..."}``：返回 400，这一轮以失败结束（4xx 引擎不重试）
@@ -151,6 +152,31 @@ def fill(value: Any, body: Any) -> Any:
     return value
 
 
+TEAM_CALL = "beatrice_team__call_tool"
+#: Claude Code 把 MCP 工具延迟加载时，模型得先调它把工具载进来；这种回话不算脚本里的一步。
+TOOL_SEARCH = "ToolSearch"
+
+
+def route_tool(name: str, args: dict, tools: list[str], body: Any) -> tuple[str, dict]:
+    """脚本里写的工具 → (实际调的工具, 参数)。
+
+    团队工具不是单独的 MCP 工具，统一走 beatrice_team 的 call_tool({name, args})；
+    工具被延迟加载、列表里没有时，先调 ToolSearch 把它载进来，下一次请求再真正调用。
+    """
+    for want, wrapped in ((name, args), (TEAM_CALL, {"name": name, "args": args})):
+        try:
+            return pick_tool(want, tools), wrapped
+        except ValueError:
+            pass
+    if TOOL_SEARCH in tools:
+        hay = "\n".join(strings(body))
+        for pattern in (rf"\bmcp__\w+?__{re.escape(name)}\b", rf"\bmcp__{TEAM_CALL}\b"):
+            hit = re.search(pattern, hay)
+            if hit:
+                return TOOL_SEARCH, {"query": f"select:{hit.group(0)}", "max_results": 1}
+    return pick_tool(name, tools), args  # 都找不到：抛出带可用列表的错误
+
+
 def pick_tool(name: str, tools: list[str]) -> str:
     if name in tools:
         return name
@@ -165,7 +191,15 @@ def pick_tool(name: str, tools: list[str]) -> str:
 
 def anthropic_turns(body: dict) -> list[Turn]:
     head: list[Turn] = [(strings(body.get("system")), False)]
-    return head + [(strings(m.get("content")), m.get("role") == "assistant") for m in body.get("messages", [])]
+    return head + [(strings(m.get("content")), m.get("role") == "assistant" and not _only_tool_search(m))
+                   for m in body.get("messages", [])]
+
+
+def _only_tool_search(message: dict) -> bool:
+    """这条 agent 回话只是去 ToolSearch 加载工具（假模型替脚本垫的一步），不算脚本里的一次回话。"""
+    content = message.get("content")
+    uses = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_use"] if isinstance(content, list) else []
+    return bool(uses) and all(b.get("name") == TOOL_SEARCH for b in uses)
 
 
 def anthropic_tool_names(body: dict) -> list[str]:
@@ -180,7 +214,8 @@ def anthropic_reply(step: dict | None, body: dict) -> tuple[list[dict], str]:
     if "bash" in step:
         return [_tool_use(pick_tool("Bash", tools), {"command": step["bash"]})], "tool_use"
     if "tool" in step:
-        return [_tool_use(pick_tool(step["tool"], tools), step.get("input") or {})], "tool_use"
+        name, args = route_tool(step["tool"], step.get("input") or {}, tools, body)
+        return [_tool_use(name, args)], "tool_use"
     return [{"type": "text", "text": str(step.get("text", DONE_TEXT))}], "end_turn"
 
 
@@ -279,7 +314,8 @@ def responses_reply(step: dict | None, body: dict) -> dict:
                     "action": {"type": "exec", "command": ["bash", "-lc", cmd]}}
         raise ValueError(f"Codex 的工具列表里没有 shell 类工具：{names}")
     if "tool" in step:
-        return _function_call(pick_tool(step["tool"], names), step.get("input") or {}, call_id)
+        name, args = route_tool(step["tool"], step.get("input") or {}, names, body)
+        return _function_call(name, args, call_id)
     return _message_item(str(step.get("text", DONE_TEXT)))
 
 

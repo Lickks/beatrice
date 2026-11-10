@@ -52,7 +52,7 @@ def sse(text: str) -> list[dict]:
 
 
 SCRIPT = 'ACC-FAKE [{"tool": "issue_get", "input": {"id": "S-1"}}, {"text": "all good"}]'
-CLAUDE_TOOLS = [{"name": "Bash"}, {"name": "mcp__beatrice_team__issue_get"}, {"name": "mcp__beatrice_team__issue_get_many"}]
+CLAUDE_TOOLS = [{"name": "Bash"}, {"name": "mcp__beatrice_team__call_tool"}, {"name": "mcp__beatrice_team__list_tools"}]
 
 
 def test_claude_follows_script_step_by_step(url):
@@ -60,8 +60,8 @@ def test_claude_follows_script_step_by_step(url):
     status, text = post(url, "/v1/messages?beta=true", {"model": "m", "stream": True, "tools": CLAUDE_TOOLS, "messages": first})
     events = sse(text)
     assert status == 200
-    assert events[1]["content_block"]["name"] == "mcp__beatrice_team__issue_get"
-    assert json.loads(events[2]["delta"]["partial_json"]) == {"id": "S-1"}
+    assert events[1]["content_block"]["name"] == "mcp__beatrice_team__call_tool"
+    assert json.loads(events[2]["delta"]["partial_json"]) == {"name": "issue_get", "args": {"id": "S-1"}}
     assert events[-2]["delta"]["stop_reason"] == "tool_use"
     assert events[0]["message"]["usage"]["input_tokens"] == USAGE_IN and events[-2]["usage"]["output_tokens"] == USAGE_OUT
 
@@ -117,7 +117,7 @@ def test_error_step_and_bad_tool_fail_the_turn(url):
     status, text = post(url, "/v1/messages", {"model": "m", "tools": CLAUDE_TOOLS, "messages": msgs})
     assert status == 400 and "boom" in text
     msgs = [{"role": "user", "content": 'ACC-FAKE [{"tool": "nope"}]'}]
-    status, text = post(url, "/v1/messages", {"model": "m", "tools": CLAUDE_TOOLS, "messages": msgs})
+    status, text = post(url, "/v1/messages", {"model": "m", "tools": [{"name": "Bash"}], "messages": msgs})
     assert status == 400 and "nope" in text
 
 
@@ -143,7 +143,7 @@ def test_tool_input_template_carries_previous_tool_result(url):
             {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": '{"next_offset": 20}'}]},
             {"role": "user", "content": script}]
     _, text = post(url, "/v1/messages", {"model": "m", "tools": CLAUDE_TOOLS, "messages": msgs})
-    assert json.loads(text)["content"][0]["input"] == {"offset": 20, "note": "page 20"}
+    assert json.loads(text)["content"][0]["input"] == {"name": "issue_get", "args": {"offset": 20, "note": "page 20"}}
 
 
 PRELUDE = 'ACC-FAKE [{"tool": "issue_get", "input": {"issue_id": "{{recall:Your assigned issue ID is: (\\\\S+)}}"}}]'
@@ -152,10 +152,10 @@ PRELUDE = 'ACC-FAKE [{"tool": "issue_get", "input": {"issue_id": "{{recall:Your 
 def test_team_run_prelude_then_description_script_takes_over(url):
     desc = 'ACC-FAKE [{"tool": "issue_status", "input": {"issue_id": "X-7", "status": "done"}}, {"text": "fin"}]'
     first = [{"role": "user", "content": "Your assigned issue ID is: X-7\n\nStart by running issue_get"}]
-    body = {"model": "m", "system": [{"type": "text", "text": "You are emp. " + PRELUDE}], "tools": CLAUDE_TOOLS + [{"name": "mcp__beatrice_team__issue_status"}], "messages": first}
+    body = {"model": "m", "system": [{"type": "text", "text": "You are emp. " + PRELUDE}], "tools": CLAUDE_TOOLS, "messages": first}
     _, text = post(url, "/v1/messages", body)
     call = json.loads(text)["content"][0]
-    assert (call["name"], call["input"]) == ("mcp__beatrice_team__issue_get", {"issue_id": "X-7"})
+    assert (call["name"], call["input"]) == ("mcp__beatrice_team__call_tool", {"name": "issue_get", "args": {"issue_id": "X-7"}})
 
     issue_json = json.dumps({"identifier": "X-7", "description": "please " + desc})  # 工具结果是 JSON 文本，指令被转义
     body["messages"] = first + [
@@ -164,7 +164,7 @@ def test_team_run_prelude_then_description_script_takes_over(url):
     ]
     _, text = post(url, "/v1/messages", body)
     call2 = json.loads(text)["content"][0]
-    assert (call2["name"], call2["input"]) == ("mcp__beatrice_team__issue_status", {"issue_id": "X-7", "status": "done"})
+    assert (call2["name"], call2["input"]) == ("mcp__beatrice_team__call_tool", {"name": "issue_status", "args": {"issue_id": "X-7", "status": "done"}})
 
     # agent 自己调工具的参数里带指令（比如发一条带指令的评论）不算指令来源
     call2["input"]["content"] = 'ACC-FAKE [{"text": "hijacked"}]'
@@ -177,14 +177,29 @@ def test_team_run_prelude_then_description_script_takes_over(url):
 
 
 def test_codex_team_run_reads_script_from_function_output(url):
-    tools = [{"type": "function", "name": "mcp__beatrice_team__issue_get"}, {"type": "function", "name": "mcp__beatrice_team__issue_status"}]
+    tools = [{"type": "function", "name": "mcp__beatrice_team__call_tool"}]
     first = [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Your assigned issue ID is: X-9"}]}]
     body = {"model": "m", "stream": False, "instructions": "emp " + PRELUDE, "tools": tools, "input": first}
     _, text = post(url, "/v1/responses", body)
     call = json.loads(text)["output"][0]
-    assert (call["name"], json.loads(call["arguments"])) == ("mcp__beatrice_team__issue_get", {"issue_id": "X-9"})
+    assert (call["name"], json.loads(call["arguments"])) == ("mcp__beatrice_team__call_tool", {"name": "issue_get", "args": {"issue_id": "X-9"}})
     out = json.dumps({"description": 'ACC-FAKE [{"tool": "issue_status", "input": {"status": "blocked"}}]'})
     body["input"] = first + [call, {"type": "function_call_output", "call_id": call["call_id"], "output": out}]
     _, text = post(url, "/v1/responses", body)
     call2 = json.loads(text)["output"][0]
-    assert (call2["name"], json.loads(call2["arguments"])) == ("mcp__beatrice_team__issue_status", {"status": "blocked"})
+    assert (call2["name"], json.loads(call2["arguments"])) == ("mcp__beatrice_team__call_tool", {"name": "issue_status", "args": {"status": "blocked"}})
+
+
+def test_deferred_team_tool_is_loaded_through_tool_search_first(url):
+    deferred = [{"name": "Bash"}, {"name": "ToolSearch"}, {"name": "DeferredToolPlaceholder"}]
+    first = [{"role": "user", "content": "<system-reminder>deferred tools: mcp__beatrice_team__call_tool, mcp__beatrice_team__list_tools</system-reminder>"},
+             {"role": "user", "content": 'ACC-FAKE [{"tool": "issue_get", "input": {"issue_id": "X-1"}}, {"text": "ok"}]'}]
+    _, text = post(url, "/v1/messages", {"model": "m", "tools": deferred, "messages": first})
+    search = json.loads(text)["content"][0]
+    assert (search["name"], search["input"]) == ("ToolSearch", {"query": "select:mcp__beatrice_team__call_tool", "max_results": 1})
+    # 加载之后工具出现在列表里；那一步 ToolSearch 不算脚本里的一次回话，所以这次才是第 1 步
+    loaded = first + [{"role": "assistant", "content": [search]},
+                      {"role": "user", "content": [{"type": "tool_result", "tool_use_id": search["id"], "content": "loaded"}]}]
+    _, text = post(url, "/v1/messages", {"model": "m", "tools": deferred + [{"name": "mcp__beatrice_team__call_tool"}], "messages": loaded})
+    call = json.loads(text)["content"][0]
+    assert (call["name"], call["input"]) == ("mcp__beatrice_team__call_tool", {"name": "issue_get", "args": {"issue_id": "X-1"}})
