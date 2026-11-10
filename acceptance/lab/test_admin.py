@@ -198,7 +198,6 @@ def test_engine_latest_check_is_cached_until_forced(cp: Cp) -> None:
     assert forced["checked_at"] != first["checked_at"]
 
 
-@pytest.mark.case("C-02")
 def _wait_for_ssh_gate(me: Node, host: str, *, disabled: bool, timeout: float = 40.0) -> None:
     """节点侧 ``ssh_upload_enabled()`` 是直读 DB、带 30s 本地缓存的 —— 与
     ``admin_platform_settings_get`` 的 ``sync.nodes[*].applied`` 是两套完全不
@@ -219,6 +218,7 @@ def _wait_for_ssh_gate(me: Node, host: str, *, disabled: bool, timeout: float = 
     raise AssertionError(f"SSH 上传开关 40s 内没能翻到 disabled={disabled}: {last.body if last else None}")
 
 
+@pytest.mark.case("C-02")
 def test_ssh_upload_switch_gates_mutations(cp: Cp, me: Node) -> None:
     original = bool((cp.must("admin_platform_settings_get").get("upload") or {}).get("ssh_enabled"))
     fake_host = acc_name("gatehost")
