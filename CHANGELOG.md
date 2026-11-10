@@ -23,11 +23,19 @@
 
 - 截止 commit：打包时的 HEAD（本节所在的记录提交）
 - 上一版：1.7.0 服务端（`release/1.7.0`，功能截止 `03613bc16e`）
-- 产物：测试机 217 `~/beatrice-lab/release-1.7.1/release/1.7.1/server/beatrice-release-1.7.1.tar.gz`（SHA256 打包后补）
+- 产物：测试机 217 `~/beatrice-lab/release-1.7.1/release/1.7.1/server/beatrice-release-1.7.1.tar.gz`（807,433,516 字节）
+- SHA256：`60b012550691a02d09d95fe23a97d493b761a9dbfcd99a0f27e287caf9d5b242`
+- 核对：`sha256sum -c SHA256SUMS` 全部 OK；manifest commit `5f6a316e4a`，`dirty: false`；镜像内 Claude Code 2.1.280、Codex 0.158.0 实装核对通过；Node 镜像内三处修复代码在位
+- 打包注意：npmmirror 的 CDN 下载 Codex 包卡住，改用 `AWB_BUILD_NPM_REGISTRY=http://10.0.9.226:4873`（Dockerfile 按钉死的 SHA256 校验，产物一致）
 - 表结构：不变。CP 库仍为 14，Node 库仍为 9，不带 ALTER
 - 镜像 pin 不变：Claude Code `2.1.280`、Codex `0.158.0`
 - 部署注意：只需把执行节点换成本版镜像；CP 代码与 1.7.0 相同，不用换。客户端仍用 1.7.0
-- 测试：用户决定先发版、测试并行跑，结果出来后补在这里。打包时已过：修复涉及的上传 / 目录树 / 装包 / 请求体限流 / 下载测试（开发工作区与测试机容器）
+- 测试（用户决定先发版、测试并行跑；以下都在 `release/1.7.1`）：
+  - Server 全量 pytest（`f89b7501ec`）：3234 通过、5 失败、31 跳过。失败均为过时测试，不涉及本版改动：`test_admin_ui_rpc_contract::test_every_admin_ui_rpc_is_registered`、`test_fs_isolation::test_mark_plugin_enabled_chowns_settings`、`test_isolation::test_merge_legacy_claude_enabled_plugins_persists_and_keeps_other_fields`、`test_mysql_1_1_to_1_2_migration::test_control_v5_to_current_preserves_existing_data`、`test_team_beatrice::test_beatrice_cannot_be_archived_and_survives_its_owner_leaving`
+  - Server 要 root 的 31 条（测试机容器，`beatrice-execution-node:lab` 重建到 `60e2e45266`）：25 通过、3 失败、3 跳过（Windows 专用 2 条、容器无 operator 用户 1 条）。失败：`test_isolation` 的插件设置读回与交互 shell 作业控制、`test_team_gc` 回收目录属主，待查
+  - 客户端类型检查（含 `desktop` 全包）：通过
+  - 客户端脚本自检 416 条：413 通过、3 失败（design-inventory 台账、GLOSSARY 生成、npm/pnpm 例外登记）；各工作区单测未能启动（测试清单缺 `packages/maker-beatrice-docs`）。本版不发客户端
+  - lab 验收：快档 + 周档在跑，结果另补
 
 相对上一版：
 
