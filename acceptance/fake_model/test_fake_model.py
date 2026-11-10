@@ -234,3 +234,13 @@ def test_codex_code_mode_uses_full_mcp_name_when_known(url):
             {"type": "message", "role": "user", "content": [{"type": "input_text", "text": 'ACC-FAKE [{"tool": "ssh_exec", "input": {"host": "h"}}]'}]}]
     _, text = post(url, "/v1/responses", {"model": "m", "stream": False, "input": msgs})
     assert 'tools.mcp__beatrice_ssh__ssh_exec({"host": "h"})' in json.loads(text)["output"][0]["input"]
+
+
+def test_when_step_answers_side_requests_without_using_up_the_script(url):
+    script = 'ACC-FAKE [{"text": "main reply"}, {"when": "You predict what the user", "text": "{\\"actions\\": []}"}]'
+    chat = [{"role": "user", "content": script}]
+    _, text = post(url, "/v1/messages", {"model": "m", "tools": CLAUDE_TOOLS, "messages": chat})
+    assert json.loads(text)["content"][0]["text"] == "main reply"
+    side = [{"role": "user", "content": "You predict what the user will type next.\n[user] " + script + "\n[agent] main reply"}]
+    _, text = post(url, "/v1/messages", {"model": "m", "tools": CLAUDE_TOOLS, "messages": side})
+    assert json.loads(json.loads(text)["content"][0]["text"]) == {"actions": []}

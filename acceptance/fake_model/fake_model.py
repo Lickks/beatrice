@@ -18,6 +18,8 @@
 - ``{"recall": "<正则>"}``：在整份请求里（系统提示、历史消息、工具列表；指令本身除外）找这个正则，
   把不重复的匹配用空格连起来回出去（正则带分组时取第一组），一个都没有回 ``RECALL-NONE``。
   用来证明续接的上文、技能、工具确实送到了模型
+- ``{"when": "<正则>", "text": "..."}``：条件步骤，不占顺序。请求里（指令本身除外）匹配到这个正则就直接照它回，
+  管同一段对话里 Server 另起的单次请求（起标题、预测下一句这类，它们的提示词里也带着这条指令）
 - 工具参数里的字符串可以写 ``{{recall:<正则>}}``，换成上面 recall 的结果；整串就是这个模板、结果又是纯数字时换成整数。
   用来把上一个工具的返回值（比如 ``next_offset``）带进下一个工具调用
 脚本用完了还在调，就回 ``ACC-FAKE done`` 结束这一轮。每次回话的用量固定：输入 USAGE_IN、输出 USAGE_OUT。
@@ -445,6 +447,11 @@ class Handler(BaseHTTPRequestHandler):
     def _scripted(self, found: tuple[list[dict], int], has_tools: bool) -> dict | None | bool:
         """返回这一次要回的步骤（None = 脚本用完）；返回 False 表示已经回了错误。"""
         script, done = found
+        for cond in (x for x in script if "when" in x):  # 条件步骤：请求里出现这段话就照它回，不占顺序
+            if recall(str(cond["when"]), self.body) != "RECALL-NONE":
+                self.log_message("ACC-FAKE 条件步骤：%s", str(cond["when"])[:80])
+                return {k: v for k, v in cond.items() if k != "when"}
+        script = [x for x in script if "when" not in x]
         step = script[done] if done < len(script) else None
         if not has_tools:  # 起标题、摘要、起草这类不给工具的请求：脚本这一步是文字就照回，否则回一句敷衍话
             return {"text": step["text"]} if step and "text" in step else {"text": AUX_TEXT}

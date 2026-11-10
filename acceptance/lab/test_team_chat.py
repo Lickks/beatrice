@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from typing import Any
 
@@ -248,7 +249,11 @@ def test_next_prompt_prediction_after_reply(cp: Cp, me: Node, engine: str) -> No
     with team_space(cp, me, engine) as (sid, emp):
         cid = new_chat(me, sid, emp)["id"]
         with listen(me) as tap:  # 事件只在内存里推，发消息之前就要连上
-            send(me, cid, fake({"text": "先给核心模块补单测，再接覆盖率。"}))
+            # 预测下一句是 Server 另起的单次请求（提示词照 Multica，要求只回 {"actions": [...]}），用条件步骤答它
+            prediction = json.dumps({"actions": [{"label": "先补核心模块的单测", "prompt": "先补核心模块的单测", "primary": True}]},
+                                    ensure_ascii=False)
+            send(me, cid, fake({"text": "先给核心模块补单测，再接覆盖率。"},
+                               {"when": "You predict what the user will type next", "text": prediction}))
             reply = wait_reply(me, cid, 1)
             assert not reply["failure_reason"], reply
             done = [e["payload"] for e in tap.wait(
@@ -401,7 +406,8 @@ def test_removed_member_gets_no_chat_events_of_that_space(cp: Cp, me: Node, tmp_
             cid = new_chat(bob, sid, emp)["id"]
             tap.wait(lambda e: e["type"] == "chat:session_created" and e["payload"].get("chat_id") == cid, "建对话的事件")
             send(bob, cid, fake({"bash": "sleep 60"}, {"text": "OK"}))
-            before = len(tap.events())
+            # 假模型回得快：先等发消息、起标题这些移出之前的事件到齐，再记起点
+            before = len(tap.settle(5.0))
             # 移出时他名下的员工归档、没结束的运行随之取消，取消会推 chat:done；他已不是成员，一条都不该收到
             must(team("DELETE", f"/spaces/{sid}/members/{acct.user_id}", me), "移出临时号")
             tap.wait(lambda e: e["type"] == "member:removed" and e["payload"].get("user_id") == acct.user_id, "被移出的通知")
