@@ -1,6 +1,6 @@
 """Team 模式（团队空间、数字员工、任务、运行……）的全部表。
 
-行为照 Multica（CONTEXT.md、docs/plans/数字员工协作-建设清单.md），表结构对照
+行为照 Multica（CONTEXT.md），表结构对照
 `.multica-upstream/server/migrations` 的最终形态，差异：
 
 - 主键是 ``new_id(<前缀>)`` 字符串，时间是 ISO 字符串（与控制面其它表一致）
