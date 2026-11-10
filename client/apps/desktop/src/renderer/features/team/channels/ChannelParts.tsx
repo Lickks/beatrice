@@ -63,6 +63,17 @@ export function connectionSummary(t: TFunction, inst: ChannelInstallation): stri
   return parts.join(' · ');
 }
 
+/** 泛微机器人聊过的群，一行列出（multica fork weaver-tab 的 groups_value） */
+export function WeaverGroupsLine({ inst }: { inst: ChannelInstallation }) {
+  const { t } = useTranslation('teamChannels');
+  if (inst.channel_type !== 'weaver' || inst.groups.length === 0) return null;
+  return (
+    <div className="mt-0.5 truncate text-12 text-muted-foreground" data-testid="weaver-groups">
+      {t('weaverGroups', { groups: inst.groups.map((g) => g.name || g.group_id).join(', ') })}
+    </div>
+  );
+}
+
 export function useDisconnectChannel(spaceId: string) {
   const { t } = useTranslation('teamChannels');
   const { confirm } = useConfirmDialog();

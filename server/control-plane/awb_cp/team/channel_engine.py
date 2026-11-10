@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 
 from awb_cp import models as cm
 from awb_cp.team import models as tm
-from awb_cp.team.blobs import save_blob
+from awb_cp.team.blobs import read_blob, save_blob
 from awb_cp.team.chat import _publish_chat
 from awb_cp.team.issues import create_issue, identifier
 from awb_cp.team.runs import TERMINAL, will_retry
@@ -60,6 +60,8 @@ CLAIM_STALE_SEC = 5 * 60
 RECONNECT_MAX_SEC = 60.0
 #: 回复里引用提问原文最多带多少字
 QUOTE_CHARS = 256
+#: /issue 建的任务跑完一次发回会话的结果最多多少字，其余看任务（multica fork issueResultRunes）
+ISSUE_RESULT_CHARS = 3000
 
 
 # ---------------------------------------------------------------------------
@@ -88,21 +90,36 @@ class FieldSpec:
     min_len: int = 1
 
 
+def _clip(value: str) -> str:
+    return value[:128]
+
+
+def _hashed(value: str) -> str:
+    return sha256_hex(value)
+
+
+def _token_fingerprint(value: str) -> str:
+    """multica fork weaver tokenFingerprint。"""
+    return "token:" + sha256_hex(value)[:24]
+
+
 @dataclass(frozen=True)
 class ChannelSpec:
     fields: tuple[FieldSpec, ...]
     #: 用哪个字段认机器人（写进 installation.app_id，同类型启用中的不能重复）
     route_field: str
-    #: 认机器人的值要不要只存哈希（它本身是密钥时）
-    route_hashed: bool = False
+    #: 认机器人的值怎么写进 app_id（它本身是密钥时只存哈希 / 指纹）
+    route: Callable[[str], str] = _clip
+    #: 另外哪些字段在同类型启用中的连接里也不能重复
+    unique: tuple[str, ...] = ()
 
 
 SPECS: dict[str, ChannelSpec] = {
     "dingtalk": ChannelSpec(fields=(FieldSpec("app_key", False), FieldSpec("app_secret", True)), route_field="app_key"),
-    # 泛微 E10：回调里只有请求头 secret 能认出是哪个机器人（见 multica fork 的桥接协议），所以它要唯一
+    # 泛微 E10 照 multica fork：机器人按 Token 指纹去重；回调只带请求头 secret，按它逐个比对认出是哪个机器人，所以它也要唯一
     "weaver": ChannelSpec(fields=(FieldSpec("robot_token", True), FieldSpec("callback_secret", True, 8)),
-                          route_field="callback_secret", route_hashed=True),
-    "test": ChannelSpec(fields=(FieldSpec("secret", True, 8),), route_field="secret", route_hashed=True),
+                          route_field="robot_token", route=_token_fingerprint, unique=("callback_secret",)),
+    "test": ChannelSpec(fields=(FieldSpec("secret", True, 8),), route_field="secret", route=_hashed),
 }
 
 
@@ -163,6 +180,16 @@ class InboundMessage:
         return self.media
 
 
+@dataclass(frozen=True)
+class FileRef:
+    """回复带的一个文件（数字员工 attachment_upload 的产物），内容用 :attr:`Router.read_file` 现取。"""
+
+    blob_id: str
+    filename: str
+    content_type: str
+    size_bytes: int
+
+
 @dataclass
 class OutboundMessage:
     """发回平台的一条消息（Multica channel.OutboundMessage）。
@@ -182,11 +209,19 @@ class OutboundMessage:
     sender_name: str = ""
     #: 提问原文的开头，平台没法按消息 id 引用时拿它做引用块
     quote: str = ""
+    #: 这是一次运行的结果：chat = 对话的回复，issue = 渠道里 /issue 建的任务跑完一次。平台暂时够不到时适配器可以先压着
+    result: str = ""
 
 
 class Channel(Protocol):
-    """适配器还可以有两个可选方法（Multica TypingNotifier）：``on_ingested(out)`` 消息进了对话、
-    ``on_settled(out, done)`` 这一轮运行结束（``done`` = 回复已经成功发回去）。``out`` 指向用户那条消息。"""
+    """适配器还可以有这些可选的：
+
+    - ``on_ingested(out)`` 消息进了对话、``on_settled(out, done)`` 这一轮运行结束（``done`` = 回复已经成功发回去），
+      ``out`` 指向用户那条消息（Multica TypingNotifier）。
+    - ``send_files(out, files, read)``：回复的文字发出去之后，把回复带的文件发进同一个会话；``read(blob_id)`` 取内容。
+      有它的平台，数字员工的提示词里才说能发文件（Multica ChatChannelDeliversFiles）。
+    - ``issue_results = True``：渠道里 ``/issue`` 建的任务每跑完一次，结果发回原会话（multica fork 泛微）。
+    """
 
     def connect(self, stop: threading.Event, ready: Callable[[], None]) -> None:
         """连上平台后调 ``ready()``，然后阻塞跑收消息循环，``stop`` 置位时返回；断了抛错，由 Supervisor 退避重连。"""
@@ -206,6 +241,9 @@ class Hooks(Protocol):
 
 
 HOOKS: dict[str, Hooks] = {}
+#: 能实时读整个群聊记录的平台（multica fork 泛微 history.go）：(连接, 群会话 id, 投递记录里最近的提问人, before, limit) -> 一页
+#: ``{"messages": [...], "next_cursor": ...}``；没登记的平台由 chat_history 工具读存下的对话
+GROUP_HISTORY: dict[str, Callable[[InstallationInfo, str, str, str, int], dict[str, Any]]] = {}
 #: 连接时校验凭证（Multica 钉钉 RegisterBYO 当场换一次令牌）：填错抛 ValueError，信息给用户看
 VALIDATORS: dict[str, Callable[[dict[str, str]], None]] = {}
 
@@ -222,6 +260,14 @@ class InstallationInfo:
 #: (连接信息, 入站入口；只发不收时为 None) -> Channel
 Factory = Callable[[InstallationInfo, "Callable[[InboundMessage], Result] | None"], Channel]
 FACTORIES: dict[str, Factory] = {}
+
+
+def delivers_files(channel_type: str) -> bool:
+    return callable(getattr(FACTORIES.get(channel_type), "send_files", None))
+
+
+def delivers_issue_results(channel_type: str) -> bool:
+    return bool(getattr(FACTORIES.get(channel_type), "issue_results", False))
 
 
 # ---------------------------------------------------------------------------
@@ -599,6 +645,11 @@ class Router:
             dup = (error.data or {}).get("issue") or {}
             return Result(INGESTED, issue_identifier=dup.get("identifier", ""), issue_title=dup.get("title", ""),
                           issue_duplicate=True)
+        if delivers_issue_results(inst.channel_type):
+            session.add(tm.TeamChannelIssueOrigin(
+                issue_id=issue.id, installation_id=inst.id, space_id=inst.space_id, external_chat_id=msg.chat_id,
+                thread_id=msg.thread_id, chat_type=msg.chat_type, sender_id=msg.sender_id,
+                sender_name=msg.sender_name[:128], created_at=iso()))
         return Result(INGESTED, issue_identifier=identifier(session, issue), issue_title=issue.title)
 
     def _save_media(self, session: Session, inst: tm.TeamChannelInstallation, user_id: str, media: Media) -> str:
@@ -641,10 +692,16 @@ class Router:
     # ---------------- 运行结束 → 结果发回平台 ----------------
 
     def on_run_status_changed(self, session: Session, run: tm.TeamRun, prev_status: str | None, **_: Any) -> None:
-        if not run.chat_id or run.status not in TERMINAL or prev_status in TERMINAL:
+        if run.status not in TERMINAL or prev_status in TERMINAL:
             return
         if run.status == "failed" and will_retry(run):
             return  # 等重试那次的结局
+        if run.chat_id:
+            self._chat_result(session, run)
+        elif run.issue_id:
+            self._issue_result(session, run)
+
+    def _chat_result(self, session: Session, run: tm.TeamRun) -> None:
         delivery, cursor = None, run
         while cursor is not None and delivery is None:  # 自动重试的那次沿用第一次的投递
             delivery = session.get(tm.TeamChannelRunDelivery, cursor.id)
@@ -660,19 +717,59 @@ class Router:
         run_id, inst_id, completed = delivery.run_id, delivery.installation_id, run.status == "completed"
         out = OutboundMessage(chat_id=delivery.external_chat_id, text=text, chat_type=delivery.chat_type,
                               thread_id=delivery.thread_id, reply_to=delivery.reply_to, sender_id=delivery.sender_id,
-                              sender_name=delivery.sender_name, quote=delivery.quote)
+                              sender_name=delivery.sender_name, quote=delivery.quote, result="chat")
         if not text.strip():
             delivery.status = "skipped"
+        reply_run = run.id
         event.listen(session, "after_commit",
-                     lambda _s: self.spawn(lambda: self._deliver(run_id, inst_id, out, completed)), once=True)
+                     lambda _s: self.spawn(lambda: self._deliver(run_id, inst_id, out, completed, reply_run)), once=True)
 
-    def _deliver(self, run_id: str, inst_id: str, out: OutboundMessage, completed: bool) -> None:
+    def _issue_result(self, session: Session, run: tm.TeamRun) -> None:
+        """渠道里 /issue 建的任务跑完一次：这次运行最后一条评论（或失败原因）连同评论的文件发回原会话；
+        没留评论的不出声（multica fork 泛微 deliverIssueResult）。"""
+        origin = session.get(tm.TeamChannelIssueOrigin, run.issue_id)
+        inst = session.get(tm.TeamChannelInstallation, origin.installation_id) if origin is not None else None
+        issue = session.get(tm.TeamIssue, run.issue_id)
+        if inst is None or inst.status != "active" or issue is None or not delivers_issue_results(inst.channel_type):
+            return
+        comment = None
+        if run.status == "failed":
+            body = "⚠️ 执行失败" + (f"：{run.error or run.failure_reason}" if run.error or run.failure_reason else "")
+        elif run.status == "completed":
+            comment = session.scalars(select(tm.TeamComment).where(
+                tm.TeamComment.issue_id == issue.id, tm.TeamComment.source_run_id == run.id,
+                tm.TeamComment.author_type == "employee", tm.TeamComment.type == "comment",
+                tm.TeamComment.deleted_at.is_(None))
+                .order_by(tm.TeamComment.created_at.desc(), tm.TeamComment.id.desc())).first()
+            if comment is None:
+                return
+            body = comment.content
+            if len(body) > ISSUE_RESULT_CHARS:
+                body = body[:ISSUE_RESULT_CHARS] + "…\n\n（内容较长，完整结果在 Beatrice 的任务里）"
+        else:
+            return
+        text = f"📋 任务 {identifier(session, issue)}：{issue.title}\n\n{body}"
+        out = OutboundMessage(chat_id=origin.external_chat_id, text=text,
+                              chat_type=origin.chat_type, thread_id=origin.thread_id, sender_id=origin.sender_id,
+                              sender_name=origin.sender_name, result="issue")
+        files = _file_refs(session, tm.TeamAttachment.comment_id == comment.id) if comment is not None else []
+        inst_id = inst.id
+        event.listen(session, "after_commit",
+                     lambda _s: self.spawn(lambda: self._send_result(inst_id, out, files)), once=True)
+
+    def _deliver(self, run_id: str, inst_id: str, out: OutboundMessage, completed: bool, reply_run: str) -> None:
         if not out.text.strip():  # 停掉的、空回复：没东西发，回执照样收掉
             self._notify(inst_id, "on_settled", out, False)
             return
+        files: list[FileRef] = []
+        if completed:
+            with self.ctx.session() as session:
+                files = _file_refs(session, tm.TeamAttachment.run_id == reply_run,
+                                   tm.TeamAttachment.chat_message_id.is_not(None),
+                                   tm.TeamAttachment.uploader_type == "employee")
         status, error = "sent", None
         try:
-            self.supervisor.send(inst_id, out)
+            self._send_result(inst_id, out, files)
         except Exception as exc:  # noqa: BLE001 - 结果在 Beatrice 对话里照样看得到，这里只记失败
             status, error = "failed", str(exc)[:2000]
             log.warning("channel delivery of run %s failed: %s", run_id, exc)
@@ -683,6 +780,15 @@ class Router:
         # 失败通知虽然发到了，也不是完成：只有完成的回复发出去才贴「Done」（Multica）
         self._notify(inst_id, "on_settled", out, completed and status == "sent")
 
+    def _send_result(self, inst_id: str, out: OutboundMessage, files: list[FileRef]) -> None:
+        """先发文字，再交给适配器发文件（适配器不支持就不发；文件发不出去由适配器自己告诉会话）。"""
+        self.supervisor.send(inst_id, out)
+        if files and delivers_files(self.supervisor.channel_type(inst_id)):
+            self.supervisor.call(inst_id, "send_files", out, files, self.read_file)
+
+    def read_file(self, blob_id: str) -> bytes:
+        return read_blob(self.ctx, blob_id)
+
     def _notify(self, inst_id: str, method: str, *args: Any) -> None:
         """调适配器的可选回执方法（表情这类锦上添花的事），失败只记日志。"""
         def run() -> None:
@@ -692,6 +798,11 @@ class Router:
                 log.warning("channel %s %s failed: %s", inst_id, method, error)
 
         self.spawn(run)
+
+
+def _file_refs(session: Session, *where: Any) -> list[FileRef]:
+    return [FileRef(a.blob_id, a.filename, a.content_type, int(a.size_bytes or 0)) for a in session.scalars(
+        select(tm.TeamAttachment).where(*where).order_by(tm.TeamAttachment.created_at))]
 
 
 def _run_hook(session: Session, fn: Callable[..., None], inst: tm.TeamChannelInstallation, msg: InboundMessage) -> None:
@@ -803,6 +914,14 @@ class Supervisor:
 
     def send(self, inst_id: str, out: OutboundMessage) -> str:
         return self._channel(inst_id).send(out)
+
+    def channel_type(self, inst_id: str) -> str:
+        link = self._links.get(inst_id)
+        if link is not None:
+            return link.info.channel_type
+        with self.ctx.session() as session:
+            inst = session.get(tm.TeamChannelInstallation, inst_id)
+            return inst.channel_type if inst is not None else ""
 
     def _channel(self, inst_id: str) -> Channel:
         link = self._links.get(inst_id)

@@ -55,7 +55,8 @@
 --   团队协作 · 聊天工具渠道（ADR-0043）：数字员工接钉钉、泛微 E10 这类聊天工具；管理端「聊天工具渠道」按平台打开（开关存在 platform_settings）
 --     新表 team_channel_installations / team_channel_user_bindings / team_channel_binding_tokens /
 --       team_channel_chat_bindings / team_channel_inbound_dedup / team_channel_inbound_audit / team_channel_run_deliveries /
---       team_channel_group_presence（钉钉机器人所在的群）；存量为空
+--       team_channel_group_presence（钉钉机器人所在的群）/ team_channel_issue_origins（渠道里 /issue 建的任务来自哪个会话，
+--       泛微上每跑完一次把结果发回去）；存量为空
 --   管理端 · 空间清理：
 --     新表 space_cleanup_orders                       清理单与每个目标（账号或节点数据目录）的结果；存量为空。清理规则存在 platform_settings
 --       （space.cleanup.rules / space.cleanup.rule_state），没存过时用内置的默认规则
@@ -992,6 +993,19 @@ CREATE TABLE IF NOT EXISTS team_channel_installations (
 	PRIMARY KEY (id), 
 	KEY idx_team_channel_inst_app (channel_type, app_id), 
 	KEY idx_team_channel_inst_employee (employee_id, channel_type)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_channel_issue_origins (
+	issue_id VARCHAR(64) NOT NULL, 
+	installation_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	external_chat_id VARCHAR(128) NOT NULL, 
+	thread_id VARCHAR(128) NOT NULL, 
+	chat_type VARCHAR(16) NOT NULL, 
+	sender_id VARCHAR(128) NOT NULL, 
+	sender_name VARCHAR(128) NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (issue_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS team_channel_run_deliveries (

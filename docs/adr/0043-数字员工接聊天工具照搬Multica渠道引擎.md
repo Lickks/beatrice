@@ -27,12 +27,20 @@
 - 开关在管理端「平台设置 → 聊天工具渠道」，钉钉、泛微各一个（`platform_settings` 的 `team.channels`），默认全关；打开前要先填「对外访问地址」（绑定链接用它）。`GET /team/v1/channels/config` 只列打开了的平台，一个都没开时 `enabled: false`，桌面藏起「集成」页签和「消息渠道」页。关掉某个平台：不能新连，已有连接不列出、消息不处理，重新打开照旧。
 - 机器人凭证（钉钉 AppSecret、泛微 Token 和回调密钥）照 GitLab 令牌、LDAP 绑定密码的口径直接存库（`secrets_json`），接口只回不保密的配置，不用 Multica 那样的 `MULTICA_<平台>_SECRET_KEY` 加密密钥（用户 2026-11-10：放在环境变量里不合适，改成管理端配置）。
 - 钉钉（`awb_cp/team/channel_dingtalk.py`，照 Multica `integrations/dingtalk` 逐个文件搬，用例照它的 `*_test.go` 移植成 `server/tests/test_team_channel_dingtalk*.py`）：企业内部应用机器人的 Stream 模式，控制面拿 AppKey / AppSecret 主动连钉钉的 WebSocket 收消息（只要控制面能出网到 `api.dingtalk.com`），消息按会话排队、最多 8 路并行，连接停掉时排着的跑完再关；连接时当场换一次令牌校验凭证；文字、图片、富文本、引用（含引用卡片）照它翻译，群里按机器人在群里的名字精确去掉 @（查名字要 `qyapi_chat_manage` 权限，缺了记下原因，界面提示怎么开）；图片一条最多 4 张、每张 10 MB，只认公网地址并直连解析出的 IP；回复是 Markdown，按 15000 字节预算切分、代码块切开会补齐，群里先引用提问原话；收到消息贴「收到」表情，跑完撤掉，完成的回复发回去后贴「Done」；记下机器人所在、有人 @ 过它的群（`team_channel_group_presence`），员工详情和设置「消息渠道」里列「近期钉群」，超过 90 天没活跃的折叠，团队空间 owner / admin 能「忘记」。和 Multica 一样，机器人编码就是 AppKey。比 Multica 少的：在跑的消息处理不会超时取消（Python 线程取消不了）。
-- 泛微 E10（`awb_cp/team/channel_weaver.py`，照 `task/weaver` 的 `integrations/weaver`）：E10 机器人的自定义回调直接 POST `/team/hooks/weaver/callback`，按请求头 `secret`（回调密钥）的哈希认出连接，第一条回调来时记下机器人 id 和名字；控制面够不到 E10，发消息、读引用消息和群聊记录、下载附件都经 E10 里的桥接插件（`deploy/weaver-bridge/secondev-beatrice-bridge`，由 multica 的 `MulticaBridge` 改包名、配置键 `beatrice.bridge.*` 和接口路径而来）长轮询 `/team/hooks/weaver/bridge/poll` 取指令、`/results` 回结果。插件用管理端的「泛微桥接令牌」认证，整个平台一个插件；指令放在进程内存里，控制面单进程才成立。插件离线时回复最多等它 30 分钟。比 multica 少的：回复里的附件不发回 E10，群里最近的聊天只带文字，不做翻群聊记录的工具，管理页不显示群名。
+- 泛微 E10（`awb_cp/team/channel_weaver.py`，照 `task/weaver` 的 `integrations/weaver`）：E10 机器人的自定义回调直接 POST `/team/hooks/weaver/callback`，请求头 `secret`（回调密钥）和每个启用中的泛微连接逐个恒定时间比对认出连接，第一条回调来时记下机器人 id 和名字；机器人按 Token 指纹去重（`app_id = token:<sha256 前 24 位>`），回调密钥在启用中的泛微连接里也不能重复。控制面够不到 E10，发消息和文件、读引用消息和群聊记录、下载附件、查群名都经 E10 里的桥接插件（`deploy/weaver-bridge/secondev-beatrice-bridge`，由 multica 的 `MulticaBridge` 改包名、配置键 `beatrice.bridge.*` 和接口路径而来）长轮询 `/team/hooks/weaver/bridge/poll` 取指令、`/results` 回结果。插件用管理端的「泛微桥接令牌」认证，整个平台一个插件；指令放在进程内存里，控制面单进程才成立。照 fork 补齐的：
+  - 群里 @ 它时带上最近 10 条聊天，其中最多 5 张图连同引用消息里的图片、文件一起带给数字员工（身份、成员、调用权限都过了才经插件下载）。
+  - 回复里数字员工 `attachment_upload` 的文件，文字发完后经插件上传，作为图片消息（PNG / GIF / JPEG 认得出宽高时）或文件消息发进会话；单个 20 MB、一条回复 5 分钟内发完，同时最多 2 条回复在发文件，满了或有文件没发出去就在会话里提醒一次。
+  - 渠道里 `/issue` 建的任务记下来源会话（`team_channel_issue_origins`），每跑完一次把这次运行最后一条评论（超过 3000 字截断）和评论的文件发回去，失败发「执行失败」，没留评论不出声；群里 @ 发起人。引擎里这一步对所有平台通用，只有适配器声明 `issue_results` 的平台才记来源、才发。
+  - 运行结果按先后发：插件离线时压着等它回来，压了超过 30 分钟的对话回复换成每个会话一条提醒，任务结果直接丢；绑定链接、建任务确认这类即时回执离线就发不出去（照 fork 的 Replier）。
+  - 数字员工在泛微群里的对话用 `chat_history` 实时读整个群（含没 @ 它的消息，从最近 300 条里按消息 id 往前翻），以最近一个在这个群里叫过它的人的身份读；单聊和钉钉读 Beatrice 存下的对话。
+  - 员工详情和设置「消息渠道」的泛微连接下列出机器人聊过的群（群名经插件查一次后缓存在进程里）。
+  比 multica 少的：回复和任务结果里没有任务链接（Beatrice 的任务没有网页地址）；压着的回复、群名缓存都在进程内存里，控制面重启就没了。
+- 数字员工的对话提示词照 Multica `buildChatPrompt` 带渠道感知：受众是群还是单聊、身处哪个聊天工具（不要去任务和评论里找这段对话）、怎么翻聊天记录、只回最终结果不汇报中间步骤，以及这个平台能不能收文件（适配器有 `send_files` 的才说能发）。和 Multica 一样，钉钉的回复不带文件（Multica 只有飞书发文件），提示词里照实告诉数字员工只能用文字描述。
 - lab 另有一个测试渠道（环境变量 `AWB_CHANNEL_TEST=1`，只在 lab 打开，不受管理端开关控制），用 HTTP 塞入站消息、读发出去的消息，验收用例靠它走完整条链路。
 
 ## 后果
 
 - 接一个新平台只要写它的适配器（`connect` 收消息、`send` 发消息）登记进 `FACTORIES`，引擎、表、界面都不用动。
-- E10 要能访问到控制面（回调和插件长轮询都是 E10 主动访问），lab 所在网段 E10 测试环境访问不到，真机联调前要先打通网络；lab 上由验收用例扮演 E10 和插件（W-1158）。
+- E10 要能访问到控制面（回调和插件长轮询都是 E10 主动访问），lab 所在网段 E10 测试环境访问不到，真机联调前要先打通网络；lab 上由验收用例扮演 E10 和插件（W-1161 ~ W-1164）。
 - 钉钉的真收发要一个真的企业内部应用和控制面出网，lab 不写端到端，靠 `server/tests/test_team_channel_adapters.py`。
 - 桥接插件要用 E10 二开 SDK 编译，仓库里只放源码，没法在开发工作区编译验证。

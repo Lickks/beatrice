@@ -183,5 +183,5 @@ docker run -d \
   | `beatrice.bridge.tenant-key` | E10 租户 key（上传文件用） |
   | `beatrice.bridge.employee-id` | 可选。上传文件记在哪个 E10 用户名下，不填就记在提问的人名下 |
 
-- 每名数字员工对应一个 E10 组织级机器人。在机器人设置里，「自定义回调」地址填 `<对外访问地址>/team/hooks/weaver/callback`，再设一个回调密钥（至少 8 位）。员工所有者在客户端填机器人 Token 和这个回调密钥。
+- 每名数字员工对应一个 E10 组织级机器人。在机器人设置里，「自定义回调」地址填 `<对外访问地址>/team/hooks/weaver/callback`，再设一个回调密钥（至少 8 位，每个机器人各用各的，不能重复）。员工所有者在客户端填机器人 Token 和这个回调密钥。
 - 验收：插件启动后，日志里有 `beatrice bridge starting`。客户端里数字员工的泛微连接显示「已连接」。如果显示「连接出错」，悬停能看到原因，一般是插件没有在轮询：查 `beatrice.bridge.url` 能不能访问到，以及令牌是否一致。

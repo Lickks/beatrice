@@ -392,6 +392,39 @@ def test_chat_prompt_with_attachment_and_continuity() -> None:
     assert_no_multica(prompt)
 
 
+def test_chat_prompt_knows_its_chat_app_conversation() -> None:
+    """接着聊天工具会话的对话：说清受众、在哪个平台、怎么翻记录、只回最终结果、文件能不能发回去（Multica buildChatPrompt）。"""
+    h = TeamHarness()
+    x = setup(h)
+
+    def chat(chat_id: str, channel_type: str, chat_type: str) -> dict:
+        with h.ctx.session() as s:
+            s.add(tm.TeamChat(id=chat_id, space_id="tsp", employee_id=x.emp, user_id=x.alice["id"], created_at=iso(),
+                              updated_at=iso()))
+            s.add(tm.TeamChatMessage(id=chat_id + "m", chat_id=chat_id, role="user", content="张三：问", created_at=T1))
+            s.add(tm.TeamChannelInstallation(id=chat_id + "i", space_id="tsp", employee_id=x.emp,
+                                             channel_type=channel_type, app_id=chat_id, installer_id=x.alice["id"],
+                                             created_at=iso(), updated_at=iso()))
+            s.add(tm.TeamChannelChatBinding(id=chat_id + "b", installation_id=chat_id + "i", space_id="tsp",
+                                            external_chat_id="900", chat_type=chat_type, chat_id=chat_id,
+                                            created_at=iso(), updated_at=iso()))
+        return build(h, x, add_run(h, x, kind="chat", issue_id=None, chat_id=chat_id, trigger_source="chat"))
+
+    group = chat("tchw", "weaver", "group")
+    assert group["prompt"].startswith("You are running as a chat assistant for a Beatrice team space.\n"
+                                      "Audience: group room; not private; unseen members may read replies.\n\n"
+                                      "You are operating inside a Weaver E10 conversation — not the Beatrice app.")
+    assert "This is a Weaver E10 group." in group["prompt"] and "including ones that did not @ you" in group["prompt"]
+    assert "Reply to Weaver E10 with the final outcome only." in group["prompt"]
+    assert "Beatrice sends it into the Weaver E10 conversation as a separate message" in group["prompt"]
+    assert "is stated per turn rather than here" in group["brief"] and "renders in place" not in group["brief"]
+    direct = chat("tchd", "dingtalk", "p2p")["prompt"]
+    assert "Audience: direct room.\n\nYou are operating inside a DingTalk conversation" in direct
+    assert "Beatrice stores a transcript of it" in direct and "This is a DingTalk group" not in direct
+    assert "This reply is delivered to DingTalk as text. You cannot attach a file to it" in direct
+    assert_no_multica(group["prompt"], group["brief"], direct)
+
+
 def test_chat_prompt_lists_selected_skills() -> None:
     """对话里 `/` 选的技能（只认员工启用着的）列在消息前。"""
     h = TeamHarness()

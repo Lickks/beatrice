@@ -390,6 +390,19 @@ CREATE TABLE IF NOT EXISTS team_channel_installations (
 	KEY idx_team_channel_inst_employee (employee_id, channel_type)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_channel_issue_origins (
+	issue_id VARCHAR(64) NOT NULL, 
+	installation_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	external_chat_id VARCHAR(128) NOT NULL, 
+	thread_id VARCHAR(128) NOT NULL, 
+	chat_type VARCHAR(16) NOT NULL, 
+	sender_id VARCHAR(128) NOT NULL, 
+	sender_name VARCHAR(128) NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (issue_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_channel_run_deliveries (
 	run_id VARCHAR(64) NOT NULL, 
 	installation_id VARCHAR(64) NOT NULL, 

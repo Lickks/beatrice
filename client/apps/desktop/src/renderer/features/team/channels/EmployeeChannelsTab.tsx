@@ -21,6 +21,7 @@ import {
   connectionSummary,
   useChannelsConfig,
   useDisconnectChannel,
+  WeaverGroupsLine,
 } from './ChannelParts';
 import { DingTalkBotGroups, DingTalkConnectionLabel } from './DingTalkParts';
 import type { ChannelInstallation, ChannelTypeConfig } from './model';
@@ -64,6 +65,7 @@ export function EmployeeChannelsTab({ spaceId, employeeId, canManage, archived }
                   {inst ? connectionSummary(t, inst) : t(`connectHint.${spec.type}`)}
                 </div>
                 {inst?.channel_type === 'dingtalk' && <DingTalkBotGroups spaceId={spaceId} inst={inst} canForget={false} />}
+                {inst && <WeaverGroupsLine inst={inst} />}
               </div>
               {inst && inst.can_manage && (
                 <Button size="sm" variant="secondary" compact onClick={() => void disconnect(inst)}>{t('disconnect')}</Button>

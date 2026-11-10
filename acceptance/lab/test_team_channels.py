@@ -1,14 +1,15 @@
-"""Team · 聊天工具渠道（ADR-0043）：W-1152 ~ W-1155、W-1158。
+"""Team · 聊天工具渠道（ADR-0043）：W-1152 ~ W-1155、W-1161 ~ W-1164。
 
 钉钉、泛微由管理端「聊天工具渠道」开关打开（用例经管理端接口打开，收尾还原）。
 lab 的控制面配了 AWB_CHANNEL_TEST=1，另有一个测试渠道，用公开入口 ``/team/hooks/channel-test/{连接}`` 塞入站消息、读机器人发出去的消息，
 走完绑定 → 消息进对话 → 数字员工跑完 → 结果发回的整条链路。
-泛微（W-1158）由用例自己扮演 E10：往 ``/team/hooks/weaver/callback`` 发机器人回调，在后台线程里扮演桥接插件长轮询取指令、回结果。
+泛微（W-1161 ~ W-1164）由用例自己扮演 E10：往 ``/team/hooks/weaver/callback`` 发机器人回调，在后台线程里扮演桥接插件长轮询取指令、回结果。
 钉钉要真的钉钉企业应用，不写端到端，由 ``server/tests/test_team_channel_adapters.py`` 覆盖。只经控制面对外接口。
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import threading
@@ -188,10 +189,16 @@ def test_admin_platform_switch(cp: Cp, me: Node) -> None:
         assert inst in [c["id"] for c in must(team("GET", f"/spaces/{sid}/channels", me), "列空间连接")], "重新打开后连接没回来"
 
 
-class FakeE10Plugin:
-    """扮演部署在 E10 里的桥接插件：后台线程长轮询控制面取指令，IM 指令一律答成功，记下收到的指令。"""
+def im_ok(data: Any = None) -> dict[str, Any]:
+    return {"ok": True, "data": json.dumps({"data": data or {}, "actionMsg": {"code": 0}}, ensure_ascii=False)}
 
-    def __init__(self, token: str) -> None:
+
+class FakeE10Plugin:
+    """扮演部署在 E10 里的桥接插件：后台线程长轮询控制面取指令，按 ``answer`` 回结果（默认 IM 指令一律答成功），
+    记下收到的指令。"""
+
+    def __init__(self, token: str, answer: Any = None) -> None:
+        self.answer = answer or (lambda cmd: im_ok())
         self.auth = {"Authorization": f"Bearer {token}"}
         self.commands: list[dict[str, Any]] = []
         self.errors: list[str] = []
@@ -215,29 +222,31 @@ class FakeE10Plugin:
                 continue
             for cmd in r.body.get("commands") or []:
                 self.commands.append(cmd)
-                done = http("POST", f"{CP_URL}/team/hooks/weaver/bridge/results", headers=self.auth, json_body={
-                    "id": cmd["id"], "ok": True, "data": json.dumps({"data": {}, "actionMsg": {"code": 0}})})
+                done = http("POST", f"{CP_URL}/team/hooks/weaver/bridge/results", headers=self.auth,
+                            json_body={"id": cmd["id"], **self.answer(cmd)})
                 if done.status != 204:
                     self.errors.append(f"results {done.status}")
 
-    def sent(self, url: str, timeout: float = 20) -> list[dict[str, Any]]:
+    def sent(self, url: str, timeout: float = 20, match: Any = None) -> list[dict[str, Any]]:
         deadline = time.time() + timeout
         while time.time() < deadline:
-            hits = [c["param"] for c in self.commands if c.get("op") == "im" and c.get("url") == url]
+            hits = [c["param"] for c in self.commands if c.get("op") == "im" and c.get("url") == url
+                    and (match is None or match(c["param"]))]
             if hits:
                 return hits
-            time.sleep(0.5)
-        raise AssertionError(f"{timeout}s 内插件没收到 {url} 指令；收到的: {self.commands!r:.500}；错误: {self.errors}")
+            time.sleep(0.5 if timeout <= 60 else 3)
+        raise AssertionError(f"{timeout}s 内插件没收到 {url} 指令；收到的: {self.commands!r:.800}；错误: {self.errors}")
 
 
-def weaver_callback(secret: str, *, event: str, text: str, mid: str, group: str = "") -> Any:
-    msg = {"sname": "acc 张三", "scid": "acc-cid", "suid": "acc-uid", "dt": [{"txt": {"v": text}}]}
+def weaver_callback(secret: str, *, event: str, text: str, mid: str, group: str = "",
+                    parts: list[dict[str, Any]] | None = None) -> Any:
+    msg = {"sname": "acc 张三", "scid": "acc-cid", "suid": "acc-uid", "dt": [{"txt": {"v": text}}, *(parts or [])]}
     body = {"robotUid": "acc-robot-uid", "robotName": "acc机器人", "eventType": event, "msgSource": 1 if group else 0,
             "groupId": group or 0, "msgIds": [mid], "msg": json.dumps(msg, ensure_ascii=False)}
     return http("POST", f"{CP_URL}/team/hooks/weaver/callback", headers={"secret": secret}, json_body=body)
 
 
-@pytest.mark.case("W-1158")
+@pytest.mark.case("W-1161")
 def test_weaver_callback_and_bridge(cp: Cp, me: Node) -> None:
     with platforms(cp, weaver=True) as token, space_with_employees(cp, me) as (sid, made):
         assert token, "lab 已经配了泛微桥接令牌（可能有真的 E10 插件在轮询），用例会抢它的指令：先在管理端清掉令牌再跑"
@@ -289,3 +298,137 @@ def test_weaver_callback_and_bridge(cp: Cp, me: Node) -> None:
                 time.sleep(1)
             assert any(m.endswith("：acc 群里问一句") and "@acc机器人" not in m for m in msgs), msgs
             assert not plugin.errors, plugin.errors
+
+
+@contextmanager
+def weaver_employee(cp: Cp, me: Node, answer: Any = None, engine: str = "") -> Iterator[tuple[str, dict, str, Any]]:
+    """打开泛微、建 acc- 员工连上泛微、扮演插件并等连接变 connected、用 marcus 关联提问人。
+    产出 (空间, 员工, 回调密钥, 插件)。``engine`` 非空时员工按这个引擎真跑。"""
+    with platforms(cp, weaver=True) as token, (team_space(cp, me, engine) if engine else _plain_space(cp, me)) as \
+            (sid, emp):
+        assert token, "lab 已经配了泛微桥接令牌（可能有真的 E10 插件在轮询），用例会抢它的指令：先在管理端清掉令牌再跑"
+        secret = acc_name("cb-secret")
+        inst = must(team("POST", f"/employees/{emp['id']}/channels", me, {
+            "channel_type": "weaver", "config": {"robot_token": acc_name("rt"), "callback_secret": secret}}),
+            "连泛微")["id"]
+        with FakeE10Plugin(token, answer) as plugin:
+            deadline = time.time() + 40
+            while time.time() < deadline and next(c for c in must(team("GET", f"/employees/{emp['id']}/channels", me),
+                                                                 "列员工连接") if c["id"] == inst)["connection"]["state"] != "connected":
+                time.sleep(2)
+            assert weaver_callback(secret, event="7", text="你好", mid=acc_name("m")).status == 200
+            url = re.search(r"(http\S+/team/channel-bind\?token=[\w-]+)", plugin.sent("/send/sendSingleMsg")[-1]["txt"]).group(1)
+            done = http("POST", f"{CP_URL}/team/channel-bind", json_body={
+                "token": url.split("token=", 1)[1], "username": USER, "password": PASSWORD})
+            assert done.ok, f"绑定失败: {done.status} {done.body!r:.300}"
+            yield sid, emp, secret, plugin
+            assert not plugin.errors, plugin.errors
+
+
+#: _plain_space 建的空间里记员工的列表（收尾跟空间一起清掉），W-1162 要再建一名员工
+_MADE: list[list[dict[str, Any]]] = []
+
+
+@contextmanager
+def _plain_space(cp: Cp, me: Node) -> Iterator[tuple[str, dict]]:
+    with space_with_employees(cp, me) as (sid, made):
+        _MADE.append(made)
+        try:
+            yield sid, new_employee(me, sid, made)
+        finally:
+            _MADE.remove(made)
+
+
+# 1x1 透明 PNG
+ACC_PNG = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+
+
+@pytest.mark.case("W-1162")
+def test_weaver_group_context_images_dedup_and_groups(cp: Cp, me: Node) -> None:
+    group = acc_name("g")
+
+    def answer(cmd: dict[str, Any]) -> dict[str, Any]:
+        if cmd["op"] == "download":
+            return {"ok": True, "data": ACC_PNG, "name": "acc-recent.png", "mime": "image/png"}
+        url = cmd.get("url")
+        if url == "/ai/getGroupMsgSummary":
+            return im_ok({"datas": json.dumps([{"m": "acc-r1", "n": "acc 李四", "uid": "acc-u2", "c": "看这张[img]"}],
+                                              ensure_ascii=False)})
+        if url == "/msg/batchQueryMsgDetail":
+            return im_ok({"details": [{"id": "acc-r1", "msg": json.dumps({"dt": [{"img": {"src": "acc-img-1"}}]})}]})
+        if url == "/group/syncGroupInfo":
+            return im_ok({"datas": [{"groupinfo": {"group_id": group, "name": "acc 研发群"}}]})
+        return im_ok()
+
+    with weaver_employee(cp, me, answer) as (sid, emp, secret, plugin):
+        # 机器人按 Token 去重、回调密钥也不能重复：另一名员工用同一个 Token 或同一个回调密钥都被拒
+        other = new_employee(me, sid, _MADE[-1])
+        token = next(c for c in plugin.commands if c.get("url") == "/send/sendSingleMsg")["param"]["robotToken"]
+        r = team("POST", f"/employees/{other['id']}/channels", me, {
+            "channel_type": "weaver", "config": {"robot_token": token, "callback_secret": acc_name("cb-other")}})
+        assert (r.status, r.body.get("code"), (r.body.get("data") or {}).get("field")) == \
+            (409, "team_channel_app_in_use", "robot_token"), r.body
+        r = team("POST", f"/employees/{other['id']}/channels", me, {
+            "channel_type": "weaver", "config": {"robot_token": acc_name("rt-other"), "callback_secret": secret}})
+        assert (r.status, (r.body.get("data") or {}).get("field")) == (409, "callback_secret"), r.body
+
+        # 群里 @ 它：前面聊天里的图片下载下来、挂在这条消息上，正文里是「[图片]」
+        assert weaver_callback(secret, event="8", text="@acc机器人 acc 结合上面那张图", mid=acc_name("m"),
+                               group=group).status == 200
+        deadline, hit = time.time() + 30, None
+        while time.time() < deadline and hit is None:
+            for chat in (c for c in must(team("GET", f"/spaces/{sid}/chats", me), "列对话") if c["employee_id"] == emp["id"]):
+                for m in must(team("GET", f"/chats/{chat['id']}/messages?limit=50", me), "读对话")["messages"]:
+                    if m["role"] == "user" and "acc 结合上面那张图" in m["content"]:
+                        hit = m
+            time.sleep(1)
+        assert hit is not None, "群里的消息没进对话"
+        assert "[acc 李四]: 看这张[图片]" in hit["content"], hit["content"]
+        assert [a["filename"] for a in hit["attachments"]] == ["acc-recent.png"], hit["attachments"]
+        assert any(c["op"] == "download" and c["file_id"] == "acc-img-1" for c in plugin.commands)
+        # 连接上列出机器人聊过的群和群名
+        view = next(c for c in must(team("GET", f"/employees/{emp['id']}/channels", me), "列员工连接")
+                    if c["channel_type"] == "weaver")
+        assert view["groups"] == [{"group_id": group, "name": "acc 研发群"}], view["groups"]
+
+
+def _upload_answer(cmd: dict[str, Any]) -> dict[str, Any]:
+    if cmd["op"] == "upload":
+        return {"ok": True, "file_id": "acc-fid-" + cmd["name"]}
+    return im_ok()
+
+
+@pytest.mark.case("W-1163")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_weaver_reply_files_go_back(cp: Cp, me: Node, engine: str) -> None:
+    with weaver_employee(cp, me, _upload_answer, engine) as (sid, emp, secret, plugin):
+        ask = ("用 attachment_upload 上传一个文本文件，文件名 acc-file.txt，内容只写 acc-pong。上传完只回复「好了」两个字。")
+        assert weaver_callback(secret, event="7", text=ask, mid=acc_name("m")).status == 200
+        files = plugin.sent("/send/sendSingleMsg", RUN_TIMEOUT, match=lambda p: "file" in p)
+        assert files[0]["file"]["nm"] == "acc-file.txt" and files[0]["reciver"] == {"cid": "acc-cid", "uid": "acc-uid"}
+        upload = next(c for c in plugin.commands if c["op"] == "upload")
+        assert upload["name"] == "acc-file.txt" and "acc-pong" in base64.b64decode(upload["data"]).decode()
+        assert upload["employee_id"] == "acc-uid"
+        # 文字先到，文件随后
+        texts = [i for i, c in enumerate(plugin.commands) if c.get("op") == "im" and "txt" in c.get("param", {})
+                 and "好了" in c["param"]["txt"]]
+        assert texts and texts[0] < plugin.commands.index(upload), plugin.commands
+
+
+@pytest.mark.case("W-1164")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_weaver_issue_results_go_back(cp: Cp, me: Node, engine: str) -> None:
+    with weaver_employee(cp, me, engine=engine) as (sid, emp, secret, plugin):
+        group = acc_name("g")
+        text = "@acc机器人 /issue acc 结果回发\n在这个任务下发一条评论，内容只写 acc-pong，不要别的。"
+        assert weaver_callback(secret, event="8", text=text, mid=acc_name("m"), group=group).status == 200
+        created = plugin.sent("/send/sendGroupMsg", 30, match=lambda p: "已创建任务" in p["txt"])[0]
+        ident = re.search(r"已创建任务 (\S+)：acc 结果回发", created["txt"]).group(1)
+        result = plugin.sent("/send/sendGroupMsg", RUN_TIMEOUT, match=lambda p: p["txt"].startswith(
+            f"@acc 张三 📋 任务 {ident}：acc 结果回发"))[0]
+        assert "acc-pong" in result["txt"] and result["groupId"] == group, result
+        assert result["atUsers"] == [{"cid": "acc-cid", "uid": "acc-uid"}] and "rMsgId" not in result

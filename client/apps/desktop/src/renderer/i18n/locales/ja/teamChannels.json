@@ -35,6 +35,7 @@
   "minLength": "{{count}} 文字以上",
   "notConnected": "未接続",
   "connectedAt": "{{date}} に接続",
+  "weaverGroups": "グループ：{{groups}}",
   "employeeIntro": "このデジタル社員をチャットツールにつなぎます。メンバーは直接メッセージしたり、グループで @ したり、/issue でタスクを作成できます。プラットフォームごとにロボットを 1 つ接続します。",
   "settingsIntro": "このチームスペースでチャットツールに接続しているデジタル社員です。新しいロボットはデジタル社員の詳細「機能 → 連携」から接続します。",
   "connectedEmployees": "接続済みのデジタル社員",

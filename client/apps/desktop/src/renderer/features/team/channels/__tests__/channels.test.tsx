@@ -26,7 +26,7 @@ const CONFIG = {
 const DING = {
   id: 'tchi1', space_id: 's1', employee_id: 'e1', channel_type: 'dingtalk', config: { app_key: 'ak-1' }, bot_name: '',
   installer_id: 'u1', created_at: '2026-11-09T00:00:00Z', connection: { state: 'connected', error: '' }, can_manage: true,
-  bot_identity_issue: '', bound_user_ids: ['staff-1'],
+  bot_identity_issue: '', bound_user_ids: ['staff-1'], groups: [],
 };
 const GROUPS = {
   groups: [{ conversation_id: 'cid-g1', title: '研发群', last_active_at: new Date().toISOString(), mention_count: 3 }],
@@ -75,6 +75,14 @@ describe('员工详情 · 集成', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/employees/e1/channels', {
       channel_type: 'weaver', config: { robot_token: 'rt-1', callback_secret: 'callback-secret' },
     }));
+  });
+
+  it('泛微连接列出机器人聊过的群，没读到名字的显示群 id', async () => {
+    serve([{ ...DING, id: 'tchi3', channel_type: 'weaver', config: {}, bot_name: '小E', bound_user_ids: [],
+      groups: [{ group_id: '900', name: '研发群' }, { group_id: '901', name: '' }] }]);
+    render(<EmployeeChannelsTab spaceId="s1" employeeId="e1" canManage archived={false} />);
+    const groups = await screen.findByTestId('weaver-groups');
+    expect(groups.textContent).toBe('weaverGroups');
   });
 
   it('断开要先确认；不能管理时没有连接和断开按钮', async () => {

@@ -31,6 +31,8 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> None:
     bridge = wv.Bridge()
     bridge.poll_wait = 0.05
     monkeypatch.setattr(wv, "BRIDGE", bridge)
+    monkeypatch.setattr(wv, "GROUPS", wv.GroupDirectory())
+    monkeypatch.setattr(wv, "OUTBOX", wv.Outbox())
 
 
 # ---------------------------------------------------------------------------
@@ -210,3 +212,261 @@ def test_weaver_callback_to_reply_through_bridge() -> None:
         assert (delivery.chat_type, delivery.sender_id, delivery.sender_name, delivery.reply_to) == \
             ("group", "c1:u1", "张三", "102")
     assert any(cmd["op"] == "download" and cmd["file_id"] == "55" for cmd in plugin.commands)
+
+
+# ---------------------------------------------------------------------------
+# 泛微：照 multica fork 补齐的部分
+# ---------------------------------------------------------------------------
+
+
+def _im_ok(data: Any = None) -> dict[str, Any]:
+    return {"ok": True, "data": json.dumps({"data": data or {}, "actionMsg": {"code": 0}})}
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + (3).to_bytes(4, "big") + (2).to_bytes(4, "big") + b"\x08\x06"
+
+
+def test_image_size_png_gif_jpeg() -> None:
+    assert wv.image_size(PNG) == (3, 2)
+    assert wv.image_size(b"GIF89a" + (5).to_bytes(2, "little") + (4).to_bytes(2, "little")) == (5, 4)
+    jpeg = b"\xff\xd8" + b"\xff\xe0" + (4).to_bytes(2, "big") + b"JF" + b"\xff\xc0" + (11).to_bytes(2, "big") + \
+        b"\x08" + (7).to_bytes(2, "big") + (9).to_bytes(2, "big") + b"\x03\x00\x00"
+    assert wv.image_size(jpeg) == (9, 7)
+    assert wv.image_size(b"not an image") is None
+
+
+def test_recent_and_quoted_images_come_along() -> None:
+    """群里最近的聊天里的图（最多 5 张）、引用消息里的文件，跟这条自己的附件一起带给数字员工
+    （multica fork recentImageIDs 从新往旧挑出带图的消息，renderRecentContext 再从旧往新填满 5 张）。"""
+    recent = [{"m": str(i), "n": f"人{i}", "c": "图[img][img]"} for i in range(1, 5)]
+
+    def answer(cmd: dict[str, Any]) -> dict[str, Any]:
+        if cmd["url"] == wv.IM_GROUP_MESSAGES:
+            return _im_ok({"datas": json.dumps(recent)})
+        ids = cmd["param"]["msgIds"]
+        if ids == ["99"]:
+            return _im_ok({"details": [{"id": 99, "senderName": "李四", "fromUid": "u2", "msg": json.dumps(
+                {"dt": [{"txt": {"v": "看附件"}}, {"file": {"id": "f9", "nm": "q.pdf"}}]})}]})
+        return _im_ok({"details": [{"id": i, "msg": json.dumps({"dt": [{"img": {"src": f"{i}a"}}, {"img": {"src": f"{i}b"}}]})}
+                                   for i in ids]})
+
+    cb = wv.parse_callback(_cb("8", "@小E 看", msgSource=1, groupId=900, msgIds=[102],
+                               msg={"dt": [{"txt": {"v": "@小E 看"}}, {"img": {"src": "own"}}], "rmsg": {"id": 99}}), "i")
+    with FakePlugin(wv.BRIDGE, answer):
+        context, quoted, files = wv.build_context(wv.BRIDGE, cb)
+    assert quoted and "> **李四:**\n>\n> [文件: q.pdf]\n> 看附件" in context
+    # 最新的三条消息凑够 5 个图片标记；最早那条和第 6 张留「[图片]」
+    assert [f.file_id for f in files] == ["2a", "2b", "3a", "3b", "4a", "f9"]
+    assert context.count("[图片]") == 8 and context.index("recent_context") < context.index("李四")
+
+
+def test_media_downloads_only_after_identity_checks() -> None:
+    """没关联账号的人发图：只回绑定链接，不经插件下载（multica 在身份、成员、调用权限过了才取附件）。"""
+    x = _weaver_setup()
+    with FakePlugin(wv.BRIDGE) as plugin:
+        cb = _cb(text="", msg={"dt": [{"img": {"src": 55}}]})
+        assert x.h.client.post("/team/hooks/weaver/callback", json=cb, headers={"secret": SECRET}).status_code == 200
+    assert not any(cmd["op"] == "download" for cmd in plugin.commands)
+    assert any(cmd.get("url") == wv.IM_SEND_SINGLE for cmd in plugin.commands)
+
+
+def test_robot_deduplicated_by_token_and_callback_secret_unique() -> None:
+    x = _weaver_setup()
+    other = x.h.store.create_user(username="emp-w", password="x", kind="ai")
+    from awb_cp.team import models as tm
+    from awb_cp.team.core import iso
+
+    with x.h.ctx.session() as s:
+        s.add(tm.TeamEmployee(user_id=other["id"], space_id="tsp", owner_id=x.alice["id"], name="Wu", engine="codex",
+                              model="m", access="space", starters_json=[], access_members_json=[], custom_env_json={},
+                              mcp_config_json={}, created_at=iso(), updated_at=iso()))
+        app_id = s.get(tm.TeamChannelInstallation, x.winst).app_id
+    assert app_id.startswith("token:") and len(app_id) == 30 and "robot-tok" not in app_id
+    path = f"/v1/employees/{other['id']}/channels"
+    same_token = api(x, "POST", path, x.alice, {"channel_type": "weaver", "config": {
+        "robot_token": "robot-tok", "callback_secret": "another-secret"}}, status=409)
+    assert same_token["code"] == "team_channel_app_in_use" and same_token["data"]["field"] == "robot_token"
+    same_secret = api(x, "POST", path, x.alice, {"channel_type": "weaver", "config": {
+        "robot_token": "robot-tok-2", "callback_secret": SECRET}}, status=409)
+    assert same_secret["data"]["field"] == "callback_secret"
+    second = api(x, "POST", path, x.alice, {"channel_type": "weaver", "config": {
+        "robot_token": "robot-tok-2", "callback_secret": "another-secret"}})
+    # 回调按密钥认出是哪个机器人
+    with FakePlugin(wv.BRIDGE) as plugin:
+        x.h.client.post("/team/hooks/weaver/callback", json=_cb(), headers={"secret": "another-secret"})
+    assert [c["param"]["robotToken"] for c in plugin.commands if c.get("url") == wv.IM_SEND_SINGLE] == ["robot-tok-2"]
+    assert second["channel_type"] == "weaver"
+
+
+def _out(**kw: Any) -> ce.OutboundMessage:
+    return ce.OutboundMessage(**{"chat_id": "900", "chat_type": ce.GROUP, "text": "答复", "sender_id": "c1:u1",
+                                 "result": "chat", **kw})
+
+
+def test_outbox_keeps_order_while_offline_and_expires_to_one_notice() -> None:
+    box = wv.Outbox()
+    box.retry_every = 0.01
+    now = [0.0]
+    box.clock = lambda: now[0]
+    online = threading.Event()
+    sent: list[str] = []
+
+    def deliver(text: str) -> None:
+        if not online.is_set():
+            raise wv.BridgeOffline("offline")
+        sent.append(text)
+
+    errors: list[str] = []
+
+    def send(out: ce.OutboundMessage) -> None:
+        try:
+            box.send(out, deliver)
+        except wv.BridgeOffline as error:
+            errors.append(str(error))
+
+    threads = [threading.Thread(target=send, args=(_out(text=f"第{i}条"),)) for i in range(3)]
+    for t in threads:
+        t.start()
+        import time as _t
+        _t.sleep(0.05)  # 按先后排进去
+    online.set()
+    for t in threads:
+        t.join(2)
+    assert sent == ["第0条", "第1条", "第2条"] and not errors
+    # 压了超过 30 分钟：同一个会话只发一条提醒，任务结果直接丢
+    online.clear()
+    sent.clear()
+    late = [threading.Thread(target=send, args=(o,)) for o in (_out(), _out(), _out(result="issue"))]
+    for t in late:
+        t.start()
+        _t.sleep(0.05)
+    now[0] += wv.PARK_WINDOW_SEC + 1
+    online.set()
+    for t in late:
+        t.join(2)
+    assert sent == [wv.PARKED_EXPIRED_TEXT] and len(errors) == 3
+
+
+def test_immediate_replies_fail_fast_when_plugin_offline() -> None:
+    ch = wv.WeaverChannel(ce.InstallationInfo("i", "weaver", {}, {"robot_token": "t"}, ""), None)
+    with pytest.raises(wv.BridgeOffline):
+        ch.send(_out(result=""))
+
+
+def test_reply_files_upload_then_image_or_file_message() -> None:
+    ch = wv.WeaverChannel(ce.InstallationInfo("i", "weaver", {}, {"robot_token": "t"}, ""), None)
+    blobs = {"b1": PNG, "b2": b"%PDF", "b3": b"x" * 10}
+    files = [ce.FileRef("b1", "图.png", "image/png", len(PNG)), ce.FileRef("b2", "报告.pdf", "application/pdf", 4),
+             ce.FileRef("b3", "大.bin", "", wv.MAX_FILE_BYTES + 1)]
+
+    def answer(cmd: dict[str, Any]) -> dict[str, Any]:
+        if cmd["op"] == "upload":
+            return {"ok": True, "file_id": "fid-" + cmd["name"]}
+        return {"ok": True, "data": '{"actionMsg":{"code":0}}'}
+
+    with FakePlugin(wv.BRIDGE, answer) as plugin:
+        ch.send_files(_out(reply_to="102", sender_name="张三"), files, blobs.__getitem__)
+    uploads = [c for c in plugin.commands if c["op"] == "upload"]
+    assert [(u["name"], u["employee_id"], base64.b64decode(u["data"])) for u in uploads] == \
+        [("图.png", "u1", PNG), ("报告.pdf", "u1", b"%PDF")]
+    msgs = [c["param"] for c in plugin.commands if c["op"] == "im"]
+    assert msgs[0]["img"] == {"src": "fid-图.png", "nm": "图.png", "t": "image/png", "s": str(len(PNG)), "w": "3", "h": "2"}
+    assert msgs[1]["file"] == {"id": "fid-报告.pdf", "nm": "报告.pdf", "t": "application/pdf", "s": "4"}
+    assert msgs[0]["groupId"] == "900"
+    # 超限的那个没发出去：会话里提醒一次，不引用、不 @
+    assert msgs[2]["txt"] == wv.ATTACHMENT_NOTICE_TEXT and "rMsgId" not in msgs[2] and "atUsers" not in msgs[2]
+    assert len(msgs) == 3
+
+
+def test_issue_from_weaver_reports_each_run_back() -> None:
+    """/issue 建的任务每跑完一次，结果（这次运行最后一条评论 + 评论的文件）发回原会话、@ 发起人（multica fork issue_result.go）。"""
+    from sqlalchemy import select
+
+    from awb_cp.team import models as tm
+    from awb_cp.team.blobs import save_blob
+    from awb_cp.team.core import iso, new_id
+    x = _weaver_setup()
+    with FakePlugin(wv.BRIDGE) as plugin:
+        c = x.h.client
+        c.post("/team/hooks/weaver/callback", json=_cb(), headers={"secret": SECRET})
+        token = re.search(r"token=([\w-]+)", plugin.commands[-1]["param"]["txt"]).group(1)
+        assert c.post("/team/channel-bind", json={"token": token, "username": "alice", "password": "pw-alice"}).status_code == 200
+        cb = _cb("8", "@小E /issue 修登录\n白屏", msgSource=1, groupId=900, msgIds=[201],
+                 msg={"dt": [{"txt": {"v": "@小E /issue 修登录\n白屏"}}]})
+        c.post("/team/hooks/weaver/callback", json=cb, headers={"secret": SECRET})
+        with x.h.ctx.session() as s:
+            issue = s.scalar(select(tm.TeamIssue))
+            origin = s.get(tm.TeamChannelIssueOrigin, issue.id)
+            assert (origin.external_chat_id, origin.chat_type, origin.sender_id, origin.sender_name) == \
+                ("900", "group", "c1:u1", "张三")
+            run = s.scalar(select(tm.TeamRun).where(tm.TeamRun.issue_id == issue.id))
+            run_id, issue_id = run.id, issue.id
+        def comment_then_finish(content: str) -> None:
+            c.post("/team/node/v1/poll", json={"resources": None, "runs": []}, headers=x.h.default_node["headers"])
+            with x.h.ctx.session() as s:
+                blob = save_blob(s, x.h.ctx, space_id="tsp", filename="r.pdf", content_type="application/pdf",
+                                 data=b"%PDF", created_by_type="employee", created_by_id=x.emp)
+                cid = new_id("tcm")
+                cm = tm.TeamComment(id=cid, thread_root_id=cid, issue_id=issue_id, space_id="tsp", author_type="employee",
+                                    author_id=x.emp, content=content, type="comment", source_run_id=run_id,
+                                    created_at=iso(), updated_at=iso())
+                s.add(cm)
+                s.flush()
+                s.add(tm.TeamAttachment(id=new_id("tatt"), space_id="tsp", blob_id=blob.id, comment_id=cm.id,
+                                        uploader_type="employee", uploader_id=x.emp, filename="r.pdf",
+                                        content_type="application/pdf", size_bytes=4, created_at=iso()))
+            for path, body in ((f"runs/{run_id}/start", {"work_dir": "/w"}),
+                               (f"runs/{run_id}/complete", {"output": "x", "session_id": "s1", "work_dir": "/w"})):
+                assert c.post(f"/team/node/v1/{path}", json=body, headers=x.h.default_node["headers"]).status_code == 200
+
+        before = len(plugin.commands)
+        comment_then_finish("修好了")
+        import time as _t
+        deadline = _t.time() + 3
+        while _t.time() < deadline and not any(cmd["op"] == "upload" for cmd in plugin.commands[before:]):
+            _t.sleep(0.05)
+    new = plugin.commands[before:]
+    text = next(cmd["param"] for cmd in new if cmd.get("url") == wv.IM_SEND_GROUP and "txt" in cmd["param"])
+    assert text["txt"] == "@张三 📋 任务 S-1：修登录\n\n修好了" and text["atUsers"] == [{"cid": "c1", "uid": "u1"}]
+    assert "rMsgId" not in text
+    assert any(cmd["op"] == "upload" and cmd["name"] == "r.pdf" for cmd in new)
+
+
+def test_chat_history_reads_weaver_group_live() -> None:
+    """泛微群接着的对话里，chat_history 实时读整个群（含没 @ 机器人的），按消息 id 往前翻页（multica fork history.go）。"""
+    from sqlalchemy import select
+
+    from awb_cp.team import chat as chat_mod
+    from awb_cp.team import models as tm
+
+    entries = [{"m": str(1000 + i), "n": f"人{i}", "uid": f"u{i}", "c": f"话{i}"} for i in range(5)]
+    seen: list[dict[str, Any]] = []
+
+    def answer(cmd: dict[str, Any]) -> dict[str, Any]:
+        if cmd.get("url") == wv.IM_GROUP_MESSAGES:
+            seen.append(cmd["param"])
+            return _im_ok({"datas": json.dumps(entries)})
+        if cmd.get("url") == wv.IM_GROUP_INFO:
+            return _im_ok({"datas": [{"groupinfo": {"group_id": 900, "name": "研发群"}}]})
+        return {"ok": True, "data": '{"actionMsg":{"code":0}}'}
+
+    x = _weaver_setup()
+    with FakePlugin(wv.BRIDGE, answer) as plugin:
+        c = x.h.client
+        c.post("/team/hooks/weaver/callback", json=_cb(), headers={"secret": SECRET})
+        token = re.search(r"token=([\w-]+)", plugin.commands[-1]["param"]["txt"]).group(1)
+        assert c.post("/team/channel-bind", json={"token": token, "username": "alice", "password": "pw-alice"}).status_code == 200
+        cb = _cb("8", "@小E 总结一下", msgSource=1, groupId=900, msgIds=[1005], msg={"dt": [{"txt": {"v": "@小E 总结一下"}}]})
+        c.post("/team/hooks/weaver/callback", json=cb, headers={"secret": SECRET})
+        with x.h.ctx.session() as s:
+            chat = s.get(tm.TeamChat, s.scalar(select(tm.TeamChannelChatBinding.chat_id)))
+            page = chat_mod._live_group_history(s, chat, {"limit": 2})
+            older = chat_mod._live_group_history(s, chat, {"limit": 2, "before": page["next_cursor"]})
+        # 管理页列出机器人聊过的群和群名（multica fork GroupDirectory）
+        weaver = next(v for v in api(x, "GET", f"/v1/employees/{x.emp}/channels", x.alice) if v["channel_type"] == "weaver")
+        assert weaver["groups"] == [{"group_id": "900", "name": "研发群"}]
+    assert [m["id"] for m in page["messages"]] == ["1003", "1004"] and page["next_cursor"] == "1003"
+    assert page["has_more"] and page["messages"][0] == {"id": "1003", "role": "user", "author": "人3", "author_id": "u3",
+                                                         "text": "话3", "ts": "1003"}
+    assert [m["id"] for m in older["messages"]] == ["1001", "1002"]
+    assert seen[-1]["user"] == {"cid": "c1", "uid": "u1"} and seen[-1]["msgRange"]["num"] == wv.HISTORY_SCAN_SIZE

@@ -13,7 +13,14 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 import { ActorAvatar, useActorFace } from '../../avatar/ActorAvatar';
-import { ChannelMark, ConnectionChip, connectionSummary, useChannelsConfig, useDisconnectChannel } from '../../channels/ChannelParts';
+import {
+  ChannelMark,
+  ConnectionChip,
+  connectionSummary,
+  useChannelsConfig,
+  useDisconnectChannel,
+  WeaverGroupsLine,
+} from '../../channels/ChannelParts';
 import { DingTalkBotGroups, DingTalkConnectionLabel } from '../../channels/DingTalkParts';
 import { CHANNEL_TYPES, type ChannelInstallation, type ChannelType } from '../../channels/model';
 import { useTeamSpaceId } from '../../nav';
@@ -94,6 +101,7 @@ function InstallationRow({ spaceId, inst, canManageSpace: spaceAdmin, onDisconne
         )}
         <div className="mt-0.5 truncate text-12 text-muted-foreground">{connectionSummary(t, inst)}</div>
         {dingtalk && <DingTalkBotGroups spaceId={spaceId} inst={inst} canForget={spaceAdmin} showDescription={false} />}
+        <WeaverGroupsLine inst={inst} />
       </div>
       {inst.can_manage && (
         <Button size="sm" variant="secondary" compact onClick={onDisconnect}>{t('disconnect')}</Button>

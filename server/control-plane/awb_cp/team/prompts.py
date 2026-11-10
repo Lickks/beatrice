@@ -686,12 +686,21 @@ def _output(f: _Facts) -> str:
             "line.\n"
         )
     elif f.kind == "chat":
-        out += (
-            "This is a chat session. Your reply is delivered directly to the chat window the user is reading.\n\n"
-            "**Delivering files here:** call `attachment_upload {path}` — it binds the file to your reply and it renders "
-            "as an attachment card. That call is the ONLY way a file reaches the user; a path written into your reply "
-            "text is not.\n" + _INLINE_BLOCKS
-        )
+        out += "This is a chat session. Your reply is delivered directly to the chat window the user is reading.\n\n"
+        channel = chat_channel(f.session, f.run.chat_id)
+        if channel is not None:
+            out += (
+                "**Delivering files here:** whether Beatrice can push a file you produce into this "
+                f"{CHANNEL_DISPLAY_NAMES.get(channel[0], channel[0])} conversation is stated per turn rather than "
+                "here: the per-turn user message tells you, every turn. Follow what it says about files, and never "
+                "report a file as delivered unless it told you how to deliver one.\n"
+            )
+        else:
+            out += (
+                "**Delivering files here:** call `attachment_upload {path}` — it binds the file to your reply and it "
+                "renders as an attachment card. That call is the ONLY way a file reaches the user; a path written into "
+                "your reply text is not.\n" + _INLINE_BLOCKS
+            )
     else:
         if f.leader:
             out += (
@@ -973,8 +982,52 @@ def _wakeup_prompt(f: _Facts) -> str:
 SLASH_SKILL_RE = re.compile(r"\[/((?:[^\]\\]|\\.)+)\]\(slash://skill/([^)]+)\)")
 
 
+#: 提示词里怎么称呼聊天工具（Multica execenv.ChannelDisplayName）
+CHANNEL_DISPLAY_NAMES = {"dingtalk": "DingTalk", "weaver": "Weaver E10", "test": "Test Channel"}
+
+
+def chat_channel(session: Session, chat_id: str | None) -> tuple[str, str] | None:
+    """这个 Team 对话现在接着哪个聊天工具会话：(平台, p2p / group)。桌面里直接开的对话为 None。"""
+    if not chat_id:
+        return None
+    row = session.execute(
+        select(tm.TeamChannelInstallation.channel_type, tm.TeamChannelChatBinding.chat_type)
+        .join(tm.TeamChannelInstallation, tm.TeamChannelInstallation.id == tm.TeamChannelChatBinding.installation_id)
+        .where(tm.TeamChannelChatBinding.chat_id == chat_id)).first()
+    return (row[0], row[1]) if row else None
+
+
+def _channel_awareness(channel: tuple[str, str]) -> str:
+    """Multica buildChatPrompt 的 channel awareness：知道自己在聊天工具里、怎么翻聊天记录、只回最终结果。"""
+    from awb_cp.team.channel_engine import GROUP_HISTORY
+
+    channel_type, chat_type = channel
+    platform = CHANNEL_DISPLAY_NAMES.get(channel_type, channel_type)
+    out = (f"You are operating inside a {platform} conversation — not the Beatrice app. Never look in Beatrice issues "
+           "or comments for this conversation.\n")
+    if chat_type == "group" and channel_type in GROUP_HISTORY:
+        out += (f"This is a {platform} group. The message below carries the latest group messages; when you need "
+                "earlier context, read the group's messages, including ones that did not @ you, with "
+                f"{call('chat_history')} (page back with `before: <next_cursor>`). Do these reads SILENTLY as an "
+                "internal step.\n")
+    else:
+        out += (f"The conversation happens in {platform}, and Beatrice stores a transcript of it. The message below "
+                f"may be only what triggered you — read it back with {call('chat_history')} when you need earlier "
+                "context that is not below.\n")
+    out += (f"Reply to {platform} with the final outcome only. Do NOT narrate planned or in-progress steps "
+            "(\"我先读取…\"); completed actions are part of the outcome.\n\n")
+    return out
+
+
 def _chat_prompt(f: _Facts) -> str:
-    out = "You are running as a chat assistant for a Beatrice team space.\nAudience: direct room.\n\n"
+    channel = chat_channel(f.session, f.run.chat_id)
+    out = "You are running as a chat assistant for a Beatrice team space.\n"
+    if channel is not None and channel[1] == "group":
+        out += "Audience: group room; not private; unseen members may read replies.\n\n"
+    else:
+        out += "Audience: direct room.\n\n"
+    if channel is not None:
+        out += _channel_awareness(channel)
     # 连发几条时每轮各答各的：先找挂在这次运行（或它重跑的那次）上的用户消息，找不到才用最新一条
     def _user_msg(run_id: str | None) -> tm.TeamChatMessage | None:
         q = select(tm.TeamChatMessage).where(tm.TeamChatMessage.chat_id == f.run.chat_id,
@@ -1012,12 +1065,32 @@ def _chat_prompt(f: _Facts) -> str:
             "When creating an issue that should preserve one of these attachments, pass `attachment_ids: [\"<blob_id>\"]` "
             "to `issue_create` in addition to keeping the attachment markdown inline.\n"
         )
-    out += (
-        f"\nTo include a file or image you produced in your reply, call {call('attachment_upload', path='<local-path>')}. "
-        "The file binds to your reply automatically and appears as an attachment card below it even if you paste "
-        "nothing. The call also returns a `markdown` snippet you may paste on its own line to place the item where you "
-        "want it (files render as a card, images inline).\n"
-    )
+    # 文件能不能送到用户手里每轮都说一次（Multica：渠道的答案只在这里给，brief 里不给）
+    upload = call('attachment_upload', path='<local-path>')
+    if channel is None:
+        out += (
+            f"\nTo include a file or image you produced in your reply, call {upload}. "
+            "The file binds to your reply automatically and appears as an attachment card below it even if you paste "
+            "nothing. The call also returns a `markdown` snippet you may paste on its own line to place the item where "
+            "you want it (files render as a card, images inline).\n"
+        )
+    else:
+        from awb_cp.team.channel_engine import delivers_files
+
+        platform = CHANNEL_DISPLAY_NAMES.get(channel[0], channel[0])
+        if delivers_files(channel[0]):
+            out += (
+                f"\nTo include a file or image you produced in your reply, call {upload}. It binds to your reply and "
+                f"Beatrice sends it into the {platform} conversation as a separate message right after your text — "
+                "there is no way to place it inline, so write your reply to read correctly with the file arriving "
+                "after it.\n"
+            )
+        else:
+            out += (
+                f"\nThis reply is delivered to {platform} as text. You cannot attach a file to it: `attachment_upload` "
+                "binds to a Beatrice chat reply, which this is not. If you produce a file, describe it in words — "
+                "never write its local path as a link, and never upload it and then write as though it arrived.\n"
+            )
     return out
 
 

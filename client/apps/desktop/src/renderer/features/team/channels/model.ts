@@ -39,6 +39,8 @@ export interface ChannelInstallation {
   bot_identity_issue: string;
   /** 关联到这个机器人的平台账号 id，只有能管的人拿得到（Multica bound_dingtalk_user_ids） */
   bound_user_ids: string[];
+  /** 泛微机器人聊过的群；name 没读到时为空（multica fork 泛微管理页的「群聊」）。其余平台为空 */
+  groups: { group_id: string; name: string }[];
   installer_id: string;
   created_at: string;
   connection: { state: ConnectionState; error: string };

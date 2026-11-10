@@ -1852,6 +1852,26 @@ class TeamChannelGroupPresence(ControlBase):
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
+class TeamChannelIssueOrigin(ControlBase):
+    """渠道里 ``/issue`` 建的任务来自哪个平台会话：适配器支持时，这个任务每跑完一次都把结果发回去
+    （multica fork 泛微 issue_result.go，它记在 issue.origin_id 指向的会话绑定上）。"""
+
+    __tablename__ = "team_channel_issue_origins"
+    __table_args__ = {**_TABLE_ARGS}
+
+    issue_id: Mapped[str] = _id(primary=True)
+    installation_id: Mapped[str] = _id()
+    space_id: Mapped[str] = _id()
+    external_chat_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    thread_id: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    #: p2p / group
+    chat_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    #: 发 /issue 的人：群里 @ 他，发文件时以他的身份上传
+    sender_id: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    sender_name: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
 class TeamChannelRunDelivery(ControlBase):
     """这一轮对话运行的结果要发回哪个平台会话（Multica channel_reply_delivery）。"""
 

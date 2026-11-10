@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hmac
 import json
 import threading
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Header, Query
 from fastapi.responses import HTMLResponse
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from awb_cp.service import (
@@ -67,10 +68,18 @@ def _view(session: Session, inst: tm.TeamChannelInstallation, user_id: str, supe
     # 关联到这个机器人的平台账号 id 只给能管的人看（Multica bound_dingtalk_user_ids）
     bound = sorted(session.scalars(select(tm.TeamChannelUserBinding.external_user_id).where(
         tm.TeamChannelUserBinding.installation_id == inst.id))) if manage else []
+    # 泛微：机器人聊过的群（multica fork ListWeaverGroupChatIDs + GroupDirectory），没读到名字的 name 为空
+    groups = []
+    if inst.channel_type == channel_weaver.TYPE:
+        ids = sorted(session.scalars(select(tm.TeamChannelChatBinding.external_chat_id).where(
+            tm.TeamChannelChatBinding.installation_id == inst.id, tm.TeamChannelChatBinding.chat_type == ce.GROUP)))
+        names = channel_weaver.GROUPS.lookup(ids) if ids else {}
+        groups = [{"group_id": g, "name": names.get(g, "")} for g in ids]
     return {
         "id": inst.id, "space_id": inst.space_id, "employee_id": inst.employee_id, "channel_type": inst.channel_type,
         "config": dict(inst.config_json or {}), "bot_name": inst.bot_name,
-        "bot_identity_issue": inst.bot_identity_issue, "bound_user_ids": bound, "installer_id": inst.installer_id,
+        "bot_identity_issue": inst.bot_identity_issue, "bound_user_ids": bound, "groups": groups,
+        "installer_id": inst.installer_id,
         "created_at": inst.created_at, "connection": supervisor.state(inst), "can_manage": manage,
     }
 
@@ -114,7 +123,7 @@ def connect(session: Session, ctx: TeamContext, employee: tm.TeamEmployee, user_
         except ValueError as error:
             raise TeamError(str(error), "team_channel_credentials_invalid") from error
     route = str(values[spec.route_field]).strip()
-    app_id = sha256_hex(route) if spec.route_hashed else route[:128]
+    app_id = spec.route(route)
     active = select(tm.TeamChannelInstallation).where(tm.TeamChannelInstallation.status == "active",
                                                       tm.TeamChannelInstallation.channel_type == channel_type)
     if session.scalar(active.where(tm.TeamChannelInstallation.employee_id == employee.user_id)) is not None:
@@ -123,6 +132,11 @@ def connect(session: Session, ctx: TeamContext, employee: tm.TeamEmployee, user_
     if session.scalar(active.where(tm.TeamChannelInstallation.app_id == app_id)) is not None:
         raise TeamConflict(f"another digital employee already uses this {spec.route_field}",
                            "team_channel_app_in_use", data={"field": spec.route_field})
+    for key in spec.unique:
+        if any(hmac.compare_digest(str((row.secrets_json or {}).get(key) or ""), secrets[key])
+               for row in session.scalars(active)):
+            raise TeamConflict(f"another digital employee already uses this {key}", "team_channel_app_in_use",
+                               data={"field": key})
     now = iso()
     inst = tm.TeamChannelInstallation(
         id=new_id("tchi"), space_id=employee.space_id, employee_id=employee.user_id, channel_type=channel_type,
@@ -350,6 +364,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     supervisor.handler = engine.handle
     ctx.services["channels"] = engine
     ctx.bus.on("run.status_changed", engine.on_run_status_changed)
+    ctx.bus.on("issue.deleted", lambda session, issue, **_: session.execute(delete(tm.TeamChannelIssueOrigin).where(
+        tm.TeamChannelIssueOrigin.issue_id == issue.id)))
     ctx.jobs.add("channel-supervisor", 5.0, supervisor.reconcile)
     channel_weaver.register(router, ctx, engine)
     if test_enabled:

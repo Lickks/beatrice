@@ -973,14 +973,41 @@ _PAGE_SCHEMA = {
 }
 
 
+def _live_group_history(session: Session, chat: tm.TeamChat, args: dict[str, Any]) -> dict[str, Any] | None:
+    """对话接着的是能实时读的群（泛微 E10）时，从平台读整个群（multica fork weaver/history.go）；其余为 None。"""
+    from awb_cp.team import channel_engine as ce
+
+    binding = session.scalar(select(tm.TeamChannelChatBinding).where(tm.TeamChannelChatBinding.chat_id == chat.id))
+    inst = session.get(tm.TeamChannelInstallation, binding.installation_id) if binding is not None else None
+    live = ce.GROUP_HISTORY.get(inst.channel_type) if inst is not None and binding.chat_type == ce.GROUP else None
+    if live is None:
+        return None
+    # 读群要以群里某个人的身份：最近一个在这个群里叫过数字员工的人
+    asker = session.scalar(select(tm.TeamChannelRunDelivery.sender_id).where(
+        tm.TeamChannelRunDelivery.installation_id == inst.id,
+        tm.TeamChannelRunDelivery.external_chat_id == binding.external_chat_id)
+        .order_by(tm.TeamChannelRunDelivery.created_at.desc())) or ""
+    info = ce.InstallationInfo(id=inst.id, channel_type=inst.channel_type, config=dict(inst.config_json or {}),
+                               secrets=dict(inst.secrets_json or {}), updated_at=inst.updated_at)
+    try:
+        page = live(info, binding.external_chat_id, asker, str(args.get("before") or ""), int(args.get("limit") or 0))
+    except Exception as error:  # noqa: BLE001 - 平台读不到要让员工知道
+        raise TeamError(f"could not read the {inst.channel_type} group: {error}", "team_channel_history_unavailable",
+                        status=503) from error
+    return {"chat_id": chat.id, "title": chat.title, **page, "has_more": bool(page["next_cursor"])}
+
+
 def _register_tools(ctx: TeamContext) -> None:
     @ctx.tools.register(
         "chat_history", category="chat",
         description="Messages of the chat conversation you are running for, newest page first in chronological order "
-                    "(multica chat history). Reads only the current conversation.",
+                    "(multica chat history). Reads only the current conversation. When it is a Weaver E10 group, "
+                    "the group is read live, including messages that did not @ you.",
         input_schema={"type": "object", "properties": dict(_PAGE_SCHEMA)})
     def chat_history(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        return _tool_page(session, _current_chat(session, ident), args)
+        chat = _current_chat(session, ident)
+        live = _live_group_history(session, chat, args)
+        return live if live is not None else _tool_page(session, chat, args)
 
     @ctx.tools.register(
         "chat_thread", category="chat",
