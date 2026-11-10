@@ -2,7 +2,8 @@
  * SidebarQuotaEntry — 侧栏底部的全局额度入口(Solo / Team 共用 Shell)。
  *
  * 会话底栏的 TodaySpendChip 只在会话里出现;账号额度本身与会话无关,这里在任何页面都能看:
- *   - 行上常驻两个数:所有 5 小时窗口(我的额度 + 两个引擎)和所有周限里剩余最少的那个。
+ *   - 行上常驻两个数:5 小时只看我的额度(没设个人额度时取两个引擎 5 小时窗口里剩余最少的),
+ *     周限取两个引擎里剩余最少的。
  *   - 点开 / 悬停弹出 QuotaHoverCard:「我的额度」单独一段(两个引擎共用一份每人 5 小时预算),
  *     下面 Claude、Codex 各一段,只画真的有窗口的那些 —— 引擎走网关、没开过额度档或者
  *     暂时取不到余量时整段不出现,不留「没有订阅余量」这类空壳;一段都没有时连入口也不出现。
@@ -115,10 +116,10 @@ export function SidebarQuotaEntry(): React.JSX.Element | null {
 
   const fiveHourLabel = t('quotaCard.fiveHourLabel');
   const weeklyLabel = t('quotaCard.weeklyLabel');
-  const fiveHourUsed = maxUtilization(
-    accounts,
-    (key, title) => key === 'my-quota' || title === fiveHourLabel,
-  );
+  // 节点共用的订阅窗口不代表本人还能用多少,有个人额度时 5 小时只看它。
+  const fiveHourUsed = mine
+    ? mine.window.utilization
+    : maxUtilization(accounts, (_key, title) => title === fiveHourLabel);
   const weeklyUsed = maxUtilization(accounts, (_key, title) => title === weeklyLabel);
   const summary = (
     [

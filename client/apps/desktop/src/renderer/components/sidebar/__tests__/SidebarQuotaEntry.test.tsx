@@ -74,13 +74,21 @@ beforeEach(() => {
 });
 
 describe('SidebarQuotaEntry', () => {
-  it('行上显示所有 5 小时窗口和周限里剩余最少的那个', () => {
+  it('有个人额度时行上 5 小时只看个人额度，周限取引擎里剩余最少的', () => {
     render(<SidebarQuotaEntry />);
     const entry = screen.getByTestId('sidebar-quota-entry');
-    // 5 小时：我的额度 77%、Claude 87%、Codex 62% → 62%；周限：Claude 10%、Codex 45% → 10%。
-    expect(within(entry).getByText('5h 62%')).toBeTruthy();
+    // 5 小时：我的额度 77%（Codex 62% 更紧也不取）；周限：Claude 10%、Codex 45% → 10%。
+    expect(within(entry).getByText('5h 77%')).toBeTruthy();
     expect(within(entry).getByText('周 10%').className).toContain('quota-bar-crit');
     expect(state.refreshes).toBe(1);
+  });
+
+  it('没设个人额度时行上 5 小时取引擎窗口里剩余最少的', () => {
+    const claude = state.claude as { snapshot: Record<string, unknown> };
+    state.claude = { ...claude, snapshot: { ...claude.snapshot, myQuota: null } };
+    render(<SidebarQuotaEntry />);
+    // Claude 87%、Codex 62% → 62%。
+    expect(within(screen.getByTestId('sidebar-quota-entry')).getByText('5h 62%')).toBeTruthy();
   });
 
   it('点开后我的额度单列一段，Claude、Codex 各一段，不带会话用量', () => {
