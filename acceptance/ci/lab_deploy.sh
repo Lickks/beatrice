@@ -69,7 +69,18 @@ for port in 8787 8789 8790; do
     sleep 2
   done
 done
-echo "lab 已部署到 $(git rev-parse --short HEAD)"
+# 管理端的网关地址存在库里，换代码不会跟着变：这个提交的 lab 有假模型就指向它（它把没带 ACC-FAKE 的请求原样转给真网关），
+# 没有（部署的是加假模型之前的分支）就指回 .env.lab 里的真网关，免得真模型请求打到不存在的服务上。
+if docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab config --services | grep -qx fake-model; then
+  gateway=http://fake-model:3000
+else
+  gateway=$(sed -n 's/^ANTHROPIC_BASE_URL=//p' deploy/docker/.env.lab)
+fi
+admin_token=$(sed -n 's/^AWB_ADMIN_TOKEN=//p' deploy/docker/.env.lab)
+curl -fsS -m 30 -o /dev/null -X POST http://127.0.0.1:8787/rpc -H "Authorization: Bearer ${admin_token:-admin-docker-token}" \
+  -H 'Content-Type: application/json' -d "{\"method\":\"admin_platform_settings_set\",\"params\":{\"gateway_base_url\":\"$gateway\"}}" \
+  || { echo "把网关地址设成 $gateway 失败" >&2; exit 1; }
+echo "lab 已部署到 $(git rev-parse --short HEAD)，网关 $gateway"
 if [ "${1:-}" = --changed ]; then
   shift
   base=$(cat "$locks/lab.$suite.green" 2>/dev/null || true)

@@ -36,8 +36,6 @@ x-node-env: &node-env
   AWB_CC_MGR_BUNDLE: /opt/awb/cc-mgr/cc-mgr.mjs
   AWB_CC_MGR_ENABLED: "true"
   AWB_ISOLATION_SANDBOX: bwrap
-  # 引擎经节点的网关代理连模型；lab 里先过假模型（acceptance/fake_model），带 ACC-FAKE 指令的按脚本回话，其余转给 .env.lab 里的真网关。
-  ANTHROPIC_BASE_URL: http://fake-model:3000
 
 # 容器 stdout 轮转。默认 json-file driver 不限大小，长期跑会把宿主盘吃满；
 # 32MB x 5 与进程日志文件（awb_common.logging_setup）同一量级，够排障。
@@ -50,7 +48,8 @@ x-logging: &default-logging
     max-file: "5"
 
 services:
-  # 验收用的假模型。脚本挂进来，改了它 lab_deploy.sh 会重启这个容器。
+  # 验收用的假模型（acceptance/fake_model）：带 ACC-FAKE 指令的请求按脚本回话，其余转给 .env.lab 里的真网关。
+  # 管理端的网关地址指向它（http://fake-model:3000），由 lab_deploy.sh 每次部署时设好。脚本挂进来，lab_deploy.sh 每次重启它。
   fake-model:
     image: python:3.11-slim-bookworm
     container_name: beatrice-fake-model
