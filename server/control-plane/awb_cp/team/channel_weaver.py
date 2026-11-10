@@ -327,9 +327,13 @@ def parse_callback(cb: Any, installation_id: str) -> Callback | None:
     rmsg = msg.get("rmsg") if isinstance(msg.get("rmsg"), dict) else {}
     quoted_id = _s(rmsg.get("id")) if _present(rmsg.get("id")) else _s(cb.get("refMsgId")) if _present(
         cb.get("refMsgId")) else ""
+    # 写进对话的正文：附件标记打头、再是剥掉 /new、/clear 的原话；指令只认原话（multica fork inboundFromCallback）
+    control = ce.parse_control_command(typed)
     inbound = ce.InboundMessage(
         installation_id=installation_id, message_id=msg_ids[0], chat_id=group_id if group else sender_id,
-        chat_type=ce.GROUP if group else ce.P2P, sender_id=sender_id, text=typed,
+        chat_type=ce.GROUP if group else ce.P2P, sender_id=sender_id,
+        text=_lead_with_placeholders(files, control[1] if control else typed), command_text=typed,
+        force_fresh=control is not None and control[0] == "clear",
         sender_name=str(msg.get("sname") or ""), addressed_to_bot=True)
     return Callback(msg=inbound, files=files, asker={"cid": cid, "uid": uid}, group_id=group_id if group else "",
                     quoted_id=quoted_id, robot_uid=robot_uid)
@@ -351,7 +355,17 @@ def _details(bridge: Bridge, msg_ids: list[str], group_id: str, asker: dict[str,
     return [d for d in data.get("details") or [] if isinstance(d, dict)]
 
 
-def quoted_block(bridge: Bridge, cb: Callback) -> tuple[str, list[WeaverFile]]:
+def _numbered(files: list[WeaverFile], offset: str = "") -> list[tuple[WeaverFile, int]]:
+    """打头的附件标记各是正文里第几个同样的标记：``offset`` 是排在它们前面的那段正文。"""
+    seen: dict[str, int] = {}
+    out = []
+    for f in files:
+        out.append((f, offset.count(f.placeholder) + seen.get(f.placeholder, 0)))
+        seen[f.placeholder] = seen.get(f.placeholder, 0) + 1
+    return out
+
+
+def quoted_block(bridge: Bridge, cb: Callback) -> tuple[str, list[tuple[WeaverFile, int]]]:
     """被引用的那条消息和它的文件。机器人自己说过的话已经在对话里，只有它发的文件才值得再引用。"""
     details = _details(bridge, [cb.quoted_id], cb.group_id, cb.asker)
     if not details:
@@ -362,7 +376,8 @@ def quoted_block(bridge: Bridge, cb: Callback) -> tuple[str, list[WeaverFile]]:
     if _s(d.get("fromUid")) == cb.robot_uid and not files:
         return "", []
     text = message_text(m) or str(d.get("content") or "")
-    return ce.format_quoted(str(d.get("senderName") or m.get("sname") or ""), _lead_with_placeholders(files, text)), files
+    return ce.format_quoted(str(d.get("senderName") or m.get("sname") or ""), _lead_with_placeholders(files, text)), \
+        _numbered(files)
 
 
 def recent_entries(bridge: Bridge, group_id: str, asker: dict[str, str], scan: int) -> list[dict[str, Any]]:
@@ -379,7 +394,7 @@ def recent_entries(bridge: Bridge, group_id: str, asker: dict[str, str], scan: i
     return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
 
 
-def recent_block(bridge: Bridge, cb: Callback) -> tuple[str, list[WeaverFile]]:
+def recent_block(bridge: Bridge, cb: Callback) -> tuple[str, list[tuple[WeaverFile, int]]]:
     """@ 机器人之前群里最近的聊天（照 Lark 的 recent_context），去掉这条本身和它引用的那条；
     最新的几张图（最多 5 张）一起带给数字员工，其余留「[图片]」。"""
     skip = {cb.msg.message_id, cb.quoted_id}
@@ -402,27 +417,29 @@ def recent_block(bridge: Bridge, cb: Callback) -> tuple[str, list[WeaverFile]]:
                 images[_s(d.get("id"))] = [f for f in message_files(_im_message(d.get("msg"))) if f.image]
         except Exception as error:  # noqa: BLE001 - 图读不到就留标记
             log.info("weaver: recent images not read: %s", error)
-    lines, files = [], []
+    out = f'<recent_context count="{len(picked)}">'
+    files: list[tuple[WeaverFile, int]] = []
     for e in picked:
         text = str(e.get("c"))
         if len(text) > MAX_RECENT_TEXT_CHARS:
             text = text[:MAX_RECENT_TEXT_CHARS] + "…"
         own = list(images.get(_s(e.get("m")), []))
         parts = text.split(RECENT_IMAGE_MARKER)
-        line = parts[0]
+        out += f"\n[{e.get('n') or ''}]: {parts[0]}"
         for part in parts[1:]:
-            if own and len(files) < MAX_RECENT_IMAGES:
-                files.append(own.pop(0))
-            line += IMAGE_PLACEHOLDER + part
-        lines.append(f"[{e.get('n') or ''}]: {line}")
-    return f'<recent_context count="{len(picked)}">\n' + "\n".join(lines) + "\n</recent_context>", files
+            if own and len(files) < MAX_RECENT_IMAGES:  # 记下它是正文里第几个「[图片]」
+                files.append((own.pop(0), out.count(IMAGE_PLACEHOLDER)))
+            out += IMAGE_PLACEHOLDER + part
+    return out + "\n</recent_context>", files
 
 
-def build_context(bridge: Bridge, cb: Callback) -> tuple[str, bool, list[WeaverFile]]:
-    """(上下文, 有没有引用, 引用和最近聊天里要带上的文件)。顺序照 multica fork：最近的聊天 → 引用的消息。
-    读失败就少那一块，不挡消息。"""
-    recent, quoted, recent_files, quoted_files = "", "", [], []
-    starts_chat = (ce.parse_control_command(cb.msg.text) or ("",))[0] == "new"
+def build_context(bridge: Bridge, cb: Callback) -> tuple[str, bool, list[tuple[WeaverFile, int]]]:
+    """(上下文, 有没有引用, 要带上的文件和它是正文里第几个同样的标记)：最近聊天和引用消息里的，再是这条自己的。
+    顺序照 multica fork：最近的聊天 → 引用的消息 → 这条。读失败就少那一块，不挡消息。"""
+    recent, quoted = "", ""
+    recent_files: list[tuple[WeaverFile, int]] = []
+    quoted_files: list[tuple[WeaverFile, int]] = []
+    starts_chat = (ce.parse_control_command(cb.msg.command_text) or ("",))[0] == "new"
     if cb.group_id and not starts_chat:
         try:
             recent, recent_files = recent_block(bridge, cb)
@@ -433,10 +450,12 @@ def build_context(bridge: Bridge, cb: Callback) -> tuple[str, bool, list[WeaverF
             quoted, quoted_files = quoted_block(bridge, cb)
         except Exception as error:  # noqa: BLE001
             log.info("weaver: quoted message not read: %s", error)
-    return "\n\n".join(b for b in (recent, quoted) if b), bool(quoted), recent_files + quoted_files
+    context = "\n\n".join(b for b in (recent, quoted) if b)
+    quoted_files = [(f, i + recent.count(f.placeholder)) for f, i in quoted_files]
+    return context, bool(quoted), recent_files + quoted_files + _numbered(cb.files, context)
 
 
-def download(bridge: Bridge, f: WeaverFile) -> ce.Media | None:
+def download(bridge: Bridge, f: WeaverFile, inline_index: int = 0) -> ce.Media | None:
     if f.size > MAX_FILE_BYTES:
         log.warning("weaver: file %s is %d bytes, over the limit", f.file_id, f.size)
         return None
@@ -454,7 +473,7 @@ def download(bridge: Bridge, f: WeaverFile) -> ce.Media | None:
         mime = mimetypes.guess_type(name)[0] or ("image/png" if f.image else "application/octet-stream")
     if not name:
         name = ("weaver-image" if f.image else "weaver-file") + (mimetypes.guess_extension(mime) or "")
-    return ce.Media(filename=name, content_type=mime, data=data)
+    return ce.Media(filename=name, content_type=mime, data=data, placeholder=f.placeholder, inline_index=inline_index)
 
 
 def _clean_name(name: str) -> str:
@@ -498,10 +517,13 @@ def _older(a: str, b: str) -> bool:
     return len(a) < len(b) if len(a) != len(b) else a < b
 
 
-def group_history(_info: ce.InstallationInfo, group_id: str, asker_id: str, before: str, limit: int) -> dict[str, Any]:
+def group_history(_info: ce.InstallationInfo, group_id: str, asker_id: str, after: str, before: str,
+                  limit: int) -> dict[str, Any]:
+    """``after`` 是这段上下文开始的那条（上一次 /new、/clear），更早的不给（multica fork historyPage 的 After）。"""
     entries = recent_entries(BRIDGE, group_id, _user(asker_id), HISTORY_SCAN_SIZE)
     limit = min(limit if limit > 0 else HISTORY_DEFAULT_LIMIT, HISTORY_MAX_LIMIT)
-    kept = [e for e in entries if not before or _older(_s(e.get("m")), before)]
+    kept = [e for e in entries if not (after and _older(_s(e.get("m")), after))
+            and not (before and not _older(_s(e.get("m")), before))]
     cursor = ""
     if len(kept) > limit:
         kept = kept[-limit:]
@@ -602,27 +624,33 @@ class Outbox:
         self._cv = threading.Condition()
         self._line: list[object] = []
         self._noticed: set[tuple[str, str]] = set()
+        self._dropped: set[object] = set()
         self.clock: Callable[[], float] = time.monotonic
         self.retry_every = PARK_RETRY_SEC
 
     def send(self, out: ce.OutboundMessage, deliver: Callable[[str], None]) -> None:
         ticket, since = object(), self.clock()
         with self._cv:
-            if len(self._line) >= MAX_PARKED:
-                raise BridgeOffline("too many replies waiting for the E10 bridge plugin")
+            waiting = [t for t in self._line if t not in self._dropped]
+            if len(waiting) >= MAX_PARKED:  # 满了丢最旧的（multica fork park）
+                log.warning("weaver: parked replies full, dropping the oldest")
+                self._dropped.add(waiting[0])
             self._line.append(ticket)
             self._cv.wait_for(lambda: self._line[0] is ticket)
         try:
-            self._send(out, deliver, since)
+            self._send(out, deliver, since, ticket)
         finally:
             with self._cv:
                 self._line.pop(0)
+                self._dropped.discard(ticket)
                 if not self._line:
                     self._noticed.clear()
                 self._cv.notify_all()
 
-    def _send(self, out: ce.OutboundMessage, deliver: Callable[[str], None], since: float) -> None:
+    def _send(self, out: ce.OutboundMessage, deliver: Callable[[str], None], since: float, ticket: object) -> None:
         while True:
+            if ticket in self._dropped:
+                raise BridgeOffline("too many replies were waiting for the E10 bridge plugin; this one was dropped")
             late = self.clock() - since > PARK_WINDOW_SEC
             key = (out.chat_type, out.direct_user_id or out.chat_id)
             if late and (out.result == "issue" or key in self._noticed):
@@ -773,12 +801,11 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
             _learn_robot(ctx, inst_id, payload)
         cb = parse_callback(payload, inst_id)
         if cb is not None:
-            context, quoted, extra = build_context(BRIDGE, cb)
-            files = extra + cb.files
+            context, quoted, files = build_context(BRIDGE, cb)
             cb.msg.context, cb.msg.has_selected_context = context, quoted
             if files:  # 身份、成员、调用权限都过了引擎才取（multica fork mediaResolver）
                 cb.msg.pending_media = len(files)
-                cb.msg.media_loader = lambda: [m for m in (download(BRIDGE, f) for f in files) if m is not None]
+                cb.msg.media_loader = lambda: [m for m in (download(BRIDGE, f, i) for f, i in files) if m is not None]
             engine.handle(cb.msg)
         return {"code": 0}
 

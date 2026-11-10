@@ -146,6 +146,12 @@ describe('production Team chat deep links', () => {
     expect(parseDeepLink('beatrice://team/' + 's'.repeat(128) + '/chat/' + 'c'.repeat(128) + '?message=' + 'm'.repeat(1024))).toMatchObject({ type: 'team-chat' });
   });
 
+  it('parses Team issue links from chat-app task results and rejects anything else on that route', () => {
+    expect(parseDeepLink('beatrice://team/tsp_1/issues/tiss_2')).toEqual({ type: 'team-issue', spaceId: 'tsp_1', issueId: 'tiss_2' });
+    for (const tail of ['tsp/issues/', 'tsp/issues/tiss/more', 'tsp/issues/tiss?x=1', 'tsp/issues/%2e%2e', '../issues/tiss',
+      'tsp/issues/' + 'i'.repeat(129), 'tsp/issues/tiss#a']) expect(parseDeepLink(`beatrice://team/${tail}`), tail).toBeNull();
+  });
+
   it('buffers one Team destination across login then dispatches only typed fields to the main window', () => {
     setDeepLinkMainWindow(null);
     takePendingDeepLink();

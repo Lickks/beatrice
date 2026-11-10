@@ -1800,6 +1800,10 @@ class TeamChannelChatBinding(ControlBase):
     chat_id: Mapped[str] = _id()
     #: 发过不带正文的 /clear：下一条消息从新会话开始
     pending_fresh: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("0"))
+    #: 现在这段上下文从哪开始（上一次 /new、/clear 的时间和那条平台消息的 id）：数字员工翻聊天记录只看这之后的
+    #: （Multica channel context revision）。没 /new、/clear 过为空
+    context_since: Mapped[str | None] = mapped_column(TS, nullable=True)
+    context_start_message_id: Mapped[str] = mapped_column(String(128), nullable=False, default="")
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 

@@ -2889,6 +2889,7 @@ interface ElectronAPI {
       payload:
         | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
         | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
+        | { type: 'team-issue'; spaceId: string; issueId: string }
         | { type: 'project'; workingDir: string }
         | { type: 'new-session'; workingDir: string }
         | { type: 'share-import'; filePath: string }
@@ -2905,6 +2906,7 @@ interface ElectronAPI {
   takePendingDeepLink: () => Promise<
     | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
     | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
+    | { type: 'team-issue'; spaceId: string; issueId: string }
     | { type: 'project'; workingDir: string }
     | { type: 'new-session'; workingDir: string }
     | { type: 'share-import'; filePath: string }

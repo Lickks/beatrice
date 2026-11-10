@@ -352,6 +352,33 @@ def test_new_and_clear_commands() -> None:
         assert msg.content == "直接开新会话"
 
 
+def test_clear_starts_a_new_context_for_chat_history() -> None:
+    """/clear 之后数字员工翻聊天记录只看得到新上下文：之前的消息和 /clear 之后才跑完的旧回复都不给；桌面里照样看得到
+    （Multica channel context revision + ListChatMessagesPageForChannelContext）。"""
+    from awb_cp.team.chat import _tool_page, history_page
+
+    x = setup()
+    bind(x, "u-alice", x.alice)
+    old = inbound(x, "旧问题")
+    new = inbound(x, "/clear 新问题")
+    assert new["chat_id"] == old["chat_id"]
+    finish(x, old["run_id"], "旧回答")  # /clear 之后才跑完
+    finish(x, new["run_id"], "新回答")
+    with x.h.ctx.session() as s:
+        chat = s.get(tm.TeamChat, new["chat_id"])
+        binding = s.scalar(select(tm.TeamChannelChatBinding))
+        assert binding.context_since and binding.context_start_message_id
+        seen = [(m["role"], m["content"]) for m in _tool_page(s, chat, {})["messages"]]
+        assert seen == [("user", "新问题"), ("assistant", "新回答")], seen
+        everything = [m["content"] for m in history_page(s, chat.id, before=None, limit=50)["messages"]]
+        assert {"旧问题", "旧回答", "新问题", "新回答"} <= set(everything)
+    # /new 开的新对话从头算
+    inbound(x, "/new")
+    with x.h.ctx.session() as s:
+        binding = s.scalar(select(tm.TeamChannelChatBinding))
+        assert binding.chat_id != new["chat_id"] and binding.context_since
+
+
 def test_issue_command_creates_assigned_issue_outside_chat() -> None:
     x = setup()
     bind(x, "u-alice", x.alice)
@@ -359,14 +386,16 @@ def test_issue_command_creates_assigned_issue_outside_chat() -> None:
     assert outbox(x)[-1]["text"] == ce.ISSUE_USAGE_TEXT
     res = inbound(x, "/issue 修登录\n登录页白屏")
     assert res["issue_identifier"] == "S-1"
-    assert outbox(x)[-1]["text"] == "✅ 已创建任务 S-1：修登录"
+    # 编号是打开这个任务的桌面深链（Multica issueLabel）
+    assert re.fullmatch(r"✅ 已创建任务 \[S-1\]\(beatrice://team/tsp/issues/tiss_\w+\)：修登录", outbox(x)[-1]["text"])
     with x.h.ctx.session() as s:
         issue = s.scalar(select(tm.TeamIssue))
         assert (issue.title, issue.description, issue.assignee_type, issue.assignee_id, issue.origin_type,
                 issue.origin_id) == ("修登录", "登录页白屏", "employee", x.emp, "channel", x.inst)
         assert s.scalar(select(tm.TeamChatMessage)) is None  # 不进对话
     dup = inbound(x, "/issue 修登录")
-    assert dup["issue_duplicate"] is True and outbox(x)[-1]["text"] == "⚠️ 没有新建：已有进行中的任务 S-1：修登录"
+    assert dup["issue_duplicate"] is True and re.fullmatch(
+        r"⚠️ 没有新建：已有进行中的任务 \[S-1\]\(beatrice://team/tsp/issues/tiss_\w+\)：修登录", outbox(x)[-1]["text"])
 
 
 def test_permission_and_membership_outcomes() -> None:

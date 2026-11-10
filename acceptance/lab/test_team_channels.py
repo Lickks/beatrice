@@ -125,7 +125,9 @@ def test_inbound_pipeline_binding_commands_and_group(cp: Cp, me: Node) -> None:
         title = acc_name("issue")
         made_issue = inbound(inst, f"/issue {title}\nacc 描述")
         assert made_issue["issue_identifier"], made_issue
-        assert outbox(inst)[-1]["text"].startswith(f"✅ 已创建任务 {made_issue['issue_identifier']}")
+        # 编号是打开这个任务的桌面深链
+        assert outbox(inst)[-1]["text"].startswith(
+            f"✅ 已创建任务 [{made_issue['issue_identifier']}](beatrice://team/{sid}/issues/"), outbox(inst)[-1]["text"]
         issues = must(team("GET", f"/spaces/{sid}/issues?limit=50", me), "列任务")["issues"]
         hit = next(i for i in issues if i["title"] == title)
         assert (hit["assignee_type"], hit["assignee_id"]) == ("employee", emp["id"]), hit
@@ -383,8 +385,9 @@ def test_weaver_group_context_images_dedup_and_groups(cp: Cp, me: Node) -> None:
                         hit = m
             time.sleep(1)
         assert hit is not None, "群里的消息没进对话"
-        assert "[acc 李四]: 看这张[图片]" in hit["content"], hit["content"]
         assert [a["filename"] for a in hit["attachments"]] == ["acc-recent.png"], hit["attachments"]
+        # 正文里这张图的标记带上附件 id，数字员工据此对上附件
+        assert f"[acc 李四]: 看这张[图片: {hit['attachments'][0]['blob_id']}]" in hit["content"], hit["content"]
         assert any(c["op"] == "download" and c["file_id"] == "acc-img-1" for c in plugin.commands)
         # 连接上列出机器人聊过的群和群名
         view = next(c for c in must(team("GET", f"/employees/{emp['id']}/channels", me), "列员工连接")

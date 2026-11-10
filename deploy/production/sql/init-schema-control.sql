@@ -329,6 +329,8 @@ CREATE TABLE IF NOT EXISTS team_channel_chat_bindings (
 	chat_type VARCHAR(8) NOT NULL, 
 	chat_id VARCHAR(64) NOT NULL, 
 	pending_fresh BOOL NOT NULL DEFAULT 0, 
+	context_since VARCHAR(40), 
+	context_start_message_id VARCHAR(128) NOT NULL, 
 	created_at VARCHAR(40) NOT NULL, 
 	updated_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 

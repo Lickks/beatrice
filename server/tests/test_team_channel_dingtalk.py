@@ -179,10 +179,11 @@ def test_images_downloaded_only_after_checks(fake: FakeDingTalk) -> None:
     bind(x, fake, channel)
     channel.run_inbound(callback(mid="m-pic1", **picture))
     msg = user_messages(x)[-1]
-    assert msg.content == "[Image]"
     with x.h.ctx.session() as s:
         blobs = list(s.scalars(select(tm.TeamBlob).where(tm.TeamBlob.filename == "dingtalk-image-1.png")))
     assert len(blobs) == 1 and blobs[0].content_type == "image/png"
+    # 正文里的标记换成带附件 id 的，数字员工据此对上附件列表（Multica inlineAttachmentIDMarker）
+    assert msg.content == f"[Image: {blobs[0].id}]"
     # /issue 没带标题却带了图：提示要连同图片重发，也不下载
     downloads = len([p for p, _ in fake.calls if p == "/v1.0/robot/messageFiles/download"])
     channel.run_inbound(callback(mid="m-pic2", msgtype="richText", content={"richText": [
@@ -230,3 +231,24 @@ def test_groups_list_inactive_and_forget(fake: FakeDingTalk) -> None:
     api(x, "DELETE", f"{path}/c-old", x.carol)
     api(x, "DELETE", f"{path}/c-old", x.carol, status=404)
     assert api(x, "GET", path, x.bob)["inactive_count"] == 1
+
+
+def test_inbound_job_deadline_bounds_network_calls() -> None:
+    """一条收到的消息最多处理 120 秒（Multica dispatchJobTimeout）：网络调用的超时不超过剩下的时间，用完就报超时。"""
+    import time as _t
+
+    from awb_cp.team import channel_dingtalk as dtm
+
+    seen: list[float] = []
+    d = dtm.Dispatcher(lambda job: seen.append(dtm._budget(dtm.HTTP_TIMEOUT_SEC)))
+    d.enqueue("c1", {"msgId": "m1"})
+    assert d.drain_and_close(2) and seen == [dtm.HTTP_TIMEOUT_SEC]
+    assert dtm._budget(5.0) == 5.0  # 不在处理收到的消息时不受限
+    dtm._JOB.deadline = _t.monotonic() + 2
+    try:
+        assert dtm._budget(10.0) <= 2
+        dtm._JOB.deadline = _t.monotonic() - 1
+        with pytest.raises(TimeoutError):
+            dtm._budget(10.0)
+    finally:
+        dtm._JOB.deadline = None

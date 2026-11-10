@@ -130,6 +130,11 @@ class Media:
     filename: str
     content_type: str
     data: bytes
+    #: 消息里代表它的标记（「[图片]」「[Image]」「[文件: a.pdf]」）和它是第几个这样的标记（从 0 数，
+    #: 按 context 在前、text 在后连起来数）。写进对话时这个标记换成带附件 id 的「[图片: <id>]」，数字员工据此
+    #: 把标记和附件列表对上（Multica MediaRef.InlinePlaceholder / InlineIndex）。空 = 正文里没有它的标记
+    placeholder: str = ""
+    inline_index: int = 0
 
 
 @dataclass
@@ -241,9 +246,10 @@ class Hooks(Protocol):
 
 
 HOOKS: dict[str, Hooks] = {}
-#: 能实时读整个群聊记录的平台（multica fork 泛微 history.go）：(连接, 群会话 id, 投递记录里最近的提问人, before, limit) -> 一页
+#: 能实时读整个群聊记录的平台（multica fork 泛微 history.go）：
+#: (连接, 群会话 id, 投递记录里最近的提问人, 这段上下文开始的那条平台消息 id, before, limit) -> 一页
 #: ``{"messages": [...], "next_cursor": ...}``；没登记的平台由 chat_history 工具读存下的对话
-GROUP_HISTORY: dict[str, Callable[[InstallationInfo, str, str, str, int], dict[str, Any]]] = {}
+GROUP_HISTORY: dict[str, Callable[[InstallationInfo, str, str, str, str, int], dict[str, Any]]] = {}
 #: 连接时校验凭证（Multica 钉钉 RegisterBYO 当场换一次令牌）：填错抛 ValueError，信息给用户看
 VALIDATORS: dict[str, Callable[[dict[str, str]], None]] = {}
 
@@ -260,6 +266,30 @@ class InstallationInfo:
 #: (连接信息, 入站入口；只发不收时为 None) -> Channel
 Factory = Callable[[InstallationInfo, "Callable[[InboundMessage], Result] | None"], Channel]
 FACTORIES: dict[str, Factory] = {}
+
+
+def id_marker(placeholder: str, attachment_id: str) -> str:
+    """「[图片]」→「[图片: <id>]」：冒号前是平台怎么叫它，后面换成附件 id（Multica inlineAttachmentIDMarker）。"""
+    label = placeholder.strip().removeprefix("[").removesuffix("]").split(":", 1)[0].strip()
+    return f"[{label}: {attachment_id}]" if label else f"[{attachment_id}]"
+
+
+def name_media(body: str, named: list[tuple[Media, str]]) -> str:
+    """把每个附件在正文里的第 inline_index 个标记换成带 id 的标记；找不到的不动（Multica composeInlineMediaBody）。"""
+    spots: list[tuple[int, int, str]] = []
+    for media, attachment_id in named:
+        if not media.placeholder:
+            continue
+        at = -1
+        for _ in range(media.inline_index + 1):
+            at = body.find(media.placeholder, at + 1)
+            if at < 0:
+                break
+        if at >= 0:
+            spots.append((at, at + len(media.placeholder), id_marker(media.placeholder, attachment_id)))
+    for start, end, marker in sorted(spots, reverse=True):
+        body = body[:start] + marker + body[end:]
+    return body
 
 
 def delivers_files(channel_type: str) -> bool:
@@ -357,6 +387,8 @@ class Result:
     issue_identifier: str = ""
     issue_title: str = ""
     issue_duplicate: bool = False
+    #: 回执里写的任务编号：打开这个任务的链接（Markdown）
+    issue_link: str = ""
     #: /issue 没带标题、但带了图（Multica IssueUsageHadMedia）
     issue_usage_had_media: bool = False
     binding_url: str = ""
@@ -381,6 +413,11 @@ NO_PUBLIC_URL_TEXT = "Beatrice 管理员还没填对外访问地址，暂时没�
 PLATFORM_NAMES = {"dingtalk": "钉钉", "weaver": "泛微", "test": "聊天工具"}
 
 
+def issue_label(space_id: str, issue_id: str, ident: str) -> str:
+    """任务编号写成打开 Beatrice 里这个任务的链接（Multica issueLabel 链到网页；Beatrice 没有网页版，用桌面深链）。"""
+    return f"[{ident}](beatrice://team/{space_id}/issues/{issue_id})"
+
+
 def binding_prompt(channel_type: str, url: str) -> str:
     platform = PLATFORM_NAMES.get(channel_type, "聊天工具")
     return f"👋 和我对话前，先把你的{platform}账号关联到 Beatrice：[关联账号]({url})\n\n（链接 15 分钟内有效）"
@@ -403,9 +440,10 @@ def reply_text(res: Result, channel_type: str, command_text: str) -> str:
     if res.outcome == ISSUE_USAGE:
         return ISSUE_USAGE_WITH_MEDIA_TEXT if res.issue_usage_had_media else ISSUE_USAGE_TEXT
     if res.outcome == INGESTED and res.issue_identifier:
+        label = res.issue_link or res.issue_identifier
         if res.issue_duplicate:
-            return f"⚠️ 没有新建：已有进行中的任务 {res.issue_identifier}：{res.issue_title}"
-        return f"✅ 已创建任务 {res.issue_identifier}：{res.issue_title}"
+            return f"⚠️ 没有新建：已有进行中的任务 {label}：{res.issue_title}"
+        return f"✅ 已创建任务 {label}：{res.issue_title}"
     # 被丢掉的只有 /issue 回一句拒绝（Multica droppedReplyText）：发了指令却没回音会以为在办；其余的不出声
     if res.outcome == DROPPED and res.drop_reason == "non_member" and parse_issue_command(command_text) is not None:
         return ISSUE_NOT_MEMBER_TEXT
@@ -562,6 +600,11 @@ class Router:
             tm.TeamChannelChatBinding.external_chat_id == msg.chat_id,
             tm.TeamChannelChatBinding.thread_id == msg.thread_id))
         chat = session.get(tm.TeamChat, route.chat_id) if route is not None else None
+        if start_chat or msg.force_fresh:
+            # 新的上下文从这条开始：之后数字员工翻聊天记录只看得到这之后的（Multica channel context revision）
+            context_since, context_start = iso(), msg.message_id[:128]
+        else:
+            context_since = context_start = None
         if start_chat or chat is None or chat.status != "active":
             chat = self._new_chat(session, inst, owner)
             if route is None:
@@ -571,8 +614,11 @@ class Router:
                     created_at=iso(), updated_at=iso())
                 session.add(route)
             route.chat_id, route.pending_fresh, route.updated_at = chat.id, False, iso()
-            if start_chat and not msg.text.strip() and not has_input:
-                return Result(CHAT_STARTED, chat_id=chat.id), None
+            route.context_since, route.context_start_message_id = None, ""
+        if context_since is not None:
+            route.context_since, route.context_start_message_id = context_since, context_start
+        if start_chat and not msg.text.strip() and not has_input:
+            return Result(CHAT_STARTED, chat_id=chat.id), None
         if bare_fresh and not has_input:
             route.pending_fresh, route.updated_at = True, iso()
             return Result(FRESH_PENDING, chat_id=chat.id), None
@@ -583,7 +629,9 @@ class Router:
             content = f"{display_name(session, user_id)}：{content}"
         if msg.context.strip():
             content = f"{msg.context.strip()}\n\n{content}"
-        attachment_ids = [self._save_media(session, inst, user_id, m) for m in msg.load_media()]
+        media = msg.load_media()
+        attachment_ids = [self._save_media(session, inst, user_id, m) for m in media]
+        content = name_media(content, list(zip(media, attachment_ids)))
         chats = self.ctx.services["chat"]
         try:
             sent = chats.send(session, chat, user_id, content, attachment_ids or None,
@@ -643,14 +691,17 @@ class Router:
             if error.code != "active_duplicate_issue":
                 return Result(AGENT_OFFLINE, detail=error.code)
             dup = (error.data or {}).get("issue") or {}
-            return Result(INGESTED, issue_identifier=dup.get("identifier", ""), issue_title=dup.get("title", ""),
-                          issue_duplicate=True)
+            ident = dup.get("identifier", "")
+            return Result(INGESTED, issue_identifier=ident, issue_title=dup.get("title", ""), issue_duplicate=True,
+                          issue_link=issue_label(inst.space_id, dup["id"], ident) if dup.get("id") else "")
         if delivers_issue_results(inst.channel_type):
             session.add(tm.TeamChannelIssueOrigin(
                 issue_id=issue.id, installation_id=inst.id, space_id=inst.space_id, external_chat_id=msg.chat_id,
                 thread_id=msg.thread_id, chat_type=msg.chat_type, sender_id=msg.sender_id,
                 sender_name=msg.sender_name[:128], created_at=iso()))
-        return Result(INGESTED, issue_identifier=identifier(session, issue), issue_title=issue.title)
+        ident = identifier(session, issue)
+        return Result(INGESTED, issue_identifier=ident, issue_title=issue.title,
+                      issue_link=issue_label(issue.space_id, issue.id, ident))
 
     def _save_media(self, session: Session, inst: tm.TeamChannelInstallation, user_id: str, media: Media) -> str:
         return save_blob(session, self.ctx, space_id=inst.space_id, filename=media.filename,
@@ -745,10 +796,10 @@ class Router:
                 return
             body = comment.content
             if len(body) > ISSUE_RESULT_CHARS:
-                body = body[:ISSUE_RESULT_CHARS] + "…\n\n（内容较长，完整结果在 Beatrice 的任务里）"
+                body = body[:ISSUE_RESULT_CHARS] + "…\n\n（内容较长，完整结果见任务链接）"
         else:
             return
-        text = f"📋 任务 {identifier(session, issue)}：{issue.title}\n\n{body}"
+        text = f"📋 任务 {issue_label(issue.space_id, issue.id, identifier(session, issue))}：{issue.title}\n\n{body}"
         out = OutboundMessage(chat_id=origin.external_chat_id, text=text,
                               chat_type=origin.chat_type, thread_id=origin.thread_id, sender_id=origin.sender_id,
                               sender_name=origin.sender_name, result="issue")

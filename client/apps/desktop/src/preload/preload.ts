@@ -3656,6 +3656,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // payload 形态在 vite-env.d.ts 上声明:
   //   - { type: 'session', id, messageClientId? } : 跳路由到指定 session(可带消息锚点)
   //   - { type: 'team-chat', spaceId, chatId, messageClientId? } : Team 私人聊天消息
+  //   - { type: 'team-issue', spaceId, issueId } : Team 任务详情（聊天工具里任务结果带的链接）
   //   - { type: 'project', workingDir }    : 聚焦已有 project 节点
   //   - { type: 'new-session', workingDir }: 新建对话且预填 workingDir (右键 "通过 Cindy 打开")
   //   - { type: 'share-import', filePath } : 打开 .cshare/.xdtshare 会话导入向导
@@ -3664,6 +3665,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       payload:
         | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
         | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
+        | { type: 'team-issue'; spaceId: string; issueId: string }
         | { type: 'project'; workingDir: string }
         | { type: 'new-session'; workingDir: string }
         | { type: 'share-import'; filePath: string }
@@ -3677,6 +3679,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         id?: unknown;
         spaceId?: unknown;
         chatId?: unknown;
+        issueId?: unknown;
         workingDir?: unknown;
         filePath?: unknown;
         tab?: unknown;
@@ -3690,6 +3693,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
             (p.messageClientId !== undefined && (typeof p.messageClientId !== 'string' || !/^[\w:.-]{1,1024}$/.test(p.messageClientId)))) return;
         callback({ type: 'team-chat', spaceId: p.spaceId, chatId: p.chatId,
           ...(typeof p.messageClientId === 'string' ? { messageClientId: p.messageClientId } : {}) });
+      } else if (p.type === 'team-issue') {
+        if (typeof p.spaceId !== 'string' || !/^[\w-]{1,128}$/.test(p.spaceId) ||
+            typeof p.issueId !== 'string' || !/^[\w-]{1,128}$/.test(p.issueId)) return;
+        callback({ type: 'team-issue', spaceId: p.spaceId, issueId: p.issueId });
       } else if (p.type === 'session' && typeof p.id === 'string' && p.id.length > 0) {
         callback({
           type: 'session',
@@ -3730,6 +3737,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   takePendingDeepLink: (): Promise<
     | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
     | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
+    | { type: 'team-issue'; spaceId: string; issueId: string }
     | { type: 'project'; workingDir: string }
     | { type: 'new-session'; workingDir: string }
     | { type: 'share-import'; filePath: string }

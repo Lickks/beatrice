@@ -467,9 +467,17 @@ def pending_view(session: Session, chat: tm.TeamChat) -> dict[str, Any]:
             "started_at": head.started_at, "wait_reason": head.wait_reason, "queued": queued}
 
 
-def history_page(session: Session, chat_id: str, *, before: str | None, limit: int) -> dict[str, Any]:
+def history_page(session: Session, chat_id: str, *, before: str | None, limit: int,
+                 since: str | None = None) -> dict[str, Any]:
+    """``since``：只要这段上下文里的，即这之后发的用户消息、以及回答它们的那几轮运行的回复（Multica
+    ListChatMessagesPageForChannelContext：回复跟着它那一轮走，晚到的旧回复不算进来）。"""
     limit = max(1, min(int(limit or PAGE_DEFAULT), PAGE_MAX))
     q = select(tm.TeamChatMessage).where(tm.TeamChatMessage.chat_id == chat_id)
+    if since:
+        M = tm.TeamChatMessage
+        turns = select(M.run_id).where(M.chat_id == chat_id, M.role == "user", M.created_at >= since,
+                                       M.run_id.is_not(None))
+        q = q.where(((M.role == "user") & (M.created_at >= since)) | ((M.role != "user") & M.run_id.in_(turns)))
     if before:
         anchor = session.get(tm.TeamChatMessage, before)
         if anchor is None or anchor.chat_id != chat_id:
@@ -954,11 +962,18 @@ def _current_chat(session: Session, ident: RunIdentity) -> tm.TeamChat:
     return chat
 
 
+def _channel_binding(session: Session, chat: tm.TeamChat) -> tm.TeamChannelChatBinding | None:
+    return session.scalar(select(tm.TeamChannelChatBinding).where(tm.TeamChannelChatBinding.chat_id == chat.id))
+
+
 def _tool_page(session: Session, chat: tm.TeamChat, args: dict[str, Any]) -> dict[str, Any]:
     limit = args.get("limit") or PAGE_DEFAULT
     if not isinstance(limit, int) or isinstance(limit, bool):
         raise TeamError("limit must be an integer", "INVALID_ARGS")
-    page = history_page(session, chat.id, before=args.get("before") or None, limit=limit)
+    # 接着聊天工具会话的对话：上一次 /new、/clear 之前的不给（那是已经清掉的上下文）
+    binding = _channel_binding(session, chat)
+    page = history_page(session, chat.id, before=args.get("before") or None, limit=limit,
+                        since=binding.context_since if binding is not None else None)
     messages = [{k: m[k] for k in ("id", "role", "content", "failure_reason", "created_at")}
                 | {"attachments": [{"id": a["id"], "blob_id": a["blob_id"], "filename": a["filename"]}
                                    for a in m["attachments"]]}
@@ -977,7 +992,7 @@ def _live_group_history(session: Session, chat: tm.TeamChat, args: dict[str, Any
     """对话接着的是能实时读的群（泛微 E10）时，从平台读整个群（multica fork weaver/history.go）；其余为 None。"""
     from awb_cp.team import channel_engine as ce
 
-    binding = session.scalar(select(tm.TeamChannelChatBinding).where(tm.TeamChannelChatBinding.chat_id == chat.id))
+    binding = _channel_binding(session, chat)
     inst = session.get(tm.TeamChannelInstallation, binding.installation_id) if binding is not None else None
     live = ce.GROUP_HISTORY.get(inst.channel_type) if inst is not None and binding.chat_type == ce.GROUP else None
     if live is None:
@@ -990,7 +1005,8 @@ def _live_group_history(session: Session, chat: tm.TeamChat, args: dict[str, Any
     info = ce.InstallationInfo(id=inst.id, channel_type=inst.channel_type, config=dict(inst.config_json or {}),
                                secrets=dict(inst.secrets_json or {}), updated_at=inst.updated_at)
     try:
-        page = live(info, binding.external_chat_id, asker, str(args.get("before") or ""), int(args.get("limit") or 0))
+        page = live(info, binding.external_chat_id, asker, binding.context_start_message_id,
+                    str(args.get("before") or ""), int(args.get("limit") or 0))
     except Exception as error:  # noqa: BLE001 - 平台读不到要让员工知道
         raise TeamError(f"could not read the {inst.channel_type} group: {error}", "team_channel_history_unavailable",
                         status=503) from error

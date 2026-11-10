@@ -53,7 +53,10 @@ def test_weaver_callback_direct_and_group() -> None:
     assert p2p.msg.sender_id == "c1:u1" and p2p.msg.text == "第一行\n第二行" and p2p.msg.message_id == "101"
     # 群里：去掉 @机器人名 和 ":@机器人uid;"，这样打头的 /new 认得出来
     group = wv.parse_callback(_cb("8", "@小E :@r1; /new 换个话题", msgSource=1, groupId=900), "inst")
-    assert group.msg.chat_type == ce.GROUP and group.msg.chat_id == "900" and group.msg.text == "/new 换个话题"
+    assert group.msg.chat_type == ce.GROUP and group.msg.chat_id == "900" and group.msg.command_text == "/new 换个话题"
+    assert group.msg.text == "换个话题" and not group.msg.force_fresh
+    clear = wv.parse_callback(_cb("8", "@小E /clear 重来", msgSource=1, groupId=900), "inst")
+    assert (clear.msg.text, clear.msg.force_fresh) == ("重来", True)
     assert group.msg.addressed_to_bot and group.group_id == "900"
     # 不处理的：群里普通消息事件、机器人自己发的、没消息 id、什么都没有
     assert wv.parse_callback(_cb("104"), "inst") is None
@@ -67,7 +70,8 @@ def test_weaver_callback_files_and_quote_id() -> None:
                                                     {"file": {"id": "66", "src": "66", "nm": "a.pdf", "s": "12"}}],
                                              "rmsg": {"id": 99}}), "inst")
     assert [(f.file_id, f.image, f.name) for f in cb.files] == [("55", True, ""), ("66", False, "a.pdf")]
-    assert cb.quoted_id == "99" and cb.msg.text == ""
+    # 正文是附件标记打头（multica fork leadWithPlaceholders），指令只认原话
+    assert cb.quoted_id == "99" and cb.msg.text == "[图片]\n[文件: a.pdf]" and cb.msg.command_text == ""
 
 
 def test_weaver_send_params() -> None:
@@ -206,7 +210,9 @@ def test_weaver_callback_to_reply_through_bridge() -> None:
         message = s.scalars(select(tm.TeamChatMessage).where(tm.TeamChatMessage.role == "user")
                             .order_by(tm.TeamChatMessage.created_at.desc())).first()
         assert "<recent_context count=\"1\">\n[王五]: 前面的话[图片]\n</recent_context>" in message.content
-        assert "> **李四:**\n>\n> 原话" in message.content and message.content.endswith("：看看这个")
+        assert "> **李四:**\n>\n> 原话" in message.content
+        blob = s.scalars(select(tm.TeamBlob).where(tm.TeamBlob.filename == "p.png")).one()
+        assert message.content.endswith(f"：[图片: {blob.id}]\n看看这个")
         assert message.content.index("recent_context") < message.content.index("李四")
         delivery = s.scalars(select(tm.TeamChannelRunDelivery)).one()
         assert (delivery.chat_type, delivery.sender_id, delivery.sender_name, delivery.reply_to) == \
@@ -256,7 +262,9 @@ def test_recent_and_quoted_images_come_along() -> None:
         context, quoted, files = wv.build_context(wv.BRIDGE, cb)
     assert quoted and "> **李四:**\n>\n> [文件: q.pdf]\n> 看附件" in context
     # 最新的三条消息凑够 5 个图片标记；最早那条和第 6 张留「[图片]」
-    assert [f.file_id for f in files] == ["2a", "2b", "3a", "3b", "4a", "f9"]
+    # 每个附件记下是正文里第几个同样的标记：最近聊天里最早那条的两张是第 0、1 个「[图片]」；引用的文件、这条自己的图接着数
+    assert [(f.file_id, i) for f, i in files] == [("2a", 2), ("2b", 3), ("3a", 4), ("3b", 5), ("4a", 6), ("f9", 0),
+                                                  ("own", 8)]
     assert context.count("[图片]") == 8 and context.index("recent_context") < context.index("李四")
 
 
@@ -427,7 +435,8 @@ def test_issue_from_weaver_reports_each_run_back() -> None:
             _t.sleep(0.05)
     new = plugin.commands[before:]
     text = next(cmd["param"] for cmd in new if cmd.get("url") == wv.IM_SEND_GROUP and "txt" in cmd["param"])
-    assert text["txt"] == "@张三 📋 任务 S-1：修登录\n\n修好了" and text["atUsers"] == [{"cid": "c1", "uid": "u1"}]
+    assert re.fullmatch(r"@张三 📋 任务 \[S-1\]\(beatrice://team/tsp/issues/tiss_\w+\)：修登录\n\n修好了", text["txt"])
+    assert text["atUsers"] == [{"cid": "c1", "uid": "u1"}]
     assert "rMsgId" not in text
     assert any(cmd["op"] == "upload" and cmd["name"] == "r.pdf" for cmd in new)
 
@@ -470,3 +479,43 @@ def test_chat_history_reads_weaver_group_live() -> None:
                                                          "text": "话3", "ts": "1003"}
     assert [m["id"] for m in older["messages"]] == ["1001", "1002"]
     assert seen[-1]["user"] == {"cid": "c1", "uid": "u1"} and seen[-1]["msgRange"]["num"] == wv.HISTORY_SCAN_SIZE
+
+
+def test_group_history_starts_at_the_context_boundary() -> None:
+    entries = [{"m": str(1000 + i), "n": f"人{i}", "c": f"话{i}"} for i in range(5)]
+    info = ce.InstallationInfo("i", "weaver", {}, {}, "")
+    with FakePlugin(wv.BRIDGE, lambda cmd: _im_ok({"datas": json.dumps(entries)})):
+        page = wv.group_history(info, "900", "c1:u1", "1002", "", 10)
+        older = wv.group_history(info, "900", "c1:u1", "1002", "1004", 10)
+    assert [m["id"] for m in page["messages"]] == ["1002", "1003", "1004"]
+    assert [m["id"] for m in older["messages"]] == ["1002", "1003"]
+
+
+def test_outbox_full_drops_the_oldest(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(wv, "MAX_PARKED", 2)
+    box = wv.Outbox()
+    box.retry_every = 0.01
+    online = threading.Event()
+    sent: list[str] = []
+    dropped: list[str] = []
+
+    def deliver(text: str) -> None:
+        if not online.is_set():
+            raise wv.BridgeOffline("offline")
+        sent.append(text)
+
+    def send(text: str) -> None:
+        try:
+            box.send(_out(text=text), deliver)
+        except wv.BridgeOffline:
+            dropped.append(text)
+
+    import time as _t
+    threads = [threading.Thread(target=send, args=(f"第{i}条",)) for i in range(3)]
+    for t in threads:
+        t.start()
+        _t.sleep(0.05)
+    online.set()
+    for t in threads:
+        t.join(2)
+    assert dropped == ["第0条"] and sent == ["第1条", "第2条"]

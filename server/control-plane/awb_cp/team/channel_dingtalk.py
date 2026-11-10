@@ -63,11 +63,27 @@ class ApiError(RuntimeError):
         self.path, self.status, self.code, self.message = path, status, code, message
 
 
+#: 一条收到的消息最多处理多久（Multica dispatchJobTimeout）：超时后它还在等的网络调用报 TimeoutError，队列接着处理下一条
+JOB_TIMEOUT_SEC = 120.0
+_JOB = threading.local()
+
+
+def _budget(timeout: float) -> float:
+    """在处理收到的消息时，网络调用的超时不超过这条消息剩下的时间；时间用完抛 TimeoutError。"""
+    deadline = getattr(_JOB, "deadline", None)
+    if deadline is None:
+        return timeout
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError(f"dingtalk: inbound message processing exceeded {JOB_TIMEOUT_SEC:g}s")
+    return min(timeout, left)
+
+
 def _http_json(url: str, body: dict[str, Any], headers: dict[str, str]) -> tuple[int, dict[str, Any]]:
     req = urllib.request.Request(url, data=json.dumps(body, ensure_ascii=False).encode(), method="POST",
                                  headers={"Content-Type": "application/json", "Accept": "application/json", **headers})
     try:
-        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_SEC) as resp:
+        with urllib.request.urlopen(req, timeout=_budget(HTTP_TIMEOUT_SEC)) as resp:
             status, raw = resp.status, resp.read(1 << 20)
     except urllib.error.HTTPError as error:
         status, raw = error.code, error.read(1 << 20)
@@ -196,10 +212,12 @@ QUOTED_UNAVAILABLE = "[quoted content unavailable]"
 
 @dataclass
 class MediaRef:
-    """一张要下载的图：downloadCode，取不到时再试 pictureDownloadCode。"""
+    """一张要下载的图：downloadCode，取不到时再试 pictureDownloadCode。``index`` 是它在正文里第几个「[Image]」
+    （引用块在前、本条在后连起来数，Multica dingtalkMediaResource.InlineIndex）。"""
 
     ref: str
     alt: str = ""
+    index: int = 0
 
 
 def _ref_alt(download_code: str, picture_download_code: str) -> MediaRef:
@@ -388,6 +406,7 @@ def _render_quoted_rich(content: dict[str, Any]) -> tuple[str, list[MediaRef]]:
                 body.append("\n")
             body.append(IMAGE_UNAVAILABLE)
             continue
+        ref.index = "".join(body).count(IMAGE_PLACEHOLDER)
         _append_image_placeholder(body)
         media.append(ref)
     return "".join(body).strip(), media
@@ -406,6 +425,7 @@ def render_quoted_message(replied: dict[str, Any]) -> tuple[str, list[MediaRef]]
     elif kind in ("picture", "image"):
         ref = _ref_alt(content["download_code"], content["picture_download_code"])
         if ref.ref:
+            ref.index = "".join(body).count(IMAGE_PLACEHOLDER)
             _append_image_placeholder(body)
             media.append(ref)
         else:
@@ -500,6 +520,8 @@ def _apply_reply_context(data: dict[str, Any], parsed: Parsed) -> None:
             if control[0] == "clear":
                 msg.force_fresh = True
     block, quoted_media = render_quoted_message(replied)
+    for ref in parsed.media:  # 引用块排在本条前面：本条的图往后数
+        ref.index += block.count(IMAGE_PLACEHOLDER)
     parsed.media = quoted_media + parsed.media
     parsed.msg.context = block
     parsed.msg.has_selected_context = block != ""
@@ -573,6 +595,7 @@ def parse_message(data: Any, installation_id: str, bot_name: str = "") -> Parsed
                     ref = _ref_alt(item.download_code, item.picture_download_code)
                     if not ref.ref:
                         continue
+                    ref.index = "".join(text).count(IMAGE_PLACEHOLDER)
                     _append_image_placeholder(text)
                     parsed.media.append(ref)
             msg.text = "".join(text).strip()
@@ -670,7 +693,7 @@ class BotNameResolver:
 
         worker = threading.Thread(target=run, name="dingtalk-bot-name", daemon=True)
         worker.start()
-        worker.join(self.timeout)
+        worker.join(_budget(self.timeout))
         if worker.is_alive():
             raise TimeoutError(f"dingtalk: bot-name lookup exceeded {self.timeout}s")
         if "error" in box:
@@ -786,7 +809,7 @@ def fetch_public(raw_url: str) -> bytes:
     """GET 一个钉钉给的下载地址。地址带一次性凭证：报错里不带它，跳转也不带 Referer；不走代理（代理会重新解析域名）。"""
     url = urllib.parse.urlsplit(raw_url)
     _validate_download_url(url)
-    deadline = time.monotonic() + IMAGE_FETCH_TIMEOUT_SEC
+    deadline = time.monotonic() + _budget(IMAGE_FETCH_TIMEOUT_SEC)
     for hop in range(MAX_DOWNLOAD_REDIRECTS + 1):
         https = url.scheme.lower() == "https"
         port = url.port or (443 if https else 80)
@@ -876,14 +899,18 @@ def load_images(app_key: str, app_secret: str, refs: list[MediaRef], message_id:
                     MAX_IMAGES_PER_MESSAGE)
         return []
 
+    deadline = getattr(_JOB, "deadline", None)
+
     def one(i_ref: tuple[int, MediaRef]) -> ce.Media | None:
         i, ref = i_ref
+        _JOB.deadline = deadline  # 下载线程跟着这条消息的截止时间
         try:
             data, kind = _fetch_resource(app_key, app_secret, ref)
         except Exception as error:  # noqa: BLE001 - 取不到的那张留着 [Image]
             log.warning("dingtalk media resolve skipped for %s: %s", message_id, error)
             return None
-        return ce.Media(filename=f"dingtalk-image-{i + 1}{ALLOWED_IMAGE_TYPES[kind]}", content_type=kind, data=data)
+        return ce.Media(filename=f"dingtalk-image-{i + 1}{ALLOWED_IMAGE_TYPES[kind]}", content_type=kind, data=data,
+                        placeholder=IMAGE_PLACEHOLDER, inline_index=ref.index)
 
     with ThreadPoolExecutor(max_workers=MEDIA_FETCH_CONCURRENCY) as pool:
         return [m for m in pool.map(one, enumerate(refs)) if m is not None]
@@ -1156,10 +1183,13 @@ class Dispatcher:
                     return
                 job = q.popleft()
             with self._sem:
+                _JOB.deadline = time.monotonic() + JOB_TIMEOUT_SEC
                 try:
                     self.handle(job)
                 except Exception:  # noqa: BLE001 - 一条坏了不影响后面的
                     log.exception("dingtalk dispatch: job failed")
+                finally:
+                    _JOB.deadline = None
             with self._lock:
                 self._pending -= 1
                 self._lock.notify_all()
