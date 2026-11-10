@@ -21,7 +21,8 @@
   用来把上一个工具的返回值（比如 ``next_offset``）带进下一个工具调用
 脚本用完了还在调，就回 ``ACC-FAKE done`` 结束这一轮。每次回话的用量固定：输入 USAGE_IN、输出 USAGE_OUT。
 
-按请求里最靠后的那条指令走，只看它之后 agent 已经回过几次；agent 自己说的话（含调工具的参数）不算指令来源。
+按请求里最靠后的那条指令走，从它第一次出现的地方数 agent 已经回过几次（被工具结果原样带回来不算新指令）；
+agent 自己说的话（含调工具的参数）不算指令来源。
 团队任务的提示词不带描述：员工指令里放一段「先 issue_get 读任务」的开场脚本，读回来的描述里那条更靠后，接着就由它管。
 请求里没有工具（起标题、摘要这类碎活）时只回一句文字，不按脚本走。
 
@@ -101,19 +102,24 @@ Turn = tuple[list[str], bool]
 def find_script(turns: list[Turn]) -> tuple[list[dict], int] | None:
     """返回 (最靠后的那条指令, 它之后 agent 已经回了几次)；整份请求里没有指令返回 None。
 
-    指令可以在系统提示、用户消息、工具结果里：团队任务的提示词不带描述，员工先调 issue_get，
-    描述（连同指令）是在工具结果里才出现的。
+    指令可以在系统提示、用户消息、工具结果里：团队任务的提示词不带描述，员工先 issue_get，
+    描述（连同指令）是在工具结果里才出现的。同一条指令后面又被工具结果原样带回来（issue_status 返回整个任务），
+    从它第一次出现的地方数，不重新开始；内容不同的新指令才接管。
     """
-    for i in range(len(turns) - 1, -1, -1):
-        texts, is_reply = turns[i]
+    found: list[tuple[int, list[dict]]] = []
+    for i, (texts, is_reply) in enumerate(turns):
         if is_reply:
             continue
         script = None
         for t in texts:
             script = parse_script(t) or script
         if script is not None:
-            return script, sum(1 for _, r in turns[i + 1:] if r)
-    return None
+            found.append((i, script))
+    if not found:
+        return None
+    script = found[-1][1]
+    first = next(i for i, sc in found if sc == script)
+    return script, sum(1 for _, r in turns[first + 1:] if r)
 
 
 def recall(pattern: str, body: Any) -> str:

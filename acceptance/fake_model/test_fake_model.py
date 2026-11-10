@@ -166,11 +166,12 @@ def test_team_run_prelude_then_description_script_takes_over(url):
     call2 = json.loads(text)["content"][0]
     assert (call2["name"], call2["input"]) == ("mcp__beatrice_team__call_tool", {"name": "issue_status", "args": {"issue_id": "X-7", "status": "done"}})
 
-    # agent 自己调工具的参数里带指令（比如发一条带指令的评论）不算指令来源
+    # agent 自己调工具的参数里带指令（比如发一条带指令的评论）不算指令来源；
+    # issue_status 把整个任务（连同描述里的指令）原样返回，也不让脚本从头再来
     call2["input"]["content"] = 'ACC-FAKE [{"text": "hijacked"}]'
     body["messages"] += [
         {"role": "assistant", "content": [call2]},
-        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": call2["id"], "content": "ok"}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": call2["id"], "content": [{"type": "text", "text": issue_json}]}]},
     ]
     _, text = post(url, "/v1/messages", body)
     assert json.loads(text)["content"][0]["text"] == "fin"
