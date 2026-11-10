@@ -14,7 +14,10 @@
 - 任一项可带 ``"sleep": 秒数``：先等这么久再回（测打断、超时用）
 - ``{"error": "..."}``：返回 400，这一轮以失败结束（4xx 引擎不重试）
 - ``{"recall": "<正则>"}``：在整份请求里（系统提示、历史消息、工具列表；指令本身除外）找这个正则，
-  把不重复的匹配用空格连起来回出去，一个都没有回 ``RECALL-NONE``。用来证明续接的上文、技能、工具确实送到了模型
+  把不重复的匹配用空格连起来回出去（正则带分组时取第一组），一个都没有回 ``RECALL-NONE``。
+  用来证明续接的上文、技能、工具确实送到了模型
+- 工具参数里的字符串可以写 ``{{recall:<正则>}}``，换成上面 recall 的结果；整串就是这个模板、结果又是纯数字时换成整数。
+  用来把上一个工具的返回值（比如 ``next_offset``）带进下一个工具调用
 脚本用完了还在调，就回 ``ACC-FAKE done`` 结束这一轮。每次回话的用量固定：输入 USAGE_IN、输出 USAGE_OUT。
 
 一条会话里每次用户发言各管各的：只看最后一条带指令的用户消息之后，agent 已经回过几次。
@@ -115,8 +118,26 @@ def recall(pattern: str, body: Any) -> str:
                 walk(x)
 
     walk(body)
-    found = list(dict.fromkeys(m.group(0) for m in re.finditer(pattern, "\n".join(texts))))
+    found = list(dict.fromkeys(m.group(1) if m.re.groups else m.group(0) for m in re.finditer(pattern, "\n".join(texts))))
     return " ".join(found) or "RECALL-NONE"
+
+
+_TEMPLATE = re.compile(r"\{\{recall:(.+?)\}\}")
+
+
+def fill(value: Any, body: Any) -> Any:
+    """把工具参数里的 {{recall:正则}} 换成请求里找到的值。"""
+    if isinstance(value, str):
+        whole = _TEMPLATE.fullmatch(value)
+        if whole:
+            got = recall(whole.group(1), body)
+            return int(got) if got.isdigit() else got
+        return _TEMPLATE.sub(lambda m: recall(m.group(1), body), value)
+    if isinstance(value, dict):
+        return {k: fill(v, body) for k, v in value.items()}
+    if isinstance(value, list):
+        return [fill(v, body) for v in value]
+    return value
 
 
 def pick_tool(name: str, tools: list[str]) -> str:
@@ -339,6 +360,8 @@ class Handler(BaseHTTPRequestHandler):
         self.log_message("ACC-FAKE 第 %d 步：%s", done + 1, json.dumps(step, ensure_ascii=False)[:200])
         if step and "recall" in step:
             return {"text": recall(str(step["recall"]), self.body)}
+        if step and "tool" in step:
+            return dict(step, input=fill(step.get("input") or {}, self.body))
         return step
 
     def _fake_anthropic(self, path: str, body: dict) -> bool:

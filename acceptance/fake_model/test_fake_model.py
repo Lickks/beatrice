@@ -134,3 +134,13 @@ def test_recall_finds_context_but_not_the_directive_itself(url):
     body["system"] = ""
     _, text = post(url, "/v1/messages", body)
     assert json.loads(text)["content"][0]["text"] == "RECALL-NONE"
+
+
+def test_tool_input_template_carries_previous_tool_result(url):
+    script = 'ACC-FAKE [{"tool": "issue_get", "input": {"offset": "{{recall:next_offset\\\\D+(\\\\d+)}}", "note": "page {{recall:next_offset\\\\D+(\\\\d+)}}"}}]'
+    msgs = [{"role": "user", "content": "x"},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "a", "input": {}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": '{"next_offset": 20}'}]},
+            {"role": "user", "content": script}]
+    _, text = post(url, "/v1/messages", {"model": "m", "tools": CLAUDE_TOOLS, "messages": msgs})
+    assert json.loads(text)["content"][0]["input"] == {"offset": 20, "note": "page 20"}
