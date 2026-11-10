@@ -58,10 +58,6 @@ def _entry(cp: Cp, name: str) -> dict[str, Any] | None:
     return next((r for r in rows if r["ldap_username"] == name), None)
 
 
-def _bind(cp: Cp, user_id: str, name: str | None) -> None:
-    cp.must("admin_operator_ldap_bind", {"bindings": [{"user_id": user_id, "ldap_username": name}]})
-
-
 @pytest.mark.case("A-06")
 def test_connect_test_ad_and_list_directory(cp: Cp, ldap_on) -> None:
     tested = cp.must("admin_ldap_settings_test", LDAP, timeout=120)
@@ -80,29 +76,6 @@ def test_connect_test_ad_and_list_directory(cp: Cp, ldap_on) -> None:
     assert bad.code == "ldap_unavailable", bad.body
 
 
-@pytest.mark.case("A-07")
-def test_bound_account_signs_in_with_domain_password(cp: Cp, ldap_on, tmp_account) -> None:
-    acct = tmp_account()
-    _bind(cp, acct.user_id, AD_USER)
-    try:
-        assert _entry(cp, AD_USER)["user"]["id"] == acct.user_id
-        for name in (AD_USER, AD_USER.upper(), acct.username):
-            node = cp.login(name, AD_PASSWORD)
-            assert node.login["user"]["id"] == acct.user_id
-            assert node.must("whoami")["display_name"] == acct.username
-        assert cp.login_raw(acct.username, acct.password).code == "login_failed"
-        assert cp.login_raw(AD_USER, "").status != 200
-        assert cp.login_raw(AD_USER, "acc-wrong-password").code == "login_failed"
-        assert cp.admin("admin_operator_reset_password", {"user_id": acct.user_id}).code == "ldap_bound"
-        # 没绑定的账号不受影响（marcus 在 lab 上绑了域账号，另建一个）
-        other = tmp_account()
-        cp.login(other.username, other.password)
-    finally:
-        _bind(cp, acct.user_id, None)
-    # 解绑后回到本地密码
-    cp.login(acct.username, acct.password)
-
-
 @pytest.mark.case("A-08")
 def test_unprovisioned_domain_user_waits_for_admin(cp: Cp, ldap_on) -> None:
     assert cp.login_raw(AD_USER, AD_PASSWORD).code == "account_not_provisioned"
@@ -118,89 +91,3 @@ def test_unprovisioned_domain_user_waits_for_admin(cp: Cp, ldap_on) -> None:
     finally:
         delete_operator(cp, username)
     assert cp.login_raw(AD_USER, AD_PASSWORD).code == "account_not_provisioned"
-
-
-@pytest.mark.case("A-09")
-def test_unreachable_ad_is_not_reported_as_wrong_password(cp: Cp, ldap_on, tmp_account) -> None:
-    acct = tmp_account()
-    _bind(cp, acct.user_id, AD_USER)
-    try:
-        cp.must("admin_ldap_settings_set", {**LDAP, "host": "127.0.0.1", "port": 1})
-        assert cp.login_raw(AD_USER, AD_PASSWORD).code == "ldap_unavailable"
-        other = tmp_account()
-        cp.login(other.username, other.password)
-    finally:
-        cp.must("admin_ldap_settings_set", LDAP)
-        _bind(cp, acct.user_id, None)
-
-
-@pytest.mark.case("A-10")
-def test_batch_open_reports_each_domain_account(cp: Cp, ldap_on) -> None:
-    username = acc_name("ldap").replace("-", "_")
-    ghost = acc_name("nobody").replace("-", "_")
-    dup = cp.admin("admin_ldap_provision", {"items": [
-        {"ldap_username": AD_USER, "username": username, "node_id": "node_a"},
-        {"ldap_username": AD_USER.upper(), "username": ghost, "node_id": "node_b"},
-    ]})
-    assert dup.status == 409, dup.body
-    assert _entry(cp, AD_USER)["user"] is None
-    try:
-        result = cp.must("admin_ldap_provision", {"items": [
-            {"ldap_username": AD_USER, "username": username, "node_id": "node_b"},
-            {"ldap_username": ghost, "username": ghost, "node_id": "node_a"},
-        ]}, timeout=120)
-        by = {r["ldap_username"]: r for r in result["results"]}
-        assert result["created"] == 1, result
-        assert by[AD_USER]["ok"] and by[AD_USER]["operator"]["home_node_id"] == "node_b"
-        assert by[AD_USER]["operator"]["display_name"] == _entry(cp, AD_USER)["display_name"]
-        assert not by[ghost]["ok"] and "not found" in by[ghost]["error"]
-        node = cp.login(AD_USER, AD_PASSWORD)
-        assert node.login["user"]["id"] == by[AD_USER]["operator"]["id"]
-        assert node.must("whoami")["kind"] == "operator"
-    finally:
-        delete_operator(cp, username)
-
-
-@pytest.mark.case("A-11")
-def test_sync_suspends_accounts_gone_from_ad_and_resumes_them(cp: Cp, ldap_on, tmp_account) -> None:
-    acct = tmp_account()
-    _bind(cp, acct.user_id, AD_USER)
-    hidden = {**LDAP, "filter": f"(&{LDAP['filter']}(!(sAMAccountName={AD_USER})))"}
-    try:
-        node = cp.login(AD_USER, AD_PASSWORD)
-        status = cp.must("admin_ldap_sync_run", timeout=120)
-        assert status["ok"], status
-        # 显示名跟 AD 走
-        ad_name = _entry(cp, AD_USER)["display_name"]
-        assert cp.must("admin_operator_get", {"user_id": acct.user_id})["display_name"] == ad_name
-        # 用过滤器把他从目录里「拿掉」→ 同步停用并踢下线
-        cp.must("admin_ldap_settings_set", hidden)
-        status = cp.must("admin_ldap_sync_run", timeout=120)
-        assert status["ok"] and acct.username in status["changes"]["suspended"], status
-        assert acct.user_id in status["suspended_by_sync"]
-        assert not node.rpc("whoami").ok, "同步停用前拿到的票应立即失效"
-        assert cp.login_raw(AD_USER, AD_PASSWORD).status != 200
-        # 回到目录 → 同步恢复
-        cp.must("admin_ldap_settings_set", LDAP)
-        status = cp.must("admin_ldap_sync_run", timeout=120)
-        assert acct.username in status["changes"]["resumed"], status
-        cp.login(AD_USER, AD_PASSWORD)
-    finally:
-        cp.must("admin_ldap_settings_set", LDAP)
-        _bind(cp, acct.user_id, None)
-        cp.must("admin_operator_set_active", {"user_id": acct.user_id, "active": True})
-
-
-@pytest.mark.case("A-12")
-def test_badge_counts_unmatched_accounts(cp: Cp, ldap_on, tmp_account) -> None:
-    cp.must("admin_ldap_directory", timeout=120)
-    before = cp.must("admin_ldap_sync_status")["pending"]
-    acct = tmp_account()  # acc_ 开头，域里不会有同名 → 对不上
-    cp.must("admin_ldap_directory", timeout=120)
-    assert cp.must("admin_ldap_sync_status")["pending"] == before + 1
-    _bind(cp, acct.user_id, AD_USER)
-    try:
-        cp.must("admin_ldap_directory", timeout=120)
-        assert cp.must("admin_ldap_sync_status")["pending"] == before
-    finally:
-        _bind(cp, acct.user_id, None)

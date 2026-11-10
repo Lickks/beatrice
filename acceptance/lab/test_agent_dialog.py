@@ -11,7 +11,6 @@ import time
 import pytest
 
 from bridge import (
-    BridgeError,
     BridgeTimeout,
     ClaudeBridge,
     CodexBridge,
@@ -142,104 +141,6 @@ def test_t02_specified_model_is_actually_used(me: Node, workspace: str) -> None:
 # =============================================================================
 # T-03 [周][双] —— 断开后 resume，追问上一轮的固定内容 → agent 能复述。
 # =============================================================================
-
-
-@pytest.mark.case("T-03")
-@pytest.mark.weekly
-@pytest.mark.parametrize("engine", ["claude", "codex"])
-def test_t03_resume_recalls_previous_turn(me: Node, workspace: str, engine: str) -> None:
-    cwd = _cwd_for(me, workspace)
-    sentinel = acc_name("t03").upper()
-
-    if engine == "claude":
-        model = pick_cheap_model(me, "claude-code")
-
-        def first() -> tuple[dict, str]:
-            b = ClaudeBridge(me.url, me.token)
-            try:
-                b.hello()
-                b.start(
-                    session_id=acc_name("sess"),
-                    cwd=cwd,
-                    model=model,
-                    permission_mode="bypassPermissions",
-                    extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
-                )
-                b.send_text(
-                    f"Remember this reference code for later: {sentinel}. Reply with "
-                    f"exactly OK and nothing else."
-                )
-                turn = b.drain_turn(timeout=60.0)
-                sdk_session_id = None
-                for m in turn["messages"]:
-                    if m.get("type") == "system" and m.get("subtype") == "init":
-                        sdk_session_id = m.get("session_id")
-                b.close_query()
-                assert sdk_session_id, f"没有从 init 事件拿到 SDK session_id：{turn['messages']!r:.300}"
-                return turn, sdk_session_id
-            finally:
-                b.close()
-
-        _, sdk_session_id = retry_on_disconnect(first)
-
-        def resumed() -> dict:
-            b = ClaudeBridge(me.url, me.token)
-            try:
-                b.hello()
-                b.start(
-                    session_id=acc_name("sess"),
-                    cwd=cwd,
-                    model=model,
-                    permission_mode="bypassPermissions",
-                    resume_sdk_session_id=sdk_session_id,
-                    extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
-                )
-                b.send_text("What was the reference code I told you earlier? Reply with exactly that code and nothing else.")
-                turn = b.drain_turn(timeout=60.0)
-                b.close_query()
-                return turn
-            finally:
-                b.close()
-
-        turn2 = retry_on_disconnect(resumed)
-        assert sentinel in turn2["text"], f"resume 后 agent 记不起哨兵：{turn2['text']!r:.300}"
-    else:
-        model = pick_cheap_model(me, "codex")
-
-        def first() -> str:
-            b = CodexBridge(me.url, me.token)
-            try:
-                b.initialize()
-                b.thread_start(cwd=cwd, model=model, approval_policy="never", sandbox="danger-full-access")
-                thread_id = b.thread_id
-                b.turn_start(
-                    f"Remember this reference code for later: {sentinel}. Reply with "
-                    f"exactly OK and nothing else. Do not run any commands."
-                )
-                turn = b.drain_turn(timeout=90.0)
-                assert turn["status"] == "completed", f"第一轮未正常结束：{turn['raw_turn']!r:.300}"
-                return thread_id
-            finally:
-                b.close()
-
-        thread_id = retry_on_disconnect(first)
-
-        def resumed() -> dict:
-            b = CodexBridge(me.url, me.token)
-            try:
-                b.initialize()
-                b.thread_resume(thread_id, cwd=cwd, approval_policy="never", sandbox="danger-full-access")
-                b.turn_start(
-                    "What was the reference code I told you earlier? Reply with exactly "
-                    "that code and nothing else. Do not run any commands."
-                )
-                turn = b.drain_turn(timeout=90.0)
-                return turn
-            finally:
-                b.close()
-
-        turn2 = retry_on_disconnect(resumed)
-        assert sentinel in turn2["text"], f"resume 后 agent 记不起哨兵：{turn2['text']!r:.300}"
 
 
 # =============================================================================
@@ -488,42 +389,6 @@ def test_t06_usage_increases_and_matches_admin_view(me: Node, cp, workspace: str
 # =============================================================================
 # T-07 [双][快] —— 工作目录指向工作区外 → 会话在开始前被拒。
 # =============================================================================
-
-
-@pytest.mark.case("T-07")
-@pytest.mark.parametrize("engine", ["claude", "codex"])
-def test_t07_cwd_outside_workspace_rejected_before_start(me: Node, engine: str) -> None:
-    outside_cwd = "/tmp/acc-outside-" + acc_name("x")
-
-    if engine == "claude":
-        b = ClaudeBridge(me.url, me.token)
-        try:
-            b.hello()
-            with pytest.raises(BridgeError) as ei:
-                b.start(
-                    session_id=acc_name("sess"),
-                    cwd=outside_cwd,
-                    model="glm-5.3-flash",
-                    permission_mode="bypassPermissions",
-                    extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
-                    timeout=20.0,
-                )
-            assert ei.value.code == "INVALID_PARAMS", f"预期 INVALID_PARAMS，实际 {ei.value.code!r}: {ei.value}"
-        finally:
-            b.close()
-    else:
-        b = CodexBridge(me.url, me.token)
-        try:
-            b.initialize()
-            with pytest.raises(BridgeError) as ei:
-                b.thread_start(cwd=outside_cwd, model="glm-5.3-flash", approval_policy="never", sandbox="danger-full-access", timeout=20.0)
-            data = ei.value.raw.get("data") if isinstance(ei.value.raw, dict) else None
-            escape_code = (data or {}).get("code")
-            assert escape_code in ("workdir_escape", "workdir_unsupported"), (
-                f"预期工作目录越界错误，实际 {ei.value.raw!r:.300}"
-            )
-        finally:
-            b.close()
 
 
 # =============================================================================

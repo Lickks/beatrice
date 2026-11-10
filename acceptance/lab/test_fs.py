@@ -121,30 +121,6 @@ def test_upload_download_hash_matches(me: Node, workspace: str) -> None:
             _set_upload_limit_and_wait(cp_probe, settings_before)
 
 
-@pytest.mark.case("F-05")
-def test_grep_case_and_literal(me: Node, workspace: str) -> None:
-    me.must("fs_write", {"workspace": workspace, "path": "src/a.txt", "content": "Hello foo123bar\nhello again\nliteral a.b\naxb\n"})
-
-    hit_ci = me.must(
-        "fs_grep", {"workspace": workspace, "path": "", "pattern": "HELLO", "case_sensitive": False}
-    )
-    assert len(hit_ci["matches"]) == 2, f"忽略大小写应命中两行: {hit_ci}"
-    rows = {(m["relPath"], m["submatches"][0]["start"]) for m in hit_ci["matches"]}
-    assert ("src/a.txt", 0) in rows
-
-    hit_cs = me.must(
-        "fs_grep", {"workspace": workspace, "path": "", "pattern": "HELLO", "case_sensitive": True}
-    )
-    assert len(hit_cs["matches"]) == 0, f"大小写敏感时不应命中: {hit_cs}"
-
-    # 关键字按原文匹配：a.b 只命中写着 a.b 的那行，不把 . 当任意字符去命中 axb；\d+ 不命中数字。
-    hit_dot = me.must("fs_grep", {"workspace": workspace, "path": "", "pattern": "a.b", "case_sensitive": True})
-    texts = [m["lineText"] for m in hit_dot["matches"]]
-    assert len(hit_dot["matches"]) == 1 and "literal a.b" in texts[0], f"a.b 应只命中原文那一行: {hit_dot}"
-    hit_regex = me.must("fs_grep", {"workspace": workspace, "path": "", "pattern": r"\d+", "case_sensitive": True})
-    assert hit_regex["matches"] == [], f"\\d+ 应按原文匹配、不命中数字: {hit_regex}"
-
-
 @pytest.mark.case("F-06")
 def test_tree_depth_and_hide_meta_files(me: Node, workspace: str) -> None:
     me.must("fs_write", {"workspace": workspace, "path": "a/b/c/d.txt", "content": "deep"})

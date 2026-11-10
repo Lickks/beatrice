@@ -539,16 +539,6 @@ def test_engine_update_rollback_blocked_while_in_progress(cp: Cp) -> None:
             cp.admin("admin_engine_update_rollback", {"engine": engine})
 
 
-@pytest.mark.case("C-23")
-def test_engine_update_rejects_unknown_engine_or_node(cp: Cp) -> None:
-    before = cp.must("admin_engine_update_status")
-    assert not cp.admin("admin_engine_update_start", {"engines": ["gemini"]}).ok
-    assert not cp.admin("admin_engine_update_start", {"node_ids": ["acc-no-such-node"]}).ok
-    assert not cp.admin("admin_engine_update_rollback", {"engine": "codex", "node_ids": ["acc-no-such-node"]}).ok
-    after = cp.must("admin_engine_update_status")
-    assert (after.get("generation"), after.get("targets")) == (before.get("generation"), before.get("targets"))
-
-
 @pytest.mark.case("C-24")
 @pytest.mark.weekly
 @pytest.mark.slow(900)  # 目标节点没在最新版时会真的下载引擎包

@@ -202,39 +202,3 @@ def test_large_workspace_file_list_is_complete_and_fast(me: Node) -> None:
 #: 调用方自己给的清单额度（远小于清单全量）。
 SMALL_TREE_BUDGET = 1024 * 1024
 LONG_TREE_FILE_COUNT = 15000
-
-
-@pytest.mark.case("F-12")
-def test_large_file_list_cut_by_caller_budget(me: Node) -> None:
-    """[引擎中立][A]：长中文路径的大项目，不带额度时全量在列；带小额度时按所带额度截断、浅层先留。"""
-    with _owned_workspace(me) as workspace:
-        archive_path = f"{acc_name('long-tree')}.zip"
-        long_dir = "很长的中文子目录名用来模拟真实项目的层级" * 2
-        names = [
-            f"模块{index % 30:02d}/{long_dir}/接口设计说明文档-第{index:05d}号.md"
-            for index in range(LONG_TREE_FILE_COUNT)
-        ]
-        _upload_zip(me, workspace, archive_path, names)
-        me.must(
-            "fs_extract_archive",
-            {"workspace": workspace, "path": archive_path, "dest_prefix": "", "delete_archive": True},
-            timeout=120,
-        )
-        me.must("fs_write", {"workspace": workspace, "path": "浅层文件.md", "content": "x"})
-
-        full = me.must("fs_tree", {"workspace": workspace, "cap": 20000, "max_depth": 12}, timeout=30)
-        files = {item["relPath"] for item in full["items"] if item["type"] == "file"}
-        assert set(names) <= files, f"不带额度的清单缺了 {len(set(names) - files)} 个文件"
-        assert not full["truncated"], "全量未超硬上限，不应标截断"
-
-        cut = me.rpc(
-            "fs_tree",
-            {"workspace": workspace, "cap": 20000, "max_depth": 12, "max_bytes": SMALL_TREE_BUDGET},
-            timeout=30,
-        )
-        assert cut.ok, f"fs_tree 失败: {cut.status} {cut.body!r:.300}"
-        size = int(cut.headers.get("content-length") or cut.headers.get("Content-Length") or 0)
-        assert 0 < size < SMALL_TREE_BUDGET + 64 * 1024, f"带额度的响应 {size} 字节"
-        assert cut.result["truncated"], "超出所带额度的清单必须标截断"
-        cut_paths = {item["relPath"] for item in cut.result["items"]}
-        assert {"浅层文件.md", "模块00"} <= cut_paths

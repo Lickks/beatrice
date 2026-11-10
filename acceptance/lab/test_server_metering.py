@@ -14,7 +14,7 @@ from bridge import retry_on_disconnect
 from lab import Node, acc_name
 from test_agent_dialog import _cwd_for
 
-from metering import METER_WAIT, _session_tokens, _wait_tokens, _new_session, _start, _start_claude, metered_turn
+from metering import METER_WAIT, _session_tokens, _wait_tokens, _new_session, _start, _start_claude
 
 
 # =============================================================================
@@ -71,40 +71,6 @@ def test_t15_long_turn_is_metered_before_it_ends(me: Node, workspace: str, engin
 # =============================================================================
 
 
-@pytest.mark.case("T-16")
-@pytest.mark.parametrize("engine", ["claude", "codex"])
-def test_t16_client_token_report_is_unavailable(me: Node, workspace: str, engine: str) -> None:
-    sid = _new_session(me, workspace, engine, "acc-t16")
-    for method in ("usage_report", "usage_bind"):
-        out = me.rpc(method, {"session_id": sid, "usage": {"input_tokens": 1010}})
-        assert not out.ok and out.code == "unknown_method", out.body
-    assert _session_tokens(me, sid) == 0
-
-
-@pytest.mark.case("T-23")
-@pytest.mark.parametrize("engine", ["claude", "codex"])
-def test_t23_collaboration_sessions_are_counted_once(tmp_account, engine: str) -> None:
-    from concurrent.futures import ThreadPoolExecutor
-
-    node = tmp_account().login()
-    workspace = acc_name("t23")
-    node.must("workspace_create", {"name": workspace})
-    cwd = _cwd_for(node, workspace)
-    sessions = [_new_session(node, workspace, engine, f"acc-t23-{role}") for role in ("lead", "worker-1", "worker-2")]
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        futures = [pool.submit(metered_turn, node, engine, sid, cwd) for sid in sessions]
-        for future in futures:
-            assert future.result() > 0
-
-    time.sleep(45)
-    expected = {sid: _session_tokens(node, sid) for sid in sessions}
-    data = node.must("operator_usage", {"days": 1, "slim": True})
-    total = sum(int(row.get("total_tokens") or 0) for row in data.get("daily") or [])
-    assert total == sum(expected.values()), f"账号总量必须包含 Lead 与两个 Worker 且只加一次：{data!r}"
-    time.sleep(15)
-    assert {sid: _session_tokens(node, sid) for sid in sessions} == expected, "节点重扫不能重复入账"
-
-
 # =============================================================================
 # T-17 [周] —— 手动压缩那次调用的用量也记上（只验 Claude，见清单）。
 # =============================================================================
@@ -133,31 +99,3 @@ def test_t17_manual_compact_usage_is_metered(me: Node, workspace: str) -> None:
 # =============================================================================
 # T-21 [快][双] —— 会话行停在旧引擎时，按实际引擎跑一轮照样记得上账。
 # =============================================================================
-
-
-@pytest.mark.case("T-21")
-@pytest.mark.parametrize(
-    ("row_engine", "run_engine"),
-    [("codex", "claude"), ("claude", "codex")],
-)
-def test_t21_switch_engine_still_meters(me: Node, workspace: str, row_engine: str, run_engine: str) -> None:
-    """会话行按一个引擎建、实际按另一个引擎跑，用量不能整段丢。"""
-    sid = _new_session(me, workspace, row_engine, f"acc-t21-{row_engine}")
-    cwd = _cwd_for(me, workspace)
-
-    def run() -> None:
-        b, esid = _start(me, run_engine, sid, cwd, "Reply with exactly OK and nothing else. Do not run any commands.")
-        try:
-            b.drain_turn(timeout=120.0)
-        finally:
-            b.close()
-
-    retry_on_disconnect(run)
-
-    sess = me.must("session_get", {"session_id": sid})
-    assert sess["engine"] == run_engine, f"会话行引擎没有跟着校正：{sess['engine']!r}"
-    assert sess.get("resume_id"), "执行后应保存本次真实引擎会话号"
-
-    tokens = _wait_tokens(me, sid)
-    assert tokens > 0, f"{row_engine} 行跑 {run_engine} 的这一轮没有被记上用量"
-

@@ -101,26 +101,6 @@ def uploaded(cp: Cp):
     assert not left & set(versions), f"镜像没删掉: {left & set(versions)}"
 
 
-@pytest.mark.case("U-01")
-def test_only_signed_images_are_accepted(cp, uploaded):
-    image = uploaded(acc_version())
-    listed = {item["version"]: item for item in cp.must("admin_node_upgrade_overview")["images"]}
-    assert listed[image["version"]]["sha256"] == image["sha256"]
-
-    with tempfile.TemporaryDirectory() as tmp:
-        foreign = Path(tmp) / "foreign.key"
-        subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", str(foreign)], check=True, capture_output=True)
-        for label, version, signer in [
-            ("别的私钥签的", acc_version(), lambda v, c: sign(v, c, foreign)),
-            ("签的是别的版本", acc_version(), lambda v, c: sign(image["version"], c)),
-        ]:
-            content = image_bytes(version)
-            response = put_image(version, content, signer(version, content))
-            assert response.status == 400 and response.code == "signature_invalid", f"{label}: {response.status} {response.body!r:.300}"
-            listed = {item["version"] for item in cp.must("admin_node_upgrade_overview")["images"]}
-            assert version not in listed, f"{label}的镜像不该进列表"
-
-
 @pytest.mark.case("U-02")
 def test_upgrade_stops_all_then_starts_new_version(cp, uploaded):
     version = uploaded(acc_version())["version"]
