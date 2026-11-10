@@ -16,7 +16,7 @@ CP 是控制面，管账号、节点归属、模型目录和客户端发版。�
 - 宿主 Nginx 已按[总览第 4 节](部署手册-生产总览.md)配好，反代到 `127.0.0.1:8788`。
 - 镜像已 `docker load`。
 - MySQL CA 已放到宿主，待挂进容器。
-- 现场 MinIO 上已建好 Beatrice 专用桶，并备好只对这个桶有读、写、删权限的访问账号（见 1.2）。
+- MinIO 由现场配好，本手册不提供取值（见 1.2）。
 
 ### 1.2 环境变量
 
@@ -34,11 +34,11 @@ AWB_ADMIN_TOKEN=<CP Admin token>
 AWB_PUBLIC_BASE_URL=http://beatrice.bgintech.local
 AWB_TOKEN_SIGNING_PRIVATE_KEY=/data/signing/node-token.key
 AWB_TOKEN_SIGNING_PUBLIC_KEY=/data/signing/node-token.pub
-AWB_OBJECT_STORE_ENDPOINT=<MinIO地址:端口>
-AWB_OBJECT_STORE_ACCESS_KEY=<MinIO访问账号>
-AWB_OBJECT_STORE_SECRET_KEY=<MinIO访问密钥>
-AWB_OBJECT_STORE_BUCKET=<Beatrice专用桶名>
-AWB_OBJECT_STORE_SECURE=true
+AWB_OBJECT_STORE_ENDPOINT=
+AWB_OBJECT_STORE_ACCESS_KEY=
+AWB_OBJECT_STORE_SECRET_KEY=
+AWB_OBJECT_STORE_BUCKET=
+AWB_OBJECT_STORE_SECURE=
 ```
 
 `AWB_MYSQL_DATABASE` 与 `AWB_CONTROL_MYSQL_DATABASE` 都填 CP 库名，两个填同一个值。
@@ -51,26 +51,7 @@ openssl rand -hex 32
 
 生成后记下来——登录管理端、后面建节点调 `/rpc` 都要用它。**漏填的后果是它静默用镜像里的开发默认值 `admin-dev-token-change-me`**，等于管理端没有口令。填错或想换就改这个变量再重启容器。
 
-`AWB_OBJECT_STORE_*` 五项是 MinIO 的连接信息，**必填**，只有 CP 需要，Node 不用配。团队空间的附件、上传的项目压缩包、客户端安装包、Node 镜像包和头像图片都存在这个桶里，不再放在 CP 的数据目录。
-
-- `AWB_OBJECT_STORE_ENDPOINT` 填 `地址:端口`，也可以带协议写成 `https://地址:端口`；带了协议以协议为准。
-- `AWB_OBJECT_STORE_SECURE` 对应是否用 HTTPS，MinIO 走明文 HTTP 的现场填 `false`。
-- 桶请使用 Beatrice 专用的，不要和别的系统共用；桶名按现场命名规范起即可。桶要事先建好；账号有建桶权限时 CP 首次启动会自己建。
-- 访问账号的权限只需要这个桶的下面这几项：
-
-  ```json
-  {
-    "Version": "2012-10-17",
-    "Statement": [
-      {"Effect": "Allow", "Action": ["s3:GetBucketLocation", "s3:ListBucket"],
-       "Resource": ["arn:aws:s3:::<桶名>"]},
-      {"Effect": "Allow",
-       "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject",
-                  "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"],
-       "Resource": ["arn:aws:s3:::<桶名>/*"]}
-    ]
-  }
-  ```
+`AWB_OBJECT_STORE_*` 五项是 MinIO 的连接信息，只有 CP 需要，Node 不用配。**生产 MinIO 已由现场配好，本手册留空、不提供取值**：沿用 CP 现有的配置，不要改动；拿不准时找配置 MinIO 的负责人确认。团队空间的附件、上传的项目压缩包、客户端安装包、Node 镜像包和头像图片都存在这个桶里，不放在 CP 的数据目录。
 
 CP 每次启动都会先自检 MinIO：配置缺项、连不上或密钥不对、桶不存在又建不了、账号缺读写删权限，任何一项不满足 CP 都会直接退出，容器日志第一行写明是哪一项。看到容器起来就退出时，先 `docker logs` 看这一行。
 
@@ -114,7 +95,7 @@ CP 主机的操作：
 2. 暂停全平台用户访问和自动任务，停旧 CP；等待**全部 Node 同时停服**，逐台确认容器及 agent 子进程退出，DBA 确认所有应用库停止写入。
 3. 在全平台持续停写期间，与全部 Node 一起备份：CP 的 `beatrice_control`、持久化 `/data` 与 MinIO 专用桶必须来自同一停写时间点，并记录对应旧镜像 tag。没有可恢复的一致备份不要继续。
 4. DBA 核对 `beatrice_control` 的 schema 为 v14、全部 Node 库为 v8，然后对 `beatrice_control` 执行 `sql/alter-control-1.5.0-to-1.6.0.sql`，确认仍为 v14（只动 `team_*` 各表，见[总览 3.2](部署手册-生产总览.md#32-每版改表结构)）。
-5. 用 `beatrice-control-plane:1.6.0` 起容器，**环境变量、挂载、端口沿用原配置**，仍保持用户访问关闭。这次要改用管理端一键升级 Node 的，环境变量里按第 3 节加上 `AWB_UPGRADER_TOKEN`，CP 就绪后再起执行器；本版 Node 库有 ALTER，发起一键升级前由 DBA 先执行完 Node 库的 ALTER（不要求 Node 先停服），见 Node 篇 3.2。
+5. 用 `beatrice-control-plane:1.6.0` 起容器，**环境变量、挂载、端口沿用原配置**（MinIO 的 `AWB_OBJECT_STORE_*` 五项同样原样保留，不要改），仍保持用户访问关闭。这次要改用管理端一键升级 Node 的，环境变量里按第 3 节加上 `AWB_UPGRADER_TOKEN`，CP 就绪后再起执行器；本版 Node 库有 ALTER，发起一键升级前由 DBA 先执行完 Node 库的 ALTER（不要求 Node 先停服），见 Node 篇 3.2。
 6. 等 `/ready` 返回 `ready`，强刷管理端确认界面更新；核对模型分组、模型显示名、上下文窗口、辅助模型与手工模型仍在。全部新版 Node 启动、全平台验收通过后再恢复访问和自动任务。
 
 注意事项：
