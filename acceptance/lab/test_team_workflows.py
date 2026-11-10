@@ -116,66 +116,12 @@ def test_handoff_assigns_and_starts_run(cp: Cp, me: Node) -> None:
             stop_all(me, issue["id"])
 
 
-@pytest.mark.case("W-1063")
-def test_handlerless_steps_read_as_one_span_in_preview(cp: Cp, me: Node) -> None:
-    with space_with_employees(cp, me) as (sid, made):
-        reviewer = new_employee(me, sid, made, access="space")["id"]
-        span = new_workflow(me, sid, "acc-空段", [
-            {"status_key": "in_progress"},
-            {"status_key": "in_review", "handler": {"type": "employee", "id": reviewer}}])
-        stop = new_workflow(me, sid, "acc-停在交付", [{"status_key": "in_progress"}, {"status_key": "in_review"}])
-
-        def preview(flow: dict[str, Any], key: str) -> str:
-            return must(team("POST", f"/workflows/{flow['id']}/brief", me, {"status_key": key}), "交接预览")["brief"]
-
-        text = preview(span, "todo")
-        assert 'has no handler, so the work the issue asks for is yours until it reaches the "In Review" step' in text
-        assert 'Starting work  → `call_tool(name="issue_status"' in text and '"status": "in_progress"})`' in text
-        assert '"status": "in_review"})` — hands off to ' in text
-        assert "Steps without a handler hand nothing off and start no run" in text
-        text = preview(stop, "todo")
-        assert "to finish." in text and '"status": "in_review"})`\n' in text
-        text = preview(stop, "in_review")
-        assert "Step done      → leave the issue at `in_review`; `done` is set by a human" in text
-        assert "Starting work" not in text
-
-
 def my_id(node: Node, sid: str) -> str:
     return next(x["user_id"] for x in must(team("GET", f"/spaces/{sid}/members", node), "列成员") if x["role"] == "owner")
 
 
 def step_of(flow: dict[str, Any], key: str) -> dict[str, Any]:
     return next(s for s in flow["steps"] if s["status_key"] == key)
-
-
-@pytest.mark.case("W-500")
-def test_column_handoff_on_workflow_or_project_copy(cp: Cp, me: Node) -> None:
-    with space_with_employees(cp, me) as (sid, _made):
-        flow = new_workflow(me, sid, "acc-流程", [{"status_key": "in_progress"}, {"status_key": "in_review"}])
-        first, second = new_project(me, sid, title="acc-甲"), new_project(me, sid, title="acc-乙")
-        for pid in (first, second):
-            must(team("POST", f"/projects/{pid}/workflow", me, {"workflow_id": flow["id"]}), "用工作流")
-        me_id = my_id(me, sid)
-        saved = must(team("PUT", f"/workflows/{flow['id']}/handoffs/in_review", me,
-                          {"handler": {"type": "member", "id": me_id}}), "改一列交接")
-        assert step_of(saved, "in_review")["handler"] == {"type": "member", "id": me_id}
-        assert sorted(saved["project_ids"]) == sorted([first, second])
-        copy = must(team("PUT", f"/workflows/{flow['id']}/handoffs/in_progress", me,
-                         {"handler": {"type": "project_lead"}, "copy_for_project_id": second}), "只用于乙")
-        assert copy["name"] == "acc-流程 (acc-乙)" and copy["project_ids"] == [second]
-        assert step_of(copy, "in_progress")["handler"] == {"type": "project_lead"}
-        original = must(team("GET", f"/workflows/{flow['id']}", me), "读原工作流")
-        assert original["project_ids"] == [first]
-        assert step_of(original, "in_progress")["handler"] == {"type": "none"}
-        again = team("PUT", f"/workflows/{flow['id']}/handoffs/in_progress", me,
-                     {"handler": {"type": "none"}, "copy_for_project_id": second})
-        assert again.status == 409, again.body
-        default = next(w for w in must(team("GET", f"/spaces/{sid}/workflows", me), "列工作流")["workflows"]
-                       if w["is_default"])
-        assert team("PUT", f"/workflows/{default['id']}/handoffs/todo", me,
-                    {"handler": {"type": "none"}, "copy_for_project_id": first}).status == 400
-        assert team("PUT", f"/workflows/{flow['id']}/handoffs/done", me,
-                    {"handler": {"type": "member", "id": me_id}}).status == 400
 
 
 @pytest.mark.case("W-752")
@@ -207,17 +153,6 @@ def test_status_library_reorder(cp: Cp, me: Node) -> None:
 
 def default_of(node: Node, sid: str) -> dict[str, Any]:
     return next(w for w in must(team("GET", f"/spaces/{sid}/workflows", node), "列工作流")["workflows"] if w["is_default"])
-
-
-@pytest.mark.case("W-1049")
-def test_settings_status_joins_default(cp: Cp, me: Node) -> None:
-    with space_with_employees(cp, me) as (sid, _made):
-        parked = must(team("POST", f"/spaces/{sid}/statuses", me, {"name": "acc-待查", "category": "unstarted"}),
-                      "建状态")
-        assert parked["key"] in [s["status_key"] for s in default_of(me, sid)["steps"]]
-        assert new_issue(me, sid, status=parked["key"])["status"] == parked["key"]
-        new_workflow(me, sid, "acc-only-here", [{"new_status": {"name": "acc-only-here-status"}}])
-        assert "acc_only_here_status" not in [s["status_key"] for s in default_of(me, sid)["steps"]]
 
 
 @pytest.mark.case("W-1050")

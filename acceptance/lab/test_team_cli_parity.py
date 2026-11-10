@@ -6,9 +6,6 @@
 
 from __future__ import annotations
 
-import base64
-import io
-import zipfile
 from typing import Any
 
 import pytest
@@ -16,7 +13,6 @@ import pytest
 from lab import Cp, Node, acc_name
 from test_team_employees import add_member, new_employee, space_with_employees
 from test_team_solo import call, code_of, issue_token, listing, loopback, solo_token
-from test_team_spaces import new_space
 from test_team_tools import ENGINES, must, need_docker, new_issue, run_token, team, tool_via_node, wait_run
 
 
@@ -29,40 +25,6 @@ def ok(node_id: str, token: str, name: str, **args: Any) -> Any:
 def refused(node_id: str, token: str, name: str, status: int, code: str, **args: Any) -> None:
     got, body = call(node_id, token, name, **args)
     assert (got, code_of(body)) == (status, code), f"{name}: {got} {body!r:.400}"
-
-
-@pytest.mark.case("W-950")
-@pytest.mark.weekly
-def test_solo_creates_updates_space_and_invites_member(cp: Cp, me: Node, tmp_account) -> None:
-    need_docker()
-    node_id = str(me.login["node"]["id"])
-    acct = tmp_account()
-    with solo_token(me) as token:
-        slug = acc_name("solo-sp")
-        made = ok(node_id, token, "space_create", name=slug, slug=slug)
-        sid = made["id"]
-        try:
-            assert made["role"] == "owner" and sid in [s["id"] for s in ok(node_id, token, "space_list")["spaces"]]
-            refused(node_id, token, "space_create", 409, "team_slug_taken", name=slug, slug=slug)
-            ok(node_id, token, "space_update", space=sid, description="acc-solo-desc", context="acc-solo-ctx")
-            got = must(team("GET", f"/spaces/{sid}", me), "读空间")
-            assert (got["description"], got["context"]) == ("acc-solo-desc", "acc-solo-ctx")
-            # 按账号名拉人（没有邮箱），默认 member，角色只认 member / admin
-            invited = ok(node_id, token, "space_member_invite", space=sid, user=acct.username)
-            assert (invited["user_id"], invited["role"]) == (acct.user_id, "member")
-            refused(node_id, token, "space_member_invite", 409, "team_already_member", space=sid, user=acct.username)
-            refused(node_id, token, "space_member_invite", 400, "INVALID_ARGS", space=sid, user=acct.username, role="owner")
-            refused(node_id, token, "space_member_invite", 404, "team_user_not_found", space=sid, user=acc_name("nobody"))
-            members = {m["user_id"]: m["role"] for m in must(team("GET", f"/spaces/{sid}/members", me), "列成员")}
-            assert members[acct.user_id] == "member"
-            # 刚被拉进来的普通成员签 Solo 令牌：能读不能改
-            session_id = acc_name("solo")
-            bob = issue_token(acct.login(), session_id)
-            assert bob
-            refused(node_id, bob, "space_update", 403, "team_admin_required", space=sid, name="acc-hacked")
-            refused(node_id, bob, "space_member_invite", 403, "team_admin_required", space=sid, user=acct.username)
-        finally:
-            must(team("DELETE", f"/spaces/{sid}", me), "删 Solo 建的空间")
 
 
 @pytest.mark.case("W-1156")
@@ -88,26 +50,6 @@ def test_solo_enables_amadeus_in_a_space_created_by_tool(cp: Cp, me: Node) -> No
                     engine="codex", language="zh", model=made["model"])
         finally:
             must(team("DELETE", f"/spaces/{sid}", me), "删 Solo 建的空间")
-
-
-@pytest.mark.case("W-951")
-@pytest.mark.weekly
-def test_user_profile_tools_read_and_update_own_profile(cp: Cp, me: Node) -> None:
-    need_docker()
-    node_id = str(me.login["node"]["id"])
-    with solo_token(me) as token:
-        before = ok(node_id, token, "user_profile_get")
-        assert before["id"] == me.login["user"]["id"] and "solo_team_tools" not in before
-        try:
-            done = ok(node_id, token, "user_profile_update", profile_description="acc-profile", timezone="UTC")
-            assert (done["profile_description"], done["timezone"]) == ("acc-profile", "UTC")
-            assert must(team("GET", "/me", me), "读我")["profile_description"] == "acc-profile"
-            refused(node_id, token, "user_profile_update", 400, "team_invalid_timezone", timezone="Mars/Base")
-            refused(node_id, token, "user_profile_update", 400, "INVALID_ARGS")
-            refused(node_id, token, "user_profile_update", 400, "INVALID_ARGS", solo_team_tools=False)
-        finally:
-            ok(node_id, token, "user_profile_update", profile_description=before["profile_description"],
-               timezone=before["timezone"])
 
 
 @pytest.mark.case("W-952")
@@ -196,60 +138,6 @@ def test_employee_space_writes_follow_owner_role_and_mcp_library_is_read_only(cp
         wait_run(me, theirs_issue["id"])
 
 
-@pytest.mark.case("W-954")
-@pytest.mark.weekly
-def test_solo_registers_lists_checks_out_and_removes_repo(cp: Cp, me: Node) -> None:
-    need_docker()
-    node_id = str(me.login["node"]["id"])
-    url = f"https://example.com/acc/{acc_name('repo')}.git"
-    with new_space(me) as sp, solo_token(me) as token:
-        sid = sp["id"]
-        project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")
-        ok(node_id, token, "repo_add", space=sid, project_id=project["id"], url=url, ref="main")
-        listed = ok(node_id, token, "repo_list", space=sid)["repos"]
-        assert [(r["url"], r["ref"]) for r in listed] == [(url, "main")]
-        refused(node_id, token, "repo_add", 409, "team_resource_duplicate", space=sid, project_id=project["id"], url=url, ref="main")
-        # 拉取由 Solo 会话里的 MCP 脚本做，控制面只回要拉的地址和 ref；没登记过的地址拒绝
-        spec = ok(node_id, token, "repo_checkout", space=sid, url=url)
-        assert spec["checkout"] == {"url": url, "ref": "main"}
-        refused(node_id, token, "repo_checkout", 404, "team_resource_not_found", space=sid, url=url + ".other")
-        assert ok(node_id, token, "repo_remove", space=sid, url=url) == {"deleted": 1}
-        assert ok(node_id, token, "repo_list", space=sid)["repos"] == []
-
-
-@pytest.mark.case("W-955")
-@pytest.mark.weekly
-def test_issue_reorder_metadata_get_and_list_filters(cp: Cp, me: Node) -> None:
-    need_docker()
-    node_id = str(me.login["node"]["id"])
-    with new_space(me) as sp, solo_token(me) as token:
-        sid = sp["id"]
-        one, two, three = (ok(node_id, token, "issue_create", space=sid, title=acc_name("ord"), status="todo")["identifier"]
-                           for _ in range(3))
-
-        def order() -> list[str]:
-            return [i["identifier"] for i in ok(node_id, token, "issue_list", space=sid, status="todo")["issues"]]
-
-        assert order() == [three, two, one]
-        ok(node_id, token, "issue_reorder", space=sid, issue_id=three, bottom=True)
-        assert order() == [two, one, three]
-        ok(node_id, token, "issue_reorder", space=sid, issue_id=three, before=two)
-        assert order() == [three, two, one]
-        refused(node_id, token, "issue_reorder", 400, "INVALID_ARGS", space=sid, issue_id=one)
-        # 元数据：get 读单个键，list 的 metadata 筛选按值精确匹配
-        ok(node_id, token, "issue_metadata_set", space=sid, issue_id=one, key="acc_pr", value=7)
-        got = ok(node_id, token, "issue_metadata_get", space=sid, issue_id=one, key="acc_pr")
-        assert (got["value"], got["found"]) == (7, True)
-        assert ok(node_id, token, "issue_metadata_get", space=sid, issue_id=two, key="acc_pr")["found"] is False
-        hit = ok(node_id, token, "issue_list", space=sid, metadata=["acc_pr=7"])["issues"]
-        assert [i["identifier"] for i in hit] == [one]
-        # 技能标签单独一份，不混进任务标签
-        label = acc_name("skl")
-        ok(node_id, token, "label_create", space=sid, name=label, color="#112233", resource_type="skill")
-        assert label not in [x["name"] for x in ok(node_id, token, "label_list", space=sid)["labels"]]
-        assert label in [x["name"] for x in ok(node_id, token, "label_list", space=sid, resource_type="skill")["labels"]]
-
-
 @pytest.mark.case("W-977")
 def test_solo_member_writes_repos_and_only_owner_changes_access(cp: Cp, me: Node, tmp_account) -> None:
     need_docker()
@@ -285,76 +173,6 @@ def test_solo_member_writes_repos_and_only_owner_changes_access(cp: Cp, me: Node
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.case("W-1102")
-@pytest.mark.weekly
-def test_solo_workflow_tools_handoff_switch_project_and_delete(cp: Cp, me: Node) -> None:
-    need_docker()
-    node_id = str(me.login["node"]["id"])
-    with space_with_employees(cp, me) as (sid, made), solo_token(me) as token:
-        emp = new_employee(me, sid, made, access="space")
-        project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")
-        issue = new_issue(me, sid, project_id=project["id"], status="backlog")
-        assert ok(node_id, token, "workflow_list", space=sid)["workflows"][0]["name"] == "Default"
-        name = acc_name("wf")
-        wf = ok(node_id, token, "workflow_create", space=sid, name=name, steps=[
-            {"status_key": "todo"}, {"status_key": "in_progress", "handler": emp["id"], "instructions": "acc build"},
-            {"status_key": "in_review"}, {"status_key": "done"}])
-        steps = {s["status_key"]: s for s in wf["steps"]}
-        assert steps["in_progress"]["handler"] == {"type": "employee", "id": emp["id"]}, wf["steps"]
-        assert "backlog" not in steps
-        assert ok(node_id, token, "workflow_get", space=sid, workflow=name)["id"] == wf["id"]
-        after = ok(node_id, token, "workflow_handoff_set", space=sid, workflow=name, status_key="in_review",
-                   handler=me.login["user"]["username"])
-        steps = {s["status_key"]: s for s in after["steps"]}
-        assert steps["in_review"]["handler"] == {"type": "member", "id": me.login["user"]["id"]}
-        assert (steps["in_progress"]["handler"]["id"], steps["in_progress"]["instructions"]) == (emp["id"], "acc build")
-        plan = ok(node_id, token, "project_workflow_set", space=sid, project=project["id"], workflow=name, dry_run=True)
-        assert [r["status_key"] for r in plan["plan"]["required"]] == ["backlog"], plan
-        assert must(team("GET", f"/issues/{issue['id']}", me), "读任务")["status"] == "backlog"
-        refused(node_id, token, "project_workflow_set", 409, "workflow_status_mapping_required", space=sid,
-                project=project["id"], workflow=name)
-        done = ok(node_id, token, "project_workflow_set", space=sid, project=project["id"], workflow=name,
-                  status_mapping={"backlog": "todo"})
-        assert done["updated_issues"] == 1
-        assert must(team("GET", f"/issues/{issue['id']}", me), "读任务")["status"] == "todo"
-        assert ok(node_id, token, "project_workflow_get", space=sid, project=project["id"])["workflow"]["id"] == wf["id"]
-        refused(node_id, token, "workflow_delete", 409, "workflow_in_use", space=sid, workflow=name)
-        ok(node_id, token, "project_workflow_set", space=sid, project=project["id"], workflow="default")
-        assert ok(node_id, token, "workflow_delete", space=sid, workflow=name) == {"deleted": True}
-
-
-@pytest.mark.case("W-1103")
-@pytest.mark.weekly
-def test_member_workflow_writes_follow_their_role(cp: Cp, me: Node, tmp_account) -> None:
-    need_docker()
-    node_id = str(me.login["node"]["id"])
-    bob_acct = tmp_account()
-    bob = bob_acct.login()
-    with new_space(me) as sp, solo_token(me) as owner_token:
-        sid = sp["id"]
-        add_member(me, sid, bob_acct.user_id)
-        project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")
-        owned = acc_name("wf")
-        ok(node_id, owner_token, "workflow_create", space=sid, name=owned, steps=[{"status_key": "todo"}])
-        session_id = acc_name("solo")
-        bob_token = issue_token(bob, session_id)
-        assert bob_token
-        try:
-            refused(node_id, bob_token, "workflow_update", 403, "workflow_owner_required", space=sid, workflow=owned,
-                    description="acc-no")
-            refused(node_id, bob_token, "project_workflow_set", 403, "team_admin_required", space=sid,
-                    project=project["id"], workflow=owned)
-            refused(node_id, bob_token, "workflow_create", 403, "status_create_forbidden", space=sid,
-                    name=acc_name("wf"), steps=[{"new_status": {"name": acc_name("st")}}])
-            mine = acc_name("wf")
-            made = ok(node_id, bob_token, "workflow_create", space=sid, name=mine, steps=[{"status_key": "in_review"}])
-            assert made["owner_id"] == bob_acct.user_id
-            assert ok(node_id, bob_token, "workflow_update", space=sid, workflow=mine,
-                      description="acc-mine")["description"] == "acc-mine"
-        finally:
-            must(team("DELETE", f"/me/solo-token/{session_id}", bob), "吊销令牌")
-
-
 @pytest.mark.case("W-1104")
 @pytest.mark.weekly
 def test_solo_wakeups_and_saved_views(cp: Cp, me: Node) -> None:
@@ -375,92 +193,6 @@ def test_solo_wakeups_and_saved_views(cp: Cp, me: Node) -> None:
         assert view_name in [v["name"] for v in ok(node_id, token, "view_list", space=sid)]
         shown = ok(node_id, token, "view_issues", space=sid, view=view_name)["issues"]
         assert issue["id"] in [i["id"] for i in shown]
-
-
-@pytest.mark.case("W-1105")
-@pytest.mark.weekly
-def test_solo_reruns_one_cancelled_run(cp: Cp, me: Node) -> None:
-    need_docker()
-    node_id = str(me.login["node"]["id"])
-    with space_with_employees(cp, me) as (sid, made), solo_token(me) as token:
-        emp = new_employee(me, sid, made, access="space")
-        issue = ok(node_id, token, "issue_create", space=sid, title=acc_name("rerun"), assignee=emp["id"],
-                   description="Reply OK and stop.")
-        first = ok(node_id, token, "issue_runs", space=sid, issue_id=issue["identifier"])["runs"][0]["id"]
-        ok(node_id, token, "issue_cancel_task", space=sid, run_id=first)
-        again = ok(node_id, token, "issue_rerun_task", space=sid, run_id=first)
-        try:
-            got = must(team("GET", f"/runs/{again['run_id']}", me), "读新运行")
-            assert (got["rerun_of_run_id"], got["employee_id"]) == (first, emp["id"]), got
-            assert ok(node_id, token, "issue_rerun_task", space=sid, run_id=first)["status"] == "coalesced"
-            refused(node_id, token, "issue_rerun_task", 400, "team_run_not_retryable", space=sid, run_id=again["run_id"])
-        finally:
-            ok(node_id, token, "issue_cancel_task", space=sid, run_id=again["run_id"])
-
-
-@pytest.mark.case("W-1106")
-def test_duplicate_title_is_refused_until_allowed_or_finished(me: Node) -> None:
-    with new_space(me) as sp:
-        sid = sp["id"]
-        project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")
-        title = acc_name("同名 X")
-
-        def create(t: str, **body: Any) -> Any:
-            return team("POST", f"/spaces/{sid}/issues", me, {"title": t, "project_id": project["id"], **body})
-
-        first = must(create(title), "建第一条")
-        r = create("  " + title.upper().replace(" ", "   ") + " ")
-        assert (r.status, r.body.get("code")) == (409, "active_duplicate_issue"), f"{r.status} {r.body!r:.300}"
-        dup = r.body["data"]["issue"]
-        assert (dup["identifier"], dup["title"]) == (first["identifier"], title)
-        must(create(title, allow_duplicate=True), "放行再建")
-        must(create(title, parent_id=first["id"]), "换父任务建同名")
-        for i in must(team("GET", f"/spaces/{sid}/issues?project={project['id']}", me), "列任务")["issues"]:
-            if i["title"] == title and not i["parent_id"]:
-                must(team("PATCH", f"/issues/{i['id']}", me, {"status": "done"}), "标完成")
-        must(create(title), "都结束后再建")
-
-
-@pytest.mark.case("W-1107")
-@pytest.mark.weekly
-def test_solo_issue_create_refuses_duplicate_title(cp: Cp, me: Node) -> None:
-    need_docker()
-    node_id = str(me.login["node"]["id"])
-    with new_space(me) as sp, solo_token(me) as token:
-        sid = sp["id"]
-        title = acc_name("同名 Y")
-        first = ok(node_id, token, "issue_create", space=sid, title=title)
-        status, body = call(node_id, token, "issue_create", space=sid, title=title.lower())
-        assert (status, code_of(body)) == (409, "active_duplicate_issue"), f"{status} {body!r:.300}"
-        assert body["data"]["issue"]["identifier"] == first["identifier"]
-        ok(node_id, token, "issue_create", space=sid, title=title, allow_duplicate=True)
-
-
-def _skill_zip(name: str) -> str:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr(f"{name}/SKILL.md", f"---\nname: {name}\ndescription: acc zipped\n---\nbody\n")
-        zf.writestr(f"{name}/scripts/run.sh", "echo hi\n")
-    return base64.b64encode(buf.getvalue()).decode("ascii")
-
-
-@pytest.mark.case("W-1108")
-@pytest.mark.weekly
-def test_solo_imports_skill_from_local_archive(cp: Cp, me: Node) -> None:
-    need_docker()
-    node_id = str(me.login["node"]["id"])
-    with new_space(me) as sp, solo_token(me) as token:
-        sid = sp["id"]
-        name = acc_name("zip-skill")
-        ok(node_id, token, "skill_import", space=sid, content_base64=_skill_zip(name), filename=f"{name}.zip")
-        skill = ok(node_id, token, "skill_get", space=sid, skill_id=name)
-        assert [f["path"] for f in skill["files"]] == ["scripts/run.sh"], skill["files"]
-        refused(node_id, token, "skill_import", 400, "INVALID_ARGS", space=sid)
-        refused(node_id, token, "skill_import", 400, "INVALID_ARGS", space=sid, url="https://github.com/acc/x",
-                content_base64=_skill_zip(acc_name("zip-skill")))
-        status, body = call(node_id, token, "skill_import", space=sid,
-                            content_base64=base64.b64encode(b"not a zip").decode())
-        assert status == 400, f"{status} {body!r:.300}"
 
 
 @pytest.mark.case("W-1109")

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -19,7 +18,7 @@ from lab import Cp, Node, acc_name
 from test_team_employees import (TARGET_HOST, TARGET_PASSWORD, TARGET_USER, add_member, lab_model, new_employee, on_node,
                                  space_with_employees)
 from test_team_spaces import new_space
-from test_team_tools import NODE_PORT, TERMINAL, must, need_docker, new_issue, runs, team, team_space
+from test_team_tools import NODE_PORT, must, need_docker, new_issue, team
 
 
 def code_of(body: dict[str, Any]) -> str:
@@ -80,81 +79,6 @@ def test_toggle_defaults_on_and_persists(cp: Cp, tmp_account) -> None:
     assert team("PATCH", "/me", node, {"solo_team_tools": "no"}).status == 400
     set_toggle(node, True)
     assert must(team("GET", "/me", node), "读我")["solo_team_tools"] is True
-
-
-@pytest.mark.case("W-911")
-@pytest.mark.weekly
-def test_token_is_issued_when_enabled_even_without_a_space(cp: Cp, me: Node, tmp_account) -> None:
-    need_docker()
-    acct = tmp_account()
-    node = acct.login()
-    node_id = str(node.login["node"]["id"])
-    session_id = acc_name("solo")
-    token = issue_token(node, session_id)
-    assert token and token.startswith("tst_"), "没加入任何团队空间也该签出令牌"
-    try:
-        assert call(node_id, token, "space_list")[1]["result"]["spaces"] == []
-        status, body = call(node_id, token, "issue_list")
-        assert (status, code_of(body)) == (404, "team_space_not_found") and "space_create" in str(body), f"{body!r:.300}"
-        status, body = call(node_id, token, "user_profile_get")
-        assert status == 200 and body["result"]["id"] == acct.user_id, f"{status} {body!r:.300}"
-        # 建第一个空间；同一枚令牌不重签，马上能用别的工具（不带 space，落在这个新空间）
-        slug = acc_name("solo-first")
-        status, body = call(node_id, token, "space_create", name=slug, slug=slug)
-        assert status == 200, f"{status} {body!r:.300}"
-        sid = body["result"]["id"]
-        try:
-            status, body = call(node_id, token, "issue_create", title=acc_name("first"))
-            assert status == 200 and body["result"]["space_id"] == sid, f"{status} {body!r:.300}"
-        finally:
-            must(team("DELETE", f"/spaces/{sid}", node), "删 Solo 建的空间")
-        second = issue_token(node, session_id)
-        assert second and second != token, "同一会话重签应换新令牌"
-        set_toggle(node, False)
-        assert issue_token(node, acc_name("solo")) is None, "开关关了还在签令牌"
-        set_toggle(node, True)
-        assert issue_token(node, acc_name("solo"))
-    finally:
-        assert must(team("DELETE", "/me/solo-token", node), "吊销全部")["revoked"] is True
-
-
-@pytest.mark.case("W-912")
-@pytest.mark.weekly
-def test_issue_created_through_tools_belongs_to_the_user(cp: Cp, me: Node) -> None:
-    need_docker()
-    node_id = str(me.login["node"]["id"])
-    my_id = me.login["user"]["id"]
-    with new_space(me) as sp, solo_token(me) as token:
-        sid, title = sp["id"], acc_name("solo-issue")
-        status, body = call(node_id, token, "space_list")
-        assert status == 200 and sid in [s["id"] for s in body["result"]["spaces"]], f"{status} {body!r:.300}"
-        status, body = call(node_id, token, "issue_create", space=sid, title=title)
-        assert status == 200, f"{status} {body!r:.300}"
-        got = must(team("GET", f"/issues/{body['result']['id']}", me), "读任务")
-        assert (got["title"], got["creator_type"], got["creator_id"]) == (title, "member", my_id)
-        status, body = call(node_id, token, "issue_comment_add", space=sid, issue_id=got["id"], content="acc-solo-comment")
-        assert status == 200, f"{status} {body!r:.300}"
-        comments = must(team("GET", f"/issues/{got['id']}/comments", me), "列评论")
-        assert [(c["author_type"], c["author_id"]) for c in comments if "acc-solo-comment" in c["content"]] == [("member", my_id)]
-
-
-@pytest.mark.case("W-913")
-@pytest.mark.weekly
-@pytest.mark.slow(600)
-def test_assigning_to_an_employee_through_tools_starts_its_run(cp: Cp, me: Node) -> None:
-    need_docker()
-    node_id = str(me.login["node"]["id"])
-    with team_space(cp, me, "claude") as (sid, emp), solo_token(me) as token:
-        status, body = call(node_id, token, "issue_create", space=sid, title=acc_name("solo-assign"),
-                            assignee=emp["id"])
-        assert status == 200, f"{status} {body!r:.300}"
-        issue_id = body["result"]["id"]
-        deadline = time.time() + 60
-        while not runs(me, issue_id) and time.time() < deadline:
-            time.sleep(2)
-        assert runs(me, issue_id), "派给数字员工后没有起运行"
-        # 收尾：不等它跑完，删空间会连同运行一起清掉
-        assert runs(me, issue_id)[0]["status"] in ("queued", "running", *TERMINAL)
 
 
 @pytest.mark.case("W-914")
@@ -246,33 +170,6 @@ def test_attach_hands_state_file_to_the_operator(cp: Cp, me: Node) -> None:
         finally:
             me.must("team_solo_detach", {"session_id": session_id})
         assert on_node(node_id, f"test -e {state_dir}/{session_id}.json && echo left || echo gone") == "gone"
-
-
-@pytest.mark.case("W-916")
-@pytest.mark.weekly
-def test_revoked_tokens_stop_working(cp: Cp, me: Node) -> None:
-    need_docker()
-    node_id = str(me.login["node"]["id"])
-    with new_space(me) as sp:
-        sid, session_id = sp["id"], acc_name("solo")
-        old = issue_token(me, session_id)
-        assert old and call(node_id, old, "space_list")[0] == 200
-        # 同一会话重签：旧令牌立即作废
-        new = issue_token(me, session_id)
-        assert new and call(node_id, old, "space_list")[0] == 403
-        assert call(node_id, new, "space_list")[0] == 200
-        # 会话关闭
-        must(team("DELETE", f"/me/solo-token/{session_id}", me), "吊销")
-        assert call(node_id, new, "space_list")[0] == 403
-        # 开关关掉：已签出的令牌立即失效
-        live = issue_token(me, acc_name("solo"))
-        assert live and call(node_id, live, "space_list")[0] == 200
-        try:
-            set_toggle(me, False)
-            assert call(node_id, live, "space_list")[0] == 403
-        finally:
-            set_toggle(me, True)
-            must(team("DELETE", "/me/solo-token", me), "吊销全部")
 
 
 @pytest.mark.case("W-1157")

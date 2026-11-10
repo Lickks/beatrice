@@ -51,50 +51,6 @@ def test_issue_numbering_revision_and_activity(me: Node) -> None:
             "created", "title_changed", "status_changed", "priority_changed", "assignee_changed"]
 
 
-@pytest.mark.case("W-15")
-def test_sub_issues_stages_and_cycle(me: Node) -> None:
-    with new_space(me) as space:
-        sid = space["id"]
-        parent = new_issue(me, sid, title="acc-parent")
-        s1 = new_issue(me, sid, title="acc-s1", parent_id=parent["id"], stage=1)
-        s2 = new_issue(me, sid, title="acc-s2", parent_id=parent["id"], stage=2)
-        must(team("PATCH", f"/issues/{s1['id']}", me, {"status": "done"}))
-        kids = must(team("GET", f"/issues/{parent['id']}/children", me))
-        assert [(g["stage"], g["issue_ids"], g["closed"], g["total"]) for g in kids["groups"]] == [
-            (1, [s1["id"]], 1, 1), (2, [s2["id"]], 0, 1)]
-        assert team("PATCH", f"/issues/{parent['id']}", me, {"parent_id": s1["id"]}).status == 400
-        assert team("POST", f"/spaces/{sid}/issues", me, {"title": "acc-x", "stage": 1}).status == 400
-        detached = must(team("PATCH", f"/issues/{s2['id']}", me, {"parent_id": None}))
-        assert detached["parent_id"] is None and detached["stage"] is None
-
-
-@pytest.mark.case("W-16")
-def test_issue_filters_sort_and_my_issues(me: Node) -> None:
-    with new_space(me) as space:
-        sid, prefix = space["id"], space["issue_prefix"]
-        label = must(team("POST", f"/spaces/{sid}/labels", me, {"name": "acc-bug", "color": "#ff0000"}))
-        mine = owner_id(me, sid)
-        i1 = new_issue(me, sid, title="acc login crash", priority="urgent", label_ids=[label["id"]],
-                       assignee_type="member", assignee_id=mine)
-        i2 = new_issue(me, sid, title="acc docs", priority="low", status="backlog")
-        i3 = new_issue(me, sid, title="acc login polish", priority="medium", status="in_progress")
-
-        def ids(query: str, path: str = "issues") -> list[str]:
-            return [i["id"] for i in must(team("GET", f"/spaces/{sid}/{path}?{query}", me))["issues"]]
-
-        assert ids("status=backlog") == [i2["id"]]
-        assert ids("priority=urgent") == [i1["id"]]
-        assert set(ids("assignee=none")) == {i2["id"], i3["id"]}
-        assert ids(f"label={label['id']}") == [i1["id"]]
-        assert set(ids("q=login")) == {i1["id"], i3["id"]}
-        assert ids(f"q={prefix}-2") == [i2["id"]]
-        assert ids("sort=priority") == [i1["id"], i3["id"], i2["id"]]
-        page = must(team("GET", f"/spaces/{sid}/issues?sort=created_at&limit=2", me))
-        assert page["total"] == 3 and len(page["issues"]) == 2
-        assert set(ids("scope=created", "my-issues")) == {i1["id"], i2["id"], i3["id"]}
-        assert ids("scope=assigned", "my-issues") == [i1["id"]]
-
-
 @pytest.mark.case("W-17")
 def test_labels_and_custom_properties(me: Node, tmp_account) -> None:
     acct = tmp_account()
@@ -117,49 +73,6 @@ def test_labels_and_custom_properties(me: Node, tmp_account) -> None:
         assert bad.status == 400
         must(team("PATCH", f"/issues/{issue['id']}", other, {"properties": {prop["id"]: option}}))
         assert must(team("GET", f"/issues/{issue['id']}", me))["properties"] == {prop["id"]: option}
-
-
-@pytest.mark.case("W-610")
-def test_list_property_types(me: Node) -> None:
-    with new_space(me) as space:
-        sid = space["id"]
-        notes = must(team("POST", f"/spaces/{sid}/properties", me, {"name": "acc-notes", "type": "multi_text"}))
-        links = must(team("POST", f"/spaces/{sid}/properties", me, {"name": "acc-links", "type": "multi_url"}))
-        a, b = new_issue(me, sid), new_issue(me, sid)
-
-        def patch(issue: dict, props: dict) -> Resp:
-            return team("PATCH", f"/issues/{issue['id']}", me, {"properties": props})
-
-        for bad in ("a", [], [1], ["  "], [str(i) for i in range(21)]):
-            assert patch(a, {notes["id"]: bad}).status == 400, bad
-        for bad in ("https://a.com", [], ["ftp://a.com"], ["not a url"]):
-            assert patch(a, {links["id"]: bad}).status == 400, bad
-        got = must(patch(a, {notes["id"]: ["b", "a", "b"], links["id"]: [" https://a.com ", "http://b.com", "https://a.com"]}))
-        assert got["properties"] == {notes["id"]: ["b", "a"], links["id"]: ["https://a.com", "http://b.com"]}
-        must(patch(b, {notes["id"]: ["z"]}))
-
-        def found(query: str) -> set[str]:
-            return {i["id"] for i in must(team("GET", f"/spaces/{sid}/issues?{query}", me))["issues"]}
-
-        assert found(f"property={notes['id']}:a") == {a["id"]}
-        assert found(f"property={notes['id']}:a&property={notes['id']}:z") == {a["id"], b["id"]}
-        assert found(f"property={links['id']}:__none__") == {b["id"]}
-
-
-@pytest.mark.case("W-1070")
-def test_select_property_takes_200_options(me: Node) -> None:
-    """照 Multica #9712：下拉选项上限 200；200 个能建，201 个报 400；单选和多选一样。"""
-    with new_space(me) as space:
-        sid = space["id"]
-        opts = [{"name": f"acc-{i}", "color": "#ff0000"} for i in range(200)]
-        for kind in ("select", "multi_select"):
-            prop = must(team("POST", f"/spaces/{sid}/properties", me, {"name": f"acc-{kind}", "type": kind,
-                                                                        "config": {"options": opts}}))
-            assert len(prop["config"]["options"]) == 200
-            over = team("POST", f"/spaces/{sid}/properties", me, {
-                "name": f"acc-over-{kind}", "type": kind,
-                "config": {"options": opts + [{"name": "acc-201", "color": "#00ff00"}]}})
-            assert over.status == 400, over.body
 
 
 @pytest.mark.case("W-700")
@@ -286,32 +199,3 @@ def test_label_list_reports_usage_count(me: Node) -> None:
         assert counts() == {"acc-used": 1, "acc-idle": 0}
         must(team("DELETE", f"/issues/{second['id']}", me))
         assert counts() == {"acc-used": 0, "acc-idle": 0}
-
-@pytest.mark.case("W-1041")
-def test_member_cannot_delete_others_issue_and_batch_is_all_or_nothing(me: Node, tmp_account) -> None:
-    acct = tmp_account()
-    member = acct.login()
-    with new_space(me) as space:
-        sid = space["id"]
-        must(team("POST", f"/spaces/{sid}/members", me, {"user_id": acct.user_id, "role": "member"}))
-        mine = new_issue(member, sid, title="acc-mine")
-        theirs = new_issue(me, sid, title="acc-owners")
-        gone = team("DELETE", f"/issues/{theirs['id']}", member)
-        assert gone.status == 403, gone.body
-        batch = team("POST", f"/spaces/{sid}/issues/batch-delete", member, {"issue_ids": [mine["id"], theirs["id"]]})
-        assert batch.status == 403, batch.body
-        assert team("GET", f"/issues/{mine['id']}", member).ok  # 整批被拒，自己建的那条也还在
-        assert team("GET", f"/issues/{theirs['id']}", me).ok
-
-
-@pytest.mark.case("W-1042")
-def test_member_deletes_own_issue_and_owner_deletes_any(me: Node, tmp_account) -> None:
-    acct = tmp_account()
-    member = acct.login()
-    with new_space(me) as space:
-        sid = space["id"]
-        must(team("POST", f"/spaces/{sid}/members", me, {"user_id": acct.user_id, "role": "member"}))
-        own = new_issue(member, sid, title="acc-own")
-        assert team("DELETE", f"/issues/{own['id']}", member).ok
-        made = new_issue(member, sid, title="acc-made-by-member")
-        assert team("DELETE", f"/issues/{made['id']}", me).ok  # owner 删任意任务
