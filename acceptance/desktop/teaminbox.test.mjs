@@ -1,10 +1,10 @@
 // Team · 收件箱与订阅：D-2033 普通成员的删除任务入口（任务详情「…」）、D-2035 从任务打开时的收件箱已读；D-232 收件箱列表、已读未读、归档与恢复；D-233 设置·通知关掉「评论」；
 // D-254 收件箱地址带 ?issue= 时选中那一行（角落角色点开的目标）；D-255 离开团队空间清掉那里的评论草稿；
-// D-2244 Team 收件箱新通知弹角落角色（空间名、任务标题、主题色，点开落到收件箱，正在看时不弹）；
+// D-2244 Team 收件箱新通知弹角落角色（空间名、任务标题、主题色，点开落到收件箱，主窗口最大化在前台时浮在它上面，正在看时不弹）；
 // D-750 已归档分页加载、服务端筛选；D-1022 筛选「没有数字员工在工作」；D-1280 详情头「标记为已完成」；D-1281 行上「正在工作」徽标；D-2080 任务页恢复已归档的通知。
 // 临时号建团队空间、拉我进去、派任务和评论，都经控制面 /team/v1 对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, go, detach, PASSWORD, press, TEAM_MODEL, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, go, detach, PASSWORD, press, showDevWindow, TEAM_MODEL, test, topWindowSizeAt, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -169,7 +169,7 @@ const toastText = (toast) => toast.evaluate(() => ({
   background: getComputedStyle(document.querySelector('.card')).backgroundColor,
 }));
 
-test(acc.case('D-2244', 'Team 收件箱新通知在 Solo 页面弹角落角色：空间名、任务标题、主题色；点开落到收件箱；正在看时不弹'), async () => {
+test(acc.case('D-2244', 'Team 收件箱新通知弹角落角色：空间名、任务标题、主题色；点开落到收件箱；主窗口最大化在前台时浮在它上面；正在看时不弹'), async () => {
   // 「角落角色」设成「始终弹出」（窗口在前台也弹），收尾还原
   await go(page, '#/settings?tab=general');
   const modes = page.getByRole('radiogroup', { name: '选择角落角色提示方式', exact: true });
@@ -208,6 +208,23 @@ test(acc.case('D-2244', 'Team 收件箱新通知在 Solo 页面弹角落角色�
   await until(async () => page.url().includes(`#/team/${space.id}/inbox?issue=${issue.id}`), '点角色后主窗口没打开这个空间的收件箱');
   const selected = page.locator('[data-testid="inbox-row"][aria-current="true"]');
   await until(async () => (await selected.count()) === 1 && (await selected.innerText()).includes(issue.title), '收件箱里选中的不是这个任务');
+
+  // 停在团队页面、主窗口最大化在前台（角色上一轮已收起）时再来一条 → 角色浮在主窗口上面，不是只响一声
+  await go(page, `#/team/${space.id}/issues`);
+  showDevWindow(3);
+  cleanups.push(() => showDevWindow(9));
+  await commentAs(other, issue, 'acc-团队页面上的评论');
+  await until(async () => {
+    const now = await toastText(toast).catch(() => null);
+    return now?.visible && now.body.includes('acc-团队页面上的评论');
+  }, '停在团队页面时没弹出新评论的角落角色', 20_000);
+  const at = await toast.evaluate(() => {
+    const r = document.getElementById('chibi').getBoundingClientRect();
+    const dpr = devicePixelRatio;
+    return { x: Math.round((screenX + r.left + r.width / 2) * dpr), y: Math.round((screenY + r.top + r.height / 2) * dpr), w: Math.round(outerWidth * dpr) };
+  });
+  const [topWidth] = topWindowSizeAt(at.x, at.y);
+  assert.ok(Math.abs(topWidth - at.w) <= 2, `角落角色压在别的窗口下面：角色位置最上层的窗口宽 ${topWidth}，角色窗口宽 ${at.w}`);
 
   // 正停在这个任务上：临时号再评论 → 收件箱有这条，但不弹
   await go(page, `#/team/${space.id}/issues/${issue.id}`);

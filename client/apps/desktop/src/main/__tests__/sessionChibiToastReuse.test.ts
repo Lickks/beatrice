@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   windows: [] as Array<{
     loadURL: ReturnType<typeof vi.fn>;
     showInactive: ReturnType<typeof vi.fn>;
+    setAlwaysOnTop: ReturnType<typeof vi.fn>;
     hide: ReturnType<typeof vi.fn>;
     destroy: ReturnType<typeof vi.fn>;
     setBounds: ReturnType<typeof vi.fn>;
@@ -128,6 +129,21 @@ describe('session chibi toast window reuse (E11a)', () => {
 
     expect(h.windows).toHaveLength(1);
     expect(h.windows[0].loadURL).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-asserts always-on-top right before every show on the reused window', async () => {
+    show('done');
+    await settlePresentation();
+    await vi.advanceTimersByTimeAsync(3800 + 250); // 收起
+    show('needs-reply');
+    await settlePresentation();
+
+    const win = h.windows[0];
+    expect(win.showInactive).toHaveBeenCalledTimes(2);
+    // 每次 showInactive 之前都刚设过置顶：收起过的窗口在 Windows 上会丢置顶，压在前台主窗口后面
+    const tops = win.setAlwaysOnTop.mock.invocationCallOrder;
+    for (const showAt of win.showInactive.mock.invocationCallOrder) expect(tops).toContain(showAt - 1);
+    expect(win.setAlwaysOnTop).toHaveBeenLastCalledWith(true, 'floating');
   });
 
   it('reads the same sound file from disk at most once', async () => {

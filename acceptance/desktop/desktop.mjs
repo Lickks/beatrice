@@ -75,14 +75,26 @@ async function checkEnv() {
   }
 }
 
-/** 对 dev 实例主窗口依次调用 ShowWindowAsync(cmd)（6 最小化、9 还原），不动发行版 Beatrice.exe。 */
-function showDevWindow(...cmds) {
+/** 对 dev 实例主窗口依次调用 ShowWindowAsync(cmd)（3 最大化并激活、6 最小化、9 还原），不动发行版 Beatrice.exe。 */
+export function showDevWindow(...cmds) {
   const calls = cmds.map((c) => `[U.W]::ShowWindowAsync($_.MainWindowHandle, ${c}) | Out-Null; Start-Sleep -Milliseconds 300`).join('; ');
   const ps = [
     "Add-Type -Name W -Namespace U -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool ShowWindowAsync(IntPtr h, int n);'",
     `Get-Process electron -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.Path -like '*\\client\\node_modules\\electron\\*' } | ForEach-Object { ${calls} }`,
   ].join('; ');
   execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { stdio: 'ignore' });
+}
+
+/** 屏幕物理像素 (x, y) 处最上层顶级窗口的外框宽高（物理像素），用来判断一个窗口是不是被别的窗口压住了。 */
+export function topWindowSizeAt(x, y) {
+  const ps = [
+    "Add-Type -Name P -Namespace U -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware(); [DllImport(\"user32.dll\")] public static extern IntPtr WindowFromPoint(long p); [DllImport(\"user32.dll\")] public static extern IntPtr GetAncestor(IntPtr h, int f); [DllImport(\"user32.dll\")] public static extern bool GetWindowRect(IntPtr h, int[] r);'",
+    '[U.P]::SetProcessDPIAware() | Out-Null',
+    `$h = [U.P]::GetAncestor([U.P]::WindowFromPoint(([long]${y} -shl 32) -bor ([long]${x} -band 0xffffffffL)), 2)`,
+    '$r = New-Object int[] 4; [U.P]::GetWindowRect($h, $r) | Out-Null',
+    '"$($r[2] - $r[0]) $($r[3] - $r[1])"',
+  ].join('; ');
+  return execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { encoding: 'utf8' }).trim().split(/\s+/).map(Number);
 }
 
 /** 窗口最小化时 Chromium 把动画帧节流到约每秒 1 帧，Playwright 的「稳定」判断和终端刷新都会卡住。 */

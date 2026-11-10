@@ -125,7 +125,6 @@ function createToastWindow(): BrowserWindow {
       backgroundThrottling: false,
     },
   });
-  win.setAlwaysOnTop(true, 'floating');
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   win.setIgnoreMouseEvents(false);
   win.setMenu(null);
@@ -239,6 +238,9 @@ export function showSessionChibiToast(input: {
     if (currentToast?.token !== token || toastWindow !== target || target.isDestroyed()) return;
     await applyToastContent(target, content);
     if (currentToast?.token !== token || toastWindow !== target || target.isDestroyed()) return;
+    // 每次亮出前重设置顶（同语音浮窗）：Windows 上收起过的窗口会丢掉置顶，showInactive 又不改层级，
+    // 角色就压在前台最大化的主窗口后面，只听得到声音
+    target.setAlwaysOnTop(true, 'floating');
     target.showInactive();
     const toast = currentToast;
     if (toast) toast.armed = true;
