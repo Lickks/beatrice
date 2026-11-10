@@ -215,6 +215,36 @@ describe('dynamic wallpaper lifecycle', () => {
       expect(video.load).toHaveBeenCalledOnce();
     },
   );
+  it('keeps the last decoded frame through a brief rebuffer', () => {
+    vi.useFakeTimers();
+    render(<WallpaperVideo wallpaperId="cindy-window" motion="dynamic" />);
+    const video = document.querySelector('video')!;
+    Object.defineProperty(video, 'readyState', { configurable: true, value: 2 });
+    fireEvent.playing(video);
+    fireEvent.waiting(video);
+    act(() => vi.advanceTimersByTime(1_400));
+    expect(video.parentElement!.style.opacity).toBe('1');
+    expect(document.documentElement.dataset.wallpaperMotion).toBe('dynamic');
+    fireEvent.playing(video);
+    act(() => vi.advanceTimersByTime(15_000));
+    expect(video.parentElement!.style.opacity).toBe('1');
+    expect(video.load).not.toHaveBeenCalled();
+  });
+  it('falls back to the still once a rebuffer outlasts the grace period', () => {
+    vi.useFakeTimers();
+    render(<WallpaperVideo wallpaperId="cindy-window" motion="dynamic" />);
+    const video = document.querySelector('video')!;
+    Object.defineProperty(video, 'readyState', { configurable: true, value: 2 });
+    fireEvent.playing(video);
+    fireEvent.waiting(video);
+    fireEvent.waiting(video);
+    act(() => vi.advanceTimersByTime(1_500));
+    expect(video.parentElement!.style.opacity).toBe('0');
+    act(() => vi.advanceTimersByTime(3_500));
+    expect(video.load).toHaveBeenCalledOnce();
+    fireEvent.playing(video);
+    expect(video.parentElement!.style.opacity).toBe('1');
+  });
   it('suspends interrupted recovery while hidden and bounds reloads after returning', async () => {
     vi.useFakeTimers();
     const { unmount } = render(

@@ -12,6 +12,9 @@ import { createLogger } from '@/lib/logger';
 
 const log = createLogger('wallpaper-video');
 
+/** How long a rebuffering video keeps its last frame before the still takes over. */
+const INTERRUPTION_GRACE_MS = 1_500;
+
 /** One decoder and one viewport canvas. Custom videos retain a paused frame in static mode. */
 export function WallpaperVideo({
   wallpaperId,
@@ -120,6 +123,7 @@ function PlayingWallpaper({
     video.src = src;
     let generation = 0;
     let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
+    let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
     let recoveryAttempts = 0;
     let interrupted = false;
     const hidden = () =>
@@ -149,18 +153,34 @@ function PlayingWallpaper({
         recover();
       }, 5_000);
     };
+    const cancelFallback = () => {
+      clearTimeout(fallbackTimer);
+      fallbackTimer = undefined;
+    };
     const onInterrupted = (event: Event) => {
       // A stalled download can still have a valid paused/current frame. Keep it
       // unless the decoder is actually waiting or has discarded its data.
       if (event.type === 'stalled' && video.readyState >= 2) return;
       if (!playingRef.current && video.readyState >= 2) return;
       interrupted = true;
-      setReady(false);
       recover();
+      if (video.readyState < 2) {
+        cancelFallback();
+        setReady(false);
+        return;
+      }
+      // A brief rebuffer (loop seam, file reads slowed by endpoint DLP hooks)
+      // keeps the last decoded frame; swapping to the still on every `waiting`
+      // reads as flicker. Only a sustained interruption reveals the still.
+      fallbackTimer ??= setTimeout(() => {
+        fallbackTimer = undefined;
+        if (interrupted) setReady(false);
+      }, INTERRUPTION_GRACE_MS);
     };
     const onPlaying = () => {
       interrupted = false;
       cancelRecovery();
+      cancelFallback();
     };
     const sync = () => {
       const current = ++generation;
@@ -197,6 +217,7 @@ function PlayingWallpaper({
     return () => {
       generation++;
       cancelRecovery();
+      cancelFallback();
       for (const event of ['waiting', 'emptied', 'stalled'])
         video.removeEventListener(event, onInterrupted);
       video.removeEventListener('playing', onPlaying);
