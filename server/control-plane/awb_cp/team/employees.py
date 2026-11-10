@@ -879,8 +879,8 @@ def _default_model(ctx: TeamContext, user_id: str, engine: str) -> tuple[str, st
     return pick["id"], pick.get("default_effort") or ""
 
 
-def ensure_beatrice(ctx: TeamContext, space_id: str, user_id: str, body: dict[str, Any]) -> tuple[str, bool]:
-    """团队空间的内置助手：有就原样返回，没有就以调用人为所有者建一个。返回 (员工 id, 是否新建)。"""
+def _beatrice_options(body: dict[str, Any]) -> tuple[str, str, str, str]:
+    """启用 Amadeus 的参数：(引擎, 语言, 模型, 思考强度)；模型为空表示取启用人目录里的默认。"""
     from awb_cp.team import beatrice
 
     engine = _engine(body.get("engine"))
@@ -891,23 +891,54 @@ def ensure_beatrice(ctx: TeamContext, space_id: str, user_id: str, body: dict[st
     model = _text(body.get("model"), "model", 256)
     if bool(model) != ("effort" in body):
         raise TeamError("model and effort must be given together", "team_employee_invalid")
-    effort = _text(body.get("effort"), "effort", 32)
+    return engine, language, model, _text(body.get("effort"), "effort", 32)
+
+
+def _create_beatrice(ctx: TeamContext, session: Session, space_id: str, owner_id: str, *, engine: str, language: str,
+                     model: str, effort: str) -> tuple[tm.TeamEmployee, bool]:
+    from awb_cp.team import beatrice
+
+    # 同一空间串行建：两个人同时点「启用」不会建出两个
+    session.get(tm.TeamSpace, space_id, with_for_update=True)
+    existing = beatrice.find(session, space_id)
+    if existing is not None:
+        return existing, False
+    return _create(ctx, session, space_id=space_id, owner_id=owner_id, skill_ids=[],
+                   fields=beatrice.creation_fields(engine=engine, model=model, effort=effort, language=language)), True
+
+
+def ensure_beatrice(ctx: TeamContext, space_id: str, user_id: str, body: dict[str, Any]) -> tuple[str, bool]:
+    """团队空间的内置助手：有就原样返回，没有就以调用人为所有者建一个。返回 (员工 id, 是否新建)。"""
+    from awb_cp.team import beatrice
+
+    engine, language, model, effort = _beatrice_options(body)
     with ctx.session() as session:
         require_member(session, space_id, user_id)
         existing = beatrice.find(session, space_id)
         if existing is not None:
             return existing.user_id, False
+    # 取默认模型要问节点，不占着事务
     if not model:
         model, effort = _default_model(ctx, user_id, engine)
     with ctx.session() as session:
-        # 同一空间串行建：两个人同时点「启用」不会建出两个
-        session.get(tm.TeamSpace, space_id, with_for_update=True)
-        existing = beatrice.find(session, space_id)
-        if existing is not None:
-            return existing.user_id, False
-        row = _create(ctx, session, space_id=space_id, owner_id=user_id, skill_ids=[],
-                      fields=beatrice.creation_fields(engine=engine, model=model, effort=effort, language=language))
-        return row.user_id, True
+        row, created = _create_beatrice(ctx, session, space_id, user_id, engine=engine, language=language,
+                                        model=model, effort=effort)
+        return row.user_id, created
+
+
+def ensure_beatrice_in(ctx: TeamContext, session: Session, *, space_id: str, owner_id: str, body: dict[str, Any]
+                       ) -> tuple[tm.TeamEmployee, bool]:
+    """跨项服务（MCP 工具 employee_assistant_enable）：同 ensure_beatrice，用调用方的事务。权限由调用方判。"""
+    from awb_cp.team import beatrice
+
+    engine, language, model, effort = _beatrice_options(body)
+    existing = beatrice.find(session, space_id)
+    if existing is not None:
+        return existing, False
+    if not model:
+        model, effort = _default_model(ctx, owner_id, engine)
+    return _create_beatrice(ctx, session, space_id, owner_id, engine=engine, language=language, model=model,
+                            effort=effort)
 
 
 #: PATCH 能改的配置（Access 另行处理，只有所有者能改；环境变量走 /env）

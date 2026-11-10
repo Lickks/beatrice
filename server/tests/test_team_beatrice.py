@@ -128,3 +128,35 @@ def test_beatrice_cannot_be_archived_and_survives_its_owner_leaving() -> None:
     with h.store._session() as session:  # noqa: SLF001
         assert session.get(tm.TeamEmployee, bea["id"]) is None
     assert h.store.get_user(bea["id"])["active"] is False
+
+
+def _tool(h: TeamHarness, token: str, tool: str, **args: Any) -> Any:
+    return h.client.post("/team/node/v1/tool", json={"token": token, "name": tool, "args": args},
+                         headers=h.default_node["headers"])
+
+
+def test_solo_tool_enables_amadeus_in_a_space_created_by_tool() -> None:
+    h = _harness()
+    alice = h.add_user("alice")
+    token = h.client.post("/team/v1/me/solo-token", json={"session_id": "s1"},
+                          headers=alice["headers"]).json()["result"]["token"]
+    sid = _tool(h, token, "space_create", name="Beatrice", slug="bea").json()["result"]["id"]
+    assert h.client.get(f"/team/v1/spaces/{sid}/employees", headers=alice["headers"]).json()["result"] == [], \
+        "space_create 只建空间"
+
+    r = _tool(h, token, "employee_assistant_enable", space=sid, engine="codex", language="zh")
+    assert r.status_code == 200, r.text
+    emp = r.json()["result"]
+    assert emp["created"] is True and emp["system_key"] == SYSTEM_KEY and emp["name"] == "Amadeus"
+    assert (emp["owner_id"], emp["access"], emp["model"], emp["effort"]) == (alice["id"], "space", "m-default", "high")
+    assert [u["id"] for _, u in h.pushed] == [emp["id"]]
+
+    again = _tool(h, token, "employee_assistant_enable", space=sid, engine="claude", language="en").json()["result"]
+    assert (again["id"], again["created"], again["engine"]) == (emp["id"], False, "codex")
+    assert len(h.pushed) == 1
+    bad = _tool(h, token, "employee_assistant_enable", space=sid, engine="codex", language="zh", model="m-other")
+    assert (bad.status_code, bad.json()["code"]) == (400, "team_employee_invalid")
+    chosen = _tool(h, token, "space_create", name="Other", slug="other").json()["result"]["id"]
+    picked = _tool(h, token, "employee_assistant_enable", space=chosen, engine="claude", language="en",
+                   model="m-other", thinking_level="low").json()["result"]
+    assert (picked["engine"], picked["model"], picked["effort"]) == ("claude", "m-other", "low")

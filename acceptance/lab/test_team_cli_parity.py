@@ -1,4 +1,4 @@
-"""Team · 工具对齐 Multica CLI：W-950 ~ W-955、W-977、W-1102 ~ W-1110。
+"""Team · 工具对齐 Multica CLI：W-950 ~ W-955、W-1156、W-977、W-1102 ~ W-1110。
 
 用户本人（Solo 会话令牌）和数字员工（运行令牌）各验。工具入口只在节点回环上开放，所以要 docker exec 进节点容器去打，
 只在测试机上跑。W-953 要让数字员工在节点上真起一次运行才有运行令牌（[双]：Claude、Codex 各跑）。
@@ -15,7 +15,7 @@ import pytest
 
 from lab import Cp, Node, acc_name
 from test_team_employees import add_member, new_employee, space_with_employees
-from test_team_solo import call, code_of, issue_token, loopback, solo_token
+from test_team_solo import call, code_of, issue_token, listing, loopback, solo_token
 from test_team_spaces import new_space
 from test_team_tools import ENGINES, must, need_docker, new_issue, run_token, team, tool_via_node, wait_run
 
@@ -61,6 +61,31 @@ def test_solo_creates_updates_space_and_invites_member(cp: Cp, me: Node, tmp_acc
             assert bob
             refused(node_id, bob, "space_update", 403, "team_admin_required", space=sid, name="acc-hacked")
             refused(node_id, bob, "space_member_invite", 403, "team_admin_required", space=sid, user=acct.username)
+        finally:
+            must(team("DELETE", f"/spaces/{sid}", me), "删 Solo 建的空间")
+
+
+@pytest.mark.case("W-1156")
+@pytest.mark.weekly
+def test_solo_enables_amadeus_in_a_space_created_by_tool(cp: Cp, me: Node) -> None:
+    need_docker()
+    node_id = str(me.login["node"]["id"])
+    with solo_token(me) as token:
+        slug = acc_name("solo-bea")
+        sid = ok(node_id, token, "space_create", name=slug, slug=slug)["id"]
+        try:
+            names = {t["name"] for t in listing(node_id, token, "employee")[1]["result"]["tools"]}
+            assert "employee_assistant_enable" in names, names
+            assert must(team("GET", f"/spaces/{sid}/employees", me), "列员工") == [], "space_create 不带 Amadeus"
+            made = ok(node_id, token, "employee_assistant_enable", space=sid, engine="codex", language="zh")
+            assert made["created"] is True and made["name"] == "Amadeus" and made["system_key"] == "beatrice"
+            assert made["owner_id"] == me.login["user"]["id"] and made["engine"] == "codex" and made["model"]
+            listed = must(team("GET", f"/spaces/{sid}/employees", me), "列员工")
+            assert [e["id"] for e in listed] == [made["id"]]
+            again = ok(node_id, token, "employee_assistant_enable", space=sid, engine="claude", language="zh")
+            assert (again["id"], again["created"], again["engine"]) == (made["id"], False, "codex")
+            refused(node_id, token, "employee_assistant_enable", 400, "team_employee_invalid", space=sid,
+                    engine="codex", language="zh", model=made["model"])
         finally:
             must(team("DELETE", f"/spaces/{sid}", me), "删 Solo 建的空间")
 

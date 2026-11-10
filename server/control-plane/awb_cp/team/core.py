@@ -425,7 +425,7 @@ USER_TOOLS = frozenset({
     "project_resource_list", "project_resource_remove", "project_resource_update", "project_status",
     "project_update",
     "attachment_download", "attachment_upload",
-    "employee_archive", "employee_avatar", "employee_copy", "employee_create", "employee_env_get",
+    "employee_archive", "employee_assistant_enable", "employee_avatar", "employee_copy", "employee_create", "employee_env_get",
     "employee_env_set", "employee_get", "employee_list", "employee_restore", "employee_runs",
     "employee_skills_add", "employee_skills_list", "employee_skills_set", "employee_update",
     "squad_copy", "squad_create", "squad_delete", "squad_get", "squad_list", "squad_member_add", "squad_member_list",

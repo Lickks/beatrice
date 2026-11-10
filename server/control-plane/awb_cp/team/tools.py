@@ -1961,6 +1961,29 @@ def employee_create(session: Session, ctx: TeamContext, ident: RunIdentity, args
     return employee_view(session, row, _viewer(ident))
 
 
+@_tool("employee_assistant_enable", "employee", "Enable this team space's built-in assistant Amadeus (Multica's "
+       "Mika set-up). A space has at most one: if it exists (even renamed) it is returned unchanged with created=false, "
+       "otherwise it is created, owned by your owner, open to the whole space and allowed to manage employees. "
+       "space_create does not add it; call this right after creating a space when the person wants the assistant. "
+       "Give model and thinking_level together, or neither to take the owner's default model for the engine.", {
+           "engine": _p("string", "claude or codex", enum=["claude", "codex"]),
+           "language": _p("string", "Language of its description and chat starters: the person's language",
+                          enum=["zh", "en"]),
+           "model": _p("string", "Model id from the engine's model catalog"),
+           "thinking_level": _p("string", "Reasoning effort (may be empty for models without levels)"),
+       }, required=("engine", "language"), visible=_may_manage_employees)
+def employee_assistant_enable(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.employees import employee_view
+
+    owner = _creator(session, ident)
+    body = {("effort" if k == "thinking_level" else k): v for k, v in args.items()}
+    row, created = _svc(ctx, "employees", "ensure_beatrice_in")(ctx, session, space_id=ident.space_id,
+                                                                 owner_id=owner, body=body)
+    if created:
+        _svc(ctx, "employees", "push_after_commit")(ctx, session, [row.user_id])
+    return {**employee_view(session, row, _viewer(ident)), "created": created}
+
+
 @_tool("employee_copy", "employee", "Copy a digital employee into a new one (multica agent copy), in this team space "
        "or, for a person acting as themselves, into another team space they belong to (target_space). "
        "Instructions, model, avatar, access and skills are copied (into another space a skill with the same name is "
