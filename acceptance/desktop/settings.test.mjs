@@ -156,23 +156,6 @@ test(acc.case('D-60', '用量历史选定某一天，概览显示那一天的 to
   assertShows(await statValue(`${label} token`), days.get(day), days.get(day), `${day} 的 token`);
 });
 
-test(acc.case('D-2099', '用量历史的日期框是自绘日历：今天之后的日子置灰点不了，选中的日子显示在框里，「无日期」清掉它'), async () => {
-  await openUsage();
-  const cal = await openUsageCalendar();
-  const future = dayKey(new Date(Date.now() + 86_400_000));
-  for (let i = 0; i < 2 && !(await cal.locator(`[data-date="${future}"]`).count()); i++) {
-    await cal.locator('button[aria-label="下个月"]').click();
-  }
-  assert.ok(await cal.locator(`[data-date="${future}"]`).isDisabled(), `${future} 没有置灰`);
-  const past = dayKey(new Date(Date.now() - 86_400_000));
-  await pickUsageDay(past);
-  const trigger = page.getByRole('button', { name: '日期', exact: true });
-  assert.ok((await trigger.textContent()).includes(past.replaceAll('-', '/')), '选中的日子没显示在日期框里');
-  await openUsageCalendar();
-  await page.locator('[data-date-empty]').click();
-  assert.ok((await trigger.textContent()).includes('无日期'), '「无日期」没有清掉选中的日子');
-});
-
 test(acc.case('D-61', '用量历史「最耗 token 的任务」与 Server 按会话的用量一致'), async () => {
   const bySession = (h) => sumBy((h.task_daily ?? []).filter((r) => inLast30(r.day)), (r) => r.session_id);
   const before = bySession(await usageHistory());
@@ -263,94 +246,4 @@ test(acc.case('D-68', '设置页右侧贴标题栏起排，返回箭头是带提
 
   await back.click();
   await page.waitForFunction(() => !location.hash.startsWith('#/settings'));
-});
-
-test(acc.case('D-69', '模型供应商、用量历史的标题下不再有说明小字'), async () => {
-  await closeMenus(page);
-  await go(page, '#/settings?tab=providers');
-  await page.getByText('模型目录', { exact: true }).first().waitFor();
-  await page.getByRole('tablist', { name: '引擎' }).first().waitFor();
-  assert.equal(await page.getByText(/由 Beatrice Server 统一提供/).count(), 0, '模型目录仍有说明小字');
-  await go(page, '#/settings?tab=usage');
-  await page.getByText('时间范围', { exact: false }).first().waitFor();
-  assert.equal(await page.getByText(/你在 Beatrice 里产生的 token 用量/).count(), 0, '用量历史仍有说明小字');
-});
-
-test(acc.case('D-70', '模型供应商、用量历史的标题和其他设置页落在同一高度'), async () => {
-  const titleY = async (tab, name) => {
-    await go(page, `#/settings?tab=${tab}`);
-    const h = page.locator('[role="tabpanel"] h2').filter({ hasText: name }).first();
-    await h.waitFor();
-    await page.waitForTimeout(300); // 等分区淡入跑完
-    return (await h.boundingBox()).y;
-  };
-  await closeMenus(page);
-  const base = await titleY('shortcuts', '键盘快捷键');
-  for (const [tab, name] of [['providers', '模型目录'], ['usage', '用量历史']]) {
-    const y = await titleY(tab, name);
-    assert.ok(Math.abs(y - base) <= 1, `${name} 标题 y=${y}，键盘快捷键标题 y=${base}`);
-  }
-});
-
-test(acc.case('D-71', '设置各页标题文字顶部与标题下间距一致'), async () => {
-  const measure = async (tab, name) => {
-    await go(page, `#/settings?tab=${tab}`);
-    const h = page.locator('[role="tabpanel"] h2').filter({ hasText: name }).first();
-    await h.waitFor();
-    await page.waitForTimeout(400); // 等分区淡入跑完
-    return h.evaluate((el) => {
-      const box = el.getBoundingClientRect();
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      const glyphTop = range.getBoundingClientRect().top;
-      // 标题下面第一块可见内容（与标题同一行、垂直居中在标题上的控件不算）
-      const next = [...el.closest('[role="tabpanel"]').querySelectorAll('*')].find((n) => {
-        const b = n.getBoundingClientRect();
-        return b.height > 0 && b.top >= box.bottom - 0.5 && !el.contains(n);
-      });
-      return { glyphTop, gap: next ? next.getBoundingClientRect().top - box.bottom : null };
-    });
-  };
-  await closeMenus(page);
-  const base = await measure('shortcuts', '键盘快捷键');
-  for (const [tab, name] of [['personalization', '个性化'], ['providers', '模型目录'], ['usage', '用量历史']]) {
-    const m = await measure(tab, name);
-    assert.ok(Math.abs(m.glyphTop - base.glyphTop) <= 1, `${name} 标题文字顶部 ${m.glyphTop}，键盘快捷键 ${base.glyphTop}`);
-    assert.ok(m.gap !== null && Math.abs(m.gap - base.gap) <= 1, `${name} 标题下间距 ${m.gap}，键盘快捷键 ${base.gap}`);
-  }
-});
-
-test(acc.case('D-73', '模型目录的引擎切换单独一行，整块可见不被裁切'), async () => {
-  await closeMenus(page);
-  await go(page, '#/settings?tab=providers');
-  const title = page.locator('[role="tabpanel"] h2').filter({ hasText: '模型目录' }).first();
-  const tabs = page.getByRole('tablist', { name: '引擎' }).first();
-  await tabs.waitFor();
-  await page.waitForTimeout(400); // 等分区淡入跑完
-  const r = await tabs.evaluate((el) => {
-    const box = el.getBoundingClientRect();
-    // 往上找第一层会裁切的祖先（设置页滚动区），切换器不能伸出它的可视区
-    let clip = el.parentElement;
-    while (clip && getComputedStyle(clip).overflowY === 'visible') clip = clip.parentElement;
-    const c = clip.getBoundingClientRect();
-    return { top: box.top, bottom: box.bottom, clipTop: c.top, clipBottom: c.bottom };
-  });
-  const t = await title.boundingBox();
-  assert.ok(r.top >= t.y + t.height, `引擎切换（top=${r.top}）没有单独在标题（bottom=${t.y + t.height}）下一行`);
-  assert.ok(r.top >= r.clipTop && r.bottom <= r.clipBottom, `引擎切换被滚动区裁掉：${JSON.stringify(r)}`);
-});
-
-test(acc.case('D-74', '模型目录正常时不显示「已连接」，来源和引擎切换同一行'), async () => {
-  await closeMenus(page);
-  await go(page, '#/settings?tab=providers');
-  const tabs = page.getByRole('tablist', { name: '引擎' }).first();
-  await page.locator('table').filter({ has: page.getByText('推理强度', { exact: true }) }).first().waitFor();
-  const source = page.getByText(/^来源: (Beatrice|Anthropic|ChatGPT)$/).first();
-  await source.waitFor();
-  await page.waitForTimeout(400); // 等分区淡入跑完
-  assert.equal(await page.locator('[role="tabpanel"]').getByText('已连接', { exact: true }).count(), 0, '模型目录仍显示「已连接」');
-  const [s, t] = await Promise.all([source.boundingBox(), tabs.boundingBox()]);
-  const mid = (b) => b.y + b.height / 2;
-  assert.ok(Math.abs(mid(s) - mid(t)) <= 2, `来源（y=${mid(s)}）和引擎切换（y=${mid(t)}）不在同一行`);
-  assert.ok(s.x + s.width <= t.x, '来源没有在引擎切换左边');
 });

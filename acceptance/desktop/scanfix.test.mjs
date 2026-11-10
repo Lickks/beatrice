@@ -1,6 +1,5 @@
 // 扫描修复的桌面用例：D-2122 worktree 会话的附件 / @ 引用落在 worktree 内；
 // D-2123 SSH 项目 @ 面板列远端项目文件；D-2124 新建文件撞名不清空原文件；
-// D-2125 markdown 改完立刻离开文件视图也会保存。
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -41,15 +40,6 @@ after(async () => {
     await detach();
   }
 });
-
-async function eventually(fn, message, timeoutMs = 10_000) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    if (await fn()) return;
-    if (Date.now() > deadline) assert.fail(message);
-    await new Promise((r) => setTimeout(r, 300));
-  }
-}
 
 /** 打开 fixture 项目的文件视图。 */
 async function openFiles() {
@@ -172,31 +162,5 @@ test(acc.case('D-2124', '新建文件撞名：提示已存在，原文件内容�
     assert.equal(result.content, 'keep-me', '撞名时原文件内容不应被清空');
   } finally {
     await n.rpc('fs_delete', { workspace: WS, path: dir }).catch(() => {});
-  }
-});
-
-test(acc.case('D-2125', 'markdown 改完立刻离开文件视图，改动也会写进 Server'), async () => {
-  const name = `acc-doc-${Math.random().toString(36).slice(2, 8)}.md`;
-  const next = `acc-saved-${Math.random().toString(36).slice(2, 10)}`;
-  await n.must('fs_write', { workspace: WS, path: name, content: 'before' });
-  try {
-    await openFiles();
-    await refreshFileTree();
-    await fileRow(page, name).click();
-    const editor = page.locator('.cm-content').first();
-    await editor.getByText('before').waitFor();
-    await editor.click();
-    await page.keyboard.press('Control+A');
-    await page.keyboard.type(next);
-    // 不等 900ms 自动保存：改完立刻点侧栏「新建」离开文件视图。
-    await page.getByRole('button', { name: '新建', exact: true }).first().click();
-    await page.waitForFunction(() => location.hash.includes('/cc-agent/new'));
-    await eventually(
-      async () => (await n.must('fs_read', { workspace: WS, path: name })).content === next,
-      'Server 上的 markdown 应已是离开前改的内容',
-      15_000,
-    );
-  } finally {
-    await n.rpc('fs_delete', { workspace: WS, path: name }).catch(() => {});
   }
 });

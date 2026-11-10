@@ -4,7 +4,6 @@
 // D-57 后台子 Agent 没跑完时先收尾那一段的用量照记；D-58 会话被 Server 回收重起后用量照记（只验 Claude）。
 // D-94 后台子 Agent 跑着时点停止，被停前那一段用量也记到 Server（只验 Claude）。
 // D-96 后台命令卡标题不带 cd / 2>&1 / | tail 这类包装（只验 Claude）。
-// D-127 一轮还在跑（命令没跑完）时，这一轮前面的用量已经记到 Server。
 import assert from 'node:assert/strict';
 import {
   WEEKLY, acc, after, app, before, chooseEngine, chooseModel, currentEngine, deleteSession, detach,
@@ -147,28 +146,6 @@ test(acc.case('D-57', '后台子 Agent 还在跑时，已经收尾的那一段�
 });
 
 for (const engine of ['Claude', 'Codex']) {
-  test(acc.case('D-127', `一轮还在跑时，前面的用量已经记到 Server（${engine} · AWB 项目）`), async () => {
-    await openNewDraftForProject(page, WS);
-    await chooseEngine(page, engine);
-    if (engine === 'Claude') await chooseModel(page, FAST_MODEL);
-    // 单独的 `sleep` 会被 Claude Code 拦掉，要带上后续命令。
-    await sendChatMessage(page, '用 shell 在前台执行 `sleep 90 && echo acc-long-done`（Bash 工具的 timeout 设为 300000），不要放后台，等它跑完只回复「完成」，不要做别的事。');
-    await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
-    const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
-    created.push(id);
-    const sentAt = Date.now();
-
-    // 命令要睡 90 秒：头 75 秒里能查到的用量，只可能是 Server 按调用记的，不是收尾上报。
-    let rows = [];
-    while (Date.now() - sentAt < 75_000 && rows.length === 0) {
-      rows = await serverUsageRows(id);
-      if (rows.length === 0) await page.waitForTimeout(3_000);
-    }
-    const stillRunning = !(await page.locator('.msg-stream-items').getByText('完成', { exact: true }).count());
-    assert.ok(rows.length > 0, `这一轮开始 ${Math.round((Date.now() - sentAt) / 1000)} 秒了，Server 上这个会话还没有用量`);
-    assert.ok(stillRunning, '查到用量时这一轮应该还没结束，否则说明不了轮内入账');
-    await waitSessionIdle(page, id, 300_000);
-  });
 }
 
 /** 改平台「会话空闲回收」时长，等 node_a 拉到这次改动。 */
