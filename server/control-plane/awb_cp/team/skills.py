@@ -1586,3 +1586,73 @@ def _register_tools(ctx: TeamContext) -> None:
     tool("employee_skills_add", "employee", "Add skills to a digital employee, keeping the current ones; takes effect "
          "from its next run (multica agent skills add).", {"employee_id": _EMPLOYEE_REF, "skill_ids": ids_prop},
          ("employee_id", "skill_ids"))(mount_tool(False))
+
+    def managed(session: Session, ident: RunIdentity, ref: Any) -> tuple[tm.TeamEmployee, str]:
+        emp = _employee(session, ident, ref)
+        user_id = owner(session, ident)
+        if not can_manage_employee(session, emp, user_id):
+            raise TeamForbidden("only the employee's owner or a team-space owner / admin can change its skills",
+                                "team_employee_manage_forbidden")
+        return emp, user_id
+
+    def switch_tool(enabled: bool) -> Callable[..., Any]:
+        def handler(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+            from awb_cp.team.employees import _publish as publish_employee
+
+            emp, _user_id = managed(session, ident, args["employee_id"])
+            link = _link(session, emp, skill_of(session, ident, args["skill_id"]).id)
+            before = revisions.skills_snapshot(session, emp.user_id)
+            link.enabled = enabled
+            session.flush()
+            revisions.record(session, emp, **_actor(ident), run_id=ident.run_id,
+                             changes={"skills": (before, revisions.skills_snapshot(session, emp.user_id))})
+            publish_employee(session, "employee:updated", emp, ident.employee_id, ident.actor_type)
+            return {"skills": employee_skills(session, emp.user_id)}
+
+        return handler
+
+    for verb, on, what in (("enable", True, "Turn a skill attached to a digital employee back on"),
+                           ("disable", False, "Turn off a skill attached to a digital employee, keeping it attached")):
+        tool(f"employee_skill_{verb}", "employee", f"{what}; takes effect from its next run. Same permission as "
+             "employee_skills_set.", {"employee_id": _EMPLOYEE_REF, "skill_id": skill_ref},
+             ("employee_id", "skill_id"))(switch_tool(on))
+
+    @tool("employee_local_skill_list", "employee", "Skills a digital employee installed in its own workspace (outside "
+          "the team space's skill library), with whether each is turned off for its runs.",
+          {"employee_id": _EMPLOYEE_REF}, ("employee_id",))
+    def employee_local_skill_list(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        from awb_cp.team.employees import _node
+
+        emp = _employee(session, ident, args["employee_id"])
+        user_id, disabled = emp.user_id, set(emp.disabled_runtime_skills_json or [])
+        session.commit()  # 在节点上扫它的技能目录，不占着事务
+        result = _node(ctx_, user_id, "team_skill_list_local", {})
+        return {"skills": [{**item, "disabled": item.get("name") in disabled}
+                           for item in (result or {}).get("skills") or []]}
+
+    def local_switch(enabled: bool) -> Callable[..., Any]:
+        def handler(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+            from awb_cp.team.employees import _publish as publish_employee
+
+            name = str(args["name"]).strip()
+            if not name or len(name) > MAX_NAME or "/" in name:
+                raise TeamError("name must be a skill name from employee_local_skill_list", "team_skill_invalid")
+            emp, _user_id = managed(session, ident, args["employee_id"])
+            before = revisions.snapshot(emp)
+            current = [str(n) for n in emp.disabled_runtime_skills_json or [] if n != name]
+            emp.disabled_runtime_skills_json = current if enabled else sorted([*current, name])
+            revisions.record(session, emp, **_actor(ident), run_id=ident.run_id, changes=revisions.since(before, emp))
+            emp.updated_at = iso()
+            session.flush()
+            publish_employee(session, "employee:updated", emp, ident.employee_id, ident.actor_type)
+            return {"disabled_runtime_skills": emp.disabled_runtime_skills_json}
+
+        return handler
+
+    for verb, on, what in (("enable", True, "Turn a skill a digital employee installed itself back on"),
+                           ("disable", False, "Keep a skill a digital employee installed itself out of its runs "
+                                              "(the files stay)")):
+        tool(f"employee_local_skill_{verb}", "employee", f"{what}; takes effect from its next run. Same permission "
+             "as employee_skills_set.", {"employee_id": _EMPLOYEE_REF,
+                                         "name": _p("string", "Skill name from employee_local_skill_list")},
+             ("employee_id", "name"))(local_switch(on))

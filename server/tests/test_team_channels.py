@@ -404,3 +404,24 @@ def test_command_parsers_match_multica() -> None:
     assert ce.parse_issue_command("/issue  标题 \n描述\n\n") == ("标题", "描述")
     assert ce.parse_issue_command("/issues x") is None
     assert ce.parse_issue_command("/issue") == ("", "")
+
+
+def test_channel_tools_for_a_person() -> None:
+    x = setup()
+    token = api(x, "POST", "/v1/me/solo-token", x.alice, {"session_id": "s-1"})["token"]
+
+    def call(name, args, status=200):
+        r = x.h.client.post("/team/node/v1/tool", json={"token": token, "name": name, "args": {"space": "tsp", **args}},
+                            headers=x.h.default_node["headers"])
+        assert r.status_code == status, r.text
+        return r.json().get("result") if status == 200 else r.json()
+
+    listed = call("employee_channel_list", {"employee_id": x.emp})
+    assert [c["channel_type"] for c in listed["channels"]] == ["test"]
+    assert {t["type"] for t in listed["available_types"]} == {"dingtalk", "weaver"}
+    view = call("employee_channel_connect", {"employee_id": "Eve", "channel_type": "dingtalk",
+                                             "config": {"app_key": "ak-9", "app_secret": "sk-9"}})
+    assert view["config"] == {"app_key": "ak-9"} and "sk-9" not in str(view)
+    assert call("employee_channel_disconnect", {"channel_id": view["id"]}) == {"disconnected": view["id"]}
+    assert [c["channel_type"] for c in call("employee_channel_list", {"employee_id": x.emp})["channels"]] == ["test"]
+    assert call("employee_channel_disconnect", {"channel_id": view["id"]}, status=404)["code"] == "team_channel_not_found"

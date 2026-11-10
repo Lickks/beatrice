@@ -1783,11 +1783,15 @@ def employee_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
            "max_concurrent_tasks": _p("integer", "Max concurrent runs for this employee; the node may still queue runs while its memory is busy", minimum=1),
            "access": _p("string", "Who may invoke it: private (owner only) / members / space"),
            "access_members": _p("array", "User ids allowed when access is members", items={"type": "string"}),
+           "engine": _p("string", "Switch the engine; give model (from the new engine's catalog) in the same call, "
+                                  "thinking_level is reset unless given", enum=["claude", "codex"]),
            "ssh_enabled": _p("boolean", "SSH tool switch: whether it can reach the hosts registered for it "
                                         "(employee_ssh_host_*). Only a person acting as themselves"),
            "memory_enabled": _p("boolean", "Memory switch. Only a person acting as themselves"),
            "docs_enabled": _p("boolean", "Document tools switch (Word / Excel / PPT / PDF). Only a person acting as "
                                          "themselves"),
+           "allow_manage_employees": _p("boolean", "Whether it may create / copy / manage digital employees. Only a "
+                                                   "person acting as themselves who is a team-space owner / admin"),
        }, required=("employee_id",))
 def employee_update(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     from awb_cp.team.employees import employee_view
@@ -1799,13 +1803,16 @@ def employee_update(session: Session, ctx: TeamContext, ident: RunIdentity, args
                             "team_employee_manage_forbidden")
     rename = {"conversation_starters": "starters", "thinking_level": "effort", "max_concurrent_tasks": "max_concurrent"}
     fields = {rename.get(k, k): v for k, v in args.items() if k != "employee_id"}
-    switches = _svc(ctx, "employees", "SWITCH_FIELDS")
-    if switches & set(fields) and ident.actor_type != ACTOR_MEMBER:
-        raise TeamForbidden("digital employees cannot turn tool switches on or off; ask a person to change them in "
-                            "Beatrice", "team_employee_switch_forbidden")
+    person = _svc(ctx, "employees", "PERSON_FIELDS")
+    if person & set(fields):
+        _person_only(ident, "turn its switches on or off")
+    if ("allow_manage_employees" in fields and fields["allow_manage_employees"] != bool(target.allow_manage_employees)
+            and member_role(session, ident.space_id, owner) not in (ROLE_OWNER, ROLE_ADMIN)):
+        raise TeamForbidden("only a team space owner/admin can change whether this employee may manage employees",
+                            "team_employee_manage_employees_admin_only")
     row = _svc(ctx, "employees", "update_employee")(session, ctx, target.user_id, actor_user_id=owner, fields=fields,
                                                      **_actor(ident), run_id=ident.run_id,
-                                                     allowed=_svc(ctx, "employees", "SERVICE_FIELDS") | switches)
+                                                     allowed=_svc(ctx, "employees", "SERVICE_FIELDS") | person)
     return employee_view(session, row, _viewer(ident))
 
 
@@ -1833,6 +1840,17 @@ def employee_skills_list(session: Session, ctx: TeamContext, ident: RunIdentity,
                        for link, s in rows]}
 
 
+def _person(_session: Session, ident: RunIdentity) -> bool:
+    return ident.actor_type == ACTOR_MEMBER
+
+
+def _person_only(ident: RunIdentity, what: str) -> None:
+    """删除、转交、开关、它自己那份 MCP 这类：只有人自己（Solo 会话）能经工具做，数字员工调用一律拒。"""
+    if ident.actor_type != ACTOR_MEMBER:
+        raise TeamForbidden(f"digital employees cannot {what}; ask a person to do it in Beatrice",
+                            "team_employee_person_only")
+
+
 def _manageable(session: Session, ctx: TeamContext, ident: RunIdentity, ref: Any) -> tuple[tm.TeamEmployee, str]:
     """归档、恢复、改头像：照 Multica canManageAgent，令牌背后的人（员工的所有者）得能管目标员工。"""
     target = _employee(session, ident, ref)
@@ -1854,6 +1872,7 @@ def employee_archive(session: Session, ctx: TeamContext, ident: RunIdentity, arg
     target, owner = _manageable(session, ctx, ident, args["employee_id"])
     if target.archived_at:
         raise TeamConflict("employee is already archived", "team_employee_already_archived")
+    _svc(ctx, "employees", "_require_not_leading")(session, target)
     _svc(ctx, "employees", "archive_row")(ctx, session, target, owner)
     return employee_view(session, target, _viewer(ident))
 
@@ -2094,6 +2113,99 @@ _tool("employee_ssh_host_remove", "employee", "Remove an SSH host from a digital
       "is deleted too." + _SSH_NOTE,
       {"employee_id": _EMPLOYEE_REF, "host_id": _SSH_HOST_ID},
       required=("employee_id", "host_id"))(_ssh_host("remove", {"host_id": "id"}))
+
+
+@_tool("employee_transfer", "employee", "Hand a digital employee over to another member of this team space (multica "
+       "agent transfer): only the owner changes; its workspace, memory, quota, SSH hosts and access stay. Only for a "
+       "person acting as themselves who may manage it.", {
+           "employee_id": _EMPLOYEE_REF,
+           "to": _p("string", "The new owner: member name, username or user id"),
+       }, required=("employee_id", "to"), visible=_person)
+def employee_transfer(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.employees import employee_view
+
+    _person_only(ident, "hand an employee over")
+    target, _owner_id = _manageable(session, ctx, ident, args["employee_id"])
+    kind, user_id = _resolve_actor(session, ident.space_id, args["to"])
+    if kind != ACTOR_MEMBER:
+        raise _bad("to must be a member of this team space")
+    _svc(ctx, "employees", "transfer_row")(session, target, user_id, actor_type=ACTOR_MEMBER, actor_id=ident.employee_id)
+    return employee_view(session, target, _viewer(ident))
+
+
+@_tool("employee_delete", "employee", "Delete a digital employee for good: its runs are cancelled, its Linux account "
+       "and everything in its workspace and home are removed from the node, and it cannot be restored (archive it "
+       "instead to keep them; see employee_disk_usage for how much is freed). An employee leading a squad and the "
+       "built-in assistant cannot be deleted. Only for a person acting as themselves who may manage it; confirm "
+       "with the person before calling.", {"employee_id": _EMPLOYEE_REF}, required=("employee_id",), visible=_person)
+def employee_delete(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    _person_only(ident, "delete an employee")
+    target, _owner_id = _manageable(session, ctx, ident, args["employee_id"])
+    user_id = target.user_id
+    session.commit()  # 删除要等节点删 Linux 用户和个人目录，不占着事务
+    _svc(ctx, "employees", "delete_employee_flow")(ctx, user_id, actor_type=ACTOR_MEMBER, actor_id=ident.employee_id)
+    return {"id": user_id, "deleted": True}
+
+
+@_tool("employee_disk_usage", "employee", "How much disk a digital employee's workspace and home take on its node "
+       "(what deleting it would free); bytes is null when the node cannot tell. Same permission as employee_update.",
+       {"employee_id": _EMPLOYEE_REF}, required=("employee_id",))
+def employee_disk_usage(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    target, _owner_id = _manageable(session, ctx, ident, args["employee_id"])
+    user_id = target.user_id
+    session.commit()  # 节点上算目录大小，不占着事务
+    try:
+        size = _svc(ctx, "employees", "_node")(ctx, user_id, "user_data_size", {}, timeout=15)
+    except TeamError:
+        return {"bytes": None}
+    return {"bytes": size.get("bytes") if isinstance(size, dict) else None}
+
+
+@_tool("employee_cancel_runs", "employee", "Stop all queued and running runs of a digital employee (multica agent "
+       "cancel-tasks); each affected issue records it. Same permission as employee_update.",
+       {"employee_id": _EMPLOYEE_REF}, required=("employee_id",))
+def employee_cancel_runs(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    target, _owner_id = _manageable(session, ctx, ident, args["employee_id"])
+    return {"cancelled": ctx.services["runs"].cancel_for(session, employee_id=target.user_id, **_actor(ident),
+                                                         trail=True)}
+
+
+@_tool("employee_quota", "employee", "A digital employee's 5-hour token quota window: used, limit, used_pct, state "
+       "(ok / warning / exhausted, or unknown when its node cannot tell), unlimited and resets_at.",
+       {"employee_id": _EMPLOYEE_REF}, required=("employee_id",))
+def employee_quota(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.quota import fetch_quota
+
+    user_id = _employee(session, ident, args["employee_id"]).user_id
+    session.commit()  # 额度在归属节点上，不占着事务
+    return fetch_quota(ctx, user_id)
+
+
+@_tool("employee_usage", "employee", "Token usage and cost of a digital employee's finished runs: totals and per "
+       "day (multica agent usage).", {
+           "employee_id": _EMPLOYEE_REF,
+           "days": _p("integer", "Look back this many days including today (default 30)", minimum=1),
+           "tz": _p("string", "IANA time zone for the day boundaries (default UTC)"),
+       }, required=("employee_id",))
+def employee_usage(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team import usage
+
+    emp = _employee(session, ident, args["employee_id"])
+    n, zone = usage._days(args.get("days")), usage._tz(args.get("tz"))  # noqa: SLF001 - 同 HTTP 的口径
+    runs = usage.ended_runs(session, employee_id=emp.user_id, cutoff=usage._cutoff(n, zone))  # noqa: SLF001
+    return {"employee_id": emp.user_id, "days": n, "totals": usage.totals(runs), "daily": usage.daily(runs, zone)}
+
+
+@_tool("employee_revisions", "employee", "Change history of a digital employee's configuration, newest first: who "
+       "changed which field from what to what (instructions, model, skills, switches, owner…).", {
+           "employee_id": _EMPLOYEE_REF,
+           "limit": _p("integer", "Page size", minimum=1),
+           "before": _p("string", "next_cursor from the previous page"),
+       }, required=("employee_id",))
+def employee_revisions(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    emp = _employee(session, ident, args["employee_id"])
+    return _svc(ctx, "revisions", "history_page")(session, emp.user_id, before=args.get("before") or None,
+                                                  limit=args.get("limit") or 0)
 
 
 # ---------------------------------------------------------------------------
@@ -2398,3 +2510,57 @@ def employee_mcp_remove(session: Session, ctx: TeamContext, ident: RunIdentity, 
     _mcp_write_guard(ident)
     emp = _employee(session, ident, args["employee"])
     return {"servers": unassign(session, emp.user_id, _owner(session, ident), args["server"])}
+
+
+@_tool("employee_own_mcp_list", "mcp", "MCP servers in a digital employee's own configuration (added by its owner or "
+       "by itself with my_mcp_set), with transport and whether each is on; connection details are never returned. "
+       "Library servers assigned to it are listed by employee_mcp_list.", _MCP_EMPLOYEE_REF, required=("employee",))
+def employee_own_mcp_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.mcp import own_server_views
+
+    return {"servers": own_server_views(_employee(session, ident, args["employee"]).mcp_config_json)}
+
+
+def _own_mcp_write(session: Session, ctx: TeamContext, ident: RunIdentity, ref: Any,
+                   change: Callable[[Any], dict[str, Any]]) -> Any:
+    from awb_cp.team.mcp import own_server_views
+
+    _person_only(ident, "change another employee's MCP configuration")
+    target, owner = _manageable(session, ctx, ident, ref)
+    row = _svc(ctx, "employees", "update_employee")(
+        session, ctx, target.user_id, actor_user_id=owner, fields={"mcp_config": change(target.mcp_config_json)},
+        **_actor(ident), run_id=ident.run_id, allowed=_svc(ctx, "employees", "PERSON_FIELDS"))
+    return {"servers": own_server_views(row.mcp_config_json)}
+
+
+@_tool("employee_own_mcp_set", "mcp", "Add an MCP server to a digital employee's own configuration, or replace the "
+       "one with the same name as a whole; takes effect from its next run. For a server the whole team space shares, "
+       "use space_mcp_add + employee_mcp_add instead. Only for a person acting as themselves who may manage it.", {
+           **_MCP_EMPLOYEE_REF,
+           "name": _p("string", "Letters, numbers, - and _"),
+           "config": _p("object", "stdio {command, args?, env?} or remote {url, headers?, type?}")},
+       required=("employee", "name", "config"), visible=_person)
+def employee_own_mcp_set(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.mcp import with_own_server
+
+    return _own_mcp_write(session, ctx, ident, args["employee"],
+                          lambda doc: with_own_server(doc, args["name"], args["config"]))
+
+
+@_tool("employee_own_mcp_remove", "mcp", "Remove an MCP server from a digital employee's own configuration; takes "
+       "effect from its next run. Same permission as employee_own_mcp_set.",
+       {**_MCP_EMPLOYEE_REF, "name": _p("string", "Name of the server")}, required=("employee", "name"), visible=_person)
+def employee_own_mcp_remove(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.mcp import without_own_server
+
+    return _own_mcp_write(session, ctx, ident, args["employee"], lambda doc: without_own_server(doc, args["name"]))
+
+
+@_tool("employee_local_mcp_list", "mcp", "MCP servers a digital employee installed in its own workspace with the "
+       "engine's CLI (outside Beatrice's configuration); read only.", _MCP_EMPLOYEE_REF, required=("employee",))
+def employee_local_mcp_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    emp = _employee(session, ident, args["employee"])
+    user_id, engine = emp.user_id, emp.engine
+    session.commit()  # 在节点上读它的引擎配置，不占着事务
+    result = _svc(ctx, "employees", "_node")(ctx, user_id, "team_mcp_list_local", {"engine": engine})
+    return {"servers": (result or {}).get("servers") or []}

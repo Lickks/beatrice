@@ -1,4 +1,4 @@
-"""Team · Solo 会话以用户本人身份操作团队空间：W-910 ~ W-917、W-1157（经工具给数字员工登记 SSH 主机）。
+"""Team · Solo 会话以用户本人身份操作团队空间：W-910 ~ W-917、W-1157（经工具给数字员工登记 SSH 主机）、W-1158（经工具管员工的其余能力）。
 
 控制面这头（开关、令牌的签发和吊销）只经 /team/v1 验；工具入口只在节点回环上开放（`/internal/team`，
 令牌在请求体里），所以要调工具的用例 docker exec 进节点容器去打回环，只在测试机上跑。
@@ -304,3 +304,37 @@ def test_register_employee_ssh_host_through_tools(cp: Cp, me: Node) -> None:
             status, body = call(node_id, token, "employee_ssh_host_remove", space=sid, employee_id=emp["id"], host_id=host_id)
             assert status == 200, f"删主机失败: {status} {body!r:.300}"
         assert host_id not in [h["id"] for h in must(team("GET", f"/employees/{emp['id']}/ssh-hosts", me), "列主机")["hosts"]]
+
+
+@pytest.mark.case("W-1158")
+def test_manage_employee_through_tools(cp: Cp, me: Node) -> None:
+    need_docker()
+    node_id = str(me.login["node"]["id"])
+    with space_with_employees(cp, me) as (sid, made), solo_token(me) as token:
+        emp = new_employee(me, sid, made)
+
+        def ok(name: str, **args: Any) -> Any:
+            status, body = call(node_id, token, name, space=sid, **args)
+            assert status == 200, f"{name}: {status} {body!r:.300}"
+            return body["result"]
+
+        ok("employee_update", employee_id=emp["id"], engine="codex", model=lab_model(me, sid, "codex"),
+           allow_manage_employees=True)
+        got = must(team("GET", f"/employees/{emp['id']}", me), "读员工")
+        assert (got["engine"], got["allow_manage_employees"]) == ("codex", True)
+        ok("employee_own_mcp_set", employee=emp["id"], name="acc-mcp", config={"command": "acc-cmd", "env": {"T": "acc-secret"}})
+        servers = ok("employee_own_mcp_list", employee=emp["id"])["servers"]
+        assert [x["name"] for x in servers] == ["acc-mcp"] and "acc-secret" not in json.dumps(servers)
+        ok("employee_own_mcp_remove", employee=emp["id"], name="acc-mcp")
+        assert isinstance(ok("employee_local_mcp_list", employee=emp["id"])["servers"], list)
+        assert isinstance(ok("employee_local_skill_list", employee_id=emp["id"])["skills"], list)
+        assert ok("employee_quota", employee_id=emp["id"])["state"] != "unknown", "节点额度没取到"
+        assert ok("employee_usage", employee_id=emp["id"], days=7)["days"] == 7
+        fields = {r["field"] for r in ok("employee_revisions", employee_id=emp["id"])["revisions"]}
+        assert {"engine", "allow_manage_employees", "mcp_config"} <= fields, fields
+        assert ok("employee_cancel_runs", employee_id=emp["id"])["cancelled"] == 0
+        assert ok("employee_disk_usage", employee_id=emp["id"])["bytes"] is not None
+        assert ok("employee_delete", employee_id=emp["id"]) == {"id": emp["id"], "deleted": True}
+        made.remove(emp)  # 节点上已经删了，收尾只删空间
+        status, _body = call(node_id, token, "employee_get", space=sid, employee_id=emp["id"])
+        assert status == 404

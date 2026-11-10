@@ -240,6 +240,75 @@ def _media(items: Any) -> list[ce.Media]:
 
 
 # ---------------------------------------------------------------------------
+# 数字员工工具：查看、接入、断开聊天渠道（权限同界面：能管这个员工的人；数字员工按它所有者）
+# ---------------------------------------------------------------------------
+
+
+def _register_tools(ctx: TeamContext, supervisor: ce.Supervisor) -> None:
+    from awb_cp.team.tools import _EMPLOYEE_REF, _checked, _employee, _owner_role, _p
+
+    def tool(name: str, description: str, props: dict[str, Any], required: tuple[str, ...]) -> Any:
+        schema = {"type": "object", "properties": props, "additionalProperties": False, "required": list(required)}
+        return lambda fn: ctx.tools.register(name, category="employee", description=description,
+                                             input_schema=schema)(_checked(schema, fn))
+
+    def actor(session: Session, ident: Any) -> str:
+        user_id, role = _owner_role(session, ident)
+        if not user_id or role is None:
+            raise TeamForbidden("the acting person (or this employee's owner) is not a member of the team space",
+                                "team_channel_manage_forbidden")
+        return user_id
+
+    @tool("employee_channel_list", "Chat-app connections of a digital employee (people talk to it from that chat "
+          "app), plus the channel types the administrator has turned on and the config fields each one needs.",
+          {"employee_id": _EMPLOYEE_REF}, ("employee_id",))
+    def employee_channel_list(session: Session, _ctx: TeamContext, ident: Any, args: dict[str, Any]) -> Any:
+        emp = _employee(session, ident, args["employee_id"])
+        viewer = actor(session, ident)
+        rows = session.scalars(select(tm.TeamChannelInstallation).where(
+            tm.TeamChannelInstallation.employee_id == emp.user_id,
+            tm.TeamChannelInstallation.channel_type.in_(list(ce.active_types(ctx))),
+            tm.TeamChannelInstallation.status == "active").order_by(tm.TeamChannelInstallation.created_at))
+        enabled = ctx.service.channel_enabled_types()
+        return {"channels": [_view(session, row, viewer, supervisor) for row in rows],
+                "available_types": [{"type": t, "fields": [{"key": f.key, "secret": f.secret} for f in ce.SPECS[t].fields]}
+                                    for t in CHANNEL_PLATFORMS if t in enabled]}
+
+    @tool("employee_channel_connect", "Connect a digital employee to a chat app with a bot's credentials (fields from "
+          "employee_channel_list available_types); secret fields are stored and never returned. Only for the "
+          "employee's owner or a team-space owner / admin.", {
+              "employee_id": _EMPLOYEE_REF,
+              "channel_type": _p("string", "A type from available_types"),
+              "config": _p("object", "{field key: value} for that type"),
+          }, ("employee_id", "channel_type", "config"))
+    def employee_channel_connect(session: Session, _ctx: TeamContext, ident: Any, args: dict[str, Any]) -> Any:
+        emp = _employee(session, ident, args["employee_id"])
+        inst = connect(session, ctx, emp, actor(session, ident), args["channel_type"], args["config"])
+        view = _view(session, inst, actor(session, ident), supervisor)
+        session.commit()  # 先落库，再让 supervisor 连上它
+        supervisor.reconcile()
+        return view
+
+    @tool("employee_channel_disconnect", "Disconnect one chat-app connection of a digital employee (id from "
+          "employee_channel_list). Same permission as employee_channel_connect.",
+          {"channel_id": _p("string", "Connection id")}, ("channel_id",))
+    def employee_channel_disconnect(session: Session, _ctx: TeamContext, ident: Any, args: dict[str, Any]) -> Any:
+        user_id = actor(session, ident)
+        inst = session.get(tm.TeamChannelInstallation, args["channel_id"])
+        if inst is None or inst.status != "active" or inst.space_id != ident.space_id:
+            raise TeamNotFound("channel connection not found", "team_channel_not_found")
+        employee = session.get(tm.TeamEmployee, inst.employee_id)
+        if employee is None or not can_manage_employee(session, employee, user_id):
+            raise TeamForbidden("only the employee owner or a team space owner / admin can disconnect it",
+                                "team_channel_manage_forbidden")
+        inst.status, inst.revoked_at, inst.updated_at = "revoked", iso(), iso()
+        _publish_changed(session, inst, user_id)
+        session.commit()
+        supervisor.reconcile()
+        return {"disconnected": inst.id}
+
+
+# ---------------------------------------------------------------------------
 # 路由
 # ---------------------------------------------------------------------------
 
@@ -266,6 +335,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         ce.FACTORIES["test"] = TestChannel
     else:
         ce.FACTORIES.pop("test", None)
+    _register_tools(ctx, supervisor)
 
     @router.get("/v1/employees/{employee_id}/channels")
     def employee_channels(employee_id: str, user: dict = Depends(current_user)) -> Any:

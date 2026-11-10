@@ -951,10 +951,11 @@ def ensure_beatrice_in(ctx: TeamContext, session: Session, *, space_id: str, own
 EDITABLE_FIELDS = ("name", "avatar", "description", "instructions", "starters", "engine", "model", "effort",
                    "memory_enabled", "ssh_enabled", "docs_enabled", "max_concurrent", "allow_manage_employees", "mcp_config")
 #: 给 MCP 工具（第 7 项）的 update_employee 只放这几项：环境变量、MCP 留给人；Access 只有所有者能改（_apply_access）
-SERVICE_FIELDS = frozenset({"name", "avatar", "description", "instructions", "starters", "model", "effort", "max_concurrent",
-                            "access", "access_members"})
-#: 工具开关：只有人自己（Solo 会话里的 employee_update）能经工具改，数字员工不能给自己或别人开工具
-SWITCH_FIELDS = frozenset({"memory_enabled", "ssh_enabled", "docs_enabled"})
+SERVICE_FIELDS = frozenset({"name", "avatar", "description", "instructions", "starters", "engine", "model", "effort",
+                            "max_concurrent", "access", "access_members"})
+#: 只有人自己（Solo 会话里的 employee_update）能经工具改的：工具开关（数字员工不能给自己或别人开工具）、
+#: 「允许管理员工」（另要空间 owner / admin）、它自己那份 MCP（常带令牌）
+PERSON_FIELDS = frozenset({"memory_enabled", "ssh_enabled", "docs_enabled", "allow_manage_employees", "mcp_config"})
 _COLUMNS = {"starters": "starters_json", "mcp_config": "mcp_config_json"}
 
 

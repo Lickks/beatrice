@@ -67,7 +67,7 @@ def test_only_space_admin_changes_the_switch() -> None:
     # 数字员工自己经 employee_update 也改不了
     token, _ = e.token(employee=mine)
     r = e.call(token, "employee_update", {"employee_id": mine, "allow_manage_employees": True})
-    assert r.status_code == 400 and r.json()["code"] == "INVALID_ARGS"
+    assert r.status_code == 403 and r.json()["code"] == "team_employee_person_only"
 
 
 def test_employee_changes_access_only_for_its_owners_employees() -> None:
@@ -198,7 +198,7 @@ def test_tool_switches_only_for_a_person() -> None:
     e = SoloEnv()
     token, _ = e.token()
     r = e.call(token, "employee_update", {"employee_id": e.emp, "ssh_enabled": False})
-    assert r.status_code == 403 and r.json()["code"] == "team_employee_switch_forbidden", r.text
+    assert r.status_code == 403 and r.json()["code"] == "team_employee_person_only", r.text
     solo = e.solo_token()
     view = e.ok(solo, "employee_update", {"space": e.space, "employee_id": e.emp, "ssh_enabled": False,
                                           "docs_enabled": False, "memory_enabled": False})
@@ -206,3 +206,111 @@ def test_tool_switches_only_for_a_person() -> None:
     names = {t["name"] for t in e.list_tools(solo, "employee")["tools"]}
     assert {"employee_ssh_host_list", "employee_ssh_host_add", "employee_ssh_host_test", "employee_ssh_host_update",
             "employee_ssh_host_remove"} <= names
+
+
+PERSON_ONLY = {"employee_transfer", "employee_delete", "employee_own_mcp_set", "employee_own_mcp_remove"}
+NEW_TOOLS = PERSON_ONLY | {
+    "employee_disk_usage", "employee_cancel_runs", "employee_quota", "employee_usage", "employee_revisions",
+    "employee_skill_enable", "employee_skill_disable", "employee_local_skill_list", "employee_local_skill_enable",
+    "employee_local_skill_disable", "employee_channel_list", "employee_channel_connect", "employee_channel_disconnect",
+    "employee_own_mcp_list", "employee_local_mcp_list"}
+
+
+def _all_names(e: Env, token: str) -> set[str]:
+    names: set[str] = set()
+    for category in ("employee", "mcp"):
+        r = e.h.client.post("/team/node/v1/tools/list", json={"token": token, "category": category},
+                            headers=e.h.default_node["headers"])
+        names |= {t["name"] for t in r.json()["result"]["tools"]}
+    return names
+
+
+def test_person_can_do_everything_the_employee_page_does() -> None:
+    from test_team_solo_tools import SoloEnv
+
+    e = SoloEnv()
+    assert NEW_TOOLS <= _all_names(e, e.solo_token())
+    token, _ = e.token()
+    assert not PERSON_ONLY & _all_names(e, token)  # 数字员工看不到删除、转交、改别人那份 MCP
+    assert (NEW_TOOLS - PERSON_ONLY) <= _all_names(e, token)
+    r = e.call(token, "employee_delete", {"employee_id": e.emp})
+    assert r.status_code == 404 and r.json()["code"] == "UNKNOWN_TOOL"
+
+
+def test_engine_and_allow_manage_through_update() -> None:
+    from test_team_solo_tools import SoloEnv
+
+    e = SoloEnv()
+    solo, sp = e.solo_token(), {"space": e.space, "employee_id": e.emp}
+    r = e.call(solo, "employee_update", {**sp, "engine": "codex"})
+    assert r.status_code == 400 and r.json()["code"] == "team_employee_invalid"  # 换引擎要带模型
+    view = e.ok(solo, "employee_update", {**sp, "engine": "codex", "model": "gpt-x", "allow_manage_employees": True})
+    assert (view["engine"], view["model"], view["allow_manage_employees"]) == ("codex", "gpt-x", True)
+    # 不是空间 owner / admin 的人改不了「允许管理员工」
+    _add_member(e, e.bob)
+    bobs = _api_employee(e, e.bob, "Bobs")
+    r = e.call(e.solo_token(e.bob), "employee_update", {"space": e.space, "employee_id": bobs,
+                                                        "allow_manage_employees": True})
+    assert r.status_code == 403 and r.json()["code"] == "team_employee_manage_employees_admin_only", r.text
+
+
+def test_transfer_then_delete() -> None:
+    from test_team_solo_tools import SoloEnv
+
+    e = SoloEnv()
+    _add_member(e, e.bob)
+    solo = e.solo_token()
+    r = e.call(solo, "employee_transfer", {"space": e.space, "employee_id": e.emp, "to": "Eve"})
+    assert r.status_code == 400, r.text  # Eve 是数字员工，不是成员
+    assert e.ok(solo, "employee_transfer", {"space": e.space, "employee_id": e.emp, "to": "bob"})["owner_id"] == e.bob["id"]
+    other = e.employee(e.space, "Gone")
+    assert e.ok(solo, "employee_disk_usage", {"space": e.space, "employee_id": other}) == {"bytes": None}
+    assert e.ok(solo, "employee_delete", {"space": e.space, "employee_id": other}) == {"id": other, "deleted": True}
+    assert "user_delete" in [m for _n, m, _p in e.h.node_calls]
+    r = e.call(solo, "employee_get", {"space": e.space, "employee_id": other})
+    assert r.status_code == 404, r.text
+
+
+def test_reads_and_cancel() -> None:
+    e = Env()
+    e.h.node_handler = lambda _n, method, _p: {"window_start": None} if method == "team_quota" else {"ok": True}
+    token, _ = e.token()
+    assert e.ok(token, "employee_quota", {"employee_id": e.emp})["unlimited"] is True
+    usage = e.ok(token, "employee_usage", {"employee_id": e.emp, "days": 7})
+    assert usage["days"] == 7 and usage["employee_id"] == e.emp
+    e.ok(token, "employee_update", {"employee_id": e.emp, "description": "new"})
+    revs = e.ok(token, "employee_revisions", {"employee_id": e.emp, "limit": 5})["revisions"]
+    assert [r["field"] for r in revs] == ["description"]
+    assert e.ok(token, "employee_cancel_runs", {"employee_id": e.emp}) == {"cancelled": 1}  # 就是这次运行自己
+
+
+def test_skill_switches_and_local_skills() -> None:
+    e = Env()
+    e.h.node_handler = lambda _n, method, _p: {"skills": [{"name": "mine"}]} if method == "team_skill_list_local" else {}
+    with e.h.ctx.session() as s:
+        s.add(tm.TeamSkill(id="tsk_1", space_id=e.space, name="review", description="", content="x", config_json={},
+                           created_by=e.alice["id"], created_at="t", updated_at="t"))
+    token, _ = e.token()
+    e.ok(token, "employee_skills_add", {"employee_id": e.emp, "skill_ids": ["review"]})
+    skills = e.ok(token, "employee_skill_disable", {"employee_id": e.emp, "skill_id": "review"})["skills"]
+    assert [(x["name"], x["enabled"]) for x in skills] == [("review", False)]
+    skills = e.ok(token, "employee_skill_enable", {"employee_id": e.emp, "skill_id": "review"})["skills"]
+    assert [(x["name"], x["enabled"]) for x in skills] == [("review", True)]
+    assert e.ok(token, "employee_local_skill_disable", {"employee_id": e.emp, "name": "mine"}) == \
+        {"disabled_runtime_skills": ["mine"]}
+    assert e.ok(token, "employee_local_skill_list", {"employee_id": e.emp})["skills"] == [{"name": "mine", "disabled": True}]
+    e.ok(token, "employee_local_skill_enable", {"employee_id": e.emp, "name": "mine"})
+    assert e.ok(token, "employee_local_skill_list", {"employee_id": e.emp})["skills"] == [{"name": "mine", "disabled": False}]
+
+
+def test_own_and_local_mcp() -> None:
+    from test_team_solo_tools import SoloEnv
+
+    e = SoloEnv()
+    e.h.node_handler = lambda _n, method, p: {"servers": [{"name": "cli", "engine": p["engine"]}]}
+    solo, sp = e.solo_token(), {"space": e.space, "employee": e.emp}
+    servers = e.ok(solo, "employee_own_mcp_set", {**sp, "name": "acc", "config": {"command": "npx", "env": {"T": "s"}}})
+    assert [x["name"] for x in servers["servers"]] == ["acc"] and "npx" not in str(servers)
+    assert [x["name"] for x in e.ok(solo, "employee_own_mcp_list", sp)["servers"]] == ["acc"]
+    assert e.ok(solo, "employee_own_mcp_remove", {**sp, "name": "acc"}) == {"servers": []}
+    assert e.ok(solo, "employee_local_mcp_list", sp) == {"servers": [{"name": "cli", "engine": "claude"}]}
