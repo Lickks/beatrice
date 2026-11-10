@@ -103,7 +103,7 @@ codex 的余量事实是 OpenAI 的限流百分比窗口，不是 Claude 订阅�
 
 订阅模式已在真 ChatGPT Plus 账号上实测（2026-09-30 宿主机 codex-cli 0.159.2；
 2026-10-08 lab 节点 codex 0.158.0），逐条记录见
-[`Codex订阅模式接入待办.md`](../plans/Codex订阅模式接入待办.md) 的 E1–E13，要点：
+`docs/plans/Codex订阅模式接入待办.md` 的 E1–E13（该方案已办完删除，原文用 `git show 5ee2f8e95a^:docs/plans/Codex订阅模式接入待办.md` 查看），要点：
 
 - 托管模式（`chatgptAuthTokens`）能出字，`$CODEX_HOME` 里不写 auth.json，一轮对话后
   所有文件（含 `logs_2` / `state_5` / `memories_1` / `goals_1` / `sessions/`）扫不到
@@ -116,7 +116,11 @@ codex 的余量事实是 OpenAI 的限流百分比窗口，不是 Claude 订阅�
   daemon 重启照常（E12、E13）。
 
 宿主 CLI 与节点同用一份登录时，节点提前一小时主动续期，宿主 CLI 续期前重读文件直接用新的；
-这一点、订阅模式下重跑网关模式的八种撬法、托管模式下 plugin / hook / MCP 是否照常，仍待真机实测（同文 V3–V5）。
+这一点、订阅模式下重跑网关模式的八种撬法、托管模式下 plugin / hook / MCP 是否照常，仍待真机实测（同文 V3–V5）：
+
+- V3：节点提前续期后，宿主机上同时用 codex 跨过一次续期点，两边都不掉线。
+- V4：网关模式的八种撬法在订阅模式下重跑一遍。
+- V5：托管模式下 plugin / hook 信任 / MCP 是否照常（上次实测它们走 `chatgpt_base_url` 下的 `/backend-api/ps/*`）。
 
 ### 与桌面本地 codex 的边界要说清楚
 
