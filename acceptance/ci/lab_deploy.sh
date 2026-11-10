@@ -56,10 +56,12 @@ git checkout -q --detach "$sha"
 want=$(grep -m1 '^SCHEMA_VERSION' server/control-plane/awb_cp/control_store.py | tr -dc 0-9)
 docker exec beatrice-mysql sh -c "mysql -uroot -p\"\$MYSQL_ROOT_PASSWORD\" beatrice_control -e \"UPDATE schema_meta SET version=$want WHERE component='control-plane' AND version>$want\"" 2>/dev/null || true
 
-docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab \
-  up --build -d fake-model control-plane execution-node-a execution-node-b node-upgrade-target node-upgrader
+compose="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab"
+# 加假模型之前的分支没有 fake-model 服务（部署旧分支时也要能用）。
+fake=$($compose config --services | grep -x fake-model || true)
+$compose up --build -d $fake control-plane execution-node-a execution-node-b node-upgrade-target node-upgrader
 # 假模型的脚本是挂进去的，容器配置没变时 up 不会重启它；每次部署都重启一下，拿到这个提交的脚本。
-docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab restart fake-model
+[ -z "$fake" ] || $compose restart fake-model
 
 for port in 8787 8789 8790; do
   i=0
@@ -71,7 +73,7 @@ for port in 8787 8789 8790; do
 done
 # 管理端的网关地址存在库里，换代码不会跟着变：这个提交的 lab 有假模型就指向它（它把没带 ACC-FAKE 的请求原样转给真网关），
 # 没有（部署的是加假模型之前的分支）就指回 .env.lab 里的真网关，免得真模型请求打到不存在的服务上。
-if docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab config --services | grep -qx fake-model; then
+if [ -n "$fake" ]; then
   gateway=http://fake-model:3000
 else
   gateway=$(sed -n 's/^ANTHROPIC_BASE_URL=//p' deploy/docker/.env.lab)
