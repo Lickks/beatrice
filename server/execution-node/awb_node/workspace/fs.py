@@ -24,6 +24,7 @@ except ModuleNotFoundError:  # pragma: no cover - py<3.11
 
 from awb_common.isolation import merge_legacy_claude_enabled_plugins
 from awb_common.ownership import (
+    _DIR_FLAGS,
     SSH_KEYS_DIR,
     chown_fd_to_operator,
     chown_name_to_operator,
@@ -1037,8 +1038,6 @@ def fs_tree(
         else None
     )
 
-    _TYPE_NAMES = {"d": "dir", "f": "file"}
-
     def _to_items(paths: list[str]) -> list[dict[str, str]]:
         out: list[dict[str, str]] = []
         for p in paths:
@@ -1060,7 +1059,7 @@ def fs_tree(
             child_rel = p[len(base_prefix):]
             name = child_rel.rsplit("/", 1)[-1]
             full_rel = f"{start_rel}/{child_rel}" if start_rel else child_rel
-            out.append({"type": _TYPE_NAMES[kind], "name": name, "relPath": full_rel})
+            out.append({"type": kind, "name": name, "relPath": full_rel})
         return out
 
     items: list[dict[str, str]] = []
@@ -4479,10 +4478,9 @@ async def fs_stream_to_file(
     if target.exists():
         _reject_special_file(target, op="write")
     parts = _resolved_rel_parts(root, target)
-    parent_fd = await asyncio.to_thread(
+    parent_fd, name = await asyncio.to_thread(
         _open_parent_of, root, parts, uid=owner_uid, gid=owner_gid, create=True
     )
-    name = parts[-1]
     tmp_name = f"{UPLOAD_TMP_PREFIX}{uuid.uuid4().hex}.tmp"
     fd = -1
 

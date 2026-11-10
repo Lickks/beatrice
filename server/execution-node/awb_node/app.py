@@ -964,6 +964,13 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             return _error(e)
         except fsmod.FsError as e:
             return JSONResponse(status_code=400, content={"error": e.message, "code": e.code})
+        except Exception as e:
+            # 未预料的异常也回 JSON：客户端要把原因显示给用户，纯文本 500 只能报「empty body」。
+            logging.getLogger("awb.node").exception("fs_upload failed path=%s", path)
+            return JSONResponse(
+                status_code=500,
+                content={"error": redact_text(f"upload failed: {type(e).__name__}: {e}"), "code": "fs_upload_failed"},
+            )
 
     def download_auth(request: Request, authorization: str | None = Header(default=None)) -> AuthContext:
         token = extract_bearer(authorization) or ""

@@ -34,6 +34,7 @@ if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
 from awb_node.workspace import fs as fsmod  # noqa: E402
+from awb_common import ownership  # noqa: E402
 from awb_node.workspace.fs import (  # noqa: E402
     fs_stream_to_file,
     fs_write_bytes,
@@ -143,6 +144,8 @@ def test_fs_stream_to_file_chown_mode_and_parent(tmp_path: Path, monkeypatch) ->
         seen.append((fd, uid, gid, mode))
 
     monkeypatch.setattr(fsmod, "chown_fd_to_operator", fake_chown)
+    # 新建父目录由 ownership.open_operator_dir 逐级创建并 chown。
+    monkeypatch.setattr(ownership, "chown_fd_to_operator", fake_chown)
 
     async def source() -> AsyncIterator[bytes]:
         for _ in range(2):

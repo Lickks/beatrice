@@ -213,6 +213,24 @@ class DownloadTests(unittest.TestCase):
             params={"workspace": "proj", "path": path},
         )
 
+    def test_upload_into_new_subdir_then_tree_lists_it(self) -> None:
+        response = self._upload(self.alice_token, "uploads/a/b.txt", b"hello")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["result"]["size"], 5)
+
+        tree = self._rpc(self.alice_token, "fs_tree", {"workspace": "proj"})
+        self.assertEqual(tree.status_code, 200, tree.text)
+        items = {(i["type"], i["relPath"]) for i in tree.json()["result"]["items"]}
+        self.assertIn(("dir", "uploads/a"), items)
+        self.assertIn(("file", "uploads/a/b.txt"), items)
+
+    def test_upload_unexpected_error_returns_json(self) -> None:
+        with mock.patch("awb_node.workspace.fs.fs_stream_to_file", side_effect=RuntimeError("boom")):
+            response = self._upload(self.alice_token, "uploads/x.txt", b"x")
+        self.assertEqual(response.status_code, 500, response.text)
+        self.assertEqual(response.json()["code"], "fs_upload_failed")
+        self.assertIn("boom", response.json()["error"])
+
     def test_execution_node_excludes_global_routes_and_admin_rpc(self) -> None:
         paths = {getattr(route, "path", "") for route in self.app.routes}
         self.assertNotIn("/auth/login", paths)
