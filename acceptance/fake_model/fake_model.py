@@ -387,6 +387,11 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             body = None
         self.body = body
+        dump = os.environ.get("FAKE_MODEL_DUMP")  # 排查用：把模型请求原样存下来（目录），平时不设
+        if dump and (path.startswith("/v1/messages") or path.endswith("/responses")):
+            os.makedirs(dump, exist_ok=True)
+            with open(os.path.join(dump, f"{time.strftime('%H%M%S')}-{secrets.token_hex(3)}{path.replace('/', '_')}.json"), "wb") as f:
+                f.write(raw)
         try:
             if isinstance(body, dict) and path.startswith("/v1/messages"):
                 if self._fake_anthropic(path, body):

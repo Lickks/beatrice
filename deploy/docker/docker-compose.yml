@@ -57,8 +57,11 @@ services:
     command: ["python3", "-u", "/app/fake_model.py"]
     environment:
       FAKE_MODEL_UPSTREAM: ${ANTHROPIC_BASE_URL:?.env.lab 里要设 ANTHROPIC_BASE_URL（真网关）}
+      # 排查时在 .env.lab 里设 FAKE_MODEL_DUMP=/dump，模型请求原样存到宿主 /tmp/fake-model-dump
+      FAKE_MODEL_DUMP: ${FAKE_MODEL_DUMP:-}
     volumes:
       - ../../acceptance/fake_model:/app:ro
+      - /tmp/fake-model-dump:/dump
 
   mysql:
     image: mysql:8.0
