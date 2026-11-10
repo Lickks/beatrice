@@ -73,6 +73,8 @@ type FormState = {
   ldap: LdapSettingsPatch;
   /** 聊天工具渠道也走自己的接口存 */
   channels: ChannelSwitches;
+  /** 泛微 E10 桥接插件的令牌；留空 = 沿用已存的 */
+  weaverBridgeToken: string;
 };
 
 const LDAP_DEFAULT: LdapSettingsPatch = {
@@ -106,6 +108,7 @@ function toForm(settings: ControlSettings | null, ldap: LdapSettings | null = nu
     clearGitlabToken: false,
     ldap: toLdapForm(ldap),
     channels: { dingtalk: channels?.dingtalk === true, weaver: channels?.weaver === true },
+    weaverBridgeToken: "",
   };
 }
 
@@ -113,7 +116,7 @@ const SECTION_KEYS: Record<Exclude<SectionId, "overview">, (keyof FormState)[]> 
   access: ["publicUrl", "gatewayUrl", "gatewayKey", "clearGatewayKey"],
   auth: ["authMode", "codexAuthMode"],
   ldap: ["ldap"],
-  channels: ["channels"],
+  channels: ["channels", "weaverBridgeToken"],
   gitlab: ["gitlabUrl", "gitlabProject", "gitlabToken", "clearGitlabToken"],
   session: ["sessionIdleMinutes", "uploadMaxMb", "uploadSshEnabled", "workspaceQuotaEnabled", "workspaceQuotaMb"],
 };
@@ -139,8 +142,9 @@ function SecretInput({
   /** 已点清除，等保存 */
   clearing: boolean;
   onChange: (v: string) => void;
-  onClear: () => void;
-  onUndoClear: () => void;
+  /** 不给 = 这个密钥不能单独清除 */
+  onClear?: () => void;
+  onUndoClear?: () => void;
   label: string;
 }) {
   const [show, setShow] = useState(false);
@@ -156,7 +160,7 @@ function SecretInput({
     <div className="srow-secret">
       <input type={show ? "text" : "password"} autoComplete="off" aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} placeholder={configured ? "填写新值以更换" : "未配置"} />
       <button type="button" className="secondary" disabled={!value} onClick={() => setShow((v) => !v)}>{show ? "隐藏" : "显示"}</button>
-      {configured && <button type="button" className="danger" onClick={onClear}>清除</button>}
+      {configured && onClear && <button type="button" className="danger" onClick={onClear}>清除</button>}
     </div>
   );
 }
@@ -268,6 +272,7 @@ export default function SettingsPage() {
   const keyChanged = (key: keyof FormState) => {
     if (key === "gatewayKey") return form.gatewayKey.trim() !== "";
     if (key === "gitlabToken") return form.gitlabToken.trim() !== "";
+    if (key === "weaverBridgeToken") return form.weaverBridgeToken.trim() !== "";
     if (key === "ldap") return JSON.stringify(form.ldap) !== JSON.stringify(saved.ldap);
     if (key === "channels") return JSON.stringify(form.channels) !== JSON.stringify(saved.channels);
     return form[key] !== saved[key];
@@ -337,7 +342,8 @@ export default function SettingsPage() {
     }
     if (dirtyMap.channels) {
       try {
-        setChannels(await setChannelSettings(token, form.channels));
+        const bridgeToken = form.weaverBridgeToken.trim();
+        setChannels(await setChannelSettings(token, { ...form.channels, ...(bridgeToken ? { weaver_bridge_token: bridgeToken } : {}) }));
         if (Object.keys(built.patch).length === 0 && !dirtyMap.ldap) notifyOk("聊天工具渠道已保存");
       } catch (error) {
         notifyErr(`聊天工具渠道没保存：${errorMessage(error)}`);
@@ -549,10 +555,24 @@ export default function SettingsPage() {
           <SettingsRow label="泛微 E10" desc="打开后，数字员工可以连泛微 E10 工作消息里的机器人；还要在 E10 二开服务里部署桥接插件。">
             <Switch label="泛微 E10" checked={form.channels.weaver} onChange={(value) => setForm((current) => ({ ...current, channels: { ...current.channels, weaver: value } }))} />
           </SettingsRow>
+          <SettingsRow
+            label="泛微桥接令牌"
+            desc={`E10 里的桥接插件用它来取消息，填进插件配置 beatrice.bridge.token；至少 16 位。${channels ? ` ${secretDesc(channels.weaver_bridge_token_configured, channels.weaver_bridge_token_fingerprint)}` : ""}`}
+          >
+            <SecretInput label="泛微桥接令牌" value={form.weaverBridgeToken} configured={Boolean(channels?.weaver_bridge_token_configured)} clearing={false} onChange={(value) => setField("weaverBridgeToken", value)} />
+          </SettingsRow>
           {channels && !channels.public_base_url_configured && !saved.publicUrl ? (
             <Note tone="warn">打开前先在「对外访问」里填对外访问地址：成员第一次在聊天工具里找数字员工时，要打开这个地址关联 Beatrice 账号。</Note>
           ) : (
-            <Note>关掉某个平台后，已连接的机器人不再处理消息，重新打开后照常。连接、断开机器人在客户端数字员工详情的「能力 → 集成」里。</Note>
+            <>
+              <Note>关掉某个平台后，已连接的机器人不再处理消息，重新打开后照常。连接、断开机器人在客户端数字员工详情的「能力 → 集成」里。</Note>
+              {form.channels.weaver && saved.publicUrl && (
+                <Note>
+                  泛微 E10 桥接插件的 beatrice.bridge.url 填 <code>{saved.publicUrl.replace(/\/+$/, "")}</code>；机器人「自定义回调」的地址填{" "}
+                  <code>{saved.publicUrl.replace(/\/+$/, "")}/team/hooks/weaver/callback</code>。钉钉走 Stream 长连接，不用配回调，但控制面要能访问 api.dingtalk.com。
+                </Note>
+              )}
+            </>
           )}
         </Section>
       )}

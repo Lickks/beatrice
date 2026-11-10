@@ -7,8 +7,7 @@
     "connected": "Connected",
     "connecting": "Connecting",
     "error": "Error",
-    "disconnected": "Disconnected",
-    "unsupported": "Not available yet"
+    "disconnected": "Disconnected"
   },
   "field": {
     "app_key": "AppKey (Client ID)",
@@ -20,6 +19,7 @@
     "dingtalk": "Create an internal app with a Stream-mode robot on the DingTalk Open Platform, then paste its credentials.",
     "weaver": "Create an organization robot under Robot settings in E10 admin, then paste its token and custom callback secret."
   },
+  "callbackUrl": "Enter this address as the E10 robot's custom callback URL:",
   "connectTitle": "Connect {{platform}}",
   "connect": "Connect",
   "cancel": "Cancel",
@@ -33,7 +33,6 @@
   "alreadyConnected": "This digital employee is already connected to this platform. Disconnect it first.",
   "minLength": "At least {{count}} characters",
   "notConnected": "Not connected",
-  "adapterPending": "Messaging for this platform is still being built. You can save the connection now.",
   "connectedAt": "Connected {{date}}",
   "employeeIntro": "Bring this digital employee into your chat tools: members can message it directly, @ it in groups, or create issues with /issue. One robot per platform.",
   "settingsIntro": "Digital employees in this team space that are connected to chat tools. To connect a new robot, open the employee's Capabilities → Integrations.",

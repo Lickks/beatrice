@@ -490,14 +490,22 @@ export function testLdapSettings(token: string, settings: LdapSettingsPatch) {
 }
 
 /** 聊天工具渠道（数字员工接钉钉、泛微）按平台的开关；打开前要先有对外访问地址 */
-export type ChannelSettings = { dingtalk: boolean; weaver: boolean; public_base_url_configured: boolean };
+export type ChannelSettings = {
+  dingtalk: boolean;
+  weaver: boolean;
+  public_base_url_configured: boolean;
+  weaver_bridge_token_configured: boolean;
+  weaver_bridge_token_fingerprint: string | null;
+};
 export type ChannelSwitches = Pick<ChannelSettings, "dingtalk" | "weaver">;
+/** 保存时还可以顺带换泛微桥接令牌 */
+export type ChannelSettingsPatch = ChannelSwitches & { weaver_bridge_token?: string };
 
 export function getChannelSettings(token: string) {
   return rpc<ChannelSettings>(token, "admin_channel_settings_get");
 }
 
-export function setChannelSettings(token: string, switches: ChannelSwitches) {
+export function setChannelSettings(token: string, switches: ChannelSettingsPatch) {
   return rpc<ChannelSettings>(token, "admin_channel_settings_set", switches);
 }
 

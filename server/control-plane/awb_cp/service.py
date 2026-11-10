@@ -157,6 +157,9 @@ def operator_identifier(params: dict[str, Any]) -> str:
 #: 管理端能开关的聊天平台（ADR-0043）和开关存在 platform_settings 里的键
 CHANNEL_PLATFORMS = ("dingtalk", "weaver")
 CHANNEL_SETTINGS_KEY = "team.channels"
+#: 泛微 E10 桥接插件长轮询用的令牌（平台只有一个插件；照 GitLab 令牌的口径存库、不回原文）
+CHANNEL_WEAVER_BRIDGE_KEY = "team.channels.weaver_bridge"
+WEAVER_BRIDGE_TOKEN_MIN = 16
 
 
 class ControlPlaneError(RuntimeError):
@@ -614,14 +617,31 @@ class ControlPlaneService:
 
     def channel_settings_view(self) -> dict[str, Any]:
         enabled = self.channel_enabled_types()
-        return {**{t: t in enabled for t in CHANNEL_PLATFORMS}, "public_base_url_configured": bool(self.public_base_url())}
+        bridge = self._secret_view(self.weaver_bridge_token())
+        return {**{t: t in enabled for t in CHANNEL_PLATFORMS}, "public_base_url_configured": bool(self.public_base_url()),
+                "weaver_bridge_token_configured": bridge["configured"],
+                "weaver_bridge_token_fingerprint": bridge["fingerprint"]}
+
+    def weaver_bridge_token(self) -> str:
+        saved = self.store.get_platform_setting(CHANNEL_WEAVER_BRIDGE_KEY)
+        return str(saved.get("token") or "") if isinstance(saved, dict) else ""
 
     def public_base_url(self) -> str:
         """管理端「对外访问地址」（首次启动取 AWB_PUBLIC_BASE_URL）。"""
         return str(self.runtime_settings()["settings"].get("public_base_url") or "").rstrip("/")
 
     def set_channel_settings(self, params: dict[str, Any]) -> dict[str, Any]:
-        """``{dingtalk: bool, weaver: bool}``，没给的平台沿用原来的。成员关联账号的链接用对外访问地址，没填不能打开。"""
+        """``{dingtalk: bool, weaver: bool, weaver_bridge_token?: str}``，没给的沿用原来的；令牌给空串 = 清除。
+
+        成员关联账号的链接用对外访问地址，没填不能打开任何平台；泛微还要先有桥接令牌（E10 里的桥接插件拿它来取活）。
+        """
+        token = params.get("weaver_bridge_token")
+        if token is not None:
+            if not isinstance(token, str):
+                raise ControlPlaneError("weaver_bridge_token must be a string")
+            token = token.strip()
+            if token and len(token) < WEAVER_BRIDGE_TOKEN_MIN:  # 空串 = 清除
+                raise ControlPlaneError(f"weaver_bridge_token must be at least {WEAVER_BRIDGE_TOKEN_MIN} characters")
         enabled = self.channel_enabled_types()
         for t in CHANNEL_PLATFORMS:
             if t not in params:
@@ -631,6 +651,10 @@ class ControlPlaneService:
             (enabled.add if params[t] else enabled.discard)(t)
         if enabled and not self.public_base_url():
             raise ControlPlaneError("fill in the public base URL first: members open it to link their chat accounts")
+        if "weaver" in enabled and not (token if token is not None else self.weaver_bridge_token()):
+            raise ControlPlaneError("set the Weaver bridge token first: the E10 bridge plugin uses it to fetch messages")
+        if token is not None:
+            self.store.set_platform_setting(CHANNEL_WEAVER_BRIDGE_KEY, {"token": token}, updated_by="admin")
         self.store.set_platform_setting(CHANNEL_SETTINGS_KEY, {t: t in enabled for t in CHANNEL_PLATFORMS},
                                         updated_by="admin")
         return self.channel_settings_view()

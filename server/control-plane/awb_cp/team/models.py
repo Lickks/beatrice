@@ -1841,6 +1841,12 @@ class TeamChannelRunDelivery(ControlBase):
     thread_id: Mapped[str] = mapped_column(String(128), nullable=False, default="")
     #: 引用回复的平台消息 id
     reply_to: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    #: p2p / group：单聊发给 sender_id，群里发进 external_chat_id 并 @ 提问的人
+    chat_type: Mapped[str] = mapped_column(String(16), nullable=False, default="p2p")
+    sender_id: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    sender_name: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    #: 提问原文的开头（钉钉群里回复时做引用块）
+    quote: Mapped[str] = mapped_column(String(256), nullable=False, default="")
     #: pending / sent / failed / skipped
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
     error: Mapped[str | None] = mapped_column(Text, nullable=True)

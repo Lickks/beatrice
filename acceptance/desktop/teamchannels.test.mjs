@@ -1,12 +1,16 @@
-// Team · 聊天工具渠道（ADR-0043）：D-2271 员工详情「能力 → 集成」连接 / 断开泛微、钉钉；
+// Team · 聊天工具渠道（ADR-0043）：D-2273 员工详情「能力 → 集成」连接 / 断开泛微、钉钉；
 // D-2272 设置「消息渠道」按平台列出连了机器人的数字员工，能直接断开。
-// 开头经管理端接口打开钉钉、泛微，收尾还原；收发适配器还没写，连上后状态是「尚未接通」。
+// 开头经管理端接口打开钉钉、泛微（没有泛微桥接令牌就临时配一个），收尾还原。lab 没有真的钉钉应用和 E10 插件，
+// 连上后状态是「连接中」或「连接出错」。
 // 团队空间、数字员工经控制面对外接口准备；收尾删空间，再删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
 let switches;
+let ownBridgeToken = false;
+/** 机器人连上后，lab 里连不到真的钉钉 / E10，状态停在这两个之一 */
+const NOT_LIVE = /^(连接中|连接出错)$/;
 const cleanups = [];
 const aiUsers = [];
 
@@ -37,7 +41,10 @@ async function prepare() {
 
 before(async () => {
   switches = await admin('admin_channel_settings_get');
-  await admin('admin_channel_settings_set', { dingtalk: true, weaver: true });
+  ownBridgeToken = !switches.weaver_bridge_token_configured;
+  await admin('admin_channel_settings_set', {
+    dingtalk: true, weaver: true, ...(ownBridgeToken ? { weaver_bridge_token: 'acc-weaver-bridge-token-0001' } : {}),
+  });
   ({ page } = await app());
 });
 after(async () => {
@@ -53,7 +60,9 @@ after(async () => {
   }
   if (switches) {
     try {
-      await admin('admin_channel_settings_set', { dingtalk: switches.dingtalk, weaver: switches.weaver });
+      await admin('admin_channel_settings_set', {
+        dingtalk: switches.dingtalk, weaver: switches.weaver, ...(ownBridgeToken ? { weaver_bridge_token: '' } : {}),
+      });
     } catch (error) { errors.push(error); }
   }
   try {
@@ -64,7 +73,7 @@ after(async () => {
   if (errors.length) throw new AggregateError(errors, '收尾失败');
 });
 
-test(acc.case('D-2271', '员工详情「能力 → 集成」：钉钉、泛微各一行；泛微回调密钥不足 8 位时连接按不了，填够后连上显示「尚未接通」；断开要先确认，断开后回到「未连接」'), async () => {
+test(acc.case('D-2273', '员工详情「能力 → 集成」：钉钉、泛微各一行；泛微回调密钥不足 8 位时连接按不了，弹窗里给出 E10 回调地址；填够后连上显示「连接中」或「连接出错」；断开要先确认，断开后回到「未连接」'), async () => {
   const { token, space, emp } = await prepare();
   await go(page, `#/team/${space.id}/employees/${emp.id}`);
   await press(page.getByRole('tab', { name: '能力', exact: true }));
@@ -76,6 +85,7 @@ test(acc.case('D-2271', '员工详情「能力 → 集成」：钉钉、泛微�
 
   await press(weaver.getByRole('button', { name: '连接', exact: true }));
   const dialog = page.getByRole('dialog', { name: '连接泛微 E10' });
+  await seen(dialog.getByText(/^https?:\/\/\S+\/team\/hooks\/weaver\/callback$/), '弹窗里没给出 E10 机器人要填的回调地址');
   await dialog.getByLabel('机器人 Token', { exact: true }).fill('acc-robot-token');
   await dialog.getByLabel('回调密钥', { exact: true }).fill('short');
   const submit = dialog.getByRole('button', { name: '连接', exact: true });
@@ -83,7 +93,7 @@ test(acc.case('D-2271', '员工详情「能力 → 集成」：钉钉、泛微�
   await dialog.getByLabel('回调密钥', { exact: true }).fill(accName('cb'));
   await press(submit);
   await dialog.waitFor({ state: 'hidden' });
-  await seen(weaver.getByText('尚未接通', { exact: true }), '连上泛微后状态不是「尚未接通」');
+  await seen(weaver.getByText(NOT_LIVE), '连上泛微后状态不是「连接中」或「连接出错」');
   const listed = await must('GET', `/team/v1/employees/${emp.id}/channels`, { token });
   assert.deepEqual(listed.map((c) => c.channel_type), ['weaver']);
 
@@ -93,7 +103,7 @@ test(acc.case('D-2271', '员工详情「能力 → 集成」：钉钉、泛微�
   assert.deepEqual(await must('GET', `/team/v1/employees/${emp.id}/channels`, { token }), []);
 });
 
-test(acc.case('D-2272', '设置「消息渠道」：钉钉页签列出连了钉钉的数字员工（头像、名字、AppKey、尚未接通），泛微页签为空；断开后钉钉也空了'), async () => {
+test(acc.case('D-2272', '设置「消息渠道」：钉钉页签列出连了钉钉的数字员工（头像、名字、AppKey、连接中或连接出错），泛微页签为空；断开后钉钉也空了'), async () => {
   const { token, space, emp } = await prepare();
   const appKey = accName('ak');
   await must('POST', `/team/v1/employees/${emp.id}/channels`, {
@@ -104,7 +114,7 @@ test(acc.case('D-2272', '设置「消息渠道」：钉钉页签列出连了钉�
   const row = page.getByTestId('channel-installation');
   await seen(row.getByText(emp.name, { exact: true }), '消息渠道里没列出连了钉钉的员工');
   await seen(row.getByText(`AppKey ${appKey}`, { exact: false }), '行里没有 AppKey');
-  await seen(row.getByText('尚未接通', { exact: true }), '行里没有「尚未接通」');
+  await seen(row.getByText(NOT_LIVE), '行里没有「连接中」或「连接出错」');
   await press(page.getByRole('tab', { name: /^泛微 E10/ }));
   await seen(page.getByText('还没有数字员工连接泛微 E10', { exact: true }), '泛微页签不是空的');
   await press(page.getByRole('tab', { name: /^钉钉/ }));

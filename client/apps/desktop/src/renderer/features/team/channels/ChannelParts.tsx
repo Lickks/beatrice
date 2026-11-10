@@ -43,7 +43,6 @@ const STATE_TINT: Record<ConnectionState, string> = {
   connecting: STATE.orange.tint,
   error: STATE.red.tint,
   disconnected: STATE.gray.tint,
-  unsupported: STATE.gray.tint,
 };
 
 export function ConnectionChip({ connection }: { connection: ChannelInstallation['connection'] }) {
@@ -55,10 +54,11 @@ export function ConnectionChip({ connection }: { connection: ChannelInstallation
   );
 }
 
-/** 一行副标题：钉钉显示 AppKey，泛微没有不保密的配置，只显示连接时间 */
+/** 一行副标题：钉钉显示 AppKey，泛微显示第一条回调时记下的机器人名字，再加连接时间 */
 export function connectionSummary(t: TFunction, inst: ChannelInstallation): string {
   const parts: string[] = [];
   if (inst.config.app_key) parts.push(`AppKey ${inst.config.app_key}`);
+  if (inst.bot_name) parts.push(inst.bot_name);
   parts.push(t('connectedAt', { date: new Date(inst.created_at).toLocaleDateString() }));
   return parts.join(' · ');
 }
@@ -137,6 +137,14 @@ export function ConnectChannelDialog({ spaceId, employeeId, spec, onClose }: {
         >
           <DialogHeader title={t('connectTitle', { platform })} subtitle={spec ? t(`connectHint.${spec.type}`) : ''} />
           <form className="flex min-h-0 flex-col gap-4 overflow-y-auto px-6 pb-5 pt-2" noValidate onSubmit={(e) => void submit(e)}>
+            {spec?.callback_url && (
+              <div className="text-12 leading-5 text-[var(--text-secondary)]" data-testid="channel-callback-url">
+                {t('callbackUrl')}
+                <code className="mt-1 block select-all break-all rounded-md bg-[var(--surface-chip)] px-2 py-1 font-mono text-[var(--text-primary)]">
+                  {spec.callback_url}
+                </code>
+              </div>
+            )}
             {spec?.fields.map((f, i) => (
               <FormField key={f.key} label={t(`field.${f.key}`)}
                 hint={f.min_len > 1 ? t('minLength', { count: f.min_len }) : undefined}

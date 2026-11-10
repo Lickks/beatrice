@@ -7,8 +7,7 @@
     "connected": "接続済み",
     "connecting": "接続中",
     "error": "接続エラー",
-    "disconnected": "切断済み",
-    "unsupported": "未対応"
+    "disconnected": "切断済み"
   },
   "field": {
     "app_key": "AppKey（Client ID）",
@@ -20,6 +19,7 @@
     "dingtalk": "DingTalk オープンプラットフォームで社内アプリと Stream モードのロボットを作成し、認証情報を入力してください。",
     "weaver": "E10 管理画面の「ロボット設定」で組織ロボットを作成し、トークンとカスタムコールバックのシークレットを入力してください。"
   },
+  "callbackUrl": "E10 ロボットの「カスタムコールバック」にこのアドレスを入力してください：",
   "connectTitle": "{{platform}} に接続",
   "connect": "接続",
   "cancel": "キャンセル",
@@ -33,7 +33,6 @@
   "alreadyConnected": "このデジタル社員はすでにこのプラットフォームに接続しています。先に切断してください。",
   "minLength": "{{count}} 文字以上",
   "notConnected": "未接続",
-  "adapterPending": "このプラットフォームのメッセージ送受信は準備中です。接続設定は先に保存できます。",
   "connectedAt": "{{date}} に接続",
   "employeeIntro": "このデジタル社員をチャットツールにつなぎます。メンバーは直接メッセージしたり、グループで @ したり、/issue でタスクを作成できます。プラットフォームごとにロボットを 1 つ接続します。",
   "settingsIntro": "このチームスペースでチャットツールに接続しているデジタル社員です。新しいロボットはデジタル社員の詳細「機能 → 連携」から接続します。",

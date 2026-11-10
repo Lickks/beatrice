@@ -56,6 +56,8 @@ BINDING_TOKEN_TTL_SEC = 15 * 60
 CLAIM_STALE_SEC = 5 * 60
 #: 连接断开后重连的退避上限
 RECONNECT_MAX_SEC = 60.0
+#: 回复里引用提问原文最多带多少字
+QUOTE_CHARS = 256
 
 
 # ---------------------------------------------------------------------------
@@ -132,22 +134,34 @@ class InboundMessage:
     #: 平台自带的「新会话」入口（引擎也会认 /clear）
     force_fresh: bool = False
     media: list[Media] = field(default_factory=list)
+    #: 适配器补在用户原话前面的上下文（引用的消息、群里最近的聊天）；只进对话内容，不参与指令解析
+    context: str = ""
 
 
 @dataclass
 class OutboundMessage:
-    """发回平台的一条消息（Multica channel.OutboundMessage）。``direct_user_id`` 非空时私聊发给这个人。"""
+    """发回平台的一条消息（Multica channel.OutboundMessage）。
+
+    单聊发给 ``sender_id``；群里发进 ``chat_id``，``reply_to`` / ``sender_*`` / ``quote`` 给平台引用原消息、@ 提问的人。
+    ``direct_user_id`` 非空时不管在哪，都私聊发给这个人（绑定链接）。
+    """
 
     chat_id: str
     text: str
+    chat_type: str = P2P
     thread_id: str = ""
     reply_to: str = ""
     direct_user_id: str = ""
+    #: 这条回复答的是谁（平台用户 id / 显示名）
+    sender_id: str = ""
+    sender_name: str = ""
+    #: 提问原文的开头，平台没法按消息 id 引用时拿它做引用块
+    quote: str = ""
 
 
 class Channel(Protocol):
-    def connect(self, stop: threading.Event) -> None:
-        """连上平台并阻塞跑收消息循环，``stop`` 置位时返回；断了抛错，由 Supervisor 退避重连。"""
+    def connect(self, stop: threading.Event, ready: Callable[[], None]) -> None:
+        """连上平台后调 ``ready()``，然后阻塞跑收消息循环，``stop`` 置位时返回；断了抛错，由 Supervisor 退避重连。"""
 
     def send(self, out: OutboundMessage) -> str:
         """发一条消息，返回平台消息 id。"""
@@ -205,6 +219,30 @@ def parse_issue_command(body: str) -> tuple[str, str] | None:
         return None
     first, others = hit
     return first.strip(), others.rstrip(" \t\n")
+
+
+def format_quoted(sender: str, body: str) -> str:
+    """引用的一条消息渲染成 Markdown 引用块（Multica channel.FormatQuotedMessage）。"""
+    body = body.replace("\r\n", "\n").strip()
+    if not body:
+        return ""
+    quote = "\n".join("> " + line if line else ">" for line in body.split("\n"))
+    sender = " ".join(sender.split())
+    if sender:
+        for a, b in (("\\", "\\\\"), ("*", "\\*"), ("_", "\\_"), ("[", "\\["), ("]", "\\]"), ("`", "\\`")):
+            sender = sender.replace(a, b)
+        quote = f"> **{sender}:**\n>\n{quote}"
+    return quote
+
+
+def split_text(text: str, limit: int) -> list[str]:
+    """长回复按 ``limit`` 字切成几条，尽量在换行处断（Multica weaver splitMessage）。"""
+    out = []
+    while len(text) > limit:
+        cut = next((i for i in range(limit, limit // 2, -1) if text[i - 1] == "\n"), limit)
+        out.append(text[:cut].rstrip("\n"))
+        text = text[cut:]
+    return out + [text]
 
 
 # ---------------------------------------------------------------------------
@@ -433,6 +471,8 @@ class Router:
         content = msg.text
         if msg.chat_type == GROUP:
             content = f"{display_name(session, user_id)}：{content}"
+        if msg.context.strip():
+            content = f"{msg.context.strip()}\n\n{content}"
         attachment_ids = [self._save_media(session, inst, user_id, m) for m in msg.media]
         chats = self.ctx.services["chat"]
         try:
@@ -447,7 +487,9 @@ class Router:
         route.pending_fresh, route.updated_at = False, iso()
         session.add(tm.TeamChannelRunDelivery(
             run_id=sent["run_id"], installation_id=inst.id, space_id=inst.space_id, external_chat_id=msg.chat_id,
-            thread_id=msg.thread_id, reply_to=msg.message_id, status="pending", created_at=iso()))
+            thread_id=msg.thread_id, reply_to=msg.message_id, chat_type=msg.chat_type, sender_id=msg.sender_id,
+            sender_name=msg.sender_name[:128], quote=msg.command_text[:QUOTE_CHARS], status="pending",
+            created_at=iso()))
         seed = sent.get("title_seed")
         chat_id = chat.id
 
@@ -508,7 +550,9 @@ class Router:
 
     def _reply(self, msg: InboundMessage, res: Result, text: str) -> None:
         # 绑定链接只私聊发给本人（群里发出去别人也能点）
-        out = OutboundMessage(chat_id=msg.chat_id, text=text, thread_id=msg.thread_id, reply_to=msg.message_id,
+        out = OutboundMessage(chat_id=msg.chat_id, text=text, chat_type=msg.chat_type, thread_id=msg.thread_id,
+                              reply_to=msg.message_id, sender_id=msg.sender_id, sender_name=msg.sender_name,
+                              quote=msg.command_text[:QUOTE_CHARS],
                               direct_user_id=msg.sender_id if res.outcome == NEEDS_BINDING and msg.chat_type == GROUP
                               else "")
 
@@ -543,8 +587,9 @@ class Router:
             delivery.status = "skipped"
             return
         run_id, inst_id = delivery.run_id, delivery.installation_id
-        out = OutboundMessage(chat_id=delivery.external_chat_id, text=text, thread_id=delivery.thread_id,
-                              reply_to=delivery.reply_to)
+        out = OutboundMessage(chat_id=delivery.external_chat_id, text=text, chat_type=delivery.chat_type,
+                              thread_id=delivery.thread_id, reply_to=delivery.reply_to, sender_id=delivery.sender_id,
+                              sender_name=delivery.sender_name, quote=delivery.quote)
         event.listen(session, "after_commit", lambda _s: self.spawn(lambda: self._deliver(run_id, inst_id, out)),
                      once=True)
 
@@ -622,10 +667,15 @@ class Supervisor:
     @staticmethod
     def _run(link: _Link) -> None:
         delay = 1.0
-        while not link.stop.is_set():
+
+        def ready() -> None:
             link.state, link.error = "connected", ""
+
+        while not link.stop.is_set():
+            if link.state != "error":
+                link.state = "connecting"
             try:
-                link.channel.connect(link.stop)
+                link.channel.connect(link.stop, ready)
                 delay = 1.0
             except Exception as error:  # noqa: BLE001 - 断线重连
                 link.state, link.error = "error", str(error)[:500]
@@ -641,11 +691,9 @@ class Supervisor:
             self._links.clear()
 
     def state(self, inst: tm.TeamChannelInstallation) -> dict[str, str]:
-        """界面上的连接状态：connected / connecting / error / disconnected / unsupported（平台还没有适配器）。"""
+        """界面上的连接状态：connected / connecting / error / disconnected。重连中保留上一次的错误。"""
         if inst.status != "active":
             return {"state": "disconnected", "error": ""}
-        if inst.channel_type not in FACTORIES or inst.channel_type not in active_types(self.ctx):
-            return {"state": "unsupported", "error": ""}
         link = self._links.get(inst.id)
         if link is None:
             return {"state": "connecting", "error": ""}
@@ -661,6 +709,6 @@ class Supervisor:
                 raise RuntimeError("channel installation is disconnected")
             factory = FACTORIES.get(inst.channel_type)
             if factory is None:
-                raise RuntimeError(f"channel type {inst.channel_type} has no adapter yet")
+                raise RuntimeError(f"channel type {inst.channel_type} has no adapter")
             info = self.info(inst)
         return factory(info, None).send(out)  # 还没连上时只建一个发消息用的实例（Multica Config.Handler=nil）

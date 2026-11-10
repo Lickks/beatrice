@@ -56,7 +56,7 @@ export function EmployeeChannelsTab({ spaceId, employeeId, canManage, archived }
                   )}
                 </div>
                 <div className="mt-0.5 truncate text-12 text-muted-foreground">
-                  {inst ? connectionSummary(t, inst) : !spec.adapter_ready ? t('adapterPending') : t(`connectHint.${spec.type}`)}
+                  {inst ? connectionSummary(t, inst) : t(`connectHint.${spec.type}`)}
                 </div>
               </div>
               {inst && inst.can_manage && (

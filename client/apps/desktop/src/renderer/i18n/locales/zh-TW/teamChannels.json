@@ -7,8 +7,7 @@
     "connected": "已連線",
     "connecting": "連線中",
     "error": "連線出錯",
-    "disconnected": "已中斷",
-    "unsupported": "尚未接通"
+    "disconnected": "已中斷"
   },
   "field": {
     "app_key": "AppKey（Client ID）",
@@ -20,6 +19,7 @@
     "dingtalk": "在釘釘開放平台建立企業內部應用、開啟 Stream 模式機器人，把憑證填進來。",
     "weaver": "在 E10 後台「機器人設定」建立組織級機器人，填入它的 Token 和自訂回呼裡的密鑰。"
   },
+  "callbackUrl": "在 E10 機器人的「自訂回調」裡填這個位址：",
   "connectTitle": "連線{{platform}}",
   "connect": "連線",
   "cancel": "取消",
@@ -33,7 +33,6 @@
   "alreadyConnected": "這名數字員工已連了這個平台，請先中斷再連",
   "minLength": "至少 {{count}} 個字元",
   "notConnected": "未連線",
-  "adapterPending": "平台收發仍在接入中，可先儲存連線設定",
   "connectedAt": "{{date}} 連線",
   "employeeIntro": "把這名數字員工接進聊天工具：成員可以私訊它、在群組裡 @ 它，或用 /issue 建立任務。每個平台連一個機器人。",
   "settingsIntro": "這個團隊空間裡連了聊天工具的數字員工。要連線新的機器人，請到數字員工詳情的「能力 → 整合」操作。",

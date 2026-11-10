@@ -158,3 +158,29 @@ docker run -d \
 ### 3.3 升级执行器
 
 随 CP 一起换：CP 换成新版本镜像时，执行器也删掉旧容器、用同一个新版本 tag 按 3.2 重新起。`/etc/beatrice/ansible/` 不用动。
+
+## 4. 聊天工具渠道（可选）
+
+数字员工接钉钉、泛微 E10 都是可选功能，默认关闭。不用就跳过本节，什么都不用配。要用时，先在管理端「平台设置 → 对外访问」填好对外访问地址，再到「平台设置 → 聊天工具渠道」打开对应平台。
+
+### 4.1 钉钉
+
+- CP 容器要能访问外网的 `api.dingtalk.com`（HTTPS 443）和钉钉 Stream 网关（`wss://`，地址由钉钉下发）。CP 主动连钉钉，钉钉不需要访问 CP。
+- 需要代理时，给 CP 容器设 `HTTPS_PROXY`。
+- 每名数字员工对应钉钉开放平台上的一个企业内部应用：打开机器人能力，消息接收模式选 **Stream 模式**。员工所有者在客户端填 AppKey 和 AppSecret。
+
+### 4.2 泛微 E10
+
+- E10 要能访问 CP 的对外访问地址。机器人回调和桥接插件都由 E10 主动发起访问，CP 不会去连 E10。
+- 在管理端「聊天工具渠道」填一个**泛微桥接令牌**（至少 16 位随机串）后，再打开泛微。
+- 在 E10 二开服务里部署桥接插件。插件不在发布包里，源码在 Beatrice 代码仓的 `deploy/weaver-bridge/secondev-beatrice-bridge`，向研发要用 E10 二开 SDK 编译好的 jar，放进 `weaver-secondev-service`。配置项写在 `weaver-secondev-service.properties` 里，单机部署也可以用 JVM `-D` 参数传：
+
+  | 配置项 | 填什么 |
+  |---|---|
+  | `beatrice.bridge.url` | CP 的对外访问地址，例如 `https://beatrice.example.com` |
+  | `beatrice.bridge.token` | 管理端填的泛微桥接令牌 |
+  | `beatrice.bridge.tenant-key` | E10 租户 key（上传文件用） |
+  | `beatrice.bridge.employee-id` | 可选。上传文件记在哪个 E10 用户名下，不填就记在提问的人名下 |
+
+- 每名数字员工对应一个 E10 组织级机器人。在机器人设置里，「自定义回调」地址填 `<对外访问地址>/team/hooks/weaver/callback`，再设一个回调密钥（至少 8 位）。员工所有者在客户端填机器人 Token 和这个回调密钥。
+- 验收：插件启动后，日志里有 `beatrice bridge starting`。客户端里数字员工的泛微连接显示「已连接」。如果显示「连接出错」，悬停能看到原因，一般是插件没有在轮询：查 `beatrice.bridge.url` 能不能访问到，以及令牌是否一致。

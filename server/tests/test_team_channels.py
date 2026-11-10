@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
+from awb_cp.team import channel_dingtalk
 from awb_cp.team import channel_engine as ce
 from awb_cp.team import channels
 from awb_cp.team import models as tm
@@ -18,7 +19,8 @@ import team_harness
 from team_harness import TeamHarness
 
 SECRET = "test-secret-1"
-BOTH = {"dingtalk": True, "weaver": True}
+BRIDGE_TOKEN = "bridge-token-0123456789"
+BOTH = {"dingtalk": True, "weaver": True, "weaver_bridge_token": BRIDGE_TOKEN}
 
 
 @pytest.fixture(autouse=True)
@@ -27,6 +29,8 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> None:
                                                                      public_base_url="http://cp.test/"))
     monkeypatch.setenv("AWB_CHANNEL_TEST", "1")
     channels.TEST_OUTBOX.clear()
+    # 单测里钉钉连接线程不出网：开放平台一律答 503
+    monkeypatch.setattr(channel_dingtalk, "http_json", lambda url, body, headers: (503, {}))
 
 
 def setup(access: str = "space") -> SimpleNamespace:
@@ -106,7 +110,8 @@ def test_platforms_off_until_admin_enables_them() -> None:
     r = api(x, "POST", f"/v1/employees/{x.emp}/channels", x.alice, ding, status=400)
     assert r["code"] == "team_channel_type_disabled"
     # 只开钉钉：界面只列钉钉
-    assert x.h.service.set_channel_settings({"dingtalk": True}) == {
+    view = x.h.service.set_channel_settings({"dingtalk": True})
+    assert {k: view[k] for k in ("dingtalk", "weaver", "public_base_url_configured")} == {
         "dingtalk": True, "weaver": False, "public_base_url_configured": True}
     assert [t["type"] for t in api(x, "GET", "/v1/channels/config", x.bob)["types"]] == ["dingtalk"]
     view = api(x, "POST", f"/v1/employees/{x.emp}/channels", x.alice, ding)
@@ -137,11 +142,25 @@ def test_admin_switch_needs_public_url_and_bools(monkeypatch: pytest.MonkeyPatch
     h = TeamHarness()
     with pytest.raises(ControlPlaneError, match="public base URL"):
         h.service.set_channel_settings({"weaver": True})
-    assert h.service.channel_settings_view() == {"dingtalk": False, "weaver": False, "public_base_url_configured": False}
+    assert h.service.channel_settings_view() == {
+        "dingtalk": False, "weaver": False, "public_base_url_configured": False,
+        "weaver_bridge_token_configured": False, "weaver_bridge_token_fingerprint": None}
     h.service.apply_platform_settings({"public_base_url": "http://cp.example/"})
     with pytest.raises(ControlPlaneError, match="true or false"):
         h.service.set_channel_settings({"weaver": "yes"})
-    assert h.service.set_channel_settings({"weaver": True})["weaver"] is True
+    # 泛微要先有桥接令牌；令牌太短不收；只回是否配置和指纹，不回原文
+    with pytest.raises(ControlPlaneError, match="bridge token"):
+        h.service.set_channel_settings({"weaver": True})
+    with pytest.raises(ControlPlaneError, match="at least 16"):
+        h.service.set_channel_settings({"weaver": True, "weaver_bridge_token": "short"})
+    view = h.service.set_channel_settings({"weaver": True, "weaver_bridge_token": BRIDGE_TOKEN})
+    assert view["weaver"] is True and view["weaver_bridge_token_configured"] is True
+    assert BRIDGE_TOKEN not in str(view) and h.service.weaver_bridge_token() == BRIDGE_TOKEN
+    assert h.service.set_channel_settings({"weaver": False, "dingtalk": True})["weaver_bridge_token_configured"]
+    # 空串清除令牌；泛微开着时不能清
+    with pytest.raises(ControlPlaneError, match="bridge token"):
+        h.service.set_channel_settings({"weaver": True, "weaver_bridge_token": ""})
+    assert h.service.set_channel_settings({"weaver_bridge_token": ""})["weaver_bridge_token_configured"] is False
 
 
 def test_startup_retires_encrypted_secrets_column() -> None:
@@ -168,7 +187,7 @@ def test_config_lists_ui_platforms_without_test() -> None:
     x = setup()
     cfg = api(x, "GET", "/v1/channels/config", x.bob)
     assert cfg["enabled"] is True and [t["type"] for t in cfg["types"]] == ["dingtalk", "weaver"]
-    assert all(t["adapter_ready"] is False for t in cfg["types"])
+    assert [t["callback_url"] for t in cfg["types"]] == ["", "http://cp.test/team/hooks/weaver/callback"]
     weaver = cfg["types"][1]["fields"]
     assert {"key": "callback_secret", "secret": True, "min_len": 8} in weaver
 
@@ -184,7 +203,7 @@ def test_connect_validates_fields_permissions_and_uniqueness() -> None:
         status=400)
     api(x, "POST", path, x.alice, {"channel_type": "slack", "config": {}}, status=400)
     view = api(x, "POST", path, x.carol, ding)
-    assert view["config"] == {"app_key": "ak-1"} and view["connection"]["state"] == "unsupported"
+    assert view["config"] == {"app_key": "ak-1"} and view["connection"]["state"] in ("connecting", "error")
     assert view["installer_id"] == x.carol["id"]
     # 同一员工同一平台只能一个；别的员工也不能用同一个 AppKey
     assert api(x, "POST", path, x.alice, ding, status=409)["code"] == "team_channel_already_connected"

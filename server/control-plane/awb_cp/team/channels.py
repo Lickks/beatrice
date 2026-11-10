@@ -25,7 +25,9 @@ from awb_cp.service import (
     LdapUnavailableError,
     LoginError,
 )
+from awb_cp.team import channel_dingtalk  # noqa: F401 - 登记钉钉适配器
 from awb_cp.team import channel_engine as ce
+from awb_cp.team import channel_weaver
 from awb_cp.team import models as tm
 from awb_cp.team.core import (
     ACTOR_MEMBER,
@@ -210,7 +212,8 @@ class TestChannel:
     def __init__(self, info: ce.InstallationInfo, _handler: Any) -> None:
         self.info = info
 
-    def connect(self, stop: threading.Event) -> None:
+    def connect(self, stop: threading.Event, ready: Any) -> None:
+        ready()
         stop.wait()
 
     def send(self, out: ce.OutboundMessage) -> str:
@@ -321,9 +324,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def channel_config(user: dict = Depends(current_user)) -> Any:
         enabled = ctx.service.channel_enabled_types()
         types = [t for t in CHANNEL_PLATFORMS if t in enabled]  # test 渠道不进界面
+        base = ctx.service.public_base_url()
         return ok({"enabled": bool(types), "types": [
             {"type": t, "fields": [{"key": f.key, "secret": f.secret, "min_len": f.min_len} for f in ce.SPECS[t].fields],
-             "adapter_ready": t in ce.FACTORIES} for t in types]})
+             # 泛微 E10 机器人「自定义回调」要填的地址；钉钉走 Stream 长连接，不用回调
+             "callback_url": f"{base}/team/hooks/weaver/callback" if t == "weaver" else ""}
+            for t in types]})
 
     supervisor = ce.Supervisor(ctx)
     engine = ce.Router(ctx, supervisor)
@@ -331,6 +337,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     ctx.services["channels"] = engine
     ctx.bus.on("run.status_changed", engine.on_run_status_changed)
     ctx.jobs.add("channel-supervisor", 5.0, supervisor.reconcile)
+    channel_weaver.register(router, ctx, engine)
     if test_enabled:
         ce.FACTORIES["test"] = TestChannel
     else:

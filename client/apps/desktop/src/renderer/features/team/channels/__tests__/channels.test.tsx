@@ -18,13 +18,13 @@ import { EmployeeChannelsTab } from '../EmployeeChannelsTab';
 const CONFIG = {
   enabled: true,
   types: [
-    { type: 'dingtalk', adapter_ready: false, fields: [{ key: 'app_key', secret: false, min_len: 1 }, { key: 'app_secret', secret: true, min_len: 1 }] },
-    { type: 'weaver', adapter_ready: false, fields: [{ key: 'robot_token', secret: true, min_len: 1 }, { key: 'callback_secret', secret: true, min_len: 8 }] },
+    { type: 'dingtalk', callback_url: '', fields: [{ key: 'app_key', secret: false, min_len: 1 }, { key: 'app_secret', secret: true, min_len: 1 }] },
+    { type: 'weaver', callback_url: 'http://cp.test/team/hooks/weaver/callback', fields: [{ key: 'robot_token', secret: true, min_len: 1 }, { key: 'callback_secret', secret: true, min_len: 8 }] },
   ],
 };
 const DING = {
   id: 'tchi1', space_id: 's1', employee_id: 'e1', channel_type: 'dingtalk', config: { app_key: 'ak-1' }, bot_name: '',
-  installer_id: 'u1', created_at: '2026-11-09T00:00:00Z', connection: { state: 'unsupported', error: '' }, can_manage: true,
+  installer_id: 'u1', created_at: '2026-11-09T00:00:00Z', connection: { state: 'connected', error: '' }, can_manage: true,
 };
 
 function serve(installs: unknown[]) {
@@ -44,14 +44,16 @@ describe('员工详情 · 集成', () => {
     api.post.mockResolvedValue({ ...DING, id: 'tchi2', channel_type: 'weaver', config: {} });
     render(<EmployeeChannelsTab spaceId="s1" employeeId="e1" canManage archived={false} />);
     const ding = await screen.findByTestId('channel-dingtalk');
-    await waitFor(() => expect(ding.textContent).toContain('state.unsupported'));
+    await waitFor(() => expect(ding.textContent).toContain('state.connected'));
     expect(ding.textContent).toContain('AppKey ak-1');
     const weaver = screen.getByTestId('channel-weaver');
     expect(weaver.textContent).toContain('notConnected');
-    expect(weaver.textContent).toContain('adapterPending');
+    expect(weaver.textContent).toContain('connectHint.weaver');
 
     fireEvent.click(screen.getByRole('button', { name: 'connect' }));
     await waitFor(() => expect(document.querySelectorAll('form input')).toHaveLength(2));
+    // 泛微：把要填进 E10 机器人的回调地址给出来
+    expect(screen.getByTestId('channel-callback-url').textContent).toContain('http://cp.test/team/hooks/weaver/callback');
     const inputs = document.querySelectorAll('form input');
     fireEvent.change(inputs[0], { target: { value: 'rt-1' } });
     fireEvent.change(inputs[1], { target: { value: 'short' } });

@@ -7,8 +7,7 @@
     "connected": "已连接",
     "connecting": "连接中",
     "error": "连接出错",
-    "disconnected": "已断开",
-    "unsupported": "尚未接通"
+    "disconnected": "已断开"
   },
   "field": {
     "app_key": "AppKey（Client ID）",
@@ -20,6 +19,7 @@
     "dingtalk": "在钉钉开放平台建企业内部应用、开启 Stream 模式机器人，把凭证填进来。",
     "weaver": "在 E10 后台「机器人设置」建组织级机器人，填它的 Token 和自定义回调里的密钥。"
   },
+  "callbackUrl": "在 E10 机器人的「自定义回调」里填这个地址：",
   "connectTitle": "连接{{platform}}",
   "connect": "连接",
   "cancel": "取消",
@@ -33,7 +33,6 @@
   "alreadyConnected": "这名数字员工已经连了这个平台，先断开再连",
   "minLength": "至少 {{count}} 个字符",
   "notConnected": "未连接",
-  "adapterPending": "平台收发还在接入中，可以先保存连接配置",
   "connectedAt": "{{date}} 连接",
   "employeeIntro": "把这名数字员工接进聊天工具：成员可以私聊它、在群里 @ 它，或用 /issue 建任务。每个平台连一个机器人。",
   "settingsIntro": "这个团队空间里连了聊天工具的数字员工。要连接新的机器人，到数字员工详情的「能力 → 集成」里操作。",

@@ -16,8 +16,8 @@ export interface ChannelField {
 export interface ChannelTypeConfig {
   type: ChannelType;
   fields: ChannelField[];
-  /** 平台收发适配器有没有接上；没接上时连接状态一直是 unsupported（尚未接通） */
-  adapter_ready: boolean;
+  /** 泛微 E10 机器人「自定义回调」要填的地址；钉钉走 Stream 长连接，为空 */
+  callback_url: string;
 }
 
 export interface ChannelsConfig {
@@ -25,7 +25,7 @@ export interface ChannelsConfig {
   types: ChannelTypeConfig[];
 }
 
-export type ConnectionState = 'connected' | 'connecting' | 'error' | 'disconnected' | 'unsupported';
+export type ConnectionState = 'connected' | 'connecting' | 'error' | 'disconnected';
 
 export interface ChannelInstallation {
   id: string;
