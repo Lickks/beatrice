@@ -131,10 +131,13 @@ class Media:
     content_type: str
     data: bytes
     #: 消息里代表它的标记（「[图片]」「[Image]」「[文件: a.pdf]」）和它是第几个这样的标记（从 0 数，
-    #: 按 context 在前、text 在后连起来数）。写进对话时这个标记换成带附件 id 的「[图片: <id>]」，数字员工据此
-    #: 把标记和附件列表对上（Multica MediaRef.InlinePlaceholder / InlineIndex）。空 = 正文里没有它的标记
+    #: 按 context 在前、text 在后连起来数）。写进对话时这个标记就地换成这个附件：图片 ``![](attachment://<id>)``、
+    #: 文件 ``[文件名](attachment://<id>)``（Multica MediaRef.InlinePlaceholder / InlineIndex）。空 = 正文里没有它的标记
     placeholder: str = ""
     inline_index: int = 0
+    #: 标记只换成带 id 的「[图片: <id>]」、不就地显示：别人发的图（引用、群里最近的聊天），显示成这条消息自己的会让人以为
+    #: 是提问人贴的（Multica MediaRef.InlineIDOnly）
+    inline_id_only: bool = False
 
 
 @dataclass
@@ -274,8 +277,18 @@ def id_marker(placeholder: str, attachment_id: str) -> str:
     return f"[{label}: {attachment_id}]" if label else f"[{attachment_id}]"
 
 
+def inline_markdown(media: Media, attachment_id: str) -> str:
+    """附件就地显示的写法（Multica inlineAttachmentMarkdown，链接换成 Beatrice 的 attachment://）。"""
+    if media.inline_id_only:
+        return id_marker(media.placeholder, attachment_id)
+    if media.content_type.startswith("image/"):
+        return f"![](attachment://{attachment_id})"
+    label = media.filename.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]") or "attachment"
+    return f"[{label}](attachment://{attachment_id})"
+
+
 def name_media(body: str, named: list[tuple[Media, str]]) -> str:
-    """把每个附件在正文里的第 inline_index 个标记换成带 id 的标记；找不到的不动（Multica composeInlineMediaBody）。"""
+    """把每个附件在正文里的第 inline_index 个标记换成它自己；找不到的不动（Multica composeInlineMediaBody）。"""
     spots: list[tuple[int, int, str]] = []
     for media, attachment_id in named:
         if not media.placeholder:
@@ -286,7 +299,7 @@ def name_media(body: str, named: list[tuple[Media, str]]) -> str:
             if at < 0:
                 break
         if at >= 0:
-            spots.append((at, at + len(media.placeholder), id_marker(media.placeholder, attachment_id)))
+            spots.append((at, at + len(media.placeholder), inline_markdown(media, attachment_id)))
     for start, end, marker in sorted(spots, reverse=True):
         body = body[:start] + marker + body[end:]
     return body

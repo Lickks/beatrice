@@ -212,7 +212,8 @@ def test_weaver_callback_to_reply_through_bridge() -> None:
         assert "<recent_context count=\"1\">\n[王五]: 前面的话[图片]\n</recent_context>" in message.content
         assert "> **李四:**\n>\n> 原话" in message.content
         blob = s.scalars(select(tm.TeamBlob).where(tm.TeamBlob.filename == "p.png")).one()
-        assert message.content.endswith(f"：[图片: {blob.id}]\n看看这个")
+        # 自己发的图就地显示；最近聊天里别人的图只用 id 点名（这里那张没取到附件，留「[图片]」）
+        assert message.content.endswith(f"：![](attachment://{blob.id})\n看看这个")
         assert message.content.index("recent_context") < message.content.index("李四")
         delivery = s.scalars(select(tm.TeamChannelRunDelivery)).one()
         assert (delivery.chat_type, delivery.sender_id, delivery.sender_name, delivery.reply_to) == \
@@ -263,8 +264,10 @@ def test_recent_and_quoted_images_come_along() -> None:
     assert quoted and "> **李四:**\n>\n> [文件: q.pdf]\n> 看附件" in context
     # 最新的三条消息凑够 5 个图片标记；最早那条和第 6 张留「[图片]」
     # 每个附件记下是正文里第几个同样的标记：最近聊天里最早那条的两张是第 0、1 个「[图片]」；引用的文件、这条自己的图接着数
-    assert [(f.file_id, i) for f, i in files] == [("2a", 2), ("2b", 3), ("3a", 4), ("3b", 5), ("4a", 6), ("f9", 0),
-                                                  ("own", 8)]
+    # 别人发的（最近聊天、引用）只用 id 点名，这条自己的图就地显示
+    assert [(f.file_id, i, other) for f, i, other in files] == [
+        ("2a", 2, True), ("2b", 3, True), ("3a", 4, True), ("3b", 5, True), ("4a", 6, True), ("f9", 0, True),
+        ("own", 8, False)]
     assert context.count("[图片]") == 8 and context.index("recent_context") < context.index("李四")
 
 

@@ -605,8 +605,11 @@ export function ChatWindow({
       const metadata = metadataById.get(clientId);
       if (!metadata?.attachments.length) return null;
       if (metadata.role !== 'user') return <AttachmentCards attachments={metadata.attachments} />;
-      const images = metadata.attachments.filter(isThumbnailable);
-      const files = metadata.attachments.filter((entry) => !isThumbnailable(entry));
+      // 正文里已经就地显示的（聊天工具发来的图、文件）不再重复成卡片
+      const shown = metadata.attachments.filter((entry) => !metadata.content.includes(`](attachment://${entry.blob_id})`));
+      if (!shown.length) return null;
+      const images = shown.filter(isThumbnailable);
+      const files = shown.filter((entry) => !isThumbnailable(entry));
       return <>{images.length > 0 && <div data-user-images className="[&>div]:mt-0 [&>div]:justify-end"><AttachmentCards attachments={images} /></div>}{files.length > 0 && <div data-user-files className="[&>div]:mt-0 [&>div]:justify-end"><AttachmentCards attachments={files} /></div>}</>;
     },
     renderFailure: (clientId) => {

@@ -536,7 +536,8 @@ function looksLikeCommand(word: string): boolean {
 function ConversationUserReferences({ content, fallback, renderText }: { content: string; fallback: React.ReactNode; renderText: (text: string) => React.ReactNode }) {
   const backend = useConversationMessageBackend();
   if (!backend?.renderLink || !backend.transformMarkdown) return <>{fallback}</>;
-  const pattern = /\[([^\]]+)\]\(((?:mention|slash):\/\/[^\s)]+)\)/g;
+  // 提及、技能、附件（聊天工具发来的消息里，图片 / 文件照 Multica 写在原来的位置）
+  const pattern = /(!?)\[([^\]]*)\]\(((?:mention|slash|attachment):\/\/[^\s)]+)\)/g;
   const nodes: React.ReactNode[] = [];
   let cursor = 0;
   for (const match of content.matchAll(pattern)) {
@@ -544,7 +545,8 @@ function ConversationUserReferences({ content, fallback, renderText }: { content
     if (index > cursor) nodes.push(<span key={`text-${cursor}`}>{renderText(content.slice(cursor, index))}</span>);
     const transformed = backend.transformMarkdown(match[0]);
     const href = /\]\(([^)]+)\)/.exec(transformed)?.[1];
-    nodes.push(<span key={`ref-${index}`}>{href ? backend.renderLink(href, match[1]) : match[0]}</span>);
+    const image = match[1] === '!' && href ? backend.renderImage?.(href, match[2]) : null;
+    nodes.push(<span key={`ref-${index}`}>{image ?? (href ? backend.renderLink(href, match[2]) : match[0])}</span>);
     cursor = index + match[0].length;
   }
   if (cursor < content.length) nodes.push(<span key={`text-${cursor}`}>{renderText(content.slice(cursor))}</span>);

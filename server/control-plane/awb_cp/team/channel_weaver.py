@@ -433,8 +433,9 @@ def recent_block(bridge: Bridge, cb: Callback) -> tuple[str, list[tuple[WeaverFi
     return out + "\n</recent_context>", files
 
 
-def build_context(bridge: Bridge, cb: Callback) -> tuple[str, bool, list[tuple[WeaverFile, int]]]:
-    """(上下文, 有没有引用, 要带上的文件和它是正文里第几个同样的标记)：最近聊天和引用消息里的，再是这条自己的。
+def build_context(bridge: Bridge, cb: Callback) -> tuple[str, bool, list[tuple[WeaverFile, int, bool]]]:
+    """(上下文, 有没有引用, 要带上的文件、它是正文里第几个同样的标记、是不是别人发的)：最近聊天和引用消息里的
+    （别人发的，只用 id 点名，multica fork 的 Quoted），再是这条自己的。
     顺序照 multica fork：最近的聊天 → 引用的消息 → 这条。读失败就少那一块，不挡消息。"""
     recent, quoted = "", ""
     recent_files: list[tuple[WeaverFile, int]] = []
@@ -452,10 +453,11 @@ def build_context(bridge: Bridge, cb: Callback) -> tuple[str, bool, list[tuple[W
             log.info("weaver: quoted message not read: %s", error)
     context = "\n\n".join(b for b in (recent, quoted) if b)
     quoted_files = [(f, i + recent.count(f.placeholder)) for f, i in quoted_files]
-    return context, bool(quoted), recent_files + quoted_files + _numbered(cb.files, context)
+    others = [(f, i, True) for f, i in recent_files + quoted_files]
+    return context, bool(quoted), others + [(f, i, False) for f, i in _numbered(cb.files, context)]
 
 
-def download(bridge: Bridge, f: WeaverFile, inline_index: int = 0) -> ce.Media | None:
+def download(bridge: Bridge, f: WeaverFile, inline_index: int = 0, id_only: bool = False) -> ce.Media | None:
     if f.size > MAX_FILE_BYTES:
         log.warning("weaver: file %s is %d bytes, over the limit", f.file_id, f.size)
         return None
@@ -473,7 +475,8 @@ def download(bridge: Bridge, f: WeaverFile, inline_index: int = 0) -> ce.Media |
         mime = mimetypes.guess_type(name)[0] or ("image/png" if f.image else "application/octet-stream")
     if not name:
         name = ("weaver-image" if f.image else "weaver-file") + (mimetypes.guess_extension(mime) or "")
-    return ce.Media(filename=name, content_type=mime, data=data, placeholder=f.placeholder, inline_index=inline_index)
+    return ce.Media(filename=name, content_type=mime, data=data, placeholder=f.placeholder, inline_index=inline_index,
+                    inline_id_only=id_only)
 
 
 def _clean_name(name: str) -> str:
@@ -805,7 +808,7 @@ def register(router: APIRouter, ctx: TeamContext, engine: ce.Router) -> None:
             cb.msg.context, cb.msg.has_selected_context = context, quoted
             if files:  # 身份、成员、调用权限都过了引擎才取（multica fork mediaResolver）
                 cb.msg.pending_media = len(files)
-                cb.msg.media_loader = lambda: [m for m in (download(BRIDGE, f, i) for f, i in files) if m is not None]
+                cb.msg.media_loader = lambda: [m for m in (download(BRIDGE, *spec) for spec in files) if m is not None]
             engine.handle(cb.msg)
         return {"code": 0}
 

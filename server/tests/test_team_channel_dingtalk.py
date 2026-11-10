@@ -182,8 +182,8 @@ def test_images_downloaded_only_after_checks(fake: FakeDingTalk) -> None:
     with x.h.ctx.session() as s:
         blobs = list(s.scalars(select(tm.TeamBlob).where(tm.TeamBlob.filename == "dingtalk-image-1.png")))
     assert len(blobs) == 1 and blobs[0].content_type == "image/png"
-    # 正文里的标记换成带附件 id 的，数字员工据此对上附件列表（Multica inlineAttachmentIDMarker）
-    assert msg.content == f"[Image: {blobs[0].id}]"
+    # 正文里的标记就地换成这张图（Multica inlineAttachmentMarkdown）
+    assert msg.content == f"![](attachment://{blobs[0].id})"
     # /issue 没带标题却带了图：提示要连同图片重发，也不下载
     downloads = len([p for p, _ in fake.calls if p == "/v1.0/robot/messageFiles/download"])
     channel.run_inbound(callback(mid="m-pic2", msgtype="richText", content={"richText": [
