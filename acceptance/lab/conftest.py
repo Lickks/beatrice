@@ -96,29 +96,11 @@ def _take_lab_lock() -> None:
     _lab_lock = f
 
 
-#: 进来时 Codex 的认证模式，跑完放回去（lab 平时 Codex 走订阅，有人手动在用）。
-_codex_mode_before: str | None = None
-
-
-def _codex_on_gateway() -> None:
-    """Codex 这一轮切到网关模式，才会经网关走到假模型（lab 的网关由 lab_deploy.sh 指向假模型，
-    没带 ACC-FAKE 的请求它原样转给真网关）。订阅模式直连 ChatGPT 不经网关；X 组订阅用例自己切过去再切回来。"""
-    global _codex_mode_before
-    from test_codex_subscription import _codex_mode, _wait_settings_applied
-
-    cp = Cp()
-    _codex_mode_before = _codex_mode(cp)
-    if _codex_mode_before != "gateway":
-        cp.must("admin_platform_settings_set", {"codex_auth_mode": "gateway"})
-        _wait_settings_applied(cp)
-
-
 def pytest_sessionstart(session: pytest.Session) -> None:
     if session.config.option.collectonly:  # 只收集不跑：不碰 lab（不抢锁、不改设置）
         return
     _take_lab_lock()
     _check_env()
-    _codex_on_gateway()
     if os.environ.get("ACC_SWEEP") == "1":
         cp = Cp()
         try:
@@ -132,11 +114,6 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     if session.config.option.collectonly:
         return
-    if _codex_mode_before not in (None, "gateway") and exitstatus != 3:
-        from test_codex_subscription import _wait_settings_applied
-
-        Cp().must("admin_platform_settings_set", {"codex_auth_mode": _codex_mode_before})
-        _wait_settings_applied(Cp())
     if os.environ.get("ACC_SWEEP") != "1" or exitstatus == 3:
         return
     cp = Cp()
