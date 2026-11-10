@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  canObserveLocalTelemetry,
   composerWorkingDirPath,
   formatWorktreeChipText,
   observedWorktreeFromTelemetry,
@@ -10,6 +11,13 @@ import {
 } from '../sessionWorktreeInfo';
 
 describe('sessionWorktreeInfo', () => {
+  it('does not probe telemetry dirs locally for Server-side sessions', () => {
+    expect(canObserveLocalTelemetry({ workingDir: 'awb://repo', remoteHostId: 'awb', deviceLinkDeviceId: undefined })).toBe(false);
+    expect(canObserveLocalTelemetry({ workingDir: 'awb://repo', remoteHostId: undefined, deviceLinkDeviceId: undefined })).toBe(false);
+    expect(canObserveLocalTelemetry({ workingDir: 'ssh://host/dir', remoteHostId: undefined, deviceLinkDeviceId: undefined })).toBe(false);
+    expect(canObserveLocalTelemetry({ workingDir: 'C:\\code\\repo', remoteHostId: undefined, deviceLinkDeviceId: undefined })).toBe(true);
+  });
+
   it('maps an official store entry', () => {
     expect(
       resolveManagedWorktree({

@@ -17,7 +17,7 @@ import { useWorktreeForSession } from '@/contexts/WorktreeContext';
 import type { Session } from '@/lib/ccAgent.types';
 import type { GitContextDirSource } from '@/lib/gitContext.types';
 import type { DetectCwdResp, WorktreeMeta } from '@/lib/worktree.types';
-import { isAwbRemoteHostId } from '@/../shared/awbProfile';
+import { isAwbBackedSession, isAwbRemoteHostId } from '@/../shared/awbProfile';
 
 export interface SessionWorktreeInfo {
   path: string;
@@ -94,6 +94,16 @@ export function composerWorkingDirPath(opts: {
   return opts.liveWorktree?.path ?? opts.workingDir ?? null;
 }
 
+/**
+ * 遥测目录(agent 工具调用里出现过的路径)只能在本机 git 探测。AWB / SSH 会话的这些路径在
+ * Server 上,本机探测必然 ENOENT,所以不观测;托管 worktree 仍走 Server RPC 照常显示。
+ */
+export function canObserveLocalTelemetry(
+  session: Pick<Session, 'workingDir' | 'remoteHostId' | 'deviceLinkDeviceId'>,
+): boolean {
+  return !isAwbBackedSession(session.workingDir, session.remoteHostId, session.deviceLinkDeviceId);
+}
+
 export function useTaskInfoWorktree(
   session: Pick<
     Session,
@@ -111,7 +121,7 @@ export function useTaskInfoWorktree(
   // AWB 会话 remoteHostId 恒为 'awb',但 worktree 走 Server RPC(routedWorktree)在本机
   // 透明可查——不是「真远程」。只有 device-link 和 SSH host 探测不到,才算 isRemote。
   const isRemote = Boolean(deviceId) || (Boolean(session.remoteHostId) && !isAwbRemoteHostId(session.remoteHostId));
-  const observeTelemetry = Boolean(opts?.observeTelemetry);
+  const observeTelemetry = Boolean(opts?.observeTelemetry) && canObserveLocalTelemetry(session);
 
   useEffect(() => {
     setObserved(null);
