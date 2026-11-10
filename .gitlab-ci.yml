@@ -32,18 +32,19 @@ cases:
     when: always
     reports: {junit: acceptance/lab/report.xml}
 
+# 快档整套约 45 分钟，跑完要赶在 02:30 验收轮之前；单条超过 1 分钟的用例看 --durations 的报告挪进周档。
 lab-fast:
   extends: .lab
   stage: test
   timeout: 3h30m
-  variables: {ACC_SUITE: fast, ACC_CASE_TIMEOUT: "180", ACC_RUN_TIMEOUT: 20m}
+  variables: {ACC_SUITE: fast, ACC_CASE_TIMEOUT: "180", ACC_RUN_TIMEOUT: 60m}
   rules:
     - if: $CI_COMMIT_BRANCH != "Beatrice"
       when: never
     - if: $CI_PIPELINE_SOURCE == "schedule" && $ACC_SCHEDULE == "nightly"
     - if: $CI_PIPELINE_SOURCE == "web"
   script:
-    - sh acceptance/ci/lab_deploy.sh -m "not weekly" --junitxml="$CI_PROJECT_DIR/acceptance/lab/report.xml"
+    - sh acceptance/ci/lab_deploy.sh -m "not weekly" --durations=30 --junitxml="$CI_PROJECT_DIR/acceptance/lab/report.xml"
 
 # P-04 按期望要等满 30 分钟审批超时（两个引擎各一次），每周档用例总时限因此放到 2 小时。
 lab-weekly:
@@ -56,4 +57,4 @@ lab-weekly:
       when: never
     - if: $CI_PIPELINE_SOURCE == "schedule" && $ACC_SCHEDULE != "nightly"
   script:
-    - sh acceptance/ci/lab_deploy.sh --junitxml="$CI_PROJECT_DIR/acceptance/lab/report.xml"
+    - sh acceptance/ci/lab_deploy.sh --durations=30 --junitxml="$CI_PROJECT_DIR/acceptance/lab/report.xml"

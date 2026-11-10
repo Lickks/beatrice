@@ -1,6 +1,6 @@
 #!/bin/sh
 # 验收轮的桌面部分，在用户本机 Git Bash 里跑：把本机检出更新到最新的 Beatrice，按标准命令重启 Beatrice-dev，
-# 再只跑上一轮测绿之后新增 / 改动的桌面用例文件（周档用例不跑）。lab 要先由 lab_deploy.sh --changed 重建到同一个提交。
+# 再只跑上一轮验过之后新增 / 改动的桌面用例文件（周档用例不跑）。用例跑完了（有红也算）就记下这一轮验到的提交。lab 要先由 lab_deploy.sh --changed 重建到同一个提交。
 # 检出不在 Beatrice 或有未提交改动时直接失败，不动用户的东西。
 set -eu
 APP="${ACC_APP_CHECKOUT:-/d/Document/项目管理系统/beatrice}"
@@ -34,7 +34,7 @@ if [ -z "${ACC_ROUND_STATE:-}" ]; then
   state="$(git rev-parse --git-common-dir)/beatrice-acceptance-round.last"
 fi
 base=$(cat "$state" 2>/dev/null || true)
-[ -n "$base" ] || { echo "没有上一轮的桌面测绿记录（$state），算不出本轮范围" >&2; exit 1; }
+[ -n "$base" ] || { echo "没有上一轮验过的记录（$state），算不出本轮范围" >&2; exit 1; }
 echo "本轮范围 $(git rev-parse --short "$base")..$(git rev-parse --short "$sha")"
 
 (cd client && AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL="${ACC_CP_URL:-http://10.0.9.217:8787}" AWB_ACC_NO_BACKGROUND_THROTTLE=1 \
@@ -50,5 +50,5 @@ echo "本轮跑这些桌面用例文件：" $files
 rc=0
 # shellcheck disable=SC2086 —— 文件名不含空格
 bash acceptance/ci/desktop_test.sh $files || rc=$?
-[ "$rc" = 0 ] && echo "$sha" >"$state"
+case "$rc" in 0 | 1) echo "$sha" >"$state" ;; esac
 exit "$rc"

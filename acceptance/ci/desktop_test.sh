@@ -8,7 +8,8 @@ set -u
 cd "$(dirname "$0")/../.."
 [ $# -gt 0 ] || set -- acceptance/desktop/*.test.mjs
 
-node acceptance/desktop/purge.mjs || { echo "开跑前清理失败（环境不可用？），本轮不跑" >&2; exit 1; }
+# 退出码：0 全过、1 有红、3 环境不可用没跑。
+node acceptance/desktop/purge.mjs || { echo "开跑前清理失败（环境不可用？），本轮不跑" >&2; exit 3; }
 
 node --test --test-concurrency=1 --test-timeout="${ACC_FILE_TIMEOUT:-900000}" \
   --test-reporter=spec --test-reporter-destination=stdout \

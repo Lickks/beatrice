@@ -3,8 +3,9 @@
 #   lab_deploy.sh                       只重建
 #   lab_deploy.sh <pytest 参数…>         重建后在同一份检出里跑 acceptance/lab 的这些用例（会话收尾、每晚定时都走这里）
 # 例：ACC_LOCK_OWNER="<会话标题>" sh ~/beatrice-lab/repo/acceptance/ci/lab_deploy.sh test_fs.py test_admin.py::test_x
-# ACC_SUITE=<档名>（每晚 / 每周定时、验收轮用）：这个提交在本档已经测绿就直接通过；测红时列出上次测绿之后进来的提交。
-#   ACC_SUITE=round lab_deploy.sh --changed   只跑本档上次测绿之后新增 / 改动的 lab 用例文件（验收轮用）
+# ACC_SUITE=<档名>（每晚 / 每周定时用）：这个提交在本档已经测绿就直接通过；测红时列出上次测绿之后进来的提交。
+#   ACC_SUITE=round lab_deploy.sh --changed   只跑上一轮验过之后新增 / 改动的 lab 用例文件（验收轮用）。
+#   用例跑完了（有红也算）就记下这一轮验到的提交，下一轮从这里往后算，红的用例由汇报交给用户、由每晚快档继续盯着。
 set -eu
 # 重建会把 lab 检出切到别的提交，连带改掉正在执行的这份脚本；先换成临时副本再跑。
 if [ -z "${ACC_DEPLOY_COPY:-}" ]; then
@@ -69,7 +70,7 @@ echo "lab 已部署到 $(git rev-parse --short HEAD)"
 if [ "${1:-}" = --changed ]; then
   shift
   base=$(cat "$locks/lab.$suite.green" 2>/dev/null || true)
-  [ -n "$base" ] || { echo "没有 ${suite:-（未设 ACC_SUITE）} 档的上次测绿记录，算不出本轮范围" >&2; exit 1; }
+  [ -n "$base" ] || { echo "没有 ${suite:-（未设 ACC_SUITE）} 档上一轮验过的记录，算不出本轮范围" >&2; exit 1; }
   echo "本轮范围 $(git rev-parse --short "$base")..$(git rev-parse --short "$sha")："
   git log --oneline --no-merges "$base..$sha"
   files=$(git diff --name-only --diff-filter=AM "$base" "$sha" -- 'acceptance/lab/test_*.py' | sed 's#^acceptance/lab/##')
@@ -81,6 +82,12 @@ if [ "${1:-}" = --changed ]; then
   echo "本轮跑这些 lab 用例文件：" $files
   # shellcheck disable=SC2086 —— 文件名不含空格，按词拆开传给 pytest
   set -- $files -m "not weekly" "$@"
+  rc=0
+  (cd acceptance/lab && ACC_LOCK_HELD=1 ACC_SWEEP="${ACC_SWEEP:-1}" \
+    timeout "${ACC_RUN_TIMEOUT:-60m}" ~/acc-venv/bin/python -m pytest -p no:cacheprovider "$@") || rc=$?
+  # pytest 0 = 全过、1 = 有红：用例都跑到了，这一轮算验过。其余（环境不可用、收集出错、超时）下一轮照样从上次往后算。
+  case "$rc" in 0 | 1) echo "$sha" >"$locks/lab.$suite.green" ;; esac
+  exit "$rc"
 fi
 [ $# -eq 0 ] && exit 0
 

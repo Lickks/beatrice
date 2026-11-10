@@ -1,6 +1,6 @@
 ---
 name: beatrice-acceptance-round
-description: 跑一轮 Beatrice 验收：把 lab 和本机 Beatrice-dev 更新到最新的 Beatrice，只跑上一轮测绿之后新增 / 改动的 lab 和桌面用例，再按这批提交给用户一张验收清单。用户说「验收」「跑一轮验收」「验收轮」，或每晚定时任务触发时使用。
+description: 跑一轮 Beatrice 验收：把 lab 和本机 Beatrice-dev 更新到最新的 Beatrice，只跑上一轮验过之后新增 / 改动的 lab 和桌面用例，再按这批提交给用户一张验收清单。用户说「验收」「跑一轮验收」「验收轮」，或每晚定时任务触发时使用。
 ---
 
 # Beatrice 验收轮
@@ -26,7 +26,7 @@ cd ~/beatrice-lab/repo && git fetch -q origin Beatrice && git show FETCH_HEAD:ac
 ACC_LOCK_OWNER="验收轮" ACC_SUITE=round ACC_LOCK_WAIT=3600 nohup sh ~/.lab_deploy_round.sh --changed > ~/acceptance-round.log 2>&1; echo "EXIT=$?" >> ~/acceptance-round.log &
 ```
 
-隔一两分钟用 `ssh_read` 看 `~/acceptance-round.log`，直到出现 `EXIT=`。日志开头打印「本轮范围 <上次测绿>..<本次>」和这批提交，后面记下来要用。
+隔一两分钟用 `ssh_read` 看 `~/acceptance-round.log`，直到出现 `EXIT=`。日志开头打印「本轮范围 <上一轮>..<本次>」和这批提交，后面记下来要用。
 
 - `EXIT=0`：lab 这部分绿
 - `EXIT=75`：lab 一直被占着，本轮没跑。整轮停下，报告是谁占着（日志里有）
@@ -42,11 +42,11 @@ git fetch -q origin Beatrice && git show FETCH_HEAD:acceptance/ci/desktop_round.
 
 隔一两分钟用 `host_read` 看 `C:\Temp\acceptance-round-desktop.log`，直到出现 `EXIT=`。
 
-它会 pull 到最新、按标准命令重启 `Beatrice-dev`、只跑上一轮测绿之后新增 / 改动的桌面用例（周档不跑）。拿锁时遇到占用超过 3 小时的持有者，会杀掉它的进程树后收回（日志里有「强制收回」一行，汇报时带上是谁的锁）。退出码含义同上；「本机检出有未提交改动」按上面的规矩停下报告。
+它会 pull 到最新、按标准命令重启 `Beatrice-dev`、只跑上一轮验过之后新增 / 改动的桌面用例（周档不跑）。拿锁时遇到占用超过 3 小时的持有者，会杀掉它的进程树后收回（日志里有「强制收回」一行，汇报时带上是谁的锁）。退出码含义同上；「本机检出有未提交改动」按上面的规矩停下报告。
 
 ### 3. 验收清单
 
-在开发工作区读第 1 步打印的范围：`git log --no-merges --format='%h %s%n%b' <上次测绿>..<本次>`。按功能合并同一件事的多个提交，每条写：
+在开发工作区读第 1 步打印的范围：`git log --no-merges --format='%h %s%n%b' <上一轮>..<本次>`。按功能合并同一件事的多个提交，每条写：
 
 - 这个功能是什么（用户能感觉到的话，不写文件名）
 - 去哪儿点、怎么操作、应该看到什么；纯 Server 内部改动写「无感知」
