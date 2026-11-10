@@ -1783,6 +1783,11 @@ def employee_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
            "max_concurrent_tasks": _p("integer", "Max concurrent runs for this employee; the node may still queue runs while its memory is busy", minimum=1),
            "access": _p("string", "Who may invoke it: private (owner only) / members / space"),
            "access_members": _p("array", "User ids allowed when access is members", items={"type": "string"}),
+           "ssh_enabled": _p("boolean", "SSH tool switch: whether it can reach the hosts registered for it "
+                                        "(employee_ssh_host_*). Only a person acting as themselves"),
+           "memory_enabled": _p("boolean", "Memory switch. Only a person acting as themselves"),
+           "docs_enabled": _p("boolean", "Document tools switch (Word / Excel / PPT / PDF). Only a person acting as "
+                                         "themselves"),
        }, required=("employee_id",))
 def employee_update(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     from awb_cp.team.employees import employee_view
@@ -1794,8 +1799,13 @@ def employee_update(session: Session, ctx: TeamContext, ident: RunIdentity, args
                             "team_employee_manage_forbidden")
     rename = {"conversation_starters": "starters", "thinking_level": "effort", "max_concurrent_tasks": "max_concurrent"}
     fields = {rename.get(k, k): v for k, v in args.items() if k != "employee_id"}
+    switches = _svc(ctx, "employees", "SWITCH_FIELDS")
+    if switches & set(fields) and ident.actor_type != ACTOR_MEMBER:
+        raise TeamForbidden("digital employees cannot turn tool switches on or off; ask a person to change them in "
+                            "Beatrice", "team_employee_switch_forbidden")
     row = _svc(ctx, "employees", "update_employee")(session, ctx, target.user_id, actor_user_id=owner, fields=fields,
-                                                     **_actor(ident), run_id=ident.run_id)
+                                                     **_actor(ident), run_id=ident.run_id,
+                                                     allowed=_svc(ctx, "employees", "SERVICE_FIELDS") | switches)
     return employee_view(session, row, _viewer(ident))
 
 
@@ -2032,6 +2042,58 @@ def employee_env_set(session: Session, ctx: TeamContext, ident: RunIdentity, arg
         raise _env_denied(ident)
     target, owner = _manageable(session, ctx, ident, args["employee_id"])
     return {"env": _svc(ctx, "employees", "write_env")(session, target, owner, args["env"])}
+
+
+_SSH_HOST_ID = _p("string", "Host id: the name the host is listed under (no spaces, at most 64 characters)")
+_SSH_CONN = {
+    "host": _p("string", "Hostname or IP"),
+    "port": _p("integer", "SSH port (default 22)", minimum=1),
+    "user": _p("string", "Login user on that host"),
+    "auth": _p("string", "password, or key (secret is a private key in PEM / OpenSSH format)", enum=["password", "key"]),
+}
+_SSH_NOTE = (" Hosts belong to that employee alone (its own ~/.ssh), not to its owner or to the team space; a person's "
+             "own hosts in Beatrice Settings → Remote hosts are separate. It reaches them with beatrice_ssh only while "
+             "its ssh_enabled switch is on. Same permission as employee_update.")
+
+
+def _ssh_host(method: str, fields: dict[str, str]) -> Handler:
+    def handler(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        target, _owner_id = _manageable(session, ctx, ident, args["employee_id"])
+        user_id = target.user_id
+        session.commit()  # 添加 / 测试会实际连一次，最长几十秒，不占着事务（同 skill_import）
+        params = {fields.get(k, k): v for k, v in args.items() if k != "employee_id"}
+        return _svc(ctx, "employees", "ssh_host_call")(ctx, user_id, f"team_ssh_host_{method}", params)
+
+    return handler
+
+
+_tool("employee_ssh_host_list", "employee", "SSH hosts registered for a digital employee: id, host, port, user and "
+      "auth method; passwords and keys are never returned." + _SSH_NOTE,
+      {"employee_id": _EMPLOYEE_REF}, required=("employee_id",))(_ssh_host("list", {}))
+_tool("employee_ssh_host_add", "employee", "Register an SSH host for a digital employee. It connects once with these "
+      "credentials as that employee and saves the host only if the login works; on a failure nothing is saved and "
+      "the error says why." + _SSH_NOTE,
+      {"employee_id": _EMPLOYEE_REF, "host_id": _SSH_HOST_ID, **_SSH_CONN,
+       "secret": _p("string", "Password, or the private key text")},
+      required=("employee_id", "host_id", "host", "user", "auth", "secret"))(_ssh_host("add", {"host_id": "id"}))
+_tool("employee_ssh_host_test", "employee", "Try logging in to an SSH host as a digital employee without saving "
+      "anything: give host_id alone to re-check a registered host with its saved credentials, or the full "
+      "connection details to check before adding." + _SSH_NOTE,
+      {"employee_id": _EMPLOYEE_REF, "host_id": _SSH_HOST_ID, **_SSH_CONN,
+       "secret": _p("string", "Password, or the private key text")},
+      required=("employee_id",))(_ssh_host("test", {"host_id": "id"}))
+_tool("employee_ssh_host_update", "employee", "Change a registered SSH host of a digital employee. Give the full "
+      "host / port / user / auth (read them with employee_ssh_host_list first); leave out secret to keep the saved "
+      "one. It logs in once with the new settings and keeps the old ones if that fails." + _SSH_NOTE,
+      {"employee_id": _EMPLOYEE_REF, "host_id": _SSH_HOST_ID,
+       "new_host_id": _p("string", "Rename the host to this id"), **_SSH_CONN,
+       "secret": _p("string", "New password or private key text")},
+      required=("employee_id", "host_id", "host", "user", "auth"))(
+    _ssh_host("update", {"host_id": "id", "new_host_id": "new_id"}))
+_tool("employee_ssh_host_remove", "employee", "Remove an SSH host from a digital employee; its saved password or key "
+      "is deleted too." + _SSH_NOTE,
+      {"employee_id": _EMPLOYEE_REF, "host_id": _SSH_HOST_ID},
+      required=("employee_id", "host_id"))(_ssh_host("remove", {"host_id": "id"}))
 
 
 # ---------------------------------------------------------------------------

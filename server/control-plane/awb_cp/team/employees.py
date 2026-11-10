@@ -421,6 +421,12 @@ def _node(ctx: TeamContext, user_id: str, method: str, params: dict[str, Any], t
         raise TeamError(str(error) or "execution node call failed", "team_node_error", status=502) from error
 
 
+def ssh_host_call(ctx: TeamContext, employee_id: str, method: str, params: dict[str, Any]) -> Any:
+    """跨项服务：以员工身份管它 ``~/.ssh`` 下的主机清单（``team_ssh_host_*``）。权限由调用方判；
+    添加 / 修改 / 测试会实际连一次，最长几十秒，不要在开着的事务里调。"""
+    return _node(ctx, employee_id, method, {k: v for k, v in params.items() if k in SSH_FIELDS}, timeout=90)
+
+
 # ---------------------------------------------------------------------------
 # 工位（ADR-0028）
 # ---------------------------------------------------------------------------
@@ -947,6 +953,8 @@ EDITABLE_FIELDS = ("name", "avatar", "description", "instructions", "starters", 
 #: 给 MCP 工具（第 7 项）的 update_employee 只放这几项：环境变量、MCP 留给人；Access 只有所有者能改（_apply_access）
 SERVICE_FIELDS = frozenset({"name", "avatar", "description", "instructions", "starters", "model", "effort", "max_concurrent",
                             "access", "access_members"})
+#: 工具开关：只有人自己（Solo 会话里的 employee_update）能经工具改，数字员工不能给自己或别人开工具
+SWITCH_FIELDS = frozenset({"memory_enabled", "ssh_enabled", "docs_enabled"})
 _COLUMNS = {"starters": "starters_json", "mcp_config": "mcp_config_json"}
 
 
@@ -1006,13 +1014,14 @@ def _apply_access(session: Session, row: tm.TeamEmployee, fields: dict[str, Any]
 def update_employee(
     session: Session, ctx: TeamContext, employee_id: str, *, actor_user_id: str, fields: dict[str, Any],
     actor_type: str = ACTOR_MEMBER, actor_id: str | None = None, run_id: str | None = None,
+    allowed: frozenset[str] = SERVICE_FIELDS,
 ) -> tm.TeamEmployee:
     """跨项服务（``ctx.services["employees"]``）：改配置。权限由调用方判（can_manage_employee）。
     ``actor_*`` / ``run_id`` 进改动记录（工具 employee_update 传数字员工和它那次运行），缺省记 ``actor_user_id``。"""
     row = session.get(tm.TeamEmployee, employee_id)
     if row is None or row.deleted_at:
         raise TeamNotFound("digital employee not found", "team_employee_not_found")
-    if unknown := sorted(set(fields) - SERVICE_FIELDS):
+    if unknown := sorted(set(fields) - allowed):
         raise TeamError(f"cannot change {', '.join(unknown)} here", "team_employee_invalid")
     before = revisions.snapshot(row)
     if _apply_fields(session, row, fields):
@@ -1452,7 +1461,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def _ssh(employee_id: str, user: dict, method: str, params: dict[str, Any]) -> Any:
         with ctx.session() as session:
             _managed(session, employee_id, user["id"])
-        return _node(ctx, employee_id, method, {k: v for k, v in params.items() if k in SSH_FIELDS}, timeout=90)
+        return ssh_host_call(ctx, employee_id, method, params)
 
     @router.get("/v1/employees/{employee_id}/ssh-hosts")
     def list_ssh_hosts(employee_id: str, user: dict = Depends(current_user)):

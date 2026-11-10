@@ -162,3 +162,47 @@ def test_avatar_from_image_bytes() -> None:
     assert e.call(token, "employee_avatar", {**bad, "content_base64": big}).json()["code"] == "TOO_LARGE"
     assert e.call(token, "employee_avatar", {**bad, "path": "a.png"}).json()["code"] == "INVALID_ARGS"
     assert e.call(token, "employee_avatar", bad).status_code == 400
+
+
+def test_ssh_host_tools_manage_the_employees_own_hosts() -> None:
+    """员工的 SSH 主机经工具增删改测：落到员工自己身上的 team_ssh_host_*，参数改名对齐节点，权限同 employee_update。"""
+    e = Env()
+    e.h.node_handler = lambda _n, method, _p: {"hosts": [{"id": "web"}]} if method.endswith("_list") else {"ok": True}
+    token, _ = e.token()
+    target = e.employee(e.space, "Ops")
+    conn = {"host": "10.0.9.227", "port": 13002, "user": "dev", "auth": "password"}
+    e.ok(token, "employee_ssh_host_add", {"employee_id": target, "host_id": "web", **conn, "secret": "pw"})
+    e.ok(token, "employee_ssh_host_test", {"employee_id": target, "host_id": "web"})
+    e.ok(token, "employee_ssh_host_update", {"employee_id": target, "host_id": "web", "new_host_id": "web2", **conn})
+    assert e.ok(token, "employee_ssh_host_list", {"employee_id": "Ops"}) == {"hosts": [{"id": "web"}]}
+    e.ok(token, "employee_ssh_host_remove", {"employee_id": target, "host_id": "web2"})
+    calls = [(m, p) for _n, m, p in e.h.node_calls]
+    assert [m for m, _p in calls] == ["team_ssh_host_add", "team_ssh_host_test", "team_ssh_host_update",
+                                      "team_ssh_host_list", "team_ssh_host_remove"]
+    assert calls[0][1] == {"id": "web", **conn, "secret": "pw", "user_id": target}
+    assert calls[2][1] == {"id": "web", "new_id": "web2", **conn, "user_id": target}
+    assert calls[4][1] == {"id": "web2", "user_id": target}
+
+    # 所有者 bob 不能管 alice 的员工：节点一次都不调
+    e.h.node_calls.clear()
+    _add_member(e, e.bob)
+    bobs_token, _ = e.token(employee=_api_employee(e, e.bob, "Bobs"))
+    r = e.call(bobs_token, "employee_ssh_host_list", {"employee_id": target})
+    assert r.status_code == 403 and r.json()["code"] == "team_employee_manage_forbidden", r.text
+    assert e.h.node_calls == []
+
+
+def test_tool_switches_only_for_a_person() -> None:
+    from test_team_solo_tools import SoloEnv
+
+    e = SoloEnv()
+    token, _ = e.token()
+    r = e.call(token, "employee_update", {"employee_id": e.emp, "ssh_enabled": False})
+    assert r.status_code == 403 and r.json()["code"] == "team_employee_switch_forbidden", r.text
+    solo = e.solo_token()
+    view = e.ok(solo, "employee_update", {"space": e.space, "employee_id": e.emp, "ssh_enabled": False,
+                                          "docs_enabled": False, "memory_enabled": False})
+    assert (view["ssh_enabled"], view["docs_enabled"], view["memory_enabled"]) == (False, False, False)
+    names = {t["name"] for t in e.list_tools(solo, "employee")["tools"]}
+    assert {"employee_ssh_host_list", "employee_ssh_host_add", "employee_ssh_host_test", "employee_ssh_host_update",
+            "employee_ssh_host_remove"} <= names

@@ -1,4 +1,4 @@
-"""Team · Solo 会话以用户本人身份操作团队空间：W-910 ~ W-917。
+"""Team · Solo 会话以用户本人身份操作团队空间：W-910 ~ W-917、W-1157（经工具给数字员工登记 SSH 主机）。
 
 控制面这头（开关、令牌的签发和吊销）只经 /team/v1 验；工具入口只在节点回环上开放（`/internal/team`，
 令牌在请求体里），所以要调工具的用例 docker exec 进节点容器去打回环，只在测试机上跑。
@@ -16,7 +16,8 @@ from typing import Any
 import pytest
 
 from lab import Cp, Node, acc_name
-from test_team_employees import add_member, lab_model, on_node, space_with_employees
+from test_team_employees import (TARGET_HOST, TARGET_PASSWORD, TARGET_USER, add_member, lab_model, new_employee, on_node,
+                                 space_with_employees)
 from test_team_spaces import new_space
 from test_team_tools import NODE_PORT, TERMINAL, must, need_docker, new_issue, runs, team, team_space
 
@@ -272,3 +273,34 @@ def test_revoked_tokens_stop_working(cp: Cp, me: Node) -> None:
         finally:
             set_toggle(me, True)
             must(team("DELETE", "/me/solo-token", me), "吊销全部")
+
+
+@pytest.mark.case("W-1157")
+def test_register_employee_ssh_host_through_tools(cp: Cp, me: Node) -> None:
+    need_docker()
+    node_id = str(me.login["node"]["id"])
+    host_id = acc_name("sshhost")
+    with space_with_employees(cp, me) as (sid, made), solo_token(me) as token:
+        emp = new_employee(me, sid, made)
+        conn = {"host": TARGET_HOST, "port": 22, "user": TARGET_USER, "auth": "password"}
+        status, body = call(node_id, token, "employee_ssh_host_add", space=sid, employee_id=emp["id"], host_id=host_id,
+                            **conn, secret="acc-wrong-password")
+        assert status >= 400, f"密码错了也登记上了: {status} {body!r:.300}"
+        status, body = call(node_id, token, "employee_ssh_host_add", space=sid, employee_id=emp["id"], host_id=host_id,
+                            **conn, secret=TARGET_PASSWORD)
+        assert status == 200, f"{status} {body!r:.300}"
+        try:
+            status, body = call(node_id, token, "employee_ssh_host_list", space=sid, employee_id=emp["id"])
+            assert status == 200 and host_id in [h["id"] for h in body["result"]["hosts"]], f"{status} {body!r:.300}"
+            assert TARGET_PASSWORD not in json.dumps(body), "列表把密码带出来了"
+            assert host_id in [h["id"] for h in must(team("GET", f"/employees/{emp['id']}/ssh-hosts", me), "界面列主机")["hosts"]]
+            assert host_id not in [h["id"] for h in me.must("ssh_host_list")["hosts"]], "主机落进了我自己的清单"
+            status, body = call(node_id, token, "employee_ssh_host_test", space=sid, employee_id=emp["id"], host_id=host_id)
+            assert status == 200, f"按已存凭证测连接失败: {status} {body!r:.300}"
+            status, body = call(node_id, token, "employee_update", space=sid, employee_id=emp["id"], ssh_enabled=False)
+            assert status == 200 and body["result"]["ssh_enabled"] is False, f"{status} {body!r:.300}"
+            assert must(team("GET", f"/employees/{emp['id']}", me), "读员工")["ssh_enabled"] is False
+        finally:
+            status, body = call(node_id, token, "employee_ssh_host_remove", space=sid, employee_id=emp["id"], host_id=host_id)
+            assert status == 200, f"删主机失败: {status} {body!r:.300}"
+        assert host_id not in [h["id"] for h in must(team("GET", f"/employees/{emp['id']}/ssh-hosts", me), "列主机")["hosts"]]

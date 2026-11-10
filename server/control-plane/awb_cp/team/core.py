@@ -428,6 +428,8 @@ USER_TOOLS = frozenset({
     "employee_archive", "employee_assistant_enable", "employee_avatar", "employee_copy", "employee_create", "employee_env_get",
     "employee_env_set", "employee_get", "employee_list", "employee_restore", "employee_runs",
     "employee_skills_add", "employee_skills_list", "employee_skills_set", "employee_update",
+    "employee_ssh_host_add", "employee_ssh_host_list", "employee_ssh_host_remove", "employee_ssh_host_test",
+    "employee_ssh_host_update",
     "squad_copy", "squad_create", "squad_delete", "squad_get", "squad_list", "squad_member_add", "squad_member_list",
     "squad_member_remove", "squad_member_set_role", "squad_update",
     "skill_create", "skill_delete", "skill_files_delete", "skill_files_list", "skill_files_upsert", "skill_get",
