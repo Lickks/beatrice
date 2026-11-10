@@ -13,6 +13,8 @@
 - ``{"bash": "<命令>"}``：跑一条 shell 命令（Claude 的 Bash、Codex 的 shell / exec_command）
 - 任一项可带 ``"sleep": 秒数``：先等这么久再回（测打断、超时用）
 - ``{"error": "..."}``：返回 400，这一轮以失败结束（4xx 引擎不重试）
+- ``{"recall": "<正则>"}``：在整份请求里（系统提示、历史消息、工具列表；指令本身除外）找这个正则，
+  把不重复的匹配用空格连起来回出去，一个都没有回 ``RECALL-NONE``。用来证明续接的上文、技能、工具确实送到了模型
 脚本用完了还在调，就回 ``ACC-FAKE done`` 结束这一轮。每次回话的用量固定：输入 USAGE_IN、输出 USAGE_OUT。
 
 一条会话里每次用户发言各管各的：只看最后一条带指令的用户消息之后，agent 已经回过几次。
@@ -87,6 +89,34 @@ def find_script(turns: list[tuple[str, list[str], bool]]) -> tuple[list[dict], i
             done = sum(1 for _, _, is_reply in turns[i + 1:] if is_reply)
             return script, done
     return None
+
+
+def recall(pattern: str, body: Any) -> str:
+    """整份请求里所有字符串（去掉 ACC-FAKE 指令本身）里，pattern 的不重复匹配。"""
+    texts: list[str] = []
+
+    def walk(v: Any) -> None:
+        if isinstance(v, str):
+            at = v.find(MARK)
+            while at >= 0:  # 指令里就写着这个正则，不能让它匹配到自己
+                rest = v[at + len(MARK):]
+                try:
+                    _, end = json.JSONDecoder().raw_decode(rest.lstrip())
+                    v = v[:at] + rest.lstrip()[end:]
+                except ValueError:
+                    v = v[:at] + rest
+                at = v.find(MARK)
+            texts.append(v)
+        elif isinstance(v, dict):
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+
+    walk(body)
+    found = list(dict.fromkeys(m.group(0) for m in re.finditer(pattern, "\n".join(texts))))
+    return " ".join(found) or "RECALL-NONE"
 
 
 def pick_tool(name: str, tools: list[str]) -> str:
@@ -280,6 +310,7 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(gzip.decompress(raw) if self.headers.get("Content-Encoding") == "gzip" else raw or b"{}")
         except ValueError:
             body = None
+        self.body = body
         try:
             if isinstance(body, dict) and path.startswith("/v1/messages"):
                 if self._fake_anthropic(path, body):
@@ -306,6 +337,8 @@ class Handler(BaseHTTPRequestHandler):
                 {"type": "error", "error": {"type": "invalid_request_error", "message": str(step["error"])}}, ensure_ascii=False).encode())
             return False
         self.log_message("ACC-FAKE 第 %d 步：%s", done + 1, json.dumps(step, ensure_ascii=False)[:200])
+        if step and "recall" in step:
+            return {"text": recall(str(step["recall"]), self.body)}
         return step
 
     def _fake_anthropic(self, path: str, body: dict) -> bool:

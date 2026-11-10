@@ -119,3 +119,18 @@ def test_error_step_and_bad_tool_fail_the_turn(url):
     msgs = [{"role": "user", "content": 'ACC-FAKE [{"tool": "nope"}]'}]
     status, text = post(url, "/v1/messages", {"model": "m", "tools": CLAUDE_TOOLS, "messages": msgs})
     assert status == 400 and "nope" in text
+
+
+def test_recall_finds_context_but_not_the_directive_itself(url):
+    msgs = [
+        {"role": "user", "content": "remember ACC-SECRET-41"},
+        {"role": "assistant", "content": "ok"},
+        {"role": "user", "content": 'what was it? ACC-FAKE [{"recall": "ACC-SECRET-\\\\d+|acc-skill-[a-z]+"}]'},
+    ]
+    body = {"model": "m", "system": "skills: acc-skill-alpha", "tools": CLAUDE_TOOLS, "messages": msgs}
+    _, text = post(url, "/v1/messages", body)
+    assert set(json.loads(text)["content"][0]["text"].split()) == {"ACC-SECRET-41", "acc-skill-alpha"}
+    body["messages"] = [{"role": "user", "content": 'ACC-FAKE [{"recall": "ACC-SECRET-\\\\d+"}]'}]
+    body["system"] = ""
+    _, text = post(url, "/v1/messages", body)
+    assert json.loads(text)["content"][0]["text"] == "RECALL-NONE"
