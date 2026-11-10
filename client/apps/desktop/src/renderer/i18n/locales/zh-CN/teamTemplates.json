@@ -102,6 +102,7 @@
   "errors": {
     "generic": "操作失败，请稍后再试",
     "template_incomplete": "模板还需要包含：{{names}}。已帮你勾上，确认后再发布一次",
+    "template_avatar_lost": "{{names}} 的头像图片在服务端丢失了，请重新上传头像后再发布",
     "template_dependency_skipped": "有的项离不开被设成不装的项，先调整再装",
     "template_nothing_to_install": "没有要新建的东西",
     "template_name_taken": "名字和本空间现有的重名，换一个",

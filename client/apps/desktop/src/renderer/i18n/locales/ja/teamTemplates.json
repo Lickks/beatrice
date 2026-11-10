@@ -110,6 +110,7 @@
   "errors": {
     "generic": "エラーが発生しました。後でもう一度お試しください。",
     "template_incomplete": "テンプレートに次も含める必要があります: {{names}}。チェックを入れました。確認してもう一度公開してください。",
+    "template_avatar_lost": "{{names}} のアバター画像がサーバー上で失われました。アバターをもう一度アップロードしてから公開してください。",
     "template_dependency_skipped": "インストールしない項目に依存している項目があります。先に調整してください",
     "template_nothing_to_install": "新規作成するものがありません",
     "template_name_taken": "この名前はこのチームスペースですでに使われています",

@@ -60,7 +60,32 @@ describe('saveAwbProfile', () => {
   it('清头像传空串', async () => {
     request.mockResolvedValue({ display_name: 'Alice', avatar: '' });
     await saveAwbProfile({ avatar: null });
-    expect(request).toHaveBeenCalledWith('PATCH', '/team/v1/me/profile', { display_name: 'Alice', avatar: '' });
+    expect(request).toHaveBeenCalledWith('PATCH', '/team/v1/me/profile', { avatar: '' });
+  });
+
+  it('只发改了的字段；上次没写上去的改动一起补', async () => {
+    request.mockResolvedValueOnce({ display_name: 'Alice', avatar: PNG, avatar_missing: false });
+    await saveAwbProfile({ avatar: PNG });
+    request.mockResolvedValueOnce({ display_name: 'Bob', avatar: PNG, avatar_missing: false });
+    await saveAwbProfile({ displayName: 'Bob' });
+    expect(request).toHaveBeenLastCalledWith('PATCH', '/team/v1/me/profile', { display_name: 'Bob' });
+
+    request.mockRejectedValueOnce(new TeamHttpError('connect ECONNREFUSED', 'network'));
+    await saveAwbProfile({ displayName: 'Carol' });
+    request.mockResolvedValueOnce({ display_name: 'Carol', avatar: '', avatar_missing: false });
+    await saveAwbProfile({ avatar: null });
+    expect(request).toHaveBeenLastCalledWith('PATCH', '/team/v1/me/profile', { display_name: 'Carol', avatar: '' });
+  });
+
+  it('只改名字时 Server 说头像丢了：拿本机那份传回去补上', async () => {
+    request.mockResolvedValueOnce({ display_name: 'Alice', avatar: PNG, avatar_missing: false });
+    await saveAwbProfile({ avatar: PNG });
+    request
+      .mockResolvedValueOnce({ display_name: 'Bob', avatar: '', avatar_missing: true })
+      .mockResolvedValueOnce({ display_name: 'Bob', avatar: PNG, avatar_missing: false });
+    expect(await saveAwbProfile({ displayName: 'Bob' })).toEqual({ synced: true });
+    expect(request).toHaveBeenLastCalledWith('PATCH', '/team/v1/me/profile', { avatar: PNG });
+    expect(readAwbLocalProfile('user-1')).toEqual({ user: 'user-1', displayName: 'Bob', avatar: PNG, pending: false });
   });
 });
 
@@ -79,6 +104,36 @@ describe('syncAwbProfile', () => {
     request.mockRejectedValueOnce(new TeamHttpError('not found', 'not_found', 404));
     expect(await syncAwbProfile()).toBe(false);
     expect(readAwbLocalProfile('user-1')).toBeNull();
+  });
+
+  it('Server 头像丢了（对象存储里没了）：拿本机那份传回去补上，不拿空头像覆盖本机', async () => {
+    request.mockResolvedValueOnce({ display_name: 'Alice', avatar: PNG, avatar_missing: false });
+    await syncAwbProfile();
+    request
+      .mockResolvedValueOnce({ display_name: 'Alice', avatar: '', avatar_missing: true })
+      .mockResolvedValueOnce({ display_name: 'Alice', avatar: PNG, avatar_missing: false });
+    expect(await syncAwbProfile()).toBe(false);
+    expect(request).toHaveBeenLastCalledWith('PATCH', '/team/v1/me/profile', { avatar: PNG });
+    expect(readAwbLocalProfile('user-1')?.avatar).toBe(PNG);
+  });
+
+  it('补传失败：本机那份留着，下次启动再补', async () => {
+    request.mockResolvedValueOnce({ display_name: 'Alice', avatar: PNG, avatar_missing: false });
+    await syncAwbProfile();
+    request
+      .mockResolvedValueOnce({ display_name: 'Alice', avatar: '', avatar_missing: true })
+      .mockRejectedValueOnce(new TeamHttpError('connect ECONNREFUSED', 'network'));
+    await syncAwbProfile();
+    expect(readAwbLocalProfile('user-1')).toEqual({ user: 'user-1', displayName: 'Alice', avatar: PNG, pending: false });
+  });
+
+  it('真没设头像（没有丢失标记）：照 Server 清掉', async () => {
+    request.mockResolvedValueOnce({ display_name: 'Alice', avatar: PNG, avatar_missing: false });
+    await syncAwbProfile();
+    request.mockResolvedValueOnce({ display_name: 'Alice', avatar: '', avatar_missing: false });
+    expect(await syncAwbProfile()).toBe(true);
+    expect(readAwbLocalProfile('user-1')?.avatar).toBe('');
+    expect(request).toHaveBeenCalledTimes(2);
   });
 
   it('别的账号留下的本机资料不算数', async () => {

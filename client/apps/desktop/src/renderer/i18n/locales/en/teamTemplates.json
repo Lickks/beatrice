@@ -111,6 +111,7 @@
   "errors": {
     "generic": "Something went wrong. Try again later.",
     "template_incomplete": "The template also needs: {{names}}. They are now ticked. Check them and publish again.",
+    "template_avatar_lost": "The avatar image of {{names}} was lost on the server. Upload the avatar again, then publish.",
     "template_dependency_skipped": "Some items need an item you skipped; adjust them first",
     "template_nothing_to_install": "Nothing to create",
     "template_name_taken": "That name is already taken in this team space",

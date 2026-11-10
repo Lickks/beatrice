@@ -26,7 +26,7 @@ from fastapi import APIRouter, Body, Depends, Query
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
-from awb_cp import models as cm
+from awb_cp import avatar_store, models as cm
 from awb_cp.team import employees, models as tm, projects, skills, squads, workflows
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
@@ -115,6 +115,10 @@ def build_snapshot(session: Session, space_id: str, body: dict[str, Any]) -> dic
         if missing := [i for i in ids if i not in found]:
             raise TeamError(f"{field}: {missing[0]} is not in this team space", "template_invalid")
         rows[kind] = [found[i] for i in ids]
+    # 头像对象丢了还照发，空头像就永久进了模板：先让人把头像传回来
+    if lost := [r.name for kind in ("employees", "squads") for r in rows[kind] if avatar_store.is_lost(session, r)]:
+        raise TeamError(f"avatar lost from object storage, upload it again: {', '.join(lost)}",
+                        "template_avatar_lost", data={"names": lost})
     keys = {(kind, getattr(r, MODEL[kind][1])): f"{PREFIX[kind]}{n}"
             for kind in KINDS for n, r in enumerate(rows[kind], 1)}
     missing: list[dict[str, Any]] = []

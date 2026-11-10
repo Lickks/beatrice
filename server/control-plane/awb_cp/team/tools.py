@@ -23,6 +23,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from awb_common.avatar import AvatarTooLarge, check_image_data_url
+from awb_common.objectstore import ObjectNotFound
 from awb_cp import models as cm
 from awb_cp.team import models as tm
 from awb_cp.team.beatrice import is_beatrice
@@ -1421,14 +1422,17 @@ def project_file_download(session: Session, ctx: TeamContext, ident: RunIdentity
         raise TeamNotFound(f"{where!r} not found", "team_project_file_not_found")
     if sum(int(r.size_bytes) for r in rows) > MAX_TOOL_BYTES:
         raise TeamError(f"more than {MAX_TOOL_BYTES // (1024 * 1024)} MiB; download single files", "TOO_LARGE")
-    if len(rows) == 1 and rows[0].path == where:
-        data, name = ctx.objects.get_bytes(rows[0].object_key), posixpath.basename(where)
-    else:
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
-            for r in rows:
-                archive.writestr(r.path[len(where) + 1:], ctx.objects.get_bytes(r.object_key))
-        data, name = buf.getvalue(), posixpath.basename(where) + ".zip"
+    try:
+        if len(rows) == 1 and rows[0].path == where:
+            data, name = ctx.objects.get_bytes(rows[0].object_key), posixpath.basename(where)
+        else:
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
+                for r in rows:
+                    archive.writestr(r.path[len(where) + 1:], ctx.objects.get_bytes(r.object_key))
+            data, name = buf.getvalue(), posixpath.basename(where) + ".zip"
+    except ObjectNotFound:
+        raise TeamNotFound("file content is missing", "team_project_file_not_found") from None
     return {"filename": name, "size_bytes": len(data), "content_base64": base64.b64encode(data).decode("ascii")}
 
 

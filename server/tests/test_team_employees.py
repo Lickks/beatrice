@@ -317,6 +317,31 @@ def test_tool_switches_default_on_only_managers_change_them_and_copy_keeps_them(
     assert not {"ssh_enabled", "docs_enabled"} & SERVICE_FIELDS
 
 
+def test_copy_keeps_avatar_reference_even_when_object_is_lost(object_store) -> None:
+    """复制照搬头像引用：源员工头像对象丢了，副本不会变成没头像，对象补回来两个都好。"""
+    from awb_cp import avatar_store
+
+    png = "data:image/png;base64,iVBORw0KGgo="
+    h = TeamHarness()
+    owner = h.add_user("owner")
+    sid = _space(h, owner)
+    src = _emp(h, owner, sid, avatar=png)
+    r = h.client.post(f"/team/v1/employees/{src['id']}/copy", json={}, headers=owner["headers"])
+    assert r.status_code == 200, r.text
+    assert r.json()["result"]["avatar"] == png  # 回包是图，不是 avatar:<sha> 引用
+
+    key = next(k for k in object_store.objects if k.startswith("avatars/"))
+    saved = object_store.objects.pop(key)
+    avatar_store._load.cache_clear()
+    r = h.client.post(f"/team/v1/employees/{src['id']}/copy", json={"name": "second"}, headers=owner["headers"])
+    assert r.status_code == 200, r.text
+    lost = r.json()["result"]
+    assert lost["avatar"] == ""
+    object_store.objects[key] = saved
+    got = h.client.get(f"/team/v1/employees/{lost['id']}", headers=owner["headers"]).json()["result"]
+    assert got["avatar"] == png
+
+
 def test_copy_creates_new_ai_user_without_secrets() -> None:
     h = TeamHarness()
     alice, bob = h.add_user("alice"), h.add_user("bob")
