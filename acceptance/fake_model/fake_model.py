@@ -399,6 +399,13 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, "application/json", json.dumps(
                 {"type": "error", "error": {"type": "invalid_request_error", "message": str(e)}}, ensure_ascii=False).encode())
             return
+        if path.startswith("/v1/messages") or path.endswith("/responses"):
+            # 排查用：模型请求没被脚本接管时，说清是解不开还是里面没指令
+            if body is None:
+                self.log_message("ACC-FAKE 转发：请求体解不开（Content-Encoding=%s，%d 字节）",
+                                 self.headers.get("Content-Encoding"), len(raw))
+            elif MARK.encode() in raw:
+                self.log_message("ACC-FAKE 转发：请求里有 %s 字样但没找到能用的指令", MARK)
         self._forward(raw)
 
     def _scripted(self, found: tuple[list[dict], int], has_tools: bool) -> dict | None | bool:
