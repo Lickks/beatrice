@@ -3475,7 +3475,7 @@
         },
         "team-toggle-chat": {
           "label": "Toggle chat",
-          "description": "Open or close the chat at the bottom right; closes “Ask employee” when it is open"
+          "description": "Open or close the chat at the bottom right; closes “Private chat” when it is open"
         },
         "team-toggle-right-sidebar": {
           "label": "Toggle right sidebar",

@@ -188,7 +188,7 @@ for (const engine of engines) {
       suppress_run: true, description: `引用任务暗号：${issueCode}`,
     });
     await go(page, `#/team/${space.id}/issues/${issue.id}`);
-    await press(page.getByRole('button', { name: '问员工', exact: true }));
+    await press(page.getByRole('button', { name: '私聊', exact: true }));
     await input().waitFor();
     await page.locator(`[data-chat-issue-ref="${issue.id}"]`).getByText(issue.identifier).waitFor();
     await pasteTextFile(filename, `文件暗号：${fileCode}`);

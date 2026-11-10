@@ -3474,7 +3474,7 @@
         },
         "team-toggle-chat": {
           "label": "打开或关闭对话",
-          "description": "开关右下角的对话；「问员工」开着时关掉它"
+          "description": "开关右下角的对话；「私聊」开着时关掉它"
         },
         "team-toggle-right-sidebar": {
           "label": "打开或关闭右侧栏",

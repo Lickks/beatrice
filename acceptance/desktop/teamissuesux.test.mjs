@@ -2,6 +2,7 @@
 // 以及 D-341（看板两边的滚动按钮，一次一列）、D-342（新建任务两种模式共用一份草稿）、D-351（另一种模式写的草稿先问再恢复）。
 // D-355（运行状态胶囊点开列出谁在做哪条、哪条失败，计数跟着筛选走）、D-356（删个人视图的确认文案）、D-357（Esc 关新建任务提示已存草稿）。
 // D-2043（「在工作」从运行胶囊打开、存进视图，切走再回来还在）、D-2046（保存的视图带「在工作」：打开是按下的，关掉存回去就没了）。
+// D-2275（任务详情顶栏只留私聊、新窗口、更多；订阅挪到「动态」标题旁）。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -657,7 +658,8 @@ test(acc.case('D-324', '任务页工具栏：视图是带文字的下拉（底�
   await row.waitFor();
 
   await go(page, `#/team/${space.id}/issues/${issue.id}`);
-  await press(page.getByRole('button', { name: '删除任务', exact: true }));
+  await press(page.getByRole('button', { name: '更多操作', exact: true }));
+  await press(page.getByRole('menuitem', { name: '删除任务', exact: true }));
   await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
   await page.getByText(`已删除 ${issue.identifier}`, { exact: true }).waitFor();
   assert.ok(!page.url().includes(issue.id), '删除后没有回到任务页');
@@ -1079,4 +1081,25 @@ test(acc.case('D-2059', '从项目里任务的右键「创建子任务」连续�
     assert.equal(child.project_id, project.id, `子任务 ${child.title} 没留住项目`);
     assert.equal(child.status, 'in_progress', `子任务 ${child.title} 没留住状态`);
   }
+});
+
+test(acc.case('D-2275', '任务详情顶栏只留「私聊」、在新窗口打开、更多操作；删除在「…」里，订阅按钮和订阅者头像在「动态」标题旁'), async () => {
+  const space = await createSpace();
+  const issue = await createIssue(space);
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  await page.getByRole('textbox', { name: '标题', exact: true }).waitFor();
+  const header = page.locator('header').filter({ has: page.getByRole('button', { name: '私聊', exact: true }) });
+  await header.waitFor();
+  for (const name of ['在新窗口打开', '更多操作']) {
+    assert.equal(await header.getByRole('button', { name, exact: true }).count(), 1, `顶栏没有「${name}」`);
+  }
+  for (const name of ['删除任务', '取消订阅', '订阅', '订阅者']) {
+    assert.equal(await header.getByRole('button', { name, exact: true }).count(), 0, `顶栏不该再有「${name}」`);
+  }
+  const activity = page.getByRole('region', { name: '动态', exact: true });
+  await activity.getByRole('button', { name: '取消订阅', exact: true }).waitFor();
+  await activity.getByRole('button', { name: '订阅者', exact: true }).waitFor();
+  await press(header.getByRole('button', { name: '更多操作', exact: true }));
+  await page.getByRole('menuitem', { name: '删除任务', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
 });

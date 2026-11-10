@@ -109,7 +109,7 @@
       "currentTheme": "Current theme",
       "copyLink": "Copy issue link",
       "chat": "Chat with a digital employee",
-      "askEmployee": "Ask a digital employee"
+      "askEmployee": "Chat privately about this issue"
     },
     "copied": "Copied {{identifier}}",
     "linkCopied": "Issue link copied. Paste it into a comment or description to get an issue card.",

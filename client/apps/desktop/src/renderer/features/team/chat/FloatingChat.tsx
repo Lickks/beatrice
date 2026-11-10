@@ -1,11 +1,11 @@
 /**
  * 右下角浮动对话（照 Multica floating-chat / chat-fab / chat-window）：Team 布局内容区右下角一个圆形浮钮，所有 Team 页面共用，
- * 点开弹出对话面板（浮钮这时收起）。面板里就是任务页「问员工」那份对话（DockChatPanel），区别：
+ * 点开弹出对话面板（浮钮这时收起）。面板里就是任务页「私聊」那份对话（DockChatPanel），区别：
  * - 不绑任务，第一条消息不带任务引用
  * - 打开时接着上次在浮动面板里用的那段对话（按团队空间记在本机），没有就是新对话，默认员工见 defaultChatEmployee
  * - 固定 380 × 600（放不下就缩），窄窗口（< 1100px）改成贴右侧的全高抽屉，不挡主要内容；Esc 关闭
  * - 浮钮：有在跑的对话时轻轻闪动，有未读回复时右上角亮点；悬停提示区分默认 / 未读 / 运行中，带快捷键（Ctrl/⌘J 开关）
- * 出不出由 floatingChatStore 决定：设置里关了、在「对话」页、任务详情的「问员工」开着时都不出。
+ * 出不出由 floatingChatStore 决定：设置里关了、在「对话」页、任务详情的「私聊」开着时都不出。
  */
 import { useQuery } from '@tanstack/react-query';
 import { MessageCircle } from 'lucide-react';

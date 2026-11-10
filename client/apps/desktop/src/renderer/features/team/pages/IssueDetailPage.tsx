@@ -1,15 +1,16 @@
 /**
  * 任务详情（照 Multica issue-detail）：
- * - 头部：面包屑（[来处 ›] 项目 › 编号）、问员工、「N 个数字员工工作中」（悬停看每个人，issues/detail/AgentActivityChip）、订阅、置顶、删除。从收件箱 / 我的任务点进来（路由 state.from）时
+ * - 头部：面包屑（[来处 ›] 项目 › 编号）、私聊、「N 个数字员工工作中」（悬停看每个人，issues/detail/AgentActivityChip）、置顶。从收件箱 / 我的任务点进来（路由 state.from）时
  *   面包屑前多一个「收件箱」/「我的任务」，点了后退回去（那边从地址恢复选中和页签）
  * - 主栏：标题（多行自动增高）、属性栏收起时的紧凑属性条（状态、优先级、负责人、最近一次运行）、
  *   最近一次运行失败的红条、描述（issues/detail/IssueDescription：自动保存、冲突对比、表情回应、附件）、子任务（按阶段）、
  *   时间线、吸在底部的评论框。标题照 Multica 失焦保存，别人同时改了标题时出「服务端版本 / 我的版本」对比（RevisionConflict）
  * - 右栏（Multica 顺序，分区间留白不画线，头统一用 SidebarSectionHeader）：属性、快捷操作、唤醒、父任务、重复、合并请求、产物、执行日志（含费用合计与运行记录弹窗）、详情（创建者与时间）
- * - 「问员工」打开后，最右边再停靠一栏和数字员工的私下对话（chat/IssueChatDock），属性栏收进头部「属性」按钮，
+ * - 「私聊」打开后，最右边再停靠一栏和数字员工的私下对话（chat/IssueChatDock），属性栏收进头部「属性」按钮，
  *   成「任务详情 + 对话」两栏；放不下「任务详情 480 + 对话 420」时对话改成浮在右侧的抽屉，任务详情不被挤
- * - 头部最右是「…」，和列表行右键同一份任务菜单（IssueActionsMenu）；放不下时（页面窄于 720）置顶 / 删除两个按钮只留在「…」里、
- *   订阅收成铃铛图标，任务编号和「问员工」一直看得见
+ * - 头部最右是「…」，和列表行右键同一份任务菜单（IssueActionsMenu），删除任务只在这里面；放不下时（页面窄于 720）置顶也只留在「…」里，
+ *   任务编号和「私聊」一直看得见
+ * - 订阅（照 Multica）：「动态」标题右边是订阅 / 取消订阅按钮和订阅者头像（inbox/SubscribeButton）
  * - 「…」左边的「在新窗口打开」图标把这条任务弹成独立窗口（地址带 teamIssueWindow=1，TeamIssueWindowLayout 只留这一页）；预览和弹出窗口里不显示
  * - 照 Multica：Ctrl/Cmd+F 在正文栏里查找（issues/detail/IssueFind）；正文栏右缘快捷跳转小地图（ThreadMinimap：概览、子任务、讨论）；
  *   离开再回到这个任务时滚回上次的位置（components/scrollRestore）；右栏左缘可拖宽，宽度记在本机
@@ -17,22 +18,21 @@
  * - 定位评论：收件箱传 `highlightCommentId`，地址带 `?comment=<id>`（来源快照「跳转到来源评论」），时间线加载好后滚过去高亮
  *   （issues/detail/commentFocus），这时不滚回上次的位置；评论菜单「从这条评论创建子任务」打开带来源预览的新建对话框
  * - `IssueDetailBody` 的 `peek` 版是任务列表里的侧边预览（issues/peek）：照 Multica variant="peek"，没有属性栏（标题下一排属性代替）、
- *   小地图、滚动恢复和「问员工」，置顶 / 删除只在「…」里，头部左边是预览的上下切换、右边是「打开完整页面」和关闭
+ *   小地图、滚动恢复和「私聊」，置顶只在「…」里，头部左边是预览的上下切换、右边是「打开完整页面」和关闭
  */
 import { useQuery } from '@tanstack/react-query';
-import { AppWindow, Archive, Check, MessageCircle, MoreHorizontal, Pin, PinOff, Trash2 } from 'lucide-react';
+import { AppWindow, Archive, Check, MessageCircle, MoreHorizontal, Pin, PinOff } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
-import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { useAppShortcutDisplay } from '@/hooks/useAppShortcut';
 import { isTeamIssueWindow } from '@/lib/secondaryWindow';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { TeamTip } from '../components/TeamTip';
-import { decodeTeamError, teamApi } from '../api';
+import { decodeTeamError } from '../api';
 import { setAskDockOpen } from '../chat/floatingChatStore';
 import { DOCK_WIDTH, IssueChatDock } from '../chat/IssueChatDock';
 import { useComposerPrefs } from '../comments/composerPrefs';
@@ -130,7 +130,7 @@ function DetailsSection({ issue, locale }: { issue: TeamIssue; locale: string })
   );
 }
 
-/** 任务详情最少留多宽，才和「问员工」并排停靠；不够就让对话浮成抽屉 */
+/** 任务详情最少留多宽，才和「私聊」并排停靠；不够就让对话浮成抽屉 */
 const DETAIL_MIN_WIDTH = 480;
 /** 任务详情页面窄于它时，头部不再平铺置顶 / 删除（「…」里有） */
 const HEADER_TIGHT_WIDTH = 720;
@@ -141,7 +141,7 @@ const TITLE_CLASS = 'text-xl font-semibold';
 const OPTIMISTIC_KEYS = new Set(['status', 'priority', 'assignee_type', 'assignee_id', 'project_id', 'start_date', 'due_date', 'stage']);
 
 /**
- * 「问员工」怎么摆：外层（任务详情 + 对话）放得下「任务详情 480 + 对话 420」就并排停靠，对话最宽到给任务详情留够 480；
+ * 「私聊」怎么摆：外层（任务详情 + 对话）放得下「任务详情 480 + 对话 420」就并排停靠，对话最宽到给任务详情留够 480；
  * 放不下就浮成抽屉。任务详情本身窄于 720 时头部收紧。
  */
 export function issueChatLayout(boxWidth: number, pageWidth: number) {
@@ -296,7 +296,6 @@ export function IssueDetailBody({
   useMarkIssueReadWhileViewing(issueId);
   const backLink = useBackLink(peek ? undefined : back);
   const catalog = useIssueCatalog();
-  const dialog = useOptionalConfirmDialog();
   const write = useIssueWriter();
   const detail = useIssueDetail(issueId);
   const composerPrefs = useComposerPrefs();
@@ -305,7 +304,7 @@ export function IssueDetailBody({
   // 父任务：读它自己的详情缓存（打开过父任务页就是现成的），查不到就当没有
   const parent = useQuery({ ...issueDetailOptions(issue?.parent_id ?? ''), enabled: Boolean(issue?.parent_id) }, teamQueryClient).data ?? null;
   const [chatOpen, setChatOpen] = useState(false);
-  // 「问员工」开着时右下角浮动对话让开（两个面板会叠在一起），快捷键也改成关它
+  // 「私聊」开着时右下角浮动对话让开（两个面板会叠在一起），快捷键也改成关它
   useEffect(() => {
     if (!chatOpen) return;
     setAskDockOpen(true);
@@ -433,26 +432,6 @@ export function IssueDetailBody({
   );
 
   const pinAction = () => void togglePin().catch((e) => toast.error(decodeTeamError(e).message));
-  const remove = async () => {
-    const ok = dialog
-      ? await dialog.confirm({
-          title: t('detail.deleteTitle'),
-          description: t('detail.deleteDescription'),
-          confirmText: t('action.delete'),
-          confirmVariant: 'destructive',
-        })
-      : true;
-    if (!ok) return;
-    try {
-      await teamApi.del(`/team/v1/issues/${issue.id}`);
-      // 和「已创建 UX-n」同一种提示条
-      toast.success(t('detail.deleted', { id: issue.identifier }));
-      navigate(teamPath(spaceId, 'issues'));
-    } catch (e) {
-      toast.error(decodeTeamError(e).message);
-    }
-  };
-
   const aside = (
     <div className="space-y-5 py-4 pl-3">
       <IssueProperties
@@ -533,9 +512,7 @@ export function IssueDetailBody({
             issueId={issue.id}
             onOpen={() => document.getElementById(WAKEUPS_SECTION_ID)?.scrollIntoView({ block: 'nearest' })}
           />
-          <SubscribeButton issueId={issue.id} compact={tight} />
           {!tight && (
-            <>
               <TeamTip text={pinned ? t('detail.unpin') : t('detail.pin')}>
                 <button
                   type="button"
@@ -547,17 +524,6 @@ export function IssueDetailBody({
                   {pinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
                 </button>
               </TeamTip>
-              <TeamTip text={t('detail.delete')}>
-                <button
-                  type="button"
-                  aria-label={t('detail.delete')}
-                  className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
-                  onClick={() => void remove()}
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              </TeamTip>
-            </>
           )}
           {/* 在新窗口打开（对应 Multica 标签页右键的「Open as new window」）；预览里不出，弹出窗本身里再开没有意义 */}
           {!peek && !isTeamIssueWindow() && (
@@ -644,7 +610,11 @@ export function IssueDetailBody({
             <IssueDescription issue={issue} onIssue={mergeIssue} onReload={detail.loadIssue} onError={(m) => m && toast.error(m)} />
             <SubIssues issue={issue} data={detail.children} onChanged={detail.loadChildren} />
             <section className="mt-8" aria-label={t('detail.activity')} data-timeline-end>
-              <h2 className="mb-2 text-sm font-medium">{t('detail.activity')}</h2>
+              {/* 照 Multica：订阅按钮和订阅者头像在「动态」标题右边 */}
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <h2 className="text-sm font-medium">{t('detail.activity')}</h2>
+                <SubscribeButton issueId={issue.id} />
+              </div>
               <CommentFocusContext.Provider value={commentFocus}>
                 {detail.timelineLoaded ? (
                   <Timeline
@@ -711,7 +681,7 @@ export function IssueDetailBody({
       />
     </TeamPage>
   );
-  // 一直包一层，开关「问员工」时任务页不重挂（滚动位置、正在编辑的描述都留着）；第一个子元素必须是任务页（量宽度用）
+  // 一直包一层，开关「私聊」时任务页不重挂（滚动位置、正在编辑的描述都留着）；第一个子元素必须是任务页（量宽度用）
   return (
     <div ref={widths.ref} className="relative flex h-full min-w-0 flex-1">
       {page}

@@ -143,7 +143,8 @@ test(acc.case('D-1073', '弹出窗口里点「删除任务」确认 → 窗口�
   await go(page, `#/team/${space.id}/issues`);
   await row.first().waitFor();
 
-  await press(popup.getByRole('button', { name: '删除任务', exact: true }));
+  await press(popup.getByRole('button', { name: '更多操作', exact: true }));
+  await press(popup.getByRole('menuitem', { name: '删除任务', exact: true }));
   await press(popup.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
   await until(() => popup.isClosed(), '删除后弹出窗口没关');
   popups.delete(popup);

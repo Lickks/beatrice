@@ -2,7 +2,7 @@
  * 右下角浮动对话（照 Multica chat-store 的 floatingChatEnabled / isOpen 和 floating-chat-visibility）的状态：
  * - `enabled`：「显示右下角对话按钮」偏好（设置 → 个人 → 偏好设置），默认开，只存本机、所有团队空间共用
  * - `open`：面板开着没有，只在内存里；换页不关，重开桌面回到收起
- * - `askDockOpen`：任务详情的「问员工」分栏 / 抽屉开着。两个面板会叠在右下，所以它开着时浮钮和面板都不出，它一开浮动面板就收起
+ * - `askDockOpen`：任务详情的「私聊」分栏 / 抽屉开着。两个面板会叠在右下，所以它开着时浮钮和面板都不出，它一开浮动面板就收起
  * - 上次在浮动面板里用的那段对话，按团队空间各存一份（`lastFloatingChat`），没有就是新对话
  */
 import { useSyncExternalStore } from 'react';
@@ -59,13 +59,13 @@ export function isFloatingChatRouteSuppressed(pathname: string, chatPath: string
   return pathname === chatPath || pathname.startsWith(`${chatPath}/`);
 }
 
-/** 浮钮和面板出不出：开关开着、不在「对话」页、任务详情的「问员工」没开 */
+/** 浮钮和面板出不出：开关开着、不在「对话」页、任务详情的「私聊」没开 */
 /** 快捷键开关浮动面板的闸：开关开着、不在「对话」页（照 Multica canToggleFloatingChat） */
 export function canToggleFloatingChat(pathname: string, chatPath: string): boolean {
   return current().enabled && !isFloatingChatRouteSuppressed(pathname, chatPath);
 }
 
-/** 任务详情的「问员工」开着没有（开着时 Ctrl/⌘J 关它，不开浮动面板） */
+/** 任务详情的「私聊」开着没有（开着时 Ctrl/⌘J 关它，不开浮动面板） */
 export const isAskDockOpen = () => current().askDockOpen;
 
 export function useFloatingChatVisible(pathname: string, chatPath: string): boolean {

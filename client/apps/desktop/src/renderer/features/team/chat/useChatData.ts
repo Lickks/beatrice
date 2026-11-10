@@ -1,4 +1,4 @@
-/** 对话页和任务页「问员工」分栏共用的数据：我的对话、数字员工、项目、在跑的对话，由实时同步（query/realtime.ts）刷新。 */
+/** 对话页和任务页「私聊」分栏共用的数据：我的对话、数字员工、项目、在跑的对话，由实时同步（query/realtime.ts）刷新。 */
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 
@@ -37,7 +37,7 @@ export function rememberEmployee(spaceId: string, employeeId: string) {
 
 /**
  * 新对话默认选哪个数字员工：上次发消息用的（还能用的话），否则内置助手 Beatrice，再否则第一个能用的。
- * 对话页、任务页「问员工」分栏、右下角浮动对话共用。
+ * 对话页、任务页「私聊」分栏、右下角浮动对话共用。
  */
 export function defaultChatEmployee(spaceId: string, employees: TeamEmployee[]): string | null {
   const usable = usableEmployees(employees);

@@ -2,17 +2,17 @@
 // D-358 空空间列表「还没有对话」、「+」去创建数字员工；D-359 输入框底栏（+ 菜单、项目 chip、员工 pill 只写名字）；D-360 列表行第二行扫光「正在回复…」、回复上方「已工作」就地展开、回复用时与复制；
 // D-362 窄窗口列表头「新建对话 +」不被窗口关闭钮盖住；D-363 头部标题在上、员工名在下一行，对话菜单四项、重命名焦点、直接删除；D-364 归档写在输入框里、右下「取消归档」；
 // D-365 空空间主区只有「先创建一个数字员工」；D-366 发送即清空、运行状态贴在输入框上方。
-// D-372 任务页「问员工」停靠分栏、任务引用、列表任务图标；D-373 员工能读到引用任务的描述；D-374 员工按钮（左下紧跟「+」）换员工、运行行写员工名和秒数、已有对话里换员工开新对话。
-// D-381 「问员工」宽视口停靠两栏（属性栏收进「属性」）、窄视口浮成抽屉；D-382 从任务发起的对话标题不用任务名（同一任务下能分辨对话）；
+// D-372 任务页「私聊」停靠分栏、任务引用、列表任务图标；D-373 员工能读到引用任务的描述；D-374 员工按钮（左下紧跟「+」）换员工、运行行写员工名和秒数、已有对话里换员工开新对话。
+// D-381 「私聊」宽视口停靠两栏（属性栏收进「属性」）、窄视口浮成抽屉；D-382 从任务发起的对话标题不用任务名（同一任务下能分辨对话）；
 // D-383 对话页没选对话时直接是新对话页。
-// D-391 模型类失败的卡片主按钮「换模型分组」；D-392 回复中列表行第二行扫光「正在回复…」、保留时间，运行行转圈计秒；D-393 「问员工」任务 chip 只写编号、停靠和抽屉同一种底色。
+// D-391 模型类失败的卡片主按钮「换模型分组」；D-392 回复中列表行第二行扫光「正在回复…」、保留时间，运行行转圈计秒；D-393 「私聊」任务 chip 只写编号、停靠和抽屉同一种底色。
 // D-1021 被取消的排队输入退回输入框（在别处取消、切走再回来也不丢）。
 // D-752 回复后输入框里的下一句预测灰字（Tab 填入、不自动发送）；D-753 对话列表顶部的常用员工（点头像开新对话、「+」添加、右键移出）。
 // D-1320 排队消息的「引导」；D-1321 每个对话各存一份输入框草稿；D-1322 点标题就地改名、第二行「员工名 · 简介」；
 // D-1323 滚到顶自动补更早的消息；D-1324 对话列表行内「停止」和行内二次确认。
 // D-1364 侧栏「对话」行的未读数。
-// D-1921 右下角浮动对话（各页面共用、接着上次对话、对话页和「问员工」开着时让开、偏好设置可关）；D-1922 在浮动对话里启用团队助手 Amadeus；
-// D-1980 浮动面板 / 「问员工」头部的历史对话下拉（切换、记住、归档后切到相邻的）。
+// D-1921 右下角浮动对话（各页面共用、接着上次对话、对话页和「私聊」开着时让开、偏好设置可关）；D-1922 在浮动对话里启用团队助手 Amadeus；
+// D-1980 浮动面板 / 「私聊」头部的历史对话下拉（切换、记住、归档后切到相邻的）。
 // D-1520 搜索面板 ↑↓ 列表跟着滚；D-1521 对话行悬停置顶 / 归档图标；D-1522 归档当前对话后跳到相邻的；D-1523 点开场建议后聚焦输入框；D-1524 删除对话行内确认。
 // D-1998 新对话空白页员工头像外面没有框。
 // D-2013 命令面板的键帽、底栏、「新建」组、混排的「最近」、@ / # 前缀和「和数字员工对话」。
@@ -412,20 +412,20 @@ test(acc.case('D-366', '对话：发送后输入框立刻清空、先出自己�
   await reply.waitFor({ timeout: 300_000 });
 });
 
-const dock = () => page.getByRole('complementary', { name: '问员工', exact: true });
-const askButton = () => page.getByRole('button', { name: '问员工', exact: true });
+const dock = () => page.getByRole('complementary', { name: '私聊', exact: true });
+const askButton = () => page.getByRole('button', { name: '私聊', exact: true });
 
-test(acc.case('D-372', '对话：任务页「问员工」在右侧停靠分栏打开，默认负责人、带任务引用，列表标任务图标'), async () => {
+test(acc.case('D-372', '对话：任务页「私聊」在右侧停靠分栏打开，默认负责人、带任务引用，列表标任务图标'), async () => {
   const { space, b } = await spaceWithTwoEmployees();
   const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
     body: { title: accName('ask'), status: 'backlog', assignee_type: 'employee', assignee_id: b.id, suppress_run: true },
   });
   await go(page, `#/team/${space.id}/issues/${issue.id}`);
   await askButton().waitFor();
-  assert.equal(await dock().count(), 0, '没点「问员工」时不该有对话分栏');
+  assert.equal(await dock().count(), 0, '没点「私聊」时不该有对话分栏');
   await press(askButton());
   await dock().waitFor();
-  assert.equal(await page.getByRole('dialog').count(), 0, '「问员工」应是停靠分栏，不是浮层');
+  assert.equal(await page.getByRole('dialog').count(), 0, '「私聊」应是停靠分栏，不是浮层');
   await page.getByRole('textbox', { name: '标题', exact: true }).waitFor(); // 任务正文还在
   const identity = dock().locator('[data-chat-identity]');
   assert.ok((await identity.textContent()).startsWith(b.name), '默认员工不是任务负责人');
@@ -447,7 +447,7 @@ test(acc.case('D-372', '对话：任务页「问员工」在右侧停靠分栏�
   await page.locator(`[data-chat-id="${chat.id}"] [data-chat-issue]`).waitFor();
 });
 
-test(acc.case('D-373', '对话：带着任务问员工，员工能读到任务描述'), weekly, async () => {
+test(acc.case('D-373', '对话：带着任务私聊，员工能读到任务描述'), weekly, async () => {
   const { space } = await spaceWithEmployee();
   const secret = accName('暗号');
   const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
@@ -496,7 +496,7 @@ test(acc.case('D-374', '对话：员工按钮在输入框左下紧跟「+」，�
   assert.equal((await chatsOf(space)).length, 1, '换员工不该替刚才的对话改员工或多建对话');
 });
 
-test(acc.case('D-381', '对话：「问员工」宽视口和任务详情并排、属性栏收进「属性」；窄视口浮成抽屉，任务详情不被挤'), async () => {
+test(acc.case('D-381', '对话：「私聊」宽视口和任务详情并排、属性栏收进「属性」；窄视口浮成抽屉，任务详情不被挤'), async () => {
   const { space, b } = await spaceWithTwoEmployees();
   const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
     body: { title: accName('dock'), status: 'backlog', assignee_type: 'employee', assignee_id: b.id, suppress_run: true },
@@ -507,7 +507,7 @@ test(acc.case('D-381', '对话：「问员工」宽视口和任务详情并排�
     await go(page, `#/team/${space.id}/issues/${issue.id}`);
     await press(askButton());
     await dock().waitFor();
-    assert.equal(await dock().getAttribute('data-issue-chat-dock'), 'docked', '宽视口下「问员工」应停靠在右侧');
+    assert.equal(await dock().getAttribute('data-issue-chat-dock'), 'docked', '宽视口下「私聊」应停靠在右侧');
     await properties().waitFor();
     assert.equal(await properties().getAttribute('aria-pressed'), 'false', '分栏打开时属性栏应收进「属性」按钮');
     const [t, d] = [await titleBox().boundingBox(), await dock().boundingBox()];
@@ -523,7 +523,7 @@ test(acc.case('D-381', '对话：「问员工」宽视口和任务详情并排�
     await go(page, `#/team/${space.id}/issues/${issue.id}`);
     await press(askButton());
     await dock().waitFor();
-    assert.equal(await dock().getAttribute('data-issue-chat-dock'), 'drawer', '窄视口下「问员工」应浮成抽屉');
+    assert.equal(await dock().getAttribute('data-issue-chat-dock'), 'drawer', '窄视口下「私聊」应浮成抽屉');
     assert.equal(await page.getByRole('dialog').count(), 0, '抽屉不该是弹窗');
     const t = await titleBox().boundingBox();
     assert.ok(t.width >= 400, `任务标题被挤成 ${t.width}px`);
@@ -622,7 +622,7 @@ test(acc.case('D-392', '对话：回复中列表行第二行扫光「正在回�
   if (await status.count()) assert.ok((await seconds()) > first, '运行行的秒数没有在涨');
 });
 
-test(acc.case('D-393', '对话：「问员工」任务 chip 只写编号、悬停看标题；停靠和抽屉同一种不透明底色、有分隔线'), async () => {
+test(acc.case('D-393', '对话：「私聊」任务 chip 只写编号、悬停看标题；停靠和抽屉同一种不透明底色、有分隔线'), async () => {
   const { space, emp } = await spaceWithEmployee();
   const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
     body: { title: accName('chip'), status: 'backlog', assignee_type: 'employee', assignee_id: emp.id, suppress_run: true },
@@ -993,7 +993,7 @@ test(acc.case('D-1524', '删除对话：行内就地确认，取消不删，确�
 const fab = () => page.locator('[data-floating-chat="fab"]');
 const floatPanel = () => page.locator('[data-floating-chat="panel"], [data-floating-chat="drawer"]');
 
-test(acc.case('D-1921', '对话：右下角浮动对话按钮各页面共用、接着上次对话，对话页和「问员工」开着时让开，偏好设置可关'), async () => {
+test(acc.case('D-1921', '对话：右下角浮动对话按钮各页面共用、接着上次对话，对话页和「私聊」开着时让开，偏好设置可关'), async () => {
   const { space, emp } = await spaceWithEmployee();
   const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('float'), status: 'backlog', suppress_run: true } });
   const toggle = () => page.getByRole('switch', { name: '显示右下角对话按钮', exact: true });
@@ -1049,7 +1049,7 @@ test(acc.case('D-1921', '对话：右下角浮动对话按钮各页面共用、�
   }
 });
 
-test(acc.case('D-1980', '对话：浮动面板和「问员工」分栏头部的「标题 ▾」历史对话下拉，能切换、记住、归档后切到相邻的'), async () => {
+test(acc.case('D-1980', '对话：浮动面板和「私聊」分栏头部的「标题 ▾」历史对话下拉，能切换、记住、归档后切到相邻的'), async () => {
   const { space, emp } = await spaceWithEmployee();
   const x = await api('POST', `/team/v1/spaces/${space.id}/chats`, { body: { employee_id: emp.id, title: accName('hist-x') } });
   const y = await api('POST', `/team/v1/spaces/${space.id}/chats`, { body: { employee_id: emp.id, title: accName('hist-y') } });

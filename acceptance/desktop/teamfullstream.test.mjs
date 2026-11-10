@@ -154,8 +154,8 @@ for (const engine of ['claude', 'codex']) for (const kind of ['awb', 'ssh']) {
       await stream().getByText(third, { exact: true }).waitFor();
       assert.equal(await stream().getByText(third, { exact: true }).count(), 1);
       await go(page, `#/team/${ctx.space.id}/issues/${ctx.issue.id}`);
-      await press(page.getByRole('button', { name: '问员工', exact: true }));
-      const dock = page.getByRole('complementary', { name: '问员工', exact: true });
+      await press(page.getByRole('button', { name: '私聊', exact: true }));
+      const dock = page.getByRole('complementary', { name: '私聊', exact: true });
       await stream(dock).getByText(third, { exact: true }).waitFor();
       await metadata(third, dock);
       const fourth = accName('metadata-dock');
@@ -351,7 +351,7 @@ for (const engine of ['claude', 'codex']) for (const kind of ['awb', 'ssh']) {
   });
 }
 
-// 两个 Electron 窗口同看一段聊天：主窗口在对话页，任务弹出窗口开着「问员工」。主进程的回放快照按聊天共用，
+// 两个 Electron 窗口同看一段聊天：主窗口在对话页，任务弹出窗口开着「私聊」。主进程的回放快照按聊天共用，
 // 先追上的窗口不能让另一个窗口拿到「没变化」而漏掉新回复。只跑 AWB：这是桌面主进程的回放，和 SSH 无关。
 for (const engine of ['claude', 'codex']) {
   test(acc.case('D-2110', `两个窗口同看一段 Team 聊天，两边都收到对方发的回复（${engine}）`), weekly, async () => {
@@ -364,8 +364,8 @@ for (const engine of ['claude', 'codex']) {
       const popup = await until(async () => popupOf(), (p) => p !== null, '点「在新窗口打开」后没有出现任务窗口');
       try {
         popup.setDefaultTimeout(60_000);
-        await press(popup.getByRole('button', { name: '问员工', exact: true }));
-        const dock = popup.getByRole('complementary', { name: '问员工', exact: true });
+        await press(popup.getByRole('button', { name: '私聊', exact: true }));
+        const dock = popup.getByRole('complementary', { name: '私聊', exact: true });
         await stream(dock).getByText(ctx.ready, { exact: true }).waitFor();
         await go(page, chatHash);
         await stream().getByText(ctx.ready, { exact: true }).waitFor();

@@ -1,6 +1,6 @@
 // Team · 补齐 Multica 第四轮 · 点了立刻变（桌面）：D-1460 失败运行重试点一下就锁住、连点只起一个新运行；D-1461 任务详情改状态 / 优先级先变后同步；
 // D-1462 任务详情改属性被服务端拒绝：值退回、弹提示、页面里不留红字；D-1463 项目详情改状态 / 优先级先变后同步；
-// D-1464 订阅按钮点完立刻切换；D-2092 订阅者列表的勾选框深浅色主题下都看得清；D-1465 批量改优先级：行立刻变、工具条不锁。
+// D-1464 「动态」标题旁的订阅按钮点完立刻切换；D-2092 订阅者列表的勾选框深浅色主题下都看得清；D-1465 批量改优先级：行立刻变、工具条不锁。
 // 团队空间、任务、数字员工经控制面 /team/v1 对外接口准备，收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -173,7 +173,7 @@ test(acc.case('D-1463', '项目详情里改状态、优先级：点完选项马�
   await until(async () => (await api('GET', `/team/v1/projects/${project.id}`)).priority === 'urgent', '项目优先级没存到服务端');
 });
 
-test(acc.case('D-1464', '任务详情头部的订阅按钮：点「取消订阅」马上变成「订阅」，再点又变回去，服务端订阅者跟着变'), async () => {
+test(acc.case('D-1464', '任务详情「动态」标题旁的订阅按钮：点「取消订阅」马上变成「订阅」，再点又变回去，服务端订阅者跟着变'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space);
   await openIssue(space, issue);
@@ -181,12 +181,13 @@ test(acc.case('D-1464', '任务详情头部的订阅按钮：点「取消订阅�
   const subscribed = async () => (await api('GET', `/team/v1/issues/${issue.id}/subscribers`)).some((s) => s.user_id === me.userId);
   // 创建人自动订阅
   await until(subscribed, '创建人没有自动订阅');
-  await press(page.getByRole('button', { name: '取消订阅', exact: true }));
-  await seen(page.getByRole('button', { name: '订阅', exact: true }), '点了「取消订阅」按钮没有马上变成「订阅」');
+  const activity = page.getByRole('region', { name: '动态', exact: true });
+  await press(activity.getByRole('button', { name: '取消订阅', exact: true }));
+  await seen(activity.getByRole('button', { name: '订阅', exact: true }), '点了「取消订阅」按钮没有马上变成「订阅」');
   await until(async () => !(await subscribed()), '取消订阅没存到服务端');
 
-  await press(page.getByRole('button', { name: '订阅', exact: true }));
-  await seen(page.getByRole('button', { name: '取消订阅', exact: true }), '点了「订阅」按钮没有马上变成「取消订阅」');
+  await press(activity.getByRole('button', { name: '订阅', exact: true }));
+  await seen(activity.getByRole('button', { name: '取消订阅', exact: true }), '点了「订阅」按钮没有马上变成「取消订阅」');
   await until(subscribed, '订阅没存到服务端');
 });
 

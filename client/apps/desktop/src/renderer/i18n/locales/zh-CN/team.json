@@ -109,7 +109,7 @@
       "currentTheme": "当前主题",
       "copyLink": "复制任务链接",
       "chat": "和数字员工对话",
-      "askEmployee": "问数字员工"
+      "askEmployee": "和数字员工私聊这个任务"
     },
     "copied": "已复制 {{identifier}}",
     "linkCopied": "已复制任务链接，粘贴到评论或描述里会变成任务卡片",

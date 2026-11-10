@@ -11,11 +11,11 @@
  * 在建议下面多一个「自定义开场建议」，点了到员工「设置」页签的开场建议（照 Multica chat-empty-state）。
  * 取消一轮还没产出内容的运行（点停止、别处取消、排队时被取消），那条消息回到输入框（Multica draft restore）：服务端留着待恢复记录，
  * 打开对话、收到 chat:done、点停止时取回，放进输入框后再删掉记录，所以切走或断线期间被取消的也不会丢。
- * 输入框左下的员工按钮能换员工（已有对话里换 = 开这个员工的新对话）；带着任务问员工时第一条消息开头带上任务引用，气泡里画成任务 chip。
+ * 输入框左下的员工按钮能换员工（已有对话里换 = 开这个员工的新对话）；带着任务私聊时第一条消息开头带上任务引用，气泡里画成任务 chip。
  * 失败的一轮是和任务页同一张失败卡片（RunFailureNotice）：原因人话 + 处理建议，报错原文收在「错误详情」里；最后一条失败时带「重试」，
  * 额度 / 模型这类重试没用的错误主按钮换成「换模型分组」（能改这个员工时）或「复制给管理员」。
  * 每轮正常回复之后，空输入框里用灰字显示服务端预测的下一句话（照 Solo 的输入框推荐，开关共用）：按 Tab 或点右侧「Tab」填进输入框，不自动发送。
- * 对话页和任务页「问员工」分栏都用它。分栏（dock）里头部只有「新对话」、标题（调用方可换成历史对话下拉）和右侧的「在对话页打开 / 关闭」，
+ * 对话页和任务页「私聊」分栏都用它。分栏（dock）里头部只有「新对话」、标题（调用方可换成历史对话下拉）和右侧的「在对话页打开 / 关闭」，
  * 员工只在输入框的员工按钮里出现（不带引擎名）。
  */
 import { parseTeamProcessMediaUrl, teamProcessMediaUrl } from '@cindy/maker-shared/tool-process-media';
@@ -171,7 +171,7 @@ export function ChatWindow({
   employees: TeamEmployee[];
   /** 输入框的员工按钮换了员工（换成当前员工不调）：新对话里就地换，已有对话里由调用方开一段这个员工的新对话 */
   onPickEmployee: (employeeId: string) => void;
-  /** 带着任务问员工：第一条消息开头带上这个任务的引用 */
+  /** 带着任务私聊：第一条消息开头带上这个任务的引用 */
   issueRef?: IssueRef;
   projects: ChatProject[];
   /** 还没有对话时（新建）第一条消息发送前建对话 */
@@ -183,7 +183,7 @@ export function ChatWindow({
   onOpenEmployee: (employeeId: string) => void;
   /** 窄窗口里对话列表收起时，头部的「返回对话列表」 */
   onBack?: () => void;
-  /** 任务页「问员工」分栏：头部只放标题和 headerStart / headerActions，员工 pill 不带引擎名 */
+  /** 任务页「私聊」分栏：头部只放标题和 headerStart / headerActions，员工 pill 不带引擎名 */
   dock?: boolean;
   /** 分栏里新对话的草稿存哪份；缺省是任务页分栏的 `new:dock`。右下角浮动对话传自己的，不和任务页分栏串草稿 */
   newDraftId?: string;

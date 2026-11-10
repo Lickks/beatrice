@@ -138,7 +138,7 @@
     "sendWaitUpload": "附件上传完才能发送"
   },
   "dock": {
-    "title": "问员工",
+    "title": "私聊",
     "new": "新对话",
     "expand": "在对话页打开",
     "close": "关闭",

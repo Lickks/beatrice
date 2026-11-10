@@ -48,7 +48,7 @@ const GO_PAGES = [
 
 /**
  * 整个 Team 布局共用的快捷键（照 Multica GlobalShortcuts）：后退 / 前进、各页跳转、开关对话。
- * 开关对话（照 Multica toggleChat）：开关右下角浮动对话（chat/FloatingChat）；任务详情的「问员工」开着时关它
+ * 开关对话（照 Multica toggleChat）：开关右下角浮动对话（chat/FloatingChat）；任务详情的「私聊」开着时关它
  * （两个面板不叠）；「对话」页（同一段对话已整页显示）和设置里关了浮动对话时不生效。
  */
 export function useTeamGlobalShortcuts(spaceId: string): void {

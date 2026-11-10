@@ -3282,7 +3282,7 @@
         },
         "team-toggle-chat": {
           "label": "開啟或關閉對話",
-          "description": "開關右下角的對話；「問員工」開著時關掉它"
+          "description": "開關右下角的對話；「私聊」開著時關掉它"
         },
         "open-terminal": {
           "label": "開啟命令列",

@@ -138,7 +138,7 @@
     "sendWaitUpload": "Send once the attachment finishes uploading"
   },
   "dock": {
-    "title": "Ask an employee",
+    "title": "Private chat",
     "new": "New chat",
     "expand": "Open in Chat",
     "close": "Close",

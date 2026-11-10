@@ -17,7 +17,7 @@ export interface TeamChat {
   user_id: string;
   title: string;
   project_id: string | null;
-  /** 第一条消息开头带了任务引用（在任务页「问员工」发起的对话） */
+  /** 第一条消息开头带了任务引用（在任务页「私聊」发起的对话） */
   issue_id: string | null;
   status: 'active' | 'archived';
   pinned: boolean;
@@ -162,7 +162,7 @@ export function groupChats(chats: TeamChat[]): { pinned: TeamChat[]; recent: Tea
   };
 }
 
-/** 带着任务问员工时，第一条消息开头的任务引用（服务端 chat_view 按同一格式认出 issue_id）。 */
+/** 带着任务私聊时，第一条消息开头的任务引用（服务端 chat_view 按同一格式认出 issue_id）。 */
 export interface IssueRef {
   id: string;
   identifier: string;

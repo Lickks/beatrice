@@ -1,5 +1,5 @@
 /**
- * 任务详情头部的订阅控件（照 Multica issue-detail 订阅区）：订阅 / 取消订阅（有子任务时可选「连同子任务」），
+ * 任务详情「动态」标题右边的订阅控件（照 Multica issue-detail 订阅区）：订阅 / 取消订阅（有子任务时可选「连同子任务」），
  * 订阅者头像组，点开可勾选成员与数字员工的订阅。订阅者列表没取到之前不显示按钮，免得点出反效果。
  *
  * 头像和任务详情其他地方同一个 ActorAvatar（数字员工用员工头像）。
@@ -45,10 +45,9 @@ interface EmployeeLite {
 const ACTION_CLASS =
   'flex h-6 items-center rounded-md border border-[var(--border-default)] px-2 text-12 text-muted-foreground transition-colors hover:bg-sidebar-item-hover hover:text-foreground disabled:opacity-50 max-[900px]:px-1.5';
 
-/** 窗口窄于 900 或 `compact`（任务详情头部挤）时收成图标（顶栏给面包屑里的任务编号让位） */
-function ActionLabel({ text, subscribed, compact }: { text: string; subscribed: boolean; compact: boolean }) {
+/** 窗口窄于 900 时收成图标 */
+function ActionLabel({ text, subscribed }: { text: string; subscribed: boolean }) {
   const Icon = subscribed ? BellOff : Bell;
-  if (compact) return <Icon size={13} aria-hidden />;
   return (
     <>
       <span className="max-[900px]:hidden">{text}</span>
@@ -57,14 +56,7 @@ function ActionLabel({ text, subscribed, compact }: { text: string; subscribed: 
   );
 }
 
-export function SubscribeButton({
-  issueId,
-  compact = false,
-}: {
-  issueId: string;
-  /** 头部放不下时只留铃铛图标 */
-  compact?: boolean;
-}) {
+export function SubscribeButton({ issueId }: { issueId: string }) {
   const { t } = useTranslation('teamInbox');
   const spaceId = useTeamSpaceId();
   const { members, myId } = useSpace(spaceId);
@@ -156,7 +148,7 @@ export function SubscribeButton({
         (!isSubscribed || hasChildren === false ? (
           <button
             type="button"
-            className={cn(ACTION_CLASS, compact && 'px-1.5')}
+            className={ACTION_CLASS}
             disabled={!myId}
             aria-label={isSubscribed ? t('subscribe.unsubscribe') : t('subscribe.subscribe')}
             title={isSubscribed ? t('subscribe.unsubscribe') : t('subscribe.subscribe')}
@@ -165,7 +157,6 @@ export function SubscribeButton({
             <ActionLabel
               text={isSubscribed ? t('subscribe.unsubscribe') : t('subscribe.subscribe')}
               subscribed={isSubscribed}
-              compact={compact}
             />
           </button>
         ) : (
@@ -173,12 +164,12 @@ export function SubscribeButton({
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
-                className={cn(ACTION_CLASS, compact && 'px-1.5')}
+                className={ACTION_CLASS}
                 disabled={!myId}
                 aria-label={t('subscribe.unsubscribe')}
                 title={t('subscribe.unsubscribe')}
               >
-                <ActionLabel text={t('subscribe.unsubscribe')} subscribed compact={compact} />
+                <ActionLabel text={t('subscribe.unsubscribe')} subscribed />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">

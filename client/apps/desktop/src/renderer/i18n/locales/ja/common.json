@@ -3474,7 +3474,7 @@
         },
         "team-toggle-chat": {
           "label": "チャットを切り替え",
-          "description": "右下のチャットを開閉します。「社員に聞く」が開いているときはそれを閉じます"
+          "description": "右下のチャットを開閉します。「個別チャット」が開いているときはそれを閉じます"
         },
         "team-toggle-right-sidebar": {
           "label": "右サイドバーを切り替え",

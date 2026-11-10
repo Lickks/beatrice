@@ -363,13 +363,13 @@ export function TeamSearch({
       ? recent.find((i): i is RecentIssue => i.type === 'issue' && i.id === decodeURIComponent(issueId))
       : undefined;
     const chatPath = teamPath(spaceId, 'chat');
-    // 照 Ctrl/⌘J：任务详情的「问员工」开着先关它（两个面板不叠）；「对话」页或关了浮动对话时进「对话」页
+    // 照 Ctrl/⌘J：任务详情的「私聊」开着先关它（两个面板不叠）；「对话」页或关了浮动对话时进「对话」页
     function openChat() {
       if (isAskDockOpen()) document.querySelector<HTMLButtonElement>('[data-team-ask-employee]')?.click();
       if (canToggleFloatingChat(pathname, chatPath)) setFloatingChatOpen(true);
       else navigate(chatPath);
     }
-    /** 问数字员工：在「对话」的新对话草稿里先写上任务的编号和标题（没发出的字接在后面），再进对话页。
+    /** 和数字员工私聊这个任务：在「对话」的新对话草稿里先写上任务的编号和标题（没发出的字接在后面），再进对话页。
      *  不走浮动对话：它接着上次的对话，这里没法让它开一段新的。 */
     function askAboutIssue(i: RecentIssue) {
       prefillNewChat(spaceId, `${i.identifier} ${i.title}`);
@@ -435,7 +435,7 @@ export function TeamSearch({
         icon: <MessageCircle className={ICON} />, shortcut: chatKey, run: openChat },
       // 只在任务页有（和「复制编号」一样认「最近」里的这条任务）
       ...(current
-        ? [{ key: 'ask-employee', label: t('search.commands.askEmployee'), keywords: ['ask', 'employee', 'agent', 'issue', '问', '数字员工', '任务'],
+        ? [{ key: 'ask-employee', label: t('search.commands.askEmployee'), keywords: ['ask', 'chat', 'private', 'employee', 'agent', 'issue', '问', '私聊', '数字员工', '任务'],
             icon: <MessageCircle className={ICON} />, run: () => askAboutIssue(current) }]
         : []),
       { key: 'new-project', label: t('search.commands.newProject'), keywords: ['new', 'project', 'create', 'add', '新建', '项目'],
