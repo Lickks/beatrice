@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import signal
 import sys
 from pathlib import Path
@@ -31,11 +32,14 @@ def write_system(proc: Path, *, total_kb=16 * GIB_KB, available_kb=GIB_KB, psi_f
     (proc / "vmstat").write_text(f"pswpin 1\noom_kill {oom_kill}\n")
 
 
-def write_process(proc: Path, pid: int, *, uid=30004, rss_kb=0, swap_kb=0, argv=("node", "tsc"), name="node") -> None:
+def write_process(
+    proc: Path, pid: int, *, uid=30004, rss_kb=0, swap_kb=0, argv=("node", "tsc"), name="node", ppid=1
+) -> None:
     entry = proc / str(pid)
     entry.mkdir(parents=True)
     (entry / "status").write_text(
-        f"Name:\t{name}\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\nVmRSS:\t{rss_kb} kB\nVmSwap:\t{swap_kb} kB\n"
+        f"Name:\t{name}\nPPid:\t{ppid}\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\nGid:\t{uid}\t{uid}\t{uid}\t{uid}\n"
+        f"VmRSS:\t{rss_kb} kB\nVmSwap:\t{swap_kb} kB\n"
     )
     (entry / "cmdline").write_text("\0".join(argv) + "\0")
 
@@ -45,8 +49,19 @@ def make_guard(tmp_path: Path, proc: Path, *, enabled=True) -> tuple[mg.MemoryGu
     guard = mg.MemoryGuard(
         tmp_path, enabled=enabled, uid_min=30003, uid_max=39999, proc_root=proc,
         kill=lambda pid, sig: killed.append((pid, sig)),
+        notify=lambda path, uid, gid, message: guard.notices.append((path, uid, gid, message)),
     )
+    guard.notices = []
     return guard, killed
+
+
+def write_tool_tree(proc: Path) -> None:
+    """cc-mgr 下的 Claude CLI 拉起 bash，bash 再跑一个吃内存的构建。"""
+    write_process(proc, 5, uid=30004, argv=("/usr/local/bin/node", "/opt/awb/cc-mgr/cc-mgr.mjs", "daemon"))
+    write_process(proc, 6, uid=30004, ppid=5, argv=("/data/engine-runtimes/claude/current/claude", "--print"))
+    write_process(proc, 7, uid=30004, ppid=6, argv=("/bin/bash", "-c", "make -j16 > build.log 2>&1"), name="bash")
+    write_process(proc, 8, uid=30004, ppid=7, argv=("make", "-j16"), name="make")
+    write_process(proc, 9, uid=30004, ppid=8, rss_kb=6 * GIB_KB, argv=("cc1plus", "big.cpp"), name="cc1plus")
 
 
 @pytest.fixture
@@ -199,7 +214,7 @@ def test_tick_kills_once_during_cooldown(tmp_path, proc, caplog):
     guard.tick()
 
     assert killed == [(10, signal.SIGKILL)]
-    assert "killed pid=10 uid=30004 node tsc" in caplog.text
+    assert f"killed pid=10 user={mg._account(30004)} node tsc" in caplog.text
     assert "oom_kill=5" in caplog.text
     assert "secret-arg" not in caplog.text
 
@@ -302,3 +317,64 @@ def test_state_file_from_before_avg10_still_reports(tmp_path, proc, caplog):
     (tmp_path / "memory-guard-samples.json").write_text(json.dumps({"samples": [old]}))
     mg.MemoryGuard(tmp_path, enabled=True, uid_min=30000, uid_max=39999, proc_root=proc).report_previous_run()
     assert "did not shut down cleanly" in caplog.text
+
+
+def test_notice_goes_to_the_shell_the_engine_started_before_kill(tmp_path, proc, caplog):
+    write_tool_tree(proc)
+    guard, killed = make_guard(tmp_path, proc)
+    order: list[str] = []
+    guard.kill = lambda pid, sig: order.append(f"kill {pid}")
+    notify = guard.notify
+    guard.notify = lambda *args: (order.append("notice"), notify(*args))
+
+    guard.tick()
+
+    assert order == ["notice", "kill 9"]
+    path, uid, gid, message = guard.notices[0]
+    assert (path, uid, gid) == (proc / "7" / "fd" / "2", 30004, 30004)
+    assert "节点内存告急" in message and "cc1plus" in message and "不要原样重试" in message
+
+
+@pytest.mark.parametrize("engine_argv", [("codex", "app-server"), ("/opt/awb/codex/codex", "app-server")])
+def test_codex_tool_root_is_the_engine_child(proc, engine_argv):
+    write_process(proc, 6, argv=engine_argv)
+    write_process(proc, 7, ppid=6, argv=("/bin/bash", "-lc", "npm test"), name="bash")
+    write_process(proc, 9, ppid=7, rss_kb=6 * GIB_KB)
+    assert mg.tool_root(proc, 9, uid_min=30003, uid_max=39999) == (7, 30004, 30004)
+
+
+def test_tool_root_stops_before_leaving_the_sandbox(proc):
+    # 父进程是 root（节点自己），或者已经退出被收养：停在最上面一个沙箱进程，不往节点日志里写。
+    write_process(proc, 6, uid=0, argv=("python", "-m", "awb_node"))
+    write_process(proc, 7, ppid=6, name="bash")
+    write_process(proc, 9, ppid=7, rss_kb=6 * GIB_KB)
+    assert mg.tool_root(proc, 9, uid_min=30003, uid_max=39999) == (7, 30004, 30004)
+    assert mg.tool_root(proc, 404, uid_min=30003, uid_max=39999) is None
+
+
+def test_failed_notice_still_kills(tmp_path, proc, caplog):
+    write_tool_tree(proc)
+    guard, killed = make_guard(tmp_path, proc)
+
+    def broken(*args):
+        raise PermissionError("denied")
+
+    guard.notify = broken
+    guard.tick()
+
+    assert killed == [(9, signal.SIGKILL)]
+    assert "notice to pid=7 failed" in caplog.text
+
+
+def test_disabled_guard_does_not_notify(tmp_path, proc):
+    write_tool_tree(proc)
+    guard, _ = make_guard(tmp_path, proc, enabled=False)
+    guard.tick()
+    assert guard.notices == []
+
+
+def test_write_notice_appends_a_line(tmp_path):
+    target = tmp_path / "stderr"
+    target.write_text("compiling...\n")
+    mg.write_notice(target, os.getuid(), os.getgid(), "[Beatrice] 节点内存告急")
+    assert target.read_text() == "compiling...\n[Beatrice] 节点内存告急\n"

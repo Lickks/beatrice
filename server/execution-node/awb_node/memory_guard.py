@@ -14,6 +14,12 @@
 挑人按账号汇总：先找沙箱工具进程合计最大的账号，再杀它名下最大的那个进程。几十个
 用户各跑一个中等进程时，逐个进程看谁都不够大，按账号看才杀得动。
 
+杀之前先往引擎直接拉起的那个进程（通常是工具命令的 shell）的 stderr 写一句原因：
+引擎读的就是这个 fd，模型在工具结果里看得到为什么被停，不会原样重试；写到 shell
+而不是被杀进程自己，是因为 ``make > build.log 2>&1`` 这类重定向会把话写进文件里。
+写的时候降到那个进程自己的 uid/gid：生产容器没有 ``CAP_SYS_PTRACE``，root 打不开
+别的账号进程的 ``/proc/<pid>/fd``。写不成不影响杀。
+
 采样放在独立线程：事件循环卡住时它正是最该工作的时候。每次采样后把最近几条写进
 状态文件，正常退出时删掉；启动时文件还在，说明上次没走完关停，把现场打到日志。
 SIGKILL 和段错误都留不下日志，只能这样事后补。
@@ -25,7 +31,10 @@ import faulthandler
 import json
 import logging
 import os
+import pwd
 import signal
+import subprocess
+import sys
 import threading
 import time
 from dataclasses import asdict, dataclass
@@ -211,6 +220,69 @@ def find_victim(
     return largest[uid]
 
 
+def tool_root(
+    proc_root: Path, pid: int, *, uid_min: int, uid_max: int, engine_paths: tuple[str, ...] = ENGINE_PATHS
+) -> tuple[int, int, int] | None:
+    """``pid`` 往上、引擎直接拉起的那个沙箱进程 ``(pid, uid, gid)``。
+
+    找不到引擎（父进程已退出、被收养）就停在最上面一个沙箱进程；``pid`` 自己都读不到时返回 None。
+    """
+    found: tuple[int, int, int] | None = None
+    seen: set[int] = set()
+    while pid > 1 and pid not in seen:
+        seen.add(pid)
+        status = _read(proc_root / str(pid) / "status")
+        if status is None:
+            break
+        fields = _status_fields(status)
+        try:
+            uid = int(fields["Uid"].split()[0])
+            gid = int(fields["Gid"].split()[0])
+            ppid = int(fields["PPid"])
+        except (KeyError, ValueError, IndexError):
+            break
+        if not uid_min <= uid <= uid_max:
+            break
+        found = (pid, uid, gid)
+        parent = _read(proc_root / str(ppid) / "cmdline")
+        if parent and _is_engine(parent.split("\0"), engine_paths):
+            break
+        pid = ppid
+    return found
+
+
+#: 在目标账号身份下追加一行；非阻塞打开，管道满了宁可不写也不卡住守卫。
+_WRITE_NOTICE = (
+    "import os, sys\n"
+    "fd = os.open(sys.argv[1], os.O_WRONLY | os.O_APPEND | os.O_NONBLOCK)\n"
+    "os.write(fd, sys.argv[2].encode() + b'\\n')\n"
+)
+
+
+def write_notice(path: Path, uid: int, gid: int, message: str) -> None:
+    """以 ``uid``/``gid`` 身份往 ``path`` 追加一行。节点不是 root 时换不了身份，按当前身份写。"""
+    ids: dict[str, Any] = {"user": uid, "group": gid, "extra_groups": []} if os.geteuid() == 0 else {}
+    subprocess.run(
+        [sys.executable, "-I", "-c", _WRITE_NOTICE, str(path), message],
+        check=True, timeout=2, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        **ids,
+    )
+
+
+def notice_text(victim: Victim) -> str:
+    return (
+        f"[Beatrice] 节点内存告急，已停止 {victim.name}（约 {victim.size / 1024**3:.1f} GB）。"
+        "不要原样重试：换占内存更小的做法（减少并行、分批处理），或稍后再跑。"
+    )
+
+
+def _account(uid: int) -> str:
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return f"uid={uid}"
+
+
 def _mb(value: int) -> int:
     return value // (1024 * 1024)
 
@@ -236,6 +308,7 @@ class MemoryGuard:
         engine_paths: tuple[str, ...] = ENGINE_PATHS,
         proc_root: Path = Path("/proc"),
         kill: Callable[[int, int], None] = os.kill,
+        notify: Callable[[Path, int, int, str], None] = write_notice,
     ) -> None:
         self.enabled = enabled
         self.uid_min = uid_min
@@ -244,6 +317,7 @@ class MemoryGuard:
         self.cgroup_dir = cgroup_dir
         self.proc_root = proc_root
         self.kill = kill
+        self.notify = notify
         self.state_path = data_dir / "memory-guard-samples.json"
         self.fatal_path = data_dir / "node-fatal.log"
         self._samples: list[dict[str, Any]] = []
@@ -299,16 +373,29 @@ class MemoryGuard:
             return
         action = "would kill" if not self.enabled else "killed"
         if self.enabled:
+            self._tell(victim)
             try:
                 self.kill(victim.pid, signal.SIGKILL)
             except OSError as error:
                 log.warning("memory guard: failed to kill pid=%d: %s", victim.pid, error)
                 return
         log.warning(
-            "memory guard: %s pid=%d uid=%d %s rss=%dMB swap=%dMB uid_total=%dMB; %s",
-            action, victim.pid, victim.uid, victim.name, _mb(victim.rss), _mb(victim.swap),
+            "memory guard: %s pid=%d user=%s %s rss=%dMB swap=%dMB uid_total=%dMB; %s",
+            action, victim.pid, _account(victim.uid), victim.name, _mb(victim.rss), _mb(victim.swap),
             _mb(victim.uid_total), _describe(sample),
         )
+
+    def _tell(self, victim: Victim) -> None:
+        root = tool_root(
+            self.proc_root, victim.pid, uid_min=self.uid_min, uid_max=self.uid_max, engine_paths=self.engine_paths
+        )
+        if root is None:
+            return
+        pid, uid, gid = root
+        try:
+            self.notify(self.proc_root / str(pid) / "fd" / "2", uid, gid, notice_text(victim))
+        except Exception as error:  # noqa: BLE001 — 写不成照样杀，进程还在吃内存
+            log.warning("memory guard: notice to pid=%d failed: %s", pid, error)
 
     def _run(self) -> None:
         while not self._stop.wait(INTERVAL_S):
