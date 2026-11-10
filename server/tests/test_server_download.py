@@ -312,7 +312,7 @@ class DownloadTests(unittest.TestCase):
         user_id = "alice"
         expected_calls = {
             "model_catalog_refresh": ("model_catalog_refresh", {}, {"catalog": []}),
-            "model_connection_test": ("model_connection_test", {"model_id": "model-a"}, {"ok": True}),
+            "model_connection_test": ("model_connection_test", {"model_id": "model-a", "engine": "claude"}, {"ok": True}),
             "model_override_set": ("model_override_set", {"model_id": "model-a", "context_window": 100000}, {"ok": True}),
             "model_override_delete": ("model_override_delete", {"model_id": "model-a"}, {"ok": True}),
             "claude_credential_status": ("engine_auth_get", {}, {"ready": True}),
