@@ -483,7 +483,7 @@ export function IssueListView({
             className={cn('relative', dragged && dnd.overKey === col.key && 'bg-[var(--surface-hover-soft)]')}
           >
             {blocked && <div className={HATCH} data-testid="drop-blocked" />}
-            <header className="group/header sticky top-0 z-[1] flex h-10 items-center gap-1 rounded-lg bg-[var(--surface)] pl-3 pr-2 text-xs font-medium text-[var(--text-secondary)] transition-colors [box-shadow:inset_0_0_0_9999px_var(--surface-hover-soft)] hover:[box-shadow:inset_0_0_0_9999px_var(--surface-hover)]">
+            <header className="group/header wallpaper-sticky-top sticky top-0 z-[1] flex h-10 items-center gap-1 rounded-lg bg-[var(--surface)] pl-3 pr-2 text-xs font-medium text-[var(--text-secondary)] transition-colors [box-shadow:inset_0_0_0_9999px_var(--surface-hover-soft)] hover:[box-shadow:inset_0_0_0_9999px_var(--surface-hover)]">
               {onSelect && rows.length > 0 && (
                 <input
                   type="checkbox"
