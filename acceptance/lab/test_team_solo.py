@@ -225,7 +225,6 @@ def test_manage_employee_through_tools(cp: Cp, me: Node) -> None:
         ok("employee_own_mcp_remove", employee=emp["id"], name="acc-mcp")
         assert isinstance(ok("employee_local_mcp_list", employee=emp["id"])["servers"], list)
         assert isinstance(ok("employee_local_skill_list", employee_id=emp["id"])["skills"], list)
-        assert ok("employee_quota", employee_id=emp["id"])["state"] != "unknown", "节点额度没取到"
         assert ok("employee_usage", employee_id=emp["id"], days=7)["days"] == 7
         fields = {r["field"] for r in ok("employee_revisions", employee_id=emp["id"])["revisions"]}
         assert {"engine", "allow_manage_employees", "mcp_config"} <= fields, fields

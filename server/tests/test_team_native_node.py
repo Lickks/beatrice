@@ -417,7 +417,7 @@ def test_production_run_wrapper_reports_start_raw_finish_then_complete(monkeypat
         prepare_workspace=lambda *a: {'cwd': '/w', 'workspace': 'ws'},
         prepare_chat_temp_dir=lambda *a: '/op/tmp/chats/chat-1',
         capture_chat_files=lambda *a: None,
-        create_session=lambda *a: 'node-session', ensure_quota=lambda *a: None,
+        create_session=lambda *a: 'node-session', admit_payer=lambda *a: None,
         build_turn_request=lambda *a, **kw: req, record_usage=lambda *a: None)
 
     def make(engine, *, sink, **kwargs):
@@ -740,7 +740,7 @@ def test_run_reports_actual_end_snapshot_or_failure(monkeypatch, engine, capture
         store=SimpleNamespace(bind_usage_session=lambda *a: None), operator_for=lambda _: SimpleNamespace(personal_root='/op'),
         prepare_workspace=lambda *a: {'cwd': '/w', 'workspace': 'ws'},
         prepare_chat_temp_dir=lambda *a: '/op/tmp/chats/chat-1', capture_chat_files=capture,
-        create_session=lambda *a: 'node', ensure_quota=lambda *a: None,
+        create_session=lambda *a: 'node', admit_payer=lambda *a: None,
         build_turn_request=lambda *a, **kw: req, record_usage=lambda *a: None)
     monkeypatch.setattr(mod, 'make_turn', lambda *a, **kw: SimpleNamespace(
         run=lambda: TurnResult(output='done', session_id='actual')))

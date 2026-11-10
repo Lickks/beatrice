@@ -82,7 +82,7 @@ vi.mock('../pages/GoalDetailPage', () => ({
 
 import { groupByIssue, failureKind, filterItems, archiveFilters, EMPTY_FILTERS, type InboxItem } from '../inbox/inboxModel';
 import { SubscribeButton } from '../inbox/SubscribeButton';
-import { formatResetsAt } from '../employees/EmployeeQuota';
+import { formatResetsAt } from '../employees/quotaError';
 import { InboxPage, detailLabel, failureLabel } from '../pages/InboxPage';
 import { NotificationsSettings } from '../pages/settings/NotificationsSettings';
 

@@ -117,10 +117,12 @@ class TokenQuotaError(Exception):
 def resolved_limit(op: "Operator") -> int | None:
     """本账号每档 5 小时的 token 上限；None = 不限。
 
-    个人覆盖（``operators.token_quota_5h``）优先：0 = 不限，>0 = 自定义，
-    NULL = 跟随默认值。数字员工（``kind='ai'``）先看数字员工默认值，没设再跟全局默认值；
-    默认值 0 同样是不限。
+    数字员工（``kind='ai'``）没有自己的额度：它的用量记在叫它干活的人头上（控制面转发，见
+    ``awb_cp.team.quota``），由那个人的额度卡总量。真人账号个人覆盖（``operators.token_quota_5h``）
+    优先：0 = 不限，>0 = 自定义，NULL = 跟随全局默认值（默认值 0 同样是不限）。
     """
+    if op.kind == "ai":
+        return None
     raw = getattr(op, "token_quota_5h", None)
     if raw is not None:
         try:
@@ -130,10 +132,6 @@ def resolved_limit(op: "Operator") -> int | None:
         if n > 0:
             return n
         return None
-    if op.kind == "ai":
-        employee = platset.employee_token_quota_5h()
-        if employee is not None:
-            return employee if employee > 0 else None
     n = platset.token_quota_5h()
     return n if n > 0 else None
 

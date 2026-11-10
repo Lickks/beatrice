@@ -342,7 +342,6 @@ describe('EmployeeDetailPage · work tab and starters preview', () => {
       '/team/v1/spaces/s1/members': MEMBERS,
       '/team/v1/spaces/s1/employees': [emp({ id: 'e1', name: 'Reviewer' })],
       '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
-      '/team/v1/employees/e1/quota': {},
       '/team/v1/spaces/s1/skills': [],
     });
 

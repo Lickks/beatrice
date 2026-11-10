@@ -438,11 +438,9 @@ describe('EmployeeUsageCard', () => {
     expect(await screen.findByText('$12')).toBeTruthy();
     const paths = api.get.mock.calls.map((c) => String(c[0]));
     expect(paths.some((p) => p.includes('/team/v1/employees/e1/usage?days=30'))).toBe(true);
-    // 顶上一行是 Beatrice 5 小时额度；这里回的不是额度形状 → 显示「未知」，不显示 0
-    expect(paths).toContain('/team/v1/employees/e1/quota');
-    await waitFor(() =>
-      expect(document.querySelector('[data-testid="employee-quota"] [data-quota-state]')?.textContent).toBe('quota.unknown'),
-    );
+    // 数字员工没有自己的额度：卡片上不再有额度这一行，也不去取
+    expect(paths.some((p) => p.includes('/quota'))).toBe(false);
+    expect(document.querySelector('[data-testid="employee-quota"]')).toBeNull();
   });
 
   it('shows success rate (stopped runs excluded) and average duration over runs that actually ran (Multica 近 30 天)', async () => {

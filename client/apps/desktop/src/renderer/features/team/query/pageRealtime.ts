@@ -42,7 +42,7 @@ export const PAGE_RULES: Rule[] = [
   { prefix: 'run:', state: true, keys: (s) => inSpace(s, goalKeys.detailAll) },
   // 目标详情里挂着任务的进度，任务变了详情跟着变（列表不带任务，不动）
   { prefix: 'issue:', keys: (s) => inSpace(s, goalKeys.detailAll) },
-  // 运行结束：空间用量页整体失效；员工的用量卡和额度只刷这名员工的
+  // 运行结束：空间用量页整体失效；员工的用量卡只刷这名员工的
   ...(['run:completed', 'run:failed', 'run:cancelled'] as const).map(
     (prefix): Rule => ({
       prefix,
@@ -50,7 +50,7 @@ export const PAGE_RULES: Rule[] = [
       keys: (s, e) => {
         if (!s) return [];
         const employeeId = (payloadOf(e) as { employee_id?: string }).employee_id;
-        return [usageKeys.pageAll(s), ...(employeeId ? [usageKeys.employeeAll(s, employeeId), usageKeys.quota(s, employeeId)] : [])];
+        return [usageKeys.pageAll(s), ...(employeeId ? [usageKeys.employeeAll(s, employeeId)] : [])];
       },
     }),
   ),

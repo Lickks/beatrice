@@ -73,7 +73,11 @@
     "environment_prepare_failed": "工作環境準備失敗",
     "quota": {
       "window_exhausted": "Beatrice 5 小時額度已用完，{{time}} 恢復",
-      "window_exhausted_soon": "Beatrice 5 小時額度已用完，稍後恢復"
+      "window_exhausted_soon": "Beatrice 5 小時額度已用完，稍後恢復",
+      "payer_self_exhausted": "你的 Beatrice 5 小時額度已用完，{{time}} 恢復",
+      "payer_self_exhausted_soon": "你的 Beatrice 5 小時額度已用完，稍後恢復",
+      "payer_exhausted": "發起人的 Beatrice 5 小時額度已用完，{{time}} 恢復",
+      "payer_exhausted_soon": "發起人的 Beatrice 5 小時額度已用完，稍後恢復"
     },
     "api_invalid_request": "對話記錄壞了，從頭重試"
   },

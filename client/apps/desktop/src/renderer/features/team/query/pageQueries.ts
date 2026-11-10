@@ -16,7 +16,6 @@ import { childDonePath, wakeupPath, wakeupsPath, type Inventory, type SystemChil
 import type { TeamProject, TeamProjectResource } from '../projects/model';
 import type { TeamIssue, TeamRun } from '../issues/types';
 import type { ActivityRow } from '../employees/activity';
-import type { EmployeeQuota } from '../employees/EmployeeQuota';
 import { revisionApi } from '../employees/revisions';
 import { employeeApi, type EmployeeRun, type TeamEmployee } from '../employees/types';
 import type { DailyUsage, EmployeeUsage, EmployeeUsageDetail, FailedRunsPage, FailureByEmployee, FailureDaily } from '../usage/model';
@@ -427,7 +426,6 @@ export const usageKeys = {
   employee: (spaceId: string, employeeId: string, days: string) => ['workspaces', spaceId, 'usage', 'employee', employeeId, days] as const,
   /** 某名员工名下的全部窗口（运行结束时整体失效） */
   employeeAll: (spaceId: string, employeeId: string) => ['workspaces', spaceId, 'usage', 'employee', employeeId] as const,
-  quota: (spaceId: string, employeeId: string) => ['workspaces', spaceId, 'usage', 'quota', employeeId] as const,
 };
 
 export interface UsagePageData {
@@ -466,15 +464,6 @@ export const employeeUsageOptions = (spaceId: string, employeeId: string, days: 
   queryOptions({
     queryKey: usageKeys.employee(spaceId, employeeId, days),
     queryFn: () => teamApi.get<EmployeeUsageDetail>(`/team/v1/employees/${encodeURIComponent(employeeId)}/usage${qs({ days, tz: viewerTz() })}`),
-    enabled: !!employeeId,
-  });
-
-const UNKNOWN_QUOTA: EmployeeQuota = { used_pct: null, window_start: null, resets_at: null, state: 'unknown' };
-export const employeeQuotaOptions = (spaceId: string, employeeId: string) =>
-  queryOptions({
-    queryKey: usageKeys.quota(spaceId, employeeId),
-    // 取不到写「未知」，绝不当成 0
-    queryFn: () => teamApi.get<EmployeeQuota>(`/team/v1/employees/${encodeURIComponent(employeeId)}/quota`).catch(() => UNKNOWN_QUOTA),
     enabled: !!employeeId,
   });
 

@@ -210,7 +210,7 @@ def test_tool_switches_only_for_a_person() -> None:
 
 PERSON_ONLY = {"employee_transfer", "employee_delete", "employee_own_mcp_set", "employee_own_mcp_remove"}
 NEW_TOOLS = PERSON_ONLY | {
-    "employee_disk_usage", "employee_cancel_runs", "employee_quota", "employee_usage", "employee_revisions",
+    "employee_disk_usage", "employee_cancel_runs", "employee_usage", "employee_revisions",
     "employee_skill_enable", "employee_skill_disable", "employee_local_skill_list", "employee_local_skill_enable",
     "employee_local_skill_disable", "employee_channel_list", "employee_channel_connect", "employee_channel_disconnect",
     "employee_own_mcp_list", "employee_local_mcp_list"}
@@ -273,9 +273,8 @@ def test_transfer_then_delete() -> None:
 
 def test_reads_and_cancel() -> None:
     e = Env()
-    e.h.node_handler = lambda _n, method, _p: {"window_start": None} if method == "team_quota" else {"ok": True}
+    e.h.node_handler = lambda _n, _method, _p: {"ok": True}
     token, _ = e.token()
-    assert e.ok(token, "employee_quota", {"employee_id": e.emp})["unlimited"] is True
     usage = e.ok(token, "employee_usage", {"employee_id": e.emp, "days": 7})
     assert usage["days"] == 7 and usage["employee_id"] == e.emp
     e.ok(token, "employee_update", {"employee_id": e.emp, "description": "new"})

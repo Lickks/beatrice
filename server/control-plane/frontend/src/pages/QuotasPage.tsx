@@ -1,4 +1,5 @@
-// 额度：逐账号用量与上限。成员默认上限、数字员工默认上限在关键数字里点开就地改；账号上限在表格里点开就地改；勾选后底部批量条统一设 / 恢复。
+// 额度：逐账号用量与上限。默认上限在关键数字里点开就地改；账号上限在表格里点开就地改；勾选后底部批量条统一设 / 恢复。
+// 数字员工没有自己的额度（用量记在叫它干活的人头上），不列在这里。
 // 「重置用量」只清本档已用量（窗口和重置时间不动，用量统计不受影响），页头「重置记录」打开抽屉看最近的重置。
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -20,10 +21,9 @@ const ratioOf = (row: TokenQuotaRow): number | null => {
   if (row.token_quota_used_percent != null) return row.token_quota_used_percent;
   return row.token_quota_limit ? (row.token_quota_used / row.token_quota_limit) * 100 : null;
 };
-/** employeeDefault：数字员工默认上限，null = 没设（数字员工也跟随成员默认） */
-const sourceOf = (row: TokenQuotaRow, employeeDefault: number | null) => {
+const sourceOf = (row: TokenQuotaRow) => {
   if (row.node_missing) return "未下发到节点";
-  if (row.token_quota_5h == null) return row.kind === "ai" && employeeDefault != null ? "跟随数字员工默认" : "跟随默认";
+  if (row.token_quota_5h == null) return "跟随默认";
   return row.token_quota_5h === 0 ? "单独设置 · 不限" : "单独设置";
 };
 
@@ -55,7 +55,7 @@ export default function QuotasPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<"all" | "near" | "ai">("all");
+  const [filter, setFilter] = useState<"all" | "near">("all");
   const [sort, setSort] = useState<Sort>("desc");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [bulkM, setBulkM] = useState("");
@@ -66,8 +66,6 @@ export default function QuotasPage() {
   const [resetsError, setResetsError] = useState(false);
 
   const savedDefaultM = String((settings?.token_quota?.quota_5h ?? 0) / 1e6);
-  const employeeDefault = settings?.token_quota?.employee_quota_5h ?? null;
-  const savedEmployeeM = employeeDefault == null ? "" : String(employeeDefault / 1e6);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -98,12 +96,12 @@ export default function QuotasPage() {
     if (resetsOpen) void loadResets();
   }, [resetsOpen, loadResets]);
 
-  const rows = data?.operators || [];
+  const rows = useMemo(() => (data?.operators || []).filter((r) => r.kind !== "ai"), [data]);
 
   const shown = useMemo(() => {
     const k = query.trim().toLowerCase();
     const list = rows.filter(
-      (r) => (!k || searchOf(r).includes(k)) && (filter === "all" || (filter === "ai" ? r.kind === "ai" : (ratioOf(r) ?? -1) >= 80)),
+      (r) => (!k || searchOf(r).includes(k)) && (filter === "all" || (ratioOf(r) ?? -1) >= 80),
     );
     if (sort === "name") return [...list].sort((a, b) => labelOf(a).localeCompare(labelOf(b)));
     // 不限 / 未下发的排最后，不管升降序
@@ -116,7 +114,6 @@ export default function QuotasPage() {
   }, [rows, query, filter, sort, accounts]);
 
   const nearCount = rows.filter((r) => (ratioOf(r) ?? -1) >= 80).length;
-  const aiCount = rows.filter((r) => r.kind === "ai").length;
   const customCount = rows.filter((r) => !r.node_missing && r.token_quota_5h != null).length;
   const usedTotal = rows.reduce((sum, r) => sum + (r.node_missing ? 0 : r.token_quota_used || 0), 0);
   const selectable = shown.filter((r) => !r.node_missing);
@@ -135,20 +132,6 @@ export default function QuotasPage() {
     if (text === "" || !Number.isFinite(Number(text)) || Number(text) < 0) throw new Error("默认上限请输入大于等于 0 的数字（百万 Token），0 为不限");
     const result = await saveSettings(token, { token_quota_5h: toTokens(text) }, "默认 Token 额度已保存");
     if (!result) throw new Error("默认额度没保存成功，已还原");
-    setSettings(result);
-    await load();
-  };
-
-  /** 空 = 恢复跟随成员默认，0 = 不限 */
-  const saveEmployeeDefault = async (text: string) => {
-    if (!token) return;
-    if (text !== "" && (!Number.isFinite(Number(text)) || Number(text) < 0)) throw new Error("数字员工默认上限请输入大于等于 0 的数字（百万 Token），0 为不限，留空跟随成员默认");
-    const result = await saveSettings(
-      token,
-      { employee_token_quota_5h: text === "" ? null : toTokens(text) },
-      text === "" ? "数字员工已恢复跟随成员默认额度" : "数字员工默认额度已保存",
-    );
-    if (!result) throw new Error("数字员工默认额度没保存成功，已还原");
     setSettings(result);
     await load();
   };
@@ -241,7 +224,7 @@ export default function QuotasPage() {
           <Stat label="单独设置" value={customCount} sub={`其余 ${Math.max(0, rows.length - customCount)} 个跟随默认`} />
           <Stat label="本档已用" value={tokens(usedTotal)} sub="全部账号合计 Token" />
           <Stat
-            label="成员默认上限"
+            label="默认上限"
             value={
               <InlineText
                 value={savedDefaultM}
@@ -254,20 +237,6 @@ export default function QuotasPage() {
             unit={savedDefaultM === "0" ? undefined : "M / 5 小时"}
             sub="点数字修改 · 未单独设置的账号按它算，0 为不限"
           />
-          <Stat
-            label="数字员工默认上限"
-            value={
-              <InlineText
-                value={savedEmployeeM}
-                disabled={settings === null || busy}
-                placeholder="空=跟随成员默认"
-                display={savedEmployeeM === "" ? "跟随成员默认" : savedEmployeeM === "0" ? "不限" : savedEmployeeM}
-                onSave={saveEmployeeDefault}
-              />
-            }
-            unit={savedEmployeeM === "" || savedEmployeeM === "0" ? undefined : "M / 5 小时"}
-            sub="点数字修改 · 未单独设置的数字员工按它算，留空跟随成员默认，0 为不限"
-          />
         </Stats>
 
         <Section title="账号用量" plain>
@@ -276,7 +245,6 @@ export default function QuotasPage() {
                 options={[
                   { value: "all", label: `全部 ${rows.length}` },
                   { value: "near", label: `接近上限 ≥80% · ${nearCount}` },
-                  { value: "ai", label: `数字员工 ${aiCount}` },
                 ]}
                 value={filter}
                 onChange={setFilter}
@@ -322,7 +290,6 @@ export default function QuotasPage() {
                     </td>
                     <td>
                       <Link className="link" to={`/operators/${encodeURIComponent(row.user_id)}`}><AccountLabel op={accounts.get(row.user_id)} fallback={row.username} /></Link>
-                      {row.kind === "ai" && <span className="tag">数字员工</span>}
                       {row.lifecycle && row.lifecycle !== "active" && <span className="tag">{row.lifecycle === "archived" ? "已归档" : "已停用"}</span>}
                     </td>
                     <td>
@@ -351,7 +318,7 @@ export default function QuotasPage() {
                       )}
                     </td>
                     <td className="sub">
-                      {row.node_missing ? "" : sourceOf(row, employeeDefault)}
+                      {row.node_missing ? "" : sourceOf(row)}
                       {!row.node_missing && row.token_quota_5h != null && (
                         <button type="button" className="quiet sm quota-reset" disabled={busy} onClick={() => void saveOne(row, null).catch((e) => notifyErr(errorMessage(e)))}>恢复默认</button>
                       )}

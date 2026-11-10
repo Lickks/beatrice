@@ -73,7 +73,11 @@
     "environment_prepare_failed": "workspace setup failed",
     "quota": {
       "window_exhausted": "Beatrice 5-hour quota used up, resets at {{time}}",
-      "window_exhausted_soon": "Beatrice 5-hour quota used up, resets soon"
+      "window_exhausted_soon": "Beatrice 5-hour quota used up, resets soon",
+      "payer_self_exhausted": "Your Beatrice 5-hour quota is used up, resets at {{time}}",
+      "payer_self_exhausted_soon": "Your Beatrice 5-hour quota is used up, resets soon",
+      "payer_exhausted": "The requester's Beatrice 5-hour quota is used up, resets at {{time}}",
+      "payer_exhausted_soon": "The requester's Beatrice 5-hour quota is used up, resets soon"
     },
     "api_invalid_request": "Conversation history broken, retrying from scratch"
   },

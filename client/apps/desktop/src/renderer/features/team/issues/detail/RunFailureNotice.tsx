@@ -13,23 +13,28 @@ import { Button } from '@/components/ui/button';
 import { ErrorNotice } from '@/components/ui/error-notice';
 import { toast } from '@/lib/toast';
 
-import { formatResetsAt, parseQuotaResetsAt, WINDOW_EXHAUSTED } from '../../employees/EmployeeQuota';
+import { formatResetsAt, parseQuotaPayer, parseQuotaResetsAt, WINDOW_EXHAUSTED } from '../../employees/quotaError';
 import { employeeApi } from '../../employees/types';
 import { teamPath, useTeamSpaceId } from '../../nav';
+import { useTeamMe } from '../../useTeamMe';
 
 /**
  * 失败原因的人话 + 处理建议 + 原因码（agent_error.xxx 只露出 xxx）；任务页和对话的失败卡片同一套文案。
  * Beatrice 5 小时额度用完（`quota.window_exhausted`）从报错原文 `raw` 里取几点恢复，不给换模型 / 充值建议。
+ * 用完的是叫它干活的人的额度（尾巴带 `payer`）时写清是谁的：是自己就说「你的」，别人就说「发起人的」。
  */
 export function useFailure() {
   const { t, i18n } = useTranslation('teamRuns');
+  const me = useTeamMe();
   return (reason: string | null, raw?: string | null) => {
     const code = reason ?? 'agent_error.unknown';
     if (code === WINDOW_EXHAUSTED) {
       const time = formatResetsAt(parseQuotaResetsAt(raw), i18n?.language);
+      const payer = parseQuotaPayer(raw);
+      const key = !payer ? 'window_exhausted' : payer === me?.id ? 'payer_self_exhausted' : 'payer_exhausted';
       return {
         code,
-        label: time ? t('failure.quota.window_exhausted', { time }) : t('failure.quota.window_exhausted_soon'),
+        label: time ? t(`failure.quota.${key}`, { time }) : t(`failure.quota.${key}_soon`),
         hint: t('failureHint.quota.window_exhausted'),
       };
     }

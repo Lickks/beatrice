@@ -129,14 +129,15 @@ class UsageMeteringMixin:
                         out[(engine, esid)] = sid
         return out
 
-    def ingest_metered_calls(self, operator: Operator, calls: list[MeteredCall]) -> tuple[int, int]:
+    def ingest_metered_calls(self, operator: Operator, calls: list[MeteredCall]) -> tuple[int, dict[str, int]]:
         """把一批调用累加进 turns，入过账的跳过。
 
-        返回 ``(新入账的记录数, 新记的 token 数)``；token 数给额度增量用。
+        返回 ``(新入账的记录数, {会话 id: 新记的 token 数})``；token 数给额度增量用（合计记账号自己的额度，
+        数字员工运行的那几个会话另外转给叫它干活的人）。
         """
         keyed = {_digest(operator.id, c.engine, c.key): c for c in calls}
         if not keyed:
-            return 0, 0
+            return 0, {}
         with self._session() as s:
             seen: set[str] = set()
             for chunk in _chunks(list(keyed)):
@@ -147,7 +148,7 @@ class UsageMeteringMixin:
                 )
         fresh = {k: c for k, c in keyed.items() if k not in seen}
         if not fresh:
-            return 0, 0
+            return 0, {}
 
         buckets: dict[str, dict[str, Any]] = {}
         for c in fresh.values():
@@ -179,13 +180,13 @@ class UsageMeteringMixin:
                 b["total_cost_usd"] = (b["total_cost_usd"] or 0.0) + float(c.total_cost_usd)
 
         auth_modes = {engine: get_mode(engine, store=self) for engine in {b["engine"] for b in buckets.values()}}
-        added = 0
+        added: dict[str, int] = {}
         now = _now()
         with self._session() as s:
             s.add_all(UsageMeterAppliedRow(record_key=k, created_at=now) for k in fresh)
             for tid, b in buckets.items():
                 tokens = b["input_tokens"] + b["output_tokens"] + b["cache_read_tokens"] + b["cache_creation_tokens"]
-                added += tokens
+                added[b["session_id"]] = added.get(b["session_id"], 0) + tokens
                 row = s.get(TurnRow, tid)
                 if row is None:
                     s.add(

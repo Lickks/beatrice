@@ -154,7 +154,7 @@ def production_run(monkeypatch, tmp_path, engine, failures, *, waiting=False):
         prepare_workspace=lambda *a: {'cwd': workspace, 'workspace': 'workspace'},
         prepare_chat_temp_dir=lambda *a: str(tmp_path / 'chat-temp'),
         capture_chat_files=lambda *a, **kw: None,
-        create_session=lambda *a: 'node-session', ensure_quota=lambda *a: None,
+        create_session=lambda *a: 'node-session', admit_payer=lambda *a: None,
         build_turn_request=lambda *a, **kw: req, record_usage=lambda *a: recorded.append(a),
         _stop=wait, _lock=threading.Lock(), executions={})
     execution = mod.RunExecution(runner, data)

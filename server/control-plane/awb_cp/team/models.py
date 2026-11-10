@@ -137,8 +137,6 @@ class TeamEmployee(ControlBase):
     disabled_runtime_skills_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
     #: 内置员工的固定标识（目前只有 beatrice，见 team/beatrice.py）；普通员工为空
     system_key: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    #: 第 25 项：已告警过的 5 小时窗口（窗口起点 ISO），同一窗口只提醒所有者一次
-    quota_alert_window: Mapped[str | None] = mapped_column(String(64), nullable=True)
     archived_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     archived_by: Mapped[str | None] = _id(nullable=True)
     #: 删除 = 不可恢复，所有列表都不再出现（同时打上 archived_at，归档的拦截照样生效）；行留着给历史记录取名字

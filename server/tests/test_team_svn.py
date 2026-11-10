@@ -117,7 +117,7 @@ def test_wrap_up_sends_the_svn_result_with_the_final_report() -> None:
     posts: list[tuple[str, dict[str, Any]]] = []
     collected = {"url": "u", "path": "/p", "revisions": [{"revision": 41}], "uncommitted": []}
     runner = SimpleNamespace(cp=SimpleNamespace(post=lambda path, body, **_: posts.append((path, body)) or {}),
-                             record_usage=lambda *a: None, mark_quota_stop=lambda *a: None,
+                             record_usage=lambda *a: None,
                              collect_svn=lambda op, prepared: collected)
     ex = RunExecution(runner, {"run_id": "trn_abcdef123456", "engine": "codex"})  # type: ignore[arg-type]
     ex._wrap_up(SimpleNamespace(), TurnResult(output="done"), SimpleNamespace(session_id=None), node_session_id=None,

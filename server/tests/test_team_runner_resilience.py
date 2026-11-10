@@ -38,7 +38,7 @@ def test_wrap_up_reports_result_even_if_a_cleanup_step_raises() -> None:
     def boom(*_: object) -> None:
         raise RuntimeError("store down")
 
-    ex = _execution(cp, record_usage=boom, mark_quota_stop=lambda *a: None)
+    ex = _execution(cp, record_usage=boom)
     ex._wrap_up(SimpleNamespace(), TurnResult(failure_reason="timeout", error="x"),
                 SimpleNamespace(session_id=None), node_session_id="ns_1", cwd=None, branch=None,
                 prepared={}, gc_dir=None)
@@ -117,7 +117,7 @@ def test_wrap_up_logs_rejected_report_in_one_line(caplog: pytest.LogCaptureFixtu
         def post(self, path: str, body: dict[str, Any], **_: object) -> Any:
             raise CPError("run not found", "team_run_not_found", 404)
 
-    ex = _execution(RejectingCP(), record_usage=lambda *a: None, mark_quota_stop=lambda *a: None)
+    ex = _execution(RejectingCP(), record_usage=lambda *a: None)
     with caplog.at_level("WARNING", logger="awb.team.runner"):
         ex._wrap_up(SimpleNamespace(), TurnResult(failure_reason="timeout", error="x"),
                     SimpleNamespace(session_id=None), node_session_id="ns_1", cwd=None, branch=None,
@@ -143,7 +143,7 @@ def test_final_report_retries_when_control_plane_unreachable(monkeypatch: pytest
 
     monkeypatch.setattr(runner_mod, "backoff_delay", lambda attempt: 0.0)
     cp = FlakyCP()
-    ex = _execution(cp, record_usage=lambda *a: None, mark_quota_stop=lambda *a: None, _stop=threading.Event())
+    ex = _execution(cp, record_usage=lambda *a: None, _stop=threading.Event())
     ex._wrap_up(SimpleNamespace(), TurnResult(output="ok"), SimpleNamespace(session_id=None),
                 node_session_id="ns_1", cwd=None, branch=None, prepared={}, gc_dir=None)
     assert [p for p, _ in cp.posts] == ["/node/v1/runs/trn_abcdef123456/complete"] and not cp.failures

@@ -89,14 +89,20 @@ class EngineError(RuntimeError):
 QUOTA_WINDOW_EXHAUSTED = "quota.window_exhausted"
 
 
-def window_exhausted_error(message: str, resets_at: int | None) -> str:
-    """额度用尽的报错：人话 + 可解析的尾巴 ``[quota.window_exhausted resets_at=<ISO>]``（拿不到重置时刻时不带）。"""
+def window_exhausted_error(message: str, resets_at: int | None, *, payer: str | None = None) -> str:
+    """额度用尽的报错：人话 + 可解析的尾巴 ``[quota.window_exhausted resets_at=<ISO> payer=<user_id>]``。
+
+    拿不到重置时刻时不带 ``resets_at``。``payer`` 只在用完的是叫它干活的那个人的额度时带（不是员工自己的），
+    控制面据此把通知发给那个人，桌面据此写「谁的额度用完了」。
+    """
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
     tail = QUOTA_WINDOW_EXHAUSTED
     if resets_at:
         tail += " resets_at=" + datetime.fromtimestamp(resets_at, ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds")
+    if payer:
+        tail += " payer=" + payer
     return f"{message} [{tail}]"
 
 

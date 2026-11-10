@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-/** 第 25 项：Beatrice 5 小时额度用完和供应商余额不足分开提示；员工额度取不到显示「未知」不显示 0。 */
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+/** Beatrice 5 小时额度用完和供应商余额不足分开提示；用完的是叫它干活的人的额度时写清是谁的。 */
+import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -13,9 +13,10 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
+vi.mock('../useTeamMe', () => ({ useTeamMe: () => ({ id: 'u_me' }) }));
 
 import { teamQueryClient } from '../query/client';
-import { EmployeeQuotaText, formatResetsAt, parseQuotaResetsAt } from '../employees/EmployeeQuota';
+import { formatResetsAt, parseQuotaPayer, parseQuotaResetsAt } from '../employees/quotaError';
 import { RunFailureNotice } from '../issues/detail/RunFailureNotice';
 
 const ISO = '2026-10-26T15:00:00+08:00';
@@ -55,6 +56,23 @@ describe('run failure notice', () => {
     expect(screen.getByRole('alert').textContent).toContain('failure.quota.window_exhausted_soon');
   });
 
+  it('the requester\'s quota: says whose quota ran out — yours or the requester\'s', () => {
+    const tail = (payer: string) => `marcus 的本档 token 额度已用完 [quota.window_exhausted resets_at=${ISO} payer=${payer}]`;
+    expect(parseQuotaPayer(tail('u_me'))).toBe('u_me');
+    expect(parseQuotaResetsAt(tail('u_me'))).toBe(ISO);
+    expect(parseQuotaPayer(WINDOW_RAW)).toBeNull();
+    const time = formatResetsAt(ISO, 'en');
+    for (const [payer, key] of [['u_me', 'payer_self_exhausted'], ['u_other', 'payer_exhausted']]) {
+      render(
+        <MemoryRouter>
+          <RunFailureNotice reason="quota.window_exhausted" raw={tail(payer)} employee={EMP} canManage />
+        </MemoryRouter>,
+      );
+      expect(screen.getByRole('alert').textContent).toContain(`failure.quota.${key}|${time}`);
+      cleanup();
+    }
+  });
+
   it('provider balance keeps the switch-model / top-up advice', () => {
     render(
       <MemoryRouter>
@@ -65,46 +83,5 @@ describe('run failure notice', () => {
     expect(card.textContent).toContain('failure.agent_error.provider_quota_limit');
     expect(card.textContent).toContain('failureHint.agent_error.provider_quota_limit');
     expect(card.getAttribute('data-failure-fix')).toBe('settings');
-  });
-});
-
-describe('employee quota', () => {
-  const show = async (result: unknown, reject = false) => {
-    if (reject) api.get.mockRejectedValue(new Error('down'));
-    else api.get.mockResolvedValue(result);
-    render(<EmployeeQuotaText employeeId="e1" />);
-    await waitFor(() => expect(document.querySelector('[data-quota-state]')).toBeTruthy());
-    expect(api.get).toHaveBeenCalledWith('/team/v1/employees/e1/quota');
-    return document.querySelector('[data-quota-state]') as HTMLElement;
-  };
-
-  it('unknown shows 未知, never 0', async () => {
-    const el = await show({ used_pct: null, window_start: null, resets_at: null, state: 'unknown' });
-    expect(el.dataset.quotaState).toBe('unknown');
-    expect(el.textContent).toBe('quota.unknown');
-    expect(el.textContent).not.toMatch(/\b0\b/);
-  });
-
-  it('a failed request is unknown too', async () => {
-    const el = await show(null, true);
-    expect(el.textContent).toBe('quota.unknown');
-  });
-
-  it('at 80% or more it is highlighted and says when it resets', async () => {
-    const el = await show({ used_pct: 85.6, used: 856_000, limit: 1_000_000, window_start: '2026-10-26T10:00:00+08:00',
-      resets_at: ISO, state: 'warning' });
-    expect(el.dataset.quotaState).toBe('warning');
-    expect(el.className).toContain('--warning-fg');
-    expect(el.textContent).toBe(`quota.remaining|144.0k|1.0M · quota.used|85 · quota.resets|${formatResetsAt(ISO, 'en')}`);
-  });
-
-  it('used up shows when it resets', async () => {
-    const el = await show({ used_pct: 100, used: 1200, limit: 1000, window_start: null, resets_at: ISO, state: 'exhausted' });
-    expect(el.textContent).toBe(`quota.remaining|0|1.0k · quota.exhausted|${formatResetsAt(ISO, 'en')}`);
-  });
-
-  it('unlimited accounts show 不限', async () => {
-    const el = await show({ used_pct: null, window_start: null, resets_at: null, state: 'ok', unlimited: true });
-    expect(el.textContent).toBe('quota.unlimited');
   });
 });

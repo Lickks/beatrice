@@ -5,7 +5,8 @@
 - ``team_oneshot``：以这个用户的身份走 ``model_oneshot`` 的辅助模型（对话起标题、快捷操作，用量记在他名下）
 - ``team_draft``：以这个用户的身份、用他在表单里选的模型走 ``model_oneshot`` 的 long_form（AI 起草数字员工配置）
 - ``team_models``：这个用户按模型分组能用的模型目录（新建 / 编辑数字员工时选模型）
-- ``team_quota``：这个用户本 5 小时窗口的 Beatrice 额度（只读，和 Solo 额度卡片同一个口径 ``token_quota.status``）
+- ``team_quota_charge``：把数字员工的一段用量记到叫它干活的人（这里的 ``user_id``）头上，并回答他额度用完没有。
+  ``tokens=0`` 是运行开跑前的放行检查，和 Solo 发消息一样会替他开活动窗口
 - ``team_ssh_host_list|add|update|remove|test``：以数字员工自己的身份读写它 ``~/.ssh/`` 下的主机清单。
   直接复用桌面「远程控制 · SSH」那套实现（``RpcRouter.ssh_host_*``），探测在它自己的沙箱里跑，
   ``hosts.json`` / 密钥落盘时按它的 UID/GID 收归
@@ -108,22 +109,25 @@ def admin_handlers(node_ops: Any) -> dict[str, Callable[[dict[str, Any]], Any]]:
             "error": catalog.get("error"),
         }
 
-    def team_quota(params: dict[str, Any]) -> Any:
-        from datetime import datetime
-
+    def team_quota_charge(params: dict[str, Any]) -> Any:
         from awb_common.quota import token as token_quota
 
-        status = token_quota.status(operator(params), node_ops.store)
-        resets_at = status["resetsAt"]
-        return {
-            "limit": status["limit"],
-            "used": status["used"],
-            "utilization": status["utilization"],
-            "window_start": status["windowStart"],
-            # 这一段还没用过（没有活动窗口，订阅档也给不出）时为 None
-            "resets_at": datetime.fromtimestamp(resets_at, token_quota._TZ).isoformat(timespec="seconds")  # noqa: SLF001
-            if resets_at else None,
-        }
+        op = operator(params)
+        tokens = params.get("tokens")
+        if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens < 0:
+            raise NodeOpsError("tokens must be a non-negative integer", "bad_params")
+        if tokens == 0:
+            try:
+                token_quota.ensure_can_send(op, node_ops.store)
+                hit = None
+            except token_quota.TokenQuotaError as error:
+                hit = (error.message, error.resets_at)
+        else:
+            token_quota.record(op, tokens=tokens)
+            hit = token_quota.check_exceeded(op, node_ops.store)
+        if hit is None:
+            return {"exhausted": False, "message": "", "resets_at": None}
+        return {"exhausted": True, "message": hit[0], "resets_at": hit[1]}
 
     def ssh_handler(name: str) -> Callable[[dict[str, Any]], Any]:
         def handle(params: dict[str, Any]) -> Any:
@@ -150,7 +154,7 @@ def admin_handlers(node_ops: Any) -> dict[str, Callable[[dict[str, Any]], Any]]:
         "team_oneshot": team_oneshot,
         "team_draft": team_draft,
         "team_models": team_models,
-        "team_quota": team_quota,
+        "team_quota_charge": team_quota_charge,
     }
     for name in _SSH_METHODS:
         handlers[f"team_ssh_host_{name}"] = ssh_handler(name)
