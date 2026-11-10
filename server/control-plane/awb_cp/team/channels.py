@@ -70,6 +70,11 @@ def _view(session: Session, inst: tm.TeamChannelInstallation, user_id: str, supe
     }
 
 
+def _callback_url(ctx: TeamContext, channel_type: str) -> str:
+    """泛微 E10 机器人「自定义回调」要填的地址；钉钉走 Stream 长连接，不用回调。"""
+    return f"{ctx.service.public_base_url()}/team/hooks/weaver/callback" if channel_type == "weaver" else ""
+
+
 def _publish_changed(session: Session, inst: tm.TeamChannelInstallation, actor_id: str) -> None:
     publish(session, "channel:changed", {"installation_id": inst.id, "employee_id": inst.employee_id,
                                          "channel_type": inst.channel_type},
@@ -248,6 +253,7 @@ def _media(items: Any) -> list[ce.Media]:
 
 
 def _register_tools(ctx: TeamContext, supervisor: ce.Supervisor) -> None:
+
     from awb_cp.team.tools import _EMPLOYEE_REF, _checked, _employee, _owner_role, _p
 
     def tool(name: str, description: str, props: dict[str, Any], required: tuple[str, ...]) -> Any:
@@ -274,8 +280,8 @@ def _register_tools(ctx: TeamContext, supervisor: ce.Supervisor) -> None:
             tm.TeamChannelInstallation.status == "active").order_by(tm.TeamChannelInstallation.created_at))
         enabled = ctx.service.channel_enabled_types()
         return {"channels": [_view(session, row, viewer, supervisor) for row in rows],
-                "available_types": [{"type": t, "fields": [{"key": f.key, "secret": f.secret} for f in ce.SPECS[t].fields]}
-                                    for t in CHANNEL_PLATFORMS if t in enabled]}
+                "available_types": [{"type": t, "fields": [{"key": f.key, "secret": f.secret} for f in ce.SPECS[t].fields],
+                                     "callback_url": _callback_url(ctx, t)} for t in CHANNEL_PLATFORMS if t in enabled]}
 
     @tool("employee_channel_connect", "Connect a digital employee to a chat app with a bot's credentials (fields from "
           "employee_channel_list available_types); secret fields are stored and never returned. Only for the "
@@ -324,12 +330,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def channel_config(user: dict = Depends(current_user)) -> Any:
         enabled = ctx.service.channel_enabled_types()
         types = [t for t in CHANNEL_PLATFORMS if t in enabled]  # test 渠道不进界面
-        base = ctx.service.public_base_url()
         return ok({"enabled": bool(types), "types": [
             {"type": t, "fields": [{"key": f.key, "secret": f.secret, "min_len": f.min_len} for f in ce.SPECS[t].fields],
-             # 泛微 E10 机器人「自定义回调」要填的地址；钉钉走 Stream 长连接，不用回调
-             "callback_url": f"{base}/team/hooks/weaver/callback" if t == "weaver" else ""}
-            for t in types]})
+             "callback_url": _callback_url(ctx, t)} for t in types]})
 
     supervisor = ce.Supervisor(ctx)
     engine = ce.Router(ctx, supervisor)

@@ -437,7 +437,8 @@ def test_channel_tools_for_a_person() -> None:
 
     listed = call("employee_channel_list", {"employee_id": x.emp})
     assert [c["channel_type"] for c in listed["channels"]] == ["test"]
-    assert {t["type"] for t in listed["available_types"]} == {"dingtalk", "weaver"}
+    assert {t["type"]: t["callback_url"] for t in listed["available_types"]} == {
+        "dingtalk": "", "weaver": "http://cp.test/team/hooks/weaver/callback"}
     view = call("employee_channel_connect", {"employee_id": "Eve", "channel_type": "dingtalk",
                                              "config": {"app_key": "ak-9", "app_secret": "sk-9"}})
     assert view["config"] == {"app_key": "ak-9"} and "sk-9" not in str(view)
