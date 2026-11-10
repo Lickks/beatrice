@@ -201,6 +201,25 @@ def test_employee_tools_read_and_write_the_shared_folder() -> None:
     assert ls(x, f, x.bob) == []
 
 
+def test_employee_download_reports_lost_content(object_store) -> None:
+    """文件内容在对象存储里丢了：员工下载工具报「文件内容丢失」，不是笼统的内部错误。"""
+    from awb_cp.team.core import RunIdentity, TeamNotFound
+    from awb_cp.team.tools import project_file_download, project_file_upload
+
+    x = setup()
+    f = shared(x)
+    ident = RunIdentity(run_id=None, employee_id=x.emp, space_id="tsp", issue_id=None, chat_id=None,
+                        originator_user_id=None)
+    with x.h.ctx.session() as s:
+        project_file_upload(s, x.h.ctx, ident, {"resource_id": f.id, "path": "notes/a.md", "content": "hello"})
+    object_store.objects.clear()
+    with x.h.ctx.session() as s:
+        for path in ("notes/a.md", "notes"):
+            with pytest.raises(TeamNotFound) as err:
+                project_file_download(s, x.h.ctx, ident, {"resource_id": f.id, "path": path})
+            assert err.value.code == "team_project_file_not_found"
+
+
 def test_git_resource_is_browsable_read_only_through_the_connected_gitlab(monkeypatch) -> None:
     calls: list[str] = []
 

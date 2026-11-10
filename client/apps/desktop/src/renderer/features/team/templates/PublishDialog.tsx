@@ -194,7 +194,13 @@ export function PublishDialog({
         // 服务端算出缺的依赖：直接勾上，提示缺了谁，用户确认后再发布一次
         setSelection((s) => addMissing(s, lacks));
         setError(t('errors.template_incomplete', { names: lacks.flatMap((d) => d.needs.map((n) => n.name)).join('、') }));
-      } else setError(t(`errors.${err.code}`, { defaultValue: t('errors.generic') }));
+      } else {
+        const names = (err.data as { names?: unknown } | undefined)?.names;
+        setError(t(`errors.${err.code}`, {
+          defaultValue: t('errors.generic'),
+          names: Array.isArray(names) ? names.join('、') : '',
+        }));
+      }
     } finally {
       setBusy(false);
     }

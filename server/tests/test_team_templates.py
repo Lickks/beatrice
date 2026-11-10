@@ -169,6 +169,23 @@ def test_incomplete_references(env: Env) -> None:
     assert tpl["content"]["employees"][0]["skill_keys"] == []
 
 
+def test_publish_refuses_lost_avatar(env: Env, object_store) -> None:
+    """员工头像对象在对象存储里丢了：不让发布，免得空头像永久进了模板；传回头像后能发布。"""
+    from awb_cp import avatar_store
+
+    ids = env.build()
+    png = "data:image/png;base64,iVBORw0KGgo="
+    env.req("PATCH", f"/employees/{ids['lead']}", json={"avatar": png})
+    key = next(k for k in object_store.objects if k.startswith("avatars/"))
+    del object_store.objects[key]
+    avatar_store._load.cache_clear()
+    r = env.call("POST", f"/spaces/{env.src}/templates", json={"name": "solo", "employee_ids": [ids["lead"]]})
+    assert (r.status_code, r.json()["code"], r.json()["data"]["names"]) == (400, "template_avatar_lost", ["Lead"])
+    env.req("PATCH", f"/employees/{ids['lead']}", json={"avatar": png})
+    tpl = env.req("POST", f"/spaces/{env.src}/templates", json={"name": "solo", "employee_ids": [ids["lead"]]})
+    assert tpl["content"]["employees"][0]["avatar"] == png
+
+
 def test_preview_suggests_names_on_conflict(env: Env) -> None:
     ids = env.build()
     tpl = env.publish(ids).json()["result"]

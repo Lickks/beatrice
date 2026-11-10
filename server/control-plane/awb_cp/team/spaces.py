@@ -19,7 +19,7 @@
 
 个人资料（本人，照 Multica PATCH /api/me 的显示名、头像；Solo 的「个人资料」也写这里）：
 
-- ``GET    /team/v1/me/profile``                 ``{id, username, display_name, avatar}``
+- ``GET    /team/v1/me/profile``                 ``{id, username, display_name, avatar, avatar_missing}``
 - ``PATCH  /team/v1/me/profile``                 ``{display_name?, avatar?}``；avatar 传空串 = 清掉。
   改完给我所在的每个团队空间推 ``member:updated``
 
@@ -44,7 +44,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from awb_common.avatar import AvatarInvalid, AvatarTooLarge, check_image_data_url, is_image_data_url
-from awb_cp import models as cm
+from awb_cp import avatar_store, models as cm
 from awb_cp.control_store import iso_utc
 from awb_cp.team import models as tm
 from awb_cp.team.blobs import delete_blob_object
@@ -208,9 +208,10 @@ def member_view(member: tm.TeamMember, user: cm.User | None) -> dict[str, Any]:
     }
 
 
-def profile_view(user: cm.User) -> dict[str, Any]:
+def profile_view(session: Session, user: cm.User) -> dict[str, Any]:
+    """``avatar_missing``：设过头像、对象存储里却丢了（``avatar`` 是空串），客户端拿本机那份重新上传补回。"""
     return {"id": user.id, "username": user.username, "display_name": user.display_name or user.username,
-            "avatar": user.avatar or ""}
+            "avatar": user.avatar or "", "avatar_missing": avatar_store.is_lost(session, user)}
 
 
 def _profile_patch(body: dict[str, Any]) -> dict[str, Any]:
@@ -351,7 +352,7 @@ def update_profile_row(session: Session, user_id: str, body: dict[str, Any]) -> 
         for member in session.scalars(select(tm.TeamMember).where(tm.TeamMember.user_id == row.id)):
             publish(session, "member:updated", {"member": member_view(member, row)}, space_id=member.space_id,
                     actor_type=ACTOR_MEMBER, actor_id=row.id)
-    return profile_view(row)
+    return profile_view(session, row)
 
 
 def create_space_row(session: Session, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -605,7 +606,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             row = session.get(cm.User, user["id"])
             if row is None:
                 raise TeamNotFound("user not found", "team_user_not_found")
-            return ok(profile_view(row))
+            return ok(profile_view(session, row))
 
     @router.patch("/v1/me/profile")
     def update_profile(body: dict[str, Any] = Body(default_factory=dict), user: dict = Depends(current_user)):

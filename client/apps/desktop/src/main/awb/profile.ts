@@ -5,6 +5,7 @@
  *
  * - 保存：先存本机再写 Server；Server 连不上就记成待同步，下次启动 / 登录时补写
  * - 启动 / 登录：有待同步的先补写，没有就照 Server 的来（换台电脑也拿得到头像，管理端改的名字也跟过来）
+ * - Server 说头像丢了（`avatar_missing`，对象存储里的图没了）：拿本机那份传回去补上，不拿空头像覆盖本机
  *
  * 本机没有这份文件（老用户升级、刚登录）时显示名照旧取登录凭证里的 displayName。
  */
@@ -36,6 +37,8 @@ export interface AwbLocalProfile {
 interface ServerProfile {
   display_name: string;
   avatar: string;
+  /** 设过头像、Server 的对象存储里却丢了（`avatar` 是空串） */
+  avatar_missing: boolean;
 }
 
 function filePath(): string {
@@ -65,6 +68,20 @@ function writeLocal(profile: AwbLocalProfile): void {
 
 function fromServer(user: string, server: ServerProfile): AwbLocalProfile {
   return { user, displayName: server.display_name, avatar: server.avatar || '', pending: false };
+}
+
+/** 照 Server 的来；Server 头像丢了而本机有，就传回去补上，补不上也留着本机那份（下次启动再补）。 */
+async function settle(user: string, server: ServerProfile, local: AwbLocalProfile | null): Promise<AwbLocalProfile> {
+  if (!server.avatar_missing || !local?.avatar) return fromServer(user, server);
+  log.warn('server lost the avatar object; re-uploading the local copy');
+  try {
+    return fromServer(user, await teamRequest<ServerProfile>('PATCH', PROFILE_PATH, { avatar: local.avatar }));
+  } catch (error) {
+    log.warn('avatar re-upload failed; keeping the local copy', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return { ...fromServer(user, server), avatar: local.avatar };
+  }
 }
 
 const same = (a: AwbLocalProfile | null, b: AwbLocalProfile) =>
@@ -102,13 +119,16 @@ export async function saveAwbProfile(changes: {
     ...(changes.avatar !== undefined ? { avatar: changes.avatar ?? '' } : {}),
     pending: true,
   };
+  // 只发改了的：没改的字段拿本机那份去覆盖，会把别处改的、或 Server 正等着补的值冲掉。上次的改动还没写上去就一起补
+  const body: Record<string, string> = before.pending
+    ? { display_name: next.displayName, avatar: next.avatar }
+    : {};
+  if (changes.displayName !== undefined) body.display_name = next.displayName;
+  if (changes.avatar !== undefined) body.avatar = next.avatar;
   writeLocal(next);
   try {
-    const server = await teamRequest<ServerProfile>('PATCH', PROFILE_PATH, {
-      display_name: next.displayName,
-      avatar: next.avatar,
-    });
-    writeLocal(fromServer(creds.user, server));
+    const server = await teamRequest<ServerProfile>('PATCH', PROFILE_PATH, body);
+    writeLocal(await settle(creds.user, server, before));
     return { synced: true };
   } catch (error) {
     if (rejectedByServer(error)) {
@@ -136,7 +156,8 @@ export async function syncAwbProfile(): Promise<boolean> {
       : await teamRequest<ServerProfile>('GET', PROFILE_PATH);
     // 请求期间换了账号：不写
     if (readAwbSessionCredentials()?.user !== creds.user) return false;
-    const next = fromServer(creds.user, server);
+    const next = await settle(creds.user, server, local);
+    if (readAwbSessionCredentials()?.user !== creds.user) return false;
     if (same(readAwbLocalProfile(creds.user), next)) return false;
     writeLocal(next);
     return true;

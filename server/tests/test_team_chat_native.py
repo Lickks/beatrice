@@ -57,6 +57,22 @@ def test_raw_roundtrip_private_cursor_retry_and_no_task_projection(engine):
     report(h, rid, "complete", {"generation": "late", "output": "bad"}, status=409)
 
 
+def test_lost_event_object_skips_that_batch_and_cursor_moves_past_it(object_store):
+    """一批事件的对象在对象存储里丢了：这一批不显示，其余照常；整页都丢了游标也要往前走。"""
+    h, x, chat, rid, dispatch = native_setup()
+    for seq in (1, 2):
+        report(h, rid, "raw-events", {"raw_events": [envelope(chat, rid, dispatch, seq=seq)]})
+    with h.ctx.session() as s:
+        batches = list(s.scalars(select(tm.TeamChatEventBatch).where(tm.TeamChatEventBatch.chat_id == chat["id"])
+                                 .order_by(tm.TeamChatEventBatch.first_seq)))
+        first, rest = batches[0], [b.first_seq for b in batches[1:]]
+        del object_store.objects[first.object_key]
+    page = api(h, "GET", f"/v1/chats/{chat['id']}/events", x.alice)
+    assert [e["seq"] for e in page["events"]] == rest
+    only_lost = api(h, "GET", f"/v1/chats/{chat['id']}/events?limit=1", x.alice)
+    assert only_lost["events"] == [] and only_lost["next_cursor"] == first.last_seq
+
+
 def test_native_interaction_reply_uses_engine_request_id_and_durable_ack():
     h, x, chat, rid, dispatch = native_setup()
     report(h, rid, "raw-events", {"generation": dispatch["generation"], "raw_events": [],

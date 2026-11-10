@@ -2,6 +2,9 @@
 
 写入时 data URL 落到对象存储 ``avatars/<sha256>``（内容寻址，重复写幂等）；读取时还原。
 非引用的值（空串、emoji、存量 data URL）原样往返，所以存量行不迁移也照常显示。
+
+对象存储里的对象丢了，读出来是空串，列里的引用不动：对象补回来（重新上传同一张图）就又能显示。
+要分清「没设头像」和「头像丢了」的地方用 :func:`is_lost`；要原样搬头像的地方用 :func:`stored`，不经对象存储。
 """
 
 from __future__ import annotations
@@ -12,7 +15,7 @@ import logging
 from functools import lru_cache
 from typing import Any
 
-from sqlalchemy import String, Text, TypeDecorator, type_coerce, update
+from sqlalchemy import String, Text, TypeDecorator, select, type_coerce, update
 from sqlalchemy.dialects.mysql import MEDIUMTEXT
 
 from awb_common import objectstore
@@ -22,6 +25,8 @@ logger = logging.getLogger(__name__)
 
 _DATA_URL_RE = AVATAR_DATA_URL_RE
 _REF_PREFIX = "avatar:"
+#: 已经报过「对象丢了」的 sha，每个只报一次；重新写入后移出
+_reported_lost: set[str] = set()
 
 
 @lru_cache(maxsize=512)
@@ -58,16 +63,38 @@ class AvatarText(TypeDecorator):
         data = base64.b64decode(m.group(2))
         sha = hashlib.sha256(data).hexdigest()
         objectstore.default().put_bytes(f"avatars/{sha}", data, content_type=f"image/{m.group(1)}")
+        _reported_lost.discard(sha)
         return _REF_PREFIX + sha
 
     def process_result_value(self, value: str | None, dialect: Any) -> str | None:
         if not isinstance(value, str) or not value.startswith(_REF_PREFIX):
             return value
+        sha = value[len(_REF_PREFIX):]
         try:
-            return _load(value[len(_REF_PREFIX):])
+            return _load(sha)
+        except objectstore.ObjectNotFound:
+            if sha not in _reported_lost:
+                _reported_lost.add(sha)
+                logger.error("avatar object lost from object storage: avatars/%s", sha)
+            return ""
         except Exception:  # noqa: BLE001 - 单张头像读不到不能拖垮整个列表
             logger.warning("avatar object unavailable: %s", value, exc_info=True)
             return ""
+
+
+def stored(session: Any, row: Any) -> str | None:
+    """``row.avatar`` 列里存的原值：``avatar:<sha>`` 引用不展开，不读对象存储。"""
+    model = type(row)
+    pk = next(iter(model.__table__.primary_key.columns))
+    return session.scalar(select(type_coerce(model.avatar, Text)).where(pk == getattr(row, pk.key)))
+
+
+def is_lost(session: Any, row: Any) -> bool:
+    """列里记着头像、对象存储里却没有（读出来是空串）。"""
+    if row.avatar:
+        return False
+    raw = stored(session, row)
+    return isinstance(raw, str) and raw.startswith(_REF_PREFIX)
 
 
 def migrate_legacy_avatars(store: Any, batch: int = 100) -> int:

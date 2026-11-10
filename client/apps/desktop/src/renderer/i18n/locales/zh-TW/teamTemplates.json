@@ -102,6 +102,7 @@
   "errors": {
     "generic": "操作失敗，請稍後再試",
     "template_incomplete": "範本還需要包含：{{names}}。已幫你勾選，確認後再發佈一次",
+    "template_avatar_lost": "{{names}} 的頭像圖片在伺服器上遺失了，請重新上傳頭像後再發佈",
     "template_dependency_skipped": "有的項離不開被設成不裝的項，先調整再裝",
     "template_nothing_to_install": "沒有要新建的東西",
     "template_name_taken": "名字和本空間現有的重名，換一個",

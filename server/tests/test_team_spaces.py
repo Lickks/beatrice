@@ -313,7 +313,8 @@ def test_profile_name_and_avatar_reach_every_space() -> None:
     _add(h, bob, s2, alice)
     url = "/team/v1/me/profile"
     got = h.client.get(url, headers=alice["headers"]).json()["result"]
-    assert got == {"id": alice["id"], "username": "alice", "display_name": "Alice", "avatar": ""}
+    assert got == {"id": alice["id"], "username": "alice", "display_name": "Alice", "avatar": "",
+                   "avatar_missing": False}
 
     png = "data:image/png;base64,iVBORw0KGgo="
     r = h.client.patch(url, json={"display_name": " 爱丽丝 ", "avatar": png}, headers=alice["headers"])
@@ -329,7 +330,7 @@ def test_profile_name_and_avatar_reach_every_space() -> None:
     # 只改传来的键；空串清头像；同值不再推事件
     h.client.patch(url, json={"avatar": ""}, headers=alice["headers"])
     assert h.client.get(url, headers=alice["headers"]).json()["result"] == {
-        "id": alice["id"], "username": "alice", "display_name": "爱丽丝", "avatar": ""}
+        "id": alice["id"], "username": "alice", "display_name": "爱丽丝", "avatar": "", "avatar_missing": False}
     before = len(_events(h, bob))
     h.client.patch(url, json={"display_name": "爱丽丝"}, headers=alice["headers"])
     assert len(_events(h, bob)) == before
@@ -344,6 +345,33 @@ def test_profile_name_and_avatar_reach_every_space() -> None:
     assert code(avatar="javascript:alert(1)") == (400, "team_avatar_invalid")
     assert code(avatar="data:image/png;base64," + "A" * (256 * 1024 * 4 // 3 + 8)) == (400, "team_avatar_too_large")
     assert h.client.get(url).status_code == 401
+
+
+def test_profile_reports_avatar_lost_from_object_store(object_store) -> None:
+    """头像对象在对象存储里丢了：资料里头像是空串、``avatar_missing`` 为真；传回同一张图就补好了。"""
+    from awb_cp import avatar_store
+
+    h = TeamHarness()
+    alice = h.add_user("alice")
+    url = "/team/v1/me/profile"
+    png = "data:image/png;base64,iVBORw0KGgo="
+    h.client.patch(url, json={"avatar": png}, headers=alice["headers"])
+    key = next(k for k in object_store.objects if k.startswith("avatars/"))
+    del object_store.objects[key]
+    avatar_store._load.cache_clear()
+
+    got = h.client.get(url, headers=alice["headers"]).json()["result"]
+    assert (got["avatar"], got["avatar_missing"]) == ("", True)
+    # 只改名字的回包也要报丢失，不然客户端拿空头像覆盖本机那份
+    renamed = h.client.patch(url, json={"display_name": "A"}, headers=alice["headers"]).json()["result"]
+    assert (renamed["avatar"], renamed["avatar_missing"]) == ("", True)
+
+    healed = h.client.patch(url, json={"avatar": png}, headers=alice["headers"]).json()["result"]
+    assert (healed["avatar"], healed["avatar_missing"]) == (png, False)
+    assert key in object_store.objects
+    avatar_store._load.cache_clear()
+    got = h.client.get(url, headers=alice["headers"]).json()["result"]
+    assert (got["avatar"], got["avatar_missing"]) == (png, False)
 
 
 def test_existing_users_table_gets_avatar_column() -> None:

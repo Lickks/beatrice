@@ -46,7 +46,7 @@ from sqlalchemy.orm import Session
 
 from awb_common.avatar import AvatarInvalid, AvatarTooLarge, check_avatar_value
 from awb_common.credentials import hash_password
-from awb_cp import models as cm
+from awb_cp import avatar_store, models as cm
 from awb_cp.control_store import iso_utc, new_id as cp_new_id
 from awb_cp.team import models as tm
 from awb_cp.team import revisions
@@ -682,6 +682,7 @@ def _create(
     for skill_id in skill_ids:
         session.add(tm.TeamEmployeeSkill(employee_id=user.id, skill_id=skill_id, enabled=True, created_at=now))
     session.flush()
+    session.expire(row, ["avatar"])  # 复制来的是 ``avatar:<sha>`` 引用：重读一次，往外给的才是图
     _publish(session, "employee:created", row, owner_id)
     return row
 
@@ -866,7 +867,8 @@ def copy_row(ctx: TeamContext, session: Session, src: tm.TeamEmployee, *, owner_
     if cross:
         members = [m for m in members if member_role(session, target, str(m)) is not None]
     fields = {
-        "name": name, "avatar": src.avatar, "description": src.description,
+        # 头像照搬列里的引用，不经对象存储：源员工的头像对象丢了，补回来后副本也跟着好
+        "name": name, "avatar": avatar_store.stored(session, src), "description": src.description,
         "instructions": src.instructions, "starters_json": list(src.starters_json or []),
         "engine": src.engine, "model": src.model, "effort": src.effort, "access": src.access,
         "access_members_json": members,

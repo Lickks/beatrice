@@ -215,13 +215,15 @@ def event_page(ctx, session, chat, after_seq=0, limit=200):
         tm.TeamChatEventBatch.last_seq <= high)
         .order_by(tm.TeamChatEventBatch.first_seq).limit(limit))
     events = []
+    reached = after_seq  # 这一页全是丢了的批次时，游标也要越过它们，不然客户端原地反复拉
     for row in rows:
-        batch = json.loads(ctx.objects.get_bytes(row.object_key))
+        batch = _read_batch(ctx, row)
         events.extend(e for e in batch if e["seq"] > after_seq)
+        reached = row.last_seq
         if len(events) >= limit:
             break
     events = events[:limit]
-    return {"events": events, "next_cursor": events[-1]["seq"] if events else after_seq,
+    return {"events": events, "next_cursor": events[-1]["seq"] if events else reached,
             "high_watermark": high, "generation": chat.generation,
             "revision": chat.revision, "resume_anchor": chat.resume_anchor_json}
 
@@ -230,8 +232,17 @@ def all_events(ctx, session, chat_id):
     events = []
     for row in session.scalars(select(tm.TeamChatEventBatch).where(tm.TeamChatEventBatch.chat_id == chat_id)
                                .order_by(tm.TeamChatEventBatch.first_seq)):
-        events.extend(json.loads(ctx.objects.get_bytes(row.object_key)))
+        events.extend(_read_batch(ctx, row))
     return events
+
+
+def _read_batch(ctx, row):
+    """一批事件；对象存储里丢了就跳过这一批（记错误日志），其余记录照常能看。"""
+    try:
+        return json.loads(ctx.objects.get_bytes(row.object_key))
+    except ObjectNotFound:
+        log.error("chat %s lost event object %s (seq %s-%s)", row.chat_id, row.object_key, row.first_seq, row.last_seq)
+        return []
 
 
 def branch_events(events):
