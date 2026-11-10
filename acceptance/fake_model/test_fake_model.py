@@ -144,3 +144,47 @@ def test_tool_input_template_carries_previous_tool_result(url):
             {"role": "user", "content": script}]
     _, text = post(url, "/v1/messages", {"model": "m", "tools": CLAUDE_TOOLS, "messages": msgs})
     assert json.loads(text)["content"][0]["input"] == {"offset": 20, "note": "page 20"}
+
+
+PRELUDE = 'ACC-FAKE [{"tool": "issue_get", "input": {"issue_id": "{{recall:Your assigned issue ID is: (\\\\S+)}}"}}]'
+
+
+def test_team_run_prelude_then_description_script_takes_over(url):
+    desc = 'ACC-FAKE [{"tool": "issue_status", "input": {"issue_id": "X-7", "status": "done"}}, {"text": "fin"}]'
+    first = [{"role": "user", "content": "Your assigned issue ID is: X-7\n\nStart by running issue_get"}]
+    body = {"model": "m", "system": [{"type": "text", "text": "You are emp. " + PRELUDE}], "tools": CLAUDE_TOOLS + [{"name": "mcp__beatrice_team__issue_status"}], "messages": first}
+    _, text = post(url, "/v1/messages", body)
+    call = json.loads(text)["content"][0]
+    assert (call["name"], call["input"]) == ("mcp__beatrice_team__issue_get", {"issue_id": "X-7"})
+
+    issue_json = json.dumps({"identifier": "X-7", "description": "please " + desc})  # 工具结果是 JSON 文本，指令被转义
+    body["messages"] = first + [
+        {"role": "assistant", "content": [call]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": call["id"], "content": [{"type": "text", "text": issue_json}]}]},
+    ]
+    _, text = post(url, "/v1/messages", body)
+    call2 = json.loads(text)["content"][0]
+    assert (call2["name"], call2["input"]) == ("mcp__beatrice_team__issue_status", {"issue_id": "X-7", "status": "done"})
+
+    # agent 自己调工具的参数里带指令（比如发一条带指令的评论）不算指令来源
+    call2["input"]["content"] = 'ACC-FAKE [{"text": "hijacked"}]'
+    body["messages"] += [
+        {"role": "assistant", "content": [call2]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": call2["id"], "content": "ok"}]},
+    ]
+    _, text = post(url, "/v1/messages", body)
+    assert json.loads(text)["content"][0]["text"] == "fin"
+
+
+def test_codex_team_run_reads_script_from_function_output(url):
+    tools = [{"type": "function", "name": "mcp__beatrice_team__issue_get"}, {"type": "function", "name": "mcp__beatrice_team__issue_status"}]
+    first = [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Your assigned issue ID is: X-9"}]}]
+    body = {"model": "m", "stream": False, "instructions": "emp " + PRELUDE, "tools": tools, "input": first}
+    _, text = post(url, "/v1/responses", body)
+    call = json.loads(text)["output"][0]
+    assert (call["name"], json.loads(call["arguments"])) == ("mcp__beatrice_team__issue_get", {"issue_id": "X-9"})
+    out = json.dumps({"description": 'ACC-FAKE [{"tool": "issue_status", "input": {"status": "blocked"}}]'})
+    body["input"] = first + [call, {"type": "function_call_output", "call_id": call["call_id"], "output": out}]
+    _, text = post(url, "/v1/responses", body)
+    call2 = json.loads(text)["output"][0]
+    assert (call2["name"], json.loads(call2["arguments"])) == ("mcp__beatrice_team__issue_status", {"status": "blocked"})

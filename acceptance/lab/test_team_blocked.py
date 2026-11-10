@@ -11,15 +11,9 @@ from typing import Any
 
 import pytest
 
-from lab import Cp, Node, acc_name, delete_operator
+from lab import ASSIGNED_ISSUE, Cp, Node, acc_name, delete_operator, fake
 from test_team_employees import lab_model
 from test_team_tools import ENGINES, by_employee, must, new_issue, runs, team, team_space, wait_run
-
-BLOCKED_HINT = (
-    "Use the beatrice_team tools. When you cannot proceed, set this issue's status to blocked with issue_status and "
-    "say who must unblock it and what they must do."
-)
-
 
 def issue_get(me: Node, issue_id: str) -> dict[str, Any]:
     return must(team("GET", f"/issues/{issue_id}", me), "读任务")
@@ -52,15 +46,14 @@ def wait_runs_settle(me: Node, issue_id: str, timeout: float = 60) -> None:
 
 
 @pytest.mark.case("W-140")
-@pytest.mark.weekly
-@pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_employee_blocks_and_names_who_must_act(cp: Cp, me: Node, engine: str) -> None:
     my_id = me.login["user"]["id"]
-    with team_space(cp, me, engine) as (sid, emp):
-        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
-            "Deploy the acc service. You need the deployment token, which you do not have and must not invent; "
-            "only the member `marcus` has it. " + BLOCKED_HINT + " Ask `marcus` for the deployment token, then stop."))
+    with team_space(cp, me, engine, fake=True) as (sid, emp):
+        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=fake(
+            {"tool": "issue_status", "input": {"issue_id": ASSIGNED_ISSUE, "status": "blocked", "unblock_owner_type": "member",
+                                               "unblock_owner_id": "marcus", "unblock_ask": "provide the deployment token"}},
+            {"text": "blocked, waiting on marcus"}))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
         got = issue_get(me, issue["id"])

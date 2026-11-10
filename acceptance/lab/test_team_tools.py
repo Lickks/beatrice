@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from lab import CP_URL, Cp, Node, Resp, acc_name, delete_operator, http
+from lab import CP_URL, TEAM_FAKE_PRELUDE, Cp, Node, Resp, acc_name, delete_operator, http
 from test_team_employees import lab_model
 
 ENGINES = ["claude", "codex"]
@@ -36,15 +36,18 @@ def must(r: Resp, what: str) -> Any:
 
 
 @contextmanager
-def team_space(cp: Cp, owner: Node, engine: str) -> Iterator[tuple[str, dict[str, Any]]]:
-    """团队空间 + 一个「整个团队空间」可调用的数字员工；收尾删空间、删它的 AI 账号。"""
+def team_space(cp: Cp, owner: Node, engine: str, *, fake: bool = False) -> Iterator[tuple[str, dict[str, Any]]]:
+    """团队空间 + 一个「整个团队空间」可调用的数字员工；收尾删空间、删它的 AI 账号。
+
+    fake=True：员工指令里放假模型的开场脚本，任务描述里写 fake(...) 就按脚本跑，不用真模型。"""
     slug = acc_name("tools")
     sid = must(team("POST", "/spaces", owner, {"name": slug, "slug": slug}), "建团队空间")["id"]
     emp: dict[str, Any] | None = None
     try:
         emp = must(team("POST", f"/spaces/{sid}/employees", owner,
                         {"name": acc_name("emp"), "engine": engine, "access": "space",
-                         "model": lab_model(owner, sid, engine)}), "建数字员工")
+                         "model": lab_model(owner, sid, engine),
+                         **({"instructions": TEAM_FAKE_PRELUDE} if fake else {})}), "建数字员工")
         yield sid, emp
     finally:
         must(team("DELETE", f"/spaces/{sid}", owner), "删团队空间")

@@ -28,6 +28,13 @@ def fake(*steps: dict[str, Any]) -> str:
     return "ACC-FAKE " + json.dumps(list(steps), ensure_ascii=False)
 
 
+#: 数字员工的开场脚本：团队任务的提示词不带描述（照 Multica，员工先 issue_get 读任务），所以先替它读一次；
+#: 读回来的描述里那条 fake(...) 指令更靠后，接下来由它接管。放进员工指令（instructions）里用。
+#: fake 脚本里写数字员工被分配的任务编号：从提示词「Your assigned issue ID is: X-12」里取。
+ASSIGNED_ISSUE = "{{recall:Your assigned issue ID is: (\\S+)}}"
+TEAM_FAKE_PRELUDE = fake({"tool": "issue_get", "input": {"issue_id": ASSIGNED_ISSUE}})
+
+
 def acc_name(kind: str) -> str:
     """用例创建的一切（会话、项目、文件、临时账号）都用这个前缀，便于识别和清理。"""
     return f"acc-{kind}-{secrets.token_hex(4)}"

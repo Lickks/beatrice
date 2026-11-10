@@ -2,7 +2,7 @@
 
 引擎 CLI（Claude Code、Codex）、MCP、沙箱、计量都是真的，只有模型是假的，所以用例跑得快、结果固定。
 
-指令写在用户消息里（发给 agent 的话、团队任务描述、评论都行）：
+指令写在发给 agent 的话、团队任务描述、评论、员工指令里都行（系统提示、用户消息、工具结果里都会找）：
 
     ACC-FAKE [{"tool": "issue_get", "input": {"id": "S-1"}}, {"bash": "echo hi > a.txt"}, {"text": "done"}]
 
@@ -20,7 +20,8 @@
   用来把上一个工具的返回值（比如 ``next_offset``）带进下一个工具调用
 脚本用完了还在调，就回 ``ACC-FAKE done`` 结束这一轮。每次回话的用量固定：输入 USAGE_IN、输出 USAGE_OUT。
 
-一条会话里每次用户发言各管各的：只看最后一条带指令的用户消息之后，agent 已经回过几次。
+按请求里最靠后的那条指令走，只看它之后 agent 已经回过几次；agent 自己说的话（含调工具的参数）不算指令来源。
+团队任务的提示词不带描述：员工指令里放一段「先 issue_get 读任务」的开场脚本，读回来的描述里那条更靠后，接着就由它管。
 请求里没有工具（起标题、摘要这类碎活）时只回一句文字，不按脚本走。
 
     FAKE_MODEL_UPSTREAM=http://10.0.9.221:3000 python3 fake_model.py   # 默认听 0.0.0.0:3000
@@ -50,66 +51,21 @@ AUX_TEXT = "acc fake"
 # ---------- 脚本 ----------
 
 
-def _texts(content: Any) -> list[str]:
-    """消息内容里的纯文本（两种 API 的 text / input_text 块都算）；工具结果不算。"""
-    if isinstance(content, str):
-        return [content]
-    out = []
-    for block in content or []:
-        if isinstance(block, dict) and block.get("type") in {"text", "input_text"}:
-            out.append(str(block.get("text", "")))
-    return out
-
-
-def parse_script(text: str) -> list[dict] | None:
-    """一段文字里最后一条 ACC-FAKE 指令；没有返回 None。"""
-    at = text.rfind(MARK)
-    if at < 0:
-        return None
-    rest = text[at + len(MARK):].lstrip()
-    try:
-        steps, _ = json.JSONDecoder().raw_decode(rest)
-    except ValueError as e:
-        raise ValueError(f"ACC-FAKE 指令不是合法 JSON：{rest[:200]!r}") from e
-    if not isinstance(steps, list) or not all(isinstance(s, dict) for s in steps):
-        raise ValueError("ACC-FAKE 后面要跟一个对象列表")
-    return steps
-
-
-def find_script(turns: list[tuple[str, list[str], bool]]) -> tuple[list[dict], int] | None:
-    """turns 是按顺序的 (角色, 文本, 这条是不是 agent 的一次回话)。
-
-    返回 (脚本, 这条指令之后 agent 已经回了几次)；整段对话里没有指令返回 None。
-    """
-    for i in range(len(turns) - 1, -1, -1):
-        role, texts, _ = turns[i]
-        if role != "user":
-            continue
-        script = None
-        for t in texts:
-            script = parse_script(t) or script
-        if script is not None:
-            done = sum(1 for _, _, is_reply in turns[i + 1:] if is_reply)
-            return script, done
-    return None
-
-
-def recall(pattern: str, body: Any) -> str:
-    """整份请求里所有字符串（去掉 ACC-FAKE 指令本身）里，pattern 的不重复匹配。"""
-    texts: list[str] = []
+def strings(value: Any) -> list[str]:
+    """一段请求内容里的所有字符串。像 JSON 的字符串先解开再往里找：工具结果常是 JSON 文本，
+    任务描述里的指令在里面是转义过的。"""
+    out: list[str] = []
 
     def walk(v: Any) -> None:
         if isinstance(v, str):
-            at = v.find(MARK)
-            while at >= 0:  # 指令里就写着这个正则，不能让它匹配到自己
-                rest = v[at + len(MARK):]
+            t = v.strip()
+            if t[:1] in "{[" and MARK in t:
                 try:
-                    _, end = json.JSONDecoder().raw_decode(rest.lstrip())
-                    v = v[:at] + rest.lstrip()[end:]
+                    walk(json.loads(t))
+                    return
                 except ValueError:
-                    v = v[:at] + rest
-                at = v.find(MARK)
-            texts.append(v)
+                    pass
+            out.append(v)
         elif isinstance(v, dict):
             for x in v.values():
                 walk(x)
@@ -117,7 +73,62 @@ def recall(pattern: str, body: Any) -> str:
             for x in v:
                 walk(x)
 
-    walk(body)
+    walk(value)
+    return out
+
+
+def parse_script(text: str) -> list[dict] | None:
+    """一段文字里最后一条能解析的 ACC-FAKE 指令；没有返回 None。"""
+    at = text.rfind(MARK)
+    while at >= 0:
+        try:
+            steps, _ = json.JSONDecoder().raw_decode(text[at + len(MARK):].lstrip())
+            if isinstance(steps, list) and all(isinstance(x, dict) for x in steps):
+                return steps
+        except ValueError:
+            pass
+        sys.stderr.write(f"ACC-FAKE 指令解析不了，跳过：{text[at:at + 200]!r}\n")
+        at = text.rfind(MARK, 0, at)
+    return None
+
+
+#: 一个回合单位：(里面的字符串, 是不是 agent 的一次回话)。agent 自己说的话（含它调工具的参数）不算指令来源，
+#: 否则脚本让员工发一条带指令的评论，下一次请求就被它自己的评论接管了。
+Turn = tuple[list[str], bool]
+
+
+def find_script(turns: list[Turn]) -> tuple[list[dict], int] | None:
+    """返回 (最靠后的那条指令, 它之后 agent 已经回了几次)；整份请求里没有指令返回 None。
+
+    指令可以在系统提示、用户消息、工具结果里：团队任务的提示词不带描述，员工先调 issue_get，
+    描述（连同指令）是在工具结果里才出现的。
+    """
+    for i in range(len(turns) - 1, -1, -1):
+        texts, is_reply = turns[i]
+        if is_reply:
+            continue
+        script = None
+        for t in texts:
+            script = parse_script(t) or script
+        if script is not None:
+            return script, sum(1 for _, r in turns[i + 1:] if r)
+    return None
+
+
+def recall(pattern: str, body: Any) -> str:
+    """整份请求里所有字符串（去掉 ACC-FAKE 指令本身）里，pattern 的不重复匹配。"""
+    texts: list[str] = []
+    for v in strings(body):
+        at = v.find(MARK)
+        while at >= 0:  # 指令里就写着这个正则，不能让它匹配到自己
+            rest = v[at + len(MARK):]
+            try:
+                _, end = json.JSONDecoder().raw_decode(rest.lstrip())
+                v = v[:at] + rest.lstrip()[end:]
+            except ValueError:
+                v = v[:at] + rest
+            at = v.find(MARK)
+        texts.append(v)
     found = list(dict.fromkeys(m.group(1) if m.re.groups else m.group(0) for m in re.finditer(pattern, "\n".join(texts))))
     return " ".join(found) or "RECALL-NONE"
 
@@ -152,8 +163,9 @@ def pick_tool(name: str, tools: list[str]) -> str:
 # ---------- Anthropic Messages（Claude Code） ----------
 
 
-def anthropic_turns(body: dict) -> list[tuple[str, list[str], bool]]:
-    return [(m.get("role", ""), _texts(m.get("content")), m.get("role") == "assistant") for m in body.get("messages", [])]
+def anthropic_turns(body: dict) -> list[Turn]:
+    head: list[Turn] = [(strings(body.get("system")), False)]
+    return head + [(strings(m.get("content")), m.get("role") == "assistant") for m in body.get("messages", [])]
 
 
 def anthropic_tool_names(body: dict) -> list[str]:
@@ -215,26 +227,27 @@ def anthropic_json(model: str, content: list[dict], stop: str) -> bytes:
 _CALL_TYPES = {"function_call", "local_shell_call", "custom_tool_call"}
 
 
-def responses_turns(body: dict) -> list[tuple[str, list[str], bool]]:
+def responses_turns(body: dict) -> list[Turn]:
     items = body.get("input")
     if isinstance(items, str):
         items = [{"type": "message", "role": "user", "content": items}]
-    turns = []
+    turns: list[Turn] = [(strings(body.get("instructions")), False)]
     for it in items or []:
         kind = it.get("type", "message")
         if kind == "message":
-            role = it.get("role", "")
-            turns.append((role, _texts(it.get("content")), role == "assistant"))
-        else:
-            turns.append(("", [], kind in _CALL_TYPES))
+            turns.append((strings(it.get("content")), it.get("role") == "assistant"))
+        elif kind in _CALL_TYPES:
+            turns.append(([], True))
+        else:  # function_call_output 这类：工具结果
+            turns.append((strings(it.get("output")), False))
     return _merge_replies(turns)
 
 
-def _merge_replies(turns: list[tuple[str, list[str], bool]]) -> list[tuple[str, list[str], bool]]:
+def _merge_replies(turns: list[Turn]) -> list[Turn]:
     """Responses 一次回话可能产出好几个 item（说明文字 + 工具调用），连着的 agent item 只算一次回话。"""
-    out: list[tuple[str, list[str], bool]] = []
+    out: list[Turn] = []
     for t in turns:
-        if t[2] and out and out[-1][2]:
+        if t[1] and out and out[-1][1]:
             continue
         out.append(t)
     return out
