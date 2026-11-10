@@ -10,7 +10,8 @@
 - ``{"text": "..."}``：回一段文字，这一轮结束
 - ``{"tool": "<工具名或后缀>", "input": {...}}``：调一个工具。工具名按后缀去请求里引擎给的工具列表里找；
   团队工具（``issue_get`` 这类）列表里没有，就包成 ``beatrice_team`` 的 ``call_tool({name, args})``。
-  Claude 把 MCP 工具延迟加载时，先替它调一次 ``ToolSearch`` 载进来（这一步不算脚本里的一次回话）
+  Claude 把 MCP 工具延迟加载时，先替它调一次 ``ToolSearch`` 载进来（这一步不算脚本里的一次回话）；
+  Codex 的 code mode 只给一个 ``exec``，就写一段 JS 经 ``tools.<名字>(...)`` 去调
 - ``{"bash": "<命令>"}``：跑一条 shell 命令（Claude 的 Bash、Codex 的 shell / exec_command）
 - 任一项可带 ``"sleep": 秒数``：先等这么久再回（测打断、超时用）
 - ``{"error": "..."}``：返回 400，这一轮以失败结束（4xx 引擎不重试）
@@ -295,7 +296,13 @@ def _merge_replies(turns: list[Turn]) -> list[Turn]:
 
 
 def responses_tools(body: dict) -> list[dict]:
-    return [t for t in body.get("tools") or [] if isinstance(t, dict)]
+    """顶层 tools，加上 input 里 additional_tools 条目带的（新版 Codex 按命名空间放在这里）。"""
+    out = [t for t in body.get("tools") or [] if isinstance(t, dict)]
+    for it in body.get("input") or []:
+        if isinstance(it, dict) and it.get("type") == "additional_tools":
+            for t in it.get("tools") or []:
+                out.extend(x for x in (t.get("tools") if t.get("type") == "namespace" else [t]) or [] if isinstance(x, dict))
+    return out
 
 
 def _tool_name(t: dict) -> str:
@@ -309,6 +316,17 @@ def responses_reply(step: dict | None, body: dict) -> dict:
     tools = responses_tools(body)
     names = [_tool_name(t) for t in tools]
     call_id = f"call_acc{secrets.token_hex(8)}"
+    code_mode = any(t.get("type") == "custom" and t.get("name") == "exec" for t in tools) and "exec_command" not in names
+    if code_mode:  # Codex 的 code mode：只有 exec，模型写 JS 经 tools.<名字>(...) 去调别的工具
+        if "bash" in step:
+            target, args = "exec_command", {"cmd": step["bash"]}
+        elif "tool" in step:
+            target, args = f"mcp__{TEAM_CALL}", {"name": step["tool"], "args": step.get("input") or {}}
+        else:
+            return _message_item(str(step.get("text", DONE_TEXT)))
+        js = f"const r = await tools.{target}({json.dumps(args, ensure_ascii=False)});\ntext(JSON.stringify(r));"
+        return {"type": "custom_tool_call", "id": f"ctc_acc{secrets.token_hex(8)}", "call_id": call_id, "name": "exec",
+                "input": js, "status": "completed"}
     if "bash" in step:
         cmd = step["bash"]
         if "exec_command" in names:
@@ -454,7 +472,7 @@ class Handler(BaseHTTPRequestHandler):
         found = find_script(responses_turns(body))
         if found is None:
             return False
-        step = self._scripted(found, bool(body.get("tools")))
+        step = self._scripted(found, bool(responses_tools(body)))
         if step is False:
             return True
         item = responses_reply(step, body)

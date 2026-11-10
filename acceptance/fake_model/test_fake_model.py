@@ -204,3 +204,22 @@ def test_deferred_team_tool_is_loaded_through_tool_search_first(url):
     _, text = post(url, "/v1/messages", {"model": "m", "tools": deferred + [{"name": "mcp__beatrice_team__call_tool"}], "messages": loaded})
     call = json.loads(text)["content"][0]
     assert (call["name"], call["input"]) == ("mcp__beatrice_team__call_tool", {"name": "issue_get", "args": {"issue_id": "X-1"}})
+
+
+def test_codex_code_mode_calls_tools_through_exec(url):
+    ns = {"type": "additional_tools", "role": "developer", "tools": [
+        {"type": "namespace", "name": "functions", "tools": [{"type": "custom", "name": "exec"}, {"type": "function", "name": "wait"}]}]}
+    first = [ns, {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Your assigned issue ID is: X-3"}]}]
+    body = {"model": "m", "stream": False, "input": first,
+            "include": [], "instructions": None}
+    body["input"].insert(1, {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": PRELUDE}]})
+    _, text = post(url, "/v1/responses", body)
+    call = json.loads(text)["output"][0]
+    assert (call["type"], call["name"]) == ("custom_tool_call", "exec")
+    assert 'tools.mcp__beatrice_team__call_tool({"name": "issue_get", "args": {"issue_id": "X-3"}})' in call["input"]
+    # exec 的输出是 JS text() 出来的 JSON：MCP 结果里再套一层 JSON 文本，描述里的指令被转义了两次
+    mcp_result = {"content": [{"type": "text", "text": json.dumps({"description": 'ACC-FAKE [{"bash": "echo hi"}]'})}]}
+    body["input"] = body["input"] + [call, {"type": "custom_tool_call_output", "call_id": call["call_id"], "output": json.dumps(mcp_result)}]
+    _, text = post(url, "/v1/responses", body)
+    call2 = json.loads(text)["output"][0]
+    assert 'tools.exec_command({"cmd": "echo hi"})' in call2["input"]
