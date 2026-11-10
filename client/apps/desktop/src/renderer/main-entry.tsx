@@ -15,6 +15,7 @@ import '@/i18n';
 import './themes/colors';
 
 import { TopLevelErrorBoundary } from './components/error/TopLevelErrorBoundary';
+import { createLogger } from './lib/logger';
 import { initTapdb } from './analytics/tapdbClient';
 import { installScrollbarAutoHide } from './lib/scrollbarAutoHide';
 import { bootstrapMemorySettingsFromMain } from './lib/memorySettingsStore';
@@ -142,7 +143,20 @@ const rootElement = document.getElementById('root');
 if (!rootElement) {
   throw new Error('Missing #root element');
 }
-const root = createRoot(rootElement);
+// 默认 10 帧在 React 无限更新(#185)这类深递归里全是库内部帧,看不到是谁起的头。
+Error.stackTraceLimit = 50;
+const rootErrorLog = createLogger('react-root');
+const root = createRoot(rootElement, {
+  // 路由的 errorElement 只拿到 error、拿不到组件栈;这里统一补一条带组件栈的日志,
+  // 生产包里是「压缩名 (文件:行:列)」,按该版本提交重新构建出 sourcemap 即可对回源码。
+  onCaughtError(error, info) {
+    console.error(error);
+    rootErrorLog.error('render error caught by boundary', {
+      message: error instanceof Error ? error.message : String(error),
+      componentStack: info.componentStack ?? undefined,
+    });
+  },
+});
 
 void (async () => {
   if (isComputerPermissionBackdrop) {
