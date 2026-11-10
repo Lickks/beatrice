@@ -335,6 +335,19 @@ CREATE TABLE IF NOT EXISTS team_channel_chat_bindings (
 	CONSTRAINT uq_team_channel_chat_binding UNIQUE (installation_id, external_chat_id, thread_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_channel_group_presence (
+	installation_id VARCHAR(64) NOT NULL, 
+	conversation_id VARCHAR(128) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	title VARCHAR(256) NOT NULL, 
+	last_active_at VARCHAR(40), 
+	mention_count INTEGER NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	updated_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (installation_id, conversation_id), 
+	KEY idx_team_channel_group_activity (installation_id, last_active_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_channel_inbound_audit (
 	id VARCHAR(64) NOT NULL, 
 	installation_id VARCHAR(64) NOT NULL, 
@@ -366,6 +379,7 @@ CREATE TABLE IF NOT EXISTS team_channel_installations (
 	config_json JSON NOT NULL, 
 	secrets_json JSON NOT NULL, 
 	bot_name VARCHAR(256) NOT NULL, 
+	bot_identity_issue VARCHAR(64) NOT NULL, 
 	installer_id VARCHAR(64) NOT NULL, 
 	status VARCHAR(16) NOT NULL, 
 	created_at VARCHAR(40) NOT NULL, 

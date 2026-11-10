@@ -6,9 +6,11 @@
   找到 / 新建 Team 对话（``/new``、``/clear``）→ 写消息、入队运行 → 跑完把结果发回原会话。
 - :class:`Supervisor` 给每个启用中的连接起一条连接线程，断了按指数退避重连，配置改了就重连。
 
-和 Multica 的差别：控制面是单进程，不要 Multica 跨副本的连接租约和 Redis 中继；入站附件由适配器同步取回
-（``InboundMessage.media``），不走 Multica 的延迟下载与对账；机器人凭证照 GitLab 令牌的口径直接存库、接口不回原文，
-开关在管理端，不用 Multica 的 ``MULTICA_<平台>_SECRET_KEY``。
+和 Multica 的差别：控制面是单进程，不要 Multica 跨副本的连接租约和 Redis 中继；附件照 Multica 在身份、成员、调用权限
+都过了之后才取（``InboundMessage.media_loader``），但取回来直接存成对话附件，不走它的对象意图台账与对账；
+机器人凭证照 GitLab 令牌的口径直接存库、接口不回原文，开关在管理端，不用 Multica 的 ``MULTICA_<平台>_SECRET_KEY``。
+平台特有的环节（钉钉的表情回执、群记录）挂在 :data:`HOOKS` 和适配器的可选方法上，对应 Multica ResolverSet 里的
+Typing / Session 钩子。
 """
 
 from __future__ import annotations
@@ -133,9 +135,32 @@ class InboundMessage:
     addressed_to_bot: bool = False
     #: 平台自带的「新会话」入口（引擎也会认 /clear）
     force_fresh: bool = False
+    #: 已经取回的附件（lab 测试渠道直接给）
     media: list[Media] = field(default_factory=list)
+    #: 还没取的附件个数和取它们的函数：引擎在身份、成员、调用权限都过了、真要用时才调（Multica MediaResolver）
+    pending_media: int = 0
+    media_loader: Callable[[], list[Media]] | None = None
     #: 适配器补在用户原话前面的上下文（引用的消息、群里最近的聊天）；只进对话内容，不参与指令解析
     context: str = ""
+    #: context 里有用户自己选中的内容（引用的消息），光发 /clear、/new 也算带了输入（Multica HasSelectedContext）
+    has_selected_context: bool = False
+    #: 这一轮用户自己写、看得到的字（含附件标记、不含引用的历史，指令剥掉之前）：群里立刻回复时引用它。空 = text
+    current_text: str = ""
+    #: 适配器私有的数据（Multica InboundMessage.Raw），引擎原样带给 HOOKS
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def has_media(self) -> bool:
+        return bool(self.media) or self.pending_media > 0
+
+    def load_media(self) -> list[Media]:
+        if self.media_loader is not None:
+            loader, self.media_loader, self.pending_media = self.media_loader, None, 0
+            try:
+                self.media.extend(loader())
+            except Exception as error:  # noqa: BLE001 - 附件取不到，消息照样处理（Multica 同）
+                log.warning("channel media for %s not loaded: %s", self.message_id, error)
+        return self.media
 
 
 @dataclass
@@ -160,11 +185,29 @@ class OutboundMessage:
 
 
 class Channel(Protocol):
+    """适配器还可以有两个可选方法（Multica TypingNotifier）：``on_ingested(out)`` 消息进了对话、
+    ``on_settled(out, done)`` 这一轮运行结束（``done`` = 回复已经成功发回去）。``out`` 指向用户那条消息。"""
+
     def connect(self, stop: threading.Event, ready: Callable[[], None]) -> None:
         """连上平台后调 ``ready()``，然后阻塞跑收消息循环，``stop`` 置位时返回；断了抛错，由 Supervisor 退避重连。"""
 
     def send(self, out: OutboundMessage) -> str:
         """发一条消息，返回平台消息 id。"""
+
+
+class Hooks(Protocol):
+    """平台在引擎流水线里的落库钩子（Multica 钉钉 groupPresenceObserver），都在引擎的事务里跑，抛错只记日志。"""
+
+    def on_route(self, session: Session, inst: tm.TeamChannelInstallation, msg: InboundMessage) -> None:
+        """调用权限过了、要进对话前（不含 /issue）。"""
+
+    def on_appended(self, session: Session, inst: tm.TeamChannelInstallation, msg: InboundMessage) -> None:
+        """用户消息写进对话之后。"""
+
+
+HOOKS: dict[str, Hooks] = {}
+#: 连接时校验凭证（Multica 钉钉 RegisterBYO 当场换一次令牌）：填错抛 ValueError，信息给用户看
+VALIDATORS: dict[str, Callable[[dict[str, str]], None]] = {}
 
 
 @dataclass
@@ -221,6 +264,10 @@ def parse_issue_command(body: str) -> tuple[str, str] | None:
     return first.strip(), others.rstrip(" \t\n")
 
 
+_SENDER_ESCAPES = {"\\": "\\\\", "*": "\\*", "_": "\\_", "[": "\\[", "]": "\\]", "`": "\\`", "<": "&lt;", ">": "&gt;",
+                   "&": "&amp;"}
+
+
 def format_quoted(sender: str, body: str) -> str:
     """引用的一条消息渲染成 Markdown 引用块（Multica channel.FormatQuotedMessage）。"""
     body = body.replace("\r\n", "\n").strip()
@@ -229,8 +276,8 @@ def format_quoted(sender: str, body: str) -> str:
     quote = "\n".join("> " + line if line else ">" for line in body.split("\n"))
     sender = " ".join(sender.split())
     if sender:
-        for a, b in (("\\", "\\\\"), ("*", "\\*"), ("_", "\\_"), ("[", "\\["), ("]", "\\]"), ("`", "\\`")):
-            sender = sender.replace(a, b)
+        # 平台显示名是纯文本：转义后才不会变成 Markdown，也不会被当成 [Image] 这类附件标记
+        sender = "".join(_SENDER_ESCAPES.get(ch, ch) for ch in sender)
         quote = f"> **{sender}:**\n>\n{quote}"
     return quote
 
@@ -264,6 +311,8 @@ class Result:
     issue_identifier: str = ""
     issue_title: str = ""
     issue_duplicate: bool = False
+    #: /issue 没带标题、但带了图（Multica IssueUsageHadMedia）
+    issue_usage_had_media: bool = False
     binding_url: str = ""
     detail: str = ""
 
@@ -271,39 +320,49 @@ class Result:
         return {k: v for k, v in self.__dict__.items() if v not in ("", False)}
 
 
-ISSUE_USAGE_TEXT = "请带上任务标题：\n\n/issue <标题>\n[描述]（可选）"
-FRESH_PENDING_TEXT = "✅ 已清空上下文，下一条消息会从头开始。"
-CHAT_STARTED_TEXT = "✅ 已新开一段对话，下一条消息会进入新对话。"
-ARCHIVED_TEXT = "⚠️ 这名数字员工已归档，不能再回复。请联系团队空间管理员。"
+# 文案照 Multica（钉钉、泛微适配器的回复，中文取 multica fork 泛微那一份），智能体 → 数字员工、工作区 → 团队空间
+AGENT_OFFLINE_TEXT = "⚠️ 数字员工不在线，这条消息暂时不会被处理。"
+ARCHIVED_TEXT = "⚠️ 这名数字员工已归档，无法回复。请联系团队空间管理员。"
+FRESH_PENDING_TEXT = "✅ 已清空上下文，下一条消息会重新开始。"
+CHAT_STARTED_TEXT = "✅ 已开始新的 Beatrice 对话，下一条消息会进入这个对话。"
+ISSUE_USAGE_TEXT = "请带上任务标题：\n\n`/issue <标题>`\n\n`[描述]`（可选，另起一行）"
+ISSUE_USAGE_WITH_MEDIA_TEXT = "请加上标题，连同图片重新发送（*图片放在命令前面或后面都可以*）：\n\n`/issue <标题>`\n\n`[描述]`（可选）"
+INVOKE_DENIED_TEXT = "⚠️ 你没有权限运行这名数字员工。如需使用，请联系它的所有者。"
+ISSUE_NOT_MEMBER_TEXT = "你不是这个 Beatrice 团队空间的成员，不能替你建任务。请团队空间管理员邀请你后再发一次。"
+ISSUE_DISPATCH_FAILED_TEXT = "⚠️ 内部出错，没能创建这个任务，请再试一次。"
 NO_PUBLIC_URL_TEXT = "Beatrice 管理员还没填对外访问地址，暂时没法关联账号，请联系管理员。"
-NOT_MEMBER_TEXT = "你不是这个团队空间的成员，所以不能使用这名数字员工。请先请管理员把你加进团队空间。"
+#: 绑定提示里怎么称呼成员的平台账号
+PLATFORM_NAMES = {"dingtalk": "钉钉", "weaver": "泛微", "test": "聊天工具"}
 
 
-def reply_text(res: Result, employee_name: str) -> str:
-    """引擎对这条消息的处理结论要不要先回一句（运行结果另由 :func:`deliver_run` 发）。"""
-    if res.outcome == NEEDS_BINDING and not res.binding_url:
-        return NO_PUBLIC_URL_TEXT
+def binding_prompt(channel_type: str, url: str) -> str:
+    platform = PLATFORM_NAMES.get(channel_type, "聊天工具")
+    return f"👋 和我对话前，先把你的{platform}账号关联到 Beatrice：[关联账号]({url})\n\n（链接 15 分钟内有效）"
+
+
+def reply_text(res: Result, channel_type: str, command_text: str) -> str:
+    """引擎对这条消息的处理结论要不要先回一句（运行结果另由 :meth:`Router.on_run_status_changed` 发）。"""
     if res.outcome == NEEDS_BINDING:
-        return (f"第一次使用「{employee_name}」需要先关联 Beatrice 账号，请在 15 分钟内打开下面的链接登录：\n"
-                f"{res.binding_url}")
+        return binding_prompt(channel_type, res.binding_url) if res.binding_url else NO_PUBLIC_URL_TEXT
     if res.outcome == INVOKE_DENIED:
-        return f"你没有权限让「{employee_name}」干活，请找它的所有者开通。"
+        return INVOKE_DENIED_TEXT
     if res.outcome == AGENT_ARCHIVED:
         return ARCHIVED_TEXT
     if res.outcome == AGENT_OFFLINE:
-        return f"⚠️ 「{employee_name}」现在没法接这条消息（{res.detail}），不会自动处理。"
+        return AGENT_OFFLINE_TEXT
     if res.outcome == FRESH_PENDING:
         return FRESH_PENDING_TEXT
     if res.outcome == CHAT_STARTED:
         return CHAT_STARTED_TEXT
     if res.outcome == ISSUE_USAGE:
-        return ISSUE_USAGE_TEXT
+        return ISSUE_USAGE_WITH_MEDIA_TEXT if res.issue_usage_had_media else ISSUE_USAGE_TEXT
     if res.outcome == INGESTED and res.issue_identifier:
         if res.issue_duplicate:
-            return f"已经有一条没结束的同名任务 {res.issue_identifier}：{res.issue_title}"
+            return f"⚠️ 没有新建：已有进行中的任务 {res.issue_identifier}：{res.issue_title}"
         return f"✅ 已创建任务 {res.issue_identifier}：{res.issue_title}"
-    if res.outcome == DROPPED and res.drop_reason == "non_member":
-        return NOT_MEMBER_TEXT
+    # 被丢掉的只有 /issue 回一句拒绝（Multica droppedReplyText）：发了指令却没回音会以为在办；其余的不出声
+    if res.outcome == DROPPED and res.drop_reason == "non_member" and parse_issue_command(command_text) is not None:
+        return ISSUE_NOT_MEMBER_TEXT
     return ""
 
 
@@ -326,6 +385,8 @@ class Router:
         """适配器收到一条消息就调它。产品层面的结局（被丢、要绑定……）都是正常返回；抛错 = 基础设施坏了。"""
         if not msg.command_text:
             msg.command_text = msg.text
+        typed = msg.command_text  # 指令剥掉之前用户打的字：拒绝 /issue、群里回复引用原话都看它
+        visible = msg.current_text or msg.text
         control = parse_control_command(msg.command_text)
         start_chat = control is not None and control[0] == "new"
         bare_fresh = False
@@ -345,7 +406,7 @@ class Router:
             if inst is None:
                 log.warning("channel message for unknown installation %s dropped", msg.installation_id)
                 return Result(DROPPED, "invalid_event")
-            space_id, employee_id = inst.space_id, inst.employee_id
+            space_id, channel_type = inst.space_id, inst.channel_type
             # 管理端关掉了这个平台：消息不处理，连接留着，重新打开后照常
             reason = ("revoked_installation" if inst.status != "active"
                       else "" if inst.channel_type in active_types(self.ctx) else "platform_disabled")
@@ -370,11 +431,9 @@ class Router:
             raise
         if after is not None:
             after()
-        with self.ctx.session() as session:
-            employee = session.get(tm.TeamEmployee, employee_id)
-            text = reply_text(res, employee.name if employee else "")
+        text = reply_text(res, channel_type, typed)
         if text:
-            self._reply(msg, res, text)
+            self._reply(msg, res, text, visible)
         return res
 
     # ---------------- 去重（两段式，Multica Deduper） ----------------
@@ -444,6 +503,11 @@ class Router:
         command = None if start_chat else parse_issue_command(msg.command_text)
         if command is not None:
             return self._issue(session, inst, employee, user_id, msg, command), None
+        hook = HOOKS.get(inst.channel_type)
+        if hook is not None:
+            _run_hook(session, hook.on_route, inst, msg)
+        # 光发 /clear、/new 也算带了输入的：用户选中的上下文（引用的消息）、附件（Multica persistStartedMessage）
+        has_input = msg.has_selected_context or msg.has_media
 
         # 5-6. 找到这个平台会话现在接着的 Team 对话；群会话归连接机器人的人（Multica: creator=installer）
         owner = inst.installer_id if msg.chat_type == GROUP else user_id
@@ -461,9 +525,9 @@ class Router:
                     created_at=iso(), updated_at=iso())
                 session.add(route)
             route.chat_id, route.pending_fresh, route.updated_at = chat.id, False, iso()
-            if start_chat and not msg.text.strip() and not msg.media:
+            if start_chat and not msg.text.strip() and not has_input:
                 return Result(CHAT_STARTED, chat_id=chat.id), None
-        if bare_fresh and not msg.media:
+        if bare_fresh and not has_input:
             route.pending_fresh, route.updated_at = True, iso()
             return Result(FRESH_PENDING, chat_id=chat.id), None
 
@@ -473,7 +537,7 @@ class Router:
             content = f"{display_name(session, user_id)}：{content}"
         if msg.context.strip():
             content = f"{msg.context.strip()}\n\n{content}"
-        attachment_ids = [self._save_media(session, inst, user_id, m) for m in msg.media]
+        attachment_ids = [self._save_media(session, inst, user_id, m) for m in msg.load_media()]
         chats = self.ctx.services["chat"]
         try:
             sent = chats.send(session, chat, user_id, content, attachment_ids or None,
@@ -485,18 +549,25 @@ class Router:
         except TeamForbidden:
             return Result(INVOKE_DENIED, "invoke_denied"), None
         route.pending_fresh, route.updated_at = False, iso()
+        if hook is not None:
+            _run_hook(session, hook.on_appended, inst, msg)
+        # 回复里引用的是写进对话的那条（含引用的历史，Multica sealedInputQuote）
+        quote = "\n\n".join(p for p in (msg.context.strip(), msg.text) if p)
         session.add(tm.TeamChannelRunDelivery(
             run_id=sent["run_id"], installation_id=inst.id, space_id=inst.space_id, external_chat_id=msg.chat_id,
             thread_id=msg.thread_id, reply_to=msg.message_id, chat_type=msg.chat_type, sender_id=msg.sender_id,
-            sender_name=msg.sender_name[:128], quote=msg.command_text[:QUOTE_CHARS], status="pending",
+            sender_name=msg.sender_name[:128], quote=quote[:QUOTE_CHARS], status="pending",
             created_at=iso()))
         seed = sent.get("title_seed")
         chat_id = chat.id
+        anchor = OutboundMessage(chat_id=msg.chat_id, text="", chat_type=msg.chat_type, thread_id=msg.thread_id,
+                                 reply_to=msg.message_id, sender_id=msg.sender_id)
 
         def after() -> None:
             if seed:
                 title, emp_id, engine, text = seed
                 chats.generate_title_async(chat_id, emp_id, engine, title, text, "zh-CN")
+            self._notify(inst.id, "on_ingested", anchor)
 
         return Result(INGESTED, chat_id=chat.id, run_id=sent["run_id"]), after
 
@@ -512,9 +583,9 @@ class Router:
     def _issue(self, session: Session, inst: tm.TeamChannelInstallation, employee: tm.TeamEmployee, user_id: str,
                msg: InboundMessage, command: tuple[str, str]) -> Result:
         title, description = command
-        if not title:
-            return Result(ISSUE_USAGE)
-        attachment_ids = [self._save_media(session, inst, user_id, m) for m in msg.media]
+        if not title:  # 缺标题时附件不取（Multica resolveMedia = !issueNeedsUsage && hasMedia）
+            return Result(ISSUE_USAGE, issue_usage_had_media=msg.has_media)
+        attachment_ids = [self._save_media(session, inst, user_id, m) for m in msg.load_media()]
         fields = {"title": title, "description": description, "assignee_type": "employee",
                   "assignee_id": employee.user_id, "origin_type": "channel", "origin_id": inst.id,
                   "attachment_ids": attachment_ids or None}
@@ -548,13 +619,16 @@ class Router:
 
     # ---------------- 回复 ----------------
 
-    def _reply(self, msg: InboundMessage, res: Result, text: str) -> None:
+    def _reply(self, msg: InboundMessage, res: Result, text: str, visible: str) -> None:
         # 绑定链接只私聊发给本人（群里发出去别人也能点）
         out = OutboundMessage(chat_id=msg.chat_id, text=text, chat_type=msg.chat_type, thread_id=msg.thread_id,
                               reply_to=msg.message_id, sender_id=msg.sender_id, sender_name=msg.sender_name,
-                              quote=msg.command_text[:QUOTE_CHARS],
+                              quote=visible[:QUOTE_CHARS],
                               direct_user_id=msg.sender_id if res.outcome == NEEDS_BINDING and msg.chat_type == GROUP
                               else "")
+        if res.outcome in (AGENT_OFFLINE, AGENT_ARCHIVED) and msg.chat_type == GROUP:
+            # 状态通知只发进会话，不引用、不 @ 这条（Multica：可能是在回之前积压的输入）
+            out.reply_to = out.quote = out.sender_name = ""
 
         def send() -> None:
             try:
@@ -580,20 +654,22 @@ class Router:
         if run.status == "completed":
             text = run.result_output or ""
         elif run.status == "failed":
-            text = f"⚠️ 这次没能完成：{run.error or run.failure_reason or '未知错误'}"
+            text = f"⚠️ {run.error or run.failure_reason or '未知错误'}"
         else:
             text = ""
-        if not text.strip():
-            delivery.status = "skipped"
-            return
-        run_id, inst_id = delivery.run_id, delivery.installation_id
+        run_id, inst_id, completed = delivery.run_id, delivery.installation_id, run.status == "completed"
         out = OutboundMessage(chat_id=delivery.external_chat_id, text=text, chat_type=delivery.chat_type,
                               thread_id=delivery.thread_id, reply_to=delivery.reply_to, sender_id=delivery.sender_id,
                               sender_name=delivery.sender_name, quote=delivery.quote)
-        event.listen(session, "after_commit", lambda _s: self.spawn(lambda: self._deliver(run_id, inst_id, out)),
-                     once=True)
+        if not text.strip():
+            delivery.status = "skipped"
+        event.listen(session, "after_commit",
+                     lambda _s: self.spawn(lambda: self._deliver(run_id, inst_id, out, completed)), once=True)
 
-    def _deliver(self, run_id: str, inst_id: str, out: OutboundMessage) -> None:
+    def _deliver(self, run_id: str, inst_id: str, out: OutboundMessage, completed: bool) -> None:
+        if not out.text.strip():  # 停掉的、空回复：没东西发，回执照样收掉
+            self._notify(inst_id, "on_settled", out, False)
+            return
         status, error = "sent", None
         try:
             self.supervisor.send(inst_id, out)
@@ -604,6 +680,26 @@ class Router:
             row = session.get(tm.TeamChannelRunDelivery, run_id)
             if row is not None:
                 row.status, row.error, row.sent_at = status, error, iso()
+        # 失败通知虽然发到了，也不是完成：只有完成的回复发出去才贴「Done」（Multica）
+        self._notify(inst_id, "on_settled", out, completed and status == "sent")
+
+    def _notify(self, inst_id: str, method: str, *args: Any) -> None:
+        """调适配器的可选回执方法（表情这类锦上添花的事），失败只记日志。"""
+        def run() -> None:
+            try:
+                self.supervisor.call(inst_id, method, *args)
+            except Exception as error:  # noqa: BLE001
+                log.warning("channel %s %s failed: %s", inst_id, method, error)
+
+        self.spawn(run)
+
+
+def _run_hook(session: Session, fn: Callable[..., None], inst: tm.TeamChannelInstallation, msg: InboundMessage) -> None:
+    try:
+        with session.begin_nested():
+            fn(session, inst, msg)
+    except Exception as error:  # noqa: BLE001 - 群记录这类产品元数据，坏了不能挡消息（Multica 同）
+        log.warning("channel %s hook %s failed: %s", inst.id, getattr(fn, "__name__", fn), error)
 
 
 def _audit(session: Session, inst: tm.TeamChannelInstallation | None, msg: InboundMessage, reason: str) -> None:
@@ -699,10 +795,19 @@ class Supervisor:
             return {"state": "connecting", "error": ""}
         return {"state": link.state, "error": link.error}
 
+    def call(self, inst_id: str, method: str, *args: Any) -> Any:
+        """调这个连接适配器上的可选方法，没有就什么都不做。"""
+        channel = self._channel(inst_id)
+        fn = getattr(channel, method, None)
+        return fn(*args) if callable(fn) else None
+
     def send(self, inst_id: str, out: OutboundMessage) -> str:
+        return self._channel(inst_id).send(out)
+
+    def _channel(self, inst_id: str) -> Channel:
         link = self._links.get(inst_id)
         if link is not None:
-            return link.channel.send(out)
+            return link.channel
         with self.ctx.session() as session:
             inst = session.get(tm.TeamChannelInstallation, inst_id)
             if inst is None or inst.status != "active":
@@ -711,4 +816,4 @@ class Supervisor:
             if factory is None:
                 raise RuntimeError(f"channel type {inst.channel_type} has no adapter")
             info = self.info(inst)
-        return factory(info, None).send(out)  # 还没连上时只建一个发消息用的实例（Multica Config.Handler=nil）
+        return factory(info, None)  # 还没连上时只建一个发消息用的实例（Multica Config.Handler=nil）

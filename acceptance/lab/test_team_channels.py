@@ -68,7 +68,7 @@ def bind_marcus(inst: str, sender: str = "acc-u1") -> None:
     res = inbound(inst, "你好", sender=sender)
     assert res["outcome"] == "needs_binding", res
     link = outbox(inst)[-1]["text"]
-    url = re.search(r"(http\S+/team/channel-bind\?token=\S+)", link).group(1)
+    url = re.search(r"(http\S+/team/channel-bind\?token=[\w-]+)", link).group(1)  # 链接在 Markdown 的 [..](..) 里
     page = http("GET", url)
     assert page.status == 200, page.status
     token = url.split("token=", 1)[1]
@@ -85,23 +85,24 @@ def test_connection_management(cp: Cp, me: Node) -> None:
         path = f"/employees/{emp['id']}/channels"
         r = team("POST", path, me, {"channel_type": "weaver", "config": {"robot_token": "t", "callback_secret": "short"}})
         assert (r.status, r.body.get("code")) == (400, "team_channel_field_invalid"), r.body
+        # 钉钉连接时当场换一次令牌（Multica 同）：假的 AppKey / AppSecret 直接被拒，什么都不存
         ding = {"channel_type": "dingtalk", "config": {"app_key": acc_name("ak"), "app_secret": "acc-sk-plain"}}
-        view = must(team("POST", path, me, ding), "连钉钉")
-        assert view["config"] == {"app_key": ding["config"]["app_key"]}, view
-        assert view["connection"]["state"] in ("connecting", "error"), view  # 假 AppKey 连不上钉钉
-        weaver = must(team("POST", path, me, {"channel_type": "weaver",
-                                              "config": {"robot_token": "acc-rt", "callback_secret": "acc-cb-secret"}}),
-                      "连泛微")
-        assert weaver["config"] == {}, weaver
-        assert team("POST", path, me, ding).body.get("code") == "team_channel_already_connected"
-        r = team("POST", f"/employees/{other['id']}/channels", me, ding)
+        r = team("POST", path, me, ding)
+        assert (r.status, r.body.get("code")) == (400, "team_channel_credentials_invalid"), r.body
+        assert must(team("GET", path, me), "列员工连接") == []
+        secret = acc_name("cb-secret")
+        weaver = {"channel_type": "weaver", "config": {"robot_token": "acc-rt", "callback_secret": secret}}
+        view = must(team("POST", path, me, weaver), "连泛微")
+        assert view["config"] == {} and view["bot_name"] == "", view
+        assert team("POST", path, me, weaver).body.get("code") == "team_channel_already_connected"
+        r = team("POST", f"/employees/{other['id']}/channels", me, weaver)
         assert r.body.get("code") == "team_channel_app_in_use", r.body
         listed = must(team("GET", f"/spaces/{sid}/channels", me), "列空间连接")
-        assert sorted(c["channel_type"] for c in listed) == ["dingtalk", "weaver"]
-        assert "acc-sk-plain" not in str(listed) and "acc-cb-secret" not in str(listed)
-        must(team("DELETE", f"/channels/{view['id']}", me), "断开钉钉")
-        assert [c["channel_type"] for c in must(team("GET", path, me), "列员工连接")] == ["weaver"]
-        must(team("POST", f"/employees/{other['id']}/channels", me, ding), "另一名员工改用这个 AppKey")
+        assert [c["channel_type"] for c in listed] == ["weaver"]
+        assert "acc-rt" not in str(listed) and secret not in str(listed)
+        must(team("DELETE", f"/channels/{view['id']}", me), "断开泛微")
+        assert must(team("GET", path, me), "列员工连接") == []
+        must(team("POST", f"/employees/{other['id']}/channels", me, weaver), "另一名员工改用这个回调密钥")
 
 
 @pytest.mark.case("W-1153")
@@ -165,23 +166,25 @@ def test_run_result_goes_back_to_platform(cp: Cp, me: Node, engine: str) -> None
 
 @pytest.mark.case("W-1155")
 def test_admin_platform_switch(cp: Cp, me: Node) -> None:
-    with platforms(cp, dingtalk=False, weaver=False), space_with_employees(cp, me) as (sid, made):
+    # 借 platforms 配好泛微桥接令牌（收尾还原），再把两个平台都关掉
+    with platforms(cp, dingtalk=False, weaver=True), space_with_employees(cp, me) as (sid, made):
+        cp.must("admin_channel_settings_set", {"weaver": False})
         view = cp.must("admin_channel_settings_get")
         assert (view["dingtalk"], view["weaver"], view["public_base_url_configured"]) == (False, False, True), view
         assert must(team("GET", "/channels/config", me), "读渠道开关") == {"enabled": False, "types": []}
         emp = new_employee(me, sid, made)
-        ding = {"channel_type": "dingtalk", "config": {"app_key": acc_name("ak"), "app_secret": "acc-sk"}}
-        r = team("POST", f"/employees/{emp['id']}/channels", me, ding)
+        weaver = {"channel_type": "weaver", "config": {"robot_token": "acc-rt", "callback_secret": acc_name("cb-secret")}}
+        r = team("POST", f"/employees/{emp['id']}/channels", me, weaver)
         assert (r.status, r.body.get("code")) == (400, "team_channel_type_disabled"), r.body
-        r = cp.admin("admin_channel_settings_set", {"dingtalk": "yes"})
+        r = cp.admin("admin_channel_settings_set", {"weaver": "yes"})
         assert not r.ok, f"开关值不是布尔也存进去了: {r.body!r:.300}"
 
-        assert cp.must("admin_channel_settings_set", {"dingtalk": True})["dingtalk"] is True
-        assert [t["type"] for t in must(team("GET", "/channels/config", me), "读渠道开关")["types"]] == ["dingtalk"]
-        inst = must(team("POST", f"/employees/{emp['id']}/channels", me, ding), "连钉钉")["id"]
-        cp.must("admin_channel_settings_set", {"dingtalk": False})
+        assert cp.must("admin_channel_settings_set", {"weaver": True})["weaver"] is True
+        assert [t["type"] for t in must(team("GET", "/channels/config", me), "读渠道开关")["types"]] == ["weaver"]
+        inst = must(team("POST", f"/employees/{emp['id']}/channels", me, weaver), "连泛微")["id"]
+        cp.must("admin_channel_settings_set", {"weaver": False})
         assert inst not in [c["id"] for c in must(team("GET", f"/spaces/{sid}/channels", me), "列空间连接")]
-        cp.must("admin_channel_settings_set", {"dingtalk": True})
+        cp.must("admin_channel_settings_set", {"weaver": True})
         assert inst in [c["id"] for c in must(team("GET", f"/spaces/{sid}/channels", me), "列空间连接")], "重新打开后连接没回来"
 
 

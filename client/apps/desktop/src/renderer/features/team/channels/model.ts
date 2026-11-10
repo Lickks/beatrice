@@ -35,10 +35,32 @@ export interface ChannelInstallation {
   /** 不保密的配置（钉钉 AppKey）；密钥不回 */
   config: Record<string, string>;
   bot_name: string;
+  /** 查不到机器人名字的原因；钉钉缺 qyapi_chat_manage 权限时是 MISSING_CHAT_MANAGE */
+  bot_identity_issue: string;
+  /** 关联到这个机器人的平台账号 id，只有能管的人拿得到（Multica bound_dingtalk_user_ids） */
+  bound_user_ids: string[];
   installer_id: string;
   created_at: string;
   connection: { state: ConnectionState; error: string };
   can_manage: boolean;
+}
+
+export const MISSING_CHAT_MANAGE = 'missing_qyapi_chat_manage';
+export const DINGTALK_CHAT_MANAGE_PERMISSION = 'qyapi_chat_manage';
+
+/** 钉钉机器人所在、有成员 @ 过它的群（Multica 近期钉群） */
+export interface ChannelGroup {
+  conversation_id: string;
+  title: string;
+  last_active_at: string | null;
+  mention_count: number;
+}
+
+export interface ChannelGroupsPage {
+  groups: ChannelGroup[];
+  /** 超过 90 天没人 @ 过的群有几个，界面折叠起来 */
+  inactive_count: number;
+  next_offset: number | null;
 }
 
 export const channelApi = {
@@ -48,4 +70,6 @@ export const channelApi = {
       config,
     }),
   disconnect: (installationId: string) => teamApi.del(`/team/v1/channels/${encodeURIComponent(installationId)}`),
+  forgetGroup: (installationId: string, conversationId: string) =>
+    teamApi.del(`/team/v1/channels/${encodeURIComponent(installationId)}/groups/${encodeURIComponent(conversationId)}`),
 };

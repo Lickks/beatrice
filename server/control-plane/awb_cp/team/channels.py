@@ -25,7 +25,7 @@ from awb_cp.service import (
     LdapUnavailableError,
     LoginError,
 )
-from awb_cp.team import channel_dingtalk  # noqa: F401 - 登记钉钉适配器
+from awb_cp.team import channel_dingtalk
 from awb_cp.team import channel_engine as ce
 from awb_cp.team import channel_weaver
 from awb_cp.team import models as tm
@@ -39,6 +39,7 @@ from awb_cp.team.core import (
     can_manage_employee,
     can_view_employee,
     iso,
+    iso_after,
     member_role,
     new_id,
     ok,
@@ -62,11 +63,15 @@ def _employee(session: Session, employee_id: str, user_id: str) -> tm.TeamEmploy
 
 def _view(session: Session, inst: tm.TeamChannelInstallation, user_id: str, supervisor: ce.Supervisor) -> dict[str, Any]:
     employee = session.get(tm.TeamEmployee, inst.employee_id)
+    manage = employee is not None and can_manage_employee(session, employee, user_id)
+    # 关联到这个机器人的平台账号 id 只给能管的人看（Multica bound_dingtalk_user_ids）
+    bound = sorted(session.scalars(select(tm.TeamChannelUserBinding.external_user_id).where(
+        tm.TeamChannelUserBinding.installation_id == inst.id))) if manage else []
     return {
         "id": inst.id, "space_id": inst.space_id, "employee_id": inst.employee_id, "channel_type": inst.channel_type,
-        "config": dict(inst.config_json or {}), "bot_name": inst.bot_name, "installer_id": inst.installer_id,
-        "created_at": inst.created_at, "connection": supervisor.state(inst),
-        "can_manage": employee is not None and can_manage_employee(session, employee, user_id),
+        "config": dict(inst.config_json or {}), "bot_name": inst.bot_name,
+        "bot_identity_issue": inst.bot_identity_issue, "bound_user_ids": bound, "installer_id": inst.installer_id,
+        "created_at": inst.created_at, "connection": supervisor.state(inst), "can_manage": manage,
     }
 
 
@@ -102,6 +107,12 @@ def connect(session: Session, ctx: TeamContext, employee: tm.TeamEmployee, user_
             raise TeamError(f"{f.key} is required (at least {f.min_len} characters)", "team_channel_field_invalid",
                             data={"field": f.key})
         (secrets if f.secret else public)[f.key] = value[:1024]
+    validate = ce.VALIDATORS.get(channel_type)
+    if validate is not None:
+        try:
+            validate({**public, **secrets})
+        except ValueError as error:
+            raise TeamError(str(error), "team_channel_credentials_invalid") from error
     route = str(values[spec.route_field]).strip()
     app_id = sha256_hex(route) if spec.route_hashed else route[:128]
     active = select(tm.TeamChannelInstallation).where(tm.TeamChannelInstallation.status == "active",
@@ -398,6 +409,46 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             _publish_changed(session, inst, user["id"])
         supervisor.reconcile()
         return ok({"disconnected": installation_id})
+
+    # ---------------- 钉钉群（Multica 近期钉群：员工详情和设置里看，团队空间 owner / admin 能「忘记」） ----------------
+
+    def _visible_installation(session: Session, installation_id: str, user_id: str) -> tm.TeamChannelInstallation:
+        inst = session.get(tm.TeamChannelInstallation, installation_id)
+        employee = session.get(tm.TeamEmployee, inst.employee_id) if inst is not None else None
+        if inst is None or inst.status != "active" or employee is None or \
+                member_role(session, inst.space_id, user_id) is None or not can_view_employee(session, employee, user_id):
+            raise TeamNotFound("channel connection not found", "team_channel_not_found")
+        return inst
+
+    @router.get("/v1/channels/{installation_id}/groups")
+    def channel_groups(installation_id: str, activity: str = Query(default=""), limit: int = Query(default=0),
+                       offset: int = Query(default=0), user: dict = Depends(current_user)) -> Any:
+        if activity not in ("", "inactive"):
+            raise TeamError("activity must be inactive when provided", "team_invalid")
+        inactive = activity == "inactive"
+        page = limit or channel_dingtalk.INACTIVE_PAGE_SIZE
+        if inactive and not 1 <= page <= channel_dingtalk.INACTIVE_MAX_PAGE:
+            raise TeamError("limit must be between 1 and 100", "team_invalid")
+        if offset < 0:
+            raise TeamError("offset must be a non-negative integer", "team_invalid")
+        with ctx.session() as session:
+            _visible_installation(session, installation_id, user["id"])
+            since = iso_after(-channel_dingtalk.ACTIVE_GROUP_DAYS * 86400)
+            return ok(channel_dingtalk.list_groups(session, installation_id, since, inactive=inactive, limit=page,
+                                                   offset=offset))
+
+    @router.delete("/v1/channels/{installation_id}/groups/{conversation_id}")
+    def forget_channel_group(installation_id: str, conversation_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            inst = _visible_installation(session, installation_id, user["id"])
+            if member_role(session, inst.space_id, user["id"]) not in ("owner", "admin"):
+                raise TeamForbidden("only a team space owner / admin can forget a group", "team_channel_manage_forbidden")
+            row = session.get(tm.TeamChannelGroupPresence, (installation_id, conversation_id))
+            if row is None:
+                raise TeamNotFound("group not found", "team_channel_group_not_found")
+            session.delete(row)
+            _publish_changed(session, inst, user["id"])
+        return ok({"forgotten": conversation_id})
 
     # ---------------- 绑定页（成员从聊天里点开，不带 Beatrice 登录态） ----------------
 

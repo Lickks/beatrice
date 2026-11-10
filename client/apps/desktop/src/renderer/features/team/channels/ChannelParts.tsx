@@ -90,6 +90,7 @@ function errorOf(t: TFunction, error: unknown): { field?: string; message: strin
   if (error.code === 'team_channel_field_invalid' && field) return { field, message: t('fieldRequired') };
   if (error.code === 'team_channel_app_in_use' && field) return { field, message: t('appInUse') };
   if (error.code === 'team_channel_already_connected') return { message: t('alreadyConnected') };
+  if (error.code === 'team_channel_credentials_invalid') return { message: t('credentialsInvalid') };
   return { message: error.message || t('connectFailed') };
 }
 

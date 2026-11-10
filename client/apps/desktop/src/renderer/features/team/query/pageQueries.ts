@@ -27,7 +27,7 @@ import type { EmployeeSkill, LocalSkill, SkillVersion, SkillVersionDetail, TeamS
 import type { QuickAction } from '../quick-actions/model';
 import type { InstallRecord, TeamTemplate } from '../templates/model';
 import type { VcsConnection } from '../vcs/types';
-import type { ChannelInstallation, ChannelsConfig } from '../channels/model';
+import type { ChannelGroupsPage, ChannelInstallation, ChannelsConfig } from '../channels/model';
 import type { TeamProperty } from '../issues/types';
 
 const base = (spaceId: string) => `/team/v1/spaces/${encodeURIComponent(spaceId)}`;
@@ -223,7 +223,28 @@ export const channelKeys = {
   all: (spaceId: string) => ['workspaces', spaceId, 'channels'] as const,
   space: (spaceId: string) => ['workspaces', spaceId, 'channels', 'space'] as const,
   employee: (spaceId: string, employeeId: string) => ['workspaces', spaceId, 'channels', 'employee', employeeId] as const,
+  groups: (spaceId: string, installationId: string) => ['workspaces', spaceId, 'channels', 'groups', installationId] as const,
+  inactiveGroups: (spaceId: string, installationId: string) =>
+    ['workspaces', spaceId, 'channels', 'groups', installationId, 'inactive'] as const,
 };
+const groupsPath = (installationId: string) => `/team/v1/channels/${encodeURIComponent(installationId)}/groups`;
+/** 活跃的钉钉群（最近 90 天有人 @ 过） */
+export const channelGroupsOptions = (spaceId: string, installationId: string) =>
+  queryOptions({
+    queryKey: channelKeys.groups(spaceId, installationId),
+    queryFn: () => teamApi.get<ChannelGroupsPage>(groupsPath(installationId)),
+    enabled: !!spaceId && !!installationId,
+  });
+/** 长期没活跃的钉钉群：展开时才分页取，每页 20 个 */
+export const inactiveChannelGroupsOptions = (spaceId: string, installationId: string, enabled: boolean) =>
+  infiniteQueryOptions({
+    queryKey: channelKeys.inactiveGroups(spaceId, installationId),
+    queryFn: ({ pageParam }) =>
+      teamApi.get<ChannelGroupsPage>(`${groupsPath(installationId)}?activity=inactive&limit=20&offset=${pageParam}`),
+    initialPageParam: 0,
+    getNextPageParam: (last: ChannelGroupsPage) => last.next_offset ?? undefined,
+    enabled: enabled && !!spaceId && !!installationId,
+  });
 export const channelConfigOptions = () =>
   queryOptions({
     queryKey: channelKeys.config(),

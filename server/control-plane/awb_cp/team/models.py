@@ -1743,7 +1743,10 @@ class TeamChannelInstallation(ControlBase):
     config_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
     #: 保密的配置（钉钉 AppSecret、泛微机器人 Token / 回调密钥）：照 GitLab 令牌的口径存库，接口不回原文
     secrets_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    #: 机器人在平台上的名字（钉钉从群里的机器人列表查到，泛微从回调里记下）
     bot_name: Mapped[str] = mapped_column(String(256), nullable=False, default="")
+    #: 查不到机器人名字的原因（钉钉缺 qyapi_chat_manage 权限时是 missing_qyapi_chat_manage），界面据此提示怎么开
+    bot_identity_issue: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     installer_id: Mapped[str] = _id()
     #: active / revoked
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
@@ -1829,6 +1832,24 @@ class TeamChannelInboundAudit(ControlBase):
     external_user_id: Mapped[str] = mapped_column(String(128), nullable=False, default="")
     reason: Mapped[str] = mapped_column(String(32), nullable=False)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamChannelGroupPresence(ControlBase):
+    """钉钉机器人所在、有成员 @ 过它的群（Multica dingtalk_group_presence）。只是给界面看的元数据，不参与路由；
+    「忘记」就删掉这行，下次再被 @ 又会出现。"""
+
+    __tablename__ = "team_channel_group_presence"
+    __table_args__ = (Index("idx_team_channel_group_activity", "installation_id", "last_active_at"), {**_TABLE_ARGS})
+
+    installation_id: Mapped[str] = _id(primary=True)
+    conversation_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    space_id: Mapped[str] = _id()
+    title: Mapped[str] = mapped_column(String(256), nullable=False, default="")
+    #: 最近一条 @ 它的消息写进对话的时间；刚记下、还没写进过对话时为空
+    last_active_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    mention_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+    updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
 class TeamChannelRunDelivery(ControlBase):

@@ -13,6 +13,7 @@ vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api'
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm }) }));
 
 import { teamQueryClient } from '../../query/client';
+import { DingTalkBotGroups, DingTalkConnectionLabel } from '../DingTalkParts';
 import { EmployeeChannelsTab } from '../EmployeeChannelsTab';
 
 const CONFIG = {
@@ -25,11 +26,20 @@ const CONFIG = {
 const DING = {
   id: 'tchi1', space_id: 's1', employee_id: 'e1', channel_type: 'dingtalk', config: { app_key: 'ak-1' }, bot_name: '',
   installer_id: 'u1', created_at: '2026-11-09T00:00:00Z', connection: { state: 'connected', error: '' }, can_manage: true,
+  bot_identity_issue: '', bound_user_ids: ['staff-1'],
 };
+const GROUPS = {
+  groups: [{ conversation_id: 'cid-g1', title: '研发群', last_active_at: new Date().toISOString(), mention_count: 3 }],
+  inactive_count: 1, next_offset: null,
+};
+const INACTIVE = { groups: [{ conversation_id: 'cid-old', title: '', last_active_at: null, mention_count: 0 }], inactive_count: 1, next_offset: null };
 
 function serve(installs: unknown[]) {
-  api.get.mockImplementation((path: string) =>
-    Promise.resolve(path === '/team/v1/channels/config' ? CONFIG : path.endsWith('/channels') ? installs : []));
+  api.get.mockImplementation((path: string) => Promise.resolve(
+    path === '/team/v1/channels/config' ? CONFIG
+      : path.includes('/groups?activity=inactive') ? INACTIVE
+        : path.endsWith('/groups') ? GROUPS
+          : path.endsWith('/channels') ? installs : []));
 }
 
 beforeEach(() => teamQueryClient.clear());
@@ -84,5 +94,44 @@ describe('员工详情 · 集成', () => {
     await screen.findByText('AppKey ak-1', { exact: false });
     expect(screen.queryByRole('button', { name: 'disconnect' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'connect' })).toBeNull();
+  });
+});
+
+describe('钉钉 · 机器人名字和近期钉群', () => {
+  it('员工详情里钉钉那一行显示机器人名字和近期钉群，不能忘记群', async () => {
+    serve([{ ...DING, bot_name: '小钉' }]);
+    render(<EmployeeChannelsTab spaceId="s1" employeeId="e1" canManage archived={false} />);
+    const label = await screen.findByTestId('dingtalk-connection-label');
+    expect(label.textContent).toBe('dingtalk.botConnected小钉');
+    const item = await screen.findByTestId('dingtalk-group-item');
+    expect(item.textContent).toContain('研发群');
+    expect(item.textContent).toContain('cid-g1');
+    expect(screen.getByTestId('dingtalk-group-activity').textContent).toContain('dingtalk.groupMentions');
+    expect(screen.queryByRole('button', { name: 'dingtalk.groupForget' })).toBeNull();
+    expect(api.get).toHaveBeenCalledWith('/team/v1/channels/tchi1/groups');
+  });
+
+  it('查不到名字时写身份暂不可用；缺权限只给能管的人看提示', () => {
+    const inst = { ...DING, bot_name: '', bot_identity_issue: 'missing_qyapi_chat_manage' } as never;
+    const { rerender } = render(<DingTalkConnectionLabel inst={inst} showLinkedIdentity showPermissionHelp />);
+    expect(screen.getByTestId('dingtalk-connection-label').textContent).toContain('dingtalk.botIdentityUnavailable');
+    expect(screen.getByRole('button', { name: /qyapi_chat_manage/ })).toBeTruthy();
+    rerender(<DingTalkConnectionLabel inst={inst} showLinkedIdentity={false} showPermissionHelp={false} />);
+    expect(screen.queryByRole('button', { name: /qyapi_chat_manage/ })).toBeNull();
+  });
+
+  it('长期未活跃的群点开才取；团队空间管理员确认后忘记群', async () => {
+    serve([]);
+    confirm.mockResolvedValue(true);
+    api.del.mockResolvedValue({});
+    render(<DingTalkBotGroups spaceId="s1" inst={DING as never} canForget />);
+    await screen.findByText('研发群');
+    expect(api.get).not.toHaveBeenCalledWith(expect.stringContaining('activity=inactive'));
+    fireEvent.click(screen.getByRole('button', { name: 'dingtalk.groupsInactive' }));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/channels/tchi1/groups?activity=inactive&limit=20&offset=0'));
+    await screen.findByText('dingtalk.groupUntitled');
+    fireEvent.click(screen.getAllByRole('button', { name: 'dingtalk.groupForget' })[0]!);
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/channels/tchi1/groups/cid-g1'));
+    expect(confirm).toHaveBeenCalledOnce();
   });
 });

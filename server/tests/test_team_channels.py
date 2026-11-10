@@ -23,6 +23,13 @@ BRIDGE_TOKEN = "bridge-token-0123456789"
 BOTH = {"dingtalk": True, "weaver": True, "weaver_bridge_token": BRIDGE_TOKEN}
 
 
+def _fake_dingtalk(url: str, body: dict, headers: dict) -> tuple[int, dict]:
+    """单测里不出网：换令牌一律成功（连接时校验凭证用），别的开放平台接口答 503。"""
+    if url.endswith("/v1.0/oauth2/accessToken"):
+        return 200, {"accessToken": "t-" + body["appKey"], "expireIn": 7200}
+    return 503, {}
+
+
 @pytest.fixture(autouse=True)
 def _env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(team_harness, "Settings", functools.partial(team_harness.Settings,
@@ -30,7 +37,7 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AWB_CHANNEL_TEST", "1")
     channels.TEST_OUTBOX.clear()
     # 单测里钉钉连接线程不出网：开放平台一律答 503
-    monkeypatch.setattr(channel_dingtalk, "http_json", lambda url, body, headers: (503, {}))
+    monkeypatch.setattr(channel_dingtalk, "http_json", _fake_dingtalk)
 
 
 def setup(access: str = "space") -> SimpleNamespace:
@@ -172,6 +179,7 @@ def test_startup_retires_encrypted_secrets_column() -> None:
     ControlStore(engine=engine)
     with engine.begin() as conn:
         conn.execute(text("ALTER TABLE team_channel_installations DROP COLUMN secrets_json"))
+        conn.execute(text("ALTER TABLE team_channel_installations DROP COLUMN bot_identity_issue"))
         conn.execute(text("ALTER TABLE team_channel_installations ADD COLUMN secrets_enc TEXT NOT NULL DEFAULT ''"))
         conn.execute(text("INSERT INTO team_channel_installations (id, space_id, employee_id, channel_type, app_id, "
                           "config_json, secrets_enc, bot_name, installer_id, status, created_at, updated_at) VALUES "
@@ -288,7 +296,7 @@ def test_failed_run_reports_failure() -> None:
     with x.h.ctx.session() as s:
         s.get(tm.TeamRun, res["run_id"]).max_attempts = 1
     finish(x, res["run_id"], "boom", status="fail")
-    assert outbox(x)[-1]["text"].startswith("⚠️ 这次没能完成")
+    assert outbox(x)[-1]["text"] == "⚠️ boom"
 
 
 def test_expired_binding_token_rejected() -> None:
@@ -358,7 +366,7 @@ def test_issue_command_creates_assigned_issue_outside_chat() -> None:
                 issue.origin_id) == ("修登录", "登录页白屏", "employee", x.emp, "channel", x.inst)
         assert s.scalar(select(tm.TeamChatMessage)) is None  # 不进对话
     dup = inbound(x, "/issue 修登录")
-    assert dup["issue_duplicate"] is True and outbox(x)[-1]["text"].startswith("已经有一条没结束的同名任务 S-1")
+    assert dup["issue_duplicate"] is True and outbox(x)[-1]["text"] == "⚠️ 没有新建：已有进行中的任务 S-1：修登录"
 
 
 def test_permission_and_membership_outcomes() -> None:
@@ -368,8 +376,11 @@ def test_permission_and_membership_outcomes() -> None:
     assert "没有权限" in outbox(x)[-1]["text"]
     # 绑到不在空间里的人
     bind(x, "u-zed", x.zed)
+    sent = len(outbox(x))
     assert inbound(x, "hi", sender="u-zed")["drop_reason"] == "non_member"
-    assert outbox(x)[-1]["text"] == ce.NOT_MEMBER_TEXT
+    assert len(outbox(x)) == sent  # 普通消息被丢不出声；只有 /issue 回拒绝（Multica droppedReplyText）
+    assert inbound(x, "/issue 修登录", sender="u-zed")["drop_reason"] == "non_member"
+    assert outbox(x)[-1]["text"] == ce.ISSUE_NOT_MEMBER_TEXT
     with x.h.ctx.session() as s:
         reasons = [r.reason for r in s.scalars(select(tm.TeamChannelInboundAudit))]
     assert "invoke_denied" in reasons and "non_member" in reasons

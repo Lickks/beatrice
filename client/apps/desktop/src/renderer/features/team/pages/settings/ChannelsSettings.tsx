@@ -1,6 +1,7 @@
 /**
  * 设置·消息渠道（照 Multica 设置 → 消息渠道 → 钉钉 / 泛微）：上面选平台，下面列这个团队空间里连了它的数字员工
  * （只列我看得到的员工）。员工所有者和团队空间 owner / admin 可以直接断开；连接在员工详情「能力 → 集成」里做。
+ * 钉钉那一行还有机器人名字（能管的人看得到关联的 Staff ID、缺权限的提示）和近期钉群，团队空间 owner / admin 能「忘记」群。
  * 控制面没开放渠道时整个分区不出现（TeamSettingsSection 按 useChannelsConfig 过滤）。
  */
 import { useQuery } from '@tanstack/react-query';
@@ -13,10 +14,13 @@ import { cn } from '@/lib/utils';
 
 import { ActorAvatar, useActorFace } from '../../avatar/ActorAvatar';
 import { ChannelMark, ConnectionChip, connectionSummary, useChannelsConfig, useDisconnectChannel } from '../../channels/ChannelParts';
+import { DingTalkBotGroups, DingTalkConnectionLabel } from '../../channels/DingTalkParts';
 import { CHANNEL_TYPES, type ChannelInstallation, type ChannelType } from '../../channels/model';
 import { useTeamSpaceId } from '../../nav';
 import { teamQueryClient } from '../../query/client';
 import { spaceChannelsOptions } from '../../query/pageQueries';
+import { useSpace } from '../../spaces/useSpace';
+import { canManageSpace } from '../../templates/model';
 import { SettingsSection, SettingsTab } from './SettingsLayout';
 
 const NONE: ChannelInstallation[] = [];
@@ -28,6 +32,7 @@ export function ChannelsSettings() {
   const installs = useQuery(spaceChannelsOptions(spaceId, enabled), teamQueryClient).data ?? NONE;
   const [type, setType] = useState<ChannelType>('dingtalk');
   const disconnect = useDisconnectChannel(spaceId);
+  const { space } = useSpace(spaceId);
   const rows = installs.filter((i) => i.channel_type === type);
 
   return (
@@ -54,7 +59,8 @@ export function ChannelsSettings() {
         ) : (
           <ul className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
             {rows.map((inst) => (
-              <InstallationRow key={inst.id} inst={inst} onDisconnect={() => void disconnect(inst)} />
+              <InstallationRow key={inst.id} spaceId={spaceId} inst={inst} canManageSpace={canManageSpace(space?.role)}
+                onDisconnect={() => void disconnect(inst)} />
             ))}
           </ul>
         )}
@@ -63,11 +69,17 @@ export function ChannelsSettings() {
   );
 }
 
-function InstallationRow({ inst, onDisconnect }: { inst: ChannelInstallation; onDisconnect: () => void }) {
+function InstallationRow({ spaceId, inst, canManageSpace: spaceAdmin, onDisconnect }: {
+  spaceId: string;
+  inst: ChannelInstallation;
+  canManageSpace: boolean;
+  onDisconnect: () => void;
+}) {
   const { t } = useTranslation('teamChannels');
   const face = useActorFace('employee', inst.employee_id);
+  const dingtalk = inst.channel_type === 'dingtalk';
   return (
-    <li className="flex items-center gap-3 px-4 py-3" data-testid="channel-installation">
+    <li className="flex items-start gap-3 px-4 py-3" data-testid="channel-installation">
       <ChannelMark type={inst.channel_type} />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
@@ -75,7 +87,13 @@ function InstallationRow({ inst, onDisconnect }: { inst: ChannelInstallation; on
           <span className="truncate text-13 font-medium">{face.name}</span>
           <ConnectionChip connection={inst.connection} />
         </div>
+        {dingtalk && (
+          <div className="mt-1">
+            <DingTalkConnectionLabel inst={inst} showLinkedIdentity={inst.can_manage} showPermissionHelp={inst.can_manage} />
+          </div>
+        )}
         <div className="mt-0.5 truncate text-12 text-muted-foreground">{connectionSummary(t, inst)}</div>
+        {dingtalk && <DingTalkBotGroups spaceId={spaceId} inst={inst} canForget={spaceAdmin} showDescription={false} />}
       </div>
       {inst.can_manage && (
         <Button size="sm" variant="secondary" compact onClick={onDisconnect}>{t('disconnect')}</Button>

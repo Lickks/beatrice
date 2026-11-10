@@ -1,4 +1,4 @@
-"""钉钉、泛微 E10 渠道适配器（ADR-0043）：平台消息翻译、发消息请求、泛微桥接、钉钉 Stream 帧。"""
+"""泛微 E10 渠道适配器（ADR-0043）：回调翻译、发消息参数、桥接插件往返、回调到回复的整条链路。钉钉见 test_team_channel_dingtalk.py。"""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from awb_cp.team import channel_engine as ce
 from awb_cp.team import channel_weaver as wv
 import team_harness
 from team_harness import TeamHarness
-from test_team_channels import BOTH, api, setup
+from test_team_channels import BOTH, _fake_dingtalk, api, setup
 
 SECRET = "weaver-callback-secret"
 
@@ -27,7 +27,7 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(team_harness, "Settings", functools.partial(team_harness.Settings,
                                                                      public_base_url="http://cp.test/"))
     monkeypatch.setenv("AWB_CHANNEL_TEST", "1")
-    monkeypatch.setattr(dt, "http_json", lambda url, body, headers: (503, {}))
+    monkeypatch.setattr(dt, "http_json", _fake_dingtalk)
     bridge = wv.Bridge()
     bridge.poll_wait = 0.05
     monkeypatch.setattr(wv, "BRIDGE", bridge)
@@ -210,129 +210,3 @@ def test_weaver_callback_to_reply_through_bridge() -> None:
         assert (delivery.chat_type, delivery.sender_id, delivery.sender_name, delivery.reply_to) == \
             ("group", "c1:u1", "张三", "102")
     assert any(cmd["op"] == "download" and cmd["file_id"] == "55" for cmd in plugin.commands)
-
-
-# ---------------------------------------------------------------------------
-# 钉钉：消息翻译、发消息请求
-# ---------------------------------------------------------------------------
-
-
-def _ding(**extra: Any) -> dict[str, Any]:
-    return {"conversationId": "cid-1", "conversationType": "1", "senderStaffId": "staff-1", "senderNick": "张三",
-            "msgId": "msg-1", "msgtype": "text", "text": {"content": " 你好 "}, **extra}
-
-
-def test_dingtalk_parse_message() -> None:
-    msg, media = dt.parse_message(_ding(), "inst")
-    assert (msg.chat_type, msg.chat_id, msg.sender_id, msg.text, msg.addressed_to_bot) == \
-        (ce.P2P, "cid-1", "staff-1", "你好", True) and media == []
-    group, _ = dt.parse_message(_ding(conversationType="2", isInAtList=False), "inst")
-    assert group.chat_type == ce.GROUP and not group.addressed_to_bot
-    pic, media = dt.parse_message(_ding(msgtype="picture", content={"downloadCode": "dc-1"}), "inst")
-    assert pic.text == "" and media == [("dc-1", "")]
-    rich, media = dt.parse_message(_ding(msgtype="richText", content={"richText": [
-        {"text": "看图"}, {"type": "picture", "downloadCode": "dc-2"}]}), "inst")
-    assert rich.text == "看图" and media == [("dc-2", "")]
-    f, media = dt.parse_message(_ding(msgtype="file", content={"downloadCode": "dc-3", "fileName": "a.pdf"}), "inst")
-    assert media == [("dc-3", "a.pdf")]
-    quoted, _ = dt.parse_message(_ding(text={"content": "/clear 这个呢", "isReplyMsg": True, "repliedMsg": {
-        "msgType": "text", "senderNick": "李四", "content": {"text": "原话"}}}), "inst")
-    assert quoted.text == "/clear 这个呢" and quoted.context == "> **李四:**\n>\n> 原话"
-    assert dt.parse_message({"msgId": "x"}, "inst") is None  # 没有 staffId：不是企业成员
-
-
-def test_dingtalk_send_requests() -> None:
-    p2p = dt.send_requests("ak", ce.OutboundMessage(chat_id="cid-1", text="# 标题\n正文", sender_id="staff-1",
-                                                    quote="原话"))
-    assert p2p[0][0] == "/v1.0/robot/oToMessages/batchSend" and p2p[0][1]["userIds"] == ["staff-1"]
-    assert json.loads(p2p[0][1]["msgParam"]) == {"title": "标题", "text": "# 标题\n正文"}
-    group = dt.send_requests("ak", ce.OutboundMessage(chat_id="cid-g", chat_type=ce.GROUP, text="x" * 4100,
-                                                      sender_id="staff-1", quote="帮我 *看* 下"))
-    assert [p for p, _ in group] == ["/v1.0/robot/groupMessages/send"] * 2
-    assert group[0][1]["openConversationId"] == "cid-g" and group[0][1]["robotCode"] == "ak"
-    assert json.loads(group[0][1]["msgParam"])["text"].startswith("> 帮我 \\*看\\* 下\n\n---\n\nx")
-    assert not json.loads(group[1][1]["msgParam"])["text"].startswith(">")
-
-
-def test_dingtalk_api_retries_expired_token(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[tuple[str, dict[str, str]]] = []
-
-    def http(url: str, body: dict[str, Any], headers: dict[str, str]) -> tuple[int, dict[str, Any]]:
-        calls.append((url, headers))
-        if url.endswith("/oauth2/accessToken"):
-            return 200, {"accessToken": f"t{len(calls)}", "expireIn": 7200}
-        return (401, {}) if headers["x-acs-dingtalk-access-token"] == "t1" else (200, {"processQueryKey": "k"})
-
-    monkeypatch.setattr(dt, "http_json", http)
-    dt._tokens.clear()
-    assert dt.api("ak-r", "sk", "/v1.0/robot/groupMessages/send", {}) == {"processQueryKey": "k"}
-    assert [u.rsplit("/", 1)[-1] for u, _ in calls] == ["accessToken", "send", "accessToken", "send"]
-
-
-# ---------------------------------------------------------------------------
-# 钉钉：Stream 连接
-# ---------------------------------------------------------------------------
-
-
-class FakeWs:
-    def __init__(self, frames: list[dict[str, Any]]) -> None:
-        self.frames = [json.dumps(f) for f in frames]
-        self.sent: list[dict[str, Any]] = []
-
-    def __enter__(self) -> "FakeWs":
-        return self
-
-    def __exit__(self, *_: Any) -> None:
-        pass
-
-    def recv(self, timeout: float | None = None) -> str:
-        if not self.frames:
-            raise TimeoutError
-        return self.frames.pop(0)
-
-    def send(self, data: str) -> None:
-        self.sent.append(json.loads(data))
-
-
-def test_dingtalk_stream_connect(monkeypatch: pytest.MonkeyPatch) -> None:
-    def http(url: str, body: dict[str, Any], headers: dict[str, str]) -> tuple[int, dict[str, Any]]:
-        if url.endswith("/gateway/connections/open"):
-            assert body["clientId"] == "ak" and {"type": "CALLBACK", "topic": dt.BOT_TOPIC} in body["subscriptions"]
-            return 200, {"endpoint": "wss://stream.example/connect", "ticket": "tk"}
-        if url.endswith("/oauth2/accessToken"):
-            return 200, {"accessToken": "t", "expireIn": 7200}
-        assert url.endswith("/messageFiles/download") and body == {"robotCode": "ak", "downloadCode": "dc-1"}
-        return 200, {"downloadUrl": "https://files.example/1"}
-
-    data = _ding(msgtype="picture", content={"downloadCode": "dc-1"})
-    ws = FakeWs([{"type": "SYSTEM", "headers": {"topic": "ping", "messageId": "p1"}, "data": "{\"opaque\":1}"},
-                 {"type": "CALLBACK", "headers": {"topic": dt.BOT_TOPIC, "messageId": "m1"}, "data": json.dumps(data)},
-                 {"type": "SYSTEM", "headers": {"topic": "disconnect", "messageId": "d1"}}])
-    urls: list[str] = []
-    monkeypatch.setattr(dt, "http_json", http)
-    monkeypatch.setattr(dt, "http_get", lambda url: (b"JPEG", "image/jpeg"))
-    monkeypatch.setattr(dt, "ws_connect", lambda url, **kw: urls.append(url) or ws)
-    dt._tokens.clear()
-    got: list[ce.InboundMessage] = []
-    done = threading.Event()
-    channel = dt.DingTalkChannel(ce.InstallationInfo(id="inst", channel_type="dingtalk", config={"app_key": "ak"},
-                                                     secrets={"app_secret": "sk"}, updated_at=""),
-                                 lambda m: (got.append(m), done.set()))
-    ready = threading.Event()
-    channel.connect(threading.Event(), ready.set)  # 收到 disconnect 帧就返回，由 Supervisor 重连
-    assert ready.is_set() and urls == ["wss://stream.example/connect?ticket=tk"]
-    assert ws.sent[0] == {"code": 200, "headers": {"messageId": "p1", "contentType": "application/json"},
-                          "message": "ok", "data": "{\"opaque\":1}"}
-    assert ws.sent[1]["headers"]["messageId"] == "m1" and ws.sent[1]["code"] == 200
-    assert done.wait(5)
-    assert got[0].message_id == "msg-1" and got[0].media[0].data == b"JPEG"
-    assert got[0].media[0].content_type == "image/jpeg" and got[0].media[0].filename.endswith((".jpg", ".jpeg"))
-
-
-def test_dingtalk_open_failure_marks_connection_error() -> None:
-    x = TeamHarness()
-    x.service.set_channel_settings(BOTH)
-    channel = dt.DingTalkChannel(ce.InstallationInfo(id="inst", channel_type="dingtalk", config={"app_key": "ak"},
-                                                     secrets={"app_secret": "sk"}, updated_at=""), None)
-    with pytest.raises(RuntimeError, match="http 503"):
-        channel.connect(threading.Event(), lambda: None)

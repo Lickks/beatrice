@@ -103,22 +103,20 @@ test(acc.case('D-2273', '员工详情「能力 → 集成」：钉钉、泛微�
   assert.deepEqual(await must('GET', `/team/v1/employees/${emp.id}/channels`, { token }), []);
 });
 
-test(acc.case('D-2272', '设置「消息渠道」：钉钉页签列出连了钉钉的数字员工（头像、名字、AppKey、连接中或连接出错），泛微页签为空；断开后钉钉也空了'), async () => {
+test(acc.case('D-2272', '设置「消息渠道」：钉钉页签为空；泛微页签列出连了泛微的数字员工（头像、名字、连接中或连接出错）；断开后泛微也空了'), async () => {
   const { token, space, emp } = await prepare();
-  const appKey = accName('ak');
+  // 钉钉连接时会当场校验凭证，lab 没有真的钉钉应用，所以经接口连泛微
   await must('POST', `/team/v1/employees/${emp.id}/channels`, {
-    token, body: { channel_type: 'dingtalk', config: { app_key: appKey, app_secret: 'acc-secret' } },
+    token, body: { channel_type: 'weaver', config: { robot_token: 'acc-robot-token', callback_secret: accName('cb') } },
   });
   await go(page, `#/settings?space=${space.id}&team=channels`);
   await page.getByRole('heading', { name: '消息渠道', exact: true }).waitFor();
-  const row = page.getByTestId('channel-installation');
-  await seen(row.getByText(emp.name, { exact: true }), '消息渠道里没列出连了钉钉的员工');
-  await seen(row.getByText(`AppKey ${appKey}`, { exact: false }), '行里没有 AppKey');
-  await seen(row.getByText(NOT_LIVE), '行里没有「连接中」或「连接出错」');
+  await seen(page.getByText('还没有数字员工连接钉钉', { exact: true }), '钉钉页签不是空的');
   await press(page.getByRole('tab', { name: /^泛微 E10/ }));
-  await seen(page.getByText('还没有数字员工连接泛微 E10', { exact: true }), '泛微页签不是空的');
-  await press(page.getByRole('tab', { name: /^钉钉/ }));
+  const row = page.getByTestId('channel-installation');
+  await seen(row.getByText(emp.name, { exact: true }), '消息渠道里没列出连了泛微的员工');
+  await seen(row.getByText(NOT_LIVE), '行里没有「连接中」或「连接出错」');
   await press(row.getByRole('button', { name: '断开', exact: true }));
   await press(page.getByRole('alertdialog').getByRole('button', { name: '断开', exact: true }));
-  await seen(page.getByText('还没有数字员工连接钉钉', { exact: true }), '断开后钉钉页签还有这一行');
+  await seen(page.getByText('还没有数字员工连接泛微 E10', { exact: true }), '断开后泛微页签还有这一行');
 });

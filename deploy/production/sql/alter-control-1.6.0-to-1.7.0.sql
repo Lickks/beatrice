@@ -54,7 +54,8 @@
 --     users 新增 ldap_username 和唯一键 uq_control_users_ldap_username  绑定的域账号；存量为空，照旧用本地密码登录
 --   团队协作 · 聊天工具渠道（ADR-0043）：数字员工接钉钉、泛微 E10 这类聊天工具；管理端「聊天工具渠道」按平台打开（开关存在 platform_settings）
 --     新表 team_channel_installations / team_channel_user_bindings / team_channel_binding_tokens /
---       team_channel_chat_bindings / team_channel_inbound_dedup / team_channel_inbound_audit / team_channel_run_deliveries；存量为空
+--       team_channel_chat_bindings / team_channel_inbound_dedup / team_channel_inbound_audit / team_channel_run_deliveries /
+--       team_channel_group_presence（钉钉机器人所在的群）；存量为空
 --   管理端 · 空间清理：
 --     新表 space_cleanup_orders                       清理单与每个目标（账号或节点数据目录）的结果；存量为空。清理规则存在 platform_settings
 --       （space.cleanup.rules / space.cleanup.rule_state），没存过时用内置的默认规则
@@ -938,6 +939,19 @@ CREATE TABLE IF NOT EXISTS team_channel_chat_bindings (
 	CONSTRAINT uq_team_channel_chat_binding UNIQUE (installation_id, external_chat_id, thread_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_channel_group_presence (
+	installation_id VARCHAR(64) NOT NULL, 
+	conversation_id VARCHAR(128) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	title VARCHAR(256) NOT NULL, 
+	last_active_at VARCHAR(40), 
+	mention_count INTEGER NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	updated_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (installation_id, conversation_id), 
+	KEY idx_team_channel_group_activity (installation_id, last_active_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_channel_inbound_audit (
 	id VARCHAR(64) NOT NULL, 
 	installation_id VARCHAR(64) NOT NULL, 
@@ -969,6 +983,7 @@ CREATE TABLE IF NOT EXISTS team_channel_installations (
 	config_json JSON NOT NULL, 
 	secrets_json JSON NOT NULL, 
 	bot_name VARCHAR(256) NOT NULL, 
+	bot_identity_issue VARCHAR(64) NOT NULL, 
 	installer_id VARCHAR(64) NOT NULL, 
 	status VARCHAR(16) NOT NULL, 
 	created_at VARCHAR(40) NOT NULL, 
