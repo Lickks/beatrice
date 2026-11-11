@@ -17,7 +17,7 @@ from urllib.parse import quote
 
 import pytest
 
-from lab import CP_URL, Node, acc_name, http
+from lab import Node, acc_name, http
 
 
 def _zip_with_manifest(folder: str, manifest_rel: str, name: str, description: str = "d") -> str:
@@ -74,24 +74,6 @@ def _operator_home(me: Node) -> PurePosixPath:
     return PurePosixPath(installed["path"]).parents[3]
 
 
-@pytest.mark.case("K-01")
-def test_skill_install_appears_in_list(me: Node) -> None:
-    name = acc_name("skill").replace("_", "-")
-    skill_md = f"---\nname: {name}\ndescription: acc 验收占位技能\n---\n\n# {name}\n"
-    try:
-        installed = me.must("skill_install", {"skill_md": skill_md, "name": name})
-        assert installed["installed"] is True
-
-        listing = me.must("skill_list", {"agent": "claude-code"})
-        names = {e.get("name") for e in listing.get("entries") or listing.get("skills") or []}
-        assert name in names, listing
-
-        readback = me.must("skill_read", {"path": installed["path"]})
-        assert name in (readback.get("content") or readback.get("text") or "")
-    finally:
-        me.rpc("skill_uninstall", {"name": name})
-
-
 @pytest.mark.case("K-08")
 def test_skill_toggle_reflected_in_both_engines(me: Node) -> None:
     """关掉一个技能 → 两个引擎的技能列表里都标为已关闭；重新打开 → 恢复为已开启。"""
@@ -115,23 +97,6 @@ def test_skill_toggle_reflected_in_both_engines(me: Node) -> None:
         assert states() == {"claude-code": True, "codex": True}
     finally:
         me.must("skill_uninstall", {"name": name})
-
-
-@pytest.mark.case("K-02")
-def test_skill_uninstall_removes_from_list_and_disk(me: Node) -> None:
-    name = acc_name("skill").replace("_", "-")
-    skill_md = f"---\nname: {name}\ndescription: acc 验收占位技能\n---\n\n# {name}\n"
-    installed = me.must("skill_install", {"skill_md": skill_md, "name": name})
-
-    r = me.must("skill_uninstall", {"name": name})
-    assert r
-
-    listing = me.must("skill_list", {"agent": "claude-code"})
-    names = {e.get("name") for e in listing.get("entries") or listing.get("skills") or []}
-    assert name not in names, listing
-
-    gone = me.rpc("skill_read", {"path": installed["path"]})
-    assert not gone.ok, "卸载后文件应该已经被删"
 
 
 @pytest.mark.case("K-03")

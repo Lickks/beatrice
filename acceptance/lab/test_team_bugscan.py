@@ -86,30 +86,6 @@ def test_concurrent_edits_with_same_revision_have_exactly_one_winner(me: Node) -
             one_conflict(pair, "team_comment_revision_conflict", f"评论第 {i + 1} 轮")
 
 
-@pytest.mark.case("W-985")
-def test_deleting_an_option_in_use_is_a_conflict_not_a_500(me: Node) -> None:
-    with new_space(me) as space:
-        sid = space["id"]
-        prop = must(team("POST", f"/spaces/{sid}/properties", me, {
-            "name": "acc-tags", "type": "multi_select",
-            "config": {"options": [{"name": "A", "color": "#ff0000"}, {"name": "B", "color": "#00ff00"}]}}),
-            "建多选属性")
-        a, b = prop["config"]["options"]
-        issue = new_issue(me, sid)
-        must(team("PATCH", f"/issues/{issue['id']}", me, {"properties": {prop["id"]: [a["id"]]}}), "设成 [A]")
-
-        def options() -> list[str]:
-            got = must(team("GET", f"/spaces/{sid}/properties", me), "列属性")
-            return [o["id"] for p in got if p["id"] == prop["id"] for o in p["config"]["options"]]
-
-        r = team("PATCH", f"/properties/{prop['id']}", me, {"config": {"options": [b]}})
-        assert (r.status, r.code) == (409, "team_property_option_in_use"), f"{r.status} {r.body!r:.300}"
-        assert options() == [a["id"], b["id"]], "删被占用选项失败后选项被改了"
-        assert must(team("GET", f"/issues/{issue['id']}", me), "读任务")["properties"] == {prop["id"]: [a["id"]]}
-        must(team("PATCH", f"/properties/{prop['id']}", me, {"config": {"options": [a]}}), "删没人用的选项 B")
-        assert options() == [a["id"]]
-
-
 @pytest.mark.case("W-986")
 def test_done_when_round_trips_and_unchanged_edit_adds_no_note(cp: Cp, me: Node) -> None:
     with space_with_employees(cp, me) as (sid, made):
@@ -215,19 +191,6 @@ def blob_request(node: Node, sid: str, *, length: int | None = None, body: bytes
         conn.close()
 
 
-@pytest.mark.case("W-989")
-def test_blob_upload_size_limit_and_membership(me: Node, tmp_account) -> None:
-    outsider = tmp_account().login()
-    with new_space(me) as space:
-        sid = space["id"]
-        r = blob_request(me, sid, length=600 * 1024 * 1024)  # 声明 600 MiB（上限 512 MiB），一个字节都不发
-        assert (r.status, r.code) == (413, "team_blob_too_large"), f"{r.status} {r.body!r:.300}"
-        assert must(team("GET", f"/spaces/{sid}", me), "读空间")["id"] == sid
-        r = blob_request(outsider, sid)
-        assert r.status in (403, 404), f"非成员上传没被拒: {r.status} {r.body!r:.300}"
-        assert blob_request(me, sid).ok, "成员的正常上传不该受影响"
-
-
 @pytest.mark.case("W-990")
 def test_event_stream_closes_after_account_is_disabled(cp: Cp, tmp_account) -> None:
     acct = tmp_account()
@@ -272,30 +235,6 @@ def test_tool_sets_property_by_name_onto_the_recreated_one(me: Node) -> None:
         assert status == 200, f"按名字设属性失败: {status} {body!r:.300}"
         got = must(team("GET", f"/issues/{issue['id']}", me), "读任务")["properties"]
         assert got == {new["id"]: "s1"}, f"值没落到新属性上: {got!r:.300}"
-
-
-@pytest.mark.case("W-992")
-def test_archived_autopilot_rejects_trigger_changes(cp: Cp, me: Node) -> None:
-    with space_with_employees(cp, me) as (sid, made):
-        emp = new_employee(me, sid, made, access="space")
-        ap = new_autopilot(me, sid, emp["id"])
-        base = f"/autopilots/{ap['id']}"
-        trig = must(team("POST", f"{base}/triggers", me, {"kind": "webhook", "label": "acc-hook"}), "加触发器")
-        must(team("DELETE", base, me), "归档自动化")
-
-        def triggers() -> list[tuple[str, bool, str]]:
-            got = must(team("GET", base, me), "读自动化")["triggers"]
-            return [(t["id"], t["enabled"], t["label"]) for t in got]
-
-        before = triggers()
-        assert before == [(trig["id"], True, "acc-hook")]
-        for what, r in (
-            ("加", team("POST", f"{base}/triggers", me, {"kind": "webhook"})),
-            ("改", team("PATCH", f"{base}/triggers/{trig['id']}", me, {"enabled": False, "label": "acc-x"})),
-            ("删", team("DELETE", f"{base}/triggers/{trig['id']}", me)),
-        ):
-            assert (r.status, r.code) == (400, "team_autopilot_archived"), f"{what}触发器: {r.status} {r.body!r:.300}"
-        assert triggers() == before, "归档的自动化触发器被改了"
 
 
 @pytest.mark.case("W-993")

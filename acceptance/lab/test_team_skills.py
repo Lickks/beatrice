@@ -284,27 +284,3 @@ def test_attached_skills_land_in_the_workspace(cp: Cp, me: Node, engine: str) ->
                            description="Reply with a short comment `ok`. Do nothing else.")
         assert wait_run(me, issue2["id"])["status"] == "completed"
         assert on_node(node_id, f"ls {skill_md} 2>/dev/null || echo missing") == "missing"
-
-
-@pytest.mark.case("W-1069")
-def test_import_file_cap_is_512_and_error_says_how_many(cp: Cp, me: Node) -> None:
-    """照 Multica #9823：一个 .skill 包带 512 个支持文件能导入；513 个报 413，报错写清 513 个和 512 的上限。"""
-
-    def bundle(count: int) -> tuple[str, bytes]:
-        name = acc_name("cap")
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w") as zf:
-            zf.writestr(f"{name}/SKILL.md", f"---\nname: {name}\ndescription: acc cap\n---\nbody")
-            for i in range(count):
-                zf.writestr(f"{name}/refs/f{i}.md", f"file {i}")
-        return name, buf.getvalue()
-
-    with space(cp, me) as (sid, _made):
-        name, data = bundle(512)
-        imported = must(team("POST", f"/spaces/{sid}/skills/import", me,
-                             {"blob_id": upload(me, sid, data, f"{name}.skill")}), "导入 512 个支持文件")["skill"]
-        assert len(imported["files"]) == 512
-        name, data = bundle(513)
-        r = team("POST", f"/spaces/{sid}/skills/import", me, {"blob_id": upload(me, sid, data, f"{name}.skill")})
-        assert r.status == 413, r.body
-        assert "would contain 513 files" in str(r.body) and "512 file limit" in str(r.body), r.body

@@ -381,6 +381,9 @@ def test_saved_view_tools_follow_the_view_and_the_caller_sees_only_their_views()
         "name": "Bob only", "config": {"scope": "issues", "filters": {}}}).json()["result"]
     token, _ = e.token(issue_id=a["id"])
     assert [v["name"] for v in e.ok(token, "view_list")] == ["Open"]  # bob 的个人视图看不见
+    h.post(f"/team/v1/spaces/{e.space}/issue-views", headers=e.bob["headers"], json={
+        "name": "Bob shared", "shared": True, "config": {"scope": "issues", "filters": {}}})
+    assert sorted(v["name"] for v in e.ok(token, "view_list")) == ["Bob shared", "Open"]  # 共享的别人的也看得见
     listed = e.ok(token, "view_issues", {"view": "open"})  # 按名字，不分大小写
     assert [i["id"] for i in listed["issues"]] == [a["id"], b["id"]]  # 隐藏的 cancelled 不在，按保存的排序
     assert listed["next_offset"] is None

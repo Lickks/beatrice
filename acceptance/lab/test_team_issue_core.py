@@ -53,18 +53,3 @@ def test_description_attachments_delete_permission_and_issue_reactions(me: Node,
         must(team("DELETE", f"/issues/{iid}/reactions", member, {"emoji": "👍"}))
         reactions = must(team("GET", f"/issues/{iid}", me))["reactions"]
         assert [(r["actor_id"], r["emoji"]) for r in reactions] == [(detail["creator_id"], "👍")]
-
-
-@pytest.mark.case("W-321")
-def test_title_and_description_revision_conflict(me: Node) -> None:
-    with new_space(me) as space:
-        issue = new_issue(me, space["id"], description="acc first")
-        iid, rev = issue["id"], issue["revision"]
-        must(team("PATCH", f"/issues/{iid}", me, {"description": "acc theirs", "expected_revision": rev}))
-        for body in ({"title": "acc mine"}, {"description": "acc mine"}):
-            stale = team("PATCH", f"/issues/{iid}", me, {**body, "expected_revision": rev})
-            assert (stale.status, stale.code) == (409, "team_issue_revision_conflict"), stale.body
-        got = must(team("GET", f"/issues/{iid}", me))
-        assert (got["title"], got["description"], got["revision"]) == ("acc-issue", "acc theirs", rev + 1)
-        saved = must(team("PATCH", f"/issues/{iid}", me, {"description": "acc mine", "expected_revision": got["revision"]}))
-        assert (saved["description"], saved["revision"]) == ("acc mine", rev + 2)

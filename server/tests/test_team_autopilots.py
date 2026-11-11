@@ -6,8 +6,10 @@ import hashlib
 import hmac
 import json
 import uuid
+from collections import deque
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import select
@@ -202,6 +204,8 @@ def test_create_issue_mode_builds_issue_and_enqueues() -> None:
     again = e.call("POST", f"/autopilots/{ap['id']}/trigger")
     assert again["status"] == "skipped" and again["failure_reason"].startswith("recent duplicate autopilot issue")
     assert again["reason_code"] == "already_active" and run["reason_code"] is None
+    rows = {r["id"]: r for r in e.runs(ap["id"])}  # 历史列表里 reason_code 也落库
+    assert rows[again["id"]]["reason_code"] == "already_active" and rows[run["id"]]["reason_code"] is None
 
 
 def test_create_issue_for_private_employee_and_squad() -> None:
@@ -475,6 +479,16 @@ def test_cron_preview_and_trigger_validation() -> None:
     assert trig["timezone"] == "Asia/Shanghai" and trig["next_run_at"]
     assert e.call("GET", f"/autopilots/{ap['id']}")["next_run_at"] == trig["next_run_at"]
 
+    def local_hm(cron: str, count: int) -> list[tuple[int, int]]:
+        runs = e.call("POST", f"/spaces/{e.space}/autopilots/cron-preview",
+                      json={"cron_expression": cron, "timezone": "Asia/Shanghai", "count": count})["next_runs"]
+        assert len(runs) == count, runs
+        local = [datetime.fromisoformat(r.replace("Z", "+00:00")).astimezone(ZoneInfo("Asia/Shanghai")) for r in runs]
+        return [(t.hour, t.minute) for t in local]
+
+    assert set(local_hm("0 9-18/2 * * *", 10)) <= {(h, 0) for h in (9, 11, 13, 15, 17)}
+    assert all(9 <= h <= 17 for h, _ in local_hm("*/15 9-17 * * *", 12))
+
 
 def test_strict_params_and_archived_autopilot_rejects_trigger_changes() -> None:
     e = Env()
@@ -486,18 +500,26 @@ def test_strict_params_and_archived_autopilot_rejects_trigger_changes() -> None:
     ap = e.autopilot()
     assert e.raw("POST", f"/autopilots/{ap['id']}/triggers", json={"kind": "webhook", "enabled": "false"}
                  ).status_code == 400
-    trig = e.webhook(ap["id"])
+    trig = e.webhook(ap["id"], label="acc-hook")
     assert e.raw("PATCH", f"/autopilots/{ap['id']}/triggers/{trig['id']}", json={"enabled": "false"}).status_code == 400
     e.call("DELETE", f"/autopilots/{ap['id']}")  # 归档
+
+    def triggers() -> list[tuple[str, bool, str]]:
+        return [(t["id"], t["enabled"], t["label"]) for t in e.call("GET", f"/autopilots/{ap['id']}")["triggers"]]
+
+    before = triggers()
     base = f"/autopilots/{ap['id']}/triggers"
     for method, path, body in (
             ("POST", base, {"kind": "webhook"}),
             ("PATCH", f"{base}/{trig['id']}", {"enabled": False}),
+            ("PATCH", f"{base}/{trig['id']}", {"enabled": False, "label": "acc-x"}),
+            ("PATCH", f"{base}/{trig['id']}", {"label": "acc-x"}),
             ("DELETE", f"{base}/{trig['id']}", None),
             ("POST", f"{base}/{trig['id']}/rotate-webhook-token", None),
             ("PUT", f"{base}/{trig['id']}/signing-secret", {"signing_secret": "x" * 32})):
         r = e.raw(method, path, json=body) if body is not None else e.raw(method, path)
         assert (r.status_code, r.json()["code"]) == (400, "team_autopilot_archived"), (method, path, r.text)
+    assert triggers() == before == [(trig["id"], True, "acc-hook")], "归档的自动化触发器被改了"
 
 
 # ---------------------------------------------------------------------------
@@ -782,6 +804,26 @@ def test_webhook_bad_credentials_exhaust_ip_budget() -> None:
     r = e.hook("/team/hooks/autopilots/awt_nope", {"a": 1})
     assert r.status_code == 429 and r.json() == {"error": "rate limit exceeded"} and int(r.headers["Retry-After"]) >= 1
     assert e.hook(good, {"a": 1}).status_code == 429
+
+
+def test_paused_webhook_is_ignored_and_the_ip_window_reopens() -> None:
+    e = Env()
+    ap = e.autopilot(execution_mode="run_only")
+    good = e.webhook(ap["id"])["webhook_path"]
+    e.call("PATCH", f"/autopilots/{ap['id']}", json={"status": "paused"})
+    assert e.hook(good, {"a": 1}).json()["status"] == "ignored"  # 暂停的投递只记成忽略
+    for i in range(40):  # 坏凭证打满这个 IP 的额度
+        if e.hook(f"/team/hooks/autopilots/awt_nope{i}", {"a": 1}).status_code == 429:
+            break
+    else:
+        raise AssertionError("bad-credential budget never hit 429")
+    r = e.hook(good, {"a": 1})
+    assert r.status_code == 429 and 1 <= int(r.headers["Retry-After"]) <= 60
+    # 把窗口里的命中时间都往前推过一分钟，等同于窗口滑过去
+    svc = e.h.ctx.services["autopilots"]
+    for key in list(svc._hits):  # noqa: SLF001
+        svc._hits[key] = deque(t - 61 for t in svc._hits[key])  # noqa: SLF001
+    assert e.hook(good, {"a": 1}).json()["status"] == "ignored"
 
 
 def test_webhook_absolute_ip_ceiling_counts_every_request() -> None:

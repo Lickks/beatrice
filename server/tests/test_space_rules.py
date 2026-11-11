@@ -107,6 +107,14 @@ def test_order_runs_each_account_and_records_results(env) -> None:
     assert done["finished_at"]
 
 
+def test_unselected_account_gets_no_clean_call(env) -> None:
+    order = env.cleanup.clean({"targets": [{"user_id": "u1", "items": TMP}]})
+    done = env.cleanup.order_get({"order_id": order["id"]})
+    assert done["status"] == "done"
+    assert [r["username"] for r in done["results"]] == ["alice"]
+    assert [p.get("user_id") for _, m, p in env.calls if m == "space_clean"] == ["u1"]
+
+
 def test_paths_order_is_browse_and_failures_are_partial(env) -> None:
     env.failing.add("u2")
     order = env.cleanup.clean({"targets": [{"user_id": "u1", "paths": ["home/x"]}, {"user_id": "u2", "paths": ["home/y"]}]})

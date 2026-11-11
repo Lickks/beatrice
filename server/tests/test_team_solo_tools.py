@@ -91,6 +91,23 @@ def test_other_users_spaces_are_invisible() -> None:
     assert e.call(token, "issue_list", {"space": "secret"}).status_code == 404
 
 
+def test_removed_member_loses_the_space_and_its_issues() -> None:
+    e = SoloEnv()
+    e.h.client.post(f"/team/v1/spaces/{e.space}/members", json={"user_id": e.bob["id"], "role": "member"},
+                    headers=e.alice["headers"])
+    token = e.solo_token(e.bob)
+    other = e.new_space("Gone", "gone", "GON")
+    e.h.client.post(f"/team/v1/spaces/{other}/members", json={"user_id": e.bob["id"], "role": "member"},
+                    headers=e.alice["headers"])
+    foreign = e.issue(other)
+    assert other in {s["id"] for s in e.ok(token, "space_list")["spaces"]}
+    r = e.h.client.delete(f"/team/v1/spaces/{other}/members/{e.bob['id']}", headers=e.alice["headers"])
+    assert r.status_code == 200, r.text
+    assert other not in {s["id"] for s in e.ok(token, "space_list")["spaces"]}
+    r = e.call(token, "issue_get", {"space": e.space, "issue_id": foreign["id"]})
+    assert r.status_code in (403, 404), r.text
+
+
 def _all_names(e: SoloEnv, token: str) -> set[str]:
     return {t["name"] for c in e.list_tools(token)["categories"] for t in e.list_tools(token, c["name"])["tools"]}
 
@@ -107,6 +124,7 @@ def test_employee_only_tools_are_hidden_and_unknown() -> None:
     # 界面上人也能做的：工作流、唤醒、视图、目标的建 / 放行 / 收尾、按次重跑
     assert {"workflow_create", "project_workflow_set", "issue_wakeup_create", "view_list", "goal_create",
             "goal_pause", "issue_rerun_task"} <= names
+    assert {"employee_archive", "employee_env_get", "workflow_list"} <= names
     for hidden in ("issue_wakeup_checkin", "goal_achieve", "goal_submit", "goal_escalate", "goal_question_ask", "chat_history",
                    "squad_activity", "space_delete", "space_member_add", "space_member_set_role"):
         assert hidden not in names

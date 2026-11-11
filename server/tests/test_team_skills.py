@@ -739,3 +739,18 @@ def test_ensure_frontmatter_fills_blank_or_non_string_description() -> None:
         ("a", "Instructions for the team-x skill.")
     ok = "---\nname: mine\ndescription: d\n---\nbody"
     assert sk.ensure_frontmatter(ok, "team-x", "other") == ok
+
+
+def test_import_route_takes_512_support_files_and_refuses_513() -> None:
+    e = Env()
+
+    def bundle(name: str, count: int) -> str:
+        files = {f"{name}/SKILL.md": f"---\nname: {name}\ndescription: acc cap\n---\nbody"}
+        files.update({f"{name}/refs/f{i}.md": f"file {i}" for i in range(count)})
+        return e.upload(e.bob, _zip(files), f"{name}.skill")
+
+    imported = e.ok("POST", f"/team/v1/spaces/{e.space}/skills/import", e.bob, {"blob_id": bundle("cap", 512)})
+    assert len(imported["skill"]["files"]) == 512
+    r = e.req("POST", f"/team/v1/spaces/{e.space}/skills/import", e.bob, {"blob_id": bundle("cap2", 513)})
+    assert r.status_code == 413 and r.json()["code"] == "team_skill_too_large", r.text
+    assert "513 files" in r.text and "512 file limit" in r.text

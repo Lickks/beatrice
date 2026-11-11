@@ -6,8 +6,6 @@
 from __future__ import annotations
 
 import json
-import time
-import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -97,31 +95,3 @@ def test_skill_labels_delivery_replay_and_rule_versions(cp: Cp, me: Node) -> Non
 
 def retry_after(resp: Any) -> int:
     return int({k.lower(): v for k, v in resp.headers.items()}["retry-after"])
-
-
-@pytest.mark.case("W-97")
-@pytest.mark.slow(180)
-def test_webhook_bad_credentials_block_the_source_ip(cp: Cp, me: Node) -> None:
-    """排在最后跑：打满后这个来源 IP 一分钟内所有 webhook 都 429，收尾等它放开。"""
-    with space_with_employees(cp, me) as (sid, made):
-        emp = new_employee(me, sid, made, access="space")["id"]
-        ap = new_autopilot(me, sid, emp)
-        try:
-            must(team("PATCH", f"/autopilots/{ap['id']}", me, {"status": "paused"}), "暂停")  # 投递只记成忽略
-            good = must(team("POST", f"/autopilots/{ap['id']}/triggers", me, {"kind": "webhook"}), "加 webhook")
-            assert hook(good["webhook_path"], {"a": 1}).body["status"] == "ignored"
-            # 每次换一个不存在的 token：额度按来源 IP 算，不按 token；本轮前面用例的坏凭证也算在里面
-            statuses = []
-            for _ in range(31):
-                statuses.append(hook(f"/team/hooks/autopilots/awt_acc{uuid.uuid4().hex}", {"a": 1}).status)
-                if statuses[-1] != 404:
-                    break
-            assert statuses[-1] == 429 and set(statuses[:-1]) <= {404}, statuses
-            blocked = hook(good["webhook_path"], {"a": 1})
-            assert blocked.status == 429 and blocked.body == {"error": "rate limit exceeded"}, blocked.body
-            wait = retry_after(blocked)
-            assert 1 <= wait <= 60, wait
-            time.sleep(wait + 1)
-            assert hook(good["webhook_path"], {"a": 1}).body["status"] == "ignored"  # 窗口滑过去就放开
-        finally:
-            stop_runs(me, ap["id"])

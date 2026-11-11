@@ -231,6 +231,58 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(response.json()["code"], "fs_upload_failed")
         self.assertIn("boom", response.json()["error"])
 
+    def test_upload_anonymous_is_401_before_body_is_read(self) -> None:
+        with mock.patch("awb_node.app._fs_upload_stream", side_effect=AssertionError("body read before auth")) as stream:
+            response = self.client.post(
+                "/fs/upload",
+                params={"workspace": "proj", "path": "uploads/anon.bin"},
+                content=b"x" * 16,
+            )
+        self.assertEqual(response.status_code, 401, response.text)
+        stream.assert_not_called()
+
+    def test_upload_over_declared_limit_is_413_and_writes_nothing(self) -> None:
+        with mock.patch("awb_common.admin.platform_settings.upload_max_bytes", return_value=8):
+            response = self._upload(self.alice_token, "uploads/big.bin", b"x" * 16)
+        self.assertEqual(response.status_code, 413, response.text)
+        self.assertEqual(response.json()["code"], "fs_too_large")
+        self.assertEqual(self._download(self.alice_token, "uploads/big.bin").status_code, 404)
+
+    def test_upload_staged_overflow_maps_to_413(self) -> None:
+        from awb_node.app import _StagedUploadTooLarge
+
+        with mock.patch("awb_node.app._fs_upload_stream", new=mock.AsyncMock(side_effect=_StagedUploadTooLarge(8))):
+            response = self._upload(self.alice_token, "uploads/big.bin", b"x" * 4)
+        self.assertEqual(response.status_code, 413, response.text)
+        self.assertEqual(response.json()["code"], "fs_too_large")
+        self.assertEqual(response.json()["error"], "file too large (max 8 bytes)")
+
+    def test_agent_capabilities_without_agent_is_400_over_http(self) -> None:
+        for params in ({}, {"agent": "not-a-real-agent"}):
+            response = self._rpc(self.alice_token, "agent_capabilities", params)
+            self.assertEqual(response.status_code, 400, response.text)
+            self.assertEqual(response.json()["code"], "bad_params")
+
+    def test_fs_watch_passes_hide_meta_files_query_to_bridge(self) -> None:
+        from awb_node.workspace.fs_watch import WorkspaceWatchHost
+
+        self.assertEqual(self._rpc(self.alice_token, "fs_mkdir", {"workspace": "proj", "path": "meta_dir"}).status_code, 200)
+        seen: list[bool] = []
+
+        async def fake_bridge(_host, websocket, *, operator_id, root, hide_meta_files=True):
+            seen.append(hide_meta_files)
+            await websocket.accept()
+            await websocket.close()
+
+        with mock.patch.object(WorkspaceWatchHost, "bridge_websocket", fake_bridge):
+            for query in ("", "&hide_meta_files=1", "&hide_meta_files=0"):
+                with self.client.websocket_connect(
+                    f"/fs/watch?workspace=proj&path=meta_dir{query}",
+                    headers=self._headers(self.alice_token),
+                ):
+                    pass
+        self.assertEqual(seen, [True, True, False])
+
     def test_execution_node_excludes_global_routes_and_admin_rpc(self) -> None:
         paths = {getattr(route, "path", "") for route in self.app.routes}
         self.assertNotIn("/auth/login", paths)

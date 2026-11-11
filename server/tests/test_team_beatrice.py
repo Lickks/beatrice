@@ -150,6 +150,11 @@ def test_solo_tool_enables_amadeus_in_a_space_created_by_tool() -> None:
     assert emp["created"] is True and emp["system_key"] == SYSTEM_KEY and emp["name"] == "Amadeus"
     assert (emp["owner_id"], emp["access"], emp["model"], emp["effort"]) == (alice["id"], "space", "m-default", "high")
     assert [u["id"] for _, u in h.pushed] == [emp["id"]]
+    listed = h.client.get(f"/team/v1/spaces/{sid}/employees", headers=alice["headers"]).json()["result"]
+    assert [e["id"] for e in listed] == [emp["id"]]
+    names = {t["name"] for t in h.client.post("/team/node/v1/tools/list", json={"token": token, "category": "employee"},
+                                              headers=h.default_node["headers"]).json()["result"]["tools"]}
+    assert "employee_assistant_enable" in names
 
     again = _tool(h, token, "employee_assistant_enable", space=sid, engine="claude", language="en").json()["result"]
     assert (again["id"], again["created"], again["engine"]) == (emp["id"], False, "codex")

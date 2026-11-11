@@ -187,6 +187,17 @@ class LdapLoginTests(unittest.TestCase):
         self.assertEqual(created["operator"]["ldap_username"], "lisi")
         self.assertEqual(self.login("lisi", "ls-pw")["user"]["username"], "lisi")
 
+    def test_deleting_opened_domain_account_falls_back_to_not_provisioned(self) -> None:
+        self.enable()
+        created = self.service.create_operator(
+            {"username": "lisi", "display_name": "李四", "home_node_id": self.node_id, "ldap_username": "lisi"},
+            lambda *_: {"ok": True},
+        )
+        self.assertEqual(self.login("lisi", "ls-pw")["user"]["username"], "lisi")
+        self.service.delete_operator(created["operator"]["id"])
+        with self.assertRaises(AccountNotProvisionedError):
+            self.login("lisi", "ls-pw")
+
     def test_batch_open_reports_each_item(self) -> None:
         self.enable()
         pushed: list[str] = []

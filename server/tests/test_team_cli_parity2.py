@@ -85,7 +85,8 @@ def test_solo_wakeup_defaults_to_the_assigned_employee() -> None:
     w = e.ok(token, "issue_wakeup_create", {"issue_id": assigned["identifier"], "instruction": "check back",
                                             "kind": "at", "after": "1h"})
     assert w["employee_id"] == e.emp
-    assert [x["id"] for x in e.ok(token, "issue_wakeup_list", {"issue_id": assigned["identifier"]})] == [w["id"]]
+    listed = e.ok(token, "issue_wakeup_list", {"issue_id": assigned["identifier"]})
+    assert [(x["id"], x["created_by"]) for x in listed] == [(w["id"], e.alice["id"])]
     e.ok(token, "issue_wakeup_delete", {"issue_id": assigned["identifier"], "wakeup_id": w["id"]})
     assert e.ok(token, "issue_wakeup_list", {"issue_id": assigned["identifier"]}) == []
     plain = e.issue()
@@ -178,6 +179,8 @@ def test_solo_manages_goals_and_employees_cannot() -> None:
     assert e.ok(token, "goal_pause", {"goal_id": goal["id"]})["pause_reason"] == "manual"
     assert e.ok(token, "goal_resume", {"goal_id": goal["id"]})["paused"] is False
     assert code(e.call(token, "goal_achieve", {"goal_id": goal["id"]})) == (404, "UNKNOWN_TOOL")
+    for gone in ("goal_verifier_propose", "goal_checks_run"):  # 判据那一套的工具没了
+        assert code(e.call(token, gone, {"goal_id": goal["id"]})) == (404, "UNKNOWN_TOOL")
     other = e.ok(token, "goal_create", {"title": "Other", "owner": "Eve", "done_when": "x"})
     assert other["token_budget"] is None  # 不给额度就是不限
     assert e.ok(token, "goal_cancel", {"goal_id": other["id"]})["status"] == "cancelled"

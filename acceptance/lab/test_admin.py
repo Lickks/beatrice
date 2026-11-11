@@ -61,13 +61,6 @@ def _wait_settings_applied(cp: Cp, timeout: float = 60.0) -> dict:
     return settings
 
 
-def _empty_zip_bytes() -> bytes:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w"):
-        pass
-    return buf.getvalue()
-
-
 def _upload_release_asset(version: str, platform: str, content: bytes) -> "object":
     # 元数据走 query + X-Filename，body 是原始 ZIP 字节（服务端先认管理员、再按块读）。
     query = urllib.parse.urlencode({"version": version, "platform": platform})
@@ -186,18 +179,6 @@ def test_node_delete_requires_disabled(cp: Cp) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.case("C-31")
-def test_engine_latest_check_is_cached_until_forced(cp: Cp) -> None:
-    first = cp.must("admin_engine_update_check", {"force": True})
-    started = time.monotonic()
-    second = cp.must("admin_engine_update_check")
-    assert time.monotonic() - started < 1.0, "第二次查最新版本没走缓存"
-    assert second == first
-    time.sleep(1.1)  # checked_at 精确到秒
-    forced = cp.must("admin_engine_update_check", {"force": True})
-    assert forced["checked_at"] != first["checked_at"]
-
-
 def _wait_for_ssh_gate(me: Node, host: str, *, disabled: bool, timeout: float = 40.0) -> None:
     """节点侧 ``ssh_upload_enabled()`` 是直读 DB、带 30s 本地缓存的 —— 与
     ``admin_platform_settings_get`` 的 ``sync.nodes[*].applied`` 是两套完全不
@@ -298,41 +279,6 @@ def test_compliance_overview_aggregates_by_operator(cp: Cp) -> None:
 # ---------------------------------------------------------------------------
 # C-05 / C-06 客户端版本发布
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.case("C-05")
-def test_client_release_publish_and_withdraw_updates_manifest(cp: Cp) -> None:
-    version = f"999.0.0-acc.{uuid.uuid4().hex[:8]}"
-    platform = "win32-x64"
-    try:
-        before = http("GET", f"{CP_URL}/client-updates/manifest-{platform}.json")
-        before_etag = _header(before, "ETag")
-
-        asset = _upload_release_asset(version, platform, _empty_zip_bytes())
-        assert asset.ok, asset.body
-        info = asset.result
-
-        cp.must(
-            "admin_client_release_save",
-            {
-                "version": version,
-                "contentByLocale": NOTICE,
-                "assets": {platform: {"file": info["file"], "sha256": info["sha256"], "size": info["size"]}},
-            },
-        )
-        published = cp.must("admin_client_release_publish", {"version": version})
-        assert published["status"] == "published"
-
-        after = http("GET", f"{CP_URL}/client-updates/manifest-{platform}.json")
-        assert after.status == 200
-        assert after.body["app"]["version"] == version
-        assert _header(after, "ETag") != before_etag
-
-        cp.must("admin_client_release_withdraw", {"version": version})
-        withdrawn = http("GET", f"{CP_URL}/client-updates/manifest-{platform}.json")
-        assert withdrawn.status == 404 or withdrawn.body.get("app", {}).get("version") != version
-    finally:
-        pass  # withdraw 已把它踢出 current；产品没提供发布记录删除 RPC。
 
 
 @pytest.mark.case("C-06")

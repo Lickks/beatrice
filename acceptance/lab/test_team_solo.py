@@ -15,10 +15,9 @@ from typing import Any
 import pytest
 
 from lab import Cp, Node, acc_name
-from test_team_employees import (TARGET_HOST, TARGET_PASSWORD, TARGET_USER, add_member, lab_model, new_employee, on_node,
-                                 space_with_employees)
+from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER, lab_model, new_employee, on_node, space_with_employees
 from test_team_spaces import new_space
-from test_team_tools import NODE_PORT, must, need_docker, new_issue, team
+from test_team_tools import NODE_PORT, must, need_docker, team
 
 
 def code_of(body: dict[str, Any]) -> str:
@@ -79,74 +78,6 @@ def test_toggle_defaults_on_and_persists(cp: Cp, tmp_account) -> None:
     assert team("PATCH", "/me", node, {"solo_team_tools": "no"}).status == 400
     set_toggle(node, True)
     assert must(team("GET", "/me", node), "读我")["solo_team_tools"] is True
-
-
-@pytest.mark.case("W-914")
-@pytest.mark.weekly
-def test_other_spaces_are_invisible_and_several_spaces_need_a_name(cp: Cp, me: Node, tmp_account) -> None:
-    need_docker()
-    node_id = str(me.login["node"]["id"])
-    acct = tmp_account()
-    outsider = acct.login()
-    with new_space(me) as mine, new_space(me) as other:
-        add_member(me, mine["id"], acct.user_id)
-        add_member(me, other["id"], acct.user_id)
-        foreign = new_issue(me, other["id"])
-        session_id = acc_name("solo")
-        token = issue_token(outsider, session_id)
-        assert token
-        try:
-            status, body = call(node_id, token, "space_list")
-            assert status == 200
-            assert {mine["id"], other["id"]} <= {s["id"] for s in body["result"]["spaces"]}
-            # 在两个团队空间里，不带 space 要返回清楚的错误，并列出可选空间
-            status, body = call(node_id, token, "issue_list")
-            assert status == 400 and code_of(body) == "SPACE_REQUIRED", f"{status} {body!r:.300}"
-            # 把自己从另一个空间移出后，那个空间的任务就读不到了
-            must(team("DELETE", f"/spaces/{other['id']}/members/{acct.user_id}", me), "移出成员")
-            status, body = call(node_id, token, "space_list")
-            assert other["id"] not in [s["id"] for s in body["result"]["spaces"]]
-            status, body = call(node_id, token, "issue_get", space=mine["id"], issue_id=foreign["id"])
-            assert status in (403, 404), f"跨空间读到了任务: {status} {body!r:.300}"
-        finally:
-            team("DELETE", f"/me/solo-token/{session_id}", outsider)
-
-
-@pytest.mark.case("W-915")
-@pytest.mark.weekly
-def test_user_tools_match_the_ui_and_hide_run_context_ones(cp: Cp, me: Node) -> None:
-    need_docker()
-    node_id = str(me.login["node"]["id"])
-    with space_with_employees(cp, me) as (sid, made), solo_token(me) as token:
-        status, body = listing(node_id, token)
-        assert status == 200, f"{status} {body!r:.300}"
-        names = set()
-        for cat in body["result"]["categories"]:
-            status, body = listing(node_id, token, cat["name"])
-            names |= {t["name"] for t in body["result"]["tools"]}
-        # 用户在 Team 界面上能做的：任务、附件、员工（含环境变量）、小队、技能、自动化、仓库
-        assert {"space_list", "issue_create", "issue_comment_add", "attachment_upload", "attachment_download",
-                "employee_create", "employee_update", "employee_archive", "employee_env_get", "employee_env_set",
-                "squad_create", "squad_member_set_role", "skill_create", "autopilot_create",
-                "repo_list", "repo_add", "repo_remove", "repo_checkout"} <= names
-        # 人在界面上也能做的：工作流、唤醒、视图、目标
-        assert {"issue_wakeup_create", "view_list", "workflow_list", "goal_create"} <= names
-        # 只有运行中的员工才用得上的：隐藏，调用当不存在
-        assert not {n for n in names if n.startswith("chat_")}
-        for hidden in ("chat_history", "squad_activity", "goal_submit"):
-            assert hidden not in names, hidden
-            status, body = call(node_id, token, hidden, space=sid)
-            assert status == 404 and code_of(body) == "UNKNOWN_TOOL", f"{hidden}: {status} {body!r:.300}"
-        # 开放的工具按用户本人的权限走：自己是空间 owner，建员工、读写环境变量都成立
-        status, body = call(node_id, token, "employee_create", space=sid, name=acc_name("solo-emp"), engine="claude",
-                            model=lab_model(me, sid, "claude"))
-        assert status == 200, f"{status} {body!r:.300}"
-        emp = body["result"]
-        made.append(emp)  # 收尾由 space_with_employees 删账号和节点数据
-        assert emp["owner_id"] == me.login["user"]["id"]
-        status, body = call(node_id, token, "employee_env_set", space=sid, employee_id=emp["id"], env={"ACC_X": "1"})
-        assert status == 200 and body["result"] == {"env": {"ACC_X": "1"}}, f"{status} {body!r:.300}"
-        assert must(team("GET", f"/employees/{emp['id']}/env", me), "读环境变量") == {"env": {"ACC_X": "1"}}
 
 
 @pytest.mark.case("W-917")

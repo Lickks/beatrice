@@ -287,6 +287,14 @@ def test_install_claude_skill_defaults_to_user(tmp_path: Path) -> None:
     listed = list_agent_skills(None, agent="claude-code", personal_root=personal, home_dir=home)
     assert any(s["name"] == "demo-install" for s in listed["skills"])
 
+    from awb_common.store.types import AuthContext, Operator
+    from awb_node.rpc import RpcRouter
+
+    operator = Operator(id="op_1", name="alice", display_name="Alice", personal_root=str(personal),
+                        created_at="2026-01-01T00:00:00+08:00", active=True, home_dir=str(home))
+    read = RpcRouter.__new__(RpcRouter).skill_read(AuthContext(kind="operator", operator=operator), {"path": out["path"]})
+    assert "Installed skill" in read["content"]
+
 
 def test_install_fills_the_description_codex_requires(tmp_path: Path) -> None:
     """Codex 跳过缺 description / 没有头的 SKILL.md（Multica #9346）：单个 SKILL.md 和 zip 包装进个人目录前都补齐，
@@ -498,6 +506,21 @@ def test_install_skill_package_and_uninstall(tmp_path: Path) -> None:
     assert gone["uninstalled"] is True
     assert not dest.exists()
     assert not link.exists()
+    listed = list_agent_skills(None, agent="claude-code", personal_root=personal, home_dir=home)
+    assert not any(s["name"] == "zip-skill" for s in listed["skills"])
+
+
+def test_install_md_skill_then_uninstall_drops_it_from_list(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    body = "---\nname: md-skill\ndescription: Installed by md\n---\n\n# Md\n"
+    install_claude_skill(skill_md=body, personal_root=personal, home_dir=home)
+    listed = list_agent_skills(None, agent="claude-code", personal_root=personal, home_dir=home)
+    assert any(s["name"] == "md-skill" for s in listed["skills"])
+    uninstall_claude_skill(name="md-skill", personal_root=personal, home_dir=home)
+    listed = list_agent_skills(None, agent="claude-code", personal_root=personal, home_dir=home)
+    assert not any(s["name"] == "md-skill" for s in listed["skills"])
 
 
 @pytest.mark.skipif(os.name == "nt", reason='需要 symlink 权限（Windows 非开发者模式下创建符号链接被拒）')

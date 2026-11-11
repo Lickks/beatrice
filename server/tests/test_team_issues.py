@@ -152,6 +152,9 @@ def test_facet_counts_drop_own_dimension() -> None:
     # 我的任务口径：scope 跟列表一致
     mine = facets("scope=created")
     assert mine["total"] == 2
+    # 数字和列表同口径：同样的条件，列表条数 = 分面里对应的计数
+    listed = e.list("priority=urgent&status=todo")["issues"]
+    assert len(listed) == 1 == e.list("priority=urgent", "issues/facets")["facets"]["status"]["todo"]
     assert e.req("GET", f"/spaces/{e.space}/issues/facets", e.carol).status_code == 404
 
 
@@ -302,13 +305,15 @@ def test_label_list_reports_usage_count() -> None:
     e = Env()
     used = e.req("POST", f"/spaces/{e.space}/labels", json={"name": "used", "color": "#00ff00"}).json()["result"]
     e.req("POST", f"/spaces/{e.space}/labels", json={"name": "idle", "color": "#00ff00"})
-    for _ in range(2):
-        issue = e.create()
+    issues = [e.create() for _ in range(2)]
+    for issue in issues:
         e.req("POST", f"/issues/{issue['id']}/labels", json={"label_id": used["id"]})
     counts = lambda: {x["name"]: x["usage_count"] for x in e.req("GET", f"/spaces/{e.space}/labels").json()["result"]}
     assert counts() == {"used": 2, "idle": 0}
-    e.req("DELETE", f"/issues/{issue['id']}/labels/{used['id']}")
+    e.req("DELETE", f"/issues/{issues[0]['id']}/labels/{used['id']}")
     assert counts() == {"used": 1, "idle": 0}
+    e.req("DELETE", f"/issues/{issues[1]['id']}")  # 删任务后标签使用数归零
+    assert counts() == {"used": 0, "idle": 0}
 
 
 def test_list_property_types_multi_text_and_multi_url() -> None:
@@ -458,6 +463,7 @@ def test_outsider_gets_404_everywhere() -> None:
     e = Env()
     issue = e.create()
     label = e.req("POST", f"/spaces/{e.space}/labels", json={"name": "l", "color": "#000000"}).json()["result"]
+    mine = e.req("POST", f"/issues/{issue['id']}/comments", json={"content": "owner says"}).json()["result"]
     c = e.carol
     for method, path, body in (
         ("GET", f"/spaces/{e.space}/issues", None),
@@ -469,12 +475,27 @@ def test_outsider_gets_404_everywhere() -> None:
         ("GET", f"/issues/{issue['id']}/children", None),
         ("GET", f"/spaces/{e.space}/labels", None),
         ("PATCH", f"/labels/{label['id']}", {"name": "z"}),
+        ("GET", f"/issues/{issue['id']}/comments", None),
+        ("POST", f"/issues/{issue['id']}/comments", {"content": "x"}),
+        ("GET", f"/issues/{issue['id']}/timeline", None),
+        ("PATCH", f"/comments/{mine['id']}", {"content": "z"}),
         ("GET", f"/spaces/{e.space}/properties", None),
         ("GET", f"/spaces/{e.space}/statuses", None),
         ("GET", "/issues/tiss_missing", None),
     ):
         assert e.req(method, path, c, json=body).status_code == 404, (method, path)
     assert e.req("GET", f"/issues/{issue['id']}").json()["result"]["title"] == "T"
+
+
+def test_comment_edit_is_author_or_space_owner() -> None:
+    e = Env()
+    issue = e.create()
+    theirs = e.req("POST", f"/issues/{issue['id']}/comments", e.alice, json={"content": "owner says"}).json()["result"]
+    r = e.req("PATCH", f"/comments/{theirs['id']}", e.bob, json={"content": "bob edits"})
+    assert r.status_code == 403, r.text
+    mine = e.req("POST", f"/issues/{issue['id']}/comments", e.bob, json={"content": "bob says"}).json()["result"]
+    r = e.req("PATCH", f"/comments/{mine['id']}", e.alice, json={"content": "edited by owner"})
+    assert r.status_code == 200 and r.json()["result"]["content"] == "edited by owner", r.text
 
 
 def test_expected_revision_is_validated_and_multiselect_option_removal() -> None:
@@ -492,7 +513,12 @@ def test_expected_revision_is_validated_and_multiselect_option_removal() -> None
     assert e.patch(issue["id"], properties={tags["id"]: [a]}).status_code == 200
     only_a = {"config": {"options": [{"id": a, "name": "A", "color": "#ff0000"}]}}
     only_b = {"config": {"options": [{"id": b, "name": "B", "color": "#00ff00"}]}}
-    assert e.req("PATCH", f"/properties/{tags['id']}", json=only_b).status_code == 409
+    denied = e.req("PATCH", f"/properties/{tags['id']}", json=only_b)
+    assert denied.status_code == 409 and denied.json()["code"] == "team_property_option_in_use"
+    # 409 后选项没被改、任务上的属性值没被改
+    props = e.req("GET", f"/spaces/{e.space}/properties").json()["result"]
+    assert [o["id"] for p in props if p["id"] == tags["id"] for o in p["config"]["options"]] == [a, b]
+    assert e.req("GET", f"/issues/{issue['id']}").json()["result"]["properties"] == {tags["id"]: [a]}
     assert e.req("PATCH", f"/properties/{tags['id']}", json=only_a).status_code == 200
     assert e.req("PATCH", f"/properties/{tags['id']}", json={"position": "x"}).status_code == 400
 
@@ -522,3 +548,34 @@ def test_select_property_takes_up_to_200_options() -> None:
             "name": f"Over {kind}", "type": kind,
             "config": {"options": opts + [{"name": "one more", "color": "#00ff00"}]}})
         assert over.status_code == 400 and "1 to 200 options" in over.text
+
+
+def test_stale_title_or_description_is_a_conflict_and_each_save_bumps_revision() -> None:
+    e = Env()
+    issue = e.create(description="acc first")
+    rev = issue["revision"]
+    assert e.patch(issue["id"], description="acc theirs", expected_revision=rev).status_code == 200
+    for body in ({"title": "acc mine"}, {"description": "acc mine"}):
+        r = e.patch(issue["id"], expected_revision=rev, **body)
+        assert (r.status_code, r.json()["code"]) == (409, "team_issue_revision_conflict"), r.text
+    got = e.req("GET", f"/issues/{issue['id']}").json()["result"]
+    assert (got["title"], got["description"], got["revision"]) == ("T", "acc theirs", rev + 1)
+    saved = e.patch(issue["id"], description="acc mine", expected_revision=got["revision"])
+    assert saved.status_code == 200 and saved.json()["result"]["revision"] == rev + 2
+
+
+def test_each_field_edit_bumps_revision_and_timeline_keeps_order() -> None:
+    e = Env()
+    issue = e.create()
+    assert issue["revision"] == 1
+    steps = ({"title": "renamed"}, {"status": "in_progress"}, {"priority": "high"},
+             {"assignee_type": "member", "assignee_id": e.alice["id"]})
+    for n, body in enumerate(steps, start=2):
+        r = e.patch(issue["id"], **body)
+        assert r.status_code == 200 and r.json()["result"]["revision"] == n, r.text
+    assert e.patch(issue["id"], status="acc-no-such-status").status_code == 400
+    detail = e.req("GET", f"/issues/{issue['id']}").json()["result"]
+    assert detail["status"] == "in_progress" and detail["revision"] == 5
+    entries = e.req("GET", f"/issues/{issue['id']}/timeline").json()["result"]["entries"]
+    assert [x["action"] for x in entries if x["type"] == "activity"] == [
+        "created", "title_changed", "status_changed", "priority_changed", "assignee_changed"]

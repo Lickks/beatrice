@@ -115,35 +115,6 @@ def test_create_issue_mode(cp: Cp, me: Node) -> None:
         assert row["status"] == "completed"
 
 
-@pytest.mark.case("W-810")
-def test_skip_reason_code(cp: Cp, me: Node) -> None:
-    with space_with_employees(cp, me) as (sid, made):
-        emp = new_employee(me, sid, made, access="space")["id"]
-        ap = new_autopilot(me, sid, emp, execution_mode="create_issue", issue_title_template="acc-跳过 {{date}}")
-        try:
-            first = must(team("POST", f"/autopilots/{ap['id']}/trigger", me), "立即运行")
-            assert first["status"] == "issue_created" and first["reason_code"] is None, first
-            again = must(team("POST", f"/autopilots/{ap['id']}/trigger", me), "再次立即运行")
-            assert again["status"] == "skipped" and again["reason_code"] == "already_active", again
-            rows = {r["id"]: r for r in ap_runs(me, ap["id"])}
-            assert rows[again["id"]]["reason_code"] == "already_active" and rows[first["id"]]["reason_code"] is None, rows
-        finally:
-            stop_runs(me, ap["id"])
-
-
-@pytest.mark.case("W-811")
-def test_cron_preview_with_window(cp: Cp, me: Node) -> None:
-    with space_with_employees(cp, me) as (sid, _made):
-        def hours(cron: str, count: int) -> list[tuple[int, int]]:
-            runs = must(team("POST", f"/spaces/{sid}/autopilots/cron-preview", me,
-                             {"cron_expression": cron, "timezone": "Asia/Shanghai", "count": count}), "cron 预览")["next_runs"]
-            assert len(runs) == count, runs
-            local = [datetime.fromisoformat(r.replace("Z", "+00:00")).astimezone(ZoneInfo("Asia/Shanghai")) for r in runs]
-            return [(t.hour, t.minute) for t in local]
-        assert {x for x in hours("0 9-18/2 * * *", 10)} <= {(h, 0) for h in (9, 11, 13, 15, 17)}
-        assert all(9 <= h <= 17 for h, _ in hours("*/15 9-17 * * *", 12))
-
-
 @pytest.mark.case("W-63")
 def test_webhook_trigger(cp: Cp, me: Node) -> None:
     with space_with_employees(cp, me) as (sid, made):

@@ -48,6 +48,23 @@ class FsTreeTests(unittest.TestCase):
             self.assertFalse(res["truncated"])
 
     @_needs_fd
+    def test_max_depth_truncates_deep_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a" / "b" / "c").mkdir(parents=True)
+            (root / "a" / "b" / "c" / "d.txt").write_text("deep", encoding="utf-8")
+            (root / "top.txt").write_text("top", encoding="utf-8")
+
+            shallow = {i["relPath"] for i in fsmod.fs_tree(root, cap=2000, max_depth=2)["items"]}
+            self.assertIn("a", shallow)
+            self.assertIn("top.txt", shallow)
+            self.assertNotIn("a/b/c", shallow)
+            self.assertNotIn("a/b/c/d.txt", shallow)
+
+            full = {i["relPath"] for i in fsmod.fs_tree(root, cap=2000, max_depth=12)["items"]}
+            self.assertLessEqual({"a", "a/b", "a/b/c", "a/b/c/d.txt", "top.txt"}, full)
+
+    @_needs_fd
     def test_surfaces_both_engines_dot_dirs(self) -> None:
         """`@` 扫描必须同时放行两个引擎的点目录与它们共享的 .agents。
 

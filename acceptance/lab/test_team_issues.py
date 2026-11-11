@@ -31,26 +31,6 @@ def comments(node: Node, issue_id: str) -> dict[str, dict[str, Any]]:
     return {c["id"]: c for c in must(team("GET", f"/issues/{issue_id}/comments", node))}
 
 
-@pytest.mark.case("W-14")
-def test_issue_numbering_revision_and_activity(me: Node) -> None:
-    with new_space(me) as space:
-        sid, prefix = space["id"], space["issue_prefix"]
-        a, b = new_issue(me, sid), new_issue(me, sid)
-        assert (a["identifier"], b["identifier"]) == (f"{prefix}-1", f"{prefix}-2")
-        assert a["status"] == "todo" and a["revision"] == 1
-        steps = ({"title": "acc-renamed"}, {"status": "in_progress"}, {"priority": "high"},
-                 {"assignee_type": "member", "assignee_id": owner_id(me, sid)})
-        for n, body in enumerate(steps, start=2):
-            assert must(team("PATCH", f"/issues/{a['id']}", me, body))["revision"] == n
-        bad = team("PATCH", f"/issues/{a['id']}", me, {"status": "acc-no-such-status"})
-        assert bad.status == 400
-        detail = must(team("GET", f"/issues/{a['id']}", me))
-        assert detail["status"] == "in_progress" and detail["revision"] == 5
-        entries = must(team("GET", f"/issues/{a['id']}/timeline", me))["entries"]
-        assert [x["action"] for x in entries if x["type"] == "activity"] == [
-            "created", "title_changed", "status_changed", "priority_changed", "assignee_changed"]
-
-
 @pytest.mark.case("W-17")
 def test_labels_and_custom_properties(me: Node, tmp_account) -> None:
     acct = tmp_account()
@@ -73,35 +53,6 @@ def test_labels_and_custom_properties(me: Node, tmp_account) -> None:
         assert bad.status == 400
         must(team("PATCH", f"/issues/{issue['id']}", other, {"properties": {prop["id"]: option}}))
         assert must(team("GET", f"/issues/{issue['id']}", me))["properties"] == {prop["id"]: option}
-
-
-@pytest.mark.case("W-700")
-def test_issue_facets_drop_own_dimension(me: Node, tmp_account) -> None:
-    outsider = tmp_account().login()
-    with new_space(me) as space:
-        sid = space["id"]
-        mine = owner_id(me, sid)
-        a = new_issue(me, sid, title="acc-a", priority="urgent", status="todo", assignee_type="member", assignee_id=mine)
-        new_issue(me, sid, title="acc-b", priority="urgent", status="in_progress")
-        new_issue(me, sid, title="acc-c", priority="low", status="in_progress")
-
-        def facets(query: str = "") -> dict:
-            return must(team("GET", f"/spaces/{sid}/issues/facets{query}", me))
-
-        got = facets()
-        assert got["total"] == 3
-        assert got["facets"]["status"] == {"todo": 1, "in_progress": 2}
-        assert got["facets"]["priority"] == {"urgent": 2, "low": 1}
-        assert got["facets"]["assignee"] == {f"member:{mine}": 1, "none": 2}
-        # 已选优先级=紧急：优先级这一维不收窄（低仍是 1），其它维度只算紧急的 2 条
-        got = facets("?priority=urgent")
-        assert got["total"] == 2 and got["facets"]["priority"] == {"urgent": 2, "low": 1}
-        assert sum(got["facets"]["status"].values()) == 2
-        # 数字和列表同口径：同样的条件，列表返回的条数 = 各项数字之和
-        listed = must(team("GET", f"/spaces/{sid}/issues?priority=urgent&status=todo", me))["issues"]
-        assert [i["id"] for i in listed] == [a["id"]]
-        assert facets("?priority=urgent")["facets"]["status"]["todo"] == len(listed)
-        assert team("GET", f"/spaces/{sid}/issues/facets", outsider).status == 404
 
 
 @pytest.mark.case("W-18")
@@ -138,36 +89,6 @@ def test_comment_threads_resolve_reactions_attachments_tombstone(me: Node) -> No
         assert root["id"] not in comments(me, iid)
 
 
-@pytest.mark.case("W-19")
-def test_outsider_404_and_comment_edit_permissions(me: Node, tmp_account) -> None:
-    outsider = tmp_account().login()
-    member_acct = tmp_account()
-    member = member_acct.login()
-    with new_space(me) as space:
-        sid = space["id"]
-        must(team("POST", f"/spaces/{sid}/members", me, {"user_id": member_acct.user_id, "role": "member"}))
-        issue = new_issue(me, sid)
-        mine = comment(me, issue["id"], content="acc owner says")
-        for method, path, body in (
-            ("GET", f"/spaces/{sid}/issues", None),
-            ("POST", f"/spaces/{sid}/issues", {"title": "acc-x"}),
-            ("GET", f"/issues/{issue['id']}", None),
-            ("PATCH", f"/issues/{issue['id']}", {"title": "acc-x"}),
-            ("DELETE", f"/issues/{issue['id']}", None),
-            ("GET", f"/issues/{issue['id']}/comments", None),
-            ("POST", f"/issues/{issue['id']}/comments", {"content": "acc-x"}),
-            ("GET", f"/issues/{issue['id']}/timeline", None),
-            ("GET", f"/spaces/{sid}/labels", None),
-            ("PATCH", f"/comments/{mine['id']}", {"content": "acc-x"}),
-        ):
-            assert team(method, path, outsider, body).status == 404, (method, path)
-        assert team("PATCH", f"/comments/{mine['id']}", member, {"content": "acc-x"}).status == 403
-        theirs = comment(member, issue["id"], content="acc member says")
-        assert must(team("PATCH", f"/comments/{theirs['id']}", me, {"content": "acc edited by owner"}))["content"] \
-            == "acc edited by owner"
-        assert must(team("GET", f"/issues/{issue['id']}", me))["title"] == "acc-issue"
-
-
 @pytest.mark.case("W-91")
 def test_timeline_returns_everything_in_one_request(me: Node) -> None:
     with new_space(me) as space:
@@ -181,21 +102,3 @@ def test_timeline_returns_everything_in_one_request(me: Node) -> None:
             texts = [x["content"] for x in got["entries"] if x["type"] == "comment"]
             assert texts == ["/note acc-root", *[f"/note acc-{i}" for i in range(60)], "/note acc-reply"], query
             assert got["truncated"] is None and "next_before" not in got
-
-
-@pytest.mark.case("W-812")
-def test_label_list_reports_usage_count(me: Node) -> None:
-    with new_space(me) as space:
-        sid = space["id"]
-        used = must(team("POST", f"/spaces/{sid}/labels", me, {"name": "acc-used", "color": "#00ff00"}))
-        must(team("POST", f"/spaces/{sid}/labels", me, {"name": "acc-idle", "color": "#00ff00"}))
-        first, second = new_issue(me, sid, label_ids=[used["id"]]), new_issue(me, sid, label_ids=[used["id"]])
-
-        def counts() -> dict[str, int]:
-            return {x["name"]: x["usage_count"] for x in must(team("GET", f"/spaces/{sid}/labels", me))}
-
-        assert counts() == {"acc-used": 2, "acc-idle": 0}
-        must(team("DELETE", f"/issues/{first['id']}/labels/{used['id']}", me))
-        assert counts() == {"acc-used": 1, "acc-idle": 0}
-        must(team("DELETE", f"/issues/{second['id']}", me))
-        assert counts() == {"acc-used": 0, "acc-idle": 0}

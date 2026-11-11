@@ -73,6 +73,11 @@ def test_upload_checks_membership_and_declared_size_before_reading_and_truncates
     big = h.client.post(url, content=b"abcd", headers=alice["headers"])
     assert (big.status_code, big.json()["code"]) == (413, "team_blob_too_large")
     assert not object_store.objects
+    # 声明的 Content-Length 超上限直接 413，不读请求体（空体也 413，说明走的是声明长度而不是读完再判）
+    monkeypatch.setattr(blobs, "MAX_BLOB_BYTES", 512 * 1024 * 1024)
+    declared = h.client.post(url, content=b"", headers={**alice["headers"], "Content-Length": str(600 * 1024 * 1024)})
+    assert (declared.status_code, declared.json()["code"]) == (413, "team_blob_too_large")
+    assert not object_store.objects
     monkeypatch.setattr(blobs, "MAX_BLOB_BYTES", 1024)
     long_type = "application/" + "x" * 300
     ok = h.client.post(url, content=b"abc", headers={**alice["headers"], "Content-Type": long_type})

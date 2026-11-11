@@ -82,6 +82,10 @@ def test_employee_changes_access_only_for_its_owners_employees() -> None:
     r = e.call(admin_token, "employee_update", {"employee_id": theirs, "access": "private"})
     assert r.status_code == 403 and r.json()["code"] == "team_employee_access_owner_only", r.text
     assert e.ok(admin_token, "employee_update", {"employee_id": theirs, "access": "space"})["access"] == "space"  # 原样不算改
+    # 所有者改别人员工的非 Access 字段照常成功，读回 access 不变、description 变了
+    e.ok(admin_token, "employee_update", {"employee_id": theirs, "description": "acc-by-owner"})
+    got = e.h.client.get(f"/team/v1/employees/{theirs}", headers=e.alice["headers"]).json()["result"]
+    assert (got["access"], got["description"]) == ("space", "acc-by-owner")
 
 
 def test_create_tool_makes_private_employee_owned_by_my_owner() -> None:

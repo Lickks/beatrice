@@ -98,6 +98,9 @@ class Cp:
         assert r.status_code == 200, r.text
         return r.json()["result"]["id"]
 
+    def view(self, owner: dict, employee: str) -> Any:
+        return self.client.get(f"/team/v1/employees/{employee}", headers=owner["headers"])
+
     def run(self, space: str, employee: str, status: str = "running", **fields: Any) -> str:
         run_id = f"trun-{uuid.uuid4().hex}"
         base = dict(trigger_source="assign", coalesced_comment_ids_json=[], delivered_comment_ids_json=[],
@@ -147,6 +150,29 @@ def test_accounts_are_annotated_with_team_info(cp: Cp) -> None:
     cp.store.update_user(alice["id"], active=False)
     assert cp.listed()[emp]["employee"]["owner_ok"] is False
     assert cp.ok("admin_operator_get", user_id=emp)["employee"]["owner_ok"] is False
+
+
+def test_sole_owner_suspended_is_rescued_by_promoting_member(cp: Cp) -> None:
+    alice, bob = cp.user("alice"), cp.user("bob")
+    sid = cp.space(alice)
+    cp.ok("admin_team_member_set", space_id=sid, user_id=bob["id"], role="member")
+    emp = cp.employee(alice, sid)
+    summary = lambda: cp.ok("admin_team_space_list")["spaces"][0]  # noqa: E731
+    assert summary()["no_active_owner"] is False and summary()["stuck_employee_count"] == 0
+
+    cp.ok("admin_operator_suspend", user_id=alice["id"])
+    assert summary()["no_active_owner"] is True and summary()["stuck_employee_count"] == 1
+
+    cp.ok("admin_team_member_set", space_id=sid, user_id=bob["id"], role="owner")
+    assert summary()["no_active_owner"] is False
+
+    cp.ok("admin_team_employee_transfer", employee_id=emp, owner_id=bob["id"])
+    assert summary()["stuck_employee_count"] == 0
+
+    cp.ok("admin_operator_delete", user_id=alice["id"])
+    assert cp.store.get_user(alice["id"]) is None
+    members = cp.ok("admin_team_space_get", space_id=sid)["members"]
+    assert alice["id"] not in [m["user_id"] for m in members]
 
 
 def test_sole_owner_ignores_inactive_co_owner(cp: Cp) -> None:
@@ -203,9 +229,11 @@ def test_ai_suspend_archive_resume_follow_team_state(cp: Cp) -> None:
     queued, running = cp.run(sid, emp, "queued"), cp.run(sid, emp, "running")
     out = cp.ok("admin_operator_suspend", user_id=emp)
     assert out["operator"]["employee"]["state"] == "archived"
+    assert cp.view(alice, emp).json()["result"]["archived_at"]
     assert (cp.run_status(queued), cp.run_status(running)) == ("cancelled", "cancelled")
     assert cp.store.get_user(emp)["active"] is True  # users 行不动
     assert cp.ok("admin_operator_resume", user_id=emp)["operator"]["employee"]["state"] == "active"
+    assert not cp.view(alice, emp).json()["result"]["archived_at"]
     assert cp.ok("admin_operator_set_active", user_id=emp, active=False)["operator"]["employee"]["state"] == "archived"
     assert cp.ok("admin_operator_set_active", user_id=emp, active=True)["operator"]["employee"]["state"] == "active"
     assert cp.ok("admin_operator_archive", user_id=emp)["operator"]["employee"]["state"] == "archived"
@@ -239,6 +267,8 @@ def test_ai_delete_uses_team_flow(cp: Cp) -> None:
     assert out["deleted"] is True
     assert "user_delete" in cp.node_methods()
     assert cp.run_status(run) == "cancelled"
+    assert cp.view(alice, emp).status_code == 404
+    assert emp not in cp.listed()
     with cp.ctx.session() as s:
         assert s.get(tm.TeamEmployee, emp).deleted_at
         assert s.get(tm.TeamIssue, "tis1").assignee_id is None
@@ -250,6 +280,8 @@ def test_ai_has_no_password_or_workspace(cp: Cp) -> None:
     assert cp.code("admin_operator_reset_password", user_id=emp) == "operator_is_ai"
     assert cp.code("admin_operator_node_workspace_create", user_id=emp, name="x") == "operator_is_ai"
     assert "user_workspace_create" not in cp.node_methods()
+    assert cp.view(alice, emp).json()["result"]["archived_at"] is None
+    assert cp.listed()[emp]["employee"]["state"] == "active"
 
 
 def test_runtime_stop_cancels_runs_first(cp: Cp) -> None:
@@ -373,6 +405,8 @@ def test_space_delete_shares_team_flow(cp: Cp) -> None:
     assert cp.ok("admin_team_space_list") == {"spaces": []}
     with cp.ctx.session() as s:
         assert s.get(tm.TeamSpace, sid) is None and s.get(tm.TeamEmployee, emp) is None
+    assert cp.store.get_user(emp) is None, "删空间后员工的 AI 账号没被清掉"
+    assert emp not in cp.listed()
     assert cp.code("admin_team_space_delete", space_id=sid) == "team_space_not_found"
 
 

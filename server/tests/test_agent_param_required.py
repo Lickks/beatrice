@@ -42,14 +42,22 @@ def router() -> RpcRouter:
     return RpcRouter.__new__(RpcRouter)
 
 
-@pytest.mark.parametrize("method", ["skill_list", "transcript_list", "agent_capabilities"])
+_AGENT_ERROR_CODE = {
+    "skill_list": "skill_agent_invalid",
+    "transcript_list": "transcript_agent_invalid",
+    "agent_capabilities": "bad_params",
+}
+
+
+@pytest.mark.parametrize("method", list(_AGENT_ERROR_CODE))
 @pytest.mark.parametrize("params", [{}, {"agent": ""}, {"agent": "claude"}, {"agent": "pi"}])
 def test_missing_or_unknown_agent_is_rejected(
     router: RpcRouter, method: str, params: dict, tmp_path: Path
 ) -> None:
     (tmp_path / "home").mkdir()
-    with pytest.raises(RpcError):
+    with pytest.raises(RpcError) as ei:
         getattr(router, method)(_ctx(tmp_path), dict(params))
+    assert ei.value.code == _AGENT_ERROR_CODE[method]
 
 
 def test_transcript_read_rejects_missing_agent(router: RpcRouter, tmp_path: Path) -> None:

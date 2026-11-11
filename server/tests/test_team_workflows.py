@@ -577,7 +577,8 @@ def test_default_limits_statuses_in_and_outside_projects_but_keeps_current_statu
     assert moved["project_id"] is None and moved["status"] == shipping
     e.patch(kept["id"], title="renamed", status=shipping)
     assert e.call("PATCH", f"/issues/{kept['id']}", json={"status": "todo"}).status_code == 200
-    assert e.call("PATCH", f"/issues/{kept['id']}", json={"status": shipping}).status_code == 400
+    r = e.call("PATCH", f"/issues/{kept['id']}", json={"status": shipping})
+    assert (r.status_code, r.json()["code"]) == (400, "status_not_in_workflow")
 
 
 def test_unstored_default_does_not_limit() -> None:
@@ -601,8 +602,8 @@ def test_workflow_owner_permissions() -> None:
     assert e.call("GET", wf, user=e.carol).status_code == 200
     r = e.call("PATCH", wf, user=e.carol, json={"name": "Taken"})
     assert r.status_code == 403 and r.json()["code"] == "workflow_owner_required"
-    assert e.call("PUT", f"{wf}/handoffs/in_progress", user=e.carol,
-                  json={"handler": {"type": "none"}}).status_code == 403
+    r = e.call("PUT", f"{wf}/handoffs/in_progress", user=e.carol, json={"handler": {"type": "none"}})
+    assert r.status_code == 403 and r.json()["code"] == "workflow_owner_required"
     assert e.call("DELETE", wf, user=e.carol).status_code == 403
     # owner 能改、能删；空间 owner 也能改别人的
     assert e.call("PATCH", wf, user=e.bob, json={"name": "Bobs v2"}).status_code == 200
@@ -634,6 +635,15 @@ def test_member_copy_for_project_needs_project_management() -> None:
         row.lead_type, row.lead_id = "member", e.bob["id"]
     copy = e.req("PUT", f"/workflows/{mine['id']}/handoffs/in_progress", user=e.bob, json=body)
     assert copy["owner_id"] == e.bob["id"] and copy["project_ids"] == [project]
+    # 成员用已有状态名建工作流是复用，允许；建新状态名被拒，状态列表不增
+    e.req("POST", f"/spaces/{e.space}/statuses", json={"name": "Shared QA", "category": "started"})
+    reuse = e.req("POST", f"/spaces/{e.space}/workflows", user=e.bob,
+                  json={"name": "Bobs reuse", "steps": [{"new_status": {"name": "shared qa"}}]})
+    assert reuse["owner_id"] == e.bob["id"]
+    denied = e.call("POST", f"/spaces/{e.space}/workflows", user=e.bob,
+                    json={"name": "Bobs new", "steps": [{"new_status": {"name": "Brand new QA"}}]})
+    assert denied.status_code == 403 and denied.json()["code"] == "status_create_forbidden"
+    assert "Brand new QA" not in [x["name"] for x in e.req("GET", f"/spaces/{e.space}/statuses")]
 
 
 def test_owner_column_upgrade_backfills_earliest_admin() -> None:

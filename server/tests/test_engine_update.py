@@ -6,6 +6,7 @@ import urllib.error
 from unittest.mock import patch
 import subprocess
 import threading
+import time
 from pathlib import Path
 import os
 
@@ -522,9 +523,11 @@ def test_control_plane_check_reuses_latest_versions_until_forced(tmp_path: Path)
         first = rpc("admin_engine_update_check")
         assert rpc("admin_engine_update_check") == first
         assert len(calls) == 2
+        time.sleep(1.1)  # checked_at 精确到秒
         forced = rpc("admin_engine_update_check", {"force": True})
     assert len(calls) == 4
     assert forced["versions"] != first["versions"]
+    assert forced["checked_at"] != first["checked_at"]
 
 
 def test_control_plane_node_versions_probe_online_nodes_only(tmp_path: Path) -> None:

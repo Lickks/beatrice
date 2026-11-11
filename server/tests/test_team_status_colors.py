@@ -22,12 +22,23 @@ def _space(h: TeamHarness) -> str:
     return r.json()["result"]["id"]
 
 
+PALETTE = {
+    "backlog": "#6b7280", "todo": "#6b7280", "in_progress": "#f59e0b", "in_review": "#2aae5b",
+    "blocked": "#d91f37", "done": "#3b82f6", "cancelled": "#6b7280",
+}
+
+
 def test_new_space_seeds_six_color_palette() -> None:
     h = TeamHarness()
-    assert _colors(h.store, _space(h)) == {
-        "backlog": "#6b7280", "todo": "#6b7280", "in_progress": "#f59e0b", "in_review": "#2aae5b",
-        "blocked": "#d91f37", "done": "#3b82f6", "cancelled": "#6b7280",
-    }
+    assert _colors(h.store, _space(h)) == PALETTE
+
+
+def test_statuses_api_returns_the_palette_and_system_flag() -> None:
+    h = TeamHarness()
+    alice = h.add_user("alice")
+    sid = h.client.post("/team/v1/spaces", json={"name": "Acme", "slug": "acme"}, headers=alice["headers"]).json()["result"]["id"]
+    rows = h.client.get(f"/team/v1/spaces/{sid}/statuses", headers=alice["headers"]).json()["result"]
+    assert {s["key"]: s["color"] for s in rows if s["is_system"]} == PALETTE
 
 
 def test_startup_recolors_only_untouched_old_defaults() -> None:

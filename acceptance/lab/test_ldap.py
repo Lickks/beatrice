@@ -14,7 +14,7 @@ from typing import Any, Iterator
 
 import pytest
 
-from lab import Cp, acc_name, delete_operator
+from lab import Cp
 
 LDAP = {
     "enabled": True,
@@ -74,20 +74,3 @@ def test_connect_test_ad_and_list_directory(cp: Cp, ldap_on) -> None:
     # 绑定密码错 → 测试连接报 ldap_unavailable，不落库
     bad = cp.admin("admin_ldap_settings_test", {**LDAP, "bind_password": "acc-wrong-password"}, timeout=120)
     assert bad.code == "ldap_unavailable", bad.body
-
-
-@pytest.mark.case("A-08")
-def test_unprovisioned_domain_user_waits_for_admin(cp: Cp, ldap_on) -> None:
-    assert cp.login_raw(AD_USER, AD_PASSWORD).code == "account_not_provisioned"
-    assert cp.login_raw(AD_USER, "acc-wrong-password").code == "login_failed"
-    username = acc_name("ldap").replace("-", "_")
-    created = cp.must("admin_operator_create", {"username": username, "node_id": "node_a", "ldap_username": AD_USER})
-    try:
-        assert created["operator"]["ldap_username"] == AD_USER
-        node = cp.login(AD_USER, AD_PASSWORD)
-        assert node.login["node"]["id"] == "node_a"
-        assert node.must("whoami")["display_name"] == username
-        assert _entry(cp, AD_USER)["user"]["username"] == username
-    finally:
-        delete_operator(cp, username)
-    assert cp.login_raw(AD_USER, AD_PASSWORD).code == "account_not_provisioned"

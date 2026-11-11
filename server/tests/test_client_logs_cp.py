@@ -1,6 +1,8 @@
 """控制面侧的客户端日志：节点转来的上报、管理端清单 / 单文件下载 / 按天 zip。"""
 
+import base64
 import io
+import json
 import zipfile
 from unittest.mock import patch
 
@@ -58,11 +60,16 @@ def test_node_upload_lands_in_object_store_and_shows_in_admin(tmp_path, object_s
     assert clients[0]["node_id"] == "control-plane"
 
     got = _rpc(client, "admin_log_file_download", date=DAY, node_id="control-plane", rel=clients[0]["rel"])
-    assert got["rel"] == "client/AB23-CD45/logs.jsonl" and got["b64"]
+    assert got["rel"] == "client/AB23-CD45/logs.jsonl"
+    assert [json.loads(line)["msg"] for line in base64.b64decode(got["b64"]).decode().strip().split("\n")] == ["hello"]
+
+    service_files = _rpc(client, "admin_log_day_list", date=DAY, scope="service")["files"]
+    assert not [f for f in service_files if f["kind"] == "client"]
 
     export = client.get(f"/admin/logs/export?date={DAY}", headers=ADMIN)
-    names = zipfile.ZipFile(io.BytesIO(export.content)).namelist()
-    assert any(n.startswith("control-plane/") and "client-AB23-CD45" in n for n in names)
+    archive = zipfile.ZipFile(io.BytesIO(export.content))
+    entry = next(n for n in archive.namelist() if n.startswith("control-plane/") and "client-AB23-CD45" in n)
+    assert b"hello" in archive.read(entry)
 
 
 def test_invalid_upload_is_a_400_with_code(tmp_path, object_store):

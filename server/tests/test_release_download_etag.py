@@ -141,6 +141,13 @@ def test_download_etag_comes_from_metadata_not_ondisk_hash(
     assert if_ranged.status_code == 206
     assert if_ranged.content == content[:2]
 
+    # 后缀范围 bytes=-N 取末尾 N 字节；Accept-Ranges 声明可分段。
+    assert first.headers["accept-ranges"] == "bytes"
+    tail = _download(client, "win32-x64/1.0.0/Beatrice.zip", {"Range": "bytes=-100"})
+    assert tail.status_code == 206
+    assert tail.content == content[-100:]
+    assert tail.headers["content-range"] == f"bytes {len(content) - 100}-{len(content) - 1}/{len(content)}"
+
 
 def test_download_rejects_when_file_size_mismatches_metadata(
     release_app, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, object_store
@@ -320,3 +327,23 @@ def test_node_image_upload_and_upgrader_download_over_http(
     assert downloaded.status_code == 200 and downloaded.content == image
     assert downloaded.headers["content-length"] == str(len(image))
     assert client.get("/upgrader/node-images/1.6.0", headers=upgrader).status_code == 404
+
+
+def test_manifest_etag_changes_on_publish_and_withdraw_drops_release(
+    release_app, tmp_path: Path
+) -> None:
+    """HTTP manifest：发布后 ETag 随内容变；撤回后不再下发该版本。"""
+    app, _store = release_app
+    client = TestClient(app)
+    before = client.get("/client-updates/manifest-win32-x64.json")
+    _publish_release(app, app.state.control_store, tmp_path, b"manifest-" * 64)
+
+    after = client.get("/client-updates/manifest-win32-x64.json")
+    assert after.status_code == 200, after.text
+    assert after.json()["app"]["version"] == "1.0.0"
+    assert after.headers["etag"] != before.headers.get("etag")
+
+    app.state.client_releases.withdraw("1.0.0")
+    withdrawn = client.get("/client-updates/manifest-win32-x64.json")
+    assert withdrawn.status_code == 404, withdrawn.text
+    assert withdrawn.json()["code"] == "not_found"
