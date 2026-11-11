@@ -410,7 +410,7 @@ describe('GoalDetailPage', () => {
 
     const rows = within(issues).getAllByRole('button');
     expect(rows.map((r) => r.getAttribute('data-issue-id'))).toEqual(['i1', 'i2']);
-    expect(rows[1].style.paddingLeft).toBe('28px'); // 子任务比上一级多缩进 20px
+    expect(rows[1].style.paddingLeft).toBe('27px'); // 子任务比上一级多缩进 20px
     expect(screen.queryByText('detail.subGoals')).toBeNull();
     expect(screen.queryByRole('region', { name: 'verifier.title' })).toBeNull();
 

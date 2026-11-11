@@ -488,7 +488,10 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
 
         <Section id={GOAL_ISSUES_ID} title={t('detail.issues')} count={goal.issues.length}>
           {goal.issues.length ? (
-            <ul aria-label={t('detail.issues')}>
+            <ul
+              aria-label={t('detail.issues')}
+              className="divide-y divide-[var(--border-default)] overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]"
+            >
               {buildIssueTree(goal.issues).map((node) => (
                 <IssueTreeRow key={node.issue.id} node={node} depth={0} running={runningIssues} onOpen={(id) => navigate(teamPath(spaceId, `issues/${id}`))} />
               ))}
@@ -695,7 +698,10 @@ function SystemRow({ label, preview = '', full = '', at, kind, actor }: {
   );
 }
 
-/** 任务树的一行，照任务页的子任务行：状态图标、编号、标题、负责人头像；任务上有在跑的运行时写「运行中」 */
+/**
+ * 任务树的一行：状态图标、编号、标题、负责人头像（列表行尺寸）；任务上有在跑的运行时写「运行中」。
+ * 放在和「达成条件」同款的卡片里，状态图标和达成条件的对勾在同一列。
+ */
 function IssueTreeRow({ node, depth, running, onOpen }: { node: IssueNode; depth: number; running: ReadonlySet<string | null>; onOpen: (id: string) => void }) {
   const { t } = useTranslation('teamGoals');
   const catalog = useIssueCatalog();
@@ -708,8 +714,8 @@ function IssueTreeRow({ node, depth, running, onOpen }: { node: IssueNode; depth
       <li>
         <button
           type="button"
-          className="flex h-9 w-full items-center gap-2 rounded-md pr-2 text-left text-sm hover:bg-[var(--surface-hover)]"
-          style={{ paddingLeft: 8 + depth * 20 }}
+          className="flex h-9 w-full items-center gap-2 pr-3 text-left text-sm hover:bg-[var(--surface-hover)]"
+          style={{ paddingLeft: 7 + depth * 20 }}
           onClick={() => onOpen(i.id)}
           data-issue-id={i.id}
         >
@@ -727,7 +733,7 @@ function IssueTreeRow({ node, depth, running, onOpen }: { node: IssueNode; depth
             </span>
           )}
           <span className="flex h-6 w-6 shrink-0 items-center justify-center" title={assignee || t('tree.unassigned')}>
-            {assignee && <ActorAvatar name={assignee} type={i.assignee_type} id={i.assignee_id} hoverCard />}
+            {assignee && <ActorAvatar name={assignee} type={i.assignee_type} id={i.assignee_id} hoverCard size="sm" />}
           </span>
         </button>
       </li>
