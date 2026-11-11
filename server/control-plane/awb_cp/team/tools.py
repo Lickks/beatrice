@@ -736,18 +736,14 @@ def issue_run_messages(session: Session, ctx: TeamContext, ident: RunIdentity, a
     return {"messages": [message_view(r) for r in rows]}
 
 
-@_tool("issue_usage", "issue", "Aggregated token usage of all runs on an issue (multica issue usage). "
-       "unreported_count = finished runs that recorded no tokens; when it is above 0 the totals are a lower bound.",
+@_tool("issue_usage", "issue", "Aggregated token usage of all runs on an issue (multica issue usage).",
        {"issue_id": _ISSUE_REF}, required=("issue_id",))
 def issue_usage(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    from awb_cp.team.usage import unreported
-
     issue = _issue(session, ctx, ident, args["issue_id"])
     runs = list(session.scalars(select(tm.TeamRun).where(tm.TeamRun.issue_id == issue.id)))
     fields = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
     return {"run_count": len(runs), **{f: sum(int(getattr(r, f) or 0) for r in runs) for f in fields},
-            "cost_usd": round(sum(run_cost(r) for r in runs), 6),
-            "unreported_count": sum(unreported(r) for r in runs)}
+            "cost_usd": round(sum(run_cost(r) for r in runs), 6)}
 
 
 @_tool("issue_timeline", "issue", "Chronological issue history, oldest first (multica issue timeline): activity "

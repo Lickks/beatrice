@@ -66,8 +66,7 @@
     "sortLabel": "비교 기준",
     "showAll": "모두 표시",
     "showLess": "접기",
-    "countHint": "{{visible}} / {{total}}명의 디지털 직원 표시",
-    "unreported": "{{count}}회 실행의 사용량 미보고"
+    "countHint": "{{visible}} / {{total}}명의 디지털 직원 표시"
   },
   "empty": {
     "title": "아직 사용량이 없습니다",

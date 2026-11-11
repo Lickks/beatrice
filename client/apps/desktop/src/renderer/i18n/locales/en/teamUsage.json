@@ -66,9 +66,7 @@
     "sortLabel": "Compare by",
     "showAll": "Show all",
     "showLess": "Show less",
-    "countHint": "Showing {{visible}} / {{total}} digital employees",
-    "unreported_one": "{{count}} run did not report usage",
-    "unreported_other": "{{count}} runs did not report usage"
+    "countHint": "Showing {{visible}} / {{total}} digital employees"
   },
   "empty": {
     "title": "No usage yet",

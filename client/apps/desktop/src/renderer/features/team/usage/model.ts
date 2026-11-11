@@ -26,8 +26,6 @@ export interface UsageTotals {
   run_count: number;
   failed_count: number;
   cancelled_count: number;
-  /** 开始、结束都有却没记到 token 的运行数：有它时 tokens 和费用只是下限（照 Multica unreported_task_count） */
-  unreported_count: number;
   /** 涉及的任务数 */
   issue_count: number;
 }
@@ -128,7 +126,7 @@ export function fmtDuration(t: TFunction, seconds: number): string {
 export function sumTotals(rows: UsageTotals[]): UsageTotals {
   const out: UsageTotals = {
     cost_usd: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0,
-    total_seconds: 0, duration_count: 0, run_count: 0, failed_count: 0, cancelled_count: 0, unreported_count: 0, issue_count: 0,
+    total_seconds: 0, duration_count: 0, run_count: 0, failed_count: 0, cancelled_count: 0, issue_count: 0,
   };
   for (const r of rows) {
     for (const k of Object.keys(out) as (keyof UsageTotals)[]) out[k] += r[k];

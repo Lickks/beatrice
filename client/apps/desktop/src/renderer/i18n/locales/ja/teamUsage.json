@@ -66,8 +66,7 @@
     "sortLabel": "比較指標",
     "showAll": "すべて表示",
     "showLess": "折りたたむ",
-    "countHint": "{{visible}} / {{total}} 人のデジタル社員を表示",
-    "unreported": "{{count}} 回の実行で使用量が未報告"
+    "countHint": "{{visible}} / {{total}} 人のデジタル社員を表示"
   },
   "empty": {
     "title": "まだ使用量がありません",

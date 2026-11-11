@@ -66,8 +66,7 @@
     "sortLabel": "對比指標",
     "showAll": "顯示全部",
     "showLess": "收起",
-    "countHint": "顯示 {{visible}} / {{total}} 位數字員工",
-    "unreported": "{{count}} 次運行未上報用量"
+    "countHint": "顯示 {{visible}} / {{total}} 位數字員工"
   },
   "empty": {
     "title": "還沒有用量",

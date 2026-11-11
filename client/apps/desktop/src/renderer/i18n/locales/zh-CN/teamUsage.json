@@ -66,8 +66,7 @@
     "deleted": "已删除的数字员工",
     "archived": "已归档",
     "failed": "失败",
-    "openEmployee": "打开数字员工详情",
-    "unreported": "{{count}} 次运行未上报用量"
+    "openEmployee": "打开数字员工详情"
   },
   "empty": {
     "title": "还没有用量",
