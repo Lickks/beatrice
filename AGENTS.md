@@ -60,7 +60,7 @@
 
 ## 行为验收用例
 
-[`acceptance/用例清单.md`](acceptance/用例清单.md) 是行为验收标准。干活的会话只写代码、跑单测、写用例、push，不碰 lab 和 `Beatrice-dev`。真环境里的验证集中在验收轮：仓库 skill [`beatrice-acceptance-round`](.agents/skills/beatrice-acceptance-round/SKILL.md) 把 lab 和本机 dev 更新到最新的 `Beatrice`，只跑上一轮验过之后新增 / 改动的 lab 和桌面用例，再按这批提交给用户一张验收清单。验收轮每天 02:30 定时跑，用户说「验收」时随时跑。push 只跑几秒的清单门禁；整套 lab 快档每晚 01:00 定时跑，全量每周日 22:00 和发版前跑。写用例的要求见[测试规范第 3.1 节](docs/guides/测试规范.md#31-验收用例的三条要求)。
+[`acceptance/用例清单.md`](acceptance/用例清单.md) 是行为验收标准。干活的会话只写代码、跑单测、写用例、push，不碰 lab 和 `Beatrice-dev`；只改界面层时 push 后热替换到本机 dev，见下文「同步到本机」。真环境里的验证集中在验收轮：仓库 skill [`beatrice-acceptance-round`](.agents/skills/beatrice-acceptance-round/SKILL.md) 把 lab 和本机 dev 更新到最新的 `Beatrice`，只跑上一轮验过之后新增 / 改动的 lab 和桌面用例，再按这批提交给用户一张验收清单。验收轮每天 02:30 定时跑，用户说「验收」时随时跑。push 只跑几秒的清单门禁；整套 lab 快档每晚 01:00 定时跑，全量每周日 22:00 和发版前跑。写用例的要求见[测试规范第 3.1 节](docs/guides/测试规范.md#31-验收用例的三条要求)。
 
 - 完成标准：相关单测通过、本次新增 / 改动的用例已写好入库、已 push。收尾汇报写清这些用例编号，以及用户在验收轮之后去哪儿验、该看到什么
 - 调试非得在真环境里反复跑时才自己动手，跑完就放：lab 用 `ACC_LOCK_OWNER="<会话标题>" sh ~/beatrice-lab/repo/acceptance/ci/lab_deploy.sh <用例文件或 文件::用例名>`（重建到最新的 `Beatrice` 再只跑这些）；桌面按下文「手动重启」重启 dev，再 `ACC_CASE=<编号> bash acceptance/ci/desktop_test.sh acceptance/desktop/<文件>`（周档用例加 `ACC_WEEKLY=1`）。桌面用例连着 lab 的 CP，有人在跑桌面用例时别重建 lab
@@ -117,9 +117,19 @@ push 后用 `host_exec`，`cwd` 用 `D:\Document\项目管理系统\beatrice`：
 git fetch origin && git checkout Beatrice && git pull --ff-only origin Beatrice
 ```
 
+只改了界面层（`client/apps/desktop/src/renderer/**`，含 i18n 文案）时，push 后直接经 dev 锁做这一步，不等用户开口：`Beatrice-dev` 跑在 Vite 开发模式，检出里的文件一变就热替换，不用重启。用 `host_exec`，`cwd` 同上，`shell: 'gitbash'`：
+
+```bash
+ACC_LOCK_OWNER="<会话标题>" ACC_LOCK_WAIT=60 sh acceptance/ci/dev_lock.sh sh -c 'git fetch origin && git checkout Beatrice && git pull --ff-only origin Beatrice'
+```
+
+- exit 75 是有人在跑桌面用例，过一会儿再来，不抢
+- 收尾汇报第一句写「本机 dev 已热替换，直接看」
+- 这次还改了 main / preload 或 Server 的，照下文「手动重启」或重建 lab，不算热替换
+
 ### 手动重启
 
-**客户端**（改了 `client/apps/desktop/**`、它引用的 `client/packages/**`、main/preload）：用 `host_exec`，`cwd` 为本机 `client` 目录，`shell: 'gitbash'`：
+**客户端**（改了 main / preload、`client/packages/**` 里 main 侧的代码，或热替换后界面没变、白屏）：用 `host_exec`，`cwd` 为本机 `client` 目录，`shell: 'gitbash'`：
 
 ```bash
 ACC_LOCK_OWNER="<会话标题>" AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL=http://10.0.9.217:8787 AWB_ACC_NO_BACKGROUND_THROTTLE=1 \
