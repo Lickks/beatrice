@@ -3,7 +3,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const api = vi.hoisted(() => ({ list: vi.fn(), setEnabled: vi.fn(), setProjectEnabled: vi.fn(), clearEnabled: vi.fn() }));
+const api = vi.hoisted(() => ({ list: vi.fn(), getState: vi.fn(), setEnabled: vi.fn(), setProjectEnabled: vi.fn(), clearEnabled: vi.fn() }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: translate }),
 }));
@@ -19,6 +19,7 @@ const team = vi.hoisted(() => ({ me: null as { solo_team_tools?: boolean } | nul
 vi.mock('@/features/team/useTeamMe', () => ({ useTeamMe: () => team.me, saveTeamMe: vi.fn() }));
 
 import { BuiltinToolsSection } from '../BuiltinToolsSection';
+import { ComputerUseSection } from '../ComputerUseSection';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -66,4 +67,63 @@ it('AWB 工具页在内置工具列表末尾列出「团队空间」，开关读
   const sw = await screen.findByRole('switch', { name: 'settings.builtinTools.toggleAria settings.soloTeamTools.name' });
   expect(sw.getAttribute('aria-checked')).toBe('false');
   expect(screen.getAllByRole('switch')).toHaveLength(6);
+});
+
+it('工具页五项开关保存后，重开工具页和浏览器页读到的是同一个值', async () => {
+  const ids = ['browser', 'docs', 'collab', 'host-exec', 'ssh'];
+  const store: Record<string, boolean> = Object.fromEntries(ids.map((id) => [id, true]));
+  api.list.mockImplementation(async () =>
+    ids.map((id) => ({ id, name: id, description: id, source: 'builtin', essential: false, effectiveEnabled: store[id], productDefaultEnabled: true })),
+  );
+  api.getState.mockImplementation(async (id: string) => ({ effectiveEnabled: store[id] }));
+  api.setEnabled.mockImplementation(async (id: string, enabled: boolean) => {
+    store[id] = enabled;
+  });
+  Object.defineProperty(window, 'electronAPI', {
+    configurable: true,
+    value: {
+      platform: 'linux',
+      openExternal: vi.fn(),
+      maker: {
+        plugins: api,
+        browser: { status: vi.fn().mockResolvedValue({ detected: false, browserKind: null, executablePath: null }), openForLogin: vi.fn() },
+        computer: { status: vi.fn().mockResolvedValue({ installed: false, executablePath: null, version: null, daemonRunning: false, installCommand: '', docsUrl: '' }), cancelPermissionGrant: vi.fn(), onPermissionGuideStatusChanged: vi.fn(() => () => undefined), onPermissionGuideCancelled: vi.fn(() => () => undefined), onUpdateProgress: vi.fn(() => () => undefined), checkUpdate: vi.fn() },
+      },
+      browserBackend: { getState: vi.fn().mockResolvedValue({ active: 'rsb-webview' }), getHealth: vi.fn().mockResolvedValue(null), setKind: vi.fn(), recover: vi.fn(), setUseRealProfile: vi.fn() },
+    },
+  });
+
+  const browserSwitchChecked = async () => {
+    const { container, unmount } = render(<ComputerUseSection />);
+    const sw = await waitFor(() => {
+      const el = container.querySelector('#automation-browser [role="switch"]');
+      expect(el).not.toBeNull();
+      return el as HTMLElement;
+    });
+    const checked = sw.getAttribute('aria-checked');
+    unmount();
+    return checked;
+  };
+  const toolsChecked = async () => {
+    const { unmount } = render(<BuiltinToolsSection />);
+    await waitFor(() => expect(screen.getAllByRole('switch')).toHaveLength(5));
+    const out = Object.fromEntries(
+      ids.map((id) => [id, screen.getByRole('switch', { name: `settings.builtinTools.toggleAria ${id}` }).getAttribute('aria-checked')]),
+    );
+    unmount();
+    return out;
+  };
+
+  for (const value of [false, true]) {
+    const { unmount } = render(<BuiltinToolsSection />);
+    await waitFor(() => expect(screen.getAllByRole('switch')).toHaveLength(5));
+    for (const id of ids) {
+      const sw = screen.getByRole('switch', { name: `settings.builtinTools.toggleAria ${id}` });
+      if (sw.getAttribute('aria-checked') !== String(value)) fireEvent.click(sw);
+      await waitFor(() => expect(api.setEnabled).toHaveBeenCalledWith(id, value));
+    }
+    unmount();
+    expect(await toolsChecked()).toEqual(Object.fromEntries(ids.map((id) => [id, String(value)])));
+    expect(await browserSwitchChecked()).toBe(String(value));
+  }
 });

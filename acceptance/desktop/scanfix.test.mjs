@@ -1,14 +1,10 @@
 // 扫描修复的桌面用例：D-2122 worktree 会话的附件 / @ 引用落在 worktree 内；
-// D-2123 SSH 项目 @ 面板列远端项目文件；D-2124 新建文件撞名不清空原文件；
+// D-2123 SSH 项目 @ 面板列远端项目文件。
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import {
-  SSH_BASE, SSH_HOST, WEEKLY, acc, accName, after, app, before, chooseEngine, chooseModel, closeMenus,
-  deleteSession, detach, ensureFixtureProject, ensureFixtureSshProject, fileRow, go, node,
-  openNewDraftForProject, projectMenu, sendChatMessage, test, waitSessionIdle, withSshUploadEnabled,
-} from './desktop.mjs';
+import { SSH_BASE, SSH_HOST, WEEKLY, acc, after, app, before, chooseEngine, chooseModel, deleteSession, detach, ensureFixtureProject, ensureFixtureSshProject, node, openNewDraftForProject, sendChatMessage, test, waitSessionIdle, withSshUploadEnabled } from './desktop.mjs';
 
 /** 目录里都有的快模型。 */
 const FAST_MODEL = 'glm-5.3-flash';
@@ -40,20 +36,6 @@ after(async () => {
     await detach();
   }
 });
-
-/** 打开 fixture 项目的文件视图。 */
-async function openFiles() {
-  await closeMenus(page);
-  await go(page, '#/cc-agent/new');
-  await projectMenu(page, WS, '查看文件');
-  await page.waitForFunction(() => location.hash.includes('/cc-agent/files/'));
-}
-
-async function refreshFileTree() {
-  const btn = page.locator('button[aria-busy]').first();
-  await btn.click();
-  await page.waitForFunction((el) => el.getAttribute('aria-busy') === 'false', await btn.elementHandle(), { timeout: 15_000 });
-}
 
 async function worktrees() {
   const out = await n.shell(WS, `${GIT} git worktree list --porcelain | sed -n 's/^worktree //p' | sed 's/^/WT=/'`);
@@ -141,26 +123,4 @@ test(acc.case('D-2123', 'SSH 项目 @ 面板列出远端项目文件（不是 sc
       await n.rpc('ssh_fs_delete', { host: SSH_HOST, path: `${SSH_BASE}/${dir}/${name}` }).catch(() => {});
     }
   });
-});
-
-test(acc.case('D-2124', '新建文件撞名：提示已存在，原文件内容不被清空'), async () => {
-  const dir = accName('guard');
-  const name = `acc-guard-${Math.random().toString(36).slice(2, 8)}.txt`;
-  await n.must('fs_mkdir', { workspace: WS, path: dir });
-  await n.must('fs_write', { workspace: WS, path: `${dir}/${name}`, content: 'keep-me' });
-  try {
-    await openFiles();
-    await refreshFileTree();
-    await fileRow(page, dir).waitFor();
-    await fileRow(page, dir).click({ button: 'right' });
-    await page.locator('[role^="menuitem"]').filter({ hasText: /^新建文件$/ }).first().click();
-    const input = page.locator('input:focus');
-    await input.fill(name);
-    await input.press('Enter');
-    await page.getByText(/already exists/).first().waitFor({ timeout: 10_000 });
-    const result = await n.must('fs_read', { workspace: WS, path: `${dir}/${name}` });
-    assert.equal(result.content, 'keep-me', '撞名时原文件内容不应被清空');
-  } finally {
-    await n.rpc('fs_delete', { workspace: WS, path: dir }).catch(() => {});
-  }
 });

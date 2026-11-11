@@ -285,6 +285,25 @@ describe('EmployeesPage · filters, pinyin, batch', () => {
     expect(screen.getByText('Bobs')).toBeTruthy();
   });
 
+  it('owner filter button counts the picked owners, the owner row shows its count, and 「引擎」 lists 「全部引擎」 first', async () => {
+    listRoutes([
+      emp({ id: 'e1', name: 'Mine' }),
+      emp({ id: 'e2', name: 'Bobs', owner_id: 'u2', owner_name: 'Bob', is_owner: false }),
+    ]);
+    at('/team/s1/employees');
+    await screen.findByText('Mine');
+    fireEvent.click(screen.getByRole('button', { name: 'filter.owner' }));
+    const alice = await screen.findByRole('option', { name: /Alice/ });
+    expect(alice.textContent).toMatch(/1$/);
+    fireEvent.click(alice);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'filter.owner' }).textContent).toMatch(/1/));
+
+    fireEvent.click(screen.getByRole('button', { name: 'filter.engine' }));
+    const engines = await screen.findByRole('listbox', { name: 'filter.engine' });
+    expect(engines.querySelector('[role="option"]')?.textContent).toContain('filter.anyEngine');
+  });
+
   it('search matches pinyin initials and full pinyin of names', async () => {
     listRoutes([emp({ id: 'e1', name: '代码审查员' }), emp({ id: 'e2', name: '测试员' })]);
     at('/team/s1/employees');

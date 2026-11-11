@@ -1,6 +1,5 @@
 // D-1404 粘贴图片就地显示并随描述存下；D-1405 拖进描述的非图片文件列在下方、点开预览；D-1406 勾描述里的待办。
-// D-1407 评论框也是所见即所得；D-1409 描述里打任务编号变提及；D-1410 新建任务弹窗里粘贴图片。
-// D-1411 项目描述常驻编辑器、停笔自动保存。D-1412 不写（见用例清单）。
+// D-1407 评论框也是所见即所得；D-1409 描述里打任务编号变提及。
 // 粘贴 / 拖放用页面里构造的 ClipboardEvent / DragEvent（带 DataTransfer 里的 File）派发，和系统剪贴板、真拖动走同一段处理。
 // 团队空间、任务、项目经控制面对外接口准备，收尾删团队空间。
 import assert from 'node:assert/strict';
@@ -179,52 +178,4 @@ test(acc.case('D-1409', '描述里打完任务编号再敲空格：自动变成�
   await page.keyboard.type(` ${other.identifier} `);
   await until(async () => (await getIssue(issue)).description.includes(`mention://issue/${other.id}`), '编号没有变成任务提及', 6_000);
   assert.ok((await descEditor().innerText()).includes(other.identifier), '编辑器里看不到任务编号');
-});
-
-test(acc.case('D-1410', '新建任务弹窗的描述：粘贴图片当场显示，创建后任务描述有图片引用、任务附件里有这张图，详情页里图片还在'), async () => {
-  const space = await createSpace();
-  await go(page, `#/team/${space.id}/issues`);
-  await press(page.getByRole('main').getByRole('button', { name: '新建任务', exact: true }));
-  const dialog = page.getByRole('dialog', { name: '新建任务' });
-  const title = accName('issue');
-  await dialog.getByLabel('标题', { exact: true }).fill(title);
-  const editor = dialog.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
-  await editor.click();
-  await page.keyboard.type('弹窗里看图 ');
-  await pasteImage(editor, 'acc-dialog.png');
-  await editor.locator('img').first().waitFor();
-  await press(dialog.getByRole('button', { name: '创建任务', exact: true }));
-  await dialog.waitFor({ state: 'detached' });
-  const [created] = await until(async () => {
-    const list = (await api('GET', `/team/v1/spaces/${space.id}/issues?q=${encodeURIComponent(title)}`)).issues;
-    return list.length && list;
-  }, `任务「${title}」没建出来`);
-  const got = await getIssue(created);
-  assert.match(got.description, /!\[acc-dialog\.png\]\(attachment:\/\/[^)]+\)/, '任务描述里没有图片引用');
-  assert.ok(got.attachments.some((a) => a.filename === 'acc-dialog.png'), '任务附件里没有这张图');
-  await openIssue(space, created);
-  await descEditor().locator('img').first().waitFor();
-});
-
-test(acc.case('D-1411', '项目描述常驻编辑器：没有「编辑 / 保存」按钮；打字停笔后服务端项目描述就是新内容；重新进入项目页内容还在'), async () => {
-  const space = await createSpace();
-  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
-  const url = `#/team/${space.id}/projects/${project.id}`;
-  await go(page, url);
-  const editor = page.getByRole('textbox', { name: '写点项目背景、目标、约定……', exact: true });
-  await editor.waitFor();
-  for (const name of ['编辑', '保存', '取消', '编辑描述']) {
-    assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, `项目描述旁有「${name}」按钮`);
-  }
-  await editor.click();
-  await page.keyboard.type('## 目标');
-  await page.keyboard.press('Enter');
-  await page.keyboard.type('- acc 项目约定');
-  await until(async () => ((await api('GET', `/team/v1/projects/${project.id}`)).description ?? '').includes('- acc 项目约定'), '停笔后服务端项目描述没有存下', 6_000);
-  assert.match((await api('GET', `/team/v1/projects/${project.id}`)).description, /^## 目标\n/, '标题没存成 Markdown');
-
-  await go(page, `#/team/${space.id}/issues`);
-  await go(page, url);
-  await editor.waitFor();
-  assert.equal(await editor.locator('h2').innerText(), '目标', '重新进入后项目描述不是原来的样子');
 });

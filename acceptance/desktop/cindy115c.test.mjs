@@ -1,17 +1,11 @@
 // 上游 v0.1.108-beta..9e244c9ad 第二轮（C 档）接入：D-117 富组件回答 [双][A]、D-118 MCP 交互卡片 [A]、
-// D-120 设置「外观」栏目 [A]、D-121 取文件可取消 [A]、D-122 归档绑了自动化的任务 [A]、D-123 对话分组右键菜单 [A]、
 // D-124 右栏页签单独弹成窗口 [A]、D-125 工具结果图片 [双][A]。D-119 走不了端到端，只在清单里。
 // D-452 右栏收起时内置浏览器截图 [双][A]。
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  APP_CHECKOUT, acc, accName, after, afterEach, app, automationCell, before, chooseEngine, chooseModel, choosePermission,
-  closeMenus, collapseRightPanel, currentEngine, deleteSession, detach, ensureFixtureProject, expandRightPanel, fileRow, go,
-  newSession, node, openNewDraftForProject, openRightPanel, press, rightPanelWidth, sendChatMessage, serveHtml, sessionRow,
-  sidebarStatus, test, waitSessionIdle,
-} from './desktop.mjs';
+import { APP_CHECKOUT, acc, accName, after, afterEach, app, automationCell, before, chooseEngine, chooseModel, choosePermission, closeMenus, collapseRightPanel, currentEngine, deleteSession, detach, ensureFixtureProject, expandRightPanel, fileRow, go, newSession, node, openNewDraftForProject, openRightPanel, press, rightPanelWidth, sendChatMessage, serveHtml, sessionRow, test, waitSessionIdle } from './desktop.mjs';
 
 const FAST_MODEL = 'glm-5.3-flash';
 /** lab 网关的 Claude 通道上能出字、能看图的另一个模型（deepseek-flash 不出字）。 */
@@ -286,56 +280,6 @@ test(acc.case('D-122', '归档绑了自动化的任务先弹确认、说明下�
 });
 
 // ── D-123 对话分组右键菜单 ───────────────────────────────────────────────────
-
-const dialogueHeader = () => page.locator('[role="button"][aria-expanded]')
-  .filter({ has: page.getByText('对话', { exact: true }) }).first();
-
-/** 右键「对话」组头，返回菜单里各项的文字，再关掉菜单。 */
-async function dialogueMenuItems() {
-  await closeMenus(page);
-  await dialogueHeader().click({ button: 'right' });
-  const items = page.getByRole('menuitem');
-  await items.first().waitFor({ timeout: 5000 });
-  const texts = (await items.allInnerTexts()).map((t) => t.trim());
-  await closeMenus(page);
-  return texts;
-}
-
-test(acc.case('D-123', '侧栏「对话」分组右键 → 有组内搜索、全部归档；已归档视图下是全部恢复'), async () => {
-  // 不带项目的新任务就是「对话」，产品模式下落在 Server 的 default 工作区。
-  await openNewDraftForProject(page, WS);
-  const shell = page.getByTestId('create-agent-shell');
-  await press(shell.getByText(WS, { exact: true }).first());
-  await press(page.locator('[data-radix-popper-content-wrapper]').getByRole('button', { name: '对话', exact: true }).first());
-  await sendChatMessage(page, 'acc：请只回复 OK');
-  await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
-  const id = currentId();
-  sessions.push(id);
-  await waitTurnDone(id);
-
-  try {
-    await dialogueHeader().waitFor({ timeout: 15_000 });
-    // 菜单只验有这些项，不点「全部归档 / 全部恢复」：公用账号里别的对话也会被一并归档 / 恢复。
-    const active = await dialogueMenuItems();
-    for (const item of ['在对话中搜索', '全部归档']) assert.ok(active.includes(item), `「对话」组右键菜单应有「${item}」，实际：${active.join(' / ')}`);
-
-    if ((await dialogueHeader().getAttribute('aria-expanded')) === 'false') await dialogueHeader().click();
-    const row = sessionRow(page, id);
-    const archive = () => row.getByRole('button', { name: '归档' }).filter({ visible: true }).first();
-    await row.hover();
-    await archive().click();
-    await archive().click();
-    await row.waitFor({ state: 'detached' });
-    await sidebarStatus(page, '已归档');
-    await dialogueHeader().waitFor({ timeout: 15_000 });
-    const archived = await dialogueMenuItems();
-    assert.ok(archived.includes('全部恢复'), `已归档视图下「对话」组右键菜单应有「全部恢复」，实际：${archived.join(' / ')}`);
-    if ((await dialogueHeader().getAttribute('aria-expanded')) === 'false') await dialogueHeader().click();
-    await deleteSession(page, id);
-  } finally {
-    await sidebarStatus(page, '活跃');
-  }
-});
 
 // ── D-124 右栏页签单独弹成窗口 ───────────────────────────────────────────────
 

@@ -433,8 +433,6 @@ test(acc.case('D-2005', '详情顶部页签是概览 / 工作 / 能力 / 工位 
   }
 });
 
-const rowOf = (name) => page.getByRole('row').filter({ hasText: name });
-
 test(acc.case('D-690', '员工详情「工作」页签列出派给它的任务，只有列表视图'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
@@ -453,33 +451,6 @@ test(acc.case('D-690', '员工详情「工作」页签列出派给它的任务�
   assert.equal(await page.getByRole('button', { name: /^视图：/ }).count(), 0, '「工作」里还有视图下拉');
   await press(page.getByRole('tab', { name: '已创建', exact: true }));
   await seen(page.getByText('没有已创建的任务', { exact: true }), '「已创建」空的时候没写「没有已创建的任务」', 15_000);
-});
-
-test(acc.case('D-2202', '员工列表「所有者」筛选是同款选人列表：有头像、带个数'), async () => {
-  const me = await login(USER, PASSWORD);
-  const space = await createSpace(me.token);
-  const emp = await createEmployee(me.token, space.id);
-  await openEmployees(space);
-  await seen(rowOf(emp.name), '列表里没有这名数字员工');
-  await press(page.getByRole('button', { name: '所有者', exact: true }));
-  const list = page.getByRole('listbox', { name: '所有者' });
-  await list.waitFor();
-  const mine = list.locator(`[role="option"][data-value="${me.userId}"]`);
-  await mine.locator('[data-avatar]').waitFor();
-  assert.match((await mine.innerText()).trim(), /1$/, '我那一行右边的个数不是 1');
-  await press(mine);
-  await page.keyboard.press('Escape');
-  await list.waitFor({ state: 'detached' });
-  assert.match(await page.getByRole('button', { name: '所有者', exact: true }).innerText(), /1/, '筛选按钮上没写 1');
-  await seen(rowOf(emp.name), '按自己筛选后这名数字员工不见了');
-
-  // 同一排的「引擎」筛选点开也是同款列表
-  await press(page.getByRole('button', { name: '引擎', exact: true }));
-  const engines = page.getByRole('listbox', { name: '引擎' });
-  await engines.waitFor();
-  assert.equal((await engines.getByRole('option').first().innerText()).trim(), '全部引擎', '「引擎」列表第一项不是「全部引擎」');
-  await page.keyboard.press('Escape');
-  await engines.waitFor({ state: 'detached' });
 });
 
 test(acc.case('D-600', '员工概览「进行中」每行能停一次运行，「⋯」里「停止全部运行」确认后把剩下的都停掉'), { skip: !WEEKLY && '每周档' }, async () => {

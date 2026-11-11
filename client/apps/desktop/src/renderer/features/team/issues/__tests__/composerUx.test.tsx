@@ -40,6 +40,7 @@ import { teamQueryClient } from '../../query/client';
 import { resetComposerPrefsForTest, setComposerPrefs } from '../../comments/composerPrefs';
 import { resetCommentDraftsForTest } from '../../comments/drafts';
 import { CommentComposer } from '../detail/CommentComposer';
+import { CommentEditor } from '../../comments/CommentEditor';
 import { chipMentions, mentionMarkdown, parseMentions } from '../mentions';
 import type { TeamComment, TeamIssue, TeamRun } from '../types';
 
@@ -291,6 +292,7 @@ describe('hover cards', () => {
       expect(card.textContent).toContain('Eve');
       expect(card.textContent).toContain('Apollo');
       expect(card.textContent).toContain('Long story');
+      expect(card.textContent).toContain('priority.high');
     } finally {
       vi.useRealTimers();
     }
@@ -333,6 +335,34 @@ describe('employee and project hover cards', () => {
       await waitFor(() => expect(document.querySelector('[data-hover-card="project"]')?.textContent).toContain('Apollo 项目说明'));
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it('opens the link card with the address, copy and open-in-browser buttons after hovering an http link', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const openExternal = vi.fn();
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.assign(window, { electronAPI: { openExternal } });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    try {
+      render(<CommentEditor lists initial="[链接](https://example.com/acc-hover)" label="comment.placeholder|Enter" onChange={() => {}} onTrigger={() => {}} onKeyDown={() => false} />);
+      fireEvent.mouseOver(document.querySelector('a[href="https://example.com/acc-hover"]')!);
+      await act(async () => {
+        vi.advanceTimersByTime(600);
+      });
+      const card = await waitFor(() => {
+        const el = document.querySelector('[data-hover-card="link"]') as HTMLElement | null;
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      expect(card.textContent).toContain('https://example.com/acc-hover');
+      fireEvent.click(card.querySelector('button[aria-label="hoverCard.copyLink"]')!);
+      expect(writeText).toHaveBeenCalledWith('https://example.com/acc-hover');
+      fireEvent.click(card.querySelector('button[aria-label="hoverCard.openLink"]')!);
+      expect(openExternal).toHaveBeenCalledWith('https://example.com/acc-hover');
+    } finally {
+      vi.useRealTimers();
+      delete (window as unknown as { electronAPI?: unknown }).electronAPI;
     }
   });
 });

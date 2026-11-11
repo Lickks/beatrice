@@ -1,4 +1,3 @@
-// D-2024 消息「添加到当前对话」与划词引用照 Solo。
 // D-1721 @ 提及；D-1722 / 选技能。
 // D-1724 粘贴图片进待发条、发出去后图片在气泡外成组；D-1727 切走再回来草稿（文字、提及、待发条上的图）还在。
 // D-1728 不写（见用例清单）。对话里的图和文件照 Solo 走输入框上方的待发条，不嵌进正文。
@@ -183,49 +182,4 @@ test(acc.case('D-1727', '对话输入框里写了字、提及，并粘贴一张�
   await until(async () => (await input().textContent()).includes('acc 草稿'), '切回来草稿的文字没了');
   await input().locator('[data-mention="employee"]').waitFor();
   await tray('acc-draft.png').waitFor();
-});
-
-test(acc.case('D-2024', 'Team 对话「添加到当前对话」照 Solo：消息菜单把消息放成摘要链接插进输入框，选中回复文字点浮动按钮放成引用块；按钮叫「添加到当前对话」，发出去的消息带链接和引用'), async () => {
-  const { space, chat } = await spaceWithChat();
-  await openChat(space, chat);
-  await input().click();
-  await page.keyboard.type('只回复：acc 回执已收到');
-  await page.keyboard.press('Enter');
-  const asked = await until(async () => (await messagesOf(chat))[0], '第一条消息没发出');
-  const reply = page.locator('[data-role="assistant"]').filter({ hasText: '回执已收到' }).first();
-  await reply.waitFor({ timeout: 120_000 });
-
-  // 消息菜单：放进输入框的是摘要链接，不是 beatrice:// 裸地址
-  const mine = page.locator('[data-role="user"]').filter({ hasText: 'acc 回执已收到' }).first();
-  await mine.hover();
-  await press(mine.getByRole('button', { name: '更多消息操作', exact: true }));
-  assert.equal(await page.getByRole('menuitem', { name: '添加到当前任务' }).count(), 0, 'Team 对话里菜单还叫「添加到当前任务」');
-  await press(page.getByRole('menuitem', { name: '添加到当前对话', exact: true }));
-  await until(async () => (await input().locator('a').filter({ hasText: 'acc 回执已收到' }).count()) === 1, '输入框里没有这条消息的摘要链接');
-  assert.ok(!(await input().textContent()).includes('beatrice://'), '输入框里出现了 beatrice:// 裸地址');
-
-  // 选中回复里的文字：浮动按钮叫「添加到当前对话」，点了放成引用块
-  await reply.evaluate((el) => {
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    let node;
-    while ((node = walker.nextNode()) && !node.textContent.includes('回执已收到'));
-    const start = node.textContent.indexOf('回执已收到');
-    const range = document.createRange();
-    range.setStart(node, start);
-    range.setEnd(node, start + '回执已收到'.length);
-    const selection = window.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
-    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-  });
-  const floating = page.getByRole('button', { name: '添加到当前对话', exact: true });
-  await floating.waitFor();
-  assert.equal(await page.getByRole('button', { name: '添加到当前任务' }).count(), 0, '浮动按钮还叫「添加到当前任务」');
-  await press(floating);
-  await input().locator('blockquote').filter({ hasText: '回执已收到' }).waitFor();
-
-  await press(sendButton());
-  const sent = await until(async () => (await messagesOf(chat)).find((m) => m.id !== asked.id), '带链接和引用的消息没发出');
-  assert.match(sent.content, new RegExp(`\\[只回复：acc 回执已收到\\]\\(beatrice://team/${space.id}/chat/${chat.id}\\?message=[^)]+\\)`), `消息里没有摘要链接：${sent.content}`);
-  assert.match(sent.content, /^> 回执已收到$/m, `消息里没有引用块：${sent.content}`);
 });

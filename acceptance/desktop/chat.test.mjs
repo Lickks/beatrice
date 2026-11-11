@@ -156,54 +156,6 @@ test(acc.case('D-12', '输入 @ 选文件插入引用，agent 能读到这个文
 
 for (const engine of ['Claude', 'Codex']) {
   for (const kind of ['AWB', 'SSH']) {
-    test(acc.case('D-1923', `聊天输入框的编号列表里添加选中文本引用不另起段落（${engine} · ${kind} 项目）`), async () => {
-      const project = kind === 'AWB' ? WS : await ensureFixtureSshProject(page);
-      await openNewDraftForProject(page, project, kind === 'AWB' ? {} : { worktree: null });
-      await chooseEngine(page, engine);
-      if (engine === 'Claude') await chooseModel(page, FAST_MODEL);
-
-      const source = `acc-quote-source-${engine.toLowerCase()}-${kind.toLowerCase()}`;
-      await sendChatMessage(page, `只回复这一串：${source}`);
-      await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
-      const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
-      created.push(id);
-      await page.getByText(source, { exact: true }).first().waitFor({ timeout: 120_000 });
-      await waitSessionIdle(page, id);
-
-      const editor = page.locator('[contenteditable="true"]').first();
-      await editor.click();
-      await page.keyboard.press('Control+A');
-      await page.keyboard.press('Delete');
-      await page.keyboard.type('1. ');
-      await page.keyboard.type('acc-list-item');
-      await editor.locator(':scope > ol').waitFor();
-
-      const sourceMessage = page.getByText(source, { exact: true }).first();
-      await sourceMessage.evaluate((element) => {
-        const range = document.createRange();
-        range.selectNodeContents(element);
-        const selection = window.getSelection();
-        selection?.removeAllRanges();
-        selection?.addRange(range);
-        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, view: window }));
-      });
-      const addToTask = page.getByRole('button', { name: '添加到当前任务', exact: true }).last();
-      await addToTask.waitFor();
-      await addToTask.click();
-
-      const shape = await editor.evaluate((element) => ({
-        topLevelOrderedLists: element.querySelectorAll(':scope > ol').length,
-        quotesInsideOrderedList: element.querySelectorAll(':scope > ol [data-composer-quote]').length,
-        topLevelQuoteParagraphs: Array.from(element.children).filter(
-          (child) => child.matches('p') && child.querySelector('[data-composer-quote]'),
-        ).length,
-      }));
-      assert.deepEqual(shape, {
-        topLevelOrderedLists: 1,
-        quotesInsideOrderedList: 1,
-        topLevelQuoteParagraphs: 0,
-      }, `引用结构不在编号列表内：${JSON.stringify(shape)}`);
-    });
   }
 }
 

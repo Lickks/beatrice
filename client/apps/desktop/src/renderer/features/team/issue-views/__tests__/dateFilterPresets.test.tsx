@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-i18next', () => ({
@@ -12,6 +13,7 @@ vi.mock('../../issues/catalog', async (orig) => ({
 }));
 
 import { DateFilterMenu } from '../FilterExtras';
+import type { DateFilter } from '../viewConfig';
 
 afterEach(() => {
   cleanup();
@@ -33,5 +35,34 @@ describe('日期筛选预设（照 Multica applyPreset）', () => {
     expect(onChange).toHaveBeenLastCalledWith({ field: 'updated', from: '2026-10-22', to: '2026-10-28' });
     // 点预设后浮层不关，接着还能点
     expect(screen.queryByRole('button', { name: 'filter.today' })).not.toBeNull();
+  });
+
+  it('悬停展开日期菜单；点预设后菜单不关、起止日期照填；换成「更新时间」再点预设，字段保持「更新时间」', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 9, 28, 12, 0, 0));
+    const seen: (DateFilter | null)[] = [];
+    function Stateful() {
+      const [v, setV] = useState<DateFilter | null>({ field: 'created' });
+      return (
+        <DateFilterMenu
+          value={v}
+          onChange={(next) => {
+            seen.push(next);
+            setV(next);
+          }}
+        />
+      );
+    }
+    render(<Stateful />);
+    fireEvent.mouseEnter(screen.getByRole('button', { name: 'filter.date' }));
+    const panel = await screen.findByRole('dialog', { name: 'filter.date' });
+    fireEvent.click(within(panel).getByRole('button', { name: 'filter.last3Days' }));
+    expect(seen.at(-1)).toEqual({ field: 'created', from: '2026-10-26', to: '2026-10-28' });
+    expect(screen.getByRole('dialog', { name: 'filter.date' })).toBeTruthy();
+
+    fireEvent.click(within(panel).getByRole('radio', { name: 'filter.dateField.updated' }));
+    fireEvent.click(within(panel).getByRole('button', { name: 'filter.last7Days' }));
+    expect(seen.at(-1)).toEqual({ field: 'updated', from: '2026-10-22', to: '2026-10-28' });
+    expect(within(panel).getByRole('radio', { name: 'filter.dateField.updated' }).getAttribute('aria-checked')).toBe('true');
   });
 });

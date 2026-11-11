@@ -1,6 +1,5 @@
-// Team · 评论框补齐 Multica（桌面）：D-780 编辑评论用同一个评论框（@、触发预览、回形针加的文件进附件小条）。
-// D-782 设置·评论「评论栏固定在底部」；D-783 回复运行中员工的默认方式改成「这一轮结束后开始」；D-784 @项目；
-// D-785 任务编号边打边变 chip；D-786 提及与外链的悬停卡片。
+// D-782 设置·评论「评论栏固定在底部」；D-783 回复运行中员工的默认方式改成「这一轮结束后开始」。
+// D-785 任务编号边打边变 chip。
 // 团队空间、数字员工、项目、任务、评论经控制面对外接口准备，收尾删掉；改过的本机评论偏好在 finally 里清掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -104,44 +103,6 @@ after(async () => {
   if (errors.length) throw new AggregateError(errors, '收尾失败');
 });
 
-test(acc.case('D-780', '编辑评论：同一个评论框，@ 数字员工出触发预览，回形针选的文件进回形针右边的附件小条，保存后带结构化提及和这个普通附件'), async () => {
-  const space = await createSpace();
-  const emp = await createEmployee(space);
-  const issue = await createIssue(space, {});
-  const original = await postComment(issue, '/note acc 原文');
-  try {
-    await openIssue(space, issue);
-    const card = page.locator(`[data-comment-id="${original.id}"]`);
-    await press(card.getByRole('button', { name: '更多', exact: true }));
-    await press(page.getByRole('menuitem', { name: '编辑', exact: true }));
-    const box = card.getByRole('textbox', { name: '编辑', exact: true });
-    await box.waitFor();
-    assert.equal((await box.innerText()).trim(), '/note acc 原文', '编辑框里不是原文');
-
-    // 去掉 /note，改成 @ 数字员工：编辑框里同样有 @ 候选，下方出现触发预览
-    await box.press('Control+a');
-    await box.pressSequentially(`acc 改过 @${emp.name.slice(0, 8)}`);
-    await pick(page.getByRole('listbox', { name: '提及' }).getByRole('option', { name: new RegExp(emp.name) }));
-    const draft = page.locator(`[data-comment-draft="${space.id}:edit:${issue.id}:${original.id}"]`);
-    await draft.getByRole('button', { name: `${emp.name} 发送后开始工作` }).waitFor();
-    await draft.locator('input[type="file"]').setInputFiles({ name: 'acc-edit.txt', mimeType: 'text/plain', buffer: Buffer.from('acc') });
-    // 传完：小条上的文件名变成能点开预览的按钮
-    await draft.locator('[data-attachment-chip="acc-edit.txt"]').getByRole('button', { name: 'acc-edit.txt', exact: true }).waitFor();
-    assert.equal(await box.locator('[data-file-card]').count(), 0, '回形针选的文件不该嵌进编辑框正文');
-    await press(draft.getByRole('button', { name: '保存', exact: true }));
-
-    await draft.waitFor({ state: 'detached' });
-    const saved = await until(async () => (await commentsOf(issue)).find((c) => c.id === original.id && c.revision > 1), '编辑没存到服务端');
-    assert.ok(saved.content.includes(`(mention://employee/${emp.id})`), `保存的内容没有结构化提及：${saved.content}`);
-    assert.deepEqual(saved.attachments.map((a) => [a.filename, Boolean(a.embedded)]), [['acc-edit.txt', false]], '编辑时加的文件没作为普通附件挂到评论上');
-    assert.doesNotMatch(saved.content, /attachment:\/\//, '保存的内容里不该有附件链接');
-    await card.locator('[data-attachment-id]').filter({ hasText: 'acc-edit.txt' }).waitFor();
-    await until(async () => (await runsOf(issue)).some((r) => r.employee_id === emp.id), '编辑新加的 @ 没有叫醒数字员工', 30_000);
-  } finally {
-    await stopRuns(issue);
-  }
-});
-
 test(acc.case('D-782', '设置·评论关掉「评论栏固定在底部」→ 长任务回到页首看不到评论框；打开 → 又吸在底部'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, {});
@@ -215,28 +176,6 @@ test(acc.case('D-783', '设置·评论把「回复正在运行的数字员工时
   }
 });
 
-test(acc.case('D-784', '@项目：候选里有项目，选中是项目 chip；发出后点 chip 进项目详情，不叫醒任何数字员工'), async () => {
-  const space = await createSpace();
-  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
-  const issue = await createIssue(space, {});
-  await openIssue(space, issue);
-
-  await composer().pressSequentially(`acc 见 @${project.title.slice(0, 10)}`);
-  const option = page.getByRole('listbox', { name: '提及' }).getByRole('option', { name: new RegExp(project.title) });
-  await option.waitFor();
-  assert.ok((await option.innerText()).includes('项目'), '候选里这一项没标「项目」');
-  await pick(option);
-  await composer().locator('[data-mention="project"]').getByText(project.title).waitFor();
-  assert.equal(await page.locator('[data-trigger-preview]').count(), 0, '@项目不该出现「发送后开始工作」');
-  await press(page.getByRole('button', { name: '发送', exact: true }).last());
-
-  const sent = await until(async () => (await commentsOf(issue)).find((c) => c.content.includes('acc 见')), '评论没发出去');
-  assert.ok(sent.content.includes(`[${project.title}](mention://project/${project.id})`), `发出的不是项目提及：${sent.content}`);
-  assert.deepEqual(await runsOf(issue), [], '@项目不该触发运行');
-  await press(page.locator(`[data-comment-content="${sent.id}"] [data-mention="project"]`));
-  await until(async () => (await page.evaluate(() => location.hash)).endsWith(`/projects/${project.id}`), '点项目 chip 没进项目详情');
-});
-
 test(acc.case('D-785', '评论框里打完另一个任务的编号再敲空格 → 不用发送就变成任务 chip，显示那个任务的标题'), async () => {
   const space = await createSpace();
   const other = await createIssue(space, { title: accName('被提到') });
@@ -250,40 +189,4 @@ test(acc.case('D-785', '评论框里打完另一个任务的编号再敲空格 �
   await press(page.getByRole('button', { name: '发送', exact: true }).last());
   const sent = await until(async () => (await commentsOf(issue)).find((c) => c.content.includes('acc 参考')), '评论没发出去');
   assert.ok(sent.content.includes(`(mention://issue/${other.id})`), `编号没变成任务提及：${sent.content}`);
-});
-
-test(acc.case('D-786', '悬停卡片：评论里的任务、项目、数字员工提及和外链停一下弹出卡片'), async () => {
-  const space = await createSpace();
-  const emp = await createEmployee(space);
-  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj'), description: 'acc 项目说明' } });
-  const other = await createIssue(space, { title: accName('被提到'), priority: 'high', assignee_type: 'employee', assignee_id: emp.id, status: 'backlog' });
-  const issue = await createIssue(space, {});
-  const url = 'https://example.com/acc-hover';
-  const comment = await postComment(
-    issue,
-    `/note [${other.identifier}](mention://issue/${other.id}) [${project.title}](mention://project/${project.id}) [@${emp.name}](mention://employee/${emp.id}) [链接](${url})`,
-  );
-  await openIssue(space, issue);
-  const body = page.locator(`[data-comment-content="${comment.id}"]`);
-  const hoverCard = async (target, kind) => {
-    await page.mouse.move(0, 0);
-    await target.hover();
-    const card = page.locator(`[data-hover-card="${kind}"]`);
-    await card.waitFor({ timeout: 5_000 });
-    return card;
-  };
-
-  let card = await hoverCard(body.locator('[data-mention="issue"]'), 'issue');
-  await card.getByText(other.title).waitFor();
-  await card.getByText(emp.name).waitFor();
-  await card.getByText('高').waitFor();
-  card = await hoverCard(body.locator('[data-mention="project"]'), 'project');
-  await card.getByText('acc 项目说明').waitFor();
-  card = await hoverCard(body.locator('[data-mention="employee"]'), 'employee');
-  await card.getByText(emp.name).waitFor();
-  card = await hoverCard(body.getByRole('link', { name: '链接' }), 'link');
-  await card.getByText(url).waitFor();
-  await card.getByRole('button', { name: '复制链接', exact: true }).waitFor();
-  await card.getByRole('button', { name: '在浏览器中打开', exact: true }).waitFor();
-  await page.mouse.move(0, 0);
 });

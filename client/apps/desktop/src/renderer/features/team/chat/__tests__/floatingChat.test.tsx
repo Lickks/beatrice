@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../../query/client';
@@ -27,6 +27,7 @@ vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api'
 import { resetCommentDraftsForTest } from '../../comments/drafts';
 import { PreferencesSettings } from '../../pages/settings/PreferencesSettings';
 import { SpaceCatalogProvider } from '../../issues/catalog';
+import { Tooltip } from '@/components/ui/tooltip';
 import { FloatingChat } from '../FloatingChat';
 import {
   isFloatingChatRouteSuppressed,
@@ -498,5 +499,82 @@ describe('floating chat cold open', () => {
     expect(shell.querySelector('[data-chat-skeleton]')).not.toBeNull();
     await act(async () => release());
     await waitFor(() => expect(shell.querySelector('[data-chat-skeleton]')).toBeNull());
+  });
+});
+
+// 浮动对话的发送链路（对应桌面 D-1921）：新对话发出去不绑任务，最小化再开还是那条消息，「在对话页打开」离开浮钮
+describe('floating chat send and open-in-chat-page', () => {
+  it('浮动面板发的第一条：建的对话不带 issue_id，最小化再开仍在历史里，「在对话页打开」进对话页后不再有浮钮', async () => {
+    window.electronAPI = { platform: 'win32', onSelectionContextMenuAddToChat: vi.fn(() => () => {}) } as never;
+    (globalThis as { CSS?: unknown }).CSS ??= { escape: (s: string) => s }; // jsdom 没有 CSS.escape，消息列表滚动定位要用
+    const created = chat('c9', { employee_id: 'e1', employee_name: 'Eve', updated_at: '2026-10-05T00:00:00Z' });
+    let chats: TeamChat[] = [];
+    const sent: unknown[] = [];
+    serve();
+    const base = api.get.getMockImplementation()!;
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s1/chats?status=active') return chats;
+      if (path === '/team/v1/chats/c9/messages?limit=50') return { messages: sent, has_more: false, next_cursor: null };
+      if (path === '/team/v1/chats/c9/pending') return { run_id: null, status: null, queued: [] };
+      return base(path);
+    });
+    api.post.mockImplementation(async (path: string, body?: Record<string, unknown>) => {
+      if (path === '/team/v1/spaces/s1/chats') {
+        chats = [created];
+        return created;
+      }
+      if (path === '/team/v1/chats/c9/messages') {
+        const msg = { id: 'm1', chat_id: 'c9', role: 'user', content: body?.content, run_id: null, failure_reason: null, elapsed_ms: null, created_at: '2026-10-05T00:00:00Z', attachments: [], predicted_prompts: [] };
+        sent.push(msg);
+        return { message: msg, run_id: 'r9', queued: false };
+      }
+      return {};
+    });
+
+    let where = '';
+    function Where() {
+      const loc = useLocation();
+      where = loc.pathname;
+      return null;
+    }
+    render(
+      <MemoryRouter initialEntries={['/team/s1/issues']}>
+        <Routes>
+          <Route
+            path="/team/:spaceId/*"
+            element={
+              <Tooltip.Provider>
+                <SpaceCatalogProvider>
+                  <FloatingChat />
+                  <Where />
+                </SpaceCatalogProvider>
+              </Tooltip.Provider>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    fireEvent.click(fab()!);
+    const input = await screen.findByRole('textbox', { name: 'input.label' });
+    fireEvent.paste(input, { clipboardData: { files: [], getData: () => 'acc-浮动对话' } });
+    await waitFor(() => expect((screen.getByRole('button', { name: 'input.send' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'input.send' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c9/messages', expect.objectContaining({ content: 'acc-浮动对话' })));
+    const createCall = api.post.mock.calls.find(([p]) => p === '/team/v1/spaces/s1/chats');
+    expect(createCall?.[1]).not.toHaveProperty('issue_id');
+    expect(createCall?.[1]?.employee_id).toBe('e1');
+    await waitFor(() => expect(document.querySelector('[data-role="user"]')?.textContent).toContain('acc-浮动对话'));
+
+    // 最小化收回浮钮，再点开还是那条消息
+    fireEvent.click(screen.getByRole('button', { name: 'dock.minimize' }));
+    expect(panel()).toBeNull();
+    fireEvent.click(fab()!);
+    await waitFor(() => expect(document.querySelector('[data-role="user"]')?.textContent).toContain('acc-浮动对话'));
+
+    // 在对话页打开：路由进对话页，浮钮和面板都不再渲染
+    fireEvent.click(screen.getByRole('button', { name: 'dock.expand' }));
+    await waitFor(() => expect(where).toBe('/team/s1/chat'));
+    expect(fab()).toBeNull();
+    expect(panel()).toBeNull();
   });
 });

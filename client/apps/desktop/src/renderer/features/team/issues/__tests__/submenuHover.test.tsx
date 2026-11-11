@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-i18next', () => ({
@@ -11,6 +11,7 @@ vi.mock('../catalog', async (orig) => ({
   useIssueCatalog: () => ({ members: [], actorName: () => '' }),
 }));
 
+import { ListFilterMenu } from '../../components/ListToolbar';
 import { OptionsPicker } from '../pickers';
 
 afterEach(() => {
@@ -83,5 +84,29 @@ describe('二级菜单悬停展开（照 Multica DropdownMenuSub）', () => {
     expect(listbox('status')).toBeNull();
     fireEvent.keyDown(trigger('priority'), { key: 'ArrowDown' });
     expect(document.activeElement).toBe(trigger('status'));
+  });
+});
+
+describe('列表「筛选」浮层的二级菜单（项目列表用的 ListFilterMenu）', () => {
+  const dims = [
+    { key: 'status', label: '状态', options: [{ value: 's1', label: '进行中' }] },
+    { key: 'priority', label: '优先级', options: [{ value: 'p1', label: '高' }] },
+  ];
+
+  it('鼠标放到「状态」上列表直接展开，放到「优先级」上上一个收起', () => {
+    vi.useFakeTimers();
+    render(<ListFilterMenu dims={dims} filters={{}} onToggle={() => {}} onClear={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'list.filter' }));
+    const panel = screen.getByRole('dialog', { name: 'list.filter' });
+    const row = (label: string) => within(panel).getByRole('button', { name: new RegExp(`^${label}`) });
+
+    fireEvent.mouseEnter(row('状态'));
+    act(() => void vi.advanceTimersByTime(100));
+    expect(listbox('状态')).not.toBeNull();
+
+    fireEvent.mouseEnter(row('优先级'));
+    act(() => void vi.advanceTimersByTime(100));
+    expect(listbox('优先级')).not.toBeNull();
+    expect(listbox('状态')).toBeNull();
   });
 });

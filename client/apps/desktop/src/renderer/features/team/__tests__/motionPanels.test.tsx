@@ -9,7 +9,21 @@ vi.mock('react-i18next', async (importOriginal) => ({
 }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => null }));
+vi.mock('../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post: vi.fn(), get: vi.fn(), patch: vi.fn(), del: vi.fn() } }));
+vi.mock('../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
+vi.mock('../workflows/useIssueStatuses', () => ({
+  useIssueStatuses: () => ({ loaded: false, statuses: [], workflow: null, handlerLabel: () => '', handlerLabelFor: () => '' }),
+}));
+vi.mock('../issues/catalog', async (orig) => ({
+  ...((await orig()) as object),
+  useIssueCatalog: () => ({
+    spaceId: 's1', statuses: [], labels: [], properties: [], members: [], employees: [], squads: [], projects: [],
+    loaded: true, me: null, refresh: () => {}, status: () => undefined, actorName: () => '', actorAvatar: () => undefined,
+  }),
+}));
 
+import { BatchToolbar } from '../issue-views/BatchToolbar';
 import { ListBatchBar } from '../components/ListToolbar';
 import { EmployeeBatchBar } from '../employees/EmployeeListControls';
 import type { TeamEmployee } from '../employees/types';
@@ -79,5 +93,23 @@ describe('EmployeeBatchBar', () => {
     expect(screen.getByText('actions.archive')).toBeTruthy();
     end(bar()!);
     expect(bar()).toBeNull();
+  });
+});
+
+describe('BatchToolbar（任务列表的批量条）', () => {
+  const tbar = () => screen.queryByRole('toolbar', { name: 'batch.label' });
+  const mount = (selected: string[]) => (
+    <BatchToolbar spaceId="s1" selected={selected} issues={[]} onClear={() => {}} onDone={() => {}} />
+  );
+
+  it('勾选后出现并进入 open 态；取消后先 closed、数字停在最后一次的数，animationend 才卸载', () => {
+    const { rerender } = render(mount(['a', 'b']));
+    expect(tbar()?.dataset.state).toBe('open');
+    expect(tbar()?.className).toContain('team-rise');
+    rerender(mount([]));
+    expect(tbar()?.dataset.state).toBe('closed');
+    expect(screen.getByText('batch.selected:2')).toBeTruthy();
+    end(tbar()!);
+    expect(tbar()).toBeNull();
   });
 });

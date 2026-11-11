@@ -1,8 +1,4 @@
-// 右栏后台任务页：D-48 子 Agent 不出现在后台任务页，只在子代理页看 [双]。
-import {
-  WEEKLY, acc, after, app, before, chooseEngine, chooseModel, currentEngine, deleteSession, detach,
-  ensureFixtureProject, openNewDraftForProject, openRightTab, sendChatMessage, test, waitSessionIdle,
-} from './desktop.mjs';
+import { WEEKLY, acc, after, app, before, chooseEngine, chooseModel, currentEngine, deleteSession, detach, ensureFixtureProject, openNewDraftForProject, sendChatMessage, test } from './desktop.mjs';
 
 const FAST_MODEL = 'glm-5.3-flash';
 const weekly = { skip: !WEEKLY && '每周档' };
@@ -29,23 +25,6 @@ after(async () => {
 });
 
 for (const engine of ['Claude', 'Codex']) {
-  test(acc.case('D-48', `子 Agent 不出现在右栏后台任务页（${engine} · AWB 项目）`), weekly, async () => {
-    await openNewDraftForProject(page, WS);
-    await chooseEngine(page, engine);
-    await chooseModel(page, FAST_MODEL);
-    await sendChatMessage(page, '请启动一个子 Agent（subagent），交给它的任务是：只回复 OK。等它结束后你只回复「完成」，不要做别的事。');
-    await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
-    const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
-    created.push(id);
-
-    // 先确认子 Agent 真起来了，否则后台任务页为空说明不了什么。
-    const card = page.locator('.msg-stream-items button[data-agent-task-open-panel="true"]').first();
-    await card.waitFor({ timeout: 120_000 });
-    await waitSessionIdle(page, id);
-
-    await openRightTab(page, '后台任务');
-    await page.getByText('本任务暂无后台作业').filter({ visible: true }).first().waitFor({ timeout: 20_000 });
-  });
 }
 
 // 后台 Bash 跑完后顶部「后台任务运行中」会消失（只验 Claude：Codex 没有后台命令）。

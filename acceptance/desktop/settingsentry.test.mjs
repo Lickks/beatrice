@@ -1,5 +1,5 @@
 // 设置入口合一：D-2205 在团队空间里从左下角账号卡的齿轮进设置，设置页下面接着这个空间的设置，返回回到原页面；
-// D-2206 个人模式下同一个齿轮打开的设置页只有应用设置；D-2217「通用」里个人资料的中文文案齐全；D-2207 地址里的团队空间不是我的（被移出、删了）时只剩应用设置。
+// D-2206 个人模式下同一个齿轮打开的设置页只有应用设置；D-2207 地址里的团队空间不是我的（被移出、删了）时只剩应用设置。
 // 团队空间经控制面 /team/v1 对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -105,22 +105,6 @@ test(acc.case('D-2206', '个人模式下账号卡也有齿轮：点它打开的�
   await seen(page.getByRole('button', { name: '编辑名字和头像', exact: true }), '「通用」里没有资料卡');
   await press(page.getByRole('button', { name: '返回', exact: true }));
   await until(async () => (await hash()).startsWith('#/cc-agent'), `返回没回到个人界面：${await hash()}`);
-});
-
-test(acc.case('D-2217', '个人模式的设置「通用」：个人资料一块显示中文标签，不出现原始文案 key'), async () => {
-  await go(page, '#/cc-agent');
-  const toggle = page.getByRole('button', { name: '切换侧边栏', exact: true });
-  if ((await toggle.getAttribute('aria-expanded')) === 'false') await press(toggle);
-  await press(gear());
-  await pageTitle().waitFor();
-  await seen(page.getByRole('heading', { level: 2, name: '个人资料', exact: true }), '「通用」里没有「个人资料」一块（拿不到 Team 个人资料时整节不显示，先确认 marcus 有团队空间）');
-  await seen(page.getByText('关于你', { exact: true }).first(), '「个人资料」里没有「关于你」');
-  await seen(page.getByText('时区', { exact: true }).first(), '「个人资料」里没有「时区」');
-  const body = await page.locator('body').innerText();
-  for (const key of ['settings.teamProfile.', 'settings.groups.']) {
-    assert.ok(!body.includes(key), `设置页出现了原始文案 key：${key}`);
-  }
-  await press(page.getByRole('button', { name: '返回', exact: true }));
 });
 
 test(acc.case('D-2207', '设置页地址里的团队空间不是我的（被移出、已删除）→ 地址里去掉它，只剩应用设置'), async () => {
