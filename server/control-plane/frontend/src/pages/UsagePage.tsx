@@ -13,7 +13,8 @@ import { IconRefresh, IconSpark, IconUsage, IconUsers } from "../icons";
 import "../styles/insights.css";
 import { DataGrid, type Col } from "./insights/DataGrid";
 import { engineLabel, errText, fmt, fmtCacheHitRate, fmtCost, fmtExact, fmtParts, todayISO } from "./insights/format";
-import { MiniTrend, TokenMeter, TrendCard, type DailyRow } from "./insights/parts";
+import { MiniTrend, TokenMeter, type DailyRow } from "./insights/parts";
+import { cacheRate, Delta, InsightCard, pctChange, prevWindow, TrendPanel, usageInsights } from "./insights/trend";
 import { Chip, OptionList, QueryBar, RangeChip, resolveRange, useRangeQuery, useUrlParams, type RangeKey } from "./insights/query";
 
 // 其他页面历史上从这里取格式化函数，保留导出。
@@ -83,7 +84,7 @@ function nodeStatusTone(status?: string, error?: string): Tone {
 }
 
 /** 顶部关键数字，加下面单独一块「Token 构成」。 */
-function Summary({ totals }: { totals: Totals }) {
+function Summary({ totals, prev }: { totals: Totals; prev?: Totals | null }) {
   const turns = totals.turns || 0;
   const tokens = fmtParts(totals.total_tokens || 0);
   const parts = [
@@ -96,16 +97,22 @@ function Summary({ totals }: { totals: Totals }) {
   return (
     <>
       <Stats>
-          <Stat icon={<span className="stat-cur">$</span>} label="费用（美元）" value={fmtCost(totals.total_cost_usd || 0)} />
+          <Stat icon={<span className="stat-cur">$</span>} label="费用（美元）" value={fmtCost(totals.total_cost_usd || 0)} sub={<Delta invert value={pctChange(totals.total_cost_usd || 0, prev?.total_cost_usd)} />} />
           <Stat
             icon={<IconUsage />}
             label="总 Token"
             value={<span title={fmtExact(totals.total_tokens || 0)}>{tokens.num}</span>}
             unit={tokens.unit}
-            sub={`${turns} 轮${turns > 0 ? ` · 平均每轮 ${fmt((totals.total_tokens || 0) / turns)}` : ""}`}
+            sub={<><Delta value={pctChange(totals.total_tokens || 0, prev?.total_tokens)} /> · {turns} 轮</>}
           />
-          <Stat icon={<IconUsers />} label="活跃账号" value={totals.operators || 0} />
-          <Stat icon={<IconSpark />} label="缓存命中率" value={fmtCacheHitRate(totals)} viz={<CacheRing totals={totals} />} />
+          <Stat icon={<IconUsers />} label="活跃账号" value={totals.operators || 0} sub={<Delta value={pctChange(totals.operators || 0, prev?.operators)} />} />
+          <Stat
+            icon={<IconSpark />}
+            label="缓存命中率"
+            value={fmtCacheHitRate(totals)}
+            sub={<Delta pt value={cacheRate(totals) !== null && cacheRate(prev) !== null ? cacheRate(totals)! - cacheRate(prev)! : null} />}
+            viz={<CacheRing totals={totals} />}
+          />
       </Stats>
       <Section title="Token 构成">
         <div className="ins-split-bar">
@@ -135,10 +142,11 @@ function CacheRing({ totals }: { totals: Totals }) {
   return all > 0 ? <Ring value={(read / all) * 100} tone="ok" label="" /> : null;
 }
 
-type RankItem = { key: string; name: ReactNode; sub?: ReactNode; tokens: number; cost: number };
+type RankItem = { key: string; name: ReactNode; sub?: ReactNode; tokens: number; cost: number; prev?: number | null };
 
 /** 排行卡：前 5 名，名次、名称、占比条、Token 和费用。 */
 function RankCard({ title, items, empty }: { title: string; items: RankItem[]; empty: string }) {
+  const sum = items.reduce((a, r) => a + r.tokens, 0);
   const top = [...items].sort((a, b) => b.tokens - a.tokens).slice(0, 5);
   const max = Math.max(1, ...top.map((r) => r.tokens));
   return (
@@ -154,7 +162,10 @@ function RankCard({ title, items, empty }: { title: string; items: RankItem[]; e
                   <b title={`${fmtExact(r.tokens)} Token`}>{fmt(r.tokens)}</b>
                 </span>
                 <span className="rank5-track"><i style={{ width: `${Math.max(2, (r.tokens / max) * 100)}%` }} /></span>
-                <span className="rank5-sub">{r.sub}<span>{fmtCost(r.cost)}</span></span>
+                <span className="rank5-sub">
+                  <span>{r.sub}{sum > 0 && <> · 占 {((r.tokens / sum) * 100).toFixed(r.tokens / sum >= 0.1 ? 0 : 1)}%</>}</span>
+                  <span>{r.prev != null && (r.prev < r.tokens * 0.02 ? <span className="delta up"><b>新增</b></span> : <Delta value={pctChange(r.tokens, r.prev)} label="" />)} {fmtCost(r.cost)}</span>
+                </span>
               </span>
             </li>
           ))}
@@ -164,6 +175,19 @@ function RankCard({ title, items, empty }: { title: string; items: RankItem[]; e
       )}
     </Section>
   );
+}
+
+/** 当前筛选（节点 / 账号）下要展示的那份数据；本期和上一周期共用。 */
+function viewOf(data: Overview | null, nodeId: string, op: string) {
+  if (!data) return null;
+  const node = nodeId ? data.per_node.find((n) => n.node_id === nodeId) || null : null;
+  const opRows = node ? node.per_operator : data.per_operator;
+  if (op) {
+    const opRow = opRows.find((r) => r.operator === op) || null;
+    return { totals: totalsFromOp(opRow), daily: opRow?.daily || [], accounts: [] as OpRow[], models: [] as ModelRow[], opMissing: !opRow };
+  }
+  const src = node || data;
+  return { totals: (node ? node.totals : data.totals) || {}, daily: src.daily || [], accounts: opRows, models: src.models || [], opMissing: false };
 }
 
 export default function UsagePage() {
@@ -177,6 +201,7 @@ export default function UsagePage() {
   const accounts = useAccountIndex();
   const { start, end, days } = resolveRange(rangeState);
   const [data, setData] = useState<Overview | null>(null);
+  const [prev, setPrev] = useState<Overview | null>(null);
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(true);
   const seq = useRef(0);
@@ -187,8 +212,16 @@ export default function UsagePage() {
     setLoading(true);
     setErr("");
     try {
-      const r = await rpc<Overview>(token, "admin_usage_overview", { days, start_date: start, end_date: end });
-      if (mine === seq.current) setData(r);
+      // 上一周期只用来算环比，读不到不挡本期
+      const pw = prevWindow(start, end);
+      const [r, p] = await Promise.all([
+        rpc<Overview>(token, "admin_usage_overview", { days, start_date: start, end_date: end }),
+        rpc<Overview>(token, "admin_usage_overview", { days: pw.days, start_date: pw.start, end_date: pw.end }).catch(() => null),
+      ]);
+      if (mine === seq.current) {
+        setData(r);
+        setPrev(p);
+      }
     } catch (e) {
       if (mine === seq.current) setErr(errText(e));
     } finally {
@@ -205,28 +238,10 @@ export default function UsagePage() {
   const failedNodes = nodes.filter((n) => n.error);
   const granularity = data?.granularity || "day";
 
-  const view = useMemo(() => {
-    if (!data) return null;
-    const opRows = selectedNode ? selectedNode.per_operator : data.per_operator;
-    const opRow = op ? opRows.find((r) => r.operator === op) || null : null;
-    if (op) {
-      return {
-        totals: totalsFromOp(opRow),
-        daily: opRow?.daily || [],
-        accounts: [] as OpRow[],
-        models: [] as ModelRow[],
-        opMissing: !opRow,
-      };
-    }
-    const src = selectedNode || data;
-    return {
-      totals: (selectedNode ? selectedNode.totals : data.totals) || {},
-      daily: src.daily || [],
-      accounts: opRows,
-      models: src.models || [],
-      opMissing: false,
-    };
-  }, [data, selectedNode, op]);
+  const view = useMemo(() => viewOf(data, nodeId, op), [data, nodeId, op]);
+  const prevView = useMemo(() => viewOf(prev, nodeId, op), [prev, nodeId, op]);
+  const prevOps = useMemo(() => new Map((prevView?.accounts || []).map((r) => [r.operator, r.total_tokens || 0])), [prevView]);
+  const prevModels = useMemo(() => new Map((prevView?.models || []).map((r) => [`${r.engine}:${r.model}`, r.total_tokens || 0])), [prevView]);
 
   // 每个节点上「当前筛选」的用量：op 筛选时是该账号在各节点的用量，否则是节点整体
   const nodeRows = useMemo(
@@ -384,12 +399,28 @@ export default function UsagePage() {
     else setRange({ range: "7", from: "", to: "" });
   };
 
-  const tabSwitch = tabs.length > 1 ? <Segmented value={tab} onChange={(k) => patch({ tab: k })} options={tabs.map((t) => ({ value: t.key, label: t.label }))} /> : undefined;
-
   const nameOf = (username: string) => {
     const a = accounts.get(username);
     return a && isAiAccount(a) ? `${accountName(a)} · ${accountSpace(a)}` : username;
   };
+  const insights = useMemo(
+    () =>
+      view && !view.opMissing
+        ? usageInsights({ ...view, per_operator: view.accounts, granularity }, prevView ? { ...prevView, per_operator: prevView.accounts } : null, {
+            nameOf: (u) => nameOf(u),
+            isAi: op ? undefined : (r) => {
+              const a = accounts.get(r.operator_id || r.operator);
+              return a ? isAiAccount(a) : undefined;
+            },
+            usageTo: op ? undefined : (t) => `?${new URLSearchParams({ ...Object.fromEntries(sp), tab: t })}`,
+          })
+        : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [view, prevView, granularity, accounts, op],
+  );
+
+  const tabSwitch = tabs.length > 1 ? <Segmented value={tab} onChange={(k) => patch({ tab: k })} options={tabs.map((t) => ({ value: t.key, label: t.label }))} /> : undefined;
+
   const accOptions = (selectedNode ? selectedNode.per_operator : data?.per_operator || []).map((r) => ({
     value: r.operator,
     label: nameOf(r.operator),
@@ -454,13 +485,15 @@ export default function UsagePage() {
           <Section><EmptyState>该节点用量不可用：{selectedNode.error}</EmptyState></Section>
         ) : (
           <>
-            <Summary totals={view.totals} />
+            <Summary totals={view.totals} prev={prevView && !prevView.opMissing ? prevView.totals : null} />
             {view.opMissing ? (
               <Section title="趋势"><EmptyState>所选范围内{selectedNode ? "该节点上" : ""}账号「{nameOf(op)}」没有用量</EmptyState></Section>
             ) : (
-              <TrendCard
+              <div className="trend-split">
+              <TrendPanel
                 title={granularity === "hour" ? "按小时趋势" : "按日趋势"}
                 desc={granularity === "hour" ? `${data.start_date} 每小时` : `${data.start_date} 至 ${data.end_date}`}
+                prev={prevView?.daily || null}
                 actions={
                   <Segmented
                     value={granularity}
@@ -471,18 +504,20 @@ export default function UsagePage() {
                 daily={view.daily}
                 granularity={granularity}
               />
+              <InsightCard items={insights} desc={!prev ? "上一周期读不到，只看本期" : prev.start_date === prev.end_date ? `对比 ${prev.start_date.slice(5)} 全天` : `对比上一周期 ${prev.start_date.slice(5)} 至 ${prev.end_date.slice(5)}`} />
+              </div>
             )}
 
             <div className="rank-cards">
               <RankCard
                 title="账号排行"
                 empty="暂无账号用量"
-                items={view.accounts.map((r) => ({ key: r.operator, name: nameOf(r.operator), sub: `${r.turns} 轮`, tokens: r.total_tokens || 0, cost: r.total_cost_usd || 0 }))}
+                items={view.accounts.map((r) => ({ key: r.operator, name: nameOf(r.operator), sub: `${r.turns} 轮`, tokens: r.total_tokens || 0, cost: r.total_cost_usd || 0, prev: prevView ? prevOps.get(r.operator) || 0 : undefined }))}
               />
               <RankCard
                 title="模型排行"
                 empty="暂无模型用量"
-                items={view.models.map((r) => ({ key: `${r.engine}:${r.model}`, name: r.model, sub: engineLabel(r.engine), tokens: r.total_tokens || 0, cost: r.total_cost_usd || 0 }))}
+                items={view.models.map((r) => ({ key: `${r.engine}:${r.model}`, name: r.model, sub: engineLabel(r.engine), tokens: r.total_tokens || 0, cost: r.total_cost_usd || 0, prev: prevView ? prevModels.get(`${r.engine}:${r.model}`) || 0 : undefined }))}
               />
               <RankCard
                 title="团队空间排行"

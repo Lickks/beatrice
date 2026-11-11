@@ -8,15 +8,16 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { getNodeRuntimeSnapshot, listNodeRegistrations, listNodes, listOperators, listTeamSpaces, rpc, type ControlPlaneNode } from "../api";
+import { getNodeRuntimeSnapshot, listNodeRegistrations, listNodes, listOperators, listTeamSpaces, listTokenQuotas, rpc, type ControlPlaneNode, type TokenQuotaRow } from "../api";
 import { useAuth } from "../auth";
 import { list, normalizeUser } from "../components/nodeResources";
 import { EmptyState, Meter, PageBody, PageHeader, RelTime, Ring, SegBar, Section, Segmented, Stat, Stats, StatusDot, usePersistedState, type Tone } from "../components/ui";
 import { IconLayers, IconRefresh, IconSpark, IconUsage, IconUsers } from "../icons";
 import "../styles/insights.css";
 import { DataGrid, type Col } from "./insights/DataGrid";
-import { addDaysISO, engineLabel, errText, fmt, fmtExact, fmtParts, todayISO } from "./insights/format";
-import { MiniTrend, type DailyRow } from "./insights/parts";
+import { addDaysISO, engineLabel, errText, fmt, fmtCost, fmtExact, fmtParts, todayISO } from "./insights/format";
+import { type DailyRow } from "./insights/parts";
+import { cacheRate, Delta, IcoAlert, IcoBolt, InsightCard, pctChange, prevWindow, TrendPanel, usageInsights, type Insight } from "./insights/trend";
 
 // UsagePage 曾经导出这些，保持从概览入口也能拿到。
 export { addDaysISO, fmt, fmtExact, fmtParts, todayISO } from "./insights/format";
@@ -42,11 +43,66 @@ function useBlock<T>(load: () => Promise<T>, deps: unknown[], tick: number): Blo
 }
 
 type UsageData = {
-  totals?: { total_tokens?: number };
+  start_date?: string;
+  end_date?: string;
+  granularity?: "day" | "hour";
+  totals?: {
+    total_tokens?: number;
+    input_tokens?: number;
+    output_tokens?: number;
+    cache_read_tokens?: number;
+    cache_creation_tokens?: number;
+    total_cost_usd?: number;
+    turns?: number;
+    sessions?: number;
+    operators?: number;
+  };
   daily?: DailyRow[];
   models?: { engine: string; model: string; total_tokens: number }[];
-  per_operator?: { operator: string; operator_id?: string; total_tokens: number }[];
+  per_operator?: { operator: string; operator_id?: string; total_tokens: number; total_cost_usd?: number; turns?: number }[];
 };
+
+/** 额度水位：按 5 小时额度用掉的比例分 10 档，看有多少账号挤在高位。 */
+function QuotaLevels({ rows }: { rows: TokenQuotaRow[] }) {
+  const ratios = rows
+    .filter((r) => !r.node_missing && r.token_quota_limit)
+    .map((r) => (r.token_quota_used_percent != null ? r.token_quota_used_percent : (r.token_quota_used / (r.token_quota_limit || 1)) * 100));
+  const buckets = Array.from({ length: 10 }, (_, i) => ratios.filter((v) => Math.min(9, Math.floor(Math.max(0, v) / 10)) === i).length);
+  const max = Math.max(1, ...buckets);
+  const high = ratios.filter((v) => v >= 80).length;
+  const avg = ratios.length ? ratios.reduce((a, b) => a + b, 0) / ratios.length : 0;
+  const unlimited = rows.filter((r) => !r.node_missing && !r.token_quota_limit).length;
+  const resets = rows.map((r) => r.token_quota_resets_at).filter((v): v is number => !!v && v * 1000 > Date.now());
+  const soon = resets.length ? Math.min(...resets) * 1000 - Date.now() : null;
+  return (
+    <div className="ql">
+      <div className="ql-head">
+        <div>
+          <span className="ql-k">有上限的账号</span>
+          <b>{ratios.length}</b>
+        </div>
+        <div>
+          <span className="ql-k">平均已用</span>
+          <b>{Math.round(avg)}%</b>
+        </div>
+        <div>
+          <span className="ql-k">80% 以上</span>
+          <b className={high ? "warn" : ""}>{high}</b>
+        </div>
+      </div>
+      <div className="ql-bars" role="img" aria-label="额度使用分布">
+        {buckets.map((c, i) => (
+          <span key={i} className={`ql-bar ${i >= 9 ? "bad" : i >= 7 ? "warn" : "ok"}${c ? "" : " empty"}`} title={`已用 ${i * 10}%–${i * 10 + 10}%：${c} 个账号`}>
+            <i style={{ height: c ? `${Math.max(12, (c / max) * 100)}%` : "18%" }} />
+            {c > 0 && <em>{c}</em>}
+          </span>
+        ))}
+      </div>
+      <div className="ql-axis"><span>0%</span><span>50%</span><span>100%</span></div>
+      <p className="ql-note">{soon !== null ? `最早一档 ${soon >= 3600000 ? `${Math.floor(soon / 3600000)} 小时 ` : ""}${Math.max(1, Math.round((soon % 3600000) / 60000))} 分钟后重置` : "当前没有正在计时的额度窗口"}{unlimited ? `；另有 ${unlimited} 个账号不限额` : ""}</p>
+    </div>
+  );
+}
 
 type SessionData = { claude: number; codex: number; codexKnown: boolean; failed: number; byNode: Record<string, number | null> };
 
@@ -99,6 +155,9 @@ export default function OverviewPage() {
   const operators = useBlock(() => listOperators(t), [t], tick);
   const teams = useBlock(() => listTeamSpaces(t), [t], tick);
   const usage = useBlock(() => rpc<UsageData>(t, "admin_usage_overview", { days: n, start_date: start, end_date: end }), [t, n], tick);
+  const pw = prevWindow(start, end);
+  const prevUsage = useBlock(() => rpc<UsageData>(t, "admin_usage_overview", { days: pw.days, start_date: pw.start, end_date: pw.end }), [t, n], tick);
+  const quotas = useBlock(() => listTokenQuotas(t), [t], tick);
   // 运行中会话：只读各在线节点的心跳快照（不传 refresh，零节点 probe）。
   const sessions = useBlock<SessionData>(
     async () => {
@@ -186,11 +245,61 @@ export default function OverviewPage() {
   const attentionLoading = [registrations, nodes, teams, compliance].some((b) => b.loading && !b.data && !b.err);
   const [rankTab, setRankTab] = usePersistedState<"account" | "model">("overview.rank", "account");
 
+  const usageTo = (tab: string) => `/usage?range=${RANGE_QUERY[days] || "7"}&tab=${tab}`;
+  const opIndex = useMemo(() => new Map((operators.data || []).flatMap((o) => [[o.id, o], [o.username, o]] as const)), [operators.data]);
+  const insights = useMemo(() => {
+    const out: Insight[] = [];
+    if (spaceTotals.runs > 0) {
+      const rate = ((spaceTotals.runs - spaceTotals.failed) / spaceTotals.runs) * 100;
+      if (spaceTotals.failed)
+        out.push({ key: "runs", tone: rate < 90 ? "bad" : "warn", icon: <IcoAlert />, title: <>团队任务成功率 <b>{rate.toFixed(rate >= 99 ? 1 : 0)}%</b></>, detail: `近 7 天 ${spaceTotals.runs} 次运行里失败 ${spaceTotals.failed} 次`, to: "/teams" });
+    }
+    const high = (quotas.data?.operators || []).filter((r) => !r.node_missing && (r.token_quota_used_percent ?? 0) >= 80);
+    if (high.length) out.push({ key: "quota", tone: "warn", icon: <IcoBolt />, title: `${high.length} 个账号的 5 小时额度用到 80% 以上`, detail: high.slice(0, 3).map((r) => r.username).join("、"), to: "/quotas" });
+    out.push(
+      ...usageInsights(usage.data, prevUsage.data, {
+        nameOf: (u) => u,
+        isAi: (r) => {
+          const o = opIndex.get(r.operator_id || r.operator);
+          return o ? o.kind === "ai" : undefined;
+        },
+        usageTo: (tab) => usageTo(tab),
+      }),
+    );
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [usage.data, prevUsage.data, quotas.data, opIndex, spaceTotals.runs, spaceTotals.failed, days]);
+
+  const cur = usage.data?.totals;
+  const old = prevUsage.data?.totals;
+  const perTurn = (x?: UsageData["totals"]) => (x?.turns ? (x.total_tokens || 0) / x.turns : null);
+  const costTurn = (x?: UsageData["totals"]) => (x?.turns ? (x.total_cost_usd || 0) / x.turns : null);
+  const outShare = (x?: UsageData["totals"]) => (x?.total_tokens ? ((x.output_tokens || 0) / x.total_tokens) * 100 : null);
+  const perHead = (x?: UsageData["totals"]) => (x?.operators ? (x.total_tokens || 0) / x.operators : null);
+  const ch = (a: number | null, b: number | null) => (a === null || b === null ? null : pctChange(a, b));
+  const pt = (a: number | null, b: number | null) => (a === null || b === null ? null : a - b);
+  const allAccounts = (operators.data || []).length;
+  const quality: { k: string; l: string; v: string; sub?: React.ReactNode; tone?: Tone }[] = [
+    { k: "cache", l: "缓存命中率", v: cacheRate(cur) === null ? "—" : `${cacheRate(cur)!.toFixed(1)}%`, sub: <Delta pt value={pt(cacheRate(cur), cacheRate(old))} />, tone: cacheRate(cur) !== null && cacheRate(cur)! < 30 ? "warn" : undefined },
+    { k: "turn", l: "平均每轮 Token", v: perTurn(cur) === null ? "—" : fmt(perTurn(cur)!), sub: <Delta invert value={ch(perTurn(cur), perTurn(old))} /> },
+    { k: "cost", l: "平均每轮费用", v: costTurn(cur) === null ? "—" : fmtCost(costTurn(cur)!), sub: <Delta invert value={ch(costTurn(cur), costTurn(old))} /> },
+    { k: "spend", l: `总费用 · ${rangeLabel}`, v: cur ? fmtCost(cur.total_cost_usd || 0) : "—", sub: <Delta invert value={cur ? pctChange(cur.total_cost_usd || 0, old?.total_cost_usd) : null} /> },
+    {
+      k: "runs",
+      l: "团队任务成功率 · 7 天",
+      v: spaceTotals.runs ? `${(((spaceTotals.runs - spaceTotals.failed) / spaceTotals.runs) * 100).toFixed(1)}%` : "—",
+      sub: spaceTotals.runs ? `${spaceTotals.runs} 次运行 · 失败 ${spaceTotals.failed}` : "近 7 天没有运行",
+      tone: spaceTotals.failed ? (spaceTotals.failed / Math.max(1, spaceTotals.runs) > 0.1 ? "bad" : "warn") : undefined,
+    },
+    { k: "sess", l: `会话数 · ${rangeLabel}`, v: cur ? fmtExact(cur.sessions || 0) : "—", sub: <Delta value={cur ? pctChange(cur.sessions || 0, old?.sessions) : null} /> },
+    { k: "head", l: "人均 Token", v: perHead(cur) === null ? "—" : fmt(perHead(cur)!), sub: <Delta value={ch(perHead(cur), perHead(old))} /> },
+    { k: "out", l: "输出占比", v: outShare(cur) === null ? "—" : `${outShare(cur)!.toFixed(1)}%`, sub: allAccounts ? `${cur?.operators || 0}/${allAccounts} 个账号有用量` : undefined },
+  ];
+
   const tokenTotal = fmtParts(usage.data?.totals?.total_tokens || 0);
 
   const top = useMemo(() => [...(usage.data?.per_operator || [])].sort((a, b) => (b.total_tokens || 0) - (a.total_tokens || 0)).slice(0, 8), [usage.data]);
   const maxTop = Math.max(1, ...top.map((r) => r.total_tokens || 0));
-  const usageTo = (tab: string) => `/usage?range=${RANGE_QUERY[days] || "7"}&tab=${tab}`;
 
   // 模型占比：同名模型合并（跨引擎），前 8 个 + 其他
   const modelShare = useMemo(() => {
@@ -365,7 +474,7 @@ export default function OverviewPage() {
             label={`Token · ${rangeLabel}`}
             value={usage.data ? tokenTotal.num : "—"}
             unit={usage.data ? tokenTotal.unit : undefined}
-            sub={usage.data ? (n > 1 ? <MiniTrend daily={usage.data.daily || []} /> : fmtExact(usage.data.totals?.total_tokens || 0)) : usage.err ? "读取失败" : "加载中"}
+            sub={usage.data ? <Delta value={pctChange(usage.data.totals?.total_tokens || 0, prevUsage.data?.totals?.total_tokens)} /> : usage.err ? "读取失败" : "加载中"}
             onClick={() => navigate(`/usage?range=${RANGE_QUERY[days] || "7"}`)}
           />
           <Stat
@@ -376,6 +485,37 @@ export default function OverviewPage() {
             onClick={() => navigate("/nodes")}
           />
         </Stats>
+
+        <div className="trend-split">
+          <TrendPanel
+            title={`用量趋势 · ${rangeLabel}`}
+            desc={usage.data ? (usage.data.granularity === "hour" ? "今天每小时" : `${usage.data.start_date} 至 ${usage.data.end_date}`) : undefined}
+            actions={<Link className="link" to={`/usage?range=${RANGE_QUERY[days] || "7"}`}>用量明细</Link>}
+            daily={usage.data?.daily || []}
+            prev={prevUsage.data?.daily || null}
+            granularity={usage.data?.granularity || "day"}
+            loading={!usage.data && !usage.err}
+            error={!usage.data ? usage.err : undefined}
+          />
+          <InsightCard items={insights} loading={!usage.data && !usage.err} />
+        </div>
+
+        <div className="ov-quality">
+          <Section title="使用质量" desc={`${rangeLabel}，涨跌对比上一周期`} flush>
+            <div className="qgrid">
+              {quality.map((q) => (
+                <div key={q.k} className={`qcell${q.tone ? ` tone-${q.tone}` : ""}`}>
+                  <span className="qcell-l">{q.l}</span>
+                  <b className="qcell-v">{q.v}</b>
+                  <span className="qcell-s">{q.sub}</span>
+                </div>
+              ))}
+            </div>
+          </Section>
+          <Section title="额度水位" desc="5 小时额度已用比例分布" actions={<Link className="link" to="/quotas">额度</Link>}>
+            {blockState(quotas) || <QuotaLevels rows={quotas.data?.operators || []} />}
+          </Section>
+        </div>
 
         <div className="ov-main">
           <DataGrid
