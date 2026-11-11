@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { ControlPlaneOperator, TeamSpaceSummary } from "../../api";
-import { CardGrid, EmptyState, GroupTitle, Segmented, Stat, Stats, StatusDot, Toolbar, usePersistedState } from "../../components/ui";
+import { CardGrid, EmptyState, GroupTitle, Section, Segmented, Stat, Stats, StatusDot, Toolbar, usePersistedState } from "../../components/ui";
 import { IconLayers, IconSearch, IconSpark, IconUsage, IconUsers } from "../../icons";
 import { fmt, fmtCost } from "../insights/format";
 import Orphans from "./Orphans";
@@ -57,7 +57,7 @@ export default function SpaceList({
       </>}>
         <label className="input">
           <IconSearch />
-          <input aria-label="搜索团队空间" placeholder="搜索空间 / owner" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input aria-label="搜索团队空间" placeholder="搜索空间或所有者" value={query} onChange={(e) => setQuery(e.target.value)} />
         </label>
       </Toolbar>
 
@@ -126,6 +126,32 @@ function Risks({ s }: { s: TeamSpaceSummary }) {
 }
 
 /** 卡片墙：有风险的一段排前面，正常的一段在后；每个空间一张卡，点卡进详情。 */
+/** 卡片下面一张对比表：每个空间近 7 天的运行（成功 / 失败分段）、Token、费用，按运行次数排。 */
+function SpaceCompare({ spaces, onOpen }: { spaces: TeamSpaceSummary[]; onOpen: (id: string) => void }) {
+  const rows = [...spaces].sort((a, b) => b.runs_7d - a.runs_7d);
+  const maxRuns = Math.max(1, ...rows.map((r) => r.runs_7d));
+  const maxTok = Math.max(1, ...rows.map((r) => r.tokens_7d));
+  return (
+    <Section title="近 7 天对比" desc="运行次数（绿色成功、红色失败）、Token 与费用">
+      <div className="team-cmp">
+        <div className="team-cmp-row th"><span>空间</span><span>运行</span><span className="r">次数</span><span>Token</span><span className="r">费用</span></div>
+        {rows.map((r) => (
+          <button type="button" key={r.id} className="team-cmp-row" onClick={() => onOpen(r.id)}>
+            <span className="team-cmp-name">{r.name}</span>
+            <span className="team-cmp-bar" title={`成功 ${r.runs_7d - r.failed_runs_7d} · 失败 ${r.failed_runs_7d}`}>
+              <i className="ok" style={{ width: `${((r.runs_7d - r.failed_runs_7d) / maxRuns) * 100}%` }} />
+              <i className="bad" style={{ width: `${(r.failed_runs_7d / maxRuns) * 100}%` }} />
+            </span>
+            <span className="r num">{r.runs_7d}{r.failed_runs_7d > 0 && <span className="team-failed"> · {r.failed_runs_7d} 失败</span>}</span>
+            <span className="team-cmp-tok"><span className="team-cmp-bar thin"><i className="info" style={{ width: `${(r.tokens_7d / maxTok) * 100}%` }} /></span><span className="num">{fmt(r.tokens_7d)}</span></span>
+            <span className="r num">{fmtCost(r.cost_7d)}</span>
+          </button>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
 function SpaceCards({ spaces, onOpen }: { spaces: TeamSpaceSummary[]; onOpen: (id: string) => void }) {
   const risky = spaces.filter(hasRisk);
   const calm = spaces.filter((s) => !hasRisk(s));
@@ -135,8 +161,10 @@ function SpaceCards({ spaces, onOpen }: { spaces: TeamSpaceSummary[]; onOpen: (i
         <span className="ava">{s.name.slice(0, 1).toUpperCase()}</span>
         <span className="ent-title">
           <b>{s.name}</b>
-          <small>{s.owners.length ? `owner ${s.owners.map((o) => o.name).join("、")}` : "无 owner"}</small>
+          <small>{s.owners.length ? `所有者 ${s.owners.map((o) => o.name).join("、")}` : "没有所有者"}</small>
         </span>
+        {hasRisk(s) ? <span className="badge warn">有风险</span> : <span className="badge ok">正常</span>}
+        <span className="ent-go" aria-hidden>›</span>
       </div>
       {hasRisk(s) && <Risks s={s} />}
       <dl className="ent-kv">
@@ -158,6 +186,7 @@ function SpaceCards({ spaces, onOpen }: { spaces: TeamSpaceSummary[]; onOpen: (i
     <>
       {risky.length > 0 && <><GroupTitle tone="warn" title="有风险" count={risky.length} desc="没有可用的 owner，或有员工无人能唤醒" /><CardGrid>{risky.map(card)}</CardGrid></>}
       {calm.length > 0 && <><GroupTitle tone="ok" title="正常" count={calm.length} /><CardGrid>{calm.map(card)}</CardGrid></>}
+      <SpaceCompare spaces={spaces} onOpen={onOpen} />
     </>
   );
 }

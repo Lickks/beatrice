@@ -99,7 +99,10 @@ export default function NodeOverview({
         <input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="搜索节点名或地址" aria-label="搜索节点" />
       </div>
     </Toolbar>
-    {view === "cards" ? <NodeCards items={sorted} engineCell={engineCell} onSelect={onSelect} /> : <div className="ltable">
+    {view === "cards" ? <div className="nodes-split">
+      <div className="nodes-split-main"><NodeCards items={sorted} engineCell={engineCell} onSelect={onSelect} /></div>
+      <CapacityAside items={data} latest={latest} versions={versions} pending={registrations.length} memUsed={totals.memUsed} memTotal={totals.memTotal} processes={totals.processes} onSelect={onSelect} />
+    </div> : <div className="ltable">
       <table>
         <thead><tr>{COLUMNS.map((column) => <th key={column.key} className={column.right ? "r" : undefined}>{head(column)}</th>)}<th>引擎版本</th></tr></thead>
         <tbody>
@@ -129,6 +132,49 @@ export default function NodeOverview({
 }
 
 type NodeItem = { row: NodeRow; status: ReturnType<typeof nodeStatus>; cpu: number | null; mem: ReturnType<typeof ratio>; disk: ReturnType<typeof ratio>; counts: ReturnType<typeof nodeCounts> };
+
+const DISK_WARN = 75;
+
+/** 卡片视图右侧的「容量与风险」：全站资源合计、磁盘最满的节点、要处理的风险（离线 / 磁盘紧 / 快照过期 / 引擎可更新 / 待批准）。只用列表里已有的数据。 */
+function CapacityAside({ items, latest, versions, pending, memUsed, memTotal, processes, onSelect }: {
+  items: NodeItem[]; latest: Record<string, string>; versions: Versions; pending: number; memUsed: number; memTotal: number; processes: number; onSelect: (id: string) => void;
+}) {
+  const online = items.filter((item) => item.status.tone === "ok");
+  const cpus = online.map((item) => item.cpu).filter((v): v is number => v !== null);
+  const cpuAvg = cpus.length ? cpus.reduce((a, b) => a + b, 0) / cpus.length : null;
+  const fullest = [...items].filter((item) => item.disk.value !== null).sort((a, b) => (b.disk.value ?? 0) - (a.disk.value ?? 0))[0];
+  const outdated = items.reduce((n, { row }) => n + (["claude", "codex"] as const).filter((e) => {
+    const installed = versions[row.node.id]?.[e];
+    return !!installed && !!latest[e] && installed !== latest[e];
+  }).length, 0);
+  const risks: { key: string; tone: "bad" | "warn"; text: string; id?: string }[] = [];
+  for (const item of items) {
+    const name = item.row.node.name;
+    if (item.status.tone !== "ok") risks.push({ key: `off:${item.row.node.id}`, tone: "bad", text: `${name} ${item.status.label}`, id: item.row.node.id });
+    if ((item.disk.value ?? 0) > DISK_WARN) risks.push({ key: `disk:${item.row.node.id}`, tone: (item.disk.value ?? 0) > 90 ? "bad" : "warn", text: `${name} 磁盘已用 ${Math.round(item.disk.value ?? 0)}%`, id: item.row.node.id });
+    if (snapshotStale(item.row)) risks.push({ key: `stale:${item.row.node.id}`, tone: "warn", text: `${name} 快照已过期`, id: item.row.node.id });
+  }
+  if (outdated) risks.push({ key: "eng", tone: "warn", text: `${outdated} 个引擎可更新` });
+  if (pending) risks.push({ key: "reg", tone: "warn", text: `${pending} 个节点等待批准接入` });
+  return <aside className="card nodes-aside">
+    <h3>容量</h3>
+    <div className="nodes-cap">
+      <div className="ent-meter"><span>CPU</span>{cpuAvg === null ? <span className="faint">不可用</span> : <Meter value={cpuAvg} />}</div>
+      <div className="ent-meter"><span>内存</span>{memTotal ? <Meter value={(memUsed / memTotal) * 100} /> : <span className="faint">不可用</span>}</div>
+      {fullest && <div className="ent-meter"><span>磁盘</span><Meter value={fullest.disk.value ?? 0} /></div>}
+    </div>
+    <dl className="nodes-facts">
+      <div><dt>在线节点平均 CPU</dt><dd>{cpuAvg === null ? "—" : `${Math.round(cpuAvg)}%`}</dd></div>
+      <div><dt>内存合计</dt><dd>{memTotal ? `${bytes(memUsed)} / ${bytes(memTotal)}` : "—"}</dd></div>
+      <div><dt>磁盘最满</dt><dd>{fullest ? `${fullest.row.node.name} · ${Math.round(fullest.disk.value ?? 0)}%` : "—"}</dd></div>
+      <div><dt>Agent 进程</dt><dd>{processes}</dd></div>
+    </dl>
+    <h3>风险 {risks.length > 0 && <span className="tag warn">{risks.length}</span>}</h3>
+    {risks.length ? <ul className="nodes-risks">
+      {risks.map((r) => <li key={r.key}>{r.id ? <button type="button" className="nodes-risk" onClick={() => onSelect(r.id!)}><StatusDot tone={r.tone}>{r.text}</StatusDot><span className="faint">查看 →</span></button> : <span className="nodes-risk"><StatusDot tone={r.tone}>{r.text}</StatusDot></span>}</li>)}
+    </ul> : <p className="nodes-calm"><StatusDot tone="ok">没有要处理的风险</StatusDot></p>}
+  </aside>;
+}
 
 /** 卡片墙：在线一段、不在线一段；每台一张卡，点卡进详情。 */
 function NodeCards({ items, engineCell, onSelect }: { items: NodeItem[]; engineCell: (id: string, engine: "claude" | "codex", name: string) => JSX.Element; onSelect: (id: string) => void }) {
@@ -160,7 +206,7 @@ function NodeCards({ items, engineCell, onSelect }: { items: NodeItem[]; engineC
     </div>
   </button>;
   return <>
-    {online.length > 0 && <><GroupTitle tone="ok" title="在线" count={online.length} desc="正在接单" /><CardGrid min={340}>{online.map(card)}</CardGrid></>}
-    {others.length > 0 && <><GroupTitle tone="bad" title="不在线" count={others.length} desc="离线或已停用，不会分到新账号" /><CardGrid min={340}>{others.map(card)}</CardGrid></>}
+    {online.length > 0 && <><GroupTitle tone="ok" title="在线" count={online.length} desc="正在接单" /><CardGrid min={300}>{online.map(card)}</CardGrid></>}
+    {others.length > 0 && <><GroupTitle tone="bad" title="不在线" count={others.length} desc="离线或已停用，不会分到新账号" /><CardGrid min={300}>{others.map(card)}</CardGrid></>}
   </>;
 }

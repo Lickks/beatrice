@@ -357,7 +357,7 @@ export default function OverviewPage() {
             tone={spaceTotals.failed ? "bad" : spaceTotals.risky ? "warn" : undefined}
             label="团队空间"
             value={teams.data ? spaceList.length : "—"}
-            sub={teams.data ? `${spaceTotals.employees} 员工 · 7 天运行 ${spaceTotals.runs}` : teams.err ? "读取失败" : "加载中"}
+            sub={teams.data ? <>{spaceTotals.employees} 员工 · 7 天运行 {spaceTotals.runs}{spaceTotals.failed > 0 && <> <span className="tag bad">{spaceTotals.failed} 次失败</span></>}{!spaceTotals.failed && spaceTotals.risky > 0 && <> <span className="tag warn">{spaceTotals.risky} 个有风险</span></>}</> : teams.err ? "读取失败" : "加载中"}
             onClick={() => navigate("/teams")}
           />
           <Stat

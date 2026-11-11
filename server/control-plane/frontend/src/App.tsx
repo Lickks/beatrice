@@ -6,6 +6,7 @@ import { Toast } from "./components/ui";
 import {
   IconBox,
   IconFile,
+  IconGauge,
   IconHome,
   IconLayers,
   IconLogout,
@@ -40,16 +41,6 @@ import SettingsPage from "./pages/SettingsPage";
 import SpacePage from "./pages/space/SpacePage";
 import TeamSpacesPage from "./pages/TeamSpacesPage";
 import UsagePage from "./pages/UsagePage";
-
-/** 额度：仪表盘弧线 + 指针（icons.tsx 里没有现成的）。 */
-function IconQuota() {
-  return (
-    <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d="M4 17a8 8 0 1 1 16 0" />
-      <path d="M12 17l4-5" />
-    </svg>
-  );
-}
 
 /** 空间清理：磁盘 + 扫帚线。 */
 function IconSpace() {
@@ -95,7 +86,7 @@ const NAV: { title?: string; items: NavItem[] }[] = [
     items: [
       { to: "/models", label: "模型目录", icon: <IconSpark /> },
       { to: "/model-groups", label: "模型分组", icon: <IconLayers /> },
-      { to: "/quotas", label: "额度", icon: <IconQuota /> },
+      { to: "/quotas", label: "额度", icon: <IconGauge /> },
     ],
   },
   {

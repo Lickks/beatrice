@@ -269,3 +269,13 @@ export function IconSun(props: P) {
     </svg>
   );
 }
+
+/** 额度：仪表盘弧线 + 指针。 */
+export function IconGauge(props: P) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4 17a8 8 0 1 1 16 0" />
+      <path d="M12 17l4-5" />
+    </svg>
+  );
+}

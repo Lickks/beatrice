@@ -9,7 +9,7 @@ import { AccountLabel, accountName, accountSearchText, useAccountIndex } from ".
 import { QuotaResetList, useQuotaReset } from "../components/QuotaReset";
 import { EmptyState, ErrorBar, InlineText, Meter, PageBody, PageHeader, Section, Segmented, Stat, Stats, toast, Toolbar } from "../components/ui";
 import Drawer from "./models/Drawer";
-import { IconRefresh, IconSearch, IconUsage, IconUsers } from "../icons";
+import { IconGauge, IconRefresh, IconSearch, IconUsage, IconUsers } from "../icons";
 
 const toTokens = (m: string) => Math.round(Number(m) * 1e6);
 import { errorMessage, notifyErr, saveSettings, tokens, useControlSettings } from "./models/common";
@@ -223,6 +223,7 @@ export default function QuotasPage() {
           <Stat icon={<IconUsage />} tone={nearCount ? "warn" : undefined} label="接近上限" value={nearCount} sub="本档已用 ≥ 80%" onClick={nearCount ? () => setFilter("near") : undefined} />
           <Stat label="单独设置" value={customCount} sub={`其余 ${Math.max(0, rows.length - customCount)} 个跟随默认`} />
           <Stat
+            icon={<IconGauge />}
             label="默认上限"
             value={
               <InlineText

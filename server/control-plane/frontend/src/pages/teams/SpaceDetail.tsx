@@ -1,4 +1,4 @@
-// 团队空间详情页：页头（转交 owner、⋯ 删除空间）、统计、风险提示、成员、数字员工。只有元数据，不含任务 / 评论 / 指令正文。
+// 团队空间详情页：页头（转交所有者、⋯ 删除空间）、统计、风险提示；左边成员和数字员工两张表，右边团队信息栏（标识、所有者、角色分布、员工状态）。只有元数据，不含任务 / 评论 / 指令正文。
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -14,7 +14,7 @@ import {
 } from "../../api";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import Modal from "../../components/Modal";
-import { MoreMenu, RelTime, Section, Stat, Stats, StatusDot, toast } from "../../components/ui";
+import { Copyable, DetailLayout, MoreMenu, Prop, PropGroup, RelTime, Section, Stat, Stats, StatusDot, toast } from "../../components/ui";
 import { engineLabel, fmt, fmtCost } from "../insights/format";
 import { lifecycleLabel, lifecycleTone, message } from "../operatorShared";
 import { ACCESS_LABEL, ROLE_LABEL } from "./teamShared";
@@ -63,6 +63,30 @@ export default function SpaceDetail({
   const transferTargets = members.filter((m) => m.active && m.lifecycle === "active");
   const transferChoices = (emp: TeamSpaceEmployee) => transferTargets.filter((m) => m.user_id !== emp.owner_id);
   const risky = space.no_active_owner || space.stuck_employee_count > 0;
+  const roleCount = (role: string) => members.filter((m) => m.role === role).length;
+  const liveEmployees = employees.filter((e) => e.state !== "archived");
+  const runningNow = employees.reduce((n, e) => n + e.active_runs, 0);
+  const runs30 = employees.reduce((n, e) => n + e.runs_30d, 0);
+  const aside = (
+    <>
+      <PropGroup title="团队信息">
+        <Prop label="标识"><Copyable text={space.slug} /></Prop>
+        <Prop label="所有者">{space.owners.length ? space.owners.map((o) => (o.active ? o.name : `${o.name}（已停用）`)).join("、") : <span className="tag bad">无</span>}</Prop>
+        <Prop label="创建于"><RelTime value={space.created_at} /></Prop>
+        {space.description && <Prop label="描述">{space.description}</Prop>}
+      </PropGroup>
+      <PropGroup title="成员角色">
+        {Object.entries(ROLE_LABEL).map(([role, label]) => <Prop key={role} label={label}><span className="num">{roleCount(role)}</span></Prop>)}
+      </PropGroup>
+      <PropGroup title="数字员工">
+        <Prop label="正常"><span className="num">{liveEmployees.length}</span></Prop>
+        <Prop label="已归档"><span className="num">{employees.length - liveEmployees.length}</span></Prop>
+        <Prop label="无人能唤醒">{space.stuck_employee_count ? <span className="tag warn">{space.stuck_employee_count}</span> : <span className="num">0</span>}</Prop>
+        <Prop label="进行中的运行"><span className="num">{runningNow}</span></Prop>
+        <Prop label="近 30 天运行"><span className="num">{runs30}</span></Prop>
+      </PropGroup>
+    </>
+  );
 
   return (
     <>
@@ -108,95 +132,98 @@ export default function SpaceDetail({
         </div>
       )}
 
-      <Section title="成员" desc="改角色立即生效；至少保留一个启用中的 owner。">
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr><th>显示名</th><th>登录名</th><th>角色</th><th>账号状态</th><th>加入时间</th></tr>
-            </thead>
-            <tbody>
-              {members.map((m) => (
-                <tr key={m.user_id}>
-                  <td><Link className="link" to={`/operators/${encodeURIComponent(m.user_id)}`}>{m.name}</Link></td>
-                  <td className="muted">{m.username}</td>
-                  <td>
-                    <select
-                      aria-label={`${m.name} 的角色`}
-                      value={m.role}
-                      disabled={busy}
-                      onChange={(e) => void act(() => setTeamMemberRole(token, space.id, m.user_id, e.target.value as "owner" | "admin" | "member"), "角色已更新")}
-                    >
-                      {Object.entries(ROLE_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                    </select>
-                  </td>
-                  <td><StatusDot tone={lifecycleTone(m.lifecycle)}>{lifecycleLabel(m.lifecycle)}</StatusDot></td>
-                  <td className="muted"><RelTime value={m.joined_at} /></td>
-                </tr>
-              ))}
-              {!members.length && <tr><td colSpan={5} className="muted">没有成员</td></tr>}
-            </tbody>
-          </table>
-        </div>
-      </Section>
-
-      <Section title="数字员工" desc="含已归档。转交 / 归档 / 删除会记在团队侧的系统操作里。">
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>名字</th><th>所有者</th><th>Access</th><th>引擎 · 模型</th><th>节点</th><th>状态</th>
-                <th>最近运行</th><th>30 天运行</th><th>进行中</th><th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {employees.map((e) => {
-                const archived = e.state === "archived";
-                return (
-                  <tr key={e.id}>
-                    <td><Link className="link" to={`/operators/${encodeURIComponent(e.id)}`}>{e.name}</Link></td>
+      <DetailLayout aside={aside}>
+        <Section title="成员" desc="改角色立即生效；至少保留一个启用中的 owner。">
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr><th>显示名</th><th>登录名</th><th>角色</th><th>账号状态</th><th>加入时间</th></tr>
+              </thead>
+              <tbody>
+                {members.map((m) => (
+                  <tr key={m.user_id}>
+                    <td><Link className="link" to={`/operators/${encodeURIComponent(m.user_id)}`}>{m.name}</Link></td>
+                    <td className="muted">{m.username}</td>
                     <td>
-                      {e.owner_name}
-                      {!e.owner_ok && <> <span className="tag" title="所有者已停用或已不是该空间成员，需要转交">所有者已停用</span></>}
+                      <select
+                        aria-label={`${m.name} 的角色`}
+                        value={m.role}
+                        disabled={busy}
+                        onChange={(e) => void act(() => setTeamMemberRole(token, space.id, m.user_id, e.target.value as "owner" | "admin" | "member"), "角色已更新")}
+                      >
+                        {Object.entries(ROLE_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                      </select>
                     </td>
-                    <td className="muted">{ACCESS_LABEL[e.access] || e.access}</td>
-                    <td className="muted">{e.engine ? `${engineLabel(e.engine)} · ${e.model}` : e.model || "—"}</td>
-                    <td className="muted">
-                      {e.home_node_id ? <Link className="link" to={`/nodes/${encodeURIComponent(e.home_node_id)}`}>{e.home_node_name || e.home_node_id}</Link> : "未分配"}
-                    </td>
-                    <td><StatusDot tone={archived ? "off" : "ok"}>{archived ? "已归档" : "正常"}</StatusDot></td>
-                    <td className="muted"><RelTime value={e.last_run_at} /></td>
-                    <td className="muted">{e.runs_30d}</td>
-                    <td className="muted">{e.active_runs}</td>
-                    <td>
-                      <MoreMenu
-                        small
-                        label={`${e.name} 的操作`}
-                        items={[
-                          {
-                            key: "transfer",
-                            label: "转交…",
-                            disabled: busy || !transferChoices(e).length,
-                            reason: "没有其他启用中的成员可以接手",
-                            onClick: () => setTransfer({ emp: e, ownerId: "" }),
-                          },
-                          {
-                            key: "archive",
-                            label: archived ? "恢复" : "归档",
-                            disabled: busy,
-                            onClick: () => void act(() => (archived ? restoreTeamEmployee(token, e.id) : archiveTeamEmployee(token, e.id)), archived ? "已恢复" : "已归档"),
-                          },
-                          { key: "delete", label: "删除", danger: true, divider: true, disabled: busy, onClick: () => setPending({ kind: "delete", emp: e }) },
-                        ]}
-                      />
-                    </td>
+                    <td><StatusDot tone={lifecycleTone(m.lifecycle)}>{lifecycleLabel(m.lifecycle)}</StatusDot></td>
+                    <td className="muted"><RelTime value={m.joined_at} /></td>
                   </tr>
-                );
-              })}
-              {!employees.length && <tr><td colSpan={10} className="muted">这个空间没有数字员工</td></tr>}
-            </tbody>
-          </table>
-        </div>
-      </Section>
+                ))}
+                {!members.length && <tr><td colSpan={5} className="muted">没有成员</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </Section>
+
+        <Section title="数字员工" desc="含已归档。转交 / 归档 / 删除会记在团队侧的系统操作里。">
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>名字</th><th>所有者</th><th>访问范围</th><th>节点</th><th>状态</th>
+                  <th>最近运行</th><th className="num">30 天运行</th><th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {employees.map((e) => {
+                  const archived = e.state === "archived";
+                  return (
+                    <tr key={e.id}>
+                      <td>
+                        <div className="cell-main"><Link className="link" to={`/operators/${encodeURIComponent(e.id)}`}>{e.name}</Link></div>
+                        <div className="cell-sub">{e.engine ? `${engineLabel(e.engine)} · ${e.model}` : e.model || "未选模型"}</div>
+                      </td>
+                      <td>
+                        {e.owner_name}
+                        {!e.owner_ok && <> <span className="tag" title="所有者已停用或已不是该空间成员，需要转交">所有者已停用</span></>}
+                      </td>
+                      <td><span className="tag">{ACCESS_LABEL[e.access] || e.access}</span></td>
+                      <td className="muted">
+                        {e.home_node_id ? <Link className="link" to={`/nodes/${encodeURIComponent(e.home_node_id)}`}>{e.home_node_name || e.home_node_id}</Link> : "未分配"}
+                      </td>
+                      <td>{e.active_runs > 0 ? <span className="badge info">运行中 {e.active_runs}</span> : <StatusDot tone={archived ? "off" : "ok"}>{archived ? "已归档" : "正常"}</StatusDot>}</td>
+                      <td className="muted"><RelTime value={e.last_run_at} /></td>
+                      <td className="num">{e.runs_30d}</td>
+                      <td>
+                        <MoreMenu
+                          small
+                          label={`${e.name} 的操作`}
+                          items={[
+                            {
+                              key: "transfer",
+                              label: "转交…",
+                              disabled: busy || !transferChoices(e).length,
+                              reason: "没有其他启用中的成员可以接手",
+                              onClick: () => setTransfer({ emp: e, ownerId: "" }),
+                            },
+                            {
+                              key: "archive",
+                              label: archived ? "恢复" : "归档",
+                              disabled: busy,
+                              onClick: () => void act(() => (archived ? restoreTeamEmployee(token, e.id) : archiveTeamEmployee(token, e.id)), archived ? "已恢复" : "已归档"),
+                            },
+                            { key: "delete", label: "删除", danger: true, divider: true, disabled: busy, onClick: () => setPending({ kind: "delete", emp: e }) },
+                          ]}
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
+                {!employees.length && <tr><td colSpan={8} className="muted">这个空间没有数字员工</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </Section>
+      </DetailLayout>
 
       <Modal
         open={ownerOpen}

@@ -26,8 +26,9 @@ export const notifyErr = (text: string) => toast(text, { ms: 8000 });
 /** token 数按中文量级显示，与账号详情页一致 */
 export function tokens(value: unknown): string {
   const n = Number(value || 0);
-  if (n >= 100_000_000) return `${(n / 100_000_000).toFixed(2)}亿`;
-  if (n >= 10_000) return `${(n / 10_000).toFixed(2)}万`;
+  // 去掉末尾多余的 0：100.00亿 → 100亿，73.50万 → 73.5万
+  if (n >= 100_000_000) return `${Number((n / 100_000_000).toFixed(2))}亿`;
+  if (n >= 10_000) return `${Number((n / 10_000).toFixed(2))}万`;
   return String(n);
 }
 

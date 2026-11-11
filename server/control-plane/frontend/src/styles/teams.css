@@ -16,3 +16,19 @@
 .team-modal-form p { margin: 0; font-size: 13px; }
 .ent-foot b { font-weight: 600; color: var(--t1); }
 .ent-kv .team-failed { font-size: 13px; font-weight: 500; }
+
+.ent-go { flex: none; align-self: center; margin-left: 2px; font-size: 18px; line-height: 1; color: var(--t5); transition: color .15s, transform .15s; }
+button.ent:hover .ent-go { color: var(--t2); transform: translateX(2px); }
+/* 团队空间：近 7 天对比 */
+.team-cmp { display: flex; flex-direction: column; margin: -6px -8px; }
+.team-cmp-row { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(0, 2fr) 120px minmax(0, 1.4fr) 90px; align-items: center; gap: 16px; min-height: 44px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: none; color: var(--t2); font-size: 13px; font-weight: 400; text-align: left; white-space: nowrap; }
+button.team-cmp-row:hover:not(:disabled) { background: var(--hover-soft); }
+.team-cmp-row.th { min-height: 32px; font-size: 12px; color: var(--t4); }
+.team-cmp-row .r { text-align: right; }
+.team-cmp-name { overflow: hidden; text-overflow: ellipsis; color: var(--t1); font-weight: 500; }
+.team-cmp-bar { display: flex; gap: 2px; height: 8px; border-radius: 4px; background: var(--chip); overflow: hidden; }
+.team-cmp-bar.thin { flex: 1; height: 6px; }
+.team-cmp-bar i { display: block; height: 100%; border-radius: 4px; }
+.team-cmp-bar i.ok { background: var(--ok); } .team-cmp-bar i.bad { background: var(--bad); } .team-cmp-bar i.info { background: var(--c-blue); }
+.team-cmp-tok { display: flex; align-items: center; gap: 10px; }
+.team-cmp-tok .num { min-width: 64px; text-align: right; }

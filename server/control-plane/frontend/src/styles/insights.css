@@ -26,7 +26,7 @@
 
 
 /* Token 构成条 */
-.ins-split-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--track); }
+.ins-split-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--chip); }
 .ins-split-legend { display: flex; flex-wrap: wrap; gap: 8px 32px; margin-top: 16px; font-size: 13px; }
 .ins-split-legend .it { display: inline-flex; align-items: baseline; gap: 8px; }
 .ins-split-legend .it i { width: 8px; height: 8px; border-radius: 2px; align-self: center; }
@@ -63,7 +63,7 @@ a.ins-row { transition: background .15s; }
 a.ins-row:hover { background: var(--hover-soft); }
 .ins-row .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--t1); }
 .ins-row .n em { margin-left: 8px; font-style: normal; font-size: 12px; color: var(--t3); }
-.ins-row .track { display: block; height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; }
+.ins-row .track { display: block; height: 4px; border-radius: 2px; background: var(--chip); overflow: hidden; }
 .ins-row .track i { display: block; height: 100%; border-radius: 2px; background: var(--ok); }
 .ins-row .v { text-align: right; color: var(--t2); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
@@ -153,7 +153,7 @@ a.ins-row:hover { background: var(--hover-soft); }
 .rank5-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .rank5-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--t1); }
 .rank5-top b { font-family: var(--font-num); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.rank5-track { height: 5px; border-radius: 3px; background: var(--track); overflow: hidden; }
+.rank5-track { height: 5px; border-radius: 3px; background: var(--chip); overflow: hidden; }
 .rank5-track i { display: block; height: 100%; border-radius: 3px; background: var(--ok); }
 .rank5-sub { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--t3); }
 .stat-cur { font-family: var(--font-num); font-size: 16px; font-weight: 600; }
