@@ -20,7 +20,7 @@ const key = (nodeId: string, engine: EngineKey) => `${nodeId}:${engine}`;
 
 type Cell = {
   installed: string; target: string; state: string; error: string; probeError: string;
-  phase: "latest" | "outdated" | "busy" | "failed" | "unknown";
+  phase: "latest" | "outdated" | "busy" | "failed" | "unknown" | "loading";
   tone: Tone; text: string;
   progress: Progress | null; elapsed: string; hint: string; retry: string;
 };
@@ -116,10 +116,10 @@ export default function EngineMatrix({
         ...(failed ? failureText(status) : {}),
       };
     }
-    if (!installed) return { ...base, phase: "unknown", tone: "off", text: "版本未知" };
+    if (!installed) return checking ? { ...base, phase: "loading", tone: "off", text: "读取中…" } : { ...base, phase: "unknown", tone: "off", text: "版本未知" };
     if (latest[engine] && installed !== latest[engine]) return { ...base, phase: "outdated", tone: "warn", text: `可更新到 ${latest[engine]}` };
     return { ...base, phase: "latest", tone: "ok", text: latest[engine] ? "已是最新" : "" };
-  }, [update, versions, latest]);
+  }, [update, versions, latest, checking]);
 
   const cells = useMemo(() => nodes.flatMap((node) => ENGINE_KEYS.map((engine) => ({ nodeId: node.id, engine, ...cell(node.id, engine) }))), [nodes, cell]);
   const outdated = cells.filter((item) => item.phase === "outdated" || item.phase === "failed");
@@ -169,7 +169,8 @@ export default function EngineMatrix({
   const confirmByEngine = ENGINE_KEYS.map((engine) => ({ engine, rows: confirmItems.filter((item) => item.engine === engine) })).filter((group) => group.rows.length);
 
   const unknown = cells.filter((item) => item.phase === "unknown").length;
-  const summary = picked.size ? `已选 ${picked.size} 项` : outdated.length ? `${outdated.length} 项可更新` : unknown ? `${unknown} 项读不到版本` : upToDate ? "全部是最新" : "";
+  const loadingCells = cells.filter((item) => item.phase === "loading").length;
+  const summary = picked.size ? `已选 ${picked.size} 项` : loadingCells ? "正在读取各节点的引擎版本…" : outdated.length ? `${outdated.length} 项可更新` : unknown ? `${unknown} 项读不到版本` : upToDate ? "全部是最新" : "";
   return <>
     <Section
       title="引擎版本"

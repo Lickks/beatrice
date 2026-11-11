@@ -208,23 +208,23 @@ export default function OverviewPage() {
   }, [usage.data]);
 
   const cols: Col<ControlPlaneNode>[] = [
-    { key: "name", label: "节点", w: "1.4fr", render: (n) => <div className="name"><div className="t"><b>{n.name}</b></div></div> },
-    { key: "status", label: "状态", w: "90px", render: (n) => <StatusDot tone={nodeTone(n.status)}>{nodeLabel(n.status)}</StatusDot> },
+    { key: "name", label: "节点", w: "0.9fr", render: (n) => <div className="name"><div className="t"><b>{n.name}</b></div></div> },
+    { key: "status", label: "状态", w: "72px", render: (n) => <StatusDot tone={nodeTone(n.status)}>{nodeLabel(n.status)}</StatusDot> },
     { key: "cpu", label: "CPU", w: "1fr", render: (n) => <ResMeter v={n.resource?.cpu_percent} /> },
     { key: "mem", label: "内存", w: "1fr", render: (n) => <ResMeter v={n.resource?.memory_percent} /> },
     { key: "disk", label: "磁盘", w: "1fr", render: (n) => <ResMeter v={n.resource?.disk_percent} /> },
-    { key: "users", label: "账号", w: "60px", align: "r", render: (n) => <span className="c r num">{n.users_count ?? "—"}</span> },
+    { key: "users", label: "账号", w: "44px", align: "r", render: (n) => <span className="c r num">{n.users_count ?? "—"}</span> },
     {
       key: "sess",
       label: "会话",
-      w: "60px",
+      w: "44px",
       align: "r",
       render: (n) => {
         const v = sessions.data?.byNode[n.id];
         return <span className="c r num">{v === undefined || v === null ? "—" : v}</span>;
       },
     },
-    { key: "hb", label: "心跳", w: "120px", align: "r", render: (n) => <span className="c r"><RelTime value={n.last_heartbeat_at} /></span> },
+    { key: "hb", label: "心跳", w: "64px", align: "r", render: (n) => <span className="c r"><RelTime value={n.last_heartbeat_at} /></span> },
   ];
 
   const rankBody =

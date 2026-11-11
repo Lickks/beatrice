@@ -54,7 +54,7 @@ a.att-row:hover .att-go { color: var(--t1); transform: translateX(2px); }
 @keyframes att-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
 
 /* 概览：节点健康 + 消耗排行并排 */
-.ov-main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); gap: 16px; align-items: start; }
+.ov-main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr); gap: 16px; align-items: start; }
 .ov-main .ins-row { grid-template-columns: minmax(80px, 1.2fr) 1.4fr minmax(56px, auto); gap: 12px; }
 .stat-s .ins-spark { width: 120px; max-width: 100%; height: 22px; margin-top: 2px; }
 .ins-rank { display: grid; gap: 2px; margin: -6px -8px; }
@@ -78,8 +78,7 @@ a.ins-row:hover { background: var(--hover-soft); }
 .qbar-code button { flex: none; height: 34px; min-height: 0; white-space: nowrap; }
 .qchip { position: relative; display: inline-flex; align-items: center; height: 34px; border: 1px solid var(--line); border-radius: var(--r); background: var(--card); }
 .qchip:hover { border-color: var(--line-strong); }
-.qchip.is-set { border-color: var(--accent-line); background: var(--accent-soft); }
-.qchip.is-set .qchip-btn .val { color: var(--accent-fg); }
+.qchip.is-set { border-color: var(--line-strong); background: var(--hover-soft); }
 .qchip-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; min-height: 0; padding: 0 10px; border: 0; border-radius: 5px; background: none; color: var(--t3); font-size: 13px; font-weight: 400; }
 .qchip-btn:hover:not(:disabled) { background: var(--hover); color: var(--t1); }
 .qchip.is-set .qchip-btn { padding-right: 6px; }
