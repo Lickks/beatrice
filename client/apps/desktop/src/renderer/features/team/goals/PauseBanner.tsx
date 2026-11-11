@@ -2,7 +2,7 @@
  * 目标被暂停时的横幅：原因和现场；员工提问 / 交人拍板时只有一个回复框（回复后目标接着跑），其余原因是「继续」（管理者）。
  * 目标详情页顶部和收件箱的行内操作共用。
  */
-import { ChevronDown, ChevronRight, PauseCircle } from 'lucide-react';
+import { PauseCircle } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -10,6 +10,7 @@ import { fmtTokens } from '../usage/model';
 import { goalApi } from './goalApi';
 import { ReplyBox, ResumeControl, useGoalRunner } from './GoalActionBits';
 import type { PauseDetail, TeamGoal } from './model';
+import { SubToggle } from './GoalSections';
 
 /** 决策包：要拍板的可选做法和建议露在外面，现状、试过的、能交付的部分点开看 */
 function EscalatedDetail({ d }: { d: PauseDetail }) {
@@ -37,10 +38,7 @@ function EscalatedDetail({ d }: { d: PauseDetail }) {
       )}
       {line(t('pause.recommendation'), d.recommendation)}
       {background && (
-        <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex items-center gap-0.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
-          {open ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
-          {t('pause.background')}
-        </button>
+        <SubToggle label={t('pause.background')} open={open} onToggle={() => setOpen((v) => !v)} />
       )}
       {open && (
         <div className="space-y-1.5">

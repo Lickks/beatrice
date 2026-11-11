@@ -81,9 +81,7 @@
     "commentPlaceholder": "給數位員工調方向、補充資訊…",
     "send": "留言",
     "system": "系統",
-    "commented": "留言",
-    "expand": "展開",
-    "collapse": "收起"
+    "commented": "留言"
   },
   "event": {
     "achieved": "已達成",
@@ -285,6 +283,7 @@
     "evaluation": "評估",
     "leader": "推進",
     "failed": "執行失敗",
-    "transcript": "執行過程"
+    "transcript": "執行過程",
+    "audit": "查看完成審計"
   }
 }

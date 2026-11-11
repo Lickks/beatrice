@@ -6,7 +6,7 @@
  * 右栏见 GoalAside。
  * 收到 `goal:*`、`goal_update:created`、`goal_ledger:*`、`goal_iteration:*`、`issue:*`、`run:*` 或 reset 重取；本目标被删回列表。
  */
-import { ChevronDown, ChevronRight, Loader2, Target } from 'lucide-react';
+import { Loader2, Target } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -18,7 +18,6 @@ import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provide
 import { Input, Textarea } from '@/components/ui/input';
 import { QuotaBar } from '@/components/status/QuotaBar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
 import { LoadFailed } from '../components/LoadStates';
@@ -31,7 +30,7 @@ import { goalApi } from '../goals/goalApi';
 import { GoalPausedTag, GoalStatusIcon } from '../goals/GoalBits';
 import { useGoalErrorText } from '../goals/GoalActionBits';
 import { MergeProtectionLines, MergeRequests } from '../goals/MergeRequests';
-import { DoneConditions, EditGoalSectionsDialog, Fold, GOAL_DONE_WHEN_ID, GoalSectionsView } from '../goals/GoalSections';
+import { DisclosureRow, DoneConditions, EditGoalSectionsDialog, Fold, GOAL_DONE_WHEN_ID, GoalSectionsView, SubToggle } from '../goals/GoalSections';
 import { PauseBanner } from '../goals/PauseBanner';
 import { RoundItem } from '../goals/RoundItem';
 import {
@@ -313,7 +312,7 @@ function StatusLine({ goal }: { goal: GoalDetail }) {
     ),
   ].filter(Boolean);
   return (
-    <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 pl-7 text-xs text-[var(--text-secondary)]" data-testid="goal-wait">
+    <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 pl-7 text-sm text-[var(--text-secondary)]" data-testid="goal-wait">
       {parts.map((part, i) => (
         <span key={i} className="contents">
           {i > 0 && <span aria-hidden>·</span>}
@@ -478,6 +477,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
             <MarkdownRenderer content={goal.description} workingDir="" />
           </div>
         )}
+        <GoalSectionsView goal={goal} className="mt-2 pl-7" />
 
         <PauseBanner goal={goal} spaceId={spaceId} canResume={can.resume} />
 
@@ -505,7 +505,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
         </Section>
 
         <Section title={t('timeline.title')}>
-          <ol className="space-y-3" aria-label={t('timeline.title')}>
+          <ol className="space-y-0.5" aria-label={t('timeline.title')}>
             {timelineEntries(goal.updates, goal.iterations).map((e) =>
               'update' in e ? <UpdateItem key={e.update.id} update={e.update} /> : (
                 <RoundItem key={e.iteration.id} iteration={e.iteration} runs={runs} issues={goal.issues} live={goal.status === 'running'} onChanged={() => void load()} />
@@ -534,10 +534,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
           </div>
         </Section>
 
-        <div className="mt-8 border-t border-[var(--border-default)]">
-          <GoalSectionsView goal={goal} />
-          <WorkRecord goal={goal} />
-        </div>
+        <WorkRecord goal={goal} />
         <EditGoalSectionsDialog goal={goal} open={editing} onOpenChange={setEditing} onSaved={() => void load()} />
       </div>
     </TeamPage>
@@ -567,7 +564,7 @@ function MilestoneRows({ nodes, depth = 0 }: { nodes: MilestoneNode[]; depth?: n
             </span>
             <span className="min-w-0 flex-1 truncate text-sm">{node.entry.title}</span>
           </div>
-          {node.entry.detail && <p className="whitespace-pre-wrap break-words pb-1.5 pr-3 text-xs text-[var(--text-secondary)]" style={{ paddingLeft: 32 + depth * 18 }}>{node.entry.detail}</p>}
+          {node.entry.detail && <p className="whitespace-pre-wrap break-words pb-1.5 pr-3 text-13 text-[var(--text-secondary)]" style={{ paddingLeft: 32 + depth * 18 }}>{node.entry.detail}</p>}
           {node.children.length > 0 && (
             <ul className="divide-y divide-[var(--border-default)]">
               <MilestoneRows nodes={node.children} depth={depth + 1} />
@@ -592,11 +589,8 @@ function AttemptRow({ entry }: { entry: LedgerEntry }) {
       </div>
       {entry.detail && (
         <>
-          <button type="button" className="mt-1 flex items-center gap-0.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-            {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-            {t('ledger.detail')}
-          </button>
-          {open && <p className="mt-1 whitespace-pre-wrap break-words text-xs text-[var(--text-secondary)]">{entry.detail}</p>}
+          <SubToggle label={t('ledger.detail')} open={open} onToggle={() => setOpen((v) => !v)} />
+          {open && <p className="mt-0.5 whitespace-pre-wrap break-words text-13 text-[var(--text-secondary)]">{entry.detail}</p>}
         </>
       )}
     </li>
@@ -614,7 +608,7 @@ function WorkRecord({ goal }: { goal: GoalDetail }) {
   ] as const).filter(([, n]) => n > 0).map(([key, n]) => `${t(`ledger.${key}`)} ${n}`);
   if (!summary.length) return null;
   return (
-    <Fold title={t('work.title')} summary={summary.join(' · ')}>
+    <Fold title={t('work.title')} summary={summary.join(' · ')} className="mt-6">
       {l.milestones.length > 0 && (
         <LedgerGroup title={t('ledger.milestones')}>
           <MilestoneRows nodes={milestoneTree(l.milestones)} />
@@ -630,7 +624,7 @@ function WorkRecord({ goal }: { goal: GoalDetail }) {
           {l.facts.map((entry) => (
             <li key={entry.id} className="px-3 py-2">
               <p className="text-sm font-medium">{entry.title}</p>
-              {entry.detail && <p className="mt-0.5 whitespace-pre-wrap break-words text-xs text-[var(--text-secondary)]">{entry.detail}</p>}
+              {entry.detail && <p className="mt-0.5 whitespace-pre-wrap break-words text-13 text-[var(--text-secondary)]">{entry.detail}</p>}
             </li>
           ))}
         </LedgerGroup>
@@ -639,27 +633,21 @@ function WorkRecord({ goal }: { goal: GoalDetail }) {
   );
 }
 
-/** 「进展」里的一条系统记录：一行写完（`preview` 跟在标题后）；有 `full` 时点「展开」看全文 */
+/** 「进展」里的一条系统记录：一行 DisclosureRow（`preview` 是摘要）；有 `full` 时整行可点、展开看全文，没有就用圆点占箭头的位置 */
 function SystemRow({ label, preview = '', full = '', at, kind }: { label: string; preview?: string; full?: string; at: string; kind: string }) {
-  const { t } = useTranslation('teamGoals');
   const [open, setOpen] = useState(false);
   return (
-    <li className="text-13 text-[var(--text-secondary)]" data-update-kind={kind}>
-      <div className="flex items-center gap-2">
-        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--text-tertiary)]" aria-hidden />
-        <span className="min-w-0 flex-1 truncate">
-          {label}
-          {preview && !open && ` · ${preview}`}
-        </span>
-        {full && (
-          <button type="button" className="shrink-0 text-xs text-[var(--text-tertiary)] hover:text-[var(--text-primary)]" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-            {open ? t('timeline.collapse') : t('timeline.expand')}
-          </button>
-        )}
-        <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{fmtTime(at)}</span>
-      </div>
+    <li data-update-kind={kind}>
+      <DisclosureRow
+        title={label}
+        summary={preview}
+        meta={fmtTime(at)}
+        open={open}
+        onToggle={full ? () => setOpen((v) => !v) : undefined}
+        lead={full ? undefined : <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-tertiary)]" />}
+      />
       {open && (
-        <div className="mt-1 pl-3.5 text-sm text-[var(--text-primary)]">
+        <div className="pb-1 pl-[22px] text-sm text-[var(--text-primary)]">
           <MarkdownRenderer content={full} workingDir="" />
         </div>
       )}
@@ -729,7 +717,7 @@ function UpdateItem({ update: u }: { update: GoalUpdate }) {
     const label = t(`event.${u.event}`, { defaultValue: u.event });
     if (fields) {
       const names = fields.map((k) => t(`changedField.${k}`, { defaultValue: k })).join(t('changedFieldSep'));
-      return <SystemRow label={`${label} · ${names}`} at={u.created_at} kind="system" />;
+      return <SystemRow label={label} preview={names} at={u.created_at} kind="system" />;
     }
     // 长内容（多行或一行写不下）只露第一行，点开看全文
     const text = u.content.trim();
@@ -737,7 +725,7 @@ function UpdateItem({ update: u }: { update: GoalUpdate }) {
     return <SystemRow label={label} preview={text.split('\n')[0]} full={long ? text : ''} at={u.created_at} kind="system" />;
   }
   return (
-    <li data-update-kind="comment">
+    <li className="py-2" data-update-kind="comment">
       <div className="mb-1.5 flex items-center gap-2 text-sm">
         <ActorAvatar name={author} type={u.author_type} id={u.author_id} hoverCard />
         <span className="font-medium">{author}</span>

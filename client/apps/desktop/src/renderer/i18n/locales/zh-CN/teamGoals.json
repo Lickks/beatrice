@@ -81,9 +81,7 @@
     "commentPlaceholder": "给数字员工调方向、补充信息…",
     "send": "留言",
     "system": "系统",
-    "commented": "留言",
-    "expand": "展开",
-    "collapse": "收起"
+    "commented": "留言"
   },
   "event": {
     "achieved": "已达成",
@@ -285,6 +283,7 @@
     "evaluation": "评估",
     "leader": "推进",
     "failed": "运行失败",
-    "transcript": "执行过程"
+    "transcript": "执行过程",
+    "audit": "查看完成审计"
   }
 }

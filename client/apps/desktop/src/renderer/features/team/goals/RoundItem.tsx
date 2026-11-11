@@ -1,8 +1,9 @@
 /**
- * 「进展」里的一轮（目标闭环的一轮：负责人推进 → 等目标下其它运行跑完 → 评估）。
- * 进行中的轮展开成一块，这一轮的运行按负责人、任务、评估排：在跑的是任务页同款实时运行卡（InlineRunBlock），
- * 跑完的收成一行（用时 +「执行过程」）。跑完的轮收成一行「第几轮 · 推进 / … · 评估结论 · 有没有进展 · 用了多少」，
- * 点「展开」看这一轮的运行、评估结论和交的审计。
+ * 「进展」里的一轮（目标闭环的一轮：负责人推进 → 等目标下其它运行跑完 → 评估）。轮的标题行是 DisclosureRow：
+ * 进行中的轮箭头位置是转圈、一直展开；跑完的轮默认收起，点开看。展开后这一轮的运行按负责人、任务、评估排，
+ * 每行都是 状态图标 → 头像 → 名字 → 小标签（推进 / 任务编号 / 评估）→ 在干什么，头像在同一列：
+ * 在跑的是任务页同款实时运行卡（InlineRunBlock），跑完的是一行（用时 +「执行过程」）。
+ * 评估那一行下面直接写一句结论；负责人交的完成审计挂在负责人那一行下面，点「查看完成审计」才展开。
  */
 import { AlertCircle, CheckCircle2, ListChecks, Loader2, XCircle } from 'lucide-react';
 import { lazy, Suspense, useState, type ReactNode } from 'react';
@@ -19,6 +20,7 @@ import { runElapsedMs } from '../issues/detail/runTime';
 import { isActiveRun, type TeamRun } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { fmtTokens } from '../usage/model';
+import { DisclosureRow, SubToggle } from './GoalSections';
 import type { GoalIssue, GoalIteration } from './model';
 
 const RunTranscriptDialog = lazy(() => import('../issues/detail/ExecutionLog').then((m) => ({ default: m.RunTranscriptDialog })));
@@ -46,33 +48,54 @@ export function roundRuns(it: GoalIteration, runs: TeamRun[]): { run: TeamRun; r
 }
 
 const LIVE_PHASES = new Set(['running', 'work', 'evaluating']);
+const TAG = 'shrink-0 rounded bg-[var(--surface-hover)] px-1.5 py-0.5 text-xs text-[var(--text-secondary)]';
 
-/** 跑完的运行一行：状态图标、任务编号 / 评估、谁、做了什么、用时、「执行过程」 */
-function RunLine({ run, role, prefix, text, onTranscript }: {
+/** 跑完的运行一行：状态图标、头像、名字、小标签、做了什么、用时、「执行过程」；`children` 在名字下面对齐 */
+function RunLine({ run, role, tag, text, onTranscript, children }: {
   run: TeamRun;
   role: RoundRunRole;
-  prefix: ReactNode;
+  tag: ReactNode;
   text: string;
   onTranscript: (run: TeamRun) => void;
+  children?: ReactNode;
 }) {
   const { t } = useTranslation('teamGoals');
   const { t: tc } = useTranslation();
   const elapsed = runElapsedMs(run, Date.now());
   const Icon = run.status === 'failed' ? AlertCircle : run.status === 'cancelled' ? XCircle : role === 'evaluation' ? ListChecks : CheckCircle2;
   return (
-    <div className="flex min-h-7 min-w-0 items-center gap-2 text-xs text-[var(--text-secondary)]" data-round-run={role} data-run-status={run.status}>
-      <Icon className={cn('h-3.5 w-3.5 shrink-0', run.status === 'failed' ? 'text-[var(--error-fg)]' : 'text-[var(--text-tertiary)]')} />
-      {prefix}
-      <ActorAvatar name={run.employee_name} type="employee" id={run.employee_id} hoverCard size="sm" />
-      <span className="max-w-[30%] shrink-0 truncate font-medium text-[var(--text-primary)]">{run.employee_name}</span>
-      <span className="min-w-0 flex-1 truncate" title={text}>
-        {text}
-      </span>
-      {elapsed != null && <span className="shrink-0 tabular-nums text-[var(--text-tertiary)]">{formatSessionDuration(elapsed, tc)}</span>}
-      <button type="button" className="shrink-0 text-[var(--text-tertiary)] hover:text-[var(--text-primary)]" onClick={() => onTranscript(run)}>
-        {t('round.transcript')}
-      </button>
+    <div className="py-1" data-round-run={role} data-run-status={run.status}>
+      <div className="flex min-w-0 items-center gap-2 text-sm">
+        <Icon size={16} className={cn('shrink-0', run.status === 'failed' ? 'text-[var(--error-fg)]' : 'text-[var(--text-tertiary)]')} aria-hidden />
+        <ActorAvatar name={run.employee_name} type="employee" id={run.employee_id} hoverCard size="sm" />
+        <span className="max-w-[30%] shrink-0 truncate font-medium">{run.employee_name}</span>
+        {tag}
+        <span className="min-w-0 flex-1 truncate text-[var(--text-secondary)]" title={text}>
+          {text}
+        </span>
+        {elapsed != null && <span className="shrink-0 text-xs tabular-nums text-[var(--text-tertiary)]">{formatSessionDuration(elapsed, tc)}</span>}
+        <button type="button" className="shrink-0 text-13 text-[var(--text-secondary)] hover:text-[var(--text-primary)]" onClick={() => onTranscript(run)}>
+          {t('round.transcript')}
+        </button>
+      </div>
+      {children && <div className="pl-12">{children}</div>}
     </div>
+  );
+}
+
+/** 负责人交的完成审计：默认收起 */
+function Audit({ text }: { text: string }) {
+  const { t } = useTranslation('teamGoals');
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <SubToggle label={t('round.audit')} open={open} onToggle={() => setOpen((v) => !v)} />
+      {open && (
+        <div className="text-sm">
+          <MarkdownRenderer content={text} workingDir="" />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -91,77 +114,78 @@ export function RoundItem({ iteration: it, runs, issues, live, onChanged }: {
   const [transcript, setTranscript] = useState<TeamRun | null>(null);
   const inProgress = live && LIVE_PHASES.has(it.phase);
 
-  const bits = [t('iteration.seq', { n: it.seq }), t(`iteration.role.${it.role}`)];
+  const verdictText = it.verdict ? t(`evaluation.verdict.${it.verdict.verdict}`) + (it.total ? ` ${it.passed ?? 0} / ${it.total}` : '') : '';
+  const bits = [t(`iteration.role.${it.role}`)];
   if (inProgress) bits.push(t(it.phase === 'evaluating' ? 'round.evaluating' : 'round.running'));
   else {
-    if (it.verdict) bits.push(t(`evaluation.verdict.${it.verdict.verdict}`) + (it.total ? ` ${it.passed ?? 0} / ${it.total}` : ''));
+    if (verdictText) bits.push(verdictText);
     else if (it.submission) bits.push(t('iteration.submitted'));
     if (it.phase === 'abandoned') bits.push(t('iteration.abandoned'));
     else if (it.progress === true) bits.push(t('iteration.progress'));
     else if (it.progress === false) bits.push(t('iteration.noProgress'));
   }
   if (it.tokens) bits.push(`${fmtTokens(it.tokens)} tokens`);
-  const full = [it.verdict?.summary, it.submission].filter((x): x is string => !!x?.trim()).join('\n\n');
   const entries = roundRuns(it, runs);
+  const audit = it.submission.trim();
+  const verdictSummary = it.verdict?.summary?.trim() ?? '';
+  const hasLeader = entries.some((e) => e.role === 'leader');
+  const hasEvaluation = entries.some((e) => e.role === 'evaluation');
+  const expandable = entries.length > 0 || !!audit || !!verdictSummary;
   const expanded = inProgress || open;
 
   const issueOf = (run: TeamRun) => issues.find((i) => i.id === run.issue_id);
-  const prefixOf = (run: TeamRun, role: RoundRunRole) => {
-    if (role === 'evaluation') return <span className="shrink-0">{t('round.evaluation')}</span>;
-    const issue = role === 'task' ? issueOf(run) : undefined;
+  const tagOf = (run: TeamRun, role: RoundRunRole) => {
+    if (role !== 'task') return <span className={TAG}>{t(role === 'leader' ? 'round.leader' : 'round.evaluation')}</span>;
+    const issue = issueOf(run);
     if (!issue) return null;
     return (
-      <button
-        type="button"
-        className="shrink-0 tabular-nums text-[var(--text-secondary)] hover:underline"
-        onClick={() => navigate(teamPath(spaceId, `issues/${issue.id}`))}
-      >
+      <button type="button" className={cn(TAG, 'tabular-nums hover:text-[var(--text-primary)]')} onClick={() => navigate(teamPath(spaceId, `issues/${issue.id}`))}>
         {issue.identifier}
       </button>
     );
   };
   const textOf = (run: TeamRun, role: RoundRunRole) => {
-    const what =
-      role === 'leader'
-        ? t('round.leader')
-        : role === 'task'
-          ? (issueOf(run)?.title ?? '')
-          : it.verdict
-            ? t(`evaluation.verdict.${it.verdict.verdict}`) + (it.total ? ` ${it.passed ?? 0} / ${it.total}` : '')
-            : '';
+    const what = role === 'task' ? (issueOf(run)?.title ?? '') : role === 'evaluation' ? verdictText : '';
     return run.status === 'failed' ? [what, t('round.failed')].filter(Boolean).join(' · ') : what;
   };
+  const below = (role: RoundRunRole) =>
+    role === 'leader' && audit ? (
+      <Audit text={audit} />
+    ) : role === 'evaluation' && verdictSummary && !inProgress ? (
+      <p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-[var(--text-secondary)]">{verdictSummary}</p>
+    ) : null;
 
   return (
-    <li className="text-13 text-[var(--text-secondary)]" data-update-kind="iteration" data-round-live={inProgress || undefined}>
-      <div className="flex items-center gap-2">
-        {inProgress ? (
-          <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[var(--text-primary)] motion-reduce:animate-none" aria-hidden />
-        ) : (
-          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--text-tertiary)]" aria-hidden />
-        )}
-        <span className={cn('min-w-0 flex-1 truncate text-[var(--text-primary)]', inProgress && 'font-medium')}>{bits.join(' · ')}</span>
-        {!inProgress && (entries.length > 0 || full) && (
-          <button type="button" className="shrink-0 text-xs text-[var(--text-tertiary)] hover:text-[var(--text-primary)]" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-            {open ? t('timeline.collapse') : t('timeline.expand')}
-          </button>
-        )}
-        <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{new Date(it.started_at).toLocaleString()}</span>
-      </div>
-      {expanded && (entries.length > 0 || (!inProgress && full)) && (
-        <div className="ml-[3px] mt-1.5 border-l border-[var(--border-default)] pl-4" data-round-runs>
+    <li data-update-kind="iteration" data-round-live={inProgress || undefined}>
+      <DisclosureRow
+        title={t('iteration.seq', { n: it.seq })}
+        summary={bits.join(' · ')}
+        meta={new Date(it.started_at).toLocaleString()}
+        strong
+        open={expanded}
+        onToggle={!inProgress && expandable ? () => setOpen((v) => !v) : undefined}
+        lead={
+          inProgress ? (
+            <Loader2 size={14} className="animate-spin text-[var(--text-primary)] motion-reduce:animate-none" />
+          ) : expandable ? undefined : (
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-tertiary)]" />
+          )
+        }
+      />
+      {expanded && expandable && (
+        <div className="mb-1.5 ml-1.5 border-l border-[var(--border-default)] pl-4" data-round-runs>
           {entries.map(({ run, role }) =>
             isActiveRun(run) ? (
-              <InlineRunBlock key={run.id} run={run} onChanged={onChanged} prefix={prefixOf(run, role)} />
+              <InlineRunBlock key={run.id} run={run} onChanged={onChanged} tag={tagOf(run, role)} />
             ) : (
-              <RunLine key={run.id} run={run} role={role} prefix={prefixOf(run, role)} text={textOf(run, role)} onTranscript={setTranscript} />
+              <RunLine key={run.id} run={run} role={role} tag={tagOf(run, role)} text={textOf(run, role)} onTranscript={setTranscript}>
+                {below(role)}
+              </RunLine>
             ),
           )}
-          {!inProgress && full && (
-            <div className="mt-1 text-sm text-[var(--text-primary)]">
-              <MarkdownRenderer content={full} workingDir="" />
-            </div>
-          )}
+          {/* 运行记录取不到（被清理）时，审计和结论照样能看 */}
+          {!hasLeader && audit && <Audit text={audit} />}
+          {!hasEvaluation && verdictSummary && !inProgress && <p className="py-1 text-sm text-[var(--text-secondary)]">{verdictSummary}</p>}
         </div>
       )}
       {transcript && (

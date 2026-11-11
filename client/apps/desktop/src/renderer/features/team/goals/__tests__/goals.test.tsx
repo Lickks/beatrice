@@ -350,7 +350,7 @@ describe('GoalDetailPage', () => {
     spy.mockRestore();
   });
 
-  it('orders the page by what a person needs: status line, done conditions, issues, timeline, then folds', async () => {
+  it('orders the page by what a person needs: status line, the folded terms, done conditions, issues, timeline, then the work record', async () => {
     respond({ '/team/v1/goals/g1': detail() });
     renderAt('/team/s1/goals/g1');
 
@@ -360,7 +360,7 @@ describe('GoalDetailPage', () => {
     const timeline = screen.getByRole('list', { name: 'timeline.title' });
     const terms = screen.getByRole('region', { name: 'section.title' });
     const work = screen.getByRole('region', { name: 'work.title' });
-    const order = [status, done, issues, timeline, terms, work];
+    const order = [status, terms, done, issues, timeline, work];
     for (let i = 1; i < order.length; i += 1) {
       expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
@@ -610,15 +610,21 @@ describe('GoalDetailPage', () => {
     expect(rows).toEqual(['system', 'iteration', 'iteration', 'comment']);
     expect(timeline.textContent).not.toMatch(/event\.(submitted|evaluation_failed|ladder)/);
     const [planRow, round1, round2] = [...timeline.children] as HTMLElement[];
-    expect(round1.textContent).toContain('iteration.seq:1 · iteration.role.work · evaluation.verdict.not_met 1 / 2 · iteration.noProgress · 64.9k tokens');
+    // 每一行都是同一种折叠行：标题（第几轮 / 事件）+ 摘要
+    expect(round1.textContent).toContain('iteration.seq:1');
+    expect(round1.textContent).toContain('iteration.role.work · evaluation.verdict.not_met 1 / 2 · iteration.noProgress · 64.9k tokens');
     expect(round1.textContent).not.toContain('build still fails'); // 结论和审计点开才看
-    expect(round2.textContent).toContain('iteration.seq:2 · iteration.role.restart · iteration.noProgress');
-    // 长内容一行写不下：只露第一行，点「展开」看全文
-    expect(planRow.textContent).toContain('event.plan_submitted · ## Plan');
+    expect(round2.textContent).toContain('iteration.role.restart · iteration.noProgress');
+    // 长内容一行写不下：只露第一行，点整行看全文
+    expect(planRow.textContent).toContain('event.plan_submitted## Plan');
     expect(within(planRow).queryByText(/step two/)).toBeNull();
-    fireEvent.click(within(planRow).getByRole('button', { name: 'timeline.expand' }));
+    fireEvent.click(within(planRow).getByRole('button', { expanded: false }));
     expect(within(planRow).getByText(/step two/)).toBeTruthy();
-    fireEvent.click(within(round1).getByRole('button', { name: 'timeline.expand' }));
+    // 点开一轮：评估结论直接写出来，负责人交的审计再点「查看完成审计」
+    fireEvent.click(within(round1).getByRole('button', { expanded: false }));
+    expect(within(round1).getByText('build still fails')).toBeTruthy();
+    expect(within(round1).queryByText(/all done/)).toBeNull();
+    fireEvent.click(within(round1).getByRole('button', { name: 'round.audit' }));
     expect(within(round1).getByText(/all done/)).toBeTruthy();
   });
 
@@ -647,13 +653,13 @@ describe('GoalDetailPage', () => {
     const [round1, round2] = [...timeline.children] as HTMLElement[];
     // 进行中的轮：负责人和任务的实时运行卡，任务卡前标编号
     await waitFor(() => expect([...round2.querySelectorAll('[data-inline-run]')].map((e) => e.getAttribute('data-inline-run'))).toEqual(['lead2', 't2']));
-    expect(round2.textContent).toContain('iteration.seq:2 · iteration.role.work · round.running');
-    expect(within(round2).queryByRole('button', { name: 'timeline.expand' })).toBeNull();
+    expect(round2.textContent).toContain('iteration.role.work · round.running');
+    expect(round2.querySelector(':scope > button')).toBeNull(); // 进行中的轮一直展开，标题行不可点
     const issues = screen.getByRole('list', { name: 'detail.issues' });
     expect(within(issues).getByText('tree.running')).toBeTruthy();
     // 跑完的轮收成一行，点开是负责人、任务、评估三行
     expect(round1.querySelector('[data-round-run]')).toBeNull();
-    fireEvent.click(within(round1).getByRole('button', { name: 'timeline.expand' }));
+    fireEvent.click(within(round1).getByRole('button', { expanded: false }));
     expect([...round1.querySelectorAll('[data-round-run]')].map((e) => e.getAttribute('data-round-run'))).toEqual(['leader', 'task', 'evaluation']);
     expect(round1.querySelector('[data-round-run="task"]')?.textContent).toContain('Write tests');
     expect(round1.querySelector('[data-round-run="evaluation"]')?.textContent).toContain('evaluation.verdict.not_met 2 / 2');

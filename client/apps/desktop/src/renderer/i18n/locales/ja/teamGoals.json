@@ -81,9 +81,7 @@
     "commentPlaceholder": "デジタル社員に方向修正や補足を伝える…",
     "send": "コメント",
     "system": "システム",
-    "commented": "コメント",
-    "expand": "表示",
-    "collapse": "閉じる"
+    "commented": "コメント"
   },
   "event": {
     "achieved": "達成",
@@ -285,6 +283,7 @@
     "evaluation": "評価",
     "leader": "推進",
     "failed": "実行失敗",
-    "transcript": "実行過程"
+    "transcript": "実行過程",
+    "audit": "完了監査を見る"
   }
 }

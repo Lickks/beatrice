@@ -4,7 +4,7 @@
  * （排队 / 准备 / 最新一步）、每秒走的用时、停止；点「查看执行过程 · N 个步骤」展开步骤列表，
  * 底部「打开完整日志」打开执行记录弹窗。运行失败且时间线里没有对应的「运行报错」系统评论时，行下面给失败卡片
  * （原因、处理建议、重试 / 换模型分组；有系统评论的由它给入口，这里不重复）。
- * 目标详情「进展」里进行中的那一轮也用它画这一轮在跑的运行（见 goals/RoundItem.tsx），头像前标任务编号或「评估」。
+ * 目标详情「进展」里进行中的那一轮也用它画这一轮在跑的运行（见 goals/RoundItem.tsx），名字后面标「推进」、任务编号或「评估」。
  * 运行结束没留评论时的最终输出不在这里画：服务端在运行完成时已把它补成一条评论（`_fallback_comment`），运行列表里也没有输出字段。
  *
  * 步骤只在运行中、展开或打开完整日志时才拉（`/runs/{id}/messages?after=0`），之后读 `["run-messages", runId]` 缓存，
@@ -70,8 +70,8 @@ export function inlineRunsOf(runs: TeamRun[], sourceRunIds: ReadonlySet<string>)
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
 }
 
-/** `prefix` 画在头像前（目标「进展」里标这次运行是哪个任务的、是不是评估） */
-export function InlineRunBlock({ run, onChanged, prefix }: { run: TeamRun; onChanged: () => void; prefix?: ReactNode }) {
+/** `tag` 画在名字后面（目标「进展」里标这次运行是推进、哪个任务的还是评估） */
+export function InlineRunBlock({ run, onChanged, tag }: { run: TeamRun; onChanged: () => void; tag?: ReactNode }) {
   const { t } = useTranslation('teamRuns');
   const failure = useFailure();
   const actions = useRunActions(onChanged);
@@ -112,9 +112,9 @@ export function InlineRunBlock({ run, onChanged, prefix }: { run: TeamRun; onCha
       data-inline-status={run.status}
     >
       <div className="flex min-h-7 min-w-0 items-center gap-2 text-xs">
-        {prefix}
         <ActorAvatar name={run.employee_name} type="employee" id={run.employee_id} hoverCard size="sm" />
         <span className="max-w-[30%] shrink-0 truncate font-medium">{run.employee_name}</span>
+        {tag}
         <span
           role="status"
           data-inline-summary

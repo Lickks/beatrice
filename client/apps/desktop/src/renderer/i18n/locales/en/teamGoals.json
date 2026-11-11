@@ -84,9 +84,7 @@
     "commentPlaceholder": "Steer the digital employee or add context…",
     "send": "Comment",
     "system": "System",
-    "commented": "commented",
-    "expand": "Show",
-    "collapse": "Hide"
+    "commented": "commented"
   },
   "event": {
     "achieved": "Achieved",
@@ -288,6 +286,7 @@
     "evaluation": "Evaluation",
     "leader": "Pushed forward",
     "failed": "run failed",
-    "transcript": "Transcript"
+    "transcript": "Transcript",
+    "audit": "View completion audit"
   }
 }

@@ -81,9 +81,7 @@
     "commentPlaceholder": "디지털 직원에게 방향 조정이나 보충 설명…",
     "send": "댓글",
     "system": "시스템",
-    "commented": "댓글",
-    "expand": "펼치기",
-    "collapse": "접기"
+    "commented": "댓글"
   },
   "event": {
     "achieved": "달성",
@@ -285,6 +283,7 @@
     "evaluation": "평가",
     "leader": "추진",
     "failed": "실행 실패",
-    "transcript": "실행 과정"
+    "transcript": "실행 과정",
+    "audit": "완료 감사 보기"
   }
 }

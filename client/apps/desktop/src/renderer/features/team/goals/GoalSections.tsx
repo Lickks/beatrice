@@ -1,6 +1,7 @@
 /**
  * 目标的五段（ADR-0036）：最终目标（标题 + 说明）、改动范围、约束、达成条件、停止条件。
  * 新建弹窗和详情页的「修改目标」共用一套输入。详情页上达成条件和最近一次评估合成一张清单，其余三段折叠在「目标约定」里。
+ * 详情页的折叠只有两种样子：整行的 DisclosureRow（箭头在最左、右边放时间），挂在某一行下面的 SubToggle（证据、完成审计）。
  */
 import { CheckCircle2, ChevronDown, ChevronRight, Circle, CircleSlash, Info, XCircle } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -8,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/input';
+import { cn } from '@/lib/utils';
 
 import { TeamTip } from '../components/TeamTip';
 import { ProjectDialog } from '../projects/controls';
@@ -154,42 +156,80 @@ export function EditGoalSectionsDialog({ goal, open, onOpenChange, onSaved }: { 
   );
 }
 
-/** 详情页底部的折叠段：标题旁一句摘要，点开才渲染内容。 */
-export function Fold({ title, summary, children }: { title: string; summary?: string; children: ReactNode }) {
+/**
+ * 目标详情里整行的折叠：左边箭头（展开时转 90°，`lead` 可换成转圈 / 圆点，这时整行不可点），标题 14px、摘要 13px 次要色，
+ * 右边 `meta`（时间）；整行可点、悬停有底色。行往两侧各伸出 8px，让箭头和标题对齐到正文边。
+ */
+export function DisclosureRow({ title, summary, meta, open, onToggle, strong, lead }: {
+  title: ReactNode;
+  summary?: ReactNode;
+  meta?: ReactNode;
+  open?: boolean;
+  onToggle?: () => void;
+  strong?: boolean;
+  lead?: ReactNode;
+}) {
+  const body = (
+    <>
+      <span className="flex w-3.5 shrink-0 items-center justify-center" aria-hidden>
+        {lead ?? <ChevronRight size={14} className={cn('text-[var(--text-tertiary)] transition-transform', open && 'rotate-90')} />}
+      </span>
+      <span className={cn('shrink-0 text-sm text-[var(--text-primary)]', strong && 'font-medium')}>{title}</span>
+      <span className="min-w-0 flex-1 truncate text-13 text-[var(--text-secondary)]">{summary}</span>
+      {meta && <span className="shrink-0 text-xs tabular-nums text-[var(--text-tertiary)]">{meta}</span>}
+    </>
+  );
+  const cls = '-mx-2 flex w-[calc(100%+16px)] min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left';
+  return onToggle ? (
+    <button type="button" aria-expanded={!!open} onClick={onToggle} className={cn(cls, 'hover:bg-[var(--surface-hover)]')}>
+      {body}
+    </button>
+  ) : (
+    <div className={cls}>{body}</div>
+  );
+}
+
+/** 挂在某一行下面的小折叠（证据、完成审计），和运行卡的「查看执行过程」同一个样子 */
+export function SubToggle({ label, open, onToggle }: { label: string; open: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={onToggle}
+      className="mt-0.5 flex items-center gap-1 py-0.5 text-13 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+    >
+      <ChevronRight size={12} className={cn('shrink-0 transition-transform', open && 'rotate-90')} aria-hidden />
+      {label}
+    </button>
+  );
+}
+
+/** 详情页的折叠段（目标约定、工作记录）：一行 DisclosureRow，点开才渲染内容。 */
+export function Fold({ title, summary, children, className }: { title: string; summary?: string; children: ReactNode; className?: string }) {
   const [open, setOpen] = useState(false);
   return (
-    <section aria-label={title} className="border-b border-[var(--border-default)]">
-      <header className="flex items-center gap-2 py-2.5">
-        <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
-          {open ? <ChevronDown size={14} className="shrink-0 text-[var(--text-tertiary)]" aria-hidden /> : <ChevronRight size={14} className="shrink-0 text-[var(--text-tertiary)]" aria-hidden />}
-          <h2 className="shrink-0 text-sm font-medium">{title}</h2>
-          {summary && <span className="min-w-0 truncate text-xs text-[var(--text-tertiary)]">{summary}</span>}
-        </button>
-      </header>
-      {open && <div className="pb-4">{children}</div>}
+    <section aria-label={title} className={className}>
+      <DisclosureRow title={title} summary={summary} open={open} onToggle={() => setOpen((v) => !v)} strong />
+      {open && <div className="pb-2 pl-[22px] pt-1">{children}</div>}
     </section>
   );
 }
 
-
 const lineCount = (text: string) => text.split('\n').filter((l) => l.trim()).length;
 
-/** 目标约定：改动范围、约束、停止条件，默认折叠，摘要写每段几条；空的段写「没写」。改在页头「编辑」。 */
-export function GoalSectionsView({ goal }: { goal: TeamGoal }) {
+/** 目标约定：改动范围、约束、停止条件，在标题下面，默认折叠，摘要写每段几条；空的段写「没写」。改在页头「编辑」。 */
+export function GoalSectionsView({ goal, className }: { goal: TeamGoal; className?: string }) {
   const { t } = useTranslation('teamGoals');
   const summary = FOLDED_SECTIONS.map((key) => {
     const n = lineCount(goal[key]);
     return `${t(`section.${key}`)} ${n ? t('section.lines', { n }) : t('section.none')}`;
   }).join(' · ');
   return (
-    <Fold
-      title={t('section.title')}
-      summary={summary}
-    >
+    <Fold title={t('section.title')} summary={summary} className={className}>
       <dl className="divide-y divide-[var(--border-default)] overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
         {FOLDED_SECTIONS.map((key) => (
           <div key={key} className="grid gap-1 px-3 py-2 sm:grid-cols-[96px_minmax(0,1fr)]" data-goal-section={key}>
-            <dt className="text-xs text-[var(--text-secondary)]">{t(`section.${key}`)}</dt>
+            <dt className="text-13 text-[var(--text-secondary)]">{t(`section.${key}`)}</dt>
             <dd className="whitespace-pre-wrap break-words text-sm">
               {goal[key].trim() || <span className="text-[var(--text-tertiary)]">{t('section.none')}</span>}
             </dd>
@@ -214,20 +254,19 @@ function EvaluationItemRow({ item }: { item: GoalEvaluation['items'][number] }) 
       <div className="flex items-start gap-2">
         {item.met ? VERDICT_ICON.met : VERDICT_ICON.not_met}
         <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-sm">{item.condition}</p>
-        {item.evidence && (
-          <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex shrink-0 items-center gap-0.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
-            {open ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
-            {t('evaluation.evidence')}
-          </button>
-        )}
       </div>
-      {open && <p className="mt-1 whitespace-pre-wrap break-words pl-[22px] text-xs text-[var(--text-secondary)]">{item.evidence}</p>}
+      {item.evidence && (
+        <div className="pl-[22px]">
+          <SubToggle label={t('evaluation.evidence')} open={open} onToggle={() => setOpen((v) => !v)} />
+          {open && <p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-[var(--text-secondary)]">{item.evidence}</p>}
+        </div>
+      )}
     </li>
   );
 }
 
 /**
- * 达成条件：最近一次评估逐条的结论（证据点开看）；还没评估过就按达成条件一行一条列出，都写「未评估」。
+ * 达成条件：最近一次评估逐条的结论（证据在条件下面点开看）；还没评估过就按达成条件一行一条列出，都写「未评估」。
  * 标题旁写满足几条和评估是哪一轮。
  */
 /** 正文「达成条件」一节的锚点，目标右栏「进度」点了滚过来 */
@@ -241,7 +280,7 @@ export function DoneConditions({ goal, evaluation }: { goal: TeamGoal; evaluatio
     <section id={GOAL_DONE_WHEN_ID} aria-label={t('section.done_when')} className="mt-6 scroll-mt-4" data-testid="goal-evaluation">
       <header className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-0.5">
         <h2 className="text-sm font-medium">{t('section.done_when')}</h2>
-        {items.length > 0 && <span className="text-xs tabular-nums text-[var(--text-secondary)]">{t('evaluation.progress', { met: items.filter((i) => i.met).length, total: items.length })}</span>}
+        {items.length > 0 && <span className="text-13 tabular-nums text-[var(--text-secondary)]">{t('evaluation.progress', { met: items.filter((i) => i.met).length, total: items.length })}</span>}
         <span className="text-xs text-[var(--text-tertiary)]">
           {evaluation ? t('evaluation.when', { n: evaluation.iteration, time: new Date(evaluation.at).toLocaleString() }) : t('evaluation.none')}
         </span>
@@ -261,7 +300,7 @@ export function DoneConditions({ goal, evaluation }: { goal: TeamGoal; evaluatio
                 <li key={i} className="flex items-start gap-2 px-3 py-2">
                   <Circle size={14} className="mt-0.5 shrink-0 text-[var(--text-tertiary)]" aria-hidden />
                   <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-sm">{line}</p>
-                  <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{t('evaluation.notEvaluated')}</span>
+                  <span className="shrink-0 text-13 text-[var(--text-tertiary)]">{t('evaluation.notEvaluated')}</span>
                 </li>
               ))}
         </ul>
