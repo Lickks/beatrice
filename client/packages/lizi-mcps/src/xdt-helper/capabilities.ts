@@ -376,6 +376,15 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     ].join(' '),
   },
   {
+    key: 'user-docs',
+    title: '使用文档',
+    oneLiner: `${BRAND_NAME} 的图文使用文档在服务器地址后加 /help/(登录页填的那个地址), 用户问"有没有文档 / 教程 / 怎么用"时给这个地址。`,
+    detail: [
+      `文档由 ${BRAND_NAME} Server 托管, 地址是登录页「服务器地址」后面加 /help/, 例如 http://10.0.9.217:8787/help/ 。浏览器直接打开, 不用登录。`,
+      '内容: 快速上手、核心概念; 个人模式(对话、项目与工作区、引擎模型与权限、目标与计划模式、管理任务、协同模式、自动化、记忆、桌面能力、Skills 与插件、提交反馈); 团队模式(团队空间与成员、数字员工、任务、分配评论与 @、项目与资源、目标、小队、对话与 Amadeus、自动化、工作流与唤醒、收件箱、Skills、团队模板、钉钉 / 泛微、用量与额度、命令面板); 客户端安装登录更新、设置; 常见问题。页面路径如 /help/team/goals.html、/help/solo/chat.html。',
+    ].join(' '),
+  },
+  {
     key: 'auto-update',
     title: '客户端更新',
     oneLiner: '管理员在管理端"发版"页上传新版本, 客户端后台自动拉取, 不打断会话。',
