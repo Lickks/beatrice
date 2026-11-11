@@ -1,12 +1,12 @@
 /**
  * 目标详情：顶栏「目标」（点回列表）+ 按状态和身份出现的操作（编辑 / 暂停 / 重开 / 取消）+「属性」开关。
  * 主栏按人来看时问的顺序排：最终目标（标题、一行状态：在干什么 / 第几轮 / 换路阶梯、说明）→ 需要你（暂停横幅，
- * 只有这一处会问人）→ 达成条件（合着最近一次评估）→ 任务树和合并请求 →「进展」（时间线和每一轮按时间合成一列，
- * 长内容点开才看）和留言框 → 折叠的「目标约定」（其余三段）和「工作记录」（账本：里程碑、尝试、已知事实）。
+ * 只有这一处会问人）→ 达成条件（合着最近一次评估）→ 任务树（在跑的任务写「运行中」）和合并请求 →「进展」（时间线和每一轮
+ * 按时间合成一列，进行中的那一轮嵌着这一轮的实时运行卡，见 RoundItem；长内容点开才看）和留言框 → 折叠的「目标约定」（其余三段）和「工作记录」（账本：里程碑、尝试、已知事实）。
  * 右栏见 GoalAside。
- * 收到 `goal:*`、`goal_update:created`、`goal_ledger:*`、`goal_iteration:*`、`issue:*` 或 reset 重取；本目标被删回列表。
+ * 收到 `goal:*`、`goal_update:created`、`goal_ledger:*`、`goal_iteration:*`、`issue:*`、`run:*` 或 reset 重取；本目标被删回列表。
  */
-import { ChevronDown, ChevronRight, Target } from 'lucide-react';
+import { ChevronDown, ChevronRight, Loader2, Target } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -33,6 +33,7 @@ import { useGoalErrorText } from '../goals/GoalActionBits';
 import { MergeProtectionLines, MergeRequests } from '../goals/MergeRequests';
 import { DoneConditions, EditGoalSectionsDialog, Fold, GOAL_DONE_WHEN_ID, GoalSectionsView } from '../goals/GoalSections';
 import { PauseBanner } from '../goals/PauseBanner';
+import { RoundItem } from '../goals/RoundItem';
 import {
   buildIssueTree,
   changedFields,
@@ -40,7 +41,6 @@ import {
   issueProgress,
   type GoalDetail,
   type GoalIssue,
-  type GoalIteration,
   type GoalUpdate,
   type IssueNode,
   type LedgerEntry,
@@ -58,7 +58,7 @@ import { RunCostBars } from '../issues/detail/RunCostBars';
 import { RunsDialog } from '../issues/detail/RunsDialog';
 import { buildRunTimeline } from '../issues/detail/runTimeline';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
-import type { TeamRun } from '../issues/types';
+import { isActiveRun, type TeamRun } from '../issues/types';
 import { StatusIcon } from '../issues/icons';
 import { DateChip } from '../issues/pickers';
 import { ActorAvatar } from '../avatar/ActorAvatar';
@@ -343,6 +343,9 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
   const me = useTeamMe();
   const query = useQuery(goalDetailOptions(spaceId, goalId), teamQueryClient);
   const goal: GoalDetail | null = query.data ?? null;
+  // 和右栏同一份缓存：「进展」里每一轮的运行、任务行的「运行中」都从这里取
+  const runs = useQuery(goalRunsOptions(spaceId, goalId), teamQueryClient).data ?? NO_RUNS;
+  const runningIssues = useMemo(() => new Set(runs.filter(isActiveRun).map((r) => r.issue_id)), [runs]);
   const failure = goal === null && query.isError ? decodeTeamError(query.error) : null;
   /** 只有 404 / 403 才是「不存在」；断网 / 服务端出错给「重试」 */
   const missing = failure?.status === 404 || failure?.status === 403;
@@ -484,7 +487,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
           {goal.issues.length ? (
             <ul className="overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]" aria-label={t('detail.issues')}>
               {buildIssueTree(goal.issues).map((node) => (
-                <IssueTreeRow key={node.issue.id} node={node} depth={0} onOpen={(id) => navigate(teamPath(spaceId, `issues/${id}`))} />
+                <IssueTreeRow key={node.issue.id} node={node} depth={0} running={runningIssues} onOpen={(id) => navigate(teamPath(spaceId, `issues/${id}`))} />
               ))}
             </ul>
           ) : (
@@ -504,7 +507,9 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
         <Section title={t('timeline.title')}>
           <ol className="space-y-3" aria-label={t('timeline.title')}>
             {timelineEntries(goal.updates, goal.iterations).map((e) =>
-              'update' in e ? <UpdateItem key={e.update.id} update={e.update} /> : <IterationItem key={e.iteration.id} iteration={e.iteration} />,
+              'update' in e ? <UpdateItem key={e.update.id} update={e.update} /> : (
+                <RoundItem key={e.iteration.id} iteration={e.iteration} runs={runs} issues={goal.issues} live={goal.status === 'running'} onChanged={() => void load()} />
+              ),
             )}
           </ol>
           <div ref={commentRef} className="mt-4">
@@ -635,14 +640,14 @@ function WorkRecord({ goal }: { goal: GoalDetail }) {
 }
 
 /** 「进展」里的一条系统记录：一行写完（`preview` 跟在标题后）；有 `full` 时点「展开」看全文 */
-function SystemRow({ label, preview = '', full = '', at, strong, kind }: { label: string; preview?: string; full?: string; at: string; strong?: boolean; kind: string }) {
+function SystemRow({ label, preview = '', full = '', at, kind }: { label: string; preview?: string; full?: string; at: string; kind: string }) {
   const { t } = useTranslation('teamGoals');
   const [open, setOpen] = useState(false);
   return (
     <li className="text-13 text-[var(--text-secondary)]" data-update-kind={kind}>
       <div className="flex items-center gap-2">
         <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--text-tertiary)]" aria-hidden />
-        <span className={cn('min-w-0 flex-1 truncate', strong && 'text-[var(--text-primary)]')}>
+        <span className="min-w-0 flex-1 truncate">
           {label}
           {preview && !open && ` · ${preview}`}
         </span>
@@ -662,21 +667,8 @@ function SystemRow({ label, preview = '', full = '', at, strong, kind }: { label
   );
 }
 
-/** 每一轮压成「进展」里的一行：第几轮 · 推进 / 清空重来 / 交人拍板 · 评估结论或有没有进展 · 用了多少；交过的审计点开看 */
-function IterationItem({ iteration: it }: { iteration: GoalIteration }) {
-  const { t } = useTranslation('teamGoals');
-  const bits = [t('iteration.seq', { n: it.seq }), t(`iteration.role.${it.role}`)];
-  if (it.verdict) bits.push(t(`evaluation.verdict.${it.verdict.verdict}`) + (it.total ? ` ${it.passed ?? 0} / ${it.total}` : ''));
-  else if (it.submission) bits.push(t('iteration.submitted'));
-  if (it.phase === 'abandoned') bits.push(t('iteration.abandoned'));
-  else if (it.progress === true) bits.push(t('iteration.progress'));
-  else if (it.progress === false) bits.push(t('iteration.noProgress'));
-  if (it.tokens) bits.push(`${fmtTokens(it.tokens)} tokens`);
-  const full = [it.verdict?.summary, it.submission].filter((x): x is string => !!x?.trim()).join('\n\n');
-  return <SystemRow label={bits.join(' · ')} full={full} at={it.started_at} strong kind="iteration" />;
-}
-
-function IssueTreeRow({ node, depth, onOpen }: { node: IssueNode; depth: number; onOpen: (id: string) => void }) {
+/** 任务树的一行；任务上有在跑的运行时状态位置写「运行中」 */
+function IssueTreeRow({ node, depth, running, onOpen }: { node: IssueNode; depth: number; running: ReadonlySet<string | null>; onOpen: (id: string) => void }) {
   const { t } = useTranslation('teamGoals');
   const catalog = useIssueCatalog();
   const i: GoalIssue = node.issue;
@@ -697,7 +689,14 @@ function IssueTreeRow({ node, depth, onOpen }: { node: IssueNode; depth: number;
           <StatusIcon status={status} category={i.status_category} />
           <span className="shrink-0 text-xs tabular-nums text-[var(--text-secondary)]">{i.identifier}</span>
           <span className="min-w-0 flex-1 truncate">{i.title}</span>
-          <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{statusLabel(status, i.status) || i.status_name}</span>
+          {running.has(i.id) ? (
+            <span className="flex shrink-0 items-center gap-1 text-xs text-[var(--text-secondary)]" data-issue-running>
+              <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" aria-hidden />
+              {t('tree.running')}
+            </span>
+          ) : (
+            <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{statusLabel(status, i.status) || i.status_name}</span>
+          )}
           <span className="hidden w-32 shrink-0 truncate text-xs text-[var(--text-secondary)] md:block" title={t('tree.createdBy', { name: creator })}>
             {t('tree.createdBy', { name: creator || '—' })}
           </span>
@@ -714,7 +713,7 @@ function IssueTreeRow({ node, depth, onOpen }: { node: IssueNode; depth: number;
         </button>
       </li>
       {node.children.map((c) => (
-        <IssueTreeRow key={c.issue.id} node={c} depth={depth + 1} onOpen={onOpen} />
+        <IssueTreeRow key={c.issue.id} node={c} depth={depth + 1} running={running} onOpen={onOpen} />
       ))}
     </>
   );

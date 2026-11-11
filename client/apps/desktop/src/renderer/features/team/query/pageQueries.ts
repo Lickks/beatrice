@@ -425,7 +425,7 @@ export const goalDetailOptions = (spaceId: string, id: string) =>
     enabled: !!spaceId && !!id,
     retry: retryUnlessGone,
   });
-/** 目标用量算进去的全部运行（右栏迷你柱和「运行记录」弹窗） */
+/** 目标用量算进去的全部运行（右栏迷你柱和「运行记录」弹窗、「进展」里每一轮的运行、任务行的「运行中」） */
 export const goalRunsOptions = (spaceId: string, id: string) =>
   queryOptions({
     queryKey: goalKeys.runs(spaceId, id),

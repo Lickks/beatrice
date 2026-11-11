@@ -72,7 +72,8 @@
   "tree": {
     "createdBy": "{{name}} 생성",
     "assignee": "담당",
-    "unassigned": "미할당"
+    "unassigned": "미할당",
+    "running": "실행 중"
   },
   "timeline": {
     "title": "진행 상황",
@@ -277,5 +278,13 @@
   },
   "work": {
     "title": "작업 기록"
+  },
+  "round": {
+    "running": "진행 중",
+    "evaluating": "평가 중",
+    "evaluation": "평가",
+    "leader": "추진",
+    "failed": "실행 실패",
+    "transcript": "실행 과정"
   }
 }

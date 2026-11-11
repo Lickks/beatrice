@@ -72,7 +72,8 @@
   "tree": {
     "createdBy": "{{name}} が作成",
     "assignee": "担当",
-    "unassigned": "未割り当て"
+    "unassigned": "未割り当て",
+    "running": "実行中"
   },
   "timeline": {
     "title": "進捗",
@@ -277,5 +278,13 @@
   },
   "work": {
     "title": "作業記録"
+  },
+  "round": {
+    "running": "進行中",
+    "evaluating": "評価中",
+    "evaluation": "評価",
+    "leader": "推進",
+    "failed": "実行失敗",
+    "transcript": "実行過程"
   }
 }

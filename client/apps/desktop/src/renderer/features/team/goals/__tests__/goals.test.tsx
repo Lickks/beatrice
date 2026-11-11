@@ -7,6 +7,7 @@ import { teamQueryClient } from '../../query/client';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 
 vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => {} },
   useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (o && 'n' in o ? `${k}:${o.n}` : k), i18n: { language: 'zh-CN' } }),
 }));
 vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api')>()), teamApi: api }));
@@ -150,7 +151,7 @@ function respond(routes: Record<string, unknown>) {
     if (path === '/team/v1/me') return { id: 'u1', username: 'alice', display_name: 'Alice' };
     if (path === '/team/v1/spaces/s1/members') return [{ user_id: 'u1', role: 'member', username: 'alice', display_name: 'Alice' }];
     if (path === '/team/v1/spaces/s1/employees?include_archived=true') return [{ id: 'e1', name: 'Eve', avatar: '', owner_id: 'u1', archived_at: null }];
-    if (path.startsWith('/team/v1/spaces/s1/') || path.endsWith('/runs')) return [];
+    if (path.startsWith('/team/v1/spaces/s1/') || path.endsWith('/runs') || path.includes('/messages?')) return [];
     throw new Error(`unexpected ${path}`);
   });
 }
@@ -619,6 +620,47 @@ describe('GoalDetailPage', () => {
     expect(within(planRow).getByText(/step two/)).toBeTruthy();
     fireEvent.click(within(round1).getByRole('button', { name: 'timeline.expand' }));
     expect(within(round1).getByText(/all done/)).toBeTruthy();
+  });
+
+  it('the round in progress shows its live runs, a finished round folds them; issues being worked on say so', async () => {
+    const run = (id: string, over: Record<string, unknown>) => ({ ...goalRun(id, 'completed', '2026-10-01T00:00:00Z', 10), ...over });
+    respond({
+      '/team/v1/goals/g1': detail({
+        issues: [{ id: 'i1', identifier: 'S-1', title: 'Write tests', status: 'todo', status_category: 'unstarted', parent_id: null, creator_type: 'employee', creator_id: 'e1', assignee_type: null, assignee_id: null }],
+        iterations: [
+          iteration({ id: 'it2', seq: 2, phase: 'work', run_id: 'lead2', progress: null, started_at: '2026-10-02T00:00:00Z' }),
+          iteration({ id: 'it1', seq: 1, run_id: 'lead1', evaluation_run_id: 'ev1', passed: 2, total: 2, started_at: '2026-10-01T00:00:00Z',
+            finished_at: '2026-10-01T12:00:00Z', verdict: { verdict: 'not_met', items: [], summary: 'almost' } }),
+        ],
+        updates: [],
+      }),
+      '/team/v1/goals/g1/runs': [
+        run('t2', { status: 'running', issue_id: 'i1', created_at: '2026-10-02T00:05:00Z', completed_at: null }),
+        run('lead2', { status: 'running', kind: 'goal', issue_id: null, created_at: '2026-10-02T00:01:00Z', completed_at: null }),
+        run('ev1', { kind: 'goal', issue_id: null, created_at: '2026-10-01T02:00:00Z' }),
+        run('t1', { issue_id: 'i1', created_at: '2026-10-01T01:00:00Z' }),
+        run('lead1', { kind: 'goal', issue_id: null, created_at: '2026-10-01T00:01:00Z' }),
+      ],
+    });
+    renderAt('/team/s1/goals/g1');
+    const timeline = await screen.findByRole('list', { name: 'timeline.title' });
+    const [round1, round2] = [...timeline.children] as HTMLElement[];
+    // 进行中的轮：负责人和任务的实时运行卡，任务卡前标编号
+    await waitFor(() => expect([...round2.querySelectorAll('[data-inline-run]')].map((e) => e.getAttribute('data-inline-run'))).toEqual(['lead2', 't2']));
+    expect(round2.textContent).toContain('iteration.seq:2 · iteration.role.work · round.running');
+    expect(within(round2).queryByRole('button', { name: 'timeline.expand' })).toBeNull();
+    const issues = screen.getByRole('list', { name: 'detail.issues' });
+    expect(within(issues).getByText('tree.running')).toBeTruthy();
+    // 跑完的轮收成一行，点开是负责人、任务、评估三行
+    expect(round1.querySelector('[data-round-run]')).toBeNull();
+    fireEvent.click(within(round1).getByRole('button', { name: 'timeline.expand' }));
+    expect([...round1.querySelectorAll('[data-round-run]')].map((e) => e.getAttribute('data-round-run'))).toEqual(['leader', 'task', 'evaluation']);
+    expect(round1.querySelector('[data-round-run="task"]')?.textContent).toContain('Write tests');
+    expect(round1.querySelector('[data-round-run="evaluation"]')?.textContent).toContain('evaluation.verdict.not_met 2 / 2');
+    expect(within(round1).getByText(/almost/)).toBeTruthy();
+    // 任务编号点了去那个任务
+    fireEvent.click(within(round2).getByRole('button', { name: 'S-1' }));
+    expect(screen.getByTestId('where').textContent).toBe('/team/s1/issues/i1');
   });
 
   it('hides the work record when there is nothing in it', async () => {

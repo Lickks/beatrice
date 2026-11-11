@@ -72,7 +72,8 @@
   "tree": {
     "createdBy": "{{name}} 建",
     "assignee": "誰在做",
-    "unassigned": "未分配"
+    "unassigned": "未分配",
+    "running": "執行中"
   },
   "timeline": {
     "title": "進展",
@@ -277,5 +278,13 @@
   },
   "work": {
     "title": "工作記錄"
+  },
+  "round": {
+    "running": "進行中",
+    "evaluating": "評估中",
+    "evaluation": "評估",
+    "leader": "推進",
+    "failed": "執行失敗",
+    "transcript": "執行過程"
   }
 }

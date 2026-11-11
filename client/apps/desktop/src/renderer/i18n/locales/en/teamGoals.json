@@ -75,7 +75,8 @@
   "tree": {
     "createdBy": "Created by {{name}}",
     "assignee": "Working on it",
-    "unassigned": "Unassigned"
+    "unassigned": "Unassigned",
+    "running": "Running"
   },
   "timeline": {
     "title": "Progress",
@@ -280,5 +281,13 @@
   },
   "work": {
     "title": "Work record"
+  },
+  "round": {
+    "running": "in progress",
+    "evaluating": "evaluating",
+    "evaluation": "Evaluation",
+    "leader": "Pushed forward",
+    "failed": "run failed",
+    "transcript": "Transcript"
   }
 }
