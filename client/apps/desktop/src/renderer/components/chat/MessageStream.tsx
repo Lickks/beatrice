@@ -2166,8 +2166,24 @@ export function buildRenderItems(
         bashResultByToolUseId.set(m.toolUseId, m);
       }
     }
+    const toolUseIds = new Set<string>();
+    for (const m of allMessages) {
+      if (m.role === 'tool_use' && typeof m.toolUseId === 'string' && m.toolUseId) toolUseIds.add(m.toolUseId);
+    }
     const seenTaskIds = new Set<string>();
     for (const update of taskUpdates.values()) {
+      // Claude 的子 agent / 后台命令都由本会话自己的 Agent / Bash 调用发起。父调用不在
+      // 本会话、事件又没带类型的,是 CLI 扫继承来的转录时报出的别的会话的任务(从主任务
+      // 分叉出的辅助对话首启),不出卡。Codex 的父 id 是 collab item、不是工具调用行,不进这条。
+      if (
+        update.provider === 'claude-code' &&
+        !update.taskType &&
+        update.parentToolUseId &&
+        !toolUseIds.has(update.parentToolUseId) &&
+        !historyWindowIncomplete
+      ) {
+        continue;
+      }
       const sourceBash = update.parentToolUseId
         ? bashByToolUseId.get(update.parentToolUseId)
         : undefined;
