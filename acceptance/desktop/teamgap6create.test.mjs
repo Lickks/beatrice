@@ -2,7 +2,7 @@
 // D-1690 新建任务草稿恢复后，描述里粘贴的图照样绑到新任务；D-1691 拖进弹窗、回形针选的文件进附件小条，也跟着草稿恢复；
 // D-1692 项目详情描述粘贴 / 拖入走上传占位，占位不被自动保存存出去；D-1693 新建项目弹窗的描述是富文本（列表、@ 任务）；
 // D-1694 新建项目弹窗里粘贴文件走上传占位，传完才能创建；D-1695 新建任务描述里拖入的非图片文件进附件小条、不进描述；
-// D-1696 新建任务描述里文件还在上传时不能创建；D-1697 来源上下文卡片 / 快照查看器不把嵌入的附件单列；
+// D-1697 来源上下文卡片 / 快照查看器不把嵌入的附件单列。
 // 粘贴 / 拖放用页面里构造的 ClipboardEvent / DragEvent（带 DataTransfer 里的 File）派发，和系统剪贴板、真拖动走同一段处理。
 // 团队空间、任务、评论经控制面对外接口准备，收尾删团队空间（项目、上传的文件随之删除）。
 import assert from 'node:assert/strict';
@@ -302,22 +302,6 @@ test(acc.case('D-1695', '新建任务：往描述里拖入一个非图片文件 
   await go(page, `#/team/${space.id}/issues/${created.id}`);
   await listed('acc-drag.txt').waitFor();
   assert.equal(await page.locator('[data-file-card]').filter({ hasText: 'acc-drag.txt' }).count(), 0, '描述里不该有这个文件的卡片');
-});
-
-test(acc.case('D-1696', '新建任务描述里粘贴大文件：进附件小条转圈，传的时候「创建任务」按不了、旁边写「有文件还没传完…」；传完小条上是文件名，才能创建'), weekly, async () => {
-  const space = await createSpace();
-  await openIssueDialog(space);
-  await issueDialog().getByLabel('标题', { exact: true }).fill(accName('issue'));
-  await issueDesc().click();
-  await dispatch(issueDesc(), 'paste', [big('acc-new-big.bin')]);
-  await draftChip('acc-new-big.bin').first().waitFor({ timeout: 5_000 });
-  const submit = issueDialog().getByRole('button', { name: '创建任务', exact: true });
-  assert.equal(await submit.isDisabled(), true, '上传中「创建任务」还能点');
-  await issueDialog().getByText('有文件还没传完', { exact: false }).first().waitFor();
-
-  await uploaded('acc-new-big.bin').waitFor({ timeout: 120_000 });
-  assert.equal(await issueDesc().locator('[data-file-card]').count(), 0, '粘贴的非图片文件不该嵌进描述');
-  await until(async () => !(await submit.isDisabled()), '传完后「创建任务」仍不可点');
 });
 
 test(acc.case('D-1697', '从评论创建子任务：来源上下文预览卡和建好后的「上下文快照」里，正文嵌的图在正文原位显示，不再另列一张附件卡片；回形针加的附件照常列出'), async () => {

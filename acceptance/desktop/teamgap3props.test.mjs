@@ -1,4 +1,3 @@
-// Team · 补齐 Multica 第三轮 · 任务详情属性栏与员工资料卡（桌面）：D-1240 只摆有值的属性、其余收进「添加字段」。
 // D-1243 数字员工头像悬停资料卡、点「详情 →」进员工页；D-2083 资料卡底部「设置」直达设置页签。
 // 团队空间、任务、数字员工经控制面 /team/v1 对外接口准备，收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
@@ -77,57 +76,11 @@ after(async () => {
   if (errors.length) throw new AggregateError(errors, '收尾失败');
 });
 
-const getIssue = (issue) => api('GET', `/team/v1/issues/${issue.id}`);
 const openIssue = async (space, issue) => {
   await go(page, `#/team/${space.id}/issues/${issue.id}`);
   await page.getByRole('textbox', { name: '标题', exact: true }).waitFor();
 };
 const propsOf = () => page.getByRole('region', { name: '属性', exact: true });
-const addField = async (name) => {
-  await press(propsOf().getByRole('button', { name: '添加字段', exact: true }));
-  await press(page.getByRole('menuitem', { name, exact: true }));
-};
-
-test(acc.case('D-1240', '任务详情属性栏只摆有值的属性，没值的收进「添加字段」，点出来后可以直接编辑'), async () => {
-  const space = await createSpace();
-  const prop = await api('POST', `/team/v1/spaces/${space.id}/properties`, { body: { name: 'acc-备注', type: 'text' } });
-  const issue = await createIssue(space);
-  await openIssue(space, issue);
-
-  const props = propsOf();
-  for (const core of ['状态', '负责人', '项目', '所属目标']) await seen(props.getByText(core, { exact: true }), `没有值时也该常显「${core}」`);
-  for (const optional of ['优先级', '开始日期', '截止日期', '标签', 'acc-备注']) {
-    assert.equal(await props.getByText(optional, { exact: true }).count(), 0, `没有值的「${optional}」不该摆在属性栏里`);
-  }
-  await press(props.getByRole('button', { name: '添加字段', exact: true }));
-  const names = await page.getByRole('menuitem').allInnerTexts();
-  assert.deepEqual(names.map((n) => n.trim()), ['优先级', '开始日期', '截止日期', '标签', 'acc-备注'], `「添加字段」菜单列的不对：${names}`);
-  await press(page.getByRole('menuitem', { name: '截止日期', exact: true }));
-  await seen(props.getByText('截止日期', { exact: true }), '点了「截止日期」属性栏没有多出这一行');
-  await props.getByRole('button', { name: '截止日期', exact: true }).waitFor();
-  assert.equal(await props.getByText('开始日期', { exact: true }).count(), 0, '没点的「开始日期」也跟着出来了');
-
-  // 日历浮层已直接弹开，从当前月翻到 2026-12 再点 31 号
-  await page.locator('[data-date-picker]').waitFor();
-  const now = new Date();
-  const gap = (2026 - now.getFullYear()) * 12 + (11 - now.getMonth());
-  for (let i = 0; i < Math.abs(gap); i += 1) await press(page.getByRole('button', { name: gap > 0 ? '下个月' : '上个月', exact: true }));
-  await press(page.locator('[data-date="2026-12-31"]'));
-  await until(async () => (await getIssue(issue)).due_date?.startsWith('2026-12-31'), '填的截止日期没存到服务端');
-  // 有值了，重新打开任务它还在，「添加字段」里不再列它
-  await openIssue(space, issue);
-  await seen(propsOf().getByText('截止日期', { exact: true }), '有截止日期的任务重新打开后属性栏里没有它');
-  await press(propsOf().getByRole('button', { name: '添加字段', exact: true }));
-  assert.equal(await page.getByRole('menuitem', { name: '截止日期', exact: true }).count(), 0, '已有值的「截止日期」还在「添加字段」里');
-  await page.keyboard.press('Escape');
-
-  // 自定义属性同理：从菜单点出来，输入后存进服务端
-  await addField('acc-备注');
-  const note = page.getByRole('textbox', { name: 'acc-备注', exact: true });
-  await note.fill('第一条备注');
-  await note.press('Enter');
-  await until(async () => (await getIssue(issue)).properties?.[prop.id] === '第一条备注', '自定义属性的值没存到服务端');
-});
 
 test(acc.case('D-1243', '数字员工头像悬停约半秒弹资料卡：名字、引擎 · 模型、负载、所有者；点卡片上的「详情 →」进员工页'), async () => {
   const space = await createSpace();

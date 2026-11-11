@@ -25,6 +25,7 @@ vi.mock('../../workflows/useIssueStatuses', () => ({
 const STATUSES = [
   { id: '1', key: 'todo', name: 'Todo', category: 'unstarted', color: '#999', position: 1, is_system: true, archived_at: null },
   { id: '2', key: 'in_progress', name: 'In Progress', category: 'started', color: '#f90', position: 2, is_system: true, archived_at: null },
+  { id: '3', key: 'done', name: 'Done', category: 'done', color: '#0a0', position: 3, is_system: true, archived_at: null },
 ];
 vi.mock('../catalog', async (orig) => ({
   ...((await orig()) as object),
@@ -213,5 +214,45 @@ describe('header', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(toggle);
     expect(row('c1')).toBeTruthy();
+  });
+});
+
+describe('sub-issue display, deferred status menu and batch status（桌面用例搬入）', () => {
+  it('子任务行显示的属性关掉截止日期：所有子任务行都不显示；再打开又显示', () => {
+    const dated = { issues: [child('c1', { due_date: '2026-12-31' })], groups: [{ stage: null, total: 1, closed: 0, issue_ids: ['c1'] }] };
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/team/s1/issues/p1']}>
+        <Routes><Route path="*" element={<SubIssues issue={ISSUE} data={dated as never} onChanged={vi.fn()} />} /></Routes>
+      </MemoryRouter>,
+    );
+    expect(within(row('c1')).queryByRole('button', { name: 'card.dueDate' })).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('detail.subIssueDisplay'));
+    fireEvent.click(screen.getByRole('switch', { name: 'card.dueDate' }));
+    expect(within(row('c1')).queryByRole('button', { name: 'card.dueDate' })).toBeNull();
+    unmount();
+    renderSub(vi.fn(), dated);
+    expect(within(row('c1')).queryByRole('button', { name: 'card.dueDate' })).toBeNull();
+  });
+
+  it('子任务行的状态菜单点之前不挂载：点开后选项齐全，选「已完成」服务端状态变', async () => {
+    renderSub();
+    expect(screen.queryAllByRole('option')).toHaveLength(0);
+    fireEvent.click(within(row('c1')).getByRole('button', { name: 'field.status' }));
+    for (const k of ['todo', 'in_progress', 'done']) expect(await screen.findByText(new RegExp(`^statusName.${k}`))).toBeTruthy();
+    fireEvent.click(screen.getByText(/^statusName.done/));
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/team/v1/issues/c1', { status: 'done' }));
+  });
+
+  it('勾两条 → 批量改状态「进行中」：两条都改，批量条和勾选都消失', async () => {
+    post.mockResolvedValue({ updated: 2 });
+    renderSub();
+    fireEvent.click(screen.getByLabelText('detail.selectAllSubIssues'));
+    fireEvent.click(screen.getByText('batch.status'));
+    fireEvent.click(await screen.findByText(/^statusName.in_progress/));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith('/team/v1/spaces/s1/issues/batch', { issue_ids: ['c1', 'c2'], fields: { status: 'in_progress' } }),
+    );
+    await waitFor(() => expect(screen.queryByRole('toolbar')).toBeNull());
+    expect((screen.getByLabelText('selectIssue|C1') as HTMLInputElement).checked).toBe(false);
   });
 });

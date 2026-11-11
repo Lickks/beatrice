@@ -2,7 +2,7 @@
 // D-1800 设置 → 工具 → 内置工具里的「团队空间」开关能切换并持久（服务端 /team/v1/me 的 solo_team_tools）。
 // D-1801 Solo 会话里让 AI 建任务，Team 里出现这条任务、创建人是登录账号本人 [双][A/S]。
 // D-2259 Solo 里连问 5 个列任务的问题，卡片旁不再重复任务标题。
-// D-2248 Solo 回复里提到刚建的任务 → 显示成任务卡片，点了进 Team 的任务详情 [双][A/S]；D-2249 不用工具时裸写的编号按前缀变卡片。
+// D-2248 Solo 回复里提到刚建的任务 → 显示成任务卡片，点了进 Team 的任务详情 [双][A/S]。
 // 团队空间、任务经控制面对外接口准备，收尾经接口删空间、删会话。
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -160,17 +160,6 @@ for (const engine of ['Claude', 'Codex']) {
     await refCase(engine, await ensureFixtureSshProject(page), { worktree: null });
   });
 }
-
-test(acc.case('D-2249', 'Solo 回复里裸写的任务编号：前缀只属于一个空间、查得到的变卡片，查不到的原样'), weekly, async () => {
-  const { space, prefix } = await uniquePrefixSpace();
-  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token: me.token, body: { title: accName('bare') } });
-  const missing = `${prefix}-99999`;
-  await soloAsk(WS, {}, 'Claude', `不要调用任何工具，只原样回复下面这一行，不要加任何别的字，也不要加格式：\n参考 ${issue.identifier}，另见 ${missing}`);
-  const chip = replyChips().filter({ hasText: issue.identifier });
-  await chip.first().waitFor({ timeout: 30_000 });
-  assert.equal(await replyChips().count(), 1, '只该有一个任务卡片（不存在的编号不变）');
-  assert.ok((await page.locator('[data-role="assistant"]').last().innerText()).includes(missing), '不存在的编号该原样留着');
-});
 
 test(acc.case('D-2259', 'Solo 里连问 5 个会列团队任务的问题：回复里有任务卡片，卡片旁不再重复任务标题'), { ...weekly, timeout: 1_800_000 }, async () => {
   const { space } = await uniquePrefixSpace();

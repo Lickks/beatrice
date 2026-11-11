@@ -1,4 +1,3 @@
-// Team · 性能 · 取数（桌面）：D-1823 ~ D-1825、D-1884 ~ D-1886（D-1826 ~ D-1828 在清单里写明不走端到端）。
 // 共享数据（状态 / 成员 / 标签 / 空间列表…）走一份缓存，行内选择器第一次点击才挂真的，别处的改动经实时事件刷新。
 // 团队空间、任务、状态经控制面对外接口准备；收尾删团队空间（连同状态、任务）和临时号。
 import assert from 'node:assert/strict';
@@ -32,7 +31,6 @@ async function createSpace() {
 }
 
 const createIssue = (space, body) => api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('issue'), ...body } });
-const getIssue = (issue) => api('GET', `/team/v1/issues/${issue.id}`);
 
 async function until(pred, label, timeoutMs = 15_000) {
   const deadline = Date.now() + timeoutMs;
@@ -70,55 +68,6 @@ after(async () => {
     await detach();
   }
   if (errors.length) throw new AggregateError(errors, '收尾失败');
-});
-
-/** 页面上现在挂着的选项（真选择器打开后才有） */
-const optionNames = () => page.getByRole('option').allInnerTexts().then((all) => all.map((t) => t.trim()));
-
-test(acc.case('D-1884', '任务表格每行的状态按钮点之前不带菜单；点开后选项齐全，选「进行中」服务端状态当场变'), async () => {
-  const space = await createSpace();
-  const rows = [await createIssue(space, { status: 'todo' }), await createIssue(space, { status: 'todo' }), await createIssue(space, { status: 'todo' })];
-  await go(page, `#/team/${space.id}/issues`);
-  await chooseMode('表格');
-  const table = page.getByRole('table', { name: '表格' });
-  await table.waitFor();
-  for (const r of rows) await table.locator(`[data-issue-id="${r.id}"]`).waitFor();
-
-  // 点之前：每行的状态按钮都是延迟挂载的占位，页面上没有任何选项
-  const triggers = table.locator('[data-issue-id] [data-deferred-popup][aria-label="状态"]');
-  assert.equal(await triggers.count(), rows.length, '表格每行的状态按钮应是延迟挂载的占位');
-  assert.equal(await page.getByRole('option').count(), 0, '没点之前页面上就有状态选项');
-
-  const row = table.locator(`[data-issue-id="${rows[0].id}"]`);
-  await press(row.getByRole('button', { name: '状态', exact: true }));
-  await page.getByRole('option', { name: '进行中', exact: true }).waitFor();
-  const names = await optionNames();
-  for (const want of ['待办', '进行中', '已完成']) assert.ok(names.includes(want), `状态选项里缺「${want}」：${names}`);
-  await press(page.getByRole('option', { name: '进行中', exact: true }));
-  await until(async () => (await getIssue(rows[0])).status === 'in_progress', '选「进行中」后服务端状态没变');
-  assert.ok(!page.url().includes(`/issues/${rows[0].id}`), '点状态按钮打开了任务详情');
-});
-
-test(acc.case('D-1885', '任务详情的子任务行同样：点之前没有菜单，点开选项齐全，选「已完成」服务端状态当场变'), async () => {
-  const space = await createSpace();
-  const parent = await createIssue(space, {});
-  const kids = [];
-  for (let i = 0; i < 3; i += 1) kids.push(await createIssue(space, { parent_id: parent.id, status: 'todo' }));
-  await go(page, `#/team/${space.id}/issues/${parent.id}`);
-  await page.getByRole('textbox', { name: '标题', exact: true }).waitFor();
-  const rowOf = (kid) => page.getByText(kid.identifier, { exact: true }).locator('xpath=ancestor::*[.//*[@data-deferred-popup]][1]');
-  for (const kid of kids) await rowOf(kid).waitFor();
-
-  assert.equal(await page.getByRole('option').count(), 0, '没点之前页面上就有状态选项');
-  for (const kid of kids) {
-    assert.equal(await rowOf(kid).locator('[data-deferred-popup]').first().getAttribute('aria-label'), '状态', '子任务行的状态按钮应是延迟挂载的占位');
-  }
-  await press(rowOf(kids[1]).getByRole('button', { name: '状态', exact: true }));
-  await page.getByRole('option', { name: '已完成', exact: true }).waitFor();
-  const names = await optionNames();
-  for (const want of ['待办', '进行中', '已完成']) assert.ok(names.includes(want), `状态选项里缺「${want}」：${names}`);
-  await press(page.getByRole('option', { name: '已完成', exact: true }));
-  await until(async () => (await getIssue(kids[1])).status === 'done', '选「已完成」后子任务状态没变');
 });
 
 test(acc.case('D-1886', '任务页 → 项目页 → 回任务页：第一眼就有负责人名字，不先空一下再补'), async () => {

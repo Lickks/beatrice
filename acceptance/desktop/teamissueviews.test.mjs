@@ -203,15 +203,6 @@ test(acc.case('D-240', '保存视图：保存、切回、改了再保存、改�
   await pinned.waitFor({ state: 'detached' });
 });
 
-/** 表头换列序用的是原生 HTML5 拖放（不是 dnd-kit）：按拖放事件派发（共用一个 DataTransfer） */
-async function dragHeader(source, target) {
-  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
-  await source.dispatchEvent('dragstart', { dataTransfer });
-  await target.dispatchEvent('dragover', { dataTransfer });
-  await target.dispatchEvent('drop', { dataTransfer });
-  await source.dispatchEvent('dragend', { dataTransfer });
-}
-
 async function chooseInDisplay(group, option) {
   await press(page.getByRole('button', { name: '显示', exact: true }));
   await press(page.getByRole('radiogroup', { name: group, exact: true }).getByRole('radio', { name: option, exact: true }));
@@ -247,46 +238,6 @@ test(acc.case('D-246', '看板按负责人 / 单选属性分列，拖到别的�
   await chooseMode('列表');
 });
 
-test(acc.case('D-247', '表格：拖表头改列宽、拖表头换列序、子任务缩进可折叠、按状态分组可折叠'), async () => {
-  const space = await createSpace();
-  const parent = await createIssue(space, { title: 'acc-parent' });
-  const kid = await createIssue(space, { title: 'acc-kid', parent_id: parent.id });
-  const busy = await createIssue(space, { title: 'acc-busy', status: 'in_progress' });
-  await go(page, `#/team/${space.id}/issues`);
-  await chooseMode('表格');
-  const table = page.getByRole('table', { name: '表格' });
-  await table.waitFor();
-
-  const status = table.locator('th[data-column="status"]');
-  const before = (await status.boundingBox()).width;
-  const edge = (await status.getByRole('separator').boundingBox());
-  await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(edge.x + 80, edge.y + edge.height / 2, { steps: 5 });
-  await page.mouse.up();
-  await until(async () => (await status.boundingBox()).width > before + 40, '拖表头右缘后「状态」列没变宽');
-
-  const order = () => table.locator('thead th[data-column]').evaluateAll((ths) => ths.map((th) => th.dataset.column));
-  assert.deepEqual((await order()).slice(0, 3), ['title', 'status', 'priority']);
-  await dragHeader(table.locator('th[data-column="priority"]'), status);
-  await until(async () => (await order()).slice(0, 3).join() === 'title,priority,status', '拖「优先级」表头到「状态」上后列序没变');
-
-  const kidRow = table.locator(`[data-issue-id="${kid.id}"]`);
-  assert.equal(await kidRow.getAttribute('data-depth'), '1', '子任务没有缩进在父任务下面');
-  await press(table.locator(`[data-issue-id="${parent.id}"]`).getByRole('button', { name: '展开 / 收起子任务' }));
-  await kidRow.waitFor({ state: 'detached' });
-
-  await press(page.getByRole('button', { name: '显示', exact: true }));
-  await press(page.getByRole('radiogroup', { name: '分组', exact: true }).getByRole('radio', { name: '状态', exact: true }));
-  await page.keyboard.press('Escape');
-  const started = table.locator('[data-group="in_progress"]');
-  await started.waitFor();
-  await table.locator(`[data-issue-id="${busy.id}"]`).waitFor();
-  await press(started.getByRole('button'));
-  await table.locator(`[data-issue-id="${busy.id}"]`).waitFor({ state: 'detached' });
-  await chooseMode('列表');
-});
-
 test(acc.case('D-248', '属性筛选：数字属性选「>」填 3 回车 → 只剩大于 3 的，筛选条显示「> 3」'), async () => {
   const space = await createSpace();
   const prop = await api('POST', `/team/v1/spaces/${space.id}/properties`, { body: { name: accName('points'), type: 'number' } });
@@ -306,31 +257,6 @@ test(acc.case('D-248', '属性筛选：数字属性选「>」填 3 回车 → �
   await page.locator(`[data-filter-chip="property:${prop.id}"]`).getByText('> 3').waitFor();
   await press(page.locator(`[data-filter-chip="property:${prop.id}"]`).getByRole('button'));
   await page.locator(`[data-issue-id="${small.id}"]`).waitFor();
-});
-
-test(acc.case('D-903', '看板每列、列表每组先 50 条，条数按全量；滚到底加载更多，到底写「没有更多了」'), async () => {
-  const space = await createSpace();
-  for (let n = 0; n < 55; n += 1) await createIssue(space, { title: `acc-todo-${n}`, status: 'todo' });
-  const cards = (scope) => scope.locator('[data-issue-id]');
-  await go(page, `#/team/${space.id}/issues`);
-  await chooseMode('看板');
-  const column = page.getByRole('region', { name: '待办', exact: true });
-  await until(async () => (await cards(column).count()) === 50, '看板「待办」列没有先放 50 张卡片');
-  assert.match(await column.locator('header').innerText(), /\b55\b/, '「待办」列头不是全量 55');
-  await column.getByTestId('load-more').scrollIntoViewIfNeeded();
-  await until(async () => (await cards(column).count()) === 55, '看板滚到底没有补齐到 55 张');
-  await column.getByText('没有更多了', { exact: true }).waitFor();
-
-  await chooseMode('列表');
-  // 重新打开任务页：从第一页开始
-  await go(page, `#/team/${space.id}/projects`);
-  await go(page, `#/team/${space.id}/issues`);
-  const group = page.locator('section[data-status="todo"]');
-  await until(async () => (await cards(group).count()) === 50, '列表「待办」组没有先放 50 行');
-  assert.match(await group.locator('header').first().innerText(), /\b55\b/, '「待办」组标题不是全量 55');
-  await group.getByTestId('load-more').scrollIntoViewIfNeeded();
-  await until(async () => (await cards(group).count()) === 55, '列表滚到底没有补齐到 55 行');
-  await group.getByText('没有更多了', { exact: true }).waitFor();
 });
 
 test(acc.case('D-2034', '任务页「筛选」里「我订阅的」：打开只剩我订阅了的任务，筛选条出现「我订阅的」chip，点 × 清掉恢复全部'), async () => {

@@ -1,5 +1,5 @@
 // Team · 任务详情里的导航（桌面）：D-840 任务内查找 Ctrl+F；D-841 快捷跳转小地图；D-842 回到任务滚回原位置；D-843 任务列表返回原位置。
-// D-844 右栏拖宽并记住；D-846 子任务行显示的属性可配。
+// D-844 右栏拖宽并记住。
 // 团队空间、数字员工、任务、评论经控制面对外接口准备，收尾删掉；改过的本机显示偏好（右栏宽度、子任务行属性）放回原值。
 import assert from 'node:assert/strict';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
@@ -218,30 +218,4 @@ test(acc.case('D-844', '任务详情右栏左缘可拖宽，换个任务也是�
   assert.ok(Math.abs((await width()) - dragged) <= 1, `换个任务右栏宽度没记住：${dragged} → ${await width()}`);
   await page.getByTestId('aside-resize').dblclick();
   await until(async () => Math.abs((await width()) - start) <= 1, `双击拖柄没回到默认 ${start}px：${await width()}`);
-});
-
-test(acc.case('D-846', '子任务区「子任务行显示的属性」关掉截止日期 → 所有任务的子任务行都不显示截止日期；再打开又显示'), async () => {
-  await keepLocal('team.subIssueDisplay');
-  const space = await createSpace();
-  const p1 = await createIssue(space);
-  const p2 = await createIssue(space);
-  await createIssue(space, { parent_id: p1.id, due_date: '2026-12-31' });
-  await createIssue(space, { parent_id: p2.id, due_date: '2026-12-30' });
-  await page.evaluate(() => localStorage.removeItem('team.subIssueDisplay'));
-  const section = () => page.getByRole('region', { name: '子任务' });
-  const toggleDue = async () => {
-    await press(section().getByRole('button', { name: '子任务行显示的属性', exact: true }));
-    await press(page.getByRole('switch', { name: '截止日期', exact: true }));
-    await page.keyboard.press('Escape');
-  };
-
-  await openIssue(space, p1);
-  await section().getByText('2026-12-31').waitFor();
-  await toggleDue();
-  await section().getByText('2026-12-31').waitFor({ state: 'detached' });
-  await openIssue(space, p2);
-  await section().locator('[data-issue-id]').first().waitFor();
-  assert.equal(await section().getByText('2026-12-30').count(), 0, '换个任务子任务行仍显示截止日期');
-  await toggleDue();
-  await section().getByText('2026-12-30').waitFor();
 });

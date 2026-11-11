@@ -341,6 +341,60 @@ describe('ProjectsPage', () => {
   });
 });
 
+  it('in the table, status and priority change in place and never open the project', async () => {
+    localStorage.setItem('team.projects.view.s1', JSON.stringify({ mode: 'table' }));
+    respond('owner');
+    api.patch.mockResolvedValue({});
+    renderAt('/team/s1/projects');
+    const row = (await screen.findByText('Tapeout')).closest('tr') as HTMLElement;
+    fireEvent.click(within(row).getByLabelText('field.status'));
+    fireEvent.click(await screen.findByRole('option', { name: 'status.paused' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/projects/p1', { status: 'paused' }));
+    fireEvent.click(within(row).getByLabelText('field.priority'));
+    fireEvent.click(await screen.findByRole('option', { name: 'priority.urgent' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/projects/p1', { priority: 'urgent' }));
+    expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects');
+  });
+
+  it('on a card the same three properties change in place and never open the project', async () => {
+    localStorage.setItem('team.projects.view.s1', JSON.stringify({ mode: 'cards' }));
+    respond('owner');
+    api.patch.mockResolvedValue({});
+    renderAt('/team/s1/projects');
+    const card = (await screen.findByTestId('project-card')).closest('[data-testid="project-card"]') as HTMLElement;
+    fireEvent.click(within(card).getByLabelText('field.status'));
+    fireEvent.click(await screen.findByRole('option', { name: 'status.paused' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/projects/p1', { status: 'paused' }));
+    fireEvent.click(within(card).getByLabelText('field.priority'));
+    fireEvent.click(await screen.findByRole('option', { name: 'priority.high' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/projects/p1', { priority: 'high' }));
+    expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects');
+  });
+
+  it('a project name is searched by pinyin (full or initials); unrelated pinyin finds nothing', async () => {
+    respond('owner', {
+      '/team/v1/spaces/s1/projects': [
+        { ...PROJECT, id: 'pz', title: '张三项目' },
+        { ...PROJECT, id: 'pl', title: '李四项目' },
+      ],
+    });
+    renderAt('/team/s1/projects');
+    await screen.findByText('张三项目');
+    const search = screen.getByLabelText('page.search');
+    fireEvent.change(search, { target: { value: 'zhangsan' } });
+    expect(screen.getByText('张三项目')).toBeTruthy();
+    expect(screen.queryByText('李四项目')).toBeNull();
+    fireEvent.change(search, { target: { value: 'zs' } });
+    expect(screen.getByText('张三项目')).toBeTruthy();
+    expect(screen.queryByText('李四项目')).toBeNull();
+    fireEvent.change(search, { target: { value: 'lisi' } });
+    expect(screen.getByText('李四项目')).toBeTruthy();
+    expect(screen.queryByText('张三项目')).toBeNull();
+    fireEvent.change(search, { target: { value: 'wangwu' } });
+    expect(screen.queryByText('张三项目')).toBeNull();
+    expect(screen.queryByText('李四项目')).toBeNull();
+  });
+
 describe('ProjectDetailPage', () => {
   it('draws a skeleton until the project arrives, says 「not found」 only on 404 and offers a retry on other failures', async () => {
     respond('member');
@@ -750,6 +804,7 @@ describe('CreateProjectDialog', () => {
 
     fireEvent.change(url, { target: { value: 'gitlab.x/chip' } });
     expect(screen.getByText('resource.urlProblem.invalid')).toBeTruthy();
+    expect(url.getAttribute('aria-invalid')).toBe('true'); // 格式不对的地址标红
     expect(create.disabled).toBe(true);
 
     fireEvent.change(url, { target: { value: 'git@gitlab.x:acc/chip.git' } });

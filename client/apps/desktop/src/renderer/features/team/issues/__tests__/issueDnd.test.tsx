@@ -231,3 +231,60 @@ describe('列表拖拽排序', () => {
     expect(onMove).not.toHaveBeenCalled();
   });
 });
+
+describe('拖拽提示与取消（桌面用例搬入）', () => {
+  const handoffFor = (_i: TeamIssue, status: string) => (status === 'in_progress' ? { name: 'Dev bot', run: false } : status === 'done' ? { name: 'QA', run: true } : null);
+  const hintIn = (status: string) => document.querySelector(`section[data-status="${status}"] [data-testid="drop-hint"]`);
+
+  it('交接提示：经过「进行中」写不运行的交接文案，经过要运行的列换成「并开始运行」；Esc 取消后提示消失、不改状态', () => {
+    const onMove = vi.fn();
+    render(<IssueBoardView onOpen={vi.fn()} onMove={onMove} reorderable handoffFor={handoffFor} issues={mk()} />);
+    drag.start('a');
+    drag.over('a', 'in_progress', 'c');
+    expect(hintIn('in_progress')?.textContent).toBe('board.dropHint');
+    drag.over('a', 'done');
+    expect(hintIn('done')?.textContent).toBe('board.dropHintRun');
+    expect(hintIn('in_progress')).toBeNull();
+    act(() => dndProps.current.onDragCancel({}));
+    expect(screen.queryByTestId('drop-hint')).toBeNull();
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it('列表：拖回原组（不落在行上）什么都不发生', () => {
+    const onMove = vi.fn();
+    render(<IssueListView onOpen={vi.fn()} onSelect={vi.fn()} onMove={onMove} reorderable issues={mk()} />);
+    drag.start('a');
+    drag.end('a', 'todo');
+    expect(onMove).not.toHaveBeenCalled();
+    expect(info).not.toHaveBeenCalled();
+  });
+
+  it('看板非手动排序：拖着经过一列，列上盖「按 X 排序」；落在同一列内弹提示，位置不变', () => {
+    const onMove = vi.fn();
+    render(<IssueBoardView onOpen={vi.fn()} onMove={onMove} reorderable={false} orderedBy="board.sortKey" issues={mk()} />);
+    drag.start('a');
+    drag.over('a', 'todo', 'b');
+    expect(el('section[data-status="todo"] [data-testid="ordered-by"]').textContent).toBe('board.orderedBy');
+    drag.end('a', 'todo', 'b');
+    expect(info).toHaveBeenCalledWith('board.manualReorderHint', expect.anything());
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it('工作流不收的状态：看板和列表都只有那一列盖斜纹，别的列没有', () => {
+    const blockedFor = (_i: TeamIssue, status: string) => (status === 'done' ? 'Dev flow' : null);
+    const { unmount } = render(<IssueBoardView onOpen={vi.fn()} onMove={vi.fn()} reorderable blockedFor={blockedFor} issues={mk()} />);
+    drag.start('a');
+    drag.over('a', 'done');
+    expect(el('section[data-status="done"] [data-testid="drop-blocked"]')).toBeTruthy();
+    expect(el('section[data-status="in_progress"] [data-testid="drop-blocked"]')).toBeNull();
+    expect(el('section[data-status="todo"] [data-testid="drop-blocked"]')).toBeNull();
+    act(() => dndProps.current.onDragCancel({}));
+    unmount();
+
+    render(<IssueListView onOpen={vi.fn()} onSelect={vi.fn()} onMove={vi.fn()} reorderable blockedFor={blockedFor} issues={mk()} />);
+    drag.start('a');
+    drag.over('a', 'done');
+    expect(el('section[data-status="done"] [data-testid="drop-blocked"]')).toBeTruthy();
+    expect(el('section[data-status="in_progress"] [data-testid="drop-blocked"]')).toBeNull();
+  });
+});

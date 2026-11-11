@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { mountHtml, unmountHtml } = vi.hoisted(() => ({ mountHtml: vi.fn(), unmountHtml: vi.fn() }));
@@ -70,6 +70,18 @@ describe('```html block in Team markdown', () => {
     expect(unmountHtml).toHaveBeenCalledWith(first);
     fireEvent.click(screen.getByRole('tab', { name: 'htmlBlock.source' }));
     expect((screen.getByRole('button', { name: 'htmlBlock.reload' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('全屏查看开全屏弹窗，里面同样是只给 allow-scripts 的隔离页；关掉后回到原来的块', async () => {
+    render(<IssueCatalogProvider spaceId="s1"><TeamMarkdown content={FENCE} /></IssueCatalogProvider>);
+    const block = document.querySelector('[data-html-block]') as HTMLElement;
+    await waitFor(() => expect(block.querySelector('iframe')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'htmlBlock.fullscreen' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.querySelector('iframe')?.getAttribute('sandbox')).toBe('allow-scripts');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'action.close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(block.querySelector('iframe')?.getAttribute('sandbox')).toBe('allow-scripts');
   });
 
   it('grows the frame to the height its own document reports, within bounds', async () => {

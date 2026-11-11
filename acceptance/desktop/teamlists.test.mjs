@@ -1,5 +1,5 @@
 // D-723 技能按使用状态筛选、批量挂到数字员工、批量删除。
-// D-724 自动化范围、按模式筛选、批量暂停 / 恢复 / 删除；D-725 侧栏置顶项拖动排序并存到服务端。
+// D-725 侧栏置顶项拖动排序并存到服务端。
 // 团队空间、数字员工、项目、小队、技能、自动化都经控制面 /team/v1 对外接口准备，收尾删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 
@@ -116,42 +116,6 @@ test(acc.case('D-723', '技能列表：按「未使用」筛选只剩没挂的�
   await confirmDelete();
   for (const s of [used, unused]) await row(s.name).waitFor({ state: 'detached' });
   await until(async () => (await api('GET', `/team/v1/spaces/${space.id}/skills`)).length === 0, '批量删除后服务端还有技能');
-});
-
-test(acc.case('D-724', '自动化列表：「已暂停 1」只剩暂停的；按模式「仅运行」筛选；全选后「暂停」→ 都暂停，「恢复」→ 都启用，「删除」并确认 → 列表空了'), async () => {
-  const space = await newSpace();
-  const emp = await newEmployee(space);
-  const make = (title, mode) => api('POST', `/team/v1/spaces/${space.id}/autopilots`, {
-    body: { title, description: 'acc：验收用例，什么都不用做。', assignee_type: 'employee', assignee_id: emp.id, execution_mode: mode,
-      triggers: [{ kind: 'schedule', cron_expression: '0 9 1 1 *', timezone: 'Asia/Shanghai' }] },
-  });
-  const run = await make(accName('ap'), 'run_only');
-  const issue = await make(accName('ap'), 'create_issue');
-  await api('PATCH', `/team/v1/autopilots/${issue.id}`, { body: { status: 'paused' } });
-  await go(page, `#/team/${space.id}/autopilots`);
-  await row(run.title).waitFor();
-
-  await press(page.getByRole('radio', { name: '已暂停 1', exact: true }));
-  await until(async () => (await row(run.title).count()) === 0, '「已暂停」里还有启用的自动化');
-  await seen(row(issue.title), '「已暂停」里没有暂停的那条');
-  await press(page.getByRole('radio', { name: '全部 2', exact: true }));
-  await row(run.title).waitFor();
-
-  await openFilter('模式', '仅运行');
-  await until(async () => (await row(issue.title).count()) === 0, '按「仅运行」筛选后创建任务的那条还在');
-  await press(page.getByRole('button', { name: '清除筛选', exact: true }));
-  await row(issue.title).waitFor();
-
-  const statuses = async () => (await api('GET', `/team/v1/spaces/${space.id}/autopilots`)).map((a) => a.status).sort().join();
-  await page.getByRole('checkbox', { name: '全选', exact: true }).check();
-  await press(batchBar(2).getByRole('button', { name: '暂停', exact: true }));
-  await until(async () => (await statuses()) === 'paused,paused', '批量暂停后不是两条都暂停');
-  await press(batchBar(2).getByRole('button', { name: '恢复', exact: true }));
-  await until(async () => (await statuses()) === 'active,active', '批量恢复后不是两条都启用');
-  await press(batchBar(2).getByRole('button', { name: '删除', exact: true }));
-  await confirmDelete();
-  await until(async () => (await api('GET', `/team/v1/spaces/${space.id}/autopilots`)).length === 0, '批量删除后服务端还有自动化');
-  await page.getByText('还没有自动化', { exact: true }).waitFor();
 });
 
 test(acc.case('D-725', '侧栏「置顶」里有两个置顶的项目：按住第二个拖到第一个上面松手 → 顺序换过来；服务端置顶顺序也换了，切到别的页面再回来还是新顺序'), async () => {

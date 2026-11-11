@@ -355,3 +355,63 @@ describe('列表的加载中、失败与无结果', () => {
     fireEvent.click(screen.getByRole('tab', { name: /scope.archived/ }));
   });
 });
+
+describe('数字员工页补充（组件层迁自桌面用例）', () => {
+  const lists = { '/team/v1/spaces/s1/runs': [], '/team/v1/spaces/s1/members': MEMBERS };
+
+  it('无权查看别人「仅自己」的数字员工：写「你没有访问该数字员工的权限」，没有详情页签，不写成「未找到」，能回列表', async () => {
+    routes({ ...lists, '/team/v1/spaces/s1/employees': [] });
+    const base = api.get.getMockImplementation()!;
+    api.get.mockImplementation(async (p: string) => {
+      if (p === '/team/v1/employees/e1') throw new TeamApiError('forbidden', 'team_employee_access_forbidden', 403);
+      return base(p);
+    });
+    const router = at('/team/s1/employees/e1');
+    expect(await screen.findByText('detail.noAccessTitle')).toBeTruthy();
+    expect(screen.getByText('detail.noAccess')).toBeTruthy();
+    expect(screen.queryByText('detail.notFoundTitle')).toBeNull();
+    expect(screen.queryByRole('tab', { name: 'tabs.overview' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'detail.backToList' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/team/s1/employees'));
+  });
+
+  it('复制：标题带原员工名、描述带过来；建好后原员工不被改（没有 PATCH）', async () => {
+    const source = emp({ id: 'e1', name: 'Reviewer', description: 'acc-复制描述', instructions: 'acc-复制指令' });
+    routes({ ...lists, '/team/v1/spaces/s1/employees': [source], '/team/v1/employees/e1': source });
+    api.post.mockImplementation(async (_path: string, body: Record<string, unknown>) => emp({ ...(body as Partial<TeamEmployee>), id: 'e9' }));
+    at('/team/s1/employees?new=1&duplicate=e1');
+    expect(await screen.findByText('create.duplicateTitle')).toBeTruthy();
+    expect(screen.queryByText('create.fromBlank')).toBeNull();
+    await waitFor(() => expect((screen.getByLabelText('form.description') as HTMLInputElement).value).toBe('acc-复制描述'));
+    expect((screen.getByLabelText('form.name') as HTMLInputElement).value).toBe('Reviewercreate.duplicateSuffix');
+    fireEvent.click(screen.getByRole('button', { name: 'avatar.change' }));
+    fireEvent.click(document.querySelector<HTMLElement>('[data-avatar-popover] [role="tabpanel"] button')!);
+    fireEvent.click(screen.getByRole('button', { name: 'create.submit' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/employees', expect.objectContaining({ description: 'acc-复制描述' })));
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it('归档为空、没在搜索：写「还没有已归档的数字员工。」', async () => {
+    routes({ ...lists, '/team/v1/spaces/s1/employees': [emp({ name: 'Mine' })] });
+    at('/team/s1/employees');
+    await screen.findByText('Mine');
+    fireEvent.click(screen.getByRole('tab', { name: /scope.archived/ }));
+    expect(await screen.findByText('noMatches.archivedNone')).toBeTruthy();
+  });
+
+  it('起草中（示例一点就生成）写「正在更新草稿」；点停止后这一轮作废，话回到输入框，名称不被填', async () => {
+    routes({ '/team/v1/spaces/s1/employees': [], '/team/v1/spaces/s1/runs': [], '/team/v1/spaces/s1/members': MEMBERS });
+    api.post.mockImplementation(async (path: string) => {
+      if (path.endsWith('/draft/cancel')) return { cancelled: true };
+      return new Promise(() => {});
+    });
+    at('/team/s1/employees?new=1');
+    fireEvent.click(await screen.findByRole('button', { name: 'create.examples.review' }));
+    expect(await screen.findByText(/create.chat.thinking/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'create.stop' }));
+    await waitFor(() => expect(screen.queryByText(/create.chat.thinking/)).toBeNull());
+    expect((screen.getByLabelText('create.chat.input') as HTMLTextAreaElement).value).toBe('create.examples.review');
+    expect((screen.getByLabelText('form.name') as HTMLInputElement).value).toBe('');
+    expect(api.post.mock.calls.some(([p]) => String(p).endsWith('/draft/cancel'))).toBe(true);
+  });
+});

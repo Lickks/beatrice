@@ -259,6 +259,22 @@ describe('ChatPage', () => {
     await waitFor(() => expect(location).toBe('/team/s1/chat?session=c9&employee=e1'));
   });
 
+  it('a starter click focuses the input with the caret at the end, so typing continues the prompt', async () => {
+    serve({});
+    renderAt('/team/s1/chat?employee=e1');
+    fireEvent.click(await screen.findByRole('button', { name: 'starters.capabilities.label' }));
+    const input = () => screen.getByRole('textbox', { name: 'input.label' }) as Box;
+    await waitFor(() => expect(boxText(input())).toBe('starters.capabilities.prompt'));
+    await waitFor(() => expect(document.activeElement).toBe(input()));
+    const caretAtEnd = () => {
+      const { selection, doc } = (input() as unknown as { editor: { state: { selection: { empty: boolean; from: number }; doc: { content: { size: number } } } } }).editor.state;
+      return selection.empty && selection.from === doc.content.size - 1;
+    };
+    expect(caretAtEnd()).toBe(true);
+    act(() => input().editor.commands.insertContent('接着写'));
+    expect(boxText(input())).toBe('starters.capabilities.prompt接着写');
+  });
+
   it('a first send that fails after the chat was created reuses that chat on retry instead of creating another', async () => {
     serve({});
     let sends = 0;
@@ -1455,6 +1471,114 @@ describe('ChatPage', () => {
     expect(container.querySelector('[data-chat-id="c1"] [data-chat-issue]')).toBeTruthy();
     const bubble = container.querySelector('[data-role="user"]') as HTMLElement;
     expect(bubble.querySelector('[data-chat-issue-ref="i16"]')?.textContent).toBe('UX-16 Demo');
+  });
+
+  it('Shift+Enter starts a new line without sending; Enter sends both lines and clears the box', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+    api.post.mockResolvedValue({ message: msg('m1', 'user', 'acc 第一行\nacc 第二行', 'r1'), run_id: 'r1', queued: false });
+    renderAt('/team/s1/chat?session=c1');
+    await screen.findByRole('textbox', { name: 'input.label' });
+    await waitFor(() => expect(document.querySelector('[data-skeleton]')).toBeNull());
+    const input = () => screen.getByRole('textbox', { name: 'input.label' }) as Box;
+    typeIn(input(), 'acc 第一行');
+    fireEvent.keyDown(input(), { key: 'Enter', shiftKey: true });
+    expect(nonReadPosts()).toEqual([]); // 打开对话的已读回执不算
+    act(() => input().editor.commands.insertContent('acc 第二行'));
+    expect(boxText(input())).toContain('acc 第二行');
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages', {
+        content: expect.stringMatching(/acc 第一行[\s\S]*acc 第二行/),
+        attachment_ids: [],
+        locale: 'zh-CN',
+      }),
+    );
+    await waitFor(() => expect(boxText(input())).toBe(''));
+  });
+
+  it('archiving the open chat opens the one below, then the one above, then the new-chat page once none is left', async () => {
+    const active = [
+      chat('c1', { updated_at: '2026-10-03' }),
+      chat('c2', { updated_at: '2026-10-02' }),
+      chat('c3', { updated_at: '2026-10-01' }),
+    ];
+    serve({
+      '/team/v1/spaces/s1/chats?status=active': active,
+      ...Object.fromEntries(
+        ['c1', 'c2', 'c3'].flatMap((id) => [
+          [`/team/v1/chats/${id}/messages?limit=50`, { messages: [], has_more: false, next_cursor: null }],
+          [`/team/v1/chats/${id}/pending`, { run_id: null, status: null, queued: [] }],
+        ]),
+      ),
+    });
+    // 归档后从列表里拿掉，和服务端一致
+    api.patch.mockImplementation(async (path: string) => {
+      const archivedId = path.split('/')[4];
+      const list = routes['/team/v1/spaces/s1/chats?status=active'] as TeamChat[];
+      routes['/team/v1/spaces/s1/chats?status=active'] = list.filter((c) => c.id !== archivedId);
+      emit('chat:archived', { chat: { ...list.find((c) => c.id === archivedId), status: 'archived' } });
+      return {};
+    });
+    renderAt('/team/s1/chat?session=c2&employee=e1');
+    const sessionNow = () => new URLSearchParams(location.split('?')[1] ?? '').get('session');
+    const archiveOpenChat = async () => {
+      fireEvent.keyDown(await screen.findByRole('button', { name: 'window.menu' }), { key: 'Enter' });
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'menu.archive' }));
+    };
+    await waitFor(() => expect(sessionNow()).toBe('c2'));
+    await archiveOpenChat();
+    await waitFor(() => expect(sessionNow()).toBe('c3'));
+    expect(api.patch).toHaveBeenLastCalledWith('/team/v1/chats/c2/archive', { archived: true });
+    await archiveOpenChat();
+    await waitFor(() => expect(sessionNow()).toBe('c1'));
+    await archiveOpenChat();
+    await waitFor(() => expect(sessionNow()).toBeNull());
+    expect(api.patch).toHaveBeenCalledTimes(3);
+  });
+
+  it('the header 「employee settings」 button opens that employee on the settings tab', async () => {
+    serve({
+      '/team/v1/spaces/s1/employees?include_archived=true': [{ ...emp, can_manage: true }],
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'hi', null)], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+    renderAt('/team/s1/chat?session=c1');
+    await screen.findByText('hi');
+    fireEvent.click(await screen.findByRole('button', { name: 'window.employeeSettings' }));
+    await waitFor(() => expect(location).toBe('/team/s1/employees/e1?tab=settings'));
+  });
+
+  it('a running row keeps its stop out of the 「…」 menu', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=active': [chat('c1'), chat('c2')],
+      '/team/v1/spaces/s1/chats/pending': [{ run_id: 'r7', status: 'running', chat_id: 'c2' }],
+    });
+    const { container } = renderAt('/team/s1/chat');
+    const row = await waitFor(() => {
+      const el = container.querySelector('[data-chat-id="c2"]') as HTMLElement | null;
+      expect(el?.querySelector('[data-chat-stop]')).toBeTruthy();
+      return el as HTMLElement;
+    });
+    fireEvent.keyDown(within(row).getByRole('button', { name: 'list.menu' }), { key: 'Enter' });
+    const items = (await screen.findAllByRole('menuitem')).map((i) => i.textContent ?? '');
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.some((text) => /stop/i.test(text))).toBe(false);
+  });
+
+  it('the empty main pane offers creating an employee, never a new chat', async () => {
+    serve({ '/team/v1/spaces/s1/employees?include_archived=true': [] });
+    const { container } = renderAt('/team/s1/chat');
+    await waitFor(() => expect(container.querySelector('[data-chat-main-empty]')).toBeTruthy());
+    const main = container.querySelector('[data-chat-main-empty]') as HTMLElement;
+    expect(within(main).getByText('window.noEmployees')).toBeTruthy();
+    expect(within(main).queryByRole('button', { name: 'list.new' })).toBeNull();
+    fireEvent.click(within(main).getByRole('button', { name: 'list.createEmployee' }));
+    await waitFor(() => expect(location).toBe('/team/s1/employees?new=1'));
   });
 });
 

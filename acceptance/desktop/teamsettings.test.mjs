@@ -1,5 +1,5 @@
 // Team · 设置与快捷键（补齐 Multica）：D-930 Team 快捷键在应用设置里能看能改。
-// D-932 设置·通用里个人资料的「关于你」和时区；D-1544 团队空间设置里没有「个人资料」、旧链接落到设置·通用；D-933 复制空间 URL、成员名册按名字搜。
+// D-932 设置·通用里个人资料的「关于你」和时区；D-1544 团队空间设置里没有「个人资料」、旧链接落到设置·通用。
 // 团队空间、任务经控制面 /team/v1 对外接口准备，收尾删掉；改过的快捷键、发送键、个人资料都按原值放回。
 import assert from 'node:assert/strict';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -168,25 +168,4 @@ test(acc.case('D-1544', '团队空间设置里没有「个人资料」：旧链�
   await seen(page.getByRole('textbox', { name: '关于你', exact: true }), '设置·通用里没有「关于你」');
   await seen(page.getByRole('button', { name: '时区', exact: true }), '设置·通用里没有「时区」');
   assert.equal(await page.getByRole('textbox', { name: '名字和头像', exact: true }).count(), 0, '还有原地改名字的输入框（名字只在资料卡的编辑弹窗里改）');
-});
-
-test(acc.case('D-933', '设置·空间信息复制空间 URL；设置·成员名册按名字搜'), async () => {
-  const me = await login(USER, PASSWORD);
-  const space = await createSpace(me.token);
-  await go(page, `#/settings?space=${space.id}&team=general`);
-  await press(page.getByRole('button', { name: '复制 URL', exact: true }));
-  await seen(page.getByText('已复制 URL', { exact: true }), '点复制没有提示已复制');
-  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), space.slug, '剪贴板里不是空间 URL');
-
-  await go(page, `#/settings?space=${space.id}&team=members`);
-  const search = page.getByRole('textbox', { name: '按名字搜索成员', exact: true });
-  const mine = page.getByRole('row').filter({ hasText: '（你）' });
-  await mine.waitFor();
-  await search.fill(USER.slice(0, 3));
-  await mine.waitFor();
-  await search.fill(accName('nobody'));
-  await mine.waitFor({ state: 'detached' });
-  await seen(page.getByText('没有匹配的成员。', { exact: true }), '搜不到时没有提示');
-  await search.fill('');
-  await mine.waitFor();
 });

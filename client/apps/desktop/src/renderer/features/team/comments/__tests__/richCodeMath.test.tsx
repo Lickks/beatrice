@@ -216,3 +216,84 @@ describe('编辑器里的代码块', () => {
     expect(dom.querySelector('pre')?.className).not.toContain('sr-only');
   });
 });
+
+describe('编辑器里的代码块与公式（桌面用例搬入）', () => {
+  // 找到第一个含 needle 的文字节点，返回 needle 起点的文档位置
+  const at = (view: EditorView, needle: string) => {
+    let found = -1;
+    view.state.doc.descendants((n, p) => {
+      if (found < 0 && n.isText && n.text?.includes(needle)) found = p + n.text.indexOf(needle);
+    });
+    return found;
+  };
+
+  it('mermaid 源码里把「结束」改成「完成」：停笔后预览跟着变，存下来的源码同步', async () => {
+    const { dom, md } = await mount('```mermaid\ngraph TD\n  A[开始] --> B[结束]\n```');
+    const view = dom.editor!.view;
+    await waitFor(() => expect(dom.querySelector('[data-code-preview="mermaid"]')?.textContent).toContain('结束'));
+    const from = at(view, '结束');
+    act(() => view.dispatch(view.state.tr.insertText('完成', from, from + 2)));
+    await waitFor(() => expect(dom.querySelector('[data-code-preview="mermaid"]')?.textContent).toContain('B[完成]'));
+    expect(md()).toContain('B[完成]');
+  });
+
+  it('描述里的「价格 $5 和 $10」仍是普通文字，接着打字，这段原样保留', async () => {
+    const { dom, md } = await mount('价格 $5 和 $10');
+    const view = dom.editor!.view;
+    expect(dom.querySelector('[data-math]')).toBeNull();
+    expect(dom.textContent).toContain('价格 $5 和 $10');
+    act(() => view.dispatch(view.state.tr.insertText('。', view.state.doc.content.size - 1)));
+    await waitFor(() => expect(md()).toBe('价格 $5 和 $10。'));
+    expect(dom.querySelector('[data-math]')).toBeNull();
+  });
+
+  it('js 代码块：const 是关键字配色、数字和字符串各自配色；末尾新打的 let 当场上色；语言清空后没有任何配色', async () => {
+    const { dom } = await mount('```js\nconst a = 1;\n```');
+    await waitFor(() => expect(dom.querySelector('pre code .hljs-keyword')?.textContent).toBe('const'));
+    expect(dom.querySelector('pre code .hljs-number')).toBeTruthy();
+
+    const end = at(dom.editor!.view, 'const a = 1;') + 'const a = 1;'.length;
+    act(() => dom.editor!.view.dispatch(dom.editor!.view.state.tr.insertText('\nlet b = "x";', end)));
+    await waitFor(() => expect([...dom.querySelectorAll('pre code .hljs-keyword')].map((e) => e.textContent)).toEqual(['const', 'let']));
+    expect(dom.querySelector('pre code .hljs-string')).toBeTruthy();
+
+    const input = dom.querySelector('input[aria-label="codeBlock.language"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(dom.querySelectorAll('pre code [class*="hljs-"]').length).toBe(0));
+  });
+
+  it('描述里已有 $a$：点公式、清空源码回车 → 公式整个消失，存下来的内容不再含 $', async () => {
+    const { dom, md } = await mount('前 $a$ 后');
+    const view = await waitFor(() => {
+      const el = dom.querySelector('[data-math="inline"] [role="button"]') as HTMLElement | null;
+      if (!el) throw new Error('math not mounted');
+      return el;
+    });
+    fireEvent.click(view);
+    const input = dom.querySelector('[data-math="inline"] input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(dom.querySelector('[data-math]')).toBeNull());
+    expect(md()).not.toContain('$');
+  });
+
+  it('描述里已有 $a$：点公式改成 b+c 回车更新；再点改成 zzz 按 Esc 放弃，内容不变', async () => {
+    const { dom, md } = await mount('行内 $a$ 公式');
+    await waitFor(() => expect(dom.querySelector('[data-math="inline"] [role="button"]')).toBeTruthy());
+    fireEvent.click(dom.querySelector('[data-math="inline"] [role="button"]')!);
+    const first = dom.querySelector('[data-math="inline"] input') as HTMLInputElement;
+    expect(first.value).toBe('a');
+    fireEvent.change(first, { target: { value: 'b+c' } });
+    fireEvent.keyDown(first, { key: 'Enter' });
+    await waitFor(() => expect(md()).toBe('行内 $b+c$ 公式'));
+
+    await waitFor(() => expect(dom.querySelector('[data-math="inline"] [role="button"]')).toBeTruthy());
+    fireEvent.click(dom.querySelector('[data-math="inline"] [role="button"]')!);
+    const again = dom.querySelector('[data-math="inline"] input') as HTMLInputElement;
+    fireEvent.change(again, { target: { value: 'zzz' } });
+    fireEvent.keyDown(again, { key: 'Escape' });
+    await waitFor(() => expect(dom.querySelector('[data-math="inline"] .katex')).toBeTruthy());
+    expect(md()).toBe('行内 $b+c$ 公式');
+  });
+});

@@ -337,3 +337,43 @@ describe('useTeamMe', () => {
     expect(await screen.findByText('u-bob/bob')).toBeTruthy();
   });
 });
+
+describe('TeamSearch 补充（桌面用例搬入）', () => {
+  it('Ctrl+P 在第一行回绕到最后一条，回车跳到它', async () => {
+    api.get.mockResolvedValue(RESULT);
+    const input = await open();
+    fireEvent.change(input, { target: { value: 'login' } });
+    await screen.findByRole('option', { name: /Login revamp/ });
+    fireEvent.keyDown(input, { key: 'p', ctrlKey: true });
+    expect(screen.getAllByRole('option').findIndex((o) => o.getAttribute('aria-selected') === 'true')).toBe(4);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(nav).toHaveBeenCalledWith('/team/s1/issues/i3');
+  });
+
+  it('空查询的「和数字员工对话」打开右下角对话框（不跳到对话页）', async () => {
+    const store = await import('../chat/floatingChatStore');
+    const { renderHook } = await import('@testing-library/react');
+    store.setFloatingChatEnabled(true);
+    store.resetFloatingChatForTest();
+    await open();
+    fireEvent.click(await screen.findByRole('option', { name: /search.commands.chat/ }));
+    expect(nav).not.toHaveBeenCalledWith('/team/s1/chat');
+    expect(renderHook(() => store.useFloatingChatState()).result.current.open).toBe(true);
+    store.resetFloatingChatForTest();
+  });
+
+  it('复制任务链接：提示「已复制任务链接」', async () => {
+    const toastMod = await import('@/lib/toast');
+    const success = vi.spyOn(toastMod.toast, 'success').mockImplementation(() => '');
+    rememberRecent('s1', { type: 'issue', id: 'i9', identifier: 'ACM-9', title: 'Seen before', status_category: 'started' });
+    Object.assign(navigator, { clipboard: { writeText: vi.fn(async () => {}) } });
+    render(<MemoryRouter initialEntries={['/team/s1/issues/i9']}><TeamSearch spaceId="s1" pages={PAGES} /></MemoryRouter>);
+    act(() => {
+      fireEvent.keyDown(window, { key: 'k', code: 'KeyK', ctrlKey: true });
+    });
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'link' } });
+    fireEvent.click(await screen.findByRole('option', { name: /search.commands.copyLink/ }));
+    await waitFor(() => expect(success).toHaveBeenCalledWith('search.linkCopied'));
+    success.mockRestore();
+  });
+});

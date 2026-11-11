@@ -1,5 +1,5 @@
 // Team · 标阻塞写明等谁、等什么：D-425 详情的红条、「在等」与动态；D-426 改成受阻弹出「等谁 / 做什么」；
-// D-427 等另一个任务时可点进去；D-428 收件箱里的「等你」通知。
+// D-428 收件箱里的「等你」通知。
 // 团队空间和任务经控制面 /team/v1 对外接口准备，收尾经接口删空间（D-428 另删临时号）。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
@@ -115,19 +115,6 @@ test(acc.case('D-426', '改成受阻弹出「等谁 / 做什么」：跳过只�
   await banner().waitFor({ state: 'detached' });
   await props().getByText('在等', { exact: true }).waitFor({ state: 'detached' });
   assert.equal((await getIssue(me.token, issue)).unblock, null);
-});
-
-test(acc.case('D-427', '等另一个任务：标题下写「等任务 编号」，点它进入那个任务'), async () => {
-  const me = await login();
-  const space = await newSpace(me.token);
-  const dep = await mkIssue(me.token, space, { title: accName('dep') });
-  const issue = await mkIssue(me.token, space, { status: 'blocked', unblock: { issue_id: dep.id } });
-  await go(page, `#/team/${space.id}/issues/${issue.id}`);
-  const link = banner().getByRole('button');
-  await link.getByText(`等任务 ${dep.identifier}`).waitFor();
-  await link.getByText(dep.title).waitFor();
-  await press(link);
-  await until(async () => page.url().includes(`/issues/${dep.id}`), '点了没进入等的任务');
 });
 
 test(acc.case('D-428', '别人标受阻等我：收件箱一行写「等你：…」，点开是这个任务'), async () => {

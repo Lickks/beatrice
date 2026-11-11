@@ -1,4 +1,3 @@
-// D-355（运行状态胶囊点开列出谁在做哪条、哪条失败，计数跟着筛选走）、D-356（删个人视图的确认文案）、D-357（Esc 关新建任务提示已存草稿）。
 // D-2043（「在工作」从运行胶囊打开、存进视图，切走再回来还在）、D-2046（保存的视图带「在工作」：打开是按下的，关掉存回去就没了）。
 // D-2275（任务详情顶栏只留私聊、新窗口、更多；订阅挪到「动态」标题旁）。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
@@ -68,12 +67,6 @@ async function chooseMode(name) {
 const newIssueButton = () => page.getByRole('main').getByRole('button', { name: '新建任务', exact: true });
 const createDialog = () => page.getByRole('dialog', { name: '新建任务' });
 
-async function chooseInDisplay(group, option) {
-  await press(page.getByRole('button', { name: '显示', exact: true }));
-  await press(page.getByRole('radiogroup', { name: group, exact: true }).getByRole('radio', { name: option, exact: true }));
-  await page.keyboard.press('Escape');
-}
-
 before(async () => {
   ({ page } = await app());
   me = await login(USER, PASSWORD);
@@ -121,19 +114,6 @@ test(acc.case('D-268', '列表：空分组默认收起；在分组标题「+」�
   await started.locator(`[data-issue-id="${created.id}"]`).waitFor();
 });
 
-test(acc.case('D-454', '第一次打开任务页默认是看板：视图按钮写「视图：看板」，「待办」列里有这条任务；换成列表后再回来仍是列表'), async () => {
-  const space = await createSpace();
-  const todo = await createIssue(space, { status: 'todo' });
-  await go(page, `#/team/${space.id}/issues`);
-  await page.getByRole('button', { name: '视图：看板', exact: true }).waitFor();
-  await page.getByRole('region', { name: '待办', exact: true }).locator(`[data-issue-id="${todo.id}"]`).waitFor();
-
-  await chooseMode('列表');
-  await go(page, `#/team/${space.id}/my-issues`);
-  await go(page, `#/team/${space.id}/issues`);
-  await page.getByRole('button', { name: '视图：列表', exact: true }).waitFor();
-});
-
 test(acc.case('D-455', '我的任务：第一次打开默认是看板，换「我创建的」「我的数字员工和小队」页签，视图仍是看板，换回来也是；换成列表同理'), async () => {
   const space = await createSpace();
   await createIssue(space, { status: 'todo' });
@@ -146,39 +126,6 @@ test(acc.case('D-455', '我的任务：第一次打开默认是看板，换「�
   await chooseMode('列表');
   await press(page.getByRole('tab', { name: '我创建的', exact: true }));
   await page.getByRole('button', { name: '视图：列表', exact: true }).waitFor();
-});
-
-test(acc.case('D-271', '看板卡片底部是负责人全名、空列也在、列菜单能隐藏列；列表能按负责人分组；Esc 清掉多选'), async () => {
-  const space = await createSpace();
-  const members = await api('GET', `/team/v1/spaces/${space.id}/members`);
-  const mine = members.find((m) => String(m.user_id) === me.userId);
-  const myName = mine.display_name || mine.username;
-  const issue = await createIssue(space, { status: 'todo', assignee_type: 'member', assignee_id: me.userId });
-  await go(page, `#/team/${space.id}/issues`);
-  await chooseMode('看板');
-
-  const card = page.locator(`[data-issue-id="${issue.id}"]`);
-  await card.getByText(myName, { exact: true }).waitFor();
-  const done = page.getByRole('region', { name: '已完成', exact: true });
-  await done.waitFor();
-  await done.getByRole('button', { name: '「已完成」列操作' }).click(); // radix 菜单用真实点击打开
-  await press(page.getByRole('menuitem', { name: '隐藏此列', exact: true }));
-  await done.waitFor({ state: 'detached' });
-  await press(page.getByRole('button', { name: '显示', exact: true }));
-  await page.getByRole('switch', { name: '已完成', exact: true }).check();
-  await page.keyboard.press('Escape');
-  await done.waitFor();
-
-  await chooseMode('列表');
-  await chooseInDisplay('分组', '负责人');
-  await page.locator(`section[data-group="member:${me.userId}"]`).locator(`[data-issue-id="${issue.id}"]`).waitFor();
-  await chooseInDisplay('分组', '状态');
-
-  await page.getByRole('checkbox', { name: `选中 ${issue.identifier}`, exact: true }).check();
-  const bar = page.getByRole('toolbar', { name: '批量操作' });
-  await bar.getByText('已选 1 条').waitFor();
-  await page.locator('body').press('Escape');
-  await bar.waitFor({ state: 'detached' });
 });
 
 test(acc.case('D-277', '新建任务的描述：「- 」变成项目符号、没有「预览」；建好后留在原页面提示「已创建 · 查看」'), async () => {
@@ -212,30 +159,6 @@ test(acc.case('D-277', '新建任务的描述：「- 」变成项目符号、没
   assert.equal(page.url(), before, '建好后离开了任务页');
   await press(page.getByRole('button', { name: '查看', exact: true }));
   await until(async () => page.url().includes(`/issues/${created.id}`), '点提示里的「查看」没有进入任务详情');
-});
-
-test(acc.case('D-279', '页头条数不算隐藏的「已取消」，底部写着隐藏了几条、可取消隐藏；看板卡片默认不显示项目'), async () => {
-  const space = await createSpace();
-  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
-  const todo = await createIssue(space, { status: 'todo', project_id: project.id });
-  const cancelled = await createIssue(space, { status: 'cancelled' });
-  await go(page, `#/team/${space.id}/issues`);
-  await chooseMode('列表');
-  await page.locator(`[data-issue-id="${todo.id}"]`).waitFor();
-  const main = page.getByRole('main');
-  await main.getByText('共 1 条', { exact: true }).waitFor();
-  assert.equal(await page.locator(`[data-issue-id="${cancelled.id}"]`).count(), 0, '已取消的任务默认就显示了');
-  await main.getByText('已隐藏 1 条「已取消」的任务', { exact: true }).waitFor();
-  await press(main.getByRole('button', { name: '取消隐藏', exact: true }));
-  await page.locator(`[data-issue-id="${cancelled.id}"]`).waitFor();
-  await main.getByText('共 2 条', { exact: true }).waitFor();
-  await main.getByText('已隐藏 1 条「已取消」的任务', { exact: true }).waitFor({ state: 'detached' });
-
-  await chooseMode('看板');
-  const card = page.locator(`[data-issue-id="${todo.id}"]`);
-  await card.waitFor();
-  assert.ok(!(await card.innerText()).includes(project.title), '看板卡片默认显示了项目名');
-  await chooseMode('列表');
 });
 
 /** 描述里的块结构：段落、列表项、代码块各一条（列表项里的 <p> 不另算），再加行内代码 */
@@ -295,117 +218,6 @@ test(acc.case('D-291', '新建任务的描述所见即所得：列表、段落�
   const description = page.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
   await description.locator('pre').waitFor();
   assert.deepEqual(await descriptionShape(description), expected, '详情页描述的结构和弹窗里不一样');
-});
-
-test(acc.case('D-293', '没有保存的视图时不出「全部任务」，没人干活时工具栏没有「数字员工工作中」；表格也隐藏「已取消」，条数和列表一致'), async () => {
-  const space = await createSpace();
-  const todo = await createIssue(space, { status: 'todo' });
-  const cancelled = await createIssue(space, { status: 'cancelled' });
-  await go(page, `#/team/${space.id}/issues`);
-  await page.locator(`[data-issue-id="${todo.id}"]`).waitFor();
-  const main = page.getByRole('main');
-  assert.equal(await page.getByRole('tab', { name: '全部任务', exact: true }).count(), 0, '没有保存的视图也出了「全部任务」');
-  assert.equal(await main.getByText(/数字员工工作中/).count(), 0, '没人干活也出了「数字员工工作中」');
-
-  await chooseMode('表格');
-  const table = page.getByRole('table', { name: '表格' });
-  await table.locator(`[data-issue-id="${todo.id}"]`).waitFor();
-  assert.equal(await table.locator(`[data-issue-id="${cancelled.id}"]`).count(), 0, '表格里列出了已取消的任务');
-  await main.getByText('共 1 条', { exact: true }).waitFor();
-  await main.getByText('已隐藏 1 条「已取消」的任务', { exact: true }).waitFor();
-  await press(main.getByRole('button', { name: '取消隐藏', exact: true }));
-  await table.locator(`[data-issue-id="${cancelled.id}"]`).waitFor();
-  await main.getByText('共 2 条', { exact: true }).waitFor();
-  await chooseMode('列表');
-});
-
-test(acc.case('D-309', '工具栏照 Multica：筛选维度都在「筛选」里；看板卡片默认没有描述摘要、在「显示」里打开，没负责人写「未分配」；不按状态分组时排序显示「创建时间」、没有「手动」'), async () => {
-  const space = await createSpace();
-  const high = await createIssue(space, { priority: 'high', description: '**先**看 `日志`' });
-  const low = await createIssue(space, { priority: 'low' });
-  await go(page, `#/team/${space.id}/issues`);
-  await page.locator(`[data-issue-id="${low.id}"]`).waitFor();
-  const main = page.getByRole('main');
-
-  assert.equal(await main.getByRole('button', { name: '优先级', exact: true }).count(), 0, '工具栏上还平铺着「优先级」');
-  await press(page.getByRole('button', { name: '筛选', exact: true }));
-  for (const name of ['状态', '优先级', '负责人', '创建者', '项目', '标签', '日期']) {
-    await page.getByRole('button', { name, exact: true }).waitFor();
-  }
-  await press(page.getByRole('button', { name: '优先级', exact: true }));
-  await press(page.getByRole('option', { name: '高', exact: true }));
-  await page.keyboard.press('Escape');
-  await page.locator(`[data-issue-id="${low.id}"]`).waitFor({ state: 'detached' });
-  await page.locator('[data-filter-chip="priority"]').waitFor();
-  await press(page.locator('[data-filter-chip="priority"]').getByRole('button'));
-  await page.locator(`[data-issue-id="${low.id}"]`).waitFor();
-
-  await chooseMode('看板');
-  const card = page.locator(`[data-issue-id="${high.id}"]`);
-  await card.getByText('未分配', { exact: true }).waitFor();
-  assert.equal(await card.getByText('先看 日志', { exact: true }).count(), 0, '看板卡片默认就显示了描述摘要');
-  await press(page.getByRole('button', { name: '显示', exact: true }));
-  await press(page.getByRole('switch', { name: '描述', exact: true }));
-  await page.keyboard.press('Escape');
-  await card.getByText('先看 日志', { exact: true }).waitFor();
-  await chooseMode('列表');
-
-  const sortButton = () => page.getByRole('button', { name: '排序', exact: true });
-  const grouping = () => page.getByRole('radiogroup', { name: '分组', exact: true });
-  await press(page.getByRole('button', { name: '显示', exact: true }));
-  assert.ok((await sortButton().innerText()).includes('手动'), '默认排序不是「手动」');
-  await press(grouping().getByRole('radio', { name: '负责人', exact: true }));
-  await until(async () => (await sortButton().innerText()).includes('创建时间'), '按负责人分组后排序没显示成「创建时间」');
-  await page.getByRole('button', { name: '排序方向', exact: true }).getByText('降序', { exact: true }).waitFor();
-  await press(sortButton());
-  await page.getByRole('option', { name: '更新时间', exact: true }).waitFor();
-  assert.equal(await page.getByRole('option', { name: '手动', exact: true }).count(), 0, '不按状态分组时排序里还有「手动」');
-  await page.keyboard.press('Escape');
-  await page.getByRole('option', { name: '更新时间', exact: true }).waitFor({ state: 'detached' });
-  if (!(await grouping().isVisible())) await press(page.getByRole('button', { name: '显示', exact: true }));
-  await press(grouping().getByRole('radio', { name: '状态', exact: true }));
-  await until(async () => (await sortButton().innerText()).includes('手动'), '切回按状态分组后排序不是「手动」');
-  await page.keyboard.press('Escape');
-});
-
-test(acc.case('D-310', '运行失败：列表行和看板卡片标「运行失败」，点开是执行记录；工具栏「运行失败 1」只看这条'), weekly, async () => {
-  const space = await createSpace();
-  const emp = await createEmployee(space);
-  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
-  await api('POST', `/team/v1/projects/${project.id}/resources`, {
-    body: { kind: 'awb', ref: { source: 'git', git_url: 'https://acc-unreachable.invalid/acc/broken.git' } },
-  });
-  const ok = await createIssue(space, { status: 'todo' });
-  const broken = await createIssue(space, { status: 'todo', project_id: project.id, assignee_type: 'employee', assignee_id: emp.id });
-  const run = await until(async () => {
-    const runs = await api('GET', `/team/v1/issues/${broken.id}/runs`);
-    const [latest] = [...runs].sort((a, b) => b.created_at.localeCompare(a.created_at));
-    return latest && ['completed', 'failed', 'cancelled'].includes(latest.status) && latest;
-  }, '运行没有结束', 300_000);
-  assert.equal(run.status, 'failed', `仓库拉不下来，运行却是 ${run.status}`);
-
-  await go(page, `#/team/${space.id}/issues`);
-  const row = page.locator(`[data-issue-id="${broken.id}"]`);
-  await row.locator(`[data-failed-run-tag="${run.id}"]`).getByText('运行失败', { exact: true }).waitFor();
-  assert.equal(await page.locator(`[data-issue-id="${ok.id}"] [data-failed-run-tag]`).count(), 0, '没失败的任务也标了运行失败');
-
-  await page.getByRole('button', { name: /1 失败$/ }).click(); // 只有失败一类时点胶囊直接只看运行失败
-  await page.locator(`[data-issue-id="${ok.id}"]`).waitFor({ state: 'detached' });
-  await page.locator('[data-filter-chip="failed"]').waitFor();
-  await page.getByRole('main').getByText('共 1 条', { exact: true }).waitFor();
-
-  await chooseMode('看板');
-  const card = page.locator(`[data-issue-id="${broken.id}"]`);
-  await card.locator(`[data-failed-run-tag="${run.id}"]`).waitFor();
-  assert.equal(await card.getAttribute('data-failed'), 'true', '卡片没有红色左边');
-  assert.ok(!(await card.innerText()).includes('更新'), '运行失败的卡片底部还写着更新时间');
-  await press(card.locator(`[data-failed-run-tag="${run.id}"]`));
-  const dialog = page.getByRole('dialog', { name: new RegExp(`${emp.name} · 执行记录`) });
-  await dialog.locator('[data-status="failed"]').waitFor();
-  assert.ok(!page.url().includes(`/issues/${broken.id}`), '点「运行失败」进了任务详情，没打开执行记录');
-  await press(dialog.getByRole('button', { name: '关闭', exact: true }));
-  await press(page.locator('[data-filter-chip="failed"]').getByRole('button'));
-  await chooseMode('列表');
 });
 
 test(acc.case('D-324', '任务页工具栏：视图是带文字的下拉（底部「保存当前视图…」）、搜索是放大镜按 / 展开；空空间页头有「新建任务」；删除任务后提示「已删除」'), async () => {
@@ -661,26 +473,6 @@ test(acc.case('D-356', '删个人视图的确认框写「删除后无法恢复�
   await manage.locator(`[data-view-id="${personal.id}"]`).waitFor();
   await manage.locator(`[data-view-id="${shared.id}"]`).waitFor();
   await press(manage.getByRole('button', { name: '关闭', exact: true }));
-});
-
-test(acc.case('D-357', 'Esc 关掉写了字的新建任务提示「已存为草稿」，丢弃后再关不提示'), async () => {
-  const space = await createSpace();
-  await go(page, `#/team/${space.id}/issues`);
-  await page.evaluate(() => localStorage.setItem('beatrice.team.createIssueMode', 'manual'));
-  const saved = page.getByText('已存为草稿，下次新建时带出来', { exact: true });
-  await press(newIssueButton());
-  await createDialog().getByLabel('标题', { exact: true }).fill(accName('issue'));
-  await page.keyboard.press('Escape');
-  await createDialog().waitFor({ state: 'detached' });
-  await saved.waitFor();
-  await saved.waitFor({ state: 'detached' });
-
-  await press(newIssueButton());
-  await press(createDialog().getByRole('button', { name: '丢弃草稿', exact: true }));
-  await page.keyboard.press('Escape');
-  await createDialog().waitFor({ state: 'detached' });
-  await page.waitForTimeout(500);
-  assert.equal(await saved.count(), 0, '丢弃草稿后关掉还提示已存为草稿');
 });
 
 test(acc.case('D-2043', '「在工作」存进视图：运行胶囊里点「只看这些」筛出在跑的任务，存成视图后切走再回来还在，服务端 config 里有 working'), weekly, async () => {

@@ -45,6 +45,7 @@ import { resetCommentDraftsForTest } from '../../comments/drafts';
 import { mentionQueryAt } from '../../comments/CommentEditor';
 import { teamQueryClient } from '../../query/client';
 import { createRealtimeSync } from '../../query/realtime';
+import { CommentFocusContext } from '../detail/commentFocus';
 import { CommentComposer, linkIssueRefs } from '../detail/CommentComposer';
 import {
   buildTranscript,
@@ -209,6 +210,35 @@ describe('Timeline', () => {
       '|',
       'action.delete',
     ]);
+  });
+
+  it('the 「…」 menu of a comment also offers 从这条评论创建子任务 when the page wires a sub-issue handler', async () => {
+    render(
+      <CommentFocusContext.Provider value={{ target: null, highlighted: null, onCreateSubIssue: vi.fn() }}>
+        <Timeline issue={ISSUE} entries={[comment({ id: 'c1', thread_root_id: 'c1', content: 'hello' })]} runs={[]} supplements={{}} onChanged={() => {}} />
+      </CommentFocusContext.Provider>,
+    );
+    fireEvent.contextMenu(screen.getByText('hello'), { clientX: 5, clientY: 5 });
+    await screen.findAllByRole('menuitem');
+    const items = [...screen.getAllByRole('menu')[0].querySelectorAll('[role="menuitem"]')].map((r) => r.textContent);
+    expect(items).toHaveLength(5);
+    expect(items[0]).toBe('comment.resolve');
+    expect(items[items.length - 1]).toBe('action.delete');
+    expect(items).toContain('sourceContext.createAction');
+  });
+
+  it('a deleted reply that still has replies is not drawn as a placeholder; its child reply stays', () => {
+    const entries = [
+      comment({ id: 'root', thread_root_id: 'root', content: 'acc 首条' }),
+      comment({ id: 'a', thread_root_id: 'root', parent_id: 'root', content: '', deleted_at: '2026-10-24T12:00:00Z' }),
+      comment({ id: 'b', thread_root_id: 'root', parent_id: 'a', content: 'acc 回复乙' }),
+      comment({ id: 'c', thread_root_id: 'root', parent_id: 'root', content: 'acc 回复丙' }),
+    ];
+    render(<Timeline issue={ISSUE} entries={entries} runs={[]} supplements={{}} onChanged={() => {}} />);
+    expect(screen.getByText('acc 回复乙')).toBeTruthy();
+    expect(screen.getByText('acc 回复丙')).toBeTruthy();
+    expect(document.querySelector('[data-comment-id="a"]')).toBeNull();
+    expect(document.querySelector('[data-deleted]')).toBeNull();
   });
 
   it('folds a resolved thread without a conclusion into one bar and expands / collapses it on click', () => {
@@ -469,6 +499,24 @@ describe('Timeline long comments', () => {
     expect(document.querySelectorAll('[data-comment-run-log]')).toHaveLength(1);
     fireEvent.click(document.querySelector('[data-comment-run-log="r1"]')!);
     expect(get).toHaveBeenCalledWith(expect.stringContaining('/team/v1/runs/r1'));
+  });
+});
+
+describe('run log from a comment', () => {
+  it('the run log button of a comment opens the transcript of that run', async () => {
+    const r1 = run({ id: 'r1', status: 'completed', employee_name: 'Eve' });
+    get.mockImplementation(async (path: string) => (path.includes('/messages') ? [] : r1));
+    render(
+      <Timeline
+        issue={ISSUE}
+        entries={[comment({ id: 'c1', thread_root_id: 'c1', content: 'hi', source_run_id: 'r1' })]}
+        runs={[r1]}
+        supplements={{}}
+        onChanged={() => {}}
+      />,
+    );
+    fireEvent.click(document.querySelector('[data-comment-run-log="r1"]')!);
+    expect(await screen.findByRole('dialog', { name: 'transcriptTitle|Eve' })).toBeTruthy();
   });
 });
 
@@ -915,6 +963,23 @@ describe('run log layout', () => {
     await waitFor(() => expect(document.body.textContent).toContain('noteUnmapped|foo-model'));
     fireEvent.click(screen.getByText('viewCumulative'));
     expect(document.querySelector('[data-view-panel="cumulative"] svg')).toBeTruthy();
+  });
+
+  it('the run history opens with tokens as its first stat, and the header total is in tokens', async () => {
+    get.mockResolvedValue({ unpriced_models: [] });
+    render(
+      <ExecutionLog
+        runs={[run({ id: 'a', status: 'completed', started_at: '2026-10-24T09:00:00Z', completed_at: '2026-10-24T09:05:00Z', usage: { input_tokens: 10, output_tokens: 5, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 2 } })]}
+        onChanged={() => {}}
+      />,
+    );
+    expect(document.querySelector('[data-runs-total]')?.textContent).toBe('summaryRuns|1 · 15');
+    expect(document.querySelector('[data-run-id="a"]')?.textContent).toContain('15');
+    await act(async () => {
+      fireEvent.click(document.querySelector('[data-runs-total]')!);
+    });
+    await waitFor(() => expect(document.querySelector('[data-run-stats] [data-stat]')).toBeTruthy());
+    expect(document.querySelector('[data-run-stats] [data-stat]')?.getAttribute('data-stat')).toBe('tokens');
   });
 
   it('turns a team tool result into one readable line', () => {

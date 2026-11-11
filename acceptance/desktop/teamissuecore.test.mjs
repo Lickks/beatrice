@@ -1,5 +1,5 @@
 // Team · 任务详情的描述块（桌面）：D-630 描述附件（非嵌入的显示在下方、能删；回形针加的文件也挂成下方的附件卡片、不进正文，描述里有光标时也一样）；D-631 评论附件删除；D-632 任务本身的表情；
-// D-633 描述停笔自动保存、离开页面前补存；D-634 描述冲突对比、保留我的版本；D-635 标题冲突对比、使用最新版本。
+// D-634 描述冲突对比、保留我的版本；D-635 标题冲突对比、使用最新版本。
 // 团队空间、任务、评论、附件经控制面对外接口准备，收尾删掉团队空间。
 import assert from 'node:assert/strict';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
@@ -147,20 +147,6 @@ test(acc.case('D-632', '任务本身的表情：描述下方加 👍 显示「�
   await press(chip);
   await chip.waitFor({ state: 'detached' });
   await until(async () => (await getIssue(issue)).reactions.length === 0, '取消后服务端还留着表情');
-});
-
-test(acc.case('D-633', '描述停笔 1.5 秒自动保存，不点保存；改完马上离开页面也存下'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, { description: 'acc 起点' });
-  await openIssue(space, issue);
-  await editDescription();
-  await page.keyboard.type(' 停笔');
-  await until(async () => (await getIssue(issue)).description.includes('停笔'), '停笔后没有自动保存', 6_000);
-  assert.ok(await descEditor().isVisible(), '自动保存后描述编辑器没了');
-
-  await page.keyboard.type(' 离开前');
-  await go(page, `#/team/${space.id}/issues`);
-  await until(async () => (await getIssue(issue)).description.includes('离开前'), '离开页面前没有补存');
 });
 
 test(acc.case('D-634', '描述冲突：改描述期间别人也改了 → 出对比、我的内容还在；点「保留我的版本」→ 存成我的'), async () => {

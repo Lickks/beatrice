@@ -173,6 +173,14 @@ describe('IssuePeekHost', () => {
     await peeked('b');
   });
 
+  it('the panel full-page button opens the issue page', async () => {
+    renderList();
+    fireEvent.click(screen.getByText('open b'), { shiftKey: true });
+    await peeked('b');
+    fireEvent.click(screen.getByRole('button', { name: 'peek.openFullPage' }));
+    expect(screen.getByTestId('where').textContent).toBe('/team/s1/issues/b');
+  });
+
   it('with the peek preference a plain click peeks and Shift+click opens the page', async () => {
     act(() => setIssueOpenMode('peek'));
     renderList();

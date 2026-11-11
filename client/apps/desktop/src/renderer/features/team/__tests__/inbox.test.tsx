@@ -393,6 +393,44 @@ describe('InboxPage idle filter', () => {
     expect(screen.getByText('Quiet')).toBeTruthy();
     expect(api.get).toHaveBeenCalledWith(expect.stringContaining('/spaces/s1/runs?status=active'));
   });
+
+  it('stopping the employee brings the task back into the idle-filtered list, and the archived view has no such filter', async () => {
+    let busy = true;
+    api.get.mockImplementation(async (path: string) => {
+      if (path.includes('/archived/facets')) return { statuses: {}, priorities: {}, actors: {}, actor_names: {}, unread_count: 0 };
+      if (path.includes('/archived/page')) return { items: [item({ id: 'old', archived: true, read: true, issue_title: 'Old' })], next_cursor: null, has_more: false };
+      if (path.includes('/runs?status=active')) return busy ? [{ issue_id: 'i1', status: 'running' }] : [];
+      return [item({ id: 'n1', issue_id: 'i1', issue_title: 'Busy' }), item({ id: 'n2', issue_id: 'i2', issue_title: 'Quiet' })];
+    });
+    render(
+      <TeamQueryProvider>
+        <TeamRealtimeSync />
+        <MemoryRouter initialEntries={['/team/s1/inbox']}>
+          <Routes>
+            <Route path="/team/:spaceId/inbox/*" element={<InboxPage />} />
+          </Routes>
+        </MemoryRouter>
+      </TeamQueryProvider>,
+    );
+    await screen.findByText('Busy');
+    openMenu(screen.getByRole('button', { name: 'filters.tooltip' }));
+    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: /filters.no_agents_working/ }));
+    await waitFor(() => expect(screen.queryByText('Busy')).toBeNull());
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' }); // 收起菜单，不然它把页面其余部分设成了无障碍隐藏
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+    // 员工停了：run 结束事件到了以后，那个任务回到列表（不用切页）
+    busy = false;
+    events.handler?.({ type: 'run:completed', space_id: 's1' });
+    await screen.findByText('Busy', undefined, { timeout: 4000 });
+
+    // 已归档视图里没有这一项
+    fireEvent.click(await screen.findByText('list.archived_title'));
+    await screen.findByText('Old');
+    openMenu(screen.getByRole('button', { name: 'filters.tooltip' }));
+    await screen.findByRole('menu');
+    expect(screen.queryByRole('menuitemcheckbox', { name: /filters.no_agents_working/ })).toBeNull();
+  });
 });
 
 describe('InboxPage activity badge & detail done', () => {
@@ -471,7 +509,13 @@ describe('InboxPage layout & recovery', () => {
   function GoalRoute() {
     const { goalId } = useParams();
     const { state } = useLocation();
-    return <p data-testid="goal-page">{`${goalId} from ${(state as { from?: string } | null)?.from ?? ''}`}</p>;
+    const navigate = useNavigate();
+    return (
+      <div>
+        <p data-testid="goal-page">{`${goalId} from ${(state as { from?: string } | null)?.from ?? ''}`}</p>
+        <button onClick={() => navigate(-1)}>go-back</button>
+      </div>
+    );
   }
   const renderAt = (url = '/team/s1/inbox') =>
     render(
@@ -581,6 +625,41 @@ describe('InboxPage layout & recovery', () => {
       expect(screen.getAllByTestId('inbox-row').find((r) => r.getAttribute('aria-current'))?.textContent).toContain('Other'),
     );
     expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i2');
+  });
+
+  it('a paused goal shows its reason on the row; open goal page and back restores the same selection', async () => {
+    api.get.mockResolvedValue([
+      item({
+        id: 'g2', type: 'goal_paused', issue_id: null, title: 'Goal "Dock" paused', issue_identifier: null,
+        issue_title: null, issue_status: null, issue_status_category: null, issue_priority: null,
+        details: { goal_id: 'tgl2', reason: 'deadline' }, goal_id: 'tgl2', goal_title: 'Dock', goal_status: 'running',
+        actor_id: null, actor_type: null, read: true,
+      }),
+      item({ id: 'n3', issue_id: 'i2', issue_title: 'Other', read: true }),
+    ]);
+    renderAt();
+    const row = (await screen.findAllByTestId('inbox-row')).find((r) => r.textContent?.includes('Dock')) as HTMLElement;
+    expect(row.textContent).toContain('labels.goal_paused.deadline'); // 第二行写原因（桩 t 退回 key）
+    fireEvent.click(row);
+    expect(screen.getByTestId('goal-detail').textContent).toBe('s1/tgl2');
+    fireEvent.click(screen.getByRole('button', { name: 'detail.open_goal' }));
+    expect(screen.getByTestId('goal-page').textContent).toBe('tgl2 from /team/s1/inbox?issue=g2');
+    fireEvent.click(screen.getByRole('button', { name: 'go-back' }));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('inbox-row').find((r) => r.getAttribute('aria-current'))?.textContent).toContain('Dock'),
+    );
+    expect(screen.getByTestId('goal-detail').textContent).toBe('s1/tgl2');
+  });
+
+  it('an unblock request row says it is waiting on me and opens that task', async () => {
+    api.get.mockResolvedValue([
+      item({ id: 'b1', issue_id: 'i1', issue_title: 'Blocked', type: 'unblock_request', details: { ask: 'acc-批预算' }, read: true }),
+    ]);
+    renderAt();
+    const row = await screen.findByTestId('inbox-row');
+    expect(row.textContent).toContain('labels.unblock_request');
+    fireEvent.click(row);
+    expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i1');
   });
 });
 

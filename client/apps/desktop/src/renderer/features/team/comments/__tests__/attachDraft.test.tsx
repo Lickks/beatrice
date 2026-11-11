@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { post, get, upload } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), upload: vi.fn() }));
@@ -36,7 +37,16 @@ vi.mock('../../issues/catalog', async (orig) => ({
   }),
 }));
 
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock('react-router-dom', async (orig) => ({ ...((await orig()) as object), useNavigate: () => navigate }));
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => ({ confirmThree: vi.fn() }) }));
+vi.mock('../../useTeamMe', () => ({ useTeamMe: () => ({ id: 'u1', username: 'alice', display_name: 'Alice' }) }));
+vi.mock('../../workflows/useIssueStatuses', () => ({
+  useIssueStatuses: () => ({ loaded: false, statuses: [], workflow: null, handlerLabel: () => '', handlerLabelFor: () => '' }),
+}));
+
 import { ChatComposer } from '../../chat/ChatComposer';
+import { CreateIssueDialog } from '../../issues/CreateIssueDialog';
 import { CommentComposer } from '../../issues/detail/CommentComposer';
 import type { UploadedBlob } from '../../issues/attachments';
 import type { TeamIssue } from '../../issues/types';
@@ -223,5 +233,170 @@ describe('chat composer paste', () => {
     await waitFor(() => expect(upload).toHaveBeenCalled()); // 文件读完才开始传
     await act(async () => done(blob('p1', 'shot.png')));
     await waitFor(() => expect(send().disabled).toBe(false));
+  });
+});
+
+// 附件小条的上传：回形针选的文件转圈、传的期间挡住发送并写明原因，传完才能发，发出去的是普通附件（不进正文）
+describe('comment tray uploads (acc)', () => {
+  const sentPost = () => post.mock.calls.find(([p]) => p === '/team/v1/issues/i1/comments');
+
+  it('a file picked with the paperclip spins in the tray, blocks sending with the reason until it lands, then goes out as a plain attachment', async () => {
+    let finish: (b: UploadedBlob) => void = () => {};
+    upload.mockReturnValue(new Promise<UploadedBlob>((r) => (finish = r)));
+    render(<CommentComposer issue={ISSUE} runs={[]} />);
+    const box = screen.getByLabelText(/^comment\.placeholder/) as HTMLElement & { editor: { commands: { insertContent: (t: string) => void } } };
+    act(() => box.editor.commands.insertContent('acc 带大文件'));
+    fireEvent.change(document.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: { files: [new File(['x'], 'big.bin', { type: 'application/octet-stream' })] },
+    });
+    await waitFor(() => expect(document.querySelector('[data-attachment-chip="big.bin"]')).toBeTruthy());
+    expect(screen.getByLabelText('upload.uploadingLabel|big.bin')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'comment.send' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('upload.blocked')).toBeTruthy();
+
+    await act(async () => finish(blob('b5', 'big.bin')));
+    await waitFor(() => expect(screen.queryByLabelText('upload.uploadingLabel|big.bin')).toBeNull());
+    expect(screen.getByRole('button', { name: 'upload.remove big.bin' })).toBeTruthy();
+    expect(screen.queryByText('upload.blocked')).toBeNull();
+    await waitFor(() => expect((screen.getByRole('button', { name: 'comment.send' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(document.querySelector('[data-file-card]')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'comment.send' }));
+    await waitFor(() => expect(sentPost()).toBeTruthy());
+    expect(sentPost()?.[1]).toMatchObject({ attachment_ids: ['b5'], inline_attachment_ids: [] });
+    expect(String(sentPost()?.[1].content)).not.toMatch(/attachment:\/\//);
+  });
+
+  it('a non-image pasted into the body goes to the tray, not the body; the comment is sent with it and no link in the text', async () => {
+    upload.mockResolvedValue(blob('p2', 'acc-paste.txt'));
+    render(<CommentComposer issue={ISSUE} runs={[]} />);
+    const box = screen.getByLabelText(/^comment\.placeholder/) as HTMLElement & { editor: { commands: { insertContent: (t: string) => void } } };
+    act(() => box.editor.commands.insertContent('acc 看文件'));
+    pasteFiles(box, [new File(['x'], 'acc-paste.txt', { type: 'text/plain' })]);
+    await waitFor(() => expect(document.querySelector('[data-attachment-chip="acc-paste.txt"]')).toBeTruthy());
+    expect(document.querySelector('[data-file-card]')).toBeNull();
+    await waitFor(() => expect((screen.getByRole('button', { name: 'comment.send' }) as HTMLButtonElement).disabled).toBe(false));
+
+    fireEvent.click(screen.getByRole('button', { name: 'comment.send' }));
+    await waitFor(() => expect(sentPost()).toBeTruthy());
+    expect(sentPost()?.[1]).toMatchObject({ attachment_ids: ['p2'], inline_attachment_ids: [] });
+    expect(String(sentPost()?.[1].content)).not.toMatch(/attachment:\/\//);
+  });
+
+  it('after a refresh with AB typed, a picked file then a dropped one sit in the tray in that order, and the body stays AB', async () => {
+    commentDrafts.setContent(KEY, 'AB');
+    resetCommentDraftsForTest();
+    upload.mockResolvedValueOnce(blob('f1', 'acc-first.txt')).mockResolvedValueOnce(blob('f2', 'acc-second.txt'));
+    render(<CommentComposer issue={ISSUE} runs={[]} />);
+    const box = screen.getByLabelText(/^comment\.placeholder/) as HTMLElement & { editor: { getJSON: () => unknown } };
+    expect(JSON.stringify(box.editor.getJSON())).toContain('AB');
+
+    fireEvent.change(document.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: { files: [new File(['x'], 'acc-first.txt', { type: 'text/plain' })] },
+    });
+    await waitFor(() => expect(document.querySelector('[data-attachment-chip="acc-first.txt"]')).toBeTruthy());
+    const zone = document.querySelector(`[data-comment-draft="${KEY}"]`) as HTMLElement;
+    fireEvent.drop(zone, { dataTransfer: { types: ['Files'], files: [new File(['y'], 'acc-second.txt', { type: 'text/plain' })] } });
+    await waitFor(() => expect(document.querySelector('[data-attachment-chip="acc-second.txt"]')).toBeTruthy());
+
+    const names = () => [...document.querySelectorAll('[data-attachment-chip]')].map((el) => el.getAttribute('data-attachment-chip'));
+    await waitFor(() => expect(names()).toEqual(['acc-first.txt', 'acc-second.txt']));
+    expect(JSON.stringify(box.editor.getJSON())).not.toContain('attachment://');
+    expect(commentDrafts.get(KEY).content).toBe('AB');
+  });
+
+  it('a reply box: a file dropped on its outer ring goes to the reply tray, the body stays AB, and the reply goes out as a plain attachment', async () => {
+    upload.mockResolvedValue(blob('r1', 'acc-reply-ring.txt'));
+    render(<CommentComposer issue={ISSUE} runs={[]} parentId="c1" />);
+    const box = screen.getByLabelText(/^comment\.replyPlaceholder/) as HTMLElement & { editor: { commands: { insertContent: (t: string) => void } } };
+    act(() => box.editor.commands.insertContent('AB'));
+    const zone = document.querySelector('[data-comment-draft]') as HTMLElement;
+    fireEvent.drop(zone, { dataTransfer: { types: ['Files'], files: [new File(['x'], 'acc-reply-ring.txt', { type: 'text/plain' })] } });
+    await waitFor(() => expect(document.querySelector('[data-attachment-chip="acc-reply-ring.txt"]')).toBeTruthy());
+    expect(document.querySelector('[data-file-card]')).toBeNull();
+    expect(JSON.stringify(box.editor.getJSON())).not.toContain('attachment://');
+    await waitFor(() => expect((screen.getByRole('button', { name: 'comment.send' }) as HTMLButtonElement).disabled).toBe(false));
+
+    fireEvent.click(screen.getByRole('button', { name: 'comment.send' }));
+    await waitFor(() => expect(sentPost()).toBeTruthy());
+    expect(sentPost()?.[1]).toMatchObject({ parent_id: 'c1', attachment_ids: ['r1'], inline_attachment_ids: [] });
+    expect(String(sentPost()?.[1].content)).toContain('AB');
+    expect(String(sentPost()?.[1].content)).not.toMatch(/attachment:\/\//);
+  });
+});
+
+// 对话输入框：附件还在传时回车也发不出去；传完待发条上有「移除 <文件>」，回车照常发
+describe('chat composer while a file uploads (acc)', () => {
+  const chatProps = (over: Partial<ComponentProps<typeof ChatComposer>> = {}) => ({
+    spaceId: 's1',
+    value: 'acc 带大文件',
+    onChange: vi.fn(),
+    attachments: [] as UploadedBlob[],
+    onAttachments: vi.fn(),
+    name: 'Eve',
+    employees: [],
+    onPickEmployee: () => {},
+    disabled: false,
+    running: false,
+    sending: false,
+    error: null,
+    projects: [],
+    projectId: null,
+    onProject: () => {},
+    onSend: vi.fn(),
+    onStop: () => {},
+    ...over,
+  });
+
+  it('Enter does not send while the file is uploading; after it lands the removable chip shows and Enter sends', async () => {
+    let finish: (b: UploadedBlob) => void = () => {};
+    upload.mockReturnValue(new Promise<UploadedBlob>((r) => (finish = r)));
+    const onSend = vi.fn();
+    const props = chatProps({ onSend });
+    const view = render(<ChatComposer {...props} />);
+    const input = screen.getByRole('textbox', { name: 'input.label' });
+    fireEvent.paste(input, { clipboardData: { files: [new File(['x'], 'acc-big.bin', { type: 'application/octet-stream' })], getData: () => '' } });
+    await waitFor(() => expect((screen.getByRole('button', { name: 'input.send' }) as HTMLButtonElement).disabled).toBe(true));
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSend).not.toHaveBeenCalled();
+
+    await act(async () => finish(blob('big', 'acc-big.bin')));
+    expect(props.onAttachments).toHaveBeenCalledWith([blob('big', 'acc-big.bin')]);
+    view.rerender(<ChatComposer {...props} attachments={[blob('big', 'acc-big.bin')]} />);
+    expect(screen.getByRole('button', { name: 'input.removeAttachment|acc-big.bin' })).toBeTruthy();
+    await waitFor(() => expect((screen.getByRole('button', { name: 'input.send' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSend).toHaveBeenCalledTimes(1);
+  });
+});
+
+// 新建任务弹窗的描述：图片拖进编辑器，嵌进描述、不进附件小条，创建时按 inline_attachment_ids 提交
+describe('new issue description drop (acc)', () => {
+  it('a picture dropped into the description editor is embedded in the description, not in the tray, and creates with it inline', async () => {
+    // jsdom 没有布局，编辑器聚焦时量光标用
+    const rect = { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) };
+    for (const proto of [Range.prototype, Element.prototype] as unknown as Record<string, unknown>[]) {
+      proto.getClientRects ??= () => [];
+      proto.getBoundingClientRect ??= () => rect;
+    }
+    upload.mockResolvedValue(blob('d1', 'acc-new.png'));
+    render(<CreateIssueDialog spaceId="s1" open onOpenChange={() => {}} />);
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'T' } });
+    const ed = (await screen.findByLabelText('create.descriptionPlaceholder')) as HTMLElement & { editor: { getJSON: () => unknown } };
+    // 投放位置要 posAtCoords 定光标，jsdom 没有布局：给一个落在正文开头的位置
+    (ed.editor as unknown as { view: { posAtCoords: () => unknown } }).view.posAtCoords = () => ({ pos: 1, inside: -1 });
+    fireEvent.drop(ed, { dataTransfer: { types: ['Files'], files: [new File(['x'], 'acc-new.png', { type: 'image/png' })], getData: () => '' } });
+    await waitFor(() => expect(JSON.stringify(ed.editor.getJSON())).toContain('attachment://d1'));
+    expect(document.querySelector('[data-attachment-chip="acc-new.png"]')).toBeNull();
+
+    const submit = () => screen.getByRole('button', { name: 'create.submit' }) as HTMLButtonElement;
+    await waitFor(() => expect(submit().disabled).toBe(false));
+    fireEvent.click(submit());
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        '/team/v1/spaces/s1/issues',
+        expect.objectContaining({ description: '![acc-new.png](attachment://d1)', attachment_ids: [], inline_attachment_ids: ['d1'] }),
+      ),
+    );
   });
 });

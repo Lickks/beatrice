@@ -1,8 +1,7 @@
-// Team · 体验对齐 Multica 第五轮 · 项目描述的 @ 候选（桌面）：D-1574 ~ D-1575。
-// D-1574 描述里 @ 选任务；D-1575 打任务编号变提及。项目描述不收文件（附件只在任务和评论里）。
+// D-1575 打任务编号变提及。项目描述不收文件（附件只在任务和评论里）。
 // 粘贴 / 拖放用页面里构造的 ClipboardEvent / DragEvent（带 DataTransfer 里的 File）派发，和系统剪贴板、真拖动走同一段处理。
 import assert from 'node:assert/strict';
-import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
+import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, test, USER } from './desktop.mjs';
 
 let page;
 let me;
@@ -77,19 +76,6 @@ after(async () => {
     await detach();
   }
   if (errors.length) throw new AggregateError(errors, '收尾失败');
-});
-
-test(acc.case('D-1574', '项目描述里打 @：弹出提及候选（在编辑器下方），选一个任务 → 变成提及标签，存成 mention://issue/…'), async () => {
-  const space = await createSpace();
-  const other = await createIssue(space, {});
-  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj'), description: '见' } });
-  await openProject(space, project);
-  await focusDescription();
-  await page.keyboard.type(` @${other.title.slice(0, 12)}`);
-  const list = page.getByRole('listbox', { name: '提及', exact: true });
-  await list.waitFor();
-  await press(list.getByRole('option').first());
-  await until(async () => ((await getProject(project)).description ?? '').includes(`mention://issue/${other.id}`), '服务端项目描述里没有任务提及', 6_000);
 });
 
 test(acc.case('D-1575', '项目描述里打完任务编号再敲空格：自动变成任务提及标签，存成 mention://issue/…'), async () => {

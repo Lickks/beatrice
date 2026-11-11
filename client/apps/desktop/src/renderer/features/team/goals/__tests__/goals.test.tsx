@@ -468,6 +468,30 @@ describe('GoalDetailPage', () => {
     expect(wait.textContent).toContain('ladder.1');
   });
 
+  it('a question pause shows the question with one reply box and no continue button; the reply goes to the goal comments', async () => {
+    api.post.mockResolvedValue({});
+    respond({
+      '/team/v1/goals/g1': detail({
+        paused: true,
+        pause_reason: 'question',
+        wait: { kind: 'paused', reason: 'question' },
+        pause_detail: { question: 'Which database should the migration target?' },
+      } as Partial<GoalDetail>),
+    });
+    renderAt('/team/s1/goals/g1');
+    const banner = await screen.findByTestId('goal-paused-banner');
+    expect(banner.textContent).toContain('pause.reason.question');
+    expect(banner.textContent).toContain('Which database should the migration target?');
+    // 只有一个回复框，页面上没有「继续」
+    expect(within(banner).getAllByRole('textbox')).toHaveLength(1);
+    expect(within(banner).queryByRole('button', { name: 'pause.resume' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'pause.resume' })).toBeNull();
+
+    fireEvent.change(within(banner).getByRole('textbox'), { target: { value: 'use Postgres' } });
+    fireEvent.click(within(banner).getByRole('button', { name: 'pause.reply' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/goals/g1/comments', { content: 'use Postgres' }));
+  });
+
   it('lets the proposer edit the sections and sends only what changed', async () => {
     api.patch.mockResolvedValue({});
     respond({ '/team/v1/goals/g1': detail() });

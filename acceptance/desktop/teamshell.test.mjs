@@ -1,7 +1,7 @@
-// Team 外壳：D-201 切换器与团队布局；D-202 回到上次所在模式；D-203 个人模式下看得到各团队空间待处理数量；
-// D-259 导航收起、新建任务入口、分组折叠和账号栏；D-260 在团队空间之间切换时停在同类页面；
+// D-202 回到上次所在模式。
+// D-260 在团队空间之间切换时停在同类页面。
 // D-276 切模式回到各自上次的页面，记的任务被删了就回收件箱；D-287 切换按钮上的未读数，点有未读的空间进收件箱；D-2000 未读数到两位数照常显示；
-// D-288 导航收起后顶栏的头像切换按钮；D-290 收起的分组标题标出当前页；D-465 切换器是侧栏抬头；
+// D-465 切换器是侧栏抬头。
 // D-466 两种模式侧栏前几行逐行对齐；D-467 个人模式的 C / Ctrl+K 快捷键；
 // D-1360 ~ D-1363 置顶区折叠 / 取消置顶、新建任务草稿小圆点、没填标题的创建按钮提示；D-2016 账号栏火焰图标打开更新公告。
 // 团队空间、成员、任务都经控制面 /team/v1 对外接口准备，收尾删掉。
@@ -86,9 +86,6 @@ async function freshSolo() {
   await switcher().waitFor();
 }
 
-/** 下拉项里团队空间名后面的数字。 */
-const badge = (text, space) => (text.split(space.name)[1] ?? '').trim();
-
 async function openSwitcher() {
   await press(switcher());
   await page.getByRole('menuitem').first().waitFor();
@@ -103,32 +100,6 @@ async function enterSpace(space) {
   await waitHash((h) => h === `#/team/${space.id}/inbox`, '点了团队空间没有进到它的收件箱');
   await teamNav().waitFor();
 }
-
-test(acc.case('D-201', '切换器列出「个人」、团队空间和新建；进团队空间换成团队布局，切回个人复原'), async () => {
-  const me = await login(USER, PASSWORD);
-  const space = await createSpace(me.token);
-  await freshSolo();
-
-  await openSwitcher();
-  const items = await page.getByRole('menuitem').allInnerTexts();
-  assert.equal(items[0].trim(), '个人', `第一项应是「个人」：${items}`);
-  assert.equal(items.at(-1).trim(), '新建团队空间', `最后一项应是「新建团队空间」：${items}`);
-  assert.ok(items.some((t) => t.includes(space.name)), `下拉里没有 ${space.name}：${items}`);
-  await page.keyboard.press('Escape');
-
-  await enterSpace(space);
-  const links = (await teamNav().getByRole('link').allInnerTexts()).map((t) => t.trim());
-  assert.deepEqual(links, ['收件箱', '我的任务', '对话', '目标', '任务', '项目', '自动化', '数字员工', '小队', 'Skill', '用量']);
-  for (const group of ['工作', 'AI 团队']) {
-    await seen(teamNav().getByText(group, { exact: true }), `导航里没有分组「${group}」`);
-  }
-  await seen(page.getByRole('heading', { name: '收件箱', exact: true }), '中间不是收件箱');
-
-  await openSwitcher();
-  await press(soloItem());
-  await waitHash((h) => h.startsWith('#/cc-agent'), '点了「个人」没有回到个人界面');
-  await teamNav().waitFor({ state: 'detached' });
-});
 
 test(acc.case('D-202', '回到上次所在的模式'), async () => {
   const me = await login(USER, PASSWORD);
@@ -148,75 +119,6 @@ test(acc.case('D-202', '回到上次所在的模式'), async () => {
   await go(page, '#/settings?tab=general');
   await go(page, '#/');
   await waitHash((h) => h.startsWith('#/cc-agent'), '切回个人后没有留在个人界面');
-});
-
-test(acc.case('D-203', '个人模式下切换器里看得到团队空间的待处理数量'), async () => {
-  const me = await login(USER, PASSWORD);
-  const username = accName('tmp').replace(/-/g, '_');
-  const created = await admin('admin_operator_create', { username, display_name: username, node_id: 'node_a' });
-  cleanups.push(async () => {
-    await admin('admin_operator_node_data_cleanup', { name: username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
-    await admin('admin_operator_delete', { name: username });
-  });
-  const other = await login(username, String(created.initial_password));
-  const space = await createSpace(other.token);
-  await api('POST', `/team/v1/spaces/${space.id}/members`, { token: other.token, body: { user_id: me.userId, role: 'member' } });
-  await api('POST', `/team/v1/spaces/${space.id}/issues`, {
-    token: other.token,
-    body: { title: 'acc-待我处理', assignee_type: 'member', assignee_id: me.userId },
-  });
-
-  await freshSolo();
-  const deadline = Date.now() + 15_000;
-  let text = '';
-  while (Date.now() < deadline) {
-    await openSwitcher();
-    text = await page.getByRole('menuitem', { name: new RegExp(space.name) }).innerText();
-    if (badge(text, space) === '1') break;
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(1000);
-  }
-  assert.equal(badge(text, space), '1', `团队空间旁没有显示待处理数量 1：${text}`);
-  await page.keyboard.press('Escape');
-});
-
-test(acc.case('D-259', '团队导航：收起 / Ctrl+B 展开、「新建任务」和 C 键打开新建窗口、分组可折叠、底部有账号栏'), async () => {
-  const me = await login(USER, PASSWORD);
-  const space = await createSpace(me.token);
-  await freshSolo();
-  await enterSpace(space);
-
-  const toggle = page.getByRole('button', { name: '切换侧边栏', exact: true });
-  const work = teamNav().getByRole('button', { name: '工作', exact: true });
-  try {
-    // 账号栏在「团队导航」地标外面（不算导航项，D-201 只数导航链接）
-    await seen(page.getByRole('link', { name: /^设置，当前用户：/ }), '导航底部没有账号栏');
-
-    await press(toggle);
-    await teamNav().waitFor({ state: 'hidden' });
-    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+B' : 'Control+B');
-    await teamNav().waitFor();
-
-    const dialog = page.getByRole('dialog', { name: '新建任务' });
-    await press(teamNav().getByRole('button', { name: '新建任务', exact: true }));
-    await seen(dialog, '点导航「新建任务」没有弹出新建窗口');
-    await page.keyboard.press('Escape');
-    await dialog.waitFor({ state: 'detached' });
-    await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
-    await page.keyboard.press('c');
-    await seen(dialog, '按 C 没有弹出新建窗口');
-    await page.keyboard.press('Escape');
-    await dialog.waitFor({ state: 'detached' });
-
-    await press(work);
-    await teamNav().getByRole('link', { name: '项目', exact: true }).waitFor({ state: 'detached' });
-    await press(work);
-    await seen(teamNav().getByRole('link', { name: '项目', exact: true }), '再点「工作」后分组没有展开');
-  } finally {
-    // 收起状态和分组折叠都记在本机，放回展开
-    if ((await toggle.getAttribute('aria-expanded').catch(() => 'true')) === 'false') await press(toggle);
-    if ((await work.getAttribute('aria-expanded').catch(() => 'true')) === 'false') await press(work);
-  }
 });
 
 test(acc.case('D-260', '在团队空间 A 的任务页从切换器换到团队空间 B → 进到 B 的任务页'), async () => {
@@ -335,28 +237,6 @@ test(acc.case('D-2000', '个人模式切换按钮上未读数超过 9 仍显示�
     await page.waitForTimeout(1000);
   }
   assert.equal(count, expected, `切换按钮上的未读数应从 ${before} 变成 ${expected}`);
-});
-
-test(acc.case('D-288', '团队导航收起后，左上角仍有只显示头像的切换按钮，能切回个人'), async () => {
-  const me = await login(USER, PASSWORD);
-  const space = await createSpace(me.token);
-  await freshSolo();
-  await enterSpace(space);
-
-  const toggle = page.getByRole('button', { name: '切换侧边栏', exact: true });
-  try {
-    await press(toggle);
-    await teamNav().waitFor({ state: 'hidden' });
-    await seen(switcher(), '导航收起后找不到切换按钮');
-    const text = (await switcher().innerText()).trim();
-    assert.ok(!text.includes(space.name), `收起后的切换按钮应只显示头像：${text}`);
-    await openSwitcher();
-    await press(soloItem());
-    await waitHash((h) => h.startsWith('#/cc-agent'), '从收起后的切换按钮点「个人」没有回到个人界面');
-  } finally {
-    // 收起状态个人和团队共用、记在本机，放回展开
-    if ((await toggle.getAttribute('aria-expanded').catch(() => 'true')) === 'false') await press(toggle);
-  }
 });
 
 test(acc.case('D-465', '切换器是侧栏抬头：标题栏下面单独一行、和导航同宽；当前空间只打对勾不挂未读；个人模式显示「个人」'), async () => {
@@ -479,27 +359,6 @@ test(acc.case('D-467', '个人模式：按 C 新建，Ctrl+K 打开侧栏搜索�
   await seen(auto, '清空搜索后「自动化」没有回来');
   await seen(plugins, '清空搜索后「插件」没有回来');
   await blur();
-});
-
-test(acc.case('D-290', '收起「工作」分组时当前在「任务」页：标题变成选中样式并写出「任务」'), async () => {
-  const me = await login(USER, PASSWORD);
-  const space = await createSpace(me.token);
-  await freshSolo();
-  await enterSpace(space);
-
-  await press(teamNav().getByRole('link', { name: '任务', exact: true }));
-  await waitHash((h) => h === `#/team/${space.id}/issues`, '点「任务」没有进任务页');
-  const work = teamNav().getByRole('button', { name: '工作', exact: true });
-  const plainBg = await work.evaluate((el) => getComputedStyle(el).backgroundColor);
-  try {
-    await press(work);
-    await teamNav().getByRole('link', { name: '任务', exact: true }).waitFor({ state: 'detached' });
-    assert.equal((await work.innerText()).replace(/\s+/g, ''), '工作任务', '收起的「工作」标题没有写出当前页「任务」');
-    assert.notEqual(await work.evaluate((el) => getComputedStyle(el).backgroundColor), plainBg, '收起的「工作」标题没有选中底色');
-  } finally {
-    if ((await work.getAttribute('aria-expanded').catch(() => 'true')) === 'false') await press(work);
-  }
-  assert.equal((await work.innerText()).trim(), '工作', '展开后标题应恢复成「工作」');
 });
 
 async function until(pred, label, timeoutMs = 10_000) {

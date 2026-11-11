@@ -1,5 +1,5 @@
 // D-1741 小队详情队长头像悬停卡；D-1742 泳道标题上的负责人头像悬停卡。
-// D-1743 项目页搜索框拼音；D-1744 小队「添加成员」搜索框拼音；D-1745 泳道整条拖动改顺序、刷新后还在、「无项目」泳道固定在最后。
+// D-1744 小队「添加成员」搜索框拼音；D-1745 泳道整条拖动改顺序、刷新后还在、「无项目」泳道固定在最后。
 // cons-12（侧栏拖动排序）不写：Multica 只有置顶条目能拖，我们本来就一样（D-725 已验）。D-1746 ~ D-1759 未使用。
 // 团队空间、项目、任务、数字员工经控制面 /team/v1 对外接口准备，收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
@@ -107,31 +107,6 @@ test(acc.case('D-1742', '任务泳道视图按负责人分道：悬停泳道标�
   await go(page, `#/team/${space.id}/issues`);
   await chooseMode('泳道');
   await hoverCard(page.locator(`[data-lane] [data-member-link="${me.userId}"]`).first(), 'member', '泳道标题上悬停负责人头像没有弹出资料卡');
-});
-
-test(acc.case('D-1743', '项目页搜索框输入拼音（全拼、首字母）能找到中文标题的项目，输入不相干的拼音就找不到'), async () => {
-  const space = await createSpace();
-  // 拼音是从标题开头往后匹配的，所以带 acc- 前缀的标题要连前缀一起输入
-  const tail = accName('x').slice(-8);
-  const zs = await createProject(space, { title: `acc-张三-${tail}` });
-  const ls = await createProject(space, { title: `acc-李四-${tail}` });
-  await go(page, `#/team/${space.id}/projects`);
-  const row = (p) => page.getByText(p.title, { exact: true });
-  await row(zs).first().waitFor();
-  await row(ls).first().waitFor();
-
-  const search = page.getByRole('textbox', { name: '搜索项目', exact: true });
-  await search.fill('acc-zhangsan');
-  await row(zs).first().waitFor();
-  await row(ls).first().waitFor({ state: 'detached' });
-
-  await search.fill('acc-zs');
-  await row(zs).first().waitFor();
-  await row(ls).first().waitFor({ state: 'detached' });
-
-  await search.fill('acc-lisi');
-  await row(ls).first().waitFor();
-  await row(zs).first().waitFor({ state: 'detached' });
 });
 
 test(acc.case('D-1744', '小队详情「添加成员」弹窗的搜索框输入拼音能找到中文名字的数字员工'), async () => {

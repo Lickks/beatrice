@@ -4,9 +4,7 @@
 // 粘贴 / 拖放用页面里构造的 ClipboardEvent / DragEvent（带 DataTransfer 里的 File）派发，回形针用选文件框，和真操作走同一段处理。
 // 团队空间、任务、评论、项目经控制面对外接口准备，收尾删团队空间（项目、上传的文件随之删除）。
 import assert from 'node:assert/strict';
-import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER, WEEKLY } from './desktop.mjs';
-
-const weekly = { skip: !WEEKLY && '每周档' };
+import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
 
 let page;
 let me;
@@ -72,8 +70,6 @@ function dispatch(locator, kind, files) {
 const png = (name) => ({ name, type: 'image/png', base64: PNG_BASE64 });
 const txt = (name) => ({ name, type: 'text/plain', text: name });
 
-/** 回形针右边附件小条上的附件；给了名字只找那一个 */
-const draftChip = (name) => page.locator(name ? `[data-attachment-chip="${name}"]` : '[data-attachment-chip]');
 /** 传完的附件：小条上的文件名是能点开预览的按钮 */
 const uploadedChip = (root, name) => root.locator(`[data-attachment-chip="${name}"]`).getByRole('button', { name, exact: true });
 const fileCard = (editor, name) => editor.locator('[data-file-card]').filter({ hasText: name });
@@ -98,17 +94,13 @@ const sequence = (editor) =>
     return out;
   });
 
-const commentBox = () => page.getByRole('textbox', { name: /^写评论/ });
-const composer = () => page.locator('[data-comment-draft]').filter({ has: commentBox() });
 const descEditor = () => page.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
 const issueBar = () => page.locator('[data-issue-reactions]');
 const issueDialog = () => page.getByRole('dialog', { name: '新建任务' });
-const issueDesc = () => issueDialog().getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
 const projectEditor = () => page.getByRole('textbox', { name: '写点项目背景、目标、约定……', exact: true });
 const projectDialog = () => page.getByRole('dialog', { name: '新建项目' });
 const projectDesc = () => projectDialog().getByRole('textbox', { name: '描述', exact: true });
 const thread = (root) => page.locator(`[data-thread="${root.id}"]`);
-const replyBox = (root) => thread(root).getByRole('textbox', { name: '回复…' });
 
 const postComment = (issue, content, parent_id) => api('POST', `/team/v1/issues/${issue.id}/comments`, { body: { content, parent_id } });
 const getComments = (issue) => api('GET', `/team/v1/issues/${issue.id}/comments`);
@@ -122,10 +114,6 @@ async function openIssueDialog(space) {
   await go(page, `#/team/${space.id}/issues`);
   await press(page.getByRole('main').getByRole('button', { name: '新建任务', exact: true }));
   await issueDialog().waitFor();
-}
-
-async function createdIssue(space, title) {
-  return until(async () => (await api('GET', `/team/v1/spaces/${space.id}/issues?q=${encodeURIComponent(title)}`)).issues[0], `任务「${title}」没建出来`);
 }
 
 /** 在编辑器里打 AB，把光标放在 A、B 之间 */
@@ -156,46 +144,6 @@ after(async () => {
     await detach();
   }
   if (errors.length) throw new AggregateError(errors, '收尾失败');
-});
-
-test(acc.case('D-1781', '评论框里打了「AB」没发，刷新页面后不点评论框，直接点回形针选文件、再往评论框外圈拖一个文件 → 两个都在附件小条里，顺序是选的在前、拖的在后，正文还是「AB」'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space);
-  await openIssue(space, issue);
-  await commentBox().click();
-  await page.keyboard.type('AB');
-  await page.waitForTimeout(1500);
-  await page.reload();
-  await page.getByRole('textbox', { name: '标题', exact: true }).waitFor();
-  await until(async () => ((await commentBox().innerText().catch(() => '')) || '').includes('AB'), '刷新后草稿没了');
-
-  await composer().locator('input[type="file"]').setInputFiles(file('acc-first.txt'));
-  await uploadedChip(composer(), 'acc-first.txt').waitFor();
-  await dispatch(composer(), 'drop', [txt('acc-second.txt')]);
-  await uploadedChip(composer(), 'acc-second.txt').waitFor();
-  assert.deepEqual(await sequence(commentBox()), ['AB'], '文件不该进正文');
-  const names = await composer().locator('[data-attachment-chip]').evaluateAll((els) => els.map((el) => el.getAttribute('data-attachment-chip')));
-  assert.deepEqual(names, ['acc-first.txt', 'acc-second.txt'], `两个文件的顺序不对：${names}`);
-});
-
-test(acc.case('D-1782', '讨论底部的回复框：点开、打「AB」，往这条讨论的回复框外圈拖入文件 → 进回复框的附件小条，正文还是「AB」；发送 → 回复带着这个普通附件'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space);
-  const root = await postComment(issue, '/note acc-讨论首条');
-  await openIssue(space, issue);
-
-  await press(thread(root).getByRole('button', { name: '回复…', exact: true }));
-  await replyBox(root).waitFor();
-  await until(() => replyBox(root).evaluate((el) => el === document.activeElement), '点进去后光标没落进回复框');
-  await page.keyboard.type('AB');
-  const draft = thread(root).locator('[data-comment-draft]');
-  await dispatch(draft, 'drop', [txt('acc-reply-ring.txt')]);
-  await uploadedChip(draft, 'acc-reply-ring.txt').waitFor();
-  assert.deepEqual(await sequence(replyBox(root)), ['AB'], '拖入的文件不该进回复正文');
-
-  await press(thread(root).getByRole('button', { name: '发送', exact: true }));
-  const reply = await until(async () => (await getComments(issue)).find((c) => c.parent_id === root.id), '回复没发出去');
-  assert.deepEqual(embeddedOf(reply), [['acc-reply-ring.txt', false]], '回复附件该是普通附件');
 });
 
 test(acc.case('D-1783', '编辑已有评论：编辑框外圈拖入一个文件、再点回形针选一个 → 都进编辑框的附件小条，不进正文；保存 → 两个附件都是普通附件，评论正文没有链接，评论卡片下面列出这两个附件'), async () => {
@@ -263,25 +211,6 @@ test(acc.case('D-1785', '任务描述里已经有「AB」，打开任务后不�
   assert.equal(got.description, 'AB', `描述不该变：${got.description}`);
 });
 
-test(acc.case('D-1786', '新建任务弹窗（手动）：描述里打「AB」，点回形针选文件、往弹窗边缘拖入一张图 → 都进回形针右边的附件小条，描述还是「AB」；创建 → 两个附件都是普通附件，描述里没有链接'), async () => {
-  const space = await createSpace();
-  await openIssueDialog(space);
-  const title = accName('issue');
-  await issueDialog().getByLabel('标题', { exact: true }).fill(title);
-  await typeABCaretMiddle(issueDesc());
-
-  await issueDialog().locator('input[type="file"]').setInputFiles(file('acc-dlg-clip.txt'));
-  await uploadedChip(issueDialog(), 'acc-dlg-clip.txt').waitFor();
-  await dispatch(issueDialog(), 'drop', [png('acc-dlg-ring.png')]);
-  await uploadedChip(issueDialog(), 'acc-dlg-ring.png').waitFor();
-  assert.deepEqual(await sequence(issueDesc()), ['AB'], '回形针选的、拖到弹窗边缘的文件不该进描述');
-
-  await press(issueDialog().getByRole('button', { name: '创建任务', exact: true }));
-  const got = await getIssue(await createdIssue(space, title));
-  assert.deepEqual(embeddedOf(got), [['acc-dlg-clip.txt', false], ['acc-dlg-ring.png', false]], '新任务的附件该是普通附件');
-  assert.doesNotMatch(got.description ?? '', /attachment:\/\//, `描述里不该有附件链接：${got.description}`);
-});
-
 test(acc.case('D-1787', '新建任务弹窗切到「用数字员工创建」：输入框里打「AB」，点回形针选文件、往弹窗拖入一个文件 → 都进回形针右边的附件小条，输入框还是「AB」；收尾关掉不提交'), async () => {
   const space = await createSpace();
   cleanups.push(() => page.evaluate(() => localStorage.setItem('beatrice.team.createIssueMode', 'manual')).catch(() => {}));
@@ -343,21 +272,4 @@ test(acc.case('D-1789', '新建项目弹窗：描述里打「AB」、光标放�
   const got = await getProject({ id: projectId });
   assert.match(got.description ?? '', /A[\s\S]*\[acc-np-clip\.txt\]\(attachment:\/\/[^)]+\)[\s\S]*B/, `回形针的链接不在 A、B 之间：${got.description}`);
   assert.match(got.description ?? '', /\[acc-np-drop\.txt\]\(attachment:\/\/[^)]+\)/, '拖入的文件链接不在项目描述里');
-});
-
-test(acc.case('D-1791', '评论框里点回形针选大文件：附件小条上转圈，传的时候「发送」按不了、旁边写「有文件还没传完…」；传完小条上是文件名，才能发送'), weekly, async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space);
-  await openIssue(space, issue);
-  await commentBox().click();
-  await page.keyboard.type('acc 大文件');
-  await composer().locator('input[type="file"]').setInputFiles({ name: 'acc-clip-big.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(48 * 1024 * 1024) });
-  await draftChip('acc-clip-big.bin').first().waitFor({ timeout: 5_000 });
-  const send = composer().getByRole('button', { name: '发送', exact: true });
-  assert.equal(await send.isDisabled(), true, '上传中「发送」还能点');
-  await composer().getByText('有文件还没传完', { exact: false }).first().waitFor();
-
-  await uploadedChip(composer(), 'acc-clip-big.bin').waitFor({ timeout: 120_000 });
-  assert.equal(await commentBox().locator('[data-file-card]').count(), 0, '文件不该嵌进正文');
-  await until(async () => !(await send.isDisabled()), '传完后「发送」仍不可点');
 });

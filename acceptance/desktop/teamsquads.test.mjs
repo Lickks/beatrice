@@ -1,6 +1,5 @@
-// D-321 移出成员点了就移；D-323 在小队详情里新建数字员工并入队。
+// D-323 在小队详情里新建数字员工并入队。
 // D-1670~1672 成员行悬停图标：设为队长 / 查看 / 移出；D-1673~1674 小队指引是富文本编辑器、没改不重写；
-// D-335 详情页头「⋯」里归档小队；D-336 成员名字进员工详情、描述 Esc 放弃 / 点别处保存；D-463 删除已归档的小队。
 // D-1997 成员列叠放头像不画框；D-2004 小队 / 数字员工详情和从小队新建数字员工的标题行是同一套面包屑。
 // 团队空间、数字员工经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
@@ -74,28 +73,6 @@ async function until(pred, label, timeoutMs = 10_000) {
   assert.fail(label);
 }
 
-test(acc.case('D-321', '移出小队成员点了就移，不再确认'), async () => {
-  const me = await login(USER, PASSWORD);
-  const { space, emps: [lead, worker] } = await spaceWithEmployees(me.token, 2);
-  const squad = await api('POST', `/team/v1/spaces/${space.id}/squads`, {
-    token: me.token, body: { name: accName('squad'), leader_id: lead.id },
-  });
-  await api('POST', `/team/v1/squads/${squad.id}/members`, {
-    token: me.token, body: { member_type: 'employee', member_id: worker.id, role: '' },
-  });
-  await go(page, `#/team/${space.id}/squads/${squad.id}`);
-  const workerRow = page.getByRole('listitem', { name: worker.name });
-  await workerRow.waitFor();
-
-  await press(workerRow.getByRole('button', { name: `${worker.name} 的操作` }));
-  await press(page.getByRole('menuitem', { name: '移出小队', exact: true }));
-  await workerRow.waitFor({ state: 'detached' });
-  assert.equal(await page.getByRole('alertdialog').count(), 0, '移出时还弹了确认框');
-  await seen(page.getByText('已移除成员', { exact: true }), '移出后没有「已移除成员」提示');
-  const left = await api('GET', `/team/v1/squads/${squad.id}/members`, { token: me.token });
-  assert.ok(!left.some((m) => m.member_id === worker.id), '移出后服务端成员里还有他');
-});
-
 test(acc.case('D-323', '在小队详情里新建数字员工，建好直接成为小队成员'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emps } = await spaceWithEmployees(me.token, 1);
@@ -119,76 +96,6 @@ test(acc.case('D-323', '在小队详情里新建数字员工，建好直接成�
   const members = await api('GET', `/team/v1/squads/${squad.id}/members`, { token: me.token });
   assert.ok(members.some((m) => m.member_id === created.id), '新数字员工没有加进小队');
   assert.ok((await hash()).endsWith(`/squads/${squad.id}`), '建完离开了小队详情');
-});
-
-test(acc.case('D-335', '小队详情标题行是「小队 › 小队名」面包屑，归档收在页头「⋯」里，确认后回到列表'), async () => {
-  const me = await login(USER, PASSWORD);
-  const { space, emps: [lead] } = await spaceWithEmployees(me.token, 1);
-  const name = accName('squad');
-  const squad = await api('POST', `/team/v1/spaces/${space.id}/squads`, { token: me.token, body: { name, leader_id: lead.id } });
-  await go(page, `#/team/${space.id}/squads/${squad.id}`);
-  const header = page.locator('header').filter({ hasText: name });
-  await seen(header.getByRole('button', { name: '小队', exact: true }), '页头没有回到「小队」的入口');
-  assert.equal(await page.getByRole('button', { name: '归档', exact: true }).count(), 0, '页头还有单独的「归档」按钮');
-
-  await press(header.getByRole('button', { name: '小队操作', exact: true }));
-  await press(page.getByRole('menuitem', { name: '归档小队', exact: true }));
-  const confirmBox = page.getByRole('alertdialog');
-  await confirmBox.getByText('此操作无法撤销').first().waitFor({ timeout: 5_000 });
-  await press(confirmBox.getByRole('button', { name: '归档', exact: true }));
-  await until(async () => (await hash()).endsWith(`/team/${space.id}/squads`), '归档后没有回到小队列表');
-  const left = await api('GET', `/team/v1/spaces/${space.id}/squads`, { token: me.token });
-  assert.ok(!left.some((s) => s.id === squad.id), '服务端列表里还有归档的小队');
-});
-
-test(acc.case('D-336', '小队成员名字点了进数字员工详情；描述按 Esc 放弃，点别处自动保存'), async () => {
-  const me = await login(USER, PASSWORD);
-  const { space, emps: [lead] } = await spaceWithEmployees(me.token, 1);
-  const squad = await api('POST', `/team/v1/spaces/${space.id}/squads`, {
-    token: me.token, body: { name: accName('squad'), leader_id: lead.id, description: 'acc-原描述' },
-  });
-  const description = async () => (await api('GET', `/team/v1/squads/${squad.id}`, { token: me.token })).description;
-  await go(page, `#/team/${space.id}/squads/${squad.id}`);
-  await page.getByRole('listitem', { name: lead.name }).waitFor();
-
-  await press(page.getByRole('button', { name: '描述', exact: true }));
-  const box = page.getByRole('textbox', { name: '描述', exact: true });
-  await box.fill('acc-不要的描述');
-  await box.press('Escape');
-  await box.waitFor({ state: 'detached' });
-  await seen(page.getByText('acc-原描述', { exact: true }), 'Esc 后没有回到原描述');
-  assert.equal(await description(), 'acc-原描述', 'Esc 后服务端描述被改了');
-
-  await press(page.getByRole('button', { name: '描述', exact: true }));
-  await box.fill('acc-新描述');
-  await page.getByRole('heading', { name: '最近工作', exact: true }).click();
-  await box.waitFor({ state: 'detached' });
-  await until(async () => (await description()) === 'acc-新描述', '点别处后描述没有保存到服务端');
-
-  await press(page.getByRole('listitem', { name: lead.name }).getByRole('button', { name: lead.name, exact: true }));
-  await until(async () => (await hash()).endsWith(`/employees/${lead.id}`), '点成员名字没有进入数字员工详情');
-});
-
-test(acc.case('D-463', '已归档的小队行菜单只有「删除」，删掉后「已归档」里也没有'), async () => {
-  const me = await login(USER, PASSWORD);
-  const { space, emps: [lead] } = await spaceWithEmployees(me.token, 1);
-  const name = accName('squad');
-  const squad = await api('POST', `/team/v1/spaces/${space.id}/squads`, { token: me.token, body: { name, leader_id: lead.id } });
-  await api('DELETE', `/team/v1/squads/${squad.id}`, { token: me.token });
-
-  await go(page, `#/team/${space.id}/squads`);
-  await press(page.getByRole('radio', { name: /已归档/ }));
-  const row = page.getByRole('row').filter({ hasText: name });
-  await press(row.getByRole('button', { name: `${name} 的操作` }));
-  const items = (await page.getByRole('menu').getByRole('menuitem').allInnerTexts()).map((t) => t.trim());
-  assert.deepEqual(items, ['删除'], `已归档小队的行菜单不对，实际：${items.join(' / ')}`);
-  await press(page.getByRole('menuitem', { name: '删除', exact: true }));
-  const confirmBox = page.getByRole('alertdialog');
-  await confirmBox.getByText('将被永久删除，「已归档」里也不再显示').first().waitFor({ timeout: 5_000 });
-  await press(confirmBox.getByRole('button', { name: '删除', exact: true }));
-  await row.waitFor({ state: 'detached' });
-  const left = await api('GET', `/team/v1/spaces/${space.id}/squads?include_archived=true`, { token: me.token });
-  assert.ok(!left.some((s) => s.id === squad.id), '服务端「已归档」列表里还有这个小队');
 });
 
 async function squadWithWorker(withWorker = true) {
@@ -261,29 +168,6 @@ test(acc.case('D-1673', '小队指引是富文本编辑器，Markdown 原样存'
   await press(editor.getByRole('button', { name: '保存', exact: true }));
   await until(async () => (await api('GET', `/team/v1/squads/${squad.id}`, { token: me.token })).instructions
     === '**acc 加粗**', '指引没有按 Markdown 原样存到服务端');
-});
-
-test(acc.case('D-1674', '已有的纯文本指引打开不改，保存按钮是灰的，服务端字节不变'), async () => {
-  const { me, space, squad } = await squadWithWorker(false);
-  const legacy = 'acc 旧指引第一行\n1) acc 第二行\n\n\nacc 隔了两个空行';
-  await api('PATCH', `/team/v1/squads/${squad.id}`, { token: me.token, body: { instructions: legacy } });
-  await go(page, `#/team/${space.id}/squads/${squad.id}`);
-  const section = page.getByRole('region', { name: '指引' });
-  await seen(section.getByText('acc 旧指引第一行'), '左栏没有显示已有指引');
-  await press(section.getByRole('button', { name: '编辑' }));
-  const editor = page.getByRole('dialog', { name: '编辑指引' });
-  const box = editor.getByLabel('指引', { exact: true });
-  await seen(box.getByText('acc 旧指引第一行'), '编辑弹窗里没有显示已有指引');
-  assert.ok(await editor.getByRole('button', { name: '保存', exact: true }).isDisabled(), '没改就能点「保存」');
-  await box.click();
-  await press(editor.getByRole('button', { name: '取消', exact: true }));
-  await editor.waitFor({ state: 'detached' });
-  assert.equal(await page.getByRole('alertdialog').count(), 0, '没改动，关弹窗却问要不要放弃');
-  await press(section.getByRole('button', { name: '编辑' }));
-  await seen(editor.getByLabel('指引', { exact: true }), '再次打开编辑弹窗后编辑器没了');
-  await page.waitForTimeout(1_500);
-  const now = await api('GET', `/team/v1/squads/${squad.id}`, { token: me.token });
-  assert.equal(now.instructions, legacy, '没改动指引，服务端的字节却变了');
 });
 
 test(acc.case('D-1997', '小队成员列叠放头像不画框：悬停行上没有描边，头像之间是挖出来的透明缝，有图的头像不垫底色'), async () => {

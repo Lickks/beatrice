@@ -25,6 +25,7 @@ vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()),
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 
+import { toast } from '@/lib/toast';
 import { TeamApiError } from '../api';
 import { IssueCatalogProvider, SpaceCatalogProvider } from '../issues/catalog';
 import { CreateSquadDialog } from '../squads/CreateSquadDialog';
@@ -173,6 +174,29 @@ describe('SquadsPage', () => {
     expect(screen.getAllByRole('button', { name: 'page.new' })).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'page.new' }));
     expect(await screen.findByRole('dialog')).toBeTruthy();
+  });
+
+  it('a squad archived in the list has only 删除 in its row menu, and is gone from 已归档 once deleted', async () => {
+    let archived = [squad('q3', 'Old', 'u-bob', { archived_at: '2026-10-02T00:00:00Z' })];
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s1') return { id: 's1', name: 'Chip', role: 'member' };
+      if (path === '/team/v1/spaces/s1/members') return [member('alice', 'owner'), member('bob', 'member')];
+      if (path === '/team/v1/spaces/s1/squads?include_archived=true') return archived;
+      if (path === '/team/v1/spaces/s1/employees?include_archived=true') return [];
+      throw new Error(`unexpected ${path}`);
+    });
+    api.del.mockImplementation(async () => {
+      archived = [];
+      return {};
+    });
+    render(<MemoryRouter><SpaceCatalogProvider><SquadsPage /></SpaceCatalogProvider></MemoryRouter>);
+    fireEvent.click(screen.getByRole('radio', { name: /scope.archived/ }));
+    expect(await screen.findByText('Old')).toBeTruthy();
+    openMenu('page.rowMenu');
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual(['delete.action']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'delete.action' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/squads/q3?permanent=true'));
+    await waitFor(() => expect(screen.queryByText('Old')).toBeNull());
   });
 
   it('取失败：显示失败页和重试，不写「还没有小队」；重试成功后列出', async () => {
@@ -437,6 +461,50 @@ describe('SquadDetailPage', () => {
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/squads/q1'));
     expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'archive.title', confirmVariant: 'destructive' }));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/team/s1/squads'));
+  });
+
+  it('removes a member from the row menu at once, with a toast and no dialog', async () => {
+    serve('member', routes());
+    api.del.mockResolvedValue({});
+    toast.success.mockClear();
+    renderIt();
+    const worker = await screen.findByRole('listitem', { name: 'Worker' });
+    openMenu('members.menu', within(worker));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'members.remove' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/squads/q1/members/employee/e-w'));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(toast.success).toHaveBeenCalledWith('toasts.memberRemoved');
+  });
+
+  it('an existing plain-text instruction opens unchanged: save stays off, closing does not ask, and nothing is written', async () => {
+    const legacy = 'acc 旧指引第一行\n1) acc 第二行\n\n\nacc 隔了两个空行';
+    serve('member', routes({ '/team/v1/squads/q1': squad('q1', 'Core', 'u-bob', { can_manage: true, instructions: legacy }) }));
+    api.patch.mockResolvedValue({});
+    renderIt();
+    const section = await screen.findByRole('region', { name: 'instructions.title' });
+    expect(within(section).getByText(/acc 旧指引第一行/)).toBeTruthy();
+    fireEvent.click(within(section).getByRole('button', { name: 'instructions.edit' }));
+    const dialog = await screen.findByRole('dialog');
+    const box = (await within(dialog).findByLabelText('instructions.title')) as InstructionsEd;
+    await waitFor(() => expect(box.editor.getText()).toContain('acc 旧指引第一行'));
+    expect(within(dialog).getByRole('button', { name: 'common.save' }).hasAttribute('disabled')).toBe(true);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(confirm).not.toHaveBeenCalled();
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it('the squad header is a 「page.title › name」 breadcrumb, and archive is only in its 「⋯」 menu', async () => {
+    serve('member', routes({ '/team/v1/squads/q1': squad('q1', 'Core', 'u-bob', { can_manage: true }) }));
+    renderIt();
+    await screen.findByRole('listitem', { name: 'Lead' });
+    const header = document.querySelector('header') as HTMLElement;
+    expect(within(header).getByRole('button', { name: 'page.title' })).toBeTruthy();
+    expect(within(header).getByText('Core')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'archive.action' })).toBeNull();
+    openMenu('detail.menu');
+    expect(await screen.findByRole('menuitem', { name: 'detail.archiveSquad' })).toBeTruthy();
   });
 
   it('archived squad is read-only; its header menu only offers delete', async () => {

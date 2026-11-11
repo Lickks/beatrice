@@ -3,7 +3,6 @@
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
-import { dragDrop, dragHover } from './dnd.mjs';
 
 let page;
 let me;
@@ -97,72 +96,6 @@ test(acc.case('D-1200', '看板卡片上直接改优先级 / 负责人 / 截止�
   assert.ok(!page.url().includes(`/issues/${card.id}`), '在卡片上改属性时打开了任务详情');
 });
 
-test(acc.case('D-1201', '列表里把一行拖到另一个状态组：任务状态改成那一组；拖回原组什么都不发生'), async () => {
-  const space = await createSpace();
-  const row = await createIssue(space, { status: 'todo' });
-  await go(page, `#/team/${space.id}/issues`);
-  await chooseMode('列表');
-  const el = page.locator(`[data-issue-id="${row.id}"]`);
-  await el.waitFor();
-
-  await dragDrop(page, el, page.locator('section[data-status="todo"]'));
-  await page.waitForTimeout(500);
-  assert.equal((await getIssue(row)).status, 'todo', '拖回原来的组，状态却变了');
-
-  await dragDrop(page, el, page.locator('section[data-status="in_progress"]'));
-  await until(async () => (await getIssue(row)).status === 'in_progress', '把行拖到「进行中」组后服务端状态没变');
-  await page.locator(`section[data-status="in_progress"] [data-issue-id="${row.id}"]`).waitFor();
-});
-
-test(acc.case('D-1202', '排序不是「手动」时：拖着看板卡片经过一列，列上盖「按 X 排序」；在同一列内落到别处，提示切换到手动排序，位置不变'), async () => {
-  const space = await createSpace();
-  const first = await createIssue(space, { status: 'todo' });
-  const second = await createIssue(space, { status: 'todo' });
-  await go(page, `#/team/${space.id}/issues`);
-  await chooseMode('看板');
-  await press(page.getByRole('button', { name: '显示', exact: true }));
-  await press(page.getByRole('button', { name: '排序', exact: true }));
-  await press(page.getByRole('option', { name: '创建时间', exact: true }));
-  await page.keyboard.press('Escape');
-  await page.keyboard.press('Escape');
-  const el = page.locator(`[data-issue-id="${first.id}"]`);
-  await el.waitFor();
-  const before = (await getIssue(first)).position;
-
-  const todo = page.locator('section[data-status="todo"]');
-  await dragHover(page, el, page.locator(`[data-issue-id="${second.id}"]`));
-  const overlay = todo.getByTestId('ordered-by');
-  await overlay.waitFor();
-  assert.match(await overlay.innerText(), /^按.+排序$/, '拖着卡片经过时，列上没有写「按 X 排序」');
-  await page.mouse.up();
-  await page.getByText(/才能调整同一列内的顺序/).first().waitFor();
-  assert.equal((await getIssue(first)).position, before, '提示之后卡片的位置还是变了');
-});
-
-test(acc.case('D-1203', '任务所在项目的工作流里没有的状态：拖着卡片时那一列盖斜纹，落下弹提示说明，任务状态不变；列表里同理'), async () => {
-  const space = await createSpace();
-  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
-  const flow = await api('POST', `/team/v1/spaces/${space.id}/workflows`, {
-    body: { name: accName('flow'), steps: ['in_progress', 'in_review'].map((status_key) => ({ status_key })) },
-  });
-  await api('POST', `/team/v1/projects/${project.id}/workflow`, { body: { workflow_id: flow.id } });
-  const row = await createIssue(space, { status: 'in_progress', project_id: project.id });
-  await go(page, `#/team/${space.id}/issues`);
-
-  for (const mode of ['看板', '列表']) {
-    await chooseMode(mode);
-    const el = page.locator(`[data-issue-id="${row.id}"]`);
-    await el.waitFor();
-    const done = page.locator('section[data-status="done"]');
-    await dragHover(page, el, done);
-    await done.getByTestId('drop-blocked').waitFor();
-    assert.equal(await page.locator('section[data-status="in_review"]').getByTestId('drop-blocked').count(), 0, `${mode}：工作流里有的状态也盖了斜纹`);
-    await page.mouse.up();
-    await page.getByText(new RegExp(`不在「${flow.name}」工作流中`)).first().waitFor();
-    assert.equal((await getIssue(row)).status, 'in_progress', `${mode}：落在工作流不收的状态上，任务状态却变了`);
-  }
-});
-
 test(acc.case('D-1204', '任务上有数字员工在跑：看板卡片的「工作中」徽标悬停约 0.9 秒弹出卡片，列出这次运行的员工、「正在工作」和已跑多久（每秒走字）；点卡片不打开详情'), weekly, async () => {
   const space = await createSpace();
   const worker = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
@@ -194,27 +127,6 @@ test(acc.case('D-1204', '任务上有数字员工在跑：看板卡片的「工�
   await until(async () => (await row.innerText()) !== first, '悬停卡里的已运行时间没有走字', 5_000);
   await card.click();
   assert.ok(!page.url().includes(`/issues/${busy.id}`), '点悬停卡打开了任务详情');
-});
-
-test(acc.case('D-1205', '筛选菜单里每个选项右边写着命中的任务数；已选的条件只收窄其它维度，本维度的数字不变'), async () => {
-  const space = await createSpace();
-  await createIssue(space, { priority: 'high', status: 'todo' });
-  await createIssue(space, { priority: 'high', status: 'in_progress' });
-  await createIssue(space, { priority: 'low', status: 'in_progress' });
-  await go(page, `#/team/${space.id}/issues`);
-  await page.locator('[data-issue-id]').nth(2).waitFor();
-  const count = (name) => page.getByRole('option', { name, exact: true }).getByTestId('facet-count');
-
-  await press(page.getByRole('button', { name: '筛选', exact: true }));
-  await press(page.getByRole('button', { name: '优先级', exact: true }));
-  await until(async () => (await count('高').count()) === 1 && (await count('高').innerText()) === '2', '「高」旁边的任务数不是 2');
-  assert.equal(await count('低').innerText(), '1', '「低」旁边的任务数不是 1');
-  await press(page.getByRole('option', { name: '高', exact: true }));
-  await until(async () => (await count('低').innerText()) === '1', '选了「高」之后，本维度「低」的数字变了');
-  await page.keyboard.press('Escape');
-  await press(page.getByRole('button', { name: '状态', exact: true }));
-  await until(async () => (await count('进行中').innerText()) === '1', '选了优先级「高」之后，状态「进行中」没收窄到 1');
-  await page.keyboard.press('Escape');
 });
 
 test(acc.case('D-1207', '列表行首固定一格：平时是优先级图标；鼠标放到行上换成复选框，勾上后出批量操作条'), async () => {

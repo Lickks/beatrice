@@ -22,6 +22,7 @@ import {
   findIssueIdentifiers,
   linkIssueIdentifiers,
   linkKnownIssueIdentifiers,
+  linkTeamRefs,
   resetIssueRefCacheForTest,
   spacesByUniquePrefix,
   useIssueRefRevision,
@@ -149,5 +150,25 @@ describe('dropEchoedTitles', () => {
     '修按钮，没有引用',
   ])('leaves other wording alone: %s', (input) => {
     expect(drop(input)).toBe(input);
+  });
+});
+
+describe('solo 回复的裸编号按前缀找空间（桌面用例搬入）', () => {
+  beforeEach(() => {
+    get.mockReset();
+    resetIssueRefCacheForTest();
+  });
+
+  it('前缀只属于一个空间的编号变成任务提及；前缀被两个空间共用的原样，且不去查', async () => {
+    get.mockResolvedValue({ issues: [{ id: 'u1', identifier: 'ABC-12' }] });
+    const byPrefix = spacesByUniquePrefix([
+      { id: 's1', issue_prefix: 'ABC' },
+      { id: 's2', issue_prefix: 'DUP' },
+      { id: 's3', issue_prefix: 'DUP' },
+    ]);
+    const spaceOf = (identifier: string) => byPrefix.get(identifier.slice(0, identifier.lastIndexOf('-')));
+    linkTeamRefs('见 ABC-12 和 DUP-3', spaceOf);
+    await waitFor(() => expect(linkTeamRefs('见 ABC-12 和 DUP-3', spaceOf)).toBe('见 [ABC-12](mention://issue/u1) 和 DUP-3'));
+    expect(get.mock.calls.some(([p]) => String(p).includes('DUP'))).toBe(false);
   });
 });

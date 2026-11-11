@@ -816,3 +816,33 @@ describe('skillErrorText', () => {
     expect(skillErrorText(t, failure('', 'team_skill_name_taken'))).toBe('errors.team_skill_name_taken');
   });
 });
+
+describe('skill file tree conflicts and edit focus（桌面用例搬入）', () => {
+  function renderFiles() {
+    const router = createMemoryRouter(
+      [{ path: '/team/:spaceId/skills/:skillId', element: <SpaceCatalogProvider><SkillDetailPage /></SpaceCatalogProvider> }, { path: '*', element: <p>left</p> }],
+      { initialEntries: ['/team/s1/skills/sk1'] },
+    );
+    render(<RouterProvider router={router} />);
+    return router;
+  }
+
+  it('改成已有的文件名：提示「已经有同名文件了」，不发请求；「编辑」把光标放进原文框', async () => {
+    const detail = { ...DETAIL, version: 3, files: [{ id: 'f1', path: 'refs/a.md', content: 'AAA', size: 3 }, { id: 'f2', path: 'b.md', content: 'BBB', size: 3 }] };
+    api.get.mockImplementation(async (path: string) => (path === '/team/v1/skills/sk1' ? detail : []));
+    renderFiles();
+    const triggers = await screen.findAllByRole('button', { name: 'tree.actions' });
+    fireEvent.pointerDown(triggers[triggers.length - 2], { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /tree.rename/ }));
+    const input = await screen.findByLabelText('tree.renameLabel');
+    fireEvent.change(input, { target: { value: 'b.md' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(await screen.findByText('tree.errExists')).toBeTruthy();
+    expect(api.patch).not.toHaveBeenCalled();
+
+    const again = await screen.findAllByRole('button', { name: 'tree.actions' });
+    fireEvent.pointerDown(again[again.length - 1], { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /tree.edit/ }));
+    await waitFor(() => expect(document.activeElement?.tagName).toBe('TEXTAREA'));
+  });
+});

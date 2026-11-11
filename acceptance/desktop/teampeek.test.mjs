@@ -1,5 +1,5 @@
 // Team · 任务侧边预览（补齐 Multica）：D-990 Shift+点击浮出预览、上下切换、在预览里改属性和评论；
-// D-991 空格预览、看板左右换列、打开完整页面；D-997 预览打开时视图让到预览左边、不被盖住；D-2254 预览打开时看板列宽不变；D-992 偏好设置改成悬浮预览。
+// D-997 预览打开时视图让到预览左边、不被盖住；D-2254 预览打开时看板列宽不变；D-992 偏好设置改成悬浮预览。
 // 团队空间、任务经控制面 /team/v1 对外接口准备，收尾删掉；改过的偏好放回原值。
 import assert from 'node:assert/strict';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -109,32 +109,6 @@ test(acc.case('D-990', '任务页看板 Shift+点击浮出预览：上下切换�
   await page.keyboard.press('Escape');
   await until(async () => (await preview().count()) === 0, '按 Esc 预览没关');
   assert.equal(await hash(), page0, '关预览后不在任务页了');
-});
-
-test(acc.case('D-991', '空格预览鼠标下的任务；看板左右换列；预览里打开完整页面'), async () => {
-  const space = await createSpace();
-  const todo = [await createIssue(space), await createIssue(space)];
-  const started = await createIssue(space, { status: 'in_progress' });
-  await openBoard(space, 3);
-  const firstId = (await columnIds('待办'))[0];
-  const first = todo.find((i) => i.id === firstId);
-
-  await blur();
-  await card(started).hover();
-  await page.keyboard.press('Space');
-  await previewing(started, '鼠标停在卡上按空格没有预览它');
-  await page.keyboard.press('Space');
-  await until(async () => (await preview().count()) === 0, '再按空格预览没关');
-
-  await card(first).click({ modifiers: ['Shift'] });
-  await previewing(first);
-  await page.keyboard.press('ArrowRight');
-  await previewing(started, '按 → 没换到「进行中」列那张');
-  await page.keyboard.press('h');
-  await previewing(first, '按 H 没回到「待办」列那张');
-
-  await press(preview().getByRole('button', { name: '打开完整页面', exact: true }));
-  await until(async () => (await hash()) === `#/team/${space.id}/issues/${first.id}`, '「打开完整页面」没进任务详情');
 });
 
 test(acc.case('D-992', '偏好设置选「悬浮预览」后普通点击是预览、Shift+点击进详情页；选回详情页'), async () => {

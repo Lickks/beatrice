@@ -1,4 +1,4 @@
-// D-1563 有文件还在上传时评论发不出去；D-1564 评论框里粘贴的非图片文件进附件小条；D-1565 描述里粘贴的图从正文删掉后不会冒到附件列表里；D-1566 评论里嵌的图同理。D-1567 不写（见用例清单）。
+// D-1564 评论框里粘贴的非图片文件进附件小条；D-1565 描述里粘贴的图从正文删掉后不会冒到附件列表里；D-1566 评论里嵌的图同理。D-1567 不写（见用例清单）。
 // 粘贴 / 拖放用页面里构造的 ClipboardEvent / DragEvent（带 DataTransfer 里的 File / 文本）派发，和系统剪贴板、真拖动走同一段处理。
 // 团队空间、任务、评论经控制面对外接口准备，收尾删团队空间。
 import assert from 'node:assert/strict';
@@ -108,27 +108,6 @@ after(async () => {
     await detach();
   }
   if (errors.length) throw new AggregateError(errors, '收尾失败');
-});
-
-test(acc.case('D-1563', '评论框附件小条里有文件还在上传：发送被挡住并写明原因，传完才能发送，评论带着这个文件'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, {});
-  await openIssue(space, issue);
-  await commentBox().click();
-  await page.keyboard.type('acc 带大文件');
-  // 48 MB 的文件，上传要几秒，足够看到附件小条上转圈期间的发送状态
-  await dispatch(commentBox(), 'paste', { files: [{ name: 'acc-big.bin', type: 'application/octet-stream', size: 48 * 1024 * 1024 }] });
-  await draftChip('acc-big.bin').first().waitFor({ timeout: 5_000 });
-  assert.equal(await sendButton().isDisabled(), true, '上传中发送按钮还能点');
-  await page.getByText('有文件还没传完，传完（或移除传失败的）才能发送', { exact: false }).first().waitFor();
-
-  // 传完：小条上的文件名变成能点开预览的按钮
-  await draftChip('acc-big.bin').getByRole('button', { name: 'acc-big.bin', exact: true }).waitFor({ timeout: 120_000 });
-  assert.equal(await commentBox().locator('[data-file-card]').count(), 0, '文件不该嵌进评论正文');
-  await until(async () => !(await sendButton().isDisabled()), '传完后发送按钮仍不可点');
-  await press(sendButton());
-  const sent = await until(async () => (await commentsOf(issue)).find((c) => c.content.includes('acc 带大文件')), '评论没发出去', 20_000);
-  assert.deepEqual(sent.attachments.map((a) => a.filename), ['acc-big.bin'], '评论没带上这个文件');
 });
 
 test(acc.case('D-1564', '评论框里粘贴文件：非图片进回形针右边的附件小条，不进评论正文；发送后评论带着这个附件，正文里没有它的链接，评论下面的附件区显示一份'), async () => {

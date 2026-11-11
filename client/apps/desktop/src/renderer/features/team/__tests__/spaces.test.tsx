@@ -259,6 +259,19 @@ describe('GeneralSettings', () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('chip'));
   });
 
+  it('copying the slug says so, and a failed copy says that instead', async () => {
+    serve('member');
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const { toast } = await import('@/lib/toast');
+    renderIt();
+    fireEvent.click(await screen.findByRole('button', { name: 'general.copySlug' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('general.slugCopied'));
+    writeText.mockRejectedValueOnce(new Error('denied'));
+    fireEvent.click(screen.getByRole('button', { name: 'general.copySlug' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('general.copyFailed'));
+  });
+
   it('picks an emoji icon from the avatar popover and saves it right away', async () => {
     serve('owner');
     api.patch.mockResolvedValue({});
@@ -370,6 +383,10 @@ describe('MembersSettings', () => {
     fireEvent.change(search, { target: { value: 'nobody' } });
     expect(screen.getByText('members.noMatches')).toBeTruthy();
     expect(screen.getByText('members.title')).toBeTruthy();
+    // 清空搜索，名册回来
+    fireEvent.change(search, { target: { value: '' } });
+    expect(await screen.findByText('OWNER1')).toBeTruthy();
+    expect(screen.queryByText('members.noMatches')).toBeNull();
   });
 
   it('a member sees the roster read-only', async () => {
@@ -479,6 +496,28 @@ describe('PropertiesSettings', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'properties.delete' }));
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/properties/p1'));
     expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'properties.deleteConfirmTitle' }));
+  });
+
+  it('a deleted property stays gone, even with 「显示已归档」 switched on', async () => {
+    let deleted = false;
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s1') return { ...SPACE, role: 'admin' };
+      if (path === '/team/v1/spaces/s1/members') return [member('alice', 'admin')];
+      if (path === '/team/v1/spaces/s1/properties?include_archived=true') return deleted ? props.filter((p) => p.id !== 'p1') : props;
+      throw new Error(`unexpected ${path}`);
+    });
+    api.del.mockImplementation(async () => {
+      deleted = true;
+      return { id: 'p1', deleted: true };
+    });
+    render(<PropertiesSettings />);
+    expect(await screen.findByText('Severity')).toBeTruthy();
+    openMenu('properties.actions');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'properties.delete' }));
+    await waitFor(() => expect(screen.queryByText('Severity')).toBeNull());
+    fireEvent.click(screen.getByRole('switch', { name: 'properties.showArchived' }));
+    expect(await screen.findByText('Old')).toBeTruthy();
+    expect(screen.queryByText('Severity')).toBeNull();
   });
 
   it('a member sees the list read-only', async () => {

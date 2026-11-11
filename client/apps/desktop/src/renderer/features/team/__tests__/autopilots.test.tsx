@@ -926,3 +926,288 @@ describe('ScheduleEditor custom cron', () => {
     expect((screen.getByLabelText('schedule.cron') as HTMLInputElement).value).toBe('0 9 * * *');
   });
 });
+
+// ---- desk 迁移：自动化页、详情、时间表编辑器里的渲染层验证点 ----
+describe('AutopilotsPage 空状态与模板（desk 迁移）', () => {
+  it('lists all six templates on an empty space', async () => {
+    serve({ '/team/v1/spaces/s1/autopilots': [] });
+    render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
+    for (const id of ['daily_news', 'pr_review', 'bug_triage', 'weekly_progress', 'dependency_audit', 'documentation_check']) {
+      expect(await screen.findByText(`templates.${id}.title`)).toBeTruthy();
+    }
+  });
+
+  it('on a non-empty list the 「从模板」 tab offers templates, and a weekly report fills name, runbook and a Monday schedule', async () => {
+    serve({ '/team/v1/spaces/s1/autopilots': [autopilot()] });
+    render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
+    await screen.findByText('Digest');
+    fireEvent.click(screen.getByRole('button', { name: /page\.new/ }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'dialog.fromTemplate' }));
+    fireEvent.click(await within(dialog).findByText('templates.weekly_progress.title'));
+    expect((within(dialog).getByLabelText('dialog.name') as HTMLInputElement).value).toBe('templates.weekly_progress.title');
+    await waitFor(() => expect(within(dialog).getByRole('group', { name: 'dialog.runbook' }).textContent).toContain('templates.weekly_progress.prompt'), { timeout: 5000 });
+    // 空间里只有一个数字员工：从模板进来直接选上
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'dialog.assignee' }).textContent).toContain('Bot'));
+    expect(within(dialog).getByRole('button', { name: 'schedule.editCron' }).textContent).toBe('0 17 * * 1');
+  });
+});
+
+describe('AutopilotDetailPage 详情（desk 迁移）', () => {
+  it('the trigger card shows the cron and the next run; the list and detail share the same autopilot', async () => {
+    serve({ '/team/v1/autopilots/a1': autopilot({ execution_mode: 'run_only' }), '/team/v1/autopilots/a1/runs': [] });
+    renderDetail();
+    const triggers = await screen.findByRole('region', { name: 'detail.triggers' });
+    expect(within(triggers).getByText('0 9 * * *')).toBeTruthy();
+    expect(within(triggers).getByText(/triggers\.next/)).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'detail.properties' })).getByText('mode.run_only')).toBeTruthy();
+  });
+
+  it('a paused autopilot disables 「立即运行」; the access list adds a picked member as a collaborator', async () => {
+    serve({ '/team/v1/autopilots/a1': autopilot({ status: 'paused' }), '/team/v1/autopilots/a1/runs': [] });
+    api.post.mockResolvedValue({});
+    renderDetail();
+    await screen.findByRole('button', { name: 'detail.runNow' });
+    expect((screen.getByRole('button', { name: 'detail.runNow' }) as HTMLButtonElement).disabled).toBe(true);
+    const access = screen.getByRole('region', { name: 'access.title' });
+    fireEvent.click(within(access).getByRole('button', { name: 'access.add' }));
+    fireEvent.click(await screen.findByRole('option', { name: /ALICE/ }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/autopilots/a1/collaborators', { user_id: 'u-alice' }));
+  });
+
+  it('a skipped 「立即运行」 raises a warning with the reason, never a success', async () => {
+    serve({ '/team/v1/autopilots/a1': autopilot(), '/team/v1/autopilots/a1/runs': [] });
+    api.post.mockResolvedValueOnce({ id: 'r9', status: 'skipped', reason_code: 'already_active' });
+    renderDetail();
+    fireEvent.click(await screen.findByRole('button', { name: 'detail.runNow' }));
+    // 测试里 t 的 defaultValue 恒为通用文案；原因码到文案的映射由 skip reason text 的纯函数用例覆盖
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining('skipReason')));
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it('the properties show the executor and the project as links; no project reads 「未关联」 and no dropdown text', async () => {
+    serve({ '/team/v1/autopilots/a1': autopilot(), '/team/v1/autopilots/a1/runs': [] });
+    renderDetail();
+    const props = await screen.findByRole('region', { name: 'detail.properties' });
+    expect(within(props).getByText('detail.noProject')).toBeTruthy();
+    expect(within(props).queryByText('dialog.noProject')).toBeNull();
+    fireEvent.click(within(props).getByRole('button', { name: /Bot/ }));
+    expect(navigate).toHaveBeenCalledWith('/team/s1/employees/e1');
+    cleanup();
+    teamQueryClient.clear();
+    navigate.mockClear();
+    serve({ '/team/v1/autopilots/a1': autopilot({ project_id: 'p1', project_title: 'Desk' }), '/team/v1/autopilots/a1/runs': [] });
+    renderDetail();
+    const linked = await screen.findByRole('region', { name: 'detail.properties' });
+    fireEvent.click(within(linked).getByRole('button', { name: 'Desk' }));
+    expect(navigate).toHaveBeenCalledWith('/team/s1/projects/p1');
+  });
+
+  it('after saving the only schedule the trigger card shows the new cron', async () => {
+    serve({ '/team/v1/autopilots/a1': autopilot(), '/team/v1/autopilots/a1/runs': [] });
+    api.patch.mockImplementation(async () => {
+      serve({ '/team/v1/autopilots/a1': autopilot({ triggers: [trigger({ cron_expression: '30 18 * * *' })] }), '/team/v1/autopilots/a1/runs': [] });
+      return autopilot();
+    });
+    renderDetail();
+    fireEvent.click(await screen.findByRole('button', { name: 'detail.edit' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('schedule.time'), { target: { value: '18:30' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.save' }));
+    await waitFor(() => expect(within(screen.getByRole('region', { name: 'detail.triggers' })).getByText('30 18 * * *')).toBeTruthy());
+  });
+});
+
+describe('新建自动化弹窗（desk 迁移）', () => {
+  it('an empty form closes at once on 「取消」; a typed name asks first, 「继续编辑」 keeps it, × asks too', async () => {
+    serve({ '/team/v1/spaces/s1/autopilots': [] });
+    render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: /page\.new/ }));
+    let dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(confirm).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: /page\.new/ }));
+    dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('dialog.name'), { target: { value: 'acc-放弃确认' } });
+    confirm.mockResolvedValueOnce(false);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect((within(screen.getByRole('dialog')).getByLabelText('dialog.name') as HTMLInputElement).value).toBe('acc-放弃确认');
+    confirm.mockResolvedValueOnce(false);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'dialog.close' }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    confirm.mockResolvedValueOnce(true);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'dialog.close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('the timezone defaults to Shanghai (GMT+8) with the common zones listed right after the current one; a far run reads as months / years away', async () => {
+    const now = Date.now();
+    // 默认时区取本机时区：这里假装本机是上海（同 countdown 用例里的做法）
+    const tz = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({ timeZone: 'Asia/Shanghai' } as never);
+    serve({ '/team/v1/spaces/s1/autopilots': [] });
+    api.post.mockImplementation(async (path: string) => (path.endsWith('/cron-preview')
+      ? { next_runs: [new Date(now + 90 * 86_400_000).toISOString(), new Date(now + 800 * 86_400_000).toISOString(), new Date(now + 2000 * 86_400_000).toISOString()] }
+      : (() => { throw new Error(`unexpected POST ${path}`); })()));
+    render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: /page\.new/ }));
+    const dialog = await screen.findByRole('dialog');
+    tz.mockRestore();
+    const zone = within(dialog).getByRole('button', { name: 'schedule.timezone' });
+    expect(zone.textContent).toContain('GMT+8');
+    fireEvent.click(zone);
+    const list = await waitFor(() => {
+      const el = document.querySelector('[role="listbox"][aria-label="schedule.timezone"]');
+      if (!el) throw new Error('没有打开时区下拉');
+      return el as HTMLElement;
+    });
+    const text = list.textContent ?? '';
+    expect(text.indexOf('schedule.tzCurrent')).toBeGreaterThanOrEqual(0);
+    expect(text.indexOf('schedule.tzCommon')).toBeGreaterThan(text.indexOf('schedule.tzCurrent'));
+    expect(text.indexOf('schedule.tzAll')).toBeGreaterThan(text.indexOf('schedule.tzCommon'));
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'schedule.repeat' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'schedule.modes.yearly' }));
+    const runs = () => within(dialog).getByLabelText('schedule.next').querySelectorAll('li');
+    await waitFor(() => expect(runs()).toHaveLength(3));
+    const next = runs();
+    expect(next[0].textContent).toContain('schedule.countdown.months');
+    expect(next[2].textContent).toContain('schedule.countdown.years');
+  });
+});
+
+describe('自动化列表右键菜单（desk 迁移）', () => {
+  it('right-click on an active row offers 「暂停」 and 「删除」, and does not open the row', async () => {
+    serve({ '/team/v1/spaces/s1/autopilots': [autopilot()] });
+    render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
+    fireEvent.contextMenu(await screen.findByText('Digest'), { clientX: 5, clientY: 5 });
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual(['batch.pause', 'batch.delete']);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+});
+
+describe('自动化时间表编辑器（desk 迁移）', () => {
+  function Host({ cron }: { cron: string }) {
+    const [v, setV] = useState<ScheduleValue>({ cron, timezone: 'UTC' });
+    return <ScheduleEditor spaceId="s1" value={v} onChange={setV} />;
+  }
+
+  it('the time box steps by a minute with ↑ ↓ and wraps across midnight', () => {
+    api.post.mockResolvedValue({ next_runs: [] });
+    render(<Host cron="59 23 * * *" />);
+    const time = screen.getByLabelText('schedule.time') as HTMLInputElement;
+    expect(time.value).toBe('23:59');
+    fireEvent.keyDown(time, { key: 'ArrowUp' });
+    expect(time.value).toBe('00:00');
+    fireEvent.keyDown(time, { key: 'ArrowDown' });
+    expect(time.value).toBe('23:59');
+  });
+
+  it('every-N-hours: the window starts 0 and ends 23, typed values follow into the cron, the number boxes wrap and clamp', async () => {
+    api.post.mockResolvedValue({ next_runs: ['2026-10-25T01:00:00Z', '2026-10-25T03:00:00Z', '2026-10-25T05:00:00Z'] });
+    render(<Host cron="0 9 * * *" />);
+    fireEvent.click(screen.getByRole('radio', { name: 'schedule.every' }));
+    const win = screen.getByRole('group', { name: 'schedule.window' });
+    const from = within(win).getByLabelText('schedule.windowFrom') as HTMLInputElement;
+    const to = within(win).getByLabelText('schedule.windowTo') as HTMLInputElement;
+    expect(from.value).toBe('0');
+    expect(to.value).toBe('23');
+    fireEvent.change(screen.getByLabelText('schedule.interval'), { target: { value: '2' } });
+    fireEvent.change(from, { target: { value: '9' } });
+    fireEvent.change(to, { target: { value: '18' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'schedule.editCron' }).textContent).toBe('0 9-18/2 * * *'));
+    await waitFor(() => expect(within(screen.getByLabelText('schedule.next')).getAllByRole('listitem')).toHaveLength(3));
+
+    const interval = screen.getByLabelText('schedule.interval') as HTMLInputElement;
+    fireEvent.change(interval, { target: { value: '5' } });
+    fireEvent.keyDown(interval, { key: 'ArrowUp' });
+    expect(interval.value).toBe('6');
+    fireEvent.change(interval, { target: { value: '23' } });
+    fireEvent.keyDown(interval, { key: 'ArrowUp' });
+    expect(interval.value).toBe('1');
+    fireEvent.keyDown(interval, { key: 'ArrowDown' });
+    expect(interval.value).toBe('23');
+    fireEvent.change(interval, { target: { value: '99' } });
+    fireEvent.blur(interval);
+    expect(interval.value).toBe('23');
+    // 「第几分」：0 按 ↓ 绕回 59
+    const minute = screen.getByLabelText('schedule.minute') as HTMLInputElement;
+    fireEvent.change(minute, { target: { value: '0' } });
+    fireEvent.keyDown(minute, { key: 'ArrowDown' });
+    expect(minute.value).toBe('59');
+    // 人话预览（describeSchedule 的文案 key）跟着窗口走
+    expect(screen.getByText(/schedule\.describe/)).toBeTruthy();
+  });
+
+  it('a custom cron typed one character at a time keeps the same input focused and ends with the whole string', () => {
+    api.post.mockResolvedValue({ next_runs: [] });
+    render(<Host cron="0 9 * * *" />);
+    fireEvent.click(screen.getByRole('button', { name: 'schedule.repeat' }));
+    fireEvent.click(screen.getByRole('option', { name: 'schedule.modes.custom' }));
+    const input = screen.getByLabelText('schedule.cron') as HTMLInputElement;
+    input.focus();
+    const target = '0 9 * * 1-5';
+    for (let i = 1; i <= target.length; i += 1) {
+      fireEvent.change(input, { target: { value: target.slice(0, i) } });
+      expect(screen.getByLabelText('schedule.cron')).toBe(input);
+      expect(document.activeElement).toBe(input);
+    }
+    expect(input.value).toBe(target);
+  });
+});
+
+describe('自动化列表筛选与触发器描述（desk 迁移）', () => {
+  const LIST = [
+    autopilot(),
+    autopilot({ id: 'a2', title: 'Audit', status: 'paused', execution_mode: 'create_issue', assignee_type: 'squad', assignee_id: 'q1',
+      assignee_name: 'Crew', created_by: 'u-alice', creator_name: 'ALICE', last_run_at: '2026-10-20T00:00:00Z', next_run_at: null,
+      triggers: [trigger({ kind: 'webhook' })] }),
+    autopilot({ id: 'a3', title: 'Locked', can_write: false, last_run_at: '2026-10-22T00:00:00Z' }),
+  ];
+  const titles = () => screen.getAllByRole('row').slice(1).map((r) => r.querySelector('td span[title]')?.getAttribute('title'));
+
+  it('filters by execution mode: 「仅运行」 drops the autopilots that create issues', async () => {
+    serve({ '/team/v1/spaces/s1/autopilots': LIST });
+    render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
+    await screen.findByText('Audit');
+    fireEvent.click(screen.getByRole('button', { name: 'list.filter' }));
+    const panel = await screen.findByRole('dialog', { name: 'list.filter' });
+    fireEvent.click(within(panel).getByRole('button', { name: 'table.mode' }));
+    fireEvent.click(await screen.findByRole('option', { name: /mode\.run_only/ }));
+    await waitFor(() => expect(titles()).toEqual(['Locked', 'Digest']));
+    fireEvent.click(screen.getByRole('button', { name: 'list.clearFilters' }));
+    await waitFor(() => expect(titles()).toHaveLength(3));
+  });
+
+  it('a 「时间表」 row shows its trigger in words, not the raw cron, and the paused count reads 1', async () => {
+    serve({ '/team/v1/spaces/s1/autopilots': [autopilot({ triggers: [trigger({ cron_expression: '30 8 15 3 *' })] }), autopilot({ id: 'a2', title: 'Audit', status: 'paused' })] });
+    render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
+    const row = (await screen.findByText('Digest')).closest('tr')!;
+    expect(row.textContent).toContain('triggerKind.schedule');
+    expect(row.textContent).toContain('schedule.describe');
+    expect(row.textContent).not.toContain('30 8 15 3 *');
+    expect(screen.getByRole('radio', { name: /page\.scopes\.paused/ }).textContent).toContain('1');
+  });
+});
+
+describe('自动化列表全选后批量删除（desk 迁移）', () => {
+  it('select all, then batch delete: the list ends up in the empty state', async () => {
+    serve({ '/team/v1/spaces/s1/autopilots': [autopilot(), autopilot({ id: 'a2', title: 'Audit', status: 'paused' })] });
+    // 删除后服务端列表已空，之后的刷新拿到空列表
+    api.del.mockImplementation(async () => {
+      serve({ '/team/v1/spaces/s1/autopilots': [] });
+      return {};
+    });
+    render(<MemoryRouter><SpaceCatalogProvider><AutopilotsPage /></SpaceCatalogProvider></MemoryRouter>);
+    await screen.findByText('Audit');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'list.selectAll' }));
+    const bar = screen.getByRole('toolbar', { name: 'list.selected' });
+    fireEvent.click(within(bar).getByRole('button', { name: /batch\.delete/ }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('page.emptyTitle')).toBeTruthy();
+  });
+});

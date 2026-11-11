@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { post, del, toastError } = vi.hoisted(() => ({ post: vi.fn(), del: vi.fn(), toastError: vi.fn() }));
+const { post, del, patch, toastError } = vi.hoisted(() => ({ post: vi.fn(), del: vi.fn(), patch: vi.fn(), toastError: vi.fn() }));
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => {} },
@@ -12,7 +12,7 @@ vi.mock('react-i18next', () => ({
     i18n: { language: 'en' },
   }),
 }));
-vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, del, get: vi.fn().mockResolvedValue([]), put: vi.fn(), patch: vi.fn() } }));
+vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, del, get: vi.fn().mockResolvedValue([]), put: vi.fn(), patch } }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => null }));
@@ -77,6 +77,7 @@ beforeEach(() => {
   resetThreadFoldForTest();
   post.mockReset();
   del.mockReset();
+  patch.mockReset();
   toastError.mockReset();
 });
 afterEach(cleanup);
@@ -204,5 +205,71 @@ describe('设为结论 / 重新打开乐观', () => {
     await waitFor(() => expect(toastError).toHaveBeenCalled());
     expect(screen.queryByText(/comment\.resolvedBy/)).toBeNull();
     expect(screen.getByText('second reply')).toBeTruthy();
+  });
+});
+
+describe('编辑保存 / 重新打开立刻可见（acc）', () => {
+  it('saving an edit shows the new text as soon as the save lands, the old text is gone', async () => {
+    patch.mockResolvedValue(raw({ id: 'r1', parent_id: 'root', thread_root_id: 'root', content: 'edited reply', revision: 2, created_at: '2026-10-24T10:01:00Z' }));
+    render(<Harness initial={thread()} />);
+    fireEvent.contextMenu(document.querySelector('[data-comment-id="r1"]')!, { clientX: 5, clientY: 5 });
+    fireEvent.click(await screen.findByText('action.edit'));
+    const ed = (await screen.findByLabelText('action.edit')) as HTMLElement & { editor: { commands: { clearContent: (x?: boolean) => void; insertContent: (t: string) => void } } };
+    act(() => {
+      ed.editor.commands.clearContent(true);
+      ed.editor.commands.insertContent('edited reply');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'action.save' }));
+    await waitFor(() => expect(screen.getByText('edited reply')).toBeTruthy());
+    expect(screen.queryByText('first reply')).toBeNull();
+    expect(patch).toHaveBeenCalledWith('/team/v1/comments/r1', expect.objectContaining({ content: 'edited reply', expected_revision: 1 }));
+  });
+
+  it('reopening a resolved thread brings its replies back at once', async () => {
+    del.mockResolvedValue(undefined);
+    const resolvedThread = [
+      entry({
+        id: 'root',
+        thread_root_id: 'root',
+        content: 'question here',
+        resolved_at: '2026-10-24T11:00:00Z',
+        resolved_by_type: 'member',
+        resolved_by_id: 'u1',
+        conclusion_comment_id: 'r1',
+      }),
+      entry({ id: 'r1', parent_id: 'root', thread_root_id: 'root', content: 'the conclusion', created_at: '2026-10-24T10:01:00Z' }),
+      entry({ id: 'r2', parent_id: 'root', thread_root_id: 'root', content: 'hidden reply', created_at: '2026-10-24T10:02:00Z' }),
+    ];
+    render(<Harness initial={resolvedThread} />);
+    expect(screen.queryByText('hidden reply')).toBeNull();
+    fireEvent.contextMenu(document.querySelector('[data-comment-id="root"]')!, { clientX: 5, clientY: 5 });
+    fireEvent.click(await screen.findByText('comment.reopen'));
+    expect(screen.getByText('hidden reply')).toBeTruthy();
+    expect(screen.queryByText(/comment\.resolvedBy/)).toBeNull();
+  });
+});
+
+describe('表情回应按人切换（acc）', () => {
+  const reacted = (actor: string) =>
+    entry({ id: 'root', thread_root_id: 'root', content: 'q', reactions: [{ emoji: '👍', actor_type: 'member', actor_id: actor }] as TeamComment['reactions'] });
+
+  it('pressing a reaction you already gave removes it', async () => {
+    del.mockResolvedValue(undefined);
+    render(<Harness initial={[reacted('u1')]} />);
+    const chip = screen.getByRole('button', { name: /👍\s*1/ });
+    expect(chip.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(chip);
+    await waitFor(() => expect(del).toHaveBeenCalledWith('/team/v1/comments/root/reactions', { emoji: '👍' }));
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('pressing someone else\'s reaction adds yours', async () => {
+    post.mockResolvedValue(undefined);
+    render(<Harness initial={[reacted('u2')]} />);
+    const chip = screen.getByRole('button', { name: /👍\s*1/ });
+    expect(chip.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(chip);
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/team/v1/comments/root/reactions', { emoji: '👍' }));
+    expect(del).not.toHaveBeenCalled();
   });
 });

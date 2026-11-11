@@ -496,6 +496,44 @@ describe('TeamLayout', () => {
     expect(aiTeam.textContent).toBe('nav.groups.aiTeam');
   });
 
+  it('switching to Solo from a space drops the team navigation and lands on the Solo page', async () => {
+    respond({ '/team/v1/spaces': SPACES, '/team/v1/inbox/unread-summary': {}, '/team/v1/spaces/s1/pins': [] });
+    renderAt('/team/s1/issues');
+    expect(screen.getByRole('complementary', { name: 'nav.ariaLabel' })).toBeTruthy();
+    openMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'switcher.solo' }));
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/cc-agent'));
+    expect(screen.queryByRole('complementary', { name: 'nav.ariaLabel' })).toBeNull();
+  });
+
+  it('collapsed navigation keeps an avatar-only switcher that switches back to Solo', async () => {
+    respond({ '/team/v1/spaces': SPACES, '/team/v1/inbox/unread-summary': {}, '/team/v1/spaces/s1/pins': [] });
+    renderAt('/team/s1/issues');
+    fireEvent.keyDown(window, { key: 'b', code: 'KeyB', ctrlKey: true });
+    expect(screen.queryByRole('complementary', { name: 'nav.ariaLabel' })).toBeNull();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'switcher.label' }).textContent).toBe('C'));
+    openMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'switcher.solo' }));
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/cc-agent'));
+  });
+
+  it('new-issue row in the nav opens the new-issue window', async () => {
+    respond({ '/team/v1/spaces': SPACES, '/team/v1/inbox/unread-summary': {}, '/team/v1/spaces/s1/pins': [] });
+    renderAt('/team/s1/issues');
+    fireEvent.click(await screen.findByRole('button', { name: 'search.commands.newIssue' }));
+    expect(await screen.findByRole('dialog', { name: 'create-issue' })).toBeTruthy();
+  });
+
+  it('a collapsed 工作 group names the current page, and goes back to its own name when reopened', async () => {
+    respond({ '/team/v1/spaces': SPACES, '/team/v1/inbox/unread-summary': {}, '/team/v1/spaces/s1/pins': [] });
+    renderAt('/team/s1/issues');
+    const work = await screen.findByRole('button', { name: 'nav.groups.work' });
+    fireEvent.click(work);
+    expect(work.textContent).toBe('nav.groups.worknav.issues');
+    fireEvent.click(work);
+    expect(work.textContent).toBe('nav.groups.work');
+  });
+
   it('caps the navigation at 240px in a narrow window without touching the saved width', async () => {
     respond({ '/team/v1/spaces': SPACES, '/team/v1/inbox/unread-summary': {}, '/team/v1/spaces/s1/pins': [] });
     localStorage.setItem('sidebar-width', '351');

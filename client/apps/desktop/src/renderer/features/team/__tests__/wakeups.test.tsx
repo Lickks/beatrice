@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 const confirm = vi.hoisted(() => vi.fn(async () => true));
+const me = vi.hoisted(() => ({ current: null as { id: string } | null }));
 
 const pick = (trigger: HTMLElement) => fireEvent.keyDown(trigger, { key: 'ArrowDown', code: 'ArrowDown' });
 
@@ -17,6 +18,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm }) }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('../useTeamMe', () => ({ useTeamMe: () => me.current }));
 vi.mock('../nav', () => ({ useTeamSpaceId: () => 's1', teamPath: (s: string, p = '') => `/team/${s}/${p}` }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 vi.mock('../spaces/useSpace', () => ({
@@ -91,6 +93,7 @@ beforeEach(() => {
   api.put.mockResolvedValue({});
   api.patch.mockResolvedValue({});
   confirm.mockClear();
+  me.current = null;
 });
 
 afterEach(() => {
@@ -582,5 +585,184 @@ describe('wakeup fixes', () => {
     await waitFor(() => expect(api.get).toHaveBeenCalledWith(expect.stringContaining('offset=50')));
     // 第 2 页只剩 10 条（不分页）；回到第 1 页后又出现「第 1 页 / 共 120」
     expect(await screen.findByText('inventory.results(1,120)')).toBeTruthy();
+  });
+});
+
+describe('wakeup flows moved from the desktop acceptance cases', () => {
+  const inventoryRow = (id: string, over: Record<string, unknown> = {}) => ({ ...rule({ id }), issue_identifier: 'S-1', issue_title: 'Sim',
+    issue_status: 'todo', issue_open: true, group: 'active', run_status: null, run_id: null, runs_7d: 0, ...over });
+  const inventory = (rows: unknown[]) => ({ wakeups: rows, total: rows.length, counts: { active: rows.length, paused: 0, ended: 0 },
+    employees: [{ id: 'e1', name: 'Emacs' }], offset: 0, limit: 50 });
+
+  it('the header chip goes away once the child_done system rule is off and no rule is left', async () => {
+    api.get.mockImplementation(async (path: string) =>
+      path.endsWith('/system-wakeups/child_done')
+        ? { id: null, revision: 0, enabled: true, space_enabled: true, instruction: '', default_instruction: '', customized: false,
+            paused_reason: null, issue_closed: false, blocked: '', observed: { total: 2, closed: 0, stages: [{ stage: 1, total: 1, closed: 0 }] },
+            target: { type: 'employee', id: 'e1', name: 'Emacs' } }
+        : [],
+    );
+    const { unmount } = render(<WakeupHeaderChip issueId="i1" onOpen={vi.fn()} />);
+    expect((await screen.findByTestId('wakeup-header-chip')).textContent).toBe('wait.header(Emacs,wait.children_stage(1))');
+    unmount();
+    teamQueryClient.clear();
+    api.get.mockImplementation(async (path: string) =>
+      path.endsWith('/system-wakeups/child_done')
+        ? { id: null, revision: 0, enabled: false, space_enabled: true, instruction: '', default_instruction: '', customized: false,
+            paused_reason: null, issue_closed: false, blocked: '', observed: { total: 2, closed: 0, stages: [{ stage: 1, total: 1, closed: 0 }] },
+            target: { type: 'employee', id: 'e1', name: 'Emacs' } }
+        : [],
+    );
+    render(<WakeupHeaderChip issueId="i1" onOpen={vi.fn()} />);
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/issues/i1/system-wakeups/child_done'));
+    await act(async () => {});
+    expect(screen.queryByTestId('wakeup-header-chip')).toBeNull();
+  });
+
+  it('card cue reads 等你回复 with data-awaiting-me when a member comment is awaited, and plain 等回复 when anyone may reply', async () => {
+    me.current = { id: 'u-marcus' };
+    const summary = (previews: Wakeup[]) => ({ i1: { active_count: 1, event_count: 1, previews } });
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s9/wakeup-summaries')
+        return summary([rule({ filter_actor_type: 'member', filter_actor_id: 'u-marcus', event_types: ['comment.created'] })]);
+      return [];
+    });
+    const { unmount } = render(<WakeupCardCue issue={{ id: 'i1', space_id: 's9' }} />);
+    const cue = await screen.findByTestId('wakeup-cue');
+    expect(cue.textContent).toBe('wait.reply_you');
+    expect(cue.getAttribute('data-awaiting-me')).toBe('true');
+    unmount();
+    teamQueryClient.clear();
+
+    api.get.mockImplementation(async (path: string) => (path === '/team/v1/spaces/s9/wakeup-summaries' ? summary([rule()]) : []));
+    render(<WakeupCardCue issue={{ id: 'i1', space_id: 's9' }} />);
+    await waitFor(() => expect(screen.getByTestId('wakeup-cue').textContent).toBe('wait.reply_any'));
+    expect(screen.getByTestId('wakeup-cue').getAttribute('data-awaiting-me')).toBeNull();
+  });
+
+  it('the row pencil opens the rule’s current instruction and saves the edit', async () => {
+    api.get.mockImplementation(async (path: string) => (path.endsWith('/wakeups') && path.includes('/issues/') ? [rule()] : inventory([inventoryRow('w1')])));
+    render(<MemoryRouter><WorkspaceWakeups /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'edit_instruction' }));
+    const box = (await screen.findByLabelText('instruction_title')) as HTMLTextAreaElement;
+    expect(box.value).toBe('check it');
+    fireEvent.change(box, { target: { value: 'acc-新提示词' } });
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/i1/wakeups/w1/instruction',
+      { instruction: 'acc-新提示词', expected_instruction: 'check it', revision: 1 }));
+  });
+
+  it('a switched-off rule leaves the active list, shows under ended, and comes back when switched on there', async () => {
+    let active = [inventoryRow('w1')];
+    let ended: unknown[] = [];
+    api.get.mockImplementation(async (path: string) => {
+      if (path.includes('scope=ended')) return inventory(ended);
+      if (path.includes('scope=active')) return inventory(active);
+      return inventory([]);
+    });
+    api.post.mockImplementation(async (path: string) => {
+      if (path.endsWith('/disable')) {
+        ended = [inventoryRow('w1', { enabled: false, disabled_at: '2026-10-24T11:00:00Z', group: 'ended' })];
+        active = [];
+      }
+      if (path.endsWith('/enable')) {
+        active = [inventoryRow('w1')];
+        ended = [];
+      }
+      return {};
+    });
+    render(<MemoryRouter><WorkspaceWakeups /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('switch', { name: 'toggle(Emacs)' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/wakeups/w1/disable'));
+    await waitFor(() => expect(screen.queryAllByTestId('wakeup-inventory-row')).toHaveLength(0));
+    fireEvent.click(screen.getByRole('tab', { name: /inventory.scopes.ended/ }));
+    await waitFor(() => expect(screen.getAllByTestId('wakeup-inventory-row')).toHaveLength(1));
+    fireEvent.click(screen.getByRole('switch', { name: 'toggle(Emacs)' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/wakeups/w1/enable', expect.anything()));
+    fireEvent.click(screen.getByRole('tab', { name: /inventory.scopes.active/ }));
+    await waitFor(() => expect(screen.getAllByTestId('wakeup-inventory-row')).toHaveLength(1));
+  });
+
+  it('the search box sends the typed agent name with the inventory request', async () => {
+    api.get.mockResolvedValue(inventory([inventoryRow('w1')]));
+    render(<MemoryRouter><WorkspaceWakeups /></MemoryRouter>);
+    await screen.findByTestId('wakeup-inventory-row');
+    fireEvent.change(screen.getByLabelText('inventory.search'), { target: { value: 'Emacs' } });
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/wakeups?scope=active&offset=0&limit=50&search=Emacs'));
+  });
+
+  it('new wakeup from the inventory is a side popover, not a modal; Ctrl+Enter creates it and the row appears', async () => {
+    let rows: unknown[] = [];
+    api.get.mockImplementation(async (path: string) => {
+      if (path.includes('/spaces/s1/issues')) return { issues: [{ id: 'i1', identifier: 'S-1', title: 'Sim', status: 'todo', space_id: 's1' }] };
+      if (path.includes('/wakeups?scope=')) return inventory(rows);
+      return inventory([]);
+    });
+    api.post.mockImplementation(async (path: string, body?: { instruction?: string }) => {
+      if (path === '/team/v1/issues/i1/wakeups')
+        rows = [inventoryRow('w-new', { kind: 'at', mode: 'once', instruction: body?.instruction, employee_name: 'Emacs' })];
+      return {};
+    });
+    render(<MemoryRouter><WorkspaceWakeups /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'create.open' }));
+    const dialog = await screen.findByRole('dialog', { name: 'create.title' });
+    expect(document.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull();
+    fireEvent.click(await within(dialog).findByRole('option', { name: /S-1/ }));
+    const choose = async (label: string, option: string) => {
+      pick(within(dialog).getByRole('combobox', { name: label }));
+      fireEvent.click(await screen.findByRole('option', { name: option }));
+    };
+    await choose('create.when', 'create.cond_at');
+    await choose('create.time', 'create.at_1h');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'create.wake' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Emacs' }));
+    const box = within(dialog).getByLabelText('instruction_title');
+    fireEvent.change(box, { target: { value: 'acc-清单里新建' } });
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/wakeups',
+      expect.objectContaining({ employee_id: 'e1', instruction: 'acc-清单里新建', kind: 'at', mode: 'once' })));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'create.title' })).toBeNull());
+    await waitFor(() => expect(screen.getAllByTestId('wakeup-inventory-row')).toHaveLength(1));
+    expect(screen.getByTestId('wakeup-inventory-row').textContent).toContain('Emacs');
+  });
+
+  it('a timed wakeup made in the task sidebar is listed as current, and switching it off moves it to ended', async () => {
+    let rules: Wakeup[] = [];
+    api.get.mockImplementation(async (path: string) => {
+      if (path.endsWith('child_done')) return Promise.reject(new Error('x'));
+      if (path.endsWith('/wakeups')) return rules;
+      return [];
+    });
+    api.post.mockImplementation(async (path: string, body?: { instruction?: string }) => {
+      if (path.endsWith('/wakeups')) {
+        rules = [rule({ id: 'w-new', kind: 'at', mode: 'once', condition: null, event_types: [], instruction: body?.instruction ?? '',
+          next_fire_at: '2026-11-11T12:00:00Z' })];
+        return rules[0];
+      }
+      if (path.endsWith('/disable')) rules = rules.map((w) => ({ ...w, enabled: false, disabled_at: '2026-11-11T11:00:00Z' }));
+      return {};
+    });
+    render(<WakeupsSection issueId="i1" defaultEmployeeId="e1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'create.open' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    pick(dialog.getByRole('combobox', { name: 'create.when' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'create.cond_at' }));
+    pick(dialog.getByRole('combobox', { name: 'create.time' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'create.at_1h' }));
+    fireEvent.change(dialog.getByLabelText('instruction_title'), { target: { value: 'acc-看看仿真跑完没有' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'create.submit' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/wakeups',
+      expect.objectContaining({ kind: 'at', mode: 'once', instruction: 'acc-看看仿真跑完没有', employee_id: 'e1' })));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(screen.getAllByTestId('wakeup-row')).toHaveLength(1));
+    expect(screen.getAllByTestId('wakeup-row')[0]?.textContent).toContain('wake_agent(Emacs)');
+    expect(screen.getAllByTestId('wakeup-row')[0]?.textContent).toContain('at_time(');
+
+    fireEvent.click(screen.getByRole('switch', { name: 'toggle(Emacs)' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/wakeups/w-new/disable'));
+    await waitFor(() => expect(screen.queryAllByTestId('wakeup-row')).toHaveLength(0));
+    fireEvent.click(screen.getByRole('button', { name: 'ended(1)' }));
+    await waitFor(() => expect(screen.getAllByTestId('wakeup-row')).toHaveLength(1));
+    expect(screen.getAllByTestId('wakeup-row')[0]?.textContent).toContain('rule_states.disabled');
   });
 });

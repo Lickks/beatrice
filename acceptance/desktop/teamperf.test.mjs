@@ -1,8 +1,8 @@
-// Team · 性能 · 渲染（桌面）：D-1830 评论草稿切走回来都在；D-1832 80 条评论下评论框打字不卡。
-// D-1833 80 条评论下标题框打字不卡；D-1836 拖表头改列宽后宽度稳定。
+// D-1832 80 条评论下评论框打字不卡。
+// D-1833 80 条评论下标题框打字不卡。
 // 团队空间、任务、评论经控制面对外接口准备，收尾删空间。
 import assert from 'node:assert/strict';
-import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
+import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, test, USER } from './desktop.mjs';
 
 let page;
 let me;
@@ -111,17 +111,6 @@ after(async () => {
   if (errors.length) throw new AggregateError(errors, '收尾失败');
 });
 
-test(acc.case('D-1830', '任务页新评论框打字，不等停顿就切走再回来，字都在'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, {});
-  await openIssue(space, issue);
-  await composer().click();
-  await page.keyboard.type('acc-切走草稿');
-  await go(page, `#/team/${space.id}/employees`);
-  await openIssue(space, issue);
-  await until(async () => (await composer().textContent()).includes('acc-切走草稿'), '切走再回来后评论草稿没了');
-});
-
 test(acc.case('D-1832', `${COMMENTS} 条评论下新评论框连续打字，按键到出字的第 90 百分位 ≤ ${LATENCY_P90_MS}ms`), async () => {
   await issueWithComments(COMMENTS);
   const p90 = await typingP90(composer(), 'acc-打字不卡测试一二三四五');
@@ -138,26 +127,4 @@ test(acc.case('D-1833', `${COMMENTS} 条评论下标题框连续打字不卡，�
   await page.reload();
   await titleBox().waitFor();
   assert.equal(await titleBox().inputValue(), typed, '刷新后标题不是新的');
-});
-
-test(acc.case('D-1836', '表格视图拖「状态」列表头右缘改列宽，松手后宽度稳定'), async () => {
-  const space = await createSpace();
-  await createIssue(space, { title: 'acc-width' });
-  await go(page, `#/team/${space.id}/issues`);
-  await page.getByRole('button', { name: /^视图：/ }).click();
-  await press(page.getByRole('menuitemradio', { name: '表格', exact: true }));
-  const table = page.getByRole('table', { name: '表格' });
-  await table.waitFor();
-  const status = table.locator('th[data-column="status"]');
-  const before = (await status.boundingBox()).width;
-  const edge = await status.getByRole('separator').boundingBox();
-  await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(edge.x + 80, edge.y + edge.height / 2, { steps: 8 });
-  await page.mouse.up();
-  const after = (await status.boundingBox()).width;
-  assert.ok(after > before + 40, `列宽只从 ${before} 变到 ${after}`);
-  await page.waitForTimeout(500);
-  const settled = (await status.boundingBox()).width;
-  assert.ok(Math.abs(settled - after) < 2, `松手后列宽从 ${after} 又变成 ${settled}`);
 });

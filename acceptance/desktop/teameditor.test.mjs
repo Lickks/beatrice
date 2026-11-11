@@ -1,7 +1,5 @@
-// Team · 体验对齐 Multica 第四轮 · 描述与评论编辑器（桌面）：D-1400 ~ D-1411。
-// D-1400 描述常驻编辑器（没有「编辑描述」「完成」，点哪里光标就在哪里）；D-1401 选中文字出浮动工具栏；D-1402 Ctrl+B / Ctrl+I；
 // D-1403 输入规则（标题、列表、引用、代码块）；D-1404 粘贴图片就地显示并随描述存下；D-1405 拖进描述的非图片文件列在下方、点开预览；D-1406 勾描述里的待办；
-// D-1407 评论框也是所见即所得；D-1408 描述里 @ 选任务；D-1409 描述里打任务编号变提及；D-1410 新建任务弹窗里粘贴图片；
+// D-1407 评论框也是所见即所得；D-1409 描述里打任务编号变提及；D-1410 新建任务弹窗里粘贴图片。
 // D-1411 项目描述常驻编辑器、停笔自动保存。D-1412 不写（见用例清单）。
 // 粘贴 / 拖放用页面里构造的 ClipboardEvent / DragEvent（带 DataTransfer 里的 File）派发，和系统剪贴板、真拖动走同一段处理。
 // 团队空间、任务、项目经控制面对外接口准备，收尾删团队空间。
@@ -101,61 +99,6 @@ after(async () => {
   if (errors.length) throw new AggregateError(errors, '收尾失败');
 });
 
-test(acc.case('D-1400', '描述常驻编辑器：没有「编辑描述」「完成」；点在第一段中间，字落在点的位置并自动存下'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, { description: '前半后半\n\n第二段' });
-  await openIssue(space, issue);
-  await descEditor().waitFor();
-  assert.equal(await page.getByRole('button', { name: '编辑描述', exact: true }).count(), 0, '还有「编辑描述」按钮');
-  assert.equal(await page.getByRole('button', { name: '完成', exact: true }).count(), 0, '还有「完成」按钮');
-
-  const first = descEditor().locator('p').first();
-  const box = await first.boundingBox();
-  const width = await first.evaluate((el) => {
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    return range.getBoundingClientRect().width;
-  });
-  await page.mouse.click(box.x + width / 2, box.y + box.height / 2); // 「前半」「后半」之间
-  await page.keyboard.type('X');
-  await until(async () => (await getIssue(issue)).description.includes('X'), '停笔后服务端描述没有这个字', 6_000);
-  assert.equal((await getIssue(issue)).description, '前半X后半\n\n第二段', '字没落在点的位置');
-  assert.ok(await descEditor().isVisible(), '自动保存后描述编辑器没了');
-});
-
-test(acc.case('D-1401', '选中描述里的文字出浮动工具栏：点「加粗」存成 **…**，再点「标题 2」存成 ## 开头；工具栏上有链接、列表、引用按钮'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, { description: 'acc 选中我' });
-  await openIssue(space, issue);
-  await focusDescription();
-  await page.keyboard.press('Shift+Home');
-  await bubble('加粗').waitFor();
-  for (const name of ['标题 1', '标题 2', '标题 3', '斜体', '删除线', '代码', '链接', '无序列表', '有序列表', '待办列表', '引用']) {
-    assert.ok(await bubble(name).isVisible(), `浮动工具栏上没有「${name}」`);
-  }
-  await press(bubble('加粗'));
-  await until(async () => (await getIssue(issue)).description.includes('**acc 选中我**'), '点加粗后服务端描述不是 **…**', 6_000);
-  await press(bubble('标题 2'));
-  await until(async () => /^## /.test((await getIssue(issue)).description), '点标题 2 后服务端描述不是 ## 开头', 6_000);
-});
-
-test(acc.case('D-1402', '描述里选中文字按 Ctrl+B 加粗、Ctrl+I 斜体，存下来是 ** 和 *'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, { description: 'acc 快捷键' });
-  await openIssue(space, issue);
-  await focusDescription();
-  await page.keyboard.press('Shift+Home');
-  await page.keyboard.press('Control+B');
-  await page.keyboard.press('Control+I');
-  const saved = await until(async () => {
-    const d = (await getIssue(issue)).description;
-    return d !== 'acc 快捷键' && d;
-  }, '按快捷键后服务端描述没变', 6_000);
-  assert.ok(saved.includes('acc 快捷键') && saved.includes('**'), `描述不是加粗加斜体：${saved}`);
-  assert.equal(await descEditor().locator('strong').count(), 1, '编辑器里没有加粗');
-  assert.equal(await descEditor().locator('em').count(), 1, '编辑器里没有斜体');
-});
-
 test(acc.case('D-1403', '描述里输入「## 」「- 」「> 」「```」：当场变成标题、列表、引用、代码块，不显示原始符号；存成对应 Markdown'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, { description: '' });
@@ -253,19 +196,6 @@ test(acc.case('D-1407', '评论框是所见即所得：「- 」成列表、回�
   await press(page.getByRole('button', { name: '发送', exact: true }));
   const sent = await until(async () => (await api('GET', `/team/v1/issues/${issue.id}/comments`))[0], '评论没发出去');
   assert.ok(sent.content.includes('- acc 甲') && sent.content.includes('**acc 乙**'), `评论内容不是列表加粗：${sent.content}`);
-});
-
-test(acc.case('D-1408', '描述里打 @：弹出提及候选（在编辑器下方），选一个任务 → 变成提及标签，存成 mention://issue/…'), async () => {
-  const space = await createSpace();
-  const other = await createIssue(space, {});
-  const issue = await createIssue(space, { description: '见' });
-  await openIssue(space, issue);
-  await focusDescription();
-  await page.keyboard.type(` @${other.title.slice(0, 12)}`);
-  const list = page.getByRole('listbox', { name: '提及', exact: true });
-  await list.waitFor();
-  await press(list.getByRole('option').first());
-  await until(async () => (await getIssue(issue)).description.includes(`mention://issue/${other.id}`), '服务端描述里没有任务提及', 6_000);
 });
 
 test(acc.case('D-1409', '描述里打完任务编号再敲空格：自动变成任务提及标签，存成 mention://issue/…'), async () => {

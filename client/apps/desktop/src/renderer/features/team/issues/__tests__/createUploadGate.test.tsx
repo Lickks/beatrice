@@ -157,6 +157,30 @@ describe('new issue dialog: the paperclip and drops outside the editor go to the
     expect(body.description).toBe('');
   });
 
+  it('manual description: typed AB with the caret between, then a paperclip file and an image dropped on the dialog all go to the tray; the description stays AB and both are plain attachments', async () => {
+    upload.mockResolvedValueOnce({ id: 'f1', filename: 'clip.txt', size_bytes: 1, content_type: 'text/plain' });
+    upload.mockResolvedValueOnce({ id: 'f2', filename: 'ring.png', size_bytes: 1, content_type: 'image/png' });
+    render(<CreateIssueDialog spaceId="s1" open onOpenChange={() => {}} />);
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'T' } });
+    const ed = (await screen.findByLabelText('create.descriptionPlaceholder')) as Ed & { editor: { commands: { setTextSelection: (n: number) => void } } };
+    act(() => ed.editor.commands.insertContent('AB'));
+    act(() => ed.editor.commands.setTextSelection(2));
+    pickFile(new File(['x'], 'clip.txt', { type: 'text/plain' }));
+    await waitFor(() => expect(document.querySelector('[data-attachment-chip="clip.txt"]')).toBeTruthy());
+    const zone = ed.closest('[role="dialog"]') as HTMLElement;
+    fireEvent.drop(zone, { dataTransfer: { types: ['Files'], files: [new File(['x'], 'ring.png', { type: 'image/png' })] } });
+    await waitFor(() => expect(document.querySelector('[data-attachment-chip="ring.png"]')).toBeTruthy());
+    expect(json(ed)).not.toContain('attachment://');
+    expect(json(ed)).toContain('"text":"AB"');
+    await waitFor(() => expect(submit().disabled).toBe(false));
+    fireEvent.click(submit());
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    const [, body] = post.mock.calls[0];
+    expect(body.attachment_ids.sort()).toEqual(['f1', 'f2']);
+    expect(body.inline_attachment_ids).toEqual([]);
+    expect(body.description).toBe('AB');
+  });
+
   it('removing a chip from the tray drops that attachment', async () => {
     upload.mockResolvedValue({ id: 'c1', filename: 'a.zip', size_bytes: 1, content_type: 'application/zip' });
     render(<CreateIssueDialog spaceId="s1" open onOpenChange={() => {}} />);
@@ -257,5 +281,22 @@ describe('create with a digital employee: the prompt box is the same rich editor
     const ed = await screen.findByLabelText('quick.placeholder');
     typeInto('quick.placeholder', 'follow up on ACM-5 ');
     await waitFor(() => expect(ed.querySelector('[data-mention="issue"]')).toBeTruthy());
+  });
+});
+
+describe('new issue dialog: a non-image pasted into the description waits in the tray until it is uploaded', () => {
+  it('shows a chip while it uploads, blocks creating with the reason, and unblocks once uploaded', async () => {
+    let finish: (b: unknown) => void = () => {};
+    upload.mockReturnValue(new Promise((r) => (finish = r)));
+    render(<CreateIssueDialog spaceId="s1" open onOpenChange={() => {}} />);
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'T' } });
+    const ed = (await screen.findByLabelText('create.descriptionPlaceholder')) as Ed;
+    paste(ed, [new File(['x'], 'big.bin', { type: 'application/octet-stream' })]);
+    await waitFor(() => expect(document.querySelector('[data-attachment-chip="big.bin"]')).toBeTruthy());
+    expect(submit().disabled).toBe(true);
+    expect(screen.getByText('upload.blocked')).toBeTruthy();
+    await act(async () => finish({ id: 'b9', filename: 'big.bin', size_bytes: 1, content_type: 'application/octet-stream' }));
+    await waitFor(() => expect(submit().disabled).toBe(false));
+    expect(document.querySelector('[data-file-card]')).toBeNull();
   });
 });

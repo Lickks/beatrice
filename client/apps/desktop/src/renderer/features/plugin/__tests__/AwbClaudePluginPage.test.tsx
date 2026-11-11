@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { AwbClaudePluginPage } from '../AwbClaudePluginPage';
@@ -237,5 +237,40 @@ describe('AwbClaudePluginPage', () => {
     // 第一个 checkbox 是「全选」，之后按顺序是 a/b
     expect((screen.getAllByRole('checkbox')[1] as HTMLInputElement).checked).toBe(false);
   });
-});
 
+  it('「添加插件」两个引擎都只有三种方式（没有手动创建）；skills.sh 链接被拒时，弹层里写出只支持 GitHub 的原因', async () => {
+    listPlugins.mockResolvedValue({ plugins: [], commands: [] });
+    addPackage.mockRejectedValue(new Error("Error invoking remote method 'awb:addPackage': Error: 插件只支持 github.com 上的插件文件夹链接。"));
+    render(<AwbClaudePluginPage />);
+    for (const engine of ['Claude Code', 'Codex']) {
+      fireEvent.click(screen.getByRole('tab', { name: engine }));
+      fireEvent.click(screen.getByRole('button', { name: 'awbPlugin.addPlugin' }));
+      expect(screen.queryByText('addPackage.methodManual')).toBeNull();
+      for (const way of ['addPackage.methodLocal', 'addPackage.methodUrl', 'addPackage.methodMachine'])
+        expect(screen.getByText(way)).toBeTruthy();
+      fireEvent.click(screen.getByText('addPackage.methodUrl'));
+      fireEvent.change(screen.getByLabelText('addPackage.fieldUrl'), { target: { value: 'https://skills.sh/acc/kit/acc' } });
+      fireEvent.click(screen.getByRole('button', { name: 'addPackage.submitImport' }));
+      expect(await screen.findByText('插件只支持 github.com 上的插件文件夹链接。')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'addPackage.cancel' }));
+      await waitFor(() => expect(screen.queryByText('addPackage.methodUrl')).toBeNull());
+    }
+  });
+
+  it('「从本机复制」全选后点取消，什么都不装', async () => {
+    listPlugins.mockResolvedValue({ plugins: [], commands: [] });
+    const awb = (globalThis as unknown as { window: { electronAPI: { awb: Record<string, ReturnType<typeof vi.fn>> } } })
+      .window.electronAPI.awb;
+    awb.listLocalPackages.mockResolvedValue([
+      { name: 'a', description: '', path: '/p/a', source: 'm' },
+      { name: 'b', description: '', path: '/p/b', source: 'm' },
+    ]);
+    render(<AwbClaudePluginPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'awbPlugin.addPlugin' }));
+    fireEvent.click(screen.getByText('addPackage.methodMachine'));
+    fireEvent.click(await screen.findByLabelText(/addPackage\.selectAll/));
+    fireEvent.click(screen.getByRole('button', { name: 'addPackage.cancel' }));
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(addPackage).not.toHaveBeenCalled();
+  });
+});

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -118,7 +118,7 @@ import { BatchToolbar } from '../BatchToolbar';
 import { DisplayMenu } from '../DisplayMenu';
 import { FilterChipsBar, RunsChip, WorkingToggle } from '../FilterExtras';
 import { ganttBars, ticks, dayNumber } from '../IssueGanttView';
-import { buildLanes } from '../IssueSwimlaneView';
+import { buildLanes, IssueSwimlaneView, mergeLaneOrder } from '../IssueSwimlaneView';
 import { descriptionPreview, groupColumns, IssueBoardView, IssueListView } from '../../issues/IssueViews';
 import { hierarchyRows, IssueTableView, moveColumn, selectionRange, tableGroups } from '../IssueTableView';
 import {
@@ -1759,5 +1759,300 @@ describe('paging by group (load more)', () => {
     const refetch = get.mock.calls.map((c) => String(c[0])).find((p) => p.includes('group_by=') && !p.includes('group=todo'))!;
     expect(refetch).toContain('per_group=50');
     expect(refetch).toContain(`group_limit=${encodeURIComponent('todo:51')}`);
+  });
+});
+
+
+/** 记下当前路径，断言点行、点单元格没有离开任务页 */
+function PathProbe() {
+  return <p data-testid="path">{useLocation().pathname}</p>;
+}
+
+describe('IssuesView 表格原地编辑（接到 patch，不开详情）', () => {
+  function renderTable(space: string, list: TeamIssue[]) {
+    localStorage.setItem(`team.issues.view.${space}`, JSON.stringify({ mode: 'table', columns: ['title', 'labels'] }));
+    get.mockResolvedValue({ issues: list, total: list.length });
+    patch.mockResolvedValue({});
+    return render(
+      <MemoryRouter initialEntries={[`/team/${space}/issues`]}>
+        <IssuesView spaceId={space} />
+        <PathProbe />
+      </MemoryRouter>,
+    );
+  }
+  const patched = (issueId: string) => patch.mock.calls.filter(([p]) => String(p).endsWith(`/issues/${issueId}`)).map(([, body]) => body);
+
+  it('picking a label in the cell patches the server and keeps the page on the list', async () => {
+    renderTable('s-cell-label', [issue('a')]);
+    await screen.findByText('title a');
+    const row = document.querySelector('tr[data-issue-id="a"]') as HTMLElement;
+    fireEvent.click(within(row).getByLabelText('column.labels'));
+    fireEvent.click(screen.getByText('bug'));
+    await waitFor(() => expect(patched('a')).toEqual([expect.objectContaining({ label_ids: ['l1'] })]));
+    expect(screen.getByTestId('path').textContent).toBe('/team/s-cell-label/issues');
+  });
+
+  it('picking a due date in the cell patches the server and keeps the page on the list', async () => {
+    localStorage.setItem('team.issues.view.s-cell-date', JSON.stringify({ mode: 'table', columns: ['title', 'due_date'] }));
+    get.mockResolvedValue({ issues: [issue('a', { due_date: '2026-11-15' })], total: 1 });
+    patch.mockResolvedValue({});
+    render(
+      <MemoryRouter initialEntries={['/team/s-cell-date/issues']}>
+        <IssuesView spaceId="s-cell-date" />
+        <PathProbe />
+      </MemoryRouter>,
+    );
+    await screen.findByText('title a');
+    const row = document.querySelector('tr[data-issue-id="a"]') as HTMLElement;
+    fireEvent.click(within(row).getByText('2026-11-15').closest('button') as HTMLElement);
+    fireEvent.click(document.querySelector('[data-date="2026-11-20"]') as HTMLElement);
+    await waitFor(() => expect(patched('a')).toEqual([expect.objectContaining({ due_date: '2026-11-20' })]));
+    expect(screen.getByTestId('path').textContent).toBe('/team/s-cell-date/issues');
+  });
+
+  it('rename in place: Enter and blur patch the title, Esc does not, and the row never opens the issue', async () => {
+    renderTable('s-cell-rename', [issue('a')]);
+    await screen.findByText('title a');
+    const rename = (value: string, finish: (el: HTMLElement) => void) => {
+      const row = document.querySelector('tr[data-issue-id="a"]') as HTMLElement;
+      fireEvent.click(within(row).getByLabelText('table.rename'));
+      const input = within(row).getByLabelText('table.rename') as HTMLInputElement;
+      fireEvent.change(input, { target: { value } });
+      finish(input);
+    };
+    rename('by enter', (el) => fireEvent.keyDown(el, { key: 'Enter' }));
+    await waitFor(() => expect(patched('a')).toEqual([expect.objectContaining({ title: 'by enter' })]));
+    rename('dropped', (el) => fireEvent.keyDown(el, { key: 'Escape' }));
+    rename('by blur', (el) => fireEvent.blur(el));
+    await waitFor(() => expect(patched('a')).toHaveLength(2));
+    expect(patched('a')[1]).toEqual(expect.objectContaining({ title: 'by blur' }));
+    expect(patched('a').some((b) => JSON.stringify(b).includes('dropped'))).toBe(false);
+    expect(screen.getByTestId('path').textContent).toBe('/team/s-cell-rename/issues');
+  });
+});
+
+describe('IssuesView 默认看板、记住的折叠与模式', () => {
+  it('the first visit opens the board, and a list choice is still there on the next visit', async () => {
+    get.mockResolvedValue({ issues: [issue('a')], total: 1 });
+    const page = () => (
+      <MemoryRouter>
+        <IssuesView spaceId="s-default-board" defaultMode="board" />
+      </MemoryRouter>
+    );
+    const first = render(page());
+    const trigger = await screen.findByRole('button', { name: 'view.label：view.board' });
+    expect(document.querySelector('section[data-status="todo"]')?.textContent).toContain('title a');
+    openMenu(trigger);
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'view.list' }));
+    await screen.findByRole('button', { name: 'view.label：view.list' });
+    first.unmount();
+    render(page());
+    await screen.findByRole('button', { name: 'view.label：view.list' });
+    expect(document.querySelector('section[data-status="todo"] header button[aria-expanded]')).not.toBeNull();
+  });
+
+  it('a folded status group in the list stays folded after leaving the page and coming back', async () => {
+    localStorage.setItem('team.issues.view.s-fold', JSON.stringify({ mode: 'list' }));
+    get.mockResolvedValue({ issues: [issue('a')], total: 1 });
+    const page = () => (
+      <MemoryRouter>
+        <IssuesView spaceId="s-fold" />
+      </MemoryRouter>
+    );
+    const toggle = () => document.querySelector('section[data-status="todo"] header button[aria-expanded]') as HTMLElement;
+    const first = render(page());
+    await screen.findByText('title a');
+    fireEvent.click(toggle());
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    first.unmount();
+    render(page());
+    await screen.findByRole('button', { name: 'view.label：view.list' });
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText('title a')).toBeNull();
+    fireEvent.click(toggle());
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    await screen.findByText('title a');
+  });
+
+  it('without saved views there is no 「全部任务」 tab', async () => {
+    get.mockResolvedValue({ issues: [issue('a')], total: 1 });
+    render(
+      <MemoryRouter>
+        <IssuesView spaceId="s-no-views" />
+      </MemoryRouter>,
+    );
+    await screen.findByText('title a');
+    expect(screen.queryByRole('tab', { name: 'all' })).toBeNull();
+  });
+
+  it('empty board columns are open by default; 「折叠空列」 folds them into strips and the setting survives a remount', async () => {
+    localStorage.setItem('team.issues.view.s-empty-cols', JSON.stringify({ mode: 'board' }));
+    get.mockResolvedValue({ issues: [issue('a')], total: 1 });
+    const page = () => (
+      <MemoryRouter>
+        <IssuesView spaceId="s-empty-cols" />
+      </MemoryRouter>
+    );
+    const first = render(page());
+    await screen.findByText('title a');
+    expect(document.querySelectorAll('[data-collapsed]').length).toBe(0);
+    fireEvent.click(screen.getByRole('button', { name: 'display.label' }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'display.collapseEmpty' }));
+    await waitFor(() => expect(document.querySelector('[data-collapsed][data-status="in_progress"]')).not.toBeNull());
+    expect(document.querySelector('section[data-status="in_progress"]')).toBeNull();
+    first.unmount();
+    render(page());
+    await screen.findByText('title a');
+    expect(document.querySelector('[data-collapsed][data-status="in_progress"]')).not.toBeNull();
+    expect(document.querySelector('[data-collapsed][data-status="todo"]')).toBeNull();
+  });
+});
+
+describe('泳道与显示', () => {
+  it('a project lane moves to the new slot, and 「无项目」 cannot move', () => {
+    expect(mergeLaneOrder(['pr1', 'pr2', 'pr3'], [], 'pr3', 'pr1')).toEqual(['pr3', 'pr1', 'pr2']);
+    expect(mergeLaneOrder(['pr1', 'pr2', 'pr3'], [], 'none', 'pr1')).toBeNull();
+    expect(mergeLaneOrder(['pr1', 'pr2', 'pr3'], ['pr2'], 'pr1', 'pr3')).toEqual(['pr2', 'pr3', 'pr1']);
+  });
+
+  it('a stored lane order from the view config is what the page shows on load', async () => {
+    localStorage.setItem(
+      'team.issues.view.s-lanes',
+      JSON.stringify({ mode: 'swimlane', swimlane: 'project', swimlane_order: { project: ['pr3', 'pr1', 'pr2'] } }),
+    );
+    get.mockResolvedValue({
+      issues: [issue('a', { project_id: 'pr1' }), issue('b', { project_id: 'pr2' }), issue('c', { project_id: 'pr3' }), issue('d')],
+      total: 4,
+    });
+    render(
+      <MemoryRouter>
+        <IssuesView spaceId="s-lanes" />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect([...document.querySelectorAll('[data-lane]')].map((el) => el.getAttribute('data-lane'))).toEqual(['pr3', 'pr1', 'pr2', 'none']));
+  });
+
+  it('card description is off by default; 「显示」 turns it on for board cards', async () => {
+    localStorage.setItem('team.issues.view.s-desc', JSON.stringify({ mode: 'board' }));
+    get.mockResolvedValue({ issues: [issue('a', { description: 'acc-desc-preview' })], total: 1 });
+    render(
+      <MemoryRouter>
+        <IssuesView spaceId="s-desc" />
+      </MemoryRouter>,
+    );
+    await screen.findByText('title a');
+    expect(screen.queryByText('acc-desc-preview')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'display.label' }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'card.description' }));
+    await screen.findByText('acc-desc-preview');
+  });
+
+  it('manual order shows under status grouping; grouping by assignee shows 「created」, drops 「manual」, and flips with the direction button', async () => {
+    const onConfig = vi.fn();
+    const { rerender } = render(<DisplayMenu config={DEFAULT_CONFIG} onConfig={onConfig} columns={[]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'display.label' }));
+    expect(screen.getByRole('button', { name: 'sort.label' }).textContent).toBe('sort.position');
+    rerender(<DisplayMenu config={{ ...DEFAULT_CONFIG, grouping: 'assignee' }} onConfig={onConfig} columns={[]} />);
+    expect(screen.getByRole('button', { name: 'sort.label' }).textContent).toBe('sort.created_at');
+    fireEvent.click(screen.getByRole('button', { name: 'sort.direction' }));
+    expect(onConfig).toHaveBeenLastCalledWith({ sort: 'created_at', direction: 'asc' });
+    // 选项列表：有「更新时间」，没有「手动」
+    fireEvent.click(screen.getByRole('button', { name: 'sort.label' }));
+    const list = await waitFor(() => {
+      const el = document.querySelector('[role="listbox"][aria-label="sort.label"]');
+      if (!el) throw new Error('排序下拉没打开');
+      return el as HTMLElement;
+    });
+    const optionNames = [...list.querySelectorAll('[role="option"]')].map((o) => o.textContent);
+    expect(optionNames).toContain('sort.updated_at');
+    expect(optionNames).not.toContain('sort.position');
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    // 切回按状态分组：「手动」还在，没有方向按钮
+    rerender(<DisplayMenu config={DEFAULT_CONFIG} onConfig={onConfig} columns={[]} />);
+    expect(screen.getByRole('button', { name: 'sort.label' }).textContent).toBe('sort.position');
+    expect(screen.queryByRole('button', { name: 'sort.direction' })).toBeNull();
+  });
+});
+
+describe('看板列菜单隐藏列', () => {
+  it('the column 「…」 menu hides that status column', async () => {
+    const onHideStatus = vi.fn();
+    render(<IssueBoardView issues={[]} onOpen={() => {}} onMove={() => {}} reorderable={false} onHideStatus={onHideStatus} />);
+    const menu = document.querySelector('section[data-status="cancelled"] [aria-label="group.menu"]') as HTMLElement;
+    openMenu(menu);
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'group.hide' }));
+    expect(onHideStatus).toHaveBeenCalledWith('cancelled');
+  });
+});
+
+describe('表格状态按钮：点开才挂选项，选中即改', () => {
+  it('the status cell mounts its options only on click, and picking one sends the status change without opening the issue', () => {
+    const onEdit = vi.fn();
+    const onOpen = vi.fn();
+    const target = issue('a');
+    render(
+      <IssueTableView
+        issues={[target]}
+        config={{ ...DEFAULT_CONFIG, columns: ['title', 'status'] as typeof DEFAULT_CONFIG.columns }}
+        onConfig={() => {}}
+        onOpen={onOpen}
+        onEdit={onEdit}
+        selected={new Set()}
+        onSelect={() => {}}
+      />,
+    );
+    const row = document.querySelector('tr[data-issue-id="a"]') as HTMLElement;
+    expect(row.querySelector('[data-deferred-popup]')).not.toBeNull();
+    expect(screen.queryAllByRole('option')).toHaveLength(0);
+    fireEvent.click(within(row).getByRole('button', { name: 'field.status' }));
+    const names = screen.getAllByRole('option').map((o) => o.textContent ?? '');
+    for (const want of ['statusName.todo', 'statusName.in_progress', 'statusName.cancelled']) expect(names.some((n) => n.includes(want))).toBe(true);
+    fireEvent.click(screen.getByRole('option', { name: /statusName\.in_progress/ }));
+    expect(onEdit.mock.calls.at(-1)?.slice(0, 2)).toEqual([target, { status: 'in_progress' }]);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+});
+
+describe('筛选菜单每项的任务数随服务端返回', () => {
+  it('the priority menu shows each option its count, and picking 「高」 sends it to the facets request', async () => {
+    get.mockImplementation(async (path: string) => {
+      const p = String(path);
+      if (p.includes('/issues/facets'))
+        return {
+          total: 3,
+          facets: {
+            status: p.includes('priority=high') ? { in_progress: 1, todo: 1 } : { in_progress: 2, todo: 1 },
+            priority: { high: 2, low: 1 },
+            assignee: {},
+            creator: {},
+            project: {},
+            label: {},
+          },
+        };
+      if (p.includes('/issue-views') || p.includes('/pins')) return [];
+      return { issues: [issue('a', { priority: 'high' }), issue('b', { priority: 'low' })], total: 2 };
+    });
+    localStorage.setItem('team.issues.view.s-facet', JSON.stringify({ mode: 'list' }));
+    render(
+      <MemoryRouter>
+        <IssuesView spaceId="s-facet" />
+      </MemoryRouter>,
+    );
+    await screen.findByText('title a');
+    fireEvent.click(screen.getByRole('button', { name: 'filter.label' }));
+    fireEvent.click(await screen.findByRole('button', { name: /field\.priority/ }));
+    await waitFor(() => expect(screen.getAllByTestId('facet-count').map((n) => n.textContent)).toEqual(expect.arrayContaining(['2', '1'])));
+    // 选项在 OptionsPicker 的 listbox 里；options 的名字带着 aria-hidden 的数字，这里按文字找
+    const list = await waitFor(() => {
+      const el = document.querySelector('[role="listbox"][aria-label="field.priority"]');
+      if (!el) throw new Error('没有打开「优先级」下拉');
+      return el as HTMLElement;
+    });
+    fireEvent.click([...list.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => o.textContent?.startsWith('priority.high')) as HTMLElement);
+    await waitFor(() =>
+      expect(get.mock.calls.some(([p]) => String(p).includes('/issues/facets') && String(p).includes('priority=high'))).toBe(true),
+    );
+    // 本维度的数字不由客户端算：请求带上了「高」，数字来自服务端返回（服务端本维度不收窄，见 server/tests/test_team_issues.py）
+    expect(screen.getAllByTestId('facet-count').map((n) => n.textContent)).toEqual(expect.arrayContaining(['2', '1']));
   });
 });

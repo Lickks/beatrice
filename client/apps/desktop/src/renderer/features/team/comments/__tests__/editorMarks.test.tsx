@@ -205,3 +205,75 @@ describe('浮条', () => {
     expect(md).toBe(before);
   });
 });
+
+describe('选中文字的格式：浮条、快捷键、智能标点', () => {
+  const selectAll = (view: EditorView) =>
+    act(() => {
+      view.focus();
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, view.state.doc.content.size - 1)));
+    });
+  const bubble = (label: string) => document.querySelector(`[data-bubble-action="${label}"]`) as HTMLElement | null;
+
+  it('选中文字点「加粗」存成 **，再点「标题 2」存成 ## 开头；浮条有链接、列表、引用', async () => {
+    let md = '';
+    const { view } = await mount(<CommentEditor lists initial="写点东西" label="desc" {...noop} onChange={(v) => (md = v)} />);
+    selectAll(view);
+    await waitFor(() => expect(bubble('editor.bold')).toBeTruthy());
+    for (const label of ['editor.link', 'editor.bulletList', 'editor.quote']) expect(bubble(label)).toBeTruthy();
+    fireEvent.click(bubble('editor.bold')!);
+    await waitFor(() => expect(md.trim()).toBe('**写点东西**'));
+
+    selectAll(view);
+    await waitFor(() => expect(bubble('editor.heading2')).toBeTruthy());
+    fireEvent.click(bubble('editor.heading2')!);
+    await waitFor(() => expect(md.trim()).toMatch(/^## /));
+  });
+
+  it('选中文字按 Ctrl+B 加粗存成 **', async () => {
+    let md = '';
+    const { view } = await mount(<CommentEditor lists initial="字" label="desc" {...noop} onChange={(v) => (md = v)} />);
+    selectAll(view);
+    fireEvent.keyDown(view.dom, { key: 'b', ctrlKey: true });
+    await waitFor(() => expect(md.trim()).toBe('**字**'));
+  });
+
+  it('选中文字按 Ctrl+I 斜体存成 *', async () => {
+    let md = '';
+    const { view } = await mount(<CommentEditor lists initial="字" label="desc" {...noop} onChange={(v) => (md = v)} />);
+    selectAll(view);
+    fireEvent.keyDown(view.dom, { key: 'i', ctrlKey: true });
+    await waitFor(() => expect(md.trim()).toBe('*字*'));
+  });
+
+  it('选中文字点「高亮」：显示成高亮、存成 ==…==；再按 Ctrl+Shift+H 取消', async () => {
+    let md = '';
+    const { view, dom } = await mount(<CommentEditor lists initial="亮点" label="desc" {...noop} onChange={(v) => (md = v)} />);
+    selectAll(view);
+    await waitFor(() => expect(bubble('editor.highlight')).toBeTruthy());
+    fireEvent.click(bubble('editor.highlight')!);
+    await waitFor(() => expect(md.trim()).toBe('==亮点=='));
+    expect(dom.querySelector('mark')?.textContent).toBe('亮点');
+
+    selectAll(view);
+    fireEvent.keyDown(view.dom, { key: 'h', ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(md.trim()).toBe('亮点'));
+    expect(dom.querySelector('mark')).toBeNull();
+  });
+
+  it('浮条按钮的提示里写着快捷键：Ctrl+B，高亮是 Ctrl+Shift+H', async () => {
+    const { view } = await mount(<CommentEditor lists initial="选我" label="desc" {...noop} />);
+    selectAll(view);
+    await waitFor(() => expect(bubble('editor.bold')).toBeTruthy());
+    act(() => bubble('editor.bold')!.focus());
+    await waitFor(() => expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Ctrl+B'));
+    act(() => bubble('editor.highlight')!.focus());
+    await waitFor(() => expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Ctrl+Shift+H'));
+  });
+
+  it('打 ... 变成 …', async () => {
+    let md = '';
+    const { view } = await mount(<CommentEditor lists initial="" label="desc" {...noop} onChange={(v) => (md = v)} />);
+    act(() => type(view, 'a...'));
+    expect(md).toBe('a…');
+  });
+});

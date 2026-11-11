@@ -1,7 +1,6 @@
-// Team · 全量扫描修复（桌面）：D-1902 ~ D-1909。
-// D-1902 项目描述切项目不串内容；D-1903 换空间后用量页筛选、收件箱选中项不带过去；D-1904 任务阶段回车 / 失焦才提交；
-// D-1905 已归档数字员工负责人仍显示名字；D-1906 自动化自定义 cron 逐字输入不丢框；D-1907 员工列表 / 收件箱行内按钮的回车不被整行吞掉；
-// D-1908 空间切换器新建团队空间（关掉 Amadeus）后进到新空间不被弹走；D-1909 员工「指令」未保存的字不被远端刷新覆盖。
+// D-1903 换空间后用量页筛选、收件箱选中项不带过去。
+// D-1905 已归档数字员工负责人仍显示名字；D-1907 员工列表 / 收件箱行内按钮的回车不被整行吞掉。
+// D-1908 空间切换器新建团队空间（关掉 Amadeus）后进到新空间不被弹走。
 // 团队空间、任务、数字员工、自动化经控制面 /team/v1 对外接口准备；收件箱要别人触发的通知，用临时号（admin 建号）建空间拉我进去，收尾全删。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -119,38 +118,6 @@ after(async () => {
 
 // ---------------------------------------------------------------- D-1902
 
-const projectEditor = () => page.getByRole('textbox', { name: '写点项目背景、目标、约定……', exact: true });
-const getProject = (project) => api('GET', `/team/v1/projects/${project.id}`);
-
-test(acc.case('D-1902', '项目 A 的描述里刚输入一段文字，1 秒内切到之前打开过的项目 B → 等 3 秒 B 的描述没变；回到 A 刚输入的文字已保存'), async () => {
-  const space = await createSpace();
-  const a = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj-a'), description: 'acc A 原描述' } });
-  const b = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj-b'), description: 'acc B 原描述' } });
-  const open = async (p) => {
-    await go(page, `#/team/${space.id}/projects/${p.id}`);
-    await projectEditor().waitFor();
-  };
-  // 先打开过 B，再进 A
-  await open(b);
-  await seen(projectEditor().getByText('acc B 原描述'), 'B 的描述没有显示出来');
-  await open(a);
-  await seen(projectEditor().getByText('acc A 原描述'), 'A 的描述没有显示出来');
-
-  await projectEditor().click();
-  await page.keyboard.press('Control+End');
-  await page.keyboard.type(' acc-刚打的字');
-  // 描述约 1.5 秒无输入才自动存：不到 1 秒就切走，走的是「离开时保存」那一路
-  await go(page, `#/team/${space.id}/projects/${b.id}`);
-  await seen(projectEditor().getByText('acc B 原描述'), '切到 B 后没有显示 B 的描述');
-  await page.waitForTimeout(3_000);
-  assert.equal((await getProject(b)).description, 'acc B 原描述', 'A 刚打的字被存进了 B 的描述');
-  assert.equal(await projectEditor().getByText('acc-刚打的字').count(), 0, 'B 的编辑框里出现了 A 的字');
-
-  await until(async () => ((await getProject(a)).description ?? '').includes('acc-刚打的字'), 'A 刚打的字没有存下来', 8_000);
-  await open(a);
-  await seen(projectEditor().getByText('acc-刚打的字'), '回到 A 刚输入的文字不在了');
-});
-
 // ---------------------------------------------------------------- D-1903
 
 test(acc.case('D-1903', '用量页选了项目筛选后切到另一个团队空间 → 筛选回到「全部项目」；收件箱选中一条后切空间 → 新空间里没有选中项'), async () => {
@@ -188,37 +155,6 @@ test(acc.case('D-1903', '用量页选了项目筛选后切到另一个团队空�
 
 // ---------------------------------------------------------------- D-1904
 
-test(acc.case('D-1904', '子任务属性栏「阶段」输入 12 回车 → 只多一次改动、值 12；清空后点别处 → 阶段清空、又只多一次改动'), async () => {
-  const space = await createSpace();
-  const parent = await createIssue(space);
-  const child = await createIssue(space, { parent_id: parent.id });
-  await go(page, `#/team/${space.id}/issues/${child.id}`);
-  await page.getByRole('textbox', { name: '标题', exact: true }).waitFor();
-
-  const revision0 = (await getIssue(child)).revision;
-  await press(propsOf().getByRole('button', { name: '添加字段', exact: true }));
-  await press(page.getByRole('menuitem', { name: '阶段', exact: true }));
-  const stage = propsOf().getByRole('spinbutton', { name: '阶段', exact: true });
-  await stage.waitFor();
-  await stage.focus();
-  await page.keyboard.type('12'); // 逐键输入：没回车 / 失焦前不该有任何一次写服务端
-  await page.waitForTimeout(1_000);
-  assert.equal((await getIssue(child)).revision, revision0, '还没回车 / 失焦，服务端就已经被改了');
-  await page.keyboard.press('Enter');
-  await until(async () => (await getIssue(child)).stage === 12, '回车后阶段没有存成 12');
-  await page.waitForTimeout(1_000);
-  const afterEnter = await getIssue(child);
-  // 服务端没有「阶段」动态，每次真正的改动 revision 加 1，没改动不加：以此数「活动记录里多几条」
-  assert.equal(afterEnter.revision, revision0 + 1, `输入 12 回车后改动不止一次：revision ${revision0} → ${afterEnter.revision}`);
-
-  await stage.fill('');
-  await press(propsOf().getByText('状态', { exact: true })); // 点别处，输入框失焦
-  await until(async () => (await getIssue(child)).stage === null, '清空并点别处后阶段没有清掉');
-  await page.waitForTimeout(1_000);
-  const afterClear = await getIssue(child);
-  assert.equal(afterClear.revision, afterEnter.revision + 1, `清空后改动不止一次：revision ${afterEnter.revision} → ${afterClear.revision}`);
-});
-
 // ---------------------------------------------------------------- D-1905
 
 test(acc.case('D-1905', '负责人是已归档数字员工的任务 → 列表行、看板卡片、属性栏的负责人都显示员工名字，不是「未分配」'), async () => {
@@ -250,43 +186,6 @@ test(acc.case('D-1905', '负责人是已归档数字员工的任务 → 列表�
 });
 
 // ---------------------------------------------------------------- D-1906
-
-test(acc.case('D-1906', '自动化「重复」选「自定义 cron」，在输入框逐字输入 0 9 * * 1-5 → 输入框全程在、焦点不丢；保存后时间表就是这串'), async () => {
-  const space = await createSpace();
-  const emp = await createEmployee(space);
-  const ap = await api('POST', `/team/v1/spaces/${space.id}/autopilots`, {
-    body: { title: accName('ap'), description: 'acc：验收用例，什么都不用做。', assignee_type: 'employee', assignee_id: emp.id,
-      execution_mode: 'run_only', triggers: [{ kind: 'schedule', cron_expression: '0 4 1 1 *', timezone: 'Asia/Shanghai' }] },
-  });
-  cleanups.push(() => api('DELETE', `/team/v1/autopilots/${ap.id}`));
-
-  await go(page, `#/team/${space.id}/autopilots/${ap.id}`);
-  await press(page.getByRole('button', { name: '编辑', exact: true }));
-  const dialog = page.getByRole('dialog', { name: '编辑自动化' });
-  await dialog.getByRole('button', { name: '重复', exact: true }).waitFor();
-  await press(dialog.getByRole('button', { name: '重复', exact: true }));
-  await press(page.getByRole('option', { name: '自定义 cron', exact: true }));
-  const cron = dialog.getByRole('textbox', { name: 'Cron', exact: true });
-  await cron.waitFor();
-  await cron.click();
-  await page.keyboard.press('Control+A');
-
-  const cronTarget = '0 9 * * 1-5';
-  for (const ch of cronTarget) {
-    await page.keyboard.type(ch);
-    assert.equal(await dialog.getByRole('textbox', { name: 'Cron', exact: true }).count(), 1, `输入到「${ch}」时 cron 输入框没了`);
-    const focused = await page.evaluate(() => document.activeElement?.getAttribute('aria-label'));
-    assert.equal(focused, 'Cron', `输入到「${ch}」时焦点离开了 cron 输入框（现在是 ${focused}）`);
-  }
-  assert.equal(await cron.inputValue(), cronTarget, 'cron 输入框里不是刚输入的整串');
-
-  await press(dialog.getByRole('button', { name: '保存', exact: true }));
-  await dialog.waitFor({ state: 'detached' });
-  await until(async () => {
-    const saved = await api('GET', `/team/v1/autopilots/${ap.id}`);
-    return saved.triggers.length === 1 && saved.triggers[0].cron_expression === cronTarget;
-  }, `保存后时间表不是 ${cronTarget}`);
-});
 
 // ---------------------------------------------------------------- D-1907
 
@@ -355,21 +254,3 @@ test(acc.case('D-1908', '从空间切换器新建 acc- 团队空间、关掉「�
 });
 
 // ---------------------------------------------------------------- D-1909
-
-test(acc.case('D-1909', '员工「指令」里打了字不保存，期间接口改了这个员工的名字 → 编辑框里打的字还在'), async () => {
-  const space = await createSpace();
-  const emp = await createEmployee(space, { instructions: 'acc 原指令' });
-  await go(page, `#/team/${space.id}/employees/${emp.id}`);
-  await press(page.getByRole('tab', { name: '能力', exact: true }));
-  const box = page.getByRole('textbox', { name: '指令', exact: true });
-  await box.waitFor();
-  const typed = 'acc 刚打还没保存的指令';
-  await box.fill(typed);
-
-  const renamed = accName('emp-renamed');
-  // 名字和指令一起从接口改掉：实时事件把新值推到页面，页面里应该看到新名字，但没存的字不能被盖
-  await api('PATCH', `/team/v1/employees/${emp.id}`, { body: { name: renamed, instructions: 'acc 远端改过的指令' } });
-  await seen(page.getByText(renamed, { exact: true }).first(), '接口改名后页面没有刷新出新名字', 15_000);
-  await page.waitForTimeout(1_000);
-  assert.equal(await box.inputValue(), typed, '远端刷新把没保存的字盖掉了');
-});

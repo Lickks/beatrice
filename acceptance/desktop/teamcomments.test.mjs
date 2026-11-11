@@ -84,7 +84,6 @@ async function dragSelect(locator) {
   }
 }
 
-
 /** 评论框的提及 / 快捷操作弹层在 mousedown 时就选中并关闭（保住输入框焦点），只发这一个事件。 */
 async function pick(option) {
   await option.waitFor();
@@ -207,18 +206,4 @@ test(acc.case('D-244', '提及 chip 可点开员工 / 任务；时间线一次�
   );
   await page.reload();
   await until(async () => (await toggle.getAttribute('aria-checked')) === 'false' && (await toggle.isEnabled()), '刷新后开关不是关的');
-});
-
-test(acc.case('D-2037', '发完回复后回复框失去焦点：焦点不在编辑器里，页面快捷键不再被吞掉'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, {});
-  const root = await postComment(issue, 'acc 根评论');
-  await openIssue(space, issue);
-
-  const thread = page.locator(`[data-thread="${root.id}"]`);
-  await thread.getByRole('textbox', { name: '回复…' }).fill('acc-回复焦点');
-  await press(thread.getByRole('button', { name: '发送', exact: true }));
-  await until(async () => (await commentsOf(issue)).some((c) => c.content.includes('acc-回复焦点')), '回复没发出去');
-  await until(async () => !(await page.evaluate(() => !!document.activeElement?.closest('[contenteditable="true"]'))),
-    '发完回复后焦点还在编辑器里');
 });

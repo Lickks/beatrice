@@ -182,6 +182,71 @@ describe('thread reply box', () => {
     const react = screen.getByRole('button', { name: 'comment.react' });
     expect(react.closest('[class*="opacity-0"]')).toBeNull();
   });
+
+  type Ed = HTMLElement & { editor: { commands: { insertContent: (t: string) => void } } };
+
+  it('sends a typed reply into the same thread, keeps the box empty for the next one, and the focus leaves the editor', async () => {
+    const { rerender } = render(<Timeline issue={ISSUE} entries={[comment({})]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    fireEvent.click(shell()!);
+    const box = screen.getByRole('textbox', { name: 'comment.replyPlaceholder' }) as Ed;
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    act(() => box.editor.commands.insertContent('acc-回复一'));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'comment.send' }) as HTMLButtonElement).disabled).toBe(false));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'comment.send' }));
+    });
+    const first = post.mock.calls.find(([p, b]) => p === '/team/v1/issues/i1/comments' && b?.content === 'acc-回复一');
+    expect(first?.[1]).toMatchObject({ parent_id: 'c1' });
+    // 发完焦点离开编辑器，页面快捷键不再被吞
+    await waitFor(() => expect(document.activeElement?.closest('[contenteditable="true"]')).toBeFalsy());
+    // 回复归在同一条讨论里，回复框还在且已清空
+    rerender(
+      <Timeline issue={ISSUE} entries={[comment({}), comment({ id: 'c2', thread_root_id: 'c1', parent_id: 'c1', content: 'acc-回复一' })]} runs={[]} supplements={{}} onChanged={() => {}} />,
+    );
+    expect(screen.getByText('acc-回复一')).toBeTruthy();
+    const again = screen.getByRole('textbox', { name: 'comment.replyPlaceholder' }) as Ed & { editor: { getText: () => string } };
+    expect(again.editor.getText().trim()).toBe('');
+    act(() => again.editor.commands.insertContent('acc-回复二'));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'comment.send' }) as HTMLButtonElement).disabled).toBe(false));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'comment.send' }));
+    });
+    const second = post.mock.calls.find(([p, b]) => p === '/team/v1/issues/i1/comments' && b?.content === 'acc-回复二');
+    expect(second?.[1]).toMatchObject({ parent_id: 'c1' });
+  });
+
+  it('an unsent reply survives a refresh and nothing is posted for it', async () => {
+    const first = render(<Timeline issue={ISSUE} entries={[comment({})]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    fireEvent.click(shell()!);
+    const box = screen.getByRole('textbox', { name: 'comment.replyPlaceholder' }) as Ed;
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    act(() => box.editor.commands.insertContent('acc-没发的回复'));
+    first.unmount();
+    resetCommentDraftsForTest(); // 刷新：内存清空，只剩本机草稿
+    render(<Timeline issue={ISSUE} entries={[comment({})]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    expect(shell()).toBeNull();
+    const restored = screen.getByRole('textbox', { name: 'comment.replyPlaceholder' }) as Ed & { editor: { getText: () => string } };
+    expect(restored.editor.getText()).toBe('acc-没发的回复');
+    expect(post.mock.calls.some(([p]) => p === '/team/v1/issues/i1/comments')).toBe(false);
+  });
+
+  it('a file picked on the reply shell goes to the attachment tray (not the body) and is sent as a plain attachment', async () => {
+    upload.mockResolvedValue({ id: 'b1', filename: 'acc-reply.txt', size_bytes: 1, content_type: 'text/plain' });
+    render(<Timeline issue={ISSUE} entries={[comment({})]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    fireEvent.change(shell()!.querySelector('input[type="file"]')!, { target: { files: [new File(['x'], 'acc-reply.txt', { type: 'text/plain' })] } });
+    await waitFor(() => expect(commentDrafts.get(draftKeys.reply('s1', 'i1', 'c1')).attachments.map((a) => a.id)).toEqual(['b1']));
+    const reply = screen.getByRole('textbox', { name: 'comment.replyPlaceholder' }) as Ed;
+    expect(document.querySelector('[data-file-card]')).toBeNull();
+    expect(document.querySelector('[data-attachment-chip="acc-reply.txt"]')).toBeTruthy();
+    act(() => reply.editor.commands.insertContent('acc-带附件的回复'));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'comment.send' }) as HTMLButtonElement).disabled).toBe(false));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'comment.send' }));
+    });
+    const send = post.mock.calls.find(([p]) => p === '/team/v1/issues/i1/comments');
+    expect(send?.[1]).toMatchObject({ parent_id: 'c1', attachment_ids: ['b1'], inline_attachment_ids: [] });
+    expect(String(send?.[1].content)).not.toMatch(/attachment:\/\//);
+  });
 });
 
 describe('selection annotations on comments', () => {

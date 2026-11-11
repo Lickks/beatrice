@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import type { ReactElement, ReactNode } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../../query/client';
-const { post, get, confirmThree } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), confirmThree: vi.fn() }));
+const { post, get, confirmThree, toastSuccess } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), confirmThree: vi.fn(), toastSuccess: vi.fn() }));
 const dndProps = vi.hoisted(() => ({ current: {} as Record<string, (e: unknown) => void> }));
 
 // jsdom 里没有拖拽所需的几何：DndContext 换成只收下处理函数的壳，用合成事件驱动
@@ -27,6 +27,7 @@ vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: () => null }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => ({ confirmThree }) }));
+vi.mock('@/lib/toast', () => ({ toast: { success: toastSuccess, error: vi.fn(), info: vi.fn() } }));
 vi.mock('../../useTeamMe', () => ({ useTeamMe: () => ({ id: 'u1', username: 'alice', display_name: 'Alice' }) }));
 vi.mock('../../workflows/useIssueStatuses', () => ({
   useIssueStatuses: () => ({ loaded: false, statuses: [], workflow: null, handlerLabel: () => '', handlerLabelFor: () => '', handoffFor: () => null }),
@@ -464,5 +465,98 @@ describe('MyIssuesPage', () => {
     await waitFor(() =>
       expect(get.mock.calls.some(([url]) => String(url).includes('/my-issues?') && String(url).includes('scope=all'))).toBe(true),
     );
+  });
+});
+
+describe('issues page: desktop acceptance cases moved here', () => {
+  const ids = () => Array.from(document.querySelectorAll('[data-issue-id]')).map((e) => e.getAttribute('data-issue-id'));
+
+  it('my tasks: each tab lists its own tasks, 全部 is the union, and going back to 分配给我 narrows again', async () => {
+    localStorage.setItem('team.issues.view.s1.my', JSON.stringify({ mode: 'list' }));
+    const assigned = issue('as', 'todo', 1);
+    const created = issue('cr', 'todo', 2);
+    const involved = issue('iv', 'backlog', 3);
+    const byScope: Record<string, TeamIssue[]> = {
+      assigned: [assigned],
+      created: [assigned, created, involved],
+      involved: [involved],
+      all: [assigned, created, involved],
+    };
+    get.mockImplementation(async (url: string) => {
+      if (!String(url).includes('/my-issues')) return { issues: [], total: 0 };
+      const scope = /scope=(\w+)/.exec(String(url))?.[1] ?? 'assigned';
+      return { issues: byScope[scope] ?? [], total: 0 };
+    });
+    const Loc = () => <p data-testid="loc">{useLocation().search}</p>;
+    render(
+      <MemoryRouter initialEntries={['/team/s1/my-issues?scope=assigned']}>
+        <Routes>
+          <Route
+            path="/team/:spaceId/my-issues"
+            element={
+              <>
+                <MyIssuesPage />
+                <Loc />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(ids()).toEqual(['as']));
+    fireEvent.click(screen.getByRole('tab', { name: 'my.created' }));
+    await waitFor(() => expect(new Set(ids())).toEqual(new Set(['as', 'cr', 'iv'])));
+    fireEvent.click(screen.getByRole('tab', { name: 'my.involved' }));
+    await waitFor(() => expect(ids()).toEqual(['iv']));
+    fireEvent.click(screen.getByRole('tab', { name: 'my.all' }));
+    await waitFor(() => expect(new Set(ids())).toEqual(new Set(['as', 'cr', 'iv'])));
+    expect(screen.getByTestId('loc').textContent).toContain('scope=all');
+    fireEvent.click(screen.getByRole('tab', { name: 'my.assigned' }));
+    await waitFor(() => expect(ids()).toEqual(['as']));
+    expect(screen.getByTestId('loc').textContent).toBe('');
+    localStorage.removeItem('team.issues.view.s1.my');
+  });
+
+  it('my tasks board: the 「+」 on the 进行中 column opens new-task already set to that status and assigned to me', async () => {
+    get.mockImplementation(async (url: string) => (String(url).includes('/my-issues') ? { issues: [issue('a', 'in_progress', 1)], total: 1 } : { issues: [], total: 0 }));
+    post.mockResolvedValue(issue('n', 'in_progress', 2));
+    render(
+      <MemoryRouter initialEntries={['/team/s1/my-issues']}>
+        <Routes>
+          <Route path="/team/:spaceId/my-issues" element={<MyIssuesPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    const header = (await screen.findByText(/in_progress|In Progress/)).closest('header') as HTMLElement;
+    fireEvent.click(within(header).getByRole('button', { name: 'group.add' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('field.title'), { target: { value: 'Mine in progress' } });
+    fireEvent.click(within(dialog).getByText('create.submit'));
+    await waitFor(() => expect(post.mock.calls.some(([path]) => path === '/team/v1/spaces/s1/issues')).toBe(true));
+    const body = post.mock.calls.find(([path]) => path === '/team/v1/spaces/s1/issues')?.[1] as Record<string, unknown>;
+    expect(body).toMatchObject({ status: 'in_progress', assignee_type: 'member', assignee_id: 'u1' });
+  });
+
+  it('Esc on a new-task dialog with words says it was saved as a draft; after discarding, Esc says nothing', async () => {
+    const onOpenChange = vi.fn();
+    const ui = (open: boolean) => (
+      <MemoryRouter>
+        <CreateIssueDialog spaceId="s-esc" open={open} onOpenChange={onOpenChange} />
+      </MemoryRouter>
+    );
+    const { rerender } = render(ui(true));
+    await screen.findByRole('textbox', { name: 'create.descriptionPlaceholder' }, { timeout: 5000 });
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Esc draft' } });
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('create.draftSaved'));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    const saved = toastSuccess.mock.calls.length;
+
+    rerender(ui(false));
+    rerender(ui(true));
+    fireEvent.click(await screen.findByText('create.discardDraft'));
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(toastSuccess.mock.calls.length).toBe(saved);
   });
 });

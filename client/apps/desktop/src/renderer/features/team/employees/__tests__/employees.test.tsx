@@ -492,6 +492,84 @@ describe('EmployeesPage', () => {
     expect(alert.getAttribute('title')).toBe('your account has no home execution node');
   });
 
+  it('新建页单页：左栏对话带示例、右栏表单；不发话也能直接建。默认 Claude Code，模型和思考强度直接可见，缺名称写原因', async () => {
+    routes({
+      '/team/v1/spaces/s1/employees': [],
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/spaces/s1/skills': [],
+    });
+    api.post.mockImplementation(async (_path: string, body: Record<string, unknown>) => emp({ ...(body as Partial<TeamEmployee>), id: 'e9' }));
+    at('/team/s1/employees?new');
+    const chat = await screen.findByRole('complementary', { name: 'create.chat.title' });
+    expect(within(chat).getByRole('group', { name: 'create.examples.title' })).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'Claude Code' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('button', { name: 'form.model' })).toBeTruthy();
+    expect(screen.getByRole('radiogroup', { name: 'form.effort' })).toBeTruthy();
+    const submit = screen.getByRole('button', { name: 'create.submit' }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    expect(screen.getByText('create.needName')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Solo' } });
+    pickAvatar();
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/employees', expect.objectContaining({ name: 'Solo', engine: 'claude' })));
+    expect(api.post.mock.calls.some(([p]) => String(p).includes('draft'))).toBe(false);
+  });
+
+  it('没建完的 AI 草稿从入口接着做，对话栏「丢弃草稿」确认后：右栏清空、入口的草稿提示消失、服务端草稿作废', async () => {
+    const drafts = [{ id: 'd1', engine: 'codex', name: '审查员', last_message: '好，已改指令', updated_at: '2026-10-02T00:00:00Z' }];
+    routes({
+      '/team/v1/spaces/s1/employees/draft-sessions': drafts,
+      '/team/v1/employee-draft-sessions/d1': {
+        id: 'd1', space_id: 's1', engine: 'codex',
+        messages: [{ role: 'user', text: '帮我审 PR', at: '' }, { role: 'assistant', text: '好，已改指令', at: '' }],
+        draft: { name: '审查员', instructions: '只审不改', engine: 'codex', model: 'codex-m' },
+      },
+      '/team/v1/spaces/s1/employees': [],
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+    });
+    api.del.mockImplementation(async () => {
+      drafts.length = 0;
+      return { deleted: true };
+    });
+    dialog.confirm = async () => true;
+    at('/team/s1/employees');
+    await screen.findByText('emptyTitle');
+    fireEvent.click(screen.getByRole('button', { name: /new/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /create.drafts.banner/ }));
+    expect(((await screen.findByLabelText('form.name')) as HTMLInputElement).value).toBe('审查员');
+    fireEvent.click(screen.getByRole('button', { name: 'create.chat.discard' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/employee-draft-sessions/d1'));
+    await waitFor(() => expect(((screen.getByLabelText('form.name')) as HTMLInputElement).value).toBe(''));
+    expect(screen.queryByRole('button', { name: /create.drafts.banner/ })).toBeNull();
+    expect(screen.getByRole('group', { name: 'create.examples.title' })).toBeTruthy();
+  });
+
+  it('AI 起草的草稿改了名字再创建：详情标题是改过的名称，属性栏引擎是 Codex', async () => {
+    routes({
+      '/team/v1/employees/e9/skills': [],
+      '/team/v1/employees/e9/local-skills': [],
+      '/team/v1/employees/e9/usage': { employee_id: 'e9', days: 30, totals: null, daily: [] },
+      '/team/v1/employees/e9': emp({ id: 'e9', name: 'PR 审查员', engine: 'codex', model: 'codex-m', effort: 'high' }),
+      '/team/v1/spaces/s1/employees': [],
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/spaces/s1/skills': [],
+    });
+    api.post.mockImplementation(async (_path: string, body: Record<string, unknown>) => emp({ ...(body as Partial<TeamEmployee>), id: 'e9' }));
+    at('/team/s1/employees?new');
+    await screen.findByLabelText('form.name');
+    fireEvent.click(screen.getByRole('radio', { name: 'Codex' }));
+    fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'PR 审查员' } });
+    pickAvatar();
+    fireEvent.click(screen.getByRole('button', { name: 'create.submit' }));
+    await screen.findByRole('tab', { name: 'tabs.overview' });
+    expect((await screen.findAllByText('PR 审查员')).length).toBeGreaterThan(0);
+    expect(within(screen.getByRole('region', { name: 'detail.properties' })).getByText('Codex · codex-m')).toBeTruthy();
+  });
+
   it('filters by engine from a pill menu and hides owner / access columns when narrow', async () => {
     routes({
       '/team/v1/spaces/s1/employees': [emp({ id: 'e1', name: 'Claudy' }), emp({ id: 'e2', name: 'Codexy', engine: 'codex' })],
@@ -574,6 +652,194 @@ describe('EmployeeDetailPage', () => {
     await waitFor(() =>
       expect(api.put).toHaveBeenCalledWith('/team/v1/employees/e1/env', { env: { GITLAB_TOKEN: 'glpat-new' } }),
     );
+  });
+
+  it('详情顶栏只有「对话」和实心「分配任务」，编辑 / 复制 / 归档收在「⋯」里，「⋯」顺序固定', async () => {
+    routes({
+      '/team/v1/employees/e1/skills': [],
+      '/team/v1/employees/e1/local-skills': [],
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+      '/team/v1/employees/e1': emp({}),
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+    });
+    at('/team/s1/employees/e1');
+    const chat = await screen.findByRole('button', { name: 'actions.chat' });
+    const head = chat.closest('header') as HTMLElement;
+    expect(within(head).getByRole('button', { name: 'actions.assign' })).toBeTruthy();
+    for (const name of ['actions.edit', 'actions.copy', 'actions.archive']) {
+      expect(within(head).queryByRole('button', { name })).toBeNull();
+    }
+    openMenu(within(head).getByRole('button', { name: 'actions.more' }));
+    expect((await screen.findAllByRole('menuitem')).map((i) => i.textContent)).toEqual([
+      'actions.edit', 'actions.copy', 'actions.copyToSpace', 'actions.transfer', 'actions.archive', 'actions.delete',
+    ]);
+  });
+
+  it('指令直接在大框里改，保存后重新打开换行还在', async () => {
+    let server = emp({ instructions: '第一行' });
+    const serve = () =>
+      routes({
+        '/team/v1/employees/e1/skills': [],
+        '/team/v1/employees/e1/local-skills': [],
+        '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+        '/team/v1/employees/e1': server,
+        '/team/v1/spaces/s1/runs': [],
+        '/team/v1/spaces/s1/members': MEMBERS,
+      });
+    serve();
+    api.patch.mockImplementation(async (_path: string, body: Partial<TeamEmployee>) => {
+      server = emp({ instructions: body.instructions });
+      serve();
+      return server;
+    });
+    at('/team/s1/employees/e1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.capabilities' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'form.instructions' }), { target: { value: '第一行\n第二行' } });
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/employees/e1', { instructions: '第一行\n第二行' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.overview' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.capabilities' }));
+    expect((screen.getByRole('textbox', { name: 'form.instructions' }) as HTMLTextAreaElement).value).toBe('第一行\n第二行');
+  });
+
+  it('指令改了没保存就离开会先问：「继续编辑」留住改动；保存后出现「已保存」；再改、「放弃修改」回到已保存的内容', async () => {
+    let saved = '原文';
+    const serve = () =>
+      routes({
+        '/team/v1/employees/e1/skills': [],
+        '/team/v1/employees/e1/local-skills': [],
+        '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+        '/team/v1/employees/e1': emp({ instructions: saved }),
+        '/team/v1/spaces/s1/runs': [],
+        '/team/v1/spaces/s1/members': MEMBERS,
+      });
+    serve();
+    api.patch.mockImplementation(async (_path: string, body: Partial<TeamEmployee>) => {
+      saved = body.instructions ?? saved;
+      serve();
+      return emp({ instructions: saved });
+    });
+    const answers: ('confirm' | 'tertiary')[] = ['confirm', 'tertiary'];
+    dialog.confirmThree = async () => answers.shift()!;
+    at('/team/s1/employees/e1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.capabilities' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'form.instructions' }), { target: { value: '改过' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.overview' }));
+    await waitFor(() => expect(answers).toHaveLength(1));
+    expect(screen.getByRole('tab', { name: 'tabs.capabilities' }).getAttribute('aria-selected')).toBe('true');
+    expect((screen.getByRole('textbox', { name: 'form.instructions' }) as HTMLTextAreaElement).value).toBe('改过');
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/employees/e1', { instructions: '改过' }));
+    expect((await screen.findByRole('status')).textContent).toBe('common.saved');
+    fireEvent.change(screen.getByRole('textbox', { name: 'form.instructions' }), { target: { value: '不要了' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.overview' }));
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'tabs.overview' }).getAttribute('aria-selected')).toBe('true'));
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.capabilities' }));
+    expect((screen.getByRole('textbox', { name: 'form.instructions' }) as HTMLTextAreaElement).value).toBe('改过');
+  });
+
+  it('远端刷新改了名字和指令：页面显示新名字，编辑框里没存的字还在', async () => {
+    let server = emp({ instructions: '原指令' });
+    const serve = () =>
+      routes({
+        '/team/v1/employees/e1/skills': [],
+        '/team/v1/employees/e1/local-skills': [],
+        '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+        '/team/v1/employees/e1': server,
+        '/team/v1/spaces/s1/runs': [],
+        '/team/v1/spaces/s1/members': MEMBERS,
+      });
+    serve();
+    at('/team/s1/employees/e1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.capabilities' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'form.instructions' }), { target: { value: '刚打还没保存' } });
+    server = emp({ name: 'Renamed', instructions: '远端改过的指令' });
+    serve();
+    await act(async () => {
+      await teamQueryClient.invalidateQueries();
+    });
+    await waitFor(() => expect(screen.getAllByText('Renamed').length).toBeGreaterThan(0));
+    expect((screen.getByRole('textbox', { name: 'form.instructions' }) as HTMLTextAreaElement).value).toBe('刚打还没保存');
+  });
+
+  it('详情顶部页签依次是概览 / 工作 / 能力 / 工位 / 设置；能力的小导航是指令 / Skill / MCP / 工具', async () => {
+    routes({
+      '/team/v1/employees/e1/skills': [],
+      '/team/v1/employees/e1/local-skills': [],
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+      '/team/v1/employees/e1': emp({}),
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+    });
+    at('/team/s1/employees/e1');
+    const top = (await screen.findByRole('tab', { name: 'tabs.overview' })).closest('[role="tablist"]') as HTMLElement;
+    expect(within(top).getAllByRole('tab').map((t) => t.textContent)).toEqual([
+      'tabs.overview', 'tabs.work', 'tabs.capabilities', 'tabs.workspace', 'tabs.settings',
+    ]);
+    fireEvent.click(within(top).getByRole('tab', { name: 'tabs.capabilities' }));
+    const sub = screen.getByRole('tablist', { name: 'tabs.capabilities' });
+    expect(within(sub).getAllByRole('tab').map((t) => t.textContent)).toEqual(['tabs.instructions', 'tabs.skills', 'tabs.mcp', 'tabs.tools']);
+    expect(within(sub).getByRole('tab', { name: 'tabs.instructions' }).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('不是空间管理员的人：「允许管理员工」灰着并写明只有 owner / admin 能改；改同页别的开关，存好后页顶「已保存」，它不动', async () => {
+    let server = emp({ is_space_admin: false, allow_manage_employees: false });
+    const serve = () =>
+      routes({
+        '/team/v1/employees/e1/skills': [],
+        '/team/v1/employees/e1/local-skills': [],
+        '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+        '/team/v1/employees/e1': server,
+        '/team/v1/spaces/s1/runs': [],
+        '/team/v1/spaces/s1/members': MEMBERS,
+      });
+    serve();
+    api.patch.mockImplementation(async (_path: string, body: Partial<TeamEmployee>) => {
+      server = emp({ is_space_admin: false, allow_manage_employees: false, ...body });
+      serve();
+      return server;
+    });
+    at('/team/s1/employees/e1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.capabilities' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.tools' }));
+    const sw = screen.getByRole('switch', { name: 'settings.manageEmployees' }) as HTMLButtonElement;
+    expect(sw.disabled).toBe(true);
+    expect(screen.getByText('settings.manageEmployeesAdminOnly')).toBeTruthy();
+    fireEvent.click(screen.getByRole('switch', { name: 'form.memory' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect((await screen.findByRole('status')).textContent).toBe('common.saved');
+    expect(api.patch.mock.calls[0][1]).not.toHaveProperty('allow_manage_employees');
+  });
+
+  it('空间 owner / admin 打开「允许管理员工」自动存：页顶「已保存」，概览的「能力」一行跟着写上它', async () => {
+    let server = emp({ is_space_admin: true, allow_manage_employees: false });
+    const serve = () =>
+      routes({
+        '/team/v1/employees/e1/skills': [],
+        '/team/v1/employees/e1/local-skills': [],
+        '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+        '/team/v1/employees/e1': server,
+        '/team/v1/spaces/s1/runs': [],
+        '/team/v1/spaces/s1/members': MEMBERS,
+      });
+    serve();
+    api.patch.mockImplementation(async (_path: string, body: Partial<TeamEmployee>) => {
+      server = emp({ is_space_admin: true, ...body });
+      serve();
+      return server;
+    });
+    at('/team/s1/employees/e1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.capabilities' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.tools' }));
+    const sw = screen.getByRole('switch', { name: 'settings.manageEmployees' }) as HTMLButtonElement;
+    expect(sw.disabled).toBe(false);
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(sw);
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/employees/e1', expect.objectContaining({ allow_manage_employees: true })), { timeout: 3000 });
+    expect((await screen.findByRole('status')).textContent).toBe('common.saved');
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.overview' }));
+    expect(within(screen.getByRole('region', { name: 'tabs.capabilities' })).getByText(/detail\.toolShort\.manage/)).toBeTruthy();
   });
 
   it('transfers ownership to another human member after confirming', async () => {
@@ -729,6 +995,39 @@ describe('EmployeeDetailPage · runs and actions', () => {
     expect((await screen.findByRole('dialog', { name: 'transcript' })).textContent).toBe('r-done');
     fireEvent.click(within(done).getByText('演示 sleep'));
     await waitFor(() => expect(router.state.location.pathname).toBe('/team/s1/issues/i1'));
+  });
+
+  it('运行失败、有任务：「最近完成」行带任务编号、标题和「失败」；点行开执行记录；「运行」页签筛「失败」后那一行仍有编号', async () => {
+    const failed = {
+      id: 'r-fi', employee_id: 'e1', employee_name: 'Reviewer', issue_id: 'i2', issue_identifier: 'UX-12', issue_title: '修登录页',
+      kind: 'issue', status: 'failed', trigger_source: 'assign', trigger_summary: null,
+      created_at: '2026-10-25T11:00:00Z', started_at: '2026-10-25T11:00:00Z', completed_at: '2026-10-25T11:02:00Z',
+    };
+    routes({
+      '/team/v1/employees/e1': emp({}),
+      '/team/v1/spaces/s1/runs': [failed],
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+    });
+    at('/team/s1/employees/e1');
+    const recent = await screen.findByRole('region', { name: 'runs.recent' });
+    const row = recent.querySelector('[data-run-id="r-fi"]') as HTMLElement;
+    expect(row).toBeTruthy();
+    expect(within(row).getByText('UX-12')).toBeTruthy();
+    expect(within(row).getByText('修登录页')).toBeTruthy();
+    expect(within(row).getByText('status.failed')).toBeTruthy();
+    expect(row.textContent).not.toContain('mention://');
+    expect(within(screen.getByRole('region', { name: 'runs.now' })).getByText('runs.nowEmpty')).toBeTruthy();
+    fireEvent.click(within(row).getByText('修登录页'));
+    expect((await screen.findByRole('dialog', { name: 'transcript' })).textContent).toBe('r-fi');
+    fireEvent.click(screen.getByRole('button', { name: /runs.showAll/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /runs.filters.failed/ }));
+    const tr = document.querySelector('tr[data-run-id="r-fi"]') as HTMLElement;
+    expect(tr).toBeTruthy();
+    expect(within(tr).getByText('UX-12')).toBeTruthy();
+    expect(within(tr).getByRole('button', { name: 'transcript' })).toBeTruthy();
+    // 编号和标题都随运行列表来，「运行」页签不逐个取任务
+    expect(api.get.mock.calls.some(([p]) => String(p).startsWith('/team/v1/issues/'))).toBe(false);
   });
 
   it('a row in the 「运行」 tab takes focus and Enter opens its transcript', async () => {

@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
 // 评论框 @ 候选：拼音搜索、最近 @ 过的人排前面、空 @ 列最近打开的任务和项目、按「用户 / 最近 / 任务 / 已取消」分段、搜索中 / 无结果提示、输入法组词时回车不选候选。
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { post, get } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
+const { post, get, patch } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), patch: vi.fn() }));
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => {} },
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'en' } }),
 }));
-vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, get, patch: vi.fn(), del: vi.fn() } }));
+vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, get, patch, del: vi.fn() } }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 vi.mock('../catalog', async (orig) => ({
@@ -37,11 +37,14 @@ vi.mock('../catalog', async (orig) => ({
 
 import { resetComposerPrefsForTest } from '../../comments/composerPrefs';
 import { resetCommentDraftsForTest } from '../../comments/drafts';
+import { ProjectDescription } from '../../projects/ProjectDescription';
 import { CommentComposer } from '../detail/CommentComposer';
+import { IssueDescription } from '../detail/IssueDescription';
 import { isDemoted, isImeComposing, matchesMention, orderMentionOptions, type MentionOption } from '../detail/mentionOptions';
 import type { TeamIssue } from '../types';
 
 const ISSUE = { id: 'i1', space_id: 's1', identifier: 'ACM-1' } as TeamIssue;
+const FULL_ISSUE = { ...ISSUE, title: 'T', description: '见', revision: 3, attachments: [], reactions: [] } as unknown as TeamIssue;
 
 function typeInto(text: string): HTMLElement {
   const el = screen.getByLabelText('comment.placeholder') as HTMLElement & { editor: { commands: { insertContent: (t: string) => void } } };
@@ -64,6 +67,7 @@ beforeEach(() => {
   resetComposerPrefsForTest();
   post.mockReset();
   get.mockReset();
+  patch.mockReset();
   post.mockResolvedValue({ employees: [], blocked: [] });
   get.mockResolvedValue({ issues: [] });
 });
@@ -213,5 +217,68 @@ describe('@ candidate list', () => {
     } finally {
       delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     }
+  });
+});
+
+describe('描述里的 @ 弹层（任务描述、项目描述共用同一份候选）', () => {
+  /** 往描述编辑器末尾打字，触发 @ 弹层 */
+  async function typeAtEnd(label: string, text: string) {
+    const el = (await screen.findByLabelText(label)) as HTMLElement & {
+      editor: { commands: { insertContent: (t: string) => void; focus: (at: string) => void } };
+    };
+    act(() => {
+      el.editor.commands.focus('end');
+      el.editor.commands.insertContent(text);
+    });
+    return el;
+  }
+
+  it('task description: @ lists tasks below the editor, picking one saves a task mention', async () => {
+    get.mockResolvedValue({ issues: [hit('i9', 'ACM-9', 'Other task', 'todo')] });
+    patch.mockResolvedValue({ ...FULL_ISSUE, description: 'x', revision: 4 });
+    render(<IssueDescription issue={FULL_ISSUE} onIssue={() => {}} onReload={() => {}} onError={() => {}} />);
+    const box = await typeAtEnd('create.descriptionPlaceholder', ' @Other');
+    const list = await screen.findByRole('listbox', { name: 'mention.label' });
+    await within(list).findByRole('option', { name: /ACM-9/ });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(box.querySelector('[data-mention="issue"]')).toBeTruthy());
+    await waitFor(() => expect(patch.mock.calls.some((c) => String(c[1].description).includes('mention://issue/i9'))).toBe(true), { timeout: 4000 });
+  });
+
+  it('project description: @ lists tasks, picking one saves a task mention to the project', async () => {
+    get.mockResolvedValue({ issues: [hit('i9', 'ACM-9', 'Other task', 'todo')] });
+    patch.mockResolvedValue({ id: 'p1', title: 'Roadmap', description: 'x' });
+    render(<ProjectDescription spaceId="s1" projectId="p1" value="见" onSaved={() => {}} />);
+    const box = await typeAtEnd('detail.descriptionPlaceholder', ' @Other');
+    const list = await screen.findByRole('listbox', { name: 'mention.label' });
+    await within(list).findByRole('option', { name: /ACM-9/ });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(box.querySelector('[data-mention="issue"]')).toBeTruthy());
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect(patch).toHaveBeenCalledWith('/team/v1/projects/p1', { description: expect.stringContaining('mention://issue/i9') });
+  });
+
+  it('task candidates each carry a status icon, and a search with no hits says no results', async () => {
+    get.mockResolvedValue({ issues: [hit('i2', 'ACM-2', 'Alice fix', 'closed'), hit('i3', 'ACM-3', 'Alice docs', 'started')] });
+    render(<CommentComposer issue={ISSUE} runs={[]} />);
+    typeInto('@ali');
+    await waitFor(() => expect(screen.getAllByRole('option').length).toBe(3));
+    for (const o of screen.getAllByRole('option').filter((o) => o.textContent?.includes('ACM-'))) {
+      expect(o.querySelector('svg')).not.toBeNull();
+    }
+    cleanup();
+    get.mockResolvedValue({ issues: [] });
+    render(<CommentComposer issue={ISSUE} runs={[]} />);
+    typeInto('@zz-none');
+    expect(await screen.findByText('mention.noResults')).toBeTruthy();
+  });
+
+  it('@ right after Chinese punctuation still opens candidates, and the mention lands after that punctuation', async () => {
+    render(<CommentComposer issue={ISSUE} runs={[]} />);
+    const box = typeInto('总结差异，@');
+    await screen.findByRole('option', { name: /张三/ });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(box.querySelector('[data-mention="member"]')).toBeTruthy());
+    expect(box.textContent?.startsWith('总结差异，@')).toBe(true);
   });
 });

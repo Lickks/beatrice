@@ -209,27 +209,3 @@ test(acc.case('D-218', '执行日志：运行状态与执行记录实时更新�
   await log.locator('[data-run-status="cancelled"]').first().waitFor({ timeout: 30_000 });
   await page.locator('[data-activity="run_cancelled"]').getByText(`停止了 ${emp.name} 的运行`).waitFor();
 });
-
-test(acc.case('D-220', '我的任务：分配给我、我创建的、我的数字员工和小队各自列出对应任务'), async () => {
-  const space = await createSpace();
-  const emp = await createEmployee(space);
-  const assigned = await createIssue(space, { assignee_type: 'member', assignee_id: me.userId });
-  const mineOnly = await createIssue(space, {});
-  const involved = await createIssue(space, { status: 'backlog', assignee_type: 'employee', assignee_id: emp.id });
-  await go(page, `#/team/${space.id}/my-issues`);
-
-  const listed = async () =>
-    page.locator('[data-issue-id]').evaluateAll((els) => els.map((e) => e.getAttribute('data-issue-id')));
-  await page.locator(`[data-issue-id="${assigned.id}"]`).waitFor();
-  assert.deepEqual(await listed(), [assigned.id], '「分配给我」应只有分给我的那条');
-
-  await press(page.getByRole('tab', { name: '我创建的', exact: true }));
-  await page.locator(`[data-issue-id="${mineOnly.id}"]`).waitFor();
-  assert.deepEqual(new Set(await listed()), new Set([assigned.id, mineOnly.id, involved.id]), '「我创建的」应是我建的三条');
-
-  await press(page.getByRole('tab', { name: '我的数字员工和小队', exact: true }));
-  // 点页签后上一页签的列表还会留一拍，等它换成这一页签的结果再比
-  await page.locator(`[data-issue-id="${mineOnly.id}"]`).waitFor({ state: 'detached' });
-  await page.locator(`[data-issue-id="${involved.id}"]`).waitFor();
-  assert.deepEqual(await listed(), [involved.id], '「我的数字员工和小队」应只有我的数字员工负责的那条');
-});

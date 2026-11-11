@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../../query/client';
-const { get, patch, del, confirm, flow, cat } = vi.hoisted(() => ({
+const { get, patch, del, confirm, confirmThree, flow, cat } = vi.hoisted(() => ({
   get: vi.fn(),
   patch: vi.fn(),
   del: vi.fn(),
   confirm: vi.fn(),
+  /** 派给数字员工时的「确认指派」窗：默认点确认 */
+  confirmThree: vi.fn(),
   // 测试里可以换成别的工作流（默认是没取到工作流）
   flow: { current: null as null | Record<string, unknown> },
   cat: { members: [] as unknown[], employees: [] as unknown[] },
@@ -20,7 +23,7 @@ vi.mock('react-i18next', () => ({
 }));
 vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { get, patch, del, post: vi.fn() } }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
-vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => ({ confirm, confirmThree: vi.fn() }) }));
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => ({ confirm, confirmThree }) }));
 vi.mock('../../workflows/useIssueStatuses', () => ({
   useIssueStatuses: () => flow.current ?? { loaded: true, statuses: [], workflow: null, handlerLabel: () => '', isAllowed: () => true },
 }));
@@ -54,6 +57,7 @@ vi.mock('../catalog', async (orig) => ({
 
 import { useContextMenu } from '../../components/contextMenu';
 import { localDate } from '../../wakeups/model';
+import { IssueActionsMenu } from '../IssueActionsMenu';
 import { IssueBoardView, IssueRow } from '../IssueViews';
 import type { TeamIssue } from '../types';
 
@@ -76,6 +80,7 @@ beforeEach(() => {
   patch.mockReset().mockResolvedValue({});
   del.mockReset().mockResolvedValue({});
   confirm.mockReset().mockResolvedValue(true);
+  confirmThree.mockReset().mockResolvedValue('confirm');
 });
 afterEach(cleanup);
 
@@ -205,5 +210,62 @@ describe('useContextMenu', () => {
     expect(screen.queryByTestId('team-context-menu')).toBeNull();
     expect(fireEvent.contextMenu(screen.getByText('text'))).toBe(false);
     expect((await screen.findByTestId('team-context-menu')).textContent).toBe('item');
+  });
+});
+
+describe('issue menu: desktop acceptance cases moved here', () => {
+  it('the assignee submenu opened with the mouse leaves focus alone', async () => {
+    render(<IssueRow issue={issue()} onOpen={() => {}} />);
+    rightClick(document.querySelector('[data-issue-id="a"]')!);
+    fireEvent.click(await screen.findByText('field.assignee'));
+    const search = (await screen.findByPlaceholderText('picker.search')) as HTMLInputElement;
+    expect(document.activeElement).not.toBe(search);
+  });
+
+  it('create sub-issue sits at the top of the menu and opens the new-task dialog with this task as the parent', async () => {
+    get.mockImplementation(async (path: string) => (path.includes('/issues') ? { issues: [issue()] } : []));
+    render(<MemoryRouter><IssueRow issue={issue()} onOpen={() => {}} /></MemoryRouter>);
+    rightClick(document.querySelector('[data-issue-id="a"]')!);
+    fireEvent.click(await screen.findByText('menu.createSubIssue'));
+    const dialog = await screen.findByRole('dialog');
+    // 父任务那一格：按钮的无障碍名是「父任务」字段名，编号在它里面
+    await waitFor(() => expect(within(dialog).getByLabelText('field.parent').textContent).toContain('S-1'));
+  });
+
+  it('assigns to a digital employee after the assign confirm, and 无负责人 clears it', async () => {
+    cat.employees = [{ id: 'e1', name: 'acc-zhangsan', archived_at: null, can_invoke: true }];
+    render(<IssueRow issue={issue()} onOpen={() => {}} />);
+    rightClick(document.querySelector('[data-issue-id="a"]')!);
+    fireEvent.click(await screen.findByText('field.assignee'));
+    const search = (await screen.findByPlaceholderText('picker.search')) as HTMLInputElement;
+    fireEvent.change(search, { target: { value: 'acc-zhangsan' } });
+    fireEvent.click(screen.getByText('acc-zhangsan'));
+    await waitFor(() => expect(confirmThree).toHaveBeenCalledWith(expect.objectContaining({ title: 'runConfirm.titleAssign' })));
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/team/v1/issues/a', { assignee_type: 'employee', assignee_id: 'e1' }));
+
+    rightClick(document.querySelector('[data-issue-id="a"]')!);
+    fireEvent.click(await screen.findByText('field.assignee'));
+    fireEvent.click(await screen.findByText('assignee.none'));
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/team/v1/issues/a', { assignee_type: null, assignee_id: null }));
+  });
+});
+
+describe('issue detail 「…」 menu', () => {
+  it('is the same task menu as the right-click one, and relations ▸ set parent writes the picked task as the parent', async () => {
+    get.mockImplementation(async (path: string) => (path.includes('/issues') ? { issues: [issue({ id: 'p1', identifier: 'S-2', title: 'Parent' })] } : []));
+    render(
+      <MemoryRouter>
+        <IssueActionsMenu issue={issue()} trigger={<button type="button" aria-label="more">more</button>} />
+      </MemoryRouter>,
+    );
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'more' }), { button: 0, ctrlKey: false });
+    for (const label of ['menu.rename', 'field.status', 'field.priority', 'field.assignee', 'field.startDate', 'field.dueDate', 'menu.createSubIssue', 'menu.relations', 'detail.delete'])
+      expect(await screen.findByText(label)).toBeTruthy();
+    fireEvent.click(screen.getByText('menu.relations'));
+    fireEvent.click(await screen.findByText('menu.setParent'));
+    const search = await screen.findByRole('textbox', { name: 'relations.search' });
+    fireEvent.change(search, { target: { value: 'S-2' } });
+    fireEvent.click(await screen.findByRole('option', { name: /S-2/ }));
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/team/v1/issues/a', { parent_id: 'p1' }));
   });
 });

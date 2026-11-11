@@ -1,6 +1,6 @@
-// Team · 补齐 Multica 第四轮 · 评论串与日期（桌面）：D-1480 发评论 / 收到新评论时时间线不整条重画；D-1481 设为结论、重新打开、编辑评论；
+// Team · 补齐 Multica 第四轮 · 评论串与日期（桌面）：D-1480 发评论 / 收到新评论时时间线不整条重画。
 // D-1483 命令面板「收起 / 展开全部评论」；D-1484 评论头部吸顶；D-1485 子任务标题下的「属于父任务」。
-// D-1486 8 个常用表情 + 全量选择器；D-1487 悬停表情看是谁点的；D-1488 日期选择器可清空、逾期标红；D-1489 子任务行上的日期点开能改。
+// D-1486 8 个常用表情 + 全量选择器；D-1487 悬停表情看是谁点的；D-1488 日期选择器可清空、逾期标红。
 // 团队空间、任务、评论经控制面 /team/v1 对外接口准备，收尾删团队空间。
 import assert from 'node:assert/strict';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -57,14 +57,6 @@ const composer = () => page.getByRole('textbox', { name: /^写评论/ });
 const card = (c) => page.locator(`[data-comment-id="${c.id}"]`);
 const thread = (root) => page.locator(`[data-thread="${root.id}"]`);
 const propsOf = () => page.getByRole('region', { name: '属性', exact: true });
-const subSection = () => page.getByRole('region', { name: '子任务' });
-
-/** 打开某条评论的「更多」菜单，点其中一项 */
-async function commentMenu(c, item) {
-  await card(c).hover();
-  await press(card(c).getByRole('button', { name: '更多', exact: true }));
-  await press(page.getByRole('menuitem', { name: item, exact: true }));
-}
 
 /** 日历浮层里点某天（先翻到那个月），翻月次数从当前显示的月份算 */
 async function pickDate(iso, monthsAhead = 0) {
@@ -113,30 +105,6 @@ test(acc.case('D-1480', '任务里发评论、或别处来了新评论：新评�
   assert.equal(await card(first).getAttribute('data-acc-keep'), '1', '收到新评论后已有的评论卡片被重画了');
   const texts = (await getComments(issue)).map((c) => c.content);
   assert.ok(texts.includes('acc-我发的这条') && texts.length === 3, `服务端评论不对：${texts}`);
-});
-
-test(acc.case('D-1481', '评论串：把回复设为结论，讨论立刻标「已解决」；重新打开后立刻恢复；编辑评论保存后立刻显示新内容'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space);
-  const root = await postComment(issue, 'acc-讨论首条');
-  const reply = await postComment(issue, 'acc-这条是结论', root.id);
-  await openIssue(space, issue);
-  await seen(card(reply), '回复没显示');
-
-  await commentMenu(reply, '设为结论');
-  await until(async () => (await thread(root).getAttribute('data-resolved')) !== null, '设为结论后讨论没有立刻标成已解决');
-  await until(async () => (await getComments(issue)).find((c) => c.id === root.id)?.conclusion_comment_id === reply.id, '服务端没记下这条结论');
-
-  await commentMenu(root, '重新打开讨论');
-  await until(async () => (await thread(root).getAttribute('data-resolved')) === null, '重新打开后讨论还标着已解决');
-  await until(async () => !(await getComments(issue)).find((c) => c.id === root.id)?.resolved_at, '服务端讨论还是已解决');
-
-  await commentMenu(root, '编辑');
-  const box = card(root).getByRole('textbox', { name: '编辑', exact: true });
-  await box.fill('acc-讨论首条（改过）');
-  await press(card(root).getByRole('button', { name: '保存', exact: true }));
-  await seen(card(root).getByText('acc-讨论首条（改过）'), '保存后评论没显示新内容');
-  await until(async () => (await getComments(issue)).find((c) => c.id === root.id)?.content === 'acc-讨论首条（改过）', '服务端评论内容没变');
 });
 
 test(acc.case('D-1483', 'Ctrl+K 命令面板在任务详情里有「收起全部评论」「展开全部评论」：一次收起 / 展开所有讨论'), async () => {
@@ -282,26 +250,4 @@ test(acc.case('D-1488', '日期选择器：点日期弹出自绘日历，顶上�
   await until(async () => (await due().getAttribute('data-overdue')) === 'true', '过期的日期没标红');
   await api('PATCH', `/team/v1/issues/${issue.id}`, { body: { status: 'done' } });
   await until(async () => (await due().getAttribute('data-overdue')) === null, '任务完成后截止日期还标着红');
-});
-
-test(acc.case('D-1489', '子任务行上的截止日期点一下就弹日历：能换日期、能清空；过期没完成的标红'), async () => {
-  const space = await createSpace();
-  const parent = await createIssue(space);
-  const kid = await createIssue(space, { parent_id: parent.id, status: 'todo', due_date: '2020-01-01' });
-  await openIssue(space, parent);
-  const row = subSection().locator(`[data-issue-id="${kid.id}"]`);
-  await row.waitFor();
-  const dateBtn = () => row.getByRole('button', { name: '截止日期', exact: true });
-  await dateBtn().waitFor();
-  assert.equal(await dateBtn().locator('[data-overdue]').count(), 1, '子任务行上过期的日期没标红');
-
-  await press(dateBtn());
-  await press(page.locator('[data-date="2020-01-15"]'));
-  await until(async () => (await getIssue(kid)).due_date?.startsWith('2020-01-15'), '在子任务行上换日期后服务端日期没变');
-  assert.ok(!page.url().includes(`/issues/${kid.id}`), '点子任务行的日期时打开了子任务详情');
-
-  await press(dateBtn());
-  await press(page.locator('[data-date-empty]'));
-  await until(async () => (await getIssue(kid)).due_date === null, '在子任务行上点「无日期」后服务端日期没清空');
-  await until(async () => (await dateBtn().count()) === 0, '清空后子任务行上还显示着日期');
 });

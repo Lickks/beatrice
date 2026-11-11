@@ -1,4 +1,3 @@
-// Team · 右键菜单（桌面）：D-456（任务的列表行、看板卡片、甘特图、子任务右键）、D-457（任务详情「…」是同一份菜单）、
 // D-2115 「负责人」子菜单键盘打开时焦点在搜索框，鼠标打开不抢焦点。
 // 团队空间、数字员工、任务、对话、项目、评论、标签经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
@@ -139,87 +138,6 @@ test(acc.case('D-456', '任务的看板卡片、列表行、甘特图、子任�
   await press(menu.getByRole('menuitem', { name: '状态', exact: true }));
   await press(page.getByRole('menuitem', { name: '进行中', exact: true }));
   await until(async () => (await getIssue(child)).status === 'in_progress', '子任务右键改状态后服务端没变成「进行中」');
-});
-
-test(acc.case('D-457', '任务详情右上「…」是同一份任务菜单：关系 ▸ 设置父任务、移除父任务'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, { status: 'todo' });
-  const parent = await createIssue(space, { status: 'todo' });
-  await go(page, `#/team/${space.id}/issues/${issue.id}`);
-
-  const more = page.getByRole('button', { name: '更多操作', exact: true });
-  await press(more);
-  let menu = page.getByRole('menu').last();
-  assert.deepEqual(await itemsOf(menu), ISSUE_MENU, '详情页「…」菜单项不对');
-  await press(menu.getByRole('menuitem', { name: '关系', exact: true }));
-  await press(page.getByRole('menuitem', { name: '设置父任务…', exact: true }));
-  const dialog = page.getByRole('dialog', { name: '设置父任务…' });
-  await dialog.getByRole('textbox', { name: '按编号或标题搜索任务' }).fill(parent.identifier);
-  await press(dialog.getByRole('option').filter({ hasText: parent.identifier }));
-  await until(async () => (await getIssue(issue)).parent_id === parent.id, '设置父任务后服务端没挂上');
-
-  await press(more);
-  menu = page.getByRole('menu').last();
-  await press(menu.getByRole('menuitem', { name: '关系', exact: true }));
-  await press(page.getByRole('menuitem', { name: '移除父任务', exact: true }));
-  await until(async () => (await getIssue(issue)).parent_id === null, '移除父任务后服务端还挂着');
-});
-
-test(acc.case('D-459', '评论和设置里的标签行右键弹「…」那份菜单：右键解决讨论写到服务端'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, { status: 'todo' });
-  const text = `acc 右键评论 ${Date.now()}`;
-  const comment = await api('POST', `/team/v1/issues/${issue.id}/comments`, { body: { content: text } });
-  const label = await api('POST', `/team/v1/spaces/${space.id}/labels`, { body: { name: accName('label'), color: '#3b82f6' } });
-
-  await go(page, `#/team/${space.id}/issues/${issue.id}`);
-  let menu = await rightClick(page.locator(`[data-comment-id="${comment.id}"]`).getByText(text));
-  assert.deepEqual(await itemsOf(menu), ['解决讨论', '编辑', '复制', '从这条评论创建子任务', '删除'], '评论的右键菜单项不对');
-  await press(menu.getByRole('menuitem', { name: '解决讨论', exact: true }));
-  await until(async () => {
-    const { entries } = await api('GET', `/team/v1/issues/${issue.id}/timeline`);
-    return entries.find((e) => e.id === comment.id)?.resolved_at;
-  }, '右键解决讨论后服务端没标已解决');
-
-  await go(page, `#/settings?space=${space.id}&team=labels`);
-  menu = await rightClick(page.getByRole('row').filter({ hasText: label.name }));
-  assert.deepEqual(await itemsOf(menu), ['编辑', '删除'], '标签行的右键菜单项不对');
-  await closeMenu();
-});
-
-test(acc.case('D-2056', '任务右键菜单顶层有「创建子任务」，不在「关系」里；点它 → 新建任务弹窗打开，父任务是这条任务'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, { status: 'todo' });
-  await go(page, `#/team/${space.id}/issues`);
-  const menu = await rightClick(page.locator(`[data-issue-id="${issue.id}"]`).first());
-  assert.ok(await menu.getByRole('menuitem', { name: '创建子任务', exact: true }).isVisible(), '菜单顶层没有「创建子任务」');
-  await press(menu.getByRole('menuitem', { name: '创建子任务', exact: true }));
-  const dialog = page.getByRole('dialog', { name: '新建任务' });
-  await dialog.waitFor();
-  await dialog.getByRole('button', { name: new RegExp(issue.identifier) }).first().waitFor();
-});
-
-test(acc.case('D-2057', '任务右键菜单「负责人」悬停展开成子菜单：顶上有搜索框，搜 acc- 名字选中数字员工 → 确认指派 → 服务端负责人是它；再选「无负责人」→ 服务端负责人清空'), async () => {
-  const space = await createSpace();
-  const emp = await createEmployee(space);
-  const issue = await createIssue(space, { status: 'todo' });
-  await go(page, `#/team/${space.id}/issues`);
-  let menu = await rightClick(page.locator(`[data-issue-id="${issue.id}"]`).first());
-  await press(menu.getByRole('menuitem', { name: '负责人', exact: true }));
-  const search = page.getByPlaceholder('搜索…', { exact: true });
-  await search.waitFor();
-  assert.equal(await page.getByRole('dialog').count(), 0, '负责人弹出了对话框，没有收进子菜单');
-  await search.fill(emp.name);
-  await press(page.getByRole('menuitem').filter({ hasText: emp.name }).first());
-  const confirm = page.getByRole('dialog').filter({ hasText: '确认指派？' });
-  await confirm.waitFor();
-  await press(confirm.getByRole('button', { name: '确认指派', exact: true }));
-  await until(async () => (await getIssue(issue)).assignee_id === emp.id, '选了数字员工后服务端负责人没变');
-
-  menu = await rightClick(page.locator(`[data-issue-id="${issue.id}"]`).first());
-  await press(menu.getByRole('menuitem', { name: '负责人', exact: true }));
-  await press(page.getByRole('menuitem', { name: '无负责人', exact: true }));
-  await until(async () => !(await getIssue(issue)).assignee_id, '选「无负责人」后服务端负责人没清空');
 });
 
 test(acc.case('D-2115', '任务右键菜单「负责人」：鼠标点开不抢焦点；键盘 → 打开时焦点在搜索框，直接打字就是在搜'), async () => {

@@ -1,8 +1,6 @@
 // Team · 任务详情（桌面）：D-272 运行失败上浮（标题下红条只写中文原因、执行日志展开、执行记录只一个错误块、失败运行不算产物）；
 // D-274 长标题 / 多标签 / 长评论 / 评论框吸底；D-1807 数字员工评论头部的运行日志入口。
-// D-275 @ 紧跟中文标点也弹候选、空 @ 列出最近看过的任务。
 // D-1547 现建标签回车就建、连按只建一个；D-2050 失败卡片的全新会话重试。
-// D-2120 执行日志和运行记录默认按 token 统计。
 // 团队空间、数字员工、项目、任务、评论经控制面对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -136,30 +134,6 @@ test(acc.case('D-272', '运行失败上浮：标题下红条、执行日志默�
   await press(dialog.getByRole('button', { name: '关闭', exact: true }));
 });
 
-test(acc.case('D-2120', '执行日志和运行记录默认按 token 统计：头部「1 次运行 · token」、行上是 token，运行记录合计第一项是 Token'), weekly, async () => {
-  const space = await createSpace();
-  const emp = await createEmployee(space, '在任务下回复 OK，然后把任务状态改成 in_review。不做别的。');
-  const issue = await createIssue(space, { status: 'todo', assignee_type: 'employee', assignee_id: emp.id });
-  const run = await finishedRun(issue);
-  assert.equal(run.status, 'completed', `运行没成功：${run.failure_reason} ${run.error ?? ''}`);
-  await openIssue(space, issue);
-
-  const tokens = /\d+(\.\d)?[kMB]?/;
-  const log = page.getByRole('region', { name: '执行日志' });
-  const total = log.locator('[data-runs-total]');
-  await total.waitFor();
-  assert.match((await total.innerText()).trim(), new RegExp(`^\\d+ 次运行 · ${tokens.source}$`));
-  const row = log.locator(`[data-run-id="${run.id}"] [data-run-state]`);
-  assert.match((await row.innerText()).trim(), new RegExp(`^${tokens.source}$`), '运行那一行右侧不是 token 数');
-
-  await press(total);
-  const dialog = page.getByRole('dialog', { name: '运行记录' });
-  await dialog.locator('[data-run-stats] [data-stat]').first().waitFor();
-  assert.equal(await dialog.locator('[data-run-stats] [data-stat]').first().getAttribute('data-stat'), 'tokens', '合计第一项不是 Token');
-  await dialog.getByText('每根柱是一次运行的 token，点开看执行记录', { exact: true }).waitFor();
-  await press(dialog.getByRole('button', { name: '关闭', exact: true }));
-});
-
 test(acc.case('D-274', '长标题自动换行、多标签不压到别的属性、长评论默认折叠、评论框吸底'), async () => {
   const space = await createSpace();
   const labels = [];
@@ -199,23 +173,6 @@ test(acc.case('D-274', '长标题自动换行、多标签不压到别的属性�
     return r.top >= 0 && r.bottom <= window.innerHeight + 1;
   });
   assert.ok(visible, '评论框没有吸在底部');
-});
-
-test(acc.case('D-275', '@ 紧跟中文标点也弹候选；空 @ 列出最近看过的任务'), async () => {
-  const space = await createSpace();
-  const emp = await createEmployee(space);
-  const other = await createIssue(space, { title: accName('看过的任务') });
-  const issue = await createIssue(space, {});
-  await openIssue(space, other);
-  await openIssue(space, issue);
-
-  await composer().pressSequentially('总结差异，@');
-  const list = page.getByRole('listbox', { name: '提及' });
-  await list.getByRole('option', { name: new RegExp(other.identifier) }).waitFor();
-  await composer().pressSequentially(emp.name.slice(0, 8));
-  await pick(list.getByRole('option', { name: new RegExp(emp.name) }));
-  await composer().locator('[data-mention="employee"]').getByText(`@${emp.name}`).waitFor();
-  assert.ok((await composer().innerText()).startsWith('总结差异，@'), '提及没插在中文标点后面');
 });
 
 test(acc.case('D-285', '评论框和回复框 @ 数字员工：显示「<名字> 发送后开始工作」，点开列出名单和原因；提及候选标明是数字员工'), async () => {

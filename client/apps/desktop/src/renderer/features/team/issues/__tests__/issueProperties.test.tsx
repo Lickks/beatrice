@@ -191,3 +191,48 @@ describe('ParentSection', () => {
     expect(container.textContent).toBe('');
   });
 });
+
+describe('IssueProperties editing (desktop acceptance cases moved here)', () => {
+  it('core rows only; 添加字段 lists the optional ones; a picked date and a typed custom value are saved', async () => {
+    const onChange = vi.fn();
+    mount(issue(), onChange);
+    for (const core of ['field.status', 'field.assignee', 'field.project', 'field.goal']) expect(screen.getByText(core)).toBeTruthy();
+    await openAddField();
+    expect(menuNames()).toEqual(['field.priority', 'field.startDate', 'field.dueDate', 'field.labels', 'Note']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'field.dueDate' }));
+    await waitFor(() => expect(document.querySelector('[data-date-picker]')).toBeTruthy());
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    fireEvent.click(document.querySelector(`[data-date="${today}"]`) as HTMLElement);
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ due_date: today })));
+
+    await openAddField();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Note' }));
+    const note = await screen.findByRole('textbox', { name: 'Note' });
+    // 文本属性在失焦时（回车会让它失焦）才提交，所以要先聚焦
+    note.focus();
+    fireEvent.change(note, { target: { value: '第一条备注' } });
+    fireEvent.keyDown(note, { key: 'Enter' });
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ properties: { p1: '第一条备注' } })));
+  });
+
+  it('a sub-issue stage: typing 12 and pressing Enter saves once, clearing and blurring saves once more', async () => {
+    const onChange = vi.fn();
+    const { update } = mount(issue({ parent_id: 'p0' }), onChange);
+    await openAddField();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'field.stage' }));
+    const stage = (await screen.findByRole('spinbutton', { name: 'field.stage' })) as HTMLInputElement;
+    fireEvent.change(stage, { target: { value: '12' } });
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.keyDown(stage, { key: 'Enter' });
+    await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ stage: 12 }));
+    // 服务端存下了（父级刷新回来的任务），再清空
+    update(issue({ parent_id: 'p0', stage: 12 }));
+    stage.focus();
+    fireEvent.change(stage, { target: { value: '' } });
+    stage.blur();
+    await waitFor(() => expect(onChange).toHaveBeenCalledTimes(2));
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ stage: null }));
+  });
+});

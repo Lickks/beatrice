@@ -1,5 +1,5 @@
 // Team · 性能 · 任务详情与对话（桌面）：D-1840 120 条评论只画可见的一段、滚到底看到最后一条；D-1841 评论链接定位到第 100 条；
-// D-1842 120 条评论下评论框打字不卡；D-1843 标题打完立刻失焦存全；D-1844 评论打完立刻发送内容完整；D-1845 描述停笔后自动存。
+// D-1842 120 条评论下评论框打字不卡；D-1843 标题打完立刻失焦存全；D-1844 评论打完立刻发送内容完整。
 // D-1846 ~ D-1849 不写端到端（见用例清单）。团队空间、任务、评论经控制面对外接口准备，收尾删空间。
 import assert from 'node:assert/strict';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
@@ -48,7 +48,6 @@ async function until(pred, label, timeoutMs = 15_000) {
 
 const composer = () => page.getByRole('textbox', { name: /^写评论/ });
 const titleBox = () => page.getByRole('textbox', { name: '标题', exact: true });
-const descEditor = () => page.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
 
 async function openIssue(space, issue, query = '') {
   await go(page, `#/team/${space.id}/issues/${issue.id}${query}`);
@@ -113,7 +112,6 @@ after(async () => {
   if (errors.length) throw new AggregateError(errors, '收尾失败');
 });
 
-
 test(acc.case('D-1840', `${COMMENTS} 条评论的任务只画可见的一段，滚到底能看到最后一条`), async () => {
   const { space, issue } = await issueWithComments(COMMENTS);
   await openIssue(space, issue);
@@ -172,15 +170,4 @@ test(acc.case('D-1844', '新评论框打完字不等停顿立刻点发送，发�
     const entries = (await api('GET', `/team/v1/issues/${issue.id}/timeline`)).entries ?? [];
     return entries.some((e) => e.type === 'comment' && String(e.content).trim() === 'acc-立刻发送完整内容');
   }, '服务端没有内容完整的那条评论');
-});
-
-test(acc.case('D-1845', '描述框打字，停笔 2.5 秒后服务端描述是打完的内容'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, {});
-  await openIssue(space, issue);
-  await descEditor().waitFor();
-  await descEditor().click();
-  await page.keyboard.type('acc-描述自动保存');
-  await page.waitForTimeout(2500);
-  await until(async () => String((await api('GET', `/team/v1/issues/${issue.id}`)).description ?? '').includes('acc-描述自动保存'), '停笔后服务端描述没有存上');
 });

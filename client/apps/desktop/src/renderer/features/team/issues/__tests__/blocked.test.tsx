@@ -84,6 +84,15 @@ describe('BlockedOnLine', () => {
     expect(nav).toHaveBeenCalledWith(expect.stringContaining('issues/i9'));
   });
 
+  it('shows the waited issue title after its number', () => {
+    render(
+      <MemoryRouter>
+        <BlockedOnLine issue={issue({ unblock: { issue_id: 'i9', identifier: 'ACM-9', title: 'API' } })} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('button').textContent).toContain('API');
+  });
+
   it('is hidden when not blocked or not specified', () => {
     const { container } = render(
       <MemoryRouter>
