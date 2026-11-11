@@ -17,6 +17,8 @@
 --   团队协作 · 项目仓库：
 --     team_vcs_connections 新增 repo_namespace  「在 GitLab 上新建」的项目仓库建在哪个组；存量为空（还没设）
 --     team_runs 新增 push_json                    运行结束推任务分支的结果；存量为空（没推过）
+--   团队协作 · 代码托管：
+--     team_pull_requests 新增 changes_count / merge_status  MR 卡片上的改动文件数与合并状态；存量为空，下次收到该 MR 的 webhook 补上
 --   团队协作 · 项目共享文件夹（ADR-0038）：
 --     新表 team_project_files / team_project_file_versions  共享文件夹的文件目录与改动历史（内容在对象存储）；存量为空
 --     team_runs 新增 sync_json                    运行结束共享文件夹的同步结果；存量为空
@@ -49,7 +51,8 @@
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_employees' AND COLUMN_NAME = 'quota_alert_window'; -- 应为 0
 --   SELECT COUNT(*) FROM information_schema.COLUMNS
 --    WHERE TABLE_SCHEMA = DATABASE() AND (TABLE_NAME, COLUMN_NAME) IN (('team_vcs_connections', 'repo_namespace'),
---      ('team_runs', 'push_json'), ('team_runs', 'sync_json'), ('team_project_resources', 'secret')); -- 应为 4
+--      ('team_runs', 'push_json'), ('team_runs', 'sync_json'), ('team_project_resources', 'secret'),
+--      ('team_pull_requests', 'changes_count'), ('team_pull_requests', 'merge_status')); -- 应为 6
 --   SELECT COUNT(*) FROM information_schema.TABLES
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('team_project_files', 'team_project_file_versions'); -- 应为 2
 --   SELECT COUNT(*) FROM information_schema.TABLES
@@ -130,6 +133,20 @@ SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_vcs_connections' AND COLUMN_NAME = 'repo_namespace') = 0,
     'ALTER TABLE team_vcs_connections ADD COLUMN repo_namespace VARCHAR(512) NOT NULL DEFAULT ''''',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_pull_requests' AND COLUMN_NAME = 'changes_count') = 0,
+    'ALTER TABLE team_pull_requests ADD COLUMN changes_count VARCHAR(16) NOT NULL DEFAULT '''' AFTER conflict_checked_at',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_pull_requests' AND COLUMN_NAME = 'merge_status') = 0,
+    'ALTER TABLE team_pull_requests ADD COLUMN merge_status VARCHAR(32) NOT NULL DEFAULT '''' AFTER changes_count',
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;

@@ -2,6 +2,8 @@
 
 export type PullRequestState = 'open' | 'draft' | 'merged' | 'closed';
 export type CiState = 'passed' | 'failed' | 'pending' | '';
+/** behind = 落后目标分支要变基；blocked = 流水线、审批等其他原因暂不能合并 */
+export type MergeStatus = 'mergeable' | 'conflict' | 'behind' | 'blocked' | '';
 
 export interface TeamPullRequest {
   id: string;
@@ -19,6 +21,10 @@ export interface TeamPullRequest {
   author_login: string;
   ci_state: CiState;
   ci_url: string;
+  /** GitLab 的改动文件数（字符串，可能是 "1000+"）；还没查到是 '' */
+  changed_files: string;
+  /** 开着的 MR 在当前提交上的合并状态；没查过、查的是旧提交、已合并 / 关闭都是 '' */
+  merge_status: MergeStatus;
   merged_at: string | null;
   linked_by_type?: 'system' | 'member';
   link_source?: 'manual' | 'title' | 'branch' | 'auto';

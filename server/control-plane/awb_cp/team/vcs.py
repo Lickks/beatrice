@@ -17,8 +17,10 @@ Webhook（公开入口，``X-Gitlab-Token`` 鉴权）：``POST /team/hooks/vcs/{
   close/fix/resolve 的编号自动关联（只认本空间前缀；移除过的不再关联；MR 合并 / 关闭后不再删自动关联）
   → 转为 merged 时对全部关联任务判一次「合并后改状态」
 - ``Pipeline Hook``：更新对应 MR 的 CI（success/skipped → passed，failed/canceled → failed，其余 pending）
-- 合并冲突：被「有合并冲突」唤醒规则盯着的开着的 MR 由后台每 10 分钟查一轮 GitLab（``merge_requests/<iid>``），
-  收到它的 MR webhook 时提交后补查一次；结论记在 ``conflicted`` / ``conflict_sha``（见下面「合并冲突结论」一节）
+- 合并状态：开着的 MR 收到 webhook 时提交后查一次 GitLab（``merge_requests/<iid>``），带回改动文件数、
+  有没有冲突、``detailed_merge_status``，卡片上显示；被「有合并冲突」唤醒规则盯着的另由后台每 10 分钟查一轮（目标分支
+  前进时 GitLab 不发事件）。结论记在 ``conflicted`` / ``conflict_sha`` / ``merge_status`` / ``changes_count``
+  （见下面「合并冲突结论」一节）。Multica 的 GitLab 接入不带这些，是我们追加的（ADR-0026）
 
 任务（成员）：
 
@@ -288,6 +290,19 @@ def _ci_current(pr: tm.TeamPullRequest) -> bool:
     return bool(pr.ci_sha) and (not pr.head_sha or pr.ci_sha == pr.head_sha)
 
 
+#: GitLab detailed_merge_status → 卡片上的合并状态；其余（流水线没过、讨论没解决、没审批……）都算「暂不能合并」
+MERGE_VIEW = {"mergeable": "mergeable", "need_rebase": "behind", "draft_status": ""}
+
+
+def merge_view(pr: tm.TeamPullRequest) -> str:
+    """开着的 MR 在当前提交上的合并状态：mergeable / conflict / behind / blocked；没查过、查的是旧提交给空。"""
+    if pr.state not in OPEN_STATES or not pr.conflict_sha or pr.conflict_sha != pr.head_sha:
+        return ""
+    if pr.conflicted:
+        return "conflict"
+    return MERGE_VIEW.get(pr.merge_status, "blocked") if pr.merge_status else ""
+
+
 def pr_view(pr: tm.TeamPullRequest, link: tm.TeamIssuePullRequest | None = None,
             identifier: str = "") -> dict[str, Any]:
     owner, _, name = pr.repo.rpartition("/")
@@ -308,6 +323,8 @@ def pr_view(pr: tm.TeamPullRequest, link: tm.TeamIssuePullRequest | None = None,
         "author_login": pr.author_login,
         "ci_state": pr.ci_state if current else "",
         "ci_url": pr.ci_url if current else "",
+        "changed_files": pr.changes_count,
+        "merge_status": merge_view(pr),
         "merged_at": pr.merged_at,
         "pr_updated_at": pr.pr_updated_at,
         "created_at": pr.created_at,
@@ -556,7 +573,7 @@ def mirror_merge_request(session: Session, ctx: TeamContext, conn: tm.TeamVcsCon
             tm.TeamIssuePullRequest.pull_request_id == pr.id, tm.TeamIssuePullRequest.excluded.is_(False)))}
     for issue_id in sorted(touched):
         maybe_auto_complete(session, ctx, issue_id)
-    if state in OPEN_STATES and watched_pull_requests(session, pr.id):
+    if state in OPEN_STATES:
         _refresh_after_commit(session, ctx, pr.id)
     publish(session, "pull_request:updated",
             {"pull_request": pr_view(pr), "linked_issue_ids": sorted(set(linked) | touched)}, space_id=conn.space_id)
@@ -723,8 +740,9 @@ def conflict_verdict(data: Any) -> tuple[bool, str] | None:
     return bool(data.get("has_conflicts")), sha[:64]
 
 
-def refresh_conflict(ctx: TeamContext, pr_id: str) -> None:
-    """查一个 MR 的冲突结论。先读连接与 MR、关事务，再调 GitLab，最后开短事务写回。查失败只记日志，仍记查过的时间。"""
+def refresh_merge_status(ctx: TeamContext, pr_id: str) -> None:
+    """查一个 MR 的合并状态（冲突结论、detailed_merge_status、改动文件数）。先读连接与 MR、关事务，再调 GitLab，
+    最后开短事务写回，卡片上的有变化就推 ``pull_request:updated``。查失败只记日志，仍记查过的时间。"""
     with ctx.session() as session:
         pr = session.get(tm.TeamPullRequest, pr_id)
         conn = session.get(tm.TeamVcsConnection, pr.connection_id) if pr is not None else None
@@ -735,20 +753,30 @@ def refresh_conflict(ctx: TeamContext, pr_id: str) -> None:
     try:
         data = gitlab_request(instance, token, "GET", f"/projects/{quote(repo, safe='')}/merge_requests/{number}")
     except Exception:  # noqa: BLE001 - 一个 MR 查不到不能拖垮这一轮
-        log.warning("vcs: conflict check of !%s in %s failed", number, repo, exc_info=True)
+        log.warning("vcs: merge status check of !%s in %s failed", number, repo, exc_info=True)
     verdict = conflict_verdict(data)
     with ctx.session() as session:
         pr = session.get(tm.TeamPullRequest, pr_id)
         if pr is None:
             return
+        before = pr_view(pr)
         pr.conflict_checked_at = iso()
+        if isinstance(data, dict) and data.get("changes_count") is not None:
+            pr.changes_count = str(data["changes_count"])[:16]
         if verdict is not None:
             pr.conflicted, pr.conflict_sha = verdict
+            pr.merge_status = str(data.get("detailed_merge_status") or "")[:32]
+        view = pr_view(pr)
+        if view != before:
+            linked = session.scalars(select(tm.TeamIssuePullRequest.issue_id).where(
+                tm.TeamIssuePullRequest.pull_request_id == pr.id, tm.TeamIssuePullRequest.excluded.is_(False)))
+            publish(session, "pull_request:updated", {"pull_request": view, "linked_issue_ids": sorted(linked)},
+                    space_id=pr.space_id)
 
 
 def _refresh_guarded(ctx: TeamContext, pr_id: str) -> None:
     try:
-        refresh_conflict(ctx, pr_id)
+        refresh_merge_status(ctx, pr_id)
     except Exception:  # noqa: BLE001
         log.exception("vcs: conflict refresh of %s crashed", pr_id)
 
@@ -763,7 +791,7 @@ def sweep_conflicts(ctx: TeamContext) -> int:
         due.sort(key=lambda pr: (pr.conflict_checked_at is not None, pr.conflict_checked_at or ""))
         ids = [pr.id for pr in due[:CONFLICT_BATCH]]
     for pr_id in ids:
-        refresh_conflict(ctx, pr_id)
+        refresh_merge_status(ctx, pr_id)
     return len(ids)
 
 
@@ -1034,7 +1062,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     ctx.tools.register(
         "issue_pull_requests", category="issue", input_schema=schema,
         description="GitLab merge requests linked to an issue, with state (open/draft/merged/closed), CI "
-                    "(passed/failed/pending) and what merging them will do to the issue status (auto_complete). "
+                    "(passed/failed/pending), changed_files (file count, may be '1000+'), merge_status on the current "
+                    "commit of an open one (mergeable / conflict / behind = needs a rebase onto the target branch / "
+                    "blocked = something else such as CI or approvals; empty = not checked yet) "
+                    "and what merging them will do to the issue status (auto_complete). "
                     "A merge request links itself when its title or source branch contains the issue identifier, "
                     "or its description says 'Closes S-12'.",
     )(_checked(schema, tool_issue_prs))

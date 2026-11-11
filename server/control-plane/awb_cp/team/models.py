@@ -1416,6 +1416,10 @@ class TeamPullRequest(ControlBase):
     conflicted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("0"))
     conflict_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
     conflict_checked_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    #: 同一次查询带回的 GitLab ``changes_count``（改动文件数，可能是 "1000+"）与 ``detailed_merge_status``
+    #: （合并状态只和 conflict_sha 一起写，同样只在等于 head_sha 时作数）
+    changes_count: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default=text("''"))
+    merge_status: Mapped[str] = mapped_column(String(32), nullable=False, default="", server_default=text("''"))
     merged_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     pr_updated_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)

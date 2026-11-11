@@ -37,6 +37,13 @@
       "failed": "CI failed",
       "pending": "CI running"
     },
+    "files": "Changed files: {{n}}",
+    "merge": {
+      "mergeable": "Mergeable",
+      "conflict": "Has conflicts",
+      "behind": "Behind target branch",
+      "blocked": "Not mergeable yet"
+    },
     "unlinked": "Removed {{pr}}",
     "unlinkedMoved": "Removed {{pr}}. The other MRs are all merged, so the issue moved to {{status}}.",
     "undo": "Undo",
