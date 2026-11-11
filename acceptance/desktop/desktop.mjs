@@ -682,8 +682,12 @@ async function http(method, url, { body, token } = {}) {
   return { status: res.status, body: json };
 }
 
+/** 删团队空间时服务端在后台把空间里数字员工的 AI 账号一起清掉；用例收尾再清同一个号，碰上已经清掉就算清干净了。 */
+const GONE_IS_DONE = new Set(['admin_operator_delete', 'admin_operator_node_data_cleanup']);
+
 export async function admin(method, params = {}) {
   const r = await http('POST', `${CP_URL}/rpc`, { body: { method, params }, token: ADMIN_TOKEN });
+  if (GONE_IS_DONE.has(method) && r.status === 404 && /user not found/.test(JSON.stringify(r.body))) return null;
   if (r.status !== 200 || r.body.error) throw new Error(`${method} 失败: ${r.status} ${JSON.stringify(r.body).slice(0, 300)}`);
   return r.body.result;
 }
