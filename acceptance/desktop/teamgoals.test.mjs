@@ -231,7 +231,7 @@ test(acc.case('D-443', '项目详情右栏列出本项目任务挂着的目标')
   assert.equal(await page.getByRole('region', { name: '目标', exact: true }).count(), 0, '没有任务挂目标的项目也出了「目标」卡片');
 });
 
-test(acc.case('D-444', '详情页头点「编辑」，改约束和停止条件保存：服务端只改了这两段，详情按段显示新内容，时间线一行「目标已修改」后面写「约束、停止条件」'), async () => {
+test(acc.case('D-444', '详情页头点「编辑」，改约束和停止条件保存：服务端只改了这两段，详情按段显示新内容，时间线写「目标已修改 · 约束、停止条件」'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const goal = await newGoal(me.token, space.id, emp, { scope: 'acc 只改 web/**' });
@@ -269,7 +269,7 @@ test(acc.case('D-444', '详情页头点「编辑」，改约束和停止条件�
   const row = page.locator('[data-update-kind="system"]').filter({ hasText: '目标已修改' }).first();
   await seen(row, '时间线没有「目标已修改」');
   const text = await row.innerText();
-  assert.match(text, /目标已修改\s*约束、停止条件/, `时间线这条不是「目标已修改」后面写「约束、停止条件」: ${text}`);
+  assert.match(text, /目标已修改 · 约束、停止条件/, `时间线这条不是「目标已修改 · 约束、停止条件」: ${text}`);
 });
 
 test(acc.case('D-453', '收件箱里的目标暂停通知写目标标题和原因，点开右边是目标详情，可在目标页打开再回来'), { timeout: 300_000 }, async () => {

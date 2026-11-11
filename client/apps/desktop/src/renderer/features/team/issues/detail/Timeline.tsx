@@ -45,7 +45,6 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { MENU_ITEM_CLASS } from '@/features/cc-agent/sidebar/menuStyles';
-import { formatRelative } from '@/hooks/useRelativeTime';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -78,19 +77,10 @@ import { EmojiPicker, Reactions } from './Reactions';
 import { forgetResolvedExpanded, setThreadRoots, useResolvedExpanded, useThreadFold } from './threadFold';
 import { applyResolution, resolutionOf, type Resolution } from './timelineEdits';
 import { TeamTip } from '../../components/TeamTip';
+import { useTimeLabel } from '../../components/TimeLabel';
 
 type CommentEntry = Extract<TimelineEntry, { type: 'comment' }>;
 
-/** 当天的写相对时间（「5 分钟前」，和 Solo 侧栏一样），更早的写「10月25日 14:52」；悬停看完整时间由调用方包 TeamTip */
-function useTimeLabel(): (iso: string) => string {
-  const { t, i18n } = useTranslation();
-  return (iso) => {
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return '';
-    if (d.toDateString() === new Date().toDateString()) return formatRelative(d.getTime(), Date.now(), t);
-    return d.toLocaleString(i18n.language, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-  };
-}
 
 // ---------------------------------------------------------------------------
 // 动态

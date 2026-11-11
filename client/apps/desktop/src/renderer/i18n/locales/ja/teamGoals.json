@@ -70,8 +70,6 @@
     "none": "なし"
   },
   "tree": {
-    "createdBy": "{{name}} が作成",
-    "assignee": "担当",
     "unassigned": "未割り当て",
     "running": "実行中"
   },
@@ -192,8 +190,6 @@
   },
   "iteration": {
     "seq": "第 {{n}} ラウンド",
-    "progress": "進展あり",
-    "noProgress": "進展なし",
     "abandoned": "実行できず（環境の問題）",
     "role": {
       "work": "実行",
@@ -281,9 +277,11 @@
     "running": "進行中",
     "evaluating": "評価中",
     "evaluation": "評価",
-    "leader": "推進",
     "failed": "実行失敗",
-    "transcript": "実行過程",
-    "audit": "完了監査を見る"
+    "started_one": "タスクを {{count}} 件作成",
+    "started_other": "タスクを {{count}} 件作成",
+    "evaluated": "評価：{{verdict}}",
+    "auditDone": "完了監査を提出",
+    "tokens": "このラウンドの token"
   }
 }

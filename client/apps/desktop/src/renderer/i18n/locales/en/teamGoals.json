@@ -73,8 +73,6 @@
     "none": "None"
   },
   "tree": {
-    "createdBy": "Created by {{name}}",
-    "assignee": "Working on it",
     "unassigned": "Unassigned",
     "running": "Running"
   },
@@ -195,8 +193,6 @@
   },
   "iteration": {
     "seq": "Iteration {{n}}",
-    "progress": "Progress",
-    "noProgress": "No progress",
     "abandoned": "Did not run (environment problem)",
     "role": {
       "work": "Work",
@@ -284,9 +280,11 @@
     "running": "in progress",
     "evaluating": "evaluating",
     "evaluation": "Evaluation",
-    "leader": "Pushed forward",
     "failed": "run failed",
-    "transcript": "Transcript",
-    "audit": "View completion audit"
+    "started_one": "started {{count}} issue",
+    "started_other": "started {{count}} issues",
+    "evaluated": "evaluation: {{verdict}}",
+    "auditDone": "submitted the completion audit",
+    "tokens": "Tokens used this iteration"
   }
 }

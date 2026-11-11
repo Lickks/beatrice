@@ -70,8 +70,6 @@
     "none": "无"
   },
   "tree": {
-    "createdBy": "{{name}} 建",
-    "assignee": "谁在做",
     "unassigned": "未分配",
     "running": "运行中"
   },
@@ -192,8 +190,6 @@
   },
   "iteration": {
     "seq": "第 {{n}} 轮",
-    "progress": "有进展",
-    "noProgress": "没进展",
     "abandoned": "没跑成（环境问题）",
     "role": {
       "work": "推进",
@@ -281,9 +277,11 @@
     "running": "进行中",
     "evaluating": "评估中",
     "evaluation": "评估",
-    "leader": "推进",
     "failed": "运行失败",
-    "transcript": "执行过程",
-    "audit": "查看完成审计"
+    "started_one": "派了 {{count}} 个任务",
+    "started_other": "派了 {{count}} 个任务",
+    "evaluated": "评估：{{verdict}}",
+    "auditDone": "交了完成审计",
+    "tokens": "这一轮用的 token"
   }
 }

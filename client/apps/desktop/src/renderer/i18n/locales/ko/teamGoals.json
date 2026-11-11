@@ -70,8 +70,6 @@
     "none": "없음"
   },
   "tree": {
-    "createdBy": "{{name}} 생성",
-    "assignee": "담당",
     "unassigned": "미할당",
     "running": "실행 중"
   },
@@ -192,8 +190,6 @@
   },
   "iteration": {
     "seq": "{{n}}회차",
-    "progress": "진전 있음",
-    "noProgress": "진전 없음",
     "abandoned": "실행되지 않음 (환경 문제)",
     "role": {
       "work": "작업",
@@ -281,9 +277,11 @@
     "running": "진행 중",
     "evaluating": "평가 중",
     "evaluation": "평가",
-    "leader": "추진",
     "failed": "실행 실패",
-    "transcript": "실행 과정",
-    "audit": "완료 감사 보기"
+    "started_one": "작업 {{count}}개 생성",
+    "started_other": "작업 {{count}}개 생성",
+    "evaluated": "평가: {{verdict}}",
+    "auditDone": "완료 감사 제출",
+    "tokens": "이번 라운드 token"
   }
 }

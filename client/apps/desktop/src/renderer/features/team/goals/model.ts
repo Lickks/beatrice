@@ -159,6 +159,7 @@ export interface GoalIssue {
   assignee_type: ActorType | null;
   assignee_id: string | null;
   assignee_name?: string;
+  created_at: string;
 }
 
 export interface GoalUpdate {

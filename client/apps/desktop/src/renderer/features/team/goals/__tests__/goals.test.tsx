@@ -377,12 +377,12 @@ describe('GoalDetailPage', () => {
 
     // 达成条件合着最近一次评估：结论、总结、满足几条；证据点开看
     expect(done.textContent).toContain('section.done_when');
-    expect(done.textContent).toContain('evaluation.progress');
+    expect(done.textContent).toContain('1 / 2'); // 满足几条是标题旁的胶囊
     expect(done.textContent).toContain('evaluation.verdict.not_met');
     expect(done.textContent).toContain('build still fails');
     expect(done.querySelectorAll('[data-met="false"]').length).toBe(1);
     expect(within(done).queryByText('exit 1: missing component')).toBeNull();
-    fireEvent.click(within(done).getAllByRole('button', { name: 'evaluation.evidence' })[0]);
+    fireEvent.click(within(done).getAllByRole('button', { name: /evaluation\.evidence/ })[0]); // 整行可点
     expect(within(done).getByText('exit 1: missing component')).toBeTruthy();
 
     // 目标约定折叠：摘要写每段几条，点开才有内容，达成条件不在这里重复
@@ -410,7 +410,7 @@ describe('GoalDetailPage', () => {
 
     const rows = within(issues).getAllByRole('button');
     expect(rows.map((r) => r.getAttribute('data-issue-id'))).toEqual(['i1', 'i2']);
-    expect(rows[1].style.paddingLeft).toBe('32px');
+    expect(rows[1].style.paddingLeft).toBe('28px'); // 子任务比上一级多缩进 20px
     expect(screen.queryByText('detail.subGoals')).toBeNull();
     expect(screen.queryByRole('region', { name: 'verifier.title' })).toBeNull();
 
@@ -610,21 +610,21 @@ describe('GoalDetailPage', () => {
     expect(rows).toEqual(['system', 'iteration', 'iteration', 'comment']);
     expect(timeline.textContent).not.toMatch(/event\.(submitted|evaluation_failed|ladder)/);
     const [planRow, round1, round2] = [...timeline.children] as HTMLElement[];
-    // 每一行都是同一种折叠行：标题（第几轮 / 事件）+ 摘要
+    // 每一轮写做了什么（交了审计、评估结论）和 token 数，不标有没有进展（ADR-0046）
     expect(round1.textContent).toContain('iteration.seq:1');
-    expect(round1.textContent).toContain('iteration.role.work · evaluation.verdict.not_met 1 / 2 · iteration.noProgress · 64.9k tokens');
+    expect(round1.textContent).toContain('iteration.role.work · iteration.submitted · round.evaluated');
+    expect(round1.textContent).toContain('64.9k');
+    expect(timeline.textContent).not.toMatch(/iteration\.(noProgress|progress)/);
     expect(round1.textContent).not.toContain('build still fails'); // 结论和审计点开才看
-    expect(round2.textContent).toContain('iteration.role.restart · iteration.noProgress');
+    expect(round2.textContent).toContain('iteration.role.restart');
     // 长内容一行写不下：只露第一行，点整行看全文
-    expect(planRow.textContent).toContain('event.plan_submitted## Plan');
+    expect(planRow.textContent).toContain('event.plan_submitted · ## Plan');
     expect(within(planRow).queryByText(/step two/)).toBeNull();
     fireEvent.click(within(planRow).getByRole('button', { expanded: false }));
     expect(within(planRow).getByText(/step two/)).toBeTruthy();
-    // 点开一轮：评估结论直接写出来，负责人交的审计再点「查看完成审计」
+    // 点开一轮：运行记录取不到时，评估结论和审计直接写出来
     fireEvent.click(within(round1).getByRole('button', { expanded: false }));
     expect(within(round1).getByText('build still fails')).toBeTruthy();
-    expect(within(round1).queryByText(/all done/)).toBeNull();
-    fireEvent.click(within(round1).getByRole('button', { name: 'round.audit' }));
     expect(within(round1).getByText(/all done/)).toBeTruthy();
   });
 
@@ -654,7 +654,7 @@ describe('GoalDetailPage', () => {
     // 进行中的轮：负责人和任务的实时运行卡，任务卡前标编号
     await waitFor(() => expect([...round2.querySelectorAll('[data-inline-run]')].map((e) => e.getAttribute('data-inline-run'))).toEqual(['lead2', 't2']));
     expect(round2.textContent).toContain('iteration.role.work · round.running');
-    expect(round2.querySelector(':scope > button')).toBeNull(); // 进行中的轮一直展开，标题行不可点
+    expect(round2.firstElementChild?.querySelector(':scope > button')).toBeNull(); // 进行中的轮一直展开，标题行不可点
     const issues = screen.getByRole('list', { name: 'detail.issues' });
     expect(within(issues).getByText('tree.running')).toBeTruthy();
     // 跑完的轮收成一行，点开是负责人、任务、评估三行
@@ -664,8 +664,10 @@ describe('GoalDetailPage', () => {
     expect(round1.querySelector('[data-round-run="task"]')?.textContent).toContain('Write tests');
     expect(round1.querySelector('[data-round-run="evaluation"]')?.textContent).toContain('evaluation.verdict.not_met 2 / 2');
     expect(within(round1).getByText(/almost/)).toBeTruthy();
-    // 任务编号点了去那个任务
-    fireEvent.click(within(round2).getByRole('button', { name: 'S-1' }));
+    // 执行记录入口是图标按钮，和任务页同一个
+    expect(within(round1).getAllByRole('button', { name: 'transcript' })).toHaveLength(3);
+    // 任务用评论里的任务引用，点了去那个任务
+    fireEvent.click(within(round2).getByRole('link', { name: /S-1/ }));
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/issues/i1');
   });
 

@@ -6,7 +6,7 @@
  * 右栏见 GoalAside。
  * 收到 `goal:*`、`goal_update:created`、`goal_ledger:*`、`goal_iteration:*`、`issue:*`、`run:*` 或 reset 重取；本目标被删回列表。
  */
-import { Loader2, Target } from 'lucide-react';
+import { ArrowUp, Loader2, Target } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -18,6 +18,7 @@ import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provide
 import { Input, Textarea } from '@/components/ui/input';
 import { QuotaBar } from '@/components/status/QuotaBar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
 import { LoadFailed } from '../components/LoadStates';
@@ -26,11 +27,13 @@ import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { revealBottom } from '../components/scrollFollow';
 import { PropertyGrid, PropertyLinkRow, PropertyRow } from '../components/PropertyRow';
 import { TeamPage } from '../components/TeamPage';
+import { TeamTip } from '../components/TeamTip';
+import { TimeLabel } from '../components/TimeLabel';
 import { goalApi } from '../goals/goalApi';
 import { GoalPausedTag, GoalStatusIcon } from '../goals/GoalBits';
 import { useGoalErrorText } from '../goals/GoalActionBits';
 import { MergeProtectionLines, MergeRequests } from '../goals/MergeRequests';
-import { DisclosureRow, DoneConditions, EditGoalSectionsDialog, Fold, GOAL_DONE_WHEN_ID, GoalSectionsView, SubToggle } from '../goals/GoalSections';
+import { CountPill, DoneConditions, EditGoalSectionsDialog, Fold, GOAL_DONE_WHEN_ID, GoalSectionsView, RowChevron } from '../goals/GoalSections';
 import { PauseBanner } from '../goals/PauseBanner';
 import { RoundItem } from '../goals/RoundItem';
 import {
@@ -57,11 +60,10 @@ import { RunCostBars } from '../issues/detail/RunCostBars';
 import { RunsDialog } from '../issues/detail/RunsDialog';
 import { buildRunTimeline } from '../issues/detail/runTimeline';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
-import { isActiveRun, type TeamRun } from '../issues/types';
+import { isActiveRun, type ActorType, type TeamRun } from '../issues/types';
 import { StatusIcon } from '../issues/icons';
 import { DateChip } from '../issues/pickers';
 import { ActorAvatar } from '../avatar/ActorAvatar';
-import { useStatusLabel } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { goalDetailOptions, goalKeys, goalRunsOptions } from '../query/pageQueries';
@@ -273,12 +275,13 @@ function GoalAside({ spaceId, goal, canManage, busy, run }: {
   );
 }
 
-function Section({ id, title, extra, children }: { id?: string; title: string; extra?: ReactNode; children: ReactNode }) {
+/** 正文区块：标题 + 可选数量胶囊（照任务页子任务区） */
+function Section({ id, title, count, children }: { id?: string; title: string; count?: number; children: ReactNode }) {
   return (
-    <section id={id} aria-label={title} className="mt-6 scroll-mt-4">
-      <header className="mb-2 flex items-center gap-2">
+    <section id={id} aria-label={title} className="mt-8 scroll-mt-4">
+      <header className="mb-2 flex min-h-7 items-center gap-2">
         <h2 className="text-sm font-medium">{title}</h2>
-        {extra}
+        {count != null && <CountPill>{count}</CountPill>}
       </header>
       {children}
     </section>
@@ -308,7 +311,7 @@ function StatusLine({ goal }: { goal: GoalDetail }) {
     text && <span key="wait">{text}</span>,
     latest && <span key="round">{t('iteration.seq', { n: latest.seq })}</span>,
     goal.ladder_level > 0 && (
-      <span key="ladder" className="rounded-full bg-[var(--surface-hover)] px-1.5 py-0.5 font-medium">{t(`ladder.${goal.ladder_level}`)}</span>
+      <span key="ladder" className="rounded-full bg-[var(--surface-hover)] px-1.5 py-0.5 text-xs font-medium">{t(`ladder.${goal.ladder_level}`)}</span>
     ),
   ].filter(Boolean);
   return (
@@ -477,15 +480,15 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
             <MarkdownRenderer content={goal.description} workingDir="" />
           </div>
         )}
-        <GoalSectionsView goal={goal} className="mt-2 pl-7" />
+        <GoalSectionsView goal={goal} className="mt-3 pl-7" />
 
         <PauseBanner goal={goal} spaceId={spaceId} canResume={can.resume} />
 
         <DoneConditions goal={goal} evaluation={goal.evaluation} />
 
-        <Section id={GOAL_ISSUES_ID} title={t('detail.issues')} extra={<span className="text-xs text-[var(--text-tertiary)]">{goal.issues.length}</span>}>
+        <Section id={GOAL_ISSUES_ID} title={t('detail.issues')} count={goal.issues.length}>
           {goal.issues.length ? (
-            <ul className="overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]" aria-label={t('detail.issues')}>
+            <ul aria-label={t('detail.issues')}>
               {buildIssueTree(goal.issues).map((node) => (
                 <IssueTreeRow key={node.issue.id} node={node} depth={0} running={runningIssues} onOpen={(id) => navigate(teamPath(spaceId, `issues/${id}`))} />
               ))}
@@ -512,24 +515,34 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
               ),
             )}
           </ol>
-          <div ref={commentRef} className="mt-4">
-            <Textarea value={comment} onChange={setComment} rows={3} aria-label={t('timeline.comment')} placeholder={t('timeline.commentPlaceholder')} />
-            <div className="mt-2 flex items-center justify-end gap-2">
-              <Button
-                variant="primary"
-                size="sm"
-                compact
-                disabled={busy || !comment.trim()}
-                onClick={() =>
-                  void act('comments', { content: comment.trim() }).then((ok) => {
-                    if (!ok) return;
-                    setComment('');
-                    revealBottom(() => commentRef.current);
-                  })
-                }
-              >
-                {t('timeline.send')}
-              </Button>
+          {/* 留言框照任务页评论框：输入框和发送按钮在一个框里，发送按钮在右下角 */}
+          <div ref={commentRef} className="mt-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] focus-within:border-[var(--text-tertiary-stone)]">
+            <textarea
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+              rows={2}
+              aria-label={t('timeline.comment')}
+              placeholder={t('timeline.commentPlaceholder')}
+              className="block w-full resize-none bg-transparent px-3 pt-2.5 text-sm text-[var(--text-primary)] outline-none placeholder:text-[var(--text-placeholder)]"
+            />
+            <div className="flex justify-end px-2 pb-2">
+              <TeamTip text={t('timeline.send')}>
+                <button
+                  type="button"
+                  aria-label={t('timeline.send')}
+                  disabled={busy || !comment.trim()}
+                  onClick={() =>
+                    void act('comments', { content: comment.trim() }).then((ok) => {
+                      if (!ok) return;
+                      setComment('');
+                      revealBottom(() => commentRef.current);
+                    })
+                  }
+                  className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent-cta-bg)] text-[var(--accent-pure-cta-fg)] disabled:bg-[var(--surface-chip)] disabled:text-[var(--text-tertiary)]"
+                >
+                  <ArrowUp className="h-4 w-4" />
+                </button>
+              </TeamTip>
             </div>
           </div>
         </Section>
@@ -580,19 +593,22 @@ function AttemptRow({ entry }: { entry: LedgerEntry }) {
   const { t } = useTranslation('teamGoals');
   const [open, setOpen] = useState(false);
   return (
-    <li className="px-3 py-2">
-      <div className="flex flex-wrap items-center gap-x-2 text-sm">
+    <li>
+      {/* 有详情时整行可点、行尾箭头，详情接在下面 */}
+      <button
+        type="button"
+        disabled={!entry.detail}
+        aria-expanded={entry.detail ? open : undefined}
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm enabled:hover:bg-[var(--surface-hover)]"
+      >
         <span className="shrink-0 rounded-full bg-[var(--surface-hover)] px-1.5 py-0.5 text-xs text-[var(--text-secondary)]">
           {t(`attempt.${entry.status}`)}
         </span>
         <span className="min-w-0 flex-1 font-medium">{entry.title}</span>
-      </div>
-      {entry.detail && (
-        <>
-          <SubToggle label={t('ledger.detail')} open={open} onToggle={() => setOpen((v) => !v)} />
-          {open && <p className="mt-0.5 whitespace-pre-wrap break-words text-13 text-[var(--text-secondary)]">{entry.detail}</p>}
-        </>
-      )}
+        {entry.detail && <RowChevron open={open} />}
+      </button>
+      {open && <p className="whitespace-pre-wrap break-words px-3 pb-2 text-13 text-[var(--text-secondary)]">{entry.detail}</p>}
     </li>
   );
 }
@@ -608,7 +624,7 @@ function WorkRecord({ goal }: { goal: GoalDetail }) {
   ] as const).filter(([, n]) => n > 0).map(([key, n]) => `${t(`ledger.${key}`)} ${n}`);
   if (!summary.length) return null;
   return (
-    <Fold title={t('work.title')} summary={summary.join(' · ')} className="mt-6">
+    <Fold title={t('work.title')} count={l.milestones.length + l.attempts.length + l.facts.length} summary={summary.join(' · ')} className="mt-8">
       {l.milestones.length > 0 && (
         <LedgerGroup title={t('ledger.milestones')}>
           <MilestoneRows nodes={milestoneTree(l.milestones)} />
@@ -633,21 +649,45 @@ function WorkRecord({ goal }: { goal: GoalDetail }) {
   );
 }
 
-/** 「进展」里的一条系统记录：一行 DisclosureRow（`preview` 是摘要）；有 `full` 时整行可点、展开看全文，没有就用圆点占箭头的位置 */
-function SystemRow({ label, preview = '', full = '', at, kind }: { label: string; preview?: string; full?: string; at: string; kind: string }) {
+/**
+ * 「进展」里的一条系统记录，照任务页时间线的活动行：左边 16px 的头像（系统发的是圆点）、13px 一句话（事件名加粗）、右边时间。
+ * 有 `full`（长内容）时整行可点、行尾箭头，全文接在下面。
+ */
+function SystemRow({ label, preview = '', full = '', at, kind, actor }: {
+  label: string;
+  preview?: string;
+  full?: string;
+  at: string;
+  kind: string;
+  actor?: { type: ActorType; id: string; name: string } | null;
+}) {
   const [open, setOpen] = useState(false);
+  const body = (
+    <>
+      <span className="flex w-4 shrink-0 justify-center">
+        {actor ? <ActorAvatar type={actor.type} id={actor.id} name={actor.name} hoverCard /> : <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-tertiary)]" />}
+      </span>
+      <span className="min-w-0 flex-1 truncate">
+        <span className="font-medium text-[var(--text-primary)]">{label}</span>
+        {preview && !open && ` · ${preview}`}
+      </span>
+      {full && <RowChevron open={open} />}
+    </>
+  );
   return (
     <li data-update-kind={kind}>
-      <DisclosureRow
-        title={label}
-        summary={preview}
-        meta={fmtTime(at)}
-        open={open}
-        onToggle={full ? () => setOpen((v) => !v) : undefined}
-        lead={full ? undefined : <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-tertiary)]" />}
-      />
+      <div className="flex items-center gap-3 py-1 text-13 text-[var(--text-secondary)]">
+        {full ? (
+          <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+            {body}
+          </button>
+        ) : (
+          <div className="flex min-w-0 flex-1 items-center gap-3">{body}</div>
+        )}
+        <TimeLabel iso={at} />
+      </div>
       {open && (
-        <div className="pb-1 pl-[22px] text-sm text-[var(--text-primary)]">
+        <div className="pb-1 pl-7 text-sm text-[var(--text-primary)]">
           <MarkdownRenderer content={full} workingDir="" />
         </div>
       )}
@@ -655,48 +695,39 @@ function SystemRow({ label, preview = '', full = '', at, kind }: { label: string
   );
 }
 
-/** 任务树的一行；任务上有在跑的运行时状态位置写「运行中」 */
+/** 任务树的一行，照任务页的子任务行：状态图标、编号、标题、负责人头像；任务上有在跑的运行时写「运行中」 */
 function IssueTreeRow({ node, depth, running, onOpen }: { node: IssueNode; depth: number; running: ReadonlySet<string | null>; onOpen: (id: string) => void }) {
   const { t } = useTranslation('teamGoals');
   const catalog = useIssueCatalog();
   const i: GoalIssue = node.issue;
-  const statusLabel = useStatusLabel();
   const status = catalog.status(i.status);
-  const creator = i.creator_name || catalog.actorName(i.creator_type, i.creator_id);
+  const finished = i.status_category === 'done' || i.status_category === 'closed';
   const assignee = i.assignee_type ? i.assignee_name || catalog.actorName(i.assignee_type, i.assignee_id) : '';
   return (
     <>
-      <li className="border-b border-[var(--border-default)] last:border-b-0">
+      <li>
         <button
           type="button"
-          className="flex w-full items-center gap-2 py-1.5 pr-3 text-left text-sm hover:bg-[var(--surface-hover)]"
-          style={{ paddingLeft: 12 + depth * 20 }}
+          className="flex h-9 w-full items-center gap-2 rounded-md pr-2 text-left text-sm hover:bg-[var(--surface-hover)]"
+          style={{ paddingLeft: 8 + depth * 20 }}
           onClick={() => onOpen(i.id)}
           data-issue-id={i.id}
         >
-          <StatusIcon status={status} category={i.status_category} />
-          <span className="shrink-0 text-xs tabular-nums text-[var(--text-secondary)]">{i.identifier}</span>
-          <span className="min-w-0 flex-1 truncate">{i.title}</span>
-          {running.has(i.id) ? (
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center">
+            <StatusIcon status={status} category={i.status_category} />
+          </span>
+          <span className="w-16 shrink-0 truncate text-xs text-[var(--text-tertiary)]">{i.identifier}</span>
+          <span className={cn('min-w-0 flex-1 truncate', finished && 'text-[var(--text-tertiary)]')} title={i.title}>
+            {i.title}
+          </span>
+          {running.has(i.id) && (
             <span className="flex shrink-0 items-center gap-1 text-xs text-[var(--text-secondary)]" data-issue-running>
               <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" aria-hidden />
               {t('tree.running')}
             </span>
-          ) : (
-            <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{statusLabel(status, i.status) || i.status_name}</span>
           )}
-          <span className="hidden w-32 shrink-0 truncate text-xs text-[var(--text-secondary)] md:block" title={t('tree.createdBy', { name: creator })}>
-            {t('tree.createdBy', { name: creator || '—' })}
-          </span>
-          <span className="flex w-32 shrink-0 items-center gap-1 truncate text-xs text-[var(--text-secondary)]" title={t('tree.assignee')}>
-            {assignee ? (
-              <>
-                <ActorAvatar name={assignee} type={i.assignee_type} id={i.assignee_id} hoverCard />
-                <span className="truncate">{assignee}</span>
-              </>
-            ) : (
-              <span className="text-[var(--text-tertiary)]">{t('tree.unassigned')}</span>
-            )}
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center" title={assignee || t('tree.unassigned')}>
+            {assignee && <ActorAvatar name={assignee} type={i.assignee_type} id={i.assignee_id} hoverCard />}
           </span>
         </button>
       </li>
@@ -711,29 +742,31 @@ function UpdateItem({ update: u }: { update: GoalUpdate }) {
   const { t } = useTranslation('teamGoals');
   const catalog = useIssueCatalog();
   const author = u.author_name || catalog.actorName(u.author_type, u.author_id) || t('timeline.system');
-  const when = <span className="text-xs text-[var(--text-tertiary)]">{fmtTime(u.created_at)}</span>;
   if (u.kind === 'system') {
+    // 人或数字员工做的（改目标、交审计）画头像，平台发的画圆点
+    const actor = u.author_type === 'member' || u.author_type === 'employee' ? { type: u.author_type, id: u.author_id, name: author } : null;
     const fields = u.event === 'goal_changed' ? changedFields(u.content) : null;
     const label = t(`event.${u.event}`, { defaultValue: u.event });
     if (fields) {
       const names = fields.map((k) => t(`changedField.${k}`, { defaultValue: k })).join(t('changedFieldSep'));
-      return <SystemRow label={label} preview={names} at={u.created_at} kind="system" />;
+      return <SystemRow label={label} preview={names} at={u.created_at} kind="system" actor={actor} />;
     }
     // 长内容（多行或一行写不下）只露第一行，点开看全文
     const text = u.content.trim();
     const long = text.includes('\n') || text.length > 80;
-    return <SystemRow label={label} preview={text.split('\n')[0]} full={long ? text : ''} at={u.created_at} kind="system" />;
+    return <SystemRow label={label} preview={text.split('\n')[0]} full={long ? text : ''} at={u.created_at} kind="system" actor={actor} />;
   }
   return (
-    <li className="py-2" data-update-kind="comment">
-      <div className="mb-1.5 flex items-center gap-2 text-sm">
-        <ActorAvatar name={author} type={u.author_type} id={u.author_id} hoverCard />
-        <span className="font-medium">{author}</span>
-        <span className="text-xs text-[var(--text-secondary)]">{t('timeline.commented')}</span>
+    // 照任务页的评论：中号头像、名字 14px、时间 12px，正文 15px
+    <li className="py-3" data-update-kind="comment">
+      <div className="flex items-center gap-2 text-xs">
+        <ActorAvatar name={author} type={u.author_type} id={u.author_id} hoverCard size="md" />
+        <span className="text-14 font-medium text-[var(--text-primary)]">{author}</span>
+        <span className="text-[var(--text-secondary)]">{t('timeline.commented')}</span>
         <span className="flex-1" />
-        {when}
+        <TimeLabel iso={u.created_at} />
       </div>
-      <div className="pl-6 text-sm">
+      <div className="mt-1 pl-8 [&>div]:text-15 [&>div]:leading-[1.6]">
         <MarkdownRenderer content={u.content} workingDir="" />
       </div>
     </li>

@@ -265,7 +265,7 @@ test(acc.case('D-2269', '（周档）员工提问暂停的目标：横幅只有�
   await quiet(me.token, space.id);
 });
 
-test(acc.case('D-2252', '（周档）负责人交审计、独立评估判达成后：详情是已达成，「达成条件」写「达成」、总结和逐条条件，点开有证据，「达成条件」标题旁和目标列表写满足条数'), weekly, async () => {
+test(acc.case('D-2252', '（周档）负责人交审计、独立评估判达成后：详情是已达成，「达成条件」写「达成」、总结和逐条条件，点开有证据，「达成条件」标题旁胶囊和目标列表写满足条数'), weekly, async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const goal = await newGoal(me.token, space.id, emp, {
@@ -288,7 +288,7 @@ test(acc.case('D-2252', '（周档）负责人交审计、独立评估判达成�
   await go(page, `#/team/${space.id}/goals/${goal.id}`);
   await seen(page.getByText('已达成').first(), '详情状态不是「已达成」');
   const card = page.getByTestId('goal-evaluation');
-  await seen(card.getByText(`满足 ${n} / ${n} 条`), '「达成条件」标题旁没写满足条数');
+  await seen(card.locator(`[title="满足 ${n} / ${n} 条"]`).getByText(`${n} / ${n}`), '「达成条件」标题旁的胶囊没写满足条数');
   await seen(card.locator('[data-verdict="met"]').getByText('达成', { exact: true }), '「达成条件」结论不是「达成」');
   if (ev.summary) await seen(card.getByText(ev.summary, { exact: true }), '「达成条件」没写评估总结');
   const items = card.getByRole('list', { name: '逐条结论', exact: true }).locator('li');
@@ -296,7 +296,7 @@ test(acc.case('D-2252', '（周档）负责人交审计、独立评估判达成�
   assert.equal(await card.locator('li[data-met="false"]').count(), 0, '逐条结论里有一条写着没满足');
   await seen(items.first().getByText(ev.items[0].condition, { exact: true }), '逐条结论没写条件原文');
   assert.equal(await items.first().getByText(ev.items[0].evidence, { exact: true }).count(), 0, '证据没折叠');
-  await press(items.first().getByRole('button', { name: '证据', exact: true }));
+  await press(items.first().getByRole('button', { name: /证据$/ })); // 有证据的条件整行可点
   await seen(items.first().getByText(ev.items[0].evidence, { exact: true }), '点「证据」后没写证据');
 
   await go(page, `#/team/${space.id}/goals`);
