@@ -304,7 +304,7 @@ export default function OverviewPage() {
       k: "runs",
       l: "团队任务成功率 · 7 天",
       v: spaceTotals.runs ? `${(((spaceTotals.runs - spaceTotals.failed) / spaceTotals.runs) * 100).toFixed(1)}%` : "—",
-      sub: spaceTotals.runs ? `${spaceTotals.runs} 次运行，失败 ${spaceTotals.failed}` : "近 7 天没有运行",
+      sub: spaceTotals.runs ? `${spaceTotals.runs} 次运行，失败 ${spaceTotals.failed} · 固定看近 7 天，不比上期` : "近 7 天没有运行",
       tone: spaceTotals.failed ? (spaceTotals.failed / Math.max(1, spaceTotals.runs) > 0.1 ? "bad" : "warn") : undefined,
     },
     { g: "eff", k: "cache", l: "缓存命中率", v: cacheRate(cur) === null ? "—" : `${cacheRate(cur)!.toFixed(1)}%`, sub: dl(pt(cacheRate(cur), cacheRate(old)), { pt: true }), tone: cacheRate(cur) !== null && cacheRate(cur)! < 30 ? "warn" : undefined },

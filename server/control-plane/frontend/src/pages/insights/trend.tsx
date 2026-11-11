@@ -277,7 +277,9 @@ export function usageInsights(
       icon: ch > 0 ? <IcoUp /> : <IcoDown />,
       title: <>Token 比上期{ch > 0 ? "多" : "少"} <b>{pct(Math.abs(ch))}</b></>,
       detail: who && share >= 30
-        ? `主要因为 ${opts.nameOf(who)} ${part > 0 ? "多用" : "少用"}了 ${fmt(Math.abs(part))}（占变化的 ${Math.min(100, share)}%）${costCh !== null ? `；费用${costCh >= 0 ? "涨" : "降"} ${pct(Math.abs(costCh))}` : ""}`
+        ? `主要因为 ${opts.nameOf(who)} ${part > 0 ? "多用" : "少用"}了 ${fmt(Math.abs(part))}${
+            share > 100 ? `，其他账号合计${part > 0 ? "少用" : "多用"} ${fmt(Math.abs(part) - Math.abs(total - prevTotal))}` : `（占变化的 ${share}%）`
+          }${costCh !== null ? `；费用${costCh >= 0 ? "涨" : "降"} ${pct(Math.abs(costCh))}` : ""}`
         : `${fmt(prevTotal)} → ${fmt(total)}${costCh !== null ? `；费用${costCh >= 0 ? "涨" : "降"} ${pct(Math.abs(costCh))}` : ""}`,
     });
   } else if (prev && prevTotal === 0) {
