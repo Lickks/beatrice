@@ -70,7 +70,7 @@ import { useTeamGlobalShortcuts, useTeamShortcut } from './useTeamShortcut';
 import { useTeamSpaces } from './useTeamSpaces';
 import { useNarrowWindow } from './useNarrowWindow';
 import { useScrollFade } from './useScrollFade';
-import { TeamJoinLinkHost } from './spaces/shareLinkJoin';
+import { TeamDeepLinkHost } from './TeamDeepLinkHost';
 
 interface NavItem {
   page: string;
@@ -275,8 +275,8 @@ function useTeamPins(spaceId: string): { pins: TeamPinItem[]; reorder: (ids: str
 export function TeamLayout() {
   return (
     <TeamQueryProvider>
-      {/* 分享链接 beatrice://team/join/<码>：Solo 外壳（MainLayout）里也挂一份 */}
-      <TeamJoinLinkHost />
+      {/* Team 模式下 MainLayout 不挂载：深链（含冷启动缓存的那条）由这里接 */}
+      <TeamDeepLinkHost />
       {/* 团队字典挂在外壳上：所有页面、侧栏、浮动对话按 id 取名字、头像都从这一份来，页面不再自己包 */}
       <SpaceCatalogProvider>
         <TeamShell />

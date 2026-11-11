@@ -1,9 +1,9 @@
 /**
  * 打开团队空间分享链接（照 Multica /join 页）：预览 → 确认加入 → 进入空间。两处入口共用：
- * `beatrice://team/join/<码>` 深链（TeamJoinLinkHost，Solo、Team 两个外壳都挂），和切换器里「通过链接加入」粘贴。
+ * `beatrice://team/join/<码>` 深链（Solo 外壳 MainLayout、Team 外壳 TeamDeepLinkHost 各接各的），和切换器里「通过链接加入」粘贴。
  * 已是成员直接进去；链接失效、过期给错误提示。
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -77,24 +77,6 @@ export function useJoinByShareLink(): (code: string) => Promise<void> {
       toast.error(spaceErrorText(t, error));
     }
   }, [confirm, dataOwnerId, navigate, t]);
-}
-
-/** 接 `beatrice://team/join/<码>`：在跑时的推送 + 冷启动时缓存的那条。只挂在主窗口的两个外壳里。 */
-export function TeamJoinLinkHost() {
-  const join = useJoinByShareLink();
-  useEffect(
-    () => window.electronAPI.onDeepLinkNavigate((payload) => {
-      if (payload.type === 'team-join') void join(payload.code);
-    }),
-    [join],
-  );
-  const pulled = useRef(false);
-  useEffect(() => {
-    if (pulled.current) return;
-    pulled.current = true;
-    void window.electronAPI.takePendingTeamJoin().then((payload) => payload && join(payload.code));
-  }, [join]);
-  return null;
 }
 
 function PasteField({ onChange }: { onChange: (value: string) => void }) {

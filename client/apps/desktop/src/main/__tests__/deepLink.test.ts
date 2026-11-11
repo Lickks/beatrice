@@ -53,7 +53,6 @@ import {
   openMainWindowSession,
   handleIncomingDeepLink,
   takePendingDeepLink,
-  takePendingTeamJoin,
   setDeepLinkMainWindow,
 } from '../deepLink';
 
@@ -153,17 +152,16 @@ describe('production Team chat deep links', () => {
       'tsp/issues/' + 'i'.repeat(129), 'tsp/issues/tiss#a']) expect(parseDeepLink(`beatrice://team/${tail}`), tail).toBeNull();
   });
 
-  it('parses share links and buffers them apart from MainLayout-only links', () => {
+  it('parses share links and buffers them like any other destination', () => {
     const code = '0123456789abcdef01234567';
     expect(parseDeepLink(`beatrice://team/join/${code}`)).toEqual({ type: 'team-join', code });
     for (const tail of ['join/', 'join/abc', `join/${code}0`, `join/${code.toUpperCase()}`, `join/${code}?x=1`, `join/${code}/more`])
       expect(parseDeepLink(`beatrice://team/${tail}`), tail).toBeNull();
     setDeepLinkMainWindow(null);
     handleIncomingDeepLink(`beatrice://team/join/${code}`, 'open-url');
-    // Team 模式下 MainLayout 不挂载：分享链接不能进 MainLayout 才取的那一格
+    // Solo、Team 两个外壳谁先挂谁取（MainLayout / TeamDeepLinkHost）
+    expect(takePendingDeepLink()).toEqual({ type: 'team-join', code });
     expect(takePendingDeepLink()).toBeNull();
-    expect(takePendingTeamJoin()).toEqual({ type: 'team-join', code });
-    expect(takePendingTeamJoin()).toBeNull();
     const send = vi.fn();
     setDeepLinkMainWindow({ isDestroyed: () => false, isVisible: () => true, isMinimized: () => false,
       focus: vi.fn(), webContents: { isLoading: () => false, send } } as unknown as BrowserWindow);

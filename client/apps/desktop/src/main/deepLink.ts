@@ -68,7 +68,7 @@ export type DeepLinkPayload =
   | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
   | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
   | { type: 'team-issue'; spaceId: string; issueId: string }
-  /** 团队空间分享链接（beatrice://team/join/<码>）：两种模式都由 TeamJoinLinkHost 接，冷启动时单独缓存 */
+  /** 团队空间分享链接（beatrice://team/join/<码>） */
   | { type: 'team-join'; code: string }
   | { type: 'project'; workingDir: string }
   /**
@@ -262,8 +262,6 @@ export function buildFocusDeepLink(source: string): string {
 let pendingDeepLink: DeepLinkPayload | null = null;
 // Internal notifications belong to their producing owner; external URLs survive login.
 let pendingDeepLinkOwner: DataOwnerBroadcastScope | undefined;
-// 分享链接单独一格：Team 模式下 MainLayout 不挂载，不能和其它深链共用 MainLayout 才取的那一格
-let pendingTeamJoin: Extract<DeepLinkPayload, { type: 'team-join' }> | null = null;
 let mainWindowRef: BrowserWindow | null = null;
 
 export function setDeepLinkMainWindow(win: BrowserWindow | null): void {
@@ -384,15 +382,6 @@ function dispatchDeepLink(payload: DeepLinkPayload, owner?: DataOwnerBroadcastSc
   const win = mainWindowRef;
   // mainWindow 尚未创建(冷启动) / webContents 未就绪 → 缓存等 MainLayout pull
   if (!win || win.isDestroyed() || !win.webContents || win.webContents.isLoading()) {
-    if (payload.type === 'team-join') {
-      pendingTeamJoin = payload;
-      if (win && !win.isDestroyed()) {
-        if (!win.isVisible()) win.show();
-        if (win.isMinimized()) win.restore();
-        win.focus();
-      }
-      return;
-    }
     // 保留"用户最后意图"语义:同一次冷启动如果先后入站多条 (例如 argv 同时含
     // deep link URL 和 --open-folder, 现实场景极罕见但 bootstrap 两条 scan 都
     // 会触发),后到的覆盖前者。但 warn log 留下排查线索,事后能从日志识别这种
@@ -438,13 +427,6 @@ export function takePendingDeepLink(): DeepLinkPayload | null {
   pendingDeepLinkOwner = undefined;
   if (owner && !isDataOwnerBroadcastScopeCurrent(owner)) return null;
   log.info('renderer pulled pending deep link', payload);
-  return payload;
-}
-
-/** 冷启动时缓存的分享链接，TeamJoinLinkHost 挂载后取一次。 */
-export function takePendingTeamJoin(): Extract<DeepLinkPayload, { type: 'team-join' }> | null {
-  const payload = pendingTeamJoin;
-  pendingTeamJoin = null;
   return payload;
 }
 

@@ -3742,15 +3742,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
     | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
     | { type: 'team-issue'; spaceId: string; issueId: string }
+    | { type: 'team-join'; code: string }
     | { type: 'project'; workingDir: string }
     | { type: 'new-session'; workingDir: string }
     | { type: 'share-import'; filePath: string }
     | { type: 'settings'; tab: 'voice-input' | 'providers' }
     | null
   > => ipcRenderer.invoke('deep-link:take-pending'),
-  // 冷启动时缓存的分享链接（beatrice://team/join/<码>），TeamJoinLinkHost 挂载后取一次
-  takePendingTeamJoin: (): Promise<{ type: 'team-join'; code: string } | null> =>
-    ipcRenderer.invoke('deep-link:take-pending-team-join'),
 
   // ── TextLightbox (text-lightbox F4/F5) ──
   // Read a text file (≤ MAX_PREVIEW_MB) for the in-app preview overlay. Returns

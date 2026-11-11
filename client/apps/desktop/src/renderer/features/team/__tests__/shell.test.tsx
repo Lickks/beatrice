@@ -50,7 +50,8 @@ vi.mock('../issues/CreateIssueDialog', () => ({
 }));
 vi.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'system', setTheme: () => {} }) }));
 const pasteShareLink = vi.hoisted(() => vi.fn(async () => undefined));
-vi.mock('../spaces/shareLinkJoin', () => ({ TeamJoinLinkHost: () => null, usePasteShareLink: () => pasteShareLink }));
+vi.mock('../TeamDeepLinkHost', () => ({ TeamDeepLinkHost: () => null }));
+vi.mock('../spaces/shareLinkJoin', () => ({ usePasteShareLink: () => pasteShareLink }));
 vi.mock('../api', () => ({ teamApi: { get, put, del } }));
 vi.mock('@/components/sidebar/SortableList', () => ({
   SortableList: <T,>({ items, getId, renderItem, onReorder }: {
