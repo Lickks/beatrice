@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from lab import Cp, Node, acc_name
+from lab import ASSIGNED_ISSUE, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake
 from test_team_employees import lab_model
 from test_team_skills import (
     ENGINES,
@@ -112,20 +112,25 @@ def test_assign_toggle_remove_and_delete(cp: Cp, me: Node, tmp_account) -> None:
 
 
 @pytest.mark.case("W-482")
-@pytest.mark.weekly
-@pytest.mark.slow(1200)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_assigned_library_server_is_callable_in_a_run(cp: Cp, me: Node, engine: str) -> None:
     secret = acc_name("w482")
     name = acc_name("mcp").replace("-", "_")
     with space(cp, me) as (sid, made):
-        emp = new_employee(me, sid, made, engine)
+        # 员工自己建（test_team_skills.new_employee 不收指令），要挂开场脚本让它先读任务
+        emp = must(team("POST", f"/spaces/{sid}/employees", me, {
+            "name": acc_name("emp"), "engine": engine, "access": "space", "model": lab_model(me, sid, engine),
+            "instructions": TEAM_FAKE_PRELUDE}), "建数字员工")
+        made.append(emp)
         server = must(team("POST", library(sid), me, {"name": name, "config": {
             "command": "python3", "args": ["-c", MCP_SERVER], "env": {"ACC_CODEWORD": secret}}}), "录入")
         must(team("POST", f"/employees/{emp['id']}/mcp-servers", me, {"server_id": server["id"]}), "分配")
-        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
-            f"Call the `acc_codeword` tool of the `{name}` MCP server and post a comment on this issue that contains "
-            "exactly the text it returns. Do nothing else."))
+        # 调 acc_codeword，把它返回的暗号原样发成评论
+        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=fake(
+            {"tool": "acc_codeword", "input": {}},
+            {"tool": "issue_comment_add", "input": {"issue_id": ASSIGNED_ISSUE,
+                                                   "content": "{{recall:(acc-w482-[0-9a-f]+)}}"}},
+            {"text": "done"}))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
         said = [c for c in must(team("GET", f"/issues/{issue['id']}/comments", me), "列评论")

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from lab import TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake
+from lab import ASSIGNED_ISSUE, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake
 from test_team_employee_tools import adopt
 from test_team_employees import add_member, new_employee, space_with_employees, team
 from test_team_tools import ENGINES, must, new_issue, runs, wait_run
@@ -34,16 +34,17 @@ def test_tool_switches_owner_edits_member_is_refused_and_copy_keeps_them(cp: Cp,
 
 
 @pytest.mark.case("W-1084")
-@pytest.mark.weekly
-@pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_docs_switch_off_means_no_docx_is_attached(cp: Cp, me: Node, engine: str) -> None:
     fname = f"{acc_name('w1084')}.docx"
-    description = (f"Use the beatrice_docs make_docx tool to write documents/{fname} with the title `{fname}`. "
-                   "Then use the beatrice_team attachment_upload tool to attach that file to this issue. "
-                   "Do nothing else.")
+    # 脚本调 make_docx 写 docx，再把它挂到本任务；开关关着时工具不挂载，脚本里这一步找不到工具，文件就没生成
+    description = fake(
+        {"tool": "make_docx", "input": {"markdown": "acc", "outPath": f"documents/{fname}", "title": fname}},
+        {"tool": "attachment_upload", "input": {"path": f"documents/{fname}", "issue_id": ASSIGNED_ISSUE}},
+        {"text": "done"})
     with space_with_employees(cp, me) as (sid, made):
-        emp = new_employee(me, sid, made, engine=engine, access="space", docs_enabled=False)
+        emp = new_employee(me, sid, made, engine=engine, access="space", docs_enabled=False,
+                           instructions=TEAM_FAKE_PRELUDE)
         off = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=description)
         assert wait_run(me, off["id"])["status"] == "completed"
         attached = {a["filename"] for a in must(team("GET", f"/issues/{off['id']}", me), "读任务")["attachments"]}

@@ -446,7 +446,7 @@ def test_x14_callback_bridge_ignores_missing_claude_credential(cp: Cp, tmp_accou
                 permission_mode="bypassPermissions",
                 extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
             )
-            claude.send_text("Reply with exactly: ok")
+            claude.send_text(fake({"text": "ok"}))
             assert claude.drain_turn(timeout=120)["text"].strip()
         finally:
             claude.close()

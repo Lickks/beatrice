@@ -425,13 +425,13 @@ def test_cancelled_draft_turn_is_dropped(cp: Cp, me: Node, tmp_account, engine: 
 
         must(team("POST", f"/spaces/{sid}/employees/draft/cancel", me, {"turn_id": "acc-turn-1"}), "标取消")
         catalog = draft_models(me, sid, engine)
-        r = team("POST", f"/spaces/{sid}/employees/draft", me, {"message": "整理每周站会纪要", "engine": engine,
+        r = team("POST", f"/spaces/{sid}/employees/draft", me, {"message": DRAFT_STANDUP, "engine": engine,
                                                               "model": catalog["models"][0]["id"], "turn_id": "acc-turn-1"})
         assert (r.status, r.code) == (409, "team_employee_draft_cancelled"), f"{r.status} {r.body!r:.300}"
         assert must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "被放弃的那一轮不该留下草稿") == []
 
         # 取消只管那一个 turn_id：换一个照常起草并留下草稿
-        ok = draft_turn(me, sid, engine, "整理每周站会纪要", turn_id="acc-turn-2")
+        ok = draft_turn(me, sid, engine, DRAFT_STANDUP, turn_id="acc-turn-2")
         assert ok["session_id"] and ok["reply"].strip(), ok
         assert [d["id"] for d in must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "列草稿")] == [ok["session_id"]]
 

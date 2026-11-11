@@ -140,7 +140,8 @@ def test_manager_sees_employee_ssh_project_on_the_target(cp: Cp, me: Node) -> No
 
 @pytest.mark.case("W-965")
 def test_workspace_lists_ssh_projects_before_any_run_and_records_where_i_went(cp: Cp, me: Node, tmp_account) -> None:
-    host_id = acc_name("sshhost")
+    # 项目上的 SSH 机器 id 是「账号@地址」；员工自己登记了同一台（同一个 id），工位里才够得着
+    host_id = f"{TARGET_USER}@{TARGET_HOST}"
     acct = tmp_account()
     member = acct.login()
     with space_with_employees(cp, me) as (sid, made):
@@ -154,7 +155,8 @@ def test_workspace_lists_ssh_projects_before_any_run_and_records_where_i_went(cp
             directory = f"/home/{TARGET_USER}/{acc_name('emp-proj')}"
             project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": title}), "建项目")
             must(team("POST", f"/projects/{project['id']}/resources", me,
-                      {"kind": "ssh", "ref": {"host_id": host_id, "dir": directory}}), "挂 SSH 资源")
+                      {"kind": "ssh", "ref": {"host": TARGET_HOST, "port": 22, "user": TARGET_USER, "auth": "password",
+                                              "dir": directory}, "secret": TARGET_PASSWORD}), "挂 SSH 资源")
 
             access = open_workspace(me, emp)
             rows = [w for w in access["workspaces"] if w["kind"] == "project" and w["title"] == title]
