@@ -113,7 +113,6 @@ def test_claude_turn_drives_ccmgr_and_collects_events() -> None:
     sink = Sink()
     result = ClaudeTurn(ccmgr=fake, operator=SimpleNamespace(id="op"), req=req(resume_id="old"), sink=sink).run()
     assert result.failure_reason is None and result.output == "final" and result.session_id == "sdk-123"
-    assert result.usage["input_tokens"] == 10 and result.usage["cache_read_tokens"] == 2
     start = next(m for m in fake.received if m.get("method") == "query/start")["params"]
     assert start["permissionMode"] == "bypassPermissions" and start["resumeSdkSessionId"] == "old"
     assert start["systemPrompt"] == {"type": "preset", "preset": "claude_code", "append": "BRIEF"}
@@ -216,8 +215,6 @@ def test_codex_turn_drives_app_server() -> None:
                        shell_env={"PATH": "/bin", "GITLAB_TOKEN": "g"}).run()
     server.shutdown()
     assert result.failure_reason is None and result.output == "codex done" and result.session_id == "th-1"
-    assert result.usage == {"input_tokens": 20, "output_tokens": 7, "cache_read_tokens": 10,
-                            "cache_creation_tokens": 0, "cost_usd": 0.0}
     start = next(m for m in received if m.get("method") == "thread/start")["params"]
     assert start["approvalPolicy"] == "never" and start["sandbox"] == "danger-full-access"
     assert start["config"]["mcp_servers.beatrice_team.command"] == "python3"

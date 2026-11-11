@@ -73,7 +73,6 @@ class TurnRequest:
 class TurnResult:
     output: str = ""
     session_id: str | None = None
-    usage: dict[str, Any] = field(default_factory=dict)
     failure_reason: str | None = None
     error: str | None = None
     interrupted: bool = False
@@ -286,8 +285,6 @@ class ClaudeTurn(NativeConversation):
         self._done = threading.Event()
         self._result = TurnResult(session_id=req.resume_id)
         self._last_text = ""
-        self._usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0,
-                       "cache_creation_tokens": 0, "cost_usd": 0.0}
         self._steered_at: float | None = None
         self._last_event_at = time.monotonic()
         #: 节点因 Beatrice 账号额度用完叫停了这一轮（cc-mgr 合成的错误信封）。
@@ -454,12 +451,6 @@ class ClaudeTurn(NativeConversation):
             if native_id in self._native_user_ids:
                 self._complete_native_turn(str(native_id))
                 self._native_user_ids.remove(native_id)
-            usage = message.get("usage") or {}
-            self._usage["input_tokens"] += int(usage.get("input_tokens") or 0)
-            self._usage["output_tokens"] += int(usage.get("output_tokens") or 0)
-            self._usage["cache_read_tokens"] += int(usage.get("cache_read_input_tokens") or 0)
-            self._usage["cache_creation_tokens"] += int(usage.get("cache_creation_input_tokens") or 0)
-            self._usage["cost_usd"] += float(message.get("total_cost_usd") or 0)
             if message.get("session_id"):
                 self._result.session_id = str(message["session_id"])
             subtype = str(message.get("subtype") or "")
@@ -482,7 +473,6 @@ class ClaudeTurn(NativeConversation):
 
     def _finish(self) -> None:
         self._result.output = self._last_text
-        self._result.usage = dict(self._usage)
         self._done.set()
 
     def _fail(self, error: str, reason: str) -> None:
@@ -765,8 +755,6 @@ class CodexTurn(NativeConversation):
         self._final_text = ""
         self._final_observed = False
         self._last_phase = ""
-        self._usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0,
-                       "cache_creation_tokens": 0, "cost_usd": 0.0}
         #: 语义停滞判定（Multica codex.go semanticActivityCh）：最近一次有效输出的时刻和内容
         self._last_activity = time.monotonic()
         self._last_activity_what = "turn/start"
@@ -774,7 +762,6 @@ class CodexTurn(NativeConversation):
         self._progress_seen = False
         self._proposed_plan: str | None = None
         self._completed_turns: set[str] = set()
-        self._turn_usage: dict[str, dict[str, int]] = {}
         self._plan_followup: tuple[str, str] | None = None
         self._plan_wake = threading.Event()
         self._stopping = threading.Event()
@@ -924,20 +911,6 @@ class CodexTurn(NativeConversation):
                     and isinstance(item.get("text"), str):
                 self._proposed_plan = item["text"].strip() or None
             self._handle_item(item)
-        elif method == "thread/tokenUsage/updated":
-            last = ((params.get("tokenUsage") or {}).get("last")) or {}
-            if params.get("turnId") in (None, self._turn_id):
-                cached = int(last.get("cachedInputTokens") or 0)
-                created = int(last.get("cacheWriteInputTokens") or 0)
-                snapshot = {"input_tokens": max(0, int(last.get("inputTokens") or 0) - cached - created),
-                            "cache_read_tokens": cached,
-                            "cache_creation_tokens": created,
-                            "output_tokens": int(last.get("outputTokens") or 0)}
-                key = str(event_turn_id or self._turn_id or "")
-                previous = self._turn_usage.get(key, {})
-                for name, value in snapshot.items():
-                    self._usage[name] += value - previous.get(name, 0)
-                self._turn_usage[key] = snapshot
         elif method == "turn/completed":
             turn = params.get("turn") or {}
             if self._turn_id and turn.get("id") not in (None, self._turn_id):
@@ -1099,7 +1072,6 @@ class CodexTurn(NativeConversation):
         if self._done.is_set():
             return
         self._result.output = self._deliverable()
-        self._result.usage = dict(self._usage)
         self._done.set()
         self._plan_wake.set()
 

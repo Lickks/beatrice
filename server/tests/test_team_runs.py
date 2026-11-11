@@ -84,7 +84,7 @@ def test_claim_dispatch_payload_and_same_issue_serialized() -> None:
     second = enqueue(h, x, trigger_source="mention", trigger_comment_id=c)["run_id"]
     assert poll(h, runs=[first]) == []
     node(h, f"runs/{first}/start", {"node_session_id": "sess_1", "work_dir": "/w"})
-    node(h, f"runs/{first}/complete", {"output": "did it", "session_id": "sdk-1", "usage": {"input_tokens": 5}})
+    node(h, f"runs/{first}/complete", {"output": "did it", "session_id": "sdk-1"})
     cmds = poll(h)
     assert cmds[0]["run"]["run_id"] == second
     assert cmds[0]["run"]["resume"] == {"session_id": "sdk-1", "work_dir": "/w"}
@@ -679,7 +679,9 @@ def test_batch_run_details_only_returns_terminal_runs_in_requested_order() -> No
     done = enqueue(h, x)["run_id"]
     poll(h)
     node(h, f"runs/{done}/start", {})
-    node(h, f"runs/{done}/complete", {"output": "ok", "usage": {"input_tokens": 3}})
+    node(h, f"runs/{done}/payer-quota", {"usage": {"input_tokens": 3, "output_tokens": 0, "cache_read_tokens": 0,
+                                                   "cache_creation_tokens": 0}})
+    node(h, f"runs/{done}/complete", {"output": "ok"})
     active = enqueue(h, x, trigger_source="mention", trigger_comment_id=add_comment(h, x.alice["id"]))["run_id"]
     r = h.client.get(f"/team/v1/runs?ids={done},{active}", headers=x.alice["headers"])
     assert r.status_code == 200, r.text

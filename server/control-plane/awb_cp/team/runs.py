@@ -1253,8 +1253,7 @@ class RunService:
 
     @staticmethod
     def _apply_report(run: tm.TeamRun, body: dict[str, Any]) -> None:
-        """complete / fail 共用：用量、会话、改动文件。"""
-        RunService._apply_usage(run, body.get("usage"))
+        """complete / fail 共用：会话、改动文件。用量由节点记账另外转来（``quota.charge_payer``）。"""
         if run.chat_id and "file_snapshot_end" in body:
             snapshot = body["file_snapshot_end"]
             if snapshot is not None and (not isinstance(snapshot, dict) or snapshot.get("run_id") != run.id
@@ -1278,15 +1277,6 @@ class RunService:
         if isinstance(sync, dict):
             run.sync_json = sync_record(sync)
 
-    @staticmethod
-    def _apply_usage(run: tm.TeamRun, usage: dict[str, Any] | None) -> None:
-        if not usage:
-            return
-        run.input_tokens = int(usage.get("input_tokens") or 0)
-        run.output_tokens = int(usage.get("output_tokens") or 0)
-        run.cache_read_tokens = int(usage.get("cache_read_tokens") or 0)
-        run.cache_creation_tokens = int(usage.get("cache_creation_tokens") or 0)
-
     def report_complete(self, node_id: str, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
         with self.ctx.session() as session:
             run = self._node_run(session, node_id, run_id)
@@ -1297,7 +1287,7 @@ class RunService:
                 run.work_dir = str(body["work_dir"])
             if body.get("branch_name") is not None:
                 run.branch_name = body.get("branch_name") or None
-            if run.status in TERMINAL:  # 已被停止：只记用量和会话，不再改状态
+            if run.status in TERMINAL:  # 已被停止：只记会话，不再改状态
                 return {"status": run.status}
             output = str(body.get("output") or "")
             self._set_status(session, run, "completed", result_output=output, completed_at=iso())
@@ -1850,10 +1840,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.post("/node/v1/runs/{run_id}/payer-quota")
     def node_payer_quota(run_id: str, request: Request, body: dict,
                          authorization: str | None = Header(default=None)) -> Any:
-        """数字员工的用量记到叫它干活的人头上（``tokens=0`` 是开跑前的放行检查），见 ``quota.charge_payer``。"""
+        """节点记账转来的运行用量：记进运行、算到叫它干活的人头上（全 0 是开跑前的放行检查），见 ``quota.charge_payer``。"""
         from awb_cp.team.quota import charge_payer
 
-        return ok(charge_payer(ctx, _node(request, authorization), run_id, (body or {}).get("tokens")))
+        return ok(charge_payer(ctx, _node(request, authorization), run_id, (body or {}).get("usage")))
 
     @router.post("/node/v1/runs/{run_id}/messages")
     def node_messages(run_id: str, request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:

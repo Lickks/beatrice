@@ -18,6 +18,8 @@ from test_team_squads import runs, stop_all
 RESTRICTED = "__restricted__"
 TERMINAL = ("completed", "failed", "cancelled")
 RUN_TIMEOUT = 480
+#: 运行的用量来自节点记账（约 10 秒一轮），运行结束后要等这么久才补齐
+USAGE_SETTLE_TIMEOUT = 90
 
 
 def usage(node: Node, path: str) -> Any:
@@ -109,12 +111,26 @@ def finished_run(cp: Cp, me: Node, engine: str, script: tuple[dict, ...] | None 
         yield sid, emp, issue["id"], run
 
 
+def settled_run_usage(node: Node, issue_id: str, run_id: str) -> dict[str, Any]:
+    """运行结束后等节点记账把用量补齐：tokens > 0 且连续两次读到的一样，返回任务用量。"""
+    deadline, last, got = time.time() + USAGE_SETTLE_TIMEOUT, None, None
+    while time.time() < deadline:
+        got = usage(node, f"/issues/{issue_id}/usage")
+        row = next(r for r in got["runs"] if r["id"] == run_id)
+        now = (row["input_tokens"], row["output_tokens"], row["cache_read_tokens"], row["cache_creation_tokens"])
+        if sum(now) > 0 and now == last:
+            return got
+        last = now
+        time.sleep(12)
+    raise AssertionError(f"运行结束 {USAGE_SETTLE_TIMEOUT}s 后用量还没补齐: {got!r:.600}")
+
+
 @pytest.mark.case("W-72")
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_finished_run_shows_up_consistently(cp: Cp, me: Node, engine: str) -> None:
     # 回话前等 2 秒：假模型秒回，运行时长会取整成 0
     with finished_run(cp, me, engine, script=(dict(HAND_IN, sleep=2), {"text": "OK"})) as (sid, emp, issue_id, run):
-        got = usage(me, f"/issues/{issue_id}/usage")
+        got = settled_run_usage(me, issue_id, run["id"])
         row = next(r for r in got["runs"] if r["id"] == run["id"])
         tokens = row["input_tokens"] + row["output_tokens"] + row["cache_read_tokens"] + row["cache_creation_tokens"]
         assert tokens > 0 and row["duration_seconds"] > 0, row
@@ -134,7 +150,7 @@ def test_finished_run_shows_up_consistently(cp: Cp, me: Node, engine: str) -> No
 def test_cost_is_priced_by_model_or_flagged_unpriced(cp: Cp, me: Node, engine: str) -> None:
     """费用照 Multica 按模型价目表估算：价目表里有的模型费用 > 0；没有的费用 0、tokens 照计，任务用量列出它。"""
     with finished_run(cp, me, engine, script=({"text": "OK"},)) as (_sid, _emp, issue_id, run):
-        got = usage(me, f"/issues/{issue_id}/usage")
+        got = settled_run_usage(me, issue_id, run["id"])
         row = next(r for r in got["runs"] if r["id"] == run["id"])
         assert row["model"] and row["input_tokens"] + row["output_tokens"] > 0, row
         if row["model"] in got["unpriced_models"]:

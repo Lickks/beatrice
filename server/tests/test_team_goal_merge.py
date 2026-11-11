@@ -160,5 +160,5 @@ def test_merge_protection_reports_what_gitlab_enforces(gitlab: Any) -> None:
 
 def test_run_report_records_changed_files() -> None:
     run = tm.TeamRun()
-    RunService._apply_report(run, {"changed_files": ["a", "b"], "usage": {"input_tokens": 3}})  # noqa: SLF001
-    assert (run.changed_files_json, run.input_tokens) == (["a", "b"], 3)
+    RunService._apply_report(run, {"changed_files": ["a", "b"]})  # noqa: SLF001
+    assert run.changed_files_json == ["a", "b"]

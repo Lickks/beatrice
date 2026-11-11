@@ -1,7 +1,8 @@
 """节点侧：数字员工没有自己的额度，用量经控制面记到叫它干活的人（payer）头上。
 
 - 开跑前问控制面 payer 额度够不够（``admit_payer``），用完了按 ``quota.window_exhausted`` 失败、尾巴带 payer
-- 每轮记账后把各会话新入账的 token 转给控制面（``relay_payer_usage``），payer 用完了只停这一次运行
+- 每轮记账后把各会话新入账的 token 分项转给控制面（``relay_payer_usage``）：记进运行的用量、算到 payer 头上，
+  payer 用完了只停这一次运行
 - 控制面调过来的 ``team_quota_charge``：放行检查 / 记账，和 Solo 同一个桶
 """
 
@@ -21,6 +22,13 @@ from awb_node.team.runner import CPError, TeamRunner
 RESETS_AT = 1_790_000_000  # epoch 秒
 USED_UP = {"exhausted": True, "message": "marcus 的本档 token 额度已用完（120 / 100），15:00 重置",
            "resets_at": RESETS_AT, "payer": "u_marcus"}
+ZERO = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_creation_tokens": 0}
+
+
+def U(i: int = 0, o: int = 0, cr: int = 0, cc: int = 0) -> dict[str, int]:  # noqa: N802
+    return {"input_tokens": i, "output_tokens": o, "cache_read_tokens": cr, "cache_creation_tokens": cc}
+
+
 PASSED = {"exhausted": False, "message": "", "resets_at": None, "payer": "u_marcus"}
 
 
@@ -58,7 +66,7 @@ def test_admit_payer_used_up_fails_with_payer_and_resets_at() -> None:
     cp = FakeCP(USED_UP)
     with pytest.raises(EngineError) as info:
         _runner(cp).admit_payer("trn_1", "sess_1")
-    assert cp.calls == [("/node/v1/runs/trn_1/payer-quota", {"tokens": 0})]
+    assert cp.calls == [("/node/v1/runs/trn_1/payer-quota", {"usage": ZERO})]
     assert info.value.reason == "quota.window_exhausted"
     m = re.search(r"\[quota\.window_exhausted resets_at=(\S+) payer=u_marcus\]$", str(info.value))
     assert m, str(info.value)
@@ -73,10 +81,10 @@ def test_relay_charges_payer_per_run_and_stops_only_that_run() -> None:
     mine, other = FakeExecution(), FakeExecution()
     runner.executions.update({"trn_1": mine, "trn_2": other})  # type: ignore[dict-item]
     # 不是数字员工运行的会话（Solo）不转
-    runner.relay_payer_usage({"sess_1": 300, "sess_solo": 999})
-    assert cp.calls[-1] == ("/node/v1/runs/trn_1/payer-quota", {"tokens": 300})
-    runner.relay_payer_usage({"sess_1": 50})
-    assert cp.calls[-1] == ("/node/v1/runs/trn_1/payer-quota", {"tokens": 50})
+    runner.relay_payer_usage({"sess_1": U(200, 60, 30, 10), "sess_solo": U(999)})
+    assert cp.calls[-1] == ("/node/v1/runs/trn_1/payer-quota", {"usage": U(200, 60, 30, 10)})
+    runner.relay_payer_usage({"sess_1": U(o=50)})
+    assert cp.calls[-1] == ("/node/v1/runs/trn_1/payer-quota", {"usage": U(o=50)})
     assert len(mine.stopped) == 1 and "payer=u_marcus" in mine.stopped[0]
     assert other.stopped == []
 
@@ -86,21 +94,21 @@ def test_relay_keeps_tokens_when_control_plane_is_down() -> None:
     runner = _runner(cp)
     runner.admit_payer("trn_1", "sess_1")
     runner.executions["trn_1"] = FakeExecution()  # type: ignore[assignment]
-    runner.relay_payer_usage({"sess_1": 300})
-    runner.relay_payer_usage({"sess_1": 20})
-    # 上一轮没转出去的 300 和这一轮的 20 一起转
-    assert cp.calls[-1] == ("/node/v1/runs/trn_1/payer-quota", {"tokens": 320})
+    runner.relay_payer_usage({"sess_1": U(300, 10)})
+    runner.relay_payer_usage({"sess_1": U(20, cr=5)})
+    # 上一轮没转出去的和这一轮的按分项合起来一起转
+    assert cp.calls[-1] == ("/node/v1/runs/trn_1/payer-quota", {"usage": U(320, 10, 5)})
     runner.relay_payer_usage({})
     assert len(cp.calls) == 3
 
 
 def test_relay_keeps_charging_after_the_run_ends() -> None:
-    """最后几轮的用量往往在运行结束后才被扫到，照样记给 payer。"""
+    """最后几轮的用量往往在运行结束后（停掉、崩掉也一样）才被扫到，照样记进这次运行。"""
     cp = FakeCP(PASSED, PASSED)
     runner = _runner(cp)
     runner.admit_payer("trn_1", "sess_1")
-    runner.relay_payer_usage({"sess_1": 40})
-    assert cp.calls[-1] == ("/node/v1/runs/trn_1/payer-quota", {"tokens": 40})
+    runner.relay_payer_usage({"sess_1": U(40, 4)})
+    assert cp.calls[-1] == ("/node/v1/runs/trn_1/payer-quota", {"usage": U(40, 4)})
 
 
 def test_provider_balance_stays_provider_quota_limit() -> None:

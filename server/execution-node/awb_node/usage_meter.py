@@ -305,8 +305,9 @@ class UsageMeter:
         self._last_full = 0.0
         #: 上一轮新入账了用量的账号——还有东西在烧额度，额度叫停只看它们（见 ``quota_stop``）。
         self.charged: list[Operator] = []
-        #: 上一轮各会话（``sess_*``）新入账的 token：数字员工运行的那几个会转给叫它干活的人（见 ``TeamRunner``）
-        self.charged_sessions: dict[str, int] = {}
+        #: 上一轮各会话（``sess_*``）新入账的 token 分项：数字员工运行的那几个转给控制面，记进那次运行的用量、
+        #: 算到叫它干活的人头上（见 ``TeamRunner.relay_payer_usage``）
+        self.charged_sessions: dict[str, dict[str, int]] = {}
 
     # -- 入口 --------------------------------------------------------------
 
@@ -422,9 +423,11 @@ class UsageMeter:
                 for r in rows if r.tokens or r.total_cost_usd
             )
         recorded, by_session = self._store.ingest_metered_calls(op, calls) if calls else (0, {})
-        tokens = sum(by_session.values())
-        for sid, n in by_session.items():
-            self.charged_sessions[sid] = self.charged_sessions.get(sid, 0) + n
+        tokens = sum(sum(usage.values()) for usage in by_session.values())
+        for sid, usage in by_session.items():
+            acc = self.charged_sessions.setdefault(sid, dict.fromkeys(usage, 0))
+            for f, n in usage.items():
+                acc[f] += n
         if calls:
             # 这些记录从 pending 变成已入账（哪怕库按 key 去重、recorded=0），
             # checkpoint 必须重写，否则重启后还会拿旧 pending 再导一遍。

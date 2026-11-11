@@ -1,4 +1,4 @@
-"""控制面：数字员工的用量记到叫它干活的人（payer）头上，他额度用完时通知他、到点重跑。"""
+"""控制面：节点记账转来的运行用量记进运行、算到叫它干活的人（payer）头上，他额度用完时通知他、到点重跑。"""
 
 from __future__ import annotations
 
@@ -37,9 +37,13 @@ def started(h: TeamHarness, x: SimpleNamespace, **kw: Any) -> str:
     return run_id
 
 
-def charge(h: TeamHarness, run_id: str, tokens: Any) -> Any:
-    return h.client.post(f"/team/node/v1/runs/{run_id}/payer-quota", json={"tokens": tokens},
-                         headers=h.default_node["headers"])
+def usage(i: int = 0, o: int = 0, cr: int = 0, cc: int = 0) -> dict[str, int]:
+    return {"input_tokens": i, "output_tokens": o, "cache_read_tokens": cr, "cache_creation_tokens": cc}
+
+
+def charge(h: TeamHarness, run_id: str, tokens: Any, *, body: Any = None) -> Any:
+    return h.client.post(f"/team/node/v1/runs/{run_id}/payer-quota",
+                         json={"usage": usage(tokens)} if body is None else body, headers=h.default_node["headers"])
 
 
 def inbox(h: TeamHarness, user_id: str) -> list[tm.TeamInboxItem]:
@@ -54,7 +58,7 @@ def test_usage_goes_to_the_person_who_triggered_the_run_not_the_owner() -> None:
     h, x, calls = harness(dict(PASSED))
     run_id = started(h, x, originator_user_id=x.bob["id"])  # bob 叫了 alice 的员工
     assert charge(h, run_id, 0).json()["result"] == {**PASSED, "payer": x.bob["id"]}
-    charge(h, run_id, 120)
+    charge(h, run_id, 0, body={"usage": usage(100, 15, 4, 1)})
     assert [(who, p["tokens"]) for who, p in calls] == [(x.bob["id"], 0), (x.bob["id"], 120)]
 
 
@@ -84,8 +88,23 @@ def test_only_the_run_node_can_charge_and_tokens_must_be_valid() -> None:
     h, x, _ = harness(dict(PASSED))
     run_id = started(h, x)
     assert charge(h, "trn_missing", 1).status_code == 404
-    for bad in (-1, "5", True, None):
-        assert charge(h, run_id, bad).status_code == 400, bad
+    for bad in ({"tokens": 5}, {"usage": None}, {"usage": {"input_tokens": 5}}, {"usage": usage(-1)},
+                {"usage": {**usage(), "input_tokens": "5"}}, {"usage": {**usage(), "output_tokens": True}},
+                {"usage": {**usage(), "cost_usd": 1}}):
+        assert charge(h, run_id, 0, body=bad).status_code == 400, bad
+
+
+def test_relayed_usage_is_the_runs_usage_even_after_it_was_stopped() -> None:
+    """运行的用量只来自节点记账：一段段累加；运行停掉之后补到的尾巴也照记。"""
+    h, x, _ = harness(dict(PASSED))
+    run_id = started(h, x)
+    node(h, f"runs/{run_id}/start", {})
+    charge(h, run_id, 0, body={"usage": usage(100, 20, 300, 40)})
+    with h.ctx.session() as s:
+        assert x.runs.cancel(s, run_id, actor_type="member", actor_id=x.alice["id"])
+    charge(h, run_id, 0, body={"usage": usage(5, 1)})
+    got = h.client.get(f"/team/v1/runs?ids={run_id}", headers=x.alice["headers"]).json()["result"][0]["usage"]
+    assert {k: got[k] for k in usage()} == usage(105, 21, 300, 40)
 
 
 def test_payer_used_up_reruns_at_their_reset_and_notifies_only_them_once() -> None:

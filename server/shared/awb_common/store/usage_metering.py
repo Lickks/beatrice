@@ -22,6 +22,8 @@ from awb_common.store.usage import USER_TURN_SOURCE, normalize_model_id, usage_n
 
 #: 合并入账的时间粒度。按小时统计、5 小时额度窗口的边界误差都在这个范围内。
 BUCKET_MINUTES = 10
+#: 一笔用量的四个分项
+TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
 #: 一条 ``IN (...)`` 最多带这么多个值。
 _IN_CHUNK = 500
 
@@ -129,11 +131,13 @@ class UsageMeteringMixin:
                         out[(engine, esid)] = sid
         return out
 
-    def ingest_metered_calls(self, operator: Operator, calls: list[MeteredCall]) -> tuple[int, dict[str, int]]:
+    def ingest_metered_calls(
+        self, operator: Operator, calls: list[MeteredCall]
+    ) -> tuple[int, dict[str, dict[str, int]]]:
         """把一批调用累加进 turns，入过账的跳过。
 
-        返回 ``(新入账的记录数, {会话 id: 新记的 token 数})``；token 数给额度增量用（合计记账号自己的额度，
-        数字员工运行的那几个会话另外转给叫它干活的人）。
+        返回 ``(新入账的记录数, {会话 id: {TOKEN_FIELDS 各分项新记的 token 数}})``；合计给额度增量用（记账号自己的
+        额度），数字员工运行的那几个会话另外转给控制面，记进那次运行的用量、算到叫它干活的人头上。
         """
         keyed = {_digest(operator.id, c.engine, c.key): c for c in calls}
         if not keyed:
@@ -174,19 +178,20 @@ class UsageMeteringMixin:
                 },
             )
             b["finished_at"] = max(b["finished_at"], c.created_at)
-            for f in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens"):
+            for f in TOKEN_FIELDS:
                 b[f] += int(getattr(c, f) or 0)
             if c.total_cost_usd:
                 b["total_cost_usd"] = (b["total_cost_usd"] or 0.0) + float(c.total_cost_usd)
 
         auth_modes = {engine: get_mode(engine, store=self) for engine in {b["engine"] for b in buckets.values()}}
-        added: dict[str, int] = {}
+        added: dict[str, dict[str, int]] = {}
         now = _now()
         with self._session() as s:
             s.add_all(UsageMeterAppliedRow(record_key=k, created_at=now) for k in fresh)
             for tid, b in buckets.items():
-                tokens = b["input_tokens"] + b["output_tokens"] + b["cache_read_tokens"] + b["cache_creation_tokens"]
-                added[b["session_id"]] = added.get(b["session_id"], 0) + tokens
+                acc = added.setdefault(b["session_id"], dict.fromkeys(TOKEN_FIELDS, 0))
+                for f in TOKEN_FIELDS:
+                    acc[f] += b[f]
                 row = s.get(TurnRow, tid)
                 if row is None:
                     s.add(

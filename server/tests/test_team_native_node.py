@@ -593,7 +593,7 @@ def test_codex_only_owned_descendants_are_raw_and_do_not_finish_root():
         'turn': {'id': 'child-turn', 'status': 'completed'}}})
     obj._on_message({'method': 'item/agentMessage/delta', 'params': {'threadId': 'stranger', 'delta': 'secret'}})
     assert obj._descendants == {'child', 'grandchild'}
-    assert not obj._done.is_set() and obj._usage['input_tokens'] == 0
+    assert not obj._done.is_set()
     assert 'child text' in json.dumps(sink.raw) and 'secret' not in json.dumps(sink.raw)
 
 
@@ -617,7 +617,7 @@ def test_codex_v2_lineage_and_spawn_activity_keep_foreign_threads_out(phase):
     obj._on_message({'method': 'turn/completed', 'params': {'threadId': 'v2-grandchild',
         'turn': {'id': 'child-turn', 'status': 'completed'}}})
     assert obj._descendants == {'v2-child', 'v2-grandchild'}
-    assert not obj._done.is_set() and obj._usage['input_tokens'] == 0
+    assert not obj._done.is_set()
     assert 'owned child output' in json.dumps(sink.raw) and 'foreign secret' not in json.dumps(sink.raw)
 
 
@@ -1054,8 +1054,6 @@ def test_codex_host_plan_approve_runs_real_second_turn(codex_plan_run, edited):
     server.complete(2, text='implemented')
     worker.join(3)
     assert len(results) == 1 and results[0].output == 'implemented'
-    assert results[0].usage == {'input_tokens': 51, 'output_tokens': 16, 'cache_read_tokens': 14,
-                                'cache_creation_tokens': 5, 'cost_usd': 0.0}
     assert [v[3] for v in sink.interactions] == ['pending', 'resolved']
     assert not any(frame.get('id') == rid for frame in server.sent)
     for frame in server.sent:

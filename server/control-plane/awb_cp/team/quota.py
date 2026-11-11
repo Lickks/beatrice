@@ -5,7 +5,8 @@
 也不花你的额度。
 
 这个人可能在别的节点，所以由控制面转：员工所在的节点开跑前和每轮记账后调
-``POST /node/v1/runs/{id}/payer-quota``，这里再去这个人的归属节点 ``team_quota_charge``。他用完了，
+``POST /node/v1/runs/{id}/payer-quota``（带这段用量的四个分项，同时累加进运行的用量），这里再去这个人的归属节点
+``team_quota_charge``。他用完了，
 节点只停这一次运行（同一个员工可能同时在给别人干活），报错尾巴带 ``payer=<user_id>``；
 ``runs.fail`` 排到他的额度恢复时刻自动重跑，这里给他发一条「额度已用完」的通知。
 他的节点连不上时放行：额度检查坏了不该让正在跑的任务停下。
@@ -23,6 +24,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter
 
 from awb_cp.team import models as tm
+from awb_common.store.usage_metering import TOKEN_FIELDS
 from awb_cp.team.core import ACTOR_EMPLOYEE, TeamContext, TeamError, TeamNotFound
 
 log = logging.getLogger("awb.cp.team.quota")
@@ -54,18 +56,23 @@ def payer_of(session: Any, run: tm.TeamRun) -> str:
     return employee.owner_id if employee is not None else ""
 
 
-def charge_payer(ctx: TeamContext, node_id: str, run_id: str, tokens: Any) -> dict[str, Any]:
-    """节点转来的一段用量（``tokens=0`` 是开跑前的放行检查）记到叫它干活的人头上，回答他额度用完没有。
-    他的节点连不上就放行。返回 ``{exhausted, message, resets_at, payer}``。"""
+def charge_payer(ctx: TeamContext, node_id: str, run_id: str, usage: Any) -> dict[str, Any]:
+    """节点记账转来的一段用量：累加进这次运行的用量（运行用量只有这一个来源），合计记到叫它干活的人头上，
+    回答他额度用完没有。``usage`` 四个分项全是 0 是开跑前的放行检查。他的节点连不上就放行。
+    返回 ``{exhausted, message, resets_at, payer}``。"""
     from awb_cp.models import User
     from awb_cp.team.employees import _node
 
-    if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens < 0:
-        raise TeamError("tokens must be a non-negative integer", "invalid_request")
+    if not isinstance(usage, dict) or set(usage) != set(TOKEN_FIELDS) or any(
+            isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in usage.values()):
+        raise TeamError(f"usage must have non-negative integer {', '.join(TOKEN_FIELDS)}", "invalid_request")
+    tokens = sum(usage.values())
     with ctx.session() as session:
         run = session.get(tm.TeamRun, run_id)
         if run is None or run.node_id != node_id:
             raise TeamNotFound("run not found", "team_run_not_found")
+        for f in TOKEN_FIELDS:
+            setattr(run, f, int(getattr(run, f) or 0) + usage[f])
         payer = payer_of(session, run)
         person = session.get(User, payer) if payer else None
         name = (person.display_name or person.username) if person is not None else payer

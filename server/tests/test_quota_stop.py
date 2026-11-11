@@ -214,7 +214,7 @@ def test_team_runner_only_binds_native_session_at_completion() -> None:
     runner = TeamRunner.__new__(TeamRunner)
     runner.store = Store()
     runner.record_usage(_op(), "sess_1", {"engine": "claude", "run_id": "r"},
-                        TurnResult(session_id="sdk-1", usage={"input_tokens": 5}))
+                        TurnResult(session_id="sdk-1"))
     assert calls == [("bind", "sess_1", "sdk-1", "claude"), ("sync", "sess_1", "claude", "sdk-1")]
 
 

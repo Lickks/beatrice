@@ -21,6 +21,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
+from awb_common.store.usage_metering import TOKEN_FIELDS
 from awb_node.team import gc, reaper
 from awb_node.team.engines import (
     QUOTA_WINDOW_EXHAUSTED, EngineError, TurnRequest, TurnResult, make_turn, window_exhausted_error,
@@ -985,7 +986,7 @@ class RunExecution(threading.Thread):
         if isinstance(sink, RawEventSink) and sink.delivery_error is not None:
             # 本地记账 / 释放照常；不能把未确认的事件当作成功投递再报 complete/fail。
             return
-        body = {"session_id": result.session_id, "work_dir": cwd, "usage": result.usage, "branch_name": branch,
+        body = {"session_id": result.session_id, "work_dir": cwd, "branch_name": branch,
                 "push": push, "sync": sync, **({"svn": svn_result} if svn_result is not None else {})}
         if isinstance(sink, RawEventSink):
             body.update(generation=sink.generation, chat_temp_dir=sink.chat_temp_dir,
@@ -1063,11 +1064,11 @@ class TeamRunner:
         self.codex = codex
         self.cp = CPClient(settings, credential)
         self.executions: dict[str, RunExecution] = {}
-        #: 节点会话 → [运行 id, 运行离开 executions 的时刻]：记账扫到这些会话的用量就转给叫它干活的人。
+        #: 节点会话 → [运行 id, 运行离开 executions 的时刻]：记账扫到这些会话的用量就转给控制面。
         #: 运行结束后还留 :data:`PAYER_TAIL_SEC`，最后几轮的用量往往在运行结束后才被扫到
         self._payer_sessions: dict[str, list[Any]] = {}
-        #: 运行 id → 还没转出去的 token（控制面暂时连不上时攒着，下一轮再转）
-        self._payer_pending: dict[str, int] = {}
+        #: 运行 id → 还没转出去的 token 分项（控制面暂时连不上时攒着，下一轮再转）
+        self._payer_pending: dict[str, dict[str, int]] = {}
         self._payer_lock = threading.Lock()
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -1622,22 +1623,26 @@ class TeamRunner:
         """开跑前问控制面：叫它干活的人（发起人，没有就是所有者）额度还够不够。数字员工自己没有额度，
         用量都记在这个人头上。用完了按 ``quota.window_exhausted`` 失败，尾巴带 ``payer``；放行后登记这个会话，
         之后的用量转给他（:meth:`relay_payer_usage`）。"""
-        hit = self.cp.post(f"/node/v1/runs/{run_id}/payer-quota", {"tokens": 0}, timeout=15)
+        hit = self.cp.post(f"/node/v1/runs/{run_id}/payer-quota", {"usage": dict.fromkeys(TOKEN_FIELDS, 0)},
+                           timeout=15)
         if (hit or {}).get("exhausted"):
             raise EngineError(window_exhausted_error(hit["message"], hit.get("resets_at"), payer=hit["payer"]),
                               QUOTA_WINDOW_EXHAUSTED)
         with self._payer_lock:
             self._payer_sessions[node_session_id] = [run_id, None]
 
-    def relay_payer_usage(self, by_session: dict[str, int]) -> None:
-        """节点记账后调（``usage_meter`` 那个线程）：把数字员工运行的新用量转给控制面，记到叫它干活的人头上。
+    def relay_payer_usage(self, by_session: dict[str, dict[str, int]]) -> None:
+        """节点记账后调（``usage_meter`` 那个线程）：把数字员工运行新入账的用量转给控制面，记进这次运行的用量，
+        也记到叫它干活的人头上。运行的用量只有这一个来源，停掉、崩掉的运行也照实记。
         控制面回答那个人额度用完了，就只停这一次运行。转不出去的攒着下一轮再转。"""
         now = time.monotonic()
         with self._payer_lock:
-            for sid, tokens in by_session.items():
+            for sid, usage in by_session.items():
                 entry = self._payer_sessions.get(sid)
-                if entry is not None and tokens > 0:
-                    self._payer_pending[entry[0]] = self._payer_pending.get(entry[0], 0) + int(tokens)
+                if entry is not None and any(usage.values()):
+                    acc = self._payer_pending.setdefault(entry[0], dict.fromkeys(TOKEN_FIELDS, 0))
+                    for f in TOKEN_FIELDS:
+                        acc[f] += int(usage.get(f) or 0)
             with self._lock:
                 live = set(self.executions)
             for sid, entry in list(self._payer_sessions.items()):
@@ -1645,12 +1650,12 @@ class TeamRunner:
                     continue
                 if entry[1] is None:
                     entry[1] = now
-                elif now - entry[1] > PAYER_TAIL_SEC and not self._payer_pending.get(entry[0]):
+                elif now - entry[1] > PAYER_TAIL_SEC and entry[0] not in self._payer_pending:
                     del self._payer_sessions[sid]
-            pending = {run_id: n for run_id, n in self._payer_pending.items() if n > 0}
-        for run_id, tokens in pending.items():
+            pending = {run_id: dict(usage) for run_id, usage in self._payer_pending.items()}
+        for run_id, usage in pending.items():
             try:
-                hit = self.cp.post(f"/node/v1/runs/{run_id}/payer-quota", {"tokens": tokens}, timeout=15) or {}
+                hit = self.cp.post(f"/node/v1/runs/{run_id}/payer-quota", {"usage": usage}, timeout=15) or {}
             except CPError as error:
                 if not retryable_cp_error(error):  # 运行已删除之类：这笔转不出去了
                     log.info("team run %s: payer usage dropped (%s)", run_id, error)
@@ -1661,10 +1666,10 @@ class TeamRunner:
                 log.debug("team run %s: payer usage relay failed", run_id, exc_info=True)
                 continue
             with self._payer_lock:
-                left = self._payer_pending.get(run_id, 0) - tokens
-                if left > 0:
-                    self._payer_pending[run_id] = left
-                else:
+                acc = self._payer_pending.get(run_id, {})
+                for f in TOKEN_FIELDS:
+                    acc[f] = acc.get(f, 0) - usage[f]
+                if not any(acc.values()):
                     self._payer_pending.pop(run_id, None)
             if hit.get("exhausted"):
                 with self._lock:

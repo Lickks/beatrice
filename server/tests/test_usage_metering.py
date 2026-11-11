@@ -82,11 +82,11 @@ def test_calls_in_same_ten_minutes_fold_into_one_row_and_reingest_is_noop(store)
         _call(sid, key="b", at="2026-10-26T10:09:59+08:00"),
         _call(sid, key="c", at="2026-10-26T10:10:00+08:00"),  # 下一个 10 分钟
     ]
-    assert store.ingest_metered_calls(op, calls) == (3, {sid: 315})
+    assert store.ingest_metered_calls(op, calls) == (3, {sid: {"input_tokens": 300, "output_tokens": 15, "cache_read_tokens": 0, "cache_creation_tokens": 0}})
     # 重读同一批（节点重启、记账文件重导）：一笔都不再记。
     assert store.ingest_metered_calls(op, calls) == (0, {})
     # 同一段里后到的一笔累加进已有那一行。
-    assert store.ingest_metered_calls(op, [_call(sid, key="d", at="2026-10-26T10:05:00+08:00", tokens=1)]) == (1, {sid: 6})
+    assert store.ingest_metered_calls(op, [_call(sid, key="d", at="2026-10-26T10:05:00+08:00", tokens=1)]) == (1, {sid: {"input_tokens": 1, "output_tokens": 5, "cache_read_tokens": 0, "cache_creation_tokens": 0}})
     turns = sorted(_turns(store), key=lambda t: t.created_at)
     assert [(t.created_at, t.input_tokens, t.output_tokens) for t in turns] == [
         ("2026-10-26T10:00:00+08:00", 201, 15),
@@ -365,7 +365,7 @@ def test_switch_then_bind_resumes_metering(store) -> None:
     _rpc(store).session_set_engine(ctx, {"session_id": sid, "engine": "claude"})
     _bind(store, op, sid, CLI_UUID)
     assert store.metered_session_ids(op.id, {("claude", CLI_UUID)}) == {("claude", CLI_UUID): sid}
-    assert store.ingest_metered_calls(op, [_call(sid)]) == (1, {sid: 105})
+    assert store.ingest_metered_calls(op, [_call(sid)]) == (1, {sid: {"input_tokens": 100, "output_tokens": 5, "cache_read_tokens": 0, "cache_creation_tokens": 0}})
     assert _turns(store)[0].session_id == sid
 
 
@@ -461,7 +461,7 @@ def test_team_completion_does_not_repeat_node_metered_tokens(store, engine: str,
     runner = TeamRunner.__new__(TeamRunner)
     runner.store = store
     runner.record_usage(op, sid, {"engine": engine, "run_id": "r1"},
-        TurnResult(session_id=esid, usage={"input_tokens": 100, "output_tokens": 5}))
+        TurnResult(session_id=esid))
     turns = _turns(store)
     assert len(turns) == 1
     assert (turns[0].input_tokens, turns[0].output_tokens) == (100, 5)
