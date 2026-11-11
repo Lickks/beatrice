@@ -105,7 +105,7 @@ if [ "${1:-}" = --changed ]; then
   set -- $files -m "not weekly" "$@"
   rc=0
   (cd acceptance/lab && ACC_LOCK_HELD=1 ACC_SWEEP="${ACC_SWEEP:-1}" \
-    timeout "${ACC_RUN_TIMEOUT:-60m}" ~/acc-venv/bin/python -m pytest -p no:cacheprovider "$@") || rc=$?
+    timeout -s INT -k 3m "${ACC_RUN_TIMEOUT:-60m}" ~/acc-venv/bin/python -m pytest -p no:cacheprovider "$@") || rc=$?
   # pytest 0 = 全过、1 = 有红：用例都跑到了，这一轮算验过。其余（环境不可用、收集出错、超时）下一轮照样从上次往后算。
   case "$rc" in 0 | 1) echo "$sha" >"$locks/lab.$suite.green" ;; esac
   exit "$rc"
@@ -114,7 +114,7 @@ fi
 
 rc=0
 (cd acceptance/lab && ACC_LOCK_HELD=1 ACC_SWEEP="${ACC_SWEEP:-1}" \
-  timeout "${ACC_RUN_TIMEOUT:-60m}" ~/acc-venv/bin/python -m pytest -p no:cacheprovider "$@") || rc=$?
+  timeout -s INT -k 3m "${ACC_RUN_TIMEOUT:-60m}" ~/acc-venv/bin/python -m pytest -p no:cacheprovider "$@") || rc=$?
 [ -z "$suite" ] && exit "$rc"
 if [ "$rc" = 0 ]; then
   echo "$sha" >"$locks/lab.$suite.green"
