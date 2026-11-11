@@ -8,7 +8,7 @@
  * 行首优先级图标悬停时换成勾选框，标题旁的勾选框一键全选，选了就在标题下露出批量操作条（改状态 / 优先级 / 负责人、删除）。
  */
 import { ChevronDown, Plus, SlidersHorizontal } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -288,43 +288,45 @@ export function SubIssues({ issue, data, onChanged }: { issue: TeamIssue; data: 
           onLocal={(ids, p) => setLocal((m) => new Map([...m, ...ids.map((id) => [id, { ...m.get(id), ...p }] as const)]))}
         />
       )}
-      {!collapsed &&
-        data.groups.map((g) => (
-        <div key={g.stage ?? 'none'} className="mb-2">
-          {(data.groups.length > 1 || g.stage !== null) && (
-            <div className="flex items-center gap-2 py-1 text-xs text-[var(--text-tertiary)]">
-              {g.stage === null ? t('stage.unstaged') : t('stage.label', { n: g.stage })}
-              <span>
-                {g.closed}/{g.total}
-              </span>
-            </div>
-          )}
-          <div className="rounded-md border border-[var(--border-default)]">
-            {g.issue_ids.map((id) => {
-              const child = byId.get(id);
-              return child ? (
-                <SubIssueRow
-                  key={id}
-                  issue={child}
-                  display={display}
-                  working={working.byIssue.get(id)}
-                  selected={selected.has(id)}
-                  onSelect={(on) =>
-                    setSelected((prev) => {
-                      const next = new Set(prev);
-                      if (on) next.add(id);
-                      else next.delete(id);
-                      return next;
-                    })
-                  }
-                  onEdit={edit}
-                  onOpen={(c) => navigate(teamPath(issue.space_id, `issues/${c.id}`))}
-                />
-              ) : null;
-            })}
-          </div>
+      {/* 照 Multica 子任务区：所有分组放在同一张卡片里，阶段名是卡片里的一行小标题；行之间分隔线、悬停整条变色 */}
+      {!collapsed && data.groups.length > 0 && (
+        <div className="divide-y divide-[var(--border-default)] overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
+          {data.groups.map((g) => (
+            <Fragment key={g.stage ?? 'none'}>
+              {(data.groups.length > 1 || g.stage !== null) && (
+                <div className="flex items-center gap-2 bg-[var(--surface-hover-soft)] px-3 py-1 text-xs text-[var(--text-tertiary)]">
+                  {g.stage === null ? t('stage.unstaged') : t('stage.label', { n: g.stage })}
+                  <span>
+                    {g.closed}/{g.total}
+                  </span>
+                </div>
+              )}
+              {g.issue_ids.map((id) => {
+                const child = byId.get(id);
+                return child ? (
+                  <SubIssueRow
+                    key={id}
+                    issue={child}
+                    display={display}
+                    working={working.byIssue.get(id)}
+                    selected={selected.has(id)}
+                    onSelect={(on) =>
+                      setSelected((prev) => {
+                        const next = new Set(prev);
+                        if (on) next.add(id);
+                        else next.delete(id);
+                        return next;
+                      })
+                    }
+                    onEdit={edit}
+                    onOpen={(c) => navigate(teamPath(issue.space_id, `issues/${c.id}`))}
+                  />
+                ) : null;
+              })}
+            </Fragment>
+          ))}
         </div>
-      ))}
+      )}
       {dialog}
     </section>
   );

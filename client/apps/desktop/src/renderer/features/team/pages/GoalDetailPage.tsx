@@ -490,7 +490,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
           {goal.issues.length ? (
             <ul
               aria-label={t('detail.issues')}
-              className="rounded-md border border-[var(--border-default)]"
+              className="divide-y divide-[var(--border-default)] overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]"
             >
               {buildIssueTree(goal.issues).map((node) => (
                 <IssueTreeRow key={node.issue.id} node={node} depth={0} running={runningIssues} onOpen={(id) => navigate(teamPath(spaceId, `issues/${id}`))} />
@@ -699,7 +699,7 @@ function SystemRow({ label, preview = '', full = '', at, kind, actor }: {
 }
 
 /**
- * 任务树的一行，照任务页的子任务区：细边框框里，行左右缩进、悬停整行圆角高亮；状态图标、编号、标题、
+ * 任务树的一行，照任务页的子任务区（也是 Multica 的写法）：卡片里行之间分隔线、悬停整条变色；状态图标、编号、标题、
  * 负责人头像（列表行尺寸）；任务上有在跑的运行时写「运行中」。
  */
 function IssueTreeRow({ node, depth, running, onOpen }: { node: IssueNode; depth: number; running: ReadonlySet<string | null>; onOpen: (id: string) => void }) {
@@ -711,10 +711,10 @@ function IssueTreeRow({ node, depth, running, onOpen }: { node: IssueNode; depth
   const assignee = i.assignee_type ? i.assignee_name || catalog.actorName(i.assignee_type, i.assignee_id) : '';
   return (
     <>
-      <li className="mx-1.5">
+      <li>
         <button
           type="button"
-          className="flex h-9 w-full items-center gap-2 rounded-lg pr-2 text-left text-sm hover:bg-[var(--surface-hover)]"
+          className="flex h-9 w-full items-center gap-2 pr-3 text-left text-sm hover:bg-[var(--surface-hover)]"
           style={{ paddingLeft: 8 + depth * 20 }}
           onClick={() => onOpen(i.id)}
           data-issue-id={i.id}

@@ -50,7 +50,7 @@ export function SubIssueRow({
       data-selected={selected || undefined}
       onContextMenu={ctx.onContextMenu}
       className={cn(
-        'group mx-1.5 flex h-9 items-center gap-2 rounded-lg px-2 text-sm transition-colors',
+        'group flex h-9 items-center gap-2 px-3 text-sm transition-colors',
         selected ? SELECTED : 'hover:bg-[var(--surface-hover)]',
       )}
     >
