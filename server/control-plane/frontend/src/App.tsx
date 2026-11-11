@@ -296,8 +296,10 @@ function Shell({ children }: { children: ReactNode }) {
       <aside className="side">
         <div className="brand">
           <span className="logo">B</span>
-          <span>Beatrice</span>
-          <span className="brand-sub">管理端</span>
+          <span className="brand-name">
+            <span>Beatrice</span>
+            <span className="brand-sub">管理端</span>
+          </span>
         </div>
         <button type="button" className="find" title="搜索（Ctrl K）" aria-label="搜索" onClick={() => setPalette(true)}>
           <IconSearch />
@@ -319,7 +321,11 @@ function Shell({ children }: { children: ReactNode }) {
           </nav>
         ))}
         <div className="side-foot">
-          <span>Admin</span>
+          <span className="ava">A</span>
+          <span className="side-user">
+            <b>Admin</b>
+            <small>管理员</small>
+          </span>
           <span className="sp" />
           <button
             type="button"

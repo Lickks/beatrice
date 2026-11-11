@@ -14,3 +14,4 @@
 .team-modal-form label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--t2); }
 .team-modal-form select { width: 100%; }
 .team-modal-form p { margin: 0; font-size: 13px; }
+.ent-foot b { font-weight: 600; color: var(--t1); }

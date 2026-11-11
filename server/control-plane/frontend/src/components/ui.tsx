@@ -397,8 +397,8 @@ export function usePersistedState<T>(key: string, initial: T): [T, (v: T) => voi
   return [v, set];
 }
 
-// ── 信息层次：区块（标题在卡片外）、字段网格（标签在上值在下）、关键数字
-/** 页面里的一块：L2 标题在卡片外，卡片内没有标题栏。plain=true 时不包卡片（内容自己是表格卡片或网格）。 */
+// ── 信息层次：分区卡（卡头在卡内）、字段网格（标签在上值在下）、指标带
+/** 页面里的一块：一张分区卡，卡头是标题 + 灰字说明 + 右侧操作，下面是卡体。plain=true 时不包卡片（内容自己是卡片网格）。 */
 export function Section({
   title,
   desc,
@@ -417,19 +417,86 @@ export function Section({
   flush?: boolean;
   className?: string;
 }) {
+  const head = (title || actions) && (
+    <header className="section-head">
+      <div className="section-title">
+        {title && <h2>{title}</h2>}
+        {desc && <p>{desc}</p>}
+      </div>
+      {actions && <div className="section-actions">{actions}</div>}
+    </header>
+  );
+  if (plain)
+    return (
+      <section className={`section plain ${className}`}>
+        {head}
+        {children}
+      </section>
+    );
   return (
-    <section className={`section ${className}`}>
-      {(title || actions) && (
-        <header className="section-head">
-          <div className="section-title">
-            {title && <h2>{title}</h2>}
-            {desc && <p>{desc}</p>}
-          </div>
-          {actions && <div className="section-actions">{actions}</div>}
-        </header>
-      )}
-      {plain ? children : <div className={`card section-card${flush ? " flush" : ""}`}>{children}</div>}
+    <section className={`section card ${className}`}>
+      {head}
+      <div className={`section-card${flush ? " flush" : ""}`}>{children}</div>
     </section>
+  );
+}
+
+/** 卡片网格：一个对象一张卡，自动排列；min 是单卡最小宽度。 */
+export function CardGrid({ children, min = 300 }: { children: ReactNode; min?: number }) {
+  return (
+    <div className="card-grid" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(${min}px, 100%), 1fr))` }}>
+      {children}
+    </div>
+  );
+}
+
+/** 卡片墙里的分段标题：状态点 + 名称 + 计数 + 一句说明，后面拉一条线。 */
+export function GroupTitle({ tone, title, count, desc }: { tone?: Tone; title: ReactNode; count?: ReactNode; desc?: ReactNode }) {
+  return (
+    <div className="group-title">
+      {tone && <i className={`dot ${tone}`} />}
+      <b>{title}</b>
+      {count != null && <span className="n">{count}</span>}
+      {desc && <span className="d">{desc}</span>}
+      <span className="ln" />
+    </div>
+  );
+}
+
+/** 环形占比：value 为 0–100；中间写 label（默认百分数）。 */
+export function Ring({ value, label, size = 44, tone }: { value: number; label?: ReactNode; size?: number; tone?: Tone }) {
+  const v = Math.max(0, Math.min(100, value));
+  const r = 15.5;
+  const c = 2 * Math.PI * r;
+  const t = tone ?? (v > 90 ? "bad" : v > 75 ? "warn" : "ok");
+  return (
+    <span className={`ring ${t}`} style={{ width: size, height: size }}>
+      <svg viewBox="0 0 36 36" aria-hidden>
+        <circle cx="18" cy="18" r={r} className="ring-track" />
+        <circle cx="18" cy="18" r={r} className="ring-fill" strokeDasharray={`${(v / 100) * c} ${c}`} />
+      </svg>
+      {label !== undefined && <span className="ring-l">{label}</span>}
+    </span>
+  );
+}
+
+/** 分段条：几种状态各占多少，下面一行带色点的图例。 */
+export function SegBar({ parts }: { parts: { key: string; label: ReactNode; value: number; tone: Tone }[] }) {
+  const total = parts.reduce((s, p) => s + p.value, 0);
+  return (
+    <div className="segbar">
+      <div className="segbar-bar">
+        {total > 0 ? parts.filter((p) => p.value > 0).map((p) => <i key={p.key} className={p.tone} style={{ flexGrow: p.value }} />) : <i className="off" style={{ flexGrow: 1 }} />}
+      </div>
+      <div className="segbar-legend">
+        {parts.map((p) => (
+          <span key={p.key} className={p.value ? "" : "zero"}>
+            <i className={`dot ${p.tone}`} />
+            {p.label} <b>{p.value}</b>
+          </span>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -452,21 +519,26 @@ export function Field({ label, children, hint, strong, wide }: { label: ReactNod
   );
 }
 
-/** 关键数字组：一页一组，放最上面。 */
+/** 指标带：一张卡横切成若干格，一页一组，放最上面。 */
 export function Stats({ children }: { children: ReactNode }) {
   return <div className="stats">{children}</div>;
 }
 
-export function Stat({ label, value, unit, sub, onClick }: { label: ReactNode; value: ReactNode; unit?: ReactNode; sub?: ReactNode; onClick?: () => void }) {
+/** 指标带里的一格：标签、大数字、副行；icon 放在左侧图标块里，viz 是右侧的小图（Ring / 迷你图）。 */
+export function Stat({ label, value, unit, sub, icon, viz, onClick }: { label: ReactNode; value: ReactNode; unit?: ReactNode; sub?: ReactNode; icon?: ReactNode; viz?: ReactNode; onClick?: () => void }) {
   const body = (
     <>
-      <div className="stat-l">{label}</div>
-      <div className="stat-v">
-        {/* 数值变了就换 key，重放一次轻跳（styles.css .stat-num） */}
-        <span key={String(value)} className="stat-num">{value}</span>
-        {unit && <small>{unit}</small>}
-      </div>
-      {sub && <div className="stat-s">{sub}</div>}
+      {icon && <span className="stat-ic">{icon}</span>}
+      <span className="stat-main">
+        <span className="stat-l">{label}</span>
+        <span className="stat-v">
+          {/* 数值变了就换 key，重放一次轻跳（styles.css .stat-num） */}
+          <span key={String(value)} className="stat-num">{value}</span>
+          {unit && <small>{unit}</small>}
+        </span>
+        {sub && <span className="stat-s">{sub}</span>}
+      </span>
+      {viz && <span className="stat-viz">{viz}</span>}
     </>
   );
   return onClick ? (

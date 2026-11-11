@@ -22,7 +22,7 @@ import {
 } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
-import { EmptyState, ErrorBar, MoreMenu, PageBody, PageHeader, RelTime, Segmented, StatusDot, Toolbar, usePersistedState } from "../components/ui";
+import { CardGrid, EmptyState, ErrorBar, MoreMenu, PageBody, PageHeader, RelTime, Segmented, StatusDot, Toolbar, usePersistedState } from "../components/ui";
 import { IconPlus, IconRefresh, IconSearch } from "../icons";
 import { enumLabel } from "../labels";
 import Drawer from "./models/Drawer";
@@ -50,6 +50,9 @@ const CATALOG_KEYS = {
   codex: { catalog: "codex_catalog", meta: "codex_catalog_meta" },
 } as const;
 
+/** 上下文窗口写成 200K / 1M。 */
+const fmtWindow = (n: number) => (n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : String(n));
+
 export default function ModelsPage() {
   const { token } = useAuth();
   const { settings, setSettings, loadError, loading, reload } = useControlSettings(token);
@@ -74,6 +77,7 @@ export default function ModelsPage() {
 
   const [nodeNames, setNodeNames] = useState<Record<string, string>>({});
   const [filter, setFilter] = useState("");
+  const [layout, setLayout] = usePersistedState<"cards" | "table">("models:view", "cards");
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(perEngine(false));
@@ -279,7 +283,7 @@ export default function ModelsPage() {
     if (!next) return;
     event.preventDefault();
     setHighlightId(next.id);
-    tableRef.current?.querySelector(`tr[data-id="${CSS.escape(next.id)}"]`)?.scrollIntoView({ block: "nearest" });
+    tableRef.current?.querySelector(`[data-id="${CSS.escape(next.id)}"]`)?.scrollIntoView({ block: "nearest" });
   };
 
   const err = refreshError[engine];
@@ -308,6 +312,26 @@ export default function ModelsPage() {
     </>
   );
   const catalogNode = meta.node_id ? nodeNames[meta.node_id] || meta.node_id : undefined;
+  const efforts = (m: (typeof visible)[number]) =>
+    m.efforts?.length ? (
+      <span className="efforts">
+        {m.efforts.map((effort) => (
+          <span key={effort} className={effort === m.default_effort ? "on" : undefined} title={effort === m.default_effort ? "默认档" : undefined}>{MODEL_EFFORT_LABELS[effort] || effort}</span>
+        ))}
+      </span>
+    ) : "-";
+  const testCell = (id: string) => {
+    const test = tests[`${engine}:${id}`];
+    return testingKey === `${engine}:${id}` ? (
+      <span className="badge warn">测试中</span>
+    ) : test ? (
+      <span className={`badge ${test.ok ? "ok" : "danger"}`} title={test.message}>
+        {test.ok ? "成功" : "失败"}{test.latencyMs !== undefined && ` · ${test.latencyMs} ms`}
+      </span>
+    ) : (
+      <span className="faint">未测试</span>
+    );
+  };
 
   return (
     <>
@@ -340,7 +364,10 @@ export default function ModelsPage() {
       <PageBody>
         {banners}
         <div onKeyDown={onListKey} className="mp-list-wrap">
-          <Toolbar end={<span className="toolbar-count">共 {visible.length} 个</span>}>
+          <Toolbar end={<>
+            <span className="toolbar-count">共 {visible.length} 个</span>
+            <Segmented value={layout} onChange={setLayout} options={[{ value: "cards", label: "卡片" }, { value: "table", label: "表格" }]} />
+          </>}>
             <label className="input">
               <IconSearch />
               <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="搜索模型 id / 显示名" aria-label="搜索模型" />
@@ -353,6 +380,36 @@ export default function ModelsPage() {
             <EmptyState loading={settings === null}>
               {mismatch ? "目录与当前认证模式不一致，请刷新" : pending ? "正在获取目录…" : models.length ? "没有匹配的模型" : "目录为空"}
             </EmptyState>
+          ) : layout === "cards" ? (
+            <div ref={tableRef}>
+              <CardGrid min={280}>
+                {visible.map((m) => {
+                  const v = modelView(m, overrides[m.id], canEdit);
+                  return (
+                    <button type="button" key={m.id} data-id={m.id} className={`ent mp-card${m.id === (selectedId ?? highlightId) ? " on" : ""}`} onClick={() => { setHighlightId(m.id); openModel(m.id); }}>
+                      <div className="ent-head">
+                        <span className="ent-title">
+                          <b>{v.oneshot && <span className="mp-star" title="辅助模型">★</span>}{v.name}</b>
+                          <small className="mono">{m.id}</small>
+                        </span>
+                        {(v.manual || v.overridden) && <span className="pill">{v.manual ? "手工添加" : "已覆盖"}</span>}
+                      </div>
+                      <dl className="ent-kv">
+                        <div><dt>上下文</dt><dd>{v.window ? fmtWindow(v.window) : "-"}</dd></div>
+                        <div><dt>档位来源</dt><dd className="mp-small">{effortSourceBadge(m.effort_source)}</dd></div>
+                        <div><dt>目录来源</dt><dd className="mp-small">{v.overridden ? "手动配置" : catalog?.source ? enumLabel(catalog.source) : "-"}</dd></div>
+                      </dl>
+                      <div className="mp-efforts">{efforts(m)}</div>
+                      <div className="ent-foot">
+                        <span>连接</span>
+                        <span className="sp" />
+                        {testCell(m.id)}
+                      </div>
+                    </button>
+                  );
+                })}
+              </CardGrid>
+            </div>
           ) : (
             <div className="ltable" ref={tableRef}>
               <table>
@@ -370,8 +427,6 @@ export default function ModelsPage() {
                 <tbody>
                   {visible.map((m) => {
                     const v = modelView(m, overrides[m.id], canEdit);
-                    const efforts = m.efforts || [];
-                    const test = tests[`${engine}:${m.id}`];
                     return (
                       <tr key={m.id} data-id={m.id} tabIndex={0} className={`clickable${m.id === (selectedId ?? highlightId) ? " on" : ""}`} onClick={() => { setHighlightId(m.id); openModel(m.id); }}>
                         <td>
@@ -379,29 +434,11 @@ export default function ModelsPage() {
                           <div className="cell-sub mono">{m.id}</div>
                         </td>
                         <td>{v.window?.toLocaleString() || "-"}</td>
-                        <td>
-                          {efforts.length ? (
-                            <span className="efforts">
-                              {efforts.map((effort) => (
-                                <span key={effort} className={effort === m.default_effort ? "on" : undefined} title={effort === m.default_effort ? "默认档" : undefined}>{MODEL_EFFORT_LABELS[effort] || effort}</span>
-                              ))}
-                            </span>
-                          ) : "-"}
-                        </td>
+                        <td>{efforts(m)}</td>
                         <td>{effortSourceBadge(m.effort_source)}</td>
                         <td>{v.overridden ? "手动配置" : catalog?.source ? enumLabel(catalog.source) : "-"}</td>
                         <td>{v.manual ? "手工添加" : v.overridden ? "已覆盖" : "—"}</td>
-                        <td>
-                          {testingKey === `${engine}:${m.id}` ? (
-                            <span className="badge warn">测试中</span>
-                          ) : test ? (
-                            <span className={`badge ${test.ok ? "ok" : "danger"}`} title={test.message}>
-                              {test.ok ? "成功" : "失败"}{test.latencyMs !== undefined && ` · ${test.latencyMs} ms`}
-                            </span>
-                          ) : (
-                            <span className="faint">未测试</span>
-                          )}
-                        </td>
+                        <td>{testCell(m.id)}</td>
                       </tr>
                     );
                   })}

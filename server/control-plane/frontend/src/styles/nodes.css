@@ -151,3 +151,13 @@
 .nw-ack { flex-direction: row; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; font-weight: 400; color: var(--t1); }
 /* 节点详情「账号」页签：主区让出属性栏后列多，收窄格内边距 */
 .nw-tab .ltable th, .nw-tab .ltable td { padding-left: 8px; padding-right: 8px; }
+
+/* 节点卡片墙 */
+.ent .ent-meter > span:last-child { min-width: 0; }
+.ent .meter .bar { height: 6px; border-radius: 3px; }
+.ent .meter .bar i { background: var(--ok); border-radius: 3px; }
+.ent .meter .bar i.warn { background: var(--warn); }
+.ent .meter .bar i.bad { background: var(--bad); }
+.ent .meter .v { color: var(--t1); }
+.ent-foot .nw-ver { font-size: 12px; }
+.ent .ava svg { width: 17px; height: 17px; }

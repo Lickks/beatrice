@@ -2,8 +2,8 @@ import { useMemo, useState } from "react";
 import type { NodeRegistration } from "../../api";
 import { bytes, dotTone } from "../../components/nodeResources";
 import { nodeStatus } from "../../components/NodeSelect";
-import { EmptyState, Meter, RelTime, Stat, Stats, StatusDot, Toolbar, usePersistedState } from "../../components/ui";
-import { IconPlus, IconSearch } from "../../icons";
+import { CardGrid, EmptyState, GroupTitle, Meter, RelTime, Ring, Segmented, Stat, Stats, StatusDot, Toolbar, usePersistedState } from "../../components/ui";
+import { IconBox, IconLayers, IconPlus, IconSearch, IconServer, IconUsers } from "../../icons";
 import NodeRegistrations from "./NodeRegistrations";
 import { cpuOf, nodeCounts, ratio, snapshotStale, system, type NodeRow, type Versions } from "./shared";
 
@@ -17,7 +17,11 @@ function Usage({ value, title }: { value: number | null; title?: string }) {
   return value === null ? <span className="faint">不可用</span> : <span title={title || undefined}><Meter value={value} fill /></span>;
 }
 
-/** 节点列表页正文：关键数字 → 待批准申请 → 搜索 → 满宽节点表（点表头排序，点行进详情）。 */
+function BarUsage({ value, title }: { value: number | null; title?: string }) {
+  return value === null ? <span className="faint">不可用</span> : <span title={title || undefined}><Meter value={value} /></span>;
+}
+
+/** 节点列表页正文：指标带 → 待批准申请 → 搜索 → 节点卡片墙（按在线 / 不在线分段）或节点表（点表头排序），点一台进详情。 */
 export default function NodeOverview({
   rows, registrations, latest, versions, loading, busyId, onSelect, onCreate, onDecide,
 }: {
@@ -26,6 +30,7 @@ export default function NodeOverview({
 }) {
   const [filter, setFilter] = useState("");
   const [sort, setSort] = usePersistedState<{ key: SortKey; dir: "asc" | "desc" }>("nodes:sort", { key: "name", dir: "asc" });
+  const [view, setView] = usePersistedState<"cards" | "table">("nodes:view", "cards");
   const data = useMemo(() => rows.map((row) => {
     const host = system(row); const counts = nodeCounts(row);
     return { row, status: nodeStatus(row.node), host, counts, mem: ratio(host, "memory"), disk: ratio(host, "disk"), cpu: cpuOf(host) };
@@ -67,11 +72,11 @@ export default function NodeOverview({
   };
 
   const stats = <Stats>
-    <Stat label="在线节点" value={totals.online} unit={`/ ${rows.length}`} />
-    <Stat label="账号" value={totals.users} />
-    <Stat label="活动会话" value={totals.sessions} />
-    <Stat label="Agent 进程" value={totals.processes} />
-    <Stat label="内存合计" value={totals.memTotal ? bytes(totals.memUsed) : "—"} sub={totals.memTotal ? `共 ${bytes(totals.memTotal)}` : "不可用"} />
+    <Stat icon={<IconServer />} label="在线节点" value={totals.online} unit={`/ ${rows.length}`} viz={<Ring value={rows.length ? (totals.online / rows.length) * 100 : 0} tone={totals.online === rows.length ? "ok" : "warn"} label="" />} />
+    <Stat icon={<IconUsers />} label="账号" value={totals.users} />
+    <Stat icon={<IconLayers />} label="活动会话" value={totals.sessions} />
+    <Stat icon={<IconBox />} label="Agent 进程" value={totals.processes} />
+    <Stat label="内存合计" value={totals.memTotal ? bytes(totals.memUsed) : "—"} sub={totals.memTotal ? `共 ${bytes(totals.memTotal)}` : "不可用"} viz={totals.memTotal ? <Ring value={(totals.memUsed / totals.memTotal) * 100} /> : undefined} />
   </Stats>;
   const registrationBlock = <NodeRegistrations registrations={registrations} busyId={busyId} onDecide={onDecide} />;
   if (!rows.length) {
@@ -86,13 +91,16 @@ export default function NodeOverview({
   return <>
     {stats}
     {registrationBlock}
-    <Toolbar end={<span className="toolbar-count">共 {rows.length} 台{shown.length !== rows.length ? ` · 匹配 ${shown.length} 台` : ""}</span>}>
+    <Toolbar end={<>
+      <span className="toolbar-count">共 {rows.length} 台{shown.length !== rows.length ? ` · 匹配 ${shown.length} 台` : ""}</span>
+      <Segmented value={view} onChange={setView} options={[{ value: "cards", label: "卡片" }, { value: "table", label: "表格" }]} />
+    </>}>
       <div className="input">
         <IconSearch className="ic" />
         <input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="搜索节点名或地址" aria-label="搜索节点" />
       </div>
     </Toolbar>
-    <div className="ltable">
+    {view === "cards" ? <NodeCards items={sorted} engineCell={engineCell} onSelect={onSelect} /> : <div className="ltable">
       <table>
         <thead><tr>{COLUMNS.map((column) => <th key={column.key} className={column.right ? "r" : undefined}>{head(column)}</th>)}<th>引擎版本</th></tr></thead>
         <tbody>
@@ -117,6 +125,43 @@ export default function NodeOverview({
         </tbody>
       </table>
       {!shown.length && <EmptyState>没有匹配的节点</EmptyState>}
+    </div>}
+  </>;
+}
+
+type NodeItem = { row: NodeRow; status: ReturnType<typeof nodeStatus>; cpu: number | null; mem: ReturnType<typeof ratio>; disk: ReturnType<typeof ratio>; counts: ReturnType<typeof nodeCounts> };
+
+/** 卡片墙：在线一段、不在线一段；每台一张卡，点卡进详情。 */
+function NodeCards({ items, engineCell, onSelect }: { items: NodeItem[]; engineCell: (id: string, engine: "claude" | "codex", name: string) => JSX.Element; onSelect: (id: string) => void }) {
+  if (!items.length) return <EmptyState>没有匹配的节点</EmptyState>;
+  const online = items.filter((item) => item.status.tone === "ok");
+  const others = items.filter((item) => item.status.tone !== "ok");
+  const card = ({ row, status, cpu, mem, disk, counts }: NodeItem) => <button type="button" key={row.node.id} className={`ent${status.tone === "ok" ? "" : " dim"}`} onClick={() => onSelect(row.node.id)}>
+    <div className="ent-head">
+      <span className="ava"><IconServer /></span>
+      <span className="ent-title"><b>{row.node.name}</b><small className="mono">{row.node.public_url || "未配置公开地址"}</small></span>
+      <span className="pill"><StatusDot tone={dotTone(status.tone)}>{status.label}</StatusDot></span>
     </div>
+    <div className="ent-meters">
+      <div className="ent-meter"><span>CPU</span><BarUsage value={cpu} /></div>
+      <div className="ent-meter"><span>内存</span><BarUsage value={mem.value} title={mem.text} /></div>
+      <div className="ent-meter"><span>磁盘</span><BarUsage value={disk.value} title={disk.text} /></div>
+    </div>
+    <dl className="ent-kv">
+      <div><dt>账号</dt><dd>{counts.users}</dd></div>
+      <div><dt>会话</dt><dd>{counts.sessions}</dd></div>
+      <div><dt>Agent 进程</dt><dd>{counts.processes}</dd></div>
+    </dl>
+    {(snapshotStale(row) || row.error) && <div className="nw-sub bad">{row.error ? `采集失败：${row.error.slice(0, 60)}` : "快照已过期，点页头「立即采集」重新拉取"}</div>}
+    <div className="ent-foot">
+      <span>心跳 <RelTime value={row.node.last_heartbeat_at} /></span>
+      <span className="sp" />
+      {engineCell(row.node.id, "claude", "Claude")}
+      {engineCell(row.node.id, "codex", "Codex")}
+    </div>
+  </button>;
+  return <>
+    {online.length > 0 && <><GroupTitle tone="ok" title="在线" count={online.length} desc="正在接单" /><CardGrid min={340}>{online.map(card)}</CardGrid></>}
+    {others.length > 0 && <><GroupTitle tone="bad" title="不在线" count={others.length} desc="离线或已停用，不会分到新账号" /><CardGrid min={340}>{others.map(card)}</CardGrid></>}
   </>;
 }

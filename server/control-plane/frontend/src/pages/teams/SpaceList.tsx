@@ -1,9 +1,9 @@
-// 团队空间列表页正文：关键数字带、搜索、满宽列表表格，表格下方是已删空间遗留的数字员工。
+// 团队空间列表页正文：指标带、搜索、空间卡片墙（按有风险 / 正常分段）或列表表格，下方是已删空间遗留的数字员工。
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { ControlPlaneOperator, TeamSpaceSummary } from "../../api";
-import { EmptyState, Stat, Stats, StatusDot, Toolbar } from "../../components/ui";
-import { IconSearch } from "../../icons";
+import { CardGrid, EmptyState, GroupTitle, Segmented, Stat, Stats, StatusDot, Toolbar, usePersistedState } from "../../components/ui";
+import { IconLayers, IconSearch, IconSpark, IconUsage, IconUsers } from "../../icons";
 import { fmt, fmtCost } from "../insights/format";
 import Orphans from "./Orphans";
 import { hasRisk, spacePath } from "./teamShared";
@@ -23,6 +23,7 @@ export default function SpaceList({
 }) {
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
+  const [view, setView] = usePersistedState<"cards" | "table">("teams:view", "cards");
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     return spaces.filter((s) => !q || `${s.name} ${s.slug} ${s.owners.map((o) => o.name).join(" ")}`.toLowerCase().includes(q));
@@ -44,22 +45,27 @@ export default function SpaceList({
   return (
     <>
       <Stats>
-        <Stat label="团队空间" value={spaces.length} sub={totals.risky ? `${totals.risky} 个有风险` : "没有风险"} />
-        <Stat label="数字员工" value={totals.employees} />
-        <Stat label="近 7 天运行" value={totals.runs} sub={totals.failed ? `${totals.failed} 次失败` : undefined} />
-        <Stat label="近 7 天 Token" value={fmt(totals.tokens)} />
+        <Stat icon={<IconLayers />} label="团队空间" value={spaces.length} sub={totals.risky ? `${totals.risky} 个有风险` : "没有风险"} />
+        <Stat icon={<IconUsers />} label="数字员工" value={totals.employees} />
+        <Stat icon={<IconSpark />} label="近 7 天运行" value={totals.runs} sub={totals.failed ? `${totals.failed} 次失败` : undefined} />
+        <Stat icon={<IconUsage />} label="近 7 天 Token" value={fmt(totals.tokens)} />
         <Stat label="近 7 天费用（美元）" value={fmtCost(totals.cost)} />
         <Stat label="遗留员工" value={orphans.length} sub={orphans.length ? "在下方清理" : undefined} />
       </Stats>
 
-      <Toolbar end={<span className="toolbar-count">{shown.length === spaces.length ? `共 ${spaces.length} 个` : `筛出 ${shown.length} / ${spaces.length}`}</span>}>
+      <Toolbar end={<>
+        <span className="toolbar-count">{shown.length === spaces.length ? `共 ${spaces.length} 个` : `筛出 ${shown.length} / ${spaces.length}`}</span>
+        <Segmented value={view} onChange={setView} options={[{ value: "cards", label: "卡片" }, { value: "table", label: "表格" }]} />
+      </>}>
         <label className="input">
           <IconSearch />
           <input aria-label="搜索团队空间" placeholder="搜索空间 / owner" value={query} onChange={(e) => setQuery(e.target.value)} />
         </label>
       </Toolbar>
 
-      {shown.length ? (
+      {shown.length && view === "cards" ? (
+        <SpaceCards spaces={shown} onOpen={(id) => navigate(spacePath(id))} />
+      ) : shown.length ? (
         <div className="ltable">
           <table>
             <thead>
@@ -94,14 +100,7 @@ export default function SpaceList({
                   <td className="r">{fmt(s.tokens_7d)}</td>
                   <td className="r">{fmtCost(s.cost_7d)}</td>
                   <td>
-                    {hasRisk(s) ? (
-                      <div className="team-risks">
-                        {s.no_active_owner && <StatusDot tone="bad">没有可用的 owner</StatusDot>}
-                        {s.stuck_employee_count > 0 && <StatusDot tone="warn">{s.stuck_employee_count} 个员工无人能唤醒</StatusDot>}
-                      </div>
-                    ) : (
-                      <StatusDot tone="ok">正常</StatusDot>
-                    )}
+                    <Risks s={s} />
                   </td>
                 </tr>
               ))}
@@ -113,6 +112,54 @@ export default function SpaceList({
       )}
 
       <Orphans token={token} rows={orphans} onChanged={onChanged} />
+    </>
+  );
+}
+
+function Risks({ s }: { s: TeamSpaceSummary }) {
+  return hasRisk(s) ? (
+    <div className="team-risks">
+      {s.no_active_owner && <StatusDot tone="bad">没有可用的 owner</StatusDot>}
+      {s.stuck_employee_count > 0 && <StatusDot tone="warn">{s.stuck_employee_count} 个员工无人能唤醒</StatusDot>}
+    </div>
+  ) : (
+    <StatusDot tone="ok">正常</StatusDot>
+  );
+}
+
+/** 卡片墙：有风险的一段排前面，正常的一段在后；每个空间一张卡，点卡进详情。 */
+function SpaceCards({ spaces, onOpen }: { spaces: TeamSpaceSummary[]; onOpen: (id: string) => void }) {
+  const risky = spaces.filter(hasRisk);
+  const calm = spaces.filter((s) => !hasRisk(s));
+  const card = (s: TeamSpaceSummary) => (
+    <button type="button" key={s.id} data-id={s.id} className="ent" onClick={() => onOpen(s.id)}>
+      <div className="ent-head">
+        <span className="ava">{s.name.slice(0, 1).toUpperCase()}</span>
+        <span className="ent-title">
+          <b>{s.name}</b>
+          <small>{s.owners.length ? `owner ${s.owners.map((o) => o.name).join("、")}` : "无 owner"}</small>
+        </span>
+      </div>
+      {hasRisk(s) && <Risks s={s} />}
+      <dl className="ent-kv">
+        <div><dt>成员</dt><dd>{s.member_count}</dd></div>
+        <div><dt>数字员工</dt><dd>{s.employee_count}</dd></div>
+        <div>
+          <dt>近 7 天运行</dt>
+          <dd>{s.runs_7d}{s.failed_runs_7d > 0 && <span className="team-failed"> · {s.failed_runs_7d} 失败</span>}</dd>
+        </div>
+      </dl>
+      <div className="ent-foot">
+        <span>近 7 天 Token <b className="num">{fmt(s.tokens_7d)}</b></span>
+        <span className="sp" />
+        <span>费用 <b className="num">{fmtCost(s.cost_7d)}</b></span>
+      </div>
+    </button>
+  );
+  return (
+    <>
+      {risky.length > 0 && <><GroupTitle tone="warn" title="有风险" count={risky.length} desc="没有可用的 owner，或有员工无人能唤醒" /><CardGrid>{risky.map(card)}</CardGrid></>}
+      {calm.length > 0 && <><GroupTitle tone="ok" title="正常" count={calm.length} /><CardGrid>{calm.map(card)}</CardGrid></>}
     </>
   );
 }
