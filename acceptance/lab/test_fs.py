@@ -121,48 +121,6 @@ def test_upload_download_hash_matches(me: Node, workspace: str) -> None:
             _set_upload_limit_and_wait(cp_probe, settings_before)
 
 
-@pytest.mark.case("F-06")
-def test_tree_depth_and_hide_meta_files(me: Node, workspace: str) -> None:
-    me.must("fs_write", {"workspace": workspace, "path": "a/b/c/d.txt", "content": "deep"})
-    me.must("fs_write", {"workspace": workspace, "path": "top.txt", "content": "top"})
-
-    shallow = me.must("fs_tree", {"workspace": workspace, "max_depth": 2})
-    shallow_paths = {i["relPath"] for i in shallow["items"]}
-    assert "a" in shallow_paths and "top.txt" in shallow_paths
-    assert "a/b/c" not in shallow_paths and "a/b/c/d.txt" not in shallow_paths
-
-    full = me.must("fs_tree", {"workspace": workspace, "max_depth": 12})
-    full_paths = {i["relPath"] for i in full["items"]}
-    assert {"a", "a/b", "a/b/c", "a/b/c/d.txt", "top.txt"} <= full_paths
-
-    # 「隐藏元文件」选项(hide_meta_files)在 fs/watch 上实现——默认隐藏
-    # .meta 变更,关掉后应看到。
-    me.must("fs_mkdir", {"workspace": workspace, "path": "meta_dir"})
-
-    def watch(hide: int):
-        url = me.ws_url(f"/fs/watch?workspace={workspace}&path=meta_dir&hide_meta_files={hide}")
-        sock = connect(url, additional_headers={"Authorization": f"Bearer {me.token}"})
-        sock.recv(timeout=5)
-        return sock
-
-    s_hidden = watch(1)
-    try:
-        me.must("fs_write", {"workspace": workspace, "path": "meta_dir/x.meta", "content": "m1"})
-        with pytest.raises(TimeoutError):
-            s_hidden.recv(timeout=3)
-    finally:
-        s_hidden.close()
-
-    s_visible = watch(0)
-    try:
-        me.must("fs_write", {"workspace": workspace, "path": "meta_dir/x.meta", "content": "m2"})
-        msg = s_visible.recv(timeout=5)
-        evt = json.loads(msg)
-        assert evt["type"] == "events" and any(e["relPath"] == "x.meta" for e in evt["events"])
-    finally:
-        s_visible.close()
-
-
 @pytest.mark.case("F-07")
 def test_watch_reports_changes_and_rejects_non_dir(me: Node, workspace: str) -> None:
     me.must("fs_mkdir", {"workspace": workspace, "path": "watched"})

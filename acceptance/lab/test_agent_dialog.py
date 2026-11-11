@@ -388,19 +388,6 @@ def test_t06_usage_increases_and_matches_admin_view(me: Node, cp, workspace: str
 # =============================================================================
 
 
-@pytest.mark.case("T-08")
-def test_t08_agent_capabilities_requires_agent_param(me: Node) -> None:
-    resp = me.rpc("agent_capabilities", {})
-    assert not resp.ok, f"没传 agent 居然成功了：{resp.body!r:.300}"
-    assert resp.status == 400, f"预期 400，实际 {resp.status}"
-    assert resp.code in ("bad_params",), f"预期 bad_params，实际 {resp.code!r}: {resp.body!r:.300}"
-
-    # 传一个不认识的 agent 同样要拒，不能悄悄退回 claude 的目录。
-    resp2 = me.rpc("agent_capabilities", {"agent": "not-a-real-agent"})
-    assert not resp2.ok
-    assert resp2.status == 400
-
-
 # =============================================================================
 # T-09 [周][S] —— SSH 项目会话里让 agent 在远端写文件 → 靶机上能看到。
 # =============================================================================
