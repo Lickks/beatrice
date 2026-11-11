@@ -202,6 +202,7 @@ export default function UsagePage() {
   const { start, end, days } = resolveRange(rangeState);
   const [data, setData] = useState<Overview | null>(null);
   const [prev, setPrev] = useState<Overview | null>(null);
+  const [focus, setFocus] = useState<string | null>(null);
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(true);
   const seq = useRef(0);
@@ -494,6 +495,7 @@ export default function UsagePage() {
                 title={granularity === "hour" ? "按小时趋势" : "按日趋势"}
                 desc={granularity === "hour" ? `${data.start_date} 每小时` : `${data.start_date} 至 ${data.end_date}`}
                 prev={prevView?.daily || null}
+                focus={focus}
                 actions={
                   <Segmented
                     value={granularity}
@@ -504,7 +506,7 @@ export default function UsagePage() {
                 daily={view.daily}
                 granularity={granularity}
               />
-              <InsightCard items={insights} desc={!prev ? "上一周期读不到，只看本期" : prev.start_date === prev.end_date ? `对比 ${prev.start_date.slice(5)} 全天` : `对比上一周期 ${prev.start_date.slice(5)} 至 ${prev.end_date.slice(5)}`} />
+              <InsightCard items={insights} focus={focus} onFocus={setFocus} desc={!prev ? "上一周期读不到，只看本期" : prev.start_date === prev.end_date ? `对比 ${prev.start_date.slice(5)} 全天` : `对比上一周期 ${prev.start_date.slice(5)} 至 ${prev.end_date.slice(5)}`} />
               </div>
             )}
 

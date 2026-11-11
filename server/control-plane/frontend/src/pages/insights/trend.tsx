@@ -84,7 +84,7 @@ const W = 1000;
 const H = 260;
 const label = (day: string, g: "day" | "hour") => (g === "hour" ? `${day.slice(11)}:00` : day.slice(5));
 
-function AreaChart({ rows, prev, metric, granularity }: { rows: DailyRow[]; prev: DailyRow[]; metric: (typeof METRICS)[number]; granularity: "day" | "hour" }) {
+function AreaChart({ rows, prev, metric, granularity, focus }: { rows: DailyRow[]; prev: DailyRow[]; metric: (typeof METRICS)[number]; granularity: "day" | "hour"; focus?: string | null }) {
   const [hover, setHover] = useState<number | null>(null);
   const plot = useRef<HTMLDivElement>(null);
   const cur = rows.map(metric.get);
@@ -102,7 +102,8 @@ function AreaChart({ rows, prev, metric, granularity }: { rows: DailyRow[]; prev
     const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
     setHover(Math.round(f * (rows.length - 1)));
   };
-  const h = hover !== null && hover < rows.length ? hover : null;
+  const pinned = focus ? rows.findIndex((r) => r.day === focus) : -1;
+  const h = hover !== null && hover < rows.length ? hover : pinned >= 0 ? pinned : null;
   const left = h === null ? 0 : (x(h) / W) * 100;
   return (
     <div className="area">
@@ -130,7 +131,7 @@ function AreaChart({ rows, prev, metric, granularity }: { rows: DailyRow[]; prev
         </svg>
         {h !== null && (
           <>
-            <i className="area-cursor" style={{ left: `${left}%` }} />
+            <i className={`area-cursor${hover === null ? " pinned" : ""}`} style={{ left: `${left}%` }} />
             <i className="area-dot" style={{ left: `${left}%`, top: `${(y(cur[h]) / H) * 100}%` }} />
             <div className={`area-tip${left > 60 ? " flip" : ""}`} style={{ left: `${left}%` }}>
               <b>{granularity === "hour" ? `${rows[h].day.slice(0, 10)} ${label(rows[h].day, "hour")}` : rows[h].day}</b>
@@ -173,12 +174,15 @@ export function TrendPanel({
   granularity = "day",
   loading,
   error,
+  focus,
 }: {
   title: ReactNode;
   desc?: ReactNode;
   actions?: ReactNode;
   daily: DailyRow[];
   prev?: DailyRow[] | null;
+  /** 洞察里点中的那一天 / 那一小时，图上钉住显示 */
+  focus?: string | null;
   granularity?: "day" | "hour";
   loading?: boolean;
   error?: string;
@@ -206,7 +210,7 @@ export function TrendPanel({
         <EmptyState loading />
       ) : daily.length ? (
         <>
-          <AreaChart rows={daily} prev={prev || []} metric={metric} granularity={granularity} />
+          <AreaChart rows={daily} prev={prev || []} metric={metric} granularity={granularity} focus={focus} />
           <div className="tp-legend">
             <span><i className="cur" />本期</span>
             {prev && prev.length === daily.length && <span><i className="prev" />上一周期</span>}
@@ -221,7 +225,8 @@ export function TrendPanel({
 
 // ---------- 洞察 ----------
 
-export type Insight = { key: string; tone: Tone; icon: ReactNode; title: ReactNode; detail?: ReactNode; to?: string };
+/** day：点这条时在趋势图上钉住的时间桶；to：点了跳去的页面。 */
+export type Insight = { key: string; tone: Tone; icon: ReactNode; title: ReactNode; detail?: ReactNode; to?: string; day?: string };
 
 type OpRow = { operator: string; operator_id?: string; total_tokens: number; total_cost_usd?: number; turns?: number };
 type ModelRow = { engine: string; model: string; total_tokens: number };
@@ -253,12 +258,27 @@ export function usageInsights(
   const ch = pctChange(total, prevTotal);
   if (ch !== null && Math.abs(ch) >= 5) {
     const costCh = pctChange(cur.totals?.total_cost_usd || 0, prev?.totals?.total_cost_usd);
+    // 归因：变化量里贡献最大的那个账号
+    const curOps = new Map(ops.map((r) => [r.operator, r.total_tokens]));
+    const keys = new Set([...curOps.keys(), ...prevOps.keys()]);
+    let who = "";
+    let part = 0;
+    for (const k of keys) {
+      const d = (curOps.get(k) || 0) - (prevOps.get(k) || 0);
+      if (Math.sign(d) === Math.sign(ch) && Math.abs(d) > Math.abs(part)) {
+        who = k;
+        part = d;
+      }
+    }
+    const share = who ? Math.round((Math.abs(part) / Math.abs(total - prevTotal)) * 100) : 0;
     out.push({
       key: "total",
       tone: "info",
       icon: ch > 0 ? <IcoUp /> : <IcoDown />,
       title: <>Token 比上期{ch > 0 ? "多" : "少"} <b>{pct(Math.abs(ch))}</b></>,
-      detail: `${fmt(prevTotal)} → ${fmt(total)}${costCh !== null ? `；费用${costCh >= 0 ? "涨" : "降"} ${pct(Math.abs(costCh))}` : ""}`,
+      detail: who && share >= 30
+        ? `主要因为 ${opts.nameOf(who)} ${part > 0 ? "多用" : "少用"}了 ${fmt(Math.abs(part))}（占变化的 ${Math.min(100, share)}%）${costCh !== null ? `；费用${costCh >= 0 ? "涨" : "降"} ${pct(Math.abs(costCh))}` : ""}`
+        : `${fmt(prevTotal)} → ${fmt(total)}${costCh !== null ? `；费用${costCh >= 0 ? "涨" : "降"} ${pct(Math.abs(costCh))}` : ""}`,
     });
   } else if (prev && prevTotal === 0) {
     out.push({ key: "total", tone: "info", icon: <IcoUp />, title: "上一周期没有用量，本期是新增", detail: `本期 ${fmt(total)} Token` });
@@ -277,7 +297,8 @@ export function usageInsights(
         tone: "info",
         icon: <IcoPeak />,
         title: `${hour ? `${Number(peak.day.slice(11))} 点` : peak.day.slice(5)}是用量高峰`,
-        detail: `${fmt(peak.total_tokens || 0)} Token，是${hour ? "小时" : "日"}均的 ${ratio.toFixed(1)} 倍`,
+        detail: `${fmt(peak.total_tokens || 0)} Token，是${hour ? "小时" : "日"}均的 ${ratio.toFixed(1)} 倍 · 点一下在图上定位`,
+        day: peak.day,
       });
     const idle = daily.filter((r) => !r.total_tokens).length;
     if (!hour && idle >= Math.max(2, daily.length / 3)) out.push({ key: "idle", tone: "off", icon: <IcoFlat />, title: `${daily.length} 天里有 ${idle} 天没有任何用量` });
@@ -370,7 +391,27 @@ export function usageInsights(
 const RANK: Record<Tone, number> = { bad: 0, warn: 1, ok: 2, info: 3, off: 4 };
 
 /** 洞察卡：最多 max 条，严重的排前面。 */
-export function InsightCard({ items, max = 6, desc, loading, error, className = "" }: { items: Insight[]; max?: number; desc?: ReactNode; loading?: boolean; error?: string; className?: string }) {
+const TONE_WORD: Record<Tone, string> = { bad: "风险", warn: "留意", ok: "良好", info: "变化", off: "提示" };
+
+export function InsightCard({
+  items,
+  max = 6,
+  desc,
+  loading,
+  error,
+  className = "",
+  focus,
+  onFocus,
+}: {
+  items: Insight[];
+  max?: number;
+  desc?: ReactNode;
+  loading?: boolean;
+  error?: string;
+  className?: string;
+  focus?: string | null;
+  onFocus?: (day: string | null) => void;
+}) {
   const shown = useMemo(() => items.map((it, i) => ({ it, i })).sort((a, b) => RANK[a.it.tone] - RANK[b.it.tone] || a.i - b.i).slice(0, max).map((x) => x.it), [items, max]);
   return (
     <Section title="洞察" desc={desc ?? "和上一周期对比，自动挑出值得注意的变化"} className={`insights ${className}`}>
@@ -380,18 +421,31 @@ export function InsightCard({ items, max = 6, desc, loading, error, className = 
         <EmptyState loading />
       ) : shown.length ? (
         <ul className="insight-list">
-          {shown.map((it) => {
+          {shown.map((it, i) => {
+            const lead = i === 0 && shown.length > 2;
             const body = (
               <>
                 <span className={`insight-ic ${it.tone}`}>{it.icon}</span>
                 <span className="insight-main">
+                  {lead && <span className={`tag ${it.tone === "bad" ? "bad" : it.tone === "warn" ? "warn" : it.tone === "ok" ? "ok" : "info"}`}>最该看 · {TONE_WORD[it.tone]}</span>}
                   <span className="insight-t">{it.title}</span>
                   {it.detail && <span className="insight-d">{it.detail}</span>}
                 </span>
-                {it.to && <span className="insight-go" aria-hidden>›</span>}
+                {(it.to || (it.day && onFocus)) && <span className="insight-go" aria-hidden>›</span>}
               </>
             );
-            return <li key={it.key}>{it.to ? <Link className="insight" to={it.to}>{body}</Link> : <div className="insight">{body}</div>}</li>;
+            const cls = `insight${lead ? " lead" : ""}${it.day && it.day === focus ? " on" : ""}`;
+            return (
+              <li key={it.key}>
+                {it.to ? (
+                  <Link className={cls} to={it.to}>{body}</Link>
+                ) : it.day && onFocus ? (
+                  <button type="button" className={cls} onClick={() => onFocus(it.day === focus ? null : it.day!)}>{body}</button>
+                ) : (
+                  <div className={cls}>{body}</div>
+                )}
+              </li>
+            );
           })}
         </ul>
       ) : (

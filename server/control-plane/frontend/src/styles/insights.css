@@ -242,7 +242,6 @@ a.insight:hover { background: var(--hover-soft); }
 .qgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .qcell { --tone: var(--t1); display: flex; flex-direction: column; gap: 4px; padding: 16px 20px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); min-width: 0; }
 .qcell:nth-child(4n) { border-right: 0; }
-.qcell:nth-last-child(-n + 4) { border-bottom: 0; }
 .qcell.tone-warn { --tone: var(--c-amber); } .qcell.tone-bad { --tone: var(--bad-fg); } .qcell.tone-ok { --tone: var(--ok); }
 .qcell-l { font-size: 12px; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .qcell-v { font-family: var(--font-num); font-size: 22px; font-weight: 650; color: var(--tone); font-variant-numeric: tabular-nums; line-height: 1.25; }
@@ -271,3 +270,24 @@ a.insight:hover { background: var(--hover-soft); }
   .qcell:nth-last-child(-n + 4) { border-bottom: 1px solid var(--line); }
   .qcell:nth-last-child(-n + 2) { border-bottom: 0; }
 }
+
+.area-cursor.pinned { border-left-style: solid; border-left-color: var(--t3); }
+button.insight { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 8px; border-radius: 10px; cursor: pointer; transition: background .15s; }
+button.insight:hover { background: var(--hover-soft); }
+.insight.on { background: var(--sel); }
+.insight.lead { align-items: flex-start; padding: 14px 12px; margin-bottom: 6px; border: 1px solid var(--line); background: var(--hover-soft); }
+.insight.lead .insight-ic { width: 40px; height: 40px; border-radius: 11px; }
+.insight.lead .insight-main { gap: 6px; }
+.insight.lead .tag { align-self: flex-start; }
+.insight.lead .insight-t { font-size: 16px; font-weight: 600; white-space: normal; }
+.insight.lead .insight-d { white-space: normal; font-size: 12.5px; line-height: 1.5; }
+.insight-go { margin-left: auto; }
+
+.qgroup { border-bottom: 1px solid var(--line); }
+.qgroup:last-child { border-bottom: 0; }
+.qgroup-l { display: block; padding: 12px 20px 0; font-size: 11.5px; font-weight: 600; letter-spacing: .04em; color: var(--t4); }
+.qgroup .qcell { border-bottom: 0; padding-top: 10px; }
+.ql-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.ql-list li { display: grid; grid-template-columns: minmax(0, 120px) minmax(0, 1fr); gap: 12px; align-items: center; font-size: 13px; }
+.ql-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t1); }
+.insight-d { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.45; }
