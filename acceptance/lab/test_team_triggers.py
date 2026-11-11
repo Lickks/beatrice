@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from lab import TEAM_FAKE_PRELUDE, Cp, Node, fake
+from lab import HAND_IN, REPLY_PARENT, TEAM_FAKE_PRELUDE, Cp, Node, fake
 from test_team_employees import add_member, must, new_employee, space_with_employees, team
 
 UNFINISHED = ("deferred", "queued", "dispatched", "running", "waiting_local_directory")
@@ -294,15 +294,14 @@ def test_mentions_in_code_do_not_trigger_employees(cp: Cp, me: Node) -> None:
 
 
 @pytest.mark.case("W-1039")
-@pytest.mark.weekly
-@pytest.mark.slow(1500)
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_employee_mention_steers_running_turn_of_the_mentioned_employee(cp: Cp, me: Node, engine: str) -> None:
     with space_with_employees(cp, me) as (sid, made):
-        a = new_employee(me, sid, made, access="space", engine=engine)["id"]
+        a = new_employee(me, sid, made, access="space", engine=engine, instructions=TEAM_FAKE_PRELUDE)["id"]
         b = new_employee(me, sid, made, access="space", engine=engine)["id"]
         issue = new_issue(me, sid, title="acc-steer-by-employee",
-                          description="Run the shell command `sleep 900`, then post a short comment saying done.",
+                          # A 这一轮挂着：每步回话前等 60 秒，B 的 @ 到时它还在跑
+                          description=fake(*[{"sleep": 60, "bash": "true"}] * 4, HAND_IN, {"text": "done"}),
                           assignee_type="employee", assignee_id=a)
         iid = issue["id"]
         try:
@@ -312,8 +311,12 @@ def test_employee_mention_steers_running_turn_of_the_mentioned_employee(cp: Cp, 
                 assert time.time() < deadline, "10 分钟内 A 的运行没进入 running"
                 time.sleep(3)
             # B 被成员叫起来，在评论里 @ 正在跑的 A
-            comment(me, iid, f"{m('employee', b)} Post exactly one comment on this issue, as a reply to this message, "
-                             f"that starts with {m('employee', a)} and says: acc steer from B. Do nothing else.")
+            # B 的脚本在这条评论里：回复这条评论、以 @A 开头。脚本里的 @A 把斜杠写成 JSON 的 \/，
+            # 否则成员这条评论本身就 @ 了 A，A 会被它另排一轮（假模型解 JSON 时还原成真的提及）
+            script = fake({"tool": "issue_comment_add", "input": {
+                "issue_id": iid, "parent": REPLY_PARENT, "content": f"{m('employee', a)} acc steer from B"}},
+                {"text": "done"})
+            comment(me, iid, f"{m('employee', b)} " + script.replace("mention://", "mention:\\/\\/"))
             deadline = time.time() + 900
             from_b: list[dict[str, Any]] = []
             while not from_b and time.time() < deadline:
