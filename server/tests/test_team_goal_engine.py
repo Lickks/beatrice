@@ -393,6 +393,36 @@ def test_missing_ledger_falls_back_and_counts_as_no_progress() -> None:
     assert latest(e, gid).progress is True and e.get(gid).no_progress == 0
 
 
+def test_a_round_that_moved_something_counts_as_progress() -> None:
+    e = Env()
+    gid = e.goal()["id"]
+    # 只写了账本、什么都没动：没进展
+    it = iterate(e, gid)
+    assert it.progress is False and e.get(gid).no_progress == 1
+    # 这一轮在目标下建了任务（还没人做、也没验收）：有进展
+    e.set_goal(gid, next_iteration_at=None)
+    step(e, gid)
+    issue = e.post(f"/spaces/{e.space}/issues", {"title": "write temp.py", "goal_id": gid})
+    write_ledger(e, gid)
+    finish(e, latest(e, gid).run_id)
+    step(e, gid)
+    assert latest(e, gid).progress is True and e.get(gid).no_progress == 0
+    # 这一轮目标下的任务运行跑完了（里程碑还没标、也没交审计）：有进展
+    e.set_goal(gid, next_iteration_at=None)
+    step(e, gid)
+    work = f"trun_{uuid.uuid4().hex}"
+    with e.h.ctx.session() as s:
+        s.add(tm.TeamRun(id=work, space_id=e.space, employee_id=e.emp2, kind="issue", issue_id=issue["id"], goal_id=gid,
+                         status="queued", trigger_source="assign", coalesced_comment_ids_json=[],
+                         delivered_comment_ids_json=[], context_json={}, issue_snapshot_json={}, engine="claude",
+                         created_at=iso()))
+    write_ledger(e, gid)
+    finish(e, latest(e, gid).run_id)
+    finish(e, work)
+    step(e, gid)
+    assert latest(e, gid).progress is True and e.get(gid).no_progress == 0
+
+
 def test_paused_goals_do_not_iterate() -> None:
     e = Env()
     g = e.goal()

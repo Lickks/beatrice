@@ -175,6 +175,19 @@ def wait_state(session: Session, goal: tm.TeamGoal) -> dict[str, Any] | None:
 # ---------------------------------------------------------------------------
 
 
+def _moved(session: Session, goal: tm.TeamGoal, it: tm.TeamGoalIteration) -> bool:
+    """这一轮动过东西没有（换路阶梯和退避用的「进展」）：目标下建了任务、目标下有任务运行跑完、或有里程碑完成。
+    只写账本、复述计划不算；评估多满足几条在 _settle 里另算。"""
+    I, R, L = tm.TeamIssue, tm.TeamRun, tm.TeamGoalLedgerEntry
+    checks = (
+        select(I.id).where(I.goal_id == goal.id, I.created_at >= it.started_at),
+        select(R.id).where(R.goal_id == goal.id, R.issue_id.is_not(None), R.status == "completed",
+                           R.created_at >= it.started_at),
+        select(L.id).where(L.goal_id == goal.id, L.kind == "milestone", L.status == "done", L.updated_at >= it.started_at),
+    )
+    return any(session.scalar(q.limit(1)) is not None for q in checks)
+
+
 class GoalEngine:
     def __init__(self, ctx: TeamContext) -> None:
         self.ctx = ctx
@@ -402,10 +415,7 @@ class GoalEngine:
         if it.submission and verdict is None:
             verdict = {"verdict": "not_met", "items": [], "summary": "The evaluation ended without reporting a verdict."}
             it.verdict_json, it.passed, it.total = verdict, 0, 0
-        done = session.scalar(select(func.count()).select_from(tm.TeamGoalLedgerEntry).where(
-            tm.TeamGoalLedgerEntry.goal_id == goal.id, tm.TeamGoalLedgerEntry.kind == "milestone",
-            tm.TeamGoalLedgerEntry.status == "done", tm.TeamGoalLedgerEntry.updated_at >= it.started_at))
-        progress = bool(done)
+        progress = _moved(session, goal, it)
         if it.passed is not None and it.passed > int(goal.best_passed or 0):
             progress, goal.best_passed = True, int(it.passed)
         it.progress = progress
