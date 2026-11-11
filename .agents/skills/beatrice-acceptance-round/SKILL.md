@@ -54,7 +54,7 @@ git fetch -q origin Beatrice && git show FETCH_HEAD:acceptance/ci/desktop_round.
 
 ### 4. 汇报
 
-只报三块：本轮范围（几个提交、从哪到哪）、用例结果（lab / 桌面各跑了哪些文件、几过几挂）、验收清单。有挂的，在最上面一行写清挂了哪条、嫌疑提交是哪几个。
+只报四块：本轮范围（几个提交、从哪到哪）、用例结果（lab / 桌面各跑了哪些文件、几过几挂）、验收清单，以及这批提交在清单里新增了几条端到端用例（`git diff <上一轮>..<本次> -- acceptance/用例清单.md | grep -c '^+| [A-Z]-'`），各标的是哪个「为什么下层测不到」标签。有挂的，在最上面一行写清挂了哪条、嫌疑提交是哪几个。
 
 定时任务里跑、而且本轮范围是空的（没有新提交）：调 `beatrice_scheduler` 的 `schedule_silence_current_run`，不打扰用户。
 
