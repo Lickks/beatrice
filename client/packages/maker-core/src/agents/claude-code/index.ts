@@ -153,7 +153,7 @@ import {
   resolveEffectiveCredentialModeFromAuthSource,
 } from '../credential-mode.js';
 import { repairForkedClaudeSessionJsonl, type RepairForkedClaudeJsonlResult } from './fork-jsonl-repair.js';
-import { resolveSideChatFork } from './side-chat-fork.js';
+import { applyForkSourceAliveEnv, resolveSideChatFork } from './side-chat-fork.js';
 import { ensureClaudeTranscriptInWorkingDir } from './transcript-relocation.js';
 import { findClaudeSessionJsonl } from './claude-projects-fs.js';
 import { normalizeClaudeSessionJsonlToolIds } from './jsonl-tool-id-normalize.js';
@@ -2965,6 +2965,8 @@ export class ClaudeCodeAgent extends BaseAgent {
         vendorForkFrom: vo.forkFromSdkSessionId,
       });
       const forkFromSdkSid = sideChatFork.forkFrom;
+      applyForkSourceAliveEnv(env, sideChatFork);
+      if (remoteEnv) applyForkSourceAliveEnv(remoteEnv, sideChatFork);
       const finalResumeAt = extra?.fresh ? undefined : (extra?.resumeSessionAt ?? baseResumeAt);
       const finalFork = extra?.fresh
         ? false

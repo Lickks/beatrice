@@ -29,3 +29,24 @@ export function resolveSideChatFork(input: SideChatForkInput): SideChatForkDecis
       : undefined;
   return forkFrom ? { forkFrom, forkSession: true } : { forkSession: false };
 }
+
+/**
+ * 告诉 CLI:分叉源(宿主任务)还活着。CLI 首启 resume 时会扫一遍继承来的转录,把
+ * 「有启动、没完成记录」的后台命令 / 子 agent 当成上个进程留下的孤儿,标 stopped
+ * 并发 task_notification —— 而那些其实是宿主正在跑的任务,侧边对话里就会冒出
+ * 几张无名的任务卡,模型也被告知宿主的服务「已停止」。
+ *
+ * 值是分叉时刻:CLI 只扫这之后的消息,继承的历史不扫;也不再把宿主的文件历史快照
+ * 拷进分叉(回退到宿主那段的检查点会盖掉宿主正在改的文件)。CLI 自己分叉活会话时
+ * 用的就是这个变量。每次建 query 都调:只在本次真分叉时带上,之后的重建一律去掉。
+ */
+export const RESUME_SOURCE_ALIVE_ENV = 'CLAUDE_CODE_RESUME_SOURCE_ALIVE';
+
+export function applyForkSourceAliveEnv(
+  env: Record<string, string>,
+  decision: SideChatForkDecision,
+  now: Date = new Date(),
+): void {
+  if (decision.forkFrom) env[RESUME_SOURCE_ALIVE_ENV] = now.toISOString();
+  else delete env[RESUME_SOURCE_ALIVE_ENV];
+}

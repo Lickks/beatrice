@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { resolveSideChatFork } from '../side-chat-fork';
+import { RESUME_SOURCE_ALIVE_ENV, applyForkSourceAliveEnv, resolveSideChatFork } from '../side-chat-fork';
 
 describe('resolveSideChatFork', () => {
   it('首启且指定了宿主转录：分叉，且 forkSession 必为真', () => {
@@ -39,5 +39,19 @@ describe('resolveSideChatFork', () => {
     expect(resolveSideChatFork({ ownSdkSessionId: null, vendorForkFrom: 42 })).toEqual({
       forkSession: false,
     });
+  });
+});
+
+describe('applyForkSourceAliveEnv', () => {
+  it('真分叉时带上分叉时刻，CLI 据此不把宿主还在跑的后台任务当孤儿', () => {
+    const env: Record<string, string> = { HOME: '/h' };
+    applyForkSourceAliveEnv(env, { forkFrom: 'host-sdk', forkSession: true }, new Date('2026-11-11T07:43:38.000Z'));
+    expect(env).toEqual({ HOME: '/h', [RESUME_SOURCE_ALIVE_ENV]: '2026-11-11T07:43:38.000Z' });
+  });
+
+  it('之后的重建（不再分叉）把它去掉，侧边对话自己的孤儿照常扫', () => {
+    const env: Record<string, string> = { [RESUME_SOURCE_ALIVE_ENV]: '2026-11-11T07:43:38.000Z' };
+    applyForkSourceAliveEnv(env, { forkSession: false });
+    expect(env).toEqual({});
   });
 });
