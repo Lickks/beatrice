@@ -74,10 +74,12 @@ done
 # 管理端的网关地址、Codex 认证模式存在库里，换代码不会跟着变：这个提交的 lab 有假模型，就把网关指向它
 # （它把没带 ACC-FAKE 的请求原样转给真网关），Codex 也走网关（订阅模式直连 ChatGPT，不经假模型；
 # 用例开跑时再切会和 Codex 守护进程的异步重启撞车）。没有假模型（部署的是加它之前的分支）就把网关指回真网关。
+# 对外访问地址也存在库里，钉成 compose 给控制面的那个，渠道绑定链接、分享链接才指向 lab 而不是同机生产。
+public="\"public_base_url\":\"http://$(sed -n 's/^AWB_LAB_HOST=//p' deploy/docker/.env.lab):8787\""
 if [ -n "$fake" ]; then
-  settings='{"gateway_base_url":"http://fake-model:3000","codex_auth_mode":"gateway"}'
+  settings="{$public,\"gateway_base_url\":\"http://fake-model:3000\",\"codex_auth_mode\":\"gateway\"}"
 else
-  settings="{\"gateway_base_url\":\"$(sed -n 's/^ANTHROPIC_BASE_URL=//p' deploy/docker/.env.lab)\"}"
+  settings="{$public,\"gateway_base_url\":\"$(sed -n 's/^ANTHROPIC_BASE_URL=//p' deploy/docker/.env.lab)\"}"
 fi
 admin_token=$(sed -n 's/^AWB_ADMIN_TOKEN=//p' deploy/docker/.env.lab)
 curl -fsS -m 30 -o /dev/null -X POST http://127.0.0.1:8787/rpc -H "Authorization: Bearer ${admin_token:-admin-docker-token}" \
