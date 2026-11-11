@@ -90,6 +90,13 @@ export function UsageProfile({ daily, models, actions }: { daily: ProfileDay[]; 
                 <em>{engineLabel(m.engine)} · {Math.round((m.total_tokens / mt) * 100)}%{m.total_cost_usd ? ` · ${fmtCost(m.total_cost_usd)}` : ""}</em>
               </span>
             ))}
+            {restT > 0 && (
+              <span>
+                <i style={{ background: "var(--t4)" }} />
+                <b>其他 {models.length - top.length} 个</b>
+                <em>{Math.round((restT / mt) * 100)}%</em>
+              </span>
+            )}
           </div>
         </div>
       )}

@@ -193,8 +193,9 @@ export default function LdapDirectoryPage() {
                     <span className="recon-big">{entries.length ? Math.round((bound / entries.length) * 100) : 0}<small>% 目录里的人已能用域账号登录</small></span>
                   </header>
                   <div className="recon-labels">
-                    <span style={{ flexGrow: Math.max(unprov + sug + bound, 0.0001) }}>AD 目录 · {entries.length} 人</span>
-                    <span style={{ flexGrow: Math.max(orphan, 0.0001), display: orphan ? undefined : "none" }}>只在 Beatrice</span>
+                    <span style={{ flexGrow: Math.max(unprov + sug, 0.0001), display: unprov + sug ? undefined : "none" }}>只在 AD · {unprov + sug}</span>
+                    <span className="both" style={{ flexGrow: Math.max(bound, 0.0001), display: bound ? undefined : "none" }}>两边都有 · {bound}</span>
+                    <span className="bea" style={{ flexGrow: Math.max(orphan, 0.0001), display: orphan ? undefined : "none" }}>只在 Beatrice · {orphan}</span>
                   </div>
                   <div className="recon-bar">
                     <button type="button" className="unprov" style={seg(unprov)} onClick={() => setFilter("unprovisioned")}><b>{unprov}</b>还没开号</button>
@@ -202,10 +203,7 @@ export default function LdapDirectoryPage() {
                     <button type="button" className="bound" style={seg(bound)} onClick={() => setFilter("bound")}><b>{bound}</b>已绑定</button>
                     <span className="orphan" style={seg(orphan)}><b>{orphan}</b>域里对不上</span>
                   </div>
-                  <div className="recon-labels low">
-                    <span style={{ flexGrow: Math.max(unprov + sug, 0.0001), display: unprov + sug ? undefined : "none" }} />
-                    <span style={{ flexGrow: Math.max(bound + orphan, 0.0001) }}>Beatrice 真人账号 · {bound + orphan} 个</span>
-                  </div>
+                  <p className="recon-sum">AD 目录 {entries.length} 人，Beatrice 真人账号 {bound + orphan} 个，两边合起来 {unprov + sug + bound + orphan} 个人</p>
                 </section>
               );
             })()}

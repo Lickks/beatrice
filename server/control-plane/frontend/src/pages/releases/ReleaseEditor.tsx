@@ -161,8 +161,8 @@ export default function ReleaseEditor({
                 <span>设备在用<b>{on} / {spread.total}</b></span>
               </div>
               <div>
-                <Ring value={health?.devices ? (health.crashDevices / health.devices) * 100 : 0} size={56} tone={health?.crashDevices ? "bad" : "ok"} label={health?.devices ? `${Math.round((health.crashDevices / health.devices) * 100)}%` : "—"} />
-                <span>崩溃过<b>{health ? `${health.crashDevices} 台 · ${health.crashes} 次` : "没有上报"}</b></span>
+                <Ring value={health?.devices ? (health.crashDevices / health.devices) * 100 : 0} size={56} tone={health?.crashDevices ? (health.devices < 5 ? "warn" : "bad") : "ok"} label={health?.devices ? `${health.crashDevices}/${health.devices}` : "—"} />
+                <span>崩溃过的设备<b>{health ? `${health.crashDevices} 台 · ${health.crashes} 次上报` : "没有上报"}</b>{health && health.devices < 5 && <em className="rel-few">样本少，只有 {health.devices} 台</em>}</span>
               </div>
               <div>
                 <Ring value={(plats / PLATFORMS.length) * 100} size={56} tone={plats === PLATFORMS.length ? "ok" : "warn"} label={`${plats}/${PLATFORMS.length}`} />
