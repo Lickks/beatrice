@@ -919,3 +919,4 @@ button.ent { height: auto; font-weight: 400; text-align: left; white-space: norm
 .segbar-legend .dot { margin: 0; }
 .segbar-legend b { font-weight: 600; color: var(--t1); font-variant-numeric: tabular-nums; }
 .segbar-legend .zero { opacity: .55; }
+.stat-v .inline-text, .stat-v .inline-select-value { white-space: nowrap; }
