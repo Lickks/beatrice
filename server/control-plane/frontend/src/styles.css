@@ -988,3 +988,4 @@ button.ent { height: auto; font-weight: 400; text-align: left; white-space: norm
 main.main .acc-head-id h2, main.main .team-title, main.main h2.nw-name { font-size: 26px; font-weight: 700; line-height: 34px; letter-spacing: -0.01em; }
 /* 工具栏里的第二行：数字条件、清除等，整行另起，与第一行左对齐 */
 .toolbar-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex-basis: 100%; order: 10; }
+.stat-v .mono-v { font-family: var(--mono); font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }

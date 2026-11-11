@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { listNodes, type ControlPlaneNode } from "../api";
 import { useAuth } from "../auth";
-import { ErrorBar, PageBody, PageHeader } from "../components/ui";
-import { IconRefresh } from "../icons";
+import { ErrorBar, PageBody, PageHeader, Stat, Stats } from "../components/ui";
+import { IconBox, IconRefresh, IconServer, IconSpark } from "../icons";
 import EngineMatrix from "./nodes/EngineMatrix";
 import NodeImages from "./nodes/NodeImages";
 import { message, useEngineVersions } from "./nodes/shared";
@@ -31,6 +31,26 @@ export default function NodeUpgradePage() {
     const copy = new URLSearchParams(current); copy.set("tab", next); copy.delete("action"); return copy;
   }, { replace: true });
   const refresh = () => { setError(""); void loadNodes(); void reload(true); };
+  // 每个引擎：最新版本、已是最新 / 可更新 / 读不到的节点数
+  const engineStat = (engine: "claude" | "codex") => {
+    const got = nodes.map((n) => versions[n.id]?.[engine] || "");
+    const known = got.filter(Boolean);
+    const fresh = latest[engine] ? known.filter((v) => v === latest[engine]).length : 0;
+    const stale = latest[engine] ? known.length - fresh : 0;
+    return { latest: latest[engine] || "", fresh, stale, unknown: got.length - known.length };
+  };
+  const engineCard = (engine: "claude" | "codex", label: string, icon: JSX.Element) => {
+    const st = engineStat(engine);
+    return (
+      <Stat
+        icon={icon}
+        tone={st.stale ? "warn" : st.latest && !st.unknown && nodes.length ? "ok" : undefined}
+        label={`${label} 最新版本`}
+        value={<span className="mono-v">{st.latest || (checking ? "检查中…" : "未检查")}</span>}
+        sub={checking && !st.fresh && !st.stale ? "正在读取各节点版本…" : `${st.fresh} 台已是最新${st.stale ? ` · ${st.stale} 台可更新` : ""}${st.unknown ? ` · ${st.unknown} 台读不到` : ""}`}
+      />
+    );
+  };
 
   return <>
     <PageHeader
@@ -44,6 +64,11 @@ export default function NodeUpgradePage() {
         <button type="button" role="tab" aria-selected={tab === "engines"} className={`tab${tab === "engines" ? " active" : ""}`} onClick={() => setTab("engines")}>引擎版本</button>
         <button type="button" role="tab" aria-selected={tab === "images"} className={`tab${tab === "images" ? " active" : ""}`} onClick={() => setTab("images")}>节点镜像</button>
       </nav>
+      {tab === "engines" && <Stats>
+        {engineCard("claude", "Claude Code", <IconSpark />)}
+        {engineCard("codex", "Codex", <IconBox />)}
+        <Stat icon={<IconServer />} label="执行节点" value={nodes.length} sub={`${nodes.filter((n) => n.status === "online").length} 台在线`} />
+      </Stats>}
       {tab === "engines"
         ? <EngineMatrix nodes={nodes} latest={latest} versions={versions} checking={checking} preselect={{ nodeId, engine: params.get("engine") || "" }}
           onCheck={() => void reload(true)} onReloadVersions={reload} onError={setError} />

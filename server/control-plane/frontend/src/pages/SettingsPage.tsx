@@ -23,8 +23,8 @@ import {
 } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
-import { EmptyState, ErrorBar, Field, Fields, RelTime, Section, SettingsRow, StatusDot, Switch } from "../components/ui";
-import { IconRefresh } from "../icons";
+import { EmptyState, ErrorBar, Field, Fields, RelTime, Section, SettingsRow, Stat, Stats, StatusDot, Switch } from "../components/ui";
+import { IconBox, IconLayers, IconRefresh, IconSpark } from "../icons";
 import { enumLabel } from "../labels";
 import {
   AUTH_LABELS,
@@ -394,6 +394,33 @@ export default function SettingsPage() {
 
       {section === "overview" && (
         <>
+          <Stats>
+            <Stat
+              icon={<IconSpark />}
+              tone={!settings ? undefined : engineReady ? "ok" : "warn"}
+              label="引擎"
+              value={!settings ? "—" : engineReady ? "就绪" : enumLabel(engineStatus)}
+              sub={settings?.engine?.error || "Claude Code / Codex 能否正常出模型"}
+            />
+            {MODEL_ENGINES.map((engine) => (
+              <Stat
+                key={engine}
+                icon={<IconLayers />}
+                label={`${MODEL_ENGINE_LABELS[engine]} 目录`}
+                value={settings ? engineCatalogView(settings, engine).models.length : "—"}
+                unit="个模型"
+                sub={settings ? enumLabel(modes[engine]) : undefined}
+              />
+            ))}
+            <Stat
+              icon={<IconBox />}
+              tone={release ? "ok" : undefined}
+              label="当前发版"
+              value={<span className="mono-v">{release ? `v${release.version}` : "—"}</span>}
+              sub={release ? release.date || undefined : releaseError || "当前没有已发布版本"}
+            />
+          </Stats>
+
           <Section
             title="引擎"
             actions={
@@ -408,42 +435,42 @@ export default function SettingsPage() {
             {!settings ? (
               <EmptyState loading />
             ) : (
-              <Fields min={260}>
-                <Field label="引擎运行状态" wide hint={settings.engine?.error || "Claude Code / Codex 引擎能否正常出模型"}>
-                  <StatusDot tone={engineReady ? "ok" : engineStatus ? "warn" : "off"}>{engineReady ? "就绪" : enumLabel(engineStatus)}</StatusDot>
-                </Field>
-                {MODEL_ENGINES.flatMap((engine) => [
-                  <Field key={`auth-${engine}`} label={`${MODEL_ENGINE_LABELS[engine]} 认证模式`}>{enumLabel(modes[engine])}</Field>,
-                  <Field key={`oneshot-${engine}`} label={`${MODEL_ENGINE_LABELS[engine]} 辅助模型`}>
-                    {settings.oneshot?.[engine] || <span className="muted">自动（目录里最轻量的）</span>}
-                  </Field>,
-                  <Field key={`catalog-${engine}`} label={`${MODEL_ENGINE_LABELS[engine]} 目录`}>{catalogRow(engine)}</Field>,
-                ])}
-              </Fields>
+              MODEL_ENGINES.map((engine) => (
+                <SettingsRow key={engine} label={`${MODEL_ENGINE_LABELS[engine]}`} desc={<>辅助模型 {settings.oneshot?.[engine] || "自动（目录里最轻量的）"}</>}>
+                  <span className="tag">{enumLabel(modes[engine])}</span>
+                  {catalogRow(engine)}
+                  <button type="button" className="quiet sm" onClick={() => setSection("auth")}>认证方式 →</button>
+                </SettingsRow>
+              ))
             )}
           </Section>
 
           {settings && (
             <Section title="连接">
-              <Fields min={260}>
-                <Field label="模型网关"><span className="mono">{saved.gatewayUrl || "-"}</span></Field>
-                <Field label="对外地址"><span className="mono">{saved.publicUrl || "-"}</span></Field>
-                <Field label="GitLab 反馈">
-                  <StatusDot tone={settings.gitlab?.configured ? "ok" : "off"}>{settings.gitlab?.configured ? "已就绪" : "未完整配置"}</StatusDot>
-                </Field>
-              </Fields>
+              <SettingsRow label="对外地址" desc="客户端登录时连接的地址">
+                <span className="mono">{saved.publicUrl || "-"}</span>
+                <button type="button" className="quiet sm" onClick={() => setSection("access")}>修改 →</button>
+              </SettingsRow>
+              <SettingsRow label="模型网关" desc="两个引擎共用的上游地址">
+                <span className="mono">{saved.gatewayUrl || "-"}</span>
+                <button type="button" className="quiet sm" onClick={() => setSection("access")}>修改 →</button>
+              </SettingsRow>
+              <SettingsRow label="GitLab 反馈" desc="客户端「反馈问题」提到的 GitLab 项目">
+                <StatusDot tone={settings.gitlab?.configured ? "ok" : "off"}>{settings.gitlab?.configured ? "已就绪" : "未完整配置"}</StatusDot>
+                <button type="button" className="quiet sm" onClick={() => setSection("gitlab")}>配置 →</button>
+              </SettingsRow>
             </Section>
           )}
 
           <Section title="当前发版" actions={<Link className="link" to="/client-releases">管理发版</Link>}>
             {releaseError && <Note tone="warn">{releaseError}</Note>}
             {release ? (
-              <Fields min={160}>
-                <Field label="版本" strong>{release.version}</Field>
-                <Field label="发布日期">{release.date || "-"}</Field>
-                <Field label="状态">{enumLabel(release.status)}</Field>
-                <Field label="中文公告" wide>{releaseTopics.map((topic) => topic.text).filter(Boolean).join("；") || <span className="muted">未填写</span>}</Field>
-              </Fields>
+              <>
+                <SettingsRow label={<span className="mono">v{release.version}</span>} desc={`发布于 ${release.date || "-"}`}>
+                  <span className="badge ok">{enumLabel(release.status)}</span>
+                </SettingsRow>
+                <SettingsRow label="中文公告" desc={releaseTopics.map((topic) => topic.text).filter(Boolean).join("；") || "未填写"} />
+              </>
             ) : (
               !releaseError && <EmptyState>当前没有已发布版本</EmptyState>
             )}

@@ -160,3 +160,17 @@ a.ins-row:hover { background: var(--hover-soft); }
 .rel-plats { display: inline-flex; gap: 4px; flex-wrap: wrap; }
 .rel-plats .tag { font-family: var(--mono); font-size: 11px; }
 .rel-plats .tag.off { opacity: .55; }
+
+/* 客户端发版：列表 + 右侧当前版本 */
+.rel-split { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+.rel-split-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.rel-split-main .ltable { margin: 0; }
+.rel-aside { position: sticky; top: 76px; display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; }
+.rel-aside h3 { margin: 4px 0 0; font-size: 13px; font-weight: 600; color: var(--t2); }
+.rel-aside h3:first-child { margin-top: 0; }
+.rel-aside-ver { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rel-aside-ver b { font-size: 20px; font-weight: 650; }
+.rel-plats.col { flex-direction: column; align-items: flex-start; }
+.rel-topics { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--t2); line-height: 1.5; }
+.rel-none { margin: 0; font-size: 12.5px; }
+@media (max-width: 1100px) { .rel-split { grid-template-columns: 1fr; } .rel-aside { position: static; } }

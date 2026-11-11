@@ -3,6 +3,7 @@
 /** 总 token 用中文量级：万 / 亿（不用 k/M），与账号详情用量页一致 */
 export function fmt(n: number) {
   const v = Number(n) || 0;
+  if (v === 0) return "0";
   if (Math.abs(v) >= 100_000_000) return `${(v / 100_000_000).toFixed(2).replace(/\.?0+$/, "")}亿`;
   return `${(v / 10_000).toFixed(2).replace(/\.?0+$/, "")}万`;
 }

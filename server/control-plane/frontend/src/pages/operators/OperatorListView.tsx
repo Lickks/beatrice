@@ -131,7 +131,7 @@ export default function OperatorListView({
   const dragging = rows.find((row) => row.id === dragId) || null;
   const showNodeCol = view !== "node";
   const showGroupCol = view !== "group";
-  const colCount = 7 + (showNodeCol ? 1 : 0) + (showGroupCol ? 1 : 0);
+  const colCount = 6 + (showNodeCol ? 1 : 0) + (showGroupCol ? 1 : 0);
 
   const toggle = (id: string) =>
     setPicked((cur) => {
@@ -228,12 +228,11 @@ export default function OperatorListView({
             </div>
           </div>
         </td>
-        <td>{isAi(row) ? "数字员工" : "真人"}</td>
         {showNodeCol && <td>{nodeCell(row)}</td>}
-        {showGroupCol && <td>{row.model_group_name || <span className="faint">未挂组</span>}</td>}
-        <td>{pct !== undefined ? <Meter value={pct} fill warnAt={79} badAt={99} /> : <span className="faint">—</span>}</td>
-        <td className="r">{running || <span className="faint">—</span>}</td>
-        <td>{isAi(row) ? <span className="faint">—</span> : <RelTime value={row.last_login_at} empty="从未" />}</td>
+        {showGroupCol && <td>{row.model_group_name || <span className="tag" title="没挂模型分组，按默认分组算">默认分组</span>}</td>}
+        <td>{pct !== undefined ? <Meter value={pct} fill warnAt={79} badAt={99} /> : <span className="faint" title="不限额，或归属节点读不到">—</span>}</td>
+        <td className="r num">{running ? <span className="badge info">{running}</span> : <span className="faint">0</span>}</td>
+        <td>{isAi(row) ? <span className="faint">不登录</span> : <RelTime value={row.last_login_at} empty="从未登录" />}</td>
         <td><StatusDot tone={lifecycleTone(life)}>{lifecycleLabel(life)}</StatusDot></td>
       </tr>
     );
@@ -311,7 +310,6 @@ export default function OperatorListView({
                 <tr>
                   <th className="ck-col" />
                   <th>账号</th>
-                  <th>类型</th>
                   {showNodeCol && <th>节点</th>}
                   {showGroupCol && <th>模型分组</th>}
                   <th>5 小时额度</th>
