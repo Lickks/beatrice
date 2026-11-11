@@ -1,9 +1,9 @@
 /**
  * 「进展」里的一轮（目标闭环的一轮：负责人推进 → 等目标下其它运行跑完 → 评估）。
  * 标题行照任务页时间线的「N 条动态」：左边箭头（进行中的轮是转圈、一直展开），「第几轮」+ 这一轮做了什么
- * （派了几个任务、交了审计、评估结论），右边 token 数和时间。不标有没有进展：那只是平台换路阶梯用的（ADR-0046）。
- * 展开后这一轮的运行按负责人、任务、评估排，每行是 状态图标 → 头像 → 名字 → 做了什么（任务用评论里的任务引用）→ 用时 →
- * 执行记录图标（和任务页同一个）；在跑的是任务页同款实时运行卡（InlineRunBlock）。评估那一行下面直接写一句结论；
+ * （派了几个任务、交了审计、评估结论、用了多少 token），右边时间。不标有没有进展：那只是平台换路阶梯用的（ADR-0046）。
+ * 展开后这一轮的运行按负责人、任务、评估排，每行是 状态图标 → 头像 → 名字 → 做了什么（任务用评论里的任务引用），
+ * 行尾是执行记录图标（和任务页同一个）；在跑的是任务页同款实时运行卡（InlineRunBlock）。评估那一行下面直接写一句结论；
  * 负责人交了完成审计时，那一行整行可点、箭头在行尾，审计接在下面。
  */
 import { AlertCircle, CheckCircle2, ChevronRight, ListChecks, Loader2, ScrollText, XCircle } from 'lucide-react';
@@ -11,7 +11,6 @@ import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
-import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
 import { ActorAvatar } from '../avatar/ActorAvatar';
@@ -19,7 +18,6 @@ import { MentionChip } from '../comments/MentionChip';
 import { TeamTip } from '../components/TeamTip';
 import { TimeLabel } from '../components/TimeLabel';
 import { InlineRunBlock } from '../issues/detail/InlineRunBlock';
-import { runElapsedMs } from '../issues/detail/runTime';
 import { isActiveRun, type TeamRun } from '../issues/types';
 import { fmtTokens } from '../usage/model';
 import { RowChevron } from './GoalSections';
@@ -74,7 +72,7 @@ function TranscriptButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-/** 跑完的运行一行；`below` 在名字下面对齐；`onToggle` 时整行可点、行尾箭头 */
+/** 跑完的运行一行；`below` 在名字下面对齐；`onToggle` 时整行可点、箭头在执行记录图标左边 */
 function RunLine({ run, role, what, onTranscript, below, open, onToggle }: {
   run: TeamRun;
   role: RoundRunRole;
@@ -84,8 +82,6 @@ function RunLine({ run, role, what, onTranscript, below, open, onToggle }: {
   open?: boolean;
   onToggle?: () => void;
 }) {
-  const { t: tc } = useTranslation();
-  const elapsed = runElapsedMs(run, Date.now());
   const Icon = run.status === 'failed' ? AlertCircle : run.status === 'cancelled' ? XCircle : role === 'evaluation' ? ListChecks : CheckCircle2;
   return (
     <div
@@ -104,7 +100,6 @@ function RunLine({ run, role, what, onTranscript, below, open, onToggle }: {
         <span className="max-w-[30%] shrink-0 truncate font-medium text-[var(--text-primary)]">{run.employee_name}</span>
         <span className="min-w-0 flex-1 truncate text-[var(--text-secondary)]">{what}</span>
         {onToggle && <RowChevron open={!!open} />}
-        {elapsed != null && <span className="shrink-0 text-xs tabular-nums text-[var(--text-tertiary)]">{formatSessionDuration(elapsed, tc)}</span>}
         <TranscriptButton onClick={() => onTranscript(run)} />
       </div>
       {below && <div className="pl-12">{below}</div>}
@@ -134,6 +129,7 @@ export function RoundItem({ iteration: it, runs, issues, live, onChanged }: {
   if (inProgress) did.push(t(it.phase === 'evaluating' ? 'round.evaluating' : 'round.running'));
   else if (verdictText) did.push(t('round.evaluated', { verdict: verdictText }));
   if (it.phase === 'abandoned') did.push(t('iteration.abandoned'));
+  if (it.tokens > 0) did.push(t('round.tokens', { tokens: fmtTokens(it.tokens) }));
 
   const entries = roundRuns(it, runs);
   const audit = it.submission.trim();
@@ -168,11 +164,6 @@ export function RoundItem({ iteration: it, runs, issues, live, onChanged }: {
       )}
       <span className="shrink-0 font-medium text-[var(--text-primary)]">{t('iteration.seq', { n: it.seq })}</span>
       <span className="min-w-0 flex-1 truncate text-[var(--text-secondary)]">{did.join(' · ')}</span>
-      {it.tokens > 0 && (
-        <span className="shrink-0 text-xs tabular-nums text-[var(--text-tertiary)]" title={t('round.tokens')}>
-          {fmtTokens(it.tokens)}
-        </span>
-      )}
     </>
   );
 

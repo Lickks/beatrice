@@ -82,7 +82,7 @@
     "commented": "留言"
   },
   "event": {
-    "achieved": "已達成",
+    "achieved": "目標已達成",
     "reopened": "已重開",
     "cancelled": "已取消",
     "paused": "目標已暫停",
@@ -258,7 +258,7 @@
   },
   "evaluation": {
     "title": "最近一次評估",
-    "when": "第 {{n}} 輪 · {{time}}",
+    "when": "第 {{n}} 輪評估：{{verdict}} · {{time}}",
     "none": "還沒評估過。負責人認為做完了會先自查，再交給獨立的評估逐條核對。",
     "verdict": {
       "met": "達成",
@@ -282,6 +282,6 @@
     "started_other": "派了 {{count}} 個任務",
     "evaluated": "評估：{{verdict}}",
     "auditDone": "交了完成審計",
-    "tokens": "這一輪用的 token"
+    "tokens": "{{tokens}} token"
   }
 }

@@ -289,7 +289,7 @@ test(acc.case('D-2252', '（周档）负责人交审计、独立评估判达成�
   await seen(page.getByText('已达成').first(), '详情状态不是「已达成」');
   const card = page.getByTestId('goal-evaluation');
   await seen(card.locator(`[title="满足 ${n} / ${n} 条"]`).getByText(`${n} / ${n}`), '「达成条件」标题旁的胶囊没写满足条数');
-  await seen(card.locator('[data-verdict="met"]').getByText('达成', { exact: true }), '「达成条件」结论不是「达成」');
+  await seen(card.locator('header [data-verdict="met"]').getByText(/^第 \d+ 轮评估：达成 · /), '「达成条件」标题行没写「第 N 轮评估：达成」');
   if (ev.summary) await seen(card.getByText(ev.summary, { exact: true }), '「达成条件」没写评估总结');
   const items = card.getByRole('list', { name: '逐条结论', exact: true }).locator('li');
   assert.equal(await items.count(), n, '逐条结论的条数和评估交的不一样');

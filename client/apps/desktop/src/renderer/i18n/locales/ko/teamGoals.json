@@ -82,7 +82,7 @@
     "commented": "댓글"
   },
   "event": {
-    "achieved": "달성",
+    "achieved": "목표 달성",
     "reopened": "다시 열림",
     "cancelled": "취소됨",
     "paused": "목표 일시 중지",
@@ -258,7 +258,7 @@
   },
   "evaluation": {
     "title": "최근 평가",
-    "when": "{{n}}회차 · {{time}}",
+    "when": "{{n}}회차 평가: {{verdict}} · {{time}}",
     "none": "아직 평가하지 않았습니다. 담당자가 끝났다고 판단하면 스스로 점검한 뒤, 독립 평가가 조건을 하나씩 확인합니다.",
     "verdict": {
       "met": "달성",
@@ -282,6 +282,6 @@
     "started_other": "작업 {{count}}개 생성",
     "evaluated": "평가: {{verdict}}",
     "auditDone": "완료 감사 제출",
-    "tokens": "이번 라운드 token"
+    "tokens": "{{tokens}} token"
   }
 }

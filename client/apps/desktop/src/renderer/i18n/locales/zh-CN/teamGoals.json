@@ -82,7 +82,7 @@
     "commented": "留言"
   },
   "event": {
-    "achieved": "已达成",
+    "achieved": "目标已达成",
     "reopened": "已重开",
     "cancelled": "已取消",
     "paused": "目标已暂停",
@@ -258,7 +258,7 @@
   },
   "evaluation": {
     "title": "最近一次评估",
-    "when": "第 {{n}} 轮 · {{time}}",
+    "when": "第 {{n}} 轮评估：{{verdict}} · {{time}}",
     "none": "还没评估过。负责人认为做完了会先自查，再交给独立的评估逐条核对。",
     "verdict": {
       "met": "达成",
@@ -282,6 +282,6 @@
     "started_other": "派了 {{count}} 个任务",
     "evaluated": "评估：{{verdict}}",
     "auditDone": "交了完成审计",
-    "tokens": "这一轮用的 token"
+    "tokens": "{{tokens}} token"
   }
 }

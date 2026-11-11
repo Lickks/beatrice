@@ -82,7 +82,7 @@
     "commented": "コメント"
   },
   "event": {
-    "achieved": "達成",
+    "achieved": "目標を達成",
     "reopened": "再オープン",
     "cancelled": "キャンセル",
     "paused": "目標を一時停止",
@@ -258,7 +258,7 @@
   },
   "evaluation": {
     "title": "最新の評価",
-    "when": "第 {{n}} ラウンド · {{time}}",
+    "when": "第 {{n}} ラウンドの評価：{{verdict}} · {{time}}",
     "none": "まだ評価していません。担当者が完了したと判断すると自己監査を行い、その後に独立した評価が条件を 1 つずつ確認します。",
     "verdict": {
       "met": "達成",
@@ -282,6 +282,6 @@
     "started_other": "タスクを {{count}} 件作成",
     "evaluated": "評価：{{verdict}}",
     "auditDone": "完了監査を提出",
-    "tokens": "このラウンドの token"
+    "tokens": "{{tokens}} token"
   }
 }

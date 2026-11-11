@@ -85,7 +85,7 @@
     "commented": "commented"
   },
   "event": {
-    "achieved": "Achieved",
+    "achieved": "Goal achieved",
     "reopened": "Reopened",
     "cancelled": "Cancelled",
     "paused": "Goal paused",
@@ -261,7 +261,7 @@
   },
   "evaluation": {
     "title": "Latest evaluation",
-    "when": "Iteration {{n}} · {{time}}",
+    "when": "Iteration {{n}} evaluation: {{verdict}} · {{time}}",
     "none": "Not evaluated yet. When the owner thinks it's done, it audits its own work, then an independent evaluation checks every condition.",
     "verdict": {
       "met": "Achieved",
@@ -285,6 +285,6 @@
     "started_other": "started {{count}} issues",
     "evaluated": "evaluation: {{verdict}}",
     "auditDone": "submitted the completion audit",
-    "tokens": "Tokens used this iteration"
+    "tokens": "{{tokens}} tokens"
   }
 }

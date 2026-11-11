@@ -3,7 +3,7 @@
  * 新建弹窗和详情页的「修改目标」共用一套输入。详情页上达成条件和最近一次评估合成一张清单，其余三段折叠在「目标约定」里。
  * 详情页的折叠照任务页：区块（目标约定、工作记录）箭头在标题左边；行里能再展开的（证据、完成审计）整行可点、箭头在行尾。
  */
-import { CheckCircle2, ChevronDown, ChevronRight, Circle, CircleSlash, Info, XCircle } from 'lucide-react';
+import { CheckCircle2, ChevronDown, ChevronRight, Circle, Info, XCircle } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -220,10 +220,9 @@ export function GoalSectionsView({ goal, className }: { goal: TeamGoal; classNam
   );
 }
 
-const VERDICT_ICON = {
+const ITEM_ICON = {
   met: <CheckCircle2 size={14} className="shrink-0 text-[var(--diff-add-fg)]" aria-hidden />,
   not_met: <XCircle size={14} className="shrink-0 text-[var(--error-fg)]" aria-hidden />,
-  stop: <CircleSlash size={14} className="shrink-0 text-[var(--warning-fg)]" aria-hidden />,
 };
 
 /** 一条达成条件：有证据时整行可点、行尾箭头，证据接在条件下面 */
@@ -232,7 +231,7 @@ function EvaluationItemRow({ item }: { item: GoalEvaluation['items'][number] }) 
   const [open, setOpen] = useState(false);
   const head = (
     <>
-      {item.met ? VERDICT_ICON.met : VERDICT_ICON.not_met}
+      {item.met ? ITEM_ICON.met : ITEM_ICON.not_met}
       <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-sm">{item.condition}</span>
     </>
   );
@@ -259,7 +258,7 @@ function EvaluationItemRow({ item }: { item: GoalEvaluation['items'][number] }) 
 
 /**
  * 达成条件：最近一次评估逐条的结论（点有证据的那条，证据接在下面）；还没评估过就按达成条件一行一条列出，都写「未评估」。
- * 标题旁是满足几条的胶囊和评估是哪一轮、什么时候。
+ * 标题旁是满足几条的胶囊和「第几轮评估：结论 · 时间」，评估总结写在卡片上面。
  */
 /** 正文「达成条件」一节的锚点，目标右栏「进度」点了滚过来 */
 export const GOAL_DONE_WHEN_ID = 'goal-done-when';
@@ -276,17 +275,20 @@ export function DoneConditions({ goal, evaluation }: { goal: TeamGoal; evaluatio
         <h2 className="text-sm font-medium">{t('section.done_when')}</h2>
         {items.length > 0 && <CountPill title={t('evaluation.progress', { met, total: items.length })}>{`${met} / ${items.length}`}</CountPill>}
         <span className="text-12 text-[var(--text-tertiary)]">
-          {evaluation ? t('evaluation.when', { n: evaluation.iteration, time: timeLabel(evaluation.at) }) : t('evaluation.none')}
+          {evaluation ? (
+            <span data-verdict={evaluation.verdict}>
+              {t('evaluation.when', { n: evaluation.iteration, verdict: t(`evaluation.verdict.${evaluation.verdict}`), time: timeLabel(evaluation.at) })}
+            </span>
+          ) : (
+            t('evaluation.none')
+          )}
         </span>
       </header>
+      {/* 总结放在卡片外面，卡片里只有逐条条件，和标题旁的条数对得上 */}
+      {evaluation?.summary && (
+        <p className="mb-3 whitespace-pre-wrap break-words text-13 leading-[1.6] text-[var(--text-secondary)]">{evaluation.summary}</p>
+      )}
       <div className="overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
-        {evaluation && (
-          <div className="flex items-start gap-2 border-b border-[var(--border-default)] px-3 py-2 text-sm" data-verdict={evaluation.verdict}>
-            <span className="mt-[3px] flex">{VERDICT_ICON[evaluation.verdict]}</span>
-            <span className="font-medium">{t(`evaluation.verdict.${evaluation.verdict}`)}</span>
-            {evaluation.summary && <span className="min-w-0 flex-1 text-[var(--text-secondary)]">{evaluation.summary}</span>}
-          </div>
-        )}
         <ul className="divide-y divide-[var(--border-default)]" aria-label={t('evaluation.items')}>
           {items.length
             ? items.map((item, i) => <EvaluationItemRow key={i} item={item} />)
