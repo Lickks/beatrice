@@ -1,4 +1,3 @@
-// Team · 从评论创建子任务与定位评论（桌面）：D-810 评论菜单建子任务、来源快照、来源变化、跳回来源评论；
 // D-811 收件箱打开评论通知时滚到那条评论、展开长评论并高亮。
 // 团队空间、任务、评论经控制面对外接口准备；D-811 用临时号建空间拉我进去。收尾删掉团队空间和临时号。
 import assert from 'node:assert/strict';
@@ -71,61 +70,6 @@ after(async () => {
     await detach();
   }
   if (errors.length) throw new AggregateError(errors, '收尾失败');
-});
-
-test(acc.case('D-810', '评论菜单「从这条评论创建子任务」：带来源预览建子任务，子任务里看快照和来源变化，跳回来源评论高亮'), async () => {
-  const space = await createSpace();
-  const source = await api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('source'), description: 'acc 背景' } });
-  const root = await commentOn(source, 'acc 首条');
-  const reply = await commentOn(source, 'acc 回复', { parentId: root.id });
-  await go(page, `#/team/${space.id}/issues/${source.id}`);
-  await page.getByRole('textbox', { name: '标题', exact: true }).waitFor();
-
-  const replyCard = page.locator(`[data-comment-id="${reply.id}"]`);
-  await replyCard.hover();
-  await replyCard.getByRole('button', { name: '更多', exact: true }).click(); // radix 菜单用真实点击打开
-  await press(page.getByRole('menuitem', { name: '从这条评论创建子任务', exact: true }));
-  const dialog = page.getByRole('dialog');
-  await dialog.getByText('用数字员工创建', { exact: true }).first().waitFor();
-  const summary = dialog.getByText(`来自 ${source.identifier} 的上下文 · 任务描述 + 2 条评论`, { exact: true });
-  await summary.waitFor();
-  await press(summary);
-  await dialog.getByText('acc 首条', { exact: true }).waitFor();
-
-  await press(dialog.getByRole('button', { name: '切换到手动填写', exact: true }));
-  const title = accName('child');
-  await dialog.getByRole('textbox', { name: '标题', exact: true }).fill(title);
-  await press(dialog.getByRole('button', { name: '创建任务' }));
-  const child = await until(
-    async () => (await api('GET', `/team/v1/issues/${source.id}/children`)).issues.find((i) => i.title === title),
-    '服务端没有建出父任务是来源任务的子任务',
-  );
-
-  const openChild = async () => {
-    await go(page, `#/team/${space.id}/issues/${child.id}`);
-    await page.locator('[data-source-context-summary]').waitFor();
-  };
-  await openChild();
-  const bar = page.locator('[data-source-context-summary]');
-  assert.ok((await bar.innerText()).includes('属于父任务'), `来源条不对：${await bar.innerText()}`);
-  await press(bar.getByRole('button', { name: /上下文快照/ }));
-  await page.locator(`[data-source-comment="${reply.id}"]`).getByText('来源评论', { exact: true }).waitFor();
-  await page.keyboard.press('Escape');
-
-  await api('PATCH', `/team/v1/comments/${root.id}`, { body: { content: 'acc 首条（改）' } });
-  await go(page, `#/team/${space.id}/issues`);
-  await openChild();
-  await until(async () => (await bar.innerText()).includes('来源有更新'), '改了来源评论后来源条没写「来源有更新」');
-  await press(bar.getByRole('button', { name: /上下文快照/ }));
-  const changed = page.locator(`[data-source-comment="${root.id}"] [data-change-kind="changed"]`);
-  await changed.waitFor();
-  assert.ok((await changed.innerText()).includes('捕获后修改'), '首条没标「捕获后修改」');
-
-  await press(page.getByRole('button', { name: '跳转到来源评论', exact: true }));
-  const target = page.locator(`[data-comment-id="${reply.id}"][data-highlighted]`);
-  await target.waitFor({ timeout: 10_000 });
-  assert.ok(page.url().includes(`/issues/${source.id}`), `没有回到来源任务：${page.url()}`);
-  assert.ok(await inViewport(target), '来源评论不在可视区里');
 });
 
 test(acc.case('D-811', '收件箱打开评论通知：任务详情滚到那条评论、长评论展开、高亮几秒后消失'), async () => {

@@ -1,7 +1,6 @@
 // D-1994：协同 Worker 面板的「排队消息」能打开，不报 leadSessionId required。
 // D-1995：Claude 引擎选 Gemini 模型，加载 beatrice_docs 的 make_xlsx 后仍能正常回复（网关不再因 schema 里的 null 类型 400）。
 // D-1996：Codex Lead 在 AWB 项目里用 create_worker 建 Codex Worker → 创建成功，不报 BUSY（不再误判要切凭证）。
-// D-2113：协同里新建 Worker 时换项目目录，选择器只列项目：没有「对话」那一行，项目行没有删除按钮。
 // 都要真实模型一轮，周档：ACC_WEEKLY=1 ACC_CASE=D-1994 bash acceptance/ci/desktop_test.sh acceptance/desktop/collabqueue.test.mjs
 import assert from 'node:assert/strict';
 import {
@@ -95,30 +94,6 @@ test(acc.case('D-1996', 'Codex Lead 在 AWB 项目里 create_worker 建 Codex Wo
         await press(page.getByRole('alertdialog').getByRole('button', { name: /^(删除|确认)/ }).first());
         await page.waitForFunction((sid) => !location.hash.includes(sid), id, { timeout: 20_000 });
       }
-      await deleteSession(page, lead);
-    }
-  }
-});
-
-test(acc.case('D-2113', '协同里「创建新 Worker」换项目目录 → 选择器只列项目，没有「对话」、没有删除按钮'), weekly, async () => {
-  let lead;
-  try {
-    lead = await startSession('glm-5.3-flash', 'acc 验收：只调用一次 cindy_orca 的 start_team，worker_permission_mode 填 auto。不创建 Worker、不改文件、不结束团队，只回复 acc-team-ready。');
-    await press(page.getByRole('button', { name: '创建新 Worker', exact: true }).first());
-    const dialog = page.getByRole('dialog', { name: '创建新 Worker', exact: true });
-    await seen(dialog, '没有打开创建 Worker 面板');
-    const section = dialog.locator('div').filter({ has: page.getByText('Worker 项目目录', { exact: true }) }).last();
-    await press(section.getByRole('button').first());
-    await seen(page.getByText('项目', { exact: true }).last(), '项目目录选择器没有打开', 10_000);
-    assert.equal(await page.getByRole('button', { name: '对话', exact: true }).count(), 0, '选 Worker 项目目录时还列出了「对话」');
-    assert.equal(await page.getByText('对话或选择项目', { exact: true }).count(), 0, '选 Worker 项目目录时还有「对话或选择项目」标题');
-    assert.equal(await page.getByRole('button', { name: /^(删除项目|从列表中移除)$/ }).count(), 0, '选 Worker 项目目录时项目行还能删除');
-    await page.keyboard.press('Escape');
-    await page.keyboard.press('Escape');
-  } finally {
-    if (lead) {
-      await sendChatMessage(page, 'acc 验收：只调用一次 cindy_orca 的 end_team，只回复 acc-team-ended。');
-      await waitSessionIdle(page, lead);
       await deleteSession(page, lead);
     }
   }

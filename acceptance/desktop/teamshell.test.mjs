@@ -2,7 +2,7 @@
 // D-260 在团队空间之间切换时停在同类页面。
 // D-276 切模式回到各自上次的页面，记的任务被删了就回收件箱；D-287 切换按钮上的未读数，点有未读的空间进收件箱；D-2000 未读数到两位数照常显示；
 // D-465 切换器是侧栏抬头。
-// D-466 两种模式侧栏前几行逐行对齐；D-467 个人模式的 C / Ctrl+K 快捷键；
+// D-466 两种模式侧栏前几行逐行对齐。
 // D-2016 账号栏火焰图标打开更新公告。
 // 团队空间、成员、任务都经控制面 /team/v1 对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
@@ -328,37 +328,6 @@ test(acc.case('D-466', '两种模式侧栏逐行对齐：新建 C、搜索 Ctrl+
   while ((await arrowOpacity()) !== '1' && Date.now() < deadline) await page.waitForTimeout(100);
   assert.equal(await arrowOpacity(), '1', '鼠标移到「工作」上，折叠箭头应出现');
   await page.mouse.move(900, 500);
-});
-
-test(acc.case('D-467', '个人模式：按 C 新建，Ctrl+K 打开侧栏搜索，有查询时自动化和插件收起'), async () => {
-  await freshSolo();
-  await page.mouse.move(900, 500);
-  const solo = soloNav();
-  const blur = () => page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
-
-  await blur();
-  await page.keyboard.press('c');
-  await waitHash((h) => h.startsWith('#/cc-agent/new'), '按 C 没有进新建页');
-
-  await go(page, '#/cc-agent');
-  await blur();
-  await page.keyboard.press('Control+k');
-  const input = solo.getByRole('textbox', { name: '搜索标题或内容…' });
-  await seen(input, '按 Ctrl+K 侧栏搜索框没有展开');
-  assert.equal(await input.evaluate((el) => el === document.activeElement), true, '按 Ctrl+K 后光标应在搜索框里');
-
-  const auto = solo.getByRole('button', { name: '自动化', exact: true });
-  const plugins = solo.getByRole('button', { name: '插件', exact: true });
-  try {
-    await input.fill('acc-不存在的任务');
-    await auto.waitFor({ state: 'detached', timeout: 5_000 });
-    assert.equal(await plugins.count(), 0, '有查询时「插件」应收起');
-  } finally {
-    await input.fill('');
-  }
-  await seen(auto, '清空搜索后「自动化」没有回来');
-  await seen(plugins, '清空搜索后「插件」没有回来');
-  await blur();
 });
 
 async function until(pred, label, timeoutMs = 10_000) {

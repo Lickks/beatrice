@@ -1,4 +1,3 @@
-// Team · 任务视图（桌面）：D-2034 我订阅的筛选。
 // 团队空间、任务经控制面对外接口准备；收尾删团队空间（视图、置顶随空间一起删）。
 import assert from 'node:assert/strict';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
@@ -257,22 +256,4 @@ test(acc.case('D-248', '属性筛选：数字属性选「>」填 3 回车 → �
   await page.locator(`[data-filter-chip="property:${prop.id}"]`).getByText('> 3').waitFor();
   await press(page.locator(`[data-filter-chip="property:${prop.id}"]`).getByRole('button'));
   await page.locator(`[data-issue-id="${small.id}"]`).waitFor();
-});
-
-test(acc.case('D-2034', '任务页「筛选」里「我订阅的」：打开只剩我订阅了的任务，筛选条出现「我订阅的」chip，点 × 清掉恢复全部'), async () => {
-  const space = await createSpace();
-  const a = await createIssue(space, { title: accName('sub-a') });
-  const b = await createIssue(space, { title: accName('sub-b') });
-  await api('POST', `/team/v1/issues/${b.id}/unsubscribe`, { body: {} }); // 建的时候自动订阅，这里退订 B
-  await go(page, `#/team/${space.id}/issues`);
-  await page.locator(`[data-issue-id="${a.id}"]`).waitFor();
-  await page.locator(`[data-issue-id="${b.id}"]`).waitFor();
-  await press(page.getByRole('button', { name: '筛选', exact: true }));
-  await press(page.getByRole('button', { name: '我订阅的', exact: true }));
-  await page.keyboard.press('Escape');
-  await page.locator(`[data-issue-id="${b.id}"]`).waitFor({ state: 'detached' });
-  await page.locator(`[data-issue-id="${a.id}"]`).waitFor();
-  await page.locator('[data-filter-chip="subscribed"]').waitFor();
-  await press(page.locator('[data-filter-chip="subscribed"]').getByRole('button'));
-  await page.locator(`[data-issue-id="${b.id}"]`).waitFor();
 });

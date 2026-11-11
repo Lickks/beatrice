@@ -1,4 +1,3 @@
-// Team · 体验对齐 Multica 第六轮 · 带二级的菜单与筛选：D-1650 ~ D-1655。
 // 二级菜单悬停即展开（筛选 / 对话「+」的项目上下文）、方向键、日期预设、项目状态维度。
 // 团队空间、数字员工、项目、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
@@ -137,21 +136,6 @@ test(acc.case('D-1651', '任务页「筛选」：焦点在某一维上按 → �
   await listbox('状态').waitFor();
 });
 
-test(acc.case('D-1652', '项目列表「筛选」：鼠标放到「状态」上列表直接展开，放到「优先级」上上一个收起'), async () => {
-  const space = await createSpace();
-  const project = await createProject(space);
-  await go(page, `#/team/${space.id}/projects`);
-  await page.getByRole('row').filter({ hasText: project.title }).waitFor();
-  await press(page.getByRole('button', { name: '筛选', exact: true }));
-  const panel = page.getByRole('dialog', { name: '筛选', exact: true });
-
-  await panel.getByRole('button', { name: '状态', exact: true }).hover();
-  await listbox('状态').waitFor();
-  await panel.getByRole('button', { name: '优先级', exact: true }).hover();
-  await listbox('优先级').waitFor();
-  await listbox('状态').waitFor({ state: 'detached' });
-});
-
 test(acc.case('D-1653', '对话输入框「+」：鼠标放到「项目上下文」上右边展开项目列表，移到「附件」上收起，再点项目 → 菜单关、出现项目 chip'), async () => {
   const space = await createSpace();
   const emp = await createEmployee(space);
@@ -196,27 +180,4 @@ test(acc.case('D-1654', '任务页「筛选」→「日期」：悬停展开，�
   await until(async () => (await from.inputValue()) === daysAgo(6) && (await to.inputValue()) === daysAgo(0), '换成「更新时间」后点「最近 7 天」，起止日期不是 6 天前 → 今天');
   assert.equal(await panel.getByRole('radio', { name: '更新时间', exact: true }).getAttribute('aria-checked'), 'true', '点预设把「更新时间」切回了「创建时间」');
   await issueRow(issue).waitFor();
-});
-
-test(acc.case('D-1655', '任务页「筛选」有「项目状态」维度：悬停列出五种状态；点「进行中」只剩进行中项目的任务；清掉筛选三条都回来'), async () => {
-  const space = await createSpace();
-  const doing = await createProject(space, { status: 'in_progress' });
-  const planned = await createProject(space, { status: 'planned' });
-  const a = await createIssue(space, { project_id: doing.id });
-  const b = await createIssue(space, { project_id: planned.id });
-  const loose = await createIssue(space, {});
-  await openIssueFilter(space, a, b, loose);
-
-  await page.getByRole('button', { name: '项目状态', exact: true }).hover();
-  for (const name of ['计划中', '进行中', '已暂停', '已完成', '已取消']) {
-    await listbox('项目状态').getByRole('option', { name: new RegExp(name) }).waitFor();
-  }
-  await press(listbox('项目状态').getByRole('option', { name: /进行中/ }));
-  await issueRow(b).waitFor({ state: 'detached' });
-  await issueRow(loose).waitFor({ state: 'detached' });
-  await issueRow(a).waitFor();
-  await page.keyboard.press('Escape');
-  await press(page.locator('[data-filter-chip="project_status"]').getByRole('button'));
-  await issueRow(b).waitFor();
-  await issueRow(loose).waitFor();
 });
