@@ -53,7 +53,9 @@
     "select_prompt": "選擇一條通知查看詳情",
     "open_issue": "在任務頁打開",
     "open_goal": "在目標頁開啟",
-    "retry_with_context": "保留上下文重試"
+    "retry_with_context": "保留上下文重試",
+    "original_input": "原始輸入",
+    "edit_advanced": "在完整表單中編輯"
   },
   "types": {
     "issue_assigned": "已分配",

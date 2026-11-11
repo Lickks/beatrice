@@ -53,7 +53,9 @@
     "select_prompt": "알림을 선택하면 자세히 볼 수 있습니다",
     "open_issue": "작업 열기",
     "open_goal": "목표 페이지에서 열기",
-    "retry_with_context": "컨텍스트를 유지하고 다시 시도"
+    "retry_with_context": "컨텍스트를 유지하고 다시 시도",
+    "original_input": "원본 입력",
+    "edit_advanced": "고급 양식으로 수정"
   },
   "types": {
     "issue_assigned": "할당됨",

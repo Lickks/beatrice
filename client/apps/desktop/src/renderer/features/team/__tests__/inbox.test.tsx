@@ -67,6 +67,12 @@ vi.mock('../pages/IssueDetailPage', () => ({
   },
 }));
 
+// 只看收件箱交给新建弹窗的预填，弹窗本身另有用例
+vi.mock('../issues/CreateIssueDialog', () => ({
+  CreateIssueDialog: ({ open, defaults }: { open: boolean; defaults?: Record<string, unknown> }) =>
+    open ? <div data-testid="create-issue-dialog">{JSON.stringify(defaults)}</div> : null,
+}));
+
 vi.mock('../pages/GoalDetailPage', () => ({
   GoalDetailPage: ({ back, extraActions }: { back?: { label: string; onClick: () => void }; extraActions?: ReactNode }) => {
     const { goalId, spaceId } = useParams();
@@ -567,6 +573,24 @@ describe('InboxPage layout & recovery', () => {
     expect(screen.getByTestId('goal-detail').textContent).toBe('s1/tgl1');
     fireEvent.click(screen.getByRole('button', { name: 'detail.open_goal' }));
     expect(screen.getByTestId('goal-page').textContent).toBe('tgl1 from /team/s1/inbox?issue=g1');
+  });
+
+  it('a failed quick create shows the original input and reopens it in the full form', async () => {
+    api.get.mockResolvedValue([
+      item({
+        id: 'q1', type: 'quick_create_failed', issue_id: null, title: '修登录页', body: '数字员工没有建出任务。',
+        issue_identifier: null, issue_title: null, issue_status: null, issue_status_category: null, issue_priority: null,
+        actor_type: 'employee', actor_id: 'e1', details: { run_id: 'r1', employee_id: 'e1', original_prompt: '修登录页\n验证码不显示' },
+      }),
+    ]);
+    renderAt();
+    fireEvent.click(await screen.findByTestId('inbox-row'));
+    expect(screen.getByTestId('quick-create-original').textContent).toContain('验证码不显示');
+    expect(screen.queryByTestId('retry-source-context')).toBeNull(); // 没有来源上下文就没有「保留上下文重试」
+    fireEvent.click(screen.getByTestId('quick-create-edit-advanced'));
+    expect(JSON.parse(screen.getByTestId('create-issue-dialog').textContent!)).toEqual({
+      status: 'todo', description: '修登录页\n验证码不显示', assignee_type: 'employee', assignee_id: 'e1',
+    });
   });
 
   it('"open issue" remembers the selection so going back restores it', async () => {
