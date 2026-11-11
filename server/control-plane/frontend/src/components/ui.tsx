@@ -1,6 +1,6 @@
 // 管理端公用小组件：页面骨架、卡片、状态点、仪表条、分段控件、开关、设置行、右侧属性栏、toast、
 // 就地编辑、复制、相对时间、记住筛选；列表页工具栏、详情页返回链接与容器。
-import { ReactNode, useEffect, useRef, useState } from "react";
+import { Children, ReactNode, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { IconBack, IconClose } from "../icons";
 import { copyText } from "../copyText";
@@ -76,11 +76,11 @@ export function barLabelStep(count: number) {
   return Math.max(1, Math.ceil(count / 10));
 }
 
-export type Tone = "ok" | "warn" | "bad" | "off";
+export type Tone = "ok" | "warn" | "bad" | "off" | "info";
 
 export function StatusDot({ tone, children }: { tone: Tone; children?: ReactNode }) {
   return (
-    <span className="st">
+    <span className={`st ${tone}`}>
       <i className={`dot ${tone}`} />
       {children}
     </span>
@@ -441,10 +441,10 @@ export function Section({
   );
 }
 
-/** 卡片网格：一个对象一张卡，自动排列；min 是单卡最小宽度。 */
+/** 卡片网格：一个对象一张卡，自动排列；min 是单卡最小宽度。对象少时卡片拉宽铺满一行。 */
 export function CardGrid({ children, min = 300 }: { children: ReactNode; min?: number }) {
   return (
-    <div className="card-grid" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(${min}px, 100%), 1fr))` }}>
+    <div className="card-grid" style={{ gridTemplateColumns: `repeat(auto-fit, minmax(min(${min}px, 100%), 1fr))` }}>
       {children}
     </div>
   );
@@ -519,9 +519,10 @@ export function Field({ label, children, hint, strong, wide }: { label: ReactNod
   );
 }
 
-/** 指标带：一张卡横切成若干格，一页一组，放最上面。 */
-export function Stats({ children, cols3 }: { children: ReactNode; /** 格子多（6 格）时排成 3 列 2 行，每格放得下图标和小图 */ cols3?: boolean }) {
-  return <div className={`stats${cols3 ? " cols-3" : ""}`}>{children}</div>;
+/** 指标卡一组：一格一张卡，一行最多 4 张（5 张时一行 5 张）；放页头下面。 */
+export function Stats({ children }: { children: ReactNode }) {
+  const n = Children.toArray(children).filter(Boolean).length;
+  return <div className="stats" style={{ ["--cols" as string]: Math.min(n, n === 5 ? 5 : 4) }}>{children}</div>;
 }
 
 /** 指标带里的一格：标签、大数字、副行；icon 放在左侧图标块里，viz 是右侧的小图（Ring / 迷你图）。 */

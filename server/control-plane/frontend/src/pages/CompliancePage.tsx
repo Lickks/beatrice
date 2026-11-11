@@ -147,6 +147,7 @@ export default function CompliancePage() {
     <>
       <PageHeader
         title="合规审查"
+        desc="官方分类器命中记录，按账号汇总"
         busy={loading && !!data}
         actions={
           <button className="icon-btn" disabled={loading} onClick={() => void load()} title="刷新" type="button">

@@ -19,7 +19,8 @@ export function fmtParts(n: number): { num: string; unit: string } {
 }
 
 export function fmtCost(n: number) {
-  return `$${Number(n || 0).toFixed(4)}`;
+  const v = Number(n || 0);
+  return `$${v.toFixed(Math.abs(v) >= 1 ? 2 : 4)}`;
 }
 
 /** 缓存命中率 = 缓存命中 /（缓存命中 + 缓存写入 + 未命中的 input） */

@@ -6,7 +6,7 @@ import { AccountLabel, accountName, accountSearchText, accountSpace } from "../.
 import { nodeStatus } from "../../components/NodeSelect";
 import { useQuotaReset } from "../../components/QuotaReset";
 import { EmptyState, Meter, RelTime, Section, Segmented, Stat, Stats, StatusDot, Toolbar, usePersistedState } from "../../components/ui";
-import { IconCheck, IconSearch, IconServer, IconUsers } from "../../icons";
+import { IconCheck, IconSearch, IconServer, IconSpark, IconUsers } from "../../icons";
 import {
   isAi,
   lifecycleLabel,
@@ -242,12 +242,10 @@ export default function OperatorListView({
   return (
     <>
       <Stats>
-        <Stat icon={<IconUsers />} label="账号" value={rows.length} />
-        <Stat label="真人 / 数字员工" value={`${rows.length - ai} / ${ai}`} />
-        <Stat icon={<IconCheck />} label="启用" value={rows.filter((row) => lifecycleOf(row) === "active").length} />
-        <Stat icon={<IconServer />} label="未分配节点" value={unassigned.length} />
-        <Stat label="工作区" value={rows.reduce((sum, row) => sum + workspaceCount(row), 0)} />
-        <Stat label="运行中会话" value={sessionCountTotal(rows)} />
+        <Stat icon={<IconUsers />} label="账号" value={rows.length} sub={`真人 ${rows.length - ai} · 数字员工 ${ai}`} />
+        <Stat icon={<IconCheck />} label="启用" value={rows.filter((row) => lifecycleOf(row) === "active").length} sub={`工作区 ${rows.reduce((sum, row) => sum + workspaceCount(row), 0)} 个`} />
+        <Stat icon={<IconServer />} label="未分配节点" value={unassigned.length} sub={unassigned.length ? "需要分配后才能使用" : "已全部分配"} />
+        <Stat icon={<IconSpark />} label="运行中会话" value={sessionCountTotal(rows)} />
       </Stats>
 
       {todo.length > 0 && (

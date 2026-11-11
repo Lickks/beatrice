@@ -1,5 +1,5 @@
 /**
- * 概览：最上面是「待处理」（要管理员去处理的事，每条直达对应页面），下面是 3 列 2 行的指标带、节点健康卡和消耗排行卡。没有任何写操作。
+ * 概览：最上面是「平台健康」大卡（节点在线环、账号活跃分段条、待处理事项胶囊、在线节点平均资源），下面 4 张指标卡、节点健康表和消耗排行卡。没有任何写操作。
  *
  * 每个数据块独立加载、独立失败：一块读不到只在那一块里显示原因，不连累别的块。
  * 时间范围只影响 Token 相关的块（Token 总量与迷你趋势、消耗排行、模型占比）。
@@ -11,8 +11,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { getNodeRuntimeSnapshot, listNodeRegistrations, listNodes, listOperators, listTeamSpaces, rpc, type ControlPlaneNode } from "../api";
 import { useAuth } from "../auth";
 import { list, normalizeUser } from "../components/nodeResources";
-import { EmptyState, Meter, PageBody, PageHeader, RelTime, Ring, Section, Segmented, Stat, Stats, StatusDot, usePersistedState, type Tone } from "../components/ui";
-import { IconLayers, IconRefresh, IconServer, IconSpark, IconUsage, IconUsers } from "../icons";
+import { EmptyState, Meter, PageBody, PageHeader, RelTime, Ring, SegBar, Section, Segmented, Stat, Stats, StatusDot, usePersistedState, type Tone } from "../components/ui";
+import { IconLayers, IconRefresh, IconSpark, IconUsage, IconUsers } from "../icons";
 import "../styles/insights.css";
 import { DataGrid, type Col } from "./insights/DataGrid";
 import { addDaysISO, engineLabel, errText, fmt, fmtExact, fmtParts, todayISO } from "./insights/format";
@@ -82,19 +82,12 @@ export default function OverviewPage() {
   const t = token || "";
   const [days, setDays] = usePersistedState("overview.days", "7");
   const [tick, setTick] = useState(0);
-  const [now, setNow] = useState(Date.now());
   useEffect(() => {
-    const id = window.setInterval(() => {
-      setNow(Date.now());
-    }, 5000);
     // 页面可见时每分钟自动刷新一次
     const auto = window.setInterval(() => {
       if (!document.hidden) setTick((x) => x + 1);
     }, 60000);
-    return () => {
-      window.clearInterval(id);
-      window.clearInterval(auto);
-    };
+    return () => window.clearInterval(auto);
   }, []);
 
   const n = Number(days) || 7;
@@ -145,7 +138,6 @@ export default function OverviewPage() {
 
   const blocks = [nodes, operators, teams, usage, sessions, registrations, compliance];
   const lastAt = Math.max(0, ...blocks.map((b) => b.at));
-  const ago = lastAt ? Math.max(0, Math.round((now - lastAt) / 1000)) : 0;
   const refresh = useCallback(() => setTick((x) => x + 1), []);
 
   const nodeList = nodes.data || [];
@@ -188,7 +180,7 @@ export default function OverviewPage() {
       [compliance, "合规审查"],
     ] as const;
     for (const [b, name] of unread) if (!b.data && b.err) out.push({ key: `err:${name}`, tone: "off", text: `${name}读取失败：${b.err}`, to: "", action: "" });
-    const rank: Record<Tone, number> = { bad: 0, warn: 1, off: 2, ok: 3 };
+    const rank: Record<Tone, number> = { bad: 0, warn: 1, info: 2, off: 3, ok: 4 };
     return out.sort((a, b) => rank[a.tone] - rank[b.tone]);
   }, [registrations, nodes, sessions, teams, compliance]);
   const attentionLoading = [registrations, nodes, teams, compliance].some((b) => b.loading && !b.data && !b.err);
@@ -285,7 +277,7 @@ export default function OverviewPage() {
     <>
       <PageHeader
         title="概览"
-        desc={lastAt ? `${ago} 秒前更新` : undefined}
+        desc="节点健康、账号活跃度和用量一览"
         busy={blocks.some((b) => b.loading) && lastAt > 0}
         actions={
           <>
@@ -297,53 +289,67 @@ export default function OverviewPage() {
         }
       />
       <PageBody>
-        <section className="att" aria-label="待处理">
-          <header className="att-head">
-            <h2>待处理</h2>
-            {attention.length > 0 && <span className="att-n">{attention.length}</span>}
-          </header>
-          {attention.length === 0 ? (
-            <div className="att-row calm">
-              <StatusDot tone={attentionLoading ? "off" : "ok"}>{attentionLoading ? "正在检查…" : "一切正常，没有要处理的事"}</StatusDot>
+        <section className="hero card" aria-label="平台健康">
+          <div className="hero-ring">
+            <Ring
+              size={92}
+              value={nodeList.length ? (onlineCount / nodeList.length) * 100 : 0}
+              tone={!nodes.data ? "off" : offlineCount ? "warn" : "ok"}
+              label={
+                <span className="hero-ring-l">
+                  <b>{nodes.data ? onlineCount : "—"}<small>/{nodes.data ? nodeList.length : "—"}</small></b>
+                  <em>节点在线</em>
+                </span>
+              }
+            />
+          </div>
+          <div className="hero-main">
+            <div className="hero-title">
+              <h2>{attentionLoading ? "正在检查…" : attention.length ? `有 ${attention.length} 件事要处理` : "平台运行正常"}</h2>
+              <span className="hero-sub">{lastAt ? `更新于 ${new Date(lastAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false })}` : "加载中"}</span>
             </div>
-          ) : (
-            attention.map((a) =>
-              a.to ? (
-                <Link key={a.key} className="att-row" to={a.to}>
-                  <StatusDot tone={a.tone}>{a.text}</StatusDot>
-                  <span className="att-go">{a.action} →</span>
-                </Link>
-              ) : (
-                <div key={a.key} className="att-row">
-                  <StatusDot tone={a.tone}>{a.text}</StatusDot>
+            <SegBar
+              parts={[
+                { key: "human", label: "活跃真人", value: activeHumans, tone: "ok" },
+                { key: "ai", label: "活跃数字员工", value: activeAi, tone: "info" },
+                { key: "idle", label: "停用 / 未启用", value: (operators.data || []).length - activeHumans - activeAi, tone: "off" },
+              ]}
+            />
+            <div className="hero-chips">
+              {attention.length === 0 && !attentionLoading && <span className="tag ok">一切正常，没有要处理的事</span>}
+              {attention.map((a) =>
+                a.to ? (
+                  <Link key={a.key} className={`tag ${a.tone} link-tag`} to={a.to}>
+                    {a.text}
+                    <span className="tag-go">{a.action} →</span>
+                  </Link>
+                ) : (
+                  <span key={a.key} className={`tag ${a.tone}`}>{a.text}</span>
+                ),
+              )}
+            </div>
+          </div>
+          <div className="hero-side">
+            {(["cpu_percent", "memory_percent", "disk_percent"] as const).map((k) => {
+              const vals = nodeList.filter((x) => x.status === "online").map((x) => x.resource?.[k]).filter((v): v is number => v != null);
+              const avg = vals.length ? vals.reduce((x, y) => x + y, 0) / vals.length : null;
+              return (
+                <div className="hero-meter" key={k}>
+                  <span>{k === "cpu_percent" ? "CPU" : k === "memory_percent" ? "内存" : "磁盘"}</span>
+                  {avg === null ? <span className="faint">—</span> : <Meter value={avg} />}
                 </div>
-              ),
-            )
-          )}
+              );
+            })}
+            <span className="hero-side-note">在线节点平均</span>
+          </div>
         </section>
 
-        <Stats cols3>
-          <Stat
-            icon={<IconServer />}
-            viz={nodes.data && nodeList.length ? <Ring value={(onlineCount / nodeList.length) * 100} tone={offlineCount ? "warn" : "ok"} label="" /> : undefined}
-            label="在线节点"
-            value={nodes.data ? onlineCount : "—"}
-            unit={nodes.data ? `/ ${nodeList.length}` : undefined}
-            sub={nodes.data ? (offlineCount ? `${offlineCount} 台离线` : "全部在线") : nodes.err ? "读取失败" : "加载中"}
-            onClick={() => navigate("/nodes")}
-          />
+        <Stats>
           <Stat
             icon={<IconUsers />}
-            label="活跃真人"
-            value={operators.data ? activeHumans : "—"}
-            sub={operators.data ? undefined : operators.err ? "读取失败" : "加载中"}
-            onClick={() => navigate("/operators")}
-          />
-          <Stat
-            icon={<IconSpark />}
-            label="活跃数字员工"
-            value={operators.data ? activeAi : "—"}
-            sub={operators.data ? undefined : operators.err ? "读取失败" : "加载中"}
+            label="活跃账号"
+            value={operators.data ? activeHumans + activeAi : "—"}
+            sub={operators.data ? `真人 ${activeHumans} · 数字员工 ${activeAi}` : operators.err ? "读取失败" : "加载中"}
             onClick={() => navigate("/operators")}
           />
           <Stat
@@ -362,6 +368,7 @@ export default function OverviewPage() {
             onClick={() => navigate(`/usage?range=${RANGE_QUERY[days] || "7"}`)}
           />
           <Stat
+            icon={<IconSpark />}
             label="运行中会话"
             value={sessions.data ? sessions.data.claude + sessions.data.codex : "—"}
             sub={sessions.data ? `Claude ${sessions.data.claude} · Codex ${sessions.data.codexKnown ? sessions.data.codex : "不可用"}` : sessions.err ? "读取失败" : "加载中"}

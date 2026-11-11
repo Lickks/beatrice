@@ -234,6 +234,7 @@ export default function LogsPage() {
     <>
       <PageHeader
         title="日志"
+        desc="控制面、执行节点和客户端上报的日志文件，按天归档"
         busy={busy}
         actions={
           <>

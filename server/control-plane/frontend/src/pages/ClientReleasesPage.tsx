@@ -98,6 +98,7 @@ export default function ClientReleasesPage() {
         <>
           <PageHeader
             title="客户端发版"
+            desc="桌面客户端各平台安装包的上传、发布和撤回"
             count={loaded ? rows.length : undefined}
             busy={loading && rows.length > 0}
             actions={

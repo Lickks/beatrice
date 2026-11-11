@@ -24,8 +24,6 @@
 .ins-exp:not(.open) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ins-exp.open { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 
-/* 图表卡片：柱状图自己带内边距 */
-.ins-trend .bars { padding: 20px 0 12px; }
 
 /* Token 构成条 */
 .ins-split-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--track); }

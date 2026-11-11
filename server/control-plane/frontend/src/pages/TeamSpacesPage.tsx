@@ -106,6 +106,7 @@ export default function TeamSpacesPage() {
     <>
       <PageHeader
         title="团队空间"
+        desc="每个团队的成员、数字员工、运行情况和风险"
         count={loaded ? spaces.length : undefined}
         busy={busy && loaded}
         actions={<button type="button" className="secondary" disabled={busy} onClick={reload}><IconRefresh />刷新</button>}

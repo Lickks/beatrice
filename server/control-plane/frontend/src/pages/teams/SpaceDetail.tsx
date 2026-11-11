@@ -73,11 +73,11 @@ export default function SpaceDetail({
           <div className="team-meta">
             <span>{space.slug}</span>
             <span>创建于 <RelTime value={space.created_at} /></span>
-            <span>owner：{space.owners.length ? space.owners.map((o) => (o.active ? o.name : `${o.name}（已停用）`)).join("、") : "无"}</span>
+            <span>所有者：{space.owners.length ? space.owners.map((o) => (o.active ? o.name : `${o.name}（已停用）`)).join("、") : "无"}</span>
           </div>
         </div>
         <div className="team-head-act">
-          <button type="button" className="secondary" disabled={busy} onClick={() => setOwnerOpen(true)}>转交 owner…</button>
+          <button type="button" className="secondary" disabled={busy} onClick={() => setOwnerOpen(true)}>转交所有者…</button>
           <MoreMenu label="更多操作" items={[{ key: "delete", label: "删除团队空间", danger: true, disabled: busy, onClick: () => setPending({ kind: "space" }) }]} />
         </div>
       </div>
@@ -86,10 +86,8 @@ export default function SpaceDetail({
         <Stats>
           <Stat label="成员" value={space.member_count} />
           <Stat label="数字员工" value={space.employee_count} sub={space.archived_employee_count ? `另有 ${space.archived_employee_count} 个已归档` : undefined} />
-          <Stat label="近 7 天运行" value={space.runs_7d} />
-          <Stat label="近 7 天失败" value={space.failed_runs_7d} />
-          <Stat label="近 7 天 Token" value={fmt(space.tokens_7d)} />
-          <Stat label="近 7 天费用（美元）" value={fmtCost(space.cost_7d)} />
+          <Stat label="近 7 天运行" value={space.runs_7d} sub={space.failed_runs_7d ? <span className="tag bad">{space.failed_runs_7d} 次失败</span> : "没有失败"} />
+          <Stat label="近 7 天 Token" value={fmt(space.tokens_7d)} sub={`费用 ${fmtCost(space.cost_7d)}`} />
         </Stats>
       </Section>
 
@@ -98,7 +96,7 @@ export default function SpaceDetail({
           {space.no_active_owner && (
             <div className="team-banner">
               <StatusDot tone="bad">没有可用的 owner</StatusDot>
-              <span className="muted">右上角「转交 owner…」选一位启用中的真人账号。</span>
+              <span className="muted">右上角「转交所有者…」选一位启用中的真人账号。</span>
             </div>
           )}
           {space.stuck_employee_count > 0 && (

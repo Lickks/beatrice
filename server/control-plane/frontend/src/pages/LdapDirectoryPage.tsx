@@ -135,6 +135,7 @@ export default function LdapDirectoryPage() {
     <>
       <PageHeader
         title="域账号"
+        desc="把 AD 域账号和 Beatrice 账号对上号，批量开号"
         count={loaded && !error ? entries.length : undefined}
         busy={busy && loaded}
         actions={

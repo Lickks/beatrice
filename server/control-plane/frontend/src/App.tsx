@@ -301,11 +301,6 @@ function Shell({ children }: { children: ReactNode }) {
             <span className="brand-sub">管理端</span>
           </span>
         </div>
-        <button type="button" className="find" title="搜索（Ctrl K）" aria-label="搜索" onClick={() => setPalette(true)}>
-          <IconSearch />
-          <span className="find-l">搜索</span>
-          <kbd>Ctrl K</kbd>
-        </button>
         {NAV.map((g, gi) => (
           <nav className="grp" key={gi}>
             {g.title && <div className="grp-t">{g.title}</div>}
@@ -326,22 +321,32 @@ function Shell({ children }: { children: ReactNode }) {
             <b>Admin</b>
             <small>管理员</small>
           </span>
-          <span className="sp" />
+        </div>
+      </aside>
+      <main className="main">
+        <div className="topbar">
+          <button type="button" className="find" title="搜索（Ctrl K）" aria-label="搜索" onClick={() => setPalette(true)}>
+            <IconSearch />
+            <span className="find-l">搜索页面、账号、团队空间、节点…</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+          <span className="topbar-sp" />
           <button
             type="button"
-            className="iconb"
+            className="top-btn"
             aria-label="切换外观"
             title="切换外观"
             onClick={() => setDark(toggleTheme() === "dark")}
           >
             {dark ? <IconSun /> : <IconMoon />}
           </button>
-          <button type="button" className="iconb" aria-label="退出登录" title="退出登录" onClick={logout}>
+          <button type="button" className="top-btn" aria-label="退出登录" title="退出登录" onClick={logout}>
             <IconLogout />
           </button>
+          <span className="ava top-ava" title="Admin · 管理员">A</span>
         </div>
-      </aside>
-      <main className="main">{children}</main>
+        {children}
+      </main>
       {palette && <Palette onClose={() => setPalette(false)} />}
       <Toast />
     </div>

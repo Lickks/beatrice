@@ -10,25 +10,45 @@ export type DailyRow = {
   turns?: number;
 };
 
-/** 一行柱状趋势；hour 时标签显示「N时」。 */
+/** 纵轴刻度：0 起 5 个整齐刻度（1 / 2 / 2.5 / 5 的倍数），返回刻度值和顶值。 */
+export function niceTicks(max: number) {
+  const raw = Math.max(max, 1) / 4;
+  const p = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * p).find((x) => x >= raw) ?? raw;
+  return { ticks: [0, 1, 2, 3, 4].map((i) => i * step), top: step * 4 };
+}
+
+/** 一行柱状趋势：左侧纵轴刻度 + 横向网格线；hour 时标签显示「N时」。 */
 export function TrendBars({ daily, granularity = "day" }: { daily: DailyRow[]; granularity?: "day" | "hour" }) {
-  const max = Math.max(1, ...daily.map((r) => r.total_tokens || 0));
+  const { ticks, top } = niceTicks(Math.max(0, ...daily.map((r) => r.total_tokens || 0)));
   const step = barLabelStep(daily.length);
   return (
-    <div className="bars">
-      {daily.map((row, i) => {
-        const h = Math.round(((row.total_tokens || 0) / max) * 100);
-        const cost = row.total_cost_usd !== undefined ? ` · $${Number(row.total_cost_usd).toFixed(4)}` : "";
-        const turns = row.turns !== undefined ? ` · ${row.turns} 轮` : "";
-        return (
-          <div className="bar-col" key={row.day} title={`${row.day}${granularity === "hour" ? "时" : ""}：${fmtExact(row.total_tokens || 0)} Token${cost}${turns}`}>
-            <div className="bar-plot">
-              <div className="bar-fill" style={{ height: `${Math.max(h, row.total_tokens ? 2 : 0)}%` }} />
+    <div className="chart">
+      <div className="chart-y" aria-hidden>
+        {[...ticks].reverse().map((t) => (
+          <span key={t}>{t ? fmt(t) : "0"}</span>
+        ))}
+      </div>
+      <div className="bars">
+        <div className="chart-grid" aria-hidden>
+          {ticks.map((t) => (
+            <i key={t} />
+          ))}
+        </div>
+        {daily.map((row, i) => {
+          const h = ((row.total_tokens || 0) / top) * 100;
+          const cost = row.total_cost_usd !== undefined ? ` · $${Number(row.total_cost_usd).toFixed(2)}` : "";
+          const turns = row.turns !== undefined ? ` · ${row.turns} 轮` : "";
+          return (
+            <div className="bar-col" key={row.day} title={`${row.day}${granularity === "hour" ? "时" : ""}：${fmtExact(row.total_tokens || 0)} Token${cost}${turns}`}>
+              <div className="bar-plot">
+                <div className="bar-fill" style={{ height: `${Math.max(h, row.total_tokens ? 1.5 : 0)}%` }} />
+              </div>
+              <div className="bar-label">{i % step === 0 && <span>{granularity === "hour" ? `${row.day.slice(11)}时` : row.day.slice(5)}</span>}</div>
             </div>
-            <div className="bar-label">{i % step === 0 && <span>{granularity === "hour" ? `${row.day.slice(11)}时` : row.day.slice(5)}</span>}</div>
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
     </div>
   );
 }

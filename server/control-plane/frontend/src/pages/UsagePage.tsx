@@ -87,10 +87,10 @@ function Summary({ totals }: { totals: Totals }) {
   const turns = totals.turns || 0;
   const tokens = fmtParts(totals.total_tokens || 0);
   const parts = [
-    { key: "input", label: "输入", value: totals.input_tokens || 0, shade: "var(--t1)" },
-    { key: "cache_read", label: "缓存命中", value: totals.cache_read_tokens || 0, shade: "color-mix(in srgb, var(--t1) 58%, transparent)" },
-    { key: "cache_creation", label: "缓存写入", value: totals.cache_creation_tokens || 0, shade: "color-mix(in srgb, var(--t1) 34%, transparent)" },
-    { key: "output", label: "输出", value: totals.output_tokens || 0, shade: "color-mix(in srgb, var(--t1) 18%, transparent)" },
+    { key: "input", label: "输入", value: totals.input_tokens || 0, shade: "var(--accent)" },
+    { key: "cache_read", label: "缓存命中", value: totals.cache_read_tokens || 0, shade: "var(--c-cyan)" },
+    { key: "cache_creation", label: "缓存写入", value: totals.cache_creation_tokens || 0, shade: "var(--c-purple)" },
+    { key: "output", label: "输出", value: totals.output_tokens || 0, shade: "var(--c-amber)" },
   ];
   const sum = parts.reduce((acc, p) => acc + p.value, 0);
   return (
@@ -402,6 +402,7 @@ export default function UsagePage() {
     <>
       <PageHeader
         title="用量"
+        desc="按账号、模型、团队空间看 Token 和费用"
         busy={loading && !!data}
         actions={
           <button type="button" className="icon-btn" title="刷新" onClick={() => void load()}>
