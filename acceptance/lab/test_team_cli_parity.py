@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from lab import TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake
+from lab import HAND_IN, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake
 from test_team_employees import add_member, new_employee, space_with_employees
 from test_team_solo import call, code_of, issue_token, listing, loopback, solo_token
 from test_team_tools import ENGINES, must, need_docker, new_issue, run_token, team, tool_via_node, wait_run
@@ -87,7 +87,8 @@ def test_employee_space_writes_follow_owner_role_and_mcp_library_is_read_only(cp
     bob = bob_acct.login()
     with space_with_employees(cp, me) as (sid, made):
         add_member(me, sid, bob_acct.user_id)
-        sleep = fake({"bash": "sleep 120"})
+        # 员工这一轮挂着不结束（运行令牌只在运行期间有效），用例拿它的令牌替它调工具
+        sleep = fake(dict(HAND_IN, sleep=120), {"text": "done"})
         mine = new_employee(me, sid, made, engine=engine, access="space", instructions=TEAM_FAKE_PRELUDE)
         theirs = new_employee(bob, sid, made, engine=engine, access="space", instructions=TEAM_FAKE_PRELUDE)
         mine_issue = new_issue(me, sid, assignee_type="employee", assignee_id=mine["id"], description=sleep)
@@ -95,8 +96,8 @@ def test_employee_space_writes_follow_owner_role_and_mcp_library_is_read_only(cp
         owner_token = run_token(node_id, mine["username"])
         member_token = run_token(node_id, theirs["username"])
 
-        def tool(token: str, name: str, **args: Any) -> tuple[int, dict[str, Any]]:
-            return tool_via_node(node_id, token, name, args)
+        def tool(token: str, tool_name: str, **args: Any) -> tuple[int, dict[str, Any]]:
+            return tool_via_node(node_id, token, tool_name, args)
 
         # 所有者是空间 owner 的员工：能改空间、能拉人（只认 member / admin）
         status, body = tool(owner_token, "space_member_invite", user=friend.username, role="admin")
@@ -236,7 +237,8 @@ def test_employee_cannot_create_or_close_goals(cp: Cp, me: Node, engine: str) ->
     need_docker()
     node_id = str(me.login["node"]["id"])
     with space_with_employees(cp, me) as (sid, made), solo_token(me) as solo:
-        sleep = fake({"bash": "sleep 120"})
+        # 员工这一轮挂着不结束（运行令牌只在运行期间有效），用例拿它的令牌替它调工具
+        sleep = fake(dict(HAND_IN, sleep=120), {"text": "done"})
         emp = new_employee(me, sid, made, engine=engine, access="space", instructions=TEAM_FAKE_PRELUDE)
         issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=sleep)
         token = run_token(node_id, emp["username"])

@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from lab import TEAM_FAKE_PRELUDE, Cp, Node, fake
+from lab import HAND_IN, TEAM_FAKE_PRELUDE, Cp, Node, fake
 from test_team_employees import new_employee, space_with_employees
 from test_team_tools import ENGINES, RUN_TIMEOUT, TERMINAL, new_issue, runs
 
@@ -26,13 +26,13 @@ def test_first_run_ending_does_not_kill_the_other_run(cp: Cp, me: Node, engine: 
             return (runs(me, issue) or [{}])[0]
 
         first = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"],
-                          description=fake({"sleep": 10, "text": "OK"}))["id"]
+                          description=fake(dict(HAND_IN, sleep=10), {"text": "OK"}))["id"]
         deadline = time.time() + RUN_TIMEOUT
         while head(first).get("status") not in ("running", *TERMINAL) and time.time() < deadline:
             time.sleep(1)
         assert head(first).get("status") == "running", f"第一条没开跑: {head(first)!r:.300}"
         second = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"],
-                           description=fake({"bash": "sleep 90"}, {"text": "DONE"}))["id"]
+                           description=fake(dict(HAND_IN, sleep=90), {"text": "DONE"}))["id"]
 
         overlapped = False
         while time.time() < deadline:

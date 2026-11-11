@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from lab import ASSIGNED_ISSUE, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake
+from lab import ASSIGNED_ISSUE, HAND_IN, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake
 from test_team_employees import add_member, lab_model, new_employee, space_with_employees
 from test_team_tools import (
     ENGINES,
@@ -134,10 +134,10 @@ def test_employee_creates_and_archives_employee_in_run(cp: Cp, me: Node, engine:
         must(team("PATCH", f"/employees/{emp['id']}", me, {SWITCH: True}), "打开开关")
         # 归档按名字找（employee_id 接受 id 或名字），不用上一步返回的 id
         issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=fake(
-            {"tool": "employee_create", "input": {"name": name, "engine": "claude"}},
+            {"tool": "employee_create", "input": {"name": name, "engine": "claude", "model": lab_model(me, sid, "claude")}},
             {"tool": "employee_archive", "input": {"employee_id": name}},
             {"tool": "issue_comment_add", "input": {"issue_id": ASSIGNED_ISSUE, "content": secret}},
-            {"text": "done"}))
+            HAND_IN, {"text": "done"}))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
         adopt(me, sid, made)

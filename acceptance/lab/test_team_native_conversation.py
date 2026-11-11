@@ -15,7 +15,7 @@ from urllib.parse import urlencode
 
 import pytest
 
-from lab import ASSIGNED_ISSUE, CP_URL, Cp, Node, acc_name, fake, http
+from lab import ASSIGNED_ISSUE, CP_URL, HAND_IN, Cp, Node, acc_name, fake, http
 from test_team_chat import new_chat, send
 from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER, add_member
 from test_team_spaces import listen
@@ -550,7 +550,7 @@ def test_issue_execution_keeps_public_run_messages(cp: Cp, me: Node, engine: str
         issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=fake(
             {"bash": f"echo {marker}"},
             {"tool": "issue_comment_add", "input": {"issue_id": ASSIGNED_ISSUE, "content": "acc-task-done"}},
-            {"text": "acc-task-done"}))
+            HAND_IN, {"text": "acc-task-done"}))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", run
         records = must(team("GET", f"/runs/{run['id']}/messages", me), "读任务执行记录")

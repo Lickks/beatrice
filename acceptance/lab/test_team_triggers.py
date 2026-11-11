@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from lab import ASSIGNED_ISSUE, TEAM_FAKE_PRELUDE, Cp, Node, fake
+from lab import HAND_IN, REPLY_PARENT, TEAM_FAKE_PRELUDE, Cp, Node, fake
 from test_team_employees import add_member, must, new_employee, space_with_employees, team
 
 UNFINISHED = ("deferred", "queued", "dispatched", "running", "waiting_local_directory")
@@ -300,7 +300,8 @@ def test_employee_mention_steers_running_turn_of_the_mentioned_employee(cp: Cp, 
         a = new_employee(me, sid, made, access="space", engine=engine, instructions=TEAM_FAKE_PRELUDE)["id"]
         b = new_employee(me, sid, made, access="space", engine=engine)["id"]
         issue = new_issue(me, sid, title="acc-steer-by-employee",
-                          description=fake({"bash": "sleep 900"}, {"text": "done"}),
+                          # A 这一轮挂着：每步回话前等 60 秒，B 的 @ 到时它还在跑
+                          description=fake(*[{"sleep": 60, "bash": "true"}] * 4, HAND_IN, {"text": "done"}),
                           assignee_type="employee", assignee_id=a)
         iid = issue["id"]
         try:
@@ -312,7 +313,8 @@ def test_employee_mention_steers_running_turn_of_the_mentioned_employee(cp: Cp, 
             # B 被成员叫起来，在评论里 @ 正在跑的 A
             # B 的脚本在这条评论里：发一条以 @A 开头的评论
             comment(me, iid, f"{m('employee', b)} " + fake({"tool": "issue_comment_add", "input": {
-                "issue_id": ASSIGNED_ISSUE, "content": f"{m('employee', a)} acc steer from B"}}, {"text": "done"}))
+                "issue_id": iid, "parent": REPLY_PARENT, "content": f"{m('employee', a)} acc steer from B"}},
+                {"text": "done"}))
             deadline = time.time() + 900
             from_b: list[dict[str, Any]] = []
             while not from_b and time.time() < deadline:

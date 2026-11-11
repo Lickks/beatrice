@@ -15,7 +15,7 @@ from urllib.parse import quote
 
 import pytest
 
-from lab import CP_URL, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake, http
+from lab import CP_URL, HAND_IN, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake, http
 from test_team_employees import new_employee, space_with_employees
 from test_team_tools import ENGINES, must, new_issue, team, wait_run
 
@@ -89,7 +89,7 @@ def test_two_employees_share_the_files_of_a_project(cp: Cp, me: Node, engine: st
         # 第一个员工直接写暗号（不靠模型读 brief），第二个员工在同一文件后面追加一行
         one = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=first["id"],
                         description=fake({"bash": f"mkdir -p notes && printf '%s\\n' {secret} > notes/answer.txt"},
-                                         {"text": "done"}))
+                                         HAND_IN, {"text": "done"}))
         run1 = wait_run(me, one["id"])
         assert run1["status"] == "completed", f"第一个员工没跑完: {run1.get('failure_reason')} {run1.get('error')!r:.300}"
         detail = must(team("GET", f"/runs/{run1['id']}", me), "取运行")
@@ -100,7 +100,7 @@ def test_two_employees_share_the_files_of_a_project(cp: Cp, me: Node, engine: st
         assert (row["updated_by_type"], row["updated_by_id"], row["issue_id"]) == ("employee", first["id"], one["id"]), row
 
         two = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=second["id"],
-                        description=fake({"bash": "echo checked >> notes/answer.txt"}, {"text": "done"}))
+                        description=fake({"bash": "echo checked >> notes/answer.txt"}, HAND_IN, {"text": "done"}))
         run2 = wait_run(me, two["id"])
         assert run2["status"] == "completed", f"第二个员工没跑完: {run2.get('failure_reason')} {run2.get('error')!r:.300}"
         lines = get(me, rid, f"/content?path={quote('notes/answer.txt')}").decode().strip().splitlines()

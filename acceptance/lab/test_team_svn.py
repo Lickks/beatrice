@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from lab import TEAM_FAKE_PRELUDE, Cp, Node, acc_name, delete_operator, fake, target_sh
+from lab import HAND_IN, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, delete_operator, fake, target_sh
 from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER, lab_model
 from test_team_tools import ENGINES, must, need_docker, new_issue, team, team_space, wait_run
 
@@ -124,9 +124,9 @@ def test_two_employees_commit_from_their_own_working_copies(cp: Cp, me: Node, en
                 secret = acc_name("w1145")
                 # 脚本要写进提交说明的是本任务的编号，先建无人任务拿到编号，再写描述、派给员工（派单即起运行）
                 issue = new_issue(me, sid, project_id=project)
-                script = fake({"bash": f"printf '%s' {secret} > {secret}.txt && svn add {secret}.txt && "
-                                       f"svn commit -q -m '{issue['identifier']} {secret}' {secret}.txt"},
-                              {"text": "acc done"})
+                script = fake({"tool": "ssh_exec", "input": {"command": f"printf '%s' {secret} > {secret}.txt && svn add {secret}.txt && "
+                                       f"svn commit -q -m '{issue['identifier']} {secret}' {secret}.txt"}},
+                              HAND_IN, {"text": "acc done"})
                 must(team("PATCH", f"/issues/{issue['id']}", me, {"description": script, "assignee_type": "employee",
                                                                   "assignee_id": emp["id"]}), "派给员工")
                 jobs.append((emp, issue, secret))
@@ -155,7 +155,7 @@ def test_uncommitted_changes_are_listed_and_not_committed(cp: Cp, me: Node, engi
         project = svn_project(me, sid, host_id, url)
         # 只写文件，不 svn add、不提交
         issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
-                          description=fake({"bash": f"printf '%s' {secret} > {secret}.txt"}, {"text": "acc done"}))
+                          description=fake({"tool": "ssh_exec", "input": {"command": f"printf '%s' {secret} > {secret}.txt"}}, HAND_IN, {"text": "acc done"}))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run.get('failure_reason')} {run.get('error')!r:.600}"
         svn = run["svn"] or {}
@@ -183,7 +183,7 @@ def test_employees_sharing_one_remote_account_get_their_own_copies(cp: Cp, me: N
             for emp in (emp_a, emp_b):
                 secret = acc_name("w1151")
                 issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
-                                  description=fake({"bash": f"printf '%s' {secret} > {secret}.txt"}, {"text": "acc done"}))
+                                  description=fake({"tool": "ssh_exec", "input": {"command": f"printf '%s' {secret} > {secret}.txt"}}, HAND_IN, {"text": "acc done"}))
                 jobs.append((issue, secret))
             for issue, secret in jobs:
                 run = wait_run(me, issue["id"], timeout=900)

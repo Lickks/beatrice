@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from lab import CP_URL, TEAM_FAKE_PRELUDE, Cp, Node, Resp, acc_name, fake
+from lab import CP_URL, HAND_IN, TEAM_FAKE_PRELUDE, Cp, Node, Resp, acc_name, fake
 from lab import http as lab_http
 from test_team_autopilots import new_autopilot
 from test_team_employees import new_employee, space_with_employees
@@ -306,27 +306,20 @@ def test_second_run_waits_for_directory_then_runs(cp: Cp, me: Node, engine: str)
                            instructions=TEAM_FAKE_PRELUDE)
         # 要排队的只剩共享文件夹（同一员工同一资源一把锁）和 SVN；Git 项目每个任务一个 worktree，SSH 机器不当工作目录
         project, _rid = shared_project(me, sid)
-        # 第一条回 OK 前先拖 30 秒占住目录，第二条才会等目录
-        first = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
-                          description=fake({"sleep": 30, "text": "OK"}))
-        second = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
-                           description=fake({"text": "OK"}))
+        # 两条回话前都先拖 30 秒占住目录；谁先领到不固定，另一条应当等目录、等到再跑
+        script = fake(dict(HAND_IN, sleep=30), {"text": "OK"})
+        ids = [new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
+                         description=script)["id"] for _ in range(2)]
 
         seen_wait, deadline = False, time.time() + RUN_TIMEOUT
-        r1: dict[str, Any] = {}
-        r2: dict[str, Any] = {}
+        heads: list[dict[str, Any]] = [{}, {}]
         while time.time() < deadline:
-            got2 = runs(me, second["id"])  # 先看第二条再看第一条：第一条此刻没结束，则第二条上一刻也不该已开跑
-            got1 = runs(me, first["id"])
-            r1, r2 = (got1[0] if got1 else {}), (got2[0] if got2 else {})
-            if r2.get("status") == "waiting_local_directory":
-                seen_wait = True
-            if r1 and r1["status"] not in TERMINAL and r2:
-                assert r2["status"] in ("deferred", "queued", "waiting_local_directory"), \
-                    f"第一条还没跑完，第二条就开跑了: {r1['status']} / {r2['status']}"
-            if r1.get("status") in TERMINAL and r2.get("status") in TERMINAL:
+            heads = [(runs(me, i) or [{}])[0] for i in ids]
+            states = [h.get("status") for h in heads]
+            seen_wait = seen_wait or "waiting_local_directory" in states
+            assert sum(st in ("dispatched", "running") for st in states) <= 1, f"两条同时在跑同一个目录: {states}"
+            if all(st in TERMINAL for st in states):
                 break
             time.sleep(1)
-        assert r1.get("status") == "completed", f"第一条没跑完: {r1!r:.400}"
-        assert r2.get("status") == "completed", f"第二条没自动开跑并跑完（卡在等待？）: {r2!r:.400}"
-        assert seen_wait, "第二条没出现过「等待目录」状态"
+        assert [h.get("status") for h in heads] == ["completed", "completed"], f"没都跑完（卡在等待？）: {heads!r:.600}"
+        assert seen_wait, "没有一条出现过「等待目录」状态"

@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from lab import TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake
+from lab import HAND_IN, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake
 from test_team_employees import add_member, must, new_employee, space_with_employees, team, view
 from test_team_spaces import listen
 from test_team_tools import ENGINES, new_issue, wait_run
@@ -78,7 +78,7 @@ def test_employee_update_tool_is_recorded_as_employee_with_run(cp: Cp, me: Node,
         target = new_employee(me, sid, made, instructions="acc-before")
         issue = new_issue(me, sid, assignee_type="employee", assignee_id=worker["id"], description=fake(
             {"tool": "employee_update", "input": {"employee_id": target["id"], "instructions": secret}},
-            {"text": "updated"}))
+            HAND_IN, {"text": "updated"}))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
         rows = [r for r in revisions(me, target) if r["field"] == "instructions"]

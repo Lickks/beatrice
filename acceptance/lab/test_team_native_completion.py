@@ -15,7 +15,7 @@ from lab import Cp, Node, acc_name, fake
 from test_team_chat import new_chat, send
 from test_team_native_conversation import (anchor_from, assistant_text, chat_project, eventually, page, replay,
                                           wait_finished)
-from test_team_employees import lab_model
+from test_team_employees import lab_model, wait_ai_users_gone
 from test_team_tools import ENGINES, must, team
 
 
@@ -30,21 +30,9 @@ def team_space(cp: Cp, owner: Node, engine: str):
             "model": lab_model(owner, space["id"], engine)}), "建数字员工")
         yield space["id"], employee
     finally:
-        actions = [lambda: must(team("DELETE", f"/spaces/{space['id']}", owner), "删除空间")]
-        if employee is not None:
-            actions.extend([
-                lambda: must(cp.admin("admin_operator_node_data_cleanup", {
-                    "name": employee["username"], "scopes": ["runtime", "sessions", "workspaces", "isolation"]},
-                    timeout=120), "清理员工节点数据"),
-                lambda: must(cp.admin("admin_operator_delete", {"name": employee["username"]}), "删除员工账号"),
-            ])
-        errors = []
-        for action in actions:
-            try:
-                action()
-            except Exception as error:
-                errors.append(error)
-        assert not errors, f"验收清理失败: {errors!r}"
+        # 删空间后控制面自己删员工的节点数据和 AI 账号（同 test_team_employees.space_with_employees），等它们消失
+        must(team("DELETE", f"/spaces/{space['id']}", owner), "删除空间")
+        wait_ai_users_gone(cp, [employee] if employee is not None else [])
 
 
 def workspace_file(me: Node, employee: dict[str, Any], run_id: str, path: str) -> bytes:

@@ -68,7 +68,7 @@ def test_p01_approve_lets_tool_run(me: Node, workspace: str, engine: str) -> Non
                 b.set_approval_handler(approve)
                 b.thread_start(cwd=cwd, model=model, approval_policy="untrusted", sandbox="read-only")
                 b.turn_start(fake(
-                    {"bash": f"printf '%s\\n' {sentinel} > {fname}"},
+                    {"bash": f"printf '%s\\n' {sentinel} > {fname}", "escalate": True},
                     {"text": sentinel},
                 ))
                 return b.drain_turn(timeout=90.0)
@@ -138,7 +138,7 @@ def test_p02_deny_blocks_tool_and_session_still_usable(me: Node, workspace: str,
                 b.set_approval_handler(deny)
                 b.thread_start(cwd=cwd, model=model, approval_policy="untrusted", sandbox="read-only")
                 b.turn_start(fake(
-                    {"bash": f"printf '%s\\n' {sentinel} > {fname}"},
+                    {"bash": f"printf '%s\\n' {sentinel} > {fname}", "escalate": True},
                     {"text": "DONE"},
                 ))
                 turn1 = b.drain_turn(timeout=150.0)

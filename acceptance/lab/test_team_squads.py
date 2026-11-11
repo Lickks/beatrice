@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from lab import ASSIGNED_ISSUE, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake
+from lab import ASSIGNED_ISSUE, HAND_IN, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake
 from test_team_employees import add_member, must, new_employee, space_with_employees, team
 
 UNFINISHED = ("deferred", "queued", "dispatched", "running", "waiting_local_directory")
@@ -95,8 +95,8 @@ def test_leader_delegates_and_is_woken_by_member(cp: Cp, me: Node, engine: str) 
     with space_with_employees(cp, me) as (sid, made):
         # leader 要先读任务（挂开场脚本）；成员由 @ 它的评论触发，评论原文进提示词，不挂（否则会读到 leader 的脚本）
         # 成员的脚本放在它的指令里（每次运行都带）；leader 的脚本是 @ 成员的评论（脚本不嵌套，嵌套会被解成内层那段）
-        worker_script = fake({"tool": "issue_comment_add", "input": {"issue_id": ASSIGNED_ISSUE, "content": secret}},
-                             {"text": "delivered"})
+        # 成员这一轮由评论叫起，收尾的话就是挂在那条评论下的回复
+        worker_script = fake({"text": f"delivered {secret}"})
         lead = new_employee(me, sid, made, access="space", engine=engine, instructions=TEAM_FAKE_PRELUDE)
         worker = new_employee(me, sid, made, access="space", engine=engine, instructions=worker_script)
         sq = new_squad(me, sid, lead["id"], instructions=f"Delegate every issue to {worker['name']}.")
@@ -104,10 +104,14 @@ def test_leader_delegates_and_is_woken_by_member(cp: Cp, me: Node, engine: str) 
                                                              "role": "does all the work"}), "加成员")
         issue = must(team("POST", f"/spaces/{sid}/issues", me, {
             "title": acc_name("issue"), "assignee_type": "squad", "assignee_id": sq["id"],
+            # leader 第一轮：@ 成员派活、记一次评估；被成员唤醒的第二轮续接同一会话，接着脚本往下：再记一次评估、交给人看
             "description": fake({"tool": "issue_comment_add", "input": {
                 "issue_id": ASSIGNED_ISSUE,
                 "content": f"[@{worker['name']}](mention://employee/{worker['id']}) Please deliver."}},
-                {"text": "delegated"})}), "建任务")
+                {"tool": "squad_activity", "input": {"issue_id": ASSIGNED_ISSUE, "outcome": "action", "reason": "acc delegated"}},
+                {"text": "delegated"},
+                {"tool": "squad_activity", "input": {"issue_id": ASSIGNED_ISSUE, "outcome": "action", "reason": "acc accepted"}},
+                HAND_IN, {"text": "accepted"})}), "建任务")
         iid = issue["id"]
         try:
             deadline = time.time() + RUN_TIMEOUT

@@ -199,9 +199,15 @@ def test_deferred_team_tool_is_loaded_through_tool_search_first(url):
     first = [{"role": "user", "content": "<system-reminder>deferred tools: mcp__beatrice_team__call_tool, mcp__beatrice_team__list_tools</system-reminder>"},
              {"role": "user", "content": 'ACC-FAKE [{"tool": "issue_get", "input": {"issue_id": "X-1"}}, {"text": "ok"}]'}]
     _, text = post(url, "/v1/messages", {"model": "m", "tools": deferred, "messages": first})
+    by_name = json.loads(text)["content"][0]
+    # 没见过的名字先按名字搜一次（可能是分配给员工的 MCP 库工具）；搜不到才当团队工具
+    assert (by_name["name"], by_name["input"]) == ("ToolSearch", {"query": "issue_get", "max_results": 5})
+    first = first + [{"role": "assistant", "content": [by_name]},
+                     {"role": "user", "content": [{"type": "tool_result", "tool_use_id": by_name["id"], "content": "No matching deferred tools found"}]}]
+    _, text = post(url, "/v1/messages", {"model": "m", "tools": deferred, "messages": first})
     search = json.loads(text)["content"][0]
     assert (search["name"], search["input"]) == ("ToolSearch", {"query": "select:mcp__beatrice_team__call_tool", "max_results": 1})
-    # 加载之后工具出现在列表里；那一步 ToolSearch 不算脚本里的一次回话，所以这次才是第 1 步
+    # 加载之后工具出现在列表里；那两步 ToolSearch 不算脚本里的回话，所以这次才是第 1 步
     loaded = first + [{"role": "assistant", "content": [search]},
                       {"role": "user", "content": [{"type": "tool_result", "tool_use_id": search["id"], "content": "loaded"}]}]
     _, text = post(url, "/v1/messages", {"model": "m", "tools": deferred + [{"name": "mcp__beatrice_team__call_tool"}], "messages": loaded})
@@ -219,7 +225,9 @@ def test_codex_code_mode_calls_tools_through_exec(url):
     _, text = post(url, "/v1/responses", body)
     call = json.loads(text)["output"][0]
     assert (call["type"], call["name"]) == ("custom_tool_call", "exec")
-    assert 'tools.mcp__beatrice_team__call_tool({"name": "issue_get", "args": {"issue_id": "X-3"}})' in call["input"]
+    # 不知道是哪个服务的工具：运行时在 ALL_TOOLS 里找，找不到再当团队工具
+    assert 'ALL_TOOLS.find(t => t.name === "issue_get"' in call["input"]
+    assert 'tools.mcp__beatrice_team__call_tool({name: "issue_get", args: {"issue_id": "X-3"}})' in call["input"]
     # exec 的输出是 JS text() 出来的 JSON：MCP 结果里再套一层 JSON 文本，描述里的指令被转义了两次
     mcp_result = {"content": [{"type": "text", "text": json.dumps({"description": 'ACC-FAKE [{"bash": "echo hi"}]'})}]}
     body["input"] = body["input"] + [call, {"type": "custom_tool_call_output", "call_id": call["call_id"], "output": json.dumps(mcp_result)}]
@@ -244,3 +252,42 @@ def test_when_step_answers_side_requests_without_using_up_the_script(url):
     side = [{"role": "user", "content": "You predict what the user will type next.\n[user] " + script + "\n[agent] main reply"}]
     _, text = post(url, "/v1/messages", {"model": "m", "tools": CLAUDE_TOOLS, "messages": side})
     assert json.loads(json.loads(text)["content"][0]["text"]) == {"actions": []}
+
+
+def test_codex_namespaced_and_deferred_mcp_tools(url):
+    user = {"type": "message", "role": "user", "content": [{"type": "input_text", "text":
+            'ACC-FAKE [{"tool": "memory_write", "input": {"name": "a"}}, {"tool": "acc_echo", "input": {"text": "x"}}, {"text": "ok"}]'}]}
+    memory = {"type": "namespace", "name": "mcp__beatrice_memory", "tools": [{"type": "function", "name": "memory_write"}]}
+    tools = [{"type": "function", "name": "exec_command"}, memory, {"type": "tool_search", "execution": "client"}]
+    body = {"model": "m", "stream": False, "tools": tools, "input": [user]}
+    call = json.loads(post(url, "/v1/responses", body)[1])["output"][0]
+    # 命名空间里的工具：name 是工具名，namespace 单独给
+    assert (call["type"], call["name"], call["namespace"]) == ("function_call", "memory_write", "mcp__beatrice_memory")
+    body["input"] += [call, {"type": "function_call_output", "call_id": call["call_id"], "output": "saved"}]
+    search = json.loads(post(url, "/v1/responses", body)[1])["output"][0]
+    # 列表里没有 acc_echo：先搜（不算脚本里的一步），搜回来再调
+    assert (search["type"], search["arguments"]["query"]) == ("tool_search_call", "acc_echo")
+    found = {"type": "tool_search_output", "call_id": search["call_id"], "execution": "client", "status": "completed",
+             "tools": [{"type": "namespace", "name": "mcp__acc_test", "tools": [{"type": "function", "name": "acc_echo"}]}]}
+    body["input"] += [search, found]
+    echo = json.loads(post(url, "/v1/responses", body)[1])["output"][0]
+    assert (echo["name"], echo["namespace"], json.loads(echo["arguments"])) == ("acc_echo", "mcp__acc_test", {"text": "x"})
+    body["input"] += [echo, {"type": "function_call_output", "call_id": echo["call_id"], "output": "ACC_ECHO:X"}]
+    assert json.loads(post(url, "/v1/responses", body)[1])["output"][0]["content"][0]["text"] == "ok"
+    # 搜过还找不到：报错，不反复搜
+    body["input"] = [user, {"type": "tool_search_call", "call_id": "c1", "arguments": {"query": "memory_write"}}]
+    body["tools"] = [{"type": "function", "name": "exec_command"}, {"type": "tool_search"}]
+    assert post(url, "/v1/responses", body)[0] == 400
+
+
+def test_recall_sees_fields_inside_double_encoded_exec_output(url):
+    issue = json.dumps({"issues": [{"identifier": "ACCT-1"}, {"identifier": "ACCT-2"}]})
+    mcp = json.dumps({"content": [{"type": "text", "text": issue}]})  # code mode：MCP 结果再被 JSON.stringify 一次
+    user = {"type": "message", "role": "user", "content": [{"type": "input_text", "text":
+            'ACC-FAKE [{"tool": "x", "input": {}}, {"recall": "\\"identifier\\"\\\\s*:\\\\s*\\"([^\\"]+)\\""}]'}]}
+    tools = [{"type": "function", "name": "x"}]
+    call = json.loads(post(url, "/v1/responses", {"model": "m", "stream": False, "tools": tools, "input": [user]})[1])["output"][0]
+    out = {"type": "custom_tool_call_output", "call_id": call["call_id"],
+           "output": [{"type": "input_text", "text": "Script completed\nOutput:\n"}, {"type": "input_text", "text": mcp}]}
+    body = {"model": "m", "stream": False, "tools": tools, "input": [user, call, out]}
+    assert json.loads(post(url, "/v1/responses", body)[1])["output"][0]["content"][0]["text"] == "ACCT-1 ACCT-2"

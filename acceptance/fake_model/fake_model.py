@@ -12,7 +12,8 @@
   团队工具（``issue_get`` 这类）列表里没有，就包成 ``beatrice_team`` 的 ``call_tool({name, args})``。
   Claude 把 MCP 工具延迟加载时，先替它调一次 ``ToolSearch`` 载进来（这一步不算脚本里的一次回话）；
   Codex 的 code mode 只给一个 ``exec``，就写一段 JS 经 ``tools.<名字>(...)`` 去调
-- ``{"bash": "<命令>"}``：跑一条 shell 命令（Claude 的 Bash、Codex 的 shell / exec_command）
+- ``{"bash": "<命令>"}``：跑一条 shell 命令（Claude 的 Bash、Codex 的 shell / exec_command）；
+  带 ``"escalate": true`` 时 Codex 申请沙箱外执行（``require_escalated``，会弹审批）
 - 任一项可带 ``"sleep": 秒数``：先等这么久再回（测打断、超时用）
 - ``{"error": "..."}``：返回 400，这一轮以失败结束（4xx 引擎不重试）
 - ``{"recall": "<正则>"}``：在整份请求里（系统提示、历史消息、工具列表；指令本身除外）找这个正则，
@@ -58,19 +59,25 @@ AUX_TEXT = "acc fake"
 
 def strings(value: Any) -> list[str]:
     """一段请求内容里的所有字符串。像 JSON 的字符串先解开再往里找：工具结果常是 JSON 文本，
-    任务描述里的指令在里面是转义过的。"""
+    任务描述里的指令、recall 要找的字段在里面是转义过的（Codex code mode 的 exec 输出还会再套一层）。"""
     out: list[str] = []
 
     def walk(v: Any) -> None:
         if isinstance(v, str):
             t = v.strip()
-            if t[:1] in "{[" and MARK in t:
+            parsed = None
+            if t[:1] in "{[" and t[-1:] in "}]":
                 try:
-                    walk(json.loads(t))
-                    return
+                    parsed = json.loads(t)
                 except ValueError:
                     pass
+            if parsed is not None and MARK in t:  # 指令只认解开后的那份，免得转义过的原文被当成坏指令
+                walk(parsed)
+                return
             out.append(v)
+            if parsed is not None:  # 原文、解开一层的 JSON 文本（带键名）、里面的字符串都留着给 recall 找
+                out.append(json.dumps(parsed, ensure_ascii=False))
+                walk(parsed)
         elif isinstance(v, dict):
             for x in v.values():
                 walk(x)
@@ -169,21 +176,38 @@ TOOL_SEARCH = "ToolSearch"
 def route_tool(name: str, args: dict, tools: list[str], body: Any) -> tuple[str, dict]:
     """脚本里写的工具 → (实际调的工具, 参数)。
 
-    团队工具不是单独的 MCP 工具，统一走 beatrice_team 的 call_tool({name, args})；
-    工具被延迟加载、列表里没有时，先调 ToolSearch 把它载进来，下一次请求再真正调用。
+    列表里有就直接调。Claude 把 MCP 工具延迟加载时（列表里只有 ToolSearch）：请求里提到过 ``mcp__*__<名字>`` 就
+    ``select:`` 载进来；没提到过就按名字搜一次（分配给员工的 MCP 库工具就是这样）。都没有就当团队工具：
+    团队工具不是单独的 MCP 工具，统一走 beatrice_team 的 call_tool({name, args})。
     """
-    for want, wrapped in ((name, args), (TEAM_CALL, {"name": name, "args": args})):
-        try:
-            return pick_tool(want, tools), wrapped
-        except ValueError:
-            pass
+    try:
+        return pick_tool(name, tools), args
+    except ValueError:
+        pass
+    hay = "\n".join(strings(body))
     if TOOL_SEARCH in tools:
-        hay = "\n".join(strings(body))
-        for pattern in (rf"\bmcp__\w+?__{re.escape(name)}\b", rf"\bmcp__{TEAM_CALL}\b"):
-            hit = re.search(pattern, hay)
-            if hit:
-                return TOOL_SEARCH, {"query": f"select:{hit.group(0)}", "max_results": 1}
+        hit = re.search(rf"\bmcp__\w+?__{re.escape(name)}\b", hay)
+        if hit:
+            return TOOL_SEARCH, {"query": f"select:{hit.group(0)}", "max_results": 1}
+        if not _claude_searched(body, name):
+            return TOOL_SEARCH, {"query": name, "max_results": 5}
+    try:
+        return pick_tool(TEAM_CALL, tools), {"name": name, "args": args}
+    except ValueError:
+        pass
+    if TOOL_SEARCH in tools:
+        hit = re.search(rf"\bmcp__{TEAM_CALL}\b", hay)
+        if hit:
+            return TOOL_SEARCH, {"query": f"select:{hit.group(0)}", "max_results": 1}
     return pick_tool(name, tools), args  # 都找不到：抛出带可用列表的错误
+
+
+def _claude_searched(body: Any, name: str) -> bool:
+    return isinstance(body, dict) and any(
+        isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == TOOL_SEARCH
+        and (b.get("input") or {}).get("query") == name
+        for m in body.get("messages") or [] if m.get("role") == "assistant" and isinstance(m.get("content"), list)
+        for b in m["content"])
 
 
 def pick_tool(name: str, tools: list[str]) -> str:
@@ -280,8 +304,12 @@ def responses_turns(body: dict) -> list[Turn]:
         kind = it.get("type", "message")
         if kind == "message":
             turns.append((strings(it.get("content")), it.get("role") == "assistant"))
+        elif kind == "tool_search_call":  # 假模型替脚本垫的一步（把延迟加载的工具搜出来），不算一次回话
+            continue
         elif kind in _CALL_TYPES:
             turns.append(([], True))
+        elif kind in ("tool_search_output", "additional_tools"):  # 工具定义，不是工具结果
+            continue
         else:  # function_call_output 这类：工具结果
             turns.append((strings(it.get("output")), False))
     return _merge_replies(turns)
@@ -298,17 +326,31 @@ def _merge_replies(turns: list[Turn]) -> list[Turn]:
 
 
 def responses_tools(body: dict) -> list[dict]:
-    """顶层 tools，加上 input 里 additional_tools 条目带的（新版 Codex 按命名空间放在这里）。"""
-    out = [t for t in body.get("tools") or [] if isinstance(t, dict)]
+    """引擎给的全部工具：顶层 tools，加上 input 里 additional_tools / tool_search_output 条目带的。
+    命名空间（``mcp__beatrice_memory`` 这类）展开成里面的工具，每个带上 ``_ns``。"""
+    out: list[dict] = []
+
+    def add(tools: Any, ns: str | None = None) -> None:
+        for t in tools or []:
+            if not isinstance(t, dict):
+                continue
+            if t.get("type") == "namespace":
+                add(t.get("tools"), t.get("name"))
+            else:
+                out.append(dict(t, _ns=ns) if ns else t)
+
+    add(body.get("tools"))
     for it in body.get("input") or []:
-        if isinstance(it, dict) and it.get("type") == "additional_tools":
-            for t in it.get("tools") or []:
-                out.extend(x for x in (t.get("tools") if t.get("type") == "namespace" else [t]) or [] if isinstance(x, dict))
+        if isinstance(it, dict) and it.get("type") in ("additional_tools", "tool_search_output"):
+            add(it.get("tools"))
     return out
 
 
 def _tool_name(t: dict) -> str:
-    return t.get("name") or (t.get("function") or {}).get("name") or t.get("type", "")
+    """命名空间里的工具按 ``<命名空间>__<名字>`` 算（code mode 的 ``functions`` 空间除外），后缀匹配照样用。"""
+    name = t.get("name") or (t.get("function") or {}).get("name") or t.get("type", "")
+    ns = t.get("_ns")
+    return f"{ns}__{name}" if ns and ns != "functions" else name
 
 
 def responses_reply(step: dict | None, body: dict) -> dict:
@@ -326,13 +368,14 @@ def responses_reply(step: dict | None, body: dict) -> dict:
             target, args = _code_mode_target(step["tool"], step.get("input") or {}, body)
         else:
             return _message_item(str(step.get("text", DONE_TEXT)))
-        js = f"const r = await tools.{target}({json.dumps(args, ensure_ascii=False)});\ntext(JSON.stringify(r));"
+        js = _code_mode_js(target, args, step.get("tool"))
         return {"type": "custom_tool_call", "id": f"ctc_acc{secrets.token_hex(8)}", "call_id": call_id, "name": "exec",
                 "input": js, "status": "completed"}
     if "bash" in step:
         cmd = step["bash"]
         if "exec_command" in names:
-            return _function_call("exec_command", {"cmd": cmd}, call_id)
+            extra = {"sandbox_permissions": "require_escalated", "justification": "acc"} if step.get("escalate") else {}
+            return _function_call("exec_command", {"cmd": cmd, **extra}, call_id)
         if "shell" in names:
             return _function_call("shell", {"command": ["bash", "-lc", cmd]}, call_id)
         if "local_shell" in names:
@@ -340,25 +383,63 @@ def responses_reply(step: dict | None, body: dict) -> dict:
                     "action": {"type": "exec", "command": ["bash", "-lc", cmd]}}
         raise ValueError(f"Codex 的工具列表里没有 shell 类工具：{names}")
     if "tool" in step:
-        name, args = route_tool(step["tool"], step.get("input") or {}, names, body)
+        try:
+            name, args = route_tool(step["tool"], step.get("input") or {}, names, body)
+        except ValueError:
+            if "tool_search" not in names or _searched(body, step["tool"]):
+                raise
+            # MCP 工具被延迟加载：先搜出来，下一次请求里它就在 tool_search_output 里了（这一步不算脚本里的一次回话）
+            return {"type": "tool_search_call", "id": f"tsc_acc{secrets.token_hex(8)}", "call_id": call_id,
+                    "status": "completed", "execution": "client", "arguments": {"query": step["tool"], "limit": 8}}
+        ns = next((t["_ns"] for t in tools if t.get("_ns") and _tool_name(t) == name), None)
+        if ns:
+            return _function_call(name[len(ns) + 2:], args, call_id, namespace=ns)
         return _function_call(name, args, call_id)
     return _message_item(str(step.get("text", DONE_TEXT)))
 
 
+def _searched(body: dict, query: str) -> bool:
+    """这个工具已经搜过一次了（还找不到就别再搜，直接报错）。"""
+    return any(isinstance(it, dict) and it.get("type") == "tool_search_call"
+               and _args(it).get("query") == query for it in body.get("input") or [])
+
+
+def _args(item: dict) -> dict:
+    a = item.get("arguments")
+    if isinstance(a, str):
+        try:
+            a = json.loads(a)
+        except ValueError:
+            return {}
+    return a if isinstance(a, dict) else {}
+
+
 def _code_mode_target(name: str, args: dict, body: Any) -> tuple[str, dict]:
     """code mode 下 tools.<名字> 用哪个：写了完整的 mcp__服务__工具 就用它；请求里提到过 mcp__*__<名字> 就用那个；
-    都没有就当团队工具，走 beatrice_team 的 call_tool。"""
+    都没有交给 _code_mode_js 运行时在 ALL_TOOLS 里找（延迟加载的工具描述里不写，但在 ALL_TOOLS 里）。"""
     if name.startswith("mcp__"):
         return name, args
     hit = re.search(rf"\bmcp__\w+?__{re.escape(name)}\b", "\n".join(strings(body)))
     if hit:
         return hit.group(0), args
-    return f"mcp__{TEAM_CALL}", {"name": name, "args": args}
+    return "", args
 
 
-def _function_call(name: str, args: dict, call_id: str) -> dict:
-    return {"type": "function_call", "id": f"fc_acc{secrets.token_hex(8)}", "call_id": call_id, "name": name,
+def _code_mode_js(target: str, args: dict, name: str | None) -> str:
+    a = json.dumps(args, ensure_ascii=False)
+    if target:
+        return f"const r = await tools.{target}({a});\ntext(JSON.stringify(r));"
+    # 不知道在哪：ALL_TOOLS 里有叫这个名字（或 *__名字）的就直接调，没有就当团队工具走 call_tool
+    n = json.dumps(name)
+    return (f"const hit = ALL_TOOLS.find(t => t.name === {n} || t.name.endsWith('__' + {n}));\n"
+            f"const r = hit ? await tools[hit.name]({a})\n"
+            f"  : await tools.mcp__{TEAM_CALL}({{name: {n}, args: {a}}});\ntext(JSON.stringify(r));")
+
+
+def _function_call(name: str, args: dict, call_id: str, namespace: str | None = None) -> dict:
+    item = {"type": "function_call", "id": f"fc_acc{secrets.token_hex(8)}", "call_id": call_id, "name": name,
             "arguments": json.dumps(args, ensure_ascii=False), "status": "completed"}
+    return dict(item, namespace=namespace) if namespace else item
 
 
 def _message_item(text: str) -> dict:
@@ -495,7 +576,7 @@ class Handler(BaseHTTPRequestHandler):
             return True
         item = responses_reply(step, body)
         model = str(body.get("model", "acc-fake"))
-        if body.get("stream", True):
+        if body.get("stream"):  # Codex CLI 显式带 stream=true；节点的单次请求（起标题、起草）不带，要普通 JSON
             self._send(200, "text/event-stream", responses_sse(model, item))
         else:
             self._send(200, "application/json", json.dumps(_response(model, [item], "completed"), ensure_ascii=False).encode())

@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 import gitlab_acc
-from lab import CP_URL, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake, http
+from lab import CP_URL, HAND_IN, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake, http
 from test_team_employees import new_employee, space_with_employees
 from test_team_goal_evaluation import new_goal
 from test_team_goal_flow import assert_achieved_by_evaluation, goal, wait_for, when
@@ -109,7 +109,7 @@ def test_handoff_starts_from_the_previous_employees_pushed_branch(cp: Cp, me: No
         must(team("POST", f"/projects/{project}/resources", me,
                   {"kind": "awb", "ref": {"source": "git", "git_url": url, "ref": "main"}}), "挂 Git 资源")
         issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=first["id"],
-                          description=fake({"bash": f"printf '%s\\n' {secret} > handoff.txt"}, {"text": "done"}))
+                          description=fake({"bash": f"printf '%s\\n' {secret} > handoff.txt"}, HAND_IN, {"text": "done"}))
         run1 = wait_run(me, issue["id"])
         assert run1["status"] == "completed", f"第一个员工没跑完: {run1.get('failure_reason')}"
         # 第二个员工的分支要从第一个员工推上去的分支开：它的工位里看得到 handoff.txt
@@ -117,11 +117,9 @@ def test_handoff_starts_from_the_previous_employees_pushed_branch(cp: Cp, me: No
         assert git_sh(f"git --git-dir={bare} show {first_branch}:handoff.txt").strip() == secret
         mention = f"[@{second['name']}](mention://employee/{second['id']})"
         must(team("POST", f"/issues/{issue['id']}/comments", me, {
-            "content": f"{mention} " + fake(
-                {"bash": "cat handoff.txt"},
-                {"tool": "issue_comment_add", "input": {"issue_id": issue["id"],
-                                                       "content": "{{recall:(acc-w1141-[0-9a-f]+)}}"}},
-                {"text": "done"})}), "交给第二个员工")
+            # 评论叫起来的这一轮，收尾的话就是挂在这条评论下的回复：读到的内容原样回出去
+            "content": f"{mention} " + fake({"bash": "cat handoff.txt"}, {"recall": "(acc-w1141-[0-9a-f]+)"})}),
+             "交给第二个员工")
         run2 = wait_for("第二个员工跑完", lambda: next((r for r in runs(me, issue["id"]) if r["employee_id"] == second["id"]
                                                 and r["status"] in ("completed", "failed", "cancelled")), None), timeout=900)
         assert run2["status"] == "completed", f"第二个员工没跑完: {run2.get('failure_reason')}"

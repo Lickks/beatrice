@@ -11,7 +11,7 @@ import zipfile
 
 import pytest
 
-from lab import ASSIGNED_ISSUE, CP_URL, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake, http
+from lab import ASSIGNED_ISSUE, CP_URL, HAND_IN, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake, http
 from test_team_employees import new_employee, space_with_employees
 from test_team_tools import ENGINES, must, new_issue, team, wait_run
 
@@ -27,7 +27,7 @@ def test_employee_writes_docx_with_beatrice_docs_and_attaches_it(cp: Cp, me: Nod
             {"tool": "make_docx", "input": {"markdown": f"{secret}\n\n{secret}", "title": secret,
                                             "outPath": f"documents/{fname}"}},
             {"tool": "attachment_upload", "input": {"path": f"documents/{fname}", "issue_id": ASSIGNED_ISSUE}},
-            {"text": "attached"}))
+            HAND_IN, {"text": "attached"}))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
         got = must(team("GET", f"/issues/{issue['id']}", me), "读任务")

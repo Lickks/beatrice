@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from lab import ASSIGNED_ISSUE, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake
+from lab import ASSIGNED_ISSUE, HAND_IN, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake
 from test_team_employee_tools import adopt
 from test_team_employees import add_member, new_employee, space_with_employees, team
 from test_team_tools import ENGINES, must, new_issue, runs, wait_run
@@ -41,7 +41,7 @@ def test_docs_switch_off_means_no_docx_is_attached(cp: Cp, me: Node, engine: str
     description = fake(
         {"tool": "make_docx", "input": {"markdown": "acc", "outPath": f"documents/{fname}", "title": fname}},
         {"tool": "attachment_upload", "input": {"path": f"documents/{fname}", "issue_id": ASSIGNED_ISSUE}},
-        {"text": "done"})
+        HAND_IN, {"text": "done"})
     with space_with_employees(cp, me) as (sid, made):
         emp = new_employee(me, sid, made, engine=engine, access="space", docs_enabled=False,
                            instructions=TEAM_FAKE_PRELUDE)

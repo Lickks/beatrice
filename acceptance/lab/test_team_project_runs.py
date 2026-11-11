@@ -14,7 +14,7 @@ from contextlib import contextmanager
 
 import pytest
 
-from lab import Cp, Node, acc_name, fake, target_sh
+from lab import HAND_IN, Cp, Node, acc_name, fake, target_sh
 from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER
 from test_team_tools import ENGINES, must, need_docker, new_issue, team, team_space, wait_run
 
@@ -95,7 +95,7 @@ def test_employee_writes_file_on_ssh_resource(cp: Cp, me: Node, engine: str) -> 
             issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
                               description=fake({"tool": "ssh_exec", "input": {
                                   "host": host_id, "command": f"printf '%s' {secret} > {remote_dir}/{secret}.txt"}},
-                                  {"text": "done"}))
+                                  HAND_IN, {"text": "done"}))
             run = wait_run(me, issue["id"])
             assert run["status"] == "completed", f"运行没成功: {run.get('failure_reason')} {run.get('error')!r:.600}"
             rc, out = target_sh(f"cat {remote_dir}/{secret}.txt")

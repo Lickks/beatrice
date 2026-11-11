@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from lab import ASSIGNED_ISSUE, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake
+from lab import ASSIGNED_ISSUE, HAND_IN, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake
 from test_team_employees import lab_model
 from test_team_skills import (
     ENGINES,
@@ -130,7 +130,7 @@ def test_assigned_library_server_is_callable_in_a_run(cp: Cp, me: Node, engine: 
             {"tool": "acc_codeword", "input": {}},
             {"tool": "issue_comment_add", "input": {"issue_id": ASSIGNED_ISSUE,
                                                    "content": "{{recall:(acc-w482-[0-9a-f]+)}}"}},
-            {"text": "done"}))
+            HAND_IN, {"text": "done"}))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
         said = [c for c in must(team("GET", f"/issues/{issue['id']}/comments", me), "列评论")

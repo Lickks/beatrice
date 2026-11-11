@@ -7,7 +7,7 @@ W-983（换路阶梯走完找人；假模型不能按阶梯级别分支，仍真
 
 只经控制面 /team/v1 对外接口；W-971、W-974、W-1086 要 docker exec 进节点容器取负责人这一轮运行的令牌，
 经节点回环替它调 goal_submit / goal_stop，这样交不交审计、什么时候停不看模型。W-971、W-1086 的负责人这一轮由
-假模型脚本 sleep 占住令牌，W-971 的评估结论也由脚本给；W-970、W-974、W-983 的负责人和评估仍真跑引擎。只在测试机上跑。
+假模型脚本 sleep 占住令牌（W-971 在回话前等，不用 shell 的 sleep：Codex 的命令 10 秒就先返回），W-971 的评估结论也由脚本给；W-970、W-974、W-983 的负责人和评估仍真跑引擎。只在测试机上跑。
 """
 
 from __future__ import annotations
@@ -284,7 +284,7 @@ def test_evaluation_on_ssh_project_finds_goal_not_met_and_next_iteration_starts(
                          f"`acc-proof.txt` contains exactly `{secret}`.")
             # 同一份说明负责人和评估都会读到：负责人那一轮 sleep 占住令牌（报结论的工具它没有，调了就报错、无妨）；
             # 评估那一轮接着报没达成
-            script = fake({"bash": "sleep 150"},
+            script = fake({"sleep": 90, "bash": "true"},
                           {"tool": "goal_evaluation_report", "input": {
                               "verdict": "not_met", "summary": "acc: the target file does not contain the claimed value",
                               "items": [{"condition": f"{remote_dir}/acc-proof.txt contains {secret}", "met": False,

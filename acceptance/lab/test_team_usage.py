@@ -11,7 +11,7 @@ from typing import Any, Iterator
 
 import pytest
 
-from lab import TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake
+from lab import HAND_IN, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, fake
 from test_team_employees import add_member, must, new_employee, space_with_employees, team
 from test_team_squads import runs, stop_all
 
@@ -112,7 +112,8 @@ def finished_run(cp: Cp, me: Node, engine: str, script: tuple[dict, ...] | None 
 @pytest.mark.case("W-72")
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_finished_run_shows_up_consistently(cp: Cp, me: Node, engine: str) -> None:
-    with finished_run(cp, me, engine, script=({"text": "OK"},)) as (sid, emp, issue_id, run):
+    # 回话前等 2 秒：假模型秒回，运行时长会取整成 0
+    with finished_run(cp, me, engine, script=(dict(HAND_IN, sleep=2), {"text": "OK"})) as (sid, emp, issue_id, run):
         got = usage(me, f"/issues/{issue_id}/usage")
         row = next(r for r in got["runs"] if r["id"] == run["id"])
         tokens = row["input_tokens"] + row["output_tokens"] + row["cache_read_tokens"] + row["cache_creation_tokens"]

@@ -244,16 +244,14 @@ def test_reply_resume_and_history_tool(cp: Cp, me: Node, engine: str) -> None:
 
 
 @pytest.mark.case("W-401")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_next_prompt_prediction_after_reply(cp: Cp, me: Node, engine: str) -> None:
     with team_space(cp, me, engine) as (sid, emp):
         cid = new_chat(me, sid, emp)["id"]
         with listen(me) as tap:  # 事件只在内存里推，发消息之前就要连上
-            # 预测下一句是 Server 另起的单次请求（提示词照 Multica，要求只回 {"actions": [...]}），用条件步骤答它
-            prediction = json.dumps({"actions": [{"label": "先补核心模块的单测", "prompt": "先补核心模块的单测", "primary": True}]},
-                                    ensure_ascii=False)
-            send(me, cid, fake({"text": "先给核心模块补单测，再接覆盖率。"},
-                               {"when": "You predict what the user will type next", "text": prediction}))
+            send(me, cid, "我想给一个 Python 项目加单元测试，用一两句话告诉我可以先从哪几步做起。")
             reply = wait_reply(me, cid, 1)
             assert not reply["failure_reason"], reply
             done = [e["payload"] for e in tap.wait(

@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from lab import Cp, Node, acc_name, fake
+from lab import HAND_IN, Cp, Node, acc_name, fake
 from test_team_tools import (
     ENGINES,
     must,
@@ -75,7 +75,7 @@ def test_employee_tool_must_pass_expected_version(cp: Cp, me: Node, engine: str)
         skill = new_skill(me, sid, content="# acc")
         # 回话前拖 60 秒占住运行，测试期间从节点回环调 skill_update
         issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"],
-                          description=fake({"sleep": 60, "text": "stopped"}))
+                          description=fake(dict(HAND_IN, sleep=60), {"text": "stopped"}))
         token = run_token(node_id, emp["username"])
         status, body = tool_via_node(node_id, token, "skill_update", {"skill_id": skill["id"], "content": "# acc x"})
         assert status == 400 and "expected_version" in str(body), f"不带 expected_version 没被拒: {status} {body!r:.300}"
