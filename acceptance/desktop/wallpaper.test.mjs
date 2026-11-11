@@ -1,4 +1,4 @@
-// 壁纸：D-62 选内置壁纸后整个应用背后出现，恢复默认回到「无」；D-63 可见度与模糊调完切页回来仍保持；
+// 壁纸：D-62 选内置壁纸后整个应用背后出现，恢复默认回到「无」。
 import assert from 'node:assert/strict';
 import { acc, after, app, before, closeMenus, go, detach, test } from './desktop.mjs';
 
@@ -32,7 +32,6 @@ const SCENE = 'Beatrice · 蔷薇庭园';
 const option = (name) => page.getByRole('radio', { name, exact: true });
 const slider = (name) => page.getByRole('slider', { name, exact: true });
 const htmlData = (key) => page.evaluate((k) => document.documentElement.dataset[k] ?? null, key);
-const valueNow = async (name) => Number(await slider(name).getAttribute('aria-valuenow'));
 
 async function openSettings() {
   await closeMenus(page);
@@ -71,29 +70,4 @@ test(acc.case('D-62', '选内置壁纸后整个应用背后出现，恢复默认
     .getByRole('button', { name: '恢复默认', exact: true }).click();
   await waitFor(() => option('无').getAttribute('aria-checked'), 'true', '恢复默认后没有回到「无」');
   await waitFor(() => htmlData('wallpaperActive'), null, '恢复默认后背景仍是壁纸');
-});
-
-test(acc.case('D-63', '壁纸可见度与模糊调完切页回来仍保持'), async () => {
-  await openSettings();
-  await option('无').click();
-  await waitFor(async () => (await slider('壁纸模糊').getAttribute('data-disabled')) !== null, true,
-    '选「无」时模糊滑杆仍可用');
-
-  await option(SCENE).click();
-  await waitFor(() => htmlData('wallpaperActive'), 'true', '选了壁纸，应用背景没有切到壁纸');
-  await slider('壁纸可见度').focus();
-  await page.keyboard.press('End');
-  await slider('壁纸模糊').focus();
-  await page.keyboard.press('Home');
-  for (let i = 0; i < 3; i += 1) await page.keyboard.press('ArrowRight');
-  await waitFor(() => valueNow('壁纸可见度'), 1, '可见度没有拉到 100%');
-  await waitFor(() => valueNow('壁纸模糊'), 3, '模糊没有调到 3');
-  await page.getByText('100%', { exact: true }).first().waitFor();
-  await waitFor(() => htmlData('wallpaperBlur'), 'true', '模糊调到 3 后壁纸没有被模糊');
-
-  await go(page, '#/cc-agent/new');
-  await openSettings();
-  await waitFor(() => valueNow('壁纸可见度'), 1, '切页回来可见度没保持 100%');
-  await waitFor(() => valueNow('壁纸模糊'), 3, '切页回来模糊没保持 3');
-  await waitFor(() => htmlData('wallpaperBlur'), 'true', '切页回来壁纸不再模糊');
 });

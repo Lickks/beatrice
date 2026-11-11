@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const api = vi.hoisted(() => ({ readBlob: vi.fn(), openBlob: vi.fn(), mountHtml: vi.fn(), unmountHtml: vi.fn() }));
+const api = vi.hoisted(() => ({ readBlob: vi.fn(), openBlob: vi.fn(), mountHtml: vi.fn(), unmountHtml: vi.fn(), get: vi.fn() }));
 
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
@@ -17,6 +17,8 @@ vi.mock('@/features/cc-agent/workdir-browse/PdfPreview', () => ({
 
 import { AttachmentPreview, previewKind } from '../AttachmentPreview';
 import { AttachmentCards } from '../attachments';
+import { DeliverablesSection } from '../detail/DeliverablesSection';
+import { teamQueryClient } from '../../query/client';
 import type { TeamAttachment } from '../types';
 
 const file = (filename: string, content_type = '', size_bytes = 10) => ({ blob_id: `b-${filename}`, filename, content_type, size_bytes });
@@ -98,6 +100,18 @@ describe('AttachmentPreview', () => {
     // 说明下面一颗、右上角一颗
     fireEvent.click(screen.getAllByRole('button', { name: 'attachment.openExternal' })[0]);
     expect(api.openBlob).toHaveBeenCalledWith('b-main.py', 'main.py');
+  });
+
+  it('产物区里的文件点开也是应用内预览，不调系统程序', async () => {
+    teamQueryClient.clear();
+    api.readBlob.mockResolvedValue(encode('acc-文本内容'));
+    const att = { id: 'a1', blob_id: 'b1', filename: 'acc-note.txt', content_type: 'text/plain', size_bytes: 5 } as TeamAttachment;
+    api.get.mockResolvedValue({ files: [{ key: 'k1', latest: att, versions: [att] }] });
+    render(<DeliverablesSection issueId="i1" />);
+    fireEvent.click(await screen.findByRole('button', { name: /acc-note\.txt/ }));
+    await waitFor(() => expect(document.querySelector('[data-preview-text]')?.textContent).toBe('acc-文本内容'));
+    expect(api.openBlob).not.toHaveBeenCalled();
+    teamQueryClient.clear();
   });
 
   it('attachment cards open the preview instead of the system app', async () => {

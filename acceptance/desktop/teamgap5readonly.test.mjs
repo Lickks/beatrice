@@ -1,4 +1,4 @@
-// D-1599 表格展开大窗（排序 / 筛选 / 复制 CSV 与 Markdown）；D-1600 mermaid 大图导出 PNG / SVG / .mmd。
+// D-1600 mermaid 大图导出 PNG / SVG / .mmd。
 // 下载会弹系统「另存为」，驱动不了，所以把 <a>.click 换成记录下载名和内容的桩，只验文件名和内容；剪贴板同样用桩接住写入的文字。
 // 团队空间、任务、评论经控制面对外接口准备，收尾删空间。
 import assert from 'node:assert/strict';
@@ -71,42 +71,6 @@ after(async () => {
     await detach();
   }
   if (errors.length) throw new AggregateError(errors, '收尾失败');
-});
-
-test(acc.case('D-1599', '评论里的表格：悬停出「展开表格」，大窗里点表头排序（数字按数值、空值最后）、筛选行、复制为 CSV / Markdown、Esc 关'), async () => {
-  const space = await createSpace();
-  const { body } = await commentOn(space, '| 名称 | 数量 |\n| --- | --- |\n| acc-b | 10 |\n| acc-a | 9 |\n| acc-c |  |\n| acc-d | 2 |');
-  await page.evaluate(() => {
-    window.__copied = [];
-    navigator.clipboard.writeText = async (text) => void window.__copied.push(text);
-  });
-
-  await body.locator('table').first().hover();
-  await press(body.getByRole('button', { name: '展开表格', exact: true }));
-  const dialog = page.getByRole('dialog', { name: '表格' });
-  await dialog.waitFor();
-  const names = () => dialog.locator('tbody tr').evaluateAll((rows) => rows.map((r) => r.children[1].textContent));
-  assert.deepEqual(await names(), ['acc-b', 'acc-a', 'acc-c', 'acc-d']);
-  await press(dialog.getByRole('button', { name: /数量/ }));
-  assert.deepEqual(await names(), ['acc-d', 'acc-a', 'acc-b', 'acc-c'], '升序该是 2、9、10、空');
-  await press(dialog.getByRole('button', { name: /数量/ }));
-  assert.deepEqual(await names(), ['acc-b', 'acc-a', 'acc-d', 'acc-c'], '降序空值仍在最后');
-
-  await dialog.getByRole('searchbox', { name: '筛选行' }).fill('ACC-A');
-  assert.deepEqual(await names(), ['acc-a']);
-  await dialog.getByRole('searchbox', { name: '筛选行' }).fill('不存在');
-  await dialog.getByText('没有匹配的行').waitFor();
-  await press(dialog.getByRole('button', { name: '清除筛选', exact: true }));
-  assert.equal((await names()).length, 4);
-
-  await press(dialog.getByRole('button', { name: '复制为 CSV', exact: true }));
-  await press(dialog.getByRole('button', { name: '复制为 Markdown', exact: true }));
-  const copied = await page.evaluate(() => window.__copied);
-  assert.equal(copied[0], '名称,数量\nacc-b,10\nacc-a,9\nacc-c,\nacc-d,2');
-  assert.equal(copied[1], '| 名称 | 数量 |\n| --- | --- |\n| acc-b | 10 |\n| acc-a | 9 |\n| acc-c |  |\n| acc-d | 2 |');
-
-  await page.keyboard.press('Escape');
-  await dialog.waitFor({ state: 'detached' });
 });
 
 test(acc.case('D-1600', '评论里的 mermaid 图：放大后工具条有「导出」，菜单里 PNG / SVG / .mmd 三项，各自下载的文件名和内容正确'), async () => {

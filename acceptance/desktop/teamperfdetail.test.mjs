@@ -1,8 +1,8 @@
 // Team · 性能 · 任务详情与对话（桌面）：D-1840 120 条评论只画可见的一段、滚到底看到最后一条；D-1841 评论链接定位到第 100 条；
-// D-1842 120 条评论下评论框打字不卡；D-1843 标题打完立刻失焦存全；D-1844 评论打完立刻发送内容完整。
+// D-1842 120 条评论下评论框打字不卡；D-1844 评论打完立刻发送内容完整。
 // D-1846 ~ D-1849 不写端到端（见用例清单）。团队空间、任务、评论经控制面对外接口准备，收尾删空间。
 import assert from 'node:assert/strict';
-import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
+import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, test, USER } from './desktop.mjs';
 
 let page;
 let me;
@@ -145,27 +145,14 @@ test(acc.case('D-1842', `${COMMENTS} 条评论下新评论框连续打字，按�
   assert.ok(p90 <= LATENCY_P90_MS, `评论框打字 p90 = ${p90.toFixed(0)}ms`);
 });
 
-test(acc.case('D-1843', '标题改字后不等停顿立刻点别处，服务端标题是改完的完整标题，刷新仍在'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, {});
-  await openIssue(space, issue);
-  await titleBox().click();
-  await page.keyboard.press('Control+A');
-  await page.keyboard.type('acc-标题立刻失焦');
-  await page.locator('body').click({ position: { x: 5, y: 5 } });
-  await until(async () => (await api('GET', `/team/v1/issues/${issue.id}`)).title === 'acc-标题立刻失焦', '服务端标题不是打完的完整标题');
-  await page.reload();
-  await titleBox().waitFor();
-  assert.equal(await titleBox().inputValue(), 'acc-标题立刻失焦');
-});
-
 test(acc.case('D-1844', '新评论框打完字不等停顿立刻点发送，发出的评论内容完整'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, {});
   await openIssue(space, issue);
   await composer().click();
   await page.keyboard.type('acc-立刻发送完整内容', { delay: 0 });
-  await press(page.getByRole('button', { name: '发送', exact: true }).last());
+  // 真鼠标点：按下时编辑器失焦，失焦补交打的字；press 派发合成事件不移焦点，测不到这条路
+  await page.getByRole('button', { name: '发送', exact: true }).last().click({ timeout: 5_000 });
   await until(async () => {
     const entries = (await api('GET', `/team/v1/issues/${issue.id}/timeline`)).entries ?? [];
     return entries.some((e) => e.type === 'comment' && String(e.content).trim() === 'acc-立刻发送完整内容');

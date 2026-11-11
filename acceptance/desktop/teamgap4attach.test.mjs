@@ -1,5 +1,4 @@
 // Team · 附件与图片原位显示（体验对齐 Multica 第四轮 · 桌面）：D-1440 评论里的图片显示缩略图、点开大图。
-// D-1445 JSON 可折叠树。
 // D-1446 对话消息里的图片和文件原位铺开；D-1447 对话输入框里待发的图片显示缩略图。
 // 「下载」会弹系统的「另存为」对话框，驱动不了，只验按钮在、不点。
 // 缩略图是 background-image 的按钮（data-thumb），看大图时页面里才有 img[src^="blob:"]。
@@ -136,37 +135,6 @@ test(acc.case('D-1440', '评论里的图片附件：直接显示缩略图（不�
   await bigImage().waitFor();
   await page.keyboard.press('Escape');
   await bigImage().waitFor({ state: 'detached' });
-});
-
-test(acc.case('D-1445', 'JSON 附件：预览是可折叠的树（对象根展开一层，深一层默认折叠并在行尾预览），点节点展开 / 折叠；「原文」切回文本；不是合法 JSON 时按原文显示并提示'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, {});
-  await commentWith(space, issue, [
-    { name: 'acc-tree.json', type: 'application/json', body: Buffer.from(JSON.stringify({ acc: { top: 11, deep: { leaf: 4242 } }, name: 'acc-n' })) },
-    { name: 'acc-bad.json', type: 'application/json', body: Buffer.from('{ acc-坏的') },
-  ]);
-  await openIssue(space, issue);
-  await press(card('acc-tree.json').getByRole('button', { name: /acc-tree\.json/ }).first());
-
-  const tree = preview().locator('[data-preview-tree]');
-  await tree.waitFor();
-  await tree.getByText('11', { exact: true }).waitFor();
-  assert.equal(await tree.getByText('4242', { exact: true }).count(), 0, '深一层没有默认折叠');
-  const deep = tree.getByRole('button', { name: /^deep/ });
-  assert.equal(await deep.getAttribute('aria-expanded'), 'false');
-  await press(deep);
-  await tree.getByText('4242', { exact: true }).waitFor();
-  await press(deep);
-  await tree.getByText('4242', { exact: true }).waitFor({ state: 'detached' });
-
-  await press(preview().getByRole('button', { name: '原文', exact: true }));
-  await preview().locator('[data-preview-text]').getByText('"leaf":4242').waitFor();
-  await page.keyboard.press('Escape');
-  await preview().waitFor({ state: 'detached' });
-
-  await press(card('acc-bad.json').getByRole('button', { name: /acc-bad\.json/ }).first());
-  await preview().locator('[data-preview-text]').getByText('无法解析这个文件，已按原文显示。').waitFor();
-  await preview().locator('[data-preview-text]').getByText('acc-坏的').waitFor();
 });
 
 test(acc.case('D-1446', '对话消息里的附件原位铺开：发出的消息带一张图和一个 txt → 图直接显示缩略图、txt 是文件卡片，点图看大图，预览里能翻到 txt'), async () => {

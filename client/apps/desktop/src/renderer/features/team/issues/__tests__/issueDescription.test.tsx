@@ -214,6 +214,20 @@ describe('IssueDescription', () => {
     expect(p.onReload).toHaveBeenCalled();
   });
 
+  it('光标在描述里时，回形针加的文件也只挂成任务附件，列在描述下面，不嵌进正文', async () => {
+    api.upload.mockResolvedValue({ id: 'b5', filename: 'c.txt', size_bytes: 1, content_type: 'text/plain' });
+    api.patch.mockResolvedValue({ ...ISSUE, revision: 4 });
+    const p = props();
+    render(<IssueDescription issue={{ ...ISSUE, description: 'acc 描述', attachments: [] }} {...p} />);
+    const editor = (await screen.findByLabelText('create.descriptionPlaceholder')) as HTMLElement & { editor: { getJSON: () => unknown; commands: { focus: (pos: string) => void } } };
+    act(() => editor.editor.commands.focus('end'));
+    fireEvent.change(screen.getByLabelText('attachment.add', { selector: 'input' }), { target: { files: [new File(['x'], 'c.txt', { type: 'text/plain' })] } });
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/i1', { attachment_ids: ['b5'] }));
+    expect(api.patch).not.toHaveBeenCalledWith('/team/v1/issues/i1', expect.objectContaining({ inline_attachment_ids: ['b5'] }));
+    expect(JSON.stringify(editor.editor.getJSON())).not.toContain('"fileCard"');
+    expect(JSON.stringify(editor.editor.getJSON())).not.toContain('attachment://b5');
+  });
+
   it('a file dropped around the description is attached as a plain attachment; an image pasted into the editor is embedded and not listed twice', async () => {
     api.upload.mockResolvedValueOnce({ id: 'b3', filename: 'drop.png', size_bytes: 1, content_type: 'image/png' });
     api.upload.mockResolvedValueOnce({ id: 'b4', filename: 'paste.png', size_bytes: 1, content_type: 'image/png' });

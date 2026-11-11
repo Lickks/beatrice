@@ -198,4 +198,19 @@ describe('AppearanceSection accessibility', () => {
     ]);
     expect(screen.queryByText(/settings\.appearance\.singleVariant\..*Notice/)).toBeNull();
   });
+
+  it('the wallpaper row starts with no-wallpaper and the three Beatrice scenes, and offers no portrait option', () => {
+    render(<AppearanceSection />);
+    const labels = screen
+      .getAllByRole('radio')
+      .map((r) => r.getAttribute('aria-label') ?? '')
+      .filter((l) => l.startsWith('settings.appearance.wallpaper.options.'));
+    expect(labels.slice(0, 4)).toEqual([
+      'settings.appearance.wallpaper.options.none',
+      'settings.appearance.wallpaper.options.cindy-window',
+      'settings.appearance.wallpaper.options.cindy-studio',
+      'settings.appearance.wallpaper.options.cindy-dream',
+    ]);
+    expect(labels.filter((l) => /portrait|立绘/i.test(l))).toEqual([]);
+  });
 });

@@ -1,5 +1,4 @@
 // Team · 附件与 HTML 渲染（桌面）：D-660 ```html 代码块就地渲染（沙箱、脚本能跑、切源码）；D-2089 ```html 块「重新加载」。
-// D-664 附件应用内预览（文本、HTML、图片、PDF、
 // 不支持的类型）和产物点开也是预览；D-2030 产物多到右栏出滚动条时展开 / 折叠不让右栏内容左右挪动。
 // 粘贴 / 拖放用页面里构造的 ClipboardEvent / DragEvent（带 DataTransfer 里的 File）派发，和系统剪贴板、真拖动走同一段处理。
 // 团队空间、任务、评论、附件、数字员工经控制面对外接口准备，收尾删空间（和数字员工的 AI 账号）。
@@ -37,29 +36,6 @@ const createIssue = (space, body) => api('POST', `/team/v1/spaces/${space.id}/is
 
 // 1×1 PNG
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
-
-/** 一页、写着一行字的 PDF（xref 偏移按实际字节算） */
-function onePagePdf() {
-  const objs = [
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
-    null,
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-  ];
-  const stream = 'BT /F1 18 Tf 20 50 Td (acc pdf) Tj ET';
-  objs[3] = `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`;
-  let out = '%PDF-1.4\n';
-  const offsets = objs.map((body, i) => {
-    const at = out.length;
-    out += `${i + 1} 0 obj\n${body}\nendobj\n`;
-    return at;
-  });
-  const xref = out.length;
-  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`;
-  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return Buffer.from(out, 'latin1');
-}
 
 async function uploadBlob(space, name, type = 'text/plain', body = Buffer.from(name)) {
   const res = await fetch(`${CP_URL}/team/v1/spaces/${space.id}/blobs`, {
@@ -133,7 +109,6 @@ async function openIssue(space, issue) {
 const commentBox = () => page.getByRole('textbox', { name: /^写评论/ });
 const composer = () => page.locator('[data-comment-draft]').filter({ has: commentBox() });
 const preview = () => page.locator('[data-team-preview]');
-const closePreview = () => press(preview().getByRole('button', { name: '关闭', exact: true }));
 
 before(async () => {
   ({ page } = await app());
@@ -204,56 +179,6 @@ test(acc.case('D-2089', '```html 代码块工具栏有「重新加载」：点�
   }, '点「重新加载」后脚本没有重新执行');
   await press(block.getByRole('tab', { name: '源码', exact: true }));
   assert.equal(await block.getByRole('button', { name: '重新加载', exact: true }).isDisabled(), true, '看源码时「重新加载」还能点');
-});
-
-test(acc.case('D-664', '附件应用内预览：文本、HTML、图片、PDF 在应用里打开，不支持的类型给「用系统程序打开」；产物点开也是预览'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, {});
-  const ids = [
-    await uploadBlob(space, 'acc-note.txt', 'text/plain', Buffer.from('acc-文本内容')),
-    await uploadBlob(space, 'acc-page.html', 'text/html', Buffer.from('<p id="p">acc-网页内容</p>')),
-    await uploadBlob(space, 'acc-pic.png', 'image/png', PNG),
-    await uploadBlob(space, 'acc-doc.pdf', 'application/pdf', onePagePdf()),
-    await uploadBlob(space, 'acc-data.bin', 'application/octet-stream', Buffer.from([0, 1, 2, 3])),
-  ];
-  await api('POST', `/team/v1/issues/${issue.id}/comments`, { body: { content: 'acc 交付', attachment_ids: ids } });
-  await openIssue(space, issue);
-  const inComment = (name) => page.locator('[data-comment-id]').locator('[data-attachment-id]').filter({ hasText: name });
-
-  await press(inComment('acc-note.txt').getByRole('button').first());
-  await preview().locator('[data-preview-text]').getByText('acc-文本内容').waitFor();
-  await preview().getByRole('button', { name: '用系统程序打开', exact: true }).waitFor();
-  await closePreview();
-
-  await press(inComment('acc-page.html').getByRole('button').first());
-  const htmlFrame = preview().locator('iframe');
-  await htmlFrame.waitFor();
-  assert.equal(await htmlFrame.getAttribute('sandbox'), 'allow-scripts');
-  await preview().frameLocator('iframe').getByText('acc-网页内容').waitFor({ timeout: 10_000 });
-  await press(preview().getByRole('button', { name: '源码', exact: true }));
-  await preview().getByText('<p id="p">acc-网页内容</p>').waitFor();
-  await closePreview();
-
-  await press(inComment('acc-pic.png').getByRole('button').first());
-  const img = page.locator('img[src^="blob:"]');
-  await img.waitFor();
-  await page.keyboard.press('Escape');
-  await img.waitFor({ state: 'detached' });
-
-  await press(inComment('acc-doc.pdf').getByRole('button').first());
-  await preview().locator('canvas').first().waitFor({ timeout: 15_000 });
-  await closePreview();
-
-  await press(inComment('acc-data.bin').getByRole('button').first());
-  await preview().getByText('这种文件不能在应用里预览', { exact: true }).waitFor();
-  await preview().locator('[data-preview-fallback]').getByRole('button', { name: '用系统程序打开', exact: true }).waitFor();
-  await closePreview();
-
-  // 侧栏「产物」里的文件点开也是同一个预览
-  const deliverables = page.getByRole('region', { name: '产物', exact: true });
-  await press(deliverables.getByRole('button', { name: /acc-note\.txt/ }).first());
-  await preview().locator('[data-preview-text]').getByText('acc-文本内容').waitFor();
-  await closePreview();
 });
 
 test(acc.case('D-2030', '右栏「产物」多到出滚动条时展开 / 折叠：右栏内容区宽度、「属性」分区头的宽度和位置不变'), async () => {

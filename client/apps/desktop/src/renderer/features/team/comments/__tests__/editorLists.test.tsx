@@ -131,4 +131,41 @@ describe('CommentEditor lists（任务描述）', () => {
     expect(shape(dom)).toEqual(['p:第一段', 'p:第二段']);
     expect(dom.className).toContain('text-15');
   });
+
+  it('任务描述里打「## 」「> 」「```」当场变成标题、引用、代码块，存成对应 Markdown', async () => {
+    let md = '';
+    const { container } = render(
+      <CommentEditor lists initial="" label="desc" onChange={(v) => (md = v)} onTrigger={() => {}} onKeyDown={() => false} />,
+    );
+    const dom = await waitFor(() => {
+      const el = container.querySelector('[aria-label="desc"]') as (HTMLElement & { editor?: { view: EditorView } }) | null;
+      if (!el?.editor) throw new Error('editor not ready');
+      return el;
+    });
+    act(() => type(dom.editor!.view, '## 小标题\n- 条目\n\n\n> 引一句\n\n```\ngit fetch'));
+    expect(dom.querySelector('h2')?.textContent).toBe('小标题');
+    expect(dom.querySelectorAll('li')).toHaveLength(1);
+    expect(dom.querySelectorAll('blockquote')).toHaveLength(1);
+    await waitFor(() => expect(dom.querySelector('pre')?.textContent).toBe('git fetch'));
+    expect(md).toContain('## 小标题');
+    expect(md).toContain('- 条目');
+    expect(md).toContain('> 引一句');
+    expect(md).toContain('```\ngit fetch\n```');
+  });
+
+  it('评论框里「- 」成列表，回车续项而不交给发送', async () => {
+    let md = '';
+    const onKeyDown = vi.fn(() => false);
+    const { container } = render(
+      <CommentEditor lists initial="" label="comment" onChange={(v) => (md = v)} onTrigger={() => {}} onKeyDown={onKeyDown} />,
+    );
+    const dom = await waitFor(() => {
+      const el = container.querySelector('[aria-label="comment"]') as (HTMLElement & { editor?: { view: EditorView } }) | null;
+      if (!el?.editor) throw new Error('editor not ready');
+      return el;
+    });
+    act(() => type(dom.editor!.view, '- acc 甲\nacc 乙'));
+    expect(dom.querySelectorAll('li')).toHaveLength(2);
+    expect(md).toBe('- acc 甲\n- acc 乙');
+  });
 });

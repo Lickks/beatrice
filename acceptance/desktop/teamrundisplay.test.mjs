@@ -1,5 +1,5 @@
-// Team · 任务页的运行显示（桌面）：D-1220 评论串末尾的实时运行块（没有触发评论的运行）；D-1221 被评论叫起来的运行块落在那一串里；
-// D-1222 头部「N 个数字员工工作中」徽标；D-2082 点头部徽标跳到运行块。
+// Team · 任务页的运行显示（桌面）：D-1220 评论串末尾的实时运行块（没有触发评论的运行）。
+// D-2082 点头部徽标跳到运行块。
 // 团队空间、数字员工、任务、评论经控制面对外接口准备，运行要跑得够久才能看到进行中的样子，收尾停掉运行并删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -115,52 +115,6 @@ test(acc.case('D-1220', '数字员工被指派后运行中：时间线末尾出�
     await press(page.getByRole('alertdialog').getByRole('button', { name: '停止', exact: true }));
     await page.locator('[data-inline-run]').waitFor({ state: 'detached', timeout: 60_000 });
     await until(async () => (await runsOf(issue)).every((r) => r.status === 'cancelled'), '运行没有停下', 60_000);
-  } finally {
-    await stopRuns(issue);
-  }
-});
-
-test(acc.case('D-1221', '评论里 @数字员工把它叫起来：运行块出现在这条评论所在的那一串里（回复框上方），运行停止后消失'), weekly, async () => {
-  const space = await createSpace();
-  const emp = await createEmployee(space, '按任务描述做。');
-  const issue = await createIssue(space, { status: 'backlog', assignee_type: 'employee', assignee_id: emp.id, description: SLEEP });
-  try {
-    const root = await api('POST', `/team/v1/issues/${issue.id}/comments`, {
-      body: { content: `[@${emp.name}](mention://employee/${emp.id}) 按任务描述做。` },
-    });
-    const run = await until(async () => (await runsOf(issue))[0], '评论 @ 之后没有运行', 60_000);
-    assert.equal(run.trigger_comment_id, root.id, '运行不是这条评论叫起来的，这条用例的前提不成立');
-    await openIssue(space, issue);
-
-    const thread = page.locator(`[data-thread="${root.id}"]`);
-    const block = thread.getByRole('region', { name: `${emp.name} 的运行`, exact: true });
-    await block.waitFor({ timeout: 120_000 });
-    assert.equal(await page.locator('[data-inline-run]').count(), 1, '运行块不止一个');
-    assert.equal(await page.locator('[data-inline-runs-loose]').count(), 0, '有触发评论的运行被放到了时间线末尾');
-
-    await api('POST', `/team/v1/runs/${run.id}/cancel`);
-    await page.locator('[data-inline-run]').waitFor({ state: 'detached', timeout: 60_000 });
-  } finally {
-    await stopRuns(issue);
-  }
-});
-
-test(acc.case('D-1222', '数字员工在任务上工作时，任务头部出现徽标，鼠标移上去看到它的名字；运行停止后徽标消失'), weekly, async () => {
-  const space = await createSpace();
-  const emp = await createEmployee(space, '按任务描述做。');
-  const issue = await createIssue(space, { status: 'backlog', assignee_type: 'employee', assignee_id: emp.id, description: SLEEP });
-  try {
-    await openIssue(space, issue);
-    const chip = page.getByTestId('agent-activity-chip');
-    assert.equal(await chip.count(), 0, '没有运行时头部不该有徽标');
-    await api('PATCH', `/team/v1/issues/${issue.id}`, { body: { status: 'todo' } });
-    await chip.waitFor({ timeout: 120_000 });
-    await chip.hover();
-    await page.locator(`[data-activity-row="${emp.id}"]`).getByText(emp.name, { exact: true }).waitFor();
-    assert.equal(await page.getByRole('region', { name: '执行日志' }).count(), 1, '执行日志区不见了');
-
-    await stopRuns(issue);
-    await chip.waitFor({ state: 'detached', timeout: 60_000 });
   } finally {
     await stopRuns(issue);
   }

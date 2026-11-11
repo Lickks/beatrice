@@ -405,3 +405,37 @@ it.each([
     expect(screen.getByText('100', { selector: 'span' })).toBeTruthy();
   },
 );
+
+it('a card pinned by click stays open after the mouse leaves the speed', async () => {
+  render(
+    <RunningTokenRatePopover
+      elapsedText="10s"
+      rate="100"
+      rateText="100 tok/s"
+      averageRate="110"
+      outputTokens={1000}
+      history={{
+        startedAt: 1,
+        baseline: { durationMs: 10000, outputTokens: 1000 },
+        lastReport: { durationMs: 10000, outputTokens: 1000 },
+        peak: 120,
+        latestRate: 100,
+        samples: [
+          { durationMs: 1000, outputTokens: 120, rate: 120 },
+          { durationMs: 10000, outputTokens: 1000, rate: 100 },
+        ],
+      }}
+    />,
+  );
+  const elapsed = screen.getByText('10s');
+  fireEvent.pointerMove(elapsed, { pointerType: 'mouse' });
+  await screen.findByRole('tooltip');
+  fireEvent.click(elapsed);
+  expect(screen.getByRole('dialog')).toBeTruthy();
+  fireEvent.pointerLeave(elapsed, { pointerType: 'mouse' });
+  fireEvent.mouseLeave(elapsed);
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 400));
+  });
+  expect(screen.getByRole('dialog')).toBeTruthy();
+});

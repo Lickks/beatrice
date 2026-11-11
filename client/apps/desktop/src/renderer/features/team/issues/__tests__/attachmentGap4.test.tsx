@@ -154,6 +154,19 @@ describe('AttachmentPreview', () => {
     await waitFor(() => expect(document.querySelector('[data-preview-tree]')).toBeTruthy());
   });
 
+  it('json 预览：「原文」切回文本；不合法的 JSON 按原文显示并提示', async () => {
+    api.readBlob.mockResolvedValue(encode('{"acc":{"top":11,"deep":{"leaf":4242}},"name":"acc-n"}'));
+    const { unmount } = render(<AttachmentPreview file={file('tree.json', 'application/json')} onClose={() => {}} />);
+    await waitFor(() => expect(document.querySelector('[data-preview-tree]')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'attachment.viewRaw' }));
+    expect(document.querySelector('[data-preview-text]')?.textContent).toContain('"leaf":4242');
+    unmount();
+    api.readBlob.mockResolvedValue(encode('{ acc-坏的'));
+    render(<AttachmentPreview file={file('bad.json', 'application/json')} onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByText('attachment.structuredParseFailed')).toBeTruthy());
+    expect(document.querySelector('[data-preview-text]')?.textContent).toContain('acc-坏的');
+  });
+
   it('downloads through the save dialog; cancelling says nothing, failure toasts', async () => {
     api.readBlob.mockResolvedValue(encode('hi'));
     api.saveBlob.mockResolvedValueOnce(true).mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('boom'));

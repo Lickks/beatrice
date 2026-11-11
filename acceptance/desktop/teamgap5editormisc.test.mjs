@@ -1,4 +1,4 @@
-// D-1624 编辑器里鼠标停在链接上出地址卡片；D-1625 描述里的图片悬停工具条（查看 / 下载 / 复制链接 / 复制图片 / 删除）；
+// D-1625 描述里的图片悬停工具条（查看 / 下载 / 复制链接 / 复制图片 / 删除）。
 // 「下载」会弹系统的「另存为」，驱动不了，只验按钮在、不点；粘贴用页面里构造的 ClipboardEvent（带 File）派发。
 // 团队空间、任务、评论经控制面对外接口准备，收尾删团队空间。
 import assert from 'node:assert/strict';
@@ -86,20 +86,6 @@ after(async () => {
     await detach();
   }
   if (errors.length) throw new AggregateError(errors, '收尾失败');
-});
-
-test(acc.case('D-1624', '描述里有链接 `[acc 链接](https://example.com/acc)`，鼠标停在链接上 → 出地址卡片，写着 https://example.com/acc，带「复制链接」「在浏览器中打开」；鼠标移开后卡片消失'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, { description: '看 [acc 链接](https://example.com/acc) 这里' });
-  await openIssue(space, issue);
-  await descEditor().locator('a').hover();
-  const card = page.getByRole('dialog', { name: '链接', exact: true });
-  await card.waitFor();
-  assert.ok((await card.textContent()).includes('https://example.com/acc'), '卡片里没有链接地址');
-  await card.getByRole('button', { name: '复制链接', exact: true }).waitFor();
-  await card.getByRole('button', { name: '在浏览器中打开', exact: true }).waitFor();
-  await page.mouse.move(5, 5);
-  await card.waitFor({ state: 'detached' });
 });
 
 test(acc.case('D-1625', '描述里粘贴一张图 `acc-shot.png` 后鼠标放到图上 → 出一排按钮：查看图片、下载、复制链接、复制图片、删除；点「查看图片」开应用内看图层，Esc 关；点「复制链接」提示「已复制链接」；点「删除」→ 图从描述里消失，服务端描述不再含 attachment://'), async () => {

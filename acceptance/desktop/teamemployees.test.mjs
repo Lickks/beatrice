@@ -1,7 +1,7 @@
 // Team · 数字员工：D-207 手动新建 + 登记 SSH 主机；D-209 Access 指定成员；D-210 转交所有者。
 // D-333 新建时头像不预设、选好才能建，勾 Skills；D-334 详情标题区和属性栏。
 // D-345 归档横幅与「恢复」、已归档列表；D-347 未保存确认框 Ctrl+Enter 是继续编辑。
-// D-690「工作」页签；D-691 列表统计列、排序、列显隐。
+// D-690「工作」页签。
 // D-600 停一次运行、停止全部运行。
 // D-1526 头像上传先裁剪；D-1982 头像弹层悬停预览、点击选中、看大图；D-1527 选 Skill 的两处列表可搜索。
 // D-1675 新建时「指令」是富文本编辑器、Markdown 原样存。
@@ -433,24 +433,7 @@ test(acc.case('D-2005', '详情顶部页签是概览 / 工作 / 能力 / 工位 
   }
 });
 
-/** 给数字员工派一个任务并马上停掉运行，等它结束（D-691 要一次已结束的运行）。 */
-async function cancelledRun(token, spaceId, emp) {
-  const issue = await must('POST', `/team/v1/spaces/${spaceId}/issues`, {
-    token, body: { title: accName('issue'), assignee_type: 'employee', assignee_id: emp.id },
-  });
-  await waitFor(async () => {
-    const runs = await must('GET', `/team/v1/issues/${issue.id}/runs`, { token });
-    for (const r of runs) {
-      if (!['completed', 'failed', 'cancelled'].includes(r.status)) await api('POST', `/team/v1/runs/${r.id}/cancel`, { token });
-    }
-    return runs.length > 0 && runs.every((r) => ['completed', 'failed', 'cancelled'].includes(r.status));
-  }, '派给它的运行停不下来', 60_000);
-  return issue;
-}
-
 const rowOf = (name) => page.getByRole('row').filter({ hasText: name });
-const columnHeaders = async () => (await page.getByRole('columnheader').allInnerTexts()).map((t) => t.trim());
-const rowNames = async () => (await page.getByRole('row').allInnerTexts()).slice(1);
 
 test(acc.case('D-690', '员工详情「工作」页签列出派给它的任务，只有列表视图'), async () => {
   const me = await login(USER, PASSWORD);
@@ -470,42 +453,6 @@ test(acc.case('D-690', '员工详情「工作」页签列出派给它的任务�
   assert.equal(await page.getByRole('button', { name: /^视图：/ }).count(), 0, '「工作」里还有视图下拉');
   await press(page.getByRole('tab', { name: '已创建', exact: true }));
   await seen(page.getByText('没有已创建的任务', { exact: true }), '「已创建」空的时候没写「没有已创建的任务」', 15_000);
-});
-
-test(acc.case('D-691', '员工列表有最近活跃、运行次数、7 天走势，表头能排序，「显示」里能开创建时间列'), async () => {
-  const me = await login(USER, PASSWORD);
-  const space = await createSpace(me.token);
-  const base = accName('emp');
-  const a = await createEmployee(me.token, space.id, { name: `${base}-a` });
-  const b = await createEmployee(me.token, space.id, { name: `${base}-b` });
-  await cancelledRun(me.token, space.id, a);
-  await page.evaluate((id) => localStorage.removeItem(`team.employees.view.${id}`), space.id);
-
-  await openEmployees(space);
-  const headers = await columnHeaders();
-  for (const h of ['最近活跃', '运行次数', '活动（7 天）']) assert.ok(headers.includes(h), `表头没有「${h}」，实际：${headers.join(' / ')}`);
-  assert.ok(!headers.includes('创建时间'), '「创建时间」默认就显示了');
-  await waitFor(async () => (await rowOf(a.name).locator('[data-column="runs"]').innerText()).trim() === '1', 'A 的运行次数不是 1');
-  assert.equal((await rowOf(a.name).locator('[data-column="lastActive"]').innerText()).trim(), '今天', 'A 的最近活跃不是「今天」');
-  assert.ok((await rowOf(a.name).locator('[data-testid="sparkline"] rect').count()) > 1, 'A 的走势里没有柱子');
-  assert.equal((await rowOf(b.name).locator('[data-column="lastActive"]').innerText()).trim(), '30 天内无活动', 'B 的最近活跃不对');
-  assert.equal((await rowOf(b.name).locator('[data-column="runs"]').innerText()).trim(), '0', 'B 的运行次数不是 0');
-  assert.ok((await rowNames())[0].includes(a.name), '默认排序时跑过的 A 不在最前');
-
-  const nameHeader = page.getByRole('columnheader', { name: '数字员工' });
-  await press(nameHeader.getByRole('button'));
-  assert.equal(await nameHeader.getAttribute('aria-sort'), 'ascending', '点表头后不是按名称升序');
-  assert.ok((await rowNames())[0].includes(a.name), '按名称升序时 A 不在最前');
-  await press(nameHeader.getByRole('button'));
-  assert.ok((await rowNames())[0].includes(b.name), '再点一次没有变成降序');
-
-  await press(page.getByRole('button', { name: '显示', exact: true }));
-  await press(page.getByRole('switch', { name: '创建时间', exact: true }));
-  await page.keyboard.press('Escape');
-  await waitFor(async () => (await columnHeaders()).includes('创建时间'), '打开后表头没有「创建时间」');
-  await openDetail(space, a);
-  await openEmployees(space);
-  assert.ok((await columnHeaders()).includes('创建时间'), '重开页面后「创建时间」列又没了');
 });
 
 test(acc.case('D-2202', '员工列表「所有者」筛选是同款选人列表：有头像、带个数'), async () => {

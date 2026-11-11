@@ -92,6 +92,28 @@ describe('任务详情标题输入', () => {
     await waitFor(() => expect(patch).toHaveBeenCalledWith('/team/v1/issues/i1', expect.objectContaining({ title: 'Hello world' })));
   });
 
+  it('改完立即失焦，保存的是完整标题；刷新后服务端返回的仍是完整标题', async () => {
+    patch.mockResolvedValue({ ...ISSUE, title: 'Hello world', revision: 2 });
+    const first = mount();
+    const box = (await screen.findByLabelText('field.title')) as HTMLTextAreaElement;
+    await waitFor(() => expect(screen.getByTestId('timeline')).toBeTruthy());
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: 'Hello world' } });
+    fireEvent.blur(box);
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/team/v1/issues/i1', expect.objectContaining({ title: 'Hello world' })));
+    expect(patch.mock.calls.every(([, body]) => body.title === 'Hello world')).toBe(true);
+    first.unmount();
+    teamQueryClient.clear();
+    get.mockImplementation((path: string) => {
+      if (path === '/team/v1/issues/i1') return Promise.resolve({ ...ISSUE, title: 'Hello world', revision: 2 });
+      if (path.endsWith('/timeline')) return Promise.resolve({ entries: [] });
+      if (path.endsWith('/children')) return Promise.resolve({ issues: [], groups: [] });
+      return Promise.resolve([]);
+    });
+    render(<MemoryRouter><IssueDetailBody issueId="i1" /></MemoryRouter>);
+    await waitFor(() => expect((screen.getByLabelText('field.title') as HTMLTextAreaElement).value).toBe('Hello world'));
+  });
+
   it('清空后失焦不保存，框回到服务端标题', async () => {
     mount();
     const box = (await screen.findByLabelText('field.title')) as HTMLTextAreaElement;

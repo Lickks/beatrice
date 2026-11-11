@@ -121,6 +121,24 @@ describe('EmployeeMcpTab', () => {
     expect(onSaved).toHaveBeenCalled();
   });
 
+  it('添加 Streamable HTTP 服务器：地址和请求头一起存进员工的 mcp_config', async () => {
+    base();
+    api.patch.mockImplementation(async (_p: string, body: Partial<TeamEmployee>) => emp(body));
+    render(<EmployeeMcpTab employee={emp({ mcp_config: {} })} onSaved={vi.fn()} />);
+    openMenu(screen.getByRole('button', { name: /mcp.addMenu/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'mcp.addNew' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('mcp.dialog.name'), { target: { value: 'remote' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'mcp.transport.http' }));
+    fireEvent.change(within(dialog).getByLabelText('mcp.dialog.url'), { target: { value: 'https://example.invalid/mcp' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'mcp.dialog.addHeader' }));
+    fireEvent.change(within(dialog).getByLabelText('mcp.dialog.headerKey'), { target: { value: 'X-Acc' } });
+    fireEvent.change(within(dialog).getByLabelText('mcp.dialog.value'), { target: { value: 'acc-value' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'mcp.dialog.add' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/employees/e1', {
+      mcp_config: { remote: { type: 'http', url: 'https://example.invalid/mcp', headers: { 'X-Acc': 'acc-value' } } } }));
+  });
+
   it('renames inline and opens a non-form entry straight in JSON', async () => {
     base();
     api.patch.mockImplementation(async (_p: string, body: Partial<TeamEmployee>) => emp(body));
@@ -177,6 +195,23 @@ describe('EmployeeMcpTab', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'mcp.dialog.add' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/employees/e1', {
       mcp_config: { mcpServers: { own: { url: 'https://o' }, echo: { command: 'echo', args: ['hi'] } } } }));
+  });
+
+  it('own 服务器：编辑弹窗里地址和请求头、JSON 页签是同一份；删除后整条从配置里去掉', async () => {
+    base();
+    api.patch.mockImplementation(async (_p: string, body: Partial<TeamEmployee>) => emp(body));
+    render(<EmployeeMcpTab employee={emp({ mcp_config: { mine: { type: 'http', url: 'https://m', headers: { 'X-Acc': 'acc-value' } } } })} onSaved={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'mcp.editConfig mine' }));
+    const dialog = await screen.findByRole('dialog');
+    expect((within(dialog).getByLabelText('mcp.dialog.url') as HTMLInputElement).value).toBe('https://m');
+    expect((within(dialog).getByLabelText('mcp.dialog.headerKey') as HTMLInputElement).value).toBe('X-Acc');
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'mcp.dialog.jsonTab' }));
+    expect(JSON.parse((dialog.querySelector('textarea') as HTMLTextAreaElement).value).url).toBe('https://m');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: 'mcp.remove mine' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/employees/e1', { mcp_config: {} }));
   });
 
   it('shows one dashed empty line when nothing is configured anywhere', async () => {

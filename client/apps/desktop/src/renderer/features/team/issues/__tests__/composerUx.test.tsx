@@ -130,6 +130,23 @@ describe('project mentions', () => {
   });
 });
 
+describe('employee mentions from the @ list', () => {
+  it('pick an employee into a chip, and the sent comment carries the mention link', async () => {
+    post.mockImplementation(async (path: string) => (path.endsWith('/trigger-preview') ? PREVIEW : { id: 'c1' }));
+    get.mockResolvedValue({ issues: [] });
+    render(<CommentComposer issue={ISSUE} runs={[]} />);
+    const box = typeInto('comment.placeholder|Enter', 'ping @Ev');
+    fireEvent.mouseDown(await screen.findByRole('option', { name: /Eve/ }));
+    await waitFor(() => expect(box.querySelector('[data-mention="employee"]')).toBeTruthy());
+    await act(async () => {
+      fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+    });
+    await waitFor(() =>
+      expect(String(post.mock.calls.find(([p]) => p === '/team/v1/issues/i1/comments')?.[1]?.content)).toContain('mention://employee/e1'),
+    );
+  });
+});
+
 describe('running employee: steer / after this turn / stop and start over', () => {
   it('stops the run first, then sends without steering, when "stop and start over" is ticked', async () => {
     post.mockImplementation(async (path: string) => (path.endsWith('/trigger-preview') ? PREVIEW : { id: 'c1' }));
@@ -274,6 +291,46 @@ describe('hover cards', () => {
       expect(card.textContent).toContain('Eve');
       expect(card.textContent).toContain('Apollo');
       expect(card.textContent).toContain('Long story');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('employee and project hover cards', () => {
+  it('opens the employee card after hovering the employee chip', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      get.mockImplementation(async (path: string) =>
+        path === '/team/v1/employees/e1'
+          ? { id: 'e1', space_id: 's1', name: 'Eve', avatar: '', description: '', owner_id: 'u1', owner_name: 'Alice', engine: 'codex', model: 'gpt', skills: [], archived_at: null }
+          : [],
+      );
+      render(<MentionChip kind="employee" id="e1" label="Eve" />);
+      fireEvent.mouseEnter(document.querySelector('[data-mention="employee"]')!.parentElement!);
+      await act(async () => {
+        vi.advanceTimersByTime(600);
+      });
+      await waitFor(() => expect(document.querySelector('[data-hover-card="employee"]')?.textContent).toContain('Eve'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('opens the project card with its description after hovering the project chip', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      get.mockImplementation(async (path: string) =>
+        path === '/team/v1/projects/p1'
+          ? { id: 'p1', title: 'Apollo', icon: '🚀', description: 'Apollo 项目说明', status: 'active', lead_type: 'member', lead_id: 'u1' }
+          : [],
+      );
+      render(<MentionChip kind="project" id="p1" label="Apollo" />);
+      fireEvent.mouseEnter(document.querySelector('[data-mention="project"]')!.parentElement!);
+      await act(async () => {
+        vi.advanceTimersByTime(600);
+      });
+      await waitFor(() => expect(document.querySelector('[data-hover-card="project"]')?.textContent).toContain('Apollo 项目说明'));
     } finally {
       vi.useRealTimers();
     }

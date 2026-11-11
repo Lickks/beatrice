@@ -1,4 +1,4 @@
-// Team · 评论框补齐 Multica（桌面）：D-780 编辑评论用同一个评论框（@、触发预览、回形针加的文件进附件小条）；D-781 回复运行中的员工「停止并重新开始」；
+// Team · 评论框补齐 Multica（桌面）：D-780 编辑评论用同一个评论框（@、触发预览、回形针加的文件进附件小条）。
 // D-782 设置·评论「评论栏固定在底部」；D-783 回复运行中员工的默认方式改成「这一轮结束后开始」；D-784 @项目；
 // D-785 任务编号边打边变 chip；D-786 提及与外链的悬停卡片。
 // 团队空间、数字员工、项目、任务、评论经控制面对外接口准备，收尾删掉；改过的本机评论偏好在 finally 里清掉。
@@ -137,38 +137,6 @@ test(acc.case('D-780', '编辑评论：同一个评论框，@ 数字员工出触
     assert.doesNotMatch(saved.content, /attachment:\/\//, '保存的内容里不该有附件链接');
     await card.locator('[data-attachment-id]').filter({ hasText: 'acc-edit.txt' }).waitFor();
     await until(async () => (await runsOf(issue)).some((r) => r.employee_id === emp.id), '编辑新加的 @ 没有叫醒数字员工', 30_000);
-  } finally {
-    await stopRuns(issue);
-  }
-});
-
-test(acc.case('D-781', '回复运行中的员工：勾「停止并重新开始」→ 按钮变「停止并发送」，发送后旧运行停下、按这条评论起新运行'), weekly, async () => {
-  const space = await createSpace();
-  const emp = await createEmployee(space, '按任务描述做。');
-  const issue = await createIssue(space, {
-    status: 'todo',
-    assignee_type: 'employee',
-    assignee_id: emp.id,
-    description: '先运行 `sleep 60`，再运行 `sleep 60`，结束后回复 OK。',
-  });
-  try {
-    await openIssue(space, issue);
-    await page.getByRole('region', { name: '执行日志' }).locator('[data-run-status="running"]').waitFor({ timeout: 120_000 });
-    const [first] = await runsOf(issue);
-
-    await composer().pressSequentially('acc 别做了，只回复 RESTARTED');
-    const restart = page.getByRole('checkbox', { name: `停止 ${emp.name} 当前这一轮，按这条重新开始` });
-    await restart.waitFor();
-    await restart.check();
-    assert.equal(await page.getByRole('checkbox', { name: `织进 ${emp.name} 当前这一轮` }).isChecked(), false, '勾了停止重来，织进还勾着');
-    await press(page.getByRole('button', { name: '停止并发送', exact: true }));
-
-    const comment = await until(async () => (await commentsOf(issue)).find((c) => c.content.includes('RESTARTED')), '评论没发出去', 30_000);
-    const runs = await until(async () => {
-      const all = await runsOf(issue);
-      return all.find((r) => r.id === first.id)?.status === 'cancelled' && all.some((r) => r.trigger_comment_id === comment.id) && all;
-    }, '旧运行没停下，或者没有按这条评论起新运行', 60_000);
-    assert.equal(runs.filter((r) => r.trigger_comment_id === comment.id).length, 1, '这条评论起了不止一次运行');
   } finally {
     await stopRuns(issue);
   }

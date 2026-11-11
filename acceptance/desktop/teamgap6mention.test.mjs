@@ -1,4 +1,4 @@
-// D-1710 「用数字员工创建」输入框打 @ 出候选；D-1711 打任务编号变任务提及；D-1712 粘贴图片原位显示并随请求交给服务端；
+// D-1710 「用数字员工创建」输入框打 @ 出候选；D-1711 打任务编号变任务提及。
 // D-1713 新建自动化 Runbook 打 @ 出候选；D-1714 Runbook 打任务编号变任务提及。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
@@ -56,18 +56,6 @@ async function until(pred, label, timeoutMs = 15_000) {
   }
   assert.fail(label);
 }
-
-// 1×1 PNG
-const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-const pasteImage = (locator, name) =>
-  locator.evaluate(
-    (el, { name, base64 }) => {
-      const dt = new DataTransfer();
-      dt.items.add(new File([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], name, { type: 'image/png' }));
-      el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
-    },
-    { name, base64: PNG_BASE64 },
-  );
 
 before(async () => {
   ({ page } = await app());
@@ -132,19 +120,6 @@ test(acc.case('D-1711', '「用数字员工创建」输入框打任务编号加�
   const { dialog, box } = await openQuickCreate(space);
   await page.keyboard.type(`参考 ${other.identifier} `);
   await box.locator('[data-mention="issue"]').filter({ hasText: other.identifier }).waitFor();
-  await press(dialog.getByRole('button', { name: '交给数字员工', exact: true }));
-  await dialog.waitFor({ state: 'detached' });
-  await until(async () => (await quickRuns(space, emp)).length > 0, '服务端没有排出这次「用数字员工创建」的运行');
-});
-
-test(acc.case('D-1712', '「用数字员工创建」输入框粘贴图片：原位显示，交给数字员工时不被「还在上传」拦住，服务端排出运行'), async () => {
-  const space = await createSpace();
-  const emp = await createEmployee(space);
-  const { dialog, box } = await openQuickCreate(space);
-  await page.keyboard.type('看这张图 ');
-  await pasteImage(box, 'acc-quick.png');
-  await box.locator('img').first().waitFor();
-  await until(async () => (await box.locator('[data-upload-placeholder]').count()) === 0, '上传占位一直没有换成图片');
   await press(dialog.getByRole('button', { name: '交给数字员工', exact: true }));
   await dialog.waitFor({ state: 'detached' });
   await until(async () => (await quickRuns(space, emp)).length > 0, '服务端没有排出这次「用数字员工创建」的运行');

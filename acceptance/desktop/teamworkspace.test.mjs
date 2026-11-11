@@ -1,7 +1,6 @@
 // Team · 数字员工的工位（ADR-0028）：D-1817 详情页「工位」页签看它的工作目录、开终端；
 // D-1818 SSH 项目：从任务执行记录「打开工位」直达这次运行的项目，看靶机上的目录、切到 Server 侧临时目录；
 // D-1870 不派任务直接浏览它登记的 SSH 主机，改动记录写清进了哪、在哪开了终端；
-// D-1871 关闭的任务在「任务与对话」组里写着多久后清理。
 // 团队空间、数字员工、它的工作区和里面的文件都经控制面 / 节点对外接口准备；收尾删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, fileRow, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -207,29 +206,4 @@ test(acc.case('D-1870', '「工位」里直接浏览它登记的 SSH 主机，�
     return all.some((x) => x.includes(`打开了 ${where}`)) && all.some((x) => x.includes(`在 ${where} 开了终端`)) && all;
   }, '改动记录里没有进目录和开终端这两条', 20_000);
   assert.ok(texts.every((x) => !x.includes(emp.name)), '改动记录把操作人记成了数字员工');
-});
-
-test(acc.case('D-1871', '关闭的任务在「工位」的「任务与对话」组里写着多久后清理'), weekly, async () => {
-  const { space, emp } = await setup();
-  const secret = accName('d1871');
-  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
-    body: {
-      title: secret, status: 'todo', assignee_type: 'employee', assignee_id: emp.id,
-      description: `Write a file \`${secret}.txt\` in your current directory whose only content is \`${secret}\`. Do nothing else.`,
-    },
-  });
-  const run = await until(async () => {
-    const [latest] = [...(await api('GET', `/team/v1/issues/${issue.id}/runs`))].sort((a, b) => b.created_at.localeCompare(a.created_at));
-    return latest && ['completed', 'failed', 'cancelled'].includes(latest.status) && latest;
-  }, '运行没有结束', 480_000);
-  assert.equal(run.status, 'completed', `运行没成功：${run.failure_reason} ${run.error ?? ''}`);
-  await api('PATCH', `/team/v1/issues/${issue.id}`, { body: { status: 'done' } });
-
-  await go(page, `#/team/${space.id}/employees/${emp.id}`);
-  await press(page.getByRole('tab', { name: '工位', exact: true }));
-  const row = workspaceTab().locator('[data-workspace-group="task"] [role="option"]').filter({ hasText: secret });
-  await row.waitFor({ timeout: 20_000 });
-  await until(async () => /已关闭 · 约.*小时后清理/.test(await row.innerText()), '关闭的任务没写多久后清理');
-  await press(row);
-  await fileRow(page, `${secret}.txt`).waitFor({ timeout: 30_000 });
 });

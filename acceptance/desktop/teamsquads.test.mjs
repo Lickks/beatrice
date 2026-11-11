@@ -1,5 +1,5 @@
 // D-323 在小队详情里新建数字员工并入队。
-// D-1670~1672 成员行悬停图标：设为队长 / 查看 / 移出；D-1673~1674 小队指引是富文本编辑器、没改不重写；
+// D-1673~1674 小队指引是富文本编辑器、没改不重写。
 // D-1997 成员列叠放头像不画框；D-2004 小队 / 数字员工详情和从小队新建数字员工的标题行是同一套面包屑。
 // 团队空间、数字员工经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
@@ -111,50 +111,6 @@ async function squadWithWorker(withWorker = true) {
   }
   return { me, space, squad, lead, worker };
 }
-
-test(acc.case('D-1670', '成员行悬停直接出图标：一下设为队长、一下进员工详情'), async () => {
-  const { me, space, squad, lead, worker } = await squadWithWorker();
-  await go(page, `#/team/${space.id}/squads/${squad.id}`);
-  const workerRow = page.getByRole('listitem', { name: worker.name });
-  await workerRow.waitFor();
-  await workerRow.hover();
-  await press(workerRow.getByRole('button', { name: `查看 ${worker.name}`, exact: true }));
-  await until(async () => (await hash()).endsWith(`/employees/${worker.id}`), '点「查看」图标没有进入数字员工详情');
-
-  await go(page, `#/team/${space.id}/squads/${squad.id}`);
-  await workerRow.waitFor();
-  await workerRow.hover();
-  await press(workerRow.getByRole('button', { name: `把 ${worker.name} 设为队长`, exact: true }));
-  await workerRow.getByText('队长', { exact: true }).waitFor();
-  const updated = await api('GET', `/team/v1/squads/${squad.id}`, { token: me.token });
-  assert.equal(updated.leader_id, worker.id, '服务端队长没有换成点的那名成员');
-  assert.notEqual(updated.leader_id, lead.id);
-});
-
-test(acc.case('D-1671', '队长那行只有「查看」图标'), async () => {
-  const { space, squad, lead } = await squadWithWorker();
-  await go(page, `#/team/${space.id}/squads/${squad.id}`);
-  const leadRow = page.getByRole('listitem', { name: lead.name });
-  await leadRow.waitFor();
-  await leadRow.hover();
-  await seen(leadRow.getByRole('button', { name: `查看 ${lead.name}`, exact: true }), '队长那行没有「查看」图标');
-  assert.equal(await leadRow.getByRole('button', { name: `把 ${lead.name} 设为队长` }).count(), 0, '队长那行还有「设为队长」图标');
-  assert.equal(await leadRow.getByRole('button', { name: `把 ${lead.name} 移出小队` }).count(), 0, '队长那行有「移出」图标');
-});
-
-test(acc.case('D-1672', '悬停图标「移出」点了就移，没有确认框'), async () => {
-  const { me, space, squad, worker } = await squadWithWorker();
-  await go(page, `#/team/${space.id}/squads/${squad.id}`);
-  const workerRow = page.getByRole('listitem', { name: worker.name });
-  await workerRow.waitFor();
-  await workerRow.hover();
-  await press(workerRow.getByRole('button', { name: `把 ${worker.name} 移出小队`, exact: true }));
-  await workerRow.waitFor({ state: 'detached' });
-  assert.equal(await page.getByRole('alertdialog').count(), 0, '移出成员还弹了确认框');
-  await seen(page.getByText('已移除成员', { exact: true }), '移出后没有「已移除成员」提示');
-  const left = await api('GET', `/team/v1/squads/${squad.id}/members`, { token: me.token });
-  assert.ok(!left.some((m) => m.member_id === worker.id), '服务端成员里还有被移出的那名成员');
-});
 
 test(acc.case('D-1673', '小队指引是富文本编辑器，Markdown 原样存'), async () => {
   const { me, space, squad } = await squadWithWorker(false);

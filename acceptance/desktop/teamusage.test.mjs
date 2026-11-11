@@ -1,8 +1,8 @@
 // D-368 排行表的列、排序与趋势浮层。
-// D-377 项目筛选（长名字、清除、空项目）与排行点进员工；D-378 错误页签点原因列出失败运行、直达任务；
+// D-377 项目筛选（长名字、清除、空项目）与排行点进员工。
 // 团队空间、数字员工、项目、任务经控制面对外接口准备，派活后马上停掉运行（一次已结束的运行）；收尾删空间和 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
 let me;
@@ -135,42 +135,4 @@ test(acc.case('D-377', '用量页项目筛选：长名字一行、能一键清�
   await row.waitFor();
   await press(row);
   await until(async () => (await page.evaluate(() => location.hash)).includes(`/employees/${encodeURIComponent(emp.id)}`), '点排行的行没有进数字员工详情');
-});
-
-test(acc.case('D-378', '用量页错误页签：点原因列出失败的运行，能看执行记录、能进任务'), { skip: !WEEKLY && '每周档' }, async () => {
-  const name = accName('team');
-  const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
-  const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions: '只回复 OK，不做别的。' },
-  });
-  cleanups.push(async () => {
-    await api('DELETE', `/team/v1/spaces/${space.id}`);
-    await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
-    await admin('admin_operator_delete', { name: emp.username });
-  });
-  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
-  await api('POST', `/team/v1/projects/${project.id}/resources`, {
-    body: { kind: 'awb', ref: { source: 'git', git_url: 'https://acc-unreachable.invalid/acc/broken.git' } },
-  });
-  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
-    body: { title: accName('issue'), project_id: project.id, assignee_type: 'employee', assignee_id: emp.id },
-  });
-  await until(async () => {
-    const runs = await api('GET', `/team/v1/issues/${issue.id}/runs`);
-    return runs.some((r) => r.status === 'failed' && r.failure_reason === 'environment_prepare_failed');
-  }, '仓库拉不下来，运行却一直没有以「工位准备失败」结束', 300_000);
-
-  await go(page, `#/team/${space.id}/usage?tab=errors`);
-  const reasons = page.getByRole('region', { name: '按原因', exact: true });
-  await press(reasons.getByRole('row').filter({ hasText: '工位准备失败' }));
-  const runs = page.getByRole('region', { name: '失败的运行 · 工位准备失败', exact: true });
-  await seen(runs.getByText(issue.identifier, { exact: true }), '失败的运行里没有这个任务的编号');
-  await seen(runs.getByText(issue.title, { exact: true }), '失败的运行里没有这个任务的标题');
-  await press(runs.getByRole('button', { name: '执行记录', exact: true }).first());
-  const dialog = page.getByRole('dialog');
-  await dialog.waitFor();
-  await page.keyboard.press('Escape');
-  await dialog.waitFor({ state: 'detached' });
-  await press(runs.getByRole('button', { name: new RegExp(issue.title) }));
-  await until(async () => (await page.evaluate(() => location.hash)).includes(`/issues/${issue.id}`), '点失败的运行没有进任务详情');
 });

@@ -3,7 +3,7 @@
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
-import { dragDrop, dragHover, pointOf } from './dnd.mjs';
+import { dragDrop, pointOf } from './dnd.mjs';
 
 let page;
 let me;
@@ -97,35 +97,4 @@ test(acc.case('D-1424', '看板：在列之间或列底的空白处按住左右�
   await scroller.evaluate((el) => { el.scrollLeft = 0; });
   await dragDrop(page, page.locator(`[data-issue-id="${issue.id}"]`), column('in_progress'));
   await until(async () => (await getIssue(issue)).status === 'in_progress', '拖卡片到「进行中」后状态没变');
-});
-
-test(acc.case('D-1425', '看板：把卡片拖到另一列松开后，卡片从头到尾都不会闪回原来的列（松开后 3 秒内，页面上「待办」列里从没再出现过这张卡片）'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, { status: 'todo' });
-  await createIssue(space, { status: 'in_progress' }); // 让「进行中」不是空列，落点更像真实操作
-  await go(page, `#/team/${space.id}/issues`);
-  await chooseMode('看板');
-  const card = page.locator(`[data-issue-id="${issue.id}"]`);
-  await card.waitFor();
-
-  await dragHover(page, card, column('in_progress'));
-  await column('in_progress').locator(`[data-issue-id="${issue.id}"]`).waitFor();
-  // 松开之后盯着「待办」列：任何一次渲染里它又出现在那儿都算闪回
-  await page.evaluate((id) => {
-    window.__acc_flash = false;
-    const check = () => {
-      if (document.querySelector(`section[data-status="todo"] [data-issue-id="${id}"]`)) window.__acc_flash = true;
-    };
-    new MutationObserver(check).observe(document.body, { childList: true, subtree: true, attributes: true });
-    window.__acc_flash_timer = setInterval(check, 16);
-  }, issue.id);
-  await page.mouse.up();
-  await until(async () => (await getIssue(issue)).status === 'in_progress', '松开后任务状态没变');
-  await page.waitForTimeout(3_000);
-  const flashed = await page.evaluate(() => {
-    clearInterval(window.__acc_flash_timer);
-    return window.__acc_flash;
-  });
-  assert.equal(flashed, false, '松开后卡片又在「待办」列里出现过（闪回）');
-  await column('in_progress').locator(`[data-issue-id="${issue.id}"]`).waitFor();
 });

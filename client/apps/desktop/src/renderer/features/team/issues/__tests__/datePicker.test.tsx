@@ -8,6 +8,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 import { DatePicker, DateTimeField, isOverdue, monthGrid, toDateOnly } from '@/components/ui/date-picker';
+import { DateChip } from '../pickers';
 
 afterEach(cleanup);
 
@@ -91,5 +92,16 @@ describe('DateTimeField', () => {
     fireEvent.click(document.querySelector('button[aria-label="when"]')!);
     fireEvent.click(q('[data-date-empty]')!);
     expect(cleared).toHaveBeenLastCalledWith('');
+  });
+});
+
+describe('DateChip 截止日期标红', () => {
+  it('逾期时截止日期按钮标 data-overdue；清空、或不逾期（将来 / 已完成）就不标', () => {
+    const view = render(<DateChip value="2020-01-01" onChange={() => {}} label="截止日期" overdue />);
+    expect(view.getByRole('button', { name: '截止日期' }).getAttribute('data-overdue')).toBe('true');
+    view.rerender(<DateChip value={null} onChange={() => {}} label="截止日期" overdue={false} />);
+    expect(view.getByRole('button', { name: '截止日期' }).getAttribute('data-overdue')).toBeNull();
+    view.rerender(<DateChip value="2099-01-01" onChange={() => {}} label="截止日期" overdue={false} />);
+    expect(view.getByRole('button', { name: '截止日期' }).getAttribute('data-overdue')).toBeNull();
   });
 });

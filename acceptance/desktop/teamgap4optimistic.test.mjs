@@ -1,11 +1,9 @@
-// Team · 补齐 Multica 第四轮 · 点了立刻变（桌面）：D-1460 失败运行重试点一下就锁住、连点只起一个新运行；D-1461 任务详情改状态 / 优先级先变后同步；
 // D-1462 任务详情改属性被服务端拒绝：值退回、弹提示、页面里不留红字；D-1463 项目详情改状态 / 优先级先变后同步；
-// D-1464 「动态」标题旁的订阅按钮点完立刻切换；D-1465 批量改优先级：行立刻变、工具条不锁。
+// D-1465 批量改优先级：行立刻变、工具条不锁。
 // 团队空间、任务、数字员工经控制面 /team/v1 对外接口准备，收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
 
-const weekly = { skip: !WEEKLY && '每周档' };
 let page;
 let me;
 const cleanups = [];
@@ -80,59 +78,11 @@ after(async () => {
 });
 
 const getIssue = (issue) => api('GET', `/team/v1/issues/${issue.id}`);
-const runsOf = (issue) => api('GET', `/team/v1/issues/${issue.id}/runs`);
 const openIssue = async (space, issue) => {
   await go(page, `#/team/${space.id}/issues/${issue.id}`);
   await page.getByRole('textbox', { name: '标题', exact: true }).waitFor();
 };
 const propsOf = () => page.getByRole('region', { name: '属性', exact: true });
-
-test(acc.case('D-1460', '运行报错评论上点「重试这次运行」→ 按钮马上变灰不能再点；连点两下也只起一个新运行'), weekly, async () => {
-  const space = await createSpace();
-  const emp = await createEmployee(space);
-  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
-  await api('POST', `/team/v1/projects/${project.id}/resources`, {
-    body: { kind: 'awb', ref: { source: 'git', git_url: 'https://acc-unreachable.invalid/acc/broken.git' } },
-  });
-  const issue = await createIssue(space, { status: 'todo', project_id: project.id, assignee_type: 'employee', assignee_id: emp.id });
-  const run = await until(async () => {
-    const latest = (await runsOf(issue))[0];
-    return latest && ['completed', 'failed', 'cancelled'].includes(latest.status) && latest;
-  }, '运行没有结束', 300_000);
-  assert.equal(run.status, 'failed', `仓库拉不下来，运行却是 ${run.status}`);
-  await openIssue(space, issue);
-
-  const card = page.locator('[data-comment-id]').filter({ has: page.locator('[data-system-comment]') }).first();
-  const retry = card.getByRole('button', { name: '重试这次运行', exact: true });
-  await retry.waitFor();
-  // 同一次点击里派发两次 click：第一次发请求，第二次必须被挡住
-  await retry.evaluate((el) => {
-    el.click();
-    el.click();
-  });
-  assert.equal(await retry.isDisabled(), true, '点了「重试这次运行」按钮没有立刻变灰');
-  await until(async () => (await runsOf(issue)).some((r) => r.rerun_of_run_id === run.id), '点了重试没有新运行', 60_000);
-  await page.waitForTimeout(2_000);
-  const retried = (await runsOf(issue)).filter((r) => r.rerun_of_run_id === run.id);
-  assert.equal(retried.length, 1, `连点两下起了 ${retried.length} 个新运行`);
-});
-
-test(acc.case('D-1461', '任务详情里改状态、优先级：点完选项属性栏马上显示新值，服务端也存上'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, { priority: 'low' });
-  await openIssue(space, issue);
-
-  const props = propsOf();
-  await press(props.getByRole('button', { name: '优先级', exact: true }));
-  await press(page.getByRole('option', { name: '紧急', exact: true }));
-  await seen(props.getByRole('button', { name: '优先级', exact: true }).getByText('紧急'), '选了「紧急」属性栏没有马上显示新值');
-  await until(async () => (await getIssue(issue)).priority === 'urgent', '优先级没存到服务端');
-
-  await press(props.getByRole('button', { name: '状态', exact: true }));
-  await press(page.getByRole('option', { name: '进行中', exact: true }));
-  await seen(props.getByRole('button', { name: '状态', exact: true }).getByText('进行中'), '选了「进行中」属性栏没有马上显示新值');
-  await until(async () => (await getIssue(issue)).status === 'in_progress', '状态没存到服务端');
-});
 
 test(acc.case('D-1462', '任务详情里改负责人被服务端拒绝（指派的数字员工已被归档）→ 负责人退回原样，弹出失败提示，提示自己消失、页面里不留红字'), async () => {
   const space = await createSpace();
@@ -171,24 +121,6 @@ test(acc.case('D-1463', '项目详情里改状态、优先级：点完选项马�
   await press(page.getByRole('option', { name: '紧急', exact: true }));
   await seen(page.getByRole('button', { name: '优先级', exact: true }).first().getByText('紧急'), '选了「紧急」项目页没有马上显示新值');
   await until(async () => (await api('GET', `/team/v1/projects/${project.id}`)).priority === 'urgent', '项目优先级没存到服务端');
-});
-
-test(acc.case('D-1464', '任务详情「动态」标题旁的订阅按钮：点「取消订阅」马上变成「订阅」，再点又变回去，服务端订阅者跟着变'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space);
-  await openIssue(space, issue);
-
-  const subscribed = async () => (await api('GET', `/team/v1/issues/${issue.id}/subscribers`)).some((s) => s.user_id === me.userId);
-  // 创建人自动订阅
-  await until(subscribed, '创建人没有自动订阅');
-  const activity = page.getByRole('region', { name: '动态', exact: true });
-  await press(activity.getByRole('button', { name: '取消订阅', exact: true }));
-  await seen(activity.getByRole('button', { name: '订阅', exact: true }), '点了「取消订阅」按钮没有马上变成「订阅」');
-  await until(async () => !(await subscribed()), '取消订阅没存到服务端');
-
-  await press(activity.getByRole('button', { name: '订阅', exact: true }));
-  await seen(activity.getByRole('button', { name: '取消订阅', exact: true }), '点了「订阅」按钮没有马上变成「取消订阅」');
-  await until(subscribed, '订阅没存到服务端');
 });
 
 test(acc.case('D-1465', '任务页表格勾选两条任务批量改优先级「低」：两行马上都显示「低」，工具条按钮不置灰，服务端都变'), async () => {

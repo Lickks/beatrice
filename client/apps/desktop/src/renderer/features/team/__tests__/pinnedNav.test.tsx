@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // 侧栏置顶任务：右键精简菜单（参考 Multica #9749）、状态圈就地改状态（参考 Multica #9756）
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../query/client';
@@ -160,5 +160,53 @@ describe('侧栏置顶任务的状态圈（#9756）', () => {
     fireEvent.click(option);
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/i1', expect.objectContaining({ status: 'done' })));
     expect(api.get).not.toHaveBeenCalledWith('/team/v1/issues/i1/runs');
+  });
+});
+
+const PROJECT_PIN = (n: number): TeamPinItem => ({ id: `pp${n}`, item_type: 'project', item_id: `proj${n}`, title: `acc- 项目${n}`, status: '', status_category: '', status_color: '' });
+
+function LocProbe() {
+  return <div data-testid="loc">{useLocation().pathname}</div>;
+}
+
+function renderPinsWith(pins: TeamPinItem[], onUnpin: (id: string) => void = () => {}) {
+  return render(
+    <MemoryRouter initialEntries={['/team/s1/issues']}>
+      <SpaceCatalogProvider>
+        <PinnedList spaceId="s1" pins={pins} onReorder={() => {}} onUnpin={onUnpin} />
+        <LocProbe />
+      </SpaceCatalogProvider>
+    </MemoryRouter>,
+  );
+}
+
+describe('侧栏置顶超过 5 个', () => {
+  it('只显示前 5 个，「再显示 1 项…」展开到 6 个、「收起」再收回 5 个，每行前面有图标', async () => {
+    const pins = Array.from({ length: 6 }, (_, i) => PROJECT_PIN(i + 1));
+    renderPinsWith(pins);
+    const more = screen.getByRole('button', { name: 'nav.showMorePins' });
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getAllByRole('link', { name: /acc- 项目/ })).toHaveLength(5);
+    expect(screen.queryByRole('link', { name: 'acc- 项目6' })).toBeNull();
+    expect(screen.getAllByRole('link', { name: /acc- 项目/ })[0].querySelector('svg')).not.toBeNull();
+    fireEvent.click(more);
+    await waitFor(() => expect(screen.getAllByRole('link', { name: /acc- 项目/ })).toHaveLength(6));
+    expect(screen.getByRole('button', { name: 'nav.showFewerPins' }).getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'nav.showFewerPins' }));
+    await waitFor(() => expect(screen.getAllByRole('link', { name: /acc- 项目/ })).toHaveLength(5));
+  });
+});
+
+describe('侧栏置顶行的取消置顶与状态圈', () => {
+  it('项目行的 ✕ 取消置顶：点了只触发取消，不跳进项目；任务行前面是状态圈', async () => {
+    const onUnpin = vi.fn();
+    renderPinsWith([PROJECT_PIN(1), PIN], onUnpin);
+    const projectLink = screen.getByRole('link', { name: 'acc- 项目1' });
+    const unpin = within(projectLink.parentElement!).getByRole('button', { name: 'nav.unpin' });
+    fireEvent.click(unpin);
+    expect(onUnpin).toHaveBeenCalledWith('pp1');
+    expect(onUnpin).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('loc').textContent).toBe('/team/s1/issues');
+    expect(screen.getByRole('button', { name: 'field.status' })).toBeTruthy();
   });
 });

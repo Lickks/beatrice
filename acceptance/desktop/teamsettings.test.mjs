@@ -1,8 +1,7 @@
-// Team · 设置与快捷键（补齐 Multica）：D-930 Team 快捷键在应用设置里能看能改。
-// D-932 设置·通用里个人资料的「关于你」和时区；D-1544 团队空间设置里没有「个人资料」、旧链接落到设置·通用。
+// D-1544 团队空间设置里没有「个人资料」、旧链接落到设置·通用。
 // 团队空间、任务经控制面 /team/v1 对外接口准备，收尾删掉；改过的快捷键、发送键、个人资料都按原值放回。
 import assert from 'node:assert/strict';
-import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
+import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, seen, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -47,7 +46,6 @@ after(async () => {
 });
 
 const hash = () => page.evaluate(() => location.hash);
-const blur = () => page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
 
 async function until(pred, label, timeoutMs = 10_000) {
   const deadline = Date.now() + timeoutMs;
@@ -59,99 +57,6 @@ async function until(pred, label, timeoutMs = 10_000) {
   }
   assert.fail(label);
 }
-
-/** 应用设置·键盘快捷键里「团队」卡片的一行 */
-function teamShortcutRow(label) {
-  const group = page.getByRole('group', { name: '团队', exact: true });
-  return group.locator('div.py-2').filter({ has: page.getByRole('button', { name: `修改 ${label} 的快捷键`, exact: true }) });
-}
-
-test(acc.case('D-930', 'Team 快捷键在应用设置里能看能改：改了新建任务的键后按新键开新建窗口，Ctrl+J 开关右下角对话'), async () => {
-  const me = await login(USER, PASSWORD);
-  const space = await createSpace(me.token);
-  await go(page, '#/settings?tab=shortcuts');
-  const expected = [['新建任务', 'C'], ['搜索', 'Ctrl+K'], ['打开或关闭对话', 'Ctrl+J'], ['打开或关闭右侧栏', 'Ctrl+/'],
-    ['搜索任务', '/'], ['归档通知', 'E'], ['前往收件箱', '未设置']];
-  for (const [label, keys] of expected) {
-    const text = await teamShortcutRow(label).innerText();
-    assert.ok(text.includes(keys), `「团队」里「${label}」不是 ${keys}：${text}`);
-  }
-
-  const row = teamShortcutRow('新建任务');
-  try {
-    await press(row.getByRole('button', { name: '修改 新建任务 的快捷键', exact: true }));
-    await row.getByText('按下新快捷键…', { exact: true }).waitFor();
-    await page.keyboard.press('n');
-    await until(async () => (await row.innerText()).includes('N'), '新建任务的快捷键没变成 N');
-
-    await go(page, `#/team/${space.id}/issues`);
-    await page.getByRole('main').getByRole('button', { name: '新建任务', exact: true }).waitFor();
-    await blur();
-    await page.keyboard.press('c');
-    await page.waitForTimeout(800);
-    assert.equal(await page.getByRole('dialog', { name: '新建任务' }).count(), 0, '改绑后按 C 还会开新建任务');
-    await page.keyboard.press('n');
-    await page.getByRole('dialog', { name: '新建任务' }).waitFor();
-    await page.keyboard.press('Escape');
-    await page.getByRole('dialog', { name: '新建任务' }).waitFor({ state: 'detached' });
-
-    const floating = page.locator('[data-floating-chat="panel"], [data-floating-chat="drawer"]');
-    await blur();
-    await page.keyboard.press('Control+j');
-    await floating.waitFor();
-    assert.ok((await hash()).startsWith(`#/team/${space.id}/issues`), '按 Ctrl+J 不该换页');
-    await page.keyboard.press('Control+j');
-    await floating.waitFor({ state: 'detached' });
-  } finally {
-    await go(page, '#/settings?tab=shortcuts');
-    const reset = row.getByRole('button', { name: '恢复默认', exact: true });
-    if (await reset.count()) await press(reset);
-    await until(async () => (await row.innerText()).includes('C'), '新建任务的快捷键没恢复成 C');
-  }
-});
-
-test(acc.case('D-932', '设置·通用的个人资料：写「关于你」失焦保存，选时区后新建自动化默认用它，改回跟随系统'), async () => {
-  const me = await login(USER, PASSWORD);
-  const space = await createSpace(me.token);
-  const original = await api('GET', '/team/v1/me', { token: me.token });
-  const about = page.getByRole('textbox', { name: '关于你', exact: true });
-  const zone = page.getByRole('button', { name: '时区', exact: true });
-  const text = `${accName('about')} 后端工程师`;
-  await go(page, '#/settings?tab=general');
-  await page.getByRole('heading', { name: '个人资料', exact: true }).waitFor();
-  try {
-    await about.fill(text);
-    await blur();
-    await until(async () => (await api('GET', '/team/v1/me', { token: me.token })).profile_description === text, '「关于你」失焦后没保存到服务端');
-    await about.fill('x'.repeat(2001));
-    await seen(page.getByText(/资料过长（最多 2000 字符/), '超过 2000 字没有提示');
-    await about.fill(text);
-
-    await press(zone);
-    const list = page.getByRole('listbox', { name: '时区' });
-    await press(list.getByRole('option', { name: /Asia\/Tokyo/ }).first());
-    await until(async () => (await api('GET', '/team/v1/me', { token: me.token })).timezone === 'Asia/Tokyo', '时区没保存到服务端');
-    assert.ok((await zone.innerText()).includes('东京'), `时区按钮没显示东京：${await zone.innerText()}`);
-
-    await go(page, `#/team/${space.id}/autopilots`);
-    await press(page.getByRole('button', { name: '新建自动化', exact: true }));
-    const dialog = page.getByRole('dialog', { name: '新建自动化' });
-    const zoneText = await dialog.getByRole('button', { name: '时区', exact: true }).innerText();
-    assert.ok(zoneText.includes('东京') && zoneText.includes('GMT+9'), `新建自动化默认时区不是个人资料里的东京：${zoneText}`);
-    await page.keyboard.press('Escape');
-  } finally {
-    // 经界面放回：客户端缓存的时区偏好跟着变回去，后面的用例（如 D-367 默认上海）不受影响
-    await go(page, '#/settings?tab=general');
-    await about.fill(original.profile_description ?? '');
-    await blur();
-    await press(zone);
-    await press(page.getByRole('listbox', { name: '时区' }).getByRole('option', { name: /^跟随系统/ }).first());
-    await until(async () => {
-      const now = await api('GET', '/team/v1/me', { token: me.token });
-      return now.timezone === (original.timezone ?? '') && now.profile_description === (original.profile_description ?? '');
-    }, '个人资料没放回原值');
-  }
-});
 
 test(acc.case('D-1544', '团队空间设置里没有「个人资料」：旧链接打开的是设置·通用，资料卡下面有「关于你」和「时区」'), async () => {
   const me = await login(USER, PASSWORD);

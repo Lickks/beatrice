@@ -1,9 +1,7 @@
-// 任务卡：D-45 聊天里的子 Agent 卡点击整卡打开右栏子代理页 [双]；
 // D-46 前台命令不出「后台命令」卡，点后台命令卡打开命令详情（只验 Claude）。
 // D-55 Codex 子 Agent 的用量也记到 Server（扣个人额度）。
 // D-57 后台子 Agent 没跑完时先收尾那一段的用量照记；D-58 会话被 Server 回收重起后用量照记（只验 Claude）。
 // D-94 后台子 Agent 跑着时点停止，被停前那一段用量也记到 Server（只验 Claude）。
-// D-96 后台命令卡标题不带 cd / 2>&1 / | tail 这类包装（只验 Claude）。
 import assert from 'node:assert/strict';
 import {
   WEEKLY, acc, after, app, before, chooseEngine, chooseModel, currentEngine, deleteSession, detach,
@@ -36,31 +34,6 @@ after(async () => {
 });
 
 for (const engine of ['Claude', 'Codex']) {
-  test(acc.case('D-45', `点击子 Agent 卡打开右栏子代理页（${engine} · AWB 项目）`), weekly, async () => {
-    await openNewDraftForProject(page, WS);
-    await chooseEngine(page, engine);
-    await chooseModel(page, FAST_MODEL);
-    await sendChatMessage(page, '请启动一个子 Agent（subagent），交给它的任务是：只回复 OK。等它结束后你只回复「完成」，不要做别的事。');
-    await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
-    const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
-    created.push(id);
-
-    const stream = page.locator('.msg-stream-items');
-    const card = stream.locator('button[data-agent-task-open-panel="true"]').first();
-    await card.waitFor({ timeout: 120_000 });
-    await waitSessionIdle(page, id);
-
-    // 卡片上没有展开箭头和单独的面板按钮：整卡就是入口。
-    const shell = card.locator('xpath=ancestor::div[contains(@class,"rounded-[12px]")][1]');
-    assert.equal(await shell.locator('[aria-expanded]').count(), 0, '卡片不应再有展开 / 折叠');
-    assert.equal(await shell.locator('button').count(), 1, '结束后的卡片上只剩整卡这一个按钮');
-
-    const title = (await card.locator('span.text-14').first().innerText()).trim();
-    await card.click();
-    const detail = page.locator('[data-subagent-detail-mode]').filter({ visible: true }).first();
-    await detail.waitFor({ timeout: 20_000 });
-    await detail.getByText(title, { exact: false }).first().waitFor({ timeout: 20_000 });
-  });
 }
 
 test(acc.case('D-46', '前台命令不出后台命令卡，点后台命令卡打开命令详情（Claude · AWB 项目）'), weekly, async () => {
@@ -238,25 +211,4 @@ test(acc.case('D-94', '后台子 Agent 跑着时点停止，被停前那一段�
   assert.ok(fresh.length > 0, '点停止后，子 Agent 被停前那一段用量没补记到 Server');
   const output = fresh.reduce((sum, t) => sum + (Number(t.output_tokens) || 0), 0);
   assert.ok(output > 0, `补记的用量里没有输出 token：${JSON.stringify(fresh)}`);
-});
-
-test(acc.case('D-96', '后台命令卡标题不带 cd / 2>&1 / | tail 这类包装（Claude · AWB 项目）'), { timeout: 300_000 }, async () => {
-  await openNewDraftForProject(page, WS);
-  await chooseEngine(page, 'Claude');
-  await chooseModel(page, FAST_MODEL);
-  await sendChatMessage(page, [
-    '用 Bash 工具、设置 run_in_background 为 true，执行 `cd /tmp && sleep 300 && echo acc-bg-title 2>&1 | tail -5`，',
-    '命令原样照抄，不要改动、不要拆开。启动后立刻只回复「完成」，不要等它结束。',
-  ].join(''));
-  await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
-  const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
-  created.push(id);
-
-  const card = page.locator('.msg-stream-items').locator('button[data-agent-task-open-panel="true"]').first();
-  await card.waitFor({ timeout: 180_000 });
-  const title = (await card.locator('span.text-14').first().innerText()).trim();
-  assert.ok(title, '后台命令卡标题为空');
-  for (const noise of ['cd /tmp', '2>&1', 'tail -5']) {
-    assert.ok(!title.includes(noise), `卡片标题不该带「${noise}」：${title}`);
-  }
 });

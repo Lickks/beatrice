@@ -57,6 +57,13 @@ describe('KeyboardShortcutsSection · Team 组', () => {
     expect(within(row('settings.shortcuts.items.toggle-sidebar.label')).getByText('settings.shortcuts.errors.notBindable')).toBeTruthy();
   });
 
+  it('Team 的新建任务可以改成 N，改绑按的键写进设置', () => {
+    const setOverride = mount();
+    fireEvent.click(within(row('settings.shortcuts.items.team-new-issue.label')).getByTitle('settings.shortcuts.edit'));
+    fireEvent.keyDown(window, { key: 'n', code: 'KeyN' });
+    expect(setOverride).toHaveBeenCalledWith('team-new-issue', expect.objectContaining({ code: 'KeyN', ctrl: false }));
+  });
+
   it('Team 条目改绑到通用快捷键占着的组合报冲突', () => {
     const setOverride = mount();
     fireEvent.click(within(row('settings.shortcuts.items.team-go-back.label')).getByTitle('settings.shortcuts.edit'));

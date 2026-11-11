@@ -18,10 +18,14 @@ vi.mock('../detail/CommentComposer', () => ({ CommentComposer: () => null }));
 vi.mock('../detail/Timeline', () => ({ Timeline: () => <div data-testid="timeline" />, mergeRepeatedRunErrors: (e: unknown[]) => ({ entries: e }) }));
 vi.mock('../detail/IssueDescription', () => ({ IssueDescription: () => null }));
 vi.mock('../detail/IssueProperties', () => ({
-  IssueProperties: ({ issue, onChange }: { issue: { priority: string; status: string }; onChange: (p: Record<string, unknown>) => void }) => (
+  IssueProperties: ({ issue, onChange }: { issue: { priority: string; status: string; assignee_id?: string | null }; onChange: (p: Record<string, unknown>) => void }) => (
     <div>
       <span data-testid="priority">{issue.priority}</span>
+      <span data-testid="status">{issue.status}</span>
+      <span data-testid="assignee">{issue.assignee_id ?? ''}</span>
       <button onClick={() => onChange({ priority: 'urgent' })}>set-urgent</button>
+      <button onClick={() => onChange({ status: 'in_progress' })}>set-in-progress</button>
+      <button onClick={() => onChange({ assignee_type: 'employee', assignee_id: 'e1' })}>set-assignee</button>
     </div>
   ),
   PropertyStrip: () => null,
@@ -87,6 +91,30 @@ describe('任务详情改属性先变后同步', () => {
     done({ ...ISSUE, priority: 'urgent', revision: 2 });
     await waitFor(() => expect(screen.getByTestId('priority').textContent).toBe('urgent'));
     expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it('改状态立刻显示新值并发出 PATCH，服务端返回后保持', async () => {
+    let done: (v: unknown) => void = () => {};
+    patch.mockReturnValue(new Promise((r) => (done = r)));
+    mount();
+    await waitFor(() => expect(screen.getByTestId('status').textContent).toBe('todo'));
+    fireEvent.click(screen.getByText('set-in-progress'));
+    await waitFor(() => expect(screen.getByTestId('status').textContent).toBe('in_progress'));
+    expect(patch).toHaveBeenCalledWith('/team/v1/issues/i1', expect.objectContaining({ status: 'in_progress' }));
+    done({ ...ISSUE, status: 'in_progress', revision: 2 });
+    await waitFor(() => expect(screen.getByTestId('status').textContent).toBe('in_progress'));
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it('改负责人被服务端拒绝（已归档）：负责人退回原样、弹失败提示', async () => {
+    patch.mockRejectedValue(new TeamApiError('数字员工已归档', 'archived', 409));
+    mount();
+    await waitFor(() => expect(screen.getByTestId('assignee').textContent).toBe(''));
+    fireEvent.click(screen.getByText('set-assignee'));
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('数字员工已归档'));
+    expect(patch).toHaveBeenCalledWith('/team/v1/issues/i1', expect.objectContaining({ assignee_id: 'e1' }));
+    expect(screen.getByTestId('assignee').textContent).toBe('');
+    expect(screen.queryByText('数字员工已归档')).toBeNull();
   });
 
   it('保存失败：值退回、弹 toast，页面里不留红字', async () => {

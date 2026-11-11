@@ -225,3 +225,15 @@ it('saves the composer content into the queued row instead of sending a new mess
   expect(onSubmit.mock.calls[0][1]).toEqual(expect.objectContaining({ text: 'Edited queued message' }));
   expect(onSend).not.toHaveBeenCalled();
 });
+
+// 任务在跑时输入的消息点「排队发送」：走 onSend 交给队列（不是直接发），原文照原样交出去。
+it('queues the typed message through onSend while the task is running instead of starting a new turn', async () => {
+  const onSend = vi.fn().mockResolvedValue(true);
+  const view = render(<ChatInput {...queueShortcutProps} pendingQueue={[]} isAgentBusy onSend={onSend} />);
+  await waitFor(() => expect(view.container.querySelector('[contenteditable]')).not.toBeNull());
+  const editor = view.container.querySelector('[contenteditable]') as HTMLElement & { editor: Editor };
+  await act(async () => { editor.editor.commands.setContent('<p>acc-排队原文</p>'); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'newChat.sendButton.queue' })); });
+  await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+  expect(onSend.mock.calls[0][0]).toBe('acc-排队原文');
+});

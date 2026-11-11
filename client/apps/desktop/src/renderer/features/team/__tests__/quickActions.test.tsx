@@ -51,7 +51,7 @@ function serve(role: string, actions: unknown[]) {
     if (path === '/team/v1/spaces/s1/members') return [
       { user_id: 'u-alice', username: 'alice', role: 'owner' }, { user_id: 'u-bob', username: 'bob', role },
     ];
-    if (path.startsWith('/team/v1/spaces/s1/quick-actions')) return actions;
+    if (path.startsWith('/team/v1/spaces/s1/quick-actions')) return [...actions];  // 新数组，react-query 才会认作变了
     if (path.startsWith('/team/v1/spaces/s1/employees')) return [
       { id: 'e1', name: 'Reviewer', access: 'space', can_invoke: true, archived_at: null },
       { id: 'e2', name: 'Mine', access: 'private', can_invoke: true, archived_at: null },
@@ -97,6 +97,65 @@ describe('QuickActionsSettings', () => {
       name: 'Mine', description: '', visibility: 'private', target_type: 'employee', target_id: 'e2',
       prompt: 'Summarise progress.',
     }));
+  });
+});
+
+describe('QuickActionsSettings 管理员建团队操作', () => {
+  function openRowMenu(trigger: HTMLElement) {
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
+    if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.keyDown(trigger, { key: 'Enter' });
+  }
+
+  it('建团队操作：带模板变量时「创建」点不了，改掉后按团队 / 数字员工提交', async () => {
+    serve('owner', []);
+    api.post.mockResolvedValue(qa('q9', 'Ship', { visibility: 'public' }));
+    render(<QuickActionsSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: /page.new/ }));
+    fireEvent.change(await screen.findByLabelText('dialog.name'), { target: { value: 'Ship' } });
+    fireEvent.click(screen.getByRole('radio', { name: 'visibility.public' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'executor.employee' }));
+    fireEvent.click(screen.getByRole('button', { name: 'dialog.target' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Reviewer' }));
+    fireEvent.change(screen.getByLabelText('dialog.prompt'), { target: { value: '总结 {{issue.title}}' } });
+    expect(screen.getByText('dialog.templateToken')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'dialog.create' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('dialog.prompt'), { target: { value: 'acc：请审查这个任务关联的修改。' } });
+    fireEvent.click(screen.getByRole('button', { name: 'dialog.create' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/quick-actions', expect.objectContaining({
+      visibility: 'public', target_type: 'employee', target_id: 'e1',
+    })));
+  });
+
+  it('团队操作在表格里写着执行者、团队、从未使用；能归档、恢复、删除', async () => {
+    const list: Record<string, unknown>[] = [qa('q9', 'Ship', { visibility: 'public', target_name: 'Reviewer' })];
+    serve('owner', list);
+    api.patch.mockImplementation(async (_p: string, body: Record<string, unknown>) => {
+      list[0] = { ...list[0], ...body };
+      return list[0];
+    });
+    api.del.mockImplementation(async () => {
+      list.splice(0, list.length);
+      return {};
+    });
+    render(<QuickActionsSettings />);
+    const shipRow = () => screen.queryAllByRole('row').find((r) => r.textContent?.includes('Ship'));
+    await waitFor(() => expect(shipRow()).toBeTruthy());
+    const row = shipRow() as HTMLElement;
+    for (const text of ['Reviewer', 'visibility.public', 'table.neverUsed']) expect(row.textContent).toContain(text);
+
+    openRowMenu(screen.getByRole('button', { name: 'table.actions:Ship' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'table.archive' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith(expect.stringContaining('q9'), { status: 'archived' }));
+    await waitFor(() => expect(screen.getByText('table.archived')).toBeTruthy());
+
+    openRowMenu(screen.getByRole('button', { name: 'table.actions:Ship' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'table.restore' }));
+    await waitFor(() => expect(api.patch).toHaveBeenLastCalledWith(expect.stringContaining('q9'), { status: 'active' }));
+    await waitFor(() => expect(screen.queryByText('table.archived')).toBeNull());
+
+    openRowMenu(screen.getByRole('button', { name: 'table.actions:Ship' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'table.delete' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith(expect.stringContaining('q9')));
   });
 });
 

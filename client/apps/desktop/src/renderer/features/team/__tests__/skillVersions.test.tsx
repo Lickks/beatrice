@@ -113,6 +113,22 @@ describe('SkillDetailPage versions', () => {
     expect(screen.queryByText(/history\.conflict/)).toBeNull();
   });
 
+  it('别人刚改过时保存被拒：草稿留在框里；重新载入后框里是服务端上别人的内容', async () => {
+    let serverContent = '# 别人的修改';
+    api.get.mockImplementation(async (path: string) => (path === '/team/v1/skills/sk1' ? { ...DETAIL, content: serverContent } : []));
+    api.put.mockRejectedValueOnce(new TeamApiError('x', 'skill_version_conflict', 409, { current_version: 4 }));
+    renderDetail();
+    fireEvent.click(await screen.findByRole('radio', { name: 'detail.raw' }));
+    fireEvent.change(screen.getByLabelText('SKILL.md'), { target: { value: '# 我的修改' } });
+    fireEvent.click(screen.getByText('detail.save'));
+    expect(await screen.findByText(/history\.conflict\{"version":4\}/)).toBeTruthy();
+    expect((screen.getByLabelText('SKILL.md') as HTMLTextAreaElement).value).toBe('# 我的修改');
+
+    fireEvent.click(screen.getByText('history.reload'));
+    await waitFor(() => expect((screen.getByLabelText('SKILL.md') as HTMLTextAreaElement).value).toBe('# 别人的修改'));
+    expect(screen.queryByText(/history\.conflict/)).toBeNull();
+  });
+
   it('shows history with a diff to the current version and restores after an in-page confirm', async () => {
     api.get.mockImplementation(async (path: string) => {
       if (path === '/team/v1/skills/sk1') return DETAIL;

@@ -11,10 +11,17 @@ vi.mock('react-i18next', () => ({
 }));
 vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api')>()), teamApi: api }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm }) }));
+vi.mock('../../nav', async (orig) => ({ ...(await orig<typeof import('../../nav')>()), useTeamSpaceId: () => 's1' }));
+vi.mock('../../spaces/useSpace', () => ({ useSpace: () => ({ space: { role: 'owner' } }) }));
+vi.mock('../../avatar/ActorAvatar', () => ({
+  ActorAvatar: () => null,
+  useActorFace: (_type: string, id: string) => ({ name: ({ e1: '小德', e2: '小韦' } as Record<string, string>)[id] ?? id }),
+}));
 
 import { teamQueryClient } from '../../query/client';
 import { DingTalkBotGroups, DingTalkConnectionLabel } from '../DingTalkParts';
 import { EmployeeChannelsTab } from '../EmployeeChannelsTab';
+import { ChannelsSettings } from '../../pages/settings/ChannelsSettings';
 
 const CONFIG = {
   enabled: true,
@@ -140,6 +147,48 @@ describe('钉钉 · 机器人名字和近期钉群', () => {
     await screen.findByText('dingtalk.groupUntitled');
     fireEvent.click(screen.getAllByRole('button', { name: 'dingtalk.groupForget' })[0]!);
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/channels/tchi1/groups/cid-g1'));
+    expect(confirm).toHaveBeenCalledOnce();
+  });
+});
+
+describe('员工详情 · 集成 · 连接状态', () => {
+  // 断开后列表要真的变空：返回新数组，别原地改，否则 react-query 认作没变、不重画
+  function serveLive(list: () => unknown[]) {
+    api.get.mockImplementation((path: string) => Promise.resolve(
+      path === '/team/v1/channels/config' ? CONFIG : path.endsWith('/groups') ? GROUPS : path.endsWith('/channels') ? list() : []));
+  }
+
+  it('泛微连接出错时写在那一行上；断开确认后回到「未连接」', async () => {
+    let list: unknown[] = [{ ...DING, id: 'tchi4', channel_type: 'weaver', config: {}, bot_name: '', bound_user_ids: [],
+      connection: { state: 'error', error: 'boom' } }];
+    serveLive(() => list);
+    confirm.mockResolvedValue(true);
+    api.del.mockImplementation(async () => { list = []; return {}; });
+    render(<EmployeeChannelsTab spaceId="s1" employeeId="e1" canManage archived={false} />);
+    const weaver = await screen.findByTestId('channel-weaver');
+    await waitFor(() => expect(weaver.textContent).toContain('state.error'));
+    expect(weaver.querySelector('[title="boom"]')).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'disconnect' }));
+    await waitFor(() => expect(weaver.textContent).toContain('notConnected'));
+    expect(confirm).toHaveBeenCalledOnce();
+  });
+
+  it('设置「消息渠道」：钉钉页签为空；泛微页签列出连了泛微的员工和连接状态，断开后泛微也空了', async () => {
+    let list: unknown[] = [{ ...DING, id: 'tchi5', channel_type: 'weaver', config: {}, bot_name: '',
+      bound_user_ids: [], connection: { state: 'connecting', error: '' }, employee_id: 'e2' }];
+    serveLive(() => list);
+    confirm.mockResolvedValue(true);
+    api.del.mockImplementation(async () => { list = []; return {}; });
+    render(<ChannelsSettings />);
+    await screen.findByText('noneConnected');
+    fireEvent.click(screen.getByRole('tab', { name: /platform\.weaver/ }));
+    const row = await screen.findByTestId('channel-installation');
+    expect(row.textContent).toContain('小韦');
+    expect(row.textContent).toContain('state.connecting');
+    fireEvent.click(row.querySelector('button')!);
+    await waitFor(() => expect(screen.getByText('noneConnected')).toBeTruthy());
+    expect(screen.queryByTestId('channel-installation')).toBeNull();
     expect(confirm).toHaveBeenCalledOnce();
   });
 });

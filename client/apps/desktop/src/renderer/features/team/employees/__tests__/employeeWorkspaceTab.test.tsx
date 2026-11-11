@@ -94,6 +94,16 @@ describe('EmployeeWorkspaceTab', () => {
     await waitFor(() => expect(events()).toEqual([{ action: 'dir', title: 'ACME-1 修登录', workspace: 'team-acme-1' }]));
   });
 
+  it('关闭的任务在「任务与对话」组里，那一行写着多久后清理', async () => {
+    render(<EmployeeWorkspaceTab employee={employee} runId={null} />);
+    await screen.findByText('workspace.groups.project');
+    const row = document.querySelector('[data-workspace-group="task"] [data-workspace="team-acme-2"]') as HTMLElement;
+    expect(row).toBeTruthy();
+    expect(row.textContent).toMatch(/workspace\.closed · workspace\.cleanupAt:in 6 hours/);
+    const running = document.querySelector('[data-workspace-group="task"] [data-workspace="team-acme-1"]') as HTMLElement;
+    expect(running.textContent).not.toMatch(/cleanupAt/);
+  });
+
   it('folds a group by its header', async () => {
     render(<EmployeeWorkspaceTab employee={employee} runId={null} />);
     fireEvent.click(await screen.findByText('workspace.groups.task'));

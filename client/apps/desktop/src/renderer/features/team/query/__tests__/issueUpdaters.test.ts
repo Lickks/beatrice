@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { TeamIssue } from '../../issues/types';
 import { createTeamQueryClient } from '../client';
-import { applyIssueChange, applyIssueEvent, groupKeyOf, type IssueListData, listCriteria, removeIssueFromLists } from '../issueUpdaters';
+import { applyIssueChange, applyIssueEvent, applyOptimisticIssuePatch, groupKeyOf, type IssueListData, listCriteria, removeIssueFromLists } from '../issueUpdaters';
 import { issueListKeys } from '../queries';
 
 const mk = (id: string, over: Partial<TeamIssue> = {}): TeamIssue =>
@@ -105,6 +105,17 @@ describe('applyIssueChange', () => {
     expect(applyIssueChange(qc, 'S', { id: 'zzz', status: 'done' }, { optimistic: true })).toEqual([]);
     expect(read().issues[0].status).toBe('done');
     expect(qc.getQueryData<IssueListData>(issueListKeys.list('OTHER', 'a'))!.issues[0].status).toBe('todo');
+  });
+
+  it('拖到另一列松手后：同 revision 的旧事件不把卡片拉回原列，服务端回显后停在新列', () => {
+    qc.setQueryData(key(), data([mk('a', { status: 'todo', revision: 1 })]));
+    applyOptimisticIssuePatch(qc, 'S', { id: 'a', status: 'in_progress' });
+    expect(read().issues[0].status).toBe('in_progress');
+    applyIssueChange(qc, 'S', mk('a', { status: 'todo', revision: 1 }), { revision: 1, changes: ['status'] });
+    expect(read().issues[0].status).toBe('in_progress');
+    applyIssueChange(qc, 'S', mk('a', { status: 'in_progress', revision: 2 }), { revision: 2, changes: ['status'] });
+    expect(read().issues).toHaveLength(1);
+    expect(read().issues[0].status).toBe('in_progress');
   });
 });
 

@@ -1,10 +1,9 @@
 // Team · 成员（补齐 Multica）：D-960 应用设置资料卡改名字，存到 Server、团队空间名册跟着变；
-// D-961 真人头像用 Server 上的头像，点头像进成员详情；D-963 命令面板搜成员。
 // D-964 看板开过之后去应用设置改名，不刷新回到看板，卡片负责人已是新名字（应用设置页不挂团队外壳，期间的实时事件也要接住）。
 // 团队空间、数字员工、任务、评论经控制面 /team/v1 对外接口准备，收尾删掉；改过的名字、头像按原值放回。
 // 「本机没有头像而 Server 有就用 Server 的」由 main/awb/__tests__/awbProfile.test.ts 覆盖。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
+import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
 
 let page;
 let me;
@@ -36,24 +35,6 @@ async function createSpace() {
   return space;
 }
 
-async function createEmployee(space) {
-  const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
-  });
-  cleanups.unshift(async () => {
-    await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
-    await admin('admin_operator_delete', { name: emp.username });
-  });
-  return emp;
-}
-
-/** 经接口给自己设头像，收尾放回原来的 */
-async function setMyAvatar() {
-  const original = await api('GET', '/team/v1/me/profile');
-  await api('PATCH', '/team/v1/me/profile', { body: { avatar: PNG } });
-  cleanups.unshift(() => api('PATCH', '/team/v1/me/profile', { body: { avatar: original.avatar } }));
-}
-
 before(async () => {
   ({ page } = await app());
   me = await login(USER, PASSWORD);
@@ -81,8 +62,6 @@ async function until(pred, label, timeoutMs = 10_000) {
   }
   assert.fail(label);
 }
-
-const myLink = () => page.locator(`[data-member-link="${me.userId}"]`).first();
 
 /** 在应用设置的资料卡里把名字改成 name */
 async function renameInSettings(name) {
@@ -132,43 +111,4 @@ test(acc.case('D-964', '看板开过之后去应用设置改名，不刷新回�
     await renameInSettings(original);
     await until(async () => (await api('GET', '/team/v1/me/profile')).display_name === original, '名字没放回原来的');
   }
-});
-
-test(acc.case('D-961', 'Team 里的真人头像用 Server 上的头像；点头像进成员详情：名字、角色、名下数字员工、他的任务'), async () => {
-  const space = await createSpace();
-  const emp = await createEmployee(space);
-  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
-    body: { title: accName('issue'), assignee_type: 'member', assignee_id: me.userId },
-  });
-  await setMyAvatar();
-  await go(page, `#/settings?space=${space.id}&team=members`);
-  await seen(myLink().locator(`img[src="${PNG}"]`), '成员名册里自己那行不是 Server 上的头像');
-  await press(myLink());
-  await until(async () => (await page.evaluate(() => location.hash)) === `#/team/${space.id}/members/${me.userId}`, '点头像没进成员详情');
-
-  const header = page.getByTestId('member-detail');
-  await seen(header.locator(`img[src="${PNG}"]`), '成员详情标题区不是 Server 上的头像');
-  const text = await header.innerText();
-  assert.ok(text.includes('所有者') && text.includes('（你）'), `成员详情没写角色和「（你）」：${text}`);
-  assert.ok(text.includes('数字员工（1）') && text.includes(emp.name), `成员详情没列名下的数字员工：${text}`);
-  await seen(page.getByText(issue.title, { exact: true }), '「已分配」里没有分给我的任务');
-  await press(page.getByRole('tab', { name: '已创建', exact: true }));
-  await seen(page.getByText(issue.title, { exact: true }), '「已创建」里没有我建的任务');
-  await press(header.getByRole('button', { name: emp.name }));
-  await until(async () => (await page.evaluate(() => location.hash)) === `#/team/${space.id}/employees/${emp.id}`, '点名下员工没进员工详情');
-});
-
-test(acc.case('D-963', 'Ctrl+K 命令面板输入自己的用户名 →「成员」组里有自己，回车进成员详情'), async () => {
-  const space = await createSpace();
-  await go(page, `#/team/${space.id}/issues`);
-  await page.keyboard.press('Control+K');
-  const input = page.getByRole('combobox');
-  await input.fill(USER);
-  const palette = page.getByRole('dialog');
-  await seen(palette.getByText('成员', { exact: true }), '命令面板里没有「成员」组');
-  const profile = await api('GET', '/team/v1/me/profile');
-  await seen(palette.getByRole('option', { name: profile.display_name }), '「成员」组里没有自己');
-  await input.press('Enter');
-  await until(async () => (await page.evaluate(() => location.hash)) === `#/team/${space.id}/members/${me.userId}`, '回车没进成员详情');
-  await seen(page.getByTestId('member-detail'), '成员详情没打开');
 });

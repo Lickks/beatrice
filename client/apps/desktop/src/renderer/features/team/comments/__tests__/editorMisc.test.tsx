@@ -105,6 +105,13 @@ describe('编辑器里的链接悬停卡片', () => {
     expect(screen.getByLabelText('hoverCard.copyLink')).toBeTruthy();
     expect(screen.getByLabelText('hoverCard.openLink')).toBeTruthy();
   });
+  it('鼠标移开链接后地址卡片消失', async () => {
+    const { dom } = await mountEditor('[acc 链接](https://example.com/acc)');
+    fireEvent.mouseOver(dom.querySelector('a')!);
+    await screen.findByRole('dialog', { name: 'hoverCard.link' }, { timeout: 2000 });
+    fireEvent.mouseOut(dom.querySelector('a')!);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'hoverCard.link' })).toBeNull(), { timeout: 2000 });
+  });
 });
 
 describe('图片悬停工具条', () => {

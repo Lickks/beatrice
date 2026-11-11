@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
@@ -34,5 +34,28 @@ describe('TeamMarkdown (real MarkdownRenderer)', () => {
     const code = container.querySelector('pre');
     expect(code?.querySelector('br')).toBeNull();
     expect(code?.textContent).toContain('a\nb');
+  });
+});
+
+describe('评论里的表格', () => {
+  it('展开后可排序、筛选，复制为 CSV / Markdown', () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const table = '| 名称 | 数量 |\n| --- | --- |\n| acc-b | 10 |\n| acc-a | 9 |\n| acc-c |  |\n| acc-d | 2 |';
+    render(<IssueCatalogProvider spaceId="s1"><TeamMarkdown content={table} /></IssueCatalogProvider>);
+    fireEvent.click(screen.getByLabelText('chat.markdownTable.expand'));
+    const dialog = screen.getByRole('dialog');
+    const names = () => within(dialog).getAllByRole('row').slice(1).map((r) => r.children[1].textContent);
+    expect(names()).toEqual(['acc-b', 'acc-a', 'acc-c', 'acc-d']);
+    fireEvent.click(within(dialog).getByText('数量'));
+    expect(names()).toEqual(['acc-d', 'acc-a', 'acc-b', 'acc-c']);
+    fireEvent.change(within(dialog).getByRole('searchbox'), { target: { value: 'ACC-A' } });
+    expect(names()).toEqual(['acc-a']);
+    fireEvent.click(within(dialog).getByLabelText('chat.markdownTable.clearFilter'));
+    expect(names()).toHaveLength(4);
+    fireEvent.click(within(dialog).getByText('chat.markdownTable.copyCsv'));
+    expect(writeText.mock.calls.at(-1)?.[0]).toContain('acc-b,10');
+    fireEvent.click(within(dialog).getByText('chat.markdownTable.copyMarkdown'));
+    expect(writeText.mock.calls.at(-1)?.[0]).toContain('| acc-b | 10 |');
   });
 });

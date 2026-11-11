@@ -272,6 +272,23 @@ describe('TurnChangesCard file actions', () => {
     expect(screen.getByRole('button', { name: 'chat.turnChanges.review' })).toBeTruthy();
   });
 
+  it('撤销后再重新应用：每步按钮切换；冷启动时按已撤销 / 已应用的状态给对的下一步按钮', async () => {
+    mocks.applyTurnChangeSet
+      .mockResolvedValueOnce({ action: 'undo', changed: true, summary: { ...CHANGE_SET, workspaceState: 'undone' } })
+      .mockResolvedValueOnce({ action: 'reapply', changed: true, summary: { ...CHANGE_SET, workspaceState: 'applied' } });
+    const view = render(<TurnChangesCard sessionId="session-1" changeSet={CHANGE_SET} />);
+    fireEvent.click(screen.getByRole('button', { name: 'chat.turnChanges.undoAria' }));
+    expect(await screen.findByRole('button', { name: 'chat.turnChanges.reapplyAria' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'chat.turnChanges.reapplyAria' }));
+    expect(await screen.findByRole('button', { name: 'chat.turnChanges.undoAria' })).toBeTruthy();
+    expect(mocks.applyTurnChangeSet).toHaveBeenLastCalledWith('session-1', 'change-1', 'reapply');
+
+    view.unmount();
+    render(<TurnChangesCard sessionId="session-1" changeSet={{ ...CHANGE_SET, workspaceState: 'undone' }} />);
+    expect(screen.getByRole('button', { name: 'chat.turnChanges.reapplyAria' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'chat.turnChanges.undoAria' })).toBeNull();
+  });
+
   it('does not retain a stale local state when the Main push arrives before the IPC result', async () => {
     let resolveApply!: (value: unknown) => void;
     mocks.applyTurnChangeSet.mockReturnValue(new Promise((resolve) => {

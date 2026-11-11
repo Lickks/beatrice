@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { post, get, toastSuccess } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), toastSuccess: vi.fn() }));
+const { post, get, toastSuccess, upload } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), toastSuccess: vi.fn(), upload: vi.fn() }));
 
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock('react-router-dom', async (orig) => ({ ...((await orig()) as object), useNavigate: () => navigate }));
@@ -10,7 +10,7 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'en' } }),
   initReactI18next: { type: '3rdParty', init: () => {} },
 }));
-vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, get, patch: vi.fn() } }));
+vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, get, patch: vi.fn(), upload } }));
 vi.mock('@/lib/toast', () => ({ toast: { success: toastSuccess, error: vi.fn() } }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: () => null }));
@@ -57,6 +57,10 @@ beforeEach(() => {
   get.mockReset();
   toastSuccess.mockReset();
   get.mockResolvedValue({ issues: [], total: 0 });
+  upload.mockReset();
+  upload.mockImplementation(async (_spaceId: string, body: { filename: string; contentType: string }) => ({
+    id: `blob-${body.filename}`, filename: body.filename, content_type: body.contentType, size: 1, url: '', embedded: false,
+  }));
   localStorage.clear();
 });
 afterEach(cleanup);
@@ -119,6 +123,24 @@ describe('create with a digital employee', () => {
     rerender(<CreateIssueDialog spaceId="s-assignee" open onOpenChange={() => {}} />);
     fireEvent.click(screen.getByText('quick.toManual'));
     expect(assignee()).toContain('assignee.none');
+  });
+
+  it('数字员工模式：回形针选的文件和拖进弹窗的文件都进附件小条，输入框里的字不变', async () => {
+    render(<CreateIssueDialog spaceId="s1" open onOpenChange={() => {}} />);
+    fireEvent.click(screen.getByText('quick.toAgent'));
+    const box = document.querySelector('[aria-label="quick.placeholder"]') as (HTMLElement & { editor?: { view: { state: { tr: { insertText: (t: string) => unknown } }; dispatch: (tr: unknown) => void } } }) | null;
+    await waitFor(() => expect(box?.editor).toBeTruthy());
+    const view = box!.editor!.view;
+    view.dispatch(view.state.tr.insertText('AB'));
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(['clip'], 'acc-quick-clip.txt', { type: 'text/plain' })] } });
+    await screen.findByText('acc-quick-clip.txt');
+    fireEvent.drop(screen.getByRole('dialog'), {
+      dataTransfer: { files: [new File(['drop'], 'acc-quick-drop.txt', { type: 'text/plain' })], types: ['Files'] },
+    });
+    await screen.findByText('acc-quick-drop.txt');
+    expect(box!.textContent).toBe('AB');
   });
 
   it('shows why an unavailable employee cannot take it and keeps the dialog open', async () => {

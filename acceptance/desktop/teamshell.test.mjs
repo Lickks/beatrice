@@ -3,7 +3,7 @@
 // D-276 切模式回到各自上次的页面，记的任务被删了就回收件箱；D-287 切换按钮上的未读数，点有未读的空间进收件箱；D-2000 未读数到两位数照常显示；
 // D-465 切换器是侧栏抬头。
 // D-466 两种模式侧栏前几行逐行对齐；D-467 个人模式的 C / Ctrl+K 快捷键；
-// D-1360 ~ D-1363 置顶区折叠 / 取消置顶、新建任务草稿小圆点、没填标题的创建按钮提示；D-2016 账号栏火焰图标打开更新公告。
+// D-2016 账号栏火焰图标打开更新公告。
 // 团队空间、成员、任务都经控制面 /team/v1 对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -379,30 +379,6 @@ async function spaceOnIssues() {
   await teamNav().waitFor();
   return { space, call: (method, path, body) => api(method, path, { token: me.token, body }) };
 }
-
-test(acc.case('D-1360', '团队空间置顶 6 个 acc- 项目 → 侧栏「置顶」只显示前 5 个，底下一行「再显示 1 项…」；点它 → 6 个都显示、变成「收起」；点「收起」→ 又只剩 5 个。每个项目行前面有图标'), async () => {
-  const { space, call } = await spaceOnIssues();
-  const base = accName('proj');
-  const titles = [];
-  for (let i = 1; i <= 6; i += 1) {
-    const project = await call('POST', `/team/v1/spaces/${space.id}/projects`, { title: `${base}-${i}` });
-    await call('POST', `/team/v1/spaces/${space.id}/pins`, { item_type: 'project', item_id: project.id });
-    titles.push(project.title);
-  }
-  await go(page, `#/team/${space.id}/projects`);
-  await go(page, `#/team/${space.id}/issues`);
-  const rows = () => teamNav().getByRole('link', { name: new RegExp(base) });
-  const more = teamNav().getByRole('button', { name: '再显示 1 项…', exact: true });
-  await seen(more, '置顶超过 5 个，侧栏没有「再显示 1 项…」');
-  assert.equal(await rows().count(), 5, '折叠时应只显示前 5 个置顶');
-  assert.equal(await rows().last().getByText(titles[4], { exact: true }).count(), 1, '折叠时显示的不是前 5 个');
-  assert.ok(await rows().first().locator('svg, img, span').count() > 1, '置顶行前面没有图标');
-
-  await press(more);
-  await until(async () => (await rows().count()) === 6, '点「再显示」后没有显示全部 6 个');
-  await press(teamNav().getByRole('button', { name: '收起', exact: true }));
-  await until(async () => (await rows().count()) === 5, '点「收起」后没有只剩 5 个');
-});
 
 test(acc.case('D-1361', '侧栏「置顶」里有一个 acc- 项目和一个 acc- 任务：鼠标移到项目行上 → 行尾出现 ✕「取消置顶」；点它 → 这行消失、页面没有跳进项目；服务端置顶只剩那个任务；任务那行前面是状态圈'), async () => {
   const { space, call } = await spaceOnIssues();

@@ -59,4 +59,17 @@ describe('CreateProjectDialog description', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/projects', expect.objectContaining({ description: '- one\n- two' })));
   });
 
+  it('描述里打 @ 选中任务候选，变成任务提及，创建后带进项目描述', async () => {
+    api.get.mockImplementation(async (path: string) => (path.includes('/issues') ? { issues: [{ id: 'i9', title: 'Other task', identifier: 'ACM-9', status: 'todo', project_id: null }] } : { issues: [] }));
+    open();
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Chip' } });
+    const ed = (await screen.findByLabelText('field.description')) as Ed;
+    act(() => {
+      ed.editor.commands.focus('end');
+      ed.editor.commands.insertContent('条目二 @Other');
+    });
+    fireEvent.mouseDown(await screen.findByRole('option', { name: /Other task/ }));
+    fireEvent.click(create());
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/projects', expect.objectContaining({ description: expect.stringContaining('mention://issue/i9') })));
+  });
 });

@@ -1,4 +1,4 @@
-// Team · 任务未读（桌面）：D-2073 置顶任务的未读圆点（数字员工跑完亮、打开即灭）；D-2075 保存的视图带上它。
+// D-2075 保存的视图带上它。
 // 团队空间、数字员工、任务、置顶经控制面对外接口准备；收尾删团队空间（视图、置顶随空间一起删）。
 import assert from 'node:assert/strict';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER } from './desktop.mjs';
@@ -31,22 +31,6 @@ async function createSpace() {
 }
 
 const createIssue = (space, body) => api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('issue'), ...body } });
-const pin = (space, issue) => api('POST', `/team/v1/spaces/${space.id}/pins`, { body: { item_type: 'issue', item_id: issue.id } });
-
-async function until(pred, label, timeoutMs = 15_000) {
-  const deadline = Date.now() + timeoutMs;
-  let last;
-  while (Date.now() < deadline) {
-    last = await pred();
-    if (last) return last;
-    await page.waitForTimeout(300);
-  }
-  assert.fail(label);
-}
-
-const teamNav = () => page.getByRole('complementary', { name: '团队导航', exact: true });
-const pinLink = (issue) => teamNav().getByRole('link', { name: new RegExp(issue.title) });
-const dotOn = (issue) => pinLink(issue).getByTestId('pin-unread-dot');
 
 before(async () => {
   ({ page } = await app());
@@ -63,22 +47,6 @@ after(async () => {
     await detach();
   }
   if (errors.length) throw new AggregateError(errors, '收尾失败');
-});
-
-test(acc.case('D-2073', '置顶任务：数字员工跑完派给我的任务后行右侧亮圆点，点开它圆点消失（不刷新）；没派给数字员工的任务不亮'), async () => {
-  const space = await createSpace();
-  const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', access: 'space', model: TEAM_MODEL },
-  });
-  const x = await createIssue(space, { title: accName('unread-x'), assignee_type: 'employee', assignee_id: emp.id });
-  const y = await createIssue(space, { title: accName('unread-y') });
-  await pin(space, x);
-  await pin(space, y);
-  await go(page, `#/team/${space.id}/issues`);
-  await until(async () => (await dotOn(x).count()) === 1, '运行结束后置顶的任务没亮圆点', 600_000);
-  assert.equal(await dotOn(y).count(), 0, '没派给数字员工的任务不该亮');
-  await pinLink(x).click();
-  await until(async () => (await dotOn(x).count()) === 0, '打开任务后圆点没消失', 15_000);
 });
 
 test(acc.case('D-2075', '「已读状态：未读」存成视图，切走再点回来筛选仍在，列表只剩未读的任务'), async () => {

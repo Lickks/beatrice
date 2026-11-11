@@ -6,8 +6,10 @@
 // Codex 此前没有数据源、只能渲染一句「已启动」就地收口。补上子线程实时事件后,两者必须
 // 长得一样 —— 同样的 provider·状态·tokens·工具调用数·耗时,且 codex 不多出冗余文案。
 
-import { render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+
+const reach = vi.hoisted(() => ({ on: false }));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -34,13 +36,18 @@ vi.mock('@/features/right-sidebar/plugins/background-tasks/WorkflowAgentStrip', 
 }));
 
 vi.mock('@/features/cc-agent/embeddedSessionNavigation', () => ({
-  useSidebarPanelReachable: () => false,
+  useSidebarPanelReachable: () => reach.on,
+}));
+
+vi.mock('@/features/right-sidebar/lib/openSubagentsTab', () => ({
+  openSubagentsTab: vi.fn(async () => {}),
 }));
 
 vi.mock('@/lib/modelShortLabel', () => ({
   formatModelShortLabel: (model?: string | null) => model ?? undefined,
 }));
 
+import { openSubagentsTab } from '@/features/right-sidebar/lib/openSubagentsTab';
 import { AgentTaskCard } from '../AgentTaskCard';
 import type { AgentTaskUpdate, ChatMessage } from '@/hooks/useCCAgentChat';
 
@@ -108,5 +115,20 @@ describe('AgentTaskCard codex subagent live state', () => {
     const text = container.textContent ?? '';
     expect(text).toContain('chat.agentTask.status.completed');
     expect(text).not.toContain('chat.agentTask.status.running');
+  });
+
+  it('clicking the card opens that run in the right-sidebar subagent page', () => {
+    reach.on = true;
+    try {
+      const { container } = render(
+        <AgentTaskCard sessionId="sess-1" toolCall={spawnToolCall()} result="/root/scout" update={liveCodexUpdate} />,
+      );
+      const card = container.querySelector('button[data-agent-task-open-panel="true"]') as HTMLButtonElement;
+      expect(card).not.toBeNull();
+      fireEvent.click(card);
+      expect(openSubagentsTab).toHaveBeenCalledWith('sess-1', { focusRunId: 'spawn-1', focusProvider: 'codex' });
+    } finally {
+      reach.on = false;
+    }
   });
 });

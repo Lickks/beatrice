@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -52,5 +52,16 @@ describe('ParentLine', () => {
     render(<MemoryRouter><ParentLine parent={PARENT} /></MemoryRouter>);
     await waitFor(() => expect(get).toHaveBeenCalled());
     expect(document.querySelector('[data-parent-progress]')).toBeNull();
+  });
+
+  it('子任务完成后进度随之变：重新取到的完成数直接换上', async () => {
+    get.mockResolvedValueOnce({ issues: [], groups: [{ stage: null, issue_ids: [], total: 3, closed: 1 }, { stage: 1, issue_ids: [], total: 1, closed: 1 }] });
+    render(<MemoryRouter initialEntries={['/team/s1/issues/c1']}><ParentLine parent={PARENT} /></MemoryRouter>);
+    await waitFor(() => expect(document.querySelector('[data-parent-progress]')?.textContent).toBe('2/4'));
+    get.mockResolvedValueOnce({ issues: [], groups: [{ stage: null, issue_ids: [], total: 3, closed: 2 }, { stage: 1, issue_ids: [], total: 1, closed: 1 }] });
+    await act(async () => {
+      await teamQueryClient.invalidateQueries();
+    });
+    await waitFor(() => expect(document.querySelector('[data-parent-progress]')?.textContent).toBe('3/4'));
   });
 });

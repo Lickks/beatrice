@@ -463,6 +463,15 @@ describe('SquadDetailPage', () => {
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/team/s1/squads'));
   });
 
+  it('「查看数字员工」从行内菜单进这名员工的详情', async () => {
+    serve('member', routes());
+    renderIt();
+    const worker = await screen.findByRole('listitem', { name: 'Worker' });
+    openMenu('members.menu', within(worker));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'members.viewEmployee' }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(expect.stringMatching(/\/employees\/e-w$/)));
+  });
+
   it('removes a member from the row menu at once, with a toast and no dialog', async () => {
     serve('member', routes());
     api.del.mockResolvedValue({});

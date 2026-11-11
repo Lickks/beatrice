@@ -71,4 +71,19 @@ describe('谁点的表情', () => {
     expect(chip.getAttribute('aria-pressed')).toBe('true');
     expect(chip.hasAttribute('title')).toBe(false);
   });
+
+  it('选了表情后评论上出现这个表情；悬停表情，提示列出点它的人的名字', async () => {
+    const reactions = [
+      { id: 'a', emoji: '👍', actor_type: 'member', actor_id: 'u1' },
+      { id: 'b', emoji: '👍', actor_type: 'member', actor_id: 'u2' },
+    ] as never;
+    const { rerender } = render(<Reactions meId="u1" onToggle={() => {}} reactions={reactions} />);
+    fireEvent.pointerMove(screen.getByRole('button', { name: /👍\s*2/ }));
+    fireEvent.mouseEnter(screen.getByRole('button', { name: /👍\s*2/ }));
+    const tip = await screen.findByRole('tooltip');
+    expect(tip.textContent).toContain('Alice');
+    expect(tip.textContent).toContain('Bob');
+    rerender(<Reactions meId="u1" onToggle={() => {}} reactions={[...reactions, { id: 'c', emoji: '🚀', actor_type: 'member', actor_id: 'u1' }] as never} />);
+    expect(screen.getByRole('button', { name: /🚀\s*1/ })).toBeTruthy();
+  });
 });

@@ -196,4 +196,15 @@ describe('Usage history selection behavior', () => {
     expect(document.querySelector(`[data-date="${state.taskRange.slice(4)}"]`)?.getAttribute('aria-pressed')).toBe('true');
     expect(marks()).toEqual(initialMarks);
   });
+
+  it('picking a day puts that day\'s tokens in the overview, not the 30-day total', () => {
+    state.history = history();
+    const view = render(<UsageHistorySection />);
+    pickDay(view, '2026-08-21');
+    const summary = JSON.parse(view.getByTestId('summary').textContent ?? '{}') as { summary: { todayTokens: number; last30DaysTokens: number } };
+    expect(summary.summary.last30DaysTokens).toBe(200);
+    pickDay(view, '2026-08-20');
+    const next = JSON.parse(view.getByTestId('summary').textContent ?? '{}') as { summary: { last30DaysTokens: number } };
+    expect(next.summary.last30DaysTokens).toBe(100);
+  });
 });

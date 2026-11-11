@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -24,5 +24,18 @@ describe('置顶任务的未读圆点', () => {
     expect(screen.getAllByTestId('pin-unread-dot')).toHaveLength(1);
     expect(screen.getByRole('img', { name: 'nav.unread' })).toBeTruthy();
     expect(screen.getByText('A')).toBeTruthy();
+  });
+
+  it('点开后圆点随已读状态消失（列表跟着刷新，不靠整页刷新）', () => {
+    const list = (unread: boolean) => (
+      <MemoryRouter>
+        <PinnedList spaceId="s1" pins={[pin({ id: 'a', item_id: 'a', title: 'A', unread })]} onReorder={() => {}} onUnpin={() => {}} />
+      </MemoryRouter>
+    );
+    const view = render(list(true));
+    expect(screen.getAllByTestId('pin-unread-dot')).toHaveLength(1);
+    fireEvent.click(screen.getByText('A'));
+    view.rerender(list(false));
+    expect(screen.queryByTestId('pin-unread-dot')).toBeNull();
   });
 });

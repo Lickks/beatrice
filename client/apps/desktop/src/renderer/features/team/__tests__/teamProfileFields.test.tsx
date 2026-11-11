@@ -77,4 +77,16 @@ describe('TeamProfileFields（设置·通用资料卡下面的「关于你」和
 
 
 
+  it('时区改回「跟随系统」：存成空，偏好和新建自动化默认都回到本机时区', async () => {
+    api.get.mockResolvedValue({ id: 'u-bob', username: 'bob', display_name: 'Bob', profile_description: 'Backend engineer.', timezone: 'Asia/Tokyo' });
+    api.patch.mockImplementation(async (_p: string, body: Record<string, string>) => ({
+      id: 'u-bob', username: 'bob', display_name: 'Bob', profile_description: 'Backend engineer.', timezone: '', ...body,
+    }));
+    render(<TeamProfileFields />);
+    fireEvent.click(await screen.findByRole('button', { name: 'settings.teamProfile.timezone' }));
+    fireEvent.click(await screen.findByText(/settings\.teamProfile\.timezoneSystem/));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/me', { timezone: '' }));
+    expect(teamTimezone()).toBe(systemTimezone());
+    expect(localTimezone()).toBe(systemTimezone());
+  });
 });

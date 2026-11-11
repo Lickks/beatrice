@@ -35,7 +35,6 @@ async function createSpace() {
 
 const createIssue = (space, body) => api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('issue'), ...body } });
 const getIssue = (issue) => api('GET', `/team/v1/issues/${issue.id}`);
-const getProject = (project) => api('GET', `/team/v1/projects/${project.id}`);
 
 async function until(pred, label, timeoutMs = 15_000) {
   const deadline = Date.now() + timeoutMs;
@@ -72,7 +71,6 @@ const txt = (name) => ({ name, type: 'text/plain', text: name });
 
 /** 传完的附件：小条上的文件名是能点开预览的按钮 */
 const uploadedChip = (root, name) => root.locator(`[data-attachment-chip="${name}"]`).getByRole('button', { name, exact: true });
-const fileCard = (editor, name) => editor.locator('[data-file-card]').filter({ hasText: name });
 const listed = (name) => page.locator('[data-attachment-id]').filter({ hasText: name });
 const file = (name) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(name) });
 
@@ -96,10 +94,6 @@ const sequence = (editor) =>
 
 const descEditor = () => page.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
 const issueBar = () => page.locator('[data-issue-reactions]');
-const issueDialog = () => page.getByRole('dialog', { name: '新建任务' });
-const projectEditor = () => page.getByRole('textbox', { name: '写点项目背景、目标、约定……', exact: true });
-const projectDialog = () => page.getByRole('dialog', { name: '新建项目' });
-const projectDesc = () => projectDialog().getByRole('textbox', { name: '描述', exact: true });
 const thread = (root) => page.locator(`[data-thread="${root.id}"]`);
 
 const postComment = (issue, content, parent_id) => api('POST', `/team/v1/issues/${issue.id}/comments`, { body: { content, parent_id } });
@@ -108,12 +102,6 @@ const getComments = (issue) => api('GET', `/team/v1/issues/${issue.id}/comments`
 async function openIssue(space, issue) {
   await go(page, `#/team/${space.id}/issues/${issue.id}`);
   await page.getByRole('textbox', { name: '标题', exact: true }).waitFor();
-}
-
-async function openIssueDialog(space) {
-  await go(page, `#/team/${space.id}/issues`);
-  await press(page.getByRole('main').getByRole('button', { name: '新建任务', exact: true }));
-  await issueDialog().waitFor();
 }
 
 /** 在编辑器里打 AB，把光标放在 A、B 之间 */
@@ -209,67 +197,4 @@ test(acc.case('D-1785', '任务描述里已经有「AB」，打开任务后不�
   }, '服务端任务没有这个附件', 20_000);
   assert.deepEqual(embeddedOf(got), [['acc-desc-tail.txt', false]], '附件该是普通附件');
   assert.equal(got.description, 'AB', `描述不该变：${got.description}`);
-});
-
-test(acc.case('D-1787', '新建任务弹窗切到「用数字员工创建」：输入框里打「AB」，点回形针选文件、往弹窗拖入一个文件 → 都进回形针右边的附件小条，输入框还是「AB」；收尾关掉不提交'), async () => {
-  const space = await createSpace();
-  cleanups.push(() => page.evaluate(() => localStorage.setItem('beatrice.team.createIssueMode', 'manual')).catch(() => {}));
-  await openIssueDialog(space);
-  await press(issueDialog().getByRole('button', { name: '用数字员工创建', exact: true }));
-  const dialog = page.getByRole('dialog', { name: '用数字员工创建' });
-  await dialog.waitFor();
-  const box = dialog.getByRole('textbox', { name: /^告诉数字员工要做什么/ });
-  await typeABCaretMiddle(box);
-
-  await dialog.locator('input[type="file"]').setInputFiles(file('acc-quick-clip.txt'));
-  await uploadedChip(dialog, 'acc-quick-clip.txt').waitFor();
-  await dispatch(dialog, 'drop', [txt('acc-quick-drop.txt')]);
-  await uploadedChip(dialog, 'acc-quick-drop.txt').waitFor();
-  assert.deepEqual(await sequence(box), ['AB'], '文件不该进输入框正文');
-  await page.keyboard.press('Escape');
-  await dialog.waitFor({ state: 'detached' });
-});
-
-test(acc.case('D-1788', '项目详情描述：光标放在「AB」之间，点描述下面的回形针选文件 → 卡片插在 A、B 之间；往回形针那一行（描述区外圈）拖入图 → 也插在光标处；等自动保存后服务端项目描述有两个引用，A、B 之间是文件链接'), async () => {
-  const space = await createSpace();
-  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj'), description: '' } });
-  await go(page, `#/team/${space.id}/projects/${project.id}`);
-  await projectEditor().waitFor();
-  await typeABCaretMiddle(projectEditor());
-
-  await page.getByRole('main').locator('input[type="file"]').setInputFiles(file('acc-proj-clip.txt'));
-  await fileCard(projectEditor(), 'acc-proj-clip.txt').waitFor();
-  assert.deepEqual(await sequence(projectEditor()), ['A', '卡片', 'B'], '回形针选的文件没插在光标处');
-  await dispatch(page.getByRole('main').locator('input[type="file"]').locator('..'), 'drop', [png('acc-proj-ring.png')]);
-  await projectEditor().locator('img').first().waitFor();
-
-  const got = await until(async () => {
-    const p = await getProject(project);
-    return /acc-proj-clip/.test(p.description ?? '') && /!\[[^\]]*\]\(attachment:/.test(p.description ?? '') ? p : null;
-  }, '自动保存后项目描述里没有两个引用', 20_000);
-  assert.match(got.description, /A[\s\S]*\[acc-proj-clip\.txt\]\(attachment:\/\/[^)]+\)[\s\S]*B/, `链接不在 A、B 之间：${got.description}`);
-});
-
-test(acc.case('D-1789', '新建项目弹窗：描述里打「AB」、光标放中间，点回形针选文件 → 卡片插在 A、B 之间；往弹窗拖入一个文件 → 也插在光标处；传完创建 → 项目描述里有两个文件链接'), async () => {
-  const space = await createSpace();
-  await go(page, `#/team/${space.id}/projects`);
-  await press(page.getByRole('button', { name: '新建项目' }).first());
-  await projectDialog().waitFor();
-  await projectDialog().getByLabel('名称', { exact: true }).fill(accName('proj'));
-  await typeABCaretMiddle(projectDesc());
-
-  await projectDialog().locator('input[type="file"]').setInputFiles(file('acc-np-clip.txt'));
-  await fileCard(projectDesc(), 'acc-np-clip.txt').waitFor();
-  assert.deepEqual(await sequence(projectDesc()), ['A', '卡片', 'B'], '回形针选的文件没插在光标处');
-  await dispatch(projectDialog(), 'drop', [txt('acc-np-drop.txt')]);
-  await fileCard(projectDesc(), 'acc-np-drop.txt').waitFor();
-
-  const create = projectDialog().getByRole('button', { name: '创建', exact: true });
-  await until(async () => !(await create.isDisabled()), '传完后「创建」仍不可点');
-  await press(create);
-  await page.waitForFunction(() => /#\/team\/[^/]+\/projects\/tpj_/.test(location.hash));
-  const projectId = page.url().match(/projects\/(tpj_[^/?#]+)/)[1];
-  const got = await getProject({ id: projectId });
-  assert.match(got.description ?? '', /A[\s\S]*\[acc-np-clip\.txt\]\(attachment:\/\/[^)]+\)[\s\S]*B/, `回形针的链接不在 A、B 之间：${got.description}`);
-  assert.match(got.description ?? '', /\[acc-np-drop\.txt\]\(attachment:\/\/[^)]+\)/, '拖入的文件链接不在项目描述里');
 });

@@ -1,6 +1,6 @@
 // Team · 任务详情（桌面）：D-272 运行失败上浮（标题下红条只写中文原因、执行日志展开、执行记录只一个错误块、失败运行不算产物）；
 // D-274 长标题 / 多标签 / 长评论 / 评论框吸底；D-1807 数字员工评论头部的运行日志入口。
-// D-1547 现建标签回车就建、连按只建一个；D-2050 失败卡片的全新会话重试。
+// D-2050 失败卡片的全新会话重试。
 // 团队空间、数字员工、项目、任务、评论经控制面对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -202,29 +202,6 @@ test(acc.case('D-285', '评论框和回复框 @ 数字员工：显示「<名字>
   await reply.pressSequentially(`@${emp.name.slice(0, 8)}`);
   await pick(page.getByRole('listbox', { name: '提及' }).getByRole('option', { name: new RegExp(emp.name) }));
   await thread.getByRole('button', { name: `${emp.name} 发送后开始工作` }).waitFor();
-});
-
-test(acc.case('D-1547', '现建标签：搜索框里输入没有的名字按回车就建好并勾上；连按回车只建一个'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, {});
-  await openIssue(space, issue);
-  const name = accName('newlabel');
-
-  const props = page.getByRole('region', { name: '属性' });
-  await press(props.getByRole('button', { name: '标签', exact: true }));
-  const search = page.getByPlaceholder('搜索…').last();
-  await search.fill(name);
-  await search.press('Enter');
-  await search.press('Enter');
-  const list = page.getByRole('listbox', { name: '标签' });
-  await list.getByRole('option', { name, selected: true }).waitFor();
-  await page.keyboard.press('Escape');
-
-  const labels = await api('GET', `/team/v1/spaces/${space.id}/labels`);
-  assert.equal(labels.filter((l) => l.name === name).length, 1, '连按回车建了不止一个标签');
-  const got = await api('GET', `/team/v1/issues/${issue.id}`);
-  assert.deepEqual(got.labels.map((l) => l.name), [name]);
-  assert.equal(await page.getByText(/已存在|conflict/i).count(), 0, '连按回车弹出了不该有的错误提示');
 });
 
 test(acc.case('D-2050', '运行失败卡片的「重试」旁边有「全新会话重试」，点它起的新运行挂在原运行的重试链上'), weekly, async () => {

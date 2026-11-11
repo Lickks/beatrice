@@ -62,6 +62,16 @@ describe('头部「N 个数字员工工作中」', () => {
     expect(card.querySelector('[data-activity-row="e2"]')?.textContent).toContain('agentActivity.queued');
   });
 
+  it('悬停胶囊能看到在跑的员工名字；运行停了，胶囊跟着消失', () => {
+    vi.useFakeTimers();
+    const { rerender } = render(<AgentActivityChip issueId="i1" runs={[makeRun({ id: 'a' })]} />);
+    fireEvent.mouseEnter(screen.getByTestId('agent-activity-chip').parentElement!);
+    act(() => void vi.advanceTimersByTime(600));
+    expect(screen.getByRole('dialog').querySelector('[data-activity-row="e1"]')?.textContent).toContain('Eve');
+    rerender(<AgentActivityChip issueId="i1" runs={[makeRun({ id: 'a', status: 'completed' })]} />);
+    expect(screen.queryByTestId('agent-activity-chip')).toBeNull();
+  });
+
   it('点胶囊落到时间线里那次运行的块；时间线里没有块时滚到右栏执行日志（照 Multica #9451）', () => {
     const block = document.createElement('div');
     block.dataset.inlineRun = 'a';

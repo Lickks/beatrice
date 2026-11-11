@@ -1,5 +1,5 @@
 // Team · 性能 · 任务列表与收件箱（桌面）：D-1850 列表只画窗口内的行；D-1851 看板大列只画窗口内的卡片；D-1852 表格只画窗口内的行；
-// D-1853 别处改了任务，列表原位更新、别的行不重建；D-1854 别处新建任务，列表里马上出现；
+// D-1854 别处新建任务，列表里马上出现。
 // D-1855 收件箱几十条通知只画窗口内的行；D-1856 收件箱来新通知，列表原位出现、别的行不重建；D-1857 收件箱连按下键，高亮和详情都停在目标行。
 // D-1858 ~ D-1859 在清单里写明不走端到端。团队空间、任务经控制面对外接口准备；收尾删团队空间和临时号。
 import assert from 'node:assert/strict';
@@ -130,24 +130,6 @@ test(acc.case('D-1852', '任务表格 70 行只画窗口内的行，滚到底后
   await go(page, `#/team/${space.id}/issues`);
   await chooseMode('表格');
   await assertWindowed('tr[data-issue-id]', () => page.getByTestId('issues-body'), '表格');
-});
-
-test(acc.case('D-1853', '列表开着，经接口改一条任务的标题：那一行当场换成新标题，别的行不被重建'), async () => {
-  const { space } = await bigSpace();
-  await go(page, `#/team/${space.id}/issues`);
-  await chooseMode('列表');
-  await windowed().waitFor();
-  const [first, second] = await peekIds();
-  const row = (id) => page.locator(`[data-issue-id="${id}"]`);
-  await row(first).waitFor();
-  await row(second).waitFor();
-  await row(second).evaluate((el) => {
-    el.dataset.accMark = '1';
-  });
-  const renamed = accName('改名后');
-  await api('PATCH', `/team/v1/issues/${first}`, { body: { title: renamed } });
-  await until(async () => ((await row(first).innerText()) ?? '').includes(renamed), '行上的标题 5 秒内没换成新的', 5_000);
-  assert.equal(await row(second).getAttribute('data-acc-mark'), '1', '别的行被重建了');
 });
 
 test(acc.case('D-1854', '列表开着，经接口新建一条任务：列表里 5 秒内出现，不用刷新'), async () => {

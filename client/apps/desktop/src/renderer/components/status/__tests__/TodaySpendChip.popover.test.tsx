@@ -1119,6 +1119,17 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
     expect(screen.getByText(AWB_CODEX_EMPTY_MONEY_SYMBOL)).toBeTruthy();
   });
 
+  it('订阅模式：本轮有 token 价值估算时卡片写「本轮 token 价值」，不写「无法估算」', () => {
+    mocks.awbCodexAuthMode = 'claude_subscription';
+    setLatestUsageMessage({ turnMoney: usdMoney(0.46, 'value-estimate'), turnCostIsEstimate: true });
+    renderAwbCodexChip();
+    fireEvent.mouseEnter(screen.getByRole('button', { name: /^(打开 Codex 用量限制页面|用量明细)$/ }));
+    act(() => vi.advanceTimersByTime(300));
+    const turn = screen.getByTestId('quota-turn-usage');
+    expect(within(turn).getByText('本轮 token 价值：$0.46')).toBeTruthy();
+    expect(within(turn).queryByText('本轮费用暂无法估算')).toBeNull();
+  });
+
   it('订阅模式：daemon 每轮推的额度（app-server 槽）显示在 chip 和卡片上', () => {
     mocks.awbCodexAuthMode = 'claude_subscription';
     mocks.codexSnapshot = {

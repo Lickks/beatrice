@@ -1,4 +1,4 @@
-// D-1403 输入规则（标题、列表、引用、代码块）；D-1404 粘贴图片就地显示并随描述存下；D-1405 拖进描述的非图片文件列在下方、点开预览；D-1406 勾描述里的待办；
+// D-1404 粘贴图片就地显示并随描述存下；D-1405 拖进描述的非图片文件列在下方、点开预览；D-1406 勾描述里的待办。
 // D-1407 评论框也是所见即所得；D-1409 描述里打任务编号变提及；D-1410 新建任务弹窗里粘贴图片。
 // D-1411 项目描述常驻编辑器、停笔自动保存。D-1412 不写（见用例清单）。
 // 粘贴 / 拖放用页面里构造的 ClipboardEvent / DragEvent（带 DataTransfer 里的 File）派发，和系统剪贴板、真拖动走同一段处理。
@@ -97,34 +97,6 @@ after(async () => {
     await detach();
   }
   if (errors.length) throw new AggregateError(errors, '收尾失败');
-});
-
-test(acc.case('D-1403', '描述里输入「## 」「- 」「> 」「```」：当场变成标题、列表、引用、代码块，不显示原始符号；存成对应 Markdown'), async () => {
-  const space = await createSpace();
-  const issue = await createIssue(space, { description: '' });
-  await openIssue(space, issue);
-  await focusDescription();
-  const enter = () => page.keyboard.press('Enter');
-  await page.keyboard.type('## 小标题');
-  await enter();
-  await page.keyboard.type('- 条目');
-  await enter();
-  await enter();
-  await page.keyboard.type('> 引一句');
-  await enter();
-  await enter();
-  await page.keyboard.type('```');
-  await enter();
-  await page.keyboard.type('git fetch');
-  assert.equal(await descEditor().locator('h2').innerText(), '小标题', '「## 」没变成二级标题');
-  assert.equal(await descEditor().locator('li').count(), 1, '「- 」没变成列表');
-  assert.equal(await descEditor().locator('blockquote').count(), 1, '「> 」没变成引用');
-  assert.equal(await descEditor().locator('pre').innerText(), 'git fetch', '「```」没变成代码块');
-  const saved = await until(async () => {
-    const d = (await getIssue(issue)).description;
-    return d.includes('git fetch') && d;
-  }, '服务端描述没有存下', 6_000);
-  for (const want of ['## 小标题', '- 条目', '> 引一句', '```\ngit fetch\n```']) assert.ok(saved.includes(want), `服务端描述里没有「${want}」：${saved}`);
 });
 
 test(acc.case('D-1404', '描述里粘贴图片：当场显示在光标处，存成 ![名字](attachment://…) 并挂成任务附件；换个页面再回来图片还在'), async () => {

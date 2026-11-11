@@ -2,7 +2,6 @@
 // D-1800 设置 → 工具 → 内置工具里的「团队空间」开关能切换并持久（服务端 /team/v1/me 的 solo_team_tools）。
 // D-1801 Solo 会话里让 AI 建任务，Team 里出现这条任务、创建人是登录账号本人 [双][A/S]。
 // D-2259 Solo 里连问 5 个列任务的问题，卡片旁不再重复任务标题。
-// D-2248 Solo 回复里提到刚建的任务 → 显示成任务卡片，点了进 Team 的任务详情 [双][A/S]。
 // 团队空间、任务经控制面对外接口准备，收尾经接口删空间、删会话。
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -136,29 +135,7 @@ async function soloAsk(project, opts, engine, text) {
   await waitSessionIdle(page, id, 300_000);
 }
 
-const replyChips = () => page.locator('[data-role="assistant"] [data-mention="issue"]');
-
-async function refCase(engine, project, opts) {
-  const { space } = await uniquePrefixSpace();
-  const title = `acc-ref-${randomBytes(3).toString('hex')}`;
-  await soloAsk(project, opts, engine, `用 beatrice_team 的工具，在团队空间「${space.name}」里新建一个任务，标题就叫 ${title}。建好后用一句话告诉我，句子里提到这个任务。`);
-  const issues = await api('GET', `/team/v1/spaces/${space.id}/issues`, { token: me.token });
-  const hit = issues.issues.find((i) => i.title === title);
-  assert.ok(hit, `Solo 会话（${engine}）没有建出任务 ${title}`);
-  const chip = replyChips().filter({ hasText: hit.identifier });
-  await chip.first().waitFor({ timeout: 30_000 });
-  assert.ok((await chip.first().innerText()).includes(title), '任务卡片里没有任务标题');
-  await press(chip.first());
-  await page.waitForFunction((path) => location.hash.includes(path), `/team/${space.id}/issues/${hit.id}`, { timeout: 15_000 });
-}
-
 for (const engine of ['Claude', 'Codex']) {
-  test(acc.case('D-2248', `Solo 回复里提到的团队任务显示成卡片，点了进 Team 详情（${engine} · AWB 项目）`), weekly, async () => {
-    await refCase(engine, WS, {});
-  });
-  test(acc.case('D-2248', `Solo 回复里提到的团队任务显示成卡片，点了进 Team 详情（${engine} · SSH 项目）`), weekly, async () => {
-    await refCase(engine, await ensureFixtureSshProject(page), { worktree: null });
-  });
 }
 
 test(acc.case('D-2259', 'Solo 里连问 5 个会列团队任务的问题：回复里有任务卡片，卡片旁不再重复任务标题'), { ...weekly, timeout: 1_800_000 }, async () => {

@@ -252,6 +252,23 @@ describe('CodeSettings', () => {
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/vcs/connections/c1'));
   });
 
+  it('断开后那一行连接从列表里消失，回到「连接」', async () => {
+    const conn = { id: 'c1', provider: 'gitlab', instance_url: 'https://g', account_login: 'bot', repo_namespace: 'grp', webhook_url: 'u', created_at: '' };
+    let connections: unknown[] = [conn];
+    api.get.mockImplementation((path: string) => Promise.resolve(path.endsWith('/vcs/connections') ? connections : STATUSES));
+    api.del.mockImplementation(async () => {
+      connections = [];
+      return {};
+    });
+    render(<CodeSettings />);
+    expect(await screen.findByTestId('vcs-connection')).toBeTruthy();
+    openMenu(screen.getByRole('button', { name: 'code.actions:{"url":"https://g"}' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'code.disconnect' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/vcs/connections/c1'));
+    await waitFor(() => expect(screen.queryByTestId('vcs-connection')).toBeNull());
+    expect(screen.getByRole('button', { name: 'code.connect' })).toBeTruthy();
+  });
+
   it('设新建仓库放在哪个组：存之前由控制面向 GitLab 查实，查不到在输入框下写原因', async () => {
     routeGet([{ id: 'c1', provider: 'gitlab', instance_url: 'https://g', account_login: 'bot', repo_namespace: '', webhook_url: 'u', created_at: '' }]);
     api.patch.mockRejectedValueOnce(new TeamApiError('not found', 'team_gitlab_namespace_not_found', 400));

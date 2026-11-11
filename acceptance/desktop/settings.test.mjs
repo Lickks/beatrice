@@ -102,23 +102,6 @@ async function openUsage() {
   await usageCard('概览').waitFor();
 }
 
-/** 用量历史的日期框是自绘日历：点开，返回浮层定位。 */
-async function openUsageCalendar() {
-  await page.getByRole('button', { name: '日期', exact: true }).click();
-  const cal = page.locator('[data-date-picker]');
-  await cal.waitFor();
-  return cal;
-}
-
-/** 翻到目标月份再点那一天（浮层默认停在本月）。 */
-async function pickUsageDay(day) {
-  const cal = await openUsageCalendar();
-  for (let i = 0; i < 24 && !(await cal.locator(`[data-date="${day}"]`).count()); i++) {
-    await cal.locator('button[aria-label="上个月"]').click();
-  }
-  await cal.locator(`[data-date="${day}"]`).click();
-}
-
 test(acc.case('D-27', '设置页用量历史与 Server 接口返回的一致'), async () => {
   const total = (h) => [...sumBy((h.daily_by_engine_model ?? []).filter((r) => inLast30(r.day)), () => 'all').values()][0] ?? 0;
   const byEngine = (h) => sumBy((h.daily_by_engine_model ?? []).filter((r) => inLast30(r.day)), (r) => r.engine);
@@ -140,20 +123,6 @@ test(acc.case('D-27', '设置页用量历史与 Server 接口返回的一致'), 
   for (const [engine, text] of shownByEngine) {
     assertShows(text, byEngine(before).get(engine) ?? 0, byEngine(after).get(engine) ?? 0, `「按 Agent」${ENGINE_LABEL[engine]} 行`);
   }
-});
-
-test(acc.case('D-60', '用量历史选定某一天，概览显示那一天的 token'), async () => {
-  const today = dayKey(new Date());
-  const days = sumBy((await usageHistory()).daily_by_engine_model ?? [], (r) => r.day);
-  const day = [...days.keys()].filter((d) => d < today && days.get(d) > 0).sort().pop();
-  assert.ok(day, '准备失败：marcus 在 Server 上今天以前没有任何用量');
-  await openUsage();
-  await pickUsageDay(day);
-  const label = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'short', day: 'numeric' })
-    .format(new Date(`${day}T12:00:00`));
-  await page.getByText(`${label} token`, { exact: true }).first().waitFor();
-  // 过去的某一天不会再有新用量，前后两次读数相同。
-  assertShows(await statValue(`${label} token`), days.get(day), days.get(day), `${day} 的 token`);
 });
 
 test(acc.case('D-61', '用量历史「最耗 token 的任务」与 Server 按会话的用量一致'), async () => {

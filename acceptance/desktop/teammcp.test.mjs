@@ -1,8 +1,8 @@
-// Team · MCP：D-870 设置里的空间 MCP 库（添加、只写不回读的替换配置、重命名、删除）；D-871 数字员工自己的 MCP 按条增删改；
+// Team · MCP：D-870 设置里的空间 MCP 库（添加、只写不回读的替换配置、重命名、删除）。
 // 三个来源在「能力 → MCP」里是一个列表。
 // 团队空间、数字员工经控制面对外接口准备；建出来的数字员工收尾时连 AI 账号一起删。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -36,14 +36,6 @@ async function createSpace(token) {
   return space;
 }
 
-async function createEmployee(token, spaceId) {
-  const emp = await must('POST', `/team/v1/spaces/${spaceId}/employees`, {
-    token, body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL },
-  });
-  aiUsers.push(emp.username);
-  return emp;
-}
-
 before(async () => {
   ({ page } = await app());
 });
@@ -75,13 +67,6 @@ async function waitFor(pred, label, timeout = 15_000) {
     await page.waitForTimeout(300);
   }
   assert.fail(label);
-}
-
-async function openMcpTab(space, emp) {
-  await go(page, `#/team/${space.id}/employees/${emp.id}`);
-  await press(page.getByRole('tab', { name: '能力', exact: true }));
-  await press(page.getByRole('tab', { name: 'MCP', exact: true }));
-  await page.getByRole('region', { name: 'MCP', exact: true }).waitFor();
 }
 
 test(acc.case('D-870', '设置里的空间 MCP 库：添加、替换配置从空白开始、重命名、删除'), async () => {
@@ -129,48 +114,4 @@ test(acc.case('D-870', '设置里的空间 MCP 库：添加、替换配置从空
   await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
   await waitFor(async () => (await renamedRow.count()) === 0, '删除后这一行还在');
   assert.deepEqual(await library(), [], '服务端库里还有它');
-});
-
-test(acc.case('D-871', '数字员工自己的 MCP 按条添加、编辑、重命名、删除'), async () => {
-  const me = await login();
-  const space = await createSpace(me.token);
-  const emp = await createEmployee(me.token, space.id);
-  const name = accName('mcp');
-  const config = async () => (await must('GET', `/team/v1/employees/${emp.id}`, { token: me.token })).mcp_config ?? {};
-
-  await openMcpTab(space, emp);
-  const card = page.getByRole('region', { name: 'MCP', exact: true });
-  await press(card.getByRole('button', { name: '添加', exact: true }));
-  await press(page.getByRole('menuitem', { name: '新建 MCP Server' }));
-  const add = page.getByRole('dialog', { name: '添加 MCP Server' });
-  await add.getByLabel('名称', { exact: true }).fill(name);
-  await press(add.getByRole('button', { name: /^Streamable HTTP/ }));
-  await add.getByLabel('服务地址', { exact: true }).fill('https://example.invalid/mcp');
-  await press(add.getByRole('button', { name: '添加请求头', exact: true }));
-  await add.getByLabel('请求头名称', { exact: true }).fill('X-Acc');
-  await add.getByLabel('值', { exact: true }).fill('acc-value');
-  await press(add.getByRole('button', { name: '添加', exact: true }));
-  await seen(card.getByText(name, { exact: true }), '列表里没有新加的这一条');
-  await waitFor(async () => JSON.stringify((await config())[name]) ===
-    JSON.stringify({ type: 'http', url: 'https://example.invalid/mcp', headers: { 'X-Acc': 'acc-value' } }), '服务端 MCP 配置里没有这一条');
-
-  await press(card.getByRole('button', { name: `编辑配置 ${name}`, exact: true }));
-  const edit = page.getByRole('dialog', { name: `编辑 ${name} 的配置` });
-  await edit.waitFor();
-  assert.equal(await edit.getByLabel('服务地址', { exact: true }).inputValue(), 'https://example.invalid/mcp', '编辑弹窗里地址不对');
-  assert.equal(await edit.getByLabel('请求头名称', { exact: true }).inputValue(), 'X-Acc', '编辑弹窗里请求头不对');
-  await press(edit.getByRole('tab', { name: 'JSON', exact: true }));
-  const asJson = JSON.parse(await edit.getByLabel('配置 JSON', { exact: true }).inputValue());
-  assert.equal(asJson.url, 'https://example.invalid/mcp', '编辑弹窗的 JSON 页签里不是这一条的配置');
-  await press(edit.getByRole('button', { name: '关闭', exact: true }));
-
-  const renamed = accName('mcp');
-  await press(card.getByRole('button', { name: `重命名 ${name}`, exact: true }));
-  await card.getByRole('textbox', { name: '重命名', exact: true }).fill(renamed);
-  await press(card.getByRole('button', { name: '保存名称', exact: true }));
-  await waitFor(async () => { const c = await config(); return renamed in c && !(name in c); }, '服务端没换成新名字');
-
-  await press(card.getByRole('button', { name: `删除 ${renamed}`, exact: true }));
-  await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
-  await waitFor(async () => !(renamed in (await config())), '服务端还有这一条');
 });

@@ -145,3 +145,41 @@ describe('wallpaper blur gesture persistence', () => {
     expect(blur()).toBe('9px');
   });
 });
+
+describe('wallpaper choice and visit persistence', () => {
+  it('blur slider is off while no wallpaper is picked; picking a built-in wallpaper saves it and shows it checked; reset goes back to the default option', async () => {
+    saved = { ...saved, wallpaperId: 'none' };
+    render(view());
+    expect(thumb().closest('[data-disabled]') ?? thumb().getAttribute('data-disabled')).not.toBeNull();
+    const scene = () => screen.getByRole('radio', { name: 'settings.appearance.wallpaper.options.cindy-window' });
+    fireEvent.click(scene());
+    await waitFor(() => expect(setPatch).toHaveBeenCalledWith(expect.objectContaining({ wallpaperId: 'cindy-window' })));
+    await waitFor(() => expect(scene().getAttribute('aria-checked')).toBe('true'));
+    fireEvent.click(screen.getByRole('button', { name: 'settings.appearance.wallpaper.reset' }));
+    await waitFor(() =>
+      expect(screen.getByRole('radio', { name: 'settings.appearance.wallpaper.options.none' }).getAttribute('aria-checked')).toBe('true'),
+    );
+    expect(scene().getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('blur changed on one visit is still there after leaving settings and coming back', async () => {
+    const first = render(view());
+    fireEvent.keyDown(thumb(), { key: 'ArrowRight' });
+    await waitFor(() => expect(setPatch).toHaveBeenCalledExactlyOnceWith({ wallpaperBlur: 5 }));
+    await act(async () => {});
+    first.unmount();
+    render(view());
+    expect(thumb().getAttribute('aria-valuenow')).toBe('5');
+    expect(blur()).toBe('5px');
+  });
+  it('visibility changed on one visit is still there after leaving settings and coming back', async () => {
+    const visibility = () => screen.getByRole('slider', { name: 'settings.appearance.wallpaper.visibilityLabel' });
+    const first = render(view());
+    fireEvent.keyDown(visibility(), { key: 'End' });
+    await waitFor(() => expect(setPatch).toHaveBeenCalledWith(expect.objectContaining({ wallpaperVisibility: 1 })));
+    await act(async () => {});
+    first.unmount();
+    render(view());
+    expect(visibility().getAttribute('aria-valuenow')).toBe('1');
+  });
+});

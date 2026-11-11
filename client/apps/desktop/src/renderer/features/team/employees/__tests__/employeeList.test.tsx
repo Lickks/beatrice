@@ -354,6 +354,15 @@ describe('EmployeeDetailPage · work tab and starters preview', () => {
     expect(JSON.parse(screen.getByTestId('issues-view').textContent ?? '').fixed).toEqual({ creator: ['employee:e1'] });
   });
 
+  it('页签顺序：「概览」后紧跟「工作」', async () => {
+    detailRoutes();
+    at('/team/s1/employees/e1');
+    await screen.findByRole('tab', { name: 'tabs.work' });
+    const tabs = screen.getAllByRole('tab').map((t) => t.textContent?.trim());
+    expect(tabs.indexOf('tabs.work')).toBe(1);
+    expect(tabs[0]).toBe('tabs.overview');
+  });
+
   it('「工作」 list group "+" opens the create dialog with that group status preset', async () => {
     detailRoutes();
     at('/team/s1/employees/e1');
