@@ -77,6 +77,8 @@
     "failed": "Failed runs · {{count}}d",
     "failedHint": "out of {{total}} finished runs",
     "rate": "Failure rate",
+    "affected": "Employees affected · {{count}}d",
+    "affectedHint": "Most: {{name}} · {{count}}",
     "trend": "Failed runs over time",
     "byReason": "By reason",
     "byEmployee": "By digital employee",

@@ -77,6 +77,20 @@ def test_plain_member_cannot_update_space_or_invite() -> None:
     assert e.ok(token, "space_create", {"name": "Bob", "slug": "bobs"})["role"] == "owner"
 
 
+def test_share_link_tools_for_people_only() -> None:
+    e = Env()
+    token = e.solo_token()
+    made = e.ok(token, "space_share_link_create", {"role": "member", "expires_in": 168})
+    assert made["url"] == f"beatrice://team/join/{made['code']}"  # 没配对外访问地址时给桌面深链
+    assert [link["id"] for link in e.ok(token, "space_share_link_list")["links"]] == [made["id"]]
+    e.ok(token, "space_share_link_revoke", {"link_id": made["id"]})
+    assert e.ok(token, "space_share_link_list")["links"] == []
+    e.fail(e.solo_token(e.bob, "bob-session"), "space_share_link_create", {"role": "member"}, 403,
+           "team_admin_required")
+    owned, _ = e.token()  # 员工即使所有者是 owner 也不能管链接
+    e.fail(owned, "space_share_link_create", {"role": "member"}, 404, "UNKNOWN_TOOL")  # 员工的工具清单里就没有
+
+
 def test_employee_space_writes_follow_its_owner_role() -> None:
     e = Env()
     owned, _ = e.token()  # Eve 的所有者 alice 是 owner

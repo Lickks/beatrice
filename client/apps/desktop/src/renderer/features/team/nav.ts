@@ -13,6 +13,15 @@ export function teamPath(spaceId: string, page = 'inbox'): string {
   return `/team/${encodeURIComponent(spaceId)}/${page}`;
 }
 
+/** 深链 beatrice://team/... 落到哪个页面（Solo、Team 两个外壳共用） */
+export function teamDeepLinkPath(
+  link: { type: 'team-issue'; spaceId: string; issueId: string } | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string },
+): string {
+  if (link.type === 'team-issue') return teamPath(link.spaceId, `issues/${encodeURIComponent(link.issueId)}`);
+  const message = link.messageClientId ? `&message=${encodeURIComponent(link.messageClientId)}` : '';
+  return teamPath(link.spaceId, `chat?session=${encodeURIComponent(link.chatId)}${message}`);
+}
+
 /** 团队空间设置的某个分区；`extra` 是分区自己认的参数（如 `workflow`、`install`） */
 export function teamSettingsPath(spaceId: string, tab = 'general', extra: Record<string, string> = {}): string {
   return `/settings?${new URLSearchParams({ space: spaceId, team: tab, ...extra }).toString()}`;

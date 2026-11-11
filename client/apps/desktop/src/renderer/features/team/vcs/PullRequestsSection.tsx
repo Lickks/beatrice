@@ -29,8 +29,9 @@ import { issueDetailKeys, issuePullRequestsOptions } from '../query/issueDetail'
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { useSpace } from '../spaces/useSpace';
 import { PullRequestDiffDialog } from './PullRequestDiffDialog';
-import type { AutoComplete, CiState, IssuePullRequests, PullRequestState, TeamPullRequest } from './types';
+import type { AutoComplete, CiState, IssuePullRequests, MergeStatus, PullRequestState, TeamPullRequest } from './types';
 import { listRowState } from '../components/listRow';
+import { STATE } from '../stateColors';
 
 const STATE_CLASS: Record<PullRequestState, string> = {
   open: 'bg-[var(--surface-chip)] text-[var(--text-primary)]',
@@ -43,6 +44,14 @@ const CI_CLASS: Record<Exclude<CiState, ''>, string> = {
   passed: 'bg-[var(--accent-cta-bg)]',
   failed: 'bg-[var(--error-fg)]',
   pending: 'bg-[var(--warning-fg)]',
+};
+
+/** 状态六色表（ADR-0037）：能合是做好了、冲突是出问题、落后 / 被挡是等别的 */
+const MERGE_CLASS: Record<Exclude<MergeStatus, ''>, string> = {
+  mergeable: STATE.green.text,
+  conflict: STATE.red.text,
+  behind: STATE.gray.text,
+  blocked: STATE.gray.text,
 };
 
 const iconButton =
@@ -165,6 +174,13 @@ function PullRequestRow({
             {t(`pr.state.${pr.state}`)}
           </span>
         </div>
+        {(pr.state === 'open' || pr.state === 'draft') && (pr.changed_files || pr.merge_status) && (
+          <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--text-tertiary)]" data-testid="pr-merge">
+            {pr.changed_files && <span>{t('pr.files', { n: pr.changed_files })}</span>}
+            {pr.changed_files && pr.merge_status && <span aria-hidden>·</span>}
+            {pr.merge_status && <span className={MERGE_CLASS[pr.merge_status]}>{t(`pr.merge.${pr.merge_status}`)}</span>}
+          </div>
+        )}
       </button>
       {pr.ci_state && pr.state !== 'merged' && pr.state !== 'closed' && (
         <button

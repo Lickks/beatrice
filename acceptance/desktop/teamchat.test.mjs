@@ -633,7 +633,7 @@ test(acc.case('D-1921', '对话：右下角浮动对话按钮各页面共用、�
     const chat = await until(async () => (await chatsOf(space)).find((c) => c.employee_id === emp.id), '服务端没有这段对话');
     assert.equal(chat.issue_id ?? null, null, '浮动对话不该绑任务');
 
-    await press(floatPanel().getByRole('button', { name: '关闭', exact: true }));
+    await press(floatPanel().getByRole('button', { name: '最小化', exact: true }));
     await floatPanel().waitFor({ state: 'detached' });
     await press(fab());
     await floatPanel().locator('[data-role="user"]').getByText('acc-浮动对话').waitFor();
@@ -689,7 +689,7 @@ test(acc.case('D-1980', '对话：浮动面板和「私聊」分栏头部的「�
   await row(y).waitFor();
   await press(row(x));
   await until(async () => (await titleOf()) === x.title, '点历史里的 X 后头部标题没换成 X');
-  await press(floatPanel().getByRole('button', { name: '关闭', exact: true }));
+  await press(floatPanel().getByRole('button', { name: '最小化', exact: true }));
   await press(fab());
   await until(async () => (await titleOf()) === x.title, '关掉再打开没有接着 X');
 
@@ -702,7 +702,7 @@ test(acc.case('D-1980', '对话：浮动面板和「私聊」分栏头部的「�
   await row(y).waitFor();
   assert.equal(await row(x).count(), 0, '归档后的 X 还在历史里');
   await page.keyboard.press('Escape');
-  await press(floatPanel().getByRole('button', { name: '关闭', exact: true }));
+  await press(floatPanel().getByRole('button', { name: '最小化', exact: true }));
 
   const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('hist'), status: 'backlog' } });
   await go(page, `#/team/${space.id}/issues/${issue.id}`);

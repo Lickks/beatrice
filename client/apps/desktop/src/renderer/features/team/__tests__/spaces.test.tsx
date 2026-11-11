@@ -41,9 +41,10 @@ const member = (username: string, role: string) => ({
   created_at: '2026-10-01T00:00:00Z',
 });
 
-function serve(role: string, members = [member('alice', role)], candidates: unknown[] = []) {
+function serve(role: string, members = [member('alice', role)], candidates: unknown[] = [], shareLinks: unknown[] = []) {
   api.get.mockImplementation(async (path: string) => {
     if (path === '/team/v1/spaces/s1') return { ...SPACE, role };
+    if (path === '/team/v1/spaces/s1/share-links') return shareLinks;
     if (path === '/team/v1/spaces/s1/members') return members;
     if (path.startsWith('/team/v1/spaces/s1/candidates')) return candidates;
     throw new Error(`unexpected ${path}`);
@@ -370,6 +371,34 @@ describe('MembersSettings', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'members.add' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(
       '/team/v1/spaces/s1/members', { user_id: 'u-carol', role: 'member' }));
+  });
+
+  it('owner generates, copies and revokes the share link', async () => {
+    const link = { id: 'tsl_1', code: 'c'.repeat(24), url: 'http://cp/team/join?code=' + 'c'.repeat(24), role: 'member',
+      expires_at: null, use_count: 2, created_at: '2026-11-01T00:00:00Z' };
+    serve('owner', [member('alice', 'owner')], [], [link]);
+    api.post.mockResolvedValue({});
+    api.del.mockResolvedValue({});
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    render(<IssueCatalogProvider spaceId="s1"><MembersSettings /></IssueCatalogProvider>);
+    expect(await screen.findByText(link.url)).toBeTruthy();
+    expect(screen.getByText('roles.member · shareLinks.uses · shareLinks.neverExpires')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'shareLinks.copy' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(link.url));
+    // 已有链接时按钮是「重新生成」，默认成员、7 天
+    fireEvent.click(screen.getByRole('button', { name: 'shareLinks.regenerate' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/share-links', { role: 'member', expires_in: 168 }));
+    fireEvent.click(screen.getByRole('button', { name: 'shareLinks.revoke' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/spaces/s1/share-links/tsl_1'));
+  });
+
+  it('a plain member does not see share links', async () => {
+    serve('member', [member('owner1', 'owner'), member('alice', 'member')]);
+    render(<IssueCatalogProvider spaceId="s1"><MembersSettings /></IssueCatalogProvider>);
+    expect(await screen.findByText('ALICE')).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'shareLinks.title' })).toBeNull();
+    expect(api.get).not.toHaveBeenCalledWith('/team/v1/spaces/s1/share-links');
   });
 
   it('filters the roster by name or username', async () => {

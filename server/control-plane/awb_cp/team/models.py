@@ -88,6 +88,30 @@ class TeamMember(ControlBase):
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
+class TeamShareLink(ControlBase):
+    """分享链接（Multica workspace_share_link）：拿到链接、有 Beatrice 账号的人以 ``role`` 加入。
+    一个团队空间同时只有一条 ``is_active``；新建时旧的置为失效，作废的行留着查账。"""
+
+    __tablename__ = "team_share_links"
+    __table_args__ = (
+        UniqueConstraint("code", name="uq_team_share_links_code"),
+        Index("idx_team_share_links_space", "space_id"),
+        {**_TABLE_ARGS},
+    )
+
+    id: Mapped[str] = _id(primary=True)
+    space_id: Mapped[str] = _id()
+    code: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_by: Mapped[str] = _id()
+    #: admin / member
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    #: 空 = 永不过期
+    expires_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    use_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("1"))
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
 # ---------------------------------------------------------------------------
 # 2. 数字员工（users.kind='ai' 的档案）
 # ---------------------------------------------------------------------------
@@ -1392,6 +1416,10 @@ class TeamPullRequest(ControlBase):
     conflicted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("0"))
     conflict_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
     conflict_checked_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    #: 同一次查询带回的 GitLab ``changes_count``（改动文件数，可能是 "1000+"）与 ``detailed_merge_status``
+    #: （合并状态只和 conflict_sha 一起写，同样只在等于 head_sha 时作数）
+    changes_count: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default=text("''"))
+    merge_status: Mapped[str] = mapped_column(String(32), nullable=False, default="", server_default=text("''"))
     merged_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     pr_updated_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)

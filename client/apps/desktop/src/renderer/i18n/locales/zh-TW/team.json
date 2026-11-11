@@ -5,7 +5,8 @@
     "team": "團隊",
     "spaces": "團隊空間",
     "createSpace": "新建團隊空間",
-    "unreadInSpace": "{{name}} {{count}} 則未讀"
+    "unreadInSpace": "{{name}} {{count}} 則未讀",
+    "joinByLink": "透過連結加入…"
   },
   "nav": {
     "ariaLabel": "團隊導覽",

@@ -37,6 +37,13 @@
       "failed": "CI 失敗",
       "pending": "CI 実行中"
     },
+    "files": "変更ファイル: {{n}}",
+    "merge": {
+      "mergeable": "マージ可能",
+      "conflict": "コンフリクトあり",
+      "behind": "ターゲットブランチより遅れています",
+      "blocked": "まだマージできません"
+    },
     "unlinked": "{{pr}} を外しました",
     "unlinkedMoved": "{{pr}} を外しました。残りの MR はすべてマージ済みのため、Issue を {{status}} にしました。",
     "undo": "元に戻す",

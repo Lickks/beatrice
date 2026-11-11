@@ -1714,6 +1714,39 @@ def space_member_invite(session: Session, ctx: TeamContext, ident: RunIdentity, 
     return add_member_row(session, ident.space_id, _owner(session, ident), target.id, args.get("role") or "member")
 
 
+@_tool("space_share_link_list", "space", "The team space's current share link (multica workspace share-links): anyone "
+       "with a Beatrice account who opens it joins with its role. Owner or admin only; only for a person acting as "
+       "themselves.", visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def space_share_link_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.share_links import list_links
+
+    _person_only(ident, "manage share links")
+    return {"links": list_links(ctx, session, ident.space_id, _owner(session, ident))}
+
+
+@_tool("space_share_link_create", "space", "Create a share link for this team space and invalidate the previous one "
+       "(a space has at most one). Give the person `url` to forward. Owner or admin only; only for a person acting "
+       "as themselves.", {
+           "role": _p("string", "Role people join with", enum=["member", "admin"]),
+           "expires_in": _p("integer", "Hours until the link expires (24, 168 or 720 in the UI); omit for never")},
+       required=("role",), visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def space_share_link_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.share_links import create_link
+
+    _person_only(ident, "manage share links")
+    return create_link(ctx, session, ident.space_id, _owner(session, ident), args)
+
+
+@_tool("space_share_link_revoke", "space", "Revoke a share link so nobody can join with it any more. Owner or admin "
+       "only; only for a person acting as themselves.", {"link_id": _p("string", "Share link id")},
+       required=("link_id",), visible=lambda _s, ident: ident.actor_type == ACTOR_MEMBER)
+def space_share_link_revoke(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.team.share_links import revoke_link
+
+    _person_only(ident, "manage share links")
+    return revoke_link(session, ident.space_id, _owner(session, ident), str(args["link_id"]))
+
+
 # ---------------------------------------------------------------------------
 # user（multica user profile）
 # ---------------------------------------------------------------------------

@@ -37,6 +37,13 @@
       "failed": "CI 失败",
       "pending": "CI 进行中"
     },
+    "files": "{{n}} 个文件改动",
+    "merge": {
+      "mergeable": "可合并",
+      "conflict": "有冲突",
+      "behind": "落后目标分支",
+      "blocked": "暂不能合并"
+    },
     "unlinked": "已移除 {{pr}}",
     "unlinkedMoved": "已移除 {{pr}}。其余 MR 均已合并，任务已改为 {{status}}。",
     "undo": "撤销",

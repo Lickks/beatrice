@@ -77,6 +77,8 @@
     "failed": "失败运行 · {{count}} 天",
     "failedHint": "共 {{total}} 次已结束的运行",
     "rate": "失败率",
+    "affected": "受影响的数字员工 · {{count}} 天",
+    "affectedHint": "最多：{{name}} · {{count}} 次",
     "trend": "失败趋势",
     "byReason": "按原因",
     "byEmployee": "按数字员工",

@@ -37,6 +37,13 @@
       "failed": "CI 실패",
       "pending": "CI 진행 중"
     },
+    "files": "변경 파일: {{n}}",
+    "merge": {
+      "mergeable": "병합 가능",
+      "conflict": "충돌 있음",
+      "behind": "대상 브랜치보다 뒤처짐",
+      "blocked": "아직 병합 불가"
+    },
     "unlinked": "{{pr}} 연결을 해제했습니다",
     "unlinkedMoved": "{{pr}} 연결을 해제했습니다. 나머지 MR이 모두 병합되어 Issue를 {{status}}(으)로 변경했습니다.",
     "undo": "실행 취소",

@@ -60,6 +60,8 @@ class Env:
         monkeypatch.setattr(vcs, "gitlab_user", lambda url, token: "bot" if token == "glpat-ok" else
                             (_ for _ in ()).throw(vcs.TeamError("GitLab rejected the access token",
                                                                 "team_vcs_unauthorized")))
+        # 开着的 MR 收到 webhook 后会去 GitLab 查合并状态；不用假 GitLab 的用例不查（FakeGitLab 会换成同步查）
+        monkeypatch.setattr(vcs, "run_in_background", lambda fn, *args: None)
         self.h = h = TeamHarness()
         self.alice, self.bob = h.add_user("alice"), h.add_user("bob")
         self.space = self.call("POST", "/spaces", json={"name": "Acme", "slug": "acme", "issue_prefix": "ACM"})["id"]
@@ -369,7 +371,7 @@ def watch(env: Env, issue_id: str, mode: str = "once") -> str:
 
 def recheck(env: Env, iid: int) -> None:
     """把这个 MR 立刻重查一次（webhook 刚查过的，定时扫描会跳过）。"""
-    vcs.refresh_conflict(env.h.ctx, pr_row(env, iid).id)
+    vcs.refresh_merge_status(env.h.ctx, pr_row(env, iid).id)
 
 
 def pr_row(env: Env, iid: int) -> tm.TeamPullRequest:
@@ -443,14 +445,18 @@ def test_pending_gitlab_check_keeps_verdict_and_old_head_does_not_count(env: Env
 
 def test_sweep_checks_only_watched_open_mrs_oldest_first(env: Env, gitlab: FakeGitLab, monkeypatch: pytest.MonkeyPatch) -> None:
     watched, other = env.issue(), env.issue()
-    # 先建 MR（还没有规则盯着，webhook 不查）
+    gitlab.answers.update({iid: conflict_answer(S1) for iid in (31, 34, 35, 36)})
     for iid in (31, 34):
         env.mr(iid=iid, title=f"ACM-{watched['number']} watched {iid}", sha=S1)
     env.mr(iid=35, title=f"ACM-{other['number']} not watched", sha=S1)
     env.mr(iid=36, title=f"ACM-{watched['number']} merged", sha=S1, state="merged")
     watch(env, watched["id"])
+    # webhook 已经把开着的都查过一次；这里只看定时扫描，当作都没查过
+    with env.h.ctx.session() as s:
+        for row in s.scalars(select(tm.TeamPullRequest)):
+            row.conflict_checked_at = None
+    gitlab.calls.clear()
     monkeypatch.setattr(vcs, "CONFLICT_BATCH", 1)
-    gitlab.answers.update({iid: conflict_answer(S1) for iid in (31, 34, 35, 36)})
     assert vcs.sweep_conflicts(env.h.ctx) == 1
     assert vcs.sweep_conflicts(env.h.ctx) == 1
     # 两个盯着的 MR 轮流查到，没有漏掉的；没盯着的、已合并的不查
@@ -469,25 +475,43 @@ def test_sweep_checks_only_watched_open_mrs_oldest_first(env: Env, gitlab: FakeG
 
 def test_failed_check_only_moves_checked_at(env: Env, gitlab: FakeGitLab) -> None:
     issue = env.issue()
-    env.mr(iid=41, title=f"ACM-{issue['number']} flaky", sha=S1)
-    watch(env, issue["id"])
     gitlab.failing.add(41)
+    env.mr(iid=41, title=f"ACM-{issue['number']} flaky", sha=S1)  # webhook 后的那次查失败不影响 webhook
+    watch(env, issue["id"])
+    with env.h.ctx.session() as s:
+        s.scalar(select(tm.TeamPullRequest).where(tm.TeamPullRequest.number == 41)).conflict_checked_at = None
     assert vcs.sweep_conflicts(env.h.ctx) == 1  # 失败不抛出，这一轮照常结束
     pr = pr_row(env, 41)
     assert pr.conflicted is False and pr.conflict_sha is None and pr.conflict_checked_at
+    assert pr.merge_status == "" and pr.changes_count == ""
 
 
-def test_webhook_refreshes_only_a_watched_open_mr(env: Env, gitlab: FakeGitLab) -> None:
+def test_webhook_refreshes_every_open_mr_and_the_card_shows_merge_status(env: Env, gitlab: FakeGitLab) -> None:
     issue = env.issue()
-    gitlab.answers[51] = conflict_answer(S1)
-    env.mr(iid=51, title=f"ACM-{issue['number']} not yet watched", sha=S1)
+    gitlab.answers[51] = {**conflict_answer(S1, conflicts=False), "changes_count": "3"}
+    env.mr(iid=51, title=f"ACM-{issue['number']} not watched", sha=S1)
+    assert gitlab.calls == [51]  # 没有唤醒规则盯着也查：卡片要显示
+    (card,) = env.prs(issue["id"])["pull_requests"]
+    assert card["changed_files"] == "3" and card["merge_status"] == "mergeable"
+    # 落后目标分支、有冲突、其他挡着合并的（流水线没过等）
+    for answer, shown in ((conflict_answer(S1, conflicts=False, status="need_rebase"), "behind"),
+                          (conflict_answer(S1), "conflict"),
+                          (conflict_answer(S1, conflicts=False, status="ci_must_pass"), "blocked"),
+                          (conflict_answer(S1, conflicts=False, status="draft_status"), "")):
+        gitlab.answers[51] = answer
+        recheck(env, 51)
+        assert env.prs(issue["id"])["pull_requests"][0]["merge_status"] == shown, answer
+    # 推了新提交、结论还是旧提交上的：不显示
+    gitlab.answers[51] = conflict_answer(S2, conflicts=False, status="checking")
+    env.mr(iid=51, title=f"ACM-{issue['number']} pushed", sha=S2, updated_at="2026-01-01 10:02:00 UTC")
+    card = env.prs(issue["id"])["pull_requests"][0]
+    assert card["merge_status"] == "" and card["changed_files"] == "3"
+    # 已合并的不查，也不显示合并状态
+    gitlab.calls.clear()
+    gitlab.answers[51] = conflict_answer(S2, conflicts=False)
+    env.mr(iid=51, title=f"ACM-{issue['number']} merged", sha=S2, state="merged", updated_at="2026-01-01 10:03:00 UTC")
     assert gitlab.calls == []
-    watch(env, issue["id"])
-    env.mr(iid=51, title=f"ACM-{issue['number']} watched", sha=S1, updated_at="2026-01-01 10:02:00 UTC")
-    assert gitlab.calls == [51]
-    # 已合并的不查：合并后的冲突没有意义
-    env.mr(iid=51, title=f"ACM-{issue['number']} merged", sha=S1, state="merged", updated_at="2026-01-01 10:03:00 UTC")
-    assert gitlab.calls == [51]
+    assert env.prs(issue["id"])["pull_requests"][0]["merge_status"] == ""
 
 
 def test_conflicts_event_is_accepted_and_others_rejected(env: Env) -> None:

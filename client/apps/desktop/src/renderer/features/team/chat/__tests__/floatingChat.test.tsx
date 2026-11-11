@@ -208,12 +208,52 @@ describe('floating chat panel', () => {
     fireEvent.click(fab()!);
     expect(fab()).toBeNull();
     expect(panel()?.getAttribute('data-floating-chat')).toBe('panel');
-    expect(panel()?.className).toContain('h-[min(600px,calc(100%-4rem))]');
+    expect((panel() as HTMLElement).style.width).toBe('380px');
     const input = await screen.findByRole('textbox', { name: 'input.label' });
     expect(document.querySelector('[data-chat-issue-ref]')).toBeNull();
     fireEvent.keyDown(input, { key: 'Escape' });
     expect(panel()).toBeNull();
     expect(fab()).toBeTruthy();
+  });
+
+  it('拖左边改宽度并记在本机，展开撑到内容区 90%、再点还原到最小，最小化收回浮钮', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(2000);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(1000);
+    serve();
+    const view = renderAt('/team/s1/issues');
+    fireEvent.click(fab()!);
+    await screen.findByRole('textbox', { name: 'input.label' });
+    const box = () => panel() as HTMLElement;
+    expect([box().style.width, box().style.height]).toEqual(['380px', '600px']);
+    // 左边往左拖 100：宽 480，高不变
+    fireEvent.pointerDown(document.querySelector('[data-floating-chat-resize="left"]')!, { clientX: 1000, clientY: 500 });
+    fireEvent.pointerMove(document, { clientX: 900, clientY: 400 });
+    fireEvent.pointerUp(document);
+    expect([box().style.width, box().style.height]).toEqual(['480px', '600px']);
+    expect(JSON.parse(localStorage.getItem('beatrice.team.floatingChat.size')!)).toEqual({ width: 480, height: 600 });
+    // 拖不到最小以下
+    fireEvent.pointerDown(document.querySelector('[data-floating-chat-resize="corner"]')!, { clientX: 1000, clientY: 500 });
+    fireEvent.pointerMove(document, { clientX: 1500, clientY: 900 });
+    fireEvent.pointerUp(document);
+    expect([box().style.width, box().style.height]).toEqual(['360px', '480px']);
+    fireEvent.click(screen.getByRole('button', { name: 'floating.expand' }));
+    expect([box().style.width, box().style.height]).toEqual(['1800px', '900px']);
+    fireEvent.click(screen.getByRole('button', { name: 'floating.restore' }));
+    expect([box().style.width, box().style.height]).toEqual(['360px', '480px']);
+    // 重开桌面还是拖过的大小
+    fireEvent.pointerDown(document.querySelector('[data-floating-chat-resize="top"]')!, { clientX: 1000, clientY: 500 });
+    fireEvent.pointerMove(document, { clientX: 800, clientY: 400 });
+    fireEvent.pointerUp(document);
+    expect([box().style.width, box().style.height]).toEqual(['360px', '580px']);
+    fireEvent.click(screen.getByRole('button', { name: 'dock.minimize' }));
+    expect(panel()).toBeNull();
+    view.unmount();
+    resetFloatingChatForTest();
+    renderAt('/team/s1/issues');
+    fireEvent.click(fab()!);
+    await screen.findByRole('textbox', { name: 'input.label' });
+    expect([box().style.width, box().style.height]).toEqual(['360px', '580px']);
+    vi.restoreAllMocks();
   });
 
   it('有弹层开着时 Esc 留给弹层，不关面板', async () => {
@@ -237,6 +277,10 @@ describe('floating chat panel', () => {
     expect(panel()?.getAttribute('data-floating-chat')).toBe('drawer');
     expect(panel()?.className).toContain('inset-y-0');
     expect(panel()?.className).toContain('right-0');
+    // 抽屉不能调大小、没有展开
+    expect(document.querySelector('[data-floating-chat-resize]')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'floating.expand' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'dock.minimize' })).toBeTruthy();
   });
 
   it('接着上次在浮动面板里用的那段对话，没有就是新对话；新对话回到「新对话」后下次也是新对话', async () => {
@@ -450,7 +494,7 @@ describe('floating chat cold open', () => {
     renderAt('/team/s1/issues');
     act(() => setFloatingChatOpen(true));
     const shell = panel() as HTMLElement;
-    expect(within(shell).getByRole('button', { name: 'dock.close' })).toBeTruthy();
+    expect(within(shell).getByRole('button', { name: 'dock.minimize' })).toBeTruthy();
     expect(shell.querySelector('[data-chat-skeleton]')).not.toBeNull();
     await act(async () => release());
     await waitFor(() => expect(shell.querySelector('[data-chat-skeleton]')).toBeNull());

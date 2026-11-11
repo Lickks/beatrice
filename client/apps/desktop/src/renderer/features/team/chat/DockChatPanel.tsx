@@ -10,8 +10,8 @@
  * - `onChatChange` 在当前对话换了（接着聊 / 发出第一条 / 新对话 / 删除）时通知调用方，浮动对话靠它记住这一段
  * - `offerBeatrice`：团队空间还没有内置助手 Amadeus 时在顶部出「启用」条（浮动对话用），启用后切到它开新对话
  */
-import { Bot, Maximize2, SquarePen, X } from 'lucide-react';
-import { useEffect, useRef, useState, type ComponentProps } from 'react';
+import { Bot, Maximize2, Minus, SquarePen, X } from 'lucide-react';
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -38,6 +38,8 @@ export function DockChatPanel({
   onChatChange,
   offerBeatrice,
   onClose,
+  windowActions,
+  minimize,
 }: {
   /** 对话列表回来后选一个接着聊的对话 id；返回 null 就是新对话 */
   pickChat: (chats: TeamChat[]) => string | null;
@@ -48,6 +50,10 @@ export function DockChatPanel({
   onChatChange?: (chatId: string | null) => void;
   offerBeatrice?: boolean;
   onClose: () => void;
+  /** 浮动面板的「展开 / 还原」，放在关闭钮前面 */
+  windowActions?: ReactNode;
+  /** 浮动面板：关闭钮是「最小化」（收回浮钮，照 Multica） */
+  minimize?: boolean;
 }) {
   const { t } = useTranslation('teamChat');
   const spaceId = useTeamSpaceId();
@@ -93,12 +99,16 @@ export function DockChatPanel({
     if (next) setChatId(next.id);
     else startNew();
   };
+  const closeLabel = minimize ? t('dock.minimize') : t('dock.close');
   const close = (
-    <TeamTip text={t('dock.close')}>
-      <button type="button" aria-label={t('dock.close')} className={DOCK_ICON_BUTTON} onClick={onClose}>
-        <X size={15} />
-      </button>
-    </TeamTip>
+    <>
+      {windowActions}
+      <TeamTip text={closeLabel}>
+        <button type="button" aria-label={closeLabel} className={DOCK_ICON_BUTTON} onClick={onClose}>
+          {minimize ? <Minus size={15} /> : <X size={15} />}
+        </button>
+      </TeamTip>
+    </>
   );
 
   // 对话列表 / 员工还没回来：头部和关闭钮先出来，消息区给骨架，不让整块面板空着等数据（参考 Multica #9737）

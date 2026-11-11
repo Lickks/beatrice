@@ -142,6 +142,7 @@
     "new": "新對話",
     "expand": "在對話頁開啟",
     "close": "關閉",
+    "minimize": "最小化",
     "resize": "拖曳調整寬度",
     "history": "歷史對話",
     "newReply": "新回覆",
@@ -154,6 +155,8 @@
     "default": "開啟對話",
     "unread": "{{count}} 則未讀，開啟對話",
     "running": "數字員工正在回覆，開啟對話",
+    "expand": "展開",
+    "restore": "還原",
     "setting": "顯示右下角對話按鈕",
     "settingTitle": "對話"
   },

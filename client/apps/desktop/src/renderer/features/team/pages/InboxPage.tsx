@@ -75,6 +75,7 @@ import { useActiveIssueIds, type IssueActivity } from '../inbox/useActiveIssueId
 import { useInboxList, type ArchivedFacets } from '../inbox/useInboxList';
 import { GoalStatusIcon } from '../goals/GoalBits';
 import { useIssueCatalog } from '../issues/catalog';
+import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
 import { StatusIcon } from '../issues/icons';
 import { EMPTY_VIRTUOSO_COMPONENTS, VIRTUOSO_SEED_COUNT, VirtuosoSeed } from '../issues/virtual';
 import { matches, useStatusLabel } from '../issues/pickers';
@@ -592,6 +593,8 @@ function InboxBody() {
   const [selectedKey, setSelectedKey] = useState('');
   const [filters, setFilters] = useState<InboxFilters>(EMPTY_FILTERS);
   const [menu, setMenu] = useState<{ item: InboxItem; x: number; y: number } | null>(null);
+  /** 快速创建失败后「在完整表单中编辑」：原话预填进手动创建的表单 */
+  const [manualDraft, setManualDraft] = useState<Partial<IssueDraft> | null>(null);
   const [params] = useSearchParams();
   const urlIssue = params.get('issue') ?? '';
   const urlView: InboxView = params.get('view') === 'archived' ? 'archived' : 'inbox';
@@ -987,34 +990,74 @@ function InboxBody() {
               <div className="flex flex-1 flex-col items-center justify-center text-[var(--text-secondary)]">
                 <Inbox size={40} strokeWidth={1.3} className="mb-3 opacity-60" />
                 <p className="text-13">{selected ? selectedLabel : t('detail.select_prompt')}</p>
-                {/* 带来源上下文的快速创建失败：照 Multica「保留上下文重试」，原样再排一次 */}
-                {selected?.type === 'quick_create_failed' && selected.details?.source_context_id && selected.details?.run_id && (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    className="mt-3"
-                    data-testid="retry-source-context"
-                    onClick={() =>
-                      void teamApi
-                        .post(`/team/v1/runs/${selected.details.run_id}/retry-source-context`)
-                        .then(() => toast.success(t('toast.source_context_retry_started')))
-                        .catch((e) =>
-                          toast.error(
-                            t(decodeTeamError(e).code === 'source_context_retry_unavailable'
-                              ? 'errors.source_context_retry_unavailable'
-                              : 'errors.source_context_retry_failed'),
-                          ),
-                        )
-                    }
-                  >
-                    {t('detail.retry_with_context')}
-                  </Button>
+                {/* 快速创建失败：照 Multica 给出原话，可「保留上下文重试」（带来源上下文的）或「在完整表单中编辑」 */}
+                {selected?.type === 'quick_create_failed' && (
+                  <>
+                    {selected.details?.original_prompt && (
+                      <div
+                        className="mt-3 w-full max-w-[480px] rounded-md border border-[var(--border-subtle)] px-3 py-2 text-left"
+                        data-testid="quick-create-original"
+                      >
+                        <p className="text-12 text-[var(--text-tertiary)]">{t('detail.original_input')}</p>
+                        <p className="mt-1 whitespace-pre-wrap break-words text-13 text-[var(--text-primary)]">
+                          {String(selected.details.original_prompt)}
+                        </p>
+                      </div>
+                    )}
+                    <div className="mt-3 flex gap-2">
+                      {selected.details?.source_context_id && selected.details?.run_id && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          data-testid="retry-source-context"
+                          onClick={() =>
+                            void teamApi
+                              .post(`/team/v1/runs/${selected.details.run_id}/retry-source-context`)
+                              .then(() => toast.success(t('toast.source_context_retry_started')))
+                              .catch((e) =>
+                                toast.error(
+                                  t(decodeTeamError(e).code === 'source_context_retry_unavailable'
+                                    ? 'errors.source_context_retry_unavailable'
+                                    : 'errors.source_context_retry_failed'),
+                                ),
+                              )
+                          }
+                        >
+                          {t('detail.retry_with_context')}
+                        </Button>
+                      )}
+                      {/* 原话进描述、原来选的数字员工当负责人（都还能改）；预填了状态，弹窗固定手动模式 */}
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        data-testid="quick-create-edit-advanced"
+                        onClick={() =>
+                          setManualDraft({
+                            status: 'todo',
+                            description: String(selected.details?.original_prompt ?? ''),
+                            ...(selected.details?.employee_id
+                              ? { assignee_type: 'employee' as const, assignee_id: String(selected.details.employee_id) }
+                              : {}),
+                          })
+                        }
+                      >
+                        {t('detail.edit_advanced')}
+                      </Button>
+                    </div>
+                  </>
                 )}
               </div>
             )}
           </div>
         )}
       </div>
+
+      <CreateIssueDialog
+        spaceId={spaceId}
+        open={manualDraft !== null}
+        onOpenChange={(o) => !o && setManualDraft(null)}
+        defaults={manualDraft ?? undefined}
+      />
 
       {menu && (
         <DropdownMenu open onOpenChange={(open) => !open && setMenu(null)}>

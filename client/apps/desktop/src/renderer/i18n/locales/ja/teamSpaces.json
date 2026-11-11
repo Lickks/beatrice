@@ -43,7 +43,9 @@
     "team_color_invalid": "色が無効です。",
     "team_property_invalid": "プロパティの設定が正しくありません。名前は必須で、選択タイプには重複しない名前の選択肢が 1 つ以上必要です。",
     "team_property_limit": "有効なプロパティは最大 20 個です。使っていないものをアーカイブしてください。",
-    "team_property_option_in_use": "削除した選択肢はまだイシューで使用されています。先に該当するイシューを変更してください。"
+    "team_property_option_in_use": "削除した選択肢はまだイシューで使用されています。先に該当するイシューを変更してください。",
+    "team_share_link_invalid": "共有リンクは期限切れか取り消されています。新しいリンクを依頼してください",
+    "team_share_link_not_found": "共有リンクが見つかりません"
   },
   "general": {
     "title": "一般",
@@ -263,5 +265,37 @@
     "noOtherSpace": "ほかのチームスペースに参加していません。",
     "confirm": "コピー",
     "done": "「{{name}}」を {{space}} にコピーしました"
+  },
+  "shareLinks": {
+    "title": "共有リンク",
+    "description": "リンクを受け取った Beatrice アカウントを持つ人は、期限切れまたは取り消されるまで選んだロールで参加できます。再生成すると古いリンクはすぐ無効になります。",
+    "create": "リンクを生成",
+    "regenerate": "再生成",
+    "created": "共有リンクを生成しました",
+    "revoked": "共有リンクを取り消しました",
+    "revoke": "取り消す",
+    "copy": "コピー",
+    "copied": "リンクをコピーしました",
+    "copyFailed": "リンクをコピーできませんでした",
+    "uses_other": "{{count}} 回使用",
+    "expires": "{{date}} に期限切れ",
+    "neverExpires": "無期限",
+    "expiryLabel": "有効期間",
+    "expiry": {
+      "24": "24 時間",
+      "168": "7 日",
+      "720": "30 日",
+      "never": "無期限"
+    },
+    "joinTitle": "「{{name}}」に参加しますか？",
+    "joinDesc": "{{inviter}} さんがあなたを「{{role}}」としてこのチームスペースに招待しました。",
+    "join": "参加",
+    "joined": "「{{name}}」に参加しました",
+    "alreadyMember": "すでに「{{name}}」のメンバーです",
+    "pasteTitle": "リンクでチームスペースに参加",
+    "pasteDesc": "受け取った共有リンクを貼り付けてください。",
+    "pastePlaceholder": "共有リンクを貼り付け",
+    "pasteInvalid": "有効な共有リンクではありません。リンク全体をコピーし直してください",
+    "next": "次へ"
   }
 }

@@ -3666,6 +3666,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
         | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
         | { type: 'team-issue'; spaceId: string; issueId: string }
+        | { type: 'team-join'; code: string }
         | { type: 'project'; workingDir: string }
         | { type: 'new-session'; workingDir: string }
         | { type: 'share-import'; filePath: string }
@@ -3685,8 +3686,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
         tab?: unknown;
         messageClientId?: unknown;
         deviceId?: unknown;
+        code?: unknown;
       };
-      if (p.type === 'team-chat') {
+      if (p.type === 'team-join') {
+        if (typeof p.code === 'string' && /^[0-9a-f]{24}$/.test(p.code)) callback({ type: 'team-join', code: p.code });
+      } else if (p.type === 'team-chat') {
         if ([p.spaceId, p.chatId, p.messageClientId].some(value => typeof value === 'string' && /[\r\n]/.test(value)) ||
             typeof p.spaceId !== 'string' || !/^[\w-]{1,128}$/.test(p.spaceId) ||
             typeof p.chatId !== 'string' || !/^[\w-]{1,128}$/.test(p.chatId) ||
@@ -3738,6 +3742,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
     | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
     | { type: 'team-issue'; spaceId: string; issueId: string }
+    | { type: 'team-join'; code: string }
     | { type: 'project'; workingDir: string }
     | { type: 'new-session'; workingDir: string }
     | { type: 'share-import'; filePath: string }

@@ -81,6 +81,9 @@ import {
   RIGHT_SIDEBAR_AVAILABLE_WIDTH_FALLBACK,
 } from '@/hooks/useRightSidebarResize';
 import { isSecondaryWindow } from '@/lib/secondaryWindow';
+import { takeSoloDeepLinkHandoff, type DeepLinkPayload } from '@/features/team/TeamDeepLinkHost';
+import { teamDeepLinkPath } from '@/features/team/nav';
+import { useJoinByShareLink } from '@/features/team/spaces/shareLinkJoin';
 import { useUpdateNotice } from '@/hooks/useUpdateNotice';
 import { requestNewWorkerFromShortcut } from '@/features/cc-agent/lib/newWorkerShortcut';
 // chat-data-localization F1 V0.4 / M-FE6
@@ -641,23 +644,15 @@ export function MainLayout() {
   // new-session: 右键 "通过 Cindy 打开" 入口。把 workingDir 写进 newMakerDraft
   //              (并清空 extraDirs,旧目录的附加只读引用对新目录无意义),然后
   //              navigate('/cc-agent/new')。NewMakerDraftRoute 订阅 store 自动反映。
+  const joinByShareLink = useJoinByShareLink();
   const handleDeepLinkPayload = useCallback(
-    (
-      payload:
-        | { type: 'session'; id: string; messageClientId?: string }
-        | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
-        | { type: 'team-issue'; spaceId: string; issueId: string }
-        | { type: 'project'; workingDir: string }
-        | { type: 'new-session'; workingDir: string }
-        | { type: 'share-import'; filePath: string }
-        | { type: 'settings'; tab: 'voice-input' | 'providers' },
-    ) => {
-      if (payload.type === 'team-issue') {
-        navigate(`/team/${encodeURIComponent(payload.spaceId)}/issues/${encodeURIComponent(payload.issueId)}`);
+    (payload: DeepLinkPayload) => {
+      if (payload.type === 'team-join') {
+        void joinByShareLink(payload.code);
         return;
       }
-      if (payload.type === 'team-chat') {
-        navigate(`/team/${encodeURIComponent(payload.spaceId)}/chat?session=${encodeURIComponent(payload.chatId)}${payload.messageClientId ? `&message=${encodeURIComponent(payload.messageClientId)}` : ''}`);
+      if (payload.type === 'team-issue' || payload.type === 'team-chat') {
+        navigate(teamDeepLinkPath(payload));
         return;
       }
       if (payload.type === 'session') {
@@ -686,7 +681,7 @@ export function MainLayout() {
         navigate(`/settings?tab=${payload.tab}`);
       }
     },
-    [navigate, navigateToSession, openShareImport],
+    [joinByShareLink, navigate, navigateToSession, openShareImport],
   );
   useEffect(() => {
     const unsubscribe = window.electronAPI.onDeepLinkNavigate(handleDeepLinkPayload);
@@ -710,6 +705,9 @@ export function MainLayout() {
   useEffect(() => {
     if (pendingDeepLinkPulledRef.current) return;
     pendingDeepLinkPulledRef.current = true;
+    // Team 模式下收到的 Solo 目的地（TeamDeepLinkHost 切回 Solo 前记下的）
+    const handedOver = takeSoloDeepLinkHandoff();
+    if (handedOver) handleDeepLinkPayload(handedOver);
     void window.electronAPI.takePendingDeepLink().then((payload) => {
       if (!payload) return;
       handleDeepLinkPayload(payload);

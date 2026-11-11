@@ -171,6 +171,9 @@ describe('UsagePage', () => {
     const reasons = await screen.findByRole('region', { name: 'errors.byReason' });
     expect(within(reasons).getByText('reasons.agent_error_unknown{"defaultValue":"agent_error.unknown"}')).toBeTruthy();
     expect(screen.getByText('25.0%')).toBeTruthy();
+    // 受影响的数字员工 = 下面「按数字员工」的行数，提示里是失败最多的那位
+    expect(screen.getByText('errors.affected{"count":30}')).toBeTruthy();
+    expect(screen.getByText('errors.affectedHint{"name":"leaderboard.restricted","count":1}')).toBeTruthy();
   });
 });
 

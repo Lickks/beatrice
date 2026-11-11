@@ -142,6 +142,7 @@
     "new": "New chat",
     "expand": "Open in Chat",
     "close": "Close",
+    "minimize": "Minimize",
     "resize": "Drag to resize",
     "history": "Chat history",
     "newReply": "New reply",
@@ -154,6 +155,8 @@
     "default": "Open chat",
     "unread": "{{count}} unread, open chat",
     "running": "An employee is replying, open chat",
+    "expand": "Expand",
+    "restore": "Restore",
     "setting": "Show the chat button in the bottom-right corner",
     "settingTitle": "Chat"
   },

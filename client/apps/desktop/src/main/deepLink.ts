@@ -68,6 +68,8 @@ export type DeepLinkPayload =
   | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
   | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
   | { type: 'team-issue'; spaceId: string; issueId: string }
+  /** 团队空间分享链接（beatrice://team/join/<码>） */
+  | { type: 'team-join'; code: string }
   | { type: 'project'; workingDir: string }
   /**
    * 由 --open-folder argv 触发的 "新建对话 + 预填工作目录"。
@@ -140,6 +142,8 @@ export function parseDeepLink(url: string): DeepLinkPayload | null {
 /** Team links describe one fixed destination, never an arbitrary renderer route. */
 function parseTeamChatDeepLink(raw: string): DeepLinkPayload | null {
   if (raw.length > 4096 || raw.includes('#')) return null;
+  const join = /^join\/([0-9a-f]{24})\/?$/.exec(raw);
+  if (join) return { type: 'team-join', code: join[1] };
   // beatrice://team/<空间>/issues/<任务>：聊天工具里任务结果带的链接
   const issue = /^([\w-]{1,128})\/issues\/([\w-]{1,128})$/.exec(raw);
   if (issue) return { type: 'team-issue', spaceId: issue[1], issueId: issue[2] };

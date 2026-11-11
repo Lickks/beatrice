@@ -152,6 +152,23 @@ describe('production Team chat deep links', () => {
       'tsp/issues/' + 'i'.repeat(129), 'tsp/issues/tiss#a']) expect(parseDeepLink(`beatrice://team/${tail}`), tail).toBeNull();
   });
 
+  it('parses share links and buffers them like any other destination', () => {
+    const code = '0123456789abcdef01234567';
+    expect(parseDeepLink(`beatrice://team/join/${code}`)).toEqual({ type: 'team-join', code });
+    for (const tail of ['join/', 'join/abc', `join/${code}0`, `join/${code.toUpperCase()}`, `join/${code}?x=1`, `join/${code}/more`])
+      expect(parseDeepLink(`beatrice://team/${tail}`), tail).toBeNull();
+    setDeepLinkMainWindow(null);
+    handleIncomingDeepLink(`beatrice://team/join/${code}`, 'open-url');
+    // Solo、Team 两个外壳谁先挂谁取（MainLayout / TeamDeepLinkHost）
+    expect(takePendingDeepLink()).toEqual({ type: 'team-join', code });
+    expect(takePendingDeepLink()).toBeNull();
+    const send = vi.fn();
+    setDeepLinkMainWindow({ isDestroyed: () => false, isVisible: () => true, isMinimized: () => false,
+      focus: vi.fn(), webContents: { isLoading: () => false, send } } as unknown as BrowserWindow);
+    handleIncomingDeepLink(`beatrice://team/join/${code}`, 'second-instance');
+    expect(send).toHaveBeenCalledWith('deep-link:navigate', { type: 'team-join', code });
+  });
+
   it('buffers one Team destination across login then dispatches only typed fields to the main window', () => {
     setDeepLinkMainWindow(null);
     takePendingDeepLink();

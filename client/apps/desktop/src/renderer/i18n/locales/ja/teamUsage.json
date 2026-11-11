@@ -77,6 +77,8 @@
     "failed": "失敗した実行 · {{count}} 日",
     "failedHint": "完了した実行 {{total}} 回のうち",
     "rate": "失敗率",
+    "affected": "影響を受けたデジタル社員 · {{count}} 日",
+    "affectedHint": "最多：{{name}} · {{count}} 回",
     "trend": "失敗した実行の推移",
     "byReason": "原因別",
     "byEmployee": "デジタル社員別",

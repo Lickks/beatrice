@@ -43,7 +43,9 @@
     "team_color_invalid": "올바르지 않은 색상입니다.",
     "team_property_invalid": "속성이 올바르지 않습니다. 이름은 필수이고, 단일/다중 선택 유형은 이름이 중복되지 않는 옵션이 최소 하나 필요합니다.",
     "team_property_limit": "활성 속성은 최대 20개입니다. 사용하지 않는 속성을 먼저 보관하세요.",
-    "team_property_option_in_use": "삭제한 옵션을 아직 쓰는 이슈가 있습니다. 해당 이슈를 먼저 변경하세요."
+    "team_property_option_in_use": "삭제한 옵션을 아직 쓰는 이슈가 있습니다. 해당 이슈를 먼저 변경하세요.",
+    "team_share_link_invalid": "공유 링크가 만료되었거나 취소되었습니다. 새 링크를 요청하세요",
+    "team_share_link_not_found": "공유 링크를 찾을 수 없습니다"
   },
   "general": {
     "title": "일반",
@@ -263,5 +265,37 @@
     "noOtherSpace": "다른 팀 스페이스에 속해 있지 않습니다.",
     "confirm": "복사",
     "done": "‘{{name}}’을(를) {{space}}에 복사했습니다"
+  },
+  "shareLinks": {
+    "title": "공유 링크",
+    "description": "링크를 받은 Beatrice 계정 사용자는 링크가 만료되거나 취소될 때까지 선택한 역할로 참여할 수 있습니다. 새로 생성하면 이전 링크는 즉시 무효가 됩니다.",
+    "create": "링크 생성",
+    "regenerate": "다시 생성",
+    "created": "공유 링크를 생성했습니다",
+    "revoked": "공유 링크를 취소했습니다",
+    "revoke": "취소",
+    "copy": "복사",
+    "copied": "링크를 복사했습니다",
+    "copyFailed": "링크를 복사하지 못했습니다",
+    "uses_other": "{{count}}회 사용됨",
+    "expires": "{{date}} 만료",
+    "neverExpires": "만료 없음",
+    "expiryLabel": "유효 기간",
+    "expiry": {
+      "24": "24시간",
+      "168": "7일",
+      "720": "30일",
+      "never": "만료 없음"
+    },
+    "joinTitle": "\"{{name}}\"에 참여할까요?",
+    "joinDesc": "{{inviter}} 님이 이 팀 스페이스에 \"{{role}}\"(으)로 초대했습니다.",
+    "join": "참여",
+    "joined": "\"{{name}}\"에 참여했습니다",
+    "alreadyMember": "이미 \"{{name}}\"의 멤버입니다",
+    "pasteTitle": "링크로 팀 스페이스 참여",
+    "pasteDesc": "받은 공유 링크를 붙여 넣으세요.",
+    "pastePlaceholder": "공유 링크 붙여 넣기",
+    "pasteInvalid": "유효한 공유 링크가 아닙니다. 링크 전체를 다시 복사하세요",
+    "next": "다음"
   }
 }

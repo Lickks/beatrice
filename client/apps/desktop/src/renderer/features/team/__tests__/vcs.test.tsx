@@ -45,11 +45,13 @@ const PRS: IssuePullRequests = {
     {
       id: 'pr1', provider: 'gitlab', repo: 'grp/app', repo_owner: 'grp', repo_name: 'app', number: 12, title: 'Fix login',
       state: 'open', html_url: 'http://g/grp/app/-/merge_requests/12', branch: 'acm-1', author_login: 'root',
-      ci_state: 'failed', ci_url: 'http://g/p/1', merged_at: null, linked_by_type: 'system', link_source: 'title',
+      ci_state: 'failed', ci_url: 'http://g/p/1', changed_files: '3', merge_status: 'conflict', merged_at: null,
+      linked_by_type: 'system', link_source: 'title',
     },
     {
       id: 'pr2', provider: 'gitlab', repo: 'grp/app', repo_owner: 'grp', repo_name: 'app', number: 13, title: 'Docs',
-      state: 'merged', html_url: '', branch: '', author_login: '', ci_state: 'passed', ci_url: '', merged_at: 'x',
+      state: 'merged', html_url: '', branch: '', author_login: '', ci_state: 'passed', ci_url: '', changed_files: '1',
+      merge_status: '', merged_at: 'x',
     },
   ],
   auto_complete: {
@@ -87,9 +89,11 @@ describe('PullRequestsSection', () => {
     expect(within(rows[0]).getByText('!12')).toBeTruthy();
     expect(within(rows[0]).getByText('pr.state.open')).toBeTruthy();
     expect(within(rows[0]).getByText('pr.ci.failed')).toBeTruthy();
+    expect(within(rows[0]).getByTestId('pr-merge').textContent).toBe('pr.files:{"n":"3"}·pr.merge.conflict');
     // 合并后的 MR 不再显示 CI
     expect(within(rows[1]).getByText('pr.state.merged')).toBeTruthy();
     expect(within(rows[1]).queryByTestId('pr-ci')).toBeNull();
+    expect(within(rows[1]).queryByTestId('pr-merge')).toBeNull(); // 合并后不再显示文件数和合并状态
     expect(screen.getByTestId('pr-auto-complete-line').textContent).toBe(
       'pr.waiting:{"prs":"!12","status":"Done"}',
     );

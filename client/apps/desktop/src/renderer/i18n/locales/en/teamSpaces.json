@@ -43,7 +43,9 @@
     "team_color_invalid": "Invalid color.",
     "team_property_invalid": "Invalid property: a name is required, and select types need at least one option with unique names.",
     "team_property_limit": "At most 20 active properties. Archive one you no longer use first.",
-    "team_property_option_in_use": "An option you removed is still used by issues. Change those issues first."
+    "team_property_option_in_use": "An option you removed is still used by issues. Change those issues first.",
+    "team_share_link_invalid": "This share link has expired or been revoked. Ask for a new one.",
+    "team_share_link_not_found": "Share link not found"
   },
   "general": {
     "title": "General",
@@ -269,5 +271,38 @@
     "noOtherSpace": "You are not in any other team space.",
     "confirm": "Copy",
     "done": "Copied “{{name}}” to {{space}}"
+  },
+  "shareLinks": {
+    "title": "Share link",
+    "description": "Anyone with a Beatrice account who has the link can join with the selected role until it expires or is revoked. Generating a new link invalidates the old one.",
+    "create": "Generate link",
+    "regenerate": "Regenerate",
+    "created": "Share link generated",
+    "revoked": "Share link revoked",
+    "revoke": "Revoke",
+    "copy": "Copy",
+    "copied": "Link copied",
+    "copyFailed": "Failed to copy link",
+    "uses_one": "Used {{count}} time",
+    "uses_other": "Used {{count}} times",
+    "expires": "Expires {{date}}",
+    "neverExpires": "Never expires",
+    "expiryLabel": "Expires after",
+    "expiry": {
+      "24": "24 hours",
+      "168": "7 days",
+      "720": "30 days",
+      "never": "Never"
+    },
+    "joinTitle": "Join \"{{name}}\"?",
+    "joinDesc": "{{inviter}} invited you to join this team space as {{role}}.",
+    "join": "Join",
+    "joined": "Joined \"{{name}}\"",
+    "alreadyMember": "You are already in \"{{name}}\"",
+    "pasteTitle": "Join a team space with a link",
+    "pasteDesc": "Paste the share link someone sent you.",
+    "pastePlaceholder": "Paste share link",
+    "pasteInvalid": "That isn't a valid share link. Copy the whole link and try again.",
+    "next": "Next"
   }
 }

@@ -53,7 +53,9 @@
     "select_prompt": "Select a notification to view details",
     "open_issue": "Open issue",
     "open_goal": "Open goal",
-    "retry_with_context": "Retry with context"
+    "retry_with_context": "Retry with context",
+    "original_input": "Original input",
+    "edit_advanced": "Edit as advanced form"
   },
   "types": {
     "issue_assigned": "Assigned",

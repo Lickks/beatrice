@@ -1066,6 +1066,8 @@ CREATE TABLE IF NOT EXISTS team_pull_requests (
 	conflicted BOOL NOT NULL DEFAULT 0, 
 	conflict_sha VARCHAR(64), 
 	conflict_checked_at VARCHAR(40), 
+	changes_count VARCHAR(16) NOT NULL DEFAULT '', 
+	merge_status VARCHAR(32) NOT NULL DEFAULT '', 
 	merged_at VARCHAR(40), 
 	pr_updated_at VARCHAR(40), 
 	created_at VARCHAR(40) NOT NULL, 
@@ -1221,6 +1223,21 @@ CREATE TABLE IF NOT EXISTS team_runs (
 	KEY idx_team_runs_space_completed (space_id, completed_at), 
 	KEY idx_team_runs_space_created (space_id, created_at), 
 	KEY idx_team_runs_status (status, node_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_share_links (
+	id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	code VARCHAR(64) NOT NULL, 
+	created_by VARCHAR(64) NOT NULL, 
+	`role` VARCHAR(16) NOT NULL, 
+	expires_at VARCHAR(40), 
+	use_count INTEGER NOT NULL DEFAULT 0, 
+	is_active BOOL NOT NULL DEFAULT 1, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_team_share_links_code UNIQUE (code), 
+	KEY idx_team_share_links_space (space_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS team_skill_files (

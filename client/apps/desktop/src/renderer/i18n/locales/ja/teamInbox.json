@@ -53,7 +53,9 @@
     "select_prompt": "通知を選択して詳細を表示",
     "open_issue": "タスクを開く",
     "open_goal": "目標ページで開く",
-    "retry_with_context": "コンテキストを保ったまま再試行"
+    "retry_with_context": "コンテキストを保ったまま再試行",
+    "original_input": "元の入力",
+    "edit_advanced": "詳細フォームで編集"
   },
   "types": {
     "issue_assigned": "割り当てられました",

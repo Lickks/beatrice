@@ -272,6 +272,17 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     ].join(' '),
   },
   {
+    key: 'team-share-links',
+    title: '用分享链接邀请成员(Team 模式)',
+    oneLiner: '团队空间所有者 / 管理员生成一条分享链接发到群里, 有 Beatrice 账号的人点开、确认后就以链接的角色加入。',
+    detail: [
+      '入口: 设置 → 团队空间 · 成员 →「分享链接」, 选加入后的角色(成员 / 管理员)和有效期(24 小时 / 7 天 / 30 天 / 永不)后生成; 一个空间同时只有一条有效链接, 重新生成旧的立即失效, 也可以撤销。列表里显示已用次数和过期时间。普通成员看不到这块。',
+      '链接是控制面网页地址(管理端「对外访问地址」, 没填用桌面连的控制面地址), 点开后跳到 beatrice://team/join/<码> 在 Beatrice 里弹出确认页(空间名、谁邀请的、加入后的角色)。点了没反应时, 在团队空间切换器里选「通过链接加入」粘贴链接。',
+      '链接不能用来注册: 没有 Beatrice 账号的人要先找管理员开号。已经是成员的人打开会直接进那个空间。按名字搜现有用户直接拉进来的方式照旧可用。',
+      'Solo 会话里用户本人(所有者 / 管理员)能用 beatrice_team 的 space_share_link_list / space_share_link_create {role, expires_in?(小时, 不给 = 永不过期)} / space_share_link_revoke {link_id}; 返回里的 url 就是给人转发的链接。数字员工看不到这几个工具。',
+    ].join(' '),
+  },
+  {
     key: 'settings-entry',
     title: '设置入口',
     oneLiner: '左下角账号卡(或卡上的齿轮)打开设置; 在团队空间里打开时, 应用设置下面接着当前团队空间的设置。',
@@ -333,6 +344,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       '入口: 团队空间的任务页, 筛选浮层里有"我订阅的"开关, 只看我订阅了的任务(退订的不算); 存成视图后这个筛选也跟着存。"已读状态"可选未读 / 已读: 未读 = 数字员工跑完这条任务后我还没打开过, 侧栏置顶的任务此时右侧有圆点, 打开任务后圆点和未读都消失。删除任务只有创建者、创建者名下数字员工的所有者、空间所有者 / 管理员能删, 其他人的删除入口置灰并说明原因。',
       '归档: 已完成 / 已取消的任务在「…」菜单里能归档, 归档后默认列表、看板和搜索里不显示(按编号搜仍能找到), 筛选浮层打开"含已归档"一起列出; 任务详情顶上有"已归档"灰条可直接取消归档, 重新打开任务(改回没结束的状态)也自动取消归档。设置 → 团队空间 · 空间信息里"自动归档已结束的任务"可选 7 / 14 / 30 / 90 / 180 天, 结束后这么久没再动过的任务每小时扫一次自动归档, 默认关闭。beatrice_team 的 issue_archive {issue_id, archived} 归档 / 取消归档, issue_list 的 archived 参数取 exclude(默认) / include / only。',
       'agent 侧: beatrice_team 的 issue_list 有 subscribed 参数(按运行所有者的订阅); view_list / view_get / view_issues 读任务页保存的视图(只看得见所有者自己的和共享的), view_issues 按视图保存的筛选、排序、隐藏的状态列列出任务, 一次最多 100 条, 返回的 next_offset 不为空就带它当 offset 接着取。',
+      'MR 卡片: 任务详情右栏"合并请求"里开着的 MR 显示改动了几个文件和合并状态(可合并 / 有冲突 / 落后目标分支 / 暂不能合并), Beatrice 每次收到这个 MR 的 GitLab 事件后去查一次, 推了新提交后要等查完才显示; beatrice_team 的 issue_pull_requests 返回同样的 changed_files 和 merge_status。',
       '看 MR 改动: 任务详情右栏"合并请求"里每个 MR 行的「⋯」→ 查看改动, 弹窗里逐文件列出红绿 diff(5 个文件以内默认展开), 数据由服务端用团队空间的 GitLab 连接现取; 文件太多或太大时只列前面一部分, 底部"在 GitLab 中查看"看全的。beatrice_team 的 issue_pull_request_diff {issue_id, pull_request_id} 取同一份逐文件 diff(pull_request_id 来自 issue_pull_requests)。',
       '事件唤醒: 等另一个任务时可以选"进入待验收""阻塞"或"完成 / 结束"; 阻塞只认阻塞状态本身, 不认待验收。等关联的 MR 时可以选"有合并冲突": 只认当前提交上查出的冲突, 结论来自定时查询 GitLab, 可能慢几分钟。',
     ].join(' '),

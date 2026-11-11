@@ -502,6 +502,10 @@ function ErrorsTab({ data, days }: { data: UsagePageData; days: TimeRange }) {
     };
   }, [data.failuresDaily, data.failuresByEmployee]);
   const offenders = useMemo(() => sortFailures(byEmployee, offenderSort), [byEmployee, offenderSort]);
+  const worst = byEmployee[0];
+  const worstName = worst
+    ? worst[0] === RESTRICTED ? t('leaderboard.restricted') : worst[1].name || t('leaderboard.deleted')
+    : '';
   const mix = useMemo(() => failureMix(byReason), [byReason]);
 
   // 换了时间范围 / 项目后，点开的那组没了就收起
@@ -542,9 +546,15 @@ function ErrorsTab({ data, days }: { data: UsagePageData; days: TimeRange }) {
   return (
     <>
       <Card title={t('kpi.title')} subtitle={t('range.days', { count: days })}>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-3 gap-2">
           <Kpi label={t('errors.failed', { count: days })} value={failed} hint={t('errors.failedHint', { total })} />
           <Kpi label={t('errors.rate')} value={rate} />
+          {/* 照 Multica：数的就是下面「按数字员工」的行，看不见的合成一行，所以和列表对得上 */}
+          <Kpi
+            label={t('errors.affected', { count: days })}
+            value={byEmployee.length}
+            hint={worst ? t('errors.affectedHint', { name: worstName, count: worst[1].failed }) : undefined}
+          />
         </div>
       </Card>
       <Card
