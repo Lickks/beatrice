@@ -126,3 +126,55 @@
 .acc-checks li { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12.5px; color: var(--t2); }
 .acc-checks li.bad { grid-column: 1 / -1; flex-wrap: wrap; }
 .acc-check-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 账号详情：使用画像 */
+.up { padding: 0; overflow: hidden; }
+.up-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 12px 12px 18px; border-bottom: 1px solid var(--line-soft); }
+.up-head h2 { margin: 0; font-size: 14.5px; font-weight: 650; }
+.up-head p { margin: 2px 0 0; font-size: 12px; color: var(--t3); }
+.up-body { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 28px; padding: 18px; align-items: center; }
+.up-cal { display: grid; grid-template-columns: auto auto; gap: 4px 6px; }
+.up-dows { display: grid; grid-template-rows: repeat(7, 13px); gap: 3px; font-size: 10px; color: var(--t4); line-height: 13px; }
+.up-grid { display: flex; gap: 3px; }
+.up-col { display: grid; grid-template-rows: repeat(7, 13px); gap: 3px; }
+.up-col i, .up-scale i { display: block; width: 13px; height: 13px; border-radius: 3px; }
+.l0 { background: var(--chip); } .l1 { background: color-mix(in srgb, var(--ok) 28%, transparent); } .l2 { background: color-mix(in srgb, var(--ok) 50%, transparent); } .l3 { background: color-mix(in srgb, var(--ok) 75%, transparent); } .l4 { background: var(--ok); } .lx { background: none; }
+.up-scale { grid-column: 2; display: flex; align-items: center; justify-content: flex-end; gap: 3px; margin-top: 4px; font-size: 10.5px; color: var(--t4); }
+.up-scale span { margin: 0 3px; }
+.up-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 14px 0; margin: 0; }
+.up-facts > div { padding: 0 16px; box-shadow: -1px 0 0 var(--line-soft); }
+.up-facts dt { font-size: 12px; color: var(--t3); }
+.up-facts dd { margin: 4px 0 0; font-family: var(--font-num); font-size: 22px; font-weight: 700; color: var(--t1); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.up-facts dd small { font-family: var(--font); font-size: 12px; font-weight: 400; color: var(--t3); }
+.up-models { display: flex; flex-direction: column; gap: 8px; padding: 14px 18px 16px; border-top: 1px solid var(--line-soft); }
+.up-k { font-size: 12px; color: var(--t3); }
+.up-mbar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--chip); }
+.up-mbar i { display: block; height: 100%; border-right: 1px solid var(--card); }
+.up-mlegend { display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 12.5px; }
+.up-mlegend span { display: inline-flex; align-items: baseline; gap: 6px; }
+.up-mlegend i { width: 8px; height: 8px; border-radius: 2px; align-self: center; }
+.up-mlegend b { font-weight: 600; color: var(--t1); }
+.up-mlegend em { font-style: normal; font-size: 12px; color: var(--t3); }
+@media (max-width: 900px) { .up-body { grid-template-columns: 1fr; } }
+
+/* 域账号：对账 */
+.recon { padding: 0; overflow: hidden; }
+.recon-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 18px; border-bottom: 1px solid var(--line-soft); }
+.recon-head h2 { margin: 0; font-size: 14.5px; font-weight: 650; }
+.recon-head p { margin: 2px 0 0; font-size: 12px; color: var(--t3); }
+.recon-big { font-family: var(--font-num); font-size: 28px; font-weight: 700; color: var(--ok); white-space: nowrap; }
+.recon-big small { margin-left: 6px; font-family: var(--font); font-size: 12px; font-weight: 400; color: var(--t3); }
+.recon-labels { display: flex; gap: 6px; padding: 14px 18px 6px; font-size: 12px; color: var(--t2); }
+.recon-labels span { border-bottom: 2px solid var(--c-purple); padding-bottom: 4px; }
+.recon-labels span:last-child:not(:first-child) { border-color: var(--c-blue); }
+.recon-labels.low { padding: 6px 18px 16px; }
+.recon-labels.low span { border-bottom: 0; border-top: 2px solid var(--c-blue); padding: 4px 0 0; }
+.recon-labels.low span:first-child { border-top: 0; }
+.recon-bar { display: flex; gap: 6px; padding: 0 18px; height: 52px; }
+.recon-bar > * { all: unset; box-sizing: border-box; flex-basis: 0; min-width: 84px; display: flex; flex-direction: column; justify-content: center; padding: 0 12px; border-radius: 10px; font-size: 11.5px; color: var(--t2); cursor: pointer; overflow: hidden; white-space: nowrap; }
+.recon-bar b { font-family: var(--font-num); font-size: 18px; font-weight: 700; color: var(--t1); }
+.recon-bar .unprov { background: color-mix(in srgb, var(--c-purple) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-purple) 30%, transparent); }
+.recon-bar .sug { background: color-mix(in srgb, var(--c-amber) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-amber) 35%, transparent); }
+.recon-bar .bound { background: color-mix(in srgb, var(--ok) 22%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 45%, transparent); }
+.recon-bar .orphan { cursor: default; background: color-mix(in srgb, var(--c-blue) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-blue) 30%, transparent); }
+.recon-bar button:hover { filter: brightness(1.15); }

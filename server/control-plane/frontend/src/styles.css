@@ -770,7 +770,7 @@ button.op-card:hover:not(:disabled) { background: var(--hover-soft); border-colo
 /* 指标卡：一格一张卡；图标块默认中性，只有带含义的指标（tone=ok / warn / bad）才着色 */
 .stats { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 1180px) { .stats { grid-template-columns: repeat(min(var(--cols, 4), 2), minmax(0, 1fr)); } }
-.stat { --tone: var(--t3); position: relative; display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 112px; padding: 16px 18px 15px; text-align: left; border: 1px solid var(--line); border-radius: 14px; background: radial-gradient(130% 120% at 100% 0%, color-mix(in srgb, var(--tone) 9%, transparent), transparent 55%), var(--card); overflow: hidden; }
+.stat { --tone: var(--t3); position: relative; display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 112px; padding: 16px 18px 15px; text-align: left; border: 1px solid var(--line); border-radius: 14px; background: radial-gradient(80% 90% at 100% 0%, color-mix(in srgb, var(--tone) 6%, transparent), transparent 70%), var(--card); overflow: hidden; }
 .stat.hue-green { --tone: var(--ok); } .stat.hue-blue { --tone: var(--c-blue); } .stat.hue-amber { --tone: var(--c-amber); } .stat.hue-purple { --tone: var(--c-purple); } .stat.hue-cyan { --tone: var(--c-cyan); } .stat.hue-rose { --tone: var(--c-rose); }
 .stat.tone-ok { --tone: var(--ok); } .stat.tone-warn { --tone: var(--c-amber); } .stat.tone-bad { --tone: var(--bad-fg); } .stat.tone-info { --tone: var(--c-blue); }
 .stat:is(.tone-warn, .tone-bad) { border-color: color-mix(in srgb, var(--tone) 32%, var(--line)); background: radial-gradient(130% 120% at 100% 0%, color-mix(in srgb, var(--tone) 14%, transparent), transparent 60%), var(--card); }

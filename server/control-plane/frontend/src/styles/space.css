@@ -50,3 +50,15 @@ tr.space-row-picked td { background: color-mix(in srgb, var(--blue) 6%, var(--ca
 .space-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-bottom: 4px; font-size: 13px; color: var(--t2); }
 .space-head b { color: var(--t1); font-weight: 600; }
 .space-head > button { margin-left: auto; }
+
+/* 空间清理：磁盘去哪了 */
+.sp-where { list-style: none; margin: -4px -8px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.sp-where button { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: minmax(140px, 220px) minmax(0, 1fr) 130px; align-items: center; gap: 14px; padding: 7px 8px; border-radius: 8px; cursor: pointer; font-size: 13px; }
+.sp-where button:hover { background: var(--hover-soft); }
+.sp-where button.on { background: var(--sel); }
+.sp-where-n { display: flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--t1); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sp-where-n em { font-style: normal; font-size: 11.5px; color: var(--t4); }
+.sp-where-track { height: 8px; border-radius: 4px; background: var(--chip); overflow: hidden; }
+.sp-where-track i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, color-mix(in srgb, var(--c-cyan) 60%, transparent), var(--c-cyan)); }
+.sp-where-v { display: flex; justify-content: flex-end; gap: 8px; font-family: var(--font-num); font-variant-numeric: tabular-nums; color: var(--t1); }
+.sp-where-v em { font-style: normal; width: 40px; text-align: right; color: var(--t3); }

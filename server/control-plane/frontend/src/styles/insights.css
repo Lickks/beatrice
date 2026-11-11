@@ -323,24 +323,27 @@ a.chain-card:hover { border-color: color-mix(in srgb, var(--tc) 60%, var(--line)
 @media (max-width: 1180px) { .chain { grid-template-columns: repeat(3, minmax(0, 1fr)); } .chain-link { display: none; } }
 @media (max-width: 640px) { .chain { grid-template-columns: 1fr; gap: 10px; } }
 
-/* 阶梯漏斗 */
-.funnel { display: grid; gap: 12px; }
-.funnel-step { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.funnel-head { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+/* 漏斗：竖条 + 梯形连接 */
+.funnel { display: flex; flex-direction: column; gap: 6px; }
+.funnel-heads, .funnel-drops { display: grid; gap: 0; }
+.funnel-head { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 1px; padding: 4px 8px; margin-right: 12px; border-radius: 8px; cursor: pointer; min-width: 0; }
 .funnel-head:disabled { cursor: default; }
 .funnel-head:not(:disabled):hover { background: var(--hover-soft); }
-.funnel-step.on .funnel-head { background: var(--sel); }
+.funnel-head.on { background: var(--sel); }
 .funnel-l { font-size: 12px; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .funnel-head b { font-family: var(--font-num); font-size: 26px; font-weight: 700; color: var(--t1); line-height: 1.15; font-variant-numeric: tabular-nums; }
 .funnel-head em { font-style: normal; font-size: 12px; color: var(--t3); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.funnel-bar { height: 72px; display: flex; align-items: flex-end; padding: 0 8px; border-bottom: 1px solid var(--line-strong); }
-.funnel-bar i { display: block; width: 100%; border-radius: 6px 6px 0 0; background: linear-gradient(180deg, color-mix(in srgb, var(--ok) 75%, transparent), color-mix(in srgb, var(--ok) 25%, transparent)); transition: height .3s; }
-.funnel-hint { font-size: 11.5px; color: var(--t4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.funnel-drop { all: unset; box-sizing: border-box; align-self: flex-end; transform: translateX(calc(50% + 6px)); z-index: 1; display: inline-flex; align-items: baseline; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px; font-size: 11.5px; color: var(--t3); background: var(--card); border: 1px solid var(--line-strong); cursor: pointer; white-space: nowrap; line-height: 24px; }
-.funnel-drop-gap { height: 26px; }
+.funnel-svg { display: block; width: 100%; height: 116px; }
+.funnel-svg g { cursor: pointer; }
+.funnel-rect { fill: url(#funnel-g); }
+.funnel-svg g.on .funnel-rect { stroke: var(--t1); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.funnel-trap { fill: color-mix(in srgb, var(--ok) 16%, transparent); }
+.funnel-trap.lost { fill: color-mix(in srgb, var(--ok) 12%, transparent); }
+.funnel-trap.on { fill: color-mix(in srgb, var(--c-amber) 30%, transparent); }
+.funnel-drop-cell { position: relative; height: 26px; min-width: 0; }
+.funnel-drop { all: unset; box-sizing: border-box; display: inline-flex; align-items: baseline; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px; font-size: 11.5px; color: var(--t3); background: var(--card); border: 1px solid var(--line-strong); cursor: pointer; white-space: nowrap; line-height: 24px; position: absolute; left: 80%; transform: translateX(-50%); z-index: 1; }
 .funnel-drop span { font-family: var(--font-num); font-size: 13px; font-weight: 650; color: var(--c-amber); }
 .funnel-drop:hover, .funnel-drop.on { border-color: var(--c-amber); color: var(--t1); }
-@media (max-width: 760px) { .funnel { grid-template-columns: 1fr 1fr !important; } .funnel-drop { transform: none; align-self: flex-start; margin: 0 8px; } }
 
 /* 日志页：客户端健康 */
 .ch { display: flex; flex-direction: column; }
@@ -413,3 +416,8 @@ a.chain-card:hover { border-color: color-mix(in srgb, var(--tc) 60%, var(--line)
 .rl-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .rl-legend i { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
 .rl-legend i.warn { background: var(--c-amber); } .rl-legend i.bad { background: var(--bad-fg); }
+.rel-reach-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.rel-reach-grid > div { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; font-size: 11.5px; color: var(--t3); }
+.rel-reach-grid b { display: block; margin-top: 2px; font-size: 12px; font-weight: 600; color: var(--t1); }
+.rel-reach .ring-l { font-size: 11px; }
+.rel-reach .rel-none { margin-top: 10px; font-size: 11.5px; }

@@ -18,7 +18,7 @@ import {
 } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
-import { EmptyState, ErrorBar, MoreMenu, PageBody, PageHeader, Section, Segmented, toast, usePersistedState } from "../components/ui";
+import { EmptyState, ErrorBar, MoreMenu, PageBody, PageHeader, Ring, Section, Segmented, toast, usePersistedState } from "../components/ui";
 import { IconPlus, IconRefresh } from "../icons";
 import AccountGroups from "./models/AccountGroups";
 import GroupFormModal, { type GroupFormValue } from "./models/GroupFormModal";
@@ -226,6 +226,34 @@ export default function ModelGroupsPage() {
       />
       <PageBody>
         {error && <ErrorBar onRetry={refreshAll}>{error}</ErrorBar>}
+
+        {groups.length > 0 && (
+          <div className="mg-cards">
+            {groups.map((g) => {
+              const n = (g.model_ids?.[engine] || []).length;
+              const pct = rows.length ? (n / rows.length) * 100 : 0;
+              return (
+                <button type="button" key={g.id} className={`mg-card${g.id === defaultGroupId ? " def" : ""}`} onClick={() => setMembersFor(g)} title="查看 / 管理成员">
+                  <span className="mg-top">
+                    <b>{g.name}</b>
+                    {g.id === defaultGroupId && <span className="badge info">默认</span>}
+                  </span>
+                  <span className="mg-body">
+                    <Ring value={pct} size={52} tone={pct >= 100 ? "ok" : pct ? "info" : "off"} label={`${n}/${rows.length}`} />
+                    <span className="mg-facts">
+                      <span><em>{label} 能用</em><b>{rows.length ? `${Math.round(pct)}%` : "—"}</b></span>
+                      <span><em>挂在这组</em><b>{g.user_count ?? 0} 人</b></span>
+                    </span>
+                  </span>
+                  <span className="mg-engines">
+                    {MODEL_ENGINES.map((e) => <span key={e}>{MODEL_ENGINE_LABELS[e]} {(g.model_ids?.[e] || []).length} 个</span>)}
+                  </span>
+                  {g.description && <span className="mg-desc">{g.description}</span>}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         <Section title="授权矩阵" desc={`${label}：每一列是一个分组，勾上 = 该分组的账号能用这个模型${rows.length ? `，共 ${rows.length} 个模型` : ""}`} flush>
             <div className="mp-matrix-wrap">

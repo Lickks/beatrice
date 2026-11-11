@@ -510,6 +510,7 @@ export default function ModelsPage() {
       {selectedId &&
         (selected ? (
           <ModelDetail
+            usage={!usage ? null : { tokens: useOf(selected.id)?.tokens || 0, cost: useOf(selected.id)?.cost || 0, turns: useOf(selected.id)?.turns || 0, share: engineTotal ? ((useOf(selected.id)?.tokens || 0) / engineTotal) * 100 : 0 }}
             model={selected}
             override={overrides[selected.id]}
             canEdit={canEdit}

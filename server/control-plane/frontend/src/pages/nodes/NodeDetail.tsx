@@ -141,7 +141,7 @@ export default function NodeDetail({
         </button>)}
       </nav>
 
-      {tab === "accounts" && <AccountsTab users={users} collecting={collecting} onCollect={() => void collect()} />}
+      {tab === "accounts" && <AccountsTab users={users} collecting={collecting} onCollect={() => void collect()} host={{ cpu, memUsed: mem.used, memTotal: mem.total, diskUsed: disk.used, diskTotal: disk.total }} />}
       {tab === "sessions" && <SessionsTab nodeId={node.id} operators={operators} users={users} reloadKey={reloadKey} />}
       {tab === "data" && <SpaceBrowser token={token!} target={{ nodeId: node.id }} />}
       {tab === "engines" && <EnginesTab nodeId={node.id} installed={versions[node.id]} latest={latest} reloadKey={reloadKey}

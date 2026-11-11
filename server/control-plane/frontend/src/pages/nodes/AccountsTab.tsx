@@ -33,8 +33,55 @@ const workspaceTitle = (user: UserResource) => user.workspaces.length
   ? user.workspaces.map((item, index) => `${pick(item, "name") || `工作区 ${index + 1}`}  ${pick(item, "path") || "不可用"}  ${bytes(pick(item, "usage_bytes"))}`).join("\n")
   : "当前没有工作区";
 
-/** 逐账号资源表：搜索、排序，点一行进账号详情。 */
-export default function AccountsTab({ users, collecting, onCollect }: { users: UserResource[]; collecting: boolean; onCollect: () => void }) {
+type Host = { cpu: number | null; memUsed: number | null; memTotal: number | null; diskUsed: number | null; diskTotal: number | null };
+const SHADES = ["a1", "a2", "a3", "a4"];
+
+/** 「谁在吃这台机器」：CPU / 内存 / 磁盘各一条，按账号分段（前 4 个单列、其余合并），后面是系统和其他、空余。 */
+function LoadMix({ users, host }: { users: UserResource[]; host: Host }) {
+  const name = (u: UserResource) => u.name;
+  const row = (label: string, get: (u: UserResource) => number, used: number | null, total: number | null, show: (v: number) => string) => {
+    const per = users.map((u) => ({ u, v: Math.max(0, get(u)) })).filter((x) => x.v > 0).sort((a, b) => b.v - a.v);
+    const acct = per.reduce((a, x) => a + x.v, 0);
+    const T = total || Math.max(used || 0, acct) || 1;
+    const top = per.slice(0, 4);
+    const rest = acct - top.reduce((a, x) => a + x.v, 0);
+    const sys = Math.max(0, (used ?? acct) - acct);
+    const w = (v: number) => `${(v / T) * 100}%`;
+    const lead = top[0];
+    return (
+      <div className="lm-row">
+        <span className="lm-k">{label}</span>
+        <span className="lm-bar">
+          {top.map((x, i) => <i key={x.u.id} className={SHADES[i]} style={{ width: w(x.v) }} title={`${name(x.u)}：${show(x.v)}`} />)}
+          {rest > 0 && <i className="rest" style={{ width: w(rest) }} title={`其他账号：${show(rest)}`} />}
+          <i className="sys" style={{ width: w(sys) }} title={`系统和其他：${show(sys)}`} />
+        </span>
+        <span className="lm-v">{lead ? <><b>{name(lead.u)}</b> {show(lead.v)}{total ? ` · 占 ${Math.round((lead.v / T) * 100)}%` : ""}</> : <span className="faint">账号此刻都不占{label}</span>}</span>
+      </div>
+    );
+  };
+  return (
+    <section className="card lm">
+      <header className="lm-head">
+        <div><h2>谁在吃这台机器</h2><p>每条按账号分段：深色是占得最多的几个账号，灰色是系统和其他进程，空白是空余</p></div>
+      </header>
+      <div className="lm-body">
+        {row("CPU", (u) => u.cpu ?? 0, host.cpu, 100, (v) => `${v.toFixed(v < 10 ? 1 : 0)}%`)}
+        {row("内存", (u) => u.memory ?? 0, host.memUsed, host.memTotal, bytes)}
+        {row("磁盘", (u) => u.diskUsed ?? 0, host.diskUsed, host.diskTotal, bytes)}
+      </div>
+      <div className="lm-legend">
+        <span><i className="a1" />占得最多的账号（越浅越少，前 4 个单列）</span>
+        <span><i className="rest" />其他账号</span>
+        <span><i className="sys" />系统和其他进程</span>
+        <span><i className="free" />空余</span>
+      </div>
+    </section>
+  );
+}
+
+/** 逐账号资源表：搜索、排序，点一行进账号详情。上面是「谁在吃这台机器」。 */
+export default function AccountsTab({ users, collecting, onCollect, host }: { users: UserResource[]; collecting: boolean; onCollect: () => void; host: Host }) {
   const navigate = useNavigate();
   const [sort, setSort] = usePersistedState<{ key: SortKey; dir: "asc" | "desc" }>("node-accounts:sort", { key: "cpu", dir: "desc" });
   const [filter, setFilter] = useState("");
@@ -52,6 +99,7 @@ export default function AccountsTab({ users, collecting, onCollect }: { users: U
   const sessionsOf = (user: UserResource) => engineSplit(user, (item) => (item.sessionsAvailable ? item.sessionCount ?? item.sessions.length : null), count);
 
   return <div className="nw-tab">
+    {users.length > 0 && <LoadMix users={users} host={host} />}
     <div className="nw-bar">
       <div className="input nw-bar-search"><IconSearch className="ic" /><input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="搜索账号" aria-label="搜索账号" /></div>
       {query && <span className="nw-sub">{sorted.length} / {users.length} 个匹配</span>}

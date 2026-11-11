@@ -3,24 +3,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getTeamSpace, type ControlPlaneOperator, type TeamSpaceEmployee, type TeamSpaceSummary } from "../../api";
-import { CardGrid, EmptyState, GroupTitle, SegBar, Section, Segmented, Stat, Stats, StatusDot, Toolbar, usePersistedState, type Tone } from "../../components/ui";
+import { CardGrid, EmptyState, GroupTitle, SegBar, Section, Segmented, Stat, Stats, StatusDot, Toolbar, usePersistedState } from "../../components/ui";
 import { IconLayers, IconSearch, IconSpark, IconUsage, IconUsers } from "../../icons";
 import { fmt, fmtCost } from "../insights/format";
 import Orphans from "./Orphans";
-import { hasRisk, spacePath } from "./teamShared";
-
-/** 工位状态：一个数字员工此刻是在干活、待命、闲置，还是谁也唤不醒。 */
-type Seat = { key: "busy" | "ready" | "idle" | "stuck" | "archived"; tone: Tone; label: string; why: string };
-const SEAT_ORDER: Seat["key"][] = ["stuck", "busy", "ready", "idle", "archived"];
-const SEAT_NAME: Record<Seat["key"], string> = { busy: "在干活", ready: "待命", idle: "闲置", stuck: "唤不醒", archived: "已归档" };
-function seatOf(e: TeamSpaceEmployee): Seat {
-  if (e.state === "archived") return { key: "archived", tone: "off", label: "已归档", why: "已归档" };
-  if (!e.owner_ok) return { key: "stuck", tone: "bad", label: "唤不醒", why: `所有者 ${e.owner_name || "?"} 已停用或不在空间里，没人能派活` };
-  if (e.active_runs > 0) return { key: "busy", tone: "ok", label: "在干活", why: `${e.active_runs} 个任务在跑` };
-  const days = e.last_run_at ? Math.floor((Date.now() - new Date(e.last_run_at).getTime()) / 86400000) : null;
-  if (days !== null && days <= 3) return { key: "ready", tone: "info", label: "待命", why: days === 0 ? "今天干过活" : `${days} 天前干过活` };
-  return { key: "idle", tone: "warn", label: "闲置", why: days === null ? "建好后还没干过活" : `${days} 天没活了` };
-}
+import { hasRisk, SEAT_NAME, SEAT_ORDER, seatOf, spacePath, type Seat } from "./teamShared";
 
 export default function SpaceList({
   token,
@@ -84,6 +71,8 @@ export default function SpaceList({
         <Section title="数字员工此刻在做什么" desc="每个员工是一个工位：在干活、待命（3 天内干过活）、闲置、唤不醒（所有者已停用，没人能派活）、已归档">
           <SegBar parts={SEAT_ORDER.map((k) => ({ key: k, label: SEAT_NAME[k], value: seatCount(k), tone: ({ stuck: "bad", busy: "ok", ready: "info", idle: "warn", archived: "off" } as const)[k] }))} />
           {seatCount("stuck") + seatCount("idle") > 0 && (
+            <>
+            <p className="seat-issues-h">需要关注 {seatCount("stuck") + seatCount("idle")} 个 · 共 {allSeats.length} 个工位，其余在干活、待命或已归档的看下面各空间卡片</p>
             <ul className="seat-issues">
               {allSeats
                 .filter((x) => x.seat.key === "stuck" || x.seat.key === "idle")
@@ -101,6 +90,7 @@ export default function SpaceList({
                   </li>
                 ))}
             </ul>
+            </>
           )}
         </Section>
       )}

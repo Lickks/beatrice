@@ -204,24 +204,40 @@ function Tenants({ row, disk }: { row: NodeRow; disk: ReturnType<typeof ratio> }
           <i className="sys" style={{ width: w(sys) }} title={`系统和其他文件：${bytes(sys)}`} />
         </div>
       )}
-      <div className="tn-legend">
-        {top.slice(0, 3).map((u, i) => <span key={u.id}><i className={`a${i + 1}`} />{u.name} {bytes(u.diskUsed ?? 0)}</span>)}
-        <span><i className="sys" />系统和其他 {bytes(sys)}</span>
-        <span><i className="free" />空余 {bytes(free)}</span>
-      </div>
-      <div className="tn-people">
-        <span className="tn-avas">
-          {users.slice(0, 10).map((u) => (
-            <span key={u.id} className={`tn-ava${(u.sessionCount ?? 0) > 0 ? " on" : ""}`} title={`${u.name}${(u.sessionCount ?? 0) > 0 ? ` · ${u.sessionCount} 个会话在跑` : ""} · ${bytes(u.diskUsed ?? 0)}`}>{u.name.slice(0, 1).toUpperCase()}</span>
-          ))}
-          {users.length > 10 && <span className="tn-ava more">+{users.length - 10}</span>}
-        </span>
-        <span className="tn-note">
-          {users.length} 人住着{running.length ? `，${running.length} 人在跑会话` : ""}
-          {total > 0 && <>；账号只占磁盘 {acct / total < 0.001 ? "不到 0.1%" : `${((acct / total) * 100).toFixed(acct / total < 0.1 ? 1 : 0)}%`}</>}
-          {room !== null && <>；按人均 {bytes(avg)} 还能放约 {room} 人</>}
-        </span>
-      </div>
+      <ul className="tn-rows">
+        {top.slice(0, 3).map((u, i) => (
+          <li key={u.id}>
+            <i className={`a${i + 1}`} />
+            <span className="tn-n">{u.name}{(u.sessionCount ?? 0) > 0 && <em className="tn-run">在跑 {u.sessionCount}</em>}</span>
+            <span className="tn-b">{bytes(u.diskUsed ?? 0)}</span>
+            <span className="tn-p">{total ? `${(((u.diskUsed ?? 0) / total) * 100).toFixed(1)}%` : ""}</span>
+          </li>
+        ))}
+        {users.length > 3 && (
+          <li className="faint">
+            <i className="rest" />
+            <span className="tn-n">其他 {users.length - 3} 个账号</span>
+            <span className="tn-b">{bytes(users.slice(3).reduce((a, u) => a + (u.diskUsed ?? 0), 0))}</span>
+            <span className="tn-p" />
+          </li>
+        )}
+        <li className="sep">
+          <i className="sys" />
+          <span className="tn-n">系统和其他文件</span>
+          <span className="tn-b">{bytes(sys)}</span>
+          <span className="tn-p">{total ? `${Math.round((sys / total) * 100)}%` : ""}</span>
+        </li>
+        <li>
+          <i className="free" />
+          <span className="tn-n">空余</span>
+          <span className="tn-b">{bytes(free)}</span>
+          <span className="tn-p">{total ? `${Math.round((free / total) * 100)}%` : ""}</span>
+        </li>
+      </ul>
+      <p className="tn-note">
+        {users.length} 人住着{running.length ? `，${running.length} 人在跑会话` : ""}；账号合计只占磁盘 {total ? (acct / total < 0.001 ? "不到 0.1%" : `${((acct / total) * 100).toFixed(acct / total < 0.1 ? 1 : 0)}%`) : "—"}
+        {room !== null && <>，按人均 {bytes(avg)} 还能放约 {room} 人</>}
+      </p>
     </div>
   );
 }

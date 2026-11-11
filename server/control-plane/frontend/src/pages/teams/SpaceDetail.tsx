@@ -18,7 +18,7 @@ import Modal from "../../components/Modal";
 import { Copyable, DetailLayout, MoreMenu, Prop, PropGroup, RelTime, Section, Stat, Stats, StatusDot, toast } from "../../components/ui";
 import { engineLabel, fmt, fmtCost } from "../insights/format";
 import { lifecycleLabel, lifecycleTone, message } from "../operatorShared";
-import { ACCESS_LABEL, ROLE_LABEL } from "./teamShared";
+import { ACCESS_LABEL, ROLE_LABEL, SEAT_NAME, SEAT_ORDER, seatOf } from "./teamShared";
 
 type Pending = { kind: "delete"; emp: TeamSpaceEmployee } | { kind: "space" };
 
@@ -134,6 +134,39 @@ export default function SpaceDetail({
       )}
 
       <DetailLayout aside={aside}>
+        {employees.length > 0 && (() => {
+          const maxRuns = Math.max(1, ...employees.map((e) => e.runs_30d));
+          const list = [...employees].sort((a, b) => SEAT_ORDER.indexOf(seatOf(a).key) - SEAT_ORDER.indexOf(seatOf(b).key) || b.runs_30d - a.runs_30d);
+          const sum = SEAT_ORDER.map((k) => [k, employees.filter((e) => seatOf(e).key === k).length] as const).filter(([, n]) => n);
+          return (
+            <Section title="工位" desc={sum.map(([k, n]) => `${n} ${SEAT_NAME[k]}`).join(" · ")}>
+              <div className="seat-board">
+                {list.map((e) => {
+                  const st = seatOf(e);
+                  return (
+                    <Link key={e.id} className={`seat-card ${st.key}`} to={`/operators/${encodeURIComponent(e.id)}`}>
+                      <span className="seat-card-top">
+                        <span className={`seat ${st.key}`}>{e.name.slice(0, 1)}</span>
+                        <span className="seat-card-id">
+                          <b>{e.name}</b>
+                          <small>{e.engine ? `${engineLabel(e.engine)} · ${e.model}` : e.model || "未选模型"}</small>
+                        </span>
+                        <span className={`badge ${st.tone === "bad" ? "danger" : st.tone === "warn" ? "warn" : st.tone === "ok" ? "ok" : st.tone === "info" ? "info" : "neutral"}`}>{st.label}</span>
+                      </span>
+                      <span className="seat-card-why">{st.why}</span>
+                      <span className="seat-card-runs">
+                        <span>30 天干了 <b>{e.runs_30d}</b> 次</span>
+                        <span className="seat-card-track"><i style={{ width: `${(e.runs_30d / maxRuns) * 100}%` }} /></span>
+                      </span>
+                      <span className="seat-card-foot"><span>所有者 {e.owner_name}</span><span>{e.home_node_name || "未分配节点"}</span></span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </Section>
+          );
+        })()}
+
         <Section title="成员" desc="改角色立即生效；至少保留一个启用中的 owner。">
           <div className="table-wrap">
             <table>
@@ -191,7 +224,7 @@ export default function SpaceDetail({
                       <td className="muted">
                         {e.home_node_id ? <Link className="link" to={`/nodes/${encodeURIComponent(e.home_node_id)}`}>{e.home_node_name || e.home_node_id}</Link> : "未分配"}
                       </td>
-                      <td>{e.active_runs > 0 ? <span className="badge info">运行中 {e.active_runs}</span> : <StatusDot tone={archived ? "off" : "ok"}>{archived ? "已归档" : "正常"}</StatusDot>}</td>
+                      <td><StatusDot tone={seatOf(e).tone}>{seatOf(e).label}</StatusDot></td>
                       <td className="muted"><RelTime value={e.last_run_at} /></td>
                       <td className="num">{e.runs_30d}</td>
                       <td>

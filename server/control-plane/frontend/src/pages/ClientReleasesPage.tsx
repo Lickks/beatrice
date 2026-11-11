@@ -149,7 +149,7 @@ export default function ClientReleasesPage() {
             </div>
             {err && <ErrorBar onRetry={() => void load()}>{err}</ErrorBar>}
             {token && creating && <ReleaseEditor key="new" token={token} release={null} currentVersion={currentVersion} onSaved={(v) => { setDirty(false); void load(); setParams({ v }); }} onChanged={() => void load()} onDirty={setDirty} />}
-            {token && release && <ReleaseEditor key={release.version} token={token} release={release} currentVersion={currentVersion} onSaved={() => void load()} onChanged={() => void load()} onDirty={setDirty} />}
+            {token && release && <ReleaseEditor key={release.version} token={token} release={release} currentVersion={currentVersion} onSaved={() => void load()} onChanged={() => void load()} onDirty={setDirty} uploads={uploads} />}
             {selected && !release && !missing && <Card><EmptyState loading>加载中…</EmptyState></Card>}
             {missing && <Card><EmptyState>没有找到版本 {selected}。</EmptyState></Card>}
           </DetailPage>

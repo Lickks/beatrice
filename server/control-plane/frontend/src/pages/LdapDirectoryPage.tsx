@@ -1,6 +1,7 @@
 // 域账号：AD / LDAP 目录里的人和 Beatrice 账号的对照表。
 // 每个域账号一行：已绑定 / 有同名本地账号待确认 / 未开号（管理员点「开号」选节点后才能用）。
 // 未开号的可以勾选后批量开号。下面另列本地有、域里对不上的账号，手动指定它对应哪个域账号。
+// 最上面是「对账」：AD 目录和 Beatrice 真人账号画成两段重叠的条，点一段筛到那一类。
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
@@ -182,6 +183,33 @@ export default function LdapDirectoryPage() {
           <EmptyState loading />
         ) : !error && (
           <>
+            {(() => {
+              const bound = count("bound"), sug = count("suggested"), unprov = count("unprovisioned"), orphan = unmatched.length;
+              const seg = (n: number) => ({ flexGrow: Math.max(n, 0.0001), display: n ? undefined : "none" });
+              return (
+                <section className="card recon">
+                  <header className="recon-head">
+                    <div><h2>对账</h2><p>左边是 AD 目录里的人，右边是 Beatrice 里的真人账号，中间重叠的是已经对上的</p></div>
+                    <span className="recon-big">{entries.length ? Math.round((bound / entries.length) * 100) : 0}<small>% 目录里的人已能用域账号登录</small></span>
+                  </header>
+                  <div className="recon-labels">
+                    <span style={{ flexGrow: Math.max(unprov + sug + bound, 0.0001) }}>AD 目录 · {entries.length} 人</span>
+                    <span style={{ flexGrow: Math.max(orphan, 0.0001), display: orphan ? undefined : "none" }}>只在 Beatrice</span>
+                  </div>
+                  <div className="recon-bar">
+                    <button type="button" className="unprov" style={seg(unprov)} onClick={() => setFilter("unprovisioned")}><b>{unprov}</b>还没开号</button>
+                    <button type="button" className="sug" style={seg(sug)} onClick={() => setFilter("suggested")}><b>{sug}</b>有同名待确认</button>
+                    <button type="button" className="bound" style={seg(bound)} onClick={() => setFilter("bound")}><b>{bound}</b>已绑定</button>
+                    <span className="orphan" style={seg(orphan)}><b>{orphan}</b>域里对不上</span>
+                  </div>
+                  <div className="recon-labels low">
+                    <span style={{ flexGrow: Math.max(unprov + sug, 0.0001), display: unprov + sug ? undefined : "none" }} />
+                    <span style={{ flexGrow: Math.max(bound + orphan, 0.0001) }}>Beatrice 真人账号 · {bound + orphan} 个</span>
+                  </div>
+                </section>
+              );
+            })()}
+
             <Section title="目录里的人" flush>
               <Toolbar end={<span className="toolbar-count">{shown.length === entries.length ? `共 ${entries.length} 个` : `筛出 ${shown.length} / ${entries.length}`}</span>}>
                 <label className="input">

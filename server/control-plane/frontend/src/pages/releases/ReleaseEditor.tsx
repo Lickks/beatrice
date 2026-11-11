@@ -2,21 +2,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { rpc } from "../../api";
 import ConfirmDialog from "../../components/ConfirmDialog";
-import { Card, DetailLayout, EmptyState, ErrorBar, Field, Fields, MoreMenu, Prop, PropGroup, Section, StatusDot, toast } from "../../components/ui";
+import { Card, DetailLayout, EmptyState, ErrorBar, Field, Fields, MoreMenu, Prop, PropGroup, Ring, Section, StatusDot, toast } from "../../components/ui";
+import type { ClientLogUpload } from "../../api";
+import { deviceSpread, versionHealth } from "../insights/clients";
 import { todayISO, errText } from "../insights/format";
 import AssetsEditor from "./AssetsEditor";
 import NoticeEditor from "./NoticeEditor";
-import {
-  editableAll,
-  emptyContent,
-  publishChecks,
-  releaseFrom,
-  serializeAll,
-  statusOf,
-  type Assets,
-  type NoticeContent,
-  type Release,
-} from "./model";
+import { PLATFORMS, editableAll, emptyContent, publishChecks, releaseFrom, serializeAll, statusOf, type Assets, type NoticeContent, type Release } from "./model";
 
 type Confirm = "publish" | "withdraw" | null;
 
@@ -27,8 +19,11 @@ export default function ReleaseEditor({
   onSaved,
   onChanged,
   onDirty,
+  uploads,
 }: {
   token: string;
+  /** 近期客户端日志上报，用来看这个版本铺开了多少台、崩溃多不多；null = 还在读 */
+  uploads?: ClientLogUpload[] | null;
   /** null = 新建 */
   release: Release | null;
   currentVersion: string | null;
@@ -151,6 +146,33 @@ export default function ReleaseEditor({
           <StatusDot tone={stat.tone}>{existing ? stat.label : "草稿（未保存）"}</StatusDot>
         </Prop>
       </PropGroup>
+      {existing && (() => {
+        if (!uploads) return null;
+        const spread = deviceSpread(uploads);
+        const on = spread.rows.find((r) => r.version === existing)?.n || 0;
+        const health = versionHealth(uploads).find((r) => r.version === existing);
+        const plats = PLATFORMS.filter((p) => release?.assets?.[p]).length;
+        return (
+          <section className="prop-group rel-reach">
+            <h3>铺开得怎么样</h3>
+            <div className="rel-reach-grid">
+              <div>
+                <Ring value={spread.total ? (on / spread.total) * 100 : 0} size={56} tone="ok" label={`${spread.total ? Math.round((on / spread.total) * 100) : 0}%`} />
+                <span>设备在用<b>{on} / {spread.total}</b></span>
+              </div>
+              <div>
+                <Ring value={health?.devices ? (health.crashDevices / health.devices) * 100 : 0} size={56} tone={health?.crashDevices ? "bad" : "ok"} label={health?.devices ? `${Math.round((health.crashDevices / health.devices) * 100)}%` : "—"} />
+                <span>崩溃过<b>{health ? `${health.crashDevices} 台 · ${health.crashes} 次` : "没有上报"}</b></span>
+              </div>
+              <div>
+                <Ring value={(plats / PLATFORMS.length) * 100} size={56} tone={plats === PLATFORMS.length ? "ok" : "warn"} label={`${plats}/${PLATFORMS.length}`} />
+                <span>平台安装包<b>{plats === PLATFORMS.length ? "齐了" : `缺 ${PLATFORMS.length - plats} 个`}</b></span>
+              </div>
+            </div>
+            <p className="muted rel-none">设备数按近 14 天、崩溃按近 7 天上报过日志的设备算</p>
+          </section>
+        );
+      })()}
       {!readOnly && (
         <section className="prop-group rel-checks">
           <h3>发布前检查</h3>

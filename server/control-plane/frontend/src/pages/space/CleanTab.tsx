@@ -111,6 +111,32 @@ export default function CleanTab({
   return (
     <>
       {error && <ErrorBar>{error}</ErrorBar>}
+      {(() => {
+        // 磁盘去哪了：按占用排的前 8 个账号，条长是占全部账号总量的比例；点一个直接勾上
+        const ranked = operators.filter((op) => (op.disk_used_bytes ?? 0) > 0).sort((x, y) => (y.disk_used_bytes ?? 0) - (x.disk_used_bytes ?? 0));
+        const total = ranked.reduce((acc, op) => acc + (op.disk_used_bytes ?? 0), 0);
+        if (!ranked.length) return null;
+        const top = ranked.slice(0, 8);
+        const topShare = (top.slice(0, 3).reduce((acc, op) => acc + (op.disk_used_bytes ?? 0), 0) / total) * 100;
+        return (
+          <Section title="磁盘去哪了" desc={`账号目录合计 ${bytes(total)}；占用最多的 3 个账号占了 ${Math.round(topShare)}%。点一行直接勾选，再往下选要清的东西`}>
+            <ul className="sp-where">
+              {top.map((op) => {
+                const v = op.disk_used_bytes ?? 0;
+                return (
+                  <li key={op.id}>
+                    <button type="button" className={picked.has(op.id) ? "on" : ""} onClick={() => togglePick(op.id)}>
+                      <span className="sp-where-n">{accountName(op)}<em>{nodeName(op.home_node_id)}</em></span>
+                      <span className="sp-where-track"><i style={{ width: `${Math.max(1.5, (v / (top[0].disk_used_bytes || 1)) * 100)}%` }} /></span>
+                      <span className="sp-where-v">{bytes(v)}<em>{((v / total) * 100).toFixed(v / total < 0.1 ? 1 : 0)}%</em></span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </Section>
+        );
+      })()}
       <Section title="1. 选账号" desc="只列有归属节点的账号。筛选条件可以叠加；勾选会保留在筛选之外。" plain>
         <Toolbar end={<span className="toolbar-count">已选 {picked.size} 个 · 筛出 {shown.length} / {operators.length}</span>}>
           <label className="input"><IconSearch /><input aria-label="搜索账号" placeholder="搜索账号" value={filters.q} onChange={(e) => setF({ q: e.target.value })} /></label>

@@ -1,7 +1,8 @@
 // 模型目录详情抽屉：一个模型的显示名、窗口、档位及来源、连接状态，以及设辅助 / 测试 / 编辑 / 删除覆盖。
 import { enumLabel } from "../../labels";
 import { MODEL_EFFORT_LABELS, type GlobalCatalogModel, type GlobalModelOverride } from "../../api";
-import { Copyable, MoreMenu, Prop, PropGroup } from "../../components/ui";
+import { Copyable, MoreMenu, Prop, PropGroup, Ring } from "../../components/ui";
+import { fmt, fmtCost } from "../insights/format";
 import { IconPlay } from "../../icons";
 import { displayContextWindow, effortSourceBadge } from "./common";
 import Drawer from "./Drawer";
@@ -34,7 +35,10 @@ export default function ModelDetail({
   onEdit,
   onDelete,
   onClose,
+  usage,
 }: {
+  /** 近 7 天这个模型的用量和在本引擎里的占比；null = 没读到，undefined 的 tokens 表示没人用 */
+  usage?: { tokens: number; cost: number; turns: number; share: number } | null;
   model: GlobalCatalogModel;
   override: GlobalModelOverride | undefined;
   canEdit: boolean;
@@ -87,6 +91,29 @@ export default function ModelDetail({
           {v.overridden ? "手动配置" : catalogSource ? enumLabel(catalogSource) : "-"}
         </Prop>
       </PropGroup>
+
+      {usage !== undefined && (
+        <section className="prop-group md-use">
+          <h3>近 7 天用量</h3>
+          {usage === null ? (
+            <p className="muted">用量读不到</p>
+          ) : usage.tokens ? (
+            <>
+              <div className="md-use-top">
+                <Ring value={usage.share} size={60} tone="info" label={`${Math.round(usage.share)}%`} />
+                <span>占这个引擎近 7 天 Token 的 <b>{Math.round(usage.share)}%</b></span>
+              </div>
+              <div className="md-use-kv">
+                <span><em>Token</em><b>{fmt(usage.tokens)}</b></span>
+                <span><em>轮次</em><b>{usage.turns}</b></span>
+                <span><em>费用</em><b>{fmtCost(usage.cost)}</b></span>
+              </div>
+            </>
+          ) : (
+            <p className="md-use-idle">近 7 天没人用这个模型</p>
+          )}
+        </section>
+      )}
 
       <PropGroup title="推理档位">
         <Prop label="推理档位">
