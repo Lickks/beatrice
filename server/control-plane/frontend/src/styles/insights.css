@@ -76,9 +76,11 @@ a.ins-row:hover { background: var(--hover-soft); }
 .qbar-code { display: flex; align-items: center; gap: 6px; margin: 0; }
 .qbar-code input { width: 220px; flex: none; }
 .qbar-code button { flex: none; height: 34px; min-height: 0; white-space: nowrap; }
-.qchip { position: relative; display: inline-flex; align-items: center; height: 32px; border: 1px dashed var(--line-strong); border-radius: var(--r-sm); }
-.qchip.is-set { border-style: solid; background: var(--hover-soft); }
-.qchip-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; min-height: 0; padding: 0 10px; border: 0; border-radius: 5px; background: none; color: var(--t3); font-size: 13px; font-weight: 400; }
+.qchip { position: relative; display: inline-flex; align-items: center; height: 34px; border: 1px solid var(--line); border-radius: var(--r); background: var(--card); }
+.qchip:hover { border-color: var(--line-strong); }
+.qchip.is-set { border-color: var(--accent-line); background: var(--accent-soft); }
+.qchip.is-set .qchip-btn .val { color: var(--accent-fg); }
+.qchip-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; min-height: 0; padding: 0 10px; border: 0; border-radius: 5px; background: none; color: var(--t3); font-size: 13px; font-weight: 400; }
 .qchip-btn:hover:not(:disabled) { background: var(--hover); color: var(--t1); }
 .qchip.is-set .qchip-btn { padding-right: 6px; }
 .qchip-btn .k { color: var(--t3); }
@@ -156,3 +158,6 @@ a.ins-row:hover { background: var(--hover-soft); }
 .rank5-track i { display: block; height: 100%; border-radius: 3px; background: var(--ok); }
 .rank5-sub { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--t3); }
 .stat-cur { font-family: var(--font-num); font-size: 16px; font-weight: 600; }
+.rel-plats { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.rel-plats .tag { font-family: var(--mono); font-size: 11px; }
+.rel-plats .tag.off { opacity: .55; }

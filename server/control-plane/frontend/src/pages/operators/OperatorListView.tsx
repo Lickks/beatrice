@@ -220,7 +220,7 @@ export default function OperatorListView({
             <div className="acc-cell-id">
               <div className="acc-cell-name">
                 <b title={row.username}>{accountName(row)}</b>
-                {isAi(row) && <span className="tag">数字员工</span>}
+                {isAi(row) && <span className="tag info">数字员工</span>}
                 {life !== "active" && <span className="tag">{lifecycleLabel(life)}</span>}
                 {isAi(row) && !row.employee && <span className="tag">空间已删</span>}
               </div>
@@ -244,7 +244,7 @@ export default function OperatorListView({
       <Stats>
         <Stat icon={<IconUsers />} label="账号" value={rows.length} sub={`真人 ${rows.length - ai} · 数字员工 ${ai}`} />
         <Stat icon={<IconCheck />} label="启用" value={rows.filter((row) => lifecycleOf(row) === "active").length} sub={`工作区 ${rows.reduce((sum, row) => sum + workspaceCount(row), 0)} 个`} />
-        <Stat icon={<IconServer />} label="未分配节点" value={unassigned.length} sub={unassigned.length ? "需要分配后才能使用" : "已全部分配"} />
+        <Stat icon={<IconServer />} tone={unassigned.length ? "warn" : undefined} label="未分配节点" value={unassigned.length} sub={unassigned.length ? "需要分配后才能使用" : "已全部分配"} />
         <Stat icon={<IconSpark />} label="运行中会话" value={sessionCountTotal(rows)} />
       </Stats>
 
@@ -279,7 +279,7 @@ export default function OperatorListView({
             <input
               ref={searchRef}
               aria-label="搜索账号"
-              placeholder="搜索账号 / 员工 / 空间 / Unix 身份，按 / 聚焦"
+              placeholder="搜索账号、员工、空间或 Unix 身份"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Escape") { setQuery(""); searchRef.current?.blur(); } }}

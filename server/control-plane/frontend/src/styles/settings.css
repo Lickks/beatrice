@@ -6,7 +6,7 @@
 .set-nav h1 { font-size: 18px; font-weight: 600; line-height: 28px; letter-spacing: -0.01em; margin: 0 0 18px; padding: 0 12px; }
 .set-nav .grp { margin-bottom: 0; }
 .set-nav .nav { height: 34px; }
-.set-nav .nav.on, .set-nav .nav.on:hover:not(:disabled) { background: var(--sel); color: var(--t1); }
+
 .set-c { padding: 28px 40px 120px 16px; min-width: 0; }
 .set-in { display: flex; flex-direction: column; gap: 28px; }
 @media (max-width: 860px) {
@@ -92,7 +92,7 @@
 
 /* 额度页：本档用量 = 格内填充条 + Token 数 */
 .mp-used { display: inline-flex; align-items: center; gap: 10px; }
-.mp-used .meter.fill { width: 120px; }
+.mp-used .meter.fill { width: 180px; max-width: 180px; }
 .mp-used > span:last-child { font-size: 13px; color: var(--t3); font-variant-numeric: tabular-nums; }
 
 /* 额度重置记录：抽屉和账号用量页共用的两行列表 */
@@ -105,6 +105,16 @@
 .aside-stat-act { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 
 /* 模型卡片墙 */
-.mp-card.on { border-color: var(--t4); }
+.mp-card.on { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft); }
+.mp-ava { width: 38px !important; height: 38px !important; border-radius: 10px !important; font-weight: 700; }
+.mp-ava.claude { background: color-mix(in srgb, #d97757 16%, transparent); color: #e08a6b; box-shadow: inset 0 0 0 1px color-mix(in srgb, #d97757 30%, transparent); }
+.mp-ava.codex { background: color-mix(in srgb, var(--c-blue) 14%, transparent); color: var(--c-blue); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-blue) 28%, transparent); }
+.mp-card .efforts { display: flex; flex-wrap: wrap; gap: 6px; }
+.mp-card .efforts span { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--card-soft); color: var(--t3); font-size: 12px; font-weight: 500; }
+.mp-card .efforts span + span::before { content: none; }
+.mp-card .efforts .on { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-fg); }
+.mp-card .efforts .on::after { content: '默认'; margin-left: 4px; font-size: 10.5px; opacity: .8; }
+.mp-go { color: var(--t4); transition: color .15s; }
+.mp-card:hover .mp-go { color: var(--accent-fg); }
 .mp-card .ent-kv dd.mp-small { font-family: var(--font); font-size: 13px; font-weight: 500; }
 .mp-efforts { min-height: 18px; font-size: 12px; }

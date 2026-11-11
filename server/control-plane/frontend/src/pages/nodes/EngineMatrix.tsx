@@ -6,7 +6,7 @@ import { useAuth } from "../../auth";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { dotTone } from "../../components/nodeResources";
 import { nodeStatus } from "../../components/NodeSelect";
-import { EmptyState, Section, StatusDot, toast, type Tone } from "../../components/ui";
+import { EmptyState, MoreMenu, Section, StatusDot, toast, type Tone } from "../../components/ui";
 import { elapsedText, failureText, progressOf, type Progress } from "./engineProgress";
 import { ENGINE_KEYS, engineLabel, message, type Versions } from "./shared";
 
@@ -168,7 +168,8 @@ export default function EngineMatrix({
 
   const confirmByEngine = ENGINE_KEYS.map((engine) => ({ engine, rows: confirmItems.filter((item) => item.engine === engine) })).filter((group) => group.rows.length);
 
-  const summary = picked.size ? `已选 ${picked.size} 项` : outdated.length ? `${outdated.length} 项可更新` : cells.length ? "全部是最新" : "";
+  const unknown = cells.filter((item) => item.phase === "unknown").length;
+  const summary = picked.size ? `已选 ${picked.size} 项` : outdated.length ? `${outdated.length} 项可更新` : unknown ? `${unknown} 项读不到版本` : upToDate ? "全部是最新" : "";
   return <>
     <Section
       title="引擎版本"
@@ -194,7 +195,7 @@ export default function EngineMatrix({
             {check(colIds(engine), `选择 ${engineLabel(engine)} 整列`)}
             <b>{engineLabel(engine)}</b>
             <span className="nw-sub">最新 <span className="mono">{latest[engine] || (checking ? "检查中…" : "未检查")}</span></span>
-            {update?.nodes && <button type="button" className="quiet sm" title={`回滚所有节点的 ${engineLabel(engine)}`} disabled={!!busy || busyEngines.has(engine)} onClick={() => void rollback(engine)}>全部回滚</button>}
+            {update?.nodes && <MoreMenu small label={`${engineLabel(engine)} 的更多操作`} items={[{ key: "rollback", label: `回滚所有节点的 ${engineLabel(engine)}`, danger: true, disabled: !!busy || busyEngines.has(engine), onClick: () => void rollback(engine) }]} />}
           </span>)}
         </div>
         {nodes.map((node) => {

@@ -329,7 +329,7 @@ export default function ModelsPage() {
         {test.ok ? "成功" : "失败"}{test.latencyMs !== undefined && ` · ${test.latencyMs} ms`}
       </span>
     ) : (
-      <span className="faint">未测试</span>
+      <span className="tag">未测试</span>
     );
   };
 
@@ -382,17 +382,18 @@ export default function ModelsPage() {
             </EmptyState>
           ) : layout === "cards" ? (
             <div ref={tableRef}>
-              <CardGrid min={280}>
+              <CardGrid min={420}>
                 {visible.map((m) => {
                   const v = modelView(m, overrides[m.id], canEdit);
                   return (
                     <button type="button" key={m.id} data-id={m.id} className={`ent mp-card${m.id === (selectedId ?? highlightId) ? " on" : ""}`} onClick={() => { setHighlightId(m.id); openModel(m.id); }}>
                       <div className="ent-head">
+                        <span className={`ava mp-ava ${engine}`}>{MODEL_ENGINE_LABELS[engine].slice(0, 1)}</span>
                         <span className="ent-title">
                           <b>{v.oneshot && <span className="mp-star" title="辅助模型">★</span>}{v.name}</b>
                           <small className="mono">{m.id}</small>
                         </span>
-                        {(v.manual || v.overridden) && <span className="pill">{v.manual ? "手工添加" : "已覆盖"}</span>}
+                        {v.manual || v.overridden ? <span className="tag purple" title={v.manual ? "管理员手工加进目录的模型" : "显示名、上下文或档位被管理员改过"}>{v.manual ? "手工添加" : "已覆盖"}</span> : <span className="tag">目录</span>}
                       </div>
                       <dl className="ent-kv">
                         <div><dt>上下文</dt><dd>{v.window ? fmtWindow(v.window) : "-"}</dd></div>
@@ -401,9 +402,10 @@ export default function ModelsPage() {
                       </dl>
                       <div className="mp-efforts">{efforts(m)}</div>
                       <div className="ent-foot">
-                        <span>连接</span>
-                        <span className="sp" />
+                        <span>连接测试</span>
                         {testCell(m.id)}
+                        <span className="sp" />
+                        <span className="mp-go">配置与测试 →</span>
                       </div>
                     </button>
                   );

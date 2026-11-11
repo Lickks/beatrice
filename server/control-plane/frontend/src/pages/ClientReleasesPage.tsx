@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
-import { BackLink, Card, DetailPage, EmptyState, ErrorBar, PageBody, PageHeader, Stat, Stats, StatusDot } from "../components/ui";
+import { BackLink, Card, DetailPage, EmptyState, ErrorBar, PageBody, PageHeader, Segmented, Stat, Stats, Toolbar, usePersistedState } from "../components/ui";
 import { IconBox, IconLayers, IconPlus, IconRefresh } from "../icons";
 import "../styles/insights.css";
 import { errText } from "./insights/format";
@@ -78,6 +78,9 @@ export default function ClientReleasesPage() {
   );
   const detail = creating || selected;
   const count = (status: Release["status"]) => rows.filter((r) => r.status === status).length;
+  // 默认只看还有效的版本（已发布 + 草稿），撤回的历史版本切到「已撤回」再看
+  const [scope, setScope] = usePersistedState<"live" | Release["status"] | "all">("releases.scope", "live");
+  const shown = sorted.filter((r) => (scope === "all" ? true : scope === "live" ? r.status !== "withdrawn" : r.status === scope));
 
   return (
     <>
@@ -114,12 +117,26 @@ export default function ClientReleasesPage() {
           <PageBody>
             {err && <ErrorBar onRetry={() => void load()}>{err}</ErrorBar>}
             <Stats>
-              <Stat icon={<IconBox />} label="当前版本" value={currentVersion ? `v${currentVersion}` : "—"} />
-              <Stat label="草稿" value={count("draft")} />
+              <Stat icon={<IconBox />} tone={currentVersion ? "ok" : "warn"} label="当前版本" value={currentVersion ? `v${currentVersion}` : "—"} sub={currentVersion ? rows.find((r) => r.version === currentVersion)?.date || undefined : "还没有发布过版本"} />
+              <Stat label="草稿" value={count("draft")} sub={count("draft") ? "发布前可继续上传安装包" : "没有草稿"} />
               <Stat label="已撤回" value={count("withdrawn")} />
               <Stat icon={<IconLayers />} label="版本总数" value={rows.length} />
             </Stats>
             {rows.length ? (
+              <>
+              <Toolbar end={<span className="toolbar-count">{shown.length} 个版本</span>}>
+                <Segmented
+                  value={scope}
+                  onChange={setScope}
+                  options={[
+                    { value: "live", label: `有效 ${rows.length - count("withdrawn")}` },
+                    { value: "draft", label: `草稿 ${count("draft")}` },
+                    { value: "published", label: `已发布 ${count("published")}` },
+                    { value: "withdrawn", label: `已撤回 ${count("withdrawn")}` },
+                    { value: "all", label: `全部 ${rows.length}` },
+                  ]}
+                />
+              </Toolbar>
               <div className="ltable">
                 <table>
                   <thead>
@@ -131,20 +148,27 @@ export default function ClientReleasesPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {sorted.map((r) => {
+                    {shown.map((r) => {
                       const st = statusOf(r, r.version === currentVersion);
+                      const have = PLATFORMS.filter((p) => r.assets?.[p]);
                       return (
                         <tr key={r.version} className="clickable" onClick={() => go({ v: r.version })}>
                           <td><div className="cell-main"><b className="mono">v{r.version}</b></div></td>
-                          <td><StatusDot tone={st.tone}>{st.label}</StatusDot></td>
-                          <td>{r.date || "—"}</td>
-                          <td>{Object.keys(r.assets ?? {}).length} / {PLATFORMS.length}</td>
+                          <td><span className={`badge ${st.tone === "ok" ? "ok" : st.tone === "warn" ? "warn" : "neutral"}`}>{st.label}</span></td>
+                          <td className="num-l">{r.date || "—"}</td>
+                          <td>
+                            <span className="rel-plats">
+                              {PLATFORMS.map((p) => <span key={p} className={`tag${have.includes(p) ? " ok" : " off"}`} title={have.includes(p) ? "已上传" : "未上传"}>{p}</span>)}
+                            </span>
+                          </td>
                         </tr>
                       );
                     })}
                   </tbody>
                 </table>
+                {!shown.length && <EmptyState>这一类下没有版本</EmptyState>}
               </div>
+              </>
             ) : (
               <EmptyState loading={loading}>{loaded ? "还没有版本，点右上角「新建发版」。" : undefined}</EmptyState>
             )}

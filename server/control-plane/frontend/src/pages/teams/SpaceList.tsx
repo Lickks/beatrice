@@ -45,9 +45,9 @@ export default function SpaceList({
   return (
     <>
       <Stats>
-        <Stat icon={<IconLayers />} label="团队空间" value={spaces.length} sub={totals.risky ? `${totals.risky} 个有风险` : "没有风险"} />
+        <Stat icon={<IconLayers />} tone={totals.risky ? "warn" : undefined} label="团队空间" value={spaces.length} sub={totals.risky ? `${totals.risky} 个有风险` : "没有风险"} />
         <Stat icon={<IconUsers />} label="数字员工" value={totals.employees} sub={orphans.length ? `遗留 ${orphans.length} 个，在下方清理` : "没有遗留员工"} />
-        <Stat icon={<IconSpark />} label="近 7 天运行" value={totals.runs} sub={totals.failed ? <span className="tag bad">{totals.failed} 次失败</span> : "没有失败"} />
+        <Stat icon={<IconSpark />} tone={totals.failed ? "bad" : undefined} label="近 7 天运行" value={totals.runs} sub={totals.failed ? <span className="tag bad">{totals.failed} 次失败</span> : "没有失败"} />
         <Stat icon={<IconUsage />} label="近 7 天 Token" value={fmt(totals.tokens)} sub={`费用 ${fmtCost(totals.cost)}`} />
       </Stats>
 

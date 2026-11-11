@@ -114,7 +114,7 @@ function UsageGroup({ ctx }: { ctx: DetailCtx }) {
       />
       <div className="aside-stat">
         <span className="aside-stat-top"><span>近 7 天</span><b>{daily.length ? tokens(weekTokens) : "—"}{daily.length > 0 && <small>Token</small>}</b></span>
-        {daily.length ? (
+        {daily.length && weekTokens > 0 ? (
           <div className="acc-mini">
             {daily.map((d, i) => {
               const n = Number(d.total_tokens || 0);
@@ -128,7 +128,7 @@ function UsageGroup({ ctx }: { ctx: DetailCtx }) {
             })}
           </div>
         ) : (
-          <span className="aside-stat-sub">节点没有返回近 7 天用量</span>
+          <span className="aside-stat-sub">{daily.length ? "近 7 天没有用量" : "节点没有返回近 7 天用量"}</span>
         )}
       </div>
     </PropGroup>

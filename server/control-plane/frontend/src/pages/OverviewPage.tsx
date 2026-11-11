@@ -354,6 +354,7 @@ export default function OverviewPage() {
           />
           <Stat
             icon={<IconLayers />}
+            tone={spaceTotals.failed ? "bad" : spaceTotals.risky ? "warn" : undefined}
             label="团队空间"
             value={teams.data ? spaceList.length : "—"}
             sub={teams.data ? `${spaceTotals.employees} 员工 · 7 天运行 ${spaceTotals.runs}` : teams.err ? "读取失败" : "加载中"}

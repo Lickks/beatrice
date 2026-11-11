@@ -526,7 +526,7 @@ export function Stats({ children }: { children: ReactNode }) {
 }
 
 /** 指标带里的一格：标签、大数字、副行；icon 放在左侧图标块里，viz 是右侧的小图（Ring / 迷你图）。 */
-export function Stat({ label, value, unit, sub, icon, viz, onClick }: { label: ReactNode; value: ReactNode; unit?: ReactNode; sub?: ReactNode; icon?: ReactNode; viz?: ReactNode; onClick?: () => void }) {
+export function Stat({ label, value, unit, sub, icon, viz, tone, onClick }: { label: ReactNode; value: ReactNode; unit?: ReactNode; sub?: ReactNode; icon?: ReactNode; viz?: ReactNode; /** 指标本身有好坏含义时才传：绿=健康，琥珀=要留意，红=有问题 */ tone?: Tone; onClick?: () => void }) {
   const body = (
     <>
       {icon && <span className="stat-ic">{icon}</span>}
@@ -543,11 +543,11 @@ export function Stat({ label, value, unit, sub, icon, viz, onClick }: { label: R
     </>
   );
   return onClick ? (
-    <button type="button" className="stat stat-btn" onClick={onClick}>
+    <button type="button" className={`stat stat-btn${tone ? ` tone-${tone}` : ""}`} onClick={onClick}>
       {body}
     </button>
   ) : (
-    <div className="stat">{body}</div>
+    <div className={`stat${tone ? ` tone-${tone}` : ""}`}>{body}</div>
   );
 }
 

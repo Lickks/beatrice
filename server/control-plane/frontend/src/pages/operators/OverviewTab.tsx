@@ -31,7 +31,7 @@ export default function OverviewTab({ ctx }: { ctx: DetailCtx }) {
       {isAiAccount(operator) && <EmployeeCard operator={operator} />}
       <Section
         title={<>运行中的会话 {!nodeError && <span className="muted">{String(runningTotal)}</span>}</>}
-        actions={<button type="button" className="danger sm" disabled={ctx.busy || !!nodeError} onClick={() => ctx.confirm("stop")}>停止运行时</button>}
+        actions={running.length > 0 ? <button type="button" className="danger sm" disabled={ctx.busy || !!nodeError} onClick={() => ctx.confirm("stop")}>停止运行时</button> : <span className="tag">{nodeError ? "不可用" : "空闲"}</span>}
       >
         {running.length === 0 ? (
           <p className="muted acc-empty">{nodeError ? "归属节点不可用，无法读取。" : "当前没有运行中的会话。"}</p>

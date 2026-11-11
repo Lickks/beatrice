@@ -219,10 +219,9 @@ export default function QuotasPage() {
         ))}
 
         <Stats>
-          <Stat icon={<IconUsers />} label="账号" value={rows.length} />
-          <Stat label="接近上限" value={nearCount} sub="本档已用 ≥ 80%" onClick={nearCount ? () => setFilter("near") : undefined} />
+          <Stat icon={<IconUsers />} label="账号" value={rows.length} sub={`本档合计已用 ${tokens(usedTotal)} Token`} />
+          <Stat icon={<IconUsage />} tone={nearCount ? "warn" : undefined} label="接近上限" value={nearCount} sub="本档已用 ≥ 80%" onClick={nearCount ? () => setFilter("near") : undefined} />
           <Stat label="单独设置" value={customCount} sub={`其余 ${Math.max(0, rows.length - customCount)} 个跟随默认`} />
-          <Stat icon={<IconUsage />} label="本档已用" value={tokens(usedTotal)} sub="全部账号合计 Token" />
           <Stat
             label="默认上限"
             value={
@@ -235,7 +234,7 @@ export default function QuotasPage() {
               />
             }
             unit={savedDefaultM === "0" ? undefined : "M / 5 小时"}
-            sub="点数字修改 · 未单独设置的账号按它算，0 为不限"
+            sub="点数字修改，0 为不限"
           />
         </Stats>
 
@@ -277,7 +276,7 @@ export default function QuotasPage() {
                 <th>本档重置</th>
                 <th>上限</th>
                 <th>来源</th>
-                <th className="w-3" aria-label="操作" />
+                <th className="w-3">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -318,7 +317,7 @@ export default function QuotasPage() {
                       )}
                     </td>
                     <td className="sub">
-                      {row.node_missing ? "" : sourceOf(row)}
+                      {row.node_missing ? "" : <span className={`tag${row.token_quota_5h != null ? " info" : ""}`}>{sourceOf(row)}</span>}
                       {!row.node_missing && row.token_quota_5h != null && (
                         <button type="button" className="quiet sm quota-reset" disabled={busy} onClick={() => void saveOne(row, null).catch((e) => notifyErr(errorMessage(e)))}>恢复默认</button>
                       )}

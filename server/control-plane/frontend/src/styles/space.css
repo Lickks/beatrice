@@ -4,8 +4,12 @@ button.space-link:hover:not(:disabled) { background: none; text-decoration-color
 .space-ellipsis { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 td.nw { white-space: nowrap; }
 .tag.space-tag-tmp, .tag.space-tag-cache, .tag.space-tag-regenerable, .tag.space-tag-workspace, .tag.space-tag-orphan, .tag.space-tag-engine_old, .tag.space-tag-log { background: color-mix(in srgb, var(--blue) 12%, var(--card)); color: var(--blue); }
-.space-num { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 400; color: var(--t2); white-space: nowrap; }
-.space-num input { width: 52px; padding: 2px 6px; text-align: right; font-variant-numeric: tabular-nums; }
+/* 数字筛选：一个 32px 的框，左边条件名、中间数字、右边单位，三段连在一起 */
+.space-num { display: inline-flex; align-items: center; height: 34px; border: 1px solid var(--line); border-radius: var(--r); background: var(--card); font-size: 13px; font-weight: 400; color: var(--t3); white-space: nowrap; overflow: hidden; }
+.space-num:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft); }
+.space-num .k { padding: 0 8px 0 10px; color: var(--t3); }
+.space-num input { width: 48px; height: 100%; padding: 0 4px; border: 0; border-radius: 0; background: none; text-align: right; color: var(--t1); font-variant-numeric: tabular-nums; box-shadow: none !important; }
+.space-num .u { padding: 0 10px 0 4px; color: var(--t4); }
 .toolbar .space-num { flex-direction: row; }
 .space-pick { max-height: 420px; overflow: auto; }
 .space-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px 24px; }

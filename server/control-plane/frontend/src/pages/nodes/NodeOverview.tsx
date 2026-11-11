@@ -72,7 +72,7 @@ export default function NodeOverview({
   };
 
   const stats = <Stats>
-    <Stat icon={<IconServer />} label="在线节点" value={totals.online} unit={`/ ${rows.length}`} viz={<Ring value={rows.length ? (totals.online / rows.length) * 100 : 0} tone={totals.online === rows.length ? "ok" : "warn"} label={`${rows.length ? Math.round((totals.online / rows.length) * 100) : 0}%`} />} />
+    <Stat icon={<IconServer />} tone={totals.online === rows.length ? "ok" : "warn"} label="在线节点" value={totals.online} unit={`/ ${rows.length}`} viz={<Ring value={rows.length ? (totals.online / rows.length) * 100 : 0} tone={totals.online === rows.length ? "ok" : "warn"} label={`${rows.length ? Math.round((totals.online / rows.length) * 100) : 0}%`} />} />
     <Stat icon={<IconUsers />} label="账号" value={totals.users} />
     <Stat icon={<IconLayers />} label="活动会话" value={totals.sessions} sub={`Agent 进程 ${totals.processes}`} />
     <Stat icon={<IconBox />} label="内存合计" value={totals.memTotal ? bytes(totals.memUsed) : "—"} sub={totals.memTotal ? `共 ${bytes(totals.memTotal)}` : "不可用"} viz={totals.memTotal ? <Ring value={(totals.memUsed / totals.memTotal) * 100} label={`${Math.round((totals.memUsed / totals.memTotal) * 100)}%`} /> : undefined} />

@@ -33,6 +33,7 @@ import { addDaysISO, errText } from "./insights/format";
 import { Chip, OptionList, QueryBar, useUrlParams } from "./insights/query";
 
 const KIND_LABELS: Record<string, string> = { service: "进程日志", daemon: "守护进程", client: "客户端上报" };
+const KIND_TONES: Record<string, string> = { service: "info", daemon: "cyan", client: "purple" };
 
 /** 服务端日志按北京时间分天，页面上的日期和时间都按它显示，跟浏览器所在时区无关。 */
 const LOG_TIME_ZONE = "Asia/Shanghai";
@@ -209,19 +210,19 @@ export default function LogsPage() {
 
   const cols: Col<LogFileEntry>[] = [
     { key: "name", label: "文件", w: "2.2fr", sort: (f) => f.name, render: (f) => <span className="c fname" title={f.name}>{f.name}</span> },
-    { key: "kind", label: "类别", w: "110px", sort: (f) => f.kind, render: (f) => <span className="c t2">{KIND_LABELS[f.kind] || f.group}</span> },
+    { key: "kind", label: "类别", w: "110px", sort: (f) => f.kind, render: (f) => <span className="c"><span className={`tag ${KIND_TONES[f.kind] || ""}`}>{KIND_LABELS[f.kind] || f.group}</span></span> },
     { key: "owner", label: "归属", w: "1.2fr", sort: (f) => (f.kind === "service" ? f.node_name || f.node_id : f.owner), render: (f) => <span className="c t2">{f.kind === "service" ? f.node_name || f.node_id : textOf(f.owner)}</span> },
     { key: "size", label: "大小", w: "90px", align: "r", sort: (f) => Number(f.bytes || 0), render: (f) => <span className="c r num">{bytes(f.bytes)}</span> },
     { key: "mtime", label: "更新时间（北京时间）", w: "190px", align: "r", sort: (f) => Number(f.mtimeMs || 0), render: (f) => <span className="c r num">{time(f.mtimeMs)}</span> },
     {
       key: "dl",
       label: "",
-      w: "90px",
+      w: "48px",
       align: "r",
       render: (f) => (
         <span className="c r">
-          <button className="quiet sm" disabled={busy} onClick={() => void downloadFile(f)} type="button">
-            <IconDownload />下载
+          <button className="icon-btn" title="下载" aria-label={`下载 ${f.name}`} disabled={busy} onClick={() => void downloadFile(f)} type="button">
+            <IconDownload />
           </button>
         </span>
       ),

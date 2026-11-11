@@ -14,8 +14,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
 import { AccountLabel, accountText, useAccountIndex } from "../components/AccountLabel";
-import { Copyable, ErrorBar, PageBody, PageHeader, RelTime } from "../components/ui";
-import { IconRefresh } from "../icons";
+import { Copyable, ErrorBar, PageBody, PageHeader, RelTime, Section } from "../components/ui";
+import { IconRefresh, IconShield } from "../icons";
 import "../styles/insights.css";
 import { DataGrid, type Col } from "./insights/DataGrid";
 import { Expand } from "./insights/Expand";
@@ -192,30 +192,50 @@ export default function CompliancePage() {
           </ErrorBar>
         ))}
 
-        <DataGrid
-          title="按账号汇总"
-          desc="点一行只看该账号的明细，再点取消"
-          cols={sumCols}
-          rows={rows}
-          rowKey={(r) => r.operator}
-          onRowClick={(r) => toggle(r.operator)}
-          rowClass={(r) => (r.operator === account ? "on" : "")}
-          loading={loading && !data}
-          empty="这段时间没有人触发官方分类器。"
-          defaultSort={{ key: "recent", dir: "desc" }}
-        />
+        {data && !loading && rows.length === 0 && detail.length === 0 ? (
+          <Section title="命中情况" desc={`${rangeHead}${hasFilter ? " · 已筛选" : ""}`}>
+            <div className="empty-hero">
+              <span className="empty-hero-ic"><IconShield /></span>
+              <h3>{rangeHead}没有人触发官方分类器</h3>
+              <p>Claude 和 Codex 拒答时会在这里留一条记录：哪个账号、哪个会话、什么分类、拒答说明。按账号汇总，点账号看明细。</p>
+              <div className="empty-hero-act">
+                {rangeState.range !== "all" && (
+                  <button type="button" className="secondary" onClick={() => setRange({ range: "all", from: "", to: "" })}>看全部时间</button>
+                )}
+                {hasFilter && (
+                  <button type="button" className="secondary" onClick={() => patch({ engine: undefined, op: undefined })}>清除筛选</button>
+                )}
+              </div>
+            </div>
+          </Section>
+        ) : (
+          <>
+          <DataGrid
+            title="按账号汇总"
+            desc="点一行只看该账号的明细，再点取消"
+            cols={sumCols}
+            rows={rows}
+            rowKey={(r) => r.operator}
+            onRowClick={(r) => toggle(r.operator)}
+            rowClass={(r) => (r.operator === account ? "on" : "")}
+            loading={loading && !data}
+            empty="这段时间没有人触发官方分类器。"
+            defaultSort={{ key: "recent", dir: "desc" }}
+          />
 
-        <DataGrid
-          title="命中明细"
-          desc={`${detail.length} 条${account ? ` · 只看 ${textOf(account)}` : ""} · 每个节点最多取最近 200 条`}
-          cols={hitCols}
-          rows={detail}
-          rowKey={(h) => h.id}
-          loading={loading && !data}
-          empty="这段时间内没有明细。"
-          defaultSort={{ key: "t", dir: "desc" }}
-          minWidth={1080}
-        />
+          <DataGrid
+            title="命中明细"
+            desc={`${detail.length} 条${account ? ` · 只看 ${textOf(account)}` : ""} · 每个节点最多取最近 200 条`}
+            cols={hitCols}
+            rows={detail}
+            rowKey={(h) => h.id}
+            loading={loading && !data}
+            empty="这段时间内没有明细。"
+            defaultSort={{ key: "t", dir: "desc" }}
+            minWidth={1080}
+          />
+          </>
+        )}
       </PageBody>
     </>
   );

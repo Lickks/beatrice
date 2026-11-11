@@ -186,7 +186,7 @@ export default function LdapDirectoryPage() {
               <Toolbar end={<span className="toolbar-count">{shown.length === entries.length ? `共 ${entries.length} 个` : `筛出 ${shown.length} / ${entries.length}`}</span>}>
                 <label className="input">
                   <IconSearch />
-                  <input aria-label="搜索域账号" placeholder="搜索域账号 / 姓名 / 邮箱 / 部门 / Beatrice 账号" value={query} onChange={(e) => setQuery(e.target.value)} />
+                  <input aria-label="搜索域账号" placeholder="搜索域账号、姓名、邮箱或部门" value={query} onChange={(e) => setQuery(e.target.value)} />
                 </label>
                 {depts.length > 0 && (
                   <select aria-label="部门" className={`acc-fsel${dept ? " on" : ""}`} value={dept} onChange={(e) => setDept(e.target.value)}>

@@ -124,9 +124,9 @@ export default function CleanTab({
           <select aria-label="状态" value={filters.state} onChange={(e) => setF({ state: e.target.value as Filters["state"] })}>
             <option value="">全部状态</option><option value="active">启用中</option><option value="inactive">已停用 / 已归档</option>
           </select>
-          <label className="space-num">配额 ≥ <input inputMode="numeric" value={filters.quota} onChange={(e) => setF({ quota: e.target.value.replace(/\D/g, "") })} />%</label>
-          <label className="space-num">占用 ≥ <input inputMode="decimal" value={filters.usedGb} onChange={(e) => setF({ usedGb: e.target.value.replace(/[^\d.]/g, "") })} />GB</label>
-          <label className="space-num"><input inputMode="numeric" value={filters.idleDays} onChange={(e) => setF({ idleDays: e.target.value.replace(/\D/g, "") })} />天没活动</label>
+          <label className="space-num"><span className="k">配额 ≥</span><input inputMode="numeric" placeholder="—" value={filters.quota} onChange={(e) => setF({ quota: e.target.value.replace(/\D/g, "") })} /><span className="u">%</span></label>
+          <label className="space-num"><span className="k">占用 ≥</span><input inputMode="decimal" placeholder="—" value={filters.usedGb} onChange={(e) => setF({ usedGb: e.target.value.replace(/[^\d.]/g, "") })} /><span className="u">GB</span></label>
+          <label className="space-num"><span className="k">闲置 ≥</span><input inputMode="numeric" placeholder="—" value={filters.idleDays} onChange={(e) => setF({ idleDays: e.target.value.replace(/\D/g, "") })} /><span className="u">天</span></label>
           <button type="button" className="quiet sm" onClick={() => setFilters(NO_FILTERS)}>清除筛选</button>
         </Toolbar>
         <div className="ltable space-pick">
