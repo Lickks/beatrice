@@ -36,8 +36,6 @@ TEAM_FAKE_PRELUDE = fake({"tool": "issue_get", "input": {"issue_id": ASSIGNED_IS
 #: 数字员工收尾时把任务交给人看（真模型照提示词也这么做）。不交代就结束，平台会再派一轮「下一步检查」的纠偏运行，
 #: 用例等到的就成了那一轮。脚本里放在最后一句文字前。
 HAND_IN = {"tool": "issue_status", "input": {"issue_id": ASSIGNED_ISSUE, "status": "in_review"}}
-#: 评论叫起来的一轮只能回在触发评论的线程里：提示词里给了 ``"parent": "tcmt_…"``，脚本里发评论时带上它。
-REPLY_PARENT = '{{recall:"parent": "(tcmt_[0-9a-f]+)"}}'
 
 
 def acc_name(kind: str) -> str:

@@ -145,12 +145,14 @@ def test_inbound_pipeline_binding_commands_and_group(cp: Cp, me: Node) -> None:
 
 
 @pytest.mark.case("W-1154")
-@pytest.mark.parametrize("engine", ["claude"])
+@pytest.mark.weekly
+@pytest.mark.slow(900)
+@pytest.mark.parametrize("engine", ENGINES)
 def test_run_result_goes_back_to_platform(cp: Cp, me: Node, engine: str) -> None:
     with team_space(cp, me, engine) as (sid, emp):
         inst = connect_test(me, emp)
         bind_marcus(inst)
-        res = inbound(inst, fake({"text": "acc-pong"}), mid="acc-ask-1")
+        res = inbound(inst, "这一条只回复 acc-pong 这几个字，不要别的。", mid="acc-ask-1")
         assert res["outcome"] == "ingested", res
         deadline, sent = time.time() + RUN_TIMEOUT, []
         while time.time() < deadline:
@@ -400,10 +402,12 @@ def _upload_answer(cmd: dict[str, Any]) -> dict[str, Any]:
 
 
 @pytest.mark.case("W-1163")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
 def test_weaver_reply_files_go_back(cp: Cp, me: Node, engine: str) -> None:
     with weaver_employee(cp, me, _upload_answer, engine) as (sid, emp, secret, plugin):
-        ask = fake({"tool": "attachment_upload", "input": {"filename": "acc-file.txt", "content": "acc-pong"}}, {"text": "好了"})
+        ask = ("用 attachment_upload 上传一个文本文件，文件名 acc-file.txt，内容只写 acc-pong。上传完只回复「好了」两个字。")
         assert weaver_callback(secret, event="7", text=ask, mid=acc_name("m")).status == 200
         files = plugin.sent("/send/sendSingleMsg", RUN_TIMEOUT, match=lambda p: "file" in p)
         assert files[0]["file"]["nm"] == "acc-file.txt" and files[0]["reciver"] == {"cid": "acc-cid", "uid": "acc-uid"}

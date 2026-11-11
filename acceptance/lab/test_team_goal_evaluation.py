@@ -301,7 +301,10 @@ def test_evaluation_on_ssh_project_finds_goal_not_met_and_next_iteration_starts(
             assert_evaluation_reported(ev)
             assert (g["status"], g["paused"]) == ("running", False), f"{g['status']} {g['pause_reason']}"
             assert g["evaluated"]["met"] < g["evaluated"]["total"], g["evaluated"]
-            assert "submitted" in events(g) and "evaluation_failed" in events(g), events(g)
+            # 结论在评估调工具时就记下了；「评估没通过」和账本里那次失败的尝试要等评估这一轮结束才写
+            g = wait_for("评估没过记进时间线", when(lambda: goal(me, gid), lambda x: "evaluation_failed" in events(x)),
+                         timeout=180)
+            assert "submitted" in events(g), events(g)
             failed = [a for a in g["ledger"]["attempts"] if a["title"].startswith("Evaluation: not achieved yet")]
             assert failed and failed[0]["status"] == "failed", g["ledger"]["attempts"]
             # 没过：立即开下一轮，不等退避
