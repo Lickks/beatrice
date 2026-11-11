@@ -20,6 +20,9 @@ Multica 在客户端算，我们在服务端算好下发），表里没有的模
 - ``GET /team/v1/spaces/{id}/usage/employee-run-counts``  按数字员工近 30 天建出的运行数（照 Multica ``agent-run-counts``：
   按创建时间、含进行中的），列表「运行次数」列；看不见的数字员工同样不出
 
+汇总里的 ``unreported_count``：开始、结束都有却一个 token 都没记到的运行数（照 Multica ``unreported_task_count``），
+这时 tokens 和费用只是下限，排行榜上写成「≥」。
+
 ``days`` 默认 30、最多 365。按员工的两张表里，查看者看不见的数字员工（私有、不在名单）合并成
 ``employee_id = "__restricted__"`` 一行（照 Multica ``__restricted_agents__``）：不丢行，排行加起来仍等于总数。
 """
@@ -100,9 +103,14 @@ def _seconds(run: tm.TeamRun) -> int:
     return max(0, int((end - start).total_seconds())) if start and end else 0
 
 
+def unreported(run: tm.TeamRun) -> bool:
+    """开始、结束都有却一个 token 都没记到（照 Multica：结束了的运行里没有 task_usage 行）。"""
+    return bool(run.started_at and run.completed_at) and not any(getattr(run, f) for f in TOKEN_FIELDS)
+
+
 def _empty() -> dict[str, Any]:
     return {"cost_usd": 0.0, **{f: 0 for f in TOKEN_FIELDS}, "total_seconds": 0, "duration_count": 0, "run_count": 0,
-            "failed_count": 0, "cancelled_count": 0, "_issues": set()}
+            "failed_count": 0, "cancelled_count": 0, "unreported_count": 0, "_issues": set()}
 
 
 def _add(acc: dict[str, Any], run: tm.TeamRun) -> None:
@@ -116,6 +124,7 @@ def _add(acc: dict[str, Any], run: tm.TeamRun) -> None:
     acc["run_count"] += 1
     acc["failed_count"] += run.status == "failed"
     acc["cancelled_count"] += run.status == "cancelled"
+    acc["unreported_count"] += unreported(run)
     if run.issue_id:
         acc["_issues"].add(run.issue_id)
 

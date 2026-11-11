@@ -66,7 +66,8 @@
     "sortLabel": "對比指標",
     "showAll": "顯示全部",
     "showLess": "收起",
-    "countHint": "顯示 {{visible}} / {{total}} 位數字員工"
+    "countHint": "顯示 {{visible}} / {{total}} 位數字員工",
+    "unreported": "{{count}} 次運行未上報用量"
   },
   "empty": {
     "title": "還沒有用量",
@@ -77,6 +78,8 @@
     "failed": "失敗運行 · {{count}} 天",
     "failedHint": "共 {{total}} 次已結束的運行",
     "rate": "失敗率",
+    "affected": "受影響的數字員工 · {{count}} 天",
+    "affectedHint": "最多：{{name}} · {{count}} 次",
     "trend": "失敗趨勢",
     "byReason": "按原因",
     "byEmployee": "按數字員工",

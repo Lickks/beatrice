@@ -66,7 +66,8 @@
     "sortLabel": "비교 기준",
     "showAll": "모두 표시",
     "showLess": "접기",
-    "countHint": "{{visible}} / {{total}}명의 디지털 직원 표시"
+    "countHint": "{{visible}} / {{total}}명의 디지털 직원 표시",
+    "unreported": "{{count}}회 실행의 사용량 미보고"
   },
   "empty": {
     "title": "아직 사용량이 없습니다",
@@ -77,6 +78,8 @@
     "failed": "실패한 실행 · {{count}}일",
     "failedHint": "총 {{total}}건의 종료된 실행 중",
     "rate": "실패율",
+    "affected": "영향받은 디지털 직원 · {{count}}일",
+    "affectedHint": "최다: {{name}} · {{count}}회",
     "trend": "실패 추세",
     "byReason": "원인별",
     "byEmployee": "디지털 직원별",

@@ -35,7 +35,7 @@ class ResizeObserverStub {
 
 const totals = (o: Record<string, number> = {}) => ({
   cost_usd: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, total_seconds: 0,
-  run_count: 0, failed_count: 0, cancelled_count: 0, issue_count: 0, ...o,
+  run_count: 0, failed_count: 0, cancelled_count: 0, unreported_count: 0, issue_count: 0, ...o,
 });
 const today = dayKeys(1)[0];
 
@@ -124,7 +124,7 @@ describe('UsagePage', () => {
     api.get.mockImplementation(async (path: string) => {
       if (path === '/team/v1/spaces/s1/projects') return [{ id: 'p1', title: 'Chip' }];
       if (path.startsWith('/team/v1/spaces/s1/usage/overview')) return overview({ daily: [{ date: today, ...totals({ cost_usd: 3.5, input_tokens: 1000, output_tokens: 500, total_seconds: 600, run_count: 4, failed_count: 1, issue_count: 2 }) }], by_employee: [
-        { employee_id: 'e1', name: 'Coder', avatar: '', archived: false, ...totals({ cost_usd: 2, run_count: 3 }) },
+        { employee_id: 'e1', name: 'Coder', avatar: '', archived: false, ...totals({ cost_usd: 2, input_tokens: 300, run_count: 3, unreported_count: 2 }) },
         { employee_id: RESTRICTED, name: '', avatar: '', archived: false, ...totals({ cost_usd: 1.5, run_count: 1, failed_count: 1 }) },
       ], failures_daily: [
         { date: today, status: 'completed', failure_reason: '', run_count: 3 },
@@ -150,6 +150,12 @@ describe('UsagePage', () => {
     fireEvent.click(within(leaderboardSort).getByRole('radio', { name: 'leaderboard.cost' }));
     const names = () => within(board).getAllByRole('row').slice(1).map((r) => r.querySelector('td span[title]')?.textContent);
     expect(names()).toEqual(['Coder', 'leaderboard.restricted']);
+    // 有运行没上报 token：费用、Tokens 前加「≥」，名字下写几次没上报（照 Multica）
+    const coder = within(board).getAllByRole('row')[1];
+    expect(coder.querySelector('[data-usage-unreported]')?.textContent).toBe('leaderboard.unreported{"count":2}');
+    expect(within(coder).getByText('≥ $2.00')).toBeTruthy();
+    expect(within(coder).getByText('≥ 300')).toBeTruthy();
+    expect(within(board).getAllByRole('row')[2].querySelector('[data-usage-unreported]')).toBeNull();
 
     // 趋势默认看 Tokens（照 Multica）；悬停柱子即时出浮层
     expect(screen.getByRole('radio', { name: 'trend.tokens' }).getAttribute('aria-checked')).toBe('true');
@@ -171,6 +177,9 @@ describe('UsagePage', () => {
     const reasons = await screen.findByRole('region', { name: 'errors.byReason' });
     expect(within(reasons).getByText('reasons.agent_error_unknown{"defaultValue":"agent_error.unknown"}')).toBeTruthy();
     expect(screen.getByText('25.0%')).toBeTruthy();
+    // 受影响的数字员工 = 下面「按数字员工」的行数，提示里是失败最多的那位
+    expect(screen.getByText('errors.affected{"count":30}')).toBeTruthy();
+    expect(screen.getByText('errors.affectedHint{"name":"leaderboard.restricted","count":1}')).toBeTruthy();
   });
 });
 

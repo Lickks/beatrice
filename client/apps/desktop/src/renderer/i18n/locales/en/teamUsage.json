@@ -66,7 +66,9 @@
     "sortLabel": "Compare by",
     "showAll": "Show all",
     "showLess": "Show less",
-    "countHint": "Showing {{visible}} / {{total}} digital employees"
+    "countHint": "Showing {{visible}} / {{total}} digital employees",
+    "unreported_one": "{{count}} run did not report usage",
+    "unreported_other": "{{count}} runs did not report usage"
   },
   "empty": {
     "title": "No usage yet",
@@ -77,6 +79,8 @@
     "failed": "Failed runs · {{count}}d",
     "failedHint": "out of {{total}} finished runs",
     "rate": "Failure rate",
+    "affected": "Employees affected · {{count}}d",
+    "affectedHint": "Most: {{name}} · {{count}}",
     "trend": "Failed runs over time",
     "byReason": "By reason",
     "byEmployee": "By digital employee",

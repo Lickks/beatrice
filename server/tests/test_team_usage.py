@@ -321,3 +321,20 @@ def test_usage_overview_reads_the_window_once(monkeypatch) -> None:
     assert set(out) == {"daily", "by_employee", "failures_daily", "failures_by_employee", "failed_runs"}
     assert len(calls) == 1 and out["daily"][0]["failed_count"] == 1 and len(out["failed_runs"]["runs"]) == 1
     assert e.raw("GET", f"/spaces/{e.space}/usage/daily").status_code == 404
+
+
+def test_runs_that_ran_without_reporting_tokens_are_counted_as_unreported() -> None:
+    """照 Multica unreported_task_count：开始、结束都有却没记到 token 的运行算「未上报」，排行榜据此写「≥」；
+    没开始就结束的（排队过期）不算。"""
+    e = Env()
+    emp = e.employee()
+    issue = e.issue()
+    e.run(emp, issue)
+    e.run(emp, issue, status="failed", tokens=(0, 0, 0), output=0, reason="agent_error.unknown")
+    rid = e.run(emp, issue, status="failed", tokens=(0, 0, 0), output=0, reason="queued_expired")
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamRun, rid).started_at = None
+    out = e.call("GET", f"/spaces/{e.space}/usage/overview")
+    (row,) = out["by_employee"]
+    assert (row["run_count"], row["unreported_count"]) == (3, 1)
+    assert e.call("GET", f"/employees/{emp}/usage")["totals"]["unreported_count"] == 1

@@ -66,7 +66,8 @@
     "deleted": "已删除的数字员工",
     "archived": "已归档",
     "failed": "失败",
-    "openEmployee": "打开数字员工详情"
+    "openEmployee": "打开数字员工详情",
+    "unreported": "{{count}} 次运行未上报用量"
   },
   "empty": {
     "title": "还没有用量",
@@ -77,6 +78,8 @@
     "failed": "失败运行 · {{count}} 天",
     "failedHint": "共 {{total}} 次已结束的运行",
     "rate": "失败率",
+    "affected": "受影响的数字员工 · {{count}} 天",
+    "affectedHint": "最多：{{name}} · {{count}} 次",
     "trend": "失败趋势",
     "byReason": "按原因",
     "byEmployee": "按数字员工",

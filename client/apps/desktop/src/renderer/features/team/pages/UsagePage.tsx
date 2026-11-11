@@ -434,14 +434,19 @@ function Leaderboard({ rows, unpriced }: { rows: EmployeeUsage[]; unpriced: bool
                 className={cn(open && 'cursor-pointer outline-none hover:bg-[var(--surface-hover)] focus-visible:bg-[var(--surface-hover)]')}>
                 <td className="border-b border-[var(--border-default)] py-2 text-13">
                   <EmployeeName id={r.employee_id} name={r.name} archived={r.archived} />
+                  {r.unreported_count > 0 && (
+                    <div className="mt-0.5 truncate pl-8 text-11 text-[var(--text-tertiary)]" data-usage-unreported>
+                      {t('leaderboard.unreported', { count: r.unreported_count })}
+                    </div>
+                  )}
                 </td>
                 <td className="border-b border-[var(--border-default)] py-2 pl-3"><div className="flex items-center gap-2"><div className="h-1.5 min-w-[90px] flex-1 overflow-hidden rounded-full bg-[var(--surface-chip)]"><div className="h-full rounded-full bg-[var(--usage-model-1)]" style={{ width: `${share * 100}%` }} /></div><span className="w-9 text-right text-11 tabular-nums text-[var(--text-tertiary)]">{Math.round(share * 100)}%</span></div></td>
                 {showCost && (
                   <td className={NUM_TD} title={unpriced ? t('kpi.unpricedHint') : undefined}>
-                    {unpriced ? <span className="text-[var(--text-tertiary)]">—</span> : fmtCost(r.cost_usd)}
+                    {unpriced ? <span className="text-[var(--text-tertiary)]">—</span> : `${atLeast(r)}${fmtCost(r.cost_usd)}`}
                   </td>
                 )}
-                <td className={NUM_TD}>{totalTokens(r) > 0 ? fmtTokens(totalTokens(r)) : <Dash />}</td>
+                <td className={NUM_TD}>{totalTokens(r) > 0 ? `${atLeast(r)}${fmtTokens(totalTokens(r))}` : <Dash />}</td>
                 <td className={NUM_TD}>{r.total_seconds > 0 ? fmtDuration(t, r.total_seconds) : <Dash />}</td>
                 <td className={NUM_TD}>{r.run_count}</td>
               </tr>
@@ -456,6 +461,9 @@ function Leaderboard({ rows, unpriced }: { rows: EmployeeUsage[]; unpriced: bool
 }
 
 const Dash = () => <span className="text-[var(--text-tertiary)]">—</span>;
+
+/** 有运行没上报 token：实际只会更多，数字前加「≥」（照 Multica 排行榜） */
+const atLeast = (r: EmployeeUsage) => (r.unreported_count > 0 ? '≥ ' : '');
 
 /** 错误页签点开的那一组：某个原因，或某个数字员工 */
 type Drill = { kind: 'reason'; key: string } | { kind: 'employee'; key: string; name: string };
@@ -502,6 +510,10 @@ function ErrorsTab({ data, days }: { data: UsagePageData; days: TimeRange }) {
     };
   }, [data.failuresDaily, data.failuresByEmployee]);
   const offenders = useMemo(() => sortFailures(byEmployee, offenderSort), [byEmployee, offenderSort]);
+  const worst = byEmployee[0];
+  const worstName = worst
+    ? worst[0] === RESTRICTED ? t('leaderboard.restricted') : worst[1].name || t('leaderboard.deleted')
+    : '';
   const mix = useMemo(() => failureMix(byReason), [byReason]);
 
   // 换了时间范围 / 项目后，点开的那组没了就收起
@@ -542,9 +554,15 @@ function ErrorsTab({ data, days }: { data: UsagePageData; days: TimeRange }) {
   return (
     <>
       <Card title={t('kpi.title')} subtitle={t('range.days', { count: days })}>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-3 gap-2">
           <Kpi label={t('errors.failed', { count: days })} value={failed} hint={t('errors.failedHint', { total })} />
           <Kpi label={t('errors.rate')} value={rate} />
+          {/* 照 Multica：数的就是下面「按数字员工」的行，看不见的合成一行，所以和列表对得上 */}
+          <Kpi
+            label={t('errors.affected', { count: days })}
+            value={byEmployee.length}
+            hint={worst ? t('errors.affectedHint', { name: worstName, count: worst[1].failed }) : undefined}
+          />
         </div>
       </Card>
       <Card
