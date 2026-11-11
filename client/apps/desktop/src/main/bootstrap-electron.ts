@@ -702,6 +702,7 @@ import {
   findOpenShareFileInArgv,
   setDeepLinkMainWindow,
   takePendingDeepLink,
+  takePendingTeamJoin,
 } from './deepLink.js';
 import { registerFolderContextMenu } from './folderContextMenu.js';
 import { healWindowsShortcuts } from './windowsShortcutSelfHeal.js';
@@ -2188,6 +2189,8 @@ ipcMain.on('app-locale:get-preferred-system-locale-sync', (event) => {
 ipcMain.handle('deep-link:take-pending', () => {
   return takePendingDeepLink();
 });
+// 分享链接单独一格（两种模式都挂的 TeamJoinLinkHost 取）
+ipcMain.handle('deep-link:take-pending-team-join', () => takePendingTeamJoin());
 
 ipcMain.handle('app-menu:set-locale', (_event, locale: unknown): { ok: true } => {
   currentApplicationMenuLocale = resolveApplicationMenuLocale(

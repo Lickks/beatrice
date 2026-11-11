@@ -61,7 +61,13 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
 ### 三、成员与组织
 
 14. **成员选取**：没有邮件邀请，从 Beatrice 现有真人用户里搜索添加（建设清单已定），增加了候选人
-    搜索接口。
+    搜索接口。分享链接照 Multica（一个空间一条有效链接、选角色和有效期、可撤销、计使用次数），不同处：
+    - 预览要登录：Beatrice 只有桌面端，打开链接的人一定已登录，不开匿名接口；已是成员时预览才带空间 id
+    - 链接不能用来注册账号，账号仍由管理员开
+    - 链接是控制面上的跳转页 `/team/join?code=`（管理端「对外访问地址」优先，没填用请求进来的地址），页面再唤起
+      `beatrice://team/join/<码>`；Multica 链接直接是网页端的 `/join` 页
+    - 不搬 `max_uses`（Multica 界面上也没有入口）；列表不给已过期的链接
+    - 工具 `space_share_link_list` / `_create` / `_revoke` 只给 Solo 里的用户本人，数字员工看不到（Multica CLI 没有这组命令）
 15. **团队空间设置浅合并**（只改传来的键），Multica 整体替换。
 
 ### 四、细节上与 Multica 不同
@@ -195,7 +201,7 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
     - **员工的写权限跟「运行令牌所属的人」走**：Multica 的 `mat_` 令牌就是运行时所有者本人的身份，员工写空间、拉成员、
       改个人资料时，Beatrice 同样取员工的所有者（`owner_id`）及其在该空间的角色来判，不是员工自己。新建的空间归所有者，
       员工不是成员。所有者只是普通成员时，员工的 `space_update`、`space_member_invite` 返回 403 `team_admin_required`。
-    - **`space_create` / `space_update` / `space_member_invite`**：两种身份都有。Beatrice 没有邀请这一步，也没有邮箱，
+    - **`space_create` / `space_update` / `space_member_invite`**：两种身份都有。`space_member_invite` 没有邀请这一步，也没有邮箱，
       按账号名（不分大小写）或用户 id 直接拉进空间，角色只收 `member`（缺省）和 `admin`。没有任何团队空间的用户也签得出 Solo 令牌，
       所以能在 Solo 里建第一个空间（见第 39 条）。
     - **`user_profile_get` / `user_profile_update`**：员工读写的是它所有者的资料。显示名、个人说明、时区可改；头像和

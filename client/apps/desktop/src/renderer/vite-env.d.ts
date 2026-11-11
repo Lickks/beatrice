@@ -2890,6 +2890,7 @@ interface ElectronAPI {
         | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
         | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
         | { type: 'team-issue'; spaceId: string; issueId: string }
+        | { type: 'team-join'; code: string }
         | { type: 'project'; workingDir: string }
         | { type: 'new-session'; workingDir: string }
         | { type: 'share-import'; filePath: string }
@@ -2913,6 +2914,9 @@ interface ElectronAPI {
     | { type: 'settings'; tab: 'voice-input' | 'providers' }
     | null
   >;
+
+  /** 冷启动时缓存的分享链接（beatrice://team/join/<码>），TeamJoinLinkHost 挂载后取一次 */
+  takePendingTeamJoin: () => Promise<{ type: 'team-join'; code: string } | null>;
 
   // ── TextLightbox (text-lightbox F4/F5) ──
   /**

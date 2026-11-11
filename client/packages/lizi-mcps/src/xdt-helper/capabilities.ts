@@ -272,6 +272,17 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     ].join(' '),
   },
   {
+    key: 'team-share-links',
+    title: '用分享链接邀请成员(Team 模式)',
+    oneLiner: '团队空间所有者 / 管理员生成一条分享链接发到群里, 有 Beatrice 账号的人点开、确认后就以链接的角色加入。',
+    detail: [
+      '入口: 设置 → 团队空间 · 成员 →「分享链接」, 选加入后的角色(成员 / 管理员)和有效期(24 小时 / 7 天 / 30 天 / 永不)后生成; 一个空间同时只有一条有效链接, 重新生成旧的立即失效, 也可以撤销。列表里显示已用次数和过期时间。普通成员看不到这块。',
+      '链接是控制面网页地址(管理端「对外访问地址」, 没填用桌面连的控制面地址), 点开后跳到 beatrice://team/join/<码> 在 Beatrice 里弹出确认页(空间名、谁邀请的、加入后的角色)。点了没反应时, 在团队空间切换器里选「通过链接加入」粘贴链接。',
+      '链接不能用来注册: 没有 Beatrice 账号的人要先找管理员开号。已经是成员的人打开会直接进那个空间。按名字搜现有用户直接拉进来的方式照旧可用。',
+      'Solo 会话里用户本人(所有者 / 管理员)能用 beatrice_team 的 space_share_link_list / space_share_link_create {role, expires_in?(小时, 不给 = 永不过期)} / space_share_link_revoke {link_id}; 返回里的 url 就是给人转发的链接。数字员工看不到这几个工具。',
+    ].join(' '),
+  },
+  {
     key: 'settings-entry',
     title: '设置入口',
     oneLiner: '左下角账号卡(或卡上的齿轮)打开设置; 在团队空间里打开时, 应用设置下面接着当前团队空间的设置。',

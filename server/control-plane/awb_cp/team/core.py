@@ -407,6 +407,7 @@ USER_TOOLS = frozenset({
     "goal_resume", "goal_comment",
     "issue_rerun_task",
     "space_list", "space_get", "space_member_list", "space_create", "space_update", "space_member_invite",
+    "space_share_link_list", "space_share_link_create", "space_share_link_revoke",
     "user_profile_get", "user_profile_update",
     "repo_list", "repo_add", "repo_remove", "repo_checkout",
     "space_mcp_add", "space_mcp_list", "space_mcp_remove", "space_mcp_update",

@@ -20,6 +20,7 @@ from awb_cp.team.core import TeamContext, TeamError, error_response
 MODULES = (
     "blobs",
     "spaces",
+    "share_links",
     "employees",
     "projects",
     "project_files",

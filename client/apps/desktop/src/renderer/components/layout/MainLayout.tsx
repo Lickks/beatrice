@@ -81,6 +81,7 @@ import {
   RIGHT_SIDEBAR_AVAILABLE_WIDTH_FALLBACK,
 } from '@/hooks/useRightSidebarResize';
 import { isSecondaryWindow } from '@/lib/secondaryWindow';
+import { TeamJoinLinkHost } from '@/features/team/spaces/shareLinkJoin';
 import { useUpdateNotice } from '@/hooks/useUpdateNotice';
 import { requestNewWorkerFromShortcut } from '@/features/cc-agent/lib/newWorkerShortcut';
 // chat-data-localization F1 V0.4 / M-FE6
@@ -647,11 +648,14 @@ export function MainLayout() {
         | { type: 'session'; id: string; messageClientId?: string }
         | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
         | { type: 'team-issue'; spaceId: string; issueId: string }
+        | { type: 'team-join'; code: string }
         | { type: 'project'; workingDir: string }
         | { type: 'new-session'; workingDir: string }
         | { type: 'share-import'; filePath: string }
         | { type: 'settings'; tab: 'voice-input' | 'providers' },
     ) => {
+      // 分享链接由 TeamJoinLinkHost 接
+      if (payload.type === 'team-join') return;
       if (payload.type === 'team-issue') {
         navigate(`/team/${encodeURIComponent(payload.spaceId)}/issues/${encodeURIComponent(payload.issueId)}`);
         return;
@@ -1410,6 +1414,8 @@ export function MainLayout() {
       isCollapsed={sidebarPeek.isPeekVisible ? false : isSidebarCollapsed || isRailMode}
     >
       <ScheduleSessionIndexOwner />
+      {/* 分享链接 beatrice://team/join/<码>：Team 外壳里也挂一份（两个外壳同时只有一个在） */}
+      {!isSecondaryWindow() && <TeamJoinLinkHost />}
       <div
         ref={rowRef}
         className={cn(

@@ -1,4 +1,4 @@
-"""Team · 团队空间与成员：W-01 ~ W-04、W-730。只经控制面 /team/v1 对外接口。"""
+"""Team · 团队空间与成员：W-01 ~ W-04、W-730、W-1167。只经控制面 /team/v1 对外接口。"""
 
 from __future__ import annotations
 
@@ -171,6 +171,36 @@ def test_members_roles_and_last_owner(me: Node, tmp_account) -> None:
         assert team("PATCH", f"/spaces/{sid}", other, {"description": "acc"}).ok
         assert team("PATCH", f"/spaces/{sid}/members/{my_id}", other, {"role": "member"}).status == 403
         assert team("DELETE", f"/spaces/{sid}", other).status == 403
+
+
+@pytest.mark.case("W-1167")
+def test_share_link_join(me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    other = acct.login()
+    with new_space(me) as space:
+        sid = space["id"]
+        first = team("POST", f"/spaces/{sid}/share-links", me, {"role": "member", "expires_in": 168})
+        assert first.ok, first.body
+        link = team("POST", f"/spaces/{sid}/share-links", me, {"role": "admin", "expires_in": 24}).result
+        code = link["code"]
+        # 给人转发的地址在部署环境里打得开，页面把人带到桌面深链
+        assert link["url"].endswith(f"/team/join?code={code}"), link["url"]
+        page = lab_http("GET", link["url"])
+        assert page.status == 200 and f"beatrice://team/join/{code}".encode() in page.body, page.status
+        # 新链接生成后旧的立即失效
+        assert team("POST", "/share-links/join", other, {"code": first.result["code"]}).code == "team_share_link_invalid"
+        info = team("GET", f"/share-links/{code}", other).result
+        assert (info["space_name"], info["role"], info["already_member"]) == (space["name"], "admin", False)
+        assert "space_id" not in info
+        joined = team("POST", "/share-links/join", other, {"code": code})
+        assert joined.ok and joined.result["member"]["role"] == "admin", joined.body
+        assert {s["id"]: s["role"] for s in team("GET", "/spaces", other).result}.get(sid) == "admin"
+        assert team("POST", "/share-links/join", other, {"code": code}).status == 409
+        listed = team("GET", f"/spaces/{sid}/share-links", me).result
+        assert [(x["id"], x["use_count"]) for x in listed] == [(link["id"], 1)]
+        # 撤销后再也打不开
+        assert team("DELETE", f"/spaces/{sid}/share-links/{link['id']}", me).ok
+        assert team("GET", f"/share-links/{code}", other).status == 404
 
 
 @pytest.mark.case("W-04")

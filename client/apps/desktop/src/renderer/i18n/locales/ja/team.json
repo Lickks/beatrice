@@ -5,7 +5,8 @@
     "team": "チーム",
     "spaces": "チームスペース",
     "createSpace": "新しいチームスペース",
-    "unreadInSpace": "{{name}}：未読 {{count}} 件"
+    "unreadInSpace": "{{name}}：未読 {{count}} 件",
+    "joinByLink": "リンクで参加…"
   },
   "nav": {
     "ariaLabel": "チームナビゲーション",

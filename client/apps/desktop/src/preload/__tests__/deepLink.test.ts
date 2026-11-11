@@ -49,6 +49,11 @@ describe('production preload Team deep link filter', () => {
     for (const invalid of [{ type: 'team-issue', spaceId: '../tsp', issueId: 'i' }, { type: 'team-issue', spaceId: 'tsp' },
       { type: 'team-issue', spaceId: 'tsp', issueId: 'i\n' }]) emit(invalid);
     expect(callback).not.toHaveBeenCalled();
+    emit({ type: 'team-join', code: '0123456789abcdef01234567', route: '/cc-agent' });
+    expect(callback).toHaveBeenCalledExactlyOnceWith({ type: 'team-join', code: '0123456789abcdef01234567' });
+    callback.mockClear();
+    for (const invalid of [{ type: 'team-join', code: '../x' }, { type: 'team-join' }, { type: 'team-join', code: 'A'.repeat(24) }]) emit(invalid);
+    expect(callback).not.toHaveBeenCalled();
     unsubscribe();
     emit(target);
     expect(callback).not.toHaveBeenCalled();

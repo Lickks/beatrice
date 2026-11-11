@@ -5,7 +5,8 @@
     "team": "팀",
     "spaces": "팀 스페이스",
     "createSpace": "새 팀 스페이스",
-    "unreadInSpace": "{{name}}: 읽지 않음 {{count}}"
+    "unreadInSpace": "{{name}}: 읽지 않음 {{count}}",
+    "joinByLink": "링크로 참여…"
   },
   "nav": {
     "ariaLabel": "팀 내비게이션",

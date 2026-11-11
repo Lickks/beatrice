@@ -43,7 +43,9 @@
     "team_color_invalid": "顏色無效。",
     "team_property_invalid": "屬性設定不對：名稱必填；單選、多選至少要一個選項，選項不能重名。",
     "team_property_limit": "啟用中的屬性最多 20 個，先封存不用的。",
-    "team_property_option_in_use": "要刪掉的選項還有任務在用，先把這些任務改掉。"
+    "team_property_option_in_use": "要刪掉的選項還有任務在用，先把這些任務改掉。",
+    "team_share_link_invalid": "分享連結已失效或過期，請向傳連結的人要一條新的。",
+    "team_share_link_not_found": "分享連結不存在。"
   },
   "general": {
     "title": "通用",
@@ -263,5 +265,37 @@
     "noOtherSpace": "你還不在別的團隊空間裡。",
     "confirm": "複製",
     "done": "已把「{{name}}」複製到 {{space}}"
+  },
+  "shareLinks": {
+    "title": "分享連結",
+    "description": "拿到連結、有 Beatrice 帳號的人都能以所選角色加入，直到連結過期或被撤銷。重新產生後舊連結立即失效。",
+    "create": "產生連結",
+    "regenerate": "重新產生",
+    "created": "分享連結已產生",
+    "revoked": "分享連結已撤銷",
+    "revoke": "撤銷",
+    "copy": "複製",
+    "copied": "連結已複製",
+    "copyFailed": "複製連結失敗",
+    "uses_other": "已用 {{count}} 次",
+    "expires": "{{date}} 過期",
+    "neverExpires": "永不過期",
+    "expiryLabel": "有效期",
+    "expiry": {
+      "24": "24 小時",
+      "168": "7 天",
+      "720": "30 天",
+      "never": "永不過期"
+    },
+    "joinTitle": "加入「{{name}}」？",
+    "joinDesc": "{{inviter}} 邀請你以「{{role}}」身分加入這個團隊空間。",
+    "join": "加入",
+    "joined": "已加入「{{name}}」",
+    "alreadyMember": "你已經在「{{name}}」裡了",
+    "pasteTitle": "透過連結加入團隊空間",
+    "pasteDesc": "貼上別人傳給你的分享連結。",
+    "pastePlaceholder": "貼上分享連結",
+    "pasteInvalid": "這不是有效的分享連結，請重新複製完整的連結",
+    "next": "下一步"
   }
 }

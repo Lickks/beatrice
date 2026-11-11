@@ -202,6 +202,24 @@ export interface Candidate {
   avatar?: string;
 }
 
+/** 团队空间分享链接（owner/admin）；一个空间同时只有一条有效链接 */
+export interface ShareLink {
+  id: string;
+  code: string;
+  /** 给人转发的完整地址 */
+  url: string;
+  role: 'admin' | 'member';
+  expires_at: string | null;
+  use_count: number;
+  created_at: string;
+}
+export const shareLinkListOptions = (spaceId: string) =>
+  queryOptions({
+    queryKey: ['workspaces', spaceId, 'share-links'] as const,
+    queryFn: async () => array(await teamApi.get<ShareLink[]>(`${base(spaceId)}/share-links`)),
+    enabled: !!spaceId,
+  });
+
 // ---------------------------------------------------------------------------
 // 代码托管（GitLab 连接）、快捷操作
 // ---------------------------------------------------------------------------

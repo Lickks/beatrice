@@ -73,7 +73,8 @@ Multica 一致。空间之间完全隔离，任务和数字员工都不跨空间
 照 Multica：`owner` / `admin` / `member`。角色只管团队空间的设置和人员管理，
 **不决定谁能让数字员工干活**——那由数字员工自己的 Access 决定。
 
-Beatrice 没有邮件邀请，加成员就是从 Beatrice 现有用户里选人。
+Beatrice 没有邮件邀请。加成员有两条路：从 Beatrice 现有用户里选人直接拉进来，或者 owner / admin 生成
+一条分享链接发出去，有 Beatrice 账号的人点开确认后以链接的角色加入（照 Multica 分享链接，差异见 ADR-0024 第 14 条）。
 
 ## 数字员工
 

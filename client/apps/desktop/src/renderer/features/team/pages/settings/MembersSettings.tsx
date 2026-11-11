@@ -2,10 +2,11 @@
  * 设置·成员（照 Multica members-tab）：顶部常驻「添加成员」卡片（搜索 + 角色 + 候选逐个添加），下面成员名册
  * （卡片行：头像、名字、「你」徽标、加入时间、角色图标 + 名称、行尾「…」菜单；成员数据没有邮箱，不显示），名册右上角按名字 / 用户名筛。owner/admin 从现有真人用户里搜索添加（admin/member）、
  * 改角色、移除；涉及 owner 的操作只有 owner 能做，自己那行不给菜单。
- * 没有邮件邀请：Beatrice 的用户都由管理员建好。
+ * 没有邮件邀请：Beatrice 的用户都由管理员建好。owner/admin 另有「分享链接」（照 Multica 成员页的分享链接页签；
+ * 我们没有待接受的邀请，不分页签，直接放在添加成员下面）：选角色和有效期生成一条，复制、撤销，显示已用次数和过期时间。
  */
 import { useQuery } from '@tanstack/react-query';
-import { Check, MoreHorizontal, Search } from 'lucide-react';
+import { Check, Copy, MoreHorizontal, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -30,7 +31,7 @@ import { ActorAvatar, ActorFace } from '../../avatar/ActorAvatar';
 import { ROLE_ICON } from '../../members/MemberBits';
 import { useTeamSpaceId } from '../../nav';
 import { teamQueryClient } from '../../query/client';
-import { memberCandidateOptions, type Candidate } from '../../query/pageQueries';
+import { memberCandidateOptions, shareLinkListOptions, type Candidate } from '../../query/pageQueries';
 import { spaceErrorText } from '../../spaces/spaceForm';
 import { useSpace, type SpaceMember, type SpaceRole } from '../../spaces/useSpace';
 import { SelectField } from '@/components/ui/select';
@@ -103,6 +104,92 @@ function AddMember({ spaceId, onAdded }: { spaceId: string; onAdded: () => void 
             </li>
           ))}
         </ul>
+      </div>
+    </SettingsSection>
+  );
+}
+
+/** 有效期选项（小时，照 Multica expiryOptions）；空串 = 永不过期 */
+const EXPIRY_HOURS = ['24', '168', '720', ''] as const;
+type Expiry = (typeof EXPIRY_HOURS)[number];
+
+function ShareLinks({ spaceId }: { spaceId: string }) {
+  const { t, i18n } = useTranslation('teamSpaces');
+  const [role, setRole] = useState<'admin' | 'member'>('member');
+  const [expiry, setExpiry] = useState<Expiry>('168');
+  const [busy, setBusy] = useState(false);
+  const options = shareLinkListOptions(spaceId);
+  const link = useQuery(options, teamQueryClient).data?.[0];
+  const refresh = () => void teamQueryClient.invalidateQueries({ queryKey: options.queryKey });
+
+  const run = async (action: () => Promise<unknown>, done: string) => {
+    setBusy(true);
+    try {
+      await action();
+      toast.success(done);
+      refresh();
+    } catch (error) {
+      toast.error(spaceErrorText(t, error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const create = () => run(() => teamApi.post(`/team/v1/spaces/${encodeURIComponent(spaceId)}/share-links`,
+    { role, expires_in: expiry === '' ? null : Number(expiry) }), t('shareLinks.created'));
+  const revoke = (id: string) => run(() => teamApi.del(
+    `/team/v1/spaces/${encodeURIComponent(spaceId)}/share-links/${encodeURIComponent(id)}`), t('shareLinks.revoked'));
+  const copy = (url: string) => navigator.clipboard.writeText(url).then(
+    () => toast.success(t('shareLinks.copied')), () => toast.error(t('shareLinks.copyFailed')));
+
+  return (
+    <SettingsSection anchor="share-links" title={t('shareLinks.title')} description={t('shareLinks.description')}>
+      <div className={cn(SETTINGS_CARD_CLASS, 'gap-3 p-4')}>
+        {link && (
+          <div className="flex items-center gap-2.5">
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="truncate font-mono text-12" title={link.url}>{link.url}</span>
+              <span className="text-12 text-[var(--text-tertiary)]">
+                {[
+                  t(`roles.${link.role}`),
+                  t('shareLinks.uses', { count: link.use_count }),
+                  link.expires_at
+                    ? t('shareLinks.expires', { date: new Date(link.expires_at).toLocaleString(i18n.language) })
+                    : t('shareLinks.neverExpires'),
+                ].join(' · ')}
+              </span>
+            </div>
+            <Button size="xs" variant="secondary" onClick={() => void copy(link.url)}>
+              <Copy size={13} aria-hidden />
+              {t('shareLinks.copy')}
+            </Button>
+            <Button size="xs" variant="secondary" tone="quiet" disabled={busy} onClick={() => void revoke(link.id)}>
+              {t('shareLinks.revoke')}
+            </Button>
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <SelectField
+            ariaLabel={t('members.roleLabel')}
+            className="w-[120px]"
+            value={role}
+            onValueChange={setRole}
+            options={[
+              { value: 'member', label: t('roles.member'), icon: <ROLE_ICON.member size={14} strokeWidth={1.8} aria-hidden />, description: t('members.roleDesc.member') },
+              { value: 'admin', label: t('roles.admin'), icon: <ROLE_ICON.admin size={14} strokeWidth={1.8} aria-hidden />, description: t('members.roleDesc.admin') },
+            ]}
+          />
+          <SelectField
+            ariaLabel={t('shareLinks.expiryLabel')}
+            className="w-[120px]"
+            value={expiry}
+            onValueChange={setExpiry}
+            options={EXPIRY_HOURS.map((h) => ({ value: h, label: t(`shareLinks.expiry.${h || 'never'}`) }))}
+          />
+          {/* 和下拉框同高（h-9） */}
+          <Button size="lg" variant="secondary" loading={busy} onClick={() => void create()}>
+            {link ? t('shareLinks.regenerate') : t('shareLinks.create')}
+          </Button>
+        </div>
       </div>
     </SettingsSection>
   );
@@ -226,6 +313,7 @@ export function MembersSettings() {
   return (
     <SettingsTab>
       {canManage && <AddMember spaceId={spaceId} onAdded={refresh} />}
+      {canManage && <ShareLinks spaceId={spaceId} />}
       <SettingsSection
         title={t('members.title', { count: members.length })}
         action={(

@@ -13,6 +13,7 @@ vi.mock('react-i18next', () => ({
 }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ dataOwnerId: 'u1', user: { id: 'awb:u1' } }) }));
 vi.mock('@/components/title-bar/WindowControls', () => ({ WindowControls: () => null }));
+vi.mock('../spaces/shareLinkJoin', () => ({ TeamJoinLinkHost: () => null, usePasteShareLink: () => async () => {} }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 vi.mock('../useTeamMe', () => ({
   completeOnboarding: () => api.post('/team/v1/me/onboarding/complete', {}),

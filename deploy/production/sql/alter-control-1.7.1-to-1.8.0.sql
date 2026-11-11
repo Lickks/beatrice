@@ -29,6 +29,8 @@
 --       team_channel_chat_bindings / team_channel_inbound_dedup / team_channel_inbound_audit / team_channel_run_deliveries /
 --       team_channel_group_presence（钉钉机器人所在的群）/ team_channel_issue_origins（渠道里 /issue 建的任务来自哪个会话）；
 --       存量为空
+--   团队协作 · 成员：
+--     新表 team_share_links                      团队空间的分享链接（owner / admin 生成，拿到链接的人加入）；存量为空
 --   其余加列可空或带默认值，不改存量数据。
 --
 -- 说明
@@ -52,6 +54,8 @@
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('team_project_files', 'team_project_file_versions'); -- 应为 2
 --   SELECT COUNT(*) FROM information_schema.TABLES
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'team\\_channel\\_%'; -- 应为 9
+--   SELECT COUNT(*) FROM information_schema.TABLES
+--    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_share_links'; -- 应为 1
 
 SET @db := DATABASE();
 
@@ -312,6 +316,22 @@ CREATE TABLE IF NOT EXISTS team_channel_issue_origins (
 	sender_name VARCHAR(128) NOT NULL, 
 	created_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (issue_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ---- 团队空间分享链接：新表，存量为空
+CREATE TABLE IF NOT EXISTS team_share_links (
+	id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	code VARCHAR(64) NOT NULL, 
+	created_by VARCHAR(64) NOT NULL, 
+	`role` VARCHAR(16) NOT NULL, 
+	expires_at VARCHAR(40), 
+	use_count INTEGER NOT NULL DEFAULT 0, 
+	is_active BOOL NOT NULL DEFAULT 1, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_team_share_links_code UNIQUE (code), 
+	KEY idx_team_share_links_space (space_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 INSERT INTO schema_meta(component, version, updated_at)
