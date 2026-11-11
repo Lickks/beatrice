@@ -327,8 +327,8 @@ export function goalActions(
 /** 「进展」里一行：一条时间线记录，或一轮（每轮压成一行） */
 export type TimelineEntry = { at: string; update: GoalUpdate } | { at: string; iteration: GoalIteration };
 
-/** 这几种系统记录都属于某一轮（交审计、评估没过、换路开新一轮），已经并进那一轮的一行里，不再单列 */
-const ROUND_EVENTS = new Set(['submitted', 'evaluation_failed', 'ladder']);
+/** 这几种系统记录都属于某一轮（交审计、评估没过、评估判达成、换路开新一轮），已经并进那一轮的一行里，不再单列 */
+const ROUND_EVENTS = new Set(['submitted', 'evaluation_failed', 'achieved', 'ladder']);
 
 /** 时间线和每一轮按时间合成一条「进展」，旧的在上 */
 export function timelineEntries(updates: GoalUpdate[], iterations: GoalIteration[]): TimelineEntry[] {

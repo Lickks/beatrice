@@ -6,7 +6,7 @@
  * 右栏见 GoalAside。
  * 收到 `goal:*`、`goal_update:created`、`goal_ledger:*`、`goal_iteration:*`、`issue:*`、`run:*` 或 reset 重取；本目标被删回列表。
  */
-import { ArrowUp, CheckCircle2, Loader2, Target } from 'lucide-react';
+import { ArrowUp, Loader2, Target } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -653,21 +653,19 @@ function WorkRecord({ goal }: { goal: GoalDetail }) {
  * 「进展」里的一条系统记录，照任务页时间线的活动行：左边 16px 的头像（系统发的是圆点）、13px 一句话（事件名加粗）、右边时间。
  * 有 `full`（长内容）时整行可点、行尾箭头，全文接在下面。
  */
-function SystemRow({ label, preview = '', full = '', at, kind, actor, icon }: {
+function SystemRow({ label, preview = '', full = '', at, kind, actor }: {
   label: string;
   preview?: string;
   full?: string;
   at: string;
   kind: string;
   actor?: { type: ActorType; id: string; name: string } | null;
-  /** 代替头像 / 圆点的图标 */
-  icon?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const body = (
     <>
       <span className="flex w-4 shrink-0 justify-center">
-        {icon ?? (actor ? <ActorAvatar type={actor.type} id={actor.id} name={actor.name} hoverCard /> : <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-tertiary)]" />)}
+        {actor ? <ActorAvatar type={actor.type} id={actor.id} name={actor.name} hoverCard /> : <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-tertiary)]" />}
       </span>
       <span className="min-w-0 flex-1 truncate">
         <span className="font-medium text-[var(--text-primary)]">{label}</span>
@@ -749,10 +747,6 @@ function UpdateItem({ update: u }: { update: GoalUpdate }) {
     const actor = u.author_type === 'member' || u.author_type === 'employee' ? { type: u.author_type, id: u.author_id, name: author } : null;
     const fields = u.event === 'goal_changed' ? changedFields(u.content) : null;
     const label = t(`event.${u.event}`, { defaultValue: u.event });
-    // 达成记录的正文就是评估总结，「达成条件」和评估那一轮里都有了，这里只写「目标已达成」
-    if (u.event === 'achieved') {
-      return <SystemRow label={label} at={u.created_at} kind="system" icon={<CheckCircle2 className="h-4 w-4 text-[var(--diff-add-fg)]" aria-hidden />} />;
-    }
     if (fields) {
       const names = fields.map((k) => t(`changedField.${k}`, { defaultValue: k })).join(t('changedFieldSep'));
       return <SystemRow label={label} preview={names} at={u.created_at} kind="system" actor={actor} />;

@@ -375,11 +375,11 @@ describe('GoalDetailPage', () => {
     // 没有待定决策（ADR-0041）：只有暂停横幅会问人
     expect(screen.queryByRole('region', { name: 'ledger.decisions' })).toBeNull();
 
-    // 达成条件合着最近一次评估：标题行写哪一轮评估、结论，总结在卡片上面，卡片里只有逐条条件；证据点开看
+    // 达成条件合着最近一次评估：标题行写哪一轮评估，满足几条是胶囊；结论和总结不在这里重复（状态行、进展那一轮里有）；证据点开看
     expect(done.textContent).toContain('section.done_when');
-    expect(done.textContent).toContain('1 / 2'); // 满足几条是标题旁的胶囊
-    expect(done.querySelector('header [data-verdict="not_met"]')).toBeTruthy();
-    expect(within(done).getByText('build still fails').closest('ul, .rounded-xl')).toBeNull();
+    expect(done.textContent).toContain('1 / 2');
+    expect(done.querySelector('header [data-verdict="not_met"]')?.textContent).toMatch(/^evaluation\.when:/);
+    expect(done.textContent).not.toContain('build still fails');
     expect(done.querySelectorAll('[data-met="false"]').length).toBe(1);
     expect(within(done).queryByText('exit 1: missing component')).toBeNull();
     fireEvent.click(within(done).getAllByRole('button', { name: /evaluation\.evidence/ })[0]); // 整行可点
@@ -607,14 +607,9 @@ describe('GoalDetailPage', () => {
     renderAt('/team/s1/goals/g1');
     const timeline = await screen.findByRole('list', { name: 'timeline.title' });
     const rows = [...timeline.children].map((li) => li.getAttribute('data-update-kind'));
-    // 计划 → 第 1 轮 → 第 2 轮 → 留言 → 达成；交审计、评估没过、换路并进那一轮，不单列
-    expect(rows).toEqual(['system', 'iteration', 'iteration', 'comment', 'system']);
-    // 达成记录的正文就是评估总结，别处都有了：只写「目标已达成」，不能展开
-    const achieved = timeline.lastElementChild as HTMLElement;
-    expect(achieved.textContent).toContain('event.achieved');
-    expect(achieved.textContent).not.toContain('every condition met');
-    expect(within(achieved).queryByRole('button')).toBeNull();
-    expect(timeline.textContent).not.toMatch(/event\.(submitted|evaluation_failed|ladder)/);
+    // 计划 → 第 1 轮 → 第 2 轮 → 留言；交审计、评估没过、判达成、换路并进那一轮，不单列
+    expect(rows).toEqual(['system', 'iteration', 'iteration', 'comment']);
+    expect(timeline.textContent).not.toMatch(/event\.(submitted|evaluation_failed|achieved|ladder)/);
     const [planRow, round1, round2] = [...timeline.children] as HTMLElement[];
     // 每一轮写做了什么（交了审计、评估结论、用了多少 token），不标有没有进展（ADR-0046）
     expect(round1.textContent).toContain('iteration.seq:1');

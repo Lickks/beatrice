@@ -258,7 +258,7 @@ function EvaluationItemRow({ item }: { item: GoalEvaluation['items'][number] }) 
 
 /**
  * 达成条件：最近一次评估逐条的结论（点有证据的那条，证据接在下面）；还没评估过就按达成条件一行一条列出，都写「未评估」。
- * 标题旁是满足几条的胶囊和「第几轮评估：结论 · 时间」，评估总结写在卡片上面。
+ * 标题旁是满足几条的胶囊和「第几轮评估 · 时间」。结论和总结不在这里写：状态行和进展里评估的那一轮已经有了。
  */
 /** 正文「达成条件」一节的锚点，目标右栏「进度」点了滚过来 */
 export const GOAL_DONE_WHEN_ID = 'goal-done-when';
@@ -276,18 +276,12 @@ export function DoneConditions({ goal, evaluation }: { goal: TeamGoal; evaluatio
         {items.length > 0 && <CountPill title={t('evaluation.progress', { met, total: items.length })}>{`${met} / ${items.length}`}</CountPill>}
         <span className="text-12 text-[var(--text-tertiary)]">
           {evaluation ? (
-            <span data-verdict={evaluation.verdict}>
-              {t('evaluation.when', { n: evaluation.iteration, verdict: t(`evaluation.verdict.${evaluation.verdict}`), time: timeLabel(evaluation.at) })}
-            </span>
+            <span data-verdict={evaluation.verdict}>{t('evaluation.when', { n: evaluation.iteration, time: timeLabel(evaluation.at) })}</span>
           ) : (
             t('evaluation.none')
           )}
         </span>
       </header>
-      {/* 总结放在卡片外面，卡片里只有逐条条件，和标题旁的条数对得上 */}
-      {evaluation?.summary && (
-        <p className="mb-3 whitespace-pre-wrap break-words text-13 leading-[1.6] text-[var(--text-secondary)]">{evaluation.summary}</p>
-      )}
       <div className="overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
         <ul className="divide-y divide-[var(--border-default)]" aria-label={t('evaluation.items')}>
           {items.length

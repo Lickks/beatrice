@@ -261,7 +261,7 @@
   },
   "evaluation": {
     "title": "Latest evaluation",
-    "when": "Iteration {{n}} evaluation: {{verdict}} · {{time}}",
+    "when": "Iteration {{n}} evaluation · {{time}}",
     "none": "Not evaluated yet. When the owner thinks it's done, it audits its own work, then an independent evaluation checks every condition.",
     "verdict": {
       "met": "Achieved",
