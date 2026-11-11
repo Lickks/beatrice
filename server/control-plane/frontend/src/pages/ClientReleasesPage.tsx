@@ -4,7 +4,7 @@ import { rpc } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { BackLink, Card, DetailPage, EmptyState, ErrorBar, PageBody, PageHeader, Stat, Stats, StatusDot } from "../components/ui";
-import { IconPlus, IconRefresh } from "../icons";
+import { IconBox, IconLayers, IconPlus, IconRefresh } from "../icons";
 import "../styles/insights.css";
 import { errText } from "./insights/format";
 import ReleaseEditor from "./releases/ReleaseEditor";
@@ -113,10 +113,10 @@ export default function ClientReleasesPage() {
           <PageBody>
             {err && <ErrorBar onRetry={() => void load()}>{err}</ErrorBar>}
             <Stats>
-              <Stat label="当前版本" value={currentVersion ? `v${currentVersion}` : "—"} />
+              <Stat icon={<IconBox />} label="当前版本" value={currentVersion ? `v${currentVersion}` : "—"} />
               <Stat label="草稿" value={count("draft")} />
               <Stat label="已撤回" value={count("withdrawn")} />
-              <Stat label="版本总数" value={rows.length} />
+              <Stat icon={<IconLayers />} label="版本总数" value={rows.length} />
             </Stats>
             {rows.length ? (
               <div className="ltable">

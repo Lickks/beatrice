@@ -75,7 +75,7 @@
 .acc-ack { flex-direction: row; align-items: center; gap: 8px; margin-top: 12px; font-size: 13px; font-weight: 400; color: var(--t1); cursor: pointer; }
 
 /* ── 页签内容：区块纵向排列，间距 28 */
-.acc-pane { display: flex; flex-direction: column; gap: 28px; }
+.acc-pane { display: flex; flex-direction: column; gap: 16px; }
 .acc-pane .section > .table-wrap { margin: 0; }
 .acc-pane .section > .resource-warning { margin: 0; }
 .acc-stack { display: flex; flex-direction: column; gap: 24px; }

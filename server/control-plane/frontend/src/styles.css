@@ -487,8 +487,8 @@ td strong { font-weight: 400; }
 .bars { display: flex; height: 180px; padding: 12px 16px 8px; overflow-x: auto; }
 .bar-col { flex: 1 1 0; min-width: 6px; height: 100%; display: flex; flex-direction: column; padding: 0 2px; }
 .bar-plot { flex: 1; min-height: 0; display: flex; align-items: flex-end; justify-content: center; border-bottom: 1px solid var(--line); }
-.bar-fill { width: 100%; max-width: 48px; background: var(--chart); border-radius: 3px 3px 0 0; transition: height 0.2s, background 0.15s; }
-.bar-col:hover .bar-fill { background: var(--t3); }
+.bar-fill { width: 100%; max-width: 48px; background: color-mix(in srgb, var(--ok) 55%, transparent); border-radius: 4px 4px 0 0; transition: height 0.2s, background 0.15s; }
+.bar-col:hover .bar-fill { background: var(--ok); }
 .bar-label { position: relative; height: 22px; flex: none; }
 .bar-label span { position: absolute; top: 5px; left: 50%; transform: translateX(-50%); font-size: 12px; line-height: 1; color: var(--t3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .usage-crumb { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -709,7 +709,7 @@ button.op-card:hover:not(:disabled) { background: var(--hover-soft); border-colo
 .copyable.mono { font-family: var(--mono); font-size: 12px; }
 .copyable:hover { color: var(--t1); text-decoration: underline dotted; text-underline-offset: 3px; }
 
-/* ═══════════════════════ 信息层次（见层次规范）═══════════════════════ */
+/* ═══════════════════════ 信息层次：分区卡、字段网格、指标带 ═══════════════════════ */
 .page-body { gap: 16px; }
 .section { display: flex; flex-direction: column; min-width: 0; }
 .section.plain { gap: 12px; }
@@ -724,6 +724,10 @@ button.op-card:hover:not(:disabled) { background: var(--hover-soft); border-colo
 .section-card { padding: 16px 18px 18px; min-width: 0; }
 .section-card.flush { padding: 0; overflow-x: auto; }
 .section-card.flush .empty-state { padding: 32px 16px; }
+/* 卡体里只有一张表时自动贴边 */
+.section-card:has(> .table-wrap:only-child) { padding: 0; }
+.section-card > .table-wrap:only-child :is(th, td):first-child { padding-left: 18px; }
+.section-card > .table-wrap:only-child :is(th, td):last-child { padding-right: 18px; }
 .section-card > .sub-title { margin: 0 0 12px; font-size: 12px; font-weight: 500; color: var(--t3); }
 .section-card > * + .sub-title { margin-top: 24px; }
 .fields { display: grid; gap: 20px 32px; margin: 0; }
@@ -737,7 +741,8 @@ button.op-card:hover:not(:disabled) { background: var(--hover-soft); border-colo
 /* 指标带：一张卡横切成格，格间 1px 竖线；放进分区卡里时去掉外框 */
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); border: 1px solid var(--line); border-radius: var(--r-card); background: var(--card); overflow: hidden; }
 .section-card > .stats { border: 0; border-radius: 0; margin: -16px -18px -18px; }
-.stat { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 16px 18px; text-align: left; box-shadow: -1px 0 0 var(--line-soft); }
+.stat { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 16px 18px; text-align: left; box-shadow: -1px 0 0 var(--line-soft), 0 -1px 0 var(--line-soft); }
+.stats.cols-3 { grid-template-columns: repeat(auto-fit, minmax(max(260px, calc((100% - 2px) / 3)), 1fr)); }
 .stat-ic { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 9px; background: var(--chip); color: var(--t2); }
 .stat-ic svg { width: 17px; height: 17px; }
 .stat-main { display: flex; flex-direction: column; flex: 1; min-width: 0; }
@@ -745,14 +750,13 @@ button.op-card:hover:not(:disabled) { background: var(--hover-soft); border-colo
 button.stat-btn { display: flex; height: auto; min-height: 0; border: 0; border-radius: 0; background: none; color: inherit; font-weight: 400; white-space: normal; }
 button.stat-btn:hover:not(:disabled) { background: var(--hover-soft); }
 button.stat-btn:hover .stat-v { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 4px; }
-.stat-l { font-size: 13px; font-weight: 500; color: var(--t3); }
+.stat-l { font-size: 13px; font-weight: 500; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stat-v { margin-top: 2px; font-family: var(--font-num); font-size: 26px; font-weight: 600; line-height: 1.25; color: var(--t1); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .stat-v small { margin-left: 4px; font-family: var(--font); font-size: 14px; font-weight: 400; color: var(--t4); }
 .stat-s { display: block; margin-top: 4px; font-size: 12px; color: var(--t3); min-width: 0; }
 .stat-num { display: inline-block; animation: num-tick 0.24s cubic-bezier(0.2, 0, 0, 1); }
 @keyframes num-tick { from { opacity: 0.4; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .stat-num, .att-row { animation: none; } }
-/* 放表格的区块不套卡片框：表格直接铺在画布上，只留表头线和行线 */
 /* 分区卡里的表格贴边：首末列和卡头文字对齐 */
 .section-card.flush table th:first-child, .section-card.flush table td:first-child { padding-left: 18px; }
 .section-card.flush table th:last-child, .section-card.flush table td:last-child { padding-right: 18px; }
@@ -895,7 +899,7 @@ button.ent { height: auto; font-weight: 400; text-align: left; white-space: norm
 .pill.bad { background: var(--fill-bad); color: var(--bad-fg); }
 
 .ring { position: relative; display: inline-grid; place-items: center; flex: none; }
-.ring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+.ring svg, button .ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
 .ring circle { fill: none; stroke-width: 3.2; }
 .ring .ring-track { stroke: var(--track); }
 .ring .ring-fill { stroke: var(--t2); stroke-linecap: round; transition: stroke-dasharray .3s; }

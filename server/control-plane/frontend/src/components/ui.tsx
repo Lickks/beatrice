@@ -520,8 +520,8 @@ export function Field({ label, children, hint, strong, wide }: { label: ReactNod
 }
 
 /** 指标带：一张卡横切成若干格，一页一组，放最上面。 */
-export function Stats({ children }: { children: ReactNode }) {
-  return <div className="stats">{children}</div>;
+export function Stats({ children, cols3 }: { children: ReactNode; /** 格子多（6 格）时排成 3 列 2 行，每格放得下图标和小图 */ cols3?: boolean }) {
+  return <div className={`stats${cols3 ? " cols-3" : ""}`}>{children}</div>;
 }
 
 /** 指标带里的一格：标签、大数字、副行；icon 放在左侧图标块里，viz 是右侧的小图（Ring / 迷你图）。 */

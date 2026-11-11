@@ -3,13 +3,13 @@
  * 查询条：时间 / 节点 / 账号。结果：四格汇总 → 趋势（按日 / 按小时）→ 按账号 / 按节点 / 按模型三张表。
  * 一个节点读不到只让它自己那一行报错，不影响其余节点。
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
 import { AccountLabel, accountName, accountSpace, isAiAccount, useAccountIndex } from "../components/AccountLabel";
-import { EmptyState, ErrorBar, PageBody, PageHeader, Section, Segmented, Stat, Stats, StatusDot, type Tone } from "../components/ui";
-import { IconRefresh } from "../icons";
+import { EmptyState, ErrorBar, PageBody, PageHeader, Ring, Section, Segmented, Stat, Stats, StatusDot, type Tone } from "../components/ui";
+import { IconRefresh, IconSpark, IconUsage, IconUsers } from "../icons";
 import "../styles/insights.css";
 import { DataGrid, type Col } from "./insights/DataGrid";
 import { engineLabel, errText, fmt, fmtCacheHitRate, fmtCost, fmtExact, fmtParts, todayISO } from "./insights/format";
@@ -95,19 +95,18 @@ function Summary({ totals }: { totals: Totals }) {
   const sum = parts.reduce((acc, p) => acc + p.value, 0);
   return (
     <>
-      <Section>
-        <Stats>
-          <Stat label="费用（美元）" value={fmtCost(totals.total_cost_usd || 0)} />
+      <Stats>
+          <Stat icon={<span className="stat-cur">$</span>} label="费用（美元）" value={fmtCost(totals.total_cost_usd || 0)} />
           <Stat
+            icon={<IconUsage />}
             label="总 Token"
             value={<span title={fmtExact(totals.total_tokens || 0)}>{tokens.num}</span>}
             unit={tokens.unit}
             sub={`${turns} 轮${turns > 0 ? ` · 平均每轮 ${fmt((totals.total_tokens || 0) / turns)}` : ""}`}
           />
-          <Stat label="活跃账号" value={totals.operators || 0} />
-          <Stat label="缓存命中率" value={fmtCacheHitRate(totals)} />
-        </Stats>
-      </Section>
+          <Stat icon={<IconUsers />} label="活跃账号" value={totals.operators || 0} />
+          <Stat icon={<IconSpark />} label="缓存命中率" value={fmtCacheHitRate(totals)} viz={<CacheRing totals={totals} />} />
+      </Stats>
       <Section title="Token 构成">
         <div className="ins-split-bar">
           {parts.map((p) => (
@@ -126,6 +125,44 @@ function Summary({ totals }: { totals: Totals }) {
         </div>
       </Section>
     </>
+  );
+}
+
+/** 缓存命中率的环形图：命中 /（输入 + 命中 + 写入）。 */
+function CacheRing({ totals }: { totals: Totals }) {
+  const read = totals.cache_read_tokens || 0;
+  const all = read + (totals.input_tokens || 0) + (totals.cache_creation_tokens || 0);
+  return all > 0 ? <Ring value={(read / all) * 100} tone="ok" label="" /> : null;
+}
+
+type RankItem = { key: string; name: ReactNode; sub?: ReactNode; tokens: number; cost: number };
+
+/** 排行卡：前 5 名，名次、名称、占比条、Token 和费用。 */
+function RankCard({ title, items, empty }: { title: string; items: RankItem[]; empty: string }) {
+  const top = [...items].sort((a, b) => b.tokens - a.tokens).slice(0, 5);
+  const max = Math.max(1, ...top.map((r) => r.tokens));
+  return (
+    <Section title={title} desc="按 Token">
+      {top.length ? (
+        <ol className="rank5">
+          {top.map((r, i) => (
+            <li key={r.key}>
+              <span className={`rank5-no n${i + 1}`}>{i + 1}</span>
+              <span className="rank5-main">
+                <span className="rank5-top">
+                  <span className="rank5-name">{r.name}</span>
+                  <b title={`${fmtExact(r.tokens)} Token`}>{fmt(r.tokens)}</b>
+                </span>
+                <span className="rank5-track"><i style={{ width: `${Math.max(2, (r.tokens / max) * 100)}%` }} /></span>
+                <span className="rank5-sub">{r.sub}<span>{fmtCost(r.cost)}</span></span>
+              </span>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <EmptyState>{empty}</EmptyState>
+      )}
+    </Section>
   );
 }
 
@@ -434,6 +471,24 @@ export default function UsagePage() {
                 granularity={granularity}
               />
             )}
+
+            <div className="rank-cards">
+              <RankCard
+                title="账号排行"
+                empty="暂无账号用量"
+                items={view.accounts.map((r) => ({ key: r.operator, name: nameOf(r.operator), sub: `${r.turns} 轮`, tokens: r.total_tokens || 0, cost: r.total_cost_usd || 0 }))}
+              />
+              <RankCard
+                title="模型排行"
+                empty="暂无模型用量"
+                items={view.models.map((r) => ({ key: `${r.engine}:${r.model}`, name: r.model, sub: engineLabel(r.engine), tokens: r.total_tokens || 0, cost: r.total_cost_usd || 0 }))}
+              />
+              <RankCard
+                title="团队空间排行"
+                empty="暂无用量"
+                items={spaceRows.map((r) => ({ key: r.key, name: r.name, sub: `${r.accounts} 个账号`, tokens: r.total_tokens || 0, cost: r.total_cost_usd || 0 }))}
+              />
+            </div>
 
             {tab === "account" && (
               <DataGrid

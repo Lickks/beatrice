@@ -36,12 +36,12 @@
 .ins-split-legend .it b { font-weight: 400; color: var(--t1); font-variant-numeric: tabular-nums; }
 .ins-split-legend .it em { font-style: normal; font-size: 12px; color: var(--t3); font-variant-numeric: tabular-nums; }
 .ins-spark { display: block; width: 100%; height: 24px; }
-.ins-spark polyline { fill: none; stroke: var(--t2); stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.ins-spark polyline { fill: none; stroke: var(--ok); stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
 .ins-spark rect { fill: transparent; }
 .ins-spark rect:hover { fill: var(--hover-soft); }
 
-/* 概览：待处理（值班台的主角）——一条细线框，每行「状态点 + 一句话 + 直达」；没事时收成一行 */
-.att { border: 1px solid var(--line-strong); border-radius: var(--r-card); padding: 4px 0; }
+/* 概览：待处理卡——每行「状态点 + 一句话 + 直达」；没事时收成一行 */
+.att { border: 1px solid var(--line-strong); border-radius: var(--r-card); background: var(--card); padding: 4px 0; }
 .att:has(.att-row.calm) { border-color: var(--line); }
 .att-head { display: flex; align-items: center; gap: 8px; padding: 8px 16px 6px; }
 .att-head h2 { margin: 0; font-size: 14px; font-weight: 600; color: var(--t1); }
@@ -56,7 +56,7 @@ a.att-row:hover .att-go { color: var(--t1); transform: translateX(2px); }
 @keyframes att-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
 
 /* 概览：节点健康 + 消耗排行并排 */
-.ov-main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); gap: 28px; align-items: start; }
+.ov-main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); gap: 16px; align-items: start; }
 .ov-main .ins-row { grid-template-columns: minmax(80px, 1.2fr) 1.4fr minmax(56px, auto); gap: 12px; }
 .stat-s .ins-spark { width: 120px; max-width: 100%; height: 22px; margin-top: 2px; }
 .ins-rank { display: grid; gap: 2px; margin: -6px -8px; }
@@ -66,7 +66,7 @@ a.ins-row:hover { background: var(--hover-soft); }
 .ins-row .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--t1); }
 .ins-row .n em { margin-left: 8px; font-style: normal; font-size: 12px; color: var(--t3); }
 .ins-row .track { display: block; height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; }
-.ins-row .track i { display: block; height: 100%; border-radius: 2px; background: var(--t3); }
+.ins-row .track i { display: block; height: 100%; border-radius: 2px; background: var(--ok); }
 .ins-row .v { text-align: right; color: var(--t2); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* 统一查询条：一条带边框的工具栏，里面是条件 chip */
@@ -141,3 +141,20 @@ a.ins-row:hover { background: var(--hover-soft); }
   .rel-asset { grid-template-columns: 1fr; }
   .ins-row { grid-template-columns: 1fr; gap: 4px; padding: 6px 8px; }
 }
+
+/* 用量：三张排行卡 */
+.rank-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; align-items: start; }
+.rank5 { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.rank5 li { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+.rank5-no { width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 8px; background: var(--chip); font-family: var(--font-num); font-size: 13px; font-weight: 600; color: var(--t3); }
+.rank5-no.n1 { background: color-mix(in srgb, var(--warn) 22%, transparent); color: var(--warn); }
+.rank5-no.n2 { background: color-mix(in srgb, var(--t1) 12%, transparent); color: var(--t1); }
+.rank5-no.n3 { background: color-mix(in srgb, #c27c4a 22%, transparent); color: #c27c4a; }
+.rank5-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.rank5-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.rank5-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--t1); }
+.rank5-top b { font-family: var(--font-num); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.rank5-track { height: 5px; border-radius: 3px; background: var(--track); overflow: hidden; }
+.rank5-track i { display: block; height: 100%; border-radius: 3px; background: var(--ok); }
+.rank5-sub { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--t3); }
+.stat-cur { font-family: var(--font-num); font-size: 16px; font-weight: 600; }

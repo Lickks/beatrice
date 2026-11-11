@@ -1,5 +1,5 @@
 /**
- * 概览 —— 值班台：最上面是「待处理」（要管理员去处理的事，每条直达对应页面），下面是全局数字、节点健康和消耗排行。没有任何写操作。
+ * 概览：最上面是「待处理」（要管理员去处理的事，每条直达对应页面），下面是 3 列 2 行的指标带、节点健康卡和消耗排行卡。没有任何写操作。
  *
  * 每个数据块独立加载、独立失败：一块读不到只在那一块里显示原因，不连累别的块。
  * 时间范围只影响 Token 相关的块（Token 总量与迷你趋势、消耗排行、模型占比）。
@@ -11,8 +11,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { getNodeRuntimeSnapshot, listNodeRegistrations, listNodes, listOperators, listTeamSpaces, rpc, type ControlPlaneNode } from "../api";
 import { useAuth } from "../auth";
 import { list, normalizeUser } from "../components/nodeResources";
-import { EmptyState, Meter, PageBody, PageHeader, RelTime, Section, Segmented, Stat, Stats, StatusDot, usePersistedState, type Tone } from "../components/ui";
-import { IconRefresh } from "../icons";
+import { EmptyState, Meter, PageBody, PageHeader, RelTime, Ring, Section, Segmented, Stat, Stats, StatusDot, usePersistedState, type Tone } from "../components/ui";
+import { IconLayers, IconRefresh, IconServer, IconSpark, IconUsage, IconUsers } from "../icons";
 import "../styles/insights.css";
 import { DataGrid, type Col } from "./insights/DataGrid";
 import { addDaysISO, engineLabel, errText, fmt, fmtExact, fmtParts, todayISO } from "./insights/format";
@@ -322,8 +322,10 @@ export default function OverviewPage() {
           )}
         </section>
 
-        <Stats>
+        <Stats cols3>
           <Stat
+            icon={<IconServer />}
+            viz={nodes.data && nodeList.length ? <Ring value={(onlineCount / nodeList.length) * 100} tone={offlineCount ? "warn" : "ok"} label="" /> : undefined}
             label="在线节点"
             value={nodes.data ? onlineCount : "—"}
             unit={nodes.data ? `/ ${nodeList.length}` : undefined}
@@ -331,24 +333,28 @@ export default function OverviewPage() {
             onClick={() => navigate("/nodes")}
           />
           <Stat
+            icon={<IconUsers />}
             label="活跃真人"
             value={operators.data ? activeHumans : "—"}
             sub={operators.data ? undefined : operators.err ? "读取失败" : "加载中"}
             onClick={() => navigate("/operators")}
           />
           <Stat
+            icon={<IconSpark />}
             label="活跃数字员工"
             value={operators.data ? activeAi : "—"}
             sub={operators.data ? undefined : operators.err ? "读取失败" : "加载中"}
             onClick={() => navigate("/operators")}
           />
           <Stat
+            icon={<IconLayers />}
             label="团队空间"
             value={teams.data ? spaceList.length : "—"}
             sub={teams.data ? `${spaceTotals.employees} 员工 · 7 天运行 ${spaceTotals.runs}` : teams.err ? "读取失败" : "加载中"}
             onClick={() => navigate("/teams")}
           />
           <Stat
+            icon={<IconUsage />}
             label={`Token · ${rangeLabel}`}
             value={usage.data ? tokenTotal.num : "—"}
             unit={usage.data ? tokenTotal.unit : undefined}
