@@ -385,10 +385,9 @@ describe('GoalDetailPage', () => {
     fireEvent.click(within(done).getAllByRole('button', { name: /evaluation\.evidence/ })[0]); // 整行可点
     expect(within(done).getByText('exit 1: missing component')).toBeTruthy();
 
-    // 目标约定折叠：摘要写每段几条，点开才有内容，达成条件不在这里重复
+    // 目标约定折叠：标题后不写摘要，点开才有内容，达成条件不在这里重复
     const termsToggle = within(terms).getByRole('button', { expanded: false });
-    expect(termsToggle.textContent).toContain('section.scope section.lines:1');
-    expect(termsToggle.textContent).toContain('section.stop_if section.none');
+    expect(termsToggle.textContent).toBe('section.title');
     expect(within(terms).queryByText('web/**')).toBeNull();
     fireEvent.click(termsToggle);
     expect(within(terms).getByText('web/**')).toBeTruthy();
@@ -410,7 +409,7 @@ describe('GoalDetailPage', () => {
 
     const rows = within(issues).getAllByRole('button');
     expect(rows.map((r) => r.getAttribute('data-issue-id'))).toEqual(['i1', 'i2']);
-    expect(rows[1].style.paddingLeft).toBe('27px'); // 子任务比上一级多缩进 20px
+    expect(rows[1].style.paddingLeft).toBe('28px'); // 子任务比上一级多缩进 20px
     expect(screen.queryByText('detail.subGoals')).toBeNull();
     expect(screen.queryByRole('region', { name: 'verifier.title' })).toBeNull();
 

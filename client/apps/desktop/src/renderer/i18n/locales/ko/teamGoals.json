@@ -249,7 +249,6 @@
     "none": "없음",
     "editTitle": "목표 수정",
     "save": "저장",
-    "lines": "{{n}}줄",
     "doneTitle": "무엇을 달성으로 볼지",
     "vagueExample": "✗ 판정 불가: API 성능이 눈에 띄게 좋아짐",
     "doneHelp": "달성 조건 작성법",

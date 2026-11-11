@@ -195,17 +195,11 @@ export function Fold({ title, count, summary, children, className }: {
   );
 }
 
-const lineCount = (text: string) => text.split('\n').filter((l) => l.trim()).length;
-
-/** 目标约定：改动范围、约束、停止条件，在标题下面，默认折叠，摘要写每段几条；空的段写「没写」。改在页头「编辑」。 */
+/** 目标约定：改动范围、约束、停止条件，在标题下面，默认折叠，标题后不写摘要；空的段写「没写」。改在页头「编辑」。 */
 export function GoalSectionsView({ goal, className }: { goal: TeamGoal; className?: string }) {
   const { t } = useTranslation('teamGoals');
-  const summary = FOLDED_SECTIONS.map((key) => {
-    const n = lineCount(goal[key]);
-    return `${t(`section.${key}`)} ${n ? t('section.lines', { n }) : t('section.none')}`;
-  }).join(' · ');
   return (
-    <Fold title={t('section.title')} summary={summary} className={className}>
+    <Fold title={t('section.title')} className={className}>
       <dl className="divide-y divide-[var(--border-default)] overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
         {FOLDED_SECTIONS.map((key) => (
           <div key={key} className="grid gap-1 px-3 py-2 sm:grid-cols-[96px_minmax(0,1fr)]" data-goal-section={key}>

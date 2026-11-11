@@ -252,7 +252,6 @@
     "none": "Not set",
     "editTitle": "Edit goal",
     "save": "Save",
-    "lines": "{{n}} lines",
     "doneTitle": "What counts as done",
     "vagueExample": "✗ Not verifiable: endpoints are noticeably faster",
     "doneHelp": "How to write done conditions",

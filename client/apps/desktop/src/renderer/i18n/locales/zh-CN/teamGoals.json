@@ -249,7 +249,6 @@
     "none": "没写",
     "editTitle": "修改目标",
     "save": "保存",
-    "lines": "{{n}} 条",
     "doneTitle": "怎样算达成",
     "vagueExample": "✗ 判不了：接口性能明显变好",
     "doneHelp": "怎么写达成条件",

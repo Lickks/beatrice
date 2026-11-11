@@ -249,7 +249,6 @@
     "none": "未設定",
     "editTitle": "目標を編集",
     "save": "保存",
-    "lines": "{{n}} 行",
     "doneTitle": "達成とみなす条件",
     "vagueExample": "✗ 判定できない：API の性能が目に見えて良くなる",
     "doneHelp": "達成条件の書き方",
