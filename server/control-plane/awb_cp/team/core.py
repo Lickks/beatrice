@@ -177,6 +177,23 @@ def check_revision(expected: Any, actual: int, message: str, code: str, data: Ca
         raise TeamConflict(message, code, data=data())
 
 
+def after_commit(session: Session, fn: Callable[[], Any]) -> None:
+    """这笔事务真正提交之后跑一次 ``fn``（起后台线程、发外部消息、删对象存储里的文件）。
+
+    保存点释放（``begin_nested`` 正常退出）也会发 ``after_commit``，那时外层还没提交、别的连接读不到这笔写入，
+    外层还可能回滚；所以只认根事务提交的那一次。根事务回滚就不跑。"""
+    done = False
+
+    def fire(s: Session) -> None:
+        nonlocal done
+        if done or s.get_nested_transaction() is not None:
+            return
+        done = True
+        fn()
+
+    event.listen(session, "after_commit", fire)
+
+
 def insert_if_absent(session: Session, row: Any) -> bool:
     """「先查后插」的并发兜底：撞唯一键说明别人刚插过，当作已存在（返回 False），不让 IntegrityError 冒成 500。"""
     try:

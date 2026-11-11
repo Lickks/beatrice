@@ -14,7 +14,7 @@ from sqlalchemy import event, func, or_, select
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
-from awb_cp.team.core import (ACTOR_MEMBER, TeamConflict, TeamContext, TeamError, TeamNotFound,
+from awb_cp.team.core import (ACTOR_MEMBER, TeamConflict, TeamContext, TeamError, TeamNotFound, after_commit,
                               authenticate_node, iso, iso_after, new_id, ok, user_dependency)
 from awb_common.objectstore import ObjectNotFound
 
@@ -1006,17 +1006,17 @@ class NativeChatService:
 
 
 def cleanup_chat(ctx, session, chat_id):
-    from sqlalchemy import delete, event
+    from sqlalchemy import delete
     keys = list(session.scalars(select(tm.TeamChatEventBatch.object_key).where(
         tm.TeamChatEventBatch.chat_id == chat_id)))
     for model in (tm.TeamChatEventBatch, tm.TeamChatInteraction, tm.TeamChatCommand):
         session.execute(delete(model).where(model.chat_id == chat_id))
     if keys:
         store = ctx.objects
-        def remove_objects(_session):
+        def remove_objects():
             for key in keys:
                 store.delete(key)
-        event.listen(session, "after_commit", remove_objects, once=True)
+        after_commit(session, remove_objects)
 
 
 #: 合并掉的旧对象留多久再删：合并那一刻正在读旧批次的请求（翻页、长轮询取命令）都远短于它

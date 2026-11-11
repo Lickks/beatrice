@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from awb_cp.team import models as tm
-from awb_cp.team.core import publish
+from awb_cp.team.core import after_commit, publish
 from team_harness import TeamHarness
 
 
@@ -48,3 +48,28 @@ def test_blob_roundtrip_member_only() -> None:
     assert h.client.get(f"/team/v1/blobs/{blob['id']}", headers=bob["headers"]).status_code == 404
     node = h.default_node
     assert h.client.get(f"/team/node/v1/blobs/{blob['id']}", headers=node["headers"]).content == b"hello"
+
+
+def test_after_commit_waits_for_the_root_commit_not_a_savepoint() -> None:
+    """保存点释放也发 after_commit：那时别的连接还读不到这笔写入（下一句预测、渠道回文件曾因此读不到回复）。
+    只在根事务提交后跑一次；根事务回滚就不跑。"""
+    h = TeamHarness()
+    calls: list[str] = []
+    with h.ctx.session() as session:
+        after_commit(session, lambda: calls.append("fired"))
+        with session.begin_nested():
+            session.add(tm.TeamSpace(id="tsp_x", name="S", slug="sx", issue_prefix="SX", settings_json={},
+                                     created_by="u", created_at="t", updated_at="t"))
+        assert calls == [], "保存点一释放就跑了"
+    assert calls == ["fired"]
+
+    calls.clear()
+    try:
+        with h.ctx.session() as session:
+            after_commit(session, lambda: calls.append("fired"))
+            with session.begin_nested():
+                pass
+            raise RuntimeError("roll back")
+    except RuntimeError:
+        pass
+    assert calls == [], "根事务回滚了还跑"

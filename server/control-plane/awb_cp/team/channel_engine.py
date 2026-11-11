@@ -22,7 +22,7 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
 
-from sqlalchemy import delete, event, select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -33,6 +33,7 @@ from awb_cp.team.chat import _publish_chat
 from awb_cp.team.issues import create_issue, identifier
 from awb_cp.team.runs import TERMINAL, will_retry
 from awb_cp.team.core import (
+    after_commit,
     ACTOR_MEMBER,
     TeamConflict,
     TeamContext,
@@ -785,8 +786,7 @@ class Router:
         if not text.strip():
             delivery.status = "skipped"
         reply_run = run.id
-        event.listen(session, "after_commit",
-                     lambda _s: self.spawn(lambda: self._deliver(run_id, inst_id, out, completed, reply_run)), once=True)
+        after_commit(session, lambda: self.spawn(lambda: self._deliver(run_id, inst_id, out, completed, reply_run)))
 
     def _issue_result(self, session: Session, run: tm.TeamRun) -> None:
         """渠道里 /issue 建的任务跑完一次：这次运行最后一条评论（或失败原因）连同评论的文件发回原会话；
@@ -818,8 +818,7 @@ class Router:
                               sender_name=origin.sender_name, result="issue")
         files = _file_refs(session, tm.TeamAttachment.comment_id == comment.id) if comment is not None else []
         inst_id = inst.id
-        event.listen(session, "after_commit",
-                     lambda _s: self.spawn(lambda: self._send_result(inst_id, out, files)), once=True)
+        after_commit(session, lambda: self.spawn(lambda: self._send_result(inst_id, out, files)))
 
     def _deliver(self, run_id: str, inst_id: str, out: OutboundMessage, completed: bool, reply_run: str) -> None:
         if not out.text.strip():  # 停掉的、空回复：没东西发，回执照样收掉

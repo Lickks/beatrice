@@ -41,7 +41,7 @@ from datetime import timedelta
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Query
-from sqlalchemy import event, select, update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from awb_common.avatar import AvatarInvalid, AvatarTooLarge, check_avatar_value
@@ -51,6 +51,7 @@ from awb_cp.control_store import iso_utc, new_id as cp_new_id
 from awb_cp.team import models as tm
 from awb_cp.team import revisions
 from awb_cp.team.core import (
+    after_commit,
     iso_after,
     parse_iso,
     ACTOR_EMPLOYEE,
@@ -388,7 +389,7 @@ def _push_projections(ctx: TeamContext, user_ids: list[str]) -> list[str]:
 
 def push_after_commit(ctx: TeamContext, session: Session, user_ids: list[str]) -> None:
     """总线订阅者在别人的事务里，提交后再推投影。"""
-    event.listen(session, "after_commit", lambda _s: _push_projections(ctx, user_ids), once=True)
+    after_commit(session, lambda: _push_projections(ctx, user_ids))
 
 
 def in_background(fn: Any, *args: Any) -> None:
@@ -1552,7 +1553,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 user_ids.append(ai_user.id)
         if user_ids:
             push_after_commit(ctx, session, user_ids)
-            event.listen(session, "after_commit", lambda _s: in_background(purge_ai_users, ctx, user_ids), once=True)
+            after_commit(session, lambda: in_background(purge_ai_users, ctx, user_ids))
 
     ctx.bus.on("member.removed", on_member_removed)
     ctx.bus.on("space.deleted", on_space_deleted)

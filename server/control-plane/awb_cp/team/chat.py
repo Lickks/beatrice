@@ -48,11 +48,12 @@ from typing import Any
 from awb_cp import models as cm
 
 from fastapi import APIRouter, Body, Depends, Query
-from sqlalchemy import and_, case, event, func, or_, select, tuple_
+from sqlalchemy import and_, case, func, or_, select, tuple_
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
 from awb_cp.team.core import (
+    after_commit,
     ACTOR_MEMBER,
     RunIdentity,
     TeamConflict,
@@ -829,8 +830,7 @@ class ChatService:
         _publish_chat(session, chat, "chat:session_updated")
         if suggest:
             chat_id, message_id = chat.id, reply.id
-            event.listen(session, "after_commit",
-                         lambda _s: self.generate_quick_actions_async(chat_id, message_id), once=True)
+            after_commit(session, lambda: self.generate_quick_actions_async(chat_id, message_id))
 
     @staticmethod
     def _elapsed_ms(run: tm.TeamRun) -> int | None:

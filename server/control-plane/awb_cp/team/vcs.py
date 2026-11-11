@@ -50,11 +50,12 @@ from urllib.parse import quote, urlparse
 
 from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import delete, event, select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
 from awb_cp.team.core import (
+    after_commit,
     ACTOR_MEMBER,
     ACTOR_SYSTEM,
     RunIdentity,
@@ -813,7 +814,7 @@ def start_conflict_sweep(ctx: TeamContext) -> None:
 
 def _refresh_after_commit(session: Session, ctx: TeamContext, pr_id: str) -> None:
     """webhook 事务提交后补查这个 MR 一次（不在事务里做 HTTP）。"""
-    event.listen(session, "after_commit", lambda _s: run_in_background(_refresh_guarded, ctx, pr_id), once=True)
+    after_commit(session, lambda: run_in_background(_refresh_guarded, ctx, pr_id))
 
 
 # ---------------------------------------------------------------------------
