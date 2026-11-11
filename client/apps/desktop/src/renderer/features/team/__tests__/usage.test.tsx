@@ -359,6 +359,26 @@ describe('UsagePage drill-down', () => {
     expect(container.textContent).not.toContain('errors.runsTitle');
   });
 
+  it('more than 10 employees: the leaderboard shows the top 10, 「显示全部」 lists them all and folds back', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({
+      employee_id: `e${i}`, name: `Bot${i}`, avatar: '', archived: false, ...totals({ cost_usd: 1, input_tokens: 1000 - i, run_count: 1 }),
+    }));
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s1/projects') return [];
+      if (path.startsWith('/team/v1/spaces/s1/usage/overview')) return overview({ by_employee: many });
+      throw new Error(`unexpected ${path}`);
+    });
+    render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><UsagePage /></IssueCatalogProvider></MemoryRouter>);
+    const board = await screen.findByRole('region', { name: 'leaderboard.title' });
+    await within(board).findByText('Bot0');
+    expect(within(board).getAllByRole('row')).toHaveLength(11);
+    expect(within(board).queryByText('Bot10')).toBeNull();
+    fireEvent.click(within(board).getByRole('button', { name: 'leaderboard.showAll' }));
+    expect(within(board).getAllByRole('row')).toHaveLength(13);
+    fireEvent.click(within(board).getByRole('button', { name: 'leaderboard.showLess' }));
+    expect(within(board).getAllByRole('row')).toHaveLength(11);
+  });
+
   it('opens the employee detail from a leaderboard row', async () => {
     api.get.mockImplementation(async (path: string) => {
       if (path.startsWith('/team/v1/spaces/s1/usage/overview')) return overview({ by_employee: [

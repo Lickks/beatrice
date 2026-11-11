@@ -83,30 +83,33 @@ async function spaceWithEndedRun() {
   return { space, emp, project };
 }
 
-test(acc.case('D-368', '用量页「按数字员工」：运行 / 失败分列、默认按 Tokens 降序、表头点了换排序，数字列不出卡片；趋势柱悬停即出浮层'), async () => {
+async function withViewport(width, height, fn) {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: false });
+    await fn();
+  } finally {
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await cdp.detach();
+  }
+}
+
+// 排行的列、默认排序、切对比指标、超过 10 个折叠、趋势柱浮层由组件测试 features/team/__tests__/usage.test.tsx 覆盖；这里只验真布局
+test(acc.case('D-368', '窄窗口里用量页「按数字员工」表格能横向滚动，列不被挤没'), async () => {
   const { space, emp } = await spaceWithEndedRun();
   await go(page, `#/team/${space.id}/usage`);
   const board = page.getByRole('region', { name: '按数字员工' });
-  const row = board.getByRole('row').filter({ hasText: emp.name });
-  await row.waitFor();
-  const headers = (await board.getByRole('columnheader').allInnerTexts()).map((h) => h.trim());
-  assert.deepEqual(headers, ['数字员工', '费用', 'Tokens', '运行时长', '运行', '失败'], `表头不对：${headers.join(' / ')}`);
-  const sortOf = (label) => board.getByRole('columnheader', { name: label, exact: true }).getAttribute('aria-sort');
-  assert.equal(await sortOf('Tokens'), 'descending', '默认不是按 Tokens 降序');
-  await press(board.getByRole('button', { name: '费用', exact: true }));
-  assert.equal(await sortOf('费用'), 'descending', '点「费用」后不是按费用降序');
-  await press(board.getByRole('button', { name: '费用', exact: true }));
-  assert.equal(await sortOf('费用'), 'ascending', '再点「费用」没有换成升序');
-  const card = await board.boundingBox();
-  const last = await board.getByRole('columnheader', { name: '失败', exact: true }).boundingBox();
-  assert.ok(last && card && last.x + last.width <= card.x + card.width + 1, '「失败」列超出了卡片右边');
-
-  await page.getByTestId('usage-bar').last().hover();
-  const tip = page.getByTestId('usage-bar-tooltip');
-  await tip.waitFor({ timeout: 1_000 });
-  const d = new Date();
-  const todayKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  await seen(tip.getByText(todayKey, { exact: true }), '悬停最后一根柱子，浮层里没有今天的日期');
+  await board.getByRole('row').filter({ hasText: emp.name }).waitFor();
+  await withViewport(760, 800, async () => {
+    const scroller = board.locator('table').locator('xpath=..');
+    const box = await scroller.evaluate((el) => {
+      el.scrollLeft = el.scrollWidth;
+      return { scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, scrollLeft: el.scrollLeft };
+    });
+    assert.ok(box.scrollWidth > box.clientWidth, `窄窗口表格没有比容器宽，横向滚不了：${JSON.stringify(box)}`);
+    assert.ok(box.scrollLeft > 0, `窄窗口表格滚不动：${JSON.stringify(box)}`);
+    await seen(board.getByRole('columnheader', { name: '运行', exact: true }), '滚到右边看不到「运行」列');
+  });
 });
 
 test(acc.case('D-377', '用量页项目筛选：长名字一行、能一键清除、空项目说明白；排行点进数字员工'), async () => {
