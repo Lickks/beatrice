@@ -514,6 +514,9 @@ describe('SquadDetailPage', () => {
     expect(screen.queryByRole('button', { name: 'archive.action' })).toBeNull();
     openMenu('detail.menu');
     expect(await screen.findByRole('menuitem', { name: 'detail.archiveSquad' })).toBeTruthy();
+    // 「复制到团队空间…」也在这个菜单里，点了打开复制弹窗（弹窗本身见 spaces/__tests__/copyToSpaceDialog）
+    fireEvent.click(screen.getByRole('menuitem', { name: 'detail.copyToSpace' }));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
   });
 
   it('archived squad is read-only; its header menu only offers delete', async () => {
