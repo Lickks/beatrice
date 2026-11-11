@@ -3,7 +3,7 @@
  * 查询条：时间 / 节点 / 账号。结果：四格汇总 → 趋势（按日 / 按小时）→ 按账号 / 按节点 / 按模型三张表。
  * 一个节点读不到只让它自己那一行报错，不影响其余节点。
  */
-import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
@@ -14,6 +14,7 @@ import "../styles/insights.css";
 import { DataGrid, type Col } from "./insights/DataGrid";
 import { engineLabel, errText, fmt, fmtCacheHitRate, fmtCost, fmtExact, fmtParts, todayISO } from "./insights/format";
 import { MiniTrend, TokenMeter, type DailyRow } from "./insights/parts";
+import { RankCard } from "./insights/rank";
 import { cacheRate, Delta, InsightCard, pctChange, prevWindow, TrendPanel, usageInsights } from "./insights/trend";
 import { Chip, OptionList, QueryBar, RangeChip, resolveRange, useRangeQuery, useUrlParams, type RangeKey } from "./insights/query";
 
@@ -140,41 +141,6 @@ function CacheRing({ totals }: { totals: Totals }) {
   const read = totals.cache_read_tokens || 0;
   const all = read + (totals.input_tokens || 0) + (totals.cache_creation_tokens || 0);
   return all > 0 ? <Ring value={(read / all) * 100} tone="ok" label="" /> : null;
-}
-
-type RankItem = { key: string; name: ReactNode; sub?: ReactNode; tokens: number; cost: number; prev?: number | null };
-
-/** 排行卡：前 5 名，名次、名称、占比条、Token 和费用。 */
-function RankCard({ title, items, empty }: { title: string; items: RankItem[]; empty: string }) {
-  const sum = items.reduce((a, r) => a + r.tokens, 0);
-  const top = [...items].sort((a, b) => b.tokens - a.tokens).slice(0, 5);
-  const max = Math.max(1, ...top.map((r) => r.tokens));
-  return (
-    <Section title={title} desc="按 Token">
-      {top.length ? (
-        <ol className="rank5">
-          {top.map((r, i) => (
-            <li key={r.key}>
-              <span className={`rank5-no n${i + 1}`}>{i + 1}</span>
-              <span className="rank5-main">
-                <span className="rank5-top">
-                  <span className="rank5-name">{r.name}</span>
-                  <b title={`${fmtExact(r.tokens)} Token`}>{fmt(r.tokens)}</b>
-                </span>
-                <span className="rank5-track"><i style={{ width: `${Math.max(2, (r.tokens / max) * 100)}%` }} /></span>
-                <span className="rank5-sub">
-                  <span>{r.sub}{sum > 0 && <> · 占 {((r.tokens / sum) * 100).toFixed(r.tokens / sum >= 0.1 ? 0 : 1)}%</>}</span>
-                  <span>{r.prev != null && (r.prev < r.tokens * 0.02 ? <span className="delta up"><b>新增</b></span> : <Delta value={pctChange(r.tokens, r.prev)} label="" />)} {fmtCost(r.cost)}</span>
-                </span>
-              </span>
-            </li>
-          ))}
-        </ol>
-      ) : (
-        <EmptyState>{empty}</EmptyState>
-      )}
-    </Section>
-  );
 }
 
 /** 当前筛选（节点 / 账号）下要展示的那份数据；本期和上一周期共用。 */
@@ -513,16 +479,19 @@ export default function UsagePage() {
             <div className="rank-cards">
               <RankCard
                 title="账号排行"
+                hue="green"
                 empty="暂无账号用量"
                 items={view.accounts.map((r) => ({ key: r.operator, name: nameOf(r.operator), sub: `${r.turns} 轮`, tokens: r.total_tokens || 0, cost: r.total_cost_usd || 0, prev: prevView ? prevOps.get(r.operator) || 0 : undefined }))}
               />
               <RankCard
                 title="模型排行"
+                hue="blue"
                 empty="暂无模型用量"
                 items={view.models.map((r) => ({ key: `${r.engine}:${r.model}`, name: r.model, sub: engineLabel(r.engine), tokens: r.total_tokens || 0, cost: r.total_cost_usd || 0, prev: prevView ? prevModels.get(`${r.engine}:${r.model}`) || 0 : undefined }))}
               />
               <RankCard
                 title="团队空间排行"
+                hue="purple"
                 empty="暂无用量"
                 items={spaceRows.map((r) => ({ key: r.key, name: r.name, sub: `${r.accounts} 个账号`, tokens: r.total_tokens || 0, cost: r.total_cost_usd || 0 }))}
               />

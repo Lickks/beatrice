@@ -1,23 +1,27 @@
 /**
- * 概览：最上面是「平台健康」大卡（节点在线环、账号活跃分段条、待处理事项胶囊、在线节点平均资源），下面 4 张指标卡、节点健康表和消耗排行卡。没有任何写操作。
+ * 概览：最上面是「服务链路」大卡（客户端 → 控制面 → 执行节点 → 引擎 → 模型，每段写状态和原因，下面是待处理），再下面 4 张指标卡、节点健康表和消耗排行卡。没有任何写操作。
  *
  * 每个数据块独立加载、独立失败：一块读不到只在那一块里显示原因，不连累别的块。
  * 时间范围只影响 Token 相关的块（Token 总量与迷你趋势、消耗排行、模型占比）。
  * 只用只读 RPC：admin_node_list / admin_operator_list / admin_team_space_list / admin_usage_overview / admin_node_runtime_snapshot（不带 refresh）
- * / admin_node_registration_list / admin_compliance_overview。
+ * / admin_node_registration_list / admin_compliance_overview / admin_platform_settings_get / admin_client_release_list
+ * / admin_client_log_list / admin_engine_node_versions / admin_engine_update_check（不带 force，走控制面缓存）。
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { getNodeRuntimeSnapshot, listNodeRegistrations, listNodes, listOperators, listTeamSpaces, listTokenQuotas, rpc, type ControlPlaneNode, type TokenQuotaRow } from "../api";
+import { checkEngineUpdates, getEngineNodeVersions, getGlobalControlSettings, getNodeRuntimeSnapshot, listClientLogs, listClientReleases, listNodeRegistrations, listNodes, listOperators, listTeamSpaces, MODEL_ENGINE_LABELS, MODEL_ENGINES, rpc, type ControlPlaneNode } from "../api";
 import { useAuth } from "../auth";
 import { list, normalizeUser } from "../components/nodeResources";
-import { EmptyState, Meter, PageBody, PageHeader, RelTime, Ring, SegBar, Section, Segmented, Stat, Stats, StatusDot, usePersistedState, type Tone } from "../components/ui";
+import { Meter, PageBody, PageHeader, RelTime,  Segmented, Stat, Stats, StatusDot, usePersistedState, type Tone } from "../components/ui";
 import { IconLayers, IconRefresh, IconSpark, IconUsage, IconUsers } from "../icons";
 import "../styles/insights.css";
 import { DataGrid, type Col } from "./insights/DataGrid";
-import { addDaysISO, engineLabel, errText, fmt, fmtCost, fmtExact, fmtParts, todayISO } from "./insights/format";
+import { addDaysISO, engineLabel, errText, fmtParts, todayISO } from "./insights/format";
 import { type DailyRow } from "./insights/parts";
-import { cacheRate, Delta, IcoAlert, IcoBolt, InsightCard, pctChange, prevWindow, TrendPanel, usageInsights, type Insight } from "./insights/trend";
+import { Delta, pctChange, prevWindow } from "./insights/trend";
+import { RankCard } from "./insights/rank";
+import { IcoCP, IcoEngine, IcoGateway, IcoLaptop, IcoNodes, ServiceChain, type ChainStage } from "./insights/chain";
+import { engineCatalogMeta, engineCatalogView, savedAuthModes } from "./models/common";
 
 // UsagePage 曾经导出这些，保持从概览入口也能拿到。
 export { addDaysISO, fmt, fmtExact, fmtParts, todayISO } from "./insights/format";
@@ -58,67 +62,9 @@ type UsageData = {
     operators?: number;
   };
   daily?: DailyRow[];
-  models?: { engine: string; model: string; total_tokens: number }[];
+  models?: { engine: string; model: string; total_tokens: number; total_cost_usd?: number }[];
   per_operator?: { operator: string; operator_id?: string; total_tokens: number; total_cost_usd?: number; turns?: number }[];
 };
-
-/** 额度水位：按 5 小时额度用掉的比例分 10 档，看有多少账号挤在高位。 */
-function QuotaLevels({ rows }: { rows: TokenQuotaRow[] }) {
-  const ratios = rows
-    .filter((r) => !r.node_missing && r.token_quota_limit)
-    .map((r) => (r.token_quota_used_percent != null ? r.token_quota_used_percent : (r.token_quota_used / (r.token_quota_limit || 1)) * 100));
-  const buckets = Array.from({ length: 10 }, (_, i) => ratios.filter((v) => Math.min(9, Math.floor(Math.max(0, v) / 10)) === i).length);
-  const max = Math.max(1, ...buckets);
-  const high = ratios.filter((v) => v >= 80).length;
-  const avg = ratios.length ? ratios.reduce((a, b) => a + b, 0) / ratios.length : 0;
-  const unlimited = rows.filter((r) => !r.node_missing && !r.token_quota_limit).length;
-  const resets = rows.map((r) => r.token_quota_resets_at).filter((v): v is number => !!v && v * 1000 > Date.now());
-  const soon = resets.length ? Math.min(...resets) * 1000 - Date.now() : null;
-  return (
-    <div className="ql">
-      <div className="ql-head">
-        <div>
-          <span className="ql-k">有上限的账号</span>
-          <b>{ratios.length}</b>
-        </div>
-        <div>
-          <span className="ql-k">平均已用</span>
-          <b>{Math.round(avg)}%</b>
-        </div>
-        <div>
-          <span className="ql-k">80% 以上</span>
-          <b className={high ? "warn" : ""}>{high}</b>
-        </div>
-      </div>
-      {ratios.length < 6 ? (
-        <ul className="ql-list">
-          {rows
-            .filter((r) => !r.node_missing && r.token_quota_limit)
-            .map((r) => ({ r, v: r.token_quota_used_percent != null ? r.token_quota_used_percent : (r.token_quota_used / (r.token_quota_limit || 1)) * 100 }))
-            .sort((a, b) => b.v - a.v)
-            .map(({ r, v }) => (
-              <li key={r.user_id}>
-                <span className="ql-name">{r.username}</span>
-                <Meter value={v} fill warnAt={79} badAt={99} />
-              </li>
-            ))}
-          {!ratios.length && <li className="faint">没有设了上限的账号</li>}
-        </ul>
-      ) : (<>
-      <div className="ql-bars" role="img" aria-label="额度使用分布">
-        {buckets.map((c, i) => (
-          <span key={i} className={`ql-bar ${i >= 9 ? "bad" : i >= 7 ? "warn" : "ok"}${c ? "" : " empty"}`} title={`已用 ${i * 10}%–${i * 10 + 10}%：${c} 个账号`}>
-            <i style={{ height: c ? `${Math.max(12, (c / max) * 100)}%` : "18%" }} />
-            {c > 0 && <em>{c}</em>}
-          </span>
-        ))}
-      </div>
-      <div className="ql-axis"><span>0%</span><span>50%</span><span>100%</span></div>
-      </>)}
-      <p className="ql-note">{soon !== null ? `最早一档 ${soon >= 3600000 ? `${Math.floor(soon / 3600000)} 小时 ` : ""}${Math.max(1, Math.round((soon % 3600000) / 60000))} 分钟后重置` : "当前没有正在计时的额度窗口"}{unlimited ? `；另有 ${unlimited} 个账号不限额` : ""}</p>
-    </div>
-  );
-}
 
 type SessionData = { claude: number; codex: number; codexKnown: boolean; failed: number; byNode: Record<string, number | null> };
 
@@ -132,10 +78,6 @@ const RANGE_QUERY: Record<string, string> = { "1": "today", "7": "7", "30": "30"
 const nodeTone = (s: string): Tone => (s === "online" ? "ok" : s === "offline" ? "bad" : "off");
 const nodeLabel = (s: string) => (s === "online" ? "在线" : s === "offline" ? "离线" : s === "disabled" ? "已停用" : s);
 
-/** 块没数据时的占位：读取失败显示原因，否则加载中。 */
-function blockState<T>(b: Block<T>) {
-  return b.data ? null : b.err ? <EmptyState>读取失败：{b.err}</EmptyState> : <EmptyState loading />;
-}
 
 type Attention = { key: string; tone: Tone; text: string; to: string; action: string };
 const DISK_WARN = 75;
@@ -173,7 +115,12 @@ export default function OverviewPage() {
   const usage = useBlock(() => rpc<UsageData>(t, "admin_usage_overview", { days: n, start_date: start, end_date: end }), [t, n], tick);
   const pw = prevWindow(start, end);
   const prevUsage = useBlock(() => rpc<UsageData>(t, "admin_usage_overview", { days: pw.days, start_date: pw.start, end_date: pw.end }), [t, n], tick);
-  const quotas = useBlock(() => listTokenQuotas(t), [t], tick);
+  const settings = useBlock(() => getGlobalControlSettings(t), [t], tick);
+  const releases = useBlock(() => listClientReleases(t), [t], tick);
+  const clientLogs = useBlock(() => listClientLogs(t, { limit: 200 }), [t], tick);
+  const engineVers = useBlock(() => getEngineNodeVersions(t), [t], tick);
+  // 最新版本走控制面缓存，不强制联网查
+  const latestEng = useBlock(() => checkEngineUpdates(t, false), [t], tick);
   // 运行中会话：只读各在线节点的心跳快照（不传 refresh，零节点 probe）。
   const sessions = useBlock<SessionData>(
     async () => {
@@ -216,8 +163,6 @@ export default function OverviewPage() {
   const refresh = useCallback(() => setTick((x) => x + 1), []);
 
   const nodeList = nodes.data || [];
-  const onlineCount = nodeList.filter((x) => x.status === "online").length;
-  const offlineCount = nodeList.filter((x) => x.status === "offline").length;
   // 数字员工的启停以团队侧为准：users 行没停，但团队里归档了的不算活跃；档案已随空间删除的也不算。
   const activeHumans = (operators.data || []).filter((x) => x.kind !== "ai" && x.active).length;
   const activeAi = (operators.data || []).filter((x) => x.kind === "ai" && x.active && x.employee?.state === "active").length;
@@ -259,82 +204,118 @@ export default function OverviewPage() {
     return out.sort((a, b) => rank[a.tone] - rank[b.tone]);
   }, [registrations, nodes, sessions, teams, compliance]);
   const attentionLoading = [registrations, nodes, teams, compliance].some((b) => b.loading && !b.data && !b.err);
-  const [focus, setFocus] = useState<string | null>(null);
   const [rankTab, setRankTab] = usePersistedState<"account" | "model">("overview.rank", "account");
-
   const usageTo = (tab: string) => `/usage?range=${RANGE_QUERY[days] || "7"}&tab=${tab}`;
-  const opIndex = useMemo(() => new Map((operators.data || []).flatMap((o) => [[o.id, o], [o.username, o]] as const)), [operators.data]);
-  const insights = useMemo(() => {
-    const out: Insight[] = [];
-    if (spaceTotals.runs > 0) {
-      const rate = ((spaceTotals.runs - spaceTotals.failed) / spaceTotals.runs) * 100;
-      if (spaceTotals.failed)
-        out.push({ key: "runs", tone: rate < 90 ? "bad" : rate < 97 ? "warn" : "info", icon: <IcoAlert />, title: <>团队任务成功率 <b>{rate.toFixed(rate >= 99 ? 1 : 0)}%</b></>, detail: `近 7 天 ${spaceTotals.runs} 次运行里失败 ${spaceTotals.failed} 次`, to: "/teams" });
-    }
-    const high = (quotas.data?.operators || []).filter((r) => !r.node_missing && (r.token_quota_used_percent ?? 0) >= 80);
-    if (high.length) out.push({ key: "quota", tone: "warn", icon: <IcoBolt />, title: `${high.length} 个账号的 5 小时额度用到 80% 以上`, detail: high.slice(0, 3).map((r) => r.username).join("、"), to: "/quotas" });
-    out.push(
-      ...usageInsights(usage.data, prevUsage.data, {
-        nameOf: (u) => u,
-        isAi: (r) => {
-          const o = opIndex.get(r.operator_id || r.operator);
-          return o ? o.kind === "ai" : undefined;
-        },
-        usageTo: (tab) => usageTo(tab),
-      }),
-    );
-    return out;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [usage.data, prevUsage.data, quotas.data, opIndex, spaceTotals.runs, spaceTotals.failed, days]);
 
-  const cur = usage.data?.totals;
-  const old = prevUsage.data?.totals;
-  const perTurn = (x?: UsageData["totals"]) => (x?.turns ? (x.total_tokens || 0) / x.turns : null);
-  const costTurn = (x?: UsageData["totals"]) => (x?.turns ? (x.total_cost_usd || 0) / x.turns : null);
-  const outShare = (x?: UsageData["totals"]) => (x?.total_tokens ? ((x.output_tokens || 0) / x.total_tokens) * 100 : null);
-  const perHead = (x?: UsageData["totals"]) => (x?.operators ? (x.total_tokens || 0) / x.operators : null);
-  const ch = (a: number | null, b: number | null) => (a === null || b === null ? null : pctChange(a, b));
-  const pt = (a: number | null, b: number | null) => (a === null || b === null ? null : a - b);
-  const allAccounts = (operators.data || []).length;
-  const noPrev = "上一周期没有数据";
-  const dl = (v: number | null, o: { pt?: boolean; invert?: boolean } = {}) => (v === null ? noPrev : <Delta pt={o.pt} invert={o.invert} value={v} />);
-  const quality: { k: string; l: string; v: string; sub?: React.ReactNode; tone?: Tone; g: "eff" | "scale" }[] = [
-    {
-      g: "eff",
-      k: "runs",
-      l: "团队任务成功率 · 7 天",
-      v: spaceTotals.runs ? `${(((spaceTotals.runs - spaceTotals.failed) / spaceTotals.runs) * 100).toFixed(1)}%` : "—",
-      sub: spaceTotals.runs ? `${spaceTotals.runs} 次运行，失败 ${spaceTotals.failed} · 固定看近 7 天，不比上期` : "近 7 天没有运行",
-      tone: spaceTotals.failed ? (spaceTotals.failed / Math.max(1, spaceTotals.runs) > 0.1 ? "bad" : "warn") : undefined,
-    },
-    { g: "eff", k: "cache", l: "缓存命中率", v: cacheRate(cur) === null ? "—" : `${cacheRate(cur)!.toFixed(1)}%`, sub: dl(pt(cacheRate(cur), cacheRate(old)), { pt: true }), tone: cacheRate(cur) !== null && cacheRate(cur)! < 30 ? "warn" : undefined },
-    { g: "eff", k: "cost", l: "平均每轮费用", v: costTurn(cur) === null ? "—" : fmtCost(costTurn(cur)!), sub: dl(ch(costTurn(cur), costTurn(old)), { invert: true }) },
-    { g: "eff", k: "turn", l: "平均每轮 Token", v: perTurn(cur) === null ? "—" : fmt(perTurn(cur)!), sub: dl(ch(perTurn(cur), perTurn(old)), { invert: true }) },
-    { g: "scale", k: "spend", l: "总费用", v: cur ? fmtCost(cur.total_cost_usd || 0) : "—", sub: dl(cur ? pctChange(cur.total_cost_usd || 0, old?.total_cost_usd) : null, { invert: true }) },
-    { g: "scale", k: "sess", l: "会话数", v: cur ? fmtExact(cur.sessions || 0) : "—", sub: dl(cur ? pctChange(cur.sessions || 0, old?.sessions) : null) },
-    { g: "scale", k: "users", l: "有用量的账号", v: cur ? `${cur.operators || 0}${allAccounts ? ` / ${allAccounts}` : ""}` : "—", sub: dl(cur ? pctChange(cur.operators || 0, old?.operators) : null) },
-    { g: "scale", k: "head", l: "人均 Token", v: perHead(cur) === null ? "—" : fmt(perHead(cur)!), sub: dl(ch(perHead(cur), perHead(old))) },
-  ];
+  // ---- 服务链路：每一段的状态和原因 ----
+  const chain = useMemo<ChainStage[]>(() => {
+    const rel = releases.data;
+    const ups = clientLogs.data?.uploads || [];
+    const weekAgo = Date.now() - 7 * 86400000;
+    const recent = ups.filter((u) => (u.receivedAt || 0) >= weekAgo);
+    const crashes = recent.filter((u) => u.crashToken || u.crashAtMs);
+    const crashUsers = new Set(crashes.map((u) => u.operator || u.deviceId)).size;
+    const client: ChainStage = {
+      key: "client",
+      name: "桌面客户端",
+      icon: <IcoLaptop />,
+      tone: !rel && releases.err ? "off" : crashes.length ? "warn" : rel?.current_version ? "ok" : "warn",
+      state: rel?.current_version ? `v${rel.current_version}` : releases.err ? "读不到" : rel ? "没有已发布版本" : "…",
+      facts: [
+        clientLogs.data ? (crashes.length ? `近 7 天 ${crashes.length} 次崩溃 · ${crashUsers} 人` : `近 7 天没有崩溃上报`) : clientLogs.err ? "日志上报读不到" : "…",
+        clientLogs.data ? `${recent.length} 份日志上报` : "",
+      ].filter(Boolean),
+      to: crashes.length ? "/logs" : "/client-releases",
+    };
+    const st = settings.data;
+    const pending = (st?.sync?.nodes || []).filter((n) => n.status !== "applied");
+    const cp: ChainStage = {
+      key: "cp",
+      name: "控制面",
+      icon: <IcoCP />,
+      tone: !st ? (settings.err ? "warn" : "off") : !st.public_base_url || pending.length ? "warn" : "ok",
+      state: "在线",
+      facts: st
+        ? [
+            st.public_base_url ? `对外 ${st.public_base_url.replace(/^https?:\/\//, "")}` : "还没配对外地址，客户端连不上",
+            pending.length ? `${pending.map((n) => n.node_id).join("、")} 还没拿到最新设置` : `设置已同步到 ${(st.sync?.nodes || []).length} 台节点`,
+          ]
+        : [settings.err ? `设置读不到：${settings.err}` : "…"],
+      to: "/settings",
+    };
+    const list = nodes.data || [];
+    const online = list.filter((x) => x.status === "online");
+    const worstDisk = online.reduce<ControlPlaneNode | null>((a, x) => ((x.resource?.disk_percent ?? -1) > (a?.resource?.disk_percent ?? -1) ? x : a), null);
+    const sess = sessions.data ? sessions.data.claude + sessions.data.codex : null;
+    const node: ChainStage = {
+      key: "node",
+      name: "执行节点",
+      icon: <IcoNodes />,
+      tone: !nodes.data ? "off" : !list.length || online.length < list.length ? "bad" : (worstDisk?.resource?.disk_percent ?? 0) > DISK_WARN ? "warn" : "ok",
+      state: nodes.data ? `${online.length}/${list.length} 在线` : "…",
+      facts: nodes.data
+        ? [
+            online.length < list.length ? `离线：${list.filter((x) => x.status !== "online").map((x) => x.name).join("、")}` : worstDisk?.resource?.disk_percent != null ? `最满磁盘 ${Math.round(worstDisk.resource.disk_percent)}%（${worstDisk.name}）` : "资源未上报",
+            sess !== null ? `${sess} 个会话在跑` : "",
+          ].filter(Boolean)
+        : [nodes.err || "…"],
+      to: "/nodes",
+    };
+    const vers = engineVers.data?.nodes || {};
+    const latest = latestEng.data?.versions || {};
+    const behind = (["claude", "codex"] as const).map((e) => ({ e, n: Object.values(vers).filter((v) => latest[e] && v[e] && v[e] !== latest[e]).length }));
+    const installed = (e: "claude" | "codex") => [...new Set(Object.values(vers).map((v) => v[e]).filter(Boolean))].join(" / ") || "—";
+    const lag = behind.filter((b) => b.n > 0);
+    const engine: ChainStage = {
+      key: "engine",
+      name: "引擎",
+      icon: <IcoEngine />,
+      tone: !engineVers.data ? "off" : lag.length ? "warn" : "ok",
+      state: engineVers.data ? `Claude ${installed("claude")}` : "…",
+      facts: engineVers.data
+        ? [`Codex ${installed("codex")}`, lag.length ? lag.map((b) => `${b.e === "claude" ? "Claude" : "Codex"} ${b.n} 台落后于 ${latest[b.e]}`).join("；") : latestEng.data ? "都是最新版" : "最新版本还没查到"]
+        : [engineVers.err || "…"],
+      to: "/upgrades",
+    };
+    const cats = MODEL_ENGINES.map((e) => ({ e, meta: engineCatalogMeta(st, e), n: st ? engineCatalogView(st, e).models.length : 0, mode: savedAuthModes(st)[e] }));
+    const broken = cats.filter((c) => c.meta.last_error || !c.n);
+    const gw: ChainStage = {
+      key: "gw",
+      name: "模型",
+      icon: <IcoGateway />,
+      tone: !st ? "off" : broken.length === cats.length ? "bad" : broken.length || cats.some((c) => c.meta.stale) ? "warn" : "ok",
+      state: !st ? "…" : `${cats.reduce((a, c) => a + c.n, 0)} 个模型`,
+      facts: st
+        ? cats.map((c) => `${MODEL_ENGINE_LABELS[c.e]} · ${c.mode === "gateway" ? "走网关" : "走订阅"}${c.meta.last_error ? ` · 拉目录失败：${c.meta.last_error}` : !c.n ? " · 目录是空的" : c.meta.stale ? " · 目录过期" : ""}`)
+        : [settings.err || "…"],
+      to: "/models",
+    };
+    return [client, cp, node, engine, gw];
+  }, [releases, clientLogs, settings, nodes, sessions, engineVers, latestEng]);
 
-
+  const prevOps = useMemo(() => new Map((prevUsage.data?.per_operator || []).map((r) => [r.operator, r.total_tokens || 0])), [prevUsage.data]);
+  const prevModels = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const r of prevUsage.data?.models || []) m.set(r.model, (m.get(r.model) || 0) + (r.total_tokens || 0));
+    return m;
+  }, [prevUsage.data]);
   const tokenTotal = fmtParts(usage.data?.totals?.total_tokens || 0);
 
-  const top = useMemo(() => [...(usage.data?.per_operator || [])].sort((a, b) => (b.total_tokens || 0) - (a.total_tokens || 0)).slice(0, 8), [usage.data]);
-  const maxTop = Math.max(1, ...top.map((r) => r.total_tokens || 0));
 
   // 模型占比：同名模型合并（跨引擎），前 8 个 + 其他
   const modelShare = useMemo(() => {
-    const byName = new Map<string, { name: string; engine: string; tokens: number }>();
+    const byName = new Map<string, { name: string; engine: string; tokens: number; cost: number }>();
     for (const m of usage.data?.models || []) {
-      const cur = byName.get(m.model) || { name: m.model, engine: m.engine, tokens: 0 };
+      const cur = byName.get(m.model) || { name: m.model, engine: m.engine, tokens: 0, cost: 0 };
       cur.tokens += m.total_tokens || 0;
+      cur.cost += m.total_cost_usd || 0;
       byName.set(m.model, cur);
     }
     const rows = [...byName.values()].sort((a, b) => b.tokens - a.tokens);
     const total = rows.reduce((s, r) => s + r.tokens, 0);
     const head = rows.slice(0, 8);
     const rest = rows.slice(8).reduce((s, r) => s + r.tokens, 0);
-    return { total, rows: rest > 0 ? [...head, { name: "其他", engine: "", tokens: rest }] : head };
+    return { total, rows: rest > 0 ? [...head, { name: "其他", engine: "", tokens: rest, cost: rows.slice(8).reduce((a, r) => a + r.cost, 0) }] : head };
   }, [usage.data]);
 
   const cols: Col<ControlPlaneNode>[] = [
@@ -357,57 +338,11 @@ export default function OverviewPage() {
     { key: "hb", label: "心跳", w: "64px", align: "r", render: (n) => <span className="c r"><RelTime value={n.last_heartbeat_at} /></span> },
   ];
 
-  const rankBody =
-    rankTab === "account"
-      ? blockState(usage) ||
-        (top.length ? (
-          <div className="ins-rank">
-            {top.map((r) => {
-              const body = (
-                <>
-                  <span className="n">{r.operator}</span>
-                  <span className="track"><i style={{ width: `${Math.max(2, (r.total_tokens / maxTop) * 100)}%` }} /></span>
-                  <span className="v" title={`${fmtExact(r.total_tokens)} Token`}>{fmt(r.total_tokens)}</span>
-                </>
-              );
-              return r.operator_id ? (
-                <Link key={r.operator} className="ins-row" to={`/operators/${encodeURIComponent(r.operator_id)}`}>
-                  {body}
-                </Link>
-              ) : (
-                <div key={r.operator} className="ins-row">{body}</div>
-              );
-            })}
-          </div>
-        ) : (
-          <EmptyState>所选范围内暂无用量</EmptyState>
-        ))
-      : blockState(usage) ||
-        (modelShare.total > 0 ? (
-          <div className="ins-rank">
-            {modelShare.rows.map((m) => {
-              const pct = (m.tokens / modelShare.total) * 100;
-              return (
-                <div className="ins-row" key={m.name} title={`${fmtExact(m.tokens)} Token`}>
-                  <span className="n">
-                    {m.name}
-                    {m.engine && <em>{engineLabel(m.engine)}</em>}
-                  </span>
-                  <span className="track"><i style={{ width: `${Math.max(pct, 1)}%` }} /></span>
-                  <span className="v">{pct.toFixed(1)}%</span>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <EmptyState>所选范围内暂无用量</EmptyState>
-        ));
-
   return (
     <>
       <PageHeader
         title="概览"
-        desc="节点健康、账号活跃度和用量一览"
+        desc="服务链路是否通畅、要处理的事和近期用量"
         busy={blocks.some((b) => b.loading) && lastAt > 0}
         actions={
           <>
@@ -419,34 +354,19 @@ export default function OverviewPage() {
         }
       />
       <PageBody>
-        <section className="hero card" aria-label="平台健康">
-          <div className="hero-ring">
-            <Ring
-              size={92}
-              value={nodeList.length ? (onlineCount / nodeList.length) * 100 : 0}
-              tone={!nodes.data ? "off" : offlineCount ? "warn" : "ok"}
-              label={
-                <span className="hero-ring-l">
-                  <b>{nodes.data ? onlineCount : "—"}<small>/{nodes.data ? nodeList.length : "—"}</small></b>
-                  <em>节点在线</em>
-                </span>
-              }
-            />
-          </div>
-          <div className="hero-main">
-            <div className="hero-title">
-              <h2>{attentionLoading ? "正在检查…" : attention.length ? `有 ${attention.length} 件事要处理` : "平台运行正常"}</h2>
-              <span className="hero-sub">{lastAt ? `更新于 ${new Date(lastAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false })}` : "加载中"}</span>
+        <section className="card ov-chain" aria-label="服务链路">
+          <header className="ov-chain-head">
+            <div>
+              <h2>{attentionLoading ? "正在检查…" : attention.length ? `有 ${attention.length} 件事要处理` : "整条链路正常"}</h2>
+              <p>一次对话从客户端出发，经控制面派到执行节点，由引擎调模型。哪一段出问题，就亮在哪一段。</p>
             </div>
-            <SegBar
-              parts={[
-                { key: "human", label: "活跃真人", value: activeHumans, tone: "ok" },
-                { key: "ai", label: "活跃数字员工", value: activeAi, tone: "info" },
-                { key: "idle", label: "停用 / 未启用", value: (operators.data || []).length - activeHumans - activeAi, tone: "off" },
-              ]}
-            />
-            <div className="hero-chips">
-              {attention.length === 0 && !attentionLoading && <span className="tag ok">一切正常，没有要处理的事</span>}
+            <span className="hero-sub">{lastAt ? `更新于 ${new Date(lastAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false })}` : "加载中"}</span>
+          </header>
+          <ServiceChain stages={chain} />
+          {(attention.length > 0 || !attentionLoading) && (
+            <div className="hero-chips ov-chain-todo">
+              <span className="ov-chain-k">待处理</span>
+              {attention.length === 0 && <span className="tag ok">没有要处理的事</span>}
               {attention.map((a) =>
                 a.to ? (
                   <Link key={a.key} className={`tag ${a.tone} link-tag`} to={a.to}>
@@ -458,20 +378,7 @@ export default function OverviewPage() {
                 ),
               )}
             </div>
-          </div>
-          <div className="hero-side">
-            {(["cpu_percent", "memory_percent", "disk_percent"] as const).map((k) => {
-              const vals = nodeList.filter((x) => x.status === "online").map((x) => x.resource?.[k]).filter((v): v is number => v != null);
-              const avg = vals.length ? vals.reduce((x, y) => x + y, 0) / vals.length : null;
-              return (
-                <div className="hero-meter" key={k}>
-                  <span>{k === "cpu_percent" ? "CPU" : k === "memory_percent" ? "内存" : "磁盘"}</span>
-                  {avg === null ? <span className="faint">—</span> : <Meter value={avg} />}
-                </div>
-              );
-            })}
-            <span className="hero-side-note">在线节点平均</span>
-          </div>
+          )}
         </section>
 
         <Stats>
@@ -507,43 +414,6 @@ export default function OverviewPage() {
           />
         </Stats>
 
-        <div className="trend-split">
-          <TrendPanel
-            title={`用量趋势 · ${rangeLabel}`}
-            desc={usage.data ? (usage.data.granularity === "hour" ? "今天每小时" : `${usage.data.start_date} 至 ${usage.data.end_date}`) : undefined}
-            actions={<Link className="link" to={`/usage?range=${RANGE_QUERY[days] || "7"}`}>用量明细</Link>}
-            daily={usage.data?.daily || []}
-            prev={prevUsage.data?.daily || null}
-            focus={focus}
-            granularity={usage.data?.granularity || "day"}
-            loading={!usage.data && !usage.err}
-            error={!usage.data ? usage.err : undefined}
-          />
-          <InsightCard items={insights} focus={focus} onFocus={setFocus} loading={!usage.data && !usage.err} />
-        </div>
-
-        <div className="ov-quality">
-          <Section title="使用质量" desc={`${rangeLabel}，涨跌对比上一周期${usage.data && prevUsage.data ? `（${prevUsage.data.start_date?.slice(5)} 至 ${prevUsage.data.end_date?.slice(5)}）` : ""}`} flush>
-            {(["eff", "scale"] as const).map((g) => (
-              <div key={g} className="qgroup">
-                <span className="qgroup-l">{g === "eff" ? "效率" : "规模与成本"}</span>
-                <div className="qgrid">
-                  {quality.filter((q) => q.g === g).map((q) => (
-                    <div key={q.k} className={`qcell${q.tone ? ` tone-${q.tone}` : ""}`}>
-                      <span className="qcell-l">{q.l}</span>
-                      <b className="qcell-v">{q.v}</b>
-                      <span className="qcell-s">{q.sub}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </Section>
-          <Section title="额度水位" desc="5 小时额度已用比例分布" actions={<Link className="link" to="/quotas">额度</Link>}>
-            {blockState(quotas) || <QuotaLevels rows={quotas.data?.operators || []} />}
-          </Section>
-        </div>
-
         <div className="ov-main">
           <DataGrid
             title="节点健康"
@@ -556,24 +426,23 @@ export default function OverviewPage() {
             empty={nodes.err ? `读取失败：${nodes.err}` : "尚未注册 Execution Node"}
             minWidth={620}
           />
-          <Section
+          <RankCard
             title={`消耗排行 · ${rangeLabel}`}
+            desc=""
+            hue={rankTab === "account" ? "green" : "blue"}
+            empty={usage.err ? `读取失败：${usage.err}` : usage.data ? "所选范围内暂无用量" : "加载中…"}
             actions={
               <>
-                <Segmented
-                  value={rankTab}
-                  onChange={setRankTab}
-                  options={[
-                    { value: "account", label: "账号" },
-                    { value: "model", label: "模型" },
-                  ]}
-                />
+                <Segmented value={rankTab} onChange={setRankTab} options={[{ value: "account", label: "账号" }, { value: "model", label: "模型" }]} />
                 <Link className="link" to={usageTo(rankTab)}>明细</Link>
               </>
             }
-          >
-            {rankBody}
-          </Section>
+            items={
+              rankTab === "account"
+                ? (usage.data?.per_operator || []).map((r) => ({ key: r.operator, name: r.operator, sub: `${r.turns || 0} 轮`, tokens: r.total_tokens || 0, cost: r.total_cost_usd || 0, prev: prevUsage.data ? prevOps.get(r.operator) || 0 : undefined }))
+                : modelShare.rows.map((m) => ({ key: m.name, name: m.name, sub: m.engine ? engineLabel(m.engine) : "", tokens: m.tokens, cost: m.cost, prev: prevUsage.data ? prevModels.get(m.name) || 0 : undefined }))
+            }
+          />
         </div>
       </PageBody>
     </>

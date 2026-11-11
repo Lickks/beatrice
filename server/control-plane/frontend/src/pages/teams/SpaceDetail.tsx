@@ -1,4 +1,5 @@
 // 团队空间详情页：页头（转交所有者、⋯ 删除空间）、统计、风险提示；左边成员和数字员工两张表，右边团队信息栏（标识、所有者、角色分布、员工状态）。只有元数据，不含任务 / 评论 / 指令正文。
+import { IconSpark, IconUsage, IconUsers } from "../../icons";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -108,10 +109,10 @@ export default function SpaceDetail({
 
       <Section>
         <Stats>
-          <Stat label="成员" value={space.member_count} />
-          <Stat label="数字员工" value={space.employee_count} sub={space.archived_employee_count ? `另有 ${space.archived_employee_count} 个已归档` : undefined} />
-          <Stat label="近 7 天运行" value={space.runs_7d} sub={space.failed_runs_7d ? <span className="tag bad">{space.failed_runs_7d} 次失败</span> : "没有失败"} />
-          <Stat label="近 7 天 Token" value={fmt(space.tokens_7d)} sub={`费用 ${fmtCost(space.cost_7d)}`} />
+          <Stat icon={<IconUsers />} label="成员" value={space.member_count} />
+          <Stat icon={<IconUsers />} label="数字员工" value={space.employee_count} sub={space.archived_employee_count ? `另有 ${space.archived_employee_count} 个已归档` : undefined} />
+          <Stat icon={<IconSpark />} label="近 7 天运行" value={space.runs_7d} sub={space.failed_runs_7d ? <span className="tag bad">{space.failed_runs_7d} 次失败</span> : "没有失败"} />
+          <Stat icon={<IconUsage />} label="近 7 天 Token" value={fmt(space.tokens_7d)} sub={`费用 ${fmtCost(space.cost_7d)}`} />
         </Stats>
       </Section>
 

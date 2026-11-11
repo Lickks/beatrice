@@ -19,12 +19,14 @@ import {
   type ControlSettings,
   type GlobalModelOverride,
   type ModelEngine,
+ rpc,
 } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { CardGrid, EmptyState, ErrorBar, MoreMenu, PageBody, PageHeader, RelTime, Segmented, StatusDot, Toolbar, usePersistedState } from "../components/ui";
 import { IconPlus, IconRefresh, IconSearch } from "../icons";
 import { enumLabel } from "../labels";
+import { addDaysISO, fmt, fmtCost, todayISO } from "./insights/format";
 import Drawer from "./models/Drawer";
 import ModelDetail, { modelView, type ModelTestView } from "./models/ModelDetail";
 import ModelFormModal, { type ModelDraft } from "./models/ModelFormModal";
@@ -79,6 +81,27 @@ export default function ModelsPage() {
   const [filter, setFilter] = useState("");
   const [layout, setLayout] = usePersistedState<"cards" | "table">("models:view", "cards");
   const [highlightId, setHighlightId] = useState<string | null>(null);
+  // 近 7 天各模型的用量（按引擎分桶）：看目录里哪些真在用、哪些没人用
+  const [usage, setUsage] = useState<Record<string, { tokens: number; cost: number; turns: number }> | null>(null);
+  const [useFilter, setUseFilter] = useState<"" | "used" | "unused">("");
+  useEffect(() => {
+    if (!token) return;
+    const end = todayISO();
+    rpc<{ models?: { engine: string; model: string; total_tokens: number; total_cost_usd?: number; turns?: number }[] }>(token, "admin_usage_overview", { days: 7, start_date: addDaysISO(end, -6), end_date: end })
+      .then((r) => {
+        const out: Record<string, { tokens: number; cost: number; turns: number }> = {};
+        for (const m of r.models || []) {
+          const k = `${m.engine}:${m.model}`;
+          const cur = out[k] || { tokens: 0, cost: 0, turns: 0 };
+          cur.tokens += m.total_tokens || 0;
+          cur.cost += m.total_cost_usd || 0;
+          cur.turns += m.turns || 0;
+          out[k] = cur;
+        }
+        setUsage(out);
+      })
+      .catch(() => setUsage({}));
+  }, [token]);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(perEngine(false));
   const [refreshError, setRefreshError] = useState(perEngine(""));
@@ -131,11 +154,17 @@ export default function ModelsPage() {
     };
   }, [token, authMode, engine, settings !== null && !hasCatalog]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const useOf = (id: string) => usage?.[`${engine}:${id}`];
+  const engineTotal = models.reduce((a, m) => a + (useOf(m.id)?.tokens || 0), 0);
+  const unused = usage ? models.filter((m) => !useOf(m.id)?.tokens) : [];
+  const topModel = [...models].sort((a, b) => (useOf(b.id)?.tokens || 0) - (useOf(a.id)?.tokens || 0))[0];
   const visible = useMemo(() => {
     const k = filter.trim().toLowerCase();
-    if (!k) return models;
-    return models.filter((m) => `${m.id} ${m.display_name || ""} ${m.name || ""} ${overrides[m.id]?.display_name || ""}`.toLowerCase().includes(k));
-  }, [models, filter, overrides]);
+    return models.filter((m) => {
+      if (useFilter && usage && (useFilter === "unused") !== !usage[`${engine}:${m.id}`]?.tokens) return false;
+      return !k || `${m.id} ${m.display_name || ""} ${m.name || ""} ${overrides[m.id]?.display_name || ""}`.toLowerCase().includes(k);
+    });
+  }, [models, filter, overrides, useFilter, usage, engine]);
   const selected = selectedId ? models.find((m) => m.id === selectedId) : undefined;
 
   const refreshCatalog = async () => {
@@ -376,6 +405,20 @@ export default function ModelsPage() {
               <IconPlus />添加 / 覆盖
             </button>
           </Toolbar>
+          {usage && models.length > 0 && (
+            <div className="mp-usage-sum">
+              <span>
+                近 7 天，{label} 目录 {models.length} 个模型里用到了 <b>{models.length - unused.length}</b> 个
+                {topModel && engineTotal > 0 && <>；最常用 <b>{modelView(topModel, overrides[topModel.id], canEdit).name}</b>，占 {Math.round(((useOf(topModel.id)?.tokens || 0) / engineTotal) * 100)}%</>}
+              </span>
+              <span className="sp" />
+              <Segmented
+                value={useFilter}
+                onChange={setUseFilter}
+                options={[{ value: "", label: "全部" }, { value: "used", label: `在用 ${models.length - unused.length}` }, { value: "unused", label: `没人用 ${unused.length}` }]}
+              />
+            </div>
+          )}
           {visible.length === 0 ? (
             <EmptyState loading={settings === null}>
               {mismatch ? "目录与当前认证模式不一致，请刷新" : pending ? "正在获取目录…" : models.length ? "没有匹配的模型" : "目录为空"}
@@ -401,6 +444,19 @@ export default function ModelsPage() {
                         <div><dt>目录来源</dt><dd className="mp-small">{v.overridden ? "手动配置" : catalog?.source ? enumLabel(catalog.source) : "-"}</dd></div>
                       </dl>
                       <div className="mp-efforts">{efforts(m)}</div>
+                      {usage && (() => {
+                        const u = useOf(m.id);
+                        const share = u && engineTotal ? (u.tokens / engineTotal) * 100 : 0;
+                        return u?.tokens ? (
+                          <div className="mp-use">
+                            <span className="mp-use-top"><span>近 7 天用量</span><b>{Math.round(share)}%</b></span>
+                            <span className="mp-use-track"><i style={{ width: `${Math.max(2, share)}%` }} /></span>
+                            <span className="mp-use-sub"><span>{fmt(u.tokens)} Token · {u.turns} 轮</span><span>{fmtCost(u.cost)}</span></span>
+                          </div>
+                        ) : (
+                          <div className="mp-use idle"><span className="mp-use-top"><span>近 7 天没人用</span></span></div>
+                        );
+                      })()}
                       <div className="ent-foot">
                         <span>连接测试</span>
                         {testCell(m.id)}

@@ -126,7 +126,7 @@ export const AUTH_LABELS: Record<string, string> = {
 
 /** 两个引擎的认证模式各一份：目录是否匹配、覆盖能不能编辑，都按该引擎自己的模式判。 */
 export function savedAuthModes(settings: ControlSettings | null): Record<ModelEngine, string> {
-  const base = settings?.auth?.mode || settings?.engine?.mode || "gateway";
+  const base = settings?.auth?.mode || "gateway";
   return { claude: base, codex: settings?.auth?.engines?.codex || base };
 }
 

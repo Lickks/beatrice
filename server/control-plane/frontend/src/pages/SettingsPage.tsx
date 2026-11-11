@@ -23,7 +23,7 @@ import {
 } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
-import { EmptyState, ErrorBar, Field, Fields, RelTime, Section, SettingsRow, Stat, Stats, StatusDot, Switch } from "../components/ui";
+import { EmptyState, ErrorBar, RelTime, Section, SettingsRow, Stat, Stats, StatusDot, Switch } from "../components/ui";
 import { IconBox, IconLayers, IconRefresh, IconSpark } from "../icons";
 import { enumLabel } from "../labels";
 import {
@@ -383,8 +383,8 @@ export default function SettingsPage() {
       </StatusDot>
     );
   };
-  const engineReady = Boolean(settings?.engine?.ready);
-  const engineStatus = settings?.engine?.status;
+  const syncNodes = settings?.sync?.nodes || [];
+  const syncPending = syncNodes.filter((n) => n.status !== "applied");
   const authChanged = (engine: ModelEngine) => (engine === "codex" ? form.codexAuthMode !== saved.codexAuthMode : form.authMode !== saved.authMode);
 
   return (
@@ -396,10 +396,11 @@ export default function SettingsPage() {
           <Stats>
             <Stat
               icon={<IconSpark />}
-              tone={!settings ? undefined : engineReady ? "ok" : "warn"}
-              label="引擎"
-              value={!settings ? "—" : engineReady ? "就绪" : enumLabel(engineStatus)}
-              sub={settings?.engine?.error || "Claude Code / Codex 能否正常出模型"}
+              tone={!settings ? undefined : syncPending.length ? "warn" : "ok"}
+              label="配置下发"
+              value={!settings ? "—" : `${syncNodes.length - syncPending.length}/${syncNodes.length}`}
+              unit="台已同步"
+              sub={!settings ? undefined : syncPending.length ? `还没拿到：${syncPending.map((n) => n.error ? `${n.node_id}（${n.error}）` : n.node_id).join("、")}` : "保存后的设置已下发到每台节点"}
             />
             {MODEL_ENGINES.map((engine) => (
               <Stat

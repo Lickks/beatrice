@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getOperatorNodeUsage, listTokenQuotaResets, type AdminData, type TokenQuotaReset } from "../../api";
 import { QuotaResetList } from "../../components/QuotaReset";
 import { barLabelStep, EmptyState, Field, Fields, Section, Stat, Stats } from "../../components/ui";
-import { IconRefresh } from "../../icons";
+import { IconRefresh, IconSpark, IconUsage } from "../../icons";
 import { enumLabel } from "../../labels";
 import { message } from "../operatorShared";
 import { fmtTime, obj, pick, rowsOf, tokens } from "./data";
@@ -62,9 +62,9 @@ export default function UsageTab({ ctx }: { ctx: DetailCtx }) {
       >
         <div className="acc-stack">
           <Stats>
-            <Stat label="总 Token" value={tokens(totals.total_tokens)} />
-            <Stat label="费用" value={`$${Number(totals.total_cost_usd || 0).toFixed(4)}`} unit="美元" />
-            <Stat label="turns" value={String(totals.turns || 0)} sub={`其中有用量记录 ${totals.turns_with_usage || 0}`} />
+            <Stat icon={<IconUsage />} label="总 Token" value={tokens(totals.total_tokens)} />
+            <Stat icon={<span className="stat-cur">$</span>} label="费用" value={`$${Number(totals.total_cost_usd || 0).toFixed(4)}`} unit="美元" />
+            <Stat icon={<IconSpark />} label="运行轮次" value={String(totals.turns || 0)} sub={`其中有用量记录 ${totals.turns_with_usage || 0}`} />
           </Stats>
           <div className="acc-minor">
             <Fields min={140}>

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { NodeRegistration } from "../../api";
-import { bytes, dotTone } from "../../components/nodeResources";
+import { bytes, dotTone, list, normalizeUser } from "../../components/nodeResources";
 import { nodeStatus } from "../../components/NodeSelect";
 import { CardGrid, EmptyState, GroupTitle, Meter, RelTime, Ring, Segmented, Stat, Stats, StatusDot, Toolbar, usePersistedState } from "../../components/ui";
 import { IconBox, IconLayers, IconPlus, IconSearch, IconServer, IconUsers } from "../../icons";
@@ -176,6 +176,56 @@ function CapacityAside({ items, latest, versions, pending, memUsed, memTotal, pr
   </aside>;
 }
 
+/** 节点上的「住户」：磁盘条按账号分段（前 4 个单列、其余合并），再是系统和其他文件、空余；下面一排头像，正在跑会话的带绿圈；按人均占用估还能放几个人。 */
+function Tenants({ row, disk }: { row: NodeRow; disk: ReturnType<typeof ratio> }) {
+  const users = list(row.snapshot, "operators").map(normalizeUser).sort((a, b) => (b.diskUsed ?? 0) - (a.diskUsed ?? 0));
+  if (!users.length) return <p className="tn-none">还没有账号住在这台节点上</p>;
+  const total = disk.total ?? 0;
+  const used = disk.used ?? 0;
+  const acct = users.reduce((a, u) => a + (u.diskUsed ?? 0), 0);
+  const top = users.slice(0, 4).filter((u) => (u.diskUsed ?? 0) > 0);
+  const restBytes = acct - top.reduce((a, u) => a + (u.diskUsed ?? 0), 0);
+  const sys = Math.max(0, used - acct);
+  const free = Math.max(0, total - used);
+  const w = (v: number) => (total ? `${(v / total) * 100}%` : "0%");
+  const avg = acct / users.length;
+  const room = avg > 0 && free > 0 ? Math.floor(free / avg) : null;
+  const running = users.filter((u) => (u.sessionCount ?? 0) > 0);
+  return (
+    <div className="tn">
+      <div className="tn-head">
+        <span>磁盘被谁占着</span>
+        <span className="faint">{total ? `${bytes(used)} / ${bytes(total)}` : "总量未上报"}</span>
+      </div>
+      {total > 0 && (
+        <div className="tn-bar" role="img" aria-label="磁盘按账号分段">
+          {top.map((u, i) => <i key={u.id} className={`a${i + 1}`} style={{ width: w(u.diskUsed ?? 0) }} title={`${u.name}：${bytes(u.diskUsed ?? 0)}`} />)}
+          {restBytes > 0 && <i className="rest" style={{ width: w(restBytes) }} title={`其他 ${users.length - top.length} 个账号：${bytes(restBytes)}`} />}
+          <i className="sys" style={{ width: w(sys) }} title={`系统和其他文件：${bytes(sys)}`} />
+        </div>
+      )}
+      <div className="tn-legend">
+        {top.slice(0, 3).map((u, i) => <span key={u.id}><i className={`a${i + 1}`} />{u.name} {bytes(u.diskUsed ?? 0)}</span>)}
+        <span><i className="sys" />系统和其他 {bytes(sys)}</span>
+        <span><i className="free" />空余 {bytes(free)}</span>
+      </div>
+      <div className="tn-people">
+        <span className="tn-avas">
+          {users.slice(0, 10).map((u) => (
+            <span key={u.id} className={`tn-ava${(u.sessionCount ?? 0) > 0 ? " on" : ""}`} title={`${u.name}${(u.sessionCount ?? 0) > 0 ? ` · ${u.sessionCount} 个会话在跑` : ""} · ${bytes(u.diskUsed ?? 0)}`}>{u.name.slice(0, 1).toUpperCase()}</span>
+          ))}
+          {users.length > 10 && <span className="tn-ava more">+{users.length - 10}</span>}
+        </span>
+        <span className="tn-note">
+          {users.length} 人住着{running.length ? `，${running.length} 人在跑会话` : ""}
+          {total > 0 && <>；账号只占磁盘 {acct / total < 0.001 ? "不到 0.1%" : `${((acct / total) * 100).toFixed(acct / total < 0.1 ? 1 : 0)}%`}</>}
+          {room !== null && <>；按人均 {bytes(avg)} 还能放约 {room} 人</>}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 /** 卡片墙：在线一段、不在线一段；每台一张卡，点卡进详情。 */
 function NodeCards({ items, engineCell, onSelect }: { items: NodeItem[]; engineCell: (id: string, engine: "claude" | "codex", name: string) => JSX.Element; onSelect: (id: string) => void }) {
   if (!items.length) return <EmptyState>没有匹配的节点</EmptyState>;
@@ -190,8 +240,8 @@ function NodeCards({ items, engineCell, onSelect }: { items: NodeItem[]; engineC
     <div className="ent-meters">
       <div className="ent-meter"><span>CPU</span><BarUsage value={cpu} /></div>
       <div className="ent-meter"><span>内存</span><BarUsage value={mem.value} title={mem.text} /></div>
-      <div className="ent-meter"><span>磁盘</span><BarUsage value={disk.value} title={disk.text} /></div>
     </div>
+    <Tenants row={row} disk={disk} />
     <dl className="ent-kv">
       <div><dt>账号</dt><dd>{counts.users}</dd></div>
       <div><dt>会话</dt><dd>{counts.sessions}</dd></div>

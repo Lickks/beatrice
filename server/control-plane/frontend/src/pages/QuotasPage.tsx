@@ -9,10 +9,13 @@ import { AccountLabel, accountName, accountSearchText, useAccountIndex } from ".
 import { QuotaResetList, useQuotaReset } from "../components/QuotaReset";
 import { EmptyState, ErrorBar, InlineText, Meter, PageBody, PageHeader, Section, Segmented, Stat, Stats, toast, Toolbar } from "../components/ui";
 import Drawer from "./models/Drawer";
-import { IconGauge, IconRefresh, IconSearch, IconUsage, IconUsers } from "../icons";
+import { IconGauge, IconRefresh, IconSearch, IconSettings, IconUsage, IconUsers } from "../icons";
 
 const toTokens = (m: string) => Math.round(Number(m) * 1e6);
 import { errorMessage, notifyErr, saveSettings, tokens, useControlSettings } from "./models/common";
+import "../styles/insights.css";
+import { ResetLine } from "./insights/resetLine";
+import { QuotaLevels } from "./insights/quotaLevels";
 
 type Sort = "desc" | "asc" | "name";
 
@@ -221,7 +224,7 @@ export default function QuotasPage() {
         <Stats>
           <Stat icon={<IconUsers />} label="账号" value={rows.length} sub={`本档合计已用 ${tokens(usedTotal)} Token`} />
           <Stat icon={<IconUsage />} tone={nearCount ? "warn" : undefined} label="接近上限" value={nearCount} sub="本档已用 ≥ 80%" onClick={nearCount ? () => setFilter("near") : undefined} />
-          <Stat label="单独设置" value={customCount} sub={`其余 ${Math.max(0, rows.length - customCount)} 个跟随默认`} />
+          <Stat icon={<IconSettings />} label="单独设置" value={customCount} sub={`其余 ${Math.max(0, rows.length - customCount)} 个跟随默认`} />
           <Stat
             icon={<IconGauge />}
             label="默认上限"
@@ -238,6 +241,15 @@ export default function QuotasPage() {
             sub="点数字修改，0 为不限"
           />
         </Stats>
+
+        {data && (
+          <div className="quota-insight">
+            <ResetLine rows={rows} nameOf={labelOf} />
+            <Section title="额度水位" desc="5 小时额度已用比例分布">
+              <QuotaLevels rows={rows} />
+            </Section>
+          </div>
+        )}
 
         <Section title="账号用量" plain>
           <Toolbar end={<span className="toolbar-count">{shown.length === rows.length ? `共 ${rows.length} 个` : `筛出 ${shown.length} / ${rows.length}`}</span>}>

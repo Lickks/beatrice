@@ -1022,13 +1022,8 @@ export type ControlSettings = {
   // Codex 目录与 Claude 那份互不覆盖（CP 按 mode × engine 二维分桶）。
   codex_catalog?: GlobalModelCatalog;
   codex_catalog_meta?: GlobalModelCatalogMeta;
-  engine?: {
-    mode?: string;
-    ready?: boolean;
-    status?: string;
-    error?: string | null;
-    default_model?: string | null;
-  };
+  /** 平台设置下发到各节点的进度 */
+  sync?: { nodes?: Array<{ node_id: string; status?: string; error?: string | null; applied_at?: string | null }>; all_applied?: boolean };
   sources?: Record<string, string>;
   changed?: string[];
   note?: string;

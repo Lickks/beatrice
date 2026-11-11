@@ -1,12 +1,16 @@
-// 账号列表页主体：关键数字、需要关注、搜索 / 视图 / 筛选工具栏、满宽账号表格（多选批量、拖到节点分组上迁移、键盘移动高亮）。
+// 账号列表页主体：生命周期漏斗（启用 → 已分配节点 → 近 90 / 30 / 7 天用过，点掉队的那批即筛选）、需要关注、搜索 / 视图 / 筛选工具栏、
+// 满宽账号表格（每行写使用状态和原因；多选批量、拖到节点分组上迁移、键盘移动高亮）。
+// 「用过」以用量记录为准：近 90 天里最后一天有 Token 的日子。
 import { KeyboardEvent, MouseEvent, ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import type { ControlPlaneNode, ModelGroup } from "../../api";
+import { rpc, type ControlPlaneNode, type ModelGroup } from "../../api";
 import { useAuth } from "../../auth";
 import { AccountLabel, accountName, accountSearchText, accountSpace } from "../../components/AccountLabel";
 import { nodeStatus } from "../../components/NodeSelect";
 import { useQuotaReset } from "../../components/QuotaReset";
-import { EmptyState, Meter, RelTime, Section, Segmented, Stat, Stats, StatusDot, Toolbar, usePersistedState } from "../../components/ui";
-import { IconCheck, IconSearch, IconServer, IconSpark, IconUsers } from "../../icons";
+import { EmptyState, Meter, RelTime, Section, Segmented, StatusDot, Toolbar, usePersistedState } from "../../components/ui";
+import { IconSearch } from "../../icons";
+import { Funnel } from "../insights/funnel";
+import { addDaysISO, daysBetween, todayISO } from "../insights/format";
 import {
   isAi,
   lifecycleLabel,
@@ -14,8 +18,6 @@ import {
   lifecycleTone,
   QUOTA_TIGHT_PERCENT,
   sessionCountOf,
-  sessionCountTotal,
-  workspaceCount,
   type OperatorRow,
 } from "../operatorShared";
 import BulkBar from "./BulkBar";
@@ -25,6 +27,11 @@ type View = "node" | "group" | "flat";
 type KindFilter = "all" | "human" | "ai";
 type StatusFilter = "all" | "active" | "suspended" | "archived";
 type Group = { key: string; title: ReactNode; dropNodeId?: string; rows: OperatorRow[] };
+
+/** 使用状态：off=停用/归档，其余按「最后一次有用量」离今天多久分档 */
+type Life = "off" | "unassigned" | "never" | "dormant" | "cooling" | "active";
+const LIFE_FILTERS = ["enabled", "assigned", "used90", "used30", "active", "unassigned", "never", "dormant", "cooling"] as const;
+type LifeFilter = (typeof LIFE_FILTERS)[number] | "";
 
 const UNASSIGNED = "__unassigned";
 const NO_GROUP = "__nogroup";
@@ -55,6 +62,47 @@ export default function OperatorListView({
   const [kind, setKind] = usePersistedState<KindFilter>("accounts.kind", "all");
   const [status, setStatus] = usePersistedState<StatusFilter>("accounts.status", "all");
   const [query, setQuery] = useState("");
+  const [lifeFilter, setLifeFilter] = useState<LifeFilter>("");
+  // 每个账号近 90 天最后一次有用量的日子；读不到时为空 Map（只按启用 / 分配分档）
+  const [lastUse, setLastUse] = useState<Map<string, string> | null>(null);
+  useEffect(() => {
+    if (!token) return;
+    const end = todayISO();
+    rpc<{ per_operator?: { operator: string; operator_id?: string; daily?: { day: string; total_tokens: number }[] }[] }>(token, "admin_usage_overview", { days: 90, start_date: addDaysISO(end, -89), end_date: end })
+      .then((r) => {
+        const m = new Map<string, string>();
+        for (const op of r.per_operator || []) {
+          const last = [...(op.daily || [])].reverse().find((d) => d.total_tokens > 0)?.day;
+          if (!last) continue;
+          m.set(op.operator, last);
+          if (op.operator_id) m.set(op.operator_id, last);
+        }
+        setLastUse(m);
+      })
+      .catch(() => setLastUse(new Map()));
+  }, [token]);
+  const today = todayISO();
+  const idleDays = (row: OperatorRow) => {
+    const last = lastUse?.get(row.id) || lastUse?.get(row.username);
+    return last ? daysBetween(last, today) - 1 : null;
+  };
+  const lifeOf = (row: OperatorRow): Life => {
+    if (lifecycleOf(row) !== "active") return "off";
+    if (!row.home_node_id) return "unassigned";
+    const d = idleDays(row);
+    return d === null ? "never" : d > 30 ? "dormant" : d > 7 ? "cooling" : "active";
+  };
+  const matchLife = (row: OperatorRow, f: LifeFilter) => {
+    const l = lifeOf(row);
+    switch (f) {
+      case "": return true;
+      case "enabled": return l !== "off";
+      case "assigned": return l !== "off" && l !== "unassigned";
+      case "used90": return l === "dormant" || l === "cooling" || l === "active";
+      case "used30": return l === "cooling" || l === "active";
+      default: return l === f;
+    }
+  };
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [cursor, setCursor] = useState("");
@@ -93,9 +141,11 @@ export default function OperatorListView({
     return rows.filter((row) => {
       if (kind !== "all" && (kind === "ai") !== isAi(row)) return false;
       if (status !== "all" && lifecycleOf(row) !== status) return false;
+      if (lifeFilter && !matchLife(row, lifeFilter)) return false;
       return !q || accountSearchText(row).includes(q);
     });
-  }, [rows, kind, status, query]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, kind, status, query, lifeFilter, lastUse]);
 
   const sections: Group[] = useMemo(() => {
     if (view === "flat") return [{ key: "all", title: null, rows: shown }];
@@ -188,13 +238,32 @@ export default function OperatorListView({
   const canDrop = (s: Group) => !!(dragging && s.dropNodeId && dragging.home_node_id !== s.dropNodeId);
   const toggleCollapse = (key: string) => setCollapsed((cur) => { const n = new Set(cur); if (!n.delete(key)) n.add(key); return n; });
 
-  const ai = rows.filter(isAi).length;
   const unassigned = rows.filter((row) => !row.home_node_id);
   const tight = rows.filter((row) => (quotaPct[row.id] ?? 0) >= QUOTA_TIGHT_PERCENT);
   const todo = [
     { title: "未分配节点", rows: unassigned, note: () => "", reset: false },
     { title: "5 小时额度紧张", rows: tight, note: (row: OperatorRow) => `${quotaPct[row.id]}%`, reset: true },
   ].filter((group) => group.rows.length);
+
+  const lifeBadge = (row: OperatorRow) => {
+    const l = lifeOf(row);
+    const life = lifecycleOf(row);
+    if (l === "off") return <span className={`badge ${{ ok: "ok", warn: "warn", bad: "danger", off: "neutral", info: "info" }[lifecycleTone(life)]}`}>{lifecycleLabel(life)}</span>;
+    if (l === "unassigned") return <span className="badge danger">未分配节点</span>;
+    if (!lastUse) return <span className="faint">…</span>;
+    const d = idleDays(row);
+    if (l === "never") {
+      const age = row.created_at ? daysBetween(row.created_at.slice(0, 10), today) - 1 : null;
+      return <span className="badge neutral" title="近 90 天没有任何用量记录">{age !== null && age <= 90 ? `建号 ${age} 天，还没用过` : "90 天没用过"}</span>;
+    }
+    if (l === "dormant") return <span className="badge warn">沉睡 · {d} 天没用</span>;
+    if (l === "cooling") return <span className="badge neutral">降温 · {d} 天没用</span>;
+    return <span className="badge ok">活跃 · {d === 0 ? "今天在用" : `${d} 天前`}</span>;
+  };
+
+  const lives = rows.map(lifeOf);
+  const cnt = (...ls: Life[]) => lives.filter((l) => ls.includes(l)).length;
+  const offCount = cnt("off");
 
   const renderRow = (row: OperatorRow) => {
     const life = lifecycleOf(row);
@@ -233,19 +302,37 @@ export default function OperatorListView({
         <td>{pct !== undefined ? <Meter value={pct} fill warnAt={79} badAt={99} /> : <span className="faint" title="不限额，或归属节点读不到">—</span>}</td>
         <td className="r num">{running ? <span className="badge info">{running}</span> : <span className="faint">0</span>}</td>
         <td>{isAi(row) ? <span className="faint">不登录</span> : <RelTime value={row.last_login_at} empty="从未登录" />}</td>
-        <td><span className={`badge ${{ ok: "ok", warn: "warn", bad: "danger", off: "neutral", info: "info" }[lifecycleTone(life)]}`}>{lifecycleLabel(life)}</span></td>
+        <td>{lifeBadge(row)}</td>
       </tr>
     );
   };
 
   return (
     <>
-      <Stats>
-        <Stat icon={<IconUsers />} label="账号" value={rows.length} sub={`真人 ${rows.length - ai} · 数字员工 ${ai}`} />
-        <Stat icon={<IconCheck />} label="启用" value={rows.filter((row) => lifecycleOf(row) === "active").length} sub={`工作区 ${rows.reduce((sum, row) => sum + workspaceCount(row), 0)} 个`} />
-        <Stat icon={<IconServer />} tone={unassigned.length ? "warn" : undefined} label="未分配节点" value={unassigned.length} sub={unassigned.length ? "需要分配后才能使用" : "已全部分配"} />
-        <Stat icon={<IconSpark />} label="运行中会话" value={sessionCountTotal(rows)} />
-      </Stats>
+      <Section
+        title="账号用起来了吗"
+        desc={lastUse ? "按用量记录看：启用的账号有多少分到了节点、真正用过、最近还在用。点柱子或掉队的那批，下面的列表就只剩它们" : "正在读近 90 天用量…"}
+        actions={lifeFilter ? <button type="button" className="quiet sm" onClick={() => setLifeFilter("")}>清除筛选</button> : undefined}
+      >
+        <Funnel
+          active={lifeFilter}
+          onPick={(k) => setLifeFilter((cur) => (cur === k ? "" : (k as LifeFilter)))}
+          steps={[
+            { key: "enabled", label: "启用的账号", value: rows.length - offCount, hint: offCount ? `另有 ${offCount} 个停用或归档` : undefined },
+            { key: "assigned", label: "已分配节点", value: rows.length - offCount - cnt("unassigned") },
+            { key: "used90", label: "近 90 天用过", value: cnt("dormant", "cooling", "active") },
+            { key: "used30", label: "近 30 天用过", value: cnt("cooling", "active") },
+            { key: "active", label: "近 7 天在用", value: cnt("active"), hint: `其中数字员工 ${rows.filter((r) => isAi(r) && lifeOf(r) === "active").length} 个` },
+          ]}
+          drops={[
+            { key: "unassigned", label: "没分到节点", value: cnt("unassigned") },
+            { key: "never", label: "分了但没用过", value: cnt("never") },
+            { key: "dormant", label: "沉睡超过 30 天", value: cnt("dormant") },
+            { key: "cooling", label: "这周没用", value: cnt("cooling") },
+            null,
+          ]}
+        />
+      </Section>
 
       {todo.length > 0 && (
         <Section title="需要关注" desc="点一个账号直接进入详情">
@@ -315,7 +402,7 @@ export default function OperatorListView({
                   <th>5 小时额度</th>
                   <th className="r">运行中会话</th>
                   <th>最近登录</th>
-                  <th>状态</th>
+                  <th>使用状态</th>
                 </tr>
               </thead>
               <tbody>

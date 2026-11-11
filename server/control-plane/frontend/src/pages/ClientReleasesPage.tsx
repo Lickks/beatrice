@@ -1,18 +1,46 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { rpc } from "../api";
+import { listClientLogs, rpc, type ClientLogUpload } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { BackLink, Card, DetailPage, EmptyState, ErrorBar, PageBody, PageHeader, Segmented, Stat, Stats, Toolbar, usePersistedState } from "../components/ui";
-import { IconBox, IconLayers, IconPlus, IconRefresh } from "../icons";
+import { IconBox, IconFile, IconLayers, IconPlus, IconRefresh, IconX } from "../icons";
 import "../styles/insights.css";
 import { errText } from "./insights/format";
+import { deviceSpread, versionLabel } from "./insights/clients";
 import ReleaseEditor from "./releases/ReleaseEditor";
 import { PLATFORMS, releaseList, statusOf, type Release } from "./releases/model";
 
 /** 列表页 → 详情页：没有查询参数是版本列表，`?v=<版本>` 进版本详情，`?new=1` 新建。 */
 /** 列表右侧：当前对外的版本，一眼看到发布日期、各平台安装包和中文公告的要点。 */
-function CurrentRelease({ release, onOpen }: { release: Release | null; onOpen: (version: string) => void }) {
+/** 装机分布：近 14 天上报过日志的设备，各自最后在用的版本。当前版本那根高亮，比它旧的标「待升级」。 */
+function Adoption({ uploads, current }: { uploads: ClientLogUpload[] | null; current: string | null }) {
+  if (!uploads) return <p className="muted rel-none">正在读设备上报…</p>;
+  const { total, rows } = deviceSpread(uploads);
+  if (!total) return <p className="muted rel-none">近 14 天没有设备上报，看不出装机情况</p>;
+  const onCurrent = rows.find((r) => r.version === current)?.n || 0;
+  const max = Math.max(1, ...rows.map((r) => r.n));
+  return (
+    <>
+      <div className="adopt-head">
+        <b>{Math.round((onCurrent / total) * 100)}%</b>
+        <span>的设备已在当前版本（{onCurrent} / {total} 台）</span>
+      </div>
+      <ul className="adopt">
+        {rows.map((r) => (
+          <li key={r.version} className={r.version === current ? "cur" : ""}>
+            <span className="adopt-v">{versionLabel(r.version)}</span>
+            <span className="adopt-track"><i style={{ width: `${(r.n / max) * 100}%` }} /></span>
+            <span className="adopt-n">{r.n} 台</span>
+          </li>
+        ))}
+      </ul>
+      <p className="muted rel-none">按近 14 天上报过日志的设备算，没上报的设备看不到</p>
+    </>
+  );
+}
+
+function CurrentRelease({ release, onOpen, uploads }: { release: Release | null; onOpen: (version: string) => void; uploads: ClientLogUpload[] | null }) {
   if (!release) return <aside className="card rel-aside"><h3>当前版本</h3><EmptyState>还没有发布过版本</EmptyState></aside>;
   const topics = (release.contentByLocale?.["zh-CN"]?.topics || []).filter((t) => t.title || t.text);
   return (
@@ -26,6 +54,8 @@ function CurrentRelease({ release, onOpen }: { release: Release | null; onOpen: 
       <div className="rel-plats col">
         {PLATFORMS.map((p) => <span key={p} className={`tag${release.assets?.[p] ? " ok" : " off"}`}>{p}{release.assets?.[p] ? "" : " · 未上传"}</span>)}
       </div>
+      <h3>装机分布</h3>
+      <Adoption uploads={uploads} current={release.version} />
       <h3>中文公告</h3>
       {topics.length ? <ul className="rel-topics">{topics.slice(0, 5).map((t, i) => <li key={t.id || i}>{t.emoji ? `${t.emoji} ` : ""}{t.title || t.text}</li>)}</ul> : <p className="muted rel-none">还没写公告</p>}
       <button type="button" className="secondary" onClick={() => onOpen(release.version)}>查看与编辑 →</button>
@@ -43,6 +73,11 @@ export default function ClientReleasesPage() {
   const [err, setErr] = useState("");
   const [dirty, setDirty] = useState(false);
   const [pending, setPending] = useState<{ v?: string; isNew?: boolean; back?: boolean } | null>(null);
+  const [uploads, setUploads] = useState<ClientLogUpload[] | null>(null);
+  useEffect(() => {
+    if (!token) return;
+    listClientLogs(token, { limit: 500 }).then((r) => setUploads(r.uploads || []), () => setUploads([]));
+  }, [token]);
 
   // 草稿在前,然后是当前分发版本,其余按日期倒序
   const sorted = useMemo(() => {
@@ -140,8 +175,8 @@ export default function ClientReleasesPage() {
             {err && <ErrorBar onRetry={() => void load()}>{err}</ErrorBar>}
             <Stats>
               <Stat icon={<IconBox />} tone={currentVersion ? undefined : "warn"} label="已发布" value={count("published")} sub={currentVersion ? `当前对外 v${currentVersion}` : "还没有发布过版本"} />
-              <Stat label="草稿" value={count("draft")} sub={count("draft") ? "发布前可继续上传安装包" : "没有草稿"} />
-              <Stat label="已撤回" value={count("withdrawn")} />
+              <Stat icon={<IconFile />} label="草稿" value={count("draft")} sub={count("draft") ? "发布前可继续上传安装包" : "没有草稿"} />
+              <Stat icon={<IconX />} label="已撤回" value={count("withdrawn")} />
               <Stat icon={<IconLayers />} label="版本总数" value={rows.length} />
             </Stats>
             {rows.length ? (
@@ -192,7 +227,7 @@ export default function ClientReleasesPage() {
                 {!shown.length && <EmptyState>这一类下没有版本</EmptyState>}
               </div>
               </div>
-              <CurrentRelease release={rows.find((r) => r.version === currentVersion) ?? null} onOpen={(v) => go({ v })} />
+              <CurrentRelease release={rows.find((r) => r.version === currentVersion) ?? null} onOpen={(v) => go({ v })} uploads={uploads} />
               </div>
             ) : (
               <EmptyState loading={loading}>{loaded ? "还没有版本，点右上角「新建发版」。" : undefined}</EmptyState>

@@ -19,7 +19,7 @@ import { IconRefresh, IconShield } from "../icons";
 import "../styles/insights.css";
 import { DataGrid, type Col } from "./insights/DataGrid";
 import { Expand } from "./insights/Expand";
-import { daysBetween, engineLabel, errText, todayISO } from "./insights/format";
+import { addDaysISO, daysBetween, engineLabel, errText, todayISO } from "./insights/format";
 import { Chip, OptionList, QueryBar, RangeChip, resolveRange, useRangeQuery, useUrlParams, type RangeKey } from "./insights/query";
 
 type Hit = {
@@ -50,6 +50,56 @@ const localDay = (iso: string) => {
   if (Number.isNaN(d.getTime())) return "";
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
+
+/** 命中热力格：账号 × 日期，颜色越深当天命中越多；上面一排按分类归好的胶囊。看得出是个别人反复命中，还是大面积出现。 */
+function HitMap({ hits, start, end, account, onPick, nameOf }: { hits: Hit[]; start: string; end: string; account: string; onPick: (op: string) => void; nameOf: (op: string) => string }) {
+  const last = end > todayISO() ? todayISO() : end;
+  const span = Math.min(31, Math.max(1, daysBetween(start, last)));
+  const days = Array.from({ length: span }, (_, i) => addDaysISO(last, i - span + 1));
+  const byOp = new Map<string, Map<string, number>>();
+  const cats = new Map<string, number>();
+  for (const h of hits) {
+    const d = localDay(h.created_at);
+    cats.set(h.category || "未分类", (cats.get(h.category || "未分类") || 0) + 1);
+    if (!d || d < days[0]) continue;
+    const m = byOp.get(h.operator) || new Map<string, number>();
+    m.set(d, (m.get(d) || 0) + 1);
+    byOp.set(h.operator, m);
+  }
+  const ops = [...byOp.entries()].map(([op, m]) => ({ op, m, n: [...m.values()].reduce((a, b) => a + b, 0) })).sort((a, b) => b.n - a.n).slice(0, 12);
+  const max = Math.max(1, ...ops.flatMap((o) => [...o.m.values()]));
+  const total = ops.reduce((a, o) => a + o.n, 0);
+  const top = ops[0];
+  return (
+    <Section
+      title="命中分布"
+      desc={top ? `${ops.length} 个账号命中 ${total} 次；${nameOf(top.op)} 一人占 ${Math.round((top.n / Math.max(1, total)) * 100)}%` : "这段时间没有命中"}
+    >
+      <div className="hm-cats">
+        {[...cats.entries()].sort((a, b) => b[1] - a[1]).map(([c, n]) => (
+          <span key={c} className="tag bad">{c}<b>{n}</b></span>
+        ))}
+      </div>
+      {ops.length > 0 && (
+        <div className="hm" style={{ gridTemplateColumns: `minmax(120px, 180px) repeat(${days.length}, minmax(10px, 1fr)) 44px` }}>
+          <span />
+          {days.map((d, i) => <span key={d} className="hm-day">{i === 0 || i === days.length - 1 || d.endsWith("01") || (days.length <= 14 && i % 2 === 0) ? d.slice(5) : ""}</span>)}
+          <span className="hm-day r">合计</span>
+          {ops.map((o) => (
+            <div key={o.op} className={`hm-row${account === o.op ? " on" : ""}`} role="button" tabIndex={0} onClick={() => onPick(o.op)} onKeyDown={(e) => e.key === "Enter" && onPick(o.op)}>
+              <span className="hm-name">{nameOf(o.op)}</span>
+              {days.map((d) => {
+                const n = o.m.get(d) || 0;
+                return <i key={d} className={n ? "hit" : ""} style={n ? { opacity: 0.3 + 0.7 * (n / max) } : undefined} title={`${d}：${n} 次`} />;
+              })}
+              <span className="hm-n">{o.n}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </Section>
+  );
+}
 
 export default function CompliancePage() {
   const { token } = useAuth();
@@ -210,6 +260,7 @@ export default function CompliancePage() {
           </Section>
         ) : (
           <>
+          {scoped.length > 0 && <HitMap hits={scoped} start={rangeState.range === "all" ? addDaysISO(todayISO(), -29) : start} end={rangeState.range === "all" ? todayISO() : end} account={account} onPick={toggle} nameOf={textOf} />}
           <DataGrid
             title="按账号汇总"
             desc="点一行只看该账号的明细，再点取消"

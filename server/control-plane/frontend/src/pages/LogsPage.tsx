@@ -10,6 +10,8 @@
  *  - **某个账号**：它的 daemon（cc-mgr / codex / ssh-helper）与客户端上报。
  * 默认「全部归属」= 上面所有。不预览：日志是文件，看完要留底。
  *
+ * 文件列表上方是「客户端健康」：近 7 天客户端上报按版本归类，崩溃设备占比和最近一次崩溃，点了直接定位到那次上报的日志。
+ *
  * 日期是唯一的时间维度（日志按天归档，按北京时间分天）。文件名一律是规范名 ``<归属>-<日期>.<扩展名>``。
  * 条件放在 URL：?date= ?scope= ?kind=；账号详情的「查看日志」用 ?operator=<用户名> 预选归属。
  */
@@ -31,6 +33,7 @@ import "../styles/insights.css";
 import { DataGrid, type Col } from "./insights/DataGrid";
 import { addDaysISO, errText } from "./insights/format";
 import { Chip, OptionList, QueryBar, useUrlParams } from "./insights/query";
+import { ClientHealth } from "./insights/clients";
 
 const KIND_LABELS: Record<string, string> = { service: "进程日志", daemon: "守护进程", client: "客户端上报" };
 const KIND_TONES: Record<string, string> = { service: "info", daemon: "cyan", client: "purple" };
@@ -93,6 +96,12 @@ export default function LogsPage() {
   const [error, setError] = useState("");
   const [code, setCode] = useState("");
   const [matches, setMatches] = useState<ClientLogUpload[] | null>(null);
+  // 近期客户端上报（不分天），给「客户端健康」归类用
+  const [recent, setRecent] = useState<ClientLogUpload[] | null>(null);
+  useEffect(() => {
+    if (!token) return;
+    listClientLogs(token, { limit: 500 }).then((r) => setRecent(r.uploads || []), () => setRecent([]));
+  }, [token]);
 
   const setScope = (next: string) => {
     setSavedScope(next);
@@ -365,6 +374,15 @@ export default function LogsPage() {
             ))}
           </>
         )}
+
+        <ClientHealth
+          uploads={recent || []}
+          loading={!recent}
+          onOpen={(u) => {
+            setMatches([u]);
+            focusUpload(u);
+          }}
+        />
 
         <DataGrid
           title="文件"

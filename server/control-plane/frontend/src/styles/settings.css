@@ -118,3 +118,14 @@
 .mp-card:hover .mp-go { color: var(--accent-fg); }
 .mp-card .ent-kv dd.mp-small { font-family: var(--font); font-size: 13px; font-weight: 500; }
 .mp-efforts { min-height: 18px; font-size: 12px; }
+
+/* 模型卡：近 7 天用量 */
+.mp-usage-sum { display: flex; align-items: center; gap: 12px; padding: 10px 14px; margin-bottom: 12px; border: 1px solid var(--line); border-radius: 12px; background: radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--c-blue) 8%, transparent), transparent 60%), var(--card); font-size: 13px; color: var(--t2); }
+.mp-usage-sum b { color: var(--t1); font-weight: 650; }
+.mp-usage-sum .sp { flex: 1; }
+.mp-use { display: flex; flex-direction: column; gap: 5px; }
+.mp-use-top, .mp-use-sub { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--t3); font-variant-numeric: tabular-nums; }
+.mp-use-top b { font-family: var(--font-num); font-size: 13px; font-weight: 700; color: var(--c-blue); }
+.mp-use-track { height: 6px; border-radius: 3px; background: var(--chip); overflow: hidden; }
+.mp-use-track i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, color-mix(in srgb, var(--c-blue) 65%, transparent), var(--c-blue)); }
+.mp-use.idle .mp-use-top span { color: var(--c-amber); }
