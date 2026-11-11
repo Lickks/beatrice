@@ -7,9 +7,8 @@
  * 悬停逐个空间列出。菜单里当前空间只打对勾、不重复挂它的未读数。
  * 点有未读的空间直接进它的收件箱，没有未读才回上次所在的页面。
  * 「新建团队空间」进整页的新建流程（onboarding/TeamOnboarding：建空间 → 启用 Amadeus），取消时回到点之前的页面。
- * 「通过链接加入」粘贴别人发来的分享链接，确认后加入（spaces/shareLinkJoin）。
  */
-import { Check, ChevronDown, Link2, Plus } from 'lucide-react';
+import { Check, ChevronDown, Plus } from 'lucide-react';
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -32,7 +31,6 @@ import { ONBOARDING_PATH } from './onboarding/onboardingCommon';
 import { teamPath } from './nav';
 import { UnreadBadge } from './NavBits';
 import { TeamQueryProvider } from './query/TeamQueryProvider';
-import { usePasteShareLink } from './spaces/shareLinkJoin';
 import { useTeamSpaces, type TeamSpacesState } from './useTeamSpaces';
 
 /** Team 里换到另一个团队空间时停在同类页面（任务页切过去还是任务页）；详情页回到对应列表。 */
@@ -55,7 +53,6 @@ export function ModeSwitcher({
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const { dataOwnerId, user } = useAuth();
-  const pasteShareLink = usePasteShareLink();
 
   useEffect(() => saveMode(dataOwnerId, current), [dataOwnerId, current]);
 
@@ -157,10 +154,6 @@ export function ModeSwitcher({
         >
           <Plus size={15} strokeWidth={1.8} className="mr-2 shrink-0" />
           {t('switcher.createSpace')}
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => void pasteShareLink()}>
-          <Link2 size={15} strokeWidth={1.8} className="mr-2 shrink-0" />
-          {t('switcher.joinByLink')}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

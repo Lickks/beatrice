@@ -291,11 +291,6 @@
     "joinDesc": "{{inviter}} 邀請你以「{{role}}」身分加入這個團隊空間。",
     "join": "加入",
     "joined": "已加入「{{name}}」",
-    "alreadyMember": "你已經在「{{name}}」裡了",
-    "pasteTitle": "透過連結加入團隊空間",
-    "pasteDesc": "貼上別人傳給你的分享連結。",
-    "pastePlaceholder": "貼上分享連結",
-    "pasteInvalid": "這不是有效的分享連結，請重新複製完整的連結",
-    "next": "下一步"
+    "alreadyMember": "你已經在「{{name}}」裡了"
   }
 }

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-/** 打开分享链接：粘贴解析、预览 → 确认 → 加入 → 进空间；已是成员直接进；失效报错。 */
+/** 打开分享链接：预览 → 确认 → 加入 → 进空间；已是成员直接进；失效报错。 */
 import { act, cleanup, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -22,7 +22,7 @@ vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()),
 
 import { TeamApiError } from '../api';
 import { spaceListOptions } from '../query/queries';
-import { parseShareCode, useJoinByShareLink } from '../spaces/shareLinkJoin';
+import { useJoinByShareLink } from '../spaces/shareLinkJoin';
 
 const CODE = '0123456789abcdef01234567';
 const wrapper = ({ children }: { children: ReactNode }) => <MemoryRouter>{children}</MemoryRouter>;
@@ -33,17 +33,6 @@ beforeEach(() => {
   confirm.mockResolvedValue(true);
 });
 afterEach(cleanup);
-
-describe('parseShareCode', () => {
-  it('reads the code from the web link, the desktop link or the bare code', () => {
-    expect(parseShareCode(` http://cp:8787/team/join?code=${CODE} `)).toBe(CODE);
-    expect(parseShareCode(`beatrice://team/join/${CODE}`)).toBe(CODE);
-    expect(parseShareCode(CODE.toUpperCase())).toBe(CODE);
-    for (const bad of ['', 'http://cp/team/join?code=abc', `beatrice://team/join/${CODE}0`, 'hello']) {
-      expect(parseShareCode(bad), bad).toBeNull();
-    }
-  });
-});
 
 describe('useJoinByShareLink', () => {
   it('previews, asks, joins and enters the space', async () => {

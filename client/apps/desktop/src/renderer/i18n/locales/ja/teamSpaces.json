@@ -291,11 +291,6 @@
     "joinDesc": "{{inviter}} さんがあなたを「{{role}}」としてこのチームスペースに招待しました。",
     "join": "参加",
     "joined": "「{{name}}」に参加しました",
-    "alreadyMember": "すでに「{{name}}」のメンバーです",
-    "pasteTitle": "リンクでチームスペースに参加",
-    "pasteDesc": "受け取った共有リンクを貼り付けてください。",
-    "pastePlaceholder": "共有リンクを貼り付け",
-    "pasteInvalid": "有効な共有リンクではありません。リンク全体をコピーし直してください",
-    "next": "次へ"
+    "alreadyMember": "すでに「{{name}}」のメンバーです"
   }
 }

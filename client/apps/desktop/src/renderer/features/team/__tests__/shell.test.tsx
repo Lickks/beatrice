@@ -49,9 +49,7 @@ vi.mock('../issues/CreateIssueDialog', () => ({
   CreateIssueDialog: ({ open }: { open: boolean }) => (open ? <div role="dialog" aria-label="create-issue" /> : null),
 }));
 vi.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'system', setTheme: () => {} }) }));
-const pasteShareLink = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('../TeamDeepLinkHost', () => ({ TeamDeepLinkHost: () => null }));
-vi.mock('../spaces/shareLinkJoin', () => ({ usePasteShareLink: () => pasteShareLink }));
 vi.mock('../api', () => ({ teamApi: { get, put, del } }));
 vi.mock('@/components/sidebar/SortableList', () => ({
   SortableList: <T,>({ items, getId, renderItem, onReorder }: {
@@ -158,11 +156,7 @@ describe('ModeSwitcher', () => {
       'CChip3',
       'IInfra',
       'switcher.createSpace',
-      'switcher.joinByLink',
     ]);
-    // 「通过链接加入」走粘贴 → 预览确认（spaces/shareLinkJoin）
-    fireEvent.click(screen.getByRole('menuitem', { name: 'switcher.joinByLink' }));
-    expect(pasteShareLink).toHaveBeenCalledOnce();
   });
 
   it('Solo is labelled with its own name, not the signed-in user; the current space has only a check, its unread lives on the inbox row', async () => {
@@ -174,7 +168,7 @@ describe('ModeSwitcher', () => {
     );
     openMenu();
     const items = await screen.findAllByRole('menuitem');
-    expect(items.map((el) => el.textContent)).toEqual(['Mswitcher.solo', 'CChip', 'IInfra2', 'switcher.createSpace', 'switcher.joinByLink']);
+    expect(items.map((el) => el.textContent)).toEqual(['Mswitcher.solo', 'CChip', 'IInfra2', 'switcher.createSpace']);
     expect(items[1].querySelector('svg')).not.toBeNull();
     cleanup();
     render(
@@ -193,7 +187,7 @@ describe('ModeSwitcher', () => {
     );
     openMenu();
     const items = await screen.findAllByRole('menuitem');
-    expect(items.map((el) => el.textContent)).toEqual(['switcher.solo', 'switcher.createSpace', 'switcher.joinByLink']);
+    expect(items.map((el) => el.textContent)).toEqual(['switcher.solo', 'switcher.createSpace']);
   });
 
   it('switching to a space remembers the mode and opens its inbox', async () => {

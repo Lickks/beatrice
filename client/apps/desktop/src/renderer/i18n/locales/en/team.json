@@ -5,8 +5,7 @@
     "team": "Team",
     "spaces": "Team spaces",
     "createSpace": "New team space",
-    "unreadInSpace": "{{name}}: {{count}} unread",
-    "joinByLink": "Join with a link…"
+    "unreadInSpace": "{{name}}: {{count}} unread"
   },
   "nav": {
     "ariaLabel": "Team navigation",

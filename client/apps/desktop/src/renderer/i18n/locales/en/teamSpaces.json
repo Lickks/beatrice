@@ -298,11 +298,6 @@
     "joinDesc": "{{inviter}} invited you to join this team space as {{role}}.",
     "join": "Join",
     "joined": "Joined \"{{name}}\"",
-    "alreadyMember": "You are already in \"{{name}}\"",
-    "pasteTitle": "Join a team space with a link",
-    "pasteDesc": "Paste the share link someone sent you.",
-    "pastePlaceholder": "Paste share link",
-    "pasteInvalid": "That isn't a valid share link. Copy the whole link and try again.",
-    "next": "Next"
+    "alreadyMember": "You are already in \"{{name}}\""
   }
 }

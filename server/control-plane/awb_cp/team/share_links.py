@@ -153,8 +153,7 @@ body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;padding:
 main{max-width:380px;margin:0 auto;background:#fff;border-radius:12px;padding:28px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
 h1{font-size:20px;margin:0 0 8px}p{color:#666;font-size:14px;line-height:1.6;margin:0 0 16px}
 a.btn{display:block;text-align:center;padding:10px;border-radius:8px;background:#222;color:#fff;font-size:15px;
-text-decoration:none}code{display:block;word-break:break-all;background:#f2f2f3;border-radius:6px;padding:8px;
-font-size:12px;color:#444;margin-top:8px}
+text-decoration:none}
 </style></head><body><main>
 <h1>加入团队空间</h1>
 __BODY__
@@ -168,8 +167,8 @@ def join_page(code: str) -> str:
     deep = f"beatrice://team/join/{code}"
     body = (f'<p>有人邀请你加入 Beatrice 的团队空间。点下面的按钮在 Beatrice 里打开，确认后加入。</p>'
             f'<a class="btn" href="{deep}">在 Beatrice 中打开</a>'
-            f'<p style="margin-top:16px">没反应？先打开 Beatrice，在团队空间切换器里选「通过链接加入」，粘贴这条链接：</p>'
-            f'<code>{deep}</code>')
+            f'<p style="margin-top:16px">点了没反应？在聊天工具里选「用默认浏览器打开」这条链接，浏览器问要不要打开 '
+            f'Beatrice 时选允许。还没装 Beatrice 的先装好再点。</p>')
     script = f"<script>location.href = {json.dumps(deep)};</script>"
     return _JOIN_PAGE.replace("__BODY__", body).replace("__SCRIPT__", script)
 

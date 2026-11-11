@@ -291,11 +291,6 @@
     "joinDesc": "{{inviter}} 님이 이 팀 스페이스에 \"{{role}}\"(으)로 초대했습니다.",
     "join": "참여",
     "joined": "\"{{name}}\"에 참여했습니다",
-    "alreadyMember": "이미 \"{{name}}\"의 멤버입니다",
-    "pasteTitle": "링크로 팀 스페이스 참여",
-    "pasteDesc": "받은 공유 링크를 붙여 넣으세요.",
-    "pastePlaceholder": "공유 링크 붙여 넣기",
-    "pasteInvalid": "유효한 공유 링크가 아닙니다. 링크 전체를 다시 복사하세요",
-    "next": "다음"
+    "alreadyMember": "이미 \"{{name}}\"의 멤버입니다"
   }
 }
