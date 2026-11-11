@@ -2225,6 +2225,12 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             raise HTTPException(status_code=404, detail="not found") from exc
         return FileResponse(candidate) if candidate.is_file() else _admin_index()
 
+    # 用户使用文档：server/control-plane/docs-site 构建出的静态站，镜像构建时放进来（/docs 是接口文档）
+    static_help = Path(__file__).resolve().parent / "static" / "help"
+    if static_help.is_dir():
+        mimetypes.add_type("image/webp", ".webp")  # 老版本 Python 的 mimetypes 不认 webp，会回 octet-stream
+        app.mount("/help", StaticFiles(directory=str(static_help), html=True), name="user-help")
+
     from awb_cp.team import mount_team
     from awb_cp.team.core import TeamContext
 

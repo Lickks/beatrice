@@ -17,7 +17,7 @@
 | 路径 | 职责 |
 |---|---|
 | `client/` | 桌面 Electron monorepo；`apps/desktop/` 是主工程（AWB 接线、产品模式、登录） |
-| `server/control-plane/` | 控制面：`frontend/` Admin Web（build 产物进 `awb_cp/static/admin`）+ `awb_cp/` |
+| `server/control-plane/` | 控制面：`frontend/` Admin Web（build 产物进 `awb_cp/static/admin`）+ `docs-site/` 用户使用文档（VitePress，镜像构建时产物进 `awb_cp/static/help`，CP 在 `/help/` 托管）+ `awb_cp/` |
 | `server/execution-node/` | 执行节点 `awb_node/` |
 | `server/shared/awb_common/` | 两个角色共用的地基 |
 | `server/tests/` | Server 全部 Python 用例 |

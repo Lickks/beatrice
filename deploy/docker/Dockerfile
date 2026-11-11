@@ -24,6 +24,14 @@ COPY server/control-plane/frontend/ ./
 RUN bun run build -- --outDir /opt/awb/admin-ui/dist --emptyOutDir \
     && test -f /opt/awb/admin-ui/dist/index.html
 
+# 用户使用文档（VitePress 静态站），控制面在 /help/ 下托管
+FROM bun-base AS user-docs-build
+WORKDIR /opt/awb/docs-site
+COPY server/control-plane/docs-site/package.json server/control-plane/docs-site/bun.lock ./
+RUN bun install --frozen-lockfile
+COPY server/control-plane/docs-site/ ./
+RUN bun run build && test -f .vitepress/dist/index.html
+
 # 执行节点的 Node bundle（cc-mgr、beatrice-ssh + file-service、beatrice-helper、
 # beatrice-mcp-proxy、beatrice-memory）源码在 client/ 的 bun workspace 里，在镜像里按 bun.lock 装依赖
 # 并编译，构建机不用装 client 依赖、也不用事先备好 dist。
@@ -122,7 +130,9 @@ COPY deploy/ansible /opt/awb/ansible
 COPY deploy/release-signing.pub /opt/awb/release-signing.pub
 COPY server/control-plane/awb_cp /opt/awb/server/control-plane/awb_cp
 COPY --from=admin-ui-build /opt/awb/admin-ui/dist /opt/awb/server/control-plane/awb_cp/static/admin
+COPY --from=user-docs-build /opt/awb/docs-site/.vitepress/dist /opt/awb/server/control-plane/awb_cp/static/help
 RUN test -f /opt/awb/server/control-plane/awb_cp/static/admin/index.html \
+    && test -f /opt/awb/server/control-plane/awb_cp/static/help/index.html \
     && chown -R awb:awb /opt/awb/server
 ARG AWB_SERVER_VERSION=dev
 ENV AWB_SERVER_VERSION=$AWB_SERVER_VERSION
