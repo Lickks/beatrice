@@ -86,8 +86,10 @@
     "autoArchiveDays": "{{count}} 天後"
   },
   "members": {
-    "title": "成員（{{count}}）",
+    "tab": "成員",
     "addTitle": "添加成員",
+    "addDesc": "從 Beatrice 現有使用者裡選人，加進來立即生效。",
+    "done": "完成",
     "searchPlaceholder": "按名字搜索 Beatrice 用戶",
     "noCandidates": "沒有可添加的匹配用戶。",
     "add": "添加",
@@ -268,9 +270,14 @@
   },
   "shareLinks": {
     "title": "分享連結",
-    "description": "拿到連結、有 Beatrice 帳號的人都能以所選角色加入，直到連結過期或被撤銷。重新產生後舊連結立即失效。",
+    "description": "拿到連結、有 Beatrice 帳號的人都能以所選角色加入，直到連結過期或被撤銷。",
     "create": "產生連結",
     "regenerate": "重新產生",
+    "createTitle": "產生分享連結",
+    "regenerateTitle": "重新產生分享連結",
+    "regenerateDesc": "產生後，現在這條連結立即失效。",
+    "generate": "產生",
+    "empty": "還沒有分享連結。",
     "created": "分享連結已產生",
     "revoked": "分享連結已撤銷",
     "revoke": "撤銷",

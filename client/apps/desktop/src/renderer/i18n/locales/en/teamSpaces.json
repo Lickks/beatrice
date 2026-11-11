@@ -86,8 +86,10 @@
     "autoArchiveDays": "After {{count}} days"
   },
   "members": {
-    "title": "Members ({{count}})",
+    "tab": "Members",
     "addTitle": "Add member",
+    "addDesc": "Pick people from existing Beatrice users. They join right away.",
+    "done": "Done",
     "searchPlaceholder": "Search Beatrice users by name",
     "noCandidates": "No matching users who are not yet members.",
     "add": "Add",
@@ -274,9 +276,14 @@
   },
   "shareLinks": {
     "title": "Share link",
-    "description": "Anyone with a Beatrice account who has the link can join with the selected role until it expires or is revoked. Generating a new link invalidates the old one.",
+    "description": "Anyone with a Beatrice account who has the link can join with the selected role until it expires or is revoked.",
     "create": "Generate link",
     "regenerate": "Regenerate",
+    "createTitle": "Generate share link",
+    "regenerateTitle": "Regenerate share link",
+    "regenerateDesc": "The current link stops working as soon as the new one is generated.",
+    "generate": "Generate",
+    "empty": "No share link yet.",
     "created": "Share link generated",
     "revoked": "Share link revoked",
     "revoke": "Revoke",

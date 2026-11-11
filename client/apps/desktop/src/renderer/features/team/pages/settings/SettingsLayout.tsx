@@ -1,12 +1,14 @@
 /**
  * 设置各分区共用的页面骨架（照 Multica settings-layout）：
  * - SettingsTab：分区页体，顶部是描述（分区大标题和范围徽标由 SettingsPage 统一画），其余内容之间统一间距；
+ *   actions 放到页头大标题右边（照 Multica SettingsTab actions）；
  * - SettingsSection：小节 = 标题 + 描述 + 可选的右侧操作（新建 / 筛选这类，不放保存按钮）+ 内容；
  * - SettingsScopeBadge：这页的设置存在哪（账号 / 这台电脑 / 当前团队空间）；
  * - useSaveStatus + SettingsSaveState：自动保存的行内状态（保存中 / 已保存 / 失败）。
  */
 import { AlertCircle, Building2, Check, Laptop, Loader2, UserRound } from 'lucide-react';
-import { useCallback, useId, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useId, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { SETTINGS_SECTION_TITLE_CLASS } from '@/components/settings/settingsRowClasses';
@@ -32,9 +34,14 @@ export function SettingsScopeBadge({ scope }: { scope: SettingsScope }) {
   );
 }
 
-export function SettingsTab({ description, children }: { description?: ReactNode; children: ReactNode }) {
+/** 页头右侧操作的挂载点，TeamSettingsPanel 提供 */
+export const SettingsActionsSlot = createContext<HTMLElement | null>(null);
+
+export function SettingsTab({ description, actions, children }: { description?: ReactNode; actions?: ReactNode; children: ReactNode }) {
+  const slot = useContext(SettingsActionsSlot);
   return (
     <div className={cn('flex flex-col gap-6', description ? 'mt-1' : 'mt-5')}>
+      {actions && slot && createPortal(actions, slot)}
       {description ? <p className="max-w-2xl text-13 leading-6 text-[var(--text-secondary)]">{description}</p> : null}
       {children}
     </div>

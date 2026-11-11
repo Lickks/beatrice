@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { Tooltip } from '@/components/ui/tooltip';
 
 import { teamQueryClient } from '../query/client';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
@@ -23,6 +26,7 @@ import { IssueCatalogProvider } from '../issues/catalog';
 import { GeneralSettings } from '../pages/settings/GeneralSettings';
 import { LabelsSettings } from '../pages/settings/LabelsSettings';
 import { MembersSettings } from '../pages/settings/MembersSettings';
+import { SettingsActionsSlot } from '../pages/settings/SettingsLayout';
 import { PropertiesSettings } from '../pages/settings/PropertiesSettings';
 import { SpaceFields, useSpaceDraft } from '../spaces/SpaceFields';
 import { nameToSlug, normalizePrefix, prefixFromSlug, slugDropsChars } from '../spaces/spaceForm';
@@ -49,6 +53,22 @@ function serve(role: string, members = [member('alice', role)], candidates: unkn
     if (path.startsWith('/team/v1/spaces/s1/candidates')) return candidates;
     throw new Error(`unexpected ${path}`);
   });
+}
+
+/** 成员页连同页头操作的挂载点（设置页页头右侧）一起渲染 */
+function renderMembers() {
+  function Host() {
+    const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+    return (
+      <Tooltip.Provider>
+        <div ref={setSlot} />
+        <SettingsActionsSlot.Provider value={slot}>
+          <IssueCatalogProvider spaceId="s1"><MembersSettings /></IssueCatalogProvider>
+        </SettingsActionsSlot.Provider>
+      </Tooltip.Provider>
+    );
+  }
+  return render(<Host />);
 }
 
 function openMenu(name: string) {
@@ -343,7 +363,7 @@ describe('MembersSettings', () => {
   it('admin manages members but not owners or themselves', async () => {
     serve('admin', [member('owner1', 'owner'), member('alice', 'admin'), member('bob', 'member')]);
     api.patch.mockResolvedValue({});
-    render(<IssueCatalogProvider spaceId="s1"><MembersSettings /></IssueCatalogProvider>);
+    renderMembers();
     expect(await screen.findByText('BOB')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'members.actions' })).toBeTruthy();
     // 只有 bob 那行有菜单：owner 归 owner 管，自己那行不给
@@ -361,19 +381,26 @@ describe('MembersSettings', () => {
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1/members/u-bob', { role: 'admin' }));
   });
 
-  it('adds a searched user with the chosen role', async () => {
-    serve('owner', [member('alice', 'owner')], [{ user_id: 'u-carol', username: 'carol', display_name: 'Carol' }]);
+  it('adds users from the dialog behind the header button and keeps it open', async () => {
+    serve('owner', [member('alice', 'owner')], [
+      { user_id: 'u-carol', username: 'carol', display_name: 'Carol' },
+      { user_id: 'u-dave', username: 'dave', display_name: 'Dave' },
+    ]);
     api.post.mockResolvedValue({});
-    render(<IssueCatalogProvider spaceId="s1"><MembersSettings /></IssueCatalogProvider>);
-    // 常驻的添加卡片：不用先点按钮展开
-    expect(await screen.findByRole('region', { name: 'members.addTitle' })).toBeTruthy();
-    expect(screen.queryByText(/@carol/)).toBeNull();
-    fireEvent.click(await screen.findByRole('button', { name: 'members.add' }));
+    renderMembers();
+    fireEvent.click(await screen.findByRole('button', { name: 'members.addTitle' }));
+    const dialog = await screen.findByRole('dialog', { name: 'members.addTitle' });
+    fireEvent.click(within(dialog).getAllByRole('button', { name: 'members.add' })[0]);
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(
       '/team/v1/spaces/s1/members', { user_id: 'u-carol', role: 'member' }));
+    // 加完弹窗还开着，接着加
+    expect(screen.getByRole('dialog', { name: 'members.addTitle' })).toBe(dialog);
+    expect(within(dialog).getByText('Dave')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'members.done' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
-  it('owner generates, copies and revokes the share link', async () => {
+  it('owner copies, regenerates and revokes the share link on its tab', async () => {
     const link = { id: 'tsl_1', code: 'c'.repeat(24), url: 'http://cp/team/join?code=' + 'c'.repeat(24), role: 'member',
       expires_at: null, use_count: 2, created_at: '2026-11-01T00:00:00Z' };
     serve('owner', [member('alice', 'owner')], [], [link]);
@@ -381,29 +408,44 @@ describe('MembersSettings', () => {
     api.del.mockResolvedValue({});
     const writeText = vi.fn(async () => undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-    render(<IssueCatalogProvider spaceId="s1"><MembersSettings /></IssueCatalogProvider>);
+    renderMembers();
+    fireEvent.click(await screen.findByRole('tab', { name: /shareLinks\.title/ }));
     expect(await screen.findByText(link.url)).toBeTruthy();
     expect(screen.getByText('roles.member · shareLinks.uses · shareLinks.neverExpires')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'shareLinks.copy' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(link.url));
-    // 已有链接时按钮是「重新生成」，默认成员、7 天
+    // 已有链接时是「重新生成」，弹窗里说明旧链接会失效；默认成员、7 天
     fireEvent.click(screen.getByRole('button', { name: 'shareLinks.regenerate' }));
+    const dialog = await screen.findByRole('dialog', { name: 'shareLinks.regenerateTitle' });
+    expect(within(dialog).getByText('shareLinks.regenerateDesc')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'shareLinks.generate' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/share-links', { role: 'member', expires_in: 168 }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     fireEvent.click(screen.getByRole('button', { name: 'shareLinks.revoke' }));
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/spaces/s1/share-links/tsl_1'));
   });
 
+  it('without a link the tab says so and offers to generate one', async () => {
+    serve('admin', [member('alice', 'admin')]);
+    renderMembers();
+    fireEvent.click(await screen.findByRole('tab', { name: /shareLinks\.title/ }));
+    expect(await screen.findByText('shareLinks.empty')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'shareLinks.create' }));
+    const dialog = await screen.findByRole('dialog', { name: 'shareLinks.createTitle' });
+    expect(within(dialog).queryByText('shareLinks.regenerateDesc')).toBeNull();
+  });
+
   it('a plain member does not see share links', async () => {
     serve('member', [member('owner1', 'owner'), member('alice', 'member')]);
-    render(<IssueCatalogProvider spaceId="s1"><MembersSettings /></IssueCatalogProvider>);
+    renderMembers();
     expect(await screen.findByText('ALICE')).toBeTruthy();
-    expect(screen.queryByRole('region', { name: 'shareLinks.title' })).toBeNull();
+    expect(screen.queryByRole('tab', { name: /shareLinks\.title/ })).toBeNull();
     expect(api.get).not.toHaveBeenCalledWith('/team/v1/spaces/s1/share-links');
   });
 
   it('filters the roster by name or username', async () => {
     serve('member', [member('owner1', 'owner'), member('alice', 'member'), member('bob', 'member')]);
-    render(<IssueCatalogProvider spaceId="s1"><MembersSettings /></IssueCatalogProvider>);
+    renderMembers();
     expect(await screen.findByText('BOB')).toBeTruthy();
     const search = screen.getByLabelText('members.filterPlaceholder');
     fireEvent.change(search, { target: { value: ' Bo ' } });
@@ -411,7 +453,7 @@ describe('MembersSettings', () => {
     expect(screen.getByText('BOB')).toBeTruthy();
     fireEvent.change(search, { target: { value: 'nobody' } });
     expect(screen.getByText('members.noMatches')).toBeTruthy();
-    expect(screen.getByText('members.title')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /members\.tab/ })).toBeTruthy();
     // 清空搜索，名册回来
     fireEvent.change(search, { target: { value: '' } });
     expect(await screen.findByText('OWNER1')).toBeTruthy();
@@ -420,10 +462,10 @@ describe('MembersSettings', () => {
 
   it('a member sees the roster read-only', async () => {
     serve('member', [member('owner1', 'owner'), member('alice', 'member')]);
-    render(<IssueCatalogProvider spaceId="s1"><MembersSettings /></IssueCatalogProvider>);
+    renderMembers();
     expect(await screen.findByText('ALICE')).toBeTruthy();
     expect(screen.queryByText(/@alice/)).toBeNull();
-    expect(screen.queryByRole('region', { name: 'members.addTitle' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'members.addTitle' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'members.actions' })).toBeNull();
   });
 });

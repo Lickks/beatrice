@@ -259,7 +259,7 @@ test(acc.case('D-1380', '设置页搜索也搜团队空间：输入设置名（�
   });
 });
 
-test(acc.case('D-1382', '设置·成员：行尾菜单「更改角色」下每个角色带图标和说明，当前角色打勾；添加成员卡片的角色下拉里也带说明'), async () => {
+test(acc.case('D-1382', '设置·成员：行尾菜单「更改角色」下每个角色带图标和说明，当前角色打勾；「添加成员」弹窗的角色下拉里也带说明'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const other = await tmpAccount();
@@ -278,7 +278,10 @@ test(acc.case('D-1382', '设置·成员：行尾菜单「更改角色」下每�
   assert.equal(await menu.getByRole('menuitem', { name: '设为管理员', exact: true }).locator('svg').count(), 1, '「管理员」那一项应有图标、没有勾');
   await page.keyboard.press('Escape');
 
-  await press(page.getByRole('combobox', { name: '角色', exact: true }));
+  await press(page.getByRole('button', { name: '添加成员', exact: true }));
+  const dialog = page.getByRole('dialog', { name: '添加成员' });
+  await seen(dialog, '点页头「添加成员」没有弹出添加成员的弹窗');
+  await press(dialog.getByRole('combobox', { name: '角色', exact: true }));
   await seen(page.getByRole('option').filter({ hasText: '创建并处理任务' }).first(), '添加成员的角色下拉里「成员」没有说明');
   await seen(page.getByRole('option').filter({ hasText: '管理成员与设置' }).first(), '添加成员的角色下拉里「管理员」没有说明');
   await page.keyboard.press('Escape');

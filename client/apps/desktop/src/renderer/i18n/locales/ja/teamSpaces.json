@@ -86,8 +86,10 @@
     "autoArchiveDays": "{{count}} 日後"
   },
   "members": {
-    "title": "メンバー（{{count}}）",
+    "tab": "メンバー",
     "addTitle": "メンバーを追加",
+    "addDesc": "既存の Beatrice ユーザーから選びます。追加するとすぐに参加します。",
+    "done": "完了",
     "searchPlaceholder": "名前で Beatrice ユーザーを検索",
     "noCandidates": "追加できるユーザーが見つかりません。",
     "add": "追加",
@@ -268,9 +270,14 @@
   },
   "shareLinks": {
     "title": "共有リンク",
-    "description": "リンクを受け取った Beatrice アカウントを持つ人は、期限切れまたは取り消されるまで選んだロールで参加できます。再生成すると古いリンクはすぐ無効になります。",
+    "description": "リンクを受け取った Beatrice アカウントを持つ人は、期限切れまたは取り消されるまで選んだロールで参加できます。",
     "create": "リンクを生成",
     "regenerate": "再生成",
+    "createTitle": "共有リンクを生成",
+    "regenerateTitle": "共有リンクを再生成",
+    "regenerateDesc": "生成すると、現在のリンクはすぐに無効になります。",
+    "generate": "生成",
+    "empty": "共有リンクはまだありません。",
     "created": "共有リンクを生成しました",
     "revoked": "共有リンクを取り消しました",
     "revoke": "取り消す",

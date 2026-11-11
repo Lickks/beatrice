@@ -27,7 +27,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, type ComponentType, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Avatar } from '@/components/avatar/Avatar';
@@ -56,7 +56,7 @@ import { PreferencesSettings } from './PreferencesSettings';
 import { PropertiesSettings } from './PropertiesSettings';
 import { QuickActionsSettings } from './QuickActionsSettings';
 import { ReadOnlyNotice } from './ReadOnlyNotice';
-import { SettingsScopeBadge, type SettingsScope } from './SettingsLayout';
+import { SettingsActionsSlot, SettingsScopeBadge, type SettingsScope } from './SettingsLayout';
 import { TemplatesSettings } from './TemplatesSettings';
 import { WakeupsSettings } from './WakeupsSettings';
 import { WorkflowsSettings } from './WorkflowsSettings';
@@ -235,6 +235,7 @@ export function TeamSettingsPanel({
   const admins = members.filter((m) => canManageSpace(m.role)).map((m) => m.display_name || m.username);
   const active = TEAM_SETTINGS_TABS.find((x) => x.id === tab) ?? TEAM_SETTINGS_TABS[0];
   const contentRef = useRef<HTMLDivElement>(null);
+  const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null);
   // 目标分区刚切过来时行还没渲染（要等数据），最多等 1.5 秒；找到后滚到视野中间，闪 1.6 秒
   useEffect(() => {
     if (!jump) return;
@@ -267,9 +268,13 @@ export function TeamSettingsPanel({
       <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
         <h2 className="text-20 font-semibold leading-[1.2] text-[var(--text-primary)]">{t(`settings.${active.id}`)}</h2>
         <SettingsScopeBadge scope={scopeOf(active.id)} />
+        {/* 页头右侧操作（照 Multica SettingsTab actions），由分区页经 SettingsTab 的 actions 放进来 */}
+        <div ref={setActionsSlot} className="ml-auto flex items-center gap-2 empty:hidden" />
       </div>
       {readOnly && ADMIN_ONLY_TABS.has(active.id) && <ReadOnlyNotice names={admins} />}
-      <active.Component />
+      <SettingsActionsSlot.Provider value={actionsSlot}>
+        <active.Component />
+      </SettingsActionsSlot.Provider>
     </div>
   );
 }
