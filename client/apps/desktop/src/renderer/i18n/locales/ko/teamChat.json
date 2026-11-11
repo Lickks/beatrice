@@ -142,6 +142,7 @@
     "new": "새 대화",
     "expand": "대화 페이지에서 열기",
     "close": "닫기",
+    "minimize": "최소화",
     "resize": "드래그하여 너비 조정",
     "history": "대화 기록",
     "newReply": "새 답장",
@@ -154,6 +155,8 @@
     "default": "대화 열기",
     "unread": "읽지 않음 {{count}}건, 대화 열기",
     "running": "직원이 답변 중입니다. 대화 열기",
+    "expand": "펼치기",
+    "restore": "복원",
     "setting": "오른쪽 아래 대화 버튼 표시",
     "settingTitle": "대화"
   },

@@ -4,16 +4,49 @@
  * - `open`：面板开着没有，只在内存里；换页不关，重开桌面回到收起
  * - `askDockOpen`：任务详情的「私聊」分栏 / 抽屉开着。两个面板会叠在右下，所以它开着时浮钮和面板都不出，它一开浮动面板就收起
  * - 上次在浮动面板里用的那段对话，按团队空间各存一份（`lastFloatingChat`），没有就是新对话
+ * - `size` / `expanded`：面板拖出来的大小和「展开」（照 Multica chatWidth / chatHeight / isExpanded），只存本机、所有团队空间共用；
+ *   拖动边缘就退出展开
  */
 import { useSyncExternalStore } from 'react';
 
 const ENABLED_KEY = 'beatrice.team.floatingChat.enabled';
 const LAST_CHAT_KEY = (spaceId: string) => `beatrice.team.floatingChat.last:${spaceId}`;
+const SIZE_KEY = 'beatrice.team.floatingChat.size';
+const EXPANDED_KEY = 'beatrice.team.floatingChat.expanded';
+
+/** 照 Multica CHAT_MIN_W / CHAT_MIN_H / CHAT_DEFAULT_W / CHAT_DEFAULT_H */
+export const FLOATING_CHAT_MIN = { width: 360, height: 480 };
+export const FLOATING_CHAT_DEFAULT = { width: 380, height: 600 };
+
+export interface FloatingChatSize {
+  width: number;
+  height: number;
+}
 
 interface FloatingChatState {
   enabled: boolean;
   open: boolean;
   askDockOpen: boolean;
+  size: FloatingChatSize;
+  expanded: boolean;
+}
+
+function readSize(): FloatingChatSize {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SIZE_KEY) ?? 'null') as Partial<FloatingChatSize> | null;
+    if (raw && Number(raw.width) > 0 && Number(raw.height) > 0) return { width: Number(raw.width), height: Number(raw.height) };
+  } catch {
+    /* 坏了就用默认大小 */
+  }
+  return FLOATING_CHAT_DEFAULT;
+}
+
+function readExpanded(): boolean {
+  try {
+    return localStorage.getItem(EXPANDED_KEY) === '1';
+  } catch {
+    return false;
+  }
 }
 
 function readEnabled(): boolean {
@@ -26,7 +59,8 @@ function readEnabled(): boolean {
 
 let state: FloatingChatState | null = null;
 const listeners = new Set<() => void>();
-const current = () => (state ??= { enabled: readEnabled(), open: false, askDockOpen: false });
+const current = () =>
+  (state ??= { enabled: readEnabled(), open: false, askDockOpen: false, size: readSize(), expanded: readExpanded() });
 function patch(next: Partial<FloatingChatState>) {
   state = { ...current(), ...next };
   listeners.forEach((l) => l());
@@ -41,6 +75,27 @@ export function setFloatingChatEnabled(enabled: boolean) {
   patch({ enabled, open: enabled && current().open });
 }
 export const setFloatingChatOpen = (open: boolean) => patch({ open });
+
+/** 拖出来的大小：记下并退出展开 */
+export function setFloatingChatSize(size: FloatingChatSize) {
+  try {
+    localStorage.setItem(SIZE_KEY, JSON.stringify(size));
+    localStorage.removeItem(EXPANDED_KEY);
+  } catch {
+    /* 存不了就只在本次生效 */
+  }
+  patch({ size, expanded: false });
+}
+
+export function setFloatingChatExpanded(expanded: boolean) {
+  try {
+    if (expanded) localStorage.setItem(EXPANDED_KEY, '1');
+    else localStorage.removeItem(EXPANDED_KEY);
+  } catch {
+    /* 存不了就只在本次生效 */
+  }
+  patch({ expanded });
+}
 export const toggleFloatingChat = () => patch({ open: !current().open });
 export const setAskDockOpen = (askDockOpen: boolean) => patch(askDockOpen ? { askDockOpen, open: false } : { askDockOpen });
 

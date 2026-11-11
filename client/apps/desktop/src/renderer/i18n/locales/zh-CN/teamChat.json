@@ -142,6 +142,7 @@
     "new": "新对话",
     "expand": "在对话页打开",
     "close": "关闭",
+    "minimize": "最小化",
     "resize": "拖动调整宽度",
     "history": "历史对话",
     "newReply": "新回复",
@@ -154,6 +155,8 @@
     "default": "打开对话",
     "unread": "{{count}} 条未读，打开对话",
     "running": "数字员工正在回复，打开对话",
+    "expand": "展开",
+    "restore": "还原",
     "setting": "显示右下角对话按钮",
     "settingTitle": "对话"
   },

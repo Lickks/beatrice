@@ -142,6 +142,7 @@
     "new": "新しいチャット",
     "expand": "チャットページで開く",
     "close": "閉じる",
+    "minimize": "最小化",
     "resize": "ドラッグして幅を調整",
     "history": "チャット履歴",
     "newReply": "新しい返信",
@@ -154,6 +155,8 @@
     "default": "チャットを開く",
     "unread": "未読 {{count}} 件、チャットを開く",
     "running": "社員が返信中です。チャットを開く",
+    "expand": "展開",
+    "restore": "復元",
     "setting": "右下のチャットボタンを表示",
     "settingTitle": "チャット"
   },
