@@ -139,7 +139,7 @@ export default function ClientReleasesPage() {
           <PageBody>
             {err && <ErrorBar onRetry={() => void load()}>{err}</ErrorBar>}
             <Stats>
-              <Stat icon={<IconBox />} tone={currentVersion ? "ok" : "warn"} label="当前版本" value={currentVersion ? `v${currentVersion}` : "—"} sub={currentVersion ? rows.find((r) => r.version === currentVersion)?.date || undefined : "还没有发布过版本"} />
+              <Stat icon={<IconBox />} tone={currentVersion ? undefined : "warn"} label="已发布" value={count("published")} sub={currentVersion ? `当前对外 v${currentVersion}` : "还没有发布过版本"} />
               <Stat label="草稿" value={count("draft")} sub={count("draft") ? "发布前可继续上传安装包" : "没有草稿"} />
               <Stat label="已撤回" value={count("withdrawn")} />
               <Stat icon={<IconLayers />} label="版本总数" value={rows.length} />

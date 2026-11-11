@@ -46,8 +46,8 @@ export default function NodeUpgradePage() {
         icon={icon}
         tone={st.stale ? "warn" : st.latest && !st.unknown && nodes.length ? "ok" : undefined}
         label={`${label} 最新版本`}
-        value={<span className="mono-v">{st.latest || (checking ? "检查中…" : "未检查")}</span>}
-        sub={checking && !st.fresh && !st.stale ? "正在读取各节点版本…" : `${st.fresh} 台已是最新${st.stale ? ` · ${st.stale} 台可更新` : ""}${st.unknown ? ` · ${st.unknown} 台读不到` : ""}`}
+        value={<span className="mono-v">{st.latest || "—"}</span>}
+        sub={checking && !st.fresh && !st.stale ? "等待检查结果" : `${st.fresh} 台已是最新${st.stale ? ` · ${st.stale} 台可更新` : ""}${st.unknown ? ` · ${st.unknown} 台读不到` : ""}`}
       />
     );
   };

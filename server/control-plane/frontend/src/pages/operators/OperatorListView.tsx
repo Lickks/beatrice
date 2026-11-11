@@ -233,7 +233,7 @@ export default function OperatorListView({
         <td>{pct !== undefined ? <Meter value={pct} fill warnAt={79} badAt={99} /> : <span className="faint" title="不限额，或归属节点读不到">—</span>}</td>
         <td className="r num">{running ? <span className="badge info">{running}</span> : <span className="faint">0</span>}</td>
         <td>{isAi(row) ? <span className="faint">不登录</span> : <RelTime value={row.last_login_at} empty="从未登录" />}</td>
-        <td><StatusDot tone={lifecycleTone(life)}>{lifecycleLabel(life)}</StatusDot></td>
+        <td><span className={`badge ${{ ok: "ok", warn: "warn", bad: "danger", off: "neutral", info: "info" }[lifecycleTone(life)]}`}>{lifecycleLabel(life)}</span></td>
       </tr>
     );
   };

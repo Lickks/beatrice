@@ -383,7 +383,6 @@ export default function SettingsPage() {
       </StatusDot>
     );
   };
-  const releaseTopics = release ? (release.contentByLocale || release.content_by_locale)?.["zh-CN"]?.topics || [] : [];
   const engineReady = Boolean(settings?.engine?.ready);
   const engineStatus = settings?.engine?.status;
   const authChanged = (engine: ModelEngine) => (engine === "codex" ? form.codexAuthMode !== saved.codexAuthMode : form.authMode !== saved.authMode);
@@ -417,7 +416,7 @@ export default function SettingsPage() {
               tone={release ? "ok" : undefined}
               label="当前发版"
               value={<span className="mono-v">{release ? `v${release.version}` : "—"}</span>}
-              sub={release ? release.date || undefined : releaseError || "当前没有已发布版本"}
+              sub={<>{release ? `${release.date || ""} · ` : releaseError ? `${releaseError} · ` : "当前没有已发布版本 · "}<Link className="link" to="/client-releases">管理发版</Link></>}
             />
           </Stats>
 
@@ -462,19 +461,6 @@ export default function SettingsPage() {
             </Section>
           )}
 
-          <Section title="当前发版" actions={<Link className="link" to="/client-releases">管理发版</Link>}>
-            {releaseError && <Note tone="warn">{releaseError}</Note>}
-            {release ? (
-              <>
-                <SettingsRow label={<span className="mono">v{release.version}</span>} desc={`发布于 ${release.date || "-"}`}>
-                  <span className="badge ok">{enumLabel(release.status)}</span>
-                </SettingsRow>
-                <SettingsRow label="中文公告" desc={releaseTopics.map((topic) => topic.text).filter(Boolean).join("；") || "未填写"} />
-              </>
-            ) : (
-              !releaseError && <EmptyState>当前没有已发布版本</EmptyState>
-            )}
-          </Section>
         </>
       )}
 
