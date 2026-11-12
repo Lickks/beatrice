@@ -49,11 +49,49 @@ describe('前缀映射', () => {
     // 对话行由 applyChatEvent 原位更新，不再整表重拉；这里只剩在跑队列与未读汇总
     ['chat:message', [['chat', 'S', 'pending'], ['chat', 'S', 'unread']]],
     // 事件不带任务内容，任务列表拿不准，整体失效；筛选计数跟着标过期（带内容时的原位更新见 issueRealtime.test.ts）
-    ['issue:updated', [['issues', 'S', 'list'], ['issues', 'S', 'facets'], ['issues', 'S', 'project-map'], ['issues', 'S', 'search-catalog'], ['projects', 'S'], ['workspaces', 'S', 'assignee-frequency'], ['inbox', 'S'], ['workspaces', 'S', 'squads', 'work'], ['workspaces', 'S', 'goals', 'detail']]],
+    ['issue:updated', [['issues', 'S', 'list'], ['issues', 'S', 'facets'], ['issues', 'S', 'search-catalog'], ['projects', 'S'], ['issues', 'S', 'project-map'], ['workspaces', 'S', 'assignee-frequency'], ['inbox', 'S'], ['workspaces', 'S', 'squads', 'work'], ['workspaces', 'S', 'goals', 'detail']]],
   ])('%s 失效对应的 key', (type, keys) => {
     sync.handle(ev(type));
     vi.advanceTimersByTime(100);
     expect(invalidated()).toEqual(keys.map((k) => JSON.stringify(k)));
+  });
+
+  it('任务事件按改动字段失效：改标题不重拉项目列表、派活次数、项目归属；改状态只重拉项目列表；改负责人才重拉派活次数', () => {
+    const projects = JSON.stringify(['projects', 'S']);
+    const frequency = JSON.stringify(['workspaces', 'S', 'assignee-frequency']);
+    const projectMap = JSON.stringify(['issues', 'S', 'project-map']);
+    const hits = (changes: string[]) => {
+      invalidate.mockClear();
+      sync.handle(ev('issue:updated', 'S', { changes }));
+      vi.advanceTimersByTime(100);
+      const got = invalidated();
+      return [projects, frequency, projectMap].filter((k) => got.includes(k));
+    };
+    expect(hits(['title', 'description', 'priority'])).toEqual([]);
+    expect(hits(['status'])).toEqual([projects]);
+    expect(hits(['project_id'])).toEqual([projects, projectMap]);
+    expect(hits(['assignee_id', 'assignee_type'])).toEqual([frequency]);
+    invalidate.mockClear();
+    sync.handle(ev('issue:created', 'S', { issue: { id: 'i1' } }));
+    vi.advanceTimersByTime(100);
+    expect(invalidated()).toEqual(expect.arrayContaining([projects, frequency, projectMap]));
+  });
+
+  it('任务未读 / 订阅变了只重取开着对应筛选的任务列表，别的列表不动', () => {
+    const unread = issueListKeys.list('S', '/team/v1/spaces/S/issues?read_state=unread&limit=500');
+    const subscribed = issueListKeys.list('S', '/team/v1/spaces/S/issues?subscribed=true&limit=500');
+    const plain = issueListKeys.list('S', '/team/v1/spaces/S/issues?limit=500');
+    for (const key of [unread, subscribed, plain]) qc.setQueryData(key, {});
+    sync.handle(ev('issue_unread:changed', 'S', { issue_id: 'i1', unread: false }));
+    vi.advanceTimersByTime(100);
+    expect(invalidated()).toContain(JSON.stringify(unread));
+    expect(invalidated()).not.toContain(JSON.stringify(plain));
+    expect(invalidated()).not.toContain(JSON.stringify(subscribed));
+    invalidate.mockClear();
+    sync.handle(ev('subscriber:added', 'S', { issue_id: 'i1', user_id: 'u' }));
+    vi.advanceTimersByTime(100);
+    const lists = invalidated().filter((k) => k?.startsWith('["issues"'));
+    expect(lists).toEqual([JSON.stringify(subscribed)]);
   });
 
   it('收件箱只刷指向变动对象的那几份：主列表、已归档分页命中才刷，已归档命中时筛选计数一起刷', () => {

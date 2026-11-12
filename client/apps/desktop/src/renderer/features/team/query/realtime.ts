@@ -57,6 +57,24 @@ const inSpace = (spaceId: string | null, ...keys: Array<(s: string) => QueryKey>
 
 const payloadOf = (event: TeamEvent) => (event.payload ?? {}) as Record<string, unknown>;
 
+/** 任务事件动没动到这些字段：`issue:updated` 带 `changes`，新建 / 删除 / 别的任务事件按「都动了」算 */
+const touches = (event: TeamEvent, fields: string[]): boolean => {
+  const changes = event.type === 'issue:updated' ? payloadOf(event).changes : undefined;
+  return !Array.isArray(changes) || fields.some((f) => changes.includes(f));
+};
+
+/** 项目列表上每个项目的任务数 / 完成数只随任务的归属项目、状态变（以及新建、删除） */
+const PROJECT_STAT_FIELDS = ['project_id', 'status'];
+/** 派活次数：负责人变了、新建（建时就派了）、删除才变 */
+const ASSIGNEE_FIELDS = ['assignee_type', 'assignee_id'];
+
+/** 筛选串里带着这一项的任务列表缓存（列表 key 的第 4 段是请求的查询串） */
+const listsFilteredBy = (spaceId: string | null, qc: QueryClient, needle: string): QueryKey[] =>
+  spaceId
+    ? qc.getQueryCache().findAll({ queryKey: issueListKeys.all(spaceId), predicate: (q) => String(q.queryKey[3]).includes(needle) })
+        .map((q) => q.queryKey)
+    : [];
+
 /** 置顶的任务 / 项目改了状态、图标，侧栏行跟着变：只在被置顶的那条变化时失效 */
 const pinnedChanged: KeysFor = (spaceId, event, qc) => {
   if (!spaceId) return [];
@@ -174,16 +192,23 @@ export const REFRESH_MAP: Rule[] = [
   },
   { prefix: 'pin:', keys: (s) => inSpace(s, pinKeys.all) },
   { prefix: 'issue_view:', keys: (s) => inSpace(s, pinKeys.all) },
+  // 只失效真受影响的：改标题、描述、优先级这类最常见的编辑，不再重拉整个项目列表和派活次数
   {
     prefix: 'issue:',
-    keys: (s, e, qc) => [...inSpace(s, issueKeys.projectMap, issueKeys.searchCatalog, projectKeys.all, workspaceKeys.assigneeFrequency), ...pinnedChanged(s, e, qc)],
+    keys: (s, e, qc) => [
+      ...inSpace(s, issueKeys.searchCatalog),
+      ...(touches(e, PROJECT_STAT_FIELDS) ? inSpace(s, projectKeys.all) : []),
+      ...(touches(e, ['project_id']) ? inSpace(s, issueKeys.projectMap) : []),
+      ...(touches(e, ASSIGNEE_FIELDS) ? inSpace(s, workspaceKeys.assigneeFrequency) : []),
+      ...pinnedChanged(s, e, qc),
+    ],
   },
   // 对话行由 applyChatEvent 原位更新（整行 chat 或消息字段）；这里只刷新在跑队列与未读汇总
   { prefix: 'chat:', keys: (s) => inSpace(s, chatKeys.pending, chatKeys.unread) },
-  // 订阅变了：「我订阅的」筛选的结果跟着变，任务列表重取（筛选在服务端算，客户端没有本地判断）
-  { prefix: 'subscriber:', keys: (s) => inSpace(s, issueListKeys.all) },
-  // 任务未读变了（运行结束记上、打开清掉）：置顶行的圆点、「已读状态」筛选的结果跟着变
-  { prefix: 'issue_unread:', keys: (s) => inSpace(s, pinKeys.all, issueListKeys.all) },
+  // 订阅变了：只有开着「我订阅的」筛选的列表结果会变（筛选在服务端算），重取这几份；行上不显示订阅
+  { prefix: 'subscriber:', keys: (s, _e, qc) => listsFilteredBy(s, qc, 'subscribed=') },
+  // 任务未读变了（运行结束记上、打开清掉）：置顶行的圆点、开着「已读状态」筛选的列表跟着变；行上不显示未读
+  { prefix: 'issue_unread:', keys: (s, _e, qc) => [...inSpace(s, pinKeys.all), ...listsFilteredBy(s, qc, 'read_state=')] },
   { prefix: 'inbox:', keys: () => [inboxKeys.unreadSummary()] },
   // 收件箱列表：通知本身变了整体重取；任务 / 目标变了只重取有行指向它的那几份（行上的标题、状态从它们来）
   { prefix: 'inbox:', keys: (s) => inSpace(s, inboxListKeys.all) },
@@ -206,7 +231,7 @@ export const REFRESH_MAP: Rule[] = [
     prefix: 'run:',
     state: true,
     keys: (s, _e, qc) =>
-      s ? qc.getQueryCache().findAll({ queryKey: issueListKeys.all(s), predicate: (q) => String(q.queryKey[3]).includes('working=true') }).map((q) => q.queryKey) : [],
+      listsFilteredBy(s, qc, 'working=true'),
   },
 ];
 
