@@ -647,12 +647,15 @@ class Router:
         if msg.context.strip():
             content = f"{msg.context.strip()}\n\n{content}"
         media = msg.load_media()
-        attachment_ids = [self._save_media(session, inst, user_id, m) for m in media]
-        content = name_media(content, list(zip(media, attachment_ids)))
         chats = self.ctx.services["chat"]
         try:
-            sent = chats.send(session, chat, user_id, content, attachment_ids or None,
-                              force_fresh=msg.force_fresh or route.pending_fresh)
+            # 发不出去（员工离线、有原生命令待处理、SSH 门禁……）时连同已写的消息和附件一起退回：
+            # 不能留下一条没有运行的孤儿消息，之后被当成「最新的用户消息」读进下一轮
+            with session.begin_nested():
+                attachment_ids = [self._save_media(session, inst, user_id, m) for m in media]
+                content = name_media(content, list(zip(media, attachment_ids)))
+                sent = chats.send(session, chat, user_id, content, attachment_ids or None,
+                                  force_fresh=msg.force_fresh or route.pending_fresh)
         except TeamConflict as error:
             if error.code == "team_chat_employee_archived":
                 return Result(AGENT_ARCHIVED), None

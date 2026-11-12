@@ -237,6 +237,23 @@ def test_connect_validates_fields_permissions_and_uniqueness() -> None:
     api(x, "GET", "/v1/spaces/tsp/channels", x.zed, status=404)
 
 
+def test_non_ascii_weaver_callback_secret_does_not_break_later_connections() -> None:
+    """有一条中文回调密钥的泛微连接后，再连别的泛微机器人照常判重，不报 500。"""
+    x = setup()
+    first = {"channel_type": "weaver", "config": {"robot_token": "tok-1", "callback_secret": "中文回调密钥一二三"}}
+    api(x, "POST", f"/v1/employees/{x.emp}/channels", x.alice, first)
+    other = x.h.store.create_user(username="emp-b", password="x", kind="ai")
+    with x.h.ctx.session() as s:
+        s.add(tm.TeamEmployee(user_id=other["id"], space_id="tsp", owner_id=x.alice["id"], name="Bo", engine="codex",
+                              model="m", access="space", starters_json=[], access_members_json=[], custom_env_json={},
+                              mcp_config_json={}, created_at=iso(), updated_at=iso()))
+    path = f"/v1/employees/{other['id']}/channels"
+    same = {"channel_type": "weaver", "config": {"robot_token": "tok-2", "callback_secret": "中文回调密钥一二三"}}
+    assert api(x, "POST", path, x.alice, same, status=409)["code"] == "team_channel_app_in_use"
+    api(x, "POST", path, x.alice, {"channel_type": "weaver", "config": {"robot_token": "tok-2",
+                                                                         "callback_secret": "ascii-secret-2"}})
+
+
 def test_private_employee_channels_hidden_from_others() -> None:
     x = setup(access="private")
     api(x, "GET", f"/v1/employees/{x.emp}/channels", x.bob, status=403)
@@ -330,6 +347,19 @@ def test_reply_images_shown_inline_are_sent_as_files_and_named_in_text() -> None
     assert [(f.blob_id, f.filename) for f in files] == [(cat, "cat.png")]
     finish(x, res["run_id"], f"看图 ![猫](attachment://{cat})", dispatch=dispatch)
     assert outbox(x)[-1]["text"] == "看图 [图片：cat.png]"
+
+
+def test_message_that_cannot_start_a_run_is_not_left_in_the_chat(monkeypatch: pytest.MonkeyPatch) -> None:
+    """发进对话却起不了运行（员工这会儿接不了）：用户收到「暂时处理不了」，消息和附件不留在对话里。"""
+    x = setup()
+    bind(x, "u-alice", x.alice)
+    runs = x.h.ctx.services["runs"]
+    monkeypatch.setattr(runs, "enqueue", lambda *a, **kw: {"run_id": None, "reason": "team_employee_offline"})
+    res = inbound(x, "现在帮我看看", mid="m-off", media=[{"filename": "a.txt", "data_b64": "eA=="}])
+    assert res["outcome"] != "ingested"
+    with x.h.ctx.session() as s:
+        assert s.query(tm.TeamChatMessage).filter(tm.TeamChatMessage.content.contains("现在帮我看看")).count() == 0
+        assert s.query(tm.TeamAttachment).count() == 0 and s.query(tm.TeamBlob).count() == 0
 
 
 def test_failed_run_reports_failure() -> None:
