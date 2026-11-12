@@ -66,7 +66,7 @@ def test_admit_payer_used_up_fails_with_payer_and_resets_at() -> None:
     cp = FakeCP(USED_UP)
     with pytest.raises(EngineError) as info:
         _runner(cp).admit_payer("trn_1", "sess_1")
-    assert cp.calls == [("/node/v1/runs/trn_1/payer-quota", {"usage": ZERO})]
+    assert cp.calls == [("/node/v1/runs/trn_1/payer-quota", {"total": ZERO})]
     assert info.value.reason == "quota.window_exhausted"
     m = re.search(r"\[quota\.window_exhausted resets_at=(\S+) payer=u_marcus\]$", str(info.value))
     assert m, str(info.value)
@@ -82,9 +82,9 @@ def test_relay_charges_payer_per_run_and_stops_only_that_run() -> None:
     runner.executions.update({"trn_1": mine, "trn_2": other})  # type: ignore[dict-item]
     # 不是数字员工运行的会话（Solo）不转
     runner.relay_payer_usage({"sess_1": U(200, 60, 30, 10), "sess_solo": U(999)})
-    assert cp.calls[-1] == ("/node/v1/runs/trn_1/payer-quota", {"usage": U(200, 60, 30, 10)})
-    runner.relay_payer_usage({"sess_1": U(o=50)})
-    assert cp.calls[-1] == ("/node/v1/runs/trn_1/payer-quota", {"usage": U(o=50)})
+    assert cp.calls[-1] == ("/node/v1/runs/trn_1/payer-quota", {"total": U(200, 60, 30, 10)})
+    runner.relay_payer_usage({"sess_1": U(o=50)})  # 报的是这次运行的累计
+    assert cp.calls[-1] == ("/node/v1/runs/trn_1/payer-quota", {"total": U(200, 110, 30, 10)})
     assert len(mine.stopped) == 1 and "payer=u_marcus" in mine.stopped[0]
     assert other.stopped == []
 
@@ -96,8 +96,8 @@ def test_relay_keeps_tokens_when_control_plane_is_down() -> None:
     runner.executions["trn_1"] = FakeExecution()  # type: ignore[assignment]
     runner.relay_payer_usage({"sess_1": U(300, 10)})
     runner.relay_payer_usage({"sess_1": U(20, cr=5)})
-    # 上一轮没转出去的和这一轮的按分项合起来一起转
-    assert cp.calls[-1] == ("/node/v1/runs/trn_1/payer-quota", {"usage": U(320, 10, 5)})
+    # 上一轮没转出去：这一轮转的累计里已经含着它
+    assert cp.calls[-1] == ("/node/v1/runs/trn_1/payer-quota", {"total": U(320, 10, 5)})
     runner.relay_payer_usage({})
     assert len(cp.calls) == 3
 
@@ -108,7 +108,20 @@ def test_relay_keeps_charging_after_the_run_ends() -> None:
     runner = _runner(cp)
     runner.admit_payer("trn_1", "sess_1")
     runner.relay_payer_usage({"sess_1": U(40, 4)})
-    assert cp.calls[-1] == ("/node/v1/runs/trn_1/payer-quota", {"usage": U(40, 4)})
+    assert cp.calls[-1] == ("/node/v1/runs/trn_1/payer-quota", {"total": U(40, 4)})
+
+
+def test_lost_reply_resends_the_same_total_not_a_bigger_delta() -> None:
+    """控制面已经记上、回包却丢了（超时）：下一轮重发同一个累计，不是把这段再加一遍；控制面按累计去重。"""
+    cp = FakeCP(PASSED, TimeoutError("read timed out"), PASSED, PASSED)
+    runner = _runner(cp)
+    runner.admit_payer("trn_1", "sess_1")
+    runner.executions["trn_1"] = FakeExecution()  # type: ignore[assignment]
+    runner.relay_payer_usage({"sess_1": U(100)})
+    runner.relay_payer_usage({})
+    assert cp.calls[-2:] == [("/node/v1/runs/trn_1/payer-quota", {"total": U(100)})] * 2
+    runner.relay_payer_usage({})  # 确认收到之后没新用量就不再发
+    assert len(cp.calls) == 3
 
 
 def test_provider_balance_stays_provider_quota_limit() -> None:

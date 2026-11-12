@@ -707,7 +707,7 @@ def test_batch_run_details_only_returns_terminal_runs_in_requested_order() -> No
     done = enqueue(h, x)["run_id"]
     poll(h)
     node(h, f"runs/{done}/start", {})
-    node(h, f"runs/{done}/payer-quota", {"usage": {"input_tokens": 3, "output_tokens": 0, "cache_read_tokens": 0,
+    node(h, f"runs/{done}/payer-quota", {"total": {"input_tokens": 3, "output_tokens": 0, "cache_read_tokens": 0,
                                                    "cache_creation_tokens": 0}})
     node(h, f"runs/{done}/complete", {"output": "ok"})
     active = enqueue(h, x, trigger_source="mention", trigger_comment_id=add_comment(h, x.alice["id"]))["run_id"]

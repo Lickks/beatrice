@@ -1126,8 +1126,9 @@ class TeamRunner:
         #: 节点会话 → [运行 id, 运行离开 executions 的时刻]：记账扫到这些会话的用量就转给控制面。
         #: 运行结束后还留 :data:`PAYER_TAIL_SEC`，最后几轮的用量往往在运行结束后才被扫到
         self._payer_sessions: dict[str, list[Any]] = {}
-        #: 运行 id → 还没转出去的 token 分项（控制面暂时连不上时攒着，下一轮再转）
-        self._payer_pending: dict[str, dict[str, int]] = {}
+        #: 运行 id → [这次运行在本节点记到的累计 token 分项, 控制面已确认收到的累计]。上报的是累计不是增量：
+        #: 回包丢了重发同一个累计，控制面按「比已记的多出多少」扣，不会重复扣
+        self._payer_totals: dict[str, list[dict[str, int]]] = {}
         self._payer_lock = threading.Lock()
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -1677,7 +1678,7 @@ class TeamRunner:
         """开跑前问控制面：叫它干活的人（发起人，没有就是所有者）额度还够不够。数字员工自己没有额度，
         用量都记在这个人头上。用完了按 ``quota.window_exhausted`` 失败，尾巴带 ``payer``；放行后登记这个会话，
         之后的用量转给他（:meth:`relay_payer_usage`）。"""
-        hit = self.cp.post(f"/node/v1/runs/{run_id}/payer-quota", {"usage": dict.fromkeys(TOKEN_FIELDS, 0)},
+        hit = self.cp.post(f"/node/v1/runs/{run_id}/payer-quota", {"total": dict.fromkeys(TOKEN_FIELDS, 0)},
                            timeout=15)
         if (hit or {}).get("exhausted"):
             raise EngineError(window_exhausted_error(hit["message"], hit.get("resets_at"), payer=hit["payer"]),
@@ -1688,15 +1689,16 @@ class TeamRunner:
     def relay_payer_usage(self, by_session: dict[str, dict[str, int]]) -> None:
         """节点记账后调（``usage_meter`` 那个线程）：把数字员工运行新入账的用量转给控制面，记进这次运行的用量，
         也记到叫它干活的人头上。运行的用量只有这一个来源，停掉、崩掉的运行也照实记。
-        控制面回答那个人额度用完了，就只停这一次运行。转不出去的攒着下一轮再转。"""
+        控制面回答那个人额度用完了，就只停这一次运行。转的是这次运行的累计；没转出去（或回包丢了）下一轮再转同一个累计。"""
         now = time.monotonic()
         with self._payer_lock:
             for sid, usage in by_session.items():
                 entry = self._payer_sessions.get(sid)
                 if entry is not None and any(usage.values()):
-                    acc = self._payer_pending.setdefault(entry[0], dict.fromkeys(TOKEN_FIELDS, 0))
+                    total = self._payer_totals.setdefault(
+                        entry[0], [dict.fromkeys(TOKEN_FIELDS, 0), dict.fromkeys(TOKEN_FIELDS, 0)])[0]
                     for f in TOKEN_FIELDS:
-                        acc[f] += int(usage.get(f) or 0)
+                        total[f] += int(usage.get(f) or 0)
             with self._lock:
                 live = set(self.executions)
             for sid, entry in list(self._payer_sessions.items()):
@@ -1704,27 +1706,26 @@ class TeamRunner:
                     continue
                 if entry[1] is None:
                     entry[1] = now
-                elif now - entry[1] > PAYER_TAIL_SEC and entry[0] not in self._payer_pending:
+                elif now - entry[1] > PAYER_TAIL_SEC and self._payer_settled(entry[0]):
                     del self._payer_sessions[sid]
-            pending = {run_id: dict(usage) for run_id, usage in self._payer_pending.items()}
-        for run_id, usage in pending.items():
+                    self._payer_totals.pop(entry[0], None)
+            pending = {run_id: dict(total) for run_id, (total, sent) in self._payer_totals.items() if total != sent}
+        for run_id, total in pending.items():
             try:
-                hit = self.cp.post(f"/node/v1/runs/{run_id}/payer-quota", {"usage": usage}, timeout=15) or {}
+                hit = self.cp.post(f"/node/v1/runs/{run_id}/payer-quota", {"total": total}, timeout=15) or {}
             except CPError as error:
                 if not retryable_cp_error(error):  # 运行已删除之类：这笔转不出去了
                     log.info("team run %s: payer usage dropped (%s)", run_id, error)
                     with self._payer_lock:
-                        self._payer_pending.pop(run_id, None)
+                        if run_id in self._payer_totals:
+                            self._payer_totals[run_id][1] = dict(self._payer_totals[run_id][0])
                 continue
-            except Exception:  # noqa: BLE001 - 控制面连不上：攒着下一轮再转
+            except Exception:  # noqa: BLE001 - 控制面连不上：下一轮再转
                 log.debug("team run %s: payer usage relay failed", run_id, exc_info=True)
                 continue
             with self._payer_lock:
-                acc = self._payer_pending.get(run_id, {})
-                for f in TOKEN_FIELDS:
-                    acc[f] = acc.get(f, 0) - usage[f]
-                if not any(acc.values()):
-                    self._payer_pending.pop(run_id, None)
+                if run_id in self._payer_totals:
+                    self._payer_totals[run_id][1] = total
             if hit.get("exhausted"):
                 with self._lock:
                     execution = self.executions.get(run_id)
@@ -1732,6 +1733,11 @@ class TeamRunner:
                     log.info("team run %s: payer %s quota exhausted, stopping", run_id, hit.get("payer"))
                     execution.stop_for_payer(window_exhausted_error(hit["message"], hit.get("resets_at"),
                                                                     payer=hit["payer"]))
+
+    def _payer_settled(self, run_id: str) -> bool:
+        """这次运行记到的用量控制面都确认收到了（调用方持 ``_payer_lock``）。"""
+        pair = self._payer_totals.get(run_id)
+        return pair is None or pair[0] == pair[1]
 
     def build_turn_request(self, op: Any, payload: dict[str, Any], *, cwd: str, node_session_id: str,
                            ssh: dict[str, Any] | None) -> TurnRequest:

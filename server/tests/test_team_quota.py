@@ -43,7 +43,7 @@ def usage(i: int = 0, o: int = 0, cr: int = 0, cc: int = 0) -> dict[str, int]:
 
 def charge(h: TeamHarness, run_id: str, tokens: Any, *, body: Any = None) -> Any:
     return h.client.post(f"/team/node/v1/runs/{run_id}/payer-quota",
-                         json={"usage": usage(tokens)} if body is None else body, headers=h.default_node["headers"])
+                         json={"total": usage(tokens)} if body is None else body, headers=h.default_node["headers"])
 
 
 def inbox(h: TeamHarness, user_id: str) -> list[tm.TeamInboxItem]:
@@ -58,7 +58,7 @@ def test_usage_goes_to_the_person_who_triggered_the_run_not_the_owner() -> None:
     h, x, calls = harness(dict(PASSED))
     run_id = started(h, x, originator_user_id=x.bob["id"])  # bob 叫了 alice 的员工
     assert charge(h, run_id, 0).json()["result"] == {**PASSED, "payer": x.bob["id"]}
-    charge(h, run_id, 0, body={"usage": usage(100, 15, 4, 1)})
+    charge(h, run_id, 0, body={"total": usage(100, 15, 4, 1)})
     assert [(who, p["tokens"]) for who, p in calls] == [(x.bob["id"], 0), (x.bob["id"], 120)]
 
 
@@ -88,23 +88,36 @@ def test_only_the_run_node_can_charge_and_tokens_must_be_valid() -> None:
     h, x, _ = harness(dict(PASSED))
     run_id = started(h, x)
     assert charge(h, "trn_missing", 1).status_code == 404
-    for bad in ({"tokens": 5}, {"usage": None}, {"usage": {"input_tokens": 5}}, {"usage": usage(-1)},
-                {"usage": {**usage(), "input_tokens": "5"}}, {"usage": {**usage(), "output_tokens": True}},
-                {"usage": {**usage(), "cost_usd": 1}}):
+    for bad in ({"tokens": 5}, {"usage": usage(5)}, {"total": None}, {"total": {"input_tokens": 5}},
+                {"total": usage(-1)}, {"total": {**usage(), "input_tokens": "5"}},
+                {"total": {**usage(), "output_tokens": True}}, {"total": {**usage(), "cost_usd": 1}}):
         assert charge(h, run_id, 0, body=bad).status_code == 400, bad
 
 
 def test_relayed_usage_is_the_runs_usage_even_after_it_was_stopped() -> None:
-    """运行的用量只来自节点记账：一段段累加；运行停掉之后补到的尾巴也照记。"""
+    """运行的用量只来自节点记账：节点报的是累计；运行停掉之后补到的尾巴也照记。"""
     h, x, _ = harness(dict(PASSED))
     run_id = started(h, x)
     node(h, f"runs/{run_id}/start", {})
-    charge(h, run_id, 0, body={"usage": usage(100, 20, 300, 40)})
+    charge(h, run_id, 0, body={"total": usage(100, 20, 300, 40)})
     with h.ctx.session() as s:
         assert x.runs.cancel(s, run_id, actor_type="member", actor_id=x.alice["id"])
-    charge(h, run_id, 0, body={"usage": usage(5, 1)})
+    charge(h, run_id, 0, body={"total": usage(105, 21, 300, 40)})
     got = h.client.get(f"/team/v1/runs?ids={run_id}", headers=x.alice["headers"]).json()["result"][0]["usage"]
     assert {k: got[k] for k in usage()} == usage(105, 21, 300, 40)
+
+
+def test_resent_total_is_not_charged_twice() -> None:
+    """节点没收到回包、重发同一个累计：运行用量不变，付费人只被扣一次；之后的累计只扣多出来的。"""
+    h, x, calls = harness(dict(PASSED))
+    run_id = started(h, x, originator_user_id=x.bob["id"])
+    for _ in range(2):
+        charge(h, run_id, 0, body={"total": usage(100, 20)})
+    charge(h, run_id, 0, body={"total": usage(130, 20)})
+    assert [p["tokens"] for _who, p in calls] == [120, 0, 30]
+    with h.ctx.session() as s:
+        run = s.get(tm.TeamRun, run_id)
+        assert (run.input_tokens, run.output_tokens) == (130, 20)
 
 
 def test_payer_used_up_reruns_at_their_reset_and_notifies_only_them_once() -> None:
