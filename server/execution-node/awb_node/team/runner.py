@@ -18,8 +18,9 @@ import urllib.error
 import urllib.request
 import uuid
 from collections import deque
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from awb_common.store.usage_metering import TOKEN_FIELDS
 from awb_node.team import gc, reaper
@@ -126,11 +127,34 @@ class CPClient:
         payload = json.loads(raw or b"{}")
         return payload.get("result") if isinstance(payload, dict) else payload
 
-    def _call(self, method: str, path: str, data: bytes | None, headers: dict[str, str], timeout: float) -> bytes:
+    def put_stream(self, path: str, body: Any, size: int, *, timeout: float = 300.0) -> Any:
+        """请求体边读边发（``body.read``），整份内容不进内存。"""
+        headers = {**self._headers(), "Content-Type": "application/octet-stream", "Content-Length": str(size)}
+        return self._json(self._call("PUT", path, body, headers, timeout))
+
+    @contextmanager
+    def open_stream(self, path: str, *, timeout: float = 300.0) -> Iterator[tuple[int, Any]]:
+        """GET 下来的响应不整份读：给出 (Content-Length, 响应流)，调用方边读边处理。"""
+        request = urllib.request.Request(f"{self.base}/team{path}", headers=self._headers(), method="GET")
+        with self._map_errors():
+            response = urllib.request.urlopen(request, timeout=timeout)
+        with response:
+            length = response.headers.get("Content-Length")
+            if length is None or not length.isdigit():
+                raise CPError("control plane response has no Content-Length", "cp_unreachable")
+            yield int(length), _CPBody(response)
+
+    def _call(self, method: str, path: str, data: Any, headers: dict[str, str], timeout: float) -> bytes:
         request = urllib.request.Request(f"{self.base}/team{path}", data=data, headers=headers, method=method)
-        try:
+        with self._map_errors():
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 return response.read()
+
+    @staticmethod
+    @contextmanager
+    def _map_errors() -> Iterator[None]:
+        try:
+            yield
         except urllib.error.HTTPError as error:
             try:
                 payload = json.loads(error.read() or b"{}")
@@ -150,6 +174,17 @@ class CPClient:
             raise CPError(f"HTTP {error.code}", "", error.code) from error
         except (urllib.error.URLError, OSError) as error:
             raise CPError(f"control plane unreachable: {error}", "cp_unreachable") from error
+
+
+class _CPBody:
+    """响应流：读的时候断了 / 超时，和请求本身失败一样按控制面问题报（调用方自己的读写错误不混进来）。"""
+
+    def __init__(self, response: Any) -> None:
+        self._response = response
+
+    def read(self, n: int = -1) -> bytes:
+        with CPClient._map_errors():  # noqa: SLF001
+            return self._response.read(n)
 
 
 #: 完成 / 失败上报报不上去时重发多久（控制面重启、网络闪断一般几分钟内恢复）

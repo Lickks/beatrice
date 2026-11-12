@@ -4,11 +4,15 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import subprocess
+import tracemalloc
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Iterator
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -31,6 +35,7 @@ class FakeCP:
         self.dirs: list[str] = []
         self.puts: list[tuple[str, str]] = []
         self.fail_puts = False
+        self.downloads = self.streamed = 0
 
     @staticmethod
     def _args(path: str) -> dict[str, str]:
@@ -40,13 +45,24 @@ class FakeCP:
         files = [{"path": p, "kind": "file", "sha256": sha(d), "size_bytes": len(d)} for p, d in sorted(self.files.items())]
         return {"files": files + [{"path": d, "kind": "dir", "sha256": "", "size_bytes": 0} for d in self.dirs]}
 
-    def get_bytes(self, path: str) -> bytes:
-        return self.files[self._args(path)["path"]]
+    @contextmanager
+    def open_stream(self, path: str) -> Iterator[tuple[int, io.BytesIO]]:
+        data = self.files[self._args(path)["path"]]
+        self.downloads += 1
+        yield len(data), io.BytesIO(data)
 
     def _check(self, where: str, base: str) -> None:
         current = sha(self.files[where]) if where in self.files else ""
         if current != ("" if base == "none" else base):
             raise CPError("conflict", "team_project_file_conflict", 409, {"sha256": current})
+
+    def put_stream(self, path: str, body: io.BufferedIOBase, size: int) -> dict:
+        data = b""
+        while chunk := body.read(64 * 1024):  # 和 urllib 一样一块一块读
+            data += chunk
+        assert len(data) == size
+        self.streamed += 1
+        return self.put_bytes(path, data)
 
     def put_bytes(self, path: str, data: bytes) -> dict:
         if self.fail_puts:
@@ -300,18 +316,18 @@ def test_content_changed_between_manifest_and_fetch_is_cached_under_its_real_has
     """拿清单和取内容之间别人改了：缓存只按真实哈希存，基线记写进工位的那份。"""
     cp = FakeCP({"a.txt": b"v1"})
     old_sha = sha(b"v1")
-    real_get = cp.get_bytes
+    real_get = cp.open_stream
 
-    def racing(path: str) -> bytes:
+    def racing(path: str):  # noqa: ANN202
         cp.files["a.txt"] = b"v2"  # 清单是 v1，取的时候已经是 v2
         return real_get(path)
 
-    cp.get_bytes = racing  # type: ignore[method-assign]
+    cp.open_stream = racing  # type: ignore[method-assign]
     pull(env, cp)
     assert files(env.ws) == {"a.txt": b"v2"}
     assert shared_folder.cache_get(env.settings, old_sha) is None
     assert shared_folder.cache_get(env.settings, sha(b"v2")) == b"v2"
-    cp.get_bytes = real_get  # type: ignore[method-assign]
+    cp.open_stream = real_get  # type: ignore[method-assign]
     cp.puts.clear()
     assert push(env, cp, pull(env, cp))["applied"] == 0 and cp.puts == []  # 基线对：不会把 v2 当成本地改动再传
 
@@ -321,3 +337,87 @@ def test_poisoned_cache_entry_is_dropped(env: SimpleNamespace) -> None:
     path = shared_folder._cache_dir(env.settings) / sha(b"v1")  # noqa: SLF001
     path.write_bytes(b"v2")
     assert shared_folder.cache_get(env.settings, sha(b"v1")) is None and not path.exists()
+
+
+def test_pull_and_push_stream_file_contents_instead_of_holding_them(env: SimpleNamespace) -> None:
+    """拉取、传回都边读边传：内存峰值和文件夹大小、单个文件大小都无关（以前整个文件夹在内存里攒两三份）。"""
+    big = os.urandom(24 * 1024 * 1024)
+    cp = FakeCP({f"f{i}.bin": os.urandom(2 * 1024 * 1024) for i in range(10)} | {"big.bin": big})
+    expected = dict(cp.files)
+    tracemalloc.start()
+    try:
+        shared = pull(env, cp)
+        _, pulled_peak = tracemalloc.get_traced_memory()
+        assert files(env.ws) == expected
+        (env.ws / "big.bin").write_bytes(big[::-1])
+        received: list[int] = []
+
+        def drain(path: str, body: io.BufferedIOBase, size: int) -> dict:  # 假控制面收到的内容不留，不算进节点的内存
+            n = 0
+            while chunk := body.read(64 * 1024):
+                n += len(chunk)
+            received.append(n)
+            return {}
+
+        cp.put_stream = drain  # type: ignore[method-assign]
+        tracemalloc.reset_peak()
+        result = push(env, cp, shared)
+        _, pushed_peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert result["ok"] and received == [len(big)]
+    assert pulled_peak < 8 * 1024 * 1024, pulled_peak
+    assert pushed_peak < 8 * 1024 * 1024, pushed_peak
+
+
+def test_conflicting_large_file_is_saved_as_a_copy_read_again_from_the_workspace(env: SimpleNamespace) -> None:
+    """超过合并上限的文件撞上 409：不合并，另存副本时重新从工位读一遍内容再传。"""
+    size = shared_folder.MERGE_MAX_BYTES + 1
+    cp = FakeCP({"big.dat": b"a" * size})
+    shared = pull(env, cp)
+    cp.files["big.dat"] = b"b" * size
+    (env.ws / "big.dat").write_bytes(b"c" * size)
+    result = push(env, cp, shared)
+    assert result["ok"] and result["copies"] == [{"path": "big.dat", "copy": "big（Eve 的版本）.dat"}]
+    assert cp.files["big.dat"] == b"b" * size and cp.files["big（Eve 的版本）.dat"] == b"c" * size
+
+
+def test_cached_files_are_not_downloaded_again(env: SimpleNamespace) -> None:
+    """同一份内容这台节点上已经下过（缓存按内容哈希）：工位重建后从缓存写，不再下载。"""
+    cp = FakeCP({"a.txt": b"1", "b.txt": b"2"})
+    pull(env, cp)
+    assert cp.downloads == 2
+    for p in env.ws.iterdir():
+        p.unlink()
+    pull(env, cp)
+    assert cp.downloads == 2 and files(env.ws) == cp.files
+
+
+def test_worker_dying_mid_write_fails_the_pull_with_its_own_error(env: SimpleNamespace,
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    """写工位的 worker 中途退出：拉取失败、报 worker 的错（不是「管道断了」），基线不前进，下次照常拉。"""
+    cp = FakeCP({f"f{i}.bin": os.urandom(1024 * 1024) for i in range(8)})
+    real = shared_folder._argv  # noqa: SLF001
+
+    def dying(command: str, ws: Path) -> list[str]:
+        if command != "write":
+            return real(command, ws)
+        return ["python3", "-c", "import sys; sys.stdin.buffer.read(1); sys.stderr.write('disk full'); sys.exit(3)"]
+
+    monkeypatch.setattr(shared_folder, "_argv", dying)
+    with pytest.raises(shared_folder.SyncError, match="disk full"):
+        pull(env, cp)
+    monkeypatch.setattr(shared_folder, "_argv", real)
+    pull(env, cp)
+    assert files(env.ws) == cp.files
+
+
+def test_stuck_worker_is_killed_after_no_progress(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """worker 卡住不读不写：超过没进展的时限就杀掉，拉取失败而不是一直挂着。"""
+    monkeypatch.setattr(shared_folder, "WORKER_TIMEOUT", 0.5)
+    monkeypatch.setattr(shared_folder, "WATCH_SEC", 0.1)
+    monkeypatch.setattr(shared_folder, "_argv",
+                        lambda command, ws: ["python3", "-c", "import time; time.sleep(60)"])
+    with pytest.raises(shared_folder.SyncError):
+        shared_folder._write(env.settings, FakeCP({"a.txt": b"x" * (4 * 1024 * 1024)}), env.op,  # noqa: SLF001
+                             env.ws, RID, {"a.txt": sha(b"x" * (4 * 1024 * 1024))}, [])
