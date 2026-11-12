@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from awb_common.config import Settings
+from awb_common.fs_identity import root_only
 from awb_common.isolation import Operator, ensure_os_tree, spawn_as_operator
 from awb_common.logging_setup import daemon_current_log
 from awb_node.session.spawn_locks import OperatorSpawnLocks
@@ -210,6 +211,7 @@ class SshHelperHost:
                 pass
             return self._spawn(op, sock)
 
+    @root_only
     def _spawn(self, op: Operator, sock: Path) -> Path:
         bundle = self.bundle
         ensure_os_tree(op, self._settings)
