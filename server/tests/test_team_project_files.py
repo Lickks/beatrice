@@ -270,3 +270,17 @@ def test_a_new_shared_folder_can_start_from_a_local_folder() -> None:
     f = SimpleNamespace(id=r["id"], base=f"/team/v1/project-resources/{r['id']}/files")
     assert content(x, f, x.bob, "docs/plan.md") == b"# plan"
     assert ls(x, f, x.bob, "docs")[0]["updated_by_id"] == x.bob["id"]
+
+
+def test_deleting_the_space_drops_shared_folder_contents_and_history(object_store) -> None:
+    """删整个团队空间：共享文件夹的当前内容和历史版本在对象存储里也一起删掉，不留着占空间。"""
+    x = setup()
+    f = shared(x)
+    put(x, f, x.alice, "a.txt", b"v1")
+    put(x, f, x.alice, "a.txt", b"v2")
+    with x.h.ctx.session() as s:
+        keys = {r.object_key for r in s.query(tm.TeamProjectFileVersion)} | {r.object_key for r in s.query(tm.TeamProjectFile)}
+    assert len(keys) == 2 and keys <= set(object_store.objects)
+    r = x.h.client.delete("/team/v1/spaces/tsp", headers=x.alice["headers"])
+    assert r.status_code == 200, r.text
+    assert not keys & set(object_store.objects)

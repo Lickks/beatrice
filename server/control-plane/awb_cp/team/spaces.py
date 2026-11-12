@@ -484,6 +484,11 @@ def delete_space_flow(ctx: TeamContext, space_id: str, *, actor_type: str, actor
         blob_ids = list(session.scalars(select(tm.TeamBlob.id).where(tm.TeamBlob.space_id == space_id)))
         batch_keys = list(session.scalars(select(tm.TeamChatEventBatch.object_key).where(
             tm.TeamChatEventBatch.chat_id.in_(select(tm.TeamChat.id).where(tm.TeamChat.space_id == space_id)))))
+        # 共享文件夹的当前内容和历史版本：行随下面按 space_id 一起删，对象存储里的内容要单独删
+        file_keys = set(session.scalars(select(tm.TeamProjectFile.object_key).where(
+            tm.TeamProjectFile.space_id == space_id)))
+        file_keys |= set(session.scalars(select(tm.TeamProjectFileVersion.object_key).where(
+            tm.TeamProjectFileVersion.space_id == space_id)))
         for child, column, parent, parent_key in _CHILD_TABLES:
             parent_ids = select(getattr(parent, parent_key)).where(parent.space_id == space_id)
             session.execute(delete(child).where(getattr(child, column).in_(parent_ids)))
@@ -497,6 +502,8 @@ def delete_space_flow(ctx: TeamContext, space_id: str, *, actor_type: str, actor
     for blob_id in blob_ids:
         delete_blob_object(ctx, blob_id)
     for key in batch_keys:
+        ctx.objects.delete(key)
+    for key in file_keys - {""}:
         ctx.objects.delete(key)
 
 
