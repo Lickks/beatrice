@@ -256,16 +256,27 @@ def _tool_use(name: str, args: dict) -> dict:
     return {"type": "tool_use", "id": f"toolu_acc{secrets.token_hex(8)}", "name": name, "input": args}
 
 
-def anthropic_sse(model: str, content: list[dict], stop: str) -> bytes:
-    def ev(kind: str, data: dict) -> str:
-        return f"event: {kind}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+def _sse(kind: str, data: dict) -> str:
+    return f"event: {kind}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
+
+#: 真接口生成慢时隔一会儿发一个 ping
+ANTHROPIC_PING = _sse("ping", {"type": "ping"}).encode()
+
+
+def anthropic_start(model: str) -> bytes:
     msg = {
         "id": f"msg_acc{secrets.token_hex(8)}", "type": "message", "role": "assistant", "model": model,
         "content": [], "stop_reason": None, "stop_sequence": None,
         "usage": {"input_tokens": USAGE_IN, "output_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0},
     }
-    out = [ev("message_start", {"type": "message_start", "message": msg})]
+    return _sse("message_start", {"type": "message_start", "message": msg}).encode()
+
+
+def anthropic_sse(model: str, content: list[dict], stop: str, *, started: bool = False) -> bytes:
+    """一次回话的整段 SSE；``started`` 时 message_start 已经先发过了，只给后面的。"""
+    ev = _sse
+    out = [] if started else [anthropic_start(model).decode()]
     for i, block in enumerate(content):
         if block["type"] == "text":
             out.append(ev("content_block_start", {"type": "content_block_start", "index": i, "content_block": {"type": "text", "text": ""}}))
@@ -492,6 +503,7 @@ class Handler(BaseHTTPRequestHandler):
         self._forward(b"")
 
     def do_POST(self) -> None:
+        self.streaming = False  # 回包已经按 chunked 流开头发出去了（睡眠保活），后面只能接着往流里写
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         path = urllib.parse.urlsplit(self.path).path
         try:
@@ -525,8 +537,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.log_message("ACC-FAKE 转发：请求里有 %s 字样但没找到能用的指令", MARK)
         self._forward(raw)
 
-    def _scripted(self, found: tuple[list[dict], int], has_tools: bool) -> dict | None | bool:
-        """返回这一次要回的步骤（None = 脚本用完）；返回 False 表示已经回了错误。"""
+    def _scripted(self, found: tuple[list[dict], int], has_tools: bool, wait: Any = time.sleep) -> dict | None | bool:
+        """返回这一次要回的步骤（None = 脚本用完）；返回 False 表示已经回了错误。``wait`` 是这一步的 sleep 怎么等。"""
         script, done = found
         for cond in (x for x in script if "when" in x):  # 条件步骤：请求里出现这段话就照它回，不占顺序
             if recall(str(cond["when"]), self.body) != "RECALL-NONE":
@@ -537,8 +549,13 @@ class Handler(BaseHTTPRequestHandler):
         if not has_tools:  # 起标题、摘要、起草这类不给工具的请求：脚本这一步是文字就照回，否则回一句敷衍话
             return {"text": step["text"]} if step and "text" in step else {"text": AUX_TEXT}
         if step and step.get("sleep"):
-            time.sleep(float(step["sleep"]))
+            wait(float(step["sleep"]))
         if step and "error" in step:
+            if self.streaming:
+                self._chunk(_sse("error", {"type": "error", "error": {"type": "invalid_request_error",
+                                                                     "message": str(step["error"])}}).encode())
+                self._end_chunks()
+                return False
             self._send(400, "application/json", json.dumps(
                 {"type": "error", "error": {"type": "invalid_request_error", "message": str(step["error"])}}, ensure_ascii=False).encode())
             return False
@@ -556,12 +573,15 @@ class Handler(BaseHTTPRequestHandler):
         if path.endswith("/count_tokens"):
             self._send(200, "application/json", json.dumps({"input_tokens": USAGE_IN}).encode())
             return True
-        step = self._scripted(found, bool(body.get("tools")))
+        model = str(body.get("model", "acc-fake"))
+        step = self._scripted(found, bool(body.get("tools")), self._anthropic_keepalive(model) if body.get("stream") else time.sleep)
         if step is False:
             return True
         content, stop = anthropic_reply(step, body)
-        model = str(body.get("model", "acc-fake"))
-        if body.get("stream"):
+        if self.streaming:
+            self._chunk(anthropic_sse(model, content, stop, started=True))
+            self._end_chunks()
+        elif body.get("stream"):
             self._send(200, "text/event-stream", anthropic_sse(model, content, stop))
         else:
             self._send(200, "application/json", anthropic_json(model, content, stop))
@@ -581,6 +601,32 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send(200, "application/json", json.dumps(_response(model, [item], "completed"), ensure_ascii=False).encode())
         return True
+
+    def _anthropic_keepalive(self, model: str) -> Any:
+        """脚本让这一步睡很久时：先回流头和 message_start，睡的时候每 5 秒发一个 ping。
+
+        一个字节都不回的话，claude CLI 的首字节 / 空闲看门狗会放弃这次请求、原样重发，睡眠就翻倍（codex 不会）。
+        """
+        def wait(seconds: float) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.streaming = True
+            self._chunk(anthropic_start(model))
+            end = time.monotonic() + seconds
+            while (left := end - time.monotonic()) > 0:
+                time.sleep(min(5.0, left))
+                self._chunk(ANTHROPIC_PING)
+        return wait
+
+    def _chunk(self, data: bytes) -> None:
+        self.wfile.write(f"{len(data):x}\r\n".encode() + data + b"\r\n")
+        self.wfile.flush()
+
+    def _end_chunks(self) -> None:
+        self.wfile.write(b"0\r\n\r\n")
+        self.wfile.flush()
 
     def _send(self, status: int, ctype: str, data: bytes) -> None:
         self.send_response(status)
@@ -610,9 +656,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Transfer-Encoding", "chunked")
         self.end_headers()
         while chunk := resp.read1(65536):  # SSE 要边收边发
-            self.wfile.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
-            self.wfile.flush()
-        self.wfile.write(b"0\r\n\r\n")
+            self._chunk(chunk)
+        self._end_chunks()
         conn.close()
 
 

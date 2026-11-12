@@ -443,7 +443,7 @@ def test_x14_callback_bridge_ignores_missing_claude_credential(cp: Cp, tmp_accou
             claude.start(
                 session_id=acc_name("sess"),
                 cwd=_cwd_for(node, workspace),
-                model=pick_cheap_model(node, "claude"),
+                model=pick_cheap_model(node, "claude-code"),
                 permission_mode="bypassPermissions",
                 extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
             )

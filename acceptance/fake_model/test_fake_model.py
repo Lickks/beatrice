@@ -291,3 +291,31 @@ def test_recall_sees_fields_inside_double_encoded_exec_output(url):
            "output": [{"type": "input_text", "text": "Script completed\nOutput:\n"}, {"type": "input_text", "text": mcp}]}
     body = {"model": "m", "stream": False, "tools": tools, "input": [user, call, out]}
     assert json.loads(post(url, "/v1/responses", body)[1])["output"][0]["content"][0]["text"] == "ACCT-1 ACCT-2"
+
+
+def test_claude_sleep_step_keeps_the_stream_alive(url):
+    """要睡的那步先回流头和 message_start、睡的时候发 ping：claude CLI 收不到字节会放弃、原样重发，睡眠翻倍。"""
+    script = 'ACC-FAKE [{"text": "slept", "sleep": 6}]'
+    body = {"model": "m", "stream": True, "tools": CLAUDE_TOOLS,
+            "messages": [{"role": "user", "content": [{"type": "text", "text": script}]}]}
+    req = urllib.request.Request(url + "/v1/messages", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        first = r.readline()  # 不等睡完就拿到开头
+        assert first == b"event: message_start\n"
+        text = (first + r.read()).decode()
+    kinds = [line[7:] for line in text.splitlines() if line.startswith("event: ")]
+    assert kinds.count("message_start") == 1 and "ping" in kinds and kinds[-1] == "message_stop", kinds
+    assert [e["delta"]["text"] for e in sse(text) if e.get("delta", {}).get("type") == "text_delta"] == ["slept"]
+
+    # 不是流式的请求照旧睡完再回整段 JSON
+    quick = [{"role": "user", "content": [{"type": "text", "text": 'ACC-FAKE [{"text": "slept", "sleep": 1}]'}]}]
+    _, text = post(url, "/v1/messages", {**body, "stream": False, "messages": quick})
+    assert json.loads(text)["content"][0]["text"] == "slept"
+
+
+def test_claude_sleep_then_error_ends_the_stream_with_an_error_event(url):
+    script = 'ACC-FAKE [{"error": "boom", "sleep": 1}]'
+    body = {"model": "m", "stream": True, "tools": CLAUDE_TOOLS,
+            "messages": [{"role": "user", "content": [{"type": "text", "text": script}]}]}
+    status, text = post(url, "/v1/messages", body)
+    assert status == 200 and sse(text)[-1] == {"type": "error", "error": {"type": "invalid_request_error", "message": "boom"}}
