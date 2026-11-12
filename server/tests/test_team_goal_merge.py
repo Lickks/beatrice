@@ -162,3 +162,18 @@ def test_run_report_records_changed_files() -> None:
     run = tm.TeamRun()
     RunService._apply_report(run, {"changed_files": ["a", "b"]})  # noqa: SLF001
     assert run.changed_files_json == ["a", "b"]
+
+
+def test_merge_request_on_a_branch_not_pushed_yet_says_to_push_first(gitlab: Any) -> None:
+    """平台只在运行结束时替员工推分支：运行中分支还不在 GitLab 上就开合并请求，说清要先 git push，不建合并请求。"""
+    e = Env()
+    g, _pid, token = mr_setup(e, gitlab)
+    rest = dict(gitlab.answers)  # 按前缀依次匹配：分支查询要排在仓库查询前面
+    gitlab.answers.clear()
+    gitlab.answers[("GET", "/projects/acme%2Fapp/repository/branches/")] = vcs.GitLabHTTPError("404 Branch Not Found", 404)
+    gitlab.answers.update(rest)
+    r = e.call(token, "merge_request_create", {"source_branch": "agent/e1/acm-1"})
+    assert r.status_code >= 400 and r.json()["code"] == "team_merge_request_branch_missing", r.text
+    assert "git push origin HEAD" in r.json()["error"]
+    assert not any(c[0] == "POST" for c in gitlab) and e.detail(g["id"])["merge_requests"] == []
+    assert ("GET", "/projects/acme%2Fapp/repository/branches/agent%2Fe1%2Facm-1", None) in gitlab

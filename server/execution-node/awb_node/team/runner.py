@@ -1010,7 +1010,9 @@ class RunExecution(threading.Thread):
         if isinstance(sink, RawEventSink) and sink.delivery_error is not None:
             # 本地记账 / 释放照常；不能把未确认的事件当作成功投递再报 complete/fail。
             return
-        body = {"session_id": result.session_id, "work_dir": cwd, "branch_name": branch,
+        # 没检出过仓库的运行没有分支：报空串让控制面清掉派发时记的分支名（合并请求、目标评估都按它找分支）
+        body = {"session_id": result.session_id, "work_dir": cwd,
+                "branch_name": "" if branch and not prepared.get("repo") else branch,
                 "push": push, "sync": sync, **({"svn": svn_result} if svn_result is not None else {})}
         if isinstance(sink, RawEventSink):
             body.update(generation=sink.generation, chat_temp_dir=sink.chat_temp_dir,
