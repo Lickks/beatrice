@@ -265,3 +265,13 @@ def test_raw_question_keys_survive_solo_normalization(raw_question, answer_key):
     obj.reply(71, {"answers": {answer_key: {"answers": ["User choice"]}}})
     assert json.loads(sent[-1]["result"]["contentItems"][0]["text"]) == {
         "question-1": {"answers": ["User choice"]}}
+
+
+@pytest.mark.parametrize("chat_id", ["chat-1", None])
+def test_mcp_elicitation_is_declined_instead_of_held_forever(chat_id):
+    """MCP 服务器要人补填信息：对话界面没有这类表单，对话里也直接拒绝，不挂起（挂起会一直卡着这一轮）。"""
+    obj, sink, sent = turn(chat_id=chat_id)
+    obj._on_message({"id": 88, "method": "mcpServer/elicitation/request",
+                     "params": {"threadId": "root", "message": "Pick a region", "requestedSchema": {}}})
+    assert not obj._waiting() and not sink.interactions
+    assert sent[-1] == {"id": 88, "result": {"action": "decline", "content": None, "_meta": None}}

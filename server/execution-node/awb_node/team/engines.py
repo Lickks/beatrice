@@ -1032,8 +1032,8 @@ class CodexTurn(NativeConversation):
             self._send({"id": req_id, "result": {
                 "success": False, "contentItems": [{"type": "inputText", "text": error}]}})
             return
-        if self.req.chat_id and method in ("item/tool/requestUserInput", "mcpServer/elicitation/request"):
-            if method == "item/tool/requestUserInput" and params.get("threadId") != self._thread_id:
+        if self.req.chat_id and method == "item/tool/requestUserInput":
+            if params.get("threadId") != self._thread_id:
                 self._send({"id": req_id, "result": {"answers": {}}})
                 return
             self._hold(req_id, method, {"id": req_id, "method": method, "params": params})
@@ -1053,6 +1053,8 @@ class CodexTurn(NativeConversation):
             self._send({"id": req_id,
                         "result": {"permissions": params.get("permissions") or {}, "scope": "turn"}})
             return
+        # MCP 服务器要人补填信息：员工用 approvalPolicy=never，这只会是 MCP 服务器自己发起的；对话界面没有这类表单，
+        # 挂起就一直卡着，和无人值守一样直接拒绝，模型收到拒绝会自己跟用户说明
         if method == "mcpServer/elicitation/request":
             self._send({"id": req_id, "result": {"action": "decline", "content": None, "_meta": None}})
             return
