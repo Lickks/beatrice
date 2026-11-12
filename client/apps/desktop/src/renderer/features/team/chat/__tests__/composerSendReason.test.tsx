@@ -95,3 +95,22 @@ describe('ChatComposer 发送钮的禁用原因', () => {
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
 });
+
+describe('ChatComposer 两批附件', () => {
+  it('先后拖进两批：第一批传完、第二批还在传时仍不能发送，两批都传完才放开', async () => {
+    const pending: Array<(v: unknown) => void> = [];
+    upload.mockImplementation(() => new Promise((r) => pending.push(r)));
+    renderComposer({ value: '看附件', attachments: [] });
+    const input = screen.getByRole('textbox', { name: 'input.label' });
+    for (const name of ['a.txt', 'b.txt']) {
+      await act(async () => {
+        fireEvent.drop(input, { dataTransfer: { files: [new File(['x'], name, { type: 'text/plain' })], types: ['Files'] } });
+      });
+    }
+    await waitFor(() => expect(pending).toHaveLength(2));
+    await act(async () => pending[0]({ id: 'tblob_a', filename: 'a.txt', size_bytes: 1, content_type: 'text/plain' }));
+    expect((sendButton() as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => pending[1]({ id: 'tblob_b', filename: 'b.txt', size_bytes: 1, content_type: 'text/plain' }));
+    await waitFor(() => expect((sendButton() as HTMLButtonElement).disabled).toBe(false));
+  });
+});

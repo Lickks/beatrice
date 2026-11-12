@@ -179,7 +179,9 @@ export function ChatComposer({
   const catalog = useIssueCatalog();
   const fileInput = useRef<HTMLInputElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  // 在传的批数，不是开关：先粘贴 A 再拖入 B，A 先传完时不能把「上传中」整个关掉、放 B 没传完就发送
+  const [uploadsInFlight, setUploadsInFlight] = useState(0);
+  const uploading = uploadsInFlight > 0;
   const [uploadError, setUploadError] = useState<string | null>(null);
   const picker = useMentionPicker({ spaceId, placement: menuSide === 'bottom' ? 'below' : 'above' });
   const editor = picker.editor;
@@ -229,7 +231,7 @@ export function ChatComposer({
   latest.current = { value, attachments };
   const pickFiles = async (files: File[]): Promise<boolean> => {
     if (!files.length) return false;
-    setUploading(true);
+    setUploadsInFlight((n) => n + 1);
     try {
       let failed: string | null = null;
       const blobs = await uploadFiles(spaceId, files, (_file, e) => {
@@ -243,7 +245,7 @@ export function ChatComposer({
       setUploadError(decodeTeamError(e).message);
       return false;
     } finally {
-      setUploading(false);
+      setUploadsInFlight((n) => n - 1);
     }
   };
   /** 超长纯文本变成 pasted-text.txt 附件；返回 true 表示接管了这次粘贴 */
