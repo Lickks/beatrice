@@ -508,6 +508,11 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     platset.apply_live(settings=settings)
     watch_host = WorkspaceWatchHost()
     router = RpcRouter(store, ccmgr=ccmgr, codex=codex_host, settings=settings)
+    # 账号停用 / 归档 / 删除时，已连着的终端和 SSH（终端、文件树、helper 进程）一起断，
+    # 不让握手时验过的票一直用下去。
+    from awb_common.admin.admin_service import OPERATOR_STOP_HOOKS
+
+    OPERATOR_STOP_HOOKS.extend([term_host.stop_operator, router.ssh_helper.stop])
     resources = ResourceSnapshotService(store, settings, ccmgr, codex=codex_host)
     projections = UserProjectionStore(store, settings.data_dir / "user-projections.json")
     admin = AdminService(
@@ -1362,12 +1367,9 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             await websocket.send_json({"error": "host query required", "code": "bad_params"})
             await websocket.close(code=4400)
             return
-        from awb_node.tools.sshhelper import SshHelperError, SshHelperHost, bridge_terminal_websocket
+        from awb_node.tools.sshhelper import SshHelperError, bridge_terminal_websocket
 
-        helper = getattr(app.state, "ssh_helper", None)
-        if helper is None:
-            helper = SshHelperHost(settings)
-            app.state.ssh_helper = helper
+        helper = router.ssh_helper
         try:
             # SSH 项目的桥也在这里跑：绑上用户名，ssh helper 的 spawn/退出日志才追得到。
             with bind_log_context(operator=ctx.operator.username):
@@ -1398,12 +1400,9 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         ctx = await _ws_auth(websocket, allow_workspace=True)
         if ctx is None or ctx.operator is None:
             return
-        from awb_node.tools.sshhelper import SshHelperError, SshHelperHost, bridge_ssh_fs_websocket
+        from awb_node.tools.sshhelper import SshHelperError, bridge_ssh_fs_websocket
 
-        helper = getattr(app.state, "ssh_helper", None)
-        if helper is None:
-            helper = SshHelperHost(settings)
-            app.state.ssh_helper = helper
+        helper = router.ssh_helper
         try:
             with bind_log_context(operator=ctx.operator.username):
                 await bridge_ssh_fs_websocket(helper, websocket, ctx.operator)

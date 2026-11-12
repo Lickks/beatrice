@@ -545,6 +545,19 @@ class TermHost:
         for s in sessions:
             s.close()
 
+    def stop_operator(self, operator: Operator) -> None:
+        """Close every shell of ``operator`` (account suspended / archived / deleted).
+
+        Closing the PTY ends its WebSocket bridge, so an open terminal stops
+        accepting input the moment the account is deactivated.
+        """
+        with self._lock:
+            mine = [s for s in self._sessions.values() if s.operator_id == operator.id]
+            for s in mine:
+                self._sessions.pop(str(s.master_fd), None)
+        for s in mine:
+            s.close()
+
     def _register(self, session: TermSession) -> None:
         """Register ``session``; LRU-close older shells past the caps.
 

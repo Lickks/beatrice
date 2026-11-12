@@ -229,6 +229,19 @@ class TermHostLruTest(unittest.TestCase):
         s.close = _close  # type: ignore[method-assign]
         return s
 
+    def test_stop_operator_closes_only_that_operators_shells(self) -> None:
+        """账号停用时这个人的终端全断，别人的不动。"""
+        host = TermHost(settings=MagicMock(), store=MagicMock())
+        closed: list[tuple[int, str | None]] = []
+        mine = [self._make_session(fd, "alpha", closed) for fd in (21, 22)]
+        other = self._make_session(23, "alpha", closed)
+        other.operator_id = "op_other"
+        for s in (*mine, other):
+            host._register(s)
+        host.stop_operator(MagicMock(id="op_test"))
+        self.assertEqual(sorted(fd for fd, _ in closed), [21, 22])
+        self.assertEqual(list(host._sessions), ["23"])
+
     def test_evicts_least_recently_active_within_workspace(self) -> None:
         host = TermHost(settings=MagicMock(), store=MagicMock())
         closed: list[tuple[int, str | None]] = []
