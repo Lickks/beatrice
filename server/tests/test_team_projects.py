@@ -224,6 +224,23 @@ def test_create_project_with_resources_is_atomic() -> None:
     assert p["resource_count"] == 1 and p["resources"][0]["position"] == 0
 
 
+def test_create_project_with_a_machine_that_fails_to_log_in_leaves_nothing_behind() -> None:
+    """新建项目时带的 SSH 机器登录失败：项目和排在它前面的资源都不留下（登录在写库之前做）。"""
+    x = setup()
+    body = {"title": "P", "resources": [{"kind": "awb", "ref": {"source": "git", "git_url": "https://gitlab.x/a/b.git"}},
+                                        {"kind": "ssh", "ref": MACHINE, "secret": "pw"}]}
+    x.h.node_handler = lambda node_id, method, params: (_ for _ in ()).throw(RuntimeError("Authentication failed"))
+    assert call(x, "POST", "/spaces/tsp/projects", x.alice, body, status=400)["code"] == "team_ssh_login_failed"
+    assert call(x, "GET", "/spaces/tsp/projects", x.alice) == []
+    with x.h.ctx.session() as s:
+        assert s.query(tm.TeamProjectResource).count() == 0
+    assert call(x, "POST", "/spaces/tsp/projects", x.bob, body, status=403)["code"] == "team_ssh_machine_forbidden"
+    x.h.node_handler = lambda node_id, method, params: {"ok": True}
+    tried = len(probes(x))
+    p = call(x, "POST", "/spaces/tsp/projects", x.alice, body)
+    assert p["resource_count"] == 2 and len(probes(x)) == tried + 1  # 只登录一次
+
+
 def test_resource_execution_rules_and_service() -> None:
     x = setup()
     p = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "P", "resources": [

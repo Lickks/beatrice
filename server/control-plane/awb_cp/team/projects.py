@@ -496,12 +496,24 @@ def create_project(
         created_at=now,
         updated_at=now,
     )
-    session.add(row)
-    session.flush()
     resources = fields.get("resources") or []
     if not isinstance(resources, list):
         raise TeamError("resources must be an array", "team_invalid")
-    added = [_insert_resource(session, ctx, row, res, actor_type, actor_id, i) for i, res in enumerate(resources)]
+    # SSH 机器先判权限、登录，全过了再写库：登录要在事务外做（最长几十秒），写到一半再登录失败就会留下半个项目
+    machines = [res for res in resources if isinstance(res, dict) and _str(res, "kind") == "ssh"]
+    for res in machines:
+        _require_machine_role(session, row, actor_type, actor_id)
+        if not _ssh_secret(res):
+            raise TeamError("ssh: secret (password or private key) is required", "team_invalid")
+        normalize_resource_ref(session, space_id, "ssh", res.get("ref"))
+    if machines:
+        session.commit()  # 还没写任何东西，只是不占着读事务
+        for res in machines:
+            _login_once(ctx, actor_id, normalize_resource_ref(session, space_id, "ssh", res.get("ref")), _ssh_secret(res))
+    session.add(row)
+    session.flush()
+    added = [_insert_resource(session, ctx, row, res, actor_type, actor_id, i, logged_in=True)
+             for i, res in enumerate(resources)]
     _publish(session, "project:created", {"project": project_view(session, row)}, space_id, actor_type, actor_id)
     for res in added:
         _publish(session, "project_resource:created", {"project_id": row.id, "resource": resource_view(res)},
@@ -592,7 +604,7 @@ def _new_repo(session: Session, ctx: TeamContext, project: tm.TeamProject, ref: 
 
 def _insert_resource(
     session: Session, ctx: TeamContext, project: tm.TeamProject, fields: Any, actor_type: str, actor_id: str,
-    position: int,
+    position: int, *, logged_in: bool = False,
 ) -> tm.TeamProjectResource:
     if not isinstance(fields, dict):
         raise TeamError("resource must be an object", "team_invalid")
@@ -605,8 +617,9 @@ def _insert_resource(
     _check_duplicate(session, project.id, kind, ref)
     if fields.get("position") is not None:
         position = parse_int(fields["position"], "position", lo=-INT32_MAX)
-    secret = (_prepare_machine(session, ctx, project, ref, _ssh_secret(fields), actor_type, actor_id)
-              if kind == "ssh" else None)
+    secret = (_ssh_secret(fields) if logged_in else
+              _prepare_machine(session, ctx, project, ref, _ssh_secret(fields), actor_type, actor_id)
+              ) if kind == "ssh" else None
     row = tm.TeamProjectResource(
         id=new_id("tpr"),
         project_id=project.id,
