@@ -5,7 +5,7 @@
  * 每个模式还各记一份最近所在的完整路由（含详情页 id），切回这个模式时回到那里（照 Multica 桌面端
  * 每个工作区各自保留标签页）。
  */
-import { teamApi } from './api';
+import { decodeTeamError, teamApi } from './api';
 import { teamPath } from './nav';
 
 export type AppMode = 'solo' | `team:${string}`;
@@ -95,7 +95,7 @@ const DETAIL_RE = /^\/team\/[^/]+\/(issues|projects|autopilots|employees|squads|
 
 /**
  * 切到某个模式时去哪：记过位置就回那里，没记过用 `fallback`（默认是模式首页）。
- * 记的是团队空间里的详情页时先确认它还打得开，删了、没权限就回收件箱；Solo 的会话被删由 Solo 自己退回新会话。
+ * 记的是团队空间里的详情页时先确认它还打得开，删了、没权限就回收件箱，取不到（断网）照旧回原处；Solo 的会话被删由 Solo 自己退回新会话。
  */
 export async function resolveModePath(ownerId: string | null, mode: AppMode, fallback = modeHomePath(mode)): Promise<string> {
   const path = loadRoute(ownerId, mode);
@@ -105,7 +105,9 @@ export async function resolveModePath(ownerId: string | null, mode: AppMode, fal
   try {
     await teamApi.get(`/team/v1/${detail[1]}/${detail[2]}`);
     return path;
-  } catch {
-    return modeHomePath(mode);
+  } catch (error) {
+    // 只有确认打不开（删了 404、没权限 403）才回收件箱；网络抖一下照旧回原处，详情页自己会重试
+    const { status } = decodeTeamError(error);
+    return status === 404 || status === 403 ? modeHomePath(mode) : path;
   }
 }
