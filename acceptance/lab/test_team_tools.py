@@ -19,6 +19,7 @@ import pytest
 
 from lab import ASSIGNED_ISSUE, CP_URL, TEAM_FAKE_PRELUDE, Cp, Node, Resp, acc_name, delete_operator, fake, http
 from test_team_employees import lab_model
+from test_team_spaces import listen
 
 ENGINES = ["claude", "codex"]
 #: 评论里回工具结果里所有任务编号 / 名字（不分来源：工具结果都在请求里）
@@ -230,16 +231,17 @@ def test_deleting_employee_mid_run_leaves_no_home_behind(cp: Cp, me: Node, engin
         must(team("DELETE", f"/spaces/{sid}", me), "删团队空间")
 
 
-def quick_create_outcome(node: Node, sid: str, emp: dict[str, Any], timeout: float = RUN_TIMEOUT) -> dict[str, Any]:
-    """等「用数字员工创建」的结局进收件箱（中途自动重试的也算，等最终那条）。"""
-    deadline, items = time.time() + timeout, []
-    while time.time() < deadline:
-        items = [i for i in must(team("GET", f"/spaces/{sid}/inbox", node), "读收件箱")
-                 if i["type"].startswith("quick_create_") and i["details"].get("employee_id") == emp["id"]]
-        if items:
-            return items[0]
-        time.sleep(3)
-    raise AssertionError(f"{timeout:.0f}s 内收件箱没有快速创建的结果: {items!r:.400}")
+def quick_create_outcome(tap: Any, emp: dict[str, Any], timeout: float = RUN_TIMEOUT) -> dict[str, Any]:
+    """等「用数字员工创建」的结局通知（中途自动重试的也算，等最终那条）。
+
+    看推来的 ``inbox:new`` 而不是列收件箱：收件箱列表一个任务只给最新一条，结局通知之后员工接着干活的通知会盖住它。
+    ``tap`` 要在发起快速创建之前连上（``with listen(me) as tap``）。"""
+    def outcome(e: dict[str, Any]) -> bool:
+        item = (e.get("payload") or {}).get("item") or {}
+        return (e["type"] == "inbox:new" and str(item.get("type", "")).startswith("quick_create_")
+                and (item.get("details") or {}).get("employee_id") == emp["id"])
+
+    return tap.wait(outcome, "快速创建的结果通知", timeout=timeout)[0]["payload"]["item"]
 
 
 @pytest.mark.case("W-99")
@@ -250,10 +252,11 @@ def test_quick_create_employee_files_the_issue(cp: Cp, me: Node, engine: str) ->
         prompt = fake({"tool": "issue_create", "input": {"title": f"checklist {secret}",
                                                          "description": f"write a short checklist for {secret}", "assignee_id": emp["id"],
                                                          "priority": "high"}}, {"text": "done"})
-        r = team("POST", f"/spaces/{sid}/issues/quick-create", me, {"employee_id": emp["id"], "prompt": prompt})
-        assert r.status == 202, f"{r.status} {r.body!r:.400}"
-        run_id = r.result["run_id"]
-        item = quick_create_outcome(me, sid, emp)
+        with listen(me) as tap:
+            r = team("POST", f"/spaces/{sid}/issues/quick-create", me, {"employee_id": emp["id"], "prompt": prompt})
+            assert r.status == 202, f"{r.status} {r.body!r:.400}"
+            run_id = r.result["run_id"]
+            item = quick_create_outcome(tap, emp)
         assert item["type"] == "quick_create_done", f"没建出任务: {item!r:.600}"
         issue = must(team("GET", f"/issues/{item['issue_id']}", me), "读任务")
         assert (issue["creator_type"], issue["creator_id"]) == ("employee", emp["id"])
@@ -271,9 +274,10 @@ def test_quick_create_tool_error_lands_as_failed(cp: Cp, me: Node, engine: str) 
     with team_space(cp, me, engine) as (sid, emp):
         prompt = fake({"tool": "issue_create", "input": {"title": acc_name("w100"), "due_date": "not-a-date"}},
                       {"text": "done"})
-        r = team("POST", f"/spaces/{sid}/issues/quick-create", me, {"employee_id": emp["id"], "prompt": prompt})
-        assert r.status == 202, f"{r.status} {r.body!r:.400}"
-        item = quick_create_outcome(me, sid, emp)
+        with listen(me) as tap:
+            r = team("POST", f"/spaces/{sid}/issues/quick-create", me, {"employee_id": emp["id"], "prompt": prompt})
+            assert r.status == 202, f"{r.status} {r.body!r:.400}"
+            item = quick_create_outcome(tap, emp)
         assert item["type"] == "quick_create_failed", f"不该建出任务: {item!r:.600}"
         assert item["issue_id"] is None and item["severity"] == "action_required" and item["body"]
         assert item["details"]["original_prompt"] == prompt

@@ -61,7 +61,6 @@ import {
   failureKind,
   filterCount,
   filterItems,
-  groupByIssue,
   GOAL_CONTRACT_TYPES,
   goalIdOf,
   groupKey,
@@ -647,7 +646,8 @@ function InboxBody() {
     return () => observer.disconnect();
   }, [cursor, loadMoreError, loadMore]);
 
-  const grouped = useMemo(() => groupByIssue(raw), [raw]);
+  // 服务端已按任务合并成一行（每组最新一条）
+  const grouped = raw;
   // 在「没人在跑」下打开的那组：在详情里回复会让数字员工跑起来，不能让它从眼前消失；筛选刚打开时已经在跑的仍然筛掉
   const pinnedIdleRef = useRef<string | null>(null);
   const visible = useMemo(

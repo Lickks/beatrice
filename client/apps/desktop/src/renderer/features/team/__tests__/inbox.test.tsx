@@ -86,7 +86,7 @@ vi.mock('../pages/GoalDetailPage', () => ({
   },
 }));
 
-import { groupByIssue, failureKind, filterItems, archiveFilters, EMPTY_FILTERS, type InboxItem } from '../inbox/inboxModel';
+import { failureKind, filterItems, archiveFilters, EMPTY_FILTERS, type InboxItem } from '../inbox/inboxModel';
 import { SubscribeButton } from '../inbox/SubscribeButton';
 import { formatResetsAt } from '../employees/quotaError';
 import { InboxPage, detailLabel, failureLabel } from '../pages/InboxPage';
@@ -131,14 +131,8 @@ function openMenu(trigger: HTMLElement) {
 }
 
 describe('inbox model', () => {
-  it('keeps the newest item per issue and borrows a comment id', () => {
-    const rows = groupByIssue([
-      item({ id: 'a', created_at: '2026-10-24T09:00:00Z', details: { comment_id: 'c1' } }),
-      item({ id: 'b', type: 'status_changed', created_at: '2026-10-24T11:00:00Z' }),
-      item({ id: 'c', issue_id: 'i2', created_at: '2026-10-24T10:00:00Z' }),
-    ]);
-    expect(rows.map((r) => r.id)).toEqual(['b', 'c']);
-    expect(rows[0].details.comment_id).toBe('c1');
+  it('filters rows by issue status and unread state', () => {
+    const rows = [item({ id: 'b', type: 'status_changed' }), item({ id: 'c', issue_id: 'i2' })];
     expect(filterItems(rows, { ...EMPTY_FILTERS, statuses: ['done'] })).toEqual([]);
     expect(filterItems([{ ...rows[0], read: true }, rows[1]], { ...EMPTY_FILTERS, unreadOnly: true })).toHaveLength(1);
   });
@@ -171,16 +165,8 @@ describe('inbox model', () => {
     expect(detailLabel(t, item({ type: 'goal_digest', issue_id: null, body: '3 iterations\nchecks 1/2', details: { goal_id: 'g' } }), name)).toBe('3 iterations');
   });
 
-  it('marks a group whose latest run failed and keeps the error report for the summary', () => {
-    const [failed, ok] = groupByIssue([
-      item({ id: 'f', type: 'task_failed', actor_type: 'employee', created_at: '2026-10-24T10:00:00Z' }),
-      item({ id: 'r', type: 'new_comment', actor_type: 'employee', body: "Cloning into 'repo'...\nfatal: unable to access", created_at: '2026-10-24T10:00:01Z' }),
-      item({ id: 'g', issue_id: 'i2', type: 'task_failed', created_at: '2026-10-24T08:00:00Z' }),
-      item({ id: 'h', issue_id: 'i2', type: 'task_completed', created_at: '2026-10-24T09:00:00Z' }),
-    ]);
-    expect(failed).toMatchObject({ id: 'r', failed: true });
-    expect(failureKind(failed.failure_text)).toBe('repo');
-    expect(ok.failed).toBeUndefined();
+  it('sorts a run failure report into a kind', () => {
+    expect(failureKind("Cloning into 'repo'...\nfatal: unable to access")).toBe('repo');
     expect(failureKind("API Error: 500 invalid character '<' looking for beginning of value")).toBe('model_api');
     expect(failureKind('429 Too Many Requests')).toBe('rate_limit');
     expect(failureKind('something odd')).toBe('generic');
@@ -223,7 +209,7 @@ describe('InboxPage', () => {
       </TeamQueryProvider>,
     );
 
-  it('groups by issue, marks read on select and embeds the issue detail', async () => {
+  it('lists one row per group as served, marks read on select and embeds the issue detail', async () => {
     const read = new Set<string>();
     api.post.mockImplementation(async (path: string) => {
       read.add(path.split('/')[4]);
@@ -232,7 +218,6 @@ describe('InboxPage', () => {
     api.get.mockImplementation(async () =>
       [
         item({ id: 'n2', type: 'status_changed', created_at: '2026-10-24T11:00:00Z', details: { to: 'in_review' } }),
-        item({ id: 'n1' }),
         item({ id: 'n3', issue_id: 'i2', issue_title: 'Other', read: true }),
       ].map((i) => (read.has(i.id) ? { ...i, read: true } : i)),
     );
@@ -537,8 +522,9 @@ describe('InboxPage layout & recovery', () => {
   it('selected row uses the Solo active colors; failed runs get a badge and a plain-language reason', async () => {
     api.get.mockResolvedValue([
       item({ id: 'n1', read: true }),
-      item({ id: 'f', issue_id: 'i2', issue_title: 'Broken', type: 'task_failed', actor_type: 'employee', created_at: '2026-10-24T09:00:00Z' }),
-      item({ id: 'r', issue_id: 'i2', issue_title: 'Broken', type: 'new_comment', actor_type: 'employee', body: 'API Error: 500', created_at: '2026-10-24T09:00:01Z' }),
+      // 服务端合并好的一组：最新是失败后员工发的报错评论，带 failed / failure_text
+      item({ id: 'r', issue_id: 'i2', issue_title: 'Broken', type: 'new_comment', actor_type: 'employee', body: 'API Error: 500',
+        created_at: '2026-10-24T09:00:01Z', failed: true, failure_text: 'API Error: 500' }),
     ]);
     renderAt();
     const rows = await screen.findAllByTestId('inbox-row');

@@ -1,9 +1,9 @@
 """第 20 项：收件箱与订阅。行为照 Multica（notification_listeners.go / subscriber_listeners.go / handler/inbox.go）。
 
 收件箱只给团队空间里的真人：自己的动作不通知自己，数字员工不收，非成员不收，按偏好组静音。
-同一任务的多条通知由客户端合并成一行；归档是任务级的（同组一起归档 / 恢复）。
+同一任务的多条通知在列表接口里合并成一行（:func:`grouped_views`）；归档是任务级的（同组一起归档 / 恢复）。
 
-- ``GET  /team/v1/spaces/{id}/inbox``                    未归档通知（新在前）
+- ``GET  /team/v1/spaces/{id}/inbox``                    未归档通知，一组一行（新在前）
 - ``GET  /team/v1/spaces/{id}/inbox/archived/page``      已归档按组游标分页 + 服务端筛选 → ``{items, next_cursor, has_more}``
 - ``GET  /team/v1/spaces/{id}/inbox/archived/facets``    已归档筛选计数 → ``{statuses, priorities, actors, unread_count}``
 - ``GET  /team/v1/inbox/unread-summary``                 ``{space_id: 未读任务组数}``（切换器、侧栏）
@@ -98,6 +98,10 @@ def _actor_name(session: Session, actor_type: str | None, actor_id: str | None) 
     return display_name(session, actor_id)
 
 
+def _preview(body: str) -> str:
+    return body[:LIST_BODY_PREVIEW - 1] + "…" if len(body) > LIST_BODY_PREVIEW else body
+
+
 def item_views(session: Session, rows: list[tm.TeamInboxItem], *, preview: bool = False) -> list[dict[str, Any]]:
     """通知视图，带任务编号 / 标题 / 状态 / 优先级（列表按任务分组、筛选用）、目标通知的目标标题 / 状态和演员名字。"""
     issue_ids = {r.issue_id for r in rows if r.issue_id}
@@ -121,9 +125,7 @@ def item_views(session: Session, rows: list[tm.TeamInboxItem], *, preview: bool 
         key = (r.actor_type, r.actor_id)
         if key not in names:
             names[key] = _actor_name(session, r.actor_type, r.actor_id)
-        body = r.body or ""
-        if preview and r.type == "new_comment" and len(body) > LIST_BODY_PREVIEW:
-            body = body[:LIST_BODY_PREVIEW - 1] + "…"
+        body = _preview(r.body or "") if preview and r.type == "new_comment" else (r.body or "")
         out.append({
             "id": r.id, "space_id": r.space_id, "recipient_id": r.recipient_id, "type": r.type,
             "severity": r.severity, "issue_id": r.issue_id, "title": r.title, "body": body,
@@ -140,6 +142,41 @@ def item_views(session: Session, rows: list[tm.TeamInboxItem], *, preview: bool 
             "goal_status": goal.status if goal else None,
         })
     return out
+
+
+#: 目标带来的、要人当场处理的通知：各占一行（即使带着任务）
+GOAL_CONTRACT_TYPES = frozenset({"goal_paused", "goal_digest", "goal_budget_warning", "goal_achieved"})
+_RUN_RESULT = frozenset({"task_failed", "task_completed", "agent_completed"})
+
+
+def _row_group(row: tm.TeamInboxItem) -> str:
+    return row.id if row.type in GOAL_CONTRACT_TYPES else (row.issue_id or row.id)
+
+
+def grouped_views(session: Session, rows: list[tm.TeamInboxItem]) -> list[dict[str, Any]]:
+    """列表一组一行（照 Multica：每个任务只看最新一条），新在前，只序列化每组最新那条：
+
+    - 最新一条没有 ``comment_id`` 时借组里最近的（打开时能定位到评论）；
+    - 组里最近一条运行结果是 ``task_failed`` 时标 ``failed``，``failure_text`` 取失败后数字员工发的那条报错评论
+      （它比失败通知新，只看最新一条认不出失败），没有就用失败通知本身。
+    """
+    groups: dict[str, list[tm.TeamInboxItem]] = {}
+    for r in sorted(rows, key=lambda r: r.created_at, reverse=True):
+        groups.setdefault(_row_group(r), []).append(r)
+    views = item_views(session, [g[0] for g in groups.values()], preview=True)
+    for view, group in zip(views, groups.values()):
+        if not view["details"].get("comment_id"):
+            borrowed = next(((r.details_json or {})["comment_id"] for r in group
+                             if (r.details_json or {}).get("comment_id")), None)
+            if borrowed:
+                view["details"] = {**view["details"], "comment_id": borrowed}
+        last_run = next((r for r in group if r.type in _RUN_RESULT), None)
+        if last_run is not None and last_run.type == "task_failed":
+            report = next((r for r in group if r.type == "new_comment" and r.actor_type == "employee"
+                           and r.created_at >= last_run.created_at), None)
+            view["failed"] = True
+            view["failure_text"] = _preview(report.body or "") if report is not None and report.body else last_run.body
+    return sorted(views, key=lambda v: v["created_at"], reverse=True)
 
 
 def item_view(session: Session, row: tm.TeamInboxItem) -> dict[str, Any]:
@@ -692,7 +729,7 @@ def _archive_scope(user_id: str, space_id: str, f: dict[str, Any], group_id: str
 
 
 def archived_page(session: Session, user_id: str, space_id: str, query: dict[str, str]) -> dict[str, Any]:
-    """已归档分页（照 Multica ListArchivedInboxPage）：按组翻页，每组带全部归档通知（客户端照旧合并成一行、认失败）。
+    """已归档分页（照 Multica ListArchivedInboxPage）：按组翻页，每组合并成一行（见 :func:`grouped_views`）。
 
     ``limit`` 1~100（默认 50）；``cursor`` 取上一页的 ``next_cursor``；``group_id`` 只查这一组（深链接到翻页外的那条）。
     """
@@ -729,7 +766,7 @@ def archived_page(session: Session, user_id: str, space_id: str, query: dict[str
         last = groups[-1]
         raw = json.dumps({"time": last["created_at"], "id": last["id"], "scope": scope}).encode()
         next_cursor = base64.urlsafe_b64encode(raw).decode().rstrip("=")
-    return {"items": item_views(session, rows, preview=True), "next_cursor": next_cursor, "has_more": has_more}
+    return {"items": grouped_views(session, rows), "next_cursor": next_cursor, "has_more": has_more}
 
 
 def archived_facets(session: Session, user_id: str, space_id: str, query: dict[str, str]) -> dict[str, Any]:
@@ -877,7 +914,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def list_inbox(space_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            return ok(item_views(session, _active_rows(session, user["id"], [space_id]), preview=True))
+            return ok(grouped_views(session, _active_rows(session, user["id"], [space_id])))
 
     @router.get("/v1/spaces/{space_id}/inbox/archived/page")
     def list_archived_page(space_id: str, request: Request, user: dict = Depends(current_user)):

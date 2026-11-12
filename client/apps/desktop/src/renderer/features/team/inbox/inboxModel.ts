@@ -29,7 +29,7 @@ export interface InboxItem {
   goal_id?: string | null;
   goal_title?: string | null;
   goal_status?: GoalStatus | null;
-  /** 合并时算出：这组里最近一次运行的结果是失败（见 groupByIssue） */
+  /** 服务端合并成一行时算出：这组里最近一次运行的结果是失败 */
   failed?: boolean;
   /** 失败时的原始报错（运行失败后数字员工发的那条系统评论），用来归纳成一句人话 */
   failure_text?: string;
@@ -52,40 +52,6 @@ export const goalIdOf = (item: InboxItem): string | null => {
 };
 
 export const groupKey = (item: InboxItem): string => (GOAL_CONTRACT_TYPES.has(item.type) ? item.id : (item.issue_id ?? item.id));
-
-const newestFirst = (a: InboxItem, b: InboxItem) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0);
-
-const RUN_RESULT = new Set(['task_failed', 'task_completed', 'agent_completed']);
-
-/**
- * 每个任务只留最新一条；最新一条没有 comment_id 时借组里最近的 comment_id（打开时能定位到评论）。
- * 组里最近一条运行结果是 `task_failed` 时标 `failed`：失败后数字员工会再发一条报错评论，它比失败通知新，
- * 只看最新一条就认不出这是失败。
- */
-export function groupByIssue(items: InboxItem[]): InboxItem[] {
-  const groups = new Map<string, InboxItem[]>();
-  for (const item of items) {
-    const list = groups.get(groupKey(item)) ?? [];
-    list.push(item);
-    groups.set(groupKey(item), list);
-  }
-  const merged: InboxItem[] = [];
-  for (const list of groups.values()) {
-    list.sort(newestFirst);
-    const newest = list[0];
-    const commentId = newest.details?.comment_id ?? list.find((i) => i.details?.comment_id)?.details.comment_id;
-    let row = commentId && newest.details?.comment_id !== commentId
-      ? { ...newest, details: { ...newest.details, comment_id: commentId } }
-      : newest;
-    const lastRun = list.find((i) => RUN_RESULT.has(i.type));
-    if (lastRun?.type === 'task_failed') {
-      const report = list.find((i) => i.type === 'new_comment' && i.actor_type === 'employee' && i.created_at >= lastRun.created_at);
-      row = { ...row, failed: true, failure_text: report?.body || lastRun.body };
-    }
-    merged.push(row);
-  }
-  return merged.sort(newestFirst);
-}
 
 export interface InboxFilters {
   unreadOnly: boolean;

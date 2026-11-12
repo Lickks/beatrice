@@ -13,6 +13,7 @@ import pytest
 
 from lab import ASSIGNED_ISSUE, Cp, Node, acc_name, delete_operator, fake
 from test_team_employees import lab_model
+from test_team_spaces import listen
 from test_team_tools import ENGINES, by_employee, must, new_issue, runs, team, team_space, wait_run
 
 def issue_get(me: Node, issue_id: str) -> dict[str, Any]:
@@ -49,7 +50,7 @@ def wait_runs_settle(me: Node, issue_id: str, timeout: float = 60) -> None:
 @pytest.mark.parametrize("engine", ENGINES)
 def test_employee_blocks_and_names_who_must_act(cp: Cp, me: Node, engine: str) -> None:
     my_id = me.login["user"]["id"]
-    with team_space(cp, me, engine, fake=True) as (sid, emp):
+    with team_space(cp, me, engine, fake=True) as (sid, emp), listen(me) as tap:
         issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=fake(
             {"tool": "issue_status", "input": {"issue_id": ASSIGNED_ISSUE, "status": "blocked", "unblock_owner_type": "member",
                                                "unblock_owner_id": "marcus", "unblock_ask": "provide the deployment token"}},
@@ -61,9 +62,10 @@ def test_employee_blocks_and_names_who_must_act(cp: Cp, me: Node, engine: str) -
         u = got["unblock"]
         assert u and (u["owner_type"], u["owner_id"]) == ("member", my_id), f"unblock 没指向 marcus: {u!r}"
         assert u["owner_name"] and u["ask"].strip()
-        inbox = must(team("GET", f"/spaces/{sid}/inbox", me), "读收件箱")
-        asks = [i for i in inbox if i["type"] == "unblock_request" and i["issue_id"] == issue["id"]]
-        assert asks, f"收件箱没有 unblock_request: {[i['type'] for i in inbox]}"
+        # 看推来的通知：收件箱列表一个任务只给最新一条，运行结束的通知会盖住它
+        asks = [e["payload"]["item"] for e in tap.wait(
+            lambda e: e["type"] == "inbox:new" and e["payload"]["item"]["type"] == "unblock_request"
+            and e["payload"]["item"]["issue_id"] == issue["id"], "unblock_request 通知")]
         assert asks[0]["severity"] == "action_required"
         assert (asks[0]["actor_type"], asks[0]["actor_id"]) == ("employee", emp["id"])
         marks = activities(me, issue["id"], "blocked_on")

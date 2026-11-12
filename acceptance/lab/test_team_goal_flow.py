@@ -15,6 +15,7 @@ import pytest
 
 from lab import ASSIGNED_ISSUE, TEAM_FAKE_PRELUDE, Cp, Node, acc_name, delete_operator, fake
 from test_team_employees import lab_model, new_employee, space_with_employees
+from test_team_spaces import listen
 from test_team_templates import create_all
 from test_team_tools import ENGINES, comments, must, new_issue, runs, team
 
@@ -52,7 +53,7 @@ def inbox_types(node: Node, sid: str) -> list[str]:
 @pytest.mark.case("W-110")
 @pytest.mark.parametrize("engine", ENGINES)
 def test_run_without_next_step_is_corrected_once_then_escalated(cp: Cp, me: Node, engine: str) -> None:
-    with space_with_employees(cp, me) as (sid, made):
+    with space_with_employees(cp, me) as (sid, made), listen(me) as tap:
         emp = new_employee(me, sid, made, engine=engine, access="space", instructions=TEAM_FAKE_PRELUDE)
         # 每次运行只评论一句 noted，不改状态、不加唤醒，于是纠偏一次后上报
         issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=fake(
@@ -73,8 +74,9 @@ def test_run_without_next_step_is_corrected_once_then_escalated(cp: Cp, me: Node
         assert must(team("GET", f"/issues/{issue['id']}", me), "读任务")["status"] == "todo"  # 从不改状态
         system = [c for c in comments(me, issue["id"]) if c["author_type"] == "system" and "stuck" in c["content"]]
         assert len(system) == 1, f"没有恰好一条上报评论: {comments(me, issue['id'])!r:.600}"
-        items = [i for i in must(team("GET", f"/spaces/{sid}/inbox", me), "列收件箱")
-                 if i["type"] == "handoff_stalled" and i["issue_id"] == issue["id"]]
+        # 看推来的通知：收件箱列表一个任务只给最新一条，上报评论的通知会盖住它
+        items = [e["payload"]["item"] for e in tap.events() if e["type"] == "inbox:new"
+                 and e["payload"]["item"]["type"] == "handoff_stalled" and e["payload"]["item"]["issue_id"] == issue["id"]]
         assert len(items) == 1 and items[0]["severity"] == "action_required", f"{items!r:.400}"
 
 

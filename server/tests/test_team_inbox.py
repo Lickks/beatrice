@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy import select
 
+from awb_cp.team import inbox as inbox_mod
 from awb_cp.team import models as tm
 from awb_cp.team.core import RunIdentity, iso
 from team_harness import TeamHarness
@@ -46,7 +47,9 @@ class Env:
         return self.req("POST", f"/issues/{issue_id}/comments", user, json={"content": content})
 
     def inbox(self, user: dict) -> list[dict]:
-        return self.req("GET", f"/spaces/{self.space}/inbox", user)
+        """这个人在本空间全部未归档的通知（逐条，不合并；列表接口一组一行，见 test_list_shows_one_row_per_group）。"""
+        with self.h.ctx.session() as s:
+            return inbox_mod.item_views(s, inbox_mod._active_rows(s, user["id"], [self.space]), preview=True)  # noqa: SLF001
 
     def types(self, user: dict) -> list[str]:
         return sorted(i["type"] for i in self.inbox(user))
@@ -304,8 +307,8 @@ def test_archived_page_cursor_filters_and_facets() -> None:
     base = f"/spaces/{e.space}/inbox/archived"
     first = e.req("GET", f"{base}/page?limit=2", e.bob)
     assert first["has_more"] is True and first["next_cursor"]
-    # 一组的全部归档通知都在同一页，按组翻页
-    assert len({i["issue_id"] for i in first["items"]}) == 2 and len(first["items"]) == 4
+    # 按组翻页，一组合并成一行（组里最新那条）
+    assert len({i["issue_id"] for i in first["items"]}) == 2 and len(first["items"]) == 2
     seen = {i["issue_id"] for i in first["items"]}
     cursor = first["next_cursor"]
     while cursor:
@@ -350,11 +353,10 @@ def test_issue_read_marks_every_unread_row_in_its_group_and_skips_archived() -> 
         assert len(rows) >= 2
         rows[0].archived = True
         archived_id = rows[0].id
-    unread_a = sum(1 for r in e.req("GET", f"/spaces/{e.space}/inbox", e.alice)
-                   if r["issue_id"] == a and not r["read"])
+    unread_a = sum(1 for r in e.inbox(e.alice) if r["issue_id"] == a and not r["read"])
     assert unread_a >= 1
     assert e.req("POST", f"/issues/{a}/inbox/read", e.alice) == {"count": unread_a}
-    after = e.req("GET", f"/spaces/{e.space}/inbox", e.alice)
+    after = e.inbox(e.alice)
     assert all(x["read"] for x in after if x["issue_id"] == a)
     assert any(not x["read"] for x in after if x["issue_id"] == b)
     with e.h.ctx.session() as s:
@@ -363,3 +365,42 @@ def test_issue_read_marks_every_unread_row_in_its_group_and_skips_archived() -> 
     assert e.req("POST", f"/issues/{a}/inbox/read", e.alice) == {"count": 0}
     outsider = e.h.add_user("dave")  # 没加进团队空间的人
     assert e.h.client.post(f"/team/v1/issues/{a}/inbox/read", headers=outsider["headers"]).status_code == 404
+
+
+def test_list_shows_one_row_per_group() -> None:
+    """列表接口一组一行：同一任务只给最新那条，没带评论的借组里最近的评论 id；最近一次运行失败的标 failed，
+    失败原因取失败后数字员工发的报错评论；目标通知各占一行。整份通知不再逐条下发。"""
+    e = Env()
+    emp = e.employee()
+    issue = e.issue(user=e.bob, assignee_type="member", assignee_id=e.alice["id"])
+    other = e.issue(user=e.bob)
+    e.comment(issue["id"], "first", e.bob)
+    e.comment(issue["id"], "second", e.bob)
+    e.patch(issue["id"], e.bob, status="in_progress")
+    rows = e.inbox(e.alice)
+    mine = [r for r in rows if r["issue_id"] == issue["id"]]
+    assert len(mine) >= 3
+    listed = e.req("GET", f"/spaces/{e.space}/inbox", e.alice)
+    assert [r["issue_id"] for r in listed].count(issue["id"]) == 1
+    row = next(r for r in listed if r["issue_id"] == issue["id"])
+    assert row["id"] == mine[0]["id"] and row["type"] == "status_changed"
+    assert row["details"]["comment_id"] == next(r for r in mine if r["details"].get("comment_id"))["details"]["comment_id"]
+    with e.h.ctx.session() as s:
+        for n, (type_, actor_type, actor_id, body) in enumerate((
+                ("task_failed", "employee", emp, "run failed"),
+                ("new_comment", "employee", emp, "fatal: unable to access " + "x" * 300))):
+            s.add(tm.TeamInboxItem(id=f"tinb_f{n}", space_id=e.space, recipient_id=e.alice["id"], type=type_,
+                                   severity="info", issue_id=other["id"], title="t", body=body, actor_type=actor_type,
+                                   actor_id=actor_id, details_json={}, read=False, archived=False,
+                                   created_at=f"2099-01-01T00:00:0{n}Z"))
+        for n in range(2):
+            s.add(tm.TeamInboxItem(id=f"tinb_g{n}", space_id=e.space, recipient_id=e.alice["id"], type="goal_paused",
+                                   severity="action_required", issue_id=None, title="g", body="", actor_type=None,
+                                   actor_id=None, details_json={"goal_id": "g1"}, read=False, archived=False,
+                                   created_at=f"2098-01-01T00:00:0{n}Z"))
+    listed = e.req("GET", f"/spaces/{e.space}/inbox", e.alice)
+    failed = next(r for r in listed if r["issue_id"] == other["id"])
+    assert failed["id"] == "tinb_f1" and failed["failed"] is True
+    assert failed["failure_text"].startswith("fatal: unable to access") and failed["failure_text"].endswith("…")
+    assert "failed" not in row
+    assert {r["id"] for r in listed if r["type"] == "goal_paused"} == {"tinb_g0", "tinb_g1"}

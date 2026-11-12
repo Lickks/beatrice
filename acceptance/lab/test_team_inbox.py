@@ -151,13 +151,13 @@ def test_archived_pages_and_server_filters(me: Node, tmp_account) -> None:
             comment(me, issue["id"], "acc 1")
         must(team("POST", f"/spaces/{sid}/inbox/archive-all", other), "归档全部")
         base = f"/spaces/{sid}/inbox/archived"
-        # 按组翻页：每页 1 组、带这组的全部通知，翻完正好三组、不重复
+        # 按组翻页：每页 1 组、一组合并成一行，翻完正好三组、不重复
         seen: list[str] = []
         cursor = ""
         for _ in range(5):
             page = must(team("GET", f"{base}/page?limit=1" + (f"&cursor={cursor}" if cursor else ""), other), "翻页")
             groups = {i["issue_id"] for i in page["items"]}
-            assert len(groups) == 1 and len(page["items"]) == 2, page["items"]
+            assert len(groups) == 1 and len(page["items"]) == 1, page["items"]
             seen += list(groups)
             cursor = page["next_cursor"] or ""
             assert page["has_more"] is bool(cursor)

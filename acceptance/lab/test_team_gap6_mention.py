@@ -12,6 +12,7 @@ import pytest
 
 from lab import Cp, Node, acc_name, fake
 from test_team_issue_core import upload
+from test_team_spaces import listen
 from test_team_tools import ENGINES, TERMINAL, must, quick_create_outcome, team, team_space
 
 
@@ -55,9 +56,10 @@ def test_quick_create_binds_pasted_image_and_tray_file_to_the_new_issue(cp: Cp, 
         pasted, clip = upload(me, sid, "acc-pasted.png"), upload(me, sid, "acc-clip.txt")
         prompt = fake({"tool": "issue_create", "input": {
             "title": acc_name("w881"), "description": f"![acc-pasted.png](attachment://{pasted})"}})
-        r = quick(me, sid, emp, prompt=prompt, inline_attachment_ids=[pasted], attachment_ids=[clip])
-        assert r.status == 202, f"{r.status} {r.body!r:.400}"
-        item = quick_create_outcome(me, sid, emp)
+        with listen(me) as tap:
+            r = quick(me, sid, emp, prompt=prompt, inline_attachment_ids=[pasted], attachment_ids=[clip])
+            assert r.status == 202, f"{r.status} {r.body!r:.400}"
+            item = quick_create_outcome(tap, emp)
         assert item["type"] == "quick_create_done", f"没建出任务: {item!r:.600}"
         issue = must(team("GET", f"/issues/{item['issue_id']}", me), "读任务")
         got = {a["filename"]: a["embedded"] for a in issue["attachments"]}
@@ -75,9 +77,10 @@ def test_quick_create_failed_inbox_title_shows_the_mention_name_only(cp: Cp, me:
         prompt = (f"[@{emp['name']}](mention://employee/{emp['id']})\n" + fake(
             {"tool": "issue_create", "input": {"title": acc_name("w882"), "due_date": "not-a-date"}},
             {"text": "could not create"}))
-        r = quick(me, sid, emp, prompt=prompt)
-        assert r.status == 202, f"{r.status} {r.body!r:.400}"
-        item = quick_create_outcome(me, sid, emp)
+        with listen(me) as tap:
+            r = quick(me, sid, emp, prompt=prompt)
+            assert r.status == 202, f"{r.status} {r.body!r:.400}"
+            item = quick_create_outcome(tap, emp)
         assert item["type"] == "quick_create_failed", f"不该建出任务: {item!r:.600}"
         assert "mention://" not in item["title"] and item["title"].startswith(f"@{emp['name']}"), f"收件箱标题带着链接标记: {item['title']!r}"
         assert item["details"]["original_prompt"] == prompt, "原话要原样留着，方便重试"
