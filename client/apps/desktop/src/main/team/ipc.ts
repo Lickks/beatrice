@@ -23,8 +23,9 @@ import { BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import {
   cleanupPackedFolderArchive,
   FOLDER_ZIP_PROJECT_ARTIFACT_DIR_NAMES,
-  FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
+  FOLDER_ZIP_SHARED_SKIP_DIR_NAMES,
   isFolderZipTooLargeError,
+  listLocalFolderFiles,
   packLocalFolderToZip,
 } from '../awb/folderZip.js';
 import { describeTooLarge } from '../awb/importLocalFolder.js';
@@ -41,6 +42,7 @@ import { teamConversationReplay } from './teamConversationRuntime.js';
 import { teamEventStream } from './teamEvents.js';
 import {
   TEAM_METHODS,
+  TEAM_BLOB_MAX_BYTES,
   TeamHttpError,
   assertTeamPath,
   teamDownloadBlobLimited,
@@ -103,8 +105,8 @@ export function unmountHtmlPreview(url: unknown, caller: string): void {
 const EMPTY_ZIP = Buffer.concat([Buffer.from([0x50, 0x4b, 0x05, 0x06]), Buffer.alloc(18)]);
 
 /**
- * 把本机文件夹打成 zip 传成团队空间的 blob（项目资源「从本机文件夹上传」、从本机文件夹导入技能）。
- * 打包规则和 Solo「新建项目」一致；`skippedDirs` 是整个没传的目录，界面要告诉用户。
+ * 把本机文件夹打成 zip 传成团队空间的 blob（共享文件夹的初始内容、从本机文件夹导入技能）。
+ * 跳过规则同共享文件夹上传（`FOLDER_ZIP_SHARED_SKIP_DIR_NAMES`）；`skippedDirs` 是整个没传的目录，界面要告诉用户。
  */
 export async function uploadFolderAsBlob(
   spaceId: string,
@@ -116,7 +118,7 @@ export async function uploadFolderAsBlob(
   let packed;
   try {
     packed = await packLocalFolderToZip(folderPath, {
-      skipDirNames: FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
+      skipDirNames: FOLDER_ZIP_SHARED_SKIP_DIR_NAMES,
       artifactDirNames: FOLDER_ZIP_PROJECT_ARTIFACT_DIR_NAMES,
     });
   } catch (error) {
@@ -142,9 +144,13 @@ export function projectFileUrl(raw: unknown): string {
   return raw;
 }
 
+/** 往共享文件夹逐个传文件时的并发数 */
+const SHARED_UPLOAD_CONCURRENCY = 4;
+
 /**
- * 把本机的文件 / 文件夹放进共享文件夹的 `destDir` 下（文件夹保留结构；跳过 node_modules 这类目录，同「上传文件夹」）。
- * 一个文件一次 PUT，逐个传；返回传了几个、跳过了哪些目录。
+ * 把本机的文件 / 文件夹放进共享文件夹的 `destDir` 下（文件夹保留结构）。
+ * 一个文件一次流式 PUT（服务端每个文件记版本和修改人），4 个并发；跳过规则同 `uploadFolderAsBlob`。
+ * 先列完再传：有超限的文件时一个都不传。返回传了几个、跳过了哪些目录。
  */
 export async function uploadToSharedFolder(
   resourceId: string,
@@ -153,32 +159,40 @@ export async function uploadToSharedFolder(
 ): Promise<{ uploaded: number; skippedDirs: string[] }> {
   if (!/^[A-Za-z0-9_-]+$/.test(resourceId)) throw new TeamHttpError('resourceId required', 'invalid_params', 400);
   const base = destDir.replace(/^\/+|\/+$/g, '');
-  let uploaded = 0;
+  const jobs: Array<{ file: string; rel: string }> = [];
   const skippedDirs: string[] = [];
-  const put = async (file: string, rel: string) => {
-    const target = base ? `${base}/${rel}` : rel;
-    await teamPutFile(`/team/v1/project-resources/${resourceId}/files/content?path=${encodeURIComponent(target)}`, file);
-    uploaded += 1;
-  };
-  const walk = async (dir: string, rel: string): Promise<void> => {
-    for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      const childRel = `${rel}/${entry.name}`;
-      if (entry.isDirectory()) {
-        if (FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES.has(entry.name)) skippedDirs.push(childRel);
-        else await walk(full, childRel);
-      } else if (entry.isFile()) {
-        await put(full, childRel);
+  try {
+    for (const local of localPaths) {
+      const st = await fs.stat(local).catch(() => null);
+      if (!st) continue;
+      const name = path.basename(local);
+      if (st.isFile()) {
+        if (st.size > TEAM_BLOB_MAX_BYTES) throw new TeamHttpError('file too large', 'team_project_file_too_large', 413);
+        jobs.push({ file: local, rel: name });
+      } else if (st.isDirectory()) {
+        const listed = await listLocalFolderFiles(local, {
+          maxFileBytes: TEAM_BLOB_MAX_BYTES,
+          skipDirNames: FOLDER_ZIP_SHARED_SKIP_DIR_NAMES,
+          artifactDirNames: FOLDER_ZIP_PROJECT_ARTIFACT_DIR_NAMES,
+        });
+        for (const f of listed.files) jobs.push({ file: f.localPath, rel: `${name}/${f.zipPath}` });
+        for (const dir of listed.skippedDirs) skippedDirs.push(`${name}/${dir}`);
       }
     }
-  };
-  for (const local of localPaths) {
-    const st = await fs.stat(local).catch(() => null);
-    if (!st) continue;
-    if (st.isDirectory()) await walk(local, path.basename(local));
-    else if (st.isFile()) await put(local, path.basename(local));
+  } catch (error) {
+    if (isFolderZipTooLargeError(error)) throw new TeamHttpError(describeTooLarge(error, '上传'), 'team_project_file_too_large', 413);
+    throw error;
   }
-  return { uploaded, skippedDirs };
+  let next = 0;
+  const worker = async () => {
+    while (next < jobs.length) {
+      const { file, rel } = jobs[next++]!;
+      const target = base ? `${base}/${rel}` : rel;
+      await teamPutFile(`/team/v1/project-resources/${resourceId}/files/content?path=${encodeURIComponent(target)}`, file);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(SHARED_UPLOAD_CONCURRENCY, jobs.length) }, worker));
+  return { uploaded: jobs.length, skippedDirs };
 }
 
 const TEAM_NOTIFY_KINDS = new Set(['done', 'error', 'needs-reply']);

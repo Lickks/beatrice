@@ -59,12 +59,14 @@ afterEach(async () => {
 });
 
 describe('uploadFolderAsBlob', () => {
-  it('zips the folder without node_modules and streams it as <name>.zip', async () => {
+  it('zips the folder without node_modules or .git and streams it as <name>.zip', async () => {
     const root = path.join(await tmpDir(), 'chip-proj');
     await fs.mkdir(path.join(root, 'src'), { recursive: true });
     await fs.mkdir(path.join(root, 'node_modules', 'dep'), { recursive: true });
     await fs.writeFile(path.join(root, 'src', 'top.v'), 'module top; endmodule\n');
     await fs.writeFile(path.join(root, 'node_modules', 'dep', 'index.js'), 'x');
+    await fs.mkdir(path.join(root, '.git'), { recursive: true });
+    await fs.writeFile(path.join(root, '.git', 'HEAD'), 'ref: refs/heads/main\n');
     uploadStream.mockResolvedValue({ id: 'tblob_1' });
     let packedBytes: Buffer | null = null;
     uploadStream.mockImplementation(async (_spaceId: string, archivePath: string) => {
@@ -72,7 +74,9 @@ describe('uploadFolderAsBlob', () => {
       return { id: 'tblob_1' };
     });
 
-    expect(await uploadFolderAsBlob('tsp', root)).toEqual({ blob: { id: 'tblob_1' }, skippedDirs: ['node_modules'] });
+    const result = await uploadFolderAsBlob('tsp', root);
+    expect(result.blob).toEqual({ id: 'tblob_1' });
+    expect(result.skippedDirs.sort()).toEqual(['.git', 'node_modules']);
     const [spaceId, , file] = uploadStream.mock.calls[0] as [
       string,
       string,
@@ -86,6 +90,7 @@ describe('uploadFolderAsBlob', () => {
     expect(data.subarray(0, 2).toString()).toBe('PK');
     expect(data.includes(Buffer.from('src/top.v'))).toBe(true);
     expect(data.includes(Buffer.from('node_modules'))).toBe(false);
+    expect(data.includes(Buffer.from('.git/HEAD'))).toBe(false);
   });
 
   it('uploads a valid empty zip for an empty folder and rejects a missing one', async () => {
