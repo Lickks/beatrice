@@ -51,6 +51,8 @@ interface PendingAwbCapture {
   sessionId: string;
   workdir: string;
   workspaceName: string;
+  /** logicalWorkspaceKey：同一工作区的收尾与下一轮开始按它排队。 */
+  workspaceKey: string;
   anchorClientId: string;
   /** 落 turn_change_sets 的 provider 归属。 */
   agentKind: TurnChangeProvider;
@@ -66,6 +68,12 @@ interface PendingAwbCapture {
 
 const pendingBySession = new Map<string, PendingAwbCapture>();
 const generationBySession = new Map<string, number>();
+/**
+ * 每个工作区还在读改后内容的收尾。下一轮（同会话排队的消息、或同工作区别的会话）开始前
+ * 要等它们读完：否则下一轮已经在写盘，上一张卡会读到下一轮的内容，两轮还会互标并发、都不能撤销。
+ * 等的只是收尾的有限次读文件，不是一整轮对话。
+ */
+const finalizingByWorkspace = new Map<string, Set<Promise<void>>>();
 
 function logicalWorkspaceKey(
   credentials: { nodeId: string; operator: string },
@@ -185,11 +193,15 @@ export async function beginAwbRemoteTurnChangeCapture(opts: {
     pendingBySession.delete(opts.sessionId);
   }
 
+  const workspaceKey = logicalWorkspaceKey(credentials, workdir);
+  const finalizing = finalizingByWorkspace.get(workspaceKey);
+  if (finalizing?.size) await Promise.allSettled([...finalizing]);
+
   const generation = (generationBySession.get(opts.sessionId) ?? 0) + 1;
   generationBySession.set(opts.sessionId, generation);
 
   const workspaceLease = beginLogicalTurnChangeSetWorkspace(
-    logicalWorkspaceKey(credentials, workdir),
+    workspaceKey,
     opts.sessionId,
     workdir,
   );
@@ -198,6 +210,7 @@ export async function beginAwbRemoteTurnChangeCapture(opts: {
     sessionId: opts.sessionId,
     workdir,
     workspaceName: parseAwbWorkdir(workdir),
+    workspaceKey,
     anchorClientId: opts.anchorClientId,
     agentKind: opts.agentKind,
     createdAt: Date.now(),
@@ -321,15 +334,35 @@ async function buildCapturedPatch(pending: PendingAwbCapture): Promise<string> {
  * Finish the AWB capture after the product turn ends. Only re-reads paths that
  * were preimaged on tool_use (original local semantics).
  */
-export async function finalizeAwbRemoteTurnChangeCapture(
+export function finalizeAwbRemoteTurnChangeCapture(
   sessionId: string,
   terminalState: 'complete' | 'partial',
   providerTurnId?: string | null,
 ): Promise<void> {
   const pending = pendingBySession.get(sessionId);
-  if (!pending || pending.finalized) return;
+  if (!pending || pending.finalized) return Promise.resolve();
   pending.finalized = true;
   pendingBySession.delete(sessionId);
+  // 同步登记，调用方 void 掉也不影响下一轮 begin 等到它。
+  const run = finalizeCapture(sessionId, pending, terminalState, providerTurnId);
+  const inflight = finalizingByWorkspace.get(pending.workspaceKey) ?? new Set<Promise<void>>();
+  finalizingByWorkspace.set(pending.workspaceKey, inflight);
+  inflight.add(run);
+  void run.finally(() => {
+    inflight.delete(run);
+    if (!inflight.size && finalizingByWorkspace.get(pending.workspaceKey) === inflight) {
+      finalizingByWorkspace.delete(pending.workspaceKey);
+    }
+  });
+  return run;
+}
+
+async function finalizeCapture(
+  sessionId: string,
+  pending: PendingAwbCapture,
+  terminalState: 'complete' | 'partial',
+  providerTurnId: string | null | undefined,
+): Promise<void> {
 
   // 身份闸(operator + node)而非 generation:node token 每 15 分钟续期一次,按
   // generation 判会把跨越续期的长回合整轮丢掉 —— 用户看到的是"明明编辑了,消息

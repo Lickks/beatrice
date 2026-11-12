@@ -263,4 +263,37 @@ describe('remoteTurnChangeCapture (per-path, original semantics)', () => {
     await finalizeAwbRemoteTurnChangeCapture('sess-1', 'complete', null);
     expect(awbReadFile).toHaveBeenCalledWith('awb://app', rel);
   });
+
+  // 排队的下一条消息不能在上一轮还在读改后内容时就开跑：否则上一张卡会读到下一轮写的内容。
+  it('next begin on the same workspace waits for the previous finalize to finish reading', async () => {
+    awbReadFile.mockReset();
+    await beginAwbRemoteTurnChangeCapture({
+      sessionId: 'sess-1',
+      workDir: 'awb://app',
+      anchorClientId: 'client-1',
+      agentKind: 'claude-code',
+    });
+    recordAwbRemotePreimage('sess-1', 'a.txt', { exists: true, text: 'old\n' });
+    let releaseRead: (value: unknown) => void = () => {};
+    awbReadFile.mockImplementationOnce(
+      () => new Promise((resolve) => { releaseRead = resolve; }),
+    );
+    void finalizeAwbRemoteTurnChangeCapture('sess-1', 'complete', null);
+
+    let begun = false;
+    const nextBegin = beginAwbRemoteTurnChangeCapture({
+      sessionId: 'sess-1',
+      workDir: 'awb://app',
+      anchorClientId: 'client-2',
+      agentKind: 'claude-code',
+    }).then(() => { begun = true; });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(begun).toBe(false);
+
+    releaseRead({ content: 'new\n', size: 4 });
+    await nextBegin;
+    expect(begun).toBe(true);
+    expect(ingestRemoteTurnChangeSet).toHaveBeenCalledTimes(1);
+    clearAwbRemoteTurnChangeCapture('sess-1');
+  });
 });
