@@ -126,7 +126,6 @@ export interface TeamGoal {
   stall_threshold: number;
   ladder_level: number;
   no_progress: number;
-  idle_level: number;
   /** 连续几次评估没通过（到 3 暂停） */
   evaluation_streak: number;
   next_iteration_at: string | null;
@@ -240,7 +239,8 @@ export type GoalWait =
   | { kind: 'starting' }
   | { kind: 'waiting'; issues: string[]; until: string | null; reason: string; since: string }
   | { kind: 'throttled'; until: string; limit: number }
-  | { kind: 'backoff'; until: string; idle_level: number }
+  | { kind: 'stalled'; since: string }
+  | { kind: 'retry'; until: string }
   | { kind: 'iterating'; iteration: number; role: IterationRole; run_id: string | null; run_status: string | null }
   | { kind: 'quota'; iteration: number; role: IterationRole; until: string }
   | { kind: 'work'; iteration: number; role: IterationRole; runs: number }

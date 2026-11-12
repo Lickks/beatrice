@@ -1605,8 +1605,6 @@ class TeamGoal(ControlBase):
     evaluation_streak: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     #: 下一轮最早什么时候开；NULL = 立即
     next_iteration_at: Mapped[str | None] = mapped_column(TS, nullable=True)
-    #: 空转退避档位（0 = 不退避）；有事件清零
-    idle_level: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     #: 上一轮开始以来来过的事件原因（issue_done、comment、merged……），下一轮开头带上、立即开轮
     pending_reasons_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
     #: 负责人交代「在等」：``{issues: [任务 id], until, reason, since, woke}``；等的任务变了 / 有人回话 / 交付 /
@@ -1681,7 +1679,7 @@ class TeamGoalIteration(ControlBase):
     #: work（负责人推进）/ restart（阶梯第 1 级：新会话清空重来）/ escalate（阶梯第 2 级的收尾）
     role: Mapped[str] = mapped_column(String(16), nullable=False, default="work")
     run_id: Mapped[str | None] = _id(nullable=True)
-    #: 开这一轮的原因（started / event / backoff / human …）
+    #: 开这一轮的原因（started / retry / 事件……）
     reasons_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
     #: running（负责人运行在跑）/ work（等别的运行）/ evaluating（评估在跑）/ done / abandoned（运行没跑成，环境问题）
     phase: Mapped[str] = mapped_column(String(16), nullable=False, default="running")

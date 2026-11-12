@@ -17,6 +17,7 @@
 --   团队协作 · 目标（ADR-0047）：负责人有事才醒
 --     team_goals 新增 wait_json                   负责人交代的「在等」（等哪几个任务、到哪天再看）；存量为空
 --     team_goal_iterations 新增 next_json         每一轮收尾交代的下一步；存量为空
+--     team_goals 删掉 idle_level                  没进展不再按档位退避，改成停下等动静
 --   团队协作 · 项目仓库：
 --     team_vcs_connections 新增 repo_namespace  「在 GitLab 上新建」的项目仓库建在哪个组；存量为空（还没设）
 --     team_runs 新增 push_json                    运行结束推任务分支的结果；存量为空（没推过）
@@ -371,6 +372,13 @@ SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_iterations' AND COLUMN_NAME = 'next_json') = 0,
     'ALTER TABLE team_goal_iterations ADD COLUMN next_json JSON NULL AFTER ledger_missing',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'idle_level') = 1,
+    'ALTER TABLE team_goals DROP COLUMN idle_level',
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;

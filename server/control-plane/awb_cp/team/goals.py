@@ -121,7 +121,7 @@ def goal_views(session: Session, goals: list[tm.TeamGoal]) -> list[dict[str, Any
             "proposer_id": g.proposer_id, "proposer_name": display_name(session, g.proposer_id),
             "due_date": g.due_date, "stall_threshold": int(g.stall_threshold),
             "ladder_level": int(g.ladder_level or 0), "no_progress": int(g.no_progress or 0),
-            "idle_level": int(g.idle_level or 0), "evaluation_streak": int(g.evaluation_streak or 0), "next_iteration_at": g.next_iteration_at,
+            "evaluation_streak": int(g.evaluation_streak or 0), "next_iteration_at": g.next_iteration_at,
             "pending_reasons": list(g.pending_reasons_json or []), "iteration_count": int(iterations.get(g.id, 0)),
             "issue_count": int(counts.get(g.id, 0)), "created_at": g.created_at, "updated_at": g.updated_at,
             "token_budget": g.token_budget,
@@ -625,7 +625,7 @@ def create_goal(session: Session, ctx: TeamContext, *, space_id: str, actor_type
     goal = tm.TeamGoal(
         id=new_id("tgoal"), space_id=space_id, owner_type=owner_type,
         owner_id=owner_id, proposer_id=proposer_id, created_by_type=actor_type, created_by_id=actor_id,
-        status="running", ladder_level=0, no_progress=0, best_passed=0, idle_level=0, evaluation_streak=0,
+        status="running", ladder_level=0, no_progress=0, best_passed=0, evaluation_streak=0,
         pending_reasons_json=[], revision=1, created_at=now, updated_at=now, **fields)
     session.add(goal)
     session.flush()

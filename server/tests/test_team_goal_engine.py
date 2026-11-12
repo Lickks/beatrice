@@ -12,7 +12,7 @@ from sqlalchemy import create_engine, inspect, text
 from awb_cp.control_store import ControlStore
 from awb_cp.team import models as tm
 from awb_cp.team.core import iso, iso_after, new_token, parse_iso, now_dt, sha256_hex
-from awb_cp.team.goal_engine import BACKOFF, goal_prompt
+from awb_cp.team.goal_engine import RETRY_SECONDS, goal_prompt
 from awb_cp.team.goals import ledger_update
 from test_team_goals import Env
 
@@ -72,8 +72,9 @@ def not_met(missing: str = "tests pass", ok: str = "") -> dict:
 
 def iterate(e: Env, gid: str, verdict: dict | None = None, *, output: str = "", ledger: bool = True,
             audit: str = "every condition checked") -> tm.TeamGoalIteration:
-    """跑完整一轮：开轮 → 负责人（交审计）→ 运行结束 → 评估交结论 → 结算。``verdict`` 为空 = 本轮没交。"""
-    e.set_goal(gid, next_iteration_at=None)
+    """跑完整一轮：开轮 → 负责人（交审计）→ 运行结束 → 评估交结论 → 结算。``verdict`` 为空 = 本轮没交。
+    上一轮没进展卡住了的，当作来了动静（清掉卡住）再开。"""
+    e.set_goal(gid, next_iteration_at=None, wait_json=None)
     step(e, gid)
     it = latest(e, gid)
     assert it.phase == "running", it.phase
@@ -156,7 +157,7 @@ def test_iteration_waits_for_work_then_an_independent_evaluation_decides() -> No
     assert attempt["status"] == "failed" and "README has a usage section: 2 tests fail" in attempt["detail"]
     assert "evaluation_failed" in e.get(gid).pending_reasons_json
     # 下一轮负责人看得到评估的发现
-    e.set_goal(gid, next_iteration_at=None)
+    e.set_goal(gid, next_iteration_at=None, wait_json=None)
     step(e, gid)
     with e.h.ctx.session() as s:
         prompt = goal_prompt(s, s.get(tm.TeamRun, latest(e, gid).run_id))
@@ -219,7 +220,7 @@ def test_evaluation_sessions_stay_separate_from_the_owner() -> None:
         s.get(tm.TeamRun, first.run_id).session_id = "owner-session"
         s.get(tm.TeamRun, first.evaluation_run_id).session_id = "eval-session"
         s.get(tm.TeamRun, first.evaluation_run_id).completed_at = iso_after(5)
-    e.set_goal(gid, next_iteration_at=None)
+    e.set_goal(gid, next_iteration_at=None, wait_json=None)
     step(e, gid)
     with e.h.ctx.session() as s:
         runs = e.h.ctx.services["runs"]
@@ -263,18 +264,28 @@ def test_goal_stop_and_owner_only_tools() -> None:
     assert e.get(gid).paused_at is None
 
 
-def test_events_cut_the_backoff_and_hourly_cap() -> None:
+def test_no_progress_stalls_until_anything_happens_and_hourly_cap() -> None:
     e = Env()
     g = e.goal()
     gid = g["id"]
-    iterate(e, gid)
-    iterate(e, gid)
+    it = iterate(e, gid)
+    # 没进展又没交代在等 = 卡住了：不定时重开，停下等动静
     row = e.get(gid)
-    assert row.idle_level == 2 and parse_iso(row.next_iteration_at) > now_dt()
+    assert row.wait_json["stuck"] is True and row.next_iteration_at is None
+    assert e.detail(gid)["wait"]["kind"] == "stalled"
+    for _ in range(2):
+        step(e, gid)
+    assert latest(e, gid).seq == it.seq
+    # 目标下任何任务有动静就醒：先是有人在任务上回话
     issue = e.post(f"/spaces/{e.space}/issues", {"title": "child", "goal_id": gid})
+    e.post(f"/issues/{issue['id']}/comments", {"content": "fyi"})
+    step(e, gid)
+    assert "issue_comment" in latest(e, gid).reasons_json
+    finish(e, latest(e, gid).run_id)
+    step(e, gid)
+    assert e.get(gid).wait_json["stuck"] is True
     e.req("PATCH", f"/issues/{issue['id']}", {"status": "in_review"})
-    row = e.get(gid)
-    assert row.pending_reasons_json == ["issue_in_review"] and row.idle_level == 0
+    assert e.get(gid).pending_reasons_json == ["issue_in_review"]
     step(e, gid)
     assert latest(e, gid).reasons_json == ["issue_in_review"]
     with e.h.ctx.session() as s:
@@ -302,10 +313,10 @@ def test_ladder_starts_over_in_a_fresh_session_then_escalates() -> None:
     g = e.goal(stall_threshold=2)
     gid = g["id"]
     first = iterate(e, gid)
-    assert e.get(gid).ladder_level == 0 and e.get(gid).idle_level == 1
+    assert e.get(gid).ladder_level == 0 and e.get(gid).wait_json["stuck"] is True
     iterate(e, gid)
     row = e.get(gid)
-    assert row.ladder_level == 1 and row.idle_level == 0  # 升一级就立刻重来，不退避
+    assert row.ladder_level == 1 and row.wait_json is None  # 升一级就立刻重来，不停下
     assert parse_iso(row.next_iteration_at) <= now_dt()
     assert [u["event"] for u in e.detail(gid)["updates"]][-1] == "ladder"
     # 第 1 级：负责人在新会话里只凭账本重来；这一轮作废（环境问题）就再重来一次
@@ -329,7 +340,7 @@ def test_ladder_starts_over_in_a_fresh_session_then_escalates() -> None:
         assert "Starting over" not in goal_prompt(s, run)
     assert e.get(gid).ladder_level == 2
     # 第 2 级：最后一轮要员工交决策包；没交也照样暂停找人
-    e.set_goal(gid, next_iteration_at=None)
+    e.set_goal(gid, next_iteration_at=None, wait_json=None)
     step(e, gid)
     it = latest(e, gid)
     assert it.role == "escalate"
@@ -364,10 +375,10 @@ def test_environment_failures_do_not_count_and_retries_are_followed() -> None:
     step(e, gid)
     it = latest(e, gid)
     row = e.get(gid)
-    assert it.phase == "abandoned" and (row.no_progress, row.idle_level) == (0, 1)
-    assert 50 <= (parse_iso(row.next_iteration_at) - now_dt()).total_seconds() <= BACKOFF[1]
+    assert it.phase == "abandoned" and row.no_progress == 0
+    assert RETRY_SECONDS - 10 <= (parse_iso(row.next_iteration_at) - now_dt()).total_seconds() <= RETRY_SECONDS
     # 任务本身失败：算一轮无进展，失败原因进账本
-    e.set_goal(gid, next_iteration_at=None)
+    e.set_goal(gid, next_iteration_at=None, wait_json=None)
     step(e, gid)
     finish(e, latest(e, gid).run_id, status="failed", failure="agent_error.tool")
     step(e, gid)
@@ -385,7 +396,7 @@ def test_missing_ledger_falls_back_and_counts_as_no_progress() -> None:
     attempt = e.detail(gid)["ledger"]["attempts"][0]
     assert (attempt["title"], attempt["status"]) == ("Did a few things", "partial")
     # 里程碑完成算进展
-    e.set_goal(gid, next_iteration_at=None)
+    e.set_goal(gid, next_iteration_at=None, wait_json=None)
     step(e, gid)
     write_ledger(e, gid, milestones=[{"title": "draft written", "status": "done"}])
     finish(e, latest(e, gid).run_id)
@@ -400,7 +411,7 @@ def test_a_round_that_moved_something_counts_as_progress() -> None:
     it = iterate(e, gid)
     assert it.progress is False and e.get(gid).no_progress == 1
     # 这一轮在目标下建了任务（还没人做、也没验收）：有进展
-    e.set_goal(gid, next_iteration_at=None)
+    e.set_goal(gid, next_iteration_at=None, wait_json=None)
     step(e, gid)
     issue = e.post(f"/spaces/{e.space}/issues", {"title": "write temp.py", "goal_id": gid})
     write_ledger(e, gid)
@@ -408,7 +419,7 @@ def test_a_round_that_moved_something_counts_as_progress() -> None:
     step(e, gid)
     assert latest(e, gid).progress is True and e.get(gid).no_progress == 0
     # 这一轮目标下的任务运行跑完了（里程碑还没标、也没交审计）：有进展
-    e.set_goal(gid, next_iteration_at=None)
+    e.set_goal(gid, next_iteration_at=None, wait_json=None)
     step(e, gid)
     work = f"trun_{uuid.uuid4().hex}"
     with e.h.ctx.session() as s:
@@ -729,7 +740,7 @@ def test_only_shared_state_counts_and_evaluation_sees_what_was_pushed() -> None:
 
 def _wait_round(e: Env, gid: str, nxt: dict) -> tm.TeamGoalIteration:
     """开一轮，负责人经工具写账本并交代 ``next``，运行结束、结算。"""
-    e.set_goal(gid, next_iteration_at=None)
+    e.set_goal(gid, next_iteration_at=None, wait_json=None)
     step(e, gid)
     it = latest(e, gid)
     out = e.tool(token_for(e, it.run_id), "goal_ledger_update",

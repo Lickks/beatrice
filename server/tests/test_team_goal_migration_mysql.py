@@ -28,7 +28,7 @@ OLD_GOAL_COLUMNS = (
 )
 #: 1.6.0 之后加的列（退回 1.6.0 时删掉）
 NEW_GOAL_COLUMNS = ("done_when", "stop_if", "evaluation_streak", "ladder_level", "no_progress", "best_passed",
-                    "next_iteration_at", "idle_level", "pending_reasons_json", "last_digest_at", "budget_warned_at")
+                    "next_iteration_at", "pending_reasons_json", "last_digest_at", "budget_warned_at")
 
 
 def _exec(config: Any, sql: str) -> None:

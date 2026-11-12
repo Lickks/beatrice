@@ -4,16 +4,16 @@
 
 1. 开轮：running 的目标没有进行中的一轮、到了 ``next_iteration_at``（或来过事件）→ 给负责人入队一次 ``kind="goal"`` 运行。
    负责人在自己的空工作区里拆任务、验收任务，不直接改项目代码。
-2. ``running``：等这次运行结束；重试沿 ``retry_of_run_id`` 往下跟。环境类失败（节点掉线、额度……）这一轮作废、退避后重开，
+2. ``running``：等这次运行结束；重试沿 ``retry_of_run_id`` 往下跟。环境类失败（节点掉线、额度……）这一轮作废、隔一会儿重开，
    不算无进展。
 3. ``work``：等目标下其它排队 / 在跑的运行（负责人派出的任务）清空。
 4. ``evaluating``：负责人本轮 ``goal_submit`` 交了完成审计 → 用负责人那名员工的全新会话开一次评估运行（``goal_role=evaluate``），
    它读代码、跑命令，用 ``goal_evaluation_report`` 交结论。
 5. 结算：``met`` → 直接 achieved；``stop`` → 暂停；``not_met`` → 逐条理由记进账本、立即开下一轮，连续
    :data:`~awb_cp.team.goals.EVALUATION_CAP` 次不过就暂停。进展 = 本轮有里程碑完成或评估满足的条数超过历史最好。
-   负责人用 ``goal_ledger_update.next`` 交代下一步（``next_json``），没交代算接着干：接着干走换路阶梯和退避——连续
-   ``stall_threshold`` 轮无进展升一级（1 不接旧会话、只凭账本清空重来，2 收窄找人），有进展回 0；有进展或来过事件
-   立即开，否则按 :data:`BACKOFF` 退避。在等（等哪几个任务、等到哪天）记到目标上（``wait_json``），不定时开轮、
+   负责人用 ``goal_ledger_update.next`` 交代下一步（``next_json``），没交代算接着干：有进展或来过事件立即开下一轮；
+   没进展就是卡住了，不定时重开，停下等目标下任何动静（``wait_json.stuck``）。换路阶梯：连续 ``stall_threshold`` 轮
+   无进展升一级（1 不接旧会话、只凭账本清空重来，2 收窄找人），有进展回 0。在等（等哪几个任务、等到哪天）记到目标上（``wait_json``），不定时开轮、
    不计无进展，等的任务变了或有人在上面回话、有交付 / 失败 / 评估结果、人在目标上留言或到了 ``until`` 才叫醒。
    等人走任务阻塞：任务标 blocked、写明找谁做什么，那个人收「解阻请求」。
 
@@ -48,8 +48,10 @@ from awb_cp.team.core import (
 
 log = logging.getLogger("awb.cp.team.goal_engine")
 
-#: 空转退避（秒），按 ``idle_level`` 取；有事件清零
-BACKOFF = (0, 60, 300, 1800, 7200, 21600)
+#: 运行没跑成（节点掉线、额度……）、开轮入队失败时，隔这么久重开
+RETRY_SECONDS = 300
+#: 负责人那名员工叫不起来（停用、没权限）时，隔这么久再看
+UNRUNNABLE_SECONDS = 21600
 #: ponytail: 每个目标每小时最多自动开这么多轮（事件风暴兜底）；人发起的不受限
 AUTO_STARTS_PER_HOUR = 6
 #: 「在等」最多等多久再看一次（until 不能比这更远）
@@ -165,6 +167,8 @@ def wait_state(session: Session, goal: tm.TeamGoal) -> dict[str, Any] | None:
     it = open_iteration(session, goal.id)
     if it is None:
         wait = goal.wait_json or {}
+        if wait.get("stuck") and not wait.get("woke"):
+            return {"kind": "stalled", "since": wait.get("since")}
         if wait and not wait.get("woke") and not _wait_over(wait):
             return {"kind": "waiting", "issues": list(wait.get("issues") or []), "until": wait.get("until"),
                     "reason": wait.get("reason") or "", "since": wait.get("since")}
@@ -174,7 +178,7 @@ def wait_state(session: Session, goal: tm.TeamGoal) -> dict[str, Any] | None:
         if goal.pending_reasons_json or wait:
             # 有事要开却还没开：撞上了每小时自动开轮的上限
             return {"kind": "throttled", "until": goal.next_iteration_at, "limit": AUTO_STARTS_PER_HOUR}
-        return {"kind": "backoff", "until": goal.next_iteration_at, "idle_level": int(goal.idle_level or 0)}
+        return {"kind": "retry", "until": goal.next_iteration_at}
     base = {"iteration": int(it.seq), "role": it.role}
     if it.phase == "running":
         run = _follow(session, it.run_id)
@@ -197,10 +201,11 @@ ALWAYS_WAKE = frozenset({"issue_in_review", "issue_done", "issue_failed", "evalu
 
 
 def _wakes(wait: dict[str, Any], reason: str, issue_id: str | None) -> bool:
-    """在等时，这个事件叫不叫得醒负责人：人发起的、:data:`ALWAYS_WAKE`、等的任务变了或有人在上面回话。"""
+    """在等时，这个事件叫不叫得醒负责人：人发起的、:data:`ALWAYS_WAKE`、等的任务变了或有人在上面回话。
+    卡住（``stuck``：上一轮没进展又没交代在等）的来什么动静都醒。"""
     from awb_cp.team.goals import HUMAN_REASONS
 
-    return reason in HUMAN_REASONS or reason in ALWAYS_WAKE or (
+    return bool(wait.get("stuck")) or reason in HUMAN_REASONS or reason in ALWAYS_WAKE or (
         bool(issue_id) and issue_id in (wait.get("issues") or []))
 
 
@@ -210,7 +215,7 @@ def _wakes(wait: dict[str, Any], reason: str, issue_id: str | None) -> bool:
 
 
 def _moved(session: Session, goal: tm.TeamGoal, it: tm.TeamGoalIteration) -> bool:
-    """这一轮动过东西没有（换路阶梯和退避用的「进展」）：目标下建了任务、目标下有任务运行跑完、或有里程碑完成。
+    """这一轮动过东西没有（换路阶梯和卡住用的「进展」）：目标下建了任务、目标下有任务运行跑完、或有里程碑完成。
     只写账本、复述计划不算；评估多满足几条在 _settle 里另算。"""
     I, R, L = tm.TeamIssue, tm.TeamRun, tm.TeamGoalLedgerEntry
     checks = (
@@ -237,7 +242,7 @@ class GoalEngine:
         prev = g._snapshot(goal)  # noqa: SLF001
         values: dict[str, Any] = {
             "pending_reasons_json": list(dict.fromkeys([*(goal.pending_reasons_json or []), reason])),
-            "idle_level": 0, "next_iteration_at": None}
+            "next_iteration_at": None}
         wait = goal.wait_json
         if wait and not wait.get("woke") and _wakes(wait, reason, issue_id):
             values["wait_json"] = {**wait, "woke": True}
@@ -296,7 +301,7 @@ class GoalEngine:
                 # 最早那轮滑出一小时窗口的时刻
                 free = parse_iso(recent[-1])
                 goal.next_iteration_at = iso_after(max(0.0, 3600 - (now_dt() - free).total_seconds())) \
-                    if free is not None else iso_after(BACKOFF[2])
+                    if free is not None else iso_after(RETRY_SECONDS)
                 return
         level = int(goal.ladder_level or 0)
         role = "work"
@@ -305,7 +310,7 @@ class GoalEngine:
         elif level == 1 and not self._restarted(session, goal):
             role = "restart"
         goal.wait_json = None
-        self._start(session, goal, role, reasons or ["backoff" if due is not None else "started"])
+        self._start(session, goal, role, reasons or ["retry" if due is not None else "started"])
 
     def _restarted(self, session: Session, goal: tm.TeamGoal) -> bool:
         """第 1 级已经清空重来过：上一轮（作废的不算）就在这一级。"""
@@ -315,13 +320,13 @@ class GoalEngine:
         return last is not None and int(last.ladder_level or 0) >= 1
 
     def _runner(self, session: Session, goal: tm.TeamGoal) -> tuple[str, bool, str | None] | None:
-        """负责人落到的、现在能叫起来的数字员工；叫不起来就排到最长退避后再看。"""
+        """负责人落到的、现在能叫起来的数字员工；叫不起来就隔 :data:`UNRUNNABLE_SECONDS` 再看。"""
         target = owner_target(session, goal)
         employee = session.get(tm.TeamEmployee, target[0]) if target else None
         if employee is None or not can_invoke_employee(session, employee, actor_type=ACTOR_SYSTEM, actor_id="",
                                                        originator_user_id=goal.proposer_id):
             log.info("goal %s: owner %s cannot be run", goal.id, target[0] if target else None)
-            goal.next_iteration_at = iso_after(BACKOFF[-1])
+            goal.next_iteration_at = iso_after(UNRUNNABLE_SECONDS)
             return None
         return target
 
@@ -364,7 +369,7 @@ class GoalEngine:
         it.run_id = result.get("run_id")
         if not it.run_id:
             it.phase, it.finished_at = "abandoned", iso()
-            goal.next_iteration_at = iso_after(BACKOFF[3])
+            goal.next_iteration_at = iso_after(RETRY_SECONDS)
         goal.pending_reasons_json = []
         self._publish(session, goal, it)
 
@@ -424,10 +429,9 @@ class GoalEngine:
                 self._settle(session, goal, it)
 
     def _abandon(self, session: Session, goal: tm.TeamGoal, it: tm.TeamGoalIteration) -> None:
-        """运行没跑成（环境问题、被取消）：这一轮作废，不算无进展，退避后重开。"""
+        """运行没跑成（环境问题、被取消）：这一轮作废，不算无进展，隔 :data:`RETRY_SECONDS` 重开。"""
         it.phase, it.finished_at = "abandoned", iso()
-        goal.idle_level = min(int(goal.idle_level or 0) + 1, len(BACKOFF) - 1)
-        goal.next_iteration_at = iso_after(BACKOFF[goal.idle_level])
+        goal.next_iteration_at = iso_after(RETRY_SECONDS)
         self._publish(session, goal, it)
 
     def _finish(self, session: Session, goal: tm.TeamGoal, it: tm.TeamGoalIteration, run: tm.TeamRun | None, *,
@@ -476,7 +480,7 @@ class GoalEngine:
             if self._apply_verdict(session, goal, it, verdict):
                 return
         elif it.role in ("work", "restart") and (it.next_json or {}).get("action") == "wait":
-            # 在等：不计无进展、不升阶梯、不退避，等的东西变了才醒
+            # 在等：不计无进展、不升阶梯，等的东西变了才醒
             if progress:
                 goal.ladder_level, goal.no_progress = 0, 0
             self._begin_wait(session, goal, it)
@@ -491,12 +495,12 @@ class GoalEngine:
             if goal.no_progress >= max(1, int(goal.stall_threshold or 3)) and int(goal.ladder_level or 0) < 2:
                 goal.ladder_level, goal.no_progress, climbed = int(goal.ladder_level or 0) + 1, 0, True
                 self._ladder_note(session, goal, goal.ladder_level, "")
-        # 下一轮：有进展、来过事件、刚升一级（要换思路）立即开；同一级里没进展就退避
+        # 下一轮：有进展、来过事件、刚升一级（要换思路）立即开；没进展又没交代在等 = 卡住了，停下等任何动静
         if progress or climbed or goal.pending_reasons_json:
-            goal.idle_level, goal.next_iteration_at = 0, iso()
+            goal.next_iteration_at = iso()
         else:
-            goal.idle_level = min(int(goal.idle_level or 0) + 1, len(BACKOFF) - 1)
-            goal.next_iteration_at = iso_after(BACKOFF[goal.idle_level])
+            goal.wait_json = {"issues": [], "until": None, "reason": "", "since": iso(), "woke": False, "stuck": True}
+            goal.next_iteration_at = None
         g._save(session, self.ctx, goal, {}, {"iteration"}, actor_type=ACTOR_SYSTEM, actor_id="")  # noqa: SLF001
 
     def _begin_wait(self, session: Session, goal: tm.TeamGoal, it: tm.TeamGoalIteration) -> None:
@@ -507,7 +511,7 @@ class GoalEngine:
         woke = any(r in HUMAN_REASONS or r in ALWAYS_WAKE for r in goal.pending_reasons_json or [])
         goal.wait_json = {"issues": list(nxt.get("issues") or []), "until": nxt.get("until"), "reason": nxt.get("reason") or "",
                           "since": iso(), "woke": woke}
-        goal.idle_level, goal.next_iteration_at = 0, None
+        goal.next_iteration_at = None
 
     def _apply_verdict(self, session: Session, goal: tm.TeamGoal, it: tm.TeamGoalIteration,
                        verdict: dict[str, Any]) -> bool:
@@ -519,7 +523,7 @@ class GoalEngine:
         if verdict.get("verdict") == "met":
             g.transition(session, self.ctx, goal, "achieved", allowed=("running",), event="achieved",
                          content=summary, actor_type=ACTOR_SYSTEM, actor_id="", run_id=run_id, achieved_at=iso(),
-                         next_iteration_at=None, idle_level=0, ladder_level=0, no_progress=0, evaluation_streak=0)
+                         next_iteration_at=None, ladder_level=0, no_progress=0, evaluation_streak=0)
             self._notify(session, goal, [goal.proposer_id], type="goal_achieved", severity="info",
                          title=f"Goal \"{goal.title}\" was achieved",
                          body=f"The independent evaluation found every done condition met. {summary}".strip())
@@ -626,7 +630,7 @@ class GoalEngine:
 
     def on_comment_created(self, session: Session, comment: Any, issue: tm.TeamIssue, actor_type: str = "",
                            actor_id: str = "", **_: Any) -> None:
-        """在等时：在等的任务上有人（不是负责人自己）回话，叫醒负责人。不在等时任务评论不叫醒目标。"""
+        """在等时：在等的任务上（卡住时目标下任何任务上）有人（不是负责人自己）回话，叫醒负责人。"""
         if not issue.goal_id:
             return
         goal = session.get(tm.TeamGoal, issue.goal_id)
@@ -636,7 +640,7 @@ class GoalEngine:
         target = owner_target(session, goal)
         if target is not None and actor_id == target[0]:
             return
-        if issue.id in (wait.get("issues") or []):
+        if wait.get("stuck") or issue.id in (wait.get("issues") or []):
             self.mark_event(session, goal, "issue_comment", issue_id=issue.id)
 
     def _notify(self, session: Session, goal: tm.TeamGoal, recipients: list[str], **kw: Any) -> None:

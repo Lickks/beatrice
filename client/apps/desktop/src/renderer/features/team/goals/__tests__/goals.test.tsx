@@ -40,7 +40,7 @@ const goal = (over: Partial<TeamGoal>): TeamGoal => ({
   id: 'g1', space_id: 's1', title: 'Sign-off', description: '', status: 'running',
   scope: 'web/**', constraints: 'no bulk conversion scripts', done_when: 'npm run build exits 0', stop_if: '',
   owner_type: 'employee', owner_id: 'e1', owner_name: 'Eve', proposer_id: 'u1', proposer_name: 'Alice',
-  due_date: null, stall_threshold: 3, ladder_level: 0, no_progress: 0, idle_level: 0, evaluation_streak: 0,
+  due_date: null, stall_threshold: 3, ladder_level: 0, no_progress: 0, evaluation_streak: 0,
   next_iteration_at: null, pending_reasons: [], iteration_count: 0, issue_count: 0,
   token_budget: null, paused: false, paused_at: null, pause_reason: null, pause_detail: null,
   achieved_at: null, evaluated: null,
@@ -481,6 +481,13 @@ describe('GoalDetailPage', () => {
     expect(waiting.textContent).toContain('wait.waitUntil');
     expect(waiting.getAttribute('title')).toBe('needs repo access');
     expect(screen.queryByTestId('goal-paused-banner')).toBeNull();
+  });
+
+  it('a stalled goal says the last round moved nothing and it goes on when something happens', async () => {
+    respond({ '/team/v1/goals/g1': detail({ wait: { kind: 'stalled', since: '2026-11-12T04:00:00Z' } }) });
+    renderAt('/team/s1/goals/g1');
+    const wait = await screen.findByTestId('goal-wait');
+    expect(wait.textContent).toContain('wait.stalled');
   });
 
   it('a throttled goal shows when the next iteration starts instead of "starting now"', async () => {

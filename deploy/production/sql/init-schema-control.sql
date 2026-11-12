@@ -737,7 +737,6 @@ CREATE TABLE IF NOT EXISTS team_goals (
 	best_passed INTEGER NOT NULL DEFAULT 0, 
 	evaluation_streak INTEGER NOT NULL DEFAULT 0, 
 	next_iteration_at VARCHAR(40), 
-	idle_level INTEGER NOT NULL DEFAULT 0, 
 	pending_reasons_json JSON NOT NULL, 
 	wait_json JSON, 
 	last_digest_at VARCHAR(40), 

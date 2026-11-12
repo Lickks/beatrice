@@ -167,7 +167,8 @@
   "wait": {
     "paused": "Paused",
     "starting": "Next iteration starting soon",
-    "backoff": "Nothing to do for now; check again {{time}}",
+    "stalled": "The last iteration moved nothing; continues when something happens",
+    "retry": "The last iteration did not run; retrying {{time}}",
     "iterating": "Iteration {{n}} in progress",
     "quota": "Quota used up; resumes after {{time}}",
     "work": "Iteration {{n}}: waiting for {{runs}} runs to finish",

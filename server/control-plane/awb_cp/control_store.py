@@ -42,6 +42,8 @@ _RETIRED_TEAM_COLUMNS = (
     ("team_employees", "custom_args_json", "custom_args"),
     # 数字员工不再有自己的额度（用量记在叫它干活的人头上），「员工额度用到 80% / 用完」的通知去重记录不要了
     ("team_employees", "quota_alert_window", None),
+    # 目标没进展不再按档位退避（ADR-0047），空转退避档位不要了
+    ("team_goals", "idle_level", None),
     # 模板安装改成每名数字员工各选引擎、模型，安装记录上的一套不再有意义
     ("team_template_installs", "engine", None),
     ("team_template_installs", "model", None),
@@ -559,7 +561,7 @@ class ControlStore:
         session.execute(text(
             "UPDATE team_goals SET status = CASE status WHEN 'planning' THEN 'running' WHEN 'active' THEN 'running' "
             "WHEN 'in_review' THEN 'achieved' ELSE status END, next_iteration_at = NULL, ladder_level = 0, "
-            "no_progress = 0, best_passed = 0, idle_level = 0, evaluation_streak = 0, pending_reasons_json = '[]'"))
+            "no_progress = 0, best_passed = 0, evaluation_streak = 0, pending_reasons_json = '[]'"))
         for gid, space_id, plan, stop_when in session.execute(text(
                 "SELECT id, space_id, plan, stop_when FROM team_goals")).all():
             if (stop_when or "").strip():

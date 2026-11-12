@@ -206,11 +206,11 @@ def test_changes_are_noted_on_the_timeline() -> None:
 def test_human_events_reset_the_ladder() -> None:
     e = Env()
     g = e.goal()
-    e.set_goal(g["id"], ladder_level=2, no_progress=1, idle_level=4, next_iteration_at=iso_after(3600),
+    e.set_goal(g["id"], ladder_level=2, no_progress=1, next_iteration_at=iso_after(3600),
                pending_reasons_json=[])
     e.post(f"/goals/{g['id']}/comments", {"content": "try the cache"}, e.bob)
     row = e.get(g["id"])
-    assert (row.ladder_level, row.no_progress, row.idle_level, row.next_iteration_at) == (0, 0, 0, None)
+    assert (row.ladder_level, row.no_progress, row.next_iteration_at) == (0, 0, None)
     assert row.pending_reasons_json == ["comment"]
     e.set_goal(g["id"], ladder_level=2, pending_reasons_json=[])
     with e.h.ctx.session() as s:

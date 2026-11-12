@@ -314,7 +314,7 @@ function StatusLine({ goal }: { goal: GoalDetail }) {
   let text: ReactNode = '';
   if (wait?.kind === 'waiting') text = <WaitingOn wait={wait} issues={goal.issues} />;
   else if (wait?.kind === 'throttled') text = t('wait.throttled', { limit: wait.limit, time: fmtTime(wait.until) });
-  else if (wait?.kind === 'backoff' || wait?.kind === 'quota') text = t(`wait.${wait.kind}`, { time: fmtTime(wait.until) });
+  else if (wait?.kind === 'retry' || wait?.kind === 'quota') text = t(`wait.${wait.kind}`, { time: fmtTime(wait.until) });
   else if (wait?.kind === 'iterating') text = t('wait.iterating', { n: wait.iteration });
   else if (wait?.kind === 'work') text = t('wait.work', { n: wait.iteration, runs: wait.runs });
   else if (wait?.kind === 'evaluating') text = t('wait.evaluating', { n: wait.iteration });

@@ -164,7 +164,8 @@
   "wait": {
     "paused": "已暫停",
     "starting": "馬上開下一輪",
-    "backoff": "暫時沒事可做，{{time}} 再看",
+    "stalled": "上一輪沒進展，有新動靜再接著推",
+    "retry": "上一輪沒跑起來，{{time}} 再試",
     "iterating": "第 {{n}} 輪進行中",
     "quota": "額度用完，{{time}} 恢復後繼續",
     "work": "第 {{n}} 輪：等 {{runs}} 個執行跑完",
