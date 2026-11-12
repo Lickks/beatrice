@@ -1150,6 +1150,34 @@ def register_tools(ctx: TeamContext) -> None:
                            proposer_id=ident.employee_id, body=body)
         return goal_detail(session, goal)
 
+    @tool("goal_update", "Edit a goal: its sections, owner, token budget or due date (only the fields you give). "
+          "Raising the budget past what is used resumes a goal paused on budget by itself; after moving the due date "
+          "or picking a new owner, call goal_resume. Changing the done conditions while an evaluation runs restarts "
+          "the evaluation against the new ones. Proposer or team-space owner / admin.", {
+              "goal_id": goal_ref,
+              "title": p("string", "The objective"),
+              "description": p("string", "More about the objective"),
+              "scope": p("string", "Which files / modules / projects may be changed"),
+              "constraints": p("string", "What must not be done (one per line)"),
+              "done_when": p("string", "Done conditions, one per line, each saying how to verify it"),
+              "stop_if": p("string", "When to stop and ask instead of going on (one per line)"),
+              "owner": p("string", "New owner: a digital employee or squad (name or id)"),
+              "token_budget": p("integer", "New token cap for all its runs; 0 removes the limit", minimum=0),
+              "due_date": p("string", "YYYY-MM-DD; empty string clears it")},
+          ("goal_id",), visible=person_only)
+    def goal_update(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        goal = manager(session, ident, args["goal_id"])
+        body = {k: v for k, v in args.items() if k not in ("goal_id", "owner")}
+        if "owner" in args:
+            kind, owner_id = tl._resolve_actor(session, ident.space_id, args["owner"])  # noqa: SLF001
+            if kind not in (ACTOR_EMPLOYEE, ACTOR_SQUAD):
+                raise _bad("owner must be a digital employee or a squad", "team_goal_owner_invalid")
+            body.update(owner_type=kind, owner_id=owner_id)
+        if body.get("token_budget") == 0:
+            body["token_budget"] = None
+        update_goal(session, ctx_, goal, body, actor_id=ident.employee_id)
+        return goal_detail(session, goal)
+
     @tool("goal_pause", "Pause a running goal; its owner stops until someone resumes it. Only the evaluation can "
           "mark a goal achieved. Proposer or team-space owner / admin.", {"goal_id": goal_ref}, ("goal_id",),
           visible=person_only)

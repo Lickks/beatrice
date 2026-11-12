@@ -417,11 +417,12 @@ class JobRunner:
 USER_TOOLS = frozenset({
     "workflow_list", "workflow_get", "workflow_create", "workflow_update", "workflow_delete", "workflow_handoff_set",
     "project_workflow_get", "project_workflow_set",
+    "project_file_list", "project_file_download", "project_file_upload", "project_file_delete",
     "view_list", "view_get", "view_issues",
     "issue_wakeup_create", "issue_wakeup_update", "issue_wakeup_list", "issue_wakeup_get", "issue_wakeup_disable",
     "issue_wakeup_trigger", "issue_wakeup_delete", "issue_wakeup_runs", "issue_wakeup_events",
     "goal_list", "goal_get", "goal_runs", "goal_create", "goal_pause", "goal_reopen", "goal_cancel",
-    "goal_resume", "goal_comment",
+    "goal_resume", "goal_comment", "goal_update",
     "issue_rerun_task",
     "space_list", "space_get", "space_member_list", "space_create", "space_update", "space_member_invite",
     "space_share_link_list", "space_share_link_create", "space_share_link_revoke",

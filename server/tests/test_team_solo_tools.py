@@ -417,3 +417,41 @@ def test_private_chat_runs_stay_private_through_tools() -> None:
     assert "trn_chat_a" in {r["id"] for r in e.ok(alice_token, "employee_runs", {"employee_id": "Eve"})["runs"]}
     assert [m["content"] for m in e.ok(alice_token, "issue_run_messages", {"run_id": "trn_chat_a"})["messages"]] \
         == ["secret"]
+
+
+def test_solo_reads_and_writes_project_shared_folders_as_the_user() -> None:
+    """共享文件夹的四个工具 Solo 也能用（界面上成员就能读写）：上传、列、下载、删除都按本人记。"""
+    e = SoloEnv()
+    token = e.solo_token()
+    project = e.ok(token, "project_create", {"title": "Chip"})
+    res = e.ok(token, "project_resource_add", {"project_id": project["id"], "kind": "awb", "ref": {"source": "shared"}})
+    e.ok(token, "project_file_upload", {"resource_id": res["id"], "path": "docs/a.md", "content": "hi"})
+    listed = e.ok(token, "project_file_list", {"resource_id": res["id"], "path": "docs"})
+    assert [x["name"] for x in listed["entries"]] == ["a.md"]
+    got = e.ok(token, "project_file_download", {"resource_id": res["id"], "path": "docs/a.md"})
+    assert base64.b64decode(got["content_base64"]) == b"hi"
+    e.ok(token, "project_file_delete", {"resource_id": res["id"], "path": "docs/a.md"})
+    assert e.ok(token, "project_file_list", {"resource_id": res["id"]})["entries"] == []
+
+
+def test_solo_can_edit_a_goal_and_lift_its_budget_to_resume_it() -> None:
+    """目标因额度用完暂停后，Solo 里也能调高额度（goal_update），调高到够用就自动接着跑；改了别的字段也落库。"""
+    e = SoloEnv()
+    token = e.solo_token()
+    emp = e.employee(e.space, "Eve")
+    goal = e.ok(token, "goal_create", {"title": "Ship", "done_when": "pytest exits 0", "owner": emp,
+                                        "token_budget": 10})
+    with e.h.ctx.session() as s:
+        from awb_cp.team.goals import pause_goal
+
+        g = s.get(tm.TeamGoal, goal["id"])
+        s.add(tm.TeamRun(id="trun_used", space_id=e.space, employee_id=emp, kind="goal", goal_id=g.id,
+                         status="completed", trigger_source="goal", engine="claude", input_tokens=20, created_at=iso()))
+        pause_goal(s, e.h.ctx, g, "budget", {"used": 20, "budget": 10})
+    assert _code(e.call(token, "goal_resume", {"goal_id": goal["id"]}))[1] == "team_goal_budget_exceeded"
+    updated = e.ok(token, "goal_update", {"goal_id": goal["id"], "token_budget": 0, "due_date": "2030-01-01",
+                                          "stop_if": "schema changes"})
+    assert updated["token_budget"] is None and updated["due_date"] == "2030-01-01" and not updated["paused"]
+    assert updated["stop_if"] == "schema changes"
+    bob = _member(e, e.bob)
+    assert _code(e.call(bob, "goal_update", {"goal_id": goal["id"], "title": "x"}))[0] == 403
