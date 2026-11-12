@@ -30,13 +30,26 @@ const { browser, page } = await desktop.attach();
 /** 唯一的输出口：字符串原样打，其余转 JSON。 */
 const log = (...values) => console.log(values.map((v) => (typeof v === 'string' ? v : JSON.stringify(v, null, 2))).join(' '));
 
-/** 带编号的语义树（Playwright 的 AI 快照）。scope 是 CSS 选择器，只看那一块，省得整页太长。 */
+/** Playwright 的 AI 快照原文（带编号的整棵语义树），存一份给下次运行的 ref() 核对用。 */
 let snappedThisRun = false;
-async function snap(scope) {
+async function rawSnap(scope) {
   const text = await (scope ? page.locator(scope).first() : page).ariaSnapshot({ mode: 'ai' });
   writeFileSync(SNAP_FILE, JSON.stringify({ scope: scope ?? null, text }));
   snappedThisRun = true;
   return text;
+}
+
+// 默认只给能操作的元素和标题：新建页整棵树 2.2 万字符，大头是没名字的 generic / img 包装层，压完约 3 千。
+const ACTIONABLE = /^- (heading|button|link|textbox|searchbox|combobox|checkbox|switch|radio|slider|spinbutton|tab|menuitem|menuitemcheckbox|menuitemradio|option|treeitem)\b/;
+const compact = (text) => {
+  const lines = text.split('\n').map((l) => l.trim().replace(/ \[cursor=pointer\]/g, '').replace(/:$/, '')).filter((l) => ACTIONABLE.test(l));
+  return lines.length ? lines.join('\n') : '（这块没有能操作的元素；要看文字用 snap(scope, { full: true })）';
+};
+
+/** 带编号的快照。scope 是 CSS 选择器，只看那一块；默认是可操作元素的扁平列表，full: true 给完整语义树（含普通文字）。 */
+async function snap(scope, { full = false } = {}) {
+  const text = await rawSnap(scope);
+  return full ? text : compact(text);
 }
 
 /** 编号对应的元素。编号只对最近一次快照有效：本次运行还没 snap 时，按上次运行存下的快照重拍一次同一块，
@@ -53,7 +66,7 @@ async function ref(r) {
     const whoIs = (text) => text.split('\n').find((l) => l.includes(`[ref=${r}]`))?.trim().match(/^- [\w-]+(?: "(?:[^"\\]|\\.)*")?/)?.[0];
     const was = whoIs(last.text);
     if (!was) throw new Error(`上次快照里没有 ${r}`);
-    const now = whoIs(await snap(last.scope ?? undefined));
+    const now = whoIs(await rawSnap(last.scope ?? undefined));
     if (now !== was) throw new Error(`界面变了：${r} 上次是「${was}」，现在是「${now ?? '没有'}」，重新 snap 再操作`);
   }
   return page.locator(`aria-ref=${r}`);

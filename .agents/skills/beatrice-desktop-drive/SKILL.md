@@ -33,11 +33,19 @@ EOF
 |---|---|
 | `page` / `browser` | Playwright 的主窗口和连接 |
 | `log(...v)` | 唯一的输出口；字符串原样打，其余转 JSON |
-| `snap(scope?)` | 带编号的语义树（`[ref=e12]`）；`scope` 是 CSS 选择器，只看那一块，整页很长时先缩小范围 |
+| `snap(scope?, { full? })` | 带编号（`[ref=e12]`）的可操作元素和标题，一行一个；`scope` 是 CSS 选择器，只看那一块。`full: true` 给完整语义树，含普通文字，体积大几倍 |
 | `click(t)` / `fill(t, text)` | `t` 是编号（`'e12'`）、CSS 选择器或 Locator |
 | `ref('e12')` | 编号对应的 Locator，要做别的操作时用 |
 | `shot(file?, scope?)` | 截图存到本机 `%TEMP%\beatrice-drive\`，打印路径；用 `host_download` 取回后用 Read 看 |
 | `desktop.mjs` 的全部导出 | `go(page, hash)`、`press`、`openRightTab`、`chooseEngine`、`newSession` 等，用法见该文件里各函数的注释 |
+
+## 省 token
+
+读回的快照会一直留在上下文里，体积比少调一次工具更要紧。整页 `snap()` 在新建页约 3 千字符（`full` 约 2.2 万），侧栏会话越多越长。
+
+- 知道要看哪块就先圈范围：`snap('[data-testid="create-agent-shell"]')`、`snap('[role="dialog"]')`、`snap('[role="menu"]')`。
+- 要读的是文字（消息内容、列表项说明、报错）时，用 `page.locator(...).innerText()` 只取那一段，比 `full: true` 小得多。
+- 只为确认一件事时，`log` 出结论（`(await ref('e12')).isVisible()`、一段文字），别把整个快照打回来。
 
 ## 编号规则
 
