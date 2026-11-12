@@ -419,6 +419,7 @@ class ControlStore:
                 session.execute(
                     text("CREATE UNIQUE INDEX uq_control_users_ldap_username ON users (ldap_username)")
                 )
+        self._capitalize_default_display_names()
         with self._session() as session:
             upsert(
                 session,
@@ -451,6 +452,16 @@ class ControlStore:
             for space_id, top in counters.items():
                 session.execute(text("UPDATE team_spaces SET employee_counter = :n WHERE id = :s"),
                                 {"n": top, "s": space_id})
+
+    def _capitalize_default_display_names(self) -> None:
+        """显示名还是建号时默认填的用户名（逐字相同）的真人账号，改成首字母大写；管理员改过的、数字员工不动。可重入。"""
+        with self._session() as session:
+            rows = session.execute(text(
+                "SELECT id, username, display_name FROM users WHERE kind = 'human'")).all()
+            for user_id, username, display_name in rows:
+                fixed = username[:1].upper() + username[1:]
+                if display_name == username and fixed != username:
+                    session.execute(text("UPDATE users SET display_name = :d WHERE id = :id"), {"d": fixed, "id": user_id})
 
     def _recolor_builtin_statuses(self) -> None:
         """内置状态还是旧默认色的改成现在的默认色（状态六色表，ADR-0037）；用户改过颜色的不动。可重入。"""
@@ -1125,7 +1136,7 @@ class ControlStore:
             with self._session() as session:
                 session.add(
                     m.User(
-                        id=user_id, username=username, display_name=display_name or username,
+                        id=user_id, username=username, display_name=display_name or username[:1].upper() + username[1:],
                         password_hash=hash_password(password), active=bool(active),
                         lifecycle="active" if active else "suspended",
                         kind=kind, ldap_username=ldap_username,

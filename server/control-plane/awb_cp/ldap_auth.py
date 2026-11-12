@@ -123,9 +123,11 @@ def _entry(cfg: dict[str, Any], raw: dict[str, Any]) -> dict[str, Any] | None:
     if not username or username.endswith("$"):
         return None
     uac = first("userAccountControl")
+    display = first("displayName") or first("cn") or username
     return {
         "ldap_username": username.lower(),
-        "display_name": first("displayName") or first("cn") or username,
+        # 目录里常是小写登录名（cn 就是 sAMAccountName）：首字母大写，同步按这个值比对就不会改回去
+        "display_name": display[:1].upper() + display[1:],
         "mail": first(cfg["mail_attr"]) if cfg["mail_attr"] else "",
         "dn": raw.get("dn") or "",
         "department": first("department"),

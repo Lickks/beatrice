@@ -212,7 +212,7 @@ class LdapLoginTests(unittest.TestCase):
         by = {r["ldap_username"]: r for r in result["results"]}
         self.assertEqual(result["created"], 1)
         self.assertTrue(by["lisi"]["ok"])
-        self.assertEqual(by["lisi"]["operator"]["display_name"], "lisi 显示名")  # 显示名取自目录
+        self.assertEqual(by["lisi"]["operator"]["display_name"], "Lisi 显示名")  # 显示名取自目录，首字母大写
         self.assertEqual(by["lisi"]["operator"]["home_node_id"], self.node_id)
         self.assertIn("not found", by["nobody"]["error"])
         self.assertFalse(by["gone"]["ok"])

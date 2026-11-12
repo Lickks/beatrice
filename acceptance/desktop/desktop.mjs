@@ -227,7 +227,7 @@ async function ensureTestAccount(page) {
   if (await onLoginPage(page)) return ensureLoggedIn(page);
   const label = await page.getByRole('link', { name: /^设置，当前用户：/ }).first()
     .getAttribute('aria-label', { timeout: 10_000 }).catch(() => null);
-  if (!label || label.endsWith(USER === 'marcus' ? 'Marcus' : USER)) return;
+  if (!label || label.toLowerCase().endsWith(USER.toLowerCase())) return;
   await openProfileSettings(page);
   await page.getByRole('button', { name: '退出登录' }).first().click();
   await page.waitForSelector('[data-testid="login-panel-awb"]', { timeout: 15_000 });
@@ -252,7 +252,7 @@ export async function ensureLoggedIn(page, { username = USER, password = PASSWOR
   // 主界面渲染有延迟：下一个测试文件是全新进程，一连上 CDP 就会摸侧栏头像，
   // 这里要等到它真的出现才能把 page 交还，否则下一个文件一开局就等不到它。
   await page
-    .getByText(USER === 'marcus' ? 'Marcus' : USER, { exact: false })
+    .getByText(USER, { exact: false }) // 不分大小写：显示名默认是首字母大写的用户名
     .first()
     .waitFor({ state: 'visible', timeout: 15_000 })
     .catch(() => {});

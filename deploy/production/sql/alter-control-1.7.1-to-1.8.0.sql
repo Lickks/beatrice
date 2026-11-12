@@ -33,6 +33,9 @@
 --       存量为空
 --   团队协作 · 成员：
 --     新表 team_share_links                      团队空间的分享链接（owner / admin 生成，拿到链接的人加入）；存量为空
+--   账号：
+--     users.display_name  真人账号的显示名还是建号时默认填的用户名（逐字相同）的，改成首字母大写（marcus → Marcus）；
+--       管理员改过的、数字员工不动。域账号的显示名由下一轮域账号同步按目录值（首字母大写）刷新
 --   其余加列可空或带默认值，不改存量数据。
 --
 -- 说明
@@ -59,6 +62,8 @@
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'team\\_channel\\_%'; -- 应为 9
 --   SELECT COUNT(*) FROM information_schema.TABLES
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_share_links'; -- 应为 1
+--   SELECT COUNT(*) FROM users WHERE kind = 'human' AND BINARY display_name = BINARY username
+--    AND BINARY username <> BINARY CONCAT(UPPER(LEFT(username, 1)), SUBSTRING(username, 2)); -- 应为 0
 
 SET @db := DATABASE();
 
@@ -350,6 +355,12 @@ CREATE TABLE IF NOT EXISTS team_share_links (
 	CONSTRAINT uq_team_share_links_code UNIQUE (code), 
 	KEY idx_team_share_links_space (space_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ---- 账号：默认显示名首字母大写（和 CP 启动迁移 _capitalize_default_display_names 同一口径，可重复跑）
+UPDATE users
+   SET display_name = CONCAT(UPPER(LEFT(username, 1)), SUBSTRING(username, 2))
+ WHERE kind = 'human' AND BINARY display_name = BINARY username
+   AND BINARY username <> BINARY CONCAT(UPPER(LEFT(username, 1)), SUBSTRING(username, 2));
 
 INSERT INTO schema_meta(component, version, updated_at)
 VALUES ('control-plane', 14, UTC_TIMESTAMP())

@@ -301,6 +301,18 @@ class ControlPlaneServiceTests(unittest.TestCase):
         claims = self.signer.verifier.verify_user_token(login["node_token"])
         self.assertEqual(claims["node_id"], node_a["id"])
 
+    def test_default_display_name_is_capitalized_and_legacy_rows_migrate(self) -> None:
+        fresh = self.service.create_user(username="carol", password="password-123")["user"]
+        self.assertEqual(fresh["display_name"], "Carol")
+        # 旧版本建的号：显示名就是小写用户名；管理员改过的、数字员工不动
+        legacy = self.store.create_user(username="bob", password="password-123", display_name="bob")
+        custom = self.store.create_user(username="dave", password="password-123", display_name="dave x")
+        bot = self.store.create_user(username="helper", password="password-123", display_name="helper", kind="ai")
+        ControlStore(engine=self.store.engine)  # 重启 CP 跑启动迁移
+        self.assertEqual(self.store.get_user(legacy["id"])["display_name"], "Bob")
+        self.assertEqual(self.store.get_user(custom["id"])["display_name"], "dave x")
+        self.assertEqual(self.store.get_user(bot["id"])["display_name"], "helper")
+
     def test_username_is_immutable_after_user_creation(self) -> None:
         user = self.service.create_user(
             username="alice", password="password-123"
