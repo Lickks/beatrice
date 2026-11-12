@@ -18,7 +18,7 @@ UNFINISHED = ("deferred", "queued", "dispatched", "running", "waiting_local_dire
 
 
 def new_issue(node: Node, sid: str, **body: Any) -> dict[str, Any]:
-    return must(team("POST", f"/spaces/{sid}/issues", node, {"title": "acc-issue", **body}), "建任务")
+    return must(team("POST", f"/spaces/{sid}/issues", node, {"title": acc_name("issue"), **body}), "建任务")
 
 
 def wake(node: Node, issue_id: str, emp: str, **body: Any) -> dict[str, Any]:

@@ -1,4 +1,4 @@
-"""Team · 数字员工的工位（ADR-0028）：W-958 管理者拿一张只够工位的票进数字员工的工作区、开终端，够不着它的 HOME
+"""Team · 数字员工的工位（ADR-0028）：W-958 管理者拿一张只够工位的票进数字员工跑任务的工作区、开终端，够不着它的 HOME
 和别的能力；W-959 SSH 项目：用同一张票看靶机上的目录、开远程终端；W-965 没跑过的 SSH 项目和登记的主机也在清单里，
 进了哪个目录、在哪开了终端记进改动记录。
 
@@ -18,12 +18,13 @@ from typing import Any
 import pytest
 import websockets
 
-from lab import CP_URL, Cp, Node, acc_name, http, target_sh
+from lab import CP_URL, Cp, Node, acc_name, fake, http, target_sh
 from test_isolation import _open_term, _run_shell
 from test_team_employees import (
     TARGET_HOST,
     TARGET_PASSWORD,
     TARGET_USER,
+    active_runs,
     add_member,
     must,
     need_docker,
@@ -33,10 +34,11 @@ from test_team_employees import (
     team,
     wait_owner,
 )
+from test_team_wakeups import until
 
 
-def open_workspace(owner: Node, emp: dict[str, Any]) -> dict[str, Any]:
-    return must(team("POST", f"/employees/{emp['id']}/workspace-access", owner, {}), "打开工位")
+def open_workspace(owner: Node, emp: dict[str, Any], **body: Any) -> dict[str, Any]:
+    return must(team("POST", f"/employees/{emp['id']}/workspace-access", owner, body), "打开工位")
 
 
 def ticket(access: dict[str, Any]) -> Node:
@@ -56,58 +58,64 @@ def test_manager_works_in_employee_workspace_and_nothing_else(cp: Cp, me: Node, 
     member = acct.login()
     with space_with_employees(cp, me) as (sid, made):
         add_member(me, sid, acct.user_id)
-        emp = new_employee(me, sid, made, access="space")
+        # 员工的工作目录是它跑任务时在节点上建的（管理端不替数字员工建工作区）：派一条任务，跑着的时候进它的工位
+        emp = new_employee(me, sid, made, access="space", instructions=fake({"bash": "sleep 600"}, {"text": "OK"}))
         home = f"/data/operators/{emp['username']}/home"
         owner = wait_owner(node_id, home)
-        ws = acc_name("ws")
-        cp.must("admin_operator_node_workspace_create", {"user_id": emp["id"], "name": ws})
-
-        access = open_workspace(me, emp)
-        assert access["node"]["id"] == node_id
-        assert ws in [w["name"] for w in access["workspaces"]], "工作目录清单里没有它的工作区"
-        n = ticket(access)
-
-        n.must("fs_mkdir", {"workspace": ws, "path": "acc-dir"})
-        n.must("fs_write", {"workspace": ws, "path": "acc-dir/acc-note.txt", "content": "由管理者写入"})
-        assert n.must("fs_read", {"workspace": ws, "path": "acc-dir/acc-note.txt"})["content"] == "由管理者写入"
-        assert "acc-note.txt" in [e["name"] for e in n.must("fs_list", {"workspace": ws, "path": "acc-dir"})["entries"]]
-        root = f"/data/operators/{emp['username']}/workspaces/{ws}"
-        assert on_node(node_id, f"stat -c %U {root}/acc-dir/acc-note.txt") == owner, "文件属主不是数字员工"
-        assert "由管理者写入" in on_node(node_id, f"cat {root}/acc-dir/acc-note.txt", user=owner)
-
-        sock, _ready = _open_term(n, ws)
+        must(team("POST", f"/spaces/{sid}/issues", me, {
+            "title": acc_name("issue"), "assignee_type": "employee", "assignee_id": emp["id"]}), "建任务派给它")
         try:
-            out = _run_shell(sock, "echo acc-who-$((1+1))-$(whoami)", wait_s=3)
-            hit = re.search(r"acc-who-2-(\S+)", out)
-            assert hit and hit.group(1) == owner, f"终端里不是数字员工自己的 Linux 用户: {out!r:.300}"
+            run_id = until(lambda: next((r["id"] for r in active_runs(me, sid, emp) if r["status"] == "running"), None),
+                           "派给它的任务开跑")
+            access = until(lambda: (a := open_workspace(me, emp, run_id=run_id))["focus"] and a, "这次运行的工作目录出现在工位里")
+            ws = access["focus"]["workspace"]
+            assert access["node"]["id"] == node_id
+            assert ws in [w["name"] for w in access["workspaces"]], "工作目录清单里没有它的工作区"
+            n = ticket(access)
+
+            n.must("fs_mkdir", {"workspace": ws, "path": "acc-dir"})
+            n.must("fs_write", {"workspace": ws, "path": "acc-dir/acc-note.txt", "content": "由管理者写入"})
+            assert n.must("fs_read", {"workspace": ws, "path": "acc-dir/acc-note.txt"})["content"] == "由管理者写入"
+            assert "acc-note.txt" in [e["name"] for e in n.must("fs_list", {"workspace": ws, "path": "acc-dir"})["entries"]]
+            root = f"/data/operators/{emp['username']}/workspaces/{ws}"
+            assert on_node(node_id, f"stat -c %U {root}/acc-dir/acc-note.txt") == owner, "文件属主不是数字员工"
+            assert "由管理者写入" in on_node(node_id, f"cat {root}/acc-dir/acc-note.txt", user=owner)
+
+            sock, _ready = _open_term(n, ws)
+            try:
+                out = _run_shell(sock, "echo acc-who-$((1+1))-$(whoami)", wait_s=3)
+                hit = re.search(r"acc-who-2-(\S+)", out)
+                assert hit and hit.group(1) == owner, f"终端里不是数字员工自己的 Linux 用户: {out!r:.300}"
+            finally:
+                sock.close()
+
+            # 工作区以外的文件、文件和终端以外的能力一律够不着
+            on_node(node_id, f"echo acc-secret > {home}/acc-home.txt && chown {owner} {home}/acc-home.txt")
+            q = urllib.parse.urlencode({"path": f"{home}/acc-home.txt"})
+            assert refused(n.get(f"/fs/download?{q}")), "工位票下载到了 HOME 里的文件"
+            assert refused(n.get(f"/fs/operator/get?{q}")), "工位票经 /fs/operator 读到了 HOME"
+            for method, params in (
+                ("personal_stat", {"path": f"{home}/acc-home.txt"}),
+                ("workspace_exec", {"workspace": ws, "command": "cat ~/acc-home.txt"}),
+                ("workspace_create", {"name": acc_name("ws")}),
+                ("session_create", {"workspace": ws, "engine": "claude", "title": "acc-x"}),
+                ("ssh_host_list", {}),
+            ):
+                assert refused(n.rpc(method, params)), f"工位票能调 {method}"
+            r = http("POST", f"{CP_URL}/auth/node-token", token=n.token)
+            assert r.status != 200, "工位票在控制面换出了一张票"
+
+            revs = must(team("GET", f"/employees/{emp['id']}/revisions", me), "改动记录")["revisions"]
+            opens = [x for x in revs if x["action"] == "workspace_open"]
+            assert [x["actor_id"] for x in opens] == [me.login["user"]["id"]], "改动记录里没有这次打开"
+            open_workspace(me, emp)
+            revs = must(team("GET", f"/employees/{emp['id']}/revisions", me), "改动记录")["revisions"]
+            assert len([x for x in revs if x["action"] == "workspace_open"]) == 1, "一小时内再开记了两条"
+
+            r = team("POST", f"/employees/{emp['id']}/workspace-access", member, {})
+            assert (r.status, r.code) == (403, "team_employee_manage_forbidden")
         finally:
-            sock.close()
-
-        # 工作区以外的文件、文件和终端以外的能力一律够不着
-        on_node(node_id, f"echo acc-secret > {home}/acc-home.txt && chown {owner} {home}/acc-home.txt")
-        q = urllib.parse.urlencode({"path": f"{home}/acc-home.txt"})
-        assert refused(n.get(f"/fs/download?{q}")), "工位票下载到了 HOME 里的文件"
-        assert refused(n.get(f"/fs/operator/get?{q}")), "工位票经 /fs/operator 读到了 HOME"
-        for method, params in (
-            ("personal_stat", {"path": f"{home}/acc-home.txt"}),
-            ("workspace_exec", {"workspace": ws, "command": "cat ~/acc-home.txt"}),
-            ("workspace_create", {"name": acc_name("ws")}),
-            ("session_create", {"workspace": ws, "engine": "claude", "title": "acc-x"}),
-            ("ssh_host_list", {}),
-        ):
-            assert refused(n.rpc(method, params)), f"工位票能调 {method}"
-        r = http("POST", f"{CP_URL}/auth/node-token", token=n.token)
-        assert r.status != 200, "工位票在控制面换出了一张票"
-
-        revs = must(team("GET", f"/employees/{emp['id']}/revisions", me), "改动记录")["revisions"]
-        opens = [x for x in revs if x["action"] == "workspace_open"]
-        assert [x["actor_id"] for x in opens] == [me.login["user"]["id"]], "改动记录里没有这次打开"
-        open_workspace(me, emp)
-        revs = must(team("GET", f"/employees/{emp['id']}/revisions", me), "改动记录")["revisions"]
-        assert len([x for x in revs if x["action"] == "workspace_open"]) == 1, "一小时内再开记了两条"
-
-        r = team("POST", f"/employees/{emp['id']}/workspace-access", member, {})
-        assert (r.status, r.code) == (403, "team_employee_manage_forbidden")
+            must(team("POST", f"/employees/{emp['id']}/cancel-tasks", me), "停止全部运行")
 
 
 @pytest.mark.case("W-959")

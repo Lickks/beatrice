@@ -18,7 +18,7 @@ import zipfile
 import pytest
 
 from bridge import ClaudeBridge
-from lab import CP_URL, ADMIN_TOKEN, Cp, Node, acc_name, http
+from lab import CP_URL, ADMIN_TOKEN, Cp, Node, acc_name, declare_oversize, http
 
 
 # ---------------------------------------------------------------------------
@@ -59,21 +59,6 @@ def _wait_settings_applied(cp: Cp, timeout: float = 60.0) -> dict:
         time.sleep(1.5)
         settings = cp.must("admin_platform_settings_get")
     return settings
-
-
-def _upload_release_asset(version: str, platform: str, content: bytes) -> "object":
-    # 元数据走 query + X-Filename，body 是原始 ZIP 字节（服务端先认管理员、再按块读）。
-    query = urllib.parse.urlencode({"version": version, "platform": platform})
-    return http(
-        "POST",
-        f"{CP_URL}/admin/client-releases/assets?{query}",
-        data=content,
-        headers={
-            "Content-Type": "application/octet-stream",
-            "X-Filename": urllib.parse.quote("asset.zip"),
-        },
-        token=ADMIN_TOKEN,
-    )
 
 
 NOTICE = {
@@ -285,13 +270,15 @@ def test_compliance_overview_aggregates_by_operator(cp: Cp) -> None:
 def test_client_release_asset_over_limit_rejected() -> None:
     version = f"999.0.0-acc.{uuid.uuid4().hex[:8]}"
     platform = "win32-x64"
-    oversized = bytes(500 * 1024 * 1024 + 1)  # 500MiB + 1B，超过服务端硬编码上限
-    try:
-        r = _upload_release_asset(version, platform, oversized)
-        assert not r.ok, "超过大小上限的安装包应该被拒"
-        assert r.status in (400, 413), r.body
-    finally:
-        del oversized
+    query = urllib.parse.urlencode({"version": version, "platform": platform})
+    # 声明 500MiB + 1B（超过服务端硬编码上限），服务端不读 body 就回 413
+    r = declare_oversize(
+        f"{CP_URL}/admin/client-releases/assets?{query}",
+        500 * 1024 * 1024 + 1,
+        token=ADMIN_TOKEN,
+        headers={"Content-Type": "application/octet-stream", "X-Filename": urllib.parse.quote("asset.zip")},
+    )
+    assert r.status == 413 and r.body.get("code") == "file_too_large", (r.status, r.body)
 
 
 # ---------------------------------------------------------------------------

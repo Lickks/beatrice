@@ -7,8 +7,10 @@ import os
 import secrets
 import subprocess
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
+from http.client import HTTPConnection, HTTPSConnection
 from typing import Any
 
 CP_URL = os.environ.get("ACC_CP_URL", "http://10.0.9.217:8787").rstrip("/")
@@ -101,6 +103,29 @@ def http(
     except (ValueError, UnicodeDecodeError):
         body = raw
     return Resp(status, body, rh)
+
+
+def declare_oversize(url: str, length: int, *, token: str, headers: dict[str, str] | None = None) -> Resp:
+    """只发请求头、声明 Content-Length=length，不发 body 就读响应。
+
+    上传端点按声明长度先判超限、回 413 后断开；整包发送的话客户端会被 reset、读不到 413。
+    """
+    u = urllib.parse.urlsplit(url)
+    conn = (HTTPSConnection if u.scheme == "https" else HTTPConnection)(u.netloc, timeout=60)
+    try:
+        conn.putrequest("POST", u.path + (f"?{u.query}" if u.query else ""))
+        for k, v in {**(headers or {}), "Authorization": f"Bearer {token}", "Content-Length": str(length)}.items():
+            conn.putheader(k, v)
+        conn.endheaders()
+        r = conn.getresponse()
+        raw = r.read()
+        try:
+            body: Any = json.loads(raw.decode() or "{}")
+        except (ValueError, UnicodeDecodeError):
+            body = raw
+        return Resp(r.status, body, dict(r.getheaders()))
+    finally:
+        conn.close()
 
 
 class Node:

@@ -13,7 +13,7 @@ import urllib.request
 import pytest
 from websockets.sync.client import connect
 
-from lab import Cp, Node
+from lab import Cp, Node, declare_oversize
 
 
 def _multipart_upload(node: Node, *, workspace: str, path: str, data: bytes) -> tuple[int, bytes]:
@@ -113,9 +113,10 @@ def test_upload_download_hash_matches(me: Node, workspace: str) -> None:
         settings_before = cp_probe.must("admin_platform_settings_get", {})["upload"]["max_bytes"]
         _set_upload_limit_and_wait(cp_probe, 1024 * 1024)
 
-        too_big = b"y" * (2 * 1024 * 1024)
-        status2, body2 = _multipart_upload(me, workspace=workspace, path="uploads/toobig.bin", data=too_big)
-        assert status2 == 413, f"超过大小上限应被拒: {status2} {body2!r:.300}"
+        query = urllib.parse.urlencode({"workspace": workspace, "path": "uploads/toobig.bin"})
+        r = declare_oversize(me.url + "/fs/upload?" + query, 2 * 1024 * 1024, token=me.token,
+                             headers={"Content-Type": "application/octet-stream"})
+        assert r.status == 413 and r.body.get("code") == "fs_too_large", f"超过大小上限应被拒: {r.status} {r.body!r:.300}"
     finally:
         if settings_before is not None:
             _set_upload_limit_and_wait(cp_probe, settings_before)

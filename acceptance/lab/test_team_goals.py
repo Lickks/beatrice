@@ -46,7 +46,7 @@ def test_goal_detail_fields_and_outsider_404(cp: Cp, me: Node, tmp_account) -> N
         # 还没评估过：详情没有最近一次评估，列表没有满足条数
         assert detail["evaluation"] is None and detail["evaluated"] is None
         assert detail["wait"]["kind"] in ("starting", "iterating"), detail["wait"]
-        assert set(detail["ledger"]) == {"milestones", "attempts", "facts", "decisions"}
+        assert set(detail["ledger"]) == {"milestones", "attempts", "facts"}
         for key in ("issues", "updates", "iterations", "merge_requests", "evaluation_streak"):
             assert key in detail, key
         # 判据那一套和委托单的字段都不在了

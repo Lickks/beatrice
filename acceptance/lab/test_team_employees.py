@@ -357,17 +357,20 @@ def draft_turn(owner: Node, sid: str, engine: str, message: str, **extra: Any) -
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_draft_chat_keeps_hand_edits_and_changes_what_was_asked(cp: Cp, me: Node, engine: str) -> None:
     with space_with_employees(cp, me) as (sid, _made):
-        first = draft_turn(me, sid, engine, "审查前端合并请求，只在评论里给结论，不改代码")
+        first = draft_turn(me, sid, engine, "审查前端合并请求，只在评论里给结论，不改代码" + draft_reply(
+            reply="起草好了：前端 MR 审查员。", name="acc-reviewer", instructions="审查前端合并请求，只在评论里给结论，不改代码。"))
         assert first["session_id"] and first["reply"].strip(), first
         assert first["patch"].get("name") and first["patch"].get("instructions"), f"第一轮没有起草出名称和指令: {first!r:.400}"
         assert [m["role"] for m in first["messages"]] == ["user", "assistant"], first["messages"]
 
         mine = {**first["patch"], "name": acc_name("hand")}
-        second = draft_turn(me, sid, engine, "指令里再加一条：每次评论都先写一句话总结", session_id=first["session_id"], draft=mine)
+        # 只回改动的字段：没让它改名，脚本里就不带名称
+        second = draft_turn(me, sid, engine, "指令里再加一条：每次评论都先写一句话总结" + draft_reply(
+            reply="加上了。", instructions="审查前端合并请求，只在评论里给结论，不改代码。每次评论都先写一句话总结。"),
+            session_id=first["session_id"], draft=mine)
         assert second["session_id"] == first["session_id"], "第二轮开了新的草稿"
         assert [m["role"] for m in second["messages"]] == ["user", "assistant", "user", "assistant"], second["messages"]
         assert second["patch"].get("instructions"), f"没有按要求改指令: {second!r:.400}"
-        # 只回改动的字段：没让它改名，就不该把我手改的名称改掉
         assert second["patch"].get("name", mine["name"]) == mine["name"], second["patch"]
 
         saved = must(team("GET", f"/employee-draft-sessions/{first['session_id']}", me), "读草稿")
@@ -376,10 +379,14 @@ def test_draft_chat_keeps_hand_edits_and_changes_what_was_asked(cp: Cp, me: Node
         assert saved["draft"]["instructions"] == second["patch"]["instructions"]
 
 
-#: 起草的假模型脚本：照 Server 约定（employees.py 的 _parse_draft）回一段 JSON——reply 加这次要改的字段
-DRAFT_STANDUP = fake({"text": json.dumps({
-    "reply": "起草好了：每周整理站会纪要，发到任务评论里。", "name": "acc-standup", "description": "整理每周站会纪要",
-    "instructions": "每周一整理上周站会纪要，按人分条，发到对应任务的评论里。"}, ensure_ascii=False)})
+def draft_reply(**fields: Any) -> str:
+    """起草的假模型脚本：照 Server 约定（employees.py 的 _parse_draft）回一段 JSON——reply 加这次要改的字段。"""
+    return fake({"text": json.dumps(fields, ensure_ascii=False)})
+
+
+DRAFT_STANDUP = draft_reply(
+    reply="起草好了：每周整理站会纪要，发到任务评论里。", name="acc-standup", description="整理每周站会纪要",
+    instructions="每周一整理上周站会纪要，按人分条，发到对应任务的评论里。")
 
 
 @pytest.mark.case("W-641")
@@ -449,19 +456,22 @@ def test_draft_runs_on_the_picked_model_and_sets_model_and_access(cp: Cp, me: No
         assert must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "被拒的起草不该留下草稿") == []
 
         picked = catalog["models"][0]
-        first = draft_turn(me, sid, engine, "写一个前端代码审查员，团队空间里所有人都能用。指令要非常详细：分职责、不负责的事、"
-                           "收到 MR 先查什么、审查流程、评论格式、什么时候找人确认六节，每节至少五条，整份指令不少于 1500 字。",
-                           model=picked["id"])
+        long_instructions = "\n".join(
+            f"## {sec}\n" + "\n".join(f"- {sec}第 {i} 条：审查前端合并请求时按团队约定逐项核对，结论写进评论，拿不准的点名找人确认。"
+                                         for i in range(1, 6))
+            for sec in ("职责", "不负责的事", "收到 MR 先查什么", "审查流程", "评论格式", "什么时候找人确认"))
+        first = draft_turn(me, sid, engine, "写一个前端代码审查员，团队空间里所有人都能用，指令不少于 1500 字。" + draft_reply(
+            reply="起草好了。", name="acc-fe-reviewer", instructions=long_instructions, access="space"), model=picked["id"])
         patch = first["patch"]
-        # 旧的一次性调用最多回 1024 tokens、提示词还限 500 字，写不出这么长的指令
+        # 起草的回话整段原样存进指令：节点那一跑不截断、服务端也不给指令设字数上限
         assert len(patch.get("instructions") or "") >= 1200, f"指令只有 {len(patch.get('instructions') or '')} 字: {patch!r:.400}"
         assert patch.get("access") == "space", f"没按要求设成团队空间所有人可用: {patch!r:.400}"
 
         others = [m for m in catalog["models"] if m["id"] != picked["id"]]
         if others:
             target = others[0]
-            second = draft_turn(me, sid, engine, f"模型换成 {target['id']}", session_id=first["session_id"],
-                                draft={**patch}, model=picked["id"])
+            second = draft_turn(me, sid, engine, f"模型换成 {target['id']}" + draft_reply(reply="换好了。", model=target["id"]),
+                                session_id=first["session_id"], draft={**patch}, model=picked["id"])
             assert (second["patch"].get("model"), second["patch"].get("effort")) == (target["id"], target["default_effort"]), \
                 f"没换成指定模型或思考强度没跟着换: {second['patch']!r:.300}"
 

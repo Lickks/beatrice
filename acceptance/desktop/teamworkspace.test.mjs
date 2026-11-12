@@ -3,7 +3,7 @@
 // D-1870 不派任务直接浏览它登记的 SSH 主机，改动记录写清进了哪、在哪开了终端；
 // 团队空间、数字员工、它的工作区和里面的文件都经控制面 / 节点对外接口准备；收尾删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, fileRow, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, fake, fileRow, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 let me;
@@ -38,14 +38,14 @@ async function until(pred, label, timeoutMs = 15_000) {
   assert.fail(`${label}${lastError ? `（最后一次：${lastError.message}）` : ''}`);
 }
 
-async function setup() {
+async function setup(instructions = '按任务描述做，不做别的。') {
   const login = await api('POST', '/auth/login', { token: null, body: { username: USER, password: PASSWORD } });
   me = { token: String(login.node_token) };
   const name = accName('team');
   const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
   cleanups.push(() => api('DELETE', `/team/v1/spaces/${space.id}`));
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, instructions: '按任务描述做，不做别的。' },
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, instructions },
   });
   aiUsers.push(emp.username);
   return { space, emp };
@@ -90,11 +90,19 @@ async function terminalRun(command, pattern) {
 }
 
 test(acc.case('D-1817', '数字员工详情「工位」页签：看它的工作目录、打开文件、开终端'), async () => {
-  const { space, emp } = await setup();
-  const ws = accName('ws');
-  // 节点刚给它建 Linux 用户，建工作区可能要等一会儿
-  await until(() => admin('admin_operator_node_workspace_create', { user_id: emp.id, name: ws }).then(() => true), '没能给数字员工建工作区', 60_000);
-  const access = await api('POST', `/team/v1/employees/${emp.id}/workspace-access`, { body: {} });
+  // 员工的工作目录是它跑任务时在节点上建的（管理端不替数字员工建工作区）：派一条任务，跑着的时候看它的工位
+  const { space, emp } = await setup(fake({ bash: 'sleep 600' }, { text: 'OK' }));
+  await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    body: { title: accName('issue'), assignee_type: 'employee', assignee_id: emp.id },
+  });
+  cleanups.push(() => api('POST', `/team/v1/employees/${emp.id}/cancel-tasks`));
+  const run = await until(async () => (await api('GET', `/team/v1/spaces/${space.id}/runs?employee_id=${emp.id}&status=active`))
+    .find((r) => r.status === 'running'), '派给它的任务没开跑', 120_000);
+  const access = await until(async () => {
+    const a = await api('POST', `/team/v1/employees/${emp.id}/workspace-access`, { body: { run_id: run.id } });
+    return a.focus && a;
+  }, '这次运行的工作目录没出现在工位里', 60_000);
+  const ws = access.focus.workspace;
   await api('POST', '/rpc', {
     base: access.node.url,
     token: access.token,

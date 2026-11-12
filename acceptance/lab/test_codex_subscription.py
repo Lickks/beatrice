@@ -412,7 +412,8 @@ def test_x14_callback_bridge_ignores_missing_claude_credential(cp: Cp, tmp_accou
     acct = tmp_account()
     node = acct.login()
     status = cp.must("admin_node_claude_credential_status", {"node_id": str(node.login["node"]["id"])})
-    assert not status.get("ready"), "这条要在节点没有 Claude 登录时验（lab 只挂宿主 ~/.codex）"
+    # 网关模式下 ready 只看网关配好没有；有没有 Claude 登录看订阅那份
+    assert not status["engines"]["claude"]["subscription"]["configured"], "这条要在节点没有 Claude 登录时验（lab 只挂宿主 ~/.codex）"
     session_id = acc_name("sess")
 
     cp.must("admin_platform_settings_set", {"auth_mode": "claude_subscription"})

@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from lab import CP_URL, Node, Resp, http
+from lab import CP_URL, Node, Resp, http, acc_name
 from test_team_spaces import listen, new_space, team
 
 
@@ -20,7 +20,7 @@ def owner_id(me: Node, sid: str) -> str:
 
 
 def new_issue(node: Node, sid: str, **body: Any) -> dict[str, Any]:
-    return must(team("POST", f"/spaces/{sid}/issues", node, {"title": "acc-issue", **body}))
+    return must(team("POST", f"/spaces/{sid}/issues", node, {"title": acc_name("issue"), **body}))
 
 
 def comment(node: Node, issue_id: str, **body: Any) -> dict[str, Any]:

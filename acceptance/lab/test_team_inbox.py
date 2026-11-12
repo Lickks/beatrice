@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from lab import Node
+from lab import Node, acc_name
 from test_team_employees import add_member, must, team
 from test_team_spaces import listen, new_space
 
@@ -24,7 +24,7 @@ def kinds(node: Node, sid: str, issue_id: str | None = None) -> list[str]:
 
 
 def new_issue(node: Node, sid: str, **body: Any) -> dict[str, Any]:
-    return must(team("POST", f"/spaces/{sid}/issues", node, {"title": "acc-issue", **body}), "建任务")
+    return must(team("POST", f"/spaces/{sid}/issues", node, {"title": acc_name("issue"), **body}), "建任务")
 
 
 def comment(node: Node, issue_id: str, content: str) -> dict[str, Any]:

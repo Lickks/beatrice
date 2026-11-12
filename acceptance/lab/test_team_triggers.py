@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from lab import HAND_IN, REPLY_PARENT, TEAM_FAKE_PRELUDE, Cp, Node, fake
+from lab import HAND_IN, REPLY_PARENT, TEAM_FAKE_PRELUDE, Cp, Node, fake, acc_name
 from test_team_employees import add_member, must, new_employee, space_with_employees, team
 
 UNFINISHED = ("deferred", "queued", "dispatched", "running", "waiting_local_directory")
@@ -21,7 +21,7 @@ def m(kind: str, ident: str) -> str:
 
 
 def new_issue(node: Node, sid: str, **body: Any) -> dict[str, Any]:
-    return must(team("POST", f"/spaces/{sid}/issues", node, {"title": "acc-issue", **body}), "建任务")
+    return must(team("POST", f"/spaces/{sid}/issues", node, {"title": acc_name("issue"), **body}), "建任务")
 
 
 def patch(node: Node, issue_id: str, **body: Any) -> dict[str, Any]:
