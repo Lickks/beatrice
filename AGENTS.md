@@ -93,7 +93,7 @@ git worktree add -b task/<name> .task-worktrees/<name> Beatrice
 - 收尾：相关单测 + 涉及 package 的 `bun run --filter <包名> --if-present typecheck`（`desktop` 除外，只跑相关单测）→ rebase 到最新的 `Beatrice` → 验证 → `git merge --ff-only` 合回 → `git worktree remove` + `git branch -d task/<name>`
 - 不用 `merge --squash`；已推到远端的任务分支不 rebase，改用 `git merge`
 - 运行验证不在 worktree 里：推到 GitLab 后，本机 / 远程测试机那份检出 pull 再验；lab 和桌面 dev 都只有一套，靠上面「行为验收用例」里的锁排队
-- 交互式桌面 UI 走查用 Playwright `connectOverCDP` 附着 dev 实例，不用裸 CDP / `cdp-eval.mjs`（见 [ADR-0017](docs/adr/0017-桌面UI走查使用Playwright.md)）
+- 交互式桌面 UI 走查用仓库 skill [`beatrice-desktop-drive`](.agents/skills/beatrice-desktop-drive/SKILL.md)（`acceptance/desktop/drive.mjs`，Playwright `connectOverCDP` 附着 dev 实例），不用裸 CDP / `cdp-eval.mjs`（见 [ADR-0017](docs/adr/0017-桌面UI走查使用Playwright.md)）
 
 ## 在哪跑
 

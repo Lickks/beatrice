@@ -14,8 +14,10 @@ dev 实例开着 CDP（默认 `9222`，`XDT_CDP_PORT` 可覆写），`client/nod
 
 ## 决策
 
-1. **Agent 交互式走查用 Playwright 附着 dev 实例。** 在本机临时目录写一次性脚本，
-   `chromium.connectOverCDP('http://127.0.0.1:9222')`，从 `playwright-core` 取定位器、等待与截图。
+1. **Agent 交互式走查用 Playwright 附着 dev 实例。** 经 dev 锁把一段脚本从 stdin 喂给
+   `acceptance/desktop/drive.mjs`：它 `connectOverCDP` 附着主窗口，脚本里直接用 `page`、带编号的
+   AI 快照（`ariaSnapshot({ mode: 'ai' })`）、按编号点击 / 输入、截图和 `desktop.mjs` 的 helper。
+   一次 `host_exec` 完成「看、点、截」，不用先写临时文件；用法见仓库 skill `beatrice-desktop-drive`。
 2. **只附着现有主窗口。** 按 URL 前缀 `http://localhost:5173/#/` 选 page，排除语音浮层、
    资源用量窗口和 data URL。不新建、不关闭 BrowserWindow；需要换页面时在 renderer 里改
    `location.hash`。脚本结束用 `process.exit()` 断开，不调 `page.close()` / `context.close()`。
@@ -27,5 +29,5 @@ dev 实例开着 CDP（默认 `9222`，`XDT_CDP_PORT` 可覆写），`client/nod
 ## 影响
 
 - 仓库不新增依赖，`playwright-core` 沿用 `browser-control-runtime` 带进来的版本。
-- 走查脚本是一次性的，放本机临时目录，不进仓库。
+- 走查片段是一次性的，经 stdin 交给 `drive.mjs`，不落文件、不进仓库；运行器和 helper 在仓库里，与桌面用例共用。
 - 断言口径要求落在可观察状态上；截图只作辅助证据，不替代状态断言。

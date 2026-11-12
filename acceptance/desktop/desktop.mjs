@@ -37,30 +37,47 @@ export const acc = {
 };
 
 /** 用例文件从这里取 test / before / after：带上时限。 */
-export const test = (name, opts, fn) => (typeof opts === 'function'
-  ? nodeTest.test(name, { timeout: CASE_TIMEOUT }, opts)
-  : nodeTest.test(name, { timeout: CASE_TIMEOUT, ...opts }, fn));
+export const test = (name, opts, fn) => {
+  cleanBeforeEach();
+  return typeof opts === 'function'
+    ? nodeTest.test(name, { timeout: CASE_TIMEOUT }, opts)
+    : nodeTest.test(name, { timeout: CASE_TIMEOUT, ...opts }, fn);
+};
 export const before = (fn) => nodeTest.before(fn, { timeout: HOOK_TIMEOUT });
 export const after = (fn) => nodeTest.after(fn, { timeout: HOOK_TIMEOUT });
 export const afterEach = (fn) => nodeTest.afterEach(fn, { timeout: HOOK_TIMEOUT });
 
 // 每条用例从干净的界面起步：上一条失败时留下的菜单、弹窗、表单先关掉。
-nodeTest.beforeEach(async () => {
-  if (!shared) return;
-  await closeMenus(shared.page).catch(() => {});
-  const close = shared.page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true });
-  for (const button of await close.all().catch(() => [])) await press(button).catch(() => {});
-});
+// 第一次调 test() 时才注册：在顶层注册会让 drive.mjs 这类非用例脚本退出时多打一段 TAP 输出。
+let cleanRegistered = false;
+function cleanBeforeEach() {
+  if (cleanRegistered) return;
+  cleanRegistered = true;
+  nodeTest.beforeEach(async () => {
+    if (!shared) return;
+    await closeMenus(shared.page).catch(() => {});
+    const close = shared.page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true });
+    for (const button of await close.all().catch(() => [])) await press(button).catch(() => {});
+  });
+}
 
 export function accName(kind) {
   return `acc-${kind}-${randomBytes(4).toString('hex')}`;
 }
 
 let shared;
-/** 附着 dev 实例的主窗口。一个 CDP context 里有主界面、资源用量副窗口、语音浮层，按 URL 选主窗口。 */
+/** 用例入口：附着主窗口，并确认登录的是公用测试账号。 */
 export async function app() {
   if (shared) return shared;
   await checkEnv();
+  const attached = await attach();
+  await ensureTestAccount(attached.page);
+  shared = attached;
+  return shared;
+}
+
+/** 附着 dev 实例的主窗口。一个 CDP context 里有主界面、资源用量副窗口、语音浮层，按 URL 选主窗口。 */
+export async function attach() {
   // isLocal：dev 实例就在本机，setInputFiles 才会把磁盘路径交给页面（和用户从文件框选的一样）。
   const browser = await chromium.connectOverCDP(CDP_URL, { isLocal: true });
   const pages = browser.contexts().flatMap((c) => c.pages());
@@ -68,9 +85,7 @@ export async function app() {
   if (!page) throw new Error(`没找到 Beatrice 主窗口，当前页面: ${pages.map((p) => p.url()).join(', ')}`);
   page.setDefaultTimeout(15_000);
   await restoreIfMinimized(page);
-  await ensureTestAccount(page);
-  shared = { browser, page };
-  return shared;
+  return { browser, page };
 }
 
 /** 环境坏了（Server 连不上、dev 实例没起来）就立刻失败，不让每条用例各自等到超时。 */
