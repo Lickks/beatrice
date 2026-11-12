@@ -26,6 +26,10 @@ describe('RunPush', () => {
     const failed = screen.getByTestId('run-push');
     expect(failed.getAttribute('data-push')).toBe('failed');
     expect(failed.textContent).toContain('remote: denied');
+    expect(failed.textContent).toMatch(/^push\.failed:/);
+    // 认证不过：说清是 GitLab 拒了员工的凭证，指去 GITLAB_TOKEN
+    rerender(<RunPush run={run({ push: { ok: false, error: 'remote: denied', reason: 'auth' } })} />);
+    expect(screen.getByTestId('run-push').textContent).toMatch(/^push\.failedAuth:.*remote: denied/);
     rerender(<RunPush run={run({ push: null })} />);
     expect(screen.queryByTestId('run-push')).toBeNull();
   });

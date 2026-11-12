@@ -162,6 +162,7 @@
     "runtime_offline": "ノードがオフライン",
     "runtime_recovery": "ノードの再起動で中断",
     "environment_prepare_failed": "ワークスペースの準備に失敗",
+    "repo_auth_failed": "リポジトリの認証に失敗",
     "agent_error_unknown": "エンジンエラー",
     "agent_error_context_overflow": "コンテキストが長すぎます",
     "agent_error_model_not_found_or_unavailable": "モデルを利用できません",

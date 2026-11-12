@@ -71,6 +71,7 @@
       "unknown": "unknown error"
     },
     "environment_prepare_failed": "workspace setup failed",
+    "repo_auth_failed": "repository authentication failed",
     "quota": {
       "window_exhausted": "Beatrice 5-hour quota used up, resets at {{time}}",
       "window_exhausted_soon": "Beatrice 5-hour quota used up, resets soon",
@@ -122,6 +123,7 @@
       "unknown": "Read the raw error below."
     },
     "environment_prepare_failed": "Most likely the repository clone failed — check the project's repository URL and access.",
+    "repo_auth_failed": "The digital employee has no working GitLab token. Set GITLAB_TOKEN in the employee's environment variables; if it is already set, make sure it hasn't expired and can access this repository. If the repository isn't on a GitLab this team space is connected to, also set GITLAB_URL.",
     "runtime_offline": "The execution node is offline; retry once it's back.",
     "runtime_recovery": "A node restart interrupted the run; just retry.",
     "timeout": "The run took too long; split the issue and retry.",
@@ -206,6 +208,7 @@
   "rawError": "Raw error:",
   "fix": {
     "openSettings": "Switch model group",
+    "openEnv": "Set GitLab token",
     "copyForAdmin": "Copy for admin",
     "copied": "Copied — send it to your admin",
     "copyFailed": "Couldn't copy. Expand the error details and copy them manually",
@@ -276,7 +279,8 @@
   },
   "push": {
     "ok": "Branch {{branch}} pushed to the remote ({{sha}})",
-    "failed": "Branch {{branch}} was not pushed, so this run's changes are only in the digital employee's workspace: {{error}}"
+    "failed": "Branch {{branch}} was not pushed, so this run's changes are only in the digital employee's workspace: {{error}}",
+    "failedAuth": "Branch {{branch}} was not pushed: GitLab rejected the digital employee's credentials. Check that GITLAB_TOKEN is set in the employee's environment variables and can push to this repository. This run's changes are only in the digital employee's workspace: {{error}}"
   },
   "svn": {
     "committed": "Committed to SVN: {{revisions}}",

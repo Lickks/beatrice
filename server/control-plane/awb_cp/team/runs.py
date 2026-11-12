@@ -1272,7 +1272,8 @@ class RunService:
         push = body.get("push")
         if isinstance(push, dict):
             run.push_json = {"ok": True, "sha": str(push.get("sha") or "")} if push.get("ok") else \
-                {"ok": False, "error": str(push.get("error") or "")[:1000]}
+                {"ok": False, "error": str(push.get("error") or "")[:1000],
+                 **({"reason": "auth"} if push.get("reason") == "auth" else {})}
         sync = body.get("sync")
         if isinstance(sync, dict):
             run.sync_json = sync_record(sync)

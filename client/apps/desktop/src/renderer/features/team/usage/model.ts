@@ -202,6 +202,7 @@ const REASON_CLASS: Record<string, FailureClass> = {
   skill_bundle_unavailable: 'runtime',
   runtime_cli_timeout: 'runtime',
   environment_prepare_failed: 'runtime',
+  repo_auth_failed: 'runtime',
   'agent_error.process_failure': 'agent',
   codex_resume_oversized: 'agent',
   resume_invalid: 'agent',

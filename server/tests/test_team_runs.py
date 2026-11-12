@@ -729,9 +729,11 @@ def test_push_result_is_recorded_and_the_next_employee_starts_from_the_pushed_br
     node(h, f"runs/{second}/start", {"node_session_id": "sess_2", "work_dir": "/w2"})
     node(h, f"runs/{second}/fail", {"failure_reason": "process_failure", "error": "x",
                                      "branch_name": payload["workspace"]["branch"],
-                                     "push": {"ok": False, "error": "remote: You are not allowed to push"}})
+                                     "push": {"ok": False, "error": "remote: You are not allowed to push",
+                                              "reason": "auth"}})
     with h.ctx.session() as s:
-        assert s.get(tm.TeamRun, second).push_json == {"ok": False, "error": "remote: You are not allowed to push"}
+        assert s.get(tm.TeamRun, second).push_json == {"ok": False, "error": "remote: You are not allowed to push",
+                                                       "reason": "auth"}
         from awb_cp.team.runs import pushed_branches
 
         assert [b["branch"] for b in pushed_branches(s, "tis")] == [spec["branch"]]

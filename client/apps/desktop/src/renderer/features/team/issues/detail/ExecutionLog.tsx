@@ -1166,7 +1166,7 @@ export function RunPush({ run }: { run: TeamRun }) {
     </p>
   ) : (
     <p className="text-xs text-[var(--warning-fg)]" data-testid="run-push" data-push="failed">
-      {t('push.failed', { branch: run.branch_name, error: push.error })}
+      {t(push.reason === 'auth' ? 'push.failedAuth' : 'push.failed', { branch: run.branch_name, error: push.error })}
     </p>
   );
 }

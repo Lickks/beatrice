@@ -323,7 +323,8 @@ export interface TeamRun {
   /** Git 项目上的任务分支 */
   branch_name?: string | null;
   /** 运行结束推任务分支的结果；null = 没推（不是 Git 项目或没有新提交） */
-  push?: { ok: true; sha: string } | { ok: false; error: string } | null;
+  /** `reason: 'auth'`：远端认证不过（没配 / 令牌被拒 / 没有推送权限） */
+  push?: { ok: true; sha: string } | { ok: false; error: string; reason?: 'auth' } | null;
   /** SVN 项目这次运行：提交了哪些版本、工作副本里还剩哪些没提交；收集失败只有 error；不是 SVN 项目为 null */
   svn?: TeamRunSvn | null;
   /** 运行结束共享文件夹的同步结果；null = 这次运行不在共享文件夹上 */

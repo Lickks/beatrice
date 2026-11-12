@@ -1435,11 +1435,17 @@ class TeamRunner:
         if kind == "git":
             from awb_node.team import repos
 
-            info = repos.prepare_project_workspace(
-                self.settings, self.store, op, workspace=name,
-                git_url=spec.get("git_url"), ref=spec.get("ref") or None,
-                env=filter_custom_env(payload.get("env") or {}), gitlab_hosts=payload["gitlab_hosts"],
-            )
+            try:
+                info = repos.prepare_project_workspace(
+                    self.settings, self.store, op, workspace=name,
+                    git_url=spec.get("git_url"), ref=spec.get("ref") or None,
+                    env=filter_custom_env(payload.get("env") or {}), gitlab_hosts=payload["gitlab_hosts"],
+                )
+            except repos.RepoError as error:
+                # 克隆 / 拉取认证不过单独报：失败卡片据此让人去员工环境变量里配 GITLAB_TOKEN
+                if error.code == "team_repo_auth_failed":
+                    raise EngineError(error.message, "repo_auth_failed") from error
+                raise
             branch = spec.get("branch")
             cwd = str(info["path"])
             # 新分支从哪开：接手别人的任务从前一个人推上去的分支开，否则从基线

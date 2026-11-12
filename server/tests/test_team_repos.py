@@ -282,3 +282,53 @@ def test_real_spawn_git_runs_through_git_exec(tmp_path: Path, monkeypatch: pytes
     code, out, err = repos._spawn_git(None, op, ["rev-parse", "--abbrev-ref", "HEAD"], cwd=tmp_path,  # noqa: SLF001
                                       config=[], timeout=10)
     assert (code, out.strip(), err) == (0, "main", "")
+
+
+@pytest.mark.parametrize("stderr", [
+    "Cloning into 'repo'...\nfatal: could not read Username for 'http://10.0.9.222': terminal prompts disabled",
+    "remote: HTTP Basic: Access denied\nfatal: Authentication failed for 'https://gitlab.corp/a/b.git/'",
+    "remote: You are not allowed to push code to this project.\nfatal: unable to access "
+    "'https://gitlab.corp/a/b.git/': The requested URL returned error: 403",
+    "git@gitlab.corp: Permission denied (publickey).\nfatal: Could not read from remote repository.",
+])
+def test_auth_failures_are_told_apart(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, stderr: str) -> None:
+    """认证不过（没带令牌、令牌 / 密钥被拒、没推送权限）报 team_repo_auth_failed，推送结果带 reason=auth；别的 git 错照旧。"""
+    repo = prepare(env, workspace="tp-auth", git_url=str(env.bare))["path"]
+    wt = Path(repos.ensure_issue_worktree(env.settings, env.op, repo, "agent/e1/s-1", base_ref="origin/HEAD"))
+    (wt / "x.txt").write_text("x\n")
+    sh(wt, "add", "-A")
+    sh(wt, "commit", "-q", "-m", "x")
+    real = repos.run_git
+    monkeypatch.setattr(repos, "run_git", lambda s, o, args, **kw: (128, "", stderr) if args[0] in ("clone", "push")
+                        else real(s, o, args, **kw))
+    assert code(lambda: prepare(env, workspace="tp-new", git_url="http://10.0.9.222/a/b.git")) == "team_repo_auth_failed"
+    pushed = repos.push_issue_branch(env.settings, env.op, repo, "agent/e1/s-1", start_ref="origin/HEAD", auth=[])
+    assert pushed["ok"] is False and pushed["reason"] == "auth" and stderr.splitlines()[-1] in pushed["error"]
+
+    monkeypatch.setattr(repos, "run_git", lambda s, o, args, **kw: (128, "", "fatal: repository not found")
+                        if args[0] == "clone" else real(s, o, args, **kw))
+    assert code(lambda: prepare(env, workspace="tp-gone", git_url="http://10.0.9.222/a/c.git")) == "team_repo_git_failed"
+
+
+def test_runner_reports_repo_auth_failure_as_its_own_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    """克隆 / 拉取认证不过，运行失败原因是 repo_auth_failed（失败卡片据此指去员工环境变量）；别的仓库错误照旧往上抛。"""
+    from awb_node.team.engines import EngineError
+    from awb_node.team.runner import TeamRunner
+
+    runner = SimpleNamespace(settings=None, store=None, materialize_skills=lambda *a: None,
+                             apply_disabled_skills=lambda *a: None)
+    payload = {"run_id": "trn_1", "gitlab_hosts": [],
+               "workspace": {"type": "git", "workspace": "tp-1-2", "git_url": "http://10.0.9.222/a/b.git"}}
+
+    def fail(code: str):  # noqa: ANN202
+        def prepare(*_a, **_k):  # noqa: ANN002, ANN003, ANN202
+            raise repos.RepoError("fatal: could not read Username", code)
+        return prepare
+
+    monkeypatch.setattr(repos, "prepare_project_workspace", fail("team_repo_auth_failed"))
+    with pytest.raises(EngineError) as info:
+        TeamRunner.prepare_workspace(runner, SimpleNamespace(id="op_a"), payload)
+    assert info.value.reason == "repo_auth_failed" and "could not read Username" in str(info.value)
+    monkeypatch.setattr(repos, "prepare_project_workspace", fail("team_repo_git_failed"))
+    with pytest.raises(repos.RepoError):
+        TeamRunner.prepare_workspace(runner, SimpleNamespace(id="op_a"), payload)

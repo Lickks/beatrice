@@ -71,6 +71,7 @@
       "unknown": "未知错误"
     },
     "environment_prepare_failed": "工作环境准备失败",
+    "repo_auth_failed": "代码仓库认证失败",
     "quota": {
       "window_exhausted": "Beatrice 5 小时额度已用完，{{time}} 恢复",
       "window_exhausted_soon": "Beatrice 5 小时额度已用完，稍后恢复",
@@ -122,6 +123,7 @@
       "unknown": "看下方报错原文判断原因。"
     },
     "environment_prepare_failed": "多半是克隆仓库失败，检查项目里的仓库地址和访问权限。",
+    "repo_auth_failed": "数字员工没带上能用的 GitLab 令牌：在员工的环境变量里配好 GITLAB_TOKEN；已经配了的，确认它没过期、能访问这个仓库。仓库不在本空间连过的 GitLab 上时，再加 GITLAB_URL。",
     "runtime_offline": "执行节点离线，等它恢复后重试。",
     "runtime_recovery": "执行节点重启打断了运行，重试即可。",
     "timeout": "运行太久被停下，拆小任务后重试。",
@@ -206,6 +208,7 @@
   "rawError": "原始报错：",
   "fix": {
     "openSettings": "换模型分组",
+    "openEnv": "配置 GitLab 令牌",
     "copyForAdmin": "复制给管理员",
     "copied": "已复制，发给管理员即可",
     "copyFailed": "复制失败，请展开错误详情手动复制",
@@ -276,7 +279,8 @@
   },
   "push": {
     "ok": "分支 {{branch}} 已推到远端（{{sha}}）",
-    "failed": "分支 {{branch}} 没推上去，这次的改动只在数字员工的工位里：{{error}}"
+    "failed": "分支 {{branch}} 没推上去，这次的改动只在数字员工的工位里：{{error}}",
+    "failedAuth": "分支 {{branch}} 没推上去：GitLab 拒绝了数字员工的凭证，检查员工环境变量里的 GITLAB_TOKEN 配了没有、有没有这个仓库的推送权限。这次的改动只在数字员工的工位里：{{error}}"
   },
   "svn": {
     "committed": "提交到 SVN：{{revisions}}",

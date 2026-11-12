@@ -42,6 +42,9 @@ CLONE_TIMEOUT = 600.0
 GIT_TIMEOUT = 120.0
 #: ext:: 等会执行外部程序的传输一律不许；file 只在 operator 沙箱里，读不到别人的树
 ALLOWED_PROTOCOLS = "http:https:ssh:git:file"
+#: 远端认证不过：要用户名 / 密码却不许交互（没带令牌）、令牌或 SSH 密钥被拒、没有推送权限
+AUTH_FAILED = re.compile(r"could not read (Username|Password)|Authentication failed|HTTP Basic: Access denied"
+                         r"|returned error: 40[13]|Permission denied \(publickey|not allowed to push", re.I)
 
 
 class RepoError(Exception):
@@ -104,7 +107,8 @@ def _git(
 ) -> tuple[int, str]:
     code, out, err = run_git(settings, operator, list(args), cwd=cwd, config=config or [], timeout=timeout)
     if check and code != 0:
-        raise RepoError(err.strip()[-2000:] or f"git {args[0]} failed", "team_repo_git_failed")
+        reason = "team_repo_auth_failed" if AUTH_FAILED.search(err) else "team_repo_git_failed"
+        raise RepoError(err.strip()[-2000:] or f"git {args[0]} failed", reason)
     return code, out
 
 
@@ -349,7 +353,7 @@ def push_issue_branch(
     auth: list[tuple[str, str]],
 ) -> dict[str, Any] | None:
     """运行结束把任务分支推到远端（同名分支）。分支不在了（没改动被删了）或相对起点没有新提交时不推，返回 None；
-    推成功 ``{"ok": True, "sha"}``，推不上去 ``{"ok": False, "error"}``（git 原文最后几行）。"""
+    推成功 ``{"ok": True, "sha"}``，推不上去 ``{"ok": False, "error"}``（git 原文最后几行；认证不过另带 ``"reason": "auth"``）。"""
     repo = _repo(operator, repo_path)
     ref = f"refs/heads/{branch}"
     code, sha = _git(settings, operator, repo, "rev-parse", "--verify", "--quiet", ref, check=False)
@@ -362,7 +366,8 @@ def push_issue_branch(
     try:
         _git(settings, operator, repo, "push", "origin", f"{ref}:{ref}", config=auth, timeout=CLONE_TIMEOUT)
     except RepoError as e:
-        return {"ok": False, "error": "\n".join(e.message.strip().splitlines()[-5:])[:1000]}
+        error = "\n".join(e.message.strip().splitlines()[-5:])[:1000]
+        return {"ok": False, "error": error, **({"reason": "auth"} if e.code == "team_repo_auth_failed" else {})}
     return {"ok": True, "sha": sha.strip()}
 
 
