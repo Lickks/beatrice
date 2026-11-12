@@ -560,6 +560,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     # RPC 线程会临时换成 operator 身份（见 RpcRouter._fs_identity）；之后新起的线程一律从 root 起步，
     # 不继承创建它的那个降权线程的身份。必须在任何线程池建 worker 之前装上。
     fs_identity.install_thread_reset()
+    fs_identity.assert_code_readable_by_operators("awb_node", "awb_common")
     app = FastAPI(title="Beatrice Execution Node", version="0.1.0")
     app.add_middleware(_BodySizeLimit)
     app.state.role = "execution-node"

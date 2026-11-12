@@ -207,3 +207,30 @@ def install_thread_reset() -> None:
 
     threading.Thread._bootstrap_inner = _bootstrap_inner  # type: ignore[attr-defined]
     threading.Thread._awb_fs_identity_reset = True  # type: ignore[attr-defined]
+
+
+def assert_code_readable_by_operators(*packages: str) -> None:
+    """节点启动自检：降权线程里还会按需 import 模块，代码树必须人人可读（目录 r-x、文件 r--）。
+
+    读不到时 import 只会报 ModuleNotFoundError，表现成零星的 500；这里在启动时就讲清楚哪个文件不对。
+    """
+    if not _enabled():
+        return
+    import importlib
+    import stat as _stat
+
+    bad: list[str] = []
+    for name in packages:
+        module = importlib.import_module(name)
+        for root in getattr(module, "__path__", []):
+            for dirpath, dirnames, filenames in os.walk(root):
+                if os.stat(dirpath).st_mode & 0o005 != 0o005:
+                    bad.append(dirpath)
+                for fname in filenames:
+                    if fname.endswith(".py") and not os.stat(os.path.join(dirpath, fname)).st_mode & _stat.S_IROTH:
+                        bad.append(os.path.join(dirpath, fname))
+    if bad:
+        raise RuntimeError(
+            "server code must be world-readable (chmod -R a+rX); not readable: " + ", ".join(bad[:5])
+            + (f" and {len(bad) - 5} more" if len(bad) > 5 else "")
+        )

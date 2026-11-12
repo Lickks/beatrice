@@ -204,7 +204,10 @@ COPY server/execution-node/awb_node /opt/awb/server/execution-node/awb_node
 # 以 root 跑，root 读得动 0640，拦不住，所以权限在这里钉死。
 # beatrice_docs 的运行期依赖装在 bundle 旁边的 /opt/awb/cc-mgr/node_modules：sharp 是原生模块，
 # bundle 一加载就会 require；jszip / exceljs 由 read_sheet 的 worker 按绝对路径 require。版本与仓库 bun.lock 一致。
+# 服务端代码也要人人可读：读写用户目录的 RPC 在线程里换成用户身份执行，期间按需 import 的模块
+# 由这个身份去读；0640 / 0770 会让 import 报 ModuleNotFoundError。代码里没有秘密，沙箱里也看不到这棵树。
 RUN npm install --prefix /opt/awb/cc-mgr --omit=dev --no-audit --no-fund --no-package-lock jszip@3.10.2 exceljs@4.4.0 sharp@0.35.4 \
+    && chmod -R a+rX /opt/awb/server \
     && chmod 0755 /opt/awb/cc-mgr \
     && chmod 0644 /opt/awb/cc-mgr/* \
     && chmod -R a+rX /opt/awb/cc-mgr/node_modules \
