@@ -69,7 +69,11 @@ import { openTerminalFromShortcut } from '@/features/right-sidebar/lib/openTermi
 import { TerminalDockHost } from '@/features/workspace-terminal/TerminalDockHost';
 import { useTerminalDock } from '@/features/workspace-terminal/useTerminalDock';
 import { TerminalToggleButton } from '@/components/layout/TerminalToggleButton';
-import { openTerminalInHost, useWorkspaceTerminalBucket } from '@/features/workspace-terminal/actions';
+import {
+  closeTerminalAndDispose,
+  openTerminalInHost,
+  useWorkspaceTerminalBucket,
+} from '@/features/workspace-terminal/actions';
 import { executeSidebarCommand } from '@/features/right-sidebar/lib/executeSidebarCommand';
 import { RightSidebarDetach } from '@/components/layout/RightSidebarDetach';
 import { useSidebarResize } from '@/hooks/useSidebarResize';
@@ -333,7 +337,9 @@ export function MainLayout() {
   }>({ workdir: '', remoteHostId: null, deviceLinkDeviceId: undefined });
   const rightSidebarWorkdirInfoRef = useRef(rightSidebarWorkdirInfo);
   rightSidebarWorkdirInfoRef.current = rightSidebarWorkdirInfo;
-  const { bucket: terminalBucket } = useWorkspaceTerminalBucket(rightSidebarWorkdirInfo.workdir);
+  const { bucket: terminalBucket, workspaceKey: terminalWorkspaceKey } = useWorkspaceTerminalBucket(
+    rightSidebarWorkdirInfo.workdir,
+  );
   /** 终端面板在当前停靠位置上是否真的显示（开关按钮的选中态与 aria 都用它）。 */
   const terminalPanelVisible =
     terminalBucket.hydrated &&
@@ -1247,10 +1253,10 @@ export function MainLayout() {
   useAppShortcut('open-terminal', () => {
     const sessionId = rightSidebarSessionId;
     if (!rightSidebarAvailable || !sessionId) return false;
-    // 终端停靠在底部时，这个快捷键管的是底部横条的显隐 —— 与 ZCode 的 ⌃` 同口径
-    // （切换面板，而不是每次新建终端）。终端本身归工作区，右栏那条路不动它。
+    // 终端停靠在底部时，这个快捷键与顶栏按钮同一条路：有终端就切换底部横条的显隐
+    // （与 ZCode 的 ⌃` 同口径，不每次新建）；工作区还没有终端时先建一条，否则按了没反应。
     if (terminalDock === 'bottom') {
-      toggleTerminal();
+      handleToggleTerminal();
       return true;
     }
     openTerminalShortcutAbortRef.current?.abort();
@@ -1326,6 +1332,19 @@ export function MainLayout() {
         ? Boolean(activeEl.closest(RSB_TERRITORY_SELECTOR))
         : lastInteractionInRsbRef.current;
     if (sessionId && !rsbDetached && !isRightSidebarCollapsed && userInRsb) {
+      // 右栏里正显示的是工作区终端（它盖住 RSB 页签、不在 RSB 的页签桶里）：
+      // 关的是眼前这条终端，不是被它挡住的文件 / 浏览器页签。
+      const activeTerminalId = terminalBucket.activeTabId ?? terminalBucket.tabs[0]?.id ?? null;
+      if (
+        terminalDock === 'sidebar' &&
+        terminalPanelShowing &&
+        terminalBucket.hydrated &&
+        terminalWorkspaceKey &&
+        activeTerminalId
+      ) {
+        void closeTerminalAndDispose(terminalWorkspaceKey, activeTerminalId);
+        return true;
+      }
       const bucket = getBucket(sessionId);
       if (bucket.activeTabId) {
         void closeTab(sessionId, bucket.activeTabId).catch((err) => {

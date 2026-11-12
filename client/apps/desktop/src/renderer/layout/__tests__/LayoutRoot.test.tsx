@@ -53,7 +53,14 @@ function renderLayoutRoot() {
 
 /** row 容器 direct children 的 testid 顺序 —— 断言"顺序由树驱动"。 */
 function rowChildTestIds(): string[] {
-  return [...screen.getByTestId('row').children].map((el) => el.getAttribute('data-testid') ?? '?');
+  return childTestIds(screen.getByTestId('row'));
+}
+
+/** 面板外面有一层固定的壳（平时 display:contents），按壳里的面板取 testid；被收起的面板不计。 */
+function childTestIds(row: HTMLElement): string[] {
+  return [...row.children]
+    .filter((el) => !el.hasAttribute('data-layout-parked'))
+    .map((el) => el.getAttribute('data-testid') ?? el.firstElementChild?.getAttribute('data-testid') ?? '?');
 }
 
 beforeEach(() => {
@@ -100,18 +107,27 @@ describe('LayoutRoot · 树驱动的顺序与在场', () => {
     expect(rowChildTestIds()).toEqual(['p-chat']);
   });
 
-  it('接管态(suppressNonChatPanels):只渲染 chat-main,其余面板与分割线歇业', () => {
-    render(
+  it('接管态(suppressNonChatPanels):只露 chat-main,其余面板收成 0 宽但不卸载', () => {
+    const view = (suppress: boolean) => (
       <BuiltinPanelBridgeProvider value={bridge}>
         <div data-testid="row-suppressed">
-          <LayoutRoot suppressNonChatPanels />
+          <LayoutRoot suppressNonChatPanels={suppress} />
         </div>
-      </BuiltinPanelBridgeProvider>,
+      </BuiltinPanelBridgeProvider>
     );
-    const ids = [...screen.getByTestId('row-suppressed').children].map(
-      (el) => el.getAttribute('data-testid') ?? '?',
-    );
-    expect(ids).toEqual(['p-chat']);
+    const { rerender } = render(view(false));
+    const rightBefore = screen.getByTestId('p-right');
+
+    rerender(view(true));
+    expect(childTestIds(screen.getByTestId('row-suppressed'))).toEqual(['p-chat']);
+    // 右栏（内置浏览器所在）还是同一个 DOM 节点：没有卸载重挂，webview 不会被重建。
+    const rightDuring = screen.getByTestId('p-right');
+    expect(rightDuring).toBe(rightBefore);
+    expect(rightDuring.closest('[data-layout-parked]')).not.toBeNull();
+
+    rerender(view(false));
+    expect(screen.getByTestId('p-right')).toBe(rightBefore);
+    expect(screen.getByTestId('p-right').closest('[data-layout-parked]')).toBeNull();
   });
 
   it('卸载后重新 mount 不泄漏 onChanged 订阅', () => {

@@ -636,8 +636,14 @@ export function LayoutRoot({ suppressNonChatPanels = false }: LayoutRootProps = 
       );
     }
     const items: ReactNode[] = [];
-    visible.forEach((entry, i) => {
-      if (i > 0) {
+    // 接管态（设置页）只露 chat-main，但其余面板**不卸载**：右栏里的内置浏览器卸载后
+    // webview 会被重建，未提交的表单、页面内存、OAuth 弹窗全丢。所以每个面板都包一层
+    // 结构固定的壳：平时 display:contents（布局与不包一模一样），接管时收成 0 宽裁切。
+    // 两种状态下元素树完全一致，切换只改样式，不触发重挂。
+    const rendered = suppressNonChatPanels ? ledger.entries : visible;
+    rendered.forEach((entry, i) => {
+      const parked = suppressNonChatPanels && !isChatPane(entry.node);
+      if (i > 0 && !suppressNonChatPanels) {
         const prev = visible[i - 1];
         // 仅两侧都是 pane 的根级缝才可拖(嵌套 split 邻居的缝静态;今天不存在)。
         if (content.direction === 'row' && prev.node.type === 'pane' && entry.node.type === 'pane') {
@@ -661,7 +667,16 @@ export function LayoutRoot({ suppressNonChatPanels = false }: LayoutRootProps = 
           );
         }
       }
-      items.push(<NodeView key={entry.node.id} node={entry.node} />);
+      items.push(
+        <div
+          key={entry.node.id}
+          className={parked ? 'flex w-0 flex-none overflow-hidden' : 'contents'}
+          aria-hidden={parked || undefined}
+          data-layout-parked={parked || undefined}
+        >
+          <NodeView node={entry.node} />
+        </div>,
+      );
     });
     body = <>{items}</>;
   } else {
