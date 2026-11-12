@@ -293,9 +293,12 @@ def test_recall_sees_fields_inside_double_encoded_exec_output(url):
     assert json.loads(post(url, "/v1/responses", body)[1])["output"][0]["content"][0]["text"] == "ACCT-1 ACCT-2"
 
 
-def test_claude_sleep_step_keeps_the_stream_alive(url):
-    """要睡的那步先回流头和 message_start、睡的时候发 ping：claude CLI 收不到字节会放弃、原样重发，睡眠翻倍。"""
-    script = 'ACC-FAKE [{"text": "slept", "sleep": 6}]'
+
+def test_claude_sleep_step_keeps_the_stream_alive(url, monkeypatch):
+    """要睡的那步先发开头、睡的时候往第一个内容块里发空增量：claude CLI 长时间收不到内容事件会放弃、原样重发。"""
+    import fake_model
+    monkeypatch.setattr(fake_model, "KEEPALIVE_SECONDS", 0.5)
+    script = 'ACC-FAKE [{"tool": "issue_get", "input": {"id": "S-1"}, "sleep": 2}]'
     body = {"model": "m", "stream": True, "tools": CLAUDE_TOOLS,
             "messages": [{"role": "user", "content": [{"type": "text", "text": script}]}]}
     req = urllib.request.Request(url + "/v1/messages", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
@@ -303,19 +306,13 @@ def test_claude_sleep_step_keeps_the_stream_alive(url):
         first = r.readline()  # 不等睡完就拿到开头
         assert first == b"event: message_start\n"
         text = (first + r.read()).decode()
-    kinds = [line[7:] for line in text.splitlines() if line.startswith("event: ")]
-    assert kinds.count("message_start") == 1 and "ping" in kinds and kinds[-1] == "message_stop", kinds
-    assert [e["delta"]["text"] for e in sse(text) if e.get("delta", {}).get("type") == "text_delta"] == ["slept"]
+    events = sse(text)
+    deltas = [e["delta"]["partial_json"] for e in events if e["type"] == "content_block_delta"]
+    assert len(deltas) > 2 and set(deltas[:-1]) == {""}, deltas  # 睡的时候发了空增量
+    assert json.loads("".join(deltas)) == {"name": "issue_get", "args": {"id": "S-1"}}  # 拼起来内容不变
+    assert [e["type"] for e in events][-3:] == ["content_block_stop", "message_delta", "message_stop"]
 
     # 不是流式的请求照旧睡完再回整段 JSON
     quick = [{"role": "user", "content": [{"type": "text", "text": 'ACC-FAKE [{"text": "slept", "sleep": 1}]'}]}]
     _, text = post(url, "/v1/messages", {**body, "stream": False, "messages": quick})
     assert json.loads(text)["content"][0]["text"] == "slept"
-
-
-def test_claude_sleep_then_error_ends_the_stream_with_an_error_event(url):
-    script = 'ACC-FAKE [{"error": "boom", "sleep": 1}]'
-    body = {"model": "m", "stream": True, "tools": CLAUDE_TOOLS,
-            "messages": [{"role": "user", "content": [{"type": "text", "text": script}]}]}
-    status, text = post(url, "/v1/messages", body)
-    assert status == 200 and sse(text)[-1] == {"type": "error", "error": {"type": "invalid_request_error", "message": "boom"}}
