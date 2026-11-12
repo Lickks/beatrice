@@ -44,6 +44,7 @@ import {
   type GoalDetail,
   type GoalIssue,
   type GoalUpdate,
+  type GoalWait,
   type IssueNode,
   type LedgerEntry,
   type MilestoneNode,
@@ -55,6 +56,7 @@ import {
   usageTokens,
   validBudget,
 } from '../goals/model';
+import { MentionChip } from '../comments/MentionChip';
 import { useIssueCatalog } from '../issues/catalog';
 import { RunCostBars } from '../issues/detail/RunCostBars';
 import { RunsDialog } from '../issues/detail/RunsDialog';
@@ -290,12 +292,29 @@ function Section({ id, title, count, children }: { id?: string; title: string; c
 
 const fmtTime = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '—');
 
+/** 「在等 DEMO-28 DEMO-31 · 12-20 再看」：任务是引用卡片，在等的原因放在悬停提示里 */
+function WaitingOn({ wait, issues }: { wait: Extract<GoalWait, { kind: 'waiting' }>; issues: GoalDetail['issues'] }) {
+  const { t } = useTranslation('teamGoals');
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1" title={wait.reason || undefined} data-testid="goal-waiting-on">
+      {wait.issues.length > 0 && <span>{t('wait.waitingOn')}</span>}
+      {wait.issues.map((id) => {
+        const issue = issues.find((i) => i.id === id);
+        return issue ? <MentionChip key={id} kind="issue" id={id} label={`${issue.identifier} ${issue.title}`} /> : null;
+      })}
+      {wait.until && <span>{t('wait.waitUntil', { time: fmtTime(wait.until) })}</span>}
+    </span>
+  );
+}
+
 /** 标题下一行：状态、暂停、现在在干什么（时间用 fmtTime）、第几轮、换路阶梯 */
 function StatusLine({ goal }: { goal: GoalDetail }) {
   const { t } = useTranslation('teamGoals');
   const wait = goal.paused ? null : goal.wait;
-  let text = '';
-  if (wait?.kind === 'backoff' || wait?.kind === 'quota') text = t(`wait.${wait.kind}`, { time: fmtTime(wait.until) });
+  let text: ReactNode = '';
+  if (wait?.kind === 'waiting') text = <WaitingOn wait={wait} issues={goal.issues} />;
+  else if (wait?.kind === 'throttled') text = t('wait.throttled', { limit: wait.limit, time: fmtTime(wait.until) });
+  else if (wait?.kind === 'backoff' || wait?.kind === 'quota') text = t(`wait.${wait.kind}`, { time: fmtTime(wait.until) });
   else if (wait?.kind === 'iterating') text = t('wait.iterating', { n: wait.iteration });
   else if (wait?.kind === 'work') text = t('wait.work', { n: wait.iteration, runs: wait.runs });
   else if (wait?.kind === 'evaluating') text = t('wait.evaluating', { n: wait.iteration });

@@ -51,7 +51,7 @@ const NO_ACTIONS = { pause: false, reopen: false, cancel: false, manage: false, 
 
 const iteration = (over: Partial<GoalIteration>): GoalIteration => ({
   id: 'it1', seq: 1, role: 'work', run_id: null, reasons: [], phase: 'done', submission: '', evaluation_run_id: null,
-  verdict: null, passed: null, total: null, progress: true, ladder_level: 0, ledger_missing: false, tokens: 100, started_at: '2026-10-01T00:00:00Z',
+  verdict: null, passed: null, total: null, progress: true, ladder_level: 0, ledger_missing: false, next: null, tokens: 100, started_at: '2026-10-01T00:00:00Z',
   finished_at: null, ...over,
 });
 
@@ -466,6 +466,29 @@ describe('GoalDetailPage', () => {
     const wait = await screen.findByTestId('goal-wait');
     expect(wait.textContent).toContain('wait.work:2');
     expect(wait.textContent).toContain('ladder.1');
+  });
+
+  it('a waiting goal shows which issues it waits on and when it looks again, with no paused banner', async () => {
+    respond({
+      '/team/v1/goals/g1': detail({
+        wait: { kind: 'waiting', issues: ['i1'], until: '2026-12-20T00:00:00Z', reason: 'needs repo access', since: '2026-11-12T04:00:00Z' },
+      }),
+    });
+    renderAt('/team/s1/goals/g1');
+    const waiting = await screen.findByTestId('goal-waiting-on');
+    expect(waiting.textContent).toContain('wait.waitingOn');
+    expect(waiting.textContent).toContain('S-1 RTL');
+    expect(waiting.textContent).toContain('wait.waitUntil');
+    expect(waiting.getAttribute('title')).toBe('needs repo access');
+    expect(screen.queryByTestId('goal-paused-banner')).toBeNull();
+  });
+
+  it('a throttled goal shows when the next iteration starts instead of "starting now"', async () => {
+    respond({ '/team/v1/goals/g1': detail({ wait: { kind: 'throttled', until: '2026-11-12T04:57:00Z', limit: 6 } }) });
+    renderAt('/team/s1/goals/g1');
+    const wait = await screen.findByTestId('goal-wait');
+    expect(wait.textContent).toContain('wait.throttled');
+    expect(wait.textContent).not.toContain('wait.starting');
   });
 
   it('a question pause shows the question with one reply box and no continue button; the reply goes to the goal comments', async () => {

@@ -119,6 +119,9 @@ DEFAULT_EXECUTOR_WORKERS = 64
 
 #: JSON 请求体上限：最大的正文是 20MB 技能 / 插件包的 base64（约 27MB）。
 MAX_REQUEST_BODY_BYTES = 64 * 1024 * 1024
+
+# 心跳里各 operator 磁盘用量的缓存期（只做展示；配额判断另用 30 秒）
+HEARTBEAT_DISK_MAX_AGE_SEC = 300.0
 #: 按块流式落盘、自己控量的上传端点，不受上面的上限约束。
 _STREAMING_UPLOAD_PATHS = frozenset(
     {
@@ -546,7 +549,11 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         # 每轮心跳取一份不带引擎会话探测的快照。那项探测每个 operator 都要新开一条
         # unix 连接问 daemon，而它只喂管理端展示——心跳 15 秒一次，没人看也在挨个戳；
         # 打开资源页那条按需路径（node_ops.resource_snapshot）照旧带探测。
-        snapshot=lambda: resources.snapshot(refresh=True, probe_agent_sessions=False),
+        # 磁盘用量要整树遍历每个 operator 的 personal_root，心跳只拿它展示，5 分钟算一次；
+        # 配额判断走自己的 30 秒缓存，不受影响。
+        snapshot=lambda: resources.snapshot(
+            refresh=True, probe_agent_sessions=False, disk_max_age=HEARTBEAT_DISK_MAX_AGE_SEC
+        ),
         usage_overview=store.usage_overview,
         usage_compaction=store.maybe_compact_usage,
         apply_runtime_config=lambda payload: node_ops.dispatch("runtime_config_apply", payload),

@@ -219,15 +219,27 @@ export interface GoalIteration {
   progress: boolean | null;
   ladder_level: number;
   ledger_missing: boolean;
+  /** 负责人这一轮收尾交代的下一步（ADR-0047）；没交代是 null（算接着干） */
+  next: GoalNext | null;
   tokens: number;
   started_at: string;
   finished_at: string | null;
+}
+
+/** 负责人一轮收尾交代的下一步（goals.parse_next）：在等哪几个任务（id）、到哪天再看 */
+export interface GoalNext {
+  action: 'continue' | 'wait';
+  issues?: string[];
+  until?: string | null;
+  reason?: string;
 }
 
 /** 详情里的「现在在干什么 / 等什么」，形状照 goal_engine.wait_state()。 */
 export type GoalWait =
   | { kind: 'paused'; reason: PauseReason }
   | { kind: 'starting' }
+  | { kind: 'waiting'; issues: string[]; until: string | null; reason: string; since: string }
+  | { kind: 'throttled'; until: string; limit: number }
   | { kind: 'backoff'; until: string; idle_level: number }
   | { kind: 'iterating'; iteration: number; role: IterationRole; run_id: string | null; run_status: string | null }
   | { kind: 'quota'; iteration: number; role: IterationRole; until: string }

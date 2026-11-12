@@ -316,12 +316,12 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
   {
     key: 'team-project-repos',
     title: '团队项目的代码仓库(Team 模式)',
-    oneLiner: '研发项目的资源可以挂已有的 Git 仓库, 或让 Beatrice 在团队空间连的 GitLab 上新建一个, 也可以挂 SVN 仓库; Git 项目里数字员工每个任务在自己的分支上干活, SVN 项目里每名员工在远程机上自己的工作副本里干活。',
+    oneLiner: '研发项目的资源可以挂已有的 Git 仓库, 或让 Beatrice 在团队空间连的 GitLab 上新建一个; Git 项目里数字员工每个任务在自己的分支上干活。',
     detail: [
       '新建: 项目详情 → 资源 → 添加资源 → 「Git 仓库」页签里点「还没有仓库？在 GitLab 上新建」, 仓库名不填就用项目名, 可以选一个本机文件夹作为第一次提交(不选就是只有 README 的仓库)。仓库是私有的, 建在设置 → 代码里给 GitLab 连接设的「新建仓库放在哪个组」下, main 受保护, 只有 Maintainer 能推和合并。没连 GitLab 或没设组时这个选项不能用, 要先让空间 owner / admin 去设。',
       '数字员工推分支、开合并请求用它自己的 GitLab 账号(员工环境变量 GITLAB_TOKEN), 所以它的账号要在那个组里。',
-      'SVN 仓库: 添加资源 → 「SVN 仓库」, 选一台数字员工登记过的 SSH 主机、填 SVN 地址。每名员工用自己在那台主机上的账号, 在 ~/beatrice/ 下 checkout 一份, 每次开工先 svn update, 员工之间可以同时干活; SVN 登录用那个账号自己的(登录缓存或 svn+ssh 密钥), Beatrice 不存 SVN 密码。svn commit 直接进主线、没有合并请求, 平台不替它提交; 提交说明带任务编号的版本会记到任务侧栏「SVN 提交」里, 没提交的文件也会列出来(只在那名员工自己那份里)。员工的 SSH 工具开关要开着。',
-      'agent 侧: beatrice_team 的 project_resource_add {kind: awb, ref: {source: new, name?}} 新建仓库(只能在添加时), {source: git, git_url, ref?} 挂已有仓库, {source: shared} 加共享文件夹, kind: svn {host_id, url} 挂 SVN 仓库, kind: ssh 挂一台远程机器(见「团队项目里的 SSH 机器」)。',
+      'Git 项目里数字员工开工时不拉代码, 任务要用到代码时它才把仓库拉到自己的工位(拉过的下一轮接着用); 拉不下来(比如没配 GITLAB_TOKEN)时运行不算失败, 它会在回复里说明缺什么。检出过仓库的运行结束时平台替它提交没提交的改动、推送任务分支。',
+      'agent 侧: beatrice_team 的 project_resource_add {kind: awb, ref: {source: new, name?}} 新建仓库(只能在添加时), {source: git, git_url, ref?} 挂已有仓库, {source: shared} 加共享文件夹, kind: ssh 挂一台远程机器(见「团队项目里的 SSH 机器」)。',
     ].join(' '),
   },
   {
@@ -331,7 +331,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     detail: [
       '添加: 项目详情 → 资源 → 添加资源 → 「SSH 机器」, 填地址、端口、账号、登录方式(密码或私钥)和密码 / 私钥, 可选一个常用目录(员工连上去默认在这里)。保存时会以你的身份实际登录一次, 登不上就不保存。只有空间 owner / admin 和项目负责人能添加和修改; 密码和私钥存下以后谁都看不到原文, 改常用目录不用重填, 换了地址、账号或登录方式要重填。',
       '员工怎么用: 任务或对话所在项目挂的机器, 在这次运行里出现在员工的 beatrice_ssh 主机清单里, id 是 user@host(端口不是 22 时带 :端口), 第一台是默认目标; 运行结束就收回, 不进员工自己的 ~/.ssh, 资源删了下一次运行就连不上。机器不是工作目录: 员工照样在自己的工位里干活, 多个员工可以同时连同一台, 不排队; 在机器上怎么避免互相干扰(各用各的子目录、端口)写进项目描述或 Skill。员工的 SSH 工具开关关着时拿不到机器, 但任务照样派得进来。',
-      '老的 SSH 资源(以前当工作目录、没存凭证的)照旧按员工各自登记的同名主机去连, 编辑时补上登录信息就变成项目共用的。SVN 仓库不一样, 还是每名员工用自己登记的账号。',
+      '老的 SSH 资源(以前当工作目录、没存凭证的)照旧按员工各自登记的同名主机去连, 编辑时补上登录信息就变成项目共用的。',
       '适合: 在测试机上装好浏览器 / Playwright 跑无头 UI 测试、截图录屏, 跑部署脚本、看日志; 跑出来的报告和截图要及时传成任务附件, 机器上的临时目录不算交付。',
       'agent 侧: beatrice_team 的 project_resource_add {project_id, kind: ssh, ref: {host, port?, user, auth, dir?}, secret, label?} / project_resource_update {resource_id, ref?, secret?, label?}(不带 secret 就沿用存的那份), 登录失败返回 team_ssh_login_failed, 没权限返回 team_ssh_machine_forbidden; project_resource_list 只回 has_secret, 不回凭证。',
     ].join(' '),
@@ -355,7 +355,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     oneLiner: 'AI 能管工作流(数字员工按所有者的权限), Solo 会话里还能管唤醒、保存的视图、目标; 都能按次重跑运行、导入本地 Skill 包; 建任务时同一项目同一父任务下已有同名没结束的任务会被拦下。',
     detail: [
       '工作流: beatrice_team 的 workflow 类工具 workflow_list / workflow_get / workflow_create / workflow_update / workflow_delete / workflow_handoff_set, 以及 project_workflow_get / project_workflow_set; workflow 参数收 id、名称或 default, 步骤的 handler 写 none / project_lead / 成员或数字员工名字; 改步骤或切项目时有任务停在被去掉的状态上要给 status_mapping, 先带 dry_run 看计划。改 / 删限工作流的 owner 和空间 owner / admin, 切项目限 owner / admin 和项目负责人, 和设置 → 团队空间 · 状态与工作流页面一致。',
-      'Solo 会话(用户本人)另外能用: issue_wakeup_* 给任务建 / 改 / 删唤醒(不填 employee_id 时唤醒任务的负责员工, 负责人不是数字员工就要填); view_list / view_get / view_issues 读保存的视图; 目标 goal_list / goal_get / goal_runs(目标用量算进去的每次运行: 目标自己的加它任务上的, 新的在前) / goal_create / goal_pause / goal_resume / goal_reopen / goal_cancel / goal_comment。goal_create 按五段写: 最终目标(title, 可加 description)、改动范围 scope、约束 constraints(不许做的事)、达成条件 done_when(必填, 一行一条; 定性(某件事做到了)或量化(某个数到了多少)都行, 但每条写清拿什么验证: 看代码、跑命令、看报告, 说不清怎么验证的评估判没达成)、停止条件 stop_if(碰到就停下来找人), 外加负责人、额度 token_budget(可选, 不给就是不限; 设了上限, 用到八成提醒提出人一次, 用完暂停, 调高或改成不限后自动接着跑)、截止日。建好立即开工: 负责人拆任务去做, 认为做完后先自查再交审计, 由独立的 AI 评估(全新会话, 自己读代码、跑命令)逐条核对达成条件、范围和约束, 全部满足才算达成, 不用人验收, 人也不能手动标达成(评估判达成后人可以重开); 人可以随时暂停(goal_pause)、继续(goal_resume)、取消; 碰到停止条件或连续 3 次评估不过就暂停找人。目标下的合并请求也由同一种评估审分支, 通过才由平台合并。这些目标工具只给人: 数字员工不能建目标(ADR-0032), 也不能自己判达成或收尾, 它负责的目标用 goal_submit / goal_stop / goal_ledger_update 等。',
+      'Solo 会话(用户本人)另外能用: issue_wakeup_* 给任务建 / 改 / 删唤醒(不填 employee_id 时唤醒任务的负责员工, 负责人不是数字员工就要填); view_list / view_get / view_issues 读保存的视图; 目标 goal_list / goal_get / goal_runs(目标用量算进去的每次运行: 目标自己的加它任务上的, 新的在前) / goal_create / goal_pause / goal_resume / goal_reopen / goal_cancel / goal_comment。goal_create 按五段写: 最终目标(title, 可加 description)、改动范围 scope、约束 constraints(不许做的事)、达成条件 done_when(必填, 一行一条; 定性(某件事做到了)或量化(某个数到了多少)都行, 但每条写清拿什么验证: 看代码、跑命令、看报告, 说不清怎么验证的评估判没达成)、停止条件 stop_if(碰到就停下来找人), 外加负责人、额度 token_budget(可选, 不给就是不限; 设了上限, 用到八成提醒提出人一次, 用完暂停, 调高或改成不限后自动接着跑)、截止日。建好立即开工: 负责人拆任务去做, 认为做完后先自查再交审计, 由独立的 AI 评估(全新会话, 自己读代码、跑命令)逐条核对达成条件、范围和约束, 全部满足才算达成, 不用人验收, 人也不能手动标达成(评估判达成后人可以重开); 人可以随时暂停(goal_pause)、继续(goal_resume)、取消; 碰到停止条件或连续 3 次评估不过就暂停找人。负责人能交代在等(等哪几个任务、到哪天再看; 要等人就把任务标阻塞写明找谁做什么, 那个人收到解阻请求); 在等时平台不定时开轮, 等的任务变了或有人在上面回话、目标下有任务交付或失败、人在目标上留言(goal_comment)或到点才叫醒它, 详情标题下写在等哪几个任务。目标下的合并请求也由同一种评估审分支, 通过才由平台合并。这些目标工具只给人: 数字员工不能建目标(ADR-0032), 也不能自己判达成或收尾, 它负责的目标用 goal_submit / goal_stop / goal_ledger_update 等。',
       'issue_rerun_task {run_id, fresh?}: 失败或已取消的那次运行按原来的员工和上下文再跑一次(任务换了负责人也一样), 默认续接原会话, fresh 为真时新会话; 同一次运行的重跑还没结束时再调回 coalesced。',
       '同名任务: 在同一项目、同一父任务下已有标题相同(不分大小写、多余空格不算)且没完成 / 没取消的任务时, 新建任务弹窗、从评论建子任务、issue_create 都会被拒(409 active_duplicate_issue, 带那条任务); 弹窗右下角提示"已有同名任务"和「查看」按钮。确实要再建一条时 issue_create 传 allow_duplicate: true。自动化建的任务不受影响。',
       '内置助手 Amadeus: space_create 只建空间、不带 Amadeus; 用户要团队助手时接着调 employee_assistant_enable {engine, language(zh / en), model?, thinking_level?}(模型和思考强度一起给或都不给, 不给取所有者目录里该引擎的默认), 一个空间只有一个, 已有就原样返回 created=false; 数字员工要开了"允许管理员工"才看得到这个工具。',

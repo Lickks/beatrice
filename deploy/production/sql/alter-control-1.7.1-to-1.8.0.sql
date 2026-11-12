@@ -14,6 +14,9 @@
 --     team_goals 删掉 achieved_by                   不再有「手动标记达成」，达成只由评估判
 --   团队协作 · 额度：数字员工不再有自己的额度，用量记在叫它干活的人头上
 --     team_employees 删掉 quota_alert_window       「员工额度用到 80% / 用完」两种通知不再有
+--   团队协作 · 目标（ADR-0047）：负责人有事才醒
+--     team_goals 新增 wait_json                   负责人交代的「在等」（等哪几个任务、到哪天再看）；存量为空
+--     team_goal_iterations 新增 next_json         每一轮收尾交代的下一步；存量为空
 --   团队协作 · 项目仓库：
 --     team_vcs_connections 新增 repo_namespace  「在 GitLab 上新建」的项目仓库建在哪个组；存量为空（还没设）
 --     team_runs 新增 push_json                    运行结束推任务分支的结果；存量为空（没推过）
@@ -355,6 +358,22 @@ CREATE TABLE IF NOT EXISTS team_share_links (
 	CONSTRAINT uq_team_share_links_code UNIQUE (code), 
 	KEY idx_team_share_links_space (space_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ---- 目标：负责人有事才醒（ADR-0047）
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goals' AND COLUMN_NAME = 'wait_json') = 0,
+    'ALTER TABLE team_goals ADD COLUMN wait_json JSON NULL AFTER pending_reasons_json',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_iterations' AND COLUMN_NAME = 'next_json') = 0,
+    'ALTER TABLE team_goal_iterations ADD COLUMN next_json JSON NULL AFTER ledger_missing',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
 -- ---- 账号：默认显示名首字母大写（和 CP 启动迁移 _capitalize_default_display_names 同一口径，可重复跑）
 UPDATE users

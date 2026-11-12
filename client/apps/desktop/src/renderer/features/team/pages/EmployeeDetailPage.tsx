@@ -139,11 +139,10 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
     (e: TeamEmployee) => teamQueryClient.setQueryData(employeeKeys.detail(spaceId, employeeId), e),
     [spaceId, employeeId],
   );
-  // `?tab=settings`：失败卡片「换模型分组」直接打开设置页签；`?tab=env`：「配置 GitLab 令牌」直接打开环境变量
+  // `?tab=settings`：失败卡片「换模型分组」直接打开设置页签
   const [params] = useSearchParams();
   // `?tab=workspace&run=<id>`：运行记录上的「打开工位」直接定位到那次运行的目录
-  const tabParam = params.get('tab');
-  const landingTab: DetailTab = tabParam === 'settings' ? 'general' : tabParam === 'env' || tabParam === 'workspace' ? tabParam : 'overview';
+  const landingTab: DetailTab = params.get('tab') === 'settings' ? 'general' : params.get('tab') === 'workspace' ? 'workspace' : 'overview';
   const focusRun = params.get('run');
   const [tab, setTab] = useState<DetailTab>(landingTab);
   const [allRuns, setAllRuns] = useState(false);

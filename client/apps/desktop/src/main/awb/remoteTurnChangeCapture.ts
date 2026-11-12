@@ -310,22 +310,39 @@ function createCapturedFilePatch(
   ].join('');
 }
 
+/** 回合结束读 after-image 的并发数：每个文件一次远程往返，串行时改得多就要等好几秒。 */
+const AFTER_READ_CONCURRENCY = 4;
+
 async function buildCapturedPatch(pending: PendingAwbCapture): Promise<string> {
+  const files = [...pending.capturedFiles.values()];
   let unifiedDiff = '';
-  for (const file of pending.capturedFiles.values()) {
-    const remaining = MAX_CAPTURE_TOTAL_BYTES;
-    const after = await readAwbTextForCapture(pending.workdir, file.relativePath, remaining);
-    if (typeof after === 'string') {
-      addIncomplete(pending, after);
-      continue;
+  let remaining = MAX_CAPTURE_TOTAL_BYTES;
+  // 按批并发读，按原顺序拼 diff；读到的总量累计扣 remaining。
+  for (let start = 0; start < files.length; start += AFTER_READ_CONCURRENCY) {
+    const batch = files.slice(start, start + AFTER_READ_CONCURRENCY);
+    const afters = await Promise.all(
+      batch.map((file) => readAwbTextForCapture(pending.workdir, file.relativePath, remaining)),
+    );
+    for (const [index, file] of batch.entries()) {
+      const after = afters[index]!;
+      if (typeof after === 'string') {
+        addIncomplete(pending, after);
+        continue;
+      }
+      const afterBytes = byteLength(after.text);
+      if (afterBytes > remaining) {
+        addIncomplete(pending, 'diff-too-large');
+        continue;
+      }
+      remaining -= afterBytes;
+      if (file.beforeExists === after.exists && file.beforeText === after.text) continue;
+      const nextPatch = createCapturedFilePatch(file, after.exists, after.text);
+      if (byteLength(unifiedDiff) + byteLength(nextPatch) > TURN_CHANGE_SET_MAX_DIFF_BYTES) {
+        addIncomplete(pending, 'diff-too-large');
+        return unifiedDiff;
+      }
+      unifiedDiff += nextPatch;
     }
-    if (file.beforeExists === after.exists && file.beforeText === after.text) continue;
-    const nextPatch = createCapturedFilePatch(file, after.exists, after.text);
-    if (byteLength(unifiedDiff) + byteLength(nextPatch) > TURN_CHANGE_SET_MAX_DIFF_BYTES) {
-      addIncomplete(pending, 'diff-too-large');
-      break;
-    }
-    unifiedDiff += nextPatch;
   }
   return unifiedDiff;
 }

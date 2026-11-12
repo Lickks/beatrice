@@ -92,6 +92,12 @@ export const FOLDER_ZIP_PROJECT_ARTIFACT_DIR_NAMES = new Set([
  */
 export const FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES = new Set(['node_modules']);
 
+/**
+ * 团队共享文件夹（和从本机导入技能）的跳过目录：在导入项目那份之上再跳 `.git`。
+ * 共享文件夹是给所有人看的网盘，不是 git 仓库，`.git` 传上去只是一堆对象文件。
+ */
+export const FOLDER_ZIP_SHARED_SKIP_DIR_NAMES = new Set([...FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES, '.git']);
+
 export const FOLDER_ZIP_SKIP_FILE_NAMES = new Set(['.DS_Store', 'Thumbs.db']);
 
 /**
@@ -218,7 +224,7 @@ export type PackLocalFolderOptions = {
   skipFileNames?: Set<string>;
 };
 
-type WalkOutputs = {
+export type WalkOutputs = {
   files: FolderZipEntry[];
   emptyDirs: string[];
   skipped: Array<{ localPath: string; reason: string }>;
@@ -561,19 +567,18 @@ export async function cleanupPackedFolderArchive(
  * against the walk) before being returned — `archiveValidated: true` means
  * the zip on disk is complete and matches the walk.
  */
-export async function packLocalFolderToZip(
+/**
+ * 按打包规则列出本机文件夹里要传的文件（不打包）：跳过的目录、`.gitignore` 判产物、`.git` 内部可丢弃项
+ * 都和 zip 一致。单个文件超过 `maxFileBytes` 时抛 FolderZipTooLargeError。
+ */
+export async function listLocalFolderFiles(
   localDir: string,
-  options: PackLocalFolderOptions = {},
-): Promise<FolderZipResult> {
-  // 上限默认跟随 Server 平台配置(upload.max_bytes), Web 管理端可改;
-  // 传了显式值则优先。
-  const serverMax = await getAwbUploadMaxBytes();
-  const maxFileBytes = Number(options.maxFileBytes) || serverMax;
-  const maxZipBytes = Number(options.maxZipBytes) || serverMax;
+  options: { maxFileBytes: number; skipDirNames: Set<string>; artifactDirNames: Set<string>; skipFileNames?: Set<string> },
+): Promise<WalkOutputs> {
   const rules: WalkRules = {
-    maxFileBytes,
-    skipDirNames: options.skipDirNames ?? FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
-    artifactDirNames: options.artifactDirNames ?? new Set(),
+    maxFileBytes: options.maxFileBytes,
+    skipDirNames: options.skipDirNames,
+    artifactDirNames: options.artifactDirNames,
     skipFileNames: options.skipFileNames ?? FOLDER_ZIP_SKIP_FILE_NAMES,
     // `.git` 可以是目录，也可以是 worktree / submodule 里指向别处的文件。
     gitMode: await fs.stat(path.join(localDir, '.git')).then(() => true, () => false),
@@ -583,9 +588,26 @@ export async function packLocalFolderToZip(
     const exclude = await readIgnoreLayer(path.join(localDir, '.git', 'info', 'exclude'), '');
     if (exclude) rootLayers.push(exclude);
   }
-
   const out: WalkOutputs = { files: [], emptyDirs: [], skipped: [], skippedDirs: [], errors: [] };
   await walkForZip(localDir, '', out, rules, rootLayers);
+  return out;
+}
+
+export async function packLocalFolderToZip(
+  localDir: string,
+  options: PackLocalFolderOptions = {},
+): Promise<FolderZipResult> {
+  // 上限默认跟随 Server 平台配置(upload.max_bytes), Web 管理端可改;
+  // 传了显式值则优先。
+  const serverMax = await getAwbUploadMaxBytes();
+  const maxFileBytes = Number(options.maxFileBytes) || serverMax;
+  const maxZipBytes = Number(options.maxZipBytes) || serverMax;
+  const out = await listLocalFolderFiles(localDir, {
+    maxFileBytes,
+    skipDirNames: options.skipDirNames ?? FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
+    artifactDirNames: options.artifactDirNames ?? new Set(),
+    skipFileNames: options.skipFileNames,
+  });
 
   const totalUncompressedBytes = out.files.reduce((sum, f) => sum + f.size, 0);
 

@@ -168,7 +168,10 @@
     "iterating": "第 {{n}} 轮进行中",
     "quota": "额度用完，{{time}} 恢复后继续",
     "work": "第 {{n}} 轮：等 {{runs}} 个运行跑完",
-    "evaluating": "第 {{n}} 轮：独立评估正在核对"
+    "evaluating": "第 {{n}} 轮：独立评估正在核对",
+    "waitingOn": "在等",
+    "waitUntil": "{{time}} 再看",
+    "throttled": "一小时内已自动跑满 {{limit}} 轮，{{time}} 再开"
   },
   "ledger": {
     "milestones": "里程碑",
@@ -281,6 +284,7 @@
     "started_other": "派了 {{count}} 个任务",
     "evaluated": "评估：{{verdict}}",
     "auditDone": "交了完成审计",
-    "tokens": "{{tokens}} token"
+    "tokens": "{{tokens}} token",
+    "waited": "转为等待"
   }
 }

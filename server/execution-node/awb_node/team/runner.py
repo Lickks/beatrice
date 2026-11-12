@@ -69,6 +69,16 @@ def git_identity(payload: dict[str, Any]) -> list[tuple[str, str]]:
     return [("user.name", name), ("user.email", f"{username}@beatrice.invalid")]
 
 
+def checkout_error(error: Any) -> str:
+    """``repo_checkout`` 失败时回给员工的话：git 原文，认证不过再说清令牌在哪配，让它转告用户。"""
+    text = f"Could not check out the repository: {error.message}"
+    if error.code == "team_repo_auth_failed":
+        text += ("\nGit could not authenticate. Your GitLab token is the GITLAB_TOKEN environment variable in your "
+                 "employee settings (Settings → Environment variables). It is only sent to GitLab servers this team "
+                 "space is connected to, or to the one in GITLAB_URL. Tell the user what is missing.")
+    return text
+
+
 def filter_custom_env(env: dict[str, Any]) -> dict[str, str]:
     out: dict[str, str] = {}
     for key, value in (env or {}).items():
@@ -740,8 +750,21 @@ class RunExecution(threading.Thread):
         #: turn 建好前到的插话；和 turn 赋值共用一把锁，不会在「取走队列」和「turn 已赋值」之间丢一条
         self._steer_lock = threading.Lock()
         self._pending_steers: list[tuple[str, str]] = []
+        #: 准备好的工位（repo_checkout 往里补主检出和分支起点，收尾据此提交、推送）
+        self.op: Any = None
+        self.prepared: dict[str, Any] | None = None
+        self._checkout_lock = threading.Lock()
 
     # -- 外部命令 --
+
+    def checkout(self, args: dict[str, Any]) -> dict[str, Any] | None:
+        """员工 ``repo_checkout``：是这次运行所在 Git 项目的仓库就由节点检出；别的仓库、还没准备好工位返回 None。"""
+        prepared = self.prepared
+        spec = (prepared or {}).get("spec") or {}
+        if spec.get("type") != "git" or str(args.get("url") or "").rstrip("/") != str(spec.get("git_url") or "").rstrip("/"):
+            return None
+        with self._checkout_lock:
+            return self.runner.checkout_repo(self.op, self.payload, prepared, args)
 
     def cancel(self) -> None:
         self.cancelled.set()
@@ -859,6 +882,7 @@ class RunExecution(threading.Thread):
             if self.cancelled.is_set():
                 raise EngineError("stopped", "cancelled")
             prepared = self.runner.prepare_workspace(op, self.payload)
+            self.op, self.prepared = op, prepared
             cwd, branch = prepared["cwd"], prepared.get("branch")
             sink.work_dir = cwd
             if isinstance(sink, RawEventSink):
@@ -968,7 +992,7 @@ class RunExecution(threading.Thread):
             guarded("usage record", lambda: self.runner.record_usage(op, node_session_id, self.payload, result))
             guarded("drop ssh target", lambda: self.runner.drop_ssh_target(op, node_session_id))
         push = None
-        if branch and cwd and op is not None:
+        if prepared.get("repo") and branch and cwd and op is not None:  # 这次或前几轮检出过仓库
             guarded("commit leftovers", lambda: self.runner.commit_leftovers(
                 op, cwd, self.payload, repo=prepared.get("repo"), branch=branch, base_ref=prepared.get("start_ref")))
             # 工位里的东西不算交付：分支推到远端，接手的人和评估才看得到
@@ -986,12 +1010,14 @@ class RunExecution(threading.Thread):
         if isinstance(sink, RawEventSink) and sink.delivery_error is not None:
             # 本地记账 / 释放照常；不能把未确认的事件当作成功投递再报 complete/fail。
             return
-        body = {"session_id": result.session_id, "work_dir": cwd, "branch_name": branch,
+        # 没检出过仓库的运行没有分支：报空串让控制面清掉派发时记的分支名（合并请求、目标评估都按它找分支）
+        body = {"session_id": result.session_id, "work_dir": cwd,
+                "branch_name": "" if branch and not prepared.get("repo") else branch,
                 "push": push, "sync": sync, **({"svn": svn_result} if svn_result is not None else {})}
         if isinstance(sink, RawEventSink):
             body.update(generation=sink.generation, chat_temp_dir=sink.chat_temp_dir,
                         file_snapshot_end=self.file_snapshot_end)
-        if branch and cwd and op is not None:
+        if prepared.get("repo") and branch and cwd and op is not None:
             body.update(guarded("changed files", lambda: self.runner.changed_files(
                 op, cwd, base_ref=prepared.get("base_ref"))) or {})
         try:
@@ -1435,26 +1461,15 @@ class TeamRunner:
         if kind == "git":
             from awb_node.team import repos
 
-            try:
-                info = repos.prepare_project_workspace(
-                    self.settings, self.store, op, workspace=name,
-                    git_url=spec.get("git_url"), ref=spec.get("ref") or None,
-                    env=filter_custom_env(payload.get("env") or {}), gitlab_hosts=payload["gitlab_hosts"],
-                )
-            except repos.RepoError as error:
-                # 克隆 / 拉取认证不过单独报：失败卡片据此让人去员工环境变量里配 GITLAB_TOKEN
-                if error.code == "team_repo_auth_failed":
-                    raise EngineError(error.message, "repo_auth_failed") from error
-                raise
-            branch = spec.get("branch")
-            cwd = str(info["path"])
-            # 新分支从哪开：接手别人的任务从前一个人推上去的分支开，否则从基线
-            start_ref = repos.branch_start(self.settings, op, info["path"], spec.get("start_from")) or info.get("base_ref")
-            if branch and info.get("is_git"):
-                cwd = str(repos.ensure_issue_worktree(self.settings, op, info["path"], branch, base_ref=start_ref))
-            return {"cwd": cwd, "workspace": self._workspace(op, name), "branch": branch,
-                    "repo": str(info["path"]), "base_ref": info.get("base_ref"), "start_ref": start_ref,
-                    "git_url": spec.get("git_url")}
+            # 照 Multica：开工不联网，工作目录先是空的；员工要代码时 repo_checkout（checkout_repo）才克隆、开分支
+            branch = spec["branch"]
+            cwd = repos.issue_dir(self.store, op, name, branch)
+            ws = self._workspace(op, name)
+            prepared = {"cwd": str(cwd), "workspace": ws, "branch": branch, "git_url": spec.get("git_url"),
+                        "spec": spec, "workspace_name": name}
+            if (cwd / ".git").exists():  # 前几轮检出过：接着在这份上干，收尾照样提交、推送
+                prepared.update(self._checkout_refs(op, spec, Path(ws.path) / repos.REPO_DIR))
+            return prepared
         if kind == "shared":
             from awb_node.team import shared_folder
 
@@ -1942,6 +1957,35 @@ class TeamRunner:
         except Exception:  # noqa: BLE001 - 提交不了就保留 worktree，下一轮还能看到
             log.exception("team run %s: commit leftovers failed", payload.get("run_id"))
 
+    def _checkout_refs(self, op: Any, spec: dict[str, Any], repo: Path, ref: str | None = None) -> dict[str, Any]:
+        """主检出里只读本地引用：``base_ref`` 是项目的基线（员工点名的 ``ref`` 优先），``start_ref`` 是新任务分支的起点
+        （接手别人的任务从前一个人推上去的分支开；员工点名了 ``ref`` 就从它开）。"""
+        from awb_node.team import repos
+
+        base = repos.resolve_base_ref(self.settings, op, repo, ref or spec.get("ref") or None)
+        start = None if ref else repos.branch_start(self.settings, op, repo, spec.get("start_from"))
+        return {"repo": str(repo), "base_ref": base, "start_ref": start or base}
+
+    def checkout_repo(self, op: Any, payload: dict[str, Any], prepared: dict[str, Any], args: dict[str, Any]
+                      ) -> dict[str, Any]:
+        """员工 ``repo_checkout`` 本项目的仓库：克隆（之后只 fetch）到主检出，在工作目录开任务分支的 worktree
+        （已有就接着用）。带员工自己的 GitLab 令牌，见 ``repos.auth_config``。"""
+        from awb_node.team import repos
+
+        spec = prepared["spec"]
+        ref = str(args.get("ref") or "").strip() or None
+        info = repos.prepare_project_workspace(
+            self.settings, self.store, op, workspace=prepared["workspace_name"], git_url=spec["git_url"],
+            ref=ref or spec.get("ref") or None, env=filter_custom_env(payload.get("env") or {}),
+            gitlab_hosts=payload["gitlab_hosts"],
+        )
+        refs = self._checkout_refs(op, spec, Path(info["path"]), ref)
+        path = repos.ensure_issue_worktree(self.settings, op, refs["repo"], prepared["branch"], base_ref=refs["start_ref"])
+        prepared.update(refs)
+        return {"path": path, "branch": prepared["branch"], "started_from": refs["start_ref"],
+                "note": "Your working directory is this checkout. Commit to this branch; when the run ends the "
+                        "platform commits anything left over and pushes the branch."}
+
     def push_branch(self, op: Any, payload: dict[str, Any], prepared: dict[str, Any], branch: str
                     ) -> dict[str, Any] | None:
         from awb_node.team import repos
@@ -1962,5 +2006,25 @@ class TeamRunner:
     def proxy_tool(self, body: dict[str, Any]) -> Any:
         if body.get("list"):
             return self.cp.post("/node/v1/tools/list", {"token": body.get("token"), "category": body.get("category")})
-        return self.cp.post("/node/v1/tool", {"token": body.get("token"), "name": body.get("name"),
-                                              "args": body.get("args") or {}}, timeout=120)
+        args = body.get("args") or {}
+        result = self.cp.post("/node/v1/tool", {"token": body.get("token"), "name": body.get("name"), "args": args},
+                              timeout=120)
+        if body.get("name") == "repo_checkout":
+            # 控制面认过运行令牌了；本项目的仓库由节点在这次运行的工作目录里检出，别的仓库照控制面的说明自己 clone
+            execution = self._execution_for_token(str(body.get("token") or ""))
+            if execution is not None:
+                from awb_node.team import repos
+
+                try:
+                    checkout = execution.checkout(args)
+                except repos.RepoError as error:
+                    raise CPError(checkout_error(error), error.code, 422) from error
+                if checkout is not None:
+                    return checkout
+        return result
+
+    def _execution_for_token(self, token: str) -> "RunExecution | None":
+        if not token:
+            return None
+        with self._lock:
+            return next((e for e in self.executions.values() if e.payload.get("run_token") == token), None)

@@ -162,7 +162,6 @@
     "runtime_offline": "Node offline",
     "runtime_recovery": "Interrupted by node restart",
     "environment_prepare_failed": "Workspace preparation failed",
-    "repo_auth_failed": "Repository authentication failed",
     "agent_error_unknown": "Engine error",
     "agent_error_context_overflow": "Context too long",
     "agent_error_model_not_found_or_unavailable": "Model unavailable",

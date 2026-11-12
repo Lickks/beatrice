@@ -11,6 +11,7 @@ import pytest
 
 from awb_node.session.ccmgr import CcMgrHost
 from awb_common.config import Settings
+from awb_common.quota import disk as quota_disk
 from awb_node import resources
 from awb_node.resources import ResourceSnapshotService, _PAGE_SIZE, _proc_cpu_total
 from awb_node.rpc import RpcRouter
@@ -430,3 +431,21 @@ def test_workflow_progress_get_rejects_path_like_sdk_session_id(tmp_path: Path, 
             {"task_id": "t1", "working_dir": "/w", "sdk_session_id": sid},
         )
     assert exc.value.code == "bad_params"
+
+
+def test_heartbeat_disk_usage_uses_longer_cache_age(tmp_path: Path) -> None:
+    """磁盘用量要整树遍历：心跳只做展示，按传进来的缓存期取，不跟着配额的 30 秒走。"""
+    service, _store, _ccmgr, _cg = _fixture(tmp_path)
+    ages: list[float] = []
+
+    def fake_breakdown(root, *, max_age):
+        ages.append(max_age)
+        return 0, {}
+
+    with patch("awb_common.quota.disk.platset.workspace_quota_enabled", return_value=False), patch(
+        "awb_node.resources.quota.usage_breakdown", side_effect=fake_breakdown
+    ):
+        service.snapshot(refresh=True, probe_agent_sessions=False, disk_max_age=300.0)
+        service.snapshot(refresh=True)
+
+    assert ages == [300.0, quota_disk.CACHE_MAX_AGE_SEC]

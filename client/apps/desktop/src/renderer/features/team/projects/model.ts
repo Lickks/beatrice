@@ -253,7 +253,7 @@ export function resourceTitle(res: ResourceInput): string {
 
 /**
  * 这个资源最近一次「准备工作环境」失败的运行（服务端不按资源记拉取结果，这里近似）：
- * 只看项目里各任务最近一次失败、原因是 environment_prepare_failed / repo_auth_failed 的运行，报错原文里出现这个资源的
+ * 只看项目里各任务最近一次失败、原因是 environment_prepare_failed 的运行，报错原文里出现这个资源的
  * Git 地址（去掉结尾 .git）、或「Could not resolve host: <这个资源的主机>」、或 SVN 地址，就算它（SSH 机器不当工作目录，不算）。
  */
 export function resourceFailure(res: ResourceInput, runs: TeamRun[]): TeamRun | undefined {
@@ -269,7 +269,7 @@ export function resourceFailure(res: ResourceInput, runs: TeamRun[]): TeamRun | 
     return !!svn && !!svn.url && error.includes(svn.url);
   };
   return runs
-    .filter((r) => (r.failure_reason === 'environment_prepare_failed' || r.failure_reason === 'repo_auth_failed') && r.error && matches(r.error))
+    .filter((r) => r.failure_reason === 'environment_prepare_failed' && r.error && matches(r.error))
     .sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))[0];
 }
 

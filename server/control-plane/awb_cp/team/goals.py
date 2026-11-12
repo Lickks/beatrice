@@ -48,6 +48,7 @@ from awb_cp.team.core import (
     new_id,
     now_dt,
     ok,
+    parse_iso,
     preload_kept,
     publish,
     require_member,
@@ -64,6 +65,8 @@ EVALUATION_CAP = 3
 PAUSE_REASONS = ("budget", "deadline", "question", "escalated", "stop_condition", "evaluation_capped",
                  "done_when_missing", "installed", "manual")
 VERDICTS = ("met", "not_met", "stop")
+#: 负责人每轮收尾交代的下一步（ADR-0047）
+NEXT_ACTIONS = ("continue", "wait")
 #: 评估运行的两种：目标评估、合并审查
 EVALUATION_ROLES = ("evaluate", "review_merge")
 #: 五段里的长文本（最终目标的 title 另算）
@@ -171,7 +174,7 @@ def iteration_view(row: tm.TeamGoalIteration) -> dict[str, Any]:
             "reasons": list(row.reasons_json or []), "phase": row.phase, "submission": row.submission or "",
             "evaluation_run_id": row.evaluation_run_id, "verdict": row.verdict_json, "passed": row.passed,
             "total": row.total, "progress": row.progress,
-            "ladder_level": int(row.ladder_level or 0), "ledger_missing": bool(row.ledger_missing),
+            "ladder_level": int(row.ladder_level or 0), "ledger_missing": bool(row.ledger_missing), "next": row.next_json,
             "tokens": int(row.tokens or 0), "started_at": row.started_at, "finished_at": row.finished_at}
 
 
@@ -863,6 +866,51 @@ _MILESTONE = {"type": "object", "properties": {
     "additionalProperties": False}
 
 
+_NEXT = {"type": "object", "description": (
+    "Owner only, in your iteration: what comes next. Leave out or continue = there is more you can do yourself; "
+    "wait = the rest depends on issues in flight, on people (set their issue blocked, naming who must do what) or on "
+    "time: give issues and / or until."), "properties": {
+    "action": {"type": "string", "enum": list(NEXT_ACTIONS)},
+    "issues": {"type": "array", "items": {"type": "string"},
+               "description": "Issues (S-12 or id) whose change or reply should wake you"},
+    "until": {"type": "string", "description": "When to look again anyway (ISO 8601 date or time), at most 30 days out"},
+    "reason": {"type": "string", "description": "One sentence for the humans: why you wait"}},
+    "required": ["action"], "additionalProperties": False}
+
+
+def _owner_iteration(session: Session, goal: tm.TeamGoal, ident: RunIdentity) -> tm.TeamGoalIteration:
+    """``next`` 只收负责人自己这一轮（work / restart）的运行。"""
+    from awb_cp.team.goal_engine import iteration_runs
+
+    it = current_iteration(session, goal.id)
+    if it is None or it.phase == "done" or it.role not in ("work", "restart") or \
+            ident.run_id not in iteration_runs(session, it):
+        raise TeamError("next is only for the goal owner's own iteration run", "team_goal_next_not_owner")
+    return it
+
+
+def parse_next(session: Session, ctx: TeamContext, ident: RunIdentity, raw: Any) -> dict[str, Any]:
+    """负责人交代的下一步 → ``next_json``：任务编号解析成 id。"""
+    from awb_cp.team.goal_engine import WAIT_MAX_SECONDS
+
+    if not isinstance(raw, dict) or raw.get("action") not in NEXT_ACTIONS:
+        raise _bad(f"next.action must be one of {', '.join(NEXT_ACTIONS)}", "team_goal_next_invalid")
+    reason = str(raw.get("reason") or "").strip()[:1000]
+    if raw["action"] == "continue":
+        return {"action": "continue", "reason": reason}
+    issues = list(dict.fromkeys(tl._issue(session, ctx, ident, ref).id  # noqa: SLF001
+                                for ref in raw.get("issues") or [] if str(ref).strip()))
+    until = None
+    if raw.get("until"):
+        when = parse_iso(str(raw["until"]))
+        if when is None or when <= now_dt() or (when - now_dt()).total_seconds() > WAIT_MAX_SECONDS:
+            raise _bad("next.until must be a future time at most 30 days out", "team_goal_next_invalid")
+        until = iso(when)
+    if not issues and until is None:
+        raise _bad("a wait needs the issues you wait on or when to look again (until)", "team_goal_next_invalid")
+    return {"action": "wait", "issues": issues[:20], "until": until, "reason": reason}
+
+
 def register_tools(ctx: TeamContext) -> None:
     p = tl._p  # noqa: SLF001
     goal_ref = p("string", "Goal id; defaults to the goal of your current run")
@@ -928,7 +976,8 @@ def register_tools(ctx: TeamContext) -> None:
 
     @tool("goal_ledger_update", "Update the goal's work ledger, your memory across iterations. Call it once every "
           "iteration: mark milestones, record what you tried and how it went, and add facts you learned — including "
-          "any call you made on your own when something was unclear, and why.", {
+          "any call you made on your own when something was unclear, and why. As the goal's owner, also say what "
+          "comes next (`next`).", {
               "goal_id": goal_ref,
               "milestones": p("array", "Milestones to change (by id) or add", items=_MILESTONE),
               "attempts": p("array", "What you tried this iteration", items={"type": "object", "properties": {
@@ -936,13 +985,24 @@ def register_tools(ctx: TeamContext) -> None:
                   "detail": {"type": "string", "description": "Why it worked or failed"}},
                   "required": ["title", "result"], "additionalProperties": False}),
               "facts": p("array", "Facts and pitfalls worth remembering", items={"type": "string"}),
-              "remove_fact_ids": p("array", "Facts that are no longer true", items={"type": "string"})})
+              "remove_fact_ids": p("array", "Facts that are no longer true", items={"type": "string"}),
+              "next": _NEXT})
     def goal_ledger_update(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=False)
         if goal.status in CLOSED:
             raise TeamConflict(f"goal is {goal.status}", "team_goal_status_invalid", data={"status": goal.status})
+        nxt = None
+        if args.get("next") is not None:
+            it, nxt = _owner_iteration(session, goal, ident), parse_next(session, ctx_, ident, args["next"])
         rows = ledger_update(session, goal, args, author_type=ACTOR_EMPLOYEE, author_id=ident.employee_id)
-        return {"entries": [ledger_view(session, r) for r in rows]}
+        out: dict[str, Any] = {"entries": [ledger_view(session, r) for r in rows]}
+        if nxt is not None:
+            it.next_json = nxt
+            out["next"] = nxt
+            out["message"] = ("Noted: the platform starts the next iteration when your issues in flight are done."
+                              if nxt["action"] == "continue" else
+                              "Noted: you will be woken when what you wait on changes. End your run now.")
+        return out
 
     @tool("goal_question_ask", "Stop the goal and ask the proposer. Only for something you cannot undo, or something "
           "outside the goal's scope or constraints. Anything else you decide yourself: note the call and why in "

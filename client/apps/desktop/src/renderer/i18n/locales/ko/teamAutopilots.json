@@ -318,8 +318,6 @@
     "retrySucceeded": "재시도에 성공했습니다",
     "retryFailedAgain": "재시도가 다시 실패했습니다: {{reason}}",
     "failedInARow": "{{count}}회 연속 실행 실패",
-    "cloneFailed": "저장소 복제 실패",
-    "reasonWithCause": "{{reason}}({{cause}})",
     "failedShort": "{{count}}회 실패",
     "noProject": "연결 안 됨",
     "fix": {

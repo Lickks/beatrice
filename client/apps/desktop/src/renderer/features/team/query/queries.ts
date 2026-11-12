@@ -86,6 +86,8 @@ export const runKeys = {
   active: (spaceId: string) => ['runs', spaceId, 'active'] as const,
   /** 最近 500 次运行（按任务找最近一次失败） */
   recent: (spaceId: string) => ['runs', spaceId, 'recent'] as const,
+  /** 各员工最近的运行（`employeeKeys.runs`） */
+  employeeAll: (spaceId: string) => ['runs', spaceId, 'employee'] as const,
 };
 
 /** 状态库 / 工作流改得少，5 分钟内不因挂载重取（事件到了照样失效） */
@@ -276,7 +278,7 @@ export const issueListKeys = {
 
 /**
  * 收件箱列表的 key。都挂在 `all(spaceId)` 之下：收件箱主列表、已归档分页（按服务端筛选串分份）、已归档筛选计数、
- * 深链接单查的一组。`inbox:` / `issue:` / `goal:` 事件整个前缀失效（见 `realtime.ts`），本地改完（已读、归档）也失效它。
+ * 深链接单查的一组。`inbox:` 事件整个前缀失效，`issue:` / `goal:` 只失效有行指向它的那几份（见 `realtime.ts`），本地改完（已读、归档）也失效整个前缀。
  */
 export const inboxListKeys = {
   all: (spaceId: string) => ['inbox', spaceId] as const,

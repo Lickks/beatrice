@@ -405,3 +405,12 @@ def test_saved_view_tools_follow_the_view_and_the_caller_sees_only_their_views()
     working_view = h.post(f"/team/v1/spaces/{e.space}/issue-views", headers=e.alice["headers"], json={
         "name": "Working", "config": {"scope": "issues", "filters": {"working": True}}}).json()["result"]
     assert [i["id"] for i in e.ok(token, "view_issues", {"view": working_view["id"]})["issues"]] == [a["id"]]
+
+
+def test_employees_cannot_attach_svn_while_it_is_hidden() -> None:
+    """SVN 暂时隐藏（ADR-0039）：员工的 project_resource_add 不收 svn，界面也不出这个页签。"""
+    e = Env()
+    token, _ = e.token()
+    r = e.call(token, "project_resource_add", {"project_id": "p", "kind": "svn", "ref": {"host_id": "h", "url": "svn://x/y"}})
+    assert r.status_code == 400 and r.json()["code"] == "INVALID_ARGS", r.text
+    assert r.json()["data"]["schema"]["properties"]["kind"]["enum"] == ["awb", "ssh"]

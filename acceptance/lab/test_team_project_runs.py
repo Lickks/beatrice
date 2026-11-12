@@ -28,9 +28,9 @@ def git_sh(script: str) -> str:
     return p.stdout.strip()
 
 
-def push_script(secret: str) -> str:
-    """假模型脚本：在工作目录（项目的 Git 检出）建一个文件、提交、推当前分支到 origin。"""
-    return fake({"bash": f"printf '%s' {secret} > {secret}.txt && git add {secret}.txt && "
+def push_script(secret: str, url: str) -> str:
+    """假模型脚本：先 repo_checkout 把项目仓库检出到工作目录，再建一个文件、提交、推当前分支到 origin。"""
+    return fake({"tool": "repo_checkout", "input": {"url": url}}, {"bash": f"printf '%s' {secret} > {secret}.txt && git add {secret}.txt && "
                          f"git commit -q -m {secret} && git push -q origin HEAD"}, {"text": "pushed"})
 
 
@@ -67,7 +67,7 @@ def test_employee_pushes_task_branch_on_git_resource(cp: Cp, me: Node, engine: s
         must(team("POST", f"/projects/{project}/resources", me,
                   {"kind": "awb", "ref": {"source": "git", "git_url": url, "ref": "main"}}), "挂 Git 资源")
         issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
-                          description=push_script(secret))
+                          description=push_script(secret, url))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run.get('failure_reason')} {run.get('error')!r:.600}"
         branch = f"agent/e{emp['number']}/{seg(issue['identifier'])}"
@@ -117,7 +117,7 @@ def push_task(me: Node, sid: str, emp: dict, url: str, secret: str) -> str:
     must(team("POST", f"/projects/{project}/resources", me,
               {"kind": "awb", "ref": {"source": "git", "git_url": url, "ref": "main"}}), "挂 Git 资源")
     issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
-                      description=push_script(secret))
+                      description=push_script(secret, url))
     run = wait_run(me, issue["id"])
     assert run["status"] == "completed", f"运行没成功: {run.get('failure_reason')} {run.get('error')!r:.600}"
     return f"agent/e{emp['number']}/{seg(issue['identifier'])}"

@@ -168,7 +168,10 @@
     "iterating": "第 {{n}} ラウンド進行中",
     "quota": "クォータを使い切り、{{time}} 後に再開",
     "work": "第 {{n}} ラウンド：{{runs}} 件の実行完了待ち",
-    "evaluating": "第 {{n}} ラウンド：独立した評価が確認中"
+    "evaluating": "第 {{n}} ラウンド：独立した評価が確認中",
+    "waitingOn": "待機中：",
+    "waitUntil": "{{time}} に再確認",
+    "throttled": "直近 1 時間の自動実行が {{limit}} 回に達しました。{{time}} に再開"
   },
   "ledger": {
     "milestones": "マイルストーン",
@@ -281,6 +284,7 @@
     "started_other": "タスクを {{count}} 件作成",
     "evaluated": "評価：{{verdict}}",
     "auditDone": "完了監査を提出",
-    "tokens": "{{tokens}} token"
+    "tokens": "{{tokens}} token",
+    "waited": "待機に移行"
   }
 }

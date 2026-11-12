@@ -493,7 +493,7 @@ export const employeeKeys = {
   /** 挂在 `workspaceKeys.employees` 之下：员工 / 运行事件的前缀失效连带刷新 */
   detail: (spaceId: string, id: string) => ['workspaces', spaceId, 'employees', 'detail', id] as const,
   detailAll: (spaceId: string) => ['workspaces', spaceId, 'employees', 'detail'] as const,
-  /** 这名员工最近的运行；挂在 `runKeys.all` 之下，运行事件连带刷新 */
+  /** 这名员工最近的运行；挂在 `runKeys.employeeAll` 之下，运行事件连带刷新 */
   runs: (spaceId: string, id: string) => ['runs', spaceId, 'employee', id] as const,
   /** 修改记录单独一族：员工状态翻来翻去不该重拉它 */
   revisions: (spaceId: string, id: string) => ['workspaces', spaceId, 'employee-revisions', id] as const,

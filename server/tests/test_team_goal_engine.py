@@ -720,3 +720,118 @@ def test_only_shared_state_counts_and_evaluation_sees_what_was_pushed() -> None:
     assert "`agent/e2/s-1` (pushed `abcdef1234`)" in lines
     assert "`agent/e2/s-2` (NOT pushed: denied)" in lines
     assert "`agent/e2/s-3` (nothing pushed)" in lines
+
+
+# ---------------------------------------------------------------------------
+# 有事才醒（ADR-0047）
+# ---------------------------------------------------------------------------
+
+
+def _wait_round(e: Env, gid: str, nxt: dict) -> tm.TeamGoalIteration:
+    """开一轮，负责人经工具写账本并交代 ``next``，运行结束、结算。"""
+    e.set_goal(gid, next_iteration_at=None)
+    step(e, gid)
+    it = latest(e, gid)
+    out = e.tool(token_for(e, it.run_id), "goal_ledger_update",
+                 {"attempts": [{"title": "asked for access", "result": "partial"}], "next": nxt})
+    assert out["next"]["action"] == nxt["action"]
+    finish(e, it.run_id)
+    step(e, gid)
+    return latest(e, gid)
+
+
+def test_a_waiting_owner_sleeps_until_what_it_waits_on_changes() -> None:
+    e = Env()
+    gid = e.goal()["id"]
+    step(e, gid)
+    token = token_for(e, latest(e, gid).run_id)
+    waited = e.tool(token, "issue_create", {"title": "grant repo access"})
+    other = e.tool(token, "issue_create", {"title": "unrelated"})
+    write_ledger(e, gid)
+    finish(e, latest(e, gid).run_id)
+    step(e, gid)
+    it = _wait_round(e, gid, {"action": "wait", "reason": "needs repo access", "issues": [waited["identifier"]]})
+    assert it.next_json["issues"] == [waited["id"]]
+    d = e.detail(gid)
+    assert (d["wait"]["kind"], d["wait"]["issues"], d["wait"]["reason"]) == ("waiting", [waited["id"]], "needs repo access")
+    assert d["iterations"][0]["next"]["action"] == "wait" and e.get(gid).no_progress == 0
+    seq = it.seq
+    # 不定时开轮；不在等的任务被标阻塞也不醒
+    for _ in range(2):
+        e.set_goal(gid, next_iteration_at=None)
+        step(e, gid)
+    with e.h.ctx.session() as s:
+        e.engine.mark_event(s, s.get(tm.TeamGoal, gid), "issue_blocked", issue_id=other["id"])
+    assert e.req("POST", f"/issues/{other['id']}/comments", {"content": "fyi"}, e.bob).status_code == 200
+    step(e, gid)
+    assert latest(e, gid).seq == seq and e.detail(gid)["wait"]["kind"] == "waiting"
+    # 在等的任务上有人回话 → 醒，接着原来的会话
+    assert e.req("POST", f"/issues/{waited['id']}/comments", {"content": "done, try now"}, e.bob).status_code == 200
+    step(e, gid)
+    it = latest(e, gid)
+    assert it.seq == seq + 1 and "issue_comment" in it.reasons_json and e.get(gid).wait_json is None
+    with e.h.ctx.session() as s:
+        assert s.get(tm.TeamRun, it.run_id).force_fresh_session is False
+    # 再等它：任务状态一变也醒
+    finish(e, it.run_id)
+    step(e, gid)
+    _wait_round(e, gid, {"action": "wait", "issues": [waited["id"]]})
+    assert e.req("PATCH", f"/issues/{waited['id']}", {"status": "in_progress"}).status_code == 200
+    step(e, gid)
+    assert "issue_changed" in latest(e, gid).reasons_json
+
+
+def test_waits_end_on_delivered_work_a_human_comment_or_until() -> None:
+    e = Env()
+    gid = e.goal()["id"]
+    it = _wait_round(e, gid, {"action": "wait", "until": iso_after(3600), "reason": "check the nightly report"})
+    assert e.detail(gid)["wait"]["until"] == it.next_json["until"]
+    # 有交付等验收：总能叫醒
+    with e.h.ctx.session() as s:
+        e.engine.mark_event(s, s.get(tm.TeamGoal, gid), "issue_in_review", issue_id="tiss_other")
+    step(e, gid)
+    assert latest(e, gid).seq == it.seq + 1
+    finish(e, latest(e, gid).run_id)
+    step(e, gid)
+    # 人在目标上留言
+    it = _wait_round(e, gid, {"action": "wait", "until": iso_after(3600)})
+    e.post(f"/goals/{gid}/comments", {"content": "the report is in"})
+    step(e, gid)
+    assert latest(e, gid).seq == it.seq + 1 and "comment" in latest(e, gid).reasons_json
+    finish(e, latest(e, gid).run_id)
+    step(e, gid)
+    # 到点
+    it = _wait_round(e, gid, {"action": "wait", "until": iso_after(3600)})
+    e.set_goal(gid, wait_json={**e.get(gid).wait_json, "until": iso_after(-1)})
+    step(e, gid)
+    assert latest(e, gid).seq == it.seq + 1 and "wait_until" in latest(e, gid).reasons_json
+
+
+def test_next_is_validated_and_only_for_the_owners_iteration() -> None:
+    e = Env()
+    gid = e.goal()["id"]
+    step(e, gid)
+    token = token_for(e, latest(e, gid).run_id)
+    for bad in ({"action": "sleep"}, {"action": "wait"}, {"action": "wait", "until": iso_after(-60)},
+                {"action": "wait", "until": iso_after(40 * 86400)}):
+        assert e.call(token, "goal_ledger_update", {"next": bad}).status_code == 400, bad
+    other, _ = e.token(goal_id=gid, kind="issue")
+    r = e.call(other, "goal_ledger_update", {"facts": ["f"], "next": {"action": "continue"}})
+    assert r.json()["code"] == "team_goal_next_not_owner"
+
+
+def test_throttled_shows_when_the_next_iteration_starts() -> None:
+    e = Env()
+    gid = e.goal()["id"]
+    # 一小时内已自动开满：给出最早那轮滑出窗口的准确时刻，不是「马上开」
+    with e.h.ctx.session() as s:
+        for n in range(6):
+            s.add(tm.TeamGoalIteration(id=f"tgit_{uuid.uuid4().hex}", goal_id=gid, space_id=e.space, seq=n + 1,
+                                       role="work", reasons_json=[], phase="done", ladder_level=0,
+                                       ledger_missing=False, submission="", tokens=0,
+                                       started_at=iso_after(-3000 + n * 60), finished_at=iso_after(-2950 + n * 60)))
+    e.set_goal(gid, pending_reasons_json=["issue_blocked"], next_iteration_at=None)
+    step(e, gid)
+    wait = e.detail(gid)["wait"]
+    assert wait["kind"] == "throttled" and 560 <= (parse_iso(wait["until"]) - now_dt()).total_seconds() <= 600
+    assert latest(e, gid).seq == 6

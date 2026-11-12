@@ -162,7 +162,6 @@
     "runtime_offline": "节点离线",
     "runtime_recovery": "节点重启中断",
     "environment_prepare_failed": "工位准备失败",
-    "repo_auth_failed": "代码仓库认证失败",
     "agent_error_unknown": "引擎出错",
     "agent_error_context_overflow": "上下文超长",
     "agent_error_model_not_found_or_unavailable": "模型不可用",

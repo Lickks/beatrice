@@ -310,30 +310,6 @@ def test_auth_failures_are_told_apart(env: SimpleNamespace, monkeypatch: pytest.
     assert code(lambda: prepare(env, workspace="tp-gone", git_url="http://10.0.9.222/a/c.git")) == "team_repo_git_failed"
 
 
-def test_runner_reports_repo_auth_failure_as_its_own_reason(monkeypatch: pytest.MonkeyPatch) -> None:
-    """克隆 / 拉取认证不过，运行失败原因是 repo_auth_failed（失败卡片据此指去员工环境变量）；别的仓库错误照旧往上抛。"""
-    from awb_node.team.engines import EngineError
-    from awb_node.team.runner import TeamRunner
-
-    runner = SimpleNamespace(settings=None, store=None, materialize_skills=lambda *a: None,
-                             apply_disabled_skills=lambda *a: None)
-    payload = {"run_id": "trn_1", "gitlab_hosts": [],
-               "workspace": {"type": "git", "workspace": "tp-1-2", "git_url": "http://10.0.9.222/a/b.git"}}
-
-    def fail(code: str):  # noqa: ANN202
-        def prepare(*_a, **_k):  # noqa: ANN002, ANN003, ANN202
-            raise repos.RepoError("fatal: could not read Username", code)
-        return prepare
-
-    monkeypatch.setattr(repos, "prepare_project_workspace", fail("team_repo_auth_failed"))
-    with pytest.raises(EngineError) as info:
-        TeamRunner.prepare_workspace(runner, SimpleNamespace(id="op_a"), payload)
-    assert info.value.reason == "repo_auth_failed" and "could not read Username" in str(info.value)
-    monkeypatch.setattr(repos, "prepare_project_workspace", fail("team_repo_git_failed"))
-    with pytest.raises(repos.RepoError):
-        TeamRunner.prepare_workspace(runner, SimpleNamespace(id="op_a"), payload)
-
-
 def test_agent_git_carries_the_token_only_to_gitlab(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("awb_common.admin.platform_settings.gitlab_base_url", lambda: "https://gitlab.corp")
     """员工进程里自己跑的 git 也带 GITLAB_TOKEN：两个引擎的环境都有，只发给认作 GitLab 的地址、同一地址一个头；
@@ -361,3 +337,107 @@ def test_agent_git_carries_the_token_only_to_gitlab(monkeypatch: pytest.MonkeyPa
         bare.pop("gitlab_hosts")
         env = runner.build_turn_request(SimpleNamespace(), bare, cwd="/w", node_session_id="s", ssh=None).env
         assert not any(k.startswith("GIT_CONFIG") for k in env)
+
+
+def _runner(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, cp_result: dict | None = None):  # noqa: ANN202
+    from awb_node.team.runner import TeamRunner
+
+    runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(port=1), store=env.store, ccmgr=None,
+                        codex=None, credential="")
+    monkeypatch.setattr(runner, "materialize_skills", lambda *a: None)
+    monkeypatch.setattr(runner, "apply_disabled_skills", lambda *a: None)
+    monkeypatch.setattr(runner.cp, "post", lambda path, body, **k: cp_result or {"instructions": "clone it yourself"})
+    return runner
+
+
+def _git_payload(env: SimpleNamespace, run_id: str, **workspace) -> dict:  # noqa: ANN003
+    return {"run_id": run_id, "run_token": f"tok-{run_id}", "gitlab_hosts": [], "env": {},
+            "workspace": {"type": "git", "workspace": "tp-od", "git_url": str(env.bare), "ref": "",
+                          "branch": "agent/e1/s-1", **workspace}}
+
+
+def test_git_project_starts_empty_and_checks_out_on_demand(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """照 Multica：开工不联网、工作目录是空的；员工 repo_checkout 本项目仓库时才克隆、在工作目录开任务分支；
+    下一次运行接着用这份（不联网），收尾据 repo 提交、推送；别的仓库照控制面的说明自己 clone。"""
+    from awb_node.team.runner import RunExecution
+
+    runner = _runner(env, monkeypatch)
+    payload = _git_payload(env, "r1")
+    prepared = runner.prepare_workspace(env.op, payload)
+    cwd = Path(prepared["cwd"])
+    assert cwd.is_dir() and not any(cwd.iterdir()) and "repo" not in prepared
+    assert env.calls == []  # 没碰 git
+
+    execution = RunExecution(runner, payload)
+    execution.op, execution.prepared = env.op, prepared
+    runner.executions[execution.run_id] = execution
+    # 别的仓库：照控制面的说明
+    other = runner.proxy_tool({"token": "tok-r1", "name": "repo_checkout", "args": {"url": "https://x.example/y.git"}})
+    assert other == {"instructions": "clone it yourself"}
+    # 别人的令牌：不动这次运行的工位
+    assert runner.proxy_tool({"token": "tok-zz", "name": "repo_checkout", "args": {"url": str(env.bare)}}) \
+        == {"instructions": "clone it yourself"}
+    assert env.calls == []
+
+    got = runner.proxy_tool({"token": "tok-r1", "name": "repo_checkout", "args": {"url": str(env.bare) + "/"}})
+    assert got["path"] == str(cwd) and got["branch"] == "agent/e1/s-1"
+    assert (cwd / "a.txt").read_text() == "one\n" and sh(cwd, "rev-parse", "--abbrev-ref", "HEAD") == "agent/e1/s-1"
+    assert prepared["repo"].endswith("/repo") and prepared["start_ref"] == "origin/HEAD"
+    # 再调一次只 fetch、接着用
+    assert runner.proxy_tool({"token": "tok-r1", "name": "repo_checkout", "args": {"url": str(env.bare)}})["path"] == str(cwd)
+
+    env.calls.clear()
+    again = runner.prepare_workspace(env.op, _git_payload(env, "r2"))
+    assert again["cwd"] == str(cwd) and again["repo"] == prepared["repo"] and again["start_ref"] == "origin/HEAD"
+    assert not any(c[0][0] in ("clone", "fetch") for c in env.calls)
+
+
+def test_checkout_refuses_a_working_directory_with_files_and_explains_auth(
+        env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """工作目录里先有了文件：说清要挪走；GitLab 不认：报错里说清令牌在员工环境变量 GITLAB_TOKEN。"""
+    from awb_node.team.runner import CPError, RunExecution
+
+    runner = _runner(env, monkeypatch)
+    payload = _git_payload(env, "r1")
+    prepared = runner.prepare_workspace(env.op, payload)
+    execution = RunExecution(runner, payload)
+    execution.op, execution.prepared = env.op, prepared
+    runner.executions[execution.run_id] = execution
+
+    (Path(prepared["cwd"]) / "notes.md").write_text("x")
+    with pytest.raises(CPError) as info:
+        runner.proxy_tool({"token": "tok-r1", "name": "repo_checkout", "args": {"url": str(env.bare)}})
+    assert info.value.code == "team_repo_worktree_conflict" and "move them out" in str(info.value)
+    (Path(prepared["cwd"]) / "notes.md").unlink()
+
+    real = repos.run_git
+    monkeypatch.setattr(repos, "run_git", lambda s, o, args, **kw: (
+        (128, "", "fatal: could not read Username for 'http://10.0.9.222': terminal prompts disabled")
+        if args[0] in ("clone", "fetch") else real(s, o, args, **kw)))
+    with pytest.raises(CPError) as info:
+        runner.proxy_tool({"token": "tok-r1", "name": "repo_checkout", "args": {"url": str(env.bare)}})
+    assert info.value.code == "team_repo_auth_failed" and info.value.status == 422
+    assert "could not read Username" in str(info.value) and "GITLAB_TOKEN" in str(info.value)
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() != 0, reason="root 写入后交给 operator 的属主只能以 root 验")
+def test_root_created_issue_dir_is_operator_owned_and_writable(tmp_path: Path) -> None:
+    """开工时节点（root）建的空工作目录 worktrees/<员工>/<任务>：每一级都归 operator、0755，operator 能在里面写。"""
+    uid = gid = 54321
+    root = tmp_path / "op1"
+    (root / "workspaces").mkdir(parents=True)
+    for p in (tmp_path, root, root / "workspaces"):
+        os.chown(p, uid, gid)
+    op = Operator(id="op1", name="user_emp", display_name="Emp", personal_root=str(root), created_at="t",
+                  unix_uid=uid, unix_gid=gid)
+    path = repos.issue_dir(FakeStore(), op, "tp-own", "agent/e1/s-1")
+    for p in (path.parent.parent, path.parent, path):
+        st = p.stat()
+        assert (st.st_uid, st.st_gid, st.st_mode & 0o777) == (uid, gid, 0o755), p
+
+    def as_operator() -> None:
+        os.setgid(gid)
+        os.setuid(uid)
+
+    r = subprocess.run(["sh", "-c", "touch f && rm f"], cwd=path, preexec_fn=as_operator, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr

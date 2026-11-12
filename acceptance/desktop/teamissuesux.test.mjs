@@ -397,7 +397,7 @@ test(acc.case('D-355', '运行状态胶囊点开：工作中列出谁在做哪�
   cleanups.unshift(() => stopActiveRuns(space));
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
   await api('POST', `/team/v1/projects/${project.id}/resources`, {
-    body: { kind: 'awb', ref: { source: 'git', git_url: 'https://acc-unreachable.invalid/acc/broken.git' } },
+    body: { kind: 'svn', ref: { host_id: 'acc-unreachable', url: 'svn://acc-unreachable.invalid/acc/broken' } },
   });
   const broken = await createIssue(space, { status: 'todo', priority: 'high', project_id: project.id, assignee_type: 'employee', assignee_id: failer.id });
   const failedRun = await until(async () => {

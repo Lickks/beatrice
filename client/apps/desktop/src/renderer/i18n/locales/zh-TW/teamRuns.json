@@ -71,7 +71,6 @@
       "unknown": "未知錯誤"
     },
     "environment_prepare_failed": "工作環境準備失敗",
-    "repo_auth_failed": "程式碼倉庫認證失敗",
     "quota": {
       "window_exhausted": "Beatrice 5 小時額度已用完，{{time}} 恢復",
       "window_exhausted_soon": "Beatrice 5 小時額度已用完，稍後恢復",
@@ -122,8 +121,7 @@
       "process_failure": "重試；反復出現請把記錄發給管理員。",
       "unknown": "看下方報錯原文判斷原因。"
     },
-    "environment_prepare_failed": "多半是克隆倉庫失敗，檢查項目裡的倉庫地址和訪問權限。",
-    "repo_auth_failed": "數位員工沒帶上能用的 GitLab 令牌：在員工的環境變數裡配好 GITLAB_TOKEN；已經配了的，確認它沒過期、能訪問這個倉庫。倉庫不在本空間連過的 GitLab 上時，再加 GITLAB_URL。",
+    "environment_prepare_failed": "準備工位時出錯，多半是執行節點異常；展開錯誤詳情看原文。",
     "runtime_offline": "執行節點離線，等它恢復後重試。",
     "runtime_recovery": "執行節點重啟打斷了運行，重試即可。",
     "timeout": "運行太久被停下，拆小任務後重試。",
@@ -208,7 +206,6 @@
   "rawError": "原始報錯：",
   "fix": {
     "openSettings": "換模型分組",
-    "openEnv": "設定 GitLab 令牌",
     "copyForAdmin": "複製給管理員",
     "copied": "已複製，發給管理員即可",
     "copyFailed": "複製失敗，請展開錯誤詳情手動複製",

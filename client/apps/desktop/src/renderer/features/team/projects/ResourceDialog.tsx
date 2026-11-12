@@ -7,7 +7,8 @@
  * - 在 GitLab 上新建：在「Git 仓库」页签里点「还没有仓库？在 GitLab 上新建」切过去（再点「填已有仓库的地址」切回）。
  *   仓库名（空 = 用项目名）+ 可选一个本机文件夹作第一次提交（main 打 zip 传 blob）；
  *   空间设置里没连 GitLab 或没设「新建仓库的组」时写明去哪设。只在添加时有，编辑时没有
- * - SVN 仓库：主机 id + 仓库地址；每名员工用自己在这台主机上的账号 checkout 一份（ADR-0039）
+ * - SVN 仓库：主机 id + 仓库地址；每名员工用自己在这台主机上的账号 checkout 一份（ADR-0039）。暂时隐藏：添加时不出这个页签，
+ *   只有编辑已有的 SVN 资源时才出
  * - SSH 机器（ADR-0045）：地址、端口、账号、登录方式 + 密码 / 私钥，可选常用目录；凭证存在项目上，项目里的数字员工
  *   跑任务时都能连。服务端登录一次才存、凭证不回；编辑时密码留空 = 沿用（只在地址、端口、账号、登录方式都没改时）。
  *   只有空间 owner / admin 和项目负责人能填，别人保存会被拒（错误码换成说人话的原因）
@@ -251,7 +252,9 @@ export function ResourceForm({
     </div>
   );
 
-  const tabs: Choice[] = initial && isShared(initial) ? ['shared'] : initial ? ['git', 'svn', 'ssh'] : ['shared', 'git', 'svn', 'ssh'];
+  // SVN 暂时隐藏（ADR-0039）：只有编辑已有的 SVN 资源时才出这个页签
+  const svn: Choice[] = initial?.kind === 'svn' ? ['svn'] : [];
+  const tabs: Choice[] = initial && isShared(initial) ? ['shared'] : initial ? ['git', ...svn, 'ssh'] : ['shared', 'git', 'ssh'];
   // 「在 GitLab 上新建」在 Git 仓库页签里切换（只在添加时有）
   const switchRepo = (to: 'git' | 'new') => (
     <button type="button" className="mb-3 text-xs text-[var(--text-secondary)] underline-offset-2 hover:underline" onClick={() => setChoice(to)}>

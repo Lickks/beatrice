@@ -168,7 +168,10 @@
     "iterating": "{{n}}회차 진행 중",
     "quota": "할당량을 다 써서 {{time}} 이후 계속",
     "work": "{{n}}회차: {{runs}}개 실행 완료 대기",
-    "evaluating": "{{n}}회차: 독립 평가가 확인 중"
+    "evaluating": "{{n}}회차: 독립 평가가 확인 중",
+    "waitingOn": "대기 중:",
+    "waitUntil": "{{time}}에 다시 확인",
+    "throttled": "최근 1시간 자동 실행 {{limit}}회 도달, {{time}}에 재개"
   },
   "ledger": {
     "milestones": "마일스톤",
@@ -281,6 +284,7 @@
     "started_other": "작업 {{count}}개 생성",
     "evaluated": "평가: {{verdict}}",
     "auditDone": "완료 감사 제출",
-    "tokens": "{{tokens}} token"
+    "tokens": "{{tokens}} token",
+    "waited": "대기로 전환"
   }
 }

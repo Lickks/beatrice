@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** Beatrice 5 小时额度用完和供应商余额不足分开提示；用完的是叫它干活的人的额度时写清是谁的。 */
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { cleanup, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
@@ -85,23 +85,4 @@ describe('run failure notice', () => {
     expect(card.getAttribute('data-failure-fix')).toBe('settings');
   });
 
-  it('repository authentication failure sends whoever can manage the employee straight to its environment variables', () => {
-    let at = '';
-    const Where = () => {
-      at = `${useLocation().pathname}${useLocation().search}`;
-      return null;
-    };
-    render(
-      <MemoryRouter>
-        <RunFailureNotice reason="repo_auth_failed" raw="fatal: could not read Username for 'http://10.0.9.222'" employee={EMP} canManage />
-        <Where />
-      </MemoryRouter>,
-    );
-    const card = screen.getByRole('alert');
-    expect(card.textContent).toContain('failure.repo_auth_failed');
-    expect(card.textContent).toContain('failureHint.repo_auth_failed');
-    expect(card.getAttribute('data-failure-fix')).toBe('settings');
-    fireEvent.click(screen.getByRole('button', { name: 'fix.openEnv' }));
-    expect(at).toMatch(/employees\/e1\?tab=env$/);
-  });
 });

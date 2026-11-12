@@ -234,6 +234,15 @@ def create_merge_request(session: Session, ctx: TeamContext, ident: RunIdentity,
         tm.TeamMergeRequest.state.in_(OPEN_STATES)))
     if existing is not None:
         return {**mr_view(session, existing), "message": "A merge request for this branch is already open."}
+    try:  # 平台只在运行结束时替员工推分支；运行中开合并请求要它自己先推，不然 GitLab 只回一句看不懂的 400
+        vcs.gitlab_request(conn.instance_url, conn.access_token, "GET",
+                           f"/projects/{_pid(repo)}/repository/branches/{quote(source, safe='')}")
+    except vcs.GitLabHTTPError as error:
+        if error.http_status != 404:
+            raise
+        raise TeamError(f"branch {source} is not on the remote yet. Commit, then run `git push origin HEAD` in your "
+                        "checkout before asking to merge: the platform only pushes your branch when the run ends.",
+                        "team_merge_request_branch_missing") from error
     target = str(args.get("target_branch") or "").strip() or _target_branch(conn, repo, resource)
     title = str(args.get("title") or "").strip() or f"{_ident(session, issue)} {issue.title}"
     description = str(args.get("description") or "")

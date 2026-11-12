@@ -552,8 +552,8 @@ describe('ProjectDetailPage', () => {
     const [git, ssh] = screen.getAllByTestId('project-resource');
     fireEvent.click(within(within(git).getByTestId('resource-failure')).getByText('action.edit'));
     const dialog = await screen.findByRole('dialog');
-    // 编辑只能在已有仓库、SVN 和 SSH 之间换（新建仓库只在添加时）
-    expect(within(dialog).getAllByRole('radio')).toHaveLength(3);
+    // 编辑只能在已有仓库和 SSH 之间换（新建仓库只在添加时；SVN 暂时隐藏）
+    expect(within(dialog).getAllByRole('radio')).toHaveLength(2);
     const url = within(dialog).getByLabelText('resource.gitUrl');
     expect(url.getAttribute('aria-invalid')).toBe('true');
     expect(within(dialog).getByText('resource.lastFailure')).toBeTruthy();
@@ -894,10 +894,10 @@ describe('ResourceDialog', () => {
     );
   });
 
-  it('four tabs; a new GitLab repository is made from inside the Git tab, optionally seeded from a local folder uploaded through main', async () => {
+  it('three tabs (SVN hidden, ADR-0039); a new GitLab repository is made from inside the Git tab, optionally seeded from a local folder uploaded through main', async () => {
     const onSubmit = open();
     expect(screen.getAllByRole('radio').map((r) => r.getAttribute('aria-label') ?? r.textContent)).toEqual([
-      'resource.choice.shared', 'resource.choice.git', 'resource.choice.svn', 'resource.choice.ssh',
+      'resource.choice.shared', 'resource.choice.git', 'resource.choice.ssh',
     ]);
     fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.git' }));
     fireEvent.click(screen.getByText('resource.createOnGitlab'));
@@ -1004,9 +1004,14 @@ describe('ResourceDialog', () => {
     expect(save().disabled).toBe(true);
   });
 
-  it('builds an SVN resource from a host candidate and the repository URL, shown as one copy per employee', async () => {
-    const onSubmit = open();
-    fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.svn' }));
+  it('an existing SVN resource (SVN is hidden for new ones, ADR-0039) still edits: host candidate + repository URL, one copy per employee', async () => {
+    respond();
+    const onSubmit = vi.fn(async () => {});
+    render(<ResourceDialog open onOpenChange={() => {}} spaceId="s1" onSubmit={onSubmit}
+      initial={{ id: 'r9', project_id: 'p1', position: 0, kind: 'svn', ref: { host_id: 'eda1', url: 'svn://ic/old' } }} />);
+    expect(screen.getAllByRole('radio').map((r) => r.getAttribute('aria-label') ?? r.textContent)).toEqual([
+      'resource.choice.git', 'resource.choice.svn', 'resource.choice.ssh',
+    ]);
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/employees/e1/ssh-hosts'));
     expect(screen.getByText('resource.svnHostHint')).toBeTruthy();
     expect(screen.queryByLabelText('resource.sshDir')).toBeNull();

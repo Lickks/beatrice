@@ -105,6 +105,36 @@ describe('remoteTurnChangeCapture (per-path, original semantics)', () => {
     expect(ingested.unifiedDiff).toContain('new');
   });
 
+  it('reads after-images four at a time and keeps the diff in capture order', async () => {
+    await beginAwbRemoteTurnChangeCapture({
+      sessionId: 'sess-1',
+      workDir: 'awb://agentim-recon-3',
+      anchorClientId: 'client-1',
+      agentKind: 'codex',
+    });
+    const names = ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt', 'f.txt'];
+    for (const name of names) recordAwbRemotePreimage('sess-1', name, { exists: true, text: 'old\n' });
+
+    let inFlight = 0;
+    let peak = 0;
+    awbReadFile.mockImplementation(async (_workdir: string, rel: string) => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      // 后发的先回来：拼出来的 diff 仍要按记录顺序
+      await new Promise((resolve) => setTimeout(resolve, 20 - names.indexOf(rel) * 3));
+      inFlight -= 1;
+      return { content: `new ${rel}\n`, size: 10 };
+    });
+
+    await finalizeAwbRemoteTurnChangeCapture('sess-1', 'complete', 'turn-1');
+    expect(awbReadFile).toHaveBeenCalledTimes(6);
+    expect(peak).toBe(4);
+    const { unifiedDiff } = ingestRemoteTurnChangeSet.mock.calls[0]?.[0] as unknown as { unifiedDiff: string };
+    const order = names.map((name) => unifiedDiff.indexOf(`diff --git a/${name}`));
+    expect(order.every((pos) => pos >= 0)).toBe(true);
+    expect([...order].sort((x, y) => x - y)).toEqual(order);
+  });
+
   it('opaque write marks the turn incomplete without reading files', async () => {
     await beginAwbRemoteTurnChangeCapture({
       sessionId: 'sess-1',
