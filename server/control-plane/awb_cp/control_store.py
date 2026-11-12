@@ -1281,20 +1281,30 @@ class ControlStore:
         # 摘掉，心跳对账若再下发回去，客户端会重连回源节点接着写，导出之后写的
         # 东西翻完归属就丢了。
         migrating = self.users_migrating_off(node_id)
+        # 每台节点每次心跳都调：只取要下发的列、只取归属这台节点的（不读头像列，那要逐个去对象存储取）
+        u, a = m.User, m.UserNodeAssignment
+        with self._session() as session:
+            rows = session.execute(
+                select(u.id, u.username, u.display_name, u.active, u.lifecycle, u.model_group_id, u.kind,
+                       a.revision, u.session_epoch)
+                .join(a, a.user_id == u.id)
+                .where(a.node_id == node_id)
+                .order_by(u.username)
+            ).all()
         return [
             {
-                "user_id": user["id"],
-                "username": user["username"],
-                "display_name": user["display_name"],
-                "active": bool(user["active"]),
-                "lifecycle": str(user.get("lifecycle") or "active"),
-                "model_group_id": user.get("model_group_id") or None,
-                "kind": user["kind"],
-                "assignment_revision": int(user["assignment_revision"]),
-                "session_epoch": int(user.get("session_epoch") or 1),
+                "user_id": user_id,
+                "username": username,
+                "display_name": display_name,
+                "active": bool(active),
+                "lifecycle": str(lifecycle or "active"),
+                "model_group_id": model_group_id or None,
+                "kind": str(kind or "human"),
+                "assignment_revision": int(revision),
+                "session_epoch": int(session_epoch or 1),
             }
-            for user in self.list_users()
-            if user.get("home_node_id") == node_id and user["id"] not in migrating
+            for user_id, username, display_name, active, lifecycle, model_group_id, kind, revision, session_epoch in rows
+            if user_id not in migrating
         ]
 
     def delete_user(self, user_id: str) -> bool:

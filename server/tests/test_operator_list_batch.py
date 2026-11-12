@@ -162,3 +162,39 @@ class OperatorListPayloadTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UserProjectionTests(unittest.TestCase):
+    """节点心跳下发的账号投影：只含归属这台节点的账号，不读头像（头像要逐个去对象存储取，心跳用不上）。"""
+
+    def test_projection_lists_only_this_nodes_users_without_loading_avatars(self) -> None:
+        from unittest import mock
+
+        from sqlalchemy import text
+
+        from awb_cp import avatar_store
+
+        store = sqlite_control_store()
+        service = ControlPlaneService(
+            store, NodeTokenSigner(Ed25519PrivateKey.generate()), Settings(),
+            node_access_ttl_seconds=600, node_admin_ttl_seconds=120,
+        )
+        node_a = service.create_node(name="node-a", public_url="https://node-a.example")["node"]["id"]
+        node_b = service.create_node(name="node-b", public_url="https://node-b.example")["node"]["id"]
+        bob = service.create_user(username="bob", password="password-123", node_id=node_a)["user"]
+        service.create_user(username="alice", password="password-123", node_id=node_a)
+        service.create_user(username="carol", password="password-123", node_id=node_b)
+        with store.engine.begin() as conn:
+            conn.execute(text("UPDATE users SET avatar = :a"), {"a": avatar_store._REF_PREFIX + "0" * 64})  # noqa: SLF001
+        expected = [
+            {"user_id": u["id"], "username": u["username"], "display_name": u["display_name"], "active": u["active"],
+             "lifecycle": u["lifecycle"], "model_group_id": u["model_group_id"], "kind": u["kind"],
+             "assignment_revision": u["assignment_revision"], "session_epoch": u["session_epoch"]}
+            for u in store.list_users() if u["home_node_id"] == node_a
+        ]
+        with mock.patch.object(avatar_store, "_load", return_value="") as load:
+            projections = store.list_user_projections(node_a)
+        self.assertEqual(load.call_count, 0)
+        self.assertEqual([p["username"] for p in projections], ["alice", "bob"])
+        self.assertEqual(projections, expected)
+        self.assertIn(bob["id"], {p["user_id"] for p in projections})
