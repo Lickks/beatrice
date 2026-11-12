@@ -289,6 +289,24 @@ def test_binding_then_message_runs_and_reply_goes_back() -> None:
         assert s.get(tm.TeamChannelRunDelivery, res["run_id"]).status == "sent"
 
 
+def test_rebound_platform_account_does_not_continue_previous_persons_chat() -> None:
+    """同一个平台账号改绑给了另一个人：私聊另开一段对话，不接着写进前一个人的私人对话。"""
+    x = setup()
+    bind(x, "u-shared", x.alice)
+    first = inbound(x, "alice 的私事", sender="u-shared")
+    assert first["outcome"] == "ingested"
+    with x.h.ctx.session() as s:  # 第二张绑定链接被 bob 兑换（channels.py 覆盖 user_id）
+        row = s.get(tm.TeamChannelUserBinding, (x.inst, "u-shared"))
+        row.user_id = x.bob["id"]
+    second = inbound(x, "bob 的私事", sender="u-shared")
+    assert second["outcome"] == "ingested" and second["chat_id"] != first["chat_id"]
+    with x.h.ctx.session() as s:
+        assert s.get(tm.TeamChat, second["chat_id"]).user_id == x.bob["id"]
+        old = [m.content for m in s.scalars(select(tm.TeamChatMessage).where(
+            tm.TeamChatMessage.chat_id == first["chat_id"]))]
+    assert old == ["alice 的私事"]
+
+
 def test_failed_run_reports_failure() -> None:
     x = setup()
     bind(x, "u-alice", x.alice)

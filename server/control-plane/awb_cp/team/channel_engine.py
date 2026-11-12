@@ -619,7 +619,8 @@ class Router:
             context_since, context_start = iso(), msg.message_id[:128]
         else:
             context_since = context_start = None
-        if start_chat or chat is None or chat.status != "active":
+        # 平台账号改绑给了别人：私聊不接着用前一个人的对话（群聊的 owner 始终是安装者）
+        if start_chat or chat is None or chat.status != "active" or chat.user_id != owner:
             chat = self._new_chat(session, inst, owner)
             if route is None:
                 route = tm.TeamChannelChatBinding(
