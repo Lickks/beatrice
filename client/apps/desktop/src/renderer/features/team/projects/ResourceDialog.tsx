@@ -81,7 +81,7 @@ export function ResourceDialog({
 /**
  * 资源表单本体（类型、地址 / 文件夹 / 主机目录、名称、模式说明 + 取消 / 保存）：弹窗里用，新建项目时直接嵌在对话框里
  * （那里按钮叫「移除此资源 / 完成」，和对话框底部的「取消 / 创建」分开；不点「完成」，填好的资源也随「创建」一起提交，
- * 所以用 onDraft 把当前填的资源和「地址格式不对」实时交给对话框）。
+ * 所以用 onDraft 把当前填的资源和「还不能提交」实时交给对话框）。
  */
 export function ResourceForm({
   spaceId,
@@ -101,7 +101,7 @@ export function ResourceForm({
   onDone: () => void;
   cancelLabel?: string;
   submitLabel?: string;
-  /** 每次填写变化：当前能提交的资源（没填完是 null）、Git 地址格式是否不对 */
+  /** 每次填写变化：当前能提交的资源（没填完是 null）、现在还不能提交（Git 地址格式不对，或本机文件夹还在上传） */
   onDraft?: (input: ResourceInput | null, invalid: boolean) => void;
 }) {
   const { t } = useTranslation('teamProjects');
@@ -174,7 +174,8 @@ export function ResourceForm({
       ...(secret.trim() ? { secret } : {}),
     };
   }, [choice, gitUrl, gitRef, urlProblem, repoGroup, repoName, blob, hostId, dir, svnUrl, label, hosts, initial, sshHost, port, sshUser, auth, secret, ref, initialPort]);
-  useEffect(() => onDraft?.(input, !!urlProblem), [input, urlProblem]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 本机文件夹还在打包上传（busy）时也算没填好：不然父弹窗点「创建」会建出一个空的共享文件夹
+  useEffect(() => onDraft?.(input, !!urlProblem || busy), [input, urlProblem, busy]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 拉取失败过：Git 标地址；SVN 标地址。SSH 机器不当工作目录，不会拉取失败。改了那个字段就不再标
   const problemField = !failure || initial?.kind === 'ssh' ? null : initial?.kind === 'svn' ? 'svnUrl' : 'gitUrl';

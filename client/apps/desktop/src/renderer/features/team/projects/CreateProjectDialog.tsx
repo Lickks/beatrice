@@ -6,7 +6,7 @@
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { Plus, X } from 'lucide-react';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -76,8 +76,11 @@ export function CreateProjectDialog({
   const pending = addingResource ? draft : { input: null, invalid: false };
   const canCreate = !!title.trim() && !busy && !pending.invalid;
 
+  // 同一次按键会同时触发标题框和弹窗的 Enter 处理：busy 是下一次渲染才生效的 state，挡不住第二次，用 ref 同步拦
+  const submitting = useRef(false);
   const submit = async () => {
-    if (!canCreate) return;
+    if (!canCreate || submitting.current) return;
+    submitting.current = true;
     setBusy(true);
     setError('');
     try {
@@ -97,6 +100,7 @@ export function CreateProjectDialog({
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   };

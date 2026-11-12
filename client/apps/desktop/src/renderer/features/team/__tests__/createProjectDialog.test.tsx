@@ -73,3 +73,38 @@ describe('CreateProjectDialog description', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/projects', expect.objectContaining({ description: expect.stringContaining('mention://issue/i9') })));
   });
 });
+
+describe('CreateProjectDialog submit', () => {
+  it('标题框里按一次 Ctrl+Enter 只建一个项目（标题框和弹窗都接到这次按键）', async () => {
+    let resolve!: (v: unknown) => void;
+    api.post.mockReturnValue(new Promise((r) => (resolve = r)));
+    open();
+    const title = screen.getByLabelText('field.title');
+    fireEvent.change(title, { target: { value: 'Chip' } });
+    fireEvent.keyDown(title, { key: 'Enter', ctrlKey: true });
+    await act(async () => resolve({ id: 'p9' }));
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('CreateProjectDialog with a local folder', () => {
+  it('本机文件夹还在上传时「创建」不可点，传完才能建，建出来的共享文件夹带着这份内容', async () => {
+    let finish!: (v: unknown) => void;
+    (window as unknown as { electronAPI: unknown }).electronAPI = {
+      platform: 'linux',
+      showOpenDirectoryDialog: vi.fn(async () => ({ canceled: false, path: '/work/chip' })),
+      team: { uploadFolder: vi.fn(() => new Promise((r) => (finish = r))) },
+    };
+    open();
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Chip' } });
+    fireEvent.click(screen.getByText('resource.add'));
+    fireEvent.click(await screen.findByText('resource.pickFolder'));
+    await waitFor(() => expect(create().disabled).toBe(true));
+    await act(async () => finish({ blob: { id: 'tblob_1', filename: 'chip.zip' }, skippedDirs: [] }));
+    await waitFor(() => expect(create().disabled).toBe(false));
+    fireEvent.click(create());
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/projects', expect.objectContaining({
+      resources: [expect.objectContaining({ ref: expect.objectContaining({ source: 'shared', blob_id: 'tblob_1' }) })],
+    })));
+  });
+});
