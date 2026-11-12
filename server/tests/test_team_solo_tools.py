@@ -391,3 +391,29 @@ def test_solo_autopilots_follow_ui_permissions() -> None:
     private = _api(e, "post", f"/spaces/{e.space}/employees", json={"name": "Secret", "engine": "claude", "model": "m1"})
     saved = e.call(bob, "autopilot_create", {"title": "p", "mode": "run_only", "employee": private["id"]})
     assert saved.status_code == 200, saved.text
+
+
+def test_private_chat_runs_stay_private_through_tools() -> None:
+    """同空间的 bob 列不出、读不到、停不了 alice 和 Eve 私聊的运行；alice 自己照常。"""
+    e = SoloEnv()
+    bob_token = _member(e, e.bob)
+    with e.h.ctx.session() as s:
+        s.add(tm.TeamChat(id="tch_a", space_id=e.space, employee_id=e.emp, user_id=e.alice["id"],
+                          created_at=iso(), updated_at=iso()))
+        s.add(tm.TeamRun(id="trn_chat_a", space_id=e.space, employee_id=e.emp, kind="chat", status="running",
+                         chat_id="tch_a", trigger_source="chat", coalesced_comment_ids_json=[],
+                         delivered_comment_ids_json=[], context_json={}, issue_snapshot_json={}, engine="claude",
+                         originator_user_id=e.alice["id"], created_at=iso()))
+        s.add(tm.TeamRunMessage(run_id="trn_chat_a", seq=1, type="text", content="secret", created_at=iso()))
+    listed = e.ok(bob_token, "employee_runs", {"employee_id": "Eve"})["runs"]
+    assert "trn_chat_a" not in {r["id"] for r in listed}
+    for tool in ("issue_run_messages", "issue_cancel_task"):
+        r = e.call(bob_token, tool, {"run_id": "trn_chat_a"})
+        assert _code(r) == (404, "team_run_not_found"), r.text
+    with e.h.ctx.session() as s:
+        assert s.get(tm.TeamRun, "trn_chat_a").status == "running"
+
+    alice_token = e.solo_token()
+    assert "trn_chat_a" in {r["id"] for r in e.ok(alice_token, "employee_runs", {"employee_id": "Eve"})["runs"]}
+    assert [m["content"] for m in e.ok(alice_token, "issue_run_messages", {"run_id": "trn_chat_a"})["messages"]] \
+        == ["secret"]

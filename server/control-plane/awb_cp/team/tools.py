@@ -19,7 +19,7 @@ import re
 from typing import Any, Callable
 
 from fastapi import APIRouter
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from awb_common.avatar import AvatarTooLarge, check_image_data_url
@@ -708,6 +708,33 @@ def issue_children(session: Session, ctx: TeamContext, ident: RunIdentity, args:
     return {"issues": [_compact_issue(i) for i in kids["issues"]], "groups": kids["groups"]}
 
 
+def _private_chat_filter(ident: RunIdentity) -> Any:
+    """私聊运行只有对话主人（员工运行里是这次运行所在的对话）看得见，和 HTTP 的 _visible_run 同口径。"""
+    if ident.actor_type == ACTOR_MEMBER:
+        own = select(tm.TeamChat.id).where(tm.TeamChat.user_id == ident.employee_id)
+        return or_(tm.TeamRun.chat_id.is_(None), tm.TeamRun.chat_id.in_(own))
+    return or_(tm.TeamRun.chat_id.is_(None), tm.TeamRun.chat_id == ident.chat_id)
+
+
+def _visible_run(session: Session, ident: RunIdentity, run_id: Any) -> tm.TeamRun:
+    """按 id 取本空间的运行；别人的私聊运行当作不存在，不暴露它在不在。"""
+    run = _in_space(session, tm.TeamRun, ident, run_id, "run")
+    if run.chat_id:
+        if ident.actor_type == ACTOR_MEMBER:
+            chat = session.get(tm.TeamChat, run.chat_id)
+            mine = chat is not None and chat.user_id == ident.employee_id
+        else:
+            mine = run.chat_id == ident.chat_id
+        if not mine:
+            raise TeamNotFound("run not found", "team_run_not_found")
+    elif not run.issue_id and ident.actor_type == ACTOR_MEMBER:
+        # 不挂任务的运行要看得见那个员工（Multica CancelTaskByUser），同 HTTP cancel_run
+        employee = session.get(tm.TeamEmployee, run.employee_id)
+        if employee is None or not can_view_employee(session, employee, ident.employee_id):
+            raise TeamNotFound("run not found", "team_run_not_found")
+    return run
+
+
 def _runs(session: Session, ctx: TeamContext, where: list[Any], limit: int) -> list[dict[str, Any]]:
     from awb_cp.team.runs import run_view
 
@@ -729,7 +756,7 @@ def issue_runs(session: Session, ctx: TeamContext, ident: RunIdentity, args: dic
 def issue_run_messages(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     from awb_cp.team.runs import message_view
 
-    run = _in_space(session, tm.TeamRun, ident, args["run_id"], "run")
+    run = _visible_run(session, ident, args["run_id"])
     rows = session.scalars(select(tm.TeamRunMessage).where(
         tm.TeamRunMessage.run_id == run.id, tm.TeamRunMessage.seq > int(args.get("since") or 0))
         .order_by(tm.TeamRunMessage.seq).limit(500))
@@ -789,7 +816,7 @@ def issue_rerun(session: Session, ctx: TeamContext, ident: RunIdentity, args: di
            "fresh": _p("boolean", "New session and working directory"),
        }, required=("run_id",))
 def issue_rerun_task(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    run = _in_space(session, tm.TeamRun, ident, args["run_id"], "run")
+    run = _visible_run(session, ident, args["run_id"])
     return _svc(ctx, "runs", "retry_run")(session, run, fresh=bool(args.get("fresh")),
                                           originator_user_id=ident.originator_user_id, **_actor(ident))
 
@@ -797,7 +824,7 @@ def issue_rerun_task(session: Session, ctx: TeamContext, ident: RunIdentity, arg
 @_tool("issue_cancel_task", "issue", "Stop a queued or running run (multica issue cancel-task). The stop is "
        "recorded publicly on the issue.", {"run_id": _p("string", "Run id")}, required=("run_id",))
 def issue_cancel_task(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    run = _in_space(session, tm.TeamRun, ident, args["run_id"], "run")
+    run = _visible_run(session, ident, args["run_id"])
     return {"cancelled": bool(_svc(ctx, "runs", "cancel")(session, run.id, **_actor(ident)))}
 
 
@@ -1867,7 +1894,8 @@ def employee_update(session: Session, ctx: TeamContext, ident: RunIdentity, args
 }, required=("employee_id",))
 def employee_runs(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     emp = _employee(session, ident, args["employee_id"])
-    where = [tm.TeamRun.employee_id == emp.user_id, tm.TeamRun.space_id == ident.space_id]
+    where = [tm.TeamRun.employee_id == emp.user_id, tm.TeamRun.space_id == ident.space_id,
+             _private_chat_filter(ident)]
     if args.get("status"):
         where.append(tm.TeamRun.status == args["status"])
     return {"runs": _runs(session, ctx, where, args.get("limit") or 50)}
