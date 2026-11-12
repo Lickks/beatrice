@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import contextvars
 import functools
+import gzip
 import http.client
 import json
 import logging
@@ -21,10 +22,12 @@ from threading import RLock
 from typing import Any
 from urllib.parse import quote, unquote, urlencode
 
+import anyio.to_thread
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.datastructures import Headers, MutableHeaders
 
 from awb_common.config import Settings
 from awb_common.roles import (
@@ -201,6 +204,49 @@ _STREAMING_UPLOAD_PATTERN = re.compile(
 )
 
 
+class _GzipJson:
+    """JSON 响应按客户端要求压缩（任务列表、收件箱这类接口几百 KB 到几 MB，压完小五到十倍）。
+
+    只压整份一次发完的 JSON：文件下载、安装包、事件流原样放行，保留 Content-Length（下载进度要用）、不白耗 CPU。
+    """
+
+    MINIMUM_SIZE = 1024
+    THREAD_SIZE = 128 * 1024
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http" or "gzip" not in Headers(scope=scope).get("accept-encoding", ""):
+            await self.app(scope, receive, send)
+            return
+        held: dict[str, Any] | None = None
+
+        async def gzip_json(message: dict[str, Any]) -> None:
+            nonlocal held
+            if message["type"] == "http.response.start":
+                headers = Headers(raw=message["headers"])
+                if (headers.get("content-type", "").startswith("application/json")
+                        and "content-encoding" not in headers):
+                    held = message  # 等看到 body 再决定压不压
+                    return
+            elif message["type"] == "http.response.body" and held is not None:
+                start, held = held, None
+                body = message.get("body", b"")
+                if not message.get("more_body") and len(body) >= self.MINIMUM_SIZE:
+                    body = (await anyio.to_thread.run_sync(gzip.compress, body, 6) if len(body) >= self.THREAD_SIZE
+                            else gzip.compress(body, 6))
+                    headers = MutableHeaders(raw=start["headers"])
+                    headers["content-encoding"] = "gzip"
+                    headers["content-length"] = str(len(body))
+                    headers.add_vary_header("Accept-Encoding")
+                    message = {**message, "body": body}
+                await send(start)
+            await send(message)
+
+        await self.app(scope, receive, gzip_json)
+
+
 class _BodySizeLimit:
     """在 FastAPI 解析请求体**之前**挡住超大 body。
 
@@ -355,6 +401,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     legacy_migration.run(settings.data_dir, store, objects, client_releases, node_upgrades)
     app = FastAPI(title="Beatrice Control Plane", version="0.1.0")
     app.add_middleware(_BodySizeLimit)
+    app.add_middleware(_GzipJson)
     app.state.role = "control-plane"
     app.state.settings = settings
     app.state.control_store = store

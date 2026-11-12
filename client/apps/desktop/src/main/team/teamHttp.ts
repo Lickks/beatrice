@@ -9,6 +9,7 @@ import https from 'node:https';
 import { createReadStream, createWriteStream, promises as fs } from 'node:fs';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { gunzip } from 'node:zlib';
 
 import { getAwbControlPlaneUrl, refreshAwbSession } from '../awb/controlPlane.js';
 import { readAwbSessionCredentials, resolveAwbControlPlaneUrl } from '../awb/store.js';
@@ -79,7 +80,18 @@ export function requestRaw(
           }
           chunks.push(chunk);
         });
-        res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) }));
+        res.on('end', () => {
+          const body = Buffer.concat(chunks);
+          if (res.headers['content-encoding'] !== 'gzip') {
+            resolve({ status: res.statusCode ?? 0, headers: res.headers, body });
+            return;
+          }
+          // 控制面按 Accept-Encoding 压缩大 JSON；解压后同样受响应上限约束
+          gunzip(body, { maxOutputLength: MAX_RESPONSE_BYTES }, (error, plain) => {
+            if (error) reject(new TeamHttpError(`invalid compressed response: ${error.message}`, 'network'));
+            else resolve({ status: res.statusCode ?? 0, headers: res.headers, body: plain });
+          });
+        });
         res.on('error', reject);
       },
     );
@@ -127,7 +139,7 @@ export function teamRequest<T = unknown>(method: TeamMethod, path: string, body?
   assertTeamPath(path);
   const payload = body === undefined ? null : Buffer.from(JSON.stringify(body), 'utf8');
   return withRefresh(async ({ baseUrl, token }) => {
-    const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+    const headers: Record<string, string> = { Authorization: `Bearer ${token}`, 'Accept-Encoding': 'gzip' };
     if (payload) {
       headers['Content-Type'] = 'application/json';
       headers['Content-Length'] = String(payload.length);
