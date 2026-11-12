@@ -125,7 +125,7 @@ def test_employee_only_tools_are_hidden_and_unknown() -> None:
     assert {"workflow_create", "project_workflow_set", "issue_wakeup_create", "view_list", "goal_create",
             "goal_pause", "issue_rerun_task"} <= names
     assert {"employee_archive", "employee_env_get", "workflow_list"} <= names
-    for hidden in ("issue_wakeup_checkin", "goal_achieve", "goal_submit", "goal_escalate", "goal_question_ask", "chat_history",
+    for hidden in ("issue_wakeup_checkin", "goal_achieve", "goal_submit", "goal_escalate", "chat_history",
                    "squad_activity", "space_delete", "space_member_add", "space_member_set_role"):
         assert hidden not in names
         r = e.call(token, hidden)

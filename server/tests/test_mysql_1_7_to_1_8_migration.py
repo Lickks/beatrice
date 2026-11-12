@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import json
+
 import hashlib
 from pathlib import Path
 
@@ -63,7 +65,13 @@ def test_1_7_0_database_upgrades_to_current_schema() -> None:
               "('f1', 'g', 's', 'fact', '已知', '', '', 2, '[]', '', '', 'employee', 'e', 't', 't')",
               "INSERT INTO team_inbox (id, space_id, recipient_id, type, severity, title, body, details_json, created_at) "
               "VALUES ('n1', 's', 'u', 'goal_decision', 'info', 'x', '', '{}', 't'), "
-              "('n2', 's', 'u', 'goal_achieved', 'info', 'y', '', '{}', 't')")
+              "('n2', 's', 'u', 'goal_achieved', 'info', 'y', '', '{}', 't')",
+              # 负责人提问暂停的目标（ADR-0047 改成在等提出人）
+              "INSERT INTO team_goals (id, space_id, title, description, scope, constraints, done_when, stop_if, status, "
+              "owner_type, owner_id, proposer_id, created_by_type, created_by_id, pending_reasons_json, paused_at, "
+              "pause_reason, pause_detail_json, created_at, updated_at) VALUES "
+              "('gq', 's', 'g', '', '', '', 'x', '', 'running', 'employee', 'e', 'u', 'member', 'u', '[]', 't', "
+              "'question', '{\"question\": \"删生产表吗？\"}', 't', 't')")
         _run_sql_file(old, _ALTER)
         _run_sql_file(old, _ALTER)  # 可重入
         _run_sql_file(now, _SQL_DIR / "init-schema-control.sql")
@@ -80,3 +88,7 @@ def test_1_7_0_database_upgrades_to_current_schema() -> None:
                           "d2": ("fact", "", "（原待定决策）要不要拆 → 按默认：拆"),
                           "f1": ("fact", "", "已知")}
         assert [r["id"] for r in _fetch_all(old, "SELECT id FROM team_inbox")] == ["n2"]
+        goal = _fetch_all(old, "SELECT paused_at, pause_reason, wait_json FROM team_goals WHERE id = 'gq'")[0]
+        wait = json.loads(goal["wait_json"])
+        assert (goal["paused_at"], goal["pause_reason"]) == (None, None)
+        assert wait["on"] == [{"type": "member", "id": "u", "ask": "删生产表吗？"}] and wait["woke"] is False
