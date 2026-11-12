@@ -118,6 +118,7 @@
     "reason": {
       "budget": "토큰 한도를 다 써서 목표가 일시 중지되었습니다",
       "deadline": "마감일이 지나 목표가 일시 중지되었습니다",
+      "question": "AI 직원이 질문이 있어 목표가 일시 중지되었습니다",
       "escalated": "AI 직원이 여러 방법을 시도했지만 진전이 없어 결정이 필요합니다",
       "stop_condition": "중지 조건에 걸려 목표를 멈췄습니다",
       "evaluation_capped": "평가가 3번 연속 통과하지 못해 목표를 일시 중지했습니다",
@@ -170,7 +171,6 @@
     "evaluating": "{{n}}회차: 독립 평가가 확인 중",
     "waitingOn": "대기 중:",
     "waitUntil": "{{time}}에 다시 확인",
-    "waitingImplicit": "다음 단계 지정이 없어 {{time}}에 다시 확인",
     "throttled": "최근 1시간 자동 실행 {{limit}}회 도달, {{time}}에 재개"
   },
   "ledger": {
@@ -285,7 +285,6 @@
     "evaluated": "평가: {{verdict}}",
     "auditDone": "완료 감사 제출",
     "tokens": "{{tokens}} token",
-    "waited": "대기로 전환",
-    "waitedImplicit": "다음 단계 미지정"
+    "waited": "대기로 전환"
   }
 }

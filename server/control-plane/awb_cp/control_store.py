@@ -530,7 +530,6 @@ class ControlStore:
                 self._fold_goal_checks(session, check_cols)
             if "team_goals" in tables:
                 self._settle_goal_states(session, retired_cols.get("team_goals", set()))
-                self._fold_goal_questions(session)
             if "team_templates" in tables:
                 self._fold_template_goals(session)
             if "default_choice" in retired_cols.get("team_goal_ledger", set()):
@@ -666,20 +665,6 @@ class ControlStore:
         # 等人确认判据 / 验收 / 批合并的通知没有对应的动作了
         session.execute(text("DELETE FROM team_inbox WHERE type IN ('goal_verifier_proposed', 'goal_verified', "
                              "'merge_approval')"))
-
-    def _fold_goal_questions(self, session: Any) -> None:
-        """负责人提问不再暂停目标（ADR-0047）：存量「提问暂停」的目标解除暂停，改成在等提出人回答这个问题；
-        人在目标上留言就叫醒负责人。没有提问暂停的目标时什么都不做。"""
-        now = iso_utc()
-        for gid, proposer, detail in session.execute(text(
-                "SELECT id, proposer_id, pause_detail_json FROM team_goals WHERE pause_reason = 'question'")).all():
-            detail = json.loads(detail) if isinstance(detail, str) else (detail or {})
-            question = str(detail.get("question") or "").strip()
-            wait = {"on": [{"type": "member", "id": proposer, "ask": question[:2000]}], "until": None,
-                    "reason": question[:1000], "since": now, "woke": False, "implicit": False}
-            session.execute(text(
-                "UPDATE team_goals SET paused_at = NULL, pause_reason = NULL, pause_detail_json = NULL, "
-                "wait_json = :w, next_iteration_at = NULL WHERE id = :id"), {"w": json.dumps(wait), "id": gid})
 
     def _fold_goal_decisions(self, session: Any) -> None:
         """待定决策去掉了（ADR-0041）：存量决策转成已知事实，写明当时的默认或人的回答，员工下一轮照样读得到。

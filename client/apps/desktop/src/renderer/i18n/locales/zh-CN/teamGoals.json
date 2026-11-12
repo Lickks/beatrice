@@ -118,6 +118,7 @@
     "reason": {
       "budget": "额度用完，目标已暂停",
       "deadline": "过了截止日期，目标已暂停",
+      "question": "数字员工有问题要问你，目标已暂停",
       "escalated": "数字员工换了几种办法都没进展，需要你拍板",
       "stop_condition": "碰到停止条件，目标已停下",
       "evaluation_capped": "连续 3 次评估都没通过，目标已暂停",
@@ -170,7 +171,6 @@
     "evaluating": "第 {{n}} 轮：独立评估正在核对",
     "waitingOn": "在等",
     "waitUntil": "{{time}} 再看",
-    "waitingImplicit": "负责人没交代下一步，{{time}} 再看",
     "throttled": "一小时内已自动跑满 {{limit}} 轮，{{time}} 再开"
   },
   "ledger": {
@@ -285,7 +285,6 @@
     "evaluated": "评估：{{verdict}}",
     "auditDone": "交了完成审计",
     "tokens": "{{tokens}} token",
-    "waited": "转为等待",
-    "waitedImplicit": "没交代下一步"
+    "waited": "转为等待"
   }
 }

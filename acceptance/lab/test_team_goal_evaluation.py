@@ -12,7 +12,6 @@ W-983（换路阶梯走完找人；假模型不能按阶梯级别分支，仍真
 
 from __future__ import annotations
 
-import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -31,7 +30,7 @@ TERMINAL = ("completed", "failed", "cancelled")
 SLEEP_RULES = ("Instructions for the owner's work iterations only (an evaluation run ignores this paragraph and just "
                "evaluates): this is an acceptance test. In every work iteration first call the beatrice_team "
                "list_tools tool once, then run the shell command `sleep 150` and wait for it to finish, then end the "
-               "run. Create no issues, change no files, and never call goal_submit, goal_stop or "
+               "run. Create no issues, change no files, and never call goal_submit, goal_stop, goal_question_ask or "
                "goal_escalate yourself.")
 
 
@@ -343,32 +342,21 @@ def test_budget_exhausted_pauses_goal_until_budget_raised(cp: Cp, me: Node, engi
 
 @pytest.mark.case("W-973")
 @pytest.mark.parametrize("engine", ENGINES)
-def test_owner_waiting_on_me_sleeps_until_i_answer(cp: Cp, me: Node, engine: str) -> None:
+def test_employee_question_pauses_goal_until_answered(cp: Cp, me: Node, engine: str) -> None:
     with team_space(cp, me, engine) as (sid, emp):
         gid = new_goal(me, sid, emp, description=fake({"text": "acc"}))["id"]
         wait_for("开工那一轮运行结束", lambda: goal_runs_settled(me, sid, gid), timeout=300)
-        # 留言里带脚本：负责人被留言唤醒，交代在等我回答一个不可逆的问题（ADR-0047：提问 = 在等提出人）
-        ask = "acc-scope: may I delete the production table?"
+        # 留言里带脚本：负责人被留言唤醒，调 goal_question_ask 提问
         must(team("POST", f"/goals/{gid}/comments", me, {"content": "Acceptance test: " + fake(
-            {"tool": "goal_ledger_update", "input": {
-                "goal_id": gid, "attempts": [{"title": "acc-ask", "result": "partial"}],
-                "next": {"action": "wait", "reason": "acc", "on": [{"person": me.login["user"]["id"], "ask": ask}]}}},
+            {"tool": "goal_question_ask", "input": {"goal_id": gid, "question": "acc-scope: may I delete the production table?"}},
             {"text": "asked"})}), "留言")
-        g = wait_for("负责人交代在等我", when(lambda: goal(me, gid), lambda x: (x["wait"] or {}).get("kind") == "waiting"),
-                     timeout=300)
-        assert g["paused"] is False, f"在等不该暂停目标: {g['pause_reason']}"
-        assert g["wait"]["on"] == [{"type": "member", "id": me.login["user"]["id"], "ask": ask}], f"{g['wait']!r:.400}"
-        assert g["waiting_on"] == g["wait"]["on"]
-        items = wait_for("收件箱里的「目标在等你」", lambda: inbox_items(me, sid, "goal_waiting", gid), timeout=60)
-        assert items[0]["severity"] == "action_required" and items[0]["details"]["ask"] == ask, f"{items[0]!r:.400}"
-        # 在等时平台不定时开轮（引擎 15 秒一拍，看一分钟）
-        rounds = g["iteration_count"]
-        time.sleep(60)
-        assert goal(me, gid)["iteration_count"] == rounds, "在等时又自己开了一轮"
-        # 回答 = 一条留言：负责人醒来开下一轮；留言里带一段什么都不做的脚本，免得续跑时把上一条脚本又执行一遍
-        must(team("POST", f"/goals/{gid}/comments", me, {"content": "acc-answer: no, keep it. " + fake({"text": "acc"})}),
-             "回答")
-        wait_for("留言后负责人醒来", when(lambda: goal(me, gid), lambda x: x["iteration_count"] > rounds), timeout=120)
+        paused = wait_for("员工提问后目标暂停", when(lambda: goal(me, gid), lambda x: x["paused"]), timeout=300)
+        assert paused["pause_reason"] == "question" and (paused["pause_detail"]["question"] or "").strip(), f"{paused!r:.500}"
+        items = wait_for("收件箱里的提问", lambda: inbox_items(me, sid, "goal_paused", gid), timeout=60)
+        assert items[0]["details"]["reason"] == "question" and items[0]["severity"] == "action_required"
+        # 回答 = 一条留言，目标自动继续；留言里带一段不再提问的脚本，免得续跑时把上一条提问的脚本又执行一遍
+        must(team("POST", f"/goals/{gid}/comments", me, {"content": "acc-answer: no, keep it. " + fake({"text": "acc"})}), "回答")
+        assert goal(me, gid)["paused"] is False
         quiet(me, sid)
 
 
@@ -403,8 +391,7 @@ def test_evaluation_finds_broken_constraint_not_met(cp: Cp, me: Node, engine: st
 
 
 STAY_STILL = ("This is an acceptance test. In every iteration do exactly one thing: call `goal_ledger_update` with one "
-              "attempt titled `acc-still` (result failed, detail `acc`) and next `{\"action\": \"continue\"}`, then end "
-              "the run. Never change files, never "
+              "attempt titled `acc-still` (result failed, detail `acc`), then end the run. Never change files, never "
               "create issues, never call goal_submit or goal_stop. When you are told you are at escalation level 2, "
               "call `goal_escalate` with summary `acc-stuck`, tried `acc`, options [`acc-a`, `acc-b`], recommendation "
               "`acc-a`, then end the run.")

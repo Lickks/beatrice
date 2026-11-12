@@ -15,9 +15,8 @@
 --   团队协作 · 额度：数字员工不再有自己的额度，用量记在叫它干活的人头上
 --     team_employees 删掉 quota_alert_window       「员工额度用到 80% / 用完」两种通知不再有
 --   团队协作 · 目标（ADR-0047）：负责人有事才醒
---     team_goals 新增 wait_json                   负责人交代的「在等」（等哪些任务、等谁做什么、到哪天再看）；存量为空
+--     team_goals 新增 wait_json                   负责人交代的「在等」（等哪几个任务、到哪天再看）；存量为空
 --     team_goal_iterations 新增 next_json         每一轮收尾交代的下一步；存量为空
---     存量「负责人提问」暂停的目标解除暂停，改成在等提出人回答这个问题（提出人在目标上留言就叫醒负责人）
 --   团队协作 · 项目仓库：
 --     team_vcs_connections 新增 repo_namespace  「在 GitLab 上新建」的项目仓库建在哪个组；存量为空（还没设）
 --     team_runs 新增 push_json                    运行结束推任务分支的结果；存量为空（没推过）
@@ -375,16 +374,6 @@ SET @stmt := IF(
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
--- 提问暂停的目标改成在等提出人（和 CP 启动迁移 _fold_goal_questions 同一口径，可重复跑）
-UPDATE team_goals
-   SET wait_json = JSON_OBJECT(
-         'on', JSON_ARRAY(JSON_OBJECT('type', 'member', 'id', proposer_id,
-                                      'ask', LEFT(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(pause_detail_json, '$.question')), ''), 2000))),
-         'until', NULL,
-         'reason', LEFT(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(pause_detail_json, '$.question')), ''), 1000),
-         'since', DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ'), 'woke', FALSE, 'implicit', FALSE),
-       paused_at = NULL, pause_reason = NULL, pause_detail_json = NULL, next_iteration_at = NULL
- WHERE pause_reason = 'question';
 
 -- ---- 账号：默认显示名首字母大写（和 CP 启动迁移 _capitalize_default_display_names 同一口径，可重复跑）
 UPDATE users

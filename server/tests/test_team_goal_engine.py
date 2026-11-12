@@ -70,22 +70,15 @@ def not_met(missing: str = "tests pass", ok: str = "") -> dict:
     return {"verdict": "not_met", "items": items, "summary": "not yet"}
 
 
-def declare(e: Env, it_id: str, nxt: dict | None) -> None:
-    with e.h.ctx.session() as s:
-        s.get(tm.TeamGoalIteration, it_id).next_json = nxt
-
-
 def iterate(e: Env, gid: str, verdict: dict | None = None, *, output: str = "", ledger: bool = True,
-            audit: str = "every condition checked", nxt: dict | None = None) -> tm.TeamGoalIteration:
-    """跑完整一轮：开轮 → 负责人（交审计）→ 运行结束 → 评估交结论 → 结算。``verdict`` 为空 = 本轮没交。
-    写了账本的轮默认交代 ``continue``（``nxt`` 另给）；没写账本的不交代。"""
+            audit: str = "every condition checked") -> tm.TeamGoalIteration:
+    """跑完整一轮：开轮 → 负责人（交审计）→ 运行结束 → 评估交结论 → 结算。``verdict`` 为空 = 本轮没交。"""
     e.set_goal(gid, next_iteration_at=None)
     step(e, gid)
     it = latest(e, gid)
     assert it.phase == "running", it.phase
     if ledger:
         write_ledger(e, gid)
-        declare(e, it.id, nxt or {"action": "continue", "reason": ""})
     if verdict is not None:
         assert e.tool(token_for(e, it.run_id), "goal_submit", {"audit": audit})["submitted"]
     finish(e, it.run_id, output=output)
@@ -168,7 +161,6 @@ def test_iteration_waits_for_work_then_an_independent_evaluation_decides() -> No
     with e.h.ctx.session() as s:
         prompt = goal_prompt(s, s.get(tm.TeamRun, latest(e, gid).run_id))
     assert "The last evaluation" in prompt and "README has a usage section: 2 tests fail" in prompt
-    declare(e, latest(e, gid).id, {"action": "continue", "reason": ""})
     finish(e, latest(e, gid).run_id)
     step(e, gid)
     # 第 3 轮：评估说达成 → 直接已达成，推提出人
@@ -392,13 +384,8 @@ def test_missing_ledger_falls_back_and_counts_as_no_progress() -> None:
     assert (it.ledger_missing, it.progress) == (True, False)
     attempt = e.detail(gid)["ledger"]["attempts"][0]
     assert (attempt["title"], attempt["status"]) == ("Did a few things", "partial")
-    # 没交代下一步：按在等、一天后再看，不计无进展
-    wait = e.detail(gid)["wait"]
-    assert (wait["kind"], wait["implicit"], wait["on"]) == ("waiting", True, [])
-    assert 86000 <= (parse_iso(wait["until"]) - now_dt()).total_seconds() <= 86400 and e.get(gid).no_progress == 0
-    assert it.next_json["implicit"] is True
     # 里程碑完成算进展
-    e.set_goal(gid, next_iteration_at=None, wait_json=None)
+    e.set_goal(gid, next_iteration_at=None)
     step(e, gid)
     write_ledger(e, gid, milestones=[{"title": "draft written", "status": "done"}])
     finish(e, latest(e, gid).run_id)
@@ -761,63 +748,63 @@ def test_a_waiting_owner_sleeps_until_what_it_waits_on_changes() -> None:
     waited = e.tool(token, "issue_create", {"title": "grant repo access"})
     other = e.tool(token, "issue_create", {"title": "unrelated"})
     write_ledger(e, gid)
-    declare(e, latest(e, gid).id, {"action": "continue", "reason": ""})
     finish(e, latest(e, gid).run_id)
     step(e, gid)
-    it = _wait_round(e, gid, {"action": "wait", "reason": "needs repo access",
-                              "on": [{"issue": waited["identifier"]},
-                                     {"person": e.bob["id"], "ask": "grant the repo access"}]})
-    assert it.next_json["on"] == [{"type": "issue", "id": waited["id"]},
-                                  {"type": "member", "id": e.bob["id"], "ask": "grant the repo access"}]
+    it = _wait_round(e, gid, {"action": "wait", "reason": "needs repo access", "issues": [waited["identifier"]]})
+    assert it.next_json["issues"] == [waited["id"]]
     d = e.detail(gid)
-    assert d["wait"]["kind"] == "waiting" and d["wait"]["reason"] == "needs repo access"
-    assert d["waiting_on"] == it.next_json["on"] and d["iterations"][0]["next"]["action"] == "wait"
-    assert e.get(gid).no_progress == 0
-    assert ("goal_waiting", "action_required") in e.inbox(e.bob)
+    assert (d["wait"]["kind"], d["wait"]["issues"], d["wait"]["reason"]) == ("waiting", [waited["id"]], "needs repo access")
+    assert d["iterations"][0]["next"]["action"] == "wait" and e.get(gid).no_progress == 0
     seq = it.seq
-    # 不定时开轮；不在等的任务被标阻塞也不醒（有交付等验收才会醒，见 ALWAYS_WAKE）
+    # 不定时开轮；不在等的任务被标阻塞也不醒
     for _ in range(2):
         e.set_goal(gid, next_iteration_at=None)
         step(e, gid)
     with e.h.ctx.session() as s:
         e.engine.mark_event(s, s.get(tm.TeamGoal, gid), "issue_blocked", issue_id=other["id"])
+    assert e.req("POST", f"/issues/{other['id']}/comments", {"content": "fyi"}, e.bob).status_code == 200
     step(e, gid)
     assert latest(e, gid).seq == seq and e.detail(gid)["wait"]["kind"] == "waiting"
-    # 在等的任务一变就醒；醒来那一轮用全新会话，看得到上一轮在等什么
-    assert e.req("PATCH", f"/issues/{waited['id']}", {"status": "in_progress"}).status_code == 200
+    # 在等的任务上有人回话 → 醒，接着原来的会话
+    assert e.req("POST", f"/issues/{waited['id']}/comments", {"content": "done, try now"}, e.bob).status_code == 200
     step(e, gid)
     it = latest(e, gid)
-    assert it.seq == seq + 1 and "issue_changed" in it.reasons_json and e.get(gid).wait_json is None
+    assert it.seq == seq + 1 and "issue_comment" in it.reasons_json and e.get(gid).wait_json is None
     with e.h.ctx.session() as s:
-        run = s.get(tm.TeamRun, it.run_id)
-        assert run.force_fresh_session is True
-        prompt = goal_prompt(s, run)
-    assert "Last iteration you chose to wait on" in prompt and "grant the repo access" in prompt
-    # 再等同一个人同一件事：不重复通知
-    _wait_round(e, gid, {"action": "wait", "on": [{"person": e.bob["id"], "ask": "grant the repo access"}]})
-    assert e.inbox(e.bob).count(("goal_waiting", "action_required")) == 1
-    # 被等的人在目标下的任务上回话 → 醒
-    assert e.req("POST", f"/issues/{other['id']}/comments", {"content": "done, try now"}, e.bob).status_code == 200
+        assert s.get(tm.TeamRun, it.run_id).force_fresh_session is False
+    # 再等它：任务状态一变也醒
+    finish(e, it.run_id)
     step(e, gid)
-    assert latest(e, gid).seq == seq + 2 and "issue_comment" in latest(e, gid).reasons_json
+    _wait_round(e, gid, {"action": "wait", "issues": [waited["id"]]})
+    assert e.req("PATCH", f"/issues/{waited['id']}", {"status": "in_progress"}).status_code == 200
+    step(e, gid)
+    assert "issue_changed" in latest(e, gid).reasons_json
 
 
-def test_waits_end_on_a_human_comment_or_at_until() -> None:
+def test_waits_end_on_delivered_work_a_human_comment_or_until() -> None:
     e = Env()
     gid = e.goal()["id"]
-    until = iso_after(3600)
-    it = _wait_round(e, gid, {"action": "wait", "until": until, "reason": "check the nightly report tomorrow"})
+    it = _wait_round(e, gid, {"action": "wait", "until": iso_after(3600), "reason": "check the nightly report"})
     assert e.detail(gid)["wait"]["until"] == it.next_json["until"]
-    # 提出人在目标上留言 → 醒（问提出人的问题就是这样被回答的）
+    # 有交付等验收：总能叫醒
+    with e.h.ctx.session() as s:
+        e.engine.mark_event(s, s.get(tm.TeamGoal, gid), "issue_in_review", issue_id="tiss_other")
+    step(e, gid)
+    assert latest(e, gid).seq == it.seq + 1
+    finish(e, latest(e, gid).run_id)
+    step(e, gid)
+    # 人在目标上留言
+    it = _wait_round(e, gid, {"action": "wait", "until": iso_after(3600)})
     e.post(f"/goals/{gid}/comments", {"content": "the report is in"})
     step(e, gid)
     assert latest(e, gid).seq == it.seq + 1 and "comment" in latest(e, gid).reasons_json
-    finish(e, latest(e, gid).run_id)  # 这一轮没交代：一天后再看
+    finish(e, latest(e, gid).run_id)
     step(e, gid)
-    seq = latest(e, gid).seq
+    # 到点
+    it = _wait_round(e, gid, {"action": "wait", "until": iso_after(3600)})
     e.set_goal(gid, wait_json={**e.get(gid).wait_json, "until": iso_after(-1)})
     step(e, gid)
-    assert latest(e, gid).seq == seq + 1 and "wait_until" in latest(e, gid).reasons_json
+    assert latest(e, gid).seq == it.seq + 1 and "wait_until" in latest(e, gid).reasons_json
 
 
 def test_next_is_validated_and_only_for_the_owners_iteration() -> None:
@@ -826,16 +813,14 @@ def test_next_is_validated_and_only_for_the_owners_iteration() -> None:
     step(e, gid)
     token = token_for(e, latest(e, gid).run_id)
     for bad in ({"action": "sleep"}, {"action": "wait"}, {"action": "wait", "until": iso_after(-60)},
-                {"action": "wait", "until": iso_after(40 * 86400)},
-                {"action": "wait", "on": [{"person": e.bob["id"]}]},
-                {"action": "wait", "on": [{"person": e.emp, "ask": "x"}]}):
+                {"action": "wait", "until": iso_after(40 * 86400)}):
         assert e.call(token, "goal_ledger_update", {"next": bad}).status_code == 400, bad
     other, _ = e.token(goal_id=gid, kind="issue")
     r = e.call(other, "goal_ledger_update", {"facts": ["f"], "next": {"action": "continue"}})
     assert r.json()["code"] == "team_goal_next_not_owner"
 
 
-def test_waiting_and_throttled_show_on_the_status_line() -> None:
+def test_throttled_shows_when_the_next_iteration_starts() -> None:
     e = Env()
     gid = e.goal()["id"]
     # 一小时内已自动开满：给出最早那轮滑出窗口的准确时刻，不是「马上开」
@@ -850,54 +835,3 @@ def test_waiting_and_throttled_show_on_the_status_line() -> None:
     wait = e.detail(gid)["wait"]
     assert wait["kind"] == "throttled" and 560 <= (parse_iso(wait["until"]) - now_dt()).total_seconds() <= 600
     assert latest(e, gid).seq == 6
-
-
-def test_platform_failures_go_to_admins_not_the_owner() -> None:
-    e = Env()
-    gid = e.goal()["id"]
-    step(e, gid)
-    issue = e.tool(token_for(e, latest(e, gid).run_id), "issue_create", {"title": "build"})
-    finish(e, latest(e, gid).run_id)
-    step(e, gid)  # 没交代：在等
-    e.set_goal(gid, pending_reasons_json=[])
-    _, run_id = e.token(goal_id=gid, kind="issue", issue_id=issue["id"], employee=e.emp2)
-    with e.h.ctx.session() as s:
-        run = s.get(tm.TeamRun, run_id)
-        prev, run.status, run.failure_reason, run.error = run.status, "failed", "environment_prepare_failed", \
-            "fatal: could not read Username"
-        e.engine.on_run_status_changed(s, run, prev)
-    assert e.get(gid).pending_reasons_json == [] and not e.get(gid).wait_json.get("woke")
-    for admin in (e.alice, e.carol):
-        assert ("run_platform_failed", "action_required") in e.inbox(admin)
-    assert ("run_platform_failed", "action_required") not in e.inbox(e.bob)
-
-
-def test_startup_turns_question_pauses_into_waits_on_the_proposer() -> None:
-    e = Env()
-    gid = e.goal()["id"]
-    e.set_goal(gid, paused_at=iso(), pause_reason="question", pause_detail_json={"question": "drop the table?"})
-    ControlStore(engine=e.h.store.engine)
-    row = e.get(gid)
-    assert (row.paused_at, row.pause_reason) == (None, None)
-    assert row.wait_json["on"] == [{"type": "member", "id": row.proposer_id, "ask": "drop the table?"}]
-    assert e.detail(gid)["wait"]["kind"] == "waiting"
-    e.post(f"/goals/{gid}/comments", {"content": "no, keep it"})
-    step(e, gid)
-    assert "comment" in latest(e, gid).reasons_json
-
-
-def test_delivered_work_wakes_any_wait_and_an_implicit_wait_wakes_on_anything() -> None:
-    e = Env()
-    gid = e.goal()["id"]
-    it = _wait_round(e, gid, {"action": "wait", "on": [{"person": e.bob["id"], "ask": "review the plan"}]})
-    with e.h.ctx.session() as s:
-        e.engine.mark_event(s, s.get(tm.TeamGoal, gid), "issue_in_review", issue_id="tiss_other")
-    step(e, gid)
-    assert latest(e, gid).seq == it.seq + 1
-    finish(e, latest(e, gid).run_id)  # 没交代：在等，但来什么事件都醒
-    step(e, gid)
-    assert e.get(gid).wait_json["implicit"] is True
-    with e.h.ctx.session() as s:
-        e.engine.mark_event(s, s.get(tm.TeamGoal, gid), "issue_blocked", issue_id="tiss_other")
-    step(e, gid)
-    assert latest(e, gid).seq == it.seq + 2

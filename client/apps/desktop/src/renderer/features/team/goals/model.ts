@@ -26,6 +26,7 @@ export const GOAL_STATUS_LOOK: Record<GoalStatus, { category: StatusCategory; ke
 export type PauseReason =
   | 'budget'
   | 'deadline'
+  | 'question'
   | 'escalated'
   | 'stop_condition'
   | 'evaluation_capped'
@@ -39,6 +40,7 @@ export interface PauseDetail {
   budget?: number;
   due_date?: string;
   run_id?: string;
+  question?: string;
   employee_id?: string;
   /** stop_condition：哪一条、碰到了什么 */
   condition?: string;
@@ -129,8 +131,6 @@ export interface TeamGoal {
   evaluation_streak: number;
   next_iteration_at: string | null;
   pending_reasons: string[];
-  /** 负责人在等谁 / 什么（还没被叫醒时）；等你的目标进「等你处理」 */
-  waiting_on: WaitItem[];
   iteration_count: number;
   token_budget: number | null;
   paused: boolean;
@@ -219,29 +219,26 @@ export interface GoalIteration {
   progress: boolean | null;
   ladder_level: number;
   ledger_missing: boolean;
-  /** 负责人这一轮收尾交代的下一步（ADR-0047）；没交代时平台补 implicit */
+  /** 负责人这一轮收尾交代的下一步（ADR-0047）；没交代是 null（算接着干） */
   next: GoalNext | null;
   tokens: number;
   started_at: string;
   finished_at: string | null;
 }
 
-/** 负责人在等的一项：一个任务，或一个人要做的事（goals.parse_next） */
-export type WaitItem = { type: 'issue'; id: string } | { type: 'member' | 'employee'; id: string; ask: string };
-
+/** 负责人一轮收尾交代的下一步（goals.parse_next）：在等哪几个任务（id）、到哪天再看 */
 export interface GoalNext {
   action: 'continue' | 'wait';
-  on?: WaitItem[];
+  issues?: string[];
   until?: string | null;
   reason?: string;
-  implicit?: boolean;
 }
 
 /** 详情里的「现在在干什么 / 等什么」，形状照 goal_engine.wait_state()。 */
 export type GoalWait =
   | { kind: 'paused'; reason: PauseReason }
   | { kind: 'starting' }
-  | { kind: 'waiting'; on: WaitItem[]; until: string | null; reason: string; since: string; implicit: boolean }
+  | { kind: 'waiting'; issues: string[]; until: string | null; reason: string; since: string }
   | { kind: 'throttled'; until: string; limit: number }
   | { kind: 'backoff'; until: string; idle_level: number }
   | { kind: 'iterating'; iteration: number; role: IterationRole; run_id: string | null; run_status: string | null }
@@ -297,12 +294,8 @@ export function issueProgress(issues: GoalIssue[]): { done: number; total: numbe
 
 /** 列表分组：暂停的单独一组「等你处理」排最前（ADR-0042），其余按状态（推进中 → 已达成 → 已取消）；空组不出，组内按更新时间倒序。 */
 export type GoalGroup = 'waiting' | GoalStatus;
-/** 推进中的目标暂停了、或负责人在等我（``me`` 是当前成员的 user id），就进「等你处理」 */
-export const waitsOn = (g: TeamGoal, me: string | null | undefined): boolean =>
-  g.status === 'running' && (g.paused || (!!me && (g.waiting_on ?? []).some((o) => o.type === 'member' && o.id === me)));
-
-export function groupGoals(goals: TeamGoal[], me?: string | null): { group: GoalGroup; goals: TeamGoal[] }[] {
-  const groupOf = (g: TeamGoal): GoalGroup => (waitsOn(g, me) ? 'waiting' : g.status);
+export function groupGoals(goals: TeamGoal[]): { group: GoalGroup; goals: TeamGoal[] }[] {
+  const groupOf = (g: TeamGoal): GoalGroup => (g.paused && g.status === 'running' ? 'waiting' : g.status);
   return (['waiting', ...GOAL_STATUSES] as const).map((group) => ({
     group,
     goals: goals.filter((g) => groupOf(g) === group).sort((a, b) => (b.updated_at ?? '').localeCompare(a.updated_at ?? '')),

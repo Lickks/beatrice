@@ -14,7 +14,6 @@ import { TeamPage } from '../components/TeamPage';
 import { CreateGoalDialog } from '../goals/CreateGoalDialog';
 import { GoalPausedTag, GoalStatusIcon } from '../goals/GoalBits';
 import { groupGoals, useGoals } from '../goals/model';
-import { useIssueCatalog } from '../issues/catalog';
 import { EmptyState } from '../inbox/EmptyState';
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { teamPath, useTeamSpaceId } from '../nav';
@@ -32,8 +31,7 @@ function Goals({ spaceId }: { spaceId: string }) {
   const navigate = useNavigate();
   const { goals, loaded, error } = useGoals(spaceId);
   const [creating, setCreating] = useState(false);
-  const me = useIssueCatalog().me?.user_id;
-  const groups = groupGoals(goals, me);
+  const groups = groupGoals(goals);
   const empty = loaded && goals.length === 0;
   const newButton = (size: 'sm' | 'md') => (
     <Button variant="cta" size={size} compact onClick={() => setCreating(true)}>

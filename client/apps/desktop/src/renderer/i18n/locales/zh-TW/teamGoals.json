@@ -118,6 +118,7 @@
     "reason": {
       "budget": "額度用完，目標已暫停",
       "deadline": "已過截止日期，目標已暫停",
+      "question": "數位員工有問題要問你，目標已暫停",
       "escalated": "數位員工換了幾種辦法都沒進展，需要你拍板",
       "stop_condition": "碰到停止條件，目標已停下",
       "evaluation_capped": "連續 3 次評估都沒通過，目標已暫停",
@@ -170,7 +171,6 @@
     "evaluating": "第 {{n}} 輪：獨立評估正在核對",
     "waitingOn": "在等",
     "waitUntil": "{{time}} 再看",
-    "waitingImplicit": "負責人沒交代下一步，{{time}} 再看",
     "throttled": "一小時內已自動跑滿 {{limit}} 輪，{{time}} 再開"
   },
   "ledger": {
@@ -285,7 +285,6 @@
     "evaluated": "評估：{{verdict}}",
     "auditDone": "交了完成審計",
     "tokens": "{{tokens}} token",
-    "waited": "轉為等待",
-    "waitedImplicit": "沒交代下一步"
+    "waited": "轉為等待"
   }
 }

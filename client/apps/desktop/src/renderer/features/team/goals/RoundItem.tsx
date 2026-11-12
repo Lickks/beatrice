@@ -129,7 +129,7 @@ export function RoundItem({ iteration: it, runs, issues, live, onChanged }: {
   if (inProgress) did.push(t(it.phase === 'evaluating' ? 'round.evaluating' : 'round.running'));
   else if (verdictText) did.push(t('round.evaluated', { verdict: verdictText }));
   if (it.phase === 'abandoned') did.push(t('iteration.abandoned'));
-  if (it.next?.action === 'wait') did.push(t(it.next.implicit ? 'round.waitedImplicit' : 'round.waited'));
+  if (it.next?.action === 'wait') did.push(t('round.waited'));
   if (it.tokens > 0) did.push(t('round.tokens', { tokens: fmtTokens(it.tokens) }));
 
   const entries = roundRuns(it, runs);

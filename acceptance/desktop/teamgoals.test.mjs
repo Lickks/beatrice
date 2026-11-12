@@ -13,7 +13,7 @@ const cleanups = [];
 const ACTIVE_RUN = ['deferred', 'queued', 'dispatched', 'running', 'waiting', 'waiting_local_directory'];
 const BUDGET = 1_000_000;
 /** 负责人什么都不做：这些用例只看界面，不要它交审计、停下或建任务 */
-const HOLD = 'acc：验收用例的目标。每一轮什么都不做：不建任务、不改文件，不调 goal_submit / goal_stop / goal_escalate，直接结束运行。';
+const HOLD = 'acc：验收用例的目标。每一轮什么都不做：不建任务、不改文件，不调 goal_submit / goal_stop / goal_question_ask / goal_escalate，直接结束运行。';
 /** 负责人自己做不到的达成条件：只有人留言才算 */
 const DONE_WHEN = '提出人在这个目标下留言 `acc-done`。';
 const dayOffset = (days) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);

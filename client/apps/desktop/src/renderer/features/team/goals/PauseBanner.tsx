@@ -87,6 +87,8 @@ export function PauseDetailView({ goal }: { goal: Pick<TeamGoal, 'pause_reason' 
     case 'done_when_missing':
     case 'installed':
       return <p className="mt-1 text-13">{t(`pause.${goal.pause_reason === 'installed' ? 'installedDetail' : 'doneWhenMissingDetail'}`)}</p>;
+    case 'question':
+      return <p className="mt-1 whitespace-pre-wrap break-words text-13">{d.question ?? ''}</p>;
     case 'escalated':
       return <EscalatedDetail d={d} />;
     default:
@@ -98,7 +100,7 @@ export function PauseBanner({ goal, spaceId, canResume }: { goal: TeamGoal; spac
   const { t } = useTranslation('teamGoals');
   const { busy, error, run } = useGoalRunner(spaceId);
   if (!goal.paused || !goal.pause_reason) return null;
-  const replying = goal.pause_reason === 'escalated';
+  const replying = goal.pause_reason === 'question' || goal.pause_reason === 'escalated';
   return (
     <div role="alert" className="mt-4 rounded-xl border border-[var(--warning-fg)]/30 bg-[var(--warning-bg-soft)] px-4 py-3" data-testid="goal-paused-banner">
       <div className="flex items-center gap-2 text-sm font-medium text-[var(--warning-fg)]">

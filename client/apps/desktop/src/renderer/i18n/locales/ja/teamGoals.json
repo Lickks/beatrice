@@ -118,6 +118,7 @@
     "reason": {
       "budget": "トークン上限に達したため、目標を一時停止しました",
       "deadline": "期限を過ぎたため、目標を一時停止しました",
+      "question": "AI 社員から質問があるため、目標を一時停止しました",
       "escalated": "AI 社員がいくつかの方法を試しても進展せず、あなたの判断が必要です",
       "stop_condition": "停止条件に当たったため、目標を止めました",
       "evaluation_capped": "評価が 3 回続けて不合格のため、目標を一時停止しました",
@@ -170,7 +171,6 @@
     "evaluating": "第 {{n}} ラウンド：独立した評価が確認中",
     "waitingOn": "待機中：",
     "waitUntil": "{{time}} に再確認",
-    "waitingImplicit": "次の手順の指定がないため {{time}} に再確認",
     "throttled": "直近 1 時間の自動実行が {{limit}} 回に達しました。{{time}} に再開"
   },
   "ledger": {
@@ -285,7 +285,6 @@
     "evaluated": "評価：{{verdict}}",
     "auditDone": "完了監査を提出",
     "tokens": "{{tokens}} token",
-    "waited": "待機に移行",
-    "waitedImplicit": "次の手順の指定なし"
+    "waited": "待機に移行"
   }
 }

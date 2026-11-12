@@ -292,27 +292,16 @@ function Section({ id, title, count, children }: { id?: string; title: string; c
 
 const fmtTime = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '—');
 
-/** 「在等 Marcus · DEMO-28 · 12-20 再看」：人按 id 取名字，要他做的事放在悬停提示里；任务是引用卡片 */
+/** 「在等 DEMO-28 DEMO-31 · 12-20 再看」：任务是引用卡片，在等的原因放在悬停提示里 */
 function WaitingOn({ wait, issues }: { wait: Extract<GoalWait, { kind: 'waiting' }>; issues: GoalDetail['issues'] }) {
   const { t } = useTranslation('teamGoals');
-  const catalog = useIssueCatalog();
-  if (wait.implicit) return <>{t('wait.waitingImplicit', { time: fmtTime(wait.until) })}</>;
-  const items = wait.on.map((o) => {
-    if (o.type === 'issue') {
-      const issue = issues.find((i) => i.id === o.id);
-      return issue ? <MentionChip key={o.id} kind="issue" id={issue.id} label={`${issue.identifier} ${issue.title}`} /> : null;
-    }
-    return (
-      <span key={`${o.type}:${o.id}`} className="inline-flex items-center gap-1" title={o.ask}>
-        <ActorAvatar type={o.type} id={o.id} hoverCard />
-        {catalog.actorName(o.type, o.id)}
-      </span>
-    );
-  });
   return (
     <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1" title={wait.reason || undefined} data-testid="goal-waiting-on">
-      {wait.on.length > 0 && <span>{t('wait.waitingOn')}</span>}
-      {items}
+      {wait.issues.length > 0 && <span>{t('wait.waitingOn')}</span>}
+      {wait.issues.map((id) => {
+        const issue = issues.find((i) => i.id === id);
+        return issue ? <MentionChip key={id} kind="issue" id={id} label={`${issue.identifier} ${issue.title}`} /> : null;
+      })}
       {wait.until && <span>{t('wait.waitUntil', { time: fmtTime(wait.until) })}</span>}
     </span>
   );

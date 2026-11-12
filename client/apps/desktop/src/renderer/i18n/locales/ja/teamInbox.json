@@ -88,9 +88,7 @@
     "goal_achieved": "目標を達成しました",
     "goal_digest": "目標の日次進捗",
     "goal_budget_warning": "目標の予算が尽きそうです",
-    "agent_hop_limit": "デジタル社員同士の呼び出しを停止",
-    "goal_waiting": "目標があなたを待っています",
-    "run_platform_failed": "実行環境のエラー"
+    "agent_hop_limit": "デジタル社員同士の呼び出しを停止"
   },
   "labels": {
     "set_status_to": "ステータスを変更:",
@@ -117,8 +115,7 @@
       "protected_paths": "変更禁止ファイルを変更",
       "question": "AI 社員の質問",
       "escalated": "いくつかの方法を試しても進展がありません"
-    },
-    "goal_waiting": "あなた待ち：{{ask}}"
+    }
   },
   "priorities": {
     "urgent": "緊急",

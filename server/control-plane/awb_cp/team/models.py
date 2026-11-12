@@ -1609,8 +1609,8 @@ class TeamGoal(ControlBase):
     idle_level: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     #: 上一轮开始以来来过的事件原因（issue_done、comment、merged……），下一轮开头带上、立即开轮
     pending_reasons_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
-    #: 负责人交代「在等」：``{on: [{type: issue|member|employee, id, ask?}], until, reason, since, woke}``；
-    #: 等的东西变了 / 人留言 / 到点 → ``woke``，引擎下一次 tick 开轮并清空。NULL = 不在等
+    #: 负责人交代「在等」：``{issues: [任务 id], until, reason, since, woke}``；等的任务变了 / 有人回话 / 交付 /
+    #: 人留言 / 到点 → ``woke``，引擎下一次 tick 开轮并清空。NULL = 不在等
     wait_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     last_digest_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     budget_warned_at: Mapped[str | None] = mapped_column(TS, nullable=True)
@@ -1697,8 +1697,7 @@ class TeamGoalIteration(ControlBase):
     ladder_level: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     #: 本轮负责人没写账本、用最终输出补的
     ledger_missing: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
-    #: 负责人这一轮收尾交代的下一步：``{action: continue|wait, on, until, reason, implicit?}``；没交代时平台补
-    #: ``implicit`` 的 24 小时后再看
+    #: 负责人这一轮收尾交代的下一步：``{action: continue|wait, issues, until, reason}``；NULL = 没交代（算接着干）
     next_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     started_at: Mapped[str] = mapped_column(TS, nullable=False)

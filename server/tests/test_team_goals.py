@@ -366,10 +366,14 @@ def test_ledger_update() -> None:
     assert e.req("POST", f"/goal-ledger/{a['id']}/answer", {"answer": "x"}).status_code in (404, 405)
 
 
-def test_escalate_pauses_until_a_human_answers() -> None:
+def test_question_and_escalate_pause_until_a_human_answers() -> None:
     e = Env()
     g = e.goal()
     token, _ = e.token(goal_id=g["id"], kind="goal")
+    out = e.tool(token, "goal_question_ask", {"question": "delete the prod table?"})
+    assert out["paused"] is True and e.detail(g["id"])["pause_reason"] == "question"
+    e.post(f"/goals/{g['id']}/comments", {"content": "no"})
+    assert e.detail(g["id"])["paused"] is False
     out = e.tool(token, "goal_escalate", {"summary": "stuck on flaky CI", "tried": "retries, pinning",
                                           "options": ["drop the test", "fix CI first"], "recommendation": "fix CI"})
     d = e.detail(g["id"])
