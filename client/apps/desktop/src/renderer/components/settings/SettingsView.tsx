@@ -63,7 +63,7 @@ import {
   useTeamSettingsSearchDocs,
 } from '@/features/team/pages/settings/TeamSettingsSection';
 import { searchSettings as searchTeamSettings } from '@/features/team/pages/settings/searchIndex';
-import type { ExtraSettingsSearch } from './SettingsSearchBox';
+import { SettingsSearchBox, type ExtraSettingsSearch } from './SettingsSearchBox';
 import { awbHiddenSettingsTabs, isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 import { CURRENT_CINDY_REGION } from '../../../shared/brandRegion';
 
@@ -298,13 +298,14 @@ export function SettingsView() {
           左侧保留原来的页头位置；右侧不再为页头预留 56px，贴着 46px 标题栏起排。 */}
       <div className="flex h-full min-h-0 w-full justify-start pb-5">
         {/* Inner sidebar mirrors the main sidebar width for a stable route transition. */}
+        {/* 页头（返回、标题、搜索）固定在顶部，只有下面的菜单滚动。 */}
         <aside
-          className="flex h-full min-h-0 shrink-0 flex-col gap-2 overflow-y-auto pl-6 pr-4 pt-7"
+          className="flex h-full min-h-0 shrink-0 flex-col gap-2 pl-6 pr-4 pt-7"
           style={{ width: menuWidth }}
           aria-label={t('settings.title')}
         >
           {/* Back navigation — gap 10, pb 18, aligned with menu items via px-3 */}
-          <div className="flex items-center gap-2.5 px-3 pb-[18px]">
+          <div className="flex shrink-0 items-center gap-2.5 px-3 pb-[18px]">
             <Tip text={t('settings.back')} side="bottom">
               <button
                 type="button"
@@ -321,16 +322,22 @@ export function SettingsView() {
           </div>
 
           {/* Tab list —— 全部是普通 cell(「IM 机器人」的分栏切换在其页面内部) */}
-          <SettingsSidebarNav
-            tabIds={visibleTabIds}
+          <SettingsSearchBox
+            visibleTabIds={visibleTabIds}
             searchContext={searchContext}
-            activeTab={teamTab ? null : activeTab}
-            onSelectTab={handleSelectTab}
-            onSelectSearchResult={handleSelectSearchResult}
-            extraSearch={teamSearch}
-            groupLabel={teamSpace ? t('settings.groups.app') : undefined}
+            onSelect={handleSelectSearchResult}
+            extra={teamSearch}
           />
-          {teamSpace && <TeamSettingsNav spaceId={teamSpace.id} active={teamTab} onSelect={(tab) => selectTeamTab(tab)} />}
+          {/* -mr-4 pr-4：滚动条仍贴左栏右缘，和原来整列滚动时的位置一致 */}
+          <div className="-mr-4 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-4">
+            <SettingsSidebarNav
+              tabIds={visibleTabIds}
+              activeTab={teamTab ? null : activeTab}
+              onSelectTab={handleSelectTab}
+              groupLabel={teamSpace ? t('settings.groups.app') : undefined}
+            />
+            {teamSpace && <TeamSettingsNav spaceId={teamSpace.id} active={teamTab} onSelect={(tab) => selectTeamTab(tab)} />}
+          </div>
         </aside>
 
         {/* Content column — capped and centered in the remaining space.

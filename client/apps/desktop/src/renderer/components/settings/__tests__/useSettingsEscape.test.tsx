@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TAB_IDS } from '@/lib/tabLabels';
 import { PluginDetailTopBar } from '@/features/plugin/PluginDetailTopBar';
 import { PluginManagementLayout } from '@/features/plugin/PluginManagementLayout';
-import { SettingsSidebarNav } from '../SettingsSidebarNav';
+import { SettingsSearchBox } from '../SettingsSearchBox';
 import { useSettingsEscape } from '../useSettingsEscape';
 
 vi.mock('react-i18next', () => ({
@@ -93,7 +93,7 @@ describe('useSettingsEscape', () => {
     const onEscape = vi.fn();
     render(
       <Harness onEscape={onEscape}>
-        <SettingsSidebarNav tabIds={TAB_IDS} activeTab="general" onSelectTab={vi.fn()} />
+        <SettingsSearchBox visibleTabIds={TAB_IDS} />
       </Harness>,
     );
     const search = screen.getByRole('combobox', { name: 'Search settings' }) as HTMLInputElement;
