@@ -112,9 +112,6 @@ class CPClient:
     def get_json(self, path: str, *, timeout: float = 60.0) -> Any:
         return self._json(self._call("GET", path, None, self._headers(), timeout))
 
-    def get_bytes(self, path: str, *, timeout: float = 300.0) -> bytes:
-        return self._call("GET", path, None, self._headers(), timeout)
-
     def put_bytes(self, path: str, data: bytes, *, timeout: float = 300.0) -> Any:
         headers = {**self._headers(), "Content-Type": "application/octet-stream"}
         return self._json(self._call("PUT", path, data, headers, timeout))
