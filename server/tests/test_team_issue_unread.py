@@ -134,3 +134,18 @@ def test_read_state_filter_and_saved_view() -> None:
 def _view_row(e: Env, config: dict) -> tm.TeamIssueView:
     return tm.TeamIssueView(id=f"tiv-{uuid.uuid4().hex[:8]}", space_id=e.space, user_id=e.alice["id"], name="v",
                             shared=False, config_json=config, position=0, revision=1, created_at=iso(), updated_at=iso())
+
+
+def test_view_hidden_statuses_follow_the_desktop_rule() -> None:
+    """隐藏的状态列只在看板 / 列表、且没显式按状态筛时生效：表格模式不隐藏，明确筛了「已取消」就给已取消的。"""
+    e = Env()
+
+    def params(config: dict) -> dict:
+        with e.h.ctx.session() as s:
+            return issue_views.view_query_params(s, _view_row(e, config))
+
+    board = params({"mode": "board", "hidden_statuses": ["cancelled"]})
+    assert "cancelled" not in board["status"].split(",") and "todo" in board["status"].split(",")
+    assert "status" not in params({"mode": "table", "hidden_statuses": ["cancelled"]})
+    picked = params({"mode": "list", "hidden_statuses": ["cancelled"], "filters": {"status": ["cancelled"]}})
+    assert picked["status"] == "cancelled"

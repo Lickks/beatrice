@@ -142,13 +142,11 @@ def view_query_params(session: Session, row: tm.TeamIssueView) -> dict[str, Any]
         params["property"] = plain
     if ops:
         params["property_op"] = ops
-    # 隐藏的状态列（看板 / 列表不显示的）：视图里不出现
+    # 隐藏的状态列只在看板 / 列表、且没有显式按状态筛选时生效（桌面 IssuesView 同一口径）：
+    # 表格模式不分列，明确筛了「已取消」就要看到已取消的
     hidden = set(c.get("hidden_statuses") or [])
-    if hidden:
-        keys = [k for k, st in status_map(session, row.space_id).items() if k not in hidden]
-        if f.get("status"):
-            keys = [k for k in f["status"] if k in keys]
-        params["status"] = ",".join(keys)
+    if hidden and c.get("mode") in ("list", "board") and not f.get("status"):
+        params["status"] = ",".join(k for k in status_map(session, row.space_id) if k not in hidden)
     # 手动排序只在看板 / 列表的「状态」分组下有效，其余情况显示成「创建时间」（effectiveSort）
     if c.get("sort") == "position" and c.get("grouping") != "status" and c.get("mode") in ("list", "board"):
         params["sort"], params["direction"] = "created_at", "desc"

@@ -375,7 +375,7 @@ def test_saved_view_tools_follow_the_view_and_the_caller_sees_only_their_views()
     open_view = h.post(f"/team/v1/spaces/{e.space}/issue-views", headers=e.alice["headers"], json={
         "name": "Open", "config": {"scope": "issues", "tab": "all", "mode": "list", "sort": "created_at",
                                    "direction": "asc", "show_sub_issues": False, "hidden_statuses": ["cancelled"],
-                                   "filters": {"status": ["todo", "in_progress", "cancelled"]}}}).json()["result"]
+                                   "filters": {}}}).json()["result"]
     h.post(f"/team/v1/spaces/{e.space}/members", headers=e.alice["headers"], json={"user_id": e.bob["id"], "role": "member"})
     bob_view = h.post(f"/team/v1/spaces/{e.space}/issue-views", headers=e.bob["headers"], json={
         "name": "Bob only", "config": {"scope": "issues", "filters": {}}}).json()["result"]
