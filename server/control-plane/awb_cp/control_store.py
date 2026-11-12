@@ -504,6 +504,11 @@ class ControlStore:
                                 type(existing[column.name]["type"]).__name__ == "FLOAT":
                             ddl = str(CreateColumn(column).compile(dialect=self.engine.dialect)).strip()
                             session.execute(text(f"ALTER TABLE {table.name} MODIFY COLUMN {ddl}"))
+                        # ORM 指定了排序规则（如共享文件夹路径的 utf8mb4_bin）而旧库建表时没有：改过来
+                        want = getattr(column.type.dialect_impl(self.engine.dialect), "collation", None)
+                        if mysql and want and getattr(existing[column.name]["type"], "collation", None) != want:
+                            ddl = str(CreateColumn(column).compile(dialect=self.engine.dialect)).strip()
+                            session.execute(text(f"ALTER TABLE {table.name} MODIFY COLUMN {ddl}"))
                         continue
                     ddl = str(CreateColumn(column).compile(dialect=self.engine.dialect)).strip()
                     if not column.nullable and column.server_default is None:

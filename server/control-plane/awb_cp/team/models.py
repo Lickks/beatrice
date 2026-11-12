@@ -224,6 +224,10 @@ class TeamProjectResource(ControlBase):
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
+#: 共享文件夹里的路径区分大小写（和 Linux 工位一致）：MySQL 默认排序规则不分大小写，Foo.txt / foo.txt 会撞成同一行
+PATH_TYPE = String(512).with_variant(String(512, collation="utf8mb4_bin"), "mysql")
+
+
 class TeamProjectFile(ControlBase):
     """共享文件夹里的一个文件或空文件夹（``kind`` = file / dir）。内容在对象存储 ``object_key``，
     每次改动在 :class:`TeamProjectFileVersion` 记一版，当前内容和最新一版共用同一个对象。"""
@@ -238,7 +242,7 @@ class TeamProjectFile(ControlBase):
     id: Mapped[str] = _id(primary=True)
     resource_id: Mapped[str] = _id()
     space_id: Mapped[str] = _id()
-    path: Mapped[str] = mapped_column(String(512), nullable=False)
+    path: Mapped[str] = mapped_column(PATH_TYPE, nullable=False)
     kind: Mapped[str] = mapped_column(String(8), nullable=False, default="file")
     sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
@@ -266,7 +270,7 @@ class TeamProjectFileVersion(ControlBase):
     id: Mapped[str] = _id(primary=True)
     resource_id: Mapped[str] = _id()
     space_id: Mapped[str] = _id()
-    path: Mapped[str] = mapped_column(String(512), nullable=False)
+    path: Mapped[str] = mapped_column(PATH_TYPE, nullable=False)
     action: Mapped[str] = mapped_column(String(16), nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
