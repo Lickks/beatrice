@@ -27,6 +27,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -433,6 +434,32 @@ def get_gateway_proxy() -> Any:
     return _gateway_proxy
 
 
+_gateway_proxy_lock = threading.Lock()
+
+
+def ensure_gateway_proxy(settings: Settings) -> Any:
+    """Return the Claude gateway proxy, starting it if it is not running yet.
+
+    节点启动时没起成（端口被占、当时是订阅模式后来切成网关）都走这里补起；起不来
+    返回 None，调用方据此拒绝把真 key 交给子进程。
+    """
+    global _gateway_proxy
+    if _gateway_proxy is not None or not getattr(settings, "isolation_gateway_proxy", True):
+        return _gateway_proxy
+    with _gateway_proxy_lock:
+        if _gateway_proxy is None:
+            from awb_common.engine.gateway_proxy import start_from_env
+
+            try:
+                _gateway_proxy = start_from_env(
+                    bind_host=getattr(settings, "isolation_gateway_proxy_host", "127.0.0.1"),
+                    bind_port=int(getattr(settings, "isolation_gateway_proxy_port", 0) or 0),
+                )
+            except Exception:
+                logging.getLogger("awb.isolation").exception("Claude gateway proxy failed to start; children get no gateway credentials")
+    return _gateway_proxy
+
+
 @root_only
 def build_child_env(
     settings: Settings,
@@ -530,15 +557,11 @@ def build_child_env(
     # Gateway proxy rewrite: strip the real key, point BASE_URL at the local
     # proxy, inject a dummy token. Operator printenv /proc environ can no longer
     # export the shared gateway key. Subscription never uses this path.
-    proxy = _gateway_proxy
-    if (
-        auth_mode != "claude_subscription"
-        and proxy is not None
-        and getattr(settings, "isolation_gateway_proxy", True)
-        and hasattr(proxy, "child_env_overrides")
-    ):
+    if auth_mode != "claude_subscription" and getattr(settings, "isolation_gateway_proxy", True):
         # Drop every ANTHROPIC_* first, then apply proxy overrides (and keep
         # non-secret model routing vars from the original env if present).
+        # 代理起不来就只清不补：Claude 报认证失败，也不能把真 key 交给 operator。
+        proxy = ensure_gateway_proxy(settings)
         model_keys = {
             k: v
             for k, v in list(out.items())
@@ -547,7 +570,8 @@ def build_child_env(
         for k in list(out.keys()):
             if k.startswith("ANTHROPIC_"):
                 del out[k]
-        out.update(proxy.child_env_overrides())
+        if proxy is not None:
+            out.update(proxy.child_env_overrides())
         # Preserve model name routing so Claude still picks the lab model.
         out.update(model_keys)
     # Platform engine auth overlay (gateway vs subscription finalize). 必须带

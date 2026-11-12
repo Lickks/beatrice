@@ -31,11 +31,12 @@ from awb_node.session.reclaim import SCAN_INTERVAL_MAX_S, SessionReclaimer, scan
 from awb_common.config import Settings
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
 from awb_node.workspace.fs_watch import FsWatchError, WorkspaceWatchHost
-from awb_common.engine.gateway_proxy import start_from_env as start_gateway_proxy
 from awb_common.isolation import (
     DEFAULT_ISOLATION_UID_MAX,
     DEFAULT_ISOLATION_UID_MIN,
     harden_data_dir,
+    ensure_gateway_proxy,
+    get_gateway_proxy,
     probe_host_sandbox,
     set_gateway_proxy,
 )
@@ -476,20 +477,11 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     platset.apply_to_environ()
     platset.apply_live(settings=settings)
 
-    gateway_proxy = None
-    if getattr(settings, "isolation_gateway_proxy", True):
-        try:
-            # 这是 Claude 的出口 proxy（把真 ANTHROPIC_API_KEY 挡在 operator 之外），
-            # 按 Claude 自己的模式决定起不起 —— Codex 的出口 proxy 是 per-operator
-            # 懒创建的，与这里无关。
-            if engine_auth.get_mode(ENGINE_CLAUDE) != engine_auth.MODE_SUBSCRIPTION:
-                gateway_proxy = start_gateway_proxy(
-                    bind_host=getattr(settings, "isolation_gateway_proxy_host", "127.0.0.1"),
-                    bind_port=int(getattr(settings, "isolation_gateway_proxy_port", 0) or 0),
-                )
-        except Exception:
-            gateway_proxy = None
-        set_gateway_proxy(gateway_proxy)
+    # 这是 Claude 的出口 proxy（把真 ANTHROPIC_API_KEY 挡在 operator 之外），
+    # 按 Claude 自己的模式决定起不起 —— Codex 的出口 proxy 是 per-operator
+    # 懒创建的，与这里无关。这里起不来，build_child_env 每次供给前会再试。
+    if engine_auth.get_mode(ENGINE_CLAUDE) != engine_auth.MODE_SUBSCRIPTION:
+        ensure_gateway_proxy(settings)
 
     from awb_node.engine_update import EngineRuntimeManager, explicit_engine_binaries as explicit_engine_binaries_from_env
     claude_binary = os.environ.get("AWB_CLAUDE_BIN") or shutil.which("claude") or "claude"
@@ -581,7 +573,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     app.state.ccmgr = ccmgr
     app.state.codex = codex_host
     app.state.term = term_host
-    app.state.gateway_proxy = gateway_proxy
     app.state.fs_watch = watch_host
     # Owned by this app instance (not module-level): the pool must die with the
     # app, and tests build many apps in one process.
@@ -804,6 +795,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         term_host.stop_all()
         ccmgr.stop_all()
         codex_host.stop_all()
+        gateway_proxy = get_gateway_proxy()
         if gateway_proxy is not None:
             gateway_proxy.stop()
             set_gateway_proxy(None)

@@ -209,6 +209,32 @@ def test_build_child_env_proxy_strips_real_key() -> None:
         set_gateway_proxy(None)
 
 
+def test_build_child_env_proxy_down_gives_no_gateway_key(monkeypatch) -> None:
+    """代理起不来（端口被占等）时宁可让 Claude 认证失败，也不把真 key 交给 operator。"""
+    from awb_common.engine import gateway_proxy as gp
+
+    def _boom(**_kw):
+        raise OSError("address already in use")
+
+    monkeypatch.setattr(gp, "start_from_env", _boom)
+    set_gateway_proxy(None)
+    settings = make_settings(isolation_gateway_proxy=True)
+    out = build_child_env(
+        settings,
+        unix_user="awb_alice",
+        home_dir=Path("/data/operators/alice/home"),
+        source={
+            "PATH": "/bin",
+            "ANTHROPIC_API_KEY": "sk-REAL-MUST-NOT-LEAK",
+            "ANTHROPIC_BASE_URL": "http://real-gateway:3000",
+            "ANTHROPIC_MODEL": "deepseek-v4-flash",
+        },
+    )
+    assert "sk-REAL-MUST-NOT-LEAK" not in out.values()
+    assert "ANTHROPIC_BASE_URL" not in out
+    assert out.get("ANTHROPIC_MODEL") == "deepseek-v4-flash"
+
+
 def test_build_child_env_subscription_skips_proxy() -> None:
     """Subscription must not inherit dummy proxy BASE_URL / lab gateway key."""
     from awb_common.engine import engine_auth
