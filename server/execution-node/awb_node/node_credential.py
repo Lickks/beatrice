@@ -16,6 +16,8 @@
 
 from __future__ import annotations
 
+from awb_common.fs_identity import root_only
+
 import os
 import secrets
 from pathlib import Path
@@ -36,6 +38,9 @@ def credential_path(data_dir: Path | str) -> Path:
     return Path(data_dir) / CREDENTIAL_FILE_NAME
 
 
+@root_only
+
+
 def read_credential(data_dir: Path | str) -> str | None:
     """读本机已有凭证；没有或读不出来都返回 None。"""
     path = credential_path(data_dir)
@@ -44,6 +49,9 @@ def read_credential(data_dir: Path | str) -> str | None:
     except OSError:
         return None
     return value or None
+
+
+@root_only
 
 
 def load_or_create_credential(data_dir: Path | str, *, log: object | None = None) -> str:
@@ -85,6 +93,9 @@ def load_or_create_credential(data_dir: Path | str, *, log: object | None = None
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
         handle.write(value + "\n")
     return value
+
+
+@root_only
 
 
 def resolve_credential(settings: object, *, log: object | None = None, create: bool = True) -> str:

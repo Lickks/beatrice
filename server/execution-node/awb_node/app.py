@@ -5,6 +5,7 @@ import io
 import logging
 import os
 import re
+import stat
 import shutil
 import tempfile
 import uuid
@@ -13,6 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from awb_common import fs_identity
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
@@ -555,6 +557,9 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         engine_update_progress=node_ops.engine_update_progress,
     )
 
+    # RPC 线程会临时换成 operator 身份（见 RpcRouter._fs_identity）；之后新起的线程一律从 root 起步，
+    # 不继承创建它的那个降权线程的身份。必须在任何线程池建 worker 之前装上。
+    fs_identity.install_thread_reset()
     app = FastAPI(title="Beatrice Execution Node", version="0.1.0")
     app.add_middleware(_BodySizeLimit)
     app.state.role = "execution-node"
@@ -1047,16 +1052,40 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 require_operator(ctx)
                 assert ctx.operator is not None
                 target = fsmod.resolve_under_personal(ctx.operator.personal_root, path)
-            if not target.exists():
-                raise fsmod.FsError("path not found", "fs_not_found")
-            if not target.is_file():
+            # 以 operator 身份打开、拿着这个 fd 往外流：检查完路径再按路径交给 FileResponse 延迟打开的话，
+            # 中间换成软链就能读到别人的文件。operator 身份下内核只放行他本来就够得着的东西。
+            operator = ctx.operator
+            with fs_identity.as_operator(
+                operator.unix_uid if operator else None, operator.unix_gid if operator else None
+            ):
+                try:
+                    fd = os.open(target, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+                except FileNotFoundError as error:
+                    raise fsmod.FsError("path not found", "fs_not_found") from error
+                except PermissionError as error:
+                    raise RpcError("permission denied", "fs_permission_denied", 403) from error
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                os.close(fd)
                 raise fsmod.FsError("not a file", "fs_not_file")
+            stream = os.fdopen(fd, "rb")
             name = "".join(ch if 32 <= ord(ch) < 127 and ch not in {'"', "\\", ";"} else "_" for ch in target.name) or "download"
-            return FileResponse(
-                target,
+
+            def file_chunks():
+                with stream:
+                    while block := stream.read(64 * 1024):
+                        yield block
+
+            from starlette.background import BackgroundTask
+
+            return StreamingResponse(
+                file_chunks(),
                 media_type="application/octet-stream",
-                filename=name,
-                headers={"Content-Disposition": f'attachment; filename="{name}"; filename*=UTF-8\'\'{quote(target.name, safe="")}'},
+                headers={
+                    "Content-Length": str(info.st_size),
+                    "Content-Disposition": f'attachment; filename="{name}"; filename*=UTF-8\'\'{quote(target.name, safe="")}',
+                },
+                background=BackgroundTask(stream.close),
             )
         except RpcError as e:
             return _error(e)

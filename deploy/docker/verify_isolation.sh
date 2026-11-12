@@ -14,7 +14,9 @@ mkdir -p /data/isolation/operators/alice/home/tmp /data/isolation/operators/alic
          /data/isolation/operators/bob/workspaces /data/isolation/operators/bob/state
 chown -R awb_dock_alice:awb_dock_alice /data/isolation/operators/alice
 chown -R awb_dock_bob:awb_dock_bob /data/isolation/operators/bob
-chmod 700 /data/isolation/operators/alice /data/isolation/operators/bob
+# 个人目录这一级归 root 0755：operator 不能改名 / 替换 home、workspaces、state
+chown root:root /data/isolation/operators/alice /data/isolation/operators/bob
+chmod 755 /data/isolation/operators/alice /data/isolation/operators/bob
 chmod 700 /data/isolation/operators/alice/home /data/isolation/operators/alice/home/tmp /data/isolation/operators/alice/home/.claude \
         /data/isolation/operators/alice/workspaces /data/isolation/operators/alice/state \
         /data/isolation/operators/bob/home /data/isolation/operators/bob/home/tmp /data/isolation/operators/bob/home/.claude \

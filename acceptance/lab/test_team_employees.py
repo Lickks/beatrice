@@ -129,8 +129,10 @@ def test_new_employee_is_its_own_linux_user_and_cannot_login(cp: Cp, me: Node) -
         assert emp["owner_id"] == me.login["user"]["id"]
         root = f"/data/operators/{emp['username']}"
         owner = wait_owner(node_id, f"{root}/home")
-        assert owner == on_node(node_id, f"stat -c %U {root}"), "个人目录和 HOME 属主不一致"
-        assert owner != on_node(node_id, f"stat -c %U /data/operators/{me.login['user']['username']}"), \
+        # 个人目录这一级归 root（operator 不能改名 / 替换 home、workspaces、state），三棵子树归员工自己
+        assert on_node(node_id, f"stat -c '%U %a' {root}") == "root 755", "个人目录这一级应归 root 0755"
+        assert owner == on_node(node_id, f"stat -c %U {root}/workspaces"), "HOME 与工作区属主不一致"
+        assert owner != on_node(node_id, f"stat -c %U /data/operators/{me.login['user']['username']}/home"), \
             "数字员工复用了创建者的 Linux 用户"
         assert on_node(node_id, f"id -u {owner}").isdigit() and on_node(node_id, f"id -u {owner}") != "0"
         for password in ("x", "acc-whatever-password"):

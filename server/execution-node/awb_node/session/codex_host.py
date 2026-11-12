@@ -43,6 +43,8 @@ guesses — see the handoff report for the full trail):
 
 from __future__ import annotations
 
+from awb_common.fs_identity import root_only
+
 import asyncio
 import json
 import logging
@@ -551,6 +553,8 @@ class CodexHost:
         """Platform-side dir the daemon binds its real socket in (see ``prepare_daemon_dir``)."""
         return platform_socket_root(self._settings.data_dir, operator_id) / "codex"
 
+    @root_only
+
     def control_socket(self, operator_id: str) -> Path | None:
         """The daemon's real socket, addressed through a short node-side alias:
         ``daemon_dir`` + codex's 64-char socket name overflows ``sun_path`` (108
@@ -720,6 +724,8 @@ class CodexHost:
         if op is not None:
             env["PATH"] = resolve_operator_path(self._settings, op, engine="codex")
         return env
+
+    @root_only
 
     def ensure_daemon(self, operator: Operator | str) -> Path:
         """Idempotently start the operator's codex daemon; return socket path.
@@ -986,6 +992,8 @@ class CodexHost:
         except OSError:
             return "(log unreadable)"
 
+    @root_only
+
     def stop_daemon(self, operator_id: str) -> bool:
         with self._lock:
             proc = self._procs.pop(operator_id, None)
@@ -1109,6 +1117,8 @@ class CodexHost:
     # Short-lived control channel (no desktop in the loop)
     # ------------------------------------------------------------------ #
 
+    @root_only
+
     def request(
         self,
         operator: Operator | str,
@@ -1200,6 +1210,8 @@ class CodexHost:
     # ------------------------------------------------------------------ #
     # Live config reload (plugins / hook trust)
     # ------------------------------------------------------------------ #
+
+    @root_only
 
     def daemon_running(self, operator: Operator) -> bool:
         """Whether this operator has a codex daemon live right now.

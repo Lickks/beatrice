@@ -16,6 +16,7 @@ import uuid
 from pathlib import Path
 
 SSH_KEYS_DIR = "keys"
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
 def chown_path_to_operator(
@@ -94,6 +95,98 @@ def chown_name_to_operator(
         return
 
 
+def _walk_chown_fd(
+    dir_fd: int,
+    *,
+    uid: int,
+    gid: int,
+    dir_mode: int | None,
+    file_mode: int | None,
+    strict: bool,
+) -> int:
+    """从一个已打开的目录 fd 往下改属主。全程按 fd + 名字操作：
+
+    - 子目录用 ``O_DIRECTORY | O_NOFOLLOW`` 相对父 fd 打开，被换成软链就打不开，只改链接本身；
+    - 叶子用 ``fchownat(AT_SYMLINK_NOFOLLOW)`` 改，永远不跟链接；要改权限的普通文件先
+      ``O_NOFOLLOW | O_NONBLOCK`` 打开、``fstat`` 确认是普通文件再 ``fchmod``（FIFO 不会卡住）。
+
+    递归过程中 operator 把某一级目录挪走换成软链，也只会影响链接本身，碰不到链接指向的别人的文件。
+    """
+    count = 0
+
+    def fail(error: OSError) -> None:
+        if strict:
+            raise error
+
+    try:
+        os.fchown(dir_fd, uid, gid)
+        if dir_mode is not None:
+            os.fchmod(dir_fd, dir_mode)
+        count += 1
+    except OSError as error:
+        fail(error)
+    try:
+        names = os.listdir(dir_fd)
+    except OSError as error:
+        fail(error)
+        return count
+    for name in names:
+        try:
+            info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            fail(error)
+            continue
+        if stat.S_ISDIR(info.st_mode):
+            try:
+                child = os.open(name, _DIR_FLAGS, dir_fd=dir_fd)
+            except OSError:
+                # stat 之后被换掉了（软链 / 别的东西）：只改链接本身
+                child = None
+            if child is not None:
+                try:
+                    count += _walk_chown_fd(
+                        child, uid=uid, gid=gid, dir_mode=dir_mode, file_mode=file_mode, strict=strict,
+                    )
+                finally:
+                    os.close(child)
+                continue
+        if file_mode is not None and stat.S_ISREG(info.st_mode):
+            try:
+                leaf = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+            except OSError:
+                leaf = None
+            if leaf is not None:
+                try:
+                    if stat.S_ISREG(os.fstat(leaf).st_mode):
+                        os.fchown(leaf, uid, gid)
+                        os.fchmod(leaf, file_mode)
+                        count += 1
+                        continue
+                except OSError as error:
+                    fail(error)
+                    continue
+                finally:
+                    os.close(leaf)
+        try:
+            os.chown(name, uid, gid, dir_fd=dir_fd, follow_symlinks=False)
+            count += 1
+        except OSError as error:
+            fail(error)
+    return count
+
+
+def _open_tree_root(root: Path, strict: bool) -> int | None:
+    """打开要修的树根；根本身是软链（``O_NOFOLLOW``）或不是目录就不修。"""
+    try:
+        return os.open(root, _DIR_FLAGS)
+    except OSError as error:
+        if strict and not isinstance(error, FileNotFoundError):
+            raise OSError(f"repair root cannot be a symlink or non-directory: {root}") from error
+        return None
+
+
 def chown_tree_to_operator(
     root: Path,
     *,
@@ -101,49 +194,16 @@ def chown_tree_to_operator(
     gid: int | None,
     strict: bool = False,
 ) -> int:
-    """Recursively chown a tree without following links outside it."""
+    """Recursively chown a tree to the operator without ever following links (fd-anchored)."""
     if uid is None or gid is None:
         return 0
-    root = Path(root)
-    try:
-        root_stat = root.lstat()
-    except OSError:
-        if strict:
-            raise
+    fd = _open_tree_root(Path(root), strict)
+    if fd is None:
         return 0
-    if stat.S_ISLNK(root_stat.st_mode):
-        if strict:
-            raise OSError(f"repair root cannot be a symlink: {root}")
-        return 0
-    def walk_error(error: OSError) -> None:
-        if strict:
-            raise error
-
-    n = 0
     try:
-        for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=walk_error):
-            p = Path(dirpath)
-            chown_path_to_operator(p, uid=uid, gid=gid, strict=strict)
-            n += 1
-            for name in list(dirnames):
-                child = p / name
-                try:
-                    if child.is_symlink():
-                        chown_path_to_operator(child, uid=uid, gid=gid, strict=strict)
-                        dirnames.remove(name)
-                        n += 1
-                except OSError:
-                    if strict:
-                        raise
-                    dirnames.remove(name)
-            for name in filenames:
-                chown_path_to_operator(p / name, uid=uid, gid=gid, strict=strict)
-                n += 1
-    except OSError:
-        if strict:
-            raise
-        return n
-    return n
+        return _walk_chown_fd(fd, uid=int(uid), gid=int(gid), dir_mode=None, file_mode=None, strict=strict)
+    finally:
+        os.close(fd)
 
 
 def repair_ssh_tree_to_operator(
@@ -153,30 +213,24 @@ def repair_ssh_tree_to_operator(
     gid: int | None,
     strict: bool = False,
 ) -> int:
-    """Repair legacy operator SSH ownership and modes during provision/Doctor.
+    """Repair legacy operator SSH ownership and modes (dirs 0700, files 0600) during provision/Doctor.
 
-    This is intentionally not called from read RPCs. New writes set ownership
-    immediately; this function is only for centralized repair of historical
-    root-owned or overly-permissive files.
+    ``~/.ssh`` 本身是软链就整个不修（历史上这里会顺着软链把别人的整棵树改成本人属主）。
+    ``keys`` 子目录在 ``.ssh`` 的 fd 上建，同样不跟链接。
     """
-    ssh_dir = Path(ssh_dir)
-    ssh_dir.mkdir(parents=True, exist_ok=True)
-    (ssh_dir / SSH_KEYS_DIR).mkdir(parents=True, exist_ok=True)
-    repaired = chown_tree_to_operator(ssh_dir, uid=uid, gid=gid, strict=strict)
-    def walk_error(error: OSError) -> None:
-        if strict:
-            raise error
-
-    for dirpath, dirnames, filenames in os.walk(ssh_dir, followlinks=False, onerror=walk_error):
-        directory = Path(dirpath)
-        if not directory.is_symlink():
-            chown_path_to_operator(directory, uid=uid, gid=gid, mode=0o700, strict=strict)
-        for name in filenames:
-            child = directory / name
-            if not child.is_symlink():
-                chown_path_to_operator(child, uid=uid, gid=gid, mode=0o600, strict=strict)
-        dirnames[:] = [name for name in dirnames if not (directory / name).is_symlink()]
-    return repaired
+    if uid is None or gid is None:
+        return 0
+    fd = _open_tree_root(Path(ssh_dir), strict)
+    if fd is None:
+        return 0
+    try:
+        try:
+            os.mkdir(SSH_KEYS_DIR, 0o700, dir_fd=fd)
+        except FileExistsError:
+            pass
+        return _walk_chown_fd(fd, uid=int(uid), gid=int(gid), dir_mode=0o700, file_mode=0o600, strict=strict)
+    finally:
+        os.close(fd)
 
 
 # ---------------------------------------------------------------------------
@@ -186,9 +240,6 @@ def repair_ssh_tree_to_operator(
 # operator 拥有自己的 HOME / state，能把其中任何一级换成指向别处的软链。节点以 root 写这些位置时，
 # 按路径的 mkdir / write_text / chmod / rglob 都会跟着软链写到 operator 树外（隔离不变量 4）。
 # 下面这组函数一律从一个可信的根目录 fd 出发，逐级 ``openat(O_NOFOLLOW)``，叶子按名字在目录 fd 上操作。
-
-_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-
 
 def open_operator_dir(
     root: Path | int,
@@ -324,8 +375,13 @@ def write_operator_file(
             raise OSError(f"refusing to write non-regular file: {name!r}")
     except FileNotFoundError:
         pass
-    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, mode, dir_fd=dir_fd)
+    # O_NONBLOCK：检查之后被换成 FIFO 也只会立刻 ENXIO，不会挂住写线程；
+    # 截断放在 fstat 确认是普通文件之后，不对设备 / FIFO 做 O_TRUNC。
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, mode, dir_fd=dir_fd)
     try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(f"refusing to write non-regular file: {name!r}")
+        os.ftruncate(fd, 0)
         view = memoryview(data)
         while view:
             view = view[os.write(fd, view):]

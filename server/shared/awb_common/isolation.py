@@ -16,6 +16,8 @@ demo/dev mode only and OS-level checks are skipped.
 
 from __future__ import annotations
 
+from awb_common.fs_identity import root_only
+
 import hashlib
 import json
 import logging
@@ -789,6 +791,9 @@ def _validate_sandbox_tmp_dest(raw: str) -> str:
     return str(dest)
 
 
+@root_only
+
+
 def ensure_minimal_nss(settings: Settings, ident: OperatorIdentity) -> Path | None:
     """Generate a per-operator ``/etc/passwd`` + ``/etc/group`` for the sandbox.
 
@@ -1243,6 +1248,9 @@ def pty_ctty_preexec_fn(slave_fd: int) -> Callable[[], None]:
 #: 那条线程，不是整个进程：在 Team 运行自己的线程里拉起数字员工的 daemon，这条运行一结束 daemon 就被 SIGKILL，
 #: 同一员工其他在跑的运行一起断。线程池的工作线程不会空闲退出，活到节点进程退出为止，节点死时沙箱照样跟着死。
 _SPAWN_THREAD = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sandbox-spawn")
+
+
+@root_only
 
 
 def spawn_as_operator(
@@ -1706,8 +1714,21 @@ def _link_codex_home_customizations(root: Path, uid: int, gid: int) -> None:
         _ensure_relative_link(link, target_body, uid, gid)
 
 
+class _SkipRootOwnership(Exception):
+    pass
+
+
 # Bump when historical ownership/mode repair policy changes.
-OS_TREE_REPAIR_VERSION = 1
+# 2: personal_root 本身改归 root:root 0755（operator 不能再改名 / 替换 home、workspaces、state）。
+OS_TREE_REPAIR_VERSION = 2
+
+#: personal_root 这一级的属主与权限。root 持有：operator 不能在这一级新建、改名、删除或把
+#: home / workspaces / state 换成软链（换掉之后，root 侧以它们为锚的检查全都会被带偏）；
+#: 0755 让 operator 进得去自己的三棵子树，子树本身仍是 operator 的 0700。
+PERSONAL_ROOT_MODE = 0o755
+
+
+@root_only
 
 
 def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity:
@@ -1779,7 +1800,24 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity:
                 "isolation_chown_failed",
             ) from None
 
-    for path in managed_dirs:
+    # personal_root 自己归 root（见 PERSONAL_ROOT_MODE）；它下面的固定目录交给 operator。
+    # 非 root 的开发机 / 单测没有多租户边界，也没有能力改属主，跳过。
+    try:
+        if os.geteuid() != 0:
+            raise _SkipRootOwnership
+        current = root.lstat()
+        if (current.st_uid, current.st_gid) != (0, 0):
+            os.chown(root, 0, 0, follow_symlinks=False)
+        if (current.st_mode & 0o777) != PERSONAL_ROOT_MODE:
+            root.chmod(PERSONAL_ROOT_MODE, follow_symlinks=False)
+    except _SkipRootOwnership:
+        pass
+    except PermissionError:  # pragma: no cover - host dependent
+        raise IsolationError(
+            f"cannot chown {root} to root (server not privileged?)",
+            "isolation_chown_failed",
+        ) from None
+    for path in managed_dirs[1:]:
         _chown(path, 0o700)
     _link_claude_home_customizations(root, uid, gid)
     # 一次性迁移：升级前禁用过的 Claude 插件不能因为改对了读写位置就变回启用。
@@ -1828,6 +1866,9 @@ def registered_workspace_root_stat(op: Operator, path: Path) -> os.stat_result |
 
 #: 修复时已报过缺失的 ``(operator_id, 工作区路径)``，避免每次起 daemon 重复告警。
 _REPORTED_MISSING_WORKSPACES: set[tuple[str, str]] = set()
+
+
+@root_only
 
 
 def repair_os_tree(
@@ -1956,8 +1997,8 @@ def doctor_operator(
         # personal_root itself (name-leak surface if 0755)
         try:
             st = root.stat()
-            owner_ok = st.st_uid == ident.unix_uid
-            mode_ok = (st.st_mode & 0o777) == 0o700
+            owner_ok = st.st_uid == 0 and st.st_gid == 0
+            mode_ok = (st.st_mode & 0o777) == PERSONAL_ROOT_MODE
             _check(
                 "dir_personal_root",
                 owner_ok and mode_ok,

@@ -90,17 +90,19 @@ def test_chown_tree_never_follows_symlinks(tmp_path: Path, monkeypatch) -> None:
     (outside / "secret.txt").write_text("outside", encoding="utf-8")
     (root / "outside-dir").symlink_to(outside, target_is_directory=True)
     (root / "outside-file").symlink_to(outside / "secret.txt")
-    seen: list[tuple[Path, bool]] = []
+    seen: list[tuple[str, bool]] = []
 
-    def _fake_chown(path, uid, gid, *, follow_symlinks=True):
-        seen.append((Path(path), follow_symlinks))
+    def _fake_chown(path, uid, gid, *, dir_fd=None, follow_symlinks=True):
+        seen.append((str(path), follow_symlinks))
 
+    # 改属主全程按目录 fd + 名字做（fchown / fchownat），不按路径重新解析
     monkeypatch.setattr(os, "chown", _fake_chown)
+    monkeypatch.setattr(os, "fchown", lambda fd, uid, gid: None)
     assert chown_tree_to_operator(root, uid=30001, gid=30001) == 4
     assert all(not follow for _, follow in seen)
-    touched = {path for path, _ in seen}
-    assert outside not in touched
-    assert outside / "secret.txt" not in touched
+    touched = {name for name, _ in seen}
+    assert touched == {"file.txt", "outside-dir", "outside-file"}
+    assert "secret.txt" not in touched
 
 
 def test_chown_tree_rejects_symlink_root(tmp_path: Path, monkeypatch) -> None:

@@ -21,12 +21,15 @@ operator。之后每一次 open / mkdir / unlink / chown 都由内核按普通�
 from __future__ import annotations
 
 import ctypes
+import functools
 import logging
 import os
 import platform
 import threading
 from contextlib import contextmanager
-from typing import Iterator
+from typing import Any, Callable, Iterator, TypeVar
+
+_F = TypeVar("_F", bound=Callable[..., Any])
 
 log = logging.getLogger("awb.fs_identity")
 
@@ -35,10 +38,16 @@ _SYS_SETGROUPS = {"x86_64": 116, "amd64": 116, "aarch64": 159, "arm64": 159}
 
 _local = threading.local()
 _libc: ctypes.CDLL | None = None
+_root_groups: list[int] | None = None
 
 
 def _enabled() -> bool:
     return os.name == "posix" and platform.system() == "Linux" and os.geteuid() == 0
+
+
+def enabled() -> bool:
+    """这个进程会不会真的切身份（Linux + root）。"""
+    return _enabled()
 
 
 def _lib() -> ctypes.CDLL:
@@ -70,6 +79,16 @@ def _setfs(uid: int, gid: int) -> None:
         raise OSError(f"fs_identity: wanted fsuid/fsgid {uid}/{gid}, got {cur_uid}/{cur_gid}")
 
 
+def _root_group_list() -> list[int]:
+    """root 的附加组：按系统账号算，不读当前线程（当前线程可能正是降过权的）。"""
+    global _root_groups
+    if _root_groups is None:
+        import pwd
+
+        _root_groups = os.getgrouplist(pwd.getpwuid(0).pw_name, 0)
+    return _root_groups
+
+
 def _current() -> tuple[int, int, list[int]] | None:
     """当前线程已切换的身份；None 表示 root。"""
     return getattr(_local, "ident", None)
@@ -79,7 +98,7 @@ def _apply(ident: tuple[int, int, list[int]] | None) -> None:
     if ident is None:
         # 先回到 root（才有能力改附加组），再恢复附加组。
         _setfs(0, 0)
-        _setgroups_thread(_local.root_groups)
+        _setgroups_thread(_root_group_list())
     else:
         uid, gid, groups = ident
         if _current() is not None:
@@ -93,8 +112,6 @@ def _switch(ident: tuple[int, int, list[int]] | None) -> Iterator[None]:
     if not _enabled():
         yield
         return
-    if not hasattr(_local, "root_groups"):
-        _local.root_groups = os.getgroups()
     previous = _current()
     if previous == ident:
         yield
@@ -133,6 +150,18 @@ def as_root() -> Iterator[None]:
     yield from _switch(None)
 
 
+def root_only(fn: _F) -> _F:
+    """装饰器：这个函数访问的是平台自己的 root-only 资源（起进程、daemon socket、节点凭证、
+    data_dir 下的文件、修 operator 目录属主），不管调用方当时是什么身份，都以 root 执行。"""
+
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        with as_root():
+            return fn(*args, **kwargs)
+
+    return wrapper  # type: ignore[return-value]
+
+
 def current_fs_uid() -> int | None:
     """当前线程切换到的 operator uid；root（或未启用）时为 None。"""
     ident = _current()
@@ -144,3 +173,37 @@ def assert_root_identity() -> None:
     if _enabled() and _current() is not None:  # pragma: no cover - defensive
         log.critical("fs_identity: thread leaked operator identity, aborting")
         os._exit(70)
+
+
+# ---------------------------------------------------------------------------
+# 新线程一律从 root 起步
+# ---------------------------------------------------------------------------
+#
+# Linux 上新线程的身份抄自创建它的线程。降权线程里第一次往线程池提交任务（配额统计、
+# spawn 线程、asyncio 默认线程池……）时，新建的 worker 会永久带着这个 operator 的身份，
+# 之后却去服务别人的请求。所以每个 Python 线程启动时先把身份重置成 root。
+
+def _reset_new_thread() -> None:
+    if not _enabled():
+        return
+    try:
+        _setfs(0, 0)
+        _setgroups_thread(_root_group_list())
+    except BaseException:  # pragma: no cover - kernel refused
+        log.critical("fs_identity: cannot reset new thread to root, aborting", exc_info=True)
+        os._exit(70)
+    _local.ident = None
+
+
+def install_thread_reset() -> None:
+    """进程启动时调用一次（节点入口）。重复调用无副作用。"""
+    if getattr(threading.Thread, "_awb_fs_identity_reset", False):
+        return
+    original = threading.Thread._bootstrap_inner  # type: ignore[attr-defined]
+
+    def _bootstrap_inner(self: threading.Thread) -> None:
+        _reset_new_thread()
+        original(self)
+
+    threading.Thread._bootstrap_inner = _bootstrap_inner  # type: ignore[attr-defined]
+    threading.Thread._awb_fs_identity_reset = True  # type: ignore[attr-defined]

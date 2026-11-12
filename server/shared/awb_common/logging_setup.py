@@ -415,6 +415,13 @@ class DailyFileHandler(logging.Handler):
         return self.directory / f"{self.owner}-{date}.log{suffix}"
 
     def _open(self, date: str, seq: int) -> None:
+        # 跨天换文件可能发生在降了权的 RPC 线程里；日志目录是 root 0700。
+        from awb_common.fs_identity import as_root
+
+        with as_root():
+            self._open_as_root(date, seq)
+
+    def _open_as_root(self, date: str, seq: int) -> None:
         self._close()
         self.directory.mkdir(parents=True, exist_ok=True)
         path = self._path_for(date, seq)

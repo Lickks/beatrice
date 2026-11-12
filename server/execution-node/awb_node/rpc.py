@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -11,6 +12,7 @@ from typing import Any, Callable
 from awb_node.workspace import fs as fsmod
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
 from awb_common.engine import models as modelsmod
+from awb_common import fs_identity
 from awb_common.log_context import bind as bind_log_context
 from awb_common.ownership import chown_fd_to_operator, open_operator_dir, write_operator_file
 from awb_common.auth import AuthContext, require_operator
@@ -21,6 +23,19 @@ from awb_common.store.base import Store
 from awb_node.workspace import worktree as worktree_mod
 
 log = logging.getLogger("awb.rpc")
+
+
+#: 整个方法以 root 跑的 RPC：它们干的是平台自己的事（读订阅 / 网关凭证、起 daemon、探模型目录），
+#: 不按 operator 给的路径读写文件。其余方法一律以 operator 身份执行（见 RpcRouter._fs_identity）；
+#: 新加的方法默认也是 operator 身份，要进这张表得说明它为什么必须 root、且不按路径碰 operator 目录。
+ROOT_RPC_METHODS = frozenset({
+    "model_list",
+    "agent_capabilities",
+    "model_oneshot",
+    "claude_subscription_usage",
+    "codex_subscription_usage",
+    "ccmgr_ensure",
+})
 
 
 class RpcError(Exception):
@@ -211,6 +226,22 @@ class RpcRouter:
     def set_ccmgr(self, ccmgr: CcMgrHost) -> None:
         self.ccmgr = ccmgr
 
+    @staticmethod
+    def _fs_identity(ctx: AuthContext, method: str):
+        """handler 默认以 operator 身份访问文件（见 awb_common.fs_identity）。
+
+        operator 能改自己目录里的任何一级，root 按路径去读写就可能顺着软链落到别人的目录。
+        换成 operator 身份后由内核按普通用户检查：别人的 0700 目录一律 EACCES，新建的文件天生归 operator。
+        只有 :data:`ROOT_RPC_METHODS` 里的方法整体以 root 跑；其余方法里要碰平台自己 root-only
+        资源的那一步（起进程、连 daemon socket、修目录属主），由那个函数自己 ``as_root()``。
+        """
+        operator = ctx.operator
+        if method in ROOT_RPC_METHODS or operator is None:
+            return contextlib.nullcontext()
+        if fs_identity.enabled() and (operator.unix_uid is None or operator.unix_gid is None):
+            raise RpcError("operator has no unix identity on this node", "isolation_identity_missing", 503)
+        return fs_identity.as_operator(operator.unix_uid, operator.unix_gid)
+
     def dispatch(self, ctx: AuthContext, method: str, params: Any) -> Any:
         handler = self._methods.get(method)
         if not handler:
@@ -231,7 +262,8 @@ class RpcRouter:
             # 知道 method 与 operator 的地方，所以补在这里而不是散到每个 handler 里。
             started = time.perf_counter()
             try:
-                return handler(ctx, clean)
+                with self._fs_identity(ctx, method):
+                    return handler(ctx, clean)
             except RpcError as error:
                 log.warning(
                     "rpc failed method=%s code=%s status=%s elapsedMs=%d",
