@@ -297,7 +297,10 @@ export async function ensureAwbServerSession(
       }>('session_get', { session_id: awbSessionId });
     } catch (err) {
       const code = (err as { code?: string })?.code;
-      log.warn('AWB session_get failed; will create if needed', {
+      // 只有「确认不存在」才另建：超时、5xx 这类抖动当成不存在，会另起一行 Server 会话，
+      // 旧行的 resume_id 就此丢失，本轮按全新对话跑。抖动直接让这次发送报错。
+      if (!isAwbNotFound(err)) throw err;
+      log.warn('AWB session_get not found; will create', {
         desktopSessionId,
         awbSessionId,
         source,
