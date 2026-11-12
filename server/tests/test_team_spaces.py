@@ -314,7 +314,7 @@ def test_profile_name_and_avatar_reach_every_space() -> None:
     url = "/team/v1/me/profile"
     got = h.client.get(url, headers=alice["headers"]).json()["result"]
     assert got == {"id": alice["id"], "username": "alice", "display_name": "Alice", "avatar": "",
-                   "avatar_missing": False}
+                   "avatar_missing": False, "display_name_managed": False}
 
     png = "data:image/png;base64,iVBORw0KGgo="
     r = h.client.patch(url, json={"display_name": " 爱丽丝 ", "avatar": png}, headers=alice["headers"])
@@ -330,7 +330,8 @@ def test_profile_name_and_avatar_reach_every_space() -> None:
     # 只改传来的键；空串清头像；同值不再推事件
     h.client.patch(url, json={"avatar": ""}, headers=alice["headers"])
     assert h.client.get(url, headers=alice["headers"]).json()["result"] == {
-        "id": alice["id"], "username": "alice", "display_name": "爱丽丝", "avatar": "", "avatar_missing": False}
+        "id": alice["id"], "username": "alice", "display_name": "爱丽丝", "avatar": "", "avatar_missing": False,
+        "display_name_managed": False}
     before = len(_events(h, bob))
     h.client.patch(url, json={"display_name": "爱丽丝"}, headers=alice["headers"])
     assert len(_events(h, bob)) == before
@@ -345,6 +346,21 @@ def test_profile_name_and_avatar_reach_every_space() -> None:
     assert code(avatar="javascript:alert(1)") == (400, "team_avatar_invalid")
     assert code(avatar="data:image/png;base64," + "A" * (256 * 1024 * 4 // 3 + 8)) == (400, "team_avatar_too_large")
     assert h.client.get(url).status_code == 401
+
+
+def test_profile_name_is_read_only_when_synced_from_ldap() -> None:
+    """绑了域账号、LDAP 开着：显示名从 AD 同步，本人改名被拒（不然下次同步又改回去），头像照常能改。"""
+    h = TeamHarness()
+    alice = h.add_user("alice")
+    h.store.set_platform_setting("auth.ldap", {"enabled": True, "host": "ldap.example"})
+    h.store.set_user_ldap_usernames({alice["id"]: "alice"})
+    url = "/team/v1/me/profile"
+    assert h.client.get(url, headers=alice["headers"]).json()["result"]["display_name_managed"] is True
+    r = h.client.patch(url, json={"display_name": "马库斯"}, headers=alice["headers"])
+    assert r.status_code == 400 and r.json()["code"] == "display_name_managed_by_directory", r.text
+    png = "data:image/png;base64,iVBORw0KGgo="
+    ok_r = h.client.patch(url, json={"display_name": "Alice", "avatar": png}, headers=alice["headers"])
+    assert ok_r.status_code == 200, ok_r.text
 
 
 def test_profile_reports_avatar_lost_from_object_store(object_store) -> None:

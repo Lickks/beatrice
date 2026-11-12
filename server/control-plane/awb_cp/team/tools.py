@@ -1770,7 +1770,7 @@ def user_profile_get(session: Session, ctx: TeamContext, ident: RunIdentity, arg
 
 @_tool("user_profile_update", "user", "Change display name, profile description or timezone of the person behind "
        "this session (multica user profile update). Timezone is an IANA name; empty = follow the system.", {
-           "display_name": _p("string", "Display name"),
+           "display_name": _p("string", "Display name. Accounts bound to a domain (LDAP) account get it from AD and cannot change it here"),
            "profile_description": _p("string", "Short self description"),
            "timezone": _p("string", "IANA timezone, e.g. Asia/Shanghai; empty = follow the system")})
 def user_profile_update(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:

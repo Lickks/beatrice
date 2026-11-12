@@ -82,10 +82,12 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
       savingRef.current = false;
       setSaving(false);
       onOpenChange(false);
-    } catch {
+    } catch (error) {
       savingRef.current = false;
       setSaving(false);
-      toast.error(t('settings.userProfile.edit.saveFailed'));
+      // 绑了域账号的人改名被 Server 拒：名字从 AD 同步，告诉他去哪改，而不是笼统的「保存失败」。
+      const managed = String((error as Error | undefined)?.message ?? error).includes('display_name_managed_by_directory');
+      toast.error(t(managed ? 'settings.userProfile.edit.nameManagedByDirectory' : 'settings.userProfile.edit.saveFailed'));
     }
   }, [state, name, avatarDraft, onOpenChange, t]);
 

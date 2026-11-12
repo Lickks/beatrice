@@ -748,7 +748,8 @@
         "cancel": "Cancel",
         "syncHint": "Your name and avatar are saved to your account and sync across all devices.",
         "saveFailed": "Failed to save, please try again",
-        "savedLocally": "Saved on this device. Beatrice Server can't be reached right now; it will sync the next time you open Beatrice"
+        "savedLocally": "Saved on this device. Beatrice Server can't be reached right now; it will sync the next time you open Beatrice",
+        "nameManagedByDirectory": "Your display name comes from the company directory (AD). Change it in AD; it updates here automatically."
       }
     },
     "help": {

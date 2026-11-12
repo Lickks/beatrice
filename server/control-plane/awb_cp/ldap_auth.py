@@ -40,6 +40,11 @@ class LdapUnavailable(Exception):
     """连不上目录服务，或服务账号绑不上：和「密码错」区分开报。"""
 
 
+def directory_manages_display_name(ldap_username: str | None, cfg: dict[str, Any] | None) -> bool:
+    """绑了域账号、LDAP 又开着：显示名以 AD 为准，定时同步会把本地改的改回去，所以本地不让改。"""
+    return bool(ldap_username) and isinstance(cfg, dict) and bool(cfg.get("enabled"))
+
+
 def normalize(cfg: dict[str, Any]) -> dict[str, Any]:
     out = {**DEFAULTS, **{k: v for k, v in cfg.items() if k in DEFAULTS and v is not None}}
     out["enabled"] = bool(out["enabled"])

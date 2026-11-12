@@ -35,6 +35,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -44,7 +45,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from awb_common.avatar import AvatarInvalid, AvatarTooLarge, check_image_data_url, is_image_data_url
-from awb_cp import avatar_store, models as cm
+from awb_cp import avatar_store, ldap_auth, models as cm
 from awb_cp.control_store import iso_utc
 from awb_cp.team import models as tm
 from awb_cp.team.blobs import delete_blob_object
@@ -208,10 +209,21 @@ def member_view(member: tm.TeamMember, user: cm.User | None) -> dict[str, Any]:
     }
 
 
+def _display_name_managed(session: Session, user: cm.User) -> bool:
+    raw = session.scalar(
+        select(cm.PlatformSetting.value_json).where(cm.PlatformSetting.setting_key == ldap_auth.SETTINGS_KEY)
+    )
+    return ldap_auth.directory_manages_display_name(user.ldap_username, json.loads(raw) if raw else None)
+
+
 def profile_view(session: Session, user: cm.User) -> dict[str, Any]:
-    """``avatar_missing``：设过头像、对象存储里却丢了（``avatar`` 是空串），客户端拿本机那份重新上传补回。"""
+    """``avatar_missing``：设过头像、对象存储里却丢了（``avatar`` 是空串），客户端拿本机那份重新上传补回。
+
+    ``display_name_managed``：显示名从 AD 同步，本人不能改（客户端把名字输入框置为只读）。
+    """
     return {"id": user.id, "username": user.username, "display_name": user.display_name or user.username,
-            "avatar": user.avatar or "", "avatar_missing": avatar_store.is_lost(session, user)}
+            "avatar": user.avatar or "", "avatar_missing": avatar_store.is_lost(session, user),
+            "display_name_managed": _display_name_managed(session, user)}
 
 
 def _profile_patch(body: dict[str, Any]) -> dict[str, Any]:
@@ -344,6 +356,8 @@ def update_profile_row(session: Session, user_id: str, body: dict[str, Any]) -> 
     if row is None:
         raise TeamNotFound("user not found", "team_user_not_found")
     changed = {k: v for k, v in patch.items() if getattr(row, k) != v}
+    if "display_name" in changed and _display_name_managed(session, row):
+        raise TeamError("这个账号的显示名从 AD 同步，请在 AD 里改", "display_name_managed_by_directory")
     if changed:
         for key, value in changed.items():
             setattr(row, key, value)

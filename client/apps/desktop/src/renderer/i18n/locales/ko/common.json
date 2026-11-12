@@ -748,7 +748,8 @@
         "cancel": "취소",
         "syncHint": "이름과 아바타는 계정에 저장되어 모든 기기에서 동기화됩니다.",
         "saveFailed": "저장에 실패했습니다. 다시 시도해 주세요",
-        "savedLocally": "이 기기에 저장했습니다. Beatrice Server에 연결할 수 없어 다음에 Beatrice를 열 때 동기화합니다"
+        "savedLocally": "이 기기에 저장했습니다. Beatrice Server에 연결할 수 없어 다음에 Beatrice를 열 때 동기화합니다",
+        "nameManagedByDirectory": "표시 이름은 회사 디렉터리(AD)에서 동기화됩니다. AD에서 변경하면 자동으로 반영됩니다."
       }
     },
     "help": {

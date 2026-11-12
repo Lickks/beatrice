@@ -288,6 +288,21 @@ class LdapLoginTests(unittest.TestCase):
         self.assertIn("zs", status["changes"]["renamed"])
         self.assertEqual(status["changes"]["suspended"], ["lisi"])
 
+    def test_bound_display_name_is_owned_by_directory(self) -> None:
+        """绑了域账号：本地改显示名直接拒绝（否则 15 分钟后同步又改回去）；同步本身照改；原样提交不算改。"""
+        self.enable()
+        self.service.bind_ldap_users([{"user_id": self.zs["id"], "ldap_username": "zhangsan"}])
+        current = self.store.get_user(self.zs["id"])["display_name"]
+        with self.assertRaises(LdapBoundError):
+            self.service.admin_operator_update(self.zs["id"], display_name="马库斯")
+        self.service.admin_operator_update(self.zs["id"], display_name=current, active=True)
+        with patch.dict(DISPLAY, {"Zhangsan": "张三"}):
+            self.service.sync_ldap_users()
+        self.assertEqual(self.store.get_user(self.zs["id"])["display_name"], "张三")
+        # 没绑域账号的人照常改
+        self.service.admin_operator_update(self.marcus["id"], display_name="Marcus Zhang")
+        self.assertEqual(self.store.get_user(self.marcus["id"])["display_name"], "Marcus Zhang")
+
     def test_sync_pauses_when_directory_looks_misconfigured(self) -> None:
         self.enable()
         users = [self.service.create_user(username=f"u{i}", node_id=self.node_id)["user"] for i in range(4)]

@@ -3065,6 +3065,7 @@
         "saveFailed": "儲存失敗，請重試",
         "open": "編輯名字和頭像",
         "savedLocally": "已儲存在本機。Beatrice Server 暫時連不上，下次開啟 Beatrice 時自動同步",
+        "nameManagedByDirectory": "你的顯示名稱從公司 AD 同步，請在 AD 中修改，修改後會自動同步過來。",
         "nameHint": "留空則保持當前名字",
         "save": "儲存",
         "syncHint": "名字和頭像儲存在你的帳號中，所有裝置同步生效。",

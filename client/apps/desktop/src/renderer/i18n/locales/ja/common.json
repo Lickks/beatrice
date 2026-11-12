@@ -748,7 +748,8 @@
         "cancel": "キャンセル",
         "syncHint": "名前とアバターはアカウントに保存され、すべてのデバイスに同期されます。",
         "saveFailed": "保存に失敗しました。もう一度お試しください",
-        "savedLocally": "この端末に保存しました。Beatrice Server に接続できないため、次回 Beatrice を開いたときに同期します"
+        "savedLocally": "この端末に保存しました。Beatrice Server に接続できないため、次回 Beatrice を開いたときに同期します",
+        "nameManagedByDirectory": "表示名は社内ディレクトリ（AD）から同期されています。AD で変更すると自動で反映されます。"
       }
     },
     "help": {

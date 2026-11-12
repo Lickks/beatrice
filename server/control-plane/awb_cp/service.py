@@ -503,6 +503,7 @@ class ControlPlaneService:
         password: str | None = None,
         active: bool | None = None,
         node_id: str | None = None,
+        from_directory: bool = False,
     ) -> dict[str, Any]:
         if node_id is not None:
             # 先挡再改：别让同一请求里的改名、改密先落库，归属却被拒。
@@ -517,6 +518,8 @@ class ControlPlaneService:
                 raise ImmutableUsernameError("username cannot be changed")
         if display_name is not None:
             changes["display_name"] = self._required(display_name, "display_name")
+            if not from_directory:
+                self.refuse_display_name_if_ldap_bound(user_id, changes["display_name"])
         if password is not None:
             self.refuse_if_ldap_bound(user_id)
             changes["password"] = self._password(password)
@@ -550,6 +553,16 @@ class ControlPlaneService:
         user = self.store.get_user(user_id)
         if user and user.get("ldap_username") and self.ldap_config()["enabled"]:
             raise LdapBoundError("这个账号用域账号密码登录，密码请在 AD 里改")
+
+    def refuse_display_name_if_ldap_bound(self, user_id: str, display_name: str) -> None:
+        """显示名归 AD 管：本地改了，下一次 LDAP 同步又会改回去。原样提交（管理端整表单保存）不算改。"""
+        user = self.store.get_user(user_id)
+        if (
+            user
+            and display_name != user.get("display_name")
+            and ldap_auth.directory_manages_display_name(user.get("ldap_username"), self.ldap_config())
+        ):
+            raise LdapBoundError("这个账号的显示名从 AD 同步，请在 AD 里改")
 
     def refuse_while_migrating(self, user_id: str) -> None:
         """账号迁移进行中，改归属 / 删号会和迁移的翻归属、回滚互相打架，一律拒绝。"""
@@ -792,7 +805,7 @@ class ControlPlaneService:
             auto.discard(uid)
             display = by_name[user["ldap_username"]]["display_name"]
             if display and display != user.get("display_name"):
-                self.update_user(uid, display_name=display)
+                self.update_user(uid, display_name=display, from_directory=True)
                 changes["renamed"].append(user["username"])
         state.update(
             ok=True, error=None, changes=changes,
