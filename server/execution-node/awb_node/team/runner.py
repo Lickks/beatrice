@@ -1030,7 +1030,8 @@ class RunExecution(threading.Thread):
             else:
                 # 正文里的本地图先换成团队附件：路径只在工作区里有效，团队里的人读不到
                 output = guarded("inline reply images", lambda: inline_local_images(
-                    result.output, root=Path(cwd), upload=self._upload_reply_image)) if cwd else None
+                    result.output, root=Path(cwd), trusted_root=Path(op.personal_root),
+                    upload=self._upload_reply_image)) if cwd and op is not None else None
                 self._report_final("complete", {**body, "output": result.output if output is None else output})
         except CPError as error:
             # CP 明确拒收（运行已取消 / 已删除）只需一行；重发到期仍报不上去时 CP 按节点没报判 runtime_recovery 重试
