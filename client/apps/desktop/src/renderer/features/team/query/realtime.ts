@@ -69,6 +69,33 @@ const pinnedChanged: KeysFor = (spaceId, event, qc) => {
   return hit ? [pinKeys.all(spaceId)] : [];
 };
 
+type InboxRow = { issue_id?: string | null; goal_id?: string | null; details?: Record<string, unknown> };
+
+/** 收件箱各份缓存里的行：主列表是数组，已归档是分页，深链接单查的一组是一页 */
+function inboxRows(kind: unknown, data: unknown): InboxRow[] {
+  if (kind === 'main') return Array.isArray(data) ? (data as InboxRow[]) : [];
+  if (kind === 'archived') return ((data as { pages?: Array<{ items?: InboxRow[] }> } | undefined)?.pages ?? []).flatMap((pg) => pg.items ?? []);
+  if (kind === 'group') return (data as { items?: InboxRow[] } | undefined)?.items ?? [];
+  return [];
+}
+
+/**
+ * 任务 / 目标变了，收件箱行上的标题、状态跟着变：只重取有行指向它的那几份（照 Multica 只动相关的行），
+ * 无关的任务改动不重拉整个收件箱；已归档那份有命中时，筛选计数一起刷。
+ */
+const inboxReferencing: KeysFor = (spaceId, event, qc) => {
+  if (!spaceId) return [];
+  const p = payloadOf(event) as { issue_id?: string; issue?: { id?: string }; goal_id?: string; goal?: { id?: string } };
+  const ids = new Set([p.issue_id, p.issue?.id, p.goal_id, p.goal?.id].filter((x): x is string => !!x));
+  if (ids.size === 0) return [inboxListKeys.all(spaceId)];
+  const refers = (row: InboxRow) =>
+    [row.issue_id, row.goal_id, row.details?.goal_id].some((id) => typeof id === 'string' && ids.has(id));
+  const queries = qc.getQueryCache().findAll({ queryKey: inboxListKeys.all(spaceId) });
+  const hits = queries.filter((q) => inboxRows(q.queryKey[2], q.state.data).some(refers)).map((q) => q.queryKey);
+  if (hits.some((key) => key[2] !== 'main')) hits.push(...queries.filter((q) => q.queryKey[2] === 'facets').map((q) => q.queryKey));
+  return hits;
+};
+
 /**
  * 对话事件只改缓存里的那一行（`chat:session_updated` / `chat:session_created` 带整行 `chat`；
  * `chat:message` / `chat:done` 只有消息，按消息里的字段补 last_message / updated_at；
@@ -158,18 +185,22 @@ export const REFRESH_MAP: Rule[] = [
   // 任务未读变了（运行结束记上、打开清掉）：置顶行的圆点、「已读状态」筛选的结果跟着变
   { prefix: 'issue_unread:', keys: (s) => inSpace(s, pinKeys.all, issueListKeys.all) },
   { prefix: 'inbox:', keys: () => [inboxKeys.unreadSummary()] },
-  // 收件箱列表：通知本身变了，任务 / 目标变了（行上的标题、状态、归纳都从它们来）都重取在看的那几份
+  // 收件箱列表：通知本身变了整体重取；任务 / 目标变了只重取有行指向它的那几份（行上的标题、状态从它们来）
   { prefix: 'inbox:', keys: (s) => inSpace(s, inboxListKeys.all) },
-  { prefix: 'issue:', keys: (s) => inSpace(s, inboxListKeys.all) },
-  { prefix: 'goal:', keys: (s) => inSpace(s, inboxListKeys.all) },
+  { prefix: 'issue:', keys: inboxReferencing },
+  { prefix: 'goal:', keys: inboxReferencing },
   // 员工 / 运行状态：员工行的负载、任务上的「正在运行」、对话行的「回复中」都从这几份派生
   { prefix: 'employee:', state: true, keys: (s) => inSpace(s, workspaceKeys.employees, runKeys.all, chatKeys.sessions) },
   {
     prefix: 'run:',
     state: true,
     keys: (s, e) =>
-      inSpace(s, workspaceKeys.employees, runKeys.all, ...(payloadOf(e).chat_id ? [chatKeys.pending] : [])),
+      inSpace(s, workspaceKeys.employees, runKeys.active, runKeys.employeeAll, ...(payloadOf(e).chat_id ? [chatKeys.pending] : [])),
   },
+  // 最近 500 次运行只用来判「运行失败」：新运行入队（红标要消失）和运行结束才改变结果，派发 / 开跑 / 等目录不重取
+  ...(['run:queued', 'run:completed', 'run:failed', 'run:cancelled'] as const).map(
+    (prefix): Rule => ({ prefix, state: true, keys: (s) => inSpace(s, runKeys.recent) }),
+  ),
   // 「在工作」开着的任务列表（列表 key 的 shape 带 working=true）：运行状态一变（开始、等待、结束）就重取，跑完的任务要从列表里出去
   {
     prefix: 'run:',

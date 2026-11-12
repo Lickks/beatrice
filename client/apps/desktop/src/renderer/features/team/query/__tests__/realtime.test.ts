@@ -44,6 +44,7 @@ describe('前缀映射', () => {
     ['property:updated', [['properties', 'S']]],
     ['squad:updated', [['workspaces', 'S', 'squads']]],
     ['inbox:new', [['inbox', 'unread-summary'], ['inbox', 'S']]],
+    // 事件没带 id，拿不准指向哪行，收件箱整体重取（带 id 时见「收件箱只刷指向变动对象的那几份」）
     ['goal:updated', [['inbox', 'S'], ['workspaces', 'S', 'goals']]],
     // 对话行由 applyChatEvent 原位更新，不再整表重拉；这里只剩在跑队列与未读汇总
     ['chat:message', [['chat', 'S', 'pending'], ['chat', 'S', 'unread']]],
@@ -53,6 +54,35 @@ describe('前缀映射', () => {
     sync.handle(ev(type));
     vi.advanceTimersByTime(100);
     expect(invalidated()).toEqual(keys.map((k) => JSON.stringify(k)));
+  });
+
+  it('收件箱只刷指向变动对象的那几份：主列表、已归档分页命中才刷，已归档命中时筛选计数一起刷', () => {
+    const main = ['inbox', 'S', 'main'];
+    const archived = ['inbox', 'S', 'archived', 'status=done'];
+    const facets = ['inbox', 'S', 'facets', 'status=done'];
+    qc.setQueryData(main, [{ issue_id: 'i1' }, { issue_id: null, goal_id: 'g1' }]);
+    qc.setQueryData(archived, { pages: [{ items: [{ issue_id: 'i2' }] }], pageParams: [null] });
+    qc.setQueryData(facets, { statuses: {} });
+    const inboxHits = () => invalidated().filter((k) => k?.startsWith('["inbox"'));
+
+    sync.handle(ev('issue:updated', 'S', { issue: { id: 'other' } }));
+    vi.advanceTimersByTime(100);
+    expect(inboxHits()).toEqual([]);
+
+    invalidate.mockClear();
+    sync.handle(ev('issue:updated', 'S', { issue: { id: 'i1' } }));
+    vi.advanceTimersByTime(100);
+    expect(inboxHits()).toEqual([JSON.stringify(main)]);
+
+    invalidate.mockClear();
+    sync.handle(ev('issue:deleted', 'S', { issue_id: 'i2' }));
+    vi.advanceTimersByTime(100);
+    expect(inboxHits()).toEqual([JSON.stringify(archived), JSON.stringify(facets)]);
+
+    invalidate.mockClear();
+    sync.handle(ev('goal:updated', 'S', { goal: { id: 'g1' } }));
+    vi.advanceTimersByTime(100);
+    expect(inboxHits()).toEqual([JSON.stringify(main)]);
   });
 
   it('成员变化连带空间列表和未读汇总（不分空间的 key）', () => {
@@ -186,10 +216,28 @@ describe('员工 / 运行状态 1s 合并', () => {
     const firstInvalidate = invalidate.mock.invocationCallOrder[0];
     expect(Math.max(...cancel.mock.invocationCallOrder)).toBeLessThan(firstInvalidate);
     expect(invalidated()).toEqual(
-      expect.arrayContaining([JSON.stringify(['workspaces', 'S', 'employees']), JSON.stringify(['runs', 'S']), JSON.stringify(['chat', 'S', 'sessions'])]),
+      expect.arrayContaining([JSON.stringify(['workspaces', 'S', 'employees']), JSON.stringify(['runs', 'S', 'active']), JSON.stringify(['chat', 'S', 'sessions'])]),
     );
   });
 
+  it('最近运行（判「运行失败」用）只在入队和结束时重取，派发 / 开跑 / 等目录不动；员工最近运行每次都刷', async () => {
+    const recent = JSON.stringify(['runs', 'S', 'recent']);
+    const employeeRuns = JSON.stringify(['runs', 'S', 'employee']);
+    for (const type of ['run:dispatched', 'run:running', 'run:waiting']) {
+      invalidate.mockClear();
+      sync.handle(ev(type));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(invalidated()).not.toContain(recent);
+      expect(invalidated()).not.toContain(JSON.stringify(['runs', 'S']));
+      expect(invalidated()).toContain(employeeRuns);
+    }
+    for (const type of ['run:queued', 'run:completed', 'run:failed', 'run:cancelled']) {
+      invalidate.mockClear();
+      sync.handle(ev(type));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(invalidated()).toContain(recent);
+    }
+  });
   it('运行开始 / 结束只刷开着「在工作」的任务列表，别的列表不动', async () => {
     const working = issueListKeys.list('S', '/team/v1/spaces/S/issues?working=true&limit=500');
     const plain = issueListKeys.list('S', '/team/v1/spaces/S/issues?limit=500');
