@@ -263,7 +263,7 @@ export default function LogsPage() {
           right={
             <form className="qbar-code" onSubmit={(e) => void searchByCode(e)}>
               <input
-                placeholder="按上报编号查，如 AB23-CD45"
+                placeholder="按上报编号查"
                 aria-label="上报编号"
                 value={code}
                 onChange={(e) => setCode(e.target.value)}

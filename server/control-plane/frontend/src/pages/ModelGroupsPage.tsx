@@ -239,7 +239,7 @@ export default function ModelGroupsPage() {
                     {g.id === defaultGroupId && <span className="badge info">默认</span>}
                   </span>
                   <span className="mg-body">
-                    <Ring value={pct} size={52} tone={pct >= 100 ? "ok" : pct ? "info" : "off"} label={`${n}/${rows.length}`} />
+                    <Ring value={pct} size={44} tone={pct >= 100 ? "ok" : pct ? "info" : "off"} label={`${n}/${rows.length}`} />
                     <span className="mg-facts">
                       <span><em>{label} 能用</em><b>{rows.length ? `${Math.round(pct)}%` : "—"}</b></span>
                       <span><em>挂在这组</em><b>{g.user_count ?? 0} 人</b></span>

@@ -464,7 +464,7 @@ export function GroupTitle({ tone, title, count, desc }: { tone?: Tone; title: R
 }
 
 /** 环形占比：value 为 0–100；中间写 label（默认百分数）。 */
-export function Ring({ value, label, size = 44, tone }: { value: number; label?: ReactNode; size?: number; tone?: Tone }) {
+export function Ring({ value, label, size = 42, tone }: { value: number; label?: ReactNode; size?: number; tone?: Tone }) {
   const v = Math.max(0, Math.min(100, value));
   const r = 15.5;
   const c = 2 * Math.PI * r;

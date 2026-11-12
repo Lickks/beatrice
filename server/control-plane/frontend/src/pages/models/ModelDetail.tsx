@@ -100,7 +100,7 @@ export default function ModelDetail({
           ) : usage.tokens ? (
             <>
               <div className="md-use-top">
-                <Ring value={usage.share} size={60} tone="info" label={`${Math.round(usage.share)}%`} />
+                <Ring value={usage.share} size={52} tone="info" label={`${Math.round(usage.share)}%`} />
                 <span>占这个引擎近 7 天 Token 的 <b>{Math.round(usage.share)}%</b></span>
               </div>
               <div className="md-use-kv">
