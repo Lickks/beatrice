@@ -953,6 +953,9 @@ def evaluation_prompt(session: Session, run: tm.TeamRun, goal: tm.TeamGoal) -> s
         out += (f"**Review this merge request, not the whole goal:** `{mr.source_branch}` → `{mr.target_branch}` in "
                 f"{mr.repo}" + (f" (project {project.title})" if project else "") + (f", {mr.mr_url}" if mr.mr_url
                 else "") + f".\nTitle: {mr.title}\n{mr.description.strip()[:3000]}\n\n"
+                + (f"Review exactly commit `{mr.reviewed_sha}` of the source branch (`git checkout {mr.reviewed_sha}`); "
+                   "the platform merges that commit only, so newer pushes are not what you are judging.\n\n"
+                   if mr.reviewed_sha else "") +
                 "Clone the repository, diff the source branch against the target branch and judge the change: it "
                 "must stay inside the scope, break none of the constraints, and must not make any done condition "
                 "that held on the target branch fail (run the commands the done conditions name on both). It does "

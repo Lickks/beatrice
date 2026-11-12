@@ -26,6 +26,9 @@
 --   团队协作 · 项目共享文件夹（ADR-0038）：
 --     新表 team_project_files / team_project_file_versions  共享文件夹的文件目录与改动历史（内容在对象存储）；存量为空
 --     team_runs 新增 sync_json                    运行结束共享文件夹的同步结果；存量为空
+--   团队协作 · 目标下的合并请求：
+--     team_merge_requests 新增 reviewed_sha     审查开始时源分支的 head；合并时带给 GitLab 核对，审完又推了提交就重审；
+--       存量为空，升级时还在审的那些交「通过」后先按当时的 head 重审一次再合并
 --   团队协作 · 对话附件：
 --     team_blobs 新增 run_id（及索引 idx_team_blobs_run）  数字员工在哪次运行里传的文件；回复只认领自己这次运行传的，
 --       不再按「这个员工、这段时间」去认领（并发的另一段私聊的文件会被拿走）；存量为空，旧文件不会再被自动挂到回复上
@@ -62,7 +65,8 @@
 --   SELECT COUNT(*) FROM information_schema.COLUMNS
 --    WHERE TABLE_SCHEMA = DATABASE() AND (TABLE_NAME, COLUMN_NAME) IN (('team_vcs_connections', 'repo_namespace'),
 --      ('team_runs', 'push_json'), ('team_runs', 'sync_json'), ('team_project_resources', 'secret'),
---      ('team_pull_requests', 'changes_count'), ('team_pull_requests', 'merge_status'), ('team_blobs', 'run_id')); -- 应为 7
+--      ('team_pull_requests', 'changes_count'), ('team_pull_requests', 'merge_status'), ('team_blobs', 'run_id'),
+--      ('team_merge_requests', 'reviewed_sha')); -- 应为 8
 --   SELECT COUNT(*) FROM information_schema.TABLES
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('team_project_files', 'team_project_file_versions'); -- 应为 2
 --   SELECT COUNT(*) FROM information_schema.TABLES
@@ -173,6 +177,13 @@ SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_runs' AND COLUMN_NAME = 'sync_json') = 0,
     'ALTER TABLE team_runs ADD COLUMN sync_json JSON NULL',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_merge_requests' AND COLUMN_NAME = 'reviewed_sha') = 0,
+    'ALTER TABLE team_merge_requests ADD COLUMN reviewed_sha VARCHAR(64) NOT NULL DEFAULT '''' AFTER review_run_id',
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;

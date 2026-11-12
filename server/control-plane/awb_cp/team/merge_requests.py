@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 from urllib.parse import quote, urlparse
 
@@ -34,6 +35,9 @@ from awb_cp.team.core import (
 )
 
 OPEN_STATES = ("verifying", "merging", "open")
+
+
+log = logging.getLogger("awb.cp.team.merge_requests")
 
 
 def _ident(session: Session, issue: tm.TeamIssue | None) -> str:
@@ -123,6 +127,17 @@ def start_review(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest) -
     engine = ctx.services.get("goal_engine")
     if goal is None or engine is None:
         return
+    conn = session.get(tm.TeamVcsConnection, row.connection_id)
+    if conn is not None and row.mr_iid:
+        try:
+            data = vcs.gitlab_request(conn.instance_url, conn.access_token, "GET",
+                                      f"/projects/{_pid(row.repo)}/merge_requests/{row.mr_iid}")
+        except TeamError as error:  # GitLab 暂时连不上：先不开审查，sweep_reviews 下次再试
+            log.warning("merge request %s: cannot read its head before review: %s", row.id, error)
+            return
+        row.reviewed_sha = str((data or {}).get("sha") or "")
+        if not row.reviewed_sha:
+            return
     row.review_run_id, row.updated_at = engine.enqueue_evaluation(session, goal, "review_merge",
                                                                   {"merge_request_id": row.id}), iso()
 
@@ -137,6 +152,10 @@ def review_done(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, ve
         _publish(session, row, ACTOR_SYSTEM, "")
         return
     if verdict.get("verdict") == "met":
+        if not row.reviewed_sha:  # 升级前开的审查没记被审的提交：不能确认审的就是要合的，重审一次
+            row.review_run_id = None
+            start_review(session, ctx, row)
+            return
         merge(session, ctx, row, actor_type=ACTOR_SYSTEM, actor_id="")
         return
     failed = [i for i in verdict.get("items") or [] if not i.get("met")]
@@ -180,8 +199,19 @@ def sweep_reviews(session: Session, ctx: TeamContext) -> None:
                                         "summary": "The review ended without reporting a verdict."})
 
 
+def _merge_failed(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, error: TeamError, *,
+                  actor_type: str, actor_id: str) -> None:
+    row.state, row.error, row.updated_at = "failed", error.message[:2000], iso()
+    _timeline(session, row, "merge_failed", f"{row.source_branch} → {row.target_branch}: {error.message}",
+              actor_type=actor_type, actor_id=actor_id)
+    _publish(session, row, actor_type, actor_id)
+    _wake_owner(session, ctx, row, "merge_failed",
+                f"Merge request {row.mr_url or row.source_branch} could not be merged: {error.message}")
+
+
 def merge(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, *, actor_type: str, actor_id: str) -> None:
-    """平台在 GitLab 上合并这个 MR，成败都唤醒负责人：合进去了接着推进或提交达成，没合进去看原因。"""
+    """平台在 GitLab 上合并这个 MR，成败都唤醒负责人：合进去了接着推进或提交达成，没合进去看原因。
+    合并带上审过的提交（``sha``），GitLab 核对源分支 head：审完又推了新提交就不合，按新 head 重审。"""
     conn = session.get(tm.TeamVcsConnection, row.connection_id)
     row.state, row.updated_at = "merging", iso()
     try:
@@ -189,14 +219,18 @@ def merge(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, *, actor
             raise TeamError("the team space's GitLab connection was removed", "team_vcs_not_connected")
         vcs.gitlab_request(conn.instance_url, conn.access_token, "PUT",
                            f"/projects/{_pid(row.repo)}/merge_requests/{row.mr_iid}/merge",
-                           {"should_remove_source_branch": False})
-    except TeamError as error:
-        row.state, row.error, row.updated_at = "failed", error.message[:2000], iso()
-        _timeline(session, row, "merge_failed", f"{row.source_branch} → {row.target_branch}: {error.message}",
-                  actor_type=actor_type, actor_id=actor_id)
+                           {"should_remove_source_branch": False, "sha": row.reviewed_sha})
+    except vcs.GitLabHTTPError as error:
+        if error.http_status != 409:
+            _merge_failed(session, ctx, row, error, actor_type=actor_type, actor_id=actor_id)
+            return
+        log.info("merge request %s: source branch moved after review, reviewing again", row.id)
+        row.state, row.review_run_id, row.updated_at = "verifying", None, iso()
+        start_review(session, ctx, row)
         _publish(session, row, actor_type, actor_id)
-        _wake_owner(session, ctx, row, "merge_failed",
-                    f"Merge request {row.mr_url or row.source_branch} could not be merged: {error.message}")
+        return
+    except TeamError as error:
+        _merge_failed(session, ctx, row, error, actor_type=actor_type, actor_id=actor_id)
         return
     row.state, row.error, row.updated_at = "merged", "", iso()
     _timeline(session, row, "merged", f"{row.source_branch} → {row.target_branch} ({row.mr_url})",

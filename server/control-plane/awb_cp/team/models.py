@@ -1672,6 +1672,8 @@ class TeamMergeRequest(ControlBase):
     state: Mapped[str] = mapped_column(String(16), nullable=False)
     #: 审这个分支的评估运行
     review_run_id: Mapped[str | None] = _id(nullable=True)
+    #: 审查开始时源分支的 head：审查只看这个提交，合并时带给 GitLab 核对，审完后分支又推了新提交就合不进去、重审
+    reviewed_sha: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default=text("''"))
     error: Mapped[str] = mapped_column(Text, nullable=False, default="")
     reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     decided_at: Mapped[str | None] = mapped_column(TS, nullable=True)

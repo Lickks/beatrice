@@ -49,6 +49,8 @@ def mr_setup(e: Env, gitlab: Any, **goal: Any) -> tuple[dict, str, str]:
     connect(e)
     g = e.goal(**goal)
     issue = e.post(f"/spaces/{e.space}/issues", {"title": "add tests", "project_id": pid, "goal_id": g["id"]})
+    # 读 MR 的 head 要排在读项目前面：假 GitLab 按前缀先到先得
+    gitlab.answers[("GET", "/projects/acme%2Fapp/merge_requests/7")] = {"iid": 7, "sha": "sha-reviewed"}
     gitlab.answers[("GET", "/projects/acme%2Fapp")] = {"default_branch": "main"}
     gitlab.answers[("POST", "/projects/acme%2Fapp/merge_requests")] = {"iid": 7, "web_url": "https://gl/mr/7"}
     token, _ = e.token(goal_id=g["id"], issue_id=issue["id"])
@@ -209,4 +211,35 @@ def test_retried_review_is_followed_instead_of_judged_silent(gitlab: Any) -> Non
         e.engine.housekeeping(s)
     assert e.detail(g["id"])["merge_requests"][0]["state"] == "verifying"
     evaluate(e, retry_id, {"verdict": "met", "summary": "fine", "items": []})
+    assert e.detail(g["id"])["merge_requests"][0]["state"] == "merged"
+
+
+def test_merge_only_takes_the_commit_that_was_reviewed(gitlab: Any) -> None:
+    """审查开始时记下源分支 head，提示词让它审这个提交，合并时带给 GitLab 核对；审完又推了新提交（GitLab 409）
+    就不合，按新 head 重审。"""
+    e = Env()
+    g, _pid, token = mr_setup(e, gitlab)
+    out = e.tool(token, "merge_request_create", {"source_branch": "agent/e1/acm-1"})
+    first = review_run(e, out["id"])
+    with e.h.ctx.session() as s:
+        from awb_cp.team.goal_engine import goal_prompt
+
+        assert "sha-reviewed" in goal_prompt(s, s.get(tm.TeamRun, first.id))
+    gitlab.answers[("PUT", "/projects/acme%2Fapp/merge_requests")] = vcs.GitLabHTTPError("SHA does not match", 409)
+    evaluate(e, first.id, {"verdict": "met", "summary": "fine", "items": []})
+    put = [c for c in gitlab if c[0] == "PUT"][-1]
+    assert put[2] == {"should_remove_source_branch": False, "sha": "sha-reviewed"}
+    mr = e.detail(g["id"])["merge_requests"][0]
+    again = review_run(e, out["id"])
+    assert mr["state"] == "verifying" and again.id != first.id  # 没合，重审
+    gitlab.answers[("GET", "/projects/acme%2Fapp/merge_requests/7")] = {"iid": 7, "sha": "sha-new"}
+    del gitlab.answers[("PUT", "/projects/acme%2Fapp/merge_requests")]
+    with e.h.ctx.session() as s:  # 重审时（比如上次没跑成）读到的是新 head
+        row = s.get(tm.TeamMergeRequest, out["id"])
+        row.review_run_id = None
+        from awb_cp.team.merge_requests import start_review
+
+        start_review(s, e.h.ctx, row)
+    evaluate(e, review_run(e, out["id"]).id, {"verdict": "met", "summary": "fine", "items": []})
+    assert [c for c in gitlab if c[0] == "PUT"][-1][2]["sha"] == "sha-new"
     assert e.detail(g["id"])["merge_requests"][0]["state"] == "merged"

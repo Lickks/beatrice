@@ -934,6 +934,7 @@ CREATE TABLE IF NOT EXISTS team_merge_requests (
 	mr_url VARCHAR(2048) NOT NULL, 
 	state VARCHAR(16) NOT NULL, 
 	review_run_id VARCHAR(64), 
+	reviewed_sha VARCHAR(64) NOT NULL DEFAULT '', 
 	error TEXT NOT NULL, 
 	reason TEXT NOT NULL, 
 	decided_at VARCHAR(40), 
