@@ -7,7 +7,7 @@ import json
 import uuid
 from typing import Any
 
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, inspect, select, text
 
 from awb_cp.control_store import ControlStore
 from awb_cp.team import models as tm
@@ -874,3 +874,56 @@ def test_work_delivered_before_the_round_settles_wakes_the_wait_right_away() -> 
     assert e.get(gid).wait_json["woke"] is True
     step(e, gid)
     assert latest(e, gid).seq == it.seq + 1 and "issue_in_review" in latest(e, gid).reasons_json
+
+
+def _to_evaluating(e: Env, gid: str) -> tm.TeamGoalIteration:
+    e.set_goal(gid, next_iteration_at=None, wait_json=None)
+    step(e, gid)
+    it = latest(e, gid)
+    write_ledger(e, gid)
+    e.tool(token_for(e, it.run_id), "goal_submit", {"audit": "checked"})
+    finish(e, it.run_id)
+    step(e, gid)
+    it = latest(e, gid)
+    assert it.phase == "evaluating" and it.evaluation_run_id
+    return it
+
+
+def test_retried_evaluation_can_still_report_its_verdict() -> None:
+    """评估因网络原因失败、自动重试：重试的那次交的结论照样算，目标能达成，不会卡住。"""
+    e = Env()
+    gid = e.goal()["id"]
+    it = _to_evaluating(e, gid)
+    with e.h.ctx.session() as s:
+        e.h.ctx.services["runs"].fail(s, s.get(tm.TeamRun, it.evaluation_run_id), "agent_error.provider_network", "reset")
+    with e.h.ctx.session() as s:
+        retry = s.scalar(select(tm.TeamRun).where(tm.TeamRun.retry_of_run_id == it.evaluation_run_id))
+        assert retry is not None
+        retry_id = retry.id
+        retry.status = "running"
+    # 最初那次已经不算了：它再来交结论被拒
+    assert e.call(token_for(e, it.evaluation_run_id), "goal_evaluation_report", met("pytest exits 0")).status_code in (403, 409)
+    assert e.tool(token_for(e, retry_id), "goal_evaluation_report", met("pytest exits 0"))["recorded"]
+    finish(e, retry_id)
+    step(e, gid)
+    assert e.get(gid).status == "achieved"
+
+
+def test_editing_done_conditions_during_evaluation_restarts_it() -> None:
+    """评估进行中人改了达成条件：旧评估作废（它读的是旧条件），交上来的结论不算，下一步按新条件重开评估。"""
+    e = Env()
+    gid = e.goal()["id"]
+    it = _to_evaluating(e, gid)
+    old = it.evaluation_run_id
+    r = e.req("PATCH", f"/goals/{gid}", {"done_when": "pytest exits 0\nREADME updated"})
+    assert r.status_code == 200, r.text
+    with e.h.ctx.session() as s:
+        assert s.get(tm.TeamRun, old).status == "cancelled"
+    assert e.call(token_for(e, old), "goal_evaluation_report", met("pytest exits 0")).status_code in (403, 409)
+    assert e.get(gid).status == "running"
+    step(e, gid)
+    again = latest(e, gid)
+    assert again.id == it.id and again.phase == "evaluating" and again.evaluation_run_id not in (None, old)
+    # 只改标题之类不动评估
+    e.req("PATCH", f"/goals/{gid}", {"title": "Ship A now"})
+    assert latest(e, gid).evaluation_run_id == again.evaluation_run_id

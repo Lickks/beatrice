@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from sqlalchemy import select
 
 from awb_cp.team import models as tm
 from awb_cp.team import vcs
@@ -177,3 +178,35 @@ def test_merge_request_on_a_branch_not_pushed_yet_says_to_push_first(gitlab: Any
     assert "git push origin HEAD" in r.json()["error"]
     assert not any(c[0] == "POST" for c in gitlab) and e.detail(g["id"])["merge_requests"] == []
     assert ("GET", "/projects/acme%2Fapp/repository/branches/agent%2Fe1%2Facm-1", None) in gitlab
+
+
+def test_review_reporting_after_the_goal_was_cancelled_does_not_merge(gitlab: Any) -> None:
+    """目标取消时审查已经在跑：它随后交「通过」也不合并（不等下一次 sweep 才拦）。"""
+    e = Env()
+    g, _pid, token = mr_setup(e, gitlab)
+    out = e.tool(token, "merge_request_create", {"source_branch": "agent/e1/acm-1"})
+    run = review_run(e, out["id"])
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamRun, run.id).status = "running"
+    e.post(f"/goals/{g['id']}/cancel")
+    e.call(token_for(e, run.id), "goal_evaluation_report", {"verdict": "met", "summary": "fine", "items": []})
+    assert not [c for c in gitlab if c[0] == "PUT"]
+    assert e.detail(g["id"])["merge_requests"][0]["state"] == "rejected"
+
+
+def test_retried_review_is_followed_instead_of_judged_silent(gitlab: Any) -> None:
+    """审查因网络原因失败、自动重试还在跑：sweep 不能把它当「没交结论」打回；重试交的结论照样算。"""
+    e = Env()
+    g, _pid, token = mr_setup(e, gitlab)
+    out = e.tool(token, "merge_request_create", {"source_branch": "agent/e1/acm-1"})
+    first = review_run(e, out["id"])
+    with e.h.ctx.session() as s:
+        e.h.ctx.services["runs"].fail(s, s.get(tm.TeamRun, first.id), "agent_error.provider_network", "reset")
+    with e.h.ctx.session() as s:
+        retry = s.scalar(select(tm.TeamRun).where(tm.TeamRun.retry_of_run_id == first.id))
+        retry.status, retry_id = "running", retry.id
+    with e.h.ctx.session() as s:
+        e.engine.housekeeping(s)
+    assert e.detail(g["id"])["merge_requests"][0]["state"] == "verifying"
+    evaluate(e, retry_id, {"verdict": "met", "summary": "fine", "items": []})
+    assert e.detail(g["id"])["merge_requests"][0]["state"] == "merged"

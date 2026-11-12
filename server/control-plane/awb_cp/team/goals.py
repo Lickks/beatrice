@@ -636,6 +636,20 @@ def create_goal(session: Session, ctx: TeamContext, *, space_id: str, actor_type
     return goal
 
 
+def _restart_evaluation(session: Session, ctx: TeamContext, goal: tm.TeamGoal, actor_id: str) -> None:
+    """人改了五段时正在评估：评估读的是旧条件，交上来的结论不能用来判新合同。停掉这次评估、这一轮退回「交了审计待评估」，
+    引擎下一次推进按新条件重开评估（交上来的审计不作废）。"""
+    from awb_cp.team.goal_engine import _follow, open_iteration
+
+    it = open_iteration(session, goal.id)
+    if it is None or it.phase != "evaluating":
+        return
+    run = _follow(session, it.evaluation_run_id)
+    it.phase, it.evaluation_run_id = "work", None
+    if run is not None:
+        ctx.services["runs"].cancel(session, run.id, actor_type=ACTOR_MEMBER, actor_id=actor_id)
+
+
 def update_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, body: dict[str, Any], *, actor_id: str) -> None:
     unknown = set(body) - set(PATCHABLE)
     if unknown:
@@ -650,6 +664,8 @@ def update_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, body: dic
         values["owner_type"], values["owner_id"] = owner
     prev = _snapshot(goal)
     changes = _assign(goal, values)
+    if changes & set(SECTIONS):
+        _restart_evaluation(session, ctx, goal, actor_id)
     goal_changed(session, ctx, goal, changes & set(NOTED_FIELDS), actor_type=ACTOR_MEMBER, actor_id=actor_id)
     _save(session, ctx, goal, prev, changes, actor_type=ACTOR_MEMBER, actor_id=actor_id)
     if "token_budget" in changes:

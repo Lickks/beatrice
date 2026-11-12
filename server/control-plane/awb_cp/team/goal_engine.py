@@ -566,12 +566,15 @@ class GoalEngine:
             from awb_cp.team.merge_requests import review_done
 
             row = session.get(tm.TeamMergeRequest, str(context.get("merge_request_id") or ""))
-            if row is None or row.review_run_id != run.id or row.state != "verifying":
+            waited = _follow(session, row.review_run_id) if row is not None else None
+            if row is None or waited is None or waited.id != run.id or row.state != "verifying":
                 raise TeamConflict("this review is no longer waited for", "team_goal_not_evaluation")
             review_done(session, self.ctx, row, verdict)
             return {"recorded": True, "message": "Verdict recorded. End this run now."}
         it = session.get(tm.TeamGoalIteration, str(context.get("goal_iteration_id") or ""))
-        if it is None or it.evaluation_run_id != run.id or it.phase != "evaluating":
+        # 评估因网络 / 节点原因失败后自动重试：等的是重试链上最新的那次，不是最初那次
+        waited = _follow(session, it.evaluation_run_id) if it is not None else None
+        if it is None or waited is None or waited.id != run.id or it.phase != "evaluating":
             raise TeamConflict("this evaluation is no longer waited for", "team_goal_not_evaluation")
         it.verdict_json = verdict
         it.passed, it.total = sum(1 for i in items if i["met"]), len(items)

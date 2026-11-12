@@ -129,6 +129,13 @@ def start_review(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest) -
 
 def review_done(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, verdict: dict[str, Any]) -> None:
     """审查交了结论：通过就合并；不通过不合并（state=rejected），把理由记进时间线、叫醒负责人。"""
+    goal = session.get(tm.TeamGoal, row.goal_id) if row.goal_id else None
+    if goal is None or goal.status == "cancelled":
+        # 目标取消 / 删了：审查晚到的结论不再合并（和 sweep_reviews 里的口径一样）
+        row.state, row.reason, row.decided_at, row.updated_at = "rejected", "The goal was cancelled or deleted.", \
+            iso(), iso()
+        _publish(session, row, ACTOR_SYSTEM, "")
+        return
     if verdict.get("verdict") == "met":
         merge(session, ctx, row, actor_type=ACTOR_SYSTEM, actor_id="")
         return
@@ -140,8 +147,7 @@ def review_done(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, ve
               f"pass, not merged.\n{detail}"[:8000], actor_type=ACTOR_SYSTEM, actor_id="")
     _publish(session, row, ACTOR_SYSTEM, "")
     _wake_owner(session, ctx, row, "merge_review_failed", detail)
-    goal = session.get(tm.TeamGoal, row.goal_id) if row.goal_id else None
-    if goal is not None and verdict.get("verdict") == "stop":
+    if verdict.get("verdict") == "stop":
         from awb_cp.team.goals import pause_goal
 
         pause_goal(session, ctx, goal, "stop_condition",
@@ -150,6 +156,7 @@ def review_done(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, ve
 
 def sweep_reviews(session: Session, ctx: TeamContext) -> None:
     """在审的 MR：目标取消 / 删了的不再审；审查运行没开起来的再开；跑完没交结论的按不通过；环境原因没跑成的重开审查。"""
+    from awb_cp.team.goal_engine import _follow
     from awb_cp.team.runs import ENV_FAILURES, TERMINAL
 
     for row in list(session.scalars(select(tm.TeamMergeRequest).where(tm.TeamMergeRequest.state == "verifying"))):
@@ -159,7 +166,8 @@ def sweep_reviews(session: Session, ctx: TeamContext) -> None:
                 iso(), iso()
             _publish(session, row, ACTOR_SYSTEM, "")
             continue
-        run = session.get(tm.TeamRun, row.review_run_id) if row.review_run_id else None
+        # 审查运行失败后自动重试的，跟到最新那次再判（不然重试还在跑就被当成「没交结论」）
+        run = _follow(session, row.review_run_id) if row.review_run_id else None
         if run is None:
             start_review(session, ctx, row)
             continue
