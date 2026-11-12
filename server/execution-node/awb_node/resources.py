@@ -227,7 +227,11 @@ class ResourceSnapshotService:
         self._codex_process_samples: dict[str, tuple[float, int]] = {}
 
     def snapshot(
-        self, *, refresh: bool = False, probe_agent_sessions: bool = True
+        self,
+        *,
+        refresh: bool = False,
+        probe_agent_sessions: bool = True,
+        disk_max_age: float = quota.CACHE_MAX_AGE_SEC,
     ) -> dict[str, Any]:
         """采集一次资源快照。
 
@@ -239,6 +243,9 @@ class ResourceSnapshotService:
 
         只有带会话探测的那份进缓存：不带的那份缺 live_sessions，不能拿去回答按需
         路径的 cache 命中。
+
+        ``disk_max_age`` 是各 operator 磁盘用量的缓存有效期。用量要整树遍历 personal_root，
+        周期心跳只拿它做展示，传得比配额判断的 30 秒长。
         """
         with self._lock:
             now = time.monotonic()
@@ -249,12 +256,14 @@ class ResourceSnapshotService:
                 and now - self._cached[0] <= self.cache_ttl
             ):
                 return self._cached[1]
-            result = self._collect(now, probe_agent_sessions=probe_agent_sessions)
+            result = self._collect(now, probe_agent_sessions=probe_agent_sessions, disk_max_age=disk_max_age)
             if probe_agent_sessions:
                 self._cached = (time.monotonic(), result)
             return result
 
-    def _collect(self, now: float, *, probe_agent_sessions: bool = True) -> dict[str, Any]:
+    def _collect(
+        self, now: float, *, probe_agent_sessions: bool = True, disk_max_age: float = quota.CACHE_MAX_AGE_SEC
+    ) -> dict[str, Any]:
         cgroup_dir = cgroup_v2_dir(self.proc_root, self.cgroup_root)
         cpu_limit = _cpu_limit_cores(cgroup_dir)
         host_cpus = os.cpu_count() or 1
@@ -314,6 +323,7 @@ class ResourceSnapshotService:
                 codex_root_pid=codex_daemon_by_operator.get(op.id),
                 codex_sessions=codex_sessions.get(op.id),
                 processes=processes,
+                disk_max_age=disk_max_age,
             )
             for op in operators
         ]
@@ -432,6 +442,7 @@ class ResourceSnapshotService:
         codex_root_pid: int | None = None,
         codex_sessions: dict[str, Any] | None = None,
         processes: ProcessTable = _EMPTY_PROCESSES,
+        disk_max_age: float = quota.CACHE_MAX_AGE_SEC,
     ) -> dict[str, Any]:
         ticks, rss_bytes, process_count = (
             _process_tree(processes, root_pid, self.proc_root)
@@ -477,7 +488,7 @@ class ResourceSnapshotService:
 
         # 一次遍历 personal_root 同时得到总量和 workspaces/ 下每个子目录的用量：
         # 以前每个 workspace 各 walk 一遍、再为总量 walk 一遍 personal_root。
-        used_bytes, workspace_usage = quota.usage_breakdown(op.personal_root)
+        used_bytes, workspace_usage = quota.usage_breakdown(op.personal_root, max_age=disk_max_age)
         workspaces = [
             {"id": ws.id, "name": ws.name, "path": ws.path,
              "usage_bytes": workspace_usage.get(Path(ws.path).name, 0)}
