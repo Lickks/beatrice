@@ -1,4 +1,4 @@
-import type { Session, SessionMeta } from '@cindy/maker-core';
+import type { AgentKind, Session, SessionMeta } from '@cindy/maker-core';
 
 import { claudeResumeSessionId, isAwbBackedSession } from '../../shared/awbProfile.js';
 import {
@@ -12,10 +12,16 @@ import { preparePersistedOrcaSessionStart } from '../maker-ipc/orcaSessionStartO
 import type { MakerSessionCreateOpts } from '../maker-ipc/sessionRequest.js';
 import { wireSessionToIpc } from '../maker-ipc/register.js';
 import { hydrateSessionProvider } from '../maker-host/session-provider-store.js';
+import { readSessionModelFromDb } from '../maker-host/session-storage.js';
+import { withRehydrateCloseSuppressed } from '../maker-host/rehydrateCloseSuppression.js';
+import { getAwbModelIdsSnapshot } from '../awb/modelCatalogSnapshot.js';
+import { reconcileSessionModel } from '../awb/reconcileSessionModel.js';
+import { liveSessionNeedsModelRebuild } from '../awb/sessionModelStale.js';
 import type { SessionLike } from './types.js';
 
 interface GoalSessionRestoreMaker {
   getSession(sessionId: string): SessionLike | undefined;
+  closeSession(sessionId: string): Promise<void>;
   getSessionMeta(sessionId: string): Promise<SessionMeta | null>;
   createSession(opts: MakerSessionCreateOpts): Promise<Session>;
 }
@@ -39,6 +45,10 @@ export interface RestoreGoalSessionDeps {
   prepareOrcaStart?: (sessionId: string, opts: MakerSessionCreateOpts) => Promise<boolean>;
   markOrcaHydrated?: (sessionId: string, opts: MakerSessionCreateOpts) => void;
   wireSession?: (session: Session) => void;
+  /** 读会话表里的模型（用户切模型只写表）；测试注入。 */
+  readSessionModel?: (sessionId: string) => Promise<string | null>;
+  /** 模型目录快照；测试注入。 */
+  catalogIds?: (agentKind: AgentKind) => string[] | null;
 }
 
 function isAwbProviderId(id: string | null | undefined): boolean {
@@ -69,6 +79,36 @@ async function resolveAwbResumeIdForEngine(
   return resolve(sessionId, workingDir, localSdkSessionId);
 }
 
+async function goalLiveModelIsStale(
+  sessionId: string,
+  live: SessionLike,
+  deps: RestoreGoalSessionDeps,
+): Promise<boolean> {
+  if (!isAwbBackedSession(live.workDir, live.remoteHostId)) return false;
+  const desiredModel = await (deps.readSessionModel ?? readSessionModelFromDb)(sessionId).catch(() => null);
+  return liveSessionNeedsModelRebuild({
+    liveModel: live.model,
+    desiredModel,
+    catalogIds: (deps.catalogIds ?? getAwbModelIdsSnapshot)(live.agentKind),
+  });
+}
+
+/** 目录里已经没有这个模型时按目录回落（与 SEND 建会话时的 reconcileAwbSessionModel 同一口径）。 */
+function catalogModelFor(
+  agentKind: AgentKind,
+  workingDir: string,
+  model: string,
+  deps: RestoreGoalSessionDeps,
+): string {
+  return (
+    reconcileSessionModel({
+      model,
+      catalogIds: (deps.catalogIds ?? getAwbModelIdsSnapshot)(agentKind),
+      awbBacked: isAwbBackedSession(workingDir, null),
+    }) ?? model
+  );
+}
+
 /**
  * Resume a dormant Goal session with the same persisted Orca context as SEND.
  * AWB uses the live maker Session (remoteCcQueryFactory → cc-mgr), same as chat.
@@ -81,7 +121,16 @@ export async function restoreSessionForGoal(
   // A failed close leaves the Session in Maker's live map with status=error.
   // Do not hand that poisoned object back to Goal: Maker.createSession owns the
   // retry-close-then-rebuild boundary for this exact state.
-  if (live && live.getStatus?.() !== 'error') return live;
+  if (live && live.getStatus?.() !== 'error') {
+    if (!(await goalLiveModelIsStale(sessionId, live, deps))) return live;
+    // 与普通发送同一条对账（awb/sessionModelStale.ts）：用户在目标运行中切了模型、或模型已下架，
+    // 活会话还拿着旧模型。关掉它，落到下面按表里模型重建（resume 从 Server 恢复历史）。
+    deps.warn('[goal-host] live session model drifted; rebuilding before goal turn', {
+      sessionId,
+      liveModel: live.model ?? null,
+    });
+    await withRehydrateCloseSuppressed(sessionId, () => deps.maker.closeSession(sessionId));
+  }
 
   const meta = await deps.maker.getSessionMeta(sessionId).catch(() => null);
   if (!meta) {
@@ -106,7 +155,7 @@ export async function restoreSessionForGoal(
           remoteHostId: remoteHostId ?? 'awb',
           providerId: providerId ?? 'awb-server',
           // meta 缺失时模型只能从会话行取;行里没有就按引擎用 Server 的建库默认。
-          model: row?.model?.trim() || defaultModelFor(agentKind),
+          model: catalogModelFor(agentKind, workingDir, row?.model?.trim() || defaultModelFor(agentKind), deps),
           resumeSessionId: await resolveAwbResumeIdForEngine(
             agentKind,
             sessionId,
@@ -145,7 +194,7 @@ export async function restoreSessionForGoal(
       id: sessionId,
       agentKind: meta.agentKind,
       workingDir: meta.workDir,
-      model: meta.model,
+      model: awbBacked && meta.model ? catalogModelFor(meta.agentKind, meta.workDir, meta.model, deps) : meta.model,
       effort: meta.effort,
       permissionMode: meta.permissionMode,
       fastMode: meta.fastMode,

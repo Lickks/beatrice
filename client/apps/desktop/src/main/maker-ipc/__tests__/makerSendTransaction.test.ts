@@ -2287,6 +2287,31 @@ describe('session-agent-switch handoff injection', () => {
       expect(bootstrapOpts.model).toBe('deepseek-v4.1-flash');
     });
 
+    // 表值与活值一致、但模型已从目录下架:不重建就每轮按旧模型发、每轮报错。
+    it('模型一致但已不在目录里 → 同样软关重建,交给 lazy-create 的目录回落', async () => {
+      const { recordAwbModelCatalog, resetAwbModelCatalogSnapshot } = await import(
+        '../../awb/modelCatalogSnapshot'
+      );
+      recordAwbModelCatalog({ models: [{ id: 'deepseek-v4.1-flash' }] }, 'codex');
+      try {
+        const { deps, live } = awbLiveDeps({
+          readSessionModelFromDb: vi.fn(async () => 'deepseek-v4-flash-vision-exp'),
+        });
+        const transaction = createMakerSendTransaction(deps);
+        await transaction.sendToAgentAccepted(
+          'session-1',
+          'hi',
+          { agentKind: 'codex', workingDir: 'awb://default', model: 'deepseek-v4-flash-vision-exp' },
+          {},
+        );
+        expect(deps.closeSessionForModelReconcile).toHaveBeenCalledWith('session-1');
+        expect(live.send).not.toHaveBeenCalled();
+        expect(deps.bootstrapSession).toHaveBeenCalledTimes(1);
+      } finally {
+        resetAwbModelCatalogSnapshot();
+      }
+    });
+
     it('模型一致(含 wire 变体写法) → 不重建,直接发给活会话', async () => {
       const { deps, live } = awbLiveDeps({
         readSessionModelFromDb: vi.fn(async () => 'gpt-5.4'),

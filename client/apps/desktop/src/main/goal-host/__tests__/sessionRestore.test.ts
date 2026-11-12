@@ -41,6 +41,7 @@ function baseDeps(overrides: Partial<RestoreGoalSessionDeps> = {}): RestoreGoalS
   return {
     maker: {
       getSession: vi.fn(),
+      closeSession: vi.fn().mockResolvedValue(undefined),
       getSessionMeta: vi.fn().mockResolvedValue(META),
       createSession: vi.fn().mockResolvedValue(fakeSession()),
     },
@@ -442,4 +443,65 @@ describe('Goal dormant session restore', () => {
     );
   });
 
+});
+
+// 目标续跑直接拿活会话派发，绕过了普通发送的模型对账：用户切了模型（或旧模型已下架）
+// 后目标一直用旧模型跑、按旧模型计费。两个引擎、awb:// 与 ssh:// 都要覆盖。
+describe('Goal restore reconciles the live session model', () => {
+  function liveSession(agentKind: 'codex' | 'claude-code', workDir: string, model: string): Session {
+    return {
+      ...fakeSession(),
+      agentKind,
+      workDir,
+      remoteHostId: workDir.startsWith('ssh://') ? 'host-1' : 'awb',
+      model,
+      getStatus: () => 'idle',
+    } as unknown as Session;
+  }
+
+  it.each([
+    ['codex', 'awb://demo'],
+    ['claude-code', 'awb://demo'],
+    ['codex', 'ssh://box/srv/app'],
+    ['claude-code', 'ssh://box/srv/app'],
+  ] as const)('%s on %s: rebuilds when the table model changed', async (agentKind, workDir) => {
+    const live = liveSession(agentKind, workDir, 'model-a');
+    const deps = baseDeps({
+      readSessionModel: vi.fn().mockResolvedValue('model-b'),
+      catalogIds: () => ['model-a', 'model-b'],
+    });
+    vi.mocked(deps.maker.getSession).mockReturnValue(live);
+    vi.mocked(deps.maker.getSessionMeta).mockResolvedValue({ ...META, agentKind, workDir, model: 'model-b' });
+
+    const restored = await restoreSessionForGoal('session-1', deps);
+    expect(deps.maker.closeSession).toHaveBeenCalledWith('session-1');
+    expect(deps.maker.createSession).toHaveBeenCalledWith(expect.objectContaining({ model: 'model-b' }));
+    expect(restored).not.toBe(live);
+  });
+
+  it('rebuilds on the catalog fallback when the model is no longer offered', async () => {
+    const live = liveSession('codex', 'awb://demo', 'retired');
+    const deps = baseDeps({
+      readSessionModel: vi.fn().mockResolvedValue('retired'),
+      catalogIds: () => ['model-b'],
+    });
+    vi.mocked(deps.maker.getSession).mockReturnValue(live);
+    vi.mocked(deps.maker.getSessionMeta).mockResolvedValue({ ...META, workDir: 'awb://demo', model: 'retired' });
+
+    await restoreSessionForGoal('session-1', deps);
+    expect(deps.maker.closeSession).toHaveBeenCalled();
+    expect(deps.maker.createSession).toHaveBeenCalledWith(expect.objectContaining({ model: 'model-b' }));
+  });
+
+  it('keeps the live session when the model still matches', async () => {
+    const live = liveSession('claude-code', 'awb://demo', 'model-a');
+    const deps = baseDeps({
+      readSessionModel: vi.fn().mockResolvedValue('model-a'),
+      catalogIds: () => ['model-a'],
+    });
+    vi.mocked(deps.maker.getSession).mockReturnValue(live);
+
+    await expect(restoreSessionForGoal('session-1', deps)).resolves.toBe(live);
+    expect(deps.maker.closeSession).not.toHaveBeenCalled();
+  });
 });

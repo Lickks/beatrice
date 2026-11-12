@@ -20,6 +20,8 @@
  * 口径不明的两个字符串就去关用户的会话。
  */
 
+import { reconcileSessionModel } from './reconcileSessionModel.js';
+
 /** 「用 server 默认模型」的哨兵,不是真实目录条目 —— 无从比对,一律不动。 */
 const SERVER_DEFAULT_MODEL_SENTINEL = 'gpt-5';
 
@@ -62,4 +64,25 @@ export function isSessionModelStale(
     return false;
   }
   return live !== desired;
+}
+
+/**
+ * 派发前要不要按表里 / 目录里的模型重建活会话（SEND 与目标续跑共用这一份判据）。
+ *
+ * 两种情况要重建：
+ * - 活会话的模型与表里不一致（用户切过模型，见 {@link isSessionModelStale}）；
+ * - 两边一致，但这个模型已不在目录里（下架、平台换了认证模式）：照旧发只会每轮报错，
+ *   界面上的模型选择器却显示目录回落后的那个。重建走 lazy-create 的目录对账，换成可用模型并回写表。
+ *
+ * 目录还没读到（null）时不判第二种；`gpt-5` 哨兵不在目录里是正常的，同样不判。
+ */
+export function liveSessionNeedsModelRebuild(input: {
+  liveModel: string | null | undefined;
+  desiredModel: string | null | undefined;
+  catalogIds: string[] | null;
+}): boolean {
+  if (isSessionModelStale(input.liveModel, input.desiredModel)) return true;
+  const live = normalizeSessionModelId(input.liveModel);
+  if (!live || live === SERVER_DEFAULT_MODEL_SENTINEL) return false;
+  return reconcileSessionModel({ model: input.liveModel, catalogIds: input.catalogIds, awbBacked: true }) !== null;
 }

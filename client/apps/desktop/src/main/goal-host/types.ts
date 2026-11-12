@@ -140,6 +140,10 @@ export interface GoalCompletionSummary {
 export interface SessionLike {
   readonly id: string;
   readonly agentKind: AgentKind;
+  /** 启动时定下的模型；派发前与会话表 / 目录对账用。 */
+  readonly model?: string;
+  readonly workDir?: string;
+  readonly remoteHostId?: string | null;
   send(
     message: UserMessage | string,
     opts?: {

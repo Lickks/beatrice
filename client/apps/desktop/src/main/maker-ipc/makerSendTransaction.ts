@@ -21,7 +21,8 @@ import {
   toDesktopSessionDispatchOutcome,
 } from '../maker-host/send-outcome.js';
 import { isCredentialModeSwitchBusyError } from '../maker-host/codex-credential-switch.js';
-import { isSessionModelStale } from '../awb/sessionModelStale.js';
+import { getAwbModelIdsSnapshot } from '../awb/modelCatalogSnapshot.js';
+import { liveSessionNeedsModelRebuild } from '../awb/sessionModelStale.js';
 import { isAwbBackedSession } from '../../shared/awbProfile.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import {
@@ -733,7 +734,13 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
         deps.closeSessionForModelReconcile
       ) {
         const desiredModel = await deps.readSessionModelFromDb(sessionId).catch(() => null);
-        if (isSessionModelStale(sess.model, desiredModel)) {
+        if (
+          liveSessionNeedsModelRebuild({
+            liveModel: sess.model,
+            desiredModel,
+            catalogIds: getAwbModelIdsSnapshot(sess.agentKind),
+          })
+        ) {
           deps.log.info('send: rebuilding session whose live model drifted from the table', {
             sessionId,
             agentKind: sess.agentKind,
