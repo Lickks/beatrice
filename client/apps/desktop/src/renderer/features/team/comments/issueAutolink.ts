@@ -35,7 +35,9 @@ const key = new PluginKey<State>('teamIssueAutolink');
 function collect(state: EditorState, from = 0, to = Number.POSITIVE_INFINITY): Omit<Candidate, 'key'>[] {
   const out: Omit<Candidate, 'key'>[] = [];
   state.doc.descendants((node, pos) => {
-    if (!node.isText || !node.text) return;
+    // 代码块和行内代码里的是代码，不转成任务链接
+    if (node.type.spec.code) return false;
+    if (!node.isText || !node.text || node.marks.some((m) => m.type.spec.code)) return;
     for (const m of node.text.matchAll(IDENTIFIER_RE)) {
       const end = m.index! + m[1].length;
       if (end >= node.text.length) continue;

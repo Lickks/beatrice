@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { Editor, Node } from '@tiptap/core';
+import { Editor, Mark, Node } from '@tiptap/core';
 import Document from '@tiptap/extension-document';
 import History from '@tiptap/extension-history';
 import Paragraph from '@tiptap/extension-paragraph';
@@ -58,5 +58,26 @@ describe('issueAutolink', () => {
     await flush();
     expect(resolve).toHaveBeenCalledTimes(2);
     expect(mentions(e)).toBe(1);
+  });
+});
+
+describe('issueAutolink in code', () => {
+  it('leaves identifiers inside a code block or inline code alone', async () => {
+    const CodeBlock = Node.create({ name: 'codeBlock', group: 'block', content: 'text*', code: true, marks: '',
+      parseHTML: () => [{ tag: 'pre' }], renderHTML: () => ['pre', 0] });
+    const Code = Mark.create({ name: 'code', code: true, parseHTML: () => [{ tag: 'code' }], renderHTML: () => ['code', 0] });
+    const resolve = vi.fn<IssueRefResolver>().mockResolvedValue({ id: 'i1', identifier: 'ACM-1' });
+    editor = new Editor({
+      extensions: [Document, Paragraph, Text, History, Mention, CodeBlock, Code, issueAutolink('mention', { current: resolve })],
+      content: '<pre>git log ACM-1 </pre><p><code>ACM-1 </code></p>',
+    });
+    const e = editor;
+    e.commands.focus('end');
+    e.commands.insertContent(' ');
+    e.view.dispatch(e.state.tr.setMeta('paste', true).insertText('ACM-1 ', 1));
+    await flush();
+    await flush();
+    expect(resolve).not.toHaveBeenCalled();
+    expect(mentions(e)).toBe(0);
   });
 });
