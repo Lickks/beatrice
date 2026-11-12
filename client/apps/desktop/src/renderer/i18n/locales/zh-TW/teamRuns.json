@@ -121,7 +121,7 @@
       "process_failure": "重試；反復出現請把記錄發給管理員。",
       "unknown": "看下方報錯原文判斷原因。"
     },
-    "environment_prepare_failed": "準備工位時出錯，常見是 SVN 檢出失敗或執行節點異常；展開錯誤詳情看原文。",
+    "environment_prepare_failed": "準備工位時出錯，多半是執行節點異常；展開錯誤詳情看原文。",
     "runtime_offline": "執行節點離線，等它恢復後重試。",
     "runtime_recovery": "執行節點重啟打斷了運行，重試即可。",
     "timeout": "運行太久被停下，拆小任務後重試。",

@@ -121,7 +121,7 @@
       "process_failure": "重试；反复出现请把记录发给管理员。",
       "unknown": "看下方报错原文判断原因。"
     },
-    "environment_prepare_failed": "准备工位时出错，常见是 SVN 检出失败或执行节点异常；展开错误详情看原文。",
+    "environment_prepare_failed": "准备工位时出错，多半是执行节点异常；展开错误详情看原文。",
     "runtime_offline": "执行节点离线，等它恢复后重试。",
     "runtime_recovery": "执行节点重启打断了运行，重试即可。",
     "timeout": "运行太久被停下，拆小任务后重试。",

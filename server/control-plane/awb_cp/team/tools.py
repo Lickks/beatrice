@@ -1327,16 +1327,14 @@ def project_delete(session: Session, ctx: TeamContext, ident: RunIdentity, args:
 
 
 _RESOURCE_PROPS = {
+    # SVN 暂时隐藏（ADR-0039）：员工不能挂 SVN 仓库
     "kind": _p("string", "awb (a shared folder kept by Beatrice, or a Git repository checked out per task on its own "
-               "branch), svn (an SVN repository: each digital employee checks out its own working copy on a remote "
-               "host, under its own account there) or ssh (a remote machine every digital employee working in this "
-               "project can reach with beatrice_ssh during its runs, with the login stored on the project; it is not "
-               "a working directory)", enum=["awb", "svn", "ssh"]),
+               "branch) or ssh (a remote machine every digital employee working in this project can reach with "
+               "beatrice_ssh during its runs, with the login stored on the project; it is not a working directory)",
+               enum=["awb", "ssh"]),
     "ref": _p("object", "awb: {source: shared} for the project's shared folder (one per project; files are managed "
               "with the project_file_* tools), {source: git, git_url, ref?} for an existing repository, or {source: "
-              "new, name?} to create a new private repository on the team space's GitLab (add only); svn: {host_id, "
-              "url} where host_id is an SSH host the employees registered and url the repository URL (svn://, "
-              "svn+ssh://, http(s)://, file://; no password); ssh: {host, port?, user, auth (password or key), dir?} "
+              "new, name?} to create a new private repository on the team space's GitLab (add only); ssh: {host, port?, user, auth (password or key), dir?} "
               "where dir is the usual absolute directory employees start in; the machine's id in beatrice_ssh "
               "becomes user@host (with :port when not 22)"),
     "secret": _p("string", "ssh only: the password, or the private key text. Required when adding, and when changing "

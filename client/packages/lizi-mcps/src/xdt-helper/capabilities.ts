@@ -316,13 +316,12 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
   {
     key: 'team-project-repos',
     title: '团队项目的代码仓库(Team 模式)',
-    oneLiner: '研发项目的资源可以挂已有的 Git 仓库, 或让 Beatrice 在团队空间连的 GitLab 上新建一个, 也可以挂 SVN 仓库; Git 项目里数字员工每个任务在自己的分支上干活, SVN 项目里每名员工在远程机上自己的工作副本里干活。',
+    oneLiner: '研发项目的资源可以挂已有的 Git 仓库, 或让 Beatrice 在团队空间连的 GitLab 上新建一个; Git 项目里数字员工每个任务在自己的分支上干活。',
     detail: [
       '新建: 项目详情 → 资源 → 添加资源 → 「Git 仓库」页签里点「还没有仓库？在 GitLab 上新建」, 仓库名不填就用项目名, 可以选一个本机文件夹作为第一次提交(不选就是只有 README 的仓库)。仓库是私有的, 建在设置 → 代码里给 GitLab 连接设的「新建仓库放在哪个组」下, main 受保护, 只有 Maintainer 能推和合并。没连 GitLab 或没设组时这个选项不能用, 要先让空间 owner / admin 去设。',
       '数字员工推分支、开合并请求用它自己的 GitLab 账号(员工环境变量 GITLAB_TOKEN), 所以它的账号要在那个组里。',
       'Git 项目里数字员工开工时不拉代码, 任务要用到代码时它才把仓库拉到自己的工位(拉过的下一轮接着用); 拉不下来(比如没配 GITLAB_TOKEN)时运行不算失败, 它会在回复里说明缺什么。检出过仓库的运行结束时平台替它提交没提交的改动、推送任务分支。',
-      'SVN 仓库: 添加资源 → 「SVN 仓库」, 选一台数字员工登记过的 SSH 主机、填 SVN 地址。每名员工用自己在那台主机上的账号, 在 ~/beatrice/ 下 checkout 一份, 每次开工先 svn update, 员工之间可以同时干活; SVN 登录用那个账号自己的(登录缓存或 svn+ssh 密钥), Beatrice 不存 SVN 密码。svn commit 直接进主线、没有合并请求, 平台不替它提交; 提交说明带任务编号的版本会记到任务侧栏「SVN 提交」里, 没提交的文件也会列出来(只在那名员工自己那份里)。员工的 SSH 工具开关要开着。',
-      'agent 侧: beatrice_team 的 project_resource_add {kind: awb, ref: {source: new, name?}} 新建仓库(只能在添加时), {source: git, git_url, ref?} 挂已有仓库, {source: shared} 加共享文件夹, kind: svn {host_id, url} 挂 SVN 仓库, kind: ssh 挂一台远程机器(见「团队项目里的 SSH 机器」)。',
+      'agent 侧: beatrice_team 的 project_resource_add {kind: awb, ref: {source: new, name?}} 新建仓库(只能在添加时), {source: git, git_url, ref?} 挂已有仓库, {source: shared} 加共享文件夹, kind: ssh 挂一台远程机器(见「团队项目里的 SSH 机器」)。',
     ].join(' '),
   },
   {
@@ -332,7 +331,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     detail: [
       '添加: 项目详情 → 资源 → 添加资源 → 「SSH 机器」, 填地址、端口、账号、登录方式(密码或私钥)和密码 / 私钥, 可选一个常用目录(员工连上去默认在这里)。保存时会以你的身份实际登录一次, 登不上就不保存。只有空间 owner / admin 和项目负责人能添加和修改; 密码和私钥存下以后谁都看不到原文, 改常用目录不用重填, 换了地址、账号或登录方式要重填。',
       '员工怎么用: 任务或对话所在项目挂的机器, 在这次运行里出现在员工的 beatrice_ssh 主机清单里, id 是 user@host(端口不是 22 时带 :端口), 第一台是默认目标; 运行结束就收回, 不进员工自己的 ~/.ssh, 资源删了下一次运行就连不上。机器不是工作目录: 员工照样在自己的工位里干活, 多个员工可以同时连同一台, 不排队; 在机器上怎么避免互相干扰(各用各的子目录、端口)写进项目描述或 Skill。员工的 SSH 工具开关关着时拿不到机器, 但任务照样派得进来。',
-      '老的 SSH 资源(以前当工作目录、没存凭证的)照旧按员工各自登记的同名主机去连, 编辑时补上登录信息就变成项目共用的。SVN 仓库不一样, 还是每名员工用自己登记的账号。',
+      '老的 SSH 资源(以前当工作目录、没存凭证的)照旧按员工各自登记的同名主机去连, 编辑时补上登录信息就变成项目共用的。',
       '适合: 在测试机上装好浏览器 / Playwright 跑无头 UI 测试、截图录屏, 跑部署脚本、看日志; 跑出来的报告和截图要及时传成任务附件, 机器上的临时目录不算交付。',
       'agent 侧: beatrice_team 的 project_resource_add {project_id, kind: ssh, ref: {host, port?, user, auth, dir?}, secret, label?} / project_resource_update {resource_id, ref?, secret?, label?}(不带 secret 就沿用存的那份), 登录失败返回 team_ssh_login_failed, 没权限返回 team_ssh_machine_forbidden; project_resource_list 只回 has_secret, 不回凭证。',
     ].join(' '),

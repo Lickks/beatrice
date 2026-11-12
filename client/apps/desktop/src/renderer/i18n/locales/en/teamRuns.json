@@ -121,7 +121,7 @@
       "process_failure": "Retry; if it keeps happening, send this log to an admin.",
       "unknown": "Read the raw error below."
     },
-    "environment_prepare_failed": "Something went wrong while preparing the workspace, usually an SVN checkout or the execution node itself. Open the error details for the original message.",
+    "environment_prepare_failed": "Something went wrong while preparing the workspace, most likely on the execution node. Open the error details for the original message.",
     "runtime_offline": "The execution node is offline; retry once it's back.",
     "runtime_recovery": "A node restart interrupted the run; just retry.",
     "timeout": "The run took too long; split the issue and retry.",

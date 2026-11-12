@@ -54,6 +54,14 @@
 | 登录页 | Cindy 云账号/社交/SSO | `renderAwbLogin()` 短路（代码保留，用户看不到） |
 | 产品身份提示词 | 「开源 AI 助手」与 `makecindy/cindy` 源码地址 | `resolveHostIdentityPrompt()` 产品模式只留 `You are Beatrice.` |
 
+## Beatrice 自己暂时藏起来的功能
+
+不是原版 Cindy 的功能，记在这里只为一处查全；藏了什么、留了什么、怎么恢复写在各自的 ADR 里。
+
+| 功能 | 藏掉的入口 | 记录 |
+|---|---|---|
+| 团队项目的 SVN 仓库 | 添加资源对话框的「SVN 仓库」页签、员工 `project_resource_add` 的 `kind: svn`、能力清单和用户文档 | [ADR-0039](../adr/0039-团队项目支持SVN仓库.md) 状态一节 |
+
 ## 整体移除，不是产品模式屏蔽
 
 下面这项不在上面的表里，因为它不受 `isAwbProductModeEnabled()` 控制 —— 是从 fork 里整个拿掉的，产品模式关掉也不会回来。单列在这里，免得下一个人把它当成漏掉的适配去补。
