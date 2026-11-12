@@ -141,7 +141,8 @@
     "archive_completed_failed": "完了分をアーカイブできませんでした",
     "archived_load_failed": "アーカイブ済み通知を読み込めませんでした",
     "source_context_retry_failed": "元のコンテキストで再試行できませんでした",
-    "source_context_retry_unavailable": "このコンテキストはもう再試行できません。ソースのコメントからやり直してください。"
+    "source_context_retry_unavailable": "このコンテキストはもう再試行できません。ソースのコメントからやり直してください。",
+    "load_failed": "通知を読み込めませんでした"
   },
   "subscribe": {
     "subscribe": "購読",

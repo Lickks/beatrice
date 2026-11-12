@@ -236,6 +236,21 @@ describe('InboxPage', () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
+  it('a failed first load says so with a retry, not 「inbox is empty」; retrying shows the items', async () => {
+    let fail = true;
+    api.get.mockImplementation(async (path: string) => {
+      if (path.startsWith('/team/v1/spaces/s1/inbox') && fail) throw new Error('network down');
+      return [];
+    });
+    renderPage();
+    expect(await screen.findByText('errors.load_failed', {}, { timeout: 5000 })).toBeTruthy(); // 查询会先重试一次
+    expect(screen.queryByText('list.empty')).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'list.retry' }));
+    await screen.findByText('list.empty');
+    expect(screen.queryByText('errors.load_failed')).toBeNull();
+  });
+
   it('draws a skeleton list and detail on first load instead of the empty state or the select prompt', async () => {
     let release: (v: unknown) => void = () => {};
     api.get.mockImplementation(() => new Promise((r) => (release = r)));

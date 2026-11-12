@@ -629,7 +629,7 @@ function InboxBody() {
   const archivedQuery = view === 'archived' ? archivedFilterQuery(filters) : '';
   const effectiveFilters = useMemo(() => (view === 'archived' ? archiveFilters(filters) : filters), [view, filters]);
   const activeIssueIds = useActiveIssueIds(spaceId, view !== 'archived');
-  const { raw, loaded, hasMore: cursor, loadingMore, loadMoreError, facets, loadMore, retry, refresh, patch, resetExtra } = useInboxList(
+  const { raw, loaded, loadError, hasMore: cursor, loadingMore, loadMoreError, facets, loadMore, retry, refresh, patch, resetExtra } = useInboxList(
     spaceId,
     view,
     archivedQuery,
@@ -901,6 +901,15 @@ function InboxBody() {
                 </div>
               </div>
             ))}
+          </div>
+        ) : loadError ? (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 py-16 text-muted-foreground">
+            <p role="alert" className="text-13 text-[var(--error-fg)]">
+              {t('errors.load_failed')}
+            </p>
+            <Button variant="secondary" size="sm" compact onClick={retry}>
+              {t('list.retry')}
+            </Button>
           </div>
         ) : blank ? (
           <div className="min-h-0 flex-1 overflow-y-auto">{emptyState}</div>

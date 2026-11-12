@@ -141,7 +141,8 @@
     "archive_completed_failed": "歸檔已完成失敗",
     "archived_load_failed": "無法載入已歸檔通知",
     "source_context_retry_failed": "無法用原本的上下文重試",
-    "source_context_retry_unavailable": "這份上下文已經不能重試了，請回到來源評論重新發起。"
+    "source_context_retry_unavailable": "這份上下文已經不能重試了，請回到來源評論重新發起。",
+    "load_failed": "通知載入失敗"
   },
   "subscribe": {
     "subscribe": "訂閱",

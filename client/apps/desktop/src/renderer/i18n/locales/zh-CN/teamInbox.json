@@ -141,7 +141,8 @@
     "archive_completed_failed": "归档已完成失败",
     "archived_load_failed": "无法加载已归档通知",
     "source_context_retry_failed": "无法用原来的上下文重试",
-    "source_context_retry_unavailable": "这份上下文已经不能重试了，请回到来源评论重新发起。"
+    "source_context_retry_unavailable": "这份上下文已经不能重试了，请回到来源评论重新发起。",
+    "load_failed": "通知加载失败"
   },
   "subscribe": {
     "subscribe": "订阅",

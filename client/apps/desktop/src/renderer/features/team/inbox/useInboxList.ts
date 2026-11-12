@@ -86,6 +86,8 @@ export function useInboxList(spaceId: string, view: InboxView, archivedQuery: st
   const pageItems = useMemo(() => archived.data?.pages.flatMap((p) => p.items ?? []) ?? EMPTY, [archived.data]);
   const baseItems = inbox ? (main.data ?? EMPTY) : pageItems;
   const loaded = inbox ? !main.isPending || main.isError : !archived.isPending || archived.isError;
+  /** 第一页就没取到（不是取到了但为空）：页面要显示「加载失败 / 重试」，不能当成「收件箱为空」 */
+  const loadError = inbox ? main.isError && !main.data : archived.isError && !archived.data;
 
   // 深链接（横幅、从任务页返回）到还没翻到的那组：单独查这一组并进列表。查过的组留着，换选中项不让它消失
   const [extraKeys, setExtraKeys] = useState<string[]>([]);
@@ -114,7 +116,10 @@ export function useInboxList(spaceId: string, view: InboxView, archivedQuery: st
   const loadMore = useCallback(() => {
     if (archived.hasNextPage && !archived.isFetchingNextPage) void archived.fetchNextPage();
   }, [archived]);
-  const retry = useCallback(() => void (archived.hasNextPage ? archived.fetchNextPage() : archived.refetch()), [archived]);
+  const retry = useCallback(
+    () => void (inbox ? main.refetch() : archived.hasNextPage ? archived.fetchNextPage() : archived.refetch()),
+    [inbox, main, archived],
+  );
   const refresh = useCallback(() => void teamQueryClient.invalidateQueries({ queryKey: inboxListKeys.all(spaceId) }), [spaceId]);
   const patch = useCallback(
     (fn: (items: InboxItem[]) => InboxItem[]) =>
@@ -126,6 +131,7 @@ export function useInboxList(spaceId: string, view: InboxView, archivedQuery: st
   return {
     raw,
     loaded,
+    loadError,
     hasMore: !inbox && !!archived.hasNextPage,
     loadingMore: !inbox && archived.isFetchingNextPage,
     loadMoreError: !inbox && archived.isError,

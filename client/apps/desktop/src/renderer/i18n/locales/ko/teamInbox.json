@@ -141,7 +141,8 @@
     "archive_completed_failed": "완료된 항목을 보관하지 못했습니다",
     "archived_load_failed": "보관된 알림을 불러오지 못했습니다",
     "source_context_retry_failed": "원래 컨텍스트로 다시 시도하지 못했습니다",
-    "source_context_retry_unavailable": "이 컨텍스트는 더 이상 다시 시도할 수 없습니다. 출처 댓글에서 다시 시작해 주세요."
+    "source_context_retry_unavailable": "이 컨텍스트는 더 이상 다시 시도할 수 없습니다. 출처 댓글에서 다시 시작해 주세요.",
+    "load_failed": "알림을 불러오지 못했습니다"
   },
   "subscribe": {
     "subscribe": "구독",
