@@ -2324,7 +2324,8 @@ def attachment_upload(session: Session, ctx: TeamContext, ident: RunIdentity, ar
     issue = _issue(session, ctx, ident, args["issue_id"]) if args.get("issue_id") else None
     blob = save_blob(session, ctx, space_id=ident.space_id, filename=args["filename"],
                      content_type=args.get("content_type") or ("text/plain" if "content" in args else ""),
-                     data=data, created_by_type=ident.actor_type, created_by_id=ident.employee_id)
+                     data=data, created_by_type=ident.actor_type, created_by_id=ident.employee_id,
+                     run_id=ident.run_id)
     session.flush()
     if issue is not None:
         _update(session, ctx, ident, issue, {"attachment_ids": [blob.id]})

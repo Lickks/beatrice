@@ -114,6 +114,7 @@ def save_blob(
     data: bytes,
     created_by_type: str,
     created_by_id: str,
+    run_id: str | None = None,
 ) -> tm.TeamBlob:
     if len(data) > MAX_BLOB_BYTES:
         raise TeamError("file too large", "team_blob_too_large", status=413)
@@ -129,6 +130,7 @@ def save_blob(
         sha256=hashlib.sha256(data).hexdigest(),
         created_by_type=created_by_type,
         created_by_id=created_by_id,
+        run_id=run_id,
         created_at=iso(),
     )
     session.add(row)

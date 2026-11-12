@@ -304,8 +304,10 @@ CREATE TABLE IF NOT EXISTS team_blobs (
 	sha256 VARCHAR(64) NOT NULL, 
 	created_by_type VARCHAR(16) NOT NULL, 
 	created_by_id VARCHAR(64) NOT NULL, 
+	run_id VARCHAR(64), 
 	created_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
+	KEY idx_team_blobs_run (run_id), 
 	KEY idx_team_blobs_space (space_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 

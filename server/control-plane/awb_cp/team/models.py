@@ -286,7 +286,7 @@ class TeamBlob(ControlBase):
     """附件、上传的项目 zip 的元数据。内容在对象存储 ``team-blobs/<id>``。"""
 
     __tablename__ = "team_blobs"
-    __table_args__ = (Index("idx_team_blobs_space", "space_id"), {**_TABLE_ARGS})
+    __table_args__ = (Index("idx_team_blobs_space", "space_id"), Index("idx_team_blobs_run", "run_id"), {**_TABLE_ARGS})
 
     id: Mapped[str] = _id(primary=True)
     space_id: Mapped[str] = _id()
@@ -296,6 +296,8 @@ class TeamBlob(ControlBase):
     sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     created_by_type: Mapped[str] = mapped_column(String(16), nullable=False)
     created_by_id: Mapped[str] = _id()
+    #: 数字员工在哪次运行里传的（attachment_upload 按运行令牌记）：回复只认领自己这次运行的；人传的为空
+    run_id: Mapped[str | None] = _id(nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 

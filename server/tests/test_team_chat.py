@@ -670,6 +670,32 @@ def test_reply_image_shown_inline_is_not_attached_again() -> None:
     assert [(a["filename"], a["blob_id"]) for a in reply["attachments"]] == [("notes.txt", notes)]
 
 
+def test_reply_only_claims_files_from_its_own_run_not_a_concurrent_private_chat() -> None:
+    """同一名员工同时在跑 alice 和 bob 的私聊：alice 那轮先完成时，不能把 bob 那轮刚传的文件认领成自己的附件。"""
+    h = TeamHarness()
+    x = setup(h)
+    a_chat, b_chat = new_chat(h, x), new_chat(h, x, x.bob)
+    a_run = api(h, "POST", f"/v1/chats/{a_chat['id']}/messages", x.alice, {"content": "a"})["run_id"]
+    b_run = api(h, "POST", f"/v1/chats/{b_chat['id']}/messages", x.bob, {"content": "b"})["run_id"]
+    tokens = {c["run"]["run_id"]: c["run"]["run_token"] for c in poll(h) if c.get("type") == "run"}
+
+    def upload(run_id, name):
+        r = h.client.post("/team/node/v1/tool", json={"token": tokens[run_id], "name": "attachment_upload",
+                                                       "args": {"content": name, "filename": name}},
+                          headers=h.default_node["headers"])
+        assert r.status_code == 200, r.text
+
+    upload(a_run, "alice.txt")
+    upload(b_run, "bob-private.txt")
+    for run_id, user, chat in ((a_run, x.alice, a_chat), (b_run, x.bob, b_chat)):
+        node(h, f"runs/{run_id}/start", {})
+        node(h, f"runs/{run_id}/complete", {"output": "done"})
+    a_reply = api(h, "GET", f"/v1/chats/{a_chat['id']}/messages", x.alice)["messages"][-1]
+    b_reply = api(h, "GET", f"/v1/chats/{b_chat['id']}/messages", x.bob)["messages"][-1]
+    assert [a["filename"] for a in a_reply["attachments"]] == ["alice.txt"]
+    assert [a["filename"] for a in b_reply["attachments"]] == ["bob-private.txt"]
+
+
 def test_space_runs_include_only_own_chat_runs_when_asked() -> None:
     h = TeamHarness()
     x = setup(h)

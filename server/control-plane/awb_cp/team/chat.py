@@ -857,14 +857,12 @@ class ChatService:
 
     @staticmethod
     def _bind_reply_files(session: Session, chat: tm.TeamChat, run: tm.TeamRun, reply: tm.TeamChatMessage) -> None:
-        """对话里 ``attachment_upload`` 上传的文件挂到这条回复上：本次运行期间该员工上传、还没挂到任何地方的。"""
-        since = run.dispatched_at or run.created_at
+        """对话里 ``attachment_upload`` 上传的文件挂到这条回复上：这次运行传的、还没挂到任何地方的。
+        按运行认领，不按「这个员工、这段时间」：员工同时在跑别人的私聊时，那边传的文件不会被这边拿走。"""
         attached = select(tm.TeamAttachment.blob_id)
-        # ponytail: 按时间窗认领；员工并发跑别的任务时可能认领到那边还没挂上的文件，要精确就给 blob 记 run_id
         blobs = session.scalars(select(tm.TeamBlob).where(
-            tm.TeamBlob.space_id == chat.space_id, tm.TeamBlob.created_by_type == "employee",
-            tm.TeamBlob.created_by_id == run.employee_id, tm.TeamBlob.created_at >= since,
-            tm.TeamBlob.id.not_in(attached)))
+            tm.TeamBlob.space_id == chat.space_id, tm.TeamBlob.run_id == run.id, tm.TeamBlob.id.not_in(attached))
+            .order_by(tm.TeamBlob.created_at))
         # 正文已用 ![..](attachment://id) 内联过的图不再挂卡片，同一张图不在正文和卡片里各出现一次
         inlined = set(re.findall(r"!\[[^\]\n]*\]\(attachment://([0-9A-Za-z_-]+)\)", reply.content or ""))
         _bind_attachments(session, chat, reply, [b.id for b in blobs if b.id not in inlined],

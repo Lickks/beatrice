@@ -26,6 +26,9 @@
 --   团队协作 · 项目共享文件夹（ADR-0038）：
 --     新表 team_project_files / team_project_file_versions  共享文件夹的文件目录与改动历史（内容在对象存储）；存量为空
 --     team_runs 新增 sync_json                    运行结束共享文件夹的同步结果；存量为空
+--   团队协作 · 对话附件：
+--     team_blobs 新增 run_id（及索引 idx_team_blobs_run）  数字员工在哪次运行里传的文件；回复只认领自己这次运行传的，
+--       不再按「这个员工、这段时间」去认领（并发的另一段私聊的文件会被拿走）；存量为空，旧文件不会再被自动挂到回复上
 --     老的空目录 / 上传项目资源由 CP 后台转成共享文件夹（上传的用原压缩包填满；JSON 改写不放在本脚本里）
 --   团队协作 · 项目里的 SSH 机器（ADR-0045）：
 --     team_project_resources 新增 secret            SSH 机器的登录凭证（密码或私钥，不回给接口）；存量为空，
@@ -59,7 +62,7 @@
 --   SELECT COUNT(*) FROM information_schema.COLUMNS
 --    WHERE TABLE_SCHEMA = DATABASE() AND (TABLE_NAME, COLUMN_NAME) IN (('team_vcs_connections', 'repo_namespace'),
 --      ('team_runs', 'push_json'), ('team_runs', 'sync_json'), ('team_project_resources', 'secret'),
---      ('team_pull_requests', 'changes_count'), ('team_pull_requests', 'merge_status')); -- 应为 6
+--      ('team_pull_requests', 'changes_count'), ('team_pull_requests', 'merge_status'), ('team_blobs', 'run_id')); -- 应为 7
 --   SELECT COUNT(*) FROM information_schema.TABLES
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('team_project_files', 'team_project_file_versions'); -- 应为 2
 --   SELECT COUNT(*) FROM information_schema.TABLES
@@ -170,6 +173,20 @@ SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_runs' AND COLUMN_NAME = 'sync_json') = 0,
     'ALTER TABLE team_runs ADD COLUMN sync_json JSON NULL',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_blobs' AND COLUMN_NAME = 'run_id') = 0,
+    'ALTER TABLE team_blobs ADD COLUMN run_id VARCHAR(64) NULL AFTER created_by_id',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.STATISTICS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_blobs' AND INDEX_NAME = 'idx_team_blobs_run') = 0,
+    'ALTER TABLE team_blobs ADD KEY idx_team_blobs_run (run_id)',
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
