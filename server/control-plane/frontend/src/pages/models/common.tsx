@@ -223,7 +223,7 @@ export function effortSourceBadge(source: EffortSource | null | undefined) {
   if (!source) return <span className="muted">-</span>;
   switch (source.source) {
     case "custom":
-      return <span className="badge strong">自定义</span>;
+      return <span className="badge">自定义</span>;
     case "probe": {
       const channelMuted = source.native_effort_effective === false;
       const lowConf = source.confidence === "low";
@@ -248,7 +248,7 @@ export function effortSourceBadge(source: EffortSource | null | undefined) {
     case "bundled":
       return <span className="badge">Codex 自带目录</span>;
     default:
-      return <span className="badge warn" title="上游未提供能力信息，按模型名基线，可能不准">推测（未探测）</span>;
+      return <span className="badge" title="上游未提供能力信息，按模型名基线，可能不准">推测（未探测）</span>;
   }
 }
 

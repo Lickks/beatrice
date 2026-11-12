@@ -69,7 +69,7 @@ export default function SpaceList({
 
       {allSeats.length > 0 && (
         <Section title="数字员工此刻在做什么" desc="每个员工是一个工位：在干活、待命（3 天内干过活）、闲置、唤不醒（所有者已停用，没人能派活）、已归档">
-          <SegBar parts={SEAT_ORDER.map((k) => ({ key: k, label: SEAT_NAME[k], value: seatCount(k), tone: ({ stuck: "bad", busy: "ok", ready: "info", idle: "warn", archived: "off" } as const)[k] }))} />
+          <SegBar parts={SEAT_ORDER.map((k) => ({ key: k, label: SEAT_NAME[k], value: seatCount(k), tone: ({ stuck: "bad", busy: "ok", ready: "info", idle: "off", archived: "off" } as const)[k] }))} />
           {seatCount("stuck") + seatCount("idle") > 0 && (
             <>
             <p className="seat-issues-h">需要关注 {seatCount("stuck") + seatCount("idle")} 个 · 共 {allSeats.length} 个工位，其余在干活、待命或已归档的看下面各空间卡片</p>

@@ -58,7 +58,7 @@ tr.space-row-picked td { background: color-mix(in srgb, var(--blue) 6%, var(--ca
 .sp-where button.on { background: var(--sel); }
 .sp-where-n { display: flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--t1); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .sp-where-n em { font-style: normal; font-size: 11.5px; color: var(--t4); }
-.sp-where-track { height: 8px; border-radius: 4px; background: var(--chip); overflow: hidden; }
-.sp-where-track i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, color-mix(in srgb, var(--c-cyan) 60%, transparent), var(--c-cyan)); }
+.sp-where-track { height: 6px; border-radius: 3px; background: var(--chip); overflow: hidden; }
+.sp-where-track i { display: block; height: 100%; border-radius: 3px; background: var(--d1); }
 .sp-where-v { display: flex; justify-content: flex-end; gap: 8px; font-family: var(--font-num); font-variant-numeric: tabular-nums; color: var(--t1); }
 .sp-where-v em { font-style: normal; width: 40px; text-align: right; color: var(--t3); }

@@ -90,9 +90,9 @@ function Summary({ totals, prev }: { totals: Totals; prev?: Totals | null }) {
   const tokens = fmtParts(totals.total_tokens || 0);
   const parts = [
     { key: "input", label: "输入", value: totals.input_tokens || 0, shade: "var(--accent)" },
-    { key: "cache_read", label: "缓存命中", value: totals.cache_read_tokens || 0, shade: "var(--c-cyan)" },
-    { key: "cache_creation", label: "缓存写入", value: totals.cache_creation_tokens || 0, shade: "var(--c-purple)" },
-    { key: "output", label: "输出", value: totals.output_tokens || 0, shade: "var(--c-amber)" },
+    { key: "cache_read", label: "缓存命中", value: totals.cache_read_tokens || 0, shade: "var(--d2)" },
+    { key: "cache_creation", label: "缓存写入", value: totals.cache_creation_tokens || 0, shade: "var(--d3)" },
+    { key: "output", label: "输出", value: totals.output_tokens || 0, shade: "var(--d4)" },
   ];
   const sum = parts.reduce((acc, p) => acc + p.value, 0);
   return (
@@ -479,19 +479,16 @@ export default function UsagePage() {
             <div className="rank-cards">
               <RankCard
                 title="账号排行"
-                hue="green"
                 empty="暂无账号用量"
                 items={view.accounts.map((r) => ({ key: r.operator, name: nameOf(r.operator), sub: `${r.turns} 轮`, tokens: r.total_tokens || 0, cost: r.total_cost_usd || 0, prev: prevView ? prevOps.get(r.operator) || 0 : undefined }))}
               />
               <RankCard
                 title="模型排行"
-                hue="blue"
                 empty="暂无模型用量"
                 items={view.models.map((r) => ({ key: `${r.engine}:${r.model}`, name: r.model, sub: engineLabel(r.engine), tokens: r.total_tokens || 0, cost: r.total_cost_usd || 0, prev: prevView ? prevModels.get(`${r.engine}:${r.model}`) || 0 : undefined }))}
               />
               <RankCard
                 title="团队空间排行"
-                hue="purple"
                 empty="暂无用量"
                 items={spaceRows.map((r) => ({ key: r.key, name: r.name, sub: `${r.accounts} 个账号`, tokens: r.total_tokens || 0, cost: r.total_cost_usd || 0 }))}
               />

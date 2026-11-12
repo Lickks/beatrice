@@ -41,7 +41,7 @@ export function UsageProfile({ daily, models, actions }: { daily: ProfileDay[]; 
   const mt = models.reduce((a, m) => a + (m.total_tokens || 0), 0);
   const top = [...models].sort((a, b) => b.total_tokens - a.total_tokens).slice(0, 4);
   const restT = mt - top.reduce((a, m) => a + m.total_tokens, 0);
-  const shades = ["var(--c-blue)", "var(--c-purple)", "var(--c-cyan)", "var(--c-amber)"];
+  const shades = ["var(--d1)", "var(--d2)", "var(--d3)", "var(--d4)"];
 
   return (
     <section className="card up">
@@ -80,7 +80,7 @@ export function UsageProfile({ daily, models, actions }: { daily: ProfileDay[]; 
           <span className="up-k">模型构成</span>
           <div className="up-mbar">
             {top.map((m, i) => <i key={`${m.engine}:${m.model}`} style={{ width: `${(m.total_tokens / mt) * 100}%`, background: shades[i] }} title={`${m.model}：${fmt(m.total_tokens)}`} />)}
-            {restT > 0 && <i style={{ width: `${(restT / mt) * 100}%`, background: "var(--t4)" }} />}
+            {restT > 0 && <i style={{ width: `${(restT / mt) * 100}%`, background: "var(--chip)" }} />}
           </div>
           <div className="up-mlegend">
             {top.map((m, i) => (
@@ -92,7 +92,7 @@ export function UsageProfile({ daily, models, actions }: { daily: ProfileDay[]; 
             ))}
             {restT > 0 && (
               <span>
-                <i style={{ background: "var(--t4)" }} />
+                <i style={{ background: "var(--chip)" }} />
                 <b>其他 {models.length - top.length} 个</b>
                 <em>{Math.round((restT / mt) * 100)}%</em>
               </span>

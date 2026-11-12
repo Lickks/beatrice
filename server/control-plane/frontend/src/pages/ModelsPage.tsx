@@ -436,7 +436,7 @@ export default function ModelsPage() {
                           <b>{v.oneshot && <span className="mp-star" title="辅助模型">★</span>}{v.name}</b>
                           <small className="mono">{m.id}</small>
                         </span>
-                        {(v.manual || v.overridden) && <span className="tag purple" title={v.manual ? "管理员手工加进目录的模型" : "显示名、上下文或档位被管理员改过"}>{v.manual ? "手工添加" : "已覆盖"}</span>}
+                        {(v.manual || v.overridden) && <span className="tag" title={v.manual ? "管理员手工加进目录的模型" : "显示名、上下文或档位被管理员改过"}>{v.manual ? "手工添加" : "已覆盖"}</span>}
                       </div>
                       <dl className="ent-kv">
                         <div><dt>上下文</dt><dd>{v.window ? fmtWindow(v.window) : "-"}</dd></div>

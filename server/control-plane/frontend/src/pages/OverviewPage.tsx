@@ -429,7 +429,6 @@ export default function OverviewPage() {
           <RankCard
             title={`消耗排行 · ${rangeLabel}`}
             desc=""
-            hue={rankTab === "account" ? "green" : "blue"}
             empty={usage.err ? `读取失败：${usage.err}` : usage.data ? "所选范围内暂无用量" : "加载中…"}
             actions={
               <>

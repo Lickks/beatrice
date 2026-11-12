@@ -155,7 +155,7 @@
 /* 节点卡片墙 */
 .ent .ent-meter > span:last-child { min-width: 0; }
 .ent .meter .bar { height: 6px; border-radius: 3px; }
-.ent .meter .bar i { background: var(--ok); border-radius: 3px; }
+.ent .meter .bar i { background: var(--d1); border-radius: 3px; }
 .ent .meter .bar i.warn { background: var(--warn); }
 .ent .meter .bar i.bad { background: var(--bad); }
 .ent .meter .v { color: var(--t1); }
@@ -180,15 +180,15 @@ button.nodes-risk:hover:not(:disabled) { background: var(--hover); }
 @media (max-width: 1100px) { .nodes-split { grid-template-columns: 1fr; } .nodes-aside { position: static; } }
 
 /* 节点卡：住户 */
-.tn { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 10px; background: var(--hover-soft); border: 1px solid var(--line); }
+.tn { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 10px; background: var(--card-soft); }
 .tn-none { margin: 0; font-size: 12px; color: var(--t3); }
 .tn-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--t2); }
 .tn-bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--chip); }
 .tn-bar i, .tn-legend i { display: block; }
 .tn-bar i { height: 100%; min-width: 2px; border-right: 1px solid var(--card); }
-.a1 { background: var(--ok); } .a2 { background: color-mix(in srgb, var(--ok) 70%, transparent); } .a3 { background: color-mix(in srgb, var(--ok) 48%, transparent); } .a4 { background: color-mix(in srgb, var(--ok) 30%, transparent); }
-.rest { background: color-mix(in srgb, var(--ok) 18%, transparent); }
-.sys { background: var(--t4); } .free { background: var(--chip); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.a1 { background: var(--d1); } .a2 { background: var(--d2); } .a3, .a4 { background: var(--d3); }
+.rest { background: var(--d3); }
+.sys { background: var(--d4); } .free { background: none; box-shadow: inset 0 0 0 1px var(--line-strong); }
 .tn-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--t3); }
 .tn-legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .tn-legend i { width: 8px; height: 8px; border-radius: 2px; }
@@ -196,7 +196,7 @@ button.nodes-risk:hover:not(:disabled) { background: var(--hover); }
 .tn-avas { display: flex; flex: none; }
 .tn-ava { width: 22px; height: 22px; margin-left: -6px; display: grid; place-items: center; border-radius: 50%; font-size: 10.5px; font-weight: 600; color: var(--t2); background: var(--chip); box-shadow: 0 0 0 2px var(--card); }
 .tn-ava:first-child { margin-left: 0; }
-.tn-ava.on { color: var(--ok); box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px var(--ok); }
+.tn-ava.on { color: var(--t1); }
 .tn-ava.more { font-size: 10px; color: var(--t3); }
 .tn-note { min-width: 0; font-size: 11.5px; color: var(--t3); line-height: 1.45; }
 .tn-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
@@ -212,7 +212,7 @@ button.nodes-risk:hover:not(:disabled) { background: var(--hover); }
 /* 节点详情：谁在吃这台机器 */
 .lm { padding: 0; overflow: hidden; margin-bottom: 12px; }
 .lm-head { padding: 12px 18px; border-bottom: 1px solid var(--line-soft); }
-.lm-head h2 { margin: 0; font-size: 14.5px; font-weight: 650; }
+.lm-head h2 { margin: 0; font-size: 14px; font-weight: 600; }
 .lm-head p { margin: 2px 0 0; font-size: 12px; color: var(--t3); }
 .lm-body { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px 8px; }
 .lm-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) minmax(180px, 34%); align-items: center; gap: 14px; }

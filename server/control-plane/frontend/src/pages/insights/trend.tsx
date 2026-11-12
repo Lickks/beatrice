@@ -121,8 +121,8 @@ function AreaChart({ rows, prev, metric, granularity, focus }: { rows: DailyRow[
         <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`${metric.label}趋势`}>
           <defs>
             <linearGradient id="area-fill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" style={{ stopColor: "var(--ok)", stopOpacity: 0.32 }} />
-              <stop offset="100%" style={{ stopColor: "var(--ok)", stopOpacity: 0.02 }} />
+              <stop offset="0%" style={{ stopColor: "var(--t1)", stopOpacity: 0.1 }} />
+              <stop offset="100%" style={{ stopColor: "var(--t1)", stopOpacity: 0 }} />
             </linearGradient>
           </defs>
           {area && <path d={area} fill="url(#area-fill)" />}

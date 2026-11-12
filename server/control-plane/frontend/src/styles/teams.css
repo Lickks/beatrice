@@ -29,34 +29,34 @@ button.team-cmp-row:hover:not(:disabled) { background: var(--hover-soft); }
 .team-cmp-bar { display: flex; gap: 2px; height: 8px; border-radius: 4px; background: var(--chip); overflow: hidden; }
 .team-cmp-bar.thin { flex: 1; height: 6px; }
 .team-cmp-bar i { display: block; height: 100%; border-radius: 4px; }
-.team-cmp-bar i.ok { background: var(--ok); } .team-cmp-bar i.bad { background: var(--bad); } .team-cmp-bar i.info { background: var(--c-blue); }
+.team-cmp-bar i.ok { background: var(--ok); } .team-cmp-bar i.bad { background: var(--bad); } .team-cmp-bar i.info { background: var(--d3); }
 .team-cmp-tok { display: flex; align-items: center; gap: 10px; }
 .team-cmp-tok .num { min-width: 64px; text-align: right; }
 
 /* 工位看板 */
 .seats { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
 .seat-row { display: flex; flex-wrap: wrap; gap: 6px; }
-.seat { --tc: var(--t4); width: 26px; height: 26px; display: grid; place-items: center; flex: none; border-radius: 7px; font-size: 11.5px; font-weight: 600; color: var(--tc); background: color-mix(in srgb, var(--tc) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tc) 35%, transparent); }
-.seat.busy { --tc: var(--ok); animation: seat-busy 1.6s ease-in-out infinite; }
-.seat.ready { --tc: var(--c-blue); } .seat.idle { --tc: var(--c-amber); } .seat.stuck { --tc: var(--bad-fg); } .seat.archived { --tc: var(--t4); opacity: .6; }
-@keyframes seat-busy { 50% { box-shadow: inset 0 0 0 1px var(--tc), 0 0 0 3px color-mix(in srgb, var(--tc) 18%, transparent); } }
-@media (prefers-reduced-motion: reduce) { .seat.busy { animation: none; } }
+.seat { --tc: var(--t4); width: 26px; height: 26px; display: grid; place-items: center; flex: none; border-radius: 7px; font-size: 11.5px; font-weight: 600; color: var(--t2); background: var(--chip); position: relative; }
+.seat::after { content: ''; position: absolute; right: -2px; bottom: -2px; width: 7px; height: 7px; border-radius: 50%; background: var(--tc); box-shadow: 0 0 0 2px var(--card); }
+.seat.busy { --tc: var(--ok); }
+.seat.ready { --tc: var(--t4); } .seat.idle { --tc: var(--c-amber); } .seat.stuck { --tc: var(--bad-fg); } .seat.archived { --tc: transparent; opacity: .55; }
+DELETE
 .seat-sum { color: var(--t3); }
 .seat-issues { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .seat-issues button { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 26px minmax(80px, auto) minmax(60px, auto) auto minmax(0, 1fr); align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; cursor: pointer; font-size: 13px; }
 .seat-issues button:hover { background: var(--hover-soft); }
 .seat-why { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--t3); }
-.team-ent .ent-head .ava { color: var(--c-purple); background: color-mix(in srgb, var(--c-purple) 13%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-purple) 24%, transparent); }
 .seat-issues-h { margin: 14px 0 0; font-size: 12px; color: var(--t3); }
 .seat-issues { margin-top: 6px; }
 
 /* 团队详情：工位卡 */
 .seat-board { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
-.seat-card { --tc: var(--t4); display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: radial-gradient(90% 90% at 100% 0%, color-mix(in srgb, var(--tc) 7%, transparent), transparent 70%), var(--card-soft); color: inherit; text-decoration: none; transition: border-color .15s; }
-.seat-card:hover { border-color: color-mix(in srgb, var(--tc) 45%, var(--line-strong)); }
-.seat-card.busy { --tc: var(--ok); } .seat-card.ready { --tc: var(--c-blue); } .seat-card.idle { --tc: var(--c-amber); } .seat-card.stuck { --tc: var(--bad-fg); border-color: color-mix(in srgb, var(--bad-fg) 35%, var(--line)); }
+.seat-card { --tc: var(--t4); display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: inherit; text-decoration: none; transition: border-color .15s; }
+.seat-card:hover { border-color: var(--line-strong); }
+.seat-card.busy { --tc: var(--ok); } .seat-card.idle { --tc: var(--c-amber); } .seat-card.stuck { --tc: var(--bad-fg); border-color: color-mix(in srgb, var(--bad-fg) 30%, var(--line)); }
 .seat-card-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .seat-card-top .seat { width: 32px; height: 32px; border-radius: 9px; font-size: 13px; }
+.seat-card-top .seat::after { content: none; }
 .seat-card-id { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .seat-card-id b { font-size: 13.5px; font-weight: 600; color: var(--t1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .seat-card-id small { font-size: 11.5px; color: var(--t3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -64,5 +64,5 @@ button.team-cmp-row:hover:not(:disabled) { background: var(--hover-soft); }
 .seat-card-runs { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--t3); }
 .seat-card-runs b { font-family: var(--font-num); color: var(--t1); }
 .seat-card-track { height: 4px; border-radius: 2px; background: var(--chip); overflow: hidden; }
-.seat-card-track i { display: block; height: 100%; background: var(--tc); border-radius: 2px; }
+.seat-card-track i { display: block; height: 100%; background: var(--d2); border-radius: 2px; }
 .seat-card-foot { display: flex; justify-content: space-between; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line-soft); font-size: 11.5px; color: var(--t3); }

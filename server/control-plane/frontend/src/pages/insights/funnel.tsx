@@ -40,18 +40,12 @@ export function Funnel({
         ))}
       </div>
       <svg className="funnel-svg" viewBox={`0 0 ${n * 100} ${H}`} preserveAspectRatio="none" aria-hidden>
-        <defs>
-          <linearGradient id="funnel-g" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" style={{ stopColor: "var(--ok)", stopOpacity: 0.9 }} />
-            <stop offset="100%" style={{ stopColor: "var(--ok)", stopOpacity: 0.45 }} />
-          </linearGradient>
-        </defs>
         {steps.map((s, i) => {
           const x = i * 100 + 2;
           const next = steps[i + 1];
           return (
             <g key={s.key} className={active === s.key ? "on" : ""} onClick={() => onPick?.(s.key)}>
-              <rect className="funnel-rect" x={x} y={y(s.value)} width={BAR} height={h(s.value)} rx={3} style={{ opacity: 1 - i * (0.35 / Math.max(1, n - 1)) }} />
+              <rect className="funnel-rect" x={x} y={y(s.value)} width={BAR} height={h(s.value)} rx={3} />
               {next && (
                 <polygon
                   className={`funnel-trap${drops[i]?.value ? " lost" : ""}${drops[i] && active === drops[i]!.key ? " on" : ""}`}

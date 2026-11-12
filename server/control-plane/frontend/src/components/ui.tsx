@@ -526,24 +526,8 @@ export function Stats({ children }: { children: ReactNode }) {
 }
 
 /** 指标带里的一格：标签、大数字、副行；icon 放在左侧图标块里，viz 是右侧的小图（Ring / 迷你图）。 */
-/** 指标类别的固定色调：同一类指标在所有页面同一个颜色（钱=琥珀、Token=蓝、人=紫、会话 / 运行=绿、节点 / 资源=青、模型=玫红）。 */
-export type Hue = "green" | "blue" | "amber" | "purple" | "cyan" | "rose";
-const HUE_RULES: [RegExp, Hue][] = [
-  [/费用|消费|美元|花费|\$|成本/, "amber"],
-  [/token/i, "blue"],
-  [/会话|运行|进程|任务|在线|活动/, "green"],
-  [/账号|员工|成员|人|用户|域/, "purple"],
-  [/节点|内存|磁盘|CPU|空间|工作区|容量|镜像|执行/i, "cyan"],
-  [/模型|目录|分组|引擎|发版|版本|配置/, "rose"],
-];
-export function hueOf(label: ReactNode): Hue | undefined {
-  const text = typeof label === "string" ? label : "";
-  return HUE_RULES.find(([re]) => re.test(text))?.[1];
-}
-
-export function Stat({ label, value, unit, sub, icon, viz, tone, hue, meta, onClick }: { label: ReactNode; value: ReactNode; unit?: ReactNode; sub?: ReactNode; icon?: ReactNode; viz?: ReactNode; /** 指标本身有好坏含义时才传：绿=健康，琥珀=要留意，红=有问题；会盖过类别色调 */ tone?: Tone; /** 类别色调，不传就按标签推断 */ hue?: Hue; /** 标题行右端的小字（如「余 52%」） */ meta?: ReactNode; onClick?: () => void }) {
-  const h = hue ?? hueOf(label);
-  const cls = `stat${tone ? ` tone-${tone}` : h ? ` hue-${h}` : ""}`;
+export function Stat({ label, value, unit, sub, icon, viz, tone, meta, onClick }: { label: ReactNode; value: ReactNode; unit?: ReactNode; sub?: ReactNode; icon?: ReactNode; viz?: ReactNode; /** 指标本身有好坏含义时才传：只有琥珀（要留意）、红（有问题）会上色 */ tone?: Tone; /** 标题行右端的小字（如「余 52%」） */ meta?: ReactNode; onClick?: () => void }) {
+  const cls = `stat${tone ? ` tone-${tone}` : ""}`;
   const body = (
     <>
       <span className="stat-top">
