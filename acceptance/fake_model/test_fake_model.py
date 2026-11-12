@@ -293,26 +293,19 @@ def test_recall_sees_fields_inside_double_encoded_exec_output(url):
     assert json.loads(post(url, "/v1/responses", body)[1])["output"][0]["content"][0]["text"] == "ACCT-1 ACCT-2"
 
 
-
-def test_claude_sleep_step_keeps_the_stream_alive(url, monkeypatch):
-    """要睡的那步先发开头、睡的时候往第一个内容块里发空增量：claude CLI 长时间收不到内容事件会放弃、原样重发。"""
-    import fake_model
-    monkeypatch.setattr(fake_model, "KEEPALIVE_SECONDS", 0.5)
-    script = 'ACC-FAKE [{"tool": "issue_get", "input": {"id": "S-1"}, "sleep": 2}]'
-    body = {"model": "m", "stream": True, "tools": CLAUDE_TOOLS,
-            "messages": [{"role": "user", "content": [{"type": "text", "text": script}]}]}
-    req = urllib.request.Request(url + "/v1/messages", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=10) as r:
-        first = r.readline()  # 不等睡完就拿到开头
-        assert first == b"event: message_start\n"
-        text = (first + r.read()).decode()
-    events = sse(text)
-    deltas = [e["delta"]["partial_json"] for e in events if e["type"] == "content_block_delta"]
-    assert len(deltas) > 2 and set(deltas[:-1]) == {""}, deltas  # 睡的时候发了空增量
-    assert json.loads("".join(deltas)) == {"name": "issue_get", "args": {"id": "S-1"}}  # 拼起来内容不变
-    assert [e["type"] for e in events][-3:] == ["content_block_stop", "message_delta", "message_stop"]
-
-    # 不是流式的请求照旧睡完再回整段 JSON
-    quick = [{"role": "user", "content": [{"type": "text", "text": 'ACC-FAKE [{"text": "slept", "sleep": 1}]'}]}]
-    _, text = post(url, "/v1/messages", {**body, "stream": False, "messages": quick})
-    assert json.loads(text)["content"][0]["text"] == "slept"
+def test_step_sleep_is_not_spent_on_the_tool_search_padding(url):
+    """claude 先替脚本垫一步 ToolSearch 再真调工具：这一步的 sleep 只睡在真调的那次，不睡两遍。"""
+    import time
+    deferred = [{"name": "Bash"}, {"name": "ToolSearch"}]
+    msgs = [{"role": "user", "content": "<system-reminder>deferred tools: mcp__beatrice_team__call_tool</system-reminder>"},
+            {"role": "user", "content": 'ACC-FAKE [{"tool": "issue_get", "input": {"issue_id": "X-1"}, "sleep": 1.5}]'}]
+    started = time.monotonic()
+    _, text = post(url, "/v1/messages", {"model": "m", "tools": deferred, "messages": msgs})
+    search = json.loads(text)["content"][0]
+    assert search["name"] == "ToolSearch" and time.monotonic() - started < 1, "垫的 ToolSearch 也睡了"
+    loaded = msgs + [{"role": "assistant", "content": [search]},
+                     {"role": "user", "content": [{"type": "tool_result", "tool_use_id": search["id"], "content": "loaded"}]}]
+    started = time.monotonic()
+    _, text = post(url, "/v1/messages", {"model": "m", "tools": deferred + [{"name": "mcp__beatrice_team__call_tool"}], "messages": loaded})
+    assert json.loads(text)["content"][0]["name"] == "mcp__beatrice_team__call_tool"
+    assert time.monotonic() - started >= 1.5, "真调工具那次没睡"

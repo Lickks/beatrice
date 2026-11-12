@@ -256,17 +256,10 @@ def _tool_use(name: str, args: dict) -> dict:
     return {"type": "tool_use", "id": f"toolu_acc{secrets.token_hex(8)}", "name": name, "input": args}
 
 
-def _sse(kind: str, data: dict) -> str:
-    return f"event: {kind}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+def anthropic_sse(model: str, content: list[dict], stop: str) -> bytes:
+    def ev(kind: str, data: dict) -> str:
+        return f"event: {kind}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
-
-#: 脚本让这一步睡很久时，每隔这么久往流里发一个空增量
-KEEPALIVE_SECONDS = 5.0
-
-
-def anthropic_sse_events(model: str, content: list[dict], stop: str) -> list[bytes]:
-    """一次回话的 SSE 事件，一个元素一个事件。"""
-    ev = _sse
     msg = {
         "id": f"msg_acc{secrets.token_hex(8)}", "type": "message", "role": "assistant", "model": model,
         "content": [], "stop_reason": None, "stop_sequence": None,
@@ -286,17 +279,7 @@ def anthropic_sse_events(model: str, content: list[dict], stop: str) -> list[byt
     out.append(ev("message_delta", {"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None},
                                     "usage": {"output_tokens": USAGE_OUT}}))
     out.append(ev("message_stop", {"type": "message_stop"}))
-    return [e.encode() for e in out]
-
-
-def anthropic_sse(model: str, content: list[dict], stop: str) -> bytes:
-    return b"".join(anthropic_sse_events(model, content, stop))
-
-
-def anthropic_empty_delta(block: dict) -> bytes:
-    """第一个内容块（下标 0）的空增量：拼进去内容不变，但 SDK 算一个事件。"""
-    delta = {"type": "text_delta", "text": ""} if block["type"] == "text" else {"type": "input_json_delta", "partial_json": ""}
-    return _sse("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": delta}).encode()
+    return "".join(out).encode()
 
 
 def anthropic_json(model: str, content: list[dict], stop: str) -> bytes:
@@ -573,15 +556,17 @@ class Handler(BaseHTTPRequestHandler):
         if path.endswith("/count_tokens"):
             self._send(200, "application/json", json.dumps({"input_tokens": USAGE_IN}).encode())
             return True
-        model = str(body.get("model", "acc-fake"))
         slept: list[float] = []
-        step = self._scripted(found, bool(body.get("tools")), slept.append if body.get("stream") else time.sleep)
+        step = self._scripted(found, bool(body.get("tools")), slept.append)
         if step is False:
             return True
         content, stop = anthropic_reply(step, body)
-        if slept:
-            self._anthropic_slow_stream(model, content, stop, sum(slept))
-        elif body.get("stream"):
+        # 替脚本垫的 ToolSearch 不算这一步（见 _only_tool_search），下一次请求才真正回这一步，sleep 留到那时；
+        # 两次都睡的话 claude 侧这一步睡两遍，比 codex 慢一倍
+        if content[0].get("name") != TOOL_SEARCH:
+            time.sleep(sum(slept))
+        model = str(body.get("model", "acc-fake"))
+        if body.get("stream"):
             self._send(200, "text/event-stream", anthropic_sse(model, content, stop))
         else:
             self._send(200, "application/json", anthropic_json(model, content, stop))
@@ -601,33 +586,6 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send(200, "application/json", json.dumps(_response(model, [item], "completed"), ensure_ascii=False).encode())
         return True
-
-    def _anthropic_slow_stream(self, model: str, content: list[dict], stop: str, seconds: float) -> None:
-        """脚本让这一步睡很久：先把开头发出去，睡的时候每隔几秒往第一个内容块里发一个空增量，睡完再发其余部分。
-
-        一直不发内容事件的话，claude CLI 的流空闲看门狗会放弃这次请求、原样重发，同一步又睡一遍（codex 不会）；
-        ping 不算数，SDK 把它滤掉了。
-        """
-        events = anthropic_sse_events(model, content, stop)
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Transfer-Encoding", "chunked")
-        self.end_headers()
-        self._chunk(events[0] + events[1])  # message_start + 第一个 content_block_start
-        end = time.monotonic() + seconds
-        while (left := end - time.monotonic()) > 0:
-            time.sleep(min(KEEPALIVE_SECONDS, left))
-            self._chunk(anthropic_empty_delta(content[0]))
-        self._chunk(b"".join(events[2:]))
-        self._end_chunks()
-
-    def _chunk(self, data: bytes) -> None:
-        self.wfile.write(f"{len(data):x}\r\n".encode() + data + b"\r\n")
-        self.wfile.flush()
-
-    def _end_chunks(self) -> None:
-        self.wfile.write(b"0\r\n\r\n")
-        self.wfile.flush()
 
     def _send(self, status: int, ctype: str, data: bytes) -> None:
         self.send_response(status)
@@ -657,8 +615,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Transfer-Encoding", "chunked")
         self.end_headers()
         while chunk := resp.read1(65536):  # SSE 要边收边发
-            self._chunk(chunk)
-        self._end_chunks()
+            self.wfile.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
+            self.wfile.flush()
+        self.wfile.write(b"0\r\n\r\n")
         conn.close()
 
 
