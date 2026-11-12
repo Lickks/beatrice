@@ -667,7 +667,7 @@ test("devEnvPrefix passes Beatrice product mode and control plane URL to Desktop
 	const prefix = devEnvPrefix(
 		{
 			AWB_PRODUCT_MODE: "1",
-			AWB_CONTROL_PLANE_URL: "http://10.0.9.217:8788",
+			AWB_CONTROL_PLANE_URL: "http://10.0.9.227:8788",
 			AWB_ACC_NO_BACKGROUND_THROTTLE: "1",
 		},
 		"win32",

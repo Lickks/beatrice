@@ -104,7 +104,7 @@ git worktree add -b task/<name> .task-worktrees/<name> Beatrice
 |---|---|---|
 | 开发工作区（Linux，本仓所在） | 写代码、commit、push；Python 单测、单文件 / 单包检查 | `Bash` |
 | 本机（用户 Windows，`D:\Document\项目管理系统\beatrice`） | 只 `pull` + 跑桌面客户端，不在这份检出上改代码 | `host_exec` |
-| 远程测试机（`10.0.9.217`） | Docker lab：CP、执行节点、MySQL | `beatrice_ssh`，主机 `测试服务器02` |
+| 远程测试机（`10.0.9.227`） | Docker lab：CP、执行节点、MySQL | `beatrice_ssh`，主机 `测试服务器01` |
 
 - 开发工作区和远程测试机上不起 Electron；桌面 UI、Windows 路径 / 进程、打包产物只能在本机验
 - desktop 全包 typecheck 峰值 6 GB，多个一起跑会把节点内存和磁盘压垮、所有会话一起断：只在跨 package、动构建 / schema / 协议、发版前跑，同账号自动排队；全量单测同样只在这些时候跑
@@ -133,7 +133,7 @@ ACC_LOCK_OWNER="<会话标题>" ACC_LOCK_WAIT=60 sh acceptance/ci/dev_lock.sh sh
 **客户端**（改了 main / preload、`client/packages/**` 里 main 侧的代码，或热替换后界面没变、白屏）：用 `host_exec`，`cwd` 为本机 `client` 目录，`shell: 'gitbash'`：
 
 ```bash
-ACC_LOCK_OWNER="<会话标题>" AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL=http://10.0.9.217:8787 AWB_ACC_NO_BACKGROUND_THROTTLE=1 \
+ACC_LOCK_OWNER="<会话标题>" AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL=http://10.0.9.227:8787 AWB_ACC_NO_BACKGROUND_THROTTLE=1 \
 sh ../acceptance/ci/dev_lock.sh bun run restart:desktop:remote --region=global --isolated=dev
 ```
 

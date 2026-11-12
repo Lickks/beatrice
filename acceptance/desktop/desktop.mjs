@@ -11,7 +11,7 @@ import * as nodeTest from 'node:test';
 
 export const APP_CHECKOUT = process.env.ACC_APP_CHECKOUT ?? 'D:/Document/项目管理系统/beatrice';
 export const CDP_URL = process.env.ACC_CDP_URL ?? 'http://127.0.0.1:9222';
-export const CP_URL = (process.env.ACC_CP_URL ?? 'http://10.0.9.217:8787').replace(/\/$/, '');
+export const CP_URL = (process.env.ACC_CP_URL ?? 'http://10.0.9.227:8787').replace(/\/$/, '');
 export const ADMIN_TOKEN = process.env.ACC_ADMIN_TOKEN ?? 'admin-docker-token';
 export const USER = process.env.ACC_USER ?? 'marcus';
 export const PASSWORD = process.env.ACC_PASSWORD ?? '123456Aa';

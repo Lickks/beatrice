@@ -6,7 +6,7 @@
 #
 # AWB_LAB_HOST 是「桌面客户端访问这套 lab 用的地址」,不是容器内部地址。
 # 本机 lab 用默认 127.0.0.1;lab 跑在远程测试机上时,在 .env.lab 里设成那台机器的
-# 可达地址(例如 10.0.9.217),否则 CP 下发给客户端的节点 public_url 会指向
+# 可达地址(例如 10.0.9.227),否则 CP 下发给客户端的节点 public_url 会指向
 # 127.0.0.1 —— 客户端直连节点(cc-mgr / fs/watch),那样必然连不上。
 #
 # Node credentials are development bootstrap values. Register the same values in

@@ -173,7 +173,7 @@ def seed(me: Node) -> dict[str, Any]:
 
     chat = must(me, "POST", f"/spaces/{sid}/chats", {"employee_id": be["id"], "title": "积分接口怎么分页"})
     must(me, "POST", f"/chats/{chat['id']}/messages",
-         {"content": "积分明细接口用 cursor 分页还是页码分页好？用三句话说结论和理由，不要调用工具。"})
+         {"content": "积分明细接口用 cursor 分页还是页码分页好？用三句话说结论和理由，不要调用工具。", "locale": "zh-CN"})
 
     goals = seed_goals(me, sid, squad=squad, fe=fe, be=be, qa=qa,
                        site_issues=[parent["id"], bug["id"]])
@@ -185,8 +185,8 @@ def seed(me: Node) -> dict[str, Any]:
 
 def seed_goals(me: Node, sid: str, *, squad: dict[str, Any], fe: dict[str, Any], be: dict[str, Any],
                qa: dict[str, Any], site_issues: list[str]) -> dict[str, Any]:
-    """目标（ADR-0036，五段）：一个小队负责的进行中目标（挂着官网任务，leader 真跑一轮），一个交给员工、还没开跑的目标，
-    一个已达成的目标。"""
+    """目标（ADR-0036，五段）：一个小队负责的进行中目标（挂着官网任务，leader 真跑一轮），一个交给员工、还没开跑的目标。
+    目标达成只由评估判，演示空间里不造已达成的目标。"""
 
     def goal(**body: Any) -> dict[str, Any]:
         return must(me, "POST", f"/spaces/{sid}/goals", {"token_budget": 2000000, **body})
@@ -218,13 +218,7 @@ def seed_goals(me: Node, sid: str, *, squad: dict[str, Any], fe: dict[str, Any],
         stop_if="要改订单库的表结构")
     quiet(points["id"])
 
-    old_site = goal(
-        title="旧版官网平滑下线", owner_type="employee", owner_id=fe["id"], due_date="2026-10-20",
-        description="旧链接全部 301 到新页面，搜索流量不掉。", done_when="旧链接 301 覆盖率 100%")
-    quiet(old_site["id"])
-    must(me, "POST", f"/goals/{old_site['id']}/achieve", {})
-
-    return {"site": site["id"], "points": points["id"], "achieved": old_site["id"]}
+    return {"site": site["id"], "points": points["id"]}
 
 
 def main() -> None:

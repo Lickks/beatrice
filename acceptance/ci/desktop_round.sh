@@ -37,7 +37,7 @@ base=$(cat "$state" 2>/dev/null || true)
 [ -n "$base" ] || { echo "没有上一轮验过的记录（$state），算不出本轮范围" >&2; exit 1; }
 echo "本轮范围 $(git rev-parse --short "$base")..$(git rev-parse --short "$sha")"
 
-(cd client && AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL="${ACC_CP_URL:-http://10.0.9.217:8787}" AWB_ACC_NO_BACKGROUND_THROTTLE=1 \
+(cd client && AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL="${ACC_CP_URL:-http://10.0.9.227:8787}" AWB_ACC_NO_BACKGROUND_THROTTLE=1 \
   bun run restart:desktop:remote --region=global --isolated=dev)
 
 files=$(git diff --name-only --diff-filter=AM "$base" "$sha" -- 'acceptance/desktop/*.test.mjs')
