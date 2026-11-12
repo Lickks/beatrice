@@ -75,11 +75,14 @@ def own_servers(doc: Any) -> dict[str, dict[str, Any]]:
     return flat
 
 
+def _enabled(entry: dict[str, Any]) -> bool:
+    return entry.get("enabled") is not False and entry.get("disabled") is not True
+
+
 def own_server_views(doc: Any) -> list[dict[str, Any]]:
     """它自己那份 MCP 的名称、连接方式、是否启用，不带配置本身（里面常带令牌）。"""
     servers = own_servers(doc)
-    return [{"name": name, "transport": transport_of(entry),
-             "enabled": entry.get("enabled") is not False and entry.get("disabled") is not True}
+    return [{"name": name, "transport": transport_of(entry), "enabled": _enabled(entry)}
             for name, entry in sorted(servers.items())]
 
 
@@ -113,7 +116,11 @@ def employee_mcp_servers(session: Session, employee: tm.TeamEmployee) -> dict[st
         .where(tm.TeamEmployeeMcpServer.employee_id == employee.user_id, tm.TeamEmployeeMcpServer.enabled.is_(True))
     ).all()
     merged = {name: dict(config) for name, config in rows if isinstance(config, dict) and config}
-    merged.update(own_servers(employee.mcp_config_json))
+    for name, entry in own_servers(employee.mcp_config_json).items():
+        if _enabled(entry):
+            merged[name] = entry
+        else:  # 自己那份停用了：这个名字整条不加载，也不退回用库里的同名条目
+            merged.pop(name, None)
     return merged
 
 
@@ -135,6 +142,8 @@ def _name(raw: Any) -> str:
         raise TeamError("name is required", "team_mcp_invalid")
     if not NAME_RE.match(name):
         raise TeamError("name may only contain letters, digits, hyphens, and underscores", "team_mcp_invalid")
+    if name == CONTAINER:  # 容器的保留名：当条目名会把整个容器（连同别的条目和凭证）删掉
+        raise TeamError(f"{CONTAINER} is reserved and cannot be used as a server name", "team_mcp_invalid")
     return name
 
 

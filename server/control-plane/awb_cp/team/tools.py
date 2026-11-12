@@ -2451,7 +2451,7 @@ def space_mcp_list(session: Session, ctx: TeamContext, ident: RunIdentity, args:
 
 @_tool("space_mcp_add", "mcp", "Add an MCP server to the team-space library (multica workspace mcp add). Owner or "
        "admin only. The config is write-only: it is never shown again. Assign it with employee_mcp_add.", {
-           "name": _p("string", "Letters, numbers, - and _"),
+           "name": _p("string", "Letters, numbers, - and _; not mcpServers (reserved)"),
            "config": _p("object", "stdio {command, args?, env?} or remote {url, headers?, type?}")},
        required=("name", "config"), visible=_mcp_writer)
 def space_mcp_add(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
@@ -2540,7 +2540,7 @@ def my_mcp_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: di
        "as a whole. Always install MCP servers this way, never with `claude mcp add` / `codex mcp add` or by "
        "editing ~/.claude.json / ~/.codex/config.toml: only servers saved here show up for your owner in Beatrice "
        "and can be managed there. Takes effect from your next run.", {
-           "name": _p("string", "Letters, numbers, - and _"),
+           "name": _p("string", "Letters, numbers, - and _; not mcpServers (reserved)"),
            "config": _p("object", "stdio {command, args?, env?} or remote {url, headers?, type?}")},
        required=("name", "config"), visible=_self_only)
 def my_mcp_set(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
@@ -2601,7 +2601,7 @@ def _own_mcp_write(session: Session, ctx: TeamContext, ident: RunIdentity, ref: 
        "one with the same name as a whole; takes effect from its next run. For a server the whole team space shares, "
        "use space_mcp_add + employee_mcp_add instead. Only for a person acting as themselves who may manage it.", {
            **_MCP_EMPLOYEE_REF,
-           "name": _p("string", "Letters, numbers, - and _"),
+           "name": _p("string", "Letters, numbers, - and _; not mcpServers (reserved)"),
            "config": _p("object", "stdio {command, args?, env?} or remote {url, headers?, type?}")},
        required=("employee", "name", "config"), visible=_person)
 def employee_own_mcp_set(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:

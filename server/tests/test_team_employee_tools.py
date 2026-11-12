@@ -317,3 +317,30 @@ def test_own_and_local_mcp() -> None:
     assert [x["name"] for x in e.ok(solo, "employee_own_mcp_list", sp)["servers"]] == ["acc"]
     assert e.ok(solo, "employee_own_mcp_remove", {**sp, "name": "acc"}) == {"servers": []}
     assert e.ok(solo, "employee_local_mcp_list", sp) == {"servers": [{"name": "cli", "engine": "claude"}]}
+
+
+def test_mcp_servers_is_a_reserved_name_and_never_wipes_the_others() -> None:
+    """条目名叫 mcpServers 会被当成整个容器删掉，连同别的条目和凭证：服务端直接拒绝这个名字。"""
+    from test_team_solo_tools import SoloEnv
+
+    e = SoloEnv()
+    solo, sp = e.solo_token(), {"space": e.space, "employee": e.emp}
+    e.ok(solo, "employee_own_mcp_set", {**sp, "name": "keep", "config": {"command": "npx", "env": {"TOKEN": "s"}}})
+    r = e.call(solo, "employee_own_mcp_set", {**sp, "name": "mcpServers", "config": {"command": "x"}})
+    assert r.status_code == 400 and r.json()["code"] == "team_mcp_invalid"
+    assert [x["name"] for x in e.ok(solo, "employee_own_mcp_list", sp)["servers"]] == ["keep"]
+
+
+def test_disabled_own_mcp_is_not_loaded_into_runs() -> None:
+    """自己那份里标了停用的 MCP：列表里显示停用，派发时也真的不加载（同名的库条目也不顶上）。"""
+    from awb_cp.team.mcp import employee_mcp_servers
+
+    from test_team_solo_tools import SoloEnv
+
+    e = SoloEnv()
+    with e.h.ctx.session() as s:
+        emp = s.get(tm.TeamEmployee, e.emp)
+        emp.mcp_config_json = {"mcpServers": {"on": {"command": "a"}, "off": {"command": "b", "disabled": True},
+                                              "off2": {"url": "https://x", "enabled": False}}}
+        s.flush()
+        assert sorted(employee_mcp_servers(s, emp)) == ["on"]
