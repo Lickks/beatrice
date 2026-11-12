@@ -30,10 +30,17 @@ A, B = 39001, 39002
 
 
 @pytest.fixture()
-def trees(tmp_path: Path):
-    """A、B 两个 operator 的个人目录（0700，各归各），B 里放一个哨兵文件。"""
-    os.chmod(tmp_path, 0o755)
-    a, b = tmp_path / "a", tmp_path / "b"
+def trees():
+    """A、B 两个 operator 的个人目录（0700，各归各），B 里放一个哨兵文件。
+
+    不用 pytest 的 tmp_path：它的上级目录是 root 0700，A 连自己的目录都进不去，用例会因为错的原因通过。
+    """
+    import shutil
+    import tempfile
+
+    base = Path(tempfile.mkdtemp(prefix="acc-fsid-", dir="/tmp"))
+    os.chmod(base, 0o755)
+    a, b = base / "a", base / "b"
     for root, uid in ((a, A), (b, B)):
         root.mkdir(mode=0o700)
         os.chown(root, uid, uid)
@@ -41,7 +48,8 @@ def trees(tmp_path: Path):
     secret.write_text("B-SECRET")
     os.chown(secret, B, B)
     os.chmod(secret, 0o600)
-    return a, b, secret
+    yield a, b, secret
+    shutil.rmtree(base)
 
 
 def _ctx(uid: int) -> SimpleNamespace:
@@ -66,6 +74,10 @@ def test_rpc_handlers_cannot_follow_links_into_another_operator(trees, monkeypat
         return Path(params["path"]).read_text()
 
     router = _router_with("acc_read", read, monkeypatch)
+    mine = a / "mine"
+    mine.write_text("A-OWN")
+    os.chown(mine, A, A)
+    assert router.dispatch(_ctx(A), "acc_read", {"path": str(mine)}) == "A-OWN"  # 自己的文件照常读得到
     for path in (a / "link", a / "dirlink" / "secret", secret):
         with pytest.raises(PermissionError):
             router.dispatch(_ctx(A), "acc_read", {"path": str(path)})
