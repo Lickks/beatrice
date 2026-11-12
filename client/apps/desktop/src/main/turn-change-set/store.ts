@@ -20,7 +20,7 @@ import type {
   TurnChangeSetUpdatedPayload,
   TurnChangeWorkspaceState,
 } from '../../shared/turnChangeSet.js';
-import { TURN_CHANGE_SET_MAX_DIFF_BYTES } from '../../shared/turnChangeSet.js';
+import { TURN_CHANGE_SET_DIFF_TIMEOUT_MS, TURN_CHANGE_SET_MAX_DIFF_BYTES } from '../../shared/turnChangeSet.js';
 import type { FileDiff } from '../../shared/gitReviewWire.js';
 import { parseDiffs, summarizeDiffs, filterSensitiveDiffBlocks, safeRelativeTarget, MAX_SUMMARY_FILES, projectTurnChangeSet, summarizeTurnChangeSet, detailTurnChangeSet } from './projection.js';
 import { GitRunError, runGit } from '../git-review/gitRunner.js';
@@ -1008,7 +1008,7 @@ function createCapturedFilePatch(
   afterExists: boolean,
   afterText: string,
   afterMode: number | null,
-): string {
+): string | null {
   const oldName = file.beforeExists ? `a/${file.relativePath}` : '/dev/null';
   const newName = afterExists ? `b/${file.relativePath}` : '/dev/null';
   const mode = !file.beforeExists && afterExists
@@ -1018,10 +1018,16 @@ function createCapturedFilePatch(
       : file.beforeExists && afterExists && gitFileMode(file.beforeMode) !== gitFileMode(afterMode)
         ? `old mode ${gitFileMode(file.beforeMode)}\nnew mode ${gitFileMode(afterMode)}\n`
         : '';
+  // 整个重写的大文件 Myers 会退化成秒级到分钟级的同步计算，卡住整个主进程：算不完就不内联这个文件
+  const body = createTwoFilesPatch(oldName, newName, file.beforeText, afterText, '', '', {
+    context: 3,
+    timeout: TURN_CHANGE_SET_DIFF_TIMEOUT_MS,
+  });
+  if (body === undefined) return null;
   return [
     `diff --git a/${file.relativePath} b/${file.relativePath}\n`,
     mode,
-    createTwoFilesPatch(oldName, newName, file.beforeText, afterText, '', '', { context: 3 }),
+    body,
   ].join('');
 }
 
@@ -1046,6 +1052,10 @@ async function buildCapturedPatch(pending: PendingTurnChangeSet): Promise<string
     afterImageBytes += byteLength(after.text);
     if (file.beforeExists === after.exists && file.beforeText === after.text) continue;
     const nextPatch = createCapturedFilePatch(file, after.exists, after.text, after.mode);
+    if (nextPatch === null) {
+      addIncompleteReason(pending, 'diff-too-large');
+      continue;
+    }
     if (byteLength(unifiedDiff) + byteLength(nextPatch) > TURN_CHANGE_SET_MAX_DIFF_BYTES) {
       addIncompleteReason(pending, 'diff-too-large');
       break;

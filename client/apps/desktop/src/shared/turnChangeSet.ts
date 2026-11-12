@@ -1,6 +1,8 @@
 import type { DiffChangeKind, FileDiff } from './gitReviewWire';
 
 export const TURN_CHANGE_SET_MAX_DIFF_BYTES = 12 * 1024 * 1024;
+/** 单个文件生成 patch 的同步计算上限：主进程里跑，超了就不内联这个文件的 diff */
+export const TURN_CHANGE_SET_DIFF_TIMEOUT_MS = 250;
 
 export type TurnChangeProvider = 'codex' | 'claude-code' | 'pi';
 export type TurnChangeSetState = 'complete' | 'partial';

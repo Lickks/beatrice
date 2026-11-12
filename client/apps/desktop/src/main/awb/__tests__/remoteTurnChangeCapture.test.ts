@@ -326,4 +326,31 @@ describe('remoteTurnChangeCapture (per-path, original semantics)', () => {
     expect(ingestRemoteTurnChangeSet).toHaveBeenCalledTimes(1);
     clearAwbRemoteTurnChangeCapture('sess-1');
   });
+
+  it('a whole-file rewrite too slow to diff is skipped instead of freezing the main process', async () => {
+    await beginAwbRemoteTurnChangeCapture({
+      sessionId: 'sess-1',
+      workDir: 'awb://agentim-recon-3',
+      anchorClientId: 'client-1',
+      agentKind: 'claude-code',
+    });
+    // 1 万行整个重写：不设上限时 jsdiff 要算几十秒
+    const before = Array.from({ length: 10_000 }, (_, i) => `old line ${i}\n`).join('');
+    const after = Array.from({ length: 10_000 }, (_, i) => `new line ${i}\n`).join('');
+    recordAwbRemotePreimage('sess-1', 'big.txt', { exists: true, text: before });
+    recordAwbRemotePreimage('sess-1', 'small.txt', { exists: true, text: 'old\n' });
+    awbReadFile.mockImplementation(async (_workdir: string, rel: string) =>
+      rel === 'big.txt' ? { content: after, size: after.length } : { content: 'new\n', size: 4 },
+    );
+    const started = performance.now();
+    await finalizeAwbRemoteTurnChangeCapture('sess-1', 'complete', 'turn-1');
+    expect(performance.now() - started).toBeLessThan(3_000);
+    const ingested = ingestRemoteTurnChangeSet.mock.calls[0]?.[0] as unknown as {
+      unifiedDiff: string;
+      incompleteReasons: string[];
+    };
+    expect(ingested.incompleteReasons).toContain('diff-too-large');
+    expect(ingested.unifiedDiff).not.toContain('big.txt');
+    expect(ingested.unifiedDiff).toContain('small.txt');
+  });
 });

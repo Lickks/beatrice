@@ -24,7 +24,7 @@ import {
   type TurnChangeSetWorkspaceLease,
 } from '../turn-change-set/store.js';
 import type { TurnChangeIncompleteReason, TurnChangeProvider } from '../../shared/turnChangeSet.js';
-import { TURN_CHANGE_SET_MAX_DIFF_BYTES } from '../../shared/turnChangeSet.js';
+import { TURN_CHANGE_SET_DIFF_TIMEOUT_MS, TURN_CHANGE_SET_MAX_DIFF_BYTES } from '../../shared/turnChangeSet.js';
 import { detectSensitivePath } from '../security/sensitivePath.js';
 import { awbAttachmentWorkdir, resolveAwbBackedWorkdir } from '../../shared/awbProfile.js';
 import { awbReadFile, parseAwbWorkdir } from './fsBridge.js';
@@ -294,7 +294,7 @@ function createCapturedFilePatch(
   file: CapturedAwbFile,
   afterExists: boolean,
   afterText: string,
-): string {
+): string | null {
   const oldName = file.beforeExists ? `a/${file.relativePath}` : '/dev/null';
   const newName = afterExists ? `b/${file.relativePath}` : '/dev/null';
   const mode =
@@ -303,10 +303,16 @@ function createCapturedFilePatch(
       : file.beforeExists && !afterExists
         ? 'deleted file mode 100644\n'
         : '';
+  // 整个重写的大文件 Myers 会退化成秒级到分钟级的同步计算，卡住整个主进程：算不完就不内联这个文件
+  const body = createTwoFilesPatch(oldName, newName, file.beforeText, afterText, '', '', {
+    context: 3,
+    timeout: TURN_CHANGE_SET_DIFF_TIMEOUT_MS,
+  });
+  if (body === undefined) return null;
   return [
     `diff --git a/${file.relativePath} b/${file.relativePath}\n`,
     mode,
-    createTwoFilesPatch(oldName, newName, file.beforeText, afterText, '', '', { context: 3 }),
+    body,
   ].join('');
 }
 
@@ -337,6 +343,10 @@ async function buildCapturedPatch(pending: PendingAwbCapture): Promise<string> {
       remaining -= afterBytes;
       if (file.beforeExists === after.exists && file.beforeText === after.text) continue;
       const nextPatch = createCapturedFilePatch(file, after.exists, after.text);
+      if (nextPatch === null) {
+        addIncomplete(pending, 'diff-too-large');
+        continue;
+      }
       if (byteLength(unifiedDiff) + byteLength(nextPatch) > TURN_CHANGE_SET_MAX_DIFF_BYTES) {
         addIncomplete(pending, 'diff-too-large');
         return unifiedDiff;
