@@ -433,6 +433,7 @@ def get_gateway_proxy() -> Any:
     return _gateway_proxy
 
 
+@root_only
 def build_child_env(
     settings: Settings,
     *,

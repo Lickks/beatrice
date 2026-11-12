@@ -25,16 +25,47 @@ from awb_node.workspace import worktree as worktree_mod
 log = logging.getLogger("awb.rpc")
 
 
-#: 整个方法以 root 跑的 RPC：它们干的是平台自己的事（读订阅 / 网关凭证、起 daemon、探模型目录），
-#: 不按 operator 给的路径读写文件。其余方法一律以 operator 身份执行（见 RpcRouter._fs_identity）；
-#: 新加的方法默认也是 operator 身份，要进这张表得说明它为什么必须 root、且不按路径碰 operator 目录。
-ROOT_RPC_METHODS = frozenset({
-    "model_list",
-    "agent_capabilities",
-    "model_oneshot",
-    "claude_subscription_usage",
-    "codex_subscription_usage",
-    "ccmgr_ensure",
+#: 每个 RPC 都必须归进下面两类之一（tests/test_fs_identity.py 校验没有漏的、没有重的）：
+#:
+#: - OPERATOR_FS_RPC_METHODS：按 operator 给的路径读写他自己目录里的文件。整个方法以 operator 身份执行
+#:   （见 RpcRouter._fs_identity）：operator 能把自己目录里任何一级换成软链，root 按路径操作就可能落到
+#:   别人的目录；换成 operator 身份后由内核按普通用户检查。方法里要碰平台自己 root-only 资源的那一步
+#:   （起进程、连 daemon socket、读节点凭证）由那个函数自己 ``fs_identity.root_only``。
+#: - PLATFORM_RPC_METHODS：平台自己的事（会话 / 额度记账、凭证与模型目录、起进程与 daemon、远端 SSH 操作），
+#:   不按 operator 给的路径读写他的目录，以 root 执行。
+#:
+#: 新加方法时想清楚它属于哪一类；碰 operator 目录里的文件就放第一类。
+OPERATOR_FS_RPC_METHODS = frozenset({
+    "workspace_create", "workspace_delete",
+    "review_evidence", "git_status", "git_check_ignore",
+    "savepoint_capture", "savepoint_marker", "savepoint_list", "savepoint_changed_paths",
+    "savepoint_restore", "savepoint_delete",
+    "fs_list", "fs_tree", "fs_grep", "fs_read", "fs_write", "fs_write_bytes", "fs_mkdir", "fs_rename",
+    "fs_delete", "fs_extract_archive", "personal_stat",
+    "skill_list", "skill_install", "skill_install_package", "skill_uninstall", "skill_set_enabled",
+    "skill_read", "skill_list_files", "skill_write",
+    "plugin_list", "plugin_install_package", "plugin_uninstall", "plugin_set_enabled",
+    "ssh_host_list", "ssh_host_add", "ssh_host_update", "ssh_host_remove", "ssh_host_test", "ssh_host_secret",
+    "ssh_project_add", "ssh_project_remove", "ssh_target_get", "ssh_target_set",
+    "team_solo_attach", "team_solo_detach",
+    "workflow_progress_get", "task_output_get", "transcript_list", "transcript_read",
+    "worktree_detect", "worktree_branches", "worktree_suggest_name", "worktree_create", "worktree_remove",
+    "subagent_settings_get", "subagent_settings_set",
+})
+
+PLATFORM_RPC_METHODS = frozenset({
+    "whoami", "workspace_list", "workspace_get",
+    # 起沙箱进程：命令本身在沙箱里以 operator 身份跑
+    "workspace_exec", "workspace_exec_syntax", "git_exec", "memory",
+    "model_oneshot", "model_list", "agent_capabilities",
+    "claude_subscription_usage", "codex_subscription_usage", "operator_usage", "quota_status",
+    "client_log_upload", "image_tool_attach",
+    "issue_list", "issue_get", "issue_create",
+    "session_create", "session_get", "session_set_resume", "session_set_engine",
+    "ccmgr_status", "ccmgr_ensure", "codex_status",
+    # 经本人 helper（operator 身份）操作远端主机，不碰本机 operator 目录
+    "ssh_fs_list", "ssh_fs_tree", "ssh_fs_stat", "ssh_fs_read", "ssh_fs_read_chunk", "ssh_fs_write",
+    "ssh_fs_write_chunk", "ssh_fs_mkdir", "ssh_fs_rename", "ssh_fs_delete",
 })
 
 
@@ -228,15 +259,12 @@ class RpcRouter:
 
     @staticmethod
     def _fs_identity(ctx: AuthContext, method: str):
-        """handler 默认以 operator 身份访问文件（见 awb_common.fs_identity）。
+        """读写 operator 目录的方法以 operator 身份执行（见 :data:`OPERATOR_FS_RPC_METHODS`）。
 
-        operator 能改自己目录里的任何一级，root 按路径去读写就可能顺着软链落到别人的目录。
         换成 operator 身份后由内核按普通用户检查：别人的 0700 目录一律 EACCES，新建的文件天生归 operator。
-        只有 :data:`ROOT_RPC_METHODS` 里的方法整体以 root 跑；其余方法里要碰平台自己 root-only
-        资源的那一步（起进程、连 daemon socket、修目录属主），由那个函数自己 ``as_root()``。
         """
         operator = ctx.operator
-        if method in ROOT_RPC_METHODS or operator is None:
+        if method not in OPERATOR_FS_RPC_METHODS or operator is None:
             return contextlib.nullcontext()
         if fs_identity.enabled() and (operator.unix_uid is None or operator.unix_gid is None):
             raise RpcError("operator has no unix identity on this node", "isolation_identity_missing", 503)

@@ -20,7 +20,7 @@ import pytest
 
 from awb_common import fs_identity
 from awb_common.ownership import chown_tree_to_operator, repair_ssh_tree_to_operator, write_operator_file
-from awb_node.rpc import ROOT_RPC_METHODS, RpcRouter
+from awb_node.rpc import OPERATOR_FS_RPC_METHODS, PLATFORM_RPC_METHODS, RpcRouter
 
 needs_root = pytest.mark.skipif(
     platform.system() != "Linux" or os.geteuid() != 0, reason="切换文件身份要在 Linux 上以 root 跑"
@@ -48,14 +48,15 @@ def _ctx(uid: int) -> SimpleNamespace:
     return SimpleNamespace(operator=SimpleNamespace(unix_uid=uid, unix_gid=uid, username=f"u{uid}"))
 
 
-def _router_with(method: str, handler) -> RpcRouter:
+def _router_with(method: str, handler, monkeypatch) -> RpcRouter:
     router = RpcRouter(object(), settings=object())
     router._methods[method] = handler
+    monkeypatch.setattr("awb_node.rpc.OPERATOR_FS_RPC_METHODS", OPERATOR_FS_RPC_METHODS | {method})
     return router
 
 
 @needs_root
-def test_rpc_handlers_cannot_follow_links_into_another_operator(trees) -> None:
+def test_rpc_handlers_cannot_follow_links_into_another_operator(trees, monkeypatch) -> None:
     a, b, secret = trees
     (a / "link").symlink_to(secret)
     (a / "dirlink").symlink_to(b)
@@ -64,7 +65,7 @@ def test_rpc_handlers_cannot_follow_links_into_another_operator(trees) -> None:
     def read(ctx, params):
         return Path(params["path"]).read_text()
 
-    router = _router_with("acc_read", read)
+    router = _router_with("acc_read", read, monkeypatch)
     for path in (a / "link", a / "dirlink" / "secret", secret):
         with pytest.raises(PermissionError):
             router.dispatch(_ctx(A), "acc_read", {"path": str(path)})
@@ -73,14 +74,14 @@ def test_rpc_handlers_cannot_follow_links_into_another_operator(trees) -> None:
 
 
 @needs_root
-def test_files_created_in_a_handler_belong_to_the_operator_without_chown(trees) -> None:
+def test_files_created_in_a_handler_belong_to_the_operator_without_chown(trees, monkeypatch) -> None:
     a, _, _ = trees
 
     def write(ctx, params):
         Path(params["path"]).write_text("x")
         return os.stat(params["path"]).st_uid
 
-    assert _router_with("acc_write", write).dispatch(_ctx(A), "acc_write", {"path": str(a / "new")}) == A
+    assert _router_with("acc_write", write, monkeypatch).dispatch(_ctx(A), "acc_write", {"path": str(a / "new")}) == A
 
 
 @needs_root
@@ -147,12 +148,15 @@ def test_other_threads_keep_root_while_one_thread_is_switched(trees) -> None:
     assert seen["other"] == "B-SECRET"
 
 
-def test_root_methods_are_registered_rpc_methods() -> None:
-    router = RpcRouter(object(), settings=object())
-    assert ROOT_RPC_METHODS <= set(router._methods)
+def test_every_rpc_method_is_classified_exactly_once() -> None:
+    """每个 RPC 都要想清楚：读写 operator 目录（以 operator 身份）还是平台操作（root）。漏分类就红。"""
+    methods = set(RpcRouter(object(), settings=object())._methods)
+    assert not (OPERATOR_FS_RPC_METHODS & PLATFORM_RPC_METHODS)
+    assert methods - OPERATOR_FS_RPC_METHODS - PLATFORM_RPC_METHODS == set()
+    assert (OPERATOR_FS_RPC_METHODS | PLATFORM_RPC_METHODS) - methods == set()
 
 
-def test_dispatch_switches_identity_except_for_root_methods(monkeypatch) -> None:
+def test_dispatch_switches_identity_only_for_operator_fs_methods(monkeypatch) -> None:
     entered: list[tuple[int, int]] = []
 
     class Recorder:
@@ -167,8 +171,8 @@ def test_dispatch_switches_identity_except_for_root_methods(monkeypatch) -> None
 
     monkeypatch.setattr(fs_identity, "as_operator", Recorder)
     router = RpcRouter(object(), settings=object())
-    router._methods["acc_noop"] = lambda ctx, params: "ok"
+    router._methods["fs_read"] = lambda ctx, params: "ok"
     router._methods["model_list"] = lambda ctx, params: "ok"
-    router.dispatch(_ctx(A), "acc_noop", {})
+    router.dispatch(_ctx(A), "fs_read", {})
     router.dispatch(_ctx(A), "model_list", {})
     assert entered == [(A, A)]

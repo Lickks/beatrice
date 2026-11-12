@@ -1068,24 +1068,18 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             if not stat.S_ISREG(info.st_mode):
                 os.close(fd)
                 raise fsmod.FsError("not a file", "fs_not_file")
-            stream = os.fdopen(fd, "rb")
             name = "".join(ch if 32 <= ord(ch) < 127 and ch not in {'"', "\\", ";"} else "_" for ch in target.name) or "download"
-
-            def file_chunks():
-                with stream:
-                    while block := stream.read(64 * 1024):
-                        yield block
-
             from starlette.background import BackgroundTask
 
-            return StreamingResponse(
-                file_chunks(),
+            # FileResponse 自己处理 Range（视频拖动、断点续传）。给它 /proc/self/fd/<fd>：
+            # 这个魔术链接重新打开的永远是上面以 operator 身份打开的那个文件，路径事后被换掉也不影响。
+            return FileResponse(
+                f"/proc/self/fd/{fd}",
+                stat_result=info,
                 media_type="application/octet-stream",
-                headers={
-                    "Content-Length": str(info.st_size),
-                    "Content-Disposition": f'attachment; filename="{name}"; filename*=UTF-8\'\'{quote(target.name, safe="")}',
-                },
-                background=BackgroundTask(stream.close),
+                filename=name,
+                headers={"Content-Disposition": f'attachment; filename="{name}"; filename*=UTF-8\'\'{quote(target.name, safe="")}'},
+                background=BackgroundTask(os.close, fd),
             )
         except RpcError as e:
             return _error(e)
