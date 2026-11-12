@@ -88,7 +88,14 @@ class SshFsForwardingTests(unittest.TestCase):
         self.assertEqual(self.calls[0][1], {"host": "web-1", "path": "/etc/hosts"})
 
     def test_write_forwards_content(self) -> None:
-        self.router.ssh_fs_write(self.ctx, {"host": "web-1", "path": "/a", "content": "hi"})
+        from awb_common.admin import platform_settings as ps
+
+        original = ps.ssh_upload_enabled
+        ps.ssh_upload_enabled = lambda: True  # type: ignore[assignment]
+        try:
+            self.router.ssh_fs_write(self.ctx, {"host": "web-1", "path": "/a", "content": "hi"})
+        finally:
+            ps.ssh_upload_enabled = original  # type: ignore[assignment]
         self.assertEqual(self.calls[0], ("fs_write", {"host": "web-1", "path": "/a", "content": "hi"}))
 
     def test_upload_ops_are_gated_by_the_admin_switch(self) -> None:
@@ -109,9 +116,23 @@ class SshFsForwardingTests(unittest.TestCase):
                 self.assertEqual(raised.exception.code, "ssh_upload_disabled")
             self.assertEqual(self.calls, [])
 
-            # The text save stays open — it is not an upload.
+            # The editor may still save a file that exists, but not create one.
+            def fake_call(_ctx, op, args):
+                self.calls.append((op, args))
+                if op == "fs_stat":
+                    if args["path"] == "/a":
+                        return {"path": "/a", "type": "file"}
+                    raise RpcError("no such file", "ssh_error")
+                return {"ok": True}
+
+            self.router._ssh_call = fake_call  # type: ignore[method-assign]
             self.router.ssh_fs_write(self.ctx, {"host": "web-1", "path": "/a", "content": "hi"})
-            self.assertEqual(self.calls[0][0], "fs_write")
+            self.assertEqual([c[0] for c in self.calls], ["fs_stat", "fs_write"])
+            self.calls.clear()
+            with self.assertRaises(RpcError) as raised:
+                self.router.ssh_fs_write(self.ctx, {"host": "web-1", "path": "/new.sh", "content": "hi"})
+            self.assertEqual(raised.exception.code, "ssh_upload_disabled")
+            self.assertEqual([c[0] for c in self.calls], ["fs_stat"])
         finally:
             ps.ssh_upload_enabled = original  # type: ignore[assignment]
 

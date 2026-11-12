@@ -2216,16 +2216,34 @@ class RpcRouter:
         return self._ssh_fs(ctx, "fs_read_chunk", params, ("path", "offset", "length"))
 
     def ssh_fs_write(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Text save from the editor. With uploads off it may only overwrite an existing file."""
+        from awb_common.admin import platform_settings as ps
+
+        if not ps.ssh_upload_enabled():
+            try:
+                info = self._ssh_fs(ctx, "fs_stat", params, ("path",))
+                kind = info.get("type") if isinstance(info, dict) else None
+            except RpcError as e:
+                if e.code == "bad_params":
+                    raise
+                kind = f"unavailable ({e})"
+            if kind != "file":
+                raise RpcError(
+                    f"uploading to SSH projects is disabled by the platform admin; only existing files "
+                    f"can be saved (target: {kind})",
+                    "ssh_upload_disabled",
+                    403,
+                )
         return self._ssh_fs(ctx, "fs_write", params, ("path", "content"))
 
     def _require_ssh_upload(self) -> None:
         """Gate the ops that add, move or remove entries on the remote host.
 
         Server-side is the real gate — the desktop only hides the menu entries.
-        ``ssh_fs_write`` stays ungated: that one is the editor saving a file the
-        user already opened, not a local file being pushed onto the remote. The
-        same line covers mkdir / rename / delete: they change what is on the
-        customer's machine, which is what the admin switch decides.
+        ``ssh_fs_write`` is the editor's save: with the switch off it may still
+        overwrite an existing file, never create one. The same line covers
+        mkdir / rename / delete: they change what is on the customer's machine,
+        which is what the admin switch decides.
         """
         from awb_common.admin import platform_settings as ps
 
