@@ -57,7 +57,11 @@ def scan(ws: str) -> None:
     known = (json.load(sys.stdin) or {}).get("known") or {}
     files: dict[str, dict] = {}
     skipped: list[dict] = []
+    # 读不到、是软链的也记进 skipped：push 拿「这次没扫到」当「用户删了」之前要先排除它们，不然会删掉共享端的正常文件
     for root, dirs, names in os.walk(ws, followlinks=False):
+        for d in dirs:
+            if not ignored(d, True) and os.path.islink(os.path.join(root, d)):
+                skipped.append({"path": os.path.relpath(os.path.join(root, d), ws).replace(os.sep, "/"), "reason": "link"})
         dirs[:] = sorted(d for d in dirs if not ignored(d, True) and not os.path.islink(os.path.join(root, d)))
         for name in sorted(names):
             full = os.path.join(root, name)
@@ -67,8 +71,12 @@ def scan(ws: str) -> None:
             try:
                 st = os.lstat(full)
             except OSError:
+                skipped.append({"path": rel, "reason": "unreadable"})
                 continue
-            if not os.path.isfile(full) or os.path.islink(full):
+            if stat.S_ISLNK(st.st_mode):
+                skipped.append({"path": rel, "reason": "link"})
+                continue
+            if not stat.S_ISREG(st.st_mode):
                 continue
             if safe_rel(rel) is None or len(rel) > 512:
                 skipped.append({"path": rel, "reason": "bad_name"})
@@ -81,7 +89,7 @@ def scan(ws: str) -> None:
             try:
                 files[rel] = {"sha": sha or sha_of(full), "size": st.st_size, "mtime_ns": st.st_mtime_ns}
             except OSError:
-                continue
+                skipped.append({"path": rel, "reason": "unreadable"})
     json.dump({"files": files, "skipped": skipped}, sys.stdout)
 
 

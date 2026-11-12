@@ -244,3 +244,80 @@ def test_root_pulled_files_are_owned_and_writable_by_operator(env: SimpleNamespa
         assert r.returncode == 0, r.stderr
     finally:
         shutil.rmtree(base, ignore_errors=True)
+
+
+def test_failed_catch_up_upload_leaves_workspace_and_base_untouched(env: SimpleNamespace) -> None:
+    """运行开始补传失败（配额满、PUT 一直失败）：不能再按共享端覆盖 / 删除工位，这些改动只在工位里有。"""
+    cp = FakeCP({"a.txt": b"1"})
+    pull(env, cp)
+    (env.ws / "a.txt").write_text("mine")
+    (env.ws / "new.txt").write_text("draft")
+    cp.fail_puts = True
+    with pytest.raises(shared_folder.SyncError):
+        pull(env, cp)
+    assert files(env.ws) == {"a.txt": b"mine", "new.txt": b"draft"} and cp.files == {"a.txt": b"1"}
+    cp.fail_puts = False  # 下一次能传了：照常补传，基线没被错误推进
+    pull(env, cp)
+    assert cp.files == {"a.txt": b"mine", "new.txt": b"draft"} and files(env.ws) == cp.files
+
+
+def test_synced_file_turned_into_symlink_is_not_deleted_upstream(env: SimpleNamespace, tmp_path: Path) -> None:
+    """同步过的文件这次扫描读不到（换成软链）：不是用户删了，共享端的不删，下次开始也不拿共享端的覆盖它。"""
+    cp = FakeCP({"a.txt": b"1", "b.txt": b"2"})
+    shared = pull(env, cp)
+    (tmp_path / "other").write_text("x")
+    (env.ws / "a.txt").unlink()
+    (env.ws / "a.txt").symlink_to(tmp_path / "other")
+    result = push(env, cp, shared)
+    assert cp.files == {"a.txt": b"1", "b.txt": b"2"} and result["applied"] == 0
+    assert {"path": "a.txt", "reason": "link"} in result["skipped"]
+    pull(env, cp)
+    assert (env.ws / "a.txt").is_symlink()
+
+
+def test_too_large_file_is_neither_deleted_upstream_nor_overwritten(env: SimpleNamespace,
+                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    """同步过的小文件涨过 512MiB：扫描跳过它，push 不删共享端那份，pull 也不拿旧版覆盖本地的大文件。"""
+    cp = FakeCP({"big.bin": b"small", "c.txt": b"c"})
+    shared = pull(env, cp)
+    (env.ws / "big.bin").write_bytes(b"now huge")
+    real = shared_folder.scan
+
+    def scan(op, ws, known):  # noqa: ANN001, ANN202
+        found = real(op, ws, known)
+        found["files"].pop("big.bin", None)
+        found["skipped"].append({"path": "big.bin", "reason": "too_large"})
+        return found
+
+    monkeypatch.setattr(shared_folder, "scan", scan)
+    result = push(env, cp, shared)
+    assert cp.files["big.bin"] == b"small" and result["ok"]
+    pull(env, cp)
+    assert (env.ws / "big.bin").read_bytes() == b"now huge"
+
+
+def test_content_changed_between_manifest_and_fetch_is_cached_under_its_real_hash(env: SimpleNamespace) -> None:
+    """拿清单和取内容之间别人改了：缓存只按真实哈希存，基线记写进工位的那份。"""
+    cp = FakeCP({"a.txt": b"v1"})
+    old_sha = sha(b"v1")
+    real_get = cp.get_bytes
+
+    def racing(path: str) -> bytes:
+        cp.files["a.txt"] = b"v2"  # 清单是 v1，取的时候已经是 v2
+        return real_get(path)
+
+    cp.get_bytes = racing  # type: ignore[method-assign]
+    pull(env, cp)
+    assert files(env.ws) == {"a.txt": b"v2"}
+    assert shared_folder.cache_get(env.settings, old_sha) is None
+    assert shared_folder.cache_get(env.settings, sha(b"v2")) == b"v2"
+    cp.get_bytes = real_get  # type: ignore[method-assign]
+    cp.puts.clear()
+    assert push(env, cp, pull(env, cp))["applied"] == 0 and cp.puts == []  # 基线对：不会把 v2 当成本地改动再传
+
+
+def test_poisoned_cache_entry_is_dropped(env: SimpleNamespace) -> None:
+    """旧版本按旧哈希存进去的错内容：读的时候对不上就删掉、当没命中。"""
+    path = shared_folder._cache_dir(env.settings) / sha(b"v1")  # noqa: SLF001
+    path.write_bytes(b"v2")
+    assert shared_folder.cache_get(env.settings, sha(b"v1")) is None and not path.exists()
