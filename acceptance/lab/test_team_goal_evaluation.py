@@ -283,8 +283,8 @@ def test_evaluation_on_ssh_project_finds_goal_not_met_and_next_iteration_starts(
             done_when = (f"In project `{project['title']}` (SSH host `{host_id}`, directory `{remote_dir}`), the file "
                          f"`acc-proof.txt` contains exactly `{secret}`.")
             # 同一份说明负责人和评估都会读到：负责人那一轮 sleep 占住令牌（报结论的工具它没有，调了就报错、无妨）；
-            # 评估那一轮接着报没达成
-            script = fake({"sleep": 90, "bash": "true"},
+            # 评估那一轮接着报没达成。评估也会先睡这一步，所以只睡到够用例拿令牌、交审计
+            script = fake({"sleep": 30, "bash": "true"},
                           {"tool": "goal_evaluation_report", "input": {
                               "verdict": "not_met", "summary": "acc: the target file does not contain the claimed value",
                               "items": [{"condition": f"{remote_dir}/acc-proof.txt contains {secret}", "met": False,
