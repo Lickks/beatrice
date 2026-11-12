@@ -114,7 +114,13 @@
       "deadline": "过了截止日期",
       "protected_paths": "改到了不许改的文件",
       "question": "数字员工提问",
-      "escalated": "换了几种办法都没进展"
+      "escalated": "换了几种办法都没进展",
+      "stop_condition": "碰到停止条件",
+      "evaluation_capped": "评估连续没通过",
+      "done_when_missing": "还没有达成条件",
+      "installed": "从模板装好待确认",
+      "manual": "手动暂停",
+      "owner_unavailable": "负责人没法再派活"
     }
   },
   "priorities": {

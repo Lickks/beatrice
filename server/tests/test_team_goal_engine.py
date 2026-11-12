@@ -927,3 +927,27 @@ def test_editing_done_conditions_during_evaluation_restarts_it() -> None:
     # 只改标题之类不动评估
     e.req("PATCH", f"/goals/{gid}", {"title": "Ship A now"})
     assert latest(e, gid).evaluation_run_id == again.evaluation_run_id
+
+
+def test_goal_whose_owner_can_no_longer_run_is_paused_not_left_spinning() -> None:
+    """负责人员工归档了：目标暂停（owner_unavailable）并告诉提出人，不在后台隔几小时空转一次。"""
+    e = Env()
+    gid = e.goal()["id"]
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamEmployee, e.emp).archived_at = iso()
+    e.set_goal(gid, next_iteration_at=None, wait_json=None)
+    step(e, gid)
+    goal = e.get(gid)
+    assert goal.paused_at and goal.pause_reason == "owner_unavailable"
+    assert e.detail(gid)["pause_reason"] == "owner_unavailable"
+
+
+def test_archiving_a_squad_hands_its_goals_to_the_leader() -> None:
+    """归档小队：它负责的、还在推进的目标照任务的口径转给原 leader，不会因为负责人没了停在那里。"""
+    e = Env()
+    sq = e.post(f"/spaces/{e.space}/squads", {"name": "Core", "leader_id": e.emp})["id"]
+    gid = e.goal(owner_type="squad", owner_id=sq)["id"]
+    r = e.req("DELETE", f"/squads/{sq}")
+    assert r.status_code == 200, r.text
+    goal = e.get(gid)
+    assert (goal.owner_type, goal.owner_id) == ("employee", e.emp) and not goal.paused_at

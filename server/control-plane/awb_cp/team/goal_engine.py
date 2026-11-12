@@ -50,8 +50,6 @@ log = logging.getLogger("awb.cp.team.goal_engine")
 
 #: 运行没跑成（节点掉线、额度……）、开轮入队失败时，隔这么久重开
 RETRY_SECONDS = 300
-#: 负责人那名员工叫不起来（停用、没权限）时，隔这么久再看
-UNRUNNABLE_SECONDS = 21600
 #: ponytail: 每个目标每小时最多自动开这么多轮（事件风暴兜底）；人发起的不受限
 AUTO_STARTS_PER_HOUR = 6
 #: 「在等」最多等多久再看一次（until 不能比这更远）
@@ -320,13 +318,17 @@ class GoalEngine:
         return last is not None and int(last.ladder_level or 0) >= 1
 
     def _runner(self, session: Session, goal: tm.TeamGoal) -> tuple[str, bool, str | None] | None:
-        """负责人落到的、现在能叫起来的数字员工；叫不起来就隔 :data:`UNRUNNABLE_SECONDS` 再看。"""
+        """负责人落到的、现在能叫起来的数字员工。叫不起来（员工 / 小队归档或删了、所有者停用、提出人没了调用权限）
+        都不是等一等会好的事：暂停目标并告诉提出人换负责人，不在后台空转。"""
+        from awb_cp.team import goals as g
+
         target = owner_target(session, goal)
         employee = session.get(tm.TeamEmployee, target[0]) if target else None
         if employee is None or not can_invoke_employee(session, employee, actor_type=ACTOR_SYSTEM, actor_id="",
                                                        originator_user_id=goal.proposer_id):
             log.info("goal %s: owner %s cannot be run", goal.id, target[0] if target else None)
-            goal.next_iteration_at = iso_after(UNRUNNABLE_SECONDS)
+            g.pause_goal(session, self.ctx, goal, "owner_unavailable",
+                         {"owner_type": goal.owner_type, "owner_id": goal.owner_id})
             return None
         return target
 

@@ -124,7 +124,8 @@
       "evaluation_capped": "連續 3 次評估都沒通過，目標已暫停",
       "done_when_missing": "還沒有達成條件，目標已暫停",
       "installed": "從範本裝好，等你看過再開工",
-      "manual": "目標已手動暫停，點「繼續」接著推進"
+      "manual": "目標已手動暫停，點「繼續」接著推進",
+      "owner_unavailable": "負責人已封存或無法再派工，目標已暫停；換個負責人後點「繼續」"
     },
     "budgetDetail": "已用 {{used}} / 上限 {{limit}} tokens。在右欄調高額度上限或清空成不限，目標就自動接著跑。",
     "deadlineDetail": "截止日期 {{date}} 已過。",

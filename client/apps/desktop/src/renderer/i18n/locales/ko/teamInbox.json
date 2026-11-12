@@ -114,7 +114,13 @@
       "deadline": "마감일 경과",
       "protected_paths": "수정 금지 파일 변경",
       "question": "AI 직원 질문",
-      "escalated": "여러 방법을 시도했지만 진전이 없습니다"
+      "escalated": "여러 방법을 시도했지만 진전이 없습니다",
+      "stop_condition": "중지 조건 충족",
+      "evaluation_capped": "평가 연속 불합격",
+      "done_when_missing": "달성 조건 없음",
+      "installed": "템플릿에서 설치됨",
+      "manual": "수동 일시 중지",
+      "owner_unavailable": "담당자를 실행할 수 없음"
     }
   },
   "priorities": {

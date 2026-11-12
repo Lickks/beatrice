@@ -114,7 +114,13 @@
       "deadline": "Past the due date",
       "protected_paths": "Protected files changed",
       "question": "Employee question",
-      "escalated": "Tried several ways without progress"
+      "escalated": "Tried several ways without progress",
+      "stop_condition": "Stop condition hit",
+      "evaluation_capped": "Evaluation failed repeatedly",
+      "done_when_missing": "No done conditions yet",
+      "installed": "Installed from a template",
+      "manual": "Paused manually",
+      "owner_unavailable": "Owner can no longer be run"
     }
   },
   "priorities": {

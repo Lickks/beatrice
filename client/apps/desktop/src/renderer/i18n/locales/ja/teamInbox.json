@@ -114,7 +114,13 @@
       "deadline": "期限超過",
       "protected_paths": "変更禁止ファイルを変更",
       "question": "AI 社員の質問",
-      "escalated": "いくつかの方法を試しても進展がありません"
+      "escalated": "いくつかの方法を試しても進展がありません",
+      "stop_condition": "停止条件に該当",
+      "evaluation_capped": "評価が連続で不合格",
+      "done_when_missing": "達成条件が未設定",
+      "installed": "テンプレートから導入済み",
+      "manual": "手動で一時停止",
+      "owner_unavailable": "担当者を実行できない"
     }
   },
   "priorities": {

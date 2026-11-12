@@ -114,7 +114,13 @@
       "deadline": "已過截止日期",
       "protected_paths": "改到了不許改的檔案",
       "question": "數位員工提問",
-      "escalated": "換了幾種辦法都沒進展"
+      "escalated": "換了幾種辦法都沒進展",
+      "stop_condition": "碰到停止條件",
+      "evaluation_capped": "評估連續沒通過",
+      "done_when_missing": "還沒有達成條件",
+      "installed": "從範本裝好待確認",
+      "manual": "手動暫停",
+      "owner_unavailable": "負責人無法再派工"
     }
   },
   "priorities": {

@@ -298,6 +298,15 @@ def archive_squad(session: Session, ctx: TeamContext, squad: tm.TeamSquad, user_
         autopilot.updated_at = now
         publish(session, "autopilot:updated", {"autopilot_id": autopilot.id}, space_id=squad.space_id,
                 actor_type=ACTOR_MEMBER, actor_id=user_id)
+    # 小队负责的目标：照任务转给原 leader；leader 也没了就留着，目标引擎发现叫不起来负责人会暂停并告诉提出人
+    if leader_alive:
+        from awb_cp.team import goals
+
+        for goal in list(session.scalars(select(tm.TeamGoal).where(
+                tm.TeamGoal.owner_type == ACTOR_SQUAD, tm.TeamGoal.owner_id == squad.id, tm.TeamGoal.status == "running"))):
+            prev = goals._snapshot(goal)  # noqa: SLF001 - 同 update_goal 的落库与通知，只是不复核调用权限（引擎会兜）
+            changes = goals._assign(goal, {"owner_type": ACTOR_EMPLOYEE, "owner_id": squad.leader_id})  # noqa: SLF001
+            goals._save(session, ctx, goal, prev, changes, actor_type=ACTOR_MEMBER, actor_id=user_id)  # noqa: SLF001
     squad.archived_at, squad.archived_by = now, user_id
     view = _touch(session, squad, user_id, "squad:deleted")
     return view

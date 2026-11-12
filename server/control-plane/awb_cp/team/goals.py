@@ -63,7 +63,7 @@ MAX_STALL_THRESHOLD = 50
 #: 连续这么多次评估没通过就暂停找人
 EVALUATION_CAP = 3
 PAUSE_REASONS = ("budget", "deadline", "question", "escalated", "stop_condition", "evaluation_capped",
-                 "done_when_missing", "installed", "manual")
+                 "done_when_missing", "installed", "manual", "owner_unavailable")
 VERDICTS = ("met", "not_met", "stop")
 #: 负责人每轮收尾交代的下一步（ADR-0047）
 NEXT_ACTIONS = ("continue", "wait")
