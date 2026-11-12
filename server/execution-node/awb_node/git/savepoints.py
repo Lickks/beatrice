@@ -112,6 +112,17 @@ def _chain_lock(root: Path, session_id: str) -> threading.Lock:
         return lock
 
 
+#: 每个 (仓库, 会话) 一份常驻的快照索引：同一会话的快照串行用它（见 :func:`_staged_tree`）
+_index_locks: dict[str, threading.Lock] = {}
+#: 多久没用的快照索引删掉（会话结束后没人再拍快照）
+_INDEX_IDLE_SEC = 7 * 86400
+
+
+def _index_lock(key: str) -> threading.Lock:
+    with _chain_locks_guard:
+        return _index_locks.setdefault(key, threading.Lock())
+
+
 def _cas_update_ref(root: Path, op: Operator, sid: str, commit: str, parent: str | None) -> bool:
     """``update-ref <ref> <new> <old>``: only lands if the ref is still at ``parent``.
 
@@ -358,9 +369,10 @@ def capture(
     Returns ``{"commit": <sha|None>, "tree": <sha>, "skipped": bool}``. ``commit``
     is None when ``skip_if_tree_equals`` matched — the chain is unchanged.
 
-    Plumbing only: a temporary index is seeded from HEAD, the worktree is staged
-    into it, and the resulting tree is committed with ``commit-tree``. HEAD, the
-    current branch, the user's index and the worktree are all untouched.
+    Plumbing only: the session's own index (kept between captures, see
+    :func:`_staged_tree`) is reset to HEAD, the worktree is staged into it, and
+    the resulting tree is committed with ``commit-tree``. HEAD, the current
+    branch, the user's index and the worktree are all untouched.
     """
     sid = _require_session_id(session_id)
     if kind not in VALID_KINDS:
@@ -374,71 +386,88 @@ def capture(
     head = _head_commit_or_none(root, op)
     branch = _current_branch(root, op) if head else None
 
-    fd, index_path = tempfile.mkstemp(prefix="sp-index-", dir=str(_state_dir(op)))
-    os.close(fd)
-    os.unlink(index_path)  # git requires the path not to exist for a fresh index
-    # mkstemp created it as root; hand it to the operator's dir owner instead by
-    # letting git create it. The parent dir is already operator-owned.
-    extra_env = {"GIT_INDEX_FILE": index_path}
-    try:
-        if head:
-            _run_ok(root, ["read-tree", head], op=op, extra_env=extra_env, what="read-tree")
-        else:
+    tree = _staged_tree(root, op, sid, head)
+    if skip_if_tree_equals:
+        base_proc = _run(root, ["rev-parse", f"{skip_if_tree_equals.strip()}^{{tree}}"], op=op)
+        if base_proc.returncode == 0:
+            base_tree = (base_proc.stdout or b"").decode().strip()
+            if base_tree and base_tree == tree:
+                return {"commit": None, "tree": tree, "skipped": True}
+
+    meta: dict[str, Any] = {
+        "sessionId": sid,
+        "kind": kind,
+        **({"anchor": anchor} if anchor else {}),
+        **(extra_meta or {}),
+    }
+    if branch:
+        meta["branch"] = branch
+    if head:
+        meta["baseHead"] = head
+    if baseline_commit:
+        meta["baselineCommit"] = baseline_commit
+
+    message = f"{label or kind}\n\n{build_trailer_block(meta)}"
+
+    # Read-tip -> commit-tree -> update-ref must be one atomic step: two
+    # concurrent captures for the same session (turn-end and the next
+    # turn-start commonly overlap) must not both build on the same parent
+    # and have the loser's commit vanish from the chain.
+    with _chain_lock(root, sid):
+        for _attempt in range(_CAS_RETRIES):
+            parent = savepoint_tip(root, op, sid)
+            commit_args = ["commit-tree", tree]
+            if parent:
+                commit_args += ["-p", parent]
+            commit_args += ["-m", message]
+            commit = _run_ok(root, commit_args, op=op, what="commit-tree").decode().strip()
+            if not commit:
+                raise SavepointError("commit-tree produced no commit", "git_error")
+            if _cas_update_ref(root, op, sid, commit, parent):
+                return {"commit": commit, "tree": tree, "skipped": False}
+        raise SavepointError("savepoint chain tip changed concurrently", "savepoint_conflict")
+
+
+def _staged_tree(root: Path, op: Operator, sid: str, head: str | None) -> str:
+    """把工作树整棵 stage 进这个会话自己的索引，返回树对象。HEAD、当前分支、用户的索引和工作树都不动。
+
+    索引在两次快照之间留着：``read-tree -m HEAD`` 换成 HEAD 的内容，内容没变的路径保留上次的文件状态（大小、修改
+    时间），``add -A`` 就只重读改过的文件。每次都从空索引起步的话，整个仓库的文件每次都要重新读一遍、算哈希。
+    """
+    import hashlib
+
+    state = _state_dir(op)
+    name = "sp-index-" + hashlib.sha256(f"{root}\0{sid}".encode()).hexdigest()[:24]
+    index_path = state / name
+    extra_env = {"GIT_INDEX_FILE": str(index_path)}
+    with _index_lock(name):
+        if not head:
             # Unborn HEAD: start from an empty index so `add -A` records every file.
             _run_ok(root, ["read-tree", "--empty"], op=op, extra_env=extra_env, what="read-tree")
-
+        elif not index_path.exists() or _run(root, ["read-tree", "-m", head], op=op, extra_env=extra_env).returncode:
+            index_path.unlink(missing_ok=True)  # 没有或读不了（损坏、半截）：从 HEAD 重新起一份
+            _run_ok(root, ["read-tree", head], op=op, extra_env=extra_env, what="read-tree")
         # `add -A` honours .gitignore, so node_modules / build output stay out.
         # It also records nested repos as gitlinks (submodule semantics) — the
         # same thing the local snapshot does.
         _run_ok(root, ["add", "-A"], op=op, extra_env=extra_env, what="add")
         tree = _run_ok(root, ["write-tree"], op=op, extra_env=extra_env, what="write-tree").decode().strip()
-        if not tree:
-            raise SavepointError("write-tree produced no tree", "git_error")
+    if not tree:
+        raise SavepointError("write-tree produced no tree", "git_error")
+    _prune_indexes(state, keep=name)
+    return tree
 
-        if skip_if_tree_equals:
-            base_proc = _run(root, ["rev-parse", f"{skip_if_tree_equals.strip()}^{{tree}}"], op=op)
-            if base_proc.returncode == 0:
-                base_tree = (base_proc.stdout or b"").decode().strip()
-                if base_tree and base_tree == tree:
-                    return {"commit": None, "tree": tree, "skipped": True}
 
-        meta: dict[str, Any] = {
-            "sessionId": sid,
-            "kind": kind,
-            **({"anchor": anchor} if anchor else {}),
-            **(extra_meta or {}),
-        }
-        if branch:
-            meta["branch"] = branch
-        if head:
-            meta["baseHead"] = head
-        if baseline_commit:
-            meta["baselineCommit"] = baseline_commit
+def _prune_indexes(state: Path, *, keep: str) -> None:
+    import time
 
-        message = f"{label or kind}\n\n{build_trailer_block(meta)}"
-
-        # Read-tip -> commit-tree -> update-ref must be one atomic step: two
-        # concurrent captures for the same session (turn-end and the next
-        # turn-start commonly overlap) must not both build on the same parent
-        # and have the loser's commit vanish from the chain.
-        with _chain_lock(root, sid):
-            for _attempt in range(_CAS_RETRIES):
-                parent = savepoint_tip(root, op, sid)
-                commit_args = ["commit-tree", tree]
-                if parent:
-                    commit_args += ["-p", parent]
-                commit_args += ["-m", message]
-                commit = _run_ok(root, commit_args, op=op, what="commit-tree").decode().strip()
-                if not commit:
-                    raise SavepointError("commit-tree produced no commit", "git_error")
-                if _cas_update_ref(root, op, sid, commit, parent):
-                    return {"commit": commit, "tree": tree, "skipped": False}
-            raise SavepointError("savepoint chain tip changed concurrently", "savepoint_conflict")
-    finally:
+    cutoff = time.time() - _INDEX_IDLE_SEC
+    for entry in state.glob("sp-index-*"):
         try:
-            os.unlink(index_path)
+            if entry.name != keep and entry.stat().st_mtime < cutoff:
+                entry.unlink()
         except OSError:
-            pass
+            continue
 
 
 def list_savepoints(root: Path, op: Operator, session_id: str) -> list[dict[str, Any]]:

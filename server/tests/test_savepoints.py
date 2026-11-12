@@ -415,3 +415,51 @@ class TrailerParseTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SessionIndexReuseTests(unittest.TestCase):
+    """同一会话的快照复用自己的索引（文件状态缓存留着，只重读改过的文件），拍出的树仍和工作树完全一致。"""
+
+    setUp = SavepointTests.setUp
+    tearDown = SavepointTests.tearDown
+
+    def _tree(self, kind: str = "turn-start") -> str:
+        return savepoints.capture(self.root, self.op, session_id="sess-idx", kind=kind)["tree"]
+
+    def _expected_tree(self) -> str:
+        """拿一份全新的索引对工作树 add -A：和每次从空索引起步的旧做法一样的结果。"""
+        env_index = Path(self.tmp.name) / "fresh-index"
+        env_index.unlink(missing_ok=True)
+        env = {"GIT_INDEX_FILE": str(env_index), "PATH": "/usr/bin:/bin"}
+        run = lambda *a: subprocess.run(["git", *a], cwd=str(self.root), env=env, capture_output=True,  # noqa: E731
+                                        text=True, check=True).stdout.strip()
+        run("read-tree", "HEAD")
+        run("add", "-A")
+        return run("write-tree")
+
+    def test_reused_index_tracks_edits_deletes_new_files_and_new_commits(self) -> None:
+        self.assertEqual(self._tree(), self._expected_tree())
+        indexes = list((Path(self.op.personal_root) / "state" / "beatrice-savepoints").glob("sp-index-*"))
+        self.assertEqual(len(indexes), 1)
+        (self.root / "seed.txt").write_text("edited\n", encoding="utf-8")
+        (self.root / "new.txt").write_text("new\n", encoding="utf-8")
+        self.assertEqual(self._tree("after-edit"), self._expected_tree())
+        (self.root / "new.txt").unlink()
+        (self.root / "seed.txt").write_text("seed\n", encoding="utf-8")
+        self.assertEqual(self._tree(), self._expected_tree())
+        # 两次快照之间用户自己提交了：按新的 HEAD 算
+        (self.root / "committed.txt").write_text("c\n", encoding="utf-8")
+        _git(self.root, "add", "committed.txt")
+        _git(self.root, "commit", "-q", "-m", "more")
+        (self.root / "committed.txt").unlink()
+        self.assertEqual(self._tree(), self._expected_tree())
+        self.assertEqual(list(indexes[0].parent.glob("sp-index-*")), indexes)
+        # 用户自己的索引没被动过
+        self.assertEqual(_git(self.root, "diff", "--cached", "--name-only").stdout.strip(), "")
+
+    def test_damaged_index_is_rebuilt_from_head(self) -> None:
+        self._tree()
+        index = next((Path(self.op.personal_root) / "state" / "beatrice-savepoints").glob("sp-index-*"))
+        index.write_bytes(b"garbage")
+        (self.root / "seed.txt").write_text("after damage\n", encoding="utf-8")
+        self.assertEqual(self._tree(), self._expected_tree())
