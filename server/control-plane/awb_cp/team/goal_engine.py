@@ -503,8 +503,8 @@ class GoalEngine:
         from awb_cp.team.goals import HUMAN_REASONS
 
         nxt = it.next_json or {}
-        # ponytail: 这一轮里来的事件只认人发起的（负责人没看到人的留言）；任务变动它跑的时候看得见，不再叫醒
-        woke = any(r in HUMAN_REASONS for r in goal.pending_reasons_json or [])
+        # 这一轮里（含负责人跑完后等它派出的运行时）来过叫得醒它的事件：比如派出的任务刚交付等验收，马上醒
+        woke = any(r in HUMAN_REASONS or r in ALWAYS_WAKE for r in goal.pending_reasons_json or [])
         goal.wait_json = {"issues": list(nxt.get("issues") or []), "until": nxt.get("until"), "reason": nxt.get("reason") or "",
                           "since": iso(), "woke": woke}
         goal.idle_level, goal.next_iteration_at = 0, None

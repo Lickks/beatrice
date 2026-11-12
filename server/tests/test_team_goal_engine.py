@@ -835,3 +835,31 @@ def test_throttled_shows_when_the_next_iteration_starts() -> None:
     wait = e.detail(gid)["wait"]
     assert wait["kind"] == "throttled" and 560 <= (parse_iso(wait["until"]) - now_dt()).total_seconds() <= 600
     assert latest(e, gid).seq == 6
+
+
+def test_work_delivered_before_the_round_settles_wakes_the_wait_right_away() -> None:
+    e = Env()
+    gid = e.goal()["id"]
+    step(e, gid)
+    it = latest(e, gid)
+    token = token_for(e, it.run_id)
+    issue = e.tool(token, "issue_create", {"title": "prototype"})
+    e.tool(token, "goal_ledger_update", {"attempts": [{"title": "x", "result": "partial"}],
+                                         "next": {"action": "wait", "issues": [issue["id"]]}})
+    work = f"trun_{uuid.uuid4().hex}"
+    with e.h.ctx.session() as s:
+        s.add(tm.TeamRun(id=work, space_id=e.space, employee_id=e.emp2, kind="issue", goal_id=gid, issue_id=issue["id"],
+                         status="running", trigger_source="assign", coalesced_comment_ids_json=[],
+                         delivered_comment_ids_json=[], context_json={}, issue_snapshot_json={}, engine="claude",
+                         created_at=iso()))
+    finish(e, it.run_id)
+    step(e, gid)
+    assert latest(e, gid).phase == "work"
+    # 负责人跑完后、这一轮结算前，派出的任务交付了
+    with e.h.ctx.session() as s:
+        e.engine.mark_event(s, s.get(tm.TeamGoal, gid), "issue_in_review", issue_id=issue["id"])
+    finish(e, work)
+    step(e, gid)
+    assert e.get(gid).wait_json["woke"] is True
+    step(e, gid)
+    assert latest(e, gid).seq == it.seq + 1 and "issue_in_review" in latest(e, gid).reasons_json
