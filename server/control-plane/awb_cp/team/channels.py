@@ -133,7 +133,8 @@ def connect(session: Session, ctx: TeamContext, employee: tm.TeamEmployee, user_
         raise TeamConflict(f"another digital employee already uses this {spec.route_field}",
                            "team_channel_app_in_use", data={"field": spec.route_field})
     for key in spec.unique:
-        if any(hmac.compare_digest(str((row.secrets_json or {}).get(key) or ""), secrets[key])
+        # 按字节比：compare_digest 只收 ASCII 的 str，有一条中文密钥就会让之后所有新连接报 500
+        if any(hmac.compare_digest(str((row.secrets_json or {}).get(key) or "").encode(), str(secrets[key]).encode())
                for row in session.scalars(active)):
             raise TeamConflict(f"another digital employee already uses this {key}", "team_channel_app_in_use",
                                data={"field": key})
