@@ -456,6 +456,7 @@ class TeamComment(ControlBase):
     __tablename__ = "team_comments"
     __table_args__ = (
         Index("idx_team_comments_issue", "issue_id", "created_at"),
+        Index("idx_team_comments_space", "space_id", "created_at"),
         Index("idx_team_comments_parent", "parent_id"),
         {**_TABLE_ARGS},
     )
@@ -539,7 +540,8 @@ class TeamActivity(ControlBase):
     squad_leader_evaluated / wakeup_* / pr_auto_completed ……"""
 
     __tablename__ = "team_activity"
-    __table_args__ = (Index("idx_team_activity_issue", "issue_id", "created_at"), {**_TABLE_ARGS})
+    __table_args__ = (Index("idx_team_activity_issue", "issue_id", "created_at"),
+                      Index("idx_team_activity_actor", "space_id", "actor_id", "action"), {**_TABLE_ARGS})
 
     id: Mapped[str] = _id(primary=True)
     space_id: Mapped[str] = _id()
@@ -641,6 +643,7 @@ class TeamRun(ControlBase):
         Index("idx_team_runs_issue", "issue_id", "created_at"),
         Index("idx_team_runs_status", "status", "node_id"),
         Index("idx_team_runs_chat", "chat_id"),
+        Index("idx_team_runs_thread", "comment_thread_id", "created_at"),
         Index("idx_team_runs_goal", "goal_id"),
         Index("idx_team_runs_handoff", "handoff_source_run_id"),
         Index("idx_team_runs_delegated", "delegated_from_run_id"),
@@ -1243,6 +1246,7 @@ class TeamWakeup(ControlBase):
     __tablename__ = "team_wakeups"
     __table_args__ = (
         Index("idx_team_wakeups_issue", "issue_id"),
+        Index("idx_team_wakeups_space", "space_id"),
         Index("idx_team_wakeups_due", "enabled", "next_fire_at"),
         {**_TABLE_ARGS},
     )
@@ -1316,7 +1320,10 @@ class TeamWakeupReceipt(ControlBase):
 
 class TeamInboxItem(ControlBase):
     __tablename__ = "team_inbox"
-    __table_args__ = (Index("idx_team_inbox_recipient", "recipient_id", "archived", "created_at"), {**_TABLE_ARGS})
+    __table_args__ = (Index("idx_team_inbox_recipient", "recipient_id", "archived", "created_at"),
+                      # 未读汇总找「同组更新的一条」、按任务归档 / 删除通知
+                      Index("idx_team_inbox_group", "recipient_id", "space_id", "issue_id", "created_at"),
+                      Index("idx_team_inbox_issue", "issue_id"), {**_TABLE_ARGS})
 
     id: Mapped[str] = _id(primary=True)
     space_id: Mapped[str] = _id()

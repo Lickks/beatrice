@@ -198,6 +198,7 @@ CREATE TABLE IF NOT EXISTS team_activity (
 	details_json JSON NOT NULL, 
 	created_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
+	KEY idx_team_activity_actor (space_id, actor_id, action), 
 	KEY idx_team_activity_issue (issue_id, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -574,7 +575,8 @@ CREATE TABLE IF NOT EXISTS team_comments (
 	updated_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
 	KEY idx_team_comments_issue (issue_id, created_at), 
-	KEY idx_team_comments_parent (parent_id)
+	KEY idx_team_comments_parent (parent_id), 
+	KEY idx_team_comments_space (space_id, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS team_employee_draft_sessions (
@@ -774,6 +776,8 @@ CREATE TABLE IF NOT EXISTS team_inbox (
 	archived BOOL NOT NULL DEFAULT 0, 
 	created_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
+	KEY idx_team_inbox_group (recipient_id, space_id, issue_id, created_at), 
+	KEY idx_team_inbox_issue (issue_id), 
 	KEY idx_team_inbox_recipient (recipient_id, archived, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -1225,7 +1229,8 @@ CREATE TABLE IF NOT EXISTS team_runs (
 	KEY idx_team_runs_issue (issue_id, created_at), 
 	KEY idx_team_runs_space_completed (space_id, completed_at), 
 	KEY idx_team_runs_space_created (space_id, created_at), 
-	KEY idx_team_runs_status (status, node_id)
+	KEY idx_team_runs_status (status, node_id), 
+	KEY idx_team_runs_thread (comment_thread_id, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS team_share_links (
@@ -1496,7 +1501,8 @@ CREATE TABLE IF NOT EXISTS team_wakeups (
 	updated_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
 	KEY idx_team_wakeups_due (enabled, next_fire_at), 
-	KEY idx_team_wakeups_issue (issue_id)
+	KEY idx_team_wakeups_issue (issue_id), 
+	KEY idx_team_wakeups_space (space_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS team_workflows (

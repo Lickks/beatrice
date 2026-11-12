@@ -406,6 +406,26 @@ UPDATE users
  WHERE kind = 'human' AND BINARY display_name = BINARY username
    AND BINARY username <> BINARY CONCAT(UPPER(LEFT(username, 1)), SUBSTRING(username, 2));
 
+-- ---- 性能：按空间 / 人 / 任务 / 唤醒规则查的几处补索引（之前是全表扫描）
+SET @stmt := IF((SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_activity' AND INDEX_NAME = 'idx_team_activity_actor') = 0,
+    'CREATE INDEX idx_team_activity_actor ON team_activity (space_id, actor_id, action)', 'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF((SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_comments' AND INDEX_NAME = 'idx_team_comments_space') = 0,
+    'CREATE INDEX idx_team_comments_space ON team_comments (space_id, created_at)', 'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF((SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_inbox' AND INDEX_NAME = 'idx_team_inbox_group') = 0,
+    'CREATE INDEX idx_team_inbox_group ON team_inbox (recipient_id, space_id, issue_id, created_at)', 'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF((SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_inbox' AND INDEX_NAME = 'idx_team_inbox_issue') = 0,
+    'CREATE INDEX idx_team_inbox_issue ON team_inbox (issue_id)', 'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF((SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_runs' AND INDEX_NAME = 'idx_team_runs_thread') = 0,
+    'CREATE INDEX idx_team_runs_thread ON team_runs (comment_thread_id, created_at)', 'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF((SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_wakeups' AND INDEX_NAME = 'idx_team_wakeups_space') = 0,
+    'CREATE INDEX idx_team_wakeups_space ON team_wakeups (space_id)', 'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
 INSERT INTO schema_meta(component, version, updated_at)
 VALUES ('control-plane', 14, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);
