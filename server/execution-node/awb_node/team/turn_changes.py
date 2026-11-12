@@ -208,49 +208,95 @@ class TurnChanges:
             os.close(fd)
         start, end = self._registered(before, after)
         common = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--relative"]
-        names = savepoints._run_ok(self.cwd, common + ["--name-only", "-z", start, end, "--"], op=self.op)
-        patches: list[str] = []
-        total = io_bytes = 0
-        for index, raw in enumerate(filter(None, names.split(b"\0"))):
-            if index >= MAX_CAPTURED_FILES:
+
+        def git(args: list[str], stdin: bytes | None = None) -> bytes:
+            return savepoints._run_ok(self.cwd, args, op=self.op, stdin=stdin)
+
+        # 整轮固定几次 git：一次列出改动文件及两侧的权限位和 blob，一次查大小，一次读内容做检查，一次出 patch。
+        # 以前每个文件各起 5 个 git 进程（200 个文件就是上千个），全压在 reader 线程上。
+        raw = git(common + ["--raw", "-z", "--no-abbrev", start, end, "--"]).split(b"\0")
+        entries: list[tuple[str, list[tuple[bytes, str]]]] = []  # (路径, [(权限位, blob)，按 start、end，缺的一侧不列])
+        for index in range(0, len(raw) - 1, 2):
+            if len(entries) >= MAX_CAPTURED_FILES:
                 self._reasons.add("diff-too-large")
                 break
+            meta, name = raw[index], raw[index + 1]
+            old_mode, new_mode, old_oid, new_oid = meta.lstrip(b":").split()[:4]
             try:
-                path = self._relative(raw.decode("utf-8", "strict"))
+                path = self._relative(name.decode("utf-8", "strict"))
                 fd = self._open(path)
                 if fd is not None:
                     os.close(fd)
-                literal = ":(literal)" + path
-                # Inspect both historical blob modes/sizes before requesting a
-                # patch. The only parsing here is ls-tree, never unified diff.
-                for commit in (start, end):
-                    entries = savepoints._run_ok(self.cwd, ["ls-tree", "-lz", commit, "--", literal], op=self.op)
-                    for entry in filter(None, entries.split(b"\0")):
-                        metadata, _ = entry.split(b"\t", 1)
-                        mode, kind, oid, size = metadata.split()
-                        if mode not in (b"100644", b"100755") or kind != b"blob":
-                            raise _Incomplete("outside-workspace")
-                        count = int(size)
-                        if count > MAX_CAPTURE_FILE_BYTES:
-                            raise _Incomplete("file-too-large")
-                        if io_bytes + count > MAX_CAPTURE_IO_BYTES:
-                            raise _Incomplete("diff-too-large")
-                        blob = savepoints._run_ok(self.cwd, ["cat-file", "blob", oid.decode("ascii")], op=self.op)
-                        io_bytes += len(blob)
-                        if b"\0" in blob:
-                            raise _Incomplete("binary-file")
-                        blob.decode("utf-8", "strict")
-                patch = savepoints._run_ok(self.cwd, common + ["--no-color", "--src-prefix=a/", "--dst-prefix=b/",
-                    "--unified=3", start, end, "--", literal], op=self.op).decode("utf-8", "strict")
-                size = len(patch.encode("utf-8"))
-                if total + size > MAX_CAPTURE_TOTAL_BYTES:
-                    raise _Incomplete("diff-too-large")
-                patches.append(patch)
-                total += size
+                sides = [(mode, oid.decode("ascii")) for mode, oid in ((old_mode, old_oid), (new_mode, new_oid))
+                         if mode != b"000000"]
+                if any(mode not in (b"100644", b"100755") for mode, _ in sides):
+                    raise _Incomplete("outside-workspace")
+                entries.append((path, sides))
             except _Incomplete as error:
                 self._reasons.add(str(error))
             except (OSError, RuntimeError, ValueError, UnicodeError):
                 self._reasons.add("read-failed")
+
+        oids = list(dict.fromkeys(oid for _, sides in entries for _, oid in sides))
+        sizes: dict[str, tuple[bytes, int]] = {}
+        if oids:
+            for line in git(["cat-file", "--batch-check"], "\n".join(oids).encode() + b"\n").splitlines():
+                oid, kind, size = line.split()[:3]
+                sizes[oid.decode("ascii")] = (kind, int(size))
+        # 先按大小筛（单文件上限、总读取量），再一次读出要检查的内容
+        io_bytes = 0
+        wanted: list[tuple[str, list[str]]] = []
+        for path, sides in entries:
+            try:
+                for _, oid in sides:
+                    kind, size = sizes.get(oid, (b"missing", 0))
+                    if kind != b"blob":
+                        raise _Incomplete("outside-workspace")
+                    if size > MAX_CAPTURE_FILE_BYTES:
+                        raise _Incomplete("file-too-large")
+                    if io_bytes + size > MAX_CAPTURE_IO_BYTES:
+                        raise _Incomplete("diff-too-large")
+                    io_bytes += size
+                wanted.append((path, [oid for _, oid in sides]))
+            except _Incomplete as error:
+                self._reasons.add(str(error))
+        blobs: dict[str, bytes] = {}
+        batch = list(dict.fromkeys(oid for _, ids in wanted for oid in ids))
+        if batch:
+            out, at = git(["cat-file", "--batch"], "\n".join(batch).encode() + b"\n"), 0
+            for oid in batch:
+                header_end = out.index(b"\n", at)
+                size = int(out[at:header_end].split()[2])
+                blobs[oid] = out[header_end + 1:header_end + 1 + size]
+                at = header_end + 1 + size + 1
+        text_paths: list[str] = []
+        for path, ids in wanted:
+            try:
+                for oid in ids:
+                    if b"\0" in blobs[oid]:
+                        raise _Incomplete("binary-file")
+                    blobs[oid].decode("utf-8", "strict")
+                text_paths.append(path)
+            except _Incomplete as error:
+                self._reasons.add(str(error))
+            except (KeyError, UnicodeError):
+                self._reasons.add("read-failed")
+        if not text_paths:
+            return ""
+        out = git(common + ["--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", start, end, "--"]
+                  + [":(literal)" + path for path in text_paths]).decode("utf-8", "strict")
+        patches: list[str] = []
+        total = 0
+        # 每个文件一段，以行首的 ``diff --git`` 起头（patch 正文的行都带 空格 / + / - 前缀，不会撞上）
+        for patch in re.split(r"(?m)^(?=diff --git )", out):
+            if not patch:
+                continue
+            size = len(patch.encode("utf-8"))
+            if total + size > MAX_CAPTURE_TOTAL_BYTES:
+                self._reasons.add("diff-too-large")
+                continue
+            patches.append(patch)
+            total += size
         return "".join(patches)
 
     def _text_patch(self) -> str:

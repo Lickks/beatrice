@@ -354,3 +354,31 @@ def test_opaque_metadata_requires_no_filesystem_or_git(workspace):
     capture.observe({"type": "x-beatrice-opaque-write", "data": {"toolName": "mcp__write"}})
     event = capture.complete("native", None, None)
     assert event["incompleteReasons"] == ["opaque-tool"] and not event["isComplete"]
+
+
+@linux
+def test_git_patch_uses_a_fixed_number_of_git_calls_and_keeps_per_file_checks(repo, monkeypatch):
+    """改动文件再多，取 diff 也只起固定几个 git（以前每个文件 5 个）；二进制、超大、软链照旧按文件跳过并记原因。"""
+    from awb_node.team import turn_changes
+
+    op, cwd = repo
+    before = snapshot(op, cwd, "turn-start")
+    for n in range(40):
+        (cwd / f"f{n:02d}.txt").write_bytes(f"line {n}\n".encode())
+    (cwd / "seed.txt").write_bytes(b"seed changed\n")
+    (cwd / "blob.bin").write_bytes(b"\x00\x01binary")
+    (cwd / "huge.txt").write_bytes(b"x" * 64)
+    os.symlink("seed.txt", cwd / "link")
+    after = snapshot(op, cwd, "after-edit")
+    monkeypatch.setattr(turn_changes, "MAX_CAPTURE_FILE_BYTES", 32)
+    calls = []
+    real = savepoints._run_ok
+    monkeypatch.setattr(savepoints, "_run_ok", lambda root, args, **kw: calls.append(args[0]) or real(root, args, **kw))
+    event = TurnChanges(op, str(cwd)).complete("native", before, after)
+    git_calls = [c for c in calls if c != "log"]  # 核对快照登记的那次 log 不算
+    assert len(git_calls) <= 4, git_calls
+    assert event["diff"].count("diff --git ") == 41
+    assert "+line 39\n" in event["diff"] and "-seed\n+seed changed\n" in event["diff"]
+    assert "blob.bin" not in event["diff"] and "huge.txt" not in event["diff"] and "a/link" not in event["diff"]
+    # 软链在打开那一步就被拒（O_NOFOLLOW），和以前一样记 read-failed
+    assert set(event["incompleteReasons"]) == {"binary-file", "file-too-large", "read-failed"}
