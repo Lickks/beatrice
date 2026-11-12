@@ -125,7 +125,8 @@ def goal_views(session: Session, goals: list[tm.TeamGoal]) -> list[dict[str, Any
             "pending_reasons": list(g.pending_reasons_json or []), "iteration_count": int(iterations.get(g.id, 0)),
             "issue_count": int(counts.get(g.id, 0)), "created_at": g.created_at, "updated_at": g.updated_at,
             "token_budget": g.token_budget,
-            "paused": bool(g.paused_at), "paused_at": g.paused_at, "pause_reason": g.pause_reason,
+            # 已达成 / 已取消的目标不算暂停：结束时没清暂停标记，界面上会一直挂着暂停横幅
+            "paused": bool(g.paused_at) and g.status == "running", "paused_at": g.paused_at, "pause_reason": g.pause_reason,
             "pause_detail": g.pause_detail_json, "achieved_at": g.achieved_at,
             "evaluated": evaluated.get(g.id),
         })

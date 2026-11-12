@@ -463,3 +463,15 @@ def test_goal_runs_match_the_usage_scope() -> None:
     # 工具同口径，带 limit
     token, _ = e.token(goal_id=g["id"], kind="goal")
     assert len(e.tool(token, "goal_runs", {"limit": 1})["runs"]) == 1
+
+
+def test_a_cancelled_goal_is_not_shown_as_paused() -> None:
+    """暂停中的目标被取消：详情和列表里都不再算暂停（暂停横幅不该挂在已结束的目标上）。"""
+    e = Env()
+    gid = e.goal()["id"]
+    e.post(f"/goals/{gid}/pause")
+    assert e.detail(gid)["paused"] is True
+    e.post(f"/goals/{gid}/cancel")
+    assert e.detail(gid)["paused"] is False
+    listed = e.req("GET", f"/spaces/{e.space}/goals?status=cancelled").json()["result"]
+    assert [g["paused"] for g in listed if g["id"] == gid] == [False]
