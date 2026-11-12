@@ -7,6 +7,8 @@ import {
 import type { Tone } from "../../components/ui";
 
 export const PLATFORMS = ["win32-x64", "win32-arm64", "darwin-arm64", "darwin-x64"] as const;
+// 和 awb_cp/app.py 里 client_releases 的 max_upload_bytes 一致；超了服务端只回 413 就断开，浏览器只报网络错误
+export const MAX_ASSET_BYTES = 500 * 1024 * 1024;
 export const NOTICE_LOCALES = ["zh-CN", "en"] as const;
 export type Platform = (typeof PLATFORMS)[number];
 export type NoticeLocale = (typeof NOTICE_LOCALES)[number];

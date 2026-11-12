@@ -2,7 +2,7 @@
 import { ChangeEvent, useCallback, useEffect, useRef, useState } from "react";
 import { IconStop, IconUpload } from "../../icons";
 import { Copyable } from "../../components/ui";
-import { PLATFORMS, formatBytes, type Asset, type Assets, type Platform } from "./model";
+import { MAX_ASSET_BYTES, PLATFORMS, formatBytes, type Asset, type Assets, type Platform } from "./model";
 
 type UploadState = { progress: number; error?: string };
 
@@ -39,6 +39,8 @@ export default function AssetsEditor({
     event.target.value = "";
     if (!file || !token || !version.trim()) return;
     if (!file.name.toLowerCase().endsWith(".zip")) return setState(platform, { progress: 0, error: "仅支持 ZIP 文件" });
+    if (file.size > MAX_ASSET_BYTES)
+      return setState(platform, { progress: 0, error: `文件超过 ${formatBytes(MAX_ASSET_BYTES)} 上限` });
 
     requests.current[platform]?.abort();
     const request = new XMLHttpRequest();
