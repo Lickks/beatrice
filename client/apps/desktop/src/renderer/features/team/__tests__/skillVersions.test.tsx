@@ -113,6 +113,25 @@ describe('SkillDetailPage versions', () => {
     expect(screen.queryByText(/history\.conflict/)).toBeNull();
   });
 
+  it('保存还没返回时接着改的内容不会被清掉，下次按保存后的新版本号存', async () => {
+    api.get.mockImplementation(async (path: string) => (path === '/team/v1/skills/sk1' ? DETAIL : []));
+    let answer!: (v: unknown) => void;
+    api.put.mockImplementationOnce(() => new Promise((r) => (answer = r)));
+    renderDetail();
+    fireEvent.click(await screen.findByRole('radio', { name: 'detail.raw' }));
+    const box = () => screen.getByLabelText('SKILL.md') as HTMLTextAreaElement;
+    fireEvent.change(box(), { target: { value: '# A' } });
+    fireEvent.click(screen.getByText('detail.save'));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    fireEvent.change(box(), { target: { value: '# A 再补一句' } });
+    answer({ ...DETAIL, version: 4, content: '# A' });
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(box().value).toBe('# A 再补一句'));
+    api.put.mockResolvedValueOnce({ ...DETAIL, version: 5, content: '# A 再补一句' });
+    fireEvent.click(screen.getByText('detail.save'));
+    await waitFor(() => expect(api.put).toHaveBeenLastCalledWith('/team/v1/skills/sk1', { content: '# A 再补一句', expected_version: 4 }));
+  });
+
   it('别人刚改过时保存被拒：草稿留在框里；重新载入后框里是服务端上别人的内容', async () => {
     let serverContent = '# 别人的修改';
     api.get.mockImplementation(async (path: string) => (path === '/team/v1/skills/sk1' ? { ...DETAIL, content: serverContent } : []));

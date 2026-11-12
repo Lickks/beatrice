@@ -145,6 +145,10 @@ function SkillDetail({ skill, path, refresh, setData }: {
   const [conflict, setConflict] = useState<number | null>(null);
   /** 开始编辑时的版本号：期间实时事件把页面换成了别人的新版本，保存也不会盖掉它 */
   const editBase = useRef(skill.version);
+  /** 服务端现在的版本号：保存一返回就更新，不等重渲染。「保存并离开」后紧接着的改名 / 新建文件要用它，
+   * 用渲染时闭包里的 skill.version 会是保存前的旧号，必撞版本冲突 */
+  const knownVersion = useRef(skill.version);
+  if (!(knownVersion.current > skill.version)) knownVersion.current = skill.version;
   const leaving = useRef(false);
 
   const current = files.find((f) => f.path === selected) ?? files[0];
@@ -156,7 +160,7 @@ function SkillDetail({ skill, path, refresh, setData }: {
     else toast.error(skillErrorText(t, e));
   };
   const edit = (value: string) => {
-    if (draft === null) editBase.current = skill.version;
+    if (draft === null) editBase.current = knownVersion.current;
     setDraft(value);
   };
   const reload = () => {
@@ -170,17 +174,23 @@ function SkillDetail({ skill, path, refresh, setData }: {
     setSaving(true);
     try {
       const expected_version = editBase.current;
+      let version: number;
       if (current.path === SKILL_MD) {
-        setData(await teamApi.put<TeamSkillDetail>(path, { content: text, expected_version }));
+        const next = await teamApi.put<TeamSkillDetail>(path, { content: text, expected_version });
+        version = next.version;
+        setData(next);
       } else {
-        const { version } = await teamApi.put<{ version: number }>(`${path}/files`, { path: current.path, content: text, expected_version });
+        ({ version } = await teamApi.put<{ version: number }>(`${path}/files`, { path: current.path, content: text, expected_version }));
         // 先就地换上新内容和版本号，免得等重取的这一下闪回旧内容
         setData((prev) => prev && {
           ...prev, version, files: prev.files.map((f) => (f.path === current.path ? { ...f, content: text } : f)),
         });
         refresh();
       }
-      setDraft(null);
+      knownVersion.current = version;
+      // 保存过程中又接着改了：留下没提交的那部分，下次按这个新版本存；没再改才清掉草稿
+      editBase.current = version;
+      setDraft((d) => (d === text ? null : d));
       markSaved();
       return true;
     } catch (e) {
@@ -261,7 +271,7 @@ function SkillDetail({ skill, path, refresh, setData }: {
     const file = files.find((f) => f.path === from);
     if (!file || !(from !== current.path || (await askLeave()))) return false;
     try {
-      const { version } = await teamApi.patch<{ version: number }>(`${path}/files/${encodeURIComponent(file.id)}`, { path: to, expected_version: skill.version });
+      const { version } = await teamApi.patch<{ version: number }>(`${path}/files/${encodeURIComponent(file.id)}`, { path: to, expected_version: knownVersion.current });
       setData((prev) => prev && { ...prev, version, files: prev.files.map((f) => (f.path === from ? { ...f, path: to } : f)) });
       if (current.path === from) setSelected(to);
       refresh();
@@ -277,7 +287,7 @@ function SkillDetail({ skill, path, refresh, setData }: {
     if (!name) return setNewPath(null);
     if (!(await askLeave())) return;
     try {
-      await teamApi.put(`${path}/files`, { path: name, content: '', expected_version: skill.version });
+      await teamApi.put(`${path}/files`, { path: name, content: '', expected_version: knownVersion.current });
       setNewPath(null);
       refresh();
       setSelected(name);
@@ -297,7 +307,7 @@ function SkillDetail({ skill, path, refresh, setData }: {
     });
     if (!ok) return;
     try {
-      await teamApi.del(`${path}/files/${encodeURIComponent(file.id)}?expected_version=${skill.version}`);
+      await teamApi.del(`${path}/files/${encodeURIComponent(file.id)}?expected_version=${knownVersion.current}`);
       if (file.path === current.path) {
         setSelected(SKILL_MD);
         setDraft(null);
@@ -350,7 +360,7 @@ function SkillDetail({ skill, path, refresh, setData }: {
   const saveMeta = async (patch: { name?: string; description?: string }) => {
     try {
       setData(await teamApi.put<TeamSkillDetail>(path, {
-        name: patch.name ?? skill.name, description: patch.description ?? skill.description, expected_version: skill.version,
+        name: patch.name ?? skill.name, description: patch.description ?? skill.description, expected_version: knownVersion.current,
       }));
     } catch (e) {
       fail(e);

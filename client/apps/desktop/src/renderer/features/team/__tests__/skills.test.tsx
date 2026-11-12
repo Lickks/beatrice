@@ -553,6 +553,21 @@ describe('SkillDetailPage', () => {
     expect(await screen.findByText('A')).toBeTruthy();  // 存好后切到了支持文件
   });
 
+  it('「保存并离开」后紧接着新建文件，带的是保存后的版本号，不会撞版本冲突', async () => {
+    api.get.mockImplementation(async (path: string) => (path === '/team/v1/skills/sk1' ? { ...DETAIL, version: 3 } : []));
+    api.put.mockImplementation(async (path: string) =>
+      path === '/team/v1/skills/sk1' ? { ...DETAIL, version: 4, content: '# Draft' } : { version: 5 });
+    renderDetail();
+    fireEvent.click(await screen.findByRole('radio', { name: 'detail.raw' }));
+    fireEvent.change(screen.getByLabelText('SKILL.md'), { target: { value: '# Draft' } });
+    confirmThree.mockResolvedValueOnce('confirm');
+    fireEvent.click(screen.getByRole('button', { name: 'detail.newFile' }));
+    const input = screen.getByLabelText('detail.newFile', { selector: 'input' });
+    fireEvent.change(input, { target: { value: 'notes.md' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/skills/sk1/files', { path: 'notes.md', content: '', expected_version: 4 }));
+  });
+
   it('renames and describes in place from the header, without fields in the side panel', async () => {
     const bare = { ...DETAIL, description: '' };
     api.get.mockImplementation(async (path: string) => (path === '/team/v1/skills/sk1' ? bare : []));
