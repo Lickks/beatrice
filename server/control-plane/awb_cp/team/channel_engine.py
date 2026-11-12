@@ -765,7 +765,7 @@ class Router:
     def on_run_status_changed(self, session: Session, run: tm.TeamRun, prev_status: str | None, **_: Any) -> None:
         if run.status not in TERMINAL or prev_status in TERMINAL:
             return
-        if run.status == "failed" and will_retry(run):
+        if run.status == "failed" and will_retry(session, run):
             return  # 等重试那次的结局
         if run.chat_id:
             self._chat_result(session, run)

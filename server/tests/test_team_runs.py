@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from sqlalchemy import select
+
 from awb_cp import models as cm
 from awb_cp.team import models as tm
 from awb_cp.team.core import iso, new_id
@@ -628,14 +630,40 @@ def test_list_space_runs_rejects_non_positive_limit() -> None:
 
 
 def test_retry_decision_is_one_rule_for_will_retry_and_fail() -> None:
-    from awb_cp.team.runs import will_retry
+    from awb_cp.team.runs import QUOTA_EXHAUSTED, will_retry
 
+    h = TeamHarness()
+    x = setup(h)
     base = dict(id="trn_x", space_id="tsp", employee_id="e", trigger_source="assign", attempt=1, max_attempts=3,
                 failure_reason="timeout", created_at=iso())
-    assert will_retry(tm.TeamRun(kind="goal", **base))
-    assert will_retry(tm.TeamRun(kind="issue", issue_id="tis", **base))
-    assert not will_retry(tm.TeamRun(kind="issue", **base))  # 没有任务 / 对话：无处可回，fail() 不会重试
-    assert not will_retry(tm.TeamRun(kind="autopilot", issue_id="tis", **base))
+    with h.ctx.session() as s:
+        assert will_retry(s, tm.TeamRun(kind="goal", **base))
+        assert will_retry(s, tm.TeamRun(kind="issue", issue_id="tis", **base))
+        assert not will_retry(s, tm.TeamRun(kind="issue", **base))  # 没有任务 / 对话：无处可回，fail() 不会重试
+        assert not will_retry(s, tm.TeamRun(kind="autopilot", issue_id="tis", **base))
+        # 额度用完：发起人关了「额度用完自动重试」，fail() 不建重试，各处也不能再说「即将重试」
+        quota = {**base, "failure_reason": QUOTA_EXHAUSTED, "originator_user_id": x.alice["id"]}
+        assert will_retry(s, tm.TeamRun(kind="issue", issue_id="tis", **quota))
+        s.add(tm.TeamUserProfile(user_id=x.alice["id"], team_quota_auto_retry=False, updated_at=iso()))
+        s.flush()
+        assert not will_retry(s, tm.TeamRun(kind="issue", issue_id="tis", **quota))
+
+
+def test_manual_retry_coalesces_into_a_pending_automatic_retry() -> None:
+    """失败后自动重试已经在排队：再点「重试」只返回那条，不另起一条（不然两条都会执行）。"""
+    h = TeamHarness()
+    x = setup(h)
+    first = enqueue(h, x)["run_id"]
+    with h.ctx.session() as s:
+        run = s.get(tm.TeamRun, first)
+        run.status = "running"
+        h.ctx.services["runs"].fail(s, run, "timeout", "boom")
+    with h.ctx.session() as s:
+        auto = s.scalar(select(tm.TeamRun).where(tm.TeamRun.retry_of_run_id == first))
+        assert auto is not None and auto.status in ("queued", "deferred")
+        auto_id = auto.id
+    out = h.client.post(f"/team/v1/runs/{first}/retry", json={"fresh": False}, headers=x.alice["headers"]).json()["result"]
+    assert out == {"status": "coalesced", "run_id": auto_id, "reason": "already_retried"}
 
 
 def test_deleting_a_coalesced_comment_cancels_the_queued_run() -> None:

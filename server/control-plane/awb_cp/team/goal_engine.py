@@ -601,7 +601,7 @@ class GoalEngine:
             return
         if run.goal_id:
             enforce_after_run(session, self.ctx, run)
-        if run.status == "failed" and run.issue_id and run.kind != "goal" and not will_retry(run):
+        if run.status == "failed" and run.issue_id and run.kind != "goal" and not will_retry(session, run):
             issue = session.get(tm.TeamIssue, run.issue_id)
             goal = session.get(tm.TeamGoal, issue.goal_id) if issue is not None and issue.goal_id else None
             if goal is not None:

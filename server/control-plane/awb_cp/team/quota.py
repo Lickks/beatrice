@@ -119,11 +119,11 @@ class PayerAlerts:
             if (payer, resets_at) in self._alerted:
                 return
             self._alerted.add((payer, resets_at))
-        from awb_cp.team.runs import quota_auto_retry_enabled, retry_wanted
+        from awb_cp.team.runs import retry_planned
 
         hhmm = _hhmm(resets_at)
         when = f"，{hhmm} 恢复" if hhmm else "，稍后恢复"
-        auto = retry_wanted(run, WINDOW_EXHAUSTED) and quota_auto_retry_enabled(session, run)
+        auto = retry_planned(session, run, WINDOW_EXHAUSTED)
         tail = "，到点自动接着跑" if auto else "，恢复后要手动重试"
         inbox.notify(session, space_id=employee.space_id, recipient_id=payer, type="quota_exhausted",
                      title="你的 Beatrice 5 小时额度已用完",

@@ -178,9 +178,17 @@ def retry_wanted(run: tm.TeamRun, reason: str) -> bool:
     return run.kind != "autopilot" and bool(run.issue_id or run.chat_id or run.kind in ("quick_create", "goal"))
 
 
-def will_retry(run: tm.TeamRun) -> bool:
+def retry_planned(session: Session, run: tm.TeamRun, reason: str) -> bool:
+    """按这个失败原因会不会自动重试：:func:`retry_wanted` 再加上发起人「额度用完自动重试」的偏好。
+    :meth:`RunService.fail` 和 :func:`will_retry` 共用这一份，各处的「即将重试」才和真建不建重试一致。"""
+    if reason == QUOTA_EXHAUSTED and not quota_auto_retry_enabled(session, run):
+        return False
+    return retry_wanted(run, reason)
+
+
+def will_retry(session: Session, run: tm.TeamRun) -> bool:
     """失败的这次会不会自动重试（和 :meth:`RunService.fail` 的条件一致；任务运行另有「已有后继」判断）。"""
-    return retry_wanted(run, run.failure_reason or "")
+    return retry_planned(session, run, run.failure_reason or "")
 
 
 def quota_auto_retry_enabled(session: Session, run: tm.TeamRun) -> bool:
@@ -691,8 +699,10 @@ class RunService:
         # 同一条失败运行已经重试出一条没结束的：连点 / 两个人同时点都只认第一条，不再起第二个新运行。
         # 先锁住这条失败运行的行，并发的重试排队等到前一个提交，再查就能看到它起的新运行
         session.get(tm.TeamRun, run.id, with_for_update=True, populate_existing=True)
+        # 自动重试（retry_of_run_id）已经在排队 / 在跑的也算：不然手动再点一次两条都会执行
         pending = session.scalars(select(tm.TeamRun).where(
-            tm.TeamRun.rerun_of_run_id == run.id, tm.TeamRun.status.in_(PENDING + ACTIVE),
+            or_(tm.TeamRun.rerun_of_run_id == run.id, tm.TeamRun.retry_of_run_id == run.id),
+            tm.TeamRun.status.in_(PENDING + ACTIVE),
         ).order_by(tm.TeamRun.created_at)).first()
         if pending is not None:
             return {"status": "coalesced", "run_id": pending.id, "reason": "already_retried"}
@@ -1312,9 +1322,7 @@ class RunService:
         """失败 → 按原因自动重试；不重试时在任务里留一条报错，并把 in_progress 退回 todo。"""
         retry: tm.TeamRun | None = None
         quota = reason == QUOTA_EXHAUSTED
-        want_retry = retry_wanted(run, reason)
-        if reason == QUOTA_EXHAUSTED and not quota_auto_retry_enabled(session, run):
-            want_retry = False
+        want_retry = retry_planned(session, run, reason)
         has_successor = bool(
             run.issue_id
             and session.scalar(

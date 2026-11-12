@@ -784,7 +784,7 @@ class ChatService:
             interaction.status = "replied"
             from awb_cp.team.chat_native import interaction_view
             _publish_chat(session, chat, "chat:interaction", interaction_view(interaction))
-        if run.status == "failed" and will_retry(run):
+        if run.status == "failed" and will_retry(session, run):
             return  # 失败不是最终结果，等重试那次的结局
         if run.session_id:
             chat.session_id = run.session_id

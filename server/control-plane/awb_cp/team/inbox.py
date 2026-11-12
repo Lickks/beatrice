@@ -559,7 +559,7 @@ def _quick_create_outcome(session: Session, run: tm.TeamRun) -> None:
     """快速创建运行的最终结局写给发起人（Multica notifyQuickCreateCompleted / Failed）：
     数字员工建出了任务（``origin_type=quick_create, origin_id=运行 id``）→ ``quick_create_done`` 指向它；
     没建出来 → ``quick_create_failed``，带原话和原因，方便改用手动填写。"""
-    if run.status == "failed" and will_retry(run):
+    if run.status == "failed" and will_retry(session, run):
         return  # 还会自动重试，等那次的结局
     ctx = run.context_json or {}
     requester = str(ctx.get("requester_id") or run.originator_user_id or "")

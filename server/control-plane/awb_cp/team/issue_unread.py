@@ -52,7 +52,7 @@ def mark_issue_read(session: Any, issue: tm.TeamIssue, user_id: str) -> int:
 def on_run_status_changed(session: Any, run: tm.TeamRun, prev_status: str | None, **_: Any) -> None:
     if run.status not in ("completed", "failed") or prev_status == run.status or not run.issue_id:
         return
-    if run.status == "failed" and will_retry(run):
+    if run.status == "failed" and will_retry(session, run):
         return  # 还会自动重试，等那次的结局
     issue = session.get(tm.TeamIssue, run.issue_id)
     if issue is None:
