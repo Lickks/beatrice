@@ -9,7 +9,7 @@ import pytest
 import awb_node.workspace.fs as fsmod
 from awb_node.workspace.fs import (
     FsError,
-    _ssh_secret_path,
+    _ssh_secret_filename,
     add_ssh_host,
     add_ssh_project,
     get_ssh_host_secret,
@@ -20,6 +20,10 @@ from awb_node.workspace.fs import (
 )
 
 
+def _ssh_secret_path(d: Path, host_id: str) -> Path:
+    return d / "keys" / _ssh_secret_filename(host_id)
+
+
 def _ssh_dir(tmp_path: Path) -> Path:
     d = tmp_path / "home" / ".ssh"
     d.mkdir(parents=True)
@@ -27,13 +31,17 @@ def _ssh_dir(tmp_path: Path) -> Path:
 
 
 def test_writes_set_operator_ownership_at_creation(tmp_path: Path, monkeypatch) -> None:
+    import awb_common.ownership as own
+
     d = _ssh_dir(tmp_path)
-    touched: list[tuple[Path, int | None, int | None, int | None]] = []
+    modes: list[tuple[int | None, int | None, int | None]] = []
+    real = own.chown_fd_to_operator
 
-    def capture(path: Path, *, uid: int | None, gid: int | None, mode: int | None = None) -> None:
-        touched.append((Path(path), uid, gid, mode))
+    def capture(fd: int, *, uid, gid, mode=None) -> None:  # noqa: ANN001
+        modes.append((uid, gid, mode))
+        real(fd, uid=None, gid=None, mode=mode)
 
-    monkeypatch.setattr(fsmod, "chown_path_to_operator", capture)
+    monkeypatch.setattr(own, "chown_fd_to_operator", capture)
     add_ssh_host(
         d,
         id="web-1",
@@ -46,21 +54,58 @@ def test_writes_set_operator_ownership_at_creation(tmp_path: Path, monkeypatch) 
         gid=30003,
     )
 
-    assert (_ssh_secret_path(d, "web-1"), 30003, 30003, 0o600) in touched
-    assert (d / "hosts.json", 30003, 30003, 0o600) in touched
-    assert (d / "keys", 30003, 30003, 0o700) in touched
+    assert modes.count((30003, 30003, 0o600)) == 2  # 密钥 + hosts.json
+    assert (30003, 30003, 0o700) in modes  # keys/
+    assert _ssh_secret_path(d, "web-1").stat().st_mode & 0o777 == 0o600
+    assert (d / "hosts.json").stat().st_mode & 0o777 == 0o600
+    assert (d / "keys").stat().st_mode & 0o777 == 0o700
 
 
 def test_read_paths_do_not_modify_ownership(tmp_path: Path, monkeypatch) -> None:
+    import awb_common.ownership as own
+
     d = _ssh_dir(tmp_path)
     add_ssh_host(d, id="web-1", host="h", port=22, user="u", auth="key", secret="KEY")
 
     def fail(*_args, **_kwargs) -> None:
         raise AssertionError("read path must not chown")
 
-    monkeypatch.setattr(fsmod, "chown_path_to_operator", fail)
+    monkeypatch.setattr(own, "chown_fd_to_operator", fail)
     assert list_ssh_hosts(d)[0]["id"] == "web-1"
     assert get_ssh_host_secret(d, id="web-1")["secret"] == "KEY"
+
+
+@pytest.mark.parametrize("link", [".ssh", "keys"])
+def test_symlinked_ssh_dir_is_refused_and_nothing_lands_outside(tmp_path: Path, link: str) -> None:
+    """operator 把 ~/.ssh（或 keys/）换成指向别处的软链：root 的读写一律报错，被指向的目录里什么都不出现。"""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    d = tmp_path / "home" / ".ssh"
+    if link == ".ssh":
+        d.parent.mkdir(parents=True)
+        d.symlink_to(elsewhere)
+    else:
+        d.mkdir(parents=True)
+        (d / "keys").symlink_to(elsewhere)
+    with pytest.raises(FsError) as err:
+        add_ssh_host(d, id="web-1", host="h", port=22, user="u", auth="key", secret="KEY")
+    assert err.value.code == "fs_path_escape"
+    if link == ".ssh":
+        with pytest.raises(FsError):
+            list_ssh_hosts(d)
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_symlinked_hosts_file_is_not_followed(tmp_path: Path) -> None:
+    """hosts.json 本身被换成软链：读当成没有，写换掉的是链接本身，链接指向的文件原样不动。"""
+    d = _ssh_dir(tmp_path)
+    target = tmp_path / "victim.json"
+    target.write_text("ORIGINAL")
+    (d / "hosts.json").symlink_to(target)
+    assert list_ssh_hosts(d) == []
+    add_ssh_host(d, id="web-1", host="h", port=22, user="u", auth="key", secret="KEY")
+    assert target.read_text() == "ORIGINAL"
+    assert not (d / "hosts.json").is_symlink() and list_ssh_hosts(d)[0]["id"] == "web-1"
 
 
 def test_list_empty_when_no_inventory(tmp_path: Path) -> None:

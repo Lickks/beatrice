@@ -19,8 +19,8 @@ from typing import Any, Callable
 
 from awb_common.engine import VALID_ENGINES
 from awb_common.node_ops import NodeOpsError
-from awb_common.ownership import chown_path_to_operator
 from awb_common.store.types import AuthContext
+from awb_node.workspace import fs as fsmod
 
 #: 起标题、快捷操作给到 model_oneshot 的上限
 ONESHOT_MAX_TOKENS = 1024
@@ -139,9 +139,12 @@ def admin_handlers(node_ops: Any) -> dict[str, Callable[[dict[str, Any]], Any]]:
                 # HOME 由 provision 建好并归它；还没建好就别替它建（会落成 root 的）
                 if not ssh_dir.parent.is_dir():
                     raise NodeOpsError("employee home is not provisioned yet, retry shortly", "team_employee_unprovisioned")
-                # ~/.ssh 缺了就补，并显式收归给它，后面 keys/、hosts.json 才不会挂在 root 的目录下
-                ssh_dir.mkdir(exist_ok=True)
-                chown_path_to_operator(ssh_dir, uid=op.unix_uid, gid=op.unix_gid, mode=0o700)
+                # ~/.ssh 缺了就补成它的 0700；它被换成软链时这里就报错，不会顺着链接替 root 建 / 改别处
+                try:
+                    with fsmod.ssh_dir_fd(ssh_dir, create=True, uid=op.unix_uid, gid=op.unix_gid):
+                        pass
+                except fsmod.FsError as error:
+                    raise NodeOpsError(error.message, error.code) from error
             rpc_params = {k: v for k, v in params.items() if k != "user_id"}
             try:
                 return getattr(node_router(node_ops), f"ssh_host_{name}")(AuthContext(kind="operator", operator=op), rpc_params)

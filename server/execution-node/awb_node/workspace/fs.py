@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import contextlib
 import hashlib
 import io
 import json
@@ -4659,27 +4660,54 @@ SSH_HOSTS_FILE = "hosts.json"
 
 
 
-def _ssh_hosts_path(ssh_dir: Path) -> Path:
-    return ssh_dir / SSH_HOSTS_FILE
+@contextlib.contextmanager
+def ssh_dir_fd(ssh_dir: Path, *, create: bool = False, uid: int | None = None, gid: int | None = None):
+    """``~/.ssh`` 的目录 fd：从 personal root 起逐级 ``O_NOFOLLOW`` 打开（``home`` 不替它建，``.ssh`` 按需建成
+    0700）。operator 能把自己家里任何一级换成软链，节点以 root 读写这里时按名字在 fd 上操作，不会被带出去。
+    还没有 ``.ssh`` 且 ``create`` 为假时给 ``None``。"""
+    ssh_dir = Path(ssh_dir)
+    home, root = ssh_dir.parent, ssh_dir.parent.parent
+    try:
+        home_fd = open_operator_dir(root, (home.name,), uid=uid, gid=gid, create=False)
+    except FileNotFoundError:
+        if create:
+            raise FsError("home is not provisioned yet", "fs_not_found") from None
+        yield None
+        return
+    except OSError as e:
+        raise FsError("~/.ssh is not a safe directory", "fs_path_escape") from e
+    try:
+        try:
+            fd = open_operator_dir(home_fd, (ssh_dir.name,), uid=uid, gid=gid, mode=0o700, create=create)
+        except FileNotFoundError:
+            yield None
+            return
+        except OSError as e:
+            raise FsError("~/.ssh is not a safe directory", "fs_path_escape") from e
+        try:
+            yield fd
+        finally:
+            os.close(fd)
+    finally:
+        os.close(home_fd)
 
 
-def _load_ssh_hosts(ssh_dir: Path) -> list[dict[str, Any]]:
-    p = _ssh_hosts_path(ssh_dir)
-    if not p.is_file():
+def _load_ssh_hosts(fd: int | None) -> list[dict[str, Any]]:
+    raw = read_operator_file(fd, SSH_HOSTS_FILE) if fd is not None else None
+    if raw is None:
         return []
     try:
-        data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
-    except (OSError, ValueError):
+        data = json.loads(raw.decode("utf-8", errors="replace"))
+    except ValueError:
         return []
     if not isinstance(data, list):
         return []
     return [h for h in data if isinstance(h, dict) and h.get("id")]
 
 
-def _save_ssh_hosts(ssh_dir: Path, hosts: list[dict[str, Any]], *, uid: int | None = None, gid: int | None = None) -> None:
-    p = _ssh_hosts_path(ssh_dir)
-    p.write_text(json.dumps(hosts, ensure_ascii=False, indent=2), encoding="utf-8")
-    chown_path_to_operator(p, uid=uid, gid=gid, mode=0o600)
+def _save_ssh_hosts(fd: int, hosts: list[dict[str, Any]], *, uid: int | None = None, gid: int | None = None) -> None:
+    replace_operator_file(fd, SSH_HOSTS_FILE, json.dumps(hosts, ensure_ascii=False, indent=2).encode("utf-8"),
+                          uid=uid, gid=gid, mode=0o600)
 
 
 def _ssh_secret_filename(host_id: str) -> str:
@@ -4688,12 +4716,45 @@ def _ssh_secret_filename(host_id: str) -> str:
     return f"id-{digest}"
 
 
-def _ssh_secret_path(ssh_dir: Path, host_id: str) -> Path:
-    return ssh_dir / SSH_KEYS_DIR / _ssh_secret_filename(host_id)
+def _keys_fd(fd: int, *, create: bool, uid: int | None = None, gid: int | None = None) -> int | None:
+    try:
+        return open_operator_dir(fd, (SSH_KEYS_DIR,), uid=uid, gid=gid, mode=0o700, create=create)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise FsError("~/.ssh/keys is not a safe directory", "fs_path_escape") from e
+
+
+def _read_ssh_secret(fd: int | None, host_id: str) -> str:
+    keys = _keys_fd(fd, create=False) if fd is not None else None
+    if keys is None:
+        return ""
+    try:
+        raw = read_operator_file(keys, _ssh_secret_filename(host_id))
+    finally:
+        os.close(keys)
+    return raw.decode("utf-8") if raw is not None else ""
+
+
+def _drop_ssh_secret(fd: int, *names: str) -> None:
+    try:
+        keys = _keys_fd(fd, create=False)
+    except FsError:  # keys/ 被换成软链：不删，也不顺着链接删到别处
+        return
+    if keys is None:
+        return
+    try:
+        for name in names:
+            try:
+                os.unlink(name, dir_fd=keys)  # 按名字在 keys 的 fd 上删，软链也只删链接本身
+            except OSError:
+                pass
+    finally:
+        os.close(keys)
 
 
 def _write_ssh_secret(
-    ssh_dir: Path,
+    fd: int,
     host_id: str,
     secret: str,
     *,
@@ -4708,12 +4769,18 @@ def _write_ssh_secret(
     """
     if not secret:
         return
-    keys_dir = ssh_dir / SSH_KEYS_DIR
-    keys_dir.mkdir(parents=True, exist_ok=True)
-    chown_path_to_operator(keys_dir, uid=uid, gid=gid, mode=0o700)
-    secret_file = _ssh_secret_path(ssh_dir, host_id)
-    secret_file.write_text(secret, encoding="utf-8")
-    chown_path_to_operator(secret_file, uid=uid, gid=gid, mode=0o600)
+    keys = _keys_fd(fd, create=True, uid=uid, gid=gid)
+    assert keys is not None
+    try:
+        replace_operator_file(keys, _ssh_secret_filename(host_id), secret.encode("utf-8"), uid=uid, gid=gid, mode=0o600)
+    finally:
+        os.close(keys)
+
+
+def read_ssh_host_secret(ssh_dir: Path, host_id: str) -> str:
+    """一台主机存着的密钥 / 密码；没有就是空串。"""
+    with ssh_dir_fd(ssh_dir) as fd:
+        return _read_ssh_secret(fd, host_id)
 
 
 def _validate_ssh_host(host_id: str, host: str, port: int, user: str) -> None:
@@ -4796,14 +4863,15 @@ def add_ssh_project(
     directory = str(directory or "").strip().rstrip("/") or "/"
     if not directory.startswith("/"):
         raise FsError("project dir must be an absolute path", "bad_params")
-    hosts = _load_ssh_hosts(ssh_dir)
-    entry = _require_host(hosts, host_id)
-    projects = _host_projects(entry)
-    if any(p["dir"] == directory for p in projects):
-        raise FsError("project already exists for this directory", "ssh_duplicate_project")
-    projects.append({"dir": directory, "name": (name or "").strip() or _ssh_project_basename(directory)})
-    entry["projects"] = projects
-    _save_ssh_hosts(ssh_dir, hosts, uid=uid, gid=gid)
+    with ssh_dir_fd(ssh_dir) as fd:
+        hosts = _load_ssh_hosts(fd)
+        entry = _require_host(hosts, host_id)
+        projects = _host_projects(entry)
+        if any(p["dir"] == directory for p in projects):
+            raise FsError("project already exists for this directory", "ssh_duplicate_project")
+        projects.append({"dir": directory, "name": (name or "").strip() or _ssh_project_basename(directory)})
+        entry["projects"] = projects
+        _save_ssh_hosts(fd, hosts, uid=uid, gid=gid)
     return {"host": host_id, "dir": directory, "name": projects[-1]["name"]}
 
 
@@ -4816,30 +4884,29 @@ def remove_ssh_project(
     gid: int | None = None,
 ) -> dict[str, Any]:
     directory = str(directory or "").strip().rstrip("/") or "/"
-    hosts = _load_ssh_hosts(ssh_dir)
-    entry = _require_host(hosts, host_id)
-    projects = [p for p in _host_projects(entry) if p["dir"] != directory]
-    entry["projects"] = projects
-    _save_ssh_hosts(ssh_dir, hosts, uid=uid, gid=gid)
+    with ssh_dir_fd(ssh_dir) as fd:
+        hosts = _load_ssh_hosts(fd)
+        entry = _require_host(hosts, host_id)
+        projects = [p for p in _host_projects(entry) if p["dir"] != directory]
+        entry["projects"] = projects
+        _save_ssh_hosts(fd, hosts, uid=uid, gid=gid)
     return {"host": host_id, "dir": directory, "removed": True}
 
 
 def list_ssh_hosts(ssh_dir: Path) -> list[dict[str, Any]]:
     """Return host metadata only (never secret content)."""
-    hosts = _load_ssh_hosts(ssh_dir)
+    with ssh_dir_fd(ssh_dir) as fd:
+        hosts = _load_ssh_hosts(fd)
     return [_host_brief(h) for h in hosts]
 
 
 def get_ssh_host_secret(ssh_dir: Path, *, id: str) -> dict[str, Any]:
     """Return one host plus its saved secret for the edit form."""
-    host = next((h for h in list_ssh_hosts(ssh_dir) if h["id"] == id), None)
-    if host is None:
-        raise FsError("host not found", "ssh_not_found")
-    try:
-        secret = _ssh_secret_path(ssh_dir, id).read_text(encoding="utf-8")
-    except OSError:
-        secret = ""
-    return {**host, "secret": secret}
+    with ssh_dir_fd(ssh_dir) as fd:
+        host = next((_host_brief(h) for h in _load_ssh_hosts(fd) if h["id"] == id), None)
+        if host is None:
+            raise FsError("host not found", "ssh_not_found")
+        return {**host, "secret": _read_ssh_secret(fd, id)}
 
 
 def add_ssh_host(
@@ -4858,21 +4925,22 @@ def add_ssh_host(
     _validate_ssh_host(id, host, port, user)
     if not _is_valid_auth(auth, secret):
         raise FsError("secret required for chosen auth method", "ssh_missing_secret")
-    hosts = _load_ssh_hosts(ssh_dir)
-    if any(h["id"] == id for h in hosts):
-        raise FsError("host id already exists", "ssh_duplicate_id")
-    _write_ssh_secret(ssh_dir, id, secret, uid=uid, gid=gid)
-    entry = {
-        "id": id,
-        "host": host.strip(),
-        "port": int(port or 22),
-        "user": user.strip(),
-        "auth": auth or "key",
-    }
-    if login_shell:
-        entry["loginShell"] = login_shell
-    hosts.append(entry)
-    _save_ssh_hosts(ssh_dir, hosts, uid=uid, gid=gid)
+    with ssh_dir_fd(ssh_dir, create=True, uid=uid, gid=gid) as fd:
+        hosts = _load_ssh_hosts(fd)
+        if any(h["id"] == id for h in hosts):
+            raise FsError("host id already exists", "ssh_duplicate_id")
+        _write_ssh_secret(fd, id, secret, uid=uid, gid=gid)
+        entry = {
+            "id": id,
+            "host": host.strip(),
+            "port": int(port or 22),
+            "user": user.strip(),
+            "auth": auth or "key",
+        }
+        if login_shell:
+            entry["loginShell"] = login_shell
+        hosts.append(entry)
+        _save_ssh_hosts(fd, hosts, uid=uid, gid=gid)
     return {"id": id, "added": True}
 
 
@@ -4892,41 +4960,32 @@ def update_ssh_host(
 ) -> dict[str, Any]:
     next_id = (new_id or id).strip()
     _validate_ssh_host(next_id, host, port, user)
-    hosts = _load_ssh_hosts(ssh_dir)
-    target = next((h for h in hosts if h["id"] == id), None)
-    if target is None:
-        raise FsError("host not found", "ssh_not_found")
-    if next_id != id and any(h["id"] == next_id for h in hosts):
-        raise FsError("host id already exists", "ssh_duplicate_id")
-    old_secret_path = _ssh_secret_path(ssh_dir, id)
-    if secret and secret.strip():
-        if not _is_valid_auth(auth, secret):
-            raise FsError("secret required for chosen auth method", "ssh_missing_secret")
-        _write_ssh_secret(ssh_dir, next_id, secret, uid=uid, gid=gid)
-        if next_id != id:
-            try:
-                old_secret_path.unlink()
-            except OSError:
-                pass
-    elif next_id != id:
-        try:
-            secret_text = old_secret_path.read_text(encoding="utf-8")
-        except OSError:
-            secret_text = ""
-        if secret_text:
-            _write_ssh_secret(ssh_dir, next_id, secret_text, uid=uid, gid=gid)
-        try:
-            old_secret_path.unlink()
-        except OSError:
-            pass
-    target["id"] = next_id
-    target["host"] = host.strip()
-    target["port"] = int(port or 22)
-    target["user"] = user.strip()
-    target["auth"] = auth or target.get("auth") or "key"
-    if login_shell:
-        target["loginShell"] = login_shell
-    _save_ssh_hosts(ssh_dir, hosts, uid=uid, gid=gid)
+    with ssh_dir_fd(ssh_dir) as fd:
+        hosts = _load_ssh_hosts(fd)
+        target = next((h for h in hosts if h["id"] == id), None)
+        if target is None or fd is None:
+            raise FsError("host not found", "ssh_not_found")
+        if next_id != id and any(h["id"] == next_id for h in hosts):
+            raise FsError("host id already exists", "ssh_duplicate_id")
+        if secret and secret.strip():
+            if not _is_valid_auth(auth, secret):
+                raise FsError("secret required for chosen auth method", "ssh_missing_secret")
+            _write_ssh_secret(fd, next_id, secret, uid=uid, gid=gid)
+            if next_id != id:
+                _drop_ssh_secret(fd, _ssh_secret_filename(id))
+        elif next_id != id:
+            secret_text = _read_ssh_secret(fd, id)
+            if secret_text:
+                _write_ssh_secret(fd, next_id, secret_text, uid=uid, gid=gid)
+            _drop_ssh_secret(fd, _ssh_secret_filename(id))
+        target["id"] = next_id
+        target["host"] = host.strip()
+        target["port"] = int(port or 22)
+        target["user"] = user.strip()
+        target["auth"] = auth or target.get("auth") or "key"
+        if login_shell:
+            target["loginShell"] = login_shell
+        _save_ssh_hosts(fd, hosts, uid=uid, gid=gid)
     return {"id": next_id, "updated": True}
 
 
@@ -4944,22 +5003,17 @@ def remove_ssh_host(
     the remote file-service, which is slow enough to invite a second click).
     Treating that as failure reports an error for work that already succeeded.
     """
-    hosts = _load_ssh_hosts(ssh_dir)
-    remaining = [h for h in hosts if h["id"] != id]
-    removed = len(remaining) != len(hosts)
-    if removed:
-        _save_ssh_hosts(ssh_dir, remaining, uid=uid, gid=gid)
-    # 删除以 root 执行，id 却来自客户端、.ssh 也归 operator 所有：旧版按原始 id
-    # 命名的密钥只在 id 是单个普通路径段时才拼；两个候选解析后都必须落在本人
-    # personal root（ssh_dir = <personal_root>/home/.ssh）内，否则跳过。
-    candidates = [_ssh_secret_path(ssh_dir, id)]
-    if id not in ("", ".", "..") and "/" not in id and "\\" not in id:
-        candidates.append(ssh_dir / SSH_KEYS_DIR / id)
-    personal_root = ssh_dir.parent.parent
-    for key_file in candidates:
-        try:
-            if _is_within(key_file.parent.resolve() / key_file.name, personal_root):
-                key_file.unlink()
-        except OSError:
-            pass
+    with ssh_dir_fd(ssh_dir) as fd:
+        if fd is None:
+            return {"id": id, "removed": False}
+        hosts = _load_ssh_hosts(fd)
+        remaining = [h for h in hosts if h["id"] != id]
+        removed = len(remaining) != len(hosts)
+        if removed:
+            _save_ssh_hosts(fd, remaining, uid=uid, gid=gid)
+        # 旧版按原始 id 命名的密钥也删；id 来自客户端，只在是单个普通文件名时才当名字用
+        names = [_ssh_secret_filename(id)]
+        if id not in ("", ".", "..") and "/" not in id and "\\" not in id:
+            names.append(id)
+        _drop_ssh_secret(fd, *names)
     return {"id": id, "removed": removed}

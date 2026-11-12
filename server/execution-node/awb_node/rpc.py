@@ -2045,11 +2045,7 @@ class RpcRouter:
         secret = str(payload.get("secret") or "")
         host_id = str(payload.get("id") or "").strip()
         if not secret and host_id:
-            secret_path = fsmod._ssh_secret_path(ssh_dir, host_id)
-            try:
-                secret = secret_path.read_text(encoding="utf-8")
-            except OSError:
-                secret = ""
+            secret = fsmod.read_ssh_host_secret(ssh_dir, host_id)
             payload = {**payload, "secret": secret}
             if not payload.get("host"):
                 existing = next((h for h in fsmod.list_ssh_hosts(ssh_dir) if h["id"] == host_id), None)
@@ -2086,10 +2082,7 @@ class RpcRouter:
         host_id = str(payload.get("id") or "").strip()
         secret = str(payload.get("secret") or "")
         if not secret:
-            try:
-                secret = fsmod._ssh_secret_path(ssh_dir, host_id).read_text(encoding="utf-8")
-            except OSError:
-                secret = ""
+            secret = fsmod.read_ssh_host_secret(ssh_dir, host_id)
         probe_result = self._ssh_probe(ctx, {**payload, "secret": secret}, ssh_dir)
         login_shell = probe_result.get("loginShell") if isinstance(probe_result, dict) else None
         try:

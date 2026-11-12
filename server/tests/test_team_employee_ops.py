@@ -79,15 +79,32 @@ def test_ssh_host_add_lands_in_employee_home_owned_by_it(tmp_path: Path, monkeyp
 
 def test_ssh_dir_chowned_to_employee_uid(tmp_path: Path, monkeypatch) -> None:
     node_ops, _, ssh_dir = _setup(tmp_path, uid=30003, gid=30004)
-    touched: list[tuple[Path, Any, Any, Any]] = []
-    monkeypatch.setattr(employee_ops, "chown_path_to_operator",
-                        lambda p, *, uid, gid, mode=None: touched.append((Path(p), uid, gid, mode)))
+    import awb_common.ownership as own
+
+    touched: list[tuple[Any, Any, Any]] = []
+    monkeypatch.setattr(own, "chown_fd_to_operator",
+                        lambda fd, *, uid, gid, mode=None: touched.append((uid, gid, mode)))
     monkeypatch.setattr(rpc_mod.RpcRouter, "_ssh_call", lambda self, ctx, method, args=None: {})
     monkeypatch.setattr(rpc_mod.fsmod, "add_ssh_host", lambda ssh_dir, **kw: {"uid": kw["uid"], "gid": kw["gid"]})
     out = employee_ops.admin_handlers(node_ops)["team_ssh_host_add"](
         {"user_id": "user_emp", "id": "w", "host": "h", "user": "u", "auth": "password", "secret": "s"})
-    assert touched == [(ssh_dir.resolve(), 30003, 30004, 0o700)]
+    assert touched == [(30003, 30004, 0o700)] and ssh_dir.is_dir()
     assert out == {"uid": 30003, "gid": 30004}  # hosts.json / 密钥也按它的 UID/GID 写
+
+
+def test_symlinked_ssh_dir_refused_before_root_touches_it(tmp_path: Path) -> None:
+    """员工把自己的 ~/.ssh 换成指向别处的软链：入口直接报错，root 不会顺着它建目录、写 hosts.json / 密钥。"""
+    node_ops, _, ssh_dir = _setup(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    if ssh_dir.exists():
+        ssh_dir.rmdir()
+    ssh_dir.symlink_to(elsewhere)
+    with pytest.raises(NodeOpsError) as err:
+        employee_ops.admin_handlers(node_ops)["team_ssh_host_add"](
+            {"user_id": "user_emp", "id": "w", "host": "h", "user": "u", "auth": "password", "secret": "s"})
+    assert err.value.code == "fs_path_escape"
+    assert list(elsewhere.iterdir()) == []
 
 
 def test_ssh_errors_are_node_ops_errors(tmp_path: Path, monkeypatch) -> None:
