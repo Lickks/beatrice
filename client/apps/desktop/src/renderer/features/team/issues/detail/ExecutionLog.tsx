@@ -537,6 +537,10 @@ export interface TranscriptItem {
   content?: string;
   /** 团队工具：结果显示人话摘要，原始数据收在「查看原始数据」 */
   team?: boolean;
+  /** 团队工具的动作（「查看任务」），评论串里的运行块按它合并连续调用 */
+  action?: string;
+  /** 团队工具的关键参数（「UX-16」） */
+  arg?: string;
   /** 工具输出超过服务端上限，只存了开头一段 */
   outputTruncated?: boolean;
 }
@@ -570,7 +574,7 @@ export function teamToolLabel(name: string, t: TFunction): string {
  * Codex 的 shell → exec、`server.tool` → `mcp:server:tool`；团队 MCP 的 call_tool 拆开成
  * `mcp__团队__查看任务 UX-16`（行上显示「调用 团队 · 查看任务 UX-16」），输入换成真正的参数。
  */
-export function normalizeTool(tool: string, input: unknown, t: TFunction): { toolName: string; input: unknown; team?: boolean } {
+export function normalizeTool(tool: string, input: unknown, t: TFunction): { toolName: string; input: unknown; team?: boolean; action?: string; arg?: string } {
   let name = tool;
   if (name === 'shell') name = 'exec';
   else if (/^[\w-]+\.[\w.-]+$/.test(name) && !name.startsWith('mcp')) name = `mcp:${name.replace('.', ':')}`;
@@ -580,8 +584,9 @@ export function normalizeTool(tool: string, input: unknown, t: TFunction): { too
   if (TEAM_CALL_TOOL.has(name) && typeof inp?.name === 'string') {
     const args = record(inp.args) ?? {};
     const key = KEY_ARGS.map((k) => args[k]).find((v): v is string => typeof v === 'string' && Boolean(v) && !UUID_RE.test(v));
-    const label = teamToolLabel(inp.name, t) + (key ? ` ${key.length > 40 ? `${key.slice(0, 40)}…` : key}` : '');
-    return { toolName: `mcp__${server}__${label}`, input: args, team: true };
+    const action = teamToolLabel(inp.name, t);
+    const arg = key && (key.length > 40 ? `${key.slice(0, 40)}…` : key);
+    return { toolName: `mcp__${server}__${action}${arg ? ` ${arg}` : ''}`, input: args, team: true, action, ...(arg ? { arg } : {}) };
   }
   return { toolName: name, input };
 }
@@ -611,7 +616,7 @@ export function summarizeTeamResult(output: string, t: TFunction): string {
   return t('teamTool.result.ok');
 }
 
-const pretty = (v: unknown) => {
+export const pretty = (v: unknown) => {
   if (v == null) return '';
   if (typeof v !== 'string') return JSON.stringify(v, null, 2);
   try {

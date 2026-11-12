@@ -271,7 +271,7 @@
     "loadFailed": "실행 기록을 불러오지 못했습니다.",
     "tryAgain": "다시 시도",
     "empty": "아직 실행 기록이 없습니다.",
-    "showEarlier": "이전 {{count}}단계 보기",
+    "showEarlier": "이전 {{count}}개 보기",
     "fullLog": "전체 로그 열기"
   },
   "push": {

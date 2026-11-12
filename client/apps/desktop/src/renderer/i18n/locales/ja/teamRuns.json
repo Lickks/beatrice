@@ -271,7 +271,7 @@
     "loadFailed": "実行記録を読み込めませんでした。",
     "tryAgain": "もう一度",
     "empty": "実行記録はまだありません。",
-    "showEarlier": "以前の {{count}} ステップを表示",
+    "showEarlier": "以前の {{count}} 件を表示",
     "fullLog": "完全なログを開く"
   },
   "push": {

@@ -1,17 +1,17 @@
 /**
  * 评论串里的实时运行块（照 Multica inline-comment-run）：
  * 数字员工被某条评论叫起来之后，在那一串的回复框上方显示它这次运行的进度——头像 + 名字、当前在做什么
- * （排队 / 准备 / 最新一步）、每秒走的用时、停止；点「查看执行过程 · N 个步骤」展开步骤列表，
- * 底部「打开完整日志」打开执行记录弹窗。运行失败且时间线里没有对应的「运行报错」系统评论时，行下面给失败卡片
+ * （排队 / 准备 / 最新一步）、每秒走的用时、完整日志、停止；点「查看执行过程 · N 个步骤」展开步骤目录：
+ * 每步一行摘要、点开才看细节，连续 3 次以上调用同一个工具合成一行（见 inlineSteps.ts）。读全文去完整日志弹窗。运行失败且时间线里没有对应的「运行报错」系统评论时，行下面给失败卡片
  * （原因、处理建议、重试 / 换模型分组；有系统评论的由它给入口，这里不重复）。
  * 目标详情「进展」里进行中的那一轮也用它画这一轮在跑的运行（见 goals/RoundItem.tsx），名字后面标「推进」、任务编号或「评估」。
  * 运行结束没留评论时的最终输出不在这里画：服务端在运行完成时已把它补成一条评论（`_fallback_comment`），运行列表里也没有输出字段。
  *
  * 步骤只在运行中、展开或打开完整日志时才拉（`/runs/{id}/messages?after=0`），之后读 `["run-messages", runId]` 缓存，
- * 实时的 `run:message` 由 realtime 层并进缓存（见 runMessages.ts）。只画最后 12 步，「显示更早」每次多 12 步。
+ * 实时的 `run:message` 由 realtime 层并进缓存（见 runMessages.ts）。只画最后 12 行（合并行算一行），「显示更早」每次多 12 行。
  */
-import { AlertCircle, ChevronRight, Clock, ExternalLink, Loader2, Square } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { AlertCircle, Brain, ChevronRight, Clock, Loader2, MessageSquare, ScrollText, Square, Terminal } from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
@@ -19,8 +19,10 @@ import { cn } from '@/lib/utils';
 
 import { TeamTip } from '../../components/TeamTip';
 import { ActorAvatar } from '../../avatar/ActorAvatar';
+import { TeamMarkdown } from '../mentions';
 import { isActiveRun, type TeamRun } from '../types';
-import { RunTranscriptDialog, TranscriptRow, useRunActions, useTranscriptItems, type TranscriptItem } from './ExecutionLog';
+import { RunTranscriptDialog, pretty, summarizeTeamResult, useRunActions, useTranscriptItems, type TranscriptItem } from './ExecutionLog';
+import { firstLine, groupInlineSteps, inlineGroupLine, inlineStepLine, type InlineStepRow } from './inlineSteps';
 import { RunFailureNotice, useFailure } from './RunFailureNotice';
 import { useRunMessages } from './runMessages';
 import { useRunCardMotion } from './runMotion';
@@ -42,7 +44,8 @@ function InlineTimer({ run }: { run: TeamRun }) {
   );
 }
 
-const firstLine = (text: string | undefined) => (text ?? '').split('\n').find((l) => l.trim())?.trim().slice(0, 140) ?? '';
+/** 会话还没起来（排队 / 准备 / 等工作区）时没有执行记录可看 */
+const PRE_RUN = new Set(['queued', 'dispatched', 'waiting_local_directory']);
 
 /** 最新一步的一句话：还没回结果的工具调用优先，其次最后一条有内容的事件 */
 function stepSummary(items: TranscriptItem[], t: (key: string) => string): string | null {
@@ -50,7 +53,7 @@ function stepSummary(items: TranscriptItem[], t: (key: string) => string): strin
   if (!item) return null;
   if (item.kind === 'tool') return (item.toolName ?? '').split('__').pop() || t('inline.tool');
   if (item.kind === 'error') return t('inline.error');
-  return firstLine(item.content) || (item.kind === 'thinking' ? t('inline.thinking') : t('inline.message'));
+  return firstLine(item.content).slice(0, 140) || (item.kind === 'thinking' ? t('inline.thinking') : t('inline.message'));
 }
 
 /**
@@ -100,7 +103,8 @@ export function InlineRunBlock({ run, onChanged, tag }: { run: TeamRun; onChange
           ? t('inline.waitingDirectory')
           : (stepSummary(items, t as (key: string) => string) ?? t('inline.waitingResponse'));
   const stepLabel = items.length > 0 ? t('inline.steps', { count: items.length }) : '';
-  const shown = items.slice(-limit);
+  const rows = useMemo(() => groupInlineSteps(items), [items]);
+  const shown = rows.slice(-limit);
   const iconButton =
     'flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] disabled:opacity-50';
   return (
@@ -133,6 +137,15 @@ export function InlineRunBlock({ run, onChanged, tag }: { run: TeamRun; onChange
           </span>
         </span>
         <InlineTimer run={run} />
+        {!PRE_RUN.has(run.status) && (
+          <TeamTip text={t('inline.fullLog')}>
+            <span className="inline-flex">
+              <button type="button" className={iconButton} aria-label={t('inline.fullLog')} aria-haspopup="dialog" onClick={() => setLogOpen(true)}>
+                <ScrollText className="h-3.5 w-3.5" />
+              </button>
+            </span>
+          </TeamTip>
+        )}
         {active && (
           <TeamTip text={stopping ? t('inline.stopping') : t('stop')}>
             <span className="inline-flex">
@@ -182,34 +195,124 @@ export function InlineRunBlock({ run, onChanged, tag }: { run: TeamRun; onChange
             </div>
           )}
           {load === 'done' && items.length === 0 && <p className="text-xs text-[var(--text-secondary)]">{t('inline.empty')}</p>}
-          {items.length > limit && (
+          {rows.length > limit && (
             <button type="button" className="py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]" onClick={() => setLimit((n) => n + STEP_PAGE)}>
-              {t('inline.showEarlier', { count: items.length - limit })}
+              {t('inline.showEarlier', { count: rows.length - limit })}
             </button>
           )}
           <div role="list">
-            {shown.map((item, i) => (
-              <TranscriptRow
-                key={item.seq}
-                item={item}
-                index={items.length - shown.length + i + 1}
-                blockKey={`inline:${run.id}`}
-                active={active}
-                nextAt={shown[i + 1]?.at}
-              />
+            {shown.map((row) => (
+              <InlineStepRowView key={row.kind === 'step' ? row.item.seq : `g${row.items[0].seq}`} row={row} live={active} />
             ))}
           </div>
-          <button
-            type="button"
-            className="flex items-center gap-1 py-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            onClick={() => setLogOpen(true)}
-          >
-            {t('inline.fullLog')}
-            <ExternalLink className="h-3 w-3" />
-          </button>
         </div>
       )}
       {logOpen && <RunTranscriptDialog run={run} onClose={() => setLogOpen(false)} onChanged={onChanged} />}
     </section>
+  );
+}
+
+const STEP_ICON = { tool: Terminal, text: MessageSquare, thinking: Brain, error: AlertCircle } as const;
+const lineButton =
+  'flex w-full min-w-0 items-center gap-2 rounded px-1 py-1.5 text-left text-xs hover:bg-[var(--surface-hover)] aria-expanded:bg-[var(--surface-hover)]';
+const codeBlock = 'max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--surface-chip)] p-2 font-mono text-[11px]';
+
+/** 一步的细节：工具是参数和结果，回复是全文，思考 / 报错是原文 */
+function StepDetail({ item }: { item: TranscriptItem }) {
+  const { t } = useTranslation('teamRuns');
+  if (item.kind === 'text') {
+    return (
+      <div className="[&>div]:text-sm">
+        <TeamMarkdown content={item.content ?? ''} />
+      </div>
+    );
+  }
+  if (item.kind !== 'tool') {
+    return <p className={cn('whitespace-pre-wrap break-words text-xs', item.kind === 'error' ? 'text-[var(--error-fg)]' : 'text-[var(--text-secondary)]')}>{item.content}</p>;
+  }
+  const input = pretty(item.input);
+  return (
+    <div className="space-y-1.5 text-xs text-[var(--text-secondary)]">
+      {input && input !== '{}' && <pre className={codeBlock}>{input}</pre>}
+      {item.output != null && item.team && <p>{summarizeTeamResult(item.output, t)}</p>}
+      {item.output != null && <pre className={codeBlock}>{pretty(item.output)}</pre>}
+      {item.outputTruncated && <p className="text-[var(--text-tertiary)]">{t('outputTruncated')}</p>}
+    </div>
+  );
+}
+
+/** 一行：图标 + 截断的摘要 + 右侧灰字 + 箭头；点开在下面显示 children */
+function StepLine({
+  icon: Icon,
+  text,
+  tag,
+  pending,
+  error,
+  children,
+}: {
+  icon: typeof Terminal;
+  text: string;
+  tag?: string;
+  pending?: boolean;
+  error?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className={lineButton} aria-expanded={open} onClick={() => setOpen(!open)}>
+        {pending ? (
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--text-secondary)] motion-reduce:animate-none" />
+        ) : (
+          <Icon className={cn('h-3.5 w-3.5 shrink-0', error ? 'text-[var(--error-fg)]' : 'text-[var(--text-secondary)]')} />
+        )}
+        <span className={cn('min-w-0 flex-1 truncate', error && 'text-[var(--error-fg)]')} title={text}>
+          {text}
+        </span>
+        {tag && <span className="shrink-0 text-[11px] text-[var(--text-tertiary)]">{tag}</span>}
+        <ChevronRight className={cn('h-3 w-3 shrink-0 text-[var(--text-tertiary)]', open && 'rotate-90')} />
+      </button>
+      {open && <div className="min-w-0 pb-1.5 pl-[22px]">{children}</div>}
+    </>
+  );
+}
+
+function StepItem({ item, live }: { item: TranscriptItem; live: boolean }) {
+  const { t } = useTranslation('teamRuns');
+  const line = inlineStepLine(item);
+  const fallback = item.kind === 'thinking' ? 'inline.thinking' : item.kind === 'error' ? 'inline.error' : item.kind === 'tool' ? 'inline.tool' : 'inline.message';
+  return (
+    <div role="listitem" className="min-w-0" data-seq={item.seq} data-type={item.kind}>
+      <StepLine
+        icon={STEP_ICON[item.kind]}
+        text={line.text || t(fallback)}
+        tag={line.tag}
+        pending={item.kind === 'tool' && live && item.output == null}
+        error={item.kind === 'error'}
+      >
+        <StepDetail item={item} />
+      </StepLine>
+    </div>
+  );
+}
+
+function InlineStepRowView({ row, live }: { row: InlineStepRow; live: boolean }) {
+  const { t } = useTranslation('teamRuns');
+  if (row.kind === 'step') return <StepItem item={row.item} live={live} />;
+  return (
+    <div role="listitem" className="min-w-0" data-seq={row.items[0].seq} data-type="group">
+      <StepLine
+        icon={Terminal}
+        text={inlineGroupLine(row.items)}
+        tag={t('inline.steps', { count: row.items.length })}
+        pending={live && row.items.some((i) => i.output == null)}
+      >
+        <div role="list">
+          {row.items.map((item) => (
+            <StepItem key={item.seq} item={item} live={live} />
+          ))}
+        </div>
+      </StepLine>
+    </div>
   );
 }

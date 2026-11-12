@@ -271,7 +271,7 @@
     "loadFailed": "執行記錄載入失敗。",
     "tryAgain": "再試一次",
     "empty": "暫無執行記錄。",
-    "showEarlier": "顯示更早的 {{count}} 步",
+    "showEarlier": "顯示更早的 {{count}} 條",
     "fullLog": "開啟完整日誌"
   },
   "push": {

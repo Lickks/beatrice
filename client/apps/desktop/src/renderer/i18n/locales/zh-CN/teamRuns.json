@@ -271,7 +271,7 @@
     "loadFailed": "执行记录加载失败。",
     "tryAgain": "再试一次",
     "empty": "暂无执行记录。",
-    "showEarlier": "显示更早的 {{count}} 步",
+    "showEarlier": "显示更早的 {{count}} 条",
     "fullLog": "打开完整日志"
   },
   "push": {

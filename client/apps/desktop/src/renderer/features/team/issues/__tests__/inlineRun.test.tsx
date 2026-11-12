@@ -140,7 +140,7 @@ describe('InlineRunBlock', () => {
     render(<InlineRunBlock run={makeRun({ id: 'r1', status: 'queued' })} onChanged={() => {}} />);
     expect(screen.getByRole('region', { name: 'inline.label|Eve' })).toBeTruthy();
     expect(screen.getByRole('status').textContent).toBe('inline.queued');
-    expect(get).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalledWith(expect.stringContaining('/messages'));
   });
 
   it('says the node is busy when the run waits for node memory', () => {
@@ -170,6 +170,27 @@ describe('InlineRunBlock', () => {
     fireEvent.click(toggle);
     expect(document.querySelectorAll('[data-inline-steps] [data-seq]')).toHaveLength(2);
     expect(screen.getByRole('button', { name: /inline.fullLog/ })).toBeTruthy();
+  });
+
+  it('lists each step on one line, folds repeated tool calls, and opens a step in place', async () => {
+    const call = (seq: number, id: string) => [
+      msg(seq, { type: 'tool_use', tool: 'mcp__beatrice_team__call_tool', call_id: `c${seq}`, input: { name: 'issue_get', args: { issue_id: id } } }),
+      msg(seq + 1, { type: 'tool_result', call_id: `c${seq}`, output: '{"ok":true}' }),
+    ];
+    get.mockResolvedValue([msg(1, { content: '结论：开工\n第二段细节' }), ...call(2, 'ACM-1'), ...call(4, 'ACM-2'), ...call(6, 'ACM-3')]);
+    render(<InlineRunBlock run={makeRun({ id: 'r1', status: 'running' })} onChanged={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: /inline.viewActivity/ }));
+    await waitFor(() => expect(document.querySelectorAll('[data-inline-steps] > [role="list"] > [role="listitem"]')).toHaveLength(2));
+
+    const reply = screen.getByRole('button', { name: /结论：开工/ });
+    expect(reply.textContent).not.toContain('第二段细节');
+    fireEvent.click(reply);
+    expect(document.querySelector('[data-inline-steps]')!.textContent).toContain('第二段细节');
+
+    const group = screen.getByRole('button', { name: /ACM-1、ACM-2、ACM-3/ });
+    expect(group.textContent).toContain('inline.steps|3');
+    fireEvent.click(group);
+    expect(document.querySelectorAll('[data-type="group"] [role="listitem"]')).toHaveLength(3);
   });
 
   it('stops the run after the confirm and shows the stopping state', async () => {

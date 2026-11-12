@@ -271,7 +271,7 @@
     "loadFailed": "Couldn't load the activity.",
     "tryAgain": "Try again",
     "empty": "No activity yet.",
-    "showEarlier": "Show {{count}} earlier steps",
+    "showEarlier": "Show {{count}} earlier",
     "fullLog": "Open full log"
   },
   "push": {
