@@ -259,6 +259,32 @@ describe('ChatPage', () => {
     await waitFor(() => expect(location).toBe('/team/s1/chat?session=c9&employee=e1'));
   });
 
+  it('what is typed while the first message of a new chat is still sending stays in the box', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=active': [chat('c9', { title: '' })],
+      '/team/v1/chats/c9/messages?limit=50': { messages: [msg('m1', 'user', '第一句', 'r1')], has_more: false, next_cursor: null },
+      '/team/v1/chats/c9/pending': { run_id: null, status: null, queued: [] },
+    });
+    let answer!: (v: unknown) => void;
+    api.post.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s1/chats') return chat('c9', { title: '' });
+      if (path === '/team/v1/chats/c9/messages') return new Promise((r) => (answer = r));
+      throw new Error(`unexpected post ${path}`);
+    });
+    renderAt('/team/s1/chat?employee=e1');
+    await screen.findByRole('button', { name: 'starters.capabilities.label' }); // 员工加载好了才能发
+    const input = screen.getByRole('textbox', { name: 'input.label' }) as Box;
+    typeIn(input, '第一句');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c9/messages', expect.anything()));
+    typeIn((await screen.findByRole('textbox', { name: 'input.label' })) as Box, '第二句');
+    // 输入框到草稿有防抖：等这句真落进「新对话」草稿，再让第一条的发送返回
+    await waitFor(() => expect(commentDrafts.get(draftKeys.chat('s1', 'new')).content).toBe('第二句'));
+    await act(async () => answer({ message: msg('m1', 'user', '第一句', 'r1'), run_id: 'r1', queued: false }));
+    await waitFor(() => expect(location).toBe('/team/s1/chat?session=c9&employee=e1'));
+    await waitFor(async () => expect(boxText((await screen.findByRole('textbox', { name: 'input.label' })) as Box)).toBe('第二句'));
+  });
+
   it('a starter click focuses the input with the caret at the end, so typing continues the prompt', async () => {
     serve({});
     renderAt('/team/s1/chat?employee=e1');
@@ -1708,6 +1734,31 @@ describe('IssueChatDock', () => {
       }),
     );
     expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/chats', { employee_id: 'e2', project_id: null });
+  });
+
+  it('only attachments in the first message still carry the issue reference', async () => {
+    serve({ '/team/v1/spaces/s1/employees?include_archived=true': [emp, emp2] });
+    api.post.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s1/chats') return chat('c9', { employee_id: 'e2', title: '' });
+      if (path === '/team/v1/chats/c9/messages') return { message: msg('m1', 'user', 'x', 'r1'), run_id: 'r1', queued: false };
+      throw new Error(`unexpected post ${path}`);
+    });
+    renderDock();
+    await screen.findByRole('textbox', { name: 'input.label' });
+    act(() => {
+      commentDrafts.setAttachments(draftKeys.chat('s1', 'new:dock'), [
+        { id: 'b1', filename: 'shot.png', size_bytes: 10, content_type: 'image/png' },
+      ]);
+    });
+    await waitFor(() => expect(screen.getByText('shot.png')).toBeTruthy());
+    fireEvent.click(await screen.findByRole('button', { name: 'input.send' }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c9/messages', {
+        content: '[UX-16 Demo](mention://issue/i16)\n\n',
+        attachment_ids: ['b1'],
+        locale: 'zh-CN',
+      }),
+    );
   });
 
   it('picks up the latest chat about this issue and opens it in the chat page', async () => {

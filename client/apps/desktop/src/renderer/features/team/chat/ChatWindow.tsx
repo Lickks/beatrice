@@ -143,6 +143,14 @@ const appliedRestores = new Set<string>();
 /** 只有测试用：模块级记忆跨用例会串（同一个 restore id 第二次就放不进去）。 */
 export const __resetAppliedRestoresForTest = () => appliedRestores.clear();
 
+function moveDraft(from: string, to: string) {
+  const left = commentDrafts.get(from);
+  if (!left.content && !left.attachments.length) return;
+  commentDrafts.setContent(to, left.content);
+  commentDrafts.setAttachments(to, left.attachments);
+  commentDrafts.clear(from);
+}
+
 export function ChatWindow({
   spaceId,
   chat,
@@ -224,6 +232,11 @@ export function ChatWindow({
   const [error, setError] = useState<string | null>(null);
   /** 第一条消息前建好、但这条没发出去的对话：重试复用它，不再建一个（对话窗换 key 就是新实例，自然清空） */
   const createdChat = useRef<TeamChat | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true; // StrictMode 会先卸载再挂一次，挂载时要重新置回
+    return () => { mounted.current = false; };
+  }, []);
   const [draftProject, setDraftProject] = useState<string | null>(null);
   const [transcript, setTranscript] = useState<TeamRun | null>(null);
   const [renaming, setRenaming] = useState(false);
@@ -361,7 +374,9 @@ export function ChatWindow({
     // 正文或附件有一个就能发（照 Solo ChatInput 的 hasComposerPayload）；长粘贴折成
     // pasted-text.txt 后正文是空的，这时发的是纯附件消息。
     if ((!content && files.length === 0) || sending || blocked) return;
-    const body = firstRef && content ? withIssueRef(firstRef, content) : content;
+    // 只发附件时也带上任务引用：员工看的是第一条消息开头的引用，丢了就不知道是哪个任务
+    const body = firstRef ? withIssueRef(firstRef, content) : content;
+    const sentFrom = draftKeyRef.current;
     setSending(true);
     setInput('');
     setAttachments([]);
@@ -380,6 +395,10 @@ export function ChatWindow({
       void teamQueryClient.invalidateQueries({ queryKey: chatDetailKeys.messages(target.id) });
       if (chat) loadPending();
       createdChat.current = null;
+      // 发出去以后已经切到别的对话（这个窗口卸载了）：不再把面板拉回这段对话
+      if (!mounted.current) return;
+      // 新对话的第一条：等它返回的这段时间里接着打的字还记在「新对话」草稿下，搬到这段对话名下，换 key 后不丢
+      if (!chat) moveDraft(sentFrom, draftKeys.chat(spaceId, target.id));
       onSent(target);
     } catch (e) {
       setError(decodeTeamError(e).message);

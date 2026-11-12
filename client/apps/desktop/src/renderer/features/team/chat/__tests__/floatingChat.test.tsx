@@ -88,12 +88,15 @@ function serve(extra: Record<string, unknown> = {}) {
 }
 
 function renderAt(url: string) {
+  // 应用根上有 Tooltip.Provider；发送中出现的按钮提示要它
   return render(
-    <MemoryRouter initialEntries={[url]}>
-      <Routes>
-        <Route path="/team/:spaceId/*" element={<SpaceCatalogProvider><FloatingChat /></SpaceCatalogProvider>} />
-      </Routes>
-    </MemoryRouter>,
+    <Tooltip.Provider>
+      <MemoryRouter initialEntries={[url]}>
+        <Routes>
+          <Route path="/team/:spaceId/*" element={<SpaceCatalogProvider><FloatingChat /></SpaceCatalogProvider>} />
+        </Routes>
+      </MemoryRouter>
+    </Tooltip.Provider>,
   );
 }
 const fab = () => document.querySelector('[data-floating-chat="fab"]');
@@ -368,6 +371,32 @@ describe('floating chat panel', () => {
     await waitFor(() => expect(title()).toBe('Chat c1'));
     expect(document.querySelector('[data-chat-history-list]')).toBeNull();
     expect(localStorage.getItem(LAST_CHAT)).toBe('c1');
+  });
+
+  it('发送还没返回时切到另一段对话：返回后面板不会被拉回旧对话', async () => {
+    window.electronAPI = { ...window.electronAPI, onSelectionContextMenuAddToChat: vi.fn(() => () => {}) } as never;
+    twoChats();
+    localStorage.setItem(LAST_CHAT, 'c2');
+    renderAt('/team/s1/issues');
+    fireEvent.click(fab()!);
+    await waitFor(() => expect(title()).toBe('Chat c2'));
+    let answer!: (v: unknown) => void;
+    api.post.mockImplementation((path: string) =>
+      path === '/team/v1/chats/c2/messages' ? new Promise((r) => (answer = r)) : Promise.resolve({}));
+    const input = (await screen.findByRole('textbox', { name: 'input.label' })) as HTMLElement & {
+      editor: { commands: { insertContent: (t: string) => void } };
+    };
+    await waitFor(() => expect(input.editor).toBeTruthy());
+    act(() => input.editor.commands.insertContent('still sending'));
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c2/messages', expect.anything()));
+    fireEvent.click(screen.getByRole('button', { name: 'dock.history' }));
+    fireEvent.click(document.querySelector('[data-chat-history-row="c1"]')!);
+    await waitFor(() => expect(title()).toBe('Chat c1'));
+    await act(async () => answer({ message: { id: 'm1', chat_id: 'c2', role: 'user', content: 'still sending', run_id: 'r9',
+      created_at: '2026-10-04T00:00:00Z', attachments: [] }, run_id: 'r9', queued: false }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(title()).toBe('Chat c1');
   });
 
   it('历史下拉分「置顶」「最近」两组', async () => {
