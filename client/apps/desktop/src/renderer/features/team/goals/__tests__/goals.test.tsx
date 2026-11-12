@@ -522,6 +522,29 @@ describe('GoalDetailPage', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/goals/g1/comments', { content: 'use Postgres' }));
   });
 
+  it('额度用完暂停：不给一定会失败的「继续」（调高额度会自动接着跑）；过了截止日改过日期才给「继续」', async () => {
+    const paused = (extra: Partial<GoalDetail>) =>
+      detail({ paused: true, wait: { kind: 'paused', reason: String(extra.pause_reason) }, ...extra } as Partial<GoalDetail>);
+    respond({ '/team/v1/goals/g1': paused({ pause_reason: 'budget', pause_detail: { used: 100, budget: 100 } }) });
+    renderAt('/team/s1/goals/g1');
+    let banner = await screen.findByTestId('goal-paused-banner');
+    expect(within(banner).queryByRole('button', { name: 'pause.resume' })).toBeNull();
+
+    cleanup();
+    teamQueryClient.clear();
+    respond({ '/team/v1/goals/g1': paused({ pause_reason: 'deadline', due_date: '2026-10-01', pause_detail: { due_date: '2026-10-01' } }) });
+    renderAt('/team/s1/goals/g1');
+    banner = await screen.findByTestId('goal-paused-banner');
+    expect(within(banner).queryByRole('button', { name: 'pause.resume' })).toBeNull();
+
+    cleanup();
+    teamQueryClient.clear();
+    respond({ '/team/v1/goals/g1': paused({ pause_reason: 'deadline', due_date: '2026-12-31', pause_detail: { due_date: '2026-10-01' } }) });
+    renderAt('/team/s1/goals/g1');
+    banner = await screen.findByTestId('goal-paused-banner');
+    expect(within(banner).getByRole('button', { name: 'pause.resume' })).toBeTruthy();
+  });
+
   it('lets the proposer edit the sections and sends only what changed', async () => {
     api.patch.mockResolvedValue({});
     respond({ '/team/v1/goals/g1': detail() });

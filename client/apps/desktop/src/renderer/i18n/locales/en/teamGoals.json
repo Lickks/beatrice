@@ -131,7 +131,7 @@
       "owner_unavailable": "The owner was archived or can no longer be run; the goal is paused. Pick another owner, then click Continue"
     },
     "budgetDetail": "Used {{used}} of {{limit}} tokens. Raise the token budget in the side panel, or clear it for no limit, and the goal resumes on its own.",
-    "deadlineDetail": "The due date {{date}} has passed.",
+    "deadlineDetail": "The due date {{date}} has passed. Set a new due date in the right panel, then click Continue.",
     "resume": "Continue",
     "resumeNote": "Anything to tell the employee (optional)",
     "reply": "Reply and continue",

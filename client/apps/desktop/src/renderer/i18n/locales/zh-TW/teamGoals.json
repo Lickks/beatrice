@@ -128,7 +128,7 @@
       "owner_unavailable": "負責人已封存或無法再派工，目標已暫停；換個負責人後點「繼續」"
     },
     "budgetDetail": "已用 {{used}} / 上限 {{limit}} tokens。在右欄調高額度上限或清空成不限，目標就自動接著跑。",
-    "deadlineDetail": "截止日期 {{date}} 已過。",
+    "deadlineDetail": "截止日期 {{date}} 已過。在右欄改一個新的截止日期，再點「繼續」。",
     "resume": "繼續",
     "resumeNote": "想對數位員工說的話（可選）",
     "reply": "回覆並繼續",

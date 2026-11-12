@@ -101,6 +101,11 @@ export function PauseBanner({ goal, spaceId, canResume }: { goal: TeamGoal; spac
   const { busy, error, run } = useGoalRunner(spaceId);
   if (!goal.paused || !goal.pause_reason) return null;
   const replying = goal.pause_reason === 'question' || goal.pause_reason === 'escalated';
+  // 额度用完：调高 / 清空额度后服务端自动接着跑，「继续」在额度还超着时一定失败，不给。
+  // 过了截止日：截止日还是暂停时那天就一定失败，改过截止日才给「继续」
+  const resumable =
+    goal.pause_reason !== 'budget' &&
+    !(goal.pause_reason === 'deadline' && goal.due_date === (goal.pause_detail?.due_date ?? goal.due_date));
   return (
     <div role="alert" className="mt-4 rounded-xl border border-[var(--warning-fg)]/30 bg-[var(--warning-bg-soft)] px-4 py-3" data-testid="goal-paused-banner">
       <div className="flex items-center gap-2 text-sm font-medium text-[var(--warning-fg)]">
@@ -111,7 +116,7 @@ export function PauseBanner({ goal, spaceId, canResume }: { goal: TeamGoal; spac
       {replying ? (
         <ReplyBox placeholder={t('pause.replyPlaceholder')} submitLabel={t('pause.reply')} busy={busy} onSubmit={(text) => run(() => goalApi.comment(goal.id, text))} />
       ) : (
-        canResume && (
+        canResume && resumable && (
           <div className="mt-2.5">
             <ResumeControl goalId={goal.id} busy={busy} run={run} />
           </div>
