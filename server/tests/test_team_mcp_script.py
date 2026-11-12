@@ -185,3 +185,33 @@ def test_solo_session_teaches_reference_links(tmp_path: Path) -> None:
     assert all(f"mention://{k}/<{k} id>" in solo for k in ("issue", "project", "goal"))
     assert "do not write the title again" in solo
     assert "mention://" not in call_tool_desc()
+
+
+class MultiSpaceNode(FakeNode):
+    """Solo 用户在多个空间：附件上传不带 space 就不知道放哪个空间（SPACE_REQUIRED）。"""
+
+    def answer(self, path: str, body: dict) -> tuple[int, dict]:
+        if path.endswith("/tool") and body.get("name") == "attachment_upload":
+            if not body["args"].get("space"):
+                return 400, {"error": "space is required", "code": "SPACE_REQUIRED"}
+            return 200, {"result": {"blob_id": "blob-1"}}
+        return super().answer(path, body)
+
+
+def test_body_images_upload_into_the_outer_space_or_fail_loudly(tmp_path: Path) -> None:
+    """正文里的本地图跟外层工具同一个空间上传；传不上去就报错，不带着别人打不开的本地路径「成功」保存。"""
+    node = MultiSpaceNode()
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "x.png").write_bytes(b"\x89PNG")
+    env = {"BEATRICE_TEAM_URL": node.url, "BEATRICE_TEAM_TOKEN": TOKEN}
+    out, _, _ = run_session([
+        call(1, "issue_create", {"space": "A", "title": "t", "description": "看 ![图](out/x.png)"}),
+        call(2, "issue_comment_add", {"issue_id": "S-1", "content": "![图](out/x.png)"}),
+    ], env, tmp_path)
+    created = payload(out[1])["args"]
+    assert created["description"] == "看 ![图](attachment://blob-1)"
+    uploads = [b["args"] for p, b in node.requests if b.get("name") == "attachment_upload"]
+    assert uploads[0]["space"] == "A"
+    failed = out[2]["result"]
+    assert failed["isError"] and payload(out[2])["code"] == "SPACE_REQUIRED"
+    assert not [b for _, b in node.requests if b.get("name") == "issue_comment_add"]

@@ -186,7 +186,9 @@ SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
 
 
-def inline_local_images(text: str) -> str:
+def inline_local_images(text: str, space: str | None = None) -> str:
+    """``space``：外层工具调用指定的团队空间。Solo 用户在多个空间里时，附件必须传到同一个空间，
+    否则上传因为不知道放哪个空间而失败。能读到的本地图上传失败直接报错，不留下别人打不开的本地路径。"""
     def swap(match) -> str:
         alt, src = match.group(1), match.group(2)
         ctype = IMAGE_TYPES.get(os.path.splitext(src)[1].lower())
@@ -200,12 +202,16 @@ def inline_local_images(text: str) -> str:
         if len(data) > MAX_FILE_BYTES:
             return match.group(0)
         name = os.path.basename(src)
+        upload = {"filename": name, "content_base64": base64.b64encode(data).decode("ascii"), "content_type": ctype}
+        if space:
+            upload["space"] = space
         try:
-            blob = post("tool", {"name": "attachment_upload", "args": {
-                "filename": name, "content_base64": base64.b64encode(data).decode("ascii"), "content_type": ctype}})
-        except ToolError:
-            return match.group(0)
-        return f"![{alt}](attachment://{blob['blob_id']})" if blob.get("blob_id") else match.group(0)
+            blob = post("tool", {"name": "attachment_upload", "args": upload})
+        except ToolError as error:
+            raise ToolError(f"uploading local image {src} failed: {error}", getattr(error, "code", "UPLOAD_FAILED")) from error
+        if not blob.get("blob_id"):
+            raise ToolError(f"uploading local image {src} returned no attachment id", "UPLOAD_FAILED")
+        return f"![{alt}](attachment://{blob['blob_id']})"
 
     return LOCAL_IMAGE.sub(swap, text)
 
@@ -294,7 +300,7 @@ def call_tool(arguments: dict):
             args.pop("filename", None)  # 头像不收文件名
     body_field = BODY_FIELDS.get(name)
     if body_field and isinstance(args.get(body_field), str):
-        args = {**args, body_field: inline_local_images(args[body_field])}
+        args = {**args, body_field: inline_local_images(args[body_field], args.get("space"))}
     result = post("tool", {"name": name, "args": args})
     if name in ("attachment_download", "project_file_download"):
         result = save_download(args, result)
