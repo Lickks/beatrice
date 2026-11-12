@@ -4,9 +4,11 @@
  * 渲染进程只拿得到 `/team/v1/...` 的结果，节点票留在 main（与 AWB 其它通道一致）。
  * 401 先拿当前票换一枚新的再重试一次（换票被拒时 refreshAwbSession 统一回登录页）。
  */
+import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import { createReadStream, createWriteStream, promises as fs } from 'node:fs';
+import nodePath from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { gunzip } from 'node:zlib';
@@ -336,11 +338,14 @@ export function teamDownloadToFile(
         else callback(null, chunk);
       },
     });
+    // 先写到同目录的临时文件，写完再换上去：用户「另存为」覆盖一个已有文件时，下载中途失败不能把原文件弄没
+    const tmp = nodePath.join(nodePath.dirname(destPath), `.${nodePath.basename(destPath)}.${randomUUID()}.part`);
     try {
-      await pipeline(res.stream, counter, createWriteStream(destPath));
+      await pipeline(res.stream, counter, createWriteStream(tmp, { flags: 'wx' }));
+      await fs.rename(tmp, destPath);
       return size;
     } catch (error) {
-      await fs.rm(destPath, { force: true }).catch(() => undefined);
+      await fs.rm(tmp, { force: true }).catch(() => undefined);
       throw error;
     }
   });
