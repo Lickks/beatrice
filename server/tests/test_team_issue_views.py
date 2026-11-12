@@ -43,9 +43,14 @@ def test_property_date_working_filters_property_sort_and_child_progress() -> Non
     with e.h.ctx.session() as s:
         s.get(tm.TeamIssue, a["id"]).created_at = "2026-01-05T10:00:00Z"
         s.get(tm.TeamIssue, b["id"]).created_at = "2026-01-10T23:59:59Z"
-    assert set(_ids(e, "created_from=2026-01-01&created_to=2026-01-10")) == {"ACM-1", "ACM-2"}
-    assert _ids(e, "created_to=2026-01-09") == ["ACM-1"]
-    assert e.req("GET", f"/spaces/{e.space}/issues?updated_from=bad").status_code == 400
+    assert set(_ids(e, "created_from=2026-01-01&created_to=2026-01-10&tz=UTC")) == {"ACM-1", "ACM-2"}
+    assert _ids(e, "created_to=2026-01-09&tz=UTC") == ["ACM-1"]
+    # 日期是看的人那天的本地日期：UTC 1-10 23:59 在东八区已经是 1-11 早上
+    assert _ids(e, "created_to=2026-01-10&tz=Asia/Shanghai") == ["ACM-1"]
+    assert _ids(e, "created_from=2026-01-11&created_to=2026-01-11&tz=Asia/Shanghai") == ["ACM-2"]
+    assert e.req("GET", f"/spaces/{e.space}/issues?updated_from=bad&tz=UTC").status_code == 400
+    assert e.req("GET", f"/spaces/{e.space}/issues?created_from=2026-01-01").status_code == 400  # 带日期必须带时区
+    assert e.req("GET", f"/spaces/{e.space}/issues?created_from=2026-01-01&tz=Mars/Base").status_code == 400
     # 有数字员工在工作：只算 running（照 Multica），排队 / 已派发 / 已结束都不算
     emp = e.employee(e.alice, access="space")
     with e.h.ctx.session() as s:

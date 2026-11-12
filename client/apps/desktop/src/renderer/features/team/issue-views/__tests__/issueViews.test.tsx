@@ -110,6 +110,7 @@ vi.mock('../../issues/catalog', async (orig) => ({
 }));
 
 import { issueQuery } from '../../issues/useIssues';
+import { teamTimezone } from '../../timezone';
 import { toast } from '@/lib/toast';
 
 import { IssuesView } from '../../issues/IssuesView';
@@ -297,6 +298,9 @@ describe('viewConfig', () => {
     expect(q).toContain('property=p1%3A__none__');
     expect(q).toContain('created_from=2026-01-01');
     expect(q).toContain('working=true');
+    // 日期是本地的那一天：带上时区，服务端按它换成 UTC 再比；没有日期筛选就不带
+    expect(q).toContain(`tz=${encodeURIComponent(teamTimezone())}`);
+    expect(issueQuery({ working: true })).not.toContain('tz=');
   });
 
   it('issueQuery sends operator members as property_op', () => {

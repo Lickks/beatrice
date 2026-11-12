@@ -495,9 +495,12 @@ def view_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[
 def view_issues(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     row = _saved_view(session, ident, args["view"])
     offset = args.get("offset") or 0
-    params: dict[str, Any] = {**view_query_params(session, row), "limit": min(args.get("limit") or 100, 100),
-                              "offset": offset}
-    result = _svc(ctx, "issues", "query_issues")(session, ident.space_id, params, user_id=_owner(session, ident))
+    viewer = _owner(session, ident)
+    # 视图里的日期筛选是本地日期：按这个人在个人资料里设的时区算；没设过按 UTC（服务端不知道他电脑的时区）
+    profile = session.get(tm.TeamUserProfile, viewer) if viewer else None
+    params: dict[str, Any] = {**view_query_params(session, row), "tz": (profile.timezone if profile else "") or "UTC",
+                              "limit": min(args.get("limit") or 100, 100), "offset": offset}
+    result = _svc(ctx, "issues", "query_issues")(session, ident.space_id, params, user_id=viewer)
     end = offset + len(result["issues"])
     return {"view": {"id": row.id, "name": row.name},
             "issues": [{k: v for k, v in i.items() if k != "description"} for i in result["issues"]],

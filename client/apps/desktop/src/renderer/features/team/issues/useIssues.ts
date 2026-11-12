@@ -9,6 +9,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { qs, teamApi } from '../api';
 import { teamQueryClient } from '../query/client';
+import { teamTimezone } from '../timezone';
 import { applyOptimisticIssuePatch, type IssueListData, listCriteria } from '../query/issueUpdaters';
 import { activeRunsOptions, issueListKeys, recentRunsOptions } from '../query/queries';
 import { latestFailedRun, type TeamIssue, type TeamRun } from './types';
@@ -36,7 +37,7 @@ export interface IssueFilters {
   q?: string;
   /** 自定义属性：属性 id → 候选（同一属性 OR，不同属性 AND） */
   property?: Record<string, PropertyFilterValue[]>;
-  /** `YYYY-MM-DD`，含两端 */
+  /** `YYYY-MM-DD`，含两端；是本地日期，请求时按 {@link teamTimezone} 带上时区 */
   created_from?: string;
   created_to?: string;
   updated_from?: string;
@@ -97,6 +98,8 @@ export function issueQuery(filters: IssueFilters, scope?: MyIssuesScope): string
     created_to: filters.created_to,
     updated_from: filters.updated_from,
     updated_to: filters.updated_to,
+    // 日期是本地的那一天：带上时区，服务端换成 UTC 时刻再比，东八区早上 8 点前建的任务才不会被漏掉
+    tz: filters.created_from || filters.created_to || filters.updated_from || filters.updated_to ? teamTimezone() : undefined,
     working: filters.working || undefined,
     subscribed: filters.subscribed || undefined,
     read_state: join(filters.read_state),

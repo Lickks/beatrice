@@ -37,7 +37,7 @@ import math
 import re
 import sys
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime, time, timedelta
 from typing import Any
 from urllib.parse import urlparse
 
@@ -328,6 +328,21 @@ def _date(value: Any, field: str) -> str | None:
     if not 1900 <= parsed.year <= 2200:
         raise _bad(f"{field} must be between 1900-01-01 and 2200-12-31")
     return text
+
+
+def _local_midnight(day: str, params: Any, plus_days: int) -> str:
+    """``tz`` 时区里 ``day`` 往后 ``plus_days`` 天的零点，换成库里存的 UTC 写法（``iso``）。带了日期筛选就必须带 ``tz``。"""
+    from awb_cp.team.cron import CronError, zone
+
+    name = str(params.get("tz") or "").strip()
+    if not name:
+        raise _bad("tz (IANA timezone of the dates) is required with a date filter")
+    try:
+        tz = zone(name)
+    except CronError as error:
+        raise _bad(f"invalid tz {name!r}") from error
+    local = datetime.combine(date.fromisoformat(day) + timedelta(days=plus_days), time.min, tzinfo=tz)
+    return iso(local)
 
 
 def _color(value: Any) -> str:
@@ -1442,10 +1457,11 @@ def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str 
         conds.append(I.id.in_(matched["metadata"] or [""]))
     for field in ("created", "updated"):
         col = getattr(I, f"{field}_at")
+        # 日期是看的人那天的本地日期：按 tz 换成 UTC 时刻再比（库里存的是 UTC 的 ...Z）
         if v := _date(params.get(f"{field}_from"), f"{field}_from"):
-            conds.append(col >= v)
+            conds.append(col >= _local_midnight(v, params, 0))
         if v := _date(params.get(f"{field}_to"), f"{field}_to"):
-            conds.append(col < f"{v}T99")  # 当天任何时刻都 < "YYYY-MM-DDT99"
+            conds.append(col < _local_midnight(v, params, 1))
     if str(params.get("working") or "").lower() in ("1", "true"):
         conds.append(I.id.in_(select(tm.TeamRun.issue_id).where(
             tm.TeamRun.space_id == space_id, tm.TeamRun.status == "running")))
@@ -1483,7 +1499,8 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
       （照 Multica：select 比 option id，multi_select 含任一即算，checkbox 比 ``true``/``false``，数字按数值比）
     - ``property_op``：可重复，``<属性 id>:<运算符>:<值>``，和同一属性的 ``property`` 一起 OR（见 :data:`PROPERTY_OPS`）
     - ``metadata``：可重复，``key=value``，全部相等才命中（值按 JSON 解析，见 :func:`_metadata_filters`）
-    - ``created_from`` / ``created_to`` / ``updated_from`` / ``updated_to``：``YYYY-MM-DD``（UTC 日期，含两端）
+    - ``created_from`` / ``created_to`` / ``updated_from`` / ``updated_to``：``YYYY-MM-DD``（含两端），是 ``tz``
+      （IANA 时区，带了日期就必填）里的本地日期
     - ``working=true``：只要有数字员工正在运行的（照 Multica：只算 running，排队 / 已派发不算）
     - ``subscribed=true``：只要我订阅了的（按订阅表，退订的不算；需要 ``user_id``）
     - ``read_state``：逗号分隔的 ``unread`` / ``read``（我的未读，见 :mod:`awb_cp.team.issue_unread`；需要 ``user_id``）；两个都要 = 不筛
