@@ -15,9 +15,11 @@ Typing / Session 钩子。
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import os
 import random
+import re
 import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
@@ -831,6 +833,9 @@ class Router:
                 files = _file_refs(session, tm.TeamAttachment.run_id == reply_run,
                                    tm.TeamAttachment.chat_message_id.is_not(None),
                                    tm.TeamAttachment.uploader_type == "employee")
+                text, inline = _inline_images(session, out.text, reply_run)
+            out = dataclasses.replace(out, text=text)
+            files += inline
         status, error = "sent", None
         try:
             self._send_result(inst_id, out, files)
@@ -862,6 +867,26 @@ class Router:
                 log.warning("channel %s %s failed: %s", inst_id, method, error)
 
         self.spawn(run)
+
+
+_INLINE_IMAGE = re.compile(r"!\[([^\]\n]*)\]\(attachment://([0-9A-Za-z_-]+)\)")
+
+
+def _inline_images(session: Session, text: str, run_id: str) -> tuple[str, list[FileRef]]:
+    """回复正文里内联的图（``![..](attachment://id)``）在对话里显示成图片，没挂成附件；聊天工具认不得这种链接。
+    这次运行自己传的图照附件一样发过去，正文里换成「[图片：文件名]」。别处的 id（不是这次运行传的）原样不动、不发。"""
+    ids = list(dict.fromkeys(m.group(2) for m in _INLINE_IMAGE.finditer(text)))
+    if not ids:
+        return text, []
+    blobs = {b.id: b for b in session.scalars(select(tm.TeamBlob).where(tm.TeamBlob.id.in_(ids),
+                                                                      tm.TeamBlob.run_id == run_id))}
+
+    def label(m: re.Match[str]) -> str:
+        blob = blobs.get(m.group(2))
+        return f"[图片：{blob.filename}]" if blob is not None else m.group(0)
+
+    return (_INLINE_IMAGE.sub(label, text),
+            [FileRef(b.id, b.filename, b.content_type, int(b.size_bytes or 0)) for i in ids if (b := blobs.get(i))])
 
 
 def _file_refs(session: Session, *where: Any) -> list[FileRef]:

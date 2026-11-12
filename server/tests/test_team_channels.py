@@ -93,9 +93,9 @@ def bind(x, sender, user):
     return r.json()["result"]
 
 
-def finish(x, run_id, output="done", status="complete"):
+def finish(x, run_id, output="done", status="complete", dispatch=None):
     r = x.h.client.post("/team/node/v1/poll", json={"resources": None, "runs": []}, headers=x.h.default_node["headers"])
-    dispatch = next(c["run"] for c in r.json()["result"]["commands"] if c.get("type") == "run" and c["run"]["run_id"] == run_id)
+    dispatch = dispatch or next(c["run"] for c in r.json()["result"]["commands"] if c.get("type") == "run" and c["run"]["run_id"] == run_id)
     for path, body in ((f"runs/{run_id}/start", {"work_dir": "/w"}),
                        (f"runs/{run_id}/{status}", {"output": output, "error": output, "session_id": "s1", "work_dir": "/w"})):
         r = x.h.client.post(f"/team/node/v1/{path}", json={"generation": dispatch["generation"], **body},
@@ -305,6 +305,31 @@ def test_rebound_platform_account_does_not_continue_previous_persons_chat() -> N
         old = [m.content for m in s.scalars(select(tm.TeamChatMessage).where(
             tm.TeamChatMessage.chat_id == first["chat_id"]))]
     assert old == ["alice 的私事"]
+
+
+def test_reply_images_shown_inline_are_sent_as_files_and_named_in_text() -> None:
+    """回复正文里内联的图（这次运行传的）：聊天工具认不得 attachment:// 链接，正文换成「[图片：名]」、图当文件发；
+    别处的 id 不发、原样留着。"""
+    from awb_cp.team.channel_engine import _inline_images
+
+    x = setup()
+    bind(x, "u-alice", x.alice)
+    res = inbound(x, "画个图", mid="m-img")
+    assert res["outcome"] == "ingested", res
+    poll = x.h.client.post("/team/node/v1/poll", json={"resources": None, "runs": []}, headers=x.h.default_node["headers"])
+    dispatch = next(c["run"] for c in poll.json()["result"]["commands"]
+                    if c.get("type") == "run" and c["run"]["run_id"] == res["run_id"])
+    token = dispatch["run_token"]
+    r = x.h.client.post("/team/node/v1/tool", json={"token": token, "name": "attachment_upload", "args": {
+        "content": "png", "filename": "cat.png", "content_type": "image/png"}}, headers=x.h.default_node["headers"])
+    cat = r.json()["result"]["blob_id"]
+    text = f"看图 ![猫](attachment://{cat}) 还有 ![别处](attachment://tblob_other)"
+    with x.h.ctx.session() as s:
+        new_text, files = _inline_images(s, text, res["run_id"])
+    assert new_text == "看图 [图片：cat.png] 还有 ![别处](attachment://tblob_other)"
+    assert [(f.blob_id, f.filename) for f in files] == [(cat, "cat.png")]
+    finish(x, res["run_id"], f"看图 ![猫](attachment://{cat})", dispatch=dispatch)
+    assert outbox(x)[-1]["text"] == "看图 [图片：cat.png]"
 
 
 def test_failed_run_reports_failure() -> None:
