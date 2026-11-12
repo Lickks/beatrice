@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from typing import Any
 
 from fastapi import APIRouter, Header, Request
@@ -22,8 +23,8 @@ from fastapi.responses import StreamingResponse
 from awb_cp.team.core import TeamContext, TeamError, authenticate_user, error_response, user_space_ids
 
 KEEPALIVE_SEC = 15.0
-#: 空闲时每 N 次保活重验一次登录态（失效就断开），并按库重对一次空间房间，兜底没发定向事件的成员变动（如账号被删）
-SPACES_REFRESH_PINGS = 4
+#: 每隔这么久重验一次登录态（失效就断开），并按库重对一次空间房间，兜底没发定向事件的成员变动（如账号被删）
+RECHECK_SEC = 60.0
 
 
 def load_spaces(ctx: TeamContext, user_id: str) -> set[str]:
@@ -54,21 +55,22 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         async def gen() -> Any:
             try:
                 yield _frame({"type": "ready"})
-                pings = 0
+                checked = time.monotonic()
                 while not sub.dropped:
                     if await request.is_disconnected():
                         return
+                    # 按时间复验，不按空闲：空间一直有事件时也照样到点就验
+                    if time.monotonic() - checked >= RECHECK_SEC:
+                        try:  # 建连之后账号停用 / 会话被撤销 / 票过期：断开，客户端重连时自然被拒
+                            await asyncio.to_thread(authenticate_user, ctx, authorization)
+                        except TeamError:
+                            return
+                        ctx.hub.set_spaces(sub, await asyncio.to_thread(load_spaces, ctx, uid))
+                        checked = time.monotonic()
                     try:
                         event = await asyncio.wait_for(sub.queue.get(), KEEPALIVE_SEC)
                     except asyncio.TimeoutError:
                         yield b": ping\n\n"
-                        pings += 1
-                        if pings % SPACES_REFRESH_PINGS == 0:
-                            try:  # 建连之后账号停用 / 会话被撤销 / 票过期：断开，客户端重连时自然被拒
-                                await asyncio.to_thread(authenticate_user, ctx, authorization)
-                            except TeamError:
-                                return
-                            ctx.hub.set_spaces(sub, await asyncio.to_thread(load_spaces, ctx, uid))
                         continue
                     yield _frame(event)
             finally:

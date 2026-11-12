@@ -287,7 +287,7 @@ def test_sse_ends_when_login_expires_mid_stream(monkeypatch: pytest.MonkeyPatch)
 
     monkeypatch.setattr(ev, "authenticate_user", auth)
     monkeypatch.setattr(ev, "KEEPALIVE_SEC", 0.01)
-    monkeypatch.setattr(ev, "SPACES_REFRESH_PINGS", 2)
+    monkeypatch.setattr(ev, "RECHECK_SEC", 0.03)
 
     class Req:
         async def is_disconnected(self) -> bool:
@@ -297,6 +297,52 @@ def test_sse_ends_when_login_expires_mid_stream(monkeypatch: pytest.MonkeyPatch)
         resp = await route.endpoint(Req(), authorization=alice["headers"]["Authorization"])
         frames = [f async for f in resp.body_iterator]
         assert b"ready" in frames[0] and len(calls) == 2
+        assert not h.ctx.hub._rooms
+
+    asyncio.run(asyncio.wait_for(main(), 10))
+
+
+def test_sse_rechecks_login_even_when_events_never_pause(monkeypatch: pytest.MonkeyPatch) -> None:
+    """空间里事件一直不断（间隔比保活短）时也要到点复验：失效的连接不能靠持续有事件一直收数据。"""
+    from awb_cp.team import events as ev
+    from awb_cp.team.core import TeamAuthError
+
+    h = TeamHarness()
+    alice = h.add_user("alice")
+    router = APIRouter()
+    ev.register(router, h.ctx)
+    route = next(r for r in router.routes if r.path == "/v1/events")
+    real, calls = ev.authenticate_user, []
+
+    def auth(ctx, authorization):  # noqa: ANN001
+        calls.append(1)
+        if len(calls) > 1:
+            raise TeamAuthError("revoked", "team_auth_expired")
+        return real(ctx, authorization)
+
+    monkeypatch.setattr(ev, "authenticate_user", auth)
+    monkeypatch.setattr(ev, "KEEPALIVE_SEC", 10.0)
+    monkeypatch.setattr(ev, "RECHECK_SEC", 0.05)
+
+    class Req:
+        async def is_disconnected(self) -> bool:
+            return False
+
+    async def main() -> None:
+        resp = await route.endpoint(Req(), authorization=alice["headers"]["Authorization"])
+        (sub,) = h.ctx.hub._rooms[("user", alice["id"])]
+
+        async def feed() -> None:  # 每 5ms 一条事件，远短于保活间隔，wait_for 永远不会超时
+            while True:
+                sub.queue.put_nowait({"type": "issue:updated"})
+                await asyncio.sleep(0.005)
+
+        feeder = asyncio.create_task(feed())
+        try:
+            frames = [f async for f in resp.body_iterator]
+        finally:
+            feeder.cancel()
+        assert len(frames) > 1 and len(calls) == 2
         assert not h.ctx.hub._rooms
 
     asyncio.run(asyncio.wait_for(main(), 10))
