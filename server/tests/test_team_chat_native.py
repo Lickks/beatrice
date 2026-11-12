@@ -989,3 +989,30 @@ def test_compaction_abandons_new_objects_when_chat_is_deleted_midway(monkeypatch
     monkeypatch.setattr(h.ctx.objects, "put_bytes", put_then_delete_chat)
     chat_native.compact_chat(h.ctx, chat["id"])
     assert list(h.ctx.objects.list_keys(f"team/chat-events/{chat['id']}/")) == []
+
+
+@pytest.mark.parametrize("change", ["chat_archived", "employee_archived", "invoke_revoked"])
+def test_native_commands_rejected_once_chat_is_no_longer_writable(change):
+    """对话 / 员工归档、或调用权限被收回（还能看但不能调用）以后，回答交互这类原生命令一律不入队。"""
+    h = TeamHarness()
+    x = setup(h)
+    user = x.carol if change == "invoke_revoked" else x.alice  # carol 是空间管理员：员工改成私有后仍看得到
+    chat = new_chat(h, x, user) if change == "invoke_revoked" else new_chat(h, x)
+    rid = api(h, "POST", f"/v1/chats/{chat['id']}/messages", user, {"content": "question"})["run_id"]
+    dispatch = poll(h)[0]["run"]
+    report(h, rid, "raw-events", {"generation": dispatch["generation"], "raw_events": [],
+        "interactions": [{"request_id": 17, "kind": "approval", "request": {"method": "approval", "id": 17}}]})
+    interaction = api(h, "GET", f"/v1/chats/{chat['id']}/interactions", user)["interactions"][0]
+    with h.ctx.session() as s:
+        if change == "chat_archived":
+            s.get(tm.TeamChat, chat["id"]).status = "archived"
+        elif change == "employee_archived":
+            s.get(tm.TeamEmployee, x.emp).archived_at = "2026-11-12T00:00:00Z"
+        else:
+            s.get(tm.TeamEmployee, x.emp).access = "private"
+    body = {"request_id": "k", "expected_revision": 1, "type": "reply",
+            "interaction_id": interaction["id"], "response": {"decision": "allow"}}
+    r = h.client.post(f"/team/v1/chats/{chat['id']}/commands", json=body, headers=user["headers"])
+    assert r.status_code in (403, 409), r.text
+    with h.ctx.session() as s:
+        assert s.scalar(select(tm.TeamChatCommand).where(tm.TeamChatCommand.chat_id == chat["id"])) is None

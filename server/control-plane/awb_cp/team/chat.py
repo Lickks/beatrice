@@ -535,6 +535,20 @@ def _bind_attachments(session: Session, chat: tm.TeamChat, message: tm.TeamChatM
         ))
 
 
+def require_chat_writable(session: Session, chat: tm.TeamChat, user_id: str, *,
+                          allow_archived_chat: bool = False) -> tm.TeamEmployee:
+    """能往这段对话里继续写（发消息、回退、改写、回答交互）：对话没归档、员工没归档、这个人现在还能调用它。
+    ``allow_archived_chat`` 给分叉用：归档的对话可以分叉出新对话接着聊。"""
+    if chat.status != "active" and not allow_archived_chat:
+        raise TeamConflict("chat is archived", "team_chat_archived")
+    employee = session.get(tm.TeamEmployee, chat.employee_id)
+    if employee is None or employee.archived_at:
+        raise TeamConflict("this digital employee is archived", "team_chat_employee_archived")
+    if not can_invoke_employee(session, employee, actor_type=ACTOR_MEMBER, actor_id=user_id):
+        raise TeamForbidden("you cannot invoke this digital employee", "invocation_not_allowed")
+    return employee
+
+
 # ---------------------------------------------------------------------------
 # 服务
 # ---------------------------------------------------------------------------
@@ -550,13 +564,7 @@ class ChatService:
     def send(self, session: Session, chat: tm.TeamChat, user_id: str, content: str,
              attachment_ids: Any = None, *, force_fresh: bool = False) -> dict[str, Any]:
         """Multica SendDirectChatMessage：同一事务里复核、判断是否排在前一轮后面、入队、写用户消息。"""
-        if chat.status != "active":
-            raise TeamConflict("chat is archived", "team_chat_archived")
-        employee = session.get(tm.TeamEmployee, chat.employee_id)
-        if employee is None or employee.archived_at:
-            raise TeamConflict("this digital employee is archived", "team_chat_employee_archived")
-        if not can_invoke_employee(session, employee, actor_type=ACTOR_MEMBER, actor_id=user_id):
-            raise TeamForbidden("you cannot invoke this digital employee", "invocation_not_allowed")
+        employee = require_chat_writable(session, chat, user_id)
         runs = self.ctx.services.get("runs")
         if runs is None:
             raise TeamError("runs are not available", "team_runs_unavailable", status=503)

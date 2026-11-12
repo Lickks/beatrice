@@ -640,6 +640,8 @@ class NativeChatService:
         kind = body.get("type")
         if kind not in {"reply", "edit_resend", "rollback", "fork", "turn_change"}:
             raise TeamError("invalid chat command type")
+        from awb_cp.team.chat import require_chat_writable
+        require_chat_writable(session, chat, chat.user_id, allow_archived_chat=kind == "fork")
         if kind == "turn_change":
             if (set(body) != {"type", "request_id", "expected_revision", "change_set", "action", "expected_state"} or
                     body.get("action") not in {"undo", "reapply"} or
