@@ -160,7 +160,11 @@ export function InstructionsTab({
     setBusy(true);
     setError(null);
     try {
-      onSaved(await employeeApi.update(employee.id, { instructions: text }));
+      const next = await employeeApi.update(employee.id, { instructions: text });
+      // 服务端会去掉首尾空白：换成保存后的值，不然末尾多个换行就一直显示「有未保存修改」；保存期间又改了的不动
+      setText((cur) => (cur === text ? next.instructions : cur));
+      synced.current = next.instructions;
+      onSaved(next);
       markSaved();
     } catch (e) {
       setError(employeeError(t, e));

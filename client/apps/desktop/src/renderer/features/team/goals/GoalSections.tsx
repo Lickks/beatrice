@@ -4,7 +4,7 @@
  * 详情页的折叠照任务页：区块（目标约定、工作记录）箭头在标题左边；行里能再展开的（证据、完成审计）整行可点、箭头在行尾。
  */
 import { CheckCircle2, ChevronDown, ChevronRight, Circle, Info, XCircle } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
@@ -114,11 +114,14 @@ export function EditGoalSectionsDialog({ goal, open, onOpenChange, onSaved }: { 
   const [draft, setDraft] = useState<GoalSectionsDraft>(() => sectionsOf(goal));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // 只在打开时用当时的目标初始化：目标在推进中会不停刷新（用量、轮次），跟着 goal 重置会冲掉正在改的内容
+  const goalRef = useRef(goal);
+  goalRef.current = goal;
   useEffect(() => {
     if (!open) return;
-    setDraft(sectionsOf(goal));
+    setDraft(sectionsOf(goalRef.current));
     setError('');
-  }, [open, goal]);
+  }, [open]);
   const before = sectionsOf(goal);
   const changed = (Object.keys(draft) as (keyof GoalSectionsDraft)[]).filter((k) => draft[k].trim() !== before[k].trim());
   const save = async () => {
