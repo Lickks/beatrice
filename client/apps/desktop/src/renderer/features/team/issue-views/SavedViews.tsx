@@ -10,7 +10,7 @@ import { CSS } from '@dnd-kit/utilities';
 import * as Dialog from '@radix-ui/react-dialog';
 import { GripVertical, Pin, PinOff, Trash2, Users } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -355,6 +355,20 @@ export function ManageViewsDialog({
       setError(viewError(e));
     }
   };
+  // 同一个视图上的修改排队发，每次用上一次返回的版本号：改名（失焦就发）紧接着点「共享」时，
+  // 两个请求都拿渲染时的旧版本号，后一个必撞「已被他人修改」
+  const revisions = useRef(new Map<string, number>());
+  const queues = useRef(new Map<string, Promise<unknown>>());
+  const patch = (view: SavedView, body: Record<string, unknown>): Promise<SavedView> => {
+    const send = () =>
+      patchView({ ...view, revision: Math.max(revisions.current.get(view.id) ?? 0, view.revision) }, body).then((saved) => {
+        revisions.current.set(view.id, saved.revision);
+        return saved;
+      });
+    const next = (queues.current.get(view.id) ?? Promise.resolve()).then(send, send);
+    queues.current.set(view.id, next.catch(() => undefined));
+    return next;
+  };
   // 拖完先按新顺序画，保存的是被拖那一个视图的 position（夹在新邻居之间）；服务端列表变了（含失败）就按它重来
   const [order, setOrder] = useState(views);
   useEffect(() => setOrder(views), [views]);
@@ -367,7 +381,7 @@ export function ManageViewsDialog({
     const next = arrayMove(order, from, to);
     setOrder(next);
     const position = positionAt(next.filter((v) => v.id !== moved.id), to);
-    void patchView(moved, { position }).then(
+    void patch(moved, { position }).then(
       () => setError(null),
       (e) => {
         setOrder(views);
@@ -394,7 +408,7 @@ export function ManageViewsDialog({
                 onBlur={(e) => {
                   const name = e.target.value.trim();
                   if (name && name !== v.name)
-                    void run(() => patchView(v, { name }));
+                    void run(() => patch(v, { name }));
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.nativeEvent.isComposing) (e.target as HTMLInputElement).blur();
@@ -412,7 +426,7 @@ export function ManageViewsDialog({
                   checked={v.shared}
                   disabled={!editable}
                   onChange={(e) =>
-                    void run(() => patchView(v, { shared: e.target.checked }))
+                    void run(() => patch(v, { shared: e.target.checked }))
                   }
                 />
                 {t('shared')}

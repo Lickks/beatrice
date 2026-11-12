@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // 管理视图：抓手拖动排序，保存被拖视图夹在新邻居之间的 position；别人共享的视图不能拖；失败回到原顺序。
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useId, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -84,5 +84,27 @@ describe('管理视图拖动排序', () => {
     dragOnto('a', 'c');
     await waitFor(() => expect(toastError).toHaveBeenCalled());
     expect(order()).toEqual(['a', 'b', 'c', 'x']);
+  });
+});
+
+describe('管理视图：改名和共享接连改', () => {
+  it('改名失焦后马上勾「共享」：第二个请求等第一个回来、用它返回的新版本号，不撞「已被他人修改」', async () => {
+    let first!: (v: unknown) => void;
+    api.patch
+      .mockImplementationOnce(() => new Promise((r) => (first = r)))
+      .mockImplementationOnce(async () => ({ ...view('a', 1), revision: 5, shared: true }));
+    mount();
+    const name = screen.getAllByRole('textbox')[0];
+    act(() => {
+      (name as HTMLInputElement).focus();
+    });
+    fireEvent.change(name, { target: { value: 'a2' } });
+    fireEvent.blur(name);
+    fireEvent.click(screen.getAllByRole('checkbox', { name: 'shareWithTeam' })[0]);
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1)); // 共享在排队，没抢着发
+    await act(async () => first({ ...view('a', 1), name: 'a2', revision: 4 }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
+    expect(api.patch.mock.calls[0][1]).toMatchObject({ name: 'a2', expected_revision: 3 });
+    expect(api.patch.mock.calls[1][1]).toMatchObject({ shared: true, expected_revision: 4 });
   });
 });
