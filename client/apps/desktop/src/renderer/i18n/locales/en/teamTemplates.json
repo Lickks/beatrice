@@ -137,7 +137,6 @@
   },
   "installs": {
     "title": "Installed in this team space",
-    "empty": "Nothing has been installed from a template yet.",
     "version": "v{{version}}",
     "undoneBadge": "Undone",
     "newer": "New version: v{{version}}",

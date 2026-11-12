@@ -135,7 +135,6 @@
   },
   "installs": {
     "title": "이 스페이스에 설치한 템플릿",
-    "empty": "아직 템플릿에서 설치한 것이 없습니다.",
     "version": "버전 {{version}}",
     "undoneBadge": "취소됨",
     "newer": "새 버전: {{version}}",

@@ -302,6 +302,13 @@ describe('TemplatesSettings', () => {
     expect(within(rec).queryByRole('button', { name: 'installs.undo' })).toBeNull();
   });
 
+  it('hides the installs section until something has been installed', async () => {
+    api.get.mockImplementation(async (path: string) => (path === '/team/v1/templates' ? templates : []));
+    renderPage();
+    await screen.findByText(templates[0].name);
+    expect(screen.queryByText('installs.title')).toBeNull();
+  });
+
   it('a new version is offered only in the template\'s source space, prefilled from what was published', async () => {
     const mine = { ...templates[0], source_space_id: 's1' };
     const theirs = { ...templates[1], source_space_id: 's2', can_withdraw: true };

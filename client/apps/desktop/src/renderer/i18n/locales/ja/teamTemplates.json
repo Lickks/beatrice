@@ -135,7 +135,6 @@
   },
   "installs": {
     "title": "このスペースにインストールしたもの",
-    "empty": "テンプレートからインストールしたものはまだありません。",
     "version": "バージョン {{version}}",
     "undoneBadge": "取り消し済み",
     "newer": "新しいバージョン：{{version}}",

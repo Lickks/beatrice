@@ -2,7 +2,7 @@
  * 设置·团队模板：把本团队空间调好的数字员工、Skills、小队、项目、自动化、目标发布到全公司模板库（owner / admin），
  * 浏览模板库（多于 5 个时可以搜），点开一个模板从右侧滑出详情（和新建团队空间页同一份 `TemplateDetail`），
  * 详情底部把模板装进本团队空间（owner / admin）、撤回自己发布的（二次确认）；在来源团队空间里还能「发布新版本」。
- * 下面「本空间装过的模板」列出每次安装：装的第几版、模板有没有新版本、装进来的每项现在还在不在，owner / admin 可以撤销。
+ * 下面「本空间装过的模板」列出每次安装（没装过就整块不显示）：装的第几版、模板有没有新版本、装进来的每项现在还在不在，owner / admin 可以撤销。
  * 新建团队空间时模板没装上、点「去模板页继续」或数字员工页 / 自动化页点「从模板安装」进来时带 `?install=pick`，
  * 直接打开安装（先挑模板）。`template:` 事件让模板库、详情和安装记录一起重取。
  */
@@ -205,10 +205,10 @@ export function TemplatesSettings() {
   );
 }
 
-/** 本空间装过的模板：每次安装一行，第二行列出装进来的每项（已经不在的划掉） */
+/** 本空间装过的模板：每次安装一行，第二行列出装进来的每项（已经不在的划掉）；还没装过（含加载中）整块不显示 */
 function InstallsSection({ spaceId, canManage, onView }: { spaceId: string; canManage: boolean; onView: (templateId: string) => void }) {
   const { t, i18n } = useTranslation('teamTemplates');
-  const { installs, loading, loadError, refresh } = useTemplateInstalls(spaceId);
+  const { installs, loadError, refresh } = useTemplateInstalls(spaceId);
   const { confirm } = useConfirmDialog();
   const [busy, setBusy] = useState('');
 
@@ -238,14 +238,12 @@ function InstallsSection({ spaceId, canManage, onView }: { spaceId: string; canM
     }
   };
 
+  if (!loadError && installs.length === 0) return null;
+
   return (
     <SettingsSection title={t('installs.title')}>
       {loadError ? (
         <LoadFailed onRetry={refresh} />
-      ) : loading ? (
-        <p className="text-13 text-[var(--text-secondary)]">{t('loading')}</p>
-      ) : installs.length === 0 ? (
-        <p className="text-13 text-[var(--text-secondary)]">{t('installs.empty')}</p>
       ) : (
         <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)] overflow-hidden')}>
           {installs.map((rec) => {

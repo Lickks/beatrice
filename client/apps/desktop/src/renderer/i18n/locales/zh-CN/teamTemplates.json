@@ -127,7 +127,6 @@
   },
   "installs": {
     "title": "本空间装过的模板",
-    "empty": "还没有从模板装过东西。",
     "version": "第 {{version}} 版",
     "undoneBadge": "已撤销",
     "newer": "有新版本：第 {{version}} 版",
