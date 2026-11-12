@@ -14,6 +14,7 @@ from sqlalchemy import event, func, or_, select
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
+from awb_cp.team.usage import TOKEN_FIELDS
 from awb_cp.team.core import (ACTOR_MEMBER, TeamConflict, TeamContext, TeamError, TeamNotFound, after_commit,
                               authenticate_node, iso, iso_after, new_id, ok, user_dependency)
 from awb_common.objectstore import ObjectNotFound
@@ -908,6 +909,8 @@ class NativeChatService:
                 if not isinstance(workspace, dict) or workspace.get("type") not in {"scratch", "ssh"}:
                     raise TeamError("fork ACK requires an independent workspace specification")
                 dispatch["workspace"] = dict(workspace)
+                # 克隆只为继承历史，不是又跑了一次：用量清零，不然每分叉一次员工 / 空间用量就多算一遍
+                values.update({f: 0 for f in TOKEN_FIELDS})
                 values.update(id=cloned_id, chat_id=target.id, session_id=sid, status="completed",
                               work_dir=target.work_dir, node_session_id=None, lock_key=None,
                               context_json={**(source.context_json or {}), "generation": target.generation,
@@ -1002,9 +1005,23 @@ class NativeChatService:
                            "session_provenance": provenance}
         session.flush()
         if row.type == "edit_resend":
-            self.ctx.services["chat"].send(session, chat, chat.user_id, row.body_json["text"])
+            self.ctx.services["chat"].send(session, chat, chat.user_id, row.body_json["text"],
+                                           _turn_attachments(session, chat, run))
         chat.updated_at = iso()
         _publish_chat(session, chat, "chat:session_updated")
+
+
+def _turn_attachments(session, chat, run):
+    """被编辑的那一轮用户消息带的附件（截图、zip）：编辑重发只改文字，附件照旧带上。
+    锚点可能是自动重试出来的那次运行，用户消息记在最早那次上，沿重试链往回找。"""
+    ids = []
+    while run is not None:
+        ids.append(run.id)
+        run = session.get(tm.TeamRun, run.retry_of_run_id) if run.retry_of_run_id else None
+    messages = select(tm.TeamChatMessage.id).where(tm.TeamChatMessage.chat_id == chat.id,
+                                                   tm.TeamChatMessage.role == "user", tm.TeamChatMessage.run_id.in_(ids))
+    return list(dict.fromkeys(session.scalars(select(tm.TeamAttachment.blob_id).where(
+        tm.TeamAttachment.chat_message_id.in_(messages)).order_by(tm.TeamAttachment.created_at)))) or None
 
 
 def cleanup_chat(ctx, session, chat_id):

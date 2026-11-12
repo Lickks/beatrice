@@ -1016,3 +1016,48 @@ def test_native_commands_rejected_once_chat_is_no_longer_writable(change):
     assert r.status_code in (403, 409), r.text
     with h.ctx.session() as s:
         assert s.scalar(select(tm.TeamChatCommand).where(tm.TeamChatCommand.chat_id == chat["id"])) is None
+
+
+def test_edit_resend_keeps_the_original_messages_attachments():
+    """编辑重发只改文字：原消息带的截图 / 文件照旧挂在新消息上，下一轮也看得到。"""
+    h = TeamHarness()
+    x = setup(h)
+    chat = new_chat(h, x)
+    r = h.client.post("/team/v1/spaces/tsp/blobs", content=b"png", headers={**x.alice["headers"], "X-Filename": "shot.png",
+                                                                         "Content-Type": "image/png"})
+    blob = r.json()["result"]["id"]
+    rid = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "看这张图", "attachment_ids": [blob]})["run_id"]
+    dispatch = poll(h)[0]["run"]
+    report(h, rid, "start", {"generation": dispatch["generation"], "session_id": "sdk-real"})
+    raw = [envelope(chat, rid, dispatch), envelope(chat, rid, dispatch, 2,
+           {"type": "user", "uuid": "u2", "message": {"content": "看这张图"}}, "outbound")]
+    seqs = report_control_history(h, chat, rid, dispatch, raw)
+    command = api(h, "POST", f"/v1/chats/{chat['id']}/commands", x.alice, {
+        "type": "edit_resend", "request_id": "edit-att", "expected_revision": 1, "text": "看这张图，重点看左上角",
+        "anchor": {"kind": "user", "session_id": "sdk-real", "run_id": rid, "seq": seqs[1], "user_uuid": "u2", "assistant_uuid": "a1"}})
+    ack_command(h, command, {"session_id": "sdk-real", "resume_anchor": {"session_id": "sdk-real", "fresh": True}})
+    with h.ctx.session() as s:
+        edited = s.scalar(select(tm.TeamChatMessage).where(tm.TeamChatMessage.chat_id == chat["id"],
+                                                           tm.TeamChatMessage.content == "看这张图，重点看左上角"))
+        assert [a.blob_id for a in s.scalars(select(tm.TeamAttachment).where(
+            tm.TeamAttachment.chat_message_id == edited.id))] == [blob]
+
+
+def test_forked_runs_do_not_count_usage_again():
+    """分叉为继承历史克隆的运行不是又跑了一次：用量记 0，员工 / 空间用量不会每分叉一次就多算一遍。"""
+    h, x, chat, rid, dispatch = native_setup()
+    report(h, rid, "start", {"generation": dispatch["generation"], "session_id": "sdk-real"})
+    with h.ctx.session() as s:
+        run = s.get(tm.TeamRun, rid)
+        run.input_tokens, run.output_tokens, run.cache_read_tokens, run.cache_creation_tokens = 100, 50, 10, 5
+    seqs = report_control_history(h, chat, rid, dispatch, [envelope(chat, rid, dispatch)])
+    command = api(h, "POST", f"/v1/chats/{chat['id']}/commands", x.alice, {
+        "type": "fork", "request_id": "fork-usage", "expected_revision": 1,
+        "anchor": {"kind": "assistant", "user_uuid": "u1", "session_id": "sdk-real", "run_id": rid, "seq": seqs[0], "assistant_uuid": "a1"}})
+    target = next(c for c in poll(h, [rid]) if c["type"] == "chat_command")["command"]["target_chat_id"]
+    ack_command(h, command, {"session_id": "sdk-fork", "target_chat_id": target})
+    with h.ctx.session() as s:
+        clones = list(s.scalars(select(tm.TeamRun).where(tm.TeamRun.chat_id == target)))
+        assert clones and all((c.input_tokens, c.output_tokens, c.cache_read_tokens, c.cache_creation_tokens) == (0, 0, 0, 0)
+                              for c in clones)
+        assert s.get(tm.TeamRun, rid).input_tokens == 100
