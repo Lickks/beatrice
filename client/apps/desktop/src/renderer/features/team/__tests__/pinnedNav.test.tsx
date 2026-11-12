@@ -5,6 +5,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { teamQueryClient } from '../query/client';
+import { issueDetailOptions } from '../query/issueDetail';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 const confirm = vi.hoisted(() => vi.fn(async () => true));
@@ -208,5 +209,37 @@ describe('侧栏置顶行的取消置顶与状态圈', () => {
     expect(onUnpin).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('loc').textContent).toBe('/team/s1/issues');
     expect(screen.getByRole('button', { name: 'field.status' })).toBeTruthy();
+  });
+});
+
+describe('侧栏置顶的选中态与状态圈', () => {
+  const VIEW = (id: string, title: string): TeamPinItem => ({ id: `pv-${id}`, item_type: 'view', item_id: id, title, status: '', status_category: '', status_color: '' });
+
+  it('几个置顶视图只差 ?view=：只有当前这个是选中，普通任务列表时一个都不选中', () => {
+    const pins = [VIEW('v1', 'acc- 视图一'), VIEW('v2', 'acc- 视图二')];
+    const at = (url: string) =>
+      render(
+        <MemoryRouter initialEntries={[url]}>
+          <SpaceCatalogProvider>
+            <PinnedList spaceId="s1" pins={pins} onReorder={() => {}} onUnpin={() => {}} />
+          </SpaceCatalogProvider>
+        </MemoryRouter>,
+      );
+    const current = () => screen.getAllByRole('link').filter((a) => a.getAttribute('aria-current') === 'page').map((a) => a.textContent);
+    at('/team/s1/issues?view=v2');
+    expect(current()).toEqual(['acc- 视图二']);
+    cleanup();
+    at('/team/s1/issues');
+    expect(current()).toEqual([]);
+    cleanup();
+    at('/team/s1/issues/i1');
+    expect(current()).toEqual([]);
+  });
+
+  it('任务详情已经在缓存里：没点状态圈就不弹出状态列表', async () => {
+    await teamQueryClient.prefetchQuery({ ...issueDetailOptions('i1') });
+    renderPins();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByText('statusName.done')).toBeNull();
   });
 });

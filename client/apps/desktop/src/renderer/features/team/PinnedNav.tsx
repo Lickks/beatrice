@@ -7,7 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Layers, X } from 'lucide-react';
 import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { NavLink } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 
 import { SortableList } from '@/components/sidebar/SortableList';
 import { toast } from '@/lib/toast';
@@ -89,7 +89,8 @@ function PinStatus({ pin }: { pin: TeamPinItem }) {
     </button>
   );
   const issue = detail.data;
-  if (!issue) return icon;
+  // 详情可能已在缓存里（从详情页 / 别处取过）：没点过就不挂选择器，不然一挂上就 defaultOpen 弹出来
+  if (!asked || !issue) return icon;
   return <PinStatusPicker issue={issue} trigger={icon} />;
 }
 
@@ -116,6 +117,27 @@ function PinRow({ spaceId, pin, onUnpin }: { spaceId: string; pin: TeamPinItem; 
   // 菜单第一次打开才加载；之后留着，菜单关掉后还在跑的改负责人弹窗不会随之卸载
   const [armed, setArmed] = useState(false);
   const isIssue = pin.item_type === 'issue';
+  // 保存的视图都指向任务页、只差 ?view=：NavLink 的 isActive 不看查询参数，会把每个置顶视图都标成当前页
+  const location = useLocation();
+  const viewActive =
+    pin.item_type === 'view'
+      ? location.pathname === teamPath(spaceId, 'issues') && new URLSearchParams(location.search).get('view') === pin.item_id
+      : null;
+  const rowContent = (
+    <>
+      <PinIcon pin={pin} />
+      <span className="min-w-0 flex-1 truncate">{pin.title || pin.item_id}</span>
+      {pin.unread && (
+        <span
+          data-testid="pin-unread-dot"
+          role="img"
+          aria-label={t('nav.unread')}
+          className="size-2 shrink-0 rounded-full"
+          style={{ backgroundColor: 'var(--card-status-done)' }}
+        />
+      )}
+    </>
+  );
   return (
     <div
       className="group/pin relative"
@@ -129,23 +151,24 @@ function PinRow({ spaceId, pin, onUnpin }: { spaceId: string; pin: TeamPinItem; 
       }
     >
       {isIssue && <PinStatus pin={pin} />}
-      <NavLink
-        to={teamPath(spaceId, pinPath(pin))}
-        draggable={false}
-        className={({ isActive }) => cn(NAV_ROW_CLASS, isActive && NAV_ROW_ACTIVE_CLASS, ctx.at && 'bg-sidebar-item-hover')}
-      >
-        <PinIcon pin={pin} />
-        <span className="min-w-0 flex-1 truncate">{pin.title || pin.item_id}</span>
-        {pin.unread && (
-          <span
-            data-testid="pin-unread-dot"
-            role="img"
-            aria-label={t('nav.unread')}
-            className="size-2 shrink-0 rounded-full"
-            style={{ backgroundColor: 'var(--card-status-done)' }}
-          />
-        )}
-      </NavLink>
+      {viewActive === null ? (
+        <NavLink
+          to={teamPath(spaceId, pinPath(pin))}
+          draggable={false}
+          className={({ isActive }) => cn(NAV_ROW_CLASS, isActive && NAV_ROW_ACTIVE_CLASS, ctx.at && 'bg-sidebar-item-hover')}
+        >
+          {rowContent}
+        </NavLink>
+      ) : (
+        <Link
+          to={teamPath(spaceId, pinPath(pin))}
+          draggable={false}
+          aria-current={viewActive ? 'page' : undefined}
+          className={cn(NAV_ROW_CLASS, viewActive && NAV_ROW_ACTIVE_CLASS, ctx.at && 'bg-sidebar-item-hover')}
+        >
+          {rowContent}
+        </Link>
+      )}
       {armed && isIssue && (
         <Suspense fallback={null}>
           <PinIssueMenu issueId={pin.item_id} ctx={ctx} />
