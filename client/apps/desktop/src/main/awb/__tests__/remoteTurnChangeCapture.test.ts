@@ -219,4 +219,48 @@ describe('remoteTurnChangeCapture (per-path, original semantics)', () => {
 
     expect(ingestRemoteTurnChangeSet).not.toHaveBeenCalled();
   });
+
+  // 工作区外的文件（~/.claude 下的计划、/tmp、同前缀的另一个工作区）不能进卡片：
+  // 记进来会把工作区外内容存进明细，撤销时还会写进本项目。
+  it.each([
+    '/data/operators/bob/home/.claude/settings.json',
+    '/tmp/x.txt',
+    '/data/operators/bob/workspaces/app-2/src/config.ts',
+    'awb://app-2/src/config.ts',
+    '../escape.txt',
+  ])('ignores %s, which is outside workspace app', async (target) => {
+    await beginAwbRemoteTurnChangeCapture({
+      sessionId: 'sess-1',
+      workDir: 'awb://app',
+      anchorClientId: 'client-1',
+      agentKind: 'claude-code',
+    });
+    recordAwbRemotePreimage('sess-1', target, { exists: true, text: 'SECRET\n' });
+    await finalizeAwbRemoteTurnChangeCapture('sess-1', 'complete', null);
+
+    expect(awbReadFile).not.toHaveBeenCalled();
+    const ingested = ingestRemoteTurnChangeSet.mock.calls[0]?.[0] as unknown as {
+      unifiedDiff: string;
+      incompleteReasons: string[];
+    };
+    expect(ingested.incompleteReasons).toContain('outside-workspace');
+    expect(ingested.unifiedDiff ?? '').not.toContain('SECRET');
+  });
+
+  it.each([
+    ['/data/operators/bob/workspaces/app/src/main.go', 'src/main.go'],
+    ['awb://app/src/main.go', 'src/main.go'],
+    ['./src/main.go', 'src/main.go'],
+  ])('maps %s to %s inside workspace app', async (target, rel) => {
+    await beginAwbRemoteTurnChangeCapture({
+      sessionId: 'sess-1',
+      workDir: 'awb://app',
+      anchorClientId: 'client-1',
+      agentKind: 'claude-code',
+    });
+    awbReadFile.mockResolvedValueOnce({ content: 'new\n', size: 4 });
+    recordAwbRemotePreimage('sess-1', target, { exists: true, text: 'old\n' });
+    await finalizeAwbRemoteTurnChangeCapture('sess-1', 'complete', null);
+    expect(awbReadFile).toHaveBeenCalledWith('awb://app', rel);
+  });
 });

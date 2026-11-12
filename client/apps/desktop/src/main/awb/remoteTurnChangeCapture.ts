@@ -83,32 +83,38 @@ function byteLength(value: string): number {
   return Buffer.byteLength(value, 'utf8');
 }
 
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * 工具给的目标路径 → 本工作区内的相对路径；不在本工作区里的一律 null（卡片记 outside-workspace）。
+ *
+ * 绝对路径只认「<data>/operators/<op>/workspaces/<ws>」这棵树：`~/.claude/...`、`/tmp/...`、
+ * 同名前缀的 `<ws>-2` 都不是本工作区的文件。误认进来会把工作区外的内容记成改动、撤销时写进项目。
+ */
 function normalizeWorkspaceRelativePath(workdir: string, targetPath: string): string | null {
   const raw = targetPath.replace(/\\/g, '/').trim();
   if (!raw || raw.includes('\0')) return null;
 
-  // Absolute Server paths: strip known workspace roots when present.
-  const ws = parseAwbWorkdir(workdir);
-  const markers = [`/workspaces/${ws}/`, `/workspaces/${ws}`];
-  for (const marker of markers) {
-    const idx = raw.indexOf(marker);
-    if (idx >= 0) {
-      const rest = raw.slice(idx + marker.length).replace(/^\/+/, '');
-      return rest || null;
-    }
-  }
-
-  // awb://name/rel → rel
+  let rel: string;
   if (raw.startsWith('awb://')) {
-    const rest = raw.slice('awb://'.length).replace(/^\/+/, '');
+    // awb://<ws>/rel → rel（只认本工作区）
+    const rest = raw.slice('awb://'.length);
     const slash = rest.indexOf('/');
-    if (slash < 0) return null;
-    return rest.slice(slash + 1) || null;
+    if (slash < 0 || rest.slice(0, slash) !== parseAwbWorkdir(workdir)) return null;
+    rel = rest.slice(slash + 1);
+  } else if (raw.startsWith('/')) {
+    const ws = escapeRegExp(parseAwbWorkdir(workdir));
+    const match = new RegExp(`^/(?:[^/]+/)*operators/[^/]+/workspaces/${ws}(?:/(.*))?$`).exec(raw);
+    if (!match) return null;
+    rel = match[1] ?? '';
+  } else {
+    // Relative path (Claude often passes cwd-relative).
+    rel = raw;
   }
-
-  // Relative path (Claude often passes cwd-relative).
-  const rel = raw.replace(/^\.\/+/, '').replace(/^\/+/, '');
-  if (!rel || rel.split('/').some((p) => p === '..')) return null;
+  rel = rel.replace(/^(?:\.\/)+/, '').replace(/\/+/g, '/').replace(/\/$/, '');
+  if (!rel || rel.split('/').some((p) => p === '..' || p === '.')) return null;
   return rel;
 }
 
