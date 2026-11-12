@@ -1694,7 +1694,10 @@ class TeamRunner:
         env = filter_custom_env(payload.get("env") or {})
         env["PATH"] = resolve_operator_path(self.settings, op, engine=engine)
         # 两个引擎都走 req.env（Claude 进程环境 / Codex shell_environment_policy.set）；自定义环境变量里的同名键不算
-        from awb_node.team.repos import COAUTHOR_ENV
+        from awb_node.team.repos import COAUTHOR_ENV, agent_git_config, with_git_config
+
+        if env.get("GITLAB_TOKEN"):  # 员工自己跑 git 也带上 GitLab 令牌，和节点替它克隆 / 推送同一发放范围
+            env = with_git_config(env, agent_git_config(env, payload["gitlab_hosts"]))
 
         env.pop(COAUTHOR_ENV, None)
         if payload.get("coauthor"):

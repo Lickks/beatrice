@@ -332,3 +332,32 @@ def test_runner_reports_repo_auth_failure_as_its_own_reason(monkeypatch: pytest.
     monkeypatch.setattr(repos, "prepare_project_workspace", fail("team_repo_git_failed"))
     with pytest.raises(repos.RepoError):
         TeamRunner.prepare_workspace(runner, SimpleNamespace(id="op_a"), payload)
+
+
+def test_agent_git_carries_the_token_only_to_gitlab(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("awb_common.admin.platform_settings.gitlab_base_url", lambda: "https://gitlab.corp")
+    """员工进程里自己跑的 git 也带 GITLAB_TOKEN：两个引擎的环境都有，只发给认作 GitLab 的地址、同一地址一个头；
+    没配令牌的员工环境不加任何 git 配置。"""
+    from awb_node.session import operator_path
+    from awb_node.team.runner import TeamRunner
+
+    monkeypatch.setattr(operator_path, "resolve_operator_path", lambda *a, **k: "/bin")
+    runner = TeamRunner(resources=lambda: None, settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None,
+                        credential="")
+    monkeypatch.setattr(runner, "resolve_model", lambda op, engine, model: model)
+    monkeypatch.setattr(runner, "_claude_options", lambda: {})
+    for engine in ("claude", "codex"):
+        payload = {"run_id": "r1", "builtin_tools": {"ssh": False, "docs": False}, "engine": engine, "model": "m",
+                   "run_token": "t", "gitlab_hosts": ["http://10.0.9.222"],
+                   "env": {"GITLAB_TOKEN": "glpat-x", "GITLAB_URL": "http://10.0.9.222/"}}
+        env = runner.build_turn_request(SimpleNamespace(), payload, cwd="/w", node_session_id="s", ssh=None).env
+        pairs = [(env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"]) for i in range(int(env["GIT_CONFIG_COUNT"]))]
+        # 空间连过的 http://10.0.9.222、员工的 GITLAB_URL（同一地址）、平台设置的 https://gitlab.corp
+        assert [k for k, _ in pairs] == ["http.http://10.0.9.222/.extraHeader", "http.https://gitlab.corp/.extraHeader"]
+        assert pairs == repos.agent_git_config(payload["env"], payload["gitlab_hosts"])
+        assert all(v.startswith("Authorization: Basic ") for _, v in pairs)
+
+        bare = {**payload, "env": {"FOO": "1"}}
+        bare.pop("gitlab_hosts")
+        env = runner.build_turn_request(SimpleNamespace(), bare, cwd="/w", node_session_id="s", ssh=None).env
+        assert not any(k.startswith("GIT_CONFIG") for k in env)

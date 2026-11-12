@@ -112,36 +112,52 @@ def _git(
     return code, out
 
 
-def _host(url: str | None) -> str | None:
-    if not url:
-        return None
-    return urllib.parse.urlsplit(url if "://" in url else f"https://{url}").hostname
+def _gitlab_urls(env: dict[str, str], gitlab_hosts: Iterable[str]) -> list[urllib.parse.SplitResult]:
+    """认作 GitLab 的地址：团队空间连过的 GitLab（``gitlab_hosts``，控制面随运行下发；连接只有空间管理员能加）、
+    ``GITLAB_URL`` / ``GITLAB_HOST``（员工环境变量）、平台设置的 GitLab 地址。没写协议的按 https。"""
+    urls = [env.get("GITLAB_URL"), env.get("GITLAB_HOST"), *gitlab_hosts]
+    try:
+        from awb_common.admin import platform_settings as platset
+
+        urls.append(platset.gitlab_base_url())
+    except Exception:  # noqa: BLE001 - 平台设置不可用时只认员工自己的环境变量
+        pass
+    parsed = [urllib.parse.urlsplit(u if "://" in u else f"https://{u}") for u in urls if u]
+    return [p for p in parsed if p.scheme in ("http", "https") and p.hostname]
+
+
+def _origin(parts: urllib.parse.SplitResult) -> str:
+    return f"{parts.scheme}://{parts.hostname}" + (f":{parts.port}" if parts.port else "") + "/"
+
+
+def _token_header(origin: str, token: str) -> tuple[str, str]:
+    basic = base64.b64encode(f"oauth2:{token}".encode()).decode()
+    return f"http.{origin}.extraHeader", f"Authorization: Basic {basic}"
 
 
 def auth_config(git_url: str, env: dict[str, str], gitlab_hosts: list[str] | tuple[str, ...] = ()
                 ) -> list[tuple[str, str]]:
-    """数字员工自己的 GitLab 令牌，只发给 GitLab 主机。
+    """节点替员工克隆 / 拉取 / 推送时带的令牌：员工自己的 ``GITLAB_TOKEN``，只发给 GitLab 主机（见 ``_gitlab_urls``）。
 
     资源 URL 团队成员都能改；不限主机的话，填一个外部地址就能把员工的令牌钓走。
-    GitLab 主机认：团队空间连过的 GitLab（``gitlab_hosts``，控制面随运行下发；连接只有空间管理员能加）、
-    ``GITLAB_URL`` / ``GITLAB_HOST``（员工环境变量）、平台设置的 GitLab 地址。
     """
     token = (env or {}).get("GITLAB_TOKEN") or ""
     parts = urllib.parse.urlsplit(git_url)
     if not token or parts.scheme not in ("http", "https") or not parts.hostname:
         return []
-    allowed = {_host(env.get("GITLAB_URL")), _host(env.get("GITLAB_HOST")), *(_host(h) for h in gitlab_hosts)}
-    try:
-        from awb_common.admin import platform_settings as platset
-
-        allowed.add(_host(platset.gitlab_base_url()))
-    except Exception:  # noqa: BLE001 - 平台设置不可用时只认员工自己的环境变量
-        pass
-    if parts.hostname not in allowed - {None}:
+    if parts.hostname not in {p.hostname for p in _gitlab_urls(env, gitlab_hosts)}:
         return []
-    origin = f"{parts.scheme}://{parts.hostname}" + (f":{parts.port}" if parts.port else "") + "/"
-    basic = base64.b64encode(f"oauth2:{token}".encode()).decode()
-    return [(f"http.{origin}.extraHeader", f"Authorization: Basic {basic}")]
+    return [_token_header(_origin(parts), token)]
+
+
+def agent_git_config(env: dict[str, str], gitlab_hosts: Iterable[str]) -> list[tuple[str, str]]:
+    """员工进程里自己跑的 git（拉项目以外的仓库、在工位里 fetch）也带上 ``GITLAB_TOKEN``：
+    每个认作 GitLab 的地址（按协议 + 主机 + 端口去重，同一地址只发一个头）一条 ``extraHeader``。
+    令牌本来就在员工环境变量里，这里只是让 git 用上它，发放范围和 ``auth_config`` 一样。"""
+    token = (env or {}).get("GITLAB_TOKEN") or ""
+    if not token:
+        return []
+    return [_token_header(origin, token) for origin in dict.fromkeys(_origin(p) for p in _gitlab_urls(env, gitlab_hosts))]
 
 
 # ---------------------------------------------------------------------------
