@@ -824,3 +824,30 @@ describe('PtyManager.disposeRemoteSessions', () => {
     expect(mgr.has('local1')).toBe(true);
   });
 });
+
+describe('PtyManager dispose while the terminal is still starting', () => {
+  it('关在远端终端连上之前：连上后立刻关掉，不留下没人管的终端', async () => {
+    const mgr = makeManager();
+    const owner = makeFakeWebContents() as unknown as WebContents;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    openAwbTermPty.mockImplementationOnce(async () => {
+      await gate;
+      lastFakeAwbPty = makeFakeAwbPty();
+      return lastFakeAwbPty;
+    });
+    const creating = mgr.create({ id: 'slow1', cwd: 'awb://default', remoteHostId: 'awb', owner });
+    await Promise.resolve();
+    mgr.dispose('slow1'); // 页签已经关了，创建还没回来
+    release();
+    await expect(creating).rejects.toThrow(/disposed while starting/);
+    expect(mgr.has('slow1')).toBe(false);
+    expect(lastFakeAwbPty!.kill).toHaveBeenCalled();
+    expect(lastFakeAwbPty!.disposeRemote).toHaveBeenCalled();
+    // 同一个 id 之后照常能再建
+    await mgr.create({ id: 'slow1', cwd: 'awb://default', remoteHostId: 'awb', owner });
+    expect(mgr.has('slow1')).toBe(true);
+  });
+});

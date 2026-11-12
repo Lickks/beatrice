@@ -189,6 +189,9 @@ export interface PtyManagerDeps {
 
 export class PtyManager {
   private readonly sessions = new Map<string, PtySession>();
+  /** 正在建（AWB / SSH 远端终端要先连上 Server）的 id，和建好之前就被要求关掉的 id */
+  private readonly creating = new Set<string>();
+  private readonly disposedWhileCreating = new Set<string>();
   private readonly trackedOwners = new WeakSet<WebContents>();
   private readonly spawnFn: PtySpawnFn;
   private readonly sink: PtyEventSink;
@@ -250,7 +253,18 @@ export class PtyManager {
         pid: existing.pty.pid,
       };
     }
-    const session = await this.spawnSession(opts);
+    this.creating.add(opts.id);
+    let session: PtySession;
+    try {
+      session = await this.spawnSession(opts);
+    } finally {
+      this.creating.delete(opts.id);
+    }
+    if (this.disposedWhileCreating.delete(opts.id)) {
+      // 建好之前页签已经关了：不登记，直接关掉，免得留下一个没人管的远端终端
+      this.teardown(opts.id, session);
+      throw new Error(`terminal disposed while starting: ${opts.id}`);
+    }
     this.sessions.set(opts.id, session);
     this.trackOwner(opts.owner);
     log.info('pty created', {
@@ -318,8 +332,15 @@ export class PtyManager {
   /** 真正关闭 PTY + 移出 Map。已经 exit 的也走一遍清理（idempotent）。 */
   dispose(id: string): void {
     const session = this.sessions.get(id);
-    if (!session) return;
+    if (!session) {
+      if (this.creating.has(id)) this.disposedWhileCreating.add(id);
+      return;
+    }
     this.sessions.delete(id);
+    this.teardown(id, session);
+  }
+
+  private teardown(id: string, session: PtySession): void {
     try {
       session.dataDisposer.dispose();
       session.exitDisposer.dispose();
