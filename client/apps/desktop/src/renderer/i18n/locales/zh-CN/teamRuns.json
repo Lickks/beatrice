@@ -71,7 +71,6 @@
       "unknown": "未知错误"
     },
     "environment_prepare_failed": "工作环境准备失败",
-    "repo_auth_failed": "代码仓库认证失败",
     "quota": {
       "window_exhausted": "Beatrice 5 小时额度已用完，{{time}} 恢复",
       "window_exhausted_soon": "Beatrice 5 小时额度已用完，稍后恢复",
@@ -122,8 +121,7 @@
       "process_failure": "重试；反复出现请把记录发给管理员。",
       "unknown": "看下方报错原文判断原因。"
     },
-    "environment_prepare_failed": "多半是克隆仓库失败，检查项目里的仓库地址和访问权限。",
-    "repo_auth_failed": "数字员工没带上能用的 GitLab 令牌：在员工的环境变量里配好 GITLAB_TOKEN；已经配了的，确认它没过期、能访问这个仓库。仓库不在本空间连过的 GitLab 上时，再加 GITLAB_URL。",
+    "environment_prepare_failed": "准备工位时出错，常见是 SVN 检出失败或执行节点异常；展开错误详情看原文。",
     "runtime_offline": "执行节点离线，等它恢复后重试。",
     "runtime_recovery": "执行节点重启打断了运行，重试即可。",
     "timeout": "运行太久被停下，拆小任务后重试。",
@@ -208,7 +206,6 @@
   "rawError": "原始报错：",
   "fix": {
     "openSettings": "换模型分组",
-    "openEnv": "配置 GitLab 令牌",
     "copyForAdmin": "复制给管理员",
     "copied": "已复制，发给管理员即可",
     "copyFailed": "复制失败，请展开错误详情手动复制",

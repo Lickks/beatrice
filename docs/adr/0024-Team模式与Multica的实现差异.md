@@ -211,8 +211,11 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
     - **仓库**：Multica 的仓库挂在工作区上，Beatrice 的仓库是项目资源（kind=awb，ref 里记 git 地址和 ref），所以 `repo_add`
       要传 `project_id`，`repo_remove` 按 `resource_id` 或地址删掉所有匹配的项目资源，空间成员都能写，和界面上给项目加仓库同一口径（Multica 的项目资源也是成员都能写）。Solo 开放
       `repo_list` / `repo_add` / `repo_remove` / `repo_checkout`（第 39 条的「不开放」清单里不含仓库）。Solo 的 `repo_checkout` 由 `beatrice_team` 的 MCP 脚本在会话工作目录里
-      `git clone`（已有同名 git 目录就 `fetch` 后切 ref），控制面只回要拉的地址和 ref，AWB 和 SSH 项目的 Solo 会话都落在 Server 的会话工作区；
-      员工的 `repo_checkout` 仍是返回操作说明。
+      `git clone`（已有同名 git 目录就 `fetch` 后切 ref），控制面只回要拉的地址和 ref，AWB 和 SSH 项目的 Solo 会话都落在 Server 的会话工作区。
+      员工照 Multica 按需检出：Git 项目的运行开工时工作目录是空的、节点不联网，员工调 `repo_checkout` 传本项目的地址，节点才克隆（之后只 fetch）、
+      在工作目录开任务分支的 worktree，带员工自己的 `GITLAB_TOKEN`；拉不下来就把 git 原文和令牌在哪配交还给员工，运行不判失败。和 Multica 的差别：
+      Multica 把检出放在工作目录下的子目录，Beatrice 的工作目录本身就是这份检出（`worktrees/<员工>/<任务>`，收尾提交、推送、算改动都认它），
+      所以检出前员工在工作目录里留了文件会被拒、要它挪走；也只有本项目的主仓库由节点检出，别的仓库员工自己克隆到工作目录外。
     - **技能**：`skill_search` 走 ClawHub 的 `/search?q=`，前 10 条再各查一次安装数（查不到不挡结果）；`skill_refresh` 按技能记录的
       远端来源重新导入，没有远端来源的 400。技能标签是独立一套：`label_*` 带 `resource_type=skill`，缺省仍是任务标签。
     - **任务**：`issue_reorder`（`before` / `after` / `top` / `bottom` 四选一，同一状态列、同一项目内）、`issue_metadata_get`、

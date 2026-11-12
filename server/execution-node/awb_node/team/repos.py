@@ -323,6 +323,18 @@ def prepare_project_workspace(
     return {"path": str(repo), "is_git": True, "base_ref": resolve_base_ref(settings, operator, repo, ref)}
 
 
+def issue_dir(store: Any, operator: Operator, workspace: str, branch: str) -> Path:
+    """Git 项目里任务的工作目录 ``<工作区>/worktrees/<员工>/<任务>``。照 Multica，开工时它是空的（不联网、不克隆），
+    员工要代码时调 ``repo_checkout``，worktree 才开在这里（``ensure_issue_worktree``）。"""
+    ws = _workspace_path(store, operator, workspace)
+    path = _worktree_path(ws / REPO_DIR, branch)
+    for p in (path.parent.parent, path.parent, path):
+        if not p.exists():
+            p.mkdir()
+            chown_path_to_operator(p, uid=operator.unix_uid, gid=operator.unix_gid, mode=0o755)
+    return path
+
+
 def ensure_issue_worktree(
     settings: Settings, operator: Operator, repo_path: str | Path, branch: str, *, base_ref: str | None = None
 ) -> str:
@@ -335,7 +347,11 @@ def ensure_issue_worktree(
             code, out = _git(settings, operator, path, "rev-parse", "--abbrev-ref", "HEAD", check=False)
             if code == 0 and out.strip() == branch:
                 return str(path)
-        raise RepoError(f"{path} is occupied by something else", "team_repo_worktree_conflict")
+            raise RepoError(f"{path} is occupied by something else", "team_repo_worktree_conflict")
+        # 开工时建好的空工作目录（issue_dir）：git 允许把 worktree 开进空目录
+        if not path.is_dir() or any(path.iterdir()):
+            raise RepoError(f"{path} already has files in it; move them out of the working directory, then check "
+                            "out again", "team_repo_worktree_conflict")
     _git(settings, operator, repo, "worktree", "prune")
     has_branch = _git(settings, operator, repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False)[0] == 0
     if has_branch:

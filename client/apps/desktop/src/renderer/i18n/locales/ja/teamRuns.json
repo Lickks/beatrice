@@ -71,7 +71,6 @@
       "unknown": "不明なエラー"
     },
     "environment_prepare_failed": "ワークスペースの準備に失敗",
-    "repo_auth_failed": "リポジトリの認証に失敗",
     "quota": {
       "window_exhausted": "Beatrice の 5 時間クォータを使い切りました。{{time}} にリセットされます",
       "window_exhausted_soon": "Beatrice の 5 時間クォータを使い切りました。まもなくリセットされます",
@@ -122,8 +121,7 @@
       "process_failure": "再試行してください。繰り返す場合はこのログを管理者に送ってください。",
       "unknown": "下の生のエラーを確認してください。"
     },
-    "environment_prepare_failed": "リポジトリのクローンに失敗した可能性が高いです。プロジェクトのリポジトリ URL とアクセス権を確認してください。",
-    "repo_auth_failed": "デジタル社員に使える GitLab トークンがありません。社員の環境変数に GITLAB_TOKEN を設定してください。設定済みなら、期限切れでないこと、このリポジトリにアクセスできることを確認してください。リポジトリがこのチームスペースで接続した GitLab にない場合は、GITLAB_URL も設定してください。",
+    "environment_prepare_failed": "作業場所の準備中にエラーが発生しました。多くは SVN のチェックアウト失敗か実行ノードの異常です。エラー詳細で原文を確認してください。",
     "runtime_offline": "実行ノードがオフラインです。復旧してから再試行してください。",
     "runtime_recovery": "実行ノードの再起動で実行が中断されました。再試行してください。",
     "timeout": "実行に時間がかかりすぎて停止しました。タスクを分割して再試行してください。",
@@ -208,7 +206,6 @@
   "rawError": "エラー原文：",
   "fix": {
     "openSettings": "モデルグループを切り替え",
-    "openEnv": "GitLab トークンを設定",
     "copyForAdmin": "管理者向けにコピー",
     "copied": "コピーしました。管理者に送ってください",
     "copyFailed": "コピーできませんでした。エラー詳細を展開して手動でコピーしてください",

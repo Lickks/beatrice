@@ -162,7 +162,6 @@
     "runtime_offline": "노드 오프라인",
     "runtime_recovery": "노드 재시작으로 중단",
     "environment_prepare_failed": "작업 공간 준비 실패",
-    "repo_auth_failed": "저장소 인증 실패",
     "agent_error_unknown": "엔진 오류",
     "agent_error_context_overflow": "컨텍스트 초과",
     "agent_error_model_not_found_or_unavailable": "모델 사용 불가",

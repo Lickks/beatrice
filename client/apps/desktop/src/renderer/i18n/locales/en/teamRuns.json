@@ -71,7 +71,6 @@
       "unknown": "unknown error"
     },
     "environment_prepare_failed": "workspace setup failed",
-    "repo_auth_failed": "repository authentication failed",
     "quota": {
       "window_exhausted": "Beatrice 5-hour quota used up, resets at {{time}}",
       "window_exhausted_soon": "Beatrice 5-hour quota used up, resets soon",
@@ -122,8 +121,7 @@
       "process_failure": "Retry; if it keeps happening, send this log to an admin.",
       "unknown": "Read the raw error below."
     },
-    "environment_prepare_failed": "Most likely the repository clone failed — check the project's repository URL and access.",
-    "repo_auth_failed": "The digital employee has no working GitLab token. Set GITLAB_TOKEN in the employee's environment variables; if it is already set, make sure it hasn't expired and can access this repository. If the repository isn't on a GitLab this team space is connected to, also set GITLAB_URL.",
+    "environment_prepare_failed": "Something went wrong while preparing the workspace, usually an SVN checkout or the execution node itself. Open the error details for the original message.",
     "runtime_offline": "The execution node is offline; retry once it's back.",
     "runtime_recovery": "A node restart interrupted the run; just retry.",
     "timeout": "The run took too long; split the issue and retry.",
@@ -208,7 +206,6 @@
   "rawError": "Raw error:",
   "fix": {
     "openSettings": "Switch model group",
-    "openEnv": "Set GitLab token",
     "copyForAdmin": "Copy for admin",
     "copied": "Copied — send it to your admin",
     "copyFailed": "Couldn't copy. Expand the error details and copy them manually",

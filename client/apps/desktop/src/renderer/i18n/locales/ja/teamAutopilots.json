@@ -318,8 +318,6 @@
     "retrySucceeded": "再試行に成功しました",
     "retryFailedAgain": "再試行に再び失敗しました：{{reason}}",
     "failedInARow": "{{count}}回連続で失敗",
-    "cloneFailed": "リポジトリのクローンに失敗しました",
-    "reasonWithCause": "{{reason}}（{{cause}}）",
     "failedShort": "{{count}}回失敗",
     "noProject": "未関連付け",
     "fix": {

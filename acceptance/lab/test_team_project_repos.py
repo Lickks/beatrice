@@ -1,7 +1,8 @@
 """Team · Git 项目仓库（ADR-0038）：
 快档 W-1142（在 GitLab 上新建仓库，带上传的文件夹作第一次提交，main 受保护）；
 [双]（Claude、Codex 各跑）W-1131（运行结束平台把任务分支推到远端，含员工没提交的改动）、
-W-1140（同一任务换人接手，新分支从前一个人推上去的分支开）；
+W-1140（同一任务换人接手，新分支从前一个人推上去的分支开）、
+W-1173（仓库拉不下来：运行不失败，员工 repo_checkout 拿到 git 原文、什么都不推）；
 周档 W-975（目标在 GitLab 新建的项目上走完：派任务 → 开合并请求 →
 评估审过合进 main → 评估在 main 上判达成）。
 
@@ -84,9 +85,10 @@ def test_run_end_pushes_the_task_branch_with_uncommitted_changes(cp: Cp, me: Nod
         project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")["id"]
         must(team("POST", f"/projects/{project}/resources", me,
                   {"kind": "awb", "ref": {"source": "git", "git_url": url, "ref": "main"}}), "挂 Git 资源")
-        # 只在工作目录写文件、不提交：运行结束平台照样推上去
+        # 检出后只在工作目录写文件、不提交：运行结束平台照样推上去
         issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
-                          description=fake({"bash": f"printf '%s\\n' {secret} > {secret}.txt"}, {"text": "done"}))
+                          description=fake({"tool": "repo_checkout", "input": {"url": url}},
+                                           {"bash": f"printf '%s\\n' {secret} > {secret}.txt"}, {"text": "done"}))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run.get('failure_reason')} {run.get('error')!r:.400}"
         branch = f"agent/e{emp['number']}/{seg(issue['identifier'])}"
@@ -109,7 +111,8 @@ def test_handoff_starts_from_the_previous_employees_pushed_branch(cp: Cp, me: No
         must(team("POST", f"/projects/{project}/resources", me,
                   {"kind": "awb", "ref": {"source": "git", "git_url": url, "ref": "main"}}), "挂 Git 资源")
         issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=first["id"],
-                          description=fake({"bash": f"printf '%s\\n' {secret} > handoff.txt"}, HAND_IN, {"text": "done"}))
+                          description=fake({"tool": "repo_checkout", "input": {"url": url}},
+                                           {"bash": f"printf '%s\\n' {secret} > handoff.txt"}, HAND_IN, {"text": "done"}))
         run1 = wait_run(me, issue["id"])
         assert run1["status"] == "completed", f"第一个员工没跑完: {run1.get('failure_reason')}"
         # 第二个员工的分支要从第一个员工推上去的分支开：它的工位里看得到 handoff.txt
@@ -118,7 +121,8 @@ def test_handoff_starts_from_the_previous_employees_pushed_branch(cp: Cp, me: No
         mention = f"[@{second['name']}](mention://employee/{second['id']})"
         must(team("POST", f"/issues/{issue['id']}/comments", me, {
             # 评论叫起来的这一轮，收尾的话就是挂在这条评论下的回复：读到的内容原样回出去
-            "content": f"{mention} " + fake({"bash": "cat handoff.txt"}, {"recall": "(acc-w1141-[0-9a-f]+)"})}),
+            "content": f"{mention} " + fake({"tool": "repo_checkout", "input": {"url": url}}, {"bash": "cat handoff.txt"},
+                                            {"recall": "(acc-w1141-[0-9a-f]+)"})}),
              "交给第二个员工")
         run2 = wait_for("第二个员工跑完", lambda: next((r for r in runs(me, issue["id"]) if r["employee_id"] == second["id"]
                                                 and r["status"] in ("completed", "failed", "cancelled")), None), timeout=900)
@@ -128,6 +132,28 @@ def test_handoff_starts_from_the_previous_employees_pushed_branch(cp: Cp, me: No
                    if c.get("author_id") == second["id"]]
         assert secret in out or any(secret in c for c in replies), f"接手的员工没看到前一个人的文件: {out!r:.300} {replies!r:.300}"
 
+
+
+@pytest.mark.case("W-1173")
+@pytest.mark.parametrize("engine", ENGINES)
+def test_unreachable_repository_does_not_fail_the_run(cp: Cp, me: Node, engine: str) -> None:
+    """照 Multica 按需检出：开工不拉仓库，拉不下来不判运行失败；报错原文交给员工，它转告用户。"""
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, engine=engine, access="space", instructions=TEAM_FAKE_PRELUDE)
+        project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")["id"]
+        url = "https://acc-unreachable.invalid/acc/broken.git"
+        must(team("POST", f"/projects/{project}/resources", me,
+                  {"kind": "awb", "ref": {"source": "git", "git_url": url, "ref": "main"}}), "挂 Git 资源")
+        issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
+                          description=fake({"tool": "repo_checkout", "input": {"url": url}},
+                                           {"recall": "(Could not check out the repository: [^\\n\"]{0,80})"}))
+        run = wait_run(me, issue["id"])
+        assert run["status"] == "completed", f"仓库拉不下来就判了运行失败: {run.get('failure_reason')} {run.get('error')!r:.400}"
+        detail = must(team("GET", f"/runs/{run['id']}", me), "取运行")
+        out = detail.get("result_output") or ""
+        assert "Could not check out the repository" in out and "acc-unreachable.invalid" in out, \
+            f"员工没拿到检出失败的原文: {out!r:.400}"
+        assert not detail.get("push"), f"没检出过仓库却推了分支: {detail.get('push')!r}"
 
 TEMP_DONE_WHEN = ("In the project's Git repository, branch `main` has `temp.py`, and running "
                   "`python3 -c \"from temp import c2f, f2c; assert c2f(100) == 212; assert c2f(0) == 32; "

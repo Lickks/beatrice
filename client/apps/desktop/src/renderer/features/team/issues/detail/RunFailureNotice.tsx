@@ -46,8 +46,8 @@ export function useFailure() {
   };
 }
 
-/** 重试也没用、要改员工设置或找管理员的原因码 */
-const NEEDS_SETTINGS = new Set(['provider_quota_limit', 'model_not_found_or_unavailable', 'provider_auth_or_access', 'repo_auth_failed']);
+/** 重试也没用、要改员工模型设置或找管理员的原因码 */
+const NEEDS_SETTINGS = new Set(['provider_quota_limit', 'model_not_found_or_unavailable', 'provider_auth_or_access']);
 
 /** 报错原文里的 HTTP 状态码（「API Error: 403 …」）和 request id */
 export function parseRawError(raw: string | null | undefined): { status: string | null; requestId: string | null } {
@@ -118,7 +118,7 @@ export function RunFailureNotice({ reason, raw, runId, employee, canManage, mess
 
   const primary =
     !needsSettings || manage === undefined ? null : manage ? (
-      <OpenSettingsButton employeeId={employee.id} env={f.code === 'repo_auth_failed'} />
+      <OpenSettingsButton employeeId={employee.id} />
     ) : (
       <Button size="sm" compact variant="cta" onClick={copyForAdmin}>
         <Copy size={12} />
@@ -169,15 +169,15 @@ export function RunFailureNotice({ reason, raw, runId, employee, canManage, mess
 /** 次要文字按钮（重试多半还是同样失败时用） */
 const RETRY_LINK = 'px-1 text-12 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] hover:underline disabled:no-underline disabled:opacity-60';
 
-/** 「换模型分组」打开这个员工的设置页签（引擎 / 模型在那里改）；仓库认证失败的「配置 GitLab 令牌」直接打开环境变量 */
-function OpenSettingsButton({ employeeId, env }: { employeeId: string; env: boolean }) {
+/** 「换模型分组」：打开这个员工的设置页签（引擎 / 模型在那里改） */
+function OpenSettingsButton({ employeeId }: { employeeId: string }) {
   const { t } = useTranslation('teamRuns');
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
   return (
-    <Button size="sm" compact variant="cta" onClick={() => navigate(`${teamPath(spaceId, `employees/${employeeId}`)}?tab=${env ? 'env' : 'settings'}`)}>
+    <Button size="sm" compact variant="cta" onClick={() => navigate(`${teamPath(spaceId, `employees/${employeeId}`)}?tab=settings`)}>
       <SlidersHorizontal size={12} />
-      {t(env ? 'fix.openEnv' : 'fix.openSettings')}
+      {t('fix.openSettings')}
     </Button>
   );
 }

@@ -320,6 +320,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     detail: [
       '新建: 项目详情 → 资源 → 添加资源 → 「Git 仓库」页签里点「还没有仓库？在 GitLab 上新建」, 仓库名不填就用项目名, 可以选一个本机文件夹作为第一次提交(不选就是只有 README 的仓库)。仓库是私有的, 建在设置 → 代码里给 GitLab 连接设的「新建仓库放在哪个组」下, main 受保护, 只有 Maintainer 能推和合并。没连 GitLab 或没设组时这个选项不能用, 要先让空间 owner / admin 去设。',
       '数字员工推分支、开合并请求用它自己的 GitLab 账号(员工环境变量 GITLAB_TOKEN), 所以它的账号要在那个组里。',
+      'Git 项目里数字员工开工时不拉代码, 任务要用到代码时它才把仓库拉到自己的工位(拉过的下一轮接着用); 拉不下来(比如没配 GITLAB_TOKEN)时运行不算失败, 它会在回复里说明缺什么。检出过仓库的运行结束时平台替它提交没提交的改动、推送任务分支。',
       'SVN 仓库: 添加资源 → 「SVN 仓库」, 选一台数字员工登记过的 SSH 主机、填 SVN 地址。每名员工用自己在那台主机上的账号, 在 ~/beatrice/ 下 checkout 一份, 每次开工先 svn update, 员工之间可以同时干活; SVN 登录用那个账号自己的(登录缓存或 svn+ssh 密钥), Beatrice 不存 SVN 密码。svn commit 直接进主线、没有合并请求, 平台不替它提交; 提交说明带任务编号的版本会记到任务侧栏「SVN 提交」里, 没提交的文件也会列出来(只在那名员工自己那份里)。员工的 SSH 工具开关要开着。',
       'agent 侧: beatrice_team 的 project_resource_add {kind: awb, ref: {source: new, name?}} 新建仓库(只能在添加时), {source: git, git_url, ref?} 挂已有仓库, {source: shared} 加共享文件夹, kind: svn {host_id, url} 挂 SVN 仓库, kind: ssh 挂一台远程机器(见「团队项目里的 SSH 机器」)。',
     ].join(' '),

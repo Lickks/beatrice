@@ -2359,9 +2359,11 @@ def repo_remove(session: Session, ctx: TeamContext, ident: RunIdentity, args: di
     return {"deleted": len(repos)}
 
 
-@_tool("repo_checkout", "repo", "Get a registered repository's code (multica repo checkout). In a team-space run "
-       "the issue's project repository is already cloned into your working directory and other repositories are "
-       "cloned with git by you; in your own session the repository is cloned into the current directory for you.",
+@_tool("repo_checkout", "repo", "Get a registered repository's code (multica repo checkout). In a team-space run, "
+       "calling it with the URL of the Git project you are working in checks that repository out into your working "
+       "directory on this task's own branch (re-running keeps the checkout and only fetches); other repositories you "
+       "clone with git yourself, outside your working directory. In your own session the repository is cloned into "
+       "the current directory for you.",
        {"url": _p("string", "Git URL as shown by repo_list"), "ref": _p("string", "Branch, tag or commit"),
         "dir": _p("string", "Own session only: directory name to clone into (default: the repository name)")},
        required=("url",))
@@ -2383,12 +2385,12 @@ def repo_checkout(session: Session, ctx: TeamContext, ident: RunIdentity, args: 
                 session, ident.employee_id, _svc(ctx, "issues", "identifier")(session, issue))
     steps = [f"git clone {url} <dir>", f"cd <dir> && git checkout {ref}" if ref else "",
              f"git checkout -b {branch}" if branch else ""]
+    # 这次运行所在 Git 项目的仓库由节点在工作目录里检出（节点拦下这个结果），走到这里的是别的仓库
     return {
         "url": url, "ref": ref or (match or {}).get("ref", ""), "project_resource": match, "suggested_branch": branch,
-        "instructions": ("This repository is a resource of project "
-                         f"{match['project_title']!r}: when your run belongs to an issue of that project it is "
-                         "already checked out in your working directory on the issue branch. " if match else "")
-        + "Otherwise clone it inside your working directory: " + "; ".join(s for s in steps if s),
+        "instructions": "This is not the Git project of your working directory, so clone it yourself into a "
+        "directory outside your working directory (anything inside it is committed to your task branch): "
+        + "; ".join(s for s in steps if s),
     }
 
 

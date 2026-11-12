@@ -105,7 +105,7 @@ test(acc.case('D-272', '运行失败上浮：标题下红条、执行日志默�
   const emp = await createEmployee(space);
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
   await api('POST', `/team/v1/projects/${project.id}/resources`, {
-    body: { kind: 'awb', ref: { source: 'git', git_url: 'https://acc-unreachable.invalid/acc/broken.git' } },
+    body: { kind: 'svn', ref: { host_id: 'acc-unreachable', url: 'svn://acc-unreachable.invalid/acc/broken' } },
   });
   const issue = await createIssue(space, { status: 'todo', project_id: project.id, assignee_type: 'employee', assignee_id: emp.id });
   const run = await finishedRun(issue);
@@ -209,7 +209,7 @@ test(acc.case('D-2050', '运行失败卡片的「重试」旁边有「全新会�
   const emp = await createEmployee(space);
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
   await api('POST', `/team/v1/projects/${project.id}/resources`, {
-    body: { kind: 'awb', ref: { source: 'git', git_url: 'https://acc-unreachable.invalid/acc/broken.git' } },
+    body: { kind: 'svn', ref: { host_id: 'acc-unreachable', url: 'svn://acc-unreachable.invalid/acc/broken' } },
   });
   const issue = await createIssue(space, { status: 'todo', project_id: project.id, assignee_type: 'employee', assignee_id: emp.id });
   const run = await finishedRun(issue);

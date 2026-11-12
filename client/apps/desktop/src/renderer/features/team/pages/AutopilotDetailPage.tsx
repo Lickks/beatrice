@@ -50,7 +50,6 @@ import {
   FIELD_LABEL,
   formatShortDateTime,
   GROUP_TITLE,
-  isCloneFailure,
   RUN_DOT,
   skipText,
   splitSkipped,
@@ -261,11 +260,7 @@ export function AutopilotDetailPage() {
         const label = r.failure_code
           ? tRuns(`failure.${r.failure_code}`, { defaultValue: r.failure_code })
           : failureText(t, tRuns, null, r.failure_reason);
-        // 认得出是克隆仓库出的错就写明：「工作环境准备失败（克隆仓库失败）」
-        const reason = isCloneFailure(r.failure_code, r.attempts?.at(-1)?.failure_reason ?? r.failure_reason)
-          ? t('detail.reasonWithCause', { reason: label, cause: t('detail.cloneFailed') })
-          : label;
-        toast.error(t('detail.retryFailedAgain', { reason }), fix ? {
+        toast.error(t('detail.retryFailedAgain', { reason: label }), fix ? {
           duration: 8000, action: { label: t(`detail.fix.${fix}`), onClick: () => openFix(fix, projectId) },
         } : undefined);
       }
