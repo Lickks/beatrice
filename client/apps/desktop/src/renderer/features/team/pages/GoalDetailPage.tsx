@@ -44,6 +44,7 @@ import {
   type GoalDetail,
   type GoalIssue,
   type GoalUpdate,
+  type GoalWait,
   type IssueNode,
   type LedgerEntry,
   type MilestoneNode,
@@ -55,6 +56,7 @@ import {
   usageTokens,
   validBudget,
 } from '../goals/model';
+import { MentionChip } from '../comments/MentionChip';
 import { useIssueCatalog } from '../issues/catalog';
 import { RunCostBars } from '../issues/detail/RunCostBars';
 import { RunsDialog } from '../issues/detail/RunsDialog';
@@ -290,12 +292,40 @@ function Section({ id, title, count, children }: { id?: string; title: string; c
 
 const fmtTime = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '—');
 
+/** 「在等 Marcus · DEMO-28 · 12-20 再看」：人按 id 取名字，要他做的事放在悬停提示里；任务是引用卡片 */
+function WaitingOn({ wait, issues }: { wait: Extract<GoalWait, { kind: 'waiting' }>; issues: GoalDetail['issues'] }) {
+  const { t } = useTranslation('teamGoals');
+  const catalog = useIssueCatalog();
+  if (wait.implicit) return <>{t('wait.waitingImplicit', { time: fmtTime(wait.until) })}</>;
+  const items = wait.on.map((o) => {
+    if (o.type === 'issue') {
+      const issue = issues.find((i) => i.id === o.id);
+      return issue ? <MentionChip key={o.id} kind="issue" id={issue.id} label={`${issue.identifier} ${issue.title}`} /> : null;
+    }
+    return (
+      <span key={`${o.type}:${o.id}`} className="inline-flex items-center gap-1" title={o.ask}>
+        <ActorAvatar type={o.type} id={o.id} hoverCard />
+        {catalog.actorName(o.type, o.id)}
+      </span>
+    );
+  });
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1" title={wait.reason || undefined} data-testid="goal-waiting-on">
+      {wait.on.length > 0 && <span>{t('wait.waitingOn')}</span>}
+      {items}
+      {wait.until && <span>{t('wait.waitUntil', { time: fmtTime(wait.until) })}</span>}
+    </span>
+  );
+}
+
 /** 标题下一行：状态、暂停、现在在干什么（时间用 fmtTime）、第几轮、换路阶梯 */
 function StatusLine({ goal }: { goal: GoalDetail }) {
   const { t } = useTranslation('teamGoals');
   const wait = goal.paused ? null : goal.wait;
-  let text = '';
-  if (wait?.kind === 'backoff' || wait?.kind === 'quota') text = t(`wait.${wait.kind}`, { time: fmtTime(wait.until) });
+  let text: ReactNode = '';
+  if (wait?.kind === 'waiting') text = <WaitingOn wait={wait} issues={goal.issues} />;
+  else if (wait?.kind === 'throttled') text = t('wait.throttled', { limit: wait.limit, time: fmtTime(wait.until) });
+  else if (wait?.kind === 'backoff' || wait?.kind === 'quota') text = t(`wait.${wait.kind}`, { time: fmtTime(wait.until) });
   else if (wait?.kind === 'iterating') text = t('wait.iterating', { n: wait.iteration });
   else if (wait?.kind === 'work') text = t('wait.work', { n: wait.iteration, runs: wait.runs });
   else if (wait?.kind === 'evaluating') text = t('wait.evaluating', { n: wait.iteration });

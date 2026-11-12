@@ -775,12 +775,12 @@ def test_a_waiting_owner_sleeps_until_what_it_waits_on_changes() -> None:
     assert e.get(gid).no_progress == 0
     assert ("goal_waiting", "action_required") in e.inbox(e.bob)
     seq = it.seq
-    # 不定时开轮；无关的任务变了也不醒
+    # 不定时开轮；不在等的任务被标阻塞也不醒（有交付等验收才会醒，见 ALWAYS_WAKE）
     for _ in range(2):
         e.set_goal(gid, next_iteration_at=None)
         step(e, gid)
     with e.h.ctx.session() as s:
-        e.engine.mark_event(s, s.get(tm.TeamGoal, gid), "issue_in_review", issue_id=other["id"])
+        e.engine.mark_event(s, s.get(tm.TeamGoal, gid), "issue_blocked", issue_id=other["id"])
     step(e, gid)
     assert latest(e, gid).seq == seq and e.detail(gid)["wait"]["kind"] == "waiting"
     # 在等的任务一变就醒；醒来那一轮用全新会话，看得到上一轮在等什么
@@ -884,3 +884,20 @@ def test_startup_turns_question_pauses_into_waits_on_the_proposer() -> None:
     e.post(f"/goals/{gid}/comments", {"content": "no, keep it"})
     step(e, gid)
     assert "comment" in latest(e, gid).reasons_json
+
+
+def test_delivered_work_wakes_any_wait_and_an_implicit_wait_wakes_on_anything() -> None:
+    e = Env()
+    gid = e.goal()["id"]
+    it = _wait_round(e, gid, {"action": "wait", "on": [{"person": e.bob["id"], "ask": "review the plan"}]})
+    with e.h.ctx.session() as s:
+        e.engine.mark_event(s, s.get(tm.TeamGoal, gid), "issue_in_review", issue_id="tiss_other")
+    step(e, gid)
+    assert latest(e, gid).seq == it.seq + 1
+    finish(e, latest(e, gid).run_id)  # 没交代：在等，但来什么事件都醒
+    step(e, gid)
+    assert e.get(gid).wait_json["implicit"] is True
+    with e.h.ctx.session() as s:
+        e.engine.mark_event(s, s.get(tm.TeamGoal, gid), "issue_blocked", issue_id="tiss_other")
+    step(e, gid)
+    assert latest(e, gid).seq == it.seq + 2

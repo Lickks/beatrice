@@ -121,7 +121,6 @@
     "reason": {
       "budget": "Budget used up, goal paused",
       "deadline": "Past the due date, goal paused",
-      "question": "The employee has a question for you, goal paused",
       "escalated": "The AI employee tried several ways without progress and needs your decision",
       "stop_condition": "A stop condition was hit; the goal stopped",
       "evaluation_capped": "The evaluation failed 3 times in a row; the goal is paused",
@@ -171,7 +170,11 @@
     "iterating": "Iteration {{n}} in progress",
     "quota": "Quota used up; resumes after {{time}}",
     "work": "Iteration {{n}}: waiting for {{runs}} runs to finish",
-    "evaluating": "Iteration {{n}}: the independent evaluation is checking"
+    "evaluating": "Iteration {{n}}: the independent evaluation is checking",
+    "waitingOn": "Waiting on",
+    "waitUntil": "looking again {{time}}",
+    "waitingImplicit": "No next step given, looking again {{time}}",
+    "throttled": "{{limit}} automatic iterations in the last hour, next at {{time}}"
   },
   "ledger": {
     "milestones": "Milestones",
@@ -284,6 +287,8 @@
     "started_other": "started {{count}} issues",
     "evaluated": "evaluation: {{verdict}}",
     "auditDone": "submitted the completion audit",
-    "tokens": "{{tokens}} tokens"
+    "tokens": "{{tokens}} tokens",
+    "waited": "now waiting",
+    "waitedImplicit": "no next step given"
   }
 }

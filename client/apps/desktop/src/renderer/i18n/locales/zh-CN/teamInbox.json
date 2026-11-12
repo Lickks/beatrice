@@ -88,7 +88,9 @@
     "goal_achieved": "目标已达成",
     "goal_digest": "目标每日进展",
     "goal_budget_warning": "目标额度快用完了",
-    "agent_hop_limit": "数字员工互相 @ 已停下"
+    "agent_hop_limit": "数字员工互相 @ 已停下",
+    "goal_waiting": "目标在等你",
+    "run_platform_failed": "任务运行环境出错"
   },
   "labels": {
     "set_status_to": "状态设为",
@@ -115,7 +117,8 @@
       "protected_paths": "改到了不许改的文件",
       "question": "数字员工提问",
       "escalated": "换了几种办法都没进展"
-    }
+    },
+    "goal_waiting": "等你：{{ask}}"
   },
   "priorities": {
     "urgent": "紧急",

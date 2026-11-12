@@ -88,7 +88,9 @@
     "goal_achieved": "목표 달성",
     "goal_digest": "목표 일일 진행 상황",
     "goal_budget_warning": "목표 예산이 곧 소진됩니다",
-    "agent_hop_limit": "디지털 직원 간 호출 중단"
+    "agent_hop_limit": "디지털 직원 간 호출 중단",
+    "goal_waiting": "목표가 당신을 기다립니다",
+    "run_platform_failed": "실행 환경 오류"
   },
   "labels": {
     "set_status_to": "상태 변경:",
@@ -115,7 +117,8 @@
       "protected_paths": "수정 금지 파일 변경",
       "question": "AI 직원 질문",
       "escalated": "여러 방법을 시도했지만 진전이 없습니다"
-    }
+    },
+    "goal_waiting": "당신을 기다림: {{ask}}"
   },
   "priorities": {
     "urgent": "긴급",

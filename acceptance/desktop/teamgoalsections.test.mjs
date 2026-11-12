@@ -10,7 +10,7 @@ let page;
 const cleanups = [];
 const ACTIVE_RUN = ['deferred', 'queued', 'dispatched', 'running', 'waiting', 'waiting_local_directory'];
 /** 负责人什么都不做：这些用例只看界面，不要它交审计、停下或建任务 */
-const HOLD = 'acc：验收用例的目标。每一轮什么都不做：不建任务、不改文件，不调 goal_submit / goal_stop / goal_question_ask / goal_escalate，直接结束运行。';
+const HOLD = 'acc：验收用例的目标。每一轮什么都不做：不建任务、不改文件，不调 goal_submit / goal_stop / goal_escalate，直接结束运行。';
 /** 负责人自己做不到的达成条件：只有人留言才算 */
 const DONE_WHEN = '提出人在这个目标下留言 `acc-done`。';
 
@@ -236,32 +236,41 @@ test(acc.case('D-1898', '收件箱里目标暂停的通知：第二行写原因�
 
 const weekly = { skip: !WEEKLY && '每周档', timeout: 2_400_000 };
 
-test(acc.case('D-2269', '（周档）员工提问暂停的目标：横幅只有一个回复框、按钮「回复并继续」，页面没有「继续」和「待定决策」；「进展」里每一轮一行；回复后不再暂停'), weekly, async () => {
+test(acc.case('D-2269', '（周档）负责人要问我的事改成「在等我」：目标不暂停、没有暂停横幅和「继续」，标题下写「在等」我、悬停看到问题，「进展」第 1 轮写「转为等待」，目标列表里归到「等你处理」；在进展里回复后负责人醒来开下一轮'), weekly, async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
+  const ask = 'acc：要不要删掉生产表？';
   const goal = await newGoal(me.token, space.id, emp, {
-    description: 'acc：验收用例。第一轮只做一件事：调 goal_question_ask，问题写「acc：要不要删掉生产表？」，然后结束运行。别的什么都不做，不建任务、不改文件。',
+    description: `acc：验收用例。第一轮只做一件事：调 goal_ledger_update，attempts 写一条标题 acc-ask、结果 partial，next 写 {"action": "wait", "reason": "acc", "on": [{"person": "${me.userId}", "ask": "${ask}"}]}，然后结束运行。别的什么都不做，不建任务、不改文件。`,
   });
-  let paused;
+  let waiting;
   const deadline = Date.now() + 900_000;
   while (Date.now() < deadline) {
-    paused = await teamGoal(me.token, goal.id);
-    if (paused.paused) break;
+    waiting = await teamGoal(me.token, goal.id);
+    if (waiting.wait?.kind === 'waiting' || waiting.paused) break;
     await page.waitForTimeout(10_000);
   }
-  assert.equal(paused.pause_reason, 'question', `15 分钟内目标没因提问暂停: ${paused.paused} ${paused.pause_reason ?? ''}`);
+  assert.equal(waiting.wait?.kind, 'waiting', `15 分钟内负责人没交代在等: ${JSON.stringify(waiting.wait)} ${waiting.pause_reason ?? ''}`);
+  assert.equal(waiting.paused, false, '在等时目标被暂停了');
 
   await go(page, `#/team/${space.id}/goals/${goal.id}`);
-  const banner = page.getByTestId('goal-paused-banner');
-  await seen(banner.getByText('数字员工有问题要问你，目标已暂停'), '横幅没写「数字员工有问题要问你」');
-  assert.equal(await banner.getByRole('textbox').count(), 1, '横幅里不止一个输入框');
-  assert.equal(await page.getByRole('button', { name: '继续', exact: true }).count(), 0, '提问暂停时还有「继续」');
-  assert.equal(await page.getByRole('region', { name: '待定决策', exact: true }).count(), 0, '页面还有「待定决策」');
+  const on = page.getByTestId('goal-waiting-on');
+  await seen(on.getByText('在等', { exact: true }), '标题下没写「在等」');
+  await seen(on.locator(`[title="${ask}"]`), '「在等」里悬停看不到要我回答的问题');
+  assert.equal(await page.getByTestId('goal-paused-banner').count(), 0, '在等时还有暂停横幅');
+  assert.equal(await page.getByRole('button', { name: '继续', exact: true }).count(), 0, '在等时还有「继续」');
   const timeline = page.getByRole('list', { name: '进展', exact: true });
-  await seen(timeline.locator('[data-update-kind="iteration"]').filter({ hasText: '第 1 轮' }), '「进展」里没有「第 1 轮」那一行');
-  await banner.getByRole('textbox').fill('acc：不要删');
-  await press(banner.getByRole('button', { name: '回复并继续', exact: true }));
-  await until(async () => !(await teamGoal(me.token, goal.id)).paused, '回复后服务端目标还是暂停');
+  await seen(timeline.locator('[data-update-kind="iteration"]').filter({ hasText: '第 1 轮' }).filter({ hasText: '转为等待' }), '「进展」第 1 轮没写「转为等待」');
+
+  await go(page, `#/team/${space.id}/goals`);
+  const group = page.getByRole('region', { name: '等你处理', exact: true });
+  await seen(group.locator(`[data-goal-id="${goal.id}"]`), '目标列表里这个目标不在「等你处理」');
+
+  const rounds = waiting.iteration_count;
+  await go(page, `#/team/${space.id}/goals/${goal.id}`);
+  await page.getByRole('textbox', { name: '留言', exact: true }).fill('acc：不要删。这一轮什么都不做，直接结束运行。');
+  await press(page.getByRole('button', { name: '留言', exact: true }));
+  await until(async () => (await teamGoal(me.token, goal.id)).iteration_count > rounds, '回复后负责人没醒来开下一轮');
   await quiet(me.token, space.id);
 });
 

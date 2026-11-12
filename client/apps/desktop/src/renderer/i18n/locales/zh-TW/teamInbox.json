@@ -88,7 +88,9 @@
     "goal_achieved": "目標已達成",
     "goal_digest": "目標每日進展",
     "goal_budget_warning": "目標額度快用完了",
-    "agent_hop_limit": "數位員工互相 @ 已停下"
+    "agent_hop_limit": "數位員工互相 @ 已停下",
+    "goal_waiting": "目標在等你",
+    "run_platform_failed": "任務執行環境出錯"
   },
   "labels": {
     "set_status_to": "狀態設為",
@@ -115,7 +117,8 @@
       "protected_paths": "改到了不許改的檔案",
       "question": "數位員工提問",
       "escalated": "換了幾種辦法都沒進展"
-    }
+    },
+    "goal_waiting": "等你：{{ask}}"
   },
   "priorities": {
     "urgent": "緊急",

@@ -197,11 +197,17 @@ def _wait_over(wait: dict[str, Any]) -> bool:
     return until is not None and until <= now_dt()
 
 
+#: 在等时也总能叫醒负责人的事件：有交付等它验收、任务最终失败、评估 / 合并有了结果
+ALWAYS_WAKE = frozenset({"issue_in_review", "issue_done", "issue_failed", "evaluation_failed", "merge_failed",
+                         "merge_review_failed"})
+
+
 def _wakes(wait: dict[str, Any], reason: str, issue_id: str | None, actor_id: str | None) -> bool:
-    """在等时，这个事件叫不叫得醒负责人：人发起的、任务最终失败、等的任务变了、被等的人动了。"""
+    """在等时，这个事件叫不叫得醒负责人：人发起的、:data:`ALWAYS_WAKE`、等的任务变了、被等的人动了。
+    没交代下一步（``implicit``）的不挑，来什么事件都醒。"""
     from awb_cp.team.goals import HUMAN_REASONS
 
-    if reason in HUMAN_REASONS or reason in ("issue_failed", "evaluation_failed"):
+    if wait.get("implicit") or reason in HUMAN_REASONS or reason in ALWAYS_WAKE:
         return True
     on = wait.get("on") or []
     if issue_id and any(o.get("type") == "issue" and o.get("id") == issue_id for o in on):

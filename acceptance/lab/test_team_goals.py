@@ -16,7 +16,7 @@ from test_team_employees import add_member, must, new_employee, space_with_emplo
 BUDGET = 1_000_000
 #: 负责人什么都不做：这几条只验接口，不要它交审计、停下或建任务
 HOLD = ("This is an acceptance test fixture. In every iteration do nothing at all: create no issues, change no "
-        "files, never call goal_submit, goal_stop, goal_question_ask or goal_escalate. Just end the run.")
+        "files, never call goal_submit, goal_stop or goal_escalate. Just end the run.")
 #: 负责人自己做不到的达成条件：只有人留言才算
 DONE_WHEN = "The proposer has commented exactly `acc-done` on this goal."
 

@@ -41,7 +41,7 @@ const goal = (over: Partial<TeamGoal>): TeamGoal => ({
   scope: 'web/**', constraints: 'no bulk conversion scripts', done_when: 'npm run build exits 0', stop_if: '',
   owner_type: 'employee', owner_id: 'e1', owner_name: 'Eve', proposer_id: 'u1', proposer_name: 'Alice',
   due_date: null, stall_threshold: 3, ladder_level: 0, no_progress: 0, idle_level: 0, evaluation_streak: 0,
-  next_iteration_at: null, pending_reasons: [], iteration_count: 0, issue_count: 0,
+  next_iteration_at: null, pending_reasons: [], waiting_on: [], iteration_count: 0, issue_count: 0,
   token_budget: null, paused: false, paused_at: null, pause_reason: null, pause_detail: null,
   achieved_at: null, evaluated: null,
   created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z', ...over,
@@ -51,7 +51,7 @@ const NO_ACTIONS = { pause: false, reopen: false, cancel: false, manage: false, 
 
 const iteration = (over: Partial<GoalIteration>): GoalIteration => ({
   id: 'it1', seq: 1, role: 'work', run_id: null, reasons: [], phase: 'done', submission: '', evaluation_run_id: null,
-  verdict: null, passed: null, total: null, progress: true, ladder_level: 0, ledger_missing: false, tokens: 100, started_at: '2026-10-01T00:00:00Z',
+  verdict: null, passed: null, total: null, progress: true, ladder_level: 0, ledger_missing: false, next: null, tokens: 100, started_at: '2026-10-01T00:00:00Z',
   finished_at: null, ...over,
 });
 
@@ -96,6 +96,15 @@ describe('goal model', () => {
       ['running', ['b']],
       ['achieved', ['a']],
       ['cancelled', ['d']],
+    ]);
+  });
+
+  it('a goal whose owner waits on me joins the waiting group; waiting on someone else does not', () => {
+    const waitingOnMe = goal({ id: 'w', waiting_on: [{ type: 'member', id: 'u1', ask: 'grant access' }] });
+    const waitingOnBob = goal({ id: 'x', waiting_on: [{ type: 'member', id: 'u2', ask: 'review' }, { type: 'issue', id: 'i1' }] });
+    expect(groupGoals([waitingOnMe, waitingOnBob], 'u1').map((g) => [g.group, g.goals.map((x) => x.id)])).toEqual([
+      ['waiting', ['w']],
+      ['running', ['x']],
     ]);
   });
 
@@ -468,28 +477,31 @@ describe('GoalDetailPage', () => {
     expect(wait.textContent).toContain('ladder.1');
   });
 
-  it('a question pause shows the question with one reply box and no continue button; the reply goes to the goal comments', async () => {
-    api.post.mockResolvedValue({});
+  it('a waiting goal says who and what it waits on, with no paused banner', async () => {
     respond({
       '/team/v1/goals/g1': detail({
-        paused: true,
-        pause_reason: 'question',
-        wait: { kind: 'paused', reason: 'question' },
-        pause_detail: { question: 'Which database should the migration target?' },
-      } as Partial<GoalDetail>),
+        wait: {
+          kind: 'waiting', reason: 'needs repo access', since: '2026-11-12T04:00:00Z', implicit: false,
+          until: '2026-12-20T00:00:00Z',
+          on: [{ type: 'issue', id: 'i1' }, { type: 'member', id: 'u1', ask: 'grant the repo access' }],
+        },
+      }),
     });
     renderAt('/team/s1/goals/g1');
-    const banner = await screen.findByTestId('goal-paused-banner');
-    expect(banner.textContent).toContain('pause.reason.question');
-    expect(banner.textContent).toContain('Which database should the migration target?');
-    // 只有一个回复框，页面上没有「继续」
-    expect(within(banner).getAllByRole('textbox')).toHaveLength(1);
-    expect(within(banner).queryByRole('button', { name: 'pause.resume' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'pause.resume' })).toBeNull();
+    const waiting = await screen.findByTestId('goal-waiting-on');
+    expect(waiting.textContent).toContain('wait.waitingOn');
+    expect(waiting.textContent).toContain('S-1 RTL');
+    expect(waiting.querySelector('[title="grant the repo access"]')).not.toBeNull();
+    expect(waiting.textContent).toContain('wait.waitUntil');
+    expect(screen.queryByTestId('goal-paused-banner')).toBeNull();
+  });
 
-    fireEvent.change(within(banner).getByRole('textbox'), { target: { value: 'use Postgres' } });
-    fireEvent.click(within(banner).getByRole('button', { name: 'pause.reply' }));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/goals/g1/comments', { content: 'use Postgres' }));
+  it('a throttled goal shows when the next iteration starts instead of "starting now"', async () => {
+    respond({ '/team/v1/goals/g1': detail({ wait: { kind: 'throttled', until: '2026-11-12T04:57:00Z', limit: 6 } }) });
+    renderAt('/team/s1/goals/g1');
+    const wait = await screen.findByTestId('goal-wait');
+    expect(wait.textContent).toContain('wait.throttled');
+    expect(wait.textContent).not.toContain('wait.starting');
   });
 
   it('lets the proposer edit the sections and sends only what changed', async () => {

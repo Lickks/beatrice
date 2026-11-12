@@ -88,7 +88,9 @@
     "goal_achieved": "Goal achieved",
     "goal_digest": "Goal daily progress",
     "goal_budget_warning": "Goal is running out of budget",
-    "agent_hop_limit": "Employees stopped pinging each other"
+    "agent_hop_limit": "Employees stopped pinging each other",
+    "goal_waiting": "A goal is waiting on you",
+    "run_platform_failed": "Run environment failed"
   },
   "labels": {
     "set_status_to": "Set status to",
@@ -115,7 +117,8 @@
       "protected_paths": "Protected files changed",
       "question": "Employee question",
       "escalated": "Tried several ways without progress"
-    }
+    },
+    "goal_waiting": "Waiting on you: {{ask}}"
   },
   "priorities": {
     "urgent": "Urgent",
