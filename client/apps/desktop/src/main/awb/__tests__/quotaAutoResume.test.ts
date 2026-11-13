@@ -20,7 +20,7 @@ const {
   QUOTA_RESUME_JITTER_MS,
   isAwbQuotaRecovered,
 } = await import('../quotaAutoResume.js');
-const { isAwbQuotaStopData } = await import('../../../shared/awbQuotaError.js');
+const { AWB_QUOTA_RESUME_WHEN_RECOVERED, isAwbQuotaStopData } = await import('../../../shared/awbQuotaError.js');
 
 type Deps = ConstructorParameters<typeof QuotaAutoResume>[0];
 
@@ -58,7 +58,7 @@ function makeDeps(overrides: Partial<Deps> = {}) {
       if (entry) db.set(id, entry);
       else db.delete(id);
     }),
-    hasGoalInCharge: vi.fn(async () => false),
+    isGoalWaitingOnQuota: vi.fn(async () => false),
     isSessionBusy: vi.fn(() => false),
     sendContinue: vi.fn(async () => {}),
     resendRejected: vi.fn(async () => true),
@@ -239,9 +239,9 @@ describe('发送时被拒', () => {
 });
 
 describe('goal 会话', () => {
-  it('有 goal 在管 → 不排普通续跑,轮询恢复时只让 goal-host 续 Beatrice 额度挂起的目标', async () => {
+  it('目标已因额度挂起 → 不排普通续跑,轮询恢复时只让 goal-host 续 Beatrice 额度挂起的目标', async () => {
     const { deps, db } = makeDeps({
-      hasGoalInCharge: vi.fn(async () => true),
+      isGoalWaitingOnQuota: vi.fn(async () => true),
       hasAwbQuotaGoals: vi.fn(async () => false),
     });
     const q = new QuotaAutoResume(deps);
@@ -259,6 +259,54 @@ describe('goal 会话', () => {
     // goal-host 那边已经没有 Beatrice 额度挂起的目标 → 停止轮询。
     await vi.advanceTimersByTimeAsync(QUOTA_POLL_INTERVAL_MS * 3);
     expect(deps.fetchQuotaStatus).toHaveBeenCalledTimes(2);
+    q.dispose();
+  });
+
+  it('目标显示推进中却没接住这次叫停 → 照普通会话排续跑,恢复后发「继续」', async () => {
+    const { deps, db } = makeDeps({
+      isGoalWaitingOnQuota: vi.fn(async () => false),
+      hasAwbQuotaGoals: vi.fn(async () => false),
+    });
+    const q = new QuotaAutoResume(deps);
+    await q.onQuotaStop('g1', null);
+    expect(db.get('g1')).toEqual({ resumeAt: AWB_QUOTA_RESUME_WHEN_RECOVERED, mode: 'continue' });
+
+    deps.fetchQuotaStatus.mockResolvedValueOnce(RECOVERED);
+    await vi.advanceTimersByTimeAsync(QUOTA_POLL_INTERVAL_MS);
+    expect(deps.sendContinue).toHaveBeenCalledWith('g1');
+    q.dispose();
+  });
+
+  it('排上之后目标接住了这次叫停 → 撤掉普通续跑,恢复时只续目标', async () => {
+    const { deps, db } = makeDeps({
+      isGoalWaitingOnQuota: vi.fn(async () => false),
+      hasAwbQuotaGoals: vi.fn(async () => true),
+    });
+    const q = new QuotaAutoResume(deps);
+    await q.onQuotaStop('g1', null);
+    expect(db.has('g1')).toBe(true);
+
+    q.onGoalTookOver('g1');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(db.has('g1')).toBe(false);
+
+    deps.fetchQuotaStatus.mockResolvedValueOnce(RECOVERED);
+    await vi.advanceTimersByTimeAsync(QUOTA_POLL_INTERVAL_MS);
+    expect(deps.resumeAwbQuotaGoals).toHaveBeenCalledTimes(1);
+    expect(deps.sendContinue).not.toHaveBeenCalled();
+    q.dispose();
+  });
+
+  it('到点续跑时目标已因额度挂起 → 不发「继续」,交给目标', async () => {
+    const waiting = vi.fn(async () => false);
+    const { deps } = makeDeps({ isGoalWaitingOnQuota: waiting });
+    const q = new QuotaAutoResume(deps);
+    await q.onQuotaStop('g1', null);
+    waiting.mockResolvedValue(true);
+
+    deps.fetchQuotaStatus.mockResolvedValueOnce(RECOVERED);
+    await vi.advanceTimersByTimeAsync(QUOTA_POLL_INTERVAL_MS);
+    expect(deps.sendContinue).not.toHaveBeenCalled();
     q.dispose();
   });
 

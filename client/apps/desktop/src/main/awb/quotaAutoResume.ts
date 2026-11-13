@@ -1,7 +1,7 @@
 /**
  * Beatrice 额度用完被叫停后的自动续跑(普通会话)。
  *
- * 两种「因 Beatrice 额度停下」,只管**没有 goal 在管**的 AWB 会话:
+ * 两种「因 Beatrice 额度停下」的 AWB 会话(目标已接住这次叫停的除外,见下):
  *  - 跑到一半被叫停:两个引擎都推一条 `reason: 'awb_quota_exceeded'` 的 error(见
  *    shared/awbQuotaError.ts),到点发一条带 autoResume 标记的「继续」(mode 'continue');
  *  - 发送时被拒(报错带 `QUOTA_EXCEEDED`):那条消息没送到 agent,到点重发原文(mode
@@ -14,8 +14,10 @@
  * 窗口没有重置点)。没有待续项不轮询。会话在跑(用户自己发过消息也会先让会话跑起来)就丢掉这条;
  * 续跑又被额度停下会再报一次,重新排上。
  *
- * goal 会话由 goal-host 自己置 usageLimited 并按 usageResetAt 续;这里的轮询发现额度
- * 恢复时,顺带让 goal-host 续「因 Beatrice 额度」挂起的目标(订阅限流挂起的不碰)。
+ * 目标已经因这次叫停转成 usageLimited 的会话归 goal-host:它按 usageResetAt 自己续,这里的
+ * 轮询发现额度恢复时也顺带让它续「因 Beatrice 额度」挂起的目标(订阅限流挂起的不碰)。目标
+ * 显示推进中却没接住这次叫停(例如这一轮不是目标发的)时照普通会话排续跑;目标随后接住了
+ * (goal-host 广播 usageLimited)就撤掉这里排的,到点续跑前再确认一次,两边不会都发。
  *
  * 订阅(Claude / ChatGPT)限流完全不经过这里:不认它们的 error,也不为它们排待续项。
  * 两种额度都用完时,Beatrice 先恢复发出的「继续」会撞订阅限流,那条 error 不带
@@ -32,6 +34,7 @@ import {
 import { getDbClient } from '../localDb/client/current.js';
 import { broadcastSessionPatched } from '../localDb/ipc/sessions.js';
 import { sessions } from '../localDb/schema.js';
+import { AWB_QUOTA_LAST_REASON } from '../goal-host/usageLimit.js';
 import { createLogger } from '../logger.js';
 import { createAwbNodeClient } from './controlPlane.js';
 import { readAwbSessionCredentials } from './store.js';
@@ -83,8 +86,8 @@ export interface QuotaAutoResumeDeps {
   loadPending(): Promise<Array<{ sessionId: string } & PendingQuotaResume>>;
   /** 写 / 清 sessions.awb_quota_resume_at + mode(并广播给界面)。 */
   savePending(sessionId: string, entry: PendingQuotaResume | null): Promise<void>;
-  /** 会话有 goal 在管(active / usageLimited)→ 交给 goal-host。 */
-  hasGoalInCharge(sessionId: string): Promise<boolean>;
+  /** 会话的目标已因额度挂起(usageLimited),由 goal-host 自己续。 */
+  isGoalWaitingOnQuota(sessionId: string): Promise<boolean>;
   isSessionBusy(sessionId: string): boolean;
   /** 发一条带自动续跑标记的「继续」。 */
   sendContinue(sessionId: string): Promise<void>;
@@ -131,10 +134,9 @@ export class QuotaAutoResume {
   async onQuotaStop(sessionId: string, resetAt: number | null): Promise<void> {
     if (this.disposed) return;
     if (!(await (this.deps.isAutoResumeEnabled?.() ?? Promise.resolve(true)).catch(() => true))) return;
-    if (await this.deps.hasGoalInCharge(sessionId).catch(() => false)) {
+    if (await this.deps.isGoalWaitingOnQuota(sessionId).catch(() => false)) {
       this.deps.logger.info('awb quota stop left to goal', { sessionId, resetAt });
-      this.watchGoals = true;
-      this.syncPoll();
+      this.onGoalTookOver(sessionId);
       return;
     }
     // 重置时刻已过(时钟偏差 / Server 给了旧值)按「等恢复」处理,免得立刻续、立刻又被停。
@@ -147,7 +149,7 @@ export class QuotaAutoResume {
   async onSendRejected(sessionId: string): Promise<void> {
     if (this.disposed) return;
     if (!(await (this.deps.isAutoResumeEnabled?.() ?? Promise.resolve(true)).catch(() => true))) return;
-    if (await this.deps.hasGoalInCharge(sessionId).catch(() => false)) {
+    if (await this.deps.isGoalWaitingOnQuota(sessionId).catch(() => false)) {
       this.deps.logger.info('awb quota send rejection left to goal', { sessionId });
       return;
     }
@@ -158,6 +160,14 @@ export class QuotaAutoResume {
     this.arm(sessionId, entry);
     this.deps.logger.info('awb quota: auto resume scheduled', { sessionId, ...entry });
     await this.deps.savePending(sessionId, entry);
+  }
+
+  /** 目标因 Beatrice 额度转成 usageLimited:续跑归它,撤掉这里为同一次叫停排的,并替它盯着恢复。 */
+  onGoalTookOver(sessionId: string): void {
+    if (this.disposed) return;
+    this.watchGoals = true;
+    if (this.pending.has(sessionId)) void this.cancel(sessionId).catch(() => undefined);
+    this.syncPoll();
   }
 
   /** 会话开始跑新一轮 / 用户在横幅上取消或立即继续:丢掉排着的续跑。 */
@@ -230,6 +240,12 @@ export class QuotaAutoResume {
     await this.deps.savePending(sessionId, null).catch(() => undefined);
     if (this.deps.isSessionBusy(sessionId)) {
       this.deps.logger.info('awb quota auto resume dropped: session is running', { sessionId });
+      return;
+    }
+    if (await this.deps.isGoalWaitingOnQuota(sessionId).catch(() => false)) {
+      this.deps.logger.info('awb quota auto resume left to goal', { sessionId });
+      this.watchGoals = true;
+      this.syncPoll();
       return;
     }
     try {
@@ -330,10 +346,8 @@ export function startQuotaAutoResume(deps: StartQuotaAutoResumeDeps): QuotaAutoR
       // 界面只关心排没排、几点:横幅据此显示「几点重置后 / 额度恢复后自动继续」。
       broadcastSessionPatched(sessionId, { awbQuotaResumeAt: entry?.resumeAt ?? null });
     },
-    hasGoalInCharge: async (sessionId) => {
-      const status = (await deps.goals()?.getStatus(sessionId))?.status;
-      return status === 'active' || status === 'usageLimited';
-    },
+    isGoalWaitingOnQuota: async (sessionId) =>
+      (await deps.goals()?.getStatus(sessionId))?.status === 'usageLimited',
     isSessionBusy: deps.isSessionBusy,
     sendContinue: deps.sendContinue,
     resendRejected: deps.resendRejected,
@@ -377,6 +391,16 @@ export function noteAwbQuotaEvent(
     void instance.onQuotaStop(sessionId, readAwbQuotaResetAt(event.data)).catch((err: unknown) => {
       log.warn('note awb quota stop failed', { sessionId, error: String(err) });
     });
+  }
+}
+
+/** goal-host 的状态广播:目标因 Beatrice 额度挂起 = 这次叫停的续跑归它。 */
+export function noteGoalStatusForQuota(update: {
+  sessionId: string;
+  goal: { status: string; lastReason?: string | null } | null;
+}): void {
+  if (update.goal?.status === 'usageLimited' && update.goal.lastReason === AWB_QUOTA_LAST_REASON) {
+    instance?.onGoalTookOver(update.sessionId);
   }
 }
 

@@ -8,13 +8,14 @@ import type { AgentEvent, SessionSendResult } from '@cindy/maker-core';
 import {
   GoalController,
   GoalUpdateSupersededError,
+  INPUT_BLOCKED_RETRY_MS,
   decideNextGoalState,
   deriveObjectiveFromAnswers,
   questionsLookLikeGoalClarification,
   type TurnOutcome,
   type GoalCounters,
 } from '../controller';
-import { buildContinuationDirective, buildFirstTurnDirective } from '../directive';
+import { AWB_QUOTA_RESUME_NOTE, buildContinuationDirective, buildFirstTurnDirective } from '../directive';
 import { AWB_QUOTA_LAST_REASON, MAX_CONSECUTIVE_OVERLOAD_TURNS } from '../usageLimit';
 import { publishUiSessionIntervention, resetUiContinuationListenersForTest } from '../../maker-ipc/uiContinuationSignal';
 import type {
@@ -2758,7 +2759,7 @@ describe('GoalController', () => {
     await startGoal(local);
     const attempts = ensureInputReady.mock.calls.length;
     await tick();
-    expect(ensureInputReady).toHaveBeenCalledTimes(attempts); // no blocked-boundary polling
+    expect(ensureInputReady).toHaveBeenCalledTimes(attempts); // 重试在 INPUT_BLOCKED_RETRY_MS 之后,停 / 清目标会撤掉它
     expect(local.session.sends).toHaveLength(0);
     if (action === 'pause') await local.controller.pauseGoal('s1');
     else await local.controller.clearGoal('s1');
@@ -3590,6 +3591,65 @@ describe('GoalController', () => {
     expect((await h.storage.get('s1'))?.status).toBe('active');
     expect(h.notices).toEqual([{ sessionId: 's1', kind: 'usage-resumed' }]);
     expect(h.session.sends).toHaveLength(2);
+  });
+
+  it.each([
+    ['claude-code', { sdkError: 'awb_quota_exceeded' }],
+    ['codex', {}],
+  ] as const)('awb quota (%s) 恢复后的第一轮写明是额度叫停、不是用户叫停,之后的续轮不再带', async (_engine, extra) => {
+    h.setAccountLimit(null);
+    await startGoal(h);
+    h.session.emitErrorTurn(awbQuotaStop(extra));
+    await tick();
+    await h.controller.resumeAwbQuotaLimitedGoals();
+    await tick();
+    expect(h.session.sends).toHaveLength(2);
+    expect(h.session.sends[1].content.startsWith(AWB_QUOTA_RESUME_NOTE)).toBe(true);
+
+    h.session.emitGoalTurn({ toolUse: true, tokens: 10 });
+    await tick();
+    expect(h.session.sends).toHaveLength(3);
+    expect(h.session.sends[2].content).not.toContain(AWB_QUOTA_RESUME_NOTE);
+  });
+
+  it('订阅限流恢复的续轮不带 Beatrice 额度说明', async () => {
+    await h.storage.set(
+      seededGoal({ status: 'usageLimited', lastReason: 'usage limit reached', usageResetAt: 3_601_000 }),
+    );
+    await h.controller.resumeGoal('s1');
+    await tick();
+    expect(h.session.sends).toHaveLength(1);
+    expect(h.session.sends[0].content).not.toContain(AWB_QUOTA_RESUME_NOTE);
+  });
+
+  it('额度恢复时输入边界还拦着 → 不放弃,边界放开后自己补发', async () => {
+    vi.useFakeTimers();
+    let inputBlocked = false;
+    const local = makeController({
+      ensureInputReady: async () => !inputBlocked,
+      isInputBlocked: () => inputBlocked,
+      describeInputBlock: () => (inputBlocked ? ['recovery:active-turn'] : []),
+    });
+    try {
+      local.setAccountLimit(null);
+      await startGoal(local);
+      local.session.emitErrorTurn(awbQuotaStop());
+      await vi.advanceTimersByTimeAsync(0);
+      inputBlocked = true;
+      await local.controller.resumeAwbQuotaLimitedGoals();
+      await vi.advanceTimersByTimeAsync(0);
+      expect((await local.storage.get('s1'))?.status).toBe('active');
+      expect(local.session.sends).toHaveLength(1);
+
+      // 边界放开时没有任何终态回调,只能靠目标自己再试。
+      inputBlocked = false;
+      await vi.advanceTimersByTimeAsync(INPUT_BLOCKED_RETRY_MS);
+      expect(local.session.sends).toHaveLength(2);
+      expect(local.session.sends[1].content.startsWith(AWB_QUOTA_RESUME_NOTE)).toBe(true);
+    } finally {
+      local.controller.dispose();
+      vi.useRealTimers();
+    }
   });
 
   it('订阅限流挂起的目标:Beatrice 额度轮询绝不提前续', async () => {

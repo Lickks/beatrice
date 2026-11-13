@@ -845,7 +845,11 @@ import {
 } from './maker-ipc/schedule.js';
 import { registerProjectAutomationIpc } from './maker-ipc/project-automation.js';
 import { startGoalController, getGoalController, resetGoalController, getGoalTeardownGeneration } from './goal-host/index.js';
-import { resetQuotaAutoResume, startQuotaAutoResume } from './awb/quotaAutoResume.js';
+import {
+  noteGoalStatusForQuota,
+  resetQuotaAutoResume,
+  startQuotaAutoResume,
+} from './awb/quotaAutoResume.js';
 import { startLearnHost, getLearnController, resetLearnController } from './learn-host/index.js';
 import { fetchHubSkillReference } from './learn-host/hubReference.js';
 import { registerLearnIpc, broadcastLearnEvent } from './learn-host/registerIpc.js';
@@ -996,7 +1000,10 @@ async function attemptStartSchedulerOnce(): Promise<void> {
     startGoalController({
       maker,
       getDb: () => getDbClient().drizzle,
-      broadcastStatus: broadcastGoalStatus,
+      broadcastStatus: (update) => {
+        broadcastGoalStatus(update);
+        noteGoalStatusForQuota(update);
+      },
       ...automationGitBaselineHooks,
     });
   } catch (err) {

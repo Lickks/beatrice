@@ -1,10 +1,11 @@
 // 个人额度用完后的提示：D-93 已有会话问过一轮后额度用完，再发一条 → 消息流里出现额度用完的提示，
 // 不再静默没反应 [双][A]。D-1387 跑到一半额度用完被 Server 叫停 → 横幅写明几点重置后自动继续，
-// 额度恢复后自动接着跑；取消自动继续后不再续 [双][A]。
+// 额度恢复后自动接着跑；取消自动继续后不再续 [双][A]。D-2276 目标模式下额度用完再恢复，目标接着
+// 推进，agent 不把额度叫停当成用户叫停 [双]。
 // 额度临时调成 1 只动 lab 上公用号自己的个人上限，收尾按原值恢复（NULL = 跟随全局默认）。
 import assert from 'node:assert/strict';
 import {
-  USER, acc, admin, after, app, before, chooseEngine, chooseModel, deleteSession, detach,
+  USER, acc, accName, admin, after, app, before, chooseEngine, chooseModel, choosePermission, deleteSession, detach,
   ensureFixtureProject, openNewDraftForProject, press, sendChatMessage, sessionRow, test, waitSessionIdle,
 } from './desktop.mjs';
 
@@ -110,7 +111,7 @@ async function startLongTask(engine) {
 }
 
 /** 跑着的时候把个人上限压到 1，等横幅出来（节点入账后叫停，最多一两分钟）。fn 跑完恢复原值。 */
-async function withQuotaStopped(id, fn) {
+async function withQuotaStopped(id, fn, stopped = page.getByText(STOPPED).first()) {
   await admin('admin_operator_node_quota_set', { user_id: me.user_id, token_quota_5h: 1 });
   let restored = false;
   const restore = async () => {
@@ -119,8 +120,7 @@ async function withQuotaStopped(id, fn) {
     await admin('admin_operator_node_quota_set', { user_id: me.user_id, token_quota_5h: me.token_quota_5h ?? null });
   };
   try {
-    const banner = page.getByText(STOPPED).first();
-    await banner.waitFor({ timeout: 180_000 });
+    await stopped.waitFor({ timeout: 180_000 });
     await waitSessionIdle(page, id, 60_000);
     return await fn(restore);
   } finally {
@@ -166,3 +166,64 @@ test(acc.case('D-1387', '取消自动继续后额度恢复也不续跑'), slower
   });
 });
 
+
+// ---------------------------------------------------------------------------
+// D-2276：目标模式下额度用完被叫停，额度恢复后目标接着推进。
+// ---------------------------------------------------------------------------
+
+const GOAL_STEPS = '用 shell 依次执行八条命令，每条单独执行：`sleep 20 && echo step1` 到 `sleep 20 && echo step8`。';
+
+async function typeInComposer(text) {
+  const editor = page.locator('[contenteditable="true"]').first();
+  await editor.click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.press('Delete');
+  await editor.type(text);
+}
+
+async function goalResumesAfterQuota(engine) {
+  await openNewDraftForProject(page, WS);
+  await chooseEngine(page, engine);
+  if (engine === 'Claude') await chooseModel(page, CLAUDE_FAST_MODEL);
+  await choosePermission(page, '完全访问');
+  await sendChatMessage(page, 'acc：请只回复 OK');
+  await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
+  const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+  created.push(id);
+  const stream = page.locator('.msg-stream-items');
+  await stream.getByText('OK', { exact: true }).first().waitFor({ timeout: 180_000 });
+  await waitSessionIdle(page, id);
+
+  const file = `${accName('goalquota')}.txt`;
+  await typeInComposer(`/goal ${GOAL_STEPS}全部执行完后在工作区根目录创建文件 ${file}，内容只有一行 done。文件写好即达成`);
+  await page.keyboard.press('Enter');
+  const clear = page.getByRole('button', { name: '清除目标' }).first();
+  await clear.waitFor({ timeout: 90_000 });
+  try {
+    await sessionRow(page, id).getByRole('img', { name: '运行中' }).waitFor({ timeout: 60_000 });
+    await page.waitForTimeout(10_000);
+    await withQuotaStopped(id, async (restore) => {
+      await restore();
+      await page.getByText('用量已恢复，继续目标').first().waitFor({ timeout: 150_000 });
+      await sessionRow(page, id).getByRole('img', { name: '运行中' }).waitFor({ timeout: 60_000 });
+    }, page.getByText('用量受限').first());
+    // 恢复后的这一轮里 agent 不能把额度叫停当成用户叫停（那样会把目标判成已受阻）。
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline) {
+      assert.equal(await page.getByText('已受阻').count(), 0, '额度恢复后目标不该变成已受阻');
+      await page.waitForTimeout(2_000);
+    }
+    await page.getByText('目标推进中').first().waitFor({ timeout: 5_000 });
+  } finally {
+    if (await clear.count()) await press(clear).catch(() => {});
+    await waitSessionIdle(page, id, 60_000).catch(() => {});
+  }
+}
+
+test(acc.case('D-2276', 'Claude 目标跑到一半额度用完被叫停，额度恢复后目标接着推进'), slower, async () => {
+  await goalResumesAfterQuota('Claude');
+});
+
+test(acc.case('D-2276', 'Codex 目标跑到一半额度用完被叫停，额度恢复后目标接着推进'), slower, async () => {
+  await goalResumesAfterQuota('Codex');
+});

@@ -126,5 +126,17 @@ export function buildContinuationDirective(objective: string, lastReason?: strin
   ].filter((line) => line !== '').join('\n');
 }
 
+/**
+ * Beatrice 额度用完时 Server 用「打断」叫停这一轮,模型收到的是和用户按停止一样的
+ * 「用户不想继续,停下等指示」。额度恢复后发的第一条续跑把这句话的来源讲清楚,
+ * 否则模型会以为用户叫停了它,回一句「等你指示」并把目标判成 blocked。
+ */
+export const AWB_QUOTA_RESUME_NOTE = [
+  '[Goal] Note: the previous turn was stopped by Beatrice because the account\'s token quota ran out.',
+  'It was NOT stopped by the user, and the user has not asked you to wait. The quota has been restored.',
+  'Do not ask for confirmation. Continue the goal from where it left off, re-running any command or',
+  'background task that was cut off if it is still needed.',
+].join(' ');
+
 /** 续轮发送的状态机内部 reason 标签(非用户可见)→ 是否属于"模型给出的"理由。 */
 export type GoalDirectiveKind = Extract<GoalVerdictStatus, 'continue'> | 'first';

@@ -18,7 +18,11 @@ import { isTerminalAgentErrorEvent } from '@cindy/maker-core';
 import type { AgentEvent } from '@cindy/maker-core';
 import { isTurnContinuationBoundaryEvent } from '@cindy/maker-shared/turn-continuation';
 
-import { buildContinuationDirective, buildFirstTurnDirective } from './directive';
+import {
+  AWB_QUOTA_RESUME_NOTE,
+  buildContinuationDirective,
+  buildFirstTurnDirective,
+} from './directive';
 import { agentHandoffPending } from '../maker-ipc/agentHandoffPendingSingleton';
 import { onUiSessionIntervention } from '../maker-ipc/uiContinuationSignal';
 import { prependHandoffToUserMessage } from '../maker-ipc/agentHandoff';
@@ -45,6 +49,8 @@ import {
 } from './types';
 
 const DEFAULT_DEBOUNCE_MS = 150;
+/** 目标被输入边界拦住后多久再试一次。 */
+export const INPUT_BLOCKED_RETRY_MS = 5_000;
 
 export class GoalControllerInputError extends Error {
   readonly code = 'INVALID_PARAMS';
@@ -424,6 +430,10 @@ export class GoalController {
    * 动 schema。有产出的一轮(或手动 resume)即清零。
    */
   private readonly consecutiveOverloadTurns = new Map<string, number>();
+  /** 从「Beatrice 额度挂起」恢复、下一轮还没发出去的会话:那一轮要带 AWB_QUOTA_RESUME_NOTE。 */
+  private readonly awbQuotaResumeNotes = new Set<string>();
+  /** 被输入边界拦住时最近一次记下的原因,原因不变就不重复写日志。 */
+  private readonly lastInputBlockLog = new Map<string, string>();
   private readonly now: () => number;
   private readonly debounceMs: number;
   private disposed = false;
@@ -455,6 +465,7 @@ export class GoalController {
     const sessionId = input.sessionId;
     const objective = input.objective.trim();
     if (!objective) throw new GoalControllerInputError('objective must not be empty');
+    this.awbQuotaResumeNotes.delete(sessionId);
     this.cancelDeferredManualResume(sessionId);
     let entryBoundary = this.turns.get(sessionId);
     const entrySession = this.deps.getSession(sessionId);
@@ -900,6 +911,7 @@ export class GoalController {
     if (this.disposed || this.disposing) return;
     this.clarificationApplied.delete(sessionId);
     this.consecutiveOverloadTurns.delete(sessionId);
+    this.awbQuotaResumeNotes.delete(sessionId);
     this.cancelDeferredManualResume(sessionId);
     this.cancelUsageResume(sessionId);
     // 只中断 GoalController 自己发起的 turn。目标仍挂着时，用户可能已经让一条普通
@@ -1132,6 +1144,9 @@ export class GoalController {
       return;
     }
     if (!opts?.auto) this.completeDeferredManualResume(sessionId);
+    if (state.status === 'usageLimited' && state.lastReason === AWB_QUOTA_LAST_REASON) {
+      this.awbQuotaResumeNotes.add(sessionId);
+    }
     // usageLimited 的 reset timer 必须活到 active 写真正提交；否则 deferred Resume 在
     // close/replacement 或持久化失败前被取消时，会同时失去手动意图和唯一自动恢复机会。
     this.cancelUsageResume(sessionId);
@@ -1148,6 +1163,8 @@ export class GoalController {
     if (!this.isBusy(sessionId)) {
       await this.fireTurn(sessionId);
     } else {
+      // 会话还在跑:不能干等 idle 回调(会话被外部打断时未必有),排一次续跑,fireTurn
+      // 遇忙会自己再排。
       this.logTurnNotDispatched(sessionId, 'busy-after-resume', {
         auto: opts?.auto === true,
         firing: this.firing.has(sessionId),
@@ -1155,6 +1172,7 @@ export class GoalController {
         sessionInTurn: this.deps.isSessionInTurn(sessionId),
         liveTurnRunning: this.deps.getSession(sessionId)?.isTurnRunning() ?? null,
       });
+      this.scheduleContinuation(sessionId);
     }
   }
 
@@ -1515,6 +1533,23 @@ export class GoalController {
       if (turn.pendingPersistence === persistence) turn.pendingPersistence = null;
       if (turn.pendingCompletion === completion) turn.pendingCompletion = null;
     }
+  }
+
+  /**
+   * 输入边界(排队、待答卡片、恢复项、在跑的一轮……)拦住了目标的这一轮:过一会儿再试。
+   * 只靠「边界释放时的终态回调」会漏:被外部打断、页面上点掉卡片这类释放不一定有终态
+   * 事件,目标就会停在推进中却再也不发。原因没变就不重复写日志。
+   * ponytail: 定时重试而不是订阅输入队列的状态变化,被拦期间每 INPUT_BLOCKED_RETRY_MS 查一次;
+   * 真要秒级响应再接 coordinator 的 emit。
+   */
+  private retryWhenInputReleased(sessionId: string, step: string): void {
+    const reasons = this.deps.describeInputBlock?.(sessionId) ?? [];
+    const key = `${step}|${reasons.join(',')}`;
+    if (this.lastInputBlockLog.get(sessionId) !== key) {
+      this.lastInputBlockLog.set(sessionId, key);
+      this.logTurnNotDispatched(sessionId, step, { reasons, retryInMs: INPUT_BLOCKED_RETRY_MS });
+    }
+    this.scheduleContinuation(sessionId, INPUT_BLOCKED_RETRY_MS);
   }
 
   /** 目标该发一轮却没发时留一条日志，写清是哪一步拦下的。 */
@@ -1924,14 +1959,14 @@ export class GoalController {
     if (isCurrent()) this.stopSession(sessionId);
   }
 
-  private scheduleContinuation(sessionId: string): void {
+  private scheduleContinuation(sessionId: string, delayMs = this.debounceMs): void {
     if (this.disposed) return;
     const existing = this.timers.get(sessionId);
     if (existing) clearTimeout(existing);
     const timer = setTimeout(() => {
       this.timers.delete(sessionId);
       void this.fireTurn(sessionId);
-    }, this.debounceMs);
+    }, delayMs);
     // Node 环境;不 block 进程退出。
     (timer as { unref?: () => void }).unref?.();
     this.timers.set(sessionId, timer);
@@ -2167,12 +2202,10 @@ export class GoalController {
       return;
     }
     // FIFO, approvals, recovery and explicit input holds own dispatch priority.
-    // Queue projections/terminal observers wake us when that boundary releases.
+    // Blocked → retryWhenInputReleased re-checks on a timer; terminal observers may wake us sooner.
     try {
       if (this.deps.ensureInputReady && !await this.deps.ensureInputReady(sessionId)) {
-        this.logTurnNotDispatched(sessionId, 'input-not-ready', {
-          reasons: this.deps.describeInputBlock?.(sessionId) ?? [],
-        });
+        if (isCurrentLifecycle()) this.retryWhenInputReleased(sessionId, 'input-not-ready');
         return;
       }
     } catch (error) {
@@ -2250,9 +2283,7 @@ export class GoalController {
         return;
       }
       if (this.deps.isInputBlocked?.(sessionId)) {
-        this.logTurnNotDispatched(sessionId, 'input-blocked-before-send', {
-          reasons: this.deps.describeInputBlock?.(sessionId) ?? [],
-        });
+        this.retryWhenInputReleased(sessionId, 'input-blocked-before-send');
         return;
       }
       // deferred switch 可能刚把 live session 换成目标引擎的新对象;本会话若有 goal
@@ -2270,10 +2301,13 @@ export class GoalController {
         return;
       }
       dispatchGeneration = dispatchBoundary.generation;
-      const content =
+      const directive =
         kind === 'first'
           ? buildFirstTurnDirective(state.objective, { maxTurns: state.maxTurns })
           : buildContinuationDirective(state.objective, state.lastReason);
+      const content = this.awbQuotaResumeNotes.has(sessionId)
+        ? `${AWB_QUOTA_RESUME_NOTE}\n\n${directive}`
+        : directive;
 
       // 目标文案的落库只发生在 setGoal 创建 / 编辑时(各一次),不挂在这里 —— Fix A 后 kind
       // 由 turnsUsed 派生,'first' 可能被 busy 重试 / 暂停后重发,放这里会重复落库。
@@ -2287,14 +2321,12 @@ export class GoalController {
       // (2026-07-20 审计)。
       const pendingHandoff = await agentHandoffPending.peek(sessionId);
       if (!isCurrentDispatch() || this.deps.isInputBlocked?.(sessionId)) {
-        this.logTurnNotDispatched(sessionId, 'blocked-at-send', {
-          currentDispatch: isCurrentDispatch(),
-          reasons: this.deps.describeInputBlock?.(sessionId) ?? [],
-        });
         if (baselineStarted) {
           this.deps.onUndispatchedUserTurn?.(sessionId);
           baselineStarted = false;
         }
+        if (isCurrentDispatch()) this.retryWhenInputReleased(sessionId, 'blocked-at-send');
+        else this.logTurnNotDispatched(sessionId, 'stale-at-send');
         return;
       }
       const outgoing = pendingHandoff
@@ -2323,6 +2355,10 @@ export class GoalController {
       );
       if (pendingHandoff && result.accepted) {
         agentHandoffPending.consume(sessionId);
+      }
+      if (result.accepted) {
+        this.awbQuotaResumeNotes.delete(sessionId);
+        this.lastInputBlockLog.delete(sessionId);
       }
       if (!result.accepted) {
         if (baselineStarted) {
