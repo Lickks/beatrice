@@ -31,7 +31,7 @@ import { TeamTip } from '../components/TeamTip';
 import { TimeLabel } from '../components/TimeLabel';
 import { goalApi } from '../goals/goalApi';
 import { GoalPausedTag, GoalStatusIcon } from '../goals/GoalBits';
-import { useGoalErrorText } from '../goals/GoalActionBits';
+import { sendOnEnter, useGoalErrorText } from '../goals/GoalActionBits';
 import { MergeProtectionLines, MergeRequests } from '../goals/MergeRequests';
 import { CountPill, DoneConditions, EditGoalSectionsDialog, Fold, GOAL_DONE_WHEN_ID, GoalSectionsView, RowChevron } from '../goals/GoalSections';
 import { PauseBanner } from '../goals/PauseBanner';
@@ -402,6 +402,14 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
     }
   };
   const act = (path: string, body?: unknown) => run(() => teamApi.post(`/team/v1/goals/${goalId}/${path}`, body));
+  const sendComment = () => {
+    if (busy || !comment.trim()) return;
+    void act('comments', { content: comment.trim() }).then((ok) => {
+      if (!ok) return;
+      setComment('');
+      revealBottom(() => commentRef.current);
+    });
+  };
 
   const crumb = (
     <TeamBreadcrumb
@@ -542,6 +550,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
             <textarea
               value={comment}
               onChange={(e) => setComment(e.target.value)}
+              onKeyDown={sendOnEnter(sendComment)}
               rows={2}
               aria-label={t('timeline.comment')}
               placeholder={t('timeline.commentPlaceholder')}
@@ -553,13 +562,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
                   type="button"
                   aria-label={t('timeline.send')}
                   disabled={busy || !comment.trim()}
-                  onClick={() =>
-                    void act('comments', { content: comment.trim() }).then((ok) => {
-                      if (!ok) return;
-                      setComment('');
-                      revealBottom(() => commentRef.current);
-                    })
-                  }
+                  onClick={sendComment}
                   className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent-cta-bg)] text-[var(--accent-pure-cta-fg)] disabled:bg-[var(--surface-chip)] disabled:text-[var(--text-tertiary)]"
                 >
                   <ArrowUp className="h-4 w-4" />

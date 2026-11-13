@@ -1,11 +1,12 @@
 /**
  * 目标详情页和收件箱共用的操作小件：带忙碌 / 报错 / 刷新的动作执行器、回复框、继续按钮。
  */
-import { useCallback, useState } from 'react';
+import { useCallback, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
+import { getComposerSendShortcutPreference, resolveComposerEnterIntent } from '@/hooks/useComposerSendShortcutPreference';
 
 import { decodeTeamError } from '../api';
 import { teamQueryClient } from '../query/client';
@@ -44,6 +45,19 @@ export function useGoalRunner(spaceId: string) {
   return { busy, error, run };
 }
 
+/** 留言框的按键：发送键跟随「应用设置」的发送快捷键（同任务评论框），输入法选词、Shift+Enter 照常换行 */
+export function sendOnEnter(send: () => void) {
+  return (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    const intent = resolveComposerEnterIntent(e.nativeEvent, getComposerSendShortcutPreference(), {
+      turnRunning: false,
+      platform: window.electronAPI?.platform,
+    });
+    if (intent === null || intent === 'native') return;
+    e.preventDefault();
+    if (intent !== 'ignore') send();
+  };
+}
+
 /** 一个文本框 + 一个提交按钮；提交成功清空。 */
 export function ReplyBox({
   placeholder,
@@ -59,11 +73,15 @@ export function ReplyBox({
   rows?: number;
 }) {
   const [text, setText] = useState('');
+  const submit = () => {
+    if (busy || !text.trim()) return;
+    void onSubmit(text.trim()).then((ok) => ok && setText(''));
+  };
   return (
     <div className="mt-2">
-      <Textarea value={text} onChange={setText} rows={rows} aria-label={placeholder} placeholder={placeholder} />
+      <Textarea value={text} onChange={setText} onKeyDown={sendOnEnter(submit)} rows={rows} aria-label={placeholder} placeholder={placeholder} />
       <div className="mt-1.5 flex justify-end">
-        <Button variant="primary" size="xs" disabled={busy || !text.trim()} onClick={() => void onSubmit(text.trim()).then((ok) => ok && setText(''))}>
+        <Button variant="primary" size="xs" disabled={busy || !text.trim()} onClick={submit}>
           {submitLabel}
         </Button>
       </div>

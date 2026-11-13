@@ -522,6 +522,31 @@ describe('GoalDetailPage', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/goals/g1/comments', { content: 'use Postgres' }));
   });
 
+  it('留言框和暂停回复框按回车发送；输入法选词、Shift+Enter 不发', async () => {
+    api.post.mockResolvedValue({});
+    respond({
+      '/team/v1/goals/g1': detail({
+        paused: true,
+        pause_reason: 'question',
+        wait: { kind: 'paused', reason: 'question' },
+        pause_detail: { question: 'Which database?' },
+      } as Partial<GoalDetail>),
+    });
+    renderAt('/team/s1/goals/g1');
+    const comment = await screen.findByLabelText('timeline.comment');
+    fireEvent.change(comment, { target: { value: 'hello' } });
+    fireEvent.keyDown(comment, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(comment, { key: 'Enter', shiftKey: true });
+    expect(api.post).not.toHaveBeenCalled();
+    fireEvent.keyDown(comment, { key: 'Enter' });
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/goals/g1/comments', { content: 'hello' }));
+
+    const reply = within(screen.getByTestId('goal-paused-banner')).getByRole('textbox');
+    fireEvent.change(reply, { target: { value: 'use Postgres' } });
+    fireEvent.keyDown(reply, { key: 'Enter' });
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/goals/g1/comments', { content: 'use Postgres' }));
+  });
+
   it('额度用完暂停：不给一定会失败的「继续」（调高额度会自动接着跑）；过了截止日改过日期才给「继续」', async () => {
     const paused = (extra: Partial<GoalDetail>) =>
       detail({ paused: true, wait: { kind: 'paused', reason: String(extra.pause_reason) }, ...extra } as Partial<GoalDetail>);
