@@ -951,3 +951,28 @@ def test_archiving_a_squad_hands_its_goals_to_the_leader() -> None:
     assert r.status_code == 200, r.text
     goal = e.get(gid)
     assert (goal.owner_type, goal.owner_id) == ("employee", e.emp) and not goal.paused_at
+
+
+def test_three_rounds_in_a_row_that_never_ran_pause_the_goal() -> None:
+    e = Env()
+    gid = e.goal()["id"]
+    for n in range(3):
+        e.set_goal(gid, next_iteration_at=None)
+        step(e, gid)
+        finish(e, latest(e, gid).run_id, status="failed", failure="runtime_offline")
+        with e.h.ctx.session() as s:
+            s.get(tm.TeamRun, latest(e, gid).run_id).error = "node node-a is offline"
+        step(e, gid)
+        assert latest(e, gid).phase == "abandoned"
+        assert e.get(gid).paused_at is None if n < 2 else e.get(gid).pause_reason == "runs_failed"
+    d = e.detail(gid)
+    assert d["pause_detail"]["count"] == 3 and d["pause_detail"]["failure_reason"] == "runtime_offline"
+    assert "node node-a is offline" in d["pause_detail"]["error"]
+    assert ("goal_paused", "action_required") in e.inbox(e.alice)
+    # 恢复后重新计数：再没跑成一轮不会马上又暂停
+    e.post(f"/goals/{gid}/resume")
+    e.set_goal(gid, next_iteration_at=None)
+    step(e, gid)
+    finish(e, latest(e, gid).run_id, status="failed", failure="runtime_offline")
+    step(e, gid)
+    assert e.get(gid).paused_at is None

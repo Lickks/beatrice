@@ -120,7 +120,8 @@
       "done_when_missing": "達成条件が未設定",
       "installed": "テンプレートから導入済み",
       "manual": "手動で一時停止",
-      "owner_unavailable": "担当者を実行できない"
+      "owner_unavailable": "担当者を実行できない",
+      "runs_failed": "実行が続けて起動できない"
     }
   },
   "priorities": {

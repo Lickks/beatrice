@@ -120,7 +120,8 @@
       "done_when_missing": "달성 조건 없음",
       "installed": "템플릿에서 설치됨",
       "manual": "수동 일시 중지",
-      "owner_unavailable": "담당자를 실행할 수 없음"
+      "owner_unavailable": "담당자를 실행할 수 없음",
+      "runs_failed": "실행이 연속으로 시작되지 않음"
     }
   },
   "priorities": {

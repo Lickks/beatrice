@@ -50,6 +50,8 @@ log = logging.getLogger("awb.cp.team.goal_engine")
 
 #: 运行没跑成（节点掉线、额度……）、开轮入队失败时，隔这么久重开
 RETRY_SECONDS = 300
+#: 连续这么多轮都没跑成就暂停找人
+ABANDON_CAP = 3
 #: ponytail: 每个目标每小时最多自动开这么多轮（事件风暴兜底）；人发起的不受限
 AUTO_STARTS_PER_HOUR = 6
 #: 「在等」最多等多久再看一次（until 不能比这更远）
@@ -431,10 +433,23 @@ class GoalEngine:
                 self._settle(session, goal, it)
 
     def _abandon(self, session: Session, goal: tm.TeamGoal, it: tm.TeamGoalIteration) -> None:
-        """运行没跑成（环境问题、被取消）：这一轮作废，不算无进展，隔 :data:`RETRY_SECONDS` 重开。"""
+        """运行没跑成（环境问题、被取消）：这一轮作废，不算无进展，隔 :data:`RETRY_SECONDS` 重开；
+        连续 :data:`ABANDON_CAP` 轮都没跑成就暂停找人（节点一直起不来，再等也没用）。"""
+        from awb_cp.team import goals as g
+
         it.phase, it.finished_at = "abandoned", iso()
         goal.next_iteration_at = iso_after(RETRY_SECONDS)
         self._publish(session, goal, it)
+        I, U = tm.TeamGoalIteration, tm.TeamGoalUpdate
+        # 人点「继续」后重新计数
+        resumed = session.scalar(select(func.max(U.created_at)).where(U.goal_id == goal.id, U.event == "resumed")) or ""
+        phases = list(session.scalars(select(I.phase).where(I.goal_id == goal.id, I.started_at > resumed)
+                                      .order_by(I.seq.desc()).limit(ABANDON_CAP)))
+        if len(phases) == ABANDON_CAP and all(p == "abandoned" for p in phases):
+            run = _follow(session, it.run_id)
+            g.pause_goal(session, self.ctx, goal, "runs_failed", {
+                "count": ABANDON_CAP, "failure_reason": run.failure_reason if run is not None else None,
+                "error": ((run.error or "") if run is not None else "")[-2000:]})
 
     def _finish(self, session: Session, goal: tm.TeamGoal, it: tm.TeamGoalIteration, run: tm.TeamRun | None, *,
                 counted: bool) -> None:

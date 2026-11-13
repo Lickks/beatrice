@@ -32,7 +32,9 @@ export type PauseReason =
   | 'evaluation_capped'
   | 'done_when_missing'
   | 'installed'
-  | 'manual';
+  | 'manual'
+  | 'owner_unavailable'
+  | 'runs_failed';
 
 /** 暂停时服务端附的现场；字段按 pause_reason 分，其余为空 */
 export interface PauseDetail {
@@ -51,6 +53,10 @@ export interface PauseDetail {
   options?: string[];
   recommendation?: string;
   partial?: string;
+  /** runs_failed：连续没跑成的轮数、最后一次的失败原因和报错末尾 */
+  count?: number;
+  failure_reason?: string;
+  error?: string;
 }
 
 

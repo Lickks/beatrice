@@ -120,7 +120,8 @@
       "done_when_missing": "还没有达成条件",
       "installed": "从模板装好待确认",
       "manual": "手动暂停",
-      "owner_unavailable": "负责人没法再派活"
+      "owner_unavailable": "负责人没法再派活",
+      "runs_failed": "运行连续没跑起来"
     }
   },
   "priorities": {

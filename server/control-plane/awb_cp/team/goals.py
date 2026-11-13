@@ -63,7 +63,7 @@ MAX_STALL_THRESHOLD = 50
 #: 连续这么多次评估没通过就暂停找人
 EVALUATION_CAP = 3
 PAUSE_REASONS = ("budget", "deadline", "question", "escalated", "stop_condition", "evaluation_capped",
-                 "done_when_missing", "installed", "manual", "owner_unavailable")
+                 "done_when_missing", "installed", "manual", "owner_unavailable", "runs_failed")
 VERDICTS = ("met", "not_met", "stop")
 #: 负责人每轮收尾交代的下一步（ADR-0047）
 NEXT_ACTIONS = ("continue", "wait")
@@ -418,6 +418,10 @@ def pause_text(reason: str, detail: dict[str, Any]) -> str:
         return f"The owner tried every way it could and needs a decision: {detail.get('summary') or ''}"
     if reason == "manual":
         return "Paused by a person. Resume it to go on."
+    if reason == "runs_failed":
+        return (f"Paused: the owner's runs failed to start {detail.get('count')} times in a row "
+                f"({detail.get('failure_reason') or 'unknown'}). Fix the environment, then resume it.\n"
+                f"{detail.get('error') or ''}").strip()
     return f"Paused: {reason}."
 
 

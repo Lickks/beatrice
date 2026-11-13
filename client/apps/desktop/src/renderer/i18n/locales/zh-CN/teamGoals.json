@@ -125,7 +125,8 @@
       "done_when_missing": "还没有达成条件，目标已暂停",
       "installed": "从模板装好，等你看过再开工",
       "manual": "目标已手动暂停，点「继续」接着推进",
-      "owner_unavailable": "负责人已归档或没法再派活，目标已暂停；换个负责人后点「继续」"
+      "owner_unavailable": "负责人已归档或没法再派活，目标已暂停；换个负责人后点「继续」",
+      "runs_failed": "负责人的运行连续没跑起来，目标已暂停；修好环境后点「继续」"
     },
     "budgetDetail": "已用 {{used}} / 上限 {{limit}} tokens。在右栏调高额度上限或清空成不限，目标就自动接着跑。",
     "deadlineDetail": "截止日期 {{date}} 已过。在右栏改一个新的截止日期，再点「继续」。",
@@ -142,7 +143,8 @@
     "cappedDetail": "最近一次评估：{{summary}}",
     "installedDetail": "看过目标约定和额度后点「继续」开工。",
     "doneWhenMissingDetail": "在「目标约定」里补上达成条件，再点「继续」。",
-    "background": "现状、试过的办法、现在能交付的部分"
+    "background": "现状、试过的办法、现在能交付的部分",
+    "runsFailedDetail": "连续 {{count}} 轮没跑起来（{{reason}}）。最后一次的报错："
   },
   "merge": {
     "title": "合并请求",

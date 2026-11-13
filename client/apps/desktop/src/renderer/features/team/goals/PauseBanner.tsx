@@ -91,6 +91,13 @@ export function PauseDetailView({ goal }: { goal: Pick<TeamGoal, 'pause_reason' 
       return <p className="mt-1 whitespace-pre-wrap break-words text-13">{d.question ?? ''}</p>;
     case 'escalated':
       return <EscalatedDetail d={d} />;
+    case 'runs_failed':
+      return (
+        <p className="mt-1 whitespace-pre-wrap break-words text-13">
+          {t('pause.runsFailedDetail', { count: d.count ?? 0, reason: d.failure_reason ?? '' })}
+          {d.error ? `\n${d.error}` : ''}
+        </p>
+      );
     default:
       return null;
   }

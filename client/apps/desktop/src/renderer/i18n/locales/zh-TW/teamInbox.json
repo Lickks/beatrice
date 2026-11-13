@@ -120,7 +120,8 @@
       "done_when_missing": "還沒有達成條件",
       "installed": "從範本裝好待確認",
       "manual": "手動暫停",
-      "owner_unavailable": "負責人無法再派工"
+      "owner_unavailable": "負責人無法再派工",
+      "runs_failed": "執行連續沒跑起來"
     }
   },
   "priorities": {

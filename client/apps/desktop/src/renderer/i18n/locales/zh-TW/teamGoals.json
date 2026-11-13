@@ -125,7 +125,8 @@
       "done_when_missing": "還沒有達成條件，目標已暫停",
       "installed": "從範本裝好，等你看過再開工",
       "manual": "目標已手動暫停，點「繼續」接著推進",
-      "owner_unavailable": "負責人已封存或無法再派工，目標已暫停；換個負責人後點「繼續」"
+      "owner_unavailable": "負責人已封存或無法再派工，目標已暫停；換個負責人後點「繼續」",
+      "runs_failed": "負責人的執行連續沒跑起來，目標已暫停；修好環境後點「繼續」"
     },
     "budgetDetail": "已用 {{used}} / 上限 {{limit}} tokens。在右欄調高額度上限或清空成不限，目標就自動接著跑。",
     "deadlineDetail": "截止日期 {{date}} 已過。在右欄改一個新的截止日期，再點「繼續」。",
@@ -142,7 +143,8 @@
     "cappedDetail": "最近一次評估：{{summary}}",
     "installedDetail": "看過目標約定和額度後點「繼續」開工。",
     "doneWhenMissingDetail": "在「目標約定」裡補上達成條件，再點「繼續」。",
-    "background": "現況、試過的辦法、現在能交付的部分"
+    "background": "現況、試過的辦法、現在能交付的部分",
+    "runsFailedDetail": "連續 {{count}} 輪沒跑起來（{{reason}}）。最後一次的報錯："
   },
   "merge": {
     "title": "合併請求",

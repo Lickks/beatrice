@@ -120,7 +120,8 @@
       "done_when_missing": "No done conditions yet",
       "installed": "Installed from a template",
       "manual": "Paused manually",
-      "owner_unavailable": "Owner can no longer be run"
+      "owner_unavailable": "Owner can no longer be run",
+      "runs_failed": "Runs kept failing to start"
     }
   },
   "priorities": {
