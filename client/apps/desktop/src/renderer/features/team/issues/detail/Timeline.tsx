@@ -23,7 +23,6 @@ import {
   Copy,
   MessageSquarePlus,
   MoreHorizontal,
-  Loader2,
   Pencil,
   RotateCcw,
   ScrollText,
@@ -46,6 +45,7 @@ import {
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { MENU_ITEM_CLASS } from '@/features/cc-agent/sidebar/menuStyles';
 import { toast } from '@/lib/toast';
+import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../../api';
@@ -863,7 +863,7 @@ const CommentCard = memo(function CommentCard({
                       disabled={runAction.pending(retryPath({ id: comment.source_run_id }))}
                       onClick={() => void runAction.call(retryPath({ id: comment.source_run_id! }), undefined, { fresh: false })}
                     >
-                      {runAction.pending(retryPath({ id: comment.source_run_id })) ? <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" /> : <RotateCcw className="h-3 w-3" />}
+                      {runAction.pending(retryPath({ id: comment.source_run_id })) ? <Spinner size={12} /> : <RotateCcw className="h-3 w-3" />}
                       {t('comment.retryRun')}
                     </button>
                   )}

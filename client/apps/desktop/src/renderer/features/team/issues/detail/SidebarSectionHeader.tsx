@@ -9,6 +9,7 @@ import { ChevronRight } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { cn } from '@/lib/utils';
+import { CHEVRON_MOTION } from '../../components/motion';
 
 export function SidebarSectionHeader({
   title,
@@ -46,7 +47,7 @@ export function SidebarSectionHeader({
           <span className="shrink-0 tabular-nums text-[var(--text-tertiary)]">{count}</span>
         )}
         <ChevronRight
-          className={cn('h-3 w-3 shrink-0 text-[var(--text-tertiary)] transition-transform', open && 'rotate-90')}
+          className={cn('h-3 w-3 shrink-0 text-[var(--text-tertiary)]', CHEVRON_MOTION, open && 'rotate-90')}
           aria-hidden
         />
         {trailing && <span className="ml-auto flex shrink-0 items-center">{trailing}</span>}

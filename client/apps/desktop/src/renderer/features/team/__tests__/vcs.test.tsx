@@ -332,7 +332,10 @@ describe('CodeSettings', () => {
     fireEvent.click(connect);
     const message = await screen.findByText('code.connectError.dns:{"url":"https://acc-ux.invalid"}');
     expect(url.getAttribute('aria-describedby')).toContain(message.id);
-    expect(screen.getByText('code.connectError.detail').closest('details')?.textContent).toContain('[Errno -2]');
+    const detail = screen.getByRole('button', { name: 'code.connectError.detail' });
+    expect(detail.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(detail);
+    expect(detail.closest('div')?.textContent).toContain('[Errno -2]');
     expect(toast.error).not.toHaveBeenCalled();
     // 改地址后提示消失
     fireEvent.change(url, { target: { value: 'https://g' } });

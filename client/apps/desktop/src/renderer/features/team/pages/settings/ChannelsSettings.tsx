@@ -48,7 +48,7 @@ export function ChannelsSettings() {
         {CHANNEL_TYPES.map((id) => (
           <button key={id} type="button" role="tab" aria-selected={type === id} onClick={() => setType(id)}
             className={cn(
-              'flex h-8 items-center gap-2 rounded-md px-3 text-13',
+              'flex h-8 items-center gap-2 rounded-md px-3 text-13 transition-colors',
               type === id
                 ? 'bg-[var(--settings-menu-bg-selected)] font-medium text-[var(--text-primary)]'
                 : 'text-[var(--text-secondary)] hover:bg-[var(--settings-menu-bg-hover)] hover:text-[var(--text-primary)]',

@@ -151,7 +151,7 @@ export function DeliveryDetailDialog({ delivery, onOpenChange, canWrite, active,
           <div className="flex items-center justify-between gap-3">
             <span className="text-muted-foreground">{blocked ? t(`delivery.replayBlocked.${blocked}`) : ''}</span>
             <Button size="sm" variant="secondary" disabled={Boolean(blocked) || !active || replaying} onClick={() => void replay()}>
-              <RotateCcw size={13} className={cn(replaying && 'animate-spin')} />{t('detail.replay')}
+              <Spinner icon={RotateCcw} size={13} spinning={replaying} />{t('detail.replay')}
             </Button>
           </div>
         )}

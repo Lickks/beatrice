@@ -20,6 +20,7 @@ import { DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, Dropd
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { DRAG_LIFTED } from '../components/motion';
 import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError, teamApi } from '../api';
 import { teamQueryClient } from '../query/client';
@@ -306,7 +307,7 @@ function ViewRow({ id, sortable, label, children }: { id: string; sortable: bool
       data-view-id={id}
       className={cn(
         'flex items-center gap-2 rounded-md bg-[var(--surface)] px-1 py-1 hover:bg-[var(--surface-hover)]',
-        isDragging && 'relative z-10 shadow-md',
+        isDragging && DRAG_LIFTED,
       )}
     >
       {sortable ? (

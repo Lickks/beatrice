@@ -11,6 +11,8 @@ import { Virtuoso } from 'react-virtuoso';
 
 import { compareCells } from '@/lib/compareCells';
 import { cn } from '@/lib/utils';
+import { Collapse } from '@/components/ui/collapse';
+import { CHEVRON_MOTION } from '../components/motion';
 
 export { compareCells };
 
@@ -370,7 +372,7 @@ function ContainerNode({ label, value, depth, defaultOpen }: { label: ReactNode;
   return (
     <li>
       <button type="button" aria-expanded={open} className="flex w-full min-w-0 items-center gap-1 rounded-sm text-left hover:bg-[var(--surface-hover-soft)]" onClick={() => setOpen((v) => !v)}>
-        <ChevronRight className={cn('h-4 w-4 shrink-0 text-[var(--text-tertiary)] transition-transform duration-100', open && 'rotate-90')} />
+        <ChevronRight className={cn('h-4 w-4 shrink-0 text-[var(--text-tertiary)]', CHEVRON_MOTION, open && 'rotate-90')} />
         <span className="shrink-0">
           {label}
           <span className="text-[var(--text-tertiary)]">:</span>
@@ -381,7 +383,9 @@ function ContainerNode({ label, value, depth, defaultOpen }: { label: ReactNode;
           <span className="min-w-0 truncate text-[var(--text-tertiary)]">{previewOf(value)}</span>
         )}
       </button>
-      {open && <Children value={value} depth={depth + 1} parentIsArray={isArray} />}
+      <Collapse open={open}>
+        <Children value={value} depth={depth + 1} parentIsArray={isArray} />
+      </Collapse>
     </li>
   );
 }

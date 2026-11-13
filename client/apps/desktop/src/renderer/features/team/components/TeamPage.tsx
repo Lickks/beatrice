@@ -20,12 +20,13 @@
  * `refreshing`：有数据、正在后台重取时标题图标换成转圈（照 Multica RefreshablePageIcon）：持续 300ms 才换，快的重取不闪；首次加载画骨架，不要传 true。
  * `embedded`：页面嵌在浮层里（任务的侧边预览），标题行不当窗口拖拽区、不给窗口按钮和收起的导航让位。
  */
-import { Loader2, PanelRight, type LucideIcon } from 'lucide-react';
+import { PanelRight, type LucideIcon } from 'lucide-react';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { AwbOfflineBanner } from '@/components/layout/AwbOfflineBanner';
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
+import { Spinner } from '@/components/ui/spinner';
 import { useHorizontalResize } from '@/hooks/useHorizontalResize';
 import { cn } from '@/lib/utils';
 
@@ -53,7 +54,7 @@ function PendingPageIcon({ icon: Icon }: { icon: LucideIcon }) {
     return () => clearTimeout(h);
   }, []);
   return spin ? (
-    <Loader2 size={18} strokeWidth={1.75} aria-label={t('state.loading')} role="status" className={cn(ICON_CLASS, 'animate-spin motion-reduce:animate-none')} />
+    <Spinner size={18} strokeWidth={1.75} aria-label={t('state.loading')} role="status" className={ICON_CLASS} />
   ) : (
     <Icon size={18} strokeWidth={1.75} className={ICON_CLASS} />
   );
@@ -269,7 +270,8 @@ export function TeamPage({
       </header>
       {/* 连不上 Server 的提示条，和 Solo 一样在标题行下面；嵌在浮层里的不重复显示 */}
       {!embedded && <AwbOfflineBanner />}
-      <div className={cn('relative flex min-h-0 flex-1', resize.isDragging && 'cursor-col-resize select-none')}>
+      {/* 页面进场（DESIGN §14.4）：标题行不动，正文淡入上浮 4px；嵌在预览里的不重复播 */}
+      <div className={cn('relative flex min-h-0 flex-1', !embedded && 'team-enter', resize.isDragging && 'cursor-col-resize select-none')}>
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable]" data-team-page-body>
             <AsideDockedContext.Provider value={!aside || docked}>{children}</AsideDockedContext.Provider>
@@ -295,7 +297,7 @@ export function TeamPage({
             data-testid="aside-dock"
             className={cn(
               'relative flex shrink-0 overflow-hidden',
-              motion && !resize.isDragging && 'transition-[width] duration-[220ms] ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:duration-0',
+              motion && !resize.isDragging && 'transition-[width] duration-[var(--motion-base)] ease-[var(--motion-ease-move)]',
             )}
             style={{ width: docked ? asideWidth : 0 }}
             onTransitionEnd={(e) => {
@@ -305,7 +307,7 @@ export function TeamPage({
             {(docked || mounted) && (
               <div
                 className={cn(
-                  'relative flex shrink-0 transition-opacity duration-200 motion-reduce:duration-0',
+                  'relative flex shrink-0 transition-opacity',
                   docked ? 'opacity-100' : 'pointer-events-none opacity-0',
                 )}
                 style={{ width: asideWidth }}

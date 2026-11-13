@@ -2,6 +2,8 @@
  * 时间线虚拟化后，要跳的评论 / 运行块可能没挂在 DOM 里：Timeline 挂上时按任务登记跳转，
  * 小地图、头部「N 个数字员工工作中」在 DOM 里找不到锚点时调它（照 Multica：按索引 scrollToIndex，让 Virtuoso 把那一段画出来）。
  */
+import { LOCATE_FLASH_MS, motionEase } from '../../components/motion';
+
 interface TimelineNav {
   comment: (commentId: string) => void;
   /** 跳到这次运行在时间线里的运行块；时间线里没有它（已成功结束的运行不出块）时回 false */
@@ -25,7 +27,7 @@ export const jumpToTimelineRun = (issueId: string, runId: string): boolean => na
 export function landOnRun(el: HTMLElement): void {
   el.scrollIntoView({ block: 'center', behavior: 'smooth' });
   el.animate?.([{ boxShadow: '0 0 0 2px var(--accent-cta-bg)' }, { boxShadow: '0 0 0 2px transparent' }],
-    { duration: 1600, easing: 'ease-out' });
+    { duration: LOCATE_FLASH_MS, easing: motionEase('ease-out') });
 }
 
 /** 头部「N 个数字员工工作中」点到某次运行：已挂在 DOM 里就直接落过去，否则让时间线滚过去画出来；时间线里没有它时回 false */

@@ -13,8 +13,16 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
+/**
+ * 骨架块（DESIGN §14.4「加载」）：外层等 --motion-fast 还没被换掉才淡出来（缓存命中、数据很快到的页面不闪骨架），
+ * 里层呼吸。尺寸、圆角写在 className 上，作用在外层。
+ */
 export function Skeleton({ className, ...props }: ComponentProps<'div'>) {
-  return <div data-skeleton aria-hidden className={cn('animate-pulse rounded-md bg-[var(--surface-hover)]', className)} {...props} />;
+  return (
+    <div data-skeleton aria-hidden className={cn('team-skeleton rounded-md', className)} {...props}>
+      <div className="h-full w-full animate-pulse rounded-[inherit] bg-[var(--surface-hover)]" />
+    </div>
+  );
 }
 
 /** 列表加载占位：rows 行，每行一个小方块 + 两段长短不一的条。 */

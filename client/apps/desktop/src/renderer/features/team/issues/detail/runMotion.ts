@@ -46,7 +46,7 @@ export function useNewRunIds(
 }
 
 /**
- * 卡片根节点的 ref：新到那一刻 `reveal(根, 150, 4)`；状态变了 `reveal([data-run-status], 100)`。
+ * 卡片根节点的 ref：新到那一刻 `reveal(根, 'fast', 4)`；状态变了 `reveal([data-run-status], 'instant')`。
  * 只在已挂载的卡片上观察到变化才动，所以首次挂载（虚拟行滚回来）不会触发。
  */
 export function useRunCardMotion(runId: string, status: string) {
@@ -57,9 +57,9 @@ export function useRunCardMotion(runId: string, status: string) {
     const before = prev.current;
     prev.current = { entering, status };
     let animation: Animation | undefined;
-    if (entering && !before.entering) animation = reveal(ref.current, 150, 4);
+    if (entering && !before.entering) animation = reveal(ref.current, 'fast', 4);
     else if (status !== before.status)
-      animation = reveal(ref.current?.querySelector('[data-run-status]'), 100);
+      animation = reveal(ref.current?.querySelector('[data-run-status]'), 'instant');
     return () => animation?.cancel();
   }, [entering, status]);
   return ref;

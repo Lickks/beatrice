@@ -11,13 +11,14 @@
  * - 其他类型、太大、读不到：一句说明 +「用系统程序打开」（原来的点开行为，右上角始终有这个按钮）
  * - 右上角「下载」弹另存为（图片用看图层自带的另存为）；有 `sequence` 时（任务页 / 对话里的一串附件）左右翻上一个 / 下一个
  */
-import { ChevronLeft, ChevronRight, Download, ExternalLink, FileText, Loader2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, ExternalLink, FileText } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { ImageLightbox } from '@/components/chat/ImageLightbox';
 import { toast } from '@/lib/toast';
+import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
@@ -210,7 +211,7 @@ export function AttachmentPreview({ file, onClose, sequence }: { file: PreviewFi
   else if (!bytes)
     body = (
       <div className="flex h-full items-center justify-center gap-2 text-sm text-[var(--text-secondary)]">
-        <Loader2 className="h-4 w-4 animate-spin" />
+        <Spinner size={16} />
         {t('attachment.previewLoading')}
       </div>
     );

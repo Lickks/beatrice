@@ -182,7 +182,7 @@ describe('InlineRunBlock', () => {
     fireEvent.click(screen.getByRole('button', { name: /inline.viewActivity/ }));
     await waitFor(() => expect(document.querySelectorAll('[data-inline-steps] > [role="list"] > [role="listitem"]')).toHaveLength(2));
 
-    const reply = screen.getByRole('button', { name: /结论：开工/ });
+    const reply = await screen.findByRole('button', { name: /结论：开工/ });
     expect(reply.textContent).not.toContain('第二段细节');
     fireEvent.click(reply);
     expect(document.querySelector('[data-inline-steps]')!.textContent).toContain('第二段细节');

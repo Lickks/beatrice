@@ -10,12 +10,14 @@
  * 步骤只在运行中、展开或打开完整日志时才拉（`/runs/{id}/messages?after=0`），之后读 `["run-messages", runId]` 缓存，
  * 实时的 `run:message` 由 realtime 层并进缓存（见 runMessages.ts）。只画最后 12 行（合并行算一行），「显示更早」每次多 12 行。
  */
-import { AlertCircle, Brain, ChevronRight, Clock, Loader2, MessageSquare, ScrollText, Square, Terminal } from 'lucide-react';
+import { AlertCircle, Brain, ChevronRight, Clock, MessageSquare, ScrollText, Square, Terminal } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
+import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
+import { Collapse } from '@/components/ui/collapse';
 
 import { TeamTip } from '../../components/TeamTip';
 import { ActorAvatar } from '../../avatar/ActorAvatar';
@@ -27,6 +29,7 @@ import { RunFailureNotice, useFailure } from './RunFailureNotice';
 import { useRunMessages } from './runMessages';
 import { useRunCardMotion } from './runMotion';
 import { runElapsedMs, useNow } from './runTime';
+import { CHEVRON_MOTION } from '../../components/motion';
 
 const STEP_PAGE = 12;
 /** 排队原因（控制面 wait_reason）→ 说给人听的那句；没有原因就是「等待可用的数字员工」 */
@@ -128,7 +131,7 @@ export function InlineRunBlock({ run, onChanged, tag }: { run: TeamRun; onChange
           {failed ? (
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
           ) : run.status === 'running' || run.status === 'dispatched' ? (
-            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
+            <Spinner size={14} />
           ) : (
             <Clock className="h-3.5 w-3.5 shrink-0" />
           )}
@@ -156,7 +159,7 @@ export function InlineRunBlock({ run, onChanged, tag }: { run: TeamRun; onChange
                 disabled={stopping}
                 onClick={() => void actions.stop(run).then((ok) => ok && setStopping(true))}
               >
-                {stopping ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" /> : <Square className="h-3.5 w-3.5" />}
+                {stopping ? <Spinner size={14} /> : <Square className="h-3.5 w-3.5" />}
               </button>
             </span>
           </TeamTip>
@@ -179,11 +182,11 @@ export function InlineRunBlock({ run, onChanged, tag }: { run: TeamRun; onChange
         aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}
       >
-        <ChevronRight className={cn('h-3 w-3', expanded && 'rotate-90')} />
+        <ChevronRight className={cn('h-3 w-3', CHEVRON_MOTION, expanded && 'rotate-90')} />
         {t('inline.viewActivity')}
         {stepLabel && <span className="text-[var(--text-tertiary)]"> · {stepLabel}</span>}
       </button>
-      {expanded && (
+      <Collapse open={expanded}>
         <div className="mt-1 min-w-0" data-inline-steps>
           {load === 'loading' && items.length === 0 && <p className="text-xs text-[var(--text-secondary)]">{t('inline.loading')}</p>}
           {load === 'error' && (
@@ -206,7 +209,7 @@ export function InlineRunBlock({ run, onChanged, tag }: { run: TeamRun; onChange
             ))}
           </div>
         </div>
-      )}
+      </Collapse>
       {logOpen && <RunTranscriptDialog run={run} onClose={() => setLogOpen(false)} onChanged={onChanged} />}
     </section>
   );
@@ -262,7 +265,7 @@ function StepLine({
     <>
       <button type="button" className={lineButton} aria-expanded={open} onClick={() => setOpen(!open)}>
         {pending ? (
-          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--text-secondary)] motion-reduce:animate-none" />
+          <Spinner size={14} className="text-[var(--text-secondary)]" />
         ) : (
           <Icon className={cn('h-3.5 w-3.5 shrink-0', error ? 'text-[var(--error-fg)]' : 'text-[var(--text-secondary)]')} />
         )}
@@ -270,9 +273,11 @@ function StepLine({
           {text}
         </span>
         {tag && <span className="shrink-0 text-[11px] text-[var(--text-tertiary)]">{tag}</span>}
-        <ChevronRight className={cn('h-3 w-3 shrink-0 text-[var(--text-tertiary)]', open && 'rotate-90')} />
+        <ChevronRight className={cn('h-3 w-3 shrink-0 text-[var(--text-tertiary)]', CHEVRON_MOTION, open && 'rotate-90')} />
       </button>
-      {open && <div className="min-w-0 pb-1.5 pl-[22px]">{children}</div>}
+      <Collapse open={open}>
+        <div className="min-w-0 pb-1.5 pl-[22px]">{children}</div>
+      </Collapse>
     </>
   );
 }

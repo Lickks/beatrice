@@ -7,6 +7,7 @@ import { toast } from '@/lib/toast';
 
 import { teamPath } from '../nav';
 import type { TeamIssue } from './types';
+import { TOAST_ACTION_MS } from '../components/motion';
 
 export function useIssueCreatedToast(spaceId: string): (issue: TeamIssue) => void {
   const { t } = useTranslation('teamIssues');
@@ -14,7 +15,7 @@ export function useIssueCreatedToast(spaceId: string): (issue: TeamIssue) => voi
   return useCallback(
     (issue: TeamIssue) =>
       toast.success(t('create.done', { id: issue.identifier }), {
-        duration: 5000,
+        duration: TOAST_ACTION_MS,
         action: { label: t('create.open'), onClick: () => navigate(teamPath(spaceId, `issues/${issue.id}`)) },
       }),
     [t, navigate, spaceId],

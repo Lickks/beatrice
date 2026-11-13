@@ -12,6 +12,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { SETTINGS_SECTION_TITLE_CLASS } from '@/components/settings/settingsRowClasses';
+import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 
 import { useTeamSpaceId } from '../../nav';
@@ -105,7 +106,7 @@ export function SettingsSaveState({ status }: { status: SaveStatus }) {
   return (
     <span role="status"
       className={cn('inline-flex items-center gap-1.5 text-12', status === 'error' ? 'text-[var(--error-fg)]' : 'text-[var(--text-secondary)]')}>
-      <Icon size={12} aria-hidden className={status === 'saving' ? 'animate-spin' : undefined} />
+      <Spinner icon={Icon} size={12} spinning={status === 'saving'} aria-hidden />
       {t(`settings.saveState.${status}`)}
     </span>
   );

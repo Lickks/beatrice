@@ -30,9 +30,10 @@ describe('标题图标刷新时转圈', () => {
     expect(icon(container)).toBeTruthy();
     act(() => void vi.advanceTimersByTime(1));
     const s = spinner()!;
-    expect(s.getAttribute('class')).toContain('animate-spin');
+    // 共用 Spinner：外层 span 转（走 --motion-spinner-cycle，减弱动效时静止），图标本身不动
+    expect(s.getAttribute('class')).toContain('animate-spinner');
     expect(s.getAttribute('class')).toContain('motion-reduce:animate-none');
-    expect(s.getAttribute('width')).toBe('18');
+    expect(s.querySelector('svg')?.getAttribute('width')).toBe('18');
     expect(icon(container)).toBeNull();
   });
 

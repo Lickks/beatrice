@@ -202,7 +202,7 @@ describe('selection and the inline batch toolbar', () => {
 });
 
 describe('header', () => {
-  it('shows a progress ring with the done count, and collapses the rows', () => {
+  it('shows a progress ring with the done count, and collapses the rows', async () => {
     renderSub(vi.fn(), { ...DATA, groups: [{ stage: null, total: 2, closed: 1, issue_ids: ['c1', 'c2'] }] });
     const region = screen.getByRole('region', { name: 'detail.subIssues' });
     expect(region.querySelector('svg circle')).toBeTruthy();
@@ -210,7 +210,7 @@ describe('header', () => {
     const toggle = within(region).getByRole('button', { name: 'detail.subIssues' });
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
     fireEvent.click(toggle);
-    expect(row('c1')).toBeNull();
+    await waitFor(() => expect(row('c1')).toBeNull());
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(toggle);
     expect(row('c1')).toBeTruthy();

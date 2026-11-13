@@ -36,6 +36,7 @@ import { cn } from '@/lib/utils';
 import { teamApi } from '../api';
 import { CATEGORIES, type StatusCategory, type TeamStatus, type Workflow } from './model';
 import { useContextMenu } from '../components/contextMenu';
+import { DRAG_LIFTED } from '../components/motion';
 import { useStatusLabel } from '../issues/pickers';
 import { Modal, StatusDot, errorText } from './parts';
 import { STATUS_DEFAULT_COLORS } from '../stateColors';
@@ -278,7 +279,7 @@ function StatusRow({
       data-status-key={s.key}
       className={cn(
         'flex items-center gap-2.5 border-b border-[var(--settings-theme-card-border)] bg-[var(--surface)] px-3 py-2 last:border-0',
-        isDragging && 'relative z-10 shadow-md',
+        isDragging && DRAG_LIFTED,
       )}
       onContextMenu={hasMenu ? (e) => { setMenuOpen(true); ctx.onContextMenu(e); } : undefined}
     >

@@ -6,7 +6,7 @@
  * - 默认 380 × 600，拖左边、上边、左上角调大小（最小 360 × 480，最大内容区的 90%），「展开」撑到最大、再点还原到最小，
  *   右上角「最小化」收回浮钮（照 Multica use-chat-resize / chat-resize-handles）；窄窗口（< 1100px）改成贴右侧的全高抽屉，
  *   不挡主要内容，不能调大小；Esc 收起
- * - 浮钮：有在跑的对话时轻轻闪动，有未读回复时右上角亮点；悬停提示区分默认 / 未读 / 运行中，带快捷键（Ctrl/⌘J 开关）
+ * - 浮钮：有在跑的对话时右上角一颗呼吸的运行点，否则有未读回复时右上角亮点；面板从右侧滑入、滑出（DESIGN §14.4 侧滑面板），滑完再画对话；悬停提示区分默认 / 未读 / 运行中，带快捷键（Ctrl/⌘J 开关）
  * 出不出由 floatingChatStore 决定：设置里关了、在「对话」页、任务详情的「私聊」开着时都不出。
  */
 import { useQuery } from '@tanstack/react-query';
@@ -18,7 +18,9 @@ import { useLocation } from 'react-router-dom';
 import { useAppShortcutDisplay } from '@/hooks/useAppShortcut';
 import { cn } from '@/lib/utils';
 
+import { useEntered, usePresence } from '../components/motion';
 import { TeamTip } from '../components/TeamTip';
+import { STATE } from '../stateColors';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { chatListOptions, chatPendingOptions, employeeListOptions } from '../query/queries';
@@ -58,16 +60,23 @@ function FloatingFab({ spaceId }: { spaceId: string }) {
         className={cn(
           'absolute bottom-4 right-4 z-40 flex size-10 items-center justify-center rounded-full border border-[var(--border-default)]',
           'bg-[var(--surface-elevated)] text-[var(--text-secondary)] shadow-lg hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]',
-          running && 'animate-pulse',
         )}
       >
         <MessageCircle size={18} />
-        {unread > 0 && (
+        {running ? (
           <span
             aria-hidden
-            data-floating-chat-dot
-            className="absolute right-0 top-0 size-2.5 rounded-full bg-[var(--accent-cta-bg-pure)] ring-2 ring-[var(--surface-elevated)]"
+            data-floating-chat-running
+            className={cn('absolute right-0 top-0 size-2.5 animate-pulse rounded-full ring-2 ring-[var(--surface-elevated)]', STATE.orange.dot)}
           />
+        ) : (
+          unread > 0 && (
+            <span
+              aria-hidden
+              data-floating-chat-dot
+              className="absolute right-0 top-0 size-2.5 rounded-full bg-[var(--accent-cta-bg-pure)] ring-2 ring-[var(--surface-elevated)]"
+            />
+          )
         )}
       </button>
     </TeamTip>
@@ -130,17 +139,27 @@ function usePanelSize(panel: HTMLElement | null) {
   return { width, height, expanded: expanded || atMax, startDrag, toggleExpand };
 }
 
-function FloatingPanel({ spaceId }: { spaceId: string }) {
+function FloatingPanel({ spaceId, presence }: { spaceId: string; presence: ReturnType<typeof usePresence<string>> }) {
   const { t } = useTranslation('teamChat');
   const narrow = useNarrowWindow();
   const close = () => setFloatingChatOpen(false);
   const [panel, setPanel] = useState<HTMLElement | null>(null);
+  const enter = useEntered();
   const resize = usePanelSize(narrow ? null : panel);
   const expandLabel = resize.expanded ? t('floating.restore') : t('floating.expand');
   return (
     // 不能加 role="dialog"：useTeamShortcut 把页面上有 dialog 当成「有弹窗开着」，单键快捷键会全部让路
     <aside
-      ref={setPanel}
+      ref={(el) => {
+        setPanel(el);
+        presence.ref(el);
+        enter.ref(el);
+      }}
+      data-state={presence.state}
+      onAnimationEnd={(e) => {
+        presence.onAnimationEnd(e);
+        enter.onAnimationEnd(e);
+      }}
       aria-label={t('floating.title')}
       data-floating-chat={narrow ? 'drawer' : 'panel'}
       style={narrow ? undefined : { width: resize.width, height: resize.height }}
@@ -148,7 +167,7 @@ function FloatingPanel({ spaceId }: { spaceId: string }) {
         if (e.key === 'Escape' && !e.defaultPrevented && !shortcutLayerOpen()) close();
       }}
       className={cn(
-        'absolute z-40 flex flex-col overflow-hidden border-[var(--border-default)] bg-[var(--surface)]',
+        'team-slide-right absolute z-40 flex flex-col overflow-hidden border-[var(--border-default)] bg-[var(--surface)]',
         narrow
           ? 'inset-y-0 right-0 w-[min(420px,calc(100%-48px))] border-l shadow-xl'
           : 'bottom-4 right-4 max-h-[calc(100%-2rem)] max-w-[calc(100%-2rem)] rounded-xl border shadow-xl',
@@ -164,7 +183,7 @@ function FloatingPanel({ spaceId }: { spaceId: string }) {
             className="absolute left-0 top-0 z-20 size-4 cursor-nw-resize" />
         </>
       )}
-      <DockChatPanel
+      {enter.entered && <DockChatPanel
         pickChat={(chats) => {
           const last = lastFloatingChat(spaceId);
           return chats.find((c) => c.id === last && c.status === 'active')?.id ?? null;
@@ -185,7 +204,7 @@ function FloatingPanel({ spaceId }: { spaceId: string }) {
             </TeamTip>
           )
         }
-      />
+      />}
     </aside>
   );
 }
@@ -201,6 +220,13 @@ export function FloatingChat() {
     void teamQueryClient.prefetchQuery(chatListOptions(spaceId));
     void teamQueryClient.prefetchQuery(employeeListOptions(spaceId));
   }, [visible, spaceId]);
+  // 收起时面板先播完滑出再卸，浮钮当场回来
+  const presence = usePresence(open ? spaceId : null);
   if (!visible) return null;
-  return open ? <FloatingPanel spaceId={spaceId} /> : <FloatingFab spaceId={spaceId} />;
+  return (
+    <>
+      {presence.value && <FloatingPanel spaceId={presence.value} presence={presence} />}
+      {!open && <FloatingFab spaceId={spaceId} />}
+    </>
+  );
 }

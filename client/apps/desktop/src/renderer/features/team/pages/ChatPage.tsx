@@ -86,7 +86,7 @@ export function ChatPage() {
   const noEmployees = employeesLoaded && !usable.length;
 
   return (
-    <div className={cn('flex h-full min-w-0 flex-1', listResize.isDragging && 'cursor-col-resize select-none')}>
+    <div className={cn('team-enter flex h-full min-w-0 flex-1', listResize.isDragging && 'cursor-col-resize select-none')}>
       <aside
         data-testid="chat-list-pane"
         className={cn(

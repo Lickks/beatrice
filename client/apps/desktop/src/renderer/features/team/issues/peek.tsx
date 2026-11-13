@@ -16,17 +16,18 @@
  *   <IssuePeekHost peek={peek}>{视图}</IssuePeekHost>
  */
 import { ChevronDown, ChevronUp, Maximize2, X } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { teamPath, useTeamSpaceId } from '../nav';
-import { usePresence } from '../components/motion';
+import { useEntered, usePresence } from '../components/motion';
 import { TeamTip } from '../components/TeamTip';
 import { shortcutBlocked } from '../useTeamShortcut';
 
-// 任务详情连带执行记录（Solo 的消息组件），开预览时才加载
-const IssueDetailBody = lazy(() => import('../pages/IssueDetailPage').then((m) => ({ default: m.IssueDetailBody })));
+// 任务详情连带执行记录（Solo 的消息组件）单独成块；有预览宿主的页面空闲时先取回来，开预览时不再等下载
+const loadIssueDetail = () => import('../pages/IssueDetailPage');
+const IssueDetailBody = lazy(() => loadIssueDetail().then((m) => ({ default: m.IssueDetailBody })));
 
 export type IssueOpenMode = 'page' | 'peek';
 
@@ -207,6 +208,10 @@ export function IssuePeekHost({ peek, children }: { peek: IssuePeek; children: R
   const [wide, setWide] = useState(true);
   const reserve = Boolean(peekId) && wide;
   useEffect(() => {
+    const h = (window.requestIdleCallback ?? ((fn: () => void) => window.setTimeout(fn, 1)))(() => void loadIssueDetail());
+    return () => (window.cancelIdleCallback ?? window.clearTimeout)(h);
+  }, []);
+  useEffect(() => {
     const host = hostRef.current;
     if (!host || typeof ResizeObserver === 'undefined') return;
     const update = () => setWide(host.clientWidth >= MIN_HOST_WIDTH_TO_RESERVE);
@@ -272,6 +277,9 @@ function IssuePeekPanel({ issueId, presence, peek, host }: { issueId: string; pr
   const spaceId = useTeamSpaceId();
   const location = useLocation();
   const panelRef = useRef<HTMLElement | null>(null);
+  // 滑入那 200ms 面板里先空着，播完再画正文（入场时主线程空着，动画才不掉帧）；换一条任务时新正文在后台分片画好再淡入替换
+  const enter = useEntered();
+  const shownId = useDeferredValue(issueId);
   const [position, setPosition] = useState<PeekPosition | null>(null);
   const positionRef = useRef(position);
   positionRef.current = position;
@@ -384,16 +392,24 @@ function IssuePeekPanel({ issueId, presence, peek, host }: { issueId: string; pr
       ref={(el) => {
         panelRef.current = el;
         presence.ref(el);
+        enter.ref(el);
       }}
       aria-label={t('peek.panel')}
       data-issue-peek=""
       data-state={presence.state}
-      onAnimationEnd={presence.onAnimationEnd}
+      onAnimationEnd={(e) => {
+        presence.onAnimationEnd(e);
+        enter.onAnimationEnd(e);
+      }}
       className="team-slide-right absolute bottom-[calc(0.5rem+var(--chat-launcher-clearance,0px))] right-2 top-2 z-30 flex w-[min(520px,calc(100%-1rem))] flex-col overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--surface)] shadow-xl"
     >
-      <Suspense fallback={null}>
-        <IssueDetailBody key={issueId} issueId={issueId} peek={{ leading: nav, trailing, onDeleted: close }} />
-      </Suspense>
+      {enter.entered && (
+        <Suspense fallback={null}>
+          <div key={shownId} className="team-swap flex min-h-0 flex-1 flex-col">
+            <IssueDetailBody issueId={shownId} peek={{ leading: nav, trailing, onDeleted: close }} />
+          </div>
+        </Suspense>
+      )}
     </aside>
   );
 }

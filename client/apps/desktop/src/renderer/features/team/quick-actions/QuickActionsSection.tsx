@@ -5,7 +5,8 @@
  *
  *   <QuickActionsSection spaceId={issue.space_id} issueId={issue.id} />
  */
-import { Loader2, Zap } from 'lucide-react';
+import { Spinner } from '@/components/ui/spinner';
+import { Zap } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -74,7 +75,7 @@ export function QuickActionsSection({ spaceId, issueId }: { spaceId: string; iss
                 className="-mx-2 flex h-8 w-[calc(100%+1rem)] items-center gap-2 rounded-md px-2 text-left text-xs transition-colors hover:bg-[var(--surface-hover)] disabled:cursor-default disabled:opacity-60"
               >
                 {running.has(action.id) ? (
-                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--text-tertiary)]" />
+                  <Spinner size={14} className="text-[var(--text-tertiary)]" />
                 ) : (
                   <Zap className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]" />
                 )}

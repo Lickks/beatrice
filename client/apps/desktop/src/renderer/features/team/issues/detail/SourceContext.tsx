@@ -6,13 +6,15 @@
  * 快照里的附件直接引用 blob，来源那边摘掉、删掉后照样能打开。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { AlertTriangle, ChevronRight, Loader2, LocateFixed, Maximize2, Minimize2, RefreshCw } from 'lucide-react';
+import { AlertTriangle, ChevronRight, LocateFixed, Maximize2, Minimize2, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
+import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
+import { Collapse } from '@/components/ui/collapse';
 
 import { TeamTip } from '../../components/TeamTip';
 import { decodeTeamError } from '../../api';
@@ -31,6 +33,7 @@ import type {
   TeamAttachment,
   TeamIssue,
 } from '../types';
+import { CHEVRON_MOTION } from '../../components/motion';
 
 /** 单列成卡片的附件：从正文嵌入的已经在正文原位显示（Multica 的来源上下文只渲染正文，也不单列） */
 const asAttachments = (items: SourceContextAttachment[]): TeamAttachment[] =>
@@ -157,7 +160,7 @@ export function SourceContextPreviewCard({
   if (loading) {
     return (
       <div className="mx-6 mb-2 flex shrink-0 items-center gap-2 rounded-md border border-[var(--border-default)] px-3 py-2 text-xs text-[var(--text-secondary)]" role="status">
-        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+        <Spinner size={14} aria-hidden />
         {t('sourceContext.previewLoading')}
       </div>
     );
@@ -185,13 +188,13 @@ export function SourceContextPreviewCard({
         className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-xs hover:bg-[var(--surface-hover)]"
         onClick={() => setExpanded((v) => !v)}
       >
-        <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 transition-transform', expanded && 'rotate-90')} aria-hidden />
+        <ChevronRight className={cn('h-3.5 w-3.5 shrink-0', CHEVRON_MOTION, expanded && 'rotate-90')} aria-hidden />
         <span className="min-w-0 truncate font-medium">
           {t('sourceContext.previewSummary', { identifier: preview.source_issue.identifier, count: preview.comment_thread.length })}
         </span>
         {anchor?.author.name && <span className="truncate text-[var(--text-secondary)]">· {anchor.author.name}</span>}
       </button>
-      {expanded && (
+      <Collapse open={expanded}>
         <div className="max-h-72 overflow-y-auto border-t border-[var(--border-default)] px-3 py-3">
           <SourceContextContent
             sourceIssue={preview.source_issue}
@@ -199,7 +202,7 @@ export function SourceContextPreviewCard({
             anchorCommentId={preview.anchor_comment_id}
           />
         </div>
-      )}
+      </Collapse>
     </div>
   );
 }

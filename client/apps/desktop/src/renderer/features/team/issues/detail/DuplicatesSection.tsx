@@ -12,6 +12,7 @@ import { useNavigate } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { cn } from '@/lib/utils';
+import { Collapse } from '@/components/ui/collapse';
 
 import { teamPath } from '../../nav';
 import { teamQueryClient } from '../../query/client';
@@ -66,7 +67,7 @@ export function DuplicatesSection({
         open={open}
         onToggle={() => setOpen((v) => !v)}
       />
-      {open && (
+      <Collapse open={open}>
         <div className="pl-2">
           {original && (
             <div className="flex items-center gap-1" data-testid="duplicate-of">
@@ -87,7 +88,7 @@ export function DuplicatesSection({
             row(d, <ActorAvatar name={catalog.actorName(d.creator_type, d.creator_id) || '?'} type={d.creator_type} id={d.creator_id} hoverCard />),
           )}
         </div>
-      )}
+      </Collapse>
     </section>
   );
 }

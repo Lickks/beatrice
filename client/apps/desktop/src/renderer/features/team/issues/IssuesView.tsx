@@ -73,6 +73,7 @@ import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
 import { IssueBoardView, IssueListView } from './IssueViews';
 import { ActorFace } from '../avatar/ActorAvatar';
 import { type HandoffChoice, LabelDot, OptionsPicker, PRIORITIES, type PickerOption, useStatusLabel } from './pickers';
+import { useScrollParent } from '../components/motion';
 import { IssueScrollParentContext } from './virtual';
 import { IssuePeekHost, useIssuePeek, useIssuePeekClick } from './peek';
 import type { TeamIssue, TeamRun } from './types';
@@ -396,7 +397,7 @@ export function IssuesView({
     onRefreshing?.(refreshing);
     return () => onRefreshing?.(false);
   }, [refreshing, onRefreshing]);
-  const [body, setBody] = useState<HTMLDivElement | null>(null);
+  const [body, setBody] = useScrollParent<HTMLDivElement>();
   const peek = useIssuePeek();
   const peekClick = useIssuePeekClick(peek);
   useScrollRestore(`issues:${viewKey}:${activeId ?? ''}:${config.mode}`, body, !loading);
@@ -749,7 +750,7 @@ export function IssuesView({
                   role="tab"
                   aria-selected={config.tab === s}
                   className={cn(
-                    'h-7 rounded-md px-2 text-xs',
+                    'h-7 rounded-md px-2 text-xs transition-colors',
                     config.tab === s ? 'bg-[var(--surface-chip)] font-medium' : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
                   )}
                   onClick={() => patch({ tab: s })}

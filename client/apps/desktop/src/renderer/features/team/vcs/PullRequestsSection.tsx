@@ -32,6 +32,7 @@ import { PullRequestDiffDialog } from './PullRequestDiffDialog';
 import type { AutoComplete, CiState, IssuePullRequests, MergeStatus, PullRequestState, TeamPullRequest } from './types';
 import { listRowState } from '../components/listRow';
 import { STATE } from '../stateColors';
+import { TOAST_ACTION_MS, TOAST_READ_MS } from '../components/motion';
 
 const STATE_CLASS: Record<PullRequestState, string> = {
   open: 'bg-[var(--surface-chip)] text-[var(--text-primary)]',
@@ -96,11 +97,11 @@ export function PullRequestsSection({ issueId, identifier }: { issueId: string; 
     setData(after);
     const label = `!${pr.number}`;
     if (before && !SETTLED.has(before) && SETTLED.has(after.auto_complete.state)) {
-      toast.info(t('pr.unlinkedMoved', { pr: label, status: after.auto_complete.target_status_name }), { duration: 5000 });
+      toast.info(t('pr.unlinkedMoved', { pr: label, status: after.auto_complete.target_status_name }), { duration: TOAST_READ_MS });
       return;
     }
     toast.info(t('pr.unlinked', { pr: label }), {
-      duration: 5000,
+      duration: TOAST_ACTION_MS,
       action: { label: t('pr.undo'), onClick: () => void act(() => teamApi.post<IssuePullRequests>(`${base}/pull-requests`, { pull_request_id: pr.id }), t('pr.undoFailed')) },
     });
   };

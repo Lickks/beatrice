@@ -14,6 +14,7 @@ import { teamPath } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { employeeDetailOptions } from '../query/pageQueries';
 import { activeRunsOptions } from '../query/queries';
+import { Skeleton } from '../components/LoadStates';
 import { WorkloadBadge } from './EmployeeBits';
 import { ENGINE_LABEL, workloadOf, type TeamEmployee } from './types';
 
@@ -28,7 +29,7 @@ export function EmployeeProfileCard({ employeeId }: { employeeId: string }) {
   const runs = useQuery({ ...activeRunsOptions(spaceId), enabled: !!spaceId && !!emp && !emp.archived_at }, teamQueryClient).data ?? null;
 
   if (emp === undefined) {
-    return <div className="h-10 animate-pulse rounded bg-[var(--surface-chip)]" aria-busy />;
+    return <Skeleton className="h-10 rounded" aria-busy />;
   }
   if (!emp)
     return <p className="text-12 text-[var(--text-secondary)]">{t('profileCard.unavailable')}</p>;

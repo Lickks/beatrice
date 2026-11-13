@@ -34,6 +34,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { ActorField, actorOption } from '../components/ActorField';
+import { DRAG_LIFTED } from '../components/motion';
 import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError, teamApi } from '../api';
 import {
@@ -538,7 +539,7 @@ function SortableLi({ id, className, children }: { id: string; className: string
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={cn(className, isDragging && 'relative z-10 shadow-md')}
+      className={cn(className, isDragging && DRAG_LIFTED)}
     >
       {children({ ...attributes, ...listeners })}
     </li>

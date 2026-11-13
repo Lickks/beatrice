@@ -48,7 +48,7 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
 import { Skeleton } from '../components/LoadStates';
-import { ShimmerText, useReportNavigating } from '../components/motion';
+import { ShimmerText, TOAST_ACTION_MS, useReportNavigating, useScrollParent } from '../components/motion';
 import { useScrollRestore } from '../components/scrollRestore';
 import { TeamTip } from '../components/TeamTip';
 import { formatResetsAt, parseQuotaResetsAt } from '../employees/quotaError';
@@ -608,7 +608,7 @@ function InboxBody() {
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   // 滚动容器放 state：Virtuoso 的 customScrollParent 要等它挂上才有
-  const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
+  const [listEl, setListEl] = useScrollParent<HTMLDivElement>();
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const setListRef = (el: HTMLDivElement | null) => {
     listRef.current = el;
@@ -730,7 +730,7 @@ function InboxBody() {
       }
       const archived = run(`/team/v1/inbox/${id}/archive`, 'errors.archive_failed');
       toast.info(t('toast.archived'), {
-        duration: 5000,
+        duration: TOAST_ACTION_MS,
         action: {
           label: t('toast.undo'),
           // 等归档请求落定再撤销，免得撤销先到
@@ -819,7 +819,7 @@ function InboxBody() {
     );
 
   return (
-    <div ref={rootRef} className={cn('flex h-full min-w-0 flex-1', listResize.isDragging && 'cursor-col-resize select-none')}>
+    <div ref={rootRef} className={cn('team-enter flex h-full min-w-0 flex-1', listResize.isDragging && 'cursor-col-resize select-none')}>
       <div
         data-testid="inbox-list-pane"
         className={cn('relative flex flex-col', 'shrink-0 border-r border-[var(--border-default)]', detailOnly && 'hidden')}

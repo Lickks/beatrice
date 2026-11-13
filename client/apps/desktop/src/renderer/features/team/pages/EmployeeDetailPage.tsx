@@ -53,6 +53,7 @@ import { rememberRecent } from '../search/recent';
 import { CopyToSpaceDialog } from '../spaces/CopyToSpaceDialog';
 import { EmployeeSkillsTab } from '../skills/EmployeeSkillsTab';
 import { EmployeeUsageCard } from '../usage/EmployeeUsageCard';
+import { TabIndicator } from '../components/motion';
 
 // 「工位」页签带着整套文件浏览和终端，按需加载
 const EmployeeWorkspaceTab = lazy(() =>
@@ -118,6 +119,7 @@ const sectionOf = (view: DetailTab): Section =>
 
 function EmployeeDetail({ spaceId }: { spaceId: string }) {
   const { t } = useTranslation('teamEmployees');
+  const tabList = useRef<HTMLElement>(null);
   const { employeeId = '' } = useParams<{ employeeId: string }>();
   const navigate = useNavigate();
   const members = useSpaceMembers(spaceId);
@@ -291,7 +293,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
           )}
         </div>
       )}
-      <nav role="tablist" className="mt-4 flex gap-1 overflow-x-auto border-b border-[var(--border-default)] px-6">
+      <nav ref={tabList} role="tablist" className="relative mt-4 flex gap-1 overflow-x-auto border-b border-[var(--border-default)] px-6">
         {sections.map((id) => (
           <button
             key={id}
@@ -300,13 +302,14 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
             aria-selected={section === id}
             onClick={() => switchTab(sectionViews(id, manage, channels)[0])}
             className={cn(
-              '-mb-px shrink-0 border-b-2 px-2.5 py-2 text-sm text-[var(--text-secondary)]',
-              section === id ? 'border-[var(--text-primary)] font-medium text-[var(--text-primary)]' : 'border-transparent hover:text-[var(--text-primary)]',
+              '-mb-px shrink-0 border-b-2 border-transparent px-2.5 py-2 text-sm text-[var(--text-secondary)] transition-colors',
+              section === id ? 'font-medium text-[var(--text-primary)]' : 'hover:text-[var(--text-primary)]',
             )}
           >
             {t(`tabs.${id}`)}
           </button>
         ))}
+        <TabIndicator list={tabList} active={section} className="-bottom-px" />
       </nav>
       <div className="flex flex-col gap-4 px-6 py-5 md:flex-row md:gap-6">
         {subViews.length > 1 && (
@@ -331,7 +334,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
             ))}
           </nav>
         )}
-        <div className={cn(TAB_BODY, 'min-w-0')}>
+        <div key={current} className={cn(TAB_BODY, 'team-swap min-w-0')}>
           {current === 'overview' && !allRuns && (
             <>
               <RunsOverview runs={runs} loaded={runsLoaded} spaceId={spaceId} onOpen={setTranscript} onShowAll={() => setAllRuns(true)} />

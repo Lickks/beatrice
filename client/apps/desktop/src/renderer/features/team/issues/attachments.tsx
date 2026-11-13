@@ -7,7 +7,7 @@
  * 评论、描述、新建任务弹窗：粘贴 / 拖进正文的图片嵌在光标处；回形针选的、拖到正文外的文件，以及粘贴 / 拖进正文的非图片，
  * 进回形针右边的附件小条（AttachmentTray），按非嵌入附件（attachment_ids）提交。
  */
-import { Download, Loader2, Paperclip, X } from 'lucide-react';
+import { Download, Paperclip, X } from 'lucide-react';
 import {
   createContext,
   lazy,
@@ -25,6 +25,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { toast } from '@/lib/toast';
+import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
@@ -224,7 +225,7 @@ function TrayChip({ filename, blob, onRemove }: { filename: string; blob?: Uploa
       className="inline-flex h-6 max-w-[240px] items-center gap-1 rounded-full border border-[var(--chat-input-chip-border)] bg-[var(--chat-input-chip-bg)] pl-2 pr-1 text-12 text-[var(--chat-input-chip-text)]"
     >
       {!file ? (
-        <Loader2 size={12} className="shrink-0 animate-spin" aria-label={t('upload.uploadingLabel', { filename })} />
+        <Spinner size={12} aria-label={t('upload.uploadingLabel', { filename })} />
       ) : image && thumb.state !== 'failed' ? (
         <span
           ref={ref}

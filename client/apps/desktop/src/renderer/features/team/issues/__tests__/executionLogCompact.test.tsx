@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // 右栏执行日志（参考 Multica #9659）：已结束的运行压成一行，排队中的两条以上折成一组
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -63,7 +63,7 @@ describe('执行日志：已结束的运行一行', () => {
 });
 
 describe('执行日志：排队中的折叠', () => {
-  it('两条以上排队折成一行（员工名 + 个数），点开才逐条列出，再点收起', () => {
+  it('两条以上排队折成一行（员工名 + 个数），点开才逐条列出，再点收起', async () => {
     const { container } = renderLog([
       run({ id: 'live', status: 'running' }),
       run({ id: 'q1', status: 'queued', created_at: '2026-10-01T00:01:00Z' }),
@@ -77,7 +77,7 @@ describe('执行日志：排队中的折叠', () => {
     expect(container.querySelector('[data-run-id="q1"]')).not.toBeNull();
     expect(container.querySelector('[data-run-id="q2"]')).not.toBeNull();
     fireEvent.click(group);
-    expect(container.querySelector('[data-run-id="q1"]')).toBeNull();
+    await waitFor(() => expect(container.querySelector('[data-run-id="q1"]')).toBeNull());
   });
 
   it('只有一条排队时不折叠，照常一行', () => {

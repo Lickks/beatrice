@@ -860,6 +860,10 @@ must become static under reduced motion. This exception keeps loading rotation
 readable without coupling it to dialog timing or copying a hardcoded Tailwind
 default into components.
 
+**Locate flash exception:** `LOCATE_FLASH_MS` = `1600ms` (`features/team/components/motion.tsx`)
+is the total time of the one-shot "you landed here" highlight after jumping to a comment, a run or a
+settings entry. It is not an interaction tier and must not be used for enter/exit or hover.
+
 **Sidebar title reading exception:** `--motion-sidebar-title-marquee-per-viewport`
 = `2400ms` is the reading time for each visible-width span of an overflowing
 Desktop sidebar task title. It is not an interaction-duration tier and is confined
@@ -877,9 +881,9 @@ long duration to leak into any other hover or transition.
 
 | Semantic | Spec | Reference implementation |
 |---|---|---|
-| Light overlay (menu / popover / tooltip) | In: `animate-float-in` (opacity + scale 0.97→1, fast/ease-out; pure-opacity tooltips use `animate-fade-in`). Out: `animate-float-out` (opacity only, instant/ease-in). **Exit is always faster than enter, and never scales** (a scaling exit reads as "sucked away" — paper fades in place) | `components/ui/dropdown-menu.tsx` |
+| Light overlay (menu / popover / tooltip / select) | In: `animate-float-in` (opacity + scale 0.97→1, fast/ease-out; pure-opacity tooltips use `animate-fade-in`). Out: `animate-float-out` (opacity only, instant/ease-in). **Exit is always faster than enter, and never scales** (a scaling exit reads as "sucked away" — paper fades in place) | `components/ui/dropdown-menu.tsx` |
 | Heavy overlay (modal / confirm) | Every modal, from the shared `.modal-scrim` / `.modal-panel` (2026-10-04): scrim fades in; panel fades in + rises 8px + scale 0.96→1 on `--motion-enter` / `--motion-ease-out` (entrance borrowed from Fluid Functionalism's chat-message). Out: fade only on `--motion-exit` / `--motion-ease-in` — a dismissal does not replay the entrance. Radix dialogs animate by `data-state`; hand-built dialogs have the entrance only. Call sites add no `animate-*` classes | `styles/globals.css`, `__tests__/modalSurfaceContract.test.ts` |
-| Expand / collapse | base/ease-move, grid `0fr↔1fr` height + opacity | `features/cc-agent/sidebar/SectionCollapse.tsx` |
+| Expand / collapse | base/ease-move, grid `0fr↔1fr` height + opacity; the chevron rotates on the same duration and curve (`CHEVRON_MOTION`). Grouped virtual lists (issue list groups) only rotate the chevron: their rows are virtual, there is no height to animate | `features/cc-agent/sidebar/SectionCollapse.tsx`, `components/ui/collapse.tsx` |
 | List reorder | FLIP, transform translation | `components/ui/toast/ToastContainer.tsx` |
 | Press | Shared Desktop Button: paint-only 1px inset, instant/ease-out, stable text and hitbox (§4). Legacy frames retain their existing `active:scale-[0.98]` until separately migrated. Registered shapes follow §5; a button tag does not authorize scaling a contained data mark or its data mapping. | `components/ui/button.css` |
 | Done | **the app's only sanctioned overshoot** (`status-done-pop`) | `globals.css` |
@@ -887,6 +891,14 @@ long duration to leak into any other hover or transition.
 | Loading spinner | `animate-spinner` (`--motion-spinner-cycle`, linear full turn); HTML wrapper only, static under reduced motion | `tailwind.config.ts` |
 | Hover / state colors | `transition-colors`, ≤ fast (150ms) | App-wide status quo |
 | Menu row hover (shared dropdown panels) | One layer glides between rows: `transform` + `opacity` on `--motion-instant` / `--motion-ease-out` (fade-out `--motion-ease-in`); row weight 400 → 500 and icon stroke 1.5 → 2 on `--motion-instant`; no slide under reduced motion (§4 Select & Dropdown) | `components/ui/dropdown-menu-highlight.ts` |
+| Page enter (Team pages and detail pages) | The new page body fades in + rises 4px on `--motion-fast` / `--motion-ease-out` (`.team-enter`); the old page has no exit, the sidebar and the page header row do not move. The new page must be ready without a blank frame: list scroll parents go through `useScrollParent` (state set inside `startTransition`, so the first list render is time-sliced instead of one synchronous frame) | `features/team/components/TeamPage.tsx`, `features/team/components/motion.tsx` |
+| Content swap in place (peek switches issue, tab body, skeleton → content) | Fade only on `--motion-fast` / `--motion-ease-out` (`.team-swap`), keyed on the new content; no displacement | `features/team/issues/peek.tsx` |
+| Loading skeleton | One `Skeleton` primitive: the block stays invisible for `--motion-fast` and only then fades in (`.team-skeleton`), so cached / fast loads never flash a skeleton; the bar inside breathes. Pages never render a blank body or a spinner while their first data loads. Spinners are reserved for in-place actions (button busy, upload, a running run icon) and always use `Spinner` | `features/team/components/LoadStates.tsx` |
+| Side panel (issue peek, template drawer, Team floating chat) | `.team-slide-right`: in = opacity + 16px from the right on `--motion-base` / ease-out; out = opacity + 8px on `--motion-fast` / ease-in, unmounted after `animationend` (`usePresence`). The heavy body mounts only after the slide-in ends (`useEntered`, inside a transition) so the slide never shares frames with rendering | `features/team/components/motion.tsx` |
+| Action bar rising from the bottom (batch selection) | `.team-rise`: in 8px on `--motion-fast` / ease-out, out on `--motion-instant` / ease-in | `features/team/issue-views/BatchToolbar.tsx` |
+| Underline tabs | A single 2px indicator slides to the selected tab (`TabIndicator`, transform + width on `--motion-base` / ease-move); tabs only change text color. Pill tabs change their fill with `transition-colors` | `features/team/pages/EmployeeDetailPage.tsx` |
+| Drag and drop (board cards, list rows, sortable lanes / statuses / views) | Lifted: solid surface (never wallpaper glass), `shadow-menu`; the drag overlay also scales 1.02 and tilts 1° (`DRAG_OVERLAY` / `DRAG_LIFTED`). Following the pointer has no easing. Neighbours make room on dnd-kit's sortable transition. Release: the overlay settles into its slot on `--motion-base` / ease-out while the origin placeholder (`DRAG_PLACEHOLDER`, 40% opacity) is hidden, then swaps back seamlessly (`teamDropAnimation`) | `features/team/issues/issueDnd.tsx` |
+| Toast | In: opacity on `--motion-fast` / ease-out; out: opacity on `--motion-exit` / ease-in; stack reflow is FLIP on `--motion-base` / ease-move. Team toasts stay `TOAST_READ_MS` (4s, a sentence to read) or `TOAST_ACTION_MS` (8s, has an undo / open / fix button) | `components/ui/toast/ToastContainer.tsx` |
 | Container transform (chip grows into panel) | 220ms — see the dedicated category below (explicit exception) | Composer permission/model selectors |
 
 *Reference-implementation paths in this table are relative to `apps/desktop/src/renderer/`.*

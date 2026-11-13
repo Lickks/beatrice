@@ -61,6 +61,7 @@ import { TemplatesSettings } from './TemplatesSettings';
 import { WakeupsSettings } from './WakeupsSettings';
 import { WorkflowsSettings } from './WorkflowsSettings';
 import { buildSettingsDocs, type SettingsSearchDoc } from './searchIndex';
+import { LOCATE_FLASH_MS } from '../../components/motion';
 
 interface TeamSettingsTab {
   id: string;
@@ -249,7 +250,7 @@ export function TeamSettingsPanel({
         row.scrollIntoView?.({ block: 'center' });
         row.setAttribute('data-flash', 'true');
         const flashed = row;
-        timer = setTimeout(() => flashed.removeAttribute('data-flash'), 1600);
+        timer = setTimeout(() => flashed.removeAttribute('data-flash'), LOCATE_FLASH_MS);
       } else if (Date.now() - startedAt < 1500) {
         raf = requestAnimationFrame(find);
       }
@@ -264,7 +265,7 @@ export function TeamSettingsPanel({
 
   return (
     <div role="tabpanel" aria-label={t(`settings.${active.id}`)} ref={contentRef}
-      className="pt-6 [&_[data-settings-anchor]]:transition-colors [&_[data-settings-anchor]]:duration-500 [&_[data-flash=true]]:bg-[color-mix(in_srgb,var(--warning-accent)_14%,transparent)]">
+      className="pt-6 [&_[data-settings-anchor]]:transition-colors [&_[data-settings-anchor]]:duration-[var(--motion-base)] [&_[data-flash=true]]:bg-[color-mix(in_srgb,var(--warning-accent)_14%,transparent)]">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
         <h2 className="text-20 font-semibold leading-[1.2] text-[var(--text-primary)]">{t(`settings.${active.id}`)}</h2>
         <SettingsScopeBadge scope={scopeOf(active.id)} />

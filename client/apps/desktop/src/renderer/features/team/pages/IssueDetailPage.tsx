@@ -30,6 +30,7 @@ import { useAppShortcutDisplay } from '@/hooks/useAppShortcut';
 import { isTeamIssueWindow } from '@/lib/secondaryWindow';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
+import { Collapse } from '@/components/ui/collapse';
 
 import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError } from '../api';
@@ -40,6 +41,7 @@ import { useBackLink, type BackLink } from '../components/backLink';
 import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { LoadFailed } from '../components/LoadStates';
 import { IssueInboxRestoreButton } from '../inbox/IssueInboxRestoreButton';
+import { useScrollParent } from '../components/motion';
 import { useScrollRestore } from '../components/scrollRestore';
 import { teamQueryClient } from '../query/client';
 import { issueDetailOptions } from '../query/issueDetail';
@@ -113,7 +115,7 @@ function DetailsSection({ issue, locale }: { issue: TeamIssue; locale: string })
   return (
     <section aria-label={t('detail.details')} data-testid="issue-details">
       <SidebarSectionHeader title={t('detail.details')} open={open} onToggle={() => setOpen((v) => !v)} />
-      {open && (
+      <Collapse open={open}>
         <div className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 pl-2">
           {row(
             t('field.creator'),
@@ -125,7 +127,7 @@ function DetailsSection({ issue, locale }: { issue: TeamIssue; locale: string })
           {row(t('field.createdAt'), when(issue.created_at))}
           {row(t('field.updatedAt'), when(issue.updated_at))}
         </div>
-      )}
+      </Collapse>
     </section>
   );
 }
@@ -313,7 +315,7 @@ export function IssueDetailBody({
   /** 正在填「等谁 / 做什么」：改成受阻的那次改动（只改等谁时是空改动） */
   const [blocking, setBlocking] = useState<{ patch: Record<string, unknown>; handoff?: HandoffChoice } | null>(null);
   const widths = useWidths();
-  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+  const [scroller, setScroller] = useScrollParent<HTMLDivElement>();
   const [findRoot, setFindRoot] = useState<HTMLDivElement | null>(null);
   const find = useIssueFind(findRoot, scroller);
   const [params] = useSearchParams();

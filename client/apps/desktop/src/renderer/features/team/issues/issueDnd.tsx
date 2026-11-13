@@ -33,6 +33,8 @@ import { useCallback, useRef, useState, type ComponentProps, type CSSProperties,
 
 import { toast } from '@/lib/toast';
 
+import { teamDropAnimation, TOAST_READ_MS } from '../components/motion';
+
 import type { TeamIssue } from './types';
 
 // ---------------------------------------------------------------------------
@@ -100,8 +102,8 @@ export interface DropHandlers {
 }
 
 export function runDrop(r: DropResult, issue: TeamIssue, h: DropHandlers, tv: TFunction) {
-  if (r.kind === 'blocked') toast.info(tv('workflow.dropBlocked', { status: r.status, name: r.workflow }), { duration: 4000 });
-  else if (r.kind === 'hint') toast.info(tv('board.manualReorderHint'), { duration: 4000 });
+  if (r.kind === 'blocked') toast.info(tv('workflow.dropBlocked', { status: r.status, name: r.workflow }), { duration: TOAST_READ_MS });
+  else if (r.kind === 'hint') toast.info(tv('board.manualReorderHint'), { duration: TOAST_READ_MS });
   else if (r.kind === 'patch') h.onPatch?.(issue, r.patch);
   else if (r.kind === 'move') h.onMove?.(issue, r.status, r.position);
 }
@@ -265,7 +267,8 @@ export function IssueDndContext({ dnd, overlay, children }: { dnd: IssueDnd; ove
   return (
     <DndContext {...dnd.props}>
       {children}
-      <DragOverlay dropAnimation={null}>{dnd.active ? overlay(dnd.active) : null}</DragOverlay>
+      {/* 松手时浮层落到目标位置再消失 */}
+      <DragOverlay dropAnimation={teamDropAnimation()}>{dnd.active ? overlay(dnd.active) : null}</DragOverlay>
     </DndContext>
   );
 }

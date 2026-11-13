@@ -22,6 +22,7 @@ import { cn } from '@/lib/utils';
 import { useIssueCatalog } from '../issues/catalog';
 import { IssueBoardView } from '../issues/IssueViews';
 import { ActorAvatar } from '../avatar/ActorAvatar';
+import { DRAG_LIFTED } from '../components/motion';
 import type { TeamIssue, TeamStatus } from '../issues/types';
 import type { CardDisplay } from '../issues/IssueViews';
 import { EMPTY_VIRTUOSO_COMPONENTS, useIssueScrollParent, VIRTUOSO_SEED_COUNT, VirtuosoSeed } from '../issues/virtual';
@@ -239,7 +240,7 @@ function SortableLane({
       ref={setNodeRef}
       data-lane={id}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={cn('rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]', isDragging && 'relative z-10 opacity-60 shadow-md')}
+      className={cn('rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]', isDragging && DRAG_LIFTED)}
     >
       {children(pinned ? {} : (listeners ?? {}))}
     </section>

@@ -20,7 +20,7 @@ export function fenceTitle(meta: string | null): string | null {
   return title || null;
 }
 
-const TAB = 'h-[22px] rounded px-2 text-xs';
+const TAB = 'h-[22px] rounded px-2 text-xs transition-colors';
 const ICON = 'flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]';
 
 export function HtmlBlock({ html, title }: { html: string; title: string | null }) {

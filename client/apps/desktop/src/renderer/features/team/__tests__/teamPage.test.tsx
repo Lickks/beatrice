@@ -178,7 +178,7 @@ describe('TeamPage 属性栏开合过渡', () => {
     vi.useRealTimers();
   });
   const withTransition = () => {
-    style.textContent = '[data-testid=aside-dock]{transition-duration:220ms}';
+    style.textContent = '[data-testid=aside-dock]{transition-duration:200ms}';
     document.head.append(style);
   };
   const dock = () => screen.getByTestId('aside-dock');
@@ -205,7 +205,8 @@ describe('TeamPage 属性栏开合过渡', () => {
     expect(dock().className).not.toContain('transition-[width]');
     toggle();
     expect(dock().className).toContain('transition-[width]');
-    expect(dock().className).toContain('motion-reduce:duration-0');
+    // 时长走 --motion-base（减弱动效时 token 归零，不用另挂 motion-reduce）
+    expect(dock().className).toContain('duration-[var(--motion-base)]');
     act(() => {
       vi.advanceTimersByTime(400);
     });

@@ -8,11 +8,12 @@ import type { Editor } from '@tiptap/core';
 import { liftListItem, wrapInList } from '@tiptap/pm/schema-list';
 import { TextSelection } from '@tiptap/pm/state';
 import { BubbleMenu } from '@tiptap/react/menus';
-import { Bold, Check, Code, FilePlus, Heading1, Heading2, Heading3, Highlighter, Italic, Link2, List, ListOrdered, ListTodo, Loader2, Quote, Strikethrough, Unlink, X } from 'lucide-react';
+import { Bold, Check, Code, FilePlus, Heading1, Heading2, Heading3, Highlighter, Italic, Link2, List, ListOrdered, ListTodo, Quote, Strikethrough, Unlink, X } from 'lucide-react';
 import { useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@/lib/toast';
 
+import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 import { TeamTip } from '../components/TeamTip';
 
@@ -221,7 +222,7 @@ export function RichBubbleMenu({
           {onCreateSubIssue && (
             <>
               {sep}
-              {btn(t('editor.subIssue'), false, () => void createSubIssue(), creating ? <Loader2 className="h-4 w-4 animate-spin" /> : <FilePlus className="h-4 w-4" />)}
+              {btn(t('editor.subIssue'), false, () => void createSubIssue(), creating ? <Spinner size={16} /> : <FilePlus className="h-4 w-4" />)}
             </>
           )}
         </>

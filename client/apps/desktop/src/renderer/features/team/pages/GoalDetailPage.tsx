@@ -6,7 +6,7 @@
  * 右栏见 GoalAside。
  * 收到 `goal:*`、`goal_update:created`、`goal_ledger:*`、`goal_iteration:*`、`issue:*`、`run:*` 或 reset 重取；本目标被删回列表。
  */
-import { ArrowUp, Loader2, Target } from 'lucide-react';
+import { ArrowUp, Target } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -18,10 +18,11 @@ import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provide
 import { Input, Textarea } from '@/components/ui/input';
 import { QuotaBar } from '@/components/status/QuotaBar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
-import { LoadFailed } from '../components/LoadStates';
+import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { useBackLink, type BackLink } from '../components/backLink';
 import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { revealBottom } from '../components/scrollFollow';
@@ -468,7 +469,12 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
       </TeamPage>
     );
   }
-  if (!goal) return <TeamPage title={crumb} />;
+  if (!goal)
+    return (
+      <TeamPage title={crumb}>
+        <SkeletonDetail />
+      </TeamPage>
+    );
 
   const can = goalActions(goal, me?.id, catalog.me?.role);
   const cancel = async () => {
@@ -787,7 +793,7 @@ function IssueTreeRow({ node, depth, running, onOpen }: { node: IssueNode; depth
           </span>
           {running.has(i.id) && (
             <span className="flex shrink-0 items-center gap-1 text-xs text-[var(--text-secondary)]" data-issue-running>
-              <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" aria-hidden />
+              <Spinner size={12} aria-hidden />
               {t('tree.running')}
             </span>
           )}

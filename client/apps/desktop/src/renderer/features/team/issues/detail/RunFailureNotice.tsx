@@ -4,7 +4,8 @@
  * 额度不足、模型不可用、凭证被拒这类重试也没用的错误，主按钮按权限给：能改这个员工的人「换模型分组」（打开员工设置），
  * 不能改的「复制给管理员」（员工名、原因码、运行 id、request id）；「重试」降成次要文字按钮。其余错误照常是「重试」。
  */
-import { Copy, Loader2, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { Spinner } from '@/components/ui/spinner';
+import { Copy, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -152,7 +153,7 @@ export function RunFailureNotice({ reason, raw, runId, employee, canManage, mess
             ) : (
               <>
                 <Button size="sm" compact tone="quiet" disabled={retrying} onClick={() => onRetry(false)}>
-                  {retrying ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> : <RotateCcw size={12} />}
+                  {retrying ? <Spinner size={12} /> : <RotateCcw size={12} />}
                   {t('retry')}
                 </Button>
                 <Button size="sm" compact tone="quiet" disabled={retrying} onClick={() => onRetry(true)}>

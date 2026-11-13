@@ -46,6 +46,7 @@ import { STATE } from '../../stateColors';
 import type { VcsConnection } from '../../vcs/types';
 import { SettingsSection, SettingsTab } from './SettingsLayout';
 import { SelectField } from '@/components/ui/select';
+import { Collapse } from '@/components/ui/collapse';
 
 /** 合并能改到的分类与其内置状态；blocked 不算（合并不会把任务阻塞）。 */
 const TARGET_CATEGORIES = [
@@ -525,11 +526,21 @@ function RepoGroupDialog({ conn, onClose, onSaved }: { conn: VcsConnection | nul
 /** 连接失败的服务端原文，默认收起。 */
 function ErrorDetail({ text }: { text?: string }) {
   const { t } = useTranslation('teamVcs');
+  const [open, setOpen] = useState(false);
   if (!text) return null;
   return (
-    <details className="-mt-1 text-12 text-[var(--text-tertiary)]">
-      <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">{t('code.connectError.detail')}</summary>
-      <pre className="mt-1 whitespace-pre-wrap break-all rounded-md bg-[var(--surface-chip)] px-2 py-1.5 font-mono">{text}</pre>
-    </details>
+    <div className="-mt-1 text-12 text-[var(--text-tertiary)]">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="block cursor-pointer select-none text-left hover:text-[var(--text-secondary)]"
+      >
+        {t('code.connectError.detail')}
+      </button>
+      <Collapse open={open}>
+        <pre className="mt-1 whitespace-pre-wrap break-all rounded-md bg-[var(--surface-chip)] px-2 py-1.5 font-mono">{text}</pre>
+      </Collapse>
+    </div>
   );
 }

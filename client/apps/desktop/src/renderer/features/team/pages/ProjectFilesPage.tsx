@@ -30,7 +30,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
-import { LoadFailed } from '../components/LoadStates';
+import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamBreadcrumb } from '../components/TeamBreadcrumb';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
@@ -305,6 +305,7 @@ export function ProjectFilesPage() {
                 <span className="flex items-center gap-2 text-[var(--text-secondary)]"><ArrowLeft size={14} /> {t('files.up')}</span>
               </button>
             )}
+            {listing.isLoading && entries.length === 0 && <SkeletonRows rows={5} />}
             {!listing.isLoading && entries.length === 0 && (
               <p className="px-3 py-10 text-center text-sm text-[var(--text-secondary)]">{shared ? t('files.emptyShared') : t('files.empty')}</p>
             )}

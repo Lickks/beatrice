@@ -201,7 +201,9 @@ describe('floating chat button', () => {
     renderAt('/team/s1/issues');
     await waitFor(() => expect(fab()?.getAttribute('aria-label')).toBe('floating.running'));
     expect(fab()?.hasAttribute('data-running')).toBe(true);
-    expect(fab()?.className).toContain('animate-pulse');
+    // 运行中是浮钮右上角一颗呼吸的点，整颗浮钮不闪
+    expect(fab()?.className).not.toContain('animate-pulse');
+    expect(fab()?.querySelector('[data-floating-chat-running]')?.className).toContain('animate-pulse');
   });
 });
 

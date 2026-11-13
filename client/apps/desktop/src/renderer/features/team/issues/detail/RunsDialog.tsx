@@ -10,12 +10,13 @@
  *   <RunsDialog open={open} runs={runs} unpriced={models} onClose={close} onTranscript={setTranscript} />
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { AlertCircle, Ban, Check, Clock, Loader2, ScrollText, X } from 'lucide-react';
+import { AlertCircle, Ban, Check, Clock, ScrollText, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
+import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 
 import { STATE } from '../../stateColors';
@@ -33,7 +34,7 @@ const dayKey = (ms: number) => new Date(ms).toLocaleDateString('en-CA', { timeZo
 
 function StatusIcon({ r }: { r: TimelineRun }) {
   const cls = 'h-3.5 w-3.5 shrink-0';
-  if (r.active) return r.run.status === 'running' ? <Loader2 className={cn(cls, 'animate-spin', STATE.orange.icon)} aria-hidden /> : <Clock className={cn(cls, STATE.gray.icon)} aria-hidden />;
+  if (r.active) return r.run.status === 'running' ? <Spinner size={14} className={STATE.orange.icon} aria-hidden /> : <Clock className={cn(cls, STATE.gray.icon)} aria-hidden />;
   if (r.run.status === 'completed') return <Check className={cn(cls, STATE.green.icon)} aria-hidden />;
   if (r.run.status === 'failed') return <AlertCircle className={cn(cls, STATE.red.icon)} aria-hidden />;
   return <Ban className={cn(cls, 'text-[var(--text-tertiary)]')} aria-hidden />;

@@ -6,6 +6,11 @@ import { ChevronRight, MessageSquare } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { Collapse } from '@/components/ui/collapse';
+import { cn } from '@/lib/utils';
+
+import { CHEVRON_MOTION } from '../components/motion';
+
 import type { DraftSessionSummary } from './types';
 
 export function UnfinishedDrafts({ sessions, onResume }: { sessions: DraftSessionSummary[]; onResume: (id: string) => void }) {
@@ -23,9 +28,9 @@ export function UnfinishedDrafts({ sessions, onResume }: { sessions: DraftSessio
       >
         <MessageSquare size={15} className="shrink-0 text-[var(--text-secondary)]" />
         <span className="min-w-0 flex-1">{t('create.drafts.banner', { count: sessions.length })}</span>
-        <ChevronRight size={14} className={open ? 'rotate-90 transition-transform' : 'transition-transform'} />
+        <ChevronRight size={14} className={cn(CHEVRON_MOTION, open && 'rotate-90')} />
       </button>
-      {!only && open && (
+      <Collapse open={!only && open}>
         <ul className="mt-1.5 space-y-1.5">
           {sessions.map((s) => (
             <li key={s.id}>
@@ -43,7 +48,7 @@ export function UnfinishedDrafts({ sessions, onResume }: { sessions: DraftSessio
             </li>
           ))}
         </ul>
-      )}
+      </Collapse>
     </div>
   );
 }

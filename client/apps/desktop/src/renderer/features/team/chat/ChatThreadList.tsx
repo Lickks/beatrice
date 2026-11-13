@@ -47,7 +47,7 @@ import { ChatActionsMenu, RenameInput } from './ChatMenu';
 import { chatApi, formatChatTime, groupChats, MAX_PINNED_EMPLOYEES, toPreview, type ChatPinnedEmployee, type TeamChat } from './model';
 import { usableEmployees } from './useChatData';
 import { TeamTip } from '../components/TeamTip';
-import { ShimmerText } from '../components/motion';
+import { ShimmerText, useScrollParent } from '../components/motion';
 import {
   LIST_PANE_HEADER,
   LIST_PANE_HEADER_STYLE,
@@ -560,7 +560,7 @@ export function ChatThreadList({
     ];
   }, [view, archivedChats, groups.pinned, groups.recent, t]);
   // 滚动容器放到 state：Virtuoso 的 customScrollParent 要等它挂上；第一帧先用真实行当种子，不闪空
-  const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
+  const [listEl, setListEl] = useScrollParent<HTMLDivElement>();
   const renderEntry = (_index: number, entry: Entry) => (entry.kind === 'header' ? header(entry.label) : row(entry.chat));
 
   return (

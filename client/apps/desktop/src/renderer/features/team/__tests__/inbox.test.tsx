@@ -195,6 +195,12 @@ describe('inbox model', () => {
   });
 });
 
+// 列表的滚动容器在 transition 里挂上（useScrollParent），先画出来的种子行随后换成虚拟列表的行；拿行、滚动之前等换完
+const liveRows = async () => {
+  await waitFor(() => expect(document.querySelector('[data-testid="inbox-list-pane"] [data-virtuoso-stub]')).not.toBeNull());
+  return screen.findAllByTestId('inbox-row');
+};
+
 describe('InboxPage', () => {
   // 实时事件由登录区根上的 TeamRealtimeSync 接到缓存失效，页面自己不订阅
   const renderPage = () =>
@@ -222,7 +228,7 @@ describe('InboxPage', () => {
       ].map((i) => (read.has(i.id) ? { ...i, read: true } : i)),
     );
     renderPage();
-    const rows = await screen.findAllByTestId('inbox-row');
+    const rows = await liveRows();
     expect(rows).toHaveLength(2);
     expect(screen.getAllByTestId('inbox-unread-dot')).toHaveLength(1);
     fireEvent.click(rows[0]);
@@ -308,7 +314,7 @@ describe('InboxPage', () => {
   it('right-click menu marks unread and archives; header menu runs bulk actions', async () => {
     api.get.mockResolvedValue([item({ id: 'n1', read: true })]);
     renderPage();
-    const row = await screen.findByTestId('inbox-row');
+    const [row] = await liveRows();
     fireEvent.contextMenu(row, { clientX: 10, clientY: 10 });
     fireEvent.click(await screen.findByText('context_menu.mark_unread'));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/inbox/n1/unread'));
@@ -330,7 +336,7 @@ describe('InboxPage', () => {
     );
     renderPage();
     fireEvent.click(await screen.findByText('list.archived_title'));
-    const row = await screen.findByTestId('inbox-row');
+    const [row] = await liveRows();
     expect(within(row).queryByTestId('inbox-unread-dot')).toBeNull();
     expect(within(row).queryByRole('button', { name: 'list.unarchive_tooltip' })).toBeNull();
     openMenu(within(row).getByRole('button', { name: 'list.actions_aria' }));
@@ -554,7 +560,7 @@ describe('InboxPage layout & recovery', () => {
   it('archiving offers undo, which unarchives after the archive lands', async () => {
     api.get.mockResolvedValue([item({ id: 'n1', read: true })]);
     renderAt();
-    const row = await screen.findByTestId('inbox-row');
+    const [row] = await liveRows();
     expect(within(row).queryByRole('button', { name: 'list.archive_tooltip' })).toBeNull();
     openMenu(within(row).getByRole('button', { name: 'list.actions_aria' }));
     fireEvent.click(await screen.findByText('context_menu.archive'));
@@ -591,7 +597,7 @@ describe('InboxPage layout & recovery', () => {
     resize.width = 800;
     api.get.mockResolvedValue([item({ id: 'n1', read: true })]);
     renderAt();
-    const row = await screen.findByTestId('inbox-row');
+    const [row] = await liveRows();
     expect(row.closest('.hidden')).toBeNull();
     fireEvent.click(row);
     expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i1');
@@ -744,7 +750,7 @@ describe('InboxPage 列表栏宽度与滚动位置', () => {
   it('列表滚动位置：切走再回来（重新挂载）回到离开时的位置', async () => {
     api.get.mockResolvedValue(Array.from({ length: 30 }, (_, n) => item({ id: `n${n}`, issue_id: `i${n}`, issue_title: `Issue ${n}` })));
     const first = renderAt();
-    await screen.findByText('Issue 0');
+    await liveRows();
     const list = () => screen.getByTestId('inbox-list-pane').querySelector<HTMLElement>('[tabindex="-1"]')!;
     list().scrollTop = 777;
     fireEvent.scroll(list());

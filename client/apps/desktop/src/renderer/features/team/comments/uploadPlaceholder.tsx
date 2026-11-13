@@ -10,9 +10,10 @@ import { Fragment } from '@tiptap/pm/model';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import type { EditorView } from '@tiptap/pm/view';
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react';
-import { AlertCircle, Loader2, X } from 'lucide-react';
+import { AlertCircle, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 
 import { TeamTip } from '../components/TeamTip';
@@ -44,7 +45,7 @@ function PlaceholderView({ node, editor }: NodeViewProps) {
             : 'border-[var(--border-default)] bg-[var(--surface-chip)] text-[var(--text-secondary)]',
         )}
       >
-        {failed ? <AlertCircle className="h-3.5 w-3.5 shrink-0" /> : <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />}
+        {failed ? <AlertCircle className="h-3.5 w-3.5 shrink-0" /> : <Spinner size={14} />}
         <span className="truncate">{t(failed ? 'upload.failedLabel' : 'upload.uploadingLabel', { filename: name })}</span>
         {failed && (
           <TeamTip text={t('upload.remove')}>

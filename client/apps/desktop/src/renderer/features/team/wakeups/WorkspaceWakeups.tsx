@@ -342,7 +342,7 @@ function WorkspaceWakeupsList({ onTotal }: { onTotal?: (total: number) => void }
                 setOffset(0);
                 setSelected(new Set());
               }}
-              className={cn('h-7 rounded-md px-2 text-xs',
+              className={cn('h-7 rounded-md px-2 text-xs transition-colors',
                 scope === s ? 'bg-[var(--surface-chip)] font-medium' : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]')}
             >
               {t(`inventory.scopes.${s}`)} <span className="tabular-nums text-[var(--text-tertiary)]">{data?.counts[s] ?? 0}</span>

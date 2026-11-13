@@ -32,6 +32,7 @@ import { teamQueryClient } from '../query/client';
 import { issueDetailOptions } from '../query/issueDetail';
 import { goalDetailOptions, projectDetailOptions } from '../query/pageQueries';
 import { GoalStatusIcon } from '../goals/GoalBits';
+import { Skeleton } from '../components/LoadStates';
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -60,7 +61,7 @@ function Missing({ label }: { label: string }) {
 }
 
 const Loading = () => (
-  <div className="h-10 animate-pulse rounded bg-[var(--surface-chip)]" aria-busy />
+  <Skeleton className="h-10 rounded" aria-busy />
 );
 
 function IssueCard({ id, label }: { id: string; label: string }) {

@@ -874,7 +874,7 @@ describe('label activity, run chip and system comments', () => {
       fireEvent.click(btn());
     });
     expect(btn().disabled).toBe(false);
-    expect(btn().querySelector('.animate-spin')).toBeNull();
+    expect(btn().querySelector('.animate-spinner')).toBeNull();
     await act(async () => {
       fireEvent.click(btn());
     });

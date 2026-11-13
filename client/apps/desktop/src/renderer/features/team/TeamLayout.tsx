@@ -372,7 +372,7 @@ function TeamShell() {
         aria-hidden={collapsed || undefined}
         className={cn(
           'relative shrink-0 overflow-hidden bg-sidebar',
-          !isDragging && 'transition-[width] duration-[250ms] ease-[cubic-bezier(0.4,0,0.2,1)] motion-reduce:duration-0',
+          !isDragging && 'transition-[width] duration-[var(--motion-base)] ease-[var(--motion-ease-move)]',
           !collapsed && 'border-r border-sidebar-border',
         )}
         style={{ width: collapsed ? 0 : width }}
@@ -380,7 +380,7 @@ function TeamShell() {
         {/* 定宽内容层：收起时只被裁掉并淡出，不跟着宽度重排（同 Solo Sidebar） */}
         <div
           className={cn(
-            'flex h-full flex-col transition-[opacity,visibility] duration-200 ease-[cubic-bezier(0.4,0,0.2,1)] motion-reduce:duration-0',
+            'flex h-full flex-col transition-[opacity,visibility]',
             collapsed ? 'invisible opacity-0' : 'visible opacity-100',
           )}
           style={{ width }}

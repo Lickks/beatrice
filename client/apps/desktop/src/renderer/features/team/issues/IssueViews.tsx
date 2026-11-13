@@ -22,7 +22,7 @@ import { cn } from '@/lib/utils';
 import { STATE } from '../stateColors';
 import { useContextMenu } from '../components/contextMenu';
 import { HoverCard } from '../components/HoverCard';
-import { ShimmerText } from '../components/motion';
+import { DRAG_OVERLAY, DRAG_PLACEHOLDER, ShimmerText, useScrollParent } from '../components/motion';
 import { TeamTip } from '../components/TeamTip';
 import { ChildProgress, PropertyValue } from '../issue-views/display';
 import { WakeupCardCue } from '../wakeups/WakeupCardCue';
@@ -644,7 +644,7 @@ const SortableRow = memo(function SortableRow({
 function RowOverlay({ issue }: { issue: TeamIssue }) {
   const catalog = useIssueCatalog();
   return (
-    <div className="flex h-9 max-w-2xl rotate-1 cursor-grabbing items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-4 text-sm opacity-90 shadow-lg">
+    <div className={cn(DRAG_OVERLAY, 'flex h-9 max-w-2xl items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-4 text-sm')}>
       <StatusIcon status={catalog.status(issue.status)} category={issue.status_category} />
       <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{issue.identifier}</span>
       <span className="truncate">{issue.title}</span>
@@ -719,10 +719,10 @@ export const IssueRow = memo(function IssueRow({
       onContextMenu={ctx.onContextMenu}
       // 和 Solo 列表一样：行之间不画线，悬停 / 选中是圆角浅色填充
       className={cn(
-        'group mx-1.5 flex h-9 items-center rounded-lg text-sm transition-colors duration-700',
+        'group mx-1.5 flex h-9 items-center rounded-lg text-sm transition-colors',
         selected ? SELECTED : 'hover:bg-[var(--surface-hover)]',
         highlight && HIGHLIGHT,
-        drag?.dragging && 'opacity-40',
+        drag?.dragging && DRAG_PLACEHOLDER,
       )}
     >
       {onSelect && (
@@ -1430,7 +1430,7 @@ function ColumnBody({
   footer: ReactNode;
   card: (issue: TeamIssue) => ReactNode;
 }) {
-  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  const [scrollEl, setScrollEl] = useScrollParent<HTMLDivElement>();
   const virtual = shown.length > BOARD_VIRTUALIZE_THRESHOLD;
   const content = (index: number, issue: TeamIssue) => (virtual ? <div className={index === 0 ? undefined : 'pt-2'}>{card(issue)}</div> : card(issue));
   return (
@@ -1573,13 +1573,13 @@ const IssueCard = memo(function IssueCard({
       tabIndex={overlay ? -1 : undefined}
       onClick={(e) => !justDragged() && onOpen(issue, e)}
       className={cn(
-        overlay && 'rotate-1 cursor-grabbing opacity-95 shadow-lg shadow-black/10',
-        'flex w-full flex-col gap-1.5 rounded-md border border-[var(--border-default)] p-2.5 text-left text-sm transition-colors duration-700',
+        overlay && DRAG_OVERLAY,
+        'flex w-full flex-col gap-1.5 rounded-md border border-[var(--border-default)] p-2.5 text-left text-sm transition-colors',
         // 悬停底色用不透明的混色：--surface-hover 是半透明的，深色下盖在卡片上会透出列底和壁纸，看着像换了一张浅色卡
         selected ? SELECTED : 'bg-[var(--surface-elevated)] hover:bg-[color-mix(in_srgb,var(--text-primary)_6%,var(--surface-elevated))]',
         failed && 'border-[color-mix(in_srgb,var(--error-fg)_40%,transparent)]',
         highlight && HIGHLIGHT,
-        dragging && 'opacity-40',
+        dragging && DRAG_PLACEHOLDER,
       )}
     >
       <span className="flex items-center gap-1.5 text-xs text-[var(--text-tertiary)]">

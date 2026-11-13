@@ -6,7 +6,7 @@
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { Check, MoreHorizontal, Pencil, Plus, Search, Tag, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -38,6 +38,7 @@ import { typedLabelListOptions } from '../../query/pageQueries';
 import { labelKeys } from '../../query/queries';
 import { useTeamQuery } from '../../query/useTeamQuery';
 import { spaceErrorText } from '../../spaces/spaceForm';
+import { TabIndicator } from '../../components/motion';
 import { SettingsTab } from './SettingsLayout';
 
 type Scope = 'issue' | 'skill';
@@ -149,6 +150,7 @@ function LabelDialog({
 
 export function LabelsSettings() {
   const { t, i18n } = useTranslation('teamSpaces');
+  const tabList = useRef<HTMLDivElement>(null);
   const { confirm } = useConfirmDialog();
   const spaceId = useTeamSpaceId();
   const [scope, setScope] = useState<Scope>('issue');
@@ -214,7 +216,7 @@ export function LabelsSettings() {
   return (
     <SettingsTab>
       {/* 两套目录是两页内容，用和用量页「用量 / 错误」、员工详情同一种下划线页签 */}
-      <div role="tablist" aria-label={t('labels.scope')} className="flex gap-1 border-b border-[var(--border-default)]">
+      <div ref={tabList} role="tablist" aria-label={t('labels.scope')} className="relative flex gap-1 border-b border-[var(--border-default)]">
         {(['issue', 'skill'] as const).map((s) => (
           <button
             key={s}
@@ -226,13 +228,14 @@ export function LabelsSettings() {
               setQuery('');
             }}
             className={cn(
-              '-mb-px shrink-0 border-b-2 px-2.5 py-2 text-13 text-[var(--text-secondary)]',
-              scope === s ? 'border-[var(--text-primary)] font-medium text-[var(--text-primary)]' : 'border-transparent hover:text-[var(--text-primary)]',
+              '-mb-px shrink-0 border-b-2 border-transparent px-2.5 py-2 text-13 text-[var(--text-secondary)] transition-colors',
+              scope === s ? 'font-medium text-[var(--text-primary)]' : 'hover:text-[var(--text-primary)]',
             )}
           >
             {`${t(`labels.scopes.${s}`)} ${count(s === 'issue' ? issue : skill)}`}
           </button>
         ))}
+        <TabIndicator list={tabList} active={scope} className="-bottom-px" />
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-0 flex-1">

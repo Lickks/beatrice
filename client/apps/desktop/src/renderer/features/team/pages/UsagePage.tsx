@@ -22,6 +22,7 @@ import { Button } from '@/components/ui/button';
 import { NoMatches } from '../inbox/EmptyState';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { SelectField } from '@/components/ui/select';
+import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 
 import { useQuery } from '@tanstack/react-query';
@@ -37,6 +38,7 @@ import { usagePageOptions, type UsagePageData } from '../query/pageQueries';
 import { projectListOptions } from '../query/queries';
 import { ProjectIcon } from '../projects/pickers';
 import { BarChart } from '../usage/BarChart';
+import { TabIndicator } from '../components/motion';
 import {
   bucketize,
   dayKeys,
@@ -151,6 +153,7 @@ function UsageSkeleton() {
 
 export function UsagePage() {
   const { t } = useTranslation('teamUsage');
+  const tabList = useRef<HTMLDivElement>(null);
   const spaceId = useTeamSpaceId();
   const [params, setParams] = useSearchParams();
   const tab: Tab = params.get('tab') === 'errors' ? 'errors' : 'usage';
@@ -176,13 +179,13 @@ export function UsagePage() {
           )}
           <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('page.refresh')} onClick={reload}
             disabled={loading}>
-            <RefreshCw size={14} className={cn(loading && 'animate-spin')} />
+            <Spinner icon={RefreshCw} size={14} spinning={loading} />
           </Button>
         </>
       }
     >
       <div className="flex h-11 items-center justify-between gap-2 overflow-x-auto border-b border-[var(--border-default)] px-4">
-        <div role="tablist" className="flex h-full items-stretch">
+        <div ref={tabList} role="tablist" className="relative flex h-full items-stretch">
           {(['usage', 'errors'] as const).map((id) => (
             <button
               key={id}
@@ -191,13 +194,14 @@ export function UsagePage() {
               aria-selected={tab === id}
               onClick={() => setTab(id)}
               className={cn(
-                'border-b-2 px-2.5 text-13 text-[var(--text-secondary)]',
-                tab === id ? 'border-[var(--text-primary)] font-medium text-[var(--text-primary)]' : 'border-transparent hover:text-[var(--text-primary)]',
+                'border-b-2 border-transparent px-2.5 text-13 text-[var(--text-secondary)] transition-colors',
+                tab === id ? 'font-medium text-[var(--text-primary)]' : 'hover:text-[var(--text-primary)]',
               )}
             >
               {t(`tabs.${id}`)}
             </button>
           ))}
+          <TabIndicator list={tabList} active={tab} />
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <SelectField

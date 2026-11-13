@@ -51,6 +51,9 @@ const root: TimelineEntry = {
 } as unknown as TimelineEntry & TeamComment;
 const entries = [root];
 
+const setTokens = (tokens: Record<string, string>) => {
+  for (const [name, value] of Object.entries(tokens)) document.documentElement.style.setProperty(`--motion-${name}`, value);
+};
 const animate = vi.fn((..._args: unknown[]) => ({ cancel: vi.fn() }));
 let reduced = false;
 beforeEach(() => {
@@ -60,6 +63,8 @@ beforeEach(() => {
   animate.mockClear();
   reduced = false;
   Object.defineProperty(Element.prototype, 'animate', { configurable: true, writable: true, value: animate });
+  // 时长、曲线读 globals.css 的 --motion-* token（jsdom 不挂样式表，这里按 tokens.css 的值设上）
+  setTokens({ instant: '80ms', fast: '150ms', 'ease-out': 'cubic-bezier(0.16, 1, 0.3, 1)' });
   window.matchMedia = ((q: string) => ({ matches: reduced && q.includes('reduce'), addEventListener() {}, removeEventListener() {} })) as never;
 });
 afterEach(() => {
@@ -103,13 +108,13 @@ describe('时间线里执行卡片的浮现', () => {
     expect(played().map((p) => p.el.getAttribute('data-inline-run'))).toEqual(['r2', 'r3']);
   });
 
-  it('同一张卡片状态变了，只闪状态那一小块（100ms）', () => {
+  it('同一张卡片状态变了，只闪状态那一小块（瞬时档 80ms）', () => {
     const { rerender } = render(timeline([run('r1')]));
     rerender(timeline([run('r1', { status: 'running' })]));
     expect(played()).toHaveLength(1);
     expect(played()[0].el.hasAttribute('data-run-status')).toBe(true);
     expect(played()[0].el.closest('[data-inline-run]')?.getAttribute('data-inline-run')).toBe('r1');
-    expect(played()[0].duration).toBe(100);
+    expect(played()[0].duration).toBe(80);
   });
 
   it('虚拟行第一次挂载（含滚回来重新挂载）不动，哪怕这个 id 是本次会话新到的', () => {
@@ -124,8 +129,9 @@ describe('时间线里执行卡片的浮现', () => {
     expect(animate).not.toHaveBeenCalled();
   });
 
-  it('减弱动效时不动', () => {
+  it('减弱动效时不动（token 全档归零）', () => {
     reduced = true;
+    setTokens({ instant: '0ms', fast: '0ms' });
     const { rerender } = render(timeline([run('r1')]));
     rerender(timeline([run('r1'), run('r2')]));
     rerender(timeline([run('r1'), run('r2', { status: 'running' })]));

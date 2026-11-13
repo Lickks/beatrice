@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
 import { AvatarStack } from '@/components/avatar/AvatarStack';
+import { Collapse } from '@/components/ui/collapse';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
 import { toast } from '@/lib/toast';
@@ -21,7 +22,7 @@ import { cn } from '@/lib/utils';
 import { STATE } from '../../stateColors';
 import { TeamTip } from '../../components/TeamTip';
 import { decodeTeamError } from '../../api';
-import { ShimmerText } from '../../components/motion';
+import { CHEVRON_MOTION, ShimmerText } from '../../components/motion';
 import { BatchToolbar } from '../../issue-views/BatchToolbar';
 import { Check } from '../../issue-views/DisplayMenu';
 import { ProgressRing } from '../../issue-views/display';
@@ -241,7 +242,7 @@ export function SubIssues({ issue, data, onChanged }: { issue: TeamIssue; data: 
             onClick={toggleCollapsed}
             className="flex items-center gap-1.5 hover:opacity-80"
           >
-            <ChevronDown className={cn('h-3.5 w-3.5 text-[var(--text-tertiary)] transition-transform', collapsed && '-rotate-90')} />
+            <ChevronDown className={cn('h-3.5 w-3.5 text-[var(--text-tertiary)]', CHEVRON_MOTION, collapsed && '-rotate-90')} />
             {t('detail.subIssues')}
           </button>
         </h2>
@@ -289,43 +290,45 @@ export function SubIssues({ issue, data, onChanged }: { issue: TeamIssue; data: 
         />
       )}
       {/* 照 Multica 子任务区：所有分组放在同一张卡片里，阶段名是卡片里的一行小标题；行之间分隔线、悬停整条变色 */}
-      {!collapsed && data.groups.length > 0 && (
-        <div className="divide-y divide-[var(--border-default)] overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
-          {data.groups.map((g) => (
-            <Fragment key={g.stage ?? 'none'}>
-              {(data.groups.length > 1 || g.stage !== null) && (
-                <div className="flex items-center gap-2 bg-[var(--surface-hover-soft)] px-3 py-1 text-xs text-[var(--text-tertiary)]">
-                  {g.stage === null ? t('stage.unstaged') : t('stage.label', { n: g.stage })}
-                  <span>
-                    {g.closed}/{g.total}
-                  </span>
-                </div>
-              )}
-              {g.issue_ids.map((id) => {
-                const child = byId.get(id);
-                return child ? (
-                  <SubIssueRow
-                    key={id}
-                    issue={child}
-                    display={display}
-                    working={working.byIssue.get(id)}
-                    selected={selected.has(id)}
-                    onSelect={(on) =>
-                      setSelected((prev) => {
-                        const next = new Set(prev);
-                        if (on) next.add(id);
-                        else next.delete(id);
-                        return next;
-                      })
-                    }
-                    onEdit={edit}
-                    onOpen={(c) => navigate(teamPath(issue.space_id, `issues/${c.id}`))}
-                  />
-                ) : null;
-              })}
-            </Fragment>
-          ))}
-        </div>
+      {data.groups.length > 0 && (
+        <Collapse open={!collapsed}>
+          <div className="divide-y divide-[var(--border-default)] overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
+            {data.groups.map((g) => (
+              <Fragment key={g.stage ?? 'none'}>
+                {(data.groups.length > 1 || g.stage !== null) && (
+                  <div className="flex items-center gap-2 bg-[var(--surface-hover-soft)] px-3 py-1 text-xs text-[var(--text-tertiary)]">
+                    {g.stage === null ? t('stage.unstaged') : t('stage.label', { n: g.stage })}
+                    <span>
+                      {g.closed}/{g.total}
+                    </span>
+                  </div>
+                )}
+                {g.issue_ids.map((id) => {
+                  const child = byId.get(id);
+                  return child ? (
+                    <SubIssueRow
+                      key={id}
+                      issue={child}
+                      display={display}
+                      working={working.byIssue.get(id)}
+                      selected={selected.has(id)}
+                      onSelect={(on) =>
+                        setSelected((prev) => {
+                          const next = new Set(prev);
+                          if (on) next.add(id);
+                          else next.delete(id);
+                          return next;
+                        })
+                      }
+                      onEdit={edit}
+                      onOpen={(c) => navigate(teamPath(issue.space_id, `issues/${c.id}`))}
+                    />
+                  ) : null;
+                })}
+              </Fragment>
+            ))}
+          </div>
+        </Collapse>
       )}
       {dialog}
     </section>

@@ -375,7 +375,7 @@ export function MembersSettings() {
             {tabs.map((tab) => (
               <button key={tab.value} type="button" role="tab" aria-selected={active === tab.value}
                 onClick={() => setView(tab.value)}
-                className={cn('h-7 rounded-md px-3 text-13 font-medium',
+                className={cn('h-7 rounded-md px-3 text-13 font-medium transition-colors',
                   active === tab.value ? 'bg-[var(--surface-chip)]' : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]')}>
                 {tab.label} <span className="ml-0.5 tabular-nums text-[var(--text-tertiary)]">{tab.count}</span>
               </button>

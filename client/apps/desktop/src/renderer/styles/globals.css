@@ -997,7 +997,7 @@ body.resizing-pane [data-ghost-webview] {
   }
 }
 .team-nav-progress-sweep {
-  animation: team-nav-progress-sweep 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation: team-nav-progress-sweep 1.4s var(--motion-ease-move) infinite;
 }
 
 /* 从右边滑进来的浮层（任务预览）：进 16px / --motion-base，退 8px / --motion-fast */
@@ -1018,7 +1018,7 @@ body.resizing-pane [data-ghost-webview] {
 }
 .team-slide-right[data-state='closed'] {
   pointer-events: none;
-  animation: team-slide-out-right var(--motion-fast) var(--motion-ease-out) forwards;
+  animation: team-slide-out-right var(--motion-fast) var(--motion-ease-in) forwards;
 }
 
 /* 从下面升起来的操作条（批量操作）：进 8px / --motion-fast，退 8px / --motion-instant */
@@ -1039,7 +1039,33 @@ body.resizing-pane [data-ghost-webview] {
 }
 .team-rise[data-state='closed'] {
   pointer-events: none;
-  animation: team-rise-out var(--motion-instant) var(--motion-ease-out) forwards;
+  animation: team-rise-out var(--motion-instant) var(--motion-ease-in) forwards;
+}
+
+/* 页面进场、列表里新出现的一条：淡入 + 上浮 4px。旧页不做退场，侧栏和页头不动 */
+@keyframes team-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.team-enter {
+  animation: team-enter var(--motion-fast) var(--motion-ease-out);
+}
+
+/* 原地换内容（预览换一条、Tab 换内容、骨架换成真内容）：只淡入，不位移 */
+@keyframes team-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+.team-swap {
+  animation: team-fade-in var(--motion-fast) var(--motion-ease-out);
+}
+
+/* 骨架：等 --motion-fast 还没数据才淡出来，缓存命中的页面不闪一下骨架 */
+.team-skeleton {
+  animation: team-fade-in var(--motion-fast) var(--motion-ease-out) var(--motion-fast) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1056,6 +1082,9 @@ body.resizing-pane [data-ghost-webview] {
   [data-stream-marker]::marker,
   .card-col-fade,
   .team-nav-progress-sweep,
+  .team-enter,
+  .team-swap,
+  .team-skeleton,
   [class*='animate-pulse'] {
     animation: none !important;
     will-change: auto;
@@ -2411,7 +2440,8 @@ html[data-wallpaper-active='true'] .wallpaper-composer-fade {
    contrast floor below holds; other built-in themes use fixed text colors
    calibrated against solid surfaces and keep them. Scoped to page containers, so portaled popovers, menus and
    dialogs keep their readable surfaces; in-page floating roles and surfaces
-   positioned over other content (absolute / fixed / sticky) stay opaque too.
+   positioned over other content (absolute / fixed / sticky, or a Team card
+   being dragged: .team-drag-lifted) stay opaque too.
    Higher wallpaper visibility raises the opacity to the contrast floor set by
    useWallpaperBackground. Fill only: backdrop-filter would become the
    containing block for the composer's fixed palettes. Keeps base-utility
@@ -2452,7 +2482,7 @@ html.dark[data-wallpaper-active='true'] {
   [class~='bg-[var(--settings-profile-card-bg)]'],
   .bg-sidebar-item-active
 ):where(:not(
-  .absolute, .fixed, .sticky,
+  .absolute, .fixed, .sticky, .team-drag-lifted,
   :has(.hljs, [class^='hljs-']),
   [role='dialog'], [role='alertdialog'], [role='menu'], [role='listbox'], [role='tooltip'],
   :is([role='dialog'], [role='alertdialog'], [role='menu'], [role='listbox'], [role='tooltip']) *

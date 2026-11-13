@@ -230,7 +230,7 @@ export function ThreadMinimap({
             >
               <span
                 className={cn(
-                  'h-0.5 origin-right rounded-full transition-[scale,background-color] duration-100 ease-out',
+                  'h-0.5 origin-right rounded-full transition-[scale,background-color] duration-[var(--motion-instant)] ease-[var(--motion-ease-out)]',
                   it.kind === 'reply' ? 'w-1.5' : 'w-3',
                   visible.has(it.id) ? 'bg-[var(--text-secondary)]' : 'bg-[var(--border-default)]',
                   litTick === i ? 'scale-x-[1.7] bg-[var(--accent-cta-bg)]' : 'group-hover/tick:scale-x-[1.7] group-hover/tick:bg-[var(--text-primary)]',

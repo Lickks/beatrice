@@ -76,6 +76,7 @@ import { rememberRecent } from '../search/recent';
 import { useSpace } from '../spaces/useSpace';
 import { useEmployees } from '../squads/squadData';
 import { useNarrowWindow } from '../useNarrowWindow';
+import { TOAST_ACTION_MS } from '../components/motion';
 
 /** 分区：13px 加粗标题 + 卡片（和触发器卡片同款） */
 function Section({ title, children, danger = false, bare = false, id }: {
@@ -261,7 +262,7 @@ export function AutopilotDetailPage() {
           ? tRuns(`failure.${r.failure_code}`, { defaultValue: r.failure_code })
           : failureText(t, tRuns, null, r.failure_reason);
         toast.error(t('detail.retryFailedAgain', { reason: label }), fix ? {
-          duration: 8000, action: { label: t(`detail.fix.${fix}`), onClick: () => openFix(fix, projectId) },
+          duration: TOAST_ACTION_MS, action: { label: t(`detail.fix.${fix}`), onClick: () => openFix(fix, projectId) },
         } : undefined);
       }
     }

@@ -289,7 +289,7 @@ export function TeamOnboarding() {
                 disabled={busy}
                 onClick={leave}
                 style={WINDOW_NO_DRAG_STYLE}
-                className="-ml-1.5 flex h-7 w-7 items-center justify-center rounded-full text-[var(--settings-back-icon)] transition-[color,background-color,transform] duration-150 hover:bg-titlebar-button-hover hover:text-[var(--settings-back-text)] active:scale-[0.98] disabled:opacity-50"
+                className="-ml-1.5 flex h-7 w-7 items-center justify-center rounded-full text-[var(--settings-back-icon)] transition-[color,background-color,transform] hover:bg-titlebar-button-hover hover:text-[var(--settings-back-text)] active:scale-[0.98] disabled:opacity-50"
               >
                 <ArrowLeft size={20} />
               </button>

@@ -57,6 +57,7 @@ import { ActorFace } from '../avatar/ActorAvatar';
 import { AssigneePicker, DateChip, LabelPicker, OptionsPicker, PriorityPicker, ProjectPicker, PropertyButton, squadBlocked, StageField, StatusPicker, useStatusLabel } from './pickers';
 import type { ActorType, IssuePriority, SourceContextPreview, TeamIssue } from './types';
 import { useIssues } from './useIssues';
+import { TOAST_READ_MS } from '../components/motion';
 
 export interface IssueDraft {
   title: string;
@@ -538,7 +539,7 @@ export function CreateIssueDialog({
         await teamApi.post(`/team/v1/spaces/${spaceId}/issues/quick-create`, { ...quick, parent_issue_id: draft.parent_id ?? undefined });
       }
       writeStored(actorKey(spaceId), JSON.stringify(actor));
-      toast.success(t('quick.sent', { name: catalog.actorName(actor.type, actor.id) }), { duration: 5000 });
+      toast.success(t('quick.sent', { name: catalog.actorName(actor.type, actor.id) }), { duration: TOAST_READ_MS });
       // 带预填值打开的窗口不碰草稿：那份草稿是另一次没写完的新建
       if (keepDraft.current) issueDrafts.delete(spaceId);
       setRestoredAt(null);

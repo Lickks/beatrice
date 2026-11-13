@@ -21,6 +21,7 @@ const SIDE_DRAWERS = new Set([
   'features/bots/BotGroupSettingsDrawer.tsx',
   'features/bots/BotSettingsDrawer.tsx',
   'features/bots/ChatThreadPanel.tsx',
+  'features/team/templates/TemplateDrawer.tsx',
   'features/team/workflows/ProjectWorkflowMenu.tsx',
 ]);
 

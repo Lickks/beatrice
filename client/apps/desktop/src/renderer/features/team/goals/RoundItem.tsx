@@ -6,12 +6,14 @@
  * 行尾是执行记录图标（和任务页同一个）；在跑的是任务页同款实时运行卡（InlineRunBlock）。评估那一行下面直接写一句结论；
  * 负责人交了完成审计时，那一行整行可点、箭头在行尾，审计接在下面。
  */
-import { AlertCircle, CheckCircle2, ChevronRight, ListChecks, Loader2, ScrollText, XCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ChevronRight, ListChecks, ScrollText, XCircle } from 'lucide-react';
 import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
+import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
+import { Collapse } from '@/components/ui/collapse';
 
 import { ActorAvatar } from '../avatar/ActorAvatar';
 import { MentionChip } from '../comments/MentionChip';
@@ -22,6 +24,7 @@ import { isActiveRun, type TeamRun } from '../issues/types';
 import { fmtTokens } from '../usage/model';
 import { RowChevron } from './GoalSections';
 import type { GoalIssue, GoalIteration } from './model';
+import { CHEVRON_MOTION } from '../components/motion';
 
 const RunTranscriptDialog = lazy(() => import('../issues/detail/ExecutionLog').then((m) => ({ default: m.RunTranscriptDialog })));
 
@@ -156,10 +159,10 @@ export function RoundItem({ iteration: it, runs, issues, live, onChanged }: {
   const header = (
     <>
       {inProgress ? (
-        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--text-primary)] motion-reduce:animate-none" aria-hidden />
+        <Spinner size={14} className="text-[var(--text-primary)]" aria-hidden />
       ) : (
         <ChevronRight
-          className={cn('h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)] transition-transform', expanded && 'rotate-90', !expandable && 'invisible')}
+          className={cn('h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]', CHEVRON_MOTION, expanded && 'rotate-90', !expandable && 'invisible')}
           aria-hidden
         />
       )}
@@ -180,7 +183,7 @@ export function RoundItem({ iteration: it, runs, issues, live, onChanged }: {
         )}
         <TimeLabel iso={it.started_at} />
       </div>
-      {expanded && expandable && (
+      <Collapse open={expanded && expandable}>
         <div className="mb-1.5 ml-1.5 border-l border-[var(--border-default)] pl-4" data-round-runs>
           {entries.map(({ run, role }) =>
             isActiveRun(run) ? (
@@ -224,7 +227,7 @@ export function RoundItem({ iteration: it, runs, issues, live, onChanged }: {
           )}
           {!hasEvaluation && verdictBody}
         </div>
-      )}
+      </Collapse>
       {transcript && (
         <Suspense fallback={null}>
           <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} onChanged={onChanged} />

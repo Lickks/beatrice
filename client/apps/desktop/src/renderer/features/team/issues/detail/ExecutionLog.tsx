@@ -12,7 +12,7 @@
  * 文字走 TeamMarkdown。失败运行顶部只放一个错误块（原因、处理建议、重试），事件里同一段报错不再重复。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { AlertCircle, ArrowDownUp, Ban, Check, ChevronRight, Clock, Copy, FolderOpen, ListFilter, Loader2, RotateCcw, ScrollText, Search, Square, X } from 'lucide-react';
+import { AlertCircle, ArrowDownUp, Ban, Check, ChevronRight, Clock, Copy, FolderOpen, ListFilter, RotateCcw, ScrollText, Search, Square, X } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { forwardRef, memo, useCallback, useMemo, useRef, useState, type HTMLAttributes } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -35,7 +35,9 @@ import { ErrorNotice } from '@/components/ui/error-notice';
 import type { ChatMessage } from '@/lib/makerChatStore';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { toast } from '@/lib/toast';
+import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
+import { Collapse } from '@/components/ui/collapse';
 
 import { STATE } from '../../stateColors';
 import { TeamTip } from '../../components/TeamTip';
@@ -57,6 +59,7 @@ import { revealRetry } from './reveal';
 import { useRunMessages } from './runMessages';
 import { buildRunTimeline } from './runTimeline';
 import { EXECUTION_LOG_ID, hasUsage, runElapsedMs, runTokens, shortModel, useNow } from './runTime';
+import { CHEVRON_MOTION } from '../../components/motion';
 
 function when(run: TeamRun, locale: string): string {
   const iso = run.completed_at ?? run.started_at ?? run.created_at;
@@ -136,7 +139,7 @@ function runDuration(run: TeamRun): number | null {
 
 function RunStatusIcon({ status }: { status: TeamRun['status'] }) {
   const cls = 'h-3.5 w-3.5 shrink-0';
-  if (status === 'running') return <Loader2 className={cn(cls, 'animate-spin', STATE.orange.icon)} aria-hidden />;
+  if (status === 'running') return <Spinner size={14} className={STATE.orange.icon} aria-hidden />;
   if (status === 'completed') return <Check className={cn(cls, STATE.green.icon)} aria-hidden />;
   if (status === 'failed') return <AlertCircle className={cn(cls, STATE.red.icon)} aria-hidden />;
   if (status === 'cancelled') return <Ban className={cn(cls, 'text-[var(--text-tertiary)]')} aria-hidden />;
@@ -257,7 +260,7 @@ function RunRow({
                     disabled={actions.retrying(run)}
                     onClick={() => actions.retry(run, false)}
                   >
-                    {actions.retrying(run) ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" /> : <RotateCcw className="h-3.5 w-3.5" />}
+                    {actions.retrying(run) ? <Spinner size={14} /> : <RotateCcw className="h-3.5 w-3.5" />}
                   </button>
                 </span>
               </TeamTip>
@@ -301,10 +304,14 @@ function QueuedRunsGroup({
         <span className="min-w-0 flex-1 truncate">{names.join(', ')}</span>
         <span className="flex shrink-0 items-center gap-1 tabular-nums">
           {t('queuedCount', { count: runs.length })}
-          <ChevronRight aria-hidden className={cn('h-3 w-3 transition-transform motion-reduce:transition-none', expanded && 'rotate-90')} />
+          <ChevronRight aria-hidden className={cn('h-3 w-3 motion-reduce:transition-none', CHEVRON_MOTION, expanded && 'rotate-90')} />
         </span>
       </button>
-      {expanded && runs.map((r) => <RunRow key={r.id} run={r} onTranscript={onTranscript} actions={actions} />)}
+      <Collapse open={expanded}>
+        {runs.map((r) => (
+          <RunRow key={r.id} run={r} onTranscript={onTranscript} actions={actions} />
+        ))}
+      </Collapse>
     </>
   );
 }
@@ -386,7 +393,7 @@ export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: 
           </TeamTip>
         }
       />
-      {!collapsed && (
+      <Collapse open={!collapsed}>
         <div className="pl-2">
           {started.map((r) => (
             <RunRow key={r.id} run={r} onTranscript={setTranscript} actions={actions} />
@@ -421,7 +428,7 @@ export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: 
             </>
           )}
         </div>
-      )}
+      </Collapse>
       <RunsDialog open={runsOpen} runs={runs} unpriced={usage.data?.unpriced_models ?? []} onClose={() => setRunsOpen(false)} onTranscript={setTranscript} />
       <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} onChanged={onChanged} />
     </section>
@@ -749,6 +756,28 @@ function loadPrefs(): TranscriptPrefs {
   }
 }
 
+/** 工具行的「原始数据」：自己管展开，默认收起；data-raw 让行级点击忽略它的按钮。 */
+function RawDataDisclosure({ label, text }: { label: string; text: string }) {
+  const [raw, setRaw] = useState(false);
+  return (
+    <div className="mx-2 mb-1 text-xs text-[var(--text-secondary)]" data-raw>
+      <button
+        type="button"
+        aria-expanded={raw}
+        onClick={() => setRaw((v) => !v)}
+        className="block cursor-pointer select-none py-0.5 text-left hover:text-[var(--text-primary)]"
+      >
+        {label}
+      </button>
+      <Collapse open={raw}>
+        <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--surface-chip)] p-2 font-mono text-[11px]">
+          {text}
+        </pre>
+      </Collapse>
+    </div>
+  );
+}
+
 export const TranscriptRow = memo(function TranscriptRow({
   item,
   index,
@@ -777,7 +806,7 @@ export const TranscriptRow = memo(function TranscriptRow({
           // 行展开时（AgentActionRow 自己管展开）下面才露出「查看原始数据」
           onClick={(e) => {
             const btn = (e.target as Element).closest('button[aria-expanded]');
-            if (btn && !btn.closest('details')) setOpen(btn.getAttribute('aria-expanded') !== 'true');
+            if (btn && !btn.closest('[data-raw]')) setOpen(btn.getAttribute('aria-expanded') !== 'true');
           }}
         >
           <AgentActionRow message={message} toolResult={result} showRawCommand status={item.output == null && active ? 'running' : 'done'} />
@@ -786,13 +815,10 @@ export const TranscriptRow = memo(function TranscriptRow({
               {t('outputTruncated')}
             </p>
           )}
-          {item.team && open && (
-            <details className="mx-2 mb-1 text-xs text-[var(--text-secondary)]" data-raw>
-              <summary className="cursor-pointer select-none py-0.5 hover:text-[var(--text-primary)]">{t('rawData')}</summary>
-              <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--surface-chip)] p-2 font-mono text-[11px]">
-                {[pretty(item.input), pretty(item.output)].filter(Boolean).join('\n\n')}
-              </pre>
-            </details>
+          {item.team && (
+            <Collapse open={open}>
+              <RawDataDisclosure label={t('rawData')} text={[pretty(item.input), pretty(item.output)].filter(Boolean).join('\n\n')} />
+            </Collapse>
           )}
         </div>
       );
@@ -1068,7 +1094,7 @@ export function RunTranscriptDialog({
                       if (await call(retryPath(view), view, { fresh: false })) onClose();
                     }}
                   >
-                    {pending(retryPath(view)) ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> : <RotateCcw size={12} />}
+                    {pending(retryPath(view)) ? <Spinner size={12} /> : <RotateCcw size={12} />}
                     {t('retry')}
                   </Button>
                   <Button

@@ -7,7 +7,7 @@
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { Plus, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -17,6 +17,7 @@ import { Input, Textarea } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
 import { DialogHeader } from '../issues/DialogHeader';
+import { TabIndicator } from '../components/motion';
 import { MCP_NAME_RE, isRecord, mcpTransport } from './mcp';
 
 type Mode = 'form' | 'json';
@@ -112,6 +113,7 @@ export function McpServerDialog({
   onSave: (name: string, config: Record<string, unknown>) => Promise<void>;
 }) {
   const { t } = useTranslation('teamEmployees');
+  const tabList = useRef<HTMLDivElement>(null);
   const [name, setName] = useState('');
   const [mode, setMode] = useState<Mode>('form');
   const [form, setForm] = useState<FormState>(empty);
@@ -189,15 +191,16 @@ export function McpServerDialog({
                 {(control) => <Input {...control} autoFocus mono value={name} onChange={setName} />}
               </FormField>
             )}
-            <div role="tablist" aria-label={t('mcp.dialog.mode')} className="flex gap-1 border-b border-[var(--border-default)]">
+            <div ref={tabList} role="tablist" aria-label={t('mcp.dialog.mode')} className="relative flex gap-1 border-b border-[var(--border-default)]">
               {(['form', 'json'] as const).map((m) => (
                 <button key={m} type="button" role="tab" aria-selected={mode === m} disabled={m === 'form' && !formAvailable}
                   onClick={() => switchMode(m)}
-                  className={cn('-mb-px border-b-2 px-2.5 py-2 text-13 text-[var(--text-secondary)] disabled:opacity-40',
-                    mode === m ? 'border-[var(--text-primary)] font-medium text-[var(--text-primary)]' : 'border-transparent hover:text-[var(--text-primary)]')}>
+                  className={cn('-mb-px border-b-2 border-transparent px-2.5 py-2 text-13 text-[var(--text-secondary)] transition-colors disabled:opacity-40',
+                    mode === m ? 'font-medium text-[var(--text-primary)]' : 'hover:text-[var(--text-primary)]')}>
                   {t(`mcp.dialog.${m}Tab`)}
                 </button>
               ))}
+              <TabIndicator list={tabList} active={mode} className="-bottom-px" />
             </div>
             {mode === 'json' ? (
               <FormField label={t('mcp.dialog.json')} hint={formAvailable ? undefined : t('mcp.dialog.jsonOnly')}

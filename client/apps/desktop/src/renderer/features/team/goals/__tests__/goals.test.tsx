@@ -761,7 +761,7 @@ describe('GoalDetailPage', () => {
     expect(round1.querySelector('[data-round-run="evaluation"]')?.textContent).toContain('evaluation.verdict.not_met 2 / 2');
     expect(within(round1).getByText(/almost/)).toBeTruthy();
     // 执行记录入口是图标按钮，和任务页同一个
-    expect(within(round1).getAllByRole('button', { name: 'transcript' })).toHaveLength(3);
+    await waitFor(() => expect(within(round1).getAllByRole('button', { name: 'transcript' })).toHaveLength(3));
     // 任务用评论里的任务引用，点了去那个任务
     fireEvent.click(within(round2).getByRole('link', { name: /S-1/ }));
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/issues/i1');

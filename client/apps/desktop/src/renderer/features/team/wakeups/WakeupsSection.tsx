@@ -19,6 +19,8 @@ import { Textarea } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
+import { Collapse } from '@/components/ui/collapse';
+import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
 import { useTeamSpaceId } from '../nav';
@@ -41,6 +43,7 @@ import {
   type Wakeup,
 } from './model';
 import { toastWakeupError, WakeupCreate } from './WakeupCreate';
+import { CHEVRON_MOTION } from '../components/motion';
 
 function conditionIcon(w: Wakeup) {
   switch (w.condition?.type) {
@@ -547,7 +550,7 @@ export function WakeupsSection({
         onToggle={() => setOpen(!open)}
         actions={!closed && <WakeupCreate issueId={issueId} defaultEmployeeId={defaultEmployeeId} onCreated={load} />}
       />
-      {open && (
+      <Collapse open={open}>
         <div>
           {failed && (
             <button type="button" className="px-2 text-12 text-[var(--text-tertiary)]" onClick={load}>
@@ -567,14 +570,18 @@ export function WakeupsSection({
                 onClick={() => setHistoryOpen(!historyOpen)}
                 className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-12 text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]"
               >
-                <ChevronRight size={12} className={historyOpen ? 'rotate-90' : ''} aria-hidden />
+                <ChevronRight size={12} className={cn(CHEVRON_MOTION, historyOpen && 'rotate-90')} aria-hidden />
                 {t('ended', { count: history.length })}
               </button>
-              {historyOpen && history.map((w) => <WakeupRow key={w.id} wakeup={w} closed={closed} onChanged={load} />)}
+              <Collapse open={historyOpen}>
+                {history.map((w) => (
+                  <WakeupRow key={w.id} wakeup={w} closed={closed} onChanged={load} />
+                ))}
+              </Collapse>
             </>
           )}
         </div>
-      )}
+      </Collapse>
     </section>
   );
 }

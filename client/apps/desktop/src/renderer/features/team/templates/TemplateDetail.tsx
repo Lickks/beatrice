@@ -5,12 +5,13 @@
  *   下面按数字员工 / 小队 / Skill / 项目 / 自动化 / 目标逐类列出模板里的每一项
  */
 import { LayoutTemplate } from 'lucide-react';
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import { useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Avatar } from '@/components/avatar/Avatar';
 import { SETTINGS_CARD_CLASS, SETTINGS_ROW_LABEL_CLASS } from '@/components/settings/settingsRowClasses';
 import { cn } from '@/lib/utils';
+import { Collapse } from '@/components/ui/collapse';
 
 import { scheduleSummary } from '../autopilots/autopilotData';
 import { LoadFailed } from '../components/LoadStates';
@@ -193,6 +194,26 @@ export interface TemplateSelection {
   disabled?: boolean;
 }
 
+/** 角色的「指令」原文，默认收起（原生 details 换成按钮 + Collapse） */
+function InstructionsDisclosure({ text, show, hide }: { text: string; show: string; hide: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="text-12">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="block cursor-pointer select-none text-left font-medium text-[var(--text-primary)]"
+      >
+        {open ? hide : show}
+      </button>
+      <Collapse open={open}>
+        <p className="mt-1.5 whitespace-pre-wrap rounded-md bg-[var(--surface-chip)] px-2.5 py-2 text-[var(--text-secondary)]">{text}</p>
+      </Collapse>
+    </div>
+  );
+}
+
 /** 快照里每一类逐项列出 */
 function TemplateContents({ content, narrow, selection }: { content: TemplateContent; narrow?: boolean; selection?: TemplateSelection }) {
   const { t } = useTranslation('teamTemplates');
@@ -254,15 +275,7 @@ function TemplateContents({ content, narrow, selection }: { content: TemplateCon
               </div>
             ) : null}
             {e.instructions && (
-              <details className="group text-12">
-                <summary className="cursor-pointer select-none font-medium text-[var(--text-primary)] marker:content-none">
-                  <span className="group-open:hidden">{t('detail.showInstructions')}</span>
-                  <span className="hidden group-open:inline">{t('detail.hideInstructions')}</span>
-                </summary>
-                <p className="mt-1.5 whitespace-pre-wrap rounded-md bg-[var(--surface-chip)] px-2.5 py-2 text-[var(--text-secondary)]">
-                  {e.instructions}
-                </p>
-              </details>
+              <InstructionsDisclosure text={e.instructions} show={t('detail.showInstructions')} hide={t('detail.hideInstructions')} />
             )}
           </div>
         ))}

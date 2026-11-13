@@ -15,7 +15,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
-import { usePresence } from '../components/motion';
+import { TOAST_READ_MS, usePresence } from '../components/motion';
 import { isAgentAssignee, useIssueCatalog } from '../issues/catalog';
 import { canDeleteIssue } from '../issues/deletePermission';
 import { AssigneePicker, PriorityPicker, StatusPicker } from '../issues/pickers';
@@ -117,7 +117,7 @@ export function BatchToolbar({
       if (updated < count) toast.warning(t('batch.partial', { updated, count }));
       else {
         if (clearSelectionOnApply) onClear();
-        toast.success(t('batch.updated', { count }), { duration: 3000 });
+        toast.success(t('batch.updated', { count }), { duration: TOAST_READ_MS });
       }
       onDone();
     } catch (e) {
@@ -148,7 +148,7 @@ export function BatchToolbar({
         `/team/v1/spaces/${spaceId}/issues/batch-delete`,
         { issue_ids: selected },
       );
-      toast.success(t('batch.deleted', { count: deleted }), { duration: 3000 });
+      toast.success(t('batch.deleted', { count: deleted }), { duration: TOAST_READ_MS });
       onClear();
       onDone();
     } catch (e) {
