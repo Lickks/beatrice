@@ -23,6 +23,7 @@ import { Maximize2, Minimize2, Minus, Pencil, Plus, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Tip } from '@/components/ui/tooltip';
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
+import { ChatSessionFileProvider, useChatSessionFileValue } from '@/components/chat/ChatSessionFileContext';
 import type { PendingPlanReview, PlanViewerState } from '@/lib/makerChatStore';
 
 // ---------------------------------------------------------------------------
@@ -37,6 +38,9 @@ interface PlanViewerCardProps {
    * plan happens to contain (e.g. `apps/desktop/src/...`) resolve correctly.
    */
   workingDir: string;
+  /** 会话 id 与 remoteHostId:计划里的图片在远程会话中要按会话来源去取。 */
+  sessionId?: string;
+  remoteHostId?: string | null;
   /** Embedded chats size the viewer against their own query container. */
   sizing?: 'viewport' | 'container';
   /** Remote Team plans must not resolve local paths or privileged protocols. */
@@ -86,6 +90,8 @@ export function PlanViewerCard({
   pending,
   viewerState,
   workingDir,
+  sessionId,
+  remoteHostId,
   sizing = 'viewport',
   allowPrivilegedLinks = true,
   onCancel,
@@ -94,6 +100,7 @@ export function PlanViewerCard({
   onPlanContentChange,
 }: PlanViewerCardProps) {
   const { t } = useTranslation();
+  const sessionFileValue = useChatSessionFileValue(sessionId, workingDir, remoteHostId);
   // FP-edit: most recent disk-save error, displayed inline in edit mode.
   // Cleared whenever the user types again (assume the next keystroke retries).
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -382,11 +389,13 @@ export function PlanViewerCard({
               'bg-[var(--plan-content-bg)]',
             )}
           >
-            <MarkdownRenderer
-              workingDir={workingDir}
-              content={pending.plan}
-              allowPrivilegedLinks={allowPrivilegedLinks}
-            />
+            <ChatSessionFileProvider value={sessionFileValue}>
+              <MarkdownRenderer
+                workingDir={workingDir}
+                content={pending.plan}
+                allowPrivilegedLinks={allowPrivilegedLinks}
+              />
+            </ChatSessionFileProvider>
           </div>
         </div>
       )}

@@ -23,13 +23,15 @@ vi.mock('react-i18next', async (importOriginal) => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
+type FileCtx = { sessionId?: string; workingDir: string; origin: { kind: string; deviceId?: string } };
+const LOCAL_CTX: FileCtx = { workingDir: '', origin: { kind: 'local' } };
+const DEVICE_CTX: FileCtx = { sessionId: 's1', workingDir: '/remote/proj', origin: { kind: 'device', deviceId: 'dev-1' } };
+let fileCtx = LOCAL_CTX;
+afterEach(() => { fileCtx = LOCAL_CTX; });
+
 vi.mock('../ChatSessionFileContext', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../ChatSessionFileContext')>()),
-  useChatSessionFile: () => ({
-    sessionId: 's1',
-    workingDir: '/remote/proj',
-    origin: { kind: 'device', deviceId: 'dev-1' },
-  }),
+  useChatSessionFile: () => fileCtx,
 }));
 
 import { parseRemoteMediaUrl } from '../../../../shared/remoteMediaUrl';
@@ -61,6 +63,7 @@ describe('MarkdownRenderer rich local media', () => {
   });
 
   it('rewrites the corrected audio URL to its source device', () => {
+    fileCtx = DEVICE_CTX;
     const view = render(<MarkdownRenderer workingDir="/remote/proj" currentSessionId="s1" content={richMedia('audio', '试听.mp3')} renderRichAnswers />);
     expect(parseRemoteMediaUrl(view.container.querySelector('audio')?.getAttribute('src') ?? '')).toEqual({
       origin: { kind: 'device', deviceId: 'dev-1' },
@@ -99,6 +102,7 @@ describe('MarkdownRenderer managed video targets', () => {
   });
 
   it('rewrites the video source through the remote media origin in device-link sessions', () => {
+    fileCtx = DEVICE_CTX;
     render(
       <MarkdownRenderer
         workingDir="/remote/proj"
@@ -113,5 +117,21 @@ describe('MarkdownRenderer managed video targets', () => {
     expect(rewritten).not.toBeNull();
     expect(rewritten?.origUrl).toBe('xdt-video://local/generated.mp4');
     expect(rewritten?.origin).toEqual({ kind: 'device', deviceId: 'dev-1' });
+  });
+});
+
+// 文稿浏览器、审查结果、右栏面板渲染远程会话里的文件内容时不传 currentSessionId,
+// 图片照样要按会话来源去 Server / SSH 机器取,不能当成本机文件。
+describe('MarkdownRenderer file content in remote sessions', () => {
+  it.each([
+    ['awb', { workingDir: '/data/operators/u/workspaces/p', origin: { kind: 'awb' } }],
+    ['ssh project', { workingDir: 'ssh://host-1/srv/p', origin: { kind: 'awb' } }],
+  ] as const)('rewrites a relative image without currentSessionId (%s)', (_label, ctx) => {
+    fileCtx = ctx;
+    const view = render(<MarkdownRenderer workingDir="/data/operators/u/workspaces/p/docs" content="![图](images/a.png)" />);
+    const src = view.container.querySelector('img')?.getAttribute('src') ?? '';
+    const parsed = parseRemoteMediaUrl(src);
+    expect(parsed?.origin).toEqual({ kind: 'awb', workdir: ctx.workingDir });
+    expect(parsed?.origUrl).toContain(encodeURIComponent('/data/operators/u/workspaces/p/docs/images/a.png'));
   });
 });

@@ -4909,6 +4909,8 @@ export function CCAgentSessionView({
                       pending={pendingPlanReview}
                       viewerState={planViewerState}
                       workingDir={session?.workingDir ?? ''}
+                      sessionId={sessionId}
+                      remoteHostId={session?.remoteHostId}
                       lastExpandedState={lastExpandedPlanViewerState}
                       onStateChange={setPlanViewerState}
                       onPlanContentChange={updatePlanContent}

@@ -19,6 +19,7 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('@/features/device-link/remoteProjectsStore', () => ({
   getSessionDeviceId: () => undefined,
+  remoteProjectsStore: { subscribe: () => () => {} },
 }));
 
 vi.mock('@/lib/toast', () => ({

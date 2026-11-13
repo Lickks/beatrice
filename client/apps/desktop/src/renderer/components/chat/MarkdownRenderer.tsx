@@ -1899,17 +1899,13 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
   // 会话 → undefined,改写为 no-op。origin 从 ChatSessionFileContext 取(provider
   // 在 MessageStream 顶层统一订阅 remoteProjectsStore,origin-injection race 在那里
   // 处理;context 更新穿透 MessageItem/AssistantMessage 的 memo,deviceId 一就位本
-  // 气泡即重渲)。门控 currentSessionId:TextLightbox 等挂在聊天树内、但渲染的是
-  // "文件内容"而非会话消息的调用方不传 currentSessionId,此时不做远程改写,与引入
-  // context 前行为一致。ssh 的 workdir 取 context 的 workingDir(与 props 的
-  // workingDir 同源,聊天调用方都由 session 传入)。
+  // 气泡即重渲)。聊天流外没有 provider 时 context 是 local 默认值,改写为 no-op;
+  // 文稿浏览器、审查结果、右栏面板等渲染远程会话里的文件内容,同样按这里改写。
+  // ssh 的 workdir 取 context 的 workingDir(会话工作目录)。
   const sessionFileCtx = useChatSessionFile();
   const remoteMediaOrigin = useMemo(
-    () =>
-      currentSessionId
-        ? toRemoteMediaOrigin(sessionFileCtx.origin, sessionFileCtx.workingDir)
-        : undefined,
-    [currentSessionId, sessionFileCtx],
+    () => toRemoteMediaOrigin(sessionFileCtx.origin, sessionFileCtx.workingDir),
+    [sessionFileCtx],
   );
   // F1: text-local <a> click → open TextLightbox with the resolved abs path.
   const [textLightboxFile, setTextLightboxFile] = useState<{
@@ -2197,7 +2193,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer(props: MarkdownRe
     // images/documents/video and rejects MP3. Preserve the encoded path and
     // select the handler before wrapping the URL for a remote source device.
     const playable = node.kind === 'audio' ? normalized.replace(/^xdt-file:/, 'xdt-audio:') : normalized;
-    const src = rewriteToRemoteMediaOrigin(playable, props.currentSessionId ? toRemoteMediaOrigin(sessionFileCtx.origin, sessionFileCtx.workingDir) : undefined);
+    const src = rewriteToRemoteMediaOrigin(playable, toRemoteMediaOrigin(sessionFileCtx.origin, sessionFileCtx.workingDir));
     return node.kind === 'audio' ? <InlineXdtAudioPlayer src={src} /> : <ChatVideoView src={src} filename={richString(node, 'alt', 'video')} variant="tool-output" sessionId={props.currentSessionId} />;
   };
   const parts = useMemo(() => props.renderRichAnswers ? splitRichAnswer(source) : [], [source, props.renderRichAnswers]);

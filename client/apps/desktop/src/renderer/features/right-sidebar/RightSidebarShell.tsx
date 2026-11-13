@@ -70,6 +70,7 @@ import {
   setTerminalHostWorkdir,
   useWorkspaceTerminalBucket,
 } from '@/features/workspace-terminal/actions';
+import { ChatSessionFileProvider, useChatSessionFileValue } from '@/components/chat/ChatSessionFileContext';
 import { useTerminalDock } from '@/features/workspace-terminal/useTerminalDock';
 import { Terminal as TerminalIcon } from 'lucide-react';
 import { SidebarTabOverview, type TabOverviewItem } from './TabOverview';
@@ -1054,6 +1055,9 @@ function PluginBodyHost({
   // 否则 null → defaultState 兜底)。TabBar 渲染 TabPill 时也走同一 helper,保证
   // body / pill 两边看到的 state 形状一致。
   const hydratedState = useMemo(() => hydrateTabState(plugin, tab.state), [plugin, tab.state]);
+  // 右栏面板(子 agent 对话、审查里的 md 预览等)复用聊天组件渲染会话文件,和聊天流
+  // 一样要知道文件在哪台机器上,远程会话的图片才会去 Server / 远端取。
+  const sessionFileValue = useChatSessionFileValue(sessionId ?? undefined, workdir, remoteHostId);
 
   // 内置浏览器页签不在前台时不用 display:none：那会把 webview 缩成 0×0，agent 截图拿到空图、
   // 点击落空。挪到可视区外保留面板尺寸，guest 照常渲染；其它页签仍按 display:none 隐藏。
@@ -1065,12 +1069,14 @@ function PluginBodyHost({
     >
       {plugin ? (
         <TabBodyErrorBoundary tabId={tab.id} tabKind={tab.kind} t={t}>
-          <plugin.TabBody
-            state={hydratedState}
-            ctx={ctx}
-            active={active}
-            shellVisible={shellVisible}
-          />
+          <ChatSessionFileProvider value={sessionFileValue}>
+            <plugin.TabBody
+              state={hydratedState}
+              ctx={ctx}
+              active={active}
+              shellVisible={shellVisible}
+            />
+          </ChatSessionFileProvider>
         </TabBodyErrorBoundary>
       ) : (
         <PlaceholderBody tab={tab} t={t} />
