@@ -238,10 +238,12 @@ export interface MakerSendTransactionDeps {
   rollbackUserPromptPreview?(sessionId: string, clientId: string | undefined, source: string): void;
   isSessionRunningError(err: unknown): boolean;
   /**
-   * session-agent-switch:lazy-create 前用 DB 行(真源)校正 createOpts。
-   * 切换后 renderer/队列里可能残留旧 agentKind / 旧 resumeSessionId 的 createOpts,
-   * 用它 spawn 会把消息发回旧引擎且丢交接注入;此钩子读 sessions 行,发现漂移时
-   * 原地覆写 agentKind/model/resumeSessionId/providerId。undefined = 不校正(测试用)。
+   * lazy-create 与 Orca rehydrate 重建会话前,用 DB 行(真源)校正 createOpts。
+   * renderer/队列里的 createOpts 可能残留旧 agentKind / 旧 resumeSessionId(agent
+   * 切换后),AWB/SSH 会话更是根本不带可用的 resume 标识(本地只存 `awb:` 绑定,真
+   * resume id 在 Server);不经此钩子就 spawn,会把消息发回旧引擎,或开出一条丢了
+   * 全部上下文的新对话。此钩子读 sessions 行,原地覆写 agentKind/model/
+   * resumeSessionId/providerId 等执行字段。undefined = 不校正(测试用)。
    */
   reconcileCreateOptsWithDb?(sessionId: string, createOpts: CreateOpts): Promise<void>;
   /**
@@ -536,6 +538,11 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
     }
     await loadExtraDirsIfNeeded(sessionId, createOpts, 'active-orca-rehydrate');
     try {
+      // 重建 = close + bootstrap,和 lazy-create 一样要先按 DB 行补齐 resume 等执行字段。
+      // 漏了这步,对话中途由 AI 自己 start_team 开协同的 Lead 下一条消息会开成全新对话
+      // (AWB 会话 createOpts 里只有 `awb:` 绑定,resume id 要从 Server 取)。
+      // 放在 close 之前:校正失败时旧会话还在,本次按 REHYDRATE_FAILED 报错而不是丢上下文。
+      await deps.reconcileCreateOptsWithDb?.(sessionId, createOpts);
       const session = await deps.withRehydrateCloseSuppressed(sessionId, async () => {
         await deps.closeSession(sessionId);
         // close 后重新 bootstrap，避免旧 SDK handle 缺 Orca MCP vendorOptions。

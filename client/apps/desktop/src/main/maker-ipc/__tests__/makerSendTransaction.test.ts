@@ -1276,6 +1276,71 @@ describe('maker SEND transaction', () => {
     expect(newSession.send).toHaveBeenCalled();
   });
 
+  // 对话中途 AI 自己 start_team 开协同后,Lead 的活会话没装协同 MCP,下一条消息走 rehydrate。
+  // AWB 会话 createOpts 里没有可用的 resume id(本地只存 `awb:` 绑定),必须像 lazy-create
+  // 一样先按 DB 行校正,否则重建出一条丢光上下文的新对话(1.7.0 生产实报)。
+  it.each([
+    { agentKind: 'claude-code' as const, resumeId: '345b77c1-bcf1-4227-a606-8bdb4bc3aecb' },
+    { agentKind: 'codex' as const, resumeId: '019a3f2e-7c1d-7e55-9a40-5c2b8f1d0e11' },
+  ])('rehydrate resumes the $agentKind Lead from the DB-reconciled resume id', async ({ agentKind, resumeId }) => {
+    const oldSession = createSession({ id: 'orca-session', workDir: 'awb://repo', remoteHostId: 'awb' });
+    const reconcileCreateOptsWithDb = vi.fn(async (_sid: string, co: MakerSessionCreateOpts) => {
+      co.resumeSessionId = resumeId;
+    });
+    const { deps } = createDeps({
+      getSession: vi.fn(() => oldSession),
+      isOrcaMcpHydrated: vi.fn(() => false),
+      synthesizeOrcaVendorOptionsFromDb: vi.fn(async () => true),
+      reconcileCreateOptsWithDb,
+    });
+    const transaction = createMakerSendTransaction(deps);
+
+    await expect(
+      transaction.sendToAgentAccepted('orca-session', 'hello', {
+        id: 'orca-session',
+        agentKind,
+        workingDir: 'awb://repo',
+        remoteHostId: 'awb',
+        resumeSessionId: 'awb:sess_916aebd6311d4ccb',
+        orcaRole: 'lead',
+      }),
+    ).resolves.toMatchObject({ accepted: true });
+
+    expect(reconcileCreateOptsWithDb).toHaveBeenCalledOnce();
+    expect(reconcileCreateOptsWithDb.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(deps.closeSession).mock.invocationCallOrder[0],
+    );
+    expect(deps.bootstrapSession).toHaveBeenCalledWith(
+      expect.objectContaining({ agentKind, resumeSessionId: resumeId, orcaRole: 'lead' }),
+    );
+  });
+
+  it('keeps the live Lead and reports REHYDRATE_FAILED when DB reconcile fails', async () => {
+    const oldSession = createSession({ id: 'orca-session', workDir: 'awb://repo', remoteHostId: 'awb' });
+    const { deps } = createDeps({
+      getSession: vi.fn(() => oldSession),
+      isOrcaMcpHydrated: vi.fn(() => false),
+      synthesizeOrcaVendorOptionsFromDb: vi.fn(async () => true),
+      reconcileCreateOptsWithDb: vi.fn(async () => {
+        throw new Error('session_get failed');
+      }),
+    });
+    const transaction = createMakerSendTransaction(deps);
+
+    await expect(
+      transaction.sendToAgentAccepted('orca-session', 'hello', {
+        id: 'orca-session',
+        agentKind: 'claude-code',
+        workingDir: 'awb://repo',
+        remoteHostId: 'awb',
+      }),
+    ).resolves.toMatchObject({ accepted: false, reason: 'REHYDRATE_FAILED' });
+
+    expect(deps.closeSession).not.toHaveBeenCalled();
+    expect(deps.bootstrapSession).not.toHaveBeenCalled();
+    expect(oldSession.send).not.toHaveBeenCalled();
+  });
+
   it('returns rehydrate failure without sending when active Orca rehydrate fails', async () => {
     const oldSession = createSession({ id: 'orca-session', workDir: 'C:\\repo' });
     const { deps } = createDeps({
