@@ -461,6 +461,8 @@ USER_TOOLS = frozenset({
     "autopilot_create", "autopilot_delete", "autopilot_get", "autopilot_list", "autopilot_runs",
     "autopilot_trigger", "autopilot_trigger_add", "autopilot_trigger_delete", "autopilot_trigger_rotate_url",
     "autopilot_trigger_update", "autopilot_update",
+    "template_list", "template_get", "template_preview", "template_install", "template_installs_list",
+    "template_install_undo",
 })
 
 

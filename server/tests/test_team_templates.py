@@ -442,6 +442,36 @@ def test_employee_tools_install_and_undo(env: Env) -> None:
     assert [x["name"] for x in r.json()["result"]["removed"]] == ["Dev 2"]
 
 
+def test_solo_user_lists_installs_and_undoes_templates_as_themselves(env: Env) -> None:
+    ids = env.build()
+    tpl = env.publish(ids, employee_ids=[ids["dev"]], skill_ids=[], squad_ids=[], project_ids=[],
+                      autopilot_ids=[], goal_ids=[]).json()["result"]
+
+    def solo(user: dict) -> str:
+        r = env.h.client.post("/team/v1/me/solo-token", json={"session_id": "solo-1"}, headers=user["headers"])
+        assert r.status_code == 200, r.text
+        return r.json()["result"]["token"]
+
+    alice, bob = solo(env.alice), solo(env.bob)
+    assert [t["id"] for t in env.tool(alice, "template_list", {}).json()["result"]["templates"]] == [tpl["id"]]
+    assert env.tool(alice, "template_get", {"template_id": tpl["id"]}).status_code == 200
+    pv = env.tool(alice, "template_preview", {"template_id": tpl["id"], "space": "dst"}).json()["result"]
+    assert {i["key"] for i in pv["items"]} == {"e1"}
+    # dst 的普通成员看得见安装工具，但装不了（和界面一样只有 owner / admin 能装）
+    r = env.tool(bob, "template_install", {"template_id": tpl["id"], "space": "dst", "engine": "codex",
+                                           "model": "gpt-x"})
+    assert (r.status_code, r.json()["code"]) == (403, "template_install_forbidden")
+    r = env.tool(alice, "template_install", {"template_id": tpl["id"], "space": "dst", "engine": "codex",
+                                             "model": "gpt-x", "names": {"e1": "Dev Solo"}})
+    assert r.status_code == 200, r.text
+    emp = r.json()["result"]["created"]["employees"][0]
+    assert env.req("GET", f"/employees/{emp['id']}")["owner_id"] == env.alice["id"]
+    [rec] = env.tool(alice, "template_installs_list", {"space": "dst"}).json()["result"]["installs"]
+    r = env.tool(alice, "template_install_undo", {"install_id": rec["id"], "space": "dst"})
+    assert r.status_code == 200, r.text
+    assert [x["name"] for x in r.json()["result"]["removed"]] == ["Dev Solo"]
+
+
 def test_startup_drops_retired_install_columns() -> None:
     """旧库的安装记录表带 NOT NULL 的 engine / model：启动时删掉，新记录才插得进去；存量行补上版本和状态。"""
     from sqlalchemy import inspect, text
