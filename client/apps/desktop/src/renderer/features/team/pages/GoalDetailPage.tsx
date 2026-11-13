@@ -30,7 +30,7 @@ import { TeamPage } from '../components/TeamPage';
 import { TeamTip } from '../components/TeamTip';
 import { TimeLabel } from '../components/TimeLabel';
 import { goalApi } from '../goals/goalApi';
-import { GoalPausedTag, GoalStatusIcon } from '../goals/GoalBits';
+import { GoalPausedTag, GoalSituationIcon, GoalStatusIcon } from '../goals/GoalBits';
 import { sendOnEnter, useGoalErrorText } from '../goals/GoalActionBits';
 import { MergeProtectionLines, MergeRequests } from '../goals/MergeRequests';
 import { CountPill, DoneConditions, EditGoalSectionsDialog, Fold, GOAL_DONE_WHEN_ID, GoalSectionsView, RowChevron } from '../goals/GoalSections';
@@ -307,6 +307,32 @@ function WaitingOn({ wait, issues }: { wait: Extract<GoalWait, { kind: 'waiting'
   );
 }
 
+/** 「卡在 2 件事上」下面逐件列：要谁做什么、是哪个任务、目标下还有哪些任务在等它 */
+function Blockers({ goal }: { goal: GoalDetail }) {
+  const { t } = useTranslation('teamGoals');
+  const catalog = useIssueCatalog();
+  if (goal.paused || goal.blockers.length === 0) return null;
+  const ident = (id: string) => goal.issues.find((i) => i.id === id)?.identifier ?? '';
+  return (
+    <ul aria-label={t('blockers.label')} className="mt-1.5 space-y-1 pl-7 text-sm text-[var(--text-secondary)]" data-testid="goal-blockers">
+      {goal.blockers.map((b) => (
+        <li key={b.issue_id} className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+          <span aria-hidden>·</span>
+          <span className="text-[var(--text-primary)]">{b.ask || t('blockers.noAsk')}</span>
+          {b.owner_type && b.owner_id && (
+            <span className="inline-flex items-center gap-1">
+              <ActorAvatar type={b.owner_type} id={b.owner_id} hoverCard />
+              {catalog.actorName(b.owner_type, b.owner_id)}
+            </span>
+          )}
+          <MentionChip kind="issue" id={b.issue_id} label={`${b.identifier} ${b.title}`} />
+          {b.waiting.length > 0 && <span>{t('blockers.waiting', { list: b.waiting.map(ident).filter(Boolean).join('、') })}</span>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** 标题下一行：状态、暂停、现在在干什么（时间用 fmtTime）、第几轮、换路阶梯 */
 function StatusLine({ goal }: { goal: GoalDetail }) {
   const { t } = useTranslation('teamGoals');
@@ -319,13 +345,23 @@ function StatusLine({ goal }: { goal: GoalDetail }) {
   else if (wait?.kind === 'work') text = t('wait.work', { n: wait.iteration, runs: wait.runs });
   else if (wait?.kind === 'evaluating') text = t('wait.evaluating', { n: wait.iteration });
   else if (wait) text = t(`wait.${wait.kind}`);
+  // 卡住了又查得出卡在哪几件事上：这句话换成件数，具体在下面列
+  if (wait?.kind === 'stalled' && goal.blockers.length > 0) text = t('blockers.count', { count: goal.blockers.length });
+  const situation = wait?.kind === 'stalled' ? 'stalled' : wait?.kind === 'waiting' ? 'waiting' : null;
   // 「在干什么」里已经带轮次的就不再单写
   const latest = wait && 'iteration' in wait ? null : goal.iterations[0];
   const parts: ReactNode[] = [
-    <span key="status" className="flex items-center gap-1">
-      <GoalStatusIcon status={goal.status} />
-      {t(`status.${goal.status}`)}
-    </span>,
+    situation ? (
+      <span key="status" className="flex items-center gap-1" data-situation={situation}>
+        <GoalSituationIcon situation={situation} />
+        {t(`situation.${situation}`)}
+      </span>
+    ) : (
+      <span key="status" className="flex items-center gap-1">
+        <GoalStatusIcon status={goal.status} />
+        {t(`status.${goal.status}`)}
+      </span>
+    ),
     goal.paused && <GoalPausedTag key="paused" />,
     text && <span key="wait">{text}</span>,
     latest && <span key="round">{t('iteration.seq', { n: latest.seq })}</span>,
@@ -502,6 +538,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
           <h1 className="min-w-0 flex-1 text-xl font-semibold leading-snug">{goal.title}</h1>
         </div>
         <StatusLine goal={goal} />
+        <Blockers goal={goal} />
         {goal.description && (
           <div className="mt-3 pl-7 text-sm">
             <MarkdownRenderer content={goal.description} workingDir="" />

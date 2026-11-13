@@ -753,6 +753,12 @@ GOAL_WORKFLOW = (
     "are notified. The platform wakes you when one of those issues changes or gets a reply, when work is delivered or "
     "fails, when a human comments on the goal, or at `until` — not before. Do not fill a wait with documents nobody "
     "asked for, drafts or a restated plan.\n"
+    "- **Ask a person once, keep asks current.** Before asking someone for something, check the blocked issues under "
+    "this goal: if one already asks for it, do not create another issue or ask again. Every time you wake, go over the "
+    "blocked issues: when what one waits on may already be fixed (an environment or platform error, something a "
+    "human said on the goal), rerun or recheck it and move it off `blocked` yourself. When a human answers on the "
+    "goal, apply the answer to the issues it concerns (unblock, rerun, reassign, or block again with the new ask) so "
+    "they never have to answer in each issue.\n"
     "- Never merge into or push to a project's default branch yourself. When a branch is ready, have "
     "`merge_request_create` called; the platform has it reviewed against the goal and merges it if it passes.\n"
     "- **Before you submit, audit.** Treat completion as unproven. For every done condition, find the evidence that "
@@ -890,6 +896,17 @@ def _since_last(session: Session, goal: tm.TeamGoal, run: tm.TeamRun) -> str:
                      f"{r.content.strip()[:1200]}" for r in rows)
 
 
+def _blocker_lines(session: Session, goal: tm.TeamGoal) -> str:
+    from awb_cp.team.goals import goal_blockers
+
+    out = []
+    for b in goal_blockers(session, goal):
+        who = display_name(session, b["owner_id"]) if b["owner_id"] else "nobody named"
+        waiting = f" ({len(b['waiting'])} other issue(s) wait on it)" if b["waiting"] else ""
+        out.append(f"- {b['identifier']} {b['title']}: waits on {who}: {b['ask'] or '(no ask given)'}{waiting}")
+    return "\n".join(out)
+
+
 def _work_lines(session: Session, goal: tm.TeamGoal) -> str:
     """目标下的任务：状态、负责人、所在项目、分支、最近一次运行改过的文件；加上合并请求。评估看这些去核对。"""
     from awb_cp.team.prompts import _format_resource  # noqa: PLC2701
@@ -1008,6 +1025,9 @@ def goal_prompt(session: Session, run: tm.TeamRun) -> str:
     since = _since_last(session, goal, run)
     if since:
         out += f"Since the last iteration:\n{since}\n\n"
+    blockers = _blocker_lines(session, goal)
+    if blockers:
+        out += f"The goal is blocked on (root causes; the other blocked issues wait on these):\n{blockers}\n\n"
     issues = list(session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.goal_id == goal.id)
                                   .order_by(tm.TeamIssue.created_at.desc()).limit(40)))
     if issues:

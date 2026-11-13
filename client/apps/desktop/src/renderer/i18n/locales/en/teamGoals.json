@@ -293,5 +293,15 @@
     "auditDone": "submitted the completion audit",
     "tokens": "{{tokens}} tokens",
     "waited": "now waiting"
+  },
+  "situation": {
+    "stalled": "Blocked",
+    "waiting": "Waiting"
+  },
+  "blockers": {
+    "label": "Blocked on",
+    "count": "Blocked on {{count}} thing(s)",
+    "waiting": "{{list}} wait on it",
+    "noAsk": "no ask given"
   }
 }

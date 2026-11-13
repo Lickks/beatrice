@@ -290,5 +290,15 @@
     "auditDone": "완료 감사 제출",
     "tokens": "{{tokens}} token",
     "waited": "대기로 전환"
+  },
+  "situation": {
+    "stalled": "막힘",
+    "waiting": "대기 중"
+  },
+  "blockers": {
+    "label": "막힌 원인",
+    "count": "{{count}}건에서 막혀 있음",
+    "waiting": "{{list}}이(가) 이것을 기다림",
+    "noAsk": "요청 내용 없음"
   }
 }

@@ -11,12 +11,41 @@ import { StatusIcon } from '../issues/icons';
 import type { TeamStatus } from '../issues/types';
 import { ActorAvatar, ActorFace } from '../avatar/ActorAvatar';
 import { OptionsPicker, PropertyButton, type PickerOption } from '../issues/pickers';
-import { GOAL_STATUS_LOOK, type GoalStatus, useGoals } from './model';
+import { GOAL_STATUS_LOOK, type GoalSituation, type GoalStatus, useGoals } from './model';
+
+const BLOCKED_COLOR = '#d91f37';
 
 export function GoalStatusIcon({ status, className }: { status: GoalStatus; className?: string }) {
   const look = GOAL_STATUS_LOOK[status];
   // 只借状态圈的形状和颜色（待检查画 3/4 圈要 key）
   return <StatusIcon status={{ key: look.key, category: look.category, color: look.color } as TeamStatus} className={className} />;
+}
+
+/** 阻塞用任务「阻塞」那个红圈；等待中借推进中的圈。 */
+export function GoalSituationIcon({ situation, className }: { situation: GoalSituation; className?: string }) {
+  return situation === 'stalled' ? (
+    <StatusIcon status={{ key: 'blocked', category: 'started', color: BLOCKED_COLOR } as TeamStatus} className={className} />
+  ) : (
+    <GoalStatusIcon status="running" className={className} />
+  );
+}
+
+/** 推进中的目标眼下卡住了 / 在等：列表行标题旁的小标 */
+export function GoalSituationTag({ situation, className }: { situation: GoalSituation; className?: string }) {
+  const { t } = useTranslation('teamGoals');
+  return (
+    <span
+      className={cn(
+        'inline-flex h-5 shrink-0 items-center gap-1 rounded-full px-1.5 text-xs font-medium',
+        situation === 'stalled' ? 'bg-[var(--error-bg)] text-[var(--error-fg)]' : 'bg-[var(--surface-hover)] text-[var(--text-secondary)]',
+        className,
+      )}
+      data-testid="goal-situation-tag"
+    >
+      <GoalSituationIcon situation={situation} className="h-3 w-3" />
+      {t(`situation.${situation}`)}
+    </span>
+  );
 }
 
 /** 暂停：和「等你处理」同一个橙，不是错误。 */

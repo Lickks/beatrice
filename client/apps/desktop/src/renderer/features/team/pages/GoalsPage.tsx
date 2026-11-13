@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { CreateGoalDialog } from '../goals/CreateGoalDialog';
-import { GoalPausedTag, GoalStatusIcon } from '../goals/GoalBits';
+import { GoalPausedTag, GoalSituationTag, GoalStatusIcon } from '../goals/GoalBits';
 import { groupGoals, useGoals } from '../goals/model';
 import { EmptyState } from '../inbox/EmptyState';
 import { ActorAvatar } from '../avatar/ActorAvatar';
@@ -73,6 +73,7 @@ function Goals({ spaceId }: { spaceId: string }) {
                       <span className="flex min-w-0 flex-1 items-center gap-2">
                         <span className="truncate" title={g.title}>{g.title}</span>
                         {g.paused && <GoalPausedTag />}
+                        {g.situation && <GoalSituationTag situation={g.situation} />}
                       </span>
                       <span className="flex w-36 shrink-0 items-center gap-1.5 truncate text-[var(--text-secondary)]">
                         <ActorAvatar name={g.owner_name} type={g.owner_type} id={g.owner_id} hoverCard />

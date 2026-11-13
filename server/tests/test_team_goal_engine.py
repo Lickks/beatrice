@@ -976,3 +976,35 @@ def test_three_rounds_in_a_row_that_never_ran_pause_the_goal() -> None:
     finish(e, latest(e, gid).run_id, status="failed", failure="runtime_offline")
     step(e, gid)
     assert e.get(gid).paused_at is None
+
+
+def test_blockers_list_the_root_causes_once_with_what_waits_on_them() -> None:
+    e = Env()
+    gid = e.goal()["id"]
+    step(e, gid)
+    token = token_for(e, latest(e, gid).run_id)
+    env = e.tool(token, "issue_create", {"title": "fix the environment"})
+    api = e.tool(token, "issue_create", {"title": "points api"})
+    refund = e.tool(token, "issue_create", {"title": "refunds"})
+    doing = e.tool(token, "issue_create", {"title": "in flight"})
+    report = e.tool(token, "issue_create", {"title": "report"})
+    e.tool(token, "issue_status", {"issue_id": env["id"], "status": "blocked", "unblock_owner_type": "member",
+                                   "unblock_owner_id": e.bob["id"], "unblock_ask": "fix stdout_cap"})
+    for waiting in (api, refund):
+        e.tool(token, "issue_status", {"issue_id": waiting["id"], "status": "blocked", "waiting_issue_id": env["id"]})
+    e.tool(token, "issue_status", {"issue_id": doing["id"], "status": "in_progress"})
+    # 等的是一个还在做的任务：不算卡住
+    e.tool(token, "issue_status", {"issue_id": report["id"], "status": "blocked", "waiting_issue_id": doing["id"]})
+    d = e.detail(gid)
+    assert d["blockers"] == [{"issue_id": env["id"], "identifier": env["identifier"], "title": "fix the environment",
+                              "owner_type": "member", "owner_id": e.bob["id"], "ask": "fix stdout_cap",
+                              "waiting": [api["id"], refund["id"]]}]
+    with e.h.ctx.session() as s:
+        prompt = goal_prompt(s, s.get(tm.TeamRun, latest(e, gid).run_id))
+    assert "The goal is blocked on" in prompt and "fix stdout_cap" in prompt and "2 other issue(s)" in prompt
+    # 上一轮没进展卡住了：列表和详情都说「卡住了」
+    finish(e, latest(e, gid).run_id)
+    step(e, gid)
+    e.set_goal(gid, wait_json={"issues": [], "until": None, "reason": "", "since": iso(), "woke": False, "stuck": True})
+    assert e.detail(gid)["situation"] == "stalled"
+    assert e.req("GET", f"/spaces/{e.space}/goals").json()["result"][0]["situation"] == "stalled"

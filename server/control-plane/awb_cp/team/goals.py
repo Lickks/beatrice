@@ -129,8 +129,17 @@ def goal_views(session: Session, goals: list[tm.TeamGoal]) -> list[dict[str, Any
             "paused": bool(g.paused_at) and g.status == "running", "paused_at": g.paused_at, "pause_reason": g.pause_reason,
             "pause_detail": g.pause_detail_json, "achieved_at": g.achieved_at,
             "evaluated": evaluated.get(g.id),
+            # 眼下的处境：stalled = 上一轮没进展卡住了，waiting = 负责人交代了在等；其余为空
+            "situation": _situation(g),
         })
     return out
+
+
+def _situation(goal: tm.TeamGoal) -> str | None:
+    wait = goal.wait_json or {}
+    if goal.status not in OPEN or goal.paused_at or not wait or wait.get("woke"):
+        return None
+    return "stalled" if wait.get("stuck") else "waiting"
 
 
 def goal_view(session: Session, goal: tm.TeamGoal) -> dict[str, Any]:
@@ -188,6 +197,36 @@ def last_evaluation(session: Session, goal_id: str) -> dict[str, Any] | None:
         return None
     return {**dict(row.verdict_json), "iteration": int(row.seq), "run_id": row.evaluation_run_id,
             "at": row.finished_at or row.started_at}
+
+
+def goal_blockers(session: Session, goal: tm.TeamGoal) -> list[dict[str, Any]]:
+    """目标卡在哪几件事上：目标下阻塞的任务沿「在等哪个任务」往上找，找到要人 / 数字员工做事的那一个（根）。
+    同一个根只列一次，等它的任务挂在 ``waiting``；链子尽头的任务没阻塞（还在做）就不算卡住。"""
+    from awb_cp.team.issues import identifier, is_blocked
+
+    roots: dict[str, dict[str, Any]] = {}
+    issues = session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.goal_id == goal.id)
+                             .order_by(tm.TeamIssue.number))
+    for issue in issues:
+        if not is_blocked(session, issue.space_id, issue.status):
+            continue
+        cur, seen = issue, {issue.id}
+        while cur is not None and (cur.unblock_json or {}).get("issue_id"):
+            nxt = session.get(tm.TeamIssue, cur.unblock_json["issue_id"])
+            cur = nxt if nxt is not None and nxt.id not in seen and is_blocked(session, nxt.space_id, nxt.status) \
+                else None
+            if cur is not None:
+                seen.add(cur.id)
+        if cur is None:
+            continue
+        u = cur.unblock_json or {}
+        root = roots.setdefault(cur.id, {
+            "issue_id": cur.id, "identifier": identifier(session, cur), "title": cur.title,
+            "owner_type": u.get("owner_type"), "owner_id": u.get("owner_id"), "ask": u.get("ask") or "",
+            "waiting": []})
+        if issue.id != cur.id:
+            root["waiting"].append(issue.id)
+    return list(roots.values())
 
 
 def issue_tree(session: Session, goal: tm.TeamGoal) -> list[dict[str, Any]]:
@@ -292,6 +331,7 @@ def goal_detail(session: Session, goal: tm.TeamGoal) -> dict[str, Any]:
     view["wait"] = wait_state(session, goal)
     view["usage"] = goal_usage(session, goal)
     view["issues"] = issue_tree(session, goal)
+    view["blockers"] = goal_blockers(session, goal) if goal.status in OPEN else []
     view["updates"] = [update_view(session, u) for u in session.scalars(
         select(tm.TeamGoalUpdate).where(tm.TeamGoalUpdate.goal_id == goal.id).order_by(tm.TeamGoalUpdate.created_at))]
     view["merge_requests"] = goal_merge_requests(session, goal.id)

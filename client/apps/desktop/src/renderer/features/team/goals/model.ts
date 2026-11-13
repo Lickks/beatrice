@@ -145,6 +145,8 @@ export interface TeamGoal {
   achieved_at: string | null;
   /** 最近一次评估满足了几条 / 共几条；没评估过 null */
   evaluated: { met: number; total: number } | null;
+  /** 眼下的处境（goals._situation）：上一轮没进展卡住了 / 负责人交代了在等；其余为空 */
+  situation: GoalSituation | null;
   issue_count: number;
   created_at: string;
   updated_at: string;
@@ -271,7 +273,21 @@ export interface GoalUsage {
   projected_exhaust_at?: string | null;
 }
 
+export type GoalSituation = 'stalled' | 'waiting';
+
+/** 目标卡在的一件事（goals.goal_blockers）：要人做事的那个阻塞任务，以及在等它的目标下任务 */
+export interface GoalBlocker {
+  issue_id: string;
+  identifier: string;
+  title: string;
+  owner_type: 'member' | 'employee' | null;
+  owner_id: string | null;
+  ask: string;
+  waiting: string[];
+}
+
 export interface GoalDetail extends TeamGoal {
+  blockers: GoalBlocker[];
   issues: GoalIssue[];
   updates: GoalUpdate[];
   usage: GoalUsage | null;

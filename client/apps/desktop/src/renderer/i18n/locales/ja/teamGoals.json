@@ -290,5 +290,15 @@
     "auditDone": "完了監査を提出",
     "tokens": "{{tokens}} token",
     "waited": "待機に移行"
+  },
+  "situation": {
+    "stalled": "ブロック",
+    "waiting": "待機中"
+  },
+  "blockers": {
+    "label": "止まっている原因",
+    "count": "{{count}} 件で止まっています",
+    "waiting": "{{list}} がこれを待っています",
+    "noAsk": "依頼内容なし"
   }
 }

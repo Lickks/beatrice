@@ -290,5 +290,15 @@
     "auditDone": "交了完成審計",
     "tokens": "{{tokens}} token",
     "waited": "轉為等待"
+  },
+  "situation": {
+    "stalled": "阻塞",
+    "waiting": "等待中"
+  },
+  "blockers": {
+    "label": "卡在哪",
+    "count": "卡在 {{count}} 件事上",
+    "waiting": "{{list}} 在等它",
+    "noAsk": "沒寫要做什麼"
   }
 }

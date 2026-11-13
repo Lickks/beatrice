@@ -43,7 +43,7 @@ const goal = (over: Partial<TeamGoal>): TeamGoal => ({
   due_date: null, stall_threshold: 3, ladder_level: 0, no_progress: 0, evaluation_streak: 0,
   next_iteration_at: null, pending_reasons: [], iteration_count: 0, issue_count: 0,
   token_budget: null, paused: false, paused_at: null, pause_reason: null, pause_detail: null,
-  achieved_at: null, evaluated: null,
+  achieved_at: null, evaluated: null, situation: null,
   created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z', ...over,
 });
 
@@ -284,6 +284,7 @@ describe('GoalDetailPage', () => {
       burn_per_day: 2000, budget: { goal_id: 'g1', limit: 10000, used: 3000 }, projected_exhaust_at: '2026-10-20T00:00:00Z',
     },
     merge_requests: [],
+    blockers: [],
     issues: [
       { id: 'i1', identifier: 'S-1', title: 'RTL', status: 'in_progress', parent_id: null, creator_type: 'employee', creator_id: 'e1', assignee_type: 'employee', assignee_id: 'e1' },
       { id: 'i2', identifier: 'S-2', title: 'Lint', status: 'todo', parent_id: 'i1', creator_type: 'member', creator_id: 'u1', assignee_type: null, assignee_id: null },
@@ -481,6 +482,24 @@ describe('GoalDetailPage', () => {
     expect(waiting.textContent).toContain('wait.waitUntil');
     expect(waiting.getAttribute('title')).toBe('needs repo access');
     expect(screen.queryByTestId('goal-paused-banner')).toBeNull();
+  });
+
+  it('a blocked goal leads with 阻塞 and lists the root causes with what waits on them', async () => {
+    respond({
+      '/team/v1/goals/g1': detail({
+        wait: { kind: 'stalled', since: '2026-11-12T04:00:00Z' },
+        blockers: [{ issue_id: 'i9', identifier: 'S-9', title: 'Env', owner_type: 'member', owner_id: 'u1', ask: 'fix stdout_cap', waiting: ['i1', 'i2'] }],
+      }),
+    });
+    renderAt('/team/s1/goals/g1');
+    const wait = await screen.findByTestId('goal-wait');
+    expect(wait.querySelector('[data-situation="stalled"]')?.textContent).toContain('situation.stalled');
+    expect(wait.textContent).toContain('blockers.count');
+    expect(wait.textContent).not.toContain('status.running');
+    const blockers = screen.getByTestId('goal-blockers');
+    expect(blockers.textContent).toContain('fix stdout_cap');
+    expect(blockers.textContent).toContain('S-9 Env');
+    expect(blockers.textContent).toContain('blockers.waiting');
   });
 
   it('a stalled goal says the last round moved nothing and it goes on when something happens', async () => {
