@@ -252,10 +252,14 @@ def status_is_handoff(session: Session, space_id: str, status: str) -> bool:
     return category == CATEGORY_STARTED and status != "in_progress"
 
 
-def _deliver_to(reason: str, notif_type: str, handoff: bool) -> bool:
-    if reason != "delegated" or notif_type in DELEGATED_ALWAYS:
+def _deliver_to(reason: str, notif_type: str, handoff: bool, in_goal: bool) -> bool:
+    """代理订阅只收 :data:`DELEGATED_ALWAYS` 和进入交接状态的状态变化；目标下的任务归负责人验收，代理人只收 @，
+    其余收口到目标（暂停、达成、每日进展；要他动手的走解阻请求，ADR-0047）。"""
+    if reason != "delegated":
         return True
-    return notif_type == "status_changed" and handoff
+    if in_goal:
+        return notif_type == "mentioned"
+    return notif_type in DELEGATED_ALWAYS or (notif_type == "status_changed" and handoff)
 
 
 def _notify_issue_subscribers(
@@ -269,7 +273,7 @@ def _notify_issue_subscribers(
         uid = sub.user_id
         if uid == actor_id or uid in exclude:
             continue
-        if not _deliver_to(sub.reason, notif_type, handoff):
+        if not _deliver_to(sub.reason, notif_type, handoff, bool(issue.goal_id)):
             suppressed.add(uid)
             continue
         if notify(session, space_id=issue.space_id, recipient_id=uid, type=notif_type, issue_id=issue.id,

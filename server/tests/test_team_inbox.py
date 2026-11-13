@@ -211,6 +211,34 @@ def test_delegated_subscriber_narrow_tier_and_subtree_optout() -> None:
     assert e.bob["id"] not in e.subs(again)
 
 
+def test_delegated_subscriber_of_a_goal_issue_only_gets_mentions_and_asks() -> None:
+    e = Env()
+    emp = e.employee()
+    runs = e.h.ctx.services["runs"]
+    issues = e.h.ctx.services["issues"]
+    base = e.issue(assignee_type="employee", assignee_id=emp, user=e.bob)
+    with e.h.ctx.session() as s:
+        run_id = runs.enqueue(s, employee_id=emp, trigger_source="assign", issue_id=base["id"],
+                              originator_user_id=e.bob["id"])["run_id"]
+        made = issues.create_issue(s, e.h.ctx, space_id=e.space, allow_duplicate=True, actor_type="employee", actor_id=emp,
+                                   fields={"title": "goal work"}, run_id=run_id)
+        made.goal_id = "tgoal_x"  # 目标下的任务：归目标负责人验收，代理人看目标就够
+        made_id = made.id
+    assert e.subs(made_id)[e.bob["id"]] == "delegated"
+    before = len(e.inbox(e.bob))
+    for status in ("in_review", "blocked", "done"):
+        e.patch(made_id, status=status)
+    with e.h.ctx.session() as s:
+        run = runs.enqueue(s, employee_id=emp, trigger_source="assign", issue_id=made_id,
+                           originator_user_id=e.bob["id"])["run_id"]
+        runs.fail(s, s.get(tm.TeamRun, run), "agent_error.unknown", "boom")
+    assert len(e.inbox(e.bob)) == before
+    # 明确要他动手的解阻请求、@ 他照推
+    e.patch(made_id, status="blocked", unblock={"owner_type": "member", "owner_id": e.bob["id"], "ask": "grant access"})
+    e.comment(made_id, m("member", e.bob["id"]), user=e.carol)
+    assert {"unblock_request", "mentioned"} <= set(e.types(e.bob))
+
+
 def test_run_failed_notifies_and_handoff_auto_archives() -> None:
     e = Env()
     emp = e.employee()
