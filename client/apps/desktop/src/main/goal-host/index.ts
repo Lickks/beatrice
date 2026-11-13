@@ -16,6 +16,7 @@ import {
   isSessionInTurn,
   ensureGoalInputReady,
   isGoalInputBlocked,
+  describeGoalInputBlock,
   stopActiveGoalTurnForClear,
 } from '../maker-ipc/register.js';
 import { createMessage } from '../localDb/ipc/messages.js';
@@ -65,6 +66,7 @@ export function startGoalController(deps: StartGoalControllerDeps): GoalControll
     isSessionInTurn,
     ensureInputReady: ensureGoalInputReady,
     isInputBlocked: isGoalInputBlocked,
+    describeInputBlock: describeGoalInputBlock,
     stopActiveGoalTurn: stopActiveGoalTurnForClear,
     beforeDispatchUserTurn: deps.beforeDispatchUserTurn,
     onUndispatchedUserTurn: deps.onUndispatchedUserTurn,

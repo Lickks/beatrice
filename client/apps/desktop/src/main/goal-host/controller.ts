@@ -1028,7 +1028,10 @@ export class GoalController {
     if (ownsLookupBoundary) this.turns.set(sessionId, lookupBoundary);
     if (!opts?.auto) this.rebindDeferredManualResumeBoundary(sessionId, lookupBoundary);
     await this.awaitPendingLifecycle(lookupBoundary);
-    if (this.turns.get(sessionId) !== lookupBoundary) return;
+    if (this.turns.get(sessionId) !== lookupBoundary) {
+      if (opts?.auto) this.logTurnNotDispatched(sessionId, 'resume-superseded-before-read');
+      return;
+    }
     if (state === undefined) {
       try {
         state = await this.deps.storage.get(sessionId);
@@ -1078,6 +1081,7 @@ export class GoalController {
       if (this.turns.get(sessionId) !== lookupBoundary) return;
       if (!ensured) {
         if (opts?.auto) {
+          this.logTurnNotDispatched(sessionId, 'resume-no-live-session');
           if (this.turns.get(sessionId) === lookupBoundary) this.turns.delete(sessionId);
           return;
         }
@@ -1143,6 +1147,14 @@ export class GoalController {
     this.emit(updated);
     if (!this.isBusy(sessionId)) {
       await this.fireTurn(sessionId);
+    } else {
+      this.logTurnNotDispatched(sessionId, 'busy-after-resume', {
+        auto: opts?.auto === true,
+        firing: this.firing.has(sessionId),
+        goalTurnInFlight: this.goalTurnsInFlight.has(sessionId),
+        sessionInTurn: this.deps.isSessionInTurn(sessionId),
+        liveTurnRunning: this.deps.getSession(sessionId)?.isTurnRunning() ?? null,
+      });
     }
   }
 
@@ -1503,6 +1515,11 @@ export class GoalController {
       if (turn.pendingPersistence === persistence) turn.pendingPersistence = null;
       if (turn.pendingCompletion === completion) turn.pendingCompletion = null;
     }
+  }
+
+  /** 目标该发一轮却没发时留一条日志，写清是哪一步拦下的。 */
+  private logTurnNotDispatched(sessionId: string, step: string, extra?: object): void {
+    this.deps.logger.info('[goal] turn not dispatched', { sessionId, step, ...extra });
   }
 
   private isBusy(sessionId: string): boolean {
@@ -2031,7 +2048,12 @@ export class GoalController {
     // usageLimited 停驻态正常没有 turn owner。为本次 timer 建一代临时 owner，所有 await
     // 都用对象身份复核；Stop 会同步换成 fresh cancelled owner，旧自动恢复因而不能落提示、
     // 不能恢复，也不会误删 Stop 的新边界。已有 owner 表示其它生命周期操作正在接管。
-    if (this.turns.has(sessionId)) return;
+    if (this.turns.has(sessionId)) {
+      this.logTurnNotDispatched(sessionId, 'usage-resume-owner-busy', {
+        cancelled: this.turns.get(sessionId)?.cancelled ?? null,
+      });
+      return;
+    }
     const lifecycleBoundary = freshTurn();
     this.turns.set(sessionId, lifecycleBoundary);
     const isCurrent = (): boolean => this.turns.get(sessionId) === lifecycleBoundary;
@@ -2101,7 +2123,10 @@ export class GoalController {
   private async fireTurn(sessionId: string): Promise<void> {
     if (this.disposed) return;
     const lifecycleBoundary = this.turns.get(sessionId);
-    if (!lifecycleBoundary || lifecycleBoundary.cancelled) return;
+    if (!lifecycleBoundary || lifecycleBoundary.cancelled) {
+      this.logTurnNotDispatched(sessionId, lifecycleBoundary ? 'lifecycle-cancelled' : 'no-lifecycle-owner');
+      return;
+    }
     const lifecycleGeneration = lifecycleBoundary.generation;
     const isCurrentLifecycle = (): boolean =>
       this.turns.get(sessionId) === lifecycleBoundary &&
@@ -2113,7 +2138,13 @@ export class GoalController {
       !state ||
       state.status !== 'active' ||
       !isCurrentLifecycle()
-    ) return;
+    ) {
+      this.logTurnNotDispatched(sessionId, 'stale-before-fire', {
+        status: state?.status ?? null,
+        currentLifecycle: isCurrentLifecycle(),
+      });
+      return;
+    }
     // preflight 预算守卫:用户可能把 maxTurns/budgetTokens 调小到已超当前用量(updateGoal 会即时
     // 转 budgetLimited,但调度链上可能仍有在途 fireTurn / continuation timer 指向旧 active 状态)。
     // 超(新)预算就转 budgetLimited 并停,绝不越过新上限再发一轮(reviewer #354)。
@@ -2131,13 +2162,24 @@ export class GoalController {
       if (limited) this.emit(limited);
       return;
     }
-    if (this.firing.has(sessionId)) return;
+    if (this.firing.has(sessionId)) {
+      this.logTurnNotDispatched(sessionId, 'already-firing');
+      return;
+    }
     // FIFO, approvals, recovery and explicit input holds own dispatch priority.
     // Queue projections/terminal observers wake us when that boundary releases.
     try {
-      if (this.deps.ensureInputReady && !await this.deps.ensureInputReady(sessionId)) return;
+      if (this.deps.ensureInputReady && !await this.deps.ensureInputReady(sessionId)) {
+        this.logTurnNotDispatched(sessionId, 'input-not-ready', {
+          reasons: this.deps.describeInputBlock?.(sessionId) ?? [],
+        });
+        return;
+      }
     } catch (error) {
-      if (!isCurrentLifecycle()) return;
+      if (!isCurrentLifecycle()) {
+        this.logTurnNotDispatched(sessionId, 'stale-after-input-restore-error');
+        return;
+      }
       this.deps.logger.warn('[goal] input queue restore failed', { sessionId, error: String(error) });
       await this.blockDispatchFailure(
         sessionId, lifecycleBoundary,
@@ -2145,7 +2187,10 @@ export class GoalController {
       );
       return;
     }
-    if (!isCurrentLifecycle()) return;
+    if (!isCurrentLifecycle()) {
+      this.logTurnNotDispatched(sessionId, 'stale-after-input-ready');
+      return;
+    }
     // 首轮 vs 续轮由 state 派生(turnsUsed===0 = 首轮尚未真正跑完),不再由调用方指定。
     // 关键:首轮被 busy 跳过 / 被暂停后再发时,只要首轮还没跑过就仍按 first 发,否则首轮
     // 特有的"质量自检 + AskUserQuestion"约定(buildFirstTurnDirective)会丢,目标直接进
@@ -2182,9 +2227,15 @@ export class GoalController {
       // session 创建后、send 前再次换 route，让本轮落到 UI 未显示的来源。
       releaseAgentSwitchLock =
         (await this.deps.acquirePendingAgentSwitch?.(sessionId)) ?? (() => {});
-      if (!isCurrentLifecycle()) return;
+      if (!isCurrentLifecycle()) {
+        this.logTurnNotDispatched(sessionId, 'stale-after-agent-switch-lock');
+        return;
+      }
       const session = await this.deps.ensureSession(sessionId);
-      if (!isCurrentLifecycle()) return;
+      if (!isCurrentLifecycle()) {
+        this.logTurnNotDispatched(sessionId, 'stale-after-ensure-session');
+        return;
+      }
       if (!session) {
         this.deps.logger.warn('[goal] no live session to fire (resume failed)', {
           sessionId,
@@ -2198,7 +2249,12 @@ export class GoalController {
         );
         return;
       }
-      if (this.deps.isInputBlocked?.(sessionId)) return;
+      if (this.deps.isInputBlocked?.(sessionId)) {
+        this.logTurnNotDispatched(sessionId, 'input-blocked-before-send', {
+          reasons: this.deps.describeInputBlock?.(sessionId) ?? [],
+        });
+        return;
+      }
       // deferred switch 可能刚把 live session 换成目标引擎的新对象;本会话若有 goal
       // listener,必须迁到新 session,否则这轮 turn 的 done/error 事件进不了 finalizeTurn,
       // 目标卡死在 active(reviewer P1)。attachListener 按 session 身份判等,未换则 no-op;
@@ -2209,7 +2265,10 @@ export class GoalController {
 
       this.resetTurn(sessionId);
       dispatchBoundary = this.turns.get(sessionId);
-      if (!dispatchBoundary) return;
+      if (!dispatchBoundary) {
+        this.logTurnNotDispatched(sessionId, 'no-dispatch-boundary');
+        return;
+      }
       dispatchGeneration = dispatchBoundary.generation;
       const content =
         kind === 'first'
@@ -2228,6 +2287,10 @@ export class GoalController {
       // (2026-07-20 审计)。
       const pendingHandoff = await agentHandoffPending.peek(sessionId);
       if (!isCurrentDispatch() || this.deps.isInputBlocked?.(sessionId)) {
+        this.logTurnNotDispatched(sessionId, 'blocked-at-send', {
+          currentDispatch: isCurrentDispatch(),
+          reasons: this.deps.describeInputBlock?.(sessionId) ?? [],
+        });
         if (baselineStarted) {
           this.deps.onUndispatchedUserTurn?.(sessionId);
           baselineStarted = false;

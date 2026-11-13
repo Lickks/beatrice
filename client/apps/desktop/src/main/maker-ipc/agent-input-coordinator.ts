@@ -1327,19 +1327,25 @@ export class AgentInputCoordinator {
   }
 
   shouldQueueNewTurn(sessionId: string): boolean {
+    return this.newTurnBlockReasons(sessionId).length > 0;
+  }
+
+  /** 新一轮现在不能直发的原因；空数组 = 可以直发。目标被拦住时写进日志用。 */
+  newTurnBlockReasons(sessionId: string): string[] {
     // 未恢复的会话可能有崩溃前的排队快照:强制入队直到恢复完成,防止新消息跳过旧排队。
-    if (this.deps.loadQueueSnapshot && !this.restoredQueueSessions.has(sessionId)) return true;
+    if (this.deps.loadQueueSnapshot && !this.restoredQueueSessions.has(sessionId)) {
+      return ['queue-not-restored'];
+    }
     const state = this.getState(sessionId);
-    return (
-      state.pendingQueue.length > 0 ||
-      state.pendingCompacts.length > 0 ||
-      state.queuePaused ||
-      state.queueInteractionLocks.length > 0 ||
-      state.queueEditLocks.length > 0 ||
-      state.recovery !== null ||
-      this.deps.hasPendingCredentialSwitch?.(sessionId) === true ||
-      this.isDispatchBoundaryBusy(sessionId, state)
-    );
+    const reasons: string[] = [];
+    if (state.pendingQueue.length > 0) reasons.push(`pending-queue:${state.pendingQueue.length}`);
+    if (state.pendingCompacts.length > 0) reasons.push('pending-compact');
+    if (state.queuePaused) reasons.push(state.queuePausedByRestore ? 'queue-paused-by-restore' : 'queue-paused');
+    if (state.queueInteractionLocks.length > 0) reasons.push('queue-interaction-lock');
+    if (state.queueEditLocks.length > 0) reasons.push('queue-edit-lock');
+    if (state.recovery !== null) reasons.push(`recovery:${state.recovery.kind}`);
+    if (this.deps.hasPendingCredentialSwitch?.(sessionId) === true) reasons.push('credential-switch');
+    return [...reasons, ...this.dispatchBoundaryBusyReasons(sessionId, state)];
   }
 
   hasPendingQueuedWork(sessionId: string): boolean {
@@ -3744,14 +3750,18 @@ export class AgentInputCoordinator {
   }
 
   private isDispatchBoundaryBusy(sessionId: string, state: SessionInputState): boolean {
-    return (
-      state.activeTurn !== null ||
-      state.pendingExternalTerminalDone ||
-      this.deps.isTurnRunning(sessionId) ||
-      this.deps.hasPendingInteraction(sessionId) ||
-      state.queueAbortPending ||
-      state.steeringQueueClientIds.length > 0
-    );
+    return this.dispatchBoundaryBusyReasons(sessionId, state).length > 0;
+  }
+
+  private dispatchBoundaryBusyReasons(sessionId: string, state: SessionInputState): string[] {
+    const reasons: string[] = [];
+    if (state.activeTurn !== null) reasons.push('active-turn');
+    if (state.pendingExternalTerminalDone) reasons.push('pending-external-terminal-done');
+    if (this.deps.isTurnRunning(sessionId)) reasons.push('turn-running');
+    if (this.deps.hasPendingInteraction(sessionId)) reasons.push('pending-interaction');
+    if (state.queueAbortPending) reasons.push('abort-pending');
+    if (state.steeringQueueClientIds.length > 0) reasons.push('steering');
+    return reasons;
   }
 
   /**

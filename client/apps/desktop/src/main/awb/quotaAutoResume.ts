@@ -132,6 +132,7 @@ export class QuotaAutoResume {
     if (this.disposed) return;
     if (!(await (this.deps.isAutoResumeEnabled?.() ?? Promise.resolve(true)).catch(() => true))) return;
     if (await this.deps.hasGoalInCharge(sessionId).catch(() => false)) {
+      this.deps.logger.info('awb quota stop left to goal', { sessionId, resetAt });
       this.watchGoals = true;
       this.syncPoll();
       return;
@@ -146,7 +147,10 @@ export class QuotaAutoResume {
   async onSendRejected(sessionId: string): Promise<void> {
     if (this.disposed) return;
     if (!(await (this.deps.isAutoResumeEnabled?.() ?? Promise.resolve(true)).catch(() => true))) return;
-    if (await this.deps.hasGoalInCharge(sessionId).catch(() => false)) return;
+    if (await this.deps.hasGoalInCharge(sessionId).catch(() => false)) {
+      this.deps.logger.info('awb quota send rejection left to goal', { sessionId });
+      return;
+    }
     await this.schedule(sessionId, { resumeAt: AWB_QUOTA_RESUME_WHEN_RECOVERED, mode: 'resend' });
   }
 
@@ -268,6 +272,7 @@ export class QuotaAutoResume {
       if (this.disposed || !isAwbQuotaRecovered(status)) return;
       for (const sessionId of [...this.pending.keys()]) await this.fire(sessionId);
       if (this.watchGoals) {
+        this.deps.logger.info('awb quota recovered, resuming quota-limited goals');
         await this.deps.resumeAwbQuotaGoals().catch((err: unknown) => {
           this.deps.logger.warn('resume awb quota goals failed', { error: String(err) });
         });

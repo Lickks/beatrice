@@ -3083,6 +3083,17 @@ export function isGoalInputBlocked(sessionId: string): boolean {
     || hasPendingAgentInteractionForSession(sessionId);
 }
 
+/** 目标被输入边界拦住时的原因（写日志用）；空数组 = 没拦。 */
+export function describeGoalInputBlock(sessionId: string): string[] {
+  const coordinator = agentInputCoordinatorHolder;
+  if (!coordinator) return ['no-coordinator'];
+  const reasons = coordinator.newTurnBlockReasons(sessionId);
+  if (hasPendingAgentInteractionForSession(sessionId) && !reasons.includes('pending-interaction')) {
+    reasons.push('pending-interaction');
+  }
+  return reasons;
+}
+
 export async function ensureGoalInputReady(sessionId: string): Promise<boolean> {
   const coordinator = agentInputCoordinatorHolder;
   if (!coordinator) return false;

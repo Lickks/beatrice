@@ -194,6 +194,8 @@ export interface GoalControllerDeps {
   /** Restore the existing input queue, then yield to its FIFO/locks/recovery. */
   ensureInputReady?: (sessionId: string) => Promise<boolean>;
   isInputBlocked?: (sessionId: string) => boolean;
+  /** 输入边界拦住新一轮的原因，只用于日志。 */
+  describeInputBlock?: (sessionId: string) => string[];
   /**
    * 清除目标时中断由 GoalController 发起的当前 turn。生产环境接到 input coordinator
    * 的 Stop 边界，以便 vendor abort、输入队列和迟到终态事件一起收口。
