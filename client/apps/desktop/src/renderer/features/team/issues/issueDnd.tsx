@@ -29,7 +29,7 @@ import {
 import { arrayMove, useSortable, verticalListSortingStrategy, type SortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import type { TFunction } from 'i18next';
-import { useCallback, useRef, useState, type ComponentProps, type CSSProperties, type ElementType, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type CSSProperties, type ElementType, type ReactNode } from 'react';
 
 import { toast } from '@/lib/toast';
 
@@ -137,6 +137,8 @@ const collision: CollisionDetection = (args) => {
 };
 
 let lastDragEnd = 0;
+/** 松手后最多按松手时的排布画这么久，等不到新数据就照旧按数据画 */
+const HOLD_MS = 1000;
 /** 刚拖完（松手后 300ms 内）：卡片 / 行的点击不当作「打开」 */
 export function justDragged(): boolean {
   return Date.now() - lastDragEnd < 300;
@@ -172,14 +174,37 @@ export function useIssueDnd(o: {
 
   const issueOf = (id: string) => latest.current.groups.flatMap((g) => g.items).find((i) => i.id === id);
   const active = activeId ? issueOf(activeId) : undefined;
-  const finish = () => {
+  /** 松手时浮层要不要落位：卡片已经待在它要去的格子里（或取消 / 落不下、回原位）才落，否则浮层原地收起 */
+  const [landing, setLanding] = useState(true);
+  /**
+   * 松手后先按松手时的排布画，等新数据（乐观更新）到了再换回按数据画。
+   * 新数据要晚一拍才到：中间这一下要是按旧数据画，卡片回到原来那列，落位动画也朝那里飞，看着是往回弹了一下。
+   */
+  const holding = useRef<{ seq: number; issue: TeamIssue } | null>(null);
+  const release = useCallback(() => {
+    holding.current = null;
+    setLayout(null);
+  }, [setLayout]);
+  // 拖的那条任务在数据里换了（乐观更新到了）就按数据画
+  useEffect(() => {
+    const held = holding.current;
+    if (held && issueOf(held.issue.id) !== held.issue) release();
+  });
+  const finish = (hold?: Layout, issue?: TeamIssue) => {
     lastDragEnd = Date.now();
     setActiveId(null);
     setOverKey(null);
-    setLayout(null);
+    if (!hold || !issue) return setLayout(null);
+    setLayout(hold);
+    const seq = Date.now();
+    holding.current = { seq, issue };
+    // 改状态要先确认（交接弹窗）或写入失败时数据不会变：过一会儿照旧按数据画
+    setTimeout(() => holding.current?.seq === seq && release(), HOLD_MS);
   };
 
   const onDragStart = (e: DragStartEvent) => {
+    holding.current = null;
+    setLanding(true);
     setActiveId(String(e.active.id));
     setLayout(Object.fromEntries(latest.current.groups.map((g) => [g.key, g.items.map((i) => i.id)])));
   };
@@ -222,32 +247,38 @@ export function useIssueDnd(o: {
     const issue = groups.flatMap((g) => g.items).find((i) => i.id === id);
     const toKey = e.over?.data.current?.groupKey as string | undefined;
     const to = groups.find((g) => g.key === toKey);
-    finish();
-    if (!issue || !e.over || !to) return;
+    if (!issue || !e.over || !to) return finish();
     const overId = String(e.over.id);
     const blocked = to.col.status !== undefined && to.col.status !== issue.status && !!blockedFor?.(issue, to.col.status);
     const byId = new Map(groups.flatMap((g) => g.items).map((i) => [i.id, i]));
     let result: DropResult;
+    let hold: Layout | undefined;
     if (reorderable && !to.fixed && to.col.status !== undefined && !blocked && layoutNow && keyOf(layoutNow, id) === toKey) {
       // 卡片已经让位挪进了这一列：按这一刻的排布（落在某张卡上时再换到它的位置）算前后邻居
       let ids = layoutNow[toKey!] ?? [];
       const from = ids.indexOf(id);
       const target = ids.indexOf(overId);
       if (target >= 0 && target !== from) ids = arrayMove(ids, from, target);
-      if (to.col.status === issue.status && sameIds(ids, to.items.map((i) => i.id))) return;
+      if (to.col.status === issue.status && sameIds(ids, to.items.map((i) => i.id))) return finish();
       const rest = ids.filter((x) => x !== id).flatMap((x) => byId.get(x) ?? []);
       result = resolveDrop(issue, to.col, rest, ids.indexOf(id), { reorderable, blockedFor, hintSame: true });
+      hold = { ...layoutNow, [toKey!]: ids };
     } else {
       const at = to.items.findIndex((i) => i.id === overId);
       result = resolveDrop(issue, to.col, to.items, at >= 0 ? at : to.items.length, { reorderable, blockedFor, hintSame: true });
     }
+    const changes = result.kind === 'move' || result.kind === 'patch';
+    // 会改数据但卡片还没在它要去的格子里（按别的字段排序、收起的组）：落点要等数据回来才知道，浮层原地收起，不往原位飞
+    setLanding(!changes || !!hold);
+    finish(changes ? hold : undefined, issue);
     runDrop(result, issue, { onMove, onPatch }, tv);
   };
 
   return {
-    props: { sensors, collisionDetection: collision, onDragStart, onDragOver, onDragEnd, onDragCancel: finish },
+    props: { sensors, collisionDetection: collision, onDragStart, onDragOver, onDragEnd, onDragCancel: () => finish() },
     /** 正在拖的任务 */
     active,
+    landing,
     /** 指针现在落在哪个组 / 列上 */
     overKey,
     /** 渲染一个组 / 列时用的任务 id 顺序：拖动期间是让位后的排布 */
@@ -268,7 +299,7 @@ export function IssueDndContext({ dnd, overlay, children }: { dnd: IssueDnd; ove
     <DndContext {...dnd.props}>
       {children}
       {/* 松手时浮层落到目标位置再消失 */}
-      <DragOverlay dropAnimation={teamDropAnimation()}>{dnd.active ? overlay(dnd.active) : null}</DragOverlay>
+      <DragOverlay dropAnimation={dnd.landing ? teamDropAnimation() : null}>{dnd.active ? overlay(dnd.active) : null}</DragOverlay>
     </DndContext>
   );
 }

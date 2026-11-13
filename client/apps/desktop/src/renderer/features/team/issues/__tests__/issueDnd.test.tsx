@@ -115,7 +115,7 @@ describe('看板拖拽（手动排序）', () => {
   beforeEach(() => onMove.mockClear());
 
   it('经过别的列：卡片立刻挪进那一列，松手按这一刻的前后邻居算位置', () => {
-    render(<IssueBoardView {...props} issues={mk()} />);
+    const { rerender } = render(<IssueBoardView {...props} issues={mk()} />);
     drag.start('a');
     drag.over('a', 'in_progress', 'd');
     expect(inCol('in_progress')).toEqual(['c', 'a', 'd']);
@@ -124,8 +124,28 @@ describe('看板拖拽（手动排序）', () => {
     // 落在 d 上 = 排到 d 的位置，夹在 c(5) 和 d(7) 之间会被 arrayMove 换到 d 之后
     expect(onMove).toHaveBeenCalledTimes(1);
     expect(onMove).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }), 'in_progress', 8);
-    // 松手后排布回到数据本身（还没写回时 a 仍在原列）
-    expect(inCol('todo')).toEqual(['a', 'b']);
+    // 新数据晚一拍才到：这之前按松手时的排布画，a 不回原列（落位动画才会落到 d 后面，而不是飞回原列）
+    expect(inCol('in_progress')).toEqual(['c', 'd', 'a']);
+    expect(inCol('todo')).toEqual(['b']);
+    // 新数据到了就按数据画
+    const moved = mk().map((i) => (i.id === 'a' ? { ...i, status: 'in_progress', status_category: 'started', position: 6 } : i));
+    rerender(<IssueBoardView {...props} issues={moved} />);
+    expect(inCol('in_progress')).toEqual(['c', 'a', 'd']);
+  });
+
+  it('松手后数据一直没变（等交接确认、写入失败）：过一会儿回到按数据画', () => {
+    vi.useFakeTimers();
+    try {
+      render(<IssueBoardView {...props} issues={mk()} />);
+      drag.start('a');
+      drag.over('a', 'in_progress', 'd');
+      drag.end('a', 'in_progress', 'd');
+      expect(inCol('in_progress')).toEqual(['c', 'd', 'a']);
+      act(() => vi.advanceTimersByTime(1000));
+      expect(inCol('todo')).toEqual(['a', 'b']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('同一列里拖到另一张卡上：只改位置，状态不变', () => {
