@@ -475,3 +475,32 @@ def test_a_cancelled_goal_is_not_shown_as_paused() -> None:
     assert e.detail(gid)["paused"] is False
     listed = e.req("GET", f"/spaces/{e.space}/goals?status=cancelled").json()["result"]
     assert [g["paused"] for g in listed if g["id"] == gid] == [False]
+
+
+def test_people_hear_about_goal_issues_only_on_the_goal() -> None:
+    e = Env()
+    g = e.goal()
+    token, _ = e.token(goal_id=g["id"], kind="goal")
+    a = e.tool(token, "issue_create", {"title": "a"})
+    b = e.tool(token, "issue_create", {"title": "b"})
+    # 数字员工不把目标下的任务分给人
+    r = e.call(token, "issue_update", {"issue_id": a["id"], "assignee": e.bob["id"]})
+    assert r.status_code == 400 and r.json()["code"] == "team_goal_issue_member_assignee", r.text
+    assert e.call(token, "issue_create", {"title": "c", "assignee": e.bob["id"]}).json()["code"] \
+        == "team_goal_issue_member_assignee"
+    # 要人做事：通知挂在目标上，一个目标只挂一条没读的
+    for issue, ask in ((a, "grant prod access"), (b, "fix the env")):
+        e.tool(token, "issue_status", {"issue_id": issue["id"], "status": "blocked", "unblock_owner_type": "member",
+                                       "unblock_owner_id": e.bob["id"], "unblock_ask": ask})
+    with e.h.ctx.session() as s:
+        rows = s.query(tm.TeamInboxItem).filter_by(recipient_id=e.bob["id"], type="unblock_request").all()
+        assert [(r.issue_id, r.details_json["goal_id"], r.body) for r in rows] == [(None, g["id"], "grant prod access")]
+        assert "Ship A" in rows[0].title
+        rows[0].read = True
+    # 读过之后又有新的事，再挂一条
+    e.tool(token, "issue_status", {"issue_id": a["id"], "status": "blocked", "unblock_owner_type": "member",
+                                   "unblock_owner_id": e.bob["id"], "unblock_ask": "approve the budget"})
+    assert [t for t, _ in e.inbox(e.bob)].count("unblock_request") == 2
+    # 人自己分给人照常
+    r = e.req("PATCH", f"/issues/{b['id']}", {"assignee_type": "member", "assignee_id": e.bob["id"]})
+    assert r.status_code == 200, r.text

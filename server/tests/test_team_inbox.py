@@ -211,7 +211,7 @@ def test_delegated_subscriber_narrow_tier_and_subtree_optout() -> None:
     assert e.bob["id"] not in e.subs(again)
 
 
-def test_delegated_subscriber_of_a_goal_issue_only_gets_mentions_and_asks() -> None:
+def test_delegated_subscriber_of_a_goal_issue_only_gets_mentions() -> None:
     e = Env()
     emp = e.employee()
     runs = e.h.ctx.services["runs"]
@@ -233,10 +233,9 @@ def test_delegated_subscriber_of_a_goal_issue_only_gets_mentions_and_asks() -> N
                            originator_user_id=e.bob["id"])["run_id"]
         runs.fail(s, s.get(tm.TeamRun, run), "agent_error.unknown", "boom")
     assert len(e.inbox(e.bob)) == before
-    # 明确要他动手的解阻请求、@ 他照推
-    e.patch(made_id, status="blocked", unblock={"owner_type": "member", "owner_id": e.bob["id"], "ask": "grant access"})
+    # @ 他照推（要他动手的解阻请求挂在目标上，见 test_team_goals）
     e.comment(made_id, m("member", e.bob["id"]), user=e.carol)
-    assert {"unblock_request", "mentioned"} <= set(e.types(e.bob))
+    assert "mentioned" in set(e.types(e.bob))
 
 
 def test_run_failed_notifies_and_handoff_auto_archives() -> None:

@@ -733,8 +733,11 @@ GOAL_WORKFLOW = (
     "- Read the work ledger first. It is your memory: do not repeat attempts that already failed. If the last "
     "evaluation found problems, they are listed; fix those first.\n"
     "- **The work happens in issues.** You run in an empty scratch directory: do not change project code here. Create "
-    "issues for the work (assign them to yourself or to others; pick the project for each; a goal can span projects). "
-    "Every issue under the goal carries the five sections.\n"
+    "issues for the work (assign them to yourself or to other digital employees, never to a person; pick the "
+    "project for each; a goal can span projects). Every issue under the goal carries the five sections.\n"
+    "- **People hear about this goal only on the goal page.** What a person must do goes as a blocked issue naming "
+    "who must do what; the ask reaches them on the goal, and they answer on the goal. Do not mention people in issue "
+    "comments.\n"
     "- **Only shared places count.** The evaluation looks at the shared folder of each project, the default branch "
     "of each Git project, the SSH directories and the replies / attachments on issues — never at anyone's working "
     "directory, this scratch directory included. A run's changes reach the shared folder when the run ends; an "
@@ -1064,7 +1067,9 @@ def goal_context_extension(session: Session, run: tm.TeamRun) -> str | None:
         return None
     return (f"[Goal context] This work is part of goal **{goal.title}** (`{goal.status}`, owner: "
             f"{owner_name(session, goal)}). Keep to its scope and constraints; if a stop condition is hit, stop and "
-            f"say so in the issue instead of going on.\n\n{goal_sections(goal)}\n\n{boundary_lines(session, goal)}\n")
+            f"say so in the issue instead of going on. When you need a person, set the issue blocked and name who "
+            f"must do what (they answer on the goal page); do not mention people in comments or assign issues to them."
+            f"\n\n{goal_sections(goal)}\n\n{boundary_lines(session, goal)}\n")
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:

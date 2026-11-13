@@ -564,6 +564,10 @@ def _apply_fields(
         a_type = f.get("assignee_type", issue.assignee_type) or None
         a_id = f.get("assignee_id", issue.assignee_id) or None
         if (a_type, a_id) != (issue.assignee_type, issue.assignee_id):
+            # 目标下要人做的事走阻塞请求、收口到目标页（ADR-0047），数字员工不把任务分给人
+            if issue.goal_id and a_type == ACTOR_MEMBER and actor_type == ACTOR_EMPLOYEE:
+                raise _bad("issues under a goal are not assigned to people: to need a person, set the issue "
+                           "blocked and name who must do what", "team_goal_issue_member_assignee")
             validate_assignee(session, issue.space_id, a_type, a_id, actor_type=actor_type, actor_id=actor_id,
                               run_id=run_id)
         new["assignee_type"], new["assignee_id"] = a_type, a_id
@@ -1133,6 +1137,22 @@ def _mention(session: Session, actor_type: str, actor_id: str) -> str:
     return f"[@{name}](mention://{actor_type}/{actor_id})" if name else ""
 
 
+def _notify_goal_ask(session: Session, inbox: Any, issue: tm.TeamIssue, owner_id: str, ask: str, ident: str, *,
+                     actor_type: str, actor_id: str) -> None:
+    """目标下的任务要人做事：通知挂在目标上（点开是目标页，在那里回一次），每人每个目标只挂一条没读的（ADR-0047）。"""
+    for row in session.scalars(select(tm.TeamInboxItem).where(
+            tm.TeamInboxItem.recipient_id == owner_id, tm.TeamInboxItem.type == "unblock_request",
+            tm.TeamInboxItem.issue_id.is_(None), tm.TeamInboxItem.read.is_(False),
+            tm.TeamInboxItem.archived.is_(False))):
+        if (row.details_json or {}).get("goal_id") == issue.goal_id:
+            return
+    goal = session.get(tm.TeamGoal, issue.goal_id)
+    inbox.notify(session, space_id=issue.space_id, recipient_id=owner_id, type="unblock_request",
+                 title=f"{goal.title} 在等你：{ask}", body=ask, severity="action_required",
+                 actor_type=actor_type, actor_id=actor_id,
+                 details={"ask": ask, "identifier": ident, "goal_id": issue.goal_id})
+
+
 def notify_unblock_owner(session: Session, ctx: TeamContext, issue: tm.TeamIssue, *, actor_type: str, actor_id: str,
                          run_id: str | None = None, outcomes: list[Any] | None = None) -> None:
     """任务刚标成 blocked 并写明要谁做什么：真人进收件箱（``unblock_request``，要处理），数字员工起一次运行。"""
@@ -1143,7 +1163,9 @@ def notify_unblock_owner(session: Session, ctx: TeamContext, issue: tm.TeamIssue
     ident = identifier(session, issue)
     if owner_type == ACTOR_MEMBER:
         inbox = ctx.services.get("inbox")
-        if inbox is not None:
+        if inbox is not None and issue.goal_id:
+            _notify_goal_ask(session, inbox, issue, owner_id, ask, ident, actor_type=actor_type, actor_id=actor_id)
+        elif inbox is not None:
             inbox.notify(session, space_id=issue.space_id, recipient_id=owner_id, type="unblock_request",
                          issue_id=issue.id, title=f"{ident} {issue.title} 在等你：{ask}", body=ask,
                          severity="action_required", actor_type=actor_type, actor_id=actor_id,

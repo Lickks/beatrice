@@ -312,7 +312,8 @@ _ISSUE_WRITE_PROPS = {
                            "unblock_owner_id + unblock_ask, or waiting_issue_id"),
     "priority": _p("string", "Priority", enum=["urgent", "high", "medium", "low", "none"]),
     "assignee": _p("string", "Assignee name or id: a member, a digital employee or a squad. "
-                             "Assigning a digital employee can start its run"),
+                             "Assigning a digital employee can start its run. Issues under a goal "
+                             "are never assigned to a member: set them blocked with who must do what instead"),
     "assignee_id": _p("string", "Assignee id (member user id, employee id or squad id)"),
     "parent": _p(["string", "null"], "Parent issue (S-12 or id); empty string or null clears it"),
     "stage": _p(["integer", "null"], "Sub-issue stage (>= 1); sub-issues of one parent run stage by stage"),
