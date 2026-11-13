@@ -62,7 +62,7 @@
     "rotateFailed": "重新生成 Webhook 密钥失败",
     "disconnect": "断开",
     "disconnectTitle": "断开这个 GitLab 连接？",
-    "disconnectDesc": "它镜像的合并请求及其任务关联会被移除，无法撤销。",
+    "disconnectDesc": "任务上已关联的合并请求会保留，停在断开前最后一次同步的状态；重新连接同一个 GitLab 后接着同步。",
     "disconnectFailed": "断开连接失败",
     "setupTitle": "在 GitLab 中完成设置",
     "setupDesc": "在 GitLab 项目（或群组）的 Settings → Webhooks 里新增一个 Webhook：URL 填下方地址，Secret token 填下方密钥，触发器勾选 Merge request events 和 Pipeline events。",

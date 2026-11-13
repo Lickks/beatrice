@@ -62,7 +62,7 @@
     "rotateFailed": "Failed to regenerate the webhook secret",
     "disconnect": "Disconnect",
     "disconnectTitle": "Disconnect this GitLab?",
-    "disconnectDesc": "The merge requests it mirrored and their issue links are removed. This can't be undone.",
+    "disconnectDesc": "Merge requests already linked to issues stay, frozen at their last sync; reconnect the same GitLab to keep them in sync again.",
     "disconnectFailed": "Failed to disconnect",
     "setupTitle": "Finish the setup in GitLab",
     "setupDesc": "In the GitLab project (or group) open Settings → Webhooks and add a webhook: URL is the address below, Secret token is the secret below, and enable Merge request events and Pipeline events.",

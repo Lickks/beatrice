@@ -62,7 +62,7 @@
     "rotateFailed": "Webhook シークレットの再生成に失敗しました",
     "disconnect": "接続を解除",
     "disconnectTitle": "この GitLab の接続を解除しますか？",
-    "disconnectDesc": "ミラーリングされたマージリクエストとタスクの関連付けが削除されます。この操作は元に戻せません。",
+    "disconnectDesc": "タスクに関連付けられたマージリクエストは残り、切断前に最後に同期した状態のままになります。同じ GitLab に再接続すると同期が再開されます。",
     "disconnectFailed": "接続の解除に失敗しました",
     "setupTitle": "GitLab 側の設定を完了してください",
     "setupDesc": "GitLab のプロジェクト（またはグループ）で Settings → Webhooks を開き、Webhook を追加します。URL に下記のアドレス、Secret token に下記のシークレットを入力し、Merge request events と Pipeline events を有効にしてください。",

@@ -9,7 +9,7 @@ handler/pr_auto_complete.go、handler/github.go 的标识识别与 reconcileAuto
   → 连接视图 + ``webhook_secret``（明文只在这里和轮换时出现一次，库里只存哈希）
 - ``PATCH  /team/v1/vcs/connections/{id}`` ``{repo_namespace}``  「在 GitLab 上新建」的仓库建在哪个组，先向 GitLab 查实
 - ``POST   /team/v1/vcs/connections/{id}/rotate-webhook``   → 同上
-- ``DELETE /team/v1/vcs/connections/{id}``                  连同它镜像的 MR 与任务关联
+- ``DELETE /team/v1/vcs/connections/{id}``                  只删连接；镜像的 MR 与任务关联保留，重连同一实例时接回
 
 Webhook（公开入口，``X-Gitlab-Token`` 鉴权）：``POST /team/hooks/vcs/{connection_id}`` → 202
 
@@ -50,7 +50,7 @@ from urllib.parse import quote, urlparse
 
 from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
@@ -875,10 +875,19 @@ def unlink_pull_request(session: Session, ctx: TeamContext, issue: tm.TeamIssue,
 
 
 def _drop_connection(session: Session, connection_id: str) -> None:
-    pr_ids = select(tm.TeamPullRequest.id).where(tm.TeamPullRequest.connection_id == connection_id)
-    session.execute(delete(tm.TeamIssuePullRequest).where(tm.TeamIssuePullRequest.pull_request_id.in_(pr_ids)))
-    session.execute(delete(tm.TeamPullRequest).where(tm.TeamPullRequest.connection_id == connection_id))
+    """断开只删连接（令牌、Webhook 密钥随之作废）；镜像来的 MR 和它们与任务的关联照 Multica 保留，
+    停在断开前最后一次同步的样子，重连同一实例时由 ``_adopt_orphan_prs`` 接回。"""
     session.execute(delete(tm.TeamVcsConnection).where(tm.TeamVcsConnection.id == connection_id))
+
+
+def _adopt_orphan_prs(session: Session, conn: tm.TeamVcsConnection) -> None:
+    """新建的连接接回本空间里连接已被断开的 MR：之后同一个 MR 的 webhook 更新原来那条，不再另镜像一条。"""
+    # ponytail: 一个空间同时连多个 GitLab 实例、断开一个再连另一个时会接错；真有多实例再按 html_url 的主机匹配
+    live = select(tm.TeamVcsConnection.id).where(tm.TeamVcsConnection.space_id == conn.space_id)
+    session.execute(update(tm.TeamPullRequest)
+                    .where(tm.TeamPullRequest.space_id == conn.space_id,
+                           tm.TeamPullRequest.connection_id.not_in(live))
+                    .values(connection_id=conn.id))
 
 
 # ---------------------------------------------------------------------------
@@ -938,6 +947,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if conn is None:
                 conn = tm.TeamVcsConnection(id=new_id("tvcs"), space_id=space_id, provider="gitlab",
                                             instance_url=instance, connected_by=user["id"], created_at=iso())
+                _adopt_orphan_prs(session, conn)
                 session.add(conn)
             conn.access_token, conn.account_login, conn.connected_by = token, login, user["id"]
             view = rotated(conn, request)

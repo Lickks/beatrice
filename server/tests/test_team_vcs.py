@@ -130,8 +130,30 @@ def test_connection_create_list_rotate_delete(env: Env) -> None:
     assert env.hook("Merge Request Hook", mr_hook()).status_code == 202
     env.call("DELETE", f"/vcs/connections/{env.conn}")
     assert env.call("GET", f"/spaces/{env.space}/vcs/connections") == []
+
+
+def test_disconnect_keeps_mirrored_mrs_and_reconnect_adopts_them(env: Env) -> None:
+    """照 Multica：断开只删连接，任务上的 MR 关联留着；重连同一实例后同一个 MR 接着更新、不另镜像一条。"""
+    issue = env.issue()
+    env.mr(title=f"ACM-{issue['number']} viewer")
+    [pr] = env.prs(issue["id"])["pull_requests"]
+    old_conn, old_secret = env.conn, env.secret
+
+    env.call("DELETE", f"/vcs/connections/{env.conn}")
+    assert env.call("GET", f"/spaces/{env.space}/vcs/connections") == []
+    [kept] = env.prs(issue["id"])["pull_requests"]
+    assert kept["id"] == pr["id"] and kept["title"] == pr["title"]
+    assert env.hook("Merge Request Hook", mr_hook(title="late"), conn=old_conn, token=old_secret).status_code == 404
+
+    conn = env.call("POST", f"/spaces/{env.space}/vcs/connections",
+                    json={"instance_url": "https://gitlab.example.com/", "access_token": "glpat-ok"})
+    assert conn["id"] != old_conn
+    env.conn, env.secret = conn["id"], conn["webhook_secret"]
+    env.mr(title=f"ACM-{issue['number']} renamed", updated_at="2013-12-04 17:23:34 UTC")
+    [again] = env.prs(issue["id"])["pull_requests"]
+    assert again["id"] == pr["id"] and again["title"].endswith("renamed")
     with env.h.ctx.session() as s:
-        assert s.scalars(select(tm.TeamPullRequest)).all() == []
+        assert len(s.scalars(select(tm.TeamPullRequest)).all()) == 1
 
 
 def test_webhook_rejects_bad_token_and_unknown_connection(env: Env) -> None:
