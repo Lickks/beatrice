@@ -504,3 +504,27 @@ def test_people_hear_about_goal_issues_only_on_the_goal() -> None:
     # 人自己分给人照常
     r = e.req("PATCH", f"/issues/{b['id']}", {"assignee_type": "member", "assignee_id": e.bob["id"]})
     assert r.status_code == 200, r.text
+
+
+def test_goal_driving_tools_only_for_the_owner_in_a_goal_run() -> None:
+    """推进目标的工具只给负责人一方、在挂着这个目标的运行里（ADR-0032）：目标下替它干活的别的员工、
+    不挂目标的运行、评估运行都看不到，硬调回 404 UNKNOWN_TOOL。"""
+    e = Env()
+    g = e.goal()
+    driving = {"goal_ledger_update", "goal_question_ask", "goal_escalate", "goal_submit", "goal_stop"}
+
+    def names(token: str) -> set[str]:
+        r = e.h.client.post("/team/node/v1/tools/list", json={"token": token, "category": "goal"},
+                            headers=e.h.default_node["headers"])
+        return {t["name"] for t in r.json()["result"]["tools"]}
+
+    owner, _ = e.token(goal_id=g["id"])
+    assert driving <= names(owner)
+    worker, _ = e.token(employee=e.emp2, goal_id=g["id"])
+    assert not driving & names(worker)
+    r = e.call(worker, "goal_submit", {"goal_id": g["id"], "audit": "all done"})
+    assert r.status_code == 404 and r.json()["code"] == "UNKNOWN_TOOL"
+    plain, _ = e.token()
+    assert not driving & names(plain)
+    evaluation, _ = e.token(goal_id=g["id"], kind="goal", context={"goal_role": "evaluate"})
+    assert not driving & names(evaluation) and "goal_evaluation_report" in names(evaluation)

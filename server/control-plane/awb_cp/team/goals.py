@@ -994,6 +994,19 @@ def register_tools(ctx: TeamContext) -> None:
         员工建子目标，分活由负责人派任务）。"""
         return ident.actor_type == ACTOR_MEMBER
 
+    def evaluator(session: Session, ident: RunIdentity) -> bool:
+        """只在评估运行里出现（目标评估、合并审查）。"""
+        run = session.get(tm.TeamRun, ident.run_id) if ident.actor_type == ACTOR_EMPLOYEE and ident.run_id else None
+        return run is not None and (run.context_json or {}).get("goal_role") in EVALUATION_ROLES
+
+    def owner_in_goal_run(session: Session, ident: RunIdentity) -> bool:
+        """推进目标的工具（记账本、提问、交决策包、提交、停）只给负责人一方、在挂着这个目标的运行里：
+        目标下替它干活的别的员工、不挂目标的运行、评估运行都看不到（ADR-0032：员工只在自己负责的目标上记账本、提问、提交）。"""
+        if ident.actor_type != ACTOR_EMPLOYEE or not ident.goal_id or evaluator(session, ident):
+            return False
+        goal = session.get(tm.TeamGoal, ident.goal_id)
+        return goal is not None and on_owner_side(session, goal, ident.employee_id)
+
     def manager(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamGoal:
         goal = _tool_goal(session, ident, ref, owner_only=False)
         _require_manager(goal, ident.employee_id, require_member(session, goal.space_id, ident.employee_id))
@@ -1047,9 +1060,9 @@ def register_tools(ctx: TeamContext) -> None:
                   "required": ["title", "result"], "additionalProperties": False}),
               "facts": p("array", "Facts and pitfalls worth remembering", items={"type": "string"}),
               "remove_fact_ids": p("array", "Facts that are no longer true", items={"type": "string"}),
-              "next": _NEXT})
+              "next": _NEXT}, visible=owner_in_goal_run)
     def goal_ledger_update(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=False)
+        goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=True)
         if goal.status in CLOSED:
             raise TeamConflict(f"goal is {goal.status}", "team_goal_status_invalid", data={"status": goal.status})
         nxt = None
@@ -1070,9 +1083,9 @@ def register_tools(ctx: TeamContext) -> None:
           "goal_ledger_update facts, and keep working. The goal is paused until the proposer answers; end your run "
           "right after.", {
               "goal_id": goal_ref, "question": p("string", "The question, with the options you see")},
-          ("question",))
+          ("question",), visible=owner_in_goal_run)
     def goal_question_ask(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=False)
+        goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=True)
         question = str(args["question"]).strip()
         if not question:
             raise TeamError("question is required", "INVALID_ARGS")
@@ -1095,7 +1108,7 @@ def register_tools(ctx: TeamContext) -> None:
               "options": p("array", "2–3 ways forward", items={"type": "string"}),
               "recommendation": p("string", "Which option you recommend and why"),
               "partial": p("string", "What can be delivered now, if anything")},
-          ("summary", "tried", "options", "recommendation"))
+          ("summary", "tried", "options", "recommendation"), visible=owner_in_goal_run)
     def goal_escalate(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=True)
         if goal.status != "running":
@@ -1113,7 +1126,7 @@ def register_tools(ctx: TeamContext) -> None:
           "independent evaluation; it decides, not you. Uncertain or indirect evidence means not done: keep working "
           "instead.", {"goal_id": goal_ref,
                        "audit": p("string", "Each done condition with the evidence that proves it; scope and "
-                                            "constraints kept")}, ("audit",))
+                                            "constraints kept")}, ("audit",), visible=owner_in_goal_run)
     def goal_submit(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=True)
         if goal.status != "running" or goal.paused_at:
@@ -1136,20 +1149,16 @@ def register_tools(ctx: TeamContext) -> None:
     @tool("goal_stop", "Stop the goal because one of its stop conditions is hit (or would have to be broken to go "
           "on). The goal is paused and the proposer is told; end your run right after.", {
               "goal_id": goal_ref, "condition": p("string", "Which stop condition, as written in the goal"),
-              "detail": p("string", "What you found that hits it")}, ("condition", "detail"))
+              "detail": p("string", "What you found that hits it")}, ("condition", "detail"),
+          visible=owner_in_goal_run)
     def goal_stop(session: Session, ctx_: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-        goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=False)
+        goal = _tool_goal(session, ident, args.get("goal_id"), owner_only=True)
         if goal.status in CLOSED:
             raise TeamConflict(f"goal is {goal.status}", "team_goal_status_invalid", data={"status": goal.status})
         pause_goal(session, ctx_, goal, "stop_condition",
                    {"condition": str(args["condition"]).strip()[:2000], "detail": str(args["detail"]).strip()[:8000],
                     "run_id": ident.run_id}, **me(ident))
         return {"paused": True, "message": "The goal is stopped and the proposer is told. End your run now."}
-
-    def evaluator(session: Session, ident: RunIdentity) -> bool:
-        """只在评估运行里出现（目标评估、合并审查）。"""
-        run = session.get(tm.TeamRun, ident.run_id) if ident.actor_type == ACTOR_EMPLOYEE and ident.run_id else None
-        return run is not None and (run.context_json or {}).get("goal_role") in EVALUATION_ROLES
 
     @tool("goal_evaluation_report", "Only in an evaluation run: report your verdict. One item per done condition "
           "(and per scope / constraint you found broken), each with the evidence you checked yourself.", {
