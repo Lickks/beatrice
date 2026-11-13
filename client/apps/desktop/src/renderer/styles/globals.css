@@ -1063,9 +1063,10 @@ body.resizing-pane [data-ghost-webview] {
   animation: team-fade-in var(--motion-fast) var(--motion-ease-out);
 }
 
-/* 骨架：等 --motion-fast 还没数据才淡出来，缓存命中的页面不闪一下骨架 */
+/* 骨架：等 --motion-fast 还没数据才淡出来，缓存命中的页面不闪一下骨架。
+   用 ease-in 慢慢显出来：数据紧跟着到的时候骨架还几乎透明，不会一闪 */
 .team-skeleton {
-  animation: team-fade-in var(--motion-fast) var(--motion-ease-out) var(--motion-fast) both;
+  animation: team-fade-in var(--motion-base) var(--motion-ease-in) var(--motion-fast) both;
 }
 
 @media (prefers-reduced-motion: reduce) {

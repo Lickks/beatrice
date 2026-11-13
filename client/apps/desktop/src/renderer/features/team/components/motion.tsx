@@ -104,6 +104,52 @@ export function reveal(
   );
 }
 
+/** 一次变化里要动的卡片超过这么多，多半是换了筛选 / 排序 / 视图：直接换，不做一屏乱飞的动画 */
+const FLIP_MAX = 30;
+
+function issueRects(root: HTMLElement | null): Map<string, DOMRect> {
+  const rects = new Map<string, DOMRect>();
+  root?.querySelectorAll<HTMLElement>('[data-issue-id]').forEach((el) => rects.set(el.dataset.issueId!, el.getBoundingClientRect()));
+  return rects;
+}
+
+/**
+ * 任务数据一变（别人 / 数字员工改了状态、新建了任务），画面里的卡片 / 行从旧位置滑到新位置（FLIP），新出现的浮上来。
+ * 跨列移动时 React 会换一个新节点，所以按 data-issue-id 对位，不靠节点本身。
+ * skip：拖拽中 / 刚松手（dnd-kit 自己做落位动画）。
+ */
+export function useIssueFlip(root: RefObject<HTMLElement | null>, issues: unknown, skip: boolean) {
+  const last = useRef<{ issues: unknown; before: Map<string, DOMRect> | null }>({ issues, before: null });
+  // 渲染时 DOM 还是旧的：数据一换就在这时记下旧位置
+  if (last.current.issues !== issues) last.current = { issues, before: skip ? null : issueRects(root.current) };
+  useLayoutEffect(() => {
+    const before = last.current.before;
+    last.current.before = null;
+    const ms = motionMs('base');
+    if (!before || !ms) return;
+    // 等虚拟列表把新数据排完（它在布局阶段还会再渲染一次），下一次绘制前量新位置
+    const frame = requestAnimationFrame(() => {
+      const moves: [HTMLElement, number, number][] = [];
+      const fresh: HTMLElement[] = [];
+      root.current?.querySelectorAll<HTMLElement>('[data-issue-id]').forEach((el) => {
+        const from = before.get(el.dataset.issueId!);
+        if (!from) return void fresh.push(el);
+        const to = el.getBoundingClientRect();
+        const dx = from.left - to.left;
+        const dy = from.top - to.top;
+        if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) moves.push([el, dx, dy]);
+      });
+      if (moves.length + fresh.length > FLIP_MAX || before.size === 0) return;
+      const easing = motionEase('ease-move');
+      for (const [el, dx, dy] of moves) {
+        el.animate?.([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: ms, easing });
+      }
+      for (const el of fresh) reveal(el, 'fast', 4);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [issues, root]);
+}
+
 /**
  * 虚拟列表的滚动容器（Virtuoso 的 customScrollParent）要放进 state 才拿得到；回调 ref 在提交阶段 setState
  * 会触发一次不可打断的同步重渲染，整张列表在这一帧里画完（收件箱实测 200ms+）。

@@ -22,7 +22,7 @@ import { cn } from '@/lib/utils';
 import { STATE } from '../stateColors';
 import { useContextMenu } from '../components/contextMenu';
 import { HoverCard } from '../components/HoverCard';
-import { DRAG_OVERLAY, DRAG_PLACEHOLDER, ShimmerText, useScrollParent } from '../components/motion';
+import { DRAG_OVERLAY, DRAG_PLACEHOLDER, ShimmerText, useIssueFlip, useScrollParent } from '../components/motion';
 import { TeamTip } from '../components/TeamTip';
 import { ChildProgress, PropertyValue } from '../issue-views/display';
 import { WakeupCardCue } from '../wakeups/WakeupCardCue';
@@ -458,11 +458,13 @@ export function IssueListView({
   const dnd = useIssueDnd({ groups, reorderable, blockedFor, onMove, onPatch, tv: t });
   const draggable = !!(onMove || onPatch);
   const dragged = dnd.active;
+  const listRef = useRef<HTMLDivElement>(null);
+  useIssueFlip(listRef, issues, !!dragged || justDragged());
   const runColumn = issues.some((i) => marks.working?.has(i.id) || marks.activity?.has(i.id) || marks.failed?.has(i.id));
   const selecting = (marks.selected?.size ?? 0) > 0;
   return (
     <IssueDndContext dnd={dnd} overlay={(issue) => <RowOverlay issue={issue} />}>
-    <div role="list" className="pb-6 pr-[var(--issue-peek-reserve,0px)]">
+    <div ref={listRef} role="list" className="pb-6 pr-[var(--issue-peek-reserve,0px)]">
       {groups.map((g) => {
         const { col } = g;
         const rows = dnd.itemsOf(g);
@@ -1235,6 +1237,7 @@ export function IssueBoardView({
     onOverGroup: (key) => collapsed.has(key) && expand(key),
   });
   const dragged = dnd.active;
+  useIssueFlip(boardRef, issues, !!dragged || justDragged());
 
   return (
     <IssueDndContext dnd={dnd} overlay={(issue) => <IssueCard overlay issue={issue} display={display} showProject={effective !== 'project'} showAssignee={effective !== 'assignee'} dragging={false} onOpen={onOpen} />}>

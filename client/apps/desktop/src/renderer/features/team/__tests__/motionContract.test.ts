@@ -46,7 +46,9 @@ describe('Team 动效门禁', () => {
     for (const [, name, , state, value] of rules) {
       if (name === 'team-nav-progress-sweep') continue; // 循环扫光：周期是语义例外，曲线仍走 token
       expect(value, name).toMatch(/var\(--motion-(instant|fast|base|enter|exit)\)/);
-      expect(value, name).toMatch(state === 'closed' ? /var\(--motion-ease-in\)/ : /var\(--motion-ease-out\)/);
+      // 骨架是「慢慢显出来」：ease-in 让数据紧跟着到时骨架还几乎透明
+      const inbound = name === 'team-skeleton' ? 'ease-in' : 'ease-out';
+      expect(value, name).toMatch(new RegExp(`var\\(--motion-${state === 'closed' ? 'ease-in' : inbound}\\)`));
     }
   });
 
