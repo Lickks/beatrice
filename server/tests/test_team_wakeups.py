@@ -484,6 +484,25 @@ def test_system_child_done_override() -> None:
     assert e.req("GET", f"/issues/{parent}/wakeups") == []
 
 
+def test_space_child_done_defaults_page() -> None:
+    """设置·唤醒页：内置指令原文、进行中的任务里单独改过这条规则的个数（结束的不算）；单条任务的指令最多 4000 字节。"""
+    e = Env()
+    got = e.req("GET", f"/spaces/{e.space}/system-wakeups/child_done")
+    assert got["customized"] == 0 and got["instruction_max_bytes"] == 4000
+    assert got["builtin_instruction"].startswith("这条任务的子任务已经结束")
+    open_, closed, untouched = (e.issue(status="in_progress")["id"] for _ in range(3))
+    for i in (open_, closed, untouched):
+        e.issue(parent_id=i)
+    e.req("PUT", f"/issues/{open_}/system-wakeups/child_done", json={"instruction": "merge"})
+    e.req("PUT", f"/issues/{closed}/system-wakeups/child_done", json={"enabled": False})
+    e.req("PUT", f"/issues/{untouched}/system-wakeups/child_done", json={"enabled": True})
+    assert e.req("GET", f"/spaces/{e.space}/system-wakeups/child_done")["customized"] == 2
+    e.req("PATCH", f"/issues/{closed}", json={"status": "done"})
+    assert e.req("GET", f"/spaces/{e.space}/system-wakeups/child_done")["customized"] == 1
+    too_long = e.call("PUT", f"/issues/{open_}/system-wakeups/child_done", json={"instruction": "字" * 1334})
+    assert too_long.status_code == 400
+
+
 def test_tools_conditions_and_listing() -> None:
     e = Env()
     i = e.issue()["id"]

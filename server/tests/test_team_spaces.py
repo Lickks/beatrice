@@ -72,6 +72,14 @@ def test_update_settings_admin_only_and_slug_immutable() -> None:
     got = h.client.patch(url, json={"settings": {"vcs_auto_link": False}}, headers=bob["headers"]).json()["result"]
     assert got["settings"] == {"system_wakeup_child_done": True, "vcs_auto_link": False}
     assert h.client.patch(url, json={"issue_prefix": "x!"}, headers=bob["headers"]).status_code == 400
+    # 子任务唤醒的默认指令最多 4000 字节（一个汉字 3 字节）
+    ok_ = h.client.patch(url, json={"settings": {"system_wakeup_child_done_instruction": "字" * 1333}},
+                         headers=bob["headers"])
+    assert ok_.status_code == 200
+    for bad in ("字" * 1334, 42):
+        r = h.client.patch(url, json={"settings": {"system_wakeup_child_done_instruction": bad}},
+                           headers=bob["headers"])
+        assert r.status_code == 400 and r.json()["code"] == "team_settings_invalid", r.text
     assert "space:updated" in [e["type"] for e in _events(h, carol)]
 
 

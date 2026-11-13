@@ -74,14 +74,15 @@ REASONS = {
 
 CHILD_DONE = "child_done"
 CHILD_DONE_CONDITION = {"type": "children_done", "each_stage": True}
-#: Multica ChildDoneDefaultInstruction，原文照抄
+#: Multica ChildDoneDefaultInstruction 的中文版；设置·唤醒页原样展示给管理员
 CHILD_DONE_INSTRUCTION = (
-    "Sub-issues of this issue have closed; the trigger facts list each stage and which one is next. "
-    "If a later stage is waiting, check that its dependencies are met, then move its sub-issues out of backlog "
-    "so they start. If a sub-issue in the closed stages was cancelled rather than finished, decide whether its "
-    "work is still needed before advancing. When every sub-issue is closed, bring their results together on this "
-    "issue and move it forward, or mark it ready for review when nothing remains."
+    "这条任务的子任务已经结束，触发信息里列出了每个阶段，以及下一个是哪个阶段。"
+    "如果后面还有阶段在等，先检查它的依赖是否满足，再把那个阶段的子任务移出 backlog，让它们开始。"
+    "已结束的阶段里如果有子任务是取消而不是完成，先判断它的工作还要不要做，再往下推进。"
+    "全部子任务结束后，把结果汇总到这条任务上并推进它；没有剩余工作时，标为待审核。"
 )
+#: 空间默认指令、单条任务改写的指令都不超过这么多 UTF-8 字节（Multica 同）
+CHILD_DONE_INSTRUCTION_MAX = 4000
 
 
 @dataclass

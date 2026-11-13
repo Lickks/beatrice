@@ -433,7 +433,7 @@ def test_child_done_wakes_parent_assignee_per_stage_once() -> None:
     e.patch(s1b["id"], status="cancelled")
     (w1,) = wakes()
     assert w1.context_json["wakeup_system"] == "child_done" and w1.context_json["fingerprint"] == "stage:1"
-    assert w1.handoff_note.startswith("Wakeup ") and "Sub-issues of this issue have closed" in w1.handoff_note
+    assert w1.handoff_note.startswith("Wakeup ") and "这条任务的子任务已经结束" in w1.handoff_note
     assert '"next_stage":2' in w1.handoff_note
     # 同一状态不重复唤醒
     e.patch(s1b["id"], status="done")

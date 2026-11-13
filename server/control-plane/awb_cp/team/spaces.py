@@ -423,6 +423,14 @@ def update_space_row(session: Session, space_id: str, user_id: str, body: dict[s
         if days is not None and (isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 365):
             raise TeamError("auto_archive_days must be an integer from 1 to 365, or null to turn it off",
                             "team_settings_invalid")
+        instruction = body["settings"].get("system_wakeup_child_done_instruction")
+        if instruction is not None:
+            from awb_cp.team.triggers import CHILD_DONE_INSTRUCTION_MAX
+
+            if not isinstance(instruction, str) or len(instruction.strip().encode("utf-8")) > CHILD_DONE_INSTRUCTION_MAX:
+                raise TeamError(f"system_wakeup_child_done_instruction must be a string of at most "
+                                f"{CHILD_DONE_INSTRUCTION_MAX} bytes, or null for the built-in instruction",
+                                "team_settings_invalid")
         # 浅合并：只改传来的开关，值为 null 表示删掉这个开关
         merged = {**(space.settings_json or {}), **body["settings"]}
         space.settings_json = {k: v for k, v in merged.items() if v is not None}

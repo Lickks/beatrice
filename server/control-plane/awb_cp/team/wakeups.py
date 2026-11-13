@@ -1598,14 +1598,14 @@ class WakeupService:
         }
 
     def put_system_child_done(self, session: Session, issue: tm.TeamIssue, body: dict[str, Any]) -> dict[str, Any]:
-        from awb_cp.team.triggers import CHILD_DONE, TriggerService, stage_progress
+        from awb_cp.team.triggers import CHILD_DONE, CHILD_DONE_INSTRUCTION_MAX, TriggerService, stage_progress
 
         w = session.scalar(select(tm.TeamWakeup).where(tm.TeamWakeup.issue_id == issue.id,
                                                        tm.TeamWakeup.system_rule == CHILD_DONE))
         if "instruction" in body:
             instruction = str(body.get("instruction") or "").strip()
-            if len(instruction.encode("utf-8")) > INSTRUCTION_MAX:
-                raise _bad("instruction must be at most 12000 bytes")
+            if len(instruction.encode("utf-8")) > CHILD_DONE_INSTRUCTION_MAX:
+                raise _bad(f"instruction must be at most {CHILD_DONE_INSTRUCTION_MAX} bytes")
         if "enabled" in body and not isinstance(body["enabled"], bool):
             raise _bad("enabled must be a boolean")
         if w is None:
@@ -1623,6 +1623,23 @@ class WakeupService:
         w.revision, w.updated_at = int(w.revision or 1) + 1, iso()
         _publish(session, "wakeup:updated", w)
         return self.system_child_done(session, issue)
+
+    def space_child_done(self, session: Session, space_id: str) -> dict[str, Any]:
+        """设置·唤醒页（Multica workspace system wakeups）：内置指令原文 + 进行中的任务里有几条单独改过这条规则。
+        空间默认开关和默认指令在空间 settings 里，跟空间一起取、一起改。"""
+        from awb_cp.team.triggers import CHILD_DONE, CHILD_DONE_INSTRUCTION, CHILD_DONE_INSTRUCTION_MAX
+
+        rows = session.execute(
+            select(tm.TeamIssue.status, tm.TeamWakeup.instruction, tm.TeamWakeup.enabled)
+            .join(tm.TeamIssue, tm.TeamIssue.id == tm.TeamWakeup.issue_id)
+            .where(tm.TeamWakeup.space_id == space_id, tm.TeamWakeup.system_rule == CHILD_DONE,
+                   tm.TeamIssue.archived_at.is_(None)))
+        customized = sum(
+            1 for status, instruction, enabled in rows
+            if ((instruction or "").strip() or not enabled)
+            and effective_status(session, space_id, status) not in ("done", "cancelled"))
+        return {"builtin_instruction": CHILD_DONE_INSTRUCTION, "customized": customized,
+                "instruction_max_bytes": CHILD_DONE_INSTRUCTION_MAX}
 
     # ------------------------------------------------------------------
     # 空间清单
@@ -2100,6 +2117,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
             return ok(service.paused(session, space_id))
+
+    @router.get("/v1/spaces/{space_id}/system-wakeups/child_done")
+    def space_system_get(space_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok(service.space_child_done(session, space_id))
 
     @router.get("/v1/issues/{issue_id}/system-wakeups/child_done")
     def system_get(issue_id: str, user: dict = Depends(current_user)) -> Any:

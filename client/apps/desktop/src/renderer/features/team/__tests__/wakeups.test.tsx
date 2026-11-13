@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 const confirm = vi.hoisted(() => vi.fn(async () => true));
 const me = vi.hoisted(() => ({ current: null as { id: string } | null }));
+const spaceRole = vi.hoisted(() => ({ current: 'owner' }));
 
 const pick = (trigger: HTMLElement) => fireEvent.keyDown(trigger, { key: 'ArrowDown', code: 'ArrowDown' });
 
@@ -22,7 +23,7 @@ vi.mock('../useTeamMe', () => ({ useTeamMe: () => me.current }));
 vi.mock('../nav', () => ({ useTeamSpaceId: () => 's1', teamPath: (s: string, p = '') => `/team/${s}/${p}` }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 vi.mock('../spaces/useSpace', () => ({
-  useSpace: () => ({ space: { id: 's1', role: 'owner', settings: {} }, refresh: vi.fn() }),
+  useSpace: () => ({ space: { id: 's1', role: spaceRole.current, settings: {} }, refresh: vi.fn() }),
 }));
 vi.mock('../issues/catalog', () => ({
   IssueCatalogProvider: ({ children }: { children: unknown }) => children,
@@ -441,15 +442,23 @@ describe('WorkspaceWakeups row controls and filters', () => {
 });
 
 describe('WakeupsSettings', () => {
+  const defaults = (customized: number) =>
+    api.get.mockImplementation(async (path: string) =>
+      path === '/team/v1/spaces/s1/system-wakeups/child_done'
+        ? { builtin_instruction: 'built-in text', customized, instruction_max_bytes: 4000 }
+        : {},
+    );
+
   it('turns the child_done default off and saves the default instruction', async () => {
+    defaults(0);
     render(<WakeupsSettings />);
-    fireEvent.click(screen.getByRole('switch', { name: 'settings.child_done' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'settings.enabled' }));
     await waitFor(() =>
       expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1', { settings: { system_wakeup_child_done: false } }),
     );
     const box = screen.getByLabelText('settings.instruction') as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: 'oops' } });
-    // 取消 / 保存在「默认指令」标题行右侧；取消回到已保存的值
+    // 取消 / 保存在输入框下面；取消回到已保存的值
     fireEvent.click(screen.getByRole('button', { name: 'settings.cancel' }));
     expect(box.value).toBe('');
     fireEvent.change(box, { target: { value: 'wrap up' } });
@@ -457,6 +466,43 @@ describe('WakeupsSettings', () => {
     await waitFor(() =>
       expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1', { settings: { system_wakeup_child_done_instruction: 'wrap up' } }),
     );
+  });
+
+  it('shows the built-in instruction folded, the customized count only when there is one, and caps the instruction at 4000 bytes', async () => {
+    defaults(0);
+    const { unmount } = render(<WakeupsSettings />);
+    const builtin = await screen.findByTestId('wakeup-builtin-instruction');
+    expect(builtin.textContent).toContain('built-in text');
+    expect(within(builtin).getByText(/built-in text/).className).toContain('truncate');
+    fireEvent.click(within(builtin).getByRole('button', { name: 'settings.builtin_expand' }));
+    expect(within(builtin).getByText(/built-in text/).className).toContain('whitespace-pre-wrap');
+    expect(screen.queryByText(/settings\.customized/)).toBeNull();
+
+    const box = screen.getByLabelText('settings.instruction');
+    fireEvent.change(box, { target: { value: '字'.repeat(1334) } });
+    fireEvent.click(screen.getByRole('button', { name: 'settings.save' }));
+    expect(screen.getByRole('alert').textContent).toBe('settings.instruction_invalid(4000)');
+    expect(api.patch).not.toHaveBeenCalled();
+    unmount();
+
+    teamQueryClient.clear();
+    defaults(3);
+    render(<WakeupsSettings />);
+    expect(await screen.findByText('settings.customized(3)')).toBeTruthy();
+  });
+
+  it('is read-only for members and says why', async () => {
+    defaults(0);
+    spaceRole.current = 'member';
+    try {
+      render(<WakeupsSettings />);
+      expect(screen.getByText('settings.admin_only')).toBeTruthy();
+      expect((screen.getByRole('switch', { name: 'settings.enabled' }) as HTMLButtonElement).disabled).toBe(true);
+      expect((screen.getByLabelText('settings.instruction') as HTMLTextAreaElement).disabled).toBe(true);
+      expect(screen.queryByRole('button', { name: 'settings.save' })).toBeNull();
+    } finally {
+      spaceRole.current = 'owner';
+    }
   });
 });
 

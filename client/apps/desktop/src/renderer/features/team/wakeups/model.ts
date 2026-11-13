@@ -119,6 +119,15 @@ export interface SystemChildDone {
   issue_closed: boolean;
 }
 
+/** 设置·唤醒页：内置指令原文、进行中的任务里单独改过子任务唤醒的个数、指令字节上限 */
+export interface SpaceChildDone {
+  builtin_instruction: string;
+  customized: number;
+  instruction_max_bytes: number;
+}
+
+export const spaceChildDonePath = (spaceId: string) =>
+  `/team/v1/spaces/${encodeURIComponent(spaceId)}/system-wakeups/child_done`;
 export const wakeupsPath = (issueId: string) => `/team/v1/issues/${encodeURIComponent(issueId)}/wakeups`;
 export const wakeupPath = (issueId: string, id: string) => `${wakeupsPath(issueId)}/${encodeURIComponent(id)}`;
 export const childDonePath = (issueId: string) =>

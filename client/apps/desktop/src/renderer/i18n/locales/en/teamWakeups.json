@@ -293,14 +293,21 @@
   },
   "settings": {
     "title": "Wakeups",
-    "child_done": "Wake the assignee when sub-issues end",
+    "child_done": "When sub-issues end",
     "instruction": "Default instruction",
     "instruction_placeholder": "Leave empty to use the built-in instruction",
     "save": "Save",
     "save_error": "Couldn't save the wakeup settings.",
     "cancel": "Cancel",
-    "enabled": "Enabled",
-    "instruction_hint": "Leave empty to use the built-in instruction."
+    "enabled": "On by default",
+    "child_done_description": "Wake the parent issue's assignee when a stage or all sub-issues end.",
+    "customized_one": "{{count}} open issue uses its own setting and doesn't follow this default.",
+    "customized_other": "{{count}} open issues use their own setting and don't follow this default.",
+    "builtin": "Built-in instruction: ",
+    "builtin_expand": "Show",
+    "builtin_collapse": "Hide",
+    "instruction_invalid": "The instruction can be at most {{max}} bytes.",
+    "admin_only": "Only owners and admins can change the defaults."
   },
   "wait": {
     "reply_from": "waiting for {{name}} to reply",

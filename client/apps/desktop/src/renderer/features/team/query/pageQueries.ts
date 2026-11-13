@@ -12,7 +12,7 @@ import type { Autopilot, AutopilotDelivery, AutopilotRun } from '../autopilots/a
 import type { GoalDetail, MergeProtection, TeamGoal } from '../goals/model';
 import type { SavedView } from '../issue-views/SavedViews';
 import type { WakeupSummary } from '../wakeups/WakeupCardCue';
-import { childDonePath, wakeupPath, wakeupsPath, type Inventory, type SystemChildDone, type Wakeup, type WakeupRunRow, type WakeupScope } from '../wakeups/model';
+import { childDonePath, spaceChildDonePath, wakeupPath, wakeupsPath, type Inventory, type SpaceChildDone, type SystemChildDone, type Wakeup, type WakeupRunRow, type WakeupScope } from '../wakeups/model';
 import type { TeamProject, TeamProjectResource } from '../projects/model';
 import type { TeamIssue, TeamRun } from '../issues/types';
 import type { ActivityRow } from '../employees/activity';
@@ -625,6 +625,7 @@ export const wakeupKeys = {
   cues: (spaceId: string) => ['workspaces', spaceId, 'wakeups', 'cues'] as const,
   issue: (spaceId: string, issueId: string) => ['workspaces', spaceId, 'wakeups', 'issue', issueId] as const,
   childDone: (spaceId: string, issueId: string) => ['workspaces', spaceId, 'wakeups', 'child-done', issueId] as const,
+  spaceChildDone: (spaceId: string) => ['workspaces', spaceId, 'wakeups', 'space-child-done'] as const,
   runs: (spaceId: string, issueId: string, wakeupId: string, lastRunId: string | null) =>
     ['workspaces', spaceId, 'wakeups', 'runs', issueId, wakeupId, lastRunId] as const,
 };
@@ -675,6 +676,14 @@ export const childDoneOptions = (spaceId: string, issueId: string) =>
     // 没有系统规则（接口报错）就当没有
     queryFn: () => teamApi.get<SystemChildDone>(childDonePath(issueId)).catch(() => null),
     enabled: !!issueId,
+  });
+/** 设置·唤醒页的内置指令和单独改过的任务数；每次进页面重取 */
+export const spaceChildDoneOptions = (spaceId: string) =>
+  queryOptions({
+    queryKey: wakeupKeys.spaceChildDone(spaceId),
+    queryFn: () => teamApi.get<SpaceChildDone>(spaceChildDonePath(spaceId)),
+    enabled: !!spaceId,
+    staleTime: 0,
   });
 /** 某条规则的触发记录；上次运行变了（key 里带 lastRunId）就是新的一份 */
 export const wakeupRunsOptions = (spaceId: string, issueId: string, wakeupId: string, lastRunId: string | null) =>

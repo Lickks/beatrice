@@ -293,14 +293,20 @@
   },
   "settings": {
     "title": "唤醒",
-    "child_done": "子任务结束时唤醒负责人",
+    "child_done": "子任务结束时",
     "instruction": "默认指令",
     "instruction_placeholder": "留空则使用内置指令",
     "save": "保存",
     "save_error": "无法保存唤醒设置。",
     "cancel": "取消",
-    "enabled": "启用",
-    "instruction_hint": "留空使用内置指令。"
+    "enabled": "默认开启",
+    "child_done_description": "某个阶段或全部子任务结束时，唤醒父任务的负责人。",
+    "customized_other": "{{count}} 个进行中的任务使用了自己的设置，不跟随此默认值。",
+    "builtin": "内置指令：",
+    "builtin_expand": "展开",
+    "builtin_collapse": "收起",
+    "instruction_invalid": "指令最多 {{max}} 字节。",
+    "admin_only": "只有所有者和管理员可以修改默认值。"
   },
   "wait": {
     "reply_from": "等 {{name}} 回复",

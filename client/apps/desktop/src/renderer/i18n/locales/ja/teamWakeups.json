@@ -293,14 +293,20 @@
   },
   "settings": {
     "title": "ウェイクアップ",
-    "child_done": "サブタスクが終了したときに担当者を起こす",
+    "child_done": "サブタスクが終了したとき",
     "instruction": "デフォルトの指示",
     "instruction_placeholder": "空欄の場合は組み込みの指示を使用します",
     "save": "保存",
     "save_error": "ウェイクアップ設定を保存できませんでした。",
     "cancel": "キャンセル",
-    "enabled": "有効",
-    "instruction_hint": "空なら組み込みの指示を使います。"
+    "enabled": "デフォルトで有効",
+    "child_done_description": "あるステージまたはすべてのサブタスクが終了したら、親タスクの担当者を起こします。",
+    "customized_other": "進行中の {{count}} 件のタスクが独自の設定を使っており、このデフォルトには従いません。",
+    "builtin": "組み込みの指示：",
+    "builtin_expand": "展開",
+    "builtin_collapse": "折りたたむ",
+    "instruction_invalid": "指示は最大 {{max}} バイトです。",
+    "admin_only": "デフォルトを変更できるのはオーナーと管理者だけです。"
   },
   "wait": {
     "reply_from": "{{name}} の返信待ち",
