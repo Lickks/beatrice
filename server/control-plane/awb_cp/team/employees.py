@@ -811,10 +811,14 @@ def transfer_row(session: Session, row: tm.TeamEmployee, owner_id: str, *, actor
     _publish(session, "employee:updated", row, actor_id, actor_type)
 
 
+#: 副本默认名的后缀，和桌面「复制」预填的 teamEmployees.create.duplicateSuffix 一致
+COPY_SUFFIX = "（副本）"
+
+
 def free_name(session: Session, space_id: str, base: str) -> str:
-    """这个空间里还没被占的名字：原名、``原名 (copy)``、``原名 (copy 2)``…"""
+    """这个空间里还没被占的名字：原名、``原名（副本）``、``原名（副本 2）``…"""
     for i in range(100):
-        name = (base if i == 0 else f"{base} (copy)" if i == 1 else f"{base} (copy {i})")[:MAX_NAME]
+        name = (base if i == 0 else f"{base}{COPY_SUFFIX}" if i == 1 else f"{base}（副本 {i}）")[:MAX_NAME]
         if session.scalar(select(tm.TeamEmployee.user_id).where(
                 tm.TeamEmployee.space_id == space_id, tm.TeamEmployee.name == name,
                 tm.TeamEmployee.deleted_at.is_(None))) is None:
@@ -850,13 +854,13 @@ def copy_row(ctx: TeamContext, session: Session, src: tm.TeamEmployee, *, owner_
              with_skills: bool, space_id: str | None = None) -> tm.TeamEmployee:
     """跨项服务：复制出一个新数字员工，``owner_id`` 是新员工的所有者（也决定它落在哪个节点）。
     ``space_id`` 给了别的团队空间就复制到那里（#4019）：Skill 同名的接上、没有的复制一份；「指定成员」名单只留
-    目标空间里也是成员的人；名字撞了加 ``(copy)``。环境变量、MCP 配置、记忆、「允许管理员工」永不复制。权限由调用方判。"""
+    目标空间里也是成员的人；名字撞了加 ``（副本）``。环境变量、MCP 配置、记忆、「允许管理员工」永不复制。权限由调用方判。"""
     target = space_id or src.space_id
     cross = target != src.space_id
     if name is not None:
         name = _text(name, "name", MAX_NAME, required=True)
     else:
-        name = free_name(session, target, src.name) if cross else f"{src.name} (copy)"[:MAX_NAME]
+        name = free_name(session, target, src.name) if cross else f"{src.name}{COPY_SUFFIX}"[:MAX_NAME]
     skill_ids = []
     if with_skills:
         # 只带启用着的挂载：源员工关掉的技能不会在副本里被重新打开

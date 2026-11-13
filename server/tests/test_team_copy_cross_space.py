@@ -49,9 +49,9 @@ def test_employee_copy_into_another_space_reuses_or_copies_skills() -> None:
         linked = set(s.scalars(select(tm.TeamEmployeeSkill.skill_id).where(
             tm.TeamEmployeeSkill.employee_id == cp["id"])))
         assert linked == {"tsk_rev_b", skills["docs"].id}
-    # 再复制一次：名字撞了加 (copy)，Skill 不再多建
+    # 再复制一次：名字撞了加（副本），Skill 不再多建
     again = h.client.post(url, json={"target_space_id": b}, headers=alice["headers"]).json()["result"]
-    assert again["name"] == "Reviewer (copy)"
+    assert again["name"] == "Reviewer（副本）"
     with h.ctx.session() as s:
         assert len(list(s.scalars(select(tm.TeamSkill).where(tm.TeamSkill.space_id == b)))) == 2
 

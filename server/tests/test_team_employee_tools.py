@@ -119,7 +119,7 @@ def test_copy_tool_copies_config_but_not_secrets() -> None:
     copy = e.ok(token, "employee_copy", {"employee_id": src, "name": "Src2"})
     assert (copy["name"], copy["instructions"], copy["owner_id"]) == ("Src2", "be nice", e.alice["id"])
     assert copy["custom_env_count"] == 0 and not copy["mcp_config_redacted"] and copy["allow_manage_employees"] is False
-    assert e.ok(token, "employee_copy", {"employee_id": "Src"})["name"] == "Src (copy)"
+    assert e.ok(token, "employee_copy", {"employee_id": "Src"})["name"] == "Src（副本）"
     # 复制者的所有者看不到的员工当不存在
     _add_member(e, e.bob)
     bobbot = _api_employee(e, e.bob, "BobBot")

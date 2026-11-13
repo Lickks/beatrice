@@ -2094,7 +2094,7 @@ def employee_assistant_enable(session: Session, ctx: TeamContext, ident: RunIden
        "Instructions, model, avatar, access and skills are copied (into another space a skill with the same name is "
        "reused, otherwise copied); environment variables, MCP config and memory never are." + _CREATE_NOTE, {
            "employee_id": _EMPLOYEE_REF,
-           "name": _p("string", "Name of the copy (default: \"<source name> (copy)\"; in another space the source "
+           "name": _p("string", "Name of the copy (default: \"<source name>（副本）\"; in another space the source "
                                 "name when free)"),
            "with_skills": _p("boolean", "Also copy the skill bindings (default true)"),
            "target_space": _p("string", "Another team space (id, slug or name) to copy into; see space_list"),
