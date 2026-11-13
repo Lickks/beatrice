@@ -34,8 +34,9 @@ function ToastFadeWrapper({
     <div className="max-w-[calc(100%_-_32px)]" data-toast-id={toastId} data-exiting={item.exiting ? 'true' : undefined}>
       <div
         className={cn(
-          'transition-opacity duration-300 ease-out',
-          isVisible ? 'opacity-100' : 'opacity-0',
+          // DESIGN §14.4：进场 fast / ease-out，退场 exit / ease-in（退得比进得快，不倒放）
+          'transition-opacity',
+          isVisible ? 'opacity-100 duration-[var(--motion-fast)] ease-[var(--motion-ease-out)]' : 'opacity-0 duration-[var(--motion-exit)] ease-[var(--motion-ease-in)]',
         )}
       >
         {children}
@@ -95,7 +96,7 @@ export function ToastContainer() {
 
       // Play: 下一帧平滑滑到新位置
       requestAnimationFrame(() => {
-        el.style.transition = 'transform 300ms ease-out';
+        el.style.transition = 'transform var(--motion-base) var(--motion-ease-move)';
         el.style.transform = '';
       });
     });

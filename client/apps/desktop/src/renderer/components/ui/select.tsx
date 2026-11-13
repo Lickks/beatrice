@@ -101,6 +101,8 @@ export function SelectField<V extends string>({
           className={cn(
             'z-[10010] max-h-[18rem] w-[max(var(--radix-select-trigger-width),240px)] max-w-[360px] overflow-y-auto rounded-xl p-2',
             'border border-[var(--settings-input-border)] bg-[var(--settings-theme-card-bg)] shadow-[var(--shadow-menu)]',
+            // 轻浮层进出场，和下拉菜单同一套（DESIGN §14.4 Light overlay）
+            'origin-[var(--radix-select-content-transform-origin)] data-[state=open]:animate-float-in data-[state=closed]:animate-float-out',
           )}
         >
           <Select.Viewport className="flex flex-col gap-[2px]">
