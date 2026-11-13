@@ -175,7 +175,7 @@ test(acc.case('D-902', '新建任务：项目工作流的待办交给项目负�
   await dialog.waitFor({ state: 'detached' });
 });
 
-test(acc.case('D-2055', '没项目的任务右键「状态」：子菜单顶上写「默认工作流 状态 · 无项目」，只列 Default 的步骤，不列命名工作流独有的状态；任务已在别的状态上时仍列出它并勾着'), async () => {
+test(acc.case('D-2055', '没项目的任务右键「状态」：子菜单顶上写「默认工作流 状态 · 无项目」，只列 Default 的步骤，不列命名工作流独有的状态；从命名工作流项目移出、仍在独有状态上的任务，子菜单仍列出这个状态并勾着'), async () => {
   const token = await login();
   const space = await createSpace(token);
   const ship = accName('ship');
@@ -195,9 +195,15 @@ test(acc.case('D-2055', '没项目的任务右键「状态」：子菜单顶上�
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
 
-  await api('PATCH', `/team/v1/issues/${loose.id}`, { token, body: { status: shipKey } });
+  // 只能在用命名工作流的项目里走到 X，再移出项目（保持当前状态）；没项目的任务直接设成 X 会被拒
+  const shipper = await api('POST', `/team/v1/spaces/${space.id}/projects`, { token, body: { title: accName('shipper') } });
+  await api('POST', `/team/v1/projects/${shipper.id}/workflow`, { token, body: { workflow_id: named.id } });
+  const moved = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    token, body: { title: accName('kept'), project_id: shipper.id, status: shipKey },
+  });
+  await api('PATCH', `/team/v1/issues/${moved.id}`, { token, body: { project_id: null } });
   await go(page, `#/team/${space.id}/issues`);
-  await page.locator(`[data-issue-id="${loose.id}"]`).first().click({ button: 'right' });
+  await page.locator(`[data-issue-id="${moved.id}"]`).first().click({ button: 'right' });
   await press(page.getByRole('menu').last().getByRole('menuitem', { name: '状态', exact: true }));
   const kept = page.getByRole('menuitem', { name: new RegExp(ship) });
   await kept.waitFor();

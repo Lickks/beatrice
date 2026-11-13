@@ -62,7 +62,8 @@ def test_usage_counts_ended_runs_and_folds_hidden_employees(cp: Cp, me: Node, tm
         assert [r["employee_id"] for r in theirs] == [RESTRICTED] and theirs[0]["run_count"] == 1
         fails = theirs_page["failures_by_employee"]
         assert {r["employee_id"] for r in fails} == {RESTRICTED}
-        assert team("GET", f"/employees/{secret['id']}/usage", member).status == 404
+        denied = team("GET", f"/employees/{secret['id']}/usage", member)
+        assert (denied.status, denied.code) == (403, "team_employee_access_forbidden"), denied.body
         assert team("GET", f"/spaces/{sid}/usage/overview", outsider).status == 404
         for days in (0, 366):
             assert team("GET", f"/spaces/{sid}/usage/overview?days={days}", me).status == 400

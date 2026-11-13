@@ -114,12 +114,12 @@ test(acc.case('D-268', '列表：空分组默认收起；在分组标题「+」�
   await started.locator(`[data-issue-id="${created.id}"]`).waitFor();
 });
 
-test(acc.case('D-455', '我的任务：第一次打开默认是看板，换「我创建的」「我的数字员工和小队」页签，视图仍是看板，换回来也是；换成列表同理'), async () => {
+test(acc.case('D-455', '我的任务：第一次打开默认是看板，换「我创建的」「我的数字员工」页签，视图仍是看板，换回来也是；换成列表同理'), async () => {
   const space = await createSpace();
   await createIssue(space, { status: 'todo' });
   await go(page, `#/team/${space.id}/my-issues`);
   await page.getByRole('button', { name: '视图：看板', exact: true }).waitFor();
-  for (const tab of ['我创建的', '我的数字员工和小队', '分配给我']) {
+  for (const tab of ['我创建的', '我的数字员工', '分配给我']) {
     await press(page.getByRole('tab', { name: tab, exact: true }));
     await page.getByRole('button', { name: '视图：看板', exact: true }).waitFor();
   }
