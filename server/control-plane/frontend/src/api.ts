@@ -117,19 +117,6 @@ export type NodeCredentialResult = {
 };
 
 /** 节点自注册申请。管理员批准前，这台节点在平台里还不存在。 */
-export type NodeRegistration = {
-  node_id: string;
-  reason: string;
-  status: string;
-  name: string;
-  public_url: string;
-  management_url?: string | null;
-  server_version?: string | null;
-  source_ip?: string | null;
-  attempts: number;
-  first_seen_at: string;
-  last_seen_at: string;
-};
 
 export type ControlPlaneOperator = {
   id: string;
@@ -302,13 +289,6 @@ export async function getNode(token: string, nodeId: string): Promise<ControlPla
   return wrapped || (result as ControlPlaneNode);
 }
 
-export function createNode(
-  token: string,
-  params: { name: string; public_url: string }
-) {
-  return rpc<NodeCredentialResult>(token, "admin_node_create", params);
-}
-
 export function updateNode(token: string, nodeId: string, changes: Record<string, unknown>) {
   return rpc<ControlPlaneNode | { node: ControlPlaneNode }>(token, "admin_node_update", {
     node_id: nodeId,
@@ -320,26 +300,6 @@ export function deleteNode(token: string, nodeId: string) {
   return rpc<{ deleted: boolean }>(token, "admin_node_delete", { node_id: nodeId });
 }
 
-export async function listNodeRegistrations(token: string): Promise<NodeRegistration[]> {
-  const result = await rpc<{ registrations: NodeRegistration[] }>(
-    token,
-    "admin_node_registration_list"
-  );
-  return result.registrations || [];
-}
-
-export async function approveNodeRegistration(token: string, nodeId: string, name?: string) {
-  return rpc<{ node: ControlPlaneNode }>(token, "admin_node_registration_approve", {
-    node_id: nodeId,
-    name,
-  });
-}
-
-export async function refuseNodeRegistration(token: string, nodeId: string) {
-  return rpc<{ registration: NodeRegistration }>(token, "admin_node_registration_refuse", {
-    node_id: nodeId,
-  });
-}
 
 export async function listOperators(token: string): Promise<ControlPlaneOperator[]> {
   const result = await rpc<{ operators: ControlPlaneOperator[] }>(token, "admin_operator_list");
@@ -1459,3 +1419,19 @@ export const spaceApi = {
   saveRules: (token: string, rules: SpaceRule[]) => rpc<{ rules: SpaceRule[] }>(token, "admin_space_rules_set", { rules }),
   runRule: (token: string, ruleId: string) => rpc<SpaceOrder>(token, "admin_space_rule_run", { rule_id: ruleId }),
 };
+
+export type NodeInstallJob = {
+  id: string; node_id: string; name: string; host: string; port: number; username: string;
+  public_url: string; mode: "install" | "adopt" | "reinstall"; version: string; status: string; step: string;
+  fingerprint?: string; error?: string; report?: {system: string; architecture: string; memory_gb: number; disk_free_gb: number; changes: string};
+  engines: Partial<Record<EngineKey, boolean>>; login?: {url?: string; code?: string; instruction: string};
+  engine?: EngineKey; events?: {step: string; at: string}[]; cancel_requested: boolean; created_at: string; updated_at: string;
+};
+export type NodeDeploymentOverview = {
+  jobs: NodeInstallJob[]; config: Record<string, string | number>; configured: boolean;
+  executor_online: boolean; executor_registered: boolean; images: {version: string}[];
+};
+export const getNodeDeployment = (token: string) => rpc<NodeDeploymentOverview>(token, "admin_node_install_overview");
+export const configureNodeDeployment = (token: string, params: Record<string, unknown>) => rpc<NodeDeploymentOverview>(token, "admin_node_install_configure", params);
+export const startNodeInstall = (token: string, params: Record<string, unknown>) => rpc<NodeInstallJob>(token, "admin_node_install_start", params);
+export const nodeInstallAction = (token: string, jobId: string, action: string, params: Record<string, unknown> = {}) => rpc<NodeInstallJob>(token, "admin_node_install_action", {job_id: jobId, action, ...params});

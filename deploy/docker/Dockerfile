@@ -121,12 +121,14 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends openssh-client \
     && rm -rf /var/lib/apt/lists/* \
     && if [ -n "$PYTHON_PACKAGE_INDEX" ]; then \
-         pip install --no-cache-dir --index-url "$PYTHON_PACKAGE_INDEX" "ansible-core==${ANSIBLE_CORE_VERSION}"; \
+         pip install --no-cache-dir --index-url "$PYTHON_PACKAGE_INDEX" "ansible-core==${ANSIBLE_CORE_VERSION}" "paramiko==3.5.1"; \
        else \
-         pip install --no-cache-dir "ansible-core==${ANSIBLE_CORE_VERSION}"; \
+         pip install --no-cache-dir "ansible-core==${ANSIBLE_CORE_VERSION}" "paramiko==3.5.1"; \
        fi \
     && ansible-playbook --version
 COPY deploy/ansible /opt/awb/ansible
+COPY deploy/systemd/beatrice-apparmor-guard deploy/systemd/beatrice-apparmor-guard.service /opt/awb/ansible/
+COPY deploy/production/sql/init-schema-node.sql /opt/awb/ansible/init-schema-node.sql
 COPY deploy/release-signing.pub /opt/awb/release-signing.pub
 COPY server/control-plane/awb_cp /opt/awb/server/control-plane/awb_cp
 COPY --from=admin-ui-build /opt/awb/admin-ui/dist /opt/awb/server/control-plane/awb_cp/static/admin

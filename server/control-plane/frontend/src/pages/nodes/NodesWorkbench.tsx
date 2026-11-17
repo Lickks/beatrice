@@ -1,24 +1,20 @@
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import {
-  approveNodeRegistration, createNode, getNodeRuntimeSnapshot, listNodeRegistrations, listNodes, refuseNodeRegistration,
-  type NodeRegistration,
-} from "../../api";
+import { getNodeRuntimeSnapshot, listNodes } from "../../api";
 import { useAuth } from "../../auth";
-import Modal from "../../components/Modal";
-import NodeCredentialModal from "../../components/NodeCredentialModal";
 import { BackLink, DetailPage, EmptyState, ErrorBar, PageBody, PageHeader, toast } from "../../components/ui";
 import { IconPause, IconPlay, IconPlus, IconRefresh } from "../../icons";
 import "../../styles/nodes.css";
 import NodeDetail, { parseTab, type Tab } from "./NodeDetail";
 import NodeOverview from "./NodeOverview";
+import NodeDeployment from "./NodeDeployment";
 import { message, useEngineVersions, type NodeRow } from "./shared";
 
 // C5（冻结决策）：自动刷新只读 CP 已接收的心跳快照（≤30 秒陈旧 + stale 标识），
 // 不产生任何节点 probe；首帧与手动「立即采集」才直打节点完整 probe。
 const POLL_MS = 60000;
 
-/** /nodes（列表页）与 /nodes/:nodeId（详情页）共用：同一份加载、轮询与注册审批状态，按有没有 :nodeId 渲染两种视图。 */
+/** /nodes（列表页）与 /nodes/:nodeId（详情页）共用：同一份加载与轮询状态，按有没有 :nodeId 渲染两种视图。 */
 export default function NodesWorkbench() {
   const { token } = useAuth();
   const navigate = useNavigate();
@@ -28,19 +24,13 @@ export default function NodesWorkbench() {
   const { latest, versions, checking, reload: reloadVersions } = useEngineVersions(token);
 
   const [rows, setRows] = useState<NodeRow[]>([]);
-  const [registrations, setRegistrations] = useState<NodeRegistration[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [paused, setPaused] = useState(false);
   const [updated, setUpdated] = useState<Date | null>(null);
   const [collecting, setCollecting] = useState(false);
-  const [busyId, setBusyId] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
-  const [createBusy, setCreateBusy] = useState(false);
-  const [name, setName] = useState("");
-  const [publicUrl, setPublicUrl] = useState("");
-  const [credential, setCredential] = useState("");
   const inFlight = useRef(false);
 
   const snapshotOf = useCallback(async (id: string, refresh: boolean): Promise<Pick<NodeRow, "snapshot" | "error">> => {
@@ -54,7 +44,6 @@ export default function NodesWorkbench() {
       const nodes = await listNodes(token);
       const values = await Promise.all(nodes.map(async (node): Promise<NodeRow> => ({ node, ...(await snapshotOf(node.id, refresh)) })));
       setRows(values);
-      setRegistrations(await listNodeRegistrations(token));
       setError(""); setUpdated(new Date()); setLoaded(true);
     } catch (reason) { setError(message(reason)); } finally { setLoading(false); inFlight.current = false; }
   }, [token, snapshotOf]);
@@ -98,28 +87,6 @@ export default function NodesWorkbench() {
   const select = (id: string) => navigate(`/nodes/${encodeURIComponent(id)}${params.get("tab") ? `?tab=${tab}` : ""}`);
   const setTab = (next: Tab) => setParams((current) => { const copy = new URLSearchParams(current); copy.set("tab", next); return copy; }, { replace: true });
 
-  const onDecide = async (entry: NodeRegistration, approve: boolean, nameValue: string) => {
-    if (!token) return;
-    setBusyId(entry.node_id); setError("");
-    try {
-      if (approve) await approveNodeRegistration(token, entry.node_id, nameValue.trim() || entry.name);
-      else await refuseNodeRegistration(token, entry.node_id);
-      toast(approve ? "已批准，节点可以使用了" : "已拒绝，不会创建节点");
-      await load(true);
-    } catch (reason) { setError(message(reason)); } finally { setBusyId(""); }
-  };
-
-  const onCreate = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!token) return;
-    setCreateBusy(true); setError("");
-    try {
-      const result = await createNode(token, { name: name.trim(), public_url: publicUrl.trim() });
-      setName(""); setPublicUrl(""); setCreateOpen(false); setCredential(result.credential);
-      await load(true);
-    } catch (reason) { setError(message(reason)); } finally { setCreateBusy(false); }
-  };
-
   const missing = !!nodeId && loaded && !selected;
   const refreshState = <>
     <span className="resource-update-state">{paused ? "已暂停" : loading ? "更新中" : "自动更新"}{updated ? ` · ${updated.toLocaleTimeString("zh-CN", { hour12: false })}` : ""}</span>
@@ -141,25 +108,14 @@ export default function NodesWorkbench() {
     </DetailPage> : <>
       <PageHeader title="节点" desc="执行节点的资源、账号与运行状态" count={loaded ? rows.length : undefined} actions={<>
         {refreshState}
-        <button type="button" onClick={() => setCreateOpen(true)}><IconPlus />新建节点</button>
+        <button type="button" onClick={() => setCreateOpen(true)}><IconPlus />添加节点</button>
       </>} />
       <PageBody>
         {errorBar}
-        <NodeOverview rows={rows} registrations={registrations} latest={latest} versions={versions} loading={loading && !loaded} busyId={busyId}
-          onSelect={select} onCreate={() => setCreateOpen(true)} onDecide={(entry, approve, nameValue) => void onDecide(entry, approve, nameValue)} />
+        <NodeOverview rows={rows} latest={latest} versions={versions} loading={loading && !loaded}
+          onSelect={select} onCreate={() => setCreateOpen(true)} />
       </PageBody>
     </>}
-    <Modal open={createOpen} title="新建节点" onClose={() => setCreateOpen(false)} footer={<>
-      <button type="button" className="secondary" onClick={() => setCreateOpen(false)} disabled={createBusy}>取消</button>
-      <button type="submit" form="create-node-form" disabled={createBusy || !name.trim() || !publicUrl.trim()}>{createBusy ? "创建中…" : "创建节点"}</button>
-    </>}>
-      <form id="create-node-form" onSubmit={onCreate}>
-        <div className="form-section"><div className="row">
-          <label>节点名称<input autoFocus value={name} onChange={(event) => setName(event.target.value)} required autoComplete="off" maxLength={128} /></label>
-          <label>公开地址<input value={publicUrl} onChange={(event) => setPublicUrl(event.target.value)} required placeholder="https://node.example.com" maxLength={2048} /></label>
-        </div></div>
-      </form>
-    </Modal>
-    {credential && <NodeCredentialModal title="节点创建成功" credential={credential} onClose={() => setCredential("")} />}
+    {token && !nodeId && <NodeDeployment token={token} nodes={rows.map(row => row.node)} open={createOpen} onClose={() => setCreateOpen(false)} onChange={() => void load()} />}
   </>;
 }

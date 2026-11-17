@@ -159,7 +159,7 @@ export default function NodeDetail({
     <ConfirmDialog
       open={confirmDelete}
       title={`删除节点 ${node.name}？`}
-      body="节点记录和它的接入凭证一起删除，不可恢复。节点服务之后再报到，会重新进入待审批。"
+      body="节点记录和它的接入凭证一起删除，不可恢复。节点服务之后再报到会被拒绝；重新接入需通过添加节点向导。"
       confirmLabel="永久删除"
       danger
       busy={busy}

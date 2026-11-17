@@ -6,7 +6,7 @@ CP 是控制面，管账号、节点归属、模型目录和客户端发版。�
 |---|---|
 | 全新机器第一次装 CP | 第 1 节 |
 | 已有 CP，升级到新版本 | 第 2 节 |
-| 想在管理端一键升级 Node | 第 3 节，部署一次 Node 升级执行器 |
+| 在管理端安装、接管和升级 Node | 第 3 节，部署一次节点执行器 |
 
 ## 1. 全新机器部署
 
@@ -49,7 +49,7 @@ AWB_OBJECT_STORE_SECURE=
 openssl rand -hex 32
 ```
 
-生成后记下来——登录管理端、后面建节点调 `/rpc` 都要用它。**漏填的后果是它静默用镜像里的开发默认值 `admin-dev-token-change-me`**，等于管理端没有口令。填错或想换就改这个变量再重启容器。
+生成后记下来，登录管理端需要它。**漏填的后果是它静默用镜像里的开发默认值 `admin-dev-token-change-me`**，等于管理端没有口令。填错或想换就改这个变量再重启容器。
 
 `AWB_OBJECT_STORE_*` 五项是 MinIO 的连接信息，只有 CP 需要，Node 不用配。**生产 MinIO 已由现场配好，本手册留空、不提供取值**：沿用 CP 现有的配置，不要改动；拿不准时找配置 MinIO 的负责人确认。团队空间的附件、上传的项目压缩包、客户端安装包、Node 镜像包和头像图片都存在这个桶里，不放在 CP 的数据目录。
 
@@ -64,7 +64,7 @@ CP 每次启动都会先自检 MinIO：配置缺项、连不上或密钥不对�
 - 容器端口 `8788` **只绑宿主 `127.0.0.1:8788`**。
 - 重启策略由运维按现场规范配置。
 
-首次启动后，CP 在数据目录生成 `signing/node-token.key`（私钥）和 `signing/node-token.pub`（公钥）。**私钥只留在 CP，永远不要拷出去**；公钥每台 Node 都要用，容器里它是 `/data/signing/node-token.pub`。装 Node 时怎么从 CP 取出来的命令，见 [Node 篇 1.4](部署手册-生产-Node.md)。
+首次启动后，CP 在数据目录生成 `signing/node-token.key`（私钥）和 `signing/node-token.pub`（公钥）。**私钥只留在 CP，永远不要拷出去**；公钥每台 Node 都要用，容器里它是 `/data/signing/node-token.pub`。安装执行器会自动下发公钥，见 [Node 篇](部署手册-生产-Node.md)。
 
 ### 1.4 验收
 
@@ -83,7 +83,7 @@ CP 每次启动都会先自检 MinIO：配置缺项、连不上或密钥不对�
 | `signing_public_key` | 配了公钥路径但文件不在 |
 | `object_store` | 连不上 MinIO——查地址、端口、网络和账号密钥；CP 启动时自检通过，运行中 MinIO 不可达也会变成这一项 |
 
-就绪后登录管理端，在「节点」页确认节点列表可用，再按 [Node 篇](部署手册-生产-Node.md) 登记并接入第一台 Node。
+就绪后登录管理端，在「节点」页确认节点列表可用，再按 [Node 篇](部署手册-生产-Node.md) 通过 SSH 向导安装第一台 Node。
 
 ## 2. 已有机器升级
 
@@ -95,7 +95,7 @@ CP 主机的操作：
 2. 暂停全平台用户访问和自动任务，停旧 CP；等待**全部 Node 同时停服**，逐台确认容器及 agent 子进程退出，DBA 确认所有应用库停止写入。
 3. 在全平台持续停写期间，与全部 Node 一起备份：CP 的 `beatrice_control`、持久化 `/data` 与 MinIO 专用桶必须来自同一停写时间点，并记录对应旧镜像 tag。没有可恢复的一致备份不要继续。
 4. DBA 核对 `beatrice_control` 的 schema 为 v14、全部 Node 库为 v8，然后对 `beatrice_control` 执行 `sql/alter-control-1.5.0-to-1.6.0.sql`，确认仍为 v14（只动 `team_*` 各表，见[总览 3.2](部署手册-生产总览.md#32-每版改表结构)）。
-5. 用 `beatrice-control-plane:1.6.0` 起容器，**环境变量、挂载、端口沿用原配置**（MinIO 的 `AWB_OBJECT_STORE_*` 五项同样原样保留，不要改），仍保持用户访问关闭。这次要改用管理端一键升级 Node 的，环境变量里按第 3 节加上 `AWB_UPGRADER_TOKEN`，CP 就绪后再起执行器；本版 Node 库有 ALTER，发起一键升级前由 DBA 先执行完 Node 库的 ALTER（不要求 Node 先停服），见 Node 篇 3.2。
+5. 用 `beatrice-control-plane:1.6.0` 起容器，**环境变量、挂载、端口沿用原配置**（MinIO 的 `AWB_OBJECT_STORE_*` 五项同样原样保留，不要改），仍保持用户访问关闭。这次要改用管理端一键升级 Node 的，环境变量里按第 3 节加上 `AWB_UPGRADER_TOKEN`，CP 就绪后再起执行器；本版 Node 库有 ALTER，发起一键升级前由 DBA 先执行完 Node 库的 ALTER（不要求 Node 先停服），见 Node 篇第 4 节。
 6. 等 `/ready` 返回 `ready`，强刷管理端确认界面更新；核对模型分组、模型显示名、上下文窗口、辅助模型与手工模型仍在。全部新版 Node 启动、全平台验收通过后再恢复访问和自动任务。
 
 注意事项：
@@ -106,34 +106,16 @@ CP 主机的操作：
 
 卸载或回退旧版本不在交付范围。旧版 CP 会拒绝新版 schema，**不能只把容器换回旧镜像**。确需恢复时，保持用户访问关闭、停掉 CP 与全部 Node，由运维按恢复方案同时恢复第 3 步的全部数据库、各角色 `/data` 和对应旧镜像；这些必须来自同一个升级前停写时间点。
 
-## 3. Node 升级执行器
+## 3. Node 部署执行器
 
-部署后，Node 升级可以在管理端「引擎与升级」页的「节点镜像」页签完成：上传发布包里的 Node 镜像，点「升级节点…」，按向导选版本、选节点、核对并确认，执行器自动到各 Node 宿主上分发镜像、停服、换镜像、等就绪，起不来的自动换回原镜像。不部署它，Node 照旧按 [Node 篇第 3 节](部署手册-生产-Node.md#3-已有机器升级)手工升级。
-
-执行器和 CP 用同一个镜像，在 CP 主机上单独起一个容器。它用 SSH 登录各 Node 宿主执行 `docker` 命令，所以能登录 Node 宿主的私钥**只放在执行器里**，不挂进 CP 容器。执行器只升级发版私钥签过名的镜像；每台 Node 用什么参数起容器写在本机的 inventory 里，管理端改不了。
+节点的安装、接管、重装和镜像升级由执行器经 SSH 完成。执行器和 CP 使用同一个镜像，在 CP 主机单独启动容器。控制面保存任务与加密配置，执行器保存解密私钥、SSH 维护密钥与机器清单；CP 容器不挂载这些私钥。
 
 ### 3.1 准备（CP 主机，一次性）
 
-以下文件都放在 `/etc/beatrice/ansible/`，属主 root，目录 `chmod 700`。
-
-1. **执行器令牌**：`openssl rand -hex 32` 生成一个，CP 的环境变量文件加一行 `AWB_UPGRADER_TOKEN=<令牌>` 并重启 CP。执行器起容器时填同一个值。
-2. **SSH 密钥**：
-
-   ```bash
-   ssh-keygen -t ed25519 -N '' -C beatrice-node-upgrader -f /etc/beatrice/ansible/id_ed25519
-   ```
-
-   把 `id_ed25519.pub` 加到每台 Node 宿主上执行器登录账号的 `~/.ssh/authorized_keys`。这个账号要能免密 `sudo` 执行 `docker`；只在 docker 组、不能免密 sudo 的账号也行，inventory 里改写 `ansible_become=false`，并加 `node_image_dir=<该账号家目录下的一个目录>`。宿主要有 `python3`（Ubuntu / Debian / Rocky 自带）。
-3. **宿主指纹**：对每台 Node 宿主执行 `ssh-keyscan -t ed25519 <宿主地址> >> /etc/beatrice/ansible/known_hosts`，并和宿主上 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` 的指纹逐台核对。执行器只连 `known_hosts` 里认得的宿主。SSH 不在 22 端口时，`ssh-keyscan` 加 `-p <端口>`，inventory 里这台加 `ansible_port=<端口>`。
-4. **inventory**：从镜像里取模板，按注释给每台 Node 写一行：
-
-   ```bash
-   docker run --rm --entrypoint cat beatrice-control-plane:<版本> /opt/awb/ansible/inventory.example.ini \
-     > /etc/beatrice/ansible/inventory.ini
-   ```
-
-   行首名字必须等于这台节点的 `AWB_NODE_ID`；`node_run_args` 照抄这台 Node 现在 `docker run` 的参数（去掉 `-d --name` 和镜像名）。新增 Node、改了 Node 的启动参数，都要同步改这里。升级会按这行参数重建容器，进容器手改的东西（比如往 `/etc/hosts` 加域名）会丢，要写成 `--add-host <域名>:<IP>` 放进参数里。`--init` 由升级剧本自己加，这里写不写都行。
-5. `chmod 600 /etc/beatrice/ansible/*`
+1. 生成执行器令牌：`openssl rand -hex 32`。CP 的环境变量文件增加 `AWB_UPGRADER_TOKEN=<令牌>`，重启 CP；下方执行器容器填写同一个值。
+2. 准备执行器持久数据卷，至少留出一个节点镜像及传输缓存的空间。数据卷内 `node-upgrader/deployment/` 保存凭据解密密钥、维护密钥、指纹和自动生成的清单，必须纳入备份并限制访问。
+3. 执行器网络须能访问 CP、共享 MySQL 和待部署机器的 SSH。新节点的 SSH 凭据在管理端向导填写，不预先在节点安装软件或分发 SSH 公钥。
+4. 已有执行器的 `inventory.ini`、密钥与 `known_hosts` 挂载保留，已有升级能力照常。节点通过管理端「接管已有节点」后，执行器使用自动维护的记录，不再要求运维为新增节点编辑清单。
 
 ### 3.2 起容器
 
@@ -146,18 +128,17 @@ docker run -d \
   -e AWB_ROLE=node-upgrader \
   -e AWB_CONTROL_PLANE_URL=http://127.0.0.1:8788 \
   -e AWB_UPGRADER_TOKEN=<与 CP 相同> \
-  -v /etc/beatrice/ansible:/etc/beatrice/ansible:ro \
   -v beatrice-node-upgrader-data:/data \
   beatrice-control-plane:<版本>
 ```
 
-`--network host` 让它能访问只绑在宿主回环上的 CP，也能直连各 Node 宿主的 SSH。数据卷只用来临时存放升级中的镜像包，要留出一个 Node 镜像（约 2.3 GB）的空间。
+`--network host` 让它能访问只绑在宿主回环上的 CP，也能直连各 Node 宿主的 SSH。数据卷同时保存执行器密钥、维护记录和镜像缓存，必须持久化与备份，并留出至少一个 Node 镜像及传输缓存的空间。
 
-验收：在 CP 主机上对每台 Node 执行 `ssh -i /etc/beatrice/ansible/id_ed25519 <账号>@<宿主> docker ps`（需要 sudo 的加 `sudo`），不用输密码就能列出容器；再打开管理端「引擎与升级」页的「节点镜像」页签，顶部不再提示「执行器还没连上控制面」。
+验收：打开管理端「节点」，「节点部署」显示「安装执行器在线」；从「部署配置」填写公共数据库和证书配置，然后通过 SSH 向导添加节点，见 [Node 篇](部署手册-生产-Node.md)。执行器密钥在首次连接时与 CP 绑定，后续更换空数据卷会被拒绝，恢复时使用原数据卷。
 
 ### 3.3 升级执行器
 
-随 CP 一起换：CP 换成新版本镜像时，执行器也删掉旧容器、用同一个新版本 tag 按 3.2 重新起。`/etc/beatrice/ansible/` 不用动。
+随 CP 一起换：CP 换成新版本镜像时，执行器也删掉旧容器、用同一个新版本 tag 按 3.2 重新起。执行器原持久数据卷必须沿用；已有手工清单的只读挂载同样沿用。
 
 ## 4. 聊天工具渠道（可选）
 

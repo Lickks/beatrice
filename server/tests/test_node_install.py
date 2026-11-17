@@ -1,0 +1,251 @@
+"""节点安装状态机、接入和凭据边界。"""
+import json
+from types import SimpleNamespace
+from unittest.mock import Mock
+import pytest
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from awb_common.config import Settings
+from awb_common.node_tokens import NodeTokenSigner
+from awb_cp.deployment_crypto import public_key, unseal
+from awb_cp.node_install import KEY, NodeInstallService
+from awb_cp.node_upgrade import NodeUpgradeError
+from awb_cp.service import ControlPlaneService
+from test_control_plane import sqlite_control_store
+
+@pytest.fixture
+def env():
+    store = sqlite_control_store()
+    core = ControlPlaneService(store, NodeTokenSigner(Ed25519PrivateKey.generate()), Settings(), node_access_ttl_seconds=600, node_admin_ttl_seconds=120)
+    upgrades = SimpleNamespace(overview=lambda: {"images": [{"version": "1.8.0", "sha256": "a"*64, "signature": "signed", "size": 512}]})
+    call = Mock(return_value={"mode": "subscription", "ready": True, "verify": {"ok": True}})
+    api = NodeInstallService(store, upgrades, core, call)
+    key = X25519PrivateKey.generate()
+    api.claim(public_key(key))
+    api.configure(dict(control_url="https://cp.example", mysql_host="mysql.example", mysql_port=3306, mysql_user="provisioner", mysql_source="10.%", mysql_password="db-secret", mysql_ca="CA", tls_cert="CERT", tls_key="TLS-PRIVATE"))
+    params = dict(name="新节点", host="node.example", port=22, username="root", mode="install", public_url="https://node.example", memory_gb=4, version="1.8.0", password="ssh-secret", private_key="", sudo_password="sudo-secret")
+    return SimpleNamespace(api=api, store=store, core=core, key=key, params=params, call=call)
+
+def claim(e):
+    return e.api.claim(public_key(e.key))
+
+def progress(e, job, **values):
+    return e.api.progress(job["id"], {"lease": job["lease"], **values})
+
+def confirmed(e):
+    e.api.start(e.params)
+    job = claim(e)
+    progress(e, job, status="waiting_fingerprint", fingerprint="SHA256:real")
+    e.api.action(dict(job_id=job["id"], action="fingerprint", fingerprint="SHA256:real"))
+    job = claim(e)
+    progress(e, job, status="waiting_confirm")
+    e.api.action(dict(job_id=job["id"], action="install", confirm=True))
+    return claim(e)
+
+def test_no_plaintext_credentials_in_db_or_admin_responses(env):
+    e = env
+    created = e.api.start(e.params)
+    for value in ("db-secret", "ssh-secret", "sudo-secret", "TLS-PRIVATE"):
+        assert value not in json.dumps(e.api.overview())
+        assert value not in json.dumps(e.store.get_platform_setting(KEY))
+    job = claim(e)
+    assert unseal(e.key, job["sealed"])["password"] == "ssh-secret"
+    assert unseal(e.key, job["config"]["sealed"])["mysql_password"] == "db-secret"
+    with pytest.raises(ValueError):
+        unseal(X25519PrivateKey.generate(), job["sealed"])
+    assert "lease" not in created and "credential_hash" not in created
+
+def test_complete_requires_both_engines_and_rechecks_auth(env):
+    e = env
+    job = confirmed(e)
+    e.api.admit(job["id"], {"lease": job["lease"]})
+    assert e.store.authenticate_node_credential(job["node_id"], unseal(e.key, job["sealed"])["node_credential"])
+    assert e.api.blocks_assignment(job["node_id"])
+    progress(e, job, status="awaiting_auth", step="engines")
+    with pytest.raises(NodeUpgradeError):
+        e.api.action(dict(job_id=job["id"], action="complete"))
+    for engine in ("claude", "codex"):
+        e.api.action(dict(job_id=job["id"], action="login", engine=engine))
+        job = claim(e)
+        e.api.authorized(job["id"], {"lease": job["lease"]})
+    e.call.return_value = {"verify": {"ok": False}}
+    with pytest.raises(NodeUpgradeError, match="状态已变化"):
+        e.api.action(dict(job_id=job["id"], action="complete"))
+    e.call.return_value = {"verify": {"ok": True}}
+    assert e.api.action(dict(job_id=job["id"], action="complete"))["status"] == "succeeded"
+    assert not e.api.blocks_assignment(job["node_id"])
+    assert e.store.get_platform_setting(KEY)["jobs"][-1]["sealed"] is None
+    assert {c.args[1] for c in e.call.call_args_list} >= {"claude_credential_sync", "claude_credential_verify", "codex_credential_sync", "codex_credential_verify"}
+
+def test_fingerprint_and_confirmation_required(env):
+    e = env
+    e.api.start(e.params)
+    job = claim(e)
+    with pytest.raises(NodeUpgradeError):
+        e.api.action(dict(job_id=job["id"], action="install", confirm=True))
+    progress(e, job, status="waiting_fingerprint", fingerprint="SHA256:real")
+    with pytest.raises(NodeUpgradeError):
+        e.api.action(dict(job_id=job["id"], action="fingerprint", fingerprint="SHA256:wrong"))
+    e.api.action(dict(job_id=job["id"], action="fingerprint", fingerprint="SHA256:real"))
+    job = claim(e)
+    progress(e, job, status="waiting_confirm")
+    with pytest.raises(NodeUpgradeError):
+        e.api.action(dict(job_id=job["id"], action="install", confirm=False))
+
+def test_executor_key_pin_and_lease_recovery(env):
+    e = env
+    with pytest.raises(NodeUpgradeError, match="密钥变化"):
+        e.api.claim(public_key(X25519PrivateKey.generate()))
+    job = confirmed(e)
+    state = e.store.get_platform_setting(KEY)
+    state["jobs"][-1]["heartbeat"] = 0
+    e.store.set_platform_setting(KEY, state)
+    assert claim(e) is None
+    e.api.action(dict(job_id=job["id"], action="retry"))
+    recovered = claim(e)
+    assert recovered["lease"] != job["lease"]
+    with pytest.raises(NodeUpgradeError, match="租约"):
+        progress(e, job, step="complete")
+
+def test_stop_prevents_admission_and_cleanup_needs_confirmation(env):
+    e = env
+    job = confirmed(e)
+    with pytest.raises(NodeUpgradeError):
+        e.api.start(e.params)
+    e.api.action(dict(job_id=job["id"], action="stop"))
+    assert progress(e, job)["cancel_requested"]
+    with pytest.raises(NodeUpgradeError):
+        e.api.admit(job["id"], {"lease": job["lease"]})
+    progress(e, job, status="stopped")
+    with pytest.raises(NodeUpgradeError):
+        e.api.action(dict(job_id=job["id"], action="cleanup", confirm=False))
+    e.api.action(dict(job_id=job["id"], action="cleanup", confirm=True))
+    job = claim(e)
+    progress(e, job, status="cleaned")
+    assert not e.api.blocks_assignment(job["node_id"])
+
+def test_heartbeat_does_not_consume_auth_code(env):
+    e = env
+    job = confirmed(e)
+    progress(e, job, status="awaiting_auth")
+    e.api.action(dict(job_id=job["id"], action="login", engine="claude"))
+    job = claim(e)
+    e.api.action(dict(job_id=job["id"], action="input", value="one-time-code"))
+    assert "one-time-code" not in json.dumps(e.api.overview())
+    assert progress(e, job, heartbeat_only=True)["reply"] is None
+    assert unseal(e.key, progress(e, job)["reply"]) == "one-time-code"
+    assert progress(e, job)["reply"] is None
+
+@pytest.mark.parametrize("change", [{"host":"-oProxyCommand=evil"}, {"host":"node;id"}, {"username":"root;id"}, {"port":True}, {"port":65536}, {"public_url":"http://node.example"}, {"public_url":"https://user:pass@node.example"}, {"name":" "}, {"name":"x"*129}, {"password":"x"*4097}, {"password":""}, {"private_key":"key"}, {"mode":"custom"}, {"memory_gb":0}, {"version":"9.9.9"}])
+def test_server_field_boundaries(env, change):
+    with pytest.raises(NodeUpgradeError):
+        env.api.start({**env.params, **change})
+    assert env.api.overview()["jobs"] == []
+
+def test_install_version_matches_control_plane(env, monkeypatch):
+    monkeypatch.setenv("AWB_SERVER_VERSION", "1.9.0")
+    with pytest.raises(NodeUpgradeError, match="一致"):
+        env.api.start(env.params)
+
+def test_adopt_keeps_existing_credential_and_does_not_require_image(env):
+    e = env
+    node, credential = e.store.create_node(node_id="old_node", name="原有节点", public_url="https://old.example")
+    e.api.upgrades = SimpleNamespace(overview=lambda: {"images": []})
+    e.params.update(mode="adopt", node_id="old_node", name=node["name"], public_url=node["public_url"], version="")
+    job = confirmed(e)
+    with pytest.raises(NodeUpgradeError, match="身份"):
+        e.api.admit(job["id"], {"lease": job["lease"], "observed_node_id": "other-node"})
+    e.api.admit(job["id"], {"lease": job["lease"], "observed_node_id": "old_node"})
+    assert e.store.authenticate_node_credential("old_node", credential)
+    assert not e.api.blocks_assignment("old_node")
+    assert e.store.get_node("old_node")["public_url"] == "https://old.example"
+
+
+def test_reconnect_does_not_replace_node_identity(env):
+    e = env
+    job = confirmed(e)
+    before = unseal(e.key, job["sealed"])
+    progress(e, job, status="failed", error="SSH auth failed")
+    e.api.action(dict(job_id=job["id"], action="reconnect", password="correct-secret", sudo_password="sudo"))
+    changed = claim(e)
+    assert unseal(e.key, changed["sealed"])["node_credential"] == before["node_credential"]
+    assert unseal(e.key, changed["connection"])["password"] == "correct-secret"
+    assert "correct-secret" not in json.dumps(e.api.overview())
+
+
+def test_same_installation_admission_retry_cannot_take_over_another_credential(env):
+    e = env
+    job = confirmed(e)
+    e.api.admit(job["id"], {"lease": job["lease"]})
+    with pytest.raises(NodeUpgradeError, match="身份冲突"):
+        e.api.admit(job["id"], {"lease": job["lease"], "node_credential": "not-its-credential"})
+    credential = unseal(e.key, job["sealed"])["node_credential"]
+    e.api.admit(job["id"], {"lease": job["lease"], "node_credential": credential})
+    progress(e, job, status="failed")
+    e.api.action(dict(job_id=job["id"], action="cleanup", confirm=True))
+    job = claim(e)
+    progress(e, job, status="cleaned")
+    assert e.store.get_node(job["node_id"]) is None
+
+
+def test_terminal_task_cannot_be_stopped_and_reopened(env):
+    e = env
+    job = confirmed(e)
+    progress(e, job, status="failed")
+    e.api.action(dict(job_id=job["id"], action="cleanup", confirm=True))
+    job = claim(e)
+    progress(e, job, status="cleaned")
+    with pytest.raises(NodeUpgradeError):
+        e.api.action(dict(job_id=job["id"], action="stop"))
+
+def test_store_assignment_gate_also_blocks_migrations(env):
+    from awb_cp.control_store import ConflictError
+    e = env
+    job = confirmed(e)
+    e.api.admit(job["id"], {"lease": job["lease"]})
+    user = e.store.create_user(username="alice", password="password-123")
+    with pytest.raises(ConflictError, match="部署或引擎"):
+        e.store.assign_user(user["id"], job["node_id"])
+
+
+def test_encrypted_credentials_are_bound_to_installation_target(env, tmp_path):
+    from awb_cp.node_installer import Installer, InstallFailure
+    e = env
+    job = confirmed(e)
+    installer = Installer(SimpleNamespace(work_dir=tmp_path, _request=Mock()))
+    # 使用本测试的执行器私钥读取服务端封装，不跨密钥解密。
+    installer.private = e.key
+    assert installer._credentials(job)["password"] == "ssh-secret"
+    for key, value in (("host", "other.example"), ("mode", "reinstall"), ("node_id", "other-node")):
+        with pytest.raises(InstallFailure, match="目标不一致"):
+            installer._credentials({**job, key: value})
+
+def test_installer_http_routes_require_executor_token(env, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from unittest.mock import patch
+    from awb_cp.app import create_control_plane_app
+    monkeypatch.setenv("AWB_UPGRADER_TOKEN", "installer-test-token")
+    with patch("awb_cp.control_store.ControlStore", return_value=env.store):
+        client = TestClient(create_control_plane_app(Settings(role="control-plane", data_dir=tmp_path,
+            admin_token="admin-test", control_signing_key_path=tmp_path / "signing.key")))
+        for token in ("wrong", "admin-test", ""):
+            response = client.post("/upgrader/install/claim", headers={"Authorization": f"Bearer {token}"}, json={"public_key": public_key(env.key)})
+            assert response.status_code == 401
+        accepted = client.post("/upgrader/install/claim", headers={"Authorization": "Bearer installer-test-token"}, json={"public_key": public_key(env.key)})
+        assert accepted.status_code == 200 and accepted.json()["result"] is None
+        bad_key = client.post("/upgrader/install/claim", headers={"Authorization": "Bearer installer-test-token"}, json={"public_key": "invalid"})
+        assert bad_key.status_code == 400
+
+def test_gateway_readiness_does_not_require_subscription_login(env):
+    e = env
+    job = confirmed(e)
+    e.api.admit(job["id"], {"lease": job["lease"]})
+    desired = e.core.runtime_config()["revision"]
+    e.store.update_node(job["node_id"], status="online", config_sync_status="applied", applied_config_revision=desired)
+    e.call.return_value = {"mode": "gateway", "ready": True, "verify": {"ok": False}}
+    assert e.api.ready(job["id"], {"lease": job["lease"]})["ready"]
+    progress(e, job, status="awaiting_auth")
+    checked = e.api.action(dict(job_id=job["id"], action="check"))
+    assert checked["engines"] == {"claude": True, "codex": True}
+    assert e.api.action(dict(job_id=job["id"], action="complete"))["status"] == "succeeded"
+    assert not any(c.args[1].endswith("_verify") for c in e.call.call_args_list)

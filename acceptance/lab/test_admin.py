@@ -81,82 +81,16 @@ def _register_node(node_id: str, credential: str, *, name: str, public_url: str)
     )
 
 
-#: 固定 id，每次 push 都跑这条也不会让节点表无限增长——见下面测试里的说明。
-_APPROVE_NODE_ID = "acc-reg-node"
-_REFUSE_NODE_ID = "acc-reg-node-refused"
-#: 占位节点解析不到真实地址，指到本机拒连端口让失败即时返回，不留 DNS 超时噪音。
-_PLACEHOLDER_URL = "http://127.0.0.1:1"
-
-
 @pytest.mark.case("C-01")
-def test_node_registration_approve_and_refuse(cp: Cp) -> None:
-    """节点表不能每跑一次就多一行，所以两条路径都固定复用同一个 node_id。
-
-    产品对「已存在 id 再次注册」的行为（见 service.register_node）：凭证对得上
-    就是老节点直接续期；凭证对不上——不管这个 id 之前是被批准过还是被拒绝
-    过——都会重新进入待审批队列（``reason=credential_mismatch`` 或 ``new``），
-    approve 时如果节点已存在就是 ``update_node`` 换凭证，不是 ``create_node``。
-    所以每次都换一个新的随机凭证去注册同一个固定 id，就能反复跑通「注册 → 批
-    准」而不新增节点行；拒绝路径同理，只要凭证跟上次不同，``refused`` 状态会
-    翻回 ``pending`` 再让我们拒绝一次，同一行反复复用。
-    """
-    approve_cred = acc_name("cred")
-    refuse_cred = acc_name("cred")
-
-    r = _register_node(_APPROVE_NODE_ID, approve_cred, name=_APPROVE_NODE_ID, public_url=_PLACEHOLDER_URL)
-    assert r.ok, r.body
-    assert r.result["node"] is None
-    assert "node_pending_approval" in (r.result.get("warnings") or [])
-    pending = {row["node_id"] for row in cp.must("admin_node_registration_list")["registrations"]}
-    assert _APPROVE_NODE_ID in pending
-
-    approved = cp.must("admin_node_registration_approve", {"node_id": _APPROVE_NODE_ID, "name": _APPROVE_NODE_ID})
-    assert approved["node"]["id"] == _APPROVE_NODE_ID
-    node_ids = {n["id"] for n in cp.must("admin_node_list")["nodes"]}
-    assert _APPROVE_NODE_ID in node_ids
-    # 批准换的是这一行的凭证，不是新建一行——用新凭证马上能重新认证成功证明这点。
-    again = _register_node(_APPROVE_NODE_ID, approve_cred, name=_APPROVE_NODE_ID, public_url=_PLACEHOLDER_URL)
-    assert again.ok and again.result["node"]["id"] == _APPROVE_NODE_ID
-
-    r2 = _register_node(_REFUSE_NODE_ID, refuse_cred, name=_REFUSE_NODE_ID, public_url=_PLACEHOLDER_URL)
-    assert r2.ok and r2.result["node"] is None
-    cp.must("admin_node_registration_refuse", {"node_id": _REFUSE_NODE_ID})
-    node_ids2 = {n["id"] for n in cp.must("admin_node_list")["nodes"]}
-    assert _REFUSE_NODE_ID not in node_ids2
-    pending2 = {row["node_id"] for row in cp.must("admin_node_registration_list")["registrations"]}
-    assert _REFUSE_NODE_ID not in pending2  # refused 不进待办
-
-    # 节点表条目数不随本用例增长：只有这两个固定 id，不会再多出别的。
-    all_ids = {n["id"] for n in cp.must("admin_node_list")["nodes"]}
-    acc_reg_ids = {nid for nid in all_ids if nid.startswith("acc-reg-node")}
-    assert acc_reg_ids == {_APPROVE_NODE_ID}
-
-    _delete_node(cp, _APPROVE_NODE_ID)
-
-
-def _delete_node(cp: Cp, node_id: str) -> None:
-    """删节点要先停用；收尾用，删不掉直接报错。"""
-    cp.must("admin_node_update", {"node_id": node_id, "status": "disabled"})
-    cp.must("admin_node_delete", {"node_id": node_id})
-
-
-@pytest.mark.case("C-15")
-def test_node_delete_requires_disabled(cp: Cp) -> None:
-    name = acc_name("node-del")
-    created = cp.must("admin_node_create", {"name": name, "public_url": _PLACEHOLDER_URL})
-    node_id = created["node"]["id"]
-    try:
-        refused = cp.admin("admin_node_delete", {"node_id": node_id})
-        assert not refused.ok and refused.code == "conflict", refused.body
-        assert node_id in {n["id"] for n in cp.must("admin_node_list")["nodes"]}
-
-        _delete_node(cp, node_id)
-        assert node_id not in {n["id"] for n in cp.must("admin_node_list")["nodes"]}
-        gone = cp.admin("admin_node_delete", {"node_id": node_id})
-        assert not gone.ok and gone.code == "not_found", gone.body
-    finally:
-        if node_id in {n["id"] for n in cp.must("admin_node_list")["nodes"]}:
-            _delete_node(cp, node_id)
+def test_unmanaged_node_registration_is_refused(cp: Cp) -> None:
+    before = cp.must("admin_node_list")["nodes"]
+    for node_id in (acc_name("unmanaged-node"), before[0]["id"]):
+        response = _register_node(node_id, acc_name("wrong-credential"), name=acc_name("node"), public_url="https://unmanaged.example")
+        assert response.status == 401, response.body
+    assert {n["id"]: n["public_url"] for n in cp.must("admin_node_list")["nodes"]} == {n["id"]: n["public_url"] for n in before}
+    for method in ("admin_node_create", "admin_node_registration_approve", "admin_node_registration_refuse"):
+        response = cp.admin(method, {})
+        assert response.status == 404 and response.code == "unknown_method", response.body
 
 
 # ---------------------------------------------------------------------------

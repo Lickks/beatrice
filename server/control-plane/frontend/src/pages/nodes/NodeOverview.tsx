@@ -1,10 +1,8 @@
 import { useMemo, useState } from "react";
-import type { NodeRegistration } from "../../api";
 import { bytes, dotTone, list, normalizeUser } from "../../components/nodeResources";
 import { nodeStatus } from "../../components/NodeSelect";
 import { CardGrid, EmptyState, GroupTitle, Meter, RelTime, Ring, Segmented, Stat, Stats, StatusDot, Toolbar, usePersistedState } from "../../components/ui";
 import { IconBox, IconLayers, IconPlus, IconSearch, IconServer, IconUsers } from "../../icons";
-import NodeRegistrations from "./NodeRegistrations";
 import { cpuOf, nodeCounts, ratio, snapshotStale, system, type NodeRow, type Versions } from "./shared";
 
 type SortKey = "name" | "status" | "cpu" | "memory" | "disk" | "users" | "sessions" | "heartbeat";
@@ -21,12 +19,12 @@ function BarUsage({ value, title }: { value: number | null; title?: string }) {
   return value === null ? <span className="faint">不可用</span> : <span title={title || undefined}><Meter value={value} /></span>;
 }
 
-/** 节点列表页正文：指标带 → 待批准申请 → 搜索 → 节点卡片墙（按在线 / 不在线分段）或节点表（点表头排序），点一台进详情。 */
+/** 节点列表页正文：指标带 → 搜索 → 节点卡片墙（按在线 / 不在线分段）或节点表（点表头排序），点一台进详情。 */
 export default function NodeOverview({
-  rows, registrations, latest, versions, loading, busyId, onSelect, onCreate, onDecide,
+  rows, latest, versions, loading, onSelect, onCreate,
 }: {
-  rows: NodeRow[]; registrations: NodeRegistration[]; latest: Record<string, string>; versions: Versions; loading: boolean; busyId: string;
-  onSelect: (id: string) => void; onCreate: () => void; onDecide: (entry: NodeRegistration, approve: boolean, name: string) => void;
+  rows: NodeRow[]; latest: Record<string, string>; versions: Versions; loading: boolean;
+  onSelect: (id: string) => void; onCreate: () => void;
 }) {
   const [filter, setFilter] = useState("");
   const [sort, setSort] = usePersistedState<{ key: SortKey; dir: "asc" | "desc" }>("nodes:sort", { key: "name", dir: "asc" });
@@ -77,19 +75,16 @@ export default function NodeOverview({
     <Stat icon={<IconLayers />} label="活动会话" value={totals.sessions} sub={`Agent 进程 ${totals.processes}`} />
     <Stat icon={<IconBox />} label="内存合计" value={totals.memTotal ? bytes(totals.memUsed) : "—"} sub={totals.memTotal ? `共 ${bytes(totals.memTotal)}` : "不可用"} viz={totals.memTotal ? <Ring value={(totals.memUsed / totals.memTotal) * 100} label={`${Math.round((totals.memUsed / totals.memTotal) * 100)}%`} /> : undefined} />
   </Stats>;
-  const registrationBlock = <NodeRegistrations registrations={registrations} busyId={busyId} onDecide={onDecide} />;
   if (!rows.length) {
     return <>
-      {registrationBlock}
       <EmptyState loading={loading}>
         <p>尚未注册 Execution Node</p>
-        <button type="button" onClick={onCreate}><IconPlus />新建节点</button>
+        <button type="button" onClick={onCreate}><IconPlus />添加节点</button>
       </EmptyState>
     </>;
   }
   return <>
     {stats}
-    {registrationBlock}
     <Toolbar end={<>
       <span className="toolbar-count">共 {rows.length} 台{shown.length !== rows.length ? ` · 匹配 ${shown.length} 台` : ""}</span>
       <Segmented value={view} onChange={setView} options={[{ value: "cards", label: "卡片" }, { value: "table", label: "表格" }]} />
@@ -101,7 +96,7 @@ export default function NodeOverview({
     </Toolbar>
     {view === "cards" ? <div className="nodes-split">
       <div className="nodes-split-main"><NodeCards items={sorted} engineCell={engineCell} onSelect={onSelect} /></div>
-      <CapacityAside items={data} latest={latest} versions={versions} pending={registrations.length} memUsed={totals.memUsed} memTotal={totals.memTotal} processes={totals.processes} onSelect={onSelect} />
+      <CapacityAside items={data} latest={latest} versions={versions} pending={0} memUsed={totals.memUsed} memTotal={totals.memTotal} processes={totals.processes} onSelect={onSelect} />
     </div> : <div className="ltable">
       <table>
         <thead><tr>{COLUMNS.map((column) => <th key={column.key} className={column.right ? "r" : undefined}>{head(column)}</th>)}<th>引擎版本</th></tr></thead>

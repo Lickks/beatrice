@@ -1,6 +1,6 @@
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, NavLink, Route, Routes, useNavigate, useSearchParams } from "react-router-dom";
-import { getLdapSyncStatus, listNodeRegistrations, listNodes, listOperators, listTeamSpaces, rpc } from "./api";
+import { getLdapSyncStatus, getNodeDeployment, listNodes, listOperators, listTeamSpaces, rpc } from "./api";
 import { useAuth } from "./auth";
 import { Toast } from "./components/ui";
 import {
@@ -237,7 +237,7 @@ function Palette({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** 侧栏角标：待批准的节点注册（琥珀点）、近 7 天合规命中数、域账号待处理数。拿不到就不显示。 */
+/** 侧栏角标：待处理的节点部署（琥珀点）、近 7 天合规命中数、域账号待处理数。拿不到就不显示。 */
 function useBadges(token: string | null) {
   const [pending, setPending] = useState(0);
   const [hits, setHits] = useState(0);
@@ -246,7 +246,7 @@ function useBadges(token: string | null) {
     if (!token) return;
     let alive = true;
     const load = () => {
-      listNodeRegistrations(token).then((r) => alive && setPending(r.length), () => {});
+      getNodeDeployment(token).then((r) => alive && setPending(r.jobs.filter(j => !["succeeded", "cleaned", "stopped"].includes(j.status)).length), () => {});
       // 读的是定时同步 / 打开域账号页时记下的数，不连 AD
       getLdapSyncStatus(token).then((s) => alive && setLdapTodo(s.enabled ? s.pending : 0), () => {});
       rpc<{ per_operator?: { recent_hits: number }[] }>(token, "admin_compliance_overview", { days: 7 }).then(
@@ -299,7 +299,7 @@ function Shell({ children }: { children: ReactNode }) {
               <NavLink key={n.to} to={n.to} title={n.label} className={({ isActive }) => `nav${isActive ? " on" : ""}`}>
                 {n.icon}
                 <span className="nav-l">{n.label}</span>
-                {n.badge === "nodes" && pending > 0 && <i className="pip" title={`${pending} 个节点等待批准`} />}
+                {n.badge === "nodes" && pending > 0 && <i className="pip" title={`${pending} 个节点部署需要处理`} />}
                 {n.badge === "compliance" && hits > 0 && <span className="n" title={`近 7 天 ${hits} 次合规命中`}>{hits}</span>}
                 {n.badge === "ldap" && ldapTodo > 0 && <span className="n" title={`${ldapTodo} 个账号待确认匹配或对不上域账号`}>{ldapTodo}</span>}
               </NavLink>

@@ -91,9 +91,6 @@ class NodeAgent:
             else getattr(settings, "node_heartbeat_interval_sec", 15.0)
         )
         self.last_response: dict[str, Any] | None = None
-        #: 控制面认不出这台节点、自注册申请挂在待审批。true 时不发心跳——没有 nodes
-        #: 行，心跳带上去的资源快照与控制面那个 node_id 谁也接不住。
-        self.registration_pending = False
         self.config_revision = 0
         self.config_sync_status = "pending"
         self.config_sync_error: str | None = None
@@ -226,7 +223,6 @@ class NodeAgent:
             self._identity(),
             self._credential(),
         )
-        self.registration_pending = not self._payload(response).get("node")
         await self._apply_response(response)
         self.last_response = response
         return response
@@ -288,25 +284,12 @@ class NodeAgent:
 
     async def _run(self) -> None:
         registered = False
-        announced_pending = False
         while not self._stop.is_set():
             try:
                 if not registered:
                     await self.register_once()
-                    # 待审批时保持「未注册」，下一轮继续报到——管理员的批准就是在某次
-                    # 报到里生效的，不自报就永远等不到。不 pending 才真的算注册上了。
-                    registered = not self.registration_pending
-                    if self.registration_pending and not announced_pending:
-                        log.info(
-                            "waiting for control plane to approve this node (%s); "
-                            "no action needed on the node",
-                            str(getattr(self.settings, "node_id", "") or ""),
-                        )
-                        announced_pending = True
-                    elif not self.registration_pending:
-                        announced_pending = False
-                if not self.registration_pending:
-                    await self.heartbeat_once()
+                    registered = True
+                await self.heartbeat_once()
             except Exception as e:
                 registered = False
                 log.warning("node registration or heartbeat failed: %s", e)

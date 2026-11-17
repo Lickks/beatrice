@@ -1699,10 +1699,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_engine_node_versions": _engine_node_versions,
         "admin_engine_update_rollback": _engine_update_rollback,
         "admin_node_list": lambda p: {"nodes": service.list_nodes_with_user_counts()},
-        "admin_node_create": lambda p: service.create_node(
-            name=str(p.get("name") or ""),
-            public_url=str(p.get("public_url") or ""),
-        ),
         "admin_node_get": lambda p: _admin_node_get(p),
         "admin_node_update": lambda p: service.update_node(
             str(p.get("node_id") or ""),
@@ -1711,21 +1707,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             status=p.get("status"),
         ),
         "admin_node_delete": lambda p: service.delete_node(str(p.get("node_id") or "")),
-        # 节点自注册的待审批队列。列表只回待办（pending）；refused 的留在库里做
-        # 「这个人来过、被拒了」的凭证，不进待办列表。
-        "admin_node_registration_list": lambda p: {
-            "registrations": [
-                row for row in service.list_node_registrations()
-                if row["status"] != "refused"
-            ]
-        },
-        "admin_node_registration_approve": lambda p: service.approve_node_registration(
-            node_id=str(p.get("node_id") or ""),
-            name=p.get("name"),
-        ),
-        "admin_node_registration_refuse": lambda p: service.refuse_node_registration(
-            node_id=str(p.get("node_id") or "")
-        ),
         "admin_operator_list": lambda p: {
             "operators": team_admin.annotate_operators(_tctx(), service.list_operators(), hide_deleted=True)
         },
@@ -1863,6 +1844,18 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_node_upgrade_log": lambda p: node_upgrades.log(p.get("job_id"), p.get("offset")),
     }
 
+    from awb_cp.node_install import NodeInstallService
+
+    node_installs = NodeInstallService(store, node_upgrades, service, lambda node_id, method, params: _node_admin_call(node_id, method, params, timeout=60 if method.endswith("_verify") else 10))
+    app.state.node_installs = node_installs
+    service.node_assignment_blocked = node_installs.blocks_assignment
+    control_methods.update({
+        "admin_node_install_overview": lambda p: node_installs.overview(),
+        "admin_node_install_configure": node_installs.configure,
+        "admin_node_install_start": node_installs.start,
+        "admin_node_install_action": node_installs.action,
+    })
+
     from awb_cp import space_cleanup
 
     space = space_cleanup.SpaceCleanup(store=service.store, service=service, node_call=_node_admin_call)
@@ -1958,6 +1951,20 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     def upgrader_claim(authorization: str | None = Header(default=None)) -> Any:
         _require_upgrader(authorization)
         return _result(node_upgrades.claim)
+
+    @app.post("/upgrader/install/claim")
+    def installer_claim(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> Any:
+        _require_upgrader(authorization)
+        return _result(lambda: node_installs.claim(str(payload.get("public_key") or "")))
+
+    @app.post("/upgrader/install/{job_id}/{operation}")
+    def installer_progress(job_id: str, operation: str, payload: dict[str, Any], authorization: str | None = Header(default=None)) -> Any:
+        _require_upgrader(authorization)
+        handlers = {"progress": node_installs.progress, "admit": node_installs.admit,
+                    "authorized": node_installs.authorized, "ready": node_installs.ready}
+        if operation not in handlers:
+            raise HTTPException(status_code=404, detail="unknown operation")
+        return _result(lambda: handlers[operation](job_id, payload))
 
     @app.get("/upgrader/node-images/{version}")
     def upgrader_image(version: str, authorization: str | None = Header(default=None)) -> Any:

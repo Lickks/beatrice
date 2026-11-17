@@ -53,14 +53,8 @@ def main() -> int:
         ), TestClient(
             create_control_plane_app(settings)
         ) as client:
-            node = _rpc(
-                client,
-                admin,
-                "admin_node_create",
-                {"name": "node-a", "public_url": "https://node-a.example"},
-            )
-            assert node.status_code == 200, node.text
-            node_id = node.json()["result"]["node"]["id"]
+            node, _ = store.create_node(name="node-a", public_url="https://node-a.example")
+            node_id = node["id"]
 
             created = _rpc(
                 client,

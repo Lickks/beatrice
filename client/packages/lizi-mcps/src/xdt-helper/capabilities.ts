@@ -231,6 +231,12 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     ].join(' '),
   },
   {
+    key: 'node-deployment',
+    title: '管理员部署执行节点',
+    oneLiner: '管理员通过管理端 SSH 向导新增、接管或重装节点，无需登录节点执行安装命令。',
+    detail: '管理员在管理端「节点 → 添加节点」填写专用 Linux 机器的 SSH 信息，核对主机指纹与安装影响后自动准备运行环境、分发签名镜像、建立独立数据库并启动节点。订阅模式由账号持有人在向导中分别完成 Claude Code 和 Codex 授权，两个引擎通过检查后才能给新节点分配用户。已有节点可以接管而不重装；部署配置从「平台设置 → 节点部署」进入。此功能仅供管理员在管理端使用，普通会话和团队任务的 MCP 工具不提供宿主机安装权限。',
+  },
+  {
     key: 'operator-isolation',
     title: '账号隔离边界',
     oneLiner: '每个用户在 Server 上有独立的 HOME / 工作区 / 运行状态, agent 读不到别人的数据。',

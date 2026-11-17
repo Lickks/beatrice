@@ -430,11 +430,7 @@ def _execution_node_readiness(
         **_engine_probes(settings),
         "node_agent": {
             "started": agent._task is not None and not agent._task.done(),
-            # registered 指的是「控制面认下了这台节点」。自己报了到、但管理端还没批准
-            # 的时候它必须是 false，否则 /ready 会报 ready，运维在管理端却看不到这台
-            # 节点，两边对不上账。pending_approval 明确说出卡在哪一步。
-            "registered": agent.last_response is not None and not agent.registration_pending,
-            "pending_approval": agent.registration_pending,
+            "registered": agent.last_response is not None,
         },
     }
     try:

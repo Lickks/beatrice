@@ -448,6 +448,7 @@ export default function SettingsPage() {
 
           {settings && (
             <Section title="连接">
+              <SettingsRow label="节点部署" desc="配置数据库、节点证书，并通过 SSH 自动安装或接管节点。"><Link className="link" to="/nodes?action=deployment-config">管理部署 →</Link></SettingsRow>
               <SettingsRow label="对外地址" desc="客户端登录时连接的地址">
                 <span className="mono">{saved.publicUrl || "-"}</span>
                 <button type="button" className="quiet sm" onClick={() => setSection("access")}>修改 →</button>

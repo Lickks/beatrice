@@ -203,6 +203,9 @@ class NodeUpgradeService:
         version = _version(version)
         with self._lock:
             state = self._load()
+            deployment = self.store.get_platform_setting("node.deployment") or {}
+            if any(job["version"] == version and job["status"] not in ("succeeded", "cleaned") for job in deployment.get("jobs", [])):
+                raise NodeUpgradeError("有安装任务仍需要这个镜像，请先完成或清理安装", "image_in_use", 409)
             if any(job["version"] == version and job["status"] in ACTIVE for job in state["jobs"]):
                 raise NodeUpgradeError("有升级任务正在使用这个版本", "image_in_use", 409)
             image = next((item for item in state["images"] if item["version"] == version), None)
@@ -224,6 +227,9 @@ class NodeUpgradeService:
             state = self._load()
             if not any(item["version"] == version for item in state["images"]):
                 raise NodeUpgradeError("这个版本还没上传", "image_not_found", 404)
+            deployment = self.store.get_platform_setting("node.deployment") or {}
+            if any(job["status"] in ("queued", "running") for job in deployment.get("jobs", [])):
+                raise NodeUpgradeError("有节点安装正在执行，请先完成当前步骤", "job_active", 409)
             if any(job["status"] in ACTIVE for job in state["jobs"]):
                 raise NodeUpgradeError("已有升级任务在排队或执行，等它结束再发起", "job_active", 409)
             job = {

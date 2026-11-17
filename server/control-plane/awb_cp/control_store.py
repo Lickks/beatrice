@@ -901,9 +901,8 @@ class ControlStore:
     ) -> tuple[dict[str, Any], str | None]:
         """建一台节点并登记一枚凭证。
 
-        两条来路：管理端「新建节点」给明文（返回它也只为让管理员抄进节点环境变量），
-        批准自注册登记给 ``credential_hash``（节点自己生成的凭证，明文不经过这里）。
-        两者都给或都不给都是调用方的错，明文与哈希不可能同时是权威。
+        安装任务提供 credential_hash；开发环境 bootstrap 提供明确凭证。
+        明文与哈希不能同时传入。
         """
         if credential is not None and credential_hash is not None:
             raise ValueError("create_node takes credential or credential_hash, not both")
@@ -991,8 +990,7 @@ class ControlStore:
     def replace_node_credential_hash(self, node_id: str, credential_hash: str) -> None:
         """把节点凭证整份换掉：旧的全作废，给的哈希生效。
 
-        批准一次自注册登记走这里。收的是**哈希**不是明文——自注册的凭证由节点自己
-        生成并保管，控制面从头到尾没见过明文，只在批准时把节点提上来的哈希登记下来。
+        重装节点使用安装任务的凭证哈希，旧节点身份不能继续接入。
         旧凭证留 ``revoked_at`` 而不是删行，是为了让「这台节点什么时候换过凭证」在
         库里查得到。
         """
@@ -1366,6 +1364,11 @@ class ControlStore:
         now = iso_utc()
         try:
             with self._session() as session:
+                deployment = session.scalar(select(m.PlatformSetting.value_json).where(
+                    m.PlatformSetting.setting_key == "node.deployment").with_for_update())
+                jobs = (json.loads(deployment).get("jobs", []) if deployment else [])
+                if any(job["node_id"] == node_id and job["mode"] != "adopt" and job["status"] not in ("succeeded", "cleaned") for job in jobs):
+                    raise ConflictError("节点部署或引擎配置尚未完成，不能分配用户")
                 current = session.scalars(
                     select(m.UserNodeAssignment)
                     .where(m.UserNodeAssignment.user_id == user_id)

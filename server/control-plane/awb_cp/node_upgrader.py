@@ -42,6 +42,7 @@ class Upgrader:
         self.token = token
         self.config_dir = config_dir
         self.work_dir = work_dir
+        self.installer = None
 
     # ---- CP 通信 ---------------------------------------------------------------
 
@@ -76,6 +77,9 @@ class Upgrader:
         env.setdefault("ANSIBLE_PRIVATE_KEY_FILE", str(self.config_dir / "id_ed25519"))
         env.setdefault("ANSIBLE_SSH_ARGS", f"-o UserKnownHostsFile={self.config_dir / 'known_hosts'} -o StrictHostKeyChecking=yes")
         env.update(ANSIBLE_HOST_KEY_CHECKING="True", ANSIBLE_NOCOLOR="1", ANSIBLE_RETRY_FILES_ENABLED="False", ANSIBLE_STDOUT_CALLBACK="default")
+        managed = self.work_dir / "deployment" / "inventory.json"
+        if managed.exists():
+            env["ANSIBLE_INVENTORY"] += "," + str(managed)
         return env
 
     def inventory_hosts(self) -> set[str]:
@@ -154,8 +158,13 @@ class Upgrader:
             flush()
 
     def loop(self) -> None:
+        from awb_cp.node_installer import Installer
+        self.installer = Installer(self)
         while True:
             try:
+                if self.installer.tick():
+                    time.sleep(POLL_SEC)
+                    continue
                 job = self._request("POST", "/upgrader/claim")
             except (urllib.error.URLError, OSError, ValueError) as error:
                 log.warning("claim failed: %s", error)

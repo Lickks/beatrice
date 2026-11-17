@@ -4,12 +4,12 @@
  * 每个数据块独立加载、独立失败：一块读不到只在那一块里显示原因，不连累别的块。
  * 时间范围只影响 Token 相关的块（Token 总量与迷你趋势、消耗排行、模型占比）。
  * 只用只读 RPC：admin_node_list / admin_operator_list / admin_team_space_list / admin_usage_overview / admin_node_runtime_snapshot（不带 refresh）
- * / admin_node_registration_list / admin_compliance_overview / admin_platform_settings_get / admin_client_release_list
+ * / admin_node_install_overview / admin_compliance_overview / admin_platform_settings_get / admin_client_release_list
  * / admin_client_log_list / admin_engine_node_versions / admin_engine_update_check（不带 force，走控制面缓存）。
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { checkEngineUpdates, getEngineNodeVersions, getGlobalControlSettings, getNodeRuntimeSnapshot, listClientLogs, listClientReleases, listNodeRegistrations, listNodes, listOperators, listTeamSpaces, MODEL_ENGINE_LABELS, MODEL_ENGINES, rpc, type ControlPlaneNode } from "../api";
+import { checkEngineUpdates, getEngineNodeVersions, getGlobalControlSettings, getNodeRuntimeSnapshot, listClientLogs, listClientReleases, getNodeDeployment, listNodes, listOperators, listTeamSpaces, MODEL_ENGINE_LABELS, MODEL_ENGINES, rpc, type ControlPlaneNode } from "../api";
 import { useAuth } from "../auth";
 import { list, normalizeUser } from "../components/nodeResources";
 import { Meter, PageBody, PageHeader, RelTime,  Segmented, Stat, Stats, StatusDot, usePersistedState, type Tone } from "../components/ui";
@@ -151,14 +151,14 @@ export default function OverviewPage() {
     tick,
   );
 
-  const registrations = useBlock(() => listNodeRegistrations(t), [t], tick);
+  const deployments = useBlock(() => getNodeDeployment(t).then(result => result.jobs.filter(job => !["succeeded", "cleaned", "stopped"].includes(job.status))), [t], tick);
   const compliance = useBlock(
     () => rpc<{ per_operator?: { recent_hits: number }[] }>(t, "admin_compliance_overview", { days: 7 }).then((d) => (d.per_operator || []).reduce((a, r) => a + (r.recent_hits || 0), 0)),
     [t],
     tick,
   );
 
-  const blocks = [nodes, operators, teams, usage, sessions, registrations, compliance];
+  const blocks = [nodes, operators, teams, usage, sessions, deployments, compliance];
   const lastAt = Math.max(0, ...blocks.map((b) => b.at));
   const refresh = useCallback(() => setTick((x) => x + 1), []);
 
@@ -176,8 +176,8 @@ export default function OverviewPage() {
   // 待处理：只列要管理员动手的事；严重的排前面。读不到的块单独列一条，免得「一切正常」是假的。
   const attention = useMemo(() => {
     const out: Attention[] = [];
-    const pending = registrations.data?.length || 0;
-    if (pending) out.push({ key: "reg", tone: "warn", text: `${pending} 个节点等待批准接入`, to: "/nodes", action: "去批准" });
+    const pending = deployments.data?.length || 0;
+    if (pending) out.push({ key: "reg", tone: "warn", text: `${pending} 个节点部署需要处理`, to: "/nodes", action: "去处理" });
     for (const nd of nodes.data || []) {
       const to = `/nodes/${encodeURIComponent(nd.id)}`;
       if (nd.status === "offline") out.push({ key: `off:${nd.id}`, tone: "bad", text: `${nd.name} 离线`, to, action: "查看" });
@@ -196,14 +196,14 @@ export default function OverviewPage() {
     const unread = [
       [nodes, "节点"],
       [teams, "团队空间"],
-      [registrations, "节点注册"],
+      [deployments, "节点部署"],
       [compliance, "合规审查"],
     ] as const;
     for (const [b, name] of unread) if (!b.data && b.err) out.push({ key: `err:${name}`, tone: "off", text: `${name}读取失败：${b.err}`, to: "", action: "" });
     const rank: Record<Tone, number> = { bad: 0, warn: 1, info: 2, off: 3, ok: 4 };
     return out.sort((a, b) => rank[a.tone] - rank[b.tone]);
-  }, [registrations, nodes, sessions, teams, compliance]);
-  const attentionLoading = [registrations, nodes, teams, compliance].some((b) => b.loading && !b.data && !b.err);
+  }, [deployments, nodes, sessions, teams, compliance]);
+  const attentionLoading = [deployments, nodes, teams, compliance].some((b) => b.loading && !b.data && !b.err);
   const [rankTab, setRankTab] = usePersistedState<"account" | "model">("overview.rank", "account");
   const usageTo = (tab: string) => `/usage?range=${RANGE_QUERY[days] || "7"}&tab=${tab}`;
 
