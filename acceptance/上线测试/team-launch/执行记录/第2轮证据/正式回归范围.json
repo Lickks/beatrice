@@ -1,0 +1,9556 @@
+{
+  "baseline": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+  "source": "历史快照；不是ONES实时回读",
+  "counts": {
+    "selected": 1002,
+    "priority": {
+      "P1": 599,
+      "P0": 73,
+      "P2": 330
+    },
+    "round1": {
+      "通过": 559,
+      "部分通过": 190,
+      "阻塞": 232,
+      "失败": 70,
+      "未执行": 74,
+      "记录不足": 5
+    }
+  },
+  "changed_module_codes": [
+    "AD",
+    "AP",
+    "CH",
+    "CM",
+    "CN",
+    "EG",
+    "EM",
+    "GL",
+    "GT",
+    "HD",
+    "IB",
+    "MB",
+    "MC",
+    "NG",
+    "PJ",
+    "QA",
+    "RN",
+    "RV",
+    "SH",
+    "SK",
+    "SL",
+    "SP",
+    "TL",
+    "TP",
+    "TR",
+    "US",
+    "WF",
+    "WK"
+  ],
+  "cases": [
+    {
+      "id": "T1",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SP"
+      ]
+    },
+    {
+      "id": "T2",
+      "priority": "P0",
+      "module": "团队空间（SP）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 SP",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T3",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SP",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T4",
+      "priority": "P2",
+      "module": "团队空间（SP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SP"
+      ]
+    },
+    {
+      "id": "T5",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SP"
+      ]
+    },
+    {
+      "id": "T6",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 SP",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T7",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SP"
+      ]
+    },
+    {
+      "id": "T8",
+      "priority": "P2",
+      "module": "团队空间（SP）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 SP",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T9",
+      "priority": "P2",
+      "module": "团队空间（SP）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 SP",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T10",
+      "priority": "P0",
+      "module": "团队空间（SP）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 SP",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T11",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SP"
+      ]
+    },
+    {
+      "id": "T12",
+      "priority": "P2",
+      "module": "团队空间（SP）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 SP",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T13",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SP",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T14",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SP"
+      ]
+    },
+    {
+      "id": "T15",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SP",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T17",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SP",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T18",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SP"
+      ]
+    },
+    {
+      "id": "T19",
+      "priority": "P2",
+      "module": "团队空间（SP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SP"
+      ]
+    },
+    {
+      "id": "T20",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SP"
+      ]
+    },
+    {
+      "id": "T22",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SP"
+      ]
+    },
+    {
+      "id": "T23",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SP"
+      ]
+    },
+    {
+      "id": "T24",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SP"
+      ]
+    },
+    {
+      "id": "T25",
+      "priority": "P2",
+      "module": "团队空间（SP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SP"
+      ]
+    },
+    {
+      "id": "T26",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SP"
+      ]
+    },
+    {
+      "id": "T27",
+      "priority": "P2",
+      "module": "团队空间（SP）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 SP",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T28",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 SP",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T29",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 SP",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T30",
+      "priority": "P2",
+      "module": "团队空间（SP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SP"
+      ]
+    },
+    {
+      "id": "T31",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SP"
+      ]
+    },
+    {
+      "id": "T32",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 SP",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T33",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SP"
+      ]
+    },
+    {
+      "id": "T34",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SP"
+      ]
+    },
+    {
+      "id": "T35",
+      "priority": "P2",
+      "module": "团队空间（SP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SP"
+      ]
+    },
+    {
+      "id": "T36",
+      "priority": "P0",
+      "module": "Skills（SK）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 SK"
+      ]
+    },
+    {
+      "id": "T37",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T38",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SK"
+      ]
+    },
+    {
+      "id": "T41",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T43",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SK"
+      ]
+    },
+    {
+      "id": "T45",
+      "priority": "P2",
+      "module": "Skills（SK）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T47",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "未执行",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T49",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "未执行",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T50",
+      "priority": "P2",
+      "module": "Skills（SK）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T51",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "未执行",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T53",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "未执行",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T54",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "未执行",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T55",
+      "priority": "P2",
+      "module": "Skills（SK）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T56",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "未执行",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T58",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SK"
+      ]
+    },
+    {
+      "id": "T60",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SK"
+      ]
+    },
+    {
+      "id": "T61",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T62",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SK"
+      ]
+    },
+    {
+      "id": "T63",
+      "priority": "P1",
+      "module": "成员与角色（MB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 MB"
+      ]
+    },
+    {
+      "id": "T64",
+      "priority": "P0",
+      "module": "成员与角色（MB）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 MB"
+      ]
+    },
+    {
+      "id": "T65",
+      "priority": "P0",
+      "module": "Skills（SK）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 SK"
+      ]
+    },
+    {
+      "id": "T66",
+      "priority": "P1",
+      "module": "成员与角色（MB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 MB"
+      ]
+    },
+    {
+      "id": "T68",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SK"
+      ]
+    },
+    {
+      "id": "T69",
+      "priority": "P1",
+      "module": "成员与角色（MB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 MB"
+      ]
+    },
+    {
+      "id": "T72",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SK"
+      ]
+    },
+    {
+      "id": "T75",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T76",
+      "priority": "P1",
+      "module": "成员与角色（MB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 MB"
+      ]
+    },
+    {
+      "id": "T78",
+      "priority": "P1",
+      "module": "成员与角色（MB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 MB"
+      ]
+    },
+    {
+      "id": "T79",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 阻塞",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T80",
+      "priority": "P1",
+      "module": "成员与角色（MB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 MB"
+      ]
+    },
+    {
+      "id": "T82",
+      "priority": "P1",
+      "module": "成员与角色（MB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 MB"
+      ]
+    },
+    {
+      "id": "T84",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SK"
+      ]
+    },
+    {
+      "id": "T86",
+      "priority": "P1",
+      "module": "成员与角色（MB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 MB"
+      ]
+    },
+    {
+      "id": "T87",
+      "priority": "P2",
+      "module": "Skills（SK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SK"
+      ]
+    },
+    {
+      "id": "T88",
+      "priority": "P1",
+      "module": "成员与角色（MB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 MB"
+      ]
+    },
+    {
+      "id": "T89",
+      "priority": "P2",
+      "module": "Skills（SK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SK"
+      ]
+    },
+    {
+      "id": "T90",
+      "priority": "P2",
+      "module": "Skills（SK）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T91",
+      "priority": "P1",
+      "module": "成员与角色（MB）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 MB",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T92",
+      "priority": "P2",
+      "module": "Skills（SK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SK"
+      ]
+    },
+    {
+      "id": "T93",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T94",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SK"
+      ]
+    },
+    {
+      "id": "T96",
+      "priority": "P1",
+      "module": "成员与角色（MB）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 MB",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T97",
+      "priority": "P2",
+      "module": "Skills（SK）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T98",
+      "priority": "P2",
+      "module": "成员与角色（MB）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 MB",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T99",
+      "priority": "P0",
+      "module": "MCP（MC）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 MC"
+      ]
+    },
+    {
+      "id": "T100",
+      "priority": "P1",
+      "module": "个人资料（PR）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T101",
+      "priority": "P1",
+      "module": "MCP（MC）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 MC"
+      ]
+    },
+    {
+      "id": "T103",
+      "priority": "P0",
+      "module": "MCP（MC）",
+      "round1_result": "失败",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 MC",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T104",
+      "priority": "P1",
+      "module": "MCP（MC）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 MC"
+      ]
+    },
+    {
+      "id": "T106",
+      "priority": "P2",
+      "module": "MCP（MC）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 MC"
+      ]
+    },
+    {
+      "id": "T107",
+      "priority": "P2",
+      "module": "个人资料（PR）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T108",
+      "priority": "P2",
+      "module": "个人资料（PR）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T109",
+      "priority": "P0",
+      "module": "MCP（MC）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 MC"
+      ]
+    },
+    {
+      "id": "T110",
+      "priority": "P2",
+      "module": "MCP（MC）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 MC"
+      ]
+    },
+    {
+      "id": "T113",
+      "priority": "P1",
+      "module": "MCP（MC）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 MC",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T116",
+      "priority": "P0",
+      "module": "MCP（MC）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 MC"
+      ]
+    },
+    {
+      "id": "T117",
+      "priority": "P2",
+      "module": "个人资料（PR）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T119",
+      "priority": "P1",
+      "module": "个人资料（PR）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T120",
+      "priority": "P2",
+      "module": "个人资料（PR）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T121",
+      "priority": "P1",
+      "module": "MCP（MC）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 MC"
+      ]
+    },
+    {
+      "id": "T123",
+      "priority": "P2",
+      "module": "MCP（MC）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 MC"
+      ]
+    },
+    {
+      "id": "T124",
+      "priority": "P1",
+      "module": "归档（AR）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T129",
+      "priority": "P2",
+      "module": "成员资料（MP）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T130",
+      "priority": "P1",
+      "module": "归档（AR）",
+      "round1_result": "失败",
+      "reasons": [
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T131",
+      "priority": "P2",
+      "module": "成员资料（MP）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T133",
+      "priority": "P2",
+      "module": "成员资料（MP）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T134",
+      "priority": "P1",
+      "module": "归档（AR）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T137",
+      "priority": "P2",
+      "module": "归档（AR）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T138",
+      "priority": "P0",
+      "module": "首次引导（OB）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "全部P0",
+        "第一轮最后实际结果 部分通过",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T139",
+      "priority": "P2",
+      "module": "首次引导（OB）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T141",
+      "priority": "P1",
+      "module": "首次引导（OB）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T142",
+      "priority": "P2",
+      "module": "首次引导（OB）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T146",
+      "priority": "P1",
+      "module": "团队模板（TP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TP"
+      ]
+    },
+    {
+      "id": "T147",
+      "priority": "P1",
+      "module": "团队模板（TP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TP"
+      ]
+    },
+    {
+      "id": "T148",
+      "priority": "P1",
+      "module": "团队模板（TP）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 TP",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T149",
+      "priority": "P2",
+      "module": "团队模板（TP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TP"
+      ]
+    },
+    {
+      "id": "T150",
+      "priority": "P1",
+      "module": "团队模板（TP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TP"
+      ]
+    },
+    {
+      "id": "T151",
+      "priority": "P1",
+      "module": "团队模板（TP）",
+      "round1_result": "记录不足",
+      "reasons": [
+        "修复涉及模块 TP",
+        "第一轮最后实际结果 记录不足"
+      ]
+    },
+    {
+      "id": "T153",
+      "priority": "P1",
+      "module": "团队模板（TP）",
+      "round1_result": "记录不足",
+      "reasons": [
+        "修复涉及模块 TP",
+        "第一轮最后实际结果 记录不足"
+      ]
+    },
+    {
+      "id": "T155",
+      "priority": "P2",
+      "module": "团队模板（TP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TP"
+      ]
+    },
+    {
+      "id": "T156",
+      "priority": "P0",
+      "module": "数字员工（EM）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 部分通过",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T158",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T162",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T163",
+      "priority": "P2",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T164",
+      "priority": "P1",
+      "module": "团队模板（TP）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 TP",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T167",
+      "priority": "P2",
+      "module": "团队模板（TP）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 TP",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T168",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T170",
+      "priority": "P0",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T171",
+      "priority": "P2",
+      "module": "团队模板（TP）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 TP",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T172",
+      "priority": "P2",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T173",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T175",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T180",
+      "priority": "P2",
+      "module": "数字员工（EM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T181",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T183",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "未执行",
+      "reasons": [
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T184",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T187",
+      "priority": "P0",
+      "module": "数字员工（EM）",
+      "round1_result": "未执行",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T194",
+      "priority": "P0",
+      "module": "数字员工（EM）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 部分通过",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T195",
+      "priority": "P2",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T196",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T197",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T198",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T199",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T201",
+      "priority": "P0",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T202",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T203",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T205",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T206",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T207",
+      "priority": "P2",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T208",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T211",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SK"
+      ]
+    },
+    {
+      "id": "T212",
+      "priority": "P2",
+      "module": "Skills（SK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SK"
+      ]
+    },
+    {
+      "id": "T213",
+      "priority": "P2",
+      "module": "Skills（SK）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T214",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SK"
+      ]
+    },
+    {
+      "id": "T215",
+      "priority": "P1",
+      "module": "MCP（MC）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 MC"
+      ]
+    },
+    {
+      "id": "T216",
+      "priority": "P1",
+      "module": "MCP（MC）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 MC"
+      ]
+    },
+    {
+      "id": "T217",
+      "priority": "P1",
+      "module": "成员与角色（MB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 MB"
+      ]
+    },
+    {
+      "id": "T218",
+      "priority": "P0",
+      "module": "成员与角色（MB）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 MB"
+      ]
+    },
+    {
+      "id": "T220",
+      "priority": "P1",
+      "module": "团队模板（TP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TP"
+      ]
+    },
+    {
+      "id": "T222",
+      "priority": "P0",
+      "module": "任务（IS）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0"
+      ]
+    },
+    {
+      "id": "T223",
+      "priority": "P1",
+      "module": "任务（IS）",
+      "round1_result": "失败",
+      "reasons": [
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T224",
+      "priority": "P2",
+      "module": "任务（IS）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T226",
+      "priority": "P1",
+      "module": "任务（IS）",
+      "round1_result": "失败",
+      "reasons": [
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T228",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T229",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T231",
+      "priority": "P1",
+      "module": "任务（IS）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T232",
+      "priority": "P2",
+      "module": "任务（IS）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T234",
+      "priority": "P1",
+      "module": "任务（IS）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T237",
+      "priority": "P1",
+      "module": "任务（IS）",
+      "round1_result": "失败",
+      "reasons": [
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T238",
+      "priority": "P2",
+      "module": "数字员工（EM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T239",
+      "priority": "P0",
+      "module": "任务（IS）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0"
+      ]
+    },
+    {
+      "id": "T240",
+      "priority": "P2",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T243",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T244",
+      "priority": "P1",
+      "module": "任务（IS）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T245",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T248",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "未执行",
+      "reasons": [
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T251",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T252",
+      "priority": "P1",
+      "module": "任务（IS）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T254",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "未执行",
+      "reasons": [
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T255",
+      "priority": "P1",
+      "module": "任务（IS）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T258",
+      "priority": "P2",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T261",
+      "priority": "P2",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T266",
+      "priority": "P1",
+      "module": "任务（IS）",
+      "round1_result": "失败",
+      "reasons": [
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T269",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T270",
+      "priority": "P2",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T272",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T275",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T280",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T283",
+      "priority": "P0",
+      "module": "评论（CM）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 CM"
+      ]
+    },
+    {
+      "id": "T284",
+      "priority": "P0",
+      "module": "小队（SQ）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0"
+      ]
+    },
+    {
+      "id": "T285",
+      "priority": "P1",
+      "module": "任务（IS）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T286",
+      "priority": "P1",
+      "module": "小队（SQ）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T287",
+      "priority": "P1",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 IB",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T288",
+      "priority": "P1",
+      "module": "评论（CM）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T289",
+      "priority": "P1",
+      "module": "任务（IS）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T290",
+      "priority": "P1",
+      "module": "评论（CM）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T291",
+      "priority": "P1",
+      "module": "评论（CM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T293",
+      "priority": "P2",
+      "module": "小队（SQ）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T294",
+      "priority": "P0",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 IB"
+      ]
+    },
+    {
+      "id": "T295",
+      "priority": "P1",
+      "module": "评论（CM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CM"
+      ]
+    },
+    {
+      "id": "T296",
+      "priority": "P1",
+      "module": "评论（CM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CM"
+      ]
+    },
+    {
+      "id": "T297",
+      "priority": "P1",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 IB",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T298",
+      "priority": "P1",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 IB",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T301",
+      "priority": "P2",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 IB"
+      ]
+    },
+    {
+      "id": "T303",
+      "priority": "P1",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 IB"
+      ]
+    },
+    {
+      "id": "T305",
+      "priority": "P1",
+      "module": "评论（CM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CM"
+      ]
+    },
+    {
+      "id": "T307",
+      "priority": "P2",
+      "module": "评论（CM）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T308",
+      "priority": "P1",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 IB"
+      ]
+    },
+    {
+      "id": "T310",
+      "priority": "P1",
+      "module": "评论（CM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T313",
+      "priority": "P2",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 IB",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T314",
+      "priority": "P1",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 IB"
+      ]
+    },
+    {
+      "id": "T315",
+      "priority": "P1",
+      "module": "评论（CM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T316",
+      "priority": "P1",
+      "module": "小队（SQ）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T318",
+      "priority": "P2",
+      "module": "评论（CM）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T319",
+      "priority": "P1",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 IB"
+      ]
+    },
+    {
+      "id": "T320",
+      "priority": "P1",
+      "module": "小队（SQ）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T321",
+      "priority": "P1",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 IB"
+      ]
+    },
+    {
+      "id": "T323",
+      "priority": "P1",
+      "module": "评论（CM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CM"
+      ]
+    },
+    {
+      "id": "T324",
+      "priority": "P1",
+      "module": "评论（CM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CM"
+      ]
+    },
+    {
+      "id": "T326",
+      "priority": "P2",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 IB"
+      ]
+    },
+    {
+      "id": "T327",
+      "priority": "P1",
+      "module": "评论（CM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T328",
+      "priority": "P2",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 IB",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T329",
+      "priority": "P2",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 IB",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T331",
+      "priority": "P1",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 IB"
+      ]
+    },
+    {
+      "id": "T333",
+      "priority": "P0",
+      "module": "小队（SQ）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "全部P0",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T334",
+      "priority": "P1",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 IB",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T336",
+      "priority": "P1",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 IB"
+      ]
+    },
+    {
+      "id": "T338",
+      "priority": "P2",
+      "module": "任务（IS）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T339",
+      "priority": "P2",
+      "module": "评论（CM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T341",
+      "priority": "P2",
+      "module": "评论（CM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T342",
+      "priority": "P2",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 IB"
+      ]
+    },
+    {
+      "id": "T346",
+      "priority": "P1",
+      "module": "评论（CM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T348",
+      "priority": "P2",
+      "module": "评论（CM）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T352",
+      "priority": "P1",
+      "module": "小队（SQ）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T353",
+      "priority": "P2",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 IB",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T354",
+      "priority": "P1",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 IB"
+      ]
+    },
+    {
+      "id": "T355",
+      "priority": "P2",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 IB"
+      ]
+    },
+    {
+      "id": "T357",
+      "priority": "P1",
+      "module": "任务（IS）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T360",
+      "priority": "P1",
+      "module": "评论（CM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T364",
+      "priority": "P2",
+      "module": "评论（CM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T365",
+      "priority": "P1",
+      "module": "工作流与自定义状态（WF）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 WF"
+      ]
+    },
+    {
+      "id": "T367",
+      "priority": "P2",
+      "module": "评论（CM）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T368",
+      "priority": "P1",
+      "module": "工作流与自定义状态（WF）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 WF"
+      ]
+    },
+    {
+      "id": "T369",
+      "priority": "P2",
+      "module": "工作流与自定义状态（WF）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 WF"
+      ]
+    },
+    {
+      "id": "T371",
+      "priority": "P2",
+      "module": "小队（SQ）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T373",
+      "priority": "P1",
+      "module": "评论（CM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CM"
+      ]
+    },
+    {
+      "id": "T374",
+      "priority": "P2",
+      "module": "工作流与自定义状态（WF）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 WF"
+      ]
+    },
+    {
+      "id": "T376",
+      "priority": "P1",
+      "module": "工作流与自定义状态（WF）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 WF",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T377",
+      "priority": "P1",
+      "module": "评论（CM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CM"
+      ]
+    },
+    {
+      "id": "T379",
+      "priority": "P1",
+      "module": "工作流与自定义状态（WF）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 WF"
+      ]
+    },
+    {
+      "id": "T380",
+      "priority": "P1",
+      "module": "评论（CM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T381",
+      "priority": "P2",
+      "module": "评论（CM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T382",
+      "priority": "P2",
+      "module": "工作流与自定义状态（WF）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 WF",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T383",
+      "priority": "P1",
+      "module": "我的任务（MT）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T384",
+      "priority": "P2",
+      "module": "评论（CM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T385",
+      "priority": "P2",
+      "module": "我的任务（MT）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T386",
+      "priority": "P0",
+      "module": "工作流与自定义状态（WF）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 WF",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T388",
+      "priority": "P1",
+      "module": "我的任务（MT）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T389",
+      "priority": "P1",
+      "module": "评论（CM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T391",
+      "priority": "P1",
+      "module": "评论（CM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T393",
+      "priority": "P2",
+      "module": "评论（CM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CM"
+      ]
+    },
+    {
+      "id": "T394",
+      "priority": "P2",
+      "module": "工作流与自定义状态（WF）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 WF",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T395",
+      "priority": "P0",
+      "module": "评论（CM）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 CM"
+      ]
+    },
+    {
+      "id": "T396",
+      "priority": "P1",
+      "module": "置顶（PN）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T397",
+      "priority": "P1",
+      "module": "评论（CM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T398",
+      "priority": "P2",
+      "module": "评论（CM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CM"
+      ]
+    },
+    {
+      "id": "T399",
+      "priority": "P2",
+      "module": "工作流与自定义状态（WF）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 WF",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T400",
+      "priority": "P2",
+      "module": "工作流与自定义状态（WF）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 WF",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T402",
+      "priority": "P2",
+      "module": "置顶（PN）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T405",
+      "priority": "P1",
+      "module": "评论（CM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T406",
+      "priority": "P1",
+      "module": "置顶（PN）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T407",
+      "priority": "P2",
+      "module": "评论（CM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T409",
+      "priority": "P2",
+      "module": "评论（CM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CM"
+      ]
+    },
+    {
+      "id": "T410",
+      "priority": "P2",
+      "module": "置顶（PN）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T411",
+      "priority": "P1",
+      "module": "评论（CM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T412",
+      "priority": "P2",
+      "module": "评论（CM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CM"
+      ]
+    },
+    {
+      "id": "T413",
+      "priority": "P1",
+      "module": "置顶（PN）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T414",
+      "priority": "P1",
+      "module": "深链（DL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T415",
+      "priority": "P1",
+      "module": "深链（DL）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T417",
+      "priority": "P2",
+      "module": "深链（DL）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T418",
+      "priority": "P1",
+      "module": "工作流与自定义状态（WF）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 WF"
+      ]
+    },
+    {
+      "id": "T419",
+      "priority": "P1",
+      "module": "工作流与自定义状态（WF）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 WF"
+      ]
+    },
+    {
+      "id": "T420",
+      "priority": "P1",
+      "module": "工作流与自定义状态（WF）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 WF"
+      ]
+    },
+    {
+      "id": "T421",
+      "priority": "P2",
+      "module": "工作流与自定义状态（WF）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 WF"
+      ]
+    },
+    {
+      "id": "T422",
+      "priority": "P2",
+      "module": "工作流与自定义状态（WF）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 WF",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T423",
+      "priority": "P2",
+      "module": "工作流与自定义状态（WF）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 WF",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T428",
+      "priority": "P1",
+      "module": "工作流与自定义状态（WF）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 WF"
+      ]
+    },
+    {
+      "id": "T429",
+      "priority": "P2",
+      "module": "工作流与自定义状态（WF）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 WF"
+      ]
+    },
+    {
+      "id": "T430",
+      "priority": "P2",
+      "module": "工作流与自定义状态（WF）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 WF"
+      ]
+    },
+    {
+      "id": "T431",
+      "priority": "P1",
+      "module": "工作流与自定义状态（WF）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 WF"
+      ]
+    },
+    {
+      "id": "T432",
+      "priority": "P1",
+      "module": "任务（IS）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T433",
+      "priority": "P1",
+      "module": "项目（PJ）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 PJ",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T435",
+      "priority": "P1",
+      "module": "项目（PJ）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 PJ"
+      ]
+    },
+    {
+      "id": "T437",
+      "priority": "P2",
+      "module": "项目（PJ）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 PJ"
+      ]
+    },
+    {
+      "id": "T438",
+      "priority": "P2",
+      "module": "项目（PJ）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 PJ"
+      ]
+    },
+    {
+      "id": "T439",
+      "priority": "P1",
+      "module": "项目（PJ）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 PJ",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T440",
+      "priority": "P1",
+      "module": "项目（PJ）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 PJ"
+      ]
+    },
+    {
+      "id": "T450",
+      "priority": "P2",
+      "module": "项目（PJ）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 PJ",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T453",
+      "priority": "P2",
+      "module": "项目（PJ）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 PJ",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T457",
+      "priority": "P1",
+      "module": "视图（VW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T458",
+      "priority": "P2",
+      "module": "视图（VW）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T460",
+      "priority": "P1",
+      "module": "视图（VW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T461",
+      "priority": "P1",
+      "module": "项目（PJ）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 PJ",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T462",
+      "priority": "P2",
+      "module": "视图（VW）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T463",
+      "priority": "P1",
+      "module": "项目（PJ）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 PJ"
+      ]
+    },
+    {
+      "id": "T464",
+      "priority": "P1",
+      "module": "视图（VW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T467",
+      "priority": "P1",
+      "module": "视图（VW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T470",
+      "priority": "P2",
+      "module": "视图（VW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T472",
+      "priority": "P2",
+      "module": "项目（PJ）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 PJ",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T474",
+      "priority": "P2",
+      "module": "视图（VW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T475",
+      "priority": "P2",
+      "module": "项目（PJ）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 PJ",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T476",
+      "priority": "P2",
+      "module": "视图（VW）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T477",
+      "priority": "P1",
+      "module": "视图（VW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T478",
+      "priority": "P2",
+      "module": "视图（VW）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T480",
+      "priority": "P2",
+      "module": "视图（VW）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T481",
+      "priority": "P1",
+      "module": "项目（PJ）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 PJ"
+      ]
+    },
+    {
+      "id": "T482",
+      "priority": "P2",
+      "module": "项目（PJ）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 PJ",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T483",
+      "priority": "P1",
+      "module": "视图（VW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T484",
+      "priority": "P2",
+      "module": "视图（VW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T487",
+      "priority": "P1",
+      "module": "视图（VW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T490",
+      "priority": "P2",
+      "module": "视图（VW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T492",
+      "priority": "P1",
+      "module": "视图（VW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T493",
+      "priority": "P2",
+      "module": "视图（VW）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T494",
+      "priority": "P2",
+      "module": "视图（VW）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T495",
+      "priority": "P2",
+      "module": "视图（VW）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T496",
+      "priority": "P2",
+      "module": "视图（VW）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T497",
+      "priority": "P1",
+      "module": "视图（VW）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T500",
+      "priority": "P1",
+      "module": "视图（VW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T501",
+      "priority": "P1",
+      "module": "搜索（SR）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T504",
+      "priority": "P1",
+      "module": "搜索（SR）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T506",
+      "priority": "P1",
+      "module": "搜索（SR）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T507",
+      "priority": "P2",
+      "module": "搜索（SR）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T508",
+      "priority": "P2",
+      "module": "视图（VW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T512",
+      "priority": "P2",
+      "module": "视图（VW）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T513",
+      "priority": "P2",
+      "module": "视图（VW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T514",
+      "priority": "P2",
+      "module": "视图（VW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T515",
+      "priority": "P1",
+      "module": "右键菜单（MN）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T516",
+      "priority": "P1",
+      "module": "右键菜单（MN）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T520",
+      "priority": "P2",
+      "module": "右键菜单（MN）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T522",
+      "priority": "P1",
+      "module": "触发与路由（TR）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TR"
+      ]
+    },
+    {
+      "id": "T523",
+      "priority": "P2",
+      "module": "右键菜单（MN）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T524",
+      "priority": "P0",
+      "module": "触发与路由（TR）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 TR"
+      ]
+    },
+    {
+      "id": "T525",
+      "priority": "P1",
+      "module": "触发与路由（TR）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 TR",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T527",
+      "priority": "P1",
+      "module": "触发与路由（TR）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TR"
+      ]
+    },
+    {
+      "id": "T528",
+      "priority": "P1",
+      "module": "右键菜单（MN）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T529",
+      "priority": "P2",
+      "module": "右键菜单（MN）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T530",
+      "priority": "P0",
+      "module": "触发与路由（TR）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 TR"
+      ]
+    },
+    {
+      "id": "T531",
+      "priority": "P0",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T532",
+      "priority": "P1",
+      "module": "触发与路由（TR）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TR",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T534",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T537",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T540",
+      "priority": "P1",
+      "module": "触发与路由（TR）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 TR",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T541",
+      "priority": "P0",
+      "module": "触发与路由（TR）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 TR"
+      ]
+    },
+    {
+      "id": "T542",
+      "priority": "P2",
+      "module": "触发与路由（TR）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TR"
+      ]
+    },
+    {
+      "id": "T544",
+      "priority": "P1",
+      "module": "触发与路由（TR）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 TR",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T545",
+      "priority": "P1",
+      "module": "任务侧边预览（PV）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T547",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T548",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T549",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T550",
+      "priority": "P1",
+      "module": "触发与路由（TR）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TR"
+      ]
+    },
+    {
+      "id": "T551",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T553",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T554",
+      "priority": "P2",
+      "module": "触发与路由（TR）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TR"
+      ]
+    },
+    {
+      "id": "T555",
+      "priority": "P1",
+      "module": "任务侧边预览（PV）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T556",
+      "priority": "P2",
+      "module": "任务侧边预览（PV）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T557",
+      "priority": "P1",
+      "module": "触发与路由（TR）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TR"
+      ]
+    },
+    {
+      "id": "T559",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "未执行",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T561",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T562",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T563",
+      "priority": "P2",
+      "module": "触发与路由（TR）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TR"
+      ]
+    },
+    {
+      "id": "T564",
+      "priority": "P2",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T565",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T567",
+      "priority": "P1",
+      "module": "触发与路由（TR）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TR"
+      ]
+    },
+    {
+      "id": "T568",
+      "priority": "P2",
+      "module": "任务侧边预览（PV）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T571",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T572",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "未执行",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T573",
+      "priority": "P2",
+      "module": "目标（GL）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T575",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T576",
+      "priority": "P1",
+      "module": "任务弹出窗口（PW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T577",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T578",
+      "priority": "P1",
+      "module": "触发与路由（TR）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TR"
+      ]
+    },
+    {
+      "id": "T579",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T580",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T581",
+      "priority": "P0",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T582",
+      "priority": "P2",
+      "module": "目标（GL）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T583",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T584",
+      "priority": "P1",
+      "module": "任务弹出窗口（PW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T585",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T586",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T587",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T588",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T589",
+      "priority": "P1",
+      "module": "任务弹出窗口（PW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T590",
+      "priority": "P2",
+      "module": "数字员工工具（TL）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T592",
+      "priority": "P1",
+      "module": "任务弹出窗口（PW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T595",
+      "priority": "P2",
+      "module": "任务弹出窗口（PW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T596",
+      "priority": "P1",
+      "module": "工作流交接（HD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 HD"
+      ]
+    },
+    {
+      "id": "T597",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T598",
+      "priority": "P2",
+      "module": "任务弹出窗口（PW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T599",
+      "priority": "P2",
+      "module": "数字员工工具（TL）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T600",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T601",
+      "priority": "P2",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T602",
+      "priority": "P2",
+      "module": "任务弹出窗口（PW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T603",
+      "priority": "P1",
+      "module": "工作流交接（HD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 HD"
+      ]
+    },
+    {
+      "id": "T604",
+      "priority": "P1",
+      "module": "工作流交接（HD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 HD"
+      ]
+    },
+    {
+      "id": "T607",
+      "priority": "P2",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T608",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "未执行",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T610",
+      "priority": "P0",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T612",
+      "priority": "P2",
+      "module": "目标（GL）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T613",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T614",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T615",
+      "priority": "P1",
+      "module": "工作流交接（HD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 HD"
+      ]
+    },
+    {
+      "id": "T618",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T619",
+      "priority": "P2",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T620",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T621",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "未执行",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T622",
+      "priority": "P0",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T624",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T625",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T626",
+      "priority": "P2",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T627",
+      "priority": "P1",
+      "module": "工作流交接（HD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 HD"
+      ]
+    },
+    {
+      "id": "T628",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T629",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T630",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "未执行",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T631",
+      "priority": "P0",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T632",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T634",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T635",
+      "priority": "P2",
+      "module": "目标（GL）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T636",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T638",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T639",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T640",
+      "priority": "P1",
+      "module": "工作流交接（HD）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 HD",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T641",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T642",
+      "priority": "P2",
+      "module": "工作流交接（HD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 HD"
+      ]
+    },
+    {
+      "id": "T643",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T645",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T646",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T647",
+      "priority": "P1",
+      "module": "工作流交接（HD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 HD"
+      ]
+    },
+    {
+      "id": "T648",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "未执行",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T649",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T650",
+      "priority": "P2",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T652",
+      "priority": "P2",
+      "module": "工作流交接（HD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 HD"
+      ]
+    },
+    {
+      "id": "T656",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T657",
+      "priority": "P0",
+      "module": "下一步谁推（HO）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0"
+      ]
+    },
+    {
+      "id": "T658",
+      "priority": "P0",
+      "module": "下一步谁推（HO）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0"
+      ]
+    },
+    {
+      "id": "T662",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "未执行",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T663",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T666",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T667",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "未执行",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T670",
+      "priority": "P2",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T671",
+      "priority": "P1",
+      "module": "下一步谁推（HO）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T672",
+      "priority": "P1",
+      "module": "运行（RN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 RN"
+      ]
+    },
+    {
+      "id": "T673",
+      "priority": "P1",
+      "module": "运行（RN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T674",
+      "priority": "P0",
+      "module": "事件唤醒（WK）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 WK",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T675",
+      "priority": "P1",
+      "module": "下一步谁推（HO）",
+      "round1_result": "失败",
+      "reasons": [
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T676",
+      "priority": "P1",
+      "module": "运行（RN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 RN"
+      ]
+    },
+    {
+      "id": "T678",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T679",
+      "priority": "P1",
+      "module": "运行（RN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 RN"
+      ]
+    },
+    {
+      "id": "T680",
+      "priority": "P1",
+      "module": "事件唤醒（WK）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 WK",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T681",
+      "priority": "P1",
+      "module": "运行（RN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T685",
+      "priority": "P2",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T686",
+      "priority": "P1",
+      "module": "事件唤醒（WK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 WK"
+      ]
+    },
+    {
+      "id": "T688",
+      "priority": "P1",
+      "module": "事件唤醒（WK）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 WK",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T690",
+      "priority": "P1",
+      "module": "工作流交接（HD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 HD"
+      ]
+    },
+    {
+      "id": "T691",
+      "priority": "P1",
+      "module": "事件唤醒（WK）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 WK",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T692",
+      "priority": "P2",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T695",
+      "priority": "P0",
+      "module": "事件唤醒（WK）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 WK",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T698",
+      "priority": "P1",
+      "module": "Solo 入口（SO）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T699",
+      "priority": "P1",
+      "module": "自动化（AP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AP"
+      ]
+    },
+    {
+      "id": "T700",
+      "priority": "P2",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T702",
+      "priority": "P1",
+      "module": "运行（RN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T706",
+      "priority": "P2",
+      "module": "Solo 入口（SO）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T707",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T708",
+      "priority": "P2",
+      "module": "工作流交接（HD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 HD"
+      ]
+    },
+    {
+      "id": "T709",
+      "priority": "P1",
+      "module": "运行（RN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 RN"
+      ]
+    },
+    {
+      "id": "T710",
+      "priority": "P2",
+      "module": "目标（GL）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T711",
+      "priority": "P1",
+      "module": "运行（RN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T712",
+      "priority": "P1",
+      "module": "自动化（AP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AP"
+      ]
+    },
+    {
+      "id": "T714",
+      "priority": "P2",
+      "module": "运行（RN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 RN"
+      ]
+    },
+    {
+      "id": "T715",
+      "priority": "P2",
+      "module": "自动化（AP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AP"
+      ]
+    },
+    {
+      "id": "T716",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T718",
+      "priority": "P1",
+      "module": "运行（RN）",
+      "round1_result": "记录不足",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 记录不足"
+      ]
+    },
+    {
+      "id": "T719",
+      "priority": "P1",
+      "module": "工作流交接（HD）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 HD",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T721",
+      "priority": "P1",
+      "module": "事件唤醒（WK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 WK"
+      ]
+    },
+    {
+      "id": "T722",
+      "priority": "P1",
+      "module": "运行（RN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 RN"
+      ]
+    },
+    {
+      "id": "T723",
+      "priority": "P1",
+      "module": "运行（RN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 RN"
+      ]
+    },
+    {
+      "id": "T725",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CH"
+      ]
+    },
+    {
+      "id": "T726",
+      "priority": "P1",
+      "module": "事件唤醒（WK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 WK"
+      ]
+    },
+    {
+      "id": "T727",
+      "priority": "P1",
+      "module": "运行（RN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T728",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T729",
+      "priority": "P2",
+      "module": "事件唤醒（WK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 WK"
+      ]
+    },
+    {
+      "id": "T730",
+      "priority": "P1",
+      "module": "事件唤醒（WK）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 WK",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T731",
+      "priority": "P0",
+      "module": "对话（CH）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T732",
+      "priority": "P0",
+      "module": "委派与委派失败回传（DG）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0"
+      ]
+    },
+    {
+      "id": "T733",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CH"
+      ]
+    },
+    {
+      "id": "T734",
+      "priority": "P1",
+      "module": "自动化（AP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AP"
+      ]
+    },
+    {
+      "id": "T735",
+      "priority": "P0",
+      "module": "对话（CH）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T736",
+      "priority": "P1",
+      "module": "事件唤醒（WK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 WK"
+      ]
+    },
+    {
+      "id": "T738",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T739",
+      "priority": "P2",
+      "module": "自动化（AP）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 AP",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T740",
+      "priority": "P2",
+      "module": "事件唤醒（WK）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 WK",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T741",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T742",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T743",
+      "priority": "P2",
+      "module": "自动化（AP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AP"
+      ]
+    },
+    {
+      "id": "T744",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T745",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CH"
+      ]
+    },
+    {
+      "id": "T750",
+      "priority": "P1",
+      "module": "自动化（AP）",
+      "round1_result": "未执行",
+      "reasons": [
+        "修复涉及模块 AP",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T751",
+      "priority": "P2",
+      "module": "委派与委派失败回传（DG）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T753",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T754",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T755",
+      "priority": "P2",
+      "module": "自动化（AP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AP"
+      ]
+    },
+    {
+      "id": "T756",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T757",
+      "priority": "P2",
+      "module": "运行（RN）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T758",
+      "priority": "P1",
+      "module": "自动化（AP）",
+      "round1_result": "未执行",
+      "reasons": [
+        "修复涉及模块 AP",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T759",
+      "priority": "P1",
+      "module": "事件唤醒（WK）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 WK",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T761",
+      "priority": "P2",
+      "module": "事件唤醒（WK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 WK"
+      ]
+    },
+    {
+      "id": "T762",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T763",
+      "priority": "P1",
+      "module": "委派与委派失败回传（DG）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T765",
+      "priority": "P2",
+      "module": "运行（RN）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T766",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T768",
+      "priority": "P2",
+      "module": "运行（RN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 RN"
+      ]
+    },
+    {
+      "id": "T769",
+      "priority": "P1",
+      "module": "运行（RN）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T770",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T772",
+      "priority": "P2",
+      "module": "委派与委派失败回传（DG）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T773",
+      "priority": "P2",
+      "module": "对话（CH）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CH"
+      ]
+    },
+    {
+      "id": "T774",
+      "priority": "P2",
+      "module": "事件唤醒（WK）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 WK",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T775",
+      "priority": "P2",
+      "module": "事件唤醒（WK）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 WK",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T776",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T777",
+      "priority": "P2",
+      "module": "委派与委派失败回传（DG）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T778",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T779",
+      "priority": "P2",
+      "module": "事件唤醒（WK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 WK"
+      ]
+    },
+    {
+      "id": "T780",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T782",
+      "priority": "P2",
+      "module": "目标（GL）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T783",
+      "priority": "P2",
+      "module": "运行（RN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T784",
+      "priority": "P2",
+      "module": "委派与委派失败回传（DG）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T785",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T787",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T788",
+      "priority": "P2",
+      "module": "自动化（AP）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 AP",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T791",
+      "priority": "P1",
+      "module": "运行（RN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T792",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CH"
+      ]
+    },
+    {
+      "id": "T794",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T795",
+      "priority": "P1",
+      "module": "卡死防护（SF）",
+      "round1_result": "通过",
+      "reasons": [
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T796",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T799",
+      "priority": "P2",
+      "module": "卡死防护（SF）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T800",
+      "priority": "P1",
+      "module": "运行（RN）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T801",
+      "priority": "P2",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T804",
+      "priority": "P1",
+      "module": "事件唤醒（WK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 WK"
+      ]
+    },
+    {
+      "id": "T809",
+      "priority": "P2",
+      "module": "自动化（AP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AP"
+      ]
+    },
+    {
+      "id": "T810",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T811",
+      "priority": "P2",
+      "module": "事件唤醒（WK）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 WK",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T812",
+      "priority": "P1",
+      "module": "运行（RN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T813",
+      "priority": "P2",
+      "module": "自动化（AP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AP"
+      ]
+    },
+    {
+      "id": "T814",
+      "priority": "P1",
+      "module": "卡死防护（SF）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T816",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T818",
+      "priority": "P0",
+      "module": "对话（CH）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T819",
+      "priority": "P2",
+      "module": "事件唤醒（WK）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 WK",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T820",
+      "priority": "P1",
+      "module": "运行（RN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 RN"
+      ]
+    },
+    {
+      "id": "T822",
+      "priority": "P2",
+      "module": "卡死防护（SF）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T823",
+      "priority": "P2",
+      "module": "运行（RN）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T824",
+      "priority": "P2",
+      "module": "对话（CH）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T825",
+      "priority": "P1",
+      "module": "卡死防护（SF）",
+      "round1_result": "失败",
+      "reasons": [
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T827",
+      "priority": "P2",
+      "module": "运行（RN）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T828",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T830",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T831",
+      "priority": "P2",
+      "module": "对话（CH）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CH"
+      ]
+    },
+    {
+      "id": "T832",
+      "priority": "P2",
+      "module": "事件唤醒（WK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 WK"
+      ]
+    },
+    {
+      "id": "T833",
+      "priority": "P1",
+      "module": "运行（RN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T834",
+      "priority": "P0",
+      "module": "续接会话与引擎切换（EG）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 EG",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T836",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T837",
+      "priority": "P1",
+      "module": "事件唤醒（WK）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 WK",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T838",
+      "priority": "P2",
+      "module": "运行（RN）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T839",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T840",
+      "priority": "P1",
+      "module": "续接会话与引擎切换（EG）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EG"
+      ]
+    },
+    {
+      "id": "T841",
+      "priority": "P2",
+      "module": "运行（RN）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T842",
+      "priority": "P0",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "未执行",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 GT",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T844",
+      "priority": "P2",
+      "module": "运行（RN）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T845",
+      "priority": "P2",
+      "module": "续接会话与引擎切换（EG）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 EG",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T846",
+      "priority": "P0",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "未执行",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 GT",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T847",
+      "priority": "P2",
+      "module": "数字员工工具（TL）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T849",
+      "priority": "P1",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GT"
+      ]
+    },
+    {
+      "id": "T850",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CH"
+      ]
+    },
+    {
+      "id": "T852",
+      "priority": "P0",
+      "module": "运行（RN）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 RN"
+      ]
+    },
+    {
+      "id": "T856",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CH"
+      ]
+    },
+    {
+      "id": "T857",
+      "priority": "P1",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 GT",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T858",
+      "priority": "P0",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "未执行",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 GT",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T860",
+      "priority": "P1",
+      "module": "续接会话与引擎切换（EG）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EG"
+      ]
+    },
+    {
+      "id": "T861",
+      "priority": "P1",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 GT",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T862",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T864",
+      "priority": "P2",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T865",
+      "priority": "P1",
+      "module": "Webhook 限流与投递重放（WH）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T867",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T868",
+      "priority": "P1",
+      "module": "续接会话与引擎切换（EG）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 EG",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T869",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T871",
+      "priority": "P1",
+      "module": "运行（RN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 RN"
+      ]
+    },
+    {
+      "id": "T872",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T873",
+      "priority": "P2",
+      "module": "对话（CH）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CH"
+      ]
+    },
+    {
+      "id": "T875",
+      "priority": "P2",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GT"
+      ]
+    },
+    {
+      "id": "T876",
+      "priority": "P1",
+      "module": "Webhook 限流与投递重放（WH）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T877",
+      "priority": "P2",
+      "module": "续接会话与引擎切换（EG）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EG"
+      ]
+    },
+    {
+      "id": "T880",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T882",
+      "priority": "P1",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GT"
+      ]
+    },
+    {
+      "id": "T883",
+      "priority": "P1",
+      "module": "快捷操作（QA）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 QA"
+      ]
+    },
+    {
+      "id": "T884",
+      "priority": "P0",
+      "module": "对话（CH）",
+      "round1_result": "未执行",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T885",
+      "priority": "P2",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GT"
+      ]
+    },
+    {
+      "id": "T886",
+      "priority": "P2",
+      "module": "续接会话与引擎切换（EG）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EG"
+      ]
+    },
+    {
+      "id": "T887",
+      "priority": "P1",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GT"
+      ]
+    },
+    {
+      "id": "T888",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CH"
+      ]
+    },
+    {
+      "id": "T889",
+      "priority": "P1",
+      "module": "快捷操作（QA）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 QA"
+      ]
+    },
+    {
+      "id": "T890",
+      "priority": "P2",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GT"
+      ]
+    },
+    {
+      "id": "T891",
+      "priority": "P2",
+      "module": "快捷操作（QA）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 QA",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T892",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T893",
+      "priority": "P2",
+      "module": "续接会话与引擎切换（EG）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 EG",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T894",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T896",
+      "priority": "P2",
+      "module": "快捷操作（QA）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 QA",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T897",
+      "priority": "P1",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GT"
+      ]
+    },
+    {
+      "id": "T898",
+      "priority": "P2",
+      "module": "续接会话与引擎切换（EG）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 EG",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T900",
+      "priority": "P2",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GT"
+      ]
+    },
+    {
+      "id": "T901",
+      "priority": "P1",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GT"
+      ]
+    },
+    {
+      "id": "T902",
+      "priority": "P1",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CN"
+      ]
+    },
+    {
+      "id": "T903",
+      "priority": "P2",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GT"
+      ]
+    },
+    {
+      "id": "T904",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T905",
+      "priority": "P1",
+      "module": "快捷操作（QA）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 QA"
+      ]
+    },
+    {
+      "id": "T906",
+      "priority": "P2",
+      "module": "续接会话与引擎切换（EG）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 EG",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T907",
+      "priority": "P2",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GT"
+      ]
+    },
+    {
+      "id": "T909",
+      "priority": "P1",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GT"
+      ]
+    },
+    {
+      "id": "T911",
+      "priority": "P1",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CN"
+      ]
+    },
+    {
+      "id": "T912",
+      "priority": "P1",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GT"
+      ]
+    },
+    {
+      "id": "T913",
+      "priority": "P1",
+      "module": "Solo 入口（SO）",
+      "round1_result": "失败",
+      "reasons": [
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T915",
+      "priority": "P2",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "记录不足",
+      "reasons": [
+        "修复涉及模块 GT",
+        "第一轮最后实际结果 记录不足"
+      ]
+    },
+    {
+      "id": "T916",
+      "priority": "P2",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GT"
+      ]
+    },
+    {
+      "id": "T917",
+      "priority": "P1",
+      "module": "管理端（AD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AD"
+      ]
+    },
+    {
+      "id": "T918",
+      "priority": "P2",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 GT",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T919",
+      "priority": "P1",
+      "module": "节点回收（NG）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 NG"
+      ]
+    },
+    {
+      "id": "T921",
+      "priority": "P2",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 GT",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T922",
+      "priority": "P1",
+      "module": "管理端（AD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AD"
+      ]
+    },
+    {
+      "id": "T923",
+      "priority": "P1",
+      "module": "节点回收（NG）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 NG"
+      ]
+    },
+    {
+      "id": "T924",
+      "priority": "P2",
+      "module": "节点回收（NG）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 NG"
+      ]
+    },
+    {
+      "id": "T925",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T926",
+      "priority": "P2",
+      "module": "管理端（AD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AD"
+      ]
+    },
+    {
+      "id": "T929",
+      "priority": "P1",
+      "module": "管理端（AD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AD"
+      ]
+    },
+    {
+      "id": "T930",
+      "priority": "P2",
+      "module": "节点回收（NG）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 NG"
+      ]
+    },
+    {
+      "id": "T931",
+      "priority": "P2",
+      "module": "管理端（AD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AD"
+      ]
+    },
+    {
+      "id": "T932",
+      "priority": "P2",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 CN",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T934",
+      "priority": "P1",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CN"
+      ]
+    },
+    {
+      "id": "T935",
+      "priority": "P2",
+      "module": "节点回收（NG）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 NG"
+      ]
+    },
+    {
+      "id": "T936",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T937",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T938",
+      "priority": "P2",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GT"
+      ]
+    },
+    {
+      "id": "T939",
+      "priority": "P1",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CN"
+      ]
+    },
+    {
+      "id": "T943",
+      "priority": "P1",
+      "module": "性能承诺（PF）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T944",
+      "priority": "P1",
+      "module": "管理端（AD）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 AD",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T948",
+      "priority": "P1",
+      "module": "管理端（AD）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 AD",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T949",
+      "priority": "P1",
+      "module": "管理端（AD）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 AD",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T951",
+      "priority": "P1",
+      "module": "性能承诺（PF）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T952",
+      "priority": "P1",
+      "module": "管理端（AD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AD"
+      ]
+    },
+    {
+      "id": "T953",
+      "priority": "P2",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CN"
+      ]
+    },
+    {
+      "id": "T954",
+      "priority": "P1",
+      "module": "性能承诺（PF）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T956",
+      "priority": "P1",
+      "module": "性能承诺（PF）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T957",
+      "priority": "P1",
+      "module": "管理端（AD）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 AD",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T958",
+      "priority": "P1",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 GT",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T959",
+      "priority": "P1",
+      "module": "Solo 入口（SO）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T960",
+      "priority": "P2",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 CN",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T962",
+      "priority": "P1",
+      "module": "管理端（AD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AD"
+      ]
+    },
+    {
+      "id": "T963",
+      "priority": "P1",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 GT",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T965",
+      "priority": "P1",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T966",
+      "priority": "P2",
+      "module": "对话（CH）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T967",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T968",
+      "priority": "P1",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 GT",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T969",
+      "priority": "P1",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CN"
+      ]
+    },
+    {
+      "id": "T971",
+      "priority": "P2",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CN"
+      ]
+    },
+    {
+      "id": "T973",
+      "priority": "P1",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CN"
+      ]
+    },
+    {
+      "id": "T974",
+      "priority": "P1",
+      "module": "管理端（AD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AD"
+      ]
+    },
+    {
+      "id": "T975",
+      "priority": "P2",
+      "module": "性能承诺（PF）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T976",
+      "priority": "P1",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CN"
+      ]
+    },
+    {
+      "id": "T977",
+      "priority": "P1",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CN"
+      ]
+    },
+    {
+      "id": "T978",
+      "priority": "P1",
+      "module": "Solo 入口（SO）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T979",
+      "priority": "P1",
+      "module": "管理端（AD）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 AD",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T980",
+      "priority": "P0",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "未执行",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 CN",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T982",
+      "priority": "P2",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 GT",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T983",
+      "priority": "P1",
+      "module": "管理端（AD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AD"
+      ]
+    },
+    {
+      "id": "T985",
+      "priority": "P1",
+      "module": "管理端（AD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AD"
+      ]
+    },
+    {
+      "id": "T986",
+      "priority": "P1",
+      "module": "Solo 入口（SO）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T988",
+      "priority": "P2",
+      "module": "管理端（AD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AD"
+      ]
+    },
+    {
+      "id": "T991",
+      "priority": "P2",
+      "module": "管理端（AD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AD"
+      ]
+    },
+    {
+      "id": "T992",
+      "priority": "P1",
+      "module": "性能承诺（PF）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T993",
+      "priority": "P2",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 GT",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T995",
+      "priority": "P2",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 GT",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T996",
+      "priority": "P1",
+      "module": "Solo 入口（SO）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T997",
+      "priority": "P1",
+      "module": "管理端（AD）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 AD",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T998",
+      "priority": "P2",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 CN",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1000",
+      "priority": "P1",
+      "module": "管理端（AD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AD"
+      ]
+    },
+    {
+      "id": "T1001",
+      "priority": "P1",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 GT",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1004",
+      "priority": "P2",
+      "module": "性能承诺（PF）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T1006",
+      "priority": "P1",
+      "module": "管理端（AD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AD"
+      ]
+    },
+    {
+      "id": "T1007",
+      "priority": "P1",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 CN",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T1008",
+      "priority": "P2",
+      "module": "管理端（AD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AD"
+      ]
+    },
+    {
+      "id": "T1009",
+      "priority": "P2",
+      "module": "性能承诺（PF）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T1010",
+      "priority": "P2",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1012",
+      "priority": "P2",
+      "module": "管理端（AD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AD"
+      ]
+    },
+    {
+      "id": "T1013",
+      "priority": "P2",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1014",
+      "priority": "P2",
+      "module": "管理端（AD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AD"
+      ]
+    },
+    {
+      "id": "T1015",
+      "priority": "P0",
+      "module": "升级与跨端（UP）",
+      "round1_result": "未执行",
+      "reasons": [
+        "全部P0",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T1016",
+      "priority": "P1",
+      "module": "管理端（AD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AD"
+      ]
+    },
+    {
+      "id": "T1017",
+      "priority": "P1",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1018",
+      "priority": "P2",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1019",
+      "priority": "P1",
+      "module": "升级与跨端（UP）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1021",
+      "priority": "P1",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1022",
+      "priority": "P2",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1023",
+      "priority": "P0",
+      "module": "升级与跨端（UP）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0"
+      ]
+    },
+    {
+      "id": "T1028",
+      "priority": "P1",
+      "module": "升级与跨端（UP）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1029",
+      "priority": "P1",
+      "module": "管理端（AD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AD"
+      ]
+    },
+    {
+      "id": "T1030",
+      "priority": "P2",
+      "module": "性能承诺（PF）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T1032",
+      "priority": "P2",
+      "module": "管理端（AD）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 AD",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T1033",
+      "priority": "P2",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1034",
+      "priority": "P1",
+      "module": "管理端（AD）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 AD",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1038",
+      "priority": "P2",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 CN",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1041",
+      "priority": "P2",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1043",
+      "priority": "P2",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CN"
+      ]
+    },
+    {
+      "id": "T1044",
+      "priority": "P1",
+      "module": "升级与跨端（UP）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1046",
+      "priority": "P2",
+      "module": "性能承诺（PF）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1048",
+      "priority": "P0",
+      "module": "用量与额度（US）",
+      "round1_result": "未执行",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 US",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T1049",
+      "priority": "P0",
+      "module": "分享链接（SL）",
+      "round1_result": "失败",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 SL",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T1050",
+      "priority": "P1",
+      "module": "用量与额度（US）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 US"
+      ]
+    },
+    {
+      "id": "T1052",
+      "priority": "P1",
+      "module": "分享链接（SL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SL"
+      ]
+    },
+    {
+      "id": "T1054",
+      "priority": "P1",
+      "module": "用量与额度（US）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 US"
+      ]
+    },
+    {
+      "id": "T1055",
+      "priority": "P2",
+      "module": "分享链接（SL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 SL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1056",
+      "priority": "P1",
+      "module": "用量与额度（US）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 US"
+      ]
+    },
+    {
+      "id": "T1057",
+      "priority": "P1",
+      "module": "分享链接（SL）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 SL",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T1059",
+      "priority": "P1",
+      "module": "用量与额度（US）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 US",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1065",
+      "priority": "P2",
+      "module": "用量与额度（US）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 US"
+      ]
+    },
+    {
+      "id": "T1066",
+      "priority": "P0",
+      "module": "用量与额度（US）",
+      "round1_result": "未执行",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 US",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T1067",
+      "priority": "P1",
+      "module": "用量与额度（US）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 US",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1069",
+      "priority": "P1",
+      "module": "用量与额度（US）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 US"
+      ]
+    },
+    {
+      "id": "T1072",
+      "priority": "P1",
+      "module": "Team 外壳（SH）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SH",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T1073",
+      "priority": "P2",
+      "module": "全量扫描修复（FX）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1074",
+      "priority": "P2",
+      "module": "Team 外壳（SH）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SH",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1075",
+      "priority": "P1",
+      "module": "Team 外壳（SH）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SH"
+      ]
+    },
+    {
+      "id": "T1076",
+      "priority": "P2",
+      "module": "全量扫描修复（FX）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1077",
+      "priority": "P1",
+      "module": "Team 外壳（SH）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SH"
+      ]
+    },
+    {
+      "id": "T1078",
+      "priority": "P1",
+      "module": "用量与额度（US）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 US",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1079",
+      "priority": "P1",
+      "module": "用量与额度（US）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 US",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1080",
+      "priority": "P2",
+      "module": "全量扫描修复（FX）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1081",
+      "priority": "P1",
+      "module": "Team 外壳（SH）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SH"
+      ]
+    },
+    {
+      "id": "T1082",
+      "priority": "P1",
+      "module": "用量与额度（US）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 US",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1083",
+      "priority": "P2",
+      "module": "Team 外壳（SH）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SH"
+      ]
+    },
+    {
+      "id": "T1084",
+      "priority": "P1",
+      "module": "用量与额度（US）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 US",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1086",
+      "priority": "P1",
+      "module": "Team 外壳（SH）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SH",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1087",
+      "priority": "P2",
+      "module": "用量与额度（US）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 US",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1088",
+      "priority": "P1",
+      "module": "Team 外壳（SH）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SH"
+      ]
+    },
+    {
+      "id": "T1089",
+      "priority": "P2",
+      "module": "用量与额度（US）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 US",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1090",
+      "priority": "P1",
+      "module": "用量与额度（US）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 US"
+      ]
+    },
+    {
+      "id": "T1091",
+      "priority": "P1",
+      "module": "Team 外壳（SH）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SH",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1092",
+      "priority": "P1",
+      "module": "用量与额度（US）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 US"
+      ]
+    },
+    {
+      "id": "T1093",
+      "priority": "P2",
+      "module": "Team 外壳（SH）",
+      "round1_result": "未执行",
+      "reasons": [
+        "修复涉及模块 SH",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T1094",
+      "priority": "P2",
+      "module": "Team 外壳（SH）",
+      "round1_result": "未执行",
+      "reasons": [
+        "修复涉及模块 SH",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T1095",
+      "priority": "P1",
+      "module": "用量与额度（US）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 US"
+      ]
+    },
+    {
+      "id": "T1096",
+      "priority": "P2",
+      "module": "Team 外壳（SH）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SH",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1098",
+      "priority": "P2",
+      "module": "Team 外壳（SH）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SH"
+      ]
+    },
+    {
+      "id": "T1099",
+      "priority": "P2",
+      "module": "Team 外壳（SH）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SH",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1100",
+      "priority": "P0",
+      "module": "Team 外壳（SH）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 SH"
+      ]
+    },
+    {
+      "id": "T1101",
+      "priority": "P2",
+      "module": "用量与额度（US）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 US",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1103",
+      "priority": "P1",
+      "module": "Team 外壳（SH）",
+      "round1_result": "未执行",
+      "reasons": [
+        "修复涉及模块 SH",
+        "第一轮最后实际结果 未执行",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T1104",
+      "priority": "P2",
+      "module": "Team 外壳（SH）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SH"
+      ]
+    },
+    {
+      "id": "T1105",
+      "priority": "P1",
+      "module": "用量与额度（US）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 US",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1106",
+      "priority": "P1",
+      "module": "用量与额度（US）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 US",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1107",
+      "priority": "P2",
+      "module": "用量与额度（US）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 US",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1109",
+      "priority": "P1",
+      "module": "用量与额度（US）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 US",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1110",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1111",
+      "priority": "P2",
+      "module": "Team 外壳（SH）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SH",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1113",
+      "priority": "P2",
+      "module": "用量与额度（US）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 US",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1114",
+      "priority": "P1",
+      "module": "用量与额度（US）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 US"
+      ]
+    },
+    {
+      "id": "T1115",
+      "priority": "P1",
+      "module": "Team 外壳（SH）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SH"
+      ]
+    },
+    {
+      "id": "T1116",
+      "priority": "P2",
+      "module": "用量与额度（US）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 US"
+      ]
+    },
+    {
+      "id": "T1117",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1118",
+      "priority": "P1",
+      "module": "Team 外壳（SH）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SH",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1119",
+      "priority": "P1",
+      "module": "配置改动记录（RV）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 RV"
+      ]
+    },
+    {
+      "id": "T1120",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 阻塞",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T1121",
+      "priority": "P1",
+      "module": "配置改动记录（RV）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 RV",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1122",
+      "priority": "P1",
+      "module": "Team 外壳（SH）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SH"
+      ]
+    },
+    {
+      "id": "T1123",
+      "priority": "P1",
+      "module": "配置改动记录（RV）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 RV",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T1124",
+      "priority": "P2",
+      "module": "对话（CH）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1125",
+      "priority": "P1",
+      "module": "配置改动记录（RV）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 RV",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1126",
+      "priority": "P1",
+      "module": "Team 外壳（SH）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SH"
+      ]
+    },
+    {
+      "id": "T1127",
+      "priority": "P1",
+      "module": "配置改动记录（RV）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 RV"
+      ]
+    },
+    {
+      "id": "T1128",
+      "priority": "P1",
+      "module": "Team 外壳（SH）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 SH",
+        "第一轮最后实际结果 阻塞",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T1129",
+      "priority": "P2",
+      "module": "Team 外壳（SH）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 SH",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1133",
+      "priority": "P2",
+      "module": "配置改动记录（RV）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 RV"
+      ]
+    },
+    {
+      "id": "T1135",
+      "priority": "P2",
+      "module": "Team 外壳（SH）",
+      "round1_result": "未执行",
+      "reasons": [
+        "修复涉及模块 SH",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T1136",
+      "priority": "P2",
+      "module": "配置改动记录（RV）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 RV"
+      ]
+    },
+    {
+      "id": "T1137",
+      "priority": "P2",
+      "module": "配置改动记录（RV）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 RV"
+      ]
+    },
+    {
+      "id": "T1138",
+      "priority": "P2",
+      "module": "性能承诺（PF）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1139",
+      "priority": "P1",
+      "module": "性能承诺（PF）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T1140",
+      "priority": "P1",
+      "module": "配置改动记录（RV）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 RV",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T1142",
+      "priority": "P2",
+      "module": "配置改动记录（RV）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 RV"
+      ]
+    },
+    {
+      "id": "T1144",
+      "priority": "P2",
+      "module": "配置改动记录（RV）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 RV"
+      ]
+    },
+    {
+      "id": "T1145",
+      "priority": "P1",
+      "module": "配置改动记录（RV）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 RV",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T1146",
+      "priority": "P1",
+      "module": "视图（VW）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1148",
+      "priority": "P1",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GT",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T1149",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1150",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1151",
+      "priority": "P0",
+      "module": "快捷操作（QA）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 QA",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1152",
+      "priority": "P2",
+      "module": "性能承诺（PF）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1153",
+      "priority": "P1",
+      "module": "评论（CM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1156",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 阻塞",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T1157",
+      "priority": "P2",
+      "module": "Skills（SK）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1158",
+      "priority": "P2",
+      "module": "Skills（SK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SK"
+      ]
+    },
+    {
+      "id": "T1159",
+      "priority": "P2",
+      "module": "Skills（SK）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1160",
+      "priority": "P2",
+      "module": "Skills（SK）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1161",
+      "priority": "P2",
+      "module": "评论（CM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1162",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1163",
+      "priority": "P1",
+      "module": "右键菜单（MN）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T1164",
+      "priority": "P2",
+      "module": "评论（CM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1165",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SK"
+      ]
+    },
+    {
+      "id": "T1166",
+      "priority": "P2",
+      "module": "评论（CM）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 CM",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1167",
+      "priority": "P2",
+      "module": "Skills（SK）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1169",
+      "priority": "P1",
+      "module": "MCP（MC）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 MC"
+      ]
+    },
+    {
+      "id": "T1170",
+      "priority": "P2",
+      "module": "成员与角色（MB）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 MB",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1171",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SP"
+      ]
+    },
+    {
+      "id": "T1172",
+      "priority": "P1",
+      "module": "Skills（SK）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 SK",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1173",
+      "priority": "P2",
+      "module": "团队模板（TP）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 TP",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1174",
+      "priority": "P1",
+      "module": "成员与角色（MB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 MB"
+      ]
+    },
+    {
+      "id": "T1175",
+      "priority": "P2",
+      "module": "右键菜单（MN）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1178",
+      "priority": "P1",
+      "module": "团队空间（SP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SP"
+      ]
+    },
+    {
+      "id": "T1179",
+      "priority": "P0",
+      "module": "任务（IS）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0"
+      ]
+    },
+    {
+      "id": "T1180",
+      "priority": "P1",
+      "module": "任务侧边预览（PV）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1181",
+      "priority": "P1",
+      "module": "个人资料（PR）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1182",
+      "priority": "P0",
+      "module": "任务（IS）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0"
+      ]
+    },
+    {
+      "id": "T1183",
+      "priority": "P1",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 IB",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1184",
+      "priority": "P1",
+      "module": "成员与角色（MB）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 MB",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1185",
+      "priority": "P1",
+      "module": "任务（IS）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T1186",
+      "priority": "P1",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 IB",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1188",
+      "priority": "P2",
+      "module": "工作流与自定义状态（WF）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 WF",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1189",
+      "priority": "P1",
+      "module": "任务（IS）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T1190",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1192",
+      "priority": "P1",
+      "module": "运行（RN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1193",
+      "priority": "P1",
+      "module": "项目（PJ）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 PJ"
+      ]
+    },
+    {
+      "id": "T1194",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1195",
+      "priority": "P1",
+      "module": "任务（IS）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T1196",
+      "priority": "P2",
+      "module": "项目（PJ）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 PJ",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1197",
+      "priority": "P1",
+      "module": "运行（RN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1198",
+      "priority": "P1",
+      "module": "任务（IS）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T1199",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1200",
+      "priority": "P1",
+      "module": "项目（PJ）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 PJ",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1201",
+      "priority": "P0",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T1202",
+      "priority": "P1",
+      "module": "任务侧边预览（PV）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1204",
+      "priority": "P2",
+      "module": "项目（PJ）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 PJ"
+      ]
+    },
+    {
+      "id": "T1205",
+      "priority": "P0",
+      "module": "数字员工（EM）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1206",
+      "priority": "P1",
+      "module": "任务（IS）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T1208",
+      "priority": "P1",
+      "module": "任务（IS）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T1209",
+      "priority": "P0",
+      "module": "任务（IS）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0"
+      ]
+    },
+    {
+      "id": "T1210",
+      "priority": "P1",
+      "module": "运行（RN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1211",
+      "priority": "P2",
+      "module": "项目（PJ）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 PJ"
+      ]
+    },
+    {
+      "id": "T1212",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1213",
+      "priority": "P1",
+      "module": "项目（PJ）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 PJ"
+      ]
+    },
+    {
+      "id": "T1214",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1215",
+      "priority": "P2",
+      "module": "对话（CH）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1216",
+      "priority": "P1",
+      "module": "用量与额度（US）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 US"
+      ]
+    },
+    {
+      "id": "T1217",
+      "priority": "P2",
+      "module": "对话（CH）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CH"
+      ]
+    },
+    {
+      "id": "T1218",
+      "priority": "P2",
+      "module": "运行（RN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1219",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1220",
+      "priority": "P1",
+      "module": "用量与额度（US）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 US"
+      ]
+    },
+    {
+      "id": "T1221",
+      "priority": "P1",
+      "module": "事件唤醒（WK）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 WK",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T1222",
+      "priority": "P2",
+      "module": "用量与额度（US）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 US",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1223",
+      "priority": "P2",
+      "module": "对话（CH）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1224",
+      "priority": "P1",
+      "module": "复制到另一个团队空间（CP）",
+      "round1_result": "失败",
+      "reasons": [
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T1225",
+      "priority": "P1",
+      "module": "事件唤醒（WK）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 WK",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T1226",
+      "priority": "P0",
+      "module": "Team 外壳（SH）",
+      "round1_result": "失败",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 SH",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T1227",
+      "priority": "P1",
+      "module": "对话（CH）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CH",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1228",
+      "priority": "P2",
+      "module": "运行（RN）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1229",
+      "priority": "P1",
+      "module": "管理端（AD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AD"
+      ]
+    },
+    {
+      "id": "T1230",
+      "priority": "P1",
+      "module": "复制到另一个团队空间（CP）",
+      "round1_result": "失败",
+      "reasons": [
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T1234",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1235",
+      "priority": "P2",
+      "module": "事件唤醒（WK）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 WK",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1236",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1237",
+      "priority": "P1",
+      "module": "项目（PJ）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 PJ"
+      ]
+    },
+    {
+      "id": "T1238",
+      "priority": "P0",
+      "module": "端到端（E2E）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "全部P0",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1239",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T1240",
+      "priority": "P2",
+      "module": "运行（RN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 RN"
+      ]
+    },
+    {
+      "id": "T1241",
+      "priority": "P2",
+      "module": "分享链接（SL）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 SL",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T1242",
+      "priority": "P2",
+      "module": "分享链接（SL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SL"
+      ]
+    },
+    {
+      "id": "T1243",
+      "priority": "P0",
+      "module": "端到端（E2E）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "全部P0",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1244",
+      "priority": "P1",
+      "module": "Team 外壳（SH）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SH"
+      ]
+    },
+    {
+      "id": "T1245",
+      "priority": "P2",
+      "module": "分享链接（SL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 SL"
+      ]
+    },
+    {
+      "id": "T1246",
+      "priority": "P1",
+      "module": "配置改动记录（RV）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 RV",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1247",
+      "priority": "P1",
+      "module": "项目（PJ）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 PJ",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T1248",
+      "priority": "P2",
+      "module": "配置改动记录（RV）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 RV"
+      ]
+    },
+    {
+      "id": "T1249",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T1250",
+      "priority": "P1",
+      "module": "管理端（AD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AD"
+      ]
+    },
+    {
+      "id": "T1251",
+      "priority": "P2",
+      "module": "配置改动记录（RV）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 RV"
+      ]
+    },
+    {
+      "id": "T1252",
+      "priority": "P1",
+      "module": "管理端（AD）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 AD",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1253",
+      "priority": "P1",
+      "module": "项目（PJ）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 PJ",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1255",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T1257",
+      "priority": "P2",
+      "module": "管理端（AD）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 AD",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1258",
+      "priority": "P2",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1262",
+      "priority": "P1",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CN"
+      ]
+    },
+    {
+      "id": "T1263",
+      "priority": "P0",
+      "module": "项目（PJ）",
+      "round1_result": "失败",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 PJ",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T1264",
+      "priority": "P1",
+      "module": "工作流交接（HD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 HD"
+      ]
+    },
+    {
+      "id": "T1265",
+      "priority": "P1",
+      "module": "工作流交接（HD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 HD"
+      ]
+    },
+    {
+      "id": "T1266",
+      "priority": "P1",
+      "module": "端到端（E2E）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1267",
+      "priority": "P1",
+      "module": "工作流交接（HD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 HD"
+      ]
+    },
+    {
+      "id": "T1268",
+      "priority": "P1",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 CN",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1270",
+      "priority": "P1",
+      "module": "触发与路由（TR）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TR"
+      ]
+    },
+    {
+      "id": "T1271",
+      "priority": "P1",
+      "module": "端到端（E2E）",
+      "round1_result": "失败",
+      "reasons": [
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T1273",
+      "priority": "P1",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CN"
+      ]
+    },
+    {
+      "id": "T1274",
+      "priority": "P1",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 CN",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1275",
+      "priority": "P1",
+      "module": "自动化（AP）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 AP",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1276",
+      "priority": "P2",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T1277",
+      "priority": "P1",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 CN",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1278",
+      "priority": "P1",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CN"
+      ]
+    },
+    {
+      "id": "T1279",
+      "priority": "P2",
+      "module": "自动化（AP）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 AP",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T1280",
+      "priority": "P2",
+      "module": "项目（PJ）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 PJ",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1281",
+      "priority": "P2",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 CN"
+      ]
+    },
+    {
+      "id": "T1282",
+      "priority": "P2",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GT"
+      ]
+    },
+    {
+      "id": "T1283",
+      "priority": "P0",
+      "module": "自动化（AP）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 AP"
+      ]
+    },
+    {
+      "id": "T1284",
+      "priority": "P1",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 GT",
+        "第一轮最后实际结果 阻塞",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T1285",
+      "priority": "P2",
+      "module": "自动化（AP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 AP"
+      ]
+    },
+    {
+      "id": "T1287",
+      "priority": "P1",
+      "module": "项目（PJ）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 PJ",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T1288",
+      "priority": "P2",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "记录不足",
+      "reasons": [
+        "修复涉及模块 GT",
+        "第一轮最后实际结果 记录不足"
+      ]
+    },
+    {
+      "id": "T1289",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T1291",
+      "priority": "P1",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 CN",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1292",
+      "priority": "P1",
+      "module": "管理端（AD）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 AD",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1293",
+      "priority": "P2",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 GT",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1294",
+      "priority": "P2",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T1295",
+      "priority": "P2",
+      "module": "卡死防护（SF）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T1296",
+      "priority": "P2",
+      "module": "性能承诺（PF）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1297",
+      "priority": "P1",
+      "module": "工作流与自定义状态（WF）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 WF",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1298",
+      "priority": "P0",
+      "module": "触发与路由（TR）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 TR"
+      ]
+    },
+    {
+      "id": "T1300",
+      "priority": "P0",
+      "module": "数字员工（EM）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1301",
+      "priority": "P2",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 IB"
+      ]
+    },
+    {
+      "id": "T1302",
+      "priority": "P1",
+      "module": "触发与路由（TR）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TR"
+      ]
+    },
+    {
+      "id": "T1304",
+      "priority": "P2",
+      "module": "性能承诺（PF）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T1305",
+      "priority": "P2",
+      "module": "性能承诺（PF）",
+      "round1_result": "未执行",
+      "reasons": [
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T1306",
+      "priority": "P1",
+      "module": "性能承诺（PF）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1307",
+      "priority": "P2",
+      "module": "收件箱与订阅（IB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 IB"
+      ]
+    },
+    {
+      "id": "T1310",
+      "priority": "P1",
+      "module": "性能承诺（PF）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1311",
+      "priority": "P2",
+      "module": "工作流交接（HD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 HD"
+      ]
+    },
+    {
+      "id": "T1312",
+      "priority": "P1",
+      "module": "成员与角色（MB）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 MB"
+      ]
+    },
+    {
+      "id": "T1313",
+      "priority": "P2",
+      "module": "端到端（E2E）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1314",
+      "priority": "P0",
+      "module": "自动化（AP）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 AP",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1315",
+      "priority": "P2",
+      "module": "自动化（AP）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 AP",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1316",
+      "priority": "P1",
+      "module": "项目（PJ）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 PJ",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1317",
+      "priority": "P1",
+      "module": "工作流交接（HD）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 HD"
+      ]
+    },
+    {
+      "id": "T1318",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1319",
+      "priority": "P2",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T1320",
+      "priority": "P2",
+      "module": "自动化（AP）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 AP",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1321",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T1322",
+      "priority": "P1",
+      "module": "工作流交接（HD）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 HD",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1323",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1324",
+      "priority": "P2",
+      "module": "端到端（E2E）",
+      "round1_result": "失败",
+      "reasons": [
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T1325",
+      "priority": "P2",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1326",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1327",
+      "priority": "P2",
+      "module": "自动化（AP）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 AP",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1328",
+      "priority": "P0",
+      "module": "数字员工工具（TL）",
+      "round1_result": "未执行",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 未执行"
+      ]
+    },
+    {
+      "id": "T1329",
+      "priority": "P1",
+      "module": "首次引导（OB）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1330",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 GL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1331",
+      "priority": "P2",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T1332",
+      "priority": "P2",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T1333",
+      "priority": "P1",
+      "module": "触发与路由（TR）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TR"
+      ]
+    },
+    {
+      "id": "T1335",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T1336",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 EM"
+      ]
+    },
+    {
+      "id": "T1338",
+      "priority": "P1",
+      "module": "小队（SQ）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1339",
+      "priority": "P1",
+      "module": "团队模板（TP）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 TP",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1340",
+      "priority": "P1",
+      "module": "运行（RN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 RN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1341",
+      "priority": "P1",
+      "module": "团队模板（TP）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 TP",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1343",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T1344",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T1345",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T1347",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T1348",
+      "priority": "P1",
+      "module": "GitLab 集成（GT）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 GT",
+        "第一轮最后实际结果 阻塞",
+        "阻塞解锁清单"
+      ]
+    },
+    {
+      "id": "T1349",
+      "priority": "P1",
+      "module": "小队（SQ）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1350",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T1351",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T1352",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T1354",
+      "priority": "P0",
+      "module": "小队（SQ）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0"
+      ]
+    },
+    {
+      "id": "T1356",
+      "priority": "P1",
+      "module": "团队模板（TP）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 TP",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1357",
+      "priority": "P2",
+      "module": "小队（SQ）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1358",
+      "priority": "P0",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T1360",
+      "priority": "P0",
+      "module": "团队模板（TP）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 TP"
+      ]
+    },
+    {
+      "id": "T1361",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T1362",
+      "priority": "P1",
+      "module": "团队模板（TP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TP"
+      ]
+    },
+    {
+      "id": "T1363",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T1364",
+      "priority": "P2",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T1366",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T1367",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T1368",
+      "priority": "P1",
+      "module": "团队模板（TP）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TP"
+      ]
+    },
+    {
+      "id": "T1369",
+      "priority": "P1",
+      "module": "快捷操作（QA）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 QA"
+      ]
+    },
+    {
+      "id": "T1371",
+      "priority": "P1",
+      "module": "快捷操作（QA）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 QA"
+      ]
+    },
+    {
+      "id": "T1372",
+      "priority": "P1",
+      "module": "快捷操作（QA）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 QA"
+      ]
+    },
+    {
+      "id": "T1374",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1376",
+      "priority": "P2",
+      "module": "Solo 入口（SO）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1377",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1378",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1381",
+      "priority": "P2",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T1382",
+      "priority": "P1",
+      "module": "升级与跨端（UP）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1384",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1385",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T1386",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T1388",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T1389",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T1390",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T1391",
+      "priority": "P2",
+      "module": "数字员工工具（TL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 TL"
+      ]
+    },
+    {
+      "id": "T1392",
+      "priority": "P1",
+      "module": "数字员工工具（TL）",
+      "round1_result": "失败",
+      "reasons": [
+        "修复涉及模块 TL",
+        "第一轮最后实际结果 失败"
+      ]
+    },
+    {
+      "id": "T1393",
+      "priority": "P0",
+      "module": "工作流交接（HD）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0",
+        "修复涉及模块 HD"
+      ]
+    },
+    {
+      "id": "T1394",
+      "priority": "P2",
+      "module": "项目（PJ）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 PJ",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1395",
+      "priority": "P1",
+      "module": "我的任务（MT）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1396",
+      "priority": "P1",
+      "module": "目标（GL）",
+      "round1_result": "通过",
+      "reasons": [
+        "修复涉及模块 GL"
+      ]
+    },
+    {
+      "id": "T1397",
+      "priority": "P1",
+      "module": "数字员工（EM）",
+      "round1_result": "部分通过",
+      "reasons": [
+        "修复涉及模块 EM",
+        "第一轮最后实际结果 部分通过"
+      ]
+    },
+    {
+      "id": "T1398",
+      "priority": "P2",
+      "module": "搜索（SR）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1399",
+      "priority": "P1",
+      "module": "聊天工具渠道（CN）",
+      "round1_result": "阻塞",
+      "reasons": [
+        "修复涉及模块 CN",
+        "第一轮最后实际结果 阻塞"
+      ]
+    },
+    {
+      "id": "T1400",
+      "priority": "P0",
+      "module": "任务（IS）",
+      "round1_result": "通过",
+      "reasons": [
+        "全部P0"
+      ]
+    }
+  ]
+}

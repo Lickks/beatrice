@@ -1,0 +1,134 @@
+{
+  "baseline": "448fecf294",
+  "executor": "主会话独立重跑",
+  "samples": [
+    {
+      "ms": 2,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 511,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 1017,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 1529,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 2043,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 2553,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 3060,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 3574,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 4088,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 4588,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 5102,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 5607,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 6116,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 6630,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 7143,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 7652,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 8157,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 8666,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 9179,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 9690,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 10197,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 10702,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 11208,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 11709,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 12212,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 12722,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 13232,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 13739,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 14242,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    },
+    {
+      "ms": 14744,
+      "hash": "#/settings?space=tsp_3f90b021f38342eb8031621c13eb90d6&team=members"
+    }
+  ],
+  "space_id": "tsp_3f90b021f38342eb8031621c13eb90d6",
+  "deleted_status": 200,
+  "absent_from_server": true,
+  "cleared": false,
+  "general_selected": "true",
+  "result": "失败",
+  "fixture_gone": true,
+  "restored_matches_original": false
+}

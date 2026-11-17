@@ -1,0 +1,120 @@
+{
+  "date": "2026-11-17",
+  "baseline": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+  "source": "来自本人历史ONES工具返回的冻结快照，不代表实时回读",
+  "source_sessions": [
+    "0537cf4c-35b5-4a88-94a6-d9ec537aa523",
+    "40c2a113-8a39-4c60-bc9d-b6472d18fe8f",
+    "97d233e8-c09b-405a-909c-1ea9a0fd33a8"
+  ],
+  "total_observed_ids": 1400,
+  "archived_module_id": "STSApHx2",
+  "archived_count": 270,
+  "active_count": 1130,
+  "priorities": {
+    "P0": 73,
+    "P1": 684,
+    "P2": 373
+  },
+  "all_active_have_full_steps": true,
+  "server_directory": "/data/operators/marcus/home/dsh-runs/round2-case-snapshot-20261117",
+  "host_directory": "C:/Users/marcus/dsh-work/runs/round2-case-snapshot-20261117",
+  "chunks": [
+    {
+      "name": "cases-01.json",
+      "bytes": 163027,
+      "sha256": "5fce027f7955149619382fed73ab14455b90cf6c3c88fab3f4587c72071674a6"
+    },
+    {
+      "name": "cases-02.json",
+      "bytes": 158751,
+      "sha256": "103a4d9c7f0c2d1f3b2b2e2af5995c207bd4385c226eee170a1f1fd74398061d"
+    },
+    {
+      "name": "cases-03.json",
+      "bytes": 163938,
+      "sha256": "69c3280f9b70c7a97fcbea533df6f0c2df27606711474d29cb4f38642ad69b9e"
+    },
+    {
+      "name": "cases-04.json",
+      "bytes": 154814,
+      "sha256": "1c7fe037e2a800ee9c051973a947f30996d8809c6982cb04a7c03b4f177bb744"
+    },
+    {
+      "name": "cases-05.json",
+      "bytes": 172406,
+      "sha256": "c90873062b937156bccce08842a99acda540988b9eaacd6edcfa68c958ef8284"
+    },
+    {
+      "name": "cases-06.json",
+      "bytes": 174926,
+      "sha256": "729dbec3fe16051b6cc1bfbd0157abf0ff72cec8f9eaf83a414aa9352dbd37b6"
+    },
+    {
+      "name": "cases-07.json",
+      "bytes": 175771,
+      "sha256": "15a59e4e76082443abdc0675536c44138cd432297186bf5a95983c5c72d98ee5"
+    },
+    {
+      "name": "cases-08.json",
+      "bytes": 155332,
+      "sha256": "d5cd8578bc22295c997a1b56b4d55b8b5eb9654c1ff79f20cbe0889430a1bbb0"
+    },
+    {
+      "name": "cases-09.json",
+      "bytes": 164945,
+      "sha256": "68f28f1777c0a48a0944125561414351475ca60149b85db1a0ec0f65dcaa8ed3"
+    },
+    {
+      "name": "cases-10.json",
+      "bytes": 199578,
+      "sha256": "603f4a03dc0965eba25bc0054d51a093ed7c85e6db39706617c88b1c5652461e"
+    },
+    {
+      "name": "cases-11.json",
+      "bytes": 205135,
+      "sha256": "2a0bfa03ad8218ca264c17a137680a3e5720f786a3babcf88cb5508cc85fc5f2"
+    },
+    {
+      "name": "cases-12.json",
+      "bytes": 67673,
+      "sha256": "1b65449893f9a3d72c85a03549a402f6cf516bd9056b012c114d02528f148db7"
+    }
+  ],
+  "next_p0_batch": [
+    "T2",
+    "T10",
+    "T64",
+    "T218",
+    "T1100",
+    "T1226",
+    "T1263",
+    "T36",
+    "T99",
+    "T103",
+    "T109",
+    "T156",
+    "T170",
+    "T194",
+    "T201",
+    "T1205"
+  ],
+  "selection_status": "已按逐条末次实测结果校正，见selection-final.json",
+  "selection_counts": {
+    "selected": 1002,
+    "priority": {
+      "P1": 599,
+      "P0": 73,
+      "P2": 330
+    },
+    "round1": {
+      "通过": 559,
+      "部分通过": 190,
+      "阻塞": 232,
+      "失败": 70,
+      "未执行": 74,
+      "记录不足": 5
+    }
+  },
+  "definition_note": "完整步骤只保留在临时输入快照，ONES仍为用例定义的维护位置；本文件只记录来源和执行范围。"
+}

@@ -1,0 +1,133 @@
+{
+  "baseline": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+  "source_logs": [
+    {
+      "name": "employee_archive.log",
+      "sha256": "0a9de63225a463c184981ea0e39ccfdbe634d2480ee8abcf79db14d636f7d7a3",
+      "cleanup_complete": true
+    },
+    {
+      "name": "employee_archive_codex.log",
+      "sha256": "cea6c5acd622a5d457b900ecd566f407e73cb6ec3d20181d17f228d69d03f36d",
+      "cleanup_complete": true
+    }
+  ],
+  "results": [
+    {
+      "defect": "BEAT-51",
+      "engine": "claude",
+      "object_archived": "employee",
+      "before": [
+        [
+          {
+            "id": "trn_ed105b6cb40242d387c2bad33e72aae7",
+            "status": "running"
+          }
+        ],
+        [
+          {
+            "id": "trn_e47332d7af18430c868c4b1b7c99329c",
+            "status": "queued"
+          }
+        ]
+      ],
+      "archive_status": 200,
+      "after": [
+        [
+          {
+            "id": "trn_ed105b6cb40242d387c2bad33e72aae7",
+            "status": "cancelled"
+          }
+        ],
+        [
+          {
+            "id": "trn_e47332d7af18430c868c4b1b7c99329c",
+            "status": "cancelled"
+          }
+        ]
+      ],
+      "timeline_cancelled": [
+        [
+          {
+            "id": "tact_ebf63c0d309d411f8083d4b62c3a2217",
+            "action": "run_cancelled",
+            "actor_type": "member",
+            "actor_id": "op_42f74dbe3ca547f4"
+          }
+        ],
+        [
+          {
+            "id": "tact_19dea7b0cd6f4541a6228965e1a084a9",
+            "action": "run_cancelled",
+            "actor_type": "member",
+            "actor_id": "op_42f74dbe3ca547f4"
+          }
+        ]
+      ],
+      "result": "通过"
+    },
+    {
+      "defect": "BEAT-51",
+      "engine": "codex",
+      "object_archived": "employee",
+      "before": [
+        [
+          {
+            "id": "trn_82d633c6bf4140018b105cb0f9ff9b4c",
+            "status": "dispatched"
+          }
+        ],
+        [
+          {
+            "id": "trn_f41a9ce3438943dea957bb3b2f81f24f",
+            "status": "queued"
+          }
+        ]
+      ],
+      "archive_status": 200,
+      "after": [
+        [
+          {
+            "id": "trn_82d633c6bf4140018b105cb0f9ff9b4c",
+            "status": "cancelled"
+          }
+        ],
+        [
+          {
+            "id": "trn_f41a9ce3438943dea957bb3b2f81f24f",
+            "status": "cancelled"
+          }
+        ]
+      ],
+      "timeline_cancelled": [
+        [
+          {
+            "id": "tact_1746e9b7cf064f5e9f821516ba85aa8a",
+            "action": "run_cancelled",
+            "actor_type": "member",
+            "actor_id": "op_42f74dbe3ca547f4"
+          }
+        ],
+        [
+          {
+            "id": "tact_3ec94bb77f8f470d855c869f258bc3c9",
+            "action": "run_cancelled",
+            "actor_type": "member",
+            "actor_id": "op_42f74dbe3ca547f4"
+          }
+        ]
+      ],
+      "result": "通过"
+    }
+  ],
+  "diagnostics": [
+    {
+      "defect": "BEAT-51",
+      "engine": "codex",
+      "object_archived": "employee",
+      "result": "失败",
+      "error": "AssertionError: 建任务失败: 409 {'error': 'Active duplicate issue exists: ACCT-1 acc-tt-r2v51-74aa54cb-0 (status: todo). Set allow_duplicate=true to create another.', 'code': 'active_duplicate_issue', 'data': {'issue': {'id': 'tiss_42a7cefc203f4c0596a76be515703b0f', 'identifier': 'ACCT-1', 'title': 'acc-tt-r2v51-74aa54cb-0', 'status': 'todo'}}}"
+    }
+  ],
+  "note": "Codex补测因输出文件名替换未命中，覆盖了同名JSON；完整首轮记录从未覆盖的原始stdout日志恢复，两份日志均保留。首轮Codex在建任务前置遇重复标题409，补测已使用独立标题。"
+}
