@@ -427,7 +427,9 @@ class _SpoolQueue:
 
 class MessageSink:
     """执行日志批量回报，照 Multica daemon：约每 0.5 秒一批，第一条消息立即发；连续的 text / thinking
-    先拼成一条，类型切换或 flush 时才封 seq；工具输出超 8192 字节只回报预览。会话 id 一拿到就回报（停在半路也能续接）。"""
+    先拼成一条，类型切换或 flush 时才封 seq；工具输出超 8192 字节只回报预览。会话 id 一拿到就回报（停在半路也能续接）。
+
+    发送失败时队列原样保留、按指数退避重发；控制面明确说运行不在了（404 / 410）就停发，不再重送。"""
 
     def __init__(self, cp: CPClient, run_id: str, *, spool_dir: Path | None = None) -> None:
         self.cp = cp
@@ -445,6 +447,10 @@ class MessageSink:
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._first_visible = False
+        #: 控制面永久拒收（运行已删等）；之后不再重发，队列留着不算已送达。
+        self.delivery_error: CPError | None = None
+        #: 连续发送失败次数，决定下一次重发等多久。
+        self._failures = 0
         self.session_id: str | None = None
         self.work_dir: str | None = None
         #: 拿到引擎会话号时回调（绑到 Server 会话，节点按调用记账）。
@@ -495,11 +501,23 @@ class MessageSink:
         except Exception:  # noqa: BLE001 - 结束时还会再报一次
             log.warning("team run %s: session report failed", self.run_id)
 
+    @staticmethod
+    def _delivery_rejected(error: CPError) -> bool:
+        # 运行不存在 / 已删除，重发多少次都不会被接收。
+        # 鉴权、限流、服务故障及未知错误保留重试，不能据此丢消息。
+        return error.status in (404, 410)
+
+    def retry_delay(self, base: float) -> float:
+        """下一次重发前等多久：没失败过按 base，连续失败后指数退避（最长 60 秒）。"""
+        if not self._failures:
+            return base
+        return max(base, backoff_delay(self._failures, base=base))
+
     def flush(self) -> None:
         with self._send_lock:
             with self._lock:
                 self._seal_pending()
-            while True:
+            while self.delivery_error is None:
                 with self._lock:
                     batch = self._buf.take_batch(_FLUSH_MAX_BYTES, _FLUSH_MAX_ITEMS)
                 if not batch.items:
@@ -508,16 +526,23 @@ class MessageSink:
                     return
                 try:
                     self.cp.post(f"/node/v1/runs/{self.run_id}/messages", {"messages": batch.items})
-                except Exception:  # noqa: BLE001 - 放回去下次再发
+                except Exception as error:  # noqa: BLE001 - 放回去，按退避再发或停发
                     with self._lock:
                         self._buf.rollback(batch)
+                    if isinstance(error, CPError) and self._delivery_rejected(error):
+                        self.delivery_error = error
+                        log.error("team run %s: message delivery rejected (HTTP %s, %s): %s",
+                                  self.run_id, error.status, error.code, error)
+                    else:
+                        self._failures += 1
                     return
+                self._failures = 0
                 with self._lock:
                     self._buf.commit(batch)
 
     def _loop(self) -> None:
-        while not self._stop.is_set():
-            self._wake.wait(MESSAGE_FLUSH_SEC)
+        while not self._stop.is_set() and self.delivery_error is None:
+            self._wake.wait(self.retry_delay(MESSAGE_FLUSH_SEC))
             self._wake.clear()
             if not self._stop.is_set():
                 self.flush()
@@ -531,6 +556,9 @@ class MessageSink:
         self._wake.set()
         # 后台线程已停：最后一批（通常是最终回答）发不出去就隔一会儿再试，控制面短暂抖动不丢消息
         for delay in CLOSE_FLUSH_RETRY_SEC:
+            if self.delivery_error is not None:
+                self._buf.cleanup()
+                return
             time.sleep(delay)
             self.flush()
             if self.drained():
@@ -557,8 +585,6 @@ class RawEventSink(MessageSink):
         self._flush_lock = threading.Lock()
         self.chat_temp_dir: str | None = None
         self.cancel_requested = False
-        #: CP 已永久拒绝本次投递；未确认队列仍留在内存，不算已送达。
-        self.delivery_error: CPError | None = None
         self.on_delivery_error: Callable[[], None] | None = None
         self._raw_finished = False
         self.capture_files: Callable[[str, str], Any] | None = None
@@ -687,9 +713,8 @@ class RawEventSink(MessageSink):
 
     @staticmethod
     def _delivery_rejected(error: CPError) -> bool:
-        # 不存在 / 已删除的目标和旧 generation 不会重新接收这批事件。
-        # 鉴权、限流、event gap、服务故障及未知错误保留重试，不能据此丢事件。
-        return error.status in (404, 410) or (
+        # 除了运行不在了，旧 generation 也不会重新接收这批事件；event gap 等其余错误保留重试。
+        return MessageSink._delivery_rejected(error) or (
             error.status == 409 and error.code == "team_chat_stale_generation")
 
     def flush(self, *, _one_batch: bool = False) -> None:
@@ -842,7 +867,7 @@ class RunExecution(threading.Thread):
         sink = self.sink
         if sink is None or sink.drained():
             return False
-        return not (isinstance(sink, RawEventSink) and sink.delivery_error is not None)
+        return sink.delivery_error is None
 
     def flush_pending(self) -> None:
         """给已结束但控制面还没确认的 sink 起一个后台补发线程。
@@ -866,7 +891,7 @@ class RunExecution(threading.Thread):
                 self.sink.flush()
                 if not self._sink_pending():
                     return
-                self.runner._stop.wait(1.0)  # noqa: SLF001
+                self.runner._stop.wait(self.sink.retry_delay(1.0))  # noqa: SLF001
         finally:
             with self._flush_lock:
                 self._flush_thread = None
