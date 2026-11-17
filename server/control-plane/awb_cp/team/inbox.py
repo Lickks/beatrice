@@ -506,7 +506,12 @@ def on_issue_updated(session: Session, issue: tm.TeamIssue, prev: dict[str, Any]
         notify_subscribers(session, issue, "assignee_changed", details=details,
                            exclude={x for x in (prev.get("assignee_id"), issue.assignee_id) if x}, **common)
     if "status" in changes:
-        notify_subscribers(session, issue, "status_changed",
+        # 同一次改动里被点名解阻的人已经单独收到 unblock_request（说清要他做什么）；再给他发状态变更，
+        # 收件箱按任务只显示最新一条，请求就被这条盖住了。照上面改派对新旧负责人的做法排除
+        unblock = issue.unblock_json or {}
+        asked = {unblock["owner_id"]} if "unblock_json" in changes and unblock.get("owner_type") == ACTOR_MEMBER \
+            and unblock.get("owner_id") else set()
+        notify_subscribers(session, issue, "status_changed", exclude=asked,
                            details=_str_details(**{"from": prev.get("status"), "to": issue.status}), **common)
         # 交回给人的状态：之前的「运行失败」自动归档；blocked 例外（工作还卡着，失败记录仍值得看）
         if issue.status != "blocked" and status_is_handoff(session, issue.space_id, issue.status):
