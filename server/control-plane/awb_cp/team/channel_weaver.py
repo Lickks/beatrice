@@ -9,7 +9,7 @@
   桥接令牌认证，整个平台一个插件。
 
 和 multica 的差别：控制面单进程，指令队列和插件离线时压着的回复都在进程内存里；附件不走它的对象意图台账；
-回复和任务结果里没有任务链接（Beatrice 的任务没有网页地址）。
+回复和任务结果里带任务深链（``beatrice://team/...``，见 channel_engine.issue_label）。
 """
 
 from __future__ import annotations

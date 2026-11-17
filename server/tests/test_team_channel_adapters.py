@@ -7,6 +7,7 @@ import functools
 import json
 import re
 import threading
+import time
 from types import SimpleNamespace
 from typing import Any
 
@@ -442,6 +443,29 @@ def test_issue_from_weaver_reports_each_run_back() -> None:
     assert text["atUsers"] == [{"cid": "c1", "uid": "u1"}]
     assert "rMsgId" not in text
     assert any(cmd["op"] == "upload" and cmd["name"] == "r.pdf" for cmd in new)
+
+
+def test_issue_refused_by_engine_reaches_the_bridge(monkeypatch: pytest.MonkeyPatch) -> None:
+    """泛微的 /issue 在引擎里被拒：拒绝原因经桥接插件发回 E10（之前异常直接从回调抛出去，什么都不回）。"""
+    from awb_cp.team.core import TeamError
+    x = _weaver_setup()
+    with FakePlugin(wv.BRIDGE) as plugin:
+        c = x.h.client
+        c.post("/team/hooks/weaver/callback", json=_cb(), headers={"secret": SECRET})
+        token = re.search(r"token=([\w-]+)", plugin.commands[-1]["param"]["txt"]).group(1)
+        assert c.post("/team/channel-bind", json={"token": token, "username": "alice", "password": "pw-alice"}).status_code == 200
+
+        def no_node(*_a: Any, **_kw: Any) -> None:
+            raise TeamError("this digital employee has no execution node", "agent_unavailable", status=422)
+
+        monkeypatch.setattr(ce, "create_issue", no_node)
+        cb = _cb("8", "/issue 修登录", msgSource=0, msgIds=[202])  # 另起一个消息 id，不被去重
+        assert c.post("/team/hooks/weaver/callback", json=cb, headers={"secret": SECRET}).status_code == 200
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not any(
+                cmd.get("param", {}).get("txt") == ce.AGENT_OFFLINE_TEXT for cmd in plugin.commands):
+            time.sleep(0.05)
+        assert any(cmd.get("param", {}).get("txt") == ce.AGENT_OFFLINE_TEXT for cmd in plugin.commands)
 
 
 def test_chat_history_reads_weaver_group_live() -> None:

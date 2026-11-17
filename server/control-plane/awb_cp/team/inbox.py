@@ -125,7 +125,7 @@ def item_views(session: Session, rows: list[tm.TeamInboxItem], *, preview: bool 
         key = (r.actor_type, r.actor_id)
         if key not in names:
             names[key] = _actor_name(session, r.actor_type, r.actor_id)
-        body = _preview(r.body or "") if preview and r.type == "new_comment" else (r.body or "")
+        body = _preview(r.body or "") if preview and r.type in ("new_comment", "mentioned") else (r.body or "")
         out.append({
             "id": r.id, "space_id": r.space_id, "recipient_id": r.recipient_id, "type": r.type,
             "severity": r.severity, "issue_id": r.issue_id, "title": r.title, "body": body,
@@ -300,8 +300,9 @@ def notify_subscribers(
 
 
 def _notify_mentions(session: Session, issue: tm.TeamIssue, mentions: list[Mention], *, actor_type: str,
-                     actor_id: str, skip: set[str], details: dict[str, Any]) -> None:
-    """@成员、@小队（展开成其中的真人）、@all（全体成员）各收一条 mentioned。"""
+                     actor_id: str, skip: set[str], details: dict[str, Any], body: str = "") -> None:
+    """@成员、@小队（展开成其中的真人）、@all（全体成员）各收一条 mentioned。``body`` 是评论正文（没有评论时留空），
+    和 new_comment 一样存全文，列表里再截成预览。"""
     recipients: set[str] = set()
     for m in mentions:
         if m.type == "member":
@@ -313,7 +314,7 @@ def _notify_mentions(session: Session, issue: tm.TeamIssue, mentions: list[Menti
             recipients.update(space_member_ids(session, issue.space_id))
     for uid in sorted(recipients - skip - {actor_id}):
         notify(session, space_id=issue.space_id, recipient_id=uid, type="mentioned", issue_id=issue.id,
-               title=issue.title, actor_type=actor_type, actor_id=actor_id, details=details)
+               title=issue.title, body=body, actor_type=actor_type, actor_id=actor_id, details=details)
 
 
 def _publish_batch(session: Session, space_id: str, counts: dict[str, int], **payload: Any) -> None:
@@ -535,7 +536,7 @@ def on_comment_created(session: Session, comment: tm.TeamComment, issue: tm.Team
     notify_subscribers(session, issue, "new_comment", body=comment.content, details=details,
                        actor_type=actor_type, actor_id=actor_id)
     _notify_mentions(session, issue, parse_mentions(comment.content), actor_type=actor_type, actor_id=actor_id,
-                     skip={actor_id}, details=details)
+                     skip={actor_id}, details=details, body=comment.content)
 
 
 def on_reaction_added(session: Session, reaction: tm.TeamReaction, target: Any, actor_type: str, actor_id: str,

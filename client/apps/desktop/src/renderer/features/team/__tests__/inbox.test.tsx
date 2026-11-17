@@ -147,6 +147,23 @@ describe('inbox model', () => {
     expect(archiveFilters(idle).idleOnly).toBe(false);
   });
 
+  it('names the new assignee on reassignment (team dictionary first) and shows the mention body', () => {
+    const t = (k: string, o?: Record<string, unknown>) => (o ? `${k}(${Object.values(o).join(',')})` : k);
+    const name = (k: string) => k;
+    const reassigned = item({
+      type: 'unassigned',
+      details: { new_assignee_type: 'member', new_assignee_id: 'u2', new_assignee_name: 'Bob' },
+    });
+    expect(detailLabel(t, reassigned, name)).toBe('labels.reassigned_to(Bob)');
+    // 团队字典里按 id 取得到就用字典的名字（ADR-0030），字典查不到才用通知里存的快照
+    const dict = (type: string, id: string) => (type === 'member' && id === 'u2' ? 'Bobby' : '');
+    expect(detailLabel(t, reassigned, name, 'en', dict)).toBe('labels.reassigned_to(Bobby)');
+    expect(detailLabel(t, reassigned, name, 'en', () => '')).toBe('labels.reassigned_to(Bob)');
+    expect(detailLabel(t, item({ type: 'unassigned' }), name)).toBe('labels.removed_assignee');
+    expect(detailLabel(t, item({ type: 'mentioned', body: 'hi\nthere' }), name)).toBe('hi there');
+    expect(detailLabel(t, item({ type: 'mentioned' }), name)).toBe('types.mentioned');
+  });
+
   it('describes each notification type', () => {
     const t = (k: string, o?: Record<string, unknown>) =>
       o ? `${k}(${Object.values(o).join(',')})` : k === 'statuses.done' ? 'Done' : k;

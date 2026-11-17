@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import select
@@ -154,6 +154,20 @@ def test_validation_rules() -> None:
     r = e.call("POST", f"/issues/{i}/wakeups", json={"employee_id": e.emp, "instruction": "x", "kind": "at",
                                                       "after_seconds": 60})
     assert r.status_code == 400 and r.json()["code"] == "wakeup_capacity_exceeded"
+
+
+def test_one_shot_time_must_be_in_the_future() -> None:
+    """一次性唤醒的时间必须是将来：过去的时间不建规则（立即触发并停用，还会白烧一次运行）。员工的唤醒工具同一条路径（BEAT-34）。"""
+    e = Env()
+    i = e.issue()["id"]
+    past = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+    r = e.call("POST", f"/issues/{i}/wakeups", json={"employee_id": e.emp, "instruction": "x", "kind": "at", "at": past})
+    assert r.status_code == 400 and "choose a future time" in r.text, r.text
+    token, _reg_run = e.run_token(i)
+    r = e.tool(token, "issue_wakeup_create", {"issue_id": i, "at": past, "kind": "at", "instruction": "x"})
+    assert "choose a future time" in r.text, r.text
+    future = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+    assert e.wake(i, kind="at", at=future)["enabled"] is True
 
 
 def test_int_field_rejects_overflow_and_non_numbers() -> None:

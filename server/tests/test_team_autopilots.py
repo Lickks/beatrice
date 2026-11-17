@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
+import time
 import uuid
 from collections import deque
 from datetime import datetime, timedelta, timezone
@@ -260,6 +262,36 @@ def test_unavailable_executor_is_skipped() -> None:
     assert run["reason_code"] == "target_unavailable"
     e.call("PATCH", f"/autopilots/{ap['id']}", json={"status": "paused"})
     assert e.raw("POST", f"/autopilots/{ap['id']}/trigger").status_code == 400
+
+
+def test_offline_node_skips_the_run_instead_of_queueing_it() -> None:
+    """执行节点离线：立即运行（两种模式）直接记成 skipped / target_unavailable，不排进离线节点的队列（BEAT-58）。"""
+    e = Env()
+    e.h.store.assign_user(e.emp, e.h.default_node["id"])  # 员工归属默认节点（Env 建的员工默认没有节点）
+    run_only = e.autopilot(execution_mode="run_only")
+    create = e.autopilot(execution_mode="create_issue")
+    e.h.ctx.services["runs"].node_seen[e.h.default_node["id"]] = -1e9  # 节点很久没来长轮询
+    for ap in (run_only, create):
+        run = e.call("POST", f"/autopilots/{ap['id']}/trigger")
+        assert run["status"] == "skipped", run
+        assert run["failure_reason"] == "assignee node is offline"
+        assert run["reason_code"] == "target_unavailable" and run["run_id"] is None
+    with e.h.ctx.session() as s:
+        assert s.query(tm.TeamRun).filter(tm.TeamRun.employee_id == e.emp).count() == 0
+        assert s.query(tm.TeamIssue).count() == 0
+    # 节点回来了就照常入队
+    e.h.ctx.services["runs"].node_seen[e.h.default_node["id"]] = time.monotonic()
+    assert e.call("POST", f"/autopilots/{run_only['id']}/trigger")["status"] == "running"
+
+
+def test_run_only_title_expands_date_like_create_issue() -> None:
+    """仅运行模式的标题里 {{date}} 展开成触发当天（与建任务的标题同一口径）；详情里的标题仍是原文。"""
+    e = Env()
+    ap = e.autopilot(execution_mode="run_only", title="Digest {{date}}")
+    run = e.call("POST", f"/autopilots/{ap['id']}/trigger")
+    summary = e.task(run["run_id"]).context_json["trigger_summary"]
+    assert re.fullmatch(r"Digest \d{4}-\d{2}-\d{2}", summary), summary
+    assert e.call("GET", f"/autopilots/{ap['id']}")["title"] == "Digest {{date}}"
 
 
 def test_create_issue_run_settles_from_its_dispatch_task() -> None:
