@@ -99,6 +99,7 @@
       "unknown": "GitLab에 연결하지 못했습니다. 나중에 다시 시도하세요",
       "token": "토큰이 잘못되었거나 권한이 부족합니다: read_api 권한이 있는 액세스 토큰이 필요합니다",
       "tokenRequired": "액세스 토큰을 입력하세요",
+      "urlRequired": "GitLab 주소를 입력하세요. 예: https://gitlab.example.com",
       "invalidUrl": "https://gitlab.example.com 같은 주소를 입력하세요",
       "detail": "자세히"
     },

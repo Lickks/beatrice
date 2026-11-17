@@ -33,10 +33,12 @@ import {
   type EmployeeError,
 } from './EmployeeForm';
 import {
+  concurrencyValid,
   draftOf,
   draftPayload,
   employeeApi,
   employeeSshCall,
+  identityTooLong,
   type EmployeeDraft,
   type SpaceMember,
   type TeamEmployee,
@@ -420,7 +422,8 @@ export function SettingsTab({
   const body = settingsBody(draft, part, accessEditable, manageEditable);
   const savedBody = settingsBody(draftOf(employee), part, accessEditable, manageEditable);
   const dirty = editable && body !== savedBody;
-  const valid = part !== 'general' || (Boolean(draft.name.trim()) && !nameTaken && Boolean(draft.model));
+  const overLimit = identityTooLong(draft) || !concurrencyValid(draft.max_concurrent);
+  const valid = part !== 'general' || (Boolean(draft.name.trim()) && !nameTaken && !overLimit && Boolean(draft.model));
 
   const { status, flush } = useAutoSave({
     value: body,
@@ -457,7 +460,9 @@ export function SettingsTab({
               {error.text}
             </p>
           ) : dirty && !valid ? (
-            <span className="text-[var(--error-fg)]">{nameTaken ? t('settings.nameTaken') : !draft.name.trim() ? t('settings.needName') : t('settings.needModel')}</span>
+            <span className="text-[var(--error-fg)]">
+              {nameTaken ? t('settings.nameTaken') : !draft.name.trim() ? t('settings.needName') : overLimit ? t('settings.fixLimits') : t('settings.needModel')}
+            </span>
           ) : status === 'saving' ? (
             <span role="status">{t('common.saving')}</span>
           ) : status === 'saved' ? (

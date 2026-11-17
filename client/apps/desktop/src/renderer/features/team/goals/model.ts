@@ -392,6 +392,12 @@ export const validBudget = (s: string) => !s.trim() || (Number.isInteger(Number(
 /** 额度输入框的值 → 接口的 token_budget：留空是不限（null） */
 export const budgetValue = (s: string): number | null => (s.trim() ? Number(s) : null);
 
+/** 阶梯阈值：连续这么多轮没进展就换路。与服务端 goals.py 的 DEFAULT / MAX_STALL_THRESHOLD 一致 */
+export const STALL_DEFAULT = 3;
+export const STALL_MIN = 1;
+export const STALL_MAX = 50;
+export const validStall = (s: string) => s.trim() !== '' && Number.isInteger(Number(s)) && Number(s) >= STALL_MIN && Number(s) <= STALL_MAX;
+
 export interface IssueNode {
   issue: GoalIssue;
   children: IssueNode[];
@@ -429,11 +435,11 @@ export function milestoneTree(entries: LedgerEntry[]): MilestoneNode[] {
 }
 
 /** 团队空间的目标列表；`goal:*` / `goal_update:*` / `goal_ledger:*` / `goal_iteration:*` 事件由实时同步失效。 */
-export function useGoals(spaceId: string, params: Record<string, string> = {}): { goals: TeamGoal[]; loaded: boolean; error: string; refresh: () => void } {
+export function useGoals(spaceId: string, params: Record<string, string> = {}): { goals: TeamGoal[]; loaded: boolean; error: Error | null; refresh: () => void } {
   const query = useQuery(goalListOptions(spaceId, qs(params)), teamQueryClient);
   const { refetch } = query;
   const refresh = useCallback(() => void refetch(), [refetch]);
-  return { goals: query.data ?? NO_GOALS, loaded: !query.isPending, error: query.error?.message ?? '', refresh };
+  return { goals: query.data ?? NO_GOALS, loaded: !query.isPending, error: query.error, refresh };
 }
 
 const NO_GOALS: TeamGoal[] = [];

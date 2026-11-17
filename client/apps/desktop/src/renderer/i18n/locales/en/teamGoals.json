@@ -27,11 +27,15 @@
     "status": "Status",
     "proposer": "Proposer",
     "ladder": "Escalation ladder",
-    "tokenBudget": "Token budget"
+    "tokenBudget": "Token budget",
+    "stallThreshold": "Stall threshold",
+    "stallThresholdRange": "Enter a whole number from {{min}} to {{max}}.",
+    "stallUnit": "rounds"
   },
   "create": {
     "title": "New goal",
-    "budgetHint": "Leave empty for no limit. With a limit, the goal pauses when it is used up."
+    "budgetHint": "Leave empty for no limit. With a limit, the goal pauses when it is used up.",
+    "stallHint": "After this many rounds with no progress, try another route. Default 3."
   },
   "action": {
     "cancel": "Cancel",
@@ -115,7 +119,26 @@
     "title": "Goals"
   },
   "error": {
-    "doneWhenRequired": "Done conditions are required: say when it counts as achieved."
+    "generic": "Something went wrong. Try again later.",
+    "team_goal_not_found": "The goal doesn't exist. It may have been deleted.",
+    "team_goal_forbidden": "Only the proposer or a team-space owner or admin can do this.",
+    "team_invoke_forbidden": "You don't have access to this owner, so you can't assign work to it.",
+    "team_goal_owner_invalid": "The owner must be an active digital employee or squad in this team space.",
+    "team_goal_done_when_required": "Done conditions are required. Say what counts as done.",
+    "team_goal_budget_invalid": "Leave the token budget empty (no limit), or enter a whole number of at least 1.",
+    "team_goal_budget_exceeded": "The token budget is used up. Raise it to continue.",
+    "team_goal_status_invalid": "The goal's current status doesn't allow this.",
+    "team_goal_already_paused": "The goal is already paused.",
+    "team_goal_not_paused": "The goal isn't paused.",
+    "team_goal_overdue": "The goal is past its due date. Change the due date first.",
+    "team_goal_ledger_not_found": "That entry is no longer on this goal.",
+    "team_goal_ledger_invalid": "That entry isn't valid. Check it and submit again.",
+    "team_goal_not_evaluation": "This evaluation is no longer waiting for a verdict.",
+    "team_goal_not_in_iteration": "Submit from the goal's own run for this round.",
+    "team_goal_next_not_owner": "Only the owner's own run for this round can schedule the next step.",
+    "team_goal_next_invalid": "The next step isn't valid. Check the action and the time.",
+    "team_goal_engine_unavailable": "The goal engine isn't available right now. Try again later.",
+    "team_goal_invalid": "The goal isn't valid. Check the title, due date and stall threshold, then try again."
   },
   "pause": {
     "reason": {

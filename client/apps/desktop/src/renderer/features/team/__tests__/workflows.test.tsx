@@ -172,6 +172,28 @@ describe('WorkflowsSettings', () => {
     ]);
   });
 
+  it('状态名超 64 字、描述超 256 字不静默截断：照实显示字数，超限给提示并禁用保存', async () => {
+    render(<MemoryRouter initialEntries={['/settings?space=s1&team=workflows']}><WorkflowsSettings /></MemoryRouter>);
+    fireEvent.click(await screen.findByText('statuses.add'));
+    const name = (await screen.findByLabelText('statuses.name')) as HTMLInputElement;
+    const description = screen.getByLabelText('statuses.description') as HTMLTextAreaElement;
+    const save = screen.getByText('common.save').closest('button') as HTMLButtonElement;
+    fireEvent.change(name, { target: { value: 'x'.repeat(65) } });
+    expect(name.value).toHaveLength(65);
+    expect(name.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText('65 / 64')).toBeTruthy();
+    expect(screen.getByText('statuses.nameTooLong')).toBeTruthy();
+    expect(save.disabled).toBe(true);
+    fireEvent.change(name, { target: { value: 'x'.repeat(64) } });
+    expect(save.disabled).toBe(false);
+    fireEvent.change(description, { target: { value: 'd'.repeat(257) } });
+    expect(description.value).toHaveLength(257);
+    expect(screen.getByText('257 / 256')).toBeTruthy();
+    expect(screen.getByText('statuses.descriptionTooLong')).toBeTruthy();
+    expect(save.disabled).toBe(true);
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
   it('member: a template whose statuses the space lacks cannot be saved, and says which ones (照 Multica #9388)', async () => {
     space.role = 'member';
     api.post.mockResolvedValue({ ...DELIVERY, id: 'wf-new' });

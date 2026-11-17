@@ -132,7 +132,8 @@
       "review": "フロントエンドのプルリクエストをレビューする",
       "research": "競合を調査して結論をまとめる",
       "assistant": "チームのプロジェクト計画と文書作成を支援する"
-    }
+    },
+    "fixLimits": "範囲外の項目があります。直すまで作成できません。"
   },
   "form": {
     "name": "名前",
@@ -166,7 +167,10 @@
     "skillSearch": "skill を検索…",
     "skillNoMatch": "一致する skill はありません。",
     "nameTaken": "このチームスペースには「{{name}}」というデジタル社員がすでにいます。別の名前にしてください。",
-    "startersPreview": "新しいチャットのプレビュー"
+    "startersPreview": "新しいチャットのプレビュー",
+    "nameTooLong": "名前は {{max}} 文字までです。",
+    "descriptionTooLong": "説明は {{max}} 文字までです。",
+    "concurrencyRange": "{{min}} から {{max}} までの整数を入力してください。"
   },
   "tabs": {
     "overview": "概要",
@@ -246,7 +250,8 @@
     "mcpRedacted": "設定済み（オーナーとチームスペースのオーナー／管理者のみ表示）。",
     "nameTaken": "名前が重複しています。変更すると自動で保存されます",
     "needName": "名前は空にできません。入力すると自動で保存されます",
-    "needModel": "モデルを選ぶと自動で保存されます"
+    "needModel": "モデルを選ぶと自動で保存されます",
+    "fixLimits": "範囲外の項目があります。直すまで保存されません。"
   },
   "transfer": {
     "title": "{{name}} を移譲",

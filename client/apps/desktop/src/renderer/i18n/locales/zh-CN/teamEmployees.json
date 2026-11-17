@@ -132,7 +132,8 @@
       "review": "审查前端 Pull Request",
       "research": "研究竞品并整理结论",
       "assistant": "帮助团队规划和撰写项目"
-    }
+    },
+    "fixLimits": "有字段超出范围，改到范围内才能创建。"
   },
   "form": {
     "name": "名称",
@@ -166,7 +167,10 @@
     "skillSearch": "搜索 skill…",
     "skillNoMatch": "没有匹配的 skill。",
     "nameTaken": "这个团队空间里已经有叫「{{name}}」的数字员工了，换个名字吧。",
-    "startersPreview": "新对话预览"
+    "startersPreview": "新对话预览",
+    "nameTooLong": "名称最多 {{max}} 个字。",
+    "descriptionTooLong": "描述最多 {{max}} 个字。",
+    "concurrencyRange": "请填 {{min}} 到 {{max}} 之间的整数。"
   },
   "tabs": {
     "overview": "概览",
@@ -246,7 +250,8 @@
     "mcpRedacted": "已配置（仅所有者和团队空间 owner / admin 可见）。",
     "nameTaken": "名称重复，改一下才会保存",
     "needName": "名称不能为空，填好后自动保存",
-    "needModel": "选好模型后自动保存"
+    "needModel": "选好模型后自动保存",
+    "fixLimits": "有字段超出范围，改到范围内才会保存。"
   },
   "transfer": {
     "title": "转交 {{name}}",

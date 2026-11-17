@@ -124,9 +124,9 @@ export function PullRequestDiffDialog({
                 ))}
               </ul>
             )}
-            {data?.truncated && (
+            {data?.web_url && (
               <div className="mt-3 flex items-center gap-2 text-13 text-[var(--text-secondary)]">
-                <span>{t('diff.truncated')}</span>
+                {data.truncated && <span>{t('diff.truncated')}</span>}
                 <Button size="sm" variant="secondary" onClick={() => void window.electronAPI.openExternal(data.web_url)}>
                   <ExternalLink size={14} />
                   {t('diff.openInGitlab')}

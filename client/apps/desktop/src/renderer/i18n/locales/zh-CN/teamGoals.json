@@ -27,11 +27,15 @@
     "status": "状态",
     "proposer": "提出人",
     "ladder": "换路阶梯",
-    "tokenBudget": "额度上限（tokens）"
+    "tokenBudget": "额度上限（tokens）",
+    "stallThreshold": "阶梯阈值",
+    "stallThresholdRange": "阶梯阈值填 {{min}} 到 {{max}} 的整数。",
+    "stallUnit": "轮"
   },
   "create": {
     "title": "新建目标",
-    "budgetHint": "留空就是不限；设了上限，用完就暂停。"
+    "budgetHint": "留空就是不限；设了上限，用完就暂停。",
+    "stallHint": "连续这么多轮没有进展，就换一条路再试。默认 3。"
   },
   "action": {
     "cancel": "取消",
@@ -112,7 +116,26 @@
     "title": "目标"
   },
   "error": {
-    "doneWhenRequired": "达成条件必填：写清做到什么程度算达成。"
+    "generic": "操作没成功，稍后再试",
+    "team_goal_not_found": "目标不存在，可能已被删除",
+    "team_goal_forbidden": "只有提出人或团队空间的 owner / admin 能这样做",
+    "team_invoke_forbidden": "你没有这个负责人的使用权限，不能把活派给它",
+    "team_goal_owner_invalid": "负责人必须是本团队空间里未归档的数字员工或小队",
+    "team_goal_done_when_required": "达成条件必填：写清做到什么程度算达成。",
+    "team_goal_budget_invalid": "额度上限要留空（不限），或填一个大于等于 1 的整数",
+    "team_goal_budget_exceeded": "额度已用完，调高额度后才能继续",
+    "team_goal_status_invalid": "目标当前的状态不能做这个操作",
+    "team_goal_already_paused": "目标已经暂停了",
+    "team_goal_not_paused": "目标没有暂停，不需要继续",
+    "team_goal_overdue": "已过截止日，先改截止日再继续",
+    "team_goal_ledger_not_found": "这条记录已不在目标上",
+    "team_goal_ledger_invalid": "目标的记录内容不对，检查后再提交",
+    "team_goal_not_evaluation": "这次评估已不再等待结论",
+    "team_goal_not_in_iteration": "只能在目标本轮的运行里提交",
+    "team_goal_next_not_owner": "只有负责人本人的本轮运行能安排下一步",
+    "team_goal_next_invalid": "下一步安排不对，检查动作和时间",
+    "team_goal_engine_unavailable": "目标引擎暂时不可用，稍后再试",
+    "team_goal_invalid": "目标内容有误，检查标题、截止日和阶梯阈值后再试"
   },
   "pause": {
     "reason": {

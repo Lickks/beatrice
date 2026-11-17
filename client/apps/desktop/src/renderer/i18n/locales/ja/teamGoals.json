@@ -27,11 +27,15 @@
     "status": "ステータス",
     "proposer": "提案者",
     "ladder": "進め方の段階",
-    "tokenBudget": "トークン上限"
+    "tokenBudget": "トークン上限",
+    "stallThreshold": "停滞しきい値",
+    "stallThresholdRange": "{{min}} から {{max}} までの整数を入力してください。",
+    "stallUnit": "回"
   },
   "create": {
     "title": "新規目標",
-    "budgetHint": "空欄なら上限なし。上限を設定すると、使い切った時点で一時停止します。"
+    "budgetHint": "空欄なら上限なし。上限を設定すると、使い切った時点で一時停止します。",
+    "stallHint": "この回数連続で進展がなければ、別の進め方に切り替えます。既定値は 3。"
   },
   "action": {
     "cancel": "キャンセル",
@@ -112,7 +116,26 @@
     "title": "目標"
   },
   "error": {
-    "doneWhenRequired": "達成条件は必須です。どこまでできたら達成かを書いてください。"
+    "generic": "操作できませんでした。しばらくしてから再試行してください。",
+    "team_goal_not_found": "目標が見つかりません。削除された可能性があります。",
+    "team_goal_forbidden": "提案者またはチームスペースの owner / admin だけがこの操作を行えます。",
+    "team_invoke_forbidden": "この担当者の利用権限がないため、作業を割り当てられません。",
+    "team_goal_owner_invalid": "担当者は、このチームスペースで有効なデジタル社員またはスクワッドである必要があります。",
+    "team_goal_done_when_required": "達成条件は必須です。何をもって達成とするかを書いてください。",
+    "team_goal_budget_invalid": "トークン上限は空欄（無制限）にするか、1 以上の整数を入力してください。",
+    "team_goal_budget_exceeded": "トークン上限に達しました。再開するには上限を上げてください。",
+    "team_goal_status_invalid": "目標の現在の状態ではこの操作はできません。",
+    "team_goal_already_paused": "目標はすでに一時停止しています。",
+    "team_goal_not_paused": "目標は一時停止していません。",
+    "team_goal_overdue": "期限を過ぎています。先に期限を変更してください。",
+    "team_goal_ledger_not_found": "この記録は目標にもうありません。",
+    "team_goal_ledger_invalid": "記録の内容が正しくありません。確認してから再送信してください。",
+    "team_goal_not_evaluation": "この評価はもう結論を待っていません。",
+    "team_goal_not_in_iteration": "この回の目標の実行からのみ送信できます。",
+    "team_goal_next_not_owner": "この回の担当者本人の実行だけが次のステップを設定できます。",
+    "team_goal_next_invalid": "次のステップの設定が正しくありません。操作と時刻を確認してください。",
+    "team_goal_engine_unavailable": "目標エンジンが現在利用できません。しばらくしてから再試行してください。",
+    "team_goal_invalid": "目標の内容が正しくありません。タイトル、期限、停滞しきい値を確認して再試行してください。"
   },
   "pause": {
     "reason": {

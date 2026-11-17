@@ -2,7 +2,7 @@
  * 新建目标：五段（最终目标、达成条件，边界里的改动范围、约束、停止条件）+ 底部一排属性：负责人、截止日、
  * 额度上限（行内数字框，留空就是不限，默认留空）。最终目标、达成条件、负责人必填；建好立即开工，达成由独立的 AI 评估逐条核对（ADR-0036）。
  */
-import { Coins } from 'lucide-react';
+import { Coins, Gauge } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -15,7 +15,17 @@ import { ProjectDialog } from '../projects/controls';
 import { useGoalErrorText } from './GoalActionBits';
 import { OwnerPicker } from './GoalBits';
 import { EMPTY_SECTIONS, GoalSectionsFields } from './GoalSections';
-import { budgetValue, type GoalSectionsDraft, sectionsReady, type TeamGoal, validBudget } from './model';
+import {
+  budgetValue,
+  type GoalSectionsDraft,
+  sectionsReady,
+  STALL_DEFAULT,
+  STALL_MAX,
+  STALL_MIN,
+  type TeamGoal,
+  validBudget,
+  validStall,
+} from './model';
 
 export function CreateGoalDialog({
   open,
@@ -33,6 +43,7 @@ export function CreateGoalDialog({
   const [sections, setSections] = useState<GoalSectionsDraft>(EMPTY_SECTIONS);
   const [owner, setOwner] = useState('');
   const [budget, setBudget] = useState('');
+  const [stall, setStall] = useState(String(STALL_DEFAULT));
   const [dueDate, setDueDate] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -42,11 +53,12 @@ export function CreateGoalDialog({
     setSections(EMPTY_SECTIONS);
     setOwner('');
     setBudget('');
+    setStall(String(STALL_DEFAULT));
     setDueDate(null);
     setError('');
   }, [open]);
 
-  const canCreate = sectionsReady(sections) && !!owner && validBudget(budget) && !busy;
+  const canCreate = sectionsReady(sections) && !!owner && validBudget(budget) && validStall(stall) && !busy;
 
   const submit = async () => {
     if (!canCreate) return;
@@ -60,6 +72,7 @@ export function CreateGoalDialog({
         owner_id: owner.slice(at + 1),
         due_date: dueDate,
         token_budget: budgetValue(budget),
+        stall_threshold: Number(stall),
       });
       onOpenChange(false);
       onCreated(goal);
@@ -109,6 +122,28 @@ export function CreateGoalDialog({
             <span className="text-[var(--text-tertiary)]">tokens</span>
           </label>
         </TeamTip>
+        {/* 阶梯阈值：默认 3，连续这么多轮没进展就换路；超范围不建，原因写在行里 */}
+        <TeamTip text={t('create.stallHint')}>
+          <label className="flex h-7 items-center gap-1.5 rounded-md px-1.5 text-sm hover:bg-[var(--surface-hover)]">
+            <Gauge className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]" aria-hidden />
+            <input
+              type="number"
+              min={STALL_MIN}
+              max={STALL_MAX}
+              aria-label={t('field.stallThreshold')}
+              aria-invalid={!validStall(stall) || undefined}
+              className="w-14 bg-transparent tabular-nums outline-none"
+              value={stall}
+              onChange={(e) => setStall(e.target.value)}
+            />
+            <span className="text-[var(--text-tertiary)]">{t('field.stallUnit')}</span>
+          </label>
+        </TeamTip>
+        {!validStall(stall) && (
+          <span role="alert" className="text-xs text-[var(--error-fg)]">
+            {t('field.stallThresholdRange', { min: STALL_MIN, max: STALL_MAX })}
+          </span>
+        )}
       </div>
     </ProjectDialog>
   );

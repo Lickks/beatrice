@@ -132,7 +132,8 @@
       "review": "Review frontend pull requests",
       "research": "Research competitors and summarize findings",
       "assistant": "Help the team plan and write up projects"
-    }
+    },
+    "fixLimits": "Some fields are out of range. Fix them before creating."
   },
   "form": {
     "name": "Name",
@@ -166,7 +167,10 @@
     "skillSearch": "Search skills…",
     "skillNoMatch": "No matching skills.",
     "nameTaken": "This team space already has a digital employee named \"{{name}}\". Pick another name.",
-    "startersPreview": "New chat preview"
+    "startersPreview": "New chat preview",
+    "nameTooLong": "The name can be up to {{max}} characters.",
+    "descriptionTooLong": "The description can be up to {{max}} characters.",
+    "concurrencyRange": "Enter a whole number from {{min}} to {{max}}."
   },
   "tabs": {
     "overview": "Overview",
@@ -248,7 +252,8 @@
     "mcpRedacted": "Configured (visible to the owner and team space owners/admins only).",
     "nameTaken": "Name is taken; changes save once you pick another",
     "needName": "Name can't be empty; changes save automatically once it's filled in",
-    "needModel": "Pick a model; changes save automatically"
+    "needModel": "Pick a model; changes save automatically",
+    "fixLimits": "Some fields are out of range. Fix them before they are saved."
   },
   "transfer": {
     "title": "Transfer {{name}}",

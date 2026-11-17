@@ -223,7 +223,9 @@
     "other_blocked": "ブロックされる",
     "missing_value": "値を選択してください。",
     "missing_issue": "タスクを選択してください。",
-    "assignee_comment_hint": "{{name}} は担当者なので、コメントで既に実行されます。"
+    "assignee_comment_hint": "{{name}} は担当者なので、コメントで既に実行されます。",
+    "until_missing": "定期チェックには終了日を選んでください。",
+    "untilHint": "必須です。この日の終わりに停止します。既定は 7 日後で、変更できます。"
   },
   "system": {
     "badge": "システム",

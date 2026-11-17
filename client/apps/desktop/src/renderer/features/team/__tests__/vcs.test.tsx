@@ -342,6 +342,30 @@ describe('CodeSettings', () => {
     expect(screen.queryByText(/code.connectError.dns/)).toBeNull();
   });
 
+  it('令牌或地址留空、离开输入框时写「必填」，按钮保持禁用；填上就消失，没碰过的框不提示', async () => {
+    routeGet([]);
+    render(<CodeSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: 'code.connect' }));
+    const dialog = await screen.findByRole('dialog', { name: 'code.connectTitle' });
+    const url = within(dialog).getByLabelText('code.instanceUrl');
+    const token = within(dialog).getByLabelText('code.token');
+    const connect = within(dialog).getByRole('button', { name: 'code.connect' }) as HTMLButtonElement;
+    expect(within(dialog).queryByText('code.connectError.tokenRequired')).toBeNull();
+    fireEvent.blur(token);
+    expect(within(dialog).getByText('code.connectError.tokenRequired')).toBeTruthy();
+    expect(token.getAttribute('aria-invalid')).toBe('true');
+    fireEvent.blur(url);
+    expect(within(dialog).getByText('code.connectError.urlRequired')).toBeTruthy();
+    expect(url.getAttribute('aria-invalid')).toBe('true');
+    expect(connect.disabled).toBe(true);
+    fireEvent.change(token, { target: { value: 'glpat-x' } });
+    expect(within(dialog).queryByText('code.connectError.tokenRequired')).toBeNull();
+    fireEvent.change(url, { target: { value: 'https://g' } });
+    expect(within(dialog).queryByText('code.connectError.urlRequired')).toBeNull();
+    expect(connect.disabled).toBe(false);
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
   it('connectErrorText 按错误码和原文归类', () => {
     const t = ((k: string) => k) as never;
     const e = (msg: string, code = 'team_vcs_unreachable') => connectErrorText(t, new TeamApiError(msg, code, 502), 'https://g');
