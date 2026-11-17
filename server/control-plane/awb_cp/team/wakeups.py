@@ -400,6 +400,8 @@ class WakeupService:
                 raise _bad("provide at or after_seconds (1–31536000)")
             if interval or cron:
                 raise _bad("incompatible schedule fields")
+            if at is not None and at <= now:
+                raise _bad("choose a future time")
             next_fire = at or now + timedelta(seconds=after)
         elif kind == "every":
             if mode != "continuous" or interval < 60 or interval > MAX_SECONDS or at or after or cron:
