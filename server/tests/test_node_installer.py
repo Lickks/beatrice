@@ -146,3 +146,19 @@ def test_interrupted_empty_database_creation_requires_local_ownership_receipt(in
     cursor.fetchall.side_effect = [(), ((job["id"],),)]
     installer._database_owner(cursor, job, "bn_" + job["id"])
     assert any("INSERT IGNORE" in call.args[0] for call in cursor.execute.call_args_list)
+
+
+@pytest.mark.parametrize("domain", ["claude.ai", "claude.com", "console.anthropic.com", "platform.claude.com"])
+def test_claude_authorization_url_domains(domain):
+    target = f"https://{domain}/cai/oauth/authorize?state=public-state&code=true"
+    assert login_view("If the browser did not open, visit: " + target + "\r\nPaste code here", "claude")["url"] == target
+
+
+def test_osc8_hyperlink_does_not_append_terminal_control_characters():
+    target = "https://claude.com/cai/oauth/authorize?state=public-state"
+    assert login_view("\x1b]8;;" + target + "\x07Sign in\x1b]8;;\x07", "claude")["url"] == target
+
+
+@pytest.mark.parametrize("target", ["https://claude.com.attacker.example/authorize", "https://evil-claude.com/authorize", "https://user:password@claude.com/authorize", "http://claude.com/authorize"])
+def test_claude_authorization_does_not_publish_untrusted_links(target):
+    assert "url" not in login_view(target, "claude")

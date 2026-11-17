@@ -67,9 +67,9 @@ class PinnedHost(paramiko.MissingHostKeyPolicy):
 def login_view(output: str, engine: str) -> dict[str, str]:
     # 只发布授权链接、一次性 device code；CLI 的原始终端流永远不进入日志。
     cleaned = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", output)
-    domains = {"claude": {"claude.ai", "console.anthropic.com", "platform.claude.com"}, "codex": {"auth.openai.com", "chatgpt.com"}}
+    domains = {"claude": {"claude.ai", "claude.com", "console.anthropic.com", "platform.claude.com"}, "codex": {"auth.openai.com", "chatgpt.com"}}
     result = {}
-    for candidate in re.findall(r"https://[^\s\x1b<>]+", cleaned):
+    for candidate in re.findall(r"https://[^\s\x00-\x20\x7f-\x9f<>]+", cleaned):
         candidate = candidate.rstrip(').,\"\'')
         parsed = urlsplit(candidate)
         if parsed.hostname in domains[engine] and not parsed.username:
