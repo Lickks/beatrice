@@ -86,9 +86,25 @@ def skills_snapshot(session: Session, employee_id: str) -> list[dict[str, Any]]:
     return [{"id": s.id, "name": s.name, "enabled": bool(link.enabled)} for link, s in rows]
 
 
-def redact(old: Any, new: Any) -> tuple[dict[str, Any], dict[str, Any]] | None:
-    """键值表 → 只剩键名和哪些键加了 / 删了 / 改了；没变返回 None。"""
-    old, new = dict(old or {}), dict(new or {})
+#: 员工自有 MCP 的 Multica 写法：服务名挂在这个容器下（与 mcp.CONTAINER 同值；mcp 模块反过来 import 本模块，不能直接用它）
+MCP_CONTAINER = "mcpServers"
+
+
+def _entries(doc: Any, container: str | None) -> dict[str, Any]:
+    """键值表摊平成「名字 → 值」：指定了容器时把容器里的服务并进来（同名以容器为准，同 mcp.own_servers）。"""
+    doc = dict(doc or {})
+    if container is None:
+        return doc
+    flat = {k: v for k, v in doc.items() if k != container}
+    nested = doc.get(container)
+    if isinstance(nested, dict):
+        flat.update(nested)
+    return flat
+
+
+def redact(old: Any, new: Any, container: str | None = None) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """键值表 → 只剩键名和哪些键加了 / 删了 / 改了；没变返回 None。``container`` 给了就按容器里的服务名记，值一律不记。"""
+    old, new = _entries(old, container), _entries(new, container)
     added = sorted(set(new) - set(old))
     removed = sorted(set(old) - set(new))
     changed = sorted(k for k in set(old) & set(new) if old[k] != new[k])
@@ -113,11 +129,11 @@ def _add(session: Session, employee: tm.TeamEmployee, *, actor_type: str, actor_
 
 def record(session: Session, employee: tm.TeamEmployee, *, actor_type: str, actor_id: str,
            run_id: str | None = None, changes: dict[str, tuple[Any, Any]]) -> list[tm.TeamEmployeeRevision]:
-    """``changes``：``{字段: (旧值, 新值)}``，一个字段一行；值没变的跳过，``REDACTED`` 字段先脱敏。"""
+    """``changes``：``{字段: (旧值, 新值)}``，一个字段一行；值没变的跳过，``REDACTED`` 字段先脱敏（MCP 按服务名记）。"""
     rows = []
     for field, (old, new) in changes.items():
         if field in REDACTED:
-            pair = redact(old, new)
+            pair = redact(old, new, MCP_CONTAINER if field == "mcp_config" else None)
             if pair is None:
                 continue
             old, new = pair
