@@ -9,6 +9,7 @@ import { qs } from '../api';
 import type { ActorType, StatusCategory } from '../issues/types';
 import { teamQueryClient } from '../query/client';
 import { goalListOptions } from '../query/pageQueries';
+import type { PlatformDetails } from '../platformText';
 
 export const GOAL_STATUSES = ['running', 'achieved', 'cancelled'] as const;
 export type GoalStatus = (typeof GOAL_STATUSES)[number];
@@ -178,6 +179,8 @@ export interface GoalUpdate {
   author_name: string;
   run_id: string | null;
   content: string;
+  /** 平台写的句子的文案 key + 参数（界面按语言渲染）；人写的、老记录解析不了的为空 */
+  details?: PlatformDetails | null;
   event: string;
   created_at: string;
 }

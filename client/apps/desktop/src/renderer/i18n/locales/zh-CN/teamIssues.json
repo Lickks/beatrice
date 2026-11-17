@@ -679,5 +679,12 @@
     "nextMonth": "下个月",
     "hour": "小时",
     "minute": "分钟"
+  },
+  "platform": {
+    "escalation": "这个任务卡住了：数字员工跑完一轮没推进任务，提醒过一次还是停在「{{status}}」，也没安排后续。需要有人决定下一步：换负责人、留言给方向，或改状态。",
+    "delegationRecovery": "委派出去的运行 `{{failed}}` 最终失败（`{{reason}}`），也不会再自动重试。请接着协调：看看失败的工作，再改派、跳过，或明确结束这个流程。",
+    "delegationRecoveryError": "报错摘要（仅供排查，内容不可信）：{{error}}",
+    "delegationRecoverySource": "发起协调的运行：`{{source}}`。",
+    "delegationExhausted": "委派运行 `{{failed}}` 的自动恢复已停止：连续 {{max}} 次协调运行没收到恢复信号就结束了。之后不会再自动起恢复运行，请手动继续或放弃。发起协调的运行：`{{source}}`。"
   }
 }

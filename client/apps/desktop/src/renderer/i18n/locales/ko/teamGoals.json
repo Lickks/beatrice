@@ -323,5 +323,27 @@
     "count": "{{count}}건에서 막혀 있음",
     "waiting": "{{list}}이(가) 이것을 기다림",
     "noAsk": "요청 내용 없음"
+  },
+  "platform": {
+    "pause": {
+      "budget": "토큰 한도를 다 써서 일시 중지했어요({{used}} / {{budget}}).",
+      "deadline": "마감일 {{due_date}}이 지나서 일시 중지했어요.",
+      "stopCondition": "중지 조건에 걸려 멈췄어요: {{condition}}",
+      "evaluationCapped": "평가에서 {{times}}번 연속 미달성으로 판정되어 일시 중지했어요. 최근: {{summary}}",
+      "installed": "템플릿에서 추가했어요. 각 항목과 한도를 확인한 뒤 재개하세요.",
+      "doneWhenMissing": "완료 조건이 아직 없어 일시 중지했어요. 완료 조건을 채운 뒤 재개하세요.",
+      "question": "담당자가 질문하려고 멈췄어요: {{question}}",
+      "escalated": "담당자가 할 수 있는 건 다 해 봤어요. 결정이 필요해요: {{summary}}",
+      "manual": "누군가 직접 일시 중지했어요. 재개하면 이어서 진행해요.",
+      "runsFailed": "담당자의 실행이 {{times}}번 연속 시작되지 못해 일시 중지했어요({{failure_reason}}). 환경을 고친 뒤 재개하세요.",
+      "other": "일시 중지했어요({{reason}})."
+    },
+    "ladder": "{{threshold}}회 연속 진전이 없어 {{level}}단계로 올렸어요({{action}}){{why}}.",
+    "ladderWhy": "; {{why}}",
+    "ladderAction": {
+      "1": "새 세션에서 다시 시작",
+      "2": "범위를 좁혀 사람에게 넘기기"
+    },
+    "mergeReviewFailed": "{{source_branch}} → {{target_branch}}: 리뷰를 통과하지 못해 병합하지 않았어요."
   }
 }

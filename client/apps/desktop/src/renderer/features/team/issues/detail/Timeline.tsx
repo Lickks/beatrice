@@ -61,6 +61,7 @@ import { PriorityIcon, StatusIcon } from '../icons';
 import { displayMentions, TeamMarkdown } from '../mentions';
 import { ActorAvatar } from '../../avatar/ActorAvatar';
 import { useStatusLabel } from '../pickers';
+import { platformSentence } from '../../platformText';
 import type { ActivityEntry, TeamComment, TeamIssue, TeamRun, TeamSupplement, TimelineEntry } from '../types';
 import { CommentComposer } from './CommentComposer';
 import { LazyReplyComposer } from './LazyReplyComposer';
@@ -560,13 +561,16 @@ const CommentCard = memo(function CommentCard({
   const runAction = useRunAction(onChanged);
   // 时间线里 `type` 是条目种类（comment），评论自己的类型在 comment_type
   const kind = (comment as Partial<CommentEntry>).comment_type ?? comment.type;
-  const long = kind !== 'system' && isLongComment(comment.content);
+  const statusLabel = useStatusLabel();
+  // 平台写的句子（卡住纠偏、委派回传）按 details 用当前语言显示；人写的照原文
+  const text = platformSentence(t, comment.details, (key) => statusLabel(catalog.status(key), key)) ?? comment.content;
+  const long = kind !== 'system' && isLongComment(text);
   const [expanded, setOpen] = useState(!long);
   const [logShown, setShowLog] = useState(false);
   const [transcript, setTranscript] = useState<TeamRun | null>(null);
   const sourceRun = kind !== 'system' && comment.source_run_id ? runs.find((r) => r.id === comment.source_run_id) : undefined;
   // 查找词在收起的正文 / 报错原文里时跟着展开
-  const found = useFindHit(() => [displayMentions(comment.content)]);
+  const found = useFindHit(() => [displayMentions(text)]);
   const open = expanded || found;
   const showLog = logShown || found;
   const ctx = useContextMenu();
@@ -782,7 +786,7 @@ const CommentCard = memo(function CommentCard({
         {fold?.folded ? (
           <>
             <span className="min-w-0 flex-1 truncate text-[var(--text-secondary)]" data-thread-preview>
-              {previewText(comment.content)}
+              {previewText(text)}
             </span>
             {fold.replyCount > 0 && (
               <span className="shrink-0 text-[var(--text-secondary)]" data-thread-replies>
@@ -885,7 +889,7 @@ const CommentCard = memo(function CommentCard({
             ) : open ? (
               // 正文和 Solo 消息正文同一档字号（TeamMarkdown 自带 text-sm，这里覆盖它的外层）
               <div data-comment-content={comment.id} className="mt-0.5 text-[var(--text-primary)] [&>div]:text-15 [&>div]:leading-[1.6]">
-                <TeamMarkdown content={comment.content} />
+                <TeamMarkdown content={text} />
                 {long && expanded && (
                   <button
                     type="button"
@@ -905,7 +909,7 @@ const CommentCard = memo(function CommentCard({
                 onClick={() => setOpen(true)}
               >
                 <span className="line-clamp-2" data-comment-preview={comment.id}>
-                  {previewText(comment.content)}
+                  {previewText(text)}
                 </span>
                 <span className="mt-1 inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]">
                   {t('comment.expandFull')}

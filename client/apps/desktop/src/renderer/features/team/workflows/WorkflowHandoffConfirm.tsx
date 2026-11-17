@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 
 import { teamApi } from '../api';
+import { useStatusLabel } from '../issues/pickers';
 import { Modal, StatusLabel } from './parts';
 import { useWorkflowData } from './useWorkflowData';
 import { BriefBlock } from './WorkflowEditor';
@@ -57,6 +58,9 @@ export function WorkflowHandoffConfirm({
 }) {
   const { t } = useTranslation('teamWorkflows');
   const { statusOf, actorName } = useWorkflowData(spaceId);
+  const statusLabel = useStatusLabel();
+  // 系统状态按界面语言显示（接口建的工作流里状态名可能是英文原名）
+  const toName = statusLabel(statusOf.get(toStatus), toStatus);
   const duration = useDuration();
   const [preview, setPreview] = useState<HandoffPreview | null>(null);
   const [failed, setFailed] = useState(false);
@@ -89,7 +93,7 @@ export function WorkflowHandoffConfirm({
   if (!issue || (!preview && !failed)) {
     return issue ? (
       <Modal open onOpenChange={(open) => !open && onCancel()} title={t('confirm.title', { issue: issue.identifier,
-        status: statusOf.get(toStatus)?.name ?? toStatus })}>
+        status: toName })}>
         <div className="flex justify-center py-6"><Spinner /></div>
       </Modal>
     ) : null;
@@ -111,7 +115,7 @@ export function WorkflowHandoffConfirm({
       open
       width={560}
       onOpenChange={(open) => !open && onCancel()}
-      title={t('confirm.title', { issue: issue.identifier, status: statusOf.get(toStatus)?.name ?? toStatus })}
+      title={t('confirm.title', { issue: issue.identifier, status: toName })}
       description={preview && (
         <span className="inline-flex flex-wrap items-center gap-1.5">
           <StatusLabel statusKey={preview.from_status} statusOf={statusOf} />
@@ -158,7 +162,7 @@ export function WorkflowHandoffConfirm({
         <Button variant="secondary" onClick={onCancel}>{t('common.cancel')}</Button>
         <Button variant="primary" disabled={failed}
           onClick={() => onConfirm({ stopPreviousRuns: stop && runs.length > 0 && !same })}>
-          {t('confirm.confirm', { status: statusOf.get(toStatus)?.name ?? toStatus })}
+          {t('confirm.confirm', { status: toName })}
         </Button>
       </div>
     </Modal>

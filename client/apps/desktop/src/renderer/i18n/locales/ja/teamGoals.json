@@ -323,5 +323,27 @@
     "count": "{{count}} 件で止まっています",
     "waiting": "{{list}} がこれを待っています",
     "noAsk": "依頼内容なし"
+  },
+  "platform": {
+    "pause": {
+      "budget": "トークン上限に達したため一時停止しました（{{used}} / {{budget}}）。",
+      "deadline": "期限 {{due_date}} を過ぎたため一時停止しました。",
+      "stopCondition": "停止条件に当たったため止めました：{{condition}}",
+      "evaluationCapped": "評価で {{times}} 回続けて未達成と判定されたため一時停止しました。直近：{{summary}}",
+      "installed": "テンプレートから追加しました。各項目と上限を確認してから再開してください。",
+      "doneWhenMissing": "完了条件がまだないため一時停止しました。完了条件を書いてから再開してください。",
+      "question": "担当者が質問のため止めました：{{question}}",
+      "escalated": "担当者は試せることを試し尽くしたので、判断が必要です：{{summary}}",
+      "manual": "手動で一時停止されました。再開すると続きから進みます。",
+      "runsFailed": "担当者の実行が {{times}} 回続けて起動できなかったため一時停止しました（{{failure_reason}}）。環境を直してから再開してください。",
+      "other": "一時停止しました（{{reason}}）。"
+    },
+    "ladder": "{{threshold}} 回続けて進展がないため、レベル {{level}} に上げました（{{action}}）{{why}}。",
+    "ladderWhy": "；{{why}}",
+    "ladderAction": {
+      "1": "新しいセッションでやり直す",
+      "2": "範囲を絞って人に渡す"
+    },
+    "mergeReviewFailed": "{{source_branch}} → {{target_branch}}：レビューを通らなかったため、マージしていません。"
   }
 }

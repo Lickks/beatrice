@@ -1,6 +1,7 @@
 /** 任务、评论、运行的接口形状（与控制面 awb_cp/team/issues.py、comments.py、runs.py 一致）。 */
 import type { IssueUnblock } from './unblock';
 import type { GoalStatus } from '../goals/model';
+import type { PlatformDetails } from '../platformText';
 
 export type ActorType = 'member' | 'employee' | 'squad' | 'system';
 export type IssuePriority = 'urgent' | 'high' | 'medium' | 'low' | 'none';
@@ -220,6 +221,8 @@ export interface TeamComment {
   source_run_id: string | null;
   /** 由快捷操作发出时是那条快捷操作的 id */
   quick_action_id?: string | null;
+  /** 平台写的句子（卡住纠偏、委派回传）的文案 key + 参数；content 是英文原文 */
+  details?: PlatformDetails | null;
   revision: number;
   deleted_at: string | null;
   created_at: string;

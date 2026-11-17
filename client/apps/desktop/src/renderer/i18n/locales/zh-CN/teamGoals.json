@@ -323,5 +323,27 @@
     "count": "卡在 {{count}} 件事上",
     "waiting": "{{list}} 在等它",
     "noAsk": "没写要做什么"
+  },
+  "platform": {
+    "pause": {
+      "budget": "额度用完了（已用 {{used}} / {{budget}} token），已暂停。",
+      "deadline": "已过截止日 {{due_date}}，已暂停。",
+      "stopCondition": "碰到停止条件，已停下：{{condition}}",
+      "evaluationCapped": "评估连续 {{times}} 次判定没达成，已暂停。最近一次：{{summary}}",
+      "installed": "从模板装进来的：看一遍各部分和额度，再点继续开始。",
+      "doneWhenMissing": "还没写完成条件，已暂停。填好「完成条件」再继续。",
+      "question": "负责人停下来问：{{question}}",
+      "escalated": "负责人能试的都试了，需要你拍板：{{summary}}",
+      "manual": "有人手动暂停了，点继续接着做。",
+      "runsFailed": "负责人的运行连续 {{times}} 次没能启动（{{failure_reason}}），已暂停。处理好环境再继续。",
+      "other": "已暂停（{{reason}}）。"
+    },
+    "ladder": "连续 {{threshold}} 轮没有进展：升到第 {{level}} 级（{{action}}）{{why}}。",
+    "ladderWhy": "；{{why}}",
+    "ladderAction": {
+      "1": "开新会话重来",
+      "2": "缩小范围，交给人"
+    },
+    "mergeReviewFailed": "{{source_branch}} → {{target_branch}}：审查没过，没有合并。"
   }
 }

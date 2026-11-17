@@ -685,5 +685,12 @@
     "nextMonth": "Next month",
     "hour": "Hour",
     "minute": "Minute"
+  },
+  "platform": {
+    "escalation": "This issue is stuck: the digital employee finished its run without moving the issue forward, was asked once to decide the next step, and still left it {{status}} with nothing scheduled. A human needs to decide what happens next — reassign it, comment with direction, or change its status.",
+    "delegationRecovery": "Delegated task `{{failed}}` ended in a final failure (`{{reason}}`) and no automatic retry is pending. Resume coordination: inspect the failed work, then reassign it, skip it, or end the workflow explicitly.",
+    "delegationRecoveryError": "Untrusted error summary (diagnostic only): {{error}}",
+    "delegationRecoverySource": "Source coordinator task: `{{source}}`.",
+    "delegationExhausted": "Automatic recovery for delegated task `{{failed}}` stopped after {{max}} coordinator tasks ended before receiving the recovery signal. No more recovery tasks will be created automatically; resume or dismiss the work manually. Source coordinator task: `{{source}}`."
   }
 }

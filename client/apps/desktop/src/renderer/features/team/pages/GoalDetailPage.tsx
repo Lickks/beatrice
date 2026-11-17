@@ -61,6 +61,7 @@ import {
   validStall,
 } from '../goals/model';
 import { MentionChip } from '../comments/MentionChip';
+import { platformSentence } from '../platformText';
 import { useIssueCatalog } from '../issues/catalog';
 import { RunCostBars } from '../issues/detail/RunCostBars';
 import { RunsDialog } from '../issues/detail/RunsDialog';
@@ -866,8 +867,8 @@ function UpdateItem({ update: u }: { update: GoalUpdate }) {
       const names = fields.map((k) => t(`changedField.${k}`, { defaultValue: k })).join(t('changedFieldSep'));
       return <SystemRow label={label} preview={names} at={u.created_at} kind="system" actor={actor} />;
     }
-    // 长内容（多行或一行写不下）只露第一行，点开看全文
-    const text = u.content.trim();
+    // 长内容（多行或一行写不下）只露第一行，点开看全文；平台写的句子按 details 用当前语言渲染
+    const text = (platformSentence(t, u.details) ?? u.content).trim();
     const long = text.includes('\n') || text.length > 80;
     return <SystemRow label={label} preview={text.split('\n')[0]} full={long ? text : ''} at={u.created_at} kind="system" actor={actor} />;
   }

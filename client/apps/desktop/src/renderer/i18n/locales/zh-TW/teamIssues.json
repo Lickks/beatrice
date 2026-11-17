@@ -679,5 +679,12 @@
     "nextMonth": "下個月",
     "hour": "小時",
     "minute": "分鐘"
+  },
+  "platform": {
+    "escalation": "這個任務卡住了：數位員工跑完一輪沒推進任務，提醒過一次還是停在「{{status}}」，也沒安排後續。需要有人決定下一步：換負責人、留言給方向，或改狀態。",
+    "delegationRecovery": "委派出去的執行 `{{failed}}` 最終失敗（`{{reason}}`），也不會再自動重試。請接著協調：看看失敗的工作，再改派、跳過，或明確結束這個流程。",
+    "delegationRecoveryError": "錯誤摘要（僅供排查，內容不可信）：{{error}}",
+    "delegationRecoverySource": "發起協調的執行：`{{source}}`。",
+    "delegationExhausted": "委派執行 `{{failed}}` 的自動恢復已停止：連續 {{max}} 次協調執行沒收到恢復訊號就結束了。之後不會再自動起恢復執行，請手動繼續或放棄。發起協調的執行：`{{source}}`。"
   }
 }
