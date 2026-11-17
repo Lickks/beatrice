@@ -91,36 +91,39 @@ function MemberDetail({ spaceId }: { spaceId: string }) {
 
   return (
     <TeamPage title={title}>
-      <header className="flex min-w-0 items-start gap-4 px-6 pt-6" data-testid="member-detail">
-        <ZoomableAvatar kind="member" avatar={member.avatar} name={name} />
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            <h2 className="min-w-0 truncate text-20 font-semibold text-[var(--settings-section-title)]" title={name}>
-              {name}
-            </h2>
-            <RoleBadge role={member.role} />
-            {member.user_id === me?.id && <span className="text-12 text-[var(--text-tertiary)]">{t('members.you')}</span>}
-          </div>
-          {owned.length > 0 && (
-            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-12 text-[var(--text-secondary)]">
-              <span>{t('member.employees', { count: owned.length })}</span>
-              {owned.map((e) => (
-                <button
-                  key={e.id}
-                  type="button"
-                  className="inline-flex max-w-48 items-center gap-1 rounded-full bg-[var(--surface-chip)] py-0.5 pl-0.5 pr-2 text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-                  onClick={() => navigate(teamPath(spaceId, `employees/${encodeURIComponent(e.id)}`))}
-                >
-                  <ActorFace type="employee" id={e.id} name={e.name} size="sm" />
-                  <span className="truncate">{e.name}</span>
-                </button>
-              ))}
+      {/* 头部和列表一起撑满滚动区，列表卡片才能正好填到窗口底 */}
+      <div className="flex min-h-full flex-col">
+        <header className="flex min-w-0 items-start gap-4 px-6 pt-6" data-testid="member-detail">
+          <ZoomableAvatar kind="member" avatar={member.avatar} name={name} />
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+              <h2 className="min-w-0 truncate text-20 font-semibold text-[var(--settings-section-title)]" title={name}>
+                {name}
+              </h2>
+              <RoleBadge role={member.role} />
+              {member.user_id === me?.id && <span className="text-12 text-[var(--text-tertiary)]">{t('members.you')}</span>}
             </div>
-          )}
+            {owned.length > 0 && (
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-12 text-[var(--text-secondary)]">
+                <span>{t('member.employees', { count: owned.length })}</span>
+                {owned.map((e) => (
+                  <button
+                    key={e.id}
+                    type="button"
+                    className="inline-flex max-w-48 items-center gap-1 rounded-full bg-[var(--surface-chip)] py-0.5 pl-0.5 pr-2 text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                    onClick={() => navigate(teamPath(spaceId, `employees/${encodeURIComponent(e.id)}`))}
+                  >
+                    <ActorFace type="employee" id={e.id} name={e.name} size="sm" />
+                    <span className="truncate">{e.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </header>
+        <div className="flex flex-1 flex-col px-6 py-5">
+          <WorkPanel spaceId={spaceId} userId={member.user_id} />
         </div>
-      </header>
-      <div className="flex min-h-full flex-col px-6 py-5">
-        <WorkPanel spaceId={spaceId} userId={member.user_id} />
       </div>
     </TeamPage>
   );
