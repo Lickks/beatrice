@@ -99,6 +99,7 @@
       "unknown": "Couldn't connect to GitLab. Try again later.",
       "token": "The token is invalid or lacks permission: it needs the read_api scope.",
       "tokenRequired": "Enter an access token.",
+      "urlRequired": "Enter the GitLab address, such as https://gitlab.example.com",
       "invalidUrl": "Enter an address like https://gitlab.example.com.",
       "detail": "Details"
     },
