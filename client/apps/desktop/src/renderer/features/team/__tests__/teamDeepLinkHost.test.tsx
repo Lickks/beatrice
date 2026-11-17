@@ -6,8 +6,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const nav = vi.hoisted(() => vi.fn());
 const join = vi.hoisted(() => vi.fn(async () => undefined));
+/** 当前用户的空间列表（同 TeamLayout 用的 useTeamSpaces）；每条用例自己设 */
+const spacesState = vi.hoisted(() => ({ loaded: true, spaces: [{ id: 'tsp_1' }] as Array<{ id: string }> }));
+const toastError = vi.hoisted(() => vi.fn());
 vi.mock('react-router-dom', async (orig) => ({ ...(await orig<typeof import('react-router-dom')>()), useNavigate: () => nav }));
 vi.mock('../spaces/shareLinkJoin', () => ({ useJoinByShareLink: () => join }));
+vi.mock('../useTeamSpaces', () => ({
+  useTeamSpaces: () => ({ loaded: spacesState.loaded, spaces: spacesState.spaces, unread: {}, refresh: () => {} }),
+}));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
+vi.mock('@/lib/toast', () => ({ toast: { error: toastError, success: vi.fn(), warning: vi.fn(), info: vi.fn() } }));
 
 import { TeamDeepLinkHost, takeSoloDeepLinkHandoff, type DeepLinkPayload } from '../TeamDeepLinkHost';
 
@@ -18,6 +26,9 @@ const unsubscribe = vi.fn();
 beforeEach(() => {
   nav.mockReset();
   join.mockReset();
+  toastError.mockReset();
+  spacesState.loaded = true;
+  spacesState.spaces = [{ id: 'tsp_1' }];
   pending = null;
   takeSoloDeepLinkHandoff();
   (window as unknown as { electronAPI: unknown }).electronAPI = {
@@ -61,5 +72,24 @@ describe('TeamDeepLinkHost', () => {
     mount();
     await act(async () => {});
     expect(nav).toHaveBeenCalledWith('/team/tsp_1/issues/tiss_9');
+  });
+
+  it('任务深链指向不存在的空间：不导航，提示「任务不存在或已被删除」，留在原页面', () => {
+    mount();
+    act(() => push({ type: 'team-issue', spaceId: 'tsp_gone', issueId: 'tiss_1' }));
+    expect(nav).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledWith('detail.notFound');
+  });
+
+  it('空间列表还没取到：先不判，取到后再决定（在列表里就导航，不在就提示）', () => {
+    spacesState.loaded = false;
+    const view = mount();
+    act(() => push({ type: 'team-issue', spaceId: 'tsp_gone', issueId: 'tiss_1' }));
+    expect(nav).not.toHaveBeenCalled();
+    expect(toastError).not.toHaveBeenCalled();
+    spacesState.loaded = true;
+    view.rerender(<MemoryRouter><TeamDeepLinkHost /></MemoryRouter>);
+    expect(nav).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledWith('detail.notFound');
   });
 });

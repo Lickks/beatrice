@@ -67,6 +67,7 @@
     "issuesEmpty": "這個專案還沒有任務",
     "issuesEmptyHint": "新建一個，或把已有任務移進來。",
     "addExistingIssue": "加入已有任務",
+    "titleEmpty": "專案名稱不能為空",
     "issueAdded": "已加入專案",
     "properties": "屬性",
     "descriptionPlaceholder": "寫點專案背景、目標、約定……",
@@ -130,7 +131,7 @@
       "team_gitlab_repo_not_configured": "要先在空間設定的「程式碼」裡連接 GitLab，並設好「新建儲存庫放在哪個群組」。",
       "team_gitlab_repo_exists": "這個群組裡已經有同名儲存庫，換個名稱。",
       "team_resource_duplicate": "這個專案已經有共享資料夾了，一個專案只能有一個。",
-      "team_ssh_machine_forbidden": "只有空間 owner / admin 和專案負責人能新增或修改 SSH 機器。",
+      "team_ssh_machine_forbidden": "只有空間 owner / admin 和真人專案負責人能新增或修改 SSH 機器。",
       "team_ssh_login_failed": "登入不了這台機器，請檢查位址、連接埠、帳號和密碼：{{reason}}"
     },
     "svnUrl": "SVN 位址",
@@ -152,7 +153,8 @@
   },
   "create": {
     "titlePlaceholder": "專案名稱",
-    "descriptionPlaceholder": "這個專案要做成什麼？"
+    "descriptionPlaceholder": "這個專案要做成什麼？",
+    "titleRequired": "請輸入專案名稱後再建立"
   },
   "failure": {
     "resolveHost": "位址無法解析（{{host}}）",

@@ -75,6 +75,18 @@ describe('CreateProjectDialog description', () => {
 });
 
 describe('CreateProjectDialog submit', () => {
+  it('名称为空：创建按钮 aria-disabled，点一下把焦点送回名称框、不建项目；填了名称就恢复', () => {
+    open();
+    const title = screen.getByLabelText('field.title') as HTMLInputElement;
+    expect(create().getAttribute('aria-disabled')).toBe('true');
+    title.blur();
+    fireEvent.click(create());
+    expect(document.activeElement).toBe(title);
+    expect(api.post).not.toHaveBeenCalled();
+    fireEvent.change(title, { target: { value: 'Chip' } });
+    expect(create().getAttribute('aria-disabled')).toBeNull();
+  });
+
   it('标题框里按一次 Ctrl+Enter 只建一个项目（标题框和弹窗都接到这次按键）', async () => {
     let resolve!: (v: unknown) => void;
     api.post.mockReturnValue(new Promise((r) => (resolve = r)));
