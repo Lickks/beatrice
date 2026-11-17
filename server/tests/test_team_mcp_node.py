@@ -217,3 +217,12 @@ def test_runner_refuses_a_payload_without_the_switches(monkeypatch: pytest.Monke
     payload = {"run_id": "r1", "engine": "claude", "model": "m", "run_token": "t"}
     with pytest.raises(KeyError, match="builtin_tools"):
         runner.build_turn_request(SimpleNamespace(), payload, cwd="/w", node_session_id="s", ssh=None)
+
+
+def test_codex_sse_configuration_reports_actionable_error() -> None:
+    from awb_node.team.engines import EngineError
+    turn = CodexTurn(codex=None, operator=SimpleNamespace(id="op"),
+                     req=req(mcp_servers={"sse": {"type": "sse", "url": "https://example.invalid/sse"}}),
+                     sink=Sink(), shell_env={})
+    with pytest.raises(EngineError, match="Codex.*SSE"):
+        turn._thread_params()  # noqa: SLF001

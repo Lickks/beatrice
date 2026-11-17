@@ -8,7 +8,7 @@
  *   - Claude:`toClaudeSdkConfig` 返回原生 { type:'http'|'sse', url, headers }
  *     (本地 cc 直用;纯 JSON 也能存活 remote cc 的可序列化过滤)。
  *   - Codex:`toCodexMcpConfig` 返回 { type:'http', url, bearerTokenEnvVar? }
- *     (codex 远程 MCP 统一走 http 分支;sse 也交给它)。
+ *     (SSE 不注入 Codex；AWB / SSH 项目通过 toCodexSessionConfig 下发 HTTP 配置)。
  *   - 鉴权:可选 bearer token 存 safeStorage(mcp_token_<id>),由注入的 tokenReader 读取。
  *     Claude 合成 Authorization: Bearer <token> 进 headers;Codex 侧 token 不能进
  *     process args,通过 getExtraEnv 注入 env var(CUSTOM_MCP_<id>_TOKEN),
@@ -127,7 +127,7 @@ export class CustomMcpProvider implements McpProvider {
   private buildHeaders(): Record<string, string> | undefined {
     const headers: Record<string, string> = { ...this.config.headers };
     const token = this.tokenReader(this.config.id);
-    if (token && !headers.Authorization && !headers.authorization) {
+    if (token && !hasAuthorizationHeader(headers)) {
       headers.Authorization = `Bearer ${token}`;
     }
     return Object.keys(headers).length > 0 ? headers : undefined;
@@ -185,6 +185,21 @@ export class CustomMcpProvider implements McpProvider {
       url: new URL(this.config.url ?? '').href.replace(/\\/g, '%5C'),
       ...(useBearer ? { bearerTokenEnvVar: tokenEnvVar(this.config.id) } : {}),
       ...(Object.keys(envHttpHeaders).length > 0 ? { envHttpHeaders } : {}),
+    };
+  }
+
+  /** Remote daemons receive per-thread headers, not Desktop process environment references. */
+  toCodexSessionConfig(context: McpProviderContext): Record<string, unknown> {
+    if (this.config.transport !== 'http') return {};
+    const config = this.toCodexMcpConfig(context);
+    if (!config || config.type !== 'http') return {};
+    const prefix = `mcp_servers.${this.name}`;
+    const headers = this.buildHeaders();
+    return {
+      [`${prefix}.url`]: config.url,
+      ...(headers ? { [`${prefix}.http_headers`]: headers } : {}),
+      [`${prefix}.startup_timeout_sec`]: 600,
+      [`${prefix}.tool_timeout_sec`]: 600,
     };
   }
 

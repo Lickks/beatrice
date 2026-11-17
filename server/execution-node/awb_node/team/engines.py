@@ -1100,6 +1100,11 @@ class CodexTurn(NativeConversation):
     def _thread_params(self) -> dict[str, Any]:
         config: dict[str, Any] = {}
         for name, cfg in self.req.mcp_servers.items():
+            if cfg.get("type") == "sse":
+                raise EngineError(
+                    f"MCP {name}: 当前 Codex 引擎不支持 SSE。请使用 Claude，或改为服务提供的 Streamable HTTP 端点。",
+                    "unsupported_mcp_transport",
+                )
             if not _CODEX_MCP_NAME_RE.fullmatch(name):
                 # 名字会拼进点分配置键：带 `.` / 空格的拼出来是别的表，跳过这条，不让整轮起不来
                 log.warning("codex: skip MCP server with unsupported name %r", name)

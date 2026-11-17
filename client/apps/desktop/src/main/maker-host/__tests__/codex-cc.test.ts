@@ -9,7 +9,15 @@
  * 路径写错就是 MCP 起不来, 用 mock 值断言等于什么都没测。
  */
 
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, beforeAll } from 'vitest';
+
+const customProviders = vi.hoisted(() => ({ current: [] as unknown[] }));
+vi.mock('../../mcp-integrations/custom-mcp-registry.js', () => ({
+  getCustomMcpProviders: () => customProviders.current,
+}));
+import { CustomMcpProvider } from '../../mcp-integrations/custom-mcp-provider.js';
+// Prepare the dependency graph once; per-case time measures the behavior under test.
+beforeAll(async () => { await import('../codex-cc.js'); });
 
 const rpcMock = vi.fn(async () => ({}));
 const isPluginEnabled = vi.fn(() => true);
@@ -102,6 +110,7 @@ vi.mock('../../logger.js', () => ({
 const disposeBridgeMock = vi.fn();
 
 beforeEach(() => {
+  customProviders.current = [];
   isPluginEnabled.mockReset().mockReturnValue(true);
   setSessionServers.mockClear();
   rpcMock.mockClear();
@@ -584,4 +593,41 @@ describe('openAwbCodexSession', () => {
     expect(out.config['mcp_servers.beatrice_ssh.args']).toContain('s3');
     expect(out.developerInstructionsAppend).not.toBe('');
   });
+});
+
+
+describe('remote custom HTTP MCP delivery', () => {
+  it.each(['awb://ws', 'ssh://box/srv/app'])('%s: includes authenticated HTTP even without the desktop callback', async (workingDir) => {
+    customProviders.current = [new CustomMcpProvider({
+      id: 'custom_ones', name: 'ONES', transport: 'http', url: 'https://example.test/mcp',
+      headers: { 'X-Api-Key': 'test-key' },
+    }, () => 'test-token')];
+    const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
+    const out = buildAwbCodexMcpServersConfig({ sessionId: 'http', workingDir,
+      remoteHostId: workingDir.startsWith('ssh:') ? 'box' : 'awb',
+      memoryScopeKey: null, soloTeam: false, callbackEnv: null });
+    expect(out['mcp_servers.custom_ones.url']).toBe('https://example.test/mcp');
+    expect(out['mcp_servers.custom_ones.http_headers']).toEqual({
+      'X-Api-Key': 'test-key', Authorization: 'Bearer test-token',
+    });
+    expect(out['mcp_servers.custom_ones.command']).toBeUndefined();
+    expectEveryServerHasTransport(out);
+  });
+});
+
+
+it('explains skipped SSE tools and reads edits on the next remote session', async () => {
+  const { openAwbCodexSession } = await import('../codex-cc.js');
+  customProviders.current = [new CustomMcpProvider({ id: 'custom_sse', name: 'SSE', transport: 'sse', url: 'https://example.test/sse' }, () => null)];
+  const opts = { sessionId: 'sse', workingDir: 'awb://ws', remoteHostId: 'awb', makerMemoryEnabled: false };
+  const sse = await openAwbCodexSession(opts);
+  expect(serversOf(sse.config)).not.toContain('custom_sse');
+  expect(sse.developerInstructionsAppend).toContain('custom_sse');
+  expect(sse.developerInstructionsAppend).toContain('Codex 引擎不支持');
+  customProviders.current = [new CustomMcpProvider({ id: 'custom_sse', name: 'HTTP', transport: 'http', url: 'https://example.test/http' }, () => null)];
+  const http = await openAwbCodexSession(opts);
+  expect(http.config['mcp_servers.custom_sse.url']).toBe('https://example.test/http');
+  expect(http.developerInstructionsAppend).not.toContain('custom_sse');
+  customProviders.current = [];
+  expect(serversOf((await openAwbCodexSession(opts)).config)).not.toContain('custom_sse');
 });

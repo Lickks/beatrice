@@ -4,7 +4,7 @@
  * 与「内置」分组(BuiltinToolsSection)同页:内置在上、外部在下,组成「工具」页。
  * 一张卡片,每行一个用户自定义的远程 MCP(name + transport + url),行尾编辑/删除;
  * 底部「添加」入口打开 McpServerDialog。配置全局跟随账号存 localDb,「配了就生效」——
- * 存在即注入两个 agent(Claude / Codex),删除即停用(下次新建会话生效)。
+ * HTTP / stdio 注入 Claude 与 Codex，SSE 仅 Claude；变更在新建或重启会话生效。
  *
  * 数据经 maker.listCustomMcpServers() 拉取;CRUD 后 main 广播 MCP_CHANGED → 本页 refetch。
  * 颜色全走主题 token。
@@ -163,8 +163,8 @@ export function McpServersSection() {
       });
       if (!ok) return;
       try {
-        await deleteCustomMcpServer(config.id);
-        toast.success(t('settings.mcp.toast.deleted'));
+        const result = await deleteCustomMcpServer(config.id);
+        toast.success(t(result.codexMcpRefreshed ? 'settings.mcp.toast.deleted' : 'settings.mcp.toast.deferred'));
       } catch {
         toast.error(t('settings.mcp.toast.deleteFailed'));
       }

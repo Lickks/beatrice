@@ -58,6 +58,8 @@ import {
 import { createLogger } from '../logger.js';
 import { createPluginRegistry } from './plugins/index.js';
 
+import { getCustomMcpProviders } from '../mcp-integrations/custom-mcp-registry.js';
+
 const log = createLogger('maker-host/codex-cc');
 
 /** codex 的 tools/call 在 `params._meta.threadId` 带上发起调用的 thread。 */
@@ -186,6 +188,13 @@ export function buildAwbCodexMcpServersConfig(opts: {
     config[`mcp_servers.${BEATRICE_TEAM_MCP_SERVER}.command`] = BEATRICE_TEAM_MCP_COMMAND;
     config[`mcp_servers.${BEATRICE_TEAM_MCP_SERVER}.args`] = beatriceTeamMcpArgs(opts.sessionId);
     config[`mcp_servers.${BEATRICE_TEAM_MCP_SERVER}.tool_timeout_sec`] = AWB_CODEX_MCP_TOOL_TIMEOUT_SEC;
+  }
+  // HTTP endpoints connect directly from the node, independently of Desktop callback availability.
+  for (const provider of getCustomMcpProviders()) {
+    Object.assign(config, provider.toCodexSessionConfig({
+      agentKind: 'codex', workingDir: opts.workingDir,
+      sessionId: opts.sessionId, remoteHostId: opts.remoteHostId,
+    }));
   }
   const { callbackEnv } = opts;
   if (!callbackEnv) {
@@ -369,10 +378,14 @@ export async function openAwbCodexSession(opts: {
   // Codex 子代理在 AWB 下由 Server 侧「智能调配」统一负责(扩展目录 + 模型清单提示,
   // 见 awb_node/session/codex_host.py),桌面不再注入任何 `agents.*` 或 multi-agent
   // 提示 —— 桌面注入的 `multi_agent_mode_hint_text` 会盖掉 Server 那份模型清单提示。
-  const developerInstructionsAppend = sshProjectNote(
+  const projectNote = sshProjectNote(
     opts.workingDir,
     config[`mcp_servers.${BEATRICE_SSH_MCP_SERVER}.enabled`] === true,
   );
+  const unsupported = getCustomMcpProviders().filter((provider) => provider.transport === 'sse');
+  const developerInstructionsAppend = [projectNote, unsupported.length > 0
+    ? `以下自定义 MCP 使用 SSE，当前 Codex 引擎不支持，因此本会话未加载：${unsupported.map((p) => p.name).join('、')}。请使用 Claude 模式，或在服务提供 Streamable HTTP 端点时修改配置。`
+    : ''].filter(Boolean).join('\n\n');
   // 报「工具面上真有没有」而不是「该不该有」。maker-core 据此同步撤回提示词里的
   // 记忆规则。
   const makerMemoryAvailable = Object.prototype.hasOwnProperty.call(
@@ -387,7 +400,7 @@ export async function openAwbCodexSession(opts: {
     mcpServers: [...new Set(
       Object.keys(config).map((k) => k.split('.')[1]).filter((n): n is string => Boolean(n)),
     )],
-    sshProjectNote: developerInstructionsAppend.length > 0,
+    sshProjectNote: projectNote.length > 0,
   });
   return { config, developerInstructionsAppend, makerMemoryAvailable };
 }

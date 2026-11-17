@@ -40,6 +40,17 @@ export function registerCustomMcpArrays(...arrays: McpProvider[][]): void {
   }
 }
 
+/** Current validated custom providers, shared by both engines and remote session assembly. */
+export function getCustomMcpProviders(): CustomMcpProvider[] {
+  const providers = new Map<string, CustomMcpProvider>();
+  for (const array of registeredArrays) {
+    for (const provider of array) {
+      if (provider instanceof CustomMcpProvider) providers.set(provider.name, provider);
+    }
+  }
+  return [...providers.values()];
+}
+
 /** 清空注册表（切账号 / resetMaker 时调用，防止旧数组引用残留）。 */
 export function resetCustomMcpRegistry(): void {
   registeredArrays.length = 0;

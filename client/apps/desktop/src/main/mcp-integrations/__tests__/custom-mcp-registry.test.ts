@@ -31,6 +31,7 @@ vi.mock('../../secrets/providerSecretStore.js', () => ({
 
 import {
   getBuiltinMcpServerNames,
+  getCustomMcpProviders,
   refreshCustomMcpProviders,
   registerCustomMcpArrays,
   resetCustomMcpRegistry,
@@ -168,4 +169,15 @@ describe('getBuiltinMcpServerNames', () => {
   it('returns nothing when no provider array is registered', () => {
     expect(getBuiltinMcpServerNames()).toEqual([]);
   });
+});
+
+
+it('remote sessions read one validated custom snapshot and see subsequent removals', async () => {
+  registerCustomMcpArrays([builtin('beatrice_browser')], [builtin('beatrice_browser')]);
+  storeMock.listCustomMcpServers.mockResolvedValue([config('custom_ones'), config('beatrice_browser')]);
+  await refreshCustomMcpProviders();
+  expect(getCustomMcpProviders().map(p => p.name)).toEqual(['custom_ones']);
+  storeMock.listCustomMcpServers.mockResolvedValue([]);
+  await refreshCustomMcpProviders();
+  expect(getCustomMcpProviders()).toEqual([]);
 });

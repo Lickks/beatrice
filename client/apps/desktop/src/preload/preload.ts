@@ -5693,14 +5693,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     }> => ipcRenderer.invoke('maker:mcp:custom:list'),
     createCustomMcpServer: (
       config: import('../shared/customMcp').CustomMcpConfig,
-    ): Promise<{ ok: true }> => ipcRenderer.invoke('maker:mcp:custom:create', config),
+    ): Promise<{ ok: true; codexMcpRefreshed: boolean }> => ipcRenderer.invoke('maker:mcp:custom:create', config),
     updateCustomMcpServer: (
       config: import('../shared/customMcp').CustomMcpConfig,
-    ): Promise<{ ok: true }> => ipcRenderer.invoke('maker:mcp:custom:update', config),
-    deleteCustomMcpServer: (mcpId: string): Promise<{ ok: true }> =>
+    ): Promise<{ ok: true; codexMcpRefreshed: boolean }> => ipcRenderer.invoke('maker:mcp:custom:update', config),
+    deleteCustomMcpServer: (mcpId: string): Promise<{ ok: true; codexMcpRefreshed: boolean }> =>
       ipcRenderer.invoke('maker:mcp:custom:delete', mcpId),
     /** token-only 后置刷新：safeStorage write/remove 完成后调用，消除竞态窗口。 */
-    refreshCustomMcpCodex: (): Promise<{ ok: true }> =>
+    refreshCustomMcpCodex: (): Promise<{ ok: true; codexMcpRefreshed: boolean }> =>
       ipcRenderer.invoke('maker:mcp:custom:refresh'),
     /** 自定义 MCP 变更广播订阅（返回 off）。 */
     onMcpChanged: fanOutMakerMcpChanged,

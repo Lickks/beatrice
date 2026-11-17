@@ -32,6 +32,7 @@ beforeEach(() => {
   api.list.mockImplementation(async () => store.servers.map((s) => ({ ...s })));
   api.create.mockImplementation(async (config: CustomMcpConfig) => {
     store.servers = [...store.servers, config];
+    return { codexMcpRefreshed: true };
   });
   (window as unknown as { electronAPI: unknown }).electronAPI = { maker: { onMcpChanged: () => () => {} } };
 });

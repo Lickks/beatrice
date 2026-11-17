@@ -199,8 +199,8 @@ function isLocalSession(session: LocalAgentSession): boolean {
  * AWB-backed(awb:// 与 ssh:// 项目)和本地一样挂在桌面登记的 host 上,必须纳入,
  * 否则 host 上还挂着会话,maker-core 会拒绝重建、这次发送直接失败。
  */
-function isCodexSessionOnSwitchingHost(
-  session: LocalAgentSession,
+export function isCodexSessionOnSwitchingHost(
+  session: { agentKind: string; remoteHostId?: string | null; workDir?: string | null },
   remoteHostId: string | null | undefined,
 ): boolean {
   if (session.agentKind !== 'codex') return false;

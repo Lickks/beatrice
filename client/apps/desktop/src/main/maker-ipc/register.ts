@@ -812,9 +812,10 @@ import { registerProviderHandlers } from './providerHandlers.js';
 import { createLocalCliScanDeps, scanLocalCliAuth } from './localCliDetect.js';
 import { registerMcpHandlers } from './mcpHandlers.js';
 import {
-  getBuiltinMcpServerNames,
-  refreshCustomMcpProviders,
-} from '../mcp-integrations/custom-mcp-registry.js';
+  applyCustomMcpChanges,
+  setCustomMcpChangeEffects,
+} from '../mcp-integrations/custom-mcp-changes.js';
+import { getBuiltinMcpServerNames } from '../mcp-integrations/custom-mcp-registry.js';
 import {
   getDesktopProviderService,
   getDesktopSelectableCatalog,
@@ -900,6 +901,7 @@ import {
   CredentialModeSwitchBusyError,
   isCredentialModeSwitchBusyError,
   isLocalSessionBusy,
+  isCodexSessionOnSwitchingHost,
 } from '../maker-host/codex-credential-switch.js';
 import { applyRuntimeSetModelChange } from './runtimeSetModel.js';
 import { applyRuntimeEffortWithRecovery } from './runtimeSetEffort.js';
@@ -6818,42 +6820,23 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     removeOAuthCredentials: (providerId) => removeGenericOAuthCredentialsReversibly(providerId),
   });
 
-  // 自定义 MCP 服务器 CRUD —— CRUD 成功后刷新三个 agent 的 mcpProviders 数组
-  // （下次新建会话生效）并广播 MCP_CHANGED 让设置页列表 live 刷新。
-  registerMcpHandlers(createElectronIpcHandlerRegistry(), {
-    refreshProviders: () => refreshCustomMcpProviders(),
+  // Both the Settings IPC and conversation tools apply the same change workflow.
+  setCustomMcpChangeEffects({
     broadcastChanged: () => broadcastToAllWindows(MAKER_PUSH.MCP_CHANGED, {}),
-    // 内置 server 名对自定义 MCP 是保留名：撞名会在装配层顶替内置 server 并继承
-    // 它在 MCP 审批策略里的信任，所以 CRUD 阶段就拒收。
-    getReservedMcpIds: () => getBuiltinMcpServerNames(),
-    // Codex 的 MCP flags 冻在 codexEnvironment 的 cached spawn 配置里,清缓存 + dispose app-server,
-    // 让下个 codex 会话按新 MCP 配置重 spawn(与 slack 变更同款 best-effort;busy 会话软重启失败只告警)。
-    // 顺序：先 dispose app-server（含 busy 检查），成功后再关 bridge/cache。
-    // 若先关 bridge、后 dispose 失败（busy），running 会话的 mcp_servers URL 会指向已停的 bridge。
     invalidateCodex: async () => {
-      let codexRestarted = false;
-      try {
-        await restartCodexAfterAuthModeChange();
-        codexRestarted = true;
-      } catch (err) {
-        log.warn('restartCodexAfterAuthModeChange on custom mcp change failed', {
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-      if (codexRestarted) {
-        try {
-          await shutdownCodexEnvironment();
-        } catch (err) {
-          log.warn('shutdownCodexEnvironment on custom mcp change failed', {
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
-      // Pi 的 MCP bridge 同样按首个会话冻结 server 集合:自定义 MCP 增删改后必须 invalidate,
-      // 否则新 Pi 会话仍暴露已删/已禁用的工具、拿不到新启用的工具(codex review P1)。
-      // 与 codex 分支独立(不依赖 codexRestarted),下一次 startSession lazy 重建。
+      const result = await refreshCodexMcpEnvironment({
+        restartCodex: restartCodexAfterAuthModeChange,
+        shutdownCodexEnvironment,
+        onDeferred: () => deferredCodexRestartHolder?.schedule('Custom MCP configuration changed'),
+        logger: log,
+      });
       invalidatePiEnvironment();
+      return result;
     },
+  });
+  registerMcpHandlers(createElectronIpcHandlerRegistry(), {
+    applyChanges: applyCustomMcpChanges,
+    getReservedMcpIds: getBuiltinMcpServerNames,
   });
   // Claude 原生 Auto 分类器不可用 → 会话仍保持 Auto，只把后续审批切到 Beatrice reviewer。
   // coordinator 内部复核 DB 仍为 auto 并按 session 去重；不改偏好、不弹提示。
@@ -13953,25 +13936,28 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   });
   pendingCredentialSwitchHolder = pendingCredentialSwitchService;
 
-  // Memory 设置变更撞上 Codex busy 时的延迟软重启登记(见 deferredCodexRestart.ts)。
+  // 设置变更撞上 Codex busy 时的延迟软重启登记(见 deferredCodexRestart.ts)。
   // 与 pendingCredentialSwitchService 共用 turn 结束 / 会话关闭边界接线;pending
-  // 期间本地 Codex live 会话的排队派发被上方 coordinator 的 hasPendingCredentialSwitch
+  // 期间本地及 AWB / SSH 项目的 Codex live 会话的排队派发被上方 coordinator 的 hasPendingCredentialSwitch
   // 谓词挡住,兑现后由 onApplied 逐个唤醒。
   const deferredCodexRestartService = new DeferredCodexRestartService({
-    restart: restartCodexAfterAuthModeChange,
+    restart: async () => {
+      await restartCodexAfterAuthModeChange();
+      // Cached MCP flags may be stale after a deferred settings change.
+      await shutdownCodexEnvironment();
+    },
     hasBusyLocalCodexSession: () =>
       maker
         .listActiveSessions()
         .some(
           (session) =>
-            session.agentKind === 'codex' &&
-            !session.remoteHostId &&
+            isCodexSessionOnSwitchingHost(session, undefined) &&
             isLocalSessionBusy(session, isSessionInTurn),
         ),
     listLocalCodexSessionIds: () =>
       maker
         .listActiveSessions()
-        .filter((session) => session.agentKind === 'codex' && !session.remoteHostId)
+        .filter((session) => isCodexSessionOnSwitchingHost(session, undefined))
         .map((session) => session.id),
     onApplied: createDeferredRestartAppliedWake({
       wakeSession: (sessionId, reason) => inputCoordinator.wakeSession(sessionId, reason),

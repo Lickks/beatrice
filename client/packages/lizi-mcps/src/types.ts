@@ -353,7 +353,7 @@ export interface CustomMcpManagementDeps {
   update: (id: string, config: CustomMcpConfigLike) => Promise<CustomMcpConfigLike | null>;
   remove: (id: string) => Promise<void>;
   /** 增删改之后调用,让新会话立刻看到最新配置(进行中的会话不受影响)。 */
-  afterMutate: () => void | Promise<void>;
+  afterMutate: () => Promise<{ codexMcpRefreshed: boolean }>;
 }
 
 // ── cindy_ssh MCP deps ───────────────────────────────────────────────────────

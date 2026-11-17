@@ -32,7 +32,7 @@ const STDIO_CONFIG: CustomMcpConfigLike = {
 /** 内存态假实现 —— 只顶替 apps/desktop custom-mcp-store.ts,不复刻它的全部校验规则。 */
 function makeDeps(initial: CustomMcpConfigLike[] = []) {
   const store = new Map(initial.map((c) => [c.id, c]));
-  const afterMutate = vi.fn();
+  const afterMutate = vi.fn(async () => ({ codexMcpRefreshed: true }));
   const deps: CustomMcpManagementDeps = {
     list: async () => [...store.values()],
     get: async (id) => store.get(id) ?? null,
@@ -118,7 +118,8 @@ describe('beatrice_mcp MCP server', () => {
       expect(parse(res)).toEqual({
         ok: true,
         ...HTTP_CONFIG,
-        note: '已保存。新建或重启的 Agent 会话即可调用,当前正在运行的会话不受影响。',
+        codexMcpRefreshed: true,
+        note: '已保存。新建或重启的 Agent 会话使用新配置。',
       });
       expect(store.get('mytools')).toEqual(HTTP_CONFIG);
       expect(afterMutate).toHaveBeenCalledTimes(1);
@@ -155,7 +156,8 @@ describe('beatrice_mcp MCP server', () => {
       expect(parse(res)).toEqual({
         ok: true,
         ...updatedConfig,
-        note: '已保存。新建或重启的 Agent 会话即可调用,当前正在运行的会话不受影响。',
+        codexMcpRefreshed: true,
+        note: '已保存。新建或重启的 Agent 会话使用新配置。',
       });
       expect(store.get('mytools')).toEqual(updatedConfig);
       expect(afterMutate).toHaveBeenCalledTimes(1);
@@ -194,7 +196,7 @@ describe('beatrice_mcp MCP server', () => {
         name: 'remove_custom_mcp',
         arguments: { id: 'mytools' },
       });
-      expect(parse(res)).toEqual({ ok: true, id: 'mytools', removed: true });
+      expect(parse(res)).toEqual({ ok: true, id: 'mytools', removed: true, codexMcpRefreshed: true, note: '已保存。新建或重启的 Agent 会话使用新配置。' });
       expect(store.has('mytools')).toBe(false);
       expect(afterMutate).toHaveBeenCalledTimes(1);
     });
@@ -210,9 +212,21 @@ describe('beatrice_mcp MCP server', () => {
         name: 'remove_custom_mcp',
         arguments: { id: 'never-existed' },
       });
-      expect(parse(res1)).toEqual({ ok: true, id: 'never-existed', removed: true });
-      expect(parse(res2)).toEqual({ ok: true, id: 'never-existed', removed: true });
+      expect(parse(res1)).toEqual({ ok: true, id: 'never-existed', removed: true, codexMcpRefreshed: true, note: '已保存。新建或重启的 Agent 会话使用新配置。' });
+      expect(parse(res2)).toEqual({ ok: true, id: 'never-existed', removed: true, codexMcpRefreshed: true, note: '已保存。新建或重启的 Agent 会话使用新配置。' });
       expect(afterMutate).toHaveBeenCalledTimes(2);
     });
   });
+});
+
+
+it('reports deferred refresh and SSE support instead of promising immediate Codex availability', async () => {
+  const { deps, afterMutate } = makeDeps();
+  afterMutate.mockResolvedValue({ codexMcpRefreshed: false });
+  const client = await connect(deps);
+  const result = parse(await client.callTool({name: 'add_custom_mcp', arguments: {...HTTP_CONFIG, transport: 'sse'}}));
+  expect(result.codexMcpRefreshed).toBe(false);
+  expect(result.note).toContain('当前任务结束');
+  expect(result.note).toContain('Codex 不支持');
+  await client.close();
 });

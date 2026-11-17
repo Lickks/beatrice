@@ -103,7 +103,8 @@ import {
   updateCustomMcpServer,
   validateCustomMcpConfig,
 } from '../maker-host/custom-mcp-store.js';
-import { getBuiltinMcpServerNames, refreshCustomMcpProviders } from './custom-mcp-registry.js';
+import { applyCustomMcpChanges } from './custom-mcp-changes.js';
+import { getBuiltinMcpServerNames } from './custom-mcp-registry.js';
 import {
   readChatHistoryMessages,
   type ChatHistoryReaderDeps,
@@ -657,7 +658,7 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
         create: createCustomMcpServer,
         update: updateCustomMcpServer,
         remove: deleteCustomMcpServer,
-        afterMutate: refreshCustomMcpProviders,
+        afterMutate: applyCustomMcpChanges,
       }),
     }),
   });

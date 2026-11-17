@@ -227,3 +227,18 @@ describe('CustomMcpProvider — stdio transport', () => {
     expect(() => remote.appServerConfig()).toThrow();
   });
 });
+
+
+it('remote Codex header snapshot honors a custom Authorization header over the stored bearer', () => {
+  const p = make({ headers: { Authorization: 'Custom test' } }, 'ignored');
+  const out = p.toCodexSessionConfig(ctx);
+  expect(out['mcp_servers.mytools.http_headers']).toEqual({ Authorization: 'Custom test' });
+});
+
+
+it('Authorization header precedence is case insensitive in both engine transports', () => {
+  const p = make({ headers: { AUTHORIZATION: 'Custom test' } }, 'ignored');
+  expect(p.toClaudeSdkConfig(ctx)).toEqual({ type: 'http', url: 'https://example.com/mcp', headers: { AUTHORIZATION: 'Custom test' } });
+  expect(p.toCodexSessionConfig(ctx)['mcp_servers.mytools.http_headers']).toEqual({ AUTHORIZATION: 'Custom test' });
+  expect(p.toCodexMcpConfig(ctx)).not.toHaveProperty('bearerTokenEnvVar');
+});

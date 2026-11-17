@@ -7,13 +7,13 @@ import type { CustomMcpConfig } from '@/../shared/customMcp';
 
 import { McpServerDialog } from '../McpServerDialog';
 
-const api = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), read: vi.fn(), error: vi.fn() }));
+const api = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), read: vi.fn(), error: vi.fn(), success: vi.fn() }));
 vi.mock('@/lib/customMcpServers', () => ({
   createCustomMcpServer: api.create,
   updateCustomMcpServer: api.update,
   readCustomMcpToken: api.read,
 }));
-vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: api.error } }));
+vi.mock('@/lib/toast', () => ({ toast: { success: api.success, error: api.error } }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 const initial = {
   id: 'custom_original',
@@ -30,8 +30,8 @@ const change = (name: string, value: string) =>
   fireEvent.change(field(name), { target: { value } });
 beforeEach(() => {
   vi.clearAllMocks();
-  api.create.mockResolvedValue(undefined);
-  api.update.mockResolvedValue(undefined);
+  api.create.mockResolvedValue({ codexMcpRefreshed: true });
+  api.update.mockResolvedValue({ codexMcpRefreshed: true });
   api.read.mockResolvedValue(null);
 });
 afterEach(() => {
@@ -256,4 +256,20 @@ describe('McpServerDialog — stdio 保存', () => {
         .value,
     ).toBe('BLENDER_HOST');
   });
+});
+
+
+it('explains SSE support before saving', () => {
+  render(<McpServerDialog initial={initial} onSaved={vi.fn()} onClose={vi.fn()} />);
+  expect(screen.getByText('settings.mcp.sseClaudeOnly')).toBeTruthy();
+});
+
+
+it('shows deferred status when saving while Codex is busy', async () => {
+  api.create.mockResolvedValue({ codexMcpRefreshed: false });
+  render(<McpServerDialog onSaved={vi.fn()} onClose={vi.fn()} />);
+  change('name', 'probe');
+  change('url', 'https://example.test/mcp');
+  fireEvent.click(save());
+  await waitFor(() => expect(api.success).toHaveBeenCalledWith('settings.mcp.toast.deferred'));
 });

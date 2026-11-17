@@ -148,7 +148,7 @@ function sendSuccess(source = 'test'): AgentInputSendResult {
  * 下方源码断言锁住);restart 的实现由用例注入(默认模拟 register 的 close
  * cleanup:onSessionClosed)。
  */
-function createRestartHarness() {
+function createRestartHarness(session = { remoteHostId: null as string | null, workDir: '/repo' }) {
   let running = false;
   let busyOtherSession = false;
   const projections: AgentInputProjection[] = [];
@@ -201,7 +201,7 @@ function createRestartHarness() {
     hasPendingCredentialSwitch: createDeferredRestartQueueGate({
       hasPendingCredentialSwitchEntry: () => false,
       isDeferredRestartPending: () => service.isPending(),
-      listActiveSessions: () => [{ id: SID, agentKind: 'codex', remoteHostId: null }],
+      listActiveSessions: () => [{ id: SID, agentKind: 'codex', ...session }],
     }),
     emitProjection: (projection) => {
       projections.push(projection);
@@ -435,4 +435,32 @@ describe('register.ts 真实接线经由共享工厂(源码断言,#2506)', () =>
     );
     expect(wakeBlock.slice(0, 300)).toContain('inputCoordinator.wakeSession(sessionId, reason)');
   });
+});
+
+
+it.each([
+  { remoteHostId: 'awb', workDir: 'awb://ws' },
+  { remoteHostId: 'box', workDir: 'ssh://box/srv/app' },
+])('remote project $workDir: pending refresh blocks follow-ups and wakes them after restart', async (session) => {
+  const h = createRestartHarness(session);
+  try {
+    h.service.schedule('custom MCP');
+    h.coordinator.enqueue(h.SID, makeItem('remote-follow-up', 'after refresh'));
+    await flush();
+    expect(h.sendToAgent).not.toHaveBeenCalled();
+    await h.service.flushBeforeLocalCodexSessionStart();
+    await flush();
+    expect(h.service.isPending()).toBe(false);
+    expect(h.sendToAgent).toHaveBeenCalledOnce();
+  } finally { h.service.clear(); }
+});
+
+
+it('does not gate a remote runtime without a Server-backed project mapping', () => {
+  const gate = createDeferredRestartQueueGate({
+    hasPendingCredentialSwitchEntry: () => false,
+    isDeferredRestartPending: () => true,
+    listActiveSessions: () => [{ id: 'external', agentKind: 'codex', remoteHostId: 'external' }],
+  });
+  expect(gate('external')).toBe(false);
 });

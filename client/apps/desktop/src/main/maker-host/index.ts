@@ -226,7 +226,7 @@ import {
   withRehydrateCloseSuppressed,
 } from './rehydrateCloseSuppression.js';
 import { freezeSessionProviderAtStart, hydrateSessionProvider } from './session-provider-store.js';
-import { prepareLocalCodexCredentialModeSwitch } from './codex-credential-switch.js';
+import { isCodexSessionOnSwitchingHost, prepareLocalCodexCredentialModeSwitch } from './codex-credential-switch.js';
 import { createDesktopOrcaTeamStoreAdapter } from './orcaTeamStoreAdapter.js';
 import { captureOrcaLeadHistoryReader } from './orcaLeadHistoryReader.js';
 import { broadcastOrcaWorkerChanged } from './orcaWorkerBroadcast.js';
@@ -1906,10 +1906,10 @@ export function getMaker(): Maker {
           }
         },
         onBeforeStart: async ({ agentKind, workingDir, remoteHostId }) => {
-          // 延迟记忆重启 pending 时,本地 Codex 新会话加入 shared host 前先尝试
+          // 延迟重启 pending 时,参与重启的 Codex 新会话启动前先尝试
           // 兑现(其它会话全空闲才会真的重启;仍 busy 则放行,残余窗口见
           // deferredCodexRestart.ts 模块注释)。
-          if (agentKind === 'codex' && !remoteHostId) {
+          if (isCodexSessionOnSwitchingHost({ agentKind, workDir: workingDir, remoteHostId }, undefined)) {
             await _beforeLocalCodexSessionStartHook?.();
           }
           // SSH remote 的 workingDir 属于远端文件系统，本机不能为它创建兼容链接。

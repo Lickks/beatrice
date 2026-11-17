@@ -14,7 +14,7 @@
 
 import { customMcpSecretStorageKey } from '@/../shared/providerSecrets';
 
-import type { CustomMcpConfig } from '@/../shared/customMcp';
+import type { CustomMcpConfig, CustomMcpChangeResult } from '@/../shared/customMcp';
 
 /** 读取该 MCP 本机已存的明文 token；无 / 读失败返回 null。用于编辑态回填。 */
 export async function readCustomMcpToken(mcpId: string): Promise<string | null> {
@@ -36,7 +36,7 @@ export async function listCustomMcpServers(): Promise<CustomMcpConfig[]> {
 export async function createCustomMcpServer(
   config: CustomMcpConfig,
   token: string,
-): Promise<void> {
+): Promise<CustomMcpChangeResult> {
   await window.electronAPI.maker.createCustomMcpServer(config);
   const t = token.trim();
   if (t) {
@@ -57,12 +57,8 @@ export async function createCustomMcpServer(
   }
   // 第二次 invalidateCodex：消除「配置 IPC 完成→token 落盘」之间的竞态窗口——
   // 若 Codex 在该窗口内重建环境，会读到写入前的旧/空 token；token 落盘后再失效一次，
-  // 确保下个 Codex 会话读到正确 token。best-effort，失败不阻断。
-  try {
-    await window.electronAPI.maker.refreshCustomMcpCodex();
-  } catch {
-    /* best-effort */
-  }
+  // 返回本次刷新状态，忙碌时由 main 登记延后处理。
+  return window.electronAPI.maker.refreshCustomMcpCodex();
 }
 
 /**
@@ -75,8 +71,8 @@ export async function updateCustomMcpServer(
   config: CustomMcpConfig,
   token: string,
   clearToken: boolean,
-): Promise<void> {
-  await window.electronAPI.maker.updateCustomMcpServer(config);
+): Promise<CustomMcpChangeResult> {
+  let result = await window.electronAPI.maker.updateCustomMcpServer(config);
   const t = token.trim();
   let tokenChanged = false;
   if (t) {
@@ -99,20 +95,18 @@ export async function updateCustomMcpServer(
   }
   // 仅 token 实际发生变化时才触发第二次 invalidateCodex，消除竞态窗口（同 create 路径）。
   if (tokenChanged) {
-    try {
-      await window.electronAPI.maker.refreshCustomMcpCodex();
-    } catch {
-      /* best-effort */
-    }
+    result = await window.electronAPI.maker.refreshCustomMcpCodex();
   }
+  return result;
 }
 
 /** 删除：先删配置，再清 token（幂等，失败忽略）。 */
-export async function deleteCustomMcpServer(mcpId: string): Promise<void> {
-  await window.electronAPI.maker.deleteCustomMcpServer(mcpId);
+export async function deleteCustomMcpServer(mcpId: string): Promise<CustomMcpChangeResult> {
+  const result = await window.electronAPI.maker.deleteCustomMcpServer(mcpId);
   try {
     await window.electronAPI.safeStorageRemove(customMcpSecretStorageKey(mcpId));
   } catch {
     /* token 清理失败无害：孤儿 .enc 不会被任何 provider 引用。 */
   }
+  return result;
 }

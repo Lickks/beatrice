@@ -8,6 +8,8 @@
  * 本工厂接线。
  */
 
+import { isCodexSessionOnSwitchingHost } from '../maker-host/codex-credential-switch.js';
+
 /** onApplied 唤醒的 wake reason,coordinator 日志与测试断言共用同一常量。 */
 export const DEFERRED_RESTART_WAKE_REASON = 'deferred-codex-restart-applied';
 
@@ -15,12 +17,13 @@ interface GateSessionShape {
   id: string;
   agentKind: string;
   remoteHostId?: string | null;
+  workDir?: string | null;
 }
 
 /**
  * coordinator 的 hasPendingCredentialSwitch 谓词:
  *  1. 延迟凭证切换登记表里有该会话 → 挡;
- *  2. 延迟 Codex 重启 pending 期间,本地 Codex live 会话 → 挡 —— 否则排队消息
+ *  2. 延迟 Codex 重启 pending 期间,本地及 AWB / SSH 项目的 Codex live 会话 → 挡 —— 否则排队消息
  *     在旧 host 上接续开新 turn,重启被无限顺延(review P1 2026-07-23)。未
  *     spawn / 已关闭的会话不挡:fresh spawn 本来就读新设置。
  * maker 是 dynamic facade,owner 边界窗口 listActiveSessions 会抛 → 按不挡
@@ -36,7 +39,7 @@ export function createDeferredRestartQueueGate(deps: {
     if (!deps.isDeferredRestartPending()) return false;
     try {
       const session = deps.listActiveSessions().find((s) => s.id === sessionId);
-      return !!session && session.agentKind === 'codex' && !session.remoteHostId;
+      return !!session && isCodexSessionOnSwitchingHost(session, undefined);
     } catch {
       return false;
     }

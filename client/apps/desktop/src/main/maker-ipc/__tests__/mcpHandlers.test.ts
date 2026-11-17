@@ -56,9 +56,8 @@ function mountDb(): void {
 
 function makeDeps(over: Partial<McpHandlerDeps> = {}): McpHandlerDeps {
   return {
-    refreshProviders: vi.fn(async () => {}),
-    broadcastChanged: vi.fn(() => {}),
-    invalidateCodex: vi.fn(async () => {}),
+    applyChanges: vi.fn(async () => ({ codexMcpRefreshed: true })),
+    getReservedMcpIds: () => [],
     ...over,
   };
 }
@@ -86,29 +85,24 @@ describe('mcp:custom:* CRUD handlers', () => {
     registerMcpHandlers(harness, deps);
 
     const res = await harness.invoke(MAKER_INVOKE.MCP_CUSTOM_CREATE, validConfig);
-    expect(res).toEqual({ ok: true });
+    expect(res).toEqual({ ok: true, codexMcpRefreshed: true });
     expect(await listCustomMcpServers()).toHaveLength(1);
-    expect(deps.refreshProviders).toHaveBeenCalledOnce();
-    expect(deps.broadcastChanged).toHaveBeenCalledOnce();
+    expect(deps.applyChanges).toHaveBeenCalledOnce();
     // Codex 侧失效:让新 codex 会话按新 MCP 配置重 spawn。
-    expect(deps.invalidateCodex).toHaveBeenCalledOnce();
   });
 
-  it('a failing invalidateCodex does not fail the CRUD (best-effort)', async () => {
+  it('returns deferred refresh status after a successful durable save', async () => {
     mountDb();
     const harness = new IpcHarness();
-    const deps = makeDeps({
-      invalidateCodex: vi.fn(async () => {
-        throw new Error('busy codex session');
-      }),
-    });
+    const deps = makeDeps({ applyChanges: vi.fn(async () => ({ codexMcpRefreshed: false })) });
     registerMcpHandlers(harness, deps);
-    // CRUD 已落库,Codex 失效抛错被吞,仍返回 ok。
     await expect(harness.invoke(MAKER_INVOKE.MCP_CUSTOM_CREATE, validConfig)).resolves.toEqual({
-      ok: true,
+      ok: true, codexMcpRefreshed: false,
     });
     expect(await listCustomMcpServers()).toHaveLength(1);
-    expect(deps.invalidateCodex).toHaveBeenCalledOnce();
+    await expect(harness.invoke(MAKER_INVOKE.MCP_CUSTOM_REFRESH)).resolves.toEqual({
+      ok: true, codexMcpRefreshed: false,
+    });
   });
 
   it('rejects invalid config (bad url) with INVALID_PARAMS and does not write', async () => {
@@ -121,7 +115,7 @@ describe('mcp:custom:* CRUD handlers', () => {
       harness.invoke(MAKER_INVOKE.MCP_CUSTOM_CREATE, { ...validConfig, url: 'ftp://x' }),
     ).rejects.toThrow(/INVALID_PARAMS/);
     expect(await listCustomMcpServers()).toEqual([]);
-    expect(deps.refreshProviders).not.toHaveBeenCalled();
+    expect(deps.applyChanges).not.toHaveBeenCalled();
   });
 
   it('rejects duplicate id with ALREADY_EXISTS', async () => {
@@ -150,11 +144,11 @@ describe('mcp:custom:* CRUD handlers', () => {
     registerMcpHandlers(harness, deps);
     await harness.invoke(MAKER_INVOKE.MCP_CUSTOM_CREATE, validConfig);
     const res = await harness.invoke(MAKER_INVOKE.MCP_CUSTOM_DELETE, 'mytools');
-    expect(res).toEqual({ ok: true });
+    expect(res).toEqual({ ok: true, codexMcpRefreshed: true });
     expect(await listCustomMcpServers()).toEqual([]);
     // 再删一次(不存在)仍 ok。
     await expect(harness.invoke(MAKER_INVOKE.MCP_CUSTOM_DELETE, 'mytools')).resolves.toEqual({
-      ok: true,
+      ok: true, codexMcpRefreshed: true,
     });
   });
 

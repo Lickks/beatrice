@@ -36,3 +36,8 @@ export interface CustomMcpConfig {
   /** 命令的额外环境变量。仅 stdio 使用。 */
   env?: Record<string, string>;
 }
+
+/** Whether new Codex sessions can already use the saved snapshot. */
+export interface CustomMcpChangeResult {
+  codexMcpRefreshed: boolean;
+}

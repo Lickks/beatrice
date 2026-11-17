@@ -4054,6 +4054,7 @@
       }
     },
     "mcp": {
+      "sseClaudeOnly": "SSE is supported only by Claude. For Codex, use the Streamable HTTP endpoint provided by the service.",
       "title": "External tools",
       "subtitle": "Connect your own MCP servers: remote HTTP / Streamable HTTP / SSE services, or a local command (stdio).",
       "cancel": "Cancel",
@@ -4103,6 +4104,7 @@
         "argsTooLong": "Up to 64 arguments, each line at most 4000 characters"
       },
       "toast": {
+        "deferred": "Saved. Codex will refresh automatically after the current task finishes.",
         "created": "MCP server added",
         "updated": "MCP server updated",
         "deleted": "MCP server deleted",

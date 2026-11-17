@@ -2,23 +2,24 @@ import { isCredentialModeSwitchBusyError } from '../maker-host/codex-credential-
 
 /**
  * DeferredCodexRestartService —— 全局 Codex 软重启的「延迟兑现」登记。
+ * 队列门、忙闲探测和唤醒名单与真实重启共用 isCodexSessionOnSwitchingHost，覆盖本机及 AWB / SSH 项目。
  *
  * 背景:Memory 设置是 Codex shared app-server 的 spawn-time 状态,改动后要靠一次
- * 软重启让**存活**的本地 Codex 会话换到新状态。旧行为在任何本地 Codex 会话跑
+ * 软重启让**存活**的参与重启的 Codex 会话换到新状态。旧行为在任何参与重启的 Codex 会话跑
  * turn 时直接拒绝整个设置变更(CREDENTIAL_SWITCH_BUSY 裸 toast),与
  * PendingCredentialSwitchService 已确立的「切换永远成功,只是生效时机不同」语义
  * 相悖(2026-07-04 拍板)。新语义:设置立即落盘、manager 状态立即翻转(新会话
- * 立刻按新值注入),存活会话的 native 热推 + 软重启登记到这里,在所有本地 Codex
+ * 立刻按新值注入),存活会话的 native 热推 + 软重启登记到这里,在所有参与重启的 Codex
  * 会话空闲后自动补做。
  *
  * 兑现路径(与 PendingCredentialSwitchService 同款结构):
  *   turn done/error / 会话关闭(register.ts 接线)→ onSessionSettled:
- *     仍有本地 Codex 会话在 turn 内 → 静默保留 pending,等下一个边界;
+ *     仍有参与重启的 Codex 会话在 turn 内 → 静默保留 pending,等下一个边界;
  *     全部空闲 → 先执行登记的 applyRuntime(native setMemory 热推,此刻无
  *     in-flight turn 可打扰),再 restartCodexAfterAuthModeChange(关会话 +
  *     dispose host,下一次发送按新设置重建),最后 onApplied 唤醒被 pending 门
  *     挡住的输入队列。
- *   排队门:pending 期间本地 Codex live 会话的输入队列被 coordinator 的
+ *   排队门:pending 期间参与重启的 Codex live 会话的输入队列被 coordinator 的
  *     hasPendingCredentialSwitch 谓词(register.ts 扩展)挡住 —— 否则排队消息
  *     会在旧 host 上接续开新 turn,重启被无限顺延(review P1 2026-07-23)。
  *     未 spawn 的会话不挡:fresh spawn 本来就读新设置。
@@ -38,13 +39,13 @@ export interface DeferredCodexRestartDeps {
   /** 实际执行软重启(maker-host restartCodexAfterAuthModeChange)。busy 时抛 CredentialModeSwitchBusyError。 */
   restart: () => Promise<void>;
   /**
-   * 兑现前置探测:仍有本地 Codex 会话在 turn 内时跳过本轮,避免注定失败的
+   * 兑现前置探测:仍有参与重启的 Codex 会话在 turn 内时跳过本轮,避免注定失败的
    * close 尝试刷 warn 日志。探测与真正兑现之间存在竞态窗口 —— restart 内部的
    * busy fail-closed 是正确性兜底,这里只是降噪。
    */
   hasBusyLocalCodexSession: () => boolean;
   /**
-   * 兑现前采集当前本地 Codex live 会话 id —— restart 会把它们全部关闭,收口后
+   * 兑现前采集当前参与重启的 Codex live 会话 id —— restart 会把它们全部关闭,收口后
    * 通过 onApplied 逐个唤醒(它们的输入队列此前被 pending 门挡着,漏唤 = 冻结)。
    */
   listLocalCodexSessionIds: () => string[];
@@ -123,7 +124,7 @@ export class DeferredCodexRestartService {
   }
 
   /**
-   * 新本地 Codex 会话加入 shared host **之前**的兑现尝试(maker-host
+   * 新参与重启的 Codex 会话加入 shared host **之前**的兑现尝试(maker-host
    * lifecycleHooks.onBeforeStart 接线)。此刻其它会话若已全部空闲,先兑现再放行,
    * 新会话直接在新状态的 fresh host 上起跑;仍有会话 busy 则立即放行不阻塞
    * (残余窗口:该新会话在旧 native 状态的 host 上运行,直至兑现后被关闭重建,
@@ -146,7 +147,7 @@ export class DeferredCodexRestartService {
   }
 
   /**
-   * 当前被 pending 门挡住派发的本地 Codex live 会话名单。立即路径覆盖 pending
+   * 当前被 pending 门挡住派发的参与重启的 Codex live 会话名单。立即路径覆盖 pending
    * 登记时,调用方在 prepare 关会话**前**采集,clear 后逐个补唤醒 —— 门谓词变
    * false 不会自己触发 drain,漏唤 = 队列停到下一次无关唤醒(review P1
    * 2026-07-23)。无 pending 时为空;facade 边界窗口抛错按空处理。
@@ -314,7 +315,7 @@ export interface MemoryChangeWithCodexRestartDeps {
  * 收口矩阵:
  *  - prepare 成功 → persist → applyRuntime → finalize(finalize 失败仅 warn:
  *    设置已提交,下一次 Codex spawn 仍读新值,不能让 main/renderer 各持一个值);
- *  - prepare 抛**明确的 busy**(本地 Codex 会话在 turn 内)→ persist 照常提交 +
+ *  - prepare 抛**明确的 busy**(参与重启的 Codex 会话在 turn 内)→ persist 照常提交 +
  *    scheduleDeferredRestart(applyRuntime 延迟到兑现时),返回
  *    codexRestartDeferred: true 供 UI 提示「任务结束后对运行中会话生效」;
  *  - prepare 其它失败(并发凭证切换在飞 / 空闲会话 close 异常)→ 原样上抛,

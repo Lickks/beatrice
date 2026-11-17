@@ -9,8 +9,7 @@
  * 不能含 . 或 /)。配置经 maker IPC 入 localDb;token 经 safeStorage 存(见 lib/customMcpServers)。
  * 编辑态回填后清空 token 会清除，回填前空值保留;id 不可改。颜色全走主题 token。
  *
- * 说明:token 只用于 http/sse —— Claude 端合成 Authorization: Bearer;Codex 端只支持
- * Bearer 型鉴权,用户自定义的非 Bearer header 仅 Claude 生效。stdio 没有鉴权概念,
+ * 说明:token 和自定义请求头用于远程 HTTP MCP；SSE 配置仅 Claude 支持。stdio 没有鉴权概念,
  * 需要的密钥/口令走 env 字段,由用户自己决定放什么。
  */
 
@@ -208,11 +207,11 @@ export function McpServerDialog({ initial, existingIds, onSaved, onClose }: McpS
         // clearToken=true：只有在 token 已加载（hasToken=true）且字段被清空时才撤销鉴权；
         // 若 token 字段为空但 hasToken=false（async 回填尚未完成），则保留已存 token。
         const clearToken = hasToken && !token.trim();
-        await updateCustomMcpServer(config, token, clearToken);
-        toast.success(t('settings.mcp.toast.updated'));
+        const result = await updateCustomMcpServer(config, token, clearToken);
+        toast.success(t(result.codexMcpRefreshed ? 'settings.mcp.toast.updated' : 'settings.mcp.toast.deferred'));
       } else {
-        await createCustomMcpServer(config, token);
-        toast.success(t('settings.mcp.toast.created'));
+        const result = await createCustomMcpServer(config, token);
+        toast.success(t(result.codexMcpRefreshed ? 'settings.mcp.toast.created' : 'settings.mcp.toast.deferred'));
       }
       onSaved();
     } catch (e) {
@@ -325,6 +324,11 @@ export function McpServerDialog({ initial, existingIds, onSaved, onClose }: McpS
               </div>
             </fieldset>
 
+            {transport === 'sse' && (
+              <p role="status" className="text-13 leading-relaxed text-[var(--text-secondary)]">
+                {t('settings.mcp.sseClaudeOnly')}
+              </p>
+            )}
             {transport !== 'stdio' && (
               <div className="flex flex-col gap-4 rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--surface)] p-4">
                 <FormField

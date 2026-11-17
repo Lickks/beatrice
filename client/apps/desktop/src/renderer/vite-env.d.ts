@@ -5070,13 +5070,13 @@ interface ElectronAPI {
     }>;
     createCustomMcpServer: (
       config: import('../shared/customMcp').CustomMcpConfig,
-    ) => Promise<{ ok: true }>;
+    ) => Promise<{ ok: true; codexMcpRefreshed: boolean }>;
     updateCustomMcpServer: (
       config: import('../shared/customMcp').CustomMcpConfig,
-    ) => Promise<{ ok: true }>;
-    deleteCustomMcpServer: (mcpId: string) => Promise<{ ok: true }>;
+    ) => Promise<{ ok: true; codexMcpRefreshed: boolean }>;
+    deleteCustomMcpServer: (mcpId: string) => Promise<{ ok: true; codexMcpRefreshed: boolean }>;
     /** token-only 后置刷新：safeStorage write/remove 完成后调用，消除竞态窗口。 */
-    refreshCustomMcpCodex: () => Promise<{ ok: true }>;
+    refreshCustomMcpCodex: () => Promise<{ ok: true; codexMcpRefreshed: boolean }>;
     /** 自定义 MCP 变更广播订阅（返回 off）。 */
     onMcpChanged: (cb: () => void) => () => void;
     onMyIssuesChanged: (cb: () => void) => () => void;
