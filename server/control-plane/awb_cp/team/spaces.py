@@ -67,6 +67,7 @@ from awb_cp.team.core import (
     ok,
     parse_position,
     publish,
+    record_activity,
     require_admin,
     require_member,
     space_member_ids,
@@ -84,6 +85,14 @@ MAX_TEXT = 20000
 CANDIDATE_LIMIT = 20
 MAX_DISPLAY_NAME = 100
 PIN_TYPES = ("issue", "project", "view")
+#: 角色等级：新角色等级低于旧角色才算降级
+ROLE_LEVEL = {ROLE_MEMBER: 0, ROLE_ADMIN: 1, ROLE_OWNER: 2}
+#: 团队空间 settings 认得的键（写入方：桌面「代码 / 唤醒 / 通用」设置页；读取方：vcs、wakeups、triggers、runs、issues）。
+#: 不在这里的键一律 400，免得拼错的开关静默保存、什么也不生效。
+SPACE_SETTING_KEYS = frozenset({
+    "auto_archive_days", "pr_merge_status", "vcs_pr_sidebar", "vcs_auto_link", "vcs_co_author",
+    "system_wakeup_child_done", "system_wakeup_child_done_instruction",
+})
 
 #: Multica server/internal/handler/reserved_slugs.json，品牌名换成 beatrice
 RESERVED_SLUGS = frozenset(
@@ -419,6 +428,9 @@ def update_space_row(session: Session, space_id: str, user_id: str, body: dict[s
     if "settings" in body:
         if not isinstance(body["settings"], dict):
             raise TeamError("settings must be an object", "team_settings_invalid")
+        unknown = sorted(set(body["settings"]) - SPACE_SETTING_KEYS)
+        if unknown:
+            raise TeamError(f"unknown space setting: {unknown[0]}", "team_settings_invalid")
         days = body["settings"].get("auto_archive_days")
         if days is not None and (isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 365):
             raise TeamError("auto_archive_days must be an integer from 1 to 365, or null to turn it off",
@@ -469,15 +481,30 @@ def add_member_row(session: Session, space_id: str, actor_id: str, user_id: str,
     return insert_member(session, space_id, target, role, actor_type=ACTOR_MEMBER, actor_id=actor_id)
 
 
+def is_demotion(old_role: str | None, new_role: str) -> bool:
+    """新角色等级低于旧角色；不在空间里（old_role 为 None）的不算降级。"""
+    return old_role is not None and ROLE_LEVEL[new_role] < ROLE_LEVEL[old_role]
+
+
+def role_change_allowed(user: cm.User, old_role: str | None, new_role: str) -> bool:
+    """加入或改成某个角色，要求账号启用中；只有降级不要求，停用的 owner 离职后仍能被降下来。"""
+    return bool(user.active) or is_demotion(old_role, new_role)
+
+
 def set_member_role(session: Session, space_id: str, target: tm.TeamMember, role: str, *, actor_type: str,
                     actor_id: str) -> dict[str, Any]:
-    """改角色。降级 owner 时至少还留一个启用中的 owner。调用方已判过权限。"""
+    """改角色。降级 owner 时至少还留一个启用中的 owner；角色有变化才记空间动态。调用方已判过权限和目标账号。"""
     if role != ROLE_OWNER:
         _keep_an_owner(session, target)
+    previous = target.role
     target.role = role
     view = member_view(target, session.get(cm.User, target.user_id))
     publish(session, "member:updated", {"member": view}, space_id=space_id, actor_type=actor_type,
             actor_id=actor_id)
+    if previous != role:
+        record_activity(session, space_id=space_id, issue_id=None, actor_type=actor_type, actor_id=actor_id,
+                        action="member_role_changed",
+                        details={"user_id": target.user_id, "from_role": previous, "to_role": role})
     return view
 
 
@@ -613,6 +640,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 raise TeamError("invalid member role", "team_role_invalid")
             if ROLE_OWNER in (target.role, role) and my_role != ROLE_OWNER:
                 raise TeamForbidden("only an owner can change owner roles", "team_owner_required")
+            if not role_change_allowed(session.get(cm.User, user_id), target.role, role):
+                raise TeamNotFound("user not found", "team_user_not_found")
             return ok(set_member_role(session, space_id, target, role, actor_type=ACTOR_MEMBER,
                                       actor_id=user["id"]))
 

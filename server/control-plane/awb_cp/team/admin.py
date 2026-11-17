@@ -33,7 +33,7 @@ from awb_cp.team.core import (
 from awb_cp.team.employees import archive_row, delete_employee_flow, restore_row, transfer_row
 from awb_cp.team.pricing import estimate_cost
 from awb_cp.team.runs import ACTIVE, PENDING
-from awb_cp.team.spaces import _remove_member, delete_space_flow, insert_member, set_member_role
+from awb_cp.team.spaces import _remove_member, delete_space_flow, insert_member, role_change_allowed, set_member_role
 from awb_cp.team.usage import TOKEN_FIELDS
 
 LIVE_RUN = PENDING + ACTIVE
@@ -357,7 +357,7 @@ def space_get(ctx: TeamContext, space_id: str) -> dict[str, Any]:
 def member_set(ctx: TeamContext, space_id: str, user_id: str, role: str) -> dict[str, Any]:
     """指定 / 调整成员角色。不是成员就加入。
 
-    加入或提升为 owner 要求目标是启用中的真人；已经在里面的人降级不要求启用（owner 离职后要能把他降下来）。
+    加入或改成某个角色要求目标是启用中的真人；只有降级不要求启用（owner 离职后要能把他降下来）。
     """
     if role not in ROLES:
         raise TeamError("invalid member role", "team_role_invalid")
@@ -365,8 +365,8 @@ def member_set(ctx: TeamContext, space_id: str, user_id: str, role: str) -> dict
         _space(session, space_id)
         user = session.get(cm.User, user_id)
         member = session.get(tm.TeamMember, (space_id, user_id))
-        demoting = member is not None and role != ROLE_OWNER
-        if user is None or user.kind != USER_KIND_HUMAN or not (user.active or demoting):
+        if user is None or user.kind != USER_KIND_HUMAN or not role_change_allowed(
+                user, member.role if member is not None else None, role):
             raise TeamNotFound("user not found", "team_user_not_found")
         if member is None:
             insert_member(session, space_id, user, role, **ACTOR)
