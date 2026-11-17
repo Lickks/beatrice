@@ -327,6 +327,7 @@
     "squadEvaluated": "{{who}} (leader of {{squad}}) evaluated: {{outcome}}",
     "squadEvaluatedReason": "{{who}} (leader of {{squad}}) evaluated: {{outcome}} — {{reason}}",
     "ownerTransferred": "{{who}} transferred ownership of {{employee}} to {{to}}",
+    "memberRoleChanged": "{{who}} changed {{member}}'s role from {{from}} to {{to}}",
     "other": "{{who}}: {{action}}",
     "duplicateMarked": "{{who}} marked this issue as a duplicate of {{identifier}}",
     "duplicateUnmarked": "{{who}} unmarked this issue as a duplicate of {{identifier}}",

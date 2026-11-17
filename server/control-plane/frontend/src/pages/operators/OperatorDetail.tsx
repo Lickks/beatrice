@@ -317,9 +317,9 @@ export default function OperatorDetail({
       />
       <ConfirmDialog
         open={confirm === "archive"}
-        title={ai ? `归档员工 ${title}？` : `归档 ${operator.username}？`}
-        body={ai ? AI_CONFIRM_BODY.archive : <>{CONFIRM_BODY.archive}<HumanImpact team={operator.team} /></>}
-        confirmLabel={ai ? "确认归档员工" : "确认归档"}
+        title={`归档 ${operator.username}？`}
+        body={<>{CONFIRM_BODY.archive}<HumanImpact team={operator.team} /></>}
+        confirmLabel="确认归档"
         danger
         busy={busy}
         onConfirm={() => { setConfirm(null); void setLife("archived"); }}
@@ -339,7 +339,7 @@ export default function OperatorDetail({
         open={confirm === "delete"}
         title={ai ? `删除员工 ${title}` : "永久删除账号"}
         body={ai
-          ? (orphan ? "所在团队空间已删除，只清理节点上的 Linux 用户和工位，不可恢复。归属节点离线时删不掉，等节点恢复后再删。" : `${AI_CONFIRM_BODY.delete}归属节点离线时删不掉，等节点恢复后再删。`)
+          ? "所在团队空间已删除，只清理节点上的 Linux 用户和工位，不可恢复。归属节点离线时删不掉，等节点恢复后再删。"
           : "账号连同归属节点上的全部数据（工作区文件、会话记录、Linux 用户）一并永久删除，不可恢复。归属节点离线时删不掉，等节点恢复后再删。"}
         confirmLabel={ai ? "删除员工" : "永久删除"}
         danger

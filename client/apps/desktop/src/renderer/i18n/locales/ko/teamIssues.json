@@ -322,6 +322,7 @@
     "squadEvaluated": "{{who}}({{squad}} 리더)이(가) 평가했습니다: {{outcome}}",
     "squadEvaluatedReason": "{{who}}({{squad}} 리더)이(가) 평가했습니다: {{outcome}} — {{reason}}",
     "ownerTransferred": "{{who}}이(가) {{employee}}의 소유권을 {{to}}에게 이전했습니다",
+    "memberRoleChanged": "{{who}}이(가) {{member}}의 역할을 {{from}}에서 {{to}}(으)로 바꿨습니다",
     "other": "{{who}}: {{action}}",
     "duplicateMarked": "{{who}}이(가) 이 이슈를 {{identifier}}의 중복으로 표시했습니다",
     "duplicateUnmarked": "{{who}}이(가) 이 이슈의 {{identifier}} 중복 표시를 해제했습니다",

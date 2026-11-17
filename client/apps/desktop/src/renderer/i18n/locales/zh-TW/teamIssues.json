@@ -322,6 +322,7 @@
     "squadEvaluated": "{{who}}（{{squad}} 隊長）評估：{{outcome}}",
     "squadEvaluatedReason": "{{who}}（{{squad}} 隊長）評估：{{outcome}}——{{reason}}",
     "ownerTransferred": "{{who}} 把 {{employee}} 的擁有者轉給了 {{to}}",
+    "memberRoleChanged": "{{who}} 把 {{member}} 的角色從 {{from}} 改為 {{to}}",
     "other": "{{who}}：{{action}}",
     "duplicateMarked": "{{who}} 把這個任務標記為 {{identifier}} 的重複",
     "duplicateUnmarked": "{{who}} 取消了這個任務對 {{identifier}} 的重複標記",
