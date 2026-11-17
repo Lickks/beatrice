@@ -150,3 +150,17 @@ def test_member_breakdown_matches_node_ledger_including_internal_calls(tmp_path)
     assert sum(r["total_tokens"] for r in personal["daily_by_engine_model"]) == 30
     assert sum(r["total_tokens"] for r in node["daily_by_engine_model"]) == 100
     assert node["tasks"] == [] and node["task_daily"] == []
+
+
+def test_returned_account_merges_old_and_new_ledger_rows(personal_app):
+    _, svc, user, _, home, _ = personal_app
+    leader_config(svc, home, user_id=user["id"], save=True)
+    def call(*_):
+        result = history(user["id"])
+        result["per_operator"][0]["daily"] = [{"day": "2026-11-17", "total_tokens": 40}]
+        result["per_operator"].append({"operator": "op#" + user["id"], "total_tokens": 20, "daily": [{"day": "2026-11-17", "total_tokens": 20}]})
+        return result
+    result = read(svc, user, {"view": "history", "start_date": "2026-11-01", "end_date": "2026-11-17"}, call)
+    assert len(result["current"]["members"]) == 1
+    assert result["current"]["members"][0]["total_tokens"] == 60
+    assert result["current"]["members"][0]["daily"][0]["total_tokens"] == 60

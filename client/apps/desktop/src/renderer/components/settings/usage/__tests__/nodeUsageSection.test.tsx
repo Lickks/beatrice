@@ -114,3 +114,25 @@ it('permission revocation clears node reports through the scope callback', async
   await waitFor(() => expect(onDenied).toHaveBeenCalled());
   expect(screen.queryByText('85%')).toBeNull();
 });
+
+it('does not assign a digital employee an independent member budget', async () => {
+  const employee = {
+    account_key: 'employee',
+    user_id: 'employee',
+    name: 'Digital colleague',
+    kind: 'ai',
+    current: true,
+    total_tokens: 100,
+    turns: 2,
+    daily: [],
+  };
+  state.rpc.mockImplementation(async (p) =>
+    p.view === 'quota'
+      ? quotas
+      : { ...report, current: { ...report.current, members: [employee] } },
+  );
+  render(<NodeUsageSection onDenied={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Digital colleague' }));
+  await screen.findByText('nodeUsage.aiQuotaHint');
+  expect(screen.queryByText('85%')).toBeNull();
+});

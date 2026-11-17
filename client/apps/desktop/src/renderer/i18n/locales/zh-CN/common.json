@@ -15056,6 +15056,8 @@
     "skippedDirs": "没有上传 {{count}} 个目录：{{dirs}}（依赖、缓存或被 .gitignore 忽略的产物）"
   },
   "nodeUsage": {
+    "aiQuotaHint": "数字员工没有独立额度，运行消耗计入实际发起成员的额度；下面展示员工的历史用量。",
+    "historicalQuotaHint": "该成员当前不属于本节点，此处仅展示其在本节点的历史用量。",
     "historyHint": "本节点记账口径与管理端一致，包含平台辅助调用；成员明细也仅限本节点，不是跨节点个人历史。",
     "scope": "用量范围",
     "personal": "我的用量",

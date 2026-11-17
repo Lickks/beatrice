@@ -72,6 +72,10 @@ export function NodeUsageSection({ onDenied }: { onDenied: () => void }) {
   const [history, setHistory] = useState<History | null>(null);
   const [selected, setSelected] = useState('');
   const [quotaFilter, setQuotaFilter] = useState('all');
+  const chooseMember = (id: string) => {
+    setQuotaFilter('all');
+    setSelected(id);
+  };
   const [kind, setKind] = useState('all');
   const [tab, setTab] = useState('members');
   const [sort, setSort] = useState('tokens');
@@ -248,7 +252,7 @@ export function NodeUsageSection({ onDenied }: { onDenied: () => void }) {
           <span className="min-w-0 truncate" title={selectedName}>
             {selectedName}
           </span>
-          <button className={`${button} ml-auto shrink-0`} onClick={() => setSelected('')}>
+          <button className={`${button} ml-auto shrink-0`} onClick={() => chooseMember('')}>
             {t('nodeUsage.back')}
           </button>
         </div>
@@ -315,7 +319,7 @@ export function NodeUsageSection({ onDenied }: { onDenied: () => void }) {
                         <button
                           className="block max-w-full truncate font-medium"
                           title={q.name}
-                          onClick={() => setSelected(q.user_id)}
+                          onClick={() => chooseMember(q.user_id)}
                         >
                           {q.name}
                         </button>
@@ -372,7 +376,15 @@ export function NodeUsageSection({ onDenied }: { onDenied: () => void }) {
               </tbody>
             </table>
             {quotaRows.length === 0 && !quotaError && (
-              <p className="py-3 text-13">{t('nodeUsage.empty')}</p>
+              <p className="py-3 text-13">
+                {t(
+                  selected && currentMember?.kind === 'ai'
+                    ? 'nodeUsage.aiQuotaHint'
+                    : selected
+                      ? 'nodeUsage.historicalQuotaHint'
+                      : 'nodeUsage.empty',
+                )}
+              </p>
             )}
           </div>
         )}
@@ -519,7 +531,7 @@ export function NodeUsageSection({ onDenied }: { onDenied: () => void }) {
               <button
                 className="max-w-full break-words text-left text-13"
                 disabled={!drivers[0].member.user_id}
-                onClick={() => setSelected(drivers[0].member.user_id!)}
+                onClick={() => chooseMember(drivers[0].member.user_id!)}
               >
                 {t('nodeUsage.topChange', {
                   name: drivers[0].member.name,
@@ -604,7 +616,7 @@ export function NodeUsageSection({ onDenied }: { onDenied: () => void }) {
                                 disabled={!m.user_id}
                                 className="block w-full truncate text-left font-medium"
                                 title={m.name}
-                                onClick={() => setSelected(m.user_id!)}
+                                onClick={() => chooseMember(m.user_id!)}
                               >
                                 {m.name}
                               </button>

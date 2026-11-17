@@ -115,9 +115,27 @@ def read(service: Any, user: dict, params: dict, call: Callable) -> dict:
                 "user_id": found["id"] if found else None,
                 "name": (found.get("display_name") or found["username"]) if found else "历史账号",
                 "kind": found.get("kind", "human") if found else "historical",
-                "current": bool(found and found.get("home_node_id") == nid),
+                "current": bool(found and found.get("home_node_id") == nid and found.get("active") and found.get("lifecycle") in (None, "active")),
                 "daily": [buckets.get(point["day"], {"day": point["day"], "total_tokens": 0, "total_cost_usd": 0, "turns": 0}) for point in raw["daily"]]})
-        return {"totals": raw["totals"], "daily": raw["daily"], "models": raw.get("models", []), "members": rows}
+        # 账号迁回后旧账以稳定 user_id 留存，新账以节点 operator id 记账；展示时合回同一个人。
+        merged = {}
+        fields = ("total_tokens", "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "total_cost_usd", "turns")
+        for row in rows:
+            key = row["account_key"]
+            if key not in merged:
+                merged[key] = row
+                continue
+            target = merged[key]
+            for field in fields:
+                target[field] = (target.get(field) or 0) + (row.get(field) or 0)
+            by_day = {point["day"]: dict(point) for point in target["daily"]}
+            for point in row["daily"]:
+                bucket = by_day.setdefault(point["day"], {"day": point["day"]})
+                for field in fields:
+                    bucket[field] = (bucket.get(field) or 0) + (point.get(field) or 0)
+            target["daily"] = [by_day[day] for day in sorted(by_day)]
+        return {"totals": raw["totals"], "daily": raw["daily"], "models": raw.get("models", []),
+                "members": sorted(merged.values(), key=lambda row: row.get("total_tokens") or 0, reverse=True)}
     selected = params.get("member_id")
     member_history = None
     if selected:

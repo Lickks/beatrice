@@ -15109,6 +15109,8 @@
     "skippedDirs": "{{count}} folder(s) were not uploaded: {{dirs}} (dependencies, caches or build output ignored by .gitignore)"
   },
   "nodeUsage": {
+    "aiQuotaHint": "Digital employees have no independent budget. Runs are charged to the initiating person; the employee’s usage history is shown below.",
+    "historicalQuotaHint": "This person is no longer assigned to this node. Only their historical usage on this node is shown.",
     "historyHint": "Uses this node’s ledger, including platform helper calls, matching Admin. Member details stay on this node and are not cross-node personal history.",
     "scope": "Usage scope",
     "personal": "My usage",
