@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { ScriptTarget, transpileModule } from 'typescript';
+import { isAwbBackedSession } from '../../shared/awbProfile';
 
 const sourcePath = resolve(__dirname, '..', 'maker-ipc', 'register.ts');
 const source = readFileSync(sourcePath, 'utf8').replace(/\r\n?/g, '\n');
@@ -23,6 +24,24 @@ const goalStorageSourcePath = resolve(__dirname, '..', 'goal-host', 'storage.ts'
 const goalStorageSource = readFileSync(goalStorageSourcePath, 'utf8').replace(/\r\n?/g, '\n');
 
 describe('maker:event hot path ordering', () => {
+  it.each(['awb://demo', 'ssh://host/tmp/demo'])('Codex %s 会话按节点绑定额度推送', (workDir) => {
+    const start = source.indexOf('  const isCodexUsageOwnerCurrent = session.agentKind');
+    const end = source.indexOf('  const registration:', start);
+    const code = transpileModule(source.slice(start, end), {
+      compilerOptions: { target: ScriptTarget.ES2022 },
+    }).outputText;
+    const capture = new Function('session', 'isAwbBackedSession', 'captureAwbCodexUsageOwner',
+      `${code}; return isCodexUsageOwnerCurrent;`);
+    const current = () => false;
+    const owner = vi.fn(() => current);
+    const guard = capture({ agentKind: 'codex', workDir, remoteHostId: 'awb' }, isAwbBackedSession, owner);
+    expect(owner).toHaveBeenCalledTimes(1);
+    expect(guard()).toBe(false);
+    owner.mockClear();
+    const claudeGuard = capture({ agentKind: 'claude-code', workDir, remoteHostId: 'awb' }, isAwbBackedSession, owner);
+    expect(owner).not.toHaveBeenCalled();
+    expect(claudeGuard()).toBe(true);
+  });
   it('旧节点的额度推送不落库，迁移后沿用的会话会改查当前节点', () => {
     const start = source.indexOf('      if (pendingCodexAccountUsageSnapshot) {');
     const end = source.indexOf('      // 每 turn 结束累加', start);
