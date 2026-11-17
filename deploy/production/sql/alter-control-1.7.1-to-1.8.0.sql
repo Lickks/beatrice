@@ -43,6 +43,9 @@
 --       存量为空
 --   团队协作 · 成员：
 --     新表 team_share_links                      团队空间的分享链接（owner / admin 生成，拿到链接的人加入）；存量为空
+--   团队协作 · 评论：
+--     team_comments.content 由 TEXT 加宽为 MEDIUMTEXT   评论上限 64 KiB，TEXT 只有 65535 字节，正好 64 KiB 的评论存不进去；
+--       只加宽，存量不动（CP 启动时也会自动加宽）
 --   账号：
 --     users.display_name  真人账号的显示名还是建号时默认填的用户名（逐字相同）的，改成首字母大写（marcus → Marcus）；
 --       管理员改过的、数字员工不动。域账号的显示名由下一轮域账号同步按目录值（首字母大写）刷新
@@ -436,6 +439,9 @@ PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 SET @stmt := IF((SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_wakeups' AND INDEX_NAME = 'idx_team_wakeups_space') = 0,
     'CREATE INDEX idx_team_wakeups_space ON team_wakeups (space_id)', 'DO 0');
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+-- 评论正文加宽（MODIFY 可重复执行）
+ALTER TABLE team_comments MODIFY COLUMN content MEDIUMTEXT NOT NULL;
 
 INSERT INTO schema_meta(component, version, updated_at)
 VALUES ('control-plane', 14, UTC_TIMESTAMP())

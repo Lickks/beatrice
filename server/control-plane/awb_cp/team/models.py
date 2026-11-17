@@ -467,7 +467,8 @@ class TeamComment(ControlBase):
     #: member / employee / system
     author_type: Mapped[str] = mapped_column(String(16), nullable=False)
     author_id: Mapped[str] = _id()
-    content: Mapped[str] = mapped_column(Text, nullable=False)
+    #: 上限 64 KiB（comments.MAX_CONTENT_BYTES），MySQL 的 TEXT 只到 65535 字节，所以用 MEDIUMTEXT
+    content: Mapped[str] = mapped_column(_LONG_TEXT, nullable=False)
     #: comment / status_change / progress_update / system
     type: Mapped[str] = mapped_column(String(32), nullable=False, default="comment")
     #: 直接回复的那条评论（线程根递归求得）

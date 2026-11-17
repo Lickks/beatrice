@@ -558,7 +558,7 @@ CREATE TABLE IF NOT EXISTS team_comments (
 	space_id VARCHAR(64) NOT NULL, 
 	author_type VARCHAR(16) NOT NULL, 
 	author_id VARCHAR(64) NOT NULL, 
-	content TEXT NOT NULL, 
+	content MEDIUMTEXT NOT NULL, 
 	type VARCHAR(32) NOT NULL, 
 	parent_id VARCHAR(64), 
 	thread_root_id VARCHAR(64) NOT NULL, 

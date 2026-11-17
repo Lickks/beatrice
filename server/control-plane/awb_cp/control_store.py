@@ -479,7 +479,8 @@ class ControlStore:
     def _add_missing_team_columns(self) -> None:
         """team_* 表在同一个 schema 版本里新增的列补到已建的库上（create_all 只建缺的表、不补列）。
 
-        只加可空或带默认值的列，按 ORM 生成 DDL；MySQL 上还把旧库里单精度 FLOAT 的列改成 ORM 的 DOUBLE。可重入。
+        只加可空或带默认值的列，按 ORM 生成 DDL；MySQL 上还把旧库里单精度 FLOAT 的列改成 ORM 的 DOUBLE、
+        ORM 已改成 MEDIUMTEXT 的 TEXT 列加宽。可重入。
         """
         from sqlalchemy import Double
         from sqlalchemy.schema import CreateColumn
@@ -500,8 +501,10 @@ class ControlStore:
                     if column.name in have:
                         if existing[column.name]["nullable"] and not column.nullable:
                             backfill.append((table.name, column))
-                        if mysql and isinstance(column.type, Double) and \
-                                type(existing[column.name]["type"]).__name__ == "FLOAT":
+                        widen = type(column.type.dialect_impl(self.engine.dialect)).__name__ == "MEDIUMTEXT" and \
+                            type(existing[column.name]["type"]).__name__ == "TEXT"
+                        if mysql and (widen or isinstance(column.type, Double) and
+                                      type(existing[column.name]["type"]).__name__ == "FLOAT"):
                             ddl = str(CreateColumn(column).compile(dialect=self.engine.dialect)).strip()
                             session.execute(text(f"ALTER TABLE {table.name} MODIFY COLUMN {ddl}"))
                         # ORM 指定了排序规则（如共享文件夹路径的 utf8mb4_bin）而旧库建表时没有：改过来
