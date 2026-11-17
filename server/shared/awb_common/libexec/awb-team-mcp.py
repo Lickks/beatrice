@@ -275,6 +275,8 @@ def list_tools(arguments: dict) -> dict:
     category = arguments.get("category")
     result = post("tools/list", {"category": category} if category else {})
     if category:
+        if any(tool.get("name") == "node_usage_get" for tool in result.get("tools", [])):
+            result["rules"] = {"node-usage": "Human node leaders only, checked on every call. Read-only current budget windows or this node's historical usage. Windows follow the administrator schedule (normally 5h, final daily window 4h); the history date filter does not change current budgets. Token totals include cache read/write and are not a bill. Never expose conversations, reset budgets, or assume employee ownership grants leader access."}
         return {"ok": True, **result, "hint": "Run one with call_tool({name, args})"}
     return {"ok": True, **result, "hint": "Use list_tools({category}) to see a category's tools"}
 

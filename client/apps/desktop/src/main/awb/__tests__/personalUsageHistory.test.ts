@@ -19,7 +19,7 @@ vi.mock('../httpClient.js', async (importOriginal) => ({
     requestJson = state.request;
   },
 }));
-import { getPersonalUsageHistory } from '../controlPlane';
+import { getPersonalUsageHistory, getNodeUsage } from '../controlPlane';
 afterEach(() => { state.request.mockReset(); state.scoped = false; });
 
 describe('personal usage control-plane client', () => {
@@ -43,6 +43,22 @@ describe('personal usage control-plane client', () => {
 
   it.each([0, 281, NaN, 1.5])('rejects invalid days %s', async (days) => {
     await expect(getPersonalUsageHistory(days)).rejects.toMatchObject({ code: 'bad_params' });
+    expect(state.request).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('node leader control-plane client', () => {
+  it('discovers access on the control plane and sends dates without a node override', async () => {
+    state.request.mockResolvedValue({ result: { allowed: true } });
+    expect(await getNodeUsage({ view: 'access' })).toEqual({ allowed: true });
+    expect(state.request).toHaveBeenCalledWith('/me/node-usage/access', expect.objectContaining({ method: 'GET', authenticated: true }));
+    await getNodeUsage({ view: 'quota' });
+    expect(state.request).toHaveBeenLastCalledWith('/me/node-usage', expect.objectContaining({ method: 'POST', body: { view: 'quota' } }));
+  });
+  it('never lends a leader login to an employee scope', async () => {
+    state.scoped = true;
+    await expect(getNodeUsage({ view: 'quota' })).rejects.toMatchObject({ code: 'forbidden' });
     expect(state.request).not.toHaveBeenCalled();
   });
 });

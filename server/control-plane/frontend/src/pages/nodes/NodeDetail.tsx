@@ -11,6 +11,7 @@ import { IconRefresh } from "../../icons";
 import AccountsTab from "./AccountsTab";
 import EnginesTab from "./EnginesTab";
 import SessionsTab from "./SessionsTab";
+import NodeUsageLeader from "./NodeUsageLeader";
 import SpaceBrowser from "../space/SpaceBrowser";
 import { configSyncWarning, cpuOf, message, ratio, snapshotStale, system, type NodeRow, type Versions } from "./shared";
 import { Note } from "./widgets";
@@ -128,6 +129,7 @@ export default function NodeDetail({
         <AsideStat label="运行中会话" value={sessionCount === null ? "—" : count(sessionCount)} sub={sessionCount === null ? "不可用" : undefined} onClick={() => onTab("sessions")} />
         <AsideStat label="Agent 进程" value={processCount === null ? "—" : count(processCount)} sub={processCount === null ? "不可用" : undefined} onClick={() => onTab("accounts")} />
       </PropGroup>
+      <NodeUsageLeader nodeId={node.id} />
       <PropGroup title="节点">
         <Prop label="节点 ID"><Copyable text={node.id} /></Prop>
         <Prop label="节点镜像版本"><span className="mono">{node.server_version || node.version || "未知"}</span></Prop>

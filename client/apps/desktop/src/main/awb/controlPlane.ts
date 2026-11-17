@@ -164,6 +164,22 @@ export async function getPersonalUsageHistory(days: number): Promise<unknown> {
   return response.result;
 }
 
+/** 组长报表只使用登录用户票，员工工位票不得借用组长身份。 */
+export async function getNodeUsage(params: Record<string, unknown>): Promise<unknown> {
+  if (scopedEmployeeTicket()) throw new AwbHttpError('节点用量仅供登录组长查询', 'forbidden', 403);
+  const client = new AwbHttpClient(() => {
+    const current = readAwbSessionCredentials();
+    if (!current) throw new AwbHttpError('AWB session not configured', 'not_configured');
+    return { baseUrl: resolveAwbControlPlaneUrl(current), accessToken: current.nodeAccessToken };
+  }, refreshAwbSession);
+  const access = params.view === 'access';
+  const response = await client.requestJson<{ result: unknown }>(access ? '/me/node-usage/access' : '/me/node-usage', {
+    method: access ? 'GET' : 'POST', authenticated: true,
+    ...(access ? {} : { body: params }), timeoutMs: 120_000,
+  });
+  return response.result;
+}
+
 export function createAwbNodeClient(): AwbHttpClient {
   // 员工工位作用域里（ADR-0028）连员工归属节点、带那张工位票
   const scoped = scopedEmployeeTicket();

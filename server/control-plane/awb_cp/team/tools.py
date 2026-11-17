@@ -1792,6 +1792,24 @@ def _owner_user(session: Session, ident: RunIdentity) -> dict[str, Any]:
     return {"id": user.id, "username": user.username, "display_name": user.display_name}
 
 
+@_tool("node_usage_get", "user", "Read your node's usage as its currently assigned leader. Human sessions only; "
+       "quota is each member's current budget window (Claude and Codex combined; administrator schedule), history stays on this node. "
+       "Read-only; never exposes conversations or grants quota editing. Use view=quota, or history with both dates.", {
+    "view": _p("string", "Report type", enum=["quota", "history"]),
+    "start_date": _p("string", "History start, YYYY-MM-DD"),
+    "end_date": _p("string", "History end, YYYY-MM-DD"),
+    "member_id": _p("string", "Optional member from this node's history report"),
+}, required=("view",), visible=lambda session, ident: ident.actor_type == ACTOR_MEMBER)
+def node_usage_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    from awb_cp.node_usage import read
+    if ident.actor_type != ACTOR_MEMBER:
+        raise TeamForbidden("node usage is for human leaders only", "node_usage_forbidden")
+    user = ctx.store.get_user(ident.employee_id)
+    if user is None:
+        raise TeamForbidden("user is unavailable", "node_usage_forbidden")
+    return read(ctx.service, user, args, lambda nid, method, params: ctx.node_call(nid, method, params, timeout=120))
+
+
 @_tool("user_profile_get", "user", "The profile of the person behind this session (multica user profile get): "
        "display name, profile description, timezone. For a digital employee that is its owner.")
 def user_profile_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:

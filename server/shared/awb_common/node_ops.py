@@ -447,6 +447,7 @@ class NodeOperations:
             "user_lifecycle_set": self.user_lifecycle_set,
             "user_usage": self.user_usage,
             "user_usage_history": self.user_usage_history,
+            "user_node_usage_models": lambda p: self.user_usage_history(p, user_only=False),
             "user_history_sessions": self.user_history_sessions,
             "user_data_cleanup": self.user_data_cleanup,
             "user_delete": self.user_delete,
@@ -1138,14 +1139,14 @@ class NodeOperations:
             raise NodeOpsError("user not found", "not_found")
         return result
 
-    def user_usage_history(self, params: dict[str, Any]) -> dict[str, Any]:
+    def user_usage_history(self, params: dict[str, Any], *, user_only: bool = True) -> dict[str, Any]:
         user_id = str(params.get("user_id") or "").strip()
         if not user_id or "days" not in params:
             raise NodeOpsError("user_id and days required", "bad_params")
         days = int(params["days"])
         if not 1 <= days <= 280:
             raise NodeOpsError("days must be between 1 and 280", "bad_params")
-        return self.store.operator_usage_history(user_id, days=days)
+        return self.store.operator_usage_history(user_id, days=days, user_only=user_only)
 
     def user_history_sessions(self, params: dict[str, Any]) -> list[dict[str, Any]]:
         user_id, ids = str(params.get("user_id") or "").strip(), params.get("session_ids")

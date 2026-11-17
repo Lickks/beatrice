@@ -1,3 +1,4 @@
+import { NodeUsageScope } from './NodeUsageScope';
 import { SettingsPageHeader } from '../SettingsPageHeader';
 import { ErrorNotice } from '@/components/ui/error-notice';
 /**
@@ -79,6 +80,10 @@ function Card({
 }
 
 export function UsageHistorySection(): React.JSX.Element {
+  return <NodeUsageScope><PersonalUsageHistorySection /></NodeUsageScope>;
+}
+
+function PersonalUsageHistorySection(): React.JSX.Element {
   const { t, i18n } = useTranslation();
   const { history, refreshing, partial, retry } = useAwbUsageHistory();
   const [range, setRange] = useState<UsageHistoryRange>('30d');

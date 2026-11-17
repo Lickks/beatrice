@@ -40,6 +40,7 @@ const H = vi.hoisted(() => {
     storedTerminalTabsOwner: null as string | null,
     loginAwb: vi.fn(),
     personalUsage: vi.fn(),
+    nodeUsage: vi.fn(),
     nodeRpc: vi.fn(),
     logoutAwbSession: vi.fn(async (_credentials?: unknown) => {}),
     bumpAwbCredentialsGeneration: vi.fn(),
@@ -80,6 +81,7 @@ vi.mock('../httpClient.js', () => ({
 vi.mock('../controlPlane.js', () => ({
   createAwbNodeClient: vi.fn(() => ({ rpc: H.nodeRpc })),
   getPersonalUsageHistory: (days: number) => H.personalUsage(days),
+  getNodeUsage: (params: Record<string, unknown>) => H.nodeUsage(params),
   loginAwb: (...args: unknown[]) => H.loginAwb(...args),
   logoutAwbSession: (credentials: unknown) => H.logoutAwbSession(credentials),
 }));
@@ -458,4 +460,13 @@ it('routes personal history through the control plane rather than the current no
   expect(result).toEqual({ result: { errors: [], daily_by_engine_model: [] } });
   expect(H.personalUsage).toHaveBeenCalledWith(280);
   expect(H.nodeRpc).not.toHaveBeenCalled();
+});
+
+
+it('routes node leader requests to the control plane instead of the node RPC', async () => {
+  H.storedPrevious = { operator: 'alice', nodeAccessToken: 'token' };
+  H.nodeUsage.mockResolvedValueOnce({ allowed: true });
+  const result = await getHandler('awb:rpc')({}, 'node_usage', { view: 'access' });
+  expect(H.nodeUsage).toHaveBeenCalledWith({ view: 'access' });
+  expect(result).toEqual({ result: { allowed: true } });
 });

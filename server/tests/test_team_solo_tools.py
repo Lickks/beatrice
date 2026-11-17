@@ -455,3 +455,18 @@ def test_solo_can_edit_a_goal_and_lift_its_budget_to_resume_it() -> None:
     assert updated["stop_if"] == "schema changes"
     bob = _member(e, e.bob)
     assert _code(e.call(bob, "goal_update", {"goal_id": goal["id"], "title": "x"}))[0] == 403
+
+
+def test_node_usage_is_spaceless_and_not_inherited_by_employees():
+    from awb_cp.node_usage import leader_config
+    e = SoloEnv()
+    token = e.solo_token()
+    tool = next(t for t in e.list_tools(token, "user")["tools"] if t["name"] == "node_usage_get")
+    assert "space" not in tool["input_schema"]["properties"]
+    node_id = e.h.default_node["id"]
+    e.h.store.assign_user(e.alice["id"], node_id)
+    leader_config(e.h.ctx.service, node_id, user_id=e.alice["id"], save=True)
+    e.h.ctx.node_call = lambda nid, method, params, **kwargs: {"operators": []}
+    assert e.ok(token, "node_usage_get", {"view": "quota"})["node"]["id"] == node_id
+    run, _ = e.token()
+    assert e.call(run, "node_usage_get", {"view": "quota"}).status_code == 404

@@ -31,6 +31,12 @@ export interface CapabilityEntry {
 
 export const CAPABILITIES: readonly CapabilityEntry[] = [
   {
+    key: 'node-usage',
+    title: '节点组长用量报表',
+    oneLiner: '管理员指定的节点组长可查看本节点历史用量及成员当前额度窗口。',
+    detail: '设置 → 用量历史 → 本节点。组长由管理端节点详情指定，只读本节点；取消或迁出后失效。当前额度显示已用、上限、剩余、重置时间，按管理员统一时间表重置（通常每档5小时、每日末档4小时），Claude Code 和 Codex 共用个人额度。历史可按时间、成员、数字员工、模型和引擎分析。对话中用 beatrice_team 的 user 分类工具 node_usage_get；只限真人会话，数字员工不能继承所有者的组长权限，不提供调额、重置额度、对话内容或文件访问。',
+  },
+  {
     key: 'custom-mcp',
     title: '自定义外部 MCP 工具',
     oneLiner: '在设置或对话里管理外部 MCP，支持 HTTP、本机命令，以及仅 Claude 可用的 SSE。',

@@ -316,6 +316,14 @@ class PersonalUsageBody(BaseModel):
     days: int = Field(ge=1, le=280, strict=True)
 
 
+class NodeUsageBody(BaseModel):
+    model_config = {"extra": "forbid"}
+    view: str = Field(pattern="^(quota|history)$")
+    member_id: str | None = Field(default=None, max_length=80)
+    start_date: str | None = Field(default=None, max_length=10)
+    end_date: str | None = Field(default=None, max_length=10)
+
+
 def create_control_plane_app(settings: Settings) -> FastAPI:
     from awb_cp.service import ControlPlaneError, ControlPlaneService, call_nodes, operator_identifier
     from awb_cp.control_store import (
@@ -502,6 +510,19 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 lambda nid, uid, ids: _node_admin_call(nid, "user_history_sessions",
                     {"user_id": uid, "session_ids": ids}, timeout=10.0))
         return _result(read)
+
+    @app.get("/me/node-usage/access")
+    def node_usage_access(authorization: str | None = Header(default=None)) -> Any:
+        from awb_cp.personal_usage import authenticated_user
+        from awb_cp.node_usage import access
+        return _result(lambda: access(service, authenticated_user(service, _bearer(authorization))))
+
+    @app.post("/me/node-usage")
+    def node_usage_read(body: NodeUsageBody, authorization: str | None = Header(default=None)) -> Any:
+        from awb_cp.personal_usage import authenticated_user
+        from awb_cp.node_usage import read
+        return _result(lambda: read(service, authenticated_user(service, _bearer(authorization)),
+            body.model_dump(), lambda nid, method, params: _node_admin_call(nid, method, params, timeout=AGGREGATE_TIMEOUT)))
 
     @app.post("/auth/logout")
     def logout(authorization: str | None = Header(default=None)) -> Any:
@@ -1691,6 +1712,12 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             raise NotFoundError(f"node not found: {node_id}")
         return node
 
+    def _node_leader(params: dict[str, Any], save: bool = False) -> dict:
+        from awb_cp.node_usage import leader_config
+        if save and "user_id" not in params:
+            raise ControlPlaneError("user_id is required (null to remove)")
+        return leader_config(service, str(params.get("node_id") or ""), user_id=params.get("user_id"), save=save)
+
     control_methods = {
         "whoami": lambda p: {"kind": "admin", "role": "admin"},
         "admin_engine_update_check": _engine_update_check,
@@ -1700,6 +1727,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_engine_update_rollback": _engine_update_rollback,
         "admin_node_list": lambda p: {"nodes": service.list_nodes_with_user_counts()},
         "admin_node_get": lambda p: _admin_node_get(p),
+        "admin_node_usage_leader_get": lambda p: _node_leader(p),
+        "admin_node_usage_leader_set": lambda p: _node_leader(p, True),
         "admin_node_update": lambda p: service.update_node(
             str(p.get("node_id") or ""),
             name=p.get("name"),

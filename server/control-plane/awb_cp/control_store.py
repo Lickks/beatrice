@@ -1382,6 +1382,10 @@ class ControlStore:
                         )
                     )
                 elif current.node_id != node_id:
+                    # 组长调离后撤销任命；将来迁回也不自动恢复旧权限。
+                    leader = session.get(m.PlatformSetting, f"node.usage_leader.{current.node_id}")
+                    if leader is not None and json.loads(leader.value_json) == user_id:
+                        session.delete(leader)
                     current.node_id = node_id
                     current.revision += 1
                     current.updated_at = now

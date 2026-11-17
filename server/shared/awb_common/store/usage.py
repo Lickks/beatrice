@@ -202,7 +202,7 @@ _SQL_OP_BUCKET_MODEL = (
 _SQL_OP_DAY_ENGINE_MODEL = (
     "SELECT SUBSTR(created_at, 1, 10) AS day, engine, " + _MODEL + " AS model, " + _SUMS_BARE
     + " FROM turns WHERE operator_id IN :owners AND created_at >= :since "
-    "AND SUBSTR(created_at, 1, 10) >= :hw" + _USER_TURNS_ONLY
+    "AND SUBSTR(created_at, 1, 10) >= :hw{user_only}"
     + " GROUP BY SUBSTR(created_at, 1, 10), engine, " + _MODEL
 )
 
@@ -955,7 +955,7 @@ class UsageMixin:
         op = self.get_operator_by_name(user_id)
         return list(dict.fromkeys([user_id, *([op.id] if op else [])]))
 
-    def operator_usage_history(self, user_id: str, *, days: int) -> dict[str, Any]:
+    def operator_usage_history(self, user_id: str, *, days: int, user_only: bool = True) -> dict[str, Any]:
         if not 1 <= days <= 280:
             raise ValueError("days must be between 1 and 280")
         since = _days_ago_iso(days)
@@ -970,11 +970,11 @@ class UsageMixin:
 
         with self._session() as s:
             engine_model_rows = query(s,
-                _SQL_OP_DAY_ENGINE_MODEL,
+                _SQL_OP_DAY_ENGINE_MODEL.format(user_only=_USER_TURNS_ONLY if user_only else ""),
                 since=since, hw=usage_high_water_day(self) or _HW_NONE)
             task_rows = query(s,
                 _SQL_OP_TASK_DAY,
-                since=max(since, frontier), hw=frontier)
+                since=max(since, frontier), hw=frontier) if user_only else []
             if since[:10] < frontier:
                 engine_model_rows += query(s,
                     "SELECT day, engine, model, " + _SUMS_BARE + " FROM usage_daily "
@@ -1313,6 +1313,7 @@ class UsageMixin:
                     "day": str(r.get("day") or ""),
                     "total_tokens": buckets["total_tokens"],
                     "total_cost_usd": float(r.get("total_cost_usd") or 0),
+                    "turns": _as_int(r.get("turns")),
                 }
             )
         per_operator = sorted(
