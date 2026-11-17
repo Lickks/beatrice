@@ -1,0 +1,39 @@
+{
+  "baseline": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+  "snapshot_host_directory": "C:/Users/marcus/dsh-work/runs/round2-case-snapshot-20261117",
+  "snapshot_server_directory": "/data/operators/marcus/home/dsh-runs/round2-case-snapshot-20261117",
+  "selected_cases": 1002,
+  "formal_passed": [
+    "T2",
+    "T10",
+    "T1100",
+    "T36",
+    "T99",
+    "T109",
+    "T170"
+  ],
+  "formal_failed": [
+    "T1226"
+  ],
+  "formal_incomplete": [
+    "T64",
+    "T218",
+    "T1263",
+    "T103",
+    "T156",
+    "T194",
+    "T201",
+    "T1205"
+  ],
+  "formal_not_started": 986,
+  "ones_live_read_and_write": "工具未下发，待恢复后先回读确认新旧号再回写",
+  "scheduler": "尚未创建，03:35一次性续跑偏好问题尚无答复",
+  "next_actions": [
+    "先补成员单端场景，允许在dev锁内正常UI切临时测试账号并恢复marcus，不新开profile绕锁；需要两端同时UI的步骤另记。",
+    "为T201造2MB工位文件，为T103准备可控MCP服务验证地址变更效果。",
+    "T1226步骤7关联BEAT-12(b)回归未过；步骤6先核对未读例外，不新立P0缺陷。",
+    "继续其余P0，再按模块的selection-final.json执行未完成用例。",
+    "每段先确认本机可用/双方锁，再部署固定基线；结束即恢复Beatrice和放锁，之后复盘归档；不占北京时间00:30–03:30。",
+    "当前段所有业务资源已清，不重复旧fixture动作、旧ONES评论或已推送commit。"
+  ]
+}

@@ -1,0 +1,819 @@
+{
+  "baseline": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+  "cases": [
+    {
+      "case_id": "T2",
+      "priority": "P0",
+      "module": "团队空间（SP）",
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "通过",
+      "step_results": [
+        {
+          "number": 1,
+          "result": "通过",
+          "actual": "进入 #/team-onboarding 整页；h1「新建团队空间」；「返回」1 个；「创建」可见（名称空时 disabled），无需滚动",
+          "evidence": "shots/t2-newspace.png"
+        },
+        {
+          "number": 2,
+          "result": "通过",
+          "actual": "名称 acc-tt-r2p001-空间1、URL acc-tt-r2p001-space1、任务前缀留空，创建成功；URL 为 #/team/tsp_9506.../chat?employee=...；切换器出现该空间且当前页头显示空间名；空间设置「任务前缀」显示 ACCT",
+          "evidence": "shots/t2-created.png; shots/t2-issues.png"
+        },
+        {
+          "number": 3,
+          "result": "通过",
+          "actual": "空间设置→团队空间→成员：成员 1，Marcus（你），所有者",
+          "evidence": "shots/t2-members.png; scripts/t2-members.mjs"
+        },
+        {
+          "number": 4,
+          "result": "通过",
+          "actual": "新建任务（切换到手动填写）标题 acc-tt-r2p001-任务1，创建后共 1 条，待办列 ACCT-1 acc-tt-r2p001-任务1",
+          "evidence": "shots/t2-task-created.png"
+        },
+        {
+          "number": 5,
+          "result": "通过",
+          "actual": "官方 restart:desktop:remote 145s ready；重开后切换器仍有空间、任务页仍有任务、成员页仍为所有者",
+          "evidence": "evidence/restart-t2.log; shots/t2-after-restart.png"
+        }
+      ],
+      "defects": [],
+      "expectation_overrides": [],
+      "remaining": "",
+      "source_run": "20261117-r2-p0-01"
+    },
+    {
+      "case_id": "T10",
+      "priority": "P0",
+      "module": "团队空间（SP）",
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "通过",
+      "step_results": [
+        {
+          "number": 1,
+          "result": "通过",
+          "actual": "切换器团队空间分组列出 空间1 与 空间B，不含 空间X；另有既有 lickks、演示空间",
+          "evidence": "evidence/t10.json; shots/t10-switchB.png"
+        },
+        {
+          "number": 2,
+          "result": "通过",
+          "actual": "点 空间B 进入 #/team/tsp_e0a1.../issues，页头显示 acc-tt-r2p001-空间B，无无权限提示；对勾未单独读取，以当前空间页头/URL 为证",
+          "evidence": "shots/t10-switchB.png"
+        },
+        {
+          "number": 3,
+          "result": "通过",
+          "actual": "GET /team/v1/spaces（marcus）：空间1 role=owner、空间B role=member，不含空间X",
+          "evidence": "evidence/t10.json"
+        },
+        {
+          "number": 4,
+          "result": "通过",
+          "actual": "page.reload 后切换器仍两项，URL 仍在空间B",
+          "evidence": "shots/t10-switchB.png; scripts/t10-ui2.mjs"
+        }
+      ],
+      "defects": [],
+      "expectation_overrides": [
+        "环境已有 lickks/演示空间，不按『只返回两项』判；改为验证目标两项的角色正确且不含空间X"
+      ],
+      "remaining": "",
+      "source_run": "20261117-r2-p0-01"
+    },
+    {
+      "case_id": "T64",
+      "priority": "P0",
+      "module": "成员与角色（MB）",
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "部分通过",
+      "step_results": [
+        {
+          "number": 1,
+          "result": "部分通过",
+          "actual": "搜索 acc-tt-r2p001-member1→添加（角色默认「成员」）；点「添加」后成员已入册但弹窗未自动关闭，需再点「完成」；名册 3 人，含 member1；其角色文字未单独读取",
+          "evidence": "shots/t64-added.png; scripts/t64-add.mjs"
+        },
+        {
+          "number": 2,
+          "result": "阻塞",
+          "actual": "需要 B 在另一台桌面登录且不刷新；本段不切登录态、不建第二窗口，无法制造",
+          "evidence": "-"
+        },
+        {
+          "number": 3,
+          "result": "阻塞",
+          "actual": "同步骤2，需要 B 的在线客户端",
+          "evidence": "-"
+        },
+        {
+          "number": 4,
+          "result": "未执行",
+          "actual": "关闭重开未为本用例单独执行（此前一次重启早于添加成员，不能作为本步证据）",
+          "evidence": "-"
+        }
+      ],
+      "defects": [
+        {
+          "status": "suspected",
+          "description": "添加成员弹窗中点「添加」后不自动关闭，与用例期望『弹窗关闭』不一致；可能是多选添加设计，未确认缺陷"
+        }
+      ],
+      "expectation_overrides": [
+        "成员名加批次后缀：acc-tt-member1→acc-tt-r2p001-member1"
+      ],
+      "remaining": "步骤2、3 缺第二个在线桌面客户端；步骤4 需在本用例添加成员后再关闭重开",
+      "source_run": "20261117-r2-p0-01"
+    },
+    {
+      "case_id": "T218",
+      "priority": "P0",
+      "module": "成员与角色（MB）",
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "部分通过",
+      "step_results": [
+        {
+          "number": 1,
+          "result": "通过",
+          "actual": "成员行「…」→「移除」（用例写「移出」）→确认框有 移除/取消，确认后成员 3，C2 不再在名册",
+          "evidence": "shots/t218-after-remove.png; shots/t218-confirm.png"
+        },
+        {
+          "number": 2,
+          "result": "阻塞",
+          "actual": "需要 C 的在线桌面且不刷新；未切登录态/未建第二窗口",
+          "evidence": "-"
+        },
+        {
+          "number": 3,
+          "result": "部分通过",
+          "actual": "任务 ACC-3 acc-tt-r2p001-任务C2 仍在，详情含评论 acc-tt-r2p001-评论C2；评论作者名未以可见文字确认",
+          "evidence": "shots/t218-after-remove.png; scripts/t218-view.mjs"
+        },
+        {
+          "number": 4,
+          "result": "通过",
+          "actual": "已归档页签 1 条：acc-tt-r2p001-员工C 已归档，所有者 acc-tt-r2p001-member2b，Claude Code · gemini-3.8-flash，仅自己",
+          "evidence": "shots/t218-archived.png"
+        },
+        {
+          "number": 5,
+          "result": "未确认",
+          "actual": "已发出 C2 GET /spaces/空间1 请求，但清理脚本在落盘前中断，响应未保存；空间已删除无法复测",
+          "evidence": "-"
+        },
+        {
+          "number": 6,
+          "result": "未确认",
+          "actual": "已发出 restore/transfer 请求，但响应未落盘；员工随后删除，无法复测",
+          "evidence": "-"
+        }
+      ],
+      "defects": [],
+      "expectation_overrides": [
+        "C 使用本批临时账号 acc-tt-r2p001-member2b（原 acc-tt-member2），任务/评论/员工同步加批次后缀",
+        "成员菜单实际文案为「移除」，用例写「移出」"
+      ],
+      "remaining": "步骤2 缺第二个在线客户端；步骤5、6 结果未留证，需重跑复测",
+      "source_run": "20261117-r2-p0-01"
+    },
+    {
+      "case_id": "T1100",
+      "priority": "P0",
+      "module": "Team 外壳（SH）",
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "通过",
+      "step_results": [
+        {
+          "number": 1,
+          "result": "通过",
+          "actual": "点切换器「新建团队空间」进入整页 #/team-onboarding；标题「新建团队空间」，左上「返回」，无步骤条；「创建」按钮 boundingBox y=681.9，视口高 1032，无需滚动即可见。",
+          "evidence": "drive.mjs aria snapshot（main）；按钮 boundingBox/视口读回"
+        },
+        {
+          "number": 2,
+          "result": "通过",
+          "actual": "「从哪开始」显示「空白空间」；「启用 Amadeus」switch 为 checked；引擎默认 Claude Code。",
+          "evidence": "drive.mjs aria snapshot（main）"
+        },
+        {
+          "number": 3,
+          "result": "通过",
+          "actual": "名称 acc-tt-r2p001a-空间5，引擎选 Codex，模型选 gpt-6-sol，思考强度选「低」，点创建后进入 #/team/tsp_a19e63322f08474db652d32b0394b734/chat?employee=user_3e6cb4e0568d4ffe9920d42b944ccf6d，主区显示 Amadeus。",
+          "evidence": "drive.mjs hash/innerText；t1100-created.png"
+        },
+        {
+          "number": 4,
+          "result": "通过",
+          "actual": "GET /team/v1/employees/user_3e6cb4e0568d4ffe9920d42b944ccf6d：engine=codex、model=gpt-6-sol、effort=low；/spaces/{id}/employees 同值；admin_operator_list 中 emp-amadeus-689776 kind=ai active=true created_at=2026-11-17T15:31:36Z。员工详情和团队员工列表均无 onboarded_at 字段；管理端 AI 账号也无该字段，只能读 created_at 证明已创建。",
+          "evidence": "GET /team/v1/employees/...、GET /team/v1/spaces/.../employees、admin_operator_list 文字读回"
+        },
+        {
+          "number": 5,
+          "result": "通过",
+          "actual": "DELETE /team/v1/spaces/tsp_a19e63322f08474db652d32b0394b734 回 200 deleted=true；约 1.5s 后 admin_operator_list 已无 emp-amadeus-689776；切换器文本不含 acc-tt-r2p001a-空间5。",
+          "evidence": "DELETE 响应、admin_operator_list 轮询读回、切换器 innerText"
+        }
+      ],
+      "defects": [],
+      "expectation_overrides": [
+        "onboarded_at：员工详情/团队员工列表/管理端 AI 账号均无此字段，改以 created_at 证明创建，不判缺陷"
+      ],
+      "remaining": "无；空间与 Amadeus AI 账号已删除并读回",
+      "source_run": "20261117-r2-p0-01b-a"
+    },
+    {
+      "case_id": "T1226",
+      "priority": "P0",
+      "module": "Team 外壳（SH）",
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "失败",
+      "step_results": [
+        {
+          "number": 1,
+          "result": "通过",
+          "actual": "在 acc-tt-r2p001a-空间A 的 #/…/issues 打开头像设置（#/settings?space=…&team=general）后返回，地址回到 #/team/tsp_af81b3a3d829420a926a5ed11c897b07/issues，acc-tt-r2p001a-任务A 可见。",
+          "evidence": "drive.mjs hash 与 main innerText 读回"
+        },
+        {
+          "number": 2,
+          "result": "通过",
+          "actual": "切到「个人」后打开设置再返回，地址回到个人 #/cc-agent/3e3ff703-7f73-42b0-bf8a-70b061022126，hash 不含 /team/。",
+          "evidence": "drive.mjs hash 读回"
+        },
+        {
+          "number": 3,
+          "result": "通过",
+          "actual": "从空间A任务页用切换器进空间B，落在 #/team/tsp_f78b8e746f014fd586bfb246f508ed55/issues，显示 acc-tt-r2p001a-任务B，不是收件箱。",
+          "evidence": "drive.mjs hash 与 innerText 读回"
+        },
+        {
+          "number": 4,
+          "result": "通过",
+          "actual": "从个人 #/cc-agent/scheduled 切到空间C（从未进入）落在 #/team/…/inbox；另建空间D并由另一临时账号分配任务制造 1 条未读（GET /inbox/unread-summary 读回 D=1），仍从个人自动化页切空间D，落在 #/team/tsp_c0faaa…/inbox 且收件箱列出 acc-tt-r2p001a-未读任务。未读空间进收件箱的已拍板行为成立。",
+          "evidence": "drive.mjs hash/innerText；GET /team/v1/inbox/unread-summary 读回空间D未读=1"
+        },
+        {
+          "number": 5,
+          "result": "通过",
+          "actual": "空间C收件箱打开 acc-tt-r2p001a-任务C2 的通知并展开详情；切回「个人」后回到 #/cc-agent/scheduled 自动化页。",
+          "evidence": "drive.mjs hash、收件箱详情 innerText 读回"
+        },
+        {
+          "number": 6,
+          "result": "失败",
+          "actual": "从个人再切回空间C，地址为 #/team/tsp_9f7b34c0dfd24593911881e282c4493e/inbox，但 main 只显示收件箱列表和「选择一条通知查看详情」，刚才打开的 acc-tt-r2p001a-任务C2 详情没有恢复。",
+          "evidence": "drive.mjs hash 与 main innerText：任务C2 文本只出现在列表行，详情区为空"
+        },
+        {
+          "number": 7,
+          "result": "失败",
+          "actual": "在详情「更多操作→删除任务」删除C2后，地址被重定向到 #/team/tsp_9f7b34c0dfd24593911881e282c4493e/issues；切个人再切回空间C，仍落在 #/…/issues 通用任务列表（isInbox=false），未回到收件箱。即删除任务后的通用任务列表被记成「上次页面」。",
+          "evidence": "drive.mjs hash 删除前/后与切回后读回；innerText 含任务列表"
+        },
+        {
+          "number": 8,
+          "result": "通过",
+          "actual": "用切换器回空间A，落在 #/team/tsp_af81b3a3d829420a926a5ed11c897b07/issues 并显示任务A；GET /team/v1/issues/tiss_5b1c… 回 404，空间C任务列表只剩建空间时建的 acc-tt-r2p001a-任务C，C2 已删。",
+          "evidence": "drive.mjs hash/innerText；GET issue 404；GET /spaces/C/issues"
+        }
+      ],
+      "defects": [
+        {
+          "id": "suspected-T1226-1",
+          "severity": "待评估",
+          "title": "切回空间不恢复收件箱上次打开的任务详情",
+          "detail": "步骤6：从个人切回空间C只恢复 inbox 通用列表，未恢复当前选中的任务详情。"
+        },
+        {
+          "id": "suspected-T1226-2",
+          "severity": "待评估",
+          "title": "删任务后的通用任务列表被记为上次页面（BEAT-12(b) 回归）",
+          "detail": "步骤7：删除任务后重定向到 /issues，切走再切回空间C仍落 /issues，而不是收件箱。批准的期望是删任务后不把通用任务列表记成上次页。"
+        }
+      ],
+      "expectation_overrides": [
+        "有未读/未读空间切过去进收件箱为已拍板保留行为，步骤4按此判通过"
+      ],
+      "remaining": "两个失败步骤保留首次结果；空间A/B/C及其中任务在 finally 清理",
+      "source_run": "20261117-r2-p0-01b-a",
+      "lead_review": "步骤7与已拍板SH-01/BEAT-12(b)相符，按dsh回归失败保留；步骤6需进一步核对空间C未读为0，未确认为独立新缺陷。用例P0优先级不等于缺陷严重程度，不采纳原suspected的P0严重分级。"
+    },
+    {
+      "case_id": "T1263",
+      "priority": "P0",
+      "module": "项目（PJ）",
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "部分通过",
+      "step_results": [
+        {
+          "number": 1,
+          "result": "通过",
+          "actual": "在 acc-tt-r2p001a-空间C 项目页新建 acc-tt-r2p001a-项目P1，只填名称点创建，进入项目详情 #/…/projects/tpj_23ffee…；属性读回状态「计划中」、优先级「无优先级」、负责人「无负责人」；列表进度列显示「—」、任务数 0（已拍板空进度为—）。",
+          "evidence": "drive.mjs hash 与 main innerText；项目列表行读回"
+        },
+        {
+          "number": 2,
+          "result": "通过",
+          "actual": "名称留空时「创建」为 aria-disabled=true；悬停出现 tooltip「请输入项目名称后再创建」；点击后弹窗仍在（未创建），焦点仍在名称框（focusedAfter=true）。",
+          "evidence": "drive.mjs aria-disabled/tooltip/activeElement 读回"
+        },
+        {
+          "number": 3,
+          "result": "通过",
+          "actual": "点击开始日期只弹日历，日历容器内无 input、无 date 输入框（popInputs=[]），无法输入 2026/12/01 文本；用「下个月」到 2026年12月并点 1 日后创建，详情开始日期显示 2026-12-01。按已拍板：日期只能日历选择、输出 YYYY-MM-DD。",
+          "evidence": "drive.mjs 日历 DOM/按钮读回；创建后详情 innerText 含 2026-12-01"
+        },
+        {
+          "number": 4,
+          "result": "未验",
+          "actual": "需要第二在线客户端用 acc_tt_r2p001a_member 登录走 UI 新建项目；本批只有一台 dev 主窗口，禁切登录态/开第二窗口，未执行。仅证明该账号在空间C的 role=member（不是 owner），及 API 以 member 身份建项目回 200；不以 API 冒充 UI 通过。",
+          "evidence": "GET /team/v1/spaces/C/members：该账号 role=member；member token POST projects 200（仅旁证）"
+        },
+        {
+          "number": 5,
+          "result": "通过",
+          "actual": "用 member token 调创建项目接口，lead_type=member、lead_id=acc_tt_r2p001a_outsider：HTTP 400，error=team_invalid，message=lead is not a member of this team space；项目列表无该标题项目。",
+          "evidence": "POST /team/v1/spaces/C/projects 400 响应与随后 projects 列表读回"
+        },
+        {
+          "number": 6,
+          "result": "通过",
+          "actual": "marcus 在项目列表用行内「项目操作→删除项目」删除 acc-tt-r2p001a-项目P1 和 acc-tt-r2p001a-项目成员建（另清理 P2），三次确认后对应行消失，列表显示 0 个项目。",
+          "evidence": "drive.mjs 行/确认框/删除后 row count 与 main innerText 读回"
+        }
+      ],
+      "defects": [],
+      "expectation_overrides": [
+        "开始日期只能日历选择并输出 YYYY-MM-DD（已拍板），原「填 2026/12/01 提示格式错误」不适用",
+        "空名称提示为悬停「创建」出现、点击把焦点送回名称框（已拍板）",
+        "空项目进度显示「—」（已拍板），不要求 0/0"
+      ],
+      "remaining": "步骤4未验：缺第二在线客户端；三个项目已删，空间C与员工CC在 finally 清理",
+      "source_run": "20261117-r2-p0-01b-a",
+      "lead_review": "单端成员身份操作可在同一dev内正常切临时测试账号，之前任务卡禁止切账过严；此项未完成，不归为软件客观缺第二客户端。"
+    },
+    {
+      "case_id": "T36",
+      "priority": "P0",
+      "module": "Skills（SK）",
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "通过",
+      "step_results": [
+        {
+          "number": 1,
+          "result": "通过",
+          "actual": "空间 acc-tt-r2p001a-空间1 的 Skills 页点「新建 Skill→手动创建」；弹窗名称框为空；SKILL.md 预填模板含「适用场景」「开始前检查」「执行步骤」「交付形式」「何时停下确认」五个二级标题。",
+          "evidence": "drive.mjs aria snapshot（dialog）与模板 inputValue 读回"
+        },
+        {
+          "number": 2,
+          "result": "通过",
+          "actual": "名称填 acc-tt-r2p001a-技能1，在「执行步骤」下加入 acc-tt-r2p001a-步骤 后创建；弹窗关闭，列表出现该 Skill，创建者 Marcus。首次脚本未命中模板换行导致没加行，删除后按精确模板重建；这是测试脚本问题，不掩盖产品结果。",
+          "evidence": "drive.mjs dialog 消失、列表 innerText；创建者读回"
+        },
+        {
+          "number": 3,
+          "result": "通过",
+          "actual": "点进 Skill 详情，内容区默认渲染 Markdown，能看到 acc-tt-r2p001a-步骤；属性栏创建者为 Marcus。",
+          "evidence": "drive.mjs main innerText"
+        },
+        {
+          "number": 4,
+          "result": "通过",
+          "actual": "按 Ctrl+R 真实刷新页面，地址仍在 #/…/skills/tskill_aac2…，列表/详情仍有 acc-tt-r2p001a-技能1，正文步骤行仍可见。",
+          "evidence": "drive.mjs hash 与刷新后 main innerText 读回"
+        }
+      ],
+      "defects": [],
+      "expectation_overrides": [],
+      "remaining": "无；Skill 与空间已删除并读回",
+      "source_run": "20261117-r2-p0-01b-a"
+    },
+    {
+      "case_id": "T99",
+      "priority": "P0",
+      "module": "MCP（MC）",
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "通过",
+      "step_results": [
+        {
+          "number": 1,
+          "result": "通过",
+          "actual": "marcus owner 录入 acc-tt-r2p001b-mcp1 回 200；响应仅 id/name/transport=stdio/时间，employee_count 未在创建响应出现，库列表读回 employee_count=0；整个响应不含令牌字符串",
+          "evidence": "evidence/t99_s1_create.json、evidence/t99_s3_admin_create_and_list.json"
+        },
+        {
+          "number": 2,
+          "result": "通过",
+          "actual": "member 角色账号 acc_tmp_bbe9a766 调同一录入回 403 team_admin_required；成员表证明其 role=member",
+          "evidence": "evidence/t99_s2_member_create.json、evidence/t99_member_roles.json"
+        },
+        {
+          "number": 3,
+          "result": "通过",
+          "actual": "admin 角色账号 acc_tmp_f2bcf016 录入 acc-tt-r2p001b-mcp2 回 200；owner 列库出现 mcp1/mcp2，employee_count 均为 0",
+          "evidence": "evidence/t99_s3_admin_create_and_list.json"
+        },
+        {
+          "number": 4,
+          "result": "通过",
+          "actual": "marcus 重复录入 mcp1 回 409 team_mcp_name_taken",
+          "evidence": "evidence/t99_s4_duplicate.json"
+        },
+        {
+          "number": 5,
+          "result": "通过",
+          "actual": "名称“acc-tt r2p001b mcp”（带空格）录入回 400 team_mcp_invalid",
+          "evidence": "evidence/t99_s5_invalid_name.json"
+        },
+        {
+          "number": 6,
+          "result": "通过",
+          "actual": "空间外账号 acc_tmp_2b23ae98 列库回 404 team_space_not_found",
+          "evidence": "evidence/t99_s6_outsider.json"
+        }
+      ],
+      "defects": [],
+      "expectation_overrides": [],
+      "remaining": "无；本批空间与临时账号已在 finally 删除并读回为空。",
+      "source_run": "20261117-r2-p0-01b-b"
+    },
+    {
+      "case_id": "T103",
+      "priority": "P0",
+      "module": "MCP（MC）",
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "部分通过",
+      "step_results": [
+        {
+          "number": 1,
+          "result": "通过",
+          "actual": "UI 在团队空间 acc-tt-r2p001b-空间3 添加 STDIO 服务器 acc-tt-r2p001b-mcp5（环境变量 TOKEN），列表行读回“acc-tt-r2p001b-mcp5 / STDIO / 未分配给任何数字员工”；页面文字不含环境变量值",
+          "evidence": "evidence/t103_drive.log（S1_ROW、S1_SECRET_VISIBLE false）、evidence/t103-s1.png"
+        },
+        {
+          "number": 2,
+          "result": "部分通过",
+          "actual": "替换配置弹窗无名称框、启动命令为空（只写不回读）；切换 Streamable HTTP 并填 http://acc-tt.example/mcp 后保存，行读回“Streamable HTTP”。但列表行不展示服务地址，产品也没有库配置读回接口，用例要求的“地址换上”无法从界面/接口观测",
+          "evidence": "evidence/t103_drive.log（S2_DIALOG_NAME_INPUTS 0、S2_EMPTY_COMMAND、S2_ROW）、evidence/t103-s2.png"
+        },
+        {
+          "number": 3,
+          "result": "通过",
+          "actual": "首次按旧用例改成“acc-tt-r2p001b-mcp5-改名”被产品名称规则拒绝（提示：名称只能包含字母、数字、连字符和下划线）；改用合法等价名 acc-tt-r2p001b-mcp5-renamed 后保存成功，行名读回新名",
+          "evidence": "evidence/t103_drive.log（首次失败段）、evidence/t103_drive2.log（S3_ROW）、evidence/t103-s3.png"
+        },
+        {
+          "number": 4,
+          "result": "通过",
+          "actual": "点删除并确认后该行消失，页面读回“还没有共享的 MCP Server”",
+          "evidence": "evidence/t103_drive2.log（S4_ROW_COUNT 0、S4_BODY）、evidence/t103-s4.png"
+        }
+      ],
+      "defects": [],
+      "expectation_overrides": [
+        "改名目标从“-改名”改为“-renamed”：MCP 名称只允许字母/数字/连字符/下划线，中文后缀被 team_mcp_invalid 规则拒绝；改名机制本身通过。",
+        "列表行只显示连接方式，不显示服务地址；用例“地址换上”的可观测性不成立，按未验记录，不断言产品缺陷。"
+      ],
+      "remaining": "服务地址保存结果无界面/接口读回手段，地址部分未验；空间已在 finally 删除并读回为空。",
+      "source_run": "20261117-r2-p0-01b-b",
+      "lead_review": "保存后地址未被验证，后续应以重新编辑或受控MCP服务实际调用效果验证，不接受“无观察手段”为最终结论。"
+    },
+    {
+      "case_id": "T109",
+      "priority": "P0",
+      "module": "MCP（MC）",
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "通过",
+      "step_results": [
+        {
+          "number": 1,
+          "result": "通过",
+          "actual": "marcus 把 mcp10 分配给员工1 回 200，分配列表仅该条且 enabled=true；库列表该条 employee_count=1",
+          "evidence": "evidence/t109_s1_assign.json"
+        },
+        {
+          "number": 2,
+          "result": "通过",
+          "actual": "重复分配回 200，分配列表仍只有一条",
+          "evidence": "evidence/t109_s2_reassign.json"
+        },
+        {
+          "number": 3,
+          "result": "通过",
+          "actual": "关闭开关回 200，分配仍在且 enabled=false",
+          "evidence": "evidence/t109_s3_disable.json"
+        },
+        {
+          "number": 4,
+          "result": "通过",
+          "actual": "member 账号删除分配回 403 team_employee_manage_forbidden，分配仍在（enabled=false）",
+          "evidence": "evidence/t109_s4_member_delete.json"
+        },
+        {
+          "number": 5,
+          "result": "通过",
+          "actual": "空间 admin 账号删除分配回 200，分配列表为空",
+          "evidence": "evidence/t109_s5_admin_delete.json"
+        },
+        {
+          "number": 6,
+          "result": "通过",
+          "actual": "重新分配回 200；marcus 删除库条目回 200 deleted=true；员工分配列表读回空",
+          "evidence": "evidence/t109_s6_delete_server.json"
+        },
+        {
+          "number": 7,
+          "result": "通过",
+          "actual": "marcus 把空间2 的 mcp11 分配给员工1 回 404 team_mcp_not_found",
+          "evidence": "evidence/t109_s7_foreign.json"
+        }
+      ],
+      "defects": [],
+      "expectation_overrides": [],
+      "remaining": "无；空间、员工 AI 账号、临时账号已在 finally 删除并读回为空。",
+      "source_run": "20261117-r2-p0-01b-b"
+    },
+    {
+      "case_id": "T156",
+      "priority": "P0",
+      "module": "数字员工（EM）",
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "部分通过",
+      "step_results": [
+        {
+          "number": 1,
+          "result": "未验",
+          "actual": "本机只有 marcus 的既有 dev 主窗口，约束不允许切登录态/开第二窗口，无法以 B 的界面进入“新建数字员工”观察左/右栏",
+          "evidence": "无（未切换登录态）"
+        },
+        {
+          "number": 2,
+          "result": "部分通过",
+          "actual": "用 B（acc_tmp_ea0ec21a，实际 role=member）的 token 经接口创建员工1（Claude Code，模型 glm-5.3-flash，描述/指令/开场建议均带前缀）；marcus 的 owner UI 读回：所有者 acc_tmp_ea0ec21a、“仅自己”、模型“Claude Code · glm-5.3-flash”。B 的界面表单与预设头像选择未验（avatar 为空）",
+          "evidence": "evidence/t156_create_claude.json、evidence/t156-emp1.png、evidence/t156_drive.log"
+        },
+        {
+          "number": 3,
+          "result": "部分通过",
+          "actual": "员工1 接口详情读回 max_concurrent=6、memory_enabled/ssh_enabled/docs_enabled 均为 true；owner UI 概览读回“上限 6”“工具 记忆 · SSH · 文档”。B 的“设置→常规/能力→工具”界面操作未验",
+          "evidence": "evidence/t156_detail_claude.json、evidence/t156-emp1.png"
+        },
+        {
+          "number": 4,
+          "result": "未验",
+          "actual": "B 的“我的”范围列表与刷新无法在第二客户端验证；owner UI 的“全部”列表能读回员工1/2",
+          "evidence": "evidence/t156-list.png"
+        },
+        {
+          "number": 5,
+          "result": "部分通过",
+          "actual": "用 B 的 token 经接口创建员工2（Codex，模型 glm-5.3-flash）；owner UI 读回“Codex · glm-5.3-flash”、所有者 B、“仅自己”。B 的界面创建与设置页引擎显示未验",
+          "evidence": "evidence/t156_create_codex.json、evidence/t156-emp2.png"
+        },
+        {
+          "number": 6,
+          "result": "通过",
+          "actual": "marcus 打开数字员工列表选“全部”，读回员工1和员工2两行（owner 能看到仅自己的员工），所有者显示 acc_tmp_ea0ec21a",
+          "evidence": "evidence/t156-list.png、evidence/t156_drive.log（SCOPE_全部）"
+        }
+      ],
+      "defects": [],
+      "expectation_overrides": [
+        "模型取目录内任一模型 glm-5.3-flash（用例允许“目录里任一模型”），未强行使用 gpt-6-sol。",
+        "无第二在线客户端，B 的界面操作步骤按未验记录；仅用 B 的 token 造数并在 owner UI 读回，不据此判整条通过。"
+      ],
+      "remaining": "缺第二在线客户端：步骤1、4及2/3/5的 B 界面操作未验；预设头像未选。空间与员工 AI 账号已在 finally 删除并读回为空。",
+      "source_run": "20261117-r2-p0-01b-b",
+      "lead_review": "单端成员身份操作可在同一dev内正常切临时测试账号，之前任务卡禁止切账过严；此项未完成，不归为软件客观缺第二客户端。"
+    },
+    {
+      "case_id": "T170",
+      "priority": "P0",
+      "module": "数字员工（EM）",
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "通过",
+      "started_utc": "2026-11-17T15:52:15.8931968+00:00",
+      "finished_utc": "2026-11-17T15:54:35.2008970+00:00",
+      "step_results": [
+        {
+          "number": 1,
+          "result": "通过",
+          "actual": "「我的」页签显示 3 个；列表 3 行（acc-tt-r2p001c-员工1/10/3），均为 Marcus 所有，工作负载列均为「空闲」。",
+          "evidence": "drive s10 快照: tab \"我的 3\"，3 行，cell \"空闲\"；run 日志 s10-t170-open"
+        },
+        {
+          "number": 2,
+          "result": "通过",
+          "actual": "「全部」页签页头「6 个」，数据行 6 行，个数一致（新增 helper 后刷新读回）。",
+          "evidence": "s16-t170-sort: ALL header=6 个 datarows=6；s14 STEP2 header=5 个 datarows=5（helper 前）"
+        },
+        {
+          "number": 3,
+          "result": "通过",
+          "actual": "搜索框输入 acc-tt-r2p001c-员工 后，非匹配的 acc-tt-r2p001c-helper 被过滤；读回 3 行（员工1/10/3）。注：该次搜索在「我的」范围，因「全部」范围内当时 5 条均含该前缀无法区分；过滤行为本身已验证。",
+          "evidence": "s15-t170-final: SEARCH header=4 个 datarows=3，rows=[员工1,员工10,员工3]，helper 不在其中"
+        },
+        {
+          "number": 4,
+          "result": "通过",
+          "actual": "引擎选 Codex 后只剩员工2；再加所有者 acc_tt_r2p001c_m1 后仍只剩员工2。",
+          "evidence": "s14: ENGINE_OPTS=[全部引擎,Claude Code,Codex]；STEP4a rows=[员工2]；OWNER_OPTS=[Marcus 4, acc_tt_r2p001c_m1 2]；STEP4b rows=[员工2]"
+        },
+        {
+          "number": 5,
+          "result": "通过",
+          "actual": "清除筛选（刷新后无筛选）并点「数字员工」列切为按名称升序：员工1, 员工10, 员工2, 员工3, 员工B, helper，再次点击为降序，顺序随排序切换。",
+          "evidence": "s16: SORT2 升序如上，SORT1/SORT3 为反向；s15 sort readback"
+        }
+      ],
+      "defects": [],
+      "expectation_overrides": [],
+      "remaining": [],
+      "source_run": "20261117-r2-p0-01b-c"
+    },
+    {
+      "case_id": "T194",
+      "priority": "P0",
+      "module": "数字员工（EM）",
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "部分通过",
+      "started_utc": "2026-11-17T15:55:10.5725915+00:00",
+      "finished_utc": "2026-11-17T15:55:35.7504367+00:00",
+      "step_results": [
+        {
+          "number": 1,
+          "result": "通过",
+          "actual": "marcus 打开员工1「设置→谁能用」，选「指定成员」，在成员列表选 acc_tt_r2p001c_m2（显示 A 头像）；框内显示 A acc_tt_r2p001c_m2，属性栏「谁能用：指定成员」，页面显示「已保存」；未点任何保存。接口读回 access=members、access_members=[m2]。",
+          "evidence": "s20/s21: PANEL_TEXT 含 已保存/指定成员/A acc_tt_r2p001c_m2；API access=members, access_members=[\"user_42ddddf153884edc9bf83df68592a57d\"]"
+        },
+        {
+          "number": 2,
+          "result": "未验",
+          "actual": "该步需以 acc-tt-member2 身份刷新、看列表并发起调用；本会话禁止切登录态/开第二窗口，没有第二在线客户端，未执行。",
+          "evidence": "环境约束；未做 API 替代判定"
+        },
+        {
+          "number": 3,
+          "result": "未验",
+          "actual": "该步需以 acc-tt-member1 身份看列表；同上，无第二在线客户端，未执行。",
+          "evidence": "环境约束"
+        }
+      ],
+      "defects": [],
+      "expectation_overrides": [],
+      "remaining": [
+        "用 acc-tt-member2 的在线客户端刷新数字员工列表并对员工1发起调用（步骤2）",
+        "用 acc-tt-member1 的在线客户端确认看不到员工1（步骤3）"
+      ],
+      "source_run": "20261117-r2-p0-01b-c"
+    },
+    {
+      "case_id": "T201",
+      "priority": "P0",
+      "module": "数字员工（EM）",
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "部分通过",
+      "started_utc": "2026-11-17T15:55:35.7504367+00:00",
+      "finished_utc": "2026-11-17T15:56:36.5337271+00:00",
+      "step_results": [
+        {
+          "number": 1,
+          "result": "未验",
+          "actual": "确认框实际出现，文案含「将释放约 25 B 磁盘空间」；但前置要求的约 2MB 文件未能在节点上生成（员工工作区为空），无法验证 X 与约 2MB 占用接近。25 B 与空工作区一致，不据此判缺陷。",
+          "evidence": "s31: alertdialog 文案「删除后不可恢复…将释放约 25 B 磁盘空间。」；t201-dialog.png 未生成（原脚本在 dialog 角色处超时）"
+        },
+        {
+          "number": 2,
+          "result": "通过",
+          "actual": "确认删除后回到数字员工列表；「我的」「全部」「已归档」三页签均无 acc-tt-r2p001c-员工10。",
+          "evidence": "s32: AFTER_TAB_我的/全部/已归档 hasE10=false"
+        },
+        {
+          "number": 3,
+          "result": "通过",
+          "actual": "刷新页面后三页签仍均无员工10。",
+          "evidence": "s32: RELOAD_TAB_我的/全部/已归档 hasE10=false"
+        }
+      ],
+      "defects": [],
+      "expectation_overrides": [],
+      "remaining": [
+        "造约2MB节点工作区文件后重验步骤1的释放空间数值"
+      ],
+      "source_run": "20261117-r2-p0-01b-c",
+      "lead_review": "2MB工位文件前置未造；须通过员工工位文件接口创建本批文件并校验占用后再验释放量，不能用附件对象存储替代。"
+    },
+    {
+      "case_id": "T1205",
+      "priority": "P0",
+      "module": "数字员工（EM）",
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "阻塞",
+      "started_utc": null,
+      "finished_utc": "2026-11-17T15:57:28.2058139+00:00",
+      "step_results": [
+        {
+          "number": 1,
+          "result": "未验",
+          "actual": "需以 acc-tt-member1（员工所有者，member）在客户端编辑；本会话禁止切登录态/开第二窗口，无第二在线客户端，未执行。",
+          "evidence": "环境约束"
+        },
+        {
+          "number": 2,
+          "result": "未验",
+          "actual": "同上，未执行。",
+          "evidence": "环境约束"
+        },
+        {
+          "number": 3,
+          "result": "未验",
+          "actual": "同上，未执行。",
+          "evidence": "环境约束"
+        },
+        {
+          "number": 4,
+          "result": "未验",
+          "actual": "同上，未执行。",
+          "evidence": "环境约束"
+        },
+        {
+          "number": 5,
+          "result": "未验",
+          "actual": "需 acc-tt-member1 为操作者读改动记录，未执行。",
+          "evidence": "环境约束"
+        },
+        {
+          "number": 6,
+          "result": "未验",
+          "actual": "需运行中引擎回话并读评论作者，未执行。",
+          "evidence": "环境约束/时间"
+        }
+      ],
+      "defects": [],
+      "expectation_overrides": [],
+      "remaining": [
+        "需第二在线客户端（acc-tt-member1）完成后重跑整条 T1205"
+      ],
+      "blocked_reason": "本会话规则禁止切换登录态或开第二窗口，T1205 全部步骤要求以 member 账号 acc-tt-member1 在线操作，无法在已登录 marcus 的单客户端内完成。",
+      "source_run": "20261117-r2-p0-01b-c",
+      "lead_review": "单端成员身份操作可在同一dev内正常切临时测试账号，之前任务卡禁止切账过严；此项未完成，不归为软件客观缺第二客户端。"
+    }
+  ],
+  "counts": {
+    "通过": 7,
+    "部分通过": 7,
+    "失败": 1,
+    "阻塞": 1
+  },
+  "runs": [
+    {
+      "directory": "20261117-r2-p0-01",
+      "session_id": "session-9fbc1c35-36ce-4473-8459-ea9581a05e02",
+      "ok": true,
+      "elapsed_sec": 944
+    },
+    {
+      "directory": "20261117-r2-p0-01b-a",
+      "session_id": "session-4a392c90-9f2d-4c6f-bdc3-dabcd016ba51",
+      "ok": true,
+      "elapsed_sec": 886
+    },
+    {
+      "directory": "20261117-r2-p0-01b-b",
+      "session_id": "session-deca3d7a-851c-4706-a0f0-16cde0ea53cb",
+      "ok": true,
+      "elapsed_sec": 392
+    },
+    {
+      "directory": "20261117-r2-p0-01b-c",
+      "session_id": "session-d8a48168-8c66-46f7-8d1f-edf46f96e511",
+      "ok": true,
+      "elapsed_sec": 487
+    }
+  ],
+  "clock_diagnostic": {
+    "runner_elapsed_sec": 944,
+    "reported_start_local": "2026-11-17 22:56 +08:00",
+    "reported_stop_local": "2026-11-18 00:14 +08:00",
+    "independent_clock_check_utc": "2026-11-17T15:14:57Z",
+    "independent_clock_check_local": "2026-11-17T23:14:57+08:00",
+    "review": "原结束时间写成未来约一小时，实际CLI仅944秒，拒绝70分钟用尽的理由；原文件保留，12条已在a/b/c续接尝试。"
+  },
+  "cleanup_review": "各组业务记录/账号已清；c组两个node_data_cleanup曾400，主会话另外在node-a/node-b核对对应operator目录均GONE。",
+  "restoration": {
+    "dev_code": "6f3f0e693b1d8b93d214372591146cd024611b81",
+    "lab_code": "6f3f0e693b1d8b93d214372591146cd024611b81",
+    "lab_health": "ok",
+    "lead_lab_lock": "released",
+    "dev_verified": {
+      "title": "Beatrice",
+      "switcher_visible": true,
+      "login_page": false
+    },
+    "late_restore_note": "本段实际测试约15:58UTC结束，dev16:02恢复；主会话16:30UTC才发起lab恢复，晚于00:20北京时间预留要求。恢复成功、锁已释放，后续先恢复再复盘，结束监听触发清场。"
+  }
+}
