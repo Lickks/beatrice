@@ -8,6 +8,7 @@ import { useAuth } from "../auth";
 import { AccountLabel, accountName, accountSearchText, useAccountIndex } from "../components/AccountLabel";
 import { QuotaResetList, useQuotaReset } from "../components/QuotaReset";
 import { EmptyState, ErrorBar, InlineText, Meter, PageBody, PageHeader, Section, Segmented, Stat, Stats, toast, Toolbar } from "../components/ui";
+import { QuotaSchedule } from "./insights/QuotaSchedule";
 import Drawer from "./models/Drawer";
 import { IconGauge, IconRefresh, IconSearch, IconSettings, IconUsage, IconUsers } from "../icons";
 
@@ -206,7 +207,7 @@ export default function QuotasPage() {
       <PageHeader
         title="额度"
         count={rows.length || undefined}
-        desc="每档 5 小时 · 每人一档，从首次使用起算"
+        desc="所有账号按统一时刻重置 · 每天最后一档 4 小时"
         busy={loading}
         actions={
           <>
@@ -237,15 +238,17 @@ export default function QuotasPage() {
                 onSave={saveDefault}
               />
             }
-            unit={savedDefaultM === "0" ? undefined : "M / 5 小时"}
+            unit={savedDefaultM === "0" ? undefined : "M / 档"}
             sub="点数字修改，0 为不限"
           />
         </Stats>
 
+        {settings?.token_quota && <QuotaSchedule token={token} quota={settings.token_quota} onSaved={async (next) => { setSettings(next); await load(); }} />}
+
         {data && (
           <div className="quota-insight">
             <ResetLine rows={rows} nameOf={labelOf} />
-            <Section title="额度水位" desc="5 小时额度已用比例分布">
+            <Section title="额度水位" desc="本档额度已用比例分布">
               <QuotaLevels rows={rows} />
             </Section>
           </div>
@@ -374,7 +377,7 @@ export default function QuotasPage() {
                     if (event.key === "Escape") setBulkOpen(false);
                   }}
                 />
-                <span className="unit">M / 5 小时</span>
+                <span className="unit">M / 档</span>
                 <button type="button" disabled={busy || !bulkValid} onClick={() => void apply(pickedRows, toTokens(bulkM), `上限已设为 ${bulkM}M`).then(clearPicked)}>设置</button>
                 <button type="button" className="secondary" disabled={busy} onClick={() => void apply(pickedRows, 0, "已设为不限").then(clearPicked)}>设为不限</button>
               </div>

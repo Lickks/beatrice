@@ -84,7 +84,7 @@ function UsageGroup({ ctx }: { ctx: DetailCtx }) {
   const weekTokens = daily.reduce((sum, d) => sum + Number(d.total_tokens || 0), 0);
   const resets = q.resetsAt
     ? `${new Date(Number(q.resetsAt) * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })} 重置`
-    : "按最近 5 小时滚动统计";
+    : "按管理员统一配置的固定窗口统计";
 
   return (
     <PropGroup title="用量" action={<button type="button" className="quiet sm" onClick={() => ctx.goTab("usage")}>详细用量 →</button>}>

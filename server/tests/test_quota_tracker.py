@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -149,14 +150,14 @@ def test_提交后下一判定即拒绝() -> None:
     assert err.value.code == "token_quota_exceeded"
     assert len(usage.calls) == calls_before, "拒绝路径不得再做窗口 SUM"
 
-    # 桶换成过期窗口后记账丢弃（下一判定按这一次使用开新档，不双算）。
+    # 桶换成过期窗口后记账丢弃（下一判定按统一时刻表加载当前档，不双算）。
     _stale_window(op, used=0)
     token_mod.record(op, tokens=999999)
-    assert token_mod.status(op, usage)["windowStart"] is None
+    assert token_mod._read_bucket(op.id, time.time()) is None
 
 
 def test_窗口过期后重新SUM() -> None:
-    """桶记旧窗口：过期后（结束点已过）旧桶作废，按这一次使用开新档并 SUM 一次。"""
+    """桶记旧窗口：过期后（结束点已过）旧桶作废，按统一时刻表加载当前档并 SUM 一次。"""
     usage_old = _FakeUsageStore(999)
     op = _op()
     token_mod.ensure_can_send(op, usage_old)  # 旧窗口桶建立
@@ -217,12 +218,12 @@ def test_桶状态写穿platform_settings可重建() -> None:
 
 
 def test_record_无桶时安全_no_op() -> None:
-    """记账先于判定到达（无桶）：丢弃增量，**不建窗**；下次判定按那一次使用开档。"""
+    """记账先于判定到达（无桶）：丢弃增量，**不建窗**；下次判定加载当前固定档。"""
     usage = _FakeUsageStore(0)
     op = _op()
     token_mod.record(op, tokens=500)
     assert usage.calls == []
-    assert token_mod.status(op, usage)["windowStart"] is None
+    assert token_mod._read_bucket(op.id, time.time()) is None
     # 随后的判定正常冷加载：SUM 里包含那轮用量（假库返回 0 简化），放行。
     token_mod.ensure_can_send(op, usage)
     assert len(usage.calls) == 1

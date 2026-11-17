@@ -82,7 +82,8 @@ class _FakeSettingStore:
 
 
 @pytest.fixture(autouse=True)
-def _bucket_isolation():
+def _bucket_isolation(monkeypatch):
+    monkeypatch.setattr(token_quota.time, "time", lambda: datetime.fromisoformat("2026-11-17T11:00:00+08:00").timestamp())
     """桶的进程内缓存与 DB 状态在用例之间必须互不污染。"""
     from awb_common.quota import token as token_mod
 
@@ -132,36 +133,30 @@ def test_employee_has_no_quota_of_its_own() -> None:
 
 # --- 窗口 ----------------------------------------------------------------- #
 
-# 活动窗口：这一段没有订阅档可跟，窗口在首次发消息时开。
+# 固定时刻表：首次使用和读取状态都落在管理员统一配置的当前档。
 
 _iso = token_quota._iso
 
 
-def test_first_use_opens_window_and_reports_reset_time() -> None:
-    """首次使用开窗：起点是这次发送的时刻，重置时刻 = 起点 + 5 小时。"""
+def test_first_use_uses_global_window() -> None:
     platset.configure(store=_FakeSettingStore(), settings=None)
     op = _op(token_quota_5h=1000)
-    before = int(time.time())
     token_quota.ensure_can_send(op, _FakeStore(0))
-    after = int(time.time())
-
     got = token_quota.status(op, _FakeStore(0))
-    start = int(datetime.fromisoformat(got["windowStart"]).timestamp())
-    assert before <= start <= after
-    assert got["resetsAt"] == start + token_quota.WINDOW_SEC
+    assert got["windowStart"] == "2026-11-17T09:00:00+08:00"
+    assert got["resetsAt"] == int(datetime.fromisoformat("2026-11-17T14:00:00+08:00").timestamp())
     assert got["used"] == 0 and got["limit"] == 1000
 
 
-def test_status_never_opens_a_window() -> None:
-    """只读接口不建窗：这一段没用过，打开面板看额度也不该长出窗口和重置时间。"""
+def test_unused_account_reports_fixed_window_and_loads_usage_once() -> None:
     platset.configure(store=_FakeSettingStore(), settings=None)
     op = _op(token_quota_5h=1000)
     store = _FakeStore(777)
     for _ in range(3):
         got = token_quota.status(op, store)
-        assert got["windowStart"] is None and got["resetsAt"] is None
-        assert got["used"] == 0
-    assert store.calls == [], "没窗口就没什么可 SUM 的"
+        assert got["windowStart"] == "2026-11-17T09:00:00+08:00"
+        assert got["used"] == 777
+    assert len(store.calls) == 1
 
 
 def test_usage_inside_window_accumulates_into_one_bucket() -> None:
@@ -184,33 +179,17 @@ def test_usage_inside_window_accumulates_into_one_bucket() -> None:
         token_quota.ensure_can_send(op, store)
 
 
-def test_idle_past_expiry_does_not_advance_the_window() -> None:
-    """过点后一直不用：窗口不自动续一档空的，重置时间也不往前推。"""
-    settings_store = _FakeSettingStore()
-    platset.configure(store=settings_store, settings=None)
+def test_idle_past_expiry_reports_current_fixed_window(monkeypatch) -> None:
+    platset.configure(store=_FakeSettingStore(), settings=None)
     op = _op(token_quota_5h=1000)
     store = _FakeStore(0)
     token_quota.ensure_can_send(op, store)
-    start = token_quota.status(op, store)["windowStart"]
-
-    # 把窗口挪到 6 小时前（已过期），模拟闲置跨过重置点。
-    from awb_common.quota.token import _BUCKET_LOCK, _BUCKETS, _Bucket
-
-    stale = _Bucket(window_start=_iso(time.time() - 6 * 3600), used=500, limit_ref=1000)
-    platset._write(token_quota.bucket_key(op.id), dict(stale.__dict__), actor="test")
-    with _BUCKET_LOCK:
-        _BUCKETS[op.id] = stale
-
+    token_quota.record(op, tokens=1000)
+    monkeypatch.setattr(token_quota.time, "time", lambda: datetime.fromisoformat("2026-11-18T06:00:00+08:00").timestamp())
     got = token_quota.status(op, store)
-    assert got["windowStart"] is None and got["used"] == 0, "过期的那档不该被报成当前窗口"
-    assert got["windowStart"] != start
-
-    # 下一次使用才开新档，起点是这一次。
-    before = int(time.time())
-    token_quota.ensure_can_send(op, store)
-    rebuilt = token_quota.status(op, store)
-    assert int(datetime.fromisoformat(rebuilt["windowStart"]).timestamp()) >= before
-    assert rebuilt["used"] == 0
+    assert got["windowStart"] == "2026-11-18T05:00:00+08:00"
+    assert got["resetsAt"] == int(datetime.fromisoformat("2026-11-18T09:00:00+08:00").timestamp())
+    assert got["used"] == 0
 
 
 def test_next_use_after_expiry_starts_a_fresh_window() -> None:
@@ -254,12 +233,12 @@ def test_window_survives_restart() -> None:
 
 
 def test_record_outside_any_window_is_dropped_not_recreated() -> None:
-    """记账不建窗：没有活动窗口（这一轮没走发送闸）时增量丢弃，不凭空开一档。"""
+    """记账不建窗：没有记账桶（这一轮没走发送闸）时增量丢弃，不凭空开一档。"""
     platset.configure(store=_FakeSettingStore(), settings=None)
     op = _op(token_quota_5h=1000)
     store = _FakeStore(0)
     token_quota.record(op, tokens=500)
-    assert token_quota.status(op, store)["windowStart"] is None
+    assert token_quota._read_bucket(op.id, time.time()) is None
     assert store.calls == []
 
 
@@ -277,31 +256,36 @@ def test_record_after_expiry_does_not_open_the_next_window() -> None:
     with _BUCKET_LOCK:
         _BUCKETS[op.id] = stale
     token_quota.record(op, tokens=10_000)
-    assert token_quota.status(op, store)["windowStart"] is None
+    assert token_quota._read_bucket(op.id, time.time()) is None
 
 
-# 订阅档：拿得到权威重置点就跟着它走。
+# 平台窗口独立于订阅余量。
 
 
-def test_window_aligns_to_subscription_reset() -> None:
-    snap = _snapshot(3600)  # 还有 1 小时重置 ⇒ 本档已经跑了 4 小时
+def test_subscription_snapshots_do_not_control_personal_window() -> None:
     platset.configure(store=_FakeSettingStore(), settings=None)
     op = _op(token_quota_5h=1000)
-    got = token_quota.status(op, _FakeStore(500), snapshot=snap)
-    assert got["resetsAt"] == snap["fiveHour"]["resetsAt"]
-    start = datetime.fromisoformat(got["windowStart"])
-    elapsed = datetime.now(start.tzinfo) - start
-    assert timedelta(hours=3, minutes=50) < elapsed < timedelta(hours=4, minutes=10)
+    _cache_codex_usage(3600)
+    got = token_quota.status(op, _FakeStore(500))
+    assert got["windowStart"] == "2026-11-17T09:00:00+08:00"
+    assert got["resetsAt"] == int(datetime.fromisoformat("2026-11-17T14:00:00+08:00").timestamp())
 
 
-def test_subscription_window_is_authoritative_over_local_timer() -> None:
-    """两端都拿得到时跟订阅档：个人额度和订阅条同起同落，不是各走各的。"""
-    snap = _snapshot(1800)
+@pytest.mark.parametrize("at,start,end", [
+    ("2026-11-17T08:59:59+08:00", "2026-11-17T05:00:00+08:00", "2026-11-17T09:00:00+08:00"),
+    ("2026-11-17T09:00:00+08:00", "2026-11-17T09:00:00+08:00", "2026-11-17T14:00:00+08:00"),
+    ("2026-11-17T14:00:00+08:00", "2026-11-17T14:00:00+08:00", "2026-11-17T19:00:00+08:00"),
+    ("2026-11-17T23:59:59+08:00", "2026-11-17T19:00:00+08:00", "2026-11-18T00:00:00+08:00"),
+    ("2026-11-18T00:00:00+08:00", "2026-11-18T00:00:00+08:00", "2026-11-18T05:00:00+08:00"),
+    ("2026-11-18T05:00:00+08:00", "2026-11-18T05:00:00+08:00", "2026-11-18T09:00:00+08:00"),
+])
+def test_schedule_boundaries(at, start, end, monkeypatch) -> None:
     platset.configure(store=_FakeSettingStore(), settings=None)
-    op = _op(token_quota_5h=1000)
-    got = token_quota.status(op, _FakeStore(0), snapshot=snap)
-    assert got["resetsAt"] == snap["fiveHour"]["resetsAt"]
-    assert got["windowStart"] == _iso(snap["fiveHour"]["resetsAt"] - token_quota.WINDOW_SEC)
+    monkeypatch.setattr(token_quota.time, "time", lambda: datetime.fromisoformat(at).timestamp())
+    got = token_quota.status(_op(token_quota_5h=1000), _FakeStore(25))
+    assert got["windowStart"] == start
+    assert got["resetsAt"] == int(datetime.fromisoformat(end).timestamp())
+    assert got["used"] == 25
 
 
 def test_same_bucket_shared_by_both_engines() -> None:
@@ -316,8 +300,8 @@ def test_same_bucket_shared_by_both_engines() -> None:
         token_quota.ensure_can_send(op, store)
 
 
-def test_account_pool_falls_back_to_activity_window() -> None:
-    """账号池没有可代表全节点的订阅档，走个人活动窗口（有重置时间）。"""
+def test_account_pool_uses_global_fixed_window() -> None:
+    """账号池同样使用管理员统一时刻表。"""
     platset.configure(store=_FakeSettingStore(), settings=None)
     op = _op(token_quota_5h=1000)
     store = _FakeStore(0)
@@ -327,7 +311,7 @@ def test_account_pool_falls_back_to_activity_window() -> None:
 
 
 def test_window_ignores_reset_time_outside_the_window() -> None:
-    """脏数据把重置点推到 3 天后：不认它，走活动窗口。"""
+    """订阅重置点不影响平台固定窗口。"""
     platset.configure(store=_FakeSettingStore(), settings=None)
     op = _op(token_quota_5h=1000)
     store = _FakeStore(0)
@@ -351,30 +335,36 @@ def _cache_codex_usage(resets_in_sec: float, *, window_sec: int = 18000) -> int:
     return resets_at
 
 
-def test_window_aligns_to_codex_subscription_when_claude_has_none() -> None:
-    resets_at = _cache_codex_usage(3600)
+def test_schedule_change_recounts_usage_without_erasing_history() -> None:
     platset.configure(store=_FakeSettingStore(), settings=None)
     op = _op(token_quota_5h=1000)
-    got = token_quota.status(op, _FakeStore(0))
-    assert got["resetsAt"] == resets_at
-    start = datetime.fromisoformat(got["windowStart"])
-    elapsed = datetime.now(start.tzinfo) - start
-    assert timedelta(hours=3, minutes=50) < elapsed < timedelta(hours=4, minutes=10)
+    store = _FakeStore(500)
+    token_quota.ensure_can_send(op, store)
+    platset.apply_patch({"token_quota_day_start": "10:30", "token_quota_timezone": "UTC"})
+    store.used = 200
+    got = token_quota.status(op, store)
+    assert got["windowStart"] == "2026-11-17T09:30:00+08:00"
+    assert got["used"] == 200
+    assert len(store.calls) == 2
 
 
-def test_window_prefers_claude_subscription_over_codex() -> None:
-    _cache_codex_usage(3600)
-    snap = _snapshot(7200)
+def test_different_users_share_reset_time_but_not_usage() -> None:
+    platset.configure(store=_FakeSettingStore(), settings=None)
+    a = token_quota.status(_op(op_id="a", token_quota_5h=1000), _FakeStore(100))
+    b = token_quota.status(_op(op_id="b", token_quota_5h=2000), _FakeStore(800))
+    assert a["windowStart"] == b["windowStart"] and a["resetsAt"] == b["resetsAt"]
+    assert (a["used"], b["used"], a["limit"], b["limit"]) == (100, 800, 1000, 2000)
+
+
+def test_upgrade_rebuilds_activity_bucket_from_actual_fixed_window_usage() -> None:
     platset.configure(store=_FakeSettingStore(), settings=None)
     op = _op(token_quota_5h=1000)
-    assert token_quota.status(op, _FakeStore(0), snapshot=snap)["resetsAt"] == snap["fiveHour"]["resetsAt"]
-
-
-def test_window_skips_stale_claude_reset_and_uses_codex() -> None:
-    resets_at = _cache_codex_usage(3600)
-    platset.configure(store=_FakeSettingStore(), settings=None)
-    op = _op(token_quota_5h=1000)
-    assert token_quota.status(op, _FakeStore(0), snapshot=_snapshot(3 * 86400))["resetsAt"] == resets_at
+    old = token_quota._Bucket(window_start=_iso(time.time() - 600), used=900, limit_ref=1000)
+    token_quota._save_bucket(op.id, old)
+    store = _FakeStore(950)
+    got = token_quota.status(op, store)
+    assert got["used"] == 950
+    assert store.calls == [(op.id, "2026-11-17T09:00:00+08:00")]
 
 
 def test_window_ignores_codex_window_that_is_not_5h() -> None:
@@ -383,7 +373,7 @@ def test_window_ignores_codex_window_that_is_not_5h() -> None:
     op = _op(token_quota_5h=1000)
     store = _FakeStore(0)
     token_quota.ensure_can_send(op, store)
-    # 7 天那档不认，落到活动窗口（重置时刻离现在 5 小时内）。
+    # 上游七天窗口不改变平台时刻表。
     got = token_quota.status(op, store)
     assert got["resetsAt"] is not None and got["resetsAt"] < time.time() + token_quota.WINDOW_SEC + 60
 
@@ -407,8 +397,8 @@ def test_codex_mode_switch_drops_cached_window(monkeypatch: pytest.MonkeyPatch) 
     platset.configure(store=_FakeSettingStore(), settings=None)
     op = _op(token_quota_5h=1000)
     got = token_quota.status(op, _FakeStore(0))
-    # 缓存清空后没有订阅档了，走的是活动窗口（离现在 5 小时内的重置时刻）。
-    assert got["resetsAt"] is None or got["resetsAt"] < time.time() + token_quota.WINDOW_SEC + 60
+    # 切换认证模式后，平台仍使用同一固定时刻表。
+    assert got["resetsAt"] == token_quota._fixed_window(time.time())[1]
 
 
 
@@ -478,7 +468,7 @@ def test_record后桶用量并入_下一判定即拒绝() -> None:
 
 
 def test_窗口过期后重新开档并重新SUM() -> None:
-    """旧桶过期（活动窗口过了结束点）：作废、按这一次使用开新档并 SUM 一次。"""
+    """旧桶过期：按当前固定窗口重新 SUM 一次。"""
     settings_store = _FakeSettingStore()
     platset.configure(store=settings_store, settings=None)
     op = _op(token_quota_5h=1000)
@@ -511,12 +501,11 @@ def test_unlimited_operator_never_queries_usage() -> None:
 
 def test_status_reports_percent_and_window() -> None:
     platset.configure(store=_FakeSettingStore(), settings=None)
-    snap = _snapshot(3600)
-    got = token_quota.status(_op(token_quota_5h=200), _FakeStore(50), snapshot=snap)
+    got = token_quota.status(_op(token_quota_5h=200), _FakeStore(50))
     assert got["limit"] == 200
     assert got["used"] == 50
     assert got["utilization"] == 25.0
-    assert got["resetsAt"] == snap["fiveHour"]["resetsAt"]
+    assert got["resetsAt"] == token_quota._fixed_window(time.time())[1]
     assert got["exceeded"] is False
 
 
@@ -524,7 +513,7 @@ def test_status_reports_percent_and_window() -> None:
 
 
 def test_list_operator_quotas_reads_each_operators_own_window() -> None:
-    """管理端总表：三种上限来源各自算对；每人一档，窗口是按行的。"""
+    """管理端总表：三种上限来源各自算对，有上限账号共用时间。"""
     from awb_common.admin.admin_service import AdminService
 
     os.environ["AWB_TOKEN_QUOTA_5H"] = "1000"
@@ -540,22 +529,22 @@ def test_list_operator_quotas_reads_each_operators_own_window() -> None:
         def token_usage_since(self, operator_id: str, since_iso: str) -> int:
             return {"op_1": 500, "op_3": 10**9}.get(operator_id, 0)
 
+    platset.configure(store=_FakeSettingStore(), settings=None)
     admin = AdminService.__new__(AdminService)
     admin.store = _BulkStore()  # type: ignore[assignment]
     result = admin.list_operator_quotas()
 
-    assert "resets_at" not in result, "窗口按行，没有全表共用的重置点"
+    assert "resets_at" not in result, "接口仍按行返回重置点"
     assert result["default_limit"] == 1000
     rows = {row["name"]: row for row in result["operators"]}
     assert rows["alice"]["token_quota_limit"] == 1000
     assert rows["bob"]["token_quota_limit"] == 200
     assert rows["carol"]["token_quota_limit"] is None
     assert rows["carol"]["token_quota_used_percent"] is None
-    # 没使用过就还没有窗口，用量和重置时间都为空——打开管理端不该给谁开一档。
-    for row in rows.values():
-        assert row["token_quota_used"] == 0
-        assert row["token_quota_window_start"] is None
-        assert row["token_quota_resets_at"] is None
+    assert rows["alice"]["token_quota_used"] == 500
+    assert rows["bob"]["token_quota_used"] == 0
+    assert rows["alice"]["token_quota_window_start"] == rows["bob"]["token_quota_window_start"] == "2026-11-17T09:00:00+08:00"
+    assert rows["carol"]["token_quota_window_start"] is None
 
 
 # --- 桥上的闸 ------------------------------------------------------------- #
@@ -687,20 +676,19 @@ def test_reset_without_window_changes_nothing() -> None:
     op = _op(token_quota_5h=1000)
     done = token_quota.reset(op)
     assert done == {"used_before": 0, "limit": 1000, "window_start": None, "resets_at": None}
-    assert token_quota.status(op, _FakeStore(0))["windowStart"] is None
+    assert token_quota._read_bucket(op.id, time.time()) is None
 
 
 def test_rebuilt_bucket_after_reset_only_counts_turns_since_reset() -> None:
-    """订阅重置点抖了一下导致桶重建：重新 SUM 从重置时刻算，重置掉的用量不回来。"""
+    """调整时刻表后重建桶：重新 SUM 从管理员清零时刻算。"""
     platset.configure(store=_FakeSettingStore(), settings=None)
     op = _op(token_quota_5h=1000)
     store = _FakeStore(900)
-    snap = _snapshot(3600)
-    token_quota.status(op, store, snapshot=snap)
+    token_quota.status(op, store)
     token_quota.reset(op)
     counted_from = token_quota._load_bucket(op.id).counted_from
 
-    jitter = {"available": True, "fiveHour": {"resetsAt": snap["fiveHour"]["resetsAt"] + 1}}
+    platset.apply_patch({"token_quota_day_start": "08:00"})
     store.used = 30
-    token_quota.status(op, store, snapshot=jitter)
+    token_quota.status(op, store)
     assert store.calls[-1] == (op.id, counted_from)

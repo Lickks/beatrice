@@ -39,6 +39,10 @@ KEY_MODEL_DEFAULT_GROUP = "models.default_group"
 KEY_WS_QUOTA_ENABLED = "workspace.quota_enabled"
 KEY_WS_QUOTA_BYTES = "workspace.quota_bytes"
 KEY_TOKEN_QUOTA_5H = "token.quota_5h"
+KEY_QUOTA_DAY_START = "token.day_start"
+KEY_QUOTA_TIMEZONE = "token.timezone"
+QUOTA_DAY_START_DEFAULT = "09:00"
+QUOTA_TIMEZONE_DEFAULT = "Asia/Shanghai"
 KEY_GITLAB_BASE = "gitlab.base_url"
 KEY_GITLAB_PROJECT = "gitlab.project_path"
 KEY_GITLAB_TOKEN = "gitlab.token"
@@ -368,6 +372,27 @@ def token_quota_5h() -> int:
     except (TypeError, ValueError):
         return 0
     return n if 0 <= n <= TOKEN_QUOTA_MAX else 0
+
+
+def validate_quota_schedule(start: Any, timezone: Any) -> tuple[str, str]:
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    if not isinstance(start, str) or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", start):
+        raise ValueError("token_quota_day_start must be HH:MM (00:00-23:59)")
+    if not isinstance(timezone, str) or not timezone or len(timezone) > 64:
+        raise ValueError("token_quota_timezone must be an IANA timezone (max 64 characters)")
+    try:
+        ZoneInfo(timezone)
+    except (ValueError, ZoneInfoNotFoundError):
+        raise ValueError("token_quota_timezone must be an IANA timezone") from None
+    return start, timezone
+
+
+def token_quota_schedule() -> tuple[str, str]:
+    return validate_quota_schedule(
+        _unwrap(_read(KEY_QUOTA_DAY_START)) or QUOTA_DAY_START_DEFAULT,
+        _unwrap(_read(KEY_QUOTA_TIMEZONE)) or QUOTA_TIMEZONE_DEFAULT,
+    )
 
 
 def gitlab_base_url() -> str:
@@ -873,6 +898,8 @@ def snapshot() -> dict[str, Any]:
         },
         "token_quota": {
             "quota_5h": token_quota_5h(),
+            "day_start": token_quota_schedule()[0],
+            "timezone": token_quota_schedule()[1],
             "quota_max": TOKEN_QUOTA_MAX,
         },
         "gitlab": {
@@ -935,6 +962,9 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
     if not isinstance(patch, dict):
         raise ValueError("patch must be an object")
     changed: list[str] = []
+    if "token_quota_day_start" in patch or "token_quota_timezone" in patch:
+        current_start, current_timezone = token_quota_schedule()
+        validate_quota_schedule(patch.get("token_quota_day_start", current_start), patch.get("token_quota_timezone", current_timezone))
 
     if "public_base_url" in patch and patch["public_base_url"] is not None:
         url = _normalize_url(str(patch["public_base_url"]), field="public_base_url")
@@ -1037,6 +1067,11 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
             raise ValueError(f"workspace_quota_bytes must be 0-{WORKSPACE_QUOTA_BYTES_MAX}")
         _write(KEY_WS_QUOTA_BYTES, n, actor=actor)
         changed.append("workspace_quota_bytes")
+
+    for field, key in (("token_quota_day_start", KEY_QUOTA_DAY_START), ("token_quota_timezone", KEY_QUOTA_TIMEZONE)):
+        if field in patch:
+            _write(key, patch[field], actor=actor)
+            changed.append(field)
 
     if "token_quota_5h" in patch and patch["token_quota_5h"] is not None:
         n = int(patch["token_quota_5h"])

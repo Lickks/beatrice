@@ -404,8 +404,7 @@ class RpcRouter:
         """这个用户分到的 Claude 订阅账号的余量（5h / 周限）+ 本账号在当前 5h 档的 token 额度。
 
         订阅那份是这个订阅账号上所有人共用的（节点挂了账号池时按用户分号，见
-        ``subscription_pool``），``myQuota`` 是登录账号自己的。只有一个订阅账号时两者
-        共用同一个 5 小时档，桌面卡片里并排两条进度条同起同落。token 不出节点。
+        ``subscription_pool``），``myQuota`` 是登录账号自己的。平台额度按管理员配置的每日时刻表计算，与订阅重置点独立。token 不出节点。
         """
         require_operator(ctx)
         assert ctx.operator is not None
@@ -416,7 +415,7 @@ class RpcRouter:
         snapshot = engine_auth.subscription_usage_snapshot(
             force=force, account=subscription_pool.current(ENGINE_CLAUDE, ctx.operator.id)
         )
-        status = token_quota.status(ctx.operator, self.store, snapshot=snapshot)
+        status = token_quota.status(ctx.operator, self.store)
         my_quota = (
             {
                 # 与 fiveHour / sevenDay 同形状，桌面复用同一套解析和进度条。
@@ -425,7 +424,7 @@ class RpcRouter:
                 "severity": None,
                 "used": status["used"],
                 "limit": status["limit"],
-                # 个人额度这一档的起点；订阅档给不出重置点时是这个人首次发消息的时刻。
+                # 个人额度这一档的起点，来自管理员配置的统一时刻表。
                 "windowStart": status["windowStart"],
             }
             if status["limit"]

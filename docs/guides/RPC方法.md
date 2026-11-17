@@ -141,8 +141,8 @@ CP `admin_*` RPC 分组：
 | method | params | result / notes |
 |---|---|---|
 | `operator_usage` | `days?`（缺省 30）、`slim?` | 登录 operator 只读自己的用量。`slim` 是桌面用量页口径：只回 `daily` / `daily_by_model`（收窄到 30 天）/ `hourly` / `hourly_by_model`，跳过 totals、models、recent_turns 三条扫满 `days` 的聚合。管理员口径是 CP 的 `admin_operator_usage` |
-| `claude_subscription_usage` | `refresh?` / `force?` | 这个用户分到的 Claude 订阅账号的余量（5h / 周限）；token 不出节点。另带 `myQuota`：平台自己的每人 5 小时 token 额度，`{used, limit, utilization, resetsAt}`。窗口拿得到订阅重置点就跟订阅档，拿不到就是个人活动窗口（首次发消息时开、到点整档作废，不用不开窗），见 `quota_status` |
-| `quota_status` | — | 本账号这一档：`{limit, used, windowStart, resetsAt(epoch 秒), exceeded}`。桌面在被叫停后轮询它判恢复。只读——没有活动窗口时 `windowStart` / `resetsAt` 都是 null，调它不会给账号开一档 |
+| `claude_subscription_usage` | `refresh?` / `force?` | 这个用户分到的 Claude 订阅账号的余量（5h / 周限）；token 不出节点。另带 `myQuota`：平台自己的每人 5 小时 token 额度，`{used, limit, utilization, resetsAt}`。所有账号共用管理员配置的每日起始时间和时区；默认北京时间 09:00 起每五小时一档，最后一档 05–09 为四小时，见 `quota_status` |
+| `quota_status` | — | 本账号这一档：`{limit, used, windowStart, resetsAt(epoch 秒), exceeded}`。桌面在被叫停后轮询它判恢复。有额度上限时，即使未使用也返回固定时刻表的当前窗口，并冷加载本档实际用量；不限额账号返回空窗口 |
 | `codex_subscription_usage` | `refresh?` / `force?` | 节点代查 Codex 订阅余量，返回形状与上游 `wham/usage` 一致（`rate_limit.primary_window` / `secondary_window` + `plan_type` + `credits`）；桌面不持票。口径是 OpenAI 的限流百分比窗口，不是 Claude 的 5 小时账单窗口。网关模式下没有订阅余量对象，返回不适用。另带 `myQuota`（与 `claude_subscription_usage` 同形）：那是平台自己的 5 小时额度闸，两个引擎烧同一份预算，与有没有 ChatGPT 订阅快照无关 |
 
 ### 客户端日志上报

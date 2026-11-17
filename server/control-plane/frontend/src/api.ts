@@ -963,6 +963,8 @@ export type ControlSettings = {
   };
   token_quota?: {
     quota_5h?: number;
+    day_start: string;
+    timezone: string;
     quota_max?: number;
   };
   isolation?: { default_mode?: string };
@@ -1007,6 +1009,8 @@ export type ControlSettingsPatch = {
   workspace_quota_enabled?: boolean;
   workspace_quota_bytes?: number;
   token_quota_5h?: number;
+  token_quota_day_start?: string;
+  token_quota_timezone?: string;
   gitlab_base_url?: string;
   gitlab_project_path?: string;
   gitlab_token?: string;

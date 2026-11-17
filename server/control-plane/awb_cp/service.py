@@ -108,6 +108,8 @@ def _upgrade_stored_runtime_settings(settings: dict[str, Any]) -> dict[str, Any]
         "sessions_reap_interval_ms",
     )
     out = dict(settings)
+    out.setdefault("token_quota_day_start", "09:00")
+    out.setdefault("token_quota_timezone", "Asia/Shanghai")
     for key in retired:
         out.pop(key, None)
     for old, new in legacy.items():
@@ -979,6 +981,8 @@ class ControlPlaneService:
             "workspace_quota_enabled": bool(self.settings.workspace_quota_enabled),
             "workspace_quota_bytes": int(self.settings.workspace_quota_bytes or 0),
             "token_quota_5h": int(os.environ.get("AWB_TOKEN_QUOTA_5H") or 0),
+            "token_quota_day_start": "09:00",
+            "token_quota_timezone": "Asia/Shanghai",
             "gitlab_base_url": (os.environ.get("AWB_GITLAB_BASE_URL") or "").rstrip("/"),
             "gitlab_project_path": (os.environ.get("AWB_GITLAB_PROJECT_PATH") or "").strip("/"),
             "gitlab_token": os.environ.get("AWB_GITLAB_TOKEN") or None,
@@ -1022,6 +1026,15 @@ class ControlPlaneService:
         current = self.runtime_config()
         values = dict(current["settings"])
         values.update({key: value for key, value in params.items() if key in allowed})
+        from awb_common.admin.platform_settings import validate_quota_schedule
+        try:
+            start, timezone = validate_quota_schedule(
+                values.get("token_quota_day_start", "09:00"),
+                values.get("token_quota_timezone", "Asia/Shanghai"),
+            )
+        except ValueError as exc:
+            raise ControlPlaneError(str(exc)) from exc
+        values.update(token_quota_day_start=start, token_quota_timezone=timezone)
         if params.get("clear_gateway_api_key"):
             values["gateway_api_key"] = None
         if params.get("clear_gitlab_token"):
@@ -1789,6 +1802,8 @@ class ControlPlaneService:
             },
             "token_quota": {
                 "quota_5h": values.get("token_quota_5h"),
+                "day_start": values.get("token_quota_day_start", "09:00"),
+                "timezone": values.get("token_quota_timezone", "Asia/Shanghai"),
                 "quota_max": TOKEN_QUOTA_MAX,
             },
             "isolation": {"default_mode": "os_user_sandbox"},

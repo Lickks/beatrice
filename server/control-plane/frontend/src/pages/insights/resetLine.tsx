@@ -23,10 +23,10 @@ export function ResetLine({ rows, nameOf }: { rows: TokenQuotaRow[]; nameOf: (r:
       title="接下来 5 小时谁会被卡住"
       desc={
         !pts.length
-          ? "现在没有正在计时的额度窗口"
+          ? "本档暂无账号使用额度"
           : blocked.length
-            ? `${blocked.length} 个账号已用满，最早 ${hm(blocked[0].at - now)} 后恢复`
-            : `${pts.length} 个账号的额度在计时，没有人用满；最早 ${hm(pts[0].at - now)} 后重置`
+            ? `${blocked.length} 个账号已用满，统一在 ${hm(blocked[0].at - now)} 后恢复`
+            : `${pts.length} 个账号的额度在计时，没有人用满；统一在 ${hm(pts[0].at - now)} 后重置`
       }
     >
       <div className="rl">

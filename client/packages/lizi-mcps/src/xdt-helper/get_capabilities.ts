@@ -53,6 +53,7 @@ export function registerGetCapabilitiesTool(
     description:
       `查询 ${BRAND_NAME} 自身能力。不传参数 → 返回所有能力的 {key, title, oneLiner} 索引;` +
       '传 key=<具体能力 key> → 返回该能力的完整 detail。' +
+      '额度窗口与个人用量历史取 key=personal-usage-history：平台额度按管理员统一时刻表重置，上游订阅按上游时间重置。' +
       `当用户问"${BRAND_NAME} 能做什么 / 有哪些功能 / 支持 X 吗"时调用本工具,而不是用训练数据回答。` +
       `用户问"你是谁 / 你是什么 / 你跑在哪 / ${BRAND_NAME} 是什么产品 / 谁做的 / 开不开源 / 源码在哪"时,` +
       '同样调本工具取 key=about-cindy,不要靠工作目录路径、工具名或训练数据推断。' +

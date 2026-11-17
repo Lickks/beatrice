@@ -343,6 +343,7 @@ class NodeOperations:
         "workspace_quota_bytes",
         # 没单独配额度的账号，每档 5 小时的默认 token 上限；0 = 不限。
         "token_quota_5h",
+        "token_quota_day_start", "token_quota_timezone",
     }
     RUNTIME_CONFIG_KEYS = SETTINGS_PATCH_KEYS | {
         "auth_mode",

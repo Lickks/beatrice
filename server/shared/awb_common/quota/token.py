@@ -9,27 +9,11 @@ token」（A3，Node 唯一 quota tracker）。
 用量增量在记账提交后由 ``record()`` 一次性并入；冷加载（桶不存在、窗口翻档或过期）
 才做一次窗口 SUM。改上限不重建桶：窗口起点和已用量都留着，只换基准。
 
-窗口有固定起点和固定结束点，起点怎么来分两种：
-
-1. **跟订阅档走**：先看 Claude 订阅快照的 ``fiveHour.resetsAt``，没有就看 Codex
-   订阅余量里 5 小时那一档的 ``reset_at``（引擎挂了账号池 ``subscription_pool``
-   时那个引擎没有可对齐的档）。起点 = 重置点 - 5 小时。
-2. **活动窗口**：两个引擎都给不出重置点时（网关模式、账号池、节点刚起还没拉过
-   订阅余量），窗口在用户**真正发消息**那一刻开：``window_start`` = 这次发送的
-   时刻，结束点 = 起点 + 5 小时。窗口内的用量都记进这一档，到点整档作废。用户
-   不用就不开窗、也没有重置时间；闲置多久窗口都不往前推，过点后第一次发消息才
-   以那一次的时刻开下一档。
-
-只有发送闸 ``ensure_can_send`` 会开活动窗口。``status`` 和管理端列表只读：这一段
-没有窗口就报 ``windowStart=None`` / ``resetsAt=None`` / ``used=0``，不会因为有人
-打开额度面板就凭空长出一个窗口来。订阅档是权威窗口，那种情况下 ``status`` 会把桶
-补建出来——窗口由订阅给定，不是凭空造的。
-
-``record`` 只往**当前存着且未过期**的窗口里加，从不判断该不该开新窗：一轮跑过
-窗口边界时那点用量留在旧窗口，不会重复计入新窗口（最多漏算一轮，不会双算）。
-
-两个引擎共用一个桶：都在订阅模式时只能跟 Claude 那一档对齐；都在活动窗口模式时
-窗口只按 operator 分，不按引擎分，所以天然是同一个窗口。
+所有账号共用管理员配置的每日固定窗口：默认北京时间 09:00 起，依次为
+09–14、14–19、19–00、00–05、05–09。每天最后一档四小时。
+窗口由平台时刻表决定，与首次使用、引擎和上游订阅重置点无关。
+status 冷加载当前档用量，未使用过也返回本档起止时间。
+record 只累加当前有效桶；跨档后由下一次判定冷加载实际用量。
 
 管理员可以「重置本档用量」（``reset``）：已用量清零、``counted_from`` 记成重置时刻，
 窗口起点和重置时间都不动。之后冷加载只 SUM ``counted_from`` 之后的轮次，所以重启 /
@@ -59,7 +43,7 @@ import logging
 import threading
 import time
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
@@ -81,7 +65,7 @@ QUOTA_EXCEEDED_CODE = "QUOTA_EXCEEDED"
 
 #: 桶状态在 platform_settings 的 key 前缀。完整 key =
 #: ``usage.send_bucket.<operator_id>``；值 JSON：``{window_start, used, limit_ref}``。
-#: 窗口结束点由 ``window_start + WINDOW_SEC`` 推出来，不单独存。
+#: 窗口结束点由每日时刻表推导，不单独存。
 BUCKET_KEY_PREFIX = "usage.send_bucket."
 
 #: 进程内桶缓存（写穿）：send 热路径判定只读这里，不碰 SQL。
@@ -147,32 +131,29 @@ def _start_ts(bucket: "_Bucket") -> float | None:
         return None
 
 
+def _fixed_window(now_ts: float) -> tuple[str, int]:
+    start_text, timezone = platset.token_quota_schedule()
+    tz = ZoneInfo(timezone)
+    now = datetime.fromtimestamp(now_ts, tz)
+    hour, minute = map(int, start_text.split(":"))
+    day = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if now_ts < day.timestamp():
+        day -= timedelta(days=1)
+    end = day + timedelta(days=1)
+    boundaries = [day + timedelta(hours=5 * n) for n in range(5)] + [end]
+    for start, finish in zip(boundaries, boundaries[1:]):
+        if start.timestamp() <= now_ts < finish.timestamp():
+            return _iso(start.timestamp()), int(finish.timestamp())
+    raise RuntimeError("quota schedule has no current window")
+
+
 def _resets_at(bucket: "_Bucket") -> int | None:
     start = _start_ts(bucket)
-    return int(start) + WINDOW_SEC if start is not None else None
+    return _fixed_window(start)[1] if start is not None else None
 
 
 def _expired(bucket: "_Bucket", now_ts: float) -> bool:
-    """窗口结束点已过（或起点是脏数据）：这一档作废。"""
-    start = _start_ts(bucket)
-    return start is None or start + WINDOW_SEC <= now_ts
-
-
-def _subscription_window(snapshot: dict[str, Any] | None, now_ts: float) -> tuple[str, int] | None:
-    """订阅给出的权威档 (起点 ISO, 重置时刻 epoch 秒)；拿不到或不在有效区间就是 None。
-
-    ``snapshot`` 是调用方已经拿到的 Claude 订阅快照，传进来就用它；不传只读缓存。
-    Claude 那边给不出重置点（不在订阅模式 / 还没缓存 / 挂了账号池）时改看 Codex
-    订阅余量的缓存。两边都绝不为此发网络请求或起进程。
-    """
-    for source in (lambda: _claude_resets_at(snapshot), _codex_resets_at):
-        resets_at = source()
-        if resets_at is None:
-            continue
-        # 过期缓存或脏数据会把重置点推到很远的未来/过去，落在合理区间才认。
-        if resets_at - WINDOW_SEC <= now_ts < resets_at:
-            return _iso(resets_at - WINDOW_SEC), resets_at
-    return None
+    return bucket.window_start != _fixed_window(now_ts)[0]
 
 
 def reset_passed() -> bool:
@@ -235,9 +216,9 @@ def bucket_key(operator_id: str) -> str:
 
 @dataclass(frozen=True)
 class _Bucket:
-    """一个账号当前 5 小时档的记账状态。
+    """一个账号当前固定档的记账状态。
 
-    ``window_start`` 是这一档的唯一判据：起点变了（订阅翻档 / 活动窗口过期重开）
+    ``window_start`` 是这一档的唯一判据：起点变了（固定窗口翻档 / 管理员调整时刻表）
     桶就作废、下次判定冷加载重建（重新 SUM 一次新窗口）。``limit_ref`` 只记录建桶
     时的上限基准，上限被改时**保留窗口和用量**、只换基准——改额度不该把窗口起点
     推到「现在」，更不该让已用量清零。
@@ -301,11 +282,8 @@ def _cache_bucket(operator_id: str, bucket: _Bucket) -> None:
         _BUCKETS[operator_id] = bucket
 
 
-def _valid(bucket: "_Bucket", start_iso: str | None, now_ts: float) -> bool:
-    """桶还算数吗：订阅档给的起点对得上，或者活动窗口还没过期。"""
-    if start_iso is not None:
-        return bucket.window_start == start_iso
-    return not _expired(bucket, now_ts)
+def _valid(bucket: "_Bucket", start_iso: str) -> bool:
+    return bucket.window_start == start_iso
 
 
 def _read_bucket(operator_id: str, now_ts: float) -> _Bucket | None:
@@ -324,13 +302,8 @@ def _ensure_bucket(
     store: "Store",
     operator_id: str,
     limit: int,
-    *,
-    snapshot: dict[str, Any] | None = None,
 ) -> _Bucket:
-    """拿到这一档的桶，没有就**开窗**（只有发送闸和订阅档的 status 会走到这里）。
-
-    订阅档权威时起点由订阅给定、只补建用量；否则用活动窗口：起点 = 现在，结束点
-    = 现在 + 5 小时。活动窗口过期后不自动续一档空的，等下一次发送再开。
+    """拿到固定时刻表当前档的桶，首次读取或翻档时按实际用量重建。
 
     singleflight 冷加载：并发首次判定只做一次窗口 SUM + 一次落库。双检——先查进程
     内缓存（快路径零锁零 SQL），miss 再拿**账号级**锁，锁内重查缓存与持久层，仍
@@ -338,11 +311,10 @@ def _ensure_bucket(
     一次。platform_settings 写是 upsert，锁竞争失败的一方最后写、值相同，不会双算。
     """
     now_ts = time.time()
-    frozen = _subscription_window(snapshot, now_ts)
-    start_iso = frozen[0] if frozen else None
+    start_iso, _ = _fixed_window(now_ts)
 
     cached = _read_cached(operator_id)
-    if cached is not None and _valid(cached, start_iso, now_ts):
+    if cached is not None and _valid(cached, start_iso):
         if cached.limit_ref == limit:
             return cached
         with _load_lock(operator_id):
@@ -353,18 +325,14 @@ def _ensure_bucket(
     with _load_lock(operator_id):
         # 锁内重查：等锁期间别的线程可能已经把桶建好了。
         bucket = _read_cached(operator_id) or _load_bucket(operator_id)
-        if bucket is not None and _valid(bucket, start_iso, now_ts):
+        if bucket is not None and _valid(bucket, start_iso):
             if bucket.limit_ref != limit:
                 bucket = replace(bucket, limit_ref=limit)
                 _save_bucket(operator_id, bucket)
             else:
                 _cache_bucket(operator_id, bucket)
             return bucket
-        if start_iso is None:
-            start_iso = _iso(now_ts)  # 活动窗口：这一次使用就是窗口起点
-            log.info("token quota window: no subscription reset point, opened activity window operator=%s start=%s",
-                     operator_id, start_iso)
-        # 本档被管理员重置过（桶因订阅重置点抖动等原因重建时）：只算重置之后的
+        # 管理员清过本档用量时，重建仍从清零时刻起算。
         counted_from = bucket.counted_from if bucket is not None and _later(bucket.counted_from, start_iso) else ""
         bucket = _Bucket(
             window_start=start_iso,
@@ -386,7 +354,7 @@ def _later(a: str, b: str) -> bool:
 def reset(op: "Operator") -> dict[str, Any]:
     """管理员重置本档用量：已用量清零，窗口起点和重置时间不动。
 
-    这一段没有有效窗口（没用过 / 已过期）时什么都不改，``used_before=0``。返回重置前
+    这一段没有有效窗口（尚未冷加载 / 已翻档）时什么都不改，``used_before=0``。返回重置前
     的快照，控制面据此写重置记录。
     """
     now_ts = time.time()
@@ -424,8 +392,8 @@ def exceeded_message(used: int, limit: int, resets_at: int | None) -> str:
 def ensure_can_send(op: "Operator", store: "Store") -> None:
     """超额就拒发新消息；未配上限时是空操作。
 
-    放行时会为活动窗口开档（订阅档已给定时只补建用量）。稳态只读内存桶比较，
-    零 SQL；冷加载 / 窗口翻转 / 过期重开各做一次窗口 SUM。
+    首次判定加载固定窗口用量。稳态只读内存桶比较，
+    零 SQL；冷加载 / 固定窗口翻档各做一次窗口 SUM。
     """
     limit = resolved_limit(op)
     if not limit:
@@ -444,7 +412,7 @@ def check_exceeded(op: "Operator", store: "Store") -> tuple[str, int | None] | N
     """**只读**判定：超额返回 ``(提示文案, 重置时刻 epoch 秒)``，否则 None。
 
     节点每轮记账后叫停在跑的轮次用它——那不是「发消息」，不该替账号开新窗口。
-    没有活动窗口（这一段没用过 / 已过期）就当没超额：那一档已经结束，没有东西可停。
+    没有有效的记账桶（尚未冷加载 / 已翻档）就当没超额：那一档已经结束，没有东西可停。
     """
     limit = resolved_limit(op)
     if not limit:
@@ -482,23 +450,10 @@ def record(op: "Operator", *, tokens: int) -> None:
 def status(
     op: "Operator",
     store: "Store",
-    *,
-    snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """本档用量快照。桌面卡片和管理端共用一个口径。
-
-    **不建窗**：没有活动窗口时 ``windowStart`` / ``resetsAt`` 都是 None、``used`` 是
-    0——这一段根本没窗口，不该因为打开面板就长出一个来。订阅档是权威窗口，那种
-    情况下会把桶补建出来（窗口由订阅给定）。
-    """
+    """本档用量快照。桌面卡片和管理端共用固定时刻表。"""
     limit = resolved_limit(op)
-    bucket: _Bucket | None = None
-    if limit:
-        now_ts = time.time()
-        if _subscription_window(snapshot, now_ts) is not None:
-            bucket = _ensure_bucket(store, op.id, limit, snapshot=snapshot)
-        else:
-            bucket = _read_bucket(op.id, now_ts)
+    bucket = _ensure_bucket(store, op.id, limit) if limit else None
     used = bucket.used if bucket else 0
     return {
         "limit": limit,

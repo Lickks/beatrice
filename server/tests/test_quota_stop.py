@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import threading
+import time
 from typing import Any
 
 import pytest
@@ -63,14 +64,14 @@ def test_exceeded_reports_message_only_when_over_quota() -> None:
 
 
 def test_exceeded_is_read_only_and_never_opens_a_window() -> None:
-    """叫停不替账号开窗口：没有活动窗口时（这一段没用过 / 已过期）就是没超额。"""
+    """叫停不替账号开窗口：没有有效记账桶时就是没超额。"""
     from test_token_quota import _FakeSettingStore
 
     platset.configure(store=_FakeSettingStore(), settings=None)
     token_quota.invalidate("op_1")
     op = _op()
     assert exceeded(op, _Store(10_000)) is None
-    assert token_quota.status(op, _Store(0))["windowStart"] is None
+    assert token_quota._read_bucket(op.id, time.time()) is None
 
 
 class _CcMgr:
