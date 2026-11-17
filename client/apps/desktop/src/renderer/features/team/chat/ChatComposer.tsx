@@ -19,6 +19,7 @@ import {
   ListTodo,
   Paperclip,
   Plus,
+  RefreshCw,
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -110,6 +111,7 @@ export function ChatComposer({
   value,
   onChange,
   prediction,
+  onRegeneratePrediction,
   attachments,
   onAttachments,
   name,
@@ -140,6 +142,8 @@ export function ChatComposer({
   onChange: (v: string) => void;
   /** 预测的下一句话；输入框空着、能发送时显示成灰字 */
   prediction?: string | null;
+  /** 换一句预测（灰字旁的刷新按钮）；不给就不显示 */
+  onRegeneratePrediction?: () => void;
   attachments: UploadedBlob[];
   onAttachments: (v: UploadedBlob[]) => void;
   name: string;
@@ -337,6 +341,18 @@ export function ChatComposer({
             >
               {tabLabel}
             </button>
+            {onRegeneratePrediction && (
+              <button
+                type="button"
+                aria-label={t('input.regeneratePrediction')}
+                title={t('input.regeneratePrediction')}
+                className="pointer-events-auto ml-1 inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-[4px] bg-transparent text-inherit hover:text-[var(--text-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={onRegeneratePrediction}
+              >
+                <RefreshCw className="h-3 w-3" aria-hidden="true" />
+              </button>
+            )}
           </div>
         )}
       </div>

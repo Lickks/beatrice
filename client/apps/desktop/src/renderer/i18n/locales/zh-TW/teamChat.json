@@ -135,7 +135,9 @@
     "removeAttachment": "移除 {{name}}",
     "switchEmployee": "切換數位員工",
     "removeIssueRef": "移除任務引用",
-    "sendWaitUpload": "附件上傳完才能發送"
+    "sendWaitUpload": "附件上傳完才能發送",
+    "regeneratePrediction": "換一句",
+    "regeneratePredictionFailed": "沒能換一句建議，稍後再試"
   },
   "dock": {
     "title": "私聊",

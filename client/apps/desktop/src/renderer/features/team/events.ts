@@ -1,9 +1,9 @@
 /**
- * Team 实时事件（渲染进程侧）。main 开 SSE、按序号补漏，这里只订阅。
+ * Team 实时事件（渲染进程侧）。main 开 SSE，这里只订阅。
  *
  *   useTeamEvents((e) => { if (e.type === 'issue:updated') refetch(); }, [refetch]);
  *
- * 控制帧：`reset`（补不齐，应整页重取）、`connection`（open / closed）。
+ * 控制帧：`reset`（断线重连了，断线期间的事件不补发，应整页重取）、`connection`（open / closed）。
  */
 import { useEffect, useRef } from 'react';
 

@@ -135,7 +135,9 @@
     "removeAttachment": "{{name}} 제거",
     "switchEmployee": "디지털 직원 전환",
     "removeIssueRef": "작업 참조 제거",
-    "sendWaitUpload": "첨부 파일 업로드가 끝나야 보낼 수 있습니다"
+    "sendWaitUpload": "첨부 파일 업로드가 끝나야 보낼 수 있습니다",
+    "regeneratePrediction": "다른 추천",
+    "regeneratePredictionFailed": "새 추천을 가져오지 못했어요. 잠시 후 다시 시도해 주세요."
   },
   "dock": {
     "title": "비공개 채팅",

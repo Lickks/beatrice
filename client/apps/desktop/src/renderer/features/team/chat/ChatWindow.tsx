@@ -46,6 +46,7 @@ import { cn } from '@/lib/utils';
 
 import { TeamTip } from '../components/TeamTip';
 import { decodeTeamError } from '../api';
+import { useTeamEvents } from '../events';
 import { commentDrafts, draftKeys, useCommentDraft } from '../comments/drafts';
 import { MentionChip } from '../comments/MentionChip';
 import { LoadFailed, Skeleton } from '../components/LoadStates';
@@ -485,6 +486,14 @@ export function ChatWindow({
       ? (lastMessage.quick_actions?.[0]?.prompt ?? null)
       : null;
 
+  // 点了「换一句」但没生成出来：服务端推 failed，提示一下（不然看起来像换了一句一模一样的）
+  useTeamEvents((event) => {
+    const p = event.payload as { chat_id?: string; failed?: boolean } | undefined;
+    if (event.type === 'chat:quick_actions' && chatId && p?.chat_id === chatId && p.failed) {
+      toast.error(t('input.regeneratePredictionFailed'));
+    }
+  });
+
   const act = async (fn: () => Promise<unknown>) => {
     try {
       await fn();
@@ -672,6 +681,11 @@ export function ChatWindow({
       focusRequest={focusRequest}
       insertRequest={insertRequest}
       prediction={prediction}
+      onRegeneratePrediction={
+        prediction && chat && lastMessage
+          ? () => void act(() => chatApi.regenerateQuickActions(chat.id, lastMessage.id))
+          : undefined
+      }
       onAttachments={setAttachments}
       name={name}
       employeeId={empId}

@@ -135,7 +135,9 @@
     "removeAttachment": "Remove {{name}}",
     "switchEmployee": "Switch digital employee",
     "removeIssueRef": "Remove issue reference",
-    "sendWaitUpload": "Send once the attachment finishes uploading"
+    "sendWaitUpload": "Send once the attachment finishes uploading",
+    "regeneratePrediction": "Suggest another",
+    "regeneratePredictionFailed": "Couldn’t get a new suggestion. Try again later."
   },
   "dock": {
     "title": "Private chat",
