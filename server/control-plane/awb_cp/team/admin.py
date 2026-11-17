@@ -174,14 +174,25 @@ def has_profile(ctx: TeamContext, user_id: str) -> bool:
         return live_employee(session, user_id) is not None
 
 
+def refuse_live_ai(ctx: TeamContext, user_id: str) -> None:
+    """账号管理里不能直接停用、归档、删除团队里还在的数字员工：到团队空间（团队侧或管理端团队空间页）操作。
+    没有档案的遗留账号不受限，只能在这里删除。"""
+    if has_profile(ctx, user_id):
+        raise TeamConflict("archive or delete this digital employee from its team space",
+                           "team_employee_managed_in_team")
+
+
 def set_ai_archived(ctx: TeamContext, user_id: str, *, archived: bool) -> None:
-    """停用 / 归档 = 团队归档（取消运行），恢复 = 团队恢复；users 行不动。没有档案的遗留账号只能删除。"""
+    """账号管理里的「恢复」= 团队恢复，users 行不动；停用 / 归档要到团队空间操作。没有档案的遗留账号只能删除。"""
     with ctx.session() as session:
         row = live_employee(session, user_id)
         if row is None:
             raise TeamConflict("the team space of this digital employee was deleted, it can only be deleted",
                                "team_employee_orphan")
-        (archive_row(ctx, session, row, **ACTOR) if archived else restore_row(session, row, **ACTOR))
+        if archived:
+            raise TeamConflict("archive or delete this digital employee from its team space",
+                               "team_employee_managed_in_team")
+        restore_row(session, row, **ACTOR)
 
 
 def refuse_ai(ctx: TeamContext, view: dict[str, Any]) -> None:
@@ -206,10 +217,6 @@ def cancel_runs(ctx: TeamContext, view: dict[str, Any]) -> None:
         return
     with ctx.session() as session:
         ctx.services["runs"].cancel_for(session, employee_id=view["id"], actor_type=ACTOR_SYSTEM, actor_id="")
-
-
-def delete_ai(ctx: TeamContext, user_id: str) -> None:
-    delete_employee_flow(ctx, user_id, **ACTOR)
 
 
 def check_human_deletable(ctx: TeamContext, user_id: str) -> None:

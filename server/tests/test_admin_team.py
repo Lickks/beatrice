@@ -222,56 +222,33 @@ def test_list_statement_count_does_not_grow_with_accounts(cp: Cp) -> None:
     assert counter["n"] == small
 
 
-def test_ai_suspend_archive_resume_follow_team_state(cp: Cp) -> None:
+def test_live_ai_cannot_be_suspended_archived_or_deleted_from_accounts(cp: Cp) -> None:
+    """账号管理里不能直接停用、归档、删除团队里还在的数字员工（到团队空间操作）；恢复照常走团队恢复。"""
     alice = cp.user("alice")
     sid = cp.space(alice)
     emp = cp.employee(alice, sid)
-    queued, running = cp.run(sid, emp, "queued"), cp.run(sid, emp, "running")
-    out = cp.ok("admin_operator_suspend", user_id=emp)
-    assert out["operator"]["employee"]["state"] == "archived"
-    assert cp.view(alice, emp).json()["result"]["archived_at"]
-    assert (cp.run_status(queued), cp.run_status(running)) == ("cancelled", "cancelled")
-    assert cp.store.get_user(emp)["active"] is True  # users 行不动
+    queued = cp.run(sid, emp, "queued")
+    for method in ("admin_operator_suspend", "admin_operator_archive"):
+        assert cp.code(method, user_id=emp) == "team_employee_managed_in_team"
+    assert cp.code("admin_operator_set_active", user_id=emp, active=False) == "team_employee_managed_in_team"
+    assert cp.code("admin_operator_delete", user_id=emp) == "team_employee_managed_in_team"
+    assert cp.run_status(queued) == "queued" and not cp.view(alice, emp).json()["result"]["archived_at"]
+    assert cp.ok("admin_team_employee_archive", employee_id=emp)["state"] == "archived"  # 团队空间页照常能归档
     assert cp.ok("admin_operator_resume", user_id=emp)["operator"]["employee"]["state"] == "active"
     assert not cp.view(alice, emp).json()["result"]["archived_at"]
-    assert cp.ok("admin_operator_set_active", user_id=emp, active=False)["operator"]["employee"]["state"] == "archived"
+    cp.ok("admin_team_employee_archive", employee_id=emp)
     assert cp.ok("admin_operator_set_active", user_id=emp, active=True)["operator"]["employee"]["state"] == "active"
-    assert cp.ok("admin_operator_archive", user_id=emp)["operator"]["employee"]["state"] == "archived"
     with cp.ctx.session() as s:
-        row = s.get(tm.TeamEmployee, emp)
-        assert row.archived_by is None
-    events = [e for e in cp.delivered if e["type"] == "employee:archived"]
-    assert events and all(e["actor_type"] == "system" and e["actor_id"] == "" for e in events)
+        assert s.get(tm.TeamEmployee, emp).deleted_at is None
 
 
 def test_ai_resume_reactivates_legacy_inactive_user(cp: Cp) -> None:
     alice = cp.user("alice")
     emp = cp.employee(alice, cp.space(alice))
-    cp.ok("admin_operator_archive", user_id=emp)
+    cp.ok("admin_team_employee_archive", employee_id=emp)
     cp.store.update_user(emp, active=False)
     out = cp.ok("admin_operator_resume", user_id=emp)
     assert out["operator"]["active"] is True and out["operator"]["employee"]["state"] == "active"
-
-
-def test_ai_delete_uses_team_flow(cp: Cp) -> None:
-    alice = cp.user("alice")
-    sid = cp.space(alice)
-    emp = cp.employee(alice, sid)
-    run = cp.run(sid, emp, "running")
-    with cp.ctx.session() as s:
-        s.add(tm.TeamIssue(id="tis1", space_id=sid, number=1, title="t", status="todo", priority="none",
-                           assignee_type="employee", assignee_id=emp, creator_type="member", creator_id=alice["id"],
-                           properties_json={}, last_activity_at=iso(), created_at=iso(), updated_at=iso()))
-    cp.calls.clear()
-    out = cp.ok("admin_operator_delete", user_id=emp)
-    assert out["deleted"] is True
-    assert "user_delete" in cp.node_methods()
-    assert cp.run_status(run) == "cancelled"
-    assert cp.view(alice, emp).status_code == 404
-    assert emp not in cp.listed()
-    with cp.ctx.session() as s:
-        assert s.get(tm.TeamEmployee, emp).deleted_at
-        assert s.get(tm.TeamIssue, "tis1").assignee_id is None
 
 
 def test_ai_has_no_password_or_workspace(cp: Cp) -> None:
