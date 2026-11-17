@@ -689,7 +689,7 @@ class RunService:
     def retry_run(self, session: Session, run: tm.TeamRun, *, actor_type: str, actor_id: str,
                   originator_user_id: str | None, fresh: bool) -> dict[str, Any]:
         """手动重试（Multica rerun-task）：再次调用当时负责这次运行的数字员工（不是现任负责人），要有 Access。
-        ``fresh`` 为真时这次不续接原会话、也不用原工作目录，为假时照原样续接。"""
+        ``fresh`` 为真时这次不续接原会话（工作目录照旧按项目资源取），为假时照原样续接。"""
         if run.status not in ("failed", "cancelled"):
             raise TeamError("only failed or cancelled runs can be retried", "team_run_not_retryable")
         employee = session.get(tm.TeamEmployee, run.employee_id)
@@ -996,12 +996,14 @@ class RunService:
             src = session.get(tm.TeamRun, run.rerun_of_run_id)
             if src is None:
                 return None
-            sid = None if (src.failure_reason in RESUME_UNSAFE or src.engine != run.engine) else src.session_id
+            sid = None if (src.failure_reason in RESUME_UNSAFE or src.engine != run.engine
+                           or src.retired_session_id == src.session_id) else src.session_id
             return {"session_id": sid, "work_dir": src.work_dir} if (sid or src.work_dir) else None
         if run.retry_of_run_id:
             parent = session.get(tm.TeamRun, run.retry_of_run_id)
             if parent is not None and (parent.session_id or parent.work_dir):
-                sid = None if (parent.failure_reason in RESUME_UNSAFE or parent.engine != run.engine) else parent.session_id
+                sid = None if (parent.failure_reason in RESUME_UNSAFE or parent.engine != run.engine
+                               or parent.retired_session_id == parent.session_id) else parent.session_id
                 return {"session_id": sid, "work_dir": parent.work_dir}
         if run.chat_id:
             chat = session.get(tm.TeamChat, run.chat_id)
@@ -1319,6 +1321,13 @@ class RunService:
             self.fail(session, run, str(body.get("failure_reason") or "agent_error.unknown"), str(body.get("error") or ""))
             return {"status": run.status}
 
+    @staticmethod
+    def _resumed(session: Session, run: tm.TeamRun) -> bool:
+        """这次运行是续接来的：同一员工更早的运行用过同一个会话号。"""
+        return bool(session.scalar(select(func.count()).select_from(tm.TeamRun).where(
+            tm.TeamRun.employee_id == run.employee_id, tm.TeamRun.session_id == run.session_id,
+            tm.TeamRun.id != run.id, tm.TeamRun.created_at <= run.created_at)))
+
     def fail(self, session: Session, run: tm.TeamRun, reason: str, error: str) -> tm.TeamRun | None:
         """失败 → 按原因自动重试；不重试时在任务里留一条报错，并把 in_progress 退回 todo。"""
         retry: tm.TeamRun | None = None
@@ -1333,6 +1342,9 @@ class RunService:
                 )
             )
         )
+        if reason == "runtime_recovery" and run.session_id and self._resumed(session, run):
+            # 续接旧会话的这次又因节点重启 / 会话被占而断：这个会话续不动了，之后都不再接它（Multica retired session）
+            run.retired_session_id = run.session_id
         self._set_status(session, run, "failed", failure_reason=reason, error=error[:20000] or None,
                          completed_at=iso())
         if want_retry and not has_successor:
