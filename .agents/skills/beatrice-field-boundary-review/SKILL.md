@@ -28,17 +28,18 @@ description: 审查本仓用户可输入的字段有没有漏掉必填、长度�
 每个用户能自由输入的字段（名称、标题、描述、备注、提示词、URL、编号）逐项查：
 
 1. **Server 是不是最后一道防线**：多数路由直接收 `dict`，长度、必填靠模块里自写的 `_text(raw, field, limit, required=...)` / `_str(...)` 和 `MAX_*` 常量，不靠 Pydantic。查新增或改动的字段有没有走这类函数；没走的，看是不是原样写进了库。只有前端 `maxLength` 不算有校验：MCP 工具、IM 渠道、直接调 HTTP 都绕得过去。
-2. **上限和列长度对得上**：Server 的上限 ≤ `models.py` 里该列的 `String(n)`。没有上限或上限比列长，写库时 MySQL 会报错或截断。`Text` 列也要有上限，防止整段塞进 MB 级内容。
-3. **各入口一致**：同一字段在桌面端输入框 `maxLength`、管理端表单、`tools.py` 工具参数说明、Server 上限这几处是否一致。前端比 Server 宽时，用户填完点提交才报错；前端比 Server 严时，模型写进去的值在界面上改不动。指出具体差异（例如「桌面端 128，Server 80」）。
-4. **必填和空白**：必填字段在 Server 端是否 `strip` 后判空；前端是否禁掉空提交。只有空格的名称算空。
-5. **格式**：URL、git 地址、cron、邮箱、标识前缀这类有格式的字段，Server 端有没有校验（参照 `projects.valid_git_url`、`autopilots._validate_cron`）；前端有没有给出提示。
-6. **派生值不越界**：Server 拼出来的值（复制后缀「（副本）」、自动标题、拼接的前缀）在拼接后是否仍按上限截断，例如 `employees.py` 里复制名称用 `[:MAX_NAME]`。
+2. **上限和列长度对得上**：Server 的上限 ≤ `models.py` 里该列的 `String(n)`。没有上限或上限比列长，写库时 MySQL 会报错或截断。`Text` 在 MySQL 是 TEXT，上限 65535 **字节**；全局请求体上限是 8 MB（`app.py` 的 `MAX_JSON_BODY_BYTES`），所以 `Text` 列不设上限就能写进超长内容。按字符数设的上限要换算成字节（中文 3 字节、emoji 4 字节），或改用 `models.py` 里的 `_LONG_TEXT`（MEDIUMTEXT）。
+3. **超限报错，不静默截断**：`value[:N]` 这种写法不报错，用户存进去的和输入的不一样；密钥、URL、模板这类截断后就失效的字段尤其不行。
+4. **各入口一致**：同一字段在桌面端输入框 `maxLength`、管理端表单、`tools.py` 工具参数说明、Server 上限这几处是否一致。前端比 Server 宽时，用户填完点提交才报错；前端比 Server 严时，模型写进去的值在界面上改不动。指出具体差异（例如「桌面端 128，Server 80」）。
+5. **必填和空白**：必填字段在 Server 端是否 `strip` 后判空；前端是否禁掉空提交。只有空格的名称算空。
+6. **格式**：URL、git 地址、cron、邮箱、标识前缀这类有格式的字段，Server 端有没有校验（参照 `projects.valid_git_url`、`autopilots._validate_cron`）；前端有没有给出提示。
+7. **派生值不越界**：Server 拼出来的值（复制后缀「（副本）」、自动标题、拼接的前缀）拼完仍要在上限内，而且先截原值再拼后缀（参照 `workflows.py` 的 `copy_name`），不要拼完整体 `[:N]` 把后缀切掉；撞名时要自动编号，不要直接报冲突。
 
 ## 清单二：长文本界面健壮性
 
 每个显示用户内容的位置（名字、标题、描述、标签、频道名、文件名、弹窗和面板标题、下拉选项、面包屑、toast）逐项查：
 
-1. **挤走相邻元素**：flex 行里文本旁边有按钮、图标、计数、时间时，文本那一侧要 `min-w-0`（或 `flex-1 min-w-0`），按钮那一侧要 `shrink-0`。缺 `min-w-0` 时 `truncate` 不生效，长文本照样把按钮推出可见区域。
+1. **挤走相邻元素**：flex 行里文本旁边有按钮、图标、计数、时间时，按钮那一侧要 `shrink-0`，文本那一侧要能收缩。带 `truncate` 的元素本身是 flex 子项时自带 `overflow: hidden`，不加 `min-w-0` 也能收缩；`truncate` 落在一层不裁剪的包裹元素里时，包裹元素要 `min-w-0`，否则长文本照样把按钮推出可见区域。文本自己写了 `shrink-0` 又写 `truncate`，两者抵消，要配 `max-w-*` 才会截断。`min-w-[120px]` 这类下限会在窄窗口里挤掉右侧的固定宽度列。
 2. **截断与完整内容**：单行用 `truncate`，多行用 `line-clamp-N`；截断后要能看到全文（`title` 属性，或 `components/ui/tooltip.tsx` 的 Tooltip）。管理端是手写 CSS，看 `overflow: hidden` + `text-overflow: ellipsis` + `white-space: nowrap` 是否成套。
 3. **撑破布局**：固定宽度的侧栏、卡片、表格列、看板列里，没有空格的长串（URL、路径、英文长词、连续数字）要有 `break-all` / `break-words`，否则横向溢出。
 4. **英文文案**：同一位置切到英文后按钮文字、标签、表头通常更长；按钮组、Tab、表头要能换行或截断，不能重叠。
