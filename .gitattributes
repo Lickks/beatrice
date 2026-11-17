@@ -4,3 +4,4 @@ deploy/systemd/* text eol=lf
 # Windows 检出必须强制 LF。
 *.sh text eol=lf
 server/shared/awb_common/libexec/* text eol=lf
+acceptance/上线测试/team-launch/执行记录/截图/*.png filter=lfs diff=lfs merge=lfs -text
