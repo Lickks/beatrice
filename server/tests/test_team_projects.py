@@ -322,6 +322,39 @@ def test_service_functions_for_tools_use_employee_owner_role() -> None:
     assert [e["type"] for e in proj][-1] == "project:deleted"
 
 
+def test_non_manager_gets_403_not_409_for_a_machine_already_attached() -> None:
+    x = setup()
+    x.h.node_handler = lambda node_id, method, params: {"ok": True}
+    p = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "P"})
+    path = f"/projects/{p['id']}/resources"
+    machine = {"kind": "ssh", "label": "eda", "ref": MACHINE, "secret": "pw"}
+    call(x, "POST", path, x.alice, machine)
+    other = call(x, "POST", path, x.alice, {"kind": "ssh", "label": "b", "secret": "pw",
+                                            "ref": {**MACHINE, "host": "10.0.9.51"}})
+    # 普通成员先被挡在权限上：已挂的机器（同一账号连同一台）也是 403，不泄露它已经挂过
+    assert call(x, "POST", path, x.bob, {**machine, "ref": {**MACHINE, "dir": "/other"}},
+                status=403)["code"] == "team_ssh_machine_forbidden"
+    assert call(x, "PUT", f"/project-resources/{other['id']}", x.bob, {"ref": MACHINE},
+                status=403)["code"] == "team_ssh_machine_forbidden"
+
+
+def test_employee_project_lead_cannot_set_up_ssh_machine() -> None:
+    import pytest
+
+    from awb_cp.team.core import TeamForbidden
+
+    x = setup()
+    p = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "P", "lead_type": "employee", "lead_id": x.emp})
+    with x.h.ctx.session() as s:
+        s.get(tm.TeamEmployee, x.emp).owner_id = x.bob["id"]  # 所有者是普通成员，员工自己是负责人
+    svc = x.h.ctx.services["projects"]
+    with pytest.raises(TeamForbidden) as err:
+        with x.h.ctx.session() as s:
+            svc.add_resource(s, x.h.ctx, p["id"], actor_type="employee", actor_id=x.emp,
+                             fields={"kind": "ssh", "ref": MACHINE, "secret": "pw"})
+    assert err.value.code == "team_ssh_machine_forbidden"
+
+
 def test_delete_project_publishes_each_issue_and_resource_position_validated() -> None:
     x = setup()
     p = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "P"})
