@@ -36,8 +36,8 @@
   "notConnected": "Not connected",
   "connectedAt": "Connected {{date}}",
   "weaverGroups": "Groups: {{groups}}",
-  "employeeIntro": "Bring this digital employee into your chat tools: members can message it directly, @ it in groups, or create issues with /issue. One robot per platform.",
-  "settingsIntro": "Digital employees in this team space that are connected to chat tools. To connect a new robot, open the employee's Capabilities → Integrations.",
+  "employeeIntro": "Members can message it directly, @ it in groups, or create issues with /issue. One robot per platform.",
+  "settingsIntro": "To connect a new robot, open the employee's Capabilities → Integrations.",
   "connectedEmployees": "Connected digital employees",
   "noneConnected": "No digital employee is connected to {{platform}} yet",
   "dingtalk": {

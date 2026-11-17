@@ -235,7 +235,6 @@
   "viewLabel": "表示",
   "viewRuns": "実行ごと",
   "viewCumulative": "累計",
-  "legendRun": "1 本が 1 回の実行のトークン。クリックで実行記録を開く",
   "legendCumulative": "累計トークン",
   "chartAria": "タスクの累計トークンの推移",
   "tooltipTotal": "累計 {{tokens}}",

@@ -88,7 +88,6 @@
   "members": {
     "tab": "成员",
     "addTitle": "添加成员",
-    "addDesc": "从 Beatrice 现有用户里选人，加进来立即生效。",
     "done": "完成",
     "searchPlaceholder": "按名字搜索 Beatrice 用户",
     "noCandidates": "没有可添加的匹配用户。",
@@ -158,7 +157,6 @@
     "colorHex": "十六进制色值"
   },
   "properties": {
-    "adminHint": "只有所有者和管理员能管理属性定义。",
     "search": "按名称筛选",
     "showArchived": "显示已归档",
     "new": "新建属性",

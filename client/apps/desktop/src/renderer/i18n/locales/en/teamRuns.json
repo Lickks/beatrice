@@ -235,7 +235,6 @@
   "viewLabel": "View",
   "viewRuns": "Per run",
   "viewCumulative": "Cumulative",
-  "legendRun": "Each bar is one run's tokens; click to open its transcript",
   "legendCumulative": "Cumulative tokens",
   "chartAria": "Cumulative tokens of this task over time",
   "tooltipTotal": "Total {{tokens}}",

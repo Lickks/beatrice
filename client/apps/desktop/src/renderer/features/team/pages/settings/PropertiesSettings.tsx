@@ -106,8 +106,7 @@ function PropertyDialog({
           style={WINDOW_NO_DRAG_STYLE}
           aria-describedby={undefined}
         >
-          <DialogHeader title={property ? t('properties.editTitle') : t('properties.createTitle')}
-            subtitle={t('properties.adminHint')} />
+          <DialogHeader title={property ? t('properties.editTitle') : t('properties.createTitle')} />
           <form className="flex flex-col gap-4 px-6 pb-5 pt-2" onSubmit={(e) => void submit(e)}>
             <FormField label={t('properties.name')}>
               {(control) => (

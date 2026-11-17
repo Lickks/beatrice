@@ -734,7 +734,6 @@ describe('EmployeeSkillsTab', () => {
     render(<MemoryRouter><EmployeeSkillsTab spaceId="s1" employeeId="e1" employeeName="Eve" canManage /></MemoryRouter>);
     fireEvent.click(await screen.findByText('employeeTab.add'));
     const picker = await screen.findByRole('dialog', { name: 'employeeTab.addTitle' });
-    expect(within(picker).getByText('employeeTab.addHint')).toBeTruthy();
     expect(await within(picker).findByText('employeeTab.noneLeft')).toBeTruthy();
 
     fireEvent.click(within(picker).getByRole('button', { name: 'new' }));

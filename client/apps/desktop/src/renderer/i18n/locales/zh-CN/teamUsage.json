@@ -87,7 +87,6 @@
     "colFailed": "失败",
     "colRuns": "运行",
     "colRunsHint": "这段时间已结束的运行数",
-    "pickHint": "点一行原因或数字员工，在下面列出对应的失败运行。",
     "showRuns": "列出这些失败的运行",
     "runsTitle": "失败的运行 · {{filter}}",
     "closeRuns": "收起失败的运行",

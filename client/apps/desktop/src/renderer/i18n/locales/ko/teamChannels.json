@@ -36,8 +36,8 @@
   "notConnected": "연결 안 됨",
   "connectedAt": "{{date}} 연결",
   "weaverGroups": "그룹: {{groups}}",
-  "employeeIntro": "이 디지털 직원을 채팅 도구에 연결합니다. 멤버는 직접 메시지를 보내거나 그룹에서 @ 하거나 /issue로 이슈를 만들 수 있습니다. 플랫폼마다 로봇 하나를 연결합니다.",
-  "settingsIntro": "이 팀 스페이스에서 채팅 도구에 연결된 디지털 직원입니다. 새 로봇은 디지털 직원 상세의 「기능 → 통합」에서 연결합니다.",
+  "employeeIntro": "멤버는 직접 메시지를 보내거나 그룹에서 @ 하거나 /issue로 이슈를 만들 수 있습니다. 플랫폼마다 로봇 하나를 연결합니다.",
+  "settingsIntro": "새 로봇은 디지털 직원 상세의 「기능 → 통합」에서 연결합니다.",
   "connectedEmployees": "연결된 디지털 직원",
   "noneConnected": "아직 {{platform}}에 연결된 디지털 직원이 없습니다",
   "dingtalk": {

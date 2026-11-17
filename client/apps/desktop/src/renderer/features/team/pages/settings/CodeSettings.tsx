@@ -262,7 +262,7 @@ export function CodeSettings() {
 
       <SettingsSection title={t('code.linkingTitle')}>
         <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
-          <SettingRow label={t('code.prSidebar')} desc={t('code.prSidebarDesc')}>
+          <SettingRow label={t('code.prSidebar')}>
             <Switch
               checked={settings.vcs_pr_sidebar !== false}
               disabled={!canManage || saving}
@@ -342,7 +342,7 @@ function Chip({ className, children }: { className: string; children: ReactNode 
 }
 
 /** 联动区的一行：标题（可带徽标）+ 一行说明，右边放控件 */
-function SettingRow({ label, badge, desc, children }: { label: string; badge?: ReactNode; desc: ReactNode; children: ReactNode }) {
+function SettingRow({ label, badge, desc, children }: { label: string; badge?: ReactNode; desc?: ReactNode; children: ReactNode }) {
   return (
     <div className="flex items-center gap-4 px-4 py-3">
       <div className="min-w-0 flex-1">
@@ -350,7 +350,7 @@ function SettingRow({ label, badge, desc, children }: { label: string; badge?: R
           <span className="text-13 font-medium">{label}</span>
           {badge}
         </div>
-        <div className={DESC_CLASS}>{desc}</div>
+        {desc && <div className={DESC_CLASS}>{desc}</div>}
       </div>
       {children}
     </div>

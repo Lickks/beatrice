@@ -373,10 +373,11 @@ describe('CodeSettings', () => {
     expect(screen.queryByText('code.selfHosted')).toBeNull();
   });
 
-  it('联动区每项都有说明，自动关联的例子用空间自己的任务前缀', async () => {
+  it('MR 侧栏只有标题，其余联动项有说明，自动关联的例子用空间自己的任务前缀', async () => {
     routeGet([]);
     render(<CodeSettings />);
-    expect(await screen.findByText('code.prSidebarDesc')).toBeTruthy();
+    expect(await screen.findByText('code.prSidebar')).toBeTruthy();
+    expect(screen.queryByText('code.prSidebarDesc')).toBeNull();
     expect(screen.getByText('code.autoLinkDesc:{"example":"ACM-123"}')).toBeTruthy();
     expect(screen.getByText('code.coAuthorTrailer')).toBeTruthy();
     expect(screen.getByText('code.mergeStatusDesc')).toBeTruthy();

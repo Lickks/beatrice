@@ -159,7 +159,6 @@
   "employeeTab": {
     "add": "添加 Skill",
     "addTitle": "給 {{name}} 掛上 Skill",
-    "addHint": "這裡列的是團隊空間裡的 Skill，所有數字員工共用。",
     "addSubmit": "添加（{{count}}）",
     "createdAttached": "已加入團隊空間，並掛給 {{name}}",
     "noneLeft": "團隊空間裡的 Skill 都已經掛上了。要加新的，點左下角「新建 Skill」。",

@@ -78,7 +78,7 @@
     "connect": "接続",
     "linkingTitle": "マージリクエストとタスクの連携",
     "autoLink": "マージリクエストを自動で関連付け",
-    "prSidebar": "MR サイドバー",
+    "prSidebar": "タスクのサイドバーに MR を表示",
     "coAuthor": "Co-authored-by",
     "coAuthorDesc": "デジタル社員のコミットに次の行を追加：",
     "mergeStatus": "マージリクエストがマージされたら、タスクを移動する先",
@@ -122,7 +122,6 @@
     "repoGroupEdit": "変更",
     "repoGroupMenu": "新規リポジトリのグループを設定",
     "repoGroupPath": "グループのパス",
-    "prSidebarDesc": "タスク詳細のサイドバーに関連 MR を表示します。",
     "autoLinkDesc": "MR のタイトルやブランチ名にタスク番号（例：{{example}}）を含む場合、または本文に「Closes {{example}}」とある場合に自動で関連付けます。",
     "coAuthorTrailer": "Co-authored-by: <依頼した人>",
     "mergeStatusDesc": "関連 MR がすべてマージされると適用され、今後マージされる MR にのみ影響します。"

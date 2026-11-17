@@ -36,8 +36,8 @@
   "notConnected": "未连接",
   "connectedAt": "{{date}} 连接",
   "weaverGroups": "群聊：{{groups}}",
-  "employeeIntro": "把这名数字员工接进聊天工具：成员可以私聊它、在群里 @ 它，或用 /issue 建任务。每个平台连一个机器人。",
-  "settingsIntro": "这个团队空间里连了聊天工具的数字员工。要连接新的机器人，到数字员工详情的「能力 → 集成」里操作。",
+  "employeeIntro": "成员可以私聊它、在群里 @ 它，或用 /issue 建任务。每个平台连一个机器人。",
+  "settingsIntro": "要连接新的机器人，到数字员工详情的「能力 → 集成」里操作。",
   "connectedEmployees": "已连接的数字员工",
   "noneConnected": "还没有数字员工连接{{platform}}",
   "dingtalk": {

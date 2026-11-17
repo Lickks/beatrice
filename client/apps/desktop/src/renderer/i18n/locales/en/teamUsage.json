@@ -87,7 +87,6 @@
     "colFailed": "Failed",
     "colRuns": "Runs",
     "colRunsHint": "Finished runs in this period",
-    "pickHint": "Click a reason or an AI employee to list its failed runs below.",
     "showRuns": "List these failed runs",
     "runsTitle": "Failed runs · {{filter}}",
     "closeRuns": "Close the failed runs",

@@ -88,7 +88,6 @@
   "members": {
     "tab": "Members",
     "addTitle": "Add member",
-    "addDesc": "Pick people from existing Beatrice users. They join right away.",
     "done": "Done",
     "searchPlaceholder": "Search Beatrice users by name",
     "noCandidates": "No matching users who are not yet members.",
@@ -162,7 +161,6 @@
     "colorHex": "Hex color"
   },
   "properties": {
-    "adminHint": "Only owners and admins can manage property definitions.",
     "search": "Filter by name",
     "showArchived": "Show archived",
     "new": "New property",

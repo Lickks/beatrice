@@ -78,7 +78,7 @@
     "connect": "连接",
     "linkingTitle": "MR 与任务联动",
     "autoLink": "自动关联 MR",
-    "prSidebar": "MR 侧栏",
+    "prSidebar": "在任务侧栏显示 MR",
     "coAuthor": "Co-authored-by",
     "coAuthorDesc": "在数字员工的 commit 里追加一行",
     "mergeStatus": "MR 合并后，任务状态改为",
@@ -122,7 +122,6 @@
     "repoGroupEdit": "修改",
     "repoGroupMenu": "设置新建仓库的组",
     "repoGroupPath": "组路径",
-    "prSidebarDesc": "在任务详情侧栏中展示关联的 MR。",
     "autoLinkDesc": "MR 标题或分支名含任务编号（如 {{example}}），或正文写了「Closes {{example}}」时，自动关联到对应任务。",
     "coAuthorTrailer": "Co-authored-by: <派活的人>",
     "mergeStatusDesc": "关联的 MR 全部合并后生效，只影响之后合并的 MR。"

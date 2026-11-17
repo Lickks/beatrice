@@ -87,7 +87,6 @@
     "colFailed": "失敗",
     "colRuns": "運行",
     "colRunsHint": "這段時間已結束的運行數",
-    "pickHint": "點一行原因或數位員工，在下面列出對應的失敗執行。",
     "showRuns": "列出這些失敗的執行",
     "runsTitle": "失敗的執行 · {{filter}}",
     "closeRuns": "收起失敗的執行",

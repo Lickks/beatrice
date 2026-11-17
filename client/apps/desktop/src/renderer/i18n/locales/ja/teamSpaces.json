@@ -88,7 +88,6 @@
   "members": {
     "tab": "メンバー",
     "addTitle": "メンバーを追加",
-    "addDesc": "既存の Beatrice ユーザーから選びます。追加するとすぐに参加します。",
     "done": "完了",
     "searchPlaceholder": "名前で Beatrice ユーザーを検索",
     "noCandidates": "追加できるユーザーが見つかりません。",
@@ -158,7 +157,6 @@
     "colorHex": "16進カラーコード"
   },
   "properties": {
-    "adminHint": "プロパティ定義を管理できるのはオーナーと管理者だけです。",
     "search": "名前で絞り込み",
     "showArchived": "アーカイブ済みを表示",
     "new": "プロパティを作成",

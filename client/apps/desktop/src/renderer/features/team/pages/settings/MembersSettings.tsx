@@ -88,7 +88,7 @@ function AddMemberDialog({ spaceId, open, onOpenChange, onAdded }: {
   };
 
   return (
-    <Modal open={open} onOpenChange={onOpenChange} title={t('members.addTitle')} description={t('members.addDesc')}>
+    <Modal open={open} onOpenChange={onOpenChange} title={t('members.addTitle')}>
       <div className="flex items-center gap-2">
         <div className="relative min-w-0 flex-1">
           <Search size={14} className="pointer-events-none absolute left-3 top-1/2 z-[1] -translate-y-1/2 text-[var(--text-tertiary)]" />

@@ -78,7 +78,7 @@
     "connect": "連接",
     "linkingTitle": "MR 與任務聯動",
     "autoLink": "自動關聯 MR",
-    "prSidebar": "MR 側欄",
+    "prSidebar": "在任務側欄顯示 MR",
     "coAuthor": "共同作者",
     "coAuthorDesc": "在數位員工的 commit 裡追加一行",
     "mergeStatus": "MR 合併後，任務狀態改為",
@@ -122,7 +122,6 @@
     "repoGroupEdit": "修改",
     "repoGroupMenu": "設定新建儲存庫的群組",
     "repoGroupPath": "群組路徑",
-    "prSidebarDesc": "在任務詳情側欄中顯示關聯的 MR。",
     "autoLinkDesc": "MR 標題或分支名稱含任務編號（如 {{example}}），或內文寫了「Closes {{example}}」時，自動關聯到對應任務。",
     "coAuthorTrailer": "Co-authored-by: <派工的人>",
     "mergeStatusDesc": "關聯的 MR 全部合併後生效，只影響之後合併的 MR。"

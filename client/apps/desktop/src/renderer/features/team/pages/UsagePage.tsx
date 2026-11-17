@@ -571,7 +571,6 @@ function ErrorsTab({ data, days }: { data: UsagePageData; days: TimeRange }) {
         <BarChart ariaLabel={t('errors.trend')} tone="error" format={String} integer emptyText={t('errors.none')}
           buckets={bucketize(keys, (k) => byDate.get(k) ?? 0, activeGrain)} />
       </Card>
-      {failed > 0 && !drill && <p className="-mb-1.5 text-12 text-[var(--text-tertiary)]">{t('errors.pickHint')}</p>}
       <div className="grid gap-3.5 lg:grid-cols-2">
         <Card title={t('errors.byReason')}>
           {mix.length > 0 && <FailureMix mix={mix} failed={failed} />}

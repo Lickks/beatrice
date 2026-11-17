@@ -159,7 +159,6 @@
   "employeeTab": {
     "add": "添加 Skill",
     "addTitle": "给 {{name}} 挂上 Skill",
-    "addHint": "这里列的是团队空间里的 Skill，所有数字员工共用。",
     "addSubmit": "添加（{{count}}）",
     "createdAttached": "已加入团队空间，并挂给 {{name}}",
     "noneLeft": "团队空间里的 Skill 都已经挂上了。要加新的，点左下角「新建 Skill」。",

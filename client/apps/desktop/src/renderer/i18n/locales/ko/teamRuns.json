@@ -235,7 +235,6 @@
   "viewLabel": "보기",
   "viewRuns": "실행별",
   "viewCumulative": "누적",
-  "legendRun": "막대 하나가 실행 1회의 토큰입니다. 클릭하면 실행 기록이 열립니다",
   "legendCumulative": "누적 토큰",
   "chartAria": "작업 누적 토큰 추이",
   "tooltipTotal": "누적 {{tokens}}",

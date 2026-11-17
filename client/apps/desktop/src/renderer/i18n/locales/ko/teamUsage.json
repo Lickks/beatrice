@@ -87,7 +87,6 @@
     "colFailed": "실패",
     "colRuns": "실행",
     "colRunsHint": "이 기간의 종료된 실행 수",
-    "pickHint": "원인이나 AI 직원 행을 클릭하면 아래에 실패한 실행이 표시됩니다.",
     "showRuns": "실패한 실행 보기",
     "runsTitle": "실패한 실행 · {{filter}}",
     "closeRuns": "실패한 실행 닫기",

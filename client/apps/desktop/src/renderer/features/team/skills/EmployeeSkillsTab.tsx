@@ -198,7 +198,6 @@ function AddSkillsDialog({ spaceId, employeeName, attached, onClose, onCreate, o
           aria-describedby={undefined}
         >
           <Dialog.Title className="text-lg font-medium">{t('employeeTab.addTitle', { name: employeeName })}</Dialog.Title>
-          <p className="mt-1 text-12 text-[var(--text-secondary)]">{t('employeeTab.addHint')}</p>
           {options.length === 0 ? (
             <p className="mt-4 rounded-xl border border-dashed border-[var(--settings-theme-card-border)] px-4 py-5 text-13 text-[var(--text-secondary)]">
               {t('employeeTab.noneLeft')}

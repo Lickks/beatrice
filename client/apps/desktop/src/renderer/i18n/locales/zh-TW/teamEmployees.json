@@ -226,7 +226,7 @@
     "quick_create": "快速創建"
   },
   "env": {
-    "hint": "執行時注入。只有所有者和 owner / admin 能看和改。",
+    "hint": "執行時注入。只有它的所有者和團隊空間 owner / admin 能看和改。",
     "key": "名稱",
     "value": "值",
     "show": "顯示值",

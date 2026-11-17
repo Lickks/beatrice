@@ -88,7 +88,6 @@
   "members": {
     "tab": "멤버",
     "addTitle": "멤버 추가",
-    "addDesc": "기존 Beatrice 사용자 중에서 선택합니다. 추가하면 바로 참여합니다.",
     "done": "완료",
     "searchPlaceholder": "이름으로 Beatrice 사용자 검색",
     "noCandidates": "추가할 수 있는 일치 사용자가 없습니다.",
@@ -158,7 +157,6 @@
     "colorHex": "16진수 색상"
   },
   "properties": {
-    "adminHint": "속성 정의는 소유자와 관리자만 관리할 수 있습니다.",
     "search": "이름으로 필터",
     "showArchived": "보관된 항목 표시",
     "new": "속성 만들기",

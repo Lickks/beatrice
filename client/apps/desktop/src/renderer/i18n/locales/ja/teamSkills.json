@@ -159,7 +159,6 @@
   "employeeTab": {
     "add": "Skill を追加",
     "addTitle": "{{name}} に Skill を割り当て",
-    "addHint": "ここに並ぶのはチームスペースの Skill で、すべてのデジタル社員が共有します。",
     "addSubmit": "追加（{{count}}）",
     "createdAttached": "チームスペースに追加し、{{name}} に割り当てました",
     "noneLeft": "このチームスペースの Skill はすべて割り当て済みです。追加するには左下の「新しい Skill」を使ってください。",

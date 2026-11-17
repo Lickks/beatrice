@@ -87,7 +87,6 @@
     "colFailed": "失敗",
     "colRuns": "実行",
     "colRunsHint": "この期間に完了した実行数",
-    "pickHint": "原因か AI 社員の行をクリックすると、該当する失敗した実行を下に表示します。",
     "showRuns": "失敗した実行を表示",
     "runsTitle": "失敗した実行 · {{filter}}",
     "closeRuns": "失敗した実行を閉じる",

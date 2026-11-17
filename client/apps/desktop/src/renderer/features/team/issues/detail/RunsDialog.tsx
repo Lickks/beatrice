@@ -66,7 +66,6 @@ function PerRunChart({ timeline, onPick }: { timeline: RunTimeline; onPick: (run
           </TeamTip>
         ))}
       </div>
-      <p className="mt-1 text-[11px] text-[var(--text-tertiary)]">{t('legendRun')}</p>
     </div>
   );
 }

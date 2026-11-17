@@ -121,7 +121,7 @@ function InstructionsDialog({ squadId, value, onSave, onClose }: {
           style={WINDOW_NO_DRAG_STYLE}
           aria-describedby={undefined}
         >
-          <DialogHeader title={t('instructions.dialogTitle')} subtitle={t('instructions.hint')} />
+          <DialogHeader title={t('instructions.dialogTitle')} />
           <div className="flex min-h-0 flex-col gap-3 px-6 pb-5 pt-2">
             <InstructionsEditor value={draft ?? value} resetKey={squadId} label={t('instructions.title')}
               placeholder={t('instructions.placeholder')} className="min-h-[320px] max-h-[60vh]" onChange={setDraft} />

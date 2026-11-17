@@ -78,7 +78,7 @@
     "connect": "Connect",
     "linkingTitle": "Merge requests and issues",
     "autoLink": "Link merge requests automatically",
-    "prSidebar": "Merge request sidebar",
+    "prSidebar": "Show merge requests in the issue sidebar",
     "coAuthor": "Co-authored-by",
     "coAuthorDesc": "Append a line to digital employees' commits:",
     "mergeStatus": "When merge requests merge, move the issue to",
@@ -122,7 +122,6 @@
     "repoGroupEdit": "Change",
     "repoGroupMenu": "Set group for new repositories",
     "repoGroupPath": "Group path",
-    "prSidebarDesc": "Show linked MRs in the issue detail sidebar.",
     "autoLinkDesc": "Link an MR to its issue when the title or branch name contains the issue key (e.g. {{example}}), or the description says \"Closes {{example}}\".",
     "coAuthorTrailer": "Co-authored-by: <assigner>",
     "mergeStatusDesc": "Applies once all linked MRs are merged, and only to MRs merged from now on."

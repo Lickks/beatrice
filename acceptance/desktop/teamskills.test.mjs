@@ -336,7 +336,6 @@ test(acc.case('D-2098', '员工详情挂 Skill 弹窗：写明来自团队空间
     await press(page.getByRole('button', { name: '添加 Skill', exact: true }));
     const d = page.getByRole('dialog', { name: `给 ${emp.name} 挂上 Skill` });
     await seen(d, '挂 Skill 弹窗标题不对');
-    await seen(d.getByText('这里列的是团队空间里的 Skill，所有数字员工共用。', { exact: true }), '弹窗里没写 Skill 来自团队空间');
     return d;
   };
 

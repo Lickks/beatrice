@@ -78,7 +78,7 @@
     "connect": "연결",
     "linkingTitle": "병합 요청과 이슈",
     "autoLink": "병합 요청 자동 연결",
-    "prSidebar": "MR 사이드바",
+    "prSidebar": "작업 사이드바에 MR 표시",
     "coAuthor": "Co-authored-by",
     "coAuthorDesc": "디지털 직원의 커밋에 다음 줄을 추가:",
     "mergeStatus": "병합 요청이 병합되면 이슈 상태를 다음으로 변경",
@@ -122,7 +122,6 @@
     "repoGroupEdit": "변경",
     "repoGroupMenu": "새 저장소 그룹 설정",
     "repoGroupPath": "그룹 경로",
-    "prSidebarDesc": "이슈 상세 사이드바에 연결된 MR을 표시합니다.",
     "autoLinkDesc": "MR 제목이나 브랜치 이름에 이슈 번호(예: {{example}})가 있거나 본문에 「Closes {{example}}」가 있으면 자동으로 연결합니다.",
     "coAuthorTrailer": "Co-authored-by: <작업을 맡긴 사람>",
     "mergeStatusDesc": "연결된 MR이 모두 병합되면 적용되며, 이후에 병합되는 MR에만 영향을 줍니다."

@@ -159,7 +159,6 @@
   "employeeTab": {
     "add": "Add skill",
     "addTitle": "Attach skills to {{name}}",
-    "addHint": "These are the team space’s skills, shared by every digital employee.",
     "addSubmit": "Add ({{count}})",
     "createdAttached": "Added to the team space and attached to {{name}}",
     "noneLeft": "Every skill in this team space is already attached. To add another, use “New skill” at the bottom left.",

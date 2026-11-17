@@ -235,7 +235,6 @@
   "viewLabel": "檢視",
   "viewRuns": "按次",
   "viewCumulative": "累計",
-  "legendRun": "每根柱是一次執行的 token，點開看執行記錄",
   "legendCumulative": "累計 token",
   "chartAria": "任務累計 token 隨時間的變化",
   "tooltipTotal": "累計 {{tokens}}",
