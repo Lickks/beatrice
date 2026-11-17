@@ -15,6 +15,7 @@
  * 页面右边还停靠着别的栏（任务页「私聊」）时传 `windowInset={false}`：标题行右缘不在窗口按钮底下，不用给它让位。
  * `asideResizeKey` 给了，常驻的属性栏左缘可拖宽（照 Multica 任务详情 260~420，正文至少留一半），宽度按这个键记在本机，双击拖柄回到默认；
  * 没拖过（或双击还原）时仍按页面宽度 320 / 收窄。`overlay` 浮在正文滚动区上（不随正文滚动，如查找条、讨论小地图），`scrollRef` 拿到正文滚动区。
+ * `pinned` 放在标题行下面、正文滚动区上面，不随正文滚动（数字员工详情的头部和页签）；右侧同样留滚动条槽，和正文右缘对齐。
  * 有属性栏时 Ctrl/⌘/ 开关它（同「属性」开关）。常驻的属性栏开合有 220ms 宽度过渡（照 Multica AnimatedRightSidebar）：外层变宽变窄，里层定宽只被裁切、淡出，不重排；
  * 只有点开关 / 快捷键的那一下才过渡，拖宽、改窗口大小时不过渡；减弱动效时当场完成。
  * `refreshing`：有数据、正在后台重取时标题图标换成转圈（照 Multica RefreshablePageIcon）：持续 300ms 才换，快的重取不闪；首次加载画骨架，不要传 true。
@@ -82,6 +83,7 @@ export function TeamPage({
   embedded = false,
   asideResizeKey,
   overlay,
+  pinned,
   scrollRef,
   children,
 }: {
@@ -111,6 +113,8 @@ export function TeamPage({
   asideResizeKey?: string;
   /** 浮在正文滚动区上、不随它滚动的东西（自己用 absolute 定位） */
   overlay?: ReactNode;
+  /** 正文滚动区上面、不随它滚动的一块（页头、页签） */
+  pinned?: ReactNode;
   scrollRef?: Ref<HTMLDivElement>;
   children?: ReactNode;
 }) {
@@ -272,12 +276,17 @@ export function TeamPage({
       {!embedded && <AwbOfflineBanner />}
       {/* 页面进场（DESIGN §14.4）：标题行不动，正文淡入上浮 4px；嵌在预览里的不重复播 */}
       <div className={cn('relative flex min-h-0 flex-1', !embedded && 'team-enter', resize.isDragging && 'cursor-col-resize select-none')}>
-        <div className="relative flex min-h-0 min-w-0 flex-1">
-          <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable]" data-team-page-body>
-            <AsideDockedContext.Provider value={!aside || docked}>{children}</AsideDockedContext.Provider>
+        <AsideDockedContext.Provider value={!aside || docked}>
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {pinned && <div className="shrink-0 overflow-hidden [scrollbar-gutter:stable]">{pinned}</div>}
+            <div className="relative flex min-h-0 min-w-0 flex-1">
+              <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable]" data-team-page-body>
+                {children}
+              </div>
+              {overlay}
+            </div>
           </div>
-          {overlay}
-        </div>
+        </AsideDockedContext.Provider>
         {aside && !fits && asideOpen && (
           <div
             aria-hidden

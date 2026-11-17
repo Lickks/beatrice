@@ -601,6 +601,24 @@ describe('EmployeeDetailPage', () => {
     expect(tab.getAttribute('aria-selected')).toBe('true');
   });
 
+  it('keeps the header and top tabs out of the scrolling body, and pins the settings sub-nav while the form scrolls', async () => {
+    routes({
+      '/team/v1/employees/e1/skills': [],
+      '/team/v1/employees/e1/local-skills': [],
+      '/team/v1/employees/e1': emp({ can_manage: true }),
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+    });
+    at('/team/s1/employees/e1?tab=settings');
+    const settings = await screen.findByRole('tab', { name: 'tabs.settings' });
+    const scroller = document.querySelector('[data-team-page-body]')!;
+    expect(scroller.contains(settings)).toBe(false);
+    expect(scroller.contains(screen.getByRole('button', { name: 'actions.assign' }))).toBe(false);
+    const subNav = screen.getByRole('tablist', { name: 'tabs.settings' });
+    expect(scroller.contains(subNav)).toBe(true);
+    expect(subNav.className).toContain('md:sticky');
+  });
+
   it('hides environment and SSH from people who cannot manage it', async () => {
     routes({
       '/team/v1/employees/e1/skills': [],

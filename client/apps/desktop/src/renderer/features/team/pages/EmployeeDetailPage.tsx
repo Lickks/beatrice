@@ -2,7 +2,7 @@
  * 数字员工详情（照 Multica agent-detail-page）：标题区左边头像、名字 + 工作状态（运行中 n / 并发上限）、描述，
  * 右边「对话」+ 实心「分配任务」+「⋯」（编辑 / 复制 / 转交所有者 / 归档）；
  * 顶部页签照 Multica agent-overview-pane：概览、工作、能力、工位、设置；「能力」（指令 / Skill / MCP / 工具）和「设置」（常规 / 谁能用 / 环境变量 / SSH 主机 /
- * 改动记录）里左侧再一列小导航。概览里「查看全部」就地换成完整运行列表（带筛选）。「工作」照 Multica ActorIssuesPanel：
+ * 改动记录）里左侧再一列小导航。标题区、归档横幅、顶部页签固定在正文上面不随它滚动，左侧小导航在宽窗口里吸顶，只有页签内容滚动。概览里「查看全部」就地换成完整运行列表（带筛选）。「工作」照 Multica ActorIssuesPanel：
  * 「已分配 / 已创建」两档，下面是任务页同一个列表（只有列表视图，按负责人 / 创建者定死这名员工）；右侧属性栏见 Properties，可以收起。
  * 已归档时标题区下面一条横幅说明归档意味着什么，右侧「恢复」。
  * 指令、设置有没保存的修改时，切页签或离开页面先问：主按钮（Ctrl+Enter）是「继续编辑」，「放弃修改」是次要按钮。按 can_manage 控制可编辑。
@@ -225,96 +225,100 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
       )}
       aside={<Properties employee={employee} spaceId={spaceId} workload={workloadOf(runs, employee.id)} onOpen={switchTab} />}
       asideCollapseKey="team.employeeDetail.asideHidden"
-    >
-      <header className="flex flex-wrap items-start gap-x-6 gap-y-3 px-6 pt-6">
-        <div className="flex min-w-0 flex-1 basis-[420px] items-start gap-4">
-          <ZoomableAvatar kind="employee" avatar={employee.avatar} name={employee.name} />
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-              <h2 className="min-w-0 truncate text-20 font-semibold text-[var(--settings-section-title)]" title={employee.name}>
-                {employee.name}
-              </h2>
-              {archived ? (
-                <span className="shrink-0 rounded-full bg-[var(--surface-chip)] px-2 py-0.5 text-12 font-medium text-[var(--text-secondary)]">
-                  {t('archived')}
-                </span>
-              ) : (
-                <WorkloadBadge {...workloadOf(runs, employee.id)} limit={employee.max_concurrent} />
+      pinned={
+        <>
+          <header className="flex flex-wrap items-start gap-x-6 gap-y-3 px-6 pt-6">
+            <div className="flex min-w-0 flex-1 basis-[420px] items-start gap-4">
+              <ZoomableAvatar kind="employee" avatar={employee.avatar} name={employee.name} />
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                  <h2 className="min-w-0 truncate text-20 font-semibold text-[var(--settings-section-title)]" title={employee.name}>
+                    {employee.name}
+                  </h2>
+                  {archived ? (
+                    <span className="shrink-0 rounded-full bg-[var(--surface-chip)] px-2 py-0.5 text-12 font-medium text-[var(--text-secondary)]">
+                      {t('archived')}
+                    </span>
+                  ) : (
+                    <WorkloadBadge {...workloadOf(runs, employee.id)} limit={employee.max_concurrent} />
+                  )}
+                </div>
+                <p className={cn('text-13', employee.description ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>
+                  {employee.description || t('detail.noDescription')}
+                </p>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {/* 没权限也留着「对话」，点了说明原因（照 Multica：不默默缺一个入口）；「分配任务」只在有权限时出现 */}
+              {!archived && (
+                <Button
+                  variant="secondary"
+                  size="md"
+                  compact
+                  aria-disabled={!invocable || undefined}
+                  className={cn(!invocable && 'opacity-60')}
+                  onClick={() =>
+                    invocable
+                      ? navigate(teamPath(spaceId, `chat?employee=${encodeURIComponent(employee.id)}`))
+                      : toast.error(t('detail.noInvokeToast'))
+                  }
+                >
+                  <MessageSquare size={14} />
+                  {t('actions.chat')}
+                </Button>
+              )}
+              {invocable && (
+                <Button variant="cta" size="md" compact onClick={() => setAssigning(true)}>
+                  <Plus size={14} />
+                  {t('actions.assign')}
+                </Button>
+              )}
+              <EmployeeMenu
+                employee={employee}
+                actions={actions}
+                workload={workloadOf(runs, employee.id)}
+                onEdit={() => switchTab('general')}
+                onTransfer={() => setTransferring(true)}
+                onCopyToSpace={() => setCopying(true)}
+              />
+            </div>
+          </header>
+          {archived && (
+            <div className="mx-6 mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--surface-chip)] px-4 py-2.5 text-13 text-[var(--text-primary)]">
+              <Archive size={14} className="shrink-0 text-[var(--text-secondary)]" aria-hidden />
+              <span className="min-w-0 flex-1">{t('detail.archivedBanner')}</span>
+              {manage && (
+                <Button variant="secondary" size="sm" compact onClick={() => void actions.restore(employee)}>
+                  {t('actions.restore')}
+                </Button>
               )}
             </div>
-            <p className={cn('text-13', employee.description ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>
-              {employee.description || t('detail.noDescription')}
-            </p>
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {/* 没权限也留着「对话」，点了说明原因（照 Multica：不默默缺一个入口）；「分配任务」只在有权限时出现 */}
-          {!archived && (
-            <Button
-              variant="secondary"
-              size="md"
-              compact
-              aria-disabled={!invocable || undefined}
-              className={cn(!invocable && 'opacity-60')}
-              onClick={() =>
-                invocable
-                  ? navigate(teamPath(spaceId, `chat?employee=${encodeURIComponent(employee.id)}`))
-                  : toast.error(t('detail.noInvokeToast'))
-              }
-            >
-              <MessageSquare size={14} />
-              {t('actions.chat')}
-            </Button>
           )}
-          {invocable && (
-            <Button variant="cta" size="md" compact onClick={() => setAssigning(true)}>
-              <Plus size={14} />
-              {t('actions.assign')}
-            </Button>
-          )}
-          <EmployeeMenu
-            employee={employee}
-            actions={actions}
-            workload={workloadOf(runs, employee.id)}
-            onEdit={() => switchTab('general')}
-            onTransfer={() => setTransferring(true)}
-            onCopyToSpace={() => setCopying(true)}
-          />
-        </div>
-      </header>
-      {archived && (
-        <div className="mx-6 mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--surface-chip)] px-4 py-2.5 text-13 text-[var(--text-primary)]">
-          <Archive size={14} className="shrink-0 text-[var(--text-secondary)]" aria-hidden />
-          <span className="min-w-0 flex-1">{t('detail.archivedBanner')}</span>
-          {manage && (
-            <Button variant="secondary" size="sm" compact onClick={() => void actions.restore(employee)}>
-              {t('actions.restore')}
-            </Button>
-          )}
-        </div>
-      )}
-      <nav ref={tabList} role="tablist" className="relative mt-4 flex gap-1 overflow-x-auto border-b border-[var(--border-default)] px-6">
-        {sections.map((id) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={section === id}
-            onClick={() => switchTab(sectionViews(id, manage, channels)[0])}
-            className={cn(
-              '-mb-px shrink-0 border-b-2 border-transparent px-2.5 py-2 text-sm text-[var(--text-secondary)] transition-colors',
-              section === id ? 'font-medium text-[var(--text-primary)]' : 'hover:text-[var(--text-primary)]',
-            )}
-          >
-            {t(`tabs.${id}`)}
-          </button>
-        ))}
-        <TabIndicator list={tabList} active={section} className="-bottom-px" />
-      </nav>
+          <nav ref={tabList} role="tablist" className="relative mt-4 flex gap-1 overflow-x-auto border-b border-[var(--border-default)] px-6">
+            {sections.map((id) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={section === id}
+                onClick={() => switchTab(sectionViews(id, manage, channels)[0])}
+                className={cn(
+                  '-mb-px shrink-0 border-b-2 border-transparent px-2.5 py-2 text-sm text-[var(--text-secondary)] transition-colors',
+                  section === id ? 'font-medium text-[var(--text-primary)]' : 'hover:text-[var(--text-primary)]',
+                )}
+              >
+                {t(`tabs.${id}`)}
+              </button>
+            ))}
+            <TabIndicator list={tabList} active={section} className="-bottom-px" />
+          </nav>
+        </>
+      }
+    >
       <div className="flex flex-col gap-4 px-6 py-5 md:flex-row md:gap-6">
         {subViews.length > 1 && (
           <nav role="tablist" aria-orientation="vertical" aria-label={t(`tabs.${section}`)}
-            className="flex shrink-0 gap-1 overflow-x-auto md:w-40 md:flex-col">
+            className="flex shrink-0 gap-1 overflow-x-auto md:sticky md:top-5 md:w-40 md:flex-col md:self-start">
             {subViews.map((id) => (
               <button
                 key={id}

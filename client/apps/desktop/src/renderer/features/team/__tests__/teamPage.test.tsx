@@ -128,6 +128,15 @@ describe('TeamPage 属性栏红点与打开请求', () => {
   });
 });
 
+describe('TeamPage 固定区', () => {
+  it('pinned 放在正文滚动区外面，正文滚动时它不动', () => {
+    render(<TeamPage title="t" pinned={<nav>tabs</nav>}><p>body</p></TeamPage>);
+    const scroller = document.querySelector('[data-team-page-body]')!;
+    expect(scroller.contains(screen.getByText('body'))).toBe(true);
+    expect(scroller.contains(screen.getByText('tabs'))).toBe(false);
+  });
+});
+
 describe('TeamPage 窗口按钮让位', () => {
   it('Windows 上标题行右侧给窗口按钮让位；windowInset={false} 时不让', () => {
     observeWidth(1400);
