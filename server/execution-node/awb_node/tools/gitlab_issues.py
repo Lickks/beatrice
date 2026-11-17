@@ -168,10 +168,10 @@ def _build_description(
         stamp.append(f"**Public name**: {public_name}")
     stamp.append(f"**Type**: {issue_type}")
     header = "\n".join(stamp)
-    text = (body or "").strip()
-    if text:
-        return f"{header}\n\n{text}"[:DESC_MAX]
-    return header[:DESC_MAX]
+    # DESC_MAX 只管用户正文：客户端按它给环境信息块留了预算，抬头另算（GitLab 描述上限 1M，远大于这里）。
+    # 要是把抬头也算进去整体切尾，切掉的正好是正文末尾的环境信息块。
+    text = (body or "").strip()[:DESC_MAX]
+    return f"{header}\n\n{text}" if text else header
 
 
 def list_issues(operator: Operator) -> dict[str, Any]:

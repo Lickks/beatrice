@@ -68,6 +68,8 @@ MODEL = {
 #: 能「用本空间已有的」接上的种类；自动化、目标只能新建或不装
 USABLE = ("skills", "employees", "squads", "projects")
 MAX_NAME = 128
+#: 和桌面「发布模板」弹窗的输入上限一致
+MAX_DESCRIPTION = 2000
 INSTALL_PAUSE_REASON = "template_install"
 
 
@@ -795,7 +797,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             name = _text(body.get("name"), "name", MAX_NAME, required=True)
             content = _snapshot_or_empty(session, space_id, body)
             now = iso()
-            row = tm.TeamTemplate(id=new_id("ttpl"), name=name, description=_text(body.get("description"), "description"),
+            row = tm.TeamTemplate(id=new_id("ttpl"), name=name, description=_text(body.get("description"), "description", MAX_DESCRIPTION),
                                   source_space_id=space_id, published_by=user["id"], status="published",
                                   content_json=content, summary_json=_summary(content), install_count=0, version=1,
                                   source_ids_json=_source_ids(body), created_at=now, updated_at=now)
@@ -814,7 +816,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             row = _published(session, template_id, user["id"])
             require_admin(session, row.source_space_id, user["id"])
             row.name = _text(body.get("name"), "name", MAX_NAME, required=True)
-            row.description = _text(body.get("description"), "description")
+            row.description = _text(body.get("description"), "description", MAX_DESCRIPTION)
             row.content_json = _snapshot_or_empty(session, row.source_space_id, body)
             row.summary_json = _summary(row.content_json)
             row.source_ids_json = _source_ids(body)

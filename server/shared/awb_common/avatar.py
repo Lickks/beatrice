@@ -9,6 +9,8 @@ import re
 
 #: 解码后的图片字节上限（256 KiB）
 AVATAR_MAX_BYTES = 256 * 1024
+#: 表情 / 短文字 / ``preset:`` 预设这类非图片头像值的长度上限
+AVATAR_TEXT_MAX = 64
 AVATAR_DATA_URL_RE = re.compile(r"^data:image/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$")
 
 
@@ -34,6 +36,8 @@ def check_avatar_value(value: str) -> str:
         return check_image_data_url(value)
     if _LINK_OR_SCRIPT_RE.match(value):
         raise AvatarInvalid("avatar must not be a link")
+    if len(value) > AVATAR_TEXT_MAX:
+        raise AvatarInvalid(f"avatar text must be {AVATAR_TEXT_MAX} characters or fewer")
     return value
 
 

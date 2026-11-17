@@ -31,6 +31,7 @@ from awb_cp.team import channel_engine as ce
 from awb_cp.team import channel_weaver
 from awb_cp.team import models as tm
 from awb_cp.team.core import (
+    check_len,
     ACTOR_MEMBER,
     TeamConflict,
     TeamContext,
@@ -115,7 +116,7 @@ def connect(session: Session, ctx: TeamContext, employee: tm.TeamEmployee, user_
         if len(value) < f.min_len:
             raise TeamError(f"{f.key} is required (at least {f.min_len} characters)", "team_channel_field_invalid",
                             data={"field": f.key})
-        (secrets if f.secret else public)[f.key] = value[:1024]
+        (secrets if f.secret else public)[f.key] = check_len(value, f.key, 1024, "team_channel_field_invalid")
     validate = ce.VALIDATORS.get(channel_type)
     if validate is not None:
         try:

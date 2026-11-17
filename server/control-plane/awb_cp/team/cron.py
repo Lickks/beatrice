@@ -20,6 +20,8 @@ MONTHS = {n: i + 1 for i, n in enumerate("JAN FEB MAR APR MAY JUN JUL AUG SEP OC
 DOWS = {n: i for i, n in enumerate("SUN MON TUE WED THU FRI SAT".split())}
 #: 与 robfig 相同：往后最多找 5 年
 HORIZON_DAYS = 366 * 5
+#: 存 cron 的列是 VARCHAR(128)
+CRON_MAX = 128
 
 
 class CronError(ValueError):
@@ -69,6 +71,8 @@ def _field(text: str, lo: int, hi: int, names: dict[str, int] | None = None) -> 
 
 class Schedule:
     def __init__(self, expr: str) -> None:
+        if len(str(expr or "").strip()) > CRON_MAX:
+            raise CronError(f"cron expression must be {CRON_MAX} characters or fewer")
         parts = str(expr or "").split()
         if len(parts) != 5:
             raise CronError("expected 5 fields: minute hour day-of-month month day-of-week")

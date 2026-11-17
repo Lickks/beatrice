@@ -53,6 +53,7 @@ from awb_cp.team.core import (
     ACTOR_SQUAD,
     ACTOR_SYSTEM,
     ROLE_ADMIN,
+    LONG_TEXT_MAX,
     ROLE_OWNER,
     TeamConflict,
     TeamContext,
@@ -60,6 +61,7 @@ from awb_cp.team.core import (
     TeamForbidden,
     TeamNotFound,
     can_invoke_employee,
+    check_len,
     check_revision,
     display_name,
     insert_if_absent,
@@ -553,9 +555,10 @@ def _apply_fields(
         title = str(f["title"] or "").strip()
         if not title:
             raise _bad("title is required")
-        new["title"] = title[:512]
+        new["title"] = check_len(title, "title", 512, "team_issue_invalid")
     if "description" in f:
-        new["description"] = str(f["description"] or "")
+        new["description"] = check_len(str(f["description"] or ""), "description", LONG_TEXT_MAX,
+                                       "team_issue_invalid")
     if "status" in f:
         new["status"] = _status_key(session, issue.space_id, f["status"])
     if "priority" in f:
@@ -714,7 +717,8 @@ def _unblock_value(session: Session, issue: tm.TeamIssue, value: Any, *, actor_t
                                    originator_user_id=_run_originator(session, run_id)):
             raise TeamForbidden("you do not have permission to ask this digital employee for work",
                                 "team_invoke_forbidden")
-    return {"owner_type": owner_type, "owner_id": owner_id, "ask": ask[:UNBLOCK_ASK_MAX]}
+    return {"owner_type": owner_type, "owner_id": owner_id,
+            "ask": check_len(ask, "ask", UNBLOCK_ASK_MAX, "team_issue_invalid")}
 
 
 def _apply_unblock(session: Session, issue: tm.TeamIssue, f: dict[str, Any], changes: set[str], *, actor_type: str,
@@ -1945,10 +1949,10 @@ def batch_delete(session: Session, ctx: TeamContext, space_id: str, issue_ids: A
 # ---------------------------------------------------------------------------
 
 
-def _label_name(value: Any) -> str:
+def _label_name(value: Any, limit: int = 64) -> str:
     name = str(value or "").strip()
-    if not name or len(name) > 64:
-        raise _bad("name is required (at most 64 characters)", "team_label_invalid")
+    if not name or len(name) > limit:
+        raise _bad(f"name is required (at most {limit} characters)", "team_label_invalid")
     return name
 
 
@@ -1981,7 +1985,9 @@ def create_label(session: Session, ctx: TeamContext, *, space_id: str, actor_typ
     now = iso()
     row = tm.TeamLabel(id=new_id("tlbl"), space_id=space_id, resource_type=resource_type, name=name,
                        color=_color(fields.get("color")),
-                       description=str(fields.get("description") or "").strip()[:256], created_at=now, updated_at=now)
+                       description=check_len(str(fields.get("description") or "").strip(), "description", 256,
+                                             "team_label_invalid"),
+                       created_at=now, updated_at=now)
     session.add(row)
     publish(session, "label:created", {"label": label_view(row)}, space_id=space_id,
             actor_type=actor_type, actor_id=actor_id)
@@ -1999,7 +2005,8 @@ def update_label(session: Session, ctx: TeamContext, label_id: str, *, actor_typ
     if "color" in fields:
         row.color = _color(fields["color"])
     if "description" in fields:
-        row.description = str(fields["description"] or "").strip()[:256]
+        row.description = check_len(str(fields["description"] or "").strip(), "description", 256,
+                                    "team_label_invalid")
     row.updated_at = iso()
     publish(session, "label:updated", {"label": label_view(row)}, space_id=row.space_id,
             actor_type=actor_type, actor_id=actor_id)
@@ -2051,8 +2058,9 @@ def new_property(session: Session, space_id: str, body: dict[str, Any], *, actor
                            "team_property_limit")
     top = session.scalar(select(func.max(tm.TeamProperty.position)).where(tm.TeamProperty.space_id == space_id))
     row = tm.TeamProperty(
-        id=new_id("tprop"), space_id=space_id, name=_label_name(body.get("name"))[:32], type=prop_type,
-        description=str(body.get("description") or "").strip()[:256],
+        id=new_id("tprop"), space_id=space_id, name=_label_name(body.get("name"), 32), type=prop_type,
+        description=check_len(str(body.get("description") or "").strip(), "description", 256,
+                              "team_property_invalid"),
         config_json=_property_config(prop_type, body.get("config")),
         position=float(top or 0) + 1, created_at=iso(),
     )
@@ -2066,9 +2074,10 @@ def edit_property(session: Session, row: tm.TeamProperty, body: dict[str, Any], 
                   actor_id: str) -> None:
     """改名、描述、选项、位置、归档（``archived: true|false``）；类型不能改。权限由调用方判。"""
     if "name" in body:
-        row.name = _label_name(body["name"])[:32]
+        row.name = _label_name(body["name"], 32)
     if "description" in body:
-        row.description = str(body["description"] or "").strip()[:256]
+        row.description = check_len(str(body["description"] or "").strip(), "description", 256,
+                                    "team_property_invalid")
     if "config" in body:
         config = _property_config(row.type, body["config"])
         removed = {o["id"] for o in (row.config_json or {}).get("options", [])} - \

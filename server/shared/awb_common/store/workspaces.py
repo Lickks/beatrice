@@ -12,11 +12,17 @@ from awb_common.store.models import OperatorRow, SessionRow, TurnRow, WorkspaceR
 from awb_common.store.types import Operator, Workspace, _now, new_id
 
 
+WORKSPACE_NAME_MAX = 128
+
+
 class WorkspaceMixin:
     def create_workspace(self, operator: Operator, name: str) -> Workspace:
         name = name.strip()
         if not name or "/" in name or "\\" in name or ".." in name or name in (".",):
             raise ValueError("invalid workspace name")
+        # 列是 VARCHAR(128)、目录名最多 255 字节：先拦住，不然目录建了、写库失败，留下没人认的目录
+        if len(name) > WORKSPACE_NAME_MAX or len(name.encode("utf-8")) > 255:
+            raise ValueError(f"workspace name must be {WORKSPACE_NAME_MAX} characters (255 bytes) or fewer")
         root = self.ensure_personal_root(operator)
         ws_path = (root / "workspaces" / name).resolve()
         try:

@@ -51,6 +51,7 @@ from awb_cp.team import models as tm
 from awb_cp.team.blobs import delete_blob_object
 from awb_cp.team.core import (
     ACTOR_MEMBER,
+    LONG_TEXT_MAX,
     ROLE_ADMIN,
     ROLE_MEMBER,
     ROLE_OWNER,
@@ -79,8 +80,8 @@ PREFIX_RE = re.compile(r"^[A-Z0-9]{1,10}$")
 MAX_SLUG = 64
 MAX_NAME = 128
 MAX_ICON = 256
-#: 团队空间 description / context 的字符上限（Multica 没设上限，这里防整库被一条超大文本撑爆）
-MAX_TEXT = 20000
+#: 团队空间 description / context 的字符上限（Multica 没设上限；列是 MySQL TEXT，用统一的长文本上限）
+MAX_TEXT = LONG_TEXT_MAX
 CANDIDATE_LIMIT = 20
 MAX_DISPLAY_NAME = 100
 PIN_TYPES = ("issue", "project", "view")

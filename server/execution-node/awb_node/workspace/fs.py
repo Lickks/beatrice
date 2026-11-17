@@ -4785,7 +4785,7 @@ def read_ssh_host_secret(ssh_dir: Path, host_id: str) -> str:
 
 def _validate_ssh_host(host_id: str, host: str, port: int, user: str) -> None:
     alias = (host_id or "").strip()
-    if not alias or re.search(r"[\s*?]", alias) or len(alias) > 64:
+    if not alias or re.search(r"[\s*?!]", alias) or len(alias) > 64:  # 和桌面端的别名规则一致
         raise FsError("invalid host id", "ssh_bad_id")
     if not host or not host.strip():
         raise FsError("host required", "ssh_bad_host")

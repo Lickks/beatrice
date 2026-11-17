@@ -48,7 +48,7 @@ KEY_GITLAB_TOKEN = "gitlab.token"
 # 这是上游实测缓存，混在一起会让每个探过的模型都显示成「已覆盖」。
 KEY_EFFORT_PROBES = "models.effort_probes"
 
-_MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
+MODEL_ID_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
 _GITLAB_PROJECT_RE = re.compile(r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$")
 
 # 档位 id 的合法全集（含探测里可能出现的 none/minimal；两个引擎各自的可选集见
@@ -183,7 +183,7 @@ def _normalize_url(raw: str, *, field: str) -> str:
 
 def _normalize_model(raw: str, *, field: str) -> str:
     mid = str(raw or "").strip()
-    if not mid or not _MODEL_RE.match(mid):
+    if not mid or not MODEL_ID_RE.match(mid):
         raise ValueError(f"{field} must be a model id")
     return mid
 
@@ -695,7 +695,7 @@ def clear_effort_probes(*, engine: str | None = None, actor: str = "admin") -> N
 
 def _normalize_override_entry(model_id: str, val: dict[str, Any]) -> dict[str, Any]:
     """Validate/normalize a single override entry from a patch."""
-    if not _MODEL_RE.match(model_id):
+    if not MODEL_ID_RE.match(model_id):
         raise ValueError(f"model_override {model_id!r} must be a model id")
     entry: dict[str, Any] = {}
     cw = val.get("context_window")

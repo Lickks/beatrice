@@ -53,6 +53,7 @@ from awb_cp.team.core import (
     ACTOR_SQUAD,
     ACTOR_SYSTEM,
     ROLE_ADMIN,
+    LONG_TEXT_MAX,
     ROLE_OWNER,
     RunIdentity,
     TeamContext,
@@ -60,6 +61,7 @@ from awb_cp.team.core import (
     TeamForbidden,
     TeamNotFound,
     can_invoke_employee,
+    check_len,
     display_name,
     iso,
     member_role,
@@ -125,6 +127,7 @@ def _bad(message: str, code: str = "team_autopilot_invalid", status: int = 400) 
 
 
 def validate_title_template(template: str) -> None:
+    check_len(template, "issue_title_template", 256, "team_autopilot_invalid")
     for name in _TITLE_TOKEN.findall(template or ""):
         if name != "date":
             raise _bad(f"unknown template variable {name!r}; supported: {{{{date}}}}")
@@ -726,9 +729,11 @@ class AutopilotService:
                                                user_id)
         now = iso()
         ap = tm.TeamAutopilot(
-            id=new_id("tap"), space_id=space_id, title=title[:256], description=str(body.get("description") or ""),
+            id=new_id("tap"), space_id=space_id, title=check_len(title, "title", 256, "team_autopilot_invalid"),
+            description=check_len(str(body.get("description") or ""), "description", LONG_TEXT_MAX,
+                                  "team_autopilot_invalid"),
             assignee_type=a_type, assignee_id=a_id, status="active", execution_mode=mode,
-            issue_title_template=template[:256], project_id=self._validate_project(session, space_id, body.get("project_id")),
+            issue_title_template=template, project_id=self._validate_project(session, space_id, body.get("project_id")),
             subscriber_ids_json=self._validate_people(session, space_id, body.get("subscriber_ids"), "subscriber_ids"),
             collaborator_ids_json=[], created_by=user_id, created_at=now, updated_at=now,
         )
@@ -753,9 +758,10 @@ class AutopilotService:
             title = str(body["title"] or "").strip()
             if not title:
                 raise _bad("title is required")
-            ap.title = title[:256]
+            ap.title = check_len(title, "title", 256, "team_autopilot_invalid")
         if "description" in body:
-            ap.description = str(body["description"] or "")
+            ap.description = check_len(str(body["description"] or ""), "description", LONG_TEXT_MAX,
+                                       "team_autopilot_invalid")
         if "assignee_type" in body or "assignee_id" in body:
             a_type = body.get("assignee_type", ap.assignee_type)
             a_id = body.get("assignee_id", ap.assignee_id)
@@ -768,7 +774,7 @@ class AutopilotService:
         if "issue_title_template" in body:
             template = str(body["issue_title_template"] or "")
             validate_title_template(template)
-            ap.issue_title_template = template[:256]
+            ap.issue_title_template = template
         if "project_id" in body:
             ap.project_id = self._validate_project(session, ap.space_id, body["project_id"])
         if "subscriber_ids" in body:
@@ -841,7 +847,8 @@ class AutopilotService:
         enabled = parse_bool(body["enabled"], "enabled") if "enabled" in body else True
         row = tm.TeamAutopilotTrigger(
             id=new_id("tapt"), autopilot_id=ap.id, kind=kind or "", enabled=enabled,
-            label=str(body.get("label") or "")[:128], cron_expression="", timezone=DEFAULT_TZ, webhook_token_hint="",
+            label=check_len(str(body.get("label") or ""), "label", 128, "team_autopilot_invalid"),
+            cron_expression="", timezone=DEFAULT_TZ, webhook_token_hint="",
             signing_secret="", event_filters_json=[], created_by=user_id, created_at=now, updated_at=now,
         )
         token = ""
@@ -871,7 +878,7 @@ class AutopilotService:
         secret = str(value or "")
         if secret and len(secret) < MIN_SIGNING_SECRET:
             raise _bad(f"signing_secret must be at least {MIN_SIGNING_SECRET} characters")
-        return secret[:256]
+        return check_len(secret, "signing_secret", 256, "team_autopilot_invalid")
 
     def update_trigger(self, session: Session, ap: tm.TeamAutopilot, trigger_id: str, user_id: str,
                        body: dict[str, Any]) -> dict[str, Any]:
@@ -881,7 +888,7 @@ class AutopilotService:
         if "enabled" in body:
             row.enabled = parse_bool(body["enabled"], "enabled")
         if "label" in body:
-            row.label = str(body["label"] or "")[:128]
+            row.label = check_len(str(body["label"] or ""), "label", 128, "team_autopilot_invalid")
         if "cron_expression" in body or "timezone" in body:
             if row.kind != "schedule":
                 raise _bad("cron_expression / timezone are only valid for schedule triggers")
@@ -1020,7 +1027,9 @@ class AutopilotService:
             return f"assignee unavailable: {queued.get('reason') or 'blocked'}"
         issue = issues.create_issue(
             session, self.ctx, space_id=ap.space_id, actor_type=ACTOR_EMPLOYEE, actor_id=emp.user_id,
-            fields={"title": title, "description": build_issue_description(ap, row, tz), "status": "todo",
+            # Webhook 载荷最大 256 KB 会拼进描述，超出任务描述上限的部分截掉，不让这次运行失败
+            fields={"title": title, "description": build_issue_description(ap, row, tz)[:LONG_TEXT_MAX],
+                    "status": "todo",
                     "priority": "none", "assignee_type": ap.assignee_type, "assignee_id": ap.assignee_id,
                     "project_id": ap.project_id, "origin_type": "autopilot", "origin_id": ap.id},
             run_id=queued["run_id"], suppress_run=True,

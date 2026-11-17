@@ -51,6 +51,7 @@ from awb_cp.control_store import iso_utc, new_id as cp_new_id
 from awb_cp.team import models as tm
 from awb_cp.team import revisions
 from awb_cp.team.core import (
+    LONG_TEXT_MAX,
     after_commit,
     iso_after,
     parse_iso,
@@ -696,7 +697,7 @@ def create_from_body(ctx: TeamContext, session: Session, *, space_id: str, owner
         "name": _text(body.get("name"), "name", MAX_NAME, required=True),
         "avatar": _avatar(body.get("avatar")),
         "description": _text(body.get("description"), "description", MAX_DESCRIPTION),
-        "instructions": _text(body.get("instructions"), "instructions"),
+        "instructions": _text(body.get("instructions"), "instructions", LONG_TEXT_MAX),
         "starters_json": _starters(body.get("starters")),
         "engine": _engine(body.get("engine")),
         "model": _text(body.get("model"), "model", 256, required=True),
@@ -815,10 +816,15 @@ def transfer_row(session: Session, row: tm.TeamEmployee, owner_id: str, *, actor
 COPY_SUFFIX = "（副本）"
 
 
+def with_suffix(base: str, suffix: str) -> str:
+    """原名加后缀，超长时截原名、保住后缀（照 ``workflows.copy_name``）。"""
+    return base[:MAX_NAME - len(suffix)] + suffix
+
+
 def free_name(session: Session, space_id: str, base: str) -> str:
     """这个空间里还没被占的名字：原名、``原名（副本）``、``原名（副本 2）``…"""
     for i in range(100):
-        name = (base if i == 0 else f"{base}{COPY_SUFFIX}" if i == 1 else f"{base}（副本 {i}）")[:MAX_NAME]
+        name = base if i == 0 else with_suffix(base, COPY_SUFFIX if i == 1 else f"（副本 {i}）")
         if session.scalar(select(tm.TeamEmployee.user_id).where(
                 tm.TeamEmployee.space_id == space_id, tm.TeamEmployee.name == name,
                 tm.TeamEmployee.deleted_at.is_(None))) is None:
@@ -860,7 +866,7 @@ def copy_row(ctx: TeamContext, session: Session, src: tm.TeamEmployee, *, owner_
     if name is not None:
         name = _text(name, "name", MAX_NAME, required=True)
     else:
-        name = free_name(session, target, src.name) if cross else f"{src.name}{COPY_SUFFIX}"[:MAX_NAME]
+        name = free_name(session, target, src.name) if cross else with_suffix(src.name, COPY_SUFFIX)
     skill_ids = []
     if with_skills:
         # 只带启用着的挂载：源员工关掉的技能不会在副本里被重新打开
@@ -989,7 +995,7 @@ def _apply_fields(session: Session, row: tm.TeamEmployee, fields: dict[str, Any]
     parsers = {
         "avatar": _avatar,
         "description": lambda v: _text(v, "description", MAX_DESCRIPTION),
-        "instructions": lambda v: _text(v, "instructions"),
+        "instructions": lambda v: _text(v, "instructions", LONG_TEXT_MAX),
         "starters": _starters,
         "model": lambda v: _text(v, "model", 256, required=True),
         "effort": lambda v: _text(v, "effort", 32),

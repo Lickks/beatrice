@@ -57,6 +57,7 @@ from awb_cp.team import models as tm
 from awb_cp.team import revisions
 from awb_cp.team.blobs import read_blob
 from awb_cp.team.core import (
+    LONG_TEXT_MAX,
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
     ACTOR_SYSTEM,
@@ -797,7 +798,7 @@ def create_skill(
     if (existing := _name_free(session, space_id, name)) is not None:
         raise _taken(existing, creator_id)
     now = iso()
-    row = tm.TeamSkill(id=new_id("tskill"), space_id=space_id, name=name, description=_text(description, "description"),
+    row = tm.TeamSkill(id=new_id("tskill"), space_id=space_id, name=name, description=_text(description, "description", LONG_TEXT_MAX),
                        content=_text(content, "content"), config_json=config or {}, version=1, created_by=creator_id,
                        created_at=now, updated_at=now)
     session.add(row)
@@ -817,7 +818,7 @@ def update_skill(session: Session, row: tm.TeamSkill, body: dict[str, Any], *, a
             raise _taken(existing, actor_id)
         row.name = name
     if "description" in body:
-        row.description = _text(body["description"], "description")
+        row.description = _text(body["description"], "description", LONG_TEXT_MAX)
     if "content" in body:
         row.content = _text(body["content"], "content")
     if "config" in body:

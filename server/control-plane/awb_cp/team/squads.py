@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from awb_common.avatar import AvatarInvalid, AvatarTooLarge, check_avatar_value
 from awb_cp.team import models as tm
 from awb_cp.team.core import (
+    LONG_TEXT_MAX,
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
     ACTOR_SQUAD,
@@ -120,11 +121,13 @@ def _wireable_employee(session: Session, space_id: str, employee_id: Any, user_i
     return emp
 
 
-def _text(value: Any, field: str, limit: int | None = None) -> str:
+def _text(value: Any, field: str, limit: int | None = None, *, strip: bool = False) -> str:
     if value is None:
         return ""
     if not isinstance(value, str):
         raise TeamError(f"{field} must be a string", "team_squad_invalid")
+    if strip:
+        value = value.strip()
     if limit is not None and len(value) > limit:
         raise TeamError(f"{field} is too long (max {limit})", "team_squad_invalid")
     return value
@@ -185,7 +188,7 @@ def list_squads(session: Session, space_id: str, include_archived: bool = False)
 
 
 def create_squad(session: Session, space_id: str, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
-    name = _text(body.get("name"), "name", 128).strip()
+    name = _text(body.get("name"), "name", 128, strip=True)
     if not name:
         raise TeamError("name is required", "team_squad_name_required")
     if not body.get("leader_id"):
@@ -193,8 +196,8 @@ def create_squad(session: Session, space_id: str, user_id: str, body: dict[str, 
     leader = _wireable_employee(session, space_id, body.get("leader_id"), user_id, "leader")
     now = iso()
     squad = tm.TeamSquad(id=new_id("tsq"), space_id=space_id, name=name,
-                         description=_text(body.get("description"), "description"),
-                         instructions=_text(body.get("instructions"), "instructions"),
+                         description=_text(body.get("description"), "description", LONG_TEXT_MAX),
+                         instructions=_text(body.get("instructions"), "instructions", LONG_TEXT_MAX),
                          avatar=_avatar(body.get("avatar")), leader_id=leader.user_id, creator_id=user_id,
                          created_at=now, updated_at=now)
     session.add(squad)
@@ -241,13 +244,13 @@ def copy_squad(ctx: TeamContext, session: Session, squad: tm.TeamSquad, user_id:
 def update_squad(session: Session, squad: tm.TeamSquad, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
     _require_manage(session, squad, user_id)
     if "name" in body:
-        name = _text(body["name"], "name", 128).strip()
+        name = _text(body["name"], "name", 128, strip=True)
         if not name:
             raise TeamError("name is required", "team_squad_name_required")
         squad.name = name
     for field in ("description", "instructions"):
         if field in body:
-            setattr(squad, field, _text(body[field], field))
+            setattr(squad, field, _text(body[field], field, LONG_TEXT_MAX))
     if "avatar" in body:
         squad.avatar = _avatar(body["avatar"])
     if body.get("leader_id") and body["leader_id"] != squad.leader_id:

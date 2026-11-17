@@ -37,6 +37,7 @@ from awb_cp.team.runs import TERMINAL, will_retry
 from awb_cp.team.core import (
     after_commit,
     ACTOR_MEMBER,
+    LONG_TEXT_MAX,
     TeamConflict,
     TeamContext,
     TeamForbidden,
@@ -653,7 +654,8 @@ class Router:
             # 不能留下一条没有运行的孤儿消息，之后被当成「最新的用户消息」读进下一轮
             with session.begin_nested():
                 attachment_ids = [self._save_media(session, inst, user_id, m) for m in media]
-                content = name_media(content, list(zip(media, attachment_ids)))
+                # IM 消息不受我们的长度限制，用户也没法在 IM 里改短重发：超出聊天正文上限的部分截掉
+                content = name_media(content, list(zip(media, attachment_ids)))[:LONG_TEXT_MAX]
                 sent = chats.send(session, chat, user_id, content, attachment_ids or None,
                                   force_fresh=msg.force_fresh or route.pending_fresh)
         except TeamConflict as error:
@@ -700,7 +702,8 @@ class Router:
         if not title:  # 缺标题时附件不取（Multica resolveMedia = !issueNeedsUsage && hasMedia）
             return Result(ISSUE_USAGE, issue_usage_had_media=msg.has_media)
         attachment_ids = [self._save_media(session, inst, user_id, m) for m in msg.load_media()]
-        fields = {"title": title, "description": description, "assignee_type": "employee",
+        # 标题、描述都来自外部消息，用户在 IM 里没法改短重发：超长截到上限，不让整条建任务失败
+        fields = {"title": title[:512], "description": description[:LONG_TEXT_MAX], "assignee_type": "employee",
                   "assignee_id": employee.user_id, "origin_type": "channel", "origin_id": inst.id,
                   "attachment_ids": attachment_ids or None}
         try:

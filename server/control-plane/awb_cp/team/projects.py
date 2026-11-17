@@ -29,6 +29,8 @@ from sqlalchemy.orm import Session
 from awb_cp import models as cm
 from awb_cp.team import models as tm
 from awb_cp.team.core import (
+    LONG_TEXT_MAX,
+    check_len,
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
     INT32_MAX,
@@ -439,7 +441,7 @@ def _ssh_secret(fields: dict[str, Any]) -> str:
         return ""
     if not isinstance(value, str):
         raise TeamError("secret must be a string", "team_invalid")
-    return value if value.strip() else ""
+    return check_len(value, "secret", LONG_TEXT_MAX) if value.strip() else ""
 
 
 def _login_once(ctx: TeamContext, actor_id: str, ref: dict[str, Any], secret: str) -> None:
@@ -483,9 +485,9 @@ def create_project(
     row = tm.TeamProject(
         id=new_id("tpj"),
         space_id=space_id,
-        title=title[:256],
-        description=_str(fields, "description"),
-        icon=_str(fields, "icon")[:256],
+        title=check_len(title, "title", 256),
+        description=check_len(_str(fields, "description"), "description", LONG_TEXT_MAX),
+        icon=check_len(_str(fields, "icon"), "icon", 256),
         status=_enum(_str(fields, "status") or "planned", "status", PROJECT_STATUSES),
         priority=_enum(_str(fields, "priority") or "none", "priority", PRIORITIES),
         lead_type=lead_type,
@@ -530,11 +532,11 @@ def update_project(
         title = _str(fields, "title")
         if not title:
             raise TeamError("title must not be empty", "team_invalid")
-        row.title = title[:256]
+        row.title = check_len(title, "title", 256)
     if "description" in fields:
-        row.description = _str(fields, "description")
+        row.description = check_len(_str(fields, "description"), "description", LONG_TEXT_MAX)
     if "icon" in fields:
-        row.icon = _str(fields, "icon")[:256]
+        row.icon = check_len(_str(fields, "icon"), "icon", 256)
     if "status" in fields:
         row.status = _enum(_str(fields, "status"), "status", PROJECT_STATUSES)
     if "priority" in fields:
@@ -627,7 +629,7 @@ def _insert_resource(
         kind=kind,
         ref_json=ref,
         secret=secret,
-        label=_str(fields, "label")[:256],
+        label=check_len(_str(fields, "label"), "label", 256),
         position=position,
         created_by=actor_id,
         created_at=iso(),
@@ -681,7 +683,7 @@ def update_resource(
             row.secret = secret
         row.ref_json = ref
     if "label" in fields:
-        row.label = _str(fields, "label")[:256]
+        row.label = check_len(_str(fields, "label"), "label", 256)
     if fields.get("position") is not None:
         row.position = parse_int(fields["position"], "position", lo=-INT32_MAX)
     session.flush()

@@ -27,6 +27,7 @@ from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import DataError
 from starlette.datastructures import Headers, MutableHeaders
 
 from awb_common.config import Settings
@@ -429,6 +430,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             return JSONResponse(status_code=400, content={"error": str(e), "code": e.code})
         except TeamError as e:
             return error_response(e)
+        except DataError as e:
+            # 兜底：值超出列长度等，库拒收时回 400 而不是 500（各入口本该先校验，漏了也别让管理端看到 500）
+            log.warning("control rpc rejected by database: %s", e.orig if hasattr(e, "orig") else e)
+            return JSONResponse(status_code=400, content={"error": "value is too long or out of range",
+                                                          "code": "value_out_of_range"})
 
     def _tctx() -> Any:
         return app.state.team  # mount_team 在 create_app 末尾挂上，请求到来时早已就绪

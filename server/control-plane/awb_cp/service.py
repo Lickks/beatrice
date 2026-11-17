@@ -56,6 +56,16 @@ def call_nodes(node_ids: Sequence[str], call: Callable[[str], Any], *,
 
 #: 管理端字段名 → model_overrides 表列名。表里显示名分两列：探测上报的和管理员覆盖的。
 #: ``manual`` 是「手工添加模型」标记；``efforts`` 是管理员自定义档位，空 = 不自定义。
+#: 用户名同时是节点上的目录名：只收 ASCII 字母数字和 ``._-``，64 个以内（只管新建，已有账号不动）
+USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+#: 和对应列的 VARCHAR 长度一致
+DISPLAY_NAME_MAX = 256
+NODE_NAME_MAX = 128
+PUBLIC_URL_MAX = 2048
+MODEL_DISPLAY_NAME_MAX = 128
+MODEL_GROUP_NAME_MAX = 128
+MODEL_GROUP_DESCRIPTION_MAX = 512
+
 MODEL_FIELD_COLUMNS = {
     "display_name": "display_name_override",
     "context_window": "context_window",
@@ -66,6 +76,13 @@ MODEL_FIELD_COLUMNS = {
 
 #: 覆盖/分组都按引擎存，缺省引擎跟着全局目录口径走。
 DEFAULT_MODEL_ENGINE = DEFAULT_ENGINE
+
+
+def _group_description(value: Any) -> str | None:
+    text = str(value).strip() if value else ""
+    if len(text) > MODEL_GROUP_DESCRIPTION_MAX:
+        raise ControlPlaneError(f"description must be {MODEL_GROUP_DESCRIPTION_MAX} characters or fewer")
+    return text or None
 
 
 def _upgrade_stored_runtime_settings(settings: dict[str, Any]) -> dict[str, Any]:
@@ -209,7 +226,7 @@ class ControlPlaneService:
 
     def create_node(self, *, name: str, public_url: str) -> dict[str, Any]:
         node, credential = self.store.create_node(
-            name=self._required(name, "name"),
+            name=self._required(name, "name", NODE_NAME_MAX),
             public_url=self._url(public_url),
         )
         return {"node": node, "credential": credential, "warnings": self._node_warnings(node)}
@@ -271,7 +288,7 @@ class ControlPlaneService:
     ) -> dict[str, Any]:
         changes: dict[str, Any] = {}
         if name is not None:
-            changes["name"] = self._required(name, "name")
+            changes["name"] = self._required(name, "name", NODE_NAME_MAX)
         if public_url is not None:
             changes["public_url"] = self._url(public_url)
         if status is not None:
@@ -368,7 +385,7 @@ class ControlPlaneService:
         credential_hash = self.store.node_registration_credential_hash(clean_id)
         if not credential_hash:
             raise ValidationError(f"node registration has no credential: {clean_id}")
-        resolved_name = self._required(name or registration.get("name") or clean_id, "name")
+        resolved_name = self._required(name or registration.get("name") or clean_id, "name", NODE_NAME_MAX)
         public_url = self._url(str(registration.get("public_url") or ""))
         node = self.store.get_node(clean_id)
         if node is None:
@@ -475,9 +492,10 @@ class ControlPlaneService:
             if verify_ldap and ldap_username not in self._ldap_entries([ldap_username]):
                 raise NotFoundError(f"domain account not found: {ldap_username}")
         user = self.store.create_user(
-            username=self._required(username, "username"),
+            username=self._username(username),
             password=self._password(initial_password),
-            display_name=display_name.strip() if display_name and display_name.strip() else None,
+            display_name=self._required(display_name, "display_name", DISPLAY_NAME_MAX)
+            if display_name and display_name.strip() else None,
             active=active,
             ldap_username=ldap_username or None,
         )
@@ -517,7 +535,7 @@ class ControlPlaneService:
             if requested_username != current["username"]:
                 raise ImmutableUsernameError("username cannot be changed")
         if display_name is not None:
-            changes["display_name"] = self._required(display_name, "display_name")
+            changes["display_name"] = self._required(display_name, "display_name", DISPLAY_NAME_MAX)
             if not from_directory:
                 self.refuse_display_name_if_ldap_bound(user_id, changes["display_name"])
         if password is not None:
@@ -1689,12 +1707,10 @@ class ControlPlaneService:
         name = str(params.get("name") or "").strip()
         if not name:
             raise ControlPlaneError("name is required")
-        if len(name) > 128:
+        if len(name) > MODEL_GROUP_NAME_MAX:
             raise ControlPlaneError("name too long")
         description = params.get("description")
-        group = self.store.create_model_group(
-            name=name, description=str(description).strip()[:512] if description else None
-        )
+        group = self.store.create_model_group(name=name, description=_group_description(description))
         models_param = _group_models_param(params)
         if models_param is not None:
             group = self.store.set_model_group_models(group["id"], models_param)
@@ -1708,12 +1724,13 @@ class ControlPlaneService:
         changes: dict[str, Any] = {}
         if params.get("name") is not None:
             name = str(params["name"]).strip()
-            if not name or len(name) > 128:
+            if not name:
                 raise ControlPlaneError("name is required")
+            if len(name) > MODEL_GROUP_NAME_MAX:
+                raise ControlPlaneError("name too long")
             changes["name"] = name
         if "description" in params:
-            description = params["description"]
-            changes["description"] = str(description).strip()[:512] if description else None
+            changes["description"] = _group_description(params["description"])
         group = self.store.update_model_group(group_id, **changes)
         models_param = _group_models_param(params)
         if models_param is not None:
@@ -1748,9 +1765,14 @@ class ControlPlaneService:
         return self.model_group_overview()
 
     def set_model_override(self, params: dict[str, Any]) -> dict[str, Any]:
+        from awb_common.admin.platform_settings import MODEL_CONTEXT_MAX, MODEL_CONTEXT_MIN, MODEL_ID_RE
+
         model_id = str(params.get("model_id") or params.get("id") or "").strip()
         if not model_id:
             raise ControlPlaneError("model_id is required")
+        # 和节点同一条规则：整张覆盖表推给节点，一条不合规的 id 会让整次配置下发失败
+        if not MODEL_ID_RE.match(model_id):
+            raise ControlPlaneError("model_id must be 1-128 characters of letters, digits and ._:/-")
         engine = _model_engine(params)
         present = [key for key in MODEL_FIELD_COLUMNS if key in params]
         if not present:
@@ -1766,6 +1788,16 @@ class ControlPlaneService:
             fields["is_manual"] = bool(params["manual"])
         if "custom_efforts" in fields:
             fields["custom_efforts"] = _custom_efforts(fields["custom_efforts"], engine)
+        display = fields.get("display_name_override")
+        if display is not None and len(str(display).strip()) > MODEL_DISPLAY_NAME_MAX:
+            raise ControlPlaneError(f"display_name must be {MODEL_DISPLAY_NAME_MAX} characters or fewer")
+        # 先校验再落库：坏值一旦写进表，之后每次同步覆盖表都会在同步那一步失败
+        context = fields.get("context_window")
+        if context is not None:
+            if isinstance(context, bool) or not isinstance(context, int) \
+                    or not MODEL_CONTEXT_MIN <= context <= MODEL_CONTEXT_MAX:
+                raise ControlPlaneError(
+                    f"context_window must be an integer between {MODEL_CONTEXT_MIN} and {MODEL_CONTEXT_MAX}")
         self.store.set_model_attributes(model_id, engine=engine, **fields)
         return self._sync_model_overrides_to_nodes()
 
@@ -2439,10 +2471,19 @@ class ControlPlaneService:
         return cleaned
 
     @staticmethod
-    def _required(value: str, name: str) -> str:
+    def _required(value: str, name: str, limit: int | None = None) -> str:
         cleaned = value.strip()
         if not cleaned:
             raise ValidationError(f"{name} is required")
+        if limit is not None and len(cleaned) > limit:
+            raise ValidationError(f"{name} must be {limit} characters or fewer")
+        return cleaned
+
+    @staticmethod
+    def _username(value: str) -> str:
+        cleaned = value.strip()
+        if not USERNAME_RE.fullmatch(cleaned):
+            raise ValidationError("username must be 1-64 characters of letters, digits, dot, dash or underscore")
         return cleaned
 
     @staticmethod
@@ -2454,6 +2495,8 @@ class ControlPlaneService:
     @staticmethod
     def _url(value: str) -> str:
         cleaned = value.strip().rstrip("/")
+        if len(cleaned) > PUBLIC_URL_MAX:
+            raise ValidationError(f"public_url must be {PUBLIC_URL_MAX} characters or fewer")
         parsed = urlparse(cleaned)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             raise ValidationError("public_url must be an absolute HTTP(S) URL")

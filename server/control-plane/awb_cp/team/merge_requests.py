@@ -20,6 +20,8 @@ from awb_cp.team import models as tm
 from awb_cp.team import tools as tl
 from awb_cp.team import vcs
 from awb_cp.team.core import (
+    LONG_TEXT_MAX,
+    check_len,
     ACTOR_EMPLOYEE,
     ACTOR_SYSTEM,
     RunIdentity,
@@ -286,11 +288,14 @@ def create_merge_request(session: Session, ctx: TeamContext, ident: RunIdentity,
                         "checkout before asking to merge: the platform only pushes your branch when the run ends.",
                         "team_merge_request_branch_missing") from error
     target = str(args.get("target_branch") or "").strip() or _target_branch(conn, repo, resource)
-    title = str(args.get("title") or "").strip() or f"{_ident(session, issue)} {issue.title}"
-    description = str(args.get("description") or "")
+    # GitLab 的 MR 标题上限 255：自己给的超长就报错，按任务拼出来的默认标题截掉
+    title = check_len(str(args.get("title") or "").strip(), "title", 255) or \
+        f"{_ident(session, issue)} {issue.title}"[:255]
+    # 先在 GitLab 建 MR、再写库：校验必须在发请求之前，否则写库失败会在 GitLab 留下一个孤儿 MR
+    description = check_len(str(args.get("description") or ""), "description", LONG_TEXT_MAX)
     try:
         data = vcs.gitlab_request(conn.instance_url, conn.access_token, "POST", f"/projects/{_pid(repo)}/merge_requests",
-                                  {"source_branch": source, "target_branch": target, "title": title[:255],
+                                  {"source_branch": source, "target_branch": target, "title": title,
                                    "description": description})
     except vcs.GitLabHTTPError as error:
         if error.http_status != 409:
@@ -306,7 +311,7 @@ def create_merge_request(session: Session, ctx: TeamContext, ident: RunIdentity,
     row = tm.TeamMergeRequest(
         id=new_id("tmr"), space_id=issue.space_id, goal_id=goal.id if goal else None, issue_id=issue.id,
         project_id=issue.project_id, employee_id=ident.employee_id, run_id=ident.run_id, connection_id=conn.id,
-        repo=repo, source_branch=source, target_branch=target, title=title[:512], description=description,
+        repo=repo, source_branch=source, target_branch=target, title=title, description=description,
         mr_iid=int((data or {}).get("iid") or 0) or None, mr_url=str((data or {}).get("web_url") or ""),
         state="verifying" if goal is not None else "open", error="", reason="",
         created_at=now, updated_at=now)

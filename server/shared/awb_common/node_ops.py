@@ -261,6 +261,8 @@ class UserProjectionStore:
             )
         if username in {".", ".."} or "/" in username or "\\" in username:
             raise NodeOpsError("invalid username path", "bad_params")
+        if len(username.encode("utf-8")) > 255:  # 用户名就是目录名，超过文件名上限 mkdir 会抛 OSError
+            raise NodeOpsError("username is too long for a directory name", "bad_params")
         operators_root = self.store.operators_root.resolve()
         personal_root = (operators_root / username).resolve()
         try:

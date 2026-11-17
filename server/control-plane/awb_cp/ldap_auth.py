@@ -18,6 +18,9 @@ SETTINGS_KEY = "auth.ldap"
 SYNC_STATE_KEY = "auth.ldap.sync"
 SYNC_INTERVAL_SEC = 15 * 60
 TLS_MODES = ("none", "starttls", "ldaps")
+#: 各文本项上限，和管理端 frontend/src/fieldLimits.ts 一致；DN、过滤器在复杂目录里可能很长，给足余量
+TEXT_LIMITS = {"label": 100, "host": 255, "bind_dn": 1024, "search_base": 1024, "username_attr": 64, "mail_attr": 64,
+               "filter": 2048}
 DEFAULTS: dict[str, Any] = {
     "enabled": False,
     "label": "LDAP Server",
@@ -51,6 +54,8 @@ def normalize(cfg: dict[str, Any]) -> dict[str, Any]:
     out["port"] = int(out["port"])
     for key in ("label", "host", "bind_dn", "search_base", "username_attr", "mail_attr", "filter"):
         out[key] = str(out[key]).strip()
+        if len(out[key]) > TEXT_LIMITS[key]:
+            raise ValueError(f"{key} must be {TEXT_LIMITS[key]} characters or fewer")
     if out["tls"] not in TLS_MODES:
         raise ValueError(f"tls must be one of {', '.join(TLS_MODES)}")
     if not 0 < out["port"] < 65536:

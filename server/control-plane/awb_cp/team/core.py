@@ -113,6 +113,18 @@ class TeamConflict(TeamError):
     status = 409
 
 
+#: 长文本（描述、提示词、聊天正文……）的统一上限，按字符计。存它们的列是 MySQL TEXT（65535 字节），
+#: 每字最多 4 字节也装得下；请求体允许 8 MB，不设这个上限就会写库失败。
+LONG_TEXT_MAX = 16000
+
+
+def check_len(value: str, field: str, limit: int, code: str = "team_invalid") -> str:
+    """超过 ``limit`` 个字符就报 400，不截断：存进去的必须是用户输入的原样。"""
+    if len(value) > limit:
+        raise TeamError(f"{field} must be {limit} characters or fewer", code)
+    return value
+
+
 def error_response(error: TeamError) -> JSONResponse:
     body: dict[str, Any] = {"error": error.message, "code": error.code}
     if error.data is not None:

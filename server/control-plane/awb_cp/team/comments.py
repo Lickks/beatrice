@@ -57,7 +57,8 @@ from awb_cp.team.issues import (
     reaction_view,
 )
 
-MAX_CONTENT_BYTES = 64 * 1024
+#: 评论列是 MySQL TEXT，最多 65535 字节
+MAX_CONTENT_BYTES = 65535
 #: 客户端（桌面、数字员工的工具）只能发这两种；status_change / system 只给服务端内部（如运行失败留言）
 AUTHORABLE_TYPES = ("comment", "progress_update")
 COMMENT_TYPES = ("comment", "status_change", "progress_update", "system")
@@ -174,7 +175,7 @@ def _content(content: Any) -> str:
     if not text.strip():
         raise TeamError("content is required", "team_comment_invalid")
     if len(text.encode("utf-8")) > MAX_CONTENT_BYTES:
-        raise TeamError("content is larger than 64 KiB", "team_comment_too_large")
+        raise TeamError(f"content is larger than {MAX_CONTENT_BYTES} bytes", "team_comment_too_large")
     return text
 
 

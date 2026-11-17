@@ -34,6 +34,7 @@ from awb_cp.team.core import (
     ACTOR_MEMBER,
     ACTOR_SQUAD,
     ACTOR_SYSTEM,
+    LONG_TEXT_MAX,
     ROLE_ADMIN,
     ROLE_OWNER,
     RunIdentity,
@@ -43,6 +44,7 @@ from awb_cp.team.core import (
     TeamForbidden,
     TeamNotFound,
     can_invoke_employee,
+    check_len,
     display_name,
     iso,
     new_id,
@@ -60,6 +62,8 @@ OPEN = ("running",)
 CLOSED = ("achieved", "cancelled")
 DEFAULT_STALL_THRESHOLD = 3
 MAX_STALL_THRESHOLD = 50
+#: 目标额度上限：BIGINT 装得下，桌面端 Number 也不丢精度（< 2^53）
+MAX_TOKEN_BUDGET = 10**15
 #: 连续这么多次评估没通过就暂停找人
 EVALUATION_CAP = 3
 PAUSE_REASONS = ("budget", "deadline", "question", "escalated", "stop_condition", "evaluation_capped",
@@ -386,10 +390,10 @@ def _settings(body: dict[str, Any], *, create: bool) -> dict[str, Any]:
         title = str(body.get("title") or "").strip()
         if not title:
             raise _bad("title is required")
-        out["title"] = title[:512]
+        out["title"] = check_len(title, "title", 512, "team_goal_invalid")
     for key in SECTIONS:
         if key in body or create:
-            out[key] = str(body.get(key) or "").strip()
+            out[key] = check_len(str(body.get(key) or "").strip(), key, LONG_TEXT_MAX, "team_goal_invalid")
     if "done_when" in out and not out["done_when"]:
         raise _bad("a goal needs done conditions: done_when says what must be true, checkably, for it to be "
                    "achieved", "team_goal_done_when_required")
@@ -409,8 +413,10 @@ def _settings(body: dict[str, Any], *, create: bool) -> dict[str, Any]:
         out["stall_threshold"] = DEFAULT_STALL_THRESHOLD
     if "token_budget" in body or create:
         value = body.get("token_budget")
-        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
-            raise _bad("token_budget must be null (no limit) or an integer >= 1", "team_goal_budget_invalid")
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int)
+                                  or not 1 <= value <= MAX_TOKEN_BUDGET):
+            raise _bad(f"token_budget must be null (no limit) or an integer between 1 and {MAX_TOKEN_BUDGET}",
+                       "team_goal_budget_invalid")
         out["token_budget"] = value
     return out
 
@@ -525,6 +531,7 @@ def manual_pause(session: Session, ctx: TeamContext, goal: tm.TeamGoal, user_id:
 
 
 def reopen_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, user_id: str, note: str) -> None:
+    check_len(note, "content", LONG_TEXT_MAX, "team_goal_invalid")
     transition(session, ctx, goal, "running", allowed=("achieved",), event="reopened", content=note,
                actor_type=ACTOR_MEMBER, actor_id=user_id, achieved_at=None, evaluation_streak=0,
                ladder_level=0, no_progress=0)
@@ -539,6 +546,7 @@ def cancel_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, user_id: 
 
 
 def resume_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_id: str, content: str = "") -> None:
+    check_len(content, "content", LONG_TEXT_MAX, "team_goal_invalid")
     if not goal.paused_at:
         raise TeamConflict("goal is not paused", "team_goal_not_paused")
     if goal.pause_reason == "budget":
@@ -741,6 +749,7 @@ def add_comment(session: Session, ctx: TeamContext, goal: tm.TeamGoal, content: 
     text = str(content or "").strip()
     if not text:
         raise _bad("content is required")
+    check_len(text, "content", LONG_TEXT_MAX, "team_goal_invalid")
     row = add_timeline(session, goal, kind="comment", author_type=ACTOR_MEMBER, author_id=user_id, content=text)
     ctx.bus.emit(session, "goal.commented", goal=goal, update=row, actor_type=ACTOR_MEMBER, actor_id=user_id)
     if goal.paused_at and goal.pause_reason in ("question", "escalated"):

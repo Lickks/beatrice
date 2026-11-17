@@ -57,6 +57,36 @@ def _valid_topic(topic: Any) -> bool:
     return category is None or category in TOPIC_CATEGORIES
 
 
+#: 公告各字段上限，和管理端 frontend/src/fieldLimits.ts 一致。所有版本的公告存在同一行里，不设上限会越攒越大；
+#: 取值按已发公告（docs/release/发版公告-*.json：标题最长 352、导语 326、正文 404）留足余量
+NOTICE_TITLE_MAX = 1000
+NOTICE_TEXT_MAX = 4000
+NOTICE_INTRO_MAX = 2000
+NOTICE_CONTRIBUTOR_MAX = 64
+
+
+def _check_notice_limits(localized: dict[str, Any]) -> None:
+    def too_long(value: Any, limit: int) -> bool:
+        return isinstance(value, str) and len(value) > limit
+
+    for locale, content in localized.items():
+        if not isinstance(content, dict):
+            continue
+        if too_long(content.get("intro"), NOTICE_INTRO_MAX):
+            raise ClientReleaseError(f"contentByLocale.{locale}.intro must be {NOTICE_INTRO_MAX} characters or fewer",
+                                     "invalid_notice")
+        for topic in content.get("topics") or []:
+            if not isinstance(topic, dict):
+                continue
+            contributors = topic.get("contributors") if isinstance(topic.get("contributors"), list) else []
+            if too_long(topic.get("title"), NOTICE_TITLE_MAX) or too_long(topic.get("text"), NOTICE_TEXT_MAX) \
+                    or any(too_long(name, NOTICE_CONTRIBUTOR_MAX) for name in contributors):
+                raise ClientReleaseError(
+                    f"contentByLocale.{locale}: topic title / text / contributor is too long "
+                    f"(max {NOTICE_TITLE_MAX} / {NOTICE_TEXT_MAX} / {NOTICE_CONTRIBUTOR_MAX} characters)",
+                    "invalid_notice")
+
+
 def _validate_publish_notice(localized: Any) -> None:
     if not isinstance(localized, dict):
         raise ClientReleaseError("contentByLocale must be an object", "invalid_notice")
@@ -191,6 +221,7 @@ class ClientReleaseService:
         localized = payload.get("contentByLocale", {})
         if not isinstance(localized, dict):
             raise ClientReleaseError("contentByLocale must be an object", "invalid_notice")
+        _check_notice_limits(localized)
         with self._lock:
             state = self._load()
             release = self._find(state, version)

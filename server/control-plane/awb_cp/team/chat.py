@@ -55,6 +55,7 @@ from awb_cp.team import models as tm
 from awb_cp.team.core import (
     after_commit,
     ACTOR_MEMBER,
+    LONG_TEXT_MAX,
     RunIdentity,
     TeamConflict,
     TeamContext,
@@ -63,6 +64,7 @@ from awb_cp.team.core import (
     TeamNotFound,
     can_invoke_employee,
     can_view_employee,
+    check_len,
     insert_if_absent,
     iso,
     new_id,
@@ -98,7 +100,7 @@ TERMINAL = ("completed", "failed", "cancelled")
 STEER_PRIORITY = 4
 
 TITLE_MAX = 256
-MAX_CONTENT = 100_000
+MAX_CONTENT = LONG_TEXT_MAX
 PAGE_DEFAULT = 50
 PAGE_MAX = 200
 STOPPED = "Stopped."
@@ -564,6 +566,7 @@ class ChatService:
     def send(self, session: Session, chat: tm.TeamChat, user_id: str, content: str,
              attachment_ids: Any = None, *, force_fresh: bool = False) -> dict[str, Any]:
         """Multica SendDirectChatMessage：同一事务里复核、判断是否排在前一轮后面、入队、写用户消息。"""
+        check_len(content, "content", MAX_CONTENT)  # 重新编辑后发送、IM 转进来的消息也走这里
         employee = require_chat_writable(session, chat, user_id)
         runs = self.ctx.services.get("runs")
         if runs is None:

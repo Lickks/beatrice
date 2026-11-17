@@ -37,6 +37,7 @@ LIST_TIMEOUT = 300
 SCAN_WORKERS = 4
 
 _RULE_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+RULE_NAME_MAX = 100
 TRIGGERS = ("daily", "node_disk", "user_quota")
 
 DEFAULT_RULES: list[dict[str, Any]] = [
@@ -281,6 +282,8 @@ class SpaceCleanup:
         name = str(raw.get("name") or "").strip()
         if not name:
             raise bad("rule name required")
+        if len(name) > RULE_NAME_MAX:
+            raise bad(f"rule name must be {RULE_NAME_MAX} characters or fewer")
         trigger = raw.get("trigger") if isinstance(raw.get("trigger"), dict) else {}
         kind = trigger.get("kind")
         if kind not in TRIGGERS:
