@@ -129,6 +129,7 @@ export function mergeRepeatedRunErrors(entries: TimelineEntry[]): { entries: Tim
 export function useActivitySentence(): (entry: ActivityEntry) => string {
   const { t } = useTranslation('teamIssues');
   const { t: tw } = useTranslation('teamWakeups');
+  const { t: ts } = useTranslation('teamSpaces');
   const catalog = useIssueCatalog();
   const statusLabel = useStatusLabel();
   const conditionNames = useConditionNames();
@@ -265,6 +266,13 @@ export function useActivitySentence(): (entry: ActivityEntry) => string {
           who,
           employee: catalog.actorName('employee', d.employee_id) || t('activity.someone'),
           to: catalog.actorName('member', d.to_owner_id) || t('activity.someone'),
+        });
+      case 'member_role_changed':
+        return t('activity.memberRoleChanged', {
+          who,
+          member: catalog.actorName('member', d.user_id) || t('activity.someone'),
+          from: ts(`roles.${d.from_role === 'owner' || d.from_role === 'admin' ? d.from_role : 'member'}`),
+          to: ts(`roles.${d.to_role === 'owner' || d.to_role === 'admin' ? d.to_role : 'member'}`),
         });
       default:
         return t('activity.other', { who, action: e.action });

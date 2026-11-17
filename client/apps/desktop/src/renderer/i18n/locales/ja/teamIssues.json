@@ -322,6 +322,7 @@
     "squadEvaluated": "{{who}}（{{squad}}のリーダー）が評価：{{outcome}}",
     "squadEvaluatedReason": "{{who}}（{{squad}}のリーダー）が評価：{{outcome}} — {{reason}}",
     "ownerTransferred": "{{who}}が{{employee}}の所有者を{{to}}に移譲しました",
+    "memberRoleChanged": "{{who}}が{{member}}の役割を{{from}}から{{to}}に変更しました",
     "other": "{{who}}：{{action}}",
     "duplicateMarked": "{{who}}がこのイシューを{{identifier}}の重複としてマークしました",
     "duplicateUnmarked": "{{who}}がこのイシューの{{identifier}}との重複マークを解除しました",

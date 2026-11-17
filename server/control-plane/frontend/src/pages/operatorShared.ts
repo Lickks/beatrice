@@ -43,9 +43,7 @@ export const CONFIRM_BODY = {
 
 /** 数字员工没有登录。团队里还在用的员工，归档和删除在团队空间里做；管理端只删遗留员工（团队空间已删）。 */
 export const AI_CONFIRM_BODY = {
-  archive: "员工归档后，团队里排队和进行中的运行会被取消，谁也唤醒不了它；工位和数据保留，可随时恢复。",
   stop: "会同时取消它在团队里排队和进行中的运行，再停掉节点上的运行时进程，不删任何数据。",
-  delete: "会清掉它的工位和节点上的 Linux 用户；它作为负责人的未完成任务会清空负责人，它负责的自动化会暂停；历史记录里它的名字保留。不可恢复。",
 } as const;
 
 export const AI_LIFECYCLE_DONE = { active: "员工已恢复", suspended: "员工已归档", archived: "员工已归档" } as const;
@@ -62,6 +60,7 @@ const ERROR_TEXT: Record<string, string> = {
   team_employee_owner_invalid: "新所有者必须是这个空间里启用中的真人成员",
   team_employee_leads_squad: "它是某个小队的队长，先在团队里换队长或删小队",
   team_employee_node_cleanup_failed: "节点清理失败，员工已归档，节点恢复后再删一次",
+  team_employee_managed_in_team: "团队里在用的数字员工请到团队空间里归档或删除",
 };
 
 /** rpc 把错误拼成「文案 (code)」；认得的错误码换成中文，其余原样。 */
