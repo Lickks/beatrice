@@ -28,7 +28,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption,
 
 from awb_cp.deployment_crypto import public_key, seal, unseal
 from awb_cp.node_install import host, port, url
-from awb_cp.node_upgrade import load_public_key, verify_signature
+from awb_cp.node_upgrade import IMAGE_REPO, load_public_key, verify_signature
 
 ASSETS = Path("/opt/awb/ansible")
 
@@ -81,6 +81,43 @@ def login_view(output: str, engine: str) -> dict[str, str]:
             result["code"] = code.group(0)
     result["instruction"] = "在浏览器完成授权；页面要求粘贴授权码时，在下方提交。" if engine == "claude" else "打开授权页面，输入一次性验证码，完成后本页会自动更新。"
     return result
+
+
+def archive_image_ids(path: Path, version: str) -> tuple[str, ...]:
+    """只信已验签包里的内容摘要；配置摘要与 OCI 清单摘要是不同的标识。"""
+    def small_bytes(archive, name):
+        member = archive.getmember(name)
+        if not member.isfile() or member.size > 1024 * 1024:
+            raise InstallFailure("镜像包元数据格式不正确")
+        return archive.extractfile(member).read()
+
+    try:
+        with tarfile.open(path) as archive:
+            manifest = json.loads(small_bytes(archive, "manifest.json"))
+            if not isinstance(manifest, list) or len(manifest) != 1:
+                raise InstallFailure("节点镜像包必须只包含一个镜像")
+            if manifest[0].get("RepoTags") != [f"{IMAGE_REPO}:{version}"]:
+                raise InstallFailure("镜像包内的标签与已签名版本不一致")
+            config_bytes = small_bytes(archive, manifest[0]["Config"])
+            config = json.loads(config_bytes)
+            if (config.get("os"), config.get("architecture")) != ("linux", "amd64"):
+                raise InstallFailure("节点镜像必须是 Linux amd64 平台")
+            config_id = "sha256:" + hashlib.sha256(config_bytes).hexdigest()
+            identities = [config_id]
+            if "index.json" in archive.getnames():
+                index = json.loads(small_bytes(archive, "index.json"))
+                for descriptor in index.get("manifests", []):
+                    digest = descriptor.get("digest", "")
+                    if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+                        raise InstallFailure("镜像包 OCI 清单摘要格式不正确")
+                    blob = small_bytes(archive, "blobs/sha256/" + digest.split(":")[1])
+                    if "sha256:" + hashlib.sha256(blob).hexdigest() != digest:
+                        raise InstallFailure("镜像包 OCI 清单摘要不一致")
+                    if json.loads(blob).get("config", {}).get("digest") == config_id:
+                        identities.append(digest)
+            return tuple(dict.fromkeys(identities))
+    except (KeyError, TypeError, ValueError, AttributeError, tarfile.TarError) as error:
+        raise InstallFailure("镜像包缺少有效的镜像配置或清单") from error
 
 
 class Installer:
@@ -355,12 +392,23 @@ class Installer:
             if digest != job["image"]["sha256"]:
                 raise InstallFailure("节点镜像哈希不匹配")
             verify_signature(load_public_key(), job["version"], digest, job["image"]["signature"])
-            with tarfile.open(image) as archive:
-                manifest = json.load(archive.extractfile("manifest.json"))
-                if len(manifest) != 1:
-                    raise InstallFailure("节点镜像包必须只包含一个镜像")
-                data = archive.extractfile(manifest[0]["Config"])
-                expected = "sha256:" + hashlib.sha256(data.read()).hexdigest()
+            identities = archive_image_ids(image, job["version"])
+
+            def resolve_installed():
+                # Docker 使用的实际不可变 ID 由存储后端决定，必须属于已验签包。
+                probe = ("for image in " + shlex.join(identities) + "; do "
+                    "docker image inspect --format '{{.Id}} {{.Os}} {{.Architecture}}' \"$image\" 2>/dev/null && exit 0; done; exit 0")
+                result = self._exec(client, self._sudo(job, credentials, "sh -c " + shlex.quote(probe)), self._data(job, credentials)).strip()
+                if not result:
+                    return None
+                fields = result.split()
+                if len(fields) != 3 or fields[0] not in identities or fields[1:] != ["linux", "amd64"]:
+                    raise InstallFailure("镜像导入后身份或平台不一致")
+                return fields[0]
+
+            installed = resolve_installed()
+            if installed:
+                return installed
             remote_dir = self._exec(client, "mktemp -d /tmp/beatrice-install-XXXXXXXX").strip()
             if not re.fullmatch(r"/tmp/beatrice-install-[A-Za-z0-9]+", remote_dir):
                 raise InstallFailure("不能准备镜像传输目录")
@@ -368,11 +416,12 @@ class Installer:
             try:
                 with client.open_sftp() as sftp:
                     sftp.put(str(image), remote)
-                command = f"test \"$(sha256sum {shlex.quote(remote)} | cut -d ' ' -f 1)\" = {shlex.quote(digest)} && docker load -i {shlex.quote(remote)} >/dev/null && docker image inspect --format '{{{{.Id}}}}' {shlex.quote(expected)}"
-                result = self._exec(client, self._sudo(job, credentials, "sh -c " + shlex.quote(command)), self._data(job, credentials)).strip()
-                if result != expected:
-                    raise InstallFailure("镜像导入后身份不一致")
-                return expected
+                command = f"test \"$(sha256sum {shlex.quote(remote)} | cut -d ' ' -f 1)\" = {shlex.quote(digest)} && docker load -i {shlex.quote(remote)} >/dev/null"
+                self._exec(client, self._sudo(job, credentials, "sh -c " + shlex.quote(command)), self._data(job, credentials))
+                installed = resolve_installed()
+                if not installed:
+                    raise InstallFailure("镜像导入后找不到包内对应的 Linux amd64 镜像")
+                return installed
             finally:
                 self._exec(client, "rm -f " + shlex.quote(remote) + "; rmdir " + shlex.quote(remote_dir))
 
