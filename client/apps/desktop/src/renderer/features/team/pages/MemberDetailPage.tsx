@@ -119,7 +119,7 @@ function MemberDetail({ spaceId }: { spaceId: string }) {
           )}
         </div>
       </header>
-      <div className="px-6 py-5">
+      <div className="flex min-h-full flex-col px-6 py-5">
         <WorkPanel spaceId={spaceId} userId={member.user_id} />
       </div>
     </TeamPage>
@@ -137,7 +137,7 @@ function WorkPanel({ spaceId, userId }: { spaceId: string; userId: string }) {
     [scope, userId],
   );
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-1 flex-col gap-3">
       <SegmentedControl<WorkScope>
         role="tablist"
         aria-label={t('member.work.label')}
@@ -148,16 +148,19 @@ function WorkPanel({ spaceId, userId }: { spaceId: string; userId: string }) {
         optionHeight={26}
         className="self-start"
       />
-      <div className={cn(SETTINGS_CARD_CLASS, 'h-[620px] overflow-hidden')}>
-        <IssuesView
-          key={`${userId}.${scope}`}
-          spaceId={spaceId}
-          fixed={fixed}
-          listOnly
-          storageKey={`team.issues.view.${spaceId}.member`}
-          onCreate={(defaults) => setCreating(defaults as Partial<IssueDraft>)}
-          empty={<EmptyState icon={ListTodo} title={t(`member.work.empty.${scope}`)} />}
-        />
+      {/* 跟着窗口高：撑满页签下剩下的地方；窗口太矮时留 400px，整页滚 */}
+      <div className={cn(SETTINGS_CARD_CLASS, 'relative min-h-[400px] flex-1 overflow-hidden')}>
+        <div className="absolute inset-0">
+          <IssuesView
+            key={`${userId}.${scope}`}
+            spaceId={spaceId}
+            fixed={fixed}
+            listOnly
+            storageKey={`team.issues.view.${spaceId}.member`}
+            onCreate={(defaults) => setCreating(defaults as Partial<IssueDraft>)}
+            empty={<EmptyState icon={ListTodo} title={t(`member.work.empty.${scope}`)} />}
+          />
+        </div>
       </div>
       <CreateIssueDialog
         spaceId={spaceId}

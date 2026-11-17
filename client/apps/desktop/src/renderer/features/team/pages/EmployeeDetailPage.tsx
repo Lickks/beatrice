@@ -315,7 +315,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
         </>
       }
     >
-      <div className="flex flex-col gap-4 px-6 py-5 md:flex-row md:gap-6">
+      <div className={cn('flex flex-col gap-4 px-6 py-5 md:flex-row md:gap-6', current === 'work' && 'min-h-full')}>
         {subViews.length > 1 && (
           <nav role="tablist" aria-orientation="vertical" aria-label={t(`tabs.${section}`)}
             className="flex shrink-0 gap-1 overflow-x-auto md:sticky md:top-5 md:w-40 md:flex-col md:self-start">
@@ -338,7 +338,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
             ))}
           </nav>
         )}
-        <div key={current} className={cn(TAB_BODY, 'team-swap min-w-0')}>
+        <div key={current} className={cn(TAB_BODY, 'team-swap min-w-0', current === 'work' && 'flex-1')}>
           {current === 'overview' && !allRuns && (
             <>
               <RunsOverview runs={runs} loaded={runsLoaded} spaceId={spaceId} onOpen={setTranscript} onShowAll={() => setAllRuns(true)} />
@@ -412,7 +412,7 @@ function WorkTab({ spaceId, employeeId }: { spaceId: string; employeeId: string 
     [scope, employeeId],
   );
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-1 flex-col gap-3">
       <SegmentedControl<WorkScope>
         role="tablist"
         aria-label={t('tabs.work')}
@@ -423,16 +423,19 @@ function WorkTab({ spaceId, employeeId }: { spaceId: string; employeeId: string 
         optionHeight={26}
         className="self-start"
       />
-      <div className={cn(SETTINGS_CARD_CLASS, 'h-[620px] overflow-hidden')}>
-        <IssuesView
-          key={`${employeeId}.${scope}`}
-          spaceId={spaceId}
-          fixed={fixed}
-          listOnly
-          storageKey={`team.issues.view.${spaceId}.employee`}
-          onCreate={(defaults) => setCreating(defaults as Partial<IssueDraft>)}
-          empty={<EmptyState icon={ListTodo} title={t(`work.empty.${scope}`)} />}
-        />
+      {/* 跟着窗口高：撑满页签下剩下的地方；窗口太矮时留 400px，整页滚 */}
+      <div className={cn(SETTINGS_CARD_CLASS, 'relative min-h-[400px] flex-1 overflow-hidden')}>
+        <div className="absolute inset-0">
+          <IssuesView
+            key={`${employeeId}.${scope}`}
+            spaceId={spaceId}
+            fixed={fixed}
+            listOnly
+            storageKey={`team.issues.view.${spaceId}.employee`}
+            onCreate={(defaults) => setCreating(defaults as Partial<IssueDraft>)}
+            empty={<EmptyState icon={ListTodo} title={t(`work.empty.${scope}`)} />}
+          />
+        </div>
       </div>
       <CreateIssueDialog
         spaceId={spaceId}
