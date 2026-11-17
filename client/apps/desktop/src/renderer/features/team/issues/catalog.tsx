@@ -11,6 +11,7 @@ import { createContext, useCallback, useContext, useMemo, type ReactNode } from 
 import { teamQueryClient } from '../query/client';
 import {
   assigneeFrequencyOptions,
+  employeeDictionaryOptions,
   employeeListOptions,
   issueStatusKeys,
   labelKeys,
@@ -75,13 +76,14 @@ export function useLoadIssueCatalog(spaceId: string): IssueCatalog {
   const propertiesQ = useQuery(propertyListOptions(spaceId), teamQueryClient);
   const membersQ = useQuery(memberListOptions(spaceId), teamQueryClient);
   const employeesQ = useQuery(employeeListOptions(spaceId), teamQueryClient);
+  const employeeDictQ = useQuery(employeeDictionaryOptions(spaceId), teamQueryClient);
   const squadsQ = useQuery(squadListOptions(spaceId), teamQueryClient);
   const allSquadsQ = useQuery(squadAllListOptions(spaceId), teamQueryClient);
   const projectsQ = useQuery(projectListOptions(spaceId), teamQueryClient);
   const frequencyQ = useQuery(assigneeFrequencyOptions(spaceId), teamQueryClient);
 
   // 小队 / 项目 / 派活次数接口没上线（报错）时当空，不挡住整个字典
-  const loaded = !!spaceId && [statusesQ, labelsQ, propertiesQ, membersQ, employeesQ, squadsQ, projectsQ, frequencyQ].every((q) => !q.isPending);
+  const loaded = !!spaceId && [statusesQ, labelsQ, propertiesQ, membersQ, employeesQ, employeeDictQ, squadsQ, projectsQ, frequencyQ].every((q) => !q.isPending);
 
   const refresh = useCallback(() => {
     if (!spaceId) return;
@@ -102,6 +104,7 @@ export function useLoadIssueCatalog(spaceId: string): IssueCatalog {
   const statuses = statusesQ.data ?? NONE;
   const members = (membersQ.data ?? NONE) as TeamMember[];
   const allEmployees = employeesQ.data;
+  const dictionaryEmployees = employeeDictQ.data;
   const allSquads = squadsQ.data;
   const namedSquads = allSquadsQ.data;
   const frequencyRows = frequencyQ.data;
@@ -120,8 +123,9 @@ export function useLoadIssueCatalog(spaceId: string): IssueCatalog {
       names.set(`member:${m.user_id}`, m.display_name || m.username);
       avatars.set(`member:${m.user_id}`, m.avatar ?? '');
     }
-    // 名字、头像表用含已归档的全量：归档员工 / 小队负责的任务、旧提及仍要显示；选择器只给未归档的
-    for (const e of allEmployees ?? NONE) {
+    // 名字、头像表用含已归档、已删除的全量（dictionaryEmployees）：归档 / 已删除员工负责的任务、历史评论、旧提及仍要显示；
+    // 选择器只给未归档、未删除的（employees）
+    for (const e of dictionaryEmployees ?? allEmployees ?? NONE) {
       names.set(`employee:${e.id}`, e.name);
       avatars.set(`employee:${e.id}`, e.avatar ?? '');
     }
@@ -146,7 +150,7 @@ export function useLoadIssueCatalog(spaceId: string): IssueCatalog {
       actorName: (type, id) => (type && id ? (names.get(`${type}:${id}`) ?? '') : ''),
       actorAvatar: (type, id) => (type && id ? avatars.get(`${type}:${id}`) : undefined),
     };
-  }, [spaceId, statuses, labelsQ.data, propertiesQ.data, members, employees, squads, allEmployees, allSquads, namedSquads, projectsQ.data, frequency, loaded, refresh, meId]);
+  }, [spaceId, statuses, labelsQ.data, propertiesQ.data, members, employees, squads, allEmployees, dictionaryEmployees, allSquads, namedSquads, projectsQ.data, frequency, loaded, refresh, meId]);
 }
 
 export function IssueCatalogProvider({ spaceId, children }: { spaceId: string; children: ReactNode }) {

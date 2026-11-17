@@ -784,3 +784,19 @@ def test_employee_number_is_sequential_per_space_and_never_reused() -> None:
                          .order_by(tm.TeamEmployee.created_at, tm.TeamEmployee.user_id)).all()
         assert [r.number for r in rows] == list(range(1, len(rows) + 1))
         assert s.get(tm.TeamSpace, sid).employee_counter == len(rows)
+
+
+def test_deleted_employee_stays_in_dictionary_by_id_with_name() -> None:
+    """BEAT-27：删员工后，团队字典（list 带 include_deleted）仍能按 id 拿到名字并标「已删除」；普通列表不再出现。"""
+    h = TeamHarness()
+    alice = h.add_user("alice")
+    sid = _space(h, alice)
+    emp = _emp(h, alice, sid, name="Reviewer", access="space")
+    hdr = alice["headers"]
+    assert h.client.delete(f"/team/v1/employees/{emp['id']}", headers=hdr).status_code == 200
+    plain = h.client.get(f"/team/v1/spaces/{sid}/employees?include_archived=true", headers=hdr).json()["result"]
+    assert emp["id"] not in [e["id"] for e in plain]
+    dictionary = h.client.get(f"/team/v1/spaces/{sid}/employees?include_archived=true&include_deleted=true",
+                              headers=hdr).json()["result"]
+    row = next(e for e in dictionary if e["id"] == emp["id"])
+    assert row["name"] == "Reviewer" and row["deleted_at"]
