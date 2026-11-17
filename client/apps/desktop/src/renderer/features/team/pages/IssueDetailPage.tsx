@@ -80,7 +80,7 @@ import { IssueActionsMenu, useIssuePin } from '../issues/IssueActionsMenu';
 import { useIssueWriter } from '../issues/runConfirm';
 import type { TeamComment, TeamIssue } from '../issues/types';
 import { promptsUnblock } from '../issues/unblock';
-import { teamPath, useTeamSpaceId } from '../nav';
+import { SKIP_ROUTE_MEMORY, teamPath, useTeamSpaceId } from '../nav';
 import { QuickActionsSection } from '../quick-actions/QuickActionsSection';
 import { rememberRecent } from '../search/recent';
 import { PullRequestsSection } from '../vcs/PullRequestsSection';
@@ -543,7 +543,7 @@ export function IssueDetailBody({
           {/* 和列表行右键同一份菜单（照 Multica）；窄了置顶 / 删除只在这里面 */}
           <IssueActionsMenu
             issue={issue}
-            onDeleted={() => (peek ? peek.onDeleted() : navigate(teamPath(spaceId, 'issues')))}
+            onDeleted={() => (peek ? peek.onDeleted() : navigate(teamPath(spaceId, 'issues'), { state: SKIP_ROUTE_MEMORY }))}
             trigger={
               <TeamTip text={t('detail.more')}>
                 <button
