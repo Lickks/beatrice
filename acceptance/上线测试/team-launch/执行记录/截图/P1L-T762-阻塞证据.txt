@@ -1,0 +1,9 @@
+T762 员工挂改摘项目资源，AWB 与 SSH 各一遍 — 阻塞
+
+Git 资源的挂载（含带密码 URL 被拒）、改 ref、摘除都通过；SSH 项目那半（步骤 5-8）没有可用 SSH 主机/凭据，阻塞
+
+- project_resource_add Git 资源 -> 成功 id=tpr_1ac5edf5e5a7462a8de26b0e65d6e2d4，ref=main，label=acc-tt-p1l-仓库
+- url 带用户名密码的 Git 资源 -> code='team_invalid' 被拒，资源列表不变（2 条）
+- project_resource_update 只改 ref -> dev，标签 acc-tt-p1l-仓库 仍在
+- project_resource_remove -> 资源列表里没有它
+- 步骤 5-8（SSH 项目挂 SSH 资源需要真实 SSH 主机与凭据；fixture 没有可用的 SSH 项目/主机，本机也没有 SSH 靶机凭据）→ 阻塞，未在 lab 上建 SSH 资源

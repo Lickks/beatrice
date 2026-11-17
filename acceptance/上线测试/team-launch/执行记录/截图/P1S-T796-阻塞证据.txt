@@ -1,0 +1,6 @@
+T796 Solo 会话里的目标工具与界面操作一致 — 阻塞
+
+步骤 1-3/5 都要在个人 Solo 会话（Claude/Codex 各一个）里让 agent 调 goal_pause/goal_resume/goal_comment；Solo 工具入口是节点容器内 127.0.0.1 回环，本机无 docker/ssh，驱动不了。步骤 4（员工运行里调 goal_pause -> UNKNOWN_TOOL）本可验证，但整条按 Solo 阻塞记。
+
+- 缺：Solo 会话（节点回环 + 本人身份）
+- 缺界面截图（两引擎各自操作）

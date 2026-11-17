@@ -1,0 +1,10 @@
+T716 转交员工所有者的入口与权限 — 阻塞
+
+步骤 1-3、5 通过（转交权限与不变项、员工调用被拒）；步骤 4 需要 Solo 会话，本机无法驱动
+
+- emp-cc 转交前：owner=Marcus，Access=space，env=2，节点=None
+- marcus 转交给 acc-tt-member2 -> 成功，所有者变 member2；Access/env 数/节点不变；改动记录有 owner 变更
+- admin1 转交给 acc-tt-member1 -> 成功，所有者变 member1（admin 有入口）
+- 普通成员（非所有者）转交 emp-cc -> HTTP 403（403）；所有者仍是 member1
+- 步骤 4（member3 在 Solo 会话里经工具转交）阻塞：本机无 docker/ssh，Solo 工具入口是节点回环，驱动不了
+- 员工运行里调 employee_transfer -> code=UNKNOWN_TOOL（员工调用一律拒绝，工具对员工不可见）

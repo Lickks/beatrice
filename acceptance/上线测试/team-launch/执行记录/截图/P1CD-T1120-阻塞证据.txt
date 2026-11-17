@@ -1,0 +1,7 @@
+T1120 员工选择题挂起，回答按原标识回传且只接受一次 — 阻塞
+驱动方式：假模型脚本（chat 里 AskUserQuestion） + 接口（交互/命令幂等）
+
+Claude 引擎整条通过：chat 里员工提选择题 -> 运行挂起、交互卡冷读、幂等键提交后交互 replied、同键重送 command id 不变、新键再答 409。Codex 引擎的交互卡没出现（脚本里 AskUserQuestion 是 Claude 原生工具名；让 Codex 用 ask_user_question 时等待 600 秒没有 pending 交互）。用例要求两引擎各一遍，Codex 侧未通过。
+
+- Claude 对话 tch_1e32a70c5d384fe69ca6dce4bc8f4465：交互 tci_c1c8e3db28444f469b061d46ff0fe868（kind=ask_user_question, request_id=-1, status=replied）；提交/重送/409 断言通过
+- Codex 对话 tch_1ff043491f6a45f8a2f2203376d38cf0：interactions 为空，600 秒内无 pending 交互

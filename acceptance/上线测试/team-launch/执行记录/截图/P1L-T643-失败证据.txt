@@ -1,0 +1,9 @@
+T643 员工被评论触发时回复须挂触发评论 — 失败
+
+步骤 1-3 通过（回复只能挂触发评论）；步骤 4 不符：运行进入 running 后 5 秒再连发 4 条 @员工 的评论，没有作为插话并入本次运行（supplements=0、coalesced 空），每条各起了一次独立运行；用例期望前 3 条进本次运行、第 4 条不进。疑似缺陷或插话触发条件与用例口径不同
+
+- 触发评论 tcmt_f2c8aa3dbc714cc58a4202efdcfdb319 -> 员工启动运行 trn_396e8b0a71664079b3f5739526f68145
+- 回复「无关评论」作 parent -> code=REPLY_PARENT_REQUIRED（被拒），评论区没有新增回复
+- 回复触发评论 -> 成功，回复 parent_id=tcmt_f2c8aa3dbc714cc58a4202efdcfdb319=触发评论，内容='acc-tt-p1l-回复触发评论'
+- 运行中连发 4 条 @员工（插话1-4）-> 运行 trn_e449547f38af465db4721b93c7b2004a：supplements=0 条、coalesced_comment_ids=[]；本次运行状态=completed
+- 实际：4 条插话评论没有并入当前运行（supplements/coalesced 都没有），而是各自起了独立运行 ['trn_da8f3b54dece4eef8babcb000d129968', 'trn_2a9502796e2448b28873e58f7190547c', 'trn_c4eef480e8f546a5996364a1f02b84d5', 'trn_dead8fc13650407b9fcd6fa2958885b9']；当前运行 trn_e449547f38af465db4721b93c7b2004a 的日志里没有插话

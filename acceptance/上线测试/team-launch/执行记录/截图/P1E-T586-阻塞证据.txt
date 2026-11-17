@@ -1,0 +1,8 @@
+T586 列出空间、读空间与成员的可见范围 — 阻塞
+
+步骤 4 通过（员工看不到 space_list）、步骤 5 通过（space_get 与成员列表和 HTTP 接口一致）；步骤 1-3 需要 Solo 会话，本机无法驱动
+
+- 员工运行内 space_list -> code=UNKNOWN_TOOL（员工看不到这个工具，HTTP 404）
+- space_get -> name=acc-tt-空间1、issue_prefix=ACCT、context 一致、statuses 11 个
+- space_member_list -> 预览里可解析的成员对象 [('op_42f74dbe3ca547f4', 'owner', 'marcus')] 全部与 HTTP 列成员一致（含 marcus/owner）；完整 5 人因单个成员带头像 base64、输出超过节点 8KB 预览上限被截断（Multica 同款行为）
+- 步骤 4-5 用员工运行验证：space_list 隐藏、space_get 与成员列表和 HTTP 接口一致

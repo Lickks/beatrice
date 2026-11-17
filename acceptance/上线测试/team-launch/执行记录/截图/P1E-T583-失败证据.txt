@@ -1,0 +1,10 @@
+T583 切换项目工作流的权限与不改负责人 — 失败
+
+非负责人 403 符合；但 acc-tt-proj2 的负责人是数字员工 emp-m 时，它调 project_workflow_set 仍被拒（项目负责人判定只认真人成员：projects._can_manage_project 里 is_lead = lead_type=='member' and lead_id==user_id；员工工具把身份折算成它的所有者 acc-tt-member1，不是项目负责人）→ 用例期望的「项目负责人可切换」不成立。疑似产品缺陷
+
+- emp-m（owner=acc-tt-member1）是 proj2 负责人（lead_type=employee）；emp-x（owner=acc-tt-member2）不是
+- 1) emp-x project_workflow_set -> code='team_admin_required' error="only team space admins and the project lead can change this project's workflow"；项目 workflow_id=None
+- 2) emp-m（数字员工，项目负责人）project_workflow_set -> code='team_admin_required' error="only team space admins and the project lead can change this project's workflow"；最新 project_workflow_get 的 workflow=Default；项目 workflow_id=None
+-    proj2 负责人仍是 user_6fe3e9b1e8b3425f80c2302977c9b481；项目任务运行数 0->0
+- 3) emp-x 切回 Default -> code='team_admin_required'；项目 workflow_id=None
+- 4) emp-m 切回 Default -> code='team_admin_required' error="only team space admins and the project lead can change this project's workflow"；项目 workflow_id=None

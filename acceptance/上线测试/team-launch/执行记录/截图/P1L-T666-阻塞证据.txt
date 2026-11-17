@@ -1,0 +1,7 @@
+T666 复制员工到另一空间时同名 Skill 的处理 — 阻塞
+
+跨空间复制员工只允许「以本人身份操作的 Solo 用户」经工具做：员工运行里调 employee_copy（target_space=空间2）被明确拒绝：a digital employee cannot copy into another team space; ask a person to do it。Solo 工具入口在节点回环，本机不可达；同空间复制的行为本批无法等价验证这条用例
+
+- employee_copy target_space=空间2 -> code=team_copy_cross_space_forbidden error='a digital employee cannot copy into another team space; ask a person to do it'
+- 前置已建好：来源员工挂 2 个 Skill（空间2 有同名 skill1）+1 个环境变量
+- 阻塞原因：Solo 会话无法从本机驱动（节点 127.0.0.1 回环 + 运行令牌/本人身份），工具对员工身份直接拒绝跨空间复制

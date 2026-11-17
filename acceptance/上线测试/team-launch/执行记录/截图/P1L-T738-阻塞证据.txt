@@ -1,0 +1,11 @@
+T738 删除员工与磁盘占用及小队领队拦截 — 阻塞
+
+员工调用拒绝、非所有者 403、所有者删除（运行取消/读不到）、领队小队员工与内置助手不能删都符合；但用例是 Solo 工具入口（本机不可达），步骤 1/3/4 用 HTTP 等价验证，节点 Linux 账号与基线无法直接核验
+
+- employee_disk_usage（HTTP 等价）-> bytes=25
+- 员工运行里调 employee_delete -> UNKNOWN_TOOL（员工调用一律拒绝）
+- 普通成员非所有者删员工 -> HTTP 403（403），员工还在
+- marcus 删员工 -> 成功；任务6 那次运行 trn_befcb8cbad9045c8877a43f1809c4140 变 cancelled；employee_get 404；节点 Linux 账号清理由删除流程做（本机不可直接核验）
+- employee_delete 工具用于 Solo 会话（person-only）；步骤 1/3/4/5/6 用 HTTP 删除/占用接口等价验证，步骤 2 用员工运行验证 UNKNOWN_TOOL
+- 删领队小队的员工 -> HTTP 409 code=team_employee_leads_squad（被拒），员工还在
+- 删 Amadeus -> HTTP 409 code=team_employee_builtin，仍在

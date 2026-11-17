@@ -1,0 +1,7 @@
+T1150 目标工具只在负责人的目标轮次里出现 — 阻塞
+
+目标工具可见性：步骤 1-3 已核（负责人那轮 goal 类工具里有 goal_submit/goal_ledger_update/goal_question_ask/goal_stop；无目标任务没有；CX 在子任务上硬调 goal_submit 回 UNKNOWN_TOOL）；步骤 4 评估运行工具清单没拿到——marcus 的 5 小时额度窗口被占满（quota.window_exhausted，19:03 重置），改用 member1 当付款人后 fixture 的 member1 token 又被别的会话登出（auth_session_revoked），两次重跑都在中途被打断。
+
+- [上次完整尝试] 子任务 W 的运行 list_tools(category=goal) 不含目标工具；goal_submit -> UNKNOWN_TOOL
+- 目标 W 的评估运行存在且 verdict=not_met（评估没交逐条结论被按没过算，说明评估链路起来了），但它的 list_tools 结果没在超时内读到
+- 环境：quota.window_exhausted（marcus, resets 19:03）；auth_session_revoked（acc-tt-member1 token）

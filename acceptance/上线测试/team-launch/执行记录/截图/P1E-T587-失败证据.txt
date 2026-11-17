@@ -1,0 +1,8 @@
+T587 员工建子任务，按阶段分组读回 — 失败
+
+步骤 2-5 通过（整数阶段 1/2 建子任务、按阶段分组、非法父任务被拒且任务数不变）；步骤 1 用例写「阶段填 acc-tt-阶段A」与产品不符：stage 只收整数 >=1（同为 Multica 口径），字符串阶段回 INVALID_ARGS。疑用例数据问题
+
+- issue_create stage='acc-tt-阶段A' -> code=INVALID_ARGS error=invalid arguments: args.stage must be integer or null
+- 整数阶段创建两条子任务成功；issue_children 分组 = {1: ['acc-tt-p1-子任务A1'], 2: ['acc-tt-p1-子任务B1']}
+- 父任务填全 0 非法 id -> code=team_issue_not_found error=issue not found；任务总数 +2（坏父任务没建出来）
+- HTTP 读子任务分组（等价刷新页面）：[{'stage': 1, 'n': 1}, {'stage': 2, 'n': 1}]

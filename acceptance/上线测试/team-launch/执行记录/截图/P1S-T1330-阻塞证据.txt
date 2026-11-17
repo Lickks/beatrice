@@ -1,0 +1,6 @@
+T1330 Git 项目目标由评估核对仓库后达成 — 阻塞
+
+与 W-970 相同：要一个真实 Git 仓库（main 有 acc-proof.txt）+ 平台评估运行自己克隆核对。本机无 docker/ssh、也没有测试 GitLab 的仓库/令牌，无法构造这个前置。
+
+- 缺：真实 Git 仓库（main 上 acc-proof.txt）
+- 缺：docker/ssh 到测试机以 seed 仓库

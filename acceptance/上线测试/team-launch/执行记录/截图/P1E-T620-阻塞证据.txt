@@ -1,0 +1,8 @@
+T620 Solo 经工具改引擎、管 MCP 并删除员工 — 阻塞
+
+Solo 会话无法从本机驱动（节点回环 + 需要真人身份）；用员工运行试调证明 own-MCP 等工具只对 Solo 本人身份开放
+
+- 团队员工身份调 employee_own_mcp_set / employee_own_mcp_list / employee_update -> [('employee_own_mcp_set', 'UNKNOWN_TOOL'), ('employee_own_mcp_list', ''), ('employee_update', 'team_employee_person_only')]
+- employee_own_mcp_set 只对「以本人身份操作的 Solo 用户」可见，员工的工具清单里没有它 -> UNKNOWN_TOOL（可见性用 visible=_person 卡住），证明这些工具是 Solo 专属
+- employee_update 在员工运行里 -> code='team_employee_person_only' error='digital employees cannot turn its switches on or off; ask a person to do it in Beatrice'
+- T620 其余步骤（employee_update 换引擎/开关、own MCP 增减、local MCP、usage、revisions、cancel_runs、disk_usage、delete）全部要在 Solo 会话里以 marcus 本人身份经 beatrice_team 调用；Solo 工具入口是节点 127.0.0.1 回环，本机 Windows 无 docker/ssh，无法驱动 → 整条阻塞

@@ -1,0 +1,7 @@
+T588 员工与 Solo 人新建团队空间 — 阻塞
+
+步骤 3 通过（员工 space_create 建出空间、owner 是它的所有者 marcus、没有其它成员）；步骤 1-2 需要 Solo 会话，本机无法驱动
+
+- 按用例只给 name 调 space_create -> code=INVALID_ARGS（工具契约 name+slug 必填，与 Multica workspace create 一致，用例漏了 slug）；补 slug 后 -> id=tsp_90efed2ca07d4156a16cdfa0bc6583f6，name=acc-tt-p1-space-emp
+- space_member_list（接口）-> 只有 marcus 一人、role=owner；空间列表里能查到 acc-tt-p1-space-emp
+- 步骤 1-2（Solo 会话里由人 space_create / space_list / space_member_list、当前会话不切换）阻塞：Solo 工具入口是节点 127.0.0.1 回环，本机 Windows 无 docker/ssh，无法驱动 Solo 会话；步骤 3 用同语义的员工运行验证通过

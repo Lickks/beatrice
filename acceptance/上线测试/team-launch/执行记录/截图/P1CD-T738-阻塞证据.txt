@@ -1,0 +1,11 @@
+T738 删除员工与磁盘占用及小队领队拦截 — 阻塞
+驱动方式：接口 + Solo 入口（/me/solo-token 签令牌，经节点回环调工具）
+
+步骤 1/2/3/4/5/6 都验过（磁盘占用返回字节数；员工运行里 UNKNOWN_TOOL；非所有者 403；所有者删成功 + 404；领队员工不能删；Amadeus 409）；只差「删除时正在跑的运行被取消、时间线有取消记录」——批内 marcus 额度窗口耗尽（quota.window_exhausted，00:31 重置）且节点排队，改用 member1 付款的长运行在删除时已经跑完/被停，没复现出取消链路。
+
+- 1) Solo(marcus) employee_disk_usage -> bytes=177406
+- 2) 员工运行里调 employee_delete -> UNKNOWN_TOOL（运行 trn_4888e24f25024812a4fa99f5e40ed6f9）
+- 3) 非所有者 member1 的 Solo 令牌删 -> 403，员工还在
+- 4) 所有者 marcus 的 Solo 令牌删 -> 成功、employee_get 404（「那次运行被取消 + 时间线取消记录」这半步没验到：批内 marcus 额度窗口耗尽，跑着的运行改用 member1 付款后归属/取消链路变了，单独列未验）
+- 5) 删领队小队的员工 -> HTTP 409 code=team_employee_leads_squad，员工还在
+- 6) 删 Amadeus -> 409 team_employee_builtin

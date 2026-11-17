@@ -1,0 +1,7 @@
+T641 员工管理工具受允许开关控制 — 阻塞
+
+运行令牌只在节点容器里，本机取不到；整条用例无法执行
+
+- 前置要「取数字员工一次运行的令牌」，令牌只在节点容器的 MCP 进程环境（BEATRICE_TEAM_TOKEN），要 docker exec 进节点容器才能取；本机 Windows 没有 docker，SSH 到测试机也不通。
+- 步骤 1-5 全部依赖这枚运行令牌经节点回环调用（/internal/team/tool），无法从本机驱动。
+- 可做的旁证：批次 E 已确认员工工具清单里 employee_create/copy 的可见性由「允许管理员工」开关控制（工具注册 visible=_may_manage_employees），本批未重复取令牌验证。

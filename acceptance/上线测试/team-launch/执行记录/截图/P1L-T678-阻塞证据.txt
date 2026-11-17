@@ -1,0 +1,11 @@
+T678 任务元数据写入触发唤醒，写对象被拒 — 阻塞
+
+run.completed 被 400 拒；metadata 写入/同值不涨修订/对象值被拒/删键都符合；两次唤醒已建好但没有在 200 秒内等到唤醒运行，步骤 5/6 未验证
+
+- 订阅 run.completed 的唤醒 -> HTTP 400 code=team_wakeup_invalid（不允许，期望 400）
+- 建唤醒：task.*（twk_f8324988aa6f4630a9ccb39b9c4a9400）与 issue.metadata_changed（twk_4ab08fabd88849cea892e198f92ef64e）
+- 员工 issue_metadata_set acc_pr=7 -> 返回与任务详情里都有 acc_pr=7（revision=2）
+- 再写同样的值 -> issue_revision 不变（2）
+- 写对象值 metadata -> code=INVALID_ARGS 被拒（400，值只收字符串/数字/布尔）
+- 步骤 5/6：200 秒内没等到唤醒运行（调度周期内未触发）——该两步未验证
+- issue_metadata_delete 删键 -> metadata 里没有 acc_pr

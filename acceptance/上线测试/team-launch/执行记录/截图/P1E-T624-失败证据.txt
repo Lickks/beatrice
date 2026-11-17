@@ -1,0 +1,10 @@
+T624 员工标阻塞并写明解阻人与要求 — 失败
+
+任务能标 blocked 并写清解阻人与要求、时间线有 blocked_on；但收件箱里没有指向该任务的 unblock_request（codex 引擎复现）—— 员工在一次更新里同时写 status=blocked 与 unblock 时不产生收件箱通知；对照：先标 blocked 再单独 PATCH unblock 会生成。疑似缺陷
+
+- [claude] 运行 trn_75ebe35da0044007ac04fb28361f4374 completed；任务 blocked；unblock={'owner_type': 'member', 'owner_id': 'op_42f74dbe3ca547f4', 'owner_name': 'Marcus', 'ask': '提供部署令牌'}
+- [claude] 收件箱里没有指向该任务的 unblock_request（只有 [('new_comment', 'tiss_3d57225008974faa9893402f5d77884f')]）；对照：先把任务标 blocked、再单独 PATCH unblock 时收件箱会生成 unblock_request（另见报告）
+- [claude] 时间线有 blocked_on 动态，操作者是 acc-tt-p1-cc
+- [codex] 运行 trn_85f60b37181147ce9e1bc5abca78bf86 completed；任务 blocked；unblock={'owner_type': 'member', 'owner_id': 'op_42f74dbe3ca547f4', 'owner_name': 'Marcus', 'ask': '提供部署令牌'}
+- [codex] 收件箱里没有指向该任务的 unblock_request（只有 [('new_comment', 'tiss_0c2b3a129be740359e8e0940c0073707')]）；对照：先把任务标 blocked、再单独 PATCH unblock 时收件箱会生成 unblock_request（另见报告）
+- [codex] 时间线有 blocked_on 动态，操作者是 acc-tt-p1-cx

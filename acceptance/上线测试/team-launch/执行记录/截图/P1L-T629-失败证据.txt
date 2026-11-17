@@ -1,0 +1,11 @@
+T629 员工调用改配置的可管理范围与不可改项 — 失败
+
+步骤 1-4、6 通过；步骤 5 用例期望员工能关 ssh/文档开关，实际被 team_employee_person_only 拒（工具把 memory/ssh/docs/allow_manage/mcp 列为「只有人本人能改」PERSON_FIELDS，数字员工调用一律 403）。疑用例与产品权限口径不符
+
+- emp-m owner=acc-tt-member1、emp-x owner=acc-tt-member2；emp-cc 挂 1 个 MCP、2 个环境变量
+- emp-m 改自己的指令 -> 成功，详情读回 acc-tt-p1l-指令改
+- emp-m 改 emp-x 指令 -> code=team_employee_manage_forbidden（403），emp-x 指令不变
+- employee_update 传 mcp_servers -> code=INVALID_ARGS 被拒，MCP 配置不变
+- employee_update 传 env -> code=INVALID_ARGS 被拒，环境变量仍是 2 个、没有 ACC_X
+- employee_update 关 ssh_enabled/docs_enabled -> code='team_employee_person_only' error='digital employees cannot turn its switches on or off; ask a person to do it in Beatrice'；读回 ssh_enabled=True、docs_enabled=True
+- emp-m（所有者 member1）改 emp-cc 指令 -> code=team_employee_manage_forbidden（403，等价于 member1 Solo 越权），emp-cc 指令不变
