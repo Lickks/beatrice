@@ -1,0 +1,344 @@
+{
+  "baseline": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+  "date": "2026-11-17",
+  "executor": "本机 dsh；主会话核对脚本、结果、采样和截图，尚未独立重跑本批9条通过项",
+  "elapsed_sec": 1832,
+  "results": [
+    {
+      "defect": "BEAT-11",
+      "case_ids": [],
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "通过",
+      "steps": "项目页→新建项目→空名称悬停创建按钮→真实指针点击创建→填有效名称创建→列表/详情观察空项目进度与日期控件",
+      "expected": "空名称悬停创建按钮有提示，点击焦点回名称输入框；有效名称可创建；空项目进度显示—；日期只能日历选择属设计",
+      "actual": "悬停提示「请输入项目名称后再创建」；aria-disabled=true 时指针点击后 activeElement 是名称 INPUT；填 acc-tt-r2b03-proj-ui 后创建成功并读回 project id tpj_b792705e46734c3eaf25e036e5eac360；列表空进度列显示—；开始日期弹层是纯日历（2026年11月网格），无文本输入",
+      "evidence": [
+        "evidence/beat11.log",
+        "evidence/beat11.json",
+        "shots/beat11-hover-empty.png",
+        "shots/beat11-created-list.png",
+        "shots/beat11-empty-project-detail.png",
+        "shots/beat11-date-calendar.png"
+      ],
+      "remaining": "无；创建的项目 tpj_b792705e46734c3eaf25e036e5eac360 收尾删除"
+    },
+    {
+      "defect": "BEAT-40",
+      "case_ids": [],
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "通过",
+      "steps": "打开已有1条任务的项目→确认工具条有「添加已有任务」→弹窗选本批未归属任务 ACCT-2→离开项目列表再回详情→接口读回",
+      "expected": "非空项目工具条仍有「添加已有任务」，能把另一条本批未归属任务加进来，刷新/重进后仍属于项目",
+      "actual": "非空项目工具条「添加已有任务」可见；弹窗列出 ACCT-3/ACCT-2（ACCT-1 已属于项目不列）；选 ACCT-2 后弹窗关闭、看板待办列出现卡片；离开再回卡片仍在；GET /team/v1/issues/tiss_f17b... project_id=tpj_747...，项目任务数 2",
+      "evidence": [
+        "evidence/beat40.log",
+        "evidence/beat40.json",
+        "shots/beat40-before.png",
+        "shots/beat40-added.png",
+        "shots/beat40-after-reopen.png"
+      ],
+      "remaining": "无；ACCT-2 已挂到本批项目，收尾随空间删除"
+    },
+    {
+      "defect": "BEAT-41",
+      "case_ids": [],
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "通过",
+      "steps": "项目详情点标题进入内联编辑→清空→Tab 失焦→读取提示与标题→离开列表再回详情→接口读回",
+      "expected": "清空失焦出现「项目名称不能为空」并恢复原项目名；刷新后旧名还在",
+      "actual": "失焦后页面出现 toast「项目名称不能为空」且可见（portal，body 文本可读）；标题恢复为 acc-tt-r2b03-proj；GET 接口 title 仍为 acc-tt-r2b03-proj；离开再回 h2 与接口都仍是旧名",
+      "evidence": [
+        "evidence/beat41.log",
+        "evidence/beat41.json",
+        "evidence/beat41-evidence.log",
+        "shots/beat41-empty-blur.png",
+        "shots/beat41-toast.png",
+        "shots/beat41-after-reopen.png"
+      ],
+      "remaining": "无"
+    },
+    {
+      "defect": "BEAT-57",
+      "case_ids": [],
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "通过",
+      "steps": "在团队空间用 go(page, \"#/team/<space>/automations\") 进入未知子路由→每 250ms 读 location.hash 共 12 次→读页面标题/正文/错误横幅",
+      "expected": "落到收件箱，不无限跳转、不白屏/React 报错",
+      "actual": "12 次采样 hash 始终是 #/team/tsp_1a8e.../inbox（集合只有这一个值）；收件箱标题存在；正文非空（空间名/新建任务/搜索/收件箱可见）；无 Maximum update depth 等错误横幅",
+      "evidence": [
+        "evidence/beat57.log",
+        "evidence/beat57.json",
+        "shots/beat57-automations-inbox.png"
+      ],
+      "remaining": "无"
+    },
+    {
+      "defect": "BEAT-29",
+      "case_ids": [],
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "通过",
+      "steps": "团队空间设置→代码→代码托管「连接」→连接 GitLab 弹窗→访问令牌留空→点击令牌框聚焦→Tab 失焦→读弹窗文案与 aria 属性→取消不提交",
+      "expected": "令牌留空聚焦后失焦，下方出现必填提示；不输入真实令牌、不动已有配置",
+      "actual": "失焦后令牌下方出现「填一个访问令牌」，同时实例地址下方出现「填 GitLab 的地址，比如 https://gitlab.example.com」；令牌 aria-invalid=true、aria-describedby 含 error；连接按钮仍 aria-disabled/disabled；未填令牌、点取消关闭，空间仍未连接",
+      "evidence": [
+        "evidence/beat29.log",
+        "evidence/beat29.json",
+        "shots/beat29-token-required.png"
+      ],
+      "remaining": "无；本批空间本来没有 GitLab 连接，未改任何真实配置"
+    },
+    {
+      "defect": "BEAT-36",
+      "case_ids": [],
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "通过",
+      "steps": "任务 ACCT-3→唤醒区新建唤醒→条件选「定期检查」→展开频率下拉读选项→清空截止日（无日期）→选好员工后点创建→读拦截提示与接口规则数→重设截止日/选员工/填指令→创建→接口读回→立即 DELETE 并读回",
+      "expected": "频率只有每小时/每天09:00/工作日09:00三档；截止日必填，清空看到提示且不能提交；建出的规则随即删除，不触发",
+      "actual": "频率下拉仅 3 项：每小时、每天 09:00、工作日 09:00；清空截止日后点创建，页面提示「定期检查要选一个截止日。」、弹窗不关、服务端规则数 0→0；重设截止日后创建成功，接口读回 kind=cron、cron=0 9 * * *、timezone=Asia/Shanghai、expires_at 2026-11-25T15:59:59Z，随即 DELETE 200，再读回 0 条，创建 id 已不存在",
+      "evidence": [
+        "evidence/beat36.log",
+        "evidence/beat36.json",
+        "evidence/beat36-submit.log",
+        "evidence/beat36-deadline.log",
+        "evidence/beat36-deadline.json",
+        "shots/beat36-frequency.png",
+        "shots/beat36-deadline-cleared.png",
+        "shots/beat36-deadline-blocked.png"
+      ],
+      "remaining": "无；建出的规则已删除并读回确认；未按旧期望检查 cron/时区/预览，也未把「截止必填」误报为缺陷"
+    },
+    {
+      "defect": "BEAT-49",
+      "case_ids": [],
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "通过",
+      "steps": "Skills 页→新建 Skill→手动创建→名称填 129 字读 input 长度/计数/提示/创建禁用→填 128 字→填合法名并创建→接口读回→删除；设置→状态与工作流→新建状态→名称填 65 字读长度/计数/提示/保存禁用→填 64 字→合法名保存→接口读回→删除",
+      "expected": "Skill 129 字、状态 65 字不被静默截断，有计数/超长提示并禁用提交；合法长度可保存再清理；流程/状态只动本批空间",
+      "actual": "Skill：输入值 129 字未截断，显示「名称最多 128 个字。」与「129 / 128」，创建禁用；128 字创建可用；合法名 acc-tt-r2b03-skill 保存成功（tskill_4675...），DELETE 200 后列表已无此 id。状态：输入 65 字未截断，显示「名称最多 64 个字。」与「65 / 64」，保存禁用；64 字可用；合法名 acc-tt-r2b03-status 保存成功（tst_eeb1...），DELETE 200 后列表已无此 id",
+      "evidence": [
+        "evidence/beat49-skill.log",
+        "evidence/beat49-skill.json",
+        "evidence/beat49-status.log",
+        "evidence/beat49-status.json",
+        "shots/beat49-skill-129.png",
+        "shots/beat49-skill-created.png",
+        "shots/beat49-status-65.png",
+        "shots/beat49-status-created.png"
+      ],
+      "remaining": "无；两处均只在本批空间操作，未动 demo 与其他空间"
+    },
+    {
+      "defect": "BEAT-26",
+      "case_ids": [],
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "通过",
+      "steps": "数字员工→新建→名称填 129 字读长度/计数/提示/创建禁用→选头像→填 128 字确认创建可用→并发上限填 51、0、6 读值/错误/创建禁用→128 字创建并接口读回→删除并读回",
+      "expected": "129 字名称不被静默截成 128，看到计数/超长提示，创建按钮禁用；128 字可创建后清理；并发非法要提示而非静默夹到上下限",
+      "actual": "129 字输入值仍 129，显示「129 / 128」「名称最多 128 个字。」「有字段超出范围，改到范围内才能创建。」，创建禁用；128 字创建可用（需先选头像），实际创建成功、接口读回 name 长度 128（user_8b1c...，DELETE 200 后列表已无此 id）；并发 51/0 输入值保持 51/0，未被夹成 50/1，同时出现「超出上限的运行排队等待（1–50）。」与「有字段超出范围，改到范围内才能创建。」且创建禁用；恢复 6 后创建可用",
+      "evidence": [
+        "evidence/beat26.log",
+        "evidence/beat26-diag.log",
+        "evidence/beat26-clean.log",
+        "evidence/beat26-clean.json",
+        "shots/beat26-name-129.png",
+        "shots/beat26-128-ready.png",
+        "shots/beat26-concurrency-invalid-51.png",
+        "shots/beat26-concurrency-invalid-0.png",
+        "shots/beat26-created-128.png"
+      ],
+      "remaining": "无；128 字员工已 DELETE 并读回确认，AI 账号收尾再由 admin 清理"
+    },
+    {
+      "defect": "BEAT-25",
+      "case_ids": [],
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "通过",
+      "steps": "新建数字员工页→Claude 模型下拉全量读取并截图→节点 RPC agent_capabilities(claude-code) 读目录→把强度改低→切 Codex 读模型/强度并截图→RPC 读 codex 目录对照→Codex 强度改最高→切回 Claude 读模型/强度→截图",
+      "expected": "Claude/Codex 模型下拉列表完整；各自与服务端目录一致；切引擎后思考强度回新模型推荐档，旧值不残留；目录交叉按各引擎目录判",
+      "actual": "Claude 下拉 6 项 [gemini-3.8-flash, glm-5.3-flash, gpt-5.6-terra, gpt-6-sol, gpt-6.1-sol, grok-4.7]，与 claude-code 目录完全一致；Codex 下拉 7 项（多 deepseek-flash），与 codex 目录完全一致。两目录本身有 6 个同名模型交叉，属服务端目录如此，未当错报。Claude 强度改「低」后切 Codex：模型 deepseek-flash、强度「高」=defaultEffort high，旧 low 未残留；Codex 强度改「最高」后切回 Claude：模型 gemini-3.8-flash、强度「高」=defaultEffort high，旧 max 未残留",
+      "evidence": [
+        "evidence/beat25.log",
+        "evidence/beat25.json",
+        "shots/beat25-claude-list.png",
+        "shots/beat25-codex-list.png",
+        "shots/beat25-codex-strength.png",
+        "shots/beat25-back-claude-strength.png"
+      ],
+      "remaining": "无；模型目录用各引擎 gpt-6-sol 同源目录对照，未跨目录回退"
+    },
+    {
+      "defect": "BEAT-46",
+      "case_ids": [],
+      "baseline_sha": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+      "result": "失败",
+      "steps": "建临时空间 acc-tt-r2b03-gone3→接口删除→立即用 go 打开 #/settings?space=<临时空间>&team=members→每 500ms 采样 location.hash 共 15s，同时确认页面落在应用设置「通用」且无团队空间块→从个人模式切换器再进本批团队确认可用→回原页面",
+      "expected": "Team 回退个人模式时 URL 的 space/team 参数被清掉，落到应用设置「通用」；再次进入团队可正常使用，无需刷新伪装切换；操作后回原模式/页面",
+      "actual": "页面确实回退到应用设置「通用」（通用 tab aria-selected=true、团队空间块 count=0），但地址栏在 14840ms 的 30 次采样里始终是 #/settings?space=tsp_0ae80d0f...&team=members，space/team 参数未清；再次进团队正常（hash 进到 #/team/tsp_1a8e.../employees?new=1，团队导航/空间名可见），最后已回原 settings 页面。诊断：空间已在缓存中不存在时重开同 URL 约 1s 内清成 #/settings；设置页打开期间删空间数秒内也会清；说明冷开已删除空间时清参数依赖空间列表刷新，仍会留下失效参数",
+      "evidence": [
+        "evidence/beat46.log",
+        "evidence/beat46.json",
+        "evidence/beat46-diag.log",
+        "evidence/beat46-diag3.log",
+        "evidence/beat46-diagnostic3.json",
+        "shots/beat46-deleted-space.png",
+        "shots/beat46-cold-open-sampling.png",
+        "shots/beat46-reenter-team.png"
+      ],
+      "remaining": "未通过：需在冷开已删除空间 settings 时立即清除 space/team，不依赖空间列表缓存刷新；本项不改为绿"
+    }
+  ],
+  "beat46_sampling": {
+    "steps": [
+      {
+        "temp3_id": "tsp_0ae80d0f1bea4b02b3d8296edc481581"
+      },
+      {
+        "delete_status": 200
+      },
+      {
+        "samples": [
+          {
+            "ms": 1,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 510,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 1020,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 1528,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 2042,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 2553,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 3063,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 3573,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 4082,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 4596,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 5109,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 5622,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 6135,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 6646,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 7159,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 7673,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 8185,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 8696,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 9208,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 9719,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 10230,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 10742,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 11254,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 11765,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 12275,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 12787,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 13301,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 13815,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 14327,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          },
+          {
+            "ms": 14840,
+            "hash": "#/settings?space=tsp_0ae80d0f1bea4b02b3d8296edc481581&team=members"
+          }
+        ]
+      },
+      {
+        "cleared": false
+      },
+      {
+        "clear_ms": 14840
+      },
+      {
+        "general_selected": "true"
+      },
+      {
+        "restored_hash": "#/settings?space=tsp_1a8e276162184b02b1a8d8c70ff20a42&team=general"
+      }
+    ],
+    "evidence": [
+      "C:/Users/marcus/dsh-work/runs/20261117-r2-batch03b/shots/beat46-cold-open-sampling.png"
+    ]
+  },
+  "cleanup": {
+    "space_and_ai_accounts_removed": true,
+    "test_employee_home_on_both_nodes": "GONE（主会话用精确测试用户名核对）",
+    "note": "原清理记录的 spaces_remaining_acc_tt_r2b03 实际为总空间数2，不是前缀残留数；单个状态 GET 返回405不作为删除证据，删除依据来自BEAT-49的DELETE200及列表不再包含该id、所属空间删除404。"
+  }
+}
