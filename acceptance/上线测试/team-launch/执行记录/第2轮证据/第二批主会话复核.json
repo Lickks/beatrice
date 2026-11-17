@@ -1,0 +1,147 @@
+{
+  "baseline": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+  "date": "2026-11-17",
+  "executor": "主会话独立重跑HTTP/管理员RPC；BEAT-32由真实Claude与Codex运行调用员工工具",
+  "results": [
+    {
+      "defect": "BEAT-1",
+      "result": "通过",
+      "actual": "团队侧与管理端停用后升admin均404；真实admin→member降级均200，临时账号已恢复",
+      "steps": []
+    },
+    {
+      "defect": "BEAT-20",
+      "result": "通过",
+      "actual": "所有已验断言通过",
+      "steps": [
+        "PASS 员工详情里挂着本批 Skill",
+        "PASS 漏选 Skill 发布状态码 (actual=400, expected=400)",
+        "PASS 漏选 Skill 错误码 (actual='template_incomplete', expected='template_incomplete')",
+        "PASS 错误信息列出缺的 Skill（名称或 id）",
+        "PASS 漏选失败没有留下模板",
+        "PASS 完整选择发布状态码 (actual=200, expected=200)",
+        "PASS 模板内容含员工与 Skill"
+      ]
+    },
+    {
+      "defect": "BEAT-45",
+      "result": "通过",
+      "actual": "所有已验断言通过",
+      "steps": [
+        "PASS 账号 kind=ai (actual='ai', expected='ai')",
+        "PASS 账号操作前 active=true (actual=True, expected=True)",
+        "PASS 停用状态码 (actual=409, expected=409)",
+        "PASS 停用错误码 (actual='team_employee_managed_in_team', expected='team_employee_managed_in_team')",
+        "PASS 归档状态码 (actual=409, expected=409)",
+        "PASS 归档错误码 (actual='team_employee_managed_in_team', expected='team_employee_managed_in_team')",
+        "PASS 停用(set_active=false)状态码 (actual=409, expected=409)",
+        "PASS 停用(set_active=false)错误码 (actual='team_employee_managed_in_team', expected='team_employee_managed_in_team')",
+        "PASS 删除状态码 (actual=409, expected=409)",
+        "PASS 删除错误码 (actual='team_employee_managed_in_team', expected='team_employee_managed_in_team')",
+        "PASS 账号未被删除",
+        "PASS 账号仍 active=true (actual=True, expected=True)",
+        "PASS 账号仍 kind=ai (actual='ai', expected='ai')",
+        "PASS 团队员工未归档 (actual=None, expected=None)",
+        "PASS 批量里真人停用成功 (actual=200, expected=200)",
+        "PASS 批量里数字员工被跳过（409） (actual=409, expected=409)",
+        "PASS 数字员工跳过错误码 (actual='team_employee_managed_in_team', expected='team_employee_managed_in_team')",
+        "PASS 批量后真人已停用 (actual=False, expected=False)",
+        "PASS 批量后数字员工未变 (actual=True, expected=True)",
+        "PASS 恢复批量对照真人账号 (actual=200, expected=200)"
+      ]
+    },
+    {
+      "defect": "BEAT-52",
+      "result": "通过",
+      "actual": "所有已验断言通过",
+      "steps": [
+        "PASS 新增服务 PATCH 状态码 (actual=200, expected=200)",
+        "PASS 读回含假服务名",
+        "PASS 新增记录按服务名 added（actual=['acc-tt-r2b02verify-fake']）",
+        "PASS 新增记录不含假密钥原文",
+        "PASS 修改服务 PATCH 状态码 (actual=200, expected=200)",
+        "PASS 修改后读回仍含假服务名",
+        "PASS 读回配置哈希发生变化（实际写入）",
+        "PASS 修改记录按服务名 changed（actual=['acc-tt-r2b02verify-fake']）",
+        "PASS 修改记录不含假密钥原文",
+        "PASS 删除服务 PATCH 状态码 (actual=200, expected=200)",
+        "PASS 删除后读回不含假服务名",
+        "PASS 删除后配置哈希再次变化",
+        "PASS 删除记录按服务名 removed（actual=['acc-tt-r2b02verify-fake']）",
+        "PASS 删除记录不含假密钥原文"
+      ]
+    },
+    {
+      "defect": "BEAT-56",
+      "result": "通过",
+      "actual": "所有已验断言通过",
+      "steps": [
+        "PASS 未知键保存状态码 (actual=400, expected=400)",
+        "PASS 未知键保存错误码 (actual='team_settings_invalid', expected='team_settings_invalid')",
+        "PASS 未知键未被写入",
+        "PASS 同请求里的合法键也未被部分写入",
+        "PASS 合法设置保存状态码 (actual=200, expected=200)",
+        "PASS 合法设置响应读回 true (actual=True, expected=True)",
+        "PASS 合法设置持久化读回 true (actual=True, expected=True)",
+        "PASS 默认 max_fires=20 (actual=20, expected=20)",
+        "PASS 未知设置键 wakeup_max_fires 被拒 (actual=400, expected=400)",
+        "PASS 未知设置键 wakeup_max_fires 错误码 (actual='team_settings_invalid', expected='team_settings_invalid')",
+        "PASS 未知设置键 comment_wakeup_max_fires 被拒 (actual=400, expected=400)",
+        "PASS 未知设置键 comment_wakeup_max_fires 错误码 (actual='team_settings_invalid', expected='team_settings_invalid')",
+        "PASS 未知设置键 max_fires 被拒 (actual=400, expected=400)",
+        "PASS 未知设置键 max_fires 错误码 (actual='team_settings_invalid', expected='team_settings_invalid')",
+        "PASS 20 次上限仍为 20，未被关闭 (actual=20, expected=20)",
+        "PASS 停用唤醒规则 (actual=200, expected=200)"
+      ]
+    },
+    {
+      "defect": "BEAT-42",
+      "result": "通过",
+      "actual": "所有已验断言通过",
+      "steps": [
+        "PASS 成员重复添加状态码 (actual=403, expected=403)",
+        "PASS 成员重复添加错误码（权限先于去重） (actual='team_ssh_machine_forbidden', expected='team_ssh_machine_forbidden')",
+        "PASS owner 重复加状态码 (actual=409, expected=409)",
+        "PASS owner 重复加有错误码: team_resource_duplicate",
+        "PASS 资源未重复写入 (actual=1, expected=1)",
+        "PASS 保留原资源 id (actual=['tpr_38d4514ccec946438b4d8ed34f69dfa0'], expected=['tpr_38d4514ccec946438b4d8ed34f69dfa0'])"
+      ]
+    },
+    {
+      "defect": "BEAT-32",
+      "result": "通过",
+      "actual": [
+        {
+          "engine": "claude",
+          "employee_owner_role": "member",
+          "employee_tool_code": "team_ssh_machine_forbidden",
+          "resources_after_denial": 0,
+          "human_lead_control": 200
+        },
+        {
+          "engine": "codex",
+          "employee_owner_role": "member",
+          "employee_tool_code": "team_ssh_machine_forbidden",
+          "resources_after_denial": 0,
+          "human_lead_control": 200
+        }
+      ],
+      "steps": []
+    },
+    {
+      "defect": "cleanup",
+      "result": "通过",
+      "actual": "清理成功",
+      "steps": [
+        "withdraw templates",
+        "disable wakeups",
+        "delete space",
+        "wait AI accounts gone",
+        "delete temp accounts",
+        "final audit"
+      ],
+      "remaining": []
+    }
+  ],
+  "note": "BEAT-45仅接口；UI仍待验。BEAT-32 dsh原调用者是owner，其200并非缺陷，原误报保留。"
+}
