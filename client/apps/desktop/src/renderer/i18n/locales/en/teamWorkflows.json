@@ -209,7 +209,9 @@
     "unused": "· not used by any workflow",
     "moveUp": "Move up",
     "moveDown": "Move down",
-    "reorder": "Reorder {{name}}"
+    "reorder": "Reorder {{name}}",
+    "nameTooLong": "The name can be up to {{max}} characters.",
+    "descriptionTooLong": "The description can be up to {{max}} characters."
   },
   "templates": {
     "delivery": {

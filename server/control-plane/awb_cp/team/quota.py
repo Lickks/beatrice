@@ -77,6 +77,11 @@ def charge_payer(ctx: TeamContext, node_id: str, run_id: str, total: Any) -> dic
             if total[f] > recorded:
                 tokens += total[f] - recorded
                 setattr(run, f, total[f])
+        if tokens and run.goal_id and run.status in ("completed", "failed", "cancelled"):
+            # 用量常在运行结束之后才补报到，结束时那次判断数不到它：补报到了再判一次
+            from awb_cp.team.goals import enforce_after_run
+
+            enforce_after_run(session, ctx, run)
         payer = payer_of(session, run)
         person = session.get(User, payer) if payer else None
         name = (person.display_name or person.username) if person is not None else payer

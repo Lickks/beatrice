@@ -67,6 +67,7 @@
     "issuesEmpty": "No tasks in this project yet",
     "issuesEmptyHint": "Create one, or move an existing task in.",
     "addExistingIssue": "Add existing task",
+    "titleEmpty": "Project name cannot be empty",
     "issueAdded": "Added to the project",
     "properties": "Properties",
     "descriptionPlaceholder": "Write the project background, goals and conventions…",
@@ -130,7 +131,7 @@
       "team_gitlab_repo_not_configured": "First connect GitLab under Code in the space settings and set the group for new repositories.",
       "team_gitlab_repo_exists": "A repository with this name already exists in the group. Choose another name.",
       "team_resource_duplicate": "This project already has a shared folder; a project can have only one.",
-      "team_ssh_machine_forbidden": "Only team-space owners / admins and the project lead can add or change an SSH machine.",
+      "team_ssh_machine_forbidden": "Only team-space owners / admins and a human project lead can add or change an SSH machine.",
       "team_ssh_login_failed": "Couldn't sign in to this machine. Check the address, port, user and password: {{reason}}"
     },
     "svnUrl": "SVN URL",
@@ -152,7 +153,8 @@
   },
   "create": {
     "titlePlaceholder": "Project name",
-    "descriptionPlaceholder": "What should this project achieve?"
+    "descriptionPlaceholder": "What should this project achieve?",
+    "titleRequired": "Enter a project name before creating"
   },
   "failure": {
     "resolveHost": "Can't resolve host ({{host}})",

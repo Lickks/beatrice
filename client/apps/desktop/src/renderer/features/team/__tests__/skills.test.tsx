@@ -264,6 +264,25 @@ describe('CreateSkillDialog', () => {
     expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/skills', { name: 'review', description: '', content: '# Do it' });
   });
 
+  it('名称超 128 字不静默截断：照实显示字数，超限给提示并禁用创建', async () => {
+    api.post.mockResolvedValue(DETAIL);
+    render(<CreateSkillDialog open onOpenChange={() => {}} spaceId="s1" onCreated={() => {}} />);
+    fireEvent.click(screen.getByText('create.manual.title'));
+    const name = screen.getByLabelText('fields.name') as HTMLInputElement;
+    const submit = screen.getByText('create.manual.submit').closest('button') as HTMLButtonElement;
+    fireEvent.change(name, { target: { value: 'r'.repeat(129) } });
+    expect(name.value).toHaveLength(129);
+    expect(name.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText('129 / 128')).toBeTruthy();
+    expect(screen.getByText('fields.nameTooLong')).toBeTruthy();
+    expect(submit.disabled).toBe(true);
+    fireEvent.click(submit);
+    expect(api.post).not.toHaveBeenCalled();
+    fireEvent.change(name, { target: { value: 'r'.repeat(128) } });
+    expect(screen.queryByText('fields.nameTooLong')).toBeNull();
+    expect(submit.disabled).toBe(false);
+  });
+
   it('puts a taken name under the name field and explains why Create is off', async () => {
     api.post.mockRejectedValueOnce(new TeamApiError('taken', 'team_skill_name_taken', 409, {}));
     render(<CreateSkillDialog open onOpenChange={() => {}} spaceId="s1" onCreated={() => {}} />);

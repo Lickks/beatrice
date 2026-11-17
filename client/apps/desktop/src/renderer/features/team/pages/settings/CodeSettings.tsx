@@ -392,10 +392,13 @@ function ConnectDialog({ open, base, onOpenChange, onConnected }: {
   const [form, setForm] = useState({ instance_url: '', access_token: '' });
   const [error, setError] = useState<ConnectError | null>(null);
   const [busy, setBusy] = useState(false);
+  // 离开过的空输入框才写「必填」，刚打开时不先吓人
+  const [touched, setTouched] = useState({ url: false, token: false });
   useEffect(() => {
     if (!open) return;
     setForm({ instance_url: '', access_token: '' });
     setError(null);
+    setTouched({ url: false, token: false });
   }, [open]);
 
   const edit = (patch: Partial<typeof form>) => {
@@ -404,6 +407,8 @@ function ConnectDialog({ open, base, onOpenChange, onConnected }: {
   };
   const url = form.instance_url.trim();
   const token = form.access_token.trim();
+  const urlMissing = touched.url && !url;
+  const tokenMissing = touched.token && !token;
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!url || !token || busy) return;
@@ -421,16 +426,20 @@ function ConnectDialog({ open, base, onOpenChange, onConnected }: {
   return (
     <DialogShell open={open} onOpenChange={(next) => !busy && onOpenChange(next)} title={t('code.connectTitle')} subtitle={t('code.connectDesc')}>
       <form className="flex min-h-0 flex-col gap-4 overflow-y-auto px-6 pb-5 pt-2" noValidate onSubmit={(e) => void submit(e)}>
-        <FormField label={t('code.instanceUrl')} error={error?.field === 'url' ? error.message : undefined}>
+        <FormField label={t('code.instanceUrl')}
+          error={error?.field === 'url' ? error.message : urlMissing ? t('code.connectError.urlRequired') : undefined}>
           {(control) => (
             <Input {...control} autoFocus value={form.instance_url} placeholder="https://gitlab.example.com"
-              onChange={(instance_url) => edit({ instance_url })} />
+              onChange={(instance_url) => edit({ instance_url })}
+              onBlur={() => setTouched((s) => ({ ...s, url: true }))} />
           )}
         </FormField>
         {error?.field === 'url' && <ErrorDetail text={error.detail} />}
-        <FormField label={t('code.token')} hint={t('code.tokenHint')} error={error?.field === 'token' ? error.message : undefined}>
+        <FormField label={t('code.token')} hint={t('code.tokenHint')}
+          error={error?.field === 'token' ? error.message : tokenMissing ? t('code.connectError.tokenRequired') : undefined}>
           {(control) => (
-            <Input {...control} secret mono value={form.access_token} onChange={(access_token) => edit({ access_token })} />
+            <Input {...control} secret mono value={form.access_token} onChange={(access_token) => edit({ access_token })}
+              onBlur={() => setTouched((s) => ({ ...s, token: true }))} />
           )}
         </FormField>
         {error?.field === 'token' && <ErrorDetail text={error.detail} />}

@@ -223,7 +223,9 @@
     "other_blocked": "阻塞",
     "missing_value": "請選擇一個值。",
     "missing_issue": "請選擇一個任務。",
-    "assignee_comment_hint": "{{name}} 是負責人，留言本來就會觸發它。"
+    "assignee_comment_hint": "{{name}} 是負責人，留言本來就會觸發它。",
+    "until_missing": "定期檢查要選一個截止日。",
+    "untilHint": "必填。到這天結束就停止，預設是 7 天後，可以改。"
   },
   "system": {
     "badge": "系統",

@@ -16,16 +16,24 @@ from awb_common.avatar import (
 )
 
 PNG_URL = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"x" * 32).decode()
+#: 1x1 透明 PNG 的真实文件，用来测能真解码的合法图片
+REAL_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 
 
-def _data_url_of_decoded_size(n: int, mime: str = "png") -> str:
-    """base64 段长度凑成解码后正好 n 字节：长度向上取整到 ceil(n * 4 / 3)。"""
-    return f"data:image/{mime};base64," + "A" * -(-n * 4 // 3)
+def _png_data_url_of_chars(chars: int) -> str:
+    """真 PNG 文件头开头、后面补 A 的 data URL，base64 段正好 chars 个字符（chars 须为 4 的倍数，解码无填充）。"""
+    return "data:image/png;base64," + "iVBORw0KGgoA" + "A" * (chars - 12)
+
+
+#: 不带填充的 base64 段，解码后的字节数 = 字符数 * 3 / 4；这是不超过上限的最大字符数
+_CHARS_AT_LIMIT = AVATAR_MAX_BYTES * 4 // 3 // 4 * 4
 
 
 def test_valid_image_data_url_is_returned_unchanged() -> None:
     assert check_image_data_url(PNG_URL) == PNG_URL
-    assert check_image_data_url("data:image/webp;base64,UklGRg==") == "data:image/webp;base64,UklGRg=="
+    assert check_image_data_url("data:image/png;base64," + REAL_PNG_B64) == "data:image/png;base64," + REAL_PNG_B64
+    webp = "data:image/webp;base64," + base64.b64encode(b"RIFF\x00\x00\x00\x00WEBPVP8 ").decode()
+    assert check_image_data_url(webp) == webp
 
 
 @pytest.mark.parametrize("bad", [
@@ -39,10 +47,32 @@ def test_non_image_or_malformed_data_url_is_invalid(bad: str) -> None:
         check_image_data_url(bad)
 
 
+@pytest.mark.parametrize("payload", [
+    "iVBORw0KGgo",                  # 长度 11，不是 4 的倍数
+    "iVBORw0KGgoAB",                # 长度 13，除以 4 余 1
+    REAL_PNG_B64[:-1],              # 真图少一个 '='
+])
+def test_base64_that_does_not_decode_strictly_is_invalid(payload: str) -> None:
+    with pytest.raises(AvatarInvalid):
+        check_image_data_url("data:image/png;base64," + payload)
+
+
+def test_valid_base64_that_is_not_an_image_is_invalid() -> None:
+    with pytest.raises(AvatarInvalid):
+        check_image_data_url("data:image/png;base64," + base64.b64encode(b"hello world").decode())
+
+
+def test_declared_mime_must_match_the_file_header() -> None:
+    with pytest.raises(AvatarInvalid):
+        check_image_data_url("data:image/jpeg;base64," + REAL_PNG_B64)
+    with pytest.raises(AvatarInvalid):
+        check_image_data_url("data:image/webp;base64," + base64.b64encode(b"RIFF\x00\x00\x00\x00WAVEfmt ").decode())
+
+
 def test_size_limit_is_on_decoded_bytes() -> None:
-    check_image_data_url(_data_url_of_decoded_size(AVATAR_MAX_BYTES))
+    check_image_data_url(_png_data_url_of_chars(_CHARS_AT_LIMIT))
     with pytest.raises(AvatarTooLarge):
-        check_image_data_url(_data_url_of_decoded_size(AVATAR_MAX_BYTES + 3))
+        check_image_data_url(_png_data_url_of_chars(_CHARS_AT_LIMIT + 4))
 
 
 def test_is_image_data_url_only_looks_at_the_prefix() -> None:

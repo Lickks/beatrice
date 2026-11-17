@@ -35,6 +35,7 @@ export const workspaceKeys = {
   employees: (spaceId: string) => ['workspaces', spaceId, 'employees'] as const,
   squads: (spaceId: string) => ['workspaces', spaceId, 'squads'] as const,
   assigneeFrequency: (spaceId: string) => ['workspaces', spaceId, 'assignee-frequency'] as const,
+  shareLinks: (spaceId: string) => ['workspaces', spaceId, 'share-links'] as const,
 };
 export const issueStatusKeys = {
   all: (spaceId: string) => ['issue-statuses', spaceId] as const,
@@ -131,6 +132,14 @@ export const employeeListOptions = (spaceId: string) =>
   queryOptions({
     queryKey: workspaceKeys.employees(spaceId),
     queryFn: async () => array(await teamApi.get<TeamEmployee[]>(`${base(spaceId)}/employees?include_archived=true`)),
+    enabled: !!spaceId,
+  });
+/** 团队字典专用：含归档、含已删除，只用来按 id 查名字 / 头像；选择器、列表一律用 `employeeListOptions`（不含已删除） */
+export const employeeDictionaryOptions = (spaceId: string) =>
+  queryOptions({
+    queryKey: [...workspaceKeys.employees(spaceId), 'dictionary'] as const,
+    queryFn: async () => array(await teamApi.get<TeamEmployee[]>(
+      `${base(spaceId)}/employees?include_archived=true&include_deleted=true`)),
     enabled: !!spaceId,
   });
 export const squadListOptions = (spaceId: string) =>

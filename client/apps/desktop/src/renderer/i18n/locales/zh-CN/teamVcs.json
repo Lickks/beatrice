@@ -99,6 +99,7 @@
       "unknown": "连接 GitLab 失败，稍后再试",
       "token": "令牌无效或权限不够：需要带 read_api 权限的访问令牌",
       "tokenRequired": "填一个访问令牌",
+      "urlRequired": "填 GitLab 的地址，比如 https://gitlab.example.com",
       "invalidUrl": "地址格式不对，填 https://gitlab.example.com 这样的地址",
       "detail": "详情"
     },

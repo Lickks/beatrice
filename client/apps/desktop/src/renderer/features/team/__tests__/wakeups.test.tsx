@@ -126,6 +126,12 @@ describe('wakeup model', () => {
     expect(buildWakeupInput({ ...base, condition: 'custom' }, now)).toEqual({ error: 'missing_events' });
   });
 
+  it('定期检查的截止日必填：清空了报「选截止日」，不发请求；默认是 7 天后', () => {
+    const base = { ...emptyDraft('e1', 'Asia/Shanghai', now), instruction: 'go' };
+    expect(buildWakeupInput({ ...base, condition: 'recurring', recurrence: 'daily', until: '' }, now)).toEqual({ error: 'until_missing' });
+    expect(base.until).toBe('2026-10-31');
+  });
+
   it('maps the platform-checked conditions onto a condition object', () => {
     const base = { ...emptyDraft('e1', 'UTC', now), instruction: 'go' };
     const wait = { expires_in_seconds: 7 * 86400, on_timeout: 'wake' };
@@ -249,6 +255,20 @@ describe('WakeupsSection', () => {
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/issues/i1/system-wakeups/child_done', { enabled: false }));
   });
 
+  it('只触发一次且已经触发过的规则不给「立即唤醒」', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.endsWith('/system-wakeups/child_done')) return { id: null, revision: 0, enabled: false, space_enabled: false, instruction: '', default_instruction: '', customized: false, paused_reason: null, observed: { total: 0, closed: 0 }, target: null, issue_closed: false };
+      if (path.endsWith('/runs')) return [];
+      return [rule({ id: 'w2', mode: 'once', enabled: false, last_run_id: 'r9' })];
+    });
+    render(<WakeupsSection issueId="i1" />);
+    fireEvent.click(await screen.findByText('ended(1)'));
+    const [row] = screen.getAllByTestId('wakeup-row');
+    fireEvent.click(row.querySelector('button') as HTMLElement);
+    await screen.findByText('detail.delete');
+    expect(screen.queryByText('detail.wake_now')).toBeNull();
+  });
+
   it('creates a reply wakeup from the form', async () => {
     api.get.mockImplementation(async (path: string) => (path.endsWith('child_done') ? Promise.reject(new Error('x')) : []));
     render(<WakeupsSection issueId="i1" defaultEmployeeId="e1" />);
@@ -298,6 +318,18 @@ describe('WakeupsSection', () => {
     fireEvent.change(dialog.getByLabelText('instruction_title'), { target: { value: instruction } });
     fireEvent.click(dialog.getByRole('button', { name: 'create.submit' }));
   };
+
+  it('定期检查的表单写明截止日必填、默认 7 天后可改，频率只有每小时 / 每天 09:00 / 工作日 09:00', async () => {
+    const dialog = await openForm();
+    await choose(dialog, 'create.when', 'create.cond_recurring');
+    expect(dialog.getByText('create.untilHint')).toBeTruthy();
+    const frequency = dialog.getByLabelText('create.frequency');
+    expect(frequency.textContent).toContain('create.daily');
+    pick(frequency);
+    const options = (await screen.findAllByRole('option')).map((o) => o.textContent);
+    expect(options).toEqual(['create.hourly', 'create.daily', 'create.weekdays']);
+    fireEvent.keyDown(frequency, { key: 'Escape' });
+  });
 
   it('waits for another issue: pick it, choose the state, and send the condition', async () => {
     api.get.mockImplementation(async (path: string) => {

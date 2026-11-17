@@ -392,6 +392,34 @@ def test_chat_prompt_with_attachment_and_continuity() -> None:
     assert_no_multica(prompt)
 
 
+def test_chat_prompt_carries_the_referenced_issue() -> None:
+    """在任务页「问员工」：消息以任务引用开头，提示词里直接带上任务标题、状态、描述（过长截断）和附件清单。"""
+    from awb_cp.team.prompts import REFERENCED_ISSUE_DESCRIPTION_MAX
+
+    h = TeamHarness()
+    x = setup(h)
+    with h.ctx.session() as s:
+        issue = s.get(tm.TeamIssue, "tis")
+        issue.description = "DESC " + "x" * REFERENCED_ISSUE_DESCRIPTION_MAX
+        s.add(tm.TeamAttachment(id="tat2", space_id="tsp", blob_id="tbl2", issue_id="tis", uploader_type="member",
+                                uploader_id=x.alice["id"], filename="design.md", content_type="text/markdown",
+                                size_bytes=1, created_at=iso()))
+        s.add(tm.TeamChat(id="tch", space_id="tsp", employee_id=x.emp, user_id=x.alice["id"], created_at=iso(),
+                          updated_at=iso()))
+        s.add(tm.TeamChatMessage(id="tcm1", chat_id="tch", role="user", created_at=T1,
+                                 content="[S-1 T](mention://issue/tis) 这个任务要做什么？"))
+    prompt = build(h, x, add_run(h, x, kind="chat", issue_id=None, chat_id="tch", trigger_source="chat"))["prompt"]
+    block = prompt.split("[Referenced issue]\n", 1)[1]
+    assert block.startswith('The user is asking about S-1 "T" (status: ')
+    assert "Description:\nDESC xxx" in block and "(truncated; read the full description with" in block
+    assert '- id=tat2 filename="design.md"' in block
+    with h.ctx.session() as s:
+        s.add(tm.TeamChatMessage(id="tcm2", chat_id="tch", role="user", created_at=T1, content="不带引用的追问"))
+        s.get(tm.TeamChatMessage, "tcm1").created_at = T0
+    later = build(h, x, add_run(h, x, kind="chat", issue_id=None, chat_id="tch", trigger_source="chat"))["prompt"]
+    assert "[Referenced issue]" not in later
+
+
 def test_chat_prompt_knows_its_chat_app_conversation() -> None:
     """接着聊天工具会话的对话：说清受众、在哪个平台、怎么翻记录、只回最终结果、文件能不能发回去（Multica buildChatPrompt）。"""
     h = TeamHarness()

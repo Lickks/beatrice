@@ -33,7 +33,7 @@ from awb_cp.team.core import (
 from awb_cp.team.employees import archive_row, delete_employee_flow, restore_row, transfer_row
 from awb_cp.team.pricing import estimate_cost
 from awb_cp.team.runs import ACTIVE, PENDING
-from awb_cp.team.spaces import _remove_member, delete_space_flow, insert_member, set_member_role
+from awb_cp.team.spaces import _remove_member, delete_space_flow, insert_member, role_change_allowed, set_member_role
 from awb_cp.team.usage import TOKEN_FIELDS
 
 LIVE_RUN = PENDING + ACTIVE
@@ -174,14 +174,25 @@ def has_profile(ctx: TeamContext, user_id: str) -> bool:
         return live_employee(session, user_id) is not None
 
 
+def refuse_live_ai(ctx: TeamContext, user_id: str) -> None:
+    """账号管理里不能直接停用、归档、删除团队里还在的数字员工：到团队空间（团队侧或管理端团队空间页）操作。
+    没有档案的遗留账号不受限，只能在这里删除。"""
+    if has_profile(ctx, user_id):
+        raise TeamConflict("archive or delete this digital employee from its team space",
+                           "team_employee_managed_in_team")
+
+
 def set_ai_archived(ctx: TeamContext, user_id: str, *, archived: bool) -> None:
-    """停用 / 归档 = 团队归档（取消运行），恢复 = 团队恢复；users 行不动。没有档案的遗留账号只能删除。"""
+    """账号管理里的「恢复」= 团队恢复，users 行不动；停用 / 归档要到团队空间操作。没有档案的遗留账号只能删除。"""
     with ctx.session() as session:
         row = live_employee(session, user_id)
         if row is None:
             raise TeamConflict("the team space of this digital employee was deleted, it can only be deleted",
                                "team_employee_orphan")
-        (archive_row(ctx, session, row, **ACTOR) if archived else restore_row(session, row, **ACTOR))
+        if archived:
+            raise TeamConflict("archive or delete this digital employee from its team space",
+                               "team_employee_managed_in_team")
+        restore_row(session, row, **ACTOR)
 
 
 def refuse_ai(ctx: TeamContext, view: dict[str, Any]) -> None:
@@ -206,10 +217,6 @@ def cancel_runs(ctx: TeamContext, view: dict[str, Any]) -> None:
         return
     with ctx.session() as session:
         ctx.services["runs"].cancel_for(session, employee_id=view["id"], actor_type=ACTOR_SYSTEM, actor_id="")
-
-
-def delete_ai(ctx: TeamContext, user_id: str) -> None:
-    delete_employee_flow(ctx, user_id, **ACTOR)
 
 
 def check_human_deletable(ctx: TeamContext, user_id: str) -> None:
@@ -357,7 +364,7 @@ def space_get(ctx: TeamContext, space_id: str) -> dict[str, Any]:
 def member_set(ctx: TeamContext, space_id: str, user_id: str, role: str) -> dict[str, Any]:
     """指定 / 调整成员角色。不是成员就加入。
 
-    加入或提升为 owner 要求目标是启用中的真人；已经在里面的人降级不要求启用（owner 离职后要能把他降下来）。
+    加入或改成某个角色要求目标是启用中的真人；只有降级不要求启用（owner 离职后要能把他降下来）。
     """
     if role not in ROLES:
         raise TeamError("invalid member role", "team_role_invalid")
@@ -365,8 +372,8 @@ def member_set(ctx: TeamContext, space_id: str, user_id: str, role: str) -> dict
         _space(session, space_id)
         user = session.get(cm.User, user_id)
         member = session.get(tm.TeamMember, (space_id, user_id))
-        demoting = member is not None and role != ROLE_OWNER
-        if user is None or user.kind != USER_KIND_HUMAN or not (user.active or demoting):
+        if user is None or user.kind != USER_KIND_HUMAN or not role_change_allowed(
+                user, member.role if member is not None else None, role):
             raise TeamNotFound("user not found", "team_user_not_found")
         if member is None:
             insert_member(session, space_id, user, role, **ACTOR)

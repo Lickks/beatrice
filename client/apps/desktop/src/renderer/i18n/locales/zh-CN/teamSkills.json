@@ -34,7 +34,8 @@
   "fields": {
     "name": "名称",
     "description": "描述",
-    "content": "SKILL.md"
+    "content": "SKILL.md",
+    "nameTooLong": "名称最多 {{max}} 个字。"
   },
   "common": {
     "cancel": "取消"

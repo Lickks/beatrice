@@ -135,6 +135,12 @@ describe('前缀映射', () => {
     );
   });
 
+  it('别人经分享链接加入（member:added）让分享链接的已用次数重取', () => {
+    sync.handle(ev('member:added'));
+    vi.advanceTimersByTime(100);
+    expect(invalidated()).toContain(JSON.stringify(['workspaces', 'S', 'share-links']));
+  });
+
   it('key 用事件自己的空间：别的空间的事件不动当前空间', () => {
     sync.handle(ev('property:updated', 'OTHER'));
     vi.advanceTimersByTime(100);

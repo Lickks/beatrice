@@ -304,8 +304,8 @@ def test_issue_reorder_and_metadata_get() -> None:
     e.fail(token, "issue_reorder", {"issue_id": a}, 400, "INVALID_ARGS")
     e.fail(token, "issue_reorder", {"issue_id": a, "top": True, "bottom": True}, 400, "INVALID_ARGS")
     e.fail(token, "issue_reorder", {"issue_id": a, "before": a}, 400, "INVALID_ARGS")
-    done = e.ok(token, "issue_create", {"title": "other column", "status": "done"})["identifier"]
-    e.fail(token, "issue_reorder", {"issue_id": a, "before": done}, 400, "INVALID_ARGS")
+    other = e.ok(token, "issue_create", {"title": "other column", "status": "in_review"})["identifier"]
+    e.fail(token, "issue_reorder", {"issue_id": a, "before": other}, 400, "INVALID_ARGS")
 
     e.ok(token, "issue_metadata_set", {"issue_id": a, "key": "pr", "value": 42})
     assert e.ok(token, "issue_metadata_get", {"issue_id": a, "key": "pr"})["value"] == 42

@@ -154,7 +154,8 @@ def update_view(session: Session, row: tm.TeamGoalUpdate) -> dict[str, Any]:
     return {"id": row.id, "goal_id": row.goal_id, "kind": row.kind, "event": row.event,
             "author_type": row.author_type, "author_id": row.author_id,
             "author_name": tl._actor_name(session, row.author_type, row.author_id),  # noqa: SLF001
-            "run_id": row.run_id, "content": row.content, "created_at": row.created_at}
+            "run_id": row.run_id, "content": row.content, "details": row.details_json or None,
+            "created_at": row.created_at}
 
 
 def ledger_view(session: Session, row: tm.TeamGoalLedgerEntry) -> dict[str, Any]:
@@ -444,6 +445,33 @@ def overdue(goal: tm.TeamGoal) -> bool:
         return False
 
 
+def pause_details(reason: str, detail: dict[str, Any]) -> dict[str, Any]:
+    """暂停时间线的结构化提示：文案 key（给界面按语言渲染）+ 参数；英文原文见 ``pause_text``，两者同一个 reason / detail。"""
+    if reason == "budget":
+        return {"text": "pause.budget", "used": detail.get("used"), "budget": detail.get("budget")}
+    if reason == "deadline":
+        return {"text": "pause.deadline", "due_date": detail.get("due_date")}
+    if reason == "stop_condition":
+        return {"text": "pause.stopCondition", "condition": detail.get("condition") or "",
+                "detail": detail.get("detail") or ""}
+    if reason == "evaluation_capped":
+        return {"text": "pause.evaluationCapped", "count": EVALUATION_CAP, "summary": detail.get("summary") or ""}
+    if reason == "installed":
+        return {"text": "pause.installed"}
+    if reason == "done_when_missing":
+        return {"text": "pause.doneWhenMissing"}
+    if reason == "question":
+        return {"text": "pause.question", "question": detail.get("question") or ""}
+    if reason == "escalated":
+        return {"text": "pause.escalated", "summary": detail.get("summary") or ""}
+    if reason == "manual":
+        return {"text": "pause.manual"}
+    if reason == "runs_failed":
+        return {"text": "pause.runsFailed", "count": detail.get("count"),
+                "failure_reason": detail.get("failure_reason") or "unknown", "error": detail.get("error") or ""}
+    return {"text": "pause.other", "reason": reason}
+
+
 def pause_text(reason: str, detail: dict[str, Any]) -> str:
     if reason == "budget":
         return f"Paused: token budget used up ({detail.get('used')} of {detail.get('budget')} tokens)."
@@ -492,7 +520,8 @@ def pause_goal(session: Session, ctx: TeamContext, goal: tm.TeamGoal, reason: st
     changes = _assign(goal, {"paused_at": iso(), "pause_reason": reason, "pause_detail_json": detail})
     text = pause_text(reason, detail)
     add_timeline(session, goal, kind="system", author_type=actor_type, author_id=actor_id,
-                 event={"question": "question", "escalated": "escalated"}.get(reason, "paused"), content=text)
+                 event={"question": "question", "escalated": "escalated"}.get(reason, "paused"), content=text,
+                 details=pause_details(reason, detail))
     cancel_queued_goal_runs(session, ctx, goal)
     inbox = ctx.services.get("inbox")
     if inbox is not None:
@@ -633,10 +662,13 @@ def event(session: Session, ctx: TeamContext, goal: tm.TeamGoal, reason: str) ->
 
 
 def add_timeline(session: Session, goal: tm.TeamGoal, *, kind: str, author_type: str, author_id: str,
-                 event: str = "", content: str = "", run_id: str | None = None) -> tm.TeamGoalUpdate:
+                 event: str = "", content: str = "", run_id: str | None = None,
+                 details: dict[str, Any] | None = None) -> tm.TeamGoalUpdate:
+    """``content`` 是英文原文（员工读它）；``details`` 是给界面渲染的文案 key + 参数，平台句子才有。"""
     row = tm.TeamGoalUpdate(
         id=new_id("tgup"), goal_id=goal.id, space_id=goal.space_id, kind=kind, author_type=author_type,
-        author_id=author_id or "", run_id=run_id, content=content, event=event, created_at=iso())
+        author_id=author_id or "", run_id=run_id, content=content, event=event, created_at=iso(),
+        **({"details_json": details} if details else {}))
     session.add(row)
     session.flush()
     publish(session, "goal_update:created", {"goal_id": goal.id, "update": update_view(session, row)},

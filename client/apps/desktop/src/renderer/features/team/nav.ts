@@ -22,6 +22,12 @@ export function teamDeepLinkPath(
   return teamPath(link.spaceId, `chat?session=${encodeURIComponent(link.chatId)}${message}`);
 }
 
+/**
+ * 导航到这里的页面不记入「上次所在」（删任务后的落点）。TeamLayout 看 location.state 上的这个标记。
+ * 删掉的详情页还留在记录里，切回时 resolveModePath 会确认它打不开，回收件箱。
+ */
+export const SKIP_ROUTE_MEMORY = { skipRouteMemory: true } as const;
+
 /** 团队空间设置的某个分区；`extra` 是分区自己认的参数（如 `workflow`、`install`） */
 export function teamSettingsPath(spaceId: string, tab = 'general', extra: Record<string, string> = {}): string {
   return `/settings?${new URLSearchParams({ space: spaceId, team: tab, ...extra }).toString()}`;

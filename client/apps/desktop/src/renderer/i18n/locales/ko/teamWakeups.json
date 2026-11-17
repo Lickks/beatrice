@@ -223,7 +223,9 @@
     "other_blocked": "차단됨",
     "missing_value": "값을 선택하세요.",
     "missing_issue": "이슈를 선택하세요.",
-    "assignee_comment_hint": "{{name}}은(는) 담당자라 댓글이 달리면 이미 실행됩니다."
+    "assignee_comment_hint": "{{name}}은(는) 담당자라 댓글이 달리면 이미 실행됩니다.",
+    "until_missing": "정기 확인에는 종료일을 골라 주세요.",
+    "untilHint": "필수입니다. 이 날이 끝나면 멈춥니다. 기본값은 7일 뒤이며 바꿀 수 있습니다."
   },
   "system": {
     "badge": "시스템",

@@ -34,6 +34,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
+import { LengthLimit, overLength } from '../components/LengthLimit';
 import { CATEGORIES, type StatusCategory, type TeamStatus, type Workflow } from './model';
 import { useContextMenu } from '../components/contextMenu';
 import { DRAG_LIFTED } from '../components/motion';
@@ -43,6 +44,9 @@ import { STATUS_DEFAULT_COLORS } from '../stateColors';
 
 
 type Draft = { id?: string; name: string; category: StatusCategory; color: string; description: string };
+
+const STATUS_NAME_MAX = 64;
+const STATUS_DESCRIPTION_MAX = 256;
 
 function StatusDialog({
   spaceId,
@@ -59,6 +63,9 @@ function StatusDialog({
   const [error, setError] = useState('');
   const editing = !!current.id;
   const set = (patch: Partial<Draft>) => setForm({ ...current, ...patch });
+  // 与服务端一致；超了不截断，写明字数并禁用保存
+  const nameTooLong = overLength(current.name, STATUS_NAME_MAX);
+  const descriptionTooLong = overLength(current.description, STATUS_DESCRIPTION_MAX);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -89,12 +96,14 @@ function StatusDialog({
       title={editing ? t('statuses.editTitle') : t('statuses.createTitle')}
     >
       <form className="flex flex-col gap-4" onSubmit={submit}>
-        <FormField label={t('statuses.name')}>
+        <FormField label={t('statuses.name')}
+          error={nameTooLong ? t('statuses.nameTooLong', { max: STATUS_NAME_MAX }) : undefined}>
           {(control) => (
-            <Input {...control} autoFocus value={current.name} maxLength={64} placeholder={t('statuses.namePlaceholder')}
+            <Input {...control} autoFocus value={current.name} placeholder={t('statuses.namePlaceholder')}
               onChange={(name) => set({ name })} />
           )}
         </FormField>
+        <LengthLimit value={current.name} max={STATUS_NAME_MAX} />
         <FormField label={t('statuses.category')} hint={editing ? t('statuses.categoryLocked') : undefined}>
           {() => (
             <SegmentedControl
@@ -118,17 +127,19 @@ function StatusDialog({
             </div>
           )}
         </FormField>
-        <FormField label={t('statuses.description')}>
+        <FormField label={t('statuses.description')}
+          error={descriptionTooLong ? t('statuses.descriptionTooLong', { max: STATUS_DESCRIPTION_MAX }) : undefined}>
           {(control) => (
-            <Textarea {...control} rows={2} maxLength={256} value={current.description}
+            <Textarea {...control} rows={2} value={current.description}
               placeholder={t('statuses.descriptionPlaceholder')} onChange={(description) => set({ description })} />
           )}
         </FormField>
+        <LengthLimit value={current.description} max={STATUS_DESCRIPTION_MAX} />
         {error && <p className="text-13 text-[var(--error-fg)]" role="alert">{error}</p>}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={onClose}>{t('common.cancel')}</Button>
           <Button type="submit" variant="primary" loading={busy}
-            disabled={busy || !current.name.trim() || !/^#[0-9a-fA-F]{6}$/.test(current.color)}>
+            disabled={busy || !current.name.trim() || nameTooLong || descriptionTooLong || !/^#[0-9a-fA-F]{6}$/.test(current.color)}>
             {t('common.save')}
           </Button>
         </div>

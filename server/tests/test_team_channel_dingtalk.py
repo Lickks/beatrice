@@ -207,6 +207,22 @@ def test_issue_dispatch_error_notice(fake: FakeDingTalk, monkeypatch: pytest.Mon
     assert len(fake.sent()) == sent
 
 
+def test_issue_refused_by_engine_says_why(fake: FakeDingTalk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """/issue 在引擎里被拒（员工没有节点）：回的是「不在线」，不是「内部出错」。"""
+    from awb_cp.team.core import TeamError
+
+    x = setup()
+    channel = connect(x)
+    bind(x, fake, channel)
+
+    def no_node(*_a: Any, **_kw: Any) -> None:
+        raise TeamError("this digital employee has no execution node", "agent_unavailable", status=422)
+
+    monkeypatch.setattr(ce, "create_issue", no_node)
+    channel.run_inbound(callback("/issue 修登录", mid="m-i3"))
+    assert fake.sent()[-1]["text"] == ce.AGENT_OFFLINE_TEXT
+
+
 def test_groups_list_inactive_and_forget(fake: FakeDingTalk) -> None:
     x = setup()
     connect(x)

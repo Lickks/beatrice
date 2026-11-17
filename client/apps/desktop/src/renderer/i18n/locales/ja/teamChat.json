@@ -135,7 +135,9 @@
     "removeAttachment": "{{name}} を削除",
     "switchEmployee": "デジタル社員を切り替え",
     "removeIssueRef": "タスク参照を削除",
-    "sendWaitUpload": "添付ファイルのアップロードが終わるまで送信できません"
+    "sendWaitUpload": "添付ファイルのアップロードが終わるまで送信できません",
+    "regeneratePrediction": "別の候補",
+    "regeneratePredictionFailed": "新しい候補を取得できませんでした。しばらくしてからもう一度お試しください。"
   },
   "dock": {
     "title": "個別チャット",

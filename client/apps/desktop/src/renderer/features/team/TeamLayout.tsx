@@ -60,7 +60,7 @@ import { useHasIssueDraft } from './issues/draftStore';
 import { ModeSwitcher } from './ModeSwitcher';
 import { saveRoute, teamMode } from './modeStore';
 import { SpaceCatalogProvider } from './issues/catalog';
-import { teamPath, useTeamSpaceId } from './nav';
+import { SKIP_ROUTE_MEMORY, teamPath, useTeamSpaceId } from './nav';
 import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS, UnreadBadge } from './NavBits';
 import { needsOnboarding, ONBOARDING_PATH } from './onboarding/onboardingCommon';
 import { pinPath, PinnedList, type TeamPinItem } from './PinnedNav';
@@ -285,6 +285,19 @@ export function TeamLayout() {
   );
 }
 
+/**
+ * 记住在这个团队空间里看到哪了，切走再切回、重开桌面都回到这里。
+ * 删任务后的落点带 SKIP_ROUTE_MEMORY，不记（不然会记成任务列表，切回来不是收件箱）。
+ * 未知子路由的兜底跳转：这里先记下未知地址，紧接着兜底跳去收件箱，记录被收件箱覆盖。
+ */
+export function useRememberTeamRoute(ownerId: string | null, spaceId: string): void {
+  const { pathname, search, state } = useLocation();
+  const skip = !!(state as Partial<typeof SKIP_ROUTE_MEMORY> | null)?.skipRouteMemory;
+  useEffect(() => {
+    if (!skip) saveRoute(ownerId, teamMode(spaceId), `${pathname}${search}`);
+  }, [ownerId, spaceId, pathname, search, skip]);
+}
+
 function TeamShell() {
   const { t } = useTranslation('team');
   const navigate = useNavigate();
@@ -322,8 +335,7 @@ function TeamShell() {
   const chromeLeft = isMac ? CHROME_ACTIONS_GEOMETRY.macTrafficLightLeft : CHROME_ACTIONS_GEOMETRY.defaultLeft;
   const chromeRight = chromeLeft + CHROME_ACTIONS_GEOMETRY.teamClusterWidth;
 
-  // 记住在这个团队空间里看到哪了，切走再切回、重开桌面都回到这里
-  useEffect(() => saveRoute(dataOwnerId, teamMode(spaceId), `${pathname}${search}`), [dataOwnerId, spaceId, pathname, search]);
+  useRememberTeamRoute(dataOwnerId, spaceId);
 
   // 已不在这个团队空间（被移出 / 空间删除）就回 Solo；一个空间都不剩、又从没进过 Team 的进新建团队空间流程。取列表失败时不动。
   useEffect(() => {

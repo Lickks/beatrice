@@ -1096,17 +1096,15 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         is_ai = current.get("kind") == "ai"
         if not is_ai:
             team_admin.check_human_deletable(tctx, current["id"])
-        if is_ai and team_admin.has_profile(tctx, current["id"]):
-            # 有档案的数字员工走团队删除流程（节点清理 + 清引用），没档案的遗留账号走下面的原流程
-            team_admin.delete_ai(tctx, current["id"])
-            result = {"deleted": True, "name": current["username"]}
         else:
-            node_id = str(current.get("home_node_id") or "")
-            if node_id:
-                _node_admin_call(node_id, "user_delete", {"user_id": current["id"]}, timeout=TREE_DELETE_TIMEOUT)
-            result = service.delete_operator(current["id"])
-            if not is_ai:
-                team_admin.leave_all_spaces(tctx, current["id"])
+            # 团队里还在的数字员工到团队空间删（节点清理 + 清引用）；这里只清没档案的遗留账号
+            team_admin.refuse_live_ai(tctx, current["id"])
+        node_id = str(current.get("home_node_id") or "")
+        if node_id:
+            _node_admin_call(node_id, "user_delete", {"user_id": current["id"]}, timeout=TREE_DELETE_TIMEOUT)
+        result = service.delete_operator(current["id"])
+        if not is_ai:
+            team_admin.leave_all_spaces(tctx, current["id"])
         try:
             # 账号迁走过的节点还留着它的历史用量，控制面一删号就没有主了，顺手收走。
             _node_orphan_cleanup({})

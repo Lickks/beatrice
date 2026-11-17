@@ -305,6 +305,7 @@ def employee_view(
         "archived_by": row.archived_by,
         "created_at": row.created_at,
         "updated_at": row.updated_at,
+        "deleted_at": row.deleted_at,
     }
     if viewer_id is not None:
         view["can_manage"] = secrets_ok
@@ -900,6 +901,17 @@ def _default_model(ctx: TeamContext, user_id: str, engine: str) -> tuple[str, st
     return pick["id"], pick.get("default_effort") or ""
 
 
+def _model_catalog(ctx: TeamContext, user_id: str, engine: str) -> list[dict[str, Any]]:
+    """这个人的目录里该引擎可用的模型（问他的节点）。"""
+    return (_node(ctx, user_id, "team_models", {"engine": engine}, timeout=30) or {}).get("models") or []
+
+
+def _require_model_listed(catalog: list[dict[str, Any]], model: str) -> None:
+    """模型必须在目录里，否则 400 team_employee_model_invalid。"""
+    if model not in {m["id"] for m in catalog}:
+        raise TeamError(f"model is not available to you: {model}", "team_employee_model_invalid")
+
+
 def _beatrice_options(body: dict[str, Any]) -> tuple[str, str, str, str]:
     """启用 Amadeus 的参数：(引擎, 语言, 模型, 思考强度)；模型为空表示取启用人目录里的默认。"""
     from awb_cp.team import beatrice
@@ -974,9 +986,12 @@ PERSON_FIELDS = frozenset({"memory_enabled", "ssh_enabled", "docs_enabled", "all
 _COLUMNS = {"starters": "starters_json", "mcp_config": "mcp_config_json"}
 
 
-def _apply_fields(session: Session, row: tm.TeamEmployee, fields: dict[str, Any]) -> bool:
-    """校验并写入配置字段，返回是否改了名字（改名要同步 AI 用户的显示名、推投影）。"""
+def _apply_fields(session: Session, row: tm.TeamEmployee, fields: dict[str, Any], ctx: TeamContext,
+                  catalog_user_id: str) -> bool:
+    """校验并写入配置字段，返回是否改了名字（改名要同步 AI 用户的显示名、推投影）。
+    改了模型或换了引擎时，新的模型要在 ``catalog_user_id`` 的目录里（引擎取变更后的值）。"""
     renamed = False
+    engine_model_before = (row.engine, row.model)
     if "name" in fields:
         name = _text(fields["name"], "name", MAX_NAME, required=True)
         if name != row.name:
@@ -1009,6 +1024,8 @@ def _apply_fields(session: Session, row: tm.TeamEmployee, fields: dict[str, Any]
     for key, parse in parsers.items():
         if key in fields:
             setattr(row, _COLUMNS.get(key, key), parse(fields[key]))
+    if (row.engine, row.model) != engine_model_before:
+        _require_model_listed(_model_catalog(ctx, catalog_user_id, row.engine), row.model)
     return renamed
 
 
@@ -1040,7 +1057,7 @@ def update_employee(
     if unknown := sorted(set(fields) - allowed):
         raise TeamError(f"cannot change {', '.join(unknown)} here", "team_employee_invalid")
     before = revisions.snapshot(row)
-    if _apply_fields(session, row, fields):
+    if _apply_fields(session, row, fields, ctx, actor_user_id):
         push_after_commit(ctx, session, [row.user_id])
     _apply_access(session, row, fields, actor_user_id)
     revisions.record(session, row, actor_type=actor_type, actor_id=actor_id or actor_user_id, run_id=run_id,
@@ -1213,11 +1230,13 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     @router.get("/v1/spaces/{space_id}/employees")
     def list_employees(space_id: str, include_archived: bool = Query(default=False),
-                       user: dict = Depends(current_user)):
+                       include_deleted: bool = Query(default=False), user: dict = Depends(current_user)):
+        """``include_deleted``：团队字典用，已删除的数字员工仍按 id 给出名字（带 ``deleted_at``），历史评论、运行照旧显示。"""
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            q = select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == space_id,
-                                              tm.TeamEmployee.deleted_at.is_(None))
+            q = select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == space_id)
+            if not include_deleted:
+                q = q.where(tm.TeamEmployee.deleted_at.is_(None))
             if not include_archived:
                 q = q.where(tm.TeamEmployee.archived_at.is_(None))
             rows = [r for r in session.scalars(q.order_by(tm.TeamEmployee.created_at))
@@ -1271,10 +1290,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                                                 .where(tm.TeamMember.space_id == space_id, cm.User.id != user["id"],
                                                        cm.User.kind == USER_KIND_HUMAN)
                                                 .order_by(cm.User.username).limit(DRAFT_MEMBERS))]
-        catalog = (_node(ctx, user["id"], "team_models", {"engine": engine}, timeout=30) or {}).get("models") or []
+        catalog = _model_catalog(ctx, user["id"], engine)
         models = {m["id"]: m.get("default_effort") or "" for m in catalog}
-        if model not in models:
-            raise TeamError(f"model is not available to you: {model}", "team_employee_model_invalid")
+        _require_model_listed(catalog, model)
         draft = _draft_blob(body["draft"]) if isinstance(body.get("draft"), dict) else saved
         shown = {k: draft.get(k) for k in DRAFT_AI_FIELDS if k not in ("skill_ids", "access_members") and draft.get(k)}
         shown["skill_ids"] = draft.get("skill_ids") or []
@@ -1388,7 +1406,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 raise TeamForbidden("only a team space owner/admin can change whether this employee may manage "
                                     "employees", "team_employee_manage_employees_admin_only")
             before = revisions.snapshot(row)
-            if _apply_fields(session, row, {k: v for k, v in body.items() if k in EDITABLE_FIELDS}):
+            if _apply_fields(session, row, {k: v for k, v in body.items() if k in EDITABLE_FIELDS}, ctx, user["id"]):
                 push_after_commit(ctx, session, [row.user_id])
             _apply_access(session, row, body, user["id"])
             revisions.record(session, row, actor_type=ACTOR_MEMBER, actor_id=user["id"],

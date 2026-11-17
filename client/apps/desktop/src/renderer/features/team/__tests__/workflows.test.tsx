@@ -9,13 +9,17 @@ import { issueWorkflowKeys } from '../query/queries';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 const space = vi.hoisted(() => ({ role: 'owner', myId: 'u-alice' }));
 const toastError = vi.hoisted(() => vi.fn());
+/** 组件里 t(key, options) 的调用记录，断言传给文案的参数（mock 的 t 不展开插值） */
+const tCalls = vi.hoisted(() => [] as [string, Record<string, unknown> | undefined][]);
 /** 每个 DndContext 实例最近一次渲染拿到的 onDragEnd（jsdom 没有拖拽几何，用合成事件驱动） */
 const dragEnds = vi.hoisted(() => new Map<string, (e: unknown) => void>());
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (k: string, o?: Record<string, unknown>) =>
-      (o && 'name' in o ? `${k}:${String(o.name)}` : k === 'editor.cardThen' && o ? `${k}:${String(o.status)}` : k),
+    t: (k: string, o?: Record<string, unknown>) => {
+      tCalls.push([k, o]);
+      return o && 'name' in o ? `${k}:${String(o.name)}` : k === 'editor.cardThen' && o ? `${k}:${String(o.status)}` : k;
+    },
     i18n: { language: 'zh-CN' },
   }),
 }));
@@ -170,6 +174,28 @@ describe('WorkflowsSettings', () => {
       'backlog', 'todo', 'templates.content.statuses.drafting', 'templates.content.statuses.editing',
       'templates.content.statuses.scheduled', 'blocked', 'done', 'cancelled',
     ]);
+  });
+
+  it('状态名超 64 字、描述超 256 字不静默截断：照实显示字数，超限给提示并禁用保存', async () => {
+    render(<MemoryRouter initialEntries={['/settings?space=s1&team=workflows']}><WorkflowsSettings /></MemoryRouter>);
+    fireEvent.click(await screen.findByText('statuses.add'));
+    const name = (await screen.findByLabelText('statuses.name')) as HTMLInputElement;
+    const description = screen.getByLabelText('statuses.description') as HTMLTextAreaElement;
+    const save = screen.getByText('common.save').closest('button') as HTMLButtonElement;
+    fireEvent.change(name, { target: { value: 'x'.repeat(65) } });
+    expect(name.value).toHaveLength(65);
+    expect(name.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText('65 / 64')).toBeTruthy();
+    expect(screen.getByText('statuses.nameTooLong')).toBeTruthy();
+    expect(save.disabled).toBe(true);
+    fireEvent.change(name, { target: { value: 'x'.repeat(64) } });
+    expect(save.disabled).toBe(false);
+    fireEvent.change(description, { target: { value: 'd'.repeat(257) } });
+    expect(description.value).toHaveLength(257);
+    expect(screen.getByText('257 / 256')).toBeTruthy();
+    expect(screen.getByText('statuses.descriptionTooLong')).toBeTruthy();
+    expect(save.disabled).toBe(true);
+    expect(api.post).not.toHaveBeenCalled();
   });
 
   it('member: a template whose statuses the space lacks cannot be saved, and says which ones (照 Multica #9388)', async () => {
@@ -390,6 +416,21 @@ describe('WorkflowHandoffConfirm', () => {
     render(<WorkflowHandoffConfirm spaceId="s1" issue={{ id: 'i1', identifier: 'S-1' }} toStatus="done"
       onCancel={() => {}} onConfirm={onConfirm} />);
     await waitFor(() => expect(onConfirm).toHaveBeenCalledWith({ stopPreviousRuns: false }));
+  });
+
+  it('names the target status in the title by its label, not its raw name', async () => {
+    const get = api.get.getMockImplementation()!;
+    api.get.mockImplementation(async (path: string) => (path.includes('workflow-handoff')
+      ? { handoff: true, workflow_name: 'Delivery', from_status: 'in_progress', to_status: 'in_review',
+        handler_type: 'employee', handler_id: 'e1', previous_assignee_type: null, previous_assignee_id: null,
+        previous_runs: [] }
+      : get(path)));
+    tCalls.length = 0;
+    render(<WorkflowHandoffConfirm spaceId="s1" issue={{ id: 'i1', identifier: 'S-1' }} toStatus="in_review"
+      onCancel={() => {}} onConfirm={() => {}} />);
+    // 状态名走 useStatusLabel（系统状态取 statusName.<key> 的译文），不直接用接口里的 name（IN_REVIEW）
+    await waitFor(() => expect(tCalls.some(([k, o]) => k === 'confirm.title' && o?.status === 'statusName.in_review')).toBe(true));
+    expect(tCalls.some(([, o]) => o?.status === 'IN_REVIEW')).toBe(false);
   });
 
   it('shows the receiver and stops the previous run by default', async () => {

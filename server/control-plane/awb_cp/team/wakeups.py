@@ -400,6 +400,8 @@ class WakeupService:
                 raise _bad("provide at or after_seconds (1–31536000)")
             if interval or cron:
                 raise _bad("incompatible schedule fields")
+            if at is not None and at <= now:
+                raise _bad("choose a future time")
             next_fire = at or now + timedelta(seconds=after)
         elif kind == "every":
             if mode != "continuous" or interval < 60 or interval > MAX_SECONDS or at or after or cron:
@@ -736,6 +738,9 @@ class WakeupService:
             raise _bad("issue is closed")
         if w.disabled_at:
             raise _bad("turn the wakeup on first")
+        if w.mode == "once" and w.last_run_id:
+            # 只触发一次的规则已经触发过：派发时会丢掉这次输入（同 Multica），不能回 200 却什么都不做
+            raise _bad("this one-time wakeup has already fired; turn it on again first")
         if not self.authorized(session, issue.space_id, principal, session.get(tm.TeamEmployee, w.employee_id)):
             raise _forbidden()
         key = new_id("manual")

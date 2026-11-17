@@ -14,7 +14,7 @@ from awb_cp.team import channel_dingtalk
 from awb_cp.team import channel_engine as ce
 from awb_cp.team import channels
 from awb_cp.team import models as tm
-from awb_cp.team.core import iso, iso_after
+from awb_cp.team.core import TeamConflict, TeamError, TeamForbidden, iso, iso_after
 import team_harness
 from team_harness import TeamHarness
 
@@ -360,6 +360,51 @@ def test_message_that_cannot_start_a_run_is_not_left_in_the_chat(monkeypatch: py
     with x.h.ctx.session() as s:
         assert s.query(tm.TeamChatMessage).filter(tm.TeamChatMessage.content.contains("现在帮我看看")).count() == 0
         assert s.query(tm.TeamAttachment).count() == 0 and s.query(tm.TeamBlob).count() == 0
+
+
+@pytest.mark.parametrize(("reason", "text"), [
+    ("ssh_disabled", ce.SSH_DISABLED_TEXT),
+    ("target_unavailable", ce.TARGET_UNAVAILABLE_TEXT),
+    (None, ce.CHAT_INTERNAL_ERROR_TEXT),  # enqueue 没给原因：内部错误，不说「不在线」
+])
+def test_chat_refusal_says_why(monkeypatch: pytest.MonkeyPatch, reason: str | None, text: str) -> None:
+    x = setup()
+    bind(x, "u-alice", x.alice)
+    runs = x.h.ctx.services["runs"]
+    monkeypatch.setattr(runs, "enqueue", lambda *a, **kw: {"run_id": None, "reason": reason})
+    res = inbound(x, "现在帮我看看")
+    assert res["outcome"] != "ingested" and outbox(x)[-1]["text"] == text
+
+
+def test_chat_command_pending_is_not_offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    x = setup()
+    bind(x, "u-alice", x.alice)
+
+    def pending(*_a: object, **_kw: object) -> dict:
+        raise TeamConflict("a chat control command is pending", "team_chat_command_pending")
+
+    monkeypatch.setattr(x.h.ctx.services["runs"], "enqueue", pending)
+    assert inbound(x, "现在帮我看看")["outcome"] == "command_pending"
+    assert outbox(x)[-1]["text"] == ce.COMMAND_PENDING_TEXT
+
+
+@pytest.mark.parametrize(("error", "text"), [
+    (TeamError("no node", "agent_unavailable", status=422), ce.AGENT_OFFLINE_TEXT),
+    (TeamError("boom", "team_something_odd"), ce.ISSUE_DISPATCH_FAILED_TEXT),
+    (TeamForbidden("no", "invocation_not_allowed"), ce.INVOKE_DENIED_TEXT),
+])
+def test_issue_refusal_says_why(monkeypatch: pytest.MonkeyPatch, error: Exception, text: str) -> None:
+    x = setup()
+    bind(x, "u-alice", x.alice)
+
+    def refuse(*_a: object, **_kw: object) -> None:
+        raise error
+
+    monkeypatch.setattr(ce, "create_issue", refuse)
+    res = inbound(x, "/issue 修登录")
+    assert res["outcome"] != "ingested" and outbox(x)[-1]["text"] == text
+    with x.h.ctx.session() as s:
+        assert s.query(tm.TeamIssue).count() == 0
 
 
 def test_failed_run_reports_failure() -> None:

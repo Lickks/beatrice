@@ -5,12 +5,17 @@
  * - Solo 的目的地（会话、项目、新建对话、导入、设置）记下来切回 Solo，MainLayout 挂载时取走照原样处理
  */
 import { useCallback, useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
+
+import { toast } from '@/lib/toast';
 
 import { teamDeepLinkPath } from './nav';
 import { useJoinByShareLink } from './spaces/shareLinkJoin';
+import { useTeamSpaces } from './useTeamSpaces';
 
 export type DeepLinkPayload = Parameters<Parameters<Window['electronAPI']['onDeepLinkNavigate']>[0]>[0];
+type IssueDeepLink = Extract<DeepLinkPayload, { type: 'team-issue' }>;
 
 let soloHandoff: DeepLinkPayload | null = null;
 
@@ -21,19 +26,40 @@ export function takeSoloDeepLinkHandoff(): DeepLinkPayload | null {
   return payload;
 }
 
+/**
+ * 任务深链先看目标空间在不在自己的空间列表里（同 TeamLayout 的数据源）：不在就不导航，提示「任务不存在或已被删除」，留在原页面。
+ * 列表还没取到（冷启动）先记着，取到再判；取不到就一直记着，不导航。
+ */
 export function TeamDeepLinkHost() {
   const navigate = useNavigate();
   const join = useJoinByShareLink();
+  const { t } = useTranslation('teamIssues');
+  const spaces = useTeamSpaces();
+  const spacesRef = useRef(spaces);
+  spacesRef.current = spaces;
+  const pendingIssue = useRef<IssueDeepLink | null>(null);
+  const flushIssue = useCallback(() => {
+    const { loaded, spaces: list } = spacesRef.current;
+    const link = pendingIssue.current;
+    if (!link || !loaded) return;
+    pendingIssue.current = null;
+    if (list.some((s) => s.id === link.spaceId)) navigate(teamDeepLinkPath(link));
+    else toast.error(t('detail.notFound'));
+  }, [navigate, t]);
+  useEffect(() => flushIssue(), [flushIssue, spaces.loaded, spaces.spaces]);
   const handle = useCallback(
     (payload: DeepLinkPayload) => {
       if (payload.type === 'team-join') void join(payload.code);
-      else if (payload.type === 'team-issue' || payload.type === 'team-chat') navigate(teamDeepLinkPath(payload));
+      else if (payload.type === 'team-issue') {
+        pendingIssue.current = payload;
+        flushIssue();
+      } else if (payload.type === 'team-chat') navigate(teamDeepLinkPath(payload));
       else {
         soloHandoff = payload;
         navigate('/cc-agent');
       }
     },
-    [join, navigate],
+    [flushIssue, join, navigate],
   );
   useEffect(() => window.electronAPI.onDeepLinkNavigate(handle), [handle]);
   // 冷启动缓存的那条：Solo、Team 哪个外壳先挂谁取（同 MainLayout 的 pull-on-mount，ref 防严格模式取两次）

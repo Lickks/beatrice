@@ -67,6 +67,7 @@
     "issuesEmpty": "このプロジェクトにはまだタスクがありません",
     "issuesEmptyHint": "新しく作成するか、既存のタスクを移しましょう。",
     "addExistingIssue": "既存のタスクを追加",
+    "titleEmpty": "プロジェクト名は空にできません",
     "issueAdded": "プロジェクトに追加しました",
     "properties": "プロパティ",
     "descriptionPlaceholder": "プロジェクトの背景、目標、取り決めを書く…",
@@ -130,7 +131,7 @@
       "team_gitlab_repo_not_configured": "先にスペース設定の「コード」で GitLab に接続し、新規リポジトリを作るグループを設定してください。",
       "team_gitlab_repo_exists": "このグループには同じ名前のリポジトリがあります。別の名前にしてください。",
       "team_resource_duplicate": "このプロジェクトにはすでに共有フォルダーがあります。1 つのプロジェクトに 1 つだけです。",
-      "team_ssh_machine_forbidden": "SSH マシンを追加・変更できるのはスペースの owner / admin とプロジェクトリーダーだけです。",
+      "team_ssh_machine_forbidden": "SSH マシンを追加・変更できるのはスペースの owner / admin と、人間のプロジェクトリーダーだけです。",
       "team_ssh_login_failed": "このマシンにログインできません。アドレス・ポート・ユーザー・パスワードを確認してください：{{reason}}"
     },
     "svnUrl": "SVN の URL",
@@ -152,7 +153,8 @@
   },
   "create": {
     "titlePlaceholder": "プロジェクト名",
-    "descriptionPlaceholder": "このプロジェクトで何を達成しますか？"
+    "descriptionPlaceholder": "このプロジェクトで何を達成しますか？",
+    "titleRequired": "作成する前にプロジェクト名を入力してください"
   },
   "failure": {
     "resolveHost": "ホストを解決できません（{{host}}）",

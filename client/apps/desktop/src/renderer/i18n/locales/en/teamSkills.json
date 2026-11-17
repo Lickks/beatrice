@@ -34,7 +34,8 @@
   "fields": {
     "name": "Name",
     "description": "Description",
-    "content": "SKILL.md"
+    "content": "SKILL.md",
+    "nameTooLong": "The name can be up to {{max}} characters."
   },
   "common": {
     "cancel": "Cancel"

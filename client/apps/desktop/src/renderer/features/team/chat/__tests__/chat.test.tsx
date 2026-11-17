@@ -1643,6 +1643,18 @@ describe('chat next-prompt prediction & quick employee bar', () => {
     expect(boxText(box)).toBe('把超时改成 60 秒');
   });
 
+  it('「换一句」请求重新预测最新那条回复；服务端推 failed 时提示', async () => {
+    const { container } = openChat(qa);
+    await waitFor(() => expect(container.querySelector('[data-chat-prediction]')).not.toBeNull());
+    api.post.mockResolvedValue({ message_id: 'm2' });
+    fireEvent.click(screen.getByRole('button', { name: 'input.regeneratePrediction' }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/quick-actions/regenerate', { message_id: 'm2' }),
+    );
+    emit('chat:quick_actions', { chat_id: 'c1', message_id: 'm2', quick_actions: qa, failed: true });
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith('input.regeneratePredictionFailed'));
+  });
+
   it('no prediction while a turn is running', async () => {
     const { container } = openChat(qa);
     await waitFor(() => expect(container.querySelector('[data-chat-prediction]')).not.toBeNull());

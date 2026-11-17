@@ -453,6 +453,7 @@ export type DraftError =
   | 'missing_issue'
   | 'missing_agent'
   | 'missing_events'
+  | 'until_missing'
   | 'instruction_invalid'
   | 'future_time'
   | 'until_future';
@@ -567,6 +568,7 @@ export function buildWakeupInput(
     return { input: { ...base, kind: 'at', mode: 'once', at: at.toISOString() } };
   }
   if (d.condition === 'recurring') {
+    if (!d.until) return { error: 'until_missing' };
     const end = new Date(`${d.until}T23:59:59`);
     if (!Number.isFinite(end.getTime()) || end.getTime() <= now.getTime()) return { error: 'until_future' };
     const schedule =

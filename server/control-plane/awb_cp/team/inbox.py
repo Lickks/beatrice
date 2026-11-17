@@ -125,7 +125,7 @@ def item_views(session: Session, rows: list[tm.TeamInboxItem], *, preview: bool 
         key = (r.actor_type, r.actor_id)
         if key not in names:
             names[key] = _actor_name(session, r.actor_type, r.actor_id)
-        body = _preview(r.body or "") if preview and r.type == "new_comment" else (r.body or "")
+        body = _preview(r.body or "") if preview and r.type in ("new_comment", "mentioned") else (r.body or "")
         out.append({
             "id": r.id, "space_id": r.space_id, "recipient_id": r.recipient_id, "type": r.type,
             "severity": r.severity, "issue_id": r.issue_id, "title": r.title, "body": body,
@@ -300,8 +300,9 @@ def notify_subscribers(
 
 
 def _notify_mentions(session: Session, issue: tm.TeamIssue, mentions: list[Mention], *, actor_type: str,
-                     actor_id: str, skip: set[str], details: dict[str, Any]) -> None:
-    """@成员、@小队（展开成其中的真人）、@all（全体成员）各收一条 mentioned。"""
+                     actor_id: str, skip: set[str], details: dict[str, Any], body: str = "") -> None:
+    """@成员、@小队（展开成其中的真人）、@all（全体成员）各收一条 mentioned。``body`` 是评论正文（没有评论时留空），
+    和 new_comment 一样存全文，列表里再截成预览。"""
     recipients: set[str] = set()
     for m in mentions:
         if m.type == "member":
@@ -313,7 +314,7 @@ def _notify_mentions(session: Session, issue: tm.TeamIssue, mentions: list[Menti
             recipients.update(space_member_ids(session, issue.space_id))
     for uid in sorted(recipients - skip - {actor_id}):
         notify(session, space_id=issue.space_id, recipient_id=uid, type="mentioned", issue_id=issue.id,
-               title=issue.title, actor_type=actor_type, actor_id=actor_id, details=details)
+               title=issue.title, body=body, actor_type=actor_type, actor_id=actor_id, details=details)
 
 
 def _publish_batch(session: Session, space_id: str, counts: dict[str, int], **payload: Any) -> None:
@@ -505,7 +506,12 @@ def on_issue_updated(session: Session, issue: tm.TeamIssue, prev: dict[str, Any]
         notify_subscribers(session, issue, "assignee_changed", details=details,
                            exclude={x for x in (prev.get("assignee_id"), issue.assignee_id) if x}, **common)
     if "status" in changes:
-        notify_subscribers(session, issue, "status_changed",
+        # 同一次改动里被点名解阻的人已经单独收到 unblock_request（说清要他做什么）；再给他发状态变更，
+        # 收件箱按任务只显示最新一条，请求就被这条盖住了。照上面改派对新旧负责人的做法排除
+        unblock = issue.unblock_json or {}
+        asked = {unblock["owner_id"]} if "unblock_json" in changes and unblock.get("owner_type") == ACTOR_MEMBER \
+            and unblock.get("owner_id") else set()
+        notify_subscribers(session, issue, "status_changed", exclude=asked,
                            details=_str_details(**{"from": prev.get("status"), "to": issue.status}), **common)
         # 交回给人的状态：之前的「运行失败」自动归档；blocked 例外（工作还卡着，失败记录仍值得看）
         if issue.status != "blocked" and status_is_handoff(session, issue.space_id, issue.status):
@@ -535,7 +541,7 @@ def on_comment_created(session: Session, comment: tm.TeamComment, issue: tm.Team
     notify_subscribers(session, issue, "new_comment", body=comment.content, details=details,
                        actor_type=actor_type, actor_id=actor_id)
     _notify_mentions(session, issue, parse_mentions(comment.content), actor_type=actor_type, actor_id=actor_id,
-                     skip={actor_id}, details=details)
+                     skip={actor_id}, details=details, body=comment.content)
 
 
 def on_reaction_added(session: Session, reaction: tm.TeamReaction, target: Any, actor_type: str, actor_id: str,

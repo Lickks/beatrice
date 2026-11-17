@@ -106,7 +106,7 @@ def _ids(raw: Any, field: str) -> list[str]:
 def build_snapshot(session: Session, space_id: str, body: dict[str, Any]) -> dict[str, Any]:
     """按选中的 id 抄白名单字段。引用了没选进来的对象：可有可无的（Skill 挂载、项目负责人、工作流处理人、
     自动化的项目、上级目标）直接不带；缺了就装不起来的（小队 leader / 成员、自动化执行方、目标负责人）报
-    ``template_incomplete``，``data.missing`` 列出缺哪个、被谁引用。"""
+    ``template_incomplete``，``data.missing`` 列出缺哪个、被谁引用。员工挂着的 Skill 也属于缺了装不起来（required）。"""
     rows: dict[str, list[Any]] = {}
     for kind in KINDS:
         field = f"{_singular(kind)}_ids"
@@ -152,15 +152,16 @@ def build_snapshot(session: Session, space_id: str, body: dict[str, Any]) -> dic
         content["skills"].append({"key": keys[("skills", s.id)], "name": s.name, "description": s.description,
                                   "content": s.content, "files": [{"path": f.path, "content": f.content} for f in files]})
     for e in rows["employees"]:
-        mounted = session.scalars(select(tm.TeamEmployeeSkill.skill_id).where(
-            tm.TeamEmployeeSkill.employee_id == e.user_id, tm.TeamEmployeeSkill.enabled.is_(True)))
+        mounted = list(session.scalars(select(tm.TeamEmployeeSkill.skill_id).where(
+            tm.TeamEmployeeSkill.employee_id == e.user_id, tm.TeamEmployeeSkill.enabled.is_(True))))
         content["employees"].append({
             "key": keys[("employees", e.user_id)], "name": e.name, "avatar": e.avatar, "description": e.description,
             "instructions": e.instructions, "starters": list(e.starters_json or []), "engine": e.engine,
             "effort": e.effort, "max_concurrent": int(e.max_concurrent), "access": e.access,
             "memory_enabled": bool(e.memory_enabled),
             "ssh_enabled": bool(e.ssh_enabled), "docs_enabled": bool(e.docs_enabled),
-            "skill_keys": [k for sid in mounted if (k := keys.get(("skills", sid)))],
+            # 挂着的 Skill 没选进模板就是缺件（员工装起来少了能力），和小队成员一样报 template_incomplete
+            "skill_keys": [k for sid in mounted if (k := ref("skills", sid, "employees", e, required=True))],
             "env_keys": sorted(e.custom_env_json or {}),
         })
     for q in rows["squads"]:

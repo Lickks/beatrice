@@ -23,6 +23,7 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
 import { ActorMultiField, actorOption } from '../components/ActorField';
+import { LengthLimit } from '../components/LengthLimit';
 import { LoadFailed } from '../components/LoadStates';
 import { InstructionsEditor } from '../components/InstructionsEditor';
 import { StarterList, useShownStarters } from '../chat/StarterList';
@@ -32,11 +33,14 @@ import { filterSkills, type TeamSkill } from '../skills/skills';
 import { ACCESS_ICON, ACCESS_LEVELS } from './EmployeeBits';
 import { AvatarControl } from '@/components/avatar/AvatarControl';
 import {
+  concurrencyValid,
+  DESCRIPTION_MAX,
   ENGINE_LABEL,
   ENGINES,
   MAX_CONCURRENT,
   MAX_STARTERS,
   MIN_CONCURRENT,
+  NAME_MAX,
   type Access,
   type EmployeeDraft,
   type Engine,
@@ -397,33 +401,45 @@ export function ConcurrencyInput({
   disabled,
   onChange,
 }: {
+  /** NaN 表示输入框是空的或不是整数：表单挡住保存，不替用户夹取 */
   value: number;
   disabled?: boolean;
   onChange: (v: number) => void;
 }) {
   const { t } = useTranslation('teamEmployees');
-  // 输入框里的文字单独存：允许先清空再输新数字，离开输入框时回到当前有效值
+  const errorId = useId();
+  // 输入框里的文字单独存：允许先清空再输新数字；超范围时保留用户输入的原样，让人看见哪里不对
   const [text, setText] = useState(String(value));
-  useEffect(() => setText(String(value)), [value]);
+  useEffect(() => setText((prev) => (Number.isNaN(value) || Number(prev) === value ? prev : String(value))), [value]);
+  const invalid = !concurrencyValid(value);
   return (
-    <input
-      type="number"
-      aria-label={t('form.concurrency')}
-      min={MIN_CONCURRENT}
-      max={MAX_CONCURRENT}
-      value={text}
-      disabled={disabled}
-      onChange={(e) => {
-        setText(e.target.value);
-        const n = Math.round(Number(e.target.value));
-        if (e.target.value.trim() !== '' && Number.isFinite(n)) onChange(Math.min(MAX_CONCURRENT, Math.max(MIN_CONCURRENT, n)));
-      }}
-      onBlur={() => setText(String(value))}
-      className={cn(
-        FIELD_CLASS,
-        'h-8 w-24 border border-[var(--border-default)] px-3 text-13 outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60',
+    <div className="flex flex-col items-end gap-1">
+      <input
+        type="number"
+        aria-label={t('form.concurrency')}
+        aria-invalid={invalid || undefined}
+        aria-describedby={invalid ? errorId : undefined}
+        min={MIN_CONCURRENT}
+        max={MAX_CONCURRENT}
+        value={text}
+        disabled={disabled}
+        onChange={(e) => {
+          setText(e.target.value);
+          const n = e.target.value.trim() === '' ? Number.NaN : Number(e.target.value);
+          onChange(Number.isInteger(n) ? n : Number.NaN);
+        }}
+        className={cn(
+          FIELD_CLASS,
+          'h-8 w-24 border px-3 text-13 outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60',
+          invalid ? 'border-[var(--error-border)]' : 'border-[var(--border-default)]',
+        )}
+      />
+      {invalid && (
+        <p id={errorId} role="alert" className="text-12 text-[var(--error-fg)]">
+          {t('form.concurrencyRange', { min: MIN_CONCURRENT, max: MAX_CONCURRENT })}
+        </p>
       )}
-    />
+    </div>
   );
 }
 
@@ -446,6 +462,8 @@ export function IdentityFields({
 }) {
   const { t } = useTranslation('teamEmployees');
   const nameErrorId = useId();
+  const nameTooLong = value.name.length > NAME_MAX;
+  const descriptionTooLong = value.description.length > DESCRIPTION_MAX;
   return (
     <>
       <Field label={t('form.avatar')}>
@@ -458,10 +476,9 @@ export function IdentityFields({
           onChange={(v) => onChange({ name: v })}
           placeholder={t('form.namePlaceholder')}
           ariaLabel={t('form.name')}
-          maxLength={128}
           disabled={disabled}
           inputRef={nameRef}
-          error={nameTaken}
+          error={nameTaken || nameTooLong}
           aria-describedby={nameTaken ? nameErrorId : undefined}
           inputClassName={FIELD_CLASS}
         />
@@ -470,6 +487,7 @@ export function IdentityFields({
             {t('form.nameTaken', { name: value.name.trim() })}
           </p>
         )}
+        <LengthLimit value={value.name} max={NAME_MAX} message={t('form.nameTooLong', { max: NAME_MAX })} />
       </Field>
       <Field label={t('form.description')} hint={t('form.descriptionHint')}>
         <Textarea
@@ -477,12 +495,12 @@ export function IdentityFields({
           onChange={(v) => onChange({ description: v })}
           aria-label={t('form.description')}
           placeholder={t('form.descriptionPlaceholder')}
-          maxLength={255}
           rows={2}
           disabled={disabled}
+          error={descriptionTooLong}
           className={FIELD_CLASS}
         />
-        <span className="mt-1 block text-right text-11 tabular-nums text-[var(--text-secondary)]">{value.description.length} / 255</span>
+        <LengthLimit value={value.description} max={DESCRIPTION_MAX} message={t('form.descriptionTooLong', { max: DESCRIPTION_MAX })} />
       </Field>
     </>
   );

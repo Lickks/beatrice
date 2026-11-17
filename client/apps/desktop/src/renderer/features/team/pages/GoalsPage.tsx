@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { CreateGoalDialog } from '../goals/CreateGoalDialog';
+import { useGoalErrorText } from '../goals/GoalActionBits';
 import { GoalStatusIcon } from '../goals/GoalBits';
 import { groupGoals, useGoals } from '../goals/model';
 import { EmptyState } from '../inbox/EmptyState';
@@ -30,6 +31,7 @@ function Goals({ spaceId }: { spaceId: string }) {
   const { t } = useTranslation('teamGoals');
   const navigate = useNavigate();
   const { goals, loaded, error } = useGoals(spaceId);
+  const errorText = useGoalErrorText();
   const [creating, setCreating] = useState(false);
   const groups = groupGoals(goals);
   const empty = loaded && goals.length === 0;
@@ -49,7 +51,7 @@ function Goals({ spaceId }: { spaceId: string }) {
       actions={loaded && !empty && newButton('md')}
     >
       <div className="flex h-full flex-col gap-5 px-6 py-4">
-        {error && <p className="text-sm text-[var(--error-fg)]">{error}</p>}
+        {error && <p className="text-sm text-[var(--error-fg)]">{errorText(error)}</p>}
         {!loaded && <SkeletonRows rows={6} className="p-0" />}
         {empty && <EmptyState icon={Target} title={t('page.empty')} hint={t('page.emptyDescription')} action={newButton('sm')} />}
         {groups.map(({ group, goals: rows }) => (

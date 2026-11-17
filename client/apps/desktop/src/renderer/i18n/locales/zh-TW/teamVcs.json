@@ -99,6 +99,7 @@
       "unknown": "連接 GitLab 失敗，稍後再試",
       "token": "權杖無效或權限不足：需要帶 read_api 權限的存取權杖",
       "tokenRequired": "填一個存取權杖",
+      "urlRequired": "填 GitLab 的地址，例如 https://gitlab.example.com",
       "invalidUrl": "位址格式不對，填 https://gitlab.example.com 這樣的位址",
       "detail": "詳情"
     },

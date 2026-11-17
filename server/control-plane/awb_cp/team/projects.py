@@ -420,12 +420,10 @@ def _require_delete_role(session: Session, space_id: str, actor_type: str, actor
 
 
 def _require_machine_role(session: Session, project: tm.TeamProject, actor_type: str, actor_id: str) -> None:
-    """SSH 机器的凭证给项目里所有数字员工用：只有 owner / admin 和项目负责人能填、能改。数字员工按它的所有者判，
-    它自己是项目负责人也算。"""
+    """SSH 机器的凭证给项目里所有数字员工用：只有 owner / admin 和真人项目负责人能填、能改。数字员工按它的所有者判，
+    它自己当负责人不算（同工作流切换，只认真人负责人）。"""
     user_id = actor_id
     if actor_type == ACTOR_EMPLOYEE:
-        if project.lead_type == "employee" and project.lead_id == actor_id:
-            return
         emp = session.get(tm.TeamEmployee, actor_id)
         user_id = emp.owner_id if emp else ""
     if project.lead_type == "member" and project.lead_id == user_id:
@@ -616,6 +614,8 @@ def _insert_resource(
         ref = _new_repo(session, ctx, project, raw)
     else:
         ref = normalize_resource_ref(session, project.space_id, kind, raw)
+    if kind == "ssh" and not logged_in:
+        _require_machine_role(session, project, actor_type, actor_id)  # 先判权限，再判重
     _check_duplicate(session, project.id, kind, ref)
     if fields.get("position") is not None:
         position = parse_int(fields["position"], "position", lo=-INT32_MAX)
@@ -674,11 +674,14 @@ def update_resource(
             # 共享文件夹里有文件：换成别的就丢了；要换就加一个新资源、删掉旧的
             raise TeamError("a shared folder cannot be turned into another kind of resource or back; add a new "
                             "resource instead", "team_invalid")
+        project = _get_project(session, row.project_id)
+        if row.kind == "ssh":
+            _require_machine_role(session, project, actor_type, actor_id)  # 先判权限，再判重
         _check_duplicate(session, row.project_id, row.kind, ref, exclude_id=row.id)
         if row.kind == "ssh":
             old = dict(row.ref_json or {})
             same_login = all(old.get(k) == ref[k] for k in ("host", "port", "user", "auth"))
-            secret = _prepare_machine(session, ctx, _get_project(session, row.project_id), ref, _ssh_secret(fields),
+            secret = _prepare_machine(session, ctx, project, ref, _ssh_secret(fields),
                                       actor_type, actor_id, keep=(row.secret or "") if same_login else "")
             row.secret = secret
         row.ref_json = ref

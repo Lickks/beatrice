@@ -150,7 +150,16 @@ function quotaLabel(t: T, item: InboxItem, lang: string): string {
   return time ? t('labels.quota_warning', { pct, time }) : t('labels.quota_warning_soon', { pct });
 }
 
-export function detailLabel(t: T, item: InboxItem, statusName: StatusName, lang = 'en'): string {
+/** 按 id 从团队字典取成员 / 数字员工 / 小队的名字（ADR-0030）；字典里没有就返回空串 */
+export type ActorNameOf = (type: string, id: string) => string;
+
+/** 改派通知里新负责人的名字：字典里按 id 取得到就用字典的，取不到才用通知里存的快照 */
+function newAssigneeName(d: InboxItem['details'], nameOf?: ActorNameOf): string {
+  const fromDict = d.new_assignee_id ? nameOf?.(String(d.new_assignee_type ?? ''), String(d.new_assignee_id)) : '';
+  return fromDict || (d.new_assignee_name ? String(d.new_assignee_name) : '');
+}
+
+export function detailLabel(t: T, item: InboxItem, statusName: StatusName, lang = 'en', nameOf?: ActorNameOf): string {
   const d = item.details ?? {};
   const to = d.to != null ? String(d.to) : '';
   switch (item.type) {
@@ -159,12 +168,15 @@ export function detailLabel(t: T, item: InboxItem, statusName: StatusName, lang 
     case 'priority_changed':
       return to ? `${t('labels.set_priority_to')} ${priorityLabel(t, to)}` : t(`types.${item.type}`);
     case 'issue_assigned':
-    case 'assignee_changed':
-      return d.new_assignee_name
-        ? t('labels.assigned_to', { name: String(d.new_assignee_name) })
-        : t(`types.${item.type}`);
-    case 'unassigned':
-      return t('labels.removed_assignee');
+    case 'assignee_changed': {
+      const name = newAssigneeName(d, nameOf);
+      return name ? t('labels.assigned_to', { name }) : t(`types.${item.type}`);
+    }
+    case 'unassigned': {
+      // 改派给了别人：写新负责人；清空负责人才是「移除了负责人」
+      const name = newAssigneeName(d, nameOf);
+      return name ? t('labels.reassigned_to', { name }) : t('labels.removed_assignee');
+    }
     case 'quota_warning':
     case 'quota_exhausted':
       return quotaLabel(t, item, lang);
@@ -173,7 +185,8 @@ export function detailLabel(t: T, item: InboxItem, statusName: StatusName, lang 
     case 'due_date_changed':
       return to ? t('labels.set_due_date_to', { date: shortDate(to, lang) }) : t('labels.removed_due_date');
     case 'new_comment':
-      return item.body ? item.body.replace(/\s+/g, ' ').trim() : t('types.new_comment');
+    case 'mentioned':
+      return item.body ? item.body.replace(/\s+/g, ' ').trim() : t(`types.${item.type}`);
     case 'reaction_added':
       return d.emoji
         ? t(d.comment_id ? 'labels.reacted_to_comment' : 'labels.reacted_to_issue', { emoji: String(d.emoji) })
@@ -354,7 +367,7 @@ function InboxRow({
             )}
             {item.issue_identifier && <span className="mr-1.5 shrink-0">{item.issue_identifier}</span>}
             <span className="truncate">
-              {item.failed ? failureLabel(t, item.failure_text, lang) : detailLabel(t, item, statusName, lang)}
+              {item.failed ? failureLabel(t, item.failure_text, lang) : detailLabel(t, item, statusName, lang, catalog.actorName)}
             </span>
           </p>
           <span className={cn('flex items-center gap-2', LIST_ROW_TIME)}>
@@ -669,7 +682,8 @@ function InboxBody() {
   useReportNavigating((shown && groupKey(shown)) !== (selected && groupKey(selected)));
   const blank = loaded && grouped.length === 0;
   const statusName = useStatusName();
-  const selectedLabel = selected ? detailLabel(t, selected, statusName, i18n?.language) : '';
+  const catalog = useIssueCatalog();
+  const selectedLabel = selected ? detailLabel(t, selected, statusName, i18n?.language, catalog.actorName) : '';
   const detailOnly = narrow && !!(selected && (selected.issue_id || goalIdOf(selected)));
   // 切到别的页再回来，列表回到离开时的位置（Virtuoso 用的是这个外层滚动容器，直接滚它）
   useScrollRestore(`inbox:${spaceId}:${view}`, listEl, loaded);

@@ -787,6 +787,36 @@ def test_next_prompt_prediction_after_reply() -> None:
     assert parse_quick_actions("") == [] and parse_quick_actions("{}") == []
 
 
+def test_regenerate_quick_actions_for_the_latest_reply() -> None:
+    """手动重新生成（Multica regenerate）：只对最新一条正常回复；生成失败推 failed=True；有一轮在跑时 409。"""
+    replies = iter(['{"actions":[{"label":"第一次"}]}', '{"actions":[{"label":"第二次"}]}', "not json"])
+
+    def handler(node_id, method, params):
+        if "predict what the user will type next" not in str(params.get("prompt")):
+            return {"text": "标题"}
+        return {"text": next(replies)}
+
+    h = TeamHarness(node_handler=handler)
+    x = setup(h)
+    chat = new_chat(h, x)
+    _answer(h, x, chat, "q1", "a1")
+    first = api(h, "GET", f"/v1/chats/{chat['id']}/messages", x.alice)["messages"][-1]
+    path = f"/v1/chats/{chat['id']}/quick-actions/regenerate"
+    api(h, "POST", path, x.alice, {"message_id": first["id"]})
+    _join_quick_actions()
+    reply = api(h, "GET", f"/v1/chats/{chat['id']}/messages", x.alice)["messages"][-1]
+    assert [a["label"] for a in reply["quick_actions"]] == ["第二次"]
+    api(h, "POST", path, x.alice, {"message_id": first["id"]})
+    _join_quick_actions()
+    last = [p for _, _, p in events(h, type_="chat:quick_actions")][-1]
+    assert last["failed"] is True and [a["label"] for a in last["quick_actions"]] == ["第二次"]  # 失败不清掉原来的
+    assert api(h, "POST", path, x.bob, {"message_id": first["id"]}, status=403)["code"] == "team_chat_forbidden"
+    run_id = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "q2"})["run_id"]
+    assert api(h, "POST", path, x.alice, {"message_id": first["id"]}, status=409)["code"] == \
+        "team_chat_quick_actions_busy"
+    assert run_id
+
+
 def test_failed_reply_gets_no_quick_actions() -> None:
     h = TeamHarness(node_handler=lambda node_id, method, params: {"text": '{"actions":[{"label":"x"}]}'})
     x = setup(h)

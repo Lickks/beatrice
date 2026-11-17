@@ -35,7 +35,9 @@ export default function BulkBar({
   const [groupId, setGroupId] = useState("");
 
   const unassigned = picked.filter((row) => !row.home_node_id);
-  const suspendable = picked.filter((row) => lifecycleOf(row) !== (isAi(row) ? "archived" : "suspended"));
+  // 数字员工不能在账号管理里停用（服务端回 409），要到团队空间里归档；所选中的数字员工跳过
+  const suspendable = picked.filter((row) => !isAi(row) && lifecycleOf(row) !== "suspended");
+  const skippedAi = picked.filter((row) => isAi(row) && lifecycleOf(row) !== "archived").length;
   const resumable = picked.filter((row) => lifecycleOf(row) !== "active");
 
   const runBatch = async (verb: string, targets: OperatorRow[], fn: (row: OperatorRow) => Promise<unknown>) => {
@@ -133,7 +135,7 @@ export default function BulkBar({
       <ConfirmDialog
         open={dialog === "suspend"}
         title={`停用 ${suspendable.length} 个账号？`}
-        body={suspendable.some(isAi) ? `${CONFIRM_BODY.suspend}其中的数字员工会被归档，并取消它们在团队里排队和进行中的运行。` : CONFIRM_BODY.suspend}
+        body={skippedAi ? `${CONFIRM_BODY.suspend}所选中的 ${skippedAi} 个数字员工会跳过，要到团队空间里归档。` : CONFIRM_BODY.suspend}
         confirmLabel="确认停用"
         danger
         busy={busy}

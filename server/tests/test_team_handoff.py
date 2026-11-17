@@ -46,6 +46,7 @@ def test_stuck_in_progress_gets_one_correction_run_then_escalates() -> None:
         system = s.scalars(select(tm.TeamComment).where(tm.TeamComment.issue_id == "tis",
                                                         tm.TeamComment.author_type == "system")).all()
         assert len(system) == 1 and "stuck" in system[0].content
+        assert system[0].details_json == {"text": "escalation", "status": "in_progress"}
         inbox = s.scalars(select(tm.TeamInboxItem).where(tm.TeamInboxItem.type == "handoff_stalled")).all()
         assert [i.recipient_id for i in inbox] == [x.alice["id"]]
         assert inbox[0].severity == "action_required"

@@ -10,7 +10,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { isTeamIssueWindow } from '@/lib/secondaryWindow';
 
 import { loadMode, modeHomePath, resolveModePath } from './modeStore';
-import { teamSettingsPath, useTeamSpaceId } from './nav';
+import { teamPath, teamSettingsPath, useTeamSpaceId } from './nav';
 import { ONBOARDING_PATH } from './onboarding/onboardingCommon';
 import { TeamOnboarding } from './onboarding/TeamOnboarding';
 import { AutopilotDetailPage } from './pages/AutopilotDetailPage';
@@ -48,6 +48,12 @@ function OldSettingsRedirect() {
   return <Navigate to={to} replace />;
 }
 
+/** 不认识的子页面回本空间收件箱。用绝对路径：相对的 `inbox` 在 `automations` 下会拼成 `automations/inbox`，又进兜底，死循环。 */
+function UnknownPageRedirect() {
+  const spaceId = useTeamSpaceId();
+  return <Navigate to={teamPath(spaceId, 'inbox')} replace />;
+}
+
 export const teamRoute: RouteObject = {
   path: 'team/:spaceId',
   // 任务详情弹出窗（?teamIssueWindow=1）只渲染任务详情，没有导航栏
@@ -81,7 +87,7 @@ export const teamRoute: RouteObject = {
         { path: 'usage', element: <UsagePage /> },
         { path: 'settings', element: <OldSettingsRedirect /> },
         // 不认识的页面（版本切换后恢复了新版本才有的页面）回收件箱，不整页崩
-        { path: '*', element: <Navigate to="inbox" replace /> },
+        { path: '*', element: <UnknownPageRedirect /> },
       ],
     },
   ],

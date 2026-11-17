@@ -38,8 +38,8 @@ from awb_cp.team.core import (
     after_commit,
     ACTOR_MEMBER,
     LONG_TEXT_MAX,
-    TeamConflict,
     TeamContext,
+    TeamError,
     TeamForbidden,
     can_invoke_employee,
     display_name,
@@ -393,6 +393,8 @@ DROPPED, NEEDS_BINDING, INGESTED, FRESH_PENDING, CHAT_STARTED = (
     "dropped", "needs_binding", "ingested", "fresh_pending", "chat_started")
 ISSUE_USAGE, AGENT_OFFLINE, AGENT_ARCHIVED, INVOKE_DENIED = (
     "issue_usage", "agent_offline", "agent_archived", "invoke_denied")
+TARGET_UNAVAILABLE, SSH_DISABLED, COMMAND_PENDING, INTERNAL_ERROR = (
+    "target_unavailable", "ssh_disabled", "command_pending", "internal_error")
 
 
 @dataclass
@@ -415,9 +417,38 @@ class Result:
         return {k: v for k, v in self.__dict__.items() if v not in ("", False)}
 
 
+#: 引擎里抛出的原因码 → 结论。没列出来的码一律是内部错误，不冒充「不在线」。
+REFUSAL_OUTCOMES = {
+    "agent_unavailable": AGENT_OFFLINE,  # 员工没有节点 / 节点离线（/issue 路径，issues.py 抛的 TeamError）
+    "team_chat_employee_archived": AGENT_ARCHIVED,
+    "target_unavailable": TARGET_UNAVAILABLE,  # enqueue 的 blocked 原因：员工不存在或已归档
+    "ssh_disabled": SSH_DISABLED,  # enqueue 的 blocked 原因：SSH 工具关着，接 SVN 项目
+    "team_chat_command_pending": COMMAND_PENDING,  # 对话里还有没处理完的原生命令
+}
+
+
+def refused(error: TeamError) -> Result:
+    """这条消息发不进去时的结论：权限、原因码对得上的各给一句，其余记成内部错误。"""
+    if isinstance(error, TeamForbidden):
+        return Result(INVOKE_DENIED, "invoke_denied", detail=error.code)
+    outcome = REFUSAL_OUTCOMES.get(error.code)
+    if outcome is None:
+        log.warning("channel message failed inside the engine: %s", error.code)
+        outcome = INTERNAL_ERROR
+    return Result(outcome, drop_reason=error.code if outcome in (TARGET_UNAVAILABLE, SSH_DISABLED) else "",
+                  detail=error.code)
+
+
+#: 这几种是「现在处理不了」的状态通知：群里只发进会话，不引用、不 @ 这条（可能是在回之前积压的输入）
+STATUS_NOTICES = (AGENT_OFFLINE, AGENT_ARCHIVED, TARGET_UNAVAILABLE, SSH_DISABLED, COMMAND_PENDING)
+
 # 文案照 Multica（钉钉、泛微适配器的回复，中文取 multica fork 泛微那一份），智能体 → 数字员工、工作区 → 团队空间
 AGENT_OFFLINE_TEXT = "⚠️ 数字员工不在线，这条消息暂时不会被处理。"
 ARCHIVED_TEXT = "⚠️ 这名数字员工已归档，无法回复。请联系团队空间管理员。"
+TARGET_UNAVAILABLE_TEXT = "⚠️ 这名数字员工现在接不了消息。请联系团队空间管理员。"
+SSH_DISABLED_TEXT = "⚠️ 这名数字员工的「SSH 工具」已关闭，接不了这个 SVN 项目的消息。请联系它的所有者开启。"
+COMMAND_PENDING_TEXT = "⚠️ 数字员工还在处理上一条操作，这条消息请稍后再发。"
+CHAT_INTERNAL_ERROR_TEXT = "⚠️ 内部出错，这条消息没能处理，请再试一次。"
 FRESH_PENDING_TEXT = "✅ 已清空上下文，下一条消息会重新开始。"
 CHAT_STARTED_TEXT = "✅ 已开始新的 Beatrice 对话，下一条消息会进入这个对话。"
 ISSUE_USAGE_TEXT = "请带上任务标题：\n\n`/issue <标题>`\n\n`[描述]`（可选，另起一行）"
@@ -450,6 +481,14 @@ def reply_text(res: Result, channel_type: str, command_text: str) -> str:
         return ARCHIVED_TEXT
     if res.outcome == AGENT_OFFLINE:
         return AGENT_OFFLINE_TEXT
+    if res.outcome == TARGET_UNAVAILABLE:
+        return TARGET_UNAVAILABLE_TEXT
+    if res.outcome == SSH_DISABLED:
+        return SSH_DISABLED_TEXT
+    if res.outcome == COMMAND_PENDING:
+        return COMMAND_PENDING_TEXT
+    if res.outcome == INTERNAL_ERROR:
+        return ISSUE_DISPATCH_FAILED_TEXT if parse_issue_command(command_text) is not None else CHAT_INTERNAL_ERROR_TEXT
     if res.outcome == FRESH_PENDING:
         return FRESH_PENDING_TEXT
     if res.outcome == CHAT_STARTED:
@@ -526,6 +565,10 @@ class Router:
                 res, after = self._process(session, msg, bare_fresh=bare_fresh, start_chat=start_chat)
                 if token:
                     self._mark(session, msg, token)
+        except TeamError as error:  # 流水线里没单独接住的（附件存不下……）也要回一句，两个适配器都从这里出去
+            if token:
+                self._release(msg, token)
+            res, after = refused(error), None
         except Exception:
             if token:
                 self._release(msg, token)
@@ -658,12 +701,8 @@ class Router:
                 content = name_media(content, list(zip(media, attachment_ids)))[:LONG_TEXT_MAX]
                 sent = chats.send(session, chat, user_id, content, attachment_ids or None,
                                   force_fresh=msg.force_fresh or route.pending_fresh)
-        except TeamConflict as error:
-            if error.code == "team_chat_employee_archived":
-                return Result(AGENT_ARCHIVED), None
-            return Result(AGENT_OFFLINE, detail=error.code), None
-        except TeamForbidden:
-            return Result(INVOKE_DENIED, "invoke_denied"), None
+        except TeamError as error:
+            return refused(error), None
         route.pending_fresh, route.updated_at = False, iso()
         if hook is not None:
             _run_hook(session, hook.on_appended, inst, msg)
@@ -710,9 +749,9 @@ class Router:
             with session.begin_nested():
                 issue = create_issue(session, self.ctx, space_id=inst.space_id, actor_type=ACTOR_MEMBER,
                                      actor_id=user_id, fields=fields, allow_duplicate=False)
-        except TeamConflict as error:
+        except TeamError as error:
             if error.code != "active_duplicate_issue":
-                return Result(AGENT_OFFLINE, detail=error.code)
+                return refused(error)
             dup = (error.data or {}).get("issue") or {}
             ident = dup.get("identifier", "")
             return Result(INGESTED, issue_identifier=ident, issue_title=dup.get("title", ""), issue_duplicate=True,
@@ -751,7 +790,7 @@ class Router:
                               quote=visible[:QUOTE_CHARS],
                               direct_user_id=msg.sender_id if res.outcome == NEEDS_BINDING and msg.chat_type == GROUP
                               else "")
-        if res.outcome in (AGENT_OFFLINE, AGENT_ARCHIVED) and msg.chat_type == GROUP:
+        if res.outcome in STATUS_NOTICES and msg.chat_type == GROUP:
             # 状态通知只发进会话，不引用、不 @ 这条（Multica：可能是在回之前积压的输入）
             out.reply_to = out.quote = out.sender_name = ""
 

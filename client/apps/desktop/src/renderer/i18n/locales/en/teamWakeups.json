@@ -223,7 +223,9 @@
     "other_blocked": "Becomes blocked",
     "missing_value": "Choose a value.",
     "missing_issue": "Choose an issue.",
-    "assignee_comment_hint": "{{name}} is the assignee and already runs on comments."
+    "assignee_comment_hint": "{{name}} is the assignee and already runs on comments.",
+    "until_missing": "Pick an end date for the recurring check.",
+    "untilHint": "Required. It stops at the end of this day. Defaults to 7 days from now; you can change it."
   },
   "system": {
     "badge": "System",

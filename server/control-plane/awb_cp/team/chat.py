@@ -26,7 +26,11 @@
 下一句预测（输入框灰字提示，照 Solo 的输入框推荐；事件和字段沿用 Multica 追问建议的名字 ``quick_actions``）：一轮正常回复写下后
 ``chat:done`` 带 ``quick_actions_pending``，提交后在后台用平台辅助模型（数字员工归属节点的 ``team_oneshot``，和起标题同一条路）
 按最近几条消息预测用户的下一句话，只留 1 条，写进回复的 ``quick_actions``（``prompt`` 就是那句话）、推 ``chat:quick_actions``；
-生成失败也推一次（空列表）让桌面收起占位，手动重新生成失败时带 ``failed``。
+生成失败也推一次（空列表）让桌面收起占位。用户可以对最新一条回复手动重新生成（照 Multica regenerate，见下），
+手动重新生成失败时带 ``failed``。
+
+- ``POST   /team/v1/chats/{id}/quick-actions/regenerate``  ``{message_id}`` 重新预测这条回复之后的下一句；
+  要能调用该员工；不是最新回复、还有一轮在跑或排队、同一对话已在生成时回 409
 
 停止走 ``POST /team/v1/runs/{id}/cancel``：发起人停掉一轮还没产出任何执行记录的运行时，那条用户消息
 删掉、内容记进 ``team_chat_draft_restores`` 并随 ``chat:done.restored`` 推给桌面；桌面放进输入框后再 DELETE 那条记录，
@@ -34,7 +38,8 @@
 
 在任务页「问员工」发起的对话，第一条消息开头是任务引用 ``[UX-16 标题](mention://issue/<id>)``，
 对话视图据此给出 ``issue_id``（桌面列表标任务图标、任务页接着这段对话）。标题和普通对话一样按用户原话起，
-不用任务名当标题：同一个任务下可能有好几段对话，标题要能分辨它们问的是什么。员工读到引用自己用 issue_get 取任务。
+不用任务名当标题：同一个任务下可能有好几段对话，标题要能分辨它们问的是什么。带引用的那条消息，提示词里直接附上
+任务标题、状态、描述和附件清单（``prompts._referenced_issue``），评论和运行员工自己用 issue_get 取。
 """
 
 from __future__ import annotations
@@ -691,8 +696,9 @@ class ChatService:
 
     # ---------------- 下一句预测 ----------------
 
-    def generate_quick_actions(self, message_id: str) -> bool:
-        """给一条回复预测用户的下一句（Multica GenerateChatQuickActionsForTask 的流程）。成败都推 ``chat:quick_actions``。"""
+    def generate_quick_actions(self, message_id: str, *, manual: bool = False) -> bool:
+        """给一条回复预测用户的下一句（Multica GenerateChatQuickActionsForTask 的流程）。成败都推 ``chat:quick_actions``；
+        ``manual``（用户点了重新生成）时没生成出来带 ``failed``，桌面据此提示。"""
         with self.ctx.session() as session:
             target = session.get(tm.TeamChatMessage, message_id)
             chat = session.get(tm.TeamChat, target.chat_id) if target else None
@@ -737,10 +743,25 @@ class ChatService:
                 target.quick_actions_json = actions
             _publish_chat(session, chat, "chat:quick_actions", {
                 "chat_id": chat.id, "run_id": target.run_id, "message_id": target.id,
-                "quick_actions": target.quick_actions_json or [], "failed": False})
+                "quick_actions": target.quick_actions_json or [], "failed": manual and not actions})
         return bool(actions)
 
-    def generate_quick_actions_async(self, chat_id: str, message_id: str) -> bool:
+    def regenerate_quick_actions(self, session: Session, chat: tm.TeamChat, user_id: str, message_id: Any) -> None:
+        """手动重新生成前的校验（Multica RegenerateChatQuickActions）：和发消息同一道调用权限，只对最新一条正常回复，
+        这段对话没有在跑 / 排队的运行（新回复马上会替换它）。真正生成由调用方在提交后起后台线程。"""
+        require_chat_writable(session, chat, user_id)
+        target = session.get(tm.TeamChatMessage, str(message_id or ""))
+        if target is None or target.chat_id != chat.id:
+            raise TeamNotFound("message not found", "team_chat_message_not_found")
+        latest = session.scalars(select(tm.TeamChatMessage).where(
+            tm.TeamChatMessage.chat_id == chat.id, tm.TeamChatMessage.role == "assistant")
+            .order_by(tm.TeamChatMessage.created_at.desc(), tm.TeamChatMessage.id.desc())).first()
+        if latest is None or latest.id != target.id or not _is_plain_reply(target):
+            raise TeamConflict("a newer reply arrived, refresh that one instead", "team_chat_quick_actions_stale")
+        if chat_runs(session, chat.id, PENDING + ACTIVE):
+            raise TeamConflict("still working, try again in a moment", "team_chat_quick_actions_busy")
+
+    def generate_quick_actions_async(self, chat_id: str, message_id: str, *, manual: bool = False) -> bool:
         """后台生成；同一对话已有一次在跑、或全进程并发已满就不起（并收起占位）。"""
         with self._qa_lock:
             admitted = chat_id not in self._qa_chats and len(self._qa_chats) < QA_MAX_CONCURRENT
@@ -752,7 +773,7 @@ class ChatService:
 
         def run() -> None:
             try:
-                self.generate_quick_actions(message_id)
+                self.generate_quick_actions(message_id, manual=manual)
             except Exception:  # noqa: BLE001
                 log.exception("chat quick actions crashed for %s", message_id)
             finally:
@@ -1249,6 +1270,16 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             own_chat(session, chat_id, user["id"])
         return ok(service.regenerate_title(chat_id, locale))
+
+    @router.post("/v1/chats/{chat_id}/quick-actions/regenerate")
+    def regenerate_quick_actions(chat_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                                 user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            chat = own_chat(session, chat_id, user["id"])
+            service.regenerate_quick_actions(session, chat, user["id"], body.get("message_id"))
+        if not service.generate_quick_actions_async(chat_id, str(body["message_id"]), manual=True):
+            raise TeamConflict("suggestions are already being generated", "team_chat_quick_actions_busy")
+        return ok({"message_id": body["message_id"]})
 
     @router.get("/v1/spaces/{space_id}/chat-pinned-employees")
     def list_pinned_employees(space_id: str, user: dict = Depends(current_user)) -> Any:

@@ -46,6 +46,8 @@ import { HumanImpact, humanDeleteBlock, spaceLink } from "./teamParts";
 import { TABS, type ConfirmKind, type DetailCtx, type NodeMoveMode, type QuotaKind, type Tab } from "./types";
 import UsageTab from "./UsageTab";
 
+const TEAM_SIDE_HINT = "到团队空间里操作";
+
 export default function OperatorDetail({
   token,
   operator,
@@ -177,12 +179,14 @@ export default function OperatorDetail({
   const nodeName = operator.home_node_name || nodeLabelOf(nodes, operator.home_node_id || "") || "未分配节点";
 
   const aiBusy = (operator.employee?.active_runs ?? 0) > 0;
+  // 团队空间里还在用的数字员工：归档、删除到团队空间里做；遗留员工（团队空间已删）在这里照常删除
+  const teamOwned = ai && !orphan;
   const spaces = operator.team?.spaces ?? [];
   const menu: MenuItem[] = [
     ...(orphan ? [] : ai
       ? [
           { key: "active", label: "恢复员工", disabled: busy || life === "active", onClick: () => void setLife("active") },
-          { key: "archived", label: "归档员工", disabled: busy || life === "archived", onClick: () => setConfirm("archive") },
+          { key: "archived", label: "归档员工", disabled: busy || life === "archived" || teamOwned, reason: teamOwned ? TEAM_SIDE_HINT : undefined, onClick: () => setConfirm("archive") },
         ]
       : [
           { key: "active", label: "恢复启用", disabled: busy || life === "active", onClick: () => void setLife("active") },
@@ -194,7 +198,7 @@ export default function OperatorDetail({
       : { key: "assign", label: "分配到节点…", disabled: aiBusy, reason: "员工还有运行在排队或进行中，先在团队里停掉", onClick: () => setMoveMode("assign") },
     { key: "stop", label: "仅停止运行时…", disabled: busy || !!nodeError, reason: nodeError ? "归属节点不可用" : undefined, onClick: () => setConfirm("stop") },
     { key: "cleanup", label: "清理节点数据…", danger: true, divider: true, disabled: busy || !assigned, reason: assigned ? undefined : "还没有分配归属节点", onClick: () => setConfirm("cleanup") },
-    { key: "delete", label: ai ? "删除员工…" : "永久删除…", danger: true, disabled: busy || !!deleteBlock, reason: deleteBlock, onClick: () => setConfirm("delete") },
+    { key: "delete", label: ai ? "删除员工…" : "永久删除…", danger: true, disabled: busy || !!deleteBlock || teamOwned, reason: teamOwned ? TEAM_SIDE_HINT : deleteBlock, onClick: () => setConfirm("delete") },
   ];
 
   return (
@@ -314,9 +318,9 @@ export default function OperatorDetail({
       />
       <ConfirmDialog
         open={confirm === "archive"}
-        title={ai ? `归档员工 ${title}？` : `归档 ${operator.username}？`}
-        body={ai ? AI_CONFIRM_BODY.archive : <>{CONFIRM_BODY.archive}<HumanImpact team={operator.team} /></>}
-        confirmLabel={ai ? "确认归档员工" : "确认归档"}
+        title={`归档 ${operator.username}？`}
+        body={<>{CONFIRM_BODY.archive}<HumanImpact team={operator.team} /></>}
+        confirmLabel="确认归档"
         danger
         busy={busy}
         onConfirm={() => { setConfirm(null); void setLife("archived"); }}
@@ -336,7 +340,7 @@ export default function OperatorDetail({
         open={confirm === "delete"}
         title={ai ? `删除员工 ${title}` : "永久删除账号"}
         body={ai
-          ? (orphan ? "所在团队空间已删除，只清理节点上的 Linux 用户和工位，不可恢复。归属节点离线时删不掉，等节点恢复后再删。" : `${AI_CONFIRM_BODY.delete}归属节点离线时删不掉，等节点恢复后再删。`)
+          ? "所在团队空间已删除，只清理节点上的 Linux 用户和工位，不可恢复。归属节点离线时删不掉，等节点恢复后再删。"
           : "账号连同归属节点上的全部数据（工作区文件、会话记录、Linux 用户）一并永久删除，不可恢复。归属节点离线时删不掉，等节点恢复后再删。"}
         confirmLabel={ai ? "删除员工" : "永久删除"}
         danger

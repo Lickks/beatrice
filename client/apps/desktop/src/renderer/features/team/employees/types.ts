@@ -10,6 +10,16 @@ export const ENGINE_LABEL: Record<Engine, string> = { claude: 'Claude Code', cod
 export const MAX_STARTERS = 3;
 export const MIN_CONCURRENT = 1;
 export const MAX_CONCURRENT = 50;
+/** 与服务端 awb_cp/team/employees.py 的 MAX_NAME / MAX_DESCRIPTION 一致；超了前端直接挡住，不静默截断 */
+export const NAME_MAX = 128;
+export const DESCRIPTION_MAX = 255;
+
+/** 并发上限是 1 到 50 的整数；超范围不夹取，表单提示并挡住保存（NaN 表示输入框是空的或不是整数） */
+export const concurrencyValid = (n: number) => Number.isInteger(n) && n >= MIN_CONCURRENT && n <= MAX_CONCURRENT;
+
+/** 名称或描述超过上限（按输入框里的字数算） */
+export const identityTooLong = (v: { name: string; description: string }) =>
+  v.name.length > NAME_MAX || v.description.length > DESCRIPTION_MAX;
 
 export interface Starter {
   label: string;
@@ -54,6 +64,8 @@ export interface TeamEmployee {
   skills: EmployeeSkill[];
   archived_at: string | null;
   archived_by: string | null;
+  /** 已删除的员工只在团队字典里（`include_deleted=true`）出现，选择器等列表里没有 */
+  deleted_at?: string | null;
   created_at: string;
   updated_at: string;
   can_manage?: boolean;

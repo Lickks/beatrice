@@ -132,7 +132,8 @@
       "review": "프런트엔드 풀 리퀘스트 검토",
       "research": "경쟁사를 조사하고 결론 정리",
       "assistant": "팀의 프로젝트 기획과 작성 지원"
-    }
+    },
+    "fixLimits": "범위를 벗어난 항목이 있습니다. 고쳐야 만들 수 있습니다."
   },
   "form": {
     "name": "이름",
@@ -166,7 +167,10 @@
     "skillSearch": "skill 검색…",
     "skillNoMatch": "일치하는 skill이 없습니다.",
     "nameTaken": "이 팀 스페이스에 이미 「{{name}}」(이)라는 디지털 직원이 있습니다. 다른 이름을 쓰세요.",
-    "startersPreview": "새 대화 미리보기"
+    "startersPreview": "새 대화 미리보기",
+    "nameTooLong": "이름은 {{max}}자까지 입력할 수 있습니다.",
+    "descriptionTooLong": "설명은 {{max}}자까지 입력할 수 있습니다.",
+    "concurrencyRange": "{{min}}에서 {{max}} 사이의 정수를 입력하세요."
   },
   "tabs": {
     "overview": "개요",
@@ -246,7 +250,8 @@
     "mcpRedacted": "구성됨(소유자와 팀 스페이스 owner / admin만 볼 수 있음).",
     "nameTaken": "이름이 중복되었습니다. 바꾸면 자동 저장됩니다",
     "needName": "이름을 비울 수 없습니다. 입력하면 자동 저장됩니다",
-    "needModel": "모델을 선택하면 자동 저장됩니다"
+    "needModel": "모델을 선택하면 자동 저장됩니다",
+    "fixLimits": "범위를 벗어난 항목이 있습니다. 고쳐야 저장됩니다."
   },
   "transfer": {
     "title": "{{name}} 소유권 이전",

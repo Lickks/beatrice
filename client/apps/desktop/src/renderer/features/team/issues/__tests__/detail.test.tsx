@@ -857,6 +857,22 @@ describe('label activity, run chip and system comments', () => {
     expect(screen.queryByRole('button', { name: 'comment.showLog' })).toBeNull();
   });
 
+  it('renders the platform sentence of a stuck-issue notice from its details, not the English content', () => {
+    render(
+      <Timeline
+        issue={ISSUE}
+        entries={[comment({ id: 'k4', thread_root_id: 'k4', author_type: 'system', author_id: '', type: 'system',
+          content: 'This issue is stuck: ...', details: { text: 'escalation', status: 'in_progress' } })]}
+        runs={[]}
+        supplements={{}}
+        onChanged={() => {}}
+      />,
+    );
+    const body = document.querySelector('[data-comment-content="k4"]')?.textContent ?? '';
+    expect(body).toContain('platform.escalation');
+    expect(body).not.toContain('This issue is stuck');
+  });
+
   it('releases the retry button once the request returns, so the failed card does not spin forever', async () => {
     post.mockClear();
     post.mockResolvedValue({});

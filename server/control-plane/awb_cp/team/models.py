@@ -467,7 +467,8 @@ class TeamComment(ControlBase):
     #: member / employee / system
     author_type: Mapped[str] = mapped_column(String(16), nullable=False)
     author_id: Mapped[str] = _id()
-    content: Mapped[str] = mapped_column(Text, nullable=False)
+    #: 上限 64 KiB（comments.MAX_CONTENT_BYTES），MySQL 的 TEXT 只到 65535 字节，所以用 MEDIUMTEXT
+    content: Mapped[str] = mapped_column(_LONG_TEXT, nullable=False)
     #: comment / status_change / progress_update / system
     type: Mapped[str] = mapped_column(String(32), nullable=False, default="comment")
     #: 直接回复的那条评论（线程根递归求得）
@@ -484,6 +485,8 @@ class TeamComment(ControlBase):
     quick_action_id: Mapped[str | None] = _id(nullable=True)
     #: 作者「这次不触发」的数字员工
     suppressed_employee_ids_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
+    #: 平台写的句子的文案 key + 参数（界面按语言渲染）；content 照旧是英文原文；人写的为空
+    details_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("1"))
     deleted_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
@@ -1761,6 +1764,8 @@ class TeamGoalUpdate(ControlBase):
     #: system：submitted / evaluation_failed / achieved / reopened / cancelled / goal_changed / paused / resumed /
     #: question / escalated / ladder / merge_requested / merge_review_failed / merged / merge_failed
     event: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    #: 系统记录的文案 key + 参数（界面按语言渲染）；content 照旧是英文原文，老记录由启动回填
+    details_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 

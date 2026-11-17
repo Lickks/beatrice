@@ -121,6 +121,9 @@ export const chatApi = {
       locale: titleLocale(),
     }),
   read: (id: string) => teamApi.post<TeamChat>(`/team/v1/chats/${id}/read`),
+  /** 重新预测最新那条回复之后的下一句（结果经 chat:quick_actions 推回来） */
+  regenerateQuickActions: (id: string, messageId: string) =>
+    teamApi.post<{ message_id: string }>(`/team/v1/chats/${id}/quick-actions/regenerate`, { message_id: messageId }),
   regenerateTitle: (id: string) =>
     teamApi.post<{ title: string | null; reason: string | null }>(`/team/v1/chats/${id}/title/regenerate`, {
       locale: titleLocale(),

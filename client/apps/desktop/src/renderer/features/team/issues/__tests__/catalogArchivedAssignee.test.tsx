@@ -27,7 +27,8 @@ function Probe() {
 describe('任务字典里的数字员工名字', () => {
   it('已归档员工的名字照样能按 id 取到，选择器里不再给他', async () => {
     api.get.mockImplementation(async (path: string) => {
-      if (path.endsWith('/employees?include_archived=true')) {
+      // 选择器拉 include_archived；名字字典另拉一份带 include_deleted 的（已删除的也留名字）
+      if (path.endsWith('/employees?include_archived=true') || path.endsWith('/employees?include_archived=true&include_deleted=true')) {
         return [
           { id: 'e1', name: 'Eve', avatar: '', owner_id: 'u1', archived_at: null, can_invoke: true },
           { id: 'e2', name: 'Archived Bot', avatar: '', owner_id: 'u1', archived_at: '2026-11-01T00:00:00Z', can_invoke: false },

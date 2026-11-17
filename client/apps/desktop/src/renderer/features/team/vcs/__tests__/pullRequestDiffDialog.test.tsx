@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
@@ -37,6 +37,22 @@ describe('PullRequestDiffDialog', () => {
     expect(api.get).toHaveBeenCalledWith('/team/v1/issues/i1/pull-requests/pr1/diff');
     expect(screen.getByText('diff.truncated')).toBeTruthy();
     expect(screen.getByText('diff.openInGitlab')).toBeTruthy();
+  });
+
+  it('shows the GitLab link even when the diff is complete, and opens web_url with it', async () => {
+    const openExternal = vi.fn();
+    (window as unknown as { electronAPI: unknown }).electronAPI = { openExternal };
+    api.get.mockResolvedValue({
+      files: [{ old_path: 'acc.py', new_path: 'acc.py', status: 'modified', diff: '@@ -1 +1 @@\n-old\n+new\n', too_large: false }],
+      truncated: false,
+      web_url: PR.html_url,
+    });
+    render(<PullRequestDiffDialog issueId="i1" pr={PR} open onOpenChange={() => {}} />);
+    expect(await screen.findAllByText('acc.py')).not.toHaveLength(0);
+    expect(screen.queryByText('diff.truncated')).toBeNull();
+    fireEvent.click(screen.getByText('diff.openInGitlab').closest('button') as HTMLButtonElement);
+    expect(openExternal).toHaveBeenCalledWith(PR.html_url);
+    delete (window as unknown as { electronAPI?: unknown }).electronAPI;
   });
 
   it('does not fetch while closed', () => {

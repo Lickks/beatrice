@@ -14,9 +14,36 @@ import { goalKeys } from '../query/pageQueries';
 import { goalApi } from './goalApi';
 
 /** 达成条件缺失给人话，其余原样 */
+/** 目标接口会报的错误码（server/control-plane/awb_cp/team/goals.py 与 goal_engine.py）；每个码在 teamGoals.json 的 error 下都有一句中文 */
+export const GOAL_ERROR_CODES = new Set([
+  'team_goal_not_found',
+  'team_goal_forbidden',
+  'team_invoke_forbidden',
+  'team_goal_owner_invalid',
+  'team_goal_done_when_required',
+  'team_goal_budget_invalid',
+  'team_goal_budget_exceeded',
+  'team_goal_status_invalid',
+  'team_goal_already_paused',
+  'team_goal_not_paused',
+  'team_goal_overdue',
+  'team_goal_ledger_not_found',
+  'team_goal_ledger_invalid',
+  'team_goal_not_evaluation',
+  'team_goal_not_in_iteration',
+  'team_goal_next_not_owner',
+  'team_goal_next_invalid',
+  'team_goal_engine_unavailable',
+  'team_goal_invalid',
+]);
+
+/** 服务端报错 → 一句中文。码不在表里（或不是团队接口的错）就给通用一句，英文原文不显示。 */
 export function useGoalErrorText() {
   const { t } = useTranslation('teamGoals');
-  return (e: unknown) => (decodeTeamError(e).code === 'team_goal_done_when_required' ? t('error.doneWhenRequired') : e instanceof Error ? e.message : String(e));
+  return (e: unknown) => {
+    const { code } = decodeTeamError(e);
+    return t(GOAL_ERROR_CODES.has(code) ? `error.${code}` : 'error.generic');
+  };
 }
 
 /** 执行一个动作：忙碌态、报错文案、成功后让目标详情 / 列表重取。run 返回是否成功。 */

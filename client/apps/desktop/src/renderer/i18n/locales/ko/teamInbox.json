@@ -95,6 +95,7 @@
     "set_priority_to": "우선순위 변경:",
     "assigned_to": "{{name}}에게 할당",
     "removed_assignee": "담당자 해제",
+    "reassigned_to": "담당자를 {{name}}(으)로 변경",
     "set_start_date_to": "시작일을 {{date}}(으)로 설정",
     "removed_start_date": "시작일 삭제",
     "set_due_date_to": "마감일을 {{date}}(으)로 설정",

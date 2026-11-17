@@ -34,8 +34,10 @@ import { EmployeeForm, employeeError, isNameTaken, type EmployeeError } from '..
 import {
   EMPTY_DRAFT,
   draftOf,
+  concurrencyValid,
   draftPayload,
   employeeApi,
+  identityTooLong,
   type DraftMessage,
   type DraftSession,
   type DraftSessionSummary,
@@ -306,7 +308,8 @@ export function CreateEmployeePage() {
   const missingName = !draft.name.trim();
   const missingAvatar = !draft.avatar;
   const missingModel = !draft.model;
-  const blocked = missingName || missingAvatar || nameTaken || missingModel;
+  const overLimit = identityTooLong(draft) || !concurrencyValid(draft.max_concurrent);
+  const blocked = missingName || missingAvatar || nameTaken || overLimit || missingModel;
 
   // 从小队进来：小队 › 小队名 › 新建数字员工（小队名取小队详情的缓存，没取到先只给「小队」）
   const crumbs: Crumb[] = squadId
@@ -381,12 +384,14 @@ export function CreateEmployeePage() {
                 </p>
               ) : (
                 blocked && (
-                  <span className={cn('text-12', nameTaken && !missingName ? 'text-[var(--error-fg)]' : 'text-[var(--text-secondary)]')}>
+                  <span className={cn('text-12', (nameTaken && !missingName) || (overLimit && !missingName && !nameTaken) ? 'text-[var(--error-fg)]' : 'text-[var(--text-secondary)]')}>
                     {missingName
                       ? t('create.needName')
                       : nameTaken
                         ? t('create.nameTaken')
-                        : missingAvatar
+                        : overLimit
+                          ? t('create.fixLimits')
+                          : missingAvatar
                           ? t('create.needAvatar')
                           : t('create.needModel')}
                   </span>

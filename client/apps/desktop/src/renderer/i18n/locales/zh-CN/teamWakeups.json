@@ -223,7 +223,9 @@
     "other_blocked": "阻塞",
     "missing_value": "请选择一个值。",
     "missing_issue": "请选择一个任务。",
-    "assignee_comment_hint": "{{name}} 是负责人，评论本来就会触发它。"
+    "assignee_comment_hint": "{{name}} 是负责人，评论本来就会触发它。",
+    "until_missing": "定期检查要选一个截止日。",
+    "untilHint": "必填。到这天结束就停止，默认是 7 天后，可以改。"
   },
   "system": {
     "badge": "系统",

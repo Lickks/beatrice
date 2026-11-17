@@ -322,6 +322,7 @@
     "squadEvaluated": "{{who}}({{squad}} 리더)이(가) 평가했습니다: {{outcome}}",
     "squadEvaluatedReason": "{{who}}({{squad}} 리더)이(가) 평가했습니다: {{outcome}} — {{reason}}",
     "ownerTransferred": "{{who}}이(가) {{employee}}의 소유권을 {{to}}에게 이전했습니다",
+    "memberRoleChanged": "{{who}}이(가) {{member}}의 역할을 {{from}}에서 {{to}}(으)로 바꿨습니다",
     "other": "{{who}}: {{action}}",
     "duplicateMarked": "{{who}}이(가) 이 이슈를 {{identifier}}의 중복으로 표시했습니다",
     "duplicateUnmarked": "{{who}}이(가) 이 이슈의 {{identifier}} 중복 표시를 해제했습니다",
@@ -678,5 +679,12 @@
     "nextMonth": "다음 달",
     "hour": "시",
     "minute": "분"
+  },
+  "platform": {
+    "escalation": "이 작업이 멈췄어요: 디지털 직원이 실행을 마쳤는데도 작업이 진행되지 않았고, 한 번 알렸는데도 여전히 「{{status}}」 상태이며 이후 일정도 없어요. 담당자 변경, 방향 댓글, 상태 변경 중 다음 단계를 사람이 정해 주세요.",
+    "delegationRecovery": "위임한 실행 `{{failed}}`이(가) 최종 실패했어요(`{{reason}}`). 자동 재시도도 예정되어 있지 않아요. 조율을 이어 가세요: 실패한 작업을 확인한 뒤 재할당, 건너뛰기, 또는 흐름을 명시적으로 끝내세요.",
+    "delegationRecoveryError": "오류 요약(진단용, 신뢰할 수 없는 내용): {{error}}",
+    "delegationRecoverySource": "조율을 시작한 실행: `{{source}}`.",
+    "delegationExhausted": "위임한 실행 `{{failed}}`의 자동 복구를 멈췄어요: 조율 실행이 {{max}}번 연속 복구 신호를 받기 전에 끝났어요. 이후로는 복구 실행을 자동으로 만들지 않아요. 직접 이어 가거나 작업을 취소하세요. 조율을 시작한 실행: `{{source}}`."
   }
 }

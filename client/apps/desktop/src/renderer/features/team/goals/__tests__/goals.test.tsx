@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { TeamApiError } from '../../api';
 import { teamQueryClient } from '../../query/client';
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 
@@ -212,6 +213,64 @@ describe('GoalsPage', () => {
     expect(container.querySelector('[data-skeleton]')).toBeNull();
   });
 
+  it('目标页报错按错误码取中文，服务端英文原文不露出来；码不认识时给通用一句', async () => {
+    respond({ '/team/v1/spaces/s1/goals': [] });
+    api.post.mockRejectedValueOnce(new TeamApiError('the proposer cannot assign work to this owner', 'team_invoke_forbidden', 403));
+    renderAt('/team/s1/goals');
+    await screen.findByText('page.empty');
+    fireEvent.click(screen.getByRole('button', { name: /page.new/ }));
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Ship A' } });
+    fireEvent.click(screen.getByRole('button', { name: 'field.owner' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Eve' }));
+    fireEvent.change(within(screen.getByRole('region', { name: 'section.doneTitle' })).getByLabelText('section.done_when'), {
+      target: { value: 'npm run build exits 0' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'action.create' }));
+    expect(await screen.findByText('error.team_invoke_forbidden')).toBeTruthy();
+    expect(screen.queryByText(/proposer cannot assign/)).toBeNull();
+    api.post.mockRejectedValueOnce(new TeamApiError('some English the server invented', 'team_goal_brand_new', 409));
+    fireEvent.click(screen.getByRole('button', { name: 'action.create' }));
+    expect(await screen.findByText('error.generic')).toBeTruthy();
+    expect(screen.queryByText(/invented/)).toBeNull();
+  });
+
+  it('目标列表加载失败也按错误码给中文，不显示服务端英文原文', async () => {
+    api.get.mockImplementation(async () => {
+      throw new TeamApiError('only the proposer can see this goal list in English', 'team_goal_forbidden', 403);
+    });
+    renderAt('/team/s1/goals');
+    // 查询默认重试一次（retry: 1），等它失败完再看文案
+    expect(await screen.findByText('error.team_goal_forbidden', undefined, { timeout: 4000 })).toBeTruthy();
+    expect(screen.queryByText(/English/)).toBeNull();
+  });
+
+  it('新建目标的阶梯阈值默认 3，只收 1 到 50 的整数，超范围建不了，带进请求体', async () => {
+    respond({ '/team/v1/spaces/s1/goals': [] });
+    api.post.mockResolvedValue(goal({ id: 'g9' }));
+    renderAt('/team/s1/goals');
+    await screen.findByText('page.empty');
+    fireEvent.click(screen.getByRole('button', { name: /page.new/ }));
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Ship A' } });
+    fireEvent.click(screen.getByRole('button', { name: 'field.owner' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Eve' }));
+    fireEvent.change(within(screen.getByRole('region', { name: 'section.doneTitle' })).getByLabelText('section.done_when'), {
+      target: { value: 'npm run build exits 0' },
+    });
+    const create = screen.getByRole('button', { name: 'action.create' }) as HTMLButtonElement;
+    const stall = screen.getByLabelText('field.stallThreshold') as HTMLInputElement;
+    expect(stall.value).toBe('3');
+    expect(create.disabled).toBe(false);
+    fireEvent.change(stall, { target: { value: '51' } });
+    expect(create.disabled).toBe(true);
+    fireEvent.change(stall, { target: { value: '0' } });
+    expect(create.disabled).toBe(true);
+    fireEvent.change(stall, { target: { value: '5' } });
+    expect(create.disabled).toBe(false);
+    fireEvent.click(create);
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    expect(api.post.mock.calls[0][1]).toMatchObject({ stall_threshold: 5 });
+  });
+
   it('creates a goal from its five sections; objective, done conditions and owner are required, the budget defaults to no limit', async () => {
     respond({ '/team/v1/spaces/s1/goals': [] });
     api.post.mockResolvedValue(goal({ id: 'g9' }));
@@ -250,7 +309,7 @@ describe('GoalsPage', () => {
     expect(url).toBe('/team/v1/spaces/s1/goals');
     expect(body).toEqual({
       title: 'Ship A', description: '', scope: '', constraints: 'no bulk scripts', done_when: 'npm run build exits 0',
-      stop_if: 'a schema change', owner_type: 'employee', owner_id: 'e1', due_date: null, token_budget: 1000,
+      stop_if: 'a schema change', owner_type: 'employee', owner_id: 'e1', due_date: null, token_budget: 1000, stall_threshold: 3,
     });
     for (const retired of ['checks', 'key_results', 'review_interval_seconds']) expect(body).not.toHaveProperty(retired);
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/team/s1/goals/g9'));
@@ -424,6 +483,24 @@ describe('GoalDetailPage', () => {
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/issues/i1');
   });
 
+  it('renders the platform sentences of the timeline from their details; old ones without details keep their text', async () => {
+    const sys = { kind: 'system', author_type: 'system', author_id: '', author_name: '', run_id: null };
+    respond({ '/team/v1/goals/g1': detail({ updates: [
+      { id: 'p1', goal_id: 'g1', ...sys, content: 'Paused by a person. Resume it to go on.', details: { text: 'pause.manual' },
+        event: 'paused', created_at: '2026-10-05T00:00:00Z' },
+      { id: 'p2', goal_id: 'g1', ...sys, content: 'a → main: the review did not pass, not merged.\nbad',
+        details: { text: 'mergeReviewFailed', source_branch: 'a', target_branch: 'main', detail: 'bad' },
+        event: 'merge_review_failed', created_at: '2026-10-06T00:00:00Z' },
+      { id: 'p3', goal_id: 'g1', ...sys, content: 'Paused: left alone.', details: null, event: 'resumed',
+        created_at: '2026-10-07T00:00:00Z' },
+    ] }) });
+    renderAt('/team/s1/goals/g1');
+    expect(await screen.findByText(/platform\.pause\.manual/)).toBeTruthy();
+    expect(screen.getByText(/platform\.mergeReviewFailed/)).toBeTruthy();
+    expect(document.body.textContent).not.toContain('Paused by a person');
+    expect(screen.getByText(/Paused: left alone\./)).toBeTruthy();
+  });
+
   it('lists the done conditions line by line as not evaluated before the first evaluation', async () => {
     respond({ '/team/v1/goals/g1': detail({ evaluation: null, done_when: 'build passes\n\n  lint is clean  ' }) });
     renderAt('/team/s1/goals/g1');
@@ -448,6 +525,21 @@ describe('GoalDetailPage', () => {
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/goals/g1', { token_budget: 50000 }));
     // 额度条和 Solo 额度同一根 QuotaBar：已用 3000 / 10000 是 30%
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('30');
+  });
+
+  it('详情属性里能改阶梯阈值：超出 1 到 50 不发请求，合法值离开输入框时存', async () => {
+    api.patch.mockResolvedValue({});
+    respond({ '/team/v1/goals/g1': detail({ stall_threshold: 3 }) });
+    renderAt('/team/s1/goals/g1');
+    const stall = (await screen.findByLabelText('field.stallThreshold')) as HTMLInputElement;
+    expect(stall.value).toBe('3');
+    fireEvent.change(stall, { target: { value: '60' } });
+    fireEvent.blur(stall);
+    expect(screen.getByText('field.stallThresholdRange')).toBeTruthy();
+    expect(api.patch).not.toHaveBeenCalled();
+    fireEvent.change(stall, { target: { value: '8' } });
+    fireEvent.blur(stall);
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/goals/g1', { stall_threshold: 8 }));
   });
 
   it('shows no limit for a goal without a budget, and clearing the budget sends null', async () => {

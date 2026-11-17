@@ -99,6 +99,7 @@ def comment_views(session: Session, comments: list[tm.TeamComment]) -> list[dict
         "source_run_id": c.source_run_id,
         "quick_action_id": c.quick_action_id,
         "suppressed_employee_ids": c.suppressed_employee_ids_json or [],
+        "details": c.details_json or None,
         "revision": int(c.revision),
         "deleted_at": c.deleted_at,
         "created_at": c.created_at,
@@ -215,9 +216,11 @@ def create_comment(
     inline_attachment_ids: list[str] | None = None,
     suppress_employee_ids: list[str] | None = None, steer_run_ids: list[str] | None = None,
     run_id: str | None = None, outcomes: list[Any] | None = None, quick_action_id: str | None = None,
+    details: dict[str, Any] | None = None,
 ) -> tm.TeamComment:
     """发评论或回复。``quick_action_id`` 只给快捷操作（第 16 项）服务端内部用，客户端不能设。``parent_id`` 必须同任务；在已解决的讨论里回复会自动重开。
-    ``attachment_ids`` 是先上传好的 blob id；带附件时不插话（运行中的一轮只收文字，照 Multica）。"""
+    ``attachment_ids`` 是先上传好的 blob id；带附件时不插话（运行中的一轮只收文字，照 Multica）。
+    ``details`` 只给平台写的句子：文案 key + 参数，``content`` 照旧是英文原文。"""
     issue = get_issue(session, issue_id)
     text = _content(content)
     if type not in COMMENT_TYPES:
@@ -233,6 +236,7 @@ def create_comment(
         id=new_id("tcmt"), issue_id=issue.id, space_id=issue.space_id, author_type=actor_type, author_id=actor_id,
         content=text, type=type, parent_id=parent_id or None, source_run_id=run_id, quick_action_id=quick_action_id,
         suppressed_employee_ids_json=list(suppress_employee_ids or []), revision=1, created_at=now, updated_at=now,
+        **({"details_json": details} if details else {}),
     )
     comment.thread_root_id = root.id if root is not None else comment.id
     session.add(comment)

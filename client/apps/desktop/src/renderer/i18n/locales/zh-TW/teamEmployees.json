@@ -132,7 +132,8 @@
       "review": "審查前端 Pull Request",
       "research": "研究競品並整理結論",
       "assistant": "協助團隊規劃和撰寫專案"
-    }
+    },
+    "fixLimits": "有欄位超出範圍，改到範圍內才能建立。"
   },
   "form": {
     "name": "名稱",
@@ -166,7 +167,10 @@
     "skillSearch": "搜尋 skill…",
     "skillNoMatch": "沒有符合的 skill。",
     "nameTaken": "這個團隊空間裡已經有叫「{{name}}」的數位員工了，換個名字吧。",
-    "startersPreview": "新對話預覽"
+    "startersPreview": "新對話預覽",
+    "nameTooLong": "名稱最多 {{max}} 個字。",
+    "descriptionTooLong": "描述最多 {{max}} 個字。",
+    "concurrencyRange": "請填 {{min}} 到 {{max}} 之間的整數。"
   },
   "tabs": {
     "overview": "概覽",
@@ -246,7 +250,8 @@
     "mcpRedacted": "已配置（仅所有者和團隊空間 owner / admin 可见）。",
     "nameTaken": "名稱重複，改一下才會儲存",
     "needName": "名稱不能為空，填好後自動儲存",
-    "needModel": "選好模型後自動儲存"
+    "needModel": "選好模型後自動儲存",
+    "fixLimits": "有欄位超出範圍，改到範圍內才會儲存。"
   },
   "transfer": {
     "title": "轉交 {{name}}",

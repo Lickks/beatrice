@@ -99,6 +99,7 @@
       "unknown": "GitLab に接続できませんでした。後でもう一度お試しください",
       "token": "トークンが無効か権限不足です：read_api 権限のあるアクセストークンが必要です",
       "tokenRequired": "アクセストークンを入力してください",
+      "urlRequired": "GitLab のアドレスを入力してください。例: https://gitlab.example.com",
       "invalidUrl": "https://gitlab.example.com のようなアドレスを入力してください",
       "detail": "詳細"
     },

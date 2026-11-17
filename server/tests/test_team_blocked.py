@@ -187,3 +187,17 @@ def test_deleting_awaited_issue_clears_unblock_and_wakes_assignee() -> None:
     assert e.get(issue["id"])["unblock"] is None
     [run] = e.runs(e.emp, "unblock_resolved")
     assert run.issue_id == issue["id"] and "deleted" in run.handoff_note
+
+
+def test_subscriber_asked_to_unblock_in_the_same_call_sees_the_request() -> None:
+    """一次 issue_status 里同时标 blocked 并点名要 Bob 做事，Bob 又订阅着这个任务：收件箱里这一组显示的是解阻请求，
+    不被同一次改动产生的「状态变更」盖住。"""
+    e = Env()
+    issue = e.issue(assignee_type="employee", assignee_id=e.emp)
+    r = e.h.client.post(f"/team/v1/issues/{issue['id']}/subscribe", headers=e.bob["headers"])
+    assert r.status_code == 200, r.text
+    token, _ = e.token(issue_id=issue["id"])
+    e.ok(token, "issue_status", {"issue_id": issue["identifier"], "status": "blocked",
+                                 "unblock_owner_type": "member", "unblock_owner_id": "Bob", "unblock_ask": "批预算"})
+    group = [i for i in e.inbox(e.bob) if i["issue_id"] == issue["id"]]
+    assert [i["type"] for i in group] == ["unblock_request"], group

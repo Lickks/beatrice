@@ -93,3 +93,60 @@ def test_close_retries_last_batch_when_control_plane_blips(monkeypatch) -> None:
     sink.message("text", content="final answer")
     sink.close()
     assert [m["content"] for m in cp.sent()] == ["final answer"]
+
+
+class Rejecting(FakeCP):
+    """控制面对这次运行回固定错误，记下每次投递。"""
+
+    def __init__(self, status: int, code: str = "") -> None:
+        super().__init__()
+        self.status, self.code, self.attempts = status, code, 0
+
+    def post(self, path: str, body: dict, **kw: object) -> dict:
+        from awb_node.team.runner import CPError
+
+        if path.endswith("/messages"):
+            self.attempts += 1
+            raise CPError("rejected", self.code, self.status)
+        return super().post(path, body, **kw)
+
+
+def test_deleted_run_stops_message_delivery(monkeypatch) -> None:
+    """运行在控制面已删（404）：停发，不再无限重送；收尾补发也认这个状态，执行记录能被回收。"""
+    import awb_node.team.runner as runner_mod
+
+    monkeypatch.setattr(runner_mod, "CLOSE_FLUSH_RETRY_SEC", (0, 0, 0))
+    cp = Rejecting(404, "team_run_not_found")
+    sink = MessageSink(cp, "run_gone")
+    sink._stop.set()
+    sink.message("text", content="answer")
+    sink.flush()
+    assert sink.delivery_error is not None and sink.delivery_error.status == 404
+    sink.flush()
+    sink.close()
+    assert cp.attempts == 1
+    execution = runner_mod.RunExecution.__new__(runner_mod.RunExecution)
+    execution.sink = sink
+    assert execution._sink_pending() is False
+
+
+def test_temporary_failures_back_off_and_keep_messages(monkeypatch) -> None:
+    """鉴权抖动、5xx：消息留着，重发间隔按退避拉长；发成功后恢复正常节奏。"""
+    import awb_node.team.runner as runner_mod
+
+    monkeypatch.setattr(runner_mod, "backoff_delay", lambda attempt, base=1.0, cap=60.0: base * 2 ** attempt)
+    for status in (401, 503):
+        cp = Rejecting(status)
+        sink = MessageSink(cp, f"run_{status}")
+        sink._stop.set()
+        sink.message("text", content="hi")
+        for _ in range(3):
+            sink.flush()
+        assert sink.delivery_error is None and not sink.drained()
+        assert sink.retry_delay(0.5) == 0.5 * 2 ** 3
+        cp.status = 0
+        cp.post = FakeCP.post.__get__(cp)  # 控制面恢复
+        sink.flush()
+        assert sink.drained() and [m["content"] for m in cp.sent()] == ["hi"]
+        assert sink.retry_delay(0.5) == 0.5
+        sink.close()
