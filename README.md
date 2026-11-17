@@ -1,12 +1,13 @@
 # Beatrice
 
-小团队共享 Linux 上的 **Claude Code** 工作台：桌面客户端 **Beatrice** 经应用协议连接 Server；Server 管理每人独立工作区与 Claude 进程。
+小团队共享 Linux 上的 **Claude Code / Codex** 工作台：桌面客户端 **Beatrice** 经应用协议连接 Server；Server 管理每人独立工作区与引擎进程。
 
 | 层 | 选型 |
 |---|---|
 | 桌面客户端 | **Beatrice** — 基于开源 [Cindy](https://github.com/makecindy/cindy) 桌面 fork（`client/`），产品默认裁剪，不含 Android / iOS |
 | 远程 | **应用协议**（HTTP/WS + Control session / 短期 Node token），**不是 SSH 主路径** |
-| 引擎 | 服务器 Claude Code；产品聊天走 **cc-mgr**（Node Claude SDK WebSocket） |
+| 引擎 | 服务器上的 Claude Code 与 Codex，两个引擎都常驻在 Server；Claude 经 **cc-mgr**（Node Claude SDK WebSocket）接入 |
+| 模式 | **Solo**：个人会话；**Team**：团队空间里的数字员工、任务协作、目标，概念与行为见 [`CONTEXT.md`](CONTEXT.md) |
 | 供给 | Control Plane Admin Web `/admin/`：账号 / 节点 / 隔离；元数据 **MySQL** |
 | 隔离 | 每 Operator 独立 Linux uid + HOME/workspace/state；可选 bwrap 沙箱 |
 
@@ -44,7 +45,7 @@ Beatrice 桌面 ──HTTPS──► Control Plane ──► Execution Node
        └─ Control session    ├─ MySQL（账号 / 节点 / 归属）
                              └─ 短期 Node token   ├─ MySQL（会话元数据）
                                                   ├─ /data/operators/<user>/
-                                                  └─ per-operator cc-mgr + Claude Code
+                                                  └─ per-operator 引擎进程（Claude Code / Codex）
 ```
 
 - 登录链：账号密码换取 Control session、归属节点地址和短期 Node access token
@@ -58,6 +59,7 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 ├── README.md                  # 产品总览、目录、快速开始、文档索引
 ├── AGENTS.md                  # 给 coding agent / 协作者的工作区硬约定
 ├── CHANGELOG.md               # 每版发了什么、截止 commit、产物与 SHA256（只给开发对账）
+├── CONTEXT.md                 # Team 模式（数字员工、团队任务协作）的概念与行为
 │
 ├── client/                    # 【桌面客户端】Cindy 桌面 fork（不含 Android / iOS）
 │   ├── apps/desktop/          # Electron 主进程 + preload + renderer
@@ -67,6 +69,7 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 ├── server/                    # 【Beatrice Server】FastAPI 应用协议
 │   ├── control-plane/         # 控制面：前端 + 后端
 │   │   ├── frontend/          #   Admin Web（React），构建产物 → awb_cp/static/admin/
+│   │   ├── docs-site/         #   用户使用文档（VitePress），产物 → awb_cp/static/help/
 │   │   └── awb_cp/            #   后端包：登录、节点归属、控制面库、客户端发版
 │   ├── execution-node/        # 执行节点：只有后端
 │   │   └── awb_node/          #   后端包：RPC、工作区、会话、git、MCP 工具
@@ -86,6 +89,8 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 │   ├── plans/                 # 在办方案与建设清单，做完即删
 │   ├── release/               # 发版说明 / 各版本公告 JSON
 │   └── adr/                   # 架构决策
+│
+├── acceptance/                # 【行为验收】用例清单、lab / 桌面用例、CI 脚本、上线测试记录
 │
 ├── scripts/                   # 【仓库级脚本】（不进 Docker 镜像业务路径）
 │   ├── smoke/                 # smoke / e2e，smoke_mvp_all 是总闸
@@ -113,38 +118,12 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 - 包名 `@cindy/*` 是 monorepo 工程标识，**不是**要求用户改口叫 Cindy。
 - `server/control-plane/frontend/` 是管理端；用户日常用的是 `client/` 桌面，不是这个 Web。
 
-## 能力现状（2026-08）
+## 快速开始
 
-| 能力 | 状态 |
-|---|---|
-| Control session / 短期 Node token / Personal Root / workspace FS 沙箱 | 完成 |
-| session / turn / demo + Claude runtime / SSE | 完成 |
-| 产品聊天路径 cc-mgr + Beatrice AWB 接线 | 完成 |
-| Control Plane Admin Web 建号 / 节点归属 / 用量 / 设置 | 完成 |
-| 账号密码登录、Node token 刷新与登出 | 完成 |
-| 建号自动 **OS 用户 + 目录树 provision**（Linux） | 完成 |
-| 即时吊销 | 完成 |
-| 文件夹上传（zip 管道 + `fs_extract_archive`） | 完成 |
-| 审计子系统（`audit_events` / 审计页） | **已移除** |
-| 正式上线交付（CP/Node 镜像 / 数据库 SQL / HTTP CP） | 完成 |
+本机（Windows）只跑桌面客户端；Server（CP、执行节点、MySQL、MinIO）跑在远程测试机的 Docker lab 里。
 
-## 快速开始（本机 lab）
-
-```bash
-# MySQL 8 需可用（默认 127.0.0.1 / awb / awbpass / awb）
-export AWB_MYSQL_HOST=127.0.0.1 AWB_MYSQL_USER=awb AWB_MYSQL_PASSWORD=awbpass AWB_MYSQL_DATABASE=awb
-
-pip install -r server/requirements.txt
-
-# 推荐：Docker lab（含 MySQL + 隔离）
-cp deploy/docker/.env.lab.example deploy/docker/.env.lab
-# 编辑 ANTHROPIC_* / AWB_ADMIN_TOKEN
-docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab up --build -d
-
-# 或裸机
-cd server && PYTHONPATH=shared:control-plane python -m awb_cp --data-dir ../data --port 8788
-# Admin: http://127.0.0.1:8788/admin/
-```
+- 桌面客户端起停：[`docs/guides/开发手册-本地启动.md`](docs/guides/开发手册-本地启动.md)
+- lab 起停、重建、Server 测试：[`docs/guides/开发手册-远程测试机.md`](docs/guides/开发手册-远程测试机.md)
 
 产品模式默认 **ON**（`AWB_PRODUCT_MODE=0` 关闭）。
 
@@ -165,16 +144,6 @@ python scripts/smoke/smoke_awb_hardening.py          # SMOKE_AWB_HARDENING_OK
 node scripts/smoke/smoke_awb_product_mode.mjs        # SMOKE_AWB_PRODUCT_MODE_OK
 ```
 
-### 启动 Beatrice 桌面
-
-```bash
-cd beatrice
-AWB_PRODUCT_MODE=1 bun run --filter desktop dev
-# 进程/产物名：Beatrice；userData 常见 BeatriceGlobal（global 区）
-```
-
-改 main/preload/IPC 后须杀进程再启（见 `AGENTS.md`），不要只靠 HMR。
-
 ## 文档索引
 
 | 文档 | 内容 |
@@ -182,7 +151,10 @@ AWB_PRODUCT_MODE=1 bun run --filter desktop dev
 | [`docs/guides/术语表.md`](docs/guides/术语表.md) | 术语（Beatrice / Cindy / AWB） |
 | [`docs/ops/部署手册-生产总览.md`](docs/ops/部署手册-生产总览.md) | **正式上线**（CP / Node 分册见其链接） |
 | [`docs/release/发版说明.md`](docs/release/发版说明.md) | 服务端离线包 / 客户端安装包与热更新 / 管理端发布 |
-| [`docs/guides/开发手册-本地启动.md`](docs/guides/开发手册-本地启动.md) | 本地拉起 Server + 桌面客户端做开发验证 |
+| [`docs/guides/开发手册-本地启动.md`](docs/guides/开发手册-本地启动.md) | 本机拉起桌面客户端（隔离的 `Beatrice-dev`）做开发验证 |
+| [`docs/guides/开发手册-远程测试机.md`](docs/guides/开发手册-远程测试机.md) | 远程测试机上的 Docker lab：起停、重建、数据、Server 测试 |
+| [`CONTEXT.md`](CONTEXT.md) | Team 模式：数字员工、团队任务协作的概念与行为 |
+| [`acceptance/用例清单.md`](acceptance/用例清单.md) | 行为验收用例清单 |
 | [`docs/guides/多节点统一管理架构.md`](docs/guides/多节点统一管理架构.md) | CP / Node 职责、账号与节点、凭证、数据归属 |
 | [`docs/guides/RPC方法.md`](docs/guides/RPC方法.md) | RPC 一览 |
 | [`deploy/docker/README.md`](deploy/docker/README.md) | Docker lab |
