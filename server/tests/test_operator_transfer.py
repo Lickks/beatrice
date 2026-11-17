@@ -1006,3 +1006,46 @@ def test_final_round_cut_before_its_end_cannot_be_committed(tmp_path: Path) -> N
     with pytest.raises(TransferError) as exc:
         dst.commit(target)
     assert exc.value.code == "transfer_no_plan"
+
+
+@pytest.mark.parametrize("failure", [None, "repair", "doctor"])
+def test_commit_records_repair_for_projection_only_after_success(tmp_path, monkeypatch, failure):
+    """目录换 inode 后，成功落位不应在推投影时再遍历；失败不得留下可信标记。"""
+    from awb_common.admin.admin_service import AdminService
+    from awb_common.node_ops import NodeOperations
+
+    src, source, dst, target = _pair(tmp_path)
+    settings = dst.settings
+    admin = AdminService(dst.store, settings=settings)
+    dst.admin = admin
+    src.store.create_workspace(source, "default")
+    dst.store.create_workspace(target, "default")
+    (Path(target.personal_root) / "home").mkdir(exist_ok=True)
+    (Path(target.personal_root) / "state").mkdir(exist_ok=True)
+    admin._record_repair_marker(target, settings)
+    assert admin.operator_tree_repair_current(target)
+
+    def repair(op):
+        assert not admin.operator_tree_repair_current(op)
+        if failure == "repair":
+            raise OSError("repair failed")
+
+    monkeypatch.setattr(admin, "_repair_operator_tree", MagicMock(side_effect=repair))
+    monkeypatch.setattr(admin, "operator_doctor", lambda _id: {"ok": failure != "doctor"})
+    _sync(src, source, dst, target, rows=True)
+    if failure:
+        with pytest.raises((OSError, TransferError)):
+            dst.commit(target)
+        assert not admin.operator_tree_repair_current(target)
+        marker, _ = admin._repair_marker(target, settings)
+        assert not marker.exists()
+    else:
+        dst.commit(target)
+        assert admin.operator_tree_repair_current(target)
+        ops = NodeOperations.__new__(NodeOperations)
+        ops.admin, ops.store, ops._provision_retry = admin, dst.store, set()
+        assert not ops._needs_os_provision(target)
+        admin._repair_operator_tree.assert_called_once_with(target)
+        marker, _ = admin._repair_marker(target, settings)
+        assert stat.S_IMODE(marker.stat().st_mode) == 0o600
+        assert stat.S_IMODE(marker.parent.stat().st_mode) == 0o700

@@ -939,3 +939,31 @@ def test_side_pushes_do_not_reattach_migrating_user_to_source(tmp_path: Path) ->
         assert pushed == []
         service.push_projection(node_b, user)
         assert pushed and "b.example" in pushed[0]
+
+
+def test_migration_projection_uses_tree_repair_timeout(tmp_path, monkeypatch):
+    import io
+    import json
+    from awb_cp.app import create_control_plane_app
+    from awb_cp.operator_migration import COMMIT_TIMEOUT
+
+    store = _store()
+    monkeypatch.setattr("awb_cp.control_store.ControlStore", lambda *_a, **_k: store)
+    app = create_control_plane_app(Settings(
+        role="control-plane", data_dir=tmp_path, admin_token="test",
+        control_signing_key_path=tmp_path / "signing.key",
+    ))
+    service = app.state.control_plane
+    node = service.create_node(name="target", public_url="http://target:8787")["node"]
+    user = service.create_user(username="alice", password="pw-123456", node_id=node["id"])["user"]
+    seen = []
+
+    def open_request(request, *, timeout):
+        seen.append((json.loads(request.data)["method"], timeout))
+        if timeout < 60:
+            raise TimeoutError("tree repair exceeds short timeout")
+        return io.BytesIO(b'{"result":{"ok":true}}')
+
+    monkeypatch.setattr("awb_cp.app._NODE_DIRECT_OPENER.open", open_request)
+    assert service.migration_transport.push_projection(node["id"], user)["ok"]
+    assert seen == [("user_projection_upsert", COMMIT_TIMEOUT)]

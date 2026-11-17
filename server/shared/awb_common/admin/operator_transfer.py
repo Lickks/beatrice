@@ -608,6 +608,8 @@ class OperatorTransfer:
         }
 
     def _place_files(self, tree: Path, target_root: Path, operator: Any) -> dict[str, int]:
+        # 替换固定目录会改变 inode；落位失败也不能继续信任旧修复标记。
+        self.admin._invalidate_repair_marker(operator, self.settings)
         placed: dict[str, int] = {}
         target_root.mkdir(parents=True, exist_ok=True)
         for top in ("home", "workspaces"):
@@ -632,8 +634,12 @@ class OperatorTransfer:
             for rel in _STATE_KEEP
         )
         # 归位后跑一次隔离供给：补建缺失的固定目录、摆正 mode、重连 skills/plugins
-        # 的软链桥。这步是幂等的，也是不变量第 16 条「失败即回滚」的落点。
+        # 的软链桥。检查通过才记录新目录的修复标记，翻归属推投影不再重复遍历。
         self.admin._repair_operator_tree(operator)
+        doctor = self.admin.operator_doctor(operator.id)
+        if not doctor.get("ok"):
+            raise TransferError("operator isolation check failed after placement", "transfer_isolation_failed")
+        self.admin._record_repair_marker(operator, self.settings)
         return placed
 
 

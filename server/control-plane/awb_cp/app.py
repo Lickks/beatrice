@@ -800,7 +800,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             )
 
         def push_projection(self, node_id: str, user: dict[str, Any]) -> Any:
-            return _push_user_projection(node_id, user)
+            # 迁移重试时目标可能留有整棵目录，供给修复与落位使用相同时间预算。
+            return _push_user_projection(node_id, user, timeout=COMMIT_TIMEOUT)
 
         def sync_round(
             self,
