@@ -1053,6 +1053,7 @@ def _chat_prompt(f: _Facts) -> str:
         if picked:
             out += "Explicitly selected skills:\n" + "".join(f"- {n}\n" for n in picked) + "\n"
     out += f"User message:\n{content}\n"
+    out += _referenced_issue(f, content)
     attachments = list(f.session.scalars(
         select(tm.TeamAttachment).where(tm.TeamAttachment.chat_message_id == msg.id).order_by(tm.TeamAttachment.created_at)
     )) if msg else []
@@ -1093,6 +1094,37 @@ def _chat_prompt(f: _Facts) -> str:
                 "binds to a Beatrice chat reply, which this is not. If you produce a file, describe it in words — "
                 "never write its local path as a link, and never upload it and then write as though it arrived.\n"
             )
+    return out
+
+
+#: 「问员工」时随消息带上的任务描述最多多少字，再长让员工自己用 issue_get 读全文
+REFERENCED_ISSUE_DESCRIPTION_MAX = 4000
+
+
+def _referenced_issue(f: _Facts, content: str | None) -> str:
+    """消息开头引用了本空间的任务（在任务页点「问员工」）：把任务标题、状态、描述和附件清单直接带上，
+    员工不用先调工具就知道在问哪件事。"""
+    from awb_cp.team.chat import leading_issue_id
+
+    issue_id = leading_issue_id(content)
+    issue = f.session.get(tm.TeamIssue, issue_id) if issue_id else None
+    if issue is None or f.chat is None or issue.space_id != f.chat.space_id:
+        return ""
+    description = (issue.description or "").strip()
+    if len(description) > REFERENCED_ISSUE_DESCRIPTION_MAX:
+        description = (description[:REFERENCED_ISSUE_DESCRIPTION_MAX]
+                       + f"\n… (truncated; read the full description with {call('issue_get', issue_id=issue.id)})")
+    out = (f"\n[Referenced issue]\nThe user is asking about {f.identifier(issue)} \"{issue.title}\" "
+           f"(status: {issue.status}, issue_id: {issue.id}).\n")
+    out += f"Description:\n{description}\n" if description else "Description: (empty)\n"
+    files = list(f.session.scalars(
+        select(tm.TeamAttachment).where(tm.TeamAttachment.issue_id == issue.id, tm.TeamAttachment.comment_id.is_(None))
+        .order_by(tm.TeamAttachment.created_at)))
+    if files:
+        out += "Attachments on the issue:\n" + "".join(
+            f"- id={a.id} filename={json.dumps(a.filename, ensure_ascii=False)}\n" for a in files)
+        out += f"Use {call('attachment_download', attachment_id='<id>')} to read one.\n"
+    out += f"Comments and runs are not included; read them with {call('issue_get', issue_id=issue.id)} if the question needs them.\n"
     return out
 
 
