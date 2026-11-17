@@ -1983,7 +1983,7 @@ export function SkillhubDetailView() {
             and hide everything else (publish UI / tag) to avoid ambiguity.
             View-mode actions live in the else-branch below. */}
         {editMode ? (
-          <div className="flex shrink-0 items-center gap-2" style={WINDOW_NO_DRAG_STYLE}>
+          <div className="flex max-w-[60%] shrink-0 items-center gap-2 overflow-x-auto" style={WINDOW_NO_DRAG_STYLE}>
             <button
               type="button"
               onClick={() => { void cancelEdit(); }}
@@ -2018,7 +2018,7 @@ export function SkillhubDetailView() {
             </button>
           </div>
         ) : (isSkill || entry.kind === 'command') && (
-          <div className="flex shrink-0 items-center gap-2" style={WINDOW_NO_DRAG_STYLE}>
+          <div className="flex max-w-[60%] shrink-0 items-center gap-2 overflow-x-auto" style={WINDOW_NO_DRAG_STYLE}>
             {/* command kind:只有 [编辑] 按钮,不参与 publish/install 流程,
                 独立分支,不被 isSkill 的 detailReady 节流。 */}
             {entry.kind === 'command' && !editButtonState.hidden && (

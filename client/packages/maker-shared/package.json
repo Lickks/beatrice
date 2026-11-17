@@ -81,6 +81,7 @@
     "./usage-format": "./src/usageFormat.ts",
     "./work-activity-projection": "./src/workActivityProjection.ts",
     "./worktree-paths": "./src/worktreePaths.ts",
+    "./worktree-name": "./src/worktreeName.ts",
     "./codex-usage-buckets": "./src/codexUsageBuckets.ts"
   },
   "scripts": {

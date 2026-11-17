@@ -58,6 +58,10 @@ interface HeaderRow {
 const CUSTOM_ID_PREFIX = 'custom_';
 // MAX_ID_LEN on server = 40; prefix = 7; reserve 3 chars for '-99' suffix → slug ≤ 30 chars
 const MAX_SLUG_LEN = 40 - CUSTOM_ID_PREFIX.length - 3;
+// 与主进程 custom-mcp-store.ts 的 stdio 字段上限一致(超限时主进程会整条拒绝)。
+const MCP_MAX_COMMAND_LEN = 500;
+const MCP_MAX_ARGS_COUNT = 64;
+const MCP_MAX_ARG_LEN = 4000;
 
 function slugify(name: string): string {
   const s = name
@@ -112,6 +116,11 @@ export function McpServerDialog({ initial, existingIds, onSaved, onClose }: McpS
     document.activeElement instanceof HTMLElement ? document.activeElement : null,
   );
   const [errors, setErrors] = useState<{ name?: string; url?: string; command?: string }>({});
+  // 与主进程 custom-mcp-store 的 args 上限一致:按保存时的同一切分口径计算。
+  const argsOverLimit = (() => {
+    const lines = argsText.split('\n').map((a) => a.trim()).filter(Boolean);
+    return lines.length > MCP_MAX_ARGS_COUNT || lines.some((a) => a.length > MCP_MAX_ARG_LEN);
+  })();
   const close = () => {
     if (!savingRef.current) onClose();
   };
@@ -134,7 +143,7 @@ export function McpServerDialog({ initial, existingIds, onSaved, onClose }: McpS
   }, [editing, initial]);
 
   const handleSave = useCallback(async () => {
-    if (savingRef.current) return;
+    if (savingRef.current || argsOverLimit) return;
     const trimmedName = name.trim();
     const nextErrors: { name?: string; url?: string; command?: string } = {};
     if (!trimmedName) nextErrors.name = t('settings.mcp.errors.nameRequired');
@@ -222,6 +231,7 @@ export function McpServerDialog({ initial, existingIds, onSaved, onClose }: McpS
     headers,
     command,
     argsText,
+    argsOverLimit,
     env,
     editing,
     initial,
@@ -469,6 +479,7 @@ export function McpServerDialog({ initial, existingIds, onSaved, onClose }: McpS
                       {...control}
                       surface="ivory"
                       value={command}
+                      maxLength={MCP_MAX_COMMAND_LEN}
                       onChange={(value) => {
                         setCommand(value);
                         setErrors((prev) => ({ ...prev, command: undefined }));
@@ -481,6 +492,7 @@ export function McpServerDialog({ initial, existingIds, onSaved, onClose }: McpS
                   id={`${id}-args`}
                   label={t('settings.mcp.fields.args')}
                   hint={t('settings.mcp.fields.argsHelp')}
+                  error={argsOverLimit ? t('settings.mcp.errors.argsTooLong') : undefined}
                 >
                   {(control) => (
                     <Textarea
@@ -598,6 +610,7 @@ export function McpServerDialog({ initial, existingIds, onSaved, onClose }: McpS
               variant="primary"
               size="lg"
               loading={saving}
+              disabled={argsOverLimit}
               onClick={() => void handleSave()}
               palette="confirmation"
               className="min-w-[96px]"

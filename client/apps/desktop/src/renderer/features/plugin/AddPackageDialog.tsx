@@ -286,7 +286,7 @@ function ManualForm(props: FormProps) {
           {(control) => <Input {...control} autoFocus value={name} maxLength={128} onChange={setName} />}
         </FormField>
         <FormField label={t('addPackage.fieldDescription')} hint={t('addPackage.fieldDescriptionHint')}>
-          {(control) => <Input {...control} value={description} onChange={setDescription} />}
+          {(control) => <Input {...control} value={description} maxLength={1024} onChange={setDescription} />}
         </FormField>
         <FormField label="SKILL.md">
           {(control) => (

@@ -4098,7 +4098,8 @@
       "errors": {
         "nameRequired": "请填写显示名称",
         "urlInvalid": "请填写合法的 http(s) URL",
-        "commandRequired": "请填写命令"
+        "commandRequired": "请填写命令",
+        "argsTooLong": "参数最多 64 行，每行最长 4000 字符"
       },
       "toast": {
         "created": "MCP 服务器已添加",
@@ -10040,6 +10041,7 @@
     "inheritProject": "继承项目：{{path}}",
     "createWorktree": "为 Worker 创建独立 worktree",
     "worktreeNamePlaceholder": "worktree 名称",
+    "worktreeNameInvalid": "仅允许小写字母、数字和单个中划线，且首尾须为字母或数字，最长 {{max}} 个字符",
     "worktreeSourceBranchPlaceholder": "源分支（留空按项目自动选择）"
   },
   "splitGroup": {

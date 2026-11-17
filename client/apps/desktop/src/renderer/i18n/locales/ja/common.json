@@ -4098,7 +4098,8 @@
       "errors": {
         "nameRequired": "表示名を入力してください",
         "urlInvalid": "有効な http(s) URL を入力してください",
-        "commandRequired": "コマンドを入力してください"
+        "commandRequired": "コマンドを入力してください",
+        "argsTooLong": "引数は最大 64 個、各行 4000 文字まで"
       },
       "toast": {
         "created": "MCP サーバーを追加しました",
@@ -10040,6 +10041,7 @@
     "inheritProject": "継承するプロジェクト: {{path}}",
     "createWorktree": "この Worker 用に独立した worktree を作成",
     "worktreeNamePlaceholder": "worktree 名",
+    "worktreeNameInvalid": "小文字・数字・単一のハイフンのみ使用でき、先頭と末尾は英数字にしてください（最大 {{max}} 文字）",
     "worktreeSourceBranchPlaceholder": "ソースブランチ（空欄なら自動選択）"
   },
   "splitGroup": {

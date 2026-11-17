@@ -70,9 +70,14 @@ const customMcpConfigShape = {
     .describe('额外请求头(不含鉴权 token)。仅 http/sse 使用。'),
   command: z
     .string()
+    .max(500)
     .optional()
     .describe('本机可执行命令。仅 stdio 使用 —— 会在用户本机真实执行,添加前请与用户确认命令内容。'),
-  args: z.array(z.string()).optional().describe('命令参数数组。仅 stdio 使用。'),
+  args: z
+    .array(z.string().max(4000))
+    .max(64)
+    .optional()
+    .describe('命令参数数组。仅 stdio 使用。'),
   env: z
     .record(z.string(), z.string())
     .optional()

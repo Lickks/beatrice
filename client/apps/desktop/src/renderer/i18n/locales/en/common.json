@@ -4099,7 +4099,8 @@
       "errors": {
         "nameRequired": "Display name is required",
         "urlInvalid": "Enter a valid http(s) URL",
-        "commandRequired": "Command is required"
+        "commandRequired": "Command is required",
+        "argsTooLong": "Up to 64 arguments, each line at most 4000 characters"
       },
       "toast": {
         "created": "MCP server added",
@@ -10057,6 +10058,7 @@
     "inheritProject": "Inherited project: {{path}}",
     "createWorktree": "Create a separate worktree for this Worker",
     "worktreeNamePlaceholder": "worktree name",
+    "worktreeNameInvalid": "Use only lowercase letters, digits and single hyphens, starting and ending with a letter or digit; up to {{max}} characters",
     "worktreeSourceBranchPlaceholder": "Source branch (leave empty to pick automatically)"
   },
   "splitGroup": {

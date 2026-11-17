@@ -65,11 +65,18 @@ export function GraphRowInner({
     >
       <span />
       <span className={textCell('gap-1.5')} style={textCellStyle}>
-        {chips.map((ref) => <RefChip key={`${ref.kind}:${ref.name}`} refInfo={ref} />)}
+        {chips.length > 0 && (
+          <span className="flex min-w-0 max-w-[50%] shrink items-center gap-1.5 overflow-hidden">
+            {chips.map((ref) => <RefChip key={`${ref.kind}:${ref.name}`} refInfo={ref} />)}
+          </span>
+        )}
         {commit.parents.length > 1 && (
           <GitMerge size={12} className="shrink-0 text-[var(--git-renamed)]" />
         )}
-        <span className="min-w-0 truncate text-13 text-[var(--text-primary)]">
+        <span
+          className="min-w-[80px] flex-1 truncate text-13 text-[var(--text-primary)]"
+          title={commit.subject || commit.hash.slice(0, 7)}
+        >
           {commit.subject || commit.hash.slice(0, 7)}
         </span>
       </span>

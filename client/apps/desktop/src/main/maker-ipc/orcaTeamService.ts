@@ -1481,6 +1481,7 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
           }
         : { ok: false, errorCode: 'INTERNAL', message: found.message };
     }
+    if (!params.message.trim()) return { ok: false, errorCode: 'INVALID_ARGS', message: 'queued message must not be empty' };
     const controlled = await queueControl.update({
       assertCurrent,
       sessionId: found.worker.sessionId,

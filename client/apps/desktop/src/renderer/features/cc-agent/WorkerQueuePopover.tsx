@@ -120,7 +120,7 @@ export function WorkerQueuePopover({
                       <span>#{item.position + 1} · {item.source}</span>
                       <span className="flex items-center gap-0.5">
                         {editing === item.queuedMessageId && canEdit ? (
-                          <button type="button" disabled={busy} onClick={() => saveEdit(item.queuedMessageId)} className="rounded px-1.5 py-1 hover:bg-[var(--surface-hover)]">{t('common.save')}</button>
+                          <button type="button" disabled={busy || !draft.trim()} onClick={() => saveEdit(item.queuedMessageId)} className="rounded px-1.5 py-1 hover:bg-[var(--surface-hover)]">{t('common.save')}</button>
                         ) : canEdit ? (
                           <button type="button" disabled={busy} onClick={() => { setEditing(item.queuedMessageId); setDraft(item.content); }} aria-label={t('orca.queue.edit')}><Edit3 size={12} /></button>
                         ) : null}

@@ -4098,7 +4098,8 @@
       "errors": {
         "nameRequired": "표시 이름을 입력하세요",
         "urlInvalid": "유효한 http(s) URL을 입력하세요",
-        "commandRequired": "명령을 입력하세요"
+        "commandRequired": "명령을 입력하세요",
+        "argsTooLong": "인수는 최대 64개, 각 줄은 4000자까지 입력할 수 있습니다"
       },
       "toast": {
         "created": "MCP 서버가 추가되었습니다",
@@ -10040,6 +10041,7 @@
     "inheritProject": "따르는 프로젝트: {{path}}",
     "createWorktree": "이 Worker 전용 worktree 만들기",
     "worktreeNamePlaceholder": "worktree 이름",
+    "worktreeNameInvalid": "소문자, 숫자, 단일 하이픈만 사용할 수 있으며 문자나 숫자로 시작하고 끝나야 합니다(최대 {{max}}자)",
     "worktreeSourceBranchPlaceholder": "소스 브랜치(비워 두면 자동 선택)"
   },
   "splitGroup": {

@@ -599,7 +599,8 @@
       "errors": {
         "urlInvalid": "請填寫合法的 http(s) URL",
         "commandRequired": "請填寫命令",
-        "nameRequired": "請填寫顯示名稱"
+        "nameRequired": "請填寫顯示名稱",
+        "argsTooLong": "參數最多 64 個，每行最多 4000 個字元"
       },
       "deleteConfirm": {
         "title": "刪除 “{{name}}”？",
@@ -6632,7 +6633,8 @@
     "workerProjectDir": "Worker 專案目錄",
     "worktreeNamePlaceholder": "worktree 名稱",
     "worktreeSourceBranchPlaceholder": "來源分支（留空依專案自動選擇）",
-    "createWorktree": "為 Worker 建立獨立 worktree"
+    "createWorktree": "為 Worker 建立獨立 worktree",
+    "worktreeNameInvalid": "只能使用小寫字母、數字和單個連字號，且須以字母或數字開頭和結尾，最多 {{max}} 個字元"
   },
   "rightSidebar": {
     "tabs": {

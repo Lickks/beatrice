@@ -183,7 +183,7 @@ export function MarketCard({
       {/* Author · Version + Visibility tag */}
       <div className="flex w-full items-center" style={{ gap: '8px' }}>
         <Avatar kind="member" name={skill.avatarInitial} avatar={skill.authorAvatarUrl} size="sm" />
-        <span className="text-[var(--cmd-palette-item-meta)]" style={{ fontSize: '12px' }}>
+        <span className="min-w-0 truncate text-[var(--cmd-palette-item-meta)]" style={{ fontSize: '12px' }} title={`${skill.authorName} · ${versionStr}`}>
           {skill.authorName} · {versionStr}
         </span>
         {status ? (

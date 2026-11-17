@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { Info, TriangleAlert, X } from 'lucide-react';
 import { requiresFullAccessConfirmation } from '@cindy/maker-shared/permission-mode';
+import { MAX_RAW_NAME_LENGTH, validateWorktreeName } from '@cindy/maker-shared/worktree-name';
 import {
   connectedProvidersForAgent,
   effectiveSourceIdForModel,
@@ -602,11 +603,15 @@ export function CreateWorkerPopover({
     PREDEFINED_ROLES.includes(customRole as (typeof PREDEFINED_ROLES)[number])
       ? t('orca.createWorker.customRolePredefinedError')
       : null;
+  // 与 handleCreate 的派发条件一致:只有会真正下发 worktree 时才校验名字(空名由主进程生成)。
+  const worktreeNameSent = useWorktree && !sshRemote && !!projectDir && worktreeName.trim().length > 0;
+  const worktreeNameError = worktreeNameSent && validateWorktreeName(worktreeName.trim()) !== null;
   const canCreate =
     !isSubmitting &&
     activeRole.length >= 1 &&
     activeRole.length <= 32 &&
     !customRoleError &&
+    !worktreeNameError &&
     !remoteModelListBlocked &&
     (!requireWorkerPermissionModeSupport || !remoteWorkerPermissionModeUnsupported) &&
     !!currentModel;
@@ -978,8 +983,11 @@ export function CreateWorkerPopover({
             </label>
             {useWorktree && (
               <div className="mt-2 grid grid-cols-2 gap-2">
-                <input className="rounded-lg border border-[var(--border-default)] bg-transparent px-2 py-1.5 text-12" placeholder={t('orca.worktreeNamePlaceholder')} value={worktreeName} onChange={(event) => setWorktreeName(event.target.value)} />
+                <input className="rounded-lg border border-[var(--border-default)] bg-transparent px-2 py-1.5 text-12" maxLength={MAX_RAW_NAME_LENGTH} placeholder={t('orca.worktreeNamePlaceholder')} value={worktreeName} onChange={(event) => setWorktreeName(event.target.value)} />
                 <input className="rounded-lg border border-[var(--border-default)] bg-transparent px-2 py-1.5 text-12" placeholder={t('orca.worktreeSourceBranchPlaceholder')} value={worktreeSourceBranch} onChange={(event) => setWorktreeSourceBranch(event.target.value)} />
+                {worktreeNameError && (
+                  <div className="col-span-2 text-11 text-[var(--error-fg)]">{t('orca.worktreeNameInvalid', { max: MAX_RAW_NAME_LENGTH })}</div>
+                )}
               </div>
             )}
             <div className="mt-1 truncate text-10 text-[var(--text-tertiary)]" title={workingDir}>{t('orca.inheritProject', { path: workingDir })}</div>

@@ -230,6 +230,7 @@ async function install(req: AddPackageRequest, seen: { name: string }): Promise<
     if (!name) throw new Error('请填写 Skill 名称');
     seen.name = name;
     if (!req.content?.trim()) throw new Error('SKILL.md 内容不能为空');
+    if ((req.description ?? '').length > 1024) throw new Error('描述不能超过 1024 个字符');
     return awbInstallSkill({
       skillMd: buildSkillMd(name, req.description ?? '', req.content),
       name,

@@ -87,6 +87,7 @@ function LabeledInput({
   onChange,
   disabled,
   type = 'text',
+  maxLength,
 }: {
   label: string;
   placeholder?: string;
@@ -94,6 +95,7 @@ function LabeledInput({
   value: string;
   onChange: (v: string) => void;
   type?: 'text' | 'password';
+  maxLength?: number;
 }) {
   return (
     <label className="flex flex-col gap-1">
@@ -106,6 +108,7 @@ function LabeledInput({
       <input
         type={type}
         value={value}
+        maxLength={maxLength}
         placeholder={placeholder}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
@@ -523,6 +526,7 @@ export function AwbRemoteHostsSection({
               label={t('settings.remote.add.alias')}
               placeholder="web-1"
               value={id}
+              maxLength={64}
               onChange={setId}
             />
             <LabeledInput
