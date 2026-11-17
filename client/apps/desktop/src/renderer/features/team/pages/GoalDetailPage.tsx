@@ -6,7 +6,7 @@
  * 右栏见 GoalAside。
  * 收到 `goal:*`、`goal_update:created`、`goal_ledger:*`、`goal_iteration:*`、`issue:*`、`run:*` 或 reset 重取；本目标被删回列表。
  */
-import { ArrowUp, Target } from 'lucide-react';
+import { ArrowUp, PauseCircle, Target } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -31,8 +31,8 @@ import { TeamPage } from '../components/TeamPage';
 import { TeamTip } from '../components/TeamTip';
 import { TimeLabel } from '../components/TimeLabel';
 import { goalApi } from '../goals/goalApi';
-import { GoalPausedTag, GoalSituationIcon, GoalStatusIcon } from '../goals/GoalBits';
-import { sendOnEnter, useGoalErrorText } from '../goals/GoalActionBits';
+import { GoalStatusIcon } from '../goals/GoalBits';
+import { ReplyBox, sendOnEnter, useGoalErrorText, useGoalRunner } from '../goals/GoalActionBits';
 import { MergeProtectionLines, MergeRequests } from '../goals/MergeRequests';
 import { CountPill, DoneConditions, EditGoalSectionsDialog, Fold, GOAL_DONE_WHEN_ID, GoalSectionsView, RowChevron } from '../goals/GoalSections';
 import { PauseBanner } from '../goals/PauseBanner';
@@ -45,7 +45,7 @@ import {
   type GoalDetail,
   type GoalIssue,
   type GoalUpdate,
-  type GoalWait,
+  isHalted,
   type IssueNode,
   type LedgerEntry,
   type MilestoneNode,
@@ -288,69 +288,92 @@ function Section({ id, title, count, children }: { id?: string; title: string; c
 
 const fmtTime = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '—');
 
-/** 「在等 DEMO-28 DEMO-31 · 12-20 再看」：任务是引用卡片，在等的原因放在悬停提示里 */
-function WaitingOn({ wait, issues }: { wait: Extract<GoalWait, { kind: 'waiting' }>; issues: GoalDetail['issues'] }) {
-  const { t } = useTranslation('teamGoals');
-  return (
-    <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1" title={wait.reason || undefined} data-testid="goal-waiting-on">
-      {wait.issues.length > 0 && <span>{t('wait.waitingOn')}</span>}
-      {wait.issues.map((id) => {
-        const issue = issues.find((i) => i.id === id);
-        return issue ? <MentionChip key={id} kind="issue" id={id} label={`${issue.identifier} ${issue.title}`} /> : null;
-      })}
-      {wait.until && <span>{t('wait.waitUntil', { time: fmtTime(wait.until) })}</span>}
-    </span>
-  );
-}
-
-/** 「卡在 2 件事上」下面逐件列：要谁做什么、是哪个任务、目标下还有哪些任务在等它 */
-function Blockers({ goal }: { goal: GoalDetail }) {
+/**
+ * 在等 / 卡住时的横幅，和暂停横幅一个样子：第一句说在等什么、会自己接着推；下面是负责人在等的其它任务、再看的时间、
+ * 要谁做什么（goal_blockers）。回复就是目标留言，留言本身会叫醒负责人（goal_engine._wakes）。
+ */
+function HoldBanner({ goal, spaceId }: { goal: GoalDetail; spaceId: string }) {
   const { t } = useTranslation('teamGoals');
   const catalog = useIssueCatalog();
-  if (goal.paused || goal.blockers.length === 0) return null;
+  const { busy, error, run } = useGoalRunner(spaceId);
+  const wait = goal.paused || goal.status !== 'running' ? null : goal.wait;
+  if (wait?.kind !== 'waiting' && wait?.kind !== 'stalled') return null;
   const ident = (id: string) => goal.issues.find((i) => i.id === id)?.identifier ?? '';
+  const asked = new Set(goal.blockers.map((b) => b.issue_id));
+  const others = wait.kind === 'waiting' ? wait.issues.filter((id) => !asked.has(id)) : [];
+  const head =
+    wait.kind === 'waiting' ? t('hold.waiting') : goal.blockers.length > 0 ? t('hold.blocked', { count: goal.blockers.length }) : t('hold.stalled');
   return (
-    <ul aria-label={t('blockers.label')} className="mt-1.5 space-y-1 pl-7 text-sm text-[var(--text-secondary)]" data-testid="goal-blockers">
-      {goal.blockers.map((b) => (
-        <li key={b.issue_id} className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-          <span aria-hidden>·</span>
-          <span className="text-[var(--text-primary)]">{b.ask || t('blockers.noAsk')}</span>
-          {b.owner_type && b.owner_id && (
-            <span className="inline-flex items-center gap-1">
-              <ActorAvatar type={b.owner_type} id={b.owner_id} hoverCard />
-              {catalog.actorName(b.owner_type, b.owner_id)}
-            </span>
-          )}
-          <MentionChip kind="issue" id={b.issue_id} label={`${b.identifier} ${b.title}`} />
-          {b.waiting.length > 0 && <span>{t('blockers.waiting', { list: b.waiting.map(ident).filter(Boolean).join('、') })}</span>}
-        </li>
-      ))}
-    </ul>
+    <div
+      role="status"
+      className="mt-4 rounded-xl border border-[var(--warning-fg)]/30 bg-[var(--warning-bg-soft)] px-4 py-3"
+      data-testid="goal-hold-banner"
+      data-kind={wait.kind}
+    >
+      <div className="flex items-center gap-2 text-sm font-medium text-[var(--warning-fg)]">
+        <PauseCircle size={15} aria-hidden />
+        {head}
+      </div>
+      <div className="mt-1 space-y-1.5 text-13">
+        {wait.kind === 'waiting' && wait.reason && <p className="whitespace-pre-wrap break-words">{wait.reason}</p>}
+        {others.length > 0 && (
+          <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1" data-testid="goal-waiting-on">
+            <span className="text-[var(--text-secondary)]">{t('hold.waitingOn')}</span>
+            {others.map((id) => {
+              const issue = goal.issues.find((i) => i.id === id);
+              return issue ? <MentionChip key={id} kind="issue" id={id} label={`${issue.identifier} ${issue.title}`} /> : null;
+            })}
+          </p>
+        )}
+        {wait.kind === 'waiting' && wait.until && <p className="text-[var(--text-secondary)]">{t('hold.until', { time: fmtTime(wait.until) })}</p>}
+        {goal.blockers.length > 0 && (
+          <div>
+            <span className="text-[var(--text-secondary)]">{t('hold.asks')}</span>
+            <ul aria-label={t('blockers.label')} className="mt-1 list-disc space-y-2 pl-5" data-testid="goal-blockers">
+              {goal.blockers.map((b) => (
+                <li key={b.issue_id}>
+                  <p className="whitespace-pre-wrap break-words">{b.ask || t('blockers.noAsk')}</p>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[var(--text-secondary)]">
+                    {b.owner_type && b.owner_id && (
+                      <span className="inline-flex items-center gap-1">
+                        <ActorAvatar type={b.owner_type} id={b.owner_id} hoverCard />
+                        {catalog.actorName(b.owner_type, b.owner_id)}
+                      </span>
+                    )}
+                    <MentionChip kind="issue" id={b.issue_id} label={`${b.identifier} ${b.title}`} />
+                    {b.waiting.length > 0 && <span>{t('blockers.waiting', { list: b.waiting.map(ident).filter(Boolean).join('、') })}</span>}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+      <ReplyBox placeholder={t('pause.replyPlaceholder')} submitLabel={t('pause.reply')} busy={busy} onSubmit={(text) => run(() => goalApi.comment(goal.id, text))} />
+      {error && <p className="mt-1.5 text-xs text-[var(--error-fg)]">{error}</p>}
+    </div>
   );
 }
 
-/** 标题下一行：状态、暂停、现在在干什么（时间用 fmtTime）、第几轮、换路阶梯 */
+/** 标题下一行：状态（停着的一律「已暂停」，为什么停在横幅里说）、进行中时在干什么（时间用 fmtTime）、第几轮 */
 function StatusLine({ goal }: { goal: GoalDetail }) {
   const { t } = useTranslation('teamGoals');
-  const wait = goal.paused ? null : goal.wait;
+  const halted = isHalted(goal);
+  const wait = halted ? null : goal.wait;
   let text: ReactNode = '';
-  if (wait?.kind === 'waiting') text = <WaitingOn wait={wait} issues={goal.issues} />;
-  else if (wait?.kind === 'throttled') text = t('wait.throttled', { limit: wait.limit, time: fmtTime(wait.until) });
+  if (wait?.kind === 'throttled') text = t('wait.throttled', { limit: wait.limit, time: fmtTime(wait.until) });
   else if (wait?.kind === 'retry' || wait?.kind === 'quota') text = t(`wait.${wait.kind}`, { time: fmtTime(wait.until) });
   else if (wait?.kind === 'iterating') text = t('wait.iterating', { n: wait.iteration });
   else if (wait?.kind === 'work') text = t('wait.work', { n: wait.iteration, runs: wait.runs });
   else if (wait?.kind === 'evaluating') text = t('wait.evaluating', { n: wait.iteration });
-  else if (wait) text = t(`wait.${wait.kind}`);
-  // 卡住了又查得出卡在哪几件事上：这句话换成件数，具体在下面列
-  if (wait?.kind === 'stalled' && goal.blockers.length > 0) text = t('blockers.count', { count: goal.blockers.length });
-  const situation = wait?.kind === 'stalled' ? 'stalled' : wait?.kind === 'waiting' ? 'waiting' : null;
+  else if (wait?.kind === 'starting') text = t('wait.starting');
   // 「在干什么」里已经带轮次的就不再单写
   const latest = wait && 'iteration' in wait ? null : goal.iterations[0];
   const parts: ReactNode[] = [
-    situation ? (
-      <span key="status" className="flex items-center gap-1" data-situation={situation}>
-        <GoalSituationIcon situation={situation} />
-        {t(`situation.${situation}`)}
+    halted ? (
+      <span key="status" className="flex items-center gap-1 font-medium text-[var(--warning-fg)]" data-testid="goal-status-paused">
+        <PauseCircle className="h-3.5 w-3.5" aria-hidden />
+        {t('wait.paused')}
       </span>
     ) : (
       <span key="status" className="flex items-center gap-1">
@@ -358,12 +381,8 @@ function StatusLine({ goal }: { goal: GoalDetail }) {
         {t(`status.${goal.status}`)}
       </span>
     ),
-    goal.paused && <GoalPausedTag key="paused" />,
     text && <span key="wait">{text}</span>,
     latest && <span key="round">{t('iteration.seq', { n: latest.seq })}</span>,
-    goal.ladder_level > 0 && (
-      <span key="ladder" className="rounded-full bg-[var(--surface-hover)] px-1.5 py-0.5 text-xs font-medium">{t(`ladder.${goal.ladder_level}`)}</span>
-    ),
   ].filter(Boolean);
   return (
     <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 pl-7 text-sm text-[var(--text-secondary)]" data-testid="goal-wait">
@@ -539,7 +558,6 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
           <h1 className="min-w-0 flex-1 text-xl font-semibold leading-snug">{goal.title}</h1>
         </div>
         <StatusLine goal={goal} />
-        <Blockers goal={goal} />
         {goal.description && (
           <div className="mt-3 pl-7 text-sm">
             <MarkdownRenderer content={goal.description} workingDir="" />
@@ -548,6 +566,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
         <GoalSectionsView goal={goal} className="mt-3 pl-7" />
 
         <PauseBanner goal={goal} spaceId={spaceId} canResume={can.resume} />
+        <HoldBanner goal={goal} spaceId={spaceId} />
 
         <DoneConditions goal={goal} evaluation={goal.evaluation} />
 

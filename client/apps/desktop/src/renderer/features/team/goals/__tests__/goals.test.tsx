@@ -84,15 +84,17 @@ describe('goal model', () => {
     expect(changedFields('')).toEqual([]);
   });
 
-  it('puts paused goals in their own waiting group first, then status groups; empty groups dropped', () => {
+  it('puts paused, waiting and stalled goals together in the paused group first, then status groups; empty groups dropped', () => {
     const groups = groupGoals([
       goal({ id: 'a', status: 'achieved' }),
       goal({ id: 'b', status: 'running', updated_at: '2026-10-03' }),
       goal({ id: 'c', status: 'running', paused: true, updated_at: '2026-10-01' }),
+      goal({ id: 'w', status: 'running', situation: 'waiting', updated_at: '2026-10-02' }),
+      goal({ id: 's', status: 'running', situation: 'stalled', updated_at: '2026-09-30' }),
       goal({ id: 'd', status: 'cancelled' }),
     ]);
     expect(groups.map((g) => [g.group, g.goals.map((x) => x.id)])).toEqual([
-      ['waiting', ['c']],
+      ['paused', ['w', 'c', 's']],
       ['running', ['b']],
       ['achieved', ['a']],
       ['cancelled', ['d']],
@@ -107,6 +109,8 @@ describe('goal model', () => {
     expect(goalActions(goal({ status: 'running' }), 'u9', 'member')).toEqual(NO_ACTIONS);
     // 暂停的目标管理者能继续
     expect(goalActions(goal({ status: 'running', paused: true }), 'u9', 'admin')).toMatchObject({ resume: true, pause: false });
+    // 在等 / 卡住的也显示成已暂停：不给「暂停」，叫醒它靠横幅里回复
+    expect(goalActions(goal({ status: 'running', situation: 'waiting' }), 'u1', 'member')).toMatchObject({ resume: false, pause: false });
     // 达成之后只能重开
     expect(goalActions(goal({ status: 'achieved' }), 'u1', 'owner')).toEqual({ ...NO_ACTIONS, reopen: true });
     expect(goalActions(goal({ status: 'cancelled' }), 'u1', 'owner')).toEqual(NO_ACTIONS);
@@ -177,7 +181,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('GoalsPage', () => {
-  it('lists paused goals under waiting, the rest by status, with owner, latest evaluation and due date; row opens detail', async () => {
+  it('lists paused goals under paused with no per-row tag, the rest by status, with owner, latest evaluation and due date; row opens detail', async () => {
     respond({
       '/team/v1/spaces/s1/goals': [
         goal({ id: 'g1', title: 'Coverage', status: 'running', paused: true, evaluated: { met: 1, total: 2 }, due_date: '2026-12-01' }),
@@ -185,10 +189,10 @@ describe('GoalsPage', () => {
       ],
     });
     renderAt('/team/s1/goals');
-    const active = await screen.findByRole('region', { name: 'group.waiting' });
+    const active = await screen.findByRole('region', { name: 'group.paused' });
     expect(screen.queryByRole('region', { name: 'status.running' })).toBeNull();
     expect(within(active).getByText('Coverage')).toBeTruthy();
-    expect(within(active).getByTestId('goal-paused-tag')).toBeTruthy();
+    expect(within(active).queryByTestId('goal-paused-tag')).toBeNull();
     expect(within(active).getByText('1/2')).toBeTruthy();
     expect(within(active).getByText('2026-12-01')).toBeTruthy();
     expect(within(active).getByText('Eve')).toBeTruthy();
@@ -459,52 +463,70 @@ describe('GoalDetailPage', () => {
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/goals/g1', { token_budget: null }));
   });
 
-  it('shows what the goal is waiting for, including the ladder level', async () => {
+  it('a running goal shows what it is doing and which round, with no ladder tag', async () => {
     respond({ '/team/v1/goals/g1': detail({ ladder_level: 1 }) });
     renderAt('/team/s1/goals/g1');
     const wait = await screen.findByTestId('goal-wait');
+    expect(wait.textContent).toContain('status.running');
     expect(wait.textContent).toContain('wait.work:2');
-    expect(wait.textContent).toContain('ladder.1');
+    expect(wait.textContent).not.toContain('ladder');
+    expect(screen.queryByTestId('goal-hold-banner')).toBeNull();
   });
 
-  it('a waiting goal shows which issues it waits on and when it looks again, with no paused banner', async () => {
+  it('a waiting goal reads as paused and its banner says what it waits on, when it looks again, and who must do what', async () => {
     respond({
       '/team/v1/goals/g1': detail({
-        wait: { kind: 'waiting', issues: ['i1'], until: '2026-12-20T00:00:00Z', reason: 'needs repo access', since: '2026-11-12T04:00:00Z' },
+        situation: 'waiting',
+        wait: { kind: 'waiting', issues: ['i1', 'i9'], until: '2026-12-20T00:00:00Z', reason: 'needs repo access', since: '2026-11-12T04:00:00Z' },
+        blockers: [{ issue_id: 'i9', identifier: 'S-9', title: 'Env', owner_type: 'member', owner_id: 'u1', ask: 'grant repo', waiting: [] }],
       }),
     });
     renderAt('/team/s1/goals/g1');
-    const waiting = await screen.findByTestId('goal-waiting-on');
-    expect(waiting.textContent).toContain('wait.waitingOn');
-    expect(waiting.textContent).toContain('S-1 RTL');
-    expect(waiting.textContent).toContain('wait.waitUntil');
-    expect(waiting.getAttribute('title')).toBe('needs repo access');
+    const wait = await screen.findByTestId('goal-wait');
+    expect(within(wait).getByTestId('goal-status-paused').textContent).toContain('wait.paused');
+    expect(wait.textContent).not.toContain('status.running');
+    const banner = screen.getByTestId('goal-hold-banner');
+    expect(banner.textContent).toContain('hold.waiting');
+    expect(banner.textContent).toContain('needs repo access');
+    expect(banner.textContent).toContain('hold.until');
+    // 要人做的那个任务只在「要谁做什么」里列一次
+    const waitingOn = within(banner).getByTestId('goal-waiting-on');
+    expect(waitingOn.textContent).toContain('S-1 RTL');
+    expect(waitingOn.textContent).not.toContain('S-9');
+    expect(within(banner).getByTestId('goal-blockers').textContent).toContain('grant repo');
     expect(screen.queryByTestId('goal-paused-banner')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'action.pause' })).toBeNull();
   });
 
-  it('a blocked goal leads with 阻塞 and lists the root causes with what waits on them', async () => {
+  it('a stalled goal with blockers reads as paused and its banner lists who must do what and what waits on it', async () => {
     respond({
       '/team/v1/goals/g1': detail({
+        situation: 'stalled',
         wait: { kind: 'stalled', since: '2026-11-12T04:00:00Z' },
         blockers: [{ issue_id: 'i9', identifier: 'S-9', title: 'Env', owner_type: 'member', owner_id: 'u1', ask: 'fix stdout_cap', waiting: ['i1', 'i2'] }],
       }),
     });
     renderAt('/team/s1/goals/g1');
     const wait = await screen.findByTestId('goal-wait');
-    expect(wait.querySelector('[data-situation="stalled"]')?.textContent).toContain('situation.stalled');
-    expect(wait.textContent).toContain('blockers.count');
-    expect(wait.textContent).not.toContain('status.running');
-    const blockers = screen.getByTestId('goal-blockers');
+    expect(within(wait).getByTestId('goal-status-paused')).toBeTruthy();
+    const banner = screen.getByTestId('goal-hold-banner');
+    expect(banner.textContent).toContain('hold.blocked');
+    const blockers = within(banner).getByTestId('goal-blockers');
     expect(blockers.textContent).toContain('fix stdout_cap');
     expect(blockers.textContent).toContain('S-9 Env');
     expect(blockers.textContent).toContain('blockers.waiting');
   });
 
-  it('a stalled goal says the last round moved nothing and it goes on when something happens', async () => {
-    respond({ '/team/v1/goals/g1': detail({ wait: { kind: 'stalled', since: '2026-11-12T04:00:00Z' } }) });
+  it('a stalled goal with nothing to ask says the last round moved nothing; replying posts a goal comment', async () => {
+    api.post.mockResolvedValue({});
+    respond({ '/team/v1/goals/g1': detail({ situation: 'stalled', wait: { kind: 'stalled', since: '2026-11-12T04:00:00Z' } }) });
     renderAt('/team/s1/goals/g1');
-    const wait = await screen.findByTestId('goal-wait');
-    expect(wait.textContent).toContain('wait.stalled');
+    const banner = await screen.findByTestId('goal-hold-banner');
+    expect(banner.textContent).toContain('hold.stalled');
+    expect(within(banner).queryByTestId('goal-blockers')).toBeNull();
+    fireEvent.change(within(banner).getByLabelText('pause.replyPlaceholder'), { target: { value: 'try the staging db' } });
+    fireEvent.click(within(banner).getByRole('button', { name: 'pause.reply' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/goals/g1/comments', { content: 'try the staging db' }));
   });
 
   it('a throttled goal shows when the next iteration starts instead of "starting now"', async () => {

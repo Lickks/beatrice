@@ -8,7 +8,7 @@
     "emptyDescription": "목표는 달성하려는 결과입니다. 목표에 딸린 작업과 진행 상황이 여기에 표시됩니다."
   },
   "group": {
-    "waiting": "처리 필요"
+    "paused": "일시 중지됨"
   },
   "status": {
     "running": "진행 중",
@@ -158,22 +158,14 @@
       "open": "제출됨 (미병합)"
     }
   },
-  "ladder": {
-    "0": "정상",
-    "1": "새 세션에서 다시 시작",
-    "2": "당신에게 결정 요청"
-  },
   "wait": {
     "paused": "일시 중지됨",
     "starting": "곧 다음 회차 시작",
-    "stalled": "지난 라운드에 진전이 없었습니다. 변화가 생기면 이어서 진행",
     "retry": "지난 라운드가 실행되지 않았습니다. {{time}}에 다시 시도",
     "iterating": "{{n}}회차 진행 중",
     "quota": "할당량을 다 써서 {{time}} 이후 계속",
     "work": "{{n}}회차: {{runs}}개 실행 완료 대기",
     "evaluating": "{{n}}회차: 독립 평가가 확인 중",
-    "waitingOn": "대기 중:",
-    "waitUntil": "{{time}}에 다시 확인",
     "throttled": "최근 1시간 자동 실행 {{limit}}회 도달, {{time}}에 재개"
   },
   "ledger": {
@@ -290,14 +282,17 @@
     "tokens": "{{tokens}} token",
     "waited": "대기로 전환"
   },
-  "situation": {
-    "stalled": "막힘",
-    "waiting": "대기 중"
-  },
   "blockers": {
     "label": "막힌 원인",
-    "count": "{{count}}건에서 막혀 있음",
     "waiting": "{{list}}이(가) 이것을 기다림",
     "noAsk": "요청 내용 없음"
+  },
+  "hold": {
+    "waiting": "다른 작업의 결과를 기다리는 중입니다. 변화가 생기면 자동으로 이어집니다",
+    "blocked": "사람이 처리해야 할 일이 {{count}}건 있습니다. 처리되면 자동으로 이어집니다",
+    "stalled": "지난 라운드에 진전이 없었습니다. 변화가 생기거나 답장하면 이어집니다",
+    "waitingOn": "대기 중:",
+    "until": "{{time}}에 자동으로 다시 확인합니다",
+    "asks": "누가 무엇을 해야 하는지:"
   }
 }

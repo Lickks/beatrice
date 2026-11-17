@@ -8,10 +8,10 @@
     "emptyDescription": "目标是这一段要达到的结果，下面挂着为它拆出的任务和进展。"
   },
   "group": {
-    "waiting": "等你处理"
+    "paused": "已暂停"
   },
   "status": {
-    "running": "推进中",
+    "running": "进行中",
     "achieved": "已达成",
     "cancelled": "已取消"
   },
@@ -158,22 +158,14 @@
       "open": "已提交，未合并"
     }
   },
-  "ladder": {
-    "0": "正常",
-    "1": "清空重来",
-    "2": "交给你拍板"
-  },
   "wait": {
     "paused": "已暂停",
     "starting": "马上开下一轮",
-    "stalled": "上一轮没进展，有新动静再接着推",
     "retry": "上一轮没跑起来，{{time}} 再试",
     "iterating": "第 {{n}} 轮进行中",
     "quota": "额度用完，{{time}} 恢复后继续",
     "work": "第 {{n}} 轮：等 {{runs}} 个运行跑完",
     "evaluating": "第 {{n}} 轮：独立评估正在核对",
-    "waitingOn": "在等",
-    "waitUntil": "{{time}} 再看",
     "throttled": "一小时内已自动跑满 {{limit}} 轮，{{time}} 再开"
   },
   "ledger": {
@@ -290,14 +282,17 @@
     "tokens": "{{tokens}} token",
     "waited": "转为等待"
   },
-  "situation": {
-    "stalled": "阻塞",
-    "waiting": "等待中"
-  },
   "blockers": {
     "label": "卡在哪",
-    "count": "卡在 {{count}} 件事上",
     "waiting": "{{list}} 在等它",
     "noAsk": "没写要做什么"
+  },
+  "hold": {
+    "waiting": "在等任务有结果，有变化会自动继续",
+    "blocked": "有 {{count}} 件事要人处理，处理完会自动继续",
+    "stalled": "上一轮没有进展，有新动静或你回复后会继续",
+    "waitingOn": "在等：",
+    "until": "{{time}} 会自动再看一次",
+    "asks": "要谁做什么："
   }
 }

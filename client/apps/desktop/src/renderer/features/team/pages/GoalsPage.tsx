@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { CreateGoalDialog } from '../goals/CreateGoalDialog';
-import { GoalPausedTag, GoalSituationTag, GoalStatusIcon } from '../goals/GoalBits';
+import { GoalStatusIcon } from '../goals/GoalBits';
 import { groupGoals, useGoals } from '../goals/model';
 import { EmptyState } from '../inbox/EmptyState';
 import { ActorAvatar } from '../avatar/ActorAvatar';
@@ -53,10 +53,10 @@ function Goals({ spaceId }: { spaceId: string }) {
         {!loaded && <SkeletonRows rows={6} className="p-0" />}
         {empty && <EmptyState icon={Target} title={t('page.empty')} hint={t('page.emptyDescription')} action={newButton('sm')} />}
         {groups.map(({ group, goals: rows }) => (
-          <section key={group} aria-label={group === 'waiting' ? t('group.waiting') : t(`status.${group}`)}>
+          <section key={group} aria-label={group === 'paused' ? t('group.paused') : t(`status.${group}`)}>
             <h2 className="mb-1.5 flex items-center gap-2 px-1 text-sm font-medium">
-              {group === 'waiting' ? <PauseCircle className="h-3.5 w-3.5 text-[var(--warning-fg)]" aria-hidden /> : <GoalStatusIcon status={group} />}
-              {group === 'waiting' ? t('group.waiting') : t(`status.${group}`)}
+              {group === 'paused' ? <PauseCircle className="h-3.5 w-3.5 text-[var(--warning-fg)]" aria-hidden /> : <GoalStatusIcon status={group} />}
+              {group === 'paused' ? t('group.paused') : t(`status.${group}`)}
               <span className="tabular-nums text-[var(--text-tertiary)]">{rows.length}</span>
             </h2>
             <ul className="overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
@@ -72,8 +72,6 @@ function Goals({ spaceId }: { spaceId: string }) {
                     >
                       <span className="flex min-w-0 flex-1 items-center gap-2">
                         <span className="truncate" title={g.title}>{g.title}</span>
-                        {g.paused && <GoalPausedTag />}
-                        {g.situation && <GoalSituationTag situation={g.situation} />}
                       </span>
                       <span className="flex w-36 shrink-0 items-center gap-1.5 truncate text-[var(--text-secondary)]">
                         <ActorAvatar name={g.owner_name} type={g.owner_type} id={g.owner_id} hoverCard />

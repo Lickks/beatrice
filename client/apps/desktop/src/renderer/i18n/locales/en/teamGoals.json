@@ -8,7 +8,7 @@
     "emptyDescription": "A goal is the outcome you're working toward. Its tasks and progress show up under it."
   },
   "group": {
-    "waiting": "Needs you"
+    "paused": "Paused"
   },
   "status": {
     "running": "Running",
@@ -161,22 +161,14 @@
       "open": "Submitted, not merged"
     }
   },
-  "ladder": {
-    "0": "Normal",
-    "1": "Start over in a fresh session",
-    "2": "Hand it to you"
-  },
   "wait": {
     "paused": "Paused",
     "starting": "Next iteration starting soon",
-    "stalled": "The last iteration moved nothing; continues when something happens",
     "retry": "The last iteration did not run; retrying {{time}}",
     "iterating": "Iteration {{n}} in progress",
     "quota": "Quota used up; resumes after {{time}}",
     "work": "Iteration {{n}}: waiting for {{runs}} runs to finish",
     "evaluating": "Iteration {{n}}: the independent evaluation is checking",
-    "waitingOn": "Waiting on",
-    "waitUntil": "looking again {{time}}",
     "throttled": "{{limit}} automatic iterations in the last hour, next at {{time}}"
   },
   "ledger": {
@@ -293,14 +285,17 @@
     "tokens": "{{tokens}} tokens",
     "waited": "now waiting"
   },
-  "situation": {
-    "stalled": "Blocked",
-    "waiting": "Waiting"
-  },
   "blockers": {
     "label": "Blocked on",
-    "count": "Blocked on {{count}} thing(s)",
     "waiting": "{{list}} wait on it",
     "noAsk": "no ask given"
+  },
+  "hold": {
+    "waiting": "Waiting on other tasks; continues by itself when they change",
+    "blocked": "{{count}} thing(s) need someone; continues by itself once handled",
+    "stalled": "The last round made no progress; continues when something changes or you reply",
+    "waitingOn": "Waiting on:",
+    "until": "Looks again at {{time}}",
+    "asks": "Who needs to do what:"
   }
 }

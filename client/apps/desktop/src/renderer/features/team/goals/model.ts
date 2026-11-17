@@ -145,7 +145,7 @@ export interface TeamGoal {
   achieved_at: string | null;
   /** 最近一次评估满足了几条 / 共几条；没评估过 null */
   evaluated: { met: number; total: number } | null;
-  /** 眼下的处境（goals._situation）：上一轮没进展卡住了 / 负责人交代了在等；其余为空 */
+  /** 眼下的处境（goals._situation）：上一轮没进展卡住了 / 负责人交代了在等；其余为空。界面上并进「已暂停」（isHalted） */
   situation: GoalSituation | null;
   issue_count: number;
   created_at: string;
@@ -313,11 +313,18 @@ export function issueProgress(issues: GoalIssue[]): { done: number; total: numbe
   return { done: open.filter((i) => i.status_category === 'done').length, total: open.length };
 }
 
-/** 列表分组：暂停的单独一组「等你处理」排最前（ADR-0042），其余按状态（推进中 → 已达成 → 已取消）；空组不出，组内按更新时间倒序。 */
-export type GoalGroup = 'waiting' | GoalStatus;
+/**
+ * 推进中的目标眼下停着：被暂停（要人点继续或回复），或在等任务有结果 / 上一轮没进展在等动静（有动静会自己接着推）。
+ * 界面上一律算「已暂停」，原因在详情页的横幅里说。
+ */
+export const isHalted = (goal: Pick<TeamGoal, 'status' | 'paused' | 'situation'>): boolean =>
+  goal.status === 'running' && (goal.paused || goal.situation !== null);
+
+/** 列表分组：停着的单独一组「已暂停」排最前（ADR-0042），其余按状态（进行中 → 已达成 → 已取消）；空组不出，组内按更新时间倒序。 */
+export type GoalGroup = 'paused' | GoalStatus;
 export function groupGoals(goals: TeamGoal[]): { group: GoalGroup; goals: TeamGoal[] }[] {
-  const groupOf = (g: TeamGoal): GoalGroup => (g.paused && g.status === 'running' ? 'waiting' : g.status);
-  return (['waiting', ...GOAL_STATUSES] as const).map((group) => ({
+  const groupOf = (g: TeamGoal): GoalGroup => (isHalted(g) ? 'paused' : g.status);
+  return (['paused', ...GOAL_STATUSES] as const).map((group) => ({
     group,
     goals: goals.filter((g) => groupOf(g) === group).sort((a, b) => (b.updated_at ?? '').localeCompare(a.updated_at ?? '')),
   })).filter((g) => g.goals.length > 0);
@@ -341,7 +348,7 @@ export interface GoalActions {
  * 达成之后只能重开，取消之后什么都没有。
  */
 export function goalActions(
-  goal: Pick<TeamGoal, 'status' | 'proposer_id' | 'paused'>,
+  goal: Pick<TeamGoal, 'status' | 'proposer_id' | 'paused' | 'situation'>,
   meId: string | undefined,
   role: string | undefined,
 ): GoalActions {
@@ -349,7 +356,8 @@ export function goalActions(
   const manager = proposer || role === 'owner' || role === 'admin';
   const running = goal.status === 'running';
   return {
-    pause: manager && running && !goal.paused,
+    // 在等 / 卡住的也显示成已暂停，不再给「暂停」；它们靠回复叫醒，「继续」只对真暂停
+    pause: manager && running && !isHalted(goal),
     reopen: manager && goal.status === 'achieved',
     cancel: manager && running,
     manage: manager && running,

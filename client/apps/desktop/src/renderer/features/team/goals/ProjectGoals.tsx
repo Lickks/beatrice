@@ -6,7 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { teamPath } from '../nav';
 import { GoalPausedTag, GoalStatusIcon } from './GoalBits';
-import { useGoals } from './model';
+import { isHalted, useGoals } from './model';
 
 export function ProjectGoals({ spaceId, projectId }: { spaceId: string; projectId: string }) {
   const { t } = useTranslation('teamGoals');
@@ -21,7 +21,7 @@ export function ProjectGoals({ spaceId, projectId }: { spaceId: string; projectI
     >
       <SidebarSectionHeader title={t('project.title')} open={open} onToggle={() => setOpen(!open)} />
       {open && <ul className="-mx-1.5 space-y-0.5 pl-2">
-        {[...goals].sort((a, b) => Number(b.paused) - Number(a.paused)).map((g) => {
+        {[...goals].sort((a, b) => Number(isHalted(b)) - Number(isHalted(a))).map((g) => {
           return (
             <li key={g.id}>
               <button
@@ -31,7 +31,7 @@ export function ProjectGoals({ spaceId, projectId }: { spaceId: string; projectI
               >
                 <GoalStatusIcon status={g.status} />
                 <span className="min-w-0 flex-1 truncate" title={g.title}>{g.title}</span>
-                {g.paused && <GoalPausedTag />}
+                {isHalted(g) && <GoalPausedTag />}
                 {g.evaluated && (
                   <span className="shrink-0 text-xs tabular-nums text-[var(--text-tertiary)]" title={t('evaluation.progress', g.evaluated)}>
                     {g.evaluated.met}/{g.evaluated.total}
