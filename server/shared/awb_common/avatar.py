@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import re
 
 #: 解码后的图片字节上限（256 KiB）
@@ -37,10 +39,34 @@ def check_avatar_value(value: str) -> str:
     return value
 
 
+def _sniff_image(raw: bytes) -> str | None:
+    """按文件头魔数认图片种类，认不出返回 None。"""
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "jpeg"
+    if raw.startswith((b"GIF87a", b"GIF89a")):
+        return "gif"
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
 def check_image_data_url(value: str) -> str:
-    """校验图片 data URL 的格式与解码后大小，原样返回；不合格抛 :class:`AvatarInvalid` / :class:`AvatarTooLarge`。"""
-    if not AVATAR_DATA_URL_RE.match(value):
+    """校验图片 data URL，原样返回。
+
+    依次看：格式（只收 png/jpeg/webp/gif 的 base64 data URL）、解码后大小、base64 能否严格解码、
+    解码后的文件头是不是声明的那种图片。不合格抛 :class:`AvatarInvalid` / :class:`AvatarTooLarge`。
+    """
+    match = AVATAR_DATA_URL_RE.match(value)
+    if not match:
         raise AvatarInvalid("avatar must be a png / jpeg / webp / gif image data URL")
     if (len(value) - value.find(",") - 1) * 3 // 4 > AVATAR_MAX_BYTES:
         raise AvatarTooLarge(f"avatar exceeds {AVATAR_MAX_BYTES // 1024} KB")
+    try:
+        raw = base64.b64decode(match.group(2), validate=True)
+    except binascii.Error as exc:
+        raise AvatarInvalid("avatar is not valid base64") from exc
+    if _sniff_image(raw) != match.group(1):
+        raise AvatarInvalid("avatar content is not the image type it declares")
     return value
