@@ -338,6 +338,7 @@ def test_deadline_pause() -> None:
     with e.h.ctx.session() as s:
         e.engine.housekeeping(s)
     assert e.detail(g["id"])["pause_reason"] == "deadline"
+    assert e.detail(g["id"])["updates"][-1]["details"]["text"] == "pause.deadline"
     assert e.req("POST", f"/goals/{g['id']}/resume").json()["code"] == "team_goal_overdue"
     e.req("PATCH", f"/goals/{g['id']}", {"due_date": (date.today() + timedelta(days=7)).isoformat()})
     assert e.post(f"/goals/{g['id']}/resume")["paused"] is False
@@ -406,6 +407,7 @@ def test_question_and_escalate_pause_until_a_human_answers() -> None:
     assert d["pause_reason"] == "escalated" and d["pause_detail"]["options"] == ["drop the test", "fix CI first"]
     assert d["pause_detail"]["recommendation"] == "fix CI" and "decision_id" not in d["pause_detail"]
     assert [u["event"] for u in d["updates"]][-1] == "escalated"
+    assert d["updates"][-1]["details"] == {"text": "pause.escalated", "summary": "stuck on flaky CI"}
     assert d["ledger"] == {"milestones": [], "attempts": [], "facts": []}  # 决策包只在暂停详情里，不进账本
     e.post(f"/goals/{g['id']}/comments", {"content": "fix CI first"})
     d = e.detail(g["id"])

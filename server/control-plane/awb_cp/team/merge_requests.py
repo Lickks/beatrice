@@ -103,13 +103,13 @@ def _publish(session: Session, row: tm.TeamMergeRequest, actor_type: str, actor_
 
 
 def _timeline(session: Session, row: tm.TeamMergeRequest, event: str, content: str, *, actor_type: str,
-              actor_id: str) -> None:
+              actor_id: str, details: dict[str, Any] | None = None) -> None:
     from awb_cp.team.goals import add_timeline
 
     goal = session.get(tm.TeamGoal, row.goal_id) if row.goal_id else None
     if goal is not None:
         add_timeline(session, goal, kind="system", author_type=actor_type, author_id=actor_id, event=event,
-                     content=content)
+                     content=content, details=details)
 
 
 def _wake_owner(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, reason: str, note: str) -> None:
@@ -142,6 +142,14 @@ def start_review(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest) -
                                                                   {"merge_request_id": row.id}), iso()
 
 
+def review_failed_message(source_branch: str, target_branch: str, detail: str) -> tuple[str, dict[str, Any]]:
+    """审查没过的时间线句子：(英文原文, details)。原文超长截到 8000，details 的 detail 跟着截。"""
+    head = f"{source_branch} → {target_branch}: the review did not pass, not merged.\n"
+    text = (head + detail)[:8000]
+    return text, {"text": "mergeReviewFailed", "source_branch": source_branch, "target_branch": target_branch,
+                  "detail": text[len(head):]}
+
+
 def review_done(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, verdict: dict[str, Any]) -> None:
     """审查交了结论：通过就合并；不通过不合并（state=rejected），把理由记进时间线、叫醒负责人。"""
     goal = session.get(tm.TeamGoal, row.goal_id) if row.goal_id else None
@@ -162,8 +170,8 @@ def review_done(session: Session, ctx: TeamContext, row: tm.TeamMergeRequest, ve
     detail = (str(verdict.get("summary") or "") + "\n" + "\n".join(
         f"- {i.get('condition')}: {i.get('evidence')}" for i in failed)).strip()
     row.state, row.reason, row.decided_at, row.updated_at = "rejected", detail[:8000], iso(), iso()
-    _timeline(session, row, "merge_review_failed", f"{row.source_branch} → {row.target_branch}: the review did not "
-              f"pass, not merged.\n{detail}"[:8000], actor_type=ACTOR_SYSTEM, actor_id="")
+    text, details = review_failed_message(row.source_branch, row.target_branch, detail)
+    _timeline(session, row, "merge_review_failed", text, actor_type=ACTOR_SYSTEM, actor_id="", details=details)
     _publish(session, row, ACTOR_SYSTEM, "")
     _wake_owner(session, ctx, row, "merge_review_failed", detail)
     if verdict.get("verdict") == "stop":

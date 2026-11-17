@@ -41,6 +41,10 @@ ESCALATION_COMMENT = (
 )
 
 
+def escalation_details(status: str) -> dict[str, str]:
+    return {"text": "escalation", "status": status}
+
+
 def _needs_push(session: Session, issue: tm.TeamIssue) -> bool:
     """还要人以外的谁来推：不是 backlog，也没交回给人（done / closed 分类，或 started 分类里 in_progress 以外的状态）。"""
     if issue.status == "backlog":
@@ -123,7 +127,7 @@ class HandoffService:
         if comments is not None:
             comments.create_comment(session, self.ctx, issue_id=issue.id, actor_type=ACTOR_SYSTEM, actor_id="",
                                     content=ESCALATION_COMMENT.format(status=issue.status), type="system",
-                                    suppress_employee_ids=[run.employee_id])
+                                    suppress_employee_ids=[run.employee_id], details=escalation_details(issue.status))
         inbox = self.ctx.services.get("inbox")
         if inbox is None:
             return

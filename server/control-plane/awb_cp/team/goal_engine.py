@@ -60,6 +60,17 @@ DIGEST_SECONDS = 86400
 FALLBACK_MAX = 8000
 LADDER_TEXT = {1: "start over in a fresh session", 2: "narrow down and hand to a human"}
 
+
+def ladder_text(threshold: int, level: int, why: str) -> str:
+    """换路阶梯的时间线句子（英文原文，员工读它）。"""
+    return f"No progress for {threshold} iterations: escalation level {level} " \
+           f"({LADDER_TEXT.get(level, '')})" + (f"; {why}" if why else "") + "."
+
+
+def ladder_details(threshold: int, level: int, why: str) -> dict[str, Any]:
+    return {"text": "ladder", "threshold": threshold, "level": level, "why": why or ""}
+
+
 REASON_TEXT = {
     "created": "The goal was just created and handed to you.",
     "comment": "A human left a message on the goal.",
@@ -603,10 +614,9 @@ class GoalEngine:
     def _ladder_note(self, session: Session, goal: tm.TeamGoal, level: int, why: str) -> None:
         from awb_cp.team.goals import add_timeline
 
-        text = f"No progress for {int(goal.stall_threshold or 3)} iterations: escalation level {level} " \
-               f"({LADDER_TEXT.get(level, '')})" + (f"; {why}" if why else "") + "."
+        threshold = int(goal.stall_threshold or 3)
         add_timeline(session, goal, kind="system", author_type=ACTOR_SYSTEM, author_id="", event="ladder",
-                     content=text)
+                     content=ladder_text(threshold, level, why), details=ladder_details(threshold, level, why))
 
     # ---------------- 订阅 ----------------
 

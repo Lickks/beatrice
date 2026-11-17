@@ -94,6 +94,8 @@ def test_review_decides_the_merge(gitlab: Any) -> None:
     assert "merged" in e.get(g["id"]).pending_reasons_json
     events = [u["event"] for u in e.detail(g["id"])["updates"]]
     assert events[-2:] == ["merge_requested", "merged"] and "merge_review_failed" in events
+    failed = [u for u in e.detail(g["id"])["updates"] if u["event"] == "merge_review_failed"]
+    assert failed[-1]["details"]["text"] == "mergeReviewFailed" and "requirements.txt +requests" in failed[-1]["details"]["detail"]
     # 合并失败照样叫醒负责人
     gitlab.answers[("PUT", "/projects/acme%2Fapp/merge_requests")] = vcs.GitLabHTTPError("conflict", 406)
     third = e.tool(token, "merge_request_create", {"source_branch": "agent/e1/acm-3"})

@@ -481,6 +481,24 @@ describe('GoalDetailPage', () => {
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/issues/i1');
   });
 
+  it('renders the platform sentences of the timeline from their details; old ones without details keep their text', async () => {
+    const sys = { kind: 'system', author_type: 'system', author_id: '', author_name: '', run_id: null };
+    respond({ '/team/v1/goals/g1': detail({ updates: [
+      { id: 'p1', goal_id: 'g1', ...sys, content: 'Paused by a person. Resume it to go on.', details: { text: 'pause.manual' },
+        event: 'paused', created_at: '2026-10-05T00:00:00Z' },
+      { id: 'p2', goal_id: 'g1', ...sys, content: 'a → main: the review did not pass, not merged.\nbad',
+        details: { text: 'mergeReviewFailed', source_branch: 'a', target_branch: 'main', detail: 'bad' },
+        event: 'merge_review_failed', created_at: '2026-10-06T00:00:00Z' },
+      { id: 'p3', goal_id: 'g1', ...sys, content: 'Paused: left alone.', details: null, event: 'resumed',
+        created_at: '2026-10-07T00:00:00Z' },
+    ] }) });
+    renderAt('/team/s1/goals/g1');
+    expect(await screen.findByText(/platform\.pause\.manual/)).toBeTruthy();
+    expect(screen.getByText(/platform\.mergeReviewFailed/)).toBeTruthy();
+    expect(document.body.textContent).not.toContain('Paused by a person');
+    expect(screen.getByText(/Paused: left alone\./)).toBeTruthy();
+  });
+
   it('lists the done conditions line by line as not evaluated before the first evaluation', async () => {
     respond({ '/team/v1/goals/g1': detail({ evaluation: null, done_when: 'build passes\n\n  lint is clean  ' }) });
     renderAt('/team/s1/goals/g1');

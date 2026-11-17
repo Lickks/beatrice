@@ -326,5 +326,27 @@
     "count": "Blocked on {{count}} thing(s)",
     "waiting": "{{list}} wait on it",
     "noAsk": "no ask given"
+  },
+  "platform": {
+    "pause": {
+      "budget": "Paused: token budget used up ({{used}} of {{budget}} tokens).",
+      "deadline": "Paused: past the due date {{due_date}}.",
+      "stopCondition": "Stopped on a stop condition: {{condition}}",
+      "evaluationCapped": "Paused: the evaluation found the goal not achieved {{times}} times in a row. Latest: {{summary}}",
+      "installed": "Installed from a template: read its sections and budget, then resume it to start.",
+      "doneWhenMissing": "Paused: the goal has no done conditions yet. Fill them in, then resume it.",
+      "question": "The owner stopped to ask: {{question}}",
+      "escalated": "The owner tried every way it could and needs a decision: {{summary}}",
+      "manual": "Paused by a person. Resume it to go on.",
+      "runsFailed": "Paused: the owner's runs failed to start {{times}} times in a row ({{failure_reason}}). Fix the environment, then resume it.",
+      "other": "Paused ({{reason}})."
+    },
+    "ladder": "No progress for {{threshold}} iterations: escalation level {{level}} ({{action}}){{why}}.",
+    "ladderWhy": "; {{why}}",
+    "ladderAction": {
+      "1": "start over in a fresh session",
+      "2": "narrow down and hand to a human"
+    },
+    "mergeReviewFailed": "{{source_branch}} → {{target_branch}}: the review did not pass, not merged."
   }
 }
