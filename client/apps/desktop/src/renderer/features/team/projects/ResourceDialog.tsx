@@ -11,7 +11,7 @@
  *   只有编辑已有的 SVN 资源时才出
  * - SSH 机器（ADR-0045）：地址、端口、账号、登录方式 + 密码 / 私钥，可选常用目录；凭证存在项目上，项目里的数字员工
  *   跑任务时都能连。服务端登录一次才存、凭证不回；编辑时密码留空 = 沿用（只在地址、端口、账号、登录方式都没改时）。
- *   只有空间 owner / admin 和项目负责人能填，别人保存会被拒（错误码换成说人话的原因）
+ *   只有空间 owner / admin 和真人项目负责人能填（canManageSshMachine），别人连页签都看不到；服务端还会再拒一次（错误码换成说人话的原因）
  *
  * 编辑能在 Git / SVN / SSH 之间换（服务端不让改 AWB / SSH，跨这两类时由调用方用新资源替换旧的）；
  * 资源最近一次拉取失败过（failure）时，把出问题的字段标红、下面写原因，改了这个字段就不再标。
@@ -60,10 +60,13 @@ export function ResourceDialog({
   initial,
   failure,
   onSubmit,
+  canManageSsh,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   spaceId: string;
+  /** 能不能填 SSH 机器（见 canManageSshMachine）；不能就不出「SSH 机器」页签 */
+  canManageSsh: boolean;
   /** 编辑时传入 */
   initial?: TeamProjectResource;
   /** 这个资源最近一次拉取失败的运行（见 resourceFailure） */
@@ -73,7 +76,14 @@ export function ResourceDialog({
   const { t } = useTranslation('teamProjects');
   return (
     <ProjectDialog open={open} onOpenChange={onOpenChange} title={initial ? t('resource.edit') : t('resource.add')}>
-      <ResourceForm spaceId={spaceId} initial={initial} failure={failure} onSubmit={onSubmit} onDone={() => onOpenChange(false)} />
+      <ResourceForm
+        spaceId={spaceId}
+        initial={initial}
+        failure={failure}
+        onSubmit={onSubmit}
+        onDone={() => onOpenChange(false)}
+        canManageSsh={canManageSsh}
+      />
     </ProjectDialog>
   );
 }
@@ -92,10 +102,13 @@ export function ResourceForm({
   cancelLabel,
   submitLabel,
   onDraft,
+  canManageSsh,
 }: {
   spaceId: string;
   initial?: TeamProjectResource;
   failure?: TeamRun;
+  /** 能不能填 SSH 机器（见 canManageSshMachine）；不能就不出「SSH 机器」页签 */
+  canManageSsh: boolean;
   onSubmit: (input: ResourceInput) => Promise<void>;
   /** 取消或保存成功后 */
   onDone: () => void;
@@ -255,7 +268,8 @@ export function ResourceForm({
 
   // SVN 暂时隐藏（ADR-0039）：只有编辑已有的 SVN 资源时才出这个页签
   const svn: Choice[] = initial?.kind === 'svn' ? ['svn'] : [];
-  const tabs: Choice[] = initial && isShared(initial) ? ['shared'] : initial ? ['git', ...svn, 'ssh'] : ['shared', 'git', 'ssh'];
+  const ssh: Choice[] = canManageSsh ? ['ssh'] : [];
+  const tabs: Choice[] = initial && isShared(initial) ? ['shared'] : initial ? ['git', ...svn, ...ssh] : ['shared', 'git', ...ssh];
   // 「在 GitLab 上新建」在 Git 仓库页签里切换（只在添加时有）
   const switchRepo = (to: 'git' | 'new') => (
     <button type="button" className="mb-3 text-xs text-[var(--text-secondary)] underline-offset-2 hover:underline" onClick={() => setChoice(to)}>

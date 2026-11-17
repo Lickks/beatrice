@@ -30,12 +30,15 @@ export function ResourcesSection({
   resources,
   failedRuns,
   focus,
+  canManageSsh,
   onChanged,
   onError,
 }: {
   spaceId: string;
   projectId: string;
   resources: TeamProjectResource[];
+  /** 能不能改 SSH 机器（见 canManageSshMachine）；不能的人，SSH 机器的编辑 / 移除只显示禁用和原因 */
+  canManageSsh: boolean;
   /** 项目里各任务最近一次失败的运行 */
   failedRuns: TeamRun[];
   /** 要定位的资源；n 变了就再定位一次；edit 时直接打开它的编辑弹窗 */
@@ -46,6 +49,7 @@ export function ResourcesSection({
   const { t } = useTranslation('teamProjects');
   const navigate = useNavigate();
   const confirm = useOptionalConfirmDialog();
+  const canEdit = (res: TeamProjectResource) => res.kind !== 'ssh' || canManageSsh;
   const [editing, setEditing] = useState<TeamProjectResource | null>(null);
   const [adding, setAdding] = useState(false);
   const focusRef = useRef<HTMLLIElement>(null);
@@ -56,7 +60,8 @@ export function ResourcesSection({
   const scrollPending = useRef(false);
   useEffect(() => {
     if (!focus) return;
-    if (focus.edit) setEditing(resources.find((r) => r.id === focus.id) ?? null);
+    const target = resources.find((r) => r.id === focus.id);
+    if (focus.edit && target && canEdit(target)) setEditing(target);
     scrollPending.current = true;
     setOpen(true);
     setFlash(focus.id);
@@ -131,6 +136,7 @@ export function ResourcesSection({
           const failure = resourceFailure(res, failedRuns);
           const browsable = isShared(res) || isGit(res);
           const browse = () => navigate(teamPath(spaceId, `projects/${projectId}/files?resource=${res.id}`));
+          const locked = !canEdit(res);
           return (
             <li
               key={res.id}
@@ -145,8 +151,8 @@ export function ResourcesSection({
                 actions={
                   <>
                     {browsable && <RowAction label={t('resource.browse')} icon={FolderOpen} onClick={browse} />}
-                    <RowAction label={t('resource.edit')} icon={Pencil} onClick={() => setEditing(res)} />
-                    <RowAction label={t('resource.remove')} icon={Trash2} disabled={removing !== null} onClick={() => void remove(res)} />
+                    <RowAction label={t('resource.edit')} icon={Pencil} locked={locked} onClick={() => setEditing(res)} />
+                    <RowAction label={t('resource.remove')} icon={Trash2} disabled={removing !== null} locked={locked} onClick={() => void remove(res)} />
                   </>
                 }
               />
@@ -156,20 +162,23 @@ export function ResourcesSection({
                   <TeamTip text={failure.error}>
                     <span className="min-w-0 flex-1">{t('resource.lastFailure', { reason: runErrorDetail(failure.error, t) })}</span>
                   </TeamTip>
-                  <button type="button" className="shrink-0 font-medium hover:underline" onClick={() => setEditing(res)}>
-                    {t('action.edit')}
-                  </button>
+                  {!locked && (
+                    <button type="button" className="shrink-0 font-medium hover:underline" onClick={() => setEditing(res)}>
+                      {t('action.edit')}
+                    </button>
+                  )}
                 </div>
               )}
             </li>
           );
         })}
       </ul>
-      <ResourceDialog open={adding} onOpenChange={setAdding} spaceId={spaceId} onSubmit={save} />
+      <ResourceDialog open={adding} onOpenChange={setAdding} spaceId={spaceId} canManageSsh={canManageSsh} onSubmit={save} />
       <ResourceDialog
         open={editing !== null}
         onOpenChange={(open) => !open && setEditing(null)}
         spaceId={spaceId}
+        canManageSsh={canManageSsh}
         initial={editing ?? undefined}
         failure={editing ? resourceFailure(editing, failedRuns) : undefined}
         onSubmit={save}
@@ -178,16 +187,24 @@ export function ResourcesSection({
   );
 }
 
-/** 行尾的悬停操作（照 Multica：平时藏着，指到这一行或用键盘聚焦时出现） */
-function RowAction({ label, icon: Icon, onClick, disabled }: { label: string; icon: LucideIcon; onClick: () => void; disabled?: boolean }) {
+/**
+ * 行尾的悬停操作（照 Multica：平时藏着，指到这一行或用键盘聚焦时出现）。
+ * `locked`：没权限，按钮变灰、点了没反应，悬停提示换成原因（照 CreateIssueDialog 的 aria-disabled 做法，不用 disabled，免得指上去没有提示）。
+ */
+function RowAction({ label, icon: Icon, onClick, disabled, locked }: { label: string; icon: LucideIcon; onClick: () => void; disabled?: boolean; locked?: boolean }) {
+  const { t } = useTranslation('teamProjects');
   return (
-    <TeamTip text={label}>
+    <TeamTip text={locked ? t('resource.error.team_ssh_machine_forbidden') : label}>
       <button
         type="button"
         aria-label={label}
+        aria-disabled={locked || undefined}
         disabled={disabled}
-        className="rounded p-0.5 text-[var(--text-secondary)] opacity-0 transition-opacity hover:bg-[var(--surface-hover)] focus-visible:opacity-100 group-hover/res:opacity-100"
-        onClick={onClick}
+        className={cn(
+          'rounded p-0.5 text-[var(--text-secondary)] opacity-0 transition-opacity hover:bg-[var(--surface-hover)] focus-visible:opacity-100 group-hover/res:opacity-100',
+          locked && 'cursor-not-allowed opacity-40 hover:bg-transparent',
+        )}
+        onClick={locked ? undefined : onClick}
       >
         <Icon size={12} />
       </button>

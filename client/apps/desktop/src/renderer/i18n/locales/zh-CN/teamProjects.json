@@ -67,6 +67,7 @@
     "issuesEmpty": "这个项目还没有任务",
     "issuesEmptyHint": "新建一个，或把已有任务移进来。",
     "addExistingIssue": "添加已有任务",
+    "titleEmpty": "项目名称不能为空",
     "issueAdded": "已加入项目",
     "properties": "属性",
     "descriptionPlaceholder": "写点项目背景、目标、约定……",
@@ -130,7 +131,7 @@
       "team_gitlab_repo_not_configured": "要先在空间设置的「代码」里连接 GitLab，并设好「新建仓库放在哪个组」。",
       "team_gitlab_repo_exists": "这个组里已经有同名仓库，换个仓库名。",
       "team_resource_duplicate": "这个项目已经有共享文件夹了，一个项目只能有一个。",
-      "team_ssh_machine_forbidden": "只有空间 owner / admin 和项目负责人能添加或修改 SSH 机器。",
+      "team_ssh_machine_forbidden": "只有空间 owner / admin 和真人项目负责人能添加或修改 SSH 机器。",
       "team_ssh_login_failed": "登录不上这台机器，检查地址、端口、账号和密码：{{reason}}"
     },
     "svnUrl": "SVN 地址",
@@ -152,7 +153,8 @@
   },
   "create": {
     "titlePlaceholder": "项目名称",
-    "descriptionPlaceholder": "这个项目要做成什么？"
+    "descriptionPlaceholder": "这个项目要做成什么？",
+    "titleRequired": "请输入项目名称后再创建"
   },
   "failure": {
     "resolveHost": "地址无法解析（{{host}}）",

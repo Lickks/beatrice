@@ -120,6 +120,15 @@ export function parseLeadKey(key: string): { lead_type: string | null; lead_id: 
   return at > 0 ? { lead_type: key.slice(0, at), lead_id: key.slice(at + 1) } : { lead_type: null, lead_id: null };
 }
 
+/**
+ * SSH 机器（凭证存在项目上、项目里的数字员工都能连）谁能加 / 改 / 移除：空间 owner / admin，或真人项目负责人。
+ * 数字员工当负责人不算。和服务端 `_require_machine_role` 同口径；服务端仍会 403，这里只是别让普通成员看见了又保存不了。
+ */
+export function canManageSshMachine(role: string | undefined, lead: { lead_type: string | null; lead_id: string | null }, myId: string | null): boolean {
+  if (role === 'owner' || role === 'admin') return true;
+  return lead.lead_type === 'member' && !!myId && lead.lead_id === myId;
+}
+
 /** 团队空间成员 + 数字员工（负责人候选、名字显示）+ 小队（名字显示）+ 我的角色。 */
 export function useSpaceActors(spaceId: string): { actors: Actor[]; role: string; refresh: () => void } {
   const members = useQuery(memberListOptions(spaceId), teamQueryClient).data;

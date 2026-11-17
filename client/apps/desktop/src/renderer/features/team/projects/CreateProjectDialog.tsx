@@ -17,8 +17,10 @@ import { resolveIssueRef } from '../issues/detail/CommentComposer';
 import { useMentionPicker } from '../issues/detail/useMentionPicker';
 import { DialogHeader } from '../issues/DialogHeader';
 import { DateChip } from '../issues/pickers';
+import { TeamTip } from '../components/TeamTip';
 import { LeadPicker, ProjectIconPicker, ProjectPriorityPicker, ProjectStatusPicker } from './pickers';
-import { type Actor, type ProjectPriority, type ProjectStatus, type ResourceInput, type TeamProject, parseLeadKey } from './model';
+import { useSpace } from '../spaces/useSpace';
+import { type Actor, type ProjectPriority, type ProjectStatus, type ResourceInput, type TeamProject, canManageSshMachine, parseLeadKey } from './model';
 import { ResourceForm } from './ResourceDialog';
 import { ResourceRow } from './ResourcesSection';
 
@@ -74,7 +76,12 @@ export function CreateProjectDialog({
     setError('');
   }, [open]);
   const pending = addingResource ? draft : { input: null, invalid: false };
-  const canCreate = !!title.trim() && !busy && !pending.invalid;
+  // SSH 机器按「将要建的项目」的负责人判（服务端建项目时也是这么判的）
+  const { space, myId } = useSpace(spaceId);
+  const canManageSsh = canManageSshMachine(space?.role, parseLeadKey(lead), myId);
+  const titleMissing = !title.trim();
+  const canCreate = !titleMissing && !busy && !pending.invalid;
+  const titleRef = useRef<HTMLInputElement>(null);
 
   // 同一次按键会同时触发标题框和弹窗的 Enter 处理：busy 是下一次渲染才生效的 state，挡不住第二次，用 ref 同步拦
   const submitting = useRef(false);
@@ -122,6 +129,7 @@ export function CreateProjectDialog({
             <div className="flex items-center gap-2">
               <ProjectIconPicker value={icon} onChange={setIcon} />
               <input
+                ref={titleRef}
                 autoFocus
                 aria-label={t('field.title')}
                 placeholder={t('create.titlePlaceholder')}
@@ -187,6 +195,7 @@ export function CreateProjectDialog({
                   cancelLabel={t('resource.discard')}
                   submitLabel={t('resource.done')}
                   onDraft={(input, invalid) => setDraft({ input, invalid })}
+                  canManageSsh={canManageSsh}
                 />
               </div>
             )}
@@ -204,19 +213,23 @@ export function CreateProjectDialog({
             <Button variant="secondary" size="md" onClick={() => onOpenChange(false)}>
               {t('action.cancel')}
             </Button>
-            <Button
-              variant="cta"
-              size="md"
-              aria-label={t('action.create')}
-              disabled={!canCreate}
-              loading={busy}
-              onClick={() => void submit()}
-            >
-              <span>{t('action.create')}</span>
-              <kbd aria-hidden className="rounded border border-current/50 px-1 font-sans text-[11px] opacity-90">
-                {SUBMIT_KEYS}
-              </kbd>
-            </Button>
+            {/* 名称为空：按钮用 aria-disabled，悬停照样出提示，点一下把焦点送回名称框（照 CreateIssueDialog） */}
+            <TeamTip text={titleMissing ? t('create.titleRequired') : null}>
+              <Button
+                variant="cta"
+                size="md"
+                aria-label={t('action.create')}
+                aria-disabled={titleMissing || undefined}
+                disabled={!titleMissing && !canCreate}
+                loading={busy}
+                onClick={() => (titleMissing ? titleRef.current?.focus() : void submit())}
+              >
+                <span>{t('action.create')}</span>
+                <kbd aria-hidden className="rounded border border-current/50 px-1 font-sans text-[11px] opacity-90">
+                  {SUBMIT_KEYS}
+                </kbd>
+              </Button>
+            </TeamTip>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

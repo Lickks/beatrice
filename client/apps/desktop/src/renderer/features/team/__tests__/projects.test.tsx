@@ -34,7 +34,13 @@ const issuesViewProps = vi.hoisted(() => ({ current: null as null | Record<strin
 vi.mock('../issues/IssuesView', () => ({
   IssuesView: (props: Record<string, unknown>) => {
     issuesViewProps.current = props;
-    return <div data-testid="issues-view">{props.empty as ReactNode}</div>;
+    // 工具条（toolbarExtra）和空状态分开放，测试能分清「常驻」和「只在空状态里」
+    return (
+      <div data-testid="issues-view">
+        <div data-testid="issues-toolbar">{props.toolbarExtra as ReactNode}</div>
+        <div data-testid="issues-empty">{props.empty as ReactNode}</div>
+      </div>
+    );
   },
 }));
 vi.mock('../issues/CreateIssueDialog', () => ({
@@ -469,7 +475,7 @@ describe('ProjectDetailPage', () => {
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/issues/i1');
   });
 
-  it('an empty project offers 「添加已有任务」: pick an issue from elsewhere and it moves into this project (照 Multica #9843)', async () => {
+  it('「添加已有任务」常驻在项目工具条上（非空项目也有）：选一个别处的任务，它就移进这个项目', async () => {
     respond('member', {
       '/team/v1/spaces/s1/issues?sort=updated_at&direction=desc&limit=20': {
         issues: [
@@ -480,7 +486,8 @@ describe('ProjectDetailPage', () => {
     });
     api.patch.mockResolvedValue({});
     renderAt('/team/s1/projects/p1');
-    fireEvent.click(await screen.findByRole('button', { name: 'detail.addExistingIssue' }));
+    // 项目有任务（空状态不显示）时工具条上照样有这个按钮
+    fireEvent.click(within(await screen.findByTestId('issues-toolbar')).getByRole('button', { name: 'detail.addExistingIssue' }));
     // 已在这个项目里的不列
     fireEvent.click(await screen.findByRole('option', { name: /Elsewhere/ }));
     expect(screen.queryByRole('option', { name: /Already here/ })).toBeNull();
@@ -529,6 +536,19 @@ describe('ProjectDetailPage', () => {
     expect(screen.getAllByLabelText('field.status')[0].textContent).toBe(before);
   });
 
+  it('清空项目标题后失焦：不保存，提示「项目名称不能为空」，标题恢复原名', async () => {
+    respond('owner');
+    api.patch.mockImplementation(async (_p: string, body: Record<string, unknown>) => ({ ...PROJECT, ...body }));
+    renderAt('/team/s1/projects/p1');
+    fireEvent.click(await screen.findByRole('button', { name: 'Tapeout' }));
+    const input = screen.getByLabelText('field.title');
+    fireEvent.change(input, { target: { value: '   ' } });
+    fireEvent.blur(input);
+    expect(toastError).toHaveBeenCalledWith('detail.titleEmpty');
+    expect(api.patch).not.toHaveBeenCalledWith('/team/v1/projects/p1', expect.anything());
+    expect(await screen.findByRole('button', { name: 'Tapeout' })).toBeTruthy();
+  });
+
   it('「rename project」 in the header menu edits the title in place', async () => {
     respond('member');
     api.patch.mockImplementation(async (_p: string, body: Record<string, unknown>) => ({ ...PROJECT, ...body }));
@@ -544,7 +564,7 @@ describe('ProjectDetailPage', () => {
   });
 
   it('editing a resource that failed to fetch marks the culprit field; switching AWB ↔ SSH replaces the resource', async () => {
-    respond('member');
+    respond('owner');
     api.post.mockResolvedValue({ id: 'r9' });
     api.del.mockResolvedValue({ deleted: true });
     renderAt('/team/s1/projects/p1');
@@ -577,7 +597,7 @@ describe('ProjectDetailPage', () => {
   });
 
   it('跨类型编辑：加新的成功、删旧的失败，仍刷新并提示旧项要手动删，不抛错让弹窗留着重复添加', async () => {
-    respond('member');
+    respond('owner');
     api.post.mockResolvedValue({ id: 'r9' });
     api.del.mockRejectedValue(new Error('boom'));
     renderAt('/team/s1/projects/p1');
@@ -822,7 +842,7 @@ describe('CreateProjectDialog', () => {
 describe('ResourceDialog', () => {
   function open(onSubmit = vi.fn(async () => {})) {
     respond();
-    render(<ResourceDialog open onOpenChange={() => {}} spaceId="s1" onSubmit={onSubmit} />);
+    render(<ResourceDialog open canManageSsh onOpenChange={() => {}} spaceId="s1" onSubmit={onSubmit} />);
     return onSubmit;
   }
 
@@ -840,7 +860,7 @@ describe('ResourceDialog', () => {
   it('editing a shared folder only changes its name', async () => {
     respond();
     const onSubmit = vi.fn(async () => {});
-    render(<ResourceDialog open onOpenChange={() => {}} spaceId="s1" onSubmit={onSubmit}
+    render(<ResourceDialog open canManageSsh onOpenChange={() => {}} spaceId="s1" onSubmit={onSubmit}
       initial={{ id: 'r9', project_id: 'p1', position: 0, kind: 'awb', ref: { source: 'shared' } }} />);
     expect(screen.getAllByRole('radio').map((r) => r.getAttribute('aria-label') ?? r.textContent)).toEqual(['resource.choice.shared']);
     expect(screen.queryByText('resource.pickFolder')).toBeNull();
@@ -918,7 +938,7 @@ describe('ResourceDialog', () => {
 
   it('cannot create a repository until GitLab and its group are set up, and says where to set them', async () => {
     respond('owner', { '/team/v1/spaces/s1/vcs/connections': [{ id: 'c1', provider: 'gitlab', instance_url: 'http://gitlab.x', repo_namespace: '' }] });
-    render(<ResourceDialog open onOpenChange={() => {}} spaceId="s1" onSubmit={vi.fn()} />);
+    render(<ResourceDialog open canManageSsh onOpenChange={() => {}} spaceId="s1" onSubmit={vi.fn()} />);
     fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.git' }));
     fireEvent.click(screen.getByText('resource.createOnGitlab'));
     expect(await screen.findByTestId('new-repo-not-configured')).toBeTruthy();
@@ -931,7 +951,7 @@ describe('ResourceDialog', () => {
 
   it('editing offers only an existing repository or SSH (a new repository is made when adding)', async () => {
     respond();
-    render(<ResourceDialog open onOpenChange={() => {}} spaceId="s1" onSubmit={vi.fn()}
+    render(<ResourceDialog open canManageSsh onOpenChange={() => {}} spaceId="s1" onSubmit={vi.fn()}
       initial={{ id: 'r9', project_id: 'p1', position: 0, kind: 'awb', ref: { source: 'git', git_url: 'https://gitlab.x/a.git' } }} />);
     expect(screen.queryByText('resource.createOnGitlab')).toBeNull();
     expect(screen.queryByRole('radio', { name: 'resource.choice.shared' })).toBeNull();
@@ -985,7 +1005,7 @@ describe('ResourceDialog', () => {
     const onSubmit = vi.fn(async () => {});
     const machine = { id: 'r2', project_id: 'p1', position: 0, kind: 'ssh' as const, has_secret: true,
       ref: { host_id: 'deploy@10.0.0.5', host: '10.0.0.5', port: 22, user: 'deploy', auth: 'password' as const } };
-    const { unmount } = render(<ResourceDialog open onOpenChange={() => {}} spaceId="s1" onSubmit={onSubmit} initial={machine} />);
+    const { unmount } = render(<ResourceDialog open canManageSsh onOpenChange={() => {}} spaceId="s1" onSubmit={onSubmit} initial={machine} />);
     const save = () => screen.getByText('action.save').closest('button') as HTMLButtonElement;
     fireEvent.change(screen.getByLabelText('resource.sshDir'), { target: { value: '/srv/new' } });
     fireEvent.click(save());
@@ -996,7 +1016,7 @@ describe('ResourceDialog', () => {
     unmount();
 
     // 老资源：只有 host_id（员工各自登记的主机），编辑时要补上登录信息
-    render(<ResourceDialog open onOpenChange={() => {}} spaceId="s1" onSubmit={vi.fn()}
+    render(<ResourceDialog open canManageSsh onOpenChange={() => {}} spaceId="s1" onSubmit={vi.fn()}
       initial={{ id: 'r3', project_id: 'p1', position: 0, kind: 'ssh', ref: { host_id: 'eda1', dir: '/data/chip' } }} />);
     expect(screen.queryByText('resource.secretKeepHint')).toBeNull();
     fireEvent.change(screen.getByLabelText('resource.sshHost'), { target: { value: '10.0.0.5' } });
@@ -1007,7 +1027,7 @@ describe('ResourceDialog', () => {
   it('an existing SVN resource (SVN is hidden for new ones, ADR-0039) still edits: host candidate + repository URL, one copy per employee', async () => {
     respond();
     const onSubmit = vi.fn(async () => {});
-    render(<ResourceDialog open onOpenChange={() => {}} spaceId="s1" onSubmit={onSubmit}
+    render(<ResourceDialog open canManageSsh onOpenChange={() => {}} spaceId="s1" onSubmit={onSubmit}
       initial={{ id: 'r9', project_id: 'p1', position: 0, kind: 'svn', ref: { host_id: 'eda1', url: 'svn://ic/old' } }} />);
     expect(screen.getAllByRole('radio').map((r) => r.getAttribute('aria-label') ?? r.textContent)).toEqual([
       'resource.choice.git', 'resource.choice.svn', 'resource.choice.ssh',
@@ -1030,7 +1050,7 @@ describe('ResourceDialog', () => {
   it('editing an SVN resource whose checkout failed marks the URL', async () => {
     respond();
     const failure = { id: 'f', error: 'svn on eda1 failed (exit 1): svn: E170013: Unable to connect to a repository at URL svn://ic/x' } as never;
-    render(<ResourceDialog open onOpenChange={() => {}} spaceId="s1" onSubmit={vi.fn()} failure={failure}
+    render(<ResourceDialog open canManageSsh onOpenChange={() => {}} spaceId="s1" onSubmit={vi.fn()} failure={failure}
       initial={{ id: 'r9', project_id: 'p1', position: 0, kind: 'svn', ref: { host_id: 'eda1', url: 'svn://ic/x' } }} />);
     expect((screen.getByRole('radio', { name: 'resource.choice.svn' }) as HTMLInputElement).getAttribute('aria-checked')).toBe('true');
     expect(screen.getByLabelText('resource.svnUrl').getAttribute('aria-invalid')).toBe('true');
@@ -1129,5 +1149,46 @@ describe('usePinnedProjects', () => {
       void result.current.toggle('p1');
     });
     expect(api.post).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('SSH 机器的权限（照服务端：空间 owner / admin，或真人项目负责人）', () => {
+  const sshRow = () => screen.getAllByTestId('project-resource')[1];
+  const openAdd = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: 'resource.add' }));
+    await screen.findByText('resource.choice.git');
+  };
+
+  it('普通成员、负责人是数字员工：SSH 机器的编辑 / 移除禁用并给出原因，添加资源里没有 SSH 页签', async () => {
+    respond('member', { '/team/v1/me': { id: 'u1' } });
+    renderAt('/team/s1/projects/p1');
+    await screen.findByRole('heading', { name: 'Tapeout' });
+    for (const name of ['resource.edit', 'resource.remove']) {
+      const btn = within(sshRow()).getByRole('button', { name });
+      expect(btn.getAttribute('aria-disabled')).toBe('true');
+      fireEvent.click(btn);
+    }
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await openAdd();
+    expect(screen.queryByText('resource.choice.ssh')).toBeNull();
+  });
+
+  it('普通成员但是真人项目负责人：可以加、改、移除 SSH 机器', async () => {
+    respond('member', { '/team/v1/me': { id: 'u1' }, '/team/v1/projects/p1': { ...PROJECT, lead_type: 'member', lead_id: 'u1' } });
+    renderAt('/team/s1/projects/p1');
+    await screen.findByRole('heading', { name: 'Tapeout' });
+    expect(within(sshRow()).getByRole('button', { name: 'resource.edit' }).getAttribute('aria-disabled')).toBeNull();
+    expect(within(sshRow()).getByRole('button', { name: 'resource.remove' }).getAttribute('aria-disabled')).toBeNull();
+    await openAdd();
+    expect(screen.getByText('resource.choice.ssh')).toBeTruthy();
+  });
+
+  it('空间 owner / admin：不管项目负责人是谁，都能用 SSH 机器', async () => {
+    respond('admin', { '/team/v1/me': { id: 'u1' } });
+    renderAt('/team/s1/projects/p1');
+    await screen.findByRole('heading', { name: 'Tapeout' });
+    expect(within(sshRow()).getByRole('button', { name: 'resource.edit' }).getAttribute('aria-disabled')).toBeNull();
+    await openAdd();
+    expect(screen.getByText('resource.choice.ssh')).toBeTruthy();
   });
 });

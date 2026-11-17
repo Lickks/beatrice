@@ -1,7 +1,7 @@
 /**
  * 项目详情（照 Multica project-detail）：顶栏是面包屑「项目 › 项目名」（点「项目」回列表）+ 置顶 + 「⋮」（和列表行同一份菜单）+「属性」开关；
- * 主栏是图标按钮 + 单行大号标题（超长省略、悬停看全名、点了或菜单「重命名项目」才编辑）和项目内任务
- * （任务页同一个 IssuesView，限定本项目，默认看板、空列展开，显示配置按项目单存）；
+ * 主栏是图标按钮 + 单行大号标题（超长省略、悬停看全名、点了或菜单「重命名项目」才编辑，清空了不存、提示「项目名称不能为空」）和项目内任务
+ * （任务页同一个 IssuesView，限定本项目，默认看板、空列展开，显示配置按项目单存；工具条上常驻「添加已有任务」，空项目的空状态里也有）；
  * 右栏卡片：属性（状态、优先级、负责人、起止日期、工作流）、进度（含「N 条任务运行失败」和具体原因）、本项目任务挂着的目标、描述（进执行上下文）、资源（拉取失败的标红）。
  * 属性栏用 TeamPage 的「属性」开关收起（记住开合）；页面够宽（ASIDE_MIN_PAGE）时默认常驻、把看板往左挤（看板放不下的列靠右缘「›」和滚动条），
  * 不够宽时默认收起、点开浮在右侧（正文盖遮罩，点遮罩收回）；收起时标题下面留进度和「N 条任务运行失败」，有运行失败时「属性」开关上标红点；
@@ -50,11 +50,13 @@ import {
   runErrorDetail,
   usePinnedProjects,
   useSpaceActors,
+  canManageSshMachine,
 } from '../projects/model';
 import { LeadPicker, ProjectIconPicker, ProjectPriorityPicker, ProjectStatusPicker } from '../projects/pickers';
 import { ProjectDescription } from '../projects/ProjectDescription';
 import { ProjectMenu } from '../projects/ProjectMenu';
 import { ResourcesSection } from '../projects/ResourcesSection';
+import { useSpace } from '../spaces/useSpace';
 import { rememberRecent } from '../search/recent';
 import { ProjectWorkflowRow } from '../workflows/ProjectWorkflowRow';
 
@@ -107,7 +109,9 @@ function ProjectTitle({
   const commit = () => {
     const next = draft?.trim();
     setDraft(null);
-    if (next && next !== title) onSave(next);
+    // 清空了不存：提示一下，标题恢复成原名（setDraft(null) 已经让它显示原名）
+    if (!next) return toast.error(t('detail.titleEmpty'));
+    if (next !== title) onSave(next);
   };
   if (draft !== null) {
     return (
@@ -219,6 +223,7 @@ export function ProjectDetailPage() {
   const navigate = useNavigate();
   const confirm = useOptionalConfirmDialog();
   const { actors, role } = useSpaceActors(spaceId);
+  const { space, myId } = useSpace(spaceId);
   const { pinned, toggle } = usePinnedProjects(spaceId);
   const failedRuns = useFailedRuns(spaceId);
   const detail = useQuery(projectDetailOptions(spaceId, projectId), teamQueryClient);
@@ -244,7 +249,7 @@ export function ProjectDetailPage() {
   }, [spaceId, projectId]);
   const [creating, setCreating] = useState<Partial<IssueDraft> | null>(null);
   const [created, setCreated] = useState<string | null>(null);
-  /** 空项目「添加已有任务」的选任务弹窗（照 Multica #9843 add-project-issue）：选中就把它的项目改成这个 */
+  /** 「添加已有任务」的选任务弹窗（工具条常驻、空状态里也有，共用这一个）：选中就把它的项目改成这个 */
   const [adding, setAdding] = useState(false);
   const addExisting = async (issue: { id: string }) => {
     try {
@@ -399,6 +404,7 @@ export function ProjectDetailPage() {
           resources={resources}
           failedRuns={projectFailed}
           focus={focusResource}
+          canManageSsh={canManageSshMachine(space?.role, project, myId)}
           onChanged={reload}
           onError={toast.error}
         />
@@ -476,6 +482,11 @@ export function ProjectDetailPage() {
               storageKey={`team.issues.view.${spaceId}.project.${projectId}`}
               defaultMode="board"
               onCreate={(defaults) => setCreating(defaults as Partial<IssueDraft>)}
+              toolbarExtra={
+                <Button variant="secondary" size="sm" compact onClick={() => setAdding(true)}>
+                  {t('detail.addExistingIssue')}
+                </Button>
+              }
               highlightId={created}
               empty={
                 <EmptyState
