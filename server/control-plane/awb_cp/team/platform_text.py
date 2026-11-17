@@ -10,6 +10,7 @@ handoff.escalation_details、delegation.recovery_details / exhaustion_details）
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 from typing import Any
@@ -59,6 +60,7 @@ def _stop_condition(rest: str) -> dict[str, Any]:
     return {"text": "pause.stopCondition", "condition": condition, "detail": detail}
 
 
+@functools.cache
 def _escalation_pattern() -> re.Pattern[str]:
     from awb_cp.team.handoff import ESCALATION_COMMENT
 

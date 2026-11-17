@@ -467,21 +467,34 @@ class ControlStore:
                     session.execute(text("UPDATE users SET display_name = :d WHERE id = :id"), {"d": fixed, "id": user_id})
 
     def _backfill_platform_details(self) -> None:
-        """平台写的时间线 / 评论（details_json 为空）按英文模板解析出文案 key + 参数补上；解析不了的（人和员工交的审计、
-        评估摘要这类不是平台句子的）记成 ``{}``，下次启动不再重扫，界面照旧显示 content。可重入。"""
-        from awb_cp.team.platform_text import legacy_comment_details, legacy_goal_details
+        """1.8.0 之前平台写的时间线 / 评论（details_json 为空）按英文模板解析出文案 key + 参数补上；不是平台模板的
+        记成 ``{}``，下次启动不再重扫，界面照旧显示 content。可重入。一行解析出错只记日志、记成 ``{}``，不挡启动。"""
+        from awb_cp.team.platform_text import GOAL_EVENTS, legacy_comment_details, legacy_goal_details
 
+        def parse(table: str, row_id: str, fn: Any, *args: Any) -> dict[str, Any]:
+            try:
+                return fn(*args) or {}
+            except Exception:  # noqa: BLE001 - 历史数据千奇百怪，解析不了就不本地化，CP 照常起
+                log.warning("platform text backfill: cannot parse %s %s", table, row_id, exc_info=True)
+                return {}
+
+        events = ", ".join(f"'{e}'" for e in GOAL_EVENTS)
         with self._session() as session:
-            for row_id, event, content in session.execute(text(
-                    "SELECT id, event, content FROM team_goal_updates WHERE kind = 'system' AND details_json IS NULL")).all():
-                details = legacy_goal_details(event, content) or {}
+            goal_rows = session.execute(text(
+                "SELECT id, event, content FROM team_goal_updates "
+                f"WHERE kind = 'system' AND event IN ({events}) AND details_json IS NULL")).all()
+            comment_rows = session.execute(text(
+                "SELECT id, content FROM team_comments WHERE author_type = 'system' AND details_json IS NULL")).all()
+            for row_id, event, content in goal_rows:
+                details = parse("team_goal_updates", row_id, legacy_goal_details, event, content or "")
                 session.execute(text("UPDATE team_goal_updates SET details_json = :d WHERE id = :id"),
                                 {"d": json.dumps(details, ensure_ascii=False), "id": row_id})
-            for row_id, content in session.execute(text(
-                    "SELECT id, content FROM team_comments WHERE author_type = 'system' AND details_json IS NULL")).all():
-                details = legacy_comment_details(content) or {}
+            for row_id, content in comment_rows:
+                details = parse("team_comments", row_id, legacy_comment_details, content or "")
                 session.execute(text("UPDATE team_comments SET details_json = :d WHERE id = :id"),
                                 {"d": json.dumps(details, ensure_ascii=False), "id": row_id})
+            if goal_rows or comment_rows:
+                log.info("platform text backfill: %d goal updates, %d comments", len(goal_rows), len(comment_rows))
 
     def _recolor_builtin_statuses(self) -> None:
         """内置状态还是旧默认色的改成现在的默认色（状态六色表，ADR-0037）；用户改过颜色的不动。可重入。"""

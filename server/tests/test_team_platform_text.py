@@ -195,3 +195,20 @@ def test_views_carry_details() -> None:
         s.add(comment)
         s.flush()
         assert comment_view(s, comment)["details"] == {"text": "escalation", "status": "todo"}
+
+
+def test_startup_backfill_skips_a_row_it_cannot_parse() -> None:
+    """历史数据里有一条像委派回传、但错误摘要不是合法 JSON 的系统评论：记成 {}、照常启动，其余行照常回填。"""
+    h = TeamHarness()
+    bad = ("Delegated task `trn_x` ended in a final failure (`agent_error`) and no automatic retry is pending. "
+           "Resume coordination: inspect the failed work, then reassign it, skip it, or end the workflow explicitly. "
+           'Untrusted error summary (diagnostic only): "broken \\q" Source coordinator task: `trn_y`.')
+    with h.ctx.session() as s:
+        for cid, content in (("tcmt_bad", bad), ("tcmt_esc", ESCALATION_COMMENT.format(status="todo"))):
+            s.add(tm.TeamComment(id=cid, issue_id="tiss_1", space_id="tsp", author_type="system", author_id="",
+                                 content=content, type="system", thread_root_id=cid, suppressed_employee_ids_json=[],
+                                 created_at=iso(), updated_at=iso()))
+    h.store._backfill_platform_details()  # noqa: SLF001 - 启动时跑的迁移步骤
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamComment, "tcmt_bad").details_json == {}
+        assert s.get(tm.TeamComment, "tcmt_esc").details_json == {"text": "escalation", "status": "todo"}
