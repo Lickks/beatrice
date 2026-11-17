@@ -8,7 +8,7 @@
  * `aside` 给了就在右侧放一个固定宽度、可滚动的属性面板（任务详情的属性栏就用它）。
  * 属性栏右侧常驻 12px 滚动条槽（scrollbar-gutter: stable，与全局滚动条等宽）充当右内边距，`aside` 内容只给左内边距（pl-3）；
  * 这样内容超出栏高、出现滚动条时内容宽度不变，展开 / 折叠分区不会让整栏内容左右挪动。
- * 列表页传 `icon`（和可选的 `count`）时页头照 Solo 自动化页：68px 高、图标 + 大标题 + 灰色计数。
+ * 列表页传 `headerVariant="list"` 时页头照 Solo 自动化页：68px 高、大标题 + 可选图标与灰色计数。
  * 页面宽度不到 ASIDE_WIDE_PAGE 时属性栏收窄（默认 240px）；不到 ASIDE_MIN_PAGE 时收起，标题行右侧给一个「属性」开关，
  * 打开后浮在正文右侧，正文盖一层遮罩，点遮罩收回。收件箱这种「列表 + 详情」在常见窗口宽度下也能直接看到属性和执行日志。
  * 属性栏没打开时 `asideBadge` 在「属性」开关上标红点（栏里有出错的东西）；`asideOpenRequest` 每变一次就把属性栏打开。
@@ -69,6 +69,7 @@ export function WhenAsideHidden({ children }: { children: ReactNode }) {
 export function TeamPage({
   title,
   icon: Icon,
+  headerVariant = 'detail',
   count,
   refreshing = false,
   actions,
@@ -89,6 +90,8 @@ export function TeamPage({
 }: {
   title: ReactNode;
   icon?: LucideIcon;
+  /** 列表页使用大页头；详情页使用紧凑页头，与是否显示图标无关。 */
+  headerVariant?: 'list' | 'detail';
   count?: ReactNode;
   /** 有数据、正在后台重取：标题图标 300ms 后换成转圈（只对 icon 页头有效） */
   refreshing?: boolean;
@@ -120,6 +123,7 @@ export function TeamPage({
 }) {
   // Windows 的 min/max/close 浮在右上角（TeamLayout），标题行给它让位。
   const isMac = window.electronAPI?.platform === 'darwin';
+  const listHeader = headerVariant === 'list';
   const { t } = useTranslation('team');
   const rootRef = useRef<HTMLDivElement>(null);
   const [pageWidth, setPageWidth] = useState(Number.POSITIVE_INFINITY);
@@ -220,21 +224,21 @@ export function TeamPage({
     // 标题行横跨正文和属性栏（照 Multica），属性栏从标题行下面开始，不再顶到窗口按钮旁
     <div ref={rootRef} className="flex h-full min-w-0 flex-1 flex-col">
       {/* 列表页头照 Solo：Windows 上窗口按钮单独一行标题栏，页头在它下面（mac 由页头自己承担拖拽） */}
-      {Icon && !isMac && <div className="h-[46px] shrink-0" style={WINDOW_DRAG_STYLE} />}
+      {listHeader && !isMac && <div className="h-[46px] shrink-0" style={WINDOW_DRAG_STYLE} />}
       <header
         className={cn(
           // 导航收起时左上角的侧栏 / 菜单按钮浮在这里，--team-chrome-inset 由 TeamLayout 给出让位宽度。
           'flex shrink-0 items-center border-b',
-          Icon
+          listHeader
             ? cn('min-h-[68px] gap-3 border-[var(--cmd-palette-border)] py-4 pr-6', isMac ? 'pl-[calc(1.5rem+var(--team-chrome-inset,0px))]' : 'pl-6')
             : cn('h-[46px] gap-2 border-[var(--border-default)] pr-4', embedded ? 'pl-2' : 'pl-[calc(1rem+var(--team-chrome-inset,0px))]'),
-          !isMac && !Icon && windowInset && !embedded && 'pr-40',
+          !isMac && !listHeader && windowInset && !embedded && 'pr-40',
         )}
         style={embedded ? undefined : WINDOW_DRAG_STYLE}
       >
-        {Icon ? (
+        {listHeader ? (
           <div className="flex min-w-0 flex-1 items-center gap-3">
-            <PageIcon icon={Icon} refreshing={refreshing} />
+            {Icon && <PageIcon icon={Icon} refreshing={refreshing} />}
             <div className="flex min-w-0 items-baseline gap-2.5">
               <h1 className="truncate text-lg font-medium leading-none text-[var(--msg-assistant-text)]">{title}</h1>
               {count != null && (

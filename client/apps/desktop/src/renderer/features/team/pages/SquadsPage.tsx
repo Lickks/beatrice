@@ -176,7 +176,7 @@ function SquadsList({ spaceId }: { spaceId: string }) {
   );
 
   return (
-    <TeamPage
+    <TeamPage headerVariant="list"
       title={t('page.title')}
       icon={Users}
       count={squads !== null ? t('page.count', { count: scopeRows.length }) : undefined}

@@ -69,7 +69,7 @@ export function IssuesPage() {
   );
   return (
     <>
-      <TeamPage
+      <TeamPage headerVariant="list"
         title={t('page.issues')}
         icon={ListTodo}
         count={total !== null ? t('list.count', { count: total }) : undefined}

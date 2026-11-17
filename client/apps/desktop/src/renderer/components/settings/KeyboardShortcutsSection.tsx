@@ -1,3 +1,4 @@
+import { SettingsPageHeader } from './SettingsPageHeader';
 import { Button } from '@/components/ui/button';
 /**
  * KeyboardShortcutsSection — Settings「键盘快捷键」tab 的主区块。
@@ -243,9 +244,7 @@ export function KeyboardShortcutsSection() {
   return (
     <div className="flex flex-col gap-[14px]">
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-16 font-medium leading-[1.2] text-[var(--settings-section-title)]">
-          {t('settings.shortcuts.title')}
-        </h2>
+        <SettingsPageHeader title={t('settings.shortcuts.title')} />
         {hasAnyOverride && (
           <button
             type="button"

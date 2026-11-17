@@ -8,6 +8,7 @@
  *   设置搜索选中某一行时，分区里带 `data-settings-anchor` 的那一行滚进视野并闪一下。
  * 名字、头像、「关于你」、时区跟人走，不分空间，在应用设置「通用」里（TeamProfileFields）。
  */
+import { SettingsPageHeader } from '@/components/settings/SettingsPageHeader';
 import {
   AlarmClock,
   Bell,
@@ -265,13 +266,12 @@ export function TeamSettingsPanel({
 
   return (
     <div role="tabpanel" aria-label={t(`settings.${active.id}`)} ref={contentRef}
-      className="pt-6 [&_[data-settings-anchor]]:transition-colors [&_[data-settings-anchor]]:duration-[var(--motion-base)] [&_[data-flash=true]]:bg-[color-mix(in_srgb,var(--warning-accent)_14%,transparent)]">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-        <h2 className="text-20 font-semibold leading-[1.2] text-[var(--text-primary)]">{t(`settings.${active.id}`)}</h2>
+      className="[&_[data-settings-anchor]]:transition-colors [&_[data-settings-anchor]]:duration-[var(--motion-base)] [&_[data-flash=true]]:bg-[color-mix(in_srgb,var(--warning-accent)_14%,transparent)]">
+      <SettingsPageHeader title={t(`settings.${active.id}`)}>
         <SettingsScopeBadge scope={scopeOf(active.id)} />
         {/* 页头右侧操作（照 Multica SettingsTab actions），由分区页经 SettingsTab 的 actions 放进来 */}
         <div ref={setActionsSlot} className="ml-auto flex items-center gap-2 empty:hidden" />
-      </div>
+      </SettingsPageHeader>
       {readOnly && ADMIN_ONLY_TABS.has(active.id) && <ReadOnlyNotice names={admins} />}
       <SettingsActionsSlot.Provider value={actionsSlot}>
         <active.Component />

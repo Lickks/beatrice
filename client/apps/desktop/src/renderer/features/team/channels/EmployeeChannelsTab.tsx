@@ -3,6 +3,7 @@
  * 钉钉另有「已连接机器人：名字」和近期钉群（这里不能忘记群，在设置「消息渠道」里由团队空间管理员做），
  * 能管这名员工的人（所有者、团队空间 owner / admin）可以断开；没连上时他们能点「连接」填凭证，其他人只看到「未连接」。
  */
+import { EmployeeTabHeader } from '../employees/EmployeeTabHeader';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -35,6 +36,7 @@ export function EmployeeChannelsTab({ spaceId, employeeId, canManage, archived }
   archived: boolean;
 }) {
   const { t } = useTranslation('teamChannels');
+  const { t: te } = useTranslation('teamEmployees');
   const { types } = useChannelsConfig();
   const installs = useQuery(employeeChannelsOptions(spaceId, employeeId), teamQueryClient).data ?? NONE;
   const disconnect = useDisconnectChannel(spaceId);
@@ -42,7 +44,7 @@ export function EmployeeChannelsTab({ spaceId, employeeId, canManage, archived }
 
   return (
     <>
-      <p className="text-13 leading-6 text-[var(--text-secondary)]">{t('employeeIntro')}</p>
+      <EmployeeTabHeader title={te('tabs.integrations')} hint={t('employeeIntro')} />
       <ul className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
         {types.map((spec) => {
           const inst = installs.find((i) => i.channel_type === spec.type);

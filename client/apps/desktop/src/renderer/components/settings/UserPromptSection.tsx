@@ -1,3 +1,4 @@
+import { SettingsPageHeader } from './SettingsPageHeader';
 import { Button } from '@/components/ui/button';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -37,9 +38,7 @@ export function UserPromptSection() {
 
   return (
     <div className="flex flex-col gap-[14px]">
-      <h2 className="text-16 font-medium leading-[1.2] text-[var(--settings-section-title)]">
-        {t('settings.personalization.title')}
-      </h2>
+      <SettingsPageHeader title={t('settings.personalization.title')} />
 
       <div
         className={cn(

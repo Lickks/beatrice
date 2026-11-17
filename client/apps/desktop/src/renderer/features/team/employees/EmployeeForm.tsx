@@ -71,13 +71,13 @@ export function employeeError(t: TFunction, error: unknown): EmployeeError {
 export const isNameTaken = (error: unknown) => decodeTeamError(error).code === 'team_employee_name_taken';
 
 /** 分区：卡片外是标题和一句说明，卡片里一行一个字段 */
-export function FormSection({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+export function FormSection({ title, hint, hideHeading = false, children }: { title: string; hint?: string; hideHeading?: boolean; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-2" aria-label={title}>
-      <div>
+      {!hideHeading && <div>
         <h2 className="text-14 font-medium text-[var(--settings-section-title)]">{title}</h2>
         {hint && <p className={SETTINGS_ROW_HINT_CLASS}>{hint}</p>}
-      </div>
+      </div>}
       <div className={cn(SETTINGS_CARD_CLASS, 'overflow-hidden divide-y divide-[var(--settings-theme-card-border)]')}>{children}</div>
     </section>
   );

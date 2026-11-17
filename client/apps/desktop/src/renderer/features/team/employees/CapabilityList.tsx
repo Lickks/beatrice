@@ -6,15 +6,6 @@ import type { ReactNode } from 'react';
 
 import { cn } from '@/lib/utils';
 
-export function CapabilityHeader({ title, children }: { title: string; children?: ReactNode }) {
-  return (
-    <div className="flex items-center gap-3">
-      <h2 className="min-w-0 flex-1 text-16 font-semibold text-[var(--settings-section-title)]">{title}</h2>
-      {children && <div className="flex shrink-0 items-center gap-1.5">{children}</div>}
-    </div>
-  );
-}
-
 export const CAPABILITY_LIST_CLASS =
   'divide-y divide-[var(--settings-theme-card-border)] overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)]';
 

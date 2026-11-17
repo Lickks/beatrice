@@ -334,7 +334,7 @@ export function SkillsPage() {
   const filtered = Object.values(view.filters).some((v) => v.length > 0);
 
   return (
-    <TeamPage
+    <TeamPage headerVariant="list"
       title={t('title')}
       icon={BookOpenText}
       count={loading ? undefined : t('count', { count: (data ?? []).length })}

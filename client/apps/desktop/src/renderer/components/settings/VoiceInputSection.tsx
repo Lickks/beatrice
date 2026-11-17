@@ -1,3 +1,4 @@
+import { SettingsPageHeader } from './SettingsPageHeader';
 import { Button } from '@/components/ui/button';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useSettingsSearchNavigation } from './SettingsSearchNavigation';
@@ -1967,9 +1968,7 @@ export function VoiceInputSection() {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1">
-        <h2 className="text-16 font-medium leading-[1.2] text-[var(--settings-section-title)]">
-          {t('settings.voiceInput.title')}
-        </h2>
+        <SettingsPageHeader title={t('settings.voiceInput.title')} />
         <p className="text-13 leading-[1.5] text-[var(--settings-section-desc)]">
           {t('settings.voiceInput.description')}
         </p>

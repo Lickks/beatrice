@@ -15,6 +15,7 @@
  * 浏览器开关读写完全复用 builtin plugin IPC, 不新造持久化通道。
  */
 
+import { SettingsPageHeader } from './SettingsPageHeader';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -1133,9 +1134,7 @@ export function ComputerUseSection({
   return (
     <div className="flex flex-col gap-[14px]">
       <div className="flex flex-col gap-1 min-w-0">
-        <h2 className="text-16 font-medium leading-[1.2] text-[var(--settings-section-title)]">
-          {t('settings.computerUse.title')}
-        </h2>
+        <SettingsPageHeader title={t('settings.computerUse.title')} />
         <p className="text-13 leading-[1.5] text-[var(--settings-section-desc)]">
           {t('settings.computerUse.description')}
         </p>

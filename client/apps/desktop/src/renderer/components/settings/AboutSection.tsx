@@ -10,6 +10,7 @@
  * 卡片样式与 NotificationSection / FeishuBotSection 同级 (rounded-xl / Board border)。
  */
 
+import { SettingsPageHeader } from './SettingsPageHeader';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ExternalLink } from 'lucide-react';
@@ -135,9 +136,7 @@ export function AboutSection() {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1">
-        <h2 className="text-16 font-medium leading-[1.2] text-[var(--settings-section-title)]">
-          {t('settings.about.title')}
-        </h2>
+        <SettingsPageHeader title={t('settings.about.title')} />
         <p className="text-13 leading-[1.5] text-[var(--settings-section-desc)]">
           {t('settings.about.description')}
         </p>

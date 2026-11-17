@@ -1,3 +1,4 @@
+import { SettingsPageHeader } from '@/components/settings/SettingsPageHeader';
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
@@ -963,9 +964,7 @@ export function BillingSettingsSection({ accountId }: { accountId: string | null
     <>
       <div>
         <div className="flex items-start justify-between gap-6">
-          <h2 className="text-16 font-medium leading-[1.2] text-[var(--settings-section-title)]">
-            {t('billing.settings.title')}
-          </h2>
+          <SettingsPageHeader title={t('billing.settings.title')} />
           <button
             type="button"
             onClick={() => void loadBillingState()}

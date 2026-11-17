@@ -45,28 +45,24 @@ export function MyIssuesPage() {
       },
       { replace: true },
     );
-  const title = (
-    <span className="flex min-w-0 items-center gap-3">
-      <span className="flex shrink-0 items-baseline gap-2">
-        {t('page.myIssues')}
-        {total !== null && <span className="text-xs font-normal text-[var(--text-tertiary)]">{t('list.count', { count: total })}</span>}
-      </span>
-      <SegmentedControl
-        role="tablist"
-        aria-label={t('page.myIssues')}
-        value={scope}
-        options={SCOPES.map((s) => ({ value: s, label: t(`my.${s}`) }))}
-        onValueChange={setScope}
-        height={30}
-        optionHeight={26}
-        className="font-normal"
-        style={WINDOW_NO_DRAG_STYLE}
-      />
-    </span>
+  const scopePicker = (
+    <SegmentedControl
+      role="tablist"
+      aria-label={t('page.myIssues')}
+      value={scope}
+      options={SCOPES.map((s) => ({ value: s, label: t(`my.${s}`) }))}
+      onValueChange={setScope}
+      height={30}
+      optionHeight={26}
+      className="font-normal"
+      style={WINDOW_NO_DRAG_STYLE}
+    />
   );
   return (
     <>
-      <TeamPage title={title} refreshing={refreshing}>
+      <TeamPage headerVariant="list" title={t('page.myIssues')} icon={ListTodo}
+        count={total !== null ? t('list.count', { count: total }) : undefined}
+        refreshing={refreshing} actions={scopePicker}>
         <div className="h-full">
           <IssuesView
             key={`${spaceId}.${scope}`}

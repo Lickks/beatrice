@@ -9,6 +9,7 @@
  *
  * 「添加」下拉二选一：新建一条，或从团队空间库里挑没分配的。改动都立即保存，从下一次运行生效。
  */
+import { EmployeeTabHeader } from '../employees/EmployeeTabHeader';
 import { ChevronDown, Pencil, Plus, Settings2, Trash2, X } from 'lucide-react';
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -31,7 +32,7 @@ import { cn } from '@/lib/utils';
 import { TeamTip } from '../components/TeamTip';
 import { employeeError } from '../employees/EmployeeForm';
 import { employeeApi, type TeamEmployee } from '../employees/types';
-import { CAPABILITY_LIST_CLASS, CAPABILITY_ROW_CLASS, CapabilityEmpty, CapabilityHeader, Chip } from '../employees/CapabilityList';
+import { CAPABILITY_LIST_CLASS, CAPABILITY_ROW_CLASS, CapabilityEmpty, Chip } from '../employees/CapabilityList';
 import { mcpAssignedOptions, mcpLibraryOptions, mcpLocalOptions } from '../query/pageQueries';
 import { useTeamQuery } from '../query/useTeamQuery';
 import { McpServerDialog } from './McpServerDialog';
@@ -184,7 +185,7 @@ export function EmployeeMcpTab({ employee, onSaved }: { employee: TeamEmployee; 
 
   return (
     <section className="flex flex-col gap-3" aria-label={t('tabs.mcp')}>
-      <CapabilityHeader title={t('tabs.mcp')}>
+      <EmployeeTabHeader title={t('tabs.mcp')}>
         {editable && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -222,7 +223,7 @@ export function EmployeeMcpTab({ employee, onSaved }: { employee: TeamEmployee; 
             </DropdownMenuContent>
           </DropdownMenu>
         )}
-      </CapabilityHeader>
+      </EmployeeTabHeader>
       {failures.map((text) => <CapabilityEmpty key={text} tone="error">{text}</CapabilityEmpty>)}
       {empty && !loading && failures.length === 0 && <CapabilityEmpty>{t('mcp.empty')}</CapabilityEmpty>}
       {!empty && (

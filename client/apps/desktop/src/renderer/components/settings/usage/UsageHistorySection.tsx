@@ -1,3 +1,4 @@
+import { SettingsPageHeader } from '../SettingsPageHeader';
 import { ErrorNotice } from '@/components/ui/error-notice';
 /**
  * UsageHistorySection — 设置 → 用量历史 (issue #2785)。
@@ -134,9 +135,7 @@ export function UsageHistorySection(): React.JSX.Element {
 
   return (
     <div className="usage-history-charts pb-2">
-      <h2 className="mb-[14px] text-16 font-medium leading-[1.2] text-[var(--settings-section-title)]">
-        {t('settings.tabs.usage')}
-      </h2>
+      <div className="mb-[14px]"><SettingsPageHeader title={t('settings.tabs.usage')} /></div>
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <span className="text-13 font-medium text-[var(--text-secondary)]">

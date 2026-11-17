@@ -350,7 +350,7 @@ export function AutopilotsPage() {
   );
 
   return (
-    <TeamPage
+    <TeamPage headerVariant="list"
       title={t('page.title')}
       icon={Zap}
       count={count != null ? t('page.count', { count }) : undefined}

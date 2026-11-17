@@ -1,3 +1,4 @@
+import { SettingsPageHeader } from './SettingsPageHeader';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -6,7 +7,7 @@ import { ArrowLeft } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { Tip } from '@/components/ui/tooltip';
-import { TAB_IDS, isSettingsTab } from '@/lib/tabLabels';
+import { TAB_IDS, TAB_LABEL_KEY, isSettingsTab } from '@/lib/tabLabels';
 import type { SettingsTab } from '@/lib/tabLabels';
 import { SettingsSidebarNav } from './SettingsSidebarNav';
 import { isLegacyAppearanceDeepLink, resolveSettingsSearchEntry } from './settingsSearchCatalog';
@@ -359,7 +360,7 @@ export function SettingsView() {
           <div
             key={teamTab ? `team:${teamTab}` : activeTab}
             className={cn(
-              'mx-auto w-full min-w-0 max-w-[920px] px-1 animate-fade-in',
+              'mx-auto w-full min-w-0 max-w-[920px] px-1 pt-6 animate-fade-in',
               activeTab === 'import' && !teamTab ? 'h-full min-h-0' : 'pb-32',
             )}
           >
@@ -371,6 +372,7 @@ export function SettingsView() {
                 id="settings-panel-general"
                 aria-labelledby="settings-tab-general"
               >
+                <div className="mb-5"><SettingsPageHeader title={t(TAB_LABEL_KEY.general)} /></div>
                 {/* Section — User Info (pb 18) */}
                 <section id="settings-search-target-general-user" className="pb-[18px]" aria-label={t('settings.sections.user')}>
                   <UserProfileCard />
@@ -610,6 +612,7 @@ export function SettingsView() {
                 id="settings-panel-builtin-tools"
                 aria-labelledby="settings-tab-builtin-tools"
               >
+                <div className="mb-5"><SettingsPageHeader title={t(TAB_LABEL_KEY['builtin-tools'])} /></div>
                 <section className="pb-[18px]" aria-label={t('settings.builtinTools.title')}>
                   <BuiltinToolsSection workingDir={workingDir ?? undefined} />
                 </section>

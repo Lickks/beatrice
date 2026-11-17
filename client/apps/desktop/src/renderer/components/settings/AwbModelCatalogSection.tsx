@@ -7,6 +7,7 @@
  * Server 的 agent_capabilities，用分段切换只读展示对应引擎的模型目录。
  */
 
+import { SettingsPageHeader } from './SettingsPageHeader';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { RefreshCcw } from 'lucide-react';
@@ -91,12 +92,7 @@ export function AwbModelCatalogSection() {
 
   return (
     <div className="flex flex-col gap-[14px]">
-      <h2
-        id="settings-search-awb-model-catalog"
-        className="text-16 font-medium leading-[1.2] text-[var(--settings-section-title)]"
-      >
-        {t('settings.awb.catalog.title')}
-      </h2>
+      <SettingsPageHeader id="settings-search-awb-model-catalog" title={t('settings.awb.catalog.title')} />
       {/* 来源与引擎切换单独一行：放在标题行里会比标题高，贴着滚动区顶部时上沿被裁掉。 */}
       <div className="flex items-center justify-between gap-3">
         <span className="min-w-0 truncate text-12 text-[var(--settings-section-sublabel)]">

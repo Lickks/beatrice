@@ -149,13 +149,24 @@ describe('TeamPage 窗口按钮让位', () => {
 });
 
 describe('TeamPage 列表页头', () => {
-  it('给了 icon 就显示大标题和计数', () => {
+  it('列表页显式指定页头类型，显示大标题和计数', () => {
     observeWidth(1400);
     const Icon = () => <svg data-testid="icon" />;
-    render(<TeamPage title="任务" icon={Icon as never} count="共 3 条">body</TeamPage>);
+    render(<TeamPage headerVariant="list" title="任务" icon={Icon as never} count="共 3 条">body</TeamPage>);
     expect(screen.getByTestId('icon')).toBeTruthy();
     expect(screen.getByRole('heading', { name: '任务' }).className).toContain('text-lg');
     expect(screen.getByText('共 3 条')).toBeTruthy();
+  });
+});
+
+describe('TeamPage 页头不依赖图标', () => {
+  it('列表没有图标时仍用大页头；详情即使给图标也保留紧凑页头', () => {
+    const view = render(<TeamPage headerVariant="list" title="我的任务" count="共 3 条">body</TeamPage>);
+    expect(screen.getByRole('heading', { name: '我的任务' }).className).toContain('text-lg');
+    expect(screen.getByText('共 3 条')).toBeTruthy();
+    const Icon = () => <svg />;
+    view.rerender(<TeamPage headerVariant="detail" title="任务详情" icon={Icon as never}>body</TeamPage>);
+    expect(screen.getByRole('heading', { name: '任务详情' }).className).toContain('text-sm');
   });
 });
 

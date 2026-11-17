@@ -43,7 +43,7 @@ function Goals({ spaceId }: { spaceId: string }) {
   );
 
   return (
-    <TeamPage
+    <TeamPage headerVariant="list"
       title={t('page.title')}
       icon={Target}
       count={loaded ? t('page.count', { count: goals.length }) : undefined}

@@ -18,6 +18,14 @@ import type { TeamEmployee } from '../types';
 afterEach(cleanup);
 
 describe('InstructionsTab', () => {
+  it('只读时保留页标题和指令正文，不提供保存入口', () => {
+    const employee = { id: 'e1', instructions: '只审不改', can_manage: false } as TeamEmployee;
+    render(<InstructionsTab employee={employee} onSaved={vi.fn()} />);
+    expect(screen.getByRole('heading', { name: 'form.instructions' })).toBeTruthy();
+    expect(screen.getByText('只审不改')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'common.save' })).toBeNull();
+  });
+
   it('末尾带空行的指令保存后不再算「有未保存修改」', async () => {
     const emp = { id: 'e1', instructions: '旧指令', can_manage: true } as TeamEmployee;
     api.patch.mockImplementation(async (_path: string, body: { instructions: string }) => ({ ...emp, instructions: body.instructions.trim() }));

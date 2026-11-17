@@ -8,10 +8,11 @@
  *
  *   <EmployeeSkillsTab spaceId={spaceId} employeeId={employee.id} employeeName={employee.name} canManage={employee.can_manage} />
  */
+import { EmployeeTabHeader } from '../employees/EmployeeTabHeader';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Plus, X } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -23,7 +24,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
-import { CAPABILITY_LIST_CLASS, CAPABILITY_ROW_CLASS, CapabilityEmpty, CapabilityHeader, Chip } from '../employees/CapabilityList';
+import { CAPABILITY_LIST_CLASS, CAPABILITY_ROW_CLASS, CapabilityEmpty, Chip } from '../employees/CapabilityList';
 import { teamPath } from '../nav';
 import { teamQueryClient } from '../query/client';
 import { employeeSkillsOptions, localSkillsOptions, skillKeys, skillListOptions } from '../query/pageQueries';
@@ -87,14 +88,14 @@ export function EmployeeSkillsTab({ spaceId, employeeId, employeeName, canManage
 
   return (
     <section className="flex flex-col gap-3" aria-label={t('employeeTab.title')}>
-      <CapabilityHeader title={t('employeeTab.title')}>
+      <EmployeeTabHeader title={t('employeeTab.title')}>
         {canManage && (
           <Button size="sm" variant="secondary" compact onClick={() => setAdding(true)}>
             <Plus size={14} />
             {t('employeeTab.add')}
           </Button>
         )}
-      </CapabilityHeader>
+      </EmployeeTabHeader>
       {failure ? <CapabilityEmpty tone="error">{skillErrorText(t, failure)}</CapabilityEmpty> : null}
       {!failure && !loading && skills.length + locals.length === 0 && <CapabilityEmpty>{t('employeeTab.empty')}</CapabilityEmpty>}
       {skills.length + locals.length > 0 && (
@@ -152,18 +153,6 @@ export function EmployeeSkillsTab({ spaceId, employeeId, employeeName, canManage
         }}
         onCreated={(skill) => void attachCreated(skill.id)} />
     </section>
-  );
-}
-
-export function CardHead({ title, hint, children }: { title: string; hint?: string; children?: ReactNode }) {
-  return (
-    <div className={cn('flex gap-3 px-4 pb-3 pt-3.5', hint ? 'items-start' : 'items-center')}>
-      <div className="min-w-0 flex-1">
-        <h2 className="text-14 font-medium text-[var(--settings-section-title)]">{title}</h2>
-        {hint && <p className="text-12 leading-[1.4] text-[var(--text-secondary)]">{hint}</p>}
-      </div>
-      {children}
-    </div>
   );
 }
 

@@ -165,7 +165,7 @@ export function UsagePage() {
   const setTab = (next: Tab) => setParams(next === 'usage' ? {} : { tab: next }, { replace: true });
 
   return (
-    <TeamPage
+    <TeamPage headerVariant="list" icon={BarChart3}
       title={t('page.title')}
       actions={
         <>

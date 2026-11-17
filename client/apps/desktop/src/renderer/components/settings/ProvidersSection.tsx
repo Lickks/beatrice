@@ -17,6 +17,7 @@
  *     fetchProviderModels,additions-only 合并进配置(与 OAuth 动态发现同语义)。
  */
 
+import { SettingsPageHeader } from './SettingsPageHeader';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -2125,12 +2126,7 @@ export function ProvidersSection() {
   return (
     <div className="flex flex-col gap-[14px]">
       <div className="flex flex-col gap-1">
-        <h2
-          className="text-16 font-medium leading-[1.2]"
-          style={{ color: 'var(--settings-section-title)' }}
-        >
-          {t('settings.providers.title')}
-        </h2>
+        <SettingsPageHeader title={t('settings.providers.title')} />
         <p className="text-13 leading-[1.5]" style={{ color: 'var(--settings-section-desc)' }}>
           {t('settings.providers.subtitle')}
         </p>

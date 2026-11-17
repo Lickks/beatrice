@@ -17,6 +17,7 @@
  * SSH 主机摘要由本组件自取轻量快照(list + onStatusChanged),不侵入 RemoteSection。
  */
 
+import { SettingsPageHeader } from './SettingsPageHeader';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -243,9 +244,7 @@ export function RemoteControlSection() {
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-col gap-1">
-        <h2 className="text-16 font-medium leading-[1.2] text-[var(--settings-section-title)]">
-          {t('settings.remoteControl.title')}
-        </h2>
+        <SettingsPageHeader title={t('settings.remoteControl.title')} />
         <p className="text-13 leading-[1.5] text-[var(--settings-section-desc)]">
           {t('settings.remoteControl.description')}
         </p>

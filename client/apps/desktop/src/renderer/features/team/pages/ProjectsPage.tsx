@@ -422,7 +422,7 @@ export function ProjectsPage() {
   const ViewIcon = cards ? LayoutGrid : Rows3;
 
   return (
-    <TeamPage
+    <TeamPage headerVariant="list"
       title={t('page.title')}
       icon={FolderKanban}
       count={loaded && !loadFailed ? t('page.count', { count: projects.length }) : undefined}

@@ -1,6 +1,6 @@
 /**
  * 数字员工详情页各页签：概览（开场建议）、指令、环境变量、SSH 主机、常规 / 谁能用 / 工具（运行列表在 EmployeeRuns，Skill 在 skills/EmployeeSkillsTab）。
- * 都放在 Solo 设置页那种卡片里，卡片头放标题、说明和「添加」，「保存」在卡片底部右侧；没改动时按不了，存好后按钮旁写 2 秒「已保存」。
+ * 二级页标题、说明和操作放在卡片外的共用页头；手动「保存」在卡片底部右侧，没改动时按不了，存好后按钮旁写 2 秒「已保存」。
  * 常规、谁能用、工具没有保存按钮，改完自动存（见 SettingsTab）；「能力 → MCP」在 mcp/EmployeeMcpTab。
  * 报错只显示中文，服务端原文放 title。
  * 指令有没保存的修改，以及设置页签里存不了的修改，通过 `onDirtyChange` 告诉详情页，离开前由详情页问「放弃修改 / 继续编辑」。
@@ -12,13 +12,13 @@ import { useSearchParams } from 'react-router-dom';
 
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { AwbRemoteHostsSection } from '@/components/settings/AwbRemoteHostsSection';
-import { SETTINGS_CARD_CLASS, SETTINGS_ROW_HINT_CLASS } from '@/components/settings/settingsRowClasses';
+import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 
-import { CardHead } from '../skills/EmployeeSkillsTab';
+import { EmployeeTabHeader } from './EmployeeTabHeader';
 import {
   AccessPicker,
   FIELD_CLASS,
@@ -52,7 +52,7 @@ export type DetailTab =
   | 'history';
 
 /** 页签正文：撑满详情页宽度，各页签同宽同卡片 */
-export const TAB_BODY = 'flex w-full flex-col gap-5';
+export const TAB_BODY = 'flex w-full flex-col gap-3';
 
 /** 存好后亮 2 秒「已保存」 */
 function useJustSaved(): [boolean, () => void] {
@@ -177,6 +177,7 @@ export function InstructionsTab({
   if (!employee.can_manage) {
     return (
       <div className={TAB_BODY}>
+        <EmployeeTabHeader title={t('form.instructions')} />
         <section className={cn(SETTINGS_CARD_CLASS, 'px-4 py-3.5')} aria-label={t('form.instructions')}>
           {employee.instructions ? (
             <div className="text-15 leading-[1.6]">
@@ -191,8 +192,8 @@ export function InstructionsTab({
   }
   return (
     <div className={TAB_BODY}>
+      <EmployeeTabHeader title={t('form.instructions')} />
       <section className={cn(SETTINGS_CARD_CLASS, 'gap-3 px-4 py-3.5')} aria-label={t('form.instructions')}>
-        <h2 className="text-14 font-medium text-[var(--settings-section-title)]">{t('form.instructions')}</h2>
         <Textarea
           value={text}
           onChange={setText}
@@ -256,32 +257,32 @@ export function EnvTab({ employee }: { employee: TeamEmployee }) {
   };
   return (
     <div className={TAB_BODY}>
+      <EmployeeTabHeader title={t('tabs.env')} hint={t('env.hint')}>
+        {rows !== null && (
+          <Button
+            variant="secondary"
+            size="sm"
+            compact
+            onClick={() => {
+              setRows((r) => [...(r ?? []), { key: '', value: '', shown: true }]);
+              setAddedAt((n) => n + 1);
+            }}
+          >
+            <Plus size={14} />
+            {t('env.add')}
+          </Button>
+        )}
+      </EmployeeTabHeader>
       <section className={SETTINGS_CARD_CLASS} aria-label={t('tabs.env')}>
-        <CardHead title={t('tabs.env')} hint={t('env.hint')}>
-          {rows !== null && (
-            <Button
-              variant="secondary"
-              size="sm"
-              compact
-              onClick={() => {
-                setRows((r) => [...(r ?? []), { key: '', value: '', shown: true }]);
-                setAddedAt((n) => n + 1);
-              }}
-            >
-              <Plus size={14} />
-              {t('env.add')}
-            </Button>
-          )}
-        </CardHead>
-        {rows === null && !error && <p className="px-4 pb-3.5 text-13 text-[var(--text-secondary)]">{t('common.loading')}</p>}
+        {rows === null && !error && <p className="px-4 py-3.5 text-13 text-[var(--text-secondary)]">{t('common.loading')}</p>}
         {rows === null && error && (
-          <p role="alert" className="px-4 pb-3.5 text-13 text-[var(--error-fg)]" title={error.raw || undefined}>
+          <p role="alert" className="px-4 py-3.5 text-13 text-[var(--error-fg)]" title={error.raw || undefined}>
             {error.text}
           </p>
         )}
-        {rows !== null && rows.length === 0 && <p className="px-4 pb-3.5 text-13 text-[var(--text-secondary)]">{t('env.empty')}</p>}
+        {rows !== null && rows.length === 0 && <p className="px-4 py-3.5 text-13 text-[var(--text-secondary)]">{t('env.empty')}</p>}
         {rows !== null && rows.length > 0 && (
-          <div ref={list} className="flex flex-col gap-2 border-t border-[var(--settings-theme-card-border)] px-4 py-3">
+          <div ref={list} className="flex flex-col gap-2 px-4 py-3">
             {rows.map((row, i) => (
               <div key={i} className="flex items-center gap-2">
                 <Input
@@ -341,8 +342,8 @@ export function SshTab({ employee }: { employee: TeamEmployee }) {
   const call = useMemo(() => employeeSshCall(employee.id), [employee.id]);
   return (
     <div className={TAB_BODY}>
-      <p className={SETTINGS_ROW_HINT_CLASS}>{t('ssh.hint')}</p>
-      <AwbRemoteHostsSection call={call} allowBrowse={false} />
+      <AwbRemoteHostsSection call={call} allowBrowse={false}
+        renderHeader={(action) => <EmployeeTabHeader title={t('tabs.ssh')} hint={t('ssh.hint')}>{action}</EmployeeTabHeader>} />
     </div>
   );
 }
@@ -453,26 +454,28 @@ export function SettingsTab({
 
   return (
     <div className={TAB_BODY} onBlur={flush}>
-      {editable && (
-        <div className="flex min-h-5 items-center justify-end text-12 text-[var(--text-secondary)]" aria-live="polite">
-          {error ? (
-            <p role="alert" className="text-[var(--error-fg)]" title={error.raw || undefined}>
-              {error.text}
-            </p>
-          ) : dirty && !valid ? (
-            <span className="text-[var(--error-fg)]">
-              {nameTaken ? t('settings.nameTaken') : !draft.name.trim() ? t('settings.needName') : overLimit ? t('settings.fixLimits') : t('settings.needModel')}
-            </span>
-          ) : status === 'saving' ? (
-            <span role="status">{t('common.saving')}</span>
-          ) : status === 'saved' ? (
-            <span role="status" className="flex items-center gap-1">
-              <Check size={13} />
-              {t('common.saved')}
-            </span>
-          ) : null}
-        </div>
-      )}
+      <EmployeeTabHeader title={t(`tabs.${part}`)} hint={part === 'access' && !employee.is_owner ? t('access.ownerOnly') : undefined}>
+        {editable && (
+          <div className="flex min-h-5 items-center justify-end text-12 text-[var(--text-secondary)]" aria-live="polite">
+            {error ? (
+              <p role="alert" className="text-[var(--error-fg)]" title={error.raw || undefined}>
+                {error.text}
+              </p>
+            ) : dirty && !valid ? (
+              <span className="text-[var(--error-fg)]">
+                {nameTaken ? t('settings.nameTaken') : !draft.name.trim() ? t('settings.needName') : overLimit ? t('settings.fixLimits') : t('settings.needModel')}
+              </span>
+            ) : status === 'saving' ? (
+              <span role="status">{t('common.saving')}</span>
+            ) : status === 'saved' ? (
+              <span role="status" className="flex items-center gap-1">
+                <Check size={13} />
+                {t('common.saved')}
+              </span>
+            ) : null}
+          </div>
+        )}
+      </EmployeeTabHeader>
       {part === 'general' && (
         <>
           <FormSection title={t('form.sectionIdentity')}>
@@ -495,7 +498,7 @@ export function SettingsTab({
         </>
       )}
       {part === 'tools' && (
-        <FormSection title={t('tabs.tools')}>
+        <FormSection title={t('tabs.tools')} hideHeading>
           <ToolFields value={draft} disabled={!editable} onChange={patch} />
           <Field
             label={t('settings.manageEmployees')}
@@ -512,7 +515,7 @@ export function SettingsTab({
         </FormSection>
       )}
       {part === 'access' && (
-        <FormSection title={t('form.access')} hint={employee.is_owner ? undefined : t('access.ownerOnly')}>
+        <FormSection title={t('form.access')} hideHeading>
           <AccessPicker
             access={draft.access}
             members={members}

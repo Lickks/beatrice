@@ -1,3 +1,4 @@
+import { SettingsPageHeader } from './SettingsPageHeader';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as Select from '@radix-ui/react-select';
@@ -636,14 +637,12 @@ export function AppearanceSection() {
     return only ? t(`settings.appearance.singleVariant.${only}Only`) : null;
   };
 
-  // 「外观」已是独立分区,页内不再重复页名;按主题 / 壁纸 / 字体 / 侧边栏与面板分节,
+  // 「外观」按主题 / 壁纸 / 字体 / 侧边栏与面板分节,
   // 每节标题在卡片外,卡片内是带分割线的设置行(settingsRowClasses)。
   return (
     <div className="flex flex-col gap-6">
-      {/* 页面标题:比各节标题(16px)高一级,标题段 20px / 1.3 */}
-      <h2 className="text-20 font-medium leading-[1.3] text-[var(--settings-section-title)]">
-        {t('settings.appearance.title')}
-      </h2>
+      {/* 页面标题与设置窗口其他页共用规格 */}
+      <SettingsPageHeader title={t('settings.appearance.title')} />
 
       <div className="flex flex-col gap-[36px]">
         <section

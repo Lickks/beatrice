@@ -3,6 +3,7 @@
  * 数字员工经工具改的标「数字员工经工具修改」，带去那个任务、看那次执行记录；指令这类长文本点开看逐行差异；
  * 环境变量、MCP 只显示键名和加了 / 删了 / 改了；读取环境变量的值单独一种图标。
  */
+import { EmployeeTabHeader } from './EmployeeTabHeader';
 import { ArrowUpRight, Bot, ChevronDown, ChevronRight, FolderOpen, KeyRound, PencilLine, ScrollText } from 'lucide-react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useMemo, useRef, useState } from 'react';
@@ -54,8 +55,8 @@ export function RevisionsTab({ employeeId, spaceId }: { employeeId: string; spac
 
   return (
     <div className={TAB_BODY}>
+      <EmployeeTabHeader title={t('tabs.history')} />
       <section className={cn(SETTINGS_CARD_CLASS, 'px-4 py-3.5')} aria-label={t('tabs.history')}>
-        <h2 className="text-14 font-medium text-[var(--settings-section-title)]">{t('tabs.history')}</h2>
         {error && <p className="mt-2 text-13 text-[var(--error-fg)]">{error}</p>}
         {rows === null ? (
           !error && <p className="mt-3 text-13 text-[var(--text-secondary)]">{t('common.loading')}</p>

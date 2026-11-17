@@ -1,3 +1,4 @@
+import { SettingsPageHeader } from './SettingsPageHeader';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -211,9 +212,7 @@ export function SessionImportSection() {
     <div className="flex h-full min-h-0 w-full min-w-0 flex-col gap-4">
       <header className="flex shrink-0 flex-col items-stretch justify-between gap-3 xl:flex-row xl:items-end xl:gap-6">
         <div className="flex min-w-0 max-w-[620px] flex-col gap-1">
-          <h2 className="text-16 font-medium leading-[1.2] text-[var(--settings-section-title)]">
-            {t('settings.sessionImport.title')}
-          </h2>
+          <SettingsPageHeader title={t('settings.sessionImport.title')} />
           <p className="text-13 leading-[1.5] text-[var(--settings-section-desc)]">
             {t('settings.sessionImport.description')}
           </p>

@@ -7,7 +7,7 @@
  * 正是 Claude 能连的那批，天然按 operator 隔离。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FolderSearch, Plus, Server, Trash2, Loader2, ChevronDown, ChevronRight } from 'lucide-react';
 
@@ -164,7 +164,8 @@ export type AwbSshHostCall = (method: string, params?: Record<string, unknown>) 
 export function AwbRemoteHostsSection({
   call = rpc,
   allowBrowse = true,
-}: { call?: AwbSshHostCall; allowBrowse?: boolean } = {}) {
+  renderHeader,
+}: { call?: AwbSshHostCall; allowBrowse?: boolean; renderHeader?: (action: ReactNode) => ReactNode } = {}) {
   const { t } = useTranslation();
   const [hosts, setHosts] = useState<AwbHost[]>([]);
   const [loading, setLoading] = useState(true);
@@ -335,31 +336,33 @@ export function AwbRemoteHostsSection({
     }
   };
 
+  const addButton = (
+    <button
+      type="button"
+      onClick={() => {
+        if (showForm && !isEditing) {
+          setShowForm(false);
+          resetForm();
+          return;
+        }
+        resetForm();
+        setShowForm(true);
+      }}
+      className="flex h-8 items-center gap-1.5 rounded-full px-[14px] text-13 leading-none font-medium border"
+      style={{
+        backgroundColor: 'var(--settings-btn-secondary-bg)',
+        borderColor: 'var(--settings-btn-secondary-border)',
+        color: 'var(--settings-btn-secondary-text)',
+      }}
+    >
+      <Plus size={14} />
+      <span className="relative top-px">{t('settings.remote.button.add')}</span>
+    </button>
+  );
+
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex justify-end">
-        <button
-          type="button"
-          onClick={() => {
-            if (showForm && !isEditing) {
-              setShowForm(false);
-              resetForm();
-              return;
-            }
-            resetForm();
-            setShowForm(true);
-          }}
-          className="flex h-8 items-center gap-1.5 rounded-full px-[14px] text-13 leading-none font-medium border"
-          style={{
-            backgroundColor: 'var(--settings-btn-secondary-bg)',
-            borderColor: 'var(--settings-btn-secondary-border)',
-            color: 'var(--settings-btn-secondary-text)',
-          }}
-        >
-          <Plus size={14} />
-          <span className="relative top-px">{t('settings.remote.button.add')}</span>
-        </button>
-      </div>
+      {renderHeader ? renderHeader(addButton) : <div className="flex justify-end">{addButton}</div>}
 
       <div
         className="flex flex-col rounded-xl bg-[var(--settings-theme-card-bg)]"
