@@ -1,0 +1,133 @@
+{
+  "baseline": "448fecf294aace4a5b72682f38b991b24ba9a32d",
+  "date": "2026-11-17",
+  "executor": "主会话独立HTTP与节点回环补测",
+  "results": [
+    {
+      "defect": "BEAT-24",
+      "result": "通过",
+      "detail": [
+        {
+          "engine": "claude",
+          "invalid": 400,
+          "old_preserved": true,
+          "valid_changed": "gemini-3.8-flash"
+        },
+        {
+          "engine": "codex",
+          "invalid": 400,
+          "old_preserved": true,
+          "valid_changed": "deepseek-flash"
+        }
+      ]
+    },
+    {
+      "defect": "BEAT-19",
+      "result": "通过",
+      "detail": {
+        "uploaded": 512,
+        "rejected_513_status": 413,
+        "unchanged": true
+      }
+    },
+    {
+      "defect": "BEAT-43",
+      "result": "通过",
+      "detail": [
+        {
+          "unit": "a",
+          "bytes": 65535,
+          "status": 200
+        },
+        {
+          "unit": "a",
+          "bytes": 65536,
+          "status": 200
+        },
+        {
+          "unit": "a",
+          "bytes": 65537,
+          "status": 400
+        },
+        {
+          "unit": "中",
+          "bytes": 65535,
+          "status": 200
+        },
+        {
+          "unit": "中",
+          "bytes": 65536,
+          "status": 200
+        },
+        {
+          "unit": "中",
+          "bytes": 65537,
+          "status": 400
+        },
+        {
+          "unit": "😀",
+          "bytes": 65535,
+          "status": 200
+        },
+        {
+          "unit": "😀",
+          "bytes": 65536,
+          "status": 200
+        },
+        {
+          "unit": "😀",
+          "bytes": 65537,
+          "status": 400
+        }
+      ]
+    },
+    {
+      "defect": "BEAT-34",
+      "result": "通过",
+      "detail": {
+        "past": 400,
+        "future_created_and_removed": true
+      }
+    },
+    {
+      "defect": "BEAT-7-Solo",
+      "result": "通过",
+      "detail": {
+        "invalid": [
+          {
+            "input": "AAAAA",
+            "status": 400
+          },
+          {
+            "input": "aGVsbG8=",
+            "status": 400
+          }
+        ],
+        "valid": 200,
+        "exact_readback": true,
+        "via": "node-loopback-solo-tool"
+      }
+    },
+    {
+      "defect": "BEAT-7-REST",
+      "result": "通过",
+      "detail": {
+        "invalid": [
+          {
+            "input": "AAAAA",
+            "status": 400,
+            "code": "team_avatar_invalid"
+          },
+          {
+            "input": "aGVsbG8=",
+            "status": 400,
+            "code": "team_avatar_invalid"
+          }
+        ],
+        "valid": 200,
+        "exact_readback": true
+      }
+    }
+  ],
+  "cleanup": "主验证空间与REST7补测空间均删除，AI账号已等到清理完成；Solo令牌已吊销。"
+}
