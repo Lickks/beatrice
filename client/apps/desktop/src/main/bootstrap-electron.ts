@@ -1536,7 +1536,7 @@ if (!app.isPackaged) {
 }
 
 // 桌面用例附着 dev 跑时，dev 窗口常被用户正在用的别的窗口盖住：Windows 把被遮挡的窗口
-// 当成隐藏，Chromium 随之暂停出帧、压低定时器，用例会偶发卡住。按 AGENTS.md 的标准命令重启 dev 时带
+// 当成隐藏，Chromium 随之暂停出帧、压低定时器，用例会偶发卡住。按本地启动手册 2.1 的标准命令重启 dev 时带
 // AWB_ACC_NO_BACKGROUND_THROTTLE=1 关掉这几项降速（启动开关，不在运行中切 backgroundThrottling，
 // 不走下方 surface recovery 说的那条白屏路径）；打包版不受影响。
 if (!app.isPackaged && process.env.AWB_ACC_NO_BACKGROUND_THROTTLE === '1') {

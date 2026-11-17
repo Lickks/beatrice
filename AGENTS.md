@@ -116,37 +116,18 @@ git worktree add -b task/<name> .task-worktrees/<name> Beatrice
 
 ### 同步到本机
 
-push 后用 `host_exec`，`cwd` 用 `D:\Document\项目管理系统\beatrice`：
+push 后用 `host_exec`（`cwd` 为 `D:\Document\项目管理系统\beatrice`）把本机检出 pull 到最新的 `Beatrice`，命令见[本地启动手册第 0 节](docs/guides/开发手册-本地启动.md#0-拉代码并判断改动面)。
 
-```bat
-git fetch origin && git checkout Beatrice && git pull --ff-only origin Beatrice
-```
-
-只改了界面层（`client/apps/desktop/src/renderer/**`，含 i18n 文案）时，push 后直接经 dev 锁做这一步，不等用户开口：`Beatrice-dev` 跑在 Vite 开发模式，检出里的文件一变就热替换，不用重启。用 `host_exec`，`cwd` 同上，`shell: 'gitbash'`：
-
-```bash
-ACC_LOCK_OWNER="<会话标题>" ACC_LOCK_WAIT=60 sh acceptance/ci/dev_lock.sh sh -c 'git fetch origin && git checkout Beatrice && git pull --ff-only origin Beatrice'
-```
-
+- 只改了界面层（`client/apps/desktop/src/renderer/**`，含 i18n 文案）时，push 后直接经 dev 锁 pull，不等用户开口：`Beatrice-dev` 跑在 Vite 开发模式，文件一变就热替换，命令见[本地启动手册 2.3](docs/guides/开发手册-本地启动.md#23-只改界面层热替换)。收尾汇报第一句写「本机 dev 已热替换，直接看」
 - exit 75 是有人在跑桌面用例，过一会儿再来，不抢
-- 收尾汇报第一句写「本机 dev 已热替换，直接看」
 - 这次还改了 main / preload 或 Server 的，照下文「手动重启」或重建 lab，不算热替换
 
 ### 手动重启
 
-**客户端**（改了 main / preload、`client/packages/**` 里 main 侧的代码，或热替换后界面没变、白屏）：用 `host_exec`，`cwd` 为本机 `client` 目录，`shell: 'gitbash'`：
-
-```bash
-ACC_LOCK_OWNER="<会话标题>" AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL=http://10.0.9.227:8787 AWB_ACC_NO_BACKGROUND_THROTTLE=1 \
-sh ../acceptance/ci/dev_lock.sh bun run restart:desktop:remote --region=global --isolated=dev
-```
-
+- **客户端**（改了 main / preload、`client/packages/**` 里 main 侧的代码，或热替换后界面没变、白屏）：用 `host_exec`（`shell: 'gitbash'`）跑[本地启动手册 2.1](docs/guides/开发手册-本地启动.md#21-启动) 的包装命令，等日志出现 `registering maker:* IPC handlers` 再让用户验收
 - 不要直接跑 `bun run --filter desktop dev`；不要杀 `Beatrice.exe`（用户在用的发行版，也是 `host_exec` 的通道）
-- 等日志出现 `registering maker:* IPC handlers` 再让用户验收
-- 白屏 / chunk 404 类报错是 Vite 旧缓存，重跑上面的命令，见本地启动手册「常见问题」
 - 要复现生产链路时用 `devtest` 账号、只开新会话
-
-**Server / admin-ui**：镜像打包，restart 不生效。要手动重建时用 `beatrice_ssh` 在远程测试机跑 `ACC_LOCK_OWNER="<会话标题>" sh ~/beatrice-lab/repo/acceptance/ci/lab_deploy.sh`（带上用例参数就顺带跑，见「行为验收用例」）。不要直接 `up --build`，它不抢 lab 锁，会把别人正在跑的用例打断。
+- **Server / admin-ui**：镜像打包，restart 不生效。用 `beatrice_ssh` 在远程测试机跑 `ACC_LOCK_OWNER="<会话标题>" sh ~/beatrice-lab/repo/acceptance/ci/lab_deploy.sh`（带上用例参数就顺带跑，见「行为验收用例」）。不要直接 `up --build`，它不抢 lab 锁，会把别人正在跑的用例打断
 
 ## 查 Cindy 原版
 
