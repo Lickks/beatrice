@@ -697,13 +697,14 @@ class RunService:
                                                        originator_user_id=originator_user_id):
             raise TeamForbidden("you cannot invoke this digital employee", "invocation_not_allowed")
         # 同一条失败运行已经重试出一条没结束的：连点 / 两个人同时点都只认第一条，不再起第二个新运行。
-        # 先锁住这条失败运行的行，并发的重试排队等到前一个提交，再查就能看到它起的新运行
+        # 先锁住这条失败运行的行，并发的重试排队等到前一个提交；再查要用当前读，
+        # REPEATABLE READ 的快照在前面的普通读时就定了，看不到前一个刚提交的新运行
         session.get(tm.TeamRun, run.id, with_for_update=True, populate_existing=True)
         # 自动重试（retry_of_run_id）已经在排队 / 在跑的也算：不然手动再点一次两条都会执行
         pending = session.scalars(select(tm.TeamRun).where(
             or_(tm.TeamRun.rerun_of_run_id == run.id, tm.TeamRun.retry_of_run_id == run.id),
             tm.TeamRun.status.in_(PENDING + ACTIVE),
-        ).order_by(tm.TeamRun.created_at)).first()
+        ).order_by(tm.TeamRun.created_at).with_for_update()).first()
         if pending is not None:
             return {"status": "coalesced", "run_id": pending.id, "reason": "already_retried"}
         return self.enqueue(

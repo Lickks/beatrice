@@ -46,11 +46,12 @@ def sqlite_control_store() -> ControlStore:
 
 
 class TeamHarness:
-    def __init__(self, *, node_handler: Any = None) -> None:
+    def __init__(self, *, node_handler: Any = None, store: ControlStore | None = None) -> None:
+        """``store`` 默认 SQLite 内存库；要测 MySQL 行锁、隔离级别时传真 MySQL 的 ControlStore。"""
         self.tmp = tempfile.TemporaryDirectory()
         self.data_dir = Path(self.tmp.name)
         self.settings = Settings(data_dir=self.data_dir)
-        self.store = sqlite_control_store()
+        self.store = store or sqlite_control_store()
         self.signer = NodeTokenSigner(Ed25519PrivateKey.generate())
         self.service = ControlPlaneService(
             self.store, self.signer, self.settings, node_access_ttl_seconds=3600, node_admin_ttl_seconds=120
