@@ -55,7 +55,10 @@ import {
   budgetValue,
   type TeamGoal,
   usageTokens,
+  STALL_MAX,
+  STALL_MIN,
   validBudget,
+  validStall,
 } from '../goals/model';
 import { MentionChip } from '../comments/MentionChip';
 import { useIssueCatalog } from '../issues/catalog';
@@ -126,6 +129,44 @@ function BudgetProp({ goal, used, canManage, busy, run }: {
   );
 }
 
+/** 阶梯阈值：能管的人直接在属性行里改，离开输入框时存；超范围不发请求，原因写在行下面 */
+function StallThresholdProp({ goal, canManage, busy, run }: {
+  goal: TeamGoal;
+  canManage: boolean;
+  busy: boolean;
+  run: (fn: () => Promise<unknown>) => Promise<boolean>;
+}) {
+  const { t } = useTranslation('teamGoals');
+  const [value, setValue] = useState(String(goal.stall_threshold));
+  useEffect(() => setValue(String(goal.stall_threshold)), [goal.stall_threshold]);
+  if (!canManage) return <span className="tabular-nums">{goal.stall_threshold}</span>;
+  const ok = validStall(value);
+  const commit = () => {
+    if (!ok || Number(value) === goal.stall_threshold) return;
+    void run(() => goalApi.patch(goal.id, { stall_threshold: Number(value) }));
+  };
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5">
+      <span className="flex items-center gap-1.5">
+        <input
+          type="number"
+          min={STALL_MIN}
+          max={STALL_MAX}
+          aria-label={t('field.stallThreshold')}
+          aria-invalid={!ok || undefined}
+          disabled={busy}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onBlur={commit}
+          className="w-16 rounded bg-transparent px-1 py-0.5 tabular-nums outline-none hover:bg-[var(--surface-hover)] focus:bg-[var(--surface-hover)] aria-[invalid=true]:text-[var(--error-fg)]"
+        />
+        <span className="text-[var(--text-tertiary)]">{t('field.stallUnit')}</span>
+      </span>
+      {!ok && <span role="alert" className="text-xs text-[var(--error-fg)]">{t('field.stallThresholdRange', { min: STALL_MIN, max: STALL_MAX })}</span>}
+    </span>
+  );
+}
+
 const NO_RUNS: TeamRun[] = [];
 /** 执行记录弹窗带着整套消息渲染，点了才加载 */
 const RunTranscriptDialog = lazy(() => import('../issues/detail/ExecutionLog').then((m) => ({ default: m.RunTranscriptDialog })));
@@ -180,6 +221,9 @@ function GoalAside({ spaceId, goal, canManage, busy, run }: {
                 <ActorAvatar name={goal.proposer_name} type="member" id={goal.proposer_id} />
                 <span className="truncate">{goal.proposer_name}</span>
               </span>
+            </PropertyRow>
+            <PropertyRow label={t('field.stallThreshold')}>
+              <StallThresholdProp goal={goal} canManage={canManage} busy={busy} run={run} />
             </PropertyRow>
             <PropertyRow label={t('field.dueDate')}>
               <span className="flex min-w-0 items-center gap-1.5">
@@ -465,7 +509,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
   if (failure) {
     return (
       <TeamPage title={crumb}>
-        <LoadFailed message={failure.message} onRetry={() => void query.refetch()} />
+        <LoadFailed message={errorText(failure)} onRetry={() => void query.refetch()} />
       </TeamPage>
     );
   }
