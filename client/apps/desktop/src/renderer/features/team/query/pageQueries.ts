@@ -17,6 +17,7 @@ import type { TeamProject, TeamProjectResource } from '../projects/model';
 import type { TeamIssue, TeamRun } from '../issues/types';
 import type { ActivityRow } from '../employees/activity';
 import { revisionApi } from '../employees/revisions';
+import { workspaceKeys } from './queries';
 import { employeeApi, type EmployeeRun, type TeamEmployee } from '../employees/types';
 import type { DailyUsage, EmployeeUsage, EmployeeUsageDetail, FailedRunsPage, FailureByEmployee, FailureDaily } from '../usage/model';
 import { viewerTz } from '../usage/model';
@@ -215,7 +216,7 @@ export interface ShareLink {
 }
 export const shareLinkListOptions = (spaceId: string) =>
   queryOptions({
-    queryKey: ['workspaces', spaceId, 'share-links'] as const,
+    queryKey: workspaceKeys.shareLinks(spaceId),
     queryFn: async () => array(await teamApi.get<ShareLink[]>(`${base(spaceId)}/share-links`)),
     enabled: !!spaceId,
   });

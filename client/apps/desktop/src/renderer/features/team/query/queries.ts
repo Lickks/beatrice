@@ -35,6 +35,7 @@ export const workspaceKeys = {
   employees: (spaceId: string) => ['workspaces', spaceId, 'employees'] as const,
   squads: (spaceId: string) => ['workspaces', spaceId, 'squads'] as const,
   assigneeFrequency: (spaceId: string) => ['workspaces', spaceId, 'assignee-frequency'] as const,
+  shareLinks: (spaceId: string) => ['workspaces', spaceId, 'share-links'] as const,
 };
 export const issueStatusKeys = {
   all: (spaceId: string) => ['issue-statuses', spaceId] as const,
