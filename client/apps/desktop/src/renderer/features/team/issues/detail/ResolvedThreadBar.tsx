@@ -32,7 +32,7 @@ export function ResolvedThreadBar({
       <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--diff-add-fg)]" aria-hidden />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex min-w-0 items-center gap-2 text-14">
-          <span className="shrink-0 font-medium text-[var(--text-primary)]">{author}</span>
+          <span className="min-w-0 max-w-[50%] truncate font-medium text-[var(--text-primary)]" title={author}>{author}</span>
           <span className="min-w-0 truncate text-[var(--text-secondary)]" data-thread-preview>
             {preview}
           </span>

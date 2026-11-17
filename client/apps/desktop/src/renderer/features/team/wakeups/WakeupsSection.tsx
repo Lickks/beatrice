@@ -30,6 +30,8 @@ import { revealTimelineEnd } from '../issues/detail/reveal';
 import { SidebarSectionHeader } from '../issues/detail/SidebarSectionHeader';
 import { useConditionNames } from './useConditionNames';
 import {
+  CHILD_DONE_INSTRUCTION_MAX_BYTES,
+  WAKEUP_INSTRUCTION_MAX_BYTES,
   childDonePath,
   controlKind,
   describeTrigger,
@@ -109,6 +111,7 @@ export function InstructionEditor({
       setBusy(false);
     }
   };
+  const tooLong = new TextEncoder().encode(draft).length > WAKEUP_INSTRUCTION_MAX_BYTES;
   return (
     <div className="flex flex-col gap-1.5">
       <p className="text-12 font-medium">{t('instruction_title')}</p>
@@ -116,14 +119,20 @@ export function InstructionEditor({
         aria-label={t('instruction_title')}
         rows={4}
         value={draft}
+        error={tooLong}
         onChange={setDraft}
         onKeyDown={(e) => {
-          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && draft.trim() && !busy) {
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && draft.trim() && !busy && !tooLong) {
             e.preventDefault();
             void save();
           }
         }}
       />
+      {tooLong && (
+        <p role="alert" className="text-12 text-[var(--text-danger)]">
+          {t('create.instruction_invalid')}
+        </p>
+      )}
       <p className="text-11 text-[var(--text-tertiary)]">{t('instruction_effect')}</p>
       <div className="flex justify-end gap-1">
         <Button
@@ -134,7 +143,7 @@ export function InstructionEditor({
         >
           {t('instruction_cancel')}
         </Button>
-        <Button size="xxs" variant="primary" onClick={() => void save()} loading={busy} disabled={!draft.trim()}>
+        <Button size="xxs" variant="primary" onClick={() => void save()} loading={busy} disabled={!draft.trim() || tooLong}>
           {t('instruction_save')}
         </Button>
       </div>
@@ -426,6 +435,7 @@ function WakeupRow({
 function SystemRow({ issueId, rule, onChanged }: { issueId: string; rule: SystemChildDone; onChanged: () => void }) {
   const { t } = useTranslation('teamWakeups');
   const [draft, setDraft] = useState<string | null>(null);
+  const tooLong = draft !== null && new TextEncoder().encode(draft).length > CHILD_DONE_INSTRUCTION_MAX_BYTES;
   const put = async (body: Record<string, unknown>) => {
     try {
       await teamApi.put(childDonePath(issueId), body);
@@ -486,14 +496,20 @@ function SystemRow({ issueId, rule, onChanged }: { issueId: string; rule: System
                 aria-label={t('system.instruction')}
                 rows={4}
                 value={draft}
+                error={tooLong}
                 placeholder={t('system.instruction_placeholder')}
                 onChange={setDraft}
               />
+              {tooLong && (
+                <p role="alert" className="text-12 text-[var(--text-danger)]">
+                  {t('settings.instruction_invalid', { max: CHILD_DONE_INSTRUCTION_MAX_BYTES })}
+                </p>
+              )}
               <div className="flex justify-end gap-1">
                 <Button size="xxs" variant="secondary" onClick={() => setDraft(null)}>
                   {t('instruction_cancel')}
                 </Button>
-                <Button size="xxs" variant="primary" onClick={() => void put({ instruction: draft })}>
+                <Button size="xxs" variant="primary" disabled={tooLong} onClick={() => void put({ instruction: draft })}>
                   {t('instruction_save')}
                 </Button>
               </div>

@@ -89,7 +89,7 @@ export function useSkillSlash({
           }}
         >
           <Sparkles className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
-          <span className="shrink-0 truncate">/{s.name}</span>
+          <span className="max-w-[60%] shrink-0 truncate">/{s.name}</span>
           {s.description && <span className="ml-auto min-w-0 truncate text-xs text-[var(--text-tertiary)]">{s.description}</span>}
         </button>
       ))}

@@ -89,7 +89,7 @@ export function SubIssueRow({
       <button type="button" data-issue-open className="flex h-full min-w-0 flex-1 items-center gap-2 overflow-hidden text-left" onClick={() => onOpen(issue)}>
         <span className="w-16 shrink-0 truncate text-xs text-[var(--text-tertiary)]">{issue.identifier}</span>
         <WorkingBadge employees={working} />
-        <span className={cn('min-w-[120px] flex-1 truncate', finished && 'text-[var(--text-tertiary)]')} title={issue.title}>
+        <span className={cn('min-w-0 flex-1 truncate', finished && 'text-[var(--text-tertiary)]')} title={issue.title}>
           {issue.title}
         </span>
         {card.labels && issue.labels.length > 0 && (

@@ -1153,7 +1153,7 @@ export function PropertyEditor({
       const n = Number(raw);
       onChange(raw.trim() === '' ? null : Number.isFinite(n) ? n : value);
     } else {
-      onChange(raw.trim() === '' ? null : raw);
+      onChange(raw.trim() === '' ? null : raw.trim());
     }
   };
 

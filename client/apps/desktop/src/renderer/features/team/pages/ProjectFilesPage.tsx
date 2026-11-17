@@ -198,7 +198,7 @@ export function ProjectFilesPage() {
     <TeamBreadcrumb
       segments={[
         { label: t('page.title'), to: teamPath(spaceId, 'projects') },
-        { label: project?.title ?? '…', to: teamPath(spaceId, `projects/${projectId}`) },
+        { label: project?.title ?? '…', to: teamPath(spaceId, `projects/${projectId}`), truncate: project?.title },
       ]}
       leaf={t('files.title')}
     />

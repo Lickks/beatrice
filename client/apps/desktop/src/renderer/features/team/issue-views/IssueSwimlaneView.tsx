@@ -118,6 +118,18 @@ export function IssueSwimlaneView({
     if (next) onReorder?.(next);
   };
 
+  // 泳道标题的纯文本版，给 title 提示用（title 本身带头像和图标）
+  const titleText = (key: string) => {
+    if (key === 'none') return t(`swimlane.none.${by}`);
+    if (by === 'assignee') {
+      const [type, ...rest] = key.split(':');
+      return catalog.actorName(type, rest.join(':')) || key;
+    }
+    if (by === 'project') return catalog.projects.find((p) => p.id === key)?.title ?? key;
+    const parent = allIssues.find((i) => i.id === key);
+    return parent ? `${parent.identifier} ${parent.title}` : t('swimlane.parentUnknown');
+  };
+
   const title = (key: string) => {
     if (key === 'none')
       return <span className="text-[var(--text-tertiary)]">{t(`swimlane.none.${by}`)}</span>;
@@ -173,8 +185,8 @@ export function IssueSwimlaneView({
                   ) : (
                     <ChevronDown className="h-3.5 w-3.5" />
                   )}
-                  {title(lane.key)}
-                  <span className="text-xs font-normal text-[var(--text-tertiary)]">
+                  <span className="min-w-0 truncate" title={titleText(lane.key)}>{title(lane.key)}</span>
+                  <span className="shrink-0 text-xs font-normal text-[var(--text-tertiary)]">
                     {lane.issues.length}
                   </span>
                 </button>

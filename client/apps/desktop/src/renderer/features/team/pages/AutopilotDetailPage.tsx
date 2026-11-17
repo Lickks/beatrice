@@ -679,10 +679,10 @@ export function AutopilotDetailPage() {
             {ap.collaborators.map((c) => (
               <li key={c.user_id} className="flex items-center gap-2 text-13">
                 <ActorAvatar name={c.name} type="member" id={c.user_id} />
-                <span className="flex-1">{c.name}</span>
+                <span className="min-w-0 flex-1 truncate" title={c.name}>{c.name}</span>
                 {ap.can_manage_access && !archived && (
                   <button type="button" aria-label={t('access.remove', { name: c.name })}
-                    className="rounded p-1 text-muted-foreground hover:bg-[var(--surface-hover)]"
+                    className="shrink-0 rounded p-1 text-muted-foreground hover:bg-[var(--surface-hover)]"
                     onClick={() => void act(() => teamApi.del(`${base}/collaborators/${encodeURIComponent(c.user_id)}`),
                       t('access.revoked'))}>
                     <X size={14} />

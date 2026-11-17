@@ -48,6 +48,7 @@ export function GoalSectionsFields({ value, onChange, autoFocus }: { value: Goal
           aria-label={t('field.title')}
           placeholder={t('section.objectivePlaceholder')}
           className="w-full bg-transparent py-1 text-lg font-medium outline-none placeholder:text-[var(--chat-input-placeholder-subtle)]"
+          maxLength={512}
           value={value.title}
           onChange={(e) => onChange({ title: e.target.value })}
         />

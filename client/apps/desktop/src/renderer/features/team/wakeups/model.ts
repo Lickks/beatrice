@@ -96,6 +96,11 @@ export interface Inventory {
   limit: number;
 }
 
+/** 唤醒指令字节上限（UTF-8），与 Server wakeups.INSTRUCTION_MAX 一致 */
+export const WAKEUP_INSTRUCTION_MAX_BYTES = 12000;
+/** 子任务全部结束规则的指令字节上限，与 Server triggers.CHILD_DONE_INSTRUCTION_MAX 一致 */
+export const CHILD_DONE_INSTRUCTION_MAX_BYTES = 4000;
+
 export interface SystemChildDone {
   id: string | null;
   revision: number;
@@ -547,7 +552,7 @@ export function buildWakeupInput(
   if (!d.condition) return { error: 'missing_condition' };
   if (!d.employeeId) return { error: 'missing_agent' };
   const instruction = d.instruction.trim();
-  if (!instruction || new TextEncoder().encode(instruction).length > 12000) return { error: 'instruction_invalid' };
+  if (!instruction || new TextEncoder().encode(instruction).length > WAKEUP_INSTRUCTION_MAX_BYTES) return { error: 'instruction_invalid' };
   const base = { employee_id: d.employeeId, instruction };
   if (d.condition === 'at') {
     let at: Date;

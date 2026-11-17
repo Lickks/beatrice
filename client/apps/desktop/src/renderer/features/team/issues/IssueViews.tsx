@@ -756,7 +756,7 @@ export const IssueRow = memo(function IssueRow({
         {card.priority && !onSelect && <PriorityIcon priority={issue.priority} />}
         <span className="w-16 shrink-0 truncate text-xs text-[var(--text-tertiary)]">{issue.identifier}</span>
         <StatusIcon status={catalog.status(issue.status)} category={issue.status_category} />
-        <span className="min-w-[120px] flex-1 truncate" title={issue.title}>
+        <span className="min-w-0 flex-1 truncate" title={issue.title}>
           {issue.title}
         </span>
         <WakeupCardCue issue={issue} />

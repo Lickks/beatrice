@@ -68,8 +68,8 @@ function InlineName({ value, editable, label, onSave }: {
   const text = 'text-lg font-semibold leading-tight text-[var(--msg-assistant-text)]';
   if (!editable || draft === null) {
     return editable ? (
-      <button type="button" aria-label={label} onClick={() => setDraft(value)}
-        className={cn(text, '-mx-1 self-start rounded px-1 text-left hover:bg-[var(--surface-hover)]')}>{value}</button>
+      <button type="button" aria-label={label} title={value} onClick={() => setDraft(value)}
+        className={cn(text, '-mx-1 max-w-full self-start truncate rounded px-1 text-left hover:bg-[var(--surface-hover)]')}>{value}</button>
     ) : <span className={text}>{value}</span>;
   }
   const commit = () => {
@@ -237,12 +237,12 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
               {descDraft === null ? (
                 canManage ? (
                   <button type="button" aria-label={t('detail.description')} onClick={() => setDescDraft(squad.description)}
-                    className={cn('-mx-1 self-start whitespace-pre-wrap rounded px-1 text-left text-13 hover:bg-[var(--surface-hover)]',
+                    className={cn('-mx-1 self-start whitespace-pre-wrap break-words rounded px-1 text-left text-13 hover:bg-[var(--surface-hover)]',
                       squad.description ? 'text-[var(--text-secondary)]' : 'text-[var(--text-tertiary)]')}>
                     {squad.description || t('detail.descriptionEmpty')}
                   </button>
                 ) : squad.description ? (
-                  <p className="whitespace-pre-wrap text-13 text-[var(--text-secondary)]">{squad.description}</p>
+                  <p className="whitespace-pre-wrap break-words text-13 text-[var(--text-secondary)]">{squad.description}</p>
                 ) : null
               ) : (
                 // 焦点离开整块（不是挪到「取消 / 保存」上）就保存；Esc 放弃

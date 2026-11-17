@@ -142,6 +142,7 @@ export function StartersEditor({ value, onChange }: { value: Starter[]; onChange
               onChange={(v) => set(i, { prompt: v })}
               placeholder={t('form.starterPrompt')}
               aria-label={t('form.starterPrompt')}
+              maxLength={4000}
               rows={2}
               className={FIELD_CLASS}
             />

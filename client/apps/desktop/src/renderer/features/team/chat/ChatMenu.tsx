@@ -182,6 +182,7 @@ export function RenameInput({
         style={WINDOW_NO_DRAG_STYLE}
         className={cn('min-w-0 w-full rounded border border-[var(--border-default)] bg-transparent px-1 text-sm outline-none', onRegenerate && 'pr-6')}
         value={value}
+        maxLength={256}
         onChange={(e) => setValue(e.target.value)}
         onClick={(e) => e.stopPropagation()}
         onBlur={() => finish(true)}

@@ -392,9 +392,8 @@ export interface GoalSectionsDraft {
 
 export const sectionsReady = (d: Pick<GoalSectionsDraft, 'title' | 'done_when'>) => !!d.title.trim() && !!d.done_when.trim();
 
-/** 额度上限：正整数 */
-/** 额度上限输入：留空 = 不限，否则是正整数 */
-export const validBudget = (s: string) => !s.trim() || (Number.isInteger(Number(s)) && Number(s) >= 1);
+/** 额度上限输入：留空 = 不限，否则是 1 到 10^15 之间的整数（与后端上限一致） */
+export const validBudget = (s: string) => !s.trim() || (Number.isInteger(Number(s)) && Number(s) >= 1 && Number(s) <= 1e15);
 
 /** 额度输入框的值 → 接口的 token_budget：留空是不限（null） */
 export const budgetValue = (s: string): number | null => (s.trim() ? Number(s) : null);

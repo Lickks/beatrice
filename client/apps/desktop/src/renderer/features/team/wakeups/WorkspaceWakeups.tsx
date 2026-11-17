@@ -500,7 +500,8 @@ function WorkspaceWakeupsList({ onTotal }: { onTotal?: (total: number) => void }
                   <td className="max-w-[220px] px-3 py-2.5">
                     <button
                       type="button"
-                      className="truncate text-left hover:underline"
+                      className="block max-w-[220px] truncate text-left hover:underline"
+                      title={`${row.issue_identifier} ${row.issue_title}`}
                       onClick={() => navigate(teamPath(spaceId, `issues/${row.issue_id}`))}
                     >
                       <span className="text-[var(--text-tertiary)]">{row.issue_identifier}</span> {row.issue_title}

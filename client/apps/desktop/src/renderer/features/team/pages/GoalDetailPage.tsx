@@ -114,7 +114,7 @@ function BudgetProp({ goal, used, canManage, busy, run }: {
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="z-[10001] w-56 p-2.5">
-        <Input value={value} onChange={setValue} size="sm" type="number" min={1} placeholder={t('budget.unlimited')} ariaLabel={t('field.tokenBudget')} />
+        <Input value={value} onChange={setValue} size="sm" type="number" min={1} max={1e15} placeholder={t('budget.unlimited')} ariaLabel={t('field.tokenBudget')} />
         <p className="mt-1 text-xs text-[var(--text-tertiary)]">{t('create.budgetHint')}</p>
         <div className="mt-2 flex justify-end">
           <Button variant="primary" size="xs" disabled={busy || !validBudget(value)} onClick={() => void save()}>

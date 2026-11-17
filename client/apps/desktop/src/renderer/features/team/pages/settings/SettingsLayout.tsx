@@ -28,7 +28,7 @@ export function SettingsScopeBadge({ scope }: { scope: SettingsScope }) {
   const Icon = SCOPE_ICON[scope];
   return (
     <span data-slot="settings-scope"
-      className="inline-flex h-5 min-w-0 shrink-0 items-center gap-1 rounded-full bg-[var(--surface-chip)] px-2 text-12 font-medium text-[var(--text-secondary)]">
+      className="inline-flex h-5 min-w-0 max-w-full items-center gap-1 rounded-full bg-[var(--surface-chip)] px-2 text-12 font-medium text-[var(--text-secondary)]">
       <Icon size={12} strokeWidth={1.8} aria-hidden className="shrink-0" />
       <span className="truncate">{t(`settings.scope.${scope}`, { name: space?.name ?? '' })}</span>
     </span>

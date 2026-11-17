@@ -100,6 +100,7 @@ export function CreateGoalDialog({
             <input
               type="number"
               min={1}
+              max={1e15}
               aria-label={t('field.tokenBudget')}
               placeholder={t('budget.unlimited')}
               className="w-24 bg-transparent tabular-nums outline-none"

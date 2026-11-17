@@ -42,11 +42,11 @@ function RoleEditor({ role, editable, label, onSave }: {
 }) {
   const { t } = useTranslation('teamSquads');
   const [draft, setDraft] = useState<string | null>(null);
-  if (!editable) return role ? <div className="mt-0.5 text-12 text-[var(--text-secondary)]">{role}</div> : null;
+  if (!editable) return role ? <div className="mt-0.5 min-w-0 break-words text-12 text-[var(--text-secondary)]">{role}</div> : null;
   if (draft === null) {
     return (
       <button type="button" aria-label={label} onClick={() => setDraft(role)}
-        className={cn('mt-0.5 block text-left text-12 transition-colors',
+        className={cn('mt-0.5 block min-w-0 max-w-full break-words text-left text-12 transition-colors',
           role ? 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             : 'text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] hover:underline')}>
         {role || t('members.roleEmpty')}
