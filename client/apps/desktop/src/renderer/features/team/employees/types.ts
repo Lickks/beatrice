@@ -54,6 +54,8 @@ export interface TeamEmployee {
   skills: EmployeeSkill[];
   archived_at: string | null;
   archived_by: string | null;
+  /** 已删除的员工只在团队字典里（`include_deleted=true`）出现，选择器等列表里没有 */
+  deleted_at?: string | null;
   created_at: string;
   updated_at: string;
   can_manage?: boolean;

@@ -679,7 +679,9 @@ def issue_assign(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
        "unblocks it and what they must do (unblock_owner_type + unblock_owner_id + unblock_ask) or which issue it "
        "waits on (waiting_issue_id); a blocked status with only a reason is rejected (unblock_required).", {
     "issue_id": _ISSUE_REF,
-    "status": _ISSUE_WRITE_PROPS["status"],
+    "status": {**_ISSUE_WRITE_PROPS["status"], "description": "Status key (see space_get). Cannot be a done-category "
+               "status (done, or a custom one in the done category): delivered work stops in in_review for a person "
+               "to confirm. blocked requires unblock_owner_type + unblock_owner_id + unblock_ask, or waiting_issue_id"},
     "no_start": _NO_START,
     "duplicate_of": _DUPLICATE_OF,
     **_UNBLOCK_PROPS,

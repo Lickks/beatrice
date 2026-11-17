@@ -133,6 +133,14 @@ export const employeeListOptions = (spaceId: string) =>
     queryFn: async () => array(await teamApi.get<TeamEmployee[]>(`${base(spaceId)}/employees?include_archived=true`)),
     enabled: !!spaceId,
   });
+/** 团队字典专用：含归档、含已删除，只用来按 id 查名字 / 头像；选择器、列表一律用 `employeeListOptions`（不含已删除） */
+export const employeeDictionaryOptions = (spaceId: string) =>
+  queryOptions({
+    queryKey: [...workspaceKeys.employees(spaceId), 'dictionary'] as const,
+    queryFn: async () => array(await teamApi.get<TeamEmployee[]>(
+      `${base(spaceId)}/employees?include_archived=true&include_deleted=true`)),
+    enabled: !!spaceId,
+  });
 export const squadListOptions = (spaceId: string) =>
   queryOptions({
     queryKey: workspaceKeys.squads(spaceId),

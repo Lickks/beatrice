@@ -249,3 +249,20 @@ def test_library_delete_records_every_holder() -> None:
     for emp in (e.emp, other):
         last = [r for r in e.revs(emp) if r["field"] == "mcp_library"][0]
         assert last["new"] == [] and last["old"] == [{"name": "shared-mcp", "enabled": True}], last
+
+
+def test_mcp_servers_container_records_server_names_not_values() -> None:
+    """BEAT-52：``mcpServers`` 容器写法下，改动记录按服务名记 added / removed / changed，值一律不记。"""
+    e = Env()
+    path = f"/team/v1/employees/{e.emp}"
+    e.ok("PATCH", path, e.alice, {"mcp_config": {"mcpServers": {
+        "gl": {"command": "x", "env": {"TOKEN": MCP_SECRET}}, "fs": {"command": "y"}}}})
+    e.ok("PATCH", path, e.alice, {"mcp_config": {"mcpServers": {
+        "gl": {"command": "x", "env": {"TOKEN": MCP_SECRET + "2"}}, "git": {"command": "z"}}}})
+    mcp_rows = [r for r in e.revs() if r["field"] == "mcp_config"]
+    assert len(mcp_rows) == 2
+    last = mcp_rows[0]["new"]
+    assert last == {"keys": ["git", "gl"], "added": ["git"], "removed": ["fs"], "changed": ["gl"]}
+    assert mcp_rows[0]["old"] == {"keys": ["fs", "gl"]}
+    blob = json.dumps(e.revs())
+    assert MCP_SECRET not in blob and MCP_SECRET + "2" not in blob and '"command"' not in blob

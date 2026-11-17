@@ -304,6 +304,7 @@ def employee_view(
         "archived_by": row.archived_by,
         "created_at": row.created_at,
         "updated_at": row.updated_at,
+        "deleted_at": row.deleted_at,
     }
     if viewer_id is not None:
         view["can_manage"] = secrets_ok
@@ -1223,11 +1224,13 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     @router.get("/v1/spaces/{space_id}/employees")
     def list_employees(space_id: str, include_archived: bool = Query(default=False),
-                       user: dict = Depends(current_user)):
+                       include_deleted: bool = Query(default=False), user: dict = Depends(current_user)):
+        """``include_deleted``：团队字典用，已删除的数字员工仍按 id 给出名字（带 ``deleted_at``），历史评论、运行照旧显示。"""
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            q = select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == space_id,
-                                              tm.TeamEmployee.deleted_at.is_(None))
+            q = select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == space_id)
+            if not include_deleted:
+                q = q.where(tm.TeamEmployee.deleted_at.is_(None))
             if not include_archived:
                 q = q.where(tm.TeamEmployee.archived_at.is_(None))
             rows = [r for r in session.scalars(q.order_by(tm.TeamEmployee.created_at))

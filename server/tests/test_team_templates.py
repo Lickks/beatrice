@@ -164,9 +164,14 @@ def test_incomplete_references(env: Env) -> None:
         ("employee", "Dev", "squad")]
     r = env.call("POST", f"/spaces/{env.src}/templates", json={"name": "g", "goal_ids": [ids["goal"]]})
     assert r.json()["code"] == "template_incomplete" and r.json()["data"]["missing"][0]["kind"] == "squad"
-    # 员工挂的 Skill 没选 → 不带，照样能发布
-    tpl = env.req("POST", f"/spaces/{env.src}/templates", json={"name": "solo", "employee_ids": [ids["lead"]]})
-    assert tpl["content"]["employees"][0]["skill_keys"] == []
+    # BEAT-20：员工挂的 Skill 没选 → 报 template_incomplete（不静默丢掉），选上才能发布
+    r = env.call("POST", f"/spaces/{env.src}/templates", json={"name": "solo", "employee_ids": [ids["lead"]]})
+    assert (r.status_code, r.json()["code"]) == (400, "template_incomplete")
+    assert [(m["kind"], m["name"], m["required_by"]["kind"]) for m in r.json()["data"]["missing"]] == [
+        ("skill", "review", "employee")]
+    tpl = env.req("POST", f"/spaces/{env.src}/templates", json={"name": "solo", "employee_ids": [ids["lead"]],
+                                                                 "skill_ids": [ids["skill"]]})
+    assert len(tpl["content"]["employees"][0]["skill_keys"]) == 1
 
 
 def test_publish_refuses_lost_avatar(env: Env, object_store) -> None:
@@ -182,7 +187,8 @@ def test_publish_refuses_lost_avatar(env: Env, object_store) -> None:
     r = env.call("POST", f"/spaces/{env.src}/templates", json={"name": "solo", "employee_ids": [ids["lead"]]})
     assert (r.status_code, r.json()["code"], r.json()["data"]["names"]) == (400, "template_avatar_lost", ["Lead"])
     env.req("PATCH", f"/employees/{ids['lead']}", json={"avatar": png})
-    tpl = env.req("POST", f"/spaces/{env.src}/templates", json={"name": "solo", "employee_ids": [ids["lead"]]})
+    tpl = env.req("POST", f"/spaces/{env.src}/templates", json={"name": "solo", "employee_ids": [ids["lead"]],
+                                                                 "skill_ids": [ids["skill"]]})
     assert tpl["content"]["employees"][0]["avatar"] == png
 
 
