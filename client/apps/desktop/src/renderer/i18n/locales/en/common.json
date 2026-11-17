@@ -10560,6 +10560,9 @@
     }
   },
   "usageHistory": {
+    "historicalSession": "Historical session",
+    "partial": "Some history is unavailable. Usage shown may be incomplete.",
+    "retry": "Retry",
     "empty": "No usage recorded yet. This fills in once you start a chat.",
     "loadFailed": "Unable to load usage history. Reopen Settings to try again.",
     "range": {

@@ -36,6 +36,8 @@ const H = vi.hoisted(() => {
     storedLastControlPlaneUrl: null as string | null,
     storedTerminalTabsOwner: null as string | null,
     loginAwb: vi.fn(),
+    personalUsage: vi.fn(),
+    nodeRpc: vi.fn(),
     logoutAwbSession: vi.fn(async (_credentials?: unknown) => {}),
     bumpAwbCredentialsGeneration: vi.fn(),
     saveAwbSessionCredentials: vi.fn(),
@@ -73,7 +75,8 @@ vi.mock('../httpClient.js', () => ({
 }));
 
 vi.mock('../controlPlane.js', () => ({
-  createAwbNodeClient: vi.fn(() => ({})),
+  createAwbNodeClient: vi.fn(() => ({ rpc: H.nodeRpc })),
+  getPersonalUsageHistory: (days: number) => H.personalUsage(days),
   loginAwb: (...args: unknown[]) => H.loginAwb(...args),
   logoutAwbSession: (credentials: unknown) => H.logoutAwbSession(credentials),
 }));
@@ -432,4 +435,14 @@ describe('awb:login 换身份时本地 DbClient 尚未就绪(退出本地模式�
     await expect(handler({}, 'bob', 'pw', 'http://cp.example')).rejects.toThrow();
     expect(H.setAwbTerminalTabsOwner).not.toHaveBeenCalled();
   });
+});
+
+
+it('routes personal history through the control plane rather than the current node RPC', async () => {
+  H.storedPrevious = { operator: 'alice', nodeAccessToken: 'token' };
+  H.personalUsage.mockResolvedValueOnce({ errors: [], daily_by_engine_model: [] });
+  const result = await getHandler('awb:rpc')({}, 'personal_usage_history', { days: 280 });
+  expect(result).toEqual({ result: { errors: [], daily_by_engine_model: [] } });
+  expect(H.personalUsage).toHaveBeenCalledWith(280);
+  expect(H.nodeRpc).not.toHaveBeenCalled();
 });

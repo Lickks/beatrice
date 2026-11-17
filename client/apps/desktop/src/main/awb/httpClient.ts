@@ -79,6 +79,7 @@ export interface AwbJsonRequestOptions {
   method?: string;
   authenticated?: boolean;
   body?: Record<string, unknown>;
+  timeoutMs?: number;
 }
 
 // ── E2d: per-origin keep-alive agent pool ─────────────────────────────────────
@@ -364,22 +365,32 @@ export class AwbHttpClient {
     path: string,
     options: AwbJsonRequestOptions = {},
   ): Promise<T> {
-    const endpoint = this.serverUrl;
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (options.authenticated) Object.assign(headers, this.authHeaders());
-    const r = await nodeJson<T & { error?: string; code?: string }>(joinUrl(endpoint, path), {
-      method: options.method ?? 'GET',
-      headers,
-      body: options.body === undefined ? null : JSON.stringify(options.body),
-    });
-    if (r.status < 200 || r.status >= 300 || !r.json) {
-      throw new AwbHttpError(
-        r.json?.error || `request failed (${r.status})`,
-        r.json?.code || 'request_failed',
-        r.status,
-      );
-    }
-    return r.json;
+    const request = async (): Promise<T> => {
+      const controller = new AbortController();
+      const timeoutMs = options.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
+      let timedOut = false;
+      const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+      try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (options.authenticated) Object.assign(headers, this.authHeaders());
+        const r = await nodeJson<T & { error?: string; code?: string }>(joinUrl(this.serverUrl, path), {
+          method: options.method ?? 'GET', headers,
+          body: options.body === undefined ? null : JSON.stringify(options.body),
+          signal: controller.signal,
+        });
+        if (r.status < 200 || r.status >= 300 || !r.json) {
+          throw new AwbHttpError(r.json?.error || `request failed (${r.status})`,
+            r.json?.code || 'request_failed', r.status);
+        }
+        return r.json;
+      } catch (error) {
+        if (timedOut) throw new AwbHttpError(`request ${path} timed out`, 'rpc_timeout');
+        throw error;
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    return options.authenticated ? this.withNodeRefresh(request) : request();
   }
 
   async health(): Promise<{ status: string }> {

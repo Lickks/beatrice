@@ -445,6 +445,8 @@ class NodeOperations:
             "user_projection_remove": lambda p: self.user_projection_remove(p),
             "user_lifecycle_set": self.user_lifecycle_set,
             "user_usage": self.user_usage,
+            "user_usage_history": self.user_usage_history,
+            "user_history_sessions": self.user_history_sessions,
             "user_data_cleanup": self.user_data_cleanup,
             "user_delete": self.user_delete,
             "orphan_cleanup": self.orphan_cleanup,
@@ -1134,6 +1136,23 @@ class NodeOperations:
         if not result.get("ok") and result.get("code") == "not_found":
             raise NodeOpsError("user not found", "not_found")
         return result
+
+    def user_usage_history(self, params: dict[str, Any]) -> dict[str, Any]:
+        user_id = str(params.get("user_id") or "").strip()
+        if not user_id or "days" not in params:
+            raise NodeOpsError("user_id and days required", "bad_params")
+        days = int(params["days"])
+        if not 1 <= days <= 280:
+            raise NodeOpsError("days must be between 1 and 280", "bad_params")
+        return self.store.operator_usage_history(user_id, days=days)
+
+    def user_history_sessions(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        user_id, ids = str(params.get("user_id") or "").strip(), params.get("session_ids")
+        if not user_id or not isinstance(ids, list) or len(ids) > 1000 or any(
+            not isinstance(sid, str) or not sid or len(sid) > 64 for sid in ids
+        ):
+            raise NodeOpsError("user_id and up to 1000 session_ids required", "bad_params")
+        return self.store.operator_history_sessions(user_id, ids)
 
     def user_usage(self, params: dict[str, Any]) -> dict[str, Any]:
         operator = self._operator(params)

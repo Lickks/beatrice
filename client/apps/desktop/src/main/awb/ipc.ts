@@ -9,7 +9,7 @@ import { getActiveAppSession } from '../appSessionState.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import { AwbHttpClient, AwbHttpError } from './httpClient.js';
-import { createAwbNodeClient, loginAwb, logoutAwbSession } from './controlPlane.js';
+import { createAwbNodeClient, getPersonalUsageHistory, loginAwb, logoutAwbSession } from './controlPlane.js';
 import { InvalidAwbControlPlaneUrlError, normalizeAwbControlPlaneUrl } from './controlPlaneUrl.js';
 import { awbEnsureWorkspace } from './sessionBridge.js';
 import {
@@ -317,7 +317,7 @@ export function registerAwbIpc(): void {
       'agent_capabilities',
       'issue_get',
       'model_list',
-      'operator_usage',
+      'personal_usage_history',
       'claude_subscription_usage',
       'codex_subscription_usage',
       'workspace_list',
@@ -343,7 +343,9 @@ export function registerAwbIpc(): void {
     }
     try {
       const client = createAwbNodeClient();
-      const result = await client.rpc(method, params);
+      const result = method === 'personal_usage_history'
+        ? await getPersonalUsageHistory(Number(params.days))
+        : await client.rpc(method, params);
       markAwbOk();
       // 渲染进程开机就会拉一次目录 —— 顺手记下来,让 main 侧的 createOpts 对账
       // 在第一次发送之前就有目录可查(见 modelCatalogSnapshot)。按 agent 分 key:

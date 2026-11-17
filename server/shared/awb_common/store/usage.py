@@ -21,7 +21,7 @@ import re
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as SASession
 
@@ -201,7 +201,7 @@ _SQL_OP_BUCKET_MODEL = (
 #: 按模型几张表都从这一份里按范围重聚合。
 _SQL_OP_DAY_ENGINE_MODEL = (
     "SELECT SUBSTR(created_at, 1, 10) AS day, engine, " + _MODEL + " AS model, " + _SUMS_BARE
-    + " FROM turns WHERE operator_id = :op AND created_at >= :since "
+    + " FROM turns WHERE operator_id IN :owners AND created_at >= :since "
     "AND SUBSTR(created_at, 1, 10) >= :hw" + _USER_TURNS_ONLY
     + " GROUP BY SUBSTR(created_at, 1, 10), engine, " + _MODEL
 )
@@ -210,14 +210,14 @@ _SQL_OP_DAY_ENGINE_MODEL = (
 #: 只有 raw 有会话粒度的 token，封闭日的汇总表没有，所以任务表最多覆盖保留窗口。
 _SQL_OP_TASK_DAY = (
     "SELECT SUBSTR(t.created_at, 1, 10) AS day, t.session_id AS session_id, "
-    "s.title AS title, s.engine AS engine, s.resume_id AS resume_id, "
+    "s.title AS title, t.engine AS engine, s.resume_id AS resume_id, "
     + _model_expr("t.") + " AS model, t.auth_mode AS auth_mode, MAX(t.created_at) AS last_at, "
     "COALESCE(SUM(COALESCE(t.input_tokens,0) + COALESCE(t.output_tokens,0) + "
     "COALESCE(t.cache_read_tokens,0) + COALESCE(t.cache_creation_tokens,0)),0) AS total_tokens "
-    "FROM turns t JOIN sessions s ON s.id = t.session_id "
-    "WHERE t.operator_id = :op AND t.created_at >= :since "
+    "FROM turns t LEFT JOIN sessions s ON s.id = t.session_id AND s.operator_id = t.operator_id "
+    "WHERE t.operator_id IN :owners AND t.created_at >= :since "
     "AND SUBSTR(t.created_at, 1, 10) >= :hw AND t.note LIKE '" + USER_TURN_NOTE_LIKE + "'"
-    " GROUP BY SUBSTR(t.created_at, 1, 10), t.session_id, s.title, s.engine, s.resume_id, "
+    " GROUP BY SUBSTR(t.created_at, 1, 10), t.session_id, s.title, t.engine, s.resume_id, "
     + _model_expr("t.") + ", t.auth_mode"
 )
 
@@ -950,6 +950,49 @@ class UsageMixin:
             rows = _rows(s, sql, {"since": since_iso})
         return {str(row["operator_id"]): _as_int(row["total"]) for row in rows}
 
+    def _usage_owner_ids(self, user_id: str) -> list[str]:
+        # 迁走清号后的历史用稳定 user_id；迁回重建账号后旧历史和新账号 id 会同时存在。
+        op = self.get_operator_by_name(user_id)
+        return list(dict.fromkeys([user_id, *([op.id] if op else [])]))
+
+    def operator_usage_history(self, user_id: str, *, days: int) -> dict[str, Any]:
+        if not 1 <= days <= 280:
+            raise ValueError("days must be between 1 and 280")
+        since = _days_ago_iso(days)
+        frontier = (datetime.now(_TZ).date() - timedelta(days=USAGE_RETENTION_DAYS)).isoformat()
+        owners = self._usage_owner_ids(user_id)
+
+        def query(s, sql, **params):
+            return [dict(r) for r in s.execute(
+                text(sql).bindparams(bindparam("owners", expanding=True)),
+                {"owners": owners, **params},
+            ).mappings().all()]
+
+        with self._session() as s:
+            engine_model_rows = query(s,
+                _SQL_OP_DAY_ENGINE_MODEL,
+                since=since, hw=usage_high_water_day(self) or _HW_NONE)
+            task_rows = query(s,
+                _SQL_OP_TASK_DAY,
+                since=max(since, frontier), hw=frontier)
+            if since[:10] < frontier:
+                engine_model_rows += query(s,
+                    "SELECT day, engine, model, " + _SUMS_BARE + " FROM usage_daily "
+                    "WHERE day >= :day_from AND day < :day_until AND operator_id IN :owners "
+                    "GROUP BY day, engine, model", day_from=since[:10], day_until=frontier)
+        return {"operator": user_id, "days": days, "since": since,
+                **_history_block(engine_model_rows, task_rows)}
+
+    def operator_history_sessions(self, user_id: str, session_ids: list[str]) -> list[dict[str, Any]]:
+        if not session_ids:
+            return []
+        with self._session() as s:
+            return [dict(r) for r in s.execute(text(
+                "SELECT id AS session_id, title, engine, resume_id FROM sessions "
+                "WHERE operator_id IN :owners AND id IN :ids"
+            ).bindparams(bindparam("owners", expanding=True), bindparam("ids", expanding=True)),
+                {"owners": self._usage_owner_ids(user_id), "ids": session_ids}).mappings().all()]
+
     def operator_usage(
         self,
         operator_name: str,
@@ -1011,24 +1054,7 @@ class UsageMixin:
         model_window = {"op": op.id, "since": by_model_since, "hw": hw}
         hour_window = {"op": op.id, "since": today_iso, "until": tomorrow_iso, "hw": hw}
         if history:
-            # 用量历史页只读这三组，slim 的日/小时序列一组都不用，不跑。
-            with self._session() as s:
-                engine_model_rows = _rows(s, _SQL_OP_DAY_ENGINE_MODEL, day_window)
-                task_rows = _rows(s, _SQL_OP_TASK_DAY, {**day_window, "since": max(since, frontier)})
-                if since[:10] < frontier:
-                    engine_model_rows += _rows(
-                        s,
-                        "SELECT day, engine, model, " + _SUMS_BARE + " FROM usage_daily "
-                        "WHERE day >= :day_from AND day < :day_until AND operator_id = :op "
-                        "GROUP BY day, engine, model",
-                        {"day_from": since[:10], "day_until": frontier, "op": op.id},
-                    )
-            return {
-                "operator": op.name,
-                "days": days,
-                "since": since,
-                **_history_block(engine_model_rows, task_rows),
-            }
+            return self.operator_usage_history(operator_name, days=days)
         with self._session() as s:
             totals: dict[str, Any] = {} if slim else _row1(s, _SQL_OP_TOTALS, day_window)
             daily_rows = _rows(s, _SQL_OP_BUCKET.format(**day_fmt), day_window)

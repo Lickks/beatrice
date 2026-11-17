@@ -5,12 +5,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { UsageHistoryPayload } from '@/hooks/useUsageHistory';
 import { UsageHistorySection } from '../UsageHistorySection';
 
-const state = vi.hoisted(() => ({ history: null as UsageHistoryPayload | null, taskRange: '' }));
+const state = vi.hoisted(() => ({ history: null as UsageHistoryPayload | null, taskRange: '', partial: false, retry: vi.fn() }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 vi.mock('@/hooks/useAwbUsageHistory', () => ({
-  useAwbUsageHistory: () => ({ history: state.history, refreshing: false }),
+  useAwbUsageHistory: () => ({ history: state.history, refreshing: false, partial: state.partial, retry: state.retry }),
 }));
 vi.mock('../UsageTaskTable', () => ({
   buildUsageTaskRows: (_history: unknown, range: string) => {
@@ -31,7 +31,7 @@ vi.mock('../UsageBreakdownTables', () => ({
     <output data-testid="models">{JSON.stringify(props)}</output>
   ),
 }));
-afterEach(cleanup);
+afterEach(() => { cleanup(); state.partial = false; state.retry.mockClear(); });
 // 日期框是按钮 + 自绘日历浮层：浮层没开就先点开，再点具体日子（data-date）或「无日期」（data-date-empty）
 const trigger = (view: RenderResult) => view.getByLabelText('usageHistory.range.date') as HTMLButtonElement;
 const ensureOpen = (view: RenderResult) => {
@@ -207,4 +207,15 @@ describe('Usage history selection behavior', () => {
     const next = JSON.parse(view.getByTestId('summary').textContent ?? '{}') as { summary: { last30DaysTokens: number } };
     expect(next.summary.last30DaysTokens).toBe(100);
   });
+});
+
+
+it('shows an incomplete-history warning with a working retry action while keeping the charts', () => {
+  state.history = history();
+  state.partial = true;
+  const view = render(<UsageHistorySection />);
+  expect(view.getByText('usageHistory.partial')).toBeTruthy();
+  expect(view.getByTestId('summary')).toBeTruthy();
+  fireEvent.click(view.getByRole('button', { name: 'usageHistory.retry' }));
+  expect(state.retry).toHaveBeenCalledOnce();
 });

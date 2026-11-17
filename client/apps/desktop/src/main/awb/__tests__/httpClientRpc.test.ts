@@ -200,3 +200,44 @@ describe('AwbHttpClient.rpc (node direct)', () => {
     expect(calls).toBe(1);
   });
 });
+
+describe('authenticated JSON requests', () => {
+  it('refreshes an expired ticket once and retries the same control-plane URL with the new token', async () => {
+    const seen: Array<{ path?: string; token?: string }> = [];
+    const started = await listen((req, res) => {
+      seen.push({ path: req.url, token: req.headers.authorization });
+      res.setHeader('Content-Type', 'application/json');
+      if (req.headers.authorization === 'Bearer old') {
+        res.writeHead(401);
+        res.end(JSON.stringify({ error: 'expired', code: 'auth_invalid' }));
+      } else res.end(JSON.stringify({ result: { errors: [] } }));
+    });
+    let token = 'old';
+    let refreshes = 0;
+    const client = new AwbHttpClient(() => ({ baseUrl: started.baseUrl, accessToken: token }), async () => {
+      refreshes++;
+      token = 'new';
+    });
+    try {
+      expect(await client.requestJson('/me/usage-history', {
+        method: 'POST', authenticated: true, body: { days: 280 }, timeoutMs: 1000,
+      })).toEqual({ result: { errors: [] } });
+      expect(refreshes).toBe(1);
+      expect(seen).toEqual([{ path: '/me/usage-history', token: 'Bearer old' }, { path: '/me/usage-history', token: 'Bearer new' }]);
+    } finally {
+      await new Promise<void>((resolve) => started.server.close(() => resolve()));
+    }
+  });
+
+  it('aborts a stalled JSON request at its deadline', async () => {
+    const started = await listen(() => {});
+    try {
+      const client = new AwbHttpClient(started.baseUrl, 'token');
+      await expect(client.requestJson('/me/usage-history', { authenticated: true, timeoutMs: 30 }))
+        .rejects.toMatchObject({ code: 'rpc_timeout' });
+    } finally {
+      started.server.closeAllConnections();
+      await new Promise<void>((resolve) => started.server.close(() => resolve()));
+    }
+  });
+});

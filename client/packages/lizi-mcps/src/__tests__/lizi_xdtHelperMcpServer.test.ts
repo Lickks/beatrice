@@ -357,3 +357,26 @@ describe("beatrice_helper MCP server", () => {
     }
   });
 });
+
+it.each(['claude-code', 'codex'] as const)('discovers and queries personal usage history for %s', async (agentKind) => {
+  const usageHistory = vi.fn(async () => ({ daily_by_engine_model: [], task_daily: [], tasks: [], errors: [{ node_id: 'old', code: 'history_unavailable' }] }));
+  const server = createXdtHelperMcpServer({ usageHistory }, {
+    agentKind, workingDir: 'ssh://host/project', sessionId: 'personal-session',
+  });
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'usage-test', version: '1' });
+  await Promise.all([server.connect(st), client.connect(ct)]);
+  try {
+    const discovered = parsePayload(await client.callTool({ name: 'list_tools', arguments: { category: 'beatrice' } }));
+    expect(discovered.tools).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'get_usage_history' })]));
+    const result = parsePayload(await client.callTool({ name: 'call_tool', arguments: { name: 'get_usage_history', args: { days: 280 } } }));
+    expect(usageHistory).toHaveBeenCalledWith(280);
+    expect(result).toMatchObject({ ok: true, data: { errors: [{ node_id: 'old' }] } });
+    const bad = await client.callTool({ name: 'call_tool', arguments: { name: 'get_usage_history', args: { days: 281 } } });
+    expect(parsePayload(bad).ok).toBe(false);
+    expect(usageHistory).toHaveBeenCalledTimes(1);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});

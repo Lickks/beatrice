@@ -42,6 +42,11 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     ].join('\n'),
   },
   {
+    key: 'personal-usage-history', title: '个人用量历史',
+    oneLiner: '设置 → 用量历史汇总本人在各节点的 Claude / Codex 用量，迁移后历史连续展示。',
+    detail: '用 beatrice_helper 的 get_usage_history({days: 280}) 查询当前登录者本人跨节点历史，不接受其他账号。每天按引擎、模型汇总，最长 280 天，任务明细近 30 天；源账号清理后保留的历史也参与统计。同一会话跨节点合并，不复制记账。errors 非空表示部分历史暂不可用，必须明确告知用户并可重试。该历史不等于 Beatrice 5 小时额度。界面可在 Team 和 Solo 的个人设置中打开；个人会话里的 AWB / SSH 项目均覆盖。',
+  },
+  {
     key: 'rich-answers',
     title: '流式正文与可组合组件',
     oneLiner: '模型可在回答里组合图文、图表与交互控件，边写边渲染、增量更新；按需查询组件协议，不要求另存 HTML。',

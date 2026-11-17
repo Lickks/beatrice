@@ -2,19 +2,18 @@
  * useAwbUsageHistory — 设置 → 用量历史的数据 hook（AWB 产品模式）。
  *
  * 页面组件照搬上游，吃的是上游的 UsageHistoryPayload；数据源换成 Server 的
- * `operator_usage`（history 口径）：所有电脑的用量本来就在 Server 合并，个人额度也按
- * 这份算，所以不走上游的本机库 + 跨设备同步。这里只做形状转换：
+ * `personal_usage_history`：控制面汇总本人在所有节点的历史，迁移前后的用量连续展示，所以不走上游的本机库 + 跨设备同步。这里只做形状转换：
  *   - daily_by_engine_model → days / modelDaily / models（engine claude → claude-code）
  *   - task_daily / tasks → taskDaily / tasks。Server 会话对回本机会话：桌面建 Server 会话时
  *     title 填的就是桌面会话 id（chatTransport 的 session_create），再加上本机的 `awb:<sess>`
  *     绑定与 resume 标识兜底。对上了能点开，标题 / 上下文 / 供应商取本机当前值；对不上
- *     （别的电脑建的、本机删了）不可点，Server 的 title 是会话 id 时不显示（标题列为「—」）。
+ *     （别的电脑建的、本机删了）不可点，Server 的 title 是会话 id 或不存在时显示「历史会话」。
  *     供应商取 Server 记下的该会话最后一轮的认证模式：订阅按引擎显示 Anthropic / ChatGPT，
  *     网关显示 Beatrice；记这一项之前的老用量没有，显示「—」。
  * 本页只统计 token，金额字段一律填零。
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import type { Session } from '@/lib/ccAgent.types';
 import * as sessionService from '@/lib/sessionService';
@@ -26,7 +25,7 @@ import type {
   UsageHistoryTask,
 } from './useUsageHistory';
 
-/** Server 用量保留的最长窗口（`operator_usage` 的 days 上限）。 */
+/** Server 用量保留的最长窗口（个人历史接口的 days 上限）。 */
 const HISTORY_DAYS = 280;
 /** sessions:list 的上限；任务表只覆盖近 30 天，够用。 */
 const LOCAL_SESSION_SCAN = 1000;
@@ -85,7 +84,7 @@ function findLocalSession(
   );
 }
 
-/** `operator_usage`（history 口径）+ 本机会话 → 上游 UsageHistoryPayload。null = 不是用量载荷。 */
+/** 跨节点个人历史 + 本机会话 → 上游 UsageHistoryPayload。null = 不是用量载荷。 */
 export function toUsageHistoryPayload(
   raw: unknown,
   sessions: readonly Session[],
@@ -198,36 +197,41 @@ export function toUsageHistoryPayload(
  * 进页面拉一次。读不到（未配置 Server / 网络失败）时 history 保持 null、refreshing=false，
  * 页面走上游的「加载失败」态。
  */
-export function useAwbUsageHistory(): { history: UsageHistoryPayload | null; refreshing: boolean } {
-  const [state, setState] = useState<{ history: UsageHistoryPayload | null; refreshing: boolean }>({
-    history: null,
-    refreshing: true,
+export function useAwbUsageHistory(): {
+  history: UsageHistoryPayload | null; refreshing: boolean; partial: boolean; retry: () => void;
+} {
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  const [state, setState] = useState({
+    history: null as UsageHistoryPayload | null, refreshing: true, partial: false,
   });
-
   useEffect(() => {
     let cancelled = false;
+    setState((old) => ({ ...old, refreshing: true }));
     void (async () => {
       let history: UsageHistoryPayload | null = null;
+      let partial = false;
       try {
         const api = window.electronAPI?.awb;
         const snap = await api?.get();
         if (api?.rpc && snap?.configured) {
           const [res, sessions] = await Promise.all([
-            api.rpc('operator_usage', { days: HISTORY_DAYS, slim: true, history: true }),
+            api.rpc('personal_usage_history', { days: HISTORY_DAYS }),
             sessionService.list(LOCAL_SESSION_SCAN, 'all').catch(() => [] as Session[]),
           ]);
           const raw = (res as { result?: unknown })?.result ?? res;
           history = toUsageHistoryPayload(raw, sessions, localDayKey(new Date()));
+          if (!history) throw new Error('invalid usage history');
+          partial = rows((raw as Raw)?.errors).length > 0;
         }
       } catch {
-        history = null;
+        partial = true;
       }
-      if (!cancelled) setState({ history, refreshing: false });
+      if (!cancelled) setState((old) => ({
+        history: history ?? old.history, refreshing: false, partial,
+      }));
     })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  return state;
+    return () => { cancelled = true; };
+  }, [attempt]);
+  return { ...state, retry };
 }

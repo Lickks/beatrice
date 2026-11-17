@@ -311,6 +311,11 @@ class _RawBodyReader:
 
 
 
+class PersonalUsageBody(BaseModel):
+    model_config = {"extra": "forbid"}
+    days: int = Field(ge=1, le=280, strict=True)
+
+
 def create_control_plane_app(settings: Settings) -> FastAPI:
     from awb_cp.service import ControlPlaneError, ControlPlaneService, call_nodes, operator_identifier
     from awb_cp.control_store import (
@@ -484,6 +489,19 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         现在客户端只持有这一枚票，换的还是它。
         """
         return _result(lambda: service.refresh_node_token(_bearer(authorization)))
+
+    @app.post("/me/usage-history")
+    def personal_usage_history(body: PersonalUsageBody, authorization: str | None = Header(default=None)) -> Any:
+        from awb_cp.personal_usage import authenticated_user, usage_history
+
+        def read() -> Any:
+            user = authenticated_user(service, _bearer(authorization))
+            return usage_history(service, user, body.days,
+                lambda nid, uid, days: _node_admin_call(nid, "user_usage_history",
+                    {"user_id": uid, "days": days}, timeout=AGGREGATE_TIMEOUT),
+                lambda nid, uid, ids: _node_admin_call(nid, "user_history_sessions",
+                    {"user_id": uid, "session_ids": ids}, timeout=10.0))
+        return _result(read)
 
     @app.post("/auth/logout")
     def logout(authorization: str | None = Header(default=None)) -> Any:

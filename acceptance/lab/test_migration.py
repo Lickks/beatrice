@@ -240,5 +240,21 @@ def test_migration_keeps_usage_history_on_the_source_node(cp: Cp, tmp_account, m
     expected = {"node_a": original, "node_b": new_usage}
     assert _node_tokens(cp, acct.username) == expected, "迁移前的用量留在旧节点，迁移后的记在新节点，不能翻倍"
 
+    from lab import CP_URL, http
+
+    def personal_history() -> dict:
+        response = http("POST", f"{CP_URL}/me/usage-history", token=moved.token,
+                        json_body={"days": 280}, timeout=120)
+        assert response.ok, response.body
+        result = response.result
+        assert result["errors"] == [], result
+        assert sum(row["total_tokens"] for row in result["daily_by_engine_model"]) == original + new_usage
+        task_total = sum(row["total_tokens"] for row in result["task_daily"] if row["session_id"] == sess["id"])
+        assert task_total == original + new_usage
+        assert sum(task["session_id"] == sess["id"] for task in result["tasks"]) == 1
+        return result
+
+    before_cleanup = personal_history()
     cp.must("admin_operator_migrate_cleanup_source", {"name": acct.username, "migration_id": migration_id})
     assert _node_tokens(cp, acct.username) == expected, "清理源节点数据不能带走旧节点的历史用量"
+    assert personal_history() == before_cleanup, "清理源账号后个人历史仍完整"

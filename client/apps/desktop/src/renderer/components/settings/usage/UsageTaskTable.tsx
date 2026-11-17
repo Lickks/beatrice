@@ -134,7 +134,7 @@ export function UsageTaskTable({
         {rows.map((row, index) => {
           const openable = row.deviceId === LOCAL_TASK_DEVICE;
           const contextRatio = row.contextWindow > 0 ? row.contextTokens / row.contextWindow : null;
-          const title = row.title || UNKNOWN_VALUE;
+          const title = row.title || t('usageHistory.historicalSession');
           return (
             <tr
               key={row.taskKey}

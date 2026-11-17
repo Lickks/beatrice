@@ -7,8 +7,7 @@ import { ErrorNotice } from '@/components/ui/error-notice';
  * **Cindy App 内产生的 token 消耗**, 不出现金额、账户额度、预算或限额窗口,
  * 也不纳入外部 Claude Code / Codex CLI / 网页版的用量 (那是 #2618)。
  *
- * Beatrice: 数据来自 Server 的 operator_usage (useAwbUsageHistory), 所有电脑的用量本来就在
- * Server 合并, 所以没有上游的设备选择器。「最耗 token 的任务」只覆盖 Server 明细保留的近 30 天。
+ * Beatrice: 数据来自 控制面跨节点汇总的个人历史 (useAwbUsageHistory), 迁移前后的用量一起显示, 所以没有上游的设备选择器。「最耗 token 的任务」只覆盖 Server 明细保留的近 30 天。
  *
  * 两个窗口不同, 标题里分别写明:
  *   - 热力图走完整 days[]，按卡片实际宽度显示至少 20 周；连续活跃天数也走同一份历史
@@ -81,7 +80,7 @@ function Card({
 
 export function UsageHistorySection(): React.JSX.Element {
   const { t, i18n } = useTranslation();
-  const { history, refreshing } = useAwbUsageHistory();
+  const { history, refreshing, partial, retry } = useAwbUsageHistory();
   const [range, setRange] = useState<UsageHistoryRange>('30d');
   const [heatmapWeeks, setHeatmapWeeks] = useState(20);
 
@@ -206,6 +205,11 @@ export function UsageHistorySection(): React.JSX.Element {
         </div>
       </div>
 
+      {partial && history ? (
+        <ErrorNotice role="status" className="mb-3.5" message={t('usageHistory.partial')}
+          actions={<button type="button" disabled={refreshing} onClick={retry}
+            className="text-13 underline">{t('usageHistory.retry')}</button>} />
+      ) : null}
       {loading ? (
         <div
           className="flex min-h-[176px] items-center justify-center rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] text-[var(--text-tertiary)]"
@@ -215,7 +219,9 @@ export function UsageHistorySection(): React.JSX.Element {
           <Spinner size={20} />
         </div>
       ) : loadFailed ? (
-        <ErrorNotice role="alert" message={t('usageHistory.loadFailed')} />
+        <ErrorNotice role="alert" message={t('usageHistory.loadFailed')}
+          actions={<button type="button" disabled={refreshing} onClick={retry}
+            className="text-13 underline">{t('usageHistory.retry')}</button>} />
       ) : empty ? (
         <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] px-4 py-8 text-center text-13 text-[var(--text-tertiary)]">
           {t('usageHistory.empty')}

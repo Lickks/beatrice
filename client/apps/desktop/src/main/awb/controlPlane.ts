@@ -146,6 +146,24 @@ export async function logoutAwbSession(credentials: AwbSessionCredentials): Prom
   });
 }
 
+/** 本人历史跨节点汇总；不使用员工工位票，也不接受查询其他账号的参数。 */
+export async function getPersonalUsageHistory(days: number): Promise<unknown> {
+  if (scopedEmployeeTicket()) throw new AwbHttpError('个人历史仅供登录用户本人查询', 'forbidden', 403);
+  if (!Number.isInteger(days) || days < 1 || days > 280) {
+    throw new AwbHttpError('days must be between 1 and 280', 'bad_params', 400);
+  }
+  const client = new AwbHttpClient(() => {
+    const current = readAwbSessionCredentials();
+    if (!current) throw new AwbHttpError('AWB session not configured', 'not_configured');
+    return { baseUrl: resolveAwbControlPlaneUrl(current), accessToken: current.nodeAccessToken };
+  }, refreshAwbSession);
+  const response = await client.requestJson<{ result: unknown }>('/me/usage-history', {
+    method: 'POST', authenticated: true, body: { days }, timeoutMs: 120_000,
+  });
+  if (!response.result) throw new AwbHttpError('empty usage history', 'empty_result');
+  return response.result;
+}
+
 export function createAwbNodeClient(): AwbHttpClient {
   // 员工工位作用域里（ADR-0028）连员工归属节点、带那张工位票
   const scoped = scopedEmployeeTicket();

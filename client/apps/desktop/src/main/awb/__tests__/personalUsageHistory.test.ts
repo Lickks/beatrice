@@ -1,0 +1,48 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+const state = vi.hoisted(() => ({
+  request: vi.fn(),
+  scoped: false,
+  credentials: { nodeUrl: 'https://node.example', nodeAccessToken: 'old-token', controlPlaneUrl: 'https://cp.example' } as Record<string, string> | null,
+  endpoint: null as (() => { baseUrl: string; accessToken: string }) | null,
+}));
+vi.mock('../store.js', () => ({
+  readAwbSessionCredentials: () => state.credentials,
+  readAwbState: () => ({}),
+  resolveAwbControlPlaneUrl: (credentials: Record<string, string>) => credentials.controlPlaneUrl,
+  saveAwbSessionCredentials: vi.fn(),
+}));
+vi.mock('../nodeScope.js', () => ({ scopedEmployeeTicket: () => state.scoped ? {} : null }));
+vi.mock('../httpClient.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../httpClient.js')>(),
+  AwbHttpClient: class {
+    constructor(endpoint: typeof state.endpoint) { state.endpoint = endpoint; }
+    requestJson = state.request;
+  },
+}));
+import { getPersonalUsageHistory } from '../controlPlane';
+afterEach(() => { state.request.mockReset(); state.scoped = false; });
+
+describe('personal usage control-plane client', () => {
+  it('calls the personal endpoint with only a time range and reads the latest login token', async () => {
+    state.request.mockResolvedValue({ result: { errors: [] } });
+    expect(await getPersonalUsageHistory(280)).toEqual({ errors: [] });
+    expect(state.request).toHaveBeenCalledWith('/me/usage-history', {
+      method: 'POST', authenticated: true, body: { days: 280 }, timeoutMs: 120_000,
+    });
+    expect(state.endpoint!()).toEqual({ baseUrl: 'https://cp.example', accessToken: 'old-token' });
+    state.credentials!.nodeAccessToken = 'fresh-token';
+    expect(state.endpoint!().accessToken).toBe('fresh-token');
+    state.credentials!.nodeAccessToken = 'old-token';
+  });
+
+  it('rejects employee scope instead of querying the desktop owner on its behalf', async () => {
+    state.scoped = true;
+    await expect(getPersonalUsageHistory(30)).rejects.toMatchObject({ code: 'forbidden' });
+    expect(state.request).not.toHaveBeenCalled();
+  });
+
+  it.each([0, 281, NaN, 1.5])('rejects invalid days %s', async (days) => {
+    await expect(getPersonalUsageHistory(days)).rejects.toMatchObject({ code: 'bad_params' });
+    expect(state.request).not.toHaveBeenCalled();
+  });
+});
