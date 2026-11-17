@@ -171,6 +171,7 @@ export function WakeupCreateForm({
                 onChange={(v) => set({ until: v ?? '' })}
               />
             </Row>
+            <p className="-mt-2 text-12 text-[var(--text-tertiary)]">{t('create.untilHint')}</p>
           </>
         )}
 
