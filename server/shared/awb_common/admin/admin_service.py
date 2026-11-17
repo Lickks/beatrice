@@ -1115,22 +1115,19 @@ class AdminService:
             notes.append(f"codex_proxies_cleared:{stopped}")
         return " ".join(notes)
 
-    def _stop_all_daemons(self) -> int:
-        """Stop every live daemon on both engines (platform_settings_set rotates
-        the shared gateway credentials, so a codex daemon left running here
-        would keep serving turns against the old key/proxy — same reasoning as
-        ``_stop_operator_runtime``)."""
+    def _stop_gateway_daemons(self) -> int:
+        """网关配置变化只重建使用网关的引擎，订阅任务继续运行。"""
+        from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX, engine_auth
+
         stopped = 0
-        if self.ccmgr is not None:
+        for engine, host in ((ENGINE_CLAUDE, self.ccmgr), (ENGINE_CODEX, self.codex)):
+            if host is None or engine_auth.get_mode(engine) != engine_auth.MODE_GATEWAY:
+                continue
+            log.info("stopping engine daemons engine=%s reason=gateway_config_changed", engine)
             try:
-                stopped += int(self.ccmgr.stop_all() or 0)
+                stopped += int(host.stop_all() or 0)
             except Exception:  # noqa: BLE001
-                pass
-        if self.codex is not None:
-            try:
-                stopped += int(self.codex.stop_all() or 0)
-            except Exception:  # noqa: BLE001
-                pass
+                log.exception("gateway config daemon stop failed engine=%s", engine)
         return stopped
 
     def _probe_gateway(self, *, force_refresh: bool = False) -> dict[str, Any]:
@@ -1326,7 +1323,7 @@ class AdminService:
             proxy_note = self._restart_gateway_proxy()
         restarted = 0
         if gateway_touch:
-            restarted = self._stop_all_daemons()
+            restarted = self._stop_gateway_daemons()
 
         probe = None
         if gateway_catalog_touch or "model_overrides" in changed:
@@ -1344,7 +1341,7 @@ class AdminService:
         else:
             bits.append("没有需要写入的字段")
         if restarted:
-            bits.append(f"已停 {restarted} 个 cc-mgr daemon")
+            bits.append(f"已停 {restarted} 个引擎进程")
         probe = out.get("probe")
         if isinstance(probe, dict):
             if probe.get("ok"):

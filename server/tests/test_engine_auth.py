@@ -1378,9 +1378,8 @@ class StopOperatorRuntimeStopsBothEngines(unittest.TestCase):
         self.assertFalse(stopped["codex_daemon"])
 
 
-class StopAllDaemonsStopsBothEngines(unittest.TestCase):
-    """platform_settings_set 轮换网关凭证时调用的 _stop_all_daemons 必须把两个
-    引擎的存量 daemon 都算进去,否则留着的 codex daemon 会继续用旧 key 出站。"""
+class StopGatewayDaemonsStopsBothEngines(unittest.TestCase):
+    """两个引擎都使用网关时，轮换凭证必须一起重建。"""
 
     def test_sums_ccmgr_and_codex_stop_all(self) -> None:
         from awb_common.admin.admin_service import AdminService
@@ -1391,7 +1390,8 @@ class StopAllDaemonsStopsBothEngines(unittest.TestCase):
         codex.stop_all.return_value = 5
 
         admin = AdminService(MagicMock(), ccmgr=ccmgr, codex=codex)
-        total = admin._stop_all_daemons()  # noqa: SLF001
+        with patch("awb_common.engine.engine_auth.get_mode", return_value="gateway"):
+            total = admin._stop_gateway_daemons()  # noqa: SLF001
 
         ccmgr.stop_all.assert_called_once()
         codex.stop_all.assert_called_once()

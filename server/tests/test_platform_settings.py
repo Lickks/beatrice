@@ -88,6 +88,56 @@ class PlatformSettingsTests(unittest.TestCase):
         ps.apply_patch({"gateway_api_key": "   "}, actor="admin")
         self.assertEqual(ps.gateway_api_key(), "sk-keep")
 
+    def test_repeated_gateway_settings_do_not_report_changes(self) -> None:
+        values = {"gateway_base_url": "https://gateway.example/v1", "gateway_api_key": "test-key"}
+        self.assertEqual(set(ps.apply_patch(values)), set(values))
+        self.assertEqual(ps.apply_patch(values), [])
+        self.assertEqual(ps.apply_patch({**values, "gateway_base_url": values["gateway_base_url"] + "/"}), [])
+
+    def test_gateway_settings_matching_environment_do_not_report_changes(self) -> None:
+        self.assertEqual(ps.apply_patch({"gateway_base_url": "http://env-gw:3000", "gateway_api_key": "sk-env"}), [])
+        # 即使有效值相同，配置仍要持久化，后续不依赖启动环境。
+        self.assertEqual(self.db[ps.KEY_GATEWAY_KEY], {"value": "sk-env"})
+
+    def test_clearing_gateway_key_reports_only_effective_changes(self) -> None:
+        ps.apply_patch({"gateway_api_key": "different-from-env"})
+        self.assertEqual(ps.apply_patch({"clear_gateway_api_key": True}), ["gateway_api_key"])
+        self.assertEqual(ps.apply_patch({"clear_gateway_api_key": True}), [])
+        ps.apply_patch({"gateway_api_key": "sk-env"})
+        self.assertEqual(ps.apply_patch({"clear_gateway_api_key": True}), [])
+
+    def test_gateway_settings_only_stop_engines_using_gateway(self) -> None:
+        from awb_common.admin.admin_service import AdminService
+        from awb_common.engine import engine_auth
+
+        for claude_mode in (engine_auth.MODE_GATEWAY, engine_auth.MODE_SUBSCRIPTION):
+            for codex_mode in (engine_auth.MODE_GATEWAY, engine_auth.MODE_SUBSCRIPTION):
+                with self.subTest(claude=claude_mode, codex=codex_mode):
+                    ps.apply_patch({"gateway_api_key": "before"})
+                    admin = AdminService(self.store, settings=self.settings, ccmgr=MagicMock(), codex=MagicMock())
+                    admin.ccmgr.stop_all.return_value = 2
+                    admin.codex.stop_all.return_value = 3
+                    modes = {"claude": claude_mode, "codex": codex_mode}
+                    with patch.object(engine_auth, "get_mode", side_effect=modes.__getitem__), \
+                         patch.object(ps, "apply_to_environ"), \
+                         patch.object(admin, "platform_settings_get", return_value={}), \
+                         patch.object(admin, "_restart_gateway_proxy") as proxy, \
+                         patch.object(admin, "_probe_gateway", return_value={"ok": True}):
+                        result = admin.platform_settings_set({"gateway_api_key": "after"})
+                        self.assertEqual(admin.ccmgr.stop_all.call_count, int(claude_mode == engine_auth.MODE_GATEWAY))
+                        self.assertEqual(admin.codex.stop_all.call_count, int(codex_mode == engine_auth.MODE_GATEWAY))
+                        expected = 2 * int(claude_mode == engine_auth.MODE_GATEWAY) + 3 * int(codex_mode == engine_auth.MODE_GATEWAY)
+                        self.assertEqual(result["daemons_stopped"], expected)
+                        admin.ccmgr.stop_all.reset_mock()
+                        admin.codex.stop_all.reset_mock()
+                        proxy.reset_mock()
+                        # 额度变化携带原来的网关字段，也不能打断任何引擎。
+                        result = admin.platform_settings_set({"gateway_api_key": "after", "token_quota_5h": 12345})
+                        self.assertEqual(result["daemons_stopped"], 0)
+                        admin.ccmgr.stop_all.assert_not_called()
+                        admin.codex.stop_all.assert_not_called()
+                        proxy.assert_not_called()
+
     def test_admin_snapshot_echoes_gitlab_token_and_empty_patch_keeps_it(self) -> None:
         secret = "glpat-admin-only-secret"
         ps.apply_patch(

@@ -943,20 +943,26 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
 
     if "gateway_base_url" in patch and patch["gateway_base_url"] is not None:
         url = _normalize_url(str(patch["gateway_base_url"]), field="gateway_base_url")
+        previous = gateway_base()
         _write(KEY_GATEWAY_BASE, url, actor=actor)
-        changed.append("gateway_base_url")
+        if gateway_base() != previous:
+            changed.append("gateway_base_url")
 
     if patch.get("clear_gateway_api_key"):
+        previous = gateway_api_key()
         _delete(KEY_GATEWAY_KEY)
-        changed.append("gateway_api_key")
+        if gateway_api_key() != previous:
+            changed.append("gateway_api_key")
     else:
         raw_key = patch.get("gateway_api_key")
         if isinstance(raw_key, str) and raw_key.strip():
             key = raw_key.strip()
             if len(key) > 4096:
                 raise ValueError("gateway_api_key too long")
+            previous = gateway_api_key()
             _write(KEY_GATEWAY_KEY, key, actor=actor)
-            changed.append("gateway_api_key")
+            if gateway_api_key() != previous:
+                changed.append("gateway_api_key")
 
     if "sessions_idle_ms" in patch and patch["sessions_idle_ms"] is not None:
         n = int(patch["sessions_idle_ms"])
