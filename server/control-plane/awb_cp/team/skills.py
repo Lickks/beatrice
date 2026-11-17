@@ -49,7 +49,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from fastapi import APIRouter, Body, Depends
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from awb_common.skill_md import ensure_frontmatter, parse_frontmatter
@@ -113,9 +113,10 @@ _BINARY_EXT = {
 
 
 def clean_path(raw: Any) -> str | None:
-    """支持文件的相对路径：不许绝对路径、盘符、``..``、NUL；``\\`` 当分隔符。"""
+    """支持文件的相对路径：不许绝对路径、盘符、以 ``/`` 结尾、含 ``..`` 段、NUL；``\\`` 当分隔符。"""
     text = str(raw or "").replace("\\", "/").strip()
-    if not text or "\x00" in text or text.startswith("/") or re.match(r"^[A-Za-z]:", text):
+    if (not text or "\x00" in text or text.startswith("/") or text.endswith("/")
+            or re.match(r"^[A-Za-z]:", text) or ".." in text.split("/")):
         return None
     norm = posixpath.normpath(text)
     if norm in (".", "") or norm == ".." or norm.startswith("../") or len(norm) > MAX_PATH:
@@ -847,6 +848,11 @@ def upsert_file(session: Session, row: tm.TeamSkill, path: Any, content: Any, *,
     f = session.scalar(select(tm.TeamSkillFile).where(tm.TeamSkillFile.skill_id == row.id,
                                                       tm.TeamSkillFile.path == clean))
     if f is None:
+        # 与导入口径一致：一个 Skill 最多 MAX_FILES 个支持文件；更新已有的文件不受限
+        count = session.scalar(select(func.count()).select_from(tm.TeamSkillFile).where(
+            tm.TeamSkillFile.skill_id == row.id))
+        if count >= MAX_FILES:
+            raise TeamError(f"a skill can have at most {MAX_FILES} files", "team_skill_too_large", status=413)
         f = tm.TeamSkillFile(id=new_id("tskf"), skill_id=row.id, path=clean, content=text, created_at=now,
                              updated_at=now)
         session.add(f)

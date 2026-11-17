@@ -97,7 +97,7 @@ def test_frontmatter_parse_and_ensure() -> None:
 
 def test_clean_path() -> None:
     assert sk.clean_path("a\\b/./c.md") == "a/b/c.md"
-    for bad in ("", "/etc/passwd", "../x", "a/../../x", "C:/x", "a\x00b"):
+    for bad in ("", "/etc/passwd", "../x", "a/../../x", "C:/x", "a\x00b", "refs/../x.md", "a/", "refs/a.md/"):
         assert sk.clean_path(bad) is None, bad
 
 
@@ -754,3 +754,21 @@ def test_import_route_takes_512_support_files_and_refuses_513() -> None:
     r = e.req("POST", f"/team/v1/spaces/{e.space}/skills/import", e.bob, {"blob_id": bundle("cap2", 513)})
     assert r.status_code == 413 and r.json()["code"] == "team_skill_too_large", r.text
     assert "513 files" in r.text and "512 file limit" in r.text
+
+
+def test_file_path_rules_and_512_cap_on_single_file_upsert() -> None:
+    """BEAT-19：``PUT .../files`` 新建文件数到 512 回 413；``..`` 与以 ``/`` 结尾的路径按 SK-10 拒（400）。"""
+    e = Env()
+    s = e.skill(e.alice)
+    base = f"/team/v1/skills/{s['id']}/files"
+    for bad in ("refs/../x.md", "refs/a.md/", "a/"):
+        r = e.req("PUT", base, e.alice, {"path": bad, "content": "x"})
+        assert r.status_code == 400 and r.json()["code"] == "team_skill_file_path_invalid", (bad, r.text)
+    with e.h.ctx.session() as session:
+        for i in range(sk.MAX_FILES):
+            session.add(tm.TeamSkillFile(id=f"tskf_cap_{i}", skill_id=s["id"], path=f"refs/{i}.md", content="x",
+                                         created_at="t", updated_at="t"))
+    r = e.req("PUT", base, e.alice, {"path": "refs/new.md", "content": "x"})
+    assert r.status_code == 413 and r.json()["code"] == "team_skill_too_large", r.text
+    # 更新已有的文件不受上限影响
+    assert e.ok("PUT", base, e.alice, {"path": "refs/3.md", "content": "y"})["content"] == "y"
