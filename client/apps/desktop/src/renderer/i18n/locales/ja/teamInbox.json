@@ -95,6 +95,7 @@
     "set_priority_to": "優先度を変更:",
     "assigned_to": "{{name}} に割り当て",
     "removed_assignee": "担当者を解除",
+    "reassigned_to": "担当者を {{name}} に変更",
     "set_start_date_to": "開始日を {{date}} に設定",
     "removed_start_date": "開始日を削除",
     "set_due_date_to": "期限を {{date}} に設定",

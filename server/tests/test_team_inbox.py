@@ -96,6 +96,33 @@ def test_create_assign_and_mentions_subscribe_and_notify() -> None:
     assert e.types(e.carol).count("mentioned") == 1
 
 
+def test_reassign_notice_names_the_new_assignee() -> None:
+    """改派给别人：原负责人的 unassigned 通知带上新负责人的名字（客户端据此写「负责人改为 X」）。"""
+    e = Env()
+    issue = e.issue(assignee_type="member", assignee_id=e.bob["id"])
+    e.patch(issue["id"], assignee_type="member", assignee_id=e.carol["id"])
+    (removed,) = [i for i in e.inbox(e.bob) if i["type"] == "unassigned"]
+    assert removed["details"]["new_assignee_id"] == e.carol["id"]
+    assert removed["details"]["new_assignee_name"] == "Carol"
+    # 清空负责人：没有新负责人，details 里也没有名字
+    e.patch(issue["id"], assignee_type=None, assignee_id=None)
+    cleared = [i for i in e.inbox(e.carol) if i["type"] == "unassigned"]
+    assert cleared and "new_assignee_name" not in cleared[0]["details"]
+
+
+def test_mention_notice_carries_the_comment_body_like_new_comment() -> None:
+    """被 @ 的通知第二行是评论正文，截断口径和 new_comment 一样（列表预览，正文全文存库）。"""
+    e = Env()
+    issue = e.issue()
+    e.req("POST", f"/issues/{issue['id']}/subscribe", user=e.bob)
+    e.comment(issue["id"], f"{m('member', e.carol['id'])} 请看一下这个 " + "长" * 300, user=e.alice)
+    (mentioned,) = [i for i in e.inbox(e.carol) if i["type"] == "mentioned"]
+    (commented,) = [i for i in e.inbox(e.bob) if i["type"] == "new_comment"]
+    assert "请看一下这个" in mentioned["body"]
+    assert len(mentioned["body"]) == inbox_mod.LIST_BODY_PREVIEW and mentioned["body"].endswith("…")
+    assert mentioned["body"] == commented["body"]
+
+
 def test_status_priority_dates_comments_reactions() -> None:
     e = Env()
     parent = e.issue(user=e.bob)

@@ -95,6 +95,7 @@
     "set_priority_to": "優先級設為",
     "assigned_to": "分配給 {{name}}",
     "removed_assignee": "移除了負責人",
+    "reassigned_to": "負責人改為 {{name}}",
     "set_start_date_to": "開始日期設為 {{date}}",
     "removed_start_date": "移除了開始日期",
     "set_due_date_to": "截止日期設為 {{date}}",

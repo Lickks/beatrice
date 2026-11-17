@@ -95,6 +95,7 @@
     "set_priority_to": "Set priority to",
     "assigned_to": "Assigned to {{name}}",
     "removed_assignee": "Removed assignee",
+    "reassigned_to": "Assignee changed to {{name}}",
     "set_start_date_to": "Set start date to {{date}}",
     "removed_start_date": "Removed start date",
     "set_due_date_to": "Set due date to {{date}}",
