@@ -1649,7 +1649,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     def on_employee_archived(session: Session, employee: Any, actor_id: str = "", actor_type: str = ACTOR_MEMBER,
                              **_: Any) -> None:
-        service.cancel_for(session, employee_id=employee.user_id, actor_type=actor_type, actor_id=actor_id)
+        # 归档是人做的决定：停掉的运行像手动停止一样在各任务动态里留痕（ADR-0007）
+        service.cancel_for(session, employee_id=employee.user_id, actor_type=actor_type, actor_id=actor_id, trail=True)
 
     def on_comment_deleted(session: Session, comment: Any, actor_type: str = ACTOR_SYSTEM, actor_id: str = "", **_: Any) -> None:
         service.cancel_for(session, issue_id=comment.issue_id, trigger_comment_id=comment.id, actor_type=actor_type,

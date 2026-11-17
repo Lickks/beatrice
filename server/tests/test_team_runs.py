@@ -367,6 +367,20 @@ def test_rerun_issue_uses_current_assignee_fresh_session_and_replaces_pending() 
     assert h.client.post(path, headers=x.alice["headers"]).json()["code"] == "team_rerun_no_employee"
 
 
+def test_archiving_an_employee_leaves_a_cancel_trace_on_its_issues() -> None:
+    """归档员工时取消的排队运行，在任务动态里留一条「运行已取消」，记归档的人。"""
+    h = TeamHarness()
+    x = setup(h)
+    run_id = enqueue(h, x)["run_id"]
+    r = h.client.post(f"/team/v1/employees/{x.emp}/archive", headers=x.alice["headers"])
+    assert r.status_code == 200, r.text
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamRun, run_id).status == "cancelled"
+        acts = s.query(tm.TeamActivity).filter_by(issue_id="tis", action="run_cancelled").all()
+        assert [(a.actor_type, a.actor_id, a.details_json["run_id"]) for a in acts] == [
+            ("member", x.alice["id"], run_id)]
+
+
 def test_retry_same_run_twice_returns_the_first_retry_until_it_finishes() -> None:
     """重试按钮连点 / 两个人同时点：同一条运行已经有一条没结束的重试，再点只返回它，不起第二个新运行。"""
     h = TeamHarness()
