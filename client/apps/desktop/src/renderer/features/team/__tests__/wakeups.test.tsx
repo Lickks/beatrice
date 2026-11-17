@@ -255,6 +255,20 @@ describe('WakeupsSection', () => {
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/issues/i1/system-wakeups/child_done', { enabled: false }));
   });
 
+  it('只触发一次且已经触发过的规则不给「立即唤醒」', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.endsWith('/system-wakeups/child_done')) return { id: null, revision: 0, enabled: false, space_enabled: false, instruction: '', default_instruction: '', customized: false, paused_reason: null, observed: { total: 0, closed: 0 }, target: null, issue_closed: false };
+      if (path.endsWith('/runs')) return [];
+      return [rule({ id: 'w2', mode: 'once', enabled: false, last_run_id: 'r9' })];
+    });
+    render(<WakeupsSection issueId="i1" />);
+    fireEvent.click(await screen.findByText('ended(1)'));
+    const [row] = screen.getAllByTestId('wakeup-row');
+    fireEvent.click(row.querySelector('button') as HTMLElement);
+    await screen.findByText('detail.delete');
+    expect(screen.queryByText('detail.wake_now')).toBeNull();
+  });
+
   it('creates a reply wakeup from the form', async () => {
     api.get.mockImplementation(async (path: string) => (path.endsWith('child_done') ? Promise.reject(new Error('x')) : []));
     render(<WakeupsSection issueId="i1" defaultEmployeeId="e1" />);

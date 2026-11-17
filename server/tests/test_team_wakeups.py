@@ -778,3 +778,37 @@ def test_run_status_capture_never_autoflushes_the_dirty_run() -> None:
         receipts = list(s.scalars(select(tm.TeamWakeupReceipt).where(tm.TeamWakeupReceipt.event_type == "task.completed")))
         assert len(receipts) == 1
         assert receipts[0].payload_json["source_run_id"] == run_id
+
+
+def test_manual_trigger_on_a_condition_rule_starts_a_run() -> None:
+    """条件规则（字段变为某值）的「立即唤醒」也起一次运行，和定时规则一样；条件已经触发过一次后再点也一样。"""
+    e = Env()
+    i = e.issue()["id"]
+    w = e.wake(i, condition={"type": "issue_field", "field": "status", "value": "in_review"}, mode="continuous")
+    e.req("POST", f"/issues/{i}/wakeups/{w['id']}/trigger")
+    e.tick()
+    (first,) = e.runs(i, trigger_source="wakeup")
+    assert "wakeup.manual" in first.handoff_note
+    e.set_run(first.id, status="completed")
+    e.req("PATCH", f"/issues/{i}", json={"status": "in_review"})
+    e.tick()
+    met = [r for r in e.runs(i, trigger_source="wakeup") if r.id != first.id]
+    assert len(met) == 1 and "condition.met" in met[0].handoff_note
+    e.set_run(met[0].id, status="completed")
+    e.req("POST", f"/issues/{i}/wakeups/{w['id']}/trigger")
+    e.tick()
+    assert len(e.runs(i, trigger_source="wakeup")) == 3
+
+
+def test_manual_trigger_on_a_fired_one_time_rule_is_refused() -> None:
+    """只触发一次的规则触发过之后（不管是条件满足还是手动），再点「立即唤醒」回 400，不再回 200 却不起运行。"""
+    e = Env()
+    i = e.issue()["id"]
+    w = e.wake(i, condition={"type": "issue_field", "field": "status", "value": "in_review"})
+    e.req("PATCH", f"/issues/{i}", json={"status": "in_review"})
+    e.tick()
+    assert len(e.runs(i, trigger_source="wakeup")) == 1
+    r = e.call("POST", f"/issues/{i}/wakeups/{w['id']}/trigger")
+    assert r.status_code == 400 and "already fired" in r.text
+    e.tick()
+    assert len(e.runs(i, trigger_source="wakeup")) == 1

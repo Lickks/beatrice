@@ -391,7 +391,8 @@ function WakeupRow({
           <History wakeup={wakeup} />
           {!closed && (
             <div className="flex items-center gap-1 border-t border-[var(--border-default)] pt-2">
-              {!wakeup.disabled_at && (
+              {/* 停用的、只触发一次且已经触发过的不能立即唤醒（服务端回 400） */}
+              {!wakeup.disabled_at && !(wakeup.mode === 'once' && wakeup.last_run_id) && (
                 <Button
                   size="xxs"
                   variant="secondary"
