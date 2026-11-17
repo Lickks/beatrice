@@ -449,6 +449,8 @@ class MessageSink:
         self.work_dir: str | None = None
         #: 拿到引擎会话号时回调（绑到 Server 会话，节点按调用记账）。
         self.on_session: Callable[[str], None] | None = None
+        #: Codex 发起一个 turn 时回调（登记这个 turn 属于本次运行，节点入账按它认）；Claude 账本自带会话号，不用登记。
+        self.on_turn: Callable[[str], None] | None = None
         self._thread = threading.Thread(target=self._loop, name=f"team-msgs-{run_id[-8:]}", daemon=True)
         self._thread.start()
 
@@ -482,6 +484,13 @@ class MessageSink:
             if not self._first_visible:
                 self._first_visible = True
                 self._wake.set()
+
+    def turn(self, turn_id: str) -> None:
+        if self.on_turn is not None:
+            try:
+                self.on_turn(turn_id)
+            except Exception:  # noqa: BLE001 - 登记不上就按线程绑定入账
+                log.warning("team run %s: usage turn bind failed", self.run_id, exc_info=True)
 
     def session(self, session_id: str) -> None:
         self.session_id = session_id
@@ -937,6 +946,8 @@ class RunExecution(threading.Thread):
             node_session_id = self.runner.create_session(op, prepared["workspace"], self.payload)
             sink.on_session = lambda sid, op=op, nsid=node_session_id: self.runner.store.bind_usage_session(
                 op, nsid, sid)
+            sink.on_turn = lambda tid, op=op, nsid=node_session_id, engine=self.payload["engine"]: (
+                self.runner.store.bind_usage_turn(op, nsid, tid, engine=engine))
             self.runner.admit_payer(self.run_id, node_session_id)
             if self.cancelled.is_set():
                 raise EngineError("stopped", "cancelled")
@@ -1107,6 +1118,9 @@ class _ControlSink:
         pass
 
     def session(self, session_id: str) -> None:
+        pass
+
+    def turn(self, turn_id: str) -> None:
         pass
 
 

@@ -257,6 +257,23 @@ class UsageBindingRow(NodeBase):
     created_at: Mapped[str] = mapped_column(String(32), nullable=False)
 
 
+class UsageTurnBindingRow(NodeBase):
+    """Codex turn → Server 会话：同一个线程被多次运行续接时，按 turn 认出每笔调用属于哪次运行。
+
+    ``usage_bindings`` 一个线程只记最后一个会话，前一次运行还没入账的用量会被后一次拿走；
+    rollout 里每笔调用带 ``turn_id`` / ``root_turn_id``，发起 turn 的入口在这里登记，节点入账先按它找会话。
+    """
+
+    __tablename__ = "usage_turn_bindings"
+    __table_args__ = _MYSQL_TABLE_ARGS
+
+    operator_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    engine: Mapped[str] = mapped_column(String(64), primary_key=True)
+    turn_id: Mapped[str] = mapped_column(String(256), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
 class UsageMeterAppliedRow(NodeBase):
     """节点已经入账过的引擎调用记录（去重用）。
 
@@ -305,6 +322,7 @@ NODE_INDEXES = (
     Index("idx_compliance_daily_day_op", ComplianceDailyRow.day, ComplianceDailyRow.operator_id),
     Index("idx_usage_binding_sess", UsageBindingRow.session_id),
     Index("idx_usage_meter_applied_created", UsageMeterAppliedRow.created_at),
+    Index("idx_usage_turn_binding_created", UsageTurnBindingRow.created_at),
 )
 
 # 建表不走 create_all，所以漏进这个元组的索引根本不会被建出来，而且不会报错——

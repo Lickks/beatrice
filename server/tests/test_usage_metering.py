@@ -680,3 +680,93 @@ def test_unattributed_usage_warns_once_then_drops(store, monkeypatch, caplog):
     assert any("attribution dropped" in r.getMessage() and "tokens=11" in r.getMessage() for r in caplog.records)
     assert meter.scan_once()["pending"] == 0
     assert not _turns(store)
+
+
+# -- 同一个引擎会话被几次运行先后续接 ----------------------------------------------
+
+
+def _two_runs(store, engine: str):
+    op, first = _setup(store, engine)
+    second = store.create_session(op, store.get_workspace(op, "default"), title="acc-run-2", engine=engine)["id"]
+    native = CLI_UUID if engine == "claude" else THREAD
+    store.bind_usage_session(op, first, native, engine=engine)
+    store.bind_usage_session(op, second, native, engine=engine)  # 后一次运行续接，绑定只记得它
+    return op, first, second
+
+
+def _by_session(store) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for t in _turns(store):
+        out[t.session_id] = out.get(t.session_id, 0) + t.input_tokens
+    return out
+
+
+def test_claude_usage_of_back_to_back_runs_stays_with_each_run(store):
+    """前一次运行的用量还没入账，后一次运行已经续接了同一个 CLI 会话：照账本里记的会话号各归各的。"""
+    op, first, second = _two_runs(store, "claude")
+    ledger = Path(op.personal_root) / "state" / "ccmgr"
+    _write(ledger / "usage-ledger.1.ingest", [
+        {**_claude_line("run-1", 100), "awbSessionId": first},
+        {**_claude_line("run-2", 7), "awbSessionId": second},
+    ])
+    meter = UsageMeter(store, codex_home=lambda _: ledger / "none", ccmgr_dir=lambda _: ledger,
+                       live_operator_ids=lambda: [op.id])
+    assert meter.scan_once()["recorded"] == 2
+    assert _by_session(store) == {first: 100, second: 7}
+    assert {sid: usage["input_tokens"] for sid, usage in meter.charged_sessions.items()} == {first: 100, second: 7}
+
+
+def test_codex_usage_of_back_to_back_runs_follows_the_turn(store):
+    """同一个线程被两次运行续接：每笔按 turn 号找发起它的运行，子 agent 的调用跟着根 turn 走。"""
+    op, first, second = _two_runs(store, "codex")
+    store.bind_usage_turn(op, first, "turn-a", engine="codex")
+    store.bind_usage_turn(op, second, "turn-b", engine="codex")
+    home = Path(op.personal_root) / "home" / "codex-home"
+
+    def record(response: str, tokens: int, **payload) -> dict:
+        return {"timestamp": "2026-10-26T02:00:00.000Z", "type": "token_usage_record",
+                "payload": {"thread_id": THREAD, "session_id": THREAD, "response_id": response,
+                            "usage": {"input_tokens": tokens}, **payload}}
+
+    _write(home / "sessions" / f"rollout-x-{THREAD}.jsonl", [
+        {"type": "turn_context", "payload": {"turn_id": "turn-a", "model": "gpt-6-luna"}},
+        record("resp_a", 100, turn_id="turn-a"),
+        record("resp_child", 40, thread_id="child", turn_id="child-turn", root_turn_id="turn-a"),
+        {"type": "turn_context", "payload": {"turn_id": "turn-b", "model": "gpt-6-luna"}},
+        record("resp_b", 7, turn_id="turn-b"),
+        record("resp_unknown", 3, turn_id="turn-unregistered"),
+    ])
+    meter = UsageMeter(store, codex_home=lambda _: home, ccmgr_dir=lambda _: home / "none",
+                       live_operator_ids=lambda: [op.id])
+    assert meter.scan_once()["recorded"] == 4
+    # 没登记过的 turn 才按线程绑定算到最后续接的那次
+    assert _by_session(store) == {first: 140, second: 10}
+
+
+def test_turn_binding_keeps_first_owner_and_is_pruned(store, monkeypatch):
+    from awb_common.store import usage_metering as mod
+
+    op, first, second = _two_runs(store, "codex")
+    store.bind_usage_turn(op, first, "turn-a", engine="codex")
+    store.bind_usage_turn(op, second, "turn-a", engine="codex")  # 重复登记不改归属
+    assert store.turn_session_ids(op.id, [("codex", "turn-a"), ("claude", "turn-a")]) == {("codex", "turn-a"): first}
+    with pytest.raises(ValueError):
+        store.bind_usage_turn(op, "sess_missing", "turn-x", engine="codex")
+    assert store.prune_usage_turn_bindings(2) == 0
+    monkeypatch.setattr(mod, "_days_ago_iso", lambda days: "9999")
+    assert store.prune_usage_turn_bindings(2) == 1
+    assert store.turn_session_ids(op.id, [("codex", "turn-a")]) == {}
+
+
+def test_codex_bridge_registers_each_turn_it_starts(store):
+    from awb_node.session.usage_context import CodexUsageContext
+
+    op, sid = _setup(store, "codex")
+    _bind(store, op, sid, THREAD, "codex")
+    bridge = CodexUsageContext(store, op)
+    bridge.prepare({"id": 5, "method": "turn/start", "params": {"threadId": THREAD}})
+    bridge.prepare({"id": 6, "method": "turn/start", "params": {"threadId": THREAD}})
+    bridge.observe({"id": 5, "result": {"turn": {"id": "turn-5"}}})
+    bridge.observe({"id": 6, "error": {"code": -1, "message": "busy"}})
+    assert store.turn_session_ids(op.id, [("codex", "turn-5"), ("codex", "turn-6")]) == {("codex", "turn-5"): sid}
+    assert bridge.turns == {}

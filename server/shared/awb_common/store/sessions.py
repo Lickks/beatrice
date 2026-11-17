@@ -14,6 +14,7 @@ from awb_common.store.models import (
     SessionRow,
     TurnRow,
     UsageBindingRow,
+    UsageTurnBindingRow,
     UsageDailyRow,
     UsageSessionDayRow,
     UsageTurnGroupDayRow,
@@ -233,6 +234,7 @@ class SessionMixin:
         """
         with LEDGER_MAINTENANCE_LOCK, self._session() as s:
             s.execute(delete(UsageBindingRow).where(UsageBindingRow.operator_id == operator.id))
+            s.execute(delete(UsageTurnBindingRow).where(UsageTurnBindingRow.operator_id == operator.id))
             sessions = s.execute(
                 delete(SessionRow).where(SessionRow.operator_id == operator.id)
             ).rowcount
@@ -256,6 +258,7 @@ class SessionMixin:
                 delete(ComplianceHitRow).where(ComplianceHitRow.operator_id == operator.id)
             ).rowcount
             s.execute(delete(UsageBindingRow).where(UsageBindingRow.operator_id == operator.id))
+            s.execute(delete(UsageTurnBindingRow).where(UsageTurnBindingRow.operator_id == operator.id))
             sessions = 0
             if session_ids:
                 sessions = s.execute(

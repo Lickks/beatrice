@@ -11,13 +11,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Iterable
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
 from awb_common.engine.engine_auth import get_mode
 from awb_common.resume_id import normalize_claude_resume_id, normalize_codex_resume_id
-from awb_common.store.models import TurnRow, UsageBindingRow, UsageMeterAppliedRow
-from awb_common.store.types import Operator, _now
+from awb_common.store.models import SessionRow, TurnRow, UsageBindingRow, UsageMeterAppliedRow, UsageTurnBindingRow
+from awb_common.store.types import Operator, _days_ago_iso, _now
 from awb_common.store.usage import USER_TURN_SOURCE, normalize_model_id, usage_note
 
 #: 合并入账的时间粒度。按小时统计、5 小时额度窗口的边界误差都在这个范围内。
@@ -131,6 +131,55 @@ class UsageMeteringMixin:
                         out[(engine, esid)] = sid
         return out
 
+    def bind_usage_turn(self, operator: Operator, session_id: str, turn_id: str, *, engine: str) -> None:
+        """登记一个引擎 turn 由哪条会话发起。turn 号全局唯一，一个 turn 只属于一次运行，重复登记不改归属。"""
+        if not isinstance(turn_id, str) or not turn_id:
+            raise ValueError("usage turn: turn_id required")
+        if not self.get_session(operator, session_id):
+            raise ValueError(f"usage turn: session {session_id!r} not found for operator {operator.name!r}")
+        key = {"operator_id": operator.id, "engine": engine, "turn_id": turn_id}
+        try:
+            with self._session() as s:
+                if s.get(UsageTurnBindingRow, key) is None:
+                    s.add(UsageTurnBindingRow(**key, session_id=session_id, created_at=_now()))
+        except IntegrityError:
+            pass  # 并发的另一次登记抢先插了同一行，归属相同
+
+    def turn_session_ids(self, operator_id: str, pairs: Iterable[tuple[str, str]]) -> dict[tuple[str, str], str]:
+        """一批 ``(引擎, turn 号)`` 各自由哪条会话发起，按 turn 号一次 ``IN`` 查完。"""
+        wanted = set(pairs)
+        out: dict[tuple[str, str], str] = {}
+        if not wanted:
+            return out
+        with self._session() as s:
+            for chunk in _chunks(sorted({tid for _, tid in wanted})):
+                rows = s.execute(
+                    select(UsageTurnBindingRow.engine, UsageTurnBindingRow.turn_id, UsageTurnBindingRow.session_id).where(
+                        UsageTurnBindingRow.operator_id == operator_id,
+                        UsageTurnBindingRow.turn_id.in_(chunk),
+                    )
+                ).all()
+                for engine, tid, sid in rows:
+                    if (engine, tid) in wanted:
+                        out[(engine, tid)] = sid
+        return out
+
+    def existing_session_ids(self, operator_id: str, session_ids: Iterable[str]) -> set[str]:
+        """这批会话里还在、且属于这个账号的。"""
+        wanted = sorted(set(session_ids))
+        found: set[str] = set()
+        with self._session() as s:
+            for chunk in _chunks(wanted):
+                found.update(s.scalars(select(SessionRow.id).where(
+                    SessionRow.operator_id == operator_id, SessionRow.id.in_(chunk))).all())
+        return found
+
+    def prune_usage_turn_bindings(self, older_than_days: int) -> int:
+        """删掉早于这么多天的 turn 登记：待入账记录最多留一天，再早的登记不会再被查到。"""
+        with self._session() as s:
+            return int(s.execute(delete(UsageTurnBindingRow).where(
+                UsageTurnBindingRow.created_at < _days_ago_iso(older_than_days))).rowcount or 0)
+
     def ingest_metered_calls(
         self, operator: Operator, calls: list[MeteredCall]
     ) -> tuple[int, dict[str, dict[str, int]]]:
@@ -159,7 +208,7 @@ class UsageMeteringMixin:
             model = normalize_model_id(c.model) if (c.model or "").strip() else None
             start = bucket_start(c.created_at)
             tid = "turn_m_" + _digest(
-                operator.id, c.engine, c.engine_session_id, c.thread, c.turn_group or "", model or "", start
+                operator.id, c.session_id, c.engine, c.engine_session_id, c.thread, c.turn_group or "", model or "", start
             )[:24]
             b = buckets.setdefault(
                 tid,

@@ -11,7 +11,9 @@
   （``$CODEX_HOME/sessions`` 与 ``archived_sessions``），带唯一的 ``response_id``；
   子 agent 的记录也带根 thread（``payload.session_id``）。按文件记读到的偏移增量读。
 
-两边都按引擎会话号找服务端绑定，按 10 分钟累加进 turns、按记录键去重。
+每笔调用先按它自己带的来源找会话（Claude 账本里的会话号；Codex 的 turn 号，发起 turn 的入口登记过它属于哪条会话），
+没有来源才按引擎会话号的绑定——同一个引擎会话会被几次运行先后续接，绑定只记得最后一次。
+按 10 分钟累加进 turns、按记录键去重。
 读取偏移和待入账记录先原子落盘，再删除已读取的 Claude 文件；数据库提交成功后才确认
 待入账记录。数据库不可用时持续重试，节点重启不会丢掉待入账记录；归属超过
 :data:`PENDING_DROP_SEC` 仍未知（多半是会话已删除）就丢弃并记一条告警。
@@ -46,6 +48,8 @@ SCAN_INTERVAL_SEC = 10.0
 PENDING_WARN_SEC = 3600.0
 #: 归属仍未知超过多久后丢弃：会话已删除时这些用量永远入不了账，留着只会每轮重扫。
 PENDING_DROP_SEC = 86400.0
+#: turn 登记留几天。待入账记录最多等 :data:`PENDING_DROP_SEC`，比它更早的登记不会再被查到。
+TURN_BINDING_KEEP_DAYS = 2
 #: 全部账号（含 daemon 没在跑的）多久扫一遍。
 FULL_SCAN_SEC = 600.0
 #: 单个文件每轮最多读这么多字节，剩下的下一轮接着读。
@@ -327,6 +331,11 @@ class UsageMeter:
         except Exception:  # noqa: BLE001 — 库读不到就本轮不动
             log.warning("usage meter: list operators failed", exc_info=True)
             return totals
+        if full:
+            try:
+                self._store.prune_usage_turn_bindings(TURN_BINDING_KEEP_DAYS)
+            except Exception:  # noqa: BLE001 — 清不掉下一次全量扫描再清，不挡入账
+                log.warning("usage meter: prune turn bindings failed", exc_info=True)
         for op in operators:
             if not getattr(op, "personal_root", None):
                 continue
@@ -375,9 +384,15 @@ class UsageMeter:
             except OSError:
                 continue
 
-        contexts = {(r.awb_session_id, r.engine, r.engine_session_id) for rows in groups.values()
-                    for r in rows if r.awb_session_id}
-        for sid, engine, native_id in contexts:
+        # 账本里带着会话号的，补上引擎会话号的绑定和续接号。同一个引擎会话被几次运行续接时按记录时间排，
+        # 最后续接它的会话留在绑定上（只给没带来源的记录兜底用）。
+        latest: dict[tuple[str, str, str], str] = {}
+        for rows in groups.values():
+            for r in rows:
+                if r.awb_session_id:
+                    ctx = (r.awb_session_id, r.engine, r.engine_session_id)
+                    latest[ctx] = max(latest.get(ctx, ""), r.created_at)
+        for sid, engine, native_id in sorted(latest, key=latest.__getitem__):
             try:
                 self._store.bind_usage_session(op, sid, native_id, engine=engine)
                 self._store.sync_session_resume(op, sid, engine, native_id)
@@ -385,13 +400,19 @@ class UsageMeter:
                 if ("unresolved", op.id, sid) not in self._warned:
                     self._warned.add(("unresolved", op.id, sid))
                     log.warning("usage meter: unresolved session operator=%s session=%s: %s", op.id, sid, error)
-        bound = self._store.metered_session_ids(op.id, groups) if groups else {}
+        owners = self._owners(op, groups) if groups else {}
         calls: list[MeteredCall] = []
         keep: dict[tuple[str, str], list[MeteredRow]] = {}
         now = time.time()
-        for pair, rows in groups.items():
-            session_id = bound.get(pair)
-            if session_id is None:
+        for pair, group in groups.items():
+            rows = []
+            for r in group:
+                session_id = owners.get((r.engine, r.key))
+                if session_id is None:
+                    rows.append(r)
+                elif r.tokens or r.total_cost_usd:
+                    calls.append(self._metered_call(r, session_id))
+            if rows:
                 age = now - min(r.first_seen for r in rows)
                 if age >= PENDING_DROP_SEC:
                     self._warned.discard(("pending", op.id, *pair))
@@ -403,25 +424,6 @@ class UsageMeter:
                     self._warned.add(("pending", op.id, *pair))
                     log.warning("usage meter: attribution pending operator=%s engine=%s session=%s rows=%d",
                                 op.id, *pair, len(rows))
-                continue
-            calls.extend(
-                MeteredCall(
-                    key=r.key,
-                    session_id=session_id,
-                    engine=r.engine,
-                    engine_session_id=r.engine_session_id,
-                    thread=r.thread,
-                    created_at=r.created_at,
-                    model=r.model,
-                    input_tokens=r.input_tokens,
-                    output_tokens=r.output_tokens,
-                    cache_read_tokens=r.cache_read_tokens,
-                    cache_creation_tokens=r.cache_creation_tokens,
-                    total_cost_usd=r.total_cost_usd,
-                    turn_group=r.turn_group,
-                )
-                for r in rows if r.tokens or r.total_cost_usd
-            )
         recorded, by_session = self._store.ingest_metered_calls(op, calls) if calls else (0, {})
         tokens = sum(sum(usage.values()) for usage in by_session.values())
         for sid, usage in by_session.items():
@@ -441,6 +443,49 @@ class UsageMeter:
         else:
             self._pending.discard(op.id)
         return {"recorded": recorded, "pending": sum(len(v) for v in keep.values())}
+
+    def _owners(self, op: Operator, groups: dict[tuple[str, str], list[MeteredRow]]) -> dict[tuple[str, str], str]:
+        """每笔调用归哪条会话，``{(引擎, 记录键): 会话 id}``，找不到的不出。
+
+        一个引擎会话会被几次运行先后续接（数字员工在同一任务上的每次运行各开一条会话），所以先认记录自己带的来源：
+        Claude 账本记着发起调用的会话号，Codex 按 turn 号查发起这个 turn 的会话（子 agent 的调用按根 turn）。
+        都没有时才按引擎会话号的绑定算，绑定只记最后续接的那条会话。
+        """
+        rows = [r for group in groups.values() for r in group]
+        tagged = {r.awb_session_id for r in rows if r.awb_session_id}
+        alive = self._store.existing_session_ids(op.id, tagged) if tagged else set()
+        turns = {(r.engine, r.turn_group) for r in rows if r.engine == "codex" and r.turn_group}
+        by_turn = self._store.turn_session_ids(op.id, turns) if turns else {}
+        bound = self._store.metered_session_ids(op.id, groups)
+        owners: dict[tuple[str, str], str] = {}
+        for r in rows:
+            if r.awb_session_id in alive:
+                sid = r.awb_session_id
+            else:
+                sid = by_turn.get((r.engine, r.turn_group or "")) or bound.get((r.engine, r.engine_session_id))
+            if sid:
+                owners[(r.engine, r.key)] = sid
+        return owners
+
+    @staticmethod
+    def _metered_call(r: MeteredRow, session_id: str) -> Any:
+        from awb_common.store.usage_metering import MeteredCall
+
+        return MeteredCall(
+            key=r.key,
+            session_id=session_id,
+            engine=r.engine,
+            engine_session_id=r.engine_session_id,
+            thread=r.thread,
+            created_at=r.created_at,
+            model=r.model,
+            input_tokens=r.input_tokens,
+            output_tokens=r.output_tokens,
+            cache_read_tokens=r.cache_read_tokens,
+            cache_creation_tokens=r.cache_creation_tokens,
+            total_cost_usd=r.total_cost_usd,
+            turn_group=r.turn_group,
+        )
 
     def _checkpoint(self, path: Path, groups: dict, offsets: dict[str, int]) -> None:
         # 没变化就不重写；但第一次仍要落一份空 checkpoint——没有它，下次启动会走 bootstrap

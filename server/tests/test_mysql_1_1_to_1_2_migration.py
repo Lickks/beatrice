@@ -541,6 +541,7 @@ def test_node_v3_to_v6_preserves_existing_data(tmp_path: Path) -> None:
                 "platform_settings",
                 "usage_bindings",
                 "usage_meter_applied",
+                "usage_turn_bindings",
             }
             assert {
                 "PRIMARY",
@@ -692,6 +693,24 @@ def test_node_v8_to_v9_alter_adds_usage_meter_applied_and_is_rerunnable(tmp_path
         _run_sql_file(config, alter)
         _run_sql_file(config, alter)
         assert "usage_meter_applied" in _table_names(config)
+        assert _fetch_one(
+            config, "SELECT version FROM schema_meta WHERE component='execution-node'"
+        )["version"] == 9
+
+
+def test_node_1_7_to_1_8_alter_adds_usage_turn_bindings_and_is_rerunnable(tmp_path: Path) -> None:
+    """1.7.x → 1.8.0：新增 usage_turn_bindings，schema 版本不变，脚本可重复跑。"""
+    with _temporary_database("beatrice_migration_node_turns") as config:
+        _run_sql_file(config, _SQL_DIR / "init-schema-node.sql")
+        drop = tmp_path / "drop.sql"
+        drop.write_text("DROP TABLE usage_turn_bindings;")
+        _run_sql_file(config, drop)
+        assert "usage_turn_bindings" not in _table_names(config)
+        alter = _SQL_DIR / "alter-node-1.7.1-to-1.8.0.sql"
+        _run_sql_file(config, alter)
+        _run_sql_file(config, alter)
+        assert "usage_turn_bindings" in _table_names(config)
+        assert {"PRIMARY", "idx_usage_turn_binding_created"} <= _indexes(config, "usage_turn_bindings")
         assert _fetch_one(
             config, "SELECT version FROM schema_meta WHERE component='execution-node'"
         )["version"] == 9

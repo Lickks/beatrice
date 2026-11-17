@@ -275,3 +275,16 @@ def test_mcp_elicitation_is_declined_instead_of_held_forever(chat_id):
                      "params": {"threadId": "root", "message": "Pick a region", "requestedSchema": {}}})
     assert not obj._waiting() and not sink.interactions
     assert sent[-1] == {"id": 88, "result": {"action": "decline", "content": None, "_meta": None}}
+
+
+def test_codex_turn_registers_every_turn_it_starts_for_usage_attribution():
+    """主线程的 turn（回包和 turn/started 都可能先到）和子 agent 的 turn 都登记给本次运行，同一个只登记一次。"""
+    obj, sink, _sent = turn(chat_id=None)
+    registered: list[str] = []
+    sink.turn = registered.append
+    obj._raw_calls[9] = "turn/start"
+    obj._on_message({"id": 9, "result": {"turn": {"id": "turn-1"}}})
+    obj._on_message({"method": "turn/started", "params": {"threadId": "root", "turn": {"id": "turn-1"}}})
+    obj._descendants.add("child")
+    obj._on_message({"method": "turn/started", "params": {"threadId": "child", "turn": {"id": "child-turn"}}})
+    assert registered == ["turn-1", "child-turn"]

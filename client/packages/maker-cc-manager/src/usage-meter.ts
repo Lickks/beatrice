@@ -112,6 +112,8 @@ export class SessionUsageMeter {
   }
 
   bindSession(sessionId: string): void {
+    // 攒着还没写的用量属于换号之前那条会话(上一次运行没跑完一轮就被接走时):先按旧会话号写掉。
+    if (this.opts.awbSessionId && this.opts.awbSessionId !== sessionId) this.flush();
     this.opts.awbSessionId = sessionId;
     this.bindingPending = true;
     this.flush();

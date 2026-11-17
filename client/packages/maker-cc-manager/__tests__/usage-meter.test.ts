@@ -147,6 +147,19 @@ it('writes validated session context on init before any desktop observes usage',
   expect(rows[1]).toMatchObject({ awbSessionId: 'sess-worker', input: 10, output: 3 });
 });
 
+it('rebinding to another execution session writes pending usage under the previous one first', () => {
+  const rows: UsageLedgerRow[] = [];
+  const m = new SessionUsageMeter((r) => rows.push(...r), { cumulativeStartsAtZero: true, awbSessionId: 'sess-run-1' });
+  m.observe({ type: 'system', subtype: 'init', session_id: SID });
+  m.observe(assistant('call-1', { input_tokens: 10, output_tokens: 3 }));
+  m.bindSession('sess-run-2');
+  m.observe(assistant('call-2', { input_tokens: 7, output_tokens: 1 }));
+  m.flush();
+  const by = (sid: string) => rows.filter((r) => r.awbSessionId === sid);
+  expect(sum(by('sess-run-1'), 'input')).toBe(10);
+  expect(sum(by('sess-run-2'), 'input')).toBe(7);
+});
+
 it('retries a failed append with the same record ids and retains new deltas', () => {
   const attempts: UsageLedgerRow[][] = [];
   const m = new SessionUsageMeter((r) => {

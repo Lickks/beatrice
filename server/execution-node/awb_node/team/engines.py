@@ -762,6 +762,8 @@ class CodexTurn(NativeConversation):
         self._progress_seen = False
         self._proposed_plan: str | None = None
         self._completed_turns: set[str] = set()
+        #: 已登记给本次运行的 turn（主线程和子 agent 的），同一个 turn 只登记一次
+        self._registered_turns: set[str] = set()
         self._plan_followup: tuple[str, str] | None = None
         self._plan_wake = threading.Event()
         self._stopping = threading.Event()
@@ -815,6 +817,13 @@ class CodexTurn(NativeConversation):
         if not self._done.is_set():
             self._fail("codex connection closed", "runtime_recovery")
 
+    def _register_turn(self, turn_id: str) -> None:
+        """这个引擎 turn 是本次运行发起的：同一线程被几次运行先后续接，节点入账按 turn 把用量记回发起它的运行。"""
+        register = getattr(self.sink, "turn", None)
+        if turn_id and register is not None and turn_id not in self._registered_turns:
+            self._registered_turns.add(turn_id)
+            register(turn_id)
+
     def _on_message(self, msg: dict[str, Any]) -> None:
         if "id" in msg and "method" not in msg:
             called = self._raw_calls.pop(msg.get("id"), None)
@@ -824,6 +833,7 @@ class CodexTurn(NativeConversation):
                     self._thread_id = str(thread["id"])
                 if called == "turn/start":
                     turn_id = str(((msg.get("result") or {}).get("turn") or {}).get("id") or "")
+                    self._register_turn(turn_id)
                     if turn_id and turn_id not in self._completed_turns:
                         self._turn_id = turn_id
                         self._start_native_turn(turn_id)
@@ -885,6 +895,7 @@ class CodexTurn(NativeConversation):
                 before = self._descendant_turns.get(thread_id)
                 if method == "turn/started" and descendant_turn_id:
                     self._descendant_turns[thread_id] = str(descendant_turn_id)
+                    self._register_turn(str(descendant_turn_id))
                 elif method == "turn/completed" and before == descendant_turn_id:
                     self._descendant_turns.pop(thread_id, None)
                 elif method == "error" and not params.get("willRetry"):
@@ -900,6 +911,7 @@ class CodexTurn(NativeConversation):
             return
         if method == "turn/started":
             if event_turn_id:
+                self._register_turn(str(event_turn_id))
                 self._turn_id = str(event_turn_id)
                 self._start_native_turn(self._turn_id)
         elif method == "item/completed":

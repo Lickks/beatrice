@@ -161,6 +161,16 @@ CREATE TABLE IF NOT EXISTS usage_bindings (
     KEY idx_usage_binding_sess (session_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='有绑定的会话由 Server 从引擎调用记录自己记账，客户端上报的 token 不再计入';
 
+CREATE TABLE IF NOT EXISTS usage_turn_bindings (
+    operator_id VARCHAR(64) NOT NULL COMMENT '用户投影 ID',
+    engine VARCHAR(64) NOT NULL COMMENT '引擎：目前只有 codex 登记',
+    turn_id VARCHAR(256) NOT NULL COMMENT '引擎 turn 号',
+    session_id VARCHAR(64) NOT NULL COMMENT '发起这个 turn 的 Server 会话 ID',
+    created_at VARCHAR(32) NOT NULL COMMENT '登记时间；节点定期清掉两天前的',
+    PRIMARY KEY (operator_id, engine, turn_id),
+    KEY idx_usage_turn_binding_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='同一个引擎会话被几次运行先后续接时，按 turn 把每笔用量记回发起它的会话';
+
 CREATE TABLE IF NOT EXISTS usage_meter_applied (
     record_key VARCHAR(64) NOT NULL COMMENT '已入账的引擎调用记录键（账号 + 引擎 + 记录 id 的摘要）',
     created_at VARCHAR(32) NOT NULL COMMENT '入账时间；超过节点回看窗口的定期清掉',

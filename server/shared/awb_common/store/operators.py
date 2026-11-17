@@ -15,6 +15,7 @@ from awb_common.store.models import (
     SessionRow,
     TurnRow,
     UsageBindingRow,
+    UsageTurnBindingRow,
     UsageDailyRow,
     UsageSessionDayRow,
     UsageTurnGroupDayRow,
@@ -240,6 +241,7 @@ class OperatorMixin:
                 s.execute(delete(TurnRow).where(TurnRow.operator_id == op.id))
                 s.execute(delete(ComplianceHitRow).where(ComplianceHitRow.operator_id == op.id))
             s.execute(delete(UsageBindingRow).where(UsageBindingRow.operator_id == op.id))
+            s.execute(delete(UsageTurnBindingRow).where(UsageTurnBindingRow.operator_id == op.id))
             s.execute(delete(SessionRow).where(SessionRow.operator_id == op.id))
             s.execute(delete(WorkspaceRow).where(WorkspaceRow.operator_id == op.id))
             if not keep_history:
