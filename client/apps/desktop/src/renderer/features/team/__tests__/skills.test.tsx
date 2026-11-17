@@ -141,7 +141,12 @@ describe('SkillsPage', () => {
     render(<MemoryRouter><IssueCatalogProvider spaceId="s1"><SkillsPage /></IssueCatalogProvider></MemoryRouter>);
     await screen.findByText('lint');
     fireEvent.click(screen.getByRole('checkbox', { name: 'table.selectAll' }));
-    fireEvent.click(within(screen.getByRole('toolbar')).getByRole('button', { name: 'detail.attachTo' }));
+    const trigger = within(screen.getByRole('toolbar')).getByRole('button', { name: 'detail.attachTo' });
+    // hideWhenDetached 要量触发器与视口；jsdom 的默认 0×0 会把整张浮层判为不可见。
+    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 40, 160, 32));
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1200);
+    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(1000);
+    fireEvent.click(trigger);
     const options = await screen.findAllByRole('option');
     // 只有能管的员工；Bob 两个都挂了不能选
     expect(options.map((o) => o.textContent?.startsWith('Eve') || o.textContent?.startsWith('Bob'))).toEqual([true, true]);
