@@ -35,14 +35,16 @@ function snapshot(pct: number) {
 describe('useAwbClaudeSubscriptionUsage polling discipline', () => {
   let rpc: ReturnType<typeof vi.fn>;
   let visibility: string;
+  let identity: { configured: boolean; operator: string; nodeId: string };
+  let changed: (snapshot: typeof identity) => void;
 
   function installBridge(): void {
     rpc = vi.fn(async () => ({ result: snapshot(40) }));
     (window as unknown as { electronAPI: unknown }).electronAPI = {
       awb: {
-        get: async () => ({ configured: true }),
+        get: async () => identity,
         rpc,
-        onChanged: () => () => {},
+        onChanged: (cb: typeof changed) => { changed = cb; return () => {}; },
       },
     };
     Object.defineProperty(document, 'visibilityState', {
@@ -56,6 +58,7 @@ describe('useAwbClaudeSubscriptionUsage polling discipline', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-09-20T00:00:00Z'));
     visibility = 'visible';
+    identity = { configured: true, operator: 'marcus', nodeId: 'claude-node' };
     installBridge();
   });
 
@@ -69,6 +72,68 @@ describe('useAwbClaudeSubscriptionUsage polling discipline', () => {
       await vi.advanceTimersByTimeAsync(0);
     });
   }
+
+
+  it.each(['node', 'operator'])('换%s立即丢掉旧订阅，失败也不能沿用，个人额度取新的', async (field) => {
+    const { useAwbClaudeSubscriptionUsage } = await import('../useAwbClaudeSubscriptionUsage');
+    const hook = renderHook(() => useAwbClaudeSubscriptionUsage(true));
+    await flush();
+    expect(hook.result.current.snapshot?.fiveHour?.utilization).toBe(40);
+    rpc.mockRejectedValueOnce(new Error('new node unreachable'));
+    identity = { ...identity, ...(field === 'node' ? { nodeId: 'codex-node' } : { operator: 'alice' }) };
+    act(() => changed(identity));
+    expect(hook.result.current.snapshot).toBeNull();
+    await flush();
+    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(hook.result.current.snapshot).toBeNull();
+    rpc.mockResolvedValueOnce({ result: {
+      available: false, reason: 'missing_credentials',
+      myQuota: { utilization: 12, used: 12, limit: 100 },
+    } });
+    act(() => hook.result.current.refresh());
+    await flush();
+    expect(hook.result.current.snapshot?.fiveHour).toBeNull();
+    expect(hook.result.current.snapshot?.myQuota?.used).toBe(12);
+    hook.unmount();
+  });
+
+  it('旧节点请求晚返回不能覆盖新节点，A→B→A也不复活旧请求', async () => {
+    const { useAwbClaudeSubscriptionUsage } = await import('../useAwbClaudeSubscriptionUsage');
+    let resolveOld!: (value: unknown) => void;
+    rpc.mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }));
+    const hook = renderHook(() => useAwbClaudeSubscriptionUsage(true));
+    await flush();
+    identity = { ...identity, nodeId: 'codex-node' };
+    rpc.mockResolvedValueOnce({ result: { available: false, reason: 'missing_credentials' } });
+    act(() => changed(identity));
+    await flush();
+    identity = { ...identity, nodeId: 'claude-node' };
+    rpc.mockResolvedValueOnce({ result: snapshot(55) });
+    act(() => changed(identity));
+    await flush();
+    expect(hook.result.current.snapshot?.fiveHour?.utilization).toBe(55);
+    await act(async () => { resolveOld({ result: snapshot(40) }); });
+    expect(hook.result.current.snapshot?.fiveHour?.utilization).toBe(55);
+    hook.unmount();
+  });
+
+  it('同节点普通广播不清额度也不重复拉取，卸载期间换节点也清缓存', async () => {
+    const { useAwbClaudeSubscriptionUsage } = await import('../useAwbClaudeSubscriptionUsage');
+    const hook = renderHook(() => useAwbClaudeSubscriptionUsage(true));
+    await flush();
+    act(() => changed({ ...identity }));
+    await flush();
+    expect(rpc).toHaveBeenCalledTimes(1);
+    hook.unmount();
+    identity = { ...identity, nodeId: 'codex-node' };
+    act(() => changed(identity));
+    rpc.mockResolvedValueOnce({ result: { available: false, reason: 'missing_credentials' } });
+    const next = renderHook(() => useAwbClaudeSubscriptionUsage(true));
+    expect(next.result.current.snapshot).toBeNull();
+    await flush();
+    expect(next.result.current.snapshot).toBeNull();
+    next.unmount();
+  });
 
   it('双实例同帧挂载: 只发一次 RPC, 两个实例都拿到快照', async () => {
     const { useAwbClaudeSubscriptionUsage } = await import('../useAwbClaudeSubscriptionUsage');

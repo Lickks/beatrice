@@ -73,6 +73,40 @@ describe('codex account usage source slots', () => {
     mocks.broadcasts.length = 0;
   });
 
+  it('迁移清空后，晚到的缓存读和旧请求不能重新写入额度', async () => {
+    const broadcaster = await import('../usageBroadcaster');
+    let resolveRead!: (value: unknown) => void;
+    mocks.queryOne.mockImplementationOnce(() => new Promise((resolve) => { resolveRead = resolve; }));
+    let current = true;
+    const pending = broadcaster.recordCodexAccountUsageSnapshot(APP_SERVER_SNAPSHOT, () => current);
+    await vi.waitFor(() => expect(mocks.queryOne).toHaveBeenCalledTimes(1));
+    current = false;
+    await broadcaster.clearCodexAccountUsageSnapshot();
+    const writesAfterClear = mocks.exec.mock.calls.length;
+    mocks.broadcasts.length = 0;
+    resolveRead({ snapshot: JSON.stringify(APP_SERVER_SNAPSHOT) });
+    await pending;
+    expect(await broadcaster.readCodexAccountUsageSnapshot()).toBeNull();
+    expect(mocks.broadcasts).toEqual([]);
+    expect(mocks.exec).toHaveBeenCalledTimes(writesAfterClear);
+  });
+
+  it('额度写入与迁移清空按调用顺序落库，旧写入不能排到删除后面', async () => {
+    const broadcaster = await import('../usageBroadcaster');
+    let finishWrite!: () => void;
+    mocks.exec.mockImplementationOnce(() => new Promise<void>((resolve) => { finishWrite = resolve; }));
+    const writing = broadcaster.recordCodexAccountUsageSnapshot(APP_SERVER_SNAPSHOT);
+    await vi.waitFor(() => expect(mocks.exec).toHaveBeenCalledTimes(1));
+    const clearing = broadcaster.clearCodexAccountUsageSnapshot();
+    await Promise.resolve();
+    expect(mocks.exec).toHaveBeenCalledTimes(1);
+    finishWrite();
+    await Promise.all([writing, clearing]);
+    expect(mocks.exec).toHaveBeenCalledTimes(2);
+    expect(mocks.exec.mock.calls[1][0]).toContain('DELETE');
+    expect(await broadcaster.readCodexAccountUsageSnapshot()).toBeNull();
+  });
+
   it('counts cache writes once in today usage and accepts older done events', async () => {
     const broadcaster = await import('../usageBroadcaster');
     broadcaster.recordCodexTurnUsage({

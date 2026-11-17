@@ -17,6 +17,7 @@ import {
   clearAwbSessionCredentials,
   markAwbError,
   markAwbOk,
+  onAwbSessionCredentialsChanged,
   readAwbSessionCredentials,
   readAwbPublic,
   readAwbState,
@@ -176,6 +177,8 @@ export function registerAwbIpc(): void {
 
   // 连通状态翻转时推一次快照：离线横幅不轮询，全靠这条。
   onAwbReachabilityChange(() => broadcast(readAwbPublic()));
+  // 自动换票也可能把账号迁到另一节点，所有渲染窗口都要收到新的节点身份。
+  onAwbSessionCredentialsChanged(() => broadcast(readAwbPublic()));
 
   ipcMain.handle('awb:get', (event) => {
     assertTrustedAppRendererEvent(event);

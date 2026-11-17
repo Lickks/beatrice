@@ -83,6 +83,7 @@ vi.mock('../sessionBridge.js', () => ({ awbEnsureWorkspace: vi.fn() }));
 
 vi.mock('../store.js', () => ({
   bumpAwbCredentialsGeneration: vi.fn(),
+  onAwbSessionCredentialsChanged: vi.fn(() => () => {}),
   clearAwbSessionCredentials: vi.fn(),
   markAwbError: (msg: string) => H.markAwbError(msg),
   markAwbOk: () => H.markAwbOk(),

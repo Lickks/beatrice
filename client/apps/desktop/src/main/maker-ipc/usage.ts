@@ -13,6 +13,12 @@ import type { Maker } from '@cindy/maker-core';
 import { createLogger } from '../logger.js';
 import { isAwbProductModeEnabled } from '../../shared/awbProductMode.js';
 import { getAwbHttpClientOrNull } from '../awb/ipc.js';
+import {
+  onAwbSessionCredentialsChanged,
+  readAwbCacheEndpointId,
+  readAwbSessionCredentials,
+} from '../awb/store.js';
+import { createAwbCodexUsageReader } from '../usage/awbCodexUsageReader.js';
 import { getCachedBinaryStatus } from '../agent-binaries/index.js';
 import {
   readClaudeAccountUsageSnapshot,
@@ -188,25 +194,28 @@ const readCodexAccountUsageSnapshotWithWebRefresh = createCodexAccountUsageSnaps
 /**
  * AWB 会话的 Codex 账号用量读取 —— 桌面不持票,节点 RPC `codex_subscription_usage`
  * 代查平台共享订阅。拿到快照才广播 usage:codex-account-changed,让其它挂载的 chip
- * (若有)同步刷新;拿不到(网关模式 / 节点不可达)一律回落空态,不抛给调用方。
+ * (若有)同步刷新。换节点或账号、明确没有订阅时清空；临时查询失败只沿用当前身份的快照。
  */
-async function readAwbCodexAccountUsageSnapshot(): Promise<RateLimitSnapshot | null> {
-  const client = getAwbHttpClientOrNull();
-  if (!client) return null;
-  const snapshot = await fetchAwbCodexSubscriptionUsageSnapshot((method, params) =>
-    client.rpc<unknown>(method, params),
-  );
-  if (snapshot) {
-    try {
-      await recordCodexAccountUsageSnapshot(snapshot);
-    } catch (err) {
-      log.warn(
-        'awb codex subscription usage record failed:',
-        err instanceof Error ? err.message : String(err),
-      );
-    }
-  }
-  return snapshot;
+const readAwbCodexAccountUsageSnapshot = createAwbCodexUsageReader({
+  readIdentity: () => readAwbSessionCredentials() ? readAwbCacheEndpointId() : null,
+  onIdentityChanged: onAwbSessionCredentialsChanged,
+  fetchSnapshot: async (onUnavailable) => {
+    const client = getAwbHttpClientOrNull();
+    if (!client) return null;
+    return fetchAwbCodexSubscriptionUsageSnapshot(
+      (method, params) => client.rpc<unknown>(method, params),
+      onUnavailable,
+    );
+  },
+  clearSnapshot: clearCodexAccountUsageSnapshot,
+  readCachedSnapshot: readCodexAccountUsageSnapshot,
+  recordSnapshot: recordCodexAccountUsageSnapshot,
+  onError: (err) => log.warn('awb codex subscription usage failed:',
+    err instanceof Error ? err.message : String(err)),
+});
+
+export function captureAwbCodexUsageOwner(): () => boolean {
+  return readAwbCodexAccountUsageSnapshot.captureIdentity();
 }
 
 /**

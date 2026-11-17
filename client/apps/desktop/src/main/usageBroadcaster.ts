@@ -335,6 +335,14 @@ export interface CodexAccountUsagePayload extends RateLimitSnapshot {
 }
 
 let codexAccountUsageOwner: string | null = null;
+let codexAccountUsageGeneration = 0;
+let codexAccountUsageWriteQueue: Promise<unknown> = Promise.resolve();
+
+function queueCodexAccountUsageWrite(write: () => Promise<unknown>): Promise<unknown> {
+  const pending = codexAccountUsageWriteQueue.catch(() => {}).then(write);
+  codexAccountUsageWriteQueue = pending;
+  return pending;
+}
 /**
  * 冷缓存 hydration 是否**成功读到过库**(读到空行也算)。
  *
@@ -391,6 +399,8 @@ function resetCodexAccountUsageCacheIfOwnerChanged(): void {
   const owner = currentAccountUsageOwner();
   if (owner === codexAccountUsageOwner) return;
   codexAccountUsageOwner = owner;
+  codexAccountUsageGeneration += 1;
+  codexAccountUsageLoadPromise = null;
   codexAccountUsageHydrated = false;
   codexAppServerBuckets = {};
   codexAppServerLatestBucketKey = null;
@@ -590,6 +600,7 @@ async function ensureCodexAccountUsageLoaded(): Promise<void> {
   resetCodexAccountUsageCacheIfOwnerChanged();
   if (codexAccountUsageHydrated) return;
   if (!codexAccountUsageLoadPromise) {
+    const generation = codexAccountUsageGeneration;
     // 句柄的清理必须放在 await 之后, 不能放进下面 IIFE 的 finally —— owner 缺失时
     // IIFE 会在首个 await 之前同步走完, 它 finally 里清掉的句柄随即被本行的赋值写回,
     // 之后 ensure 永远复用这个已 resolve 的 Promise, 再也不查库(hydrated 也就永远
@@ -601,6 +612,7 @@ async function ensureCodexAccountUsageLoaded(): Promise<void> {
           'SELECT snapshot FROM account_usage_snapshots WHERE agent_kind = ?',
           ['codex'],
         );
+        if (generation !== codexAccountUsageGeneration) return;
         // 读到库就算 hydrated(无行 = 确认库里本来就没有), 之后允许落库。置位放在
         // JSON.parse 之前: 损坏行解析失败仍应允许被新快照覆盖, 否则一条坏行会永久
         // 堵死写入。
@@ -636,18 +648,24 @@ async function ensureCodexAccountUsageLoaded(): Promise<void> {
       }
     })();
   }
+  const loading = codexAccountUsageLoadPromise;
   try {
-    await codexAccountUsageLoadPromise;
+    await loading;
   } finally {
-    // hydrated 仅在读成功时置位 —— 读失败清掉句柄即留下重试机会。
-    codexAccountUsageLoadPromise = null;
+    // 旧读取的收尾不能移除新身份正在等待的读取。
+    if (codexAccountUsageLoadPromise === loading) codexAccountUsageLoadPromise = null;
   }
 }
 
-export async function recordCodexAccountUsageSnapshot(snapshot: unknown): Promise<void> {
+export async function recordCodexAccountUsageSnapshot(
+  snapshot: unknown,
+  isCurrent: () => boolean = () => true,
+): Promise<void> {
   if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
-
+  resetCodexAccountUsageCacheIfOwnerChanged();
+  const generation = codexAccountUsageGeneration;
   await ensureCodexAccountUsageLoaded();
+  if (generation !== codexAccountUsageGeneration || !isCurrent()) return;
   // 按来源路由到自己的槽 —— 槽内 merge 保留原有的 windowless / 部分字段兜底
   // 语义, 但两个来源不再互相覆盖窗口(见本节头注释)。
   const incoming = snapshot as RateLimitSnapshot;
@@ -690,14 +708,15 @@ export async function recordCodexAccountUsageSnapshot(snapshot: unknown): Promis
   }
 
   try {
-    await getDbClient().exec(
+    const db = getDbClient();
+    await queueCodexAccountUsageWrite(() => db.exec(
       `INSERT INTO account_usage_snapshots (agent_kind, snapshot, updated_at)
        VALUES (?, ?, ?)
        ON CONFLICT(agent_kind) DO UPDATE SET
          snapshot = excluded.snapshot,
          updated_at = excluded.updated_at`,
       ['codex', JSON.stringify(payload), Date.now()],
-    );
+    ));
   } catch (err) {
     log.warn(
       'recordCodexAccountUsageSnapshot failed:',
@@ -708,6 +727,8 @@ export async function recordCodexAccountUsageSnapshot(snapshot: unknown): Promis
 
 export async function clearCodexAccountUsageSnapshot(): Promise<void> {
   resetCodexAccountUsageCacheIfOwnerChanged();
+  codexAccountUsageGeneration += 1;
+  codexAccountUsageLoadPromise = null;
   // clear 后库里的状态是已知的(行被删掉): 既不必再读库, 之后到达的快照也可正常落库。
   codexAccountUsageHydrated = true;
   codexAppServerBuckets = {};
@@ -716,10 +737,11 @@ export async function clearCodexAccountUsageSnapshot(): Promise<void> {
   broadcastCodexAccountUsage(null);
 
   try {
-    await getDbClient().exec(
+    const db = getDbClient();
+    await queueCodexAccountUsageWrite(() => db.exec(
       'DELETE FROM account_usage_snapshots WHERE agent_kind = ?',
       ['codex'],
-    );
+    ));
   } catch (err) {
     log.warn(
       'clearCodexAccountUsageSnapshot failed:',

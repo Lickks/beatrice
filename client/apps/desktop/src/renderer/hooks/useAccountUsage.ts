@@ -28,6 +28,9 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { getAwbUsageGeneration, useAwbUsageGeneration, watchAwbUsageIdentity } from './awbUsageIdentity';
+import { isAwbProductModeEnabled } from '../../shared/awbProductMode';
+
 import {
   CODEX_DEFAULT_LIMIT_BUCKET,
   UNSAFE_BUCKET_KEYS,
@@ -395,9 +398,20 @@ function ensureModuleSubscription(): void {
   const api = readUsageApi();
   if (!api?.onCodexAccountChanged) return;
   moduleSubscriptionInstalled = true;
-  api.onCodexAccountChanged((payload: unknown) => {
-    applyCodexAccountUsageSnapshot(payload, () => {});
+  let unsubscribe: (() => void) | undefined;
+  const bind = () => {
+    unsubscribe?.();
+    const generation = getAwbUsageGeneration();
+    unsubscribe = api.onCodexAccountChanged!((payload: unknown) => {
+      if (generation !== getAwbUsageGeneration()) return;
+      applyCodexAccountUsageSnapshot(payload, () => {});
+    });
+  };
+  watchAwbUsageIdentity(() => {
+    applyCodexAccountUsageSnapshot(null, () => {});
+    bind();
   });
+  bind();
 }
 
 /**
@@ -425,6 +439,8 @@ export function useAccountUsage(
   // 换号清空)不丢。非 codex 会话不装 —— 从没有 codex chip 消费过就没有可残留
   // 的缓存, 常驻监听纯属白耗(review 反馈)。
   if (vendorKey === 'codex') ensureModuleSubscription();
+  const identityGeneration = useAwbUsageGeneration(vendorKey === 'codex');
+  const snapshotGeneration = useRef(getAwbUsageGeneration());
   const [snapshot, setSnapshot] = useState<RateLimitSnapshot | null>(() =>
     vendorKey === 'codex' ? selectCodexSlot(quotaSource, modelId) : null,
   );
@@ -436,6 +452,7 @@ export function useAccountUsage(
   // out, 不会多一次渲染。
   const [bucketGeneration, setBucketGeneration] = useState(codexBucketTableGeneration);
   const reselect = useCallback(() => {
+    snapshotGeneration.current = getAwbUsageGeneration();
     setSnapshot(selectCodexSlot(quotaSource, modelIdRef.current));
     setBucketGeneration(codexBucketTableGeneration);
   }, [quotaSource]);
@@ -443,8 +460,9 @@ export function useAccountUsage(
   // Codex rate limits 是账号级数据, 不是 session 级数据。切回 Codex session /
   // 切模型时按新模型重新选桶(桶表已在缓存里, 无需等下一次 push)。
   useEffect(() => {
+    snapshotGeneration.current = identityGeneration;
     setSnapshot(vendorKey === 'codex' ? selectCodexSlot(quotaSource, modelId) : null);
-  }, [sessionId, vendorKey, quotaSource, modelId]);
+  }, [sessionId, vendorKey, quotaSource, modelId, identityGeneration]);
 
   // 陈旧转变是纯时间驱动的: 没有新 payload 时也要在到点那一刻重选一次, 否则
   // 常驻挂载的 chip 会一直显示已过期的促销桶(review 反馈)。
@@ -471,10 +489,11 @@ export function useAccountUsage(
     if (!api?.getAccount) return;
 
     let cancelled = false;
+    const generation = getAwbUsageGeneration();
     void api
       .getAccount('codex')
       .then((persisted) => {
-        if (cancelled) return;
+        if (cancelled || generation !== getAwbUsageGeneration()) return;
         applyCodexAccountUsageSnapshot(
           persisted,
           reselect,
@@ -488,7 +507,7 @@ export function useAccountUsage(
     return () => {
       cancelled = true;
     };
-  }, [vendorKey, quotaSource, reselect]);
+  }, [vendorKey, quotaSource, reselect, identityGeneration]);
 
   useEffect(() => {
     if (vendorKey !== 'codex') return;
@@ -496,18 +515,20 @@ export function useAccountUsage(
     if (!api?.onCodexAccountChanged) return;
 
     let cancelled = false;
+    const generation = getAwbUsageGeneration();
     const unsubscribe = api.onCodexAccountChanged((payload: unknown) => {
-      if (cancelled) return;
+      if (cancelled || generation !== getAwbUsageGeneration()) return;
       applyCodexAccountUsageSnapshot(payload, reselect);
     });
     return () => {
       cancelled = true;
       unsubscribe();
     };
-  }, [vendorKey, quotaSource, reselect]);
+  }, [vendorKey, quotaSource, reselect, identityGeneration]);
 
   useEffect(() => {
-    if (vendorKey !== 'codex' || !sessionId) return;
+    // AWB 的逐轮额度由 main 校验节点归属后统一广播；不再消费未带归属的原始事件。
+    if (isAwbProductModeEnabled() || vendorKey !== 'codex' || !sessionId) return;
     const api = (window as unknown as {
       electronAPI?: {
         maker?: {
@@ -541,5 +562,5 @@ export function useAccountUsage(
     };
   }, [sessionId, vendorKey, quotaSource, reselect]);
 
-  return snapshot;
+  return snapshotGeneration.current === identityGeneration ? snapshot : null;
 }

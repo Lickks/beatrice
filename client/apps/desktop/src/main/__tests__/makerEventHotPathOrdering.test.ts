@@ -23,6 +23,24 @@ const goalStorageSourcePath = resolve(__dirname, '..', 'goal-host', 'storage.ts'
 const goalStorageSource = readFileSync(goalStorageSourcePath, 'utf8').replace(/\r\n?/g, '\n');
 
 describe('maker:event hot path ordering', () => {
+  it('旧节点的额度推送不落库，迁移后沿用的会话会改查当前节点', () => {
+    const start = source.indexOf('      if (pendingCodexAccountUsageSnapshot) {');
+    const end = source.indexOf('      // 每 turn 结束累加', start);
+    const code = transpileModule(source.slice(start, end), {
+      compilerOptions: { target: ScriptTarget.ES2022 },
+    }).outputText;
+    const apply = new Function('pendingCodexAccountUsageSnapshot', 'isCodexUsageOwnerCurrent',
+      'recordCodexAccountUsageSnapshot', 'triggerCodexAccountUsageRefresh', code);
+    const record = vi.fn();
+    const refresh = vi.fn();
+    const snapshot = { primary: { usedPercent: 42 } };
+    apply(snapshot, () => false, record, refresh);
+    expect(record).not.toHaveBeenCalled();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    const current = () => true;
+    apply(snapshot, current, record, refresh);
+    expect(record).toHaveBeenCalledWith(snapshot, current);
+  });
   it('does not read the guarded Maker during account-boundary remote refresh', () => {
     const start = source.indexOf('refreshRemoteCodexMcpOnTurnSettledHolder = (sessionId: string): void => {');
     const prefix = source.slice(start, source.indexOf('    const remoteHostId', start));

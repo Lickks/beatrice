@@ -26,10 +26,13 @@ const H = vi.hoisted(() => {
     FakeInvalidAwbControlPlaneUrlError,
     ipcMainHandlers,
     // 持久化状态的受控替身;每个用例自己摆当前值。
+    credentialsChanged: null as (() => void) | null,
+    snapshots: [] as unknown[],
     storedPrevious: null as {
       operator: string;
       controlPlaneUrl?: string;
       nodeAccessToken?: string;
+      nodeId?: string;
     } | null,
     sessionMode: 'local' as 'local' | 'signed-out',
     invalidateSession: vi.fn<(reason: string) => Promise<void>>(async () => {}),
@@ -55,7 +58,7 @@ const H = vi.hoisted(() => {
 });
 
 vi.mock('electron', () => ({
-  BrowserWindow: { getAllWindows: () => [] },
+  BrowserWindow: { getAllWindows: () => [{ isDestroyed: () => false, webContents: { isDestroyed: () => false, send: (_channel: string, snapshot: unknown) => H.snapshots.push(snapshot) } }] },
   dialog: {},
   ipcMain: {
     handle: vi.fn((channel: string, fn: (e: unknown, ...args: unknown[]) => unknown) => {
@@ -101,10 +104,11 @@ vi.mock('../store.js', () => ({
       operator: null,
       controlPlaneUrl: H.storedLastControlPlaneUrl ?? '',
     },
+  onAwbSessionCredentialsChanged: (cb: () => void) => { H.credentialsChanged = cb; return () => {}; },
   markAwbError: vi.fn(),
   markAwbOk: vi.fn(),
   readAwbSessionCredentials: () => H.storedPrevious,
-  readAwbPublic: vi.fn(),
+  readAwbPublic: () => ({ configured: !!H.storedPrevious, operator: H.storedPrevious?.operator ?? null, nodeId: H.storedPrevious?.nodeId ?? null }),
   readAwbState: () => ({ lastControlPlaneUrl: H.storedLastControlPlaneUrl }),
   readAwbTerminalTabsOwner: () => H.storedTerminalTabsOwner,
   resolveAwbControlPlaneUrl: (
@@ -199,6 +203,15 @@ beforeEach(() => {
   H.storedLastControlPlaneUrl = null;
   H.storedTerminalTabsOwner = null;
   H.sessionMode = 'local';
+  H.snapshots.length = 0;
+});
+
+describe('迁移换票的节点身份通知', () => {
+  it('自动换票保存了新节点后立即广播，额度不等轮询才发现迁移', () => {
+    H.storedPrevious = { operator: 'marcus', nodeId: 'codex-node' };
+    H.credentialsChanged!();
+    expect(H.snapshots).toEqual([{ configured: true, operator: 'marcus', nodeId: 'codex-node' }]);
+  });
 });
 
 describe('expireAwbSession（登录态被 Server 作废的统一入口）', () => {

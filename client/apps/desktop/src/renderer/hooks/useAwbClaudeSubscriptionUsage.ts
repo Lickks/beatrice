@@ -17,6 +17,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+import { getAwbUsageGeneration, watchAwbUsageIdentity } from './awbUsageIdentity';
+
 import type {
   ClaudeExtraUsageSnapshot,
   ClaudeMyQuotaWindow,
@@ -191,6 +193,7 @@ function isDocumentVisible(): boolean {
 
 async function fetchOnce(): Promise<void> {
   if (inflight) return inflight;
+  const generation = getAwbUsageGeneration();
   const force = forceNext;
   forceNext = false;
   const p = (async () => {
@@ -200,6 +203,7 @@ async function fetchOnce(): Promise<void> {
         throw new Error('AWB bridge unavailable');
       }
       const snap = await api.get();
+      if (generation !== getAwbUsageGeneration()) return;
       if (!snap?.configured) {
         shared.snapshot = null;
         shared.available = false;
@@ -209,6 +213,7 @@ async function fetchOnce(): Promise<void> {
         return;
       }
       const res = await api.rpc('claude_subscription_usage', force ? { force: true } : {});
+      if (generation !== getAwbUsageGeneration()) return;
       const raw = (res as { result?: unknown })?.result ?? res;
       const parsed = parseAwbClaudeSubscriptionUsage(raw);
       const previous = shared.snapshot;
@@ -225,6 +230,7 @@ async function fetchOnce(): Promise<void> {
       lastFetchedAt = Date.now();
       notify();
     } catch (e) {
+      if (generation !== getAwbUsageGeneration()) return;
       shared.reason = e instanceof Error ? e.message : 'error';
       shared.status = 'error';
       if (!shared.snapshot) shared.available = false;
@@ -235,6 +241,24 @@ async function fetchOnce(): Promise<void> {
   });
   inflight = p;
   return p;
+}
+
+let identityListenerBound = false;
+function ensureIdentityListener(): void {
+  if (identityListenerBound) return;
+  identityListenerBound = true;
+  watchAwbUsageIdentity(() => {
+    shared.snapshot = null;
+    shared.available = false;
+    shared.reason = null;
+    shared.status = 'idle';
+    inflight = null;
+    lastFetchedAt = 0;
+    forceNext = false;
+    pendingFetchOnVisible = false;
+    notify();
+    ensureStarted();
+  });
 }
 
 /** 需要新数据吗:从未拉过、已被强制、或已超过轮询窗口。 */
@@ -298,6 +322,8 @@ export function useAwbClaudeSubscriptionUsage(
     ensureVisibilityListener();
     listeners.add(sync);
     refCount += 1;
+    ensureIdentityListener();
+    sync();
     ensureStarted();
     return () => {
       listeners.delete(sync);

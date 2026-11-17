@@ -581,7 +581,7 @@ import {
 } from '../../shared/regionalMoney.js';
 import { currentLedgerCurrency } from '../usage/ledgerCurrency.js';
 import { CURRENT_CINDY_REGION } from '../../shared/brandRegion.js';
-import { triggerClaudeSubscriptionUsageRefresh, triggerCodexAccountUsageRefresh } from './usage.js';
+import { captureAwbCodexUsageOwner, triggerClaudeSubscriptionUsageRefresh, triggerCodexAccountUsageRefresh } from './usage.js';
 import {
   rebroadcastCodexTodayUsage,
   rebroadcastTodaySpend,
@@ -4012,6 +4012,10 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
     existing.session.setInteractionListener(null);
   }
   advanceSessionTurnBoundaryGeneration(session.id);
+  const isCodexUsageOwnerCurrent = session.agentKind === 'codex'
+    && isAwbBackedSession(session.workDir, session.remoteHostId)
+    ? captureAwbCodexUsageOwner()
+    : () => true;
   const registration: WiredSessionRegistration = { session, disposers: [] };
   wiredSessionsById.set(session.id, registration);
 
@@ -4994,7 +4998,12 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
         );
       }
       if (pendingCodexAccountUsageSnapshot) {
-        recordCodexAccountUsageSnapshot(pendingCodexAccountUsageSnapshot);
+        if (isCodexUsageOwnerCurrent()) {
+          recordCodexAccountUsageSnapshot(pendingCodexAccountUsageSnapshot, isCodexUsageOwnerCurrent);
+        } else {
+          // 迁移后沿用的 Session 也只能向当前节点重新查，不能给旧推送换个归属。
+          triggerCodexAccountUsageRefresh();
+        }
       }
       // 每 turn 结束累加 daily_spend 表 + 广播给 renderer 右下角"今日 $X.XX" chip。
       // 这些统计 side effect 必须在 EVENT broadcast 之后，避免同步 SQLite 或额外

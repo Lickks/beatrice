@@ -134,11 +134,12 @@ export function codexWebUsageResponseToSnapshot(
  *
  * `rpc` 由调用方注入(main/maker-ipc/usage.ts 用 AwbHttpClient.rpc 绑定),本文件
  * 不直接依赖 AWB 会话/凭证基建,保持与 fetchCodexWebUsageSnapshot 同等的可测试性。
- * 节点代查不到对象(网关模式下没有订阅事实)或请求失败都归为正常空态,不抛错——
- * 这不是认证失败,调用方不需要走 CodexWebUsageUnauthorizedError 的清缓存分支。
+ * 明确没有订阅时调用 onUnavailable 清掉旧窗口；临时查询失败返回 null，
+ * 由调用方决定是否保留当前节点的快照。
  */
 export async function fetchAwbCodexSubscriptionUsageSnapshot(
   rpc: (method: string, params?: Record<string, unknown>) => Promise<unknown>,
+  onUnavailable: () => void = () => {},
 ): Promise<RateLimitSnapshot | null> {
   let raw: unknown;
   try {
@@ -150,6 +151,11 @@ export async function fetchAwbCodexSubscriptionUsageSnapshot(
     return null;
   }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const result = raw as { available?: boolean; reason?: string };
+  if (result.available === false) {
+    if (result.reason === 'gateway_mode_no_subscription') onUnavailable();
+    return null;
+  }
   const snapshot = codexWebUsageResponseToSnapshot(raw as CodexWebUsageResponse);
   // 节点读的是平台登录的 account/rateLimits/read,和 daemon 每轮推的
   // account/rateLimits/updated 是同一个账号同一个桶:记进 app-server 槽,

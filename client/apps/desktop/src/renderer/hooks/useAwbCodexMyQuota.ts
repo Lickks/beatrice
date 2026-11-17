@@ -9,12 +9,17 @@ import { useEffect, useState } from 'react';
 
 import type { ClaudeMyQuotaWindow } from '../../shared/claudeSubscriptionUsage';
 import { parseMyQuota } from './useAwbClaudeSubscriptionUsage';
+import { getAwbUsageGeneration, useAwbUsageGeneration } from './awbUsageIdentity';
 
 export function useAwbCodexMyQuota(
   enabled: boolean,
   turnKey: string | null,
 ): ClaudeMyQuotaWindow | null {
-  const [myQuota, setMyQuota] = useState<ClaudeMyQuotaWindow | null>(null);
+  const generation = useAwbUsageGeneration(enabled);
+  const [state, setState] = useState<{ generation: number; quota: ClaudeMyQuotaWindow | null }>(
+    { generation, quota: null },
+  );
+  const setMyQuota = (quota: ClaudeMyQuotaWindow | null) => setState({ generation, quota });
 
   useEffect(() => {
     if (!enabled) {
@@ -27,7 +32,7 @@ export function useAwbCodexMyQuota(
     api
       .rpc('codex_subscription_usage', {})
       .then((res) => {
-        if (cancelled) return;
+        if (cancelled || generation !== getAwbUsageGeneration()) return;
         const raw = (res as { result?: unknown })?.result ?? res;
         setMyQuota(parseMyQuota((raw as { myQuota?: unknown } | null)?.myQuota));
       })
@@ -37,7 +42,7 @@ export function useAwbCodexMyQuota(
     return () => {
       cancelled = true;
     };
-  }, [enabled, turnKey]);
+  }, [enabled, turnKey, generation]);
 
-  return myQuota;
+  return enabled && state.generation === generation ? state.quota : null;
 }
