@@ -194,7 +194,9 @@
     "unused": "· 未被工作流使用",
     "moveUp": "上移",
     "moveDown": "下移",
-    "reorder": "拖动排序 {{name}}"
+    "reorder": "拖动排序 {{name}}",
+    "nameTooLong": "名称最多 {{max}} 个字。",
+    "descriptionTooLong": "描述最多 {{max}} 个字。"
   },
   "templates": {
     "delivery": {

@@ -479,6 +479,54 @@ describe('EmployeesPage', () => {
     expect(screen.queryByText(/already exists/)).toBeNull();
   });
 
+  it('名称、描述超限不静默截断：照实显示字数，超限给提示并禁用创建；并发超范围不夹取', async () => {
+    routes({
+      '/team/v1/spaces/s1/employees': [],
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/spaces/s1/skills': [],
+    });
+    at('/team/s1/employees?new');
+    await screen.findByLabelText('form.name');
+    const name = screen.getByLabelText('form.name') as HTMLInputElement;
+    const desc = screen.getByLabelText('form.description') as HTMLTextAreaElement;
+    const concurrency = screen.getByLabelText('form.concurrency') as HTMLInputElement;
+    const submit = screen.getByRole('button', { name: 'create.submit' }) as HTMLButtonElement;
+    pickAvatar();
+    fireEvent.change(name, { target: { value: 'n'.repeat(129) } });
+    expect(name.value).toHaveLength(129);
+    expect(name.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText('129 / 128')).toBeTruthy();
+    expect(screen.getByText('form.nameTooLong')).toBeTruthy();
+    expect(submit.disabled).toBe(true);
+    fireEvent.change(name, { target: { value: 'Bot' } });
+    expect(screen.queryByText('form.nameTooLong')).toBeNull();
+    expect(submit.disabled).toBe(false);
+
+    fireEvent.change(desc, { target: { value: 'd'.repeat(256) } });
+    expect(desc.value).toHaveLength(256);
+    expect(screen.getByText('256 / 255')).toBeTruthy();
+    expect(screen.getByText('form.descriptionTooLong')).toBeTruthy();
+    expect(submit.disabled).toBe(true);
+    fireEvent.change(desc, { target: { value: 'd'.repeat(255) } });
+    expect(submit.disabled).toBe(false);
+
+    // 并发：60 不夹成 50，也不发出去；0 同理；合法值照常
+    fireEvent.change(concurrency, { target: { value: '60' } });
+    expect(concurrency.value).toBe('60');
+    expect(screen.getByText('form.concurrencyRange')).toBeTruthy();
+    expect(submit.disabled).toBe(true);
+    fireEvent.change(concurrency, { target: { value: '0' } });
+    expect(concurrency.value).toBe('0');
+    expect(submit.disabled).toBe(true);
+    fireEvent.change(concurrency, { target: { value: '12' } });
+    expect(screen.queryByText('form.concurrencyRange')).toBeNull();
+    expect(submit.disabled).toBe(false);
+    fireEvent.click(submit);
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    expect(api.post.mock.calls[0][1]).toMatchObject({ max_concurrent: 12 });
+  });
+
   it('shows server errors in Chinese with the raw message only as a tooltip', async () => {
     routes({ '/team/v1/spaces/s1/employees': [], '/team/v1/spaces/s1/members': MEMBERS, '/team/v1/spaces/s1/skills': [] });
     api.post.mockRejectedValue(new TeamApiError('your account has no home execution node', 'team_no_home_node', 400));

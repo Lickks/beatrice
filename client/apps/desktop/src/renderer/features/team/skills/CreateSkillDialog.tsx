@@ -19,6 +19,7 @@ import { notifySkippedDirs } from '@/lib/folderSkippedDirsNotice';
 
 import { decodeTeamError, teamApi } from '../api';
 import { ActorField, actorOption } from '../components/ActorField';
+import { LengthLimit, overLength } from '../components/LengthLimit';
 import { teamQueryClient } from '../query/client';
 import { employeeListOptions } from '../query/queries';
 import { useSpace } from '../spaces/useSpace';
@@ -46,6 +47,8 @@ interface LocalSkill {
   provider: string;
   path: string;
 }
+
+const SKILL_NAME_MAX = 128;
 
 export function CreateSkillDialog({
   open,
@@ -198,18 +201,21 @@ function ManualForm({ spaceId, onDone, onCancel }: FormProps) {
     }
   };
   const emptyContent = !content.trim();
+  // 与服务端 skills.py 的 MAX_NAME 一致；超了不截断，写明字数并禁用创建
+  const nameTooLong = overLength(name, SKILL_NAME_MAX);
 
   return (
     <>
       <div className="flex flex-col gap-4">
-        <FormField label={t('fields.name')} error={nameError}>
+        <FormField label={t('fields.name')} error={nameError || (nameTooLong ? t('fields.nameTooLong', { max: SKILL_NAME_MAX }) : undefined)}>
           {(control) => (
-            <Input {...control} autoFocus value={name} maxLength={128} onChange={(v) => {
+            <Input {...control} autoFocus value={name} onChange={(v) => {
               setName(v);
               setNameError('');
             }} />
           )}
         </FormField>
+        <LengthLimit value={name} max={SKILL_NAME_MAX} />
         <FormField label={t('fields.description')}>
           {(control) => <Input {...control} value={description} onChange={setDescription} />}
         </FormField>
@@ -221,7 +227,7 @@ function ManualForm({ spaceId, onDone, onCancel }: FormProps) {
         </FormField>
       </div>
       <ErrorLine text={error} />
-      <Footer onCancel={onCancel} submit={() => void submit()} busy={busy} disabled={!name.trim() || emptyContent || !!nameError}
+      <Footer onCancel={onCancel} submit={() => void submit()} busy={busy} disabled={!name.trim() || emptyContent || nameTooLong || !!nameError}
         label={t('create.manual.submit')} reason={emptyContent ? t('create.manual.contentRequired') : undefined} />
     </>
   );

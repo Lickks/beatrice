@@ -209,7 +209,9 @@
     "unused": "· 어떤 워크플로도 사용하지 않음",
     "moveUp": "위로 이동",
     "moveDown": "아래로 이동",
-    "reorder": "{{name}} 순서 변경"
+    "reorder": "{{name}} 순서 변경",
+    "nameTooLong": "이름은 {{max}}자까지 입력할 수 있습니다.",
+    "descriptionTooLong": "설명은 {{max}}자까지 입력할 수 있습니다."
   },
   "templates": {
     "delivery": {

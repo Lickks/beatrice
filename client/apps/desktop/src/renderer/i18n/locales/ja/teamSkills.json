@@ -34,7 +34,8 @@
   "fields": {
     "name": "名前",
     "description": "説明",
-    "content": "SKILL.md"
+    "content": "SKILL.md",
+    "nameTooLong": "名前は {{max}} 文字までです。"
   },
   "common": {
     "cancel": "キャンセル"
