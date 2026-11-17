@@ -83,6 +83,29 @@ def test_update_settings_admin_only_and_slug_immutable() -> None:
     assert "space:updated" in [e["type"] for e in _events(h, carol)]
 
 
+def test_space_settings_only_accept_known_keys() -> None:
+    h = TeamHarness()
+    alice = h.add_user("alice")
+    sid = _new(h, alice)["id"]
+    url = f"/team/v1/spaces/{sid}"
+    # 前端和 Server 各处读写过的全部空间设置键都要收
+    known = {
+        "auto_archive_days": 7, "system_wakeup_child_done": False,
+        "system_wakeup_child_done_instruction": "wrap up", "vcs_pr_sidebar": False, "vcs_auto_link": False,
+        "vcs_co_author": False, "pr_merge_status": "qa",
+    }
+    for key, value in known.items():
+        r = h.client.patch(url, json={"settings": {key: value}}, headers=alice["headers"])
+        assert r.status_code == 200, (key, r.text)
+    r = h.client.patch(url, json={"settings": {"vcs_co_authr": False}}, headers=alice["headers"])
+    assert (r.status_code, r.json()["code"]) == (400, "team_settings_invalid")
+    r = h.client.patch(url, json={"settings": {"system_wakeup_child_done": True, "no_such_switch": None}},
+                       headers=alice["headers"])
+    assert (r.status_code, r.json()["code"]) == (400, "team_settings_invalid")
+    got = h.client.get(url, headers=alice["headers"]).json()["result"]
+    assert got["settings"] == known
+
+
 def test_space_icon_text_or_uploaded_image(object_store) -> None:
     """空间图标：表情 / 短文字原样存；上传的图转存对象存储（列里只留引用），读回仍是 data URL；不收外链。"""
     import base64
@@ -199,6 +222,35 @@ def test_role_matrix() -> None:
     assert h.client.delete(f"/team/v1/spaces/{sid}/members/{y['id']}", headers=admin["headers"]).status_code == 404
     # 删空间只有 owner
     assert h.client.delete(f"/team/v1/spaces/{sid}", headers=admin["headers"]).status_code == 403
+
+
+def test_disabled_account_cannot_be_promoted_by_team_admin() -> None:
+    h = TeamHarness()
+    alice, bob = h.add_user("alice"), h.add_user("bob")
+    sid = _new(h, alice)["id"]
+    assert _add(h, alice, sid, bob).status_code == 200
+    h.store.update_user(bob["id"], active=False)
+    r = _role(h, alice, sid, bob, "admin")
+    assert (r.status_code, r.json()["code"]) == (404, "team_user_not_found")
+    assert _role(h, alice, sid, bob, "owner").json()["code"] == "team_user_not_found"
+
+    h.store.update_user(bob["id"], active=True)
+    assert _role(h, alice, sid, bob, "admin").status_code == 200
+    h.store.update_user(bob["id"], active=False)
+    # 已经在空间里的人，降级不要求启用
+    assert _role(h, alice, sid, bob, "member").status_code == 200
+
+
+def test_member_role_change_records_space_activity_as_the_actor() -> None:
+    h = TeamHarness()
+    alice, bob = h.add_user("alice"), h.add_user("bob")
+    sid = _new(h, alice)["id"]
+    assert _add(h, alice, sid, bob).status_code == 200
+    assert _role(h, alice, sid, bob, "admin").status_code == 200
+    with h.ctx.session() as s:
+        acts = list(s.scalars(select(tm.TeamActivity).where(tm.TeamActivity.action == "member_role_changed")))
+    assert [(a.space_id, a.issue_id, a.actor_type, a.actor_id, a.details_json) for a in acts] == [
+        (sid, None, "member", alice["id"], {"user_id": bob["id"], "from_role": "member", "to_role": "admin"})]
 
 
 def test_last_owner_protection() -> None:

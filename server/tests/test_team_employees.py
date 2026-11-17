@@ -47,6 +47,17 @@ def _drafting(reply: Any) -> Any:
     return handler
 
 
+#: 各引擎的模型目录（节点 team_models 的回复）：改模型、换引擎都要落在这份目录里
+CATALOGS = {
+    "claude": DRAFT_CATALOG,
+    "codex": {"models": [{"id": "gpt-x", "display_name": "GPT X", "default_effort": "low"}], "default_model": "gpt-x"},
+}
+
+
+def _catalogs(node_id: str, method: str, params: dict) -> Any:
+    return CATALOGS[params["engine"]] if method == "team_models" else {"ok": True}
+
+
 def _events(h: TeamHarness, user: dict, kind: str) -> list[dict]:
     events = h.events_for(user)
     return [e for e in events if e["type"] == kind]
@@ -152,7 +163,7 @@ def test_view_manage_invoke_matrix() -> None:
 
 
 def test_only_owner_changes_access_admin_can_edit_rest() -> None:
-    h = TeamHarness()
+    h = TeamHarness(node_handler=_catalogs)
     owner, creator = h.add_user("owner"), h.add_user("creator")
     sid = _space(h, owner)
     _add(h, owner, sid, creator)
@@ -671,7 +682,7 @@ def test_update_employee_service_for_tools() -> None:
 
 
 def test_model_is_required_on_update_and_engine_switch() -> None:
-    h = TeamHarness()
+    h = TeamHarness(node_handler=_catalogs)
     alice = h.add_user("alice")
     sid = _space(h, alice)
     emp = _emp(h, alice, sid, effort="high")
@@ -687,6 +698,37 @@ def test_model_is_required_on_update_and_engine_switch() -> None:
     assert (after["engine"], after["model"], after["effort"]) == ("codex", "gpt-x", "low")
     after = patch(engine="claude", model="m2").json()["result"]
     assert (after["engine"], after["model"], after["effort"]) == ("claude", "m2", "")
+
+
+def test_update_model_must_be_in_the_catalog_of_the_engine() -> None:
+    import pytest
+
+    from awb_cp.team.core import TeamError
+
+    h = TeamHarness(node_handler=_catalogs)
+    alice = h.add_user("alice")
+    sid = _space(h, alice)
+    emp = _emp(h, alice, sid)
+    url = f"/team/v1/employees/{emp['id']}"
+
+    def patch(**body: Any) -> Any:
+        return h.client.patch(url, json=body, headers=alice["headers"])
+
+    r = patch(model="nope")
+    assert (r.status_code, r.json()["code"]) == (400, "team_employee_model_invalid")
+    assert patch(model="m2").json()["result"]["model"] == "m2"
+    # 换引擎：按变更后的引擎查目录，m2 不在 codex 的目录里
+    r = patch(engine="codex", model="m2")
+    assert (r.status_code, r.json()["code"]) == (400, "team_employee_model_invalid")
+    after = patch(engine="codex", model="gpt-x").json()["result"]
+    assert (after["engine"], after["model"]) == ("codex", "gpt-x")
+    assert patch(model="m1").json()["code"] == "team_employee_model_invalid"
+    # MCP 工具走的服务函数同样校验
+    svc = h.ctx.services["employees"]
+    with pytest.raises(TeamError) as err:
+        with h.ctx.session() as session:
+            svc.update_employee(session, h.ctx, emp["id"], actor_user_id=alice["id"], fields={"model": "nope"})
+    assert err.value.code == "team_employee_model_invalid"
 
 
 def _get(h: TeamHarness, actor: dict, employee_id: str) -> dict:

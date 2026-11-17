@@ -1370,7 +1370,8 @@ _RESOURCE_PROPS = {
               "becomes user@host (with :port when not 22)"),
     "secret": _p("string", "ssh only: the password, or the private key text. Required when adding, and when changing "
                  "the host, port, user or auth; leave it out to keep the saved one. Never returned. Only team-space "
-                 "owners / admins and the project lead can add or change an ssh machine; it logs in once with these "
+                 "owners / admins and the project's lead when that lead is a person (a digital employee lead cannot) "
+                 "can add or change an ssh machine; it logs in once with these "
                  "details and saves nothing if that fails (team_ssh_login_failed)"),
     "label": _p("string", "Display label"),
 }
@@ -1641,7 +1642,8 @@ def project_workflow_get(session: Session, ctx: TeamContext, ident: RunIdentity,
 
 @_tool("project_workflow_set", "workflow", "Switch a project to another workflow, or back to default (multica "
        "project workflow set). Issues on statuses the new workflow lacks need status_mapping; try dry_run first. "
-       "Nothing is reassigned and no run starts. Team-space owners / admins and the project lead only.", {
+       "Nothing is reassigned and no run starts. Team-space owners / admins, or the project's lead when that lead is "
+       "a person (a digital employee lead cannot switch it).", {
            "project": _PROJECT_REF, "workflow": _WORKFLOW_REF, "status_mapping": _STATUS_MAPPING, "dry_run": _DRY_RUN,
        }, required=("project", "workflow"))
 def project_workflow_set(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:

@@ -245,6 +245,9 @@ def test_engine_and_allow_manage_through_update() -> None:
     from test_team_solo_tools import SoloEnv
 
     e = SoloEnv()
+    prev = e.h.node_handler  # codex 的模型目录：换引擎时新模型要在里面
+    e.h.node_handler = lambda node_id, method, params: (
+        {"models": [{"id": "gpt-x"}], "default_model": "gpt-x"} if method == "team_models" else prev(node_id, method, params))
     solo, sp = e.solo_token(), {"space": e.space, "employee_id": e.emp}
     r = e.call(solo, "employee_update", {**sp, "engine": "codex"})
     assert r.status_code == 400 and r.json()["code"] == "team_employee_invalid"  # 换引擎要带模型

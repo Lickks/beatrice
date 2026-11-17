@@ -175,6 +175,33 @@ def test_sole_owner_suspended_is_rescued_by_promoting_member(cp: Cp) -> None:
     assert alice["id"] not in [m["user_id"] for m in members]
 
 
+def test_disabled_account_cannot_be_promoted_but_can_be_demoted(cp: Cp) -> None:
+    alice, bob = cp.user("alice"), cp.user("bob")
+    sid = cp.space(alice)
+    cp.ok("admin_team_member_set", space_id=sid, user_id=bob["id"], role="member")
+    cp.store.update_user(bob["id"], active=False)
+    assert cp.code("admin_team_member_set", space_id=sid, user_id=bob["id"], role="admin") == "team_user_not_found"
+    assert cp.code("admin_team_member_set", space_id=sid, user_id=bob["id"], role="owner") == "team_user_not_found"
+
+    cp.store.update_user(bob["id"], active=True)
+    cp.ok("admin_team_member_set", space_id=sid, user_id=bob["id"], role="owner")
+    cp.store.update_user(bob["id"], active=False)
+    # 已经在空间里的人，降级不要求启用
+    assert cp.ok("admin_team_member_set", space_id=sid, user_id=bob["id"], role="admin")["role"] == "admin"
+    assert cp.ok("admin_team_member_set", space_id=sid, user_id=bob["id"], role="member")["role"] == "member"
+
+
+def test_member_role_change_records_space_activity_as_system(cp: Cp) -> None:
+    alice, bob = cp.user("alice"), cp.user("bob")
+    sid = cp.space(alice)
+    cp.ok("admin_team_member_set", space_id=sid, user_id=bob["id"], role="member")
+    cp.ok("admin_team_member_set", space_id=sid, user_id=bob["id"], role="admin")
+    with cp.ctx.session() as s:
+        acts = list(s.scalars(select(tm.TeamActivity).where(tm.TeamActivity.action == "member_role_changed")))
+    assert [(a.space_id, a.issue_id, a.actor_type, a.actor_id, a.details_json) for a in acts] == [
+        (sid, None, "system", "", {"user_id": bob["id"], "from_role": "member", "to_role": "admin"})]
+
+
 def test_sole_owner_ignores_inactive_co_owner(cp: Cp) -> None:
     alice, bob = cp.user("alice"), cp.user("bob")
     sid = cp.space(alice)

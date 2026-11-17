@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import uuid
 from typing import Any
@@ -14,9 +15,13 @@ SECRET = "glpat-very-secret-value"
 MCP_SECRET = "mcp-header-token-xyz"
 
 
+def _catalog(node_id: str, method: str, params: dict) -> Any:
+    return {"models": [{"id": "m1"}, {"id": "m2"}], "default_model": "m1"} if method == "team_models" else {"ok": True}
+
+
 class Env:
     def __init__(self) -> None:
-        self.h = h = TeamHarness()
+        self.h = h = TeamHarness(node_handler=_catalog)
         self.alice, self.bob, self.carol = h.add_user("alice"), h.add_user("bob"), h.add_user("carol")
         r = h.client.post("/team/v1/spaces", json={"name": "Acme", "slug": "acme", "issue_prefix": "ACM"},
                           headers=self.alice["headers"])
@@ -203,7 +208,10 @@ def test_permissions_and_paging() -> None:
 def test_avatar_change_is_recorded_as_fingerprint_only() -> None:
     e = Env()
     path = f"/team/v1/employees/{e.emp}"
-    first, second = "data:image/png;base64," + "A" * 4000, "data:image/png;base64," + "B" * 4000
+    # 真 PNG 文件头 + 内容：头像要过魔数校验；内容里不能出现 x / y 串，好检查记录里没有原图
+    png = b"\x89PNG\r\n\x1a\n"
+    first = "data:image/png;base64," + base64.b64encode(png + b"x" * 4000).decode()
+    second = "data:image/png;base64," + base64.b64encode(png + b"y" * 4000).decode()
     e.ok("PATCH", path, e.alice, {"avatar": first})
     e.ok("PATCH", path, e.alice, {"avatar": first})  # 原样再存：不记
     e.ok("PATCH", path, e.alice, {"avatar": second})
@@ -211,7 +219,7 @@ def test_avatar_change_is_recorded_as_fingerprint_only() -> None:
     assert len(rows) == 2, rows
     assert rows[0]["old"] != rows[0]["new"] and rows[0]["old"] and rows[0]["new"]
     blob = json.dumps(rows) + json.dumps([ev for ev in e.h.events_for(e.alice) if ev["type"] == "employee_revision:created"])
-    assert "AAAA" not in blob and "BBBB" not in blob and "base64" not in blob
+    assert "base64" not in blob and first not in blob and second not in blob
 
 
 def test_library_mcp_changes_are_recorded_by_name_without_config() -> None:
