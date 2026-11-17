@@ -395,6 +395,7 @@ class ControlStore:
         self._add_missing_team_columns()
         self._add_missing_team_indexes()
         self._recolor_builtin_statuses()
+        self._backfill_platform_details()
         if workflow_owner_missing:
             self._backfill_workflow_owners()
         if employee_number_missing:
@@ -464,6 +465,23 @@ class ControlStore:
                 fixed = username[:1].upper() + username[1:]
                 if display_name == username and fixed != username:
                     session.execute(text("UPDATE users SET display_name = :d WHERE id = :id"), {"d": fixed, "id": user_id})
+
+    def _backfill_platform_details(self) -> None:
+        """平台写的时间线 / 评论（details_json 为空）按英文模板解析出文案 key + 参数补上；解析不了的（人和员工交的审计、
+        评估摘要这类不是平台句子的）记成 ``{}``，下次启动不再重扫，界面照旧显示 content。可重入。"""
+        from awb_cp.team.platform_text import legacy_comment_details, legacy_goal_details
+
+        with self._session() as session:
+            for row_id, event, content in session.execute(text(
+                    "SELECT id, event, content FROM team_goal_updates WHERE kind = 'system' AND details_json IS NULL")).all():
+                details = legacy_goal_details(event, content) or {}
+                session.execute(text("UPDATE team_goal_updates SET details_json = :d WHERE id = :id"),
+                                {"d": json.dumps(details, ensure_ascii=False), "id": row_id})
+            for row_id, content in session.execute(text(
+                    "SELECT id, content FROM team_comments WHERE author_type = 'system' AND details_json IS NULL")).all():
+                details = legacy_comment_details(content) or {}
+                session.execute(text("UPDATE team_comments SET details_json = :d WHERE id = :id"),
+                                {"d": json.dumps(details, ensure_ascii=False), "id": row_id})
 
     def _recolor_builtin_statuses(self) -> None:
         """内置状态还是旧默认色的改成现在的默认色（状态六色表，ADR-0037）；用户改过颜色的不动。可重入。"""

@@ -319,6 +319,7 @@ def test_ladder_starts_over_in_a_fresh_session_then_escalates() -> None:
     assert row.ladder_level == 1 and row.wait_json is None  # 升一级就立刻重来，不停下
     assert parse_iso(row.next_iteration_at) <= now_dt()
     assert [u["event"] for u in e.detail(gid)["updates"]][-1] == "ladder"
+    assert e.detail(gid)["updates"][-1]["details"] == {"text": "ladder", "threshold": 2, "level": 1, "why": ""}
     # 第 1 级：负责人在新会话里只凭账本重来；这一轮作废（环境问题）就再重来一次
     step(e, gid)
     it = latest(e, gid)

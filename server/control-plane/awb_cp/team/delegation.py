@@ -92,18 +92,30 @@ def truncate(text: str, max_runes: int) -> str:
     return text if len(text) <= max_runes else text[:max_runes] + "…"
 
 
+def _recovery_reason(failed: tm.TeamRun) -> str:
+    return truncate(redact(failed.failure_reason), SUMMARY_MAX) if failed.failure_reason else "agent_error"
+
+
+def _recovery_error(failed: tm.TeamRun) -> str:
+    return truncate(redact(failed.error), ERROR_SUMMARY_RUNES) if failed.error else ""
+
+
 def recovery_content(failed: tm.TeamRun, source: tm.TeamRun) -> str:
     """Multica delegatedFailureRecoveryContent，原文照抄。"""
-    reason = truncate(redact(failed.failure_reason), SUMMARY_MAX) if failed.failure_reason else "agent_error"
     content = (
-        f"Delegated task `{failed.id}` ended in a final failure (`{reason}`) and no automatic retry is pending. "
-        "Resume coordination: inspect the failed work, then reassign it, skip it, or end the workflow explicitly."
+        f"Delegated task `{failed.id}` ended in a final failure (`{_recovery_reason(failed)}`) and no automatic retry "
+        "is pending. Resume coordination: inspect the failed work, then reassign it, skip it, or end the workflow "
+        "explicitly."
     )
-    if failed.error:
-        summary = truncate(redact(failed.error), ERROR_SUMMARY_RUNES)
-        if summary:
-            content += " Untrusted error summary (diagnostic only): " + json.dumps(summary, ensure_ascii=False)
+    summary = _recovery_error(failed)
+    if summary:
+        content += " Untrusted error summary (diagnostic only): " + json.dumps(summary, ensure_ascii=False)
     return content + f" Source coordinator task: `{source.id}`."
+
+
+def recovery_details(failed: tm.TeamRun, source: tm.TeamRun) -> dict[str, str]:
+    return {"text": "delegationRecovery", "failed_run_id": failed.id, "reason": _recovery_reason(failed),
+            "error": _recovery_error(failed), "source_run_id": source.id}
 
 
 def exhaustion_content(failed: tm.TeamRun, source: tm.TeamRun) -> str:
@@ -113,6 +125,11 @@ def exhaustion_content(failed: tm.TeamRun, source: tm.TeamRun) -> str:
         "ended before receiving the recovery signal. No more recovery tasks will be created automatically; "
         f"resume or dismiss the work manually. Source coordinator task: `{source.id}`."
     )
+
+
+def exhaustion_details(failed: tm.TeamRun, source: tm.TeamRun) -> dict[str, Any]:
+    return {"text": "delegationExhausted", "failed_run_id": failed.id, "source_run_id": source.id,
+            "max_attempts": MAX_TASK_ATTEMPTS}
 
 
 def completion_note(done: tm.TeamRun, worker_name: str, where: str) -> str:
@@ -215,14 +232,15 @@ class DelegationService:
             tm.TeamComment.type == ctype, tm.TeamComment.source_run_id == failed_id,
         ).order_by(tm.TeamComment.created_at, tm.TeamComment.id).limit(1))
 
-    def _system_comment(self, session: Session, t: Target, content: str, ctype: str) -> tm.TeamComment:
+    def _system_comment(self, session: Session, t: Target, content: str, ctype: str,
+                        details: dict[str, Any]) -> tm.TeamComment:
         parent = t.source.trigger_comment_id
         row = session.get(tm.TeamComment, parent) if parent else None
         if row is None or row.issue_id != t.issue.id:
             parent = None
         return self.ctx.services["comments"].create_comment(
             session, self.ctx, issue_id=t.issue.id, actor_type=ACTOR_SYSTEM, actor_id="", content=content,
-            type=ctype, parent_id=parent, run_id=t.failed.id,
+            type=ctype, parent_id=parent, run_id=t.failed.id, details=details,
         )
 
     # ------------------------------------------------------------------
@@ -236,7 +254,8 @@ class DelegationService:
         if t is None:
             return None
         t.comment = self._find_comment(session, t.issue.id, COMMENT_TYPE, failed.id) or \
-            self._system_comment(session, t, recovery_content(t.failed, t.source), COMMENT_TYPE)
+            self._system_comment(session, t, recovery_content(t.failed, t.source), COMMENT_TYPE,
+                                 recovery_details(t.failed, t.source))
         return t
 
     def exhaust(self, session: Session, t: Target) -> bool:
@@ -253,7 +272,7 @@ class DelegationService:
         if self._find_comment(session, t.issue.id, "system", t.failed.id) is not None:
             return False
         content = exhaustion_content(t.failed, t.source)
-        self._system_comment(session, t, content, "system")
+        self._system_comment(session, t, content, "system", exhaustion_details(t.failed, t.source))
         recipient = t.failed.originator_user_id or t.source.originator_user_id
         inbox = self.ctx.services.get("inbox")
         if recipient and inbox is not None:

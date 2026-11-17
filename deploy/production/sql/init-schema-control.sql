@@ -569,6 +569,7 @@ CREATE TABLE IF NOT EXISTS team_comments (
 	source_run_id VARCHAR(64), 
 	quick_action_id VARCHAR(64), 
 	suppressed_employee_ids_json JSON NOT NULL, 
+	details_json JSON, 
 	revision BIGINT NOT NULL DEFAULT 1, 
 	deleted_at VARCHAR(40), 
 	created_at VARCHAR(40) NOT NULL, 
@@ -714,6 +715,7 @@ CREATE TABLE IF NOT EXISTS team_goal_updates (
 	run_id VARCHAR(64), 
 	content TEXT NOT NULL, 
 	event VARCHAR(32) NOT NULL, 
+	details_json JSON, 
 	created_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
 	KEY idx_team_goal_updates_goal (goal_id, created_at)

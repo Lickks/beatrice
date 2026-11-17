@@ -46,6 +46,9 @@
 --   团队协作 · 评论：
 --     team_comments.content 由 TEXT 加宽为 MEDIUMTEXT   评论上限 64 KiB，TEXT 只有 65535 字节，正好 64 KiB 的评论存不进去；
 --       只加宽，存量不动（CP 启动时也会自动加宽）
+--     team_comments 新增 details_json、team_goal_updates 新增 details_json   平台写的句子（超时 / 暂停 / 换路 / 审查没过 / 卡住纠偏 /
+--       委派回传）的文案 key + 参数，界面按语言渲染；content 照旧是英文原文，员工读的还是它。新增列可空；
+--       存量为空，CP 启动时按英文模板解析回填（只处理 details_json 为空的行，可重入）；解析不了的留空，界面退回显示 content
 --   账号：
 --     users.display_name  真人账号的显示名还是建号时默认填的用户名（逐字相同）的，改成首字母大写（marcus → Marcus）；
 --       管理员改过的、数字员工不动。域账号的显示名由下一轮域账号同步按目录值（首字母大写）刷新
@@ -76,6 +79,9 @@
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'team\\_channel\\_%'; -- 应为 9
 --   SELECT COUNT(*) FROM information_schema.TABLES
 --    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team_share_links'; -- 应为 1
+--   SELECT COUNT(*) FROM information_schema.COLUMNS
+--    WHERE TABLE_SCHEMA = DATABASE() AND (TABLE_NAME, COLUMN_NAME) IN (('team_comments', 'details_json'),
+--      ('team_goal_updates', 'details_json')); -- 应为 2
 --   SELECT COUNT(*) FROM users WHERE kind = 'human' AND BINARY display_name = BINARY username
 --    AND BINARY username <> BINARY CONCAT(UPPER(LEFT(username, 1)), SUBSTRING(username, 2)); -- 应为 0
 
@@ -438,6 +444,22 @@ SET @stmt := IF((SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 SET @stmt := IF((SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_wakeups' AND INDEX_NAME = 'idx_team_wakeups_space') = 0,
     'CREATE INDEX idx_team_wakeups_space ON team_wakeups (space_id)', 'DO 0');
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+-- ---- 平台句子的文案 key + 参数（存量为空，启动回填）
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_goal_updates' AND COLUMN_NAME = 'details_json') = 0,
+    'ALTER TABLE team_goal_updates ADD COLUMN details_json JSON NULL',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_comments' AND COLUMN_NAME = 'details_json') = 0,
+    'ALTER TABLE team_comments ADD COLUMN details_json JSON NULL',
+    'DO 0'
+);
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
 -- 评论正文加宽（MODIFY 可重复执行）

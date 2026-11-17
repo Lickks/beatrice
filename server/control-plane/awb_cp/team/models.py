@@ -485,6 +485,8 @@ class TeamComment(ControlBase):
     quick_action_id: Mapped[str | None] = _id(nullable=True)
     #: 作者「这次不触发」的数字员工
     suppressed_employee_ids_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
+    #: 平台写的句子的文案 key + 参数（界面按语言渲染）；content 照旧是英文原文；人写的为空
+    details_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("1"))
     deleted_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
@@ -1762,6 +1764,8 @@ class TeamGoalUpdate(ControlBase):
     #: system：submitted / evaluation_failed / achieved / reopened / cancelled / goal_changed / paused / resumed /
     #: question / escalated / ladder / merge_requested / merge_review_failed / merged / merge_failed
     event: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    #: 系统记录的文案 key + 参数（界面按语言渲染）；content 照旧是英文原文，老记录由启动回填
+    details_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
