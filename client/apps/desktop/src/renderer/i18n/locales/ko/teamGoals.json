@@ -61,7 +61,6 @@
     "budget": "토큰 한도",
     "used": "사용",
     "burn": "최근 24시간",
-    "exhaust": "소진 예상",
     "conditionCount_other": "{{count}}개",
     "issueProgress": "{{done}} / {{total}} 완료",
     "dueIn_other": "{{count}}일 남음",

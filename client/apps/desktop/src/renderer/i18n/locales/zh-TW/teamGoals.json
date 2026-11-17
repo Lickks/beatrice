@@ -61,7 +61,6 @@
     "budget": "額度上限",
     "used": "已用",
     "burn": "近 24 小時",
-    "exhaust": "預計用完",
     "conditionCount_other": "{{count}} 條",
     "issueProgress": "{{done}} / {{total}} 完成",
     "dueIn_other": "還剩 {{count}} 天",

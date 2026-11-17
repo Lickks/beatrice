@@ -61,7 +61,6 @@
     "budget": "Token budget",
     "used": "Used",
     "burn": "Last 24 hours",
-    "exhaust": "Runs out",
     "conditionCount_one": "{{count}} condition",
     "conditionCount_other": "{{count}} conditions",
     "issueProgress": "{{done}} / {{total}} done",

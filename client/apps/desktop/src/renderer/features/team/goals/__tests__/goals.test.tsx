@@ -281,7 +281,7 @@ describe('GoalDetailPage', () => {
     wait: { kind: 'work' as const, iteration: 2, role: 'work' as const, runs: 1 },
     usage: {
       cost_usd: 1.5, run_count: 3, input_tokens: 1000, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0,
-      burn_per_day: 2000, budget: { goal_id: 'g1', limit: 10000, used: 3000 }, projected_exhaust_at: '2026-10-20T00:00:00Z',
+      burn_per_day: 2000, budget: { goal_id: 'g1', limit: 10000, used: 3000 },
     },
     merge_requests: [],
     blockers: [],
@@ -328,9 +328,7 @@ describe('GoalDetailPage', () => {
     fireEvent.click(within(progress).getByRole('button', { name: 'detail.issueProgress' }));
     expect(scrolled).toEqual(['goal-done-when', 'goal-issues']);
     const usage = screen.getByRole('region', { name: 'detail.budgetUsage' });
-    for (const label of ['detail.budget', 'detail.exhaust']) {
-      expect(within(usage).getByText(label)).toBeTruthy();
-    }
+    expect(within(usage).getByText('detail.budget')).toBeTruthy();
     // 设了上限：已用写在上限那行，不再单列；运行次数 · 费用 · 近 24 小时合成一行
     expect(within(usage).queryByText('detail.used')).toBeNull();
     expect(usage.querySelector('[data-goal-usage-summary]')?.textContent).toBe('detail.usageSummary · detail.burn 2.0k');

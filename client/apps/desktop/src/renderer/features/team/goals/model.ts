@@ -270,7 +270,6 @@ export interface GoalUsage {
   total_tokens?: number;
   burn_per_day?: number;
   budget?: { goal_id: string; limit: number; used: number } | null;
-  projected_exhaust_at?: string | null;
 }
 
 export type GoalSituation = 'stalled' | 'waiting';

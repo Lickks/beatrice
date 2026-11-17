@@ -135,7 +135,7 @@ const GOAL_ISSUES_ID = 'goal-issues';
 
 /**
  * 右栏（和任务、数字员工、Skill 的右栏同一套分区 + 属性行）：属性（负责人、提出人、截止日期和还剩几天）、
- * 进度（达成条件满足几条、任务完成几个，点了滚到正文那一节）、额度与用量（额度上限可改、已用、预计用完；下面是和任务执行日志
+ * 进度（达成条件满足几条、任务完成几个，点了滚到正文那一节）、额度与用量（额度上限可改、已用；下面是和任务执行日志
  * 同款的每次运行迷你 token 柱，点开「运行记录」弹窗，「累计」里画额度上限虚线；最后一行运行次数 · 费用 · 近 24 小时）。
  */
 function GoalAside({ spaceId, goal, canManage, busy, run }: {
@@ -238,11 +238,6 @@ function GoalAside({ spaceId, goal, canManage, busy, run }: {
                     <span className="tabular-nums">{t('detail.usageTokens', { tokens: fmtTokens(tokens) })}</span>
                   </PropertyRow>
                 )
-              )}
-              {usage?.projected_exhaust_at && (
-                <PropertyRow label={t('detail.exhaust')}>
-                  <span className="truncate">{fmtTime(usage.projected_exhaust_at)}</span>
-                </PropertyRow>
               )}
             </PropertyGrid>
             <div className="-ml-1 pl-2">
