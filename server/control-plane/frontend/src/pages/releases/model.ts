@@ -5,6 +5,7 @@ import {
   type ReleaseNoticeLocalizedContent,
 } from "../../releaseNoticeJson";
 import type { Tone } from "../../components/ui";
+import { LIMITS, SEMVER_RE } from "../../fieldLimits";
 
 export const PLATFORMS = ["win32-x64", "win32-arm64", "darwin-arm64", "darwin-x64"] as const;
 // 和 awb_cp/app.py 里 client_releases 的 max_upload_bytes 一致；超了服务端只回 413 就断开，浏览器只报网络错误
@@ -174,12 +175,33 @@ export function statusOf(release: Pick<Release, "status">, isCurrent: boolean): 
 
 export type Check = { key: string; ok: boolean; label: string; detail?: string; blocking: boolean };
 
+export const isSemver = (version: string) => SEMVER_RE.test(version.trim());
+
+/** 公告里超出服务端上限的字段（JSON 导入或旧草稿可能带进来）。返回空数组 = 都在上限内。 */
+export function noticeOverLimits(content: LocalizedContent): string[] {
+  const out: string[] = [];
+  if ((content.intro || "").length > LIMITS.releaseIntro) out.push(`导语超过 ${LIMITS.releaseIntro} 字`);
+  for (const topic of content.topics ?? []) {
+    if ((topic.title || "").length > LIMITS.releaseTopicTitle) out.push(`主题「${topic.title.slice(0, 12)}…」的标题超过 ${LIMITS.releaseTopicTitle} 字`);
+    if ((topic.text || "").length > LIMITS.releaseTopicText) out.push(`主题「${topic.title.slice(0, 12)}…」的正文超过 ${LIMITS.releaseTopicText} 字`);
+    if ((topic.contributors ?? []).some((name) => name.length > LIMITS.releaseContributor)) out.push(`主题「${topic.title.slice(0, 12)}…」的贡献者名字超过 ${LIMITS.releaseContributor} 字`);
+  }
+  return out;
+}
+
 /** 发布前检查。blocking 的项不满足就不能发布；非 blocking 只是提醒（服务端也只要求至少一个平台包）。 */
 export function publishChecks(input: { version: string; assets: Assets; content: NoticeContent; uploading: boolean }): Check[] {
   const have = PLATFORMS.filter((p) => input.assets[p]);
   const missing = PLATFORMS.filter((p) => !input.assets[p]);
+  const overLimits = NOTICE_LOCALES.flatMap((locale) => noticeOverLimits(input.content[locale]));
   return [
-    { key: "version", ok: Boolean(input.version.trim()), label: "已填写版本号", blocking: true },
+    {
+      key: "version",
+      ok: isSemver(input.version),
+      label: input.version.trim() ? "版本号是严格 SemVer（如 1.2.3）" : "已填写版本号",
+      blocking: true,
+    },
+    { key: "limits", ok: overLimits.length === 0, label: "公告内容在长度上限内", detail: overLimits[0], blocking: true },
     {
       key: "assets",
       ok: have.length > 0,

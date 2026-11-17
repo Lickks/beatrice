@@ -213,7 +213,7 @@ export default function SpaceDetail({
                   return (
                     <tr key={e.id}>
                       <td>
-                        <div className="cell-main"><Link className="link" to={`/operators/${encodeURIComponent(e.id)}`}>{e.name}</Link></div>
+                        <div className="cell-main"><Link className="link cell-trunc" title={e.name} to={`/operators/${encodeURIComponent(e.id)}`}>{e.name}</Link></div>
                         <div className="cell-sub">{e.engine ? `${engineLabel(e.engine)} · ${e.model}` : e.model || "未选模型"}</div>
                       </td>
                       <td>

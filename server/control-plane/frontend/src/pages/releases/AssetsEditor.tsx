@@ -98,7 +98,7 @@ export default function AssetsEditor({
             <div className="rel-asset-info">
               {asset ? (
                 <>
-                  <span>
+                  <span title={String(asset.filename || asset.file || asset.name || "ZIP")}>
                     {String(asset.filename || asset.file || asset.name || "ZIP")} · {formatBytes(asset.size)}
                   </span>
                   {asset.sha256 && (

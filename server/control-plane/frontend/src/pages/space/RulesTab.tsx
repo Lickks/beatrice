@@ -5,6 +5,7 @@ import { spaceApi, type ControlPlaneNode, type ControlPlaneOperator, type SpaceC
 import { accountName } from "../../components/AccountLabel";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import Modal from "../../components/Modal";
+import { LIMITS } from "../../fieldLimits";
 import { EmptyState, ErrorBar, Section, Switch, toast } from "../../components/ui";
 import { defaultItems, errorText, groupedCatalog, TRIGGER_LABEL } from "./shared";
 
@@ -199,7 +200,7 @@ function RuleModal({
       }
     >
       <form id="space-rule-form" className="space-rule-form" onSubmit={submit}>
-        <label>名称<input value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder="比如：每天凌晨清临时文件" /></label>
+        <label>名称<input value={draft.name} maxLength={LIMITS.cleanupRuleName} onChange={(e) => set({ name: e.target.value })} placeholder="比如：每天凌晨清临时文件" /></label>
         <label>什么时候
           <span className="space-row">
             <select value={t.kind} onChange={(e) => set({ trigger: e.target.value === "daily" ? { kind: "daily", hour: 3 } : { kind: e.target.value as "node_disk" | "user_quota", percent: 85 } })}>

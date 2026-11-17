@@ -261,7 +261,7 @@ export default function LdapDirectoryPage() {
                             {e.ldap_username}
                             {e.disabled && <> <StatusDot tone="off">域里已停用</StatusDot></>}
                           </td>
-                          <td>{e.display_name}</td>
+                          <td><span className="cell-trunc" title={e.display_name || undefined}>{e.display_name}</span></td>
                           <td className="muted" title={e.ou || undefined}>{deptOf(e) || "-"}</td>
                           <td className="muted">{e.mail || "-"}</td>
                           <td>

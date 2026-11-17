@@ -3,6 +3,7 @@ import { createOperator, type ControlPlaneNode } from "../../api";
 import Modal from "../../components/Modal";
 import NodeSelect from "../../components/NodeSelect";
 import { message } from "../operatorShared";
+import { USERNAME_RE } from "../../fieldLimits";
 
 /** 账号名默认取域账号名，去掉 Linux 用户名不认的字符 */
 export const suggestUsername = (ldapName: string) => ldapName.toLowerCase().replace(/[^a-z0-9_-]/g, "").replace(/^[^a-z_]+/, "");
@@ -26,6 +27,7 @@ export default function CreateOperatorModal({
   const [nodeId, setNodeId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const usernameOk = USERNAME_RE.test(username.trim());
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -56,7 +58,7 @@ export default function CreateOperatorModal({
       footer={
         <>
           <button type="button" className="secondary" onClick={onClose} disabled={busy}>取消</button>
-          <button type="submit" form="create-operator-form" disabled={busy || !username.trim() || !nodeId}>
+          <button type="submit" form="create-operator-form" disabled={busy || !usernameOk || !nodeId}>
             {busy ? "创建中…" : ldap ? "开号" : "创建账号并生成密码"}
           </button>
         </>
@@ -72,8 +74,9 @@ export default function CreateOperatorModal({
           <div className="form-section-title">账号信息</div>
           <label>
             账号
-            <input autoFocus value={username} onChange={(e) => setUsername(e.target.value)} required autoComplete="off" placeholder="alice" />
+            <input autoFocus value={username} onChange={(e) => setUsername(e.target.value)} required autoComplete="off" placeholder="alice" maxLength={64} />
           </label>
+          {username.trim() && !usernameOk && <p className="err">账号只能用字母、数字和 . _ -，1 到 64 个字符</p>}
         </div>
         <div className="form-section">
           <div className="form-section-title">节点分配</div>

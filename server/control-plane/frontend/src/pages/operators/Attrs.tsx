@@ -154,7 +154,7 @@ export default function Attrs({ ctx }: { ctx: DetailCtx }) {
             value=""
             display={
               operator.home_node_id
-                ? <StatusDot tone={dotTone(homeState?.tone || "neutral")}>{operator.home_node_name || home?.name || operator.home_node_id}</StatusDot>
+                ? <StatusDot tone={dotTone(homeState?.tone || "neutral")}><span className="cell-trunc" title={operator.home_node_name || home?.name || operator.home_node_id}>{operator.home_node_name || home?.name || operator.home_node_id}</span></StatusDot>
                 : <StatusDot tone="bad">未分配</StatusDot>
             }
             options={
@@ -181,7 +181,7 @@ export default function Attrs({ ctx }: { ctx: DetailCtx }) {
         >
           <InlineSelect
             value={groupId}
-            display={operator.model_group_name || group?.name || "未挂组"}
+            display={<span className="cell-trunc" title={operator.model_group_name || group?.name || "未挂组"}>{operator.model_group_name || group?.name || "未挂组"}</span>}
             options={[
               { value: "", label: "不挂分组", hint: "按平台默认" },
               ...groups.map((item) => ({

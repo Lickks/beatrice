@@ -19,7 +19,7 @@ export default function NodeRegistrations({
       return <div className="nw-reg" key={entry.node_id}>
         <div className="nw-reg-name">
           <StatusDot tone="warn" />
-          <input value={name} aria-label="节点名称" disabled={busy} onChange={(event) => setNames((current) => ({ ...current, [entry.node_id]: event.target.value }))} />
+          <input value={name} aria-label="节点名称" maxLength={128} disabled={busy} onChange={(event) => setNames((current) => ({ ...current, [entry.node_id]: event.target.value }))} />
         </div>
         <div className="nw-reg-meta">
           <span className="mono">{entry.public_url || "无地址"}</span>

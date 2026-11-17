@@ -26,6 +26,7 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import { EmptyState, ErrorBar, RelTime, Section, SettingsRow, Stat, Stats, StatusDot, Switch } from "../components/ui";
 import { IconBox, IconLayers, IconRefresh, IconSpark } from "../icons";
 import { enumLabel } from "../labels";
+import { LIMITS } from "../fieldLimits";
 import {
   AUTH_LABELS,
   Note,
@@ -516,10 +517,10 @@ export default function SettingsPage() {
             <Switch label="启用 LDAP" checked={form.ldap.enabled} onChange={(value) => setLdapField("enabled", value)} />
           </SettingsRow>
           <SettingsRow label="标签">
-            <input className="sinput" aria-label="标签" value={form.ldap.label} onChange={(event) => setLdapField("label", event.target.value)} placeholder="LDAP Server" />
+            <input className="sinput" aria-label="标签" maxLength={LIMITS.ldapLabel} value={form.ldap.label} onChange={(event) => setLdapField("label", event.target.value)} placeholder="LDAP Server" />
           </SettingsRow>
           <SettingsRow label="主机">
-            <input className="sinput mono" aria-label="LDAP 主机" value={form.ldap.host} onChange={(event) => setLdapField("host", event.target.value)} placeholder="10.0.0.10" />
+            <input className="sinput mono" aria-label="LDAP 主机" maxLength={LIMITS.ldapHost} value={form.ldap.host} onChange={(event) => setLdapField("host", event.target.value)} placeholder="10.0.0.10" />
           </SettingsRow>
           <SettingsRow label="端口" desc="LDAP 一般 389，LDAPS 一般 636。">
             <input type="number" min="1" max="65535" aria-label="LDAP 端口" value={form.ldap.port} onChange={(event) => setLdapField("port", Number(event.target.value))} />
@@ -532,22 +533,22 @@ export default function SettingsPage() {
             </select>
           </SettingsRow>
           <SettingsRow label="Application DN" desc="查人用的服务账号，只要只读权限，不必用域管理员。">
-            <input className="sinput mono" aria-label="Application DN" value={form.ldap.bind_dn} onChange={(event) => setLdapField("bind_dn", event.target.value)} placeholder="cn=svc-beatrice,cn=Users,dc=example,dc=local" />
+            <input className="sinput mono" aria-label="Application DN" maxLength={LIMITS.ldapDn} value={form.ldap.bind_dn} onChange={(event) => setLdapField("bind_dn", event.target.value)} placeholder="cn=svc-beatrice,cn=Users,dc=example,dc=local" />
           </SettingsRow>
           <SettingsRow label="Application DN 密码" desc={ldap?.bind_password_configured ? "已配置，留空保存不改" : "未配置"}>
             <input className="sinput" type="password" autoComplete="new-password" aria-label="Application DN 密码" value={form.ldap.bind_password || ""} onChange={(event) => setLdapField("bind_password", event.target.value)} placeholder={ldap?.bind_password_configured ? "填写新值以更换" : "未配置"} />
           </SettingsRow>
           <SettingsRow label="搜索库">
-            <input className="sinput mono" aria-label="搜索库" value={form.ldap.search_base} onChange={(event) => setLdapField("search_base", event.target.value)} placeholder="dc=example,dc=local" />
+            <input className="sinput mono" aria-label="搜索库" maxLength={LIMITS.ldapDn} value={form.ldap.search_base} onChange={(event) => setLdapField("search_base", event.target.value)} placeholder="dc=example,dc=local" />
           </SettingsRow>
           <SettingsRow label="用户名属性" desc="AD 用 sAMAccountName，OpenLDAP 一般用 uid。">
-            <input className="sinput mono" aria-label="用户名属性" value={form.ldap.username_attr} onChange={(event) => setLdapField("username_attr", event.target.value)} placeholder="sAMAccountName" />
+            <input className="sinput mono" aria-label="用户名属性" maxLength={LIMITS.ldapAttr} value={form.ldap.username_attr} onChange={(event) => setLdapField("username_attr", event.target.value)} placeholder="sAMAccountName" />
           </SettingsRow>
           <SettingsRow label="邮箱属性">
-            <input className="sinput mono" aria-label="邮箱属性" value={form.ldap.mail_attr} onChange={(event) => setLdapField("mail_attr", event.target.value)} placeholder="mail" />
+            <input className="sinput mono" aria-label="邮箱属性" maxLength={LIMITS.ldapAttr} value={form.ldap.mail_attr} onChange={(event) => setLdapField("mail_attr", event.target.value)} placeholder="mail" />
           </SettingsRow>
           <SettingsRow label="搜索过滤器" desc="可选。只会查人（objectClass=person），AD 的组和计算机账号不会出现；这里再加条件，比如只放行某个组的成员。">
-            <input className="sinput mono" aria-label="搜索过滤器" value={form.ldap.filter} onChange={(event) => setLdapField("filter", event.target.value)} placeholder="(memberOf=CN=Beatrice,OU=Groups,DC=example,DC=local)" />
+            <input className="sinput mono" aria-label="搜索过滤器" maxLength={LIMITS.ldapFilter} value={form.ldap.filter} onChange={(event) => setLdapField("filter", event.target.value)} placeholder="(memberOf=CN=Beatrice,OU=Groups,DC=example,DC=local)" />
           </SettingsRow>
           <SettingsRow label="测试连接" desc="用上面填的值连一次，不保存。">
             <div className="srow-secret">

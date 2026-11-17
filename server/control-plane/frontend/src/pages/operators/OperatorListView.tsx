@@ -288,7 +288,7 @@ export default function OperatorListView({
             <span className={`ava${isAi(row) ? " ai" : ""}`}>{accountName(row).slice(0, 1).toUpperCase()}</span>
             <div className="acc-cell-id">
               <div className="acc-cell-name">
-                <b title={row.username}>{accountName(row)}</b>
+                <b className="cell-trunc" title={row.username}>{accountName(row)}</b>
                 {isAi(row) && <span className="tag info">数字员工</span>}
                 {life !== "active" && <span className="tag">{lifecycleLabel(life)}</span>}
                 {isAi(row) && !row.employee && <span className="tag">空间已删</span>}

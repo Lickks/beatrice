@@ -8,7 +8,7 @@ import { deviceSpread, versionHealth } from "../insights/clients";
 import { todayISO, errText } from "../insights/format";
 import AssetsEditor from "./AssetsEditor";
 import NoticeEditor from "./NoticeEditor";
-import { PLATFORMS, editableAll, emptyContent, publishChecks, releaseFrom, serializeAll, statusOf, type Assets, type NoticeContent, type Release } from "./model";
+import { PLATFORMS, editableAll, emptyContent, isSemver, publishChecks, releaseFrom, serializeAll, statusOf, type Assets, type NoticeContent, type Release } from "./model";
 
 type Confirm = "publish" | "withdraw" | null;
 
@@ -84,6 +84,9 @@ export default function ReleaseEditor({
   const checks = publishChecks({ version, assets, content, uploading });
   const blocked = checks.filter((c) => c.blocking && !c.ok);
   const stat = statusOf({ status }, isCurrent);
+  // 格式或长度不合规时不允许保存草稿，和服务端的校验保持一致
+  const versionOk = isSemver(version);
+  const limitsOk = checks.find((c) => c.key === "limits")?.ok !== false;
 
   const save = async () => {
     setSaving(true);
@@ -191,7 +194,7 @@ export default function ReleaseEditor({
       )}
       {!readOnly && (
         <div className="rel-side-actions">
-          <button type="button" className="secondary" onClick={() => void save()} disabled={saving || uploading || !version.trim() || !date || (Boolean(existing) && !modified)}>
+          <button type="button" className="secondary" onClick={() => void save()} disabled={saving || uploading || !versionOk || !limitsOk || !date || (Boolean(existing) && !modified)}>
             {saving ? "保存中…" : "保存草稿"}
           </button>
           <button type="button" onClick={() => setConfirm("publish")} disabled={publishBlocked || saving}>
@@ -221,7 +224,13 @@ export default function ReleaseEditor({
           <Fields min={220}>
             <Field
               label="版本"
-              hint={!existing && Object.keys(assets).length > 0 ? "已上传安装包，改版本号需重新新建" : undefined}
+              hint={
+                version.trim() && !versionOk ? (
+                  <span className="err">版本号要是严格 SemVer，如 1.2.3 或 1.2.3-beta.1</span>
+                ) : !existing && Object.keys(assets).length > 0 ? (
+                  "已上传安装包，改版本号需重新新建"
+                ) : undefined
+              }
             >
               <input
                 value={version}

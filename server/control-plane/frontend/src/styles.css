@@ -725,11 +725,11 @@ button.op-card:hover:not(:disabled) { background: var(--hover-soft); border-colo
 
 /* ── 就地编辑 / 复制 ── */
 .inline-select { position: relative; display: inline-flex; max-width: 100%; }
-.inline-select-value { display: inline-flex; align-items: center; justify-content: flex-start; gap: 5px; flex: none; height: 24px; max-width: 100%; padding: 0 7px; margin: 0 -7px; border-radius: 7px; background: none; border: 0; color: var(--t1); font-size: 12.5px; font-weight: 400; cursor: pointer; }
+.inline-select-value { display: inline-flex; align-items: center; justify-content: flex-start; gap: 5px; flex: none; min-width: 0; overflow: hidden; height: 24px; max-width: 100%; padding: 0 7px; margin: 0 -7px; border-radius: 7px; background: none; border: 0; color: var(--t1); font-size: 12.5px; font-weight: 400; cursor: pointer; }
 .inline-select-value:hover:not(:disabled) { background: var(--hover); }
 .inline-select-value:disabled { cursor: default; opacity: 1; }
-.inline-select-value > span:first-child { flex: none; white-space: nowrap; }
-.inline-select-chev { font-size: 11px; color: var(--t4); opacity: 0; transition: opacity .15s; }
+.inline-select-value > span:first-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inline-select-chev { flex: none; font-size: 11px; color: var(--t4); opacity: 0; transition: opacity .15s; }
 .inline-select-value:hover .inline-select-chev { opacity: 1; }
 .inline-select-menu { position: absolute; top: calc(100% + 3px); left: -7px; z-index: 40; min-width: 189px; max-height: 275px; overflow: auto; padding: 3px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: var(--shadow-menu, 0 4px 16px rgb(0 0 0 / .15)); }
 .inline-select-menu > button { display: flex; align-items: center; gap: 7px; width: 100%; padding: 6px 9px; border: 0; border-radius: 7px; background: none; color: var(--t2); font-size: 12.5px; font-weight: 400; text-align: left; height: auto; cursor: pointer; }
@@ -844,6 +844,9 @@ button.stat-btn:hover:not(:disabled) { border-color: var(--line-strong); backgro
 .ltable tr.group-row:hover { background: none; }
 .ltable tr.group-row .n { margin-left: 5px; font-weight: 400; color: var(--t4); }
 :is(.ltable, .table-wrap) .cell-main { display: flex; align-items: center; gap: 9px; min-width: 0; }
+/* 表格里的名字单元格：超长省略，完整名字看 title */
+.cell-trunc { display: inline-block; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+:is(.ltable, .table-wrap) .cell-main > div { min-width: 0; }
 :is(.ltable, .table-wrap) .cell-main b { font-weight: 500; font-size: 12.5px; color: var(--t1); }
 :is(.ltable, .table-wrap) .cell-sub { margin-top: 1px; font-size: 11.5px; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .back-link { display: inline-flex; align-items: center; gap: 3px; align-self: flex-start; font-size: 12.5px; color: var(--t3); }

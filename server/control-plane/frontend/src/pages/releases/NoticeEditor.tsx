@@ -1,6 +1,7 @@
 // 更新公告：语言切换、主题编辑、客户端预览、JSON 导入导出。
 import { ChangeEvent, useState } from "react";
 import { Segmented } from "../../components/ui";
+import { LIMITS } from "../../fieldLimits";
 import { IconDownload, IconPlus, IconUpload, IconX } from "../../icons";
 import {
   parseReleaseNoticeJson,
@@ -207,6 +208,7 @@ export default function NoticeEditor({
             <textarea
               value={active.intro || ""}
               onChange={(e) => update((c) => ({ ...c, intro: e.target.value }))}
+              maxLength={LIMITS.releaseIntro}
               rows={3}
               placeholder={locale === "zh-CN" ? "概括本次更新最重要的变化" : "Summarize the most important changes"}
             />
@@ -244,6 +246,7 @@ export default function NoticeEditor({
                     标题
                     <input
                       value={topic.title}
+                      maxLength={LIMITS.releaseTopicTitle}
                       onChange={(e) => updateTopic(index, { title: e.target.value })}
                       placeholder={locale === "zh-CN" ? "用户能感知的变化" : "User-facing change"}
                     />
@@ -257,6 +260,9 @@ export default function NoticeEditor({
                     placeholder="Marcus, Cindy"
                   />
                 </label>
+                {(topic.contributors ?? []).some((name) => name.length > LIMITS.releaseContributor) && (
+                  <p className="err">每个贡献者的名字不能超过 {LIMITS.releaseContributor} 个字，超过的发布前会被拦住</p>
+                )}
               </fieldset>
             ))}
           </div>

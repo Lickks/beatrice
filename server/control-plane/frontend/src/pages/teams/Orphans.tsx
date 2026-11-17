@@ -36,7 +36,7 @@ export default function Orphans({ token, rows, onChanged }: { token: string; row
           <tbody>
             {rows.map((row) => (
               <tr key={row.id}>
-                <td><Link className="link" to={`/operators/${encodeURIComponent(row.id)}`}>{row.display_name || row.username}</Link></td>
+                <td><Link className="link cell-trunc" title={row.display_name || row.username} to={`/operators/${encodeURIComponent(row.id)}`}>{row.display_name || row.username}</Link></td>
                 <td className="muted">{row.username}</td>
                 <td className="muted">{row.home_node_name || "—"}</td>
                 <td className="r"><button type="button" className="danger sm" onClick={() => setTarget(row)}>删除</button></td>

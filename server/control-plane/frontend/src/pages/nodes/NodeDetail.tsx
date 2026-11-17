@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { deleteNode, updateNode } from "../../api";
 import { useAuth } from "../../auth";
 import ConfirmDialog from "../../components/ConfirmDialog";
+import { LIMITS } from "../../fieldLimits";
 import { bytes, count, dotTone, list, normalizeUser, number, pick, sum, time } from "../../components/nodeResources";
 import { nodeStatus } from "../../components/NodeSelect";
 import { AsideStat, Copyable, DetailLayout, ErrorBar, InlineText, Meter, MoreMenu, Prop, PropGroup, RelTime, StatusDot, toast } from "../../components/ui";
@@ -60,8 +61,15 @@ export default function NodeDetail({
 
   const collect = async () => { setError(""); await onCollect(); setReloadKey((value) => value + 1); };
   const save = async (patch: { name?: string; public_url?: string }) => { await updateNode(token!, node.id, patch); await onReload(); toast("已保存节点配置"); };
-  const saveName = async (next: string) => { if (!next) throw new Error("节点名称不能为空"); await save({ name: next }); };
-  const savePublicUrl = (next: string) => save({ public_url: next });
+  const saveName = async (next: string) => {
+    if (!next) throw new Error("节点名称不能为空");
+    if (next.length > LIMITS.nodeName) throw new Error(`节点名称不能超过 ${LIMITS.nodeName} 个字符`);
+    await save({ name: next });
+  };
+  const savePublicUrl = (next: string) => {
+    if (next.length > LIMITS.nodePublicUrl) throw new Error(`公开地址不能超过 ${LIMITS.nodePublicUrl} 个字符`);
+    return save({ public_url: next });
+  };
   const onDelete = async () => {
     setConfirmDelete(false); setBusy(true); setError("");
     try {

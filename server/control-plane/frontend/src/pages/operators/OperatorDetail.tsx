@@ -17,6 +17,7 @@ import { accountName } from "../../components/AccountLabel";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import Modal from "../../components/Modal";
 import PasswordModal from "../../components/PasswordModal";
+import { LIMITS } from "../../fieldLimits";
 import { DetailLayout, ErrorBar, MoreMenu, StatusDot, toast, type MenuItem } from "../../components/ui";
 import {
   AI_CONFIRM_BODY,
@@ -263,7 +264,7 @@ export default function OperatorDetail({
             void run(async () => { await createOperatorNodeWorkspace(token, operator.id, wsName.trim()); setWsName(""); setWsOpen(false); }, "工作区已创建");
           }}
         >
-          <label>工作区名<input autoFocus value={wsName} onChange={(e) => setWsName(e.target.value)} /></label>
+          <label>工作区名<input autoFocus value={wsName} onChange={(e) => setWsName(e.target.value)} maxLength={LIMITS.workspaceName} /></label>
         </form>
       </Modal>
 

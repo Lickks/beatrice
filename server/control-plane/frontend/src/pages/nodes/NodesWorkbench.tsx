@@ -155,8 +155,8 @@ export default function NodesWorkbench() {
     </>}>
       <form id="create-node-form" onSubmit={onCreate}>
         <div className="form-section"><div className="row">
-          <label>节点名称<input autoFocus value={name} onChange={(event) => setName(event.target.value)} required autoComplete="off" /></label>
-          <label>公开地址<input value={publicUrl} onChange={(event) => setPublicUrl(event.target.value)} required placeholder="https://node.example.com" /></label>
+          <label>节点名称<input autoFocus value={name} onChange={(event) => setName(event.target.value)} required autoComplete="off" maxLength={128} /></label>
+          <label>公开地址<input value={publicUrl} onChange={(event) => setPublicUrl(event.target.value)} required placeholder="https://node.example.com" maxLength={2048} /></label>
         </div></div>
       </form>
     </Modal>

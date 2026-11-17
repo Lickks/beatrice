@@ -3,6 +3,7 @@ import { FormEvent, useState } from "react";
 import { MODEL_EFFORT_IDS, MODEL_EFFORT_LABELS, MODEL_ENGINE_LABELS, type GlobalModelOverride, type ModelEngine } from "../../api";
 import Modal from "../../components/Modal";
 import { CLAUDE_CONTEXT_1M, CLAUDE_CONTEXT_STANDARD, claudeContextWindow, isClaudeModelId, notifyErr } from "./common";
+import { LIMITS, MODEL_ID_RE } from "../../fieldLimits";
 
 export type ModelDraft = { id: string; editing: boolean; displayName: string; contextWindow: string; manual: boolean; efforts: string[] };
 
@@ -31,6 +32,7 @@ export default function ModelFormModal({
     const id = modelId.trim();
     const windowSize = Number(contextWindow);
     if (!id) return notifyErr("模型 id 必填");
+    if (!MODEL_ID_RE.test(id)) return notifyErr("模型 id 只能用字母、数字和 . _ : / -，最多 128 个字符");
     if (!Number.isInteger(windowSize) || windowSize <= 0) return notifyErr("上下文窗口必须是正整数");
     onSave(id, {
       display_name: displayName.trim() || null,
@@ -48,7 +50,7 @@ export default function ModelFormModal({
       footer={
         <>
           <button type="button" className="secondary" onClick={onClose}>取消</button>
-          <button type="submit" form="global-model-form" disabled={busy || !modelId.trim() || !contextWindow.trim()}>{busy ? "保存中..." : "保存"}</button>
+          <button type="submit" form="global-model-form" disabled={busy || !MODEL_ID_RE.test(modelId.trim()) || !contextWindow.trim()}>{busy ? "保存中..." : "保存"}</button>
         </>
       }
     >
@@ -60,12 +62,14 @@ export default function ModelFormModal({
               autoFocus
               value={modelId}
               disabled={draft.editing}
+              maxLength={LIMITS.modelId}
               onChange={(event) => {
                 const next = event.target.value;
                 setModelId(next);
                 if (isClaudeModelId(next)) setContextWindow(String(claudeContextWindow(Number(contextWindow) || CLAUDE_CONTEXT_STANDARD)));
               }}
             />
+            {modelId.trim() && !MODEL_ID_RE.test(modelId.trim()) && <span className="err">只能用字母、数字和 . _ : / -</span>}
           </label>
           <label>
             上下文窗口
@@ -80,7 +84,7 @@ export default function ModelFormModal({
           </label>
           <label>
             显示名
-            <input value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
+            <input value={displayName} maxLength={LIMITS.modelDisplayName} onChange={(event) => setDisplayName(event.target.value)} />
           </label>
         </div>
         <label className="checkbox-inline mt-8">

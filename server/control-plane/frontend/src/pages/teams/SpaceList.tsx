@@ -82,8 +82,8 @@ export default function SpaceList({
                   <li key={e.id}>
                     <button type="button" onClick={() => navigate(spacePath(sid))}>
                       <span className={`seat ${seat.key}`}>{e.name.slice(0, 1)}</span>
-                      <b>{e.name}</b>
-                      <span className="faint">{spaces.find((x) => x.id === sid)?.name}</span>
+                      <b className="cell-trunc" title={e.name}>{e.name}</b>
+                      <span className="faint cell-trunc" title={spaces.find((x) => x.id === sid)?.name}>{spaces.find((x) => x.id === sid)?.name}</span>
                       <span className={`badge ${seat.tone === "bad" ? "danger" : "warn"}`}>{seat.label}</span>
                       <span className="seat-why">{seat.why}</span>
                     </button>
@@ -128,8 +128,8 @@ export default function SpaceList({
                     <div className="cell-main">
                       <span className="ava">{s.name.slice(0, 1).toUpperCase()}</span>
                       <div>
-                        <b>{s.name}</b>
-                        <div className="cell-sub">{s.owners.length ? s.owners.map((o) => o.name).join("、") : "无 owner"}</div>
+                        <b className="cell-trunc" title={s.name}>{s.name}</b>
+                        <div className="cell-sub" title={s.owners.map((o) => o.name).join("、") || undefined}>{s.owners.length ? s.owners.map((o) => o.name).join("、") : "无 owner"}</div>
                       </div>
                     </div>
                   </td>

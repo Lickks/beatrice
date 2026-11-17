@@ -5,6 +5,7 @@ import NodeSelect, { nodeStatus } from "../../components/NodeSelect";
 import { Segmented } from "../../components/ui";
 import { message } from "../operatorShared";
 import { suggestUsername } from "./CreateOperatorModal";
+import { USERNAME_RE } from "../../fieldLimits";
 
 type Mode = "auto" | "same";
 
@@ -106,7 +107,7 @@ export default function BatchProvisionModal({
 
   const done = pending.length === 0;
   const unplaced = pending.filter((e) => !placed[e.ldap_username]).length;
-  const ready = !busy && unplaced === 0 && pending.every((e) => (names[e.ldap_username] || "").trim());
+  const ready = !busy && unplaced === 0 && pending.every((e) => USERNAME_RE.test((names[e.ldap_username] || "").trim()));
 
   return (
     <Modal
@@ -171,8 +172,10 @@ export default function BatchProvisionModal({
                           className="sinput mono"
                           aria-label={`${e.ldap_username} 的 Beatrice 账号名`}
                           value={names[e.ldap_username] || ""}
+                          maxLength={64}
                           onChange={(ev) => setNames((m) => ({ ...m, [e.ldap_username]: ev.target.value }))}
                         />
+                        {names[e.ldap_username] && !USERNAME_RE.test(names[e.ldap_username].trim()) && <p className="err">只能用字母、数字和 . _ -，1 到 64 个字符</p>}
                         {failed[e.ldap_username] && <p className="err">{failed[e.ldap_username]}</p>}
                       </td>
                       <td>
