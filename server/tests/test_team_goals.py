@@ -261,6 +261,32 @@ def test_budget_pause_and_resume() -> None:
     assert e.detail(g["id"])["paused"] is False
 
 
+def test_budget_pauses_when_usage_arrives_after_the_run_finished() -> None:
+    """节点的用量在运行结束之后才补报到：补报时再判一次，用完照样暂停；还在跑的运行补报不判（只在运行结束后判）。"""
+    e = Env()
+    g = e.goal(token_budget=100)
+    run_id = finished_run(e, g["id"], tokens=0)
+    running = finished_run(e, g["id"], tokens=0)
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamRun, run_id).node_id = e.h.default_node["id"]
+        live = s.get(tm.TeamRun, running)
+        live.node_id, live.status = e.h.default_node["id"], "running"
+    assert e.detail(g["id"])["paused"] is False
+
+    def charge(rid: str, tokens: int) -> None:
+        r = e.h.client.post(f"/team/node/v1/runs/{rid}/payer-quota", headers=e.h.default_node["headers"], json={
+            "total": {"input_tokens": tokens, "output_tokens": 0, "cache_read_tokens": 0, "cache_creation_tokens": 0}})
+        assert r.status_code == 200, r.text
+
+    charge(running, 500)
+    assert e.detail(g["id"])["paused"] is False
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamRun, running).input_tokens = 0
+    charge(run_id, 240)
+    d = e.detail(g["id"])
+    assert (d["paused"], d["pause_reason"], d["pause_detail"]) == (True, "budget", {"used": 240, "budget": 100})
+
+
 def test_budget_warning_at_80_percent_once() -> None:
     e = Env()
     g = e.goal(token_budget=100)
