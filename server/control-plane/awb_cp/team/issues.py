@@ -558,6 +558,10 @@ def _apply_fields(
         new["description"] = str(f["description"] or "")
     if "status" in f:
         new["status"] = _status_key(session, issue.space_id, f["status"])
+        # 完成类（含自定义的 done 分类状态）只能由人确认：数字员工交付后停在待验收
+        if actor_type == ACTOR_EMPLOYEE and effective_status(session, issue.space_id, new["status"]) == "done":
+            raise TeamForbidden("digital employees cannot set a done-category status: deliver to in_review and "
+                                "let a person confirm it", "team_issue_done_requires_human")
     if "priority" in f:
         new["priority"] = _priority(f["priority"])
     if "assignee_type" in f or "assignee_id" in f:
