@@ -960,6 +960,15 @@ class AutopilotService:
             return "this dispatch resolved no authorizing human and carries no trigger to resolve one from"
         return "this trigger's owner lacks access to the assignee employee, or the trigger records no owner"
 
+    def _node_reason(self, session: Session, emp: tm.TeamEmployee) -> str:
+        """员工的执行节点离线：这次运行要它现在就跑，直接跳过，不排进离线节点的队列（BEAT-58）。
+        聊天消息离线排队是设计，不走这里。"""
+        runs = self.ctx.services.get("runs")
+        assignment = session.get(cm.UserNodeAssignment, emp.user_id)
+        if runs is None or assignment is None or not runs.node_offline(assignment.node_id):
+            return ""
+        return "assignee node is offline"
+
     def dispatch(
         self, session: Session, ap: tm.TeamAutopilot, *, source: str, trigger: tm.TeamAutopilotTrigger | None = None,
         payload: Any = None, planned_at: str | None = None, dedupe_key: str | None = None, event: str = "",
@@ -978,6 +987,8 @@ class AutopilotService:
         emp, squad_id, reason = self._resolve_executor(session, ap)
         if emp is not None:
             reason = self._admission(session, ap, emp, principal, bool(actor_user_id), trigger is not None)
+        if not reason and emp is not None:
+            reason = self._node_reason(session, emp)
         if not reason:
             tz = trigger.timezone if trigger is not None and trigger.kind == "schedule" else DEFAULT_TZ
             try:
@@ -985,7 +996,7 @@ class AutopilotService:
                     if ap.execution_mode == "create_issue":
                         reason = self._create_issue(session, ap, row, emp, squad_id, principal, tz)
                     else:
-                        reason = self._run_only(session, ap, row, emp, squad_id, principal)
+                        reason = self._run_only(session, ap, row, emp, squad_id, principal, tz)
             except Exception as error:  # noqa: BLE001
                 log.warning("autopilot %s dispatch failed: %s", ap.id, error)
                 row.status, row.failure_reason, row.completed_at = "failed", str(error)[:256] or "dispatch failed", now
@@ -1015,7 +1026,7 @@ class AutopilotService:
         # 私有数字员工也能接自动化的活；任务本身的触发照常（suppress_run，入队已在这里做了）
         queued = runs.enqueue(session, employee_id=emp.user_id, kind="issue", trigger_source="autopilot",
                               is_leader=squad_id is not None, squad_id=squad_id, originator_user_id=principal,
-                              priority=0, context={"trigger_summary": ap.title})
+                              priority=0, context={"trigger_summary": title})
         if not queued.get("run_id"):
             return f"assignee unavailable: {queued.get('reason') or 'blocked'}"
         issue = issues.create_issue(
@@ -1041,13 +1052,14 @@ class AutopilotService:
         return ""
 
     def _run_only(self, session: Session, ap: tm.TeamAutopilot, row: tm.TeamAutopilotRun, emp: tm.TeamEmployee,
-                  squad_id: str | None, principal: str | None) -> str:
+                  squad_id: str | None, principal: str | None, tz: str) -> str:
         runs = self.ctx.services.get("runs")
         if runs is None:
             return "run service unavailable"
         result = runs.enqueue(session, employee_id=emp.user_id, kind="autopilot", trigger_source="autopilot",
                               autopilot_run_id=row.id, is_leader=squad_id is not None, squad_id=squad_id,
-                              originator_user_id=principal, priority=0, context={"trigger_summary": ap.title})
+                              originator_user_id=principal, priority=0,
+                              context={"trigger_summary": render_title(ap, row.triggered_at, tz)})
         if not result.get("run_id"):
             return f"assignee unavailable: {result.get('reason') or 'blocked'}"
         row.run_id = result["run_id"]
