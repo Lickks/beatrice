@@ -31,7 +31,7 @@ export interface OverrideSettingsFile<T> {
   resetAtomic(): Promise<T>;
   /**
    * 文件被进程外修改(用户/agent 手改配置)时失效缓存,下次 read 现读。
-   * mtime 守卫:文件没变时零开销(一次 stat),不重读不重复打 loaded 日志。
+   * 文件身份核对只做一次 stat；文件没变时复用缓存。
    * 支持"直接改文件即生效"语义的 store 在读取入口调用;不调用 = 原缓存语义。
    */
   invalidateIfChanged(): void;

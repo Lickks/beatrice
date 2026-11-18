@@ -198,7 +198,7 @@ describe('createOverrideSettingsFile', () => {
       fs.writeFileSync(file, JSON.stringify({ enabled: false }), 'utf-8');
       store.readState();
       expect(statSync).toHaveBeenCalledTimes(1);
-      expect(statSync).toHaveBeenCalledWith(file);
+      expect(statSync).toHaveBeenCalledWith(file, { bigint: true });
     } finally {
       statSync.mockRestore();
       fs.rmSync(dir, { recursive: true, force: true });
@@ -300,6 +300,30 @@ describe('createOverrideSettingsFile', () => {
       store.invalidateIfChanged();
       expect(store.read().limit).toBe(5);
       expect(store.readState().isCustomized).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('invalidateIfChanged reloads a replacement with the same size and mtime', () => {
+    const { dir, file, store } = createTempStore();
+    const replacement = path.join(dir, 'replacement.json');
+    const timestamp = new Date('2026-01-01T00:00:00.000Z');
+    try {
+      fs.writeFileSync(file, JSON.stringify({ limit: 7 }));
+      fs.utimesSync(file, timestamp, timestamp);
+      expect(store.read().limit).toBe(7);
+      const before = fs.statSync(file, { bigint: true });
+
+      fs.writeFileSync(replacement, JSON.stringify({ limit: 8 }));
+      fs.utimesSync(replacement, timestamp, timestamp);
+      fs.renameSync(replacement, file);
+      const after = fs.statSync(file, { bigint: true });
+      expect(after.mtimeNs).toBe(before.mtimeNs);
+      expect(after.size).toBe(before.size);
+
+      store.invalidateIfChanged();
+      expect(store.read().limit).toBe(8);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

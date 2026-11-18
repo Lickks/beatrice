@@ -447,9 +447,9 @@ describe('local-db:messages:list cursor', () => {
     expect(JSON.parse(stored.agent_meta)).toEqual({
       turnCostUsd: 0.777042,
     });
-    // list/session + prior-user lookup + bounded visibility scan
-    // (plus the direct storage assertion); never one SQLite query set per SDK segment.
-    expect(prepareSpy).toHaveBeenCalledTimes(6);
+    // The page already starts at a real user message, so no prior-user lookup
+    // is needed. Includes the direct storage assertion above.
+    expect(prepareSpy).toHaveBeenCalledTimes(5);
   });
 
   it('does not scan older user rounds when projecting legacy turn cost', async () => {
