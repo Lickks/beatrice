@@ -31,8 +31,12 @@ export function runQueued(command, args, { lockPath, env = process.env, log = co
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const tsc = createRequire(import.meta.url).resolve('typescript/bin/tsc');
-  process.exitCode = runQueued(process.execPath, [tsc, '--noEmit', '-p', 'tsconfig.json'], {
+  const options = {
     lockPath: join(homedir(), '.cache', 'beatrice', 'desktop-typecheck.lock'),
-    env: { ...process.env, NODE_OPTIONS: '--max-old-space-size=8192' },
-  });
+    env: { ...process.env, NODE_OPTIONS: '--max-old-space-size=4608' },
+  };
+  for (const project of ['tsconfig.main.json', 'tsconfig.renderer.json']) {
+    const status = runQueued(process.execPath, [tsc, '--noEmit', '-p', project], options);
+    if (status !== 0) process.exitCode ||= status;
+  }
 }
