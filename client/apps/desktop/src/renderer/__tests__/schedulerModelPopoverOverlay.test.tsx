@@ -58,22 +58,14 @@ vi.mock('@/components/ui/popover', () => {
 
 vi.mock('@/components/new-chat/ModelSelector', () => ({
   ModelSelectorContent: ({
-    overlayContentClassName,
-    selectedRowClickOpensConfiguration,
     reselectEmitsChange,
     onProviderChange,
   }: {
-    overlayContentClassName?: string;
-    selectedRowClickOpensConfiguration?: boolean;
     reselectEmitsChange?: boolean;
     onProviderChange?: unknown;
   }) => (
     <div
       data-testid="model-selector-content"
-      data-overlay-class={overlayContentClassName}
-      data-selected-row-click-opens-configuration={String(
-        selectedRowClickOpensConfiguration === true,
-      )}
       data-reselect-emits-change={String(reselectEmitsChange === true)}
       data-provider-change={String(onProviderChange !== undefined)}
     />
@@ -162,7 +154,7 @@ describe('scheduler model popover overlay behavior', () => {
     expect(onChange).toHaveBeenCalledWith('codex');
   });
 
-  it('keeps wheel events inside the model popover and raises nested model options above it', () => {
+  it('keeps wheel events inside the model menu and allows reselecting a source', () => {
     const onOuterWheel = vi.fn();
 
     render(
@@ -184,14 +176,6 @@ describe('scheduler model popover overlay behavior', () => {
     fireEvent.wheel(screen.getByTestId('model-selector-content'), { deltaY: 120 });
 
     expect(onOuterWheel).not.toHaveBeenCalled();
-    expect(screen.getByTestId('model-selector-content').getAttribute('data-overlay-class')).toBe(
-      'z-[10020]',
-    );
-    expect(
-      screen
-        .getByTestId('model-selector-content')
-        .getAttribute('data-selected-row-click-opens-configuration'),
-    ).toBe('true');
     expect(screen.getByTestId('model-selector-content').getAttribute('data-reselect-emits-change')).toBe(
       'true',
     );

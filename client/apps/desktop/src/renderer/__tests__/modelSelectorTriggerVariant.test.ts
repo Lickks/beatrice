@@ -1637,12 +1637,6 @@ describe('ModelSelector trigger variants', () => {
       expect(row.querySelector('[data-model-promotion-badge]')).toBeNull();
       expect(row.querySelector('[data-model-hidden-label]')).toBeNull();
 
-      fireEvent.pointerEnter(row);
-      expect(
-        within(screen.getByRole('group', { name: /Opus 4\.8/ })).queryByText(
-          'newChat.modelSelector.pricing.title',
-        ),
-      ).toBeNull();
     } finally {
       deviceProvidersRef.providers = [];
       pricingRef.pricing = pricingRef.DEFAULT_PRICING;
@@ -1880,119 +1874,9 @@ describe('ModelSelector trigger variants', () => {
       }),
     );
 
-    fireEvent.pointerEnter(screen.getByRole('option', { name: /Opus 4\.8/ }));
-    const information = screen.getByRole('group', { name: /Opus 4\.8/ });
-    expect(within(information).getByText('Most capable for ambitious work')).toBeTruthy();
-    expect(within(information).queryByRole('option')).toBeNull();
+    expect(screen.queryByRole('slider')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Fast Mode' })).toBeNull();
   });
-
-  it.each([
-    {
-      label: 'OpenAI Chat → Responses',
-      providerProtocol: 'openai-chat',
-      modelProtocol: undefined,
-      visible: true,
-    },
-    {
-      label: 'Anthropic Messages → Responses',
-      providerProtocol: 'anthropic-messages',
-      modelProtocol: undefined,
-      visible: true,
-    },
-    {
-      label: 'Beatrice AI 模型级 Anthropic bridge',
-      providerProtocol: 'openai-responses',
-      modelProtocol: 'anthropic-messages',
-      visible: true,
-    },
-    {
-      label: '原生 Responses',
-      providerProtocol: 'openai-responses',
-      modelProtocol: undefined,
-      visible: false,
-    },
-  ] as const)(
-    '$label 的模型详情兼容模式标记 visible=$visible',
-    ({ providerProtocol, modelProtocol, visible }) => {
-      const currentModel: VisibleModelFixture = {
-        id: 'bridge-fixture-model',
-        displayName: 'Bridge Fixture',
-        contextWindow: 1_000_000,
-        efforts: ['high'],
-        defaultEffort: 'high',
-        ...(modelProtocol ? { codexCompatibilityWireProtocol: modelProtocol } : {}),
-      };
-      const originalCapabilities = agentCapabilitiesRef.capabilities;
-      visibleModelsRef.models = [currentModel];
-      agentCapabilitiesRef.capabilities = {
-        availableModels: [currentModel],
-        effortLevels: [{ id: 'high', displayName: 'High' }],
-        hasFastMode: false,
-      };
-      providersRef.providers = [
-        {
-          id: modelProtocol ? 'xd' : 'fixture',
-          name: modelProtocol ? 'Beatrice AI' : 'Fixture',
-          source: modelProtocol ? 'builtin' : 'user',
-          connected: true,
-          agents: ['codex'],
-          auth: { method: 'none' },
-          routing: {
-            codex: {
-              upstream: 'https://example.test',
-              authStrategy: 'none',
-              wireProtocol: providerProtocol,
-            },
-          },
-          models: {
-            codex: [
-              {
-                ...currentModel,
-                name: currentModel.displayName,
-              },
-            ],
-          },
-        },
-      ];
-
-      try {
-        render(
-          React.createElement(ModelSelectorContent, {
-            modelId: currentModel.id,
-            effort: 'high',
-            onModelChange: vi.fn(),
-            onEffortChange: vi.fn(),
-            vendorKey: 'codex',
-            currentProviderId: modelProtocol ? 'xd' : 'fixture',
-            onProviderChange: vi.fn(),
-          }),
-        );
-
-        fireEvent.pointerEnter(screen.getByRole('option', { name: /Bridge Fixture/ }));
-        const details = screen.getByRole('group', { name: /Bridge Fixture/ });
-        const compatibilityLabel = within(details).queryByText('Codex compatibility mode');
-        if (visible) {
-          expect(compatibilityLabel).toBeTruthy();
-          const detailText = details.textContent ?? '';
-          const sourceText = modelProtocol ? 'Source: Beatrice AI' : 'Source: Fixture';
-          expect(detailText.indexOf(sourceText)).toBeLessThan(detailText.indexOf('1M context'));
-          expect(detailText.indexOf('1M context')).toBeLessThan(
-            detailText.indexOf('Codex compatibility mode'),
-          );
-          expect(compatibilityLabel).not.toBe(within(details).getByText(sourceText).parentElement);
-          expect(compatibilityLabel).not.toBe(
-            within(details).getByText('1M context').parentElement,
-          );
-        } else {
-          expect(compatibilityLabel).toBeNull();
-        }
-      } finally {
-        visibleModelsRef.models = null;
-        agentCapabilitiesRef.capabilities = originalCapabilities;
-        providersRef.providers = providersRef.DEFAULT_PROVIDERS;
-      }
-    },
-  );
 
   it('filters provider-ignored models from flat model-only selectors', () => {
     modelVisibilityRef.isEnabled = (_agent, _providerId, model) => model.id !== 'claude-sonnet-4-6';
@@ -2013,81 +1897,6 @@ describe('ModelSelector trigger variants', () => {
     } finally {
       modelVisibilityRef.isEnabled = () => true;
     }
-  });
-
-  it('forwards an overlay-specific z-index to the model information panel', () => {
-    render(
-      React.createElement(ModelSelectorContent, {
-        modelId: 'claude-opus-4-8',
-        effort: 'high',
-        onModelChange: vi.fn(),
-        onEffortChange: vi.fn(),
-        vendorKey: 'cc',
-        overlayContentClassName: 'z-[10020]',
-      }),
-    );
-
-    fireEvent.pointerEnter(screen.getByRole('option', { name: /Opus 4\.8/ }));
-    expect(screen.getByTestId('model-options-popover').className).toContain('z-[10020]');
-  });
-
-  it('keeps non-Gateway prices in model details without repeating them in the primary row', () => {
-    vi.useFakeTimers();
-    render(
-      React.createElement(ModelSelectorContent, {
-        modelId: 'claude-opus-4-8',
-        effort: 'high',
-        onModelChange: vi.fn(),
-        onEffortChange: vi.fn(),
-        vendorKey: 'cc',
-      }),
-    );
-
-    const row = screen.getByRole('option', { name: /Opus 4\.8/ });
-    expect(screen.queryByRole('group', { name: /Opus 4\.8/ })).toBeNull();
-    expect(screen.queryByText('newChat.modelSelector.edit')).toBeNull();
-
-    fireEvent.pointerEnter(row);
-    const options = screen.getByRole('group', { name: /Opus 4\.8/ });
-    expect(screen.getByTestId('model-options-popover').getAttribute('data-align')).toBe('center');
-    expect(screen.getByTestId('model-options-popover').getAttribute('data-side-offset')).toBe('8');
-    expect(options).toBeTruthy();
-    expect(within(options).getByText('Most capable for ambitious work')).toBeTruthy();
-    expect(within(options).getByText('Source: Anthropic')).toBeTruthy();
-    expect(within(options).getByText('200K context')).toBeTruthy();
-    const priceTitle = within(options).getByText('newChat.modelSelector.pricing.title');
-    expect(row.textContent).not.toContain('$3 / $15');
-    expect(row.textContent).not.toContain('¥');
-    expect(row.textContent).not.toContain('≈');
-    expect(within(options).getByText('$3')).toBeTruthy();
-    expect(within(options).getByText('$15')).toBeTruthy();
-    expect(within(options).getByText('$0.3')).toBeTruthy();
-    expect(within(options).getByText('$3.75')).toBeTruthy();
-    expect(
-      within(options).getByText('newChat.modelSelector.pricing.subscriptionEstimate'),
-    ).toBeTruthy();
-    const description = within(options).getByText('Most capable for ambitious work');
-    expect(description.compareDocumentPosition(priceTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(options).queryByRole('slider')).toBeNull();
-    const list = screen.getByRole('listbox', { name: '模型列表' });
-    const footer = screen.getByTestId('model-effort-footer');
-    expect(list.contains(footer)).toBe(false);
-    expect(list.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(row.getAttribute('data-model-options-active')).toBe('true');
-
-    fireEvent.pointerLeave(row);
-    act(() => vi.advanceTimersByTime(79));
-    expect(screen.getByRole('group', { name: /Opus 4\.8/ })).toBeTruthy();
-    act(() => vi.advanceTimersByTime(1));
-    expect(screen.queryByRole('group', { name: /Opus 4\.8/ })).toBeNull();
-
-    fireEvent.focus(row);
-    expect(screen.getByRole('group', { name: /Opus 4\.8/ })).toBeTruthy();
-
-    // 列表滚动不派发 pointerleave,浮层会跟着滚出视口的锚点行跑到菜单外 → 用户滚动必须立即收起。
-    fireEvent.scroll(screen.getByRole('listbox', { name: '模型列表' }));
-    expect(screen.queryByRole('group', { name: /Opus 4\.8/ })).toBeNull();
-    vi.useRealTimers();
   });
 
   it('keeps non-price access labels in the primary model row', () => {
@@ -2364,7 +2173,7 @@ describe('ModelSelector trigger variants', () => {
     }
   });
 
-  it('keeps discounted Gateway prices in details while retaining the primary-row label', () => {
+  it('shows the Gateway discount in the model row', () => {
     providersRef.providers = [
       {
         id: 'xd',
@@ -2428,27 +2237,13 @@ describe('ModelSelector trigger variants', () => {
       expect(rowBadge.parentElement?.hasAttribute('data-model-tags')).toBe(true);
       expect(row.querySelector('[data-model-price-stack]')).toBeNull();
 
-      fireEvent.pointerEnter(row);
-      const details = screen.getByRole('group', { name: /Qwen 3\.7/ });
-      expect(within(details).getByText('¥6')).toBeTruthy();
-      expect(within(details).getByText('¥18')).toBeTruthy();
-      expect(within(details).getByText('¥12').className).toContain('line-through');
-      expect(within(details).getByText('¥36').className).toContain('line-through');
-      // 缓存价同样按折后价展示,标准缓存价并排划线。
-      expect(within(details).getByText('¥1.2')).toBeTruthy();
-      expect(within(details).getByText('¥2.4').className).toContain('line-through');
-      expect(within(details).getByText('¥7.5')).toBeTruthy();
-      expect(within(details).getByText('¥15').className).toContain('line-through');
-      const detailsBadge = within(details).getByText('立省 50%');
-      expect(detailsBadge.parentElement?.hasAttribute('data-model-tags')).toBe(true);
-      expect(detailsBadge.parentElement?.className).toContain('ml-auto');
     } finally {
       providersRef.providers = providersRef.DEFAULT_PROVIDERS;
       pricingRef.pricing = pricingRef.DEFAULT_PRICING;
     }
   });
 
-  it('keeps explicit free labels in the row while leaving full information in details', () => {
+  it('shows the free Gateway badge once in the model row', () => {
     providersRef.providers = [
       {
         id: 'xd',
@@ -2508,34 +2303,10 @@ describe('ModelSelector trigger variants', () => {
       expect(rowBadge.parentElement?.hasAttribute('data-model-tags')).toBe(true);
       expect(row.querySelectorAll('[data-model-promotion-badge]')).toHaveLength(1);
 
-      fireEvent.pointerEnter(row);
-      const details = screen.getByRole('group', { name: /Free Gateway Model/ });
-      const detailsBadge = within(details).getByText('限时免费');
-      expect(detailsBadge.parentElement?.hasAttribute('data-model-tags')).toBe(true);
-      expect(detailsBadge.parentElement?.className).toContain('ml-auto');
-      expect(within(details).queryByText('newChat.modelSelector.pricing.perMillion')).toBeNull();
     } finally {
       providersRef.providers = providersRef.DEFAULT_PROVIDERS;
       pricingRef.pricing = pricingRef.DEFAULT_PRICING;
     }
-  });
-
-  it('shows model information even when a model has no configurable options', () => {
-    render(
-      React.createElement(ModelSelectorContent, {
-        modelId: 'claude-opus-4-8',
-        effort: 'high',
-        onModelChange: vi.fn(),
-        onEffortChange: vi.fn(),
-        vendorKey: 'cc',
-      }),
-    );
-
-    fireEvent.pointerEnter(screen.getByRole('option', { name: /Haiku 4\.5/ }));
-    const information = screen.getByRole('group', { name: /Haiku 4\.5/ });
-    expect(within(information).getByText('Fastest for quick answers')).toBeTruthy();
-    expect(within(information).getByText('200K context')).toBeTruthy();
-    expect(within(information).queryByRole('option')).toBeNull();
   });
 
   it('dismisses the picker after selecting another model', () => {
@@ -2559,35 +2330,7 @@ describe('ModelSelector trigger variants', () => {
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
-  it('opens the selected model configuration when the caller opts into click access', () => {
-    const onEffortChange = vi.fn();
-    const onDismiss = vi.fn();
-
-    render(
-      React.createElement(ModelSelectorContent, {
-        modelId: 'claude-opus-4-8',
-        effort: 'high',
-        onModelChange: vi.fn(),
-        onEffortChange,
-        onDismiss,
-        vendorKey: 'cc',
-        selectedRowClickOpensConfiguration: true,
-      }),
-    );
-
-    fireEvent.click(screen.getByRole('option', { name: /Opus 4\.8/ }));
-
-    const options = screen.getByRole('group', { name: /Opus 4\.8/ });
-    expect(options).toBeTruthy();
-    expect(within(options).queryByRole('slider')).toBeNull();
-    const slider = within(screen.getByTestId('model-effort-footer')).getByRole('slider');
-    fireEvent.keyDown(slider, { key: 'Home' });
-
-    expect(onEffortChange).toHaveBeenCalledWith('low');
-    expect(onDismiss).not.toHaveBeenCalled();
-  });
-
-  it('keeps one footer slider while hovering another model and picks that model by its row', () => {
+  it('keeps only the main menu and footer when a model row is hovered or focused', () => {
     const onProviderChange = vi.fn();
     const onDismiss = vi.fn();
     const setEffort = vi.fn();
@@ -2615,21 +2358,19 @@ describe('ModelSelector trigger variants', () => {
     const opusRow = screen.getByRole('option', { name: /Opus 4\.8/ });
     const sonnetRow = screen.getByRole('option', { name: /Sonnet 4\.6/ });
     fireEvent.pointerEnter(opusRow);
-    expect(screen.getByRole('group', { name: /Opus 4\.8/ })).toBeTruthy();
-
     fireEvent.pointerEnter(sonnetRow);
-    expect(screen.queryByRole('group', { name: /Opus 4\.8/ })).toBeNull();
-    const options = screen.getByRole('group', { name: /Sonnet 4\.6/ });
-    expect(sonnetRow.getAttribute('data-model-options-active')).toBe('true');
-    expect(opusRow.getAttribute('data-model-options-active')).toBeNull();
-    expect(within(options).getByText('Source: Anthropic')).toBeTruthy();
-    expect(within(options).queryByRole('slider')).toBeNull();
+    fireEvent.pointerMove(sonnetRow);
+    fireEvent.focus(sonnetRow);
+    fireEvent.keyDown(sonnetRow, { key: 'ArrowLeft' });
+
+    expect(screen.getAllByRole('group').map((group) => group.getAttribute('aria-label'))).toEqual(['Anthropic']);
+    expect(screen.queryByTestId('model-options-popover')).toBeNull();
     const footerSlider = within(screen.getByTestId('model-effort-footer')).getByRole('slider');
     expect(screen.getAllByRole('slider')).toEqual([footerSlider]);
     expect(footerSlider.getAttribute('aria-valuemax')).toBe('4');
     expect(onProviderChange).not.toHaveBeenCalled();
 
-    fireEvent.click(sonnetRow);
+    fireEvent.keyDown(sonnetRow, { key: 'Enter' });
 
     expect(setEffort).not.toHaveBeenCalled();
     expect(onProviderChange).toHaveBeenCalledWith('anthropic', 'claude-sonnet-4-6', 'high');
@@ -2671,61 +2412,45 @@ describe('ModelSelector trigger variants', () => {
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
-  it('selects an inactive provider row after its Fast toggle is clicked', () => {
-    const onProviderChange = vi.fn();
-    const onDismiss = vi.fn();
-    const setFast = vi.fn();
-    const modelMemory = {
-      getEffort: vi.fn(),
-      setEffort: vi.fn(),
-      getFast: vi.fn(() => false),
-      setFast,
-    };
+  it('toggles Fast for the selected model from the footer', () => {
+    const onFastModeChange = vi.fn();
     agentCapabilitiesRef.capabilities = {
       ...agentCapabilitiesRef.DEFAULT_CAPABILITIES,
       hasFastMode: true,
     };
-    providersRef.providers = [
-      {
-        ...(providersRef.DEFAULT_PROVIDERS[0] as Record<string, unknown>),
-        models: {
-          'claude-code': (
-            providersRef.DEFAULT_PROVIDERS[0] as { models: { 'claude-code': unknown[] } }
-          ).models['claude-code'].map((model) =>
-            (model as { id: string }).id === 'claude-sonnet-4-6'
-              ? { ...(model as Record<string, unknown>), supportsFastMode: true }
-              : model,
-          ),
-        },
+    const [provider] = providersRef.DEFAULT_PROVIDERS as { models: { 'claude-code': Array<{ id: string }> } }[];
+    providersRef.providers = [{
+      ...provider,
+      models: {
+        'claude-code': provider.models['claude-code'].map((model) =>
+          model.id === 'claude-sonnet-4-6' ? { ...model, supportsFastMode: true } : model,
+        ),
       },
-    ];
+    }];
 
     try {
-      render(
-        React.createElement(ModelSelectorContent, {
-          modelId: 'claude-opus-4-8',
-          effort: 'high',
-          fastMode: false,
-          onModelChange: vi.fn(),
-          onEffortChange: vi.fn(),
-          onFastModeChange: vi.fn(),
-          vendorKey: 'cc',
-          currentProviderId: 'anthropic',
-          onProviderChange,
-          onDismiss,
-          modelMemory,
-        }),
-      );
+      const props = {
+        modelId: 'claude-sonnet-4-6',
+        effort: 'medium',
+        vendorKey: 'cc',
+        currentProviderId: 'anthropic',
+        onModelChange: vi.fn(),
+        onProviderChange: vi.fn(),
+        onEffortChange: vi.fn(),
+        onFastModeChange,
+      } as const;
+      const { rerender } = render(React.createElement(ModelSelectorContent, props));
+      const fast = screen.getByRole('button', { name: 'Fast Mode' });
+      expect(screen.getByRole('listbox').contains(fast)).toBe(false);
+      fireEvent.click(fast);
+      expect(onFastModeChange).toHaveBeenCalledWith(true);
+      expect(props.onProviderChange).not.toHaveBeenCalled();
 
-      fireEvent.pointerEnter(screen.getByRole('option', { name: /Sonnet 4\.6/ }));
-      fireEvent.click(screen.getByRole('button', { name: 'Fast Mode' }));
-
-      expect(setFast).toHaveBeenCalledWith('claude-code', 'anthropic', 'claude-sonnet-4-6', true);
-      expect(onProviderChange).toHaveBeenCalledWith('anthropic', 'claude-sonnet-4-6', 'medium');
-      expect(onDismiss).toHaveBeenCalledTimes(1);
-      expect(setFast.mock.invocationCallOrder[0]).toBeLessThan(
-        onProviderChange.mock.invocationCallOrder[0],
-      );
+      rerender(React.createElement(ModelSelectorContent, {
+        ...props,
+        modelId: 'claude-opus-4-8',
+      }));
+      expect(screen.queryByRole('button', { name: 'Fast Mode' })).toBeNull();
     } finally {
       agentCapabilitiesRef.capabilities = agentCapabilitiesRef.DEFAULT_CAPABILITIES;
       providersRef.providers = providersRef.DEFAULT_PROVIDERS;
@@ -2790,7 +2515,6 @@ describe('ModelSelector trigger variants', () => {
 
     const row = screen.getByRole('option', { name: /Sonnet 4\.6/ });
     fireEvent.pointerEnter(row);
-    expect(screen.getByRole('group', { name: /Sonnet 4\.6/ })).toBeTruthy();
     fireEvent.click(row);
 
     expect(onProviderChange).toHaveBeenCalledTimes(1);
@@ -2875,8 +2599,6 @@ describe('ModelSelector trigger variants', () => {
       expect(row.textContent).not.toContain('medium');
 
       fireEvent.pointerEnter(row);
-      const options = screen.getByRole('group', { name: /GPT-5\.5/ });
-      expect(within(options).queryByRole('slider')).toBeNull();
       expect(screen.queryByTestId('model-effort-footer')).toBeNull();
       fireEvent.click(row);
       expect(modelMemory.setEffort).not.toHaveBeenCalled();
@@ -2998,7 +2720,7 @@ describe('ModelSelector trigger variants', () => {
     const inactiveOpusRow = screen.getByRole('option', { name: /Opus 4\.8/ });
     expect(inactiveOpusRow.textContent).toContain('high');
     fireEvent.pointerEnter(inactiveOpusRow);
-    expect(within(screen.getByRole('group', { name: /Opus 4\.8/ })).queryByRole('slider')).toBeNull();
+    expect(screen.queryByRole('group', { name: /Opus 4\.8/ })).toBeNull();
     conversationB.unmount();
 
     // 对话 C 正在用 Opus/Medium:选中行以 live 值为准,不被全局 High 覆盖。

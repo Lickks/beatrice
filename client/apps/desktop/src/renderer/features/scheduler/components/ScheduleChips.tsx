@@ -1084,7 +1084,7 @@ export function ModelEffortChip({
   onChangeProviderId: (providerId: string) => void;
   /** 0 个 / 引导连接来源时跳设置→供应商页;不传则来源轨不显示「连接」入口。 */
   onNavigateToProviders?: () => void;
-  /** Fast 模式状态 + 回调(与聊天一致,收进模型选择器 Edit 配置列)。绑定任务同样保存，下一次触发时应用。 */
+  /** Fast 模式状态 + 回调(与聊天一致，放在模型列表底部)。绑定任务同样保存，下一次触发时应用。 */
   fastMode?: boolean;
   onChangeFast?: (v: boolean) => void;
 }) {
@@ -1279,12 +1279,8 @@ export function ModelEffortChip({
             }
           }}
           onNavigateToProviders={onNavigateToProviders}
-          // A stale explicit provider is rendered as the effective fallback row.
-          // Re-selecting that highlighted row must repair the stored provider
-          // before the model details open.
+          // Re-selecting the effective fallback row repairs the stored source.
           reselectEmitsChange
-          selectedRowClickOpensConfiguration
-          overlayContentClassName="z-[10020]"
           discoveringModels={discovery.pending}
           followSession={
             followSession

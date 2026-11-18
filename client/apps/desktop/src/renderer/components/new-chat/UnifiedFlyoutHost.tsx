@@ -63,8 +63,7 @@ function resolvePanelRect(anchorEl: HTMLElement, panelElement: HTMLElement | nul
  *   - 面板本体带圆角 + 滚动列表,浮层若留在面板内会被裁掉(规格 §1.3 的「圆角裁切放内层」
  *     在 portal 方案下天然满足);
  *   - Electron 的 app-region 只按布局矩形命中,故用真实 left/top 而非 transform 定位,
- *     并挂 `WINDOW_NO_DRAG_STYLE`,否则覆盖标题栏的区域会吞掉 pointer(与既有
- *     ModelOptionsFloatingPanel 同一条教训)。
+ *     并挂 `WINDOW_NO_DRAG_STYLE`,否则覆盖标题栏的区域会吞掉 pointer。
  *
  * **它必须被上层选择器当成「自己人」**(2026-08-13 实测:点浮层里的深度档,整个选择器
  * 连浮层一起消失)。portal 到 body 之后有两套外层收起判定要各自安抚:
@@ -72,7 +71,7 @@ function resolvePanelRect(anchorEl: HTMLElement, panelElement: HTMLElement | nul
  *     注册成外层 layer 的分支,分支内的 pointerdown 不再算 outside;
  *   - MorphPopover(composer):它的 document pointerdown / focusin 判定明确豁免
  *     `[data-radix-popper-content-wrapper]` 子树(见 morph-popover.tsx),所以外层包装
- *     必须带这个属性 —— 与既有 ModelOptionsFloatingPanel 同一条机制,不另发明。
+ *     必须带这个属性。
  * 内层再挂一个 `DismissableLayer`:Esc 与「点浮层之外」先收浮层,不穿透到整张面板
  * (MorphPopover 的 Esc 分层判定正是靠 `[data-radix-popper-content-wrapper] [role=dialog]`
  * 把第一次 Esc 让给内层)。

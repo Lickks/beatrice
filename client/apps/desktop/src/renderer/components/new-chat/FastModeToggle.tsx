@@ -9,17 +9,18 @@ import { cn } from '@/lib/utils';
  * （ScheduleFormDialog）共用同一个组件，保证两处 Fast 开关像素一致。
  * 仅在 agent 支持 Fast（codex）且当前模型 supportsFastMode 时由宿主决定是否渲染。
  *
- * `hideIcon`: 隐藏前缀闪电图标（模型选择器 Edit 配置列里用 —— 那里已有「选项」分组语境，
- * 不需要图标重复提示）。默认 false，其它宿主像素不变。
+ * `hideIcon`: 隐藏前缀闪电图标（用于模型列表底部的紧凑布局）。默认 false，其它宿主像素不变。
  */
 export function FastModeToggle({
   enabled,
+  disabled = false,
   onToggle,
   hideIcon = false,
   accentVar = 'var(--status-bar-accent)',
   thumbVar,
 }: {
   enabled: boolean;
+  disabled?: boolean;
   onToggle: () => void;
   hideIcon?: boolean;
   /** 开启态的强调色(图标 / "Fast" 文案 / 轨道)。默认品牌橙;模型选择器传单色 token 以遵循设计稿。 */
@@ -36,9 +37,10 @@ export function FastModeToggle({
   return (
     <button
       type="button"
+      disabled={disabled}
       className={cn(
         'flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2',
-        'bg-transparent transition-colors hover:bg-[var(--model-trigger-hover)]',
+        'bg-transparent transition-colors enabled:hover:bg-[var(--model-trigger-hover)] disabled:cursor-not-allowed disabled:opacity-50',
       )}
       onClick={onToggle}
       aria-label="Fast Mode"

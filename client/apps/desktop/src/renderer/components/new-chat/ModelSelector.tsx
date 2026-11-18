@@ -7,23 +7,8 @@ import {
   useEffect,
   useRef,
   type CSSProperties,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
-  type Ref,
 } from 'react';
-import { createPortal } from 'react-dom';
-import {
-  autoUpdate,
-  flip,
-  limitShift,
-  offset,
-  shift,
-  size,
-  useFloating,
-} from '@floating-ui/react-dom';
-import { DismissableLayer } from '@radix-ui/react-dismissable-layer';
-import { useFocusGuards } from '@radix-ui/react-focus-guards';
-import { FocusScope } from '@radix-ui/react-focus-scope';
 import {
   Check,
   ChevronDown,
@@ -41,8 +26,7 @@ import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 import { flashScrollbar } from '@/lib/scrollbarAutoHide';
-import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { MorphPopover } from '@/components/ui/morph-popover';
 import { currentFocusedRow } from '@/components/ui/dropdown-menu-highlight';
 import {
@@ -50,7 +34,6 @@ import {
   MenuHighlightLayer,
   menuPanelAttrs,
   menuRowAttrs,
-  menuSkipAttrs,
   useMenuPanel,
   withMenuLabels,
 } from '@/components/ui/menu-row';
@@ -67,7 +50,6 @@ import {
   type UnifiedModelPanelProps,
   type UnifiedSelectedRow,
 } from './UnifiedModelPanel';
-import { stopWheelPropagation } from '@/lib/stopWheelPropagation';
 import { useModelDiscoveryPending } from './useModelDiscoveryPending';
 import { VendorSegmentedSwitcher } from './VendorSegmentedSwitcher';
 import {
@@ -87,7 +69,6 @@ import {
 } from '@/hooks/useDeviceProviders';
 import {
   modelPriceDiscountLabelValues,
-  modelPriceDetailRows,
   modelPricePresentation,
 } from '@/lib/modelPriceFormat';
 import {
@@ -121,7 +102,6 @@ import {
   modelSupportsFastMode,
   providerOffersModel,
   resolveModelIconKind,
-  resolveCodexCompatibilityWireProtocol,
   sourcesForModel,
   unifiedModelEntries,
   visibleModelUnion,
@@ -199,17 +179,13 @@ export interface ModelMemoryAccessors {
 }
 
 // 供应商完整展示名:三个内置 id 复用设置页 i18n 标题(settings.providers.<id>.title),
-// 自定义供应商回退目录里的 provider.name。用于模型信息面板的来源说明。
+// 自定义供应商使用目录里的 provider.name。
 const PROVIDER_TITLE_KEY: Record<string, string> = {
   anthropic: 'settings.providers.anthropic.title',
   openai: 'settings.providers.openai.title',
   xd: 'settings.providers.xd.title',
 };
 
-// 配置面板锚在主菜单内缩 8px 的模型行上；补偿这段内缩，让两块面板贴边但不重叠。
-const MODEL_OPTIONS_SIDE_OFFSET = 8;
-const MODEL_OPTIONS_COLLISION_PADDING = 8;
-const MODEL_OPTIONS_COLLISION_BOUNDARY: Element[] = [];
 const MODEL_LIST_DEFAULT_MAX_HEIGHT_PX = 300;
 // 一级菜单只保留单行模型信息与必要标签：20px 内容 + 16px 纵向 padding。
 const MODEL_LIST_ROW_HEIGHT_PX = 36;
@@ -221,127 +197,6 @@ export function modelListMaxHeightForRows(maxVisibleRows?: number): number | und
   return Math.min(
     MODEL_LIST_DEFAULT_MAX_HEIGHT_PX,
     rows * MODEL_LIST_ROW_HEIGHT_PX + Math.max(0, rows - 1) * MODEL_LIST_ROW_GAP_PX,
-  );
-}
-
-interface ModelOptionsFloatingPanelProps {
-  anchor: HTMLElement;
-  panelRef: Ref<HTMLDivElement>;
-  className?: string;
-  onCancelClose: () => void;
-  onScheduleClose: () => void;
-  onDismiss: () => void;
-  children: ReactNode;
-}
-
-/**
- * 新建任务页的模型次级面板仍复刻 Radix 的 left/center 几何与 viewport 碰撞规则，
- * 但定位层改用真实 left/top。Electron 的 app-region 只按布局矩形命中；若沿用
- * Popper 的 translate 定位，视觉面板与 no-drag 矩形会错位，覆盖标题栏的区域就会吞 pointer。
- */
-function ModelOptionsFloatingPanel({
-  anchor,
-  panelRef,
-  className,
-  onCancelClose,
-  onScheduleClose,
-  onDismiss,
-  children,
-}: ModelOptionsFloatingPanelProps) {
-  useFocusGuards();
-  const { refs, floatingStyles, isPositioned, placement } = useFloating<HTMLElement>({
-    strategy: 'fixed',
-    placement: 'left',
-    transform: false,
-    open: true,
-    elements: { reference: anchor },
-    whileElementsMounted: (reference, floating, update) =>
-      autoUpdate(reference, floating, update, { animationFrame: false }),
-    middleware: [
-      offset({ mainAxis: MODEL_OPTIONS_SIDE_OFFSET, alignmentAxis: 0 }),
-      shift({
-        mainAxis: true,
-        crossAxis: false,
-        limiter: limitShift(),
-        padding: MODEL_OPTIONS_COLLISION_PADDING,
-        boundary: MODEL_OPTIONS_COLLISION_BOUNDARY,
-        altBoundary: false,
-      }),
-      flip({
-        padding: MODEL_OPTIONS_COLLISION_PADDING,
-        boundary: MODEL_OPTIONS_COLLISION_BOUNDARY,
-        altBoundary: false,
-      }),
-      size({
-        padding: MODEL_OPTIONS_COLLISION_PADDING,
-        boundary: MODEL_OPTIONS_COLLISION_BOUNDARY,
-        altBoundary: false,
-        apply: ({ elements, availableHeight }) => {
-          elements.floating.style.setProperty(
-            '--radix-popover-content-available-height',
-            `${availableHeight}px`,
-          );
-        },
-      }),
-    ],
-  });
-
-  const placedSide = placement.startsWith('left') ? 'left' : 'right';
-
-  return createPortal(
-    <div
-      ref={refs.setFloating}
-      data-radix-popper-content-wrapper=""
-      className={cn('z-50 w-[248px]', className)}
-      style={{
-        ...floatingStyles,
-        visibility: isPositioned ? undefined : 'hidden',
-        pointerEvents: isPositioned ? undefined : 'none',
-        ...WINDOW_NO_DRAG_STYLE,
-      }}
-    >
-      <FocusScope
-        asChild
-        loop
-        trapped={false}
-        onMountAutoFocus={(event) => event.preventDefault()}
-        onUnmountAutoFocus={(event) => event.preventDefault()}
-      >
-        <DismissableLayer
-          asChild
-          disableOutsidePointerEvents={false}
-          deferPointerDownOutside
-          onDismiss={onDismiss}
-        >
-          <div
-            ref={panelRef}
-            role="dialog"
-            data-state="open"
-            data-side={placedSide}
-            data-testid="model-options-floating-panel"
-            // 与统一面板同因:portal 在 body,模态对话框里滚轮会被 react-remove-scroll
-            // 拦掉;stopPropagation 放行原生滚动(见 stopWheelPropagation 注释)。
-            onWheel={stopWheelPropagation}
-            onPointerEnter={onCancelClose}
-            onPointerLeave={onScheduleClose}
-            onFocusCapture={onCancelClose}
-            onBlurCapture={(event) => {
-              if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-              onScheduleClose();
-            }}
-            className={cn(
-              'w-full overflow-hidden rounded-[12px] p-2 shadow-[shadow:var(--shadow-menu)] outline-none duration-100',
-              'animate-float-in border border-[var(--cmd-palette-border)] bg-[var(--cmd-palette-bg)]',
-              className,
-            )}
-            style={{ transformOrigin: placedSide === 'left' ? 'right center' : 'left center' }}
-          >
-            {children}
-          </div>
-        </DismissableLayer>
-      </FocusScope>
-    </div>,
-    document.body,
   );
 }
 
@@ -490,31 +345,13 @@ export function ModelIconMark({
   );
 }
 
-// 上下文窗口 tokens → 紧凑展示("1M" / "272K" / "8192")。
-function formatContextWindow(tokens: number): string {
-  if (tokens >= 1_000_000) {
-    const m = tokens / 1_000_000;
-    return `${Number.isInteger(m) ? m : Number(m.toFixed(1))}M`;
-  }
-  if (tokens >= 1000) {
-    const k = tokens / 1000;
-    return `${Number.isInteger(k) ? k : Number(k.toFixed(0))}K`;
-  }
-  return String(tokens);
-}
-
-// 单栏列表里每行 / Edit 配置列消费的最小模型形状(SectionModel 与 renderer ModelDescriptor 都满足)。
+// 单栏列表里每行消费的最小模型形状(SectionModel 与 renderer ModelDescriptor 都满足)。
 interface RowModel {
   id: string;
   displayName: string;
-  description?: string;
-  contextWindow: number;
   efforts: readonly Effort[];
   defaultEffort: Effort | null;
   effortDisplayNames?: Partial<Record<string, string>>;
-  supportsFastMode?: boolean;
-  /** 模型级 Codex bridge 协议；仅同一 Provider 内混合原生/桥接模型时存在。 */
-  codexCompatibilityWireProtocol?: 'openai-chat' | 'anthropic-messages';
   /** 展示图标 id(AI Gateway / 目录设定,SectionModel.icon);flat 列表的 ModelDescriptor 无此字段。 */
   icon?: string;
 }
@@ -655,7 +492,7 @@ interface ModelSelectorProps {
   sourceDisconnected?: boolean;
   /** 语义同 ModelSelectorContentProps.actualRoute(仅已建会话传 true)。 */
   actualRoute?: boolean;
-  /** Fast Mode 状态 + 回调(从工具栏搬进 Edit 配置列)。不传 → 配置列不显示 Fast 开关。 */
+  /** 支持 Fast 的模型在列表底部用此回调切换。 */
   fastMode?: boolean;
   /** 语义同 onEffortChange(含返回值口径)。 */
   onFastModeChange?: (enabled: boolean) => void | boolean | Promise<void | boolean>;
@@ -764,8 +601,6 @@ interface ModelSelectorProps {
    * 会话场景不要开——那里 modelId 本就是已持久化的值，重选自己是纯无操作。
    */
   reselectEmitsChange?: boolean;
-  /** 点击当前已选模型行时打开该行的配置浮层，而不是直接收起选择器。 */
-  selectedRowClickOpensConfiguration?: boolean;
   /**
    * modelId 非空但不在可见清单时的 trigger 文案（默认落「选择模型」占位符）。
    * 供展示已持久化偏好的调用方给出诊断性文案，避免把「存过但当前不可用」显示成「没选过」。
@@ -844,8 +679,7 @@ interface ModelSelectorContentProps {
   actualRoute?: boolean;
   /** 语义同 ModelSelectorProps.maxVisibleModelRows。 */
   maxVisibleModelRows?: number;
-  /** 模型信息 / 选项浮层的额外样式。供嵌套在高层级 overlay 中的调用方覆盖默认 z-index。 */
-  overlayContentClassName?: string;
+
   currentProviderId?: string | null;
   /** 语义同 ModelSelectorProps.onProviderChange(含返回值口径)。 */
   onProviderChange?: (
@@ -947,12 +781,6 @@ interface ModelSelectorContentProps {
   }) => void | boolean | Promise<void | boolean>;
   /** 语义同 ModelSelectorProps.reselectEmitsChange(点当前行照常回调)。 */
   reselectEmitsChange?: boolean;
-  /** 点击当前已选模型行时打开该行的配置浮层，而不是直接收起选择器。 */
-  selectedRowClickOpensConfiguration?: boolean;
-  /** Morph 原位展开时，要求真实 pointer move 后才展示行级配置，避免静止光标误触。 */
-  pointerRevealRequiresIntent?: boolean;
-  /** 次级面板用真实 left/top 定位，保持原位置并让 Electron no-drag 几何与视觉一致。 */
-  optionsPanelUsesLayoutPositioning?: boolean;
   /**
    * field 形态:面板宽度绑定 trigger(DESIGN.md §4「Panel width must bind to the
    * trigger width」),主菜单列由固定 320 改为撑满外层 PopoverContent。
@@ -1071,7 +899,6 @@ function ModelSelectorContentView({
   onDismiss,
   actualRoute = false,
   maxVisibleModelRows,
-  overlayContentClassName,
   currentProviderId,
   onProviderChange,
   onNavigateToProviders: onNavigateToProvidersProp,
@@ -1085,9 +912,6 @@ function ModelSelectorContentView({
   onSessionFavoriteAnchorChange,
   onUnifiedSelect,
   reselectEmitsChange = false,
-  selectedRowClickOpensConfiguration = false,
-  pointerRevealRequiresIntent = false,
-  optionsPanelUsesLayoutPositioning = false,
   fluidWidth = false,
   agentSwitch,
   discoveringModels = false,
@@ -1225,120 +1049,16 @@ function ModelSelectorContentView({
 
   const visibilityVersion = useModelVisibilityVersion();
   const [query, setQuery] = useState('');
-  // 当前 hover / focus 展开的浮层目标(供应商id + 模型id)。只把「显示哪一行的选项」
-  // 放在本地；effort / fast 的值和持久化仍走 props + modelMemory SSoT。
-  const [editing, setEditing] = useState<{ providerId: string | null; modelId: string } | null>(
-    null,
-  );
-  const [optionsAnchor, setOptionsAnchor] = useState<HTMLElement | null>(null);
-  // 非选中模型的 effort/fast 改动写进全局预设,不反映在 live props —— 用 tick 触发重渲染读新值。
-  const [editTick, setEditTick] = useState(0);
-  const bump = () => setEditTick((n) => n + 1);
-  // 跨进程 / 远程改动:device-link push 会直接改底层 store(providerModelMemory /
-  // deviceLinkModelMirror),不经本组件的 editTick。订阅两份 store 的版本号,任一变化即重渲染、
-  // 重算行 effort/fast 显示(本机用 providerModelMemory,远程用被控端镜像)。
-  const storeVersion =
-    editTick + useProviderModelMemoryVersion() + useDeviceLinkModelMirrorVersion();
-  void storeVersion;
+  // 模型行随本机预设和被控端镜像刷新。
+  useProviderModelMemoryVersion();
+  useDeviceLinkModelMirrorVersion();
 
   const listRef = useRef<HTMLDivElement | null>(null);
-  // Classic list and options panel: one glide highlight each, following the pointer, the
-  // keyboard-focused row or the row whose options are open (MorphPopover owns the width).
-  const highlightOptions = {
-    current: (rows: readonly HTMLElement[]) =>
-      currentFocusedRow(rows) ?? rows.find((r) => r.getAttribute('data-state') === 'open'),
-  };
-  const legacyListHighlightRef = useMenuPanel(listRef, { lockWidth: false, options: highlightOptions });
-  const configHighlightRef = useMenuPanel<HTMLDivElement>(undefined, {
+  const legacyListHighlightRef = useMenuPanel(listRef, {
     lockWidth: false,
     options: { current: currentFocusedRow },
   });
-  const configPanelRef = useRef<HTMLDivElement>(null);
   const previousSelectionRef = useRef<{ modelId: string; sourceId: string | null } | null>(null);
-  // 选中行对齐是程序化滚动,它触发的 scroll 事件不代表用户意图,不应收起行配置浮层。
-  const suppressScrollDismissRef = useRef(false);
-  const closeOptionsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const closeOptionsPanel = useCallback(() => {
-    setEditing(null);
-    setOptionsAnchor(null);
-  }, []);
-
-  // ── pointer-reveal 武装门 ──
-  // 面板(MorphPopover)在光标正下方原位展开:行滑到**静止**光标底下会触发
-  // pointerenter,行配置浮层闪现一下(2026-07-22 用户反馈)。静止光标不代表
-  // hover 意图 —— 以挂载后首个 move 事件为基线,累计移动 ≥4px 才武装
-  // pointer-reveal;布局变化后 Chromium 补发的合成 move 坐标不变,天然被挡。
-  const hoverIntentArmedRef = useRef(false);
-  const hoverIntentBaseRef = useRef<{ x: number; y: number } | null>(null);
-  const detachedAnchorRecoveryRef = useRef<{
-    providerId: string | null;
-    modelId: string;
-  } | null>(null);
-  useEffect(() => {
-    if (!pointerRevealRequiresIntent) return;
-    const onMove = (e: PointerEvent) => {
-      if (!hoverIntentBaseRef.current) {
-        hoverIntentBaseRef.current = { x: e.screenX, y: e.screenY };
-        return;
-      }
-      const dx = e.screenX - hoverIntentBaseRef.current.x;
-      const dy = e.screenY - hoverIntentBaseRef.current.y;
-      if (dx * dx + dy * dy >= 16) {
-        hoverIntentArmedRef.current = true;
-        detachedAnchorRecoveryRef.current = null;
-        document.removeEventListener('pointermove', onMove, true);
-      }
-    };
-    document.addEventListener('pointermove', onMove, true);
-    return () => document.removeEventListener('pointermove', onMove, true);
-  }, [pointerRevealRequiresIntent]);
-
-  const cancelOptionsClose = () => {
-    if (closeOptionsTimerRef.current === null) return;
-    clearTimeout(closeOptionsTimerRef.current);
-    closeOptionsTimerRef.current = null;
-  };
-  const scheduleOptionsClose = () => {
-    cancelOptionsClose();
-    // 给鼠标跨过行与 portaled 浮层之间的 4px 缝隙留一小段 grace period。
-    // 80ms 足够接住浮层,又不会产生「鼠标走了选项还赖着」的视觉残留。
-    closeOptionsTimerRef.current = setTimeout(() => {
-      closeOptionsTimerRef.current = null;
-      closeOptionsPanel();
-    }, 80);
-  };
-
-  // 列表(或任何祖先滚动容器)滚动时立即关掉行级配置浮层:浮层锚定行会跟着滚动
-  // 漂移,体验很差(2026-07-22 用户反馈)。桌面端惯例是 scroll 即关(macOS 菜单同);
-  // 浮层本身是 hover 即现的,重开零成本。capture 监听兜住所有滚动源,
-  // 浮层内部自身的滚动除外(configPanelRef 过滤)。
-  useEffect(() => {
-    if (!editing) return;
-    const onAnyScroll = (event: Event) => {
-      if (configPanelRef.current?.contains(event.target as Node)) return;
-      cancelOptionsClose();
-      closeOptionsPanel();
-    };
-    document.addEventListener('scroll', onAnyScroll, true);
-    return () => document.removeEventListener('scroll', onAnyScroll, true);
-  }, [closeOptionsPanel, editing]);
-
-  useEffect(
-    () => () => {
-      if (closeOptionsTimerRef.current !== null) clearTimeout(closeOptionsTimerRef.current);
-    },
-    [],
-  );
-
-  useEffect(() => {
-    if (!interactionDisabled) return;
-    if (closeOptionsTimerRef.current !== null) {
-      clearTimeout(closeOptionsTimerRef.current);
-      closeOptionsTimerRef.current = null;
-    }
-    closeOptionsPanel();
-  }, [closeOptionsPanel, interactionDisabled]);
 
   // ── 统一面板的联合列表入参 —— **组件作用域单点定义** ────────────────────────
   // 种子收藏 effect 与面板渲染必须用同一份口径:effect 里裸调 unifiedModelEntries
@@ -1555,18 +1275,18 @@ function ModelSelectorContentView({
           defaultEnabled: currentCatalogModel?.defaultEnabled,
         }));
 
-  // 行级 Fast 可编辑性 = agent 能力 × 该(供应商, 模型)条目的 supportsFastMode。
+  // Fast 可用性由引擎与当前模型来源的能力共同决定。
   // Fast 能力是 per-(provider, agent) 的(见 CatalogModel)：按该行供应商现查它自己的模型条目,
   // 同一 model id 在不同供应商下可不同(如某网关剥掉 fast 字段 ⇒ 那家配 false)。providerId 为 null
   // (flat / device-link 退化)回退 activeSourceId;取不到供应商 / 该来源不提供此模型 ⇒ false。
   // cc / codex 同一套门控,仅各供应商的配置数据不同。查找用全量 providers:activeSourceId
   // 可能指向 suspended 来源(实际路由口径),connected 里查不到会误判 Fast 不可用。
-  const fastEditable = (providerId: string | null, m: RowModel): boolean => {
+  const fastEditable = (providerId: string | null, id: string): boolean => {
     if (!onFastModeChange || !hasFastModeCap || !currentAgentKind) return false;
     const sourceId = providerId ?? activeSourceId;
     if (!sourceId) return false;
     const provider = findProviderForAgent(providers, sourceId, currentAgentKind);
-    return modelSupportsFastMode(provider, m.id, currentAgentKind);
+    return modelSupportsFastMode(provider, id, currentAgentKind);
   };
 
   // ── 模型单价 ─────────────────────────────────────────────────────────────
@@ -1805,7 +1525,7 @@ function ModelSelectorContentView({
   // 行内 Fast 闪电:选中行 → 调用方 fastMode(会话 = live;首页草稿 = 全局预设派生);其余行 → (agent,model) 全局预设(本机 =
   // providerModelMemory / 远程 = 被控端镜像),并由 fastEditable 按当前来源 capability 过滤。
   const fastOnOf = (providerId: string | null, m: RowModel): boolean => {
-    if (!fastEditable(providerId, m)) return false;
+    if (!fastEditable(providerId, m.id)) return false;
     if (isSelectedRow(providerId, m.id)) return fastMode;
     if (!currentAgentKind || !providerId) return false;
     return modelMemory?.getFast(currentAgentKind, providerId, m.id) ?? false;
@@ -1854,7 +1574,6 @@ function ModelSelectorContentView({
               : 0;
         const next = Math.max(0, el.scrollTop + delta);
         if (Math.abs(delta) > 1 && next !== el.scrollTop) {
-          suppressScrollDismissRef.current = true;
           el.scrollTop = next;
         }
       }
@@ -1875,10 +1594,6 @@ function ModelSelectorContentView({
     id: string,
   ): void | boolean | Promise<void | boolean> => {
     if (interactionDisabled) return false;
-    const dismissAfterSelection = () => {
-      closeOptionsPanel();
-      onDismiss?.();
-    };
     // 浏览目标引擎态:选中模型 = 确认切换引擎(两步式的第二步),走切换事务。
     // providerId 一起带上:切换后 sessions.provider_id 直接落用户选的来源,
     // trigger 来源 icon / 路由立即正确(null = flat 退化行,交给默认路由)。
@@ -1888,7 +1603,7 @@ function ModelSelectorContentView({
         id,
         providerId,
       );
-      dismissAfterSelection();
+      onDismiss?.();
       return;
     }
     const selectedModel = sections
@@ -1900,49 +1615,18 @@ function ModelSelectorContentView({
     // clicked row so every caller (chat, scheduler, settings, worker) applies the
     // same provider/model/effort tuple instead of re-deriving it locally.
     const reconciledEffort = selectedModel ? (rowEffortOf(providerId, selectedModel) ?? '') : undefined;
-    if (isSelectedRow(providerId, id)) {
-      const selectedModelHasConfiguration =
-        !!selectedModel &&
-        (selectedModel.efforts.length > 0 || fastEditable(providerId, selectedModel));
-      const opensConfiguration =
-        !unifiedPanel && selectedRowClickOpensConfiguration && configurationEnabled && selectedModelHasConfiguration;
-      // A selected row can be the effective fallback for a stale explicit
-      // provider.  Repair that route before opening its configuration, but do
-      // not persist the row's derived/default effort just by opening the card.
-      let reselectApplied: void | boolean | Promise<void | boolean> = undefined;
-      if (reselectEmitsChange) {
-        if (sections && providerId) {
-          const needsProviderRepair = !!currentProviderId && currentProviderId !== providerId;
-          if (!opensConfiguration || needsProviderRepair) {
-            reselectApplied = onProviderChange?.(
-              providerId,
-              id,
-              opensConfiguration ? undefined : reconciledEffort,
-            );
-          }
-        } else if (!opensConfiguration) {
-          reselectApplied = onModelChange(id);
-        }
-      }
-      if (opensConfiguration) {
-        setEditing({ providerId, modelId: id });
-        return;
-      }
-      // 默认:重选当前行 = 无操作,直接收起(会话场景点自己没有意义)。
-      // reselectEmitsChange:调用方的「当前值」可能是**解析出来的继承值**而非已持久化的
-      // 显式值(IM 工作目录偏好),这时点当前行的语义是「把继承值钉成显式值」,必须照常回调,
-      // 否则用户点了没反应、之后上游默认一变这条偏好就被静默改掉。
-      dismissAfterSelection();
-      return reselectApplied;
+    if (isSelectedRow(providerId, id) && !reselectEmitsChange) {
+      onDismiss?.();
+      return;
     }
     if (sections && providerId) {
       // 原子切 provider+model+effort; effort 由目标来源行的 catalog/记忆统一解析。
       const applied = onProviderChange?.(providerId, id, reconciledEffort);
-      dismissAfterSelection();
+      onDismiss?.();
       return applied;
     }
     const applied = onModelChange(id);
-    dismissAfterSelection();
+    onDismiss?.();
     return applied;
   };
 
@@ -2032,7 +1716,6 @@ function ModelSelectorContentView({
       if (!(await applyLiveRowConfig(args.effort, args.config.fast))) return false;
       onSessionFavoriteAnchorChange?.(anchor);
       if (args.dismiss !== false) {
-        closeOptionsPanel();
         onDismiss?.();
       }
       return true;
@@ -2047,238 +1730,10 @@ function ModelSelectorContentView({
     if (!applied) return false;
     onSessionFavoriteAnchorChange?.(anchor);
     if (args.dismiss !== false) {
-      closeOptionsPanel();
       onDismiss?.();
     }
     return true;
   };
-  // ── hover / focus 浮层目标 ───────────────────────────────────────────────
-  const editingModel: RowModel | null = useMemo(() => {
-    if (!editing) return null;
-    if (sections) {
-      const sec = sections.find((s) => s.provider.id === editing.providerId);
-      return sec?.models.find((m) => m.id === editing.modelId) ?? null;
-    }
-    return flatModels?.find((m) => m.id === editing.modelId) ?? null;
-  }, [editing, sections, flatModels]);
-
-  // 搜索过滤会卸载当前模型行。create-agent 的自定位浮层不能继续保留 detached DOM
-  // 作为锚点；否则清空搜索后 configPanel 恢复时会先在旧锚点上重挂载。
-  useEffect(() => {
-    if (!optionsPanelUsesLayoutPositioning || !editing) return;
-    if (!editingModel || (optionsAnchor !== null && !optionsAnchor.isConnected)) {
-      const anchorDetached = optionsAnchor !== null && !optionsAnchor.isConnected;
-      if (anchorDetached) {
-        // 只允许刚失联的同一模型行恢复一次。不要武装组件级 hover gate，否则后续
-        // 任意行都能绕过 pointer movement 门槛（见 PR#1792 关联回归）。
-        detachedAnchorRecoveryRef.current = editing;
-      }
-      closeOptionsPanel();
-    }
-  }, [closeOptionsPanel, editing, editingModel, optionsAnchor, optionsPanelUsesLayoutPositioning]);
-
-  // effect 会清理失效状态；渲染门再保证清理提交前也绝不把 detached 锚点交给 Floating UI。
-  const connectedOptionsAnchor = optionsAnchor?.isConnected ? optionsAnchor : null;
-
-  // 浏览目标引擎时，同来源、同模型的浮层 Fast 编辑也属于目标引擎的预设。
-  const editingIsActive =
-    !browsing &&
-    !!editing &&
-    editing.modelId === modelId &&
-    (editing.providerId === null || editing.providerId === activeSourceId);
-  const editingProviderId = editing?.providerId ?? null;
-  // 选中行的 Fast 写实时状态，非选中供应商行编辑该模型的 Fast 预设。
-  const inactiveProviderHasMemory =
-    !editingIsActive && !!modelMemory && !!currentAgentKind && !!editingProviderId;
-  const editShowFast =
-    !interactionDisabled &&
-    configurationEnabled &&
-    (editingIsActive || inactiveProviderHasMemory) &&
-    !!editingModel &&
-    fastEditable(editingProviderId, editingModel);
-
-  const editFastValue: boolean = editingModel
-    ? editingIsActive
-      ? fastMode
-      : ((currentAgentKind && editingProviderId
-          ? modelMemory?.getFast(currentAgentKind, editingProviderId, editingModel.id)
-          : undefined) ?? false)
-    : false;
-
-  const handleEditFast = (enabled: boolean) => {
-    if (interactionDisabled || !editing || !editingModel) return;
-    if (editingIsActive) {
-      // 当前选中模型的 Fast 是会话实时状态,必须等 onFastModeChange 持久化成功后再由
-      // ChatInput 同步草稿默认;这里不能预写 modelMemory,否则 device-link 远程失败会污染被控端草稿。
-      void onFastModeChange?.(enabled);
-      bump();
-      closeOptionsPanel();
-      onDismiss?.();
-      return;
-    }
-    // 非选中行:先写模型级全局预设,再选中这行。模型切换恢复 Fast 时会读到本次点击值。
-    // 来源参数用于 capability / device-link 写穿路由。
-    if (currentAgentKind && editing.providerId) {
-      modelMemory?.setFast(currentAgentKind, editing.providerId, editingModel.id, enabled);
-    }
-    handleRowSelect(editing.providerId, editingModel.id);
-    bump();
-  };
-
-  const editingProvider = useMemo(() => {
-    if (!editingModel || !currentAgentKind) return undefined;
-    const providerId =
-      editingProviderId ??
-      resolveCurrentSourceId(providers, currentProviderId, editingModel.id, currentAgentKind);
-    return providerId
-      ? findProviderForAgent(providers, providerId, currentAgentKind)
-      : undefined;
-  }, [
-    editingModel,
-    currentAgentKind,
-    editingProviderId,
-    providers,
-    currentProviderId,
-    resolveCurrentSourceId,
-  ]);
-  const editingPricePresentation = editingModel
-    ? pricePresentationOf(editingProvider?.id ?? editingProviderId, editingModel.id)
-    : null;
-  const editingCodexCompatibilityProtocol = editingProvider
-    ? resolveCodexCompatibilityWireProtocol(editingProvider, currentAgentKind, editingModel)
-    : null;
-  const editingDiscount =
-    editingPricePresentation?.kind === 'priced' ? editingPricePresentation.discount : undefined;
-  const editingPromotionLabel =
-    editingPricePresentation?.kind === 'free'
-      ? t('newChat.modelSelector.pricing.free')
-      : editingDiscount !== undefined
-        ? t(
-            'newChat.modelSelector.pricing.discount',
-            modelPriceDiscountLabelValues(editingDiscount),
-          )
-        : null;
-
-  // 每个模型行的信息 / 配置内容由一个独立的 portaled Popover 承载,而不是拼进主菜单宽度。
-  // 这样浮层会像 Hermes 的 Radix submenu 一样贴着当前行移动,切行不触发主菜单重排。
-  const configPanel = editingModel ? (
-    <div
-      ref={configHighlightRef}
-      role="group"
-      aria-label={`${editingModel.displayName} ${t('newChat.modelSelector.options')}`}
-      {...menuPanelAttrs}
-      className="relative flex flex-col gap-0.5"
-    >
-      <MenuHighlightLayer />
-      {/* 名字 / 简介先帮助确认模型；面板整体居中后，操作区仍贴近当前 hover 行。 */}
-      <div {...menuSkipAttrs} className="flex flex-col gap-1 px-2 py-1.5">
-        <span className="min-w-0 text-14 font-medium text-[var(--model-item-text)]">
-          {editingModel.displayName}
-        </span>
-        {editingModel.description && (
-          <span className="line-clamp-2 text-12 font-normal leading-[1.4] text-[var(--text-secondary)]">
-            {editingModel.description}
-          </span>
-        )}
-      </div>
-      {editShowFast && (
-        <div className="mx-1 my-1 h-px bg-[var(--model-dropdown-border)]" />
-      )}
-      {editShowFast && (
-        <div {...menuSkipAttrs} className="px-0.5">
-          {/* 遵循设计稿:单色反色(轨/文字 --text-primary,钮 --surface-on-card),不用品牌橙。 */}
-          <FastModeToggle
-            enabled={editFastValue}
-            onToggle={() => handleEditFast(!editFastValue)}
-            hideIcon
-            accentVar="var(--text-primary)"
-            thumbVar="var(--surface-on-card)"
-          />
-        </div>
-      )}
-      {editShowFast && (
-        <div className="mx-1 my-1 h-px bg-[var(--model-dropdown-border)]" />
-      )}
-      {editingPricePresentation && (
-        <>
-          <div {...menuSkipAttrs} className="px-2 pb-1 pt-1">
-            <div
-              className={cn(
-                'flex items-center gap-1.5 text-11 font-medium text-[var(--text-tertiary)]',
-                editingPricePresentation.kind === 'priced' && 'mb-1.5',
-              )}
-            >
-              <span>{t('newChat.modelSelector.pricing.title')}</span>
-              {editingPromotionLabel && (
-                <span data-model-tags className="ml-auto flex shrink-0 items-center">
-                  <ModelPromotionBadge>{editingPromotionLabel}</ModelPromotionBadge>
-                </span>
-              )}
-            </div>
-            {editingPricePresentation.kind === 'priced' && (
-              <>
-                <div className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-12 leading-[1.4]">
-                  {modelPriceDetailRows(
-                    editingPricePresentation.current,
-                    editingPricePresentation.original,
-                  ).map((row) => (
-                    <div key={row.kind} className="contents">
-                      <span className="text-[var(--text-secondary)]">
-                        {t(`newChat.modelSelector.pricing.${row.kind}`)}
-                      </span>
-                      <span className="flex items-center justify-end gap-1.5 tabular-nums">
-                        <span className="text-[var(--model-item-text)]">{row.value}</span>
-                        {row.originalValue && (
-                          <span className="text-[var(--text-tertiary)] line-through">
-                            {row.originalValue}
-                          </span>
-                        )}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-                <div className="mt-1.5 text-11 leading-[1.4] text-[var(--text-tertiary)]">
-                  {editingPricePresentation.current.source === 'subscription-reference'
-                    ? t('newChat.modelSelector.pricing.subscriptionEstimate')
-                    : editingPricePresentation.current.approximate
-                      ? t('newChat.modelSelector.pricing.fixedFx')
-                      : t('newChat.modelSelector.pricing.perMillion')}
-                </div>
-              </>
-            )}
-          </div>
-          <div className="mx-1 my-1 h-px bg-[var(--model-dropdown-border)]" />
-        </>
-      )}
-      <div className="px-2 py-1.5">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-11 font-normal leading-[1.4] text-[var(--text-tertiary)]">
-          {editingProvider && (
-            <span>
-              {t('newChat.modelSelector.source.viaSource', {
-                source: providerDisplayName(editingProvider, t),
-              })}
-            </span>
-          )}
-          {editingModel.contextWindow > 0 && (
-            <span>
-              {t('newChat.modelSelector.meta.context', {
-                value: formatContextWindow(editingModel.contextWindow),
-              })}
-            </span>
-          )}
-          {editingModel.supportsFastMode && (
-            <span>{t('newChat.modelSelector.meta.fastBadge')}</span>
-          )}
-        </div>
-        {editingCodexCompatibilityProtocol && (
-          <div className="mt-0.5 text-11 font-normal leading-[1.4] text-[var(--text-tertiary)]">
-            {t('newChat.modelSelector.meta.codexCompatibilityMode')}
-          </div>
-        )}
-      </div>
-    </div>
-  ) : null;
-
   // ── 单个模型行 ───────────────────────────────────────────────────────────
   // provider 非空(分段模式)→ 名字前缀该来源的 mark;null(flat / device-link)→ 无前缀。
   const renderModelItem = (provider: ProviderView | null, model: RowModel) => {
@@ -2330,193 +1785,97 @@ function ModelSelectorContentView({
       isSubscriptionModel && (!isHiddenSelectedModel || modelTagDensity !== 'hidden');
     const showPromotionTag =
       !!rowPromotionLabel && (!isHiddenSelectedModel || modelTagDensity === 'full');
-    // 信息面板对所有可用模型开放;能否编辑 effort / Fast 在面板内部另行判定。
-    // session-agent-switch 浏览目标引擎态同样开放:选模型前正需要看描述/上下文/价格/来源;
-    // 面板内配置写的是**目标引擎**的 per-(来源,模型) 全局预设(currentAgentKind 已随浏览态
-    // 指向目标引擎),切换确认后由 performAgentSwitch 按预设恢复 effort / Fast。
-    const hasOptions = !disabled;
-    const isEditingThis =
-      !!editing && editing.modelId === model.id && editing.providerId === providerId;
-    const revealOptions = (anchor: HTMLDivElement) => {
-      cancelOptionsClose();
-      if (!hasOptions) {
-        closeOptionsPanel();
-        return;
-      }
-      setOptionsAnchor((current) => (current === anchor ? current : anchor));
-      setEditing((current) =>
-        current?.providerId === providerId && current.modelId === model.id
-          ? current
-          : { providerId, modelId: model.id },
-      );
-    };
-    // pointerenter 触发的 reveal 必须等光标真实移动过才武装:面板(MorphPopover)在
-    // 光标正下方原位展开时,行会滑到**静止**光标底下触发 pointerenter,行配置浮层
-    // 会闪现一下(2026-07-22 用户反馈)。macOS 菜单同款解法:静止光标不算 hover 意图。
-    // 注意 enter 先于 move 派发 —— 首次移入行时 enter 可能仍被拦,由行上的
-    // onPointerMove 兜底 reveal(setEditing 同值幂等,不抖)。
-    // untrusted 事件(jsdom 测试/程序派发)不设门:布局位移诱发的浏览器事件是
-    // trusted 的,真实闪现场景仍被挡。
-    const revealOptionsByPointer = (event: ReactPointerEvent<HTMLDivElement>) => {
-      const recoveryTarget = detachedAnchorRecoveryRef.current;
-      const isDetachedAnchorRecovery =
-        optionsPanelUsesLayoutPositioning &&
-        recoveryTarget?.providerId === providerId &&
-        recoveryTarget.modelId === model.id;
-      if (
-        pointerRevealRequiresIntent &&
-        !hoverIntentArmedRef.current &&
-        !isDetachedAnchorRecovery &&
-        event.nativeEvent.isTrusted
-      )
-        return;
-      if (isDetachedAnchorRecovery) detachedAnchorRecoveryRef.current = null;
-      revealOptions(event.currentTarget);
-    };
     return (
-      <Popover
+      <div
         key={`${providerId ?? ''}::${model.id}`}
-        open={isEditingThis}
-        onOpenChange={(open) => {
-          if (!open && isEditingThis) closeOptionsPanel();
+        role="option"
+        aria-selected={isSelected}
+        aria-disabled={disabled}
+        title={disabledReason ?? undefined}
+        data-model-selected={isSelected ? 'true' : undefined}
+        tabIndex={disabled ? -1 : 0}
+        onClick={() => {
+          if (disabled) return;
+          handleRowSelect(providerId, model.id);
         }}
+        onKeyDown={(ev) => {
+          if (ev.target !== ev.currentTarget || disabled) return;
+          if (ev.key !== 'Enter' && ev.key !== ' ') return;
+          ev.preventDefault();
+          handleRowSelect(providerId, model.id);
+        }}
+        // Shared menu row (DESIGN §4 Composer dropdown rows): the list's glide highlight
+        // marks the pointer or keyboard-focused row.
+        {...menuRowAttrs()}
+        data-state={isSelected ? 'checked' : undefined}
+        className={cn(
+          COMPOSER_MENU_ROW,
+          'group/row flex w-full cursor-pointer items-center justify-between px-3 py-2',
+          // Model menu exception (DESIGN §4): the chosen row keeps its whole-row fill.
+          isSelected && 'bg-sidebar-item-hover data-[menu-active]:bg-transparent',
+          constrainedListMaxHeight !== undefined && 'min-h-9',
+          disabled && 'cursor-not-allowed opacity-50',
+        )}
       >
-        <PopoverAnchor asChild>
-          <div
-            role="option"
-            aria-selected={isSelected}
-            aria-disabled={disabled}
-            title={disabledReason ?? undefined}
-            data-model-selected={isSelected ? 'true' : undefined}
-            data-model-options-active={isEditingThis ? 'true' : undefined}
-            tabIndex={disabled ? -1 : 0}
-            onPointerEnter={revealOptionsByPointer}
-            onPointerMove={revealOptionsByPointer}
-            onPointerLeave={scheduleOptionsClose}
-            onFocus={(event) => revealOptions(event.currentTarget)}
-            onBlur={(event) => {
-              if (configPanelRef.current?.contains(event.relatedTarget as Node | null)) return;
-              scheduleOptionsClose();
-            }}
-            onClick={() => {
-              if (disabled) return;
-              handleRowSelect(providerId, model.id);
-            }}
-            onKeyDown={(ev) => {
-              if (ev.target !== ev.currentTarget || disabled) return;
-              if (ev.key === 'ArrowLeft' && hasOptions) {
-                ev.preventDefault();
-                revealOptions(ev.currentTarget);
-                requestAnimationFrame(() => {
-                  configPanelRef.current
-                    ?.querySelector<HTMLElement>('[role="slider"][tabindex="0"], button:not(:disabled)')
-                    ?.focus();
-                });
-                return;
-              }
-              if (ev.key !== 'Enter' && ev.key !== ' ') return;
-              ev.preventDefault();
-              handleRowSelect(providerId, model.id);
-            }}
-            // Shared menu row (DESIGN §4 Composer dropdown rows): the list's glide highlight
-            // marks the pointer / keyboard-focused row and the row whose options are open.
-            {...menuRowAttrs()}
-            data-state={isEditingThis ? 'open' : isSelected ? 'checked' : undefined}
-            className={cn(
-              COMPOSER_MENU_ROW,
-              'group/row flex w-full cursor-pointer items-center justify-between px-3 py-2',
-              // Model menu exception (DESIGN §4): the chosen row keeps its whole-row fill.
-              isSelected && 'bg-sidebar-item-hover data-[menu-active]:bg-transparent',
-              constrainedListMaxHeight !== undefined && 'min-h-9',
-              disabled && 'cursor-not-allowed opacity-50',
-            )}
-          >
-            <span className="flex min-w-0 flex-1 items-center gap-2.5">
-              {provider && (
-                <ModelIconMark
-                  icon={model.icon}
-                  providerId={provider.id}
-                  name={provider.name}
-                  routing={provider.routing}
-                  logoKind={provider.logoKind}
-                  colorClass="text-[var(--text-secondary)]"
-                  withMargin={false}
-                  dense
+        <span className="flex min-w-0 flex-1 items-center gap-2.5">
+          {provider && (
+            <ModelIconMark
+              icon={model.icon}
+              providerId={provider.id}
+              name={provider.name}
+              routing={provider.routing}
+              logoKind={provider.logoKind}
+              colorClass="text-[var(--text-secondary)]"
+              withMargin={false}
+              dense
+            />
+          )}
+          <span className="flex min-w-0 flex-1 items-center gap-1.5">
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+              <span className="truncate font-medium leading-5">
+                {model.displayName}
+              </span>
+              {rowEffort && (
+                <span className="shrink-0 text-13 font-normal text-[var(--text-tertiary)]">
+                  {effortLabelFor(model, rowEffort)}
+                </span>
+              )}
+              {rowFastOn && (
+                <Zap
+                  size={13}
+                  className="shrink-0 text-[var(--text-tertiary)]"
+                  aria-label={t('newChat.modelSelector.meta.fastBadge')}
                 />
               )}
-              <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                  <span className="truncate font-medium leading-5">
-                    {model.displayName}
-                  </span>
-                  {rowEffort && (
-                    <span className="shrink-0 text-13 font-normal text-[var(--text-tertiary)]">
-                      {effortLabelFor(model, rowEffort)}
-                    </span>
-                  )}
-                  {rowFastOn && (
-                    <Zap
-                      size={13}
-                      className="shrink-0 text-[var(--text-tertiary)]"
-                      aria-label={t('newChat.modelSelector.meta.fastBadge')}
-                    />
-                  )}
-                </span>
-                {(isHiddenSelectedModel || showSubscriptionTag || showPromotionTag) && (
-                  <span data-model-tags className="ml-auto flex shrink-0 items-center gap-1.5">
-                    {isHiddenSelectedModel && (
-                      <span
-                        data-model-hidden-label
-                        className="shrink-0 select-none text-11 font-normal text-[var(--text-tertiary)]"
-                      >
-                        {t('newChat.modelSelector.hidden')}
-                      </span>
-                    )}
-                    {showSubscriptionTag && (
-                      <span className="inline-flex shrink-0 items-center rounded-full bg-[var(--surface-chip)] px-2 py-[1px] text-11 font-medium text-[var(--text-secondary)]">
-                        {t('settings.providers.models.subscription')}
-                      </span>
-                    )}
-                    {showPromotionTag && rowPromotionLabel && (
-                      <ModelPromotionBadge>{rowPromotionLabel}</ModelPromotionBadge>
-                    )}
+            </span>
+            {(isHiddenSelectedModel || showSubscriptionTag || showPromotionTag) && (
+              <span data-model-tags className="ml-auto flex shrink-0 items-center gap-1.5">
+                {isHiddenSelectedModel && (
+                  <span
+                    data-model-hidden-label
+                    className="shrink-0 select-none text-11 font-normal text-[var(--text-tertiary)]"
+                  >
+                    {t('newChat.modelSelector.hidden')}
                   </span>
                 )}
-              </span>
-            </span>
-            {isSelected && (
-              <span className="ml-2 flex shrink-0 items-center">
-                <Check size={15} className="shrink-0 text-[var(--model-item-check)]" />
+                {showSubscriptionTag && (
+                  <span className="inline-flex shrink-0 items-center rounded-full bg-[var(--surface-chip)] px-2 py-[1px] text-11 font-medium text-[var(--text-secondary)]">
+                    {t('settings.providers.models.subscription')}
+                  </span>
+                )}
+                {showPromotionTag && rowPromotionLabel && (
+                  <ModelPromotionBadge>{rowPromotionLabel}</ModelPromotionBadge>
+                )}
               </span>
             )}
-          </div>
-        </PopoverAnchor>
-        {!optionsPanelUsesLayoutPositioning && isEditingThis && configPanel && (
-          <PopoverContent
-            ref={configPanelRef}
-            side="left"
-            align="center"
-            sideOffset={MODEL_OPTIONS_SIDE_OFFSET}
-            collisionPadding={MODEL_OPTIONS_COLLISION_PADDING}
-            onOpenAutoFocus={(event) => event.preventDefault()}
-            onCloseAutoFocus={(event) => event.preventDefault()}
-            onPointerEnter={cancelOptionsClose}
-            onPointerLeave={scheduleOptionsClose}
-            onFocusCapture={cancelOptionsClose}
-            onBlurCapture={(event) => {
-              if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-              scheduleOptionsClose();
-            }}
-            className={cn(
-              'w-[248px] overflow-hidden rounded-[12px] p-2 shadow-[shadow:var(--shadow-menu)] duration-100',
-              'border border-[var(--cmd-palette-border)] bg-[var(--cmd-palette-bg)]',
-              overlayContentClassName,
-            )}
-          >
-            {configPanel}
-          </PopoverContent>
+          </span>
+        </span>
+        {isSelected && (
+          <span className="ml-2 flex shrink-0 items-center">
+            <Check size={15} className="shrink-0 text-[var(--model-item-check)]" />
+          </span>
         )}
-      </Popover>
+      </div>
     );
   };
 
@@ -2742,7 +2101,6 @@ function ModelSelectorContentView({
             ...followSession,
             onFollow: async () => {
               if (!(await runLiveWrite(followSession.onFollow))) return false;
-              closeOptionsPanel();
               onDismiss?.();
               return true;
             },
@@ -2766,7 +2124,6 @@ function ModelSelectorContentView({
                 }),
               ).then((applied) => {
                 if (applied) {
-                  closeOptionsPanel();
                   onDismiss?.();
                 }
                 return applied;
@@ -2826,9 +2183,6 @@ function ModelSelectorContentView({
           {...(onEffortChange ? { onEffortChangeLive: onEffortChange } : {})}
           {...(onFastModeChange ? { onFastModeChangeLive: onFastModeChange } : {})}
           panelElement={paneElement}
-          {...(overlayContentClassName !== undefined
-            ? { overlayClassName: overlayContentClassName }
-            : {})}
         />
         {/* 连接来源入口只对本机展示。 */}
         {onNavigateToProviders && !deviceId && (
@@ -2860,8 +2214,10 @@ function ModelSelectorContentView({
     ? effort
     : (footerModel?.defaultEffort ?? footerEfforts[0] ?? null);
 
-  // ── 主菜单:固定 320 宽(field 形态改绑 trigger 宽度,见 fluidWidth),选项浮层
-  //    portal 到 body,hover 时主菜单完全不重排 ─────
+  const showFooterFast = fastEditable(activeSourceId, modelId);
+  const footerDisabled = interactionDisabled || modelDisabledOf(currentModelProvider ?? null, modelId);
+
+  // 普通菜单宽 320，字段形态跟随触发按钮的宽度。
   const pane = (
     <div
       ref={bindPaneElement}
@@ -2939,14 +2295,6 @@ function ModelSelectorContentView({
         }
         role="listbox"
         aria-label={t('newChat.modelSelector.modelListAria')}
-        onScroll={() => {
-          if (suppressScrollDismissRef.current) {
-            suppressScrollDismissRef.current = false;
-            return;
-          }
-          // 滚动不派发 pointerleave,行级配置浮层会跟着滚出视口的锚点行跑到菜单外 → 一滚动就收起。
-          if (editing) closeOptionsPanel();
-        }}
       >
         <MenuHighlightLayer />
         {!hasAnyModel ? (
@@ -2987,19 +2335,30 @@ function ModelSelectorContentView({
         )}
       </div>
 
-      {!browsing && !followSession?.active && configurationEnabled && footerEfforts.length > 1 && (
-        <div
-          data-testid="model-effort-footer"
-          className="shrink-0 border-t border-[var(--model-dropdown-border)] px-2 pt-2"
-        >
-          <EffortSlider
-            key={JSON.stringify([activeSourceId, modelId, currentAgentKind])}
-            stops={footerEfforts}
-            value={footerEffort}
-            labelOf={(value) => modelEffortLabel(t, footerModel, value, effortMeta.get(value))}
-            onChange={onEffortChange}
-            disabled={interactionDisabled || modelDisabledOf(currentModelProvider ?? null, modelId)}
-          />
+      {!browsing && !followSession?.active && configurationEnabled && (footerEfforts.length > 1 || showFooterFast) && (
+        <div className="flex shrink-0 items-center gap-2 border-t border-[var(--model-dropdown-border)] px-2 pt-2">
+          {footerEfforts.length > 1 && (
+            <div data-testid="model-effort-footer" className="min-w-0 flex-1">
+              <EffortSlider
+                key={JSON.stringify([activeSourceId, modelId, currentAgentKind])}
+                stops={footerEfforts}
+                value={footerEffort}
+                labelOf={(value) => modelEffortLabel(t, footerModel, value, effortMeta.get(value))}
+                onChange={onEffortChange}
+                disabled={footerDisabled}
+              />
+            </div>
+          )}
+          {showFooterFast && (
+            <FastModeToggle
+              enabled={fastMode}
+              disabled={footerDisabled}
+              onToggle={() => void onFastModeChange?.(!fastMode)}
+              hideIcon
+              accentVar="var(--text-primary)"
+              thumbVar="var(--surface-on-card)"
+            />
+          )}
         </div>
       )}
 
@@ -3040,19 +2399,6 @@ function ModelSelectorContentView({
             </button>
           </div>
         </>
-      )}
-
-      {optionsPanelUsesLayoutPositioning && connectedOptionsAnchor && configPanel && (
-        <ModelOptionsFloatingPanel
-          anchor={connectedOptionsAnchor}
-          panelRef={configPanelRef}
-          className={overlayContentClassName}
-          onCancelClose={cancelOptionsClose}
-          onScheduleClose={scheduleOptionsClose}
-          onDismiss={closeOptionsPanel}
-        >
-          {configPanel}
-        </ModelOptionsFloatingPanel>
       )}
     </div>
   );
@@ -3097,7 +2443,6 @@ export function ModelSelector({
   onUnifiedSelect,
   fallbackOption,
   reselectEmitsChange = false,
-  selectedRowClickOpensConfiguration = false,
   unknownModelLabel,
   ariaContext,
   currentProviderId,
@@ -3883,9 +3228,6 @@ export function ModelSelector({
       onSessionFavoriteAnchorChange={onSessionFavoriteAnchorChange}
       onUnifiedSelect={onUnifiedSelect}
       reselectEmitsChange={reselectEmitsChange}
-      selectedRowClickOpensConfiguration={selectedRowClickOpensConfiguration}
-      pointerRevealRequiresIntent={morphEnabled}
-      optionsPanelUsesLayoutPositioning={isCreateAgentVariant}
       fluidWidth={isFieldTrigger}
       agentSwitch={contentAgentSwitch}
       discoveringModels={showDiscoveryPending && discovery.pending}
