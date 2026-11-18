@@ -974,7 +974,7 @@ describe('automation-generated sessions', () => {
 
     expect(source).toContain('maker?.schedule');
     expect(source).toContain("event.type === 'session-bound'");
-    expect(source).toContain('sessionsStore.forceRefreshAll()');
+    expect(source).toContain('refreshAfterNotification()');
   });
 
   it('backfills scheduler session metadata before broadcasting session-bound refreshes', () => {
