@@ -8,10 +8,7 @@
  * 于是「组内第 3 新的运行留下未处理告警」(实测是一条被 App 重启打断、turn 从未
  * 收尾的定时任务运行)既不上组头、也不成行,而项目折叠头是按**全部**子任务汇总的。
  *
- * 本测试钉住修复后的两条:
- *   1. 收起态组头按整组汇总点红(不是只看最新一条);
- *   2. 收起态把带告警的那条运行提上来单独成行,用户能直接点开处置。
- * 都从同一份判据(resolveCollapsedAttention)出发,所以不可能再「汇总说有、列表没有」。
+ * 收起后组头可直接打开贡献红点的运行。其余未读保留在组头下，每个运行只出现一次。
  */
 
 import { createElement, useState } from 'react';
@@ -248,13 +245,15 @@ describe('AutomationSessionGroupItem — 收起态的未处理告警', () => {
     expect(screen.queryByLabelText('Failed — click to view')).toBeNull();
   });
 
-  it('组内非最新一条留下告警时,组头点红且该条被提上来成行', () => {
-    // run-2 = 「第 3 新、turn 从未收尾」的那条;组头代表的是 run-0。
+  it('组内非最新一条留下告警时，红色组头代表该条且没有重复子行', () => {
     addSessionAttention('run-2', 'error');
-    const { container } = renderGroup({ notifications: ['run-2'] });
+    const onSessionClick = vi.fn();
+    const { container } = renderGroup({ notifications: ['run-2', 'run-3'], onSessionClick });
 
     expect(screen.getByLabelText('Failed — click to view')).toBeTruthy();
-    expect(childRunIds(container)).toEqual(['run-2']);
+    expect(childRunIds(container)).toEqual(['run-3']);
+    fireEvent.click(screen.getByText('产品决策巡检'));
+    expect(onSessionClick).toHaveBeenCalledExactlyOnceWith('run-2');
   });
 
   it('定时任务失败未读(attention kind 缺失)同样算告警,不被涂成完成绿', () => {
@@ -265,16 +264,16 @@ describe('AutomationSessionGroupItem — 收起态的未处理告警', () => {
 
     expect(screen.getByLabelText('Failed — click to view')).toBeTruthy();
     expect(screen.queryByLabelText('Completed — click to view')).toBeNull();
-    expect(childRunIds(container)).toEqual(['run-3']);
+    expect(childRunIds(container)).toEqual([]);
   });
 
-  it('只有完成未读时组头补绿点,但不提行(绿点不是待处理告警)', () => {
+  it('只有完成未读时组头补绿点，未读运行仍然可见', () => {
     addSessionAttention('run-2', 'done');
     const { container } = renderGroup({ notifications: ['run-2'] });
 
     expect(screen.getByLabelText('Completed — click to view')).toBeTruthy();
     expect(screen.queryByLabelText('Failed — click to view')).toBeNull();
-    expect(childRunIds(container)).toEqual([]);
+    expect(childRunIds(container)).toEqual(['run-2']);
   });
 
   it('收起且整组是红时,点组头打开告警那条而不是最新一条', () => {
@@ -289,18 +288,17 @@ describe('AutomationSessionGroupItem — 收起态的未处理告警', () => {
     expect(onSessionClick).not.toHaveBeenCalledWith('run-0');
   });
 
-  it('等待回复(蓝)不升格成组头状态,也不提行', () => {
+  it('等待回复的运行保留在组头下，组头沿用现有状态', () => {
     addSessionAttention('run-2', 'awaiting');
     const { container } = renderGroup({ notifications: ['run-2'] });
 
     expect(screen.queryByLabelText('Failed — click to view')).toBeNull();
     expect(screen.queryByLabelText('Awaiting your input')).toBeNull();
-    expect(childRunIds(container)).toEqual([]);
+    expect(childRunIds(container)).toEqual(['run-2']);
   });
 
-  it('收起态点过显示全部后再展开,不会把整组历史一次摊开', () => {
-    // 告警 6 条超过收起上限 5,所以能点「显示全部」。收起态靠 urgent 提行,
-    // 展开态这些运行既不在前 5 也无未读 —— 只有残留 showAll 才会把第 8 条带出来。
+  it('收起时所有告警都有入口，展开后按默认条数显示历史', () => {
+    // 告警通过组头和子行呈现。展开后按历史列表的折叠规则展示。
     const staleRuns = Array.from({ length: 8 }, (_, index) => {
       const iso = new Date(
         Date.parse('2026-08-10T12:00:00.000Z') - index * 3_600_000,
@@ -313,9 +311,8 @@ describe('AutomationSessionGroupItem — 收起态的未处理告警', () => {
       urgentSessionIds: new Set(alerts),
     });
 
-    expect(childRunIds(container)).toHaveLength(5);
-    fireEvent.click(screen.getByText(/ccAgent\.sidebar\.showAllSessions/));
-    expect(childRunIds(container)).toEqual(alerts);
+    expect(childRunIds(container)).toEqual(alerts.slice(1));
+    expect(screen.getByLabelText('Failed — click to view')).toBeTruthy();
 
     fireEvent.click(screen.getByLabelText('ccAgent.sidebar.automationGroup.expand'));
     const expandedIds = childRunIds(container);

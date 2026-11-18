@@ -876,7 +876,8 @@ describe('ModelSelector trigger variants', () => {
     const wideTrigger = screen.getByRole('button', {
       name: /Current: Opus 4\.8, effort: 超高/,
     });
-    expect(wideTrigger.className).toContain('max-w-[min(320px,100%)]');
+    expect(wideTrigger.className).toContain('max-w-full');
+    expect(wideTrigger.className).toContain('shrink');
     expect(within(wideTrigger).getByText('Opus 4.8').className).toContain('truncate');
     expect(wideTrigger.getAttribute('title')).toContain('Opus 4.8');
 
@@ -885,7 +886,7 @@ describe('ModelSelector trigger variants', () => {
     let trigger = screen.getByRole('button', {
       name: /Current: Opus 4\.8, effort: 超高/,
     });
-    expect(trigger.className).toContain('w-[148px]');
+    expect(trigger.className).not.toMatch(/(?:^| )w-\[148px\](?: |$)/);
     expect(trigger.className).toContain('min-w-[72px]');
     expect(within(trigger).getByText('Opus 4.8').className).toContain('truncate');
     expect(trigger.textContent).not.toContain('超高');
@@ -899,10 +900,10 @@ describe('ModelSelector trigger variants', () => {
     trigger = screen.getByRole('button', {
       name: /Current: Opus 4\.8, effort: 超高/,
     });
-    expect(trigger.className).toContain('w-[64px]');
+    expect(trigger.className).not.toMatch(/(?:^| )w-\[64px\](?: |$)/);
     expect(trigger.className).toContain('min-w-[64px]');
-    expect(within(trigger).getByText('Opus 4.8').className).toContain('hidden');
-    // 可及名仍保留完整模型 + effort，视觉仅收起文字，不丢选择能力。
+    expect(within(trigger).getByText('Opus 4.8').className).toContain('truncate');
+    // 可及名保留完整模型和推理档位。
     expect(trigger.getAttribute('aria-label')).toContain('Opus 4.8');
     expect(trigger.getAttribute('aria-label')).toContain('超高');
   });
@@ -2131,38 +2132,41 @@ describe('ModelSelector trigger variants', () => {
       providersRef.providers = providersRef.DEFAULT_PROVIDERS;
       view.rerender(React.createElement(ModelSelectorContent, props));
 
-      await waitFor(() => expect(instances).toHaveLength(1));
       const firstPane = document.querySelector<HTMLElement>('[data-model-tag-density]');
       expect(firstPane).not.toBeNull();
-      expect(instances[0].observe).toHaveBeenCalledWith(firstPane);
+      const getPaneObserver = (pane: HTMLElement | null) =>
+        instances.findLast((instance) => instance.observe.mock.calls.some(([target]) => target === pane));
+      await waitFor(() => expect(getPaneObserver(firstPane)).toBeDefined());
+      const firstObserver = getPaneObserver(firstPane)!;
       expect(firstPane?.getAttribute('data-model-tag-density')).toBe('full');
 
       act(() => {
-        instances[0].callback(
+        firstObserver.callback(
           [
             {
               target: firstPane,
               contentRect: { width: 320 },
             } as unknown as ResizeObserverEntry,
           ],
-          instances[0] as unknown as ResizeObserver,
+          firstObserver as unknown as ResizeObserver,
         );
       });
       expect(firstPane?.getAttribute('data-model-tag-density')).toBe('hidden');
 
       providersRef.providers = [];
       view.rerender(React.createElement(ModelSelectorContent, props));
-      await waitFor(() => expect(instances[0].disconnect).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(firstObserver.disconnect).toHaveBeenCalledTimes(1));
 
       providersRef.providers = providersRef.DEFAULT_PROVIDERS;
       view.rerender(React.createElement(ModelSelectorContent, props));
-      await waitFor(() => expect(instances).toHaveLength(2));
       const secondPane = document.querySelector<HTMLElement>('[data-model-tag-density]');
       expect(secondPane).not.toBeNull();
-      expect(instances[1].observe).toHaveBeenCalledWith(secondPane);
+      await waitFor(() => expect(getPaneObserver(secondPane)).toBeDefined());
+      const secondObserver = getPaneObserver(secondPane)!;
+      expect(secondObserver).not.toBe(firstObserver);
 
       view.unmount();
-      expect(instances[1].disconnect).toHaveBeenCalledTimes(1);
+      expect(secondObserver.disconnect).toHaveBeenCalledTimes(1);
     } finally {
       rectSpy.mockRestore();
       Object.defineProperty(globalThis, 'ResizeObserver', {

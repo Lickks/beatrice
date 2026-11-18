@@ -564,13 +564,7 @@ describe('ReviewTabBody branch base dropdown', () => {
       }),
     );
 
-    fireEvent.pointerDown(
-      screen.getByRole('button', { name: 'rightSidebar.review.branch.baseTooltip' }),
-      {
-        button: 0,
-        ctrlKey: false,
-      },
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'rightSidebar.review.branch.baseTooltip' }));
 
     const suffix = screen.getByText('rightSidebar.review.branch.staleRiskSuffix');
     expect(suffix.className).toContain('text-[var(--text-tertiary)]');

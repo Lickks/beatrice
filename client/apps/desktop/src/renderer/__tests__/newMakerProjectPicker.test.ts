@@ -160,7 +160,8 @@ describe('Shared create project picker', () => {
 
   it('keeps folder picker wheel scrolling inside the shared menu', () => {
     expect(folderPickerPopoverSource).toContain('handleFolderPickerWheel');
-    expect(folderPickerPopoverSource).toContain('onWheel={handleFolderPickerWheel}');
+    expect(folderPickerPopoverSource).toContain("popoverEl.addEventListener('wheel', handleFolderPickerWheel, { passive: false })");
+    expect(folderPickerPopoverSource).toContain("popoverEl.removeEventListener('wheel', handleFolderPickerWheel)");
     expect(folderPickerPopoverSource).toContain('data-folder-picker-scroll="true"');
     expect(folderPickerPopoverSource).toContain('scrollRoot.scrollTop += normalizeWheelDeltaY(e)');
   });

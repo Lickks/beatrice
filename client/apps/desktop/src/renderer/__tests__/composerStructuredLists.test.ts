@@ -230,7 +230,11 @@ describe('composer structured list input rules', () => {
       /\[data-chat-input-root\]\s+\.ProseMirror\s+ol\[data-marker='、'\]\s*\{([\s\S]*?)\r?\n\s*\}/,
     )?.[1];
     expect(baseListRule).toContain('--composer-list-marker-extra: 0em;');
-    expect(baseListRule).toContain(
+    const itemRule = css.match(
+      /\[data-chat-input-root\]\s+\.ProseMirror\s+li\s*\{([\s\S]*?)\r?\n\s*\}/,
+    )?.[1];
+    expect(itemRule).toContain('margin-inline-start: calc(');
+    expect(itemRule).toContain(
       'var(--composer-list-padding, 1.5em) + var(--composer-list-marker-extra, 0em)',
     );
     expect(cjkMarkerRule).toContain('--composer-list-marker-extra: 0.7em;');

@@ -14,6 +14,8 @@ function fakeSearch(query = '') {
   const setQuery = vi.fn();
   return {
     query,
+    trimmed: query.trim(),
+    resume: vi.fn(),
     setQuery,
     open: false,
     clear: vi.fn(),

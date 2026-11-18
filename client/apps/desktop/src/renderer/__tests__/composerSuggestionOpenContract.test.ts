@@ -121,7 +121,9 @@ describe('composer synthetic suggestion open contract', () => {
   });
 
   it('AWB 不跳过 skill 扫描且隐藏本机插件建议', () => {
-    expect(source).toContain('skipAgentSkills: isRemoteSession && !isAwbSession');
+    expect(source).toContain('skipAgentSkills: skipSlashSkills');
+    expect(source).toMatch(/const skipSlashSkills = isRemoteSession &&\s*!isAwbBackedSession\(slashWorkingDir, remoteHostId, deviceLinkDeviceId\) &&\s*!deviceLinkDeviceId;/);
+    expect(source).toContain('if (!slashContextReady)');
     expect(source).toContain('if (isAwbSession) return [];');
   });
 

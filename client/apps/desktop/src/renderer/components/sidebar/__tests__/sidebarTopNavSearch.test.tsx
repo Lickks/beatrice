@@ -17,6 +17,8 @@ vi.mock('@/features/cc-agent/sidebar/conversationSearchContext', () => ({
   useConversationSearchContext: () => ({
     search: {
       query: ctx.query,
+      trimmed: ctx.query.trim(),
+      resume: () => {},
       setQuery: (q: string) => {
         ctx.query = q;
       },
