@@ -1,9 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { NodeUsageSection } from './NodeUsageSection';
 import { nodeUsageRequest } from './nodeUsageModel';
 
-export function NodeUsageScope({ children }: { children: React.ReactNode }) {
+export function NodeUsageScope({
+  children,
+}: {
+  children: (scopeControl: React.ReactNode) => React.ReactNode;
+}) {
   const { t } = useTranslation();
   const [allowed, setAllowed] = useState(false);
   const [scope, setScope] = useState<'personal' | 'node'>('personal');
@@ -49,34 +54,28 @@ export function NodeUsageScope({ children }: { children: React.ReactNode }) {
       off?.();
     };
   }, []);
-  return (
-    <>
-      {allowed && (
-        <div role="tablist" aria-label={t('nodeUsage.scope')} className="mb-4 flex gap-2">
-          {(['personal', 'node'] as const).map((value) => (
-            <button
-              key={value}
-              role="tab"
-              aria-selected={scope === value}
-              className="rounded-lg px-3 py-2 text-13 text-[var(--text-secondary)] aria-selected:bg-[var(--surface-chip)] aria-selected:font-medium aria-selected:text-[var(--text-primary)]"
-              onClick={() => setScope(value)}
-            >
-              {t(`nodeUsage.${value}`)}
-            </button>
-          ))}
-        </div>
-      )}
-      {scope === 'node' && allowed ? (
-        <NodeUsageSection
-          key={epoch}
-          onDenied={() => {
-            setAllowed(false);
-            setScope('personal');
-          }}
-        />
-      ) : (
-        <React.Fragment key={epoch}>{children}</React.Fragment>
-      )}
-    </>
+  const control = allowed ? (
+    <SegmentedControl
+      role="tablist"
+      aria-label={t('nodeUsage.scope')}
+      value={scope}
+      onValueChange={setScope}
+      options={(['personal', 'node'] as const).map((value) => ({
+        value,
+        label: t('nodeUsage.' + value),
+      }))}
+    />
+  ) : null;
+  return scope === 'node' && allowed ? (
+    <NodeUsageSection
+      key={epoch}
+      scopeControl={control}
+      onDenied={() => {
+        setAllowed(false);
+        setScope('personal');
+      }}
+    />
+  ) : (
+    <React.Fragment key={epoch}>{children(control)}</React.Fragment>
   );
 }

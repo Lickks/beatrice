@@ -80,10 +80,10 @@ function Card({
 }
 
 export function UsageHistorySection(): React.JSX.Element {
-  return <NodeUsageScope><PersonalUsageHistorySection /></NodeUsageScope>;
+  return <NodeUsageScope>{scopeControl => <PersonalUsageHistorySection scopeControl={scopeControl} />}</NodeUsageScope>;
 }
 
-function PersonalUsageHistorySection(): React.JSX.Element {
+function PersonalUsageHistorySection({ scopeControl }: { scopeControl: React.ReactNode }): React.JSX.Element {
   const { t, i18n } = useTranslation();
   const { history, refreshing, partial, retry } = useAwbUsageHistory();
   const [range, setRange] = useState<UsageHistoryRange>('30d');
@@ -139,7 +139,7 @@ function PersonalUsageHistorySection(): React.JSX.Element {
 
   return (
     <div className="usage-history-charts pb-2">
-      <div className="mb-[14px]"><SettingsPageHeader title={t('settings.tabs.usage')} /></div>
+      <div className="mb-[14px]"><SettingsPageHeader title={t('settings.tabs.usage')}>{scopeControl}</SettingsPageHeader></div>
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <span className="text-13 font-medium text-[var(--text-secondary)]">

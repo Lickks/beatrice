@@ -1,3 +1,8 @@
+import { formatCompactTokens } from '@/lib/usageFormat';
+
+export const usageTokens = (v: number | null | undefined) =>
+  v == null ? '—' : (v < 0 ? '−' : '') + formatCompactTokens(Math.abs(v));
+
 export type NodeRef = { id: string; name: string };
 export type QuotaMember = {
   user_id: string;

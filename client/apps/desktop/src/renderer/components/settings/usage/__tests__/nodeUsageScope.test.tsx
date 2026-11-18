@@ -13,7 +13,7 @@ it('only exposes node scope to leaders and drops it on account switch or revocat
   let changed: (v: typeof snap) => void = () => {};
   Object.defineProperty(window, 'electronAPI', { configurable: true, value: { awb: { get: async () => snap, onChanged: (fn: typeof changed) => { changed = fn; return () => {}; } } } });
   state.request.mockResolvedValue({ allowed: true });
-  render(<NodeUsageScope><span>personal-page</span></NodeUsageScope>);
+  render(<NodeUsageScope>{control => <>{control}<span>personal-page</span></>}</NodeUsageScope>);
   fireEvent.click(await screen.findByRole('tab', { name: 'nodeUsage.node' }));
   expect(screen.queryByText('personal-page')).toBeNull();
   act(() => changed({ ...snap }));
