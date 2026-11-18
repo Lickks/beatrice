@@ -141,9 +141,9 @@ export interface AgentCapabilities {
  * 手动压缩调用通道判定 —— 上下文环压缩入口与请求分流的唯一判据(#1927 / #1933 review):
  *   - agentKind === 'claude-code'(本地 / SSH / AWB 跑的都是同一个 agentKind)→
  *     `claude-input`(inputCoordinator 发 `/compact` 进 live query)。
- *   - 其余 agent 声明 manualCompact.supported(pi)→ `compact-session`
+ *   - Codex 等声明 manualCompact.supported 的 agent → `compact-session`
  *     (capability-aware 通用通道 maker:compact-session);
- *   - 其余(Codex 等无手动压缩能力)→ null = 无入口。
+ *   - 其余 → null，无手动压缩入口。
  *
  * 历史: AWB 曾强制 compact-session(Server session_compact + claude -p)。
  * 全迁 cc-mgr 后 live Session 已是原版 query，与本地一致走 claude-input。

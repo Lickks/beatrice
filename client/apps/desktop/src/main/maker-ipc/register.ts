@@ -4697,6 +4697,12 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           eventAgentMeta,
         );
       }
+      if (persistId && event.type === 'error') {
+        const errorMessage = (broadcastEvent.data as { message?: unknown } | null)?.message;
+        if (typeof errorMessage === 'string') {
+          agentInputCoordinatorHolder?.bindErrorPersistId(session.id, persistId, errorMessage);
+        }
+      }
       broadcastToAllWindows(MAKER_PUSH.EVENT, {
         sessionId: session.id,
         event: broadcastEvent,
@@ -15692,13 +15698,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       if (instructions !== undefined && typeof instructions !== 'string') {
         throwIpcError('INVALID_PARAMS', 'instructions must be a string when provided');
       }
-      // 这条是 maker-core 的原生压缩能力(pi 的 compact RPC)。Claude / Codex 把
-      // /compact 当内置斜杠命令走 INPUT_COMPACT,判据在
-      // AgentInputCoordinator.supportsInputCompact,两条不要互相照抄。
+      // Codex uses the live native thread. Claude's /compact uses INPUT_COMPACT.
       const sess = maker.getSession(sessionId);
       if (!sess) {
-        log.debug('compact-session: session not found, no-op', { sessionId });
-        return null;
+        throwIpcError('NOT_FOUND', 'Resume the task before compacting its context');
       }
       if (!sess.capabilities.manualCompact?.supported) {
         // 调用方应先按 capabilities 隐藏入口,这里兜底 no-op。

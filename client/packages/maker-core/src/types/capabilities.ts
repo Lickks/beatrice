@@ -118,7 +118,7 @@ export interface Capabilities {
   /**
    * 手动压缩会话上下文 —— pi 原生 compact RPC(可带聚焦指令,调 LLM 生成摘要)。
    * 支持时 handle 实现 compactSession;UI 据此决定是否显示「压缩会话」入口。
-   * CC/Codex 的 /compact 走各自 agent 内置斜杠命令,不经此能力(缺省视为不支持)。
+   * Codex 使用原生 thread/compact/start。Claude Code 的 /compact 走输入协调器。
    */
   manualCompact?: CapabilityStatus;
 }

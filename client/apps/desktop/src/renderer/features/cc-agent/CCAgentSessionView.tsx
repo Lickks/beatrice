@@ -1,4 +1,5 @@
 import { isDialogueSession } from '@/lib/sessionKind';
+import { findErrorTailMessage } from '@/lib/errorTailMessage';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { shouldShowOpenPathError } from '../../../shared/openPathResult';
 import { isImDefaultEffort } from '../../../shared/imDefaultSettings';
@@ -1926,15 +1927,10 @@ export function CCAgentSessionView({
     );
     return false;
   }, [currentUnreadFailedRunId, t]);
-  const errorTailMsg = useMemo(() => {
-    const last = messages.length > 0 ? messages[messages.length - 1] : undefined;
-    return last &&
-      last.role === 'error' &&
-      !last.errorDismissed &&
-      last.clientId !== disposedErrorPersistId
-      ? last
-      : null;
-  }, [disposedErrorPersistId, messages]);
+  const errorTailMsg = useMemo(
+    () => findErrorTailMessage(messages, disposedErrorPersistId),
+    [messages, disposedErrorPersistId],
+  );
   // 队列里已有合成续跑项 = 用户已点过继续/重试、只是尚未被接受落库(排队被挡 /
   // 凭证切换等待):视为已推进,banner 抑制(review P2)—— 本地 hidden 态在重挂/
   // 重载后丢失,只看 messages 尾部时旧 error 行仍在,banner 会重现并允许对同一
@@ -3669,7 +3665,7 @@ export function CCAgentSessionView({
           } else if (result) {
             toast.success(t('ccAgent.sidebar.sessionMenu.compactSuccess'));
           }
-          // null:会话无 live 进程 / 不支持(入口已按 gate 隐藏,极少走到)。静默即可。
+          else toast.warning(t('ccAgent.sidebar.sessionMenu.compactFailed'));
         } catch (err) {
           if (!compactRequestGuard.isCurrent(sourceSessionId, begun.epoch)) return;
           // 与 SessionContentHeader 的手动压缩一致:失败给可理解提示,不泄漏裸 IPC 错误。
@@ -4289,6 +4285,11 @@ export function CCAgentSessionView({
 
   // MessageStream 提成变量:perf/session-switch 的 <Profiler> 是纯诊断,只在 DEV
   // 包裹(见下方渲染处),生产直接渲染此 el,不引入多余 Profiler fiber。
+  const renderErrorTail = errorTailMsg && !errorTailBannerHidden && !syntheticContinuationPending &&
+    !error && !credentialSwitchWait && !isStreaming && !agentStatus.isRunning && sessionId;
+  const renderLiveError = error && !hasInlineOverloadRetry({
+    error, errorReason, isRecoverable: errorIsRecoverable, messages, continuationTurnClientId,
+  });
   const messageStreamEl = (
     <MessageStream
       key={sessionId}
@@ -4304,7 +4305,7 @@ export function CCAgentSessionView({
       // a TS-narrowing fallback, never expected to fire at runtime.
       workingDir={session?.workingDir ?? ''}
       messages={messages}
-      activeErrorClientId={error ? errorPersistId : null}
+      activeErrorClientId={renderLiveError ? errorPersistId : renderErrorTail && errorTailMsg ? errorTailMsg.clientId : null}
       historyLoaded={historyLoaded}
       historyCleared={Boolean(session?.clearedAt)}
       taskUpdates={taskUpdates}
@@ -4701,14 +4702,7 @@ export function CCAgentSessionView({
                 Retry 门控与恢复路径(同步登录态 / fork 剥离),此前的简化红条
                 一律显示重试会把用户带进同样的失败循环。onRetry 忽略 retryText
                 (typed token),发隐藏续跑指令;onCancel = dismiss 持久化。 */}
-            {errorTailMsg &&
-              !errorTailBannerHidden &&
-              !syntheticContinuationPending &&
-              !error &&
-              !credentialSwitchWait &&
-              !isStreaming &&
-              !agentStatus.isRunning &&
-              sessionId &&
+            {renderErrorTail && errorTailMsg && sessionId &&
               (errorTailKind === 'interrupted' ? (
                 <InterruptedTurnBanner
                   onContinue={handleErrorTailContinue}
@@ -4786,13 +4780,7 @@ export function CCAgentSessionView({
               )}
 
             {/* 只隐藏已有同一错误活动行的过载重试；认证、额度等操作入口照常保留。 */}
-            {error && !hasInlineOverloadRetry({
-              error,
-              errorReason,
-              isRecoverable: errorIsRecoverable,
-              messages,
-              continuationTurnClientId,
-            }) && (
+            {renderLiveError && error && (
               <ErrorBanner
                 error={error}
                 dismissOnEscape={viewVisible && ownsHardwareTaskActions}
@@ -5243,8 +5231,7 @@ export function CCAgentSessionView({
                     onHoverActivate={() => setActiveStatusHover('context')}
                     onCompact={
                       // 按 agent 能力分流(#1927/#1933 review):claude-code 走 inputCoordinator,
-                      // 其余声明 manualCompact.supported(当前仅 pi)走 compact-session 通道;
-                      // codex 无手动 compact(上游自动压缩)保持纯展示。pi 的 SSH 远程会话
+                      // Codex 的原生压缩走 compact-session。Pi 的 SSH 远程会话
                       // (remoteHostId)无 compact-session 路由 → 不开放(与 SessionContentHeader
                       // 压缩菜单仅本地/device-link 一致);device-link 远程 pi 走隧道,照常开放。
                       // pi 回合运行中会拒绝压缩 → compact-session 通道在 running 时禁用

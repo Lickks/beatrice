@@ -617,7 +617,7 @@ export interface AgentDeps {
 
   /**
    * 该路由的模型所支持的推理强度档位(AWB 为 Server 模型目录的 efforts)。
-   * 返回 null / 缺省不注入 = 不覆盖,沿用 capabilities.availableModels 里的本地目录。
+   * 托管目录返回 null 表示能力未知，保留用户显式选择。未注入的本地路径仍按本地目录判断。
    */
   resolveModelEfforts?: (
     providerId: string | null | undefined,

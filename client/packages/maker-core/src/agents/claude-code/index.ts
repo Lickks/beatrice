@@ -820,7 +820,9 @@ export class ClaudeCodeAgent extends BaseAgent {
     effort: Effort,
     serverEfforts?: readonly Effort[] | null,
   ): ClaudeSdkEffort | undefined {
-    const supported = serverEfforts ?? this.capabilities.availableModels.find((m) => m.id === model)?.efforts;
+    const supported = serverEfforts === undefined
+      ? this.capabilities.availableModels.find((m) => m.id === model)?.efforts
+      : serverEfforts;
     if (supported && supported.length === 0) return undefined;
     return clampEffortForClaude(effort);
   }
@@ -1136,8 +1138,8 @@ export class ClaudeCodeAgent extends BaseAgent {
     // AWB / ssh:// 会话的窗口与档位权威在 Server 目录(本地目录常缺该模型或不一致)。
     const serverWindowFor = (model: string): number | null =>
       awbBacked ? (this.deps.resolveModelContextLimit?.(opts.providerId, model) ?? null) : null;
-    const serverEffortsFor = (model: string): readonly Effort[] | null =>
-      awbBacked ? (this.deps.resolveModelEfforts?.(opts.providerId, model) ?? null) : null;
+    const serverEffortsFor = (model: string): readonly Effort[] | null | undefined =>
+      awbBacked ? (this.deps.resolveModelEfforts?.(opts.providerId, model) ?? null) : undefined;
     const sdkModelFor = (model: string): string =>
       this.sdkModelFor(model, serverWindowFor(model));
     const resolveRemoteClaudeRoute = this.deps.resolveRemoteClaudeRoute?.bind(this.deps);
@@ -5127,21 +5129,18 @@ export class ClaudeCodeAgent extends BaseAgent {
             // 此前只推 error + 清 turnInFlight, 不置 closed / 不 end inputQueue → handle
             // 对外装活, 下次 send 进无消费者的 inputQueue 黑洞 (2026-07-05 fork resume 实踩),
             // 现在与 U2 同款走 teardownDeadHandle 全套收尾。
-            log.error('event loop crashed', { error: String(e) });
-            // teardownDeadHandle 会清 turnInFlight, 先快照: turn 是否还没收尾
-            // (translator 已 drain 过 result 正常收尾时为 false, 不重复补收尾事件)。
-            const turnWasInFlight = turnInFlight;
-            eventQueue.push({
-              type: 'error',
-              data: { message: String(e), isTerminal: true, reason: 'sdk_stream_crashed' },
-              source: 'claude-code',
-            });
-            if (turnWasInFlight) {
-              // turn 中途崩 (没有 result 走 translator 收尾) → 补齐与 translator 失败
-              // 序列同构的收尾 (error → status Done → done), renderer 的 running 态和
-              // main 的 turn 终止链路才能闭合。done 不带 usage 字段, 记账 sink 读不到
-              // 数不会双计 (与 U2 的 done data 同款语义)。
-              emitTurnBoundary('sdk_stream_crashed');
+            const awaitingSegment = activeContinuationClaim()?.state === 'awaiting';
+            if ((turnInFlight || awaitingSegment) && pendingContinuationTerminalBoundaries === 0) {
+              log.error('event loop crashed', { error: String(e) });
+              eventQueue.push({
+                type: 'error',
+                data: { message: String(e), isTerminal: true, reason: 'sdk_stream_crashed' },
+                source: 'claude-code',
+              });
+              // An awaiting continuation already delivered its segment boundary.
+              if (turnInFlight) emitTurnBoundary('sdk_stream_crashed');
+            } else {
+              log.warn('event loop crashed after the turn had settled', { error: String(e) });
             }
             teardownDeadHandle('crash teardown');
           }

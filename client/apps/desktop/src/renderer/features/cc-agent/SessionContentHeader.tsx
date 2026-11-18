@@ -33,6 +33,7 @@ import {
   resolveWorktreeRemovalPreflight,
 } from '@/lib/worktreeRemovalWarning';
 import { useCCSessions } from '@/hooks/useCCSessions';
+import { useAgentCapabilities } from '@/hooks/useAgentCapabilities';
 import { useSessionRunningStatus } from '@/hooks/useSessionRunningStatus';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import {
@@ -150,9 +151,13 @@ export function SessionContentHeader({
     !session.remoteHostId &&
     !session.deviceLinkDeviceId &&
     !isArchived;
-  // 手动压缩:pi 原生 compact,同一 live 本地 pi 会话前提(斜杠转义后用户无法手输
-  // /compact,这是 pi 会话手动压缩的唯一入口)。回合运行中 pi 拒绝压缩 → 禁用而非隐藏。
-  const canCompact = canExportHtml;
+  const { capabilities: compactCapabilities } = useAgentCapabilities(
+    session.agentKind === 'codex' ? 'codex' : null,
+  );
+  const canCompact = canExportHtml || (
+    session.agentKind === 'codex' && compactCapabilities?.manualCompact?.supported === true &&
+    !isEmpty && !isArchived && !session.deviceLinkDeviceId && !remoteWritesBlocked
+  );
   const [compacting, setCompacting] = useState(false);
   const compactDisabled = compacting || runningSessionIds.has(session.id);
   // heartbeat schedule 绑定标识,与 SessionItem 同源数据;删除/过期后自动消失。

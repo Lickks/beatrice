@@ -2611,7 +2611,6 @@ export interface MessageStreamItemContext extends WorkGroupRenderContext {
   conversation?: ConversationStreamContract;
   shareSelectionActive?: boolean;
   highlightMessageClientId?: string | null;
-  lastMessageClientId?: string | null;
   latestInlinePlanBelongsToActiveTurn?: boolean;
   latestInlinePlanKey?: string | null;
   onOpenForkOrigin?: () => void;
@@ -2629,7 +2628,7 @@ export function MessageStreamItem({ item, context }: { item: RenderItem; context
     continuationTurnClientId, continuationInFlightProjectionCapability, localFileRefs,
     singleResultMap, assistantsWithFollowingUserBoundary, turnFinalAssistantClientIds,
     subagentModelByToolUseId, userTurnUsageDetailsByAssistantId, conversation,
-    shareSelectionActive = false, highlightMessageClientId, lastMessageClientId,
+    shareSelectionActive = false, highlightMessageClientId,
     latestInlinePlanBelongsToActiveTurn, latestInlinePlanKey, onOpenForkOrigin,
     ghostCardSnapshot, activeErrorClientId, enterMessage,
   } = context;
@@ -2863,7 +2862,6 @@ export function MessageStreamItem({ item, context }: { item: RenderItem; context
                           continuationInFlightProjectionCapability={
                             continuationInFlightProjectionCapability
                           }
-                          isLastMessage={msg.clientId === lastMessageClientId}
                           isActiveError={msg.role === 'error' && msg.clientId === activeErrorClientId}
                           conversation={conversation}
                           localFileRefs={localFileRefs}
@@ -5941,10 +5939,6 @@ function CompleteMessageStream({
   // error-tail-banner:尾部未忽略的 error 行由输入框上方红条独家承载,流内需要
   // 知道"是不是最后一条"来跳过重复渲染。走可见序列:尾部挂着子代理内部行时,
   // 真实的最后一条可见 error 会因为"不是最后一条"而在流内重复渲染一遍。
-  const lastMessageClientId =
-    visibleMessages.length > 0
-      ? visibleMessages[visibleMessages.length - 1].clientId
-      : undefined;
   const previousLocalFileRefsRef = useRef<readonly KnownLocalFileRef[]>([]);
   const localFileRefs = useMemo<readonly KnownLocalFileRef[]>(() => {
     return collectStableLocalFileRefs(metadataMessages, previousLocalFileRefsRef.current);
@@ -6181,7 +6175,7 @@ function CompleteMessageStream({
                     }
                     return <MessageStreamItem key={item.key} item={item} context={{
                       ...workGroupRenderContext, shareSelectionActive, highlightMessageClientId,
-                      lastMessageClientId, latestInlinePlanBelongsToActiveTurn, latestInlinePlanKey,
+                      latestInlinePlanBelongsToActiveTurn, latestInlinePlanKey,
                       onOpenForkOrigin, ghostCardSnapshot, activeErrorClientId, enterMessage,
                     }} />;
                   })}
@@ -6273,7 +6267,6 @@ const MessageItem = memo(function MessageItem({
   isLastUserInput,
   isContinuationTurnOwner,
   continuationInFlightProjectionCapability,
-  isLastMessage,
   isActiveError,
   localFileRefs,
   conversation,
@@ -6323,7 +6316,6 @@ const MessageItem = memo(function MessageItem({
   /** True iff this message is the last message in the full list —
    *  error-tail-banner: a trailing un-dismissed error row is rendered by the
    *  actionable banner above the composer instead of an inline card. */
-  isLastMessage?: boolean;
   isActiveError?: boolean;
   localFileRefs: readonly KnownLocalFileRef[];
 }) {
@@ -6468,7 +6460,7 @@ const MessageItem = memo(function MessageItem({
       // error-tail-banner:普通失败行是尾部消息且未被忽略时,由输入框上方的可操作
       // 红条(重试/关闭)独家承载,流内不重复渲染,避免双红条;被忽略或后续有新
       // 消息后回落为流内静态历史卡。
-      if (isActiveError || (isLastMessage && !message.errorDismissed)) return null;
+      if (isActiveError) return null;
       // 历史里的 turn 失败记录(role='error' 持久化行)——静态时间线卡;
       // live 报错由输入框上方的 ErrorBanner 承载,按持久化 id 避免同一条双显。
       return <ErrorMessageCard message={message.content} reason={message.errorReason} />;

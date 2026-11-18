@@ -289,13 +289,30 @@ export function parseClaudeUnifiedRateLimitHeaders(
 
 // ── 双源合并 ─────────────────────────────────────────────────────────────────
 
+function mergeHeaderWindow(
+  previous: ClaudeUsageWindow | null | undefined,
+  incoming: ClaudeUsageWindow | null | undefined,
+  updatedAt: number | null | undefined,
+): ClaudeUsageWindow | null | undefined {
+  if (!incoming) return previous;
+  if (!previous) return incoming;
+  const replaced = previous.resetsAt != null && incoming.resetsAt != null &&
+    previous.resetsAt !== incoming.resetsAt;
+  const expired = previous.resetsAt != null && updatedAt != null && previous.resetsAt * 1000 <= updatedAt;
+  if (replaced || expired) return incoming;
+  return {
+    ...incoming,
+    resetsAt: incoming.resetsAt ?? previous.resetsAt,
+    severity: incoming.severity ?? previous.severity,
+  };
+}
+
 /**
  * 双源合并:
  *   - incoming 为 headers 源 → 以 prev 为底做增量:只覆盖 headers 有的 5h / 7d 窗口与
  *     整体状态,保留 endpoint 独有的 scoped / extraUsage / subscriptionType / severity
  *     不被清掉(headers 没有这些维度,不代表它们消失了)。
- *   - incoming 为 endpoint 源 → 全量替换(endpoint 是权威全集),仅 subscriptionType /
- *     headers 独有的 rateLimitStatus 在 incoming 缺失时沿用 prev。
+ *   - incoming 为 endpoint 源 → 全量替换，仅保留稳定的订阅类型和账号指纹。
  */
 export function mergeClaudeSubscriptionUsageSnapshot(
   prev: ClaudeSubscriptionUsageSnapshot | null,
@@ -318,10 +335,12 @@ export function mergeClaudeSubscriptionUsageSnapshot(
   if (incoming.source === 'unified-headers') {
     return {
       ...prev,
-      fiveHour: incoming.fiveHour ?? prev.fiveHour,
-      sevenDay: incoming.sevenDay ?? prev.sevenDay,
+      fiveHour: mergeHeaderWindow(prev.fiveHour, incoming.fiveHour, incoming.updatedAt),
+      sevenDay: mergeHeaderWindow(prev.sevenDay, incoming.sevenDay, incoming.updatedAt),
       rateLimitStatus: incoming.rateLimitStatus ?? prev.rateLimitStatus,
-      representativeClaim: incoming.representativeClaim ?? prev.representativeClaim,
+      representativeClaim: incoming.rateLimitStatus != null
+        ? incoming.representativeClaim ?? null
+        : incoming.representativeClaim ?? prev.representativeClaim,
       updatedAt: incoming.updatedAt ?? prev.updatedAt,
       accountFingerprint: incoming.accountFingerprint ?? prev.accountFingerprint,
       // 展示来源标为最近一次更新者;scoped / extraUsage 仍是 endpoint 的旧值。
@@ -446,6 +465,20 @@ export function hasAlertingClaudeSessionWindow(
   );
 }
 
+/** An exhausted model-specific limit applies only to that model. */
+export function isClaudeSubscriptionRejected(
+  snapshot: ClaudeSubscriptionUsageSnapshot | null,
+  modelId: string | null | undefined,
+): boolean {
+  if (snapshot?.rateLimitStatus?.trim().toLowerCase() !== 'rejected') return false;
+  if (snapshot.representativeClaim === 'five_hour' || snapshot.representativeClaim === 'seven_day') return true;
+  const exhausted = (window: ClaudeUsageWindow | null | undefined): boolean =>
+    typeof window?.utilization === 'number' && Number.isFinite(window.utilization) && window.utilization >= 100;
+  const scoped = matchScopedWindowForModel(snapshot.scoped, modelId);
+  if ([snapshot.myQuota, snapshot.fiveHour, snapshot.sevenDay, scoped].some(exhausted)) return true;
+  return !snapshot.scoped?.some(exhausted);
+}
+
 /**
  * chip 警示态(变红):只在当前会话**真的**受限时亮 —— 请求已被拒(headers 整体
  * status = rejected),或影响当前会话的窗口告警(见上)。
@@ -467,6 +500,6 @@ export function isClaudeSubscriptionAlerting(
   modelId: string | null | undefined,
 ): boolean {
   if (!snapshot) return false;
-  if (snapshot.rateLimitStatus?.trim().toLowerCase() === 'rejected') return true;
+  if (isClaudeSubscriptionRejected(snapshot, modelId)) return true;
   return hasAlertingClaudeSessionWindow(snapshot, modelId);
 }

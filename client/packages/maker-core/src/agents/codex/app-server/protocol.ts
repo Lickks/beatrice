@@ -1304,6 +1304,7 @@ export const Method = {
   SkillsList: 'skills/list',
   ThreadStart: 'thread/start',
   ThreadResume: 'thread/resume',
+  ThreadCompactStart: 'thread/compact/start',
   ThreadFork: 'thread/fork',
   ThreadTurnsList: 'thread/turns/list',
   ThreadUnsubscribe: 'thread/unsubscribe',

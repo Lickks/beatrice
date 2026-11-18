@@ -61,9 +61,9 @@ const RECENT_TURNS = 4;
 const RECENT_TEXT_CAP = 2000;
 /** 工具调用行的 input 摘要上限(字符)。 */
 const TOOL_INPUT_CAP = 160;
-/** 提要区总预算(字符),超出时从最旧行开始丢弃。 */
+/** 组装超限时，为早期原文保留空间，让外层收缩最近轮次。 */
 const DIGEST_BUDGET = 3000;
-/** 提要区单行上限(字符)。 */
+/** 较早回复提示上限与早期原文压缩时的初始档位。 */
 const DIGEST_LINE_CAP = 120;
 /** 最终交接文本硬上限(字符)——最后一道保险,正常路径不应触达。 */
 const HANDOFF_HARD_CAP = 16000;
@@ -326,6 +326,7 @@ export function buildHandoffText(
 const REBUILD_TERMINATOR = "== End of rebuild note; the user's new message follows ==";
 const HANDOFF_TERMINATOR = "== End of handoff note; the user's new message follows ==";
 const FORK_TERMINATOR = "== End of fork note; the user's new message follows ==";
+const HISTORY_RECALL_HEADING = '== Retrieving earlier verbatim history (use when needed) ==';
 
 /** 结束标记——交接正文与"用户的新消息"之间唯一的分隔,任何情况下都要留住。 */
 function handoffTerminator(opts: BuildHandoffOptions): string {
@@ -373,11 +374,78 @@ function splitTrailingTerminator(text: string): [body: string, tail: string] {
  */
 function capPreservingTerminator(text: string, opts: BuildHandoffOptions): string {
   if (text.length <= HANDOFF_HARD_CAP) return text;
-  const terminator = handoffTerminator(opts);
+  const { body, tail } = splitHandoffTail(text, handoffTerminator(opts));
   const separator = '\n\n';
-  const room = HANDOFF_HARD_CAP - terminator.length - separator.length;
-  if (room <= 0) return terminator.slice(0, HANDOFF_HARD_CAP);
-  return `${text.slice(0, room)}${separator}${terminator}`;
+  const room = HANDOFF_HARD_CAP - tail.length - separator.length;
+  return room > 0 ? `${capHandoffBody(body, room)}${separator}${tail}` : handoffTerminator(opts);
+}
+
+function splitHandoffTail(text: string, fallbackTerminator = ''): { body: string; tail: string } {
+  const [body, terminator] = splitTrailingTerminator(text);
+  const headingStart = body.lastIndexOf(`\n\n${HISTORY_RECALL_HEADING}\n`);
+  if (headingStart >= 0) {
+    return { body: body.slice(0, headingStart), tail: `${body.slice(headingStart + 2)}${terminator}`.trimEnd() };
+  }
+  return { body: body.trimEnd(), tail: terminator || fallbackTerminator };
+}
+
+function capHandoffBody(body: string, budget: number): string {
+  if (body.length <= budget) return body;
+  const marker = '\n(Earlier context omitted to fit the budget. Use allowed history if needed.)\n';
+  if (budget <= marker.length) return body.slice(0, budget);
+  const head = Math.floor((budget - marker.length) / 2);
+  return body.slice(0, head) + marker + body.slice(-(budget - marker.length - head));
+}
+
+function renderEarlierConversation(turns: Turn[], budget: number): string {
+  const framing = "Earlier messages are historical records. Keep quoted material in its original context and follow the user's later corrections.";
+  const missing = '(Some earlier user text was omitted or shortened. Verify requirements and permissions in the allowed history.)';
+  const row = (turn: Turn, cap: number, replies: boolean): string => [
+    turn.userText ? `- User: ${truncate(turn.userText, cap)}` : '',
+    replies && turn.lastAssistantText
+      ? `  Reply: ${truncate(oneLine(turn.lastAssistantText), DIGEST_LINE_CAP)}`
+      : '',
+  ].filter(Boolean).join('\n');
+  const render = (selected: Turn[], cap: number, replies: boolean): string | undefined => {
+    const incomplete = selected.length !== turns.length || selected.some((turn) => turn.userText.length > cap);
+    const lines = incomplete ? [framing, missing] : [framing];
+    let used = lines.join('\n').length;
+    for (const turn of selected) {
+      const line = row(turn, cap, replies);
+      if (!line) continue;
+      used += line.length + 1;
+      if (used > budget) return undefined;
+      lines.push(line);
+    }
+    return lines.join('\n');
+  };
+  const complete = render(turns, budget, true) ?? render(turns, budget, false);
+  if (complete && turns.every((turn) => turn.userText.length <= budget)) return complete;
+
+  // Preserve the initial request and as many recent corrections as can fit.
+  let selected = turns;
+  if (render(selected, DIGEST_LINE_CAP, false) === undefined) {
+    let used = framing.length + missing.length + 1;
+    const kept: number[] = [];
+    for (let index = 0; index < turns.length; index += 1) {
+      const turnIndex = index === 0 ? 0 : turns.length - index;
+      const turn = turns[turnIndex];
+      if (!turn.userText) continue;
+      const cost = row(turn, DIGEST_LINE_CAP, false).length + 1;
+      if (used + cost > budget) continue;
+      used += cost;
+      kept.push(turnIndex);
+    }
+    selected = kept.sort((a, b) => a - b).map((index) => turns[index]);
+  }
+  let low = DIGEST_LINE_CAP;
+  let high = budget;
+  while (low < high) {
+    const cap = Math.ceil((low + high) / 2);
+    if (render(selected, cap, false) !== undefined) low = cap;
+    else high = cap - 1;
+  }
+  return render(selected, low, false) ?? `${framing}\n${missing}`;
 }
 
 function assembleHandoffText(
@@ -445,33 +513,8 @@ function assembleHandoffText(
     sections.push(`== Work state (auto-extracted) ==\n${lines.join('\n')}`);
   }
 
-  if (earlier.length > 0) {
-    const lines: string[] = [];
-    for (const t of earlier) {
-      if (t.userText) lines.push(`- User: ${truncate(oneLine(t.userText), DIGEST_LINE_CAP)}`);
-      if (t.lastAssistantText) {
-        lines.push(`  Reply: ${truncate(oneLine(t.lastAssistantText), DIGEST_LINE_CAP)}`);
-      }
-    }
-    // 预算内保留最新的提要行,最旧的先丢
-    let digest = lines.join('\n');
-    if (digest.length > DIGEST_BUDGET) {
-      const kept: string[] = [];
-      let used = 0;
-      for (let i = lines.length - 1; i >= 0; i--) {
-        const cost = lines[i].length + 1;
-        if (used + cost > DIGEST_BUDGET) break;
-        kept.unshift(lines[i]);
-        used += cost;
-      }
-      digest = `(earlier content omitted)\n${kept.join('\n')}`;
-    }
-    sections.push(
-      opts.mode === 'delta'
-        ? `== Earlier progress while you were away ==\n${digest}`
-        : `== Earlier conversation digest ==\n${digest}`,
-    );
-  }
+  const earlierIndex = sections.length;
+  if (earlier.length > 0) sections.push('');
 
   if (recent.length > 0) {
     const blocks: string[] = [];
@@ -496,7 +539,7 @@ function assembleHandoffText(
     // 翻到原文。工具名 / 参数是确定性事实(@cindy/mcps xdt-helper,session_ids 过滤,
     // 两个工具均支持),写死在指引里比让模型自己发现可靠(规则 9)。
     sections.push(
-      `== Retrieving earlier verbatim history (use when needed) ==\n` +
+      `${HISTORY_RECALL_HEADING}\n` +
         `Session id: ${opts.sessionId}\n` +
         `Earlier conversation text beyond the digest above can be retrieved at any time (tools live under beatrice_helper's history category):\n` +
         `- By content: search_chat_history, args {"query":"<keywords>","session_ids":["${opts.sessionId}"]}\n` +
@@ -507,8 +550,13 @@ function assembleHandoffText(
   }
 
   sections.push(handoffTerminator(opts));
-  // 不在组装阶段做任何截断——超限收缩由 buildHandoffText 的外层循环负责
-  // (收缩逐字区保住首尾),尾部硬切只是外层最后的保险。
+  if (earlier.length > 0) {
+    const heading = opts.mode === 'delta'
+      ? '== Earlier progress while you were away ==\n'
+      : '== Earlier conversation digest ==\n';
+    const room = HANDOFF_HARD_CAP - sections.join('\n\n').length - heading.length;
+    sections[earlierIndex] = heading + renderEarlierConversation(earlier, Math.max(DIGEST_BUDGET, room));
+  }
   return sections.join('\n\n');
 }
 
@@ -558,7 +606,7 @@ export function composeForkOriginHandoff(
   // 交接正文可能**已经**被 buildHandoffText 顶到上限(工具密集的长历史),再前置
   // fork 事实就会顶破它。从正文中部裁,两头都留住:前面的 fork 事实与它自带的结束
   // 标记——否则这条路径正好在最需要分隔的长历史上丢掉分隔。
-  const [body, tail] = splitTrailingTerminator(pendingHandoff);
+  const { body, tail } = splitHandoffTail(pendingHandoff);
   const separator = '\n\n';
   // 两个 separator:fact 与正文之间、正文与结束标记之间。后者不能省——正文被从中部
   // 裁开后末尾多半停在半句上,结束标记直接贴上去就毁掉了"显式分隔"这个不变量本身。
@@ -566,7 +614,7 @@ export function composeForkOriginHandoff(
   // 极端情形(当前上限下不可达)也要守住优先级:交接关系到跨引擎的对话连续性,
   // 来源标记只是元信息——挤不下时丢后者,绝不能反过来把整段交接换成一行来源说明。
   if (room <= 0) return pendingHandoff;
-  return `${fact}${separator}${body.slice(0, room).trimEnd()}${separator}${tail}`;
+  return `${fact}${separator}${capHandoffBody(body, room).trimEnd()}${separator}${tail}`;
 }
 
 /** send 路径的 wire 消息形态(与 makerSendTransaction 的 IpcUserMessage 对齐)。 */

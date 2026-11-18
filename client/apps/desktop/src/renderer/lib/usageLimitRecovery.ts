@@ -8,6 +8,7 @@
  */
 
 import { isAwbQuotaStopData } from '../../shared/awbQuotaError';
+import { isClaudeUsageLimitMessage } from '@cindy/maker-shared/error-redaction';
 
 export interface UsageLimitRecoveryHint {
   resetAtMs: number | null;
@@ -306,7 +307,8 @@ export function extractUsageLimitRecoveryHint(
     isAccountUsageLimit ||
     root.usageLimit === true ||
     status === 429 ||
-    /\b(?:rate.?limit|usage.?limit|too\s+many\s+requests|quota\s+(?:exceeded|exhausted)|you(?:'|’)ve\s+hit\s+your\s+(?:(?:session|weekly)\s+)?limit)\b/i.test(
+    isClaudeUsageLimitMessage(text) ||
+    /\b(?:rate.?limit|usage.?limit|too\s+many\s+requests|quota\s+(?:exceeded|exhausted))\b/i.test(
       text,
     );
   if (!isUsageLimit) return null;

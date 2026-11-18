@@ -48,6 +48,7 @@ import type { Logger } from '../../interfaces/logger.js';
 import type {
   Capabilities,
   EffortDescriptor,
+  ManualCompactResult,
   PermissionModeDescriptor,
 } from '../../types/capabilities.js';
 import type {
@@ -148,6 +149,10 @@ import {
 import {
   newCodexRuntimeState,
   isAuthRelatedErrorMessage,
+  isCodexModelUnavailableError,
+  CODEX_MODEL_UNAVAILABLE_MESSAGE,
+  CODEX_MODEL_UNAVAILABLE_REASON,
+  readCodexGatewayFailureStatus,
   isRecoverableAppServerTransportError,
   translateErrorNotification,
   userFacingAppServerTransportErrorMessage,
@@ -185,7 +190,7 @@ import {
   buildCompactionStormTerminalError,
 } from './compaction-storm.js';
 import { parseReconnectAttemptMessage } from '../shared/network-error.js';
-import { extractNonSecretErrorSignals, normalizeQuotaRejection } from '@cindy/maker-shared/error-redaction';
+import { extractNonSecretErrorSignals, normalizeQuotaRejection, redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import { AppServerHost, type ThreadEventHandlers, type ThreadSubscription } from './app-server/host.js';
 import { AppServerRequestTimeoutError } from './app-server/client.js';
 import {
@@ -1332,6 +1337,7 @@ const CAPABILITIES: Capabilities = {
   // 计划模式一级开关: app-server experimental collaborationMode ({ mode:'plan' }) +
   // plan item 捕获 → plan_review 审批 → 批准后自动发起实施 turn (对齐官方 TUI 流程)。
   planMode: { supported: true },
+  manualCompact: { supported: true },
   multimodal: {
     text: { supported: true },
     image: { supported: true },
@@ -3891,6 +3897,56 @@ export class CodexAgent extends BaseAgent {
     }
 
     let closed = false;
+    let manualCompact: {
+      turnId: string | null;
+      cancelled: boolean;
+      compacted: boolean;
+      tokensBefore: number;
+      estimatedTokensAfter?: number;
+      error?: Error;
+      resolve: (result: ManualCompactResult) => void;
+      reject: (error: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    } | null = null;
+
+    function ownsManualCompact(turnId: string): boolean {
+      if (!manualCompact || !turnId || completedTurnIds.has(turnId) || terminalErroredTurnIds.has(turnId)) {
+        return false;
+      }
+      manualCompact.turnId ??= turnId;
+      return manualCompact.turnId === turnId;
+    }
+
+    function finishManualCompact(error?: Error): void {
+      const operation = manualCompact;
+      if (!operation) return;
+      manualCompact = null;
+      clearTimeout(operation.timer);
+      if (operation.turnId) completedTurnIds.add(operation.turnId);
+      usageTracker.endTurn();
+      eventQueue.push({
+        type: 'status',
+        data: { status: 'Done', ...usageTracker.snapshot(), isRunning: false },
+        source: 'codex',
+      });
+      if (error) {
+        operation.reject(error);
+      } else {
+        operation.resolve(operation.compacted ? {
+          tokensBefore: operation.tokensBefore,
+          estimatedTokensAfter: operation.estimatedTokensAfter,
+        } : { noop: true });
+      }
+    }
+
+    function failUnconfirmedCompact(error: Error): void {
+      finishManualCompact(error);
+      // An ambiguous ACK leaves an unowned native turn. Close this subscription
+      // before admitting the next send. Other threads can keep the shared host.
+      void closeSessionHandle({ retireHostOnCleanupFailure: false }).catch((cleanupError: unknown) => {
+        log.warn('closing unconfirmed manual compaction failed', { error: String(cleanupError) });
+      });
+    }
     let subscriptionInvalidatedByTransport = false;
     let sessionHostForceRetired = false;
     let subscription: ThreadSubscription | null = null;
@@ -7101,6 +7157,7 @@ export class CodexAgent extends BaseAgent {
     let reconnectStallTimer: ReturnType<typeof setTimeout> | null = null;
     let reconnectStallTurnId: string | null = null;
     let reconnectStallTurnGeneration = 0;
+    let reconnectStallErrorStatus: number | undefined;
     // `codex_reconnect_stalled` is surfaced before the bounded interrupt
     // handshake so Desktop can show the reconnect state immediately. Keep the
     // provider turn busy until that handshake settles; otherwise the Desktop
@@ -7146,6 +7203,7 @@ export class CodexAgent extends BaseAgent {
       }
       reconnectStallTurnId = null;
       reconnectStallTurnGeneration = 0;
+      reconnectStallErrorStatus = undefined;
       reconnectStallRemainingMs = 0;
       reconnectStallSliceStartedAt = 0;
     }
@@ -7339,10 +7397,12 @@ export class CodexAgent extends BaseAgent {
           ignorePendingTools: true,
           allowPendingTurnStart: !isTurnInFlight,
           logLabel: 'codex reconnect watchdog tripped — interrupting stalled turn',
+          errorStatus: reconnectStallErrorStatus,
           message:
             `The model connection has been retrying for ${Math.round(CODEX_RECONNECT_STALL_TIMEOUT_MS / 1000)}s ` +
             'without making progress; the turn was interrupted automatically. ' +
-            'You can send the next message to continue.',
+            'You can send the next message to continue.' +
+            (reconnectStallErrorStatus === undefined ? '' : ` (HTTP ${reconnectStallErrorStatus})`),
         });
       }, slice);
       (reconnectStallTimer as unknown as { unref?: () => void }).unref?.();
@@ -7410,7 +7470,7 @@ export class CodexAgent extends BaseAgent {
     }
 
     function observeReconnectStallEvent(event: AgentEvent): void {
-      const data = event.data as { message?: unknown; isTerminal?: unknown; willRetry?: unknown } | null | undefined;
+      const data = event.data as { message?: unknown; isTerminal?: unknown; willRetry?: unknown; errorStatus?: unknown } | null | undefined;
       const message = typeof data?.message === 'string' ? data.message : null;
       const isReconnectNotice =
         event.type === 'error' &&
@@ -7420,6 +7480,9 @@ export class CodexAgent extends BaseAgent {
         parseReconnectAttemptMessage(message) !== null;
       if (isReconnectNotice) {
         armReconnectStall();
+        if (reconnectStallTurnId && (data?.errorStatus === 502 || data?.errorStatus === 503 || data?.errorStatus === 504)) {
+          reconnectStallErrorStatus = data.errorStatus;
+        }
         return;
       }
       if (reconnectStallTimer && isReconnectRecoveryEvent(event)) {
@@ -7441,6 +7504,7 @@ export class CodexAgent extends BaseAgent {
       logLabel?: string;
       ignorePendingTools?: boolean;
       allowPendingTurnStart?: boolean;
+      errorStatus?: number;
     }): void {
       if (closed) return;
       const pendingTurnId =
@@ -7453,7 +7517,8 @@ export class CodexAgent extends BaseAgent {
       const msSinceLast =
         upstreamIdleLastEventAt > 0 ? Date.now() - upstreamIdleLastEventAt : null;
       const turnId = currentTurnId ?? pendingTurnId;
-      const deferTurnCleanupUntilInterrupt = opts?.reason === 'codex_reconnect_stalled';
+      const modelUnavailable = opts?.reason === CODEX_MODEL_UNAVAILABLE_REASON;
+      const deferTurnCleanupUntilInterrupt = modelUnavailable || opts?.reason === 'codex_reconnect_stalled';
       if (deferTurnCleanupUntilInterrupt && !pendingTurnId && turnId) {
         // Keep Session.isTurnRunning() true until the interrupt ACK (or the
         // close/retire fallback) settles. Desktop may already have received
@@ -7482,9 +7547,12 @@ export class CodexAgent extends BaseAgent {
               'the turn was interrupted automatically to avoid hanging forever. ' +
               'You can send the next message to continue.'),
           isTerminal: true,
-          idleMs,
-          lastEventType: upstreamIdleLastEventType,
-          msSinceLastEvent: msSinceLast,
+          ...(opts?.errorStatus === undefined ? {} : { errorStatus: opts.errorStatus }),
+          ...(modelUnavailable ? { willRetry: false } : {
+            idleMs,
+            lastEventType: upstreamIdleLastEventType,
+            msSinceLastEvent: msSinceLast,
+          }),
         },
         source: 'codex',
       });
@@ -7629,7 +7697,9 @@ export class CodexAgent extends BaseAgent {
         // 推过自己的终态 error 并在 close 里解除了订阅,不必再收一遍。
         try {
           await retireUnresponsiveHost(
-            `codex app-server unresponsive: no upstream activity for ${Math.round(idleMs / 1000)}s and turn/interrupt was never acknowledged`,
+            modelUnavailable
+              ? 'codex app-server unresponsive: turn/interrupt after model rejection was never acknowledged'
+              : `codex app-server unresponsive: no upstream activity for ${Math.round(idleMs / 1000)}s and turn/interrupt was never acknowledged`,
           );
         } catch (e) {
           log.warn('upstream-idle watchdog host retire threw', { error: String(e) });
@@ -7839,6 +7909,15 @@ export class CodexAgent extends BaseAgent {
         }
       }
       return input;
+    }
+
+    function mcpToolReviewAction(serverName: string, input: Record<string, unknown>): ReviewableAction {
+      if (input.toolParams === undefined) return { kind: 'other' };
+      // The structured arguments are the complete evidence. Card display is
+      // derived from those arguments and belongs to the confirmation UI only.
+      const evidence = { ...input };
+      delete evidence.toolParamsDisplay;
+      return { kind: 'other', description: JSON.stringify({ toolName: `mcp:${serverName}`, input: evidence }) };
     }
 
     function mcpToolApprovalContext(params: McpServerElicitationRequestParams) {
@@ -8072,9 +8151,7 @@ export class CodexAgent extends BaseAgent {
           // Display text is not execution evidence. An absent argument payload
           // must hit the shared missing-evidence denial, never reach AI as a
           // seemingly complete action made only of server/title/message fields.
-          ...(policyPermissionInput.toolParams === undefined
-            ? { autoReviewAction: { kind: 'other' as const, description: undefined } }
-            : {}),
+          autoReviewAction: mcpToolReviewAction(params.serverName, policyPermissionInput),
           ...(toolUseId ? { itemId: toolUseId } : {}),
         },
       );
@@ -9341,6 +9418,7 @@ export class CodexAgent extends BaseAgent {
       deadTurnId: string,
       error: { message?: string; additionalDetails?: unknown } | null | undefined,
     ): boolean => {
+      if (isCodexModelUnavailableError(error)) return false;
       const state = overloadRetry;
       if (
         !deadTurnId
@@ -9479,6 +9557,11 @@ export class CodexAgent extends BaseAgent {
         recoveryState?.pendingHttpRecovery?.deadTurnId === turn.id
           ? recoveryState.pendingHttpRecovery
           : null;
+      if (recoveryState && pendingRecovery && isCodexModelUnavailableError(turn.error)) {
+        recoveryState.pendingHttpRecovery = null;
+        pendingRecovery = null;
+        terminalErroredTurnIds.delete(turn.id);
+      }
       if (
         turn.status === 'failed'
         && (!terminalErroredTurnIds.has(turn.id) || pendingRecovery)
@@ -9717,7 +9800,9 @@ export class CodexAgent extends BaseAgent {
           eventQueue.push({
             type: 'error',
             data: {
-              message: turn.error.message,
+              message: isCodexModelUnavailableError(turn.error)
+                ? CODEX_MODEL_UNAVAILABLE_MESSAGE
+                : redactSensitiveText(turn.error.message),
               ...(assistantAttemptFailure ? { assistantAttemptFailure } : {}),
               isTerminal: true,
             },
@@ -10753,6 +10838,14 @@ export class CodexAgent extends BaseAgent {
       },
       descendantNotification: handleDescendantNotification,
       turnStarted: (params) => {
+        if (ownsManualCompact(params.turn.id)) {
+          if (manualCompact?.cancelled) {
+            void host.request(Method.TurnInterrupt, { threadId, turnId: params.turn.id }).catch((error: unknown) => {
+              failUnconfirmedCompact(new Error(redactSensitiveText(String(error))));
+            });
+          }
+          return;
+        }
         // turn/start RPC 已失败(超时/拒绝)但 daemon 实际已建 turn — 迟到的孤儿
         // turnStarted 不得重新激活已报终态错误的会话 (greptile P1): 立墓碑 +
         // 补 interrupt 让 daemon 停掉这个没人消费的 turn。分支先于 stale 闸
@@ -10869,12 +10962,20 @@ export class CodexAgent extends BaseAgent {
         });
       },
       tokenUsageUpdated: (params) => {
-        if (enqueueIfBufferedTurn(params.turnId, () => handlers.tokenUsageUpdated?.(params))) return;
-        if (shouldIgnoreStaleTurnEvent(params.turnId)) return;
+        const manual = ownsManualCompact(params.turnId);
+        if (!manual && enqueueIfBufferedTurn(params.turnId, () => handlers.tokenUsageUpdated?.(params))) return;
+        if (!manual && shouldIgnoreStaleTurnEvent(params.turnId)) return;
         lastModelContextWindow = capContextWindow(params.tokenUsage?.modelContextWindow ?? null);
         usageTracker.setContextWindow(lastModelContextWindow ?? 0);
         const last = params.tokenUsage?.last;
         if (!last) return;
+        if (manual && !(last.inputTokens || last.outputTokens || last.reasoningOutputTokens || last.cachedInputTokens)) {
+          if (manualCompact && Number.isFinite(last.totalTokens) && last.totalTokens > 0) {
+            manualCompact.estimatedTokensAfter = last.totalTokens;
+            usageTracker.setContextTokensAfterCompact(last.totalTokens);
+          }
+          return;
+        }
         lastTurnTokenUsage = last;
         const totalInput = last.inputTokens ?? 0;
         const cumulativeTotal = params.tokenUsage?.total;
@@ -10908,7 +11009,7 @@ export class CodexAgent extends BaseAgent {
         // 压缩风暴熔断 (见 compaction-storm.ts)。喂**上报的 input 总量**而不是
         // usageTracker 快照: 判据比的是「压缩前后同一口径的水位」, 而 tracker 的
         // contextTokens 掺了本地口径的换算与跨 turn 累计, 拿它比会把口径差当成压缩效果。
-        const stormDecision = compactionStormTracker.noteUsage(totalInput, Date.now());
+        const stormDecision = manual ? null : compactionStormTracker.noteUsage(totalInput, Date.now());
         if (stormDecision?.escalate) {
           // reason 与 message 一起取: renderer 会用 reason 的本地化文案盖掉 message,
           // 两者必须同源, 否则用户看到的那半可能与证据不符 (见该函数注释)。
@@ -10953,6 +11054,14 @@ export class CodexAgent extends BaseAgent {
         publishTurnDiff(threadId, params.turnId, params.diff);
       },
       turnCompleted: (params) => {
+        if (ownsManualCompact(params.turn.id)) {
+          const message = params.turn.error?.message;
+          finishManualCompact(params.turn.status === 'completed' ? undefined : (
+            message ? new Error(redactSensitiveText(message)) :
+              manualCompact?.error ?? new Error(`Codex compaction ${params.turn.status}`)
+          ));
+          return;
+        }
         // buffered turn 的终态同样进队列等对账 (greptile R11 P1 + codex R12 P1):
         // 合法 → 激活后按序重放, handleTurnCompleted 自然收口 send; 孤儿 →
         // 整队丢弃。直接处理会让孤儿 completed 提前收口在飞 send
@@ -10971,6 +11080,19 @@ export class CodexAgent extends BaseAgent {
           return;
         }
         handleTurnCompleted(params);
+      },
+      itemOmitted: (params) => {
+        const modelWork = itemRepresentsModelWork(params.item);
+        if (enqueueIfBufferedTurn(params.turnId, () => handlers.itemOmitted?.(params), { modelWork })) return;
+        if (shouldIgnoreStaleTurnEvent(params.turnId)) return;
+        if (modelWork) {
+          producedOutputTurnIds.add(params.turnId);
+          noteObservedModelItem(params.turnId, params.item);
+        }
+        if (params.phase === 'completed') {
+          completeActiveToolContext(params.item, params.turnId);
+          noteToolItemLifecycle(params.item, 'completed');
+        }
       },
       itemStarted: (params) => {
         // 血缘不能跟着 turn 对账队列一起迟到:AppServerHost 只为未知 child 缓冲 5s。
@@ -11141,6 +11263,18 @@ export class CodexAgent extends BaseAgent {
         }
       },
       itemCompleted: (params) => {
+        if (manualCompact && (manualCompact.turnId === params.turnId ||
+          (params.item.type === 'contextCompaction' && ownsManualCompact(params.turnId)))) {
+          if (params.item.type === 'contextCompaction') {
+            manualCompact.compacted = true;
+            translateItemNotification('completed', params, eventQueue, {
+              rt: translatorRt,
+              log,
+              compactTrigger: 'manual',
+            });
+          }
+          return;
+        }
         const reservedChildThreadIds = reserveSubagentSpawnLineage(params.item, params.turnId);
         if (enqueueIfBufferedTurn(params.turnId, () => handlers.itemCompleted?.(params), {
           modelWork: itemRepresentsModelWork(params.item),
@@ -11354,6 +11488,16 @@ export class CodexAgent extends BaseAgent {
         }
       },
       error: (params) => {
+        if (manualCompact && (params.scope === 'transport' || manualCompact.turnId === params.turnId)) {
+          const error = new Error(redactSensitiveText(params.error?.message ?? 'Codex compaction failed'));
+          if (params.scope === 'transport') {
+            subscriptionInvalidatedByTransport = true;
+            failUnconfirmedCompact(error);
+          } else {
+            manualCompact.error = error;
+          }
+          return;
+        }
         // buffered turn 的 error (含终态) 同样进队列等对账 (greptile R11 P1 +
         // codex R12 P1): 合法 → 激活后重放走正常终端路径收口 send; 孤儿 →
         // 丢弃, 不得让孤儿 error 终结合法 send。
@@ -11453,6 +11597,23 @@ export class CodexAgent extends BaseAgent {
           || targetsPendingTurn
           || targetsIdLessPendingStart;
         if (
+          !isTerminalError && !isTransportError && isTurnInFlight &&
+          params.threadId === threadId && params.turnId && params.turnId === currentTurnId &&
+          isCodexModelUnavailableError(params.error)
+        ) {
+          if (reconnectStallCleanupTurnId === params.turnId || skipIfStaleHost('turn/interrupt')) return;
+          if (overloadRetry?.pendingHttpRecovery?.deadTurnId === params.turnId) {
+            overloadRetry.pendingHttpRecovery = null;
+          }
+          onUpstreamIdleTimeout({
+            reason: CODEX_MODEL_UNAVAILABLE_REASON,
+            message: CODEX_MODEL_UNAVAILABLE_MESSAGE,
+            logLabel: 'Codex rejected the selected model — interrupting current turn',
+            ignorePendingTools: true,
+          });
+          return;
+        }
+        if (
           !isTerminalError &&
           targetsCurrentTurn &&
           parseReconnectAttemptMessage(params.error?.message ?? '') !== null
@@ -11461,6 +11622,10 @@ export class CodexAgent extends BaseAgent {
           // 先按 params.turnId 绑定 deadline，turnStarted 随后会把 generation 重新绑定
           // 到已接受的 turn，不让这类乱序事件漏掉静默重连卡死。
           armReconnectStall(params.turnId || currentTurnId);
+          if (reconnectStallTurnId === (params.turnId || currentTurnId)) {
+            reconnectStallErrorStatus =
+              readCodexGatewayFailureStatus(params.error?.codexErrorInfo) ?? reconnectStallErrorStatus;
+          }
         }
         if (isTerminalError && isTransportError && !targetsCurrentTurn) {
           // 空闲断连 / 节点重启(WS 1012)不是用户这条消息的失败。协议原文
@@ -11698,6 +11863,7 @@ export class CodexAgent extends BaseAgent {
     ): Promise<void> {
       if (closed) return;
       closed = true;
+      finishManualCompact(new Error('Codex session closed during compaction'));
       cancelInteractionContinuation('session_closed', true);
       translatorRt.samplingSegments.clear();
       resetCodexGenerationTiming(translatorRt);
@@ -11777,6 +11943,7 @@ export class CodexAgent extends BaseAgent {
       },
 
       async send(message: UserMessage, sendOpts?: SendOptions) {
+        if (manualCompact) throw new Error('Cannot send while Codex is compacting');
         if (rejectClosedOrCancelledSend(sendOpts, 'before start')) {
           return;
         }
@@ -12544,6 +12711,7 @@ export class CodexAgent extends BaseAgent {
       },
 
       async steer(message: UserMessage, sendOpts?: SendOptions) {
+        if (manualCompact) throw new Error('Cannot steer while Codex is compacting');
         rejectIfCancelled(sendOpts, 'steer');
         assertCurrentHost('turn/steer');
         if (closed) {
@@ -12738,6 +12906,7 @@ export class CodexAgent extends BaseAgent {
             )
           : null;
         const reconnectGenerationAtStop = reconnectStallTurnGeneration;
+        const reconnectErrorStatusAtStop = reconnectStallErrorStatus;
         let watchdogActivityVersionAtStop = 0;
         let watchdogsRestored = false;
         const restoreWatchdogsIfStillRunning = (): void => {
@@ -12757,12 +12926,13 @@ export class CodexAgent extends BaseAgent {
           } else {
             restoreUpstreamIdle(upstreamIdleRemainingAtStop);
           }
-          if (reconnectRemainingAtStop !== null) {
+          if (reconnectRemainingAtStop !== null && !reconnectStallTimer && reconnectStallRemainingMs <= 0) {
             restoreReconnectStall(
               turnId,
               reconnectGenerationAtStop,
               reconnectRemainingAtStop,
             );
+            if (reconnectStallTurnId === turnId) reconnectStallErrorStatus = reconnectErrorStatusAtStop;
           }
         };
         turnInterruptOrigins.set(turnId, { source: 'user-stop' });
@@ -12807,6 +12977,13 @@ export class CodexAgent extends BaseAgent {
       },
 
       async abort() {
+        if (manualCompact) {
+          manualCompact.cancelled = true;
+          if (manualCompact.turnId) {
+            await host.request(Method.TurnInterrupt, { threadId, turnId: manualCompact.turnId });
+          }
+          return;
+        }
         // 必须在父轮可能为空 / 重投提前收口之前发出；各线程互不等待 RPC 回执。
         if (!closed) {
           // 只记这一代:当前轮 + 仍在跑的后代所属根轮。上一代的迟到 spawn 已经走完,
@@ -12924,6 +13101,7 @@ export class CodexAgent extends BaseAgent {
 
       // ── Phase 3: 运行时切换 (下一 turn 才生效, 内部已是 mutable 闭包) ──
       async setModel(newModel: string, setOpts?: { providerId?: string | null }) {
+        if (manualCompact) throw new Error('Cannot switch models while Codex is compacting');
         if (reviewMode) return;
         // provider 可能在 model 不变时单独切换(同一 id 换路由), 所以先记 provider 再做 model 去重。
         // 窗口上限按 (provider, model) 解析, 漏掉这一步会让后续 turn 拿新模型去问旧路由。
@@ -13236,6 +13414,36 @@ export class CodexAgent extends BaseAgent {
         return sdkSessionId ? { sdkSessionId } : {};
       },
 
+      async compactSession(instructions?: string): Promise<ManualCompactResult> {
+        if (closed) throw new Error('Codex session is closed');
+        if (instructions?.trim()) throw new Error('Codex native compaction does not support custom instructions');
+        if (handle.isTurnRunning?.() || isTurnStartPending || inFlightStarts.size > 0 || turnStartFailedWithoutTurnId) {
+          throw new Error('Cannot compact while a Codex turn is active or unconfirmed');
+        }
+        assertCurrentHost(Method.ThreadCompactStart);
+        resubscribeAfterTransportErrorIfNeeded();
+        compactionStormTracker.reset();
+        const tokensBefore = usageTracker.snapshot().contextTokens ?? 0;
+        usageTracker.beginTurn();
+        const result = new Promise<ManualCompactResult>((resolve, reject) => {
+          const timer = setTimeout(() => failUnconfirmedCompact(new Error('Codex compaction timed out')), 600_000);
+          timer.unref?.();
+          manualCompact = { turnId: null, cancelled: false, compacted: false, tokensBefore, timer, resolve, reject };
+        });
+        const operation = manualCompact;
+        eventQueue.push({
+          type: 'status',
+          data: { status: 'Compacting context…', ...usageTracker.snapshot(), isRunning: true },
+          source: 'codex',
+        });
+        void host.request(Method.ThreadCompactStart, { threadId }).catch((error: unknown) => {
+          if (manualCompact === operation) {
+            failUnconfirmedCompact(new Error(redactSensitiveText(error instanceof Error ? error.message : String(error))));
+          }
+        });
+        return result;
+      },
+
       isTurnRunning() {
         // 本方法是 Session.send() 的 in-flight guard 判据（另见上方 turn/start
         // 失败收口处的注释）。过载重投把这一轮拆成了两段 app-server 侧「没有活着
@@ -13254,7 +13462,7 @@ export class CodexAgent extends BaseAgent {
         //
         // yield continuation claim 把 provider turn/completed 与产品结束拆开:
         // 等 cell / 续段尚未启动时 isTurnInFlight 已是 false, 但仍是同一产品请求。
-        return isTurnInFlight
+        return manualCompact !== null || isTurnInFlight
           || overloadRetryPending()
           || yieldContinuationInFlight
           || activeYieldContinuationClaim() != null

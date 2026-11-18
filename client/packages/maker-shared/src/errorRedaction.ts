@@ -87,6 +87,11 @@ export function matchesDeterministicUsageExhaustionText(input: string): boolean 
   return DETERMINISTIC_USAGE_EXHAUSTION_PATTERNS.some((pattern) => pattern.test(input));
 }
 
+/** Claude can report the quota window only in its user-facing message. */
+export function isClaudeUsageLimitMessage(text: string): boolean {
+  return /\byou(?:'|’)ve\s+hit\s+your\s+(?:(?:session|weekly|5[- ]hour)\s+)?limit\b/i.test(text);
+}
+
 /**
  * Preserve explicit, non-secret routing signals before the surrounding error
  * text is redacted. Requiring a field/phrase boundary avoids interpreting

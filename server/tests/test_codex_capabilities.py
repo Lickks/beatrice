@@ -109,21 +109,19 @@ def test_claude_agent_capabilities_unaffected() -> None:
     assert caps["claude_bin"]
 
 
-def test_codex_plan_mode_supported_but_fork_and_compact_not() -> None:
+def test_codex_plan_mode_and_manual_compaction_supported() -> None:
     """AWB/SSH 侧 Codex 的能力位。
 
     计划模式是引擎能力（app-server collaborationMode + plan_review，经双向 WS 桥
     透传），早已在 maker-core 落地，这里必须如实报 supported —— 报 False 会让桌面
     把入口整个藏掉，codex 会话永远用不了计划模式。
 
-    fork / manualCompact 仍是 False：前者靠 vendorOptions.forkFromSdkSessionId，
-    只有 Claude 消费；后者 codex app-server 协议里没有对应方法。上游补齐前不要
-    提前声明成 True。
+    手动压缩走原生 thread/compact/start。fork 入口仍由对应引擎独立接线。
     """
     caps = modelsmod.agent_capabilities(agent="codex")
     assert caps["planMode"] == {"supported": True}
     assert caps["fork"] == {"supported": False, "reason": "not-implemented"}
-    assert caps["manualCompact"] == {"supported": False, "reason": "not-implemented"}
+    assert caps["manualCompact"] == {"supported": True}
     # rewind 已接：对话 thread/rollback + 节点侧 savepoint。
     assert caps["rewind"] == {"supported": True}
 
