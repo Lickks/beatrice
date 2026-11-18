@@ -29,6 +29,19 @@ const defaultLog = createLogger('maker-ipc');
 
 type OrcaInterAgentDispatchMode = 'dispatched' | 'queued' | 'steered';
 
+/** A late report is valid only against the sending Worker's current team and session. */
+export function assertLiveOrcaReportOwner(
+  targetLeadSessionId: string,
+  activeTeamId: string | undefined,
+  link: { leadSessionId: string; teamId: string } | null,
+  workerSessionStatus: string | null | undefined,
+): void {
+  if (!activeTeamId || !link || link.leadSessionId !== targetLeadSessionId ||
+      link.teamId !== activeTeamId || workerSessionStatus !== 'active') {
+    throw new Error('Worker report no longer belongs to this Lead');
+  }
+}
+
 /** 请求插话但消息进了队列的原因；目标空闲直发时没有原因。 */
 export type OrcaSteerFallbackReason = 'STEER_UNSUPPORTED' | 'INPUT_BOUNDARY_BUSY' | 'STEER_UNCERTAIN';
 

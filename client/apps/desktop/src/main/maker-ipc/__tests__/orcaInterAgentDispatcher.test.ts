@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentInputQueuedMessage } from '../../../shared/agentInputQueue.js';
 import { AcceptedCallbackDispatchCancelled } from '../acceptedCallbackRunner.js';
 import {
+  assertLiveOrcaReportOwner,
   createOrcaInterAgentDispatcher,
   type OrcaInterAgentDispatcherDeps,
   type OrcaInterAgentSendToSessionInternalParams,
@@ -20,6 +21,27 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../logger.js', () => ({
   createLogger: () => mocks.logger,
 }));
+
+describe('Orca durable report ownership', () => {
+  const link = { leadSessionId: 'lead', teamId: 'active-team' };
+
+  it('accepts a report for its live Lead and active team', () => {
+    expect(() => assertLiveOrcaReportOwner('lead', 'active-team', link, 'active')).not.toThrow();
+  });
+
+  it.each([
+    ['another Lead', 'other-lead', 'active-team', link, 'active'],
+    ['an ended team', 'lead', 'replacement-team', link, 'active'],
+    ['no active team', 'lead', undefined, link, 'active'],
+    ['an archived Worker', 'lead', 'active-team', link, 'archived'],
+    ['a deleted Worker', 'lead', 'active-team', link, 'deleted'],
+    ['a missing Worker', 'lead', 'active-team', link, undefined],
+    ['a missing link', 'lead', 'active-team', null, 'active'],
+  ] as const)('rejects %s before admission', (_label, leadId, teamId, workerLink, status) => {
+    expect(() => assertLiveOrcaReportOwner(leadId, teamId, workerLink, status))
+      .toThrow('Worker report no longer belongs to this Lead');
+  });
+});
 
 interface TestSessionMeta {
   agentKind: 'codex';

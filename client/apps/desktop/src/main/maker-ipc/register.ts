@@ -651,6 +651,7 @@ import {
 } from '../worktree/index.js';
 import type { WorktreeMeta } from '../worktree/types.js';
 import {
+  assertLiveOrcaReportOwner,
   createOrcaInterAgentDispatcher,
   type DispatchOrcaInterAgentMessageParams,
   type DispatchOrcaInterAgentMessageResult,
@@ -10927,13 +10928,18 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         inputCoordinator.enqueue(sessionId, item);
         return;
       }
+      const owner = getCurrentDbClientSnapshot();
       const assertCurrent = await captureOrcaTaskAuthority(sessionId);
-      const link = await getWorkerLink({ workerId });
-      if (!link || link.leadSessionId !== sessionId) {
-        throw new Error('Worker report no longer belongs to this Lead');
-      }
+      const assertReportCurrent = async (): Promise<void> => {
+        await assertCurrent();
+        const link = await getWorkerLink({ workerId });
+        const team = await getActiveTeamByLead(sessionId);
+        const worker = link ? await getSessionRowSnapshotStrict(link.workerSessionId) : null;
+        await assertCurrent();
+        assertLiveOrcaReportOwner(sessionId, team?.id, link, worker?.status);
+      };
       await inputCoordinator.ensureQueueRestored(sessionId);
-      await assertCurrent();
+      await assertReportCurrent();
       // Keep the queue behind this admission fence until the report is durable.
       // Once it is visible as queued to the Worker, a crash can restore it.
       const lock = `orca-report-persistence:${item.clientId}`;
@@ -10941,15 +10947,20 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       try {
         inputCoordinator.enqueue(sessionId, item);
         await awaitAgentInputQueueSnapshotPersistence(sessionId);
-        await assertCurrent();
+        await assertReportCurrent();
         if (!inputCoordinator.hasQueuedItemWhere(sessionId, entry => entry.clientId === item.clientId)) {
           throw new Error('Worker report was removed before becoming durable');
         }
       } catch (error) {
-        inputCoordinator.remove(sessionId, item.clientId);
+        if (getCurrentDbClientSnapshot() === owner && !isAppSessionBoundaryPending()) {
+          inputCoordinator.remove(sessionId, item.clientId);
+          await awaitAgentInputQueueSnapshotPersistence(sessionId).catch(() => undefined);
+        }
         throw error;
       } finally {
-        inputCoordinator.setInteractionLock(sessionId, lock, false);
+        if (getCurrentDbClientSnapshot() === owner && !isAppSessionBoundaryPending()) {
+          inputCoordinator.setInteractionLock(sessionId, lock, false);
+        }
       }
     },
     ensureQueueRestored: async (sessionId) => {
