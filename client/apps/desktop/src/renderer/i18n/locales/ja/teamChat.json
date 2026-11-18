@@ -71,6 +71,7 @@
     "retrying": "再試行中",
     "queued": "キュー待ち",
     "nodeBusy": "ノード混雑、待機中",
+    "employeeBusy": "デジタル従業員の同時実行枠が空くまで待機中",
     "waiting": "作業ディレクトリを待機中",
     "starting": "起動中"
   },

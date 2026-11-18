@@ -190,3 +190,12 @@ def test_stale_wait_reason_is_cleared_when_the_run_waits_for_something_else() ->
     # 同一任务上已有一条在跑：b 还在排队，但不再是因为目标暂停
     assert poll(h, None) == [a]
     assert statuses(h, [b]) == [("queued", None)]
+
+
+def test_queue_explains_employee_capacity_separately_from_node_capacity() -> None:
+    h, x = harness()
+    with h.ctx.session() as s:
+        s.get(tm.TeamEmployee, x.emp).max_concurrent = 1
+    a, b = queue(h, x, 2)
+    assert poll(h, None) == [a]
+    assert statuses(h, [b]) == [("queued", "employee_busy")]

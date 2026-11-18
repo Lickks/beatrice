@@ -80,6 +80,7 @@ ADMIT_RESERVE_SEC = 45
 ADMIT_PSI_FULL_AVG10 = 10.0
 #: 排队原因：节点内存不够，等前面的运行让出来
 WAIT_NODE_BUSY = "node_busy"
+WAIT_EMPLOYEE_BUSY = "employee_busy"
 #: 排队原因：所属目标暂停了，目标继续才派发
 WAIT_GOAL_PAUSED = "goal_paused"
 
@@ -879,7 +880,14 @@ class RunService:
                 select(tm.TeamRun.employee_id, func.count()).where(
                     tm.TeamRun.employee_id.in_(employees), tm.TeamRun.status.in_(("dispatched", "running"))
                 ).group_by(tm.TeamRun.employee_id)).all())
-            employees = [e for e in employees if busy.get(e, 0) < max(1, int(limits.get(e) or 1))]
+            full = {e for e in employees if busy.get(e, 0) >= max(1, int(limits.get(e) or 1))}
+            if full:
+                for waiting in session.scalars(select(tm.TeamRun).where(
+                    tm.TeamRun.employee_id.in_(full), tm.TeamRun.status == "queued",
+                    or_(tm.TeamRun.wait_reason.is_(None), tm.TeamRun.wait_reason == WAIT_NODE_BUSY),
+                )):
+                    _mark_waiting(session, waiting, WAIT_EMPLOYEE_BUSY)
+            employees = [e for e in employees if e not in full]
             if not employees:
                 return []
             candidates = self._space_ranked_candidates(session, employees)
@@ -905,7 +913,7 @@ class RunService:
                     _mark_waiting(session, run, WAIT_GOAL_PAUSED)
                     continue
                 if why:
-                    _mark_waiting(session, run, None)
+                    _mark_waiting(session, run, WAIT_EMPLOYEE_BUSY if why == "capacity" else None)
                     continue
                 if not run.model:
                     self.fail(session, run, "model_missing", "digital employee has no model; pick one in its settings")
@@ -949,6 +957,7 @@ class RunService:
         run.lock_key = spec.get("lock")
         if spec.get("branch"):
             run.branch_name = spec["branch"]
+        run.context_json = {**(run.context_json or {}), "dispatch_received": False}
         self._set_status(session, run, "dispatched", node_id=node_id, dispatched_at=iso(), last_seen_at=iso(),
                          wait_reason=None)
         skills = self.ctx.services.get("skills")
@@ -1204,9 +1213,40 @@ class RunService:
             raise TeamNotFound("run not found", "team_run_not_found")
         return run
 
+    def report_claim(self, node_id: str, run_id: str, token: str) -> dict[str, bool]:
+        """先确认本次派发，节点获准后才能准备工位。未确认的派发可撤销并复用运行 ID。"""
+        with self.ctx.session() as session:
+            run = self._node_run(session, node_id, run_id)
+            receipt = session.get(tm.TeamRunToken, sha256_hex(token))
+            expires = parse_iso(receipt.expires_at) if receipt is not None else None
+            context = run.context_json or {}
+            if (run.status != "dispatched" or context.get("dispatch_received") is not False
+                    or receipt is None or receipt.run_id != run.id or receipt.revoked_at is not None
+                    or expires is None or expires <= now_dt()):
+                return {"accepted": False}
+            run.context_json = {**context, "dispatch_received": True}
+            run.last_seen_at = iso()
+            return {"accepted": True}
+
+    def _recover_lost_run(self, session: Session, candidate: tm.TeamRun, reason: str, error: str) -> None:
+        node_id, dispatched_at = candidate.node_id, candidate.dispatched_at
+        run = session.get(tm.TeamRun, candidate.id, with_for_update=True, populate_existing=True)
+        if (run is None or run.node_id != node_id or run.dispatched_at != dispatched_at
+                or run.status not in ("dispatched", "running")):
+            return
+        if (run.status == "dispatched" and run.started_at is None
+                and (run.context_json or {}).get("dispatch_received") is False):
+            self._revoke_tokens(session, run.id)
+            self._set_status(session, run, "queued", node_id=None, dispatched_at=None, last_seen_at=None,
+                             lock_key=None, delivered_comment_ids_json=[])
+            return
+        self.fail(session, run, reason, error)
+
     def report_start(self, node_id: str, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
         with self.ctx.session() as session:
             run = self._node_run(session, node_id, run_id)
+            if run.status not in ("dispatched", "running"):
+                return {"status": run.status, "cancel": True}
             from awb_cp.team.chat_native import validate_report
             validate_report(session, run, body)
             if run.chat_id and "file_snapshot" in body:
@@ -1216,15 +1256,15 @@ class RunService:
                         or not isinstance(snapshot.get("commit"), str)):
                     raise TeamError("invalid file_snapshot")
                 run.context_json = {**(run.context_json or {}), "file_snapshot": snapshot}
-            if run.status in TERMINAL:
-                return {"status": run.status, "cancel": run.status == "cancelled"}
             run.node_session_id = body.get("node_session_id") or run.node_session_id
             run.work_dir = body.get("work_dir") or run.work_dir
             if body.get("branch_name"):
                 run.branch_name = body["branch_name"]
             if body.get("session_id"):
                 run.session_id = body["session_id"]
-            self._set_status(session, run, "running", started_at=iso(), last_seen_at=iso())
+            if run.status == "dispatched":
+                run.context_json = {**(run.context_json or {}), "dispatch_received": True}
+                self._set_status(session, run, "running", started_at=iso(), last_seen_at=iso())
             return {"status": run.status, "cancel": False}
 
     def report_messages(self, node_id: str, run_id: str, messages: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1528,7 +1568,7 @@ class RunService:
                     continue
                 dispatched = parse_iso(run.dispatched_at)
                 if dispatched and (now_dt() - dispatched).total_seconds() > CLAIM_REPORT_GRACE_SEC:
-                    self.fail(session, run, "runtime_recovery", "execution node restarted while the run was active")
+                    self._recover_lost_run(session, run, "runtime_recovery", "execution node restarted while the run was active")
             # 插话：待送达的发下去
             for sup in session.scalars(
                 select(tm.TeamRunSupplement)
@@ -1604,7 +1644,7 @@ class RunService:
                     self._set_status(session, run, "queued")
             for run in session.scalars(select(tm.TeamRun).where(tm.TeamRun.status.in_(("dispatched", "running")))).all():
                 if self._node_stale(run.node_id, NODE_STALE_SEC):
-                    self.fail(session, run, "runtime_offline", "execution node stopped responding")
+                    self._recover_lost_run(session, run, "runtime_offline", "execution node stopped responding")
                     continue
                 if run.status == "dispatched":
                     dispatched = parse_iso(run.dispatched_at)
@@ -1890,6 +1930,13 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def node_poll(request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:
         node_id = _node(request, authorization)
         return ok(service.poll(node_id, body or {}))
+
+    @router.post("/node/v1/runs/{run_id}/claim")
+    def node_claim(run_id: str, request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:
+        token = body.get("run_token")
+        if not isinstance(token, str) or not token:
+            raise TeamError("run_token required")
+        return ok(service.report_claim(_node(request, authorization), run_id, token))
 
     @router.post("/node/v1/runs/{run_id}/start")
     def node_start(run_id: str, request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:

@@ -910,7 +910,16 @@ class RunExecution(threading.Thread):
     def run(self) -> None:
         self._workspace_guard = None
         try:
-            self._run()
+            if self.cancelled.is_set():
+                return
+            try:
+                claim = self.runner.cp.post(f"/node/v1/runs/{self.run_id}/claim",
+                                            {"run_token": self.payload.get("run_token")})
+            except CPError as error:
+                log.warning("team run %s: claim not confirmed: %s", self.run_id, error)
+                return
+            if isinstance(claim, dict) and claim.get("accepted") is True:
+                self._run()
         finally:
             if self._workspace_guard is not None:
                 self._workspace_guard.__exit__(None, None, None)
@@ -934,6 +943,7 @@ class RunExecution(threading.Thread):
         prepared: dict[str, Any] = {}
         gc_dir: str | None = None
         workspace_guard = None
+        start_rejected = False
         try:
             op = self.runner.operator_for(self.payload)
             gc_dir = self.runner.gc.enter(op, self.payload)
@@ -979,11 +989,14 @@ class RunExecution(threading.Thread):
             file_snapshot = None
             if isinstance(sink, RawEventSink):
                 file_snapshot = self.runner.capture_chat_files(op, cwd, self.payload, "turn-start")
-            self.runner.cp.post(f"/node/v1/runs/{self.run_id}/start",
+            started = self.runner.cp.post(f"/node/v1/runs/{self.run_id}/start",
                                 {"node_session_id": node_session_id, "work_dir": cwd, "branch_name": branch,
                                  **({"generation": sink.generation, "chat_temp_dir": sink.chat_temp_dir,
                                      "file_snapshot": file_snapshot}
                                     if isinstance(sink, RawEventSink) else {})})
+            if not isinstance(started, dict) or started.get("status") != "running" or started.get("cancel"):
+                start_rejected = True
+                raise EngineError("run start rejected", "cancelled")
             self.status = "running"
             req = self.runner.build_turn_request(op, self.payload, cwd=cwd, node_session_id=node_session_id,
                                                  ssh=prepared.get("ssh"))
@@ -1015,7 +1028,7 @@ class RunExecution(threading.Thread):
             log.exception("team run %s crashed", self.run_id)
             result = TurnResult(failure_reason="environment_prepare_failed", error=str(error))
         finally:
-            if isinstance(sink, RawEventSink):
+            if isinstance(sink, RawEventSink) and not start_rejected:
                 if not sink._seq:
                     sink.raw_event({"type": "team_run_started", "fresh_execution": False})
                 status = "cancelled" if self.cancelled.is_set() or (result and result.interrupted) else (
@@ -1032,13 +1045,14 @@ class RunExecution(threading.Thread):
                     self.runner._stop.wait(1.0)
         try:
             self._wrap_up(op, result, sink, node_session_id=node_session_id, cwd=cwd, branch=branch,
-                          prepared=prepared, gc_dir=gc_dir)
+                          prepared=prepared, gc_dir=gc_dir, deliver=not start_rejected)
         finally:
             # 收尾哪一步抛了也要结束：否则节点一直把它报成 running，控制面不会判失败
             self.status = "finished"
 
     def _wrap_up(self, op: Any, result: TurnResult, sink: "MessageSink", *, node_session_id: str | None,
-                 cwd: str | None, branch: str | None, prepared: dict[str, Any], gc_dir: str | None) -> None:
+                 cwd: str | None, branch: str | None, prepared: dict[str, Any], gc_dir: str | None,
+                 deliver: bool = True) -> None:
         def guarded(label: str, fn: Callable[[], Any]) -> Any:
             try:
                 return fn()
@@ -1059,6 +1073,10 @@ class RunExecution(threading.Thread):
         if op is not None and node_session_id:
             guarded("usage record", lambda: self.runner.record_usage(op, node_session_id, self.payload, result))
             guarded("drop ssh target", lambda: self.runner.drop_ssh_target(op, node_session_id))
+        if not deliver:
+            if gc_dir is not None:
+                guarded("workspace release", lambda: self.runner.gc.leave(op, self.payload, gc_dir))
+            return
         push = None
         if prepared.get("repo") and branch and cwd and op is not None:  # 这次或前几轮检出过仓库
             guarded("commit leftovers", lambda: self.runner.commit_leftovers(

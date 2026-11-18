@@ -311,7 +311,7 @@ export interface TeamRun {
   trigger_summary: string | null;
   attempt: number;
   failure_reason: string | null;
-  /** 排队原因：node_busy 是节点内存不够、等前面的运行让出来 */
+  /** 排队原因：node_busy 是节点内存不足；employee_busy 是负责人没有空闲并发名额 */
   wait_reason?: string | null;
   error: string | null;
   cancelled_by_type: string | null;

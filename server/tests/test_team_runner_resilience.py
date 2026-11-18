@@ -23,7 +23,7 @@ class RecordingCP:
 
     def post(self, path: str, body: dict[str, Any], **_: object) -> Any:
         self.posts.append((path, body))
-        return {}
+        return {"accepted": True} if path.endswith("/claim") else {}
 
 
 def _execution(cp: RecordingCP, **runner_attrs: Any) -> RunExecution:

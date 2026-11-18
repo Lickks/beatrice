@@ -71,6 +71,7 @@
     "retrying": "재시도 중",
     "queued": "대기 중",
     "nodeBusy": "노드 혼잡, 대기 중",
+    "employeeBusy": "디지털 직원의 동시 실행 슬롯을 기다리는 중",
     "waiting": "작업 디렉터리 대기 중",
     "starting": "시작 중"
   },

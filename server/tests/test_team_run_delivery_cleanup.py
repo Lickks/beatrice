@@ -41,6 +41,10 @@ class HTTPControlPlane:
         path = request.full_url
         body = json.loads(request.data)
         self.paths.append(path)
+        if path.endswith('/claim'):
+            return io.BytesIO(b'{"result":{"accepted":true}}')
+        if path.endswith('/start'):
+            return io.BytesIO(b'{"result":{"status":"running","cancel":false}}')
         if path.endswith('/raw-events'):
             self.attempts.append(copy.deepcopy(body))
             if self.failures:
@@ -135,7 +139,7 @@ def production_run(monkeypatch, tmp_path, engine, failures, *, waiting=False):
         monkeypatch.setattr(client, 'unix_connect', lambda *a, **kw: Connection())
         monkeypatch.setattr(engines.CodexTurn, '_run_turn', emit)
 
-    data = {'run_id': 'run-delivery', 'chat_id': 'chat-delivery', 'generation': 'generation-1',
+    data = {'run_id': 'run-delivery', 'run_token': 'test-receipt', 'chat_id': 'chat-delivery', 'generation': 'generation-1',
             'engine': engine, 'workspace': {'type': 'scratch'}}
     op = SimpleNamespace(id='operator', personal_root=str(tmp_path / 'operator'))
     workspace = str(mod.gc.task_dir(op, data))
@@ -276,3 +280,27 @@ def test_temporary_failure_keeps_production_question_waiting_until_recovery(monk
     assert case.execution.sink.drained()
     assert case.cp.attempts[0] == case.cp.attempts[1]
     assert case.cp.paths[-1].endswith('/complete')
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+@pytest.mark.parametrize("rejection", ["claim", "start"])
+def test_rejected_dispatch_never_runs_an_engine(monkeypatch, tmp_path, engine, rejection):
+    f = production_run(monkeypatch, tmp_path, engine, [])
+    original = f.runner.cp.post
+
+    def post(path, body, **kwargs):
+        if path.endswith("/" + rejection):
+            return {"accepted": False} if rejection == "claim" else {"status": "failed", "cancel": False}
+        return original(path, body, **kwargs)
+
+    f.runner.cp.post = post
+    f.runner.drop_ssh_target = lambda *args: None
+    called = []
+    monkeypatch.setattr(mod, "make_turn", lambda *args, **kwargs: called.append(True))
+    f.execution.run()
+    assert f.execution.status == "finished"
+    assert called == []
+    assert f.cp.attempts == []
+    assert not any(p.endswith(("/complete", "/fail")) for p in f.cp.paths)
+    if rejection == "start":
+        assert len(f.released) == 1

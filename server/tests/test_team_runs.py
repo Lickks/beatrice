@@ -272,7 +272,8 @@ def test_node_restart_recovers_and_dispatch_timeout() -> None:
     h = TeamHarness()
     x = setup(h)
     run_id = enqueue(h, x)["run_id"]
-    poll(h)
+    dispatch, = poll(h)
+    node(h, f"runs/{run_id}/claim", {"run_token": dispatch["run"]["run_token"]})
     with h.ctx.session() as s:
         s.get(tm.TeamRun, run_id).dispatched_at = "2000-01-01T00:00:00Z"
     poll(h, runs=[])  # 节点没报这个运行 → runtime_recovery，可重试
@@ -962,3 +963,42 @@ def test_project_ssh_machines_go_with_every_run_and_are_no_working_directory() -
         s.get(tm.TeamEmployee, x.emp).ssh_enabled = False
     assert enqueue(h, x, trigger_source="mention")["status"] != "blocked"
     assert poll(h)[0]["run"]["ssh_machines"] == []
+
+
+def test_lost_unaccepted_dispatch_returns_to_queue_without_retry() -> None:
+    from awb_cp.team.core import iso_after
+
+    h = TeamHarness()
+    x = setup(h)
+    run_id = enqueue(h, x)["run_id"]
+    original, = poll(h)
+    token = original["run"]["run_token"]
+    with h.ctx.session() as s:
+        s.get(tm.TeamRun, run_id).dispatched_at = iso_after(-61)
+    replacement, = poll(h)
+    assert replacement["run"]["run_id"] == run_id
+    renewed = replacement["run"]["run_token"]
+    assert renewed != token
+    assert node(h, f"runs/{run_id}/claim", {"run_token": token}) == {"accepted": False}
+    assert node(h, f"runs/{run_id}/claim", {"run_token": renewed}) == {"accepted": True}
+    assert node(h, f"runs/{run_id}/claim", {"run_token": renewed}) == {"accepted": False}
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamRun, run_id).attempt == 1
+        assert s.query(tm.TeamRun).count() == 1
+
+
+def test_recovery_of_an_accepted_dispatch_still_uses_a_new_run() -> None:
+    from awb_cp.team.core import iso_after
+
+    h = TeamHarness()
+    x = setup(h)
+    run_id = enqueue(h, x)["run_id"]
+    command, = poll(h)
+    assert node(h, f"runs/{run_id}/claim", {"run_token": command["run"]["run_token"]}) == {"accepted": True}
+    with h.ctx.session() as s:
+        s.get(tm.TeamRun, run_id).dispatched_at = iso_after(-61)
+    poll(h)
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamRun, run_id).status == "failed"
+        retry = s.query(tm.TeamRun).filter_by(retry_of_run_id=run_id).one()
+        assert retry.attempt == 2
