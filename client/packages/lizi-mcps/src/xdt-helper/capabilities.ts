@@ -136,6 +136,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     oneLiner: '新建、搜索、置顶、改名、移动、归档 / 取消归档、删除任务,查看已归档任务;从某条消息开新任务(Fork)或回退(Rewind);agent 可批量改名与归档。',
     detail: [
       '会话列表带搜索、按时间和工程目录组织。',
+      '桌面设置的「任务导入」可导入本机 Claude Code / Codex 会话。有本机改名记录时，候选列表和新导入的任务都会显示最后一次手动设置的标题。',
       'Fork:在任意历史消息处分裂出新会话,继承到该点为止的全部上文。',
       'Rewind:在当前会话回到历史点,改写发送内容后重新运行,原分支被替换。',
       'agent 批量整理:control 类工具 rename_sessions(批量改名)、archive_sessions / unarchive_sessions(批量归档/取消归档,把 status 在 active↔archived 间切换)。',

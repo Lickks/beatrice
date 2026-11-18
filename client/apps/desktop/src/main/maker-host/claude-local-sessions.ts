@@ -34,12 +34,9 @@ const LOCAL_SESSION_ID_PREFIX = 'claude-';
 const MAX_SESSIONS_PER_ROOT = 1000;
 const claudeMessageImportFileCache = new Map<string, ExternalImportFileCacheEntry>();
 
-// 扫描摘要只读文件头部:候选列表只需要 sessionId / 标题 / cwd / 更新时间,
-// 前三者几乎总在最前几行,更新时间直接用 mtime。全文遍历(算 tokens、追踪
-// 最新 cwd)只属于导入路径(readClaudeCodeSessionSummary)。字节上限是单文件
-// 扫描成本的硬顶;行数上限是正常快速路径。只有在窗口内确实过滤过 IDE 上下文
-// 且尚未找到标题时,才允许越过行数上限继续读到字节硬顶,避免提前回退默认标题。
-// 绝不能回到"扫描期把 ~/.claude/projects 全量读完并逐行 JSON.parse"的行为。
+// 候选资格、工作目录和默认标题从文件头部读取。字节上限约束头部解析成本，
+// 行数上限是正常快速路径。遇到 IDE 上下文且尚未找到标题时，可继续读到字节上限。
+// 自定义标题单独流式查找，只解析可能是改名记录的行。
 const SCAN_SUMMARY_MAX_BYTES = 384 * 1024;
 const SCAN_SUMMARY_MAX_LINES = 400;
 // 按 (mtimeMs, size) 复用扫描摘要:30s TTL 的 IPC 缓存过期后重扫时,未变化
@@ -388,7 +385,8 @@ export async function findClaudeSessionFileById(sdkSessionId: string): Promise<s
 }
 
 /**
- * 扫描专用的头部有界摘要读取。与全文版的语义差异(有意为之):
+ * 扫描摘要先检查文件头部，再从符合条件的会话读取自定义标题。
+ * 与导入时全文解析的差异:
  * - updatedAt 一律取文件 mtime,不再扫全文找最大 timestamp;
  * - cwd 取头部窗口内最后出现的值(而非全文最后),窗口外的 cd 不影响候选分组;
  * - 不统计 tokens / model / permissionMode——候选列表用不到,导入时由全文版补齐;
@@ -404,6 +402,10 @@ export async function readClaudeCodeSessionScanSummary(file: string): Promise<Cl
   }
 
   const summary = await readScanSummaryFromHead(file, stat.mtimeMs);
+  if (summary) {
+    const customTitle = await readLatestClaudeCustomTitle(file, summary.sdkSessionId);
+    if (customTitle) summary.title = customTitle;
+  }
   if (claudeScanSummaryCache.size >= SCAN_SUMMARY_CACHE_MAX_ENTRIES) claudeScanSummaryCache.clear();
   claudeScanSummaryCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, summary });
   return summary;
@@ -470,6 +472,34 @@ async function readScanSummaryFromHead(file: string, mtimeMs: number): Promise<C
   };
 }
 
+async function readLatestClaudeCustomTitle(file: string, sessionId: string): Promise<string> {
+  const input = createReadStream(file, { encoding: 'utf-8' });
+  const lines = readline.createInterface({ input, crlfDelay: Infinity });
+  let title = '';
+  try {
+    // A long conversation can push its last rename out of both the head and the tail.
+    for await (const line of lines) {
+      if (!line.includes('"custom-title"')) continue;
+      const record = parseJsonObject(line);
+      if (record?.sessionId !== sessionId) continue;
+      title = claudeCustomTitle(record) || title;
+    }
+  } catch (error) {
+    log.debug('failed to scan Claude session for custom title', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  } finally {
+    lines.close();
+    input.destroy();
+  }
+  return title;
+}
+
+function claudeCustomTitle(record: Record<string, unknown>): string {
+  if (record.type !== 'custom-title' || record.isSidechain === true) return '';
+  return stringValue(record.customTitle).trim();
+}
+
 export async function readClaudeCodeSessionSummary(file: string): Promise<ClaudeCodeSessionSummary | null> {
   const stat = await fsp.stat(file).catch(() => null);
   if (!stat) return null;
@@ -479,6 +509,7 @@ export async function readClaudeCodeSessionSummary(file: string): Promise<Claude
   const fallbackSessionId = sessionIdFromFilename(file);
   let sdkSessionId = fallbackSessionId;
   let title = '';
+  const customTitles = new Map<string, string>();
   let cwd = projectDirFromClaudeStorageDir(path.basename(path.dirname(file))) ?? '';
   let model = '';
   let permissionMode: PermissionMode = 'ask';
@@ -498,6 +529,9 @@ export async function readClaudeCodeSessionSummary(file: string): Promise<Claude
       createdAt = Math.min(createdAt, ts);
       updatedAt = Math.max(updatedAt, ts);
     }
+
+    const customTitle = claudeCustomTitle(obj);
+    if (customTitle) customTitles.set(stringValue(obj.sessionId), customTitle);
 
     const type = stringValue(obj.type);
     if (type !== 'user' && type !== 'assistant') continue;
@@ -522,7 +556,7 @@ export async function readClaudeCodeSessionSummary(file: string): Promise<Claude
   const statMs = Math.floor(stat.mtimeMs);
   return {
     sdkSessionId,
-    title: title || 'Claude Code Session',
+    title: customTitles.get(sdkSessionId) || title || 'Claude Code Session',
     cwd: cwd || os.homedir(),
     model: model || 'claude-sonnet-4-6',
     permissionMode,

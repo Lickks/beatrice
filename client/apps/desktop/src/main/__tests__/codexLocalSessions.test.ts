@@ -400,6 +400,47 @@ describe('Codex local session import', () => {
     expect(rows).toEqual([{ id: `codex-${threadId}`, title: 'Import Me' }]);
   });
 
+  it.each([
+    ['stored name', '最终任务名称'],
+    ['legacy index', null],
+  ])('uses the latest Codex rename from the %s in the scan and import', async (_source, storedName) => {
+    const dbPath = createStateDb(externalHome);
+    const rolloutPath = path.join(externalHome, 'sessions', `rollout-2026-05-13-${threadId}.jsonl`);
+    fs.mkdirSync(path.dirname(rolloutPath), { recursive: true });
+    fs.writeFileSync(rolloutPath, '');
+    insertThread(dbPath, threadId, rolloutPath, { updatedAt: 2_000, title: 'Original prompt' });
+    if (storedName) {
+      const db = new Database(dbPath);
+      try {
+        db.exec('ALTER TABLE threads ADD COLUMN name TEXT');
+        db.prepare('UPDATE threads SET name = ? WHERE id = ?').run(storedName, threadId);
+      } finally {
+        db.close();
+      }
+    }
+    fs.writeFileSync(path.join(externalHome, 'session_index.jsonl'), [
+      JSON.stringify({ id: threadId, thread_name: '第一次改名' }),
+      JSON.stringify({ id: threadId, thread_name: '最后一次索引改名' }),
+      JSON.stringify({ id: execThreadId, thread_name: '别的会话' }),
+    ].join('\n'));
+
+    const archivedRollout = path.join(externalHome, 'archived_sessions', path.basename(rolloutPath));
+    fs.mkdirSync(path.dirname(archivedRollout), { recursive: true });
+    fs.writeFileSync(archivedRollout, JSON.stringify({
+      type: 'session_meta',
+      payload: { id: threadId, cwd: '/tmp/project', source: 'cli' },
+    }));
+
+    const title = storedName ?? '最后一次索引改名';
+    const scan = await scanExternalCodexSessions();
+    expect(scan.candidates.find((candidate) => candidate.id === threadId)).toMatchObject({ title, archived: true });
+
+    const result = await importExternalCodexSessions([threadId]);
+    expect(result.inserted).toBe(1);
+    expect(currentTestDb().prepare('SELECT title FROM sessions WHERE id = ?').get(`codex-${threadId}`))
+      .toEqual({ title });
+  });
+
   it('restores a soft-deleted imported Codex session without creating a duplicate', async () => {
     const dbPath = createStateDb(externalHome);
     const rolloutPath = path.join(externalHome, 'sessions', `rollout-2026-05-13-${threadId}.jsonl`);

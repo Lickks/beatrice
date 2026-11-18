@@ -318,6 +318,8 @@ interface CodexSessionIndexEntry {
   updatedAt: number | null;
 }
 
+type CodexSessionIndex = Map<string, CodexSessionIndexEntry>;
+
 interface ExternalImportFileCacheEntry {
   scope: string;
   path: string;
@@ -375,13 +377,12 @@ export async function scanExternalCodexSessions(): Promise<CodexExternalScanResu
   for (const home of homes) {
     const dbPath = findLatestStateDb(home);
     const projectlessThreadIds = readProjectlessThreadIds(home);
-    const dbResult = dbPath ? readThreads(home, dbPath, projectlessThreadIds) : null;
-    const knownDbArchivedByThreadId = dbResult
-      ? new Map(dbResult.threads.map((thread) => [thread.threadId, thread.archived]))
-      : undefined;
+    const index = readSessionIndex(home);
+    const dbResult = dbPath ? readThreads(home, dbPath, projectlessThreadIds, index) : null;
+    const knownDbThreads = new Map(dbResult?.threads.map((thread) => [thread.threadId, thread]));
     const readResults = [
       ...(dbResult ? [dbResult] : []),
-      await readThreadsFromRollouts(home, projectlessThreadIds, knownDbArchivedByThreadId),
+      await readThreadsFromRollouts(home, projectlessThreadIds, index, knownDbThreads),
     ];
     for (const readResult of readResults) {
       rejectedCount += readResult.rejectedThreadIds.length;
@@ -428,10 +429,13 @@ export async function scanExternalCodexSessions(): Promise<CodexExternalScanResu
 export async function importExternalCodexSessions(threadIds: string[]): Promise<CodexExternalImportResult> {
   const out: CodexExternalImportResult = { homes: 0, scanned: 0, inserted: 0, updated: 0 };
   const uniqueIds = [...new Set(threadIds)].filter(isLikelyThreadId);
-  out.homes = discoverExternalCodexHomesSync().length;
+  const homes = discoverExternalCodexHomesSync();
+  out.homes = homes.length;
   out.scanned = uniqueIds.length;
+  if (uniqueIds.length === 0) return out;
+  const indexes = new Map(homes.map((home) => [home, readSessionIndex(home)]));
   for (const threadId of uniqueIds) {
-    const thread = findExternalThreadById(threadId);
+    const thread = findExternalThreadById(threadId, homes, indexes);
     if (!thread) continue;
     const action = await upsertLocalSession(thread);
     if (action === 'inserted') out.inserted += 1;
@@ -3723,6 +3727,7 @@ function readThreads(
   home: string,
   dbPath: string,
   projectlessThreadIds: ReadonlySet<string>,
+  index: CodexSessionIndex,
 ): CodexThreadReadResult | null {
   let db: Database.Database | null = null;
   try {
@@ -3742,7 +3747,7 @@ function readThreads(
         continue;
       }
       if (threads.length >= MAX_THREADS_PER_HOME) continue;
-      const thread = normalizeThreadRow(home, dbPath, row, projectlessThreadIds);
+      const thread = normalizeThreadRow(home, dbPath, row, projectlessThreadIds, index);
       if (thread) threads.push(thread);
     }
     return { threads, rejectedThreadIds: [...rejectedThreadIds] };
@@ -3764,16 +3769,16 @@ function readThreads(
 async function readThreadsFromRollouts(
   home: string,
   projectlessThreadIds: ReadonlySet<string>,
-  knownDbArchivedByThreadId?: ReadonlyMap<string, boolean>,
+  index: CodexSessionIndex,
+  knownDbThreads: ReadonlyMap<string, CodexThreadSummary>,
 ): Promise<CodexThreadReadResult> {
-  const index = readSessionIndex(home);
   const files = await collectRolloutFilesAsync(home);
   const out: CodexThreadSummary[] = [];
   const rejectedThreadIds = new Set<string>();
   for (const { file, mtime } of files) {
     const fileThreadId = threadIdFromRolloutPath(file);
-    const knownDbArchived = fileThreadId ? knownDbArchivedByThreadId?.get(fileThreadId) : undefined;
-    if (knownDbArchived === true || (knownDbArchived === false && !isArchivedRolloutPath(file))) continue;
+    const knownDbThread = fileThreadId ? knownDbThreads.get(fileThreadId) : undefined;
+    if (knownDbThread && (knownDbThread.archived || !isArchivedRolloutPath(file))) continue;
 
     const row = rolloutThreadRowFromFirstLine(file, await readFirstLineAsync(file), index, mtime);
     if (!row) continue;
@@ -3783,7 +3788,10 @@ async function readThreadsFromRollouts(
     }
     if (out.length >= MAX_THREADS_PER_HOME) continue;
     const thread = normalizeThreadRow(home, null, row, projectlessThreadIds);
-    if (thread) out.push(thread);
+    if (thread) {
+      // The archived rollout can be newer than the database row; its copy still uses the same name.
+      out.push({ ...thread, title: knownDbThreads.get(thread.threadId)?.title ?? thread.title });
+    }
   }
   return { threads: out, rejectedThreadIds: [...rejectedThreadIds] };
 }
@@ -3809,7 +3817,7 @@ function readProjectlessThreadIds(home: string): Set<string> {
   }
 }
 
-function readSessionIndex(home: string): Map<string, CodexSessionIndexEntry> {
+function readSessionIndex(home: string): CodexSessionIndex {
   const indexPath = path.join(home, 'session_index.jsonl');
   const out = new Map<string, CodexSessionIndexEntry>();
   if (!fs.existsSync(indexPath)) return out;
@@ -3827,7 +3835,7 @@ function readSessionIndex(home: string): Map<string, CodexSessionIndexEntry> {
       const id = stringValue(obj.id);
       if (!isLikelyThreadId(id)) continue;
       out.set(id, {
-        title: firstNonEmpty(stringValue(obj.thread_name), stringValue(obj.title), 'Codex Session'),
+        title: stringValue(obj.thread_name).trim() || stringValue(obj.title).trim(),
         updatedAt: timestampFromAny(obj.updated_at),
       });
     }
@@ -4489,11 +4497,14 @@ function safeStatMtime(file: string): number {
   }
 }
 
-function findExternalThreadById(threadId: string): CodexThreadSummary | null {
-  const homes = discoverExternalCodexHomesSync();
+function findExternalThreadById(
+  threadId: string,
+  homes = discoverExternalCodexHomesSync(),
+  indexes?: ReadonlyMap<string, CodexSessionIndex>,
+): CodexThreadSummary | null {
   let best: CodexThreadSummary | null = null;
   for (const home of homes) {
-    const found = findThreadByIdInHome(home, threadId);
+    const found = findThreadByIdInHome(home, threadId, indexes?.get(home));
     if (found && (!best || best.updatedAt < found.updatedAt)) best = found;
   }
   return best;
@@ -4572,26 +4583,33 @@ function assertExternalEmptyObservationsUnchanged(
   }
 }
 
-function findThreadByIdInHome(home: string, threadId: string): CodexThreadSummary | null {
+function findThreadByIdInHome(
+  home: string,
+  threadId: string,
+  index?: CodexSessionIndex,
+): CodexThreadSummary | null {
   const dbPath = findLatestStateDb(home);
   const projectlessThreadIds = readProjectlessThreadIds(home);
-  if (!dbPath) return findExternalThreadByIdFromRollouts(home, threadId);
+  if (!dbPath) return findExternalThreadByIdFromRollouts(home, threadId, index);
   let db: Database.Database | null = null;
   try {
     db = openReadonlyDb(dbPath);
-    if (!tableExists(db, 'threads')) return findExternalThreadByIdFromRollouts(home, threadId);
+    if (!tableExists(db, 'threads')) return findExternalThreadByIdFromRollouts(home, threadId, index);
     const row = db.prepare('SELECT * FROM threads WHERE id = ? LIMIT 1').get(threadId) as SqlRow | undefined;
-    if (!row || !isTopLevelThreadRow(row)) return findExternalThreadByIdFromRollouts(home, threadId);
-    return normalizeThreadRow(home, dbPath, row, projectlessThreadIds) ?? findExternalThreadByIdFromRollouts(home, threadId);
+    if (!row || !isTopLevelThreadRow(row)) return findExternalThreadByIdFromRollouts(home, threadId, index);
+    return normalizeThreadRow(home, dbPath, row, projectlessThreadIds, index) ?? findExternalThreadByIdFromRollouts(home, threadId, index);
   } catch {
-    return findExternalThreadByIdFromRollouts(home, threadId);
+    return findExternalThreadByIdFromRollouts(home, threadId, index);
   } finally {
     closeDbQuietly(db);
   }
 }
 
-function findExternalThreadByIdFromRollouts(home: string, threadId: string): CodexThreadSummary | null {
-  const index = readSessionIndex(home);
+function findExternalThreadByIdFromRollouts(
+  home: string,
+  threadId: string,
+  index = readSessionIndex(home),
+): CodexThreadSummary | null {
   const projectlessThreadIds = readProjectlessThreadIds(home);
   const file = collectRolloutFiles(home).find((candidate) => threadIdFromRolloutPath(candidate) === threadId);
   if (!file) return null;
@@ -4703,6 +4721,7 @@ function normalizeThreadRow(
   dbPath: string | null,
   row: SqlRow,
   projectlessThreadIds: ReadonlySet<string>,
+  index?: CodexSessionIndex,
 ): CodexThreadSummary | null {
   const threadId = stringValue(row.id);
   if (!isLikelyThreadId(threadId)) return null;
@@ -4714,6 +4733,8 @@ function normalizeThreadRow(
   const cwd = stringValue(row.cwd) || os.homedir();
   const rolloutPath = stringValue(row.rollout_path);
   const title = firstNonEmpty(
+    stringValue(row.name),
+    index?.get(threadId)?.title ?? '',
     stringValue(row.title),
     stringValue(row.preview),
     stringValue(row.first_user_message).split(/\r?\n/)[0],

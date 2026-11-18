@@ -1372,6 +1372,48 @@ describe('parseClaudeCodeMessageLine', () => {
     }
   });
 
+  it('keeps the last manual Claude title in the scan and import even after a long transcript grows', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-rename-home-'));
+    const project = path.join(home, '.claude', 'projects', '-tmp-project');
+    fs.mkdirSync(project, { recursive: true });
+    const file = path.join(project, `${sdkSessionId}.jsonl`);
+    const filler = line({ type: 'system', data: 'x'.repeat(400 * 1024) });
+    const db = createLocalDb();
+    const homedir = vi.spyOn(os, 'homedir').mockReturnValue(home);
+    setLocalDb(db);
+    try {
+      fs.writeFileSync(file, [
+        line({ type: 'user', cwd: '/tmp/project', message: { role: 'user', content: 'Original prompt' } }),
+        line({ type: 'custom-title', customTitle: '第一次改名' }),
+        filler,
+        '',
+      ].join('\n'));
+      const firstScan = await scanExternalClaudeCodeSessions();
+      expect(firstScan.candidates.find((candidate) => candidate.id === sdkSessionId)?.title).toBe('第一次改名');
+
+      const title = '最终任务名称';
+      fs.appendFileSync(file, [
+        line({ type: 'custom-title', customTitle: title }),
+        filler,
+        line({ type: 'custom-title', sessionId: sdkSessionId2, customTitle: '别的会话' }),
+        line({ type: 'custom-title', customTitle: '子会话', isSidechain: true }),
+        line({ type: 'ai-title', aiTitle: '自动标题' }),
+        line({ type: 'custom-title', customTitle: '   ' }),
+      ].join('\r\n'));
+      const updatedScan = await scanExternalClaudeCodeSessions();
+      expect(updatedScan.candidates.find((candidate) => candidate.id === sdkSessionId)?.title).toBe(title);
+
+      const result = await importExternalClaudeCodeSessions([sdkSessionId]);
+      expect(result.inserted).toBe(1);
+      expect(db.prepare('SELECT title FROM sessions WHERE id = ?').get(`claude-${sdkSessionId}`)).toEqual({ title });
+    } finally {
+      homedir.mockRestore();
+      resetLocalDb();
+      db.close();
+      fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+
   it('does not upsert an imported row when a native Claude session already owns the sdk session id', async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-local-home-'));
     const projectsDir = path.join(home, '.claude', 'projects', '-tmp-project');
