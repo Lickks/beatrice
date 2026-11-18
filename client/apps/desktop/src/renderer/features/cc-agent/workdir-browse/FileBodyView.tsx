@@ -446,6 +446,8 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   // 写盘成功后同步推进 initialContentRef = next,这样下一次 setDirty 比对的基
   // 准就是磁盘最新内容 —— 用户继续敲字的 dirty 判定才正确。
   // 返回值:true = 已保存且当前输入无新增差异；false = IO 失败或仍有新输入。
+  const editorTargetRef = useRef<string | undefined>(undefined);
+  if (!dirty && content.kind === 'text') editorTargetRef.current = content.targetId;
   const saveCallbacksRef = useRef({ onSaved, t });
   saveCallbacksRef.current = { onSaved, t };
   const saveCoordinatorRef = useRef<ReturnType<typeof createFileSaveCoordinator> | null>(null);
@@ -456,7 +458,7 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
         baseline: initialContentRef.current,
         external: latestDiskContentRef.current,
       }),
-      write: (next) => fileBrowserApiFor(deviceId).writeFile({ workdir, remoteHostId, relPath: relPath!, content: next }),
+      write: (next) => fileBrowserApiFor(deviceId).writeFile({ workdir, remoteHostId, relPath: relPath!, content: next, expectedTargetId: editorTargetRef.current }),
       committed: (next, changed, result, options) => {
         // Always advance this file's baseline, even after unmount: a queued
         // markdown unload flush must compare against the preceding write.

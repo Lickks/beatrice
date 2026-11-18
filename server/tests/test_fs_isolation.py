@@ -54,6 +54,24 @@ def _can_symlink() -> bool:
         return False
 
 
+@pytest.mark.skipif(not _can_symlink(), reason="symlinks unavailable")
+def test_editor_rejects_retargeted_directory_link(tmp_path: Path) -> None:
+    for name in ("first", "second"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "note.txt").write_text(name, encoding="utf-8")
+    link = tmp_path / "draft"
+    link.symlink_to("first", target_is_directory=True)
+    assert next(item for item in fs_list(tmp_path)["entries"] if item["name"] == "draft")["type"] == "dir"
+    result = fs_read(tmp_path, "draft/note.txt")
+    link.unlink()
+    link.symlink_to("second", target_is_directory=True)
+    _expect("fs_target_changed", lambda: fs_write(
+        tmp_path, "draft/note.txt", "edited", expected_target_id=result["targetId"],
+    ))
+    assert (tmp_path / "first" / "note.txt").read_text(encoding="utf-8") == "first"
+    assert (tmp_path / "second" / "note.txt").read_text(encoding="utf-8") == "second"
+
+
 def test_symlink_escape_rejected(tmp_path: Path) -> None:
     if not _can_symlink():
         print("  [skip] symlink tests on non-POSIX")

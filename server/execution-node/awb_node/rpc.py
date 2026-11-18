@@ -1107,6 +1107,9 @@ class RpcRouter:
         content = params.get("content")
         if not isinstance(content, str):
             raise RpcError("content must be string", "bad_params")
+        expected_target_id = params.get("expected_target_id")
+        if expected_target_id is not None and not isinstance(expected_target_id, str):
+            raise RpcError("expected_target_id must be string", "bad_params")
         self._quota_check(ctx, len(content.encode("utf-8")))
         uid, gid = self._owner_ids(ctx)
         try:
@@ -1114,6 +1117,7 @@ class RpcRouter:
                 root,
                 rel,
                 content,
+                expected_target_id=expected_target_id,
                 owner_uid=uid,
                 owner_gid=gid,
                 personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
@@ -2197,7 +2201,7 @@ class RpcRouter:
         return self._ssh_fs(ctx, "fs_stat", params, ("path",))
 
     def ssh_fs_read(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        return self._ssh_fs(ctx, "fs_read", params, ("path", "max_bytes"))
+        return self._ssh_fs(ctx, "fs_read", params, ("path", "max_bytes", "editor_target"))
 
     def ssh_fs_read_chunk(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """One byte range of a remote file, base64.
@@ -2226,7 +2230,7 @@ class RpcRouter:
                     "ssh_upload_disabled",
                     403,
                 )
-        return self._ssh_fs(ctx, "fs_write", params, ("path", "content"))
+        return self._ssh_fs(ctx, "fs_write", params, ("path", "content", "expected_target_id"))
 
     def _require_ssh_upload(self) -> None:
         """Gate the ops that add, move or remove entries on the remote host.

@@ -25,6 +25,7 @@ interface CachedText {
   size: number;
   mtimeMs: number;
   truncated: boolean;
+  targetId?: string;
   /** 估算的字节占用 (utf-16 char × 2), 用来做总字节上限 evict。 */
   byteSize: number;
 }
@@ -57,6 +58,7 @@ export function getCachedFileContent(
     size: hit.size,
     mtimeMs: hit.mtimeMs,
     truncated: hit.truncated,
+    targetId: hit.targetId,
   };
 }
 
@@ -69,6 +71,7 @@ export function setCachedFileContent(
     size: number;
     mtimeMs: number;
     truncated: boolean;
+    targetId?: string;
   },
 ): void {
   const key = makeKey(workdir, data.relPath);
@@ -86,6 +89,7 @@ export function setCachedFileContent(
     size: data.size,
     mtimeMs: data.mtimeMs,
     truncated: data.truncated,
+    targetId: data.targetId,
     byteSize,
   };
   cache.set(key, entry);

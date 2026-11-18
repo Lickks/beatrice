@@ -673,6 +673,11 @@ fi`;
   };
 }
 
+export async function resolveEditorTarget(pool: SshPool, host: HostEntry, path: string): Promise<string> {
+  const target = requireAbsolute(path);
+  return pool.withSftp(host, (sftp) => sftpCall<string>((cb) => sftp.realpath(target, cb)));
+}
+
 export async function readFile(
   pool: SshPool,
   host: HostEntry,

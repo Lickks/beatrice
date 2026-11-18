@@ -118,7 +118,8 @@ export async function sshReadFile(workdir: string, relPath: string): Promise<Awb
     content?: string;
     size?: number;
     truncated?: boolean;
-  }>('ssh_fs_read', { host: scope.host, path: absPath(scope, relPath) });
+    targetId?: string;
+  }>('ssh_fs_read', { host: scope.host, path: absPath(scope, relPath), editor_target: true });
   const content = res.content ?? '';
   return {
     relPath,
@@ -126,6 +127,7 @@ export async function sshReadFile(workdir: string, relPath: string): Promise<Awb
     size: Number(res.size) || content.length,
     mtimeMs: Date.now(),
     truncated: !!res.truncated,
+    targetId: res.targetId,
   };
 }
 
@@ -294,12 +296,14 @@ export async function sshWriteFile(
   workdir: string,
   relPath: string,
   content: string,
+  expectedTargetId?: string,
 ): Promise<void> {
   const scope = parseSshWorkdir(workdir);
   await getAwbClientOrThrow().rpc('ssh_fs_write', {
     host: scope.host,
     path: absPath(scope, relPath),
     content,
+    expected_target_id: expectedTargetId,
   });
 }
 

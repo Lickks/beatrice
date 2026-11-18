@@ -16,6 +16,7 @@
  * concurrent listings back into serial round trips.
  */
 
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -33,6 +34,10 @@ import {
   type DaemonRequest,
   type DaemonResponse,
 } from './protocol.js';
+
+function editorTargetId(target: string): string {
+  return createHash('sha256').update(target).digest('hex');
+}
 
 /** Exit when nothing has asked us to do anything for this long. */
 export const DEFAULT_IDLE_EXIT_MS = 30 * 60_000;
@@ -253,10 +258,17 @@ export class Daemon {
           sftpBudget(req, conn),
         );
 
-      case 'fs_read':
-        return remotefs.readFile(this.pool, this.requireSavedHost(args), String(args.path || ''), {
+      case 'fs_read': {
+        const host = this.requireSavedHost(args);
+        const path = String(args.path || '');
+        const target = args.editor_target === true
+          ? await remotefs.resolveEditorTarget(this.pool, host, path)
+          : path;
+        const result = await remotefs.readFile(this.pool, host, target, {
           maxBytes: args.max_bytes ? Number(args.max_bytes) : undefined,
         });
+        return args.editor_target === true ? { ...result, path, targetId: editorTargetId(target) } : result;
+      }
 
       case 'fs_read_chunk': {
         const chunk = await remotefs.readFileChunk(
@@ -276,13 +288,17 @@ export class Daemon {
         };
       }
 
-      case 'fs_write':
-        return remotefs.writeFile(
-          this.pool,
-          this.requireSavedHost(args),
-          String(args.path || ''),
-          String(args.content ?? ''),
-        );
+      case 'fs_write': {
+        const host = this.requireSavedHost(args);
+        const path = String(args.path || '');
+        const expected = args.expected_target_id;
+        const target = expected !== undefined
+          ? await remotefs.resolveEditorTarget(this.pool, host, path)
+          : path;
+        if (expected !== undefined && editorTargetId(target) !== expected)
+          throw new SshDiagError('INTERNAL', 'file target changed; reload before saving');
+        return remotefs.writeFile(this.pool, host, target, String(args.content ?? ''));
+      }
 
       case 'fs_write_chunk':
         return remotefs.writeFileChunk(

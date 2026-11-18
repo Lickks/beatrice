@@ -45,6 +45,7 @@ export type FileContent =
       size: number;
       mtimeMs: number;
       truncated: boolean;
+      targetId?: string;
     }
   | { kind: 'binary'; stat: FileStat }
   /** 远程文本文件超出传输上限(device-link 帧限预判):渲染"文件过大"占位卡。 */
@@ -238,6 +239,7 @@ export function useFileContent(
             size: result.data.size,
             mtimeMs: result.data.mtimeMs,
             truncated: result.data.truncated,
+              targetId: 'targetId' in result.data && typeof result.data.targetId === 'string' ? result.data.targetId : undefined,
           });
           if (remoteHostId || deviceId) {
             // 远程小文件写穿磁盘缓存(fire-and-forget):断线兜底对大小文件
@@ -262,6 +264,7 @@ export function useFileContent(
               size: result.data.size,
               mtimeMs: result.data.mtimeMs,
               truncated: result.data.truncated,
+              targetId: 'targetId' in result.data && typeof result.data.targetId === 'string' ? result.data.targetId : undefined,
             },
           });
           return;
@@ -406,6 +409,7 @@ export function useFileContent(
               size: result.data.size,
               mtimeMs: result.data.mtimeMs,
               truncated: result.data.truncated,
+              targetId: 'targetId' in result.data && typeof result.data.targetId === 'string' ? result.data.targetId : undefined,
             });
             setState({
               workdir,
@@ -417,6 +421,7 @@ export function useFileContent(
                 size: result.data.size,
                 mtimeMs: result.data.mtimeMs,
                 truncated: result.data.truncated,
+              targetId: 'targetId' in result.data && typeof result.data.targetId === 'string' ? result.data.targetId : undefined,
               },
             });
           } catch (err) {

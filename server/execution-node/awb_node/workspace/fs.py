@@ -3973,6 +3973,12 @@ def write_personal_skill_file(
     return {"path": str(target.as_posix()), "size": len(data), "written": True}
 
 
+def _editor_target_id(target: Path) -> str:
+    import hashlib
+
+    return hashlib.sha256(os.fsencode(target)).hexdigest()
+
+
 def fs_read(
     root: Path,
     rel: str,
@@ -3987,6 +3993,7 @@ def fs_read(
     _reject_special_file(target, op="read")
     if not target.is_file():
         raise FsError("not a file", "fs_not_file")
+    target_id = _editor_target_id(target)
     size = target.stat().st_size
     if size > max_bytes:
         raise FsError(f"file too large ({size} > {max_bytes})", "fs_too_large")
@@ -3996,7 +4003,7 @@ def fs_read(
             text = data.decode("utf-8")
         except UnicodeDecodeError as e:
             raise FsError("binary file rejected (utf-8 only in MVP)", "fs_binary") from e
-        return {"path": rel, "size": size, "encoding": "utf-8", "content": text}
+        return {"path": rel, "size": size, "encoding": "utf-8", "content": text, "targetId": target_id}
     import base64
 
     return {
@@ -4392,11 +4399,14 @@ def fs_write(
     content: str,
     *,
     encoding: str = "utf-8",
+    expected_target_id: str | None = None,
     owner_uid: int | None = None,
     owner_gid: int | None = None,
     personal_root: Path | str | None = None,
 ) -> dict[str, Any]:
     target = resolve_under(root, rel, personal_root=personal_root)
+    if expected_target_id is not None and expected_target_id != _editor_target_id(target):
+        raise FsError("file target changed; reload before saving", "fs_target_changed")
     if not rel or rel in (".", "/"):
         raise FsError("cannot write workspace root", "fs_path_invalid")
     if target.exists():

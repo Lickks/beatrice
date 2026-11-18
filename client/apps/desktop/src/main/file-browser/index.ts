@@ -239,6 +239,7 @@ interface ReadFileArgs extends RemoteRoutedArgs {
 }
 
 interface WriteFileArgs extends RemoteRoutedArgs {
+  expectedTargetId?: string;
   workdir: string;
   relPath: string;
   content: string;
@@ -1040,11 +1041,11 @@ export function registerFileBrowserIpc(): void {
     try {
       const sshWorkdir = resolveSshWorkdir(args.workdir, args.remoteHostId) ?? (isSshWorkdir(args.workdir) ? args.workdir : null);
       if (sshWorkdir) {
-        await sshWriteFile(sshWorkdir, args.relPath, args.content);
+        await sshWriteFile(sshWorkdir, args.relPath, args.content, args.expectedTargetId);
         return { ok: true as const, relPath: args.relPath, size: args.content.length };
       }
       if (isAwbRemoteHostId(args.remoteHostId)) {
-        await awbWriteFile(args.workdir, args.relPath, args.content);
+        await awbWriteFile(args.workdir, args.relPath, args.content, args.expectedTargetId);
         return { ok: true as const, relPath: args.relPath, size: args.content.length };
       }
       const result = args.remoteHostId

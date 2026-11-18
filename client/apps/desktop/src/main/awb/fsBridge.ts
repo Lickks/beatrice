@@ -74,6 +74,7 @@ export interface AwbFileReadResult {
   size: number;
   mtimeMs: number;
   truncated: boolean;
+  targetId?: string;
 }
 
 export function getAwbClientOrThrow(): AwbHttpClient {
@@ -152,7 +153,7 @@ export async function awbReadFileWithContext(
   assertBoundAwbFsContextCurrent(context);
   const scope = awbWorkdirScope(workdir);
   const path = awbRpcPath(scope, relPath);
-  const res = await context.client.rpc<{ path: string; content: string; size: number }>('fs_read', {
+  const res = await context.client.rpc<{ path: string; content: string; size: number; targetId?: string }>('fs_read', {
     workspace: scope.workspace,
     path,
   });
@@ -162,6 +163,7 @@ export async function awbReadFileWithContext(
     size: Number(res.size) || (res.content ? res.content.length : 0),
     mtimeMs: Date.now(),
     truncated: false,
+    targetId: res.targetId,
   };
 }
 
@@ -173,11 +175,12 @@ export async function awbWriteFile(
   workdir: string,
   relPath: string,
   content: string,
+  expectedTargetId?: string,
 ): Promise<void> {
   const scope = awbWorkdirScope(workdir);
   const client = getAwbClientOrThrow();
   const path = awbRpcPath(scope, relPath);
-  await client.rpc('fs_write', { workspace: scope.workspace, path, content });
+  await client.rpc('fs_write', { workspace: scope.workspace, path, content, expected_target_id: expectedTargetId });
   invalidateAwbScanResultCache(workdir);
 }
 
