@@ -6070,8 +6070,6 @@
         "customized": "已自定义",
         "reset": "恢复推荐",
         "fastTip": "Fast · 插队加速 · 用量更多",
-        "effortEndFast": "更高效",
-        "effortEndSmart": "更智能",
         "railSameEngine": "仅 {{agent}}",
         "crossEngineWarning": "切换引擎会重建上下文，可能丢失内容"
       }

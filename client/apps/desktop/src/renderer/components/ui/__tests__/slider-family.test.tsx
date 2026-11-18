@@ -98,13 +98,15 @@ describe('Slider family behavior', () => {
     slider.getBoundingClientRect = () => ({ left: 0, width: 100 }) as DOMRect;
     pointer(slider, 'pointerdown', 20);
     pointer(document, 'pointermove', 75);
+    expect(slider.getAttribute('aria-valuetext')).toBe('high');
+    expect(screen.getByText('high')).toBeTruthy();
     expect(change).not.toHaveBeenCalled();
     pointer(document, 'pointerup', 0, 2);
     expect(change).not.toHaveBeenCalled();
     pointer(document, 'pointerup', 100);
     expect(change).toHaveBeenCalledExactlyOnceWith('high');
   });
-  it.each(['pointercancel', 'blur', 'disable', 'stops'])(
+  it.each(['pointercancel', 'lostpointercapture', 'blur', 'disable', 'stops'])(
     'cancels effort when %s occurs',
     (cause) => {
       const change = vi.fn();
@@ -119,6 +121,7 @@ describe('Slider family behavior', () => {
       slider.getBoundingClientRect = () => ({ left: 0, width: 100 }) as DOMRect;
       pointer(slider, 'pointerdown', 100);
       if (cause === 'pointercancel') pointer(document, cause, 100);
+      if (cause === 'lostpointercapture') pointer(slider, cause, 100);
       if (cause === 'blur') fireEvent(window, new Event('blur'));
       if (cause === 'disable') rerender(<EffortSlider {...props} disabled />);
       if (cause === 'stops')

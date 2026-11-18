@@ -469,6 +469,18 @@ beforeEach(() => {
   };
 });
 
+function clickEffort(panel: HTMLElement, index: number) {
+  const slider = within(panel).getByRole('slider');
+  const stopCount = Number(slider.getAttribute('aria-valuemax'));
+  const clientX = (index / stopCount) * 100;
+  slider.getBoundingClientRect = () => ({ left: 0, width: 100 }) as DOMRect;
+  for (const [target, type] of [[slider, 'pointerdown'], [document, 'pointerup']] as const) {
+    const event = new MouseEvent(type, { bubbles: true, button: 0, clientX });
+    Object.defineProperty(event, 'pointerId', { value: 1 });
+    fireEvent(target, event);
+  }
+}
+
 describe('resolveRemoteModelListStatus', () => {
   const ready = { capabilities: {}, loading: false, error: null };
   const pending = { capabilities: null, loading: true, error: null };
@@ -2054,7 +2066,7 @@ describe('ModelSelector trigger variants', () => {
     expect(
       within(options).getByText('newChat.modelSelector.pricing.subscriptionEstimate'),
     ).toBeTruthy();
-    const firstChoice = within(options).getByRole('option', { name: 'low' });
+    const firstChoice = within(options).getByRole('slider');
     const description = within(options).getByText('Most capable for ambitious work');
     expect(
       description.compareDocumentPosition(firstChoice) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -2567,7 +2579,7 @@ describe('ModelSelector trigger variants', () => {
     fireEvent.click(screen.getByRole('option', { name: /Opus 4\.8/ }));
 
     const options = screen.getByRole('group', { name: /Opus 4\.8/ });
-    fireEvent.click(within(options).getByRole('option', { name: 'low' }));
+    fireEvent.keyDown(within(options).getByRole('slider'), { key: 'Home' });
 
     expect(onEffortChange).toHaveBeenCalledWith('low');
     expect(onDismiss).toHaveBeenCalledTimes(1);
@@ -2608,7 +2620,7 @@ describe('ModelSelector trigger variants', () => {
     const options = screen.getByRole('group', { name: /Sonnet 4\.6/ });
     expect(sonnetRow.getAttribute('data-model-options-active')).toBe('true');
     expect(opusRow.getAttribute('data-model-options-active')).toBeNull();
-    fireEvent.click(within(options).getByRole('option', { name: 'high' }));
+    clickEffort(options, 2);
 
     expect(setEffort).toHaveBeenCalledWith('claude-code', 'anthropic', 'claude-sonnet-4-6', 'high');
     expect(onProviderChange).toHaveBeenCalledWith('anthropic', 'claude-sonnet-4-6', 'high');
@@ -2639,8 +2651,7 @@ describe('ModelSelector trigger variants', () => {
     fireEvent.pointerEnter(sonnetRow);
 
     const options = screen.getByRole('group', { name: /Sonnet 4\.6/ });
-    expect(within(options).getByRole('option', { name: 'high' })).toBeTruthy();
-    fireEvent.click(within(options).getByRole('option', { name: 'high' }));
+    clickEffort(options, 2);
 
     expect(onProviderChange).toHaveBeenCalledWith('anthropic', 'claude-sonnet-4-6', 'high');
     expect(onDismiss).toHaveBeenCalledTimes(1);
@@ -2739,7 +2750,7 @@ describe('ModelSelector trigger variants', () => {
 
     fireEvent.pointerEnter(screen.getByRole('option', { name: /Sonnet 4\.6/ }));
     const options = screen.getByRole('group', { name: /Sonnet 4\.6/ });
-    fireEvent.click(within(options).getByRole('option', { name: 'high' }));
+    clickEffort(options, 2);
 
     expect(screen.queryByRole('option', { name: /Sonnet 4\.6/ })).toBeNull();
     expect(screen.queryByRole('option', { name: /Opus 4\.8/ })).toBeNull();
@@ -2775,11 +2786,7 @@ describe('ModelSelector trigger variants', () => {
     await clickTrigger();
 
     fireEvent.pointerEnter(screen.getByRole('option', { name: /Sonnet 4\.6/ }));
-    fireEvent.click(
-      within(screen.getByRole('group', { name: /Sonnet 4\.6/ })).getByRole('option', {
-        name: 'high',
-      }),
-    );
+    clickEffort(screen.getByRole('group', { name: /Sonnet 4\.6/ }), 2);
 
     expect(onProviderChange).toHaveBeenCalledTimes(1);
     expect(
@@ -2880,9 +2887,9 @@ describe('ModelSelector trigger variants', () => {
       fireEvent.pointerEnter(row);
       const options = screen.getByRole('group', { name: /GPT-5\.5/ });
       expect(
-        within(options).getByRole('option', { name: 'high' }).getAttribute('aria-selected'),
-      ).toBe('true');
-      fireEvent.click(within(options).getByRole('option', { name: 'low' }));
+        within(options).getByRole('slider').getAttribute('aria-valuetext'),
+      ).toBe('high');
+      clickEffort(options, 0);
       expect(setEffort).toHaveBeenCalledWith('codex', 'zeta-codex', 'gpt-5.5', 'low');
       expect(confirmBrowseSwitch).toHaveBeenCalledTimes(1);
       await waitFor(() => expect(onSwitch).toHaveBeenCalledWith('codex', 'gpt-5.5', 'zeta-codex'));
@@ -2982,11 +2989,7 @@ describe('ModelSelector trigger variants', () => {
       }),
     );
     fireEvent.pointerEnter(screen.getByRole('option', { name: /Opus 4\.8/ }));
-    fireEvent.click(
-      within(screen.getByRole('group', { name: /Opus 4\.8/ })).getByRole('option', {
-        name: 'high',
-      }),
-    );
+    clickEffort(screen.getByRole('group', { name: /Opus 4\.8/ }), 2);
     expect(efforts.get('anthropic:claude-opus-4-8')).toBe('high');
     conversationA.unmount();
 
@@ -3006,9 +3009,9 @@ describe('ModelSelector trigger variants', () => {
     fireEvent.pointerEnter(screen.getByRole('option', { name: /Opus 4\.8/ }));
     expect(
       within(screen.getByRole('group', { name: /Opus 4\.8/ }))
-        .getByRole('option', { name: 'high' })
-        .getAttribute('aria-selected'),
-    ).toBe('true');
+        .getByRole('slider')
+        .getAttribute('aria-valuetext'),
+    ).toBe('high');
     conversationB.unmount();
 
     // 对话 C 正在用 Opus/Medium:选中行以 live 值为准,不被全局 High 覆盖。
@@ -3026,12 +3029,7 @@ describe('ModelSelector trigger variants', () => {
     );
     fireEvent.pointerEnter(screen.getByRole('option', { name: /Opus 4\.8/ }));
     const activeOptions = screen.getByRole('group', { name: /Opus 4\.8/ });
-    expect(
-      within(activeOptions).getByRole('option', { name: 'medium' }).getAttribute('aria-selected'),
-    ).toBe('true');
-    expect(
-      within(activeOptions).getByRole('option', { name: 'high' }).getAttribute('aria-selected'),
-    ).toBe('false');
+    expect(within(activeOptions).getByRole('slider').getAttribute('aria-valuetext')).toBe('medium');
   });
 
   it('renders the routed source mark on the trigger instead of guessing a model brand', () => {

@@ -628,15 +628,12 @@ describe('ModelSelector provider groups', () => {
       '180px',
     );
 
-    const panelOptions = within(secondaryPanel).getAllByRole('option');
-    const firstPanelOption = panelOptions[0];
-    const lastPanelOption = panelOptions.at(-1);
-    expect(lastPanelOption).toBeDefined();
-    lastPanelOption?.focus();
-    fireEvent.keyDown(lastPanelOption as HTMLElement, { key: 'Tab' });
-    expect(document.activeElement).toBe(firstPanelOption);
-    fireEvent.keyDown(firstPanelOption, { key: 'Tab', shiftKey: true });
-    expect(document.activeElement).toBe(lastPanelOption);
+    const slider = within(secondaryPanel).getByRole('slider');
+    slider.focus();
+    fireEvent.keyDown(slider, { key: 'Tab' });
+    expect(document.activeElement).toBe(slider);
+    fireEvent.keyDown(slider, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(slider);
 
     fireEvent.keyDown(row, { key: 'Escape' });
     // Escape 关闭的是行级浮层，一级模型列表仍保持打开；等待两个最终 DOM 状态而非依赖

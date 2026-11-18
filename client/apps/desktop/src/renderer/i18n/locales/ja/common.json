@@ -6068,8 +6068,6 @@
         "customized": "カスタム済み",
         "reset": "推奨に戻す",
         "fastTip": "Fast · 優先処理で高速 · 使用量が増えます",
-        "effortEndFast": "高速",
-        "effortEndSmart": "高精度",
         "railSameEngine": "{{agent}} のみ",
         "crossEngineWarning": "エンジンを切り替えるとコンテキストが再構築され、内容が失われる場合があります"
       }

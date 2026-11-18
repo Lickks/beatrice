@@ -6072,8 +6072,6 @@
         "customized": "Customized",
         "reset": "Reset to recommended",
         "fastTip": "Fast · priority speed · uses more quota",
-        "effortEndFast": "Faster",
-        "effortEndSmart": "Smarter",
         "railSameEngine": "{{agent}} only",
         "crossEngineWarning": "Switching engines rebuilds context and may lose content"
       }

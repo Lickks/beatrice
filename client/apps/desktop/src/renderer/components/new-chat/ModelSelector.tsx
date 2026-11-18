@@ -54,6 +54,7 @@ import {
   useMenuPanel,
   withMenuLabels,
 } from '@/components/ui/menu-row';
+import { EffortSlider } from '@/components/ui/effort-slider';
 import { AnthropicMark } from '@/components/icons/AnthropicMark';
 import { OpenAIMark } from '@/components/icons/OpenAIMark';
 import { XDIncMark } from '@/components/icons/XDIncMark';
@@ -2117,7 +2118,7 @@ function ModelSelectorContentView({
     (editingIsActive || inactiveProviderHasMemory) &&
     !!editingModel &&
     fastEditable(editingProviderId, editingModel);
-  const editHasEfforts = canConfigure && (editingModel?.efforts.length ?? 0) > 0;
+  const editHasEfforts = canConfigure && (editingModel?.efforts.length ?? 0) > 1;
 
   // 配置列当前 effort 值(选中 → live;否则记忆/默认)。
   const editEffortValue: Effort | null = editingModel
@@ -2242,39 +2243,17 @@ function ModelSelectorContentView({
       {editShowFast && editHasEfforts && (
         <div className="mx-1 my-1 h-px bg-[var(--model-dropdown-border)]" />
       )}
-      {editHasEfforts && (
-        <>
-          <div className="px-2 pb-0.5 pt-1">
-            <span className="text-12 font-medium leading-[1.33] text-[var(--cmd-palette-item-meta)]">
-              {t('newChat.modelSelector.effortLabel')}
-            </span>
-          </div>
-          {editingModel.efforts.map((e) => {
-            const selected = editEffortValue === e;
-            return (
-              <button
-                type="button"
-                key={e}
-                onClick={() => handleEditEffort(e)}
-                role="option"
-                aria-selected={selected}
-                // Shared menu row (DESIGN §4 Composer dropdown rows): glide highlight. Model
-                // menu exception: the chosen effort keeps its whole-row fill and the check.
-                {...menuRowAttrs({ checked: selected })}
-                className={cn(
-                  COMPOSER_MENU_ROW,
-                  'flex w-full items-center justify-between px-3 py-2 text-left',
-                  selected && 'bg-sidebar-item-hover data-[menu-active]:bg-transparent',
-                )}
-              >
-                {withMenuLabels(<span className="truncate">{effortLabelFor(editingModel, e)}</span>)}
-                {selected && (
-                  <Check size={15} className="ml-2 shrink-0 text-[var(--model-item-check)]" />
-                )}
-              </button>
-            );
-          })}
-        </>
+      {editingModel && editHasEfforts && (
+        <div {...menuSkipAttrs} className="px-2 pb-0.5 pt-1">
+          <EffortSlider
+            key={JSON.stringify([editingProviderId, editingModel.id])}
+            stops={editingModel.efforts}
+            value={editEffortValue}
+            labelOf={(effort) => effortLabelFor(editingModel, effort)}
+            onChange={handleEditEffort}
+            onConfirmCurrent={handleEditEffort}
+          />
+        </div>
       )}
       {(editShowFast || editHasEfforts) && (
         <div className="mx-1 my-1 h-px bg-[var(--model-dropdown-border)]" />
@@ -2489,7 +2468,7 @@ function ModelSelectorContentView({
                 revealOptions(ev.currentTarget);
                 requestAnimationFrame(() => {
                   configPanelRef.current
-                    ?.querySelector<HTMLElement>('button:not(:disabled)')
+                    ?.querySelector<HTMLElement>('[role="slider"][tabindex="0"], button:not(:disabled)')
                     ?.focus();
                 });
                 return;

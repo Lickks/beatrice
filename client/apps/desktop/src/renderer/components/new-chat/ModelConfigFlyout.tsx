@@ -54,7 +54,6 @@ export interface ModelConfigFlyoutProps {
  * ModelConfigFlyout —— 模型行的**配置浮层**(model-selector-unified §1.3 / §1.5)。
  *
  * 自上而下:标题(+☆) → 来源 · 上下文 → 推理强度滑杆(+⚡) → 引擎胶囊 → 价格 → 状态底栏。
- * 无字段标题,组件自表达。
  *
  * 两条「不做假按钮」的硬边界:
  *   - 滑杆只在该 (模型, 引擎) 真实支持 ≥2 个档位时出现;1 档或 0 档 = 不可调,整块不画。
@@ -167,7 +166,7 @@ export function ModelConfigFlyout({
 
       {(showSlider || config.fastCapable) && (
         // 设计稿 .fly-ctrl:first-of-type:第一个控件行上距 14px。
-        <div className="flex items-center gap-2 pt-3.5">
+        <div className="flex items-end gap-2 pt-3.5">
           {showSlider && config.effort && (
             <EffortSlider
               stops={config.efforts}
@@ -188,7 +187,7 @@ export function ModelConfigFlyout({
               aria-label={t('newChat.modelSelector.unified.fastTip')}
               data-fast-toggle
               className={cn(
-                'flex h-7 w-7 shrink-0 items-center justify-center rounded-full border transition-colors',
+                'mb-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border transition-colors',
                 config.fast
                   ? 'border-transparent'
                   : 'border-[var(--model-dropdown-border)] text-[var(--text-tertiary)] hover:bg-[var(--model-item-hover)]',
