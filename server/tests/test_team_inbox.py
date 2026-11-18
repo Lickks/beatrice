@@ -500,7 +500,7 @@ def test_list_shows_one_row_per_group() -> None:
     rows = e.inbox(e.alice)
     mine = [r for r in rows if r["issue_id"] == issue["id"]]
     assert len(mine) >= 3
-    listed = e.req("GET", f"/spaces/{e.space}/inbox", e.alice)
+    listed = e.req("GET", f"/spaces/{e.space}/inbox", e.alice)["items"]
     assert [r["issue_id"] for r in listed].count(issue["id"]) == 1
     row = next(r for r in listed if r["issue_id"] == issue["id"])
     assert row["id"] == mine[0]["id"] and row["type"] == "status_changed"
@@ -518,9 +518,34 @@ def test_list_shows_one_row_per_group() -> None:
                                    severity="action_required", issue_id=None, title="g", body="", actor_type=None,
                                    actor_id=None, details_json={"goal_id": "g1"}, read=False, archived=False,
                                    created_at=f"2098-01-01T00:00:0{n}Z"))
-    listed = e.req("GET", f"/spaces/{e.space}/inbox", e.alice)
+    listed = e.req("GET", f"/spaces/{e.space}/inbox", e.alice)["items"]
     failed = next(r for r in listed if r["issue_id"] == other["id"])
     assert failed["id"] == "tinb_f1" and failed["failed"] is True
     assert failed["failure_text"].startswith("fatal: unable to access") and failed["failure_text"].endswith("…")
     assert "failed" not in row
     assert {r["id"] for r in listed if r["type"] == "goal_paused"} == {"tinb_g0", "tinb_g1"}
+
+
+def test_active_inbox_pages_groups_and_filters_outside_first_page() -> None:
+    e = Env()
+    first = e.issue(user=e.bob, title="earliest", priority="high")
+    e.comment(first["id"], "First comment")
+    for n in range(51):
+        issue = e.issue(user=e.bob, title=f"newer {n}", priority="low")
+        e.comment(issue["id"], "Comment")
+    base = f"/spaces/{e.space}/inbox"
+    page = e.req("GET", base, e.bob)
+    assert page["has_more"] and len(page["items"]) == 50
+    tail = e.req("GET", base, e.bob, params={"cursor": page["next_cursor"]})
+    assert not tail["has_more"] and len(tail["items"]) == 2
+    assert tail["items"][-1]["issue_id"] == first["id"]
+    assert len({i["issue_id"] for i in page["items"] + tail["items"]}) == 52
+    filtered = e.req("GET", base, e.bob, params={"priorities": "high"})
+    assert filtered["items"] == [tail["items"][-1]] and not filtered["has_more"]
+    e.req("GET", base, e.bob, params={"cursor": page["next_cursor"], "priorities": "high"}, status=400)
+    e.req("GET", base, e.alice, params={"cursor": page["next_cursor"]}, status=400)
+    targeted = e.req("GET", base, e.bob, params={"group_id": first["id"]})
+    assert targeted["items"] == filtered["items"]
+    facets = e.req("GET", f"{base}/facets", e.bob)
+    assert facets["priorities"] == {"high": 1, "low": 51}
+    assert facets["unread_count"] == 52

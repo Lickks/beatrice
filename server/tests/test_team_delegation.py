@@ -199,7 +199,7 @@ def test_attempts_capped_then_exhaustion_notice_and_inbox() -> None:
     (notice,) = e.recovery_comments("system")
     assert notice.source_run_id == run and notice.content.startswith(
         f"Automatic recovery for delegated task `{run}` stopped after 3 coordinator tasks")
-    inbox = e.call("GET", f"/spaces/{e.space}/inbox")
+    inbox = e.call("GET", f"/spaces/{e.space}/inbox")["items"]
     items = inbox if isinstance(inbox, list) else inbox.get("items", [])
     mine = [i for i in items if i["type"] == "task_failed" and i["body"] == notice.content]
     assert len(mine) == 1 and mine[0]["severity"] == "action_required"

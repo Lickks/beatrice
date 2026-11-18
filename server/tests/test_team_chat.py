@@ -63,6 +63,8 @@ def poll(h, runs=()):
 def node(h, path, body):
     run_id = path.split("/")[1]
     dispatch = h.chat_dispatches[run_id]
+    if path.endswith("/start"):
+        return h.start_dispatch(dispatch, {"generation": dispatch["generation"], **body})
     r = h.client.post(f"/team/node/v1/{path}", json={"generation": dispatch["generation"], **body},
                       headers=h.default_node["headers"])
     assert r.status_code == 200, r.text

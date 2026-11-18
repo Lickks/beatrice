@@ -9,7 +9,7 @@ let page;
 let me;
 const cleanups = [];
 const ISSUES = 70; // 比表格的虚拟化门槛（60）多，也比一组的首页（50）多
-const NOTICES = 50;
+const NOTICES = 60;
 
 async function api(method, path, { token = me?.token, body } = {}) {
   const res = await fetch(`${CP_URL}${path}`, {
@@ -164,8 +164,11 @@ async function noticeSpace() {
 
 const rows = () => page.getByTestId('inbox-row');
 
-test(acc.case('D-1855', '收件箱有 50 条通知时只画窗口内的行，滚到底后最早的一条出现'), async () => {
+test(acc.case('D-1855', '收件箱有 60 条通知时只画窗口内的行，滚到底后最早的一条出现'), async () => {
   const { space } = await noticeSpace();
+  const firstPage = await api('GET', `/team/v1/spaces/${space.id}/inbox`);
+  assert.equal(firstPage.items.length, 50, '首屏只应读取 50 个通知组');
+  assert.ok(firstPage.has_more && firstPage.next_cursor, '首屏没有下一页游标');
   await go(page, `#/team/${space.id}/inbox`);
   await rows().first().waitFor();
   const drawn = await rows().count();

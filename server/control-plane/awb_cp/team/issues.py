@@ -33,16 +33,19 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 import sys
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
+from time import perf_counter
 from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Body, Depends, Request
-from sqlalchemy import case, delete, func, literal, or_, select, update
+from fastapi.responses import JSONResponse
+from sqlalchemy import case, delete, event, func, literal, or_, select, update
 from sqlalchemy.orm import Session
 
 from awb_cp import models as cm
@@ -135,6 +138,10 @@ UNBLOCK_REQUIRED = (
 
 
 LABEL_RESOURCE_TYPES = ("issue", "skill")
+
+
+log = logging.getLogger(__name__)
+ISSUE_LIST_SLOW_SEC = 1.0
 
 
 def label_view(row: tm.TeamLabel) -> dict[str, Any]:
@@ -2192,11 +2199,51 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     # ---- 任务 ----
 
+    async def list_request_received() -> float:
+        # 依赖在异步入口记录时间，先于鉴权和同步处理器排队。
+        return perf_counter()
+
     @router.get("/v1/spaces/{space_id}/issues")
-    def list_issues(space_id: str, request: Request, user: dict = Depends(current_user)):
+    def list_issues(space_id: str, request: Request, received: float = Depends(list_request_received),
+                    user: dict = Depends(current_user)) -> JSONResponse:
+        entered = perf_counter()
+        request_id = new_id("req")
+        sql_seconds = 0.0
+        sql_count = 0
+        sql_started = 0.0
+
+        def before_sql(*_: Any) -> None:
+            nonlocal sql_started, sql_count
+            sql_started = perf_counter()
+            sql_count += 1
+
+        def after_sql(*_: Any) -> None:
+            nonlocal sql_seconds
+            sql_seconds += perf_counter() - sql_started
+
         with ctx.session() as session:
-            require_member(session, space_id, user["id"])
-            return ok(query_issues(session, space_id, request.query_params, user_id=user["id"]))
+            connection = session.connection()
+            checked_out = perf_counter()
+            event.listen(connection, "before_cursor_execute", before_sql)
+            event.listen(connection, "after_cursor_execute", after_sql)
+            try:
+                require_member(session, space_id, user["id"])
+                result = query_issues(session, space_id, request.query_params, user_id=user["id"])
+            finally:
+                event.remove(connection, "before_cursor_execute", before_sql)
+                event.remove(connection, "after_cursor_execute", after_sql)
+        assembled = perf_counter()
+        response = JSONResponse(ok(result), headers={"X-Request-ID": request_id})
+        finished = perf_counter()
+        if finished - received >= ISSUE_LIST_SLOW_SEC:
+            log.warning(
+                "slow team issue list request_id=%s total_ms=%.1f before_handler_ms=%.1f checkout_ms=%.1f "
+                "sql_ms=%.1f sql_count=%d assembly_ms=%.1f json_ms=%.1f",
+                request_id, (finished - received) * 1000, (entered - received) * 1000,
+                (checked_out - entered) * 1000, sql_seconds * 1000, sql_count,
+                (assembled - checked_out - sql_seconds) * 1000, (finished - assembled) * 1000,
+            )
+        return response
 
     @router.get("/v1/spaces/{space_id}/issues/facets")
     def issue_facets(space_id: str, request: Request, user: dict = Depends(current_user)):

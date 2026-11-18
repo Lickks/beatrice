@@ -57,7 +57,7 @@ class Env:
     def inbox(self, user: dict | None = None) -> list[dict]:
         r = self.h.client.get(f"/team/v1/spaces/{self.space}/inbox", headers=(user or self.alice)["headers"])
         assert r.status_code == 200, r.text
-        return r.json()["result"]
+        return r.json()["result"]["items"]
 
 
 @pytest.mark.parametrize("engine", ["claude", "codex"])

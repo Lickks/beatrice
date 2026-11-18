@@ -71,6 +71,7 @@
     "retrying": "正在重试",
     "queued": "排队中",
     "nodeBusy": "节点繁忙，排队中",
+    "employeeBusy": "数字员工并发名额已满，排队中",
     "waiting": "等待工作目录",
     "starting": "正在启动"
   },

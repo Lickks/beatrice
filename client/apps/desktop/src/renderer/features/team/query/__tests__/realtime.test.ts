@@ -95,10 +95,10 @@ describe('前缀映射', () => {
   });
 
   it('收件箱只刷指向变动对象的那几份：主列表、已归档分页命中才刷，已归档命中时筛选计数一起刷', () => {
-    const main = ['inbox', 'S', 'main'];
+    const main = ['inbox', 'S', 'main', ''];
     const archived = ['inbox', 'S', 'archived', 'status=done'];
     const facets = ['inbox', 'S', 'facets', 'status=done'];
-    qc.setQueryData(main, [{ issue_id: 'i1' }, { issue_id: null, goal_id: 'g1' }]);
+    qc.setQueryData(main, { pages: [{ items: [{ issue_id: 'i1' }, { issue_id: null, goal_id: 'g1' }] }], pageParams: [null] });
     qc.setQueryData(archived, { pages: [{ items: [{ issue_id: 'i2' }] }], pageParams: [null] });
     qc.setQueryData(facets, { statuses: {} });
     const inboxHits = () => invalidated().filter((k) => k?.startsWith('["inbox"'));

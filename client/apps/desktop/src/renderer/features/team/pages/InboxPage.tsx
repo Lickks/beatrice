@@ -23,7 +23,7 @@ import {
   MoreHorizontal,
   Settings,
 } from 'lucide-react';
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
@@ -321,6 +321,7 @@ function InboxRow({
       }}
       onContextMenu={onContextMenu}
       className={cn('group relative cursor-default select-none text-left', LIST_ROW_BASE, LIST_ROW_TWO_LINE, listRowState(selected))}
+      style={{ height: INBOX_ROW_HEIGHT }}
     >
       <span className={LIST_ROW_AVATAR_SLOT}>
         <ActorAvatar type={item.actor_type} id={item.actor_id} name={item.actor_name} size={LIST_ROW_AVATAR_SIZE} hoverCard />
@@ -421,6 +422,8 @@ function InboxRow({
 function FilterMenu({
   items,
   facets,
+  archived,
+  onOpenChange,
   filters,
   setFilters,
   activeIssueIds,
@@ -429,13 +432,13 @@ function FilterMenu({
   items: InboxItem[];
   /** 有数字员工在跑的任务（「没有数字员工在工作」的计数用；已归档视图没有这一项） */
   activeIssueIds: { has(id: string): boolean };
-  /** 已归档视图：选项和计数取服务端（列表是分页的） */
   facets?: ArchivedFacets | null;
+  archived: boolean;
+  onOpenChange: (open: boolean) => void;
   filters: InboxFilters;
   setFilters: (f: InboxFilters) => void;
   t: T;
 }) {
-  const archived = Boolean(facets);
   const count = filterCount(archived ? archiveFilters(filters) : filters);
   const tPicker = useTranslation('teamIssues').t;
   const [actorQuery, setActorQuery] = useState('');
@@ -472,7 +475,7 @@ function FilterMenu({
     return catalog.actorName(type, id) || key;
   };
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={onOpenChange}>
       <TeamTip text={t('filters.tooltip')}>
         <DropdownMenuTrigger asChild>
           <button
@@ -508,7 +511,7 @@ function FilterMenu({
             <span aria-hidden className="absolute left-2 size-3.5 rounded-[4px] border border-muted-foreground/60" />
             <span className="flex-1">{t('filters.no_agents_working')}</span>
             <span className="ml-3 text-12 text-muted-foreground">
-              {filterItems(items, { ...filters, idleOnly: true }, { activeIssueIds }).length}
+              {facets?.idle_count ?? filterItems(items, { ...filters, idleOnly: true }, { activeIssueIds }).length}
             </span>
           </DropdownMenuCheckboxItem>
         )}
@@ -624,10 +627,12 @@ function FilterMenu({
 // 页面
 // ---------------------------------------------------------------------------
 
-const ARCHIVED_PAGE_SIZE = 50;
+const INBOX_PAGE_SIZE = 50;
 
-function archivedFilterQuery(f: InboxFilters): string {
-  const q = new URLSearchParams({ limit: String(ARCHIVED_PAGE_SIZE) });
+function inboxFilterQuery(f: InboxFilters, pinnedIdleKey: string, archived: boolean): string {
+  const q = new URLSearchParams();
+  if (!archived && filterCount(f) === 0) return '';
+  q.set('limit', String(INBOX_PAGE_SIZE));
   if (f.statuses.length) q.set('statuses', [...f.statuses].sort().join(','));
   if (f.priorities.length) q.set('priorities', [...f.priorities].sort().join(','));
   if (f.actors.length) q.set('actors', [...f.actors].sort().join(','));
@@ -637,6 +642,10 @@ function archivedFilterQuery(f: InboxFilters): string {
   }
   q.set('today', localDateKey(new Date()));
   if (f.unreadOnly) q.set('unread_only', 'true');
+  if (f.idleOnly) {
+    q.set('idle_only', 'true');
+    if (pinnedIdleKey) q.set('pinned_group_id', pinnedIdleKey);
+  }
   return q.toString();
 }
 
@@ -651,7 +660,7 @@ export function InboxPage() {
   return <InboxBody />;
 }
 
-const inboxKey = (_: number, item: InboxItem) => item.id;
+const inboxKey = (_: number, item: InboxItem) => groupKey(item);
 
 function InboxBody() {
   const { t: rawT, i18n } = useTranslation('teamInbox');
@@ -663,6 +672,8 @@ function InboxBody() {
   const [view, setView] = useState<InboxView>('inbox');
   const [selectedKey, setSelectedKey] = useState('');
   const [filters, setFilters] = useState<InboxFilters>(EMPTY_FILTERS);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [pinnedIdleKey, setPinnedIdleKey] = useState('');
   const [menu, setMenu] = useState<{ item: InboxItem; x: number; y: number } | null>(null);
   const [customSnooze, setCustomSnooze] = useState<InboxItem | null>(null);
   /** 快速创建失败后「在完整表单中编辑」：原话预填进手动创建的表单 */
@@ -684,10 +695,10 @@ function InboxBody() {
   // 滚动容器放 state：Virtuoso 的 customScrollParent 要等它挂上才有
   const [listEl, setListEl] = useScrollParent<HTMLDivElement>();
   const virtuosoRef = useRef<VirtuosoHandle>(null);
-  const setListRef = (el: HTMLDivElement | null) => {
+  const setListRef = useCallback((el: HTMLDivElement | null) => {
     listRef.current = el;
     setListEl(el);
-  };
+  }, [setListEl]);
   const listResize = useListColumnWidth();
   const [narrow, setNarrow] = useState(false);
   useEffect(() => {
@@ -699,16 +710,16 @@ function InboxBody() {
   }, []);
 
   const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}/inbox`;
-  // 已归档按组分页、在服务端筛选（照 Multica archived/page）：筛选覆盖全部归档，不只已翻到的
-  const archivedQuery = view === 'archived' ? archivedFilterQuery(filters) : '';
   const effectiveFilters = useMemo(() => (view === 'archived' ? archiveFilters(filters) : filters), [view, filters]);
+  const query = inboxFilterQuery(effectiveFilters, pinnedIdleKey === selectedKey ? pinnedIdleKey : '', view === 'archived');
   const activeIssueIds = useActiveIssueIds(spaceId, view !== 'archived');
   const { raw, loaded, loadError, hasMore: cursor, loadingMore, loadMoreError, facets, loadMore, retry, refresh, patch, resetExtra } = useInboxList(
     spaceId,
     view,
-    archivedQuery,
+    query,
     selectedKey,
     groupKey,
+    filtersOpen,
   );
   // 滚到底自动翻下一页（失败后不自动重试，等点「重试」）
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -723,25 +734,24 @@ function InboxBody() {
   // 服务端已按任务合并成一行（每组最新一条）
   const grouped = raw;
   // 在「没人在跑」下打开的那组：在详情里回复会让数字员工跑起来，不能让它从眼前消失；筛选刚打开时已经在跑的仍然筛掉
-  const pinnedIdleRef = useRef<string | null>(null);
   const visible = useMemo(
     () =>
       filterItems(grouped, effectiveFilters, {
         activeIssueIds,
-        pinnedIdleKey: pinnedIdleRef.current === selectedKey ? selectedKey : null,
+        pinnedIdleKey: pinnedIdleKey === selectedKey ? selectedKey : null,
       }),
-    [grouped, effectiveFilters, activeIssueIds, selectedKey],
+    [grouped, effectiveFilters, activeIssueIds, selectedKey, pinnedIdleKey],
   );
   useEffect(() => {
-    if (!effectiveFilters.idleOnly || !selectedKey) pinnedIdleRef.current = null;
-    else if (visible.some((i) => groupKey(i) === selectedKey)) pinnedIdleRef.current = selectedKey;
+    if (!effectiveFilters.idleOnly || !selectedKey) setPinnedIdleKey('');
+    else if (visible.some((i) => groupKey(i) === selectedKey)) setPinnedIdleKey(selectedKey);
   }, [effectiveFilters.idleOnly, selectedKey, visible]);
   const selected = visible.find((i) => groupKey(i) === selectedKey) ?? null;
   // 右侧详情用低优先级的值：连点 / 连按上下键时列表高亮先跟上，详情等空下来再切（照 Multica inbox-page 的 useDeferredValue）
   const shown = useDeferredValue(selected);
   // 详情还没切过去的这段，顶部进度条亮着（按 key 比：列表重取换了对象不算在切）
   useReportNavigating((shown && groupKey(shown)) !== (selected && groupKey(selected)));
-  const blank = loaded && grouped.length === 0;
+  const blank = loaded && grouped.length === 0 && filterCount(effectiveFilters) === 0;
   const statusName = useStatusName();
   const catalog = useIssueCatalog();
   const selectedLabel = selected ? detailLabel(t, selected, statusName, i18n?.language, catalog.actorName) : '';
@@ -984,7 +994,9 @@ function InboxBody() {
           <div className="flex shrink-0 items-center gap-0.5" style={WINDOW_NO_DRAG_STYLE}>
             <FilterMenu
               items={grouped}
-              facets={view === 'archived' ? facets : undefined}
+              facets={facets}
+              archived={view === 'archived'}
+              onOpenChange={setFiltersOpen}
               filters={filters}
               activeIssueIds={activeIssueIds}
               setFilters={setFilters}
@@ -1049,7 +1061,7 @@ function InboxBody() {
                 data={visible}
                 computeItemKey={inboxKey}
                 initialItemCount={Math.min(visible.length, VIRTUOSO_SEED_COUNT)}
-                defaultItemHeight={INBOX_ROW_HEIGHT}
+                fixedItemHeight={INBOX_ROW_HEIGHT}
                 increaseViewportBy={{ top: 400, bottom: 400 }}
                 components={EMPTY_VIRTUOSO_COMPONENTS}
                 itemContent={renderRow}
@@ -1066,7 +1078,7 @@ function InboxBody() {
                 </Button>
               </div>
             )}
-            {view === 'archived' && (cursor || loadMoreError) && (
+            {(cursor || loadMoreError) && (
               <div ref={sentinelRef} className="flex flex-col items-center gap-1 py-3">
                 {loadMoreError && (
                   <p role="alert" className="text-12 text-[var(--error-fg)]">

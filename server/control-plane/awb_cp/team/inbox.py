@@ -3,7 +3,7 @@
 收件箱只给团队空间里的真人：自己的动作不通知自己，数字员工不收，非成员不收，按偏好组静音。
 同一任务的多条通知在列表接口里合并成一行（:func:`grouped_views`）；归档是任务级的（同组一起归档 / 恢复）。
 
-- ``GET  /team/v1/spaces/{id}/inbox``                    未归档通知，一组一行（新在前）
+- ``GET  /team/v1/spaces/{id}/inbox``                    未归档通知，按组游标分页 / 筛选（新在前）
 - ``GET  /team/v1/spaces/{id}/inbox/archived/page``      已归档按组游标分页 + 服务端筛选 → ``{items, next_cursor, has_more}``
 - ``GET  /team/v1/spaces/{id}/inbox/archived/facets``    已归档筛选计数 → ``{statuses, priorities, actors, unread_count}``
 - ``GET  /team/v1/spaces/{id}/inbox/snoozed``            延后的任务通知
@@ -34,7 +34,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Request
-from sqlalchemy import and_, delete, exists, func, or_, select
+from sqlalchemy import and_, case, delete, exists, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from awb_cp import models as cm
@@ -49,6 +49,7 @@ from awb_cp.team.core import (
     TeamError,
     TeamForbidden,
     TeamNotFound,
+    can_view_employee,
     display_name,
     insert_if_absent,
     iso,
@@ -64,7 +65,7 @@ from awb_cp.team.core import (
     user_space_ids,
 )
 from awb_cp.team.mentions import Mention, parse_mentions
-from awb_cp.team.runs import will_retry
+from awb_cp.team.runs import ACTIVE, PENDING, will_retry
 from awb_cp.team.statuses import CATEGORY_CLOSED, CATEGORY_DONE, CATEGORY_STARTED, status_category
 
 #: 没有偏好组的类型（快速创建结果、自动化暂停、子任务全部结束等）始终投递
@@ -196,7 +197,7 @@ def grouped_views(session: Session, rows: list[tm.TeamInboxItem]) -> list[dict[s
       （它比失败通知新，只看最新一条认不出失败），没有就用失败通知本身。
     """
     groups: dict[str, list[tm.TeamInboxItem]] = {}
-    for r in sorted(rows, key=lambda r: r.created_at, reverse=True):
+    for r in sorted(rows, key=lambda r: (r.created_at, r.id), reverse=True):
         groups.setdefault(_row_group(r), []).append(r)
     views = item_views(session, [g[0] for g in groups.values()], preview=True)
     for view, group in zip(views, groups.values()):
@@ -211,7 +212,7 @@ def grouped_views(session: Session, rows: list[tm.TeamInboxItem]) -> list[dict[s
                            and r.created_at >= last_run.created_at), None)
             view["failed"] = True
             view["failure_text"] = _preview(report.body or "") if report is not None and report.body else last_run.body
-    return sorted(views, key=lambda v: v["created_at"], reverse=True)
+    return views
 
 
 def item_view(session: Session, row: tm.TeamInboxItem) -> dict[str, Any]:
@@ -889,24 +890,67 @@ def _archive_filters(query: dict[str, str]) -> dict[str, Any]:
     return out
 
 
-def _archived_groups(session: Session, user_id: str, space_id: str, f: dict[str, Any]) -> list[dict[str, Any]]:
-    """已归档的组（该任务还有未归档通知的整组不算），每组看最新一条：时间、id、已读、演员、任务状态 / 优先级。新在前。
+def _active_filters(query: dict[str, str]) -> dict[str, Any]:
+    f = _archive_filters(query)
+    idle = query.get("idle_only", "false")
+    pinned = query.get("pinned_group_id", "")
+    if idle not in ("true", "false") or len(pinned) > 96:
+        raise TeamError("invalid idle filter", "team_inbox_filter_invalid")
+    return {**f, "idle_only": idle == "true", "pinned_group_id": pinned}
 
-    ponytail: 每页都把这个人在本空间的归档代表行在进程里扫一遍（只取窄列）；归档上万组再改 SQL 窗口函数。
-    """
+
+def _active_scope(user_id: str, space_id: str) -> tuple[Any, ...]:
     T = tm.TeamInboxItem
-    rows = session.execute(select(T.id, T.issue_id, T.created_at, T.read, T.archived, T.actor_type, T.actor_id, T.type).where(
-        T.recipient_id == user_id, T.space_id == space_id)).all()
-    active = {r.issue_id for r in rows if not r.archived and r.issue_id}
-    newest: dict[str, Any] = {}
-    for r in rows:
-        key = r.issue_id or r.id
-        if r.archived and key not in active and (key not in newest or (r.created_at, r.id) > (newest[key].created_at,
-                                                                                              newest[key].id)):
-            newest[key] = r
-    issue_ids = [k for k, r in newest.items() if r.issue_id]
-    issues = {i.id: i for i in session.scalars(select(tm.TeamIssue).where(
-        tm.TeamIssue.id.in_(issue_ids)))} if issue_ids else {}
+    return (T.recipient_id == user_id, T.space_id == space_id, T.archived.is_(False), ~_has_active_snooze())
+
+
+def _group_expr() -> Any:
+    T = tm.TeamInboxItem
+    return case((T.type.in_(GOAL_CONTRACT_TYPES), T.id), else_=func.coalesce(T.issue_id, T.id))
+
+
+def _active_heads(user_id: str, space_id: str, group_id: str = "") -> Any:
+    T = tm.TeamInboxItem
+    group = _group_expr()
+    ranked = select(T.id, T.issue_id, T.created_at, T.read, T.actor_type, T.actor_id, T.type,
+                    group.label("key"), func.row_number().over(
+                        partition_by=group, order_by=(T.created_at.desc(), T.id.desc())).label("rank")
+                    ).where(*_active_scope(user_id, space_id))
+    if group_id:
+        ranked = ranked.where(or_(T.issue_id == group_id, T.id == group_id), group == group_id)
+    return ranked.subquery()
+
+
+def _inbox_groups(session: Session, user_id: str, space_id: str, f: dict[str, Any], *,
+                  active: bool = False, include_idle: bool = False, group_id: str = "") -> list[dict[str, Any]]:
+    """用于全量筛选 / 计数的组代表行。正文只在取到当前页后加载。"""
+    T = tm.TeamInboxItem
+    if active:
+        heads = _active_heads(user_id, space_id, group_id)
+        newest = {r.key: r for r in session.execute(select(heads).where(heads.c.rank == 1))}
+    else:
+        rows = session.execute(select(T.id, T.issue_id, T.created_at, T.read, T.archived, T.actor_type, T.actor_id, T.type).where(
+            T.recipient_id == user_id, T.space_id == space_id)).all()
+        active_issues = {r.issue_id for r in rows if not r.archived and r.issue_id}
+        newest = {}
+        for r in rows:
+            key = r.issue_id or r.id
+            if r.archived and key not in active_issues and (key not in newest or (r.created_at, r.id) > (
+                    newest[key].created_at, newest[key].id)):
+                newest[key] = r
+    issue_ids = {r.issue_id for r in newest.values() if r.issue_id}
+    busy: set[str] = set()
+    if active and (include_idle or f["idle_only"]):
+        employees = [e.user_id for e in session.scalars(select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == space_id))
+                     if can_view_employee(session, e, user_id)]
+        R = tm.TeamRun
+        busy = set(session.scalars(select(R.issue_id).where(
+            R.space_id == space_id, R.employee_id.in_(employees), R.status.in_(PENDING + ACTIVE),
+            R.chat_id.is_(None), R.issue_id.is_not(None)).distinct())) if employees else set()
+    I = tm.TeamIssue
+    issues = {i.id: i for i in session.execute(select(
+        I.id, I.status, I.priority, I.project_id, I.assignee_type, I.assignee_id, I.due_date,
+    ).where(I.id.in_(issue_ids)))} if issue_ids else {}
     labels = _issue_labels(session, issue_ids)
     groups = []
     categories: dict[str, str | None] = {}
@@ -933,11 +977,14 @@ def _archived_groups(session: Session, user_id: str, space_id: str, f: dict[str,
             "status": issue.status if issue else None, "priority": issue.priority if issue else None,
             "project": (issue.project_id or "none") if issue else None, "assignee": _assignee_key(issue),
             "labels": labels.get(row.issue_id, []), "due_dates": due_dates,
+            "idle": row.issue_id is not None and row.issue_id not in busy,
         })
     return sorted(groups, key=lambda g: (g["created_at"], g["id"]), reverse=True)
 
 
 def _archive_match(g: dict[str, Any], f: dict[str, Any], skip: str = "") -> bool:
+    if skip != "idle" and f.get("idle_only") and not g["idle"] and g["key"] != f["pinned_group_id"]:
+        return False
     for dim, field in INBOX_DIMENSIONS.items():
         if skip == dim or not f[dim]:
             continue
@@ -949,15 +996,13 @@ def _archive_match(g: dict[str, Any], f: dict[str, Any], skip: str = "") -> bool
 
 def _archive_scope(user_id: str, space_id: str, f: dict[str, Any], group_id: str) -> str:
     """游标绑定收件人和筛选，换了筛选不能接着翻（照 Multica archivedInboxScope）。"""
-    return hashlib.sha256(json.dumps([user_id, space_id, f, group_id], sort_keys=True).encode()).hexdigest()
+    filters = f if f["due_dates"] else {k: v for k, v in f.items() if k not in ("today", "next_week")}
+    return hashlib.sha256(json.dumps([user_id, space_id, filters, group_id], sort_keys=True).encode()).hexdigest()
 
 
-def archived_page(session: Session, user_id: str, space_id: str, query: dict[str, str]) -> dict[str, Any]:
-    """已归档分页（照 Multica ListArchivedInboxPage）：按组翻页，每组合并成一行（见 :func:`grouped_views`）。
-
-    ``limit`` 1~100（默认 50）；``cursor`` 取上一页的 ``next_cursor``；``group_id`` 只查这一组（深链接到翻页外的那条）。
-    """
-    f = _archive_filters(query)
+def inbox_page(session: Session, user_id: str, space_id: str, query: dict[str, str], *, active: bool) -> dict[str, Any]:
+    """按组取一页。默认收件箱在 SQL 里取本页组键，再组装这些组的详情。"""
+    f = _active_filters(query) if active else _archive_filters(query)
     try:
         limit = int(query.get("limit") or 50)
     except ValueError:
@@ -973,18 +1018,30 @@ def archived_page(session: Session, user_id: str, space_id: str, query: dict[str
             assert cur["scope"] == scope
             before = (str(cur["time"]), str(cur["id"]))
         except Exception as exc:  # noqa: BLE001
-            raise TeamError("invalid archive cursor", "team_inbox_cursor_invalid") from exc
-    groups = [g for g in _archived_groups(session, user_id, space_id, f)
-              if _archive_match(g, f) and (not group_id or g["key"] == group_id)
-              and (before is None or (g["created_at"], g["id"]) < before)][:limit + 1]
+            raise TeamError("invalid inbox cursor", "team_inbox_cursor_invalid") from exc
+    filtered = any(f[k] for k in (*INBOX_DIMENSIONS, "unread_only")) or f.get("idle_only")
+    if active and not filtered:
+        heads = _active_heads(user_id, space_id, group_id)
+        q = select(heads.c.key, heads.c.created_at, heads.c.id).where(heads.c.rank == 1)
+        if before:
+            q = q.where(or_(heads.c.created_at < before[0],
+                            and_(heads.c.created_at == before[0], heads.c.id < before[1])))
+        groups = session.execute(q.order_by(heads.c.created_at.desc(), heads.c.id.desc()).limit(limit + 1)).mappings().all()
+    else:
+        groups = [g for g in _inbox_groups(session, user_id, space_id, f, active=active, group_id=group_id)
+                  if _archive_match(g, f) and (not group_id or g["key"] == group_id)
+                  and (before is None or (g["created_at"], g["id"]) < before)][:limit + 1]
     has_more = len(groups) > limit
     groups = groups[:limit]
     keys = [g["key"] for g in groups]
     T = tm.TeamInboxItem
-    rows = list(session.scalars(select(T).where(
-        T.recipient_id == user_id, T.space_id == space_id, T.archived.is_(True),
-        or_(T.issue_id.in_(keys), and_(T.issue_id.is_(None), T.id.in_(keys))))
-        .order_by(T.created_at.desc()))) if keys else []
+    if active:
+        q = select(T).where(*_active_scope(user_id, space_id),
+                            or_(T.issue_id.in_(keys), T.id.in_(keys)), _group_expr().in_(keys))
+    else:
+        q = select(T).where(T.recipient_id == user_id, T.space_id == space_id, T.archived.is_(True),
+                            or_(T.issue_id.in_(keys), and_(T.issue_id.is_(None), T.id.in_(keys))))
+    rows = list(session.scalars(q)) if keys else []
     next_cursor = None
     if has_more:
         last = groups[-1]
@@ -993,10 +1050,10 @@ def archived_page(session: Session, user_id: str, space_id: str, query: dict[str
     return {"items": grouped_views(session, rows), "next_cursor": next_cursor, "has_more": has_more}
 
 
-def archived_facets(session: Session, user_id: str, space_id: str, query: dict[str, str]) -> dict[str, Any]:
-    """筛选菜单的计数（照 Multica ArchivedInboxFacets）：每一维按「其他维的筛选」计数，覆盖全部归档；另带 ``actor_names``。"""
-    f = _archive_filters(query)
-    groups = _archived_groups(session, user_id, space_id, f)
+def inbox_facets(session: Session, user_id: str, space_id: str, query: dict[str, str], *, active: bool) -> dict[str, Any]:
+    """每一维按其他筛选维度计数，覆盖该视图的全部通知组。"""
+    f = _active_filters(query) if active else _archive_filters(query)
+    groups = _inbox_groups(session, user_id, space_id, f, active=active, include_idle=active)
     out: dict[str, Any] = {dim: {} for dim in INBOX_DIMENSIONS}
     for dim, field in INBOX_DIMENSIONS.items():
         for g in groups:
@@ -1006,6 +1063,8 @@ def archived_facets(session: Session, user_id: str, space_id: str, query: dict[s
                 if _archive_match(g, f, skip=dim):
                     out[dim][value] += 1
     out["unread_count"] = sum(1 for g in groups if not g["read"] and _archive_match(g, f, skip="unread"))
+    if active:
+        out["idle_count"] = sum(1 for g in groups if g["idle"] and _archive_match(g, f, skip="idle"))
     # 演员名字（Multica 客户端从成员缓存取；我们的列表只拿到已翻到的页，菜单里没翻到的演员也要有名字）
     out["actor_names"] = {key: _actor_name(session, *key.split(":", 1)) for key in out["actors"]}
     return out
@@ -1186,10 +1245,16 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     current_user = user_dependency(ctx)
 
     @router.get("/v1/spaces/{space_id}/inbox")
-    def list_inbox(space_id: str, user: dict = Depends(current_user)):
+    def list_inbox(space_id: str, request: Request, user: dict = Depends(current_user)):
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            return ok(grouped_views(session, _active_rows(session, user["id"], [space_id])))
+            return ok(inbox_page(session, user["id"], space_id, dict(request.query_params), active=True))
+
+    @router.get("/v1/spaces/{space_id}/inbox/facets")
+    def list_inbox_facets(space_id: str, request: Request, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok(inbox_facets(session, user["id"], space_id, dict(request.query_params), active=True))
 
     @router.get("/v1/spaces/{space_id}/inbox/snoozed")
     def list_snoozed(space_id: str, user: dict = Depends(current_user)):
@@ -1201,13 +1266,13 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def list_archived_page(space_id: str, request: Request, user: dict = Depends(current_user)):
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            return ok(archived_page(session, user["id"], space_id, dict(request.query_params)))
+            return ok(inbox_page(session, user["id"], space_id, dict(request.query_params), active=False))
 
     @router.get("/v1/spaces/{space_id}/inbox/archived/facets")
     def list_archived_facets(space_id: str, request: Request, user: dict = Depends(current_user)):
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            return ok(archived_facets(session, user["id"], space_id, dict(request.query_params)))
+            return ok(inbox_facets(session, user["id"], space_id, dict(request.query_params), active=False))
 
     @router.get("/v1/inbox/unread-summary")
     def summary(user: dict = Depends(current_user)):

@@ -185,7 +185,9 @@ export function LiveStatus({
           <ShimmerText active={stage !== 'waiting'}>
             {stage === 'queued' && pending.wait_reason === 'node_busy'
               ? tc('stage.nodeBusy')
-              : stage === 'agent' && agentStatus
+              : stage === 'queued' && pending.wait_reason === 'employee_busy'
+                ? tc('stage.employeeBusy')
+                : stage === 'agent' && agentStatus
                 ? localizeAgentStatus(agentStatus, t)
                 : tc(`stage.${stage}`) + (stage === 'waiting' && pending.wait_reason ? ` · ${pending.wait_reason}` : '')}
           </ShimmerText>

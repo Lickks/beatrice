@@ -33,7 +33,7 @@ import { CHEVRON_MOTION } from '../../components/motion';
 
 const STEP_PAGE = 12;
 /** 排队原因（控制面 wait_reason）→ 说给人听的那句；没有原因就是「等待可用的数字员工」 */
-const QUEUED_TEXT: Record<string, string> = { node_busy: 'inline.nodeBusy', goal_paused: 'inline.goalPaused' };
+const QUEUED_TEXT: Record<string, string> = { node_busy: 'inline.nodeBusy', employee_busy: 'inline.employeeBusy', goal_paused: 'inline.goalPaused' };
 
 /** 进行中的运行的用时：每秒走，只有它自己重渲染（步骤列表不跟着重画） */
 function InlineTimer({ run }: { run: TeamRun }) {

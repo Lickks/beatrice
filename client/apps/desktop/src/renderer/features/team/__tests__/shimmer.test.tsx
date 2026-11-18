@@ -83,7 +83,7 @@ describe('详情头部「N 个数字员工工作中」', () => {
 
 describe('子任务标题旁的「N 个数字员工在工作」', () => {
   it('子任务上有人在跑时扫光', () => {
-    const issue = { id: 'p1', space_id: 's1', identifier: 'ACM-1' } as TeamIssue;
+    const issue = { id: 'p1', space_id: 's1', identifier: 'ACM-1', labels: [] } as TeamIssue;
     const c1 = { id: 'c1', space_id: 's1', identifier: 'C1', title: 'child', status: 'todo', status_category: 'unstarted', priority: 'high', labels: [], properties: {}, assignee_type: null, assignee_id: null, project_id: null } as unknown as TeamIssue;
     const { getByTestId } = render(
       <MemoryRouter>
@@ -123,12 +123,15 @@ describe('Team 对话里的任务状态行', () => {
     expect(starting.container.querySelector('[data-stage="starting"]')?.textContent).toContain('stage.starting');
   });
 
-  it('节点内存不够时说明是节点繁忙在排队', () => {
+  it.each([
+    ['node_busy', 'stage.nodeBusy'],
+    ['employee_busy', 'stage.employeeBusy'],
+  ])('排队原因 %s 显示对应说明', (waitReason, message) => {
     const { container } = render(
-      <LiveStatus pending={{ run_id: 'r1', status: 'queued', wait_reason: 'node_busy', queued: [] } as never} agentStatus={null} name="Eve" employeeId="e1" />,
+      <LiveStatus pending={{ run_id: 'r1', status: 'queued', wait_reason: waitReason, queued: [] } as never} agentStatus={null} name="Eve" employeeId="e1" />,
     );
     const text = container.querySelector('[data-stage="queued"]')?.textContent ?? '';
-    expect(text).toContain('stage.nodeBusy');
+    expect(text).toContain(message);
     expect(text).not.toContain('stage.queued');
   });
 });

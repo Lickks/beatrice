@@ -48,7 +48,7 @@ def test_unread_summary_matches_per_space_unread_count(me: Node, tmp_account) ->
         for space in (a, b):
             count = must(team("GET", f"/spaces/{space['id']}/inbox/unread-count", other), "未读数")["count"]
             assert count == summary[space["id"]]
-        item = next(i for i in must(team("GET", f"/spaces/{b['id']}/inbox", other), "列收件箱"))
+        item = next(i for i in must(team("GET", f"/spaces/{b['id']}/inbox", other), "列收件箱")["items"])
         must(team("POST", f"/inbox/{item['id']}/read", other), "标已读")
         summary = must(team("GET", "/inbox/unread-summary", other), "未读汇总")
         assert summary.get(a["id"]) == 3 and b["id"] not in summary, "读完的空间不该再出现在汇总里"

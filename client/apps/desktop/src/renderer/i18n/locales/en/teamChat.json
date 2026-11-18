@@ -71,6 +71,7 @@
     "retrying": "Retrying",
     "queued": "Queued",
     "nodeBusy": "Node busy, queued",
+    "employeeBusy": "Waiting for a free slot on the assigned digital employee",
     "waiting": "Waiting for the working directory",
     "starting": "Starting up"
   },

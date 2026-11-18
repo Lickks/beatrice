@@ -283,7 +283,7 @@ test(acc.case('D-453', '收件箱里的目标暂停通知写目标标题和原�
   const deadline = Date.now() + 60_000;
   let note;
   while (!note && Date.now() < deadline) {
-    note = (await api('GET', `/team/v1/spaces/${space.id}/inbox`, { token: me.token }))
+    note = (await api('GET', `/team/v1/spaces/${space.id}/inbox`, { token: me.token })).items
       .find((i) => i.type === 'goal_paused' && i.goal_id === goal.id);
     if (!note) await page.waitForTimeout(3000);
   }

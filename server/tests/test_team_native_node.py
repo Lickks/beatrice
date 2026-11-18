@@ -23,11 +23,13 @@ class CP:
         if self.fail and path.endswith('/raw-events'):
             raise RuntimeError('offline')
         self.calls.append((path, json.loads(json.dumps(body))))
+        if path.endswith('/claim'):
+            return {'accepted': True}
         return {'status': 'running', 'cancel': False, 'generation': 'gen-1', 'revision': 3}
 
 
 def payload():
-    return {'run_id': 'run-1', 'chat_id': 'chat-1', 'engine': 'claude', 'generation': 'gen-1',
+    return {'run_id': 'run-1', 'run_token': 'test-receipt', 'chat_id': 'chat-1', 'engine': 'claude', 'generation': 'gen-1',
             'chat_revision': 3, 'employee': {'user_id': 'employee'}}
 
 
@@ -431,8 +433,9 @@ def test_production_run_wrapper_reports_start_raw_finish_then_complete(monkeypat
     execution = RunExecution(runner, data)
     execution.run()
     assert execution.status == 'finished'
-    assert cp.calls[0][0].endswith('/start')
-    assert cp.calls[0][1]['generation'] == 'gen-1'
+    assert cp.calls[0][0].endswith('/claim')
+    assert cp.calls[1][0].endswith('/start')
+    assert cp.calls[1][1]['generation'] == 'gen-1'
     events = [event for path, body in cp.calls if path.endswith('/raw-events') for event in body['raw_events']]
     assert [e['run_seq'] for e in events] == list(range(1, len(events) + 1))
     assert events[0]['event']['type'] == 'team_run_started'
@@ -745,7 +748,7 @@ def test_run_reports_actual_end_snapshot_or_failure(monkeypatch, engine, capture
     monkeypatch.setattr(mod, 'make_turn', lambda *a, **kw: SimpleNamespace(
         run=lambda: TurnResult(output='done', session_id='actual')))
     RunExecution(runner, data).run()
-    assert cp.calls[0][1]['file_snapshot'] == start
+    assert cp.calls[1][1]['file_snapshot'] == start
     assert cp.calls[-1][0].endswith('/fail' if capture_fails else '/complete')
     assert cp.calls[-1][1]['file_snapshot_end'] == (None if capture_fails else end)
 

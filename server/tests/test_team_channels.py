@@ -96,11 +96,11 @@ def bind(x, sender, user):
 def finish(x, run_id, output="done", status="complete", dispatch=None):
     r = x.h.client.post("/team/node/v1/poll", json={"resources": None, "runs": []}, headers=x.h.default_node["headers"])
     dispatch = dispatch or next(c["run"] for c in r.json()["result"]["commands"] if c.get("type") == "run" and c["run"]["run_id"] == run_id)
-    for path, body in ((f"runs/{run_id}/start", {"work_dir": "/w"}),
-                       (f"runs/{run_id}/{status}", {"output": output, "error": output, "session_id": "s1", "work_dir": "/w"})):
-        r = x.h.client.post(f"/team/node/v1/{path}", json={"generation": dispatch["generation"], **body},
-                            headers=x.h.default_node["headers"])
-        assert r.status_code == 200, r.text
+    x.h.start_dispatch(dispatch, {"generation": dispatch["generation"], "work_dir": "/w"})
+    r = x.h.client.post(f"/team/node/v1/runs/{run_id}/{status}", headers=x.h.default_node["headers"],
+                        json={"generation": dispatch["generation"], "output": output, "error": output,
+                              "session_id": "s1", "work_dir": "/w"})
+    assert r.status_code == 200, r.text
     return dispatch
 
 

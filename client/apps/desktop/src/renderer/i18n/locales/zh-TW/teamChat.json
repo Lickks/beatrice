@@ -71,6 +71,7 @@
     "retrying": "正在重試",
     "queued": "排隊中",
     "nodeBusy": "節點繁忙，排隊中",
+    "employeeBusy": "數位員工的同時執行名額已滿，排隊中",
     "waiting": "等待工作目錄",
     "starting": "正在啟動"
   },

@@ -152,7 +152,7 @@ test(acc.case('D-2244', 'Team 收件箱新通知弹角落角色：空间名、�
   await commentAs(other, issue, 'acc-正在看时的评论');
   const me = await login(USER, PASSWORD);
   await until(async () => {
-    const items = await api('GET', `/team/v1/spaces/${space.id}/inbox`, { token: me.token });
+    const { items } = await api('GET', `/team/v1/spaces/${space.id}/inbox`, { token: me.token });
     return JSON.stringify(items).includes('acc-正在看时的评论');
   }, '我的收件箱没收到那条评论');
   await page.waitForTimeout(3_000);
