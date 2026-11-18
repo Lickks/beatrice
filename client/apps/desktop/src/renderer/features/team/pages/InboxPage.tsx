@@ -23,7 +23,7 @@ import {
   MoreHorizontal,
   Settings,
 } from 'lucide-react';
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
@@ -277,7 +277,8 @@ function RowMenuItems({ item, view, actions, t }: { item: InboxItem; view: Inbox
   );
 }
 
-function InboxRow({
+// Virtuoso 每次移动可见范围都会调用 itemContent；同一组没变化时复用已画好的行。
+const InboxRow = memo(function InboxRow({
   item,
   view,
   selected,
@@ -293,8 +294,8 @@ function InboxRow({
   selected: boolean;
   /** 这条任务上数字员工的状态；时间旁出「正在工作 / 排队中」（只给徽标，不弹悬停卡，照 Multica） */
   activity?: IssueActivity;
-  onSelect: () => void;
-  onContextMenu: (e: MouseEvent) => void;
+  onSelect: (item: InboxItem) => void;
+  onContextMenu: (item: InboxItem, event: MouseEvent) => void;
   actions: RowActions;
   t: T;
   lang: string;
@@ -310,16 +311,16 @@ function InboxRow({
       tabIndex={0}
       data-testid="inbox-row"
       aria-current={selected || undefined}
-      onClick={onSelect}
+      onClick={() => onSelect(item)}
       onKeyDown={(e) => {
         // 行内按钮（标已读 / 归档）自己处理回车和空格，不当成选中这一行
         if (e.target !== e.currentTarget) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          onSelect();
+          onSelect(item);
         }
       }}
-      onContextMenu={onContextMenu}
+      onContextMenu={(event) => onContextMenu(item, event)}
       className={cn('group relative cursor-default select-none text-left', LIST_ROW_BASE, LIST_ROW_TWO_LINE, listRowState(selected))}
       style={{ height: INBOX_ROW_HEIGHT }}
     >
@@ -413,7 +414,7 @@ function InboxRow({
       </DropdownMenu>
     </div>
   );
-}
+});
 
 // ---------------------------------------------------------------------------
 // 筛选
@@ -910,16 +911,18 @@ function InboxBody() {
     </button>
   );
 
+  const openRowMenu = useCallback((item: InboxItem, event: MouseEvent) => {
+    event.preventDefault();
+    setMenu({ item, x: event.clientX, y: event.clientY });
+  }, []);
+
   const renderRow = (_: number, item: InboxItem) => (
     <InboxRow
       item={item}
       view={view}
       selected={groupKey(item) === selectedKey}
-      onSelect={() => select(item)}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        setMenu({ item, x: e.clientX, y: e.clientY });
-      }}
+      onSelect={select}
+      onContextMenu={openRowMenu}
       actions={actions}
       activity={item.issue_id ? activeIssueIds.get(item.issue_id) : undefined}
       t={t}
