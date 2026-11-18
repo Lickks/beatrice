@@ -75,12 +75,14 @@ it('releases offscreen history and opens visible cards', async () => {
     await act(async () => root.render(<>{Array.from({ length: 17 }, (_, i) =>
       <McpAppCard key={i} sessionId="task" clientId={`card-${i}`} title={`App ${i}`} />)}</>));
     expect(state.controllers).toHaveLength(0);
+    vi.useFakeTimers();
     const callbacks = [...state.intersections.values()];
     for (let i = 0; i < callbacks.length; i++) {
       await act(async () => {
         if (i) callbacks[i - 1]([{ isIntersecting: false }]);
         callbacks[i]([{ isIntersecting: true }]);
       });
+      if (i) await act(async () => { vi.advanceTimersByTime(2_000); });
       expect(state.controllers).toHaveLength(i + 1);
       expect(state.controllers.filter((controller) => controller.close.mock.calls.length === 0)).toHaveLength(1);
       expect(container.querySelectorAll('iframe')).toHaveLength(1);
@@ -89,6 +91,7 @@ it('releases offscreen history and opens visible cards', async () => {
       expect(generalInvoke).not.toHaveBeenCalled();
     }
   } finally {
+    vi.useRealTimers();
     await act(async () => root.unmount());
     container.remove();
   }

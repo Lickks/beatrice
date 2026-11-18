@@ -42,8 +42,8 @@ it('captures a visible row after empty rows and retains its signed viewport gap'
     row.dataset.renderItemKey = key;
     row.getBoundingClientRect = () => ({ top, bottom: top + height, height }) as DOMRect;
   }
-  const result = new Function('useCallback', 'scrollRef', 'itemsRef', 'pickIntersectingChildAnchor', 'readViewportChildAnchorClientId', code)(
-    (callback: unknown) => callback, { current: container }, { current: items }, pickIntersectingChildAnchor, readViewportChildAnchorClientId,
+  const result = new Function('useCallback', 'scrollRef', 'itemsRef', 'pickIntersectingChildAnchor', 'readViewportChildAnchorClientId', 'messageViewportRef', code)(
+    (callback: unknown) => callback, { current: container }, { current: items }, pickIntersectingChildAnchor, readViewportChildAnchorClientId, { current: null },
   );
   expect(result).toEqual({ viewportTopKey: 'visible', offset: -14 });
 });

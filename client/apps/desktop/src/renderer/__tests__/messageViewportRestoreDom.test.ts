@@ -40,6 +40,7 @@ function setup() {
   };
   measure(row, 120);
   const bindings = {
+    messageViewportRef: { current: null },
     useCallback: (callback: unknown) => callback,
     scrollRef: { current: container }, itemsRef: { current: items },
     pickIntersectingChildAnchor, readViewportChildAnchorClientId, viewportAnchorCorrection,
@@ -107,6 +108,7 @@ it('finishes a required forward-window expansion in the layout commit before pai
     const [count, setCount] = useState(15);
     useLayoutEffect(() => { commits.push(count); });
     const bindings = {
+    messageViewportRef: { current: null },
       useLayoutEffect, restoringRef, restoreLoadRef, restoreSnapshotRef,
       historyLoaded: true, firstMountDeferred: false, historyCleared: false,
       restoreCancelledRef: { current: false }, sessionId: 'reading', restoreRevision: 0,
@@ -146,6 +148,7 @@ it('bounds synchronous expansion rounds through thousands of non-rendering rows'
   const count = { current: 15 };
   const coversEnd = { current: false };
   const bindings = {
+    messageViewportRef: { current: null },
     useCallback: (callback: unknown) => callback,
     restoreSnapshotRef: { current: { viewportTopKey: 'anchor', offset: 0 } },
     scrollRef: { current: container }, itemsRef: { current: { children: [row] } },

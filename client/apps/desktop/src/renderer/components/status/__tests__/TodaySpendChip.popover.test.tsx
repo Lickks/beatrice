@@ -484,7 +484,7 @@ describe('TodaySpendChip Claude subscription popover', () => {
 
     const trigger = screen.getByRole('button', { name: '打开 Claude 用量页面' });
     expect(trigger.className).not.toContain('error-fg');
-    expect(trigger.querySelector('[class*="error-fg"]')?.textContent).toBe('暂时受限');
+    expect(trigger.querySelector('[class*="error-fg"]')?.textContent).toBe('todaySpend.claude.temporarilyLimited');
   });
 
   it('完整渲染 Codex app-server 的两个权威窗口', () => {

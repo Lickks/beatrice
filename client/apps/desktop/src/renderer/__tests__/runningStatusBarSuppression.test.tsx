@@ -40,7 +40,10 @@ const compiled = ts.transpileModule(component.getText(ast), {
   compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const Icon = () => null;
+import { RunningTokenCount } from '@/features/cc-agent/RunningTokenCount';
+
 const deps = {
+  RunningTokenCount,
   React,
   Collapse,
   useCallback,

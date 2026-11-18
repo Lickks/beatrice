@@ -11,6 +11,11 @@ import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+vi.mock('@google/model-viewer', () => {
+  if (!customElements.get('model-viewer')) customElements.define('model-viewer', class extends HTMLElement {});
+  return {};
+});
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string, fallback?: string) => fallback ?? key }),
 }));
@@ -78,8 +83,8 @@ describe('ChatImageView 键盘交互(真实 ImageLightbox / ModelLightbox)', () 
     fireEvent.keyDown(trigger, { key: 'Enter' });
     // 真实 ModelLightbox:portal 内出现 <model-viewer>(jsdom 不升级自定义
     // 元素,但节点在场)。
+    await waitFor(() => expect(document.body.querySelector('model-viewer')).not.toBeNull());
     const modelViewer = document.body.querySelector('model-viewer');
-    expect(modelViewer).not.toBeNull();
 
     // 焦点进入 lightbox(FocusScope 挂载焦点落在 overlay 根)。
     expect(document.activeElement?.contains(modelViewer as Element)).toBe(true);
