@@ -253,8 +253,8 @@ class Installer:
         parts = self._exec(client, self._sudo(job, credentials, "sh -c " + shlex.quote(script)), self._data(job, credentials)).splitlines()
         if len(parts) != 5 or parts[0] not in ("ubuntu", "debian") or parts[1] != "x86_64" or parts[4] != "0":
             raise InstallFailure("首期仅支持具备 root/sudo 权限的 Ubuntu / Debian x86_64 专用机器")
-        if int(parts[2]) < job["memory_gb"] + 2 or int(parts[3]) < 12:
-            raise InstallFailure("资源不足：节点内存上限之外需为宿主预留至少 2 GB，磁盘至少空余 12 GB")
+        if int(parts[2]) < 2 or int(parts[3]) < 12:
+            raise InstallFailure("资源不足：宿主总内存至少 2 GB，磁盘至少空余 12 GB")
         sockets = self._exec(client, "awk 'NR>1 && $4==\"0A\" {print $2}' /proc/net/tcp /proc/net/tcp6").splitlines()
         occupied = {int(line.rsplit(":", 1)[1], 16) for line in sockets if ":" in line}
         listen_port = urlsplit(job["public_url"]).port or 443

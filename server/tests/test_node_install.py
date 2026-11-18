@@ -283,14 +283,15 @@ def test_unconfigured_platform_can_recover_after_executor_recreation(env):
     assert e.store.get_platform_setting(KEY)["executor_key"] == key
 
 
-def test_platform_defaults_set_https_port_and_memory(env):
+def test_platform_https_port_is_applied_and_retired_memory_limit_is_ignored(env):
     e = env
     state = e.store.get_platform_setting(KEY)
     state["config"]["public"].update(node_https_port=8443, node_memory_gb=2)
     e.store.set_platform_setting(KEY, state)
     job = e.api.start({**e.params, "host": "2001:db8::1"})
     assert job["public_url"] == "https://[2001:db8::1]:8443"
-    assert claim(e)["memory_gb"] == 2
+    assert "memory_gb" not in claim(e)
+    assert "node_memory_gb" not in e.api.overview()["config"]
 
 
 def test_installation_stopped_before_runtime_cleans_without_host_changes(env):

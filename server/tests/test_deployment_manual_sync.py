@@ -240,7 +240,7 @@ def test_node_manual_routes_deployment_through_managed_ssh() -> None:
 
 def test_subscription_authorization_follows_node_startup() -> None:
     node = (_OPS_DIR / "部署手册-生产-Node.md").read_text(encoding="utf-8")
-    start = node.index("启动有内存")
+    start = node.index("启动节点容器")
     authorization = node.index("【人工】订阅模式")
     assert authorization > start
     assert "claude_subscription" in node[authorization:]

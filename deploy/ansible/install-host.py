@@ -238,7 +238,7 @@ def install(p):
                 old = matches[0]["Name"].lstrip("/")
                 run(["docker", "stop", old])
                 run(["docker", "rename", old, f"{old}-before-{job['id']}"])
-        args = ["--restart", "unless-stopped", "--init", "--memory", f"{job['memory_gb']}g", "--memory-swap", f"{job['memory_gb']}g",
+        args = ["--restart", "unless-stopped", "--init",
                 "--pids-limit", "32768", "--cap-add", "SYS_ADMIN", "--security-opt", "seccomp=unconfined",
                 "--security-opt", "apparmor=unconfined", "--log-opt", "max-size=32m", "--log-opt", "max-file=5",
                 "--label", f"beatrice.installation={job['id']}", "-p", "127.0.0.1:8788:8788", "--env-file", str(root / "node.env"),

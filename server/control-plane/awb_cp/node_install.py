@@ -48,12 +48,6 @@ def https_address(target: str, https_port: int) -> str:
     return f"https://{authority}" if https_port == 443 else f"https://{authority}:{https_port}"
 
 
-def memory_limit(value: Any) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or not 2 <= value <= 1048576:
-        raise NodeUpgradeError("节点内存上限必须是至少 2 GB 的整数", "invalid_memory")
-    return value
-
-
 def url(value: Any, field: str, *, https: bool = False) -> str:
     value = text(value, field, 2048)
     try:
@@ -102,8 +96,10 @@ class NodeInstallService:
                     interrupted = True
             if interrupted:
                 self._save(state)
+        public_config = state["config"].get("public", {"control_url": self.service.public_base_url()})
+        public_config.pop("node_memory_gb", None)
         return {"jobs": [self._public(j) for j in reversed(state["jobs"])],
-                "config": state["config"].get("public", {"control_url": self.service.public_base_url()}),
+                "config": public_config,
                 "configured": bool(state["config"]),
                 "executor_online": time.monotonic() - self.executor_seen < 30,
                 "executor_registered": bool(state.get("executor_key")),
@@ -116,8 +112,7 @@ class NodeInstallService:
                   "mysql_port": port(params.get("mysql_port"), "MySQL 端口"),
                   "mysql_user": text(params.get("mysql_user"), "建库账号", 128),
                   "mysql_source": text(params.get("mysql_source"), "节点数据库账号允许来源", 253),
-                  "node_https_port": port(params.get("node_https_port", 443), "节点 HTTPS 端口"),
-                  "node_memory_gb": memory_limit(params.get("node_memory_gb", 4))}
+                  "node_https_port": port(params.get("node_https_port", 443), "节点 HTTPS 端口")}
         if not re.fullmatch(r"[A-Za-z0-9.%_:-]+", public["mysql_source"]):
             raise NodeUpgradeError("数据库来源只能填 IP、网段匹配或 %", "invalid_parameter")
         private = {name: text(params.get(name), name, limit) for name, limit in (
@@ -174,7 +169,6 @@ class NodeInstallService:
             if any(j["status"] in BUSY for j in state["jobs"]):
                 raise NodeUpgradeError("请先完成或停止当前安装任务", "job_active", 409)
             public_config = state["config"].get("public", {})
-            memory = public_config.get("node_memory_gb", 4)
             upgrade_overview = self.upgrades.overview()
             if any(j["status"] in ("queued", "running") for j in upgrade_overview.get("jobs", [])):
                 raise NodeUpgradeError("有节点镜像升级正在执行，请先等它完成", "job_active", 409)
@@ -204,14 +198,14 @@ class NodeInstallService:
             job_id = secrets.token_hex(8)
             credential = secrets.token_urlsafe(48)
             job = {"id": job_id, "node_id": node_id, "name": name, "host": target, "port": ssh_port,
-                   "username": username, "public_url": public_url, "mode": mode, "memory_gb": memory,
+                   "username": username, "public_url": public_url, "mode": mode,
                    "version": image["version"], "image": {k: image[k] for k in ("sha256", "signature", "size")},
                    "status": "queued", "step": "connect", "action": "inspect", "engines": {},
                    "created_at": iso_utc(), "updated_at": iso_utc(), "credential_hash": hash_secret(credential),
                    "config": copy.deepcopy(state["config"]),
                    "sealed": seal(state["executor_key"], {"password": password, "private_key": private_key,
                        "passphrase": params.get("passphrase", ""), "sudo_password": params.get("sudo_password", ""),
-                       "binding": {"id": job_id, "node_id": node_id, "host": target, "port": ssh_port, "username": username, "public_url": public_url, "mode": mode, "memory_gb": memory, "version": image["version"]},
+                       "binding": {"id": job_id, "node_id": node_id, "host": target, "port": ssh_port, "username": username, "public_url": public_url, "mode": mode, "version": image["version"]},
                        "node_credential": credential, "db_password": secrets.token_urlsafe(40), "admin_token": secrets.token_urlsafe(40)}),
                    "cancel_requested": False, "lease": None, "events": []}
             # 未完成任务不能被历史截断丢掉，否则未就绪节点会失去分配闸。

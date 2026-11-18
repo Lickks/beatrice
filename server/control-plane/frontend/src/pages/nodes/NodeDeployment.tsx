@@ -29,7 +29,7 @@ export default function NodeDeployment({token, target, list, onClose, onChange}:
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [auth, setAuth] = useState("password");
   const [configOpen, setConfigOpen] = useState(false);
-  const [config, setConfig] = useState<Record<string, string | number>>({control_url: "", mysql_host: "", mysql_port: 3306, mysql_user: "", mysql_source: "%", mysql_password: "", mysql_ca: "", tls_cert: "", tls_key: "", node_https_port: 443, node_memory_gb: 4});
+  const [config, setConfig] = useState<Record<string, string | number>>({control_url: "", mysql_host: "", mysql_port: 3306, mysql_user: "", mysql_source: "%", mysql_password: "", mysql_ca: "", tls_cert: "", tls_key: "", node_https_port: 443});
   const [selected, setSelected] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -103,7 +103,7 @@ export default function NodeDeployment({token, target, list, onClose, onChange}:
       <form id="node-deployment-config" className="deploy-form" onSubmit={e => { e.preventDefault(); void action(async () => { await configureNodeDeployment(token, config); setConfigOpen(false); setConfig({...config, mysql_password: "", mysql_ca: "", tls_cert: "", tls_key: ""}); }); }}>
         {cfgField("control_url", "控制面对外地址", 2048)}<div className="deploy-grid">{cfgField("mysql_host", "MySQL 主机", 253)}{cfgField("mysql_port", "MySQL 端口", 5)}{cfgField("mysql_user", "建库账号", 128)}{cfgField("mysql_source", "节点数据库账号允许来源", 253)}</div>
         {cfgField("mysql_password", "建库账号密码", 4096, true)}{cfgField("mysql_ca", "MySQL CA（PEM）", 32768, true, true)}{cfgField("tls_cert", "节点 TLS 证书链（PEM）", 65536, false, true)}{cfgField("tls_key", "节点 TLS 私钥（PEM）", 32768, true, true)}
-        <details><summary>节点默认值</summary><div className="deploy-grid">{cfgField("node_https_port", "HTTPS 端口", 5)}{cfgField("node_memory_gb", "内存上限（GB）", 7)}</div></details>
+        <details><summary>节点默认值</summary><div className="deploy-grid">{cfgField("node_https_port", "HTTPS 端口", 5)}</div></details>
       </form>
     </Modal>
     <Modal open={!!(target || job)} title={<>{TITLES[job?.mode || target?.mode || "install"]}{job && <small className="deploy-target">{job.username}@{job.host}</small>}</>} onClose={job ? () => setSelected("") : closeCreate} className="deploy-wizard" footer={job ? <>
