@@ -169,7 +169,7 @@ it('does not assign a digital employee an independent member budget', async () =
   expect(screen.queryByText('85%')).toBeNull();
 });
 
-it('labels comparison with the preceding equal date range and paginates the same member list', async () => {
+it('ignores earlier report data and paginates the same member list', async () => {
   const extra = Array.from({ length: 9 }, (_, i) => ({
     ...quotas.members[0],
     user_id: 'x' + i,
@@ -184,12 +184,23 @@ it('labels comparison with the preceding equal date range and paginates the same
           previous: {
             ...report.current,
             totals: { total_tokens: 50 },
+            members: [
+              {
+                ...report.current.members[0],
+                account_key: 'old',
+                user_id: 'old',
+                name: 'Former member',
+              },
+            ],
             daily: [{ day: '2026-10-18', total_tokens: 50 }],
           },
         },
   );
   render(<NodeUsageSection onDenied={vi.fn()} />);
-  await screen.findByRole('columnheader', { name: 'nodeUsage.changeVsDates 9/19 – 10/18' });
+  const chart = await screen.findByRole('img', { name: 'nodeUsage.trend' });
+  expect(chart.querySelector('polyline')).toBeNull();
+  expect(screen.queryByRole('columnheader', { name: /changeVsDates/ })).toBeNull();
+  expect(screen.queryByText('Former member')).toBeNull();
   expect(screen.getAllByRole('table')).toHaveLength(1);
   expect(screen.queryByRole('button', { name: 'Extra 8' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'nodeUsage.nextPage' }));

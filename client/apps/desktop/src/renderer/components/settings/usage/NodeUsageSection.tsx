@@ -22,7 +22,6 @@ import {
   usageTokens,
   quotaState,
   quotaRemaining,
-  percentChange,
   type History,
   type Quotas,
   type Point,
@@ -33,11 +32,6 @@ function changeDay(day: string, offset: number) {
   const d = new Date(day + 'T12:00:00');
   d.setDate(d.getDate() + offset);
   return localDayKey(d);
-}
-
-export function comparisonDates(start: string, end: string) {
-  const days = (Date.parse(end) - Date.parse(start)) / 86_400_000 + 1;
-  return [changeDay(start, -days), changeDay(start, -1)] as const;
 }
 
 const panel = 'rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)]';
@@ -132,12 +126,8 @@ export function NodeUsageSection({
     };
   }, [start, end, selected, attempt]);
   const currentMember = history?.current.members.find((m) => m.user_id === selected);
-  const previousMember = history?.previous?.members.find((m) => m.user_id === selected);
   const totals = person ? (currentMember ?? {}) : (history?.current.totals ?? {});
-  const oldTotals = person ? previousMember : history?.previous?.totals;
   const currentDaily = person ? (currentMember?.daily ?? []) : (history?.current.daily ?? []);
-  const oldDaily = person ? (previousMember?.daily ?? []) : (history?.previous?.daily ?? []);
-  const [priorStart, priorEnd] = comparisonDates(start, end);
   const localDate = (day: string) =>
     new Intl.DateTimeFormat(i18n.language, {
       month: 'numeric',
@@ -146,11 +136,9 @@ export function NodeUsageSection({
     }).format(new Date(day + 'T12:00:00'));
   const dateRange = (a: string, b: string) =>
     a === b ? localDate(a) : localDate(a) + ' – ' + localDate(b);
-  const comparison = history?.previous ? dateRange(priorStart, priorEnd) : null;
-  const delta = percentChange(totals.total_tokens ?? 0, oldTotals?.total_tokens);
   const quota = quotas?.members.find((m) => m.user_id === selected);
   const quotaStatus = quota && quotaState(quota);
-  const showCost = !!((totals.total_cost_usd ?? 0) || (oldTotals?.total_cost_usd ?? 0));
+  const showCost = (totals.total_cost_usd ?? 0) > 0;
   const visibleMetric =
     (metric === 'total_cost_usd' && !showCost) ||
     (person && metric === 'turns' && !currentDaily.some((d) => d.turns !== undefined))
@@ -332,7 +320,30 @@ export function NodeUsageSection({
       >
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
           <h3 className="text-14 font-medium">{t('nodeUsage.trend')}</h3>
-          {dateControls}
+          <div className="flex flex-wrap items-center gap-2">
+            {dateControls}
+            {history && (
+              <SelectField
+                size="sm"
+                ariaLabel={t('nodeUsage.metric')}
+                value={visibleMetric}
+                onValueChange={setMetric}
+                options={[
+                  { value: 'total_tokens', label: 'Token' },
+                  {
+                    value: 'turns',
+                    label: t('nodeUsage.turns'),
+                    disabled: !!person && !currentDaily.some((p) => p.turns !== undefined),
+                  },
+                  {
+                    value: 'total_cost_usd',
+                    label: t('nodeUsage.recordedCost'),
+                    disabled: !showCost,
+                  },
+                ]}
+              />
+            )}
+          </div>
         </div>
         {history && (
           <>
@@ -347,23 +358,17 @@ export function NodeUsageSection({
             ) : (
               <div className="grid grid-cols-2 gap-x-4 gap-y-3 border-b border-[var(--border-default)] px-4 pb-3 pt-2 sm:grid-cols-4">
                 {[
-                  [
-                    t('nodeUsage.tokens'),
-                    usageTokens(totals.total_tokens ?? 0),
-                    delta == null ? '' : (delta > 0 ? '+' : '') + delta.toFixed(1) + '%',
-                    comparison ?? undefined,
-                  ],
+                  [t('nodeUsage.tokens'), usageTokens(totals.total_tokens ?? 0)],
                   [
                     t('nodeUsage.recordedCost'),
                     totals.total_cost_usd
                       ? '$' + totals.total_cost_usd.toFixed(2)
                       : t('nodeUsage.unpriced'),
-                    '',
                     t('nodeUsage.costHint'),
                   ],
                   [t('nodeUsage.activeMembers'), activeMembers + ' / ' + history.member_count],
                   [t('nodeUsage.turns'), (totals.turns ?? 0).toLocaleString(i18n.language)],
-                ].map(([label, value, note, hint]) => (
+                ].map(([label, value, hint]) => (
                   <div key={label} className="min-w-0" title={hint}>
                     <div className={muted + ' mb-0.5'}>{label}</div>
                     <div className="flex flex-wrap items-baseline gap-x-2 tabular-nums">
@@ -376,51 +381,15 @@ export function NodeUsageSection({
                       >
                         {value}
                       </span>
-                      {note && <span className={muted}>{note}</span>}
                     </div>
                   </div>
                 ))}
               </div>
             )}
             <div className="px-4 pb-2 pt-2">
-              <div className="mb-1 flex flex-wrap items-center gap-2">
-                {comparison && (
-                  <span
-                    className={muted + ' inline-flex items-center gap-1.5'}
-                    title={priorStart + ' – ' + priorEnd + ' · UTC+8'}
-                  >
-                    <span
-                      className="w-3 border-t border-dashed border-[var(--text-secondary)]"
-                      aria-hidden="true"
-                    />
-                    {t('nodeUsage.compareDates', { dates: comparison })}
-                  </span>
-                )}
-                <SelectField
-                  size="sm"
-                  className="ml-auto"
-                  ariaLabel={t('nodeUsage.metric')}
-                  value={visibleMetric}
-                  onValueChange={setMetric}
-                  options={[
-                    { value: 'total_tokens', label: 'Token' },
-                    {
-                      value: 'turns',
-                      label: t('nodeUsage.turns'),
-                      disabled: !!person && !currentDaily.some((p) => p.turns !== undefined),
-                    },
-                    {
-                      value: 'total_cost_usd',
-                      label: t('nodeUsage.recordedCost'),
-                      disabled: !showCost,
-                    },
-                  ]}
-                />
-              </div>
               {currentDaily.length ? (
                 <Trend
                   points={currentDaily}
-                  previous={oldDaily}
                   metric={visibleMetric}
                   locale={i18n.language}
                   onDay={history.granularity === 'day' ? inspectDay : undefined}
@@ -438,7 +407,6 @@ export function NodeUsageSection({
           quotas={quotas}
           quotaLoading={quotaLoading}
           historyLoading={historyLoading}
-          comparison={comparison}
           period={dateRange(start, end)}
           onSelect={setPerson}
         />
@@ -497,13 +465,11 @@ export function NodeUsageSection({
 
 function Trend({
   points,
-  previous,
   metric,
   locale,
   onDay,
 }: {
   points: Point[];
-  previous: Point[];
   metric: keyof Totals;
   locale: string;
   onDay?: (day: string) => void;
@@ -511,8 +477,7 @@ function Trend({
   const { t } = useTranslation();
   const [focus, setFocus] = useState<number | null>(null);
   const values = points.map((p) => Number(p[metric] ?? 0));
-  const old = previous.map((p) => Number(p[metric] ?? 0));
-  const peak = Math.max(0, ...values, ...old);
+  const peak = Math.max(0, ...values);
   const unit = 10 ** Math.floor(Math.log10(peak || 1));
   const max = (Math.ceil(peak / unit) || 1) * unit;
   const formatValue = (value: number) =>
@@ -589,16 +554,6 @@ function Trend({
             </rect>
           </g>
         ))}
-        {old.length === values.length && old.length > 0 && (
-          <polyline
-            points={old.map((v, i) => `${x(i)},${h - (v / max) * h + 8}`).join(' ')}
-            fill="none"
-            stroke="var(--text-secondary)"
-            strokeWidth={1.5}
-            strokeDasharray="5 4"
-            pointerEvents="none"
-          />
-        )}
         <text x={axis} y={h + 22} fill="var(--text-tertiary)" fontSize={11}>
           {points[0]?.day}
         </text>

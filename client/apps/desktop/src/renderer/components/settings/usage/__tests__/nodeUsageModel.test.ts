@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nodeUsageDay, quotaState, quotaRemaining, percentChange, type QuotaMember } from '../nodeUsageModel';
+import { nodeUsageDay, quotaState, quotaRemaining, type QuotaMember } from '../nodeUsageModel';
 const q: QuotaMember = {
   user_id: 'a',
   name: 'A',
@@ -22,11 +22,6 @@ describe('node quota accounting states', () => {
     expect(quotaState({ ...q, token_quota_used: 80 })).toBe('near');
     expect(quotaState({ ...q, token_quota_used: 105 })).toBe('exhausted');
     expect(quotaRemaining({ ...q, token_quota_used: 105 })).toBe(0);
-  });
-  it('does not invent a percentage for missing or zero previous periods', () => {
-    expect(percentChange(100, undefined)).toBeNull();
-    expect(percentChange(100, 0)).toBeNull();
-    expect(percentChange(150, 100)).toBe(50);
   });
 });
 

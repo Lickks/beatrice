@@ -25,11 +25,10 @@ type Row = Totals & {
   kind: string;
   current: boolean;
   quota?: QuotaMember;
-  difference?: number;
   engine?: string;
 };
 type View = 'members' | 'ai' | 'models' | 'engines';
-type Order = 'tokens' | 'delta' | 'quota';
+type Order = 'tokens' | 'quota';
 const PAGE_SIZE = 8;
 const heading =
   'whitespace-nowrap px-3 py-1.5 text-right text-12 font-medium text-[var(--text-secondary)]';
@@ -42,23 +41,18 @@ function formatShare(percent: number, digits: number) {
 }
 
 function accountRows(quotas: Quotas | null, history: History | null): Row[] {
-  const previous = new Map(history?.previous?.members.map((m) => [m.account_key, m]));
-  const current = new Map(history?.current.members.map((m) => [m.account_key, m]));
   const rows = new Map<string, Row>();
-  for (const [key, m] of [...previous, ...current]) {
-    const now = current.get(key);
+  for (const m of history?.current.members ?? []) {
+    const key = m.account_key;
     rows.set(key, {
       key,
       name: m.name,
       userId: m.user_id ?? undefined,
       kind: m.kind,
       current: m.current,
-      total_tokens: now?.total_tokens ?? 0,
-      turns: now?.turns ?? 0,
-      total_cost_usd: now?.total_cost_usd,
-      difference: history?.previous
-        ? (now?.total_tokens ?? 0) - (previous.get(key)?.total_tokens ?? 0)
-        : undefined,
+      total_tokens: m.total_tokens ?? 0,
+      turns: m.turns ?? 0,
+      total_cost_usd: m.total_cost_usd,
     });
   }
   for (const quota of quotas?.members ?? []) {
@@ -70,9 +64,6 @@ function accountRows(quotas: Quotas | null, history: History | null): Row[] {
       userId: key,
       kind: 'human',
       current: true,
-      difference: history?.previous
-        ? (current.get(key)?.total_tokens ?? 0) - (previous.get(key)?.total_tokens ?? 0)
-        : undefined,
       quota,
     });
   }
@@ -108,7 +99,6 @@ export function NodeUsageTable({
   quotas,
   quotaLoading,
   historyLoading,
-  comparison,
   period,
   onSelect,
 }: {
@@ -116,7 +106,6 @@ export function NodeUsageTable({
   quotas: Quotas | null;
   quotaLoading: boolean;
   historyLoading: boolean;
-  comparison: string | null;
   period: string;
   onSelect: (person: UsagePerson) => void;
 }) {
@@ -163,11 +152,9 @@ export function NodeUsageTable({
         (filter === 'unavailable' && quotaMissing(r))),
   );
   const sort =
-    order === 'delta' && comparison && accounts
-      ? (r: Row) => r.difference ?? 0
-      : order === 'quota' && showQuota
-        ? (r: Row) => utilization(r.quota)
-        : (r: Row) => r.total_tokens ?? 0;
+    order === 'quota' && showQuota
+      ? (r: Row) => utilization(r.quota)
+      : (r: Row) => r.total_tokens ?? 0;
   rows.sort((a, b) => sort(b) - sort(a) || a.name.localeCompare(b.name, i18n.language));
   const last = Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1);
   const index = Math.min(page, last);
@@ -273,7 +260,7 @@ export function NodeUsageTable({
                 </th>
                 <th
                   scope="colgroup"
-                  colSpan={2 + Number(!!comparison) + Number(visibleCost)}
+                  colSpan={2 + Number(visibleCost)}
                   className="border-l border-[var(--border-default)] px-3 pt-2 text-left text-13 font-medium"
                 >
                   {t('nodeUsage.history')}{' '}
@@ -318,20 +305,6 @@ export function NodeUsageTable({
               >
                 {header(t(accounts ? 'nodeUsage.tokensAndShare' : 'nodeUsage.tokens'), 'tokens')}
               </th>
-              {comparison && accounts && (
-                <th
-                  scope="col"
-                  className={heading}
-                  aria-sort={order === 'delta' ? 'descending' : undefined}
-                  title={
-                    t('nodeUsage.delta') +
-                    ' · ' +
-                    t('nodeUsage.compareDates', { dates: comparison })
-                  }
-                >
-                  {header(t('nodeUsage.changeVsDates', { dates: comparison }), 'delta')}
-                </th>
-              )}
               <th scope="col" className={heading}>
                 {t(accounts ? 'nodeUsage.turns' : 'nodeUsage.share')}
               </th>
@@ -459,12 +432,6 @@ export function NodeUsageTable({
                       <span className={hint + ' ml-2'}>{formatShare(share, 1)}</span>
                     )}
                   </td>
-                  {comparison && accounts && (
-                    <td className={cn(cell, !row.difference && 'text-[var(--text-tertiary)]')}>
-                      {row.difference && row.difference > 0 ? '+' : ''}
-                      {usageTokens(row.difference)}
-                    </td>
-                  )}
                   <td className={cn(cell, accounts && !row.turns && 'text-[var(--text-tertiary)]')}>
                     {accounts
                       ? history

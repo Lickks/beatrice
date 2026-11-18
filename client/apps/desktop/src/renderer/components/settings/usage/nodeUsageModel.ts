@@ -55,9 +55,6 @@ export function quotaState(q: QuotaMember): QuotaState {
   if (q.token_quota_used >= q.token_quota_limit) return 'exhausted';
   return q.token_quota_used / q.token_quota_limit >= 0.8 ? 'near' : 'available';
 }
-export function percentChange(current: number, previous: number | undefined): number | null {
-  return previous == null || previous === 0 ? null : ((current - previous) / previous) * 100;
-}
 export function quotaRemaining(q: QuotaMember): number | null {
   return quotaState(q) !== 'unavailable' &&
     q.available &&
