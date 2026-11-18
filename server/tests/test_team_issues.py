@@ -579,3 +579,15 @@ def test_each_field_edit_bumps_revision_and_timeline_keeps_order() -> None:
     entries = e.req("GET", f"/issues/{issue['id']}/timeline").json()["result"]["entries"]
     assert [x["action"] for x in entries if x["type"] == "activity"] == [
         "created", "title_changed", "status_changed", "priority_changed", "assignee_changed"]
+
+
+def test_slow_issue_list_logs_phases_under_its_request_id(monkeypatch, caplog) -> None:
+    from awb_cp.team import issues
+
+    env = Env()
+    monkeypatch.setattr(issues, "ISSUE_LIST_SLOW_SEC", 0)
+    response = env.h.client.get(f"/team/v1/spaces/{env.space}/issues", headers=env.alice["headers"])
+    assert response.status_code == 200
+    request_id = response.headers["x-request-id"]
+    line = next(r.message for r in caplog.records if f"request_id={request_id}" in r.message)
+    assert all(field in line for field in ("before_handler_ms=", "checkout_ms=", "sql_ms=", "assembly_ms=", "json_ms="))
