@@ -74,10 +74,15 @@ describe('parseRangeHeader', () => {
     });
   });
 
-  it('classifies out-of-range as unsatisfiable (not null)', () => {
+  it('clamps a satisfiable range to the end of the file', () => {
     expect(parseRangeHeader('bytes=0-9999', 1000)).toEqual({
-      kind: 'unsatisfiable',
+      kind: 'range',
+      start: 0,
+      end: 999,
     });
+  });
+
+  it('classifies out-of-range as unsatisfiable (not null)', () => {
     expect(parseRangeHeader('bytes=500-100', 1000)).toEqual({
       kind: 'unsatisfiable',
     });

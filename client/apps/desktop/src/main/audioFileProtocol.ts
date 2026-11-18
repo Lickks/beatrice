@@ -120,12 +120,13 @@ export function parseRangeHeader(
     end = totalSize - 1;
   } else if (startStr !== '') {
     start = parseInt(startStr, 10);
-    end = endStr === '' ? totalSize - 1 : parseInt(endStr, 10);
-    if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+    const requestedEnd = endStr === '' ? totalSize - 1 : parseInt(endStr, 10);
+    if (!Number.isFinite(start) || !Number.isFinite(requestedEnd)) return null;
+    end = Math.min(requestedEnd, totalSize - 1);
   } else {
     return null;
   }
-  if (start > end || start >= totalSize || end >= totalSize) {
+  if (start > end || start >= totalSize) {
     return { kind: 'unsatisfiable' };
   }
   return { kind: 'range', start, end };

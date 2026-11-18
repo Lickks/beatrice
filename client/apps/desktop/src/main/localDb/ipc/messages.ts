@@ -1973,7 +1973,12 @@ async function hydrateLegacyUserTurnCosts(history: Message[]): Promise<Message[]
           and(eq(messages.createdAt, oldestCreatedAtMs), lt(messageRowid, oldestOnPage.rowid)),
         )
       : lt(messages.createdAt, oldestCreatedAtMs);
-  const priorUser = await db
+  const pageStartsWithUser = oldestOnPage.role === 'user'
+    && oldestOnPage.agentMeta?.autoResume !== true
+    && oldestOnPage.rowid != null;
+  const priorUser = pageStartsWithUser
+    ? [{ createdAt: oldestCreatedAtMs, rowid: oldestOnPage.rowid }]
+    : await db
     .select({
       createdAt: messages.createdAt,
       rowid: messageRowid,

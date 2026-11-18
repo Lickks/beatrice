@@ -411,7 +411,7 @@ function isCleanSuccess(exit: {
   signal: string | null;
   reason?: string | null;
 }): boolean {
-  return exit.code === 0 && !exit.signal && !exit.reason;
+  return exit.code === 0 && (!exit.signal || exit.signal === '0') && !exit.reason;
 }
 
 function parseError(err: unknown): RuntimeError {
@@ -441,7 +441,7 @@ function ExitedOverlay({
   const message =
     exit.reason === 'capacity'
       ? t('rightSidebar.terminal.reclaimedByCapacity')
-      : exit.signal
+      : exit.signal && exit.signal !== '0'
         ? t('rightSidebar.terminal.processKilled', { signal: exit.signal })
         : t('rightSidebar.terminal.processExited', { code: exit.code ?? 0 });
   return (
