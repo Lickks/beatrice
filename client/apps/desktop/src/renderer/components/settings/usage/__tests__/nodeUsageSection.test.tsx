@@ -149,7 +149,7 @@ it('does not assign a digital employee an independent member budget', async () =
   expect(screen.queryByRole('button', { name: 'Digital colleague' })).toBeNull();
 });
 
-it('ignores earlier report data and paginates the same member list', async () => {
+it('ignores earlier report data and shows all members in the same table', async () => {
   const extra = Array.from({ length: 9 }, (_, i) => ({
     ...quotas.members[0],
     user_id: 'x' + i,
@@ -181,8 +181,7 @@ it('ignores earlier report data and paginates the same member list', async () =>
   expect(screen.queryByRole('columnheader', { name: /changeVsDates/ })).toBeNull();
   expect(screen.queryByText('Former member')).toBeNull();
   expect(screen.getAllByRole('table')).toHaveLength(2);
-  expect(screen.queryByRole('button', { name: 'Extra 8' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'nodeUsage.nextPage' }));
+  expect(screen.queryByRole('button', { name: 'nodeUsage.nextPage' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Extra 8' })).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Alice' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Alice' })).toBeTruthy();
 });

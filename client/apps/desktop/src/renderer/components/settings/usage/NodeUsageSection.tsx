@@ -131,7 +131,7 @@ export function NodeUsageSection({
             />
           )}
           {(report || quotas) && (
-            <NodeUsageTable key={range} history={report} quotas={quotas} today={report?.end_date ?? today} range={range} onSelect={selectMember} />
+            <NodeUsageTable history={report} quotas={quotas} today={report?.end_date ?? today} range={range} onSelect={selectMember} />
           )}
         </UsageHistoryCard>
       ) : null}

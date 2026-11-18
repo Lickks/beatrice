@@ -1,8 +1,7 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Avatar } from '@/components/avatar/Avatar';
-import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { QuotaBar } from '@/components/status/QuotaBar';
 import { formatQuotaResetAt } from '@/components/status/usageCardModel';
 import { formatUsagePercent } from './formatUsagePercent';
@@ -11,9 +10,7 @@ import {
   quotaRemaining, quotaState, usageTokens, type History, type QuotaMember, type Quotas,
 } from './nodeUsageModel';
 
-const PAGE_SIZE = 8;
-const header = 'whitespace-nowrap border-b border-[var(--border-default)] pb-2 pl-3 text-right text-12 font-medium text-[var(--text-secondary)]';
-const cell = 'whitespace-nowrap border-b border-[var(--border-default)] py-2 pl-3 text-right text-13 tabular-nums';
+import { FIRST_COL_CLASS, TD_CLASS, TH_CLASS } from './usageTableClasses';
 
 function MemberQuota({ quota, reset }: { quota?: QuotaMember; reset: string | null }) {
   const { t } = useTranslation();
@@ -25,12 +22,12 @@ function MemberQuota({ quota, reset }: { quota?: QuotaMember; reset: string | nu
   const remaining = quotaRemaining(quota)!;
   const usedPercent = 100 - (remaining / limit) * 100;
   return (
-    <div className="ml-auto flex w-44 flex-col gap-1">
-      <div className="flex items-baseline justify-between gap-2">
-        <span>{usageTokens(remaining)} / {usageTokens(limit)}</span>
-        <span className="text-12 text-[var(--text-secondary)]">{Math.round(100 - usedPercent)}%</span>
+    <div className="flex flex-col">
+      <div className="flex items-center gap-2">
+        <span className="flex-1">{usageTokens(remaining)} / {usageTokens(limit)}</span>
+        <QuotaBar size="mini" usedPercent={usedPercent} showRemaining ariaLabel={t('nodeUsage.memberQuotaLabel', { name: quota.name })} />
+        <span className="w-8 text-right text-12 text-[var(--text-secondary)]">{Math.round(100 - usedPercent)}%</span>
       </div>
-      <QuotaBar usedPercent={usedPercent} showRemaining ariaLabel={t('nodeUsage.memberQuotaLabel', { name: quota.name })} />
       {reset && <span className="text-12 text-[var(--text-secondary)]">{t('nodeUsage.resetsAt', { time: reset })}</span>}
     </div>
   );
@@ -46,7 +43,6 @@ export function NodeUsageTable({
   onSelect: (id: string, name: string) => void;
 }) {
   const { t, i18n } = useTranslation();
-  const [page, setPage] = useState(0);
   const quotasById = new Map(quotas?.members.map(quota => [quota.user_id, quota]));
   const rows = new Map<string, { name: string; userId: string | null; tokens: number }>();
   for (const member of history?.current.members ?? []) {
@@ -63,9 +59,6 @@ export function NodeUsageTable({
     sum + (isUsageDayInRange(point.day, today, range) ? point.total_tokens ?? 0 : 0), 0);
   const sorted = [...rows.entries()].sort(([, a], [, b]) =>
     b.tokens - a.tokens || a.name.localeCompare(b.name, i18n.language));
-  const last = Math.max(0, Math.ceil(sorted.length / PAGE_SIZE) - 1);
-  const index = Math.min(last, page);
-  const start = index * PAGE_SIZE;
   const now = Date.now();
   const resets = new Set(quotas?.members.flatMap(quota =>
     quota.token_quota_resets_at != null ? [quota.token_quota_resets_at] : []));
@@ -77,67 +70,55 @@ export function NodeUsageTable({
   }
 
   return (
-    <>
-      <div className="overflow-x-auto">
-        <table className="w-full border-collapse">
-          <thead>
-            <tr>
-              <th scope="col" className={header + ' w-full min-w-24 pl-0 text-left'}>{t('nodeUsage.member')}</th>
-              <th scope="col" className={header}>{t('nodeUsage.tokens')}</th>
-              <th scope="col" className={header}>{t('nodeUsage.share')}</th>
-              <th scope="col" className={header}>
-                {t('nodeUsage.fiveHourQuota')}
-                {commonReset && (
-                  <span className="ml-2 font-normal text-[var(--text-tertiary)]">
-                    {t('nodeUsage.resetsAt', { time: commonReset })}
-                  </span>
-                )}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {sorted.slice(start, start + PAGE_SIZE).map(([key, member]) => {
-              const quota = member.userId ? quotasById.get(member.userId) : undefined;
-              const reset = commonReset ? null : formatQuotaResetAt(quota?.token_quota_resets_at ?? null, now, i18n.language);
-              return (
-                <tr key={key}>
-                  <td className={cell + ' pl-0 text-left'}>
-                    <div className="flex min-w-0 items-center gap-2">
-                      <Avatar kind="member" size="sm" name={member.name} avatar={member.userId ? history?.avatars[member.userId] : null} />
-                      {member.userId ? (
-                        <button
-                          type="button"
-                          className="max-w-52 truncate text-left hover:underline"
-                          title={member.name}
-                          onClick={() => onSelect(member.userId!, member.name)}
-                        >
-                          {member.name}
-                        </button>
-                      ) : <span className="max-w-52 truncate" title={member.name}>{member.name}</span>}
-                    </div>
-                  </td>
-                  <td className={cell}>{history ? usageTokens(member.tokens) : '—'}</td>
-                  <td className={cell + ' text-[var(--text-tertiary)]'}>
-                    {history ? formatUsagePercent(total ? member.tokens / total : 0) : '—'}
-                  </td>
-                  <td className={cell}><MemberQuota quota={quota} reset={reset} /></td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-      {last > 0 && (
-        <div className="mt-2 flex items-center justify-end gap-2 text-12 text-[var(--text-secondary)]">
-          {t('nodeUsage.pageCount', { from: start + 1, to: Math.min(start + PAGE_SIZE, sorted.length), total: sorted.length })}
-          <Button size="xs" variant="secondary" tone="quiet" disabled={index === 0} aria-label={t('nodeUsage.previousPage')} onClick={() => setPage(index - 1)}>
-            <ChevronLeft size={14} />
-          </Button>
-          <Button size="xs" variant="secondary" tone="quiet" disabled={index === last} aria-label={t('nodeUsage.nextPage')} onClick={() => setPage(index + 1)}>
-            <ChevronRight size={14} />
-          </Button>
-        </div>
-      )}
-    </>
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse">
+        <thead>
+          <tr>
+            <th scope="col" className={cn(TH_CLASS, FIRST_COL_CLASS, 'text-left')}>{t('nodeUsage.member')}</th>
+            <th scope="col" className={TH_CLASS}>{t('nodeUsage.tokens')}</th>
+            <th scope="col" className={TH_CLASS}>{t('nodeUsage.share')}</th>
+            <th scope="col" className={cn(TH_CLASS, 'min-w-44 text-left')}>
+              {t('nodeUsage.fiveHourQuota')}
+              {commonReset && (
+                <span className="ml-2 font-normal text-[var(--text-tertiary)]">
+                  {t('nodeUsage.resetsAt', { time: commonReset })}
+                </span>
+              )}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {sorted.map(([key, member]) => {
+            const quota = member.userId ? quotasById.get(member.userId) : undefined;
+            const reset = commonReset ? null : formatQuotaResetAt(quota?.token_quota_resets_at ?? null, now, i18n.language);
+            const share = total ? member.tokens / total : 0;
+            return (
+              <tr key={key}>
+                <td className={cn(TD_CLASS, FIRST_COL_CLASS, 'text-left')}>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Avatar kind="member" size="sm" name={member.name} avatar={member.userId ? history?.avatars[member.userId] : null} />
+                    {member.userId ? (
+                      <button
+                        type="button"
+                        className="max-w-52 truncate text-left hover:underline"
+                        title={member.name}
+                        onClick={() => onSelect(member.userId!, member.name)}
+                      >
+                        {member.name}
+                      </button>
+                    ) : <span className="max-w-52 truncate" title={member.name}>{member.name}</span>}
+                  </div>
+                </td>
+                <td className={TD_CLASS}>{history ? usageTokens(member.tokens) : '—'}</td>
+                <td className={cn(TD_CLASS, 'text-[var(--text-tertiary)]')}>
+                  {history ? (share > 0 && share < 0.001 ? '<0.1%' : formatUsagePercent(share)) : '—'}
+                </td>
+                <td className={cn(TD_CLASS, 'text-left')}><MemberQuota quota={quota} reset={reset} /></td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
