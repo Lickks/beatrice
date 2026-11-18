@@ -1,3 +1,4 @@
+import '@/styles/chatContentDirection.css';
 /**
  * HookTaskCard
  * ---------------------------------------------------------------------------
@@ -81,7 +82,7 @@ export default function HookTaskCard({ im, userText, threadContext }: HookTaskCa
 
       {/* Body: 用户实际提问 */}
       <div className="px-[14px] pb-[12px] flex flex-col gap-2">
-        <div className="text-14 leading-[1.6] text-[var(--text-primary)] whitespace-pre-wrap break-words">
+        <div className="chat-content-text text-14 leading-[1.6] text-[var(--text-primary)] whitespace-pre-wrap break-words">
           {userText}
         </div>
 
@@ -95,7 +96,7 @@ export default function HookTaskCard({ im, userText, threadContext }: HookTaskCa
               className={cn(
                 'flex items-center gap-1.5 w-fit cursor-pointer',
                 'text-12 font-medium text-[var(--text-tertiary)]',
-                'hover:text-[var(--text-secondary)] transition-colors focus:outline-none',
+                'hover:text-[var(--text-secondary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
               )}
             >
               <ChevronRight

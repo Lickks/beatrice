@@ -59,6 +59,7 @@ const store = new Map<string, SessionViewMemory>();
 // The render window differs from the scroll restore snapshot. Each mounted
 // pane has its own boundary, and a pane that unmounts cannot reserve old rows.
 const renderWindowFloors = new Map<string, Map<symbol, string | null>>();
+const NO_RENDER_WINDOW_FLOORS: readonly (string | null)[] = [];
 
 export function registerRenderWindowFloor(
   sessionId: string,
@@ -78,9 +79,9 @@ export function registerRenderWindowFloor(
 }
 
 export function readRenderWindowFloors(sessionId: string): readonly (string | null)[] {
-  return [...(renderWindowFloors.get(sessionId)?.values() ?? [])];
+  const floors = renderWindowFloors.get(sessionId);
+  return floors ? [...floors.values()] : NO_RENDER_WINDOW_FLOORS;
 }
-
 
 export function saveSessionScroll(sessionId: string, snapshot: SessionScrollSnapshot): void {
   const previous = store.get(sessionId);

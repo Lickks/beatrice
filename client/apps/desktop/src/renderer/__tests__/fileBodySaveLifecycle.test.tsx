@@ -28,7 +28,7 @@ vi.mock('@/components/markdown/MermaidSourceEditor', () => ({ MermaidSourceEdito
 vi.mock('@/components/markdown/MarkdownImageLightboxHost', () => ({ MarkdownImageLightboxHost: () => null }));
 vi.mock('@/components/chat/SelectionQuoteButton', () => ({ SelectionQuoteButton: () => null }));
 vi.mock('../features/cc-agent/workdir-browse/DrawioPreview', () => ({ DrawioPreview: () => null }));
-vi.mock('../features/cc-agent/workdir-browse/ImagePreview', () => ({ ImagePreview: () => null }));
+vi.mock('../features/cc-agent/workdir-browse/ImagePreview', () => ({ ImagePreview: ({ sourceUrl }: { sourceUrl: string }) => <span data-testid="svg-preview">{sourceUrl}</span> }));
 vi.mock('../features/cc-agent/workdir-browse/PdfPreview', () => ({ PdfPreview: () => null }));
 vi.mock('../features/cc-agent/workdir-browse/OpenInSystemActions', () => ({ OpenInSystemActions: () => null }));
 vi.mock('../features/cc-agent/workdir-browse/UnrenderablePlaceholder', () => ({ UnrenderablePlaceholder: () => null }));
@@ -49,6 +49,17 @@ function Host({ workdir = 'awb://one', file = 'note.txt', handle, saved }: { wor
   return <FileBodyView ref={handle} workdir={workdir} remoteHostId="awb" relPath={file} content={{ ...data, relPath: file }} onSaved={(next) => { saved(next); setData({ ...next, kind: 'text', relPath: file }); }} />;
 }
 describe('FileBodyView uses the save coordinator with real React lifecycle', () => {
+  it('defaults SVG to an inert image and retains unsaved edits when switching views', async () => {
+    render(<Host file="diagram.svg" handle={createRef<FileBodyHandle>()} saved={vi.fn()} />);
+    expect(screen.getByTestId('svg-preview').textContent).toBe('data:image/svg+xml;charset=utf-8,before');
+    fireEvent.click(screen.getByRole('button', { name: 'attachmentPreview.source' }));
+    await edit('<svg />');
+    fireEvent.click(screen.getByRole('button', { name: 'attachmentPreview.rendered' }));
+    expect(screen.getByTestId('svg-preview').textContent).toContain('%3Csvg%20%2F%3E');
+    fireEvent.click(screen.getByRole('button', { name: 'attachmentPreview.source' }));
+    expect((screen.getByLabelText('editor') as HTMLTextAreaElement).value).toBe('<svg />');
+  });
+
   it('a successful old response cannot replace input typed while saving', async () => {
     const done = delayedWrite(); const handle = createRef<FileBodyHandle>(); const saved = vi.fn();
     render(<Host handle={handle} saved={saved} />); await edit('A');

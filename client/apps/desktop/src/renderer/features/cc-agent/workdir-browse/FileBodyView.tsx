@@ -1,4 +1,5 @@
 import { ErrorNotice } from '@/components/ui/error-notice';
+import { Button } from '@/components/ui/button';
 /**
  * FileBodyView — middle pane of the workdir-browse view.
  *
@@ -360,6 +361,10 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   // 可编辑条件:文本 + 未截断 + 有 relPath。Truncated 文件保存会把后半段截掉,
   // 直接禁掉编辑入口,避免数据丢失陷阱。
   const canEdit = allowEdit && relPath !== null && isText && !isTruncated;
+  const isSvg = isText && !isTruncated && relPath !== null &&
+    /\.svg$/i.test(relPath) && !isDrawioPath(relPath);
+  const [svgSource, setSvgSource] = useState(false);
+  const showSvgPreview = isSvg && !svgSource && !barVisible && !jumpQuery;
   // markdown / 其它文本 / 代码文件都走"永远编辑态",
   // 省掉 Pencil/Check 按钮。
   // 这两个 flag 在多个 effect 和 render 分支里共用,统一在这里推一次。
@@ -992,6 +997,15 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
             保存通过 Ctrl+S 或右键菜单,UI 更干净。
           z-10 确保浮在内容上。 */}
       <div className="absolute right-[18px] top-[14px] z-10 flex items-center gap-2">
+        {isSvg && !barVisible && (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setSvgSource((source) => !source)}
+          >
+            {t(svgSource ? 'attachmentPreview.rendered' : 'attachmentPreview.source')}
+          </Button>
+        )}
         {!barVisible && canEdit && !isMarkdown && (alwaysEdit ? dirty || saving : editMode) && (
           <EditingChip dirty={dirty} compact={alwaysEdit} saving={saving} />
         )}
@@ -1036,7 +1050,20 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
         // 注意:不 remount 时 initialValue 只在首次 mount 生效 —— 这正是想要
         // 的:用户编辑期间外部 onSaved 回调触发 content 刷新不会把编辑器内容
         // 冲掉。文件切换(relPath 变)时 key 变化仍会 remount,无影响。
-        <div className="flex min-h-0 flex-1 flex-col">
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          {showSvgPreview && (
+            <div className="absolute inset-0">
+              <ImagePreview
+                workdir={workdir}
+                relPath={relPath}
+                size={content.size}
+                mtimeMs={content.mtimeMs}
+                sourceUrl={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+                  dirty ? latestEditorValueRef.current ?? content.content : content.content,
+                )}`}
+              />
+            </div>
+          )}
           {content.truncated && (
             // editContainerCls 现在不带 px(为了让 cm-scroller 拉满到右边沿),
             // 这里 banner 自己补 px-[30px] 让左右内边距和 .cm-content 对齐。
@@ -1052,7 +1079,8 @@ const FileBodyViewForFile = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
             </div>
           )}
           <div
-            className={editContainerCls}
+            className={cn(editContainerCls, showSvgPreview && 'invisible')}
+            aria-hidden={showSvgPreview || undefined}
             onContextMenu={(e) => {
               // 表格 widget 有自己的结构操作菜单;其它 Markdown 区域继续给
               // 文档级"插入表格",非 Markdown 给"保存"。
@@ -1369,7 +1397,8 @@ function CachedFileBody({
   /** 缓存副本超 READ_CACHED 32MB 显示上限被截断:顶部提示,别让局部当全量。 */
   const [textTruncated, setTextTruncated] = useState(false);
   const [probed, setProbed] = useState(false);
-  const isImg = isImagePath(stat.relPath);
+  const requestedSvg = /\.svg$/i.test(stat.relPath) && !isDrawioPath(stat.relPath);
+  const isImg = isImagePath(stat.relPath) && !requestedSvg;
   const isPdf = isPdfPath(stat.relPath);
   const isVideo = isPlayableVideoPath(stat.relPath);
   // 载入缓存副本(读盘 + IPC + 首次渲染)对 30MB 级文本是秒级的,同样走
@@ -1389,6 +1418,8 @@ function CachedFileBody({
         setTextTruncated(res.truncated === true);
       }
       setProbed(true);
+    }).catch(() => {
+      if (!cancelled) setProbed(true);
     });
     return () => {
       cancelled = true;
@@ -1411,6 +1442,17 @@ function CachedFileBody({
         actions={<OpenInSystemActions absPath={cachePath} folderPath={cacheDir} className="shrink-0" />}
       />
     );
+  }
+  if (requestedSvg && text !== null && !textTruncated) {
+    return <FileBodyView
+      workdir={cacheDir}
+      relPath={cacheBase}
+      content={{ kind: 'text', relPath: cacheBase, content: text, size: stat.size, mtimeMs: stat.mtimeMs, truncated: false }}
+      allowEdit={false}
+    />;
+  }
+  if (requestedSvg && probed) {
+    return <ImagePreview workdir={cacheDir} relPath={cacheBase} size={stat.size} mtimeMs={stat.mtimeMs} />;
   }
   if (text !== null) {
     return (

@@ -2177,7 +2177,7 @@ export function ChatInput({
     editable: !composerTypingLocked,
     extensions: [
       Document,
-      Paragraph,
+      Paragraph.configure({ HTMLAttributes: { dir: 'auto' } }),
       Text,
       ComposerListItem,
       ComposerBulletList,
@@ -3555,13 +3555,19 @@ export function ChatInput({
   // Slash commands — palette refactor 后改成 loadAllCommands 一次性拉三源(desktop +
   // agent-builtin + agent-skill); 内部并发, mergeCommands 按优先级合并去重。
   // paletteAgentKind / isRemoteSession 已在 agentKind 旁提前声明(防 TDZ)。
-  const slashContextReady = !sessionId || runtimeAgentKind != null;
-  const slashWorkingDir = sessionId ? initialWorkingDir : workingDir;
+  const slashContextReady = !sessionId || (runtimeAgentKind != null && initialWorkingDir !== undefined);
+  const slashScope = sessionId ? initialWorkingDir : workingDir;
+  const slashWorkingDir = isAwbProductModeEnabled()
+    ? reconstructSshProjectWorkingDir(slashScope, remoteHostId, deviceLinkDeviceId) ?? slashScope
+    : slashScope;
+  const skipSlashSkills = isRemoteSession &&
+    !isAwbBackedSession(slashWorkingDir, remoteHostId, deviceLinkDeviceId) &&
+    !deviceLinkDeviceId;
   const slashCommandContextKey = JSON.stringify([
     slashWorkingDir ?? null,
     slashContextReady,
     paletteAgentKind,
-    isRemoteSession,
+    skipSlashSkills,
     sessionId ?? null,
     deviceLinkDeviceId ?? null,
   ]);
@@ -3638,7 +3644,7 @@ export function ChatInput({
         slashWorkingDir,
         {
           ...opts,
-          skipAgentSkills: isRemoteSession && !isAwbSession,
+          skipAgentSkills: skipSlashSkills,
           sessionId,
         },
         deviceLinkDeviceId ?? undefined,
@@ -3664,8 +3670,7 @@ export function ChatInput({
       slashWorkingDir,
       slashContextReady,
       paletteAgentKind,
-      isRemoteSession,
-      isAwbSession,
+      skipSlashSkills,
       sessionId,
       deviceLinkDeviceId,
       slashCommandContextKey,

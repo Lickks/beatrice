@@ -14,6 +14,8 @@ export interface ImagePreviewProps {
   relPath: string;
   size: number;
   mtimeMs: number;
+  /** Already loaded SVG text, presented as an inert image URL. */
+  sourceUrl?: string;
   /**
    * 宿主会话 id:透传给 ImageLightbox 启用"发送到对话 / 标注"。不传(如远程
    * 会话缓存副本场景)时 lightbox 只提供查看/缩放/复制/另存。
@@ -21,12 +23,12 @@ export interface ImagePreviewProps {
   sessionId?: string;
 }
 
-export function ImagePreview({ workdir, relPath, size, mtimeMs, sessionId }: ImagePreviewProps) {
+export function ImagePreview({ workdir, relPath, size, mtimeMs, sourceUrl, sessionId }: ImagePreviewProps) {
   const { t } = useTranslation();
   const name = basename(relPath);
   const absPath = joinPath(workdir, relPath);
   const folderPath = joinPath(workdir, dirname(relPath));
-  const src = toLocalFileUrl(absPath);
+  const src = sourceUrl ?? toLocalFileUrl(absPath);
   // 点击图片 → 全屏 ImageLightbox(缩放/复制/另存/标注/发送到对话与聊天图
   // 一致)。此前这里是纯静态 <img>,是图片能力升级后唯一没接 lightbox 的入口。
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -65,7 +67,7 @@ export function ImagePreview({ workdir, relPath, size, mtimeMs, sessionId }: Ima
         {name} · {formatBytes(size)} ·{' '}
         {t('ccAgent.workdirBrowse.unrenderable.modifiedAt', { time: formatMtime(mtimeMs) })}
       </div>
-      <OpenInSystemActions absPath={absPath} folderPath={folderPath} className="shrink-0" />
+      {!sourceUrl && <OpenInSystemActions absPath={absPath} folderPath={folderPath} className="shrink-0" />}
     </div>
   );
 }
