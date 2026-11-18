@@ -282,7 +282,7 @@ def test_url_import_without_internet_says_so(monkeypatch) -> None:
 def test_copy_from_employee_workspace_is_owner_only() -> None:
     calls: list[tuple[str, dict]] = []
 
-    def node(_node_id: str, method: str, params: dict) -> Any:
+    def node(node_id: str, method: str, params: dict) -> Any:
         calls.append((method, params))
         if method == "team_skill_list_local":
             return {"skills": [{"name": "notes", "description": "N", "provider": "claude",
@@ -291,7 +291,7 @@ def test_copy_from_employee_workspace_is_owner_only() -> None:
             return {"name": "notes", "provider": "claude", "path": ".claude/skills/notes",
                     "content": "Take notes.", "files": [{"path": "t/a.md", "content": "A"},
                                                          {"path": "../evil", "content": "x"}]}
-        return {"ok": True}
+        return TeamHarness.default_node_handler(node_id, method, params)
 
     e = Env(node)
     emp = e.employee(e.bob)
@@ -313,7 +313,7 @@ def test_copy_from_employee_workspace_is_owner_only() -> None:
 def test_copy_from_my_solo_reads_my_own_home() -> None:
     calls: list[tuple[str, dict]] = []
 
-    def node(_node_id: str, method: str, params: dict) -> Any:
+    def node(node_id: str, method: str, params: dict) -> Any:
         calls.append((method, params))
         if method == "team_skill_list_local":
             return {"skills": [{"name": "notes", "description": "N", "provider": "agents",
@@ -321,7 +321,7 @@ def test_copy_from_my_solo_reads_my_own_home() -> None:
         if method == "team_skill_read_local":
             return {"name": "notes", "provider": "agents", "path": ".agents/skills/notes",
                     "content": "Take notes.", "files": [{"path": "t/a.md", "content": "A"}]}
-        return {"ok": True}
+        return TeamHarness.default_node_handler(node_id, method, params)
 
     e = Env(node)
     emp = e.employee(e.bob)
@@ -513,7 +513,9 @@ def test_skill_labels_are_separate_from_issue_labels() -> None:
 
 
 def test_disable_runtime_local_skill_per_employee() -> None:
-    def node(_node_id: str, method: str, params: dict) -> Any:
+    def node(node_id: str, method: str, params: dict) -> Any:
+        if method != "team_skill_list_local":
+            return TeamHarness.default_node_handler(node_id, method, params)
         return {"skills": [{"name": "notes", "description": "", "provider": "claude", "path": ".claude/skills/notes"},
                            {"name": "todo", "description": "", "provider": "agents", "path": ".agents/skills/todo"}]}
 

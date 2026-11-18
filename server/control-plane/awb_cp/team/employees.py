@@ -713,9 +713,9 @@ def create_from_body(ctx: TeamContext, session: Session, *, space_id: str, owner
         "custom_env_json": _env(body.get("custom_env")),
         "mcp_config_json": _mcp(body.get("mcp_config")),
     }
-    row = _create(ctx, session, space_id=space_id, owner_id=owner_id, fields=fields,
-                  skill_ids=_skill_ids(session, space_id, body.get("skill_ids")))
-    return row
+    skill_ids = _skill_ids(session, space_id, body.get("skill_ids"))
+    _require_model_listed(_model_catalog(ctx, owner_id, fields["engine"]), fields["model"])
+    return _create(ctx, session, space_id=space_id, owner_id=owner_id, fields=fields, skill_ids=skill_ids)
 
 
 def read_env(session: Session, row: tm.TeamEmployee, user_id: str) -> dict[str, str]:
@@ -950,10 +950,13 @@ def ensure_beatrice(ctx: TeamContext, space_id: str, user_id: str, body: dict[st
         existing = beatrice.find(session, space_id)
         if existing is not None:
             return existing.user_id, False
-    # 取默认模型要问节点，不占着事务
-    if not model:
+    # 取默认模型或校验显式模型都问节点，不占着事务
+    if model:
+        _require_model_listed(_model_catalog(ctx, user_id, engine), model)
+    else:
         model, effort = _default_model(ctx, user_id, engine)
     with ctx.session() as session:
+        require_member(session, space_id, user_id)
         row, created = _create_beatrice(ctx, session, space_id, user_id, engine=engine, language=language,
                                         model=model, effort=effort)
         return row.user_id, created
@@ -968,7 +971,9 @@ def ensure_beatrice_in(ctx: TeamContext, session: Session, *, space_id: str, own
     existing = beatrice.find(session, space_id)
     if existing is not None:
         return existing, False
-    if not model:
+    if model:
+        _require_model_listed(_model_catalog(ctx, owner_id, engine), model)
+    else:
         model, effort = _default_model(ctx, owner_id, engine)
     return _create_beatrice(ctx, session, space_id, owner_id, engine=engine, language=language, model=model,
                             effort=effort)
