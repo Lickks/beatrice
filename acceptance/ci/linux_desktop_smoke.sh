@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Run the same desktop acceptance cases in a disposable Linux desktop.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+
+run_in_container() {
+  if [[ "$1" == --prepare ]]; then
+    cd client
+    bun run install:deps
+    node scripts/ensure-deps.mjs
+    node scripts/ensure-dev-runtime-assets.mjs
+    bun run --filter desktop build:remote-bundles
+    return
+  fi
+
+  export AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL="$ACC_CP_URL"
+  export AWB_ACC_NO_BACKGROUND_THROTTLE=1 XDT_DEV_SAFE_STORAGE_BASIC=1
+  export ACC_APP_CHECKOUT="$PWD" ACC_CDP_URL=http://127.0.0.1:9222
+  export ACC_DEV_LOCK_DIR="$HOME/beatrice-dev.lock"
+
+  dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1000x24' bash -c '
+    cd client
+    bun run --filter desktop dev:remote --region=global --isolated=dev --no-sandbox
+  ' > /output/desktop.log 2>&1 &
+  desktop_pid=$!
+  local deadline=$((SECONDS + 180))
+  until node --input-type=module -e '
+    const targets = await fetch(process.env.ACC_CDP_URL + "/json/list", { signal: AbortSignal.timeout(1000) })
+      .then(r => r.json());
+    process.exit(targets.some(t => t.type === "page" && /^http:\/\/localhost:\d+\//.test(t.url)) ? 0 : 1);
+  ' >/dev/null 2>&1; do
+    if ! kill -0 "$desktop_pid" 2>/dev/null || (( SECONDS >= deadline )); then
+      echo 'Linux Beatrice-dev 主窗口未就绪，查看 desktop.log。' >&2
+      tail -n 60 /output/desktop.log >&2
+      return 3
+    fi
+    sleep 2
+  done
+
+  if [[ "$1" == --startup ]]; then
+    node --input-type=module -e '
+      const { attach } = await import("./acceptance/desktop/desktop.mjs");
+      const { browser, page } = await attach();
+      try {
+        await page.getByTestId("login-panel-awb").waitFor({ timeout: 60000 });
+      } finally {
+        await browser.close();
+      }
+    '
+    echo 'Linux Beatrice-dev 登录页已就绪。'
+    return
+  fi
+
+  # D-09 的 SSH 项目变体是现有周档。冒烟只跑 AWB 项目里的两个引擎。
+  export ACC_WEEKLY=0 ACC_CASE='(D-01|D-09|D-1362)'
+  export ACC_REPORT_PATH=/output/report.xml
+  bash acceptance/ci/desktop_test.sh acceptance/desktop/{chat,teamshell,zz-login}.test.mjs
+}
+
+if [[ "${1:-}" == --container ]]; then
+  trap '
+    if [[ -n "${desktop_pid:-}" ]]; then kill "$desktop_pid" 2>/dev/null || true; fi
+    if [[ -r /sys/fs/cgroup/memory.peak ]]; then cat /sys/fs/cgroup/memory.peak > /output/memory-peak-bytes; fi
+  ' EXIT
+  run_in_container "$2"
+  exit
+fi
+
+mode=${1:-run}
+case "$mode" in
+  --prepare|--startup|run) ;;
+  *) echo '用法：bash acceptance/ci/linux_desktop_smoke.sh [--prepare|--startup]' >&2; exit 2 ;;
+esac
+
+# 独立检出可缓存 workspace 依赖。不要让 lab 部署在试跑时切换这份源码。
+if [[ "$PWD" == "$(realpath -m "$HOME/beatrice-lab/repo")" ]]; then
+  echo '请在独立的 Linux 桌面验收检出里运行。' >&2
+  exit 2
+fi
+if [[ "$(uname -m)" != x86_64 ]]; then
+  echo 'Linux 桌面验收目前使用仓库里的 x86_64 原生模块。' >&2
+  exit 2
+fi
+
+locks="$HOME/.beatrice-locks"
+mkdir -p "$locks"
+exec 8>>"$locks/linux-desktop.lock"
+flock -w "${ACC_LOCK_WAIT:-1800}" 8 || { echo 'Linux 桌面验收正在运行，本次没跑。' >&2; exit 75; }
+
+image=beatrice-desktop-linux:acceptance
+if [[ "$mode" == --prepare ]]; then
+  docker build --build-arg "NPM_REGISTRY=${npm_config_registry:-https://registry.npmjs.org}" \
+    -t "$image" - < acceptance/ci/Dockerfile.linux-desktop
+fi
+
+cp_url=${ACC_CP_URL:-http://10.0.9.227:8787}
+if [[ "$mode" == run ]]; then
+  exec 9>>"$locks/lab.lock"
+  if ! flock -n 9; then
+    echo "lab 正被占用：$(cat "$locks/lab.owner" 2>/dev/null || echo 未知)" >&2
+    flock -w "${ACC_LOCK_WAIT:-1800}" 9 || { echo 'lab 一直被占用，本次没跑。' >&2; exit 75; }
+  fi
+  echo "客户端 $(git rev-parse --short HEAD)，lab $(git -C "$HOME/beatrice-lab/repo" rev-parse --short HEAD 2>/dev/null || echo 未知)"
+  echo "${ACC_LOCK_OWNER:-Linux 桌面冒烟}（$(date '+%m-%d %H:%M') 起）" > "$locks/lab.owner"
+  trap 'rm -f "$locks/lab.owner"' EXIT
+elif [[ "$mode" == --startup ]]; then
+  cp_url=http://127.0.0.1:1
+fi
+
+state="${ACC_LINUX_STATE_DIR:-$HOME/beatrice-desktop-linux}"
+reports="${ACC_LINUX_REPORT_DIR:-$state/runs}"
+mkdir -p "$state/cache" "$reports"
+out=$(mktemp -d "$reports/$(date '+%Y%m%d-%H%M%S').XXXXXX")
+echo "Linux 桌面日志和报告 $out"
+args=(--rm --init --user "$(id -u):$(id -g)" --memory "${ACC_LINUX_MEMORY:-2g}"
+  --memory-swap "${ACC_LINUX_MEMORY_SWAP:-4g}" --shm-size 256m
+  -v "$PWD:/workspace" -v "$out:/output" -v "$state/cache:/cache"
+  -w /workspace -e HOME=/tmp -e XDG_CACHE_HOME=/cache -e BUN_INSTALL_CACHE_DIR=/cache/bun
+  -e npm_config_registry -e npm_config_nodedir=/usr/local
+  -e "ACC_CP_URL=$cp_url" -e ACC_USER -e ACC_PASSWORD -e ACC_ADMIN_TOKEN -e ACC_TEAM_MODEL)
+docker run "${args[@]}" "$image" bash acceptance/ci/linux_desktop_smoke.sh --container "$mode"

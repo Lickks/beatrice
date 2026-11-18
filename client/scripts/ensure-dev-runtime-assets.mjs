@@ -6,11 +6,9 @@
  *   - Desktop runtime binaries (claude / codex / ripgrep): NOT in git/LFS anymore.
  *     Downloaded on demand from upstream (pinned version in tools/<kind>/latest.json)
  *     via ensure-agent-binaries.mjs into apps/<kind>-bin/<platform>/.
- *   - sqlite-vec native extension: still Git-LFS managed, but the desktop product
- *     surface is win32-x64 only, so native/sqlite-vec/win32-x64/vec0.dll is the
- *     only one that ships. The repo uses `lfs.fetchexclude=*` so it can remain a
- *     134-byte LFS pointer after a plain `git pull`; this guard fetches/checks
- *     out that file.
+ *   - sqlite-vec native extension: from native/sqlite-vec for the host platform.
+ *     The Windows DLL can remain an LFS pointer after a plain git pull; this
+ *     guard fetches/checks out the file when necessary.
  *
  * Without this, Electron fails much later with `spawn ENOEXEC` (missing CLI) or
  * `no such module: vec0` (pointer-only sqlite-vec).
@@ -38,28 +36,18 @@ const err = (msg) => console.error(`\x1b[31m[ensure-dev-runtime-assets]\x1b[0m $
 // 时会自动准备 Claude Code / Codex / ripgrep。
 const AGENT_KINDS = SUPPORTED_BINARY_KINDS;
 
-// 桌面端只发 win32-x64，随包的 sqlite-vec 扩展也只有这一份。
-const SQLITE_VEC_REL_PATH = path.posix.join(
-  'apps',
-  'desktop',
-  'native',
-  'sqlite-vec',
-  'win32-x64',
-  'vec0.dll',
-);
-
 function platformKey() {
   return `${process.platform}-${process.arch}`;
 }
 
-// 仍由 Git LFS 管理、需要校验/拉取的资产（当前只剩 sqlite-vec）
 function requiredLfsAssets() {
-  return [
-    {
-      label: 'sqlite-vec native extension',
-      relPath: SQLITE_VEC_REL_PATH,
-    },
-  ];
+  const platform = platformKey();
+  const file = { 'win32-x64': 'vec0.dll', 'linux-x64': 'vec0.so' }[platform];
+  if (!file) return [];
+  return [{
+    label: 'sqlite-vec native extension',
+    relPath: path.posix.join('apps', 'desktop', 'native', 'sqlite-vec', platform, file),
+  }];
 }
 
 function readPrefix(absPath) {
