@@ -11,6 +11,8 @@
  *  - Codex:error 事件只有 `data.message` 文本,限流靠文本匹配(无结构化 tag)。
  */
 
+import { isClaudeUsageLimitMessage } from '@cindy/maker-shared/error-redaction';
+
 /** turn error 的 data 是否表示"账号用量/限流"。 */
 export function classifyTurnUsageLimit(data: unknown): boolean {
   if (!data || typeof data !== 'object') return false;
@@ -26,7 +28,7 @@ export function classifyTurnUsageLimit(data: unknown): boolean {
   if (d.errorStatus === 429 || d.errorStatus === 529) return true;
   // Codex / 兜底:文本匹配。
   const msg = typeof d.message === 'string' ? d.message : '';
-  return /rate.?limit|usage.?limit|quota|too\s*many\s*requests/i.test(msg);
+  return isClaudeUsageLimitMessage(msg) || /rate.?limit|usage.?limit|quota|too\s*many\s*requests/i.test(msg);
 }
 
 /**

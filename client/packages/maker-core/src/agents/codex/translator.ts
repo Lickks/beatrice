@@ -66,6 +66,7 @@ import type {
   ReasoningSummaryPartAddedNotification,
   ReasoningTextDeltaNotification,
   AccountRateLimitsUpdatedNotification,
+  CodexErrorInfo,
 } from './app-server/protocol.js';
 
 // ── 共享 runtime 状态 ────────────────────────────────────────────────────────
@@ -357,6 +358,7 @@ export interface CodexTranslateContext {
    * 缺省 = 不回调 (makerMemoryEnabled 关时 agent 不注入)。
    */
   onCompactBoundary?: () => void;
+  compactTrigger?: 'auto' | 'manual';
   /**
    * 服务过载错误的重投接管钩子 (由 agent 层注入)。
    *
@@ -548,6 +550,66 @@ export function isAuthRelatedErrorMessage(message: string, errorStatus?: number)
     .test(message);
 }
 
+type CodexErrorInput = {
+  message?: string;
+  additionalDetails?: unknown;
+  codexErrorInfo?: CodexErrorInfo | null;
+};
+
+export const CODEX_MODEL_UNAVAILABLE_REASON = 'model_unavailable';
+export const CODEX_MODEL_UNAVAILABLE_MESSAGE =
+  '[MODEL_SELECTION_UNAVAILABLE] The selected model is unavailable for this connection. Choose another available model and retry.';
+
+function readCodexTransportStatus(info: CodexErrorInfo | null | undefined): number | undefined {
+  const tag = codexErrorInfoTag(info);
+  if (!info || typeof info !== 'object' || !(
+    tag === 'httpConnectionFailed' ||
+    tag === 'responseStreamConnectionFailed' ||
+    tag === 'responseStreamDisconnected' ||
+    tag === 'responseTooManyFailedAttempts'
+  )) return undefined;
+  const status: unknown = Object.values(info)[0]?.httpStatusCode;
+  return typeof status === 'number' && Number.isInteger(status) ? status : undefined;
+}
+
+export function readCodexGatewayFailureStatus(info: CodexErrorInfo | null | undefined): number | undefined {
+  const status = readCodexTransportStatus(info);
+  return status === 502 || status === 503 || status === 504 ? status : undefined;
+}
+
+function hasModelRejection(text: string, status: number | undefined): boolean {
+  if (status === 403 && /\buser not allowed to access model\b/i.test(text)) return true;
+  if (status !== 403 && /\bThe '[^'\r\n]{1,128}' model is not supported when using Codex with a ChatGPT account\b/i.test(text)) return true;
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start < 0 || end < start) return false;
+  try {
+    const body = JSON.parse(text.slice(start, end + 1)) as {
+      code?: unknown; type?: unknown; error?: { code?: unknown; type?: unknown };
+    } | null;
+    const error = body?.error ?? body;
+    return error?.code === 'user_model_access_denied' || error?.type === 'user_model_access_denied' ||
+      (status !== 403 && error?.code === 'model_not_found');
+  } catch {
+    return false;
+  }
+}
+
+export function isCodexModelUnavailableError(error: CodexErrorInput | null | undefined): boolean {
+  const message = typeof error?.message === 'string' ? error.message.slice(0, 8192) : '';
+  const details = typeof error?.additionalDetails === 'string' ? error.additionalDetails.slice(0, 8192) : '';
+  const tag = codexErrorInfoTag(error?.codexErrorInfo);
+  if (tag === 'unauthorized' || tag === 'usageLimitExceeded' || tag === 'sessionBudgetExceeded'
+    || tag === 'serverOverloaded' || tag === 'internalServerError'
+    || tag === 'contextWindowExceeded' || tag === 'cyberPolicy') return false;
+  if (isAuthRelatedErrorMessage(message) || isAuthRelatedErrorMessage(details)) return false;
+  const statusPattern = /\b(?:HTTP(?:\/\d(?:\.\d)?)?(?:\s+status)?|(?:unexpected|last)\s+status(?:\s+code)?)\s*:?\s*(\d{3})\b/i;
+  const match = statusPattern.exec(message) ?? statusPattern.exec(details);
+  const status = readCodexTransportStatus(error?.codexErrorInfo) ?? (match ? Number(match[1]) : undefined);
+  if (status !== undefined && status !== 400 && status !== 403 && status !== 404) return false;
+  return hasModelRejection(message, status) || hasModelRejection(details, status);
+}
+
 /**
  * 控制通道自己断了 (节点重启 / WS 1012 / 本地 app-server 崩了),不是模型拒答。
  * 当前这一轮接不回来,但下一句可以重建桥 + thread/resume。
@@ -585,10 +647,17 @@ export function translateErrorNotification(
     /\bauthentication_(?:error|failed)\b|\binvalid[\s_-]*api[\s_-]*key\b|\bapi key not valid\b/i.test(
       message,
     );
-  const safeMessage = redactSensitiveText(message);
+  const modelUnavailable = isCodexModelUnavailableError(params.error);
+  const gatewayStatus = readCodexGatewayFailureStatus(params.error?.codexErrorInfo);
+  const redacted = redactSensitiveText(message);
+  const safeMessage = modelUnavailable
+    ? CODEX_MODEL_UNAVAILABLE_MESSAGE
+    : gatewayStatus !== undefined && !new RegExp(`\\b${gatewayStatus}\\b`).test(redacted)
+      ? `${redacted} (HTTP ${gatewayStatus})`
+      : redacted;
   const signals = extractNonSecretErrorSignals(message);
   const errorStatus =
-    signals.errorStatus ?? (hasMissingBearer || hasAuthErrorMarker ? 401 : undefined);
+    signals.errorStatus ?? (hasMissingBearer || hasAuthErrorMarker ? 401 : gatewayStatus);
   // 结构化错误标识。过载判定优先吃它(见下方 capacity 分支), 同时透出到 error data
   // 供诊断与下游归因。**不参与上面的 errorStatus 推断** —— 那条链路上挂着
   // renderer 的 401 banner 与 auth 修复 UX, 改推断依据会连带改这些行为。
@@ -618,6 +687,7 @@ export function translateErrorNotification(
   const usageLimit = signals.usageLimit && overload === null;
   const safeErrorData: Record<string, unknown> = {
     message: safeMessage,
+    ...(modelUnavailable ? { reason: CODEX_MODEL_UNAVAILABLE_REASON } : {}),
     ...(errorStatus !== undefined ? { errorStatus } : {}),
     ...(usageLimit ? { usageLimit: true } : {}),
     ...(errorInfoTag !== undefined ? { codexErrorInfo: errorInfoTag } : {}),
@@ -2387,8 +2457,7 @@ function handleImageGeneration(
 }
 
 // ── contextCompaction → compact_boundary ─────────────────────────────────────
-// codex auto-compact 边界 — 协议只给 id, 没有 trigger / pre/post tokens / duration。
-// trigger 一律 'auto' (codex 没暴露手动 compact 入口给 UI), 其他字段 0 占位。
+// The protocol has no trigger field. The adapter identifies manual requests.
 // 与 claude-code translator handleSystem (subtype=compact_boundary) 形状对齐。
 
 function handleContextCompaction(
@@ -2401,9 +2470,10 @@ function handleContextCompaction(
   ctx.log.info('codex ◾ contextCompaction', { id: item.id });
   queue.push({
     type: 'compact_boundary',
+    ...(ctx.compactTrigger === 'manual' ? { turnScope: 'background' as const } : {}),
     data: {
       boundaryId: item.id,
-      trigger: 'auto',
+      trigger: ctx.compactTrigger ?? 'auto',
       preTokens: 0,
       postTokens: 0,
       durationMs: 0,

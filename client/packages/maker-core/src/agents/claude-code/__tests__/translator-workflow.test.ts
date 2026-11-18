@@ -75,6 +75,13 @@ async function translateSequence(messages: Record<string, unknown>[]): Promise<A
   return events;
 }
 
+describe('Claude Code translator — command lifecycle', () => {
+  it.each(['queued', 'started', 'completed'])('keeps %s receipts outside the turn event stream', async (state) => {
+    const events = await translateOne({ type: 'command_lifecycle', command_uuid: 'command-1', state });
+    expect(events).toEqual([]);
+  });
+});
+
 describe('Claude Code translator — workflow / task_updated', () => {
   it.each(['local_agent', 'remote_agent'] as const)(
     'locks a parentless %s identity through sparse progress and terminal frames',

@@ -8052,6 +8052,7 @@
       "planLine": "套餐 {{plan}}",
       "limitRejected": "已觸發套餐限額，請求可能被拒絕",
       "limitWarning": "接近套餐限額",
+      "temporarilyLimited": "暫時受限",
       "modelWeeklyLabel": "{{model}} 週限",
       "waitingDetail": "Claude 訂閱餘量會在下一輪完成後更新。",
       "extraUsageUsedLine": "額外用量已用 {{used}}",

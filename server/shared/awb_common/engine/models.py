@@ -1465,5 +1465,5 @@ def _codex_agent_capabilities(*, operator: Any = None) -> dict[str, Any]:
         # thread/rollback，桌面改为精确 fork 到目标 turn），文件回退走节点侧
         # savepoint RPC（见 awb_node/git/savepoints.py）。
         "rewind": {"supported": True},
-        "manualCompact": {"supported": False, "reason": "not-implemented"},
+        "manualCompact": {"supported": True},
     }

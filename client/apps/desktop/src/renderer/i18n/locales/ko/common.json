@@ -4667,6 +4667,7 @@
     "claude": {
       "waitingDetail": "Claude 구독 사용량은 다음 턴이 완료된 후 업데이트됩니다.",
       "weeklyLabel": "주간",
+      "temporarilyLimited": "일시 제한됨",
       "modelWeeklyLabel": "{{model}} 주간",
       "windowSegment": "{{label}} {{remaining}} 남음",
       "resetAt": "{{at}} 재설정",

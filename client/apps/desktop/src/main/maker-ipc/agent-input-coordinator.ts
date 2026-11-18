@@ -629,6 +629,7 @@ interface SessionInputState {
   queueAbortPending: boolean;
   activeTurn: ActiveTurn | null;
   error: string | null;
+  errorPersistBinding?: { message: string; persistId: string };
   /** The failed scheduled input was persisted before its recovery was released. */
   errorCanContinue: boolean;
   stickyError: string | null;
@@ -3291,6 +3292,7 @@ export class AgentInputCoordinator {
     state.queueAbortPending = false;
     state.abortBoundaryToken = null;
     if (type === 'error') {
+      state.errorPersistBinding = undefined;
       if (
         active &&
         state.recovery?.kind === 'queue-head' &&
@@ -3512,7 +3514,11 @@ export class AgentInputCoordinator {
     const active = state.activeTurn;
     if (active && !isActiveTurnDispatched(active)) {
       if (active.sendStarted) {
-        this.recordActiveTurnClosedBeforeSendOutcome(state, active);
+        // The old runtime can close while its replacement is still preparing this input.
+        const plannedCloseBeforeVendor = opts?.preserveInputBoundary &&
+          active.item !== null &&
+          (!active.persisted || active.dispatchLifecycle === 'awaiting-dispatch-hooks');
+        if (!plannedCloseBeforeVendor) this.recordActiveTurnClosedBeforeSendOutcome(state, active);
       } else {
         this.handleActiveTurnClosedBeforeDispatch(sessionId, state, active);
       }
@@ -3594,8 +3600,17 @@ export class AgentInputCoordinator {
     return state;
   }
 
+  bindErrorPersistId(sessionId: string, persistId: string, message: string): void {
+    const state = this.states.get(sessionId);
+    if (!state || !message || state.error !== message) return;
+    state.errorPersistBinding = { message, persistId };
+  }
+
   private emit(sessionId: string): void {
-    this.deps.emitProjection(this.getProjection(sessionId));
+    const state = this.getState(sessionId);
+    if (state.errorPersistBinding && state.error !== state.errorPersistBinding.message)
+      state.errorPersistBinding = undefined;
+    this.deps.emitProjection(this.toProjection(sessionId, state));
     // 崩溃恢复快照的统一收口点:所有队列状态迁移最终都会 emit,在这里做
     // 内容变更检测后异步覆盖写,单点保证内存态与快照不漂移(issue #761)。
     this.maybePersistQueueSnapshot(sessionId);
@@ -3680,6 +3695,9 @@ export class AgentInputCoordinator {
       queueEditLocks: [...state.queueEditLocks],
       queueAbortPending: state.queueAbortPending,
       error: state.error,
+      ...(state.error && state.errorPersistBinding?.message === state.error
+        ? { errorPersistId: state.errorPersistBinding.persistId }
+        : {}),
       ...(state.error && state.errorCanContinue ? { errorCanContinue: true } : {}),
       recovery,
       ...(autoResumePending ? { autoResumePending } : {}),

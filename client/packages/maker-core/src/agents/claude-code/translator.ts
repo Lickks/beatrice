@@ -1009,6 +1009,19 @@ export function translateSdkMessage(
       return;
     }
 
+    case 'command_lifecycle': {
+      // This receipt describes a CLI command. Turn completion is owned by result.
+      const commandUuid = msg.command_uuid;
+      const state = msg.state;
+      if (
+        typeof commandUuid === 'string' &&
+        commandUuid.length > 0 &&
+        (state === 'queued' || state === 'started' || state === 'completed')
+      ) return;
+      ctx.log.warn('SDK ▷ non-success or unknown command lifecycle', { commandUuid, state });
+      return;
+    }
+
     default: {
       // 未识别 type: 走 logger.warn (诊断用), 不再 emit vendor-raw —— renderer
       // default case 直接丢, 走 IPC 也是浪费。Codex translator 同款做法。

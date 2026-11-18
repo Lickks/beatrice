@@ -58,7 +58,7 @@ import { useAwbClaudeSubscriptionUsage } from '@/hooks/useAwbClaudeSubscriptionU
 import { useAwbCodexMyQuota } from '@/hooks/useAwbCodexMyQuota';
 import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import {
-  isClaudeSubscriptionAlerting,
+  isClaudeSubscriptionRejected,
   isClaudeUsageWindowAlerting,
   matchScopedWindowForModel,
   type ClaudeMyQuotaWindow,
@@ -578,6 +578,19 @@ function getClaudeChipWindows(
       resetsAtMs,
       resetPending: isResetPending(resetsAtMs, nowMs),
       alerting: isClaudeUsageWindowAlerting(weekly.window),
+    });
+  }
+  const totalWeek = snapshot.sevenDay;
+  if (weekly?.modelDisplayName && totalWeek && Number.isFinite(totalWeek.utilization) &&
+      isClaudeUsageWindowAlerting(totalWeek)) {
+    const resetsAtMs = toEpochMs(totalWeek.resetsAt);
+    windows.push({
+      key: 'claude-weekly:total',
+      label: t('todaySpend.claude.weeklyLabel'),
+      remainingPercent: 100 - clampPercent(totalWeek.utilization),
+      resetsAtMs,
+      resetPending: isResetPending(resetsAtMs, nowMs),
+      alerting: true,
     });
   }
   return windows.map((window) => ({
@@ -1472,6 +1485,13 @@ export function TodaySpendChip({
       );
   } else if (usesCodexQuotaForm || usesXaiQuotaForm || isClaudeSubscription) {
     const chipSegments = usesXaiQuotaForm ? [] : [...windowSegments];
+    if (isClaudeSubscription && isClaudeSubscriptionRejected(claudeSubscriptionUsage, modelId)) {
+      chipSegments.push(
+        <span key="claude-rejected" className="text-[var(--error-fg)]">
+          {t('todaySpend.claude.temporarilyLimited')}
+        </span>,
+      );
+    }
     if (sessionSegment) chipSegments.push(sessionSegment);
     labelNode =
       chipSegments.length > 0 ? (
@@ -1593,26 +1613,12 @@ export function TodaySpendChip({
     account.emptyText = t('todaySpend.codex.noUsageDetail');
   }
 
-  // 告警态: 达到条件的窗口只把它自己的剩余百分比染 error 色 (语义豁免色, 跨主题一致),
-  // 其它窗口段、分隔线与任务价值保持常色。其它模型的周限吃紧不染红 —— chip 上没有
-  // 那一段, 红了也无从解释 (见 isClaudeSubscriptionAlerting 对 allowed_warning 的取舍)。
-  // 兜底: 当前会话确实受限 (headers 报 rejected, 或 scoped 周限占位时总周限告警) 但
-  // chip 上没有任何一个窗口达到条件 → 仍整条变红, 不丢受限信号。悬念期的告警窗口也算
-  // 「chip 上有」: 它的旧数据已失真, 段上显示「重置中…」不染红, 也不借兜底把整条染红。
-  const hasAlertingChipWindow = chipWindows.some((window) => window.alerting);
-  const chipAlertingFallback =
-    !hasAlertingChipWindow &&
-    isClaudeSubscription &&
-    isClaudeSubscriptionAlerting(claudeSubscriptionUsage, modelId);
-
   // 与 ContextCapacityRing 视觉对齐 (h-5 = 20px) + reset button UA 默认 padding/border。
   // tabular-nums 让 "$306 / $1.2k" 这类数字段的字符宽度等宽, 段间数字落点对齐。
   const buttonClass = cn(
     'inline-flex h-5 shrink-0 items-center',
     'text-12 font-medium leading-none tabular-nums',
-    chipAlertingFallback
-      ? 'text-[var(--error-fg)] hover:text-[var(--error-fg-strong)]'
-      : 'text-[var(--msg-tool-card-chevron)] hover:text-foreground',
+    'text-[var(--msg-tool-card-chevron)] hover:text-foreground',
     'border-0 bg-transparent p-0 m-0',
     'transition-colors',
     'focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] rounded-full',
