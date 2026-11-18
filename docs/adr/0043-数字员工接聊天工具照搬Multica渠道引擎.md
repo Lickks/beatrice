@@ -8,7 +8,7 @@
 
 ## 背景
 
-团队想在钉钉、泛微 E10 里直接找数字员工：私聊、在群里 @、用 `/issue` 建任务。Multica 已有一套和平台无关的渠道引擎（`server/internal/integrations/channel` + `channel/engine`），飞书、Slack、钉钉、企微、Telegram 都挂在上面；`workspaces/multica` 的 `task/weaver` 分支又在它上面接通了泛微 E10（回调 + E10 二开桥接插件，桥接协议见该分支 `docs/guides/桥接协议.md`）。
+团队想在钉钉、泛微 E10 里直接找数字员工：私聊、在群里 @、用 `/issue` 建任务。Multica 已有一套和平台无关的渠道引擎（`server/internal/integrations/channel` + `channel/engine`），飞书、Slack、钉钉、企微、Telegram 都挂在上面；`workspaces/multica` 的 `task/weaver` 分支又在它上面接通了泛微 E10（回调 + E10 二开桥接插件，Beatrice 的协议见[泛微桥接与排查](../guides/泛微桥接与排查.md)）。
 
 ## 决定
 
