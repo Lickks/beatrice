@@ -162,6 +162,7 @@ import { isReadOnlyBashCommand } from '@cindy/maker-shared/read-only-bash';
 import { normalizeQuotaRejection } from '@cindy/maker-shared/error-redaction';
 import { isClaudeResumeSessionNotFound } from './invalid-resume.js';
 import { translateSdkMessage, newRuntimeState, beginClaudeConversationTurn, newClaudeTurnState, type TurnState, type RuntimeState } from './translator.js';
+import { classifyBackgroundCommand, type BackgroundCommandKind } from './background-command-kind.js';
 import { resetClaudeGenerationTiming } from './generation-timing.js';
 import type { Effort, PermissionMode } from '../../types/common.js';
 import type {
@@ -3926,12 +3927,24 @@ export class ClaudeCodeAgent extends BaseAgent {
     // 快照(renderer 挂载/重载后重新水合任务卡)依赖这些字段还原展示。
     const runningBackgroundTasks = new Map<
       string,
-      { wake: boolean; taskType?: string; toolUseId?: string; title?: string }
+      { wake: boolean; taskType?: string; toolUseId?: string; title?: string; commandKind?: BackgroundCommandKind }
     >();
     // SDK task progress can race behind its terminal notification. Once a task
     // is terminal within the current Query generation, a late running/progress
     // patch must not resurrect it into runningBackgroundTasks and manufacture
     // a fresh continuation claim at the next done.
+    const bashLaunchCommands = new Map<string, string>();
+
+    function noteBashLaunch(event: AgentEvent): void {
+      if (event.type !== 'tool_use') return;
+      const data = event.data as { toolName?: string; toolUseId?: string; input?: { command?: string } };
+      const command = data?.input?.command;
+      if (data?.toolName !== 'Bash' || !data.toolUseId || typeof command !== 'string') return;
+      bashLaunchCommands.delete(data.toolUseId);
+      bashLaunchCommands.set(data.toolUseId, command);
+      while (bashLaunchCommands.size > 64) bashLaunchCommands.delete(bashLaunchCommands.keys().next().value!);
+    }
+
     const terminalBackgroundTaskIds = new Set<string>();
     const ignoredLateTerminalTaskEvents = new WeakSet<AgentEvent>();
 
@@ -4237,13 +4250,16 @@ export class ClaudeCodeAgent extends BaseAgent {
         const wake =
           prev?.wake === true ||
           (typeof data?.taskType === 'string' && WAKE_BACKGROUND_TASK_TYPES.has(data.taskType));
+        const taskType = typeof data?.taskType === 'string' && data.taskType ? data.taskType : prev?.taskType;
+        const toolUseId = typeof data?.parentToolUseId === 'string' && data.parentToolUseId
+          ? data.parentToolUseId : prev?.toolUseId;
+        const command = toolUseId ? bashLaunchCommands.get(toolUseId) : undefined;
         runningBackgroundTasks.set(taskId, {
           wake,
-          taskType: typeof data?.taskType === 'string' && data.taskType ? data.taskType : prev?.taskType,
-          toolUseId:
-            typeof data?.parentToolUseId === 'string' && data.parentToolUseId
-              ? data.parentToolUseId
-              : prev?.toolUseId,
+          taskType,
+          toolUseId,
+          commandKind: prev?.commandKind ?? (taskType === 'local_bash' && command !== undefined
+            ? classifyBackgroundCommand(command) : undefined),
           title: typeof data?.title === 'string' && data.title ? data.title : prev?.title,
         });
         const claim = activeContinuationClaim();
@@ -4532,6 +4548,7 @@ export class ClaudeCodeAgent extends BaseAgent {
           return true;
         }
         // 后台任务表旁路观察(O(1) type check,task 事件低频,不碰热路径逻辑)。
+        noteBashLaunch(e);
         const cancelledContinuation = noteBackgroundTaskEvent(e);
         if (ignoredLateTerminalTaskEvents.delete(e)) return true;
         if (e.type === 'error' && isTerminalAgentErrorEvent(e)) queuedAsyncAnswer = false;
@@ -6406,6 +6423,7 @@ export class ClaudeCodeAgent extends BaseAgent {
         return Array.from(runningBackgroundTasks, ([taskId, info]) => ({
           taskId,
           ...(info.taskType ? { taskType: info.taskType } : {}),
+          ...(info.commandKind ? { commandKind: info.commandKind } : {}),
           ...(info.toolUseId ? { toolUseId: info.toolUseId } : {}),
           ...(info.title ? { title: info.title } : {}),
         }));

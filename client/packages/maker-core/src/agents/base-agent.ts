@@ -1470,6 +1470,7 @@ export class TurnPermissionPolicyUnsupportedError extends Error {
  */
 export interface BackgroundTaskSnapshot {
   taskId: string;
+  commandKind?: 'work' | 'service';
   /** SDK task_type(local_bash / local_agent / local_workflow 等),缺失表示未知。 */
   taskType?: string;
   toolUseId?: string;
