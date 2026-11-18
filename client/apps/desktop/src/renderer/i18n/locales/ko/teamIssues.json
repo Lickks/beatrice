@@ -290,6 +290,7 @@
     "jumpLatestUnread": "최신으로 이동 · 새 댓글 {{count}}개"
   },
   "activity": {
+    "createdFor": "{{who}}님이 {{requester}}님의 요청으로 작업을 만들었습니다",
     "system": "시스템",
     "someone": "누군가",
     "empty": "없음",

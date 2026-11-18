@@ -295,6 +295,7 @@
     "jumpLatestUnread": "Jump to latest · {{count}} new"
   },
   "activity": {
+    "createdFor": "{{who}} created the issue at {{requester}}’s request",
     "system": "System",
     "someone": "Someone",
     "empty": "empty",

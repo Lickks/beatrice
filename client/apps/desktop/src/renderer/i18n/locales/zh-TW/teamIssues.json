@@ -290,6 +290,7 @@
     "jumpLatestUnread": "跳到最新 · {{count}} 則新留言"
   },
   "activity": {
+    "createdFor": "{{who}} 應 {{requester}} 的請求建立了任務",
     "system": "系統",
     "someone": "某人",
     "empty": "空",
