@@ -22,7 +22,8 @@ run_in_container() {
   export LANGUAGE=zh_CN:zh XDT_DESKTOP_LOW_MEMORY_BUILD=1
   # Vite 的 esbuild 同时扫描依赖时限制 Go 堆和线程，给 Electron 留出空间。
   export GOMEMLIMIT=384MiB GOMAXPROCS=2
-  export NODE_OPTIONS="--max-old-space-size=2304"
+  export DEBUG=vite:deps,vite:deps-scan
+  export NODE_OPTIONS="--max-old-space-size=3328"
 
   dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1000x24' bash -c '
     cd client
@@ -122,7 +123,7 @@ mkdir -p "$state/cache/electron-gyp" "$reports"
 out=$(mktemp -d "$reports/$(date '+%Y%m%d-%H%M%S').XXXXXX")
 echo "Linux 桌面日志和报告 $out"
 args=(--rm --init --user "$(id -u):$(id -g)" --memory "${ACC_LINUX_MEMORY:-3g}"
-  --memory-swap "${ACC_LINUX_MEMORY_SWAP:-4g}" --shm-size 256m
+  --memory-swap "${ACC_LINUX_MEMORY_SWAP:-5g}" --shm-size 256m
   -v "$PWD:/workspace" -v "$out:/output" -v "$state/cache:/cache"
   -v "$state/cache/electron-gyp:/tmp/.electron-gyp"
   -w /workspace -e HOME=/tmp -e XDG_CACHE_HOME=/cache -e BUN_INSTALL_CACHE_DIR=/cache/bun
