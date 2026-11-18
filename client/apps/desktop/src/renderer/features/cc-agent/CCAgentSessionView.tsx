@@ -4599,6 +4599,7 @@ export function CCAgentSessionView({
                   outputTokens={agentStatus.outputTokens ?? 0}
                   generationDurationMs={agentStatus.generationDurationMs ?? 0}
                   generationReliable={agentStatus.generationReliable ?? true}
+                  generationRate={agentStatus.generationRate}
                   startedAt={
                     agentStatus.startedAt ?? (showDispatchPending ? dispatchPending.since : null)
                   }
@@ -5402,6 +5403,7 @@ function RunningStatusBar({
   outputTokens = 0,
   generationDurationMs = 0,
   generationReliable = true,
+  generationRate,
   startedAt,
   visible,
   inputWidth,
@@ -5423,6 +5425,7 @@ function RunningStatusBar({
   outputTokens?: number;
   generationDurationMs?: number;
   generationReliable?: boolean;
+  generationRate?: number | null;
   startedAt: number | null;
   visible: boolean;
   inputWidth?: number;
@@ -5595,7 +5598,11 @@ function RunningStatusBar({
       !backgroundTasksRunning &&
       !workflowWaiting,
   });
-  const latestRate = rateHistory.latestRate;
+  const showGenerationRate = generationReliable && !sideTaskRunning && !backgroundTasksRunning && !workflowWaiting;
+  const calibratedRate = showGenerationRate && generationRate != null && generationRate > 0
+    ? generationRate
+    : null;
+  const latestRate = generationRate === undefined ? rateHistory.latestRate : calibratedRate;
   const usageMeta = resolveRunningUsageMeta({
     outputTokens,
     generationDurationMs,
@@ -5605,7 +5612,7 @@ function RunningStatusBar({
   });
   const latestRateText = latestRate !== null ? formatRecentOutputTokenRate(latestRate) : null;
   const rateText =
-    !reconnecting && !isHidden && usageMeta.kind === 'rate'
+    !reconnecting && !isHidden && (usageMeta.kind === 'rate' || calibratedRate !== null)
       ? latestRateText !== null
         ? t('chat.runningStatus.tokenRate', { rate: latestRateText })
         : null

@@ -1,3 +1,4 @@
+import { CalibratedTokenSpeedMeter, estimateWordTokens } from '../shared/calibrated-token-speed.js';
 import { nativeToolMediaFields, type NativeToolMedia } from '@cindy/maker-shared/tool-process-media';
 /**
  * Codex app-server v2 Notification → maker-core 语义 AgentEvent 翻译器。
@@ -84,6 +85,7 @@ export interface CodexRuntimeState {
   /** item.id → agentMessage 已 emit 文本字符长度(citation 归一化后的空间,见 handleAgentMessage)。 */
   itemTextLen: Map<string, number>;
   /** Current model-active interval start; null while tools/approvals own the turn. */
+  generationSpeed: CalibratedTokenSpeedMeter;
   generationStartedAt: number | null;
   /** Tool/approval boundaries currently owning the turn. Generation resumes after all finish. */
   generationPendingToolIds: Set<string>;
@@ -136,6 +138,7 @@ export function newCodexRuntimeState(): CodexRuntimeState {
     reasoningStartedAt: new Map(),
     reasoningTextLen: new Map(),
     itemTextLen: new Map(),
+    generationSpeed: new CalibratedTokenSpeedMeter({ estimate: estimateWordTokens }),
     generationStartedAt: null,
     generationPendingToolIds: new Set(),
     generationDurationMs: 0,
@@ -190,6 +193,7 @@ function startCodexGenerationHeartbeat(rt: CodexRuntimeState): void {
 export function resetCodexGenerationTiming(rt: CodexRuntimeState): void {
   stopCodexGenerationHeartbeat(rt);
   rt.generationStartedAt = null;
+  rt.generationSpeed.reset();
   rt.generationPendingToolIds.clear();
   rt.generationDurationMs = 0;
   rt.generationOutputDurationMs = 0;
@@ -264,6 +268,7 @@ export function pauseCodexGeneration(
   }
   if (rt.generationPendingToolIds.has(pauseId)) return;
   if (rt.generationPendingToolIds.size === 0) closeCodexGenerationInterval(rt, pausedAt);
+  rt.generationSpeed.pause(pausedAt);
   rt.generationPendingToolIds.add(pauseId);
 }
 

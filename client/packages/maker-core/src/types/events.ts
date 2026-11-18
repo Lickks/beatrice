@@ -416,6 +416,8 @@ export interface UsageSnapshot {
   generationActive?: boolean;
   /** False when live TPS must be hidden. Omitted on placeholder status frames. */
   generationReliable?: boolean;
+  /** Calibrated display rate; excluded from billing and context accounting. */
+  generationRate?: number | null;
 }
 
 /**

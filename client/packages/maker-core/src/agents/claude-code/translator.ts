@@ -376,6 +376,7 @@ function ccLiveStatus(
       openStartedAt: ctx.rt.generation.startedAt,
       reliable: ctx.rt.generation.reliable,
     }),
+    generationRate: ctx.rt.generation.reliable ? ctx.rt.generation.speed.snapshot()?.rate ?? null : null,
     cacheStats: ctx.tracker.getCacheStats(),
     isRunning,
   };
@@ -1853,8 +1854,22 @@ function handleStreamEvent(
         : undefined;
 
   if (event.type === 'content_block_delta') {
-    const delta = event.delta as { type?: string; text?: string; thinking?: string } | undefined;
+    const delta = event.delta as {
+      type?: string; text?: string; thinking?: string; partial_json?: string; estimated_tokens?: number;
+    } | undefined;
     if (!delta) return;
+    if (!parentToolUseId && ctx.rt.generation.pendingToolIds.size === 0) {
+      const now = Date.now();
+      const speed = ctx.rt.generation.speed;
+      const refresh = delta.type === 'thinking_delta'
+        ? (typeof delta.estimated_tokens === 'number'
+          ? speed.recordTokens(delta.estimated_tokens, now)
+          : speed.recordDelta(delta.thinking ?? '', now, 'thinking'))
+        : speed.recordDelta(delta.text ?? delta.partial_json ?? '', now);
+      if (refresh) queue.push({
+        type: 'status', data: ccLiveStatus(ctx, 'Generating...', true), source: 'claude-code',
+      });
+    }
     if (delta.type === 'text_delta' && typeof delta.text === 'string') {
       const buffer = ctx.rt.streamStopTokenByKey.get(streamKey)
         ?? { pending: '', emitted: false };
@@ -1964,7 +1979,10 @@ function handleStreamEvent(
   }
 
   if (event.type === 'message_stop') {
-    if (!parentToolUseId) settleMainRequest(ctx);
+    if (!parentToolUseId) {
+      ctx.rt.generation.speed.settle(mainTurnOutputTokens(ctx.tracker));
+      settleMainRequest(ctx);
+    }
     return;
   }
 
@@ -2297,6 +2315,8 @@ function handleResult(
     resultUsage != null && segmentTotals.outputTokens === resultUsage.outputTokens,
   );
   const liveGeneration = ctx.rt.generation;
+  liveGeneration.speed.stop(liveTurnOutput);
+  const finalGenerationRate = liveGeneration.reliable ? liveGeneration.speed.snapshot()?.average ?? null : null;
 
   // turn end usage 锁定: Claude Code result.usage 语义对 SDK 是 session aggregate,
   // 但某些第三方网关(如 AWB deepseek 网关)报的是本轮上下文; 统一按"兜底"对待:
@@ -2653,6 +2673,7 @@ function handleResult(
         openStartedAt: null,
         reliable: liveGeneration.reliable,
       }),
+      generationRate: finalGenerationRate,
       cacheStats: endCacheStats,
       isRunning: false,
     },

@@ -681,6 +681,7 @@ export interface AgentStatus {
   generationActive?: boolean;
   /** False hides live TPS. Omitted on placeholder status frames. */
   generationReliable?: boolean;
+  generationRate?: number | null;
   /**
    * Side-channel running (mivo MJ 按钮等不走 LLM 的后台任务)。
    * RunningStatusBar 据此把 token 计数行隐藏掉, 避免显示"上一轮残留 718 tokens"
@@ -6687,7 +6688,7 @@ function mergeLiveGenerationStatus(
   previous: AgentStatus,
 ): Pick<
   AgentStatus,
-  'outputTokens' | 'generationDurationMs' | 'generationActive' | 'generationReliable'
+  'outputTokens' | 'generationDurationMs' | 'generationActive' | 'generationReliable' | 'generationRate'
 > {
   // Turn start drops leftover metrics from the previous turn, then keeps any
   // live fields carried by this same status. A reconnect-shaped first event
@@ -6699,22 +6700,25 @@ function mergeLiveGenerationStatus(
         generationDurationMs: 0,
         generationActive: false,
         generationReliable: true,
+        generationRate: null,
       }
     : previous;
   const hasLiveFields =
     typeof update.outputTokens === 'number' ||
     typeof update.generationDurationMs === 'number' ||
     typeof update.generationActive === 'boolean' ||
-    typeof update.generationReliable === 'boolean';
+    typeof update.generationReliable === 'boolean' || update.generationRate !== undefined;
   if (!hasLiveFields) {
     return {
       outputTokens: baseline.outputTokens,
       generationDurationMs: baseline.generationDurationMs,
       generationActive: update.isRunning ? baseline.generationActive : false,
       generationReliable: baseline.generationReliable,
+      generationRate: baseline.generationRate,
     };
   }
   const merged = {
+    generationRate: update.generationRate !== undefined ? update.generationRate : baseline.generationRate,
     outputTokens:
       typeof update.outputTokens === 'number' ? update.outputTokens : baseline.outputTokens,
     generationDurationMs:

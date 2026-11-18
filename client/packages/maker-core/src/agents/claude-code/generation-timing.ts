@@ -1,7 +1,10 @@
+import { CalibratedTokenSpeedMeter, CLAUDE_THINKING_SUMMARY_SCALE, CLAUDE_SUMMARY_LEAD_TOKENS } from '../shared/calibrated-token-speed.js';
+
 const CLAUDE_GENERATION_HEARTBEAT_MS = 5_000;
 const CLAUDE_GENERATION_SUSPEND_GAP_MS = 30_000;
 
 export interface ClaudeGenerationState {
+  speed: CalibratedTokenSpeedMeter;
   startedAt: number | null;
   durationMs: number;
   /** Model time sampled with the latest parent output usage. */
@@ -27,6 +30,7 @@ export interface ClaudeGenerationState {
 
 export function newClaudeGenerationState(): ClaudeGenerationState {
   return {
+    speed: new CalibratedTokenSpeedMeter({ thinkingScale: CLAUDE_THINKING_SUMMARY_SCALE, summaryLeadTokens: CLAUDE_SUMMARY_LEAD_TOKENS }),
     startedAt: null,
     durationMs: 0,
     outputDurationMs: 0,
@@ -83,6 +87,7 @@ export function resetClaudeGenerationTiming(state: ClaudeGenerationState): void 
   state.startedAt = null;
   state.pendingToolIds.clear();
   state.settledPauseIds.clear();
+  state.speed.reset();
   state.durationMs = 0;
   state.outputDurationMs = 0;
   state.reliable = true;
@@ -128,6 +133,7 @@ export function pauseClaudeGeneration(
     if (state.startedAt === null) state.reliable = false;
     else closeInterval(state, pausedAt);
   }
+  state.speed.pause(pausedAt);
   state.pendingToolIds.add(pauseId);
 }
 

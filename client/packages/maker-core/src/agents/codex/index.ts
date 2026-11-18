@@ -2976,7 +2976,12 @@ export class CodexAgent extends BaseAgent {
     const eventQueue: AsyncQueue<AgentEvent> = createAsyncQueue<AgentEvent>();
     const usageTracker = new UsageTracker();
     const translatorRt: CodexRuntimeState = newCodexRuntimeState();
+    const speedReasoningKinds = new Map<string, 'summary' | 'raw'>();
+    let speedReasoningTurn: string | undefined;
     const liveUsageSnapshot = () => ({
+      generationRate: translatorRt.generationTimingReliable
+        ? translatorRt.generationSpeed.snapshot()?.rate ?? null
+        : null,
       ...attachLiveGeneration(usageTracker.snapshot(), {
         outputTokens: usageTracker.getTurnUsage().output,
         durationMs: translatorRt.generationOutputDurationMs,
@@ -8910,6 +8915,28 @@ export class CodexAgent extends BaseAgent {
       });
     }
 
+    function recordCodexSpeed(
+      params: { turnId: string; itemId: string; delta?: string },
+      reasoning?: 'summary' | 'raw',
+    ): void {
+      if (translatorRt.generationPendingToolIds.size || translatorRt.generationTurnId !== params.turnId) return;
+      if (speedReasoningTurn !== params.turnId) {
+        speedReasoningTurn = params.turnId;
+        speedReasoningKinds.clear();
+      }
+      if (reasoning) {
+        const seen = speedReasoningKinds.get(params.itemId);
+        if (seen && seen !== reasoning) return;
+        speedReasoningKinds.set(params.itemId, reasoning);
+        translatorRt.generationSpeed.setSummarizedThinking(reasoning === 'summary');
+      }
+      const speed = translatorRt.generationSpeed;
+      const hadLive = speed.hasLiveRate;
+      const refresh = speed.recordDelta(params.delta ?? '', Date.now(), reasoning ? 'thinking' : 'visible');
+      if (!hadLive && speed.hasLiveRate && lastUsageRefreshAt !== 0) pushStatus(lastStatusText);
+      else if (refresh) maybePushUsageRefresh();
+    }
+
     function pushItemStatus(item: { type?: string; command?: string; tool?: string }): void {
       const text = statusTextForItem(item);
       if (text) pushStatus(text);
@@ -9698,6 +9725,10 @@ export class CodexAgent extends BaseAgent {
       // usage 用它, 不用 contextTokens 降级值 (那是整个上下文快照, 不是本 turn 增量)。
       // 必须在 endTurn 之前取: endTurn 会用降级 aggregate 覆盖后 reset。
       const realTurnUsage = usageTracker.getTurnUsage();
+      translatorRt.generationSpeed.stop(realTurnUsage.output);
+      const finalGenerationRate = translatorRt.generationTimingReliable
+        ? translatorRt.generationSpeed.snapshot()?.average ?? null
+        : null;
       const codexDoneUsage = captureCodexDoneUsage(usageTracker, translatorRt, turn);
       usageTracker.endTurn({
         inputTokens: lastSnap.contextTokens ?? 0,
@@ -9921,6 +9952,7 @@ export class CodexAgent extends BaseAgent {
           type: 'status',
           data: {
             status: 'Done',
+            generationRate: finalGenerationRate,
             ...attachLiveGeneration(endSnap, {
               outputTokens: realTurnUsage.output,
               durationMs: translatorRt.generationOutputDurationMs,
@@ -10992,6 +11024,13 @@ export class CodexAgent extends BaseAgent {
             ? 'priority' : 'standard',
         );
         if (isNewUsageSegment) {
+          if (!manual && translatorRt.generationTurnId === params.turnId) {
+            translatorRt.generationSpeed.settle(
+              usageTracker.getTurnUsage().output,
+              Date.now(),
+              last.reasoningOutputTokens,
+            );
+          }
           maybePushUsageRefresh();
           // Maker Memory flush 观察 (A 轻版: 只打日志). makerMemoryEnabled 关时 controller 为 null。
           if (memoryFlushController) {
@@ -11390,6 +11429,7 @@ export class CodexAgent extends BaseAgent {
         if (shouldIgnoreStaleTurnEvent(params.turnId)) return;
         clearApprovalPolicyDenialOnProgress(params.turnId, params.itemId);
         producedOutputTurnIds.add(params.turnId);
+        recordCodexSpeed(params);
         translateAgentMessageDelta(params, eventQueue, { rt: translatorRt, log });
       },
       turnPlanUpdated: (params) => {
@@ -11405,6 +11445,7 @@ export class CodexAgent extends BaseAgent {
         // thinking 流也算产出：模型已经在这一轮里工作了，整体重放不再等价。
         clearApprovalPolicyDenialOnProgress(params.turnId, params.itemId);
         producedOutputTurnIds.add(params.turnId);
+        recordCodexSpeed(params, 'summary');
         translateReasoningSummaryTextDelta(params, eventQueue, { rt: translatorRt, log });
       },
       reasoningSummaryPartAdded: (params) => {
@@ -11421,6 +11462,7 @@ export class CodexAgent extends BaseAgent {
         if (shouldIgnoreStaleTurnEvent(params.turnId)) return;
         clearApprovalPolicyDenialOnProgress(params.turnId, params.itemId);
         producedOutputTurnIds.add(params.turnId);
+        recordCodexSpeed(params, 'raw');
         translateReasoningTextDelta(params, eventQueue, { rt: translatorRt, log });
       },
       accountRateLimitsUpdated: (params) =>
