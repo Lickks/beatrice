@@ -11,8 +11,9 @@
  * - 其他类型、太大、读不到：一句说明 +「用系统程序打开」（原来的点开行为，右上角始终有这个按钮）
  * - 右上角「下载」弹另存为（图片用看图层自带的另存为）；有 `sequence` 时（任务页 / 对话里的一串附件）左右翻上一个 / 下一个
  */
+import { useAttachmentDownload } from './useAttachmentDownload';
 import { ChevronLeft, ChevronRight, Copy, Download, ExternalLink, FileText } from 'lucide-react';
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -122,8 +123,7 @@ export function AttachmentPreview({ file, onClose, sequence }: { file: PreviewFi
   const fetchHere = kind !== null && kind !== 'pdf' && !tooLarge;
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
   // 表格 / 树 ↔ 原文；html 的「源码」同一个开关
-  const [downloading, setDownloading] = useState(false);
-  const downloadPending = useRef(false);
+  const { downloading, download: save } = useAttachmentDownload();
   const [source, setSource] = useState(false);
   const [reloads, setReloads] = useState(0);
   const structured = structuredKind(file.filename, file.content_type);
@@ -166,20 +166,7 @@ export function AttachmentPreview({ file, onClose, sequence }: { file: PreviewFi
       type="button"
       className={BUTTON}
       disabled={downloading}
-      onClick={async () => {
-        if (downloadPending.current) return;
-        downloadPending.current = true;
-        setDownloading(true);
-        try {
-          const saved = await (file.url ? teamApi.saveProjectFile(file.url, file.filename) : teamApi.saveBlob(file.blob_id, file.filename));
-          if (saved) toast.success(t('attachment.downloaded'));
-        } catch (error) {
-          toast.error(decodeTeamError(error).message);
-        } finally {
-          downloadPending.current = false;
-          setDownloading(false);
-        }
-      }}
+      onClick={() => void save(() => file.url ? teamApi.saveProjectFile(file.url, file.filename) : teamApi.saveBlob(file.blob_id, file.filename))}
     >
       <Download className="h-3.5 w-3.5" />
       {t(downloading ? 'attachment.downloading' : 'attachment.download')}

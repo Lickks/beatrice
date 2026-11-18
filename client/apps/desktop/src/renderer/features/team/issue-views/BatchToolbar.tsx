@@ -91,6 +91,7 @@ export function BatchToolbar({
   const dialog = useOptionalConfirmDialog();
   const [busy, setBusy] = useState(false);
   const [pickingParent, setPickingParent] = useState(false);
+  const [validateOnly, setValidateOnly] = useState(false);
   const [failures, setFailures] = useState<{ issue_id: string; message?: string }[]>([]);
   // 取消选择后条先播完退场动画再卸，退场期间「已选 N 条」停在最后一次的数（照 Multica AnimatePresence）
   const presence = usePresence(selected.length || null);
@@ -101,7 +102,7 @@ export function BatchToolbar({
   const update = async (fields: Record<string, unknown>) => {
     if (busy) return;
     let suppress = false;
-    if (isAgentAssignee(fields.assignee_type as string) && fields.assignee_id) {
+    if (!validateOnly && isAgentAssignee(fields.assignee_type as string) && fields.assignee_id) {
       const choice = await ask(
         catalog.actorName(fields.assignee_type as string, fields.assignee_id as string),
         'assign',
@@ -115,15 +116,19 @@ export function BatchToolbar({
       const st = catalog.status(fields.status);
       if (st) Object.assign(local, { status_category: st.category, status_name: st.name });
     }
-    if (!('properties' in fields) && !('add_label_ids' in fields) && !('remove_label_ids' in fields)) onLocal?.(selected, local);
+    if (!validateOnly && !('properties' in fields) && !('add_label_ids' in fields) && !('remove_label_ids' in fields)) onLocal?.(selected, local);
     try {
       const { updated, results = [] } = await teamApi.post<{
         updated: number; results: { issue_id: string; updated: boolean; message?: string }[];
       }>(
         `/team/v1/spaces/${spaceId}/issues/batch`,
-        { issue_ids: selected, fields, ...(suppress ? { suppress_run: true } : {}) },
+        { issue_ids: selected, fields, ...(suppress ? { suppress_run: true } : {}), ...(validateOnly ? { validate_only: true } : {}) },
       );
       setFailures(results.filter((result) => !result.updated));
+      if (validateOnly) {
+        toast.info(t('batch.checked', { updated, count }));
+        return;
+      }
       if (updated < count) toast.warning(t('batch.partial', { updated, count }));
       else {
         if (clearSelectionOnApply) onClear();
@@ -227,7 +232,16 @@ export function BatchToolbar({
         </PopoverTrigger>
         <PopoverContent align="center" className="max-h-[60vh] w-72 max-w-[calc(100vw-24px)] space-y-2 overflow-y-auto">
           <ProjectPicker value={common.projectId} onChange={(project_id) => void update({ project_id })} />
-          <LabelPicker value={[]} onChange={(add_label_ids) => void update({ add_label_ids })} />
+          <div className="flex flex-wrap gap-1">
+            <LabelPicker value={[]} onChange={(add_label_ids) => void update({ add_label_ids })}
+              trigger={<button className={BTN} type="button">{t('batch.addLabels')}</button>} />
+            <LabelPicker value={[]} onChange={(remove_label_ids) => void update({ remove_label_ids })}
+              trigger={<button className={BTN} type="button">{t('batch.removeLabels')}</button>} />
+          </div>
+          <label className="flex items-center gap-2 text-xs">
+            <input type="checkbox" checked={validateOnly} onChange={(e) => setValidateOnly(e.currentTarget.checked)} />
+            {t('batch.validateOnly')}
+          </label>
           <div className="flex flex-wrap gap-2">
             <DateChip value={null} label={ti('field.startDate')} start onChange={(start_date) => void update({ start_date })} />
             <DateChip value={null} label={ti('field.dueDate')} onChange={(due_date) => void update({ due_date })} />

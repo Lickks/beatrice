@@ -238,6 +238,7 @@
     "conditionOperator": "연산자",
     "conditionValue": "일치 값",
     "removeCondition": "조건 삭제",
+    "conditionIgnoreCase": "대소문자 무시",
     "conditionOperators": {
       "equals": "같음",
       "not_equals": "같지 않음",

@@ -242,7 +242,10 @@ export function splitGitUrlRef(input: string): { url: string; ref?: string } {
   if (!m) return { url: input };
   try {
     const ref = decodeURIComponent(m[2].replace(/\/+$/, ''));
-    if (ref && !/\s/.test(ref) && !Array.from(ref).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) return { url: m[1].replace(/\.git$/i, ''), ref };
+    const invalidChar = Array.from(ref).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
+    if (ref && !invalidChar && !/[\s~^:?*\[\\]/.test(ref) && !ref.includes('..') && !ref.includes('@{')) {
+      return { url: m[1].replace(/\.git$/i, ''), ref };
+    }
   } catch {
     // Keep an invalid escape in the original input for the URL validator.
   }

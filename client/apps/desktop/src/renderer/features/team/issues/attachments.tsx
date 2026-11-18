@@ -7,6 +7,7 @@
  * 评论、描述、新建任务弹窗：粘贴 / 拖进正文的图片嵌在光标处；回形针选的、拖到正文外的文件，以及粘贴 / 拖进正文的非图片，
  * 进回形针右边的附件小条（AttachmentTray），按非嵌入附件（attachment_ids）提交。
  */
+import { useAttachmentDownload } from './useAttachmentDownload';
 import { Download, Paperclip, X } from 'lucide-react';
 import {
   createContext,
@@ -365,16 +366,6 @@ export function PreviewSequenceProvider({ items, children }: { items: SequenceFi
   );
 }
 
-/** 附件卡片上的「下载」：弹另存为，存好提示一下，取消不提示 */
-function useDownload() {
-  const { t } = useTranslation('teamIssues');
-  return (file: Pick<PreviewFile, 'blob_id' | 'filename'>) =>
-    void teamApi.saveBlob(file.blob_id, file.filename).then(
-      (saved) => saved && toast.success(t('attachment.downloaded')),
-      (e) => toast.error(decodeTeamError(e).message),
-    );
-}
-
 const CARD_ICON_BUTTON = 'shrink-0 rounded p-0.5 text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]';
 
 function AttachmentItem({
@@ -389,13 +380,15 @@ function AttachmentItem({
   onDelete?: (a: TeamAttachment) => void;
 }) {
   const { t } = useTranslation('teamIssues');
-  const download = useDownload();
+  const { downloading, download } = useAttachmentDownload();
+  const downloadLabel = t(downloading ? 'attachment.downloading' : 'attachment.download');
   const image = isThumbnailable(a);
   const { ref, thumb } = useImageThumb(a.blob_id, a.content_type, image);
   const buttons = (
     <>
-      <TeamTip text={t('attachment.download')}>
-        <button type="button" aria-label={t('attachment.download')} className={CARD_ICON_BUTTON} onClick={() => download(a)}>
+      <TeamTip text={downloadLabel}>
+        <button type="button" disabled={downloading} aria-busy={downloading} aria-label={downloadLabel}
+          className={CARD_ICON_BUTTON} onClick={() => void download(() => teamApi.saveBlob(a.blob_id, a.filename))}>
           <Download className="h-3 w-3" />
         </button>
       </TeamTip>

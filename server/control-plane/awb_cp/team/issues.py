@@ -200,16 +200,16 @@ def issue_views(session: Session, issues: list[tm.TeamIssue]) -> list[dict[str, 
         select(tm.TeamRun.space_id, tm.TeamRun.id, tm.TeamRun.originator_user_id).where(tm.TeamRun.id.in_(request_runs))
     )} if request_runs else {}
     merge_requests: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for issue_id, pr in session.execute(
-        select(tm.TeamIssuePullRequest.issue_id, tm.TeamPullRequest)
-        .join(tm.TeamPullRequest, tm.TeamPullRequest.id == tm.TeamIssuePullRequest.pull_request_id)
-        .where(tm.TeamIssuePullRequest.issue_id.in_([i.id for i in issues]),
-               tm.TeamIssuePullRequest.excluded.is_(False))
-        .order_by(tm.TeamPullRequest.updated_at.desc(), tm.TeamPullRequest.id)
+    links, pr = tm.TeamIssuePullRequest, tm.TeamPullRequest
+    prs = (select(links.issue_id, pr.id, pr.number, pr.state, pr.title, pr.html_url,
+                  func.row_number().over(partition_by=links.issue_id, order_by=(pr.updated_at.desc(), pr.id)).label("rank"))
+           .join(pr, pr.id == links.pull_request_id)
+           .where(links.issue_id.in_([i.id for i in issues]), links.excluded.is_(False)).subquery())
+    for issue_id, pr_id, number, state, title, url in session.execute(
+        select(prs.c.issue_id, prs.c.id, prs.c.number, prs.c.state, prs.c.title, prs.c.html_url)
+        .where(prs.c.rank <= 3).order_by(prs.c.issue_id, prs.c.rank)
     ):
-        if len(merge_requests[issue_id]) < 3:
-            merge_requests[issue_id].append({"id": pr.id, "number": pr.number, "state": pr.state,
-                                             "title": pr.title, "html_url": pr.html_url})
+        merge_requests[issue_id].append({"id": pr_id, "number": number, "state": state, "title": title, "html_url": url})
     spaces: dict[str, tuple[str, dict[str, tm.TeamStatus]]] = {}
     out = []
     for issue in issues:

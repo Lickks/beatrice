@@ -238,6 +238,7 @@
     "conditionOperator": "Operator",
     "conditionValue": "Match value",
     "removeCondition": "Remove condition",
+    "conditionIgnoreCase": "Ignore case",
     "conditionOperators": {
       "equals": "Equals",
       "not_equals": "Does not equal",

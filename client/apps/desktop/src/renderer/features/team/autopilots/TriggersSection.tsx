@@ -168,6 +168,13 @@ function FilterRows({ rows, disabled, onChange }: { rows: FilterRow[]; disabled:
                     aria-label={t('webhook.conditionValue')} placeholder={c.op === 'in' ? '["main", "dev"]' : 'main'}
                     error={!!c.input && !parseCondition(c)} onChange={(input) => changeCondition(j, { input })} />
                 )}
+                {c.op !== 'exists' && (
+                  <label className="flex shrink-0 items-center gap-1 text-11">
+                    <input type="checkbox" disabled={disabled} checked={c.ignoreCase}
+                      onChange={(e) => changeCondition(j, { ignoreCase: e.currentTarget.checked })} />
+                    {t('webhook.conditionIgnoreCase')}
+                  </label>
+                )}
                 {!disabled && (
                   <button type="button" className={iconBtn} aria-label={t('webhook.removeCondition')}
                     onClick={() => change({ conditions: r.conditions.filter((_, n) => n !== j) })}>

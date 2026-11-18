@@ -158,6 +158,10 @@
     "archived": "Include archived"
   },
   "batch": {
+    "validateOnly": "Validate fields only",
+    "checked": "{{updated}} / {{count}} passed validation",
+    "addLabels": "Add labels",
+    "removeLabels": "Remove labels",
     "label": "Bulk actions",
     "selected": "{{count}} selected",
     "clear": "Clear selection",

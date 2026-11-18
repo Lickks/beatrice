@@ -556,6 +556,9 @@ def update_project(
 
 def set_project_archived(session: Session, ctx: TeamContext, project: tm.TeamProject, archived: bool,
                          *, actor_type: str, actor_id: str) -> dict[str, Any]:
+    project = session.get(tm.TeamProject, project.id, with_for_update=True, populate_existing=True)
+    if project is None:
+        raise TeamNotFound("project not found", "team_project_not_found")
     if bool(project.archived_at) == archived:
         return project_view(session, project)
     project.archived_at = iso() if archived else None

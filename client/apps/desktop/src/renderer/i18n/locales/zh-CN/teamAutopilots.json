@@ -238,6 +238,7 @@
     "conditionOperator": "匹配方式",
     "conditionValue": "匹配值",
     "removeCondition": "删除条件",
+    "conditionIgnoreCase": "忽略大小写",
     "conditionOperators": {
       "equals": "等于",
       "not_equals": "不等于",

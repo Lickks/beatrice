@@ -238,6 +238,7 @@
     "conditionOperator": "演算子",
     "conditionValue": "照合値",
     "removeCondition": "条件を削除",
+    "conditionIgnoreCase": "大文字と小文字を区別しない",
     "conditionOperators": {
       "equals": "等しい",
       "not_equals": "等しくない",

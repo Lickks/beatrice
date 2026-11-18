@@ -238,6 +238,7 @@
     "conditionOperator": "比對方式",
     "conditionValue": "比對值",
     "removeCondition": "刪除條件",
+    "conditionIgnoreCase": "忽略大小寫",
     "conditionOperators": {
       "equals": "等於",
       "not_equals": "不等於",

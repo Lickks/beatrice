@@ -1383,9 +1383,12 @@ def _project_view(session: Session, ctx: TeamContext, row: tm.TeamProject) -> di
 
 
 @_tool("project_list", "project", "Projects of this team space (multica project list).", {
-    "status": _PROJECT_PROPS["status"], "q": _p("string", "Title contains")})
+    "status": _PROJECT_PROPS["status"], "q": _p("string", "Title contains"),
+    "archived": _p("boolean", "List archived projects instead of active projects")})
 def project_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     q = select(tm.TeamProject).where(tm.TeamProject.space_id == ident.space_id)
+    archived = tm.TeamProject.archived_at
+    q = q.where(archived.is_not(None) if args.get("archived") else archived.is_(None))
     if args.get("status"):
         q = q.where(tm.TeamProject.status == args["status"])
     if args.get("q"):

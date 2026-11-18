@@ -154,7 +154,7 @@ def search(session: Session, space_id: str, q: str, limit: int = SEARCH_LIMIT) -
         issues.append(hit)
 
     P = tm.TeamProject
-    projects = list(session.scalars(select(P).where(P.space_id == space_id, or_(
+    projects = list(session.scalars(select(P).where(P.space_id == space_id, P.archived_at.is_(None), or_(
         _has_all(P.title, terms), _has_all(P.description, terms))).order_by(P.updated_at.desc())))
 
     def project_rank(p: tm.TeamProject) -> tuple[Any, ...]:
