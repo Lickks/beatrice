@@ -161,6 +161,14 @@ RUN apt-get update \
     && echo 'awb ALL=(awb_*) NOPASSWD: ALL' > /etc/sudoers.d/awb-server \
     && chmod 0440 /etc/sudoers.d/awb-server
 
+# Headless browser and Office tools are part of the signed node image.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+         chromium fonts-noto-cjk fontconfig libreoffice-writer libreoffice-calc \
+         libreoffice-impress poppler-utils \
+    && rm -rf /var/lib/apt/lists/*
+COPY --chmod=0755 deploy/docker/beatrice-office deploy/docker/beatrice-node-browser /usr/local/bin/
+
 COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
 COPY --from=node-runtime /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
@@ -170,6 +178,10 @@ RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && npm -v
 
 ARG NPM_REGISTRY=https://registry.npmmirror.com
+# Keep the driver aligned with the desktop browser runtime's Playwright version.
+RUN npm install --registry "$NPM_REGISTRY" --global --ignore-scripts playwright-core@1.60.0 \
+    && beatrice-node-browser --help \
+    && beatrice-office --help
 ARG CLAUDE_CODE_VERSION=2.1.280
 RUN npm config set registry "$NPM_REGISTRY" \
     && npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \

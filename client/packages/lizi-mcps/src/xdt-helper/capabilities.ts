@@ -243,6 +243,16 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     detail: '管理员在管理端「节点 → 添加节点」填写专用 Linux 机器的 SSH 信息，核对主机指纹与安装影响后自动准备运行环境、分发签名镜像、建立独立数据库并启动节点。订阅模式由账号持有人在向导中分别完成 Claude Code 和 Codex 授权，两个引擎通过检查后才能给新节点分配用户。已有节点可以接管而不重装；部署配置从「平台设置 → 节点部署」进入。此功能仅供管理员在管理端使用，普通会话和团队任务的 MCP 工具不提供宿主机安装权限。',
   },
   {
+    key: 'node-browser-office',
+    title: '执行节点浏览器与 Office 转换',
+    oneLiner: '执行节点自带 Chromium、Playwright 和 LibreOffice，可在节点工作区运行。',
+    detail: [
+      '节点浏览器适用于用户桌面端离线时的网页工作。在节点终端运行 beatrice-node-browser text URL 读正文，或 beatrice-node-browser screenshot URL output.png 截图。需要操作页面时，用 Node.js require("/usr/local/bin/beatrice-node-browser").launch() 创建 Playwright 浏览器，处理完关闭浏览器。桌面侧的 beatrice_browser 仍使用用户本机的浏览器。',
+      '在节点终端运行 beatrice-office pdf 输入文档 输出.pdf 转换后可直接打开 PDF 预览，text 模式提取可识别文本，modern 模式将 doc/ppt/xls 转成对应的 docx/pptx/xlsx。Office 组件可以独立使用。beatrice_docs MCP 仍用于生成 Word、PPT、Excel 和读表。',
+      'SSH 项目的文件若还在远端机器，先取到执行节点工作区再用这些命令。',
+    ].join(' '),
+  },
+  {
     key: 'operator-isolation',
     title: '账号隔离边界',
     oneLiner: '每个用户在 Server 上有独立的 HOME / 工作区 / 运行状态, agent 读不到别人的数据。',

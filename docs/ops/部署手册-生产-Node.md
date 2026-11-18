@@ -42,6 +42,20 @@
 
 安装配置在 `/etc/beatrice/nodes/<节点ID>/`，数据在本次安装独立的数据卷中。敏感配置 root 所有、0600，认证目录 root 所有、0700，普通用户及 agent 看不到。CP 私钥始终留在 CP，仅公钥下发。
 
+节点镜像默认包含无头 Chromium、Playwright、LibreOffice、PDF 文本提取工具和中文字体。新增节点和镜像升级时一并交付，管理端安装向导无需选择组件。
+
+在 Beatrice 的节点工作区终端可以直接使用以下命令。Agent 在节点内执行命令时也可使用同一套工具：
+
+| 用途 | 命令 |
+| --- | --- |
+| 读取网页正文 | `beatrice-node-browser text https://example.com` |
+| 网页截图 | `beatrice-node-browser screenshot https://example.com page.png` |
+| 转成 PDF | `beatrice-office pdf input.doc output.pdf` |
+| 提取文本 | `beatrice-office text input.pptx output.txt` |
+| 将旧 Office 格式转为新版 | `beatrice-office modern input.xls output.xlsx` |
+
+浏览器脚本可通过 `require('/usr/local/bin/beatrice-node-browser').launch()` 创建新的 Playwright 浏览器，然后使用 `newPage()`、`goto()` 等操作，完成后关闭浏览器。工作区中的转换结果可直接点开预览。文档转换和 `beatrice_docs` 是独立入口，后者继续提供文档生成和读表。SSH 项目的源文件若还在远端 SSH 主机，先复制到节点工作区再转换。
+
 ### 1.4 引擎配置
 
 平台的两个引擎认证方式分别在「平台设置 → 认证方式」确定，不会因添加节点改变其他节点的认证方式。

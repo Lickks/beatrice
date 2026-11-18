@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import re
 import time
 
 import pytest
@@ -165,3 +166,55 @@ def test_cannot_read_or_stop_other_session(cp: Cp, tmp_account) -> None:
     # B 的会话没受影响。
     still = b.must("session_get", {"session_id": sid_b})
     assert still["id"] == sid_b
+
+
+@pytest.mark.case("U-08")
+def test_default_node_tools_run_in_workspace_sandbox(me, workspace) -> None:
+    """Use the actual terminal jail and read the generated artifacts through file RPC."""
+    script = r"""
+set -eu
+printf '%s' '{\rtf1\ansi \u20013?\u25991? BeatriceOffice}' > acc-office.rtf
+beatrice-office pdf acc-office.rtf acc-office.pdf
+beatrice-office text acc-office.rtf acc-office.txt
+if beatrice-office pdf acc-office.rtf acc-office.pdf; then exit 1; fi
+soffice -env:UserInstallation="file://$(mktemp -d)/profile" --headless --convert-to 'doc:MS Word 97' --outdir . acc-office.rtf
+beatrice-office modern acc-office.doc acc-office.docx
+test -s acc-office.docx
+node <<'JS'
+const { launch } = require('/usr/local/bin/beatrice-node-browser');
+(async () => {
+  const browser = await launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<h1>Beatrice browser</h1><button>Open</button>');
+    await page.getByRole('button', {name:'Open'}).click();
+    await page.getByRole('heading', {name:'Beatrice browser'}).waitFor();
+    await page.screenshot({path:'acc-browser.png'});
+  } finally {
+    await browser.close();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });
+JS
+test -s acc-browser.png
+test -s acc-office.pdf
+"""
+    me.must("fs_write", {"workspace": workspace, "path": "acc-default-tools.sh", "content": script})
+    sock, _ready = _open_term(me, workspace)
+    try:
+        sock.send("bash acc-default-tools.sh; printf '\\nBEATRICE_TOOLS_%s_END\\n' \"$?\"\n")
+        output = ""
+        deadline = time.monotonic() + 120
+        while "BEATRICE_TOOLS_0_END" not in output:
+            remaining = deadline - time.monotonic()
+            assert remaining > 0, output[-3000:]
+            try:
+                frame = sock.recv(timeout=remaining)
+            except TimeoutError:
+                pytest.fail(output[-3000:])
+            output += frame.decode("utf-8", "replace") if isinstance(frame, bytes) else frame
+            assert not re.search(r"BEATRICE_TOOLS_[1-9][0-9]*_END", output), output[-3000:]
+        contents = me.must("fs_read", {"workspace": workspace, "path": "acc-office.txt"})["content"]
+        assert "BeatriceOffice" in contents
+        assert "中文" in contents
+    finally:
+        sock.close()

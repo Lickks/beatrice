@@ -1,0 +1,55 @@
+#!/usr/local/bin/node
+'use strict';
+
+const { chromium } = require('/usr/local/lib/node_modules/playwright-core');
+
+async function launch() {
+  if (process.getuid() === 0) throw new Error('请在工作区终端用普通账号运行');
+  const env = { PATH: '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8' };
+  for (const name of ['HOME', 'TMPDIR']) {
+    if (process.env[name]) env[name] = process.env[name];
+  }
+  return chromium.launch({
+    executablePath: '/usr/lib/chromium/chromium',
+    chromiumSandbox: true,
+    headless: true,
+    env,
+  });
+}
+
+module.exports = { launch };
+
+async function main() {
+  const [mode, target, output, extra] = process.argv.slice(2);
+  if (mode === '--help') {
+    console.log('beatrice-node-browser text URL\nbeatrice-node-browser screenshot URL output.png');
+    return;
+  }
+  if (!target || extra || (mode === 'text' ? output : mode !== 'screenshot' || !output?.endsWith('.png'))) {
+    throw new Error('用法：beatrice-node-browser --help');
+  }
+  const url = new URL(target);
+  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) {
+    throw new Error('请输入不带登录凭据的 HTTP(S) 地址');
+  }
+  const browser = await launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    if (mode === 'text') {
+      console.log(await page.locator('body').innerText({ timeout: 10_000 }));
+    } else {
+      const screenshot = await page.screenshot({ timeout: 10_000 });
+      require('node:fs').writeFileSync(output, screenshot, { flag: 'wx' });
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+if (require.main === module) {
+  main().catch(error => {
+    console.error('节点浏览器未完成：' + error.message);
+    process.exitCode = 1;
+  });
+}

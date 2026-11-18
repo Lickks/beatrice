@@ -1065,6 +1065,7 @@ def build_bwrap_command(
         *(() if nss is not None else ("/etc/passwd", "/etc/group")),
         "/etc/ssl",
         "/etc/ssl/certs",
+        "/etc/fonts",
         "/etc/ca-certificates",
         "/etc/localtime",
         "/etc/timezone",
