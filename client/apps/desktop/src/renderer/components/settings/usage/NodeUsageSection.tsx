@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button } from '@/components/ui/button';
 import { ErrorNotice } from '@/components/ui/error-notice';
 import { toUsageHistoryPayload } from '@/hooks/useAwbUsageHistory';
 import { NodeUsageTable } from './NodeUsageTable';
@@ -17,9 +16,6 @@ export function NodeUsageSection({
   const { t } = useTranslation();
   const today = nodeUsageDay();
   const [report, setReport] = useState<History | null>(null);
-  const [member, setMember] = useState<{ id: string; name: string } | null>(null);
-  const [memberReport, setMemberReport] = useState<History | null>(null);
-  const [memberLoading, setMemberLoading] = useState(false);
   const [quotas, setQuotas] = useState<Quotas | null>(null);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [quotaFailed, setQuotaFailed] = useState(false);
@@ -75,52 +71,14 @@ export function NodeUsageSection({
     return () => { live = false; };
   }, [quotaAttempt]);
 
-  useEffect(() => {
-    if (!member || !report) return;
-    let live = true;
-    setMemberLoading(true);
-    void nodeUsageRequest<History>({
-      view: 'history',
-      start_date: report.start_date,
-      end_date: report.end_date,
-      member_id: member.id,
-    }).then(
-      result => {
-        if (live) setMemberReport(result);
-      },
-      error => {
-        if (!live) return;
-        setMemberReport(null);
-        if (String(error).includes('node_usage_forbidden')) denied.current();
-      },
-    ).finally(() => {
-      if (live) setMemberLoading(false);
-    });
-    return () => { live = false; };
-  }, [member, report]);
-
-  const history = useMemo(() => {
-    if (!report) return null;
-    return toUsageHistoryPayload(member ? memberReport?.member_history : report, report.end_date);
-  }, [member, memberReport, report]);
-  const selectMember = (id: string, name: string) => {
-    setMemberReport(null);
-    setMemberLoading(true);
-    setMember({ id, name });
-  };
+  const history = useMemo(() => report ? toUsageHistoryPayload(report, report.end_date) : null, [report]);
   return (
     <UsageHistoryView
-      scopeControl={<>
-        {scopeControl}
-        {member && <>
-          <span className="max-w-52 truncate text-13">{member.name}</span>
-          <Button size="xs" variant="secondary" tone="quiet" onClick={() => setMember(null)}>{t('nodeUsage.back')}</Button>
-        </>}
-      </>}
+      scopeControl={scopeControl}
       history={history}
-      refreshing={member ? memberLoading : historyLoading}
+      refreshing={historyLoading}
       partial={false}
-      retry={() => member ? selectMember(member.id, member.name) : setHistoryAttempt(attempt => attempt + 1)}
+      retry={() => setHistoryAttempt(attempt => attempt + 1)}
       nodeMembers={range => report || quotas || quotaFailed ? (
         <UsageHistoryCard title={t('nodeUsage.byMember')}>
           {quotaFailed && (
@@ -131,7 +89,7 @@ export function NodeUsageSection({
             />
           )}
           {(report || quotas) && (
-            <NodeUsageTable history={report} quotas={quotas} today={report?.end_date ?? today} range={range} onSelect={selectMember} />
+            <NodeUsageTable history={report} quotas={quotas} today={report?.end_date ?? today} range={range} />
           )}
         </UsageHistoryCard>
       ) : null}

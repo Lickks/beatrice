@@ -76,11 +76,10 @@ def test_history_never_discloses_sessions(personal_app):
     leader_config(svc, home, user_id=user["id"], save=True)
     def call(nid, method, params):
         assert nid == home
-        if method == "user_node_usage_models":
-            return {"daily_by_engine_model": [], "tasks": [{"title": "PRIVATE", "resume_id": "secret"}]}
+        assert method == "usage_overview"
         return history(user["id"])
-    result = read(svc, user, {"view": "history", "start_date": "2026-11-01", "end_date": "2026-11-17", "member_id": user["id"]}, call)
-    assert result["member_history"] == {"daily_by_engine_model": []}
+    result = read(svc, user, {"view": "history", "start_date": "2026-11-01", "end_date": "2026-11-17"}, call)
+    assert "member_history" not in result
     assert result["current"]["members"][0]["user_id"] == user["id"]
     assert result["daily_by_engine_model"][0]["model"] == "gpt-x"
     assert "avatars" not in result
@@ -104,7 +103,11 @@ def test_http_scope_and_mutation_denied(personal_app, monkeypatch):
     assert client.get("/me/node-usage/access", headers=headers).json()["result"]["allowed"] is False
     assert client.post("/me/node-usage", headers=headers, json={"view": "quota"}).status_code == 403
     leader_config(svc, home, user_id=user["id"], save=True)
-    for params in [{"view": "quota", "node_id": other}, {"view": "reset"}]:
+    for params in [
+        {"view": "quota", "node_id": other},
+        {"view": "reset"},
+        {"view": "history", "start_date": "2026-11-01", "end_date": "2026-11-17", "member_id": user["id"]},
+    ]:
         assert client.post("/me/node-usage", headers=headers, json=params).status_code == 422
     assert client.post("/me/node-usage", headers=headers, json={"view": "history", "start_date": "bad", "end_date": "2026-11-17"}).status_code == 400
     assert client.post("/rpc", headers=headers, json={"method": "admin_node_usage_leader_set", "params": {"node_id": home, "user_id": user["id"]}}).status_code in (401, 403)

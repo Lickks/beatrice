@@ -34,13 +34,12 @@ function MemberQuota({ quota, reset }: { quota?: QuotaMember; reset: string | nu
 }
 
 export function NodeUsageTable({
-  history, quotas, today, range, onSelect,
+  history, quotas, today, range,
 }: {
   history: History | null;
   quotas: Quotas | null;
   today: string;
   range: UsageHistoryRange;
-  onSelect: (id: string, name: string) => void;
 }) {
   const { t, i18n } = useTranslation();
   const quotasById = new Map(quotas?.members.map(quota => [quota.user_id, quota]));
@@ -97,16 +96,7 @@ export function NodeUsageTable({
                 <td className={cn(TD_CLASS, FIRST_COL_CLASS, 'text-left')}>
                   <div className="flex min-w-0 items-center gap-2">
                     <Avatar kind="member" size="sm" name={member.name} avatar={member.userId ? history?.avatars[member.userId] : null} />
-                    {member.userId ? (
-                      <button
-                        type="button"
-                        className="max-w-52 truncate text-left hover:underline"
-                        title={member.name}
-                        onClick={() => onSelect(member.userId!, member.name)}
-                      >
-                        {member.name}
-                      </button>
-                    ) : <span className="max-w-52 truncate" title={member.name}>{member.name}</span>}
+                    <span className="max-w-52 truncate" title={member.name}>{member.name}</span>
                   </div>
                 </td>
                 <td className={TD_CLASS}>{history ? usageTokens(member.tokens) : '—'}</td>

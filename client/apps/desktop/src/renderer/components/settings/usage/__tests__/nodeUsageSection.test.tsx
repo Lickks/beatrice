@@ -81,7 +81,6 @@ const report = {
   ],
   avatars: { a: 'data:image/png;base64,YXZhdGFy' },
   previous: null,
-  member_history: null,
 };
 beforeEach(() => {
   state.rpc.mockImplementation(async (p) => (p.view === 'quota' ? quotas : report));
@@ -93,7 +92,7 @@ afterEach(() => {
 it('shows the shared charts, the MinIO-backed portrait and independent quota per member', async () => {
   render(<NodeUsageSection onDenied={vi.fn()} />);
   await screen.findByText('usageHistory.daily.title');
-  let alice = screen.getByRole('button', { name: 'Alice' }).closest('tr')!;
+  let alice = screen.getByText('Alice').closest('tr')!;
   expect(within(alice).getByText('15 / 100')).toBeTruthy();
   expect(within(alice).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('15');
   expect(alice.querySelector('img')?.getAttribute('src')).toBe(report.avatars.a);
@@ -102,23 +101,19 @@ it('shows the shared charts, the MinIO-backed portrait and independent quota per
   fireEvent.change(screen.getByRole('textbox', { name: 'usageHistory.range.date' }), {
     target: { value: '2026-11-01' },
   });
-  alice = screen.getByRole('button', { name: 'Alice' }).closest('tr')!;
+  alice = screen.getByText('Alice').closest('tr')!;
   expect(within(alice).getByText('10')).toBeTruthy();
   expect(within(alice).getByText('15 / 100')).toBeTruthy();
   expect(state.rpc.mock.calls.filter(c => c[0].view === 'history')).toHaveLength(1);
   expect(state.rpc.mock.calls.filter(c => c[0].view === 'quota')).toHaveLength(1);
 });
-it('selects a member through the authenticated report, with no caller-supplied node scope', async () => {
+it('keeps member names as plain text and sends only the node-level requests', async () => {
   render(<NodeUsageSection onDenied={vi.fn()} />);
-  await screen.findByText('15%');
-  fireEvent.click(screen.getAllByRole('button', { name: 'Alice' })[0]);
-  await waitFor(() =>
-    expect(state.rpc).toHaveBeenCalledWith(
-      expect.objectContaining({ view: 'history', member_id: 'a' }),
-    ),
-  );
-  expect(state.rpc.mock.calls.every((c) => !('node_id' in c[0]))).toBe(true);
-  expect(screen.getByRole('button', { name: 'nodeUsage.back' })).toBeTruthy();
+  const alice = await screen.findByText('Alice');
+  fireEvent.click(alice);
+  expect(alice.closest('button, a')).toBeNull();
+  expect(state.rpc.mock.calls.filter(c => c[0].view === 'history')).toHaveLength(1);
+  expect(state.rpc.mock.calls.every(c => !('node_id' in c[0]) && !('member_id' in c[0]))).toBe(true);
 });
 it('permission revocation clears node reports through the scope callback', async () => {
   state.rpc.mockRejectedValue(new Error('denied [node_usage_forbidden]'));
@@ -182,6 +177,6 @@ it('ignores earlier report data and shows all members in the same table', async 
   expect(screen.queryByText('Former member')).toBeNull();
   expect(screen.getAllByRole('table')).toHaveLength(2);
   expect(screen.queryByRole('button', { name: 'nodeUsage.nextPage' })).toBeNull();
-  expect(screen.getByRole('button', { name: 'Extra 8' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Alice' })).toBeTruthy();
+  expect(screen.getByText('Extra 8')).toBeTruthy();
+  expect(screen.getByText('Alice')).toBeTruthy();
 });

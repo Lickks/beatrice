@@ -1793,12 +1793,11 @@ def _owner_user(session: Session, ident: RunIdentity) -> dict[str, Any]:
 
 
 @_tool("node_usage_get", "user", "Read your node's usage as its currently assigned leader. Human sessions only; "
-       "quota is each member's current budget window (Claude and Codex combined; administrator schedule), history stays on this node and includes daily totals by engine and model. "
+       "quota is each member's current budget window (Claude and Codex combined; administrator schedule), history includes this node's daily totals by engine and model and a member usage table. "
        "Read-only; never exposes conversations or grants quota editing. Use view=quota, or history with both dates.", {
     "view": _p("string", "Report type", enum=["quota", "history"]),
     "start_date": _p("string", "History start, YYYY-MM-DD", maxLength=10),
     "end_date": _p("string", "History end, YYYY-MM-DD", maxLength=10),
-    "member_id": _p("string", "Optional member from this node's history report", maxLength=80),
 }, required=("view",), visible=lambda session, ident: ident.actor_type == ACTOR_MEMBER)
 def node_usage_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     from awb_cp.node_usage import read

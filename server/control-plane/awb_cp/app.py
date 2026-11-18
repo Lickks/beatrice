@@ -325,7 +325,6 @@ class PersonalUsageTasksBody(BaseModel):
 class NodeUsageBody(BaseModel):
     model_config = {"extra": "forbid"}
     view: str = Field(pattern="^(quota|history)$")
-    member_id: str | None = Field(default=None, max_length=80)
     start_date: str | None = Field(default=None, max_length=10)
     end_date: str | None = Field(default=None, max_length=10)
 

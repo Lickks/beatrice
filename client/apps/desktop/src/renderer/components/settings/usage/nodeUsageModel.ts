@@ -45,7 +45,6 @@ export type History = {
   current: Report;
   daily_by_engine_model: unknown[];
   avatars: Record<string, string>;
-  member_history: { daily_by_engine_model: unknown[] } | null;
 };
 export type QuotaState = 'unavailable' | 'unlimited' | 'exhausted' | 'near' | 'available';
 export function quotaState(q: QuotaMember): QuotaState {

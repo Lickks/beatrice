@@ -15118,7 +15118,6 @@
     "skippedDirs": "{{count}} folder(s) were not uploaded: {{dirs}} (dependencies, caches or build output ignored by .gitignore)"
   },
   "nodeUsage": {
-    "back": "Back to all members",
     "scope": "Usage scope",
     "personal": "My usage",
     "node": "This node",

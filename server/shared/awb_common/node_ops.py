@@ -448,7 +448,6 @@ class NodeOperations:
             "user_lifecycle_set": self.user_lifecycle_set,
             "user_usage": self.user_usage,
             "user_usage_history": self.user_usage_history,
-            "user_node_usage_models": lambda p: self.user_usage_history(p, user_only=False),
             "user_usage_task_totals": self.user_usage_task_totals,
             "user_usage_task_metadata": self.user_usage_task_metadata,
             "user_data_cleanup": self.user_data_cleanup,
@@ -1142,14 +1141,14 @@ class NodeOperations:
             raise NodeOpsError("user not found", "not_found")
         return result
 
-    def user_usage_history(self, params: dict[str, Any], *, user_only: bool = True) -> dict[str, Any]:
+    def user_usage_history(self, params: dict[str, Any]) -> dict[str, Any]:
         user_id = str(params.get("user_id") or "").strip()
         if not user_id or "days" not in params:
             raise NodeOpsError("user_id and days required", "bad_params")
         days = int(params["days"])
         if not 1 <= days <= 280:
             raise NodeOpsError("days must be between 1 and 280", "bad_params")
-        result = self.store.operator_usage_history(user_id, days=days, user_only=user_only, include_tasks=False)
+        result = self.store.operator_usage_history(user_id, days=days, include_tasks=False)
         return {"daily_by_engine_model": result["daily_by_engine_model"]}
 
     def user_usage_task_totals(self, params: dict[str, Any]) -> dict[str, Any]:
