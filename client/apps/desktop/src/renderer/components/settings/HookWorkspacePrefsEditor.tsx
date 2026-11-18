@@ -619,7 +619,7 @@ export function WorkspacePrefsEditor({
           // 既看不到自己存的是什么、也无从判断为何 bot 用的不是它。与本组件接管前
           // (PrefsSelect 的 modelLabel 回落裸 id)行为一致; 派发侧另有回落并记日志。
           unknownModelLabel={(id) => id}
-          // 非选中行 hover 配置(推理强度/Fast)与 composer 共用同一份模型级全局预设。
+          // 模型行的推理强度和 Fast 预设与 composer 共享。
           modelMemory={{
             getEffort: getProviderModelEffort,
             setEffort: setProviderModelEffort,

@@ -1873,13 +1873,9 @@ function ModelSelectorContentView({
   const handleRowSelect = (
     providerId: string | null,
     id: string,
-    dismiss = true,
-    effortOverride?: Effort,
-    fastOverride?: boolean,
   ): void | boolean | Promise<void | boolean> => {
     if (interactionDisabled) return false;
     const dismissAfterSelection = () => {
-      if (!dismiss) return;
       closeOptionsPanel();
       onDismiss?.();
     };
@@ -1903,9 +1899,7 @@ function ModelSelectorContentView({
     // Provider rows own their effort metadata.  Return the value rendered on the
     // clicked row so every caller (chat, scheduler, settings, worker) applies the
     // same provider/model/effort tuple instead of re-deriving it locally.
-    const reconciledEffort =
-      effortOverride ??
-      (selectedModel ? (rowEffortOf(providerId, selectedModel) ?? '') : undefined);
+    const reconciledEffort = selectedModel ? (rowEffortOf(providerId, selectedModel) ?? '') : undefined;
     if (isSelectedRow(providerId, id)) {
       const selectedModelHasConfiguration =
         !!selectedModel &&
@@ -1920,14 +1914,11 @@ function ModelSelectorContentView({
         if (sections && providerId) {
           const needsProviderRepair = !!currentProviderId && currentProviderId !== providerId;
           if (!opensConfiguration || needsProviderRepair) {
-            reselectApplied =
-              !opensConfiguration && fastOverride !== undefined
-                ? onProviderChange?.(providerId, id, reconciledEffort, fastOverride)
-                : onProviderChange?.(
-                    providerId,
-                    id,
-                    opensConfiguration ? undefined : reconciledEffort,
-                  );
+            reselectApplied = onProviderChange?.(
+              providerId,
+              id,
+              opensConfiguration ? undefined : reconciledEffort,
+            );
           }
         } else if (!opensConfiguration) {
           reselectApplied = onModelChange(id);
@@ -1946,10 +1937,7 @@ function ModelSelectorContentView({
     }
     if (sections && providerId) {
       // 原子切 provider+model+effort; effort 由目标来源行的 catalog/记忆统一解析。
-      const applied =
-        fastOverride !== undefined
-          ? onProviderChange?.(providerId, id, reconciledEffort, fastOverride)
-          : onProviderChange?.(providerId, id, reconciledEffort);
+      const applied = onProviderChange?.(providerId, id, reconciledEffort);
       dismissAfterSelection();
       return applied;
     }
@@ -2092,38 +2080,23 @@ function ModelSelectorContentView({
   // effect 会清理失效状态；渲染门再保证清理提交前也绝不把 detached 锚点交给 Floating UI。
   const connectedOptionsAnchor = optionsAnchor?.isConnected ? optionsAnchor : null;
 
-  // 浏览目标引擎态恒非 active(与 isSelectedRow 同口径):目标列表里可能出现与当前
-  // 会话同 id 同来源的行(网关同一模型双引擎都供),悬浮面板里的改动绝不能写进
-  // 当前会话的实时 effort / Fast,只能落目标引擎的全局预设。
+  // 浏览目标引擎时，同来源、同模型的浮层 Fast 编辑也属于目标引擎的预设。
   const editingIsActive =
     !browsing &&
     !!editing &&
     editing.modelId === modelId &&
     (editing.providerId === null || editing.providerId === activeSourceId);
   const editingProviderId = editing?.providerId ?? null;
-  // 当前行可编辑配置的边界:选中行写实时状态;非选中供应商行可把 effort 与
-  // provider/model 一次性交给调用方。若调用方另传 modelMemory,同时允许编辑该模型的
-  // 全局 effort/Fast 预设。flat 非选中行没有来源 capability / 原子选择上下文,仍只展示信息。
-  const inactiveProviderCanSelectEffort =
-    !editingIsActive && !!editingProviderId && !!onProviderChange;
+  // 选中行的 Fast 写实时状态，非选中供应商行编辑该模型的 Fast 预设。
   const inactiveProviderHasMemory =
     !editingIsActive && !!modelMemory && !!currentAgentKind && !!editingProviderId;
-  const canConfigure =
+  const editShowFast =
     !interactionDisabled &&
     configurationEnabled &&
-    !!editingModel &&
-    (editingIsActive || inactiveProviderCanSelectEffort || inactiveProviderHasMemory);
-  const editShowFast =
-    canConfigure &&
     (editingIsActive || inactiveProviderHasMemory) &&
     !!editingModel &&
     fastEditable(editingProviderId, editingModel);
-  const editHasEfforts = canConfigure && !editingIsActive && (editingModel?.efforts.length ?? 0) > 1;
 
-  // 配置列当前 effort 值(选中 → live;否则记忆/默认)。
-  const editEffortValue: Effort | null = editingModel
-    ? rowEffortOf(editingProviderId, editingModel)
-    : null;
   const editFastValue: boolean = editingModel
     ? editingIsActive
       ? fastMode
@@ -2132,17 +2105,6 @@ function ModelSelectorContentView({
           : undefined) ?? false)
     : false;
 
-  const handleEditEffort = (e: Effort) => {
-    if (interactionDisabled || !editing || !editingModel) return;
-    // 非选中行:若入口提供模型记忆则同步预设；无论是否有记忆,都把本次明确点击的
-    // effort 直接交给选择事务,一次落定 model/provider/effort。Scheduler / 设置页因此
-    // 无需为了显示同一张配置卡而伪造或复制一套 effort 状态。
-    if (currentAgentKind && editing.providerId) {
-      modelMemory?.setEffort(currentAgentKind, editing.providerId, editingModel.id, e);
-    }
-    bump();
-    handleRowSelect(editing.providerId, editingModel.id, true, e);
-  };
   const handleEditFast = (enabled: boolean) => {
     if (interactionDisabled || !editing || !editingModel) return;
     if (editingIsActive) {
@@ -2159,7 +2121,7 @@ function ModelSelectorContentView({
     if (currentAgentKind && editing.providerId) {
       modelMemory?.setFast(currentAgentKind, editing.providerId, editingModel.id, enabled);
     }
-    handleRowSelect(editing.providerId, editingModel.id, true);
+    handleRowSelect(editing.providerId, editingModel.id);
     bump();
   };
 
@@ -2219,7 +2181,7 @@ function ModelSelectorContentView({
           </span>
         )}
       </div>
-      {(editShowFast || editHasEfforts) && (
+      {editShowFast && (
         <div className="mx-1 my-1 h-px bg-[var(--model-dropdown-border)]" />
       )}
       {editShowFast && (
@@ -2234,22 +2196,7 @@ function ModelSelectorContentView({
           />
         </div>
       )}
-      {editShowFast && editHasEfforts && (
-        <div className="mx-1 my-1 h-px bg-[var(--model-dropdown-border)]" />
-      )}
-      {editingModel && editHasEfforts && (
-        <div {...menuSkipAttrs} className="px-2 pb-0.5 pt-1">
-          <EffortSlider
-            key={JSON.stringify([editingProviderId, editingModel.id])}
-            stops={editingModel.efforts}
-            value={editEffortValue}
-            labelOf={(effort) => effortLabelFor(editingModel, effort)}
-            onChange={handleEditEffort}
-            onConfirmCurrent={handleEditEffort}
-          />
-        </div>
-      )}
-      {(editShowFast || editHasEfforts) && (
+      {editShowFast && (
         <div className="mx-1 my-1 h-px bg-[var(--model-dropdown-border)]" />
       )}
       {editingPricePresentation && (

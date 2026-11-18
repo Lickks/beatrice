@@ -456,10 +456,8 @@ export function CreateWorkerPopover({
     [effort, narrowProviderSource, providerFastSupported, providerSource, routeEffortMetaFor],
   );
 
-  // 分段行原子选择 (来源, 模型):与 composer 的 handleProviderChange 同语义。
-  // 面板选行只回传 (providerId, modelId) 两参,目标模型记忆的 effort/Fast 要在这里
-  // 主动从模型级全局预设恢复(codex review:否则用户在非选中行 hover 配置的
-  // effort/Fast 在选中该行后被丢弃);Fast 还要叠加该来源条目的 per-provider 能力。
+  // 分段行原子选择 (来源, 模型):优先应用选择器给出的 effort，缺省时恢复目标模型的预设。
+  // Fast 从模型级预设恢复，并按该来源的能力校验。
   const handleProviderChange = useCallback(
     (providerId: string | null, modelId?: string, reconciledEffort?: Effort) => {
       const nextModel = modelId ?? model;
@@ -581,7 +579,7 @@ export function CreateWorkerPopover({
     [activeMemorySourceId, agent, model],
   );
 
-  // 非选中行 hover 配置(推理强度/Fast)与 composer 共用同一份模型级全局预设。
+  // 模型行的推理强度和 Fast 预设与 composer 共享。
   // device-link 远程创建不传:被控端记忆需镜像通道,宁可无记忆也不掺控制端本机。
   const modelMemory = useMemo(
     () =>
@@ -852,7 +850,7 @@ export function CreateWorkerPopover({
               {t('orca.createWorker.modelLabel')}
             </div>
             {/* composer 同款全功能标准面板(2026-07 用户定稿基准:全软件一个模型选择面板,
-                处处同行为):供应商分段、订阅来源、推理强度、Fast(行级配置列,替代此前的
+                处处同行为):供应商分段、订阅来源、列表底部推理强度、行级 Fast(替代此前的
                 外置开关)全开;选定来源随创建参数显式下发,由 OrcaWorkerCreationService
                 精确 preflight。device-link 远程创建维持既有退化:被控端纯列表、无来源维度,
                 且面板行级 Fast 依赖来源分段(fastEditable 走 connected 目录),故远程仍用

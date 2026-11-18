@@ -24,7 +24,6 @@ export function EffortSlider({
   recommended,
   labelOf,
   onChange,
-  onConfirmCurrent,
   disabled = false,
 }: {
   /** 该 (模型, 引擎) 支持的档位,低 → 高。长度必须 ≥2。 */
@@ -36,8 +35,6 @@ export function EffortSlider({
   /** 档位 → 显示文案(i18n,绝不入库)。 */
   labelOf: (effort: Effort) => string;
   onChange: (effort: Effort) => void;
-  /** A click on the current stop can confirm the model itself. */
-  onConfirmCurrent?: (effort: Effort) => void;
   disabled?: boolean;
 }) {
   const { t } = useTranslation();
@@ -78,13 +75,11 @@ export function EffortSlider({
   );
 
   const commit = useCallback(
-    (index: number, confirmCurrent = false) => {
+    (index: number) => {
       const next = stops[Math.min(lastIndex, Math.max(0, index))];
-      if (!next) return;
-      if (next !== value) onChange(next);
-      else if (confirmCurrent) onConfirmCurrent?.(next);
+      if (next && next !== value) onChange(next);
     },
-    [lastIndex, onChange, onConfirmCurrent, stops, value],
+    [lastIndex, onChange, stops, value],
   );
 
   // Finish the gesture even if the pointer leaves the track before release.
@@ -100,7 +95,7 @@ export function EffortSlider({
       const index = Math.round(positionFromEvent(event.clientX));
       setDragging(false);
       // 先落值再清连续坐标:清早了会先闪回旧档再跳到新档。
-      if (!disabled) commit(index, true);
+      if (!disabled) commit(index);
       setDragPos(null);
     };
     const onCancel = (event?: PointerEvent | Event) => {

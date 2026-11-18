@@ -2587,7 +2587,7 @@ describe('ModelSelector trigger variants', () => {
     expect(onDismiss).not.toHaveBeenCalled();
   });
 
-  it('selects an inactive provider row after its effort preset is clicked', () => {
+  it('keeps one footer slider while hovering another model and picks that model by its row', () => {
     const onProviderChange = vi.fn();
     const onDismiss = vi.fn();
     const setEffort = vi.fn();
@@ -2622,40 +2622,52 @@ describe('ModelSelector trigger variants', () => {
     const options = screen.getByRole('group', { name: /Sonnet 4\.6/ });
     expect(sonnetRow.getAttribute('data-model-options-active')).toBe('true');
     expect(opusRow.getAttribute('data-model-options-active')).toBeNull();
-    clickEffort(options, 2);
+    expect(within(options).getByText('Source: Anthropic')).toBeTruthy();
+    expect(within(options).queryByRole('slider')).toBeNull();
+    const footerSlider = within(screen.getByTestId('model-effort-footer')).getByRole('slider');
+    expect(screen.getAllByRole('slider')).toEqual([footerSlider]);
+    expect(footerSlider.getAttribute('aria-valuemax')).toBe('4');
+    expect(onProviderChange).not.toHaveBeenCalled();
 
-    expect(setEffort).toHaveBeenCalledWith('claude-code', 'anthropic', 'claude-sonnet-4-6', 'high');
+    fireEvent.click(sonnetRow);
+
+    expect(setEffort).not.toHaveBeenCalled();
     expect(onProviderChange).toHaveBeenCalledWith('anthropic', 'claude-sonnet-4-6', 'high');
     expect(onDismiss).toHaveBeenCalledTimes(1);
-    expect(setEffort.mock.invocationCallOrder[0]).toBeLessThan(
-      onProviderChange.mock.invocationCallOrder[0],
-    );
   });
 
-  it('lets provider-based callers choose inactive-row effort without a global memory store', () => {
+  it('adjusts the newly selected provider model from the footer without a global memory store', () => {
     const onProviderChange = vi.fn();
+    const onEffortChange = vi.fn();
     const onDismiss = vi.fn();
-
-    render(
-      React.createElement(ModelSelectorContent, {
-        modelId: 'claude-opus-4-8',
-        effort: 'high',
-        onModelChange: vi.fn(),
-        onEffortChange: vi.fn(),
-        vendorKey: 'cc',
-        currentProviderId: 'anthropic',
-        onProviderChange,
-        onDismiss,
-      }),
-    );
+    const props = {
+      modelId: 'claude-opus-4-8',
+      effort: 'high',
+      onModelChange: vi.fn(),
+      onEffortChange,
+      vendorKey: 'cc',
+      currentProviderId: 'anthropic',
+      onProviderChange,
+      onDismiss,
+    } as const;
+    const { rerender } = render(React.createElement(ModelSelectorContent, props));
 
     const sonnetRow = screen.getByRole('option', { name: /Sonnet 4\.6/ });
-    fireEvent.pointerEnter(sonnetRow);
+    fireEvent.click(sonnetRow);
 
-    const options = screen.getByRole('group', { name: /Sonnet 4\.6/ });
-    clickEffort(options, 2);
+    expect(onProviderChange).toHaveBeenCalledWith('anthropic', 'claude-sonnet-4-6', 'medium');
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    rerender(React.createElement(ModelSelectorContent, {
+      ...props,
+      modelId: 'claude-sonnet-4-6',
+      effort: 'medium',
+    }));
 
-    expect(onProviderChange).toHaveBeenCalledWith('anthropic', 'claude-sonnet-4-6', 'high');
+    const footer = screen.getByTestId('model-effort-footer');
+    expect(within(footer).getByRole('slider').getAttribute('aria-valuetext')).toBe('medium');
+    clickEffort(footer, 2);
+    expect(onEffortChange).toHaveBeenCalledWith('high');
+    expect(onProviderChange).toHaveBeenCalledTimes(1);
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
@@ -2720,14 +2732,7 @@ describe('ModelSelector trigger variants', () => {
     }
   });
 
-  it('closes the model picker after an inactive row configuration selects that model', async () => {
-    const modelMemory = {
-      getEffort: vi.fn(),
-      setEffort: vi.fn(),
-      getFast: vi.fn(),
-      setFast: vi.fn(),
-    };
-
+  it('closes the model picker after selection and reopens on the chosen model', async () => {
     function Harness() {
       const [selection, setSelection] = React.useState({
         providerId: 'anthropic',
@@ -2743,29 +2748,26 @@ describe('ModelSelector trigger variants', () => {
         onProviderChange: (providerId: string | null, modelId?: string) => {
           if (providerId && modelId) setSelection({ providerId, modelId });
         },
-        modelMemory,
       });
     }
 
     render(React.createElement(Harness));
     await clickTrigger();
 
-    fireEvent.pointerEnter(screen.getByRole('option', { name: /Sonnet 4\.6/ }));
-    const options = screen.getByRole('group', { name: /Sonnet 4\.6/ });
-    clickEffort(options, 2);
+    fireEvent.click(screen.getByRole('option', { name: /Sonnet 4\.6/ }));
 
     expect(screen.queryByRole('option', { name: /Sonnet 4\.6/ })).toBeNull();
     expect(screen.queryByRole('option', { name: /Opus 4\.8/ })).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Current: Sonnet 4\.6/ }));
+    });
+    expect(screen.getByRole('option', { name: /Sonnet 4\.6/ }).getAttribute('aria-selected')).toBe('true');
+    const slider = within(screen.getByTestId('model-effort-footer')).getByRole('slider');
+    expect(slider.getAttribute('aria-valuemax')).toBe('2');
   });
 
-  it('locks an open remote picker while its configuration selection is in flight', async () => {
+  it('locks an open remote picker while its model selection is in flight', async () => {
     const onProviderChange = vi.fn();
-    const modelMemory = {
-      getEffort: vi.fn(),
-      setEffort: vi.fn(),
-      getFast: vi.fn(),
-      setFast: vi.fn(),
-    };
     function Harness() {
       const [switching, setSwitching] = React.useState(false);
       return React.createElement(ModelSelector, {
@@ -2779,7 +2781,6 @@ describe('ModelSelector trigger variants', () => {
           onProviderChange(providerId, modelId);
           setSwitching(true);
         },
-        modelMemory,
         switching,
       });
     }
@@ -2787,8 +2788,10 @@ describe('ModelSelector trigger variants', () => {
     render(React.createElement(Harness));
     await clickTrigger();
 
-    fireEvent.pointerEnter(screen.getByRole('option', { name: /Sonnet 4\.6/ }));
-    clickEffort(screen.getByRole('group', { name: /Sonnet 4\.6/ }), 2);
+    const row = screen.getByRole('option', { name: /Sonnet 4\.6/ });
+    fireEvent.pointerEnter(row);
+    expect(screen.getByRole('group', { name: /Sonnet 4\.6/ })).toBeTruthy();
+    fireEvent.click(row);
 
     expect(onProviderChange).toHaveBeenCalledTimes(1);
     expect(
@@ -2803,7 +2806,7 @@ describe('ModelSelector trigger variants', () => {
     ).toBeNull();
   });
 
-  it('keeps target-agent provider rows and effort memory configurable while browsing Codex', async () => {
+  it('shows remembered target-agent effort while browsing Codex and switches on model selection', async () => {
     providersRef.providers = [
       ...providersRef.DEFAULT_PROVIDERS,
       {
@@ -2825,35 +2828,20 @@ describe('ModelSelector trigger variants', () => {
         },
       },
     ];
-    let rememberedEffort: Effort = 'high';
-    const setEffort = vi.fn(
-      (_agent: string, _providerId: string, _modelId: string, nextEffort: Effort) => {
-        rememberedEffort = nextEffort;
-      },
-    );
     const onDismiss = vi.fn();
     const confirmBrowseSwitch = vi.fn(async () => true);
     let releaseFirstSwitch!: () => void;
     const firstSwitch = new Promise<void>((resolve) => {
       releaseFirstSwitch = resolve;
     });
-    const observedSwitchEfforts: Effort[] = [];
-    const onSwitch = vi
-      .fn()
-      .mockImplementationOnce(async () => {
-        observedSwitchEfforts.push(rememberedEffort);
-        await firstSwitch;
-      })
-      .mockImplementationOnce(() => {
-        observedSwitchEfforts.push(rememberedEffort);
-      });
+    const onSwitch = vi.fn(() => firstSwitch);
     const modelMemory = {
-      getEffort: vi.fn((agent: string, providerId: string, modelId: string) =>
+      getEffort: vi.fn((agent: string, providerId: string, modelId: string): Effort | undefined =>
         agent === 'codex' && providerId === 'zeta-codex' && modelId === 'gpt-5.5'
-          ? rememberedEffort
+          ? 'high'
           : undefined,
       ),
-      setEffort,
+      setEffort: vi.fn(),
       getFast: vi.fn(),
       setFast: vi.fn(),
     };
@@ -2882,18 +2870,16 @@ describe('ModelSelector trigger variants', () => {
       expect(confirmBrowseSwitch).toHaveBeenCalledWith('codex');
       // 来源 mark 存在说明目标 Agent 仍走 provider sections，而不是退化成 flat。
       expect(row.textContent).toContain('Z');
-      // 行尾与悬浮面板同读目标 Agent 的 per-(来源,模型) 记忆，不落模型默认 medium。
+      // 行尾显示目标引擎已记住的档位。
       expect(row.textContent).toContain('high');
       expect(row.textContent).not.toContain('medium');
 
       fireEvent.pointerEnter(row);
       const options = screen.getByRole('group', { name: /GPT-5\.5/ });
-      expect(
-        within(options).getByRole('slider').getAttribute('aria-valuetext'),
-      ).toBe('high');
-      clickEffort(options, 0);
-      expect(setEffort).toHaveBeenCalledWith('codex', 'zeta-codex', 'gpt-5.5', 'low');
-      expect(confirmBrowseSwitch).toHaveBeenCalledTimes(1);
+      expect(within(options).queryByRole('slider')).toBeNull();
+      expect(screen.queryByTestId('model-effort-footer')).toBeNull();
+      fireEvent.click(row);
+      expect(modelMemory.setEffort).not.toHaveBeenCalled();
       await waitFor(() => expect(onSwitch).toHaveBeenCalledWith('codex', 'gpt-5.5', 'zeta-codex'));
       expect(onDismiss).toHaveBeenCalledTimes(1);
       expect(confirmBrowseSwitch).toHaveBeenCalledTimes(1);
@@ -2903,7 +2889,7 @@ describe('ModelSelector trigger variants', () => {
         releaseFirstSwitch();
         await firstSwitch;
       });
-      expect(observedSwitchEfforts).toEqual(['low']);
+      expect(onSwitch).toHaveBeenCalledTimes(1);
     } finally {
       providersRef.providers = providersRef.DEFAULT_PROVIDERS;
     }
@@ -2963,7 +2949,7 @@ describe('ModelSelector trigger variants', () => {
     expect(screen.getByRole('tab', { name: /Claude/ }).getAttribute('aria-selected')).toBe('true');
   });
 
-  it('shares inactive model presets across conversations while protecting an active model', () => {
+  it('shows the stored preset on inactive rows and the live effort in the footer', () => {
     const efforts = new Map<string, Effort>();
     const keyOf = (providerId: string, modelId: string) => `${providerId}:${modelId}`;
     const modelMemory = {
@@ -2977,21 +2963,22 @@ describe('ModelSelector trigger variants', () => {
       setFast: vi.fn(),
     };
 
-    // 对话 A 当前用 Sonnet,把非当前的 Opus 全局预设改成 High。
+    // 对话 A 的当前模型从底部调档，调用方保存该模型的预设。
     const conversationA = render(
       React.createElement(ModelSelectorContent, {
-        modelId: 'claude-sonnet-4-6',
+        modelId: 'claude-opus-4-8',
         effort: 'medium',
         onModelChange: vi.fn(),
-        onEffortChange: vi.fn(),
+        onEffortChange: (effort: Effort) => {
+          modelMemory.setEffort('claude-code', 'anthropic', 'claude-opus-4-8', effort);
+        },
         vendorKey: 'cc',
         currentProviderId: 'anthropic',
         onProviderChange: vi.fn(),
         modelMemory,
       }),
     );
-    fireEvent.pointerEnter(screen.getByRole('option', { name: /Opus 4\.8/ }));
-    clickEffort(screen.getByRole('group', { name: /Opus 4\.8/ }), 2);
+    clickEffort(screen.getByTestId('model-effort-footer'), 2);
     expect(efforts.get('anthropic:claude-opus-4-8')).toBe('high');
     conversationA.unmount();
 
@@ -3008,12 +2995,10 @@ describe('ModelSelector trigger variants', () => {
         modelMemory,
       }),
     );
-    fireEvent.pointerEnter(screen.getByRole('option', { name: /Opus 4\.8/ }));
-    expect(
-      within(screen.getByRole('group', { name: /Opus 4\.8/ }))
-        .getByRole('slider')
-        .getAttribute('aria-valuetext'),
-    ).toBe('high');
+    const inactiveOpusRow = screen.getByRole('option', { name: /Opus 4\.8/ });
+    expect(inactiveOpusRow.textContent).toContain('high');
+    fireEvent.pointerEnter(inactiveOpusRow);
+    expect(within(screen.getByRole('group', { name: /Opus 4\.8/ })).queryByRole('slider')).toBeNull();
     conversationB.unmount();
 
     // 对话 C 正在用 Opus/Medium:选中行以 live 值为准,不被全局 High 覆盖。

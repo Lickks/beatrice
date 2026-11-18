@@ -963,8 +963,7 @@ describe('CreateWorkerPopover', () => {
   });
 
   it('restores remembered effort and Fast for the picked row when the panel omits them', async () => {
-    // 真组件选行只回传 (providerId, modelId);目标模型 hover 配置过的 effort/Fast
-    // 存在模型级全局预设里,选中后必须恢复,不能沿用上一个模型的值。
+    // 选行未带显式档位时，恢复目标模型已保存的推理强度和 Fast。
     setProviderModelChoice('codex', 'openai', 'gpt-5.5', 'low');
     setProviderModelFast('codex', 'openai', 'gpt-5.5', true);
     mocks.localProviders = [

@@ -1281,7 +1281,7 @@ export function ModelEffortChip({
           onNavigateToProviders={onNavigateToProviders}
           // A stale explicit provider is rendered as the effective fallback row.
           // Re-selecting that highlighted row must repair the stored provider
-          // before the effort configuration card opens.
+          // before the model details open.
           reselectEmitsChange
           selectedRowClickOpensConfiguration
           overlayContentClassName="z-[10020]"
