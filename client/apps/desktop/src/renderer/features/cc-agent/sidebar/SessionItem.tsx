@@ -993,7 +993,7 @@ export const SessionItem = memo(function SessionItem({
               )}
             >
               {showRightStatus ? (
-                <SidebarRightStatusIndicator kind={rightStatusKind} isActive={isActive} />
+                <SidebarRightStatusIndicator kind={rightStatusKind} isActive={isActive} sessionId={session.id} />
               ) : (
                 // 任务信息复选:按用户勾选拼装 pr / worktree / tokens / cost / time;默认仅
                 // time,与旧时间槽渲染等价。全不选 → SessionInfoMeta 渲染 null,槽宽归零。

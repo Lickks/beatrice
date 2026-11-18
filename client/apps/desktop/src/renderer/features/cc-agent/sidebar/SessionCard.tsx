@@ -734,6 +734,7 @@ export const SessionCard = memo(function SessionCard({
             <SidebarRightStatusIndicator
               kind={rightStatusKind}
               isActive={isActive}
+              sessionId={session.id}
               className="absolute right-2.5 bottom-2"
             />
           )}

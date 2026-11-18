@@ -16,6 +16,7 @@ const STATUS_KEYS = new Map<string, string>([
   ['waiting on input', 'ccAgent.sidebar.card.awaitingQuestion'],
   ['just wait', 'ccAgent.agentStatus.waiting'],
   ['working', 'ccAgent.agentStatus.working'],
+  ['continuing', 'chat.interruptedBanner.continuing'],
   ['running', 'ccAgent.agentStatus.running'],
 ]);
 

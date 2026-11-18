@@ -1892,6 +1892,7 @@ export function CCAgentSessionView({
   // 按下发送到 agent 推回首个 status 之间,main 侧还在做派发前准备;状态栏先点亮、
   // 计时从按下算起,真实 status 到达后由 handleStatusUpdate 接上同一个起点。
   const showDispatchPending = dispatchPending !== null && !agentStatus.isRunning;
+  const showContinuing = showDispatchPending && dispatchPending.continuationClientId !== undefined;
   const composerStatus = runningWorkflow
     ? runningWorkflow.total > 0
       ? t('ccAgent.agentStatus.waitingWorkflowProgress', runningWorkflow)
@@ -1951,7 +1952,7 @@ export function CCAgentSessionView({
   // vendor running / durable session ack 尚未回投的窗口误判为「用户取消」，
   // 让旧横幅重新出现；active marker 把这段交接窗口纳入同一个抑制状态。
   const syntheticContinuationPending =
-    syntheticContinuationQueued || continuationInFlightClientId !== null;
+    showContinuing || syntheticContinuationQueued || continuationInFlightClientId !== null;
   const errorTailKind: 'interrupted' | 'error' =
     errorTailMsg?.errorReason === APP_EXIT_INTERRUPTED_REASON ? 'interrupted' : 'error';
   // 普通失败行传给 ErrorBanner 的错误文本:**保持 raw**(包括可识别的
@@ -4608,7 +4609,7 @@ export function CCAgentSessionView({
                   }
                   inputWidth={inputWidth}
                   sideTaskRunning={agentStatus.sideTaskRunning ?? false}
-                  backgroundTasksRunning={backgroundTasksActive}
+                  backgroundTasksRunning={backgroundTasksActive && !showContinuing}
                   workflowStatus={runningWorkflow ? composerStatus : undefined}
                   // 仅后台 Bash 在跑(无模型调用)时换专属文案 + 温和停止语义:
                   // 逐任务 stopTask,不关常驻子进程。proxy 信号在时维持原语义

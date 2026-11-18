@@ -109,7 +109,15 @@ vi.mock('@/lib/toast', () => ({
 
 vi.mock('@/lib/makerChatStore', () => {
   const statuses = new Map();
-  return { makerChatStore: { ensureInitialMessages: vi.fn(), getRunningSnapshot: () => statuses, subscribeAll: () => () => {} } };
+  return {
+    makerChatStore: {
+      ensureInitialMessages: vi.fn(),
+      getRunningSnapshot: () => statuses,
+      subscribeAll: () => () => {},
+      subscribe: () => () => {},
+      isContinuationPreparing: () => false,
+    },
+  };
 });
 
 // mock 之后再 import,确保 SessionItem 拿到的是探针版依赖。

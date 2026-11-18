@@ -6304,8 +6304,18 @@ export class CodexAgent extends BaseAgent {
       })();
     };
 
+    let checkResumedScheduler = Boolean(opts.resumeSessionId && threadMayHaveRollout);
+    let schedulerMissingFrom: ThreadSubscription | null = null;
+
     const recoverMcpForNextTurn = async (signal?: AbortSignal): Promise<void> => {
-      if (reviewMode || isTurnInFlight || failedMcpServers.size === 0 || signal?.aborted) return;
+      if (reviewMode || isTurnInFlight || signal?.aborted) return;
+      if (schedulerMissingFrom && schedulerMissingFrom === subscription) {
+        schedulerMissingFrom = null;
+        log.warn('expected scheduler MCP is missing from Codex thread; cold-resuming', { threadId });
+        await ensureContextLimitForNextTurn(signal, true);
+        return;
+      }
+      if (failedMcpServers.size === 0) return;
       const deadline = Date.now() + 2_000;
       const pending = new Set(failedMcpServers);
       let cursor: string | null = null;
@@ -6333,79 +6343,41 @@ export class CodexAgent extends BaseAgent {
       }
     };
 
-    // The host-level MCP probe can be green while a loaded thread still has an
-    // older per-thread catalog. Codex ignores MCP config on a loaded-thread
-    // resume; the release + cold resume above is required to add the server.
-    const ensureSchedulerMcpForResumedThread = (): Promise<void> | null => {
-      if (reviewMode || !threadMayHaveRollout) return null;
-      const config = currentThreadWorkspaceConfig().config;
-      if ((typeof config?.['mcp_servers.beatrice_scheduler.url'] !== 'string' &&
-          typeof config?.['mcp_servers.beatrice_scheduler.command'] !== 'string') ||
-        config?.['mcp_servers.beatrice_scheduler.enabled'] === false) return null;
+    // App-server enumerates all MCP servers for this request. Probe only after
+    // turn/start is accepted, and defer any reload to an idle dispatch boundary.
+    const checkSchedulerAfterResume = async (): Promise<void> => {
+      if (!checkResumedScheduler || reviewMode || closed || !subscription) return;
+      checkResumedScheduler = false;
+      const probedSubscription = subscription;
+      const probedThreadId = threadId;
+      try {
+        const config = currentThreadWorkspaceConfig().config;
+        if ((typeof config?.['mcp_servers.beatrice_scheduler.url'] !== 'string' &&
+            typeof config?.['mcp_servers.beatrice_scheduler.command'] !== 'string') ||
+          config?.['mcp_servers.beatrice_scheduler.enabled'] === false) return;
 
-      const verifyAndRecover = async (): Promise<void> => {
-        const hasScheduler = async (deadline: number): Promise<boolean> => {
-          let cursor: string | null = null;
-          const seenCursors = new Set<string>();
-          do {
-            if (cursor !== null) {
-              if (seenCursors.has(cursor)) throw new Error('Codex MCP status pagination repeated a cursor');
-              seenCursors.add(cursor);
-            }
-            if (seenCursors.size >= 5) throw new Error('Codex MCP status pagination exceeded five pages');
-            const remainingMs = deadline - Date.now();
-            if (remainingMs <= 0) return false;
-            const status: CodexMcpServerStatusListResponse = await host.request<CodexMcpServerStatusListResponse>(
-              Method.McpServerStatusList,
-              { cursor, limit: 100, detail: 'toolsAndAuthOnly', threadId },
-              { timeoutMs: remainingMs },
-            );
-            const scheduler = status.data.find((server) => server.name === 'beatrice_scheduler');
-            if (scheduler && Object.hasOwn(scheduler.tools, 'list_tools') &&
-              Object.hasOwn(scheduler.tools, 'call_tool')) return true;
-            cursor = status.nextCursor;
-          } while (cursor !== null);
-          return false;
-        };
-
-        let available: boolean;
-        try {
-          available = await hasScheduler(Date.now() + 10_000);
-        } catch (error) {
-          // A failed diagnostic must not prevent unrelated work.
-          log.warn('scheduler MCP verification failed', {
-            threadId,
-            error: error instanceof Error ? error.message : String(error),
-          });
+        // Omitting limit returns the full inventory in a single request.
+        const status = await host.request<CodexMcpServerStatusListResponse>(
+          Method.McpServerStatusList,
+          { detail: 'toolsAndAuthOnly', threadId: probedThreadId },
+          { timeoutMs: 10_000 },
+        );
+        if (closed || subscription !== probedSubscription) return;
+        const scheduler = status.data.find((server) => server.name === 'beatrice_scheduler');
+        if (scheduler) {
+          if (scheduler.toolsError || scheduler.runtimeStatus === 'starting') return;
+          if (Object.hasOwn(scheduler.tools, 'schedule_list') &&
+              Object.hasOwn(scheduler.tools, 'schedule_create')) return;
+        } else if (status.nextCursor !== null) {
           return;
         }
-        if (available) return;
-        log.warn('expected scheduler MCP is missing from Codex thread; cold-resuming', { threadId });
-        // The existing refresh path closes this handle if the cold resume cannot
-        // be confirmed. Propagate that failure instead of sending on a stale one.
-        await ensureContextLimitForNextTurn(undefined, true);
-        const startupDeadline = Date.now() + 10_000;
-        while (!closed && Date.now() < startupDeadline) {
-          try {
-            available = await hasScheduler(startupDeadline);
-          } catch (error) {
-            log.warn('scheduler MCP verification after cold resume failed', {
-              threadId,
-              error: error instanceof Error ? error.message : String(error),
-            });
-            return;
-          }
-          if (available) return;
-          const remainingMs = startupDeadline - Date.now();
-          if (remainingMs > 0) {
-            await new Promise<void>((resolve) => setTimeout(resolve, Math.min(100, remainingMs)));
-          }
-        }
-        if (!available) {
-          log.warn('scheduler MCP remains unavailable after Codex thread cold resume', { threadId });
-        }
-      };
-      return verifyAndRecover();
+        schedulerMissingFrom = probedSubscription;
+      } catch (error) {
+        log.debug('scheduler MCP verification failed', {
+          threadId: probedThreadId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     };
 
     // ── dispatchInteraction + pendingApprovals (Claude 同款 dismissAllPending 模式) ──
@@ -11879,7 +11851,9 @@ export class CodexAgent extends BaseAgent {
         let turnWorkspaceConfig: ReturnType<typeof currentTurnWorkspaceConfig>;
         let turnThreadWorkspaceConfig: ReturnType<typeof currentThreadWorkspaceConfig>;
         try {
-          if (failedMcpServers.size > 0) await recoverMcpForNextTurn(sendOpts?.signal);
+          if (schedulerMissingFrom || failedMcpServers.size > 0) {
+            await recoverMcpForNextTurn(sendOpts?.signal);
+          }
           const contextRefresh = ensureContextLimitForNextTurn(sendOpts?.signal);
           if (contextRefresh) await contextRefresh;
           const profileRefresh = ensureReadonlyReferencesProfileForNextTurn(sendOpts?.signal);
@@ -12508,6 +12482,7 @@ export class CodexAgent extends BaseAgent {
             );
           }
         }
+        if (initialStartSettledOk) void checkSchedulerAfterResume();
         if (finalErr) {
           // 容量通知可能先于本次 turn/start 响应到达(协议允许的乱序), 那时重投
           // 计时器已经排上。原始请求随后终失败 → 下面会推 terminal error + Done,
@@ -13298,10 +13273,6 @@ export class CodexAgent extends BaseAgent {
       },
     };
 
-    if (opts.resumeSessionId && threadMayHaveRollout) {
-      const schedulerRefresh = ensureSchedulerMcpForResumedThread();
-      if (schedulerRefresh) await schedulerRefresh;
-    }
     return handle;
   }
 

@@ -354,6 +354,7 @@ import {
   canStartComposerSteer,
   canStartQueuedSteer,
   deriveErrorRetryText,
+  isDispatchBoundaryBusy,
   isQueuePausedWithPending,
   isSendBusyForQueue,
   popQueueTailState,
@@ -2086,6 +2087,7 @@ function finalizeSessionsForDataOwnerBoundary(): void {
 function hasActiveTurnStateForOwnerBoundary(state: SessionChatState): boolean {
   return (
     state.agentStatus.isRunning ||
+    state.dispatchPending?.continuationClientId !== undefined ||
     state.agentStatus.startedAt !== null ||
     state.streamingClientId !== null ||
     state.isStreaming ||
@@ -2682,12 +2684,12 @@ export interface SessionChatState {
   lastAgentMeta: import('@/lib/ccAgent.types').AgentMeta | null;
   /**
    * 本端刚发出、agent 还没推回首个 status 的这一段(main 侧派发前要做 lazy create、
-   * 读库、落库、git 快照等,可达数秒)。只驱动输入框上方状态栏提前点亮、计时从按下
-   * 发送算起,不参与 isRunning 语义(排队、停止键、通知都不看它)。
-   * 置位:sendMessageCore 空闲分支乐观插入用户消息时。
+   * 读库、落库、git 快照等,可达数秒)。驱动聊天状态栏和续跑时的侧栏提示，
+   * 计时从点击算起，排队、停止键和通知继续使用真实的 isRunning。
+   * 置位:空闲时发送消息或手动继续任务。续跑按 clientId 与主进程的准备状态对账。
    * 清除:真实 turn 的任意 status update / 发送被回滚或报错 / 消息只入队未派发。
    */
-  dispatchPending?: { since: number; status: string } | null;
+  dispatchPending?: { since: number; status: string; continuationClientId?: string } | null;
 }
 
 export type SessionChatLightState = Pick<
@@ -3388,7 +3390,9 @@ function _purgeSession(sessionId: string): void {
   cancelRemoteOptimisticSendsForSessionPurge(sessionId);
   clearWakeBridgeReconcileTimer(sessionId);
   cancelIdlePlanDiscovery(sessionId);
+  const wasContinuing = isContinuationPreparing(sessionId);
   sessions.delete(sessionId);
+  if (wasContinuing) clearSessionStarting(sessionId);
   localSentUserMessageIds.delete(sessionId);
   pendingLocalRetryIntents.delete(sessionId);
   // 状态快照同步失效:该会话若有 running / pending / 待投递 transition 条目,
@@ -4155,6 +4159,13 @@ function setState(
   // running-status 快照缓存失效(getRunningSnapshot 纯 getter 契约:只有
   // mutation 才允许让下一次读重算)。必须在 notify 之前置位。
   markStatusSnapshotDirty();
+  const prevContinuation = prev.dispatchPending?.continuationClientId;
+  const nextContinuation = next.dispatchPending?.continuationClientId;
+  if (nextContinuation && nextContinuation !== prevContinuation) {
+    markSessionStarting(sessionId);
+  } else if (prevContinuation && !next.dispatchPending) {
+    clearSessionStarting(sessionId);
+  }
   if (opts.deferNotification) {
     queueDeferredStateNotification(sessionId);
     return;
@@ -4614,6 +4625,11 @@ function applyInputProjection(
       : projection.error === s.error
         ? s.usageLimitRecovery
         : extractUsageLimitRecoveryHint({ message: projection.error });
+    const preparingContinuation = s.dispatchPending?.continuationClientId;
+    const continuationIsQueued = preparingContinuation && projectedIds.has(preparingContinuation);
+    const continuationLeftDispatch = preparingContinuation &&
+      s.continuationInFlightClientId === preparingContinuation &&
+      projection.continuationInFlightClientId !== preparingContinuation;
     return {
       ...s,
       messages,
@@ -4626,8 +4642,8 @@ function applyInputProjection(
       queueAbortPending: projection.queueAbortPending,
       error: projection.error,
       // 派发失败 / 凭证切换等待都不会再有 status 事件替它收口。
-      dispatchPending:
-        projection.error || projection.credentialSwitchWait ? null : s.dispatchPending,
+      dispatchPending: projection.error || projection.credentialSwitchWait ||
+        continuationIsQueued || continuationLeftDispatch ? null : s.dispatchPending,
       usageLimitRecovery,
       // projection 覆盖 error(dispatch 失败等,无 reason 语义)。**同一条错误**的投影必须
       // 保留 reason：终态 error 先在 maker:event 上带 reason 到达，紧接着 coordinator 的
@@ -6511,6 +6527,7 @@ function forceFinalizeOnSessionClosed(state: SessionChatState): SessionChatState
   if (
     !state.agentStatus.isRunning &&
     !state.agentStatus.startedAt &&
+    !state.dispatchPending?.continuationClientId &&
     !state.streamingClientId &&
     !state.isStreaming &&
     !state.pendingPermission &&
@@ -6560,6 +6577,7 @@ function forceFinalizeOnSessionClosed(state: SessionChatState): SessionChatState
   return {
     ...finalized,
     messages: cleared,
+    dispatchPending: state.dispatchPending?.continuationClientId ? null : state.dispatchPending,
     streamingText: '',
     isStreaming: false,
     recoverableError: null,
@@ -9115,6 +9133,10 @@ function hasPausedQueue(sessionId: string): boolean {
   return state ? isQueuePausedWithPending(state) : false;
 }
 
+function isContinuationPreparing(sessionId: string): boolean {
+  return sessions.get(sessionId)?.dispatchPending?.continuationClientId !== undefined;
+}
+
 /**
  * 输入框推荐提示词在全局 running→stopped 边沿后读取的终态资格快照。
  * 必须是 non-creating read：后台会话可能已被 demote / LRU，不能为了补推荐
@@ -11384,6 +11406,7 @@ function reconcileOpenSessionOrigins(): void {
       // fail closed，不能让 B 的历史沿用 A 的精确 owner 或 legacy 兜底。
       setState(sessionId, (state) => ({
         ...state,
+        dispatchPending: state.dispatchPending?.continuationClientId ? null : state.dispatchPending,
         continuationInFlightClientId: null,
         continuationTurnClientId: null,
         continuationInFlightProjectionCapability: 'unknown',
@@ -14195,6 +14218,7 @@ function stopSession(
       streamingClientId: null,
       streamingText: '',
       isStreaming: false,
+      dispatchPending: null,
       recoverableError: null,
       activeTurnRetryText: null,
       errorRetryText: null,
@@ -14786,6 +14810,7 @@ async function clearSessionAfterGuardImpl(sessionId: string, clearedAt: string):
       messages: s.messages.filter(
         (message) => message.isPendingPersist && postClearOptimisticClientIds.has(message.clientId),
       ),
+      dispatchPending: s.dispatchPending?.continuationClientId ? null : s.dispatchPending,
       taskUpdates: new Map(),
       pendingTaskWake: false,
       turnStoppedByUser: false,
@@ -15806,11 +15831,23 @@ function sendUiTriggerCore(sessionId: string, prompt: string): Promise<void> {
   const remoteDeviceId = getStickySessionDeviceId(sessionId);
   const triggerApi = remoteDeviceId ? makerApiForDevice(remoteDeviceId) : makerApiFor(sessionId);
   const originalTail = state.messages[state.messages.length - 1];
+  const isContinuation = syntheticTriggerKind(prompt) === 'continue';
+  const pending = isContinuation && !state.dispatchPending && !state.continuationInFlightClientId &&
+    !isDispatchBoundaryBusy(state) && !state.queuePaused &&
+    state.queueInteractionLocks.length === 0 && !state.credentialSwitchWait
+    ? { since: Date.now(), status: 'Continuing…', continuationClientId: crypto.randomUUID() }
+    : null;
+  if (pending) setState(sessionId, (s) => ({ ...s, dispatchPending: pending }));
+  const clearPendingContinuation = () => {
+    if (pending && sessions.get(sessionId)?.dispatchPending === pending) {
+      setState(sessionId, (s) => ({ ...s, dispatchPending: null }));
+    }
+  };
   // Freeze the row the user acted on before session lookup / dispatch. A fast
   // continuation failure may append a new error before send resolves; that new
   // error must keep its retry banner.
   const continuedErrorTailClientId =
-    syntheticTriggerKind(prompt) === 'continue' &&
+    isContinuation &&
     originalTail?.role === 'error' &&
     !originalTail.errorDismissed
       ? originalTail.clientId
@@ -15838,11 +15875,11 @@ function sendUiTriggerCore(sessionId: string, prompt: string): Promise<void> {
                 throw new Error(result.reason ?? 'Maker send was not accepted before dispatch');
               }
             });
-        if (syntheticTriggerKind(prompt) !== 'continue') return sendDirect();
+        if (!isContinuation) return sendDirect();
         // 执行端 maker:send 在进入 vendor 前冻结自己的时钟，并仅在 accepted 后
         // durable ack；device-link 控制端不再跨设备传时间戳。老执行端忽略该选项
         // 时安全降级为“不确认旧中断”，不会因时钟偏差抹掉新的中断。
-        return sendDirect(true).then(() => {
+        return sendDirect(true).finally(clearPendingContinuation).then(() => {
           if (continuedErrorTailClientId) {
             dismissErrorTailMessage(sessionId, continuedErrorTailClientId);
           }
@@ -15855,6 +15892,12 @@ function sendUiTriggerCore(sessionId: string, prompt: string): Promise<void> {
         session.effort,
         session.permissionMode,
         session.workingDir,
+        undefined,
+        undefined,
+        undefined,
+        pending
+          ? { clientId: pending.continuationClientId, createdAt: new Date(pending.since).toISOString() }
+          : undefined,
       );
       queued.createOpts = {
         ...queued.createOpts,
@@ -15881,10 +15924,14 @@ function sendUiTriggerCore(sessionId: string, prompt: string): Promise<void> {
       return operation.api.input
         .enqueue(sessionId, queued, { sendAtMs: Date.now() })
         .then((projection) => {
-          applyInputProjectionOperationResponse(sessionId, operation, projection);
+          const applied = applyInputProjectionOperationResponse(sessionId, operation, projection);
+          if (pending && (!applied || projection.continuationInFlightClientId !== pending.continuationClientId)) {
+            clearPendingContinuation();
+          }
         });
     })
     .catch((err) => {
+      clearPendingContinuation();
       log.warn('sendUiTrigger failed', err);
       throw err instanceof Error ? err : new Error(String(err));
     });
@@ -16194,6 +16241,7 @@ export const makerChatStore = {
   getLightSnapshot,
   /** Non-creating read: session has a paused, non-empty pending queue (sidebar indicator). */
   hasPausedQueue,
+  isContinuationPreparing,
   mirrorSessionFields,
   /** F-SB-7: Subscribe to all session changes (for Sidebar running indicators). */
   subscribeAll,

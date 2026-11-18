@@ -119,6 +119,7 @@ import {
   setDataOwnerGeneration,
 } from '@/contexts/dataOwnerGeneration';
 import { CONTINUE_AFTER_APP_EXIT_PROMPT } from '../../shared/interruptedTurn';
+import { getStartingSessionIds } from '@/lib/sessionStartingStore';
 
 const SESSION_ID = 'text-delta-batching';
 const MODEL = 'gpt-5';
@@ -7254,6 +7255,98 @@ describe('makerChatStore text delta batching', () => {
       expect.objectContaining({ ackInterruptedTurnOnDispatch: true }),
     );
     expect(ackInterrupted).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['cc', 'awb://default'],
+    ['codex', 'ssh://test/repo'],
+  ])('shows continuing before the %s continuation reaches %s', async (agentKind, workingDir) => {
+    vi.setSystemTime(new Date('2026-11-18T10:00:00.000Z'));
+    const session =
+      Promise.withResolvers<Awaited<ReturnType<typeof sessionService.get>>>();
+    vi.mocked(sessionService.get).mockReturnValueOnce(session.promise);
+    input.enqueue.mockImplementationOnce(async (sessionId: string, item: AgentInputQueuedMessage) =>
+      projection(sessionId, { continuationInFlightClientId: item.clientId }),
+    );
+
+    const sending = makerChatStore.sendUiTrigger(SESSION_ID, CONTINUE_AFTER_APP_EXIT_PROMPT);
+    const pending = makerChatStore.getSnapshot(SESSION_ID);
+    expect(pending.agentStatus.isRunning).toBe(false);
+    expect(pending.dispatchPending).toMatchObject({ status: 'Continuing…', since: Date.now() });
+    expect(getStartingSessionIds().has(SESSION_ID)).toBe(true);
+    expect(pending.messages).toHaveLength(0);
+    expect(input.enqueue).not.toHaveBeenCalled();
+
+    session.resolve({
+      agentKind, workingDir, model: MODEL, effort: EFFORT, permissionMode: PERMISSION_MODE,
+    } as Awaited<ReturnType<typeof sessionService.get>>);
+    await sending;
+    expect(makerChatStore.getSnapshot(SESSION_ID).dispatchPending).toBe(pending.dispatchPending);
+
+    vi.setSystemTime(new Date('2026-11-18T10:00:03.000Z'));
+    emitStatus({ status: 'Working on it', isRunning: true });
+    const running = makerChatStore.getSnapshot(SESSION_ID);
+    expect(running.dispatchPending).toBeNull();
+    expect(running.agentStatus.startedAt).toBe(pending.dispatchPending?.since);
+    expect(getStartingSessionIds().has(SESSION_ID)).toBe(false);
+  });
+
+  it.each(['queued', 'cancelled', 'rejected'] as const)(
+    'clears the optimistic continuing indicator when the continuation is %s',
+    async (outcome) => {
+      vi.mocked(sessionService.get).mockResolvedValueOnce({
+        agentKind: 'codex', workingDir: 'awb://default',
+        model: MODEL, effort: EFFORT, permissionMode: PERMISSION_MODE,
+      } as Awaited<ReturnType<typeof sessionService.get>>);
+      input.enqueue.mockImplementationOnce(async (sessionId: string, item: AgentInputQueuedMessage) => {
+        if (outcome === 'rejected') throw new Error('dispatch rejected');
+        return outcome === 'queued'
+          ? projection(sessionId, { pendingQueue: [item], queuePaused: true })
+          : projection(sessionId, { continuationInFlightClientId: item.clientId });
+      });
+
+      const sending = makerChatStore.sendUiTrigger(SESSION_ID, CONTINUE_AFTER_APP_EXIT_PROMPT);
+      expect(getStartingSessionIds().has(SESSION_ID)).toBe(true);
+      if (outcome === 'rejected') {
+        await expect(sending).rejects.toThrow('dispatch rejected');
+      } else {
+        await sending;
+      }
+      if (outcome === 'cancelled') {
+        expect(makerChatStore.getSnapshot(SESSION_ID).dispatchPending).not.toBeNull();
+        onInputProjection?.(projection(SESSION_ID, { continuationInFlightClientId: null }));
+      }
+      expect(makerChatStore.getSnapshot(SESSION_ID).dispatchPending).toBeNull();
+      expect(getStartingSessionIds().has(SESSION_ID)).toBe(false);
+    },
+  );
+
+  it('drops a preparing continuation when the origin changes before enqueue responds', async () => {
+    const session = {
+      agentKind: 'codex', workingDir: 'awb://default',
+      model: MODEL, effort: EFFORT, permissionMode: PERMISSION_MODE,
+    } as Awaited<ReturnType<typeof sessionService.get>>;
+    vi.mocked(sessionService.get).mockResolvedValueOnce(session);
+    deviceLinkInvoke.mockImplementation(async (_deviceId, channel) => {
+      if (channel === 'local-db:sessions:get') return session;
+      if (channel === 'local-db:messages:list') return [];
+      return projection(SESSION_ID);
+    });
+    const reply = Promise.withResolvers<AgentInputProjection>();
+    input.enqueue.mockReturnValueOnce(reply.promise);
+    const sending = makerChatStore.sendUiTrigger(SESSION_ID, CONTINUE_AFTER_APP_EXIT_PROMPT);
+    await flushPromises();
+    const clientId = input.enqueue.mock.calls[0]![1].clientId;
+
+    remoteProjectsStore.pinSessionOrigin('other-device', SESSION_ID);
+    expect(makerChatStore.isContinuationPreparing(SESSION_ID)).toBe(false);
+    reply.resolve(projection(SESSION_ID, { continuationInFlightClientId: clientId }));
+    await sending;
+
+    const state = makerChatStore.getSnapshot(SESSION_ID);
+    expect(state.dispatchPending).toBeNull();
+    expect(state.continuationInFlightClientId).toBeNull();
+    expect(getStartingSessionIds().has(SESSION_ID)).toBe(false);
   });
 
   it('keeps executor-side interrupted-turn ack requested when direct dispatch is rejected', async () => {

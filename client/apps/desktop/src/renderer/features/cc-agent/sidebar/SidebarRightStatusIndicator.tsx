@@ -1,6 +1,8 @@
+import { useCallback, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Spinner } from '@/components/ui/spinner';
+import { makerChatStore } from '@/lib/makerChatStore';
 import { cn } from '@/lib/utils';
 import type { SidebarRightStatusKind } from './sidebarRightStatus';
 
@@ -11,18 +13,33 @@ import type { SidebarRightStatusKind } from './sidebarRightStatus';
 export function SidebarRightStatusIndicator({
   kind,
   isActive,
+  sessionId,
   className,
 }: {
   kind: Exclude<SidebarRightStatusKind, 'time'>;
   isActive: boolean;
+  sessionId?: string;
   className?: string;
 }) {
   const { t } = useTranslation();
+  const continuing = useSyncExternalStore(
+    useCallback(
+      (listener) => sessionId ? makerChatStore.subscribe(sessionId, listener) : () => {},
+      [sessionId],
+    ),
+    useCallback(
+      () => sessionId !== undefined && makerChatStore.isContinuationPreparing(sessionId),
+      [sessionId],
+    ),
+  );
 
-  if (kind === 'running') {
+  if (kind === 'running' || (kind === 'error' && continuing)) {
+    const label = continuing
+      ? t('chat.interruptedBanner.continuing')
+      : t('ccAgent.sidebar.status.running', 'Running');
     return (
       <Spinner
-        data-sidebar-right-status={kind}
+        data-sidebar-right-status={continuing ? 'continuing' : 'running'}
         role="img"
         size={12}
         strokeWidth={2}
@@ -31,8 +48,8 @@ export function SidebarRightStatusIndicator({
           isActive ? 'text-sidebar-item-active-foreground' : 'text-sidebar-action-icon',
           className,
         )}
-        aria-label={t('ccAgent.sidebar.status.running', 'Running')}
-        title={t('ccAgent.sidebar.status.running', 'Running')}
+        aria-label={label}
+        title={label}
       />
     );
   }

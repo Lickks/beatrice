@@ -7983,23 +7983,20 @@ describe('CodexAgent MCP thread context hooks', () => {
     await handle.close();
   });
 
-  it('cold-resumes the same Codex thread when its configured scheduler MCP is missing', async () => {
+  it('dispatches a resumed turn while MCP discovery is pending and refreshes only at the next idle turn', async () => {
     const threadId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
     const agent = new CodexAgent(createDeps({ systemPrompt: 'HOST PRODUCT PROMPT' }));
-    let resumeCount = 0;
+    const probe = deferred<{ data: unknown[]; nextCursor: null }>();
+    let turnCount = 0;
     const host = installFakeHost(agent, (method, params) => {
       if (method === Method.ThreadResume) {
-        resumeCount++;
         return { thread: { id: threadId }, model: 'gpt-5.4', modelProvider: 'openai' };
       }
       if (method === Method.McpServerStatusList) {
         expect(params).toMatchObject({ threadId, detail: 'toolsAndAuthOnly' });
-        return {
-          data: resumeCount > 1 ? [{ name: 'beatrice_scheduler', tools: { list_tools: {}, call_tool: {} } }] : [],
-          nextCursor: null,
-        };
+        return probe.promise;
       }
-      if (method === Method.TurnStart) return { turn: { id: 'scheduler-turn' } };
+      if (method === Method.TurnStart) return { turn: { id: 'scheduler-turn-' + ++turnCount } };
       return undefined;
     }, {
       buildSessionMcpConfig: () => ({ 'mcp_servers.beatrice_scheduler.url': 'http://127.0.0.1:47100/mcp/beatrice_scheduler' }),
@@ -8009,124 +8006,80 @@ describe('CodexAgent MCP thread context hooks', () => {
       model: 'gpt-5.4', workingDir: '/repo', userPrompt: 'USER PROMPT',
     });
     const originalSubscription = host.subscribeThread.mock.results[0]!.value;
+    expect(host.request.mock.calls.some(([method]) => method === Method.McpServerStatusList)).toBe(false);
+    await handle.send({ type: 'user', content: 'Continue the task.' });
+    const methods = host.request.mock.calls.map(([method]) => method);
+    expect(methods.indexOf(Method.McpServerStatusList)).toBeGreaterThan(methods.indexOf(Method.TurnStart));
+
+    probe.resolve({ data: [], nextCursor: null });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(originalSubscription.release).not.toHaveBeenCalled();
+    host.getThreadHandlers()!.turnCompleted?.({ threadId, turn: { id: 'scheduler-turn-1', status: 'completed' } });
+
+    await handle.send({ type: 'user', content: 'Create the heartbeat.' });
     expect(originalSubscription.release).toHaveBeenCalledOnce();
     expect(host.subscribeThread).toHaveBeenCalledTimes(2);
-    expect(host.request.mock.calls.filter(([method]) => method === Method.ThreadResume)).toHaveLength(2);
-    const coldResume = host.request.mock.calls.filter(([method]) => method === Method.ThreadResume)[1]![1] as {
-      threadId: string; config: Record<string, unknown>; developerInstructions?: string;
-    };
+    const resumes = host.request.mock.calls.filter(([method]) => method === Method.ThreadResume);
+    expect(resumes).toHaveLength(2);
+    const coldResume = resumes[1]![1] as { developerInstructions?: string };
     expect(coldResume).toMatchObject({ threadId, config: { 'mcp_servers.beatrice_scheduler.url': 'http://127.0.0.1:47100/mcp/beatrice_scheduler' } });
     expect(coldResume.developerInstructions).toContain('HOST PRODUCT PROMPT');
     expect(coldResume.developerInstructions).toContain('USER PROMPT');
-    const checksBeforeSend = host.request.mock.calls.filter(([method]) => method === Method.McpServerStatusList).length;
-    await handle.send({ type: 'user', content: 'Create the heartbeat.' });
-    expect(host.request.mock.calls.filter(([method]) => method === Method.McpServerStatusList)).toHaveLength(checksBeforeSend);
-    expect(host.request.mock.calls.map(([method]) => method).lastIndexOf(Method.McpServerStatusList))
-      .toBeLessThan(host.request.mock.calls.findIndex(([method]) => method === Method.TurnStart));
+    expect(host.request.mock.calls.map(([method]) => method).filter(
+      (method) => method === Method.ThreadResume || method === Method.TurnStart,
+    )).toEqual([Method.ThreadResume, Method.TurnStart, Method.ThreadResume, Method.TurnStart]);
     await handle.close();
   });
 
-  it('leaves a resumed Codex thread intact when its scheduler MCP is available', async () => {
+  it.each([
+    { label: 'registered scheduler tools', status: {
+      data: [{ name: 'beatrice_scheduler', tools: { schedule_list: {}, schedule_create: {} } }],
+      nextCursor: null,
+    } },
+    { label: 'incomplete status page', status: { data: [], nextCursor: 'remaining' } },
+    { label: 'temporary discovery error', status: {
+      data: [{ name: 'beatrice_scheduler', tools: {}, toolsError: 'timeout' }], nextCursor: null,
+    } },
+    { label: 'MCP status request timeout', status: null },
+  ])('does not reload the resumed thread for $label', async ({ status }) => {
     const threadId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
     const agent = new CodexAgent(createDeps());
+    let turnCount = 0;
     const host = installFakeHost(agent, (method, params) => {
       if (method === Method.ThreadResume) {
         return { thread: { id: threadId }, model: 'gpt-5.4', modelProvider: 'openai' };
       }
       if (method === Method.McpServerStatusList) {
         expect(params).toMatchObject({ threadId });
-        return { data: [{ name: 'beatrice_scheduler', tools: { list_tools: {}, call_tool: {} } }], nextCursor: null };
+        if (!status) throw new Error('mcpServerStatus/list timed out after 10000ms');
+        return status;
       }
-      if (method === Method.TurnStart) return { turn: { id: 'available-scheduler-turn' } };
+      if (method === Method.TurnStart) return { turn: { id: 'scheduler-turn-' + ++turnCount } };
       return undefined;
     }, {
       buildSessionMcpConfig: () => ({ 'mcp_servers.beatrice_scheduler.url': 'http://127.0.0.1:47100/mcp/beatrice_scheduler' }),
     });
     const handle = await agent.startSession({
-      sessionId: 'session-scheduler-available', resumeSessionId: threadId,
+      sessionId: 'session-scheduler-status', resumeSessionId: threadId,
       model: 'gpt-5.4', workingDir: '/repo',
     });
-    const checksBeforeSend = host.request.mock.calls.filter(([method]) => method === Method.McpServerStatusList).length;
     await handle.send({ type: 'user', content: 'Continue.' });
-    expect(host.request.mock.calls.filter(([method]) => method === Method.McpServerStatusList)).toHaveLength(checksBeforeSend);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    host.getThreadHandlers()!.turnCompleted?.({ threadId, turn: { id: 'scheduler-turn-1', status: 'completed' } });
+    await handle.send({ type: 'user', content: 'Continue again.' });
+
+    expect(host.request.mock.calls.filter(([method]) => method === Method.McpServerStatusList)).toHaveLength(1);
     expect(host.request.mock.calls.filter(([method]) => method === Method.ThreadResume)).toHaveLength(1);
+    expect(host.request.mock.calls.filter(([method]) => method === Method.TurnStart)).toHaveLength(2);
     expect(host.subscribeThread).toHaveBeenCalledOnce();
     await handle.close();
   });
 
-  it('waits for scheduler tools to appear after cold resume before returning the handle', async () => {
-    const threadId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
-    const agent = new CodexAgent(createDeps());
-    let resumeCount = 0;
-    let checksAfterColdResume = 0;
-    const host = installFakeHost(agent, (method) => {
-      if (method === Method.ThreadResume) {
-        resumeCount++;
-        return { thread: { id: threadId }, model: 'gpt-5.4', modelProvider: 'openai' };
-      }
-      if (method === Method.McpServerStatusList) {
-        if (resumeCount > 1 && ++checksAfterColdResume >= 3) {
-          return { data: [{ name: 'beatrice_scheduler', tools: { list_tools: {}, call_tool: {} } }], nextCursor: null };
-        }
-        return { data: [], nextCursor: null };
-      }
-      return undefined;
-    }, {
-      buildSessionMcpConfig: () => ({ 'mcp_servers.beatrice_scheduler.url': 'http://127.0.0.1:47100/mcp/beatrice_scheduler' }),
-    });
-    const handle = await agent.startSession({ sessionId: 'scheduler-startup', resumeSessionId: threadId,
-      model: 'gpt-5.4', workingDir: '/repo' });
-    expect(resumeCount).toBe(2);
-    expect(checksAfterColdResume).toBe(3);
-    expect(host.subscribeThread).toHaveBeenCalledTimes(2);
-    await handle.close();
-  });
-
-  it('rechecks scheduler MCP on the next task resume after a transient status error', async () => {
-    const threadId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
-    const agent = new CodexAgent(createDeps());
-    let checks = 0;
-    const host = installFakeHost(agent, (method) => {
-      if (method === Method.ThreadResume) return { thread: { id: threadId }, model: 'gpt-5.4', modelProvider: 'openai' };
-      if (method === Method.McpServerStatusList) {
-        if (++checks === 1) throw new Error('temporary status failure');
-        return { data: [{ name: 'beatrice_scheduler', tools: { list_tools: {}, call_tool: {} } }], nextCursor: null };
-      }
-      return undefined;
-    }, {
-      buildSessionMcpConfig: () => ({ 'mcp_servers.beatrice_scheduler.url': 'http://127.0.0.1:47100/mcp/beatrice_scheduler' }),
-    });
-    const first = await agent.startSession({ sessionId: 'scheduler-retry', resumeSessionId: threadId,
-      model: 'gpt-5.4', workingDir: '/repo' });
-    expect(checks).toBe(1);
-    await first.close();
-    const second = await agent.startSession({ sessionId: 'scheduler-retry', resumeSessionId: threadId,
-      model: 'gpt-5.4', workingDir: '/repo' });
-    expect(checks).toBe(2);
-    expect(host.request.mock.calls.filter(([method]) => method === Method.ThreadResume)).toHaveLength(2);
-    await second.close();
-  });
-
-  it('bounds scheduler MCP status pagination when Codex repeats a cursor', async () => {
-    const threadId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
-    const agent = new CodexAgent(createDeps());
-    const host = installFakeHost(agent, (method) => {
-      if (method === Method.ThreadResume) return { thread: { id: threadId }, model: 'gpt-5.4', modelProvider: 'openai' };
-      if (method === Method.McpServerStatusList) return { data: [], nextCursor: 'repeated' };
-      return undefined;
-    }, {
-      buildSessionMcpConfig: () => ({ 'mcp_servers.beatrice_scheduler.url': 'http://127.0.0.1:47100/mcp/beatrice_scheduler' }),
-    });
-    const handle = await agent.startSession({ sessionId: 'scheduler-cursor', resumeSessionId: threadId,
-      model: 'gpt-5.4', workingDir: '/repo' });
-    expect(host.request.mock.calls.filter(([method]) => method === Method.McpServerStatusList)).toHaveLength(2);
-    expect(host.request.mock.calls.filter(([method]) => method === Method.ThreadResume)).toHaveLength(1);
-    await handle.close();
-  });
-
   it('does not recover a scheduler MCP explicitly disabled for the task', async () => {
+    const threadId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
     const agent = new CodexAgent(createDeps());
     const host = installFakeHost(agent, (method) => {
+      if (method === Method.ThreadResume) return { thread: { id: threadId } };
       if (method === Method.TurnStart) return { turn: { id: 'disabled-scheduler-turn' } };
       return undefined;
     }, {
@@ -8136,11 +8089,12 @@ describe('CodexAgent MCP thread context hooks', () => {
       }),
     });
     const handle = await agent.startSession({
-      sessionId: 'session-scheduler-disabled', model: 'gpt-5.4', workingDir: '/repo',
+      sessionId: 'session-scheduler-disabled', resumeSessionId: threadId,
+      model: 'gpt-5.4', workingDir: '/repo',
     });
     await handle.send({ type: 'user', content: 'Continue.' });
     expect(host.request.mock.calls.some(([method]) => method === Method.McpServerStatusList)).toBe(false);
-    expect(host.request.mock.calls.some(([method]) => method === Method.ThreadResume)).toBe(false);
+    expect(host.request.mock.calls.filter(([method]) => method === Method.ThreadResume)).toHaveLength(1);
     await handle.close();
   });
 
@@ -32053,20 +32007,21 @@ describe('CodexAgent AWB-backed sessions', () => {
     await agent.dispose();
   });
 
-  // AWB / SSH 的 beatrice_scheduler 是回连型 stdio(command 键),旧任务冷恢复后同样
-  // 要按线程核对 scheduler 工具面,不能只认本机那条 url 键。
+  // AWB / SSH 的 beatrice_scheduler 是回连型 stdio(command 键),确认发出首轮后也要
+  // 在后台按线程核对工具面。
   it.each([
     ['awb', 'awb://default'],
     ['web-1', 'ssh://web-1/srv/app'],
-  ])('verifies the callback scheduler MCP on resumed %s Codex threads', async (remoteHostId, workingDir) => {
+  ])('checks the callback scheduler MCP after dispatch on resumed %s Codex threads', async (remoteHostId, workingDir) => {
     const threadId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
     MockCodexTransport.onCreate = (transport) => {
       transport.setMockResponse(Method.ThreadResume, {
         result: { thread: { id: threadId }, model: 'gpt-5.4', modelProvider: 'openai', cwd: '/repo' },
       });
       transport.setMockResponse(Method.McpServerStatusList, {
-        result: { data: [{ name: 'beatrice_scheduler', tools: { list_tools: {}, call_tool: {} } }], nextCursor: null },
+        result: { data: [{ name: 'beatrice_scheduler', tools: { schedule_list: {}, schedule_create: {} } }], nextCursor: null },
       });
+      transport.setMockResponse(Method.TurnStart, { result: { turn: { id: 'resumed-turn' } } });
     };
     const agent = new CodexAgent(createDeps({}, {
       auth: unauthenticatedAuth(),
@@ -32091,11 +32046,17 @@ describe('CodexAgent AWB-backed sessions', () => {
       workingDir,
       remoteHostId,
     });
+    await handle.send({ type: 'user', content: 'Continue.' });
+    await vi.waitFor(() => {
+      expect(createdTransports[0].lines.map((line) => JSON.parse(line).method)).toContain(Method.McpServerStatusList);
+    });
     const frames = createdTransports[0].lines.map((line) => JSON.parse(line) as {
       method?: string; params?: Record<string, unknown>;
     });
     expect(frames.find((frame) => frame.method === Method.McpServerStatusList)?.params)
       .toMatchObject({ threadId, detail: 'toolsAndAuthOnly' });
+    expect(frames.findIndex((frame) => frame.method === Method.McpServerStatusList))
+      .toBeGreaterThan(frames.findIndex((frame) => frame.method === Method.TurnStart));
     expect(frames.filter((frame) => frame.method === Method.ThreadResume)).toHaveLength(1);
 
     await handle.close();
