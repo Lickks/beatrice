@@ -4,7 +4,6 @@ import { MainLayout } from '@/components/layout/MainLayout';
 import { RouteErrorFallback } from '@/components/error/RouteErrorFallback';
 import { SidebarWindowLayout } from '@/components/layout/SidebarWindowLayout';
 import { GhostPanelWindowLayout } from '@/components/layout/GhostPanelWindowLayout';
-import { SettingsView } from '@/components/settings/SettingsView';
 import { LoginPage } from '@/components/login/LoginPage';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import { GuestRoute } from '@/components/auth/GuestRoute';
@@ -157,7 +156,14 @@ export const router = createHashRouter([
                       },
                     ],
                   },
-                  { path: 'settings', element: <SettingsView /> },
+                  {
+                    path: 'settings',
+                    lazy: async () => {
+                      const { SettingsView } = await import('@/components/settings/SettingsView');
+                      return { Component: SettingsView };
+                    },
+                    HydrateFallback: () => null,
+                  },
                   { path: 'plugins', element: isAwbProductModeEnabled() ? <AwbClaudePluginPage /> : <GhostPluginPage /> },
                   {
                     path: 'billing',

@@ -87,7 +87,7 @@ export function CopyAsImageBlock({
     'inline-flex h-7 w-7 items-center justify-center',
     'rounded-md border border-[var(--msg-code-block-border)]',
     'bg-[var(--msg-code-block-bg)] text-[var(--msg-tool-text)]',
-    'hover:bg-[var(--cmd-palette-item-hover)] hover:text-[var(--msg-assistant-text)]',
+    'hover:bg-[linear-gradient(var(--cmd-palette-item-hover),var(--cmd-palette-item-hover))] hover:text-[var(--msg-assistant-text)]',
   );
 
   return (
@@ -96,6 +96,7 @@ export function CopyAsImageBlock({
         {children}
       </div>
       <div
+        data-chat-copy-exclude
         className={cn(
           'absolute right-2 top-2 flex gap-1 select-none',
           'opacity-0 transition-opacity duration-150',

@@ -41,6 +41,9 @@ import { ErrorNotice } from '@/components/ui/error-notice';
 
 import {
   forwardRef,
+  lazy,
+  Suspense,
+  type ComponentProps,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -79,7 +82,6 @@ import type { FileContent } from './hooks/useFileContent';
 import { useDelayedFlag } from './hooks/useDelayedFlag';
 import { DrawioPreview } from './DrawioPreview';
 import { ImagePreview } from './ImagePreview';
-import { PdfPreview } from './PdfPreview';
 import { UnrenderablePlaceholder } from './UnrenderablePlaceholder';
 import { DocSearchBar } from './DocSearchBar';
 import { setActiveFileBodyHandle } from './lib/activeFileBodyHandle';
@@ -98,6 +100,18 @@ import {
   normalizeBaseline,
   type MarkdownAutosaveHandle,
 } from './lib/markdownAutosave';
+
+const LazyPdfPreview = lazy(() =>
+  import('./PdfPreview').then(({ PdfPreview }) => ({ default: PdfPreview })),
+);
+
+function PdfPreview(props: ComponentProps<typeof LazyPdfPreview>) {
+  return (
+    <Suspense fallback={null}>
+      <LazyPdfPreview {...props} />
+    </Suspense>
+  );
+}
 
 /**
  * project-search 跳转要的是「目标行第一个**可见**命中的下标」。

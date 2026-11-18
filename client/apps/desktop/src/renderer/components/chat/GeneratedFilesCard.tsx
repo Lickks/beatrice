@@ -302,6 +302,7 @@ function GeneratedFileChip({ file }: { file: GeneratedFileRef }) {
   return (
     <>
       <button
+        data-chat-copy-content
         type="button"
         title={file.path}
         onClick={(event) => ctxMenu.onActivate(event, open)}

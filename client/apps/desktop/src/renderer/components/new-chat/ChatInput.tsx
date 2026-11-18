@@ -39,6 +39,7 @@ import {
   ComposerOrderedList,
   handleStructuredListBackspace,
   handleComposerListEnter,
+  handleComposerListTab,
   hasTrailingPlainListParagraph,
   isTopLevelBlockSelection,
   isTrailingEmptyTopLevelParagraph,
@@ -57,7 +58,9 @@ import {
   setGhostCommandRoster,
 } from './GhostCommandDecoration';
 import {
+  commandPaletteReplacementNames,
   replaceSlashCommandRunWithText,
+  resolveSlashCommandRunEnd,
   setSlashCommandRoster,
   SlashCommandDecoration,
 } from './SlashCommandDecoration';
@@ -1806,7 +1809,7 @@ export function ChatInput({
   const agentKind = vendorKeyToAgentKind(vendorKey);
   // Slash / @ 扫描共用：必须紧跟 agentKind 声明，避免 TDZ
   // (Cannot access 'paletteAgentKind' before initialization)。
-  const paletteAgentKind = agentKind ?? 'claude-code';
+  const paletteAgentKind = runtimeAgentKind ?? agentKind ?? 'claude-code';
   // remote session:workingDir 是远端主机路径,不能按它扫本机 skills/files。
   // AWB(remoteHostId=awb) 是产品远程工作区:typed `@` 面板要打开,资源扫 Server。
   const isRemoteSession = !!remoteHostId;
@@ -2518,6 +2521,11 @@ export function ChatInput({
         // but we expose a ref-based escape hatch via `panelBridgeRef`.
         const bridge = panelBridgeRef.current;
         if (bridge?.captureKey(event)) {
+          event.preventDefault();
+          return true;
+        }
+
+        if (handleComposerListTab(view, event)) {
           event.preventDefault();
           return true;
         }
@@ -3547,8 +3555,11 @@ export function ChatInput({
   // Slash commands — palette refactor 后改成 loadAllCommands 一次性拉三源(desktop +
   // agent-builtin + agent-skill); 内部并发, mergeCommands 按优先级合并去重。
   // paletteAgentKind / isRemoteSession 已在 agentKind 旁提前声明(防 TDZ)。
+  const slashContextReady = !sessionId || runtimeAgentKind != null;
+  const slashWorkingDir = sessionId ? initialWorkingDir : workingDir;
   const slashCommandContextKey = JSON.stringify([
-    workingDir ?? null,
+    slashWorkingDir ?? null,
+    slashContextReady,
     paletteAgentKind,
     isRemoteSession,
     sessionId ?? null,
@@ -3559,7 +3570,7 @@ export function ChatInput({
     status: 'loading',
     commands: EMPTY_SLASH_COMMANDS,
   });
-  const slashCommandsReady = isSlashCommandRosterReady(
+  const slashCommandsReady = slashContextReady && isSlashCommandRosterReady(
     slashCommandLoadState,
     slashCommandContextKey,
   );
@@ -3615,6 +3626,7 @@ export function ChatInput({
       setSlashCommandLoadState((current) =>
         beginSlashCommandRosterLoad(current, slashCommandContextKey),
       );
+      if (!slashContextReady) return;
       // device-link 远程会话:agent-builtin / agent-skill 从被控端读(deviceLinkDeviceId);
       // workingDir 是被控端路径；SSH remote 显式关扫描。
       // AWB(remoteHostId=awb): skill 经 maker:list-agent-skills → Server skill_list；
@@ -3623,7 +3635,7 @@ export function ChatInput({
       // desktop 命令始终本地。
       loadAllCommands(
         paletteAgentKind,
-        workingDir,
+        slashWorkingDir,
         {
           ...opts,
           skipAgentSkills: isRemoteSession && !isAwbSession,
@@ -3649,7 +3661,8 @@ export function ChatInput({
         });
     },
     [
-      workingDir,
+      slashWorkingDir,
+      slashContextReady,
       paletteAgentKind,
       isRemoteSession,
       isAwbSession,
@@ -4215,31 +4228,12 @@ export function ChatInput({
         return;
       }
       const { from } = trigger;
-      // Replace the WHOLE slash-run, not just up-to-caret: the user may
-      // have moved the caret back inside the run (e.g. `/compa|ct`) and
-      // still hit Enter. Extend `to` to the first whitespace / end of
-      // paragraph after the `/`.
-      const $from = editor.state.doc.resolve(from);
-      const parent = $from.parent;
-      const parentStart = $from.start();
-      let runEnd = from + 1; // skip the `/` itself
-      // Walk forward through inline nodes until whitespace / chip boundary
-      const offset = from - parentStart + 1;
-      parent.forEach((child, childOffset) => {
-        // childOffset is relative to parentStart
-        if (childOffset + child.nodeSize <= offset) return;
-        if (child.type.name === 'mentionChip') return; // chip boundary
-        if (!child.isText) return;
-        const localStart = Math.max(0, offset - childOffset);
-        const text = child.text ?? '';
-        for (let i = localStart; i < text.length; i++) {
-          if (/\s/.test(text[i])) {
-            runEnd = parentStart + childOffset + i;
-            return;
-          }
-        }
-        runEnd = parentStart + childOffset + text.length;
-      });
+      const runEnd = resolveSlashCommandRunEnd(
+        editor.state.doc,
+        from,
+        trigger.query,
+        commandPaletteReplacementNames(cmd),
+      );
       let planModeCommandConsumed = false;
       let sideChatCommandConsumed = false;
       const applied = editor
@@ -7982,9 +7976,7 @@ export function ChatInput({
                       ? isCreateAgentVariant
                         ? 'flex min-w-0 shrink items-center justify-end gap-2'
                         : 'flex min-w-0 shrink items-center justify-end gap-1'
-                      : 'flex items-center gap-2',
-                  // compact 模式下所有输入框工具行保持单行;权限 / 模型 pill 内部截断承压,
-                  // vendor tab 与圆形操作按钮保持固定宽,避免控件重叠或掉到第二行。
+                      : 'flex min-w-0 shrink items-center justify-end gap-2',
                 )}
               >
                 {(!useNarrowToolbar || useCompactMiddleToolbar) &&
@@ -7993,7 +7985,7 @@ export function ChatInput({
                   ) : (
                     <>{middleToolbarSlot}</>
                   ))}
-                <div className={useNarrowToolbar ? 'min-w-0 shrink' : undefined}>
+                <div className="min-w-[64px] shrink">
                   {/* 已建任务的模型快照未到时不挂选择器:没有可信的标签,不能拿默认模型冒充。 */}
                   {!sessionModelLoading && <ModelSelector
                     // 选中态一律是会话 / 草稿持有的 **wire model id**(sessions.model 或

@@ -5233,6 +5233,7 @@
         "closeOthers": "關閉其他標籤"
       },
       "treeMenu": {
+        "copyFolderPath": "複製資料夾路徑",
         "openInFileBrowser": "在檔案瀏覽器檢視",
         "download": "下載",
         "uploadFiles": "上傳檔案",
@@ -9386,6 +9387,9 @@
     "ariaLabel": "側邊欄導航"
   },
   "richAnswer": {
+    "invalidImageReference": "圖片引用無效。",
+    "requestImageAgain": "請重新交付圖片",
+    "requestImageAgainMessage": "此回覆中的圖片 {{name}} 無法載入，引用為 {{source}}。請提供有效的圖片引用。",
     "send": "傳送訊息",
     "sending": "正在傳送…",
     "sent": "已提交",

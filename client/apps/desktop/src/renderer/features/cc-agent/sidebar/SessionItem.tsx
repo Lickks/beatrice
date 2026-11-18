@@ -1130,7 +1130,8 @@ export const SessionItem = memo(function SessionItem({
             onClick={(e) => e.stopPropagation()}
             // 统一菜单 surface(menuStyles)。min-w-32:基线 128px,长 label
             // (如「复制 SDK Session ID」)按 Radix 内容自适应,避免被截断。
-            className="min-w-32 overflow-hidden"
+            collisionPadding={{ top: 58, right: 8, bottom: 8, left: 8 }}
+            className="max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-32 overflow-y-auto"
           >
             {isArchived ? (
               <>

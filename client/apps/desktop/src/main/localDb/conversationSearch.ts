@@ -1,3 +1,4 @@
+import { normalizeTaskTags } from '@cindy/maker-shared/task-tags';
 import { and, count, desc, eq, gte, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 
 import type {
@@ -19,7 +20,7 @@ import {
   normalizeWorkingDirForStorage,
 } from '../../shared/workingDir.js';
 import { getDbClient } from './client/current.js';
-import { messages, sessions } from './schema.js';
+import { messages, sessions, sessionTaskTags, taskTags } from './schema.js';
 import { searchChatHistoryHybrid } from './chatHistorySearch.js';
 import { normalizeDbAgentKind } from '../../shared/agentKindConversion.js';
 import {
@@ -109,6 +110,7 @@ export async function searchConversations(
       poolCapped: false,
     };
   }
+  const client = getDbClient();
   const sessionRows = await listSearchableSessions(filters);
   if (sessionRows.length === 0) {
     return {
@@ -185,7 +187,7 @@ export async function searchConversations(
 
   return {
     query,
-    results: await attachMessageCounts(results),
+    results: await attachResultMetadata(client, results),
     vectorUsed: content.vectorUsed,
     vectorSkipReason: content.vectorSkipReason,
     poolCapped: content.poolCapped,
@@ -420,15 +422,33 @@ function sessionSummaryFromRow(
   };
 }
 
-async function attachMessageCounts<T extends { session: ConversationSearchSessionSummary }>(
+async function attachResultMetadata<T extends { session: ConversationSearchSessionSummary }>(
+  client: ReturnType<typeof getDbClient>,
   results: T[],
 ): Promise<T[]> {
-  const countMap = await fetchMessageCounts(results.map((item) => item.session.id));
+  if (results.length === 0 || client !== getDbClient()) return [];
+  const sessionIds = results.map(({ session }) => session.id);
+  const [countMap, tagRows] = await Promise.all([
+    fetchMessageCounts(sessionIds),
+    client.drizzle
+      .select({ sessionId: sessionTaskTags.sessionId, tag: taskTags })
+      .from(sessionTaskTags)
+      .innerJoin(taskTags, eq(taskTags.id, sessionTaskTags.tagId))
+      .where(inArray(sessionTaskTags.sessionId, sessionIds)),
+  ]);
+  if (client !== getDbClient()) return [];
+  const tagsBySession = new Map<string, unknown[]>();
+  for (const { sessionId, tag } of tagRows) {
+    const tags = tagsBySession.get(sessionId) ?? [];
+    tags.push(tag);
+    tagsBySession.set(sessionId, tags);
+  }
   return results.map((item) => ({
     ...item,
     session: {
       ...item.session,
       _count: { messages: countMap.get(item.session.id) ?? 0 },
+      tags: normalizeTaskTags(tagsBySession.get(item.session.id)),
     },
   }));
 }

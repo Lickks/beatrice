@@ -11,7 +11,7 @@
  */
 
 import { createLogger } from '@/lib/logger';
-import { disposeXterm } from './lib/xtermPool';
+import { disposeXterm } from './lib/xtermEntries';
 
 const log = createLogger('workspaceTerminal.dispose');
 

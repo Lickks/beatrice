@@ -1,3 +1,5 @@
+import { TaskTagDots } from '@/features/task-tags/TaskTagDots';
+import { getSearchDraft, setSearchDraft, subscribeSearchDraft } from './conversationSearchDraft';
 import { ErrorNotice } from '@/components/ui/error-notice';
 import {
   Fragment,
@@ -174,7 +176,13 @@ export function useConversationSearch({
   // (两侧都过 conversationSearchTitle),所以它必须进请求 **和** effect 依赖:
   // 切语言后要重发一次搜索,否则下标还按旧语言的串算、高亮会错位。
   const unnamedLabel = t('ccAgent.common.unnamedSession');
-  const [query, setQuery] = useState('');
+  const query = useSyncExternalStore(subscribeSearchDraft, getSearchDraft);
+  const [active, setActive] = useState(false);
+  const resume = useCallback(() => setActive(true), []);
+  const setQuery = useCallback((next: string) => {
+    setSearchDraft(next);
+    setActive(true);
+  }, []);
   // 排序订阅共享偏好 store(持久化 + 跨实例同步),其余筛选每次回到默认
   // ——取舍与「为什么不是各自 useState」见 conversationSearchPrefs 的文件头。
   const sortBy = useSyncExternalStore(subscribeSearchSortBy, getSearchSortBy);
@@ -201,7 +209,7 @@ export function useConversationSearch({
   const requestGroupName = groupRequest?.groupName ?? null;
   const requestId = projectFilterRequest?.requestId ?? 0;
 
-  const trimmed = query.trim();
+  const trimmed = active ? query.trim() : '';
   const allowedSessionIdSet = useMemo(
     () => (allowedSessionIds == null ? null : new Set(allowedSessionIds)),
     [allowedSessionIds],
@@ -265,7 +273,7 @@ export function useConversationSearch({
     setLockedProjectSessionIds([...new Set(requestProjectSessionIds)]);
     setProjectSelection(requestProjectKey ? [requestProjectKey] : 'all');
     onProgrammaticOpen?.(); // popover:打开面板并上报托盘;内联:聚焦输入框
-    setQuery('');
+    setActive(true);
     setResponse(null);
     setStatus('idle');
     // 处理完即清零跨层请求:否则切到 rail(本组件卸载)再切回(重挂)时,本 effect 会在挂载
@@ -372,9 +380,9 @@ export function useConversationSearch({
     setSearchSortBy(next);
   }, []);
 
-  /** 清空 query / 结果 / 状态(popover 关闭时调用)。项目锁定保留。 */
-  const reset = useCallback(() => {
-    setQuery('');
+  /** 收起结果，保留输入和项目锁定；只有用户清空输入时才删除草稿。 */
+  const dismiss = useCallback(() => {
+    setActive(false);
     setResponse(null);
     setStatus('idle');
   }, []);
@@ -406,7 +414,7 @@ export function useConversationSearch({
         const baseRoute = await resolveSessionRoute(item.session.id, item.session);
         const hit = hitOverride ?? item.contentHit;
         // popover 形态:onResultChosen 关闭面板并通知托盘(SidebarActionBar 减 openChildCount),
-        // 其 reset() 会清空 query。内联展开态不传 onResultChosen——选中结果后**刻意保留 query**,
+        // 两种形态都保留 query。内联展开态不传 onResultChosen，
         // 结果 overlay 继续显示,用户可连续点开多条结果;只有点搜索区域以外才收起(见 conversationSearchContext)。
         onResultChosen?.();
         navigate(baseRoute, {
@@ -450,7 +458,8 @@ export function useConversationSearch({
     activeFilterCount,
     status,
     results,
-    reset,
+    dismiss,
+    resume,
     clearLock,
     resetFilters,
     handleSelect,
@@ -542,9 +551,9 @@ export function ConversationSearchBox({
   const [open, setOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // search.reset 在 search 声明后才拿得到,但 handleResultChosen 需先于 search 定义(要作为
+  // search.dismiss 在 search 声明后才拿得到,但 handleResultChosen 需先于 search 定义(要作为
   // 回调传入)——用 ref 转发,规避声明顺序的循环依赖。
-  const searchResetRef = useRef<() => void>(() => {});
+  const searchDismissRef = useRef<() => void>(() => {});
 
   const handleProgrammaticOpen = useCallback(() => {
     setOpen(true);
@@ -553,9 +562,8 @@ export function ConversationSearchBox({
   const handleResultChosen = useCallback(() => {
     setOpen(false);
     onOpenChange?.(false);
-    // 程序化关闭 popover 不经 handleOpenChange(Radix 受控 open 不回调),必须在此显式 reset,
-    // 否则去掉 handleSelect 的 setQuery('') 后,rail 选中结果重开 popover 会残留上次 query/结果。
-    searchResetRef.current();
+    // 程序化关闭也收起结果，保留草稿供下次打开继续搜索。
+    searchDismissRef.current();
   }, [onOpenChange]);
 
   const search = useConversationSearch({
@@ -567,7 +575,7 @@ export function ConversationSearchBox({
     onProgrammaticOpen: handleProgrammaticOpen,
     onResultChosen: handleResultChosen,
   });
-  searchResetRef.current = search.reset;
+  searchDismissRef.current = search.dismiss;
   useEffect(() => {
     const lockedProjectKey = search.lockedProjectKey;
     if (lockedProjectKey) {
@@ -578,7 +586,7 @@ export function ConversationSearchBox({
           window.electronAPI.platform,
         )
       ) {
-        search.reset();
+        search.dismiss();
         search.clearLock();
       }
       return;
@@ -600,7 +608,7 @@ export function ConversationSearchBox({
     search.clearLock,
     search.lockedProjectKey,
     search.projectSelection,
-    search.reset,
+    search.dismiss,
     search.setProjectSelection,
   ]);
 
@@ -613,7 +621,8 @@ export function ConversationSearchBox({
     (next: boolean) => {
       setOpen(next);
       // Passive closes keep a project-menu lock; the global search trigger clears it explicitly.
-      if (!next) search.reset();
+      if (next) search.resume();
+      else search.dismiss();
       onOpenChange?.(next);
     },
     [onOpenChange, search],
@@ -650,6 +659,7 @@ export function ConversationSearchBox({
             <Search size={15} className="shrink-0 text-[var(--cmd-palette-item-icon)]" />
             <input
               ref={inputRef}
+              onFocus={search.resume}
               value={search.query}
               onChange={(event) => search.setQuery(event.target.value)}
               placeholder={t('ccAgent.search.placeholder')}
@@ -1078,6 +1088,7 @@ function SearchResultRow({
               <span className="min-w-0 flex-1 truncate text-13 font-medium text-[var(--text-primary)]">
                 {highlightSegments(displayTitle, item.titleMatchIndices)}
               </span>
+              <TaskTagDots tags={item.session.tags} className="max-w-[40%] overflow-hidden" />
               <Tip text={sourceText} side="top" delay={150}>
                 <span className="shrink-0 rounded-full bg-[var(--surface-chip)] px-1.5 py-0.5 text-10 leading-none text-[var(--text-tertiary)]">
                   {t(`ccAgent.search.kind.${item.matchKind}`)}

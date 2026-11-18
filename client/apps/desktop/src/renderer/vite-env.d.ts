@@ -2776,6 +2776,7 @@ interface ElectronAPI {
   notificationShowSessionEvent: (payload: {
     sessionId: string;
     title: string;
+    eventId?: string;
     kind: 'done' | 'error' | 'needs-reply';
     /** 会话所在项目的显示名（和侧栏一致）；不在任何项目下为 null，角落卡片写「个人」 */
     project: string | null;
