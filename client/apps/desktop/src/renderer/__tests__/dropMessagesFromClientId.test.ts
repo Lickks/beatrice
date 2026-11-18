@@ -197,6 +197,39 @@ describe('makerChatStore.dropMessagesFromClientId', () => {
     expect(snap.isStreaming).toBe(false);
   });
 
+  it.each(['codex', 'claude-code'] as const)('编辑重发后立即显示 %s 的新回复', (source) => {
+    const sid = `edit-resend-${source}`;
+    seedMessage(sid, 'u1', 'user', '2026-07-01T00:00:00.000Z');
+    const emit = (type: string, data: object, persistId?: string) =>
+      makerEventHandler?.({ sessionId: sid, event: { type, source, data }, persistId });
+
+    emit('text', { text: '旧回复的开头', isFinal: false }, 'a1');
+    emit('status', { status: 'Generating...', isRunning: true });
+    expect(makerChatStore.getSnapshot(sid).messages.at(-1)).toMatchObject({
+      clientId: 'a1',
+      isStreaming: true,
+    });
+
+    // 主进程已确认旧轮停止，但界面没有收到旧轮的结束事件。
+    makerChatStore.dropMessagesFromClientId(sid, 'u1');
+    seedMessage(sid, 'u2', 'user', '2026-07-01T00:00:02.000Z');
+    emit('status', { status: 'Generating...', isRunning: true });
+    emit('text', { text: '新回复的开头', isFinal: false }, 'a2');
+    emit('status', { status: 'Generating...', isRunning: true });
+
+    expect(makerChatStore.getSnapshot(sid).messages).toMatchObject([
+      { clientId: 'u2', role: 'user' },
+      { clientId: 'a2', role: 'assistant', content: '新回复的开头', isStreaming: true },
+    ]);
+
+    emit('text', { text: '新回复的全文', isFinal: true, isFullText: true }, 'a2');
+    emit('done', {});
+    expect(makerChatStore.getSnapshot(sid).messages).toMatchObject([
+      { clientId: 'u2', role: 'user' },
+      { clientId: 'a2', role: 'assistant', content: '新回复的全文', isStreaming: false },
+    ]);
+  });
+
   it('裁剪同时重置 taskUpdates — 被裁 turn 的残留 update 否则会被兜底渲染成孤儿任务卡片', () => {
     const sid = `drop-${Math.random().toString(36).slice(2, 8)}`;
     seedConversation(sid);

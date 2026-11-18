@@ -11348,6 +11348,9 @@ function dropMessagesFromClientId(sessionId: string, clientId: string): void {
         idx,
       ),
       taskUpdates: new Map(),
+      // 回退已移除旧回复；即使界面漏收旧轮的结束事件，新轮也要从空流开始。
+      streamingClientId: null,
+      streamingText: '',
       isStreaming: false,
       // 同 reloadMessages / clearSessionAfterGuard:本地截断也是 epoch-reset 路径,
       // 锁由它自己释放。上面已 bump epoch 作废 in-flight 请求,而它们的 finally 会
